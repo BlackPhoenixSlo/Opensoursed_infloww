@@ -49,7 +49,7 @@ const relayDelete = relay.delete as unknown as Mock;
 const KEY = "ltk_" + "a".repeat(40);
 const setupGets = () => relayGet.mock.calls.filter(([path]) => path === "/admin/leaks/setup").length;
 const MEDIA = "img, video, audio, picture, iframe, source, object, embed";
-const leakIds = (list: HTMLElement) => within(list).getAllByRole("listitem").filter((li) => li.dataset.leak).map((li) => li.dataset.leak);
+const leakIds = (table: HTMLElement) => within(table).getAllByRole("row").filter((tr) => tr.dataset.leak).map((tr) => tr.dataset.leak);
 const saveIn = () => within(screen.getByRole("form", { name: "Leak identity" })).getByRole("button", { name: "Save" });
 const pick = async (name: string) => {
   await waitFor(() => expect(row(name)).toBeTruthy());
@@ -382,7 +382,7 @@ describe("/creators/leaks", () => {
     fireEvent.click(saveIn());
     await waitFor(() => expect(relayPut).toHaveBeenCalled());
     fireEvent.click(screen.getByTestId("of-all-creators-row"));
-    expect(await screen.findByRole("list", { name: "All Leaks" })).toBeTruthy();
+    expect(await screen.findByRole("table", { name: "All Leaks" })).toBeTruthy();
   });
 
   it("with no live identity the handle is typed and sent unverified", async () => {
@@ -395,7 +395,7 @@ describe("/creators/leaks", () => {
     expect(handle.readOnly).toBe(false);
     expect(screen.getByText("Typed, not verified")).toBeTruthy();
     fireEvent.change(handle, { target: { value: "mia_vale" } });
-    fireEvent.change(screen.getByLabelText(/^Aliases/), { target: { value: "mia.v" } });
+    fireEvent.change(screen.getByLabelText(/^Other names or tag ids/), { target: { value: "mia.v" } });
     fireEvent.click(screen.getByRole("button", { name: "Add alias" }));
     fireEvent.click(saveIn());
     await waitFor(() => expect(relayPut).toHaveBeenCalledWith("/admin/leaks/watches/acc-b", expect.objectContaining({
@@ -410,13 +410,53 @@ describe("/creators/leaks", () => {
     fireEvent.click(screen.getByRole("button", { name: "Track this Creator" }));
     expect(await screen.findByText("Only used to confirm matches")).toBeTruthy();
     for (const value of ["miav", "vale.mia"]) {
-      fireEvent.change(screen.getByLabelText(/^Aliases/), { target: { value } });
+      fireEvent.change(screen.getByLabelText(/^Other names or tag ids/), { target: { value } });
       fireEvent.click(screen.getByRole("button", { name: "Add alias" }));
     }
     const aliasRow = (name: string) => screen.getByRole("button", { name: `Remove ${name}` }).closest("li")!;
     expect(aliasRow("miav").textContent).toContain("Only with the handle");
     expect(aliasRow("vale.mia").textContent).toContain("Searched on its own");
   });
+
+  const handlesCard = () => screen.findByRole("region", { name: "Other handles" });
+  const withHandles = { ...tracked(), identity: { ...tracked().identity, instagram: "mia.vale", x: "miavale", aliases: ["Mia V"] } };
+
+  it("Other handles shows the saved Instagram, X and aliases as chips below the Leaks, outside Settings", async () => {
+    serve(setup({ key: "set" }), { "/admin/leaks/watches/acc-a": withHandles });
+    renderWithProviders(<Page />);
+    const pane = await pick("Creator A");
+    const card = await handlesCard();
+    expect([...card.querySelectorAll("[data-handle]")].map((c) => c.textContent)).toEqual(["Instagram @mia.vale", "X @miavale", "Mia V"]);
+    expect(card.closest("details")).toBeNull();
+    expect(within(card).queryByRole("button")).toBeNull();
+    const leaks = within(pane).getByRole("heading", { name: "Leaks" });
+    expect(leaks.compareDocumentPosition(card) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(card.compareDocumentPosition(within(pane).getByRole("group", { name: "Settings" })) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+
+  it("with no handles saved Other handles asks for them, and Add handles opens the identity form on the names field", async () => {
+    serve(setup({ key: "set" }));
+    renderWithProviders(<Page />);
+    await pick("Creator A");
+    const card = await handlesCard();
+    expect(card.textContent).toContain("Add Instagram, X, stage names or other tag ids (TikTok, Reddit, Fansly) to find more Leaks");
+    expect(card.querySelector("[data-handle]")).toBeNull();
+    fireEvent.click(within(card).getByRole("button", { name: "Add handles" }));
+    const names = await screen.findByLabelText(/^Other names or tag ids \(up to 5\)/);
+    expect(document.activeElement).toBe(names);
+    expect(screen.getByText("Stage names or TikTok, Reddit, Fansly handles. Each one is searched on Google.")).toBeTruthy();
+    expect(screen.getByRole("form", { name: "Leak identity" })).toBeTruthy();
+  });
+
+  it.each([["with handles", withHandles, 3], ["with none", tracked(), 0]] as const)(
+    "a Team Leader sees Other handles %s but never Add handles", async (_l, watch, chips) => {
+      serve(setup({ key: "set", is_owner: false, can_write: false }), { "/admin/leaks/watches/acc-a": watch });
+      renderWithProviders(<Page />);
+      await pick("Creator A");
+      const card = await handlesCard();
+      expect(card.querySelectorAll("[data-handle]")).toHaveLength(chips);
+      expect(within(card).queryByRole("button")).toBeNull();
+    });
 
   it("a Team Leader reads Not tracked and gets no form", async () => {
     serve(setup({ key: "set", is_owner: false, can_write: false }));
@@ -497,12 +537,13 @@ describe("/creators/leaks", () => {
     client.setQueryData(otherRoster, MERGED);
     client.setQueryData(otherWatch, tracked());
     renderWithProviders(<><Page /><IfConfirmHost /></>, client);
-    await screen.findByRole("list", { name: "All Leaks" });
+    await screen.findByRole("table", { name: "All Leaks" });
     const pane = await pick("Creator A");
     fireEvent.click(await within(pane).findByRole("button", { name: "Delete" }));
     const ask = await screen.findByRole("dialog", { name: "Confirm" });
     expect(ask.textContent).toContain("Delete Leak tracking for Creator A?");
-    expect(ask.textContent).toContain("Tracking stops now, and Example Removal removes the data within 30 days.");
+    expect(ask.textContent).toContain("Tracking stops now, and the Removal team removes the data within 30 days.");
+    expect(ask.textContent).not.toContain("Example Removal");
     expect(relayDelete).not.toHaveBeenCalled();
     fireEvent.click(within(ask).getByRole("button", { name: "Delete" }));
     await waitFor(() => expect(relayDelete).toHaveBeenCalledWith("/admin/leaks/watches/acc-a", { accountId: "acc-b" }));
@@ -525,7 +566,7 @@ describe("/creators/leaks", () => {
     const pane = await pick("Creator A");
     fireEvent.click(await within(pane).findByRole("button", { name: "Delete" }));
     const ask = await screen.findByRole("dialog", { name: "Confirm" });
-    expect(ask.textContent).toContain("the removal service removes the data within 30 days");
+    expect(ask.textContent).toContain("the Removal team removes the data within 30 days");
     fireEvent.click(within(ask).getByRole("button", { name: "Cancel" }));
     await waitFor(() => expect(screen.queryByRole("dialog", { name: "Confirm" })).toBeNull());
     expect(relayDelete).not.toHaveBeenCalled();
@@ -597,7 +638,7 @@ describe("/creators/leaks", () => {
     fireEvent.click(screen.getByRole("button", { name: "Track this Creator" }));
     await screen.findByLabelText(/^Handle/);
     fireEvent.click(saveIn());
-    expect((await screen.findByRole("status")).textContent).toBe("Saved. It reaches Example Removal on the next sync.");
+    expect((await screen.findByRole("status")).textContent).toBe("Saved. Takes effect on the next check.");
   });
 });
 
@@ -621,7 +662,7 @@ describe("/creators/leaks lists the Leaks", () => {
     const { rerender } = renderWithProviders(<Page />, client);
     const pane = await screen.findByRole("region", { name: "Creator A" });
     fireEvent.click(await within(pane).findByRole("button", { name: "Contact us to start removal" }));
-    expect(await screen.findByRole("dialog", { name: "Start removal with Example Removal" })).toBeTruthy();
+    expect(await screen.findByRole("dialog", { name: "Start removal for Creator A" })).toBeTruthy();
     expect(relayGet).toHaveBeenCalledWith("/admin/leaks/watches/acc-a/offer", { accountId: "acc-b" });
     scopeAccount = "acc-c";
     rerender(<Page />);
@@ -666,15 +707,15 @@ describe("/creators/leaks lists the Leaks", () => {
     serve(setup({ key: "set" }), { "/admin/leaks/roster": MERGED, "/admin/leaks/all": asAll("leaks"),
       [`/admin/leaks/all?cursor=${encodeURIComponent(CURSOR)}`]: asAll("leaks_page2") });
     renderWithProviders(<Page />);
-    const list = await screen.findByRole("list", { name: "All Leaks" });
+    const list = await screen.findByRole("table", { name: "All Leaks" });
     expect(leakIds(list)).toEqual(["lk_0004", "lk_0003"]);
     expect(within(list).getAllByRole("button", { name: "Creator A" })).toHaveLength(2);
-    fireEvent.click(screen.getByRole("button", { name: "Load more" }));
-    await waitFor(() => expect(leakIds(screen.getByRole("list", { name: "All Leaks" })))
+    fireEvent.click(screen.getByRole("button", { name: "Show all" }));
+    await waitFor(() => expect(leakIds(screen.getByRole("table", { name: "All Leaks" })))
       .toEqual(["lk_0004", "lk_0003", "lk_0001", "lk_0002"]));
     expect(relayGet).toHaveBeenCalledWith(`/admin/leaks/all?cursor=${encodeURIComponent(CURSOR)}`, { accountId: null });
-    expect(screen.queryByRole("button", { name: "Load more" })).toBeNull();
-    fireEvent.click(within(screen.getByRole("list", { name: "All Leaks" })).getAllByRole("button", { name: "Creator A" })[0]);
+    expect(screen.queryByRole("button", { name: "Show all" })).toBeNull();
+    fireEvent.click(within(screen.getByRole("table", { name: "All Leaks" })).getAllByRole("button", { name: "Creator A" })[0]);
     expect(await screen.findByRole("region", { name: "Creator A" })).toBeTruthy();
     expect(replace).toHaveBeenLastCalledWith("/creators/leaks?open=acc-a", { scroll: false });
   });
@@ -682,7 +723,7 @@ describe("/creators/leaks lists the Leaks", () => {
   it("every Leak link opens in a new tab with no referrer, and no media element renders anywhere", async () => {
     serve(setup({ key: "set" }), { "/admin/leaks/roster": MERGED, "/admin/leaks/all": asAll("leaks") });
     const { container } = renderWithProviders(<Page />);
-    const all = await screen.findByRole("list", { name: "All Leaks" });
+    const all = await screen.findByRole("table", { name: "All Leaks" });
     const check = (list: HTMLElement) => {
       const links = within(list).getAllByRole("link");
       expect(links.length).toBeGreaterThan(0);
@@ -695,27 +736,27 @@ describe("/creators/leaks lists the Leaks", () => {
     check(all);
     serve(setup({ key: "set" }), { "/admin/leaks/roster": MERGED, "/admin/leaks/watches/acc-a": drill(CREATOR_LEAKS) });
     await pick("Creator A");
-    check(await screen.findByRole("list", { name: "Creator A Leaks" }));
+    check(await screen.findByRole("table", { name: "Creator A Leaks" }));
   });
 
-  it("the drill-in shows the header, the timeline and the legend, and seeded Leaks never read new", async () => {
+  it("the drill-in shows the header and the pills explain themselves, and seeded Leaks never read new", async () => {
     serve(setup({ key: "set" }), { "/admin/leaks/roster": MERGED, "/admin/leaks/watches/acc-a": drill(CREATOR_LEAKS) });
     renderWithProviders(<Page />);
     const pane = await pick("Creator A");
-    const list = await within(pane).findByRole("list", { name: "Creator A Leaks" });
+    const list = await within(pane).findByRole("table", { name: "Creator A Leaks" });
     expect(leakIds(list)).toEqual(["lk_0005", "lk_0004", "lk_0003", "lk_0001", "lk_0002"]);
-    expect(pane.textContent).toContain("@miavale · verified · Tracking on · Last checked");
+    expect(pane.textContent).toMatch(/@miavale · Checked (today|yesterday) \d\d:\d\d/);
     const counts = pane.querySelector('dl[aria-label="Counts"]')!;
-    expect([...counts.querySelectorAll("div")].map((d) => d.textContent)).toEqual(
-      ["Up now11 cached", "Gone0", "Listed1"]);
+    expect([...counts.children].map((d) => d.textContent)).toEqual(
+      ["New today0", "Came back1In the last 30 days", "Gone this week00 gone in total", "Up now21 only in Google's cache"]);
+    const settings = within(pane).getByRole("group", { name: "Settings" }) as HTMLDetailsElement;
+    expect(settings.open).toBe(false);
+    for (const name of ["Edit identity", "Delete", "Refresh now"]) expect(within(settings).getByRole("button", { name })).toBeTruthy();
+    expect(within(settings).getByRole("switch", { name: "Tracking" })).toBeTruthy();
     const item = (id: string) => list.querySelector(`[data-leak="${id}"]`) as HTMLElement;
-    for (const id of ["lk_0003", "lk_0001", "lk_0002"]) {
-      expect(item(id).textContent).toContain("Found on first scan");
-      expect(item(id).textContent).not.toContain("New today");
-    }
+    for (const id of ["lk_0003", "lk_0001", "lk_0002"]) expect(item(id).textContent).not.toMatch(/New/);
     expect(item("lk_0001").textContent).toContain("Came back");
-    expect(within(item("lk_0001")).getByRole("list", { name: "Timeline" }).textContent).toMatch(/Came back/);
-    expect(within(pane).getByRole("list", { name: "Pills legend" }).textContent).toContain("Gone from the site, but Google still shows it.");
+    expect(item("lk_0002").querySelector('[data-pill="cached"]')?.getAttribute("title")).toBe("Gone from the site, but Google still shows it.");
   });
 
   it("a gone Leak whose Google visibility turned unknown reads Gone, not Cached", async () => {
@@ -725,20 +766,19 @@ describe("/creators/leaks lists the Leaks", () => {
     serve(setup({ key: "set" }), { "/admin/leaks/roster": MERGED, "/admin/leaks/watches/acc-a": drill(unknown) });
     renderWithProviders(<Page />);
     const pane = await pick("Creator A");
-    const item = (await within(pane).findByRole("list", { name: "Creator A Leaks" })).querySelector('[data-leak="lk_0002"]') as HTMLElement;
+    const item = (await within(pane).findByRole("table", { name: "Creator A Leaks" })).querySelector('[data-leak="lk_0002"]') as HTMLElement;
     expect(item.textContent).toContain("Gone");
     expect(item.textContent).not.toContain("Cached");
-    expect(within(item).getByRole("list", { name: "Timeline" }).textContent).not.toContain("Google");
   });
 
-  it("the legend renders under All Models too", async () => {
+  it("pills explain themselves under All Models too, and seeded Leaks never read new", async () => {
     serve(setup({ key: "set" }), { "/admin/leaks/roster": MERGED, "/admin/leaks/all": asAll("leaks") });
     renderWithProviders(<Page />);
-    const legend = await screen.findByRole("list", { name: "Pills legend" });
-    expect(within(legend).getAllByRole("listitem")).toHaveLength(5);
-    const seeded = (await screen.findByRole("list", { name: "All Leaks" })).querySelector('[data-leak="lk_0003"]')!;
-    expect(seeded.textContent).toContain("Found on first scan");
-    expect(seeded.textContent).not.toContain("New today");
+    const all = await screen.findByRole("table", { name: "All Leaks" });
+    expect(all.querySelector('[data-pill="listed"]')?.getAttribute("title")).toBe("A Mega, Telegram or file-host link: listed, never opened.");
+    const seeded = all.querySelector('[data-leak="lk_0003"]')!;
+    expect(seeded.textContent).toContain("Folder");
+    expect(seeded.textContent).not.toMatch(/New/);
   });
 
   it("the drill-in pages by cursor", async () => {
@@ -749,9 +789,9 @@ describe("/creators/leaks lists the Leaks", () => {
     });
     renderWithProviders(<Page />);
     const pane = await pick("Creator A");
-    expect(leakIds(await within(pane).findByRole("list", { name: "Creator A Leaks" }))).toEqual(["lk_0005", "lk_0004"]);
-    fireEvent.click(within(pane).getByRole("button", { name: "Load more" }));
-    await waitFor(() => expect(leakIds(within(pane).getByRole("list", { name: "Creator A Leaks" })))
+    expect(leakIds(await within(pane).findByRole("table", { name: "Creator A Leaks" }))).toEqual(["lk_0005", "lk_0004"]);
+    fireEvent.click(within(pane).getByRole("button", { name: "Show all" }));
+    await waitFor(() => expect(leakIds(within(pane).getByRole("table", { name: "Creator A Leaks" })))
       .toEqual(["lk_0005", "lk_0004", "lk_0003", "lk_0001", "lk_0002"]));
     expect(relayGet).toHaveBeenCalledWith("/admin/leaks/watches/acc-a?cursor=c2", { accountId: null });
   });
@@ -765,13 +805,13 @@ describe("/creators/leaks lists the Leaks", () => {
         return asAll("leaks_page2");
       } });
     renderWithProviders(<Page />);
-    await screen.findByRole("list", { name: "All Leaks" });
-    fireEvent.click(screen.getByRole("button", { name: "Load more" }));
+    await screen.findByRole("table", { name: "All Leaks" });
+    fireEvent.click(screen.getByRole("button", { name: "Show all" }));
     expect((await screen.findByRole("alert")).textContent).toBe("Couldn't load more Leaks.");
-    expect(leakIds(screen.getByRole("list", { name: "All Leaks" }))).toEqual(["lk_0004", "lk_0003"]);
+    expect(leakIds(screen.getByRole("table", { name: "All Leaks" }))).toEqual(["lk_0004", "lk_0003"]);
     down = false;
     fireEvent.click(screen.getByRole("button", { name: "Load more" }));
-    await waitFor(() => expect(leakIds(screen.getByRole("list", { name: "All Leaks" })))
+    await waitFor(() => expect(leakIds(screen.getByRole("table", { name: "All Leaks" })))
       .toEqual(["lk_0004", "lk_0003", "lk_0001", "lk_0002"]));
     expect(screen.queryByRole("alert")).toBeNull();
   });
@@ -819,6 +859,19 @@ describe("/creators/leaks lists the Leaks", () => {
     expect(pane.textContent?.toLowerCase()).not.toContain("next full search");
   });
 
+  it("a failing lane shows as a notice card above the Settings disclosure, not inside it", async () => {
+    serve(setup({ key: "set" }), { "/admin/leaks/roster": MERGED, "/admin/leaks/watches/acc-a": covered });
+    renderWithProviders(<Page />);
+    const pane = await pick("Creator A");
+    const notice = (await within(pane).findByText(/^Mega failed/)).closest("[data-notice]") as HTMLElement;
+    expect(notice.getAttribute("role")).toBe("note");
+    expect(notice.dataset.notice).toBe("failed");
+    expect(notice.closest("details")).toBeNull();
+    expect(notice.querySelector("svg")).toBeTruthy();
+    const settings = within(pane).getByRole("group", { name: "Settings" });
+    expect(notice.compareDocumentPosition(settings) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+
   it("at phone width the Coverage section renders in the drill-in with no sideways scroll", async () => {
     serve(setup({ key: "set" }), { "/admin/leaks/roster": MERGED, "/admin/leaks/watches/acc-a": covered });
     const { container } = renderWithProviders(<Page />);
@@ -837,7 +890,7 @@ describe("/creators/leaks lists the Leaks", () => {
     serve(setup({ key: "set" }), { "/admin/leaks/roster": MERGED, "/admin/leaks/watches/acc-a": { ...drill(CREATOR_LEAKS), lanes: null } });
     renderWithProviders(<Page />);
     const pane = await pick("Creator A");
-    await within(pane).findByRole("list", { name: "Creator A Leaks" });
+    await within(pane).findByRole("table", { name: "Creator A Leaks" });
     expect(within(pane).queryByRole("region", { name: "Coverage" })).toBeNull();
   });
 
@@ -894,8 +947,14 @@ describe("/creators/leaks shows the week's change", () => {
         this_week: { ...QUIET, state: "partial", new: 5, gone: 2, first_scan: 7 } },
     ],
   };
-  const LINE = "2 new this week · 2 came back · 4 gone · checked 1 of 4 · 2 partial · 3 found on first scans";
-  const WIDE = /(^|\s)(w-\[\d{3,}px\]|min-w-\[\d{3,}px\]|overflow-x-(auto|scroll))/;
+  const STRIP = ["New today4", "Came back4In the last 30 days", "Gone this week40 gone in total", "Up now84 only in Google's cache"];
+  const cells = (dl: HTMLElement) => [...dl.children].map((d) => d.textContent);
+  const stripIn = (c: HTMLElement) => waitFor(() => {
+    const dl = c.querySelector<HTMLElement>('[data-leak-view="all"] dl[aria-label="Counts"]');
+    expect(dl).toBeTruthy();
+    return dl!;
+  });
+  const WIDE = /(^|\s)(max-md:)?(w-\[\d{3,}px\]|min-w-\[\d{3,}px\]|overflow-x-(auto|scroll))/;
   const chipOf = (r: HTMLElement | undefined) => (r && within(r).queryByTestId("of-creator-chip")?.textContent) ?? null;
 
   beforeEach(() => {
@@ -907,13 +966,13 @@ describe("/creators/leaks shows the week's change", () => {
     vi.useRealTimers();
   });
 
-  it("opens with the Agency's This week line over the Creators in the column, and each entry shows new this week and its marker", async () => {
+  it("opens with the Agency's counts strip over All Leaks, and each entry shows new this week and its marker", async () => {
     serve(setup({ key: "set" }), { "/admin/leaks/roster": WEEK_ROSTER, "/admin/leaks/watches/acc-d": drill(CREATOR_LEAKS) });
     const { container } = renderWithProviders(<Page />);
-    const week = await screen.findByRole("region", { name: "This week" });
-    expect(week.textContent).toBe(LINE);
-    const main = container.querySelector("[data-leak-view]")!.parentElement!;
-    expect(main.firstElementChild).toBe(week);
+    const strip = await stripIn(container);
+    const view = container.querySelector<HTMLElement>('[data-leak-view="all"]')!;
+    expect(cells(strip)).toEqual(STRIP);
+    expect(view.firstElementChild!.contains(strip)).toBe(true);
     await waitFor(() => expect(row("Creator F")).toBeTruthy());
     expect(row("Creator X")).toBeUndefined();
     const entries = Object.fromEntries(["A", "B", "C", "D", "E", "F"].map((n) => {
@@ -930,20 +989,23 @@ describe("/creators/leaks shows the week's change", () => {
     });
     fireEvent.click(row("Creator D")!);
     const pane = await screen.findByRole("region", { name: "Creator D" });
-    await within(pane).findByRole("list", { name: "Creator D Leaks" });
-    const counts = pane.querySelector('dl[aria-label="Counts"]')!;
-    expect([...counts.querySelectorAll("div")].map((d) => d.textContent)).toContain("New this week1");
-    expect(counts.textContent).not.toContain("New today");
-    expect(screen.getByRole("region", { name: "This week" }).textContent).toBe(LINE);
+    await within(pane).findByRole("table", { name: "Creator D Leaks" });
+    expect(pane.querySelector('[data-cell="new"]')!.textContent).toMatch(/^New today\d+$/);
   });
 
-  it("at phone width the This week line tops the main pane and the Creator dropdown carries the markers", async () => {
-    serve(setup({ key: "set" }), { "/admin/leaks/roster": WEEK_ROSTER });
+  it("at phone width the counts strip and Leak chips show, and the Creator dropdown carries the markers", async () => {
+    serve(setup({ key: "set" }), { "/admin/leaks/roster": WEEK_ROSTER, "/admin/leaks/all": asAll("leaks") });
     const { container } = renderWithProviders(<Page />);
     const select = await screen.findByRole("combobox", { name: "Creator" });
-    const week = await screen.findByRole("region", { name: "This week" });
-    expect(week.textContent).toBe(LINE);
+    await screen.findByRole("table", { name: "All Leaks" });
+    const week = await stripIn(container);
+    expect(cells(week)).toEqual(["New today1", ...STRIP.slice(1)]);
     expect(week.closest(".md\\:hidden")).toBeNull();
+    const leaks = screen.getByRole("region", { name: "All Models" });
+    await within(leaks).findByRole("group", { name: "Filter Leaks" });
+    await within(leaks).findByRole("table", { name: "All Leaks" });
+    for (let el: HTMLElement | null = leaks; el && el !== container; el = el.parentElement) expect(el.className).not.toMatch(WIDE);
+    for (const el of leaks.querySelectorAll("*")) expect(el.getAttribute("class") ?? "").not.toMatch(WIDE);
     fireEvent.click(select);
     const chips = Object.fromEntries(screen.getAllByRole("option").map((o) => [
       o.textContent?.match(/Creator [A-F]|All Models/)?.[0], within(o).queryByTestId("of-creator-chip")?.textContent ?? null,
@@ -964,6 +1026,7 @@ describe("/creators/leaks shows the week's change", () => {
     await waitFor(() => expect(row("Creator C")).toBeTruthy());
     expect(row("Creator A")!.textContent).toContain("1 up now");
     expect(screen.queryByRole("region", { name: "This week" })).toBeNull();
+    expect(screen.queryByRole("region", { name: "Removal" })).toBeNull();
     expect(screen.queryByRole("region", { name: "Today" })).toBeNull();
     expect(screen.queryAllByTestId("of-creator-chip")).toEqual([]);
   });
@@ -982,7 +1045,10 @@ describe("/creators/leaks Refresh now", () => {
   const rosterGets = () => relayGet.mock.calls.filter(([path]) => path === "/admin/leaks/roster").length;
 
   const ROSTER_WITHOUT_A = { ...MERGED, rows: MERGED.rows.slice(1), untracked: [...MERGED.untracked, { account_id: "acc-a", name: "Creator A" }] };
-  const openDesktop = async () => { await pick("Creator A"); };
+  const openDesktop = async () => {
+    const pane = await pick("Creator A");
+    (within(pane).getByRole("group", { name: "Settings" }) as HTMLDetailsElement).open = true;
+  };
   const openPhone = async () => {
     fireEvent.click(await screen.findByRole("combobox", { name: "Creator" }));
     fireEvent.click(screen.getByRole("option", { name: /Creator A/ }));
@@ -1072,7 +1138,7 @@ describe("/creators/leaks Refresh now", () => {
     serve(setup({ key: "set", is_owner: false, can_write: false }), { "/admin/leaks/roster": MERGED, "/admin/leaks/watches/acc-a": read() });
     renderWithProviders(<Page />);
     const pane = await pick("Creator A");
-    await within(pane).findByRole("list", { name: "Creator A Leaks" });
+    await within(pane).findByRole("table", { name: "Creator A Leaks" });
     expect(within(pane).queryByRole("button", { name: /Refresh now|Next refresh|Checking…/ })).toBeNull();
     cleanup();
     serve(setup({ key: "set" }), {
@@ -1080,7 +1146,7 @@ describe("/creators/leaks Refresh now", () => {
     });
     renderWithProviders(<Page />);
     const paused = await pick("Creator C");
-    await within(paused).findByRole("list", { name: "Creator C Leaks" });
+    await within(paused).findByRole("table", { name: "Creator C Leaks" });
     expect(within(paused).queryByRole("button", { name: "Refresh now" })).toBeNull();
     const off = await pick("Creator B");
     await waitFor(() => expect(off.textContent).toContain("Not tracked"));
@@ -1182,7 +1248,7 @@ describe("/creators/leaks Refresh now", () => {
     serve(setup({ key: "set" }), { "/admin/leaks/roster": MERGED, "/admin/leaks/watches/acc-a": read(over) });
     renderWithProviders(<Page />);
     const pane = await pick("Creator A");
-    await within(pane).findByRole("list", { name: "Creator A Leaks" });
+    await within(pane).findByRole("table", { name: "Creator A Leaks" });
     expect(within(pane).queryByRole("button", { name: /Refresh now|Next refresh|Checking…/ })).toBeNull();
   });
 

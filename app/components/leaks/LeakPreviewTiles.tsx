@@ -1,7 +1,6 @@
 "use client";
 
 import { useEffect, useReducer, useRef } from "react";
-import { Link as LinkIcon } from "lucide-react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 
 import { IfButton } from "@/components/ui/infloww";
@@ -9,7 +8,7 @@ import { useSfw } from "@/hooks/useBlurMode";
 import { cn } from "@/lib/utils";
 
 import { leakKeys } from "./leakKeys";
-import { KIND_ICON, Pill } from "./LeakList";
+import { LEAK_KIND_ICON, Pill } from "./LeakList";
 import {
   PREVIEW_FAILED, PREVIEW_LABEL, RETRY_MS, stripTiles, thumbSrc, TILE_START, tileReducer, tileView, type Tile,
 } from "./leakPreview";
@@ -33,7 +32,7 @@ function PreviewTile({ tile, sfwOn, scopeAccountId, onOpen, className }: {
     return () => clearTimeout(t);
   }, [waiting]);
   const view = tileView(state, sfwOn, tile.thumb);
-  const Icon = KIND_ICON[tile.kind] ?? LinkIcon;
+  const Icon = LEAK_KIND_ICON[tile.kind];
   const onError = () => {
     if (state.phase === "retry" && document.activeElement === button.current) link.current?.focus();
     dispatch({ type: "error" });

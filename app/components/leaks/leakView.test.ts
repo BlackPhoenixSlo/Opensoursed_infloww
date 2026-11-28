@@ -4,14 +4,14 @@ import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 
 import {
-  dayLabel, entryNote, headerFacts, LEGEND, nextCheck, pausedLabel, PILL_LABEL, rosterNotes, seenNote, timeline, untrack,
-  when, withoutCreator, withSnooze, type Leak, type LeakCounts, type LeakEvent, type LeakRemovalPage, type LeakRoster,
+  checkedAt, checkedLine, dayLabel, entryNote, LEGEND, pageMeta, nextCheck, pausedLabel, PILL_LABEL, pillTotal, rosterNotes, seededCounts, seenNote,
+  stripCells, totalCounts, untrack, weekSums, when, withoutCreator, withSnooze, type Leak, type LeakCounts, type LeakRemovalPage, type LeakRoster,
   type LeakRosterRow,
 } from "./leakView";
 
 const V1 = join(__dirname, "..", "..", "..", "service", "tests", "fixtures", "leak_tracker_v1");
 const golden = (name: string) => JSON.parse(readFileSync(join(V1, `${name}.json`), "utf8")).response;
-const DRILL: (Leak & { events: LeakEvent[] })[] = golden("creator_leaks").leaks;
+const DRILL: Leak[] = golden("creator_leaks").leaks;
 
 const NOW = new Date("2026-11-27T12:00:00Z");
 const UTC = "UTC";
@@ -28,7 +28,8 @@ const WEEK = { since: "2026-11-21", state: "complete", new: 1, first_scan: 0, ca
 const row = (over: Partial<LeakRosterRow> = {}): LeakRosterRow => ({
   account_id: "acc-a", name: "Creator A", platform: "onlyfans", username: "miavale", display_name: "Mia Vale",
   on: true, synced: true, reachable: true, seeded: true, paused: false, paused_since: null,
-  last_checked_at: "2026-11-27T04:05:00Z", next_check_at: "2026-11-28T04:00:00Z", counts: MIA_COUNTS, this_week: WEEK, ...over,
+  last_checked_at: "2026-11-27T04:05:00Z", next_check_at: "2026-11-28T04:00:00Z", counts: MIA_COUNTS, this_week: WEEK,
+  service_status: null, ...over,
 });
 
 describe("when", () => {
@@ -207,79 +208,132 @@ describe("PILL_LABEL and LEGEND", () => {
 });
 
 describe("seenNote", () => {
-  const [, fresh, folder] = DRILL;
+  const [media, fresh, folder] = DRILL;
   it.each<[string, Leak, string, string]>([
+    ["media is never new, same rule as the New badge", media, NOW.toISOString(), "First seen 27 Nov"],
     ["a seeded Leak reads Found on first scan, never new", folder, "2026-11-20T12:00:00Z", "Found on first scan · 20 Nov"],
     ["seeded today is still not new", { ...folder, first_seen_at: "2026-11-27T04:02:00Z" }, NOW.toISOString(), "Found on first scan · 27 Nov"],
-    ["first seen on today's UTC day", fresh, NOW.toISOString(), "New today"],
+    ["first seen on today", fresh, NOW.toISOString(), "New today"],
     ["first seen on an earlier day", fresh, "2026-11-29T12:00:00Z", "First seen 27 Nov"],
   ])("%s", (_label, leak, now, want) => {
     expect(seenNote(leak, new Date(now), UTC)).toBe(want);
   });
 
-  it("New today follows the UTC day, not the viewer's", () => {
-    expect(seenNote({ ...fresh, first_seen_at: "2026-11-26T23:30:00Z" }, NOW, TOKYO)).toBe("First seen 27 Nov");
+  it("New today follows the viewer's day, same as First seen", () => {
+    expect(seenNote({ ...fresh, first_seen_at: "2026-11-26T23:30:00Z" }, NOW, TOKYO)).toBe("New today");
+    expect(seenNote(fresh, NOW, LA)).toBe("First seen 26 Nov");
   });
 });
 
-describe("timeline", () => {
-  it.each<[string, number, string[]]>([
-    ["a media Leak found in Google Images", 0, ["27 Nov Found via Google Images"]],
-    ["a fresh Leak", 1, ["27 Nov Found via Google"]],
-    ["a seeded folder", 2, ["20 Nov Found on first scan"]],
-    ["a Leak that came back keeps the last four", 3, ["20 Nov Found on first scan", "21 Nov Up", "23 Nov Gone", "25 Nov Came back"]],
-    ["a Leak that went down", 4, ["20 Nov Found on first scan", "21 Nov Up", "26 Nov Gone"]],
-  ])("%s", (_label, i, want) => {
-    expect(timeline(DRILL[i].events, NOW, UTC)).toEqual(want);
-  });
-
-  it("skips event types it does not know and a Google sighting on its own day reads Seen in Google", () => {
-    expect(timeline([
-      { at: "2026-11-20T09:05:00Z", type: "seen", data: { first_scan: false, source: "mega_index" } },
-      { at: "2026-11-22T09:05:00Z", type: "google_seen", data: {} },
-      { at: "2026-11-23T09:05:00Z", type: "notice", data: {} },
-      { at: "2026-11-24T09:05:00Z", type: "status", data: { from: "live", to: "blocked" } },
-    ], NOW, UTC)).toEqual(["20 Nov Found via the Mega index", "22 Nov Seen in Google"]);
-  });
-
-  it.each<[string, Record<string, unknown>, string[]]>([
-    ["visible", { visible: true }, ["22 Nov Seen in Google"]],
-    ["not visible", { visible: false }, ["22 Nov Not seen in Google"]],
-    ["unknown", { visible: null }, []],
-  ])("a Google sighting %s", (_label, data, want) => {
-    expect(timeline([{ at: "2026-11-22T09:05:00Z", type: "google_seen", data }], NOW, UTC)).toEqual(want);
-  });
-});
-
-describe("headerFacts", () => {
-  it.each<[string, Partial<LeakRosterRow>, ReturnType<typeof headerFacts>]>([
-    ["counts, tracking on, last checked", {}, {
-      counts: [["Up now", "1", "1 cached"], ["Gone", "0", null], ["Listed", "1", null], ["New this week", "1", null]],
-      tracking: "Tracking on", checked: "Last checked Today 04:05",
-    }],
-    ["no cached Leak", { counts: { ...MIA_COUNTS, cached: 0 } }, {
-      counts: [["Up now", "1", null], ["Gone", "0", null], ["Listed", "1", null], ["New this week", "1", null]],
-      tracking: "Tracking on", checked: "Last checked Today 04:05",
-    }],
-    ["paused, never checked", { paused: true, paused_since: "2026-11-20T09:00:00Z", last_checked_at: null }, {
-      counts: [["Up now", "1", "1 cached"], ["Gone", "0", null], ["Listed", "1", null], ["New this week", "1", null]],
-      tracking: "Paused since 20 Nov", checked: "Next check tonight",
-    }],
-    ["New this week from the week's read", { this_week: { ...WEEK, new: 4 } }, {
-      counts: [["Up now", "1", "1 cached"], ["Gone", "0", null], ["Listed", "1", null], ["New this week", "4", null]],
-      tracking: "Tracking on", checked: "Last checked Today 04:05",
-    }],
-    ["no week read hides New this week", { this_week: null }, {
-      counts: [["Up now", "1", "1 cached"], ["Gone", "0", null], ["Listed", "1", null]],
-      tracking: "Tracking on", checked: "Last checked Today 04:05",
-    }],
-    ["not seeded yet", { seeded: false, counts: null, last_checked_at: null, next_check_at: null }, {
-      counts: null, tracking: "Tracking on", checked: "Not checked yet",
-    }],
-    ["not reachable", { reachable: false, seeded: false, counts: null, last_checked_at: null }, {
-      counts: null, tracking: "Tracking on", checked: "Not reachable",
-    }],
+describe("checkedLine", () => {
+  it.each<[string, Partial<LeakRosterRow>, string]>([
+    ["checked today", {}, "Checked today 04:05"],
+    ["checked yesterday", { last_checked_at: "2026-11-26T22:00:00Z" }, "Checked yesterday 22:00"],
+    ["checked earlier", { last_checked_at: "2026-11-20T09:00:00Z" }, "Checked 20 Nov 09:00"],
+    ["never checked, next one tonight", { last_checked_at: null }, "Next check tonight"],
+    ["never checked, nothing planned", { last_checked_at: null, next_check_at: null }, "Not checked yet"],
+    ["not reachable", { reachable: false }, "Not reachable"],
   ])("%s", (_label, over, want) => {
-    expect(headerFacts(row(over), NOW, UTC)).toEqual(want);
+    expect(checkedLine(row(over), NOW, UTC)).toBe(want);
+  });
+});
+
+describe("checkedAt", () => {
+  it.each<[string | null, string, string | null]>([
+    ["2026-11-27T04:05:00Z", UTC, "Checked today 04:05"],
+    ["2026-11-26T21:12:00Z", TOKYO, "Checked today 06:12"],
+    ["2026-11-20T09:00:00Z", UTC, "Checked 20 Nov 09:00"],
+    [null, UTC, null],
+    ["soon", UTC, null],
+  ])("%s in %s → %s", (iso, tz, want) => {
+    expect(checkedAt(iso, NOW, tz)).toBe(want);
+  });
+});
+
+describe("seededCounts", () => {
+  it.each<[string, Partial<LeakRosterRow> | undefined, LeakCounts | null]>([
+    ["seeded with counts", {}, MIA_COUNTS],
+    ["not seeded hides counts the service already sent", { seeded: false }, null],
+    ["seeded without counts", { counts: null }, null],
+    ["no row", undefined, null],
+  ])("%s", (_label, over, want) => {
+    expect(seededCounts(over && row(over))).toEqual(want);
+  });
+});
+
+describe("pageMeta", () => {
+  it.each<[string, Partial<LeakRosterRow>[], string, string | null]>([
+    ["latest check today, earliest next search as a weekday", [{ next_check_at: "2026-12-02T04:00:00Z" }, { last_checked_at: "2026-11-27T06:10:00Z", next_check_at: "2026-12-03T04:00:00Z" },
+      { next_check_at: "2026-11-30T04:00:00Z" }], UTC, "Last checked 06:10 · Next full search Mon"],
+    ["next search tomorrow", [{}], UTC, "Last checked 04:05 · Next full search tomorrow"],
+    ["next search later today", [{ next_check_at: "2026-11-27T20:00:00Z" }], UTC, "Last checked 04:05 · Next full search today"],
+    ["next search over a week out", [{ next_check_at: "2026-12-10T04:00:00Z" }], UTC, "Last checked 04:05 · Next full search 10 Dec"],
+    ["last check on an earlier day", [{ last_checked_at: "2026-11-25T08:00:00Z", next_check_at: null }], UTC, "Last checked 25 Nov 08:00"],
+    ["in the viewer's zone", [{ last_checked_at: "2026-11-26T21:12:00Z", next_check_at: null }], TOKYO, "Last checked 06:12"],
+    ["nothing checked or planned", [{ last_checked_at: null, next_check_at: null }], UTC, null],
+    ["no rows", [], UTC, null],
+  ])("%s", (_label, overs, tz, want) => {
+    expect(pageMeta(overs.map((o) => row(o)), NOW, tz)).toBe(want);
+  });
+});
+
+describe("pillTotal", () => {
+  it("adds the five pills, not the derived counts", () => {
+    expect(pillTotal(MIA_COUNTS)).toBe(4);
+    expect(pillTotal(ZERO)).toBe(0);
+  });
+});
+
+describe("totalCounts", () => {
+  it("sums the Creators that have counts", () => {
+    expect(totalCounts([MIA_COUNTS, null, MIA_COUNTS])).toEqual({
+      cached: 2, came_back_30d: 2, found_on_first_scan: 6, gone: 0, listed: 2, live: 2, new_today: 2, not_checked: 2,
+    });
+  });
+  it("is null when no Creator has counts", () => {
+    expect(totalCounts([null])).toBeNull();
+    expect(totalCounts([])).toBeNull();
+  });
+});
+
+describe("weekSums", () => {
+  it.each<[string, Partial<LeakRosterRow>[], { new: number; gone: number }]>([
+    ["seeded rows add up", [{}, { this_week: { ...WEEK, new: 2, gone: 3 } }], { new: 3, gone: 3 }],
+    ["unseeded rows and missing weeks add nothing", [{ seeded: false, this_week: { ...WEEK, gone: 4 } }, { this_week: null }], { new: 0, gone: 0 }],
+    ["no rows", [], { new: 0, gone: 0 }],
+  ])("%s", (_label, overs, want) => {
+    expect(weekSums(overs.map((o) => row(o)))).toEqual(want);
+  });
+});
+
+describe("stripCells", () => {
+  const cells = (rows: Partial<LeakRosterRow>[], scope: "creator" | "all") => {
+    const all = rows.map((o) => row(o));
+    return stripCells(totalCounts(all.map(seededCounts)), weekSums(all), scope)?.map((c) => [c.label, c.value, c.sub]);
+  };
+  it.each<[string, Partial<LeakRosterRow>[], "creator" | "all", (string | number | null)[][] | undefined]>([
+    ["the creator golden: Up now counts cached too", [{}], "creator", [
+      ["New today", 1, null], ["Came back", 1, "In the last 30 days"], ["Gone this week", 0, "0 gone in total"],
+      ["Up now", 2, "1 only in Google's cache"]]],
+    ["no cached Leak drops the sub", [{ counts: { ...MIA_COUNTS, cached: 0 } }], "creator", [
+      ["New today", 1, null], ["Came back", 1, "In the last 30 days"], ["Gone this week", 0, "0 gone in total"], ["Up now", 1, null]]],
+    ["gone this week from the week, total from counts", [{ this_week: { ...WEEK, gone: 2 }, counts: { ...MIA_COUNTS, gone: 5 } }], "creator", [
+      ["New today", 1, null], ["Came back", 1, "In the last 30 days"], ["Gone this week", 2, "5 gone in total"],
+      ["Up now", 2, "1 only in Google's cache"]]],
+    ["first scan only", [{ counts: { ...ZERO, live: 3, listed: 1, found_on_first_scan: 4 }, this_week: { ...WEEK, new: 0, first_scan: 4 } }], "creator", [
+      ["Found on first scan", 4, null], ["Came back", 0, "In the last 30 days"], ["Gone this week", 0, "0 gone in total"], ["Up now", 3, null]]],
+    ["All Models never says first scan", [{ counts: { ...ZERO, live: 3, found_on_first_scan: 3 }, this_week: { ...WEEK, new: 0 } }], "all", [
+      ["New today", 0, null], ["Came back", 0, "In the last 30 days"], ["Gone this week", 0, "0 gone in total"], ["Up now", 3, null]]],
+    ["All Models sums seeded rows only", [{}, { counts: { ...MIA_COUNTS, live: 4, cached: 2, gone: 3 }, this_week: { ...WEEK, gone: 1 } },
+      { seeded: false }], "all", [
+      ["New today", 2, null], ["Came back", 2, "In the last 30 days"], ["Gone this week", 1, "3 gone in total"],
+      ["Up now", 8, "3 only in Google's cache"]]],
+    ["no week read counts zero gone this week", [{ this_week: null }], "creator", [
+      ["New today", 1, null], ["Came back", 1, "In the last 30 days"], ["Gone this week", 0, "0 gone in total"],
+      ["Up now", 2, "1 only in Google's cache"]]],
+    ["not seeded yet", [{ seeded: false }], "creator", undefined],
+    ["no counts", [{ counts: null }], "all", undefined],
+  ])("%s", (_label, rows, scope, want) => {
+    expect(cells(rows, scope)).toEqual(want);
   });
 });

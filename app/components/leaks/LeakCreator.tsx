@@ -1,35 +1,56 @@
 "use client";
 
 import { useState } from "react";
+import { PauseCircle, TriangleAlert } from "lucide-react";
 
+import { AccountAvatarPicture, type AvatarAccount } from "@/components/ui/AccountAvatarPicture";
 import { TableSkeleton } from "@/components/ui/Skeleton";
-import { EmptyState, IfButton, IfSegmented } from "@/components/ui/infloww";
+import { EmptyState, IfButton } from "@/components/ui/infloww";
+import { cn } from "@/lib/utils";
 
-import { leakKeys } from "./leakKeys";
 import { DeleteWatch } from "./DeleteWatch";
 import { IdentityForm, type IdentityStart } from "./IdentityForm";
+import { laneAlert } from "./leakCoverage";
 import { LeakCoverageSection } from "./LeakCoverageSection";
-import { LeakPages } from "./LeakList";
-import { NO_PREVIEWS, previewTiles } from "./leakPreview";
-import { PreviewGrid } from "./LeakPreviewTiles";
-import { useLeakPages, useRefreshCheck } from "./leakRead";
+import { LeakCreatorViews, type LeakViewMode } from "./LeakCreatorViews";
+import { useRefreshCheck } from "./leakRead";
+import { listCounts, loadedLeaks } from "./leakTable";
 import { RefreshButton } from "./RefreshButton";
-import { headerFacts, NOT_CHECKED, NOT_TRACKED, PAUSED, pausedLabel, viewerZone, type Leak, type LeakPage, type LeakRosterRow } from "./leakView";
+import {
+  checkedAt, checkedLine, NOT_CHECKED, NOT_TRACKED, PAUSED, pausedLabel, seededCounts, stripCells, viewerZone, weekSums, type LeakRosterRow,
+} from "./leakView";
+import { LeakStrip } from "./LeakStrip";
+import { OtherHandles } from "./OtherHandles";
 import { RemovalArea } from "./RemovalArea";
 import { TrackingSwitch } from "./TrackingSwitch";
 
+const NOTICE = {
+  paused: { Icon: PauseCircle, tile: "bg-warn/15 text-warn" },
+  failed: { Icon: TriangleAlert, tile: "bg-err/15 text-err" },
+} as const;
+
+function LeakNotice({ tone, text }: { tone: keyof typeof NOTICE; text: string }) {
+  const { Icon, tile } = NOTICE[tone];
+  return (
+    <div role="note" data-notice={tone} className="flex min-w-0 items-center gap-3 rounded-[12px] bg-bg-elev-1 px-5 py-3 max-md:px-4">
+      <span className={cn("grid h-8 w-8 shrink-0 place-items-center rounded-[8px]", tile)}>
+        <Icon className="h-4 w-4" aria-hidden />
+      </span>
+      <p className="min-w-0 break-words text-[14px] text-fg">{text}</p>
+    </div>
+  );
+}
+
 const EMPTY: IdentityStart = { username: "", verified: false, display_name: "" };
 
-export type LeakViewMode = "list" | "google";
+export const SAVED = "Saved. Takes effect on the next check.";
 
-const VIEWS: { value: LeakViewMode; label: string }[] = [{ value: "list", label: "List" }, { value: "google", label: "Google" }];
-
-export function LeakCreator({ creatorId, scopeAccountId, name, canWrite, brand, previews, view, onView, row, onDeleted }: {
+export function LeakCreator({ creatorId, scopeAccountId, name, account, canWrite, previews, view, onView, row, onDeleted }: {
   creatorId: string;
   scopeAccountId: string | null;
   name: string;
+  account: AvatarAccount;
   canWrite: boolean;
-  brand: string | null;
   previews: boolean;
   view: LeakViewMode;
   onView: (view: LeakViewMode) => void;
@@ -37,9 +58,7 @@ export function LeakCreator({ creatorId, scopeAccountId, name, canWrite, brand, 
   onDeleted: () => void;
 }) {
   const { watch, checking, expired, queued } = useRefreshCheck(creatorId, scopeAccountId);
-  const google = useLeakPages<LeakPage>(leakKeys.google(creatorId, scopeAccountId), `/admin/leaks/watches/${creatorId}?preview=1`, scopeAccountId,
-    previews && view === "google");
-  const [editing, setEditing] = useState(false);
+  const [editing, setEditing] = useState<false | "identity" | "aliases">(false);
 
   if (watch.isPending) return <TableSkeleton rows={3} />;
   const w = watch.data?.pages[0];
@@ -47,13 +66,11 @@ export function LeakCreator({ creatorId, scopeAccountId, name, canWrite, brand, 
   const close = () => setEditing(false);
   const now = new Date();
   const tz = viewerZone();
-  const facts = row && headerFacts(row, now, tz);
+  const counts = listCounts(seededCounts(row), loadedLeaks(watch.data?.pages), watch.hasNextPage, now, tz);
+  const cells = row ? stripCells(counts, weekSums([row]), "creator") : null;
+  const checked = row ? checkedLine(row, now, tz) : checkedAt(w.last_checked_at, now, tz) ?? NOT_CHECKED;
+  const alert = laneAlert(w.lanes, now);
   const paused = row ? pausedLabel(row, now, tz) : w.this_week?.state === "paused" ? PAUSED : null;
-  const grid = (leaks: Leak[], more: boolean) => {
-    const tiles = previewTiles(leaks, previews, creatorId, now, tz);
-    if (tiles.length) return <PreviewGrid label={`${name} Google previews`} tiles={tiles} scopeAccountId={scopeAccountId} />;
-    return more ? null : <p className="text-[14px] text-muted">{NO_PREVIEWS}</p>;
-  };
   if (editing && canWrite) {
     return (
       <section aria-label={name}>
@@ -64,66 +81,61 @@ export function LeakCreator({ creatorId, scopeAccountId, name, canWrite, brand, 
           scopeAccountId={scopeAccountId}
           start={(w.tracked ? w.identity : w.suggested) ?? EMPTY}
           trimmed={w.lanes?.find((l) => l.lane === "google_full")?.trimmed ?? []}
+          focus={editing === "aliases" ? "aliases" : undefined}
           onDone={close}
           onCancel={close}
         />
       </section>
     );
   }
+  const handle = w.tracked && w.identity?.username ? `@${w.identity.username}` : null;
   return (
-    <section aria-label={name}>
-      <h2 className="text-[16px] font-medium text-fg">{name}</h2>
+    <section aria-label={name} className="flex min-w-0 flex-col gap-4">
+      <header className="flex min-w-0 items-center gap-3">
+        <span className="block h-10 w-10 shrink-0 overflow-hidden rounded-[6px]">
+          <AccountAvatarPicture account={account} letters={1} initialClassName="text-base font-semibold" />
+        </span>
+        <div className="min-w-0">
+          <h2 className="truncate text-[18px] font-medium text-fg">{name}</h2>
+          {w.tracked && w.identity && (
+            <p className="truncate text-[14px] text-fg-dim">{handle ? `${handle} · ${checked}` : checked}</p>
+          )}
+        </div>
+      </header>
       {w.tracked && w.identity ? (
         <>
-          <p className="mt-1 text-[14px] text-muted">
-            @{w.identity.username}{w.identity.verified ? " · verified" : ""} · {facts ? `${facts.tracking} · ${facts.checked}` : NOT_CHECKED}
-          </p>
-          {facts?.counts && (
-            <dl aria-label="Counts" className="mt-3 flex flex-wrap gap-x-6 gap-y-2">
-              {facts.counts.map(([label, value, note]) => (
-                <div key={label} className="flex flex-col">
-                  <dt className="text-[13px] text-muted">{label}</dt>
-                  <dd className="text-[18px] font-medium text-fg">{value}{note && <span className="ml-1 text-[13px] font-normal text-muted">{note}</span>}</dd>
-                </div>
-              ))}
-            </dl>
-          )}
-          <RemovalArea creatorId={creatorId} scopeAccountId={scopeAccountId} removal={w.removal} offer={w.offer} />
-          {!w.synced && (
-            <p role="status" className="mt-1 text-[14px] text-muted">
-              Saved. It reaches {brand || "the removal service"} on the next sync.
-            </p>
-          )}
-          <TrackingSwitch creatorId={creatorId} scopeAccountId={scopeAccountId} on={w.identity.on} paused={paused} canWrite={canWrite} />
-          {canWrite && w.synced && w.identity.on && !paused && (
-            <RefreshButton key={creatorId} creatorId={creatorId} scopeAccountId={scopeAccountId}
-              nextRefreshAt={w.next_refresh_at} pending={checking} onQueued={queued}
-              expired={expired} onReadRetry={() => { void watch.refetch(); }} />
-          )}
-          {canWrite && (
-            <div>
-              <IfButton variant="link" className="mt-2" onClick={() => setEditing(true)}>Edit identity</IfButton>
-              <DeleteWatch creatorId={creatorId} scopeAccountId={scopeAccountId} name={name} brand={brand} onDeleted={onDeleted} />
+          {paused && <LeakNotice tone="paused" text={paused} />}
+          {alert && <LeakNotice tone="failed" text={alert} />}
+          {!w.synced && <p role="status" className="text-[14px] text-muted">{SAVED}</p>}
+          {cells && <LeakStrip cells={cells} />}
+          <RemovalArea creatorId={creatorId} scopeAccountId={scopeAccountId} name={name} removal={w.removal} offer={w.offer} />
+          <LeakCreatorViews creatorId={creatorId} scopeAccountId={scopeAccountId} name={name} previews={previews}
+            view={view} onView={onView} watch={watch} counts={counts} />
+          <OtherHandles identity={w.identity} canWrite={canWrite} onAdd={() => setEditing("aliases")} />
+          <details aria-label="Settings" className="min-w-0 rounded-[12px] bg-bg-elev-1 px-5 py-3 text-[14px]">
+            <summary className="cursor-pointer font-medium text-fg">Settings</summary>
+            {w.lanes && <LeakCoverageSection lanes={w.lanes} />}
+            <div className="mt-4">
+              <TrackingSwitch creatorId={creatorId} scopeAccountId={scopeAccountId} on={w.identity.on} paused={paused} canWrite={canWrite} />
             </div>
-          )}
-          {w.lanes && <LeakCoverageSection lanes={w.lanes} />}
-          <div className="mt-4">
-            <IfSegmented aria-label="Leak view" options={VIEWS} value={view} onChange={onView} className="mb-3" />
-            {view === "google" && !previews ? <LeakPages query={watch} render={grid} />
-              : view === "google" ? (
-                google.isPending ? <TableSkeleton rows={2} />
-                  : google.data ? <LeakPages query={google} render={grid} />
-                  : <EmptyState kind="error" className="mt-12" text="Couldn't load the Google previews." onRetry={() => void google.refetch()} />
-              ) : (
-              <LeakPages label={`${name} Leaks`} query={watch} />
+            {canWrite && w.synced && w.identity.on && !paused && (
+              <RefreshButton key={creatorId} creatorId={creatorId} scopeAccountId={scopeAccountId}
+                nextRefreshAt={w.next_refresh_at} pending={checking} onQueued={queued}
+                expired={expired} onReadRetry={() => { void watch.refetch(); }} />
             )}
-          </div>
+            {canWrite && (
+              <div>
+                <IfButton variant="link" className="mt-2" onClick={() => setEditing("identity")}>Edit identity</IfButton>
+                <DeleteWatch creatorId={creatorId} scopeAccountId={scopeAccountId} name={name} onDeleted={onDeleted} />
+              </div>
+            )}
+          </details>
         </>
       ) : (
-        <>
-          <p className="mt-1 text-[14px] text-muted">{NOT_TRACKED}</p>
-          {canWrite && <IfButton variant="primary" className="mt-3" onClick={() => setEditing(true)}>Track this Creator</IfButton>}
-        </>
+        <div>
+          <p className="text-[14px] text-muted">{NOT_TRACKED}</p>
+          {canWrite && <IfButton variant="primary" className="mt-3" onClick={() => setEditing("identity")}>Track this Creator</IfButton>}
+        </div>
       )}
     </section>
   );

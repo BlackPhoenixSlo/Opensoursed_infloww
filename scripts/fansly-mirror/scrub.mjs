@@ -114,7 +114,7 @@ const shortTextRule = (parent, t) => {
   const keep = SHORT_TEXT_TAILS.get(textKey(elementPath(parent)));
   return keep ? (keep.includes(t) ? "ui" : "list") : undefined;
 };
-const SHORT_UI_TEXT = new Set(["Tracking Links", "Creator Dashboard"]);
+const SHORT_UI_TEXT = new Set(["Tracking Links", "Creator Dashboard", "Contact Support", "New Album", "Reorder Albums", "Create Album", "Promotion Price", "Discounted Price", "Month Subscription", "Display Name"]);
 const isLongText = (t) => t.length >= 20 || t.split(/\s+/).filter((w) => /\p{L}/u.test(w)).length >= 3;
 const elementPath = (el) => {
   const parts = [];

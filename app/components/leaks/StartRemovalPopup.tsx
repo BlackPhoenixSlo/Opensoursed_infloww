@@ -2,18 +2,21 @@
 
 import { useEffect, useReducer, useRef } from "react";
 import { useQuery } from "@tanstack/react-query";
+import { Mail } from "lucide-react";
 
 import { TableSkeleton } from "@/components/ui/Skeleton";
-import { IfModal, ifButtonClass } from "@/components/ui/infloww";
+import { IfButton, IfModal, ifButtonClass } from "@/components/ui/infloww";
 import { useMediaQuery } from "@/hooks/useMediaQuery";
 import { relay, RelayError } from "@/lib/relay";
 
 import { leakKeys } from "./leakKeys";
 import { dayLabel, viewerZone } from "./leakView";
 import { PopupOverlay } from "./PopupOverlayLayer";
-import { SCENE_LABEL, type OfferVideo, type SceneKind, type Scenes } from "./popupOverlay";
+import type { OfferVideo, Scenes } from "./popupOverlay";
 import { PLAYER_START, playerReducer, playerView } from "./popupPlayer";
-import { leadLine, type RemovalOffer } from "./removalOffer";
+import {
+  foundLine, leadLine, MESSAGE_TEAM, NOT_NOW, POPUP_BODY, POPUP_HELP, popupTitle, type FoundCounts, type RemovalOffer,
+} from "./removalOffer";
 
 export type OfferRead = {
   offer: RemovalOffer;
@@ -21,13 +24,11 @@ export type OfferRead = {
   video: OfferVideo | null;
   scenes: Scenes;
   last_checked_at: string | null;
+  counts: FoundCounts | null;
 };
 
 const PHONE = "(max-width: 639px)";
 const REDUCED = "(prefers-reduced-motion: reduce)";
-
-export const popupTitle = (brand: string) => `Start removal with ${brand}`;
-export const contactLabel = (brand: string) => `Contact ${brand}`;
 
 const part = (scopeAccountId: string | null, name: "video" | "poster" | "captions") =>
   `/admin/leaks/offer-video/${name}${scopeAccountId ? `?account_id=${encodeURIComponent(scopeAccountId)}` : ""}`;
@@ -81,28 +82,25 @@ function Player({ scopeAccountId, video, scenes, offer }: {
 function Results({ read }: { read: OfferRead }) {
   const now = new Date();
   const checked = read.last_checked_at && dayLabel(read.last_checked_at, now, viewerZone());
-  const kinds = Object.keys(SCENE_LABEL) as SceneKind[];
+  const found = read.counts && foundLine(read.counts);
   return (
-    <section data-section="results" aria-label="Results" className="mt-4 rounded-[8px] border border-border p-4">
-      <p className="text-[16px] font-medium text-fg">{leadLine(read.offer)}</p>
-      <ul className="mt-2 flex flex-col gap-1 text-[13px] text-muted">
-        {kinds.map((k) => (
-          <li key={k}>
-            {`${SCENE_LABEL[k]}: ${read.scenes[k].length}`}
-            {read.scenes[k].length > 0 && ` · ${read.scenes[k].map((l) => `${l.leak_site} — ${l.title}`).join(" · ")}`}
-          </li>
-        ))}
-      </ul>
+    <section data-section="results" aria-label="Results" className="mt-4">
+      <p className="text-[18px] text-fg">
+        {found ? <><span className="font-semibold">{found[0]}</span>, {found[1]}</> : leadLine(read.offer)}
+      </p>
+      <p className="mt-2 text-[14px] text-fg-dim">{POPUP_BODY}</p>
       <p className="mt-2 text-[13px] text-muted">{checked ? `Last checked ${checked}` : "Not checked yet"}</p>
     </section>
   );
 }
 
-export function StartRemovalPopup({ creatorId, scopeAccountId, offer, onClose }: {
+export function StartRemovalPopup({ creatorId, scopeAccountId, name, offer, onClose, onNotNow }: {
   creatorId: string;
   scopeAccountId: string | null;
+  name: string;
   offer: RemovalOffer;
   onClose: () => void;
+  onNotNow: () => void;
 }) {
   const read = useQuery<OfferRead>({
     queryKey: leakKeys.offer(creatorId, scopeAccountId),
@@ -116,14 +114,20 @@ export function StartRemovalPopup({ creatorId, scopeAccountId, offer, onClose }:
     if (refused) onClose();
   }, [refused, onClose]);
   const shown = read.data?.offer ?? offer;
-  const contact = (
-    <a href={shown.contact_url} target="_blank" rel="noopener noreferrer" referrerPolicy="no-referrer"
-      className={ifButtonClass("primary")}>
-      {contactLabel(shown.brand)}
-    </a>
+  const actions = (
+    <div className="flex w-full flex-col items-start gap-2">
+      <div className="flex flex-wrap items-center gap-2">
+        <a href={shown.contact_url} target="_blank" rel="noopener noreferrer" referrerPolicy="no-referrer"
+          className={ifButtonClass("primary")}>
+          <Mail className="h-4 w-4" aria-hidden />{MESSAGE_TEAM}
+        </a>
+        <IfButton onClick={onNotNow}>{NOT_NOW}</IfButton>
+      </div>
+      <p className="text-[13px] text-muted">{POPUP_HELP}</p>
+    </div>
   );
   return (
-    <IfModal title={popupTitle(shown.brand)} width={720} size="editor" onClose={onClose} footer={contact}>
+    <IfModal title={popupTitle(name)} width={720} size="editor" onClose={onClose} footer={actions}>
       {read.data ? (
         <>
           <Player scopeAccountId={scopeAccountId} video={read.data.video} scenes={read.data.scenes} offer={read.data.offer} />

@@ -110,7 +110,7 @@ describe("fansly-mirror generator on the clean fixture capture", () => {
     expect(r.stderr).toBe("");
     expect(r.status).toBe(0);
     expect(filesUnder(path.join(t.out, "pages"))).toEqual(PAGES);
-    expect(fs.readFileSync(path.join(t.out, "NOTICE.md"), "utf8")).toMatch(/Never-public/);
+    expect(fs.readFileSync(path.join(t.out, "NOTICE.md"), "utf8")).toMatch(/Ships to every target, public included/);
     expect(fs.existsSync(path.join(t.out, "pages/creator/coperformers/detail.html"))).toBe(false);
     expect(r.stdout).toMatch(/^  messages: 2$/m);
     expect(r.stdout).toMatch(/^  statistics: 2$/m);
@@ -147,7 +147,7 @@ describe("fansly-mirror generator on the clean fixture capture", () => {
     const state = t.page("tracking-links/state-create-link.html");
     expect(state).toContain('<div class="cdk-overlay-backdrop"><a class="oi-state-backdrop" href="/fansly-manager/tracking-links" target="_top" aria-label="Close"></a></div>');
     expect(state).toContain('<button class="btn"><a class="oi-state-link" href="/fansly-manager/tracking-links" target="_top" aria-label="Close"></a>Cancel</button>');
-    expect(state).toContain('<button class="btn solid">Create</button>');
+    expect(state).toContain('<button class="btn solid"><a class="oi-state-link" href="/fansly-manager/tracking-links" target="_top" aria-label="Close"></a>Create</button>');
     expect(state).toContain('<button class="btn create-link"><a class="oi-state-link" href="/fansly-manager/tracking-links" target="_top" aria-label="Toggle"></a>Create link</button>');
   });
 
@@ -1492,6 +1492,22 @@ describe("fansly-mirror States on Fansly's own modal and dropdown markup", () =>
     expect(state).toContain('<button class="btn v2 text creator-modal-close"><a class="oi-state-link" href="/fansly-manager/tracking-links" target="_top" aria-label="Close"></a>Close</button>');
     expect(state).not.toMatch(/<body><a class="oi-state-backdrop"/);
     expect(state).toContain(".back-drop:has(> .oi-state-backdrop){isolation:isolate}.back-drop > .oi-state-backdrop{z-index:-1}");
+  });
+
+  const EDIT_PROFILE = '<div class="xdModal back-drop"><div class="modal-content"><div class="modal-header"><div class="modal-header-title">Edit profile</div><i class="fa-fw fal fa-xmark blue-1-hover-only pointer hover-effect"></i></div><div class="modal-body"><div class="btn upgrade">Upgrade</div></div><div class="modal-footer"><div class="btn large">Cancel</div><div class="btn solid-blue save-changes large">Save</div><div class="btn solid-blue">Create Album</div></div></div></div>';
+  const CLOSE_LINK = '<a class="oi-state-link" href="/fansly-manager/tracking-links" target="_top" aria-label="Close"></a>';
+  it.each([
+    ["a div.btn Cancel", `<div class="btn large">${CLOSE_LINK}Cancel</div>`],
+    ["a div.btn Save", `<div class="btn solid-blue save-changes large">${CLOSE_LINK}Save</div>`],
+    ["an icon-only i.fa-xmark", `<i class="fa-fw fal fa-xmark blue-1-hover-only pointer hover-effect">${CLOSE_LINK}</i>`],
+    ["any footer button", `<div class="btn solid-blue">${CLOSE_LINK}Create Album</div>`],
+    ["but not a div.btn Upgrade", '<div class="btn upgrade">Upgrade</div>'],
+  ])("wires a modal State's closers back to the parent: %s", (_name, want) => {
+    const t = setup();
+    parentWith(t, MORE);
+    addState(t, "item-edit", "div.dropdown-item.item-edit", MORE, EDIT_PROFILE);
+    generated(t);
+    expect(t.page("tracking-links/state-item-edit.html")).toContain(want);
   });
 
   it("wires a State's opener into a sibling State that shows it, not only into the parent", () => {

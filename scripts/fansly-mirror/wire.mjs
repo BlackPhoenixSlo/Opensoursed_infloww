@@ -36,6 +36,10 @@ const BASE = `(?:[a-zA-Z][\\w-]*${SIMPLE}*|${SIMPLE}+)`;
 const COMPOUND = `${BASE}(?::has\\((?:> )?${BASE}\\))?`;
 export const OPENER_FORM = new RegExp(`^${COMPOUND}(?:(?: | > )${COMPOUND})*$`);
 const CLOSE = /^(?:close|cancel|×|done)$/i;
+const MODAL_CLOSE = /^(?:close|cancel|×|done|save|save changes|confirm|apply|ok|submit|create|update)$/i;
+const MODAL = ".cdk-overlay-container, .back-drop, [role=dialog], .modal-header, .modal-footer, .modal-content";
+const BUTTON = "button, [role=button]";
+const ICON = "i.fa-xmark, i.fa-times, svg.fa-xmark, svg.fa-times, [class*=close]";
 const HTML_NS = "http://www.w3.org/1999/xhtml";
 const NO_CHILDREN = new Set(["img", "input", "br", "hr", "wbr", "col", "textarea", "select"]);
 
@@ -43,9 +47,12 @@ export function stateWires(parentDoc, stateDoc, opener, toState, toParent) {
   const open = parentDoc.querySelector(opener);
   if (!open) return null;
   const overlay = stateDoc.querySelector(".cdk-overlay-container") || stateDoc.body;
-  const isClose = (b) => CLOSE.test(b.textContent.trim()) || CLOSE.test((b.getAttribute("aria-label") || "").trim());
+  const labelled = (b, re) => re.test(b.textContent.trim()) || re.test((b.getAttribute("aria-label") || "").trim());
+  const isClose = (b) => (b.matches(BUTTON) && labelled(b, CLOSE)) || (b.closest(MODAL) && (labelled(b, MODAL_CLOSE) || (b.matches(ICON) && !b.textContent.trim()) || (b.closest(".modal-footer") && b.matches(`${BUTTON}, .btn`))));
   const toggle = stateDoc.querySelector(opener);
-  const closes = [...overlay.querySelectorAll("button, [role=button]")].filter((b) => b !== toggle && isClose(b));
+  const near = (a, b) => a && (a.contains(b) || b.contains(a));
+  const found = [...overlay.querySelectorAll(`${BUTTON}, .btn, ${ICON}`)].filter((b) => !near(toggle, b) && isClose(b));
+  const closes = found.filter((b) => !found.some((o) => o !== b && o.contains(b)));
   return {
     parent: [[open, "oi-state-link", toState, "Open"]],
     state: [

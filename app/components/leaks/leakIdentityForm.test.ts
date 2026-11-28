@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import {
-  ALIAS_LANE_LABEL, aliasLane, BANNED_ALIASES, buildPayload, canSubmit, INITIAL_FORM, isTrimmed, leakIdentityFormReducer,
+  ALIAS_LANE_LABEL, aliasLane, BANNED_ALIASES, buildPayload, canSubmit, handleChips, INITIAL_FORM, isTrimmed, leakIdentityFormReducer,
   TRIMMED_NOTE, validate,
   type Action, type LeakIdentityForm,
 } from "./leakIdentityForm";
@@ -161,5 +161,24 @@ describe("isTrimmed", () => {
 
   it("never says next full search", () => {
     expect(TRIMMED_NOTE.toLowerCase()).not.toContain("next full search");
+  });
+});
+
+describe("handleChips", () => {
+  it.each<[string, Parameters<typeof handleChips>[0], string[]]>([
+    ["nothing saved", { aliases: [], instagram: null, x: null }, []],
+    ["fields missing", {}, []],
+    ["blank strings are not handles", { aliases: ["  "], instagram: " ", x: "" }, []],
+    ["Instagram, X, then aliases in order", { aliases: ["Mia V", "miavale.tt"], instagram: "mia.vale", x: "miavale" },
+      ["Instagram @mia.vale", "X @miavale", "Mia V", "miavale.tt"]],
+    ["a saved @ is not doubled", { instagram: "@mia.vale", x: "@@miavale" }, ["Instagram @mia.vale", "X @miavale"]],
+    ["aliases only", { aliases: ["Mia V"] }, ["Mia V"]],
+  ])("%s", (_label, identity, want) => {
+    expect(handleChips(identity).map((c) => c.label)).toEqual(want);
+  });
+
+  it("keys stay unique for repeated alias text", () => {
+    const keys = handleChips({ aliases: ["mia", "mia"], instagram: "mia", x: "mia" }).map((c) => c.key);
+    expect(new Set(keys).size).toBe(keys.length);
   });
 });

@@ -89,6 +89,11 @@ function note(lane: LeakLane): string | null {
   return REASON[lane.reason] ?? null;
 }
 
+export function laneAlert(lanes: LeakLane[] | null, now: Date): string | null {
+  const failed = lanes && laneRows(lanes, now).find((r) => r.tone === "failed");
+  return failed ? `${failed.label} failed${failed.note ? ` · ${failed.note}` : ""}` : null;
+}
+
 export function laneRows(lanes: LeakLane[], now: Date): LaneRow[] {
   const by = new Map(lanes.map((l) => [l.lane, l]));
   return LANE_ORDER.map((name) => {
@@ -122,33 +127,6 @@ export type LeakWeek = {
   came_back: number;
   gone: number;
 };
-
-export type WeekStrip = { new: number; cameBack: number; gone: number; firstRun: number; checked: number; partial: number; total: number };
-
-export function weekStrip(watches: { this_week: LeakWeek | null; paused: boolean; on: boolean }[]): WeekStrip | null {
-  if (!watches.some((w) => w.this_week)) return null;
-  const s: WeekStrip = { new: 0, cameBack: 0, gone: 0, firstRun: 0, checked: 0, partial: 0, total: 0 };
-  for (const { this_week: t, paused, on } of watches) {
-    if (t) {
-      s.new += t.new;
-      s.cameBack += t.came_back;
-      s.gone += t.gone;
-      s.firstRun += t.first_scan;
-    }
-    if (paused || !on || t?.state === "paused") continue;
-    s.total += 1;
-    if (t?.state === "complete") s.checked += 1;
-    if (t?.state === "partial" || t?.state === "coverage_reduced") s.partial += 1;
-  }
-  return s;
-}
-
-export function weekLine(s: WeekStrip): string {
-  const bits = [`${s.new} new this week`, `${s.cameBack} came back`, `${s.gone} gone`, `checked ${s.checked} of ${s.total}`];
-  if (s.partial) bits.push(`${s.partial} partial`);
-  if (s.firstRun) bits.push(`${s.firstRun} found on first scans`);
-  return bits.join(" · ");
-}
 
 export type DayMarker = "partial" | "reduced" | "pending" | "paused";
 

@@ -74,6 +74,24 @@ dark.py: in dark mode no screencast frame of the frame's box is light during loa
 readyState interactive; in light mode no frame is darker than the settled page and `bright-theme` is on; toggling the
 app theme light → dark → light flips `bright-theme` each time. Screenshots to `.scratch/fansly-mirror-check/dark/`.
 
+clickall.py clicks everything a user would take for clickable, on every page `routableFanslyPages()` lists (States included)
+and the four Built pages, at desktop 1440x900 and phone 390x844 (touch): `a`, `button`, `[role=button]`, `.btn`, checkboxes,
+radios, `select`, `[tabindex]` (not `-1`) and the outermost element with a `pointer` cursor, visible and reachable by the same
+`elementFromPoint` rule as render.py. A click is alive when within 600 ms the top or frame URL (fragment ignored) changes, the
+frame's visible elements or their boxes change, or a new page, file chooser or dialog opens (intercepted, not followed); else
+dead. Shared chrome is clicked once per viewport (signature: tag, classes, nearest landmark, label); controls inside a State's
+modal (`.cdk-overlay-container`, `.back-drop`, `[role=dialog]`, `.modal-*`) are clicked on every State. On Built pages it
+clicks only inside `main` and skips labels like delete/remove/send/post/pay/withdraw/sign out (`skipped-risky`). Labels go
+through `textKinds` like render.py's text; hits are written as `[redacted]`. Report to `.scratch/fansly-mirror-check/clickall/`
+(`report.json`, `report.md`); prints `clickables: N, alive: A, dead: D, skipped: S`. Exits 0 unless a request leaves
+localhost or the mirror sends a non-GET; `--strict-states` also fails on any dead control in a State's modal. `--jobs 4`
+browser processes, `--viewports desktop,phone`.
+
+    nice -n 10 venv/bin/python scripts/fansly-mirror-check/clickall.py --capture $X --plan $X/mirror_plan.json --strict-states
+
+The derived fixture's `messages/thread/state-edit-profile` is Fansly's Edit profile popup shape (`div.btn` Cancel and Save in
+`.modal-footer`, an icon-only `i.fa-xmark` in `.modal-header`), so `--strict-states` there proves the generator wires them.
+
 Negative controls, each a switch that must make its run fail (`...` = render.py's `--capture`/`--plan`):
 
     render.py ... --plant-remote-img   # a remote <img> planted in the first page

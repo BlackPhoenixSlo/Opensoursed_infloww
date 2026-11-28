@@ -147,3 +147,17 @@ export function isTrimmed(trimmed: LeakTrimmed[], field: "alias" | "instagram" |
   return v !== "" && trimmed.some((t) =>
     (field === "alias" ? t.field.startsWith("alias:") : t.field === field) && t.value.toLowerCase() === v);
 }
+
+export type HandleChip = { key: string; label: string };
+
+const at = (v: string) => `@${v.replace(/^@+/, "")}`;
+
+export function handleChips(identity: { aliases?: string[]; instagram?: string | null; x?: string | null }): HandleChip[] {
+  const ig = identity.instagram?.trim();
+  const x = identity.x?.trim();
+  return [
+    ...(ig ? [{ key: "instagram", label: `Instagram ${at(ig)}` }] : []),
+    ...(x ? [{ key: "x", label: `X ${at(x)}` }] : []),
+    ...(identity.aliases ?? []).map((a) => a.trim()).filter(Boolean).map((a, i) => ({ key: `alias:${i}`, label: a })),
+  ];
+}

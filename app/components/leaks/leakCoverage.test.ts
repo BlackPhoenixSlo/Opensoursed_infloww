@@ -4,14 +4,13 @@ import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 
 import {
-  DAY_MARKER_LABEL, dayMarker, FRESHNESS, LANE_ORDER, laneRows, rosterChips, skippedNames, weekLine, weekStrip,
-  type DayState, type LaneName, type LeakLane, type LeakWeek, type WeekStrip,
+  DAY_MARKER_LABEL, dayMarker, FRESHNESS, LANE_ORDER, laneAlert, laneRows, rosterChips, skippedNames,
+  type DayState, type LaneName, type LeakLane, type LeakWeek,
 } from "./leakCoverage";
 
 const V1 = join(__dirname, "..", "..", "..", "service", "tests", "fixtures", "leak_tracker_v1");
 const golden = (name: string) => JSON.parse(readFileSync(join(V1, `${name}.json`), "utf8")).response;
 const GOLDEN: LeakLane[] = golden("creator_one").lanes;
-const ROSTER: { this_week: LeakWeek; paused: boolean }[] = golden("creators").creators;
 
 const NOW = new Date("2026-11-27T12:00:00Z");
 const lane = (over: Partial<LeakLane> = {}): LeakLane => ({
@@ -122,53 +121,17 @@ describe("FRESHNESS", () => {
 const day = (over: Partial<LeakWeek> = {}): LeakWeek => ({
   since: "2026-11-21", state: "complete", new: 0, first_scan: 0, came_back: 0, gone: 0, ...over,
 });
-const watch = (week: LeakWeek | null, over: { paused?: boolean; on?: boolean } = {}) =>
-  ({ this_week: week, paused: false, on: true, ...over });
-const strip = (over: Partial<WeekStrip> = {}): WeekStrip =>
-  ({ new: 0, cameBack: 0, gone: 0, firstRun: 0, checked: 0, partial: 0, total: 0, ...over });
-
-describe("weekStrip", () => {
-  it("reads the service golden: a paused watch is outside the total", () => {
-    expect(weekStrip(ROSTER.map((c) => watch(c.this_week, { paused: c.paused })))).toEqual(strip({ new: 1, cameBack: 1, gone: 2, checked: 1, total: 1 }));
-  });
-
-  it.each<[string, ReturnType<typeof watch>[], WeekStrip | null]>([
-    ["nothing tracked", [], null],
-    ["no watch carries a week yet", [watch(null), watch(null, { paused: true })], null],
-    ["sums the week's counts", [watch(day({ new: 2, came_back: 1, gone: 3 })), watch(day({ new: 1, gone: 1 }))],
-      strip({ new: 3, cameBack: 1, gone: 4, checked: 2, total: 2 })],
-    ["first-run finds count apart from new", [watch(day({ first_scan: 12 })), watch(day({ new: 1, first_scan: 2 }))],
-      strip({ new: 1, firstRun: 14, checked: 2, total: 2 })],
-    ["a first-run watch still checking", [watch(day({ state: "pending", first_scan: 5 })), watch(day())],
-      strip({ firstRun: 5, checked: 1, total: 2 })],
-    ["pending watches are counted but not checked", [watch(day({ state: "pending" })), watch(day({ state: "pending" }))],
-      strip({ total: 2 })],
-    ["partial and reduced days are partial", [watch(day({ state: "partial", new: 1 })), watch(day({ state: "coverage_reduced" })),
-      watch(day())], strip({ new: 1, checked: 1, partial: 2, total: 3 })],
-    ["paused by the service, by the flag or switched off stay outside the total",
-      [watch(day({ state: "paused" })), watch(day(), { paused: true }), watch(null, { on: false }), watch(day())],
-      strip({ checked: 1, total: 1 })],
-    ["a watch with no day read yet is counted but not checked", [watch(null), watch(day())], strip({ checked: 1, total: 2 })],
-    ["a paused watch's counts still add to the sums", [watch(day({ state: "paused", new: 2, gone: 1, first_scan: 4 })),
-      watch(day({ new: 1 }), { paused: true }), watch(day({ came_back: 1 }), { on: false }), watch(day())],
-      strip({ new: 3, cameBack: 1, gone: 1, firstRun: 4, checked: 1, total: 1 })],
-  ])("%s", (_label, watches, want) => {
-    expect(weekStrip(watches)).toEqual(want);
-  });
-});
-
-describe("weekLine", () => {
-  it.each<[string, WeekStrip, string]>([
-    ["a quiet week", strip({ checked: 3, total: 3 }), "0 new this week · 0 came back · 0 gone · checked 3 of 3"],
-    ["the week's change", strip({ new: 2, cameBack: 1, gone: 4, checked: 2, total: 3 }),
-      "2 new this week · 1 came back · 4 gone · checked 2 of 3"],
-    ["partial when non-zero", strip({ checked: 1, partial: 2, total: 3 }), "0 new this week · 0 came back · 0 gone · checked 1 of 3 · 2 partial"],
-    ["first scans when non-zero", strip({ new: 1, firstRun: 14, checked: 2, total: 2 }),
-      "1 new this week · 0 came back · 0 gone · checked 2 of 2 · 14 found on first scans"],
-    ["both", strip({ firstRun: 5, partial: 1, total: 2 }),
-      "0 new this week · 0 came back · 0 gone · checked 0 of 2 · 1 partial · 5 found on first scans"],
-  ])("%s", (_label, s, want) => {
-    expect(weekLine(s)).toBe(want);
+describe("laneAlert", () => {
+  it.each<[string, LeakLane[] | null, string | null]>([
+    ["no lanes read", null, null],
+    ["all OK", [lane(), lane({ lane: "mega_lookup" })], null],
+    ["waiting is not a failure", [lane({ state: "waiting", reason: "cap_global" })], null],
+    ["a failed lane with a reason", [lane({ state: "failed", reason: "google_failed" })],
+      "Google full search failed · Google didn't load; no other search engine is used"],
+    ["a failed lane without a known reason", [lane({ lane: "mega_lookup", state: "failed", reason: "lane_failed" })], "Mega failed"],
+    ["the first failed lane in lane order", [lane({ state: "failed" }), lane({ lane: "origin_probe", state: "failed" })], "Link check failed"],
+  ])("%s", (_label, lanes, want) => {
+    expect(laneAlert(lanes, NOW)).toBe(want);
   });
 });
 

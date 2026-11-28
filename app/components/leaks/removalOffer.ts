@@ -1,3 +1,5 @@
+import { pillTotal, type LeakCounts, type LeakPill } from "./leakView";
+
 export type RemovalStatus = "none" | "unknown" | "pending" | "active" | "former";
 export type RemovalView = "offer" | "hidden" | "starting" | "track" | "past";
 
@@ -14,8 +16,16 @@ export type OfferAngle = "came_back" | "cached" | "live_30d" | "new_week" | "vis
 
 export type RemovalOffer = { brand: string; contact_url: string; angle: OfferAngle; n: number };
 
-export const OFFER_HEADING = "Removal help";
 export const CONTACT_CTA = "Contact us to start removal";
+export const CONTACT_HELP = "Opens a message to the Removal team";
+export const INACTIVE_BODY = "Removal is done personally by the Removal team. They check every Leak is correct with you first, "
+  + "then file and follow up each takedown. There is nothing to switch on here.";
+export const ACTIVE_TITLE = "Removal active — managed by the Removal team";
+export const ACTIVE_BODY = "They check each Leak, file the notices and follow up. Counts update after each daily check.";
+export const MESSAGE_TEAM = "Message the Removal team";
+export const POPUP_BODY = "These were found automatically by bots searching Google, Mega and pirate sites, so some may be wrong. "
+  + "The Removal team personally checks every Leak with you before any takedown is filed.";
+export const POPUP_HELP = "Opens a message to the Removal team. Nothing is filed until you agree.";
 export const NOT_NOW = "Not now";
 export const REMOVAL_STARTING = "Removal starting";
 export const NOTICES_NEVER = "Notices not updated yet";
@@ -29,8 +39,42 @@ const LEAD: Record<Exclude<OfferAngle, "clean">, (n: number) => string> = {
 };
 
 export const leadLine = (o: RemovalOffer): string =>
-  o.angle === "clean" ? `No live leaks found. ${o.brand} also handles removals if you need them.` : LEAD[o.angle](o.n);
+  o.angle === "clean" ? "No live leaks found. The Removal team also handles removals if you need them." : LEAD[o.angle](o.n);
 
-export const followLine = (brand: string) => `${brand} files removal notices and follows them up.`;
+export const firstName = (name: string) => name.trim().split(/\s+/)[0] || name;
+
+export const inactiveTitle = (name: string) => `Removal is not active for ${firstName(name)}`;
+
+export const popupTitle = (name: string) => `Start removal for ${name}`;
+
+export type FoundCounts = Pick<LeakCounts, LeakPill>;
+
+export function foundLine(c: FoundCounts): [string, string] {
+  const total = pillTotal(c);
+  return [`${total} ${total === 1 ? "Leak" : "Leaks"} found`, `${c.live} live`];
+}
+
+const TILE: [string, string][] = [
+  ["noticed", "Notices sent"], ["gone_after_notice", "Gone after notice"], ["live_after_notice", "Still up after notice"],
+  ["came_back_30d", "Came back"],
+];
+
+export const trackTiles = (counts: Record<string, number> | null): [string, number][] =>
+  counts ? TILE.filter(([k]) => typeof counts[k] === "number").map(([k, label]) => [label, counts[k]]) : [];
+
+export function removalSummary(rows: { name: string; service_status: RemovalStatus | null }[]): string | null {
+  const known = rows.filter((r) => r.service_status && r.service_status !== "unknown");
+  if (!known.length) return null;
+  const names = (s: RemovalStatus[]) => known.filter((r) => s.includes(r.service_status!)).map((r) => firstName(r.name)).join(", ");
+  const on = known.filter((r) => r.service_status === "active");
+  const starting = names(["pending"]);
+  const off = names(["none", "former"]);
+  return [
+    `Active for ${on.length} of ${known.length} ${known.length === 1 ? "Creator" : "Creators"}`
+      + `${on.length ? ` (${names(["active"])})` : ""}, managed by the Removal team.`,
+    starting && `Removal starting for ${starting}.`,
+    off && `Removal for ${off} starts only after you contact them.`,
+  ].filter(Boolean).join(" ");
+}
 
 export const hiddenUntil = (day: string) => `Removal offer hidden until ${day}.`;

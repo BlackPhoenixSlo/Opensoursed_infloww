@@ -1,5 +1,7 @@
 # Phase 01 — Never-public gates for the Fansly mirror
 
+**Status: superseded** (owner 2026-11-28: everything ships to public, mirrors included; ADR-0067 superseded).
+
 **Objective.** Before any Fansly mirror file reaches private main, `app/public/fansly-mirror` (and its `.tmp` stage, and a bare file of that name) is a Never-public path: public replay skips it, the public whole-tree gate and the demo base check reject it, `check-public-export.sh` refuses it, AE still ships it, and a planted-file proof shows all of that.
 
 ## Problem Statement

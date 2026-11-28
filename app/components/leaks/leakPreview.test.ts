@@ -64,7 +64,7 @@ describe("previewTiles", () => {
 
   it("previews off: media Leaks become text tiles with no thumb, page Leaks stay out", () => {
     const tiles = previewTiles([...CREATOR_LEAKS.map((l) => ({ ...l, preview: null })), media("b", null)], false, "acc-a", NOW, TZ);
-    expect(tiles.map((t) => [t.leakId, t.thumb, t.kind])).toEqual([["lk_0005", false, "media"], ["b", false, "media"]]);
+    expect(tiles.map((t) => [t.leakId, t.thumb, t.kind])).toEqual([["lk_0005", false, "Image set"], ["b", false, "Image set"]]);
     expect(tiles[0].seen).not.toContain("Google");
   });
 

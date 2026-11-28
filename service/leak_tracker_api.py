@@ -232,7 +232,7 @@ def _http(e: leak_tracker.Refused) -> HTTPException:
 
 SERVICE_FIELDS = ("seeded", "paused", "paused_since", "last_checked_at", "next_check_at", "next_refresh_at", "counts")
 UNKNOWN = {"seeded": False, "paused": False, "paused_since": None, "last_checked_at": None, "next_check_at": None,
-           "next_refresh_at": None, "counts": None, "this_week": None}
+           "next_refresh_at": None, "counts": None, "this_week": None, "service_status": None}
 
 
 COUNTS = ("live", "cached", "gone", "listed", "not_checked", "found_on_first_scan", "came_back_30d")
@@ -256,6 +256,15 @@ def _this_week(x: Any) -> dict[str, Any] | None:
             or not all(type(x.get(k)) is int for k in DAY_COUNTS):
         return None
     return {"since": x["since"], "state": x["state"], **{k: x[k] for k in DAY_COUNTS}}
+
+
+def _service_row(c: dict[str, Any]) -> dict[str, Any]:
+    counts = c.get("counts")
+    if isinstance(counts, dict) and type(counts.get("new_today")) is not int:
+        counts = {**counts, "new_today": 0}
+    status = c.get("service_status")
+    return {**{k: c.get(k) for k in SERVICE_FIELDS}, "counts": counts, "this_week": _this_week(c.get("this_week")),
+            "service_status": status if isinstance(status, str) and status in leak_removal.STATUSES else None}
 
 
 def _by_watch(body: Any) -> dict[str, dict[str, Any]]:
@@ -293,7 +302,7 @@ async def get_roster(request: Request) -> dict[str, Any]:
         rows.append({"account_id": aid, "name": name, "platform": w.platform, "username": w.username,
                      "display_name": w.display_name, "on": w.on, "synced": leak_tracker.watch_synced(w),
                      "reachable": copy is not None,
-                     **({**{k: c.get(k) for k in SERVICE_FIELDS}, "this_week": _this_week(c.get("this_week"))} if c else UNKNOWN)})
+                     **(_service_row(c) if c else UNKNOWN)})
     untracked = [{"account_id": aid, "name": name} for aid, name in names.items() if aid not in watches]
     return {"rows": rows, "untracked": untracked, "stale": bool(copy and copy.stale),
             "fetched_at": copy.fetched_at if copy else None}
@@ -432,6 +441,7 @@ def _detail_of(body: Any) -> dict[str, Any]:
             "removal": _ints(body.get("removal"), leak_removal.TRACK_COUNTS),
             "offer_counts": _ints(body.get("offer_counts"), leak_removal.OFFER_COUNTS),
             "first_daily_at": _text(body.get("first_daily_at")), "last_checked_at": _text(body.get("last_checked_at")),
+            "counts": _ints(body.get("counts"), COUNTS) if body.get("seeded") is True else None,
             "preview_leak": _preview_leak(body.get("preview_leak"))}
 
 
@@ -567,7 +577,8 @@ async def get_offer(account_id: str, request: Request) -> dict[str, Any]:
     if offer is None:
         raise leak_tracker.not_found()
     return {"offer": offer, "preview_leak": detail.body["preview_leak"], "video": me.body["video"],
-            "scenes": leak_removal.overlay_scenes(page.body["leaks"]), "last_checked_at": detail.body["last_checked_at"]}
+            "scenes": leak_removal.overlay_scenes(page.body["leaks"]), "last_checked_at": detail.body["last_checked_at"],
+            "counts": detail.body["counts"]}
 
 
 STREAMS_MAX = 3

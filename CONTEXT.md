@@ -314,7 +314,7 @@ _Avoid_: default model, fallback Creator, first model
 ASSUMPTION: coined from the All-Creators scope entry's "stand-in first Creator" (rung 3); overturned if the owner wants the code's "stand-in model".
 
 **Never-public path**:
-A path that `NEVER_PATHS` in `.claude/skills/public-sync/leak-check.sh` matches under the public and strip profiles: replay skips it as "never public" and the whole-tree gate rejects a tree holding it. `app/public/client-brand/` and `app/public/fansly-mirror` are two; `app/public/of-mirror` is not, despite its NOTICE (ADR-0067).
+A path that `NEVER_PATHS` in `.claude/skills/public-sync/leak-check.sh` matches under the public and strip profiles: replay skips it as "never public" and the whole-tree gate rejects a tree holding it. `app/public/client-brand/` is one; neither mirror is (owner 2026-11-28: mirrors ship to public; ADR-0067 superseded).
 _Avoid_: private path, excluded path, filtered path, OPS path (one source list inside it)
 
 ### Settings layout

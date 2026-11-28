@@ -17,9 +17,9 @@ import { relay } from "@/lib/relay";
 import { renderWithProviders } from "@/test-utils";
 
 const relayGet = relay.get as unknown as Mock;
-const TITLE = "These results are automated";
-const body = (brand: string) =>
-  `Every link here was found by bots that scrape Google, Mega and pirate sites. Some may be wrong or not about this Creator. ${brand} personally checks every leak before any removal starts.`;
+const TITLE = "Before you read these results";
+const BODY = "These Leaks are found automatically by bots searching Google, Mega and pirate sites. Some results may be wrong.";
+const CHECK = "Before any removal starts, the Removal team personally checks that every Leak is correct.";
 const setup = (over: Record<string, unknown> = {}) =>
   ({ key: "set", masked: "••••aaaa", is_owner: true, can_write: true, brand: "Example Removal", previews: true, ...over });
 const dialog = () => screen.queryByRole("dialog", { name: TITLE });
@@ -41,10 +41,14 @@ afterEach(() => {
 });
 
 describe("Leak disclaimer", () => {
-  it("first open of the results view shows the dialog with the brand", async () => {
+  it("first open of the results view shows the dialog with the source chips and never the brand", async () => {
     await open();
     const d = await screen.findByRole("dialog", { name: TITLE });
-    expect(within(d).getByText(body("Example Removal"))).toBeTruthy();
+    expect(within(d).getByText(BODY)).toBeTruthy();
+    expect(within(d).getByText(CHECK)).toBeTruthy();
+    expect(within(within(d).getByRole("list", { name: "Sources" })).getAllByRole("listitem").map((li) => li.textContent))
+      .toEqual(["Google", "Mega", "Pirate sites"]);
+    expect(d.textContent).not.toContain("Example Removal");
     expect(within(d).getAllByRole("button").map((b) => b.textContent || b.getAttribute("aria-label"))).toEqual(["Close", "Got it"]);
   });
 
@@ -68,7 +72,7 @@ describe("Leak disclaimer", () => {
   it("previews off: no preview line, the old key is written and still keeps it shut", async () => {
     await open({ previews: false });
     const d = await screen.findByRole("dialog", { name: TITLE });
-    expect(within(d).getByText(body("Example Removal"))).toBeTruthy();
+    expect(within(d).getByText(BODY)).toBeTruthy();
     expect(within(d).queryByText(PREVIEW_LINE)).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Got it" }));
     expect(window.localStorage.getItem("chatterly:leak_disclaimer_seen:emp-1")).toBe("1");
@@ -84,10 +88,17 @@ describe("Leak disclaimer", () => {
     expect(dialog()).toBeNull();
   });
 
-  it("falls back to The removal team when the brand is null", async () => {
-    await open({ brand: null });
-    const d = await screen.findByRole("dialog", { name: TITLE });
-    expect(within(d).getByText(body("The removal team"))).toBeTruthy();
+  it("About results reopens the dialog after it was seen, and closing it keeps the seen key", async () => {
+    window.localStorage.setItem("chatterly:leak_disclaimer_seen:v2:emp-1", "1");
+    await open();
+    expect(dialog()).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "About results" }));
+    expect(await screen.findByRole("dialog", { name: TITLE })).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Got it" }));
+    expect(dialog()).toBeNull();
+    expect(window.localStorage.getItem("chatterly:leak_disclaimer_seen:v2:emp-1")).toBe("1");
+    fireEvent.click(screen.getByRole("button", { name: "About results" }));
+    expect(await screen.findByRole("dialog", { name: TITLE })).toBeTruthy();
   });
 
   it.each([

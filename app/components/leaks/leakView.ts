@@ -2,7 +2,7 @@ import { parseUtc } from "@/lib/format";
 
 import type { IdentityStart } from "./IdentityForm";
 import type { LeakLane, LeakWeek } from "./leakCoverage";
-import type { Removal, RemovalOffer } from "./removalOffer";
+import type { Removal, RemovalOffer, RemovalStatus } from "./removalOffer";
 
 export const NOT_TRACKED = "Not tracked";
 export const NOT_CHECKED = "Not checked yet";
@@ -16,7 +16,7 @@ export type LeakCounts = {
   gone: number;
   listed: number;
   not_checked: number;
-  new_today?: number;
+  new_today: number;
   found_on_first_scan: number;
   came_back_30d: number;
 };
@@ -37,11 +37,10 @@ export type LeakRosterRow = {
   next_check_at: string | null;
   counts: LeakCounts | null;
   this_week: LeakWeek | null;
+  service_status: RemovalStatus | null;
 };
 
 export type LeakPill = "live" | "cached" | "gone" | "listed" | "not_checked";
-
-export type LeakEvent = { at: string; type: string; data: Record<string, unknown> };
 
 export type Leak = {
   leak_id: string;
@@ -58,7 +57,6 @@ export type Leak = {
   last_probe_at: string | null;
   origin_status: string | null;
   account_id?: string;
-  events?: LeakEvent[];
   preview: LeakPreview | null;
 };
 
@@ -147,9 +145,9 @@ export function entryNote(row: LeakRosterRow, now: Date, tz: string): string {
   if (!row.reachable) return NOT_REACHABLE;
   const paused = pausedLabel(row, now, tz);
   if (paused) return paused;
-  const c = row.counts;
-  if (!row.seeded || !c) return NOT_CHECKED;
-  const total = c.live + c.cached + c.gone + c.listed + c.not_checked;
+  const c = seededCounts(row);
+  if (!c) return NOT_CHECKED;
+  const total = pillTotal(c);
   const fresh = row.this_week?.new ?? 0;
   if (fresh === 0 && c.found_on_first_scan === total) return `Found on first scan · ${c.found_on_first_scan}`;
   return fresh ? `${c.live} up now · ${fresh} new this week` : `${c.live} up now`;
@@ -198,67 +196,88 @@ export const LEGEND: [LeakPill, string][] = [
   ["not_checked", "Found, but the daily check has not opened it yet."],
 ];
 
-export const KIND_LABEL: Record<string, string> = {
-  page: "Page", mega: "Mega", telegram: "Telegram", file_host: "File host", media: "Image or video",
-};
+export const dayOffset = (iso: string, now: Date, tz: string): number | null => at(iso, now, tz)?.diff ?? null;
 
-const SOURCE_LABEL: Record<string, string> = {
-  google_web: "Google", google_images: "Google Images", google_videos: "Google Videos", site_search: "a site search",
-  mega_index: "the Mega index",
-};
+export const isNewToday = (leak: Pick<Leak, "found_on_first_scan" | "kind" | "first_seen_at">, now: Date, tz: string): boolean =>
+  !leak.found_on_first_scan && leak.kind !== "media" && dayOffset(leak.first_seen_at, now, tz) === 0;
 
 export function seenNote(leak: Leak, now: Date, tz: string): string {
   const day = dayLabel(leak.first_seen_at, now, tz) ?? leak.first_seen_at;
   if (leak.found_on_first_scan) return `Found on first scan · ${day}`;
-  const seen = parseUtc(leak.first_seen_at);
-  if (seen && seen.toISOString().slice(0, 10) === now.toISOString().slice(0, 10)) return "New today";
-  return `First seen ${day}`;
+  return isNewToday(leak, now, tz) ? "New today" : `First seen ${day}`;
 }
 
-function eventText(e: LeakEvent, foundAt: Set<string>): string | null {
-  if (e.type === "seen") {
-    if (e.data.first_scan === true) return "Found on first scan";
-    const source = typeof e.data.source === "string" ? SOURCE_LABEL[e.data.source] : undefined;
-    return source ? `Found via ${source}` : "Found";
-  }
-  if (e.type === "google_seen") {
-    const visible = "visible" in e.data ? e.data.visible : true;
-    if (visible === false) return "Not seen in Google";
-    return visible === true && !foundAt.has(e.at) ? "Seen in Google" : null;
-  }
-  if (e.type === "status" && e.data.to === "live") return e.data.from === "gone" ? "Came back" : "Up";
-  if (e.type === "status" && e.data.to === "gone") return "Gone";
-  return null;
+export function checkedAt(iso: string | null, now: Date, tz: string): string | null {
+  const last = iso && when(iso, now, tz);
+  return last ? `Checked ${last.charAt(0).toLowerCase()}${last.slice(1)}` : null;
 }
 
-export function timeline(events: LeakEvent[], now: Date, tz: string, max = 4): string[] {
-  const foundAt = new Set(events.filter((e) => e.type === "seen").map((e) => e.at));
-  const out: string[] = [];
-  for (const e of events) {
-    const text = eventText(e, foundAt);
-    const day = text && dayLabel(e.at, now, tz);
-    if (day) out.push(`${day} ${text}`);
-  }
-  return out.slice(-max);
+export function checkedLine(row: Pick<LeakRosterRow, "reachable" | "last_checked_at" | "next_check_at">, now: Date, tz: string): string {
+  if (!row.reachable) return NOT_REACHABLE;
+  return checkedAt(row.last_checked_at, now, tz) || (row.next_check_at && nextCheck(row.next_check_at, now, tz)) || NOT_CHECKED;
 }
 
-export type HeaderFacts = {
-  counts: [string, string, string | null][] | null;
-  tracking: string;
-  checked: string;
+function weekday(iso: string, now: Date, tz: string): string | null {
+  const a = at(iso, now, tz);
+  if (!a) return null;
+  if (a.diff === 0) return "today";
+  if (a.diff === 1) return "tomorrow";
+  if (a.diff > 1 && a.diff < 7) return new Intl.DateTimeFormat("en-GB", { timeZone: tz, weekday: "short" }).format(parseUtc(iso)!);
+  return dated(a.t, a.n);
+}
+
+const pickIso = (values: (string | null)[], latest: boolean): string | null => {
+  let best: string | null = null;
+  let bestAt = 0;
+  for (const v of values) {
+    const t = v ? parseUtc(v)?.getTime() : undefined;
+    if (t === undefined) continue;
+    if (best === null || (latest ? t > bestAt : t < bestAt)) [best, bestAt] = [v, t];
+  }
+  return best;
 };
 
-export function headerFacts(row: LeakRosterRow, now: Date, tz: string): HeaderFacts {
-  const c = row.seeded ? row.counts : null;
-  const tracking = pausedLabel(row, now, tz) ?? TRACKING_ON;
-  const last = row.last_checked_at && when(row.last_checked_at, now, tz);
-  const next = row.next_check_at && nextCheck(row.next_check_at, now, tz);
-  const checked = !row.reachable ? NOT_REACHABLE : last ? `Last checked ${last}` : next || NOT_CHECKED;
-  const counts: HeaderFacts["counts"] = c && [
-    ["Up now", String(c.live), c.cached ? `${c.cached} cached` : null],
-    ["Gone", String(c.gone), null],
-    ["Listed", String(c.listed), null],
+export function pageMeta(rows: Pick<LeakRosterRow, "last_checked_at" | "next_check_at">[], now: Date, tz: string): string | null {
+  const bits: string[] = [];
+  const last = pickIso(rows.map((r) => r.last_checked_at), true);
+  const a = last && at(last, now, tz);
+  if (a) bits.push(`Last checked ${a.diff === 0 ? a.t.time : when(last, now, tz)}`);
+  const next = pickIso(rows.map((r) => r.next_check_at), false);
+  const day = next && weekday(next, now, tz);
+  if (day) bits.push(`Next full search ${day}`);
+  return bits.length ? bits.join(" · ") : null;
+}
+
+export type StripCell = { key: "new" | "back" | "gone" | "up"; label: string; value: number; sub: string | null };
+
+export const pillTotal = (c: Pick<LeakCounts, LeakPill>): number => c.live + c.cached + c.gone + c.listed + c.not_checked;
+
+export const seededCounts = (row: Pick<LeakRosterRow, "seeded" | "counts"> | null | undefined): LeakCounts | null =>
+  (row?.seeded && row.counts) || null;
+
+export function totalCounts(all: (LeakCounts | null)[]): LeakCounts | null {
+  const known = all.filter((c): c is LeakCounts => !!c);
+  if (!known.length) return null;
+  const sum = (k: keyof LeakCounts) => known.reduce((n, c) => n + c[k], 0);
+  return {
+    live: sum("live"), cached: sum("cached"), gone: sum("gone"), listed: sum("listed"), not_checked: sum("not_checked"),
+    new_today: sum("new_today"), found_on_first_scan: sum("found_on_first_scan"), came_back_30d: sum("came_back_30d"),
+  };
+}
+
+export type WeekSums = { new: number; gone: number };
+
+export const weekSums = (rows: Pick<LeakRosterRow, "seeded" | "counts" | "this_week">[]): WeekSums =>
+  rows.reduce((w, r) => (seededCounts(r) ? { new: w.new + (r.this_week?.new ?? 0), gone: w.gone + (r.this_week?.gone ?? 0) } : w), { new: 0, gone: 0 });
+
+export function stripCells(c: LeakCounts | null, week: WeekSums, scope: "creator" | "all"): StripCell[] | null {
+  if (!c) return null;
+  const firstScan = scope === "creator" && c.found_on_first_scan > 0 && c.found_on_first_scan === pillTotal(c) && week.new === 0;
+  return [
+    firstScan ? { key: "new", label: "Found on first scan", value: c.found_on_first_scan, sub: null }
+      : { key: "new", label: "New today", value: c.new_today, sub: null },
+    { key: "back", label: "Came back", value: c.came_back_30d, sub: "In the last 30 days" },
+    { key: "gone", label: "Gone this week", value: week.gone, sub: `${c.gone} gone in total` },
+    { key: "up", label: "Up now", value: c.live + c.cached, sub: c.cached ? `${c.cached} only in Google's cache` : null },
   ];
-  if (counts && row.this_week) counts.push(["New this week", String(row.this_week.new), null]);
-  return { counts, tracking, checked };
 }

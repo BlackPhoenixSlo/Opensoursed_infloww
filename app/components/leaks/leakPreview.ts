@@ -1,6 +1,7 @@
 import { parseUtc } from "@/lib/format";
 import { buildUrl } from "@/lib/relay";
 
+import { leakKind, type LeakKind } from "./leakTable";
 import { dayLabel, seenNote, type Leak, type LeakPill, type LeakPreview } from "./leakView";
 
 export type ThumbState = "placeholder" | "blurred" | "clear";
@@ -18,7 +19,7 @@ export type Tile = {
   site: string;
   title: string;
   url: string;
-  kind: string;
+  kind: LeakKind;
   pill: LeakPill;
   seen: string;
   thumb: boolean;
@@ -45,7 +46,7 @@ function tile(l: Leak, accountId: string, now: Date, tz: string): Tile {
     site: l.leak_site,
     title: l.title || l.url,
     url: l.url,
-    kind: l.kind,
+    kind: leakKind(l),
     pill: l.pill,
     seen: p ? [`Seen in ${VERTICAL[p.vertical]}`, day].filter(Boolean).join(" · ") : seenNote(l, now, tz),
     thumb: p != null,

@@ -22,10 +22,11 @@ for name, title, opener in [("avatar-menu", "Account", "[class*=top] button.avat
     e = dict(base, id=f"home/state-{name}", kind="state", state=name, file=rel, meta=rel.replace(".html", ".meta.json"), png=rel.replace(".html", ".png"), opener=opener)
     m["entries"].append(e)
     plan.append({"id": f"home/state-{name}", "kind": "state", "url": "/home", "parent": "home", "opener": opener})
-THREAD_CSS = "<style>.dropdown-list{display:none}.dropdown-list.open{display:block}.hover-visible[_ngcontent-ng-c4012345679]{opacity:0;pointer-events:none}.hover-zone[_nghost-ng-c4012345679] .hover-visible[_ngcontent-ng-c4012345679]{opacity:1;pointer-events:all}.cycle{display:none}.cycle.open{display:block}.back-drop{position:fixed;top:0;right:0;bottom:0;left:0;z-index:50;display:flex;align-items:flex-end;justify-content:flex-end;background:rgba(0,0,0,.4)}.modal-content{background:#fff;padding:24px;min-height:200px;position:relative}</style>"
+THREAD_CSS = "<style>.dropdown-list{display:none}.dropdown-list.open{display:block}.hover-visible[_ngcontent-ng-c4012345679]{opacity:0;pointer-events:none}.hover-zone[_nghost-ng-c4012345679] .hover-visible[_ngcontent-ng-c4012345679]{opacity:1;pointer-events:all}.cycle{display:none}.cycle.open{display:block}.back-drop{position:fixed;top:0;right:0;bottom:0;left:0;z-index:50;display:flex;align-items:flex-end;justify-content:flex-end;background:rgba(0,0,0,.4)}.modal-content{background:#fff;padding:24px;min-height:200px;position:relative}.btn{display:inline-block;padding:6px 10px;cursor:pointer}.fa-xmark{display:inline-block;width:20px;height:20px;cursor:pointer}</style>"
 CYCLE = '<div class="cycle"><div class="cycle-a">Left</div> <div class="cycle-b">Right</div></div>' if "--sibling-cycle" in sys.argv else ""
-MORE = '<div class="feed-item-actions dropdown-trigger more-dropdown"><div class="navigation-icon">More</div><div class="dropdown-list"><div class="dropdown-item item-edit">Edit</div></div></div><div class="row-line" _nghost-ng-c4012345679=""><span>Row</span> <div class="transparent-dropdown hover-visible" _ngcontent-ng-c4012345679="">React</div></div>' + CYCLE
+MORE = '<div class="feed-item-actions dropdown-trigger more-dropdown"><div class="navigation-icon">More</div><div class="dropdown-list"><div class="dropdown-item item-edit">Edit</div></div></div><div class="row-line" _nghost-ng-c4012345679=""><span>Row</span> <div class="transparent-dropdown hover-visible" _ngcontent-ng-c4012345679="">React</div></div><div class="btn edit-profile">Edit profile</div>' + CYCLE
 MODAL = '<div class="xdModal back-drop"><div class="modal-content"><div class="modal-body"><button class="btn v2 text creator-modal-close">Close</button><h2>Edit</h2></div></div></div>'
+EDIT_PROFILE = '<div class="xdModal back-drop"><div class="modal-content"><div class="modal-header"><div class="modal-header-title">Edit profile</div><i class="fa-fw fal fa-xmark blue-1-hover-only pointer hover-effect"></i></div><div class="modal-body"><p>Display name</p></div><div class="modal-footer"><div class="btn large">Cancel</div> <div class="btn solid-blue save-changes large">Save</div></div></div></div>'
 thread = dst / "pages/messages/thread.html"
 t = thread.read_text().replace('<meta charset="utf-8">', '<meta charset="utf-8">' + THREAD_CSS, 1)
 thread.write_text(t.replace("<h1>Chat</h1>", "<h1>Chat</h1>" + MORE, 1))
@@ -35,6 +36,7 @@ url = next(x["url"] for x in plan if x["id"] == "messages/thread")
 for name, opener, doc in [
     ("menu", "div.more-dropdown div.navigation-icon", t.replace("<h1>Chat</h1>", "<h1>Chat</h1>" + MORE.replace('"dropdown-list"', '"dropdown-list open"'), 1)),
     ("item-edit", "div.dropdown-item.item-edit", t.replace("<h1>Chat</h1>", "<h1>Chat</h1>" + MORE, 1).replace("</body>", MODAL + "</body>", 1)),
+    ("edit-profile", "div.btn.edit-profile", t.replace("<h1>Chat</h1>", "<h1>Chat</h1>" + MORE, 1).replace("</body>", EDIT_PROFILE + "</body>", 1)),
     ("reaction", "div.transparent-dropdown.hover-visible", t.replace("<h1>Chat</h1>", "<h1>Chat</h1>" + MORE.replace("React</div>", 'React</div><div class="picker">Pick</div>'), 1)),
 ] + [(n, f"div.cycle-{n[-1]}", t.replace("<h1>Chat</h1>", "<h1>Chat</h1>" + MORE.replace('"cycle"', '"cycle open"'), 1)) for n in (["cycle-a", "cycle-b"] if CYCLE else [])]:
     rel = f"pages/messages/thread/state-{name}.html"
@@ -45,12 +47,12 @@ profile = dst / "pages/profile.html"
 pr = profile.read_text()
 assert '<div class="avatar-container"><img class="user-avatar"' in pr
 profile.write_text(re.sub(r'<div class="avatar-container"><img class="user-avatar"[^>]*></div>', '<div class="avatar default-avatar"></div>', pr, count=1))
-for entry in m["entries"]:
-    entry["sha256"] = {"file": hashlib.sha256((dst / entry["file"]).read_bytes()).hexdigest()}
-(dst / "manifest.json").write_text(json.dumps(m, indent=1))
-(dst / "mirror_plan.json").write_text(json.dumps(plan))
 CSS = '<link rel="stylesheet" href="https://assets.fansly.com/styles.css">'
 for f in (dst / "pages").rglob("*.html"):
     t = f.read_text()
     if 'rel="stylesheet"' not in t: f.write_text(t.replace('<meta charset="utf-8">', '<meta charset="utf-8">' + CSS, 1))
+for entry in m["entries"]:
+    entry["sha256"] = {"file": hashlib.sha256((dst / entry["file"]).read_bytes()).hexdigest()}
+(dst / "manifest.json").write_text(json.dumps(m, indent=1))
+(dst / "mirror_plan.json").write_text(json.dumps(plan))
 print("derived", dst.relative_to(REPO))

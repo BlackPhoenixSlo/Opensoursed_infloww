@@ -857,7 +857,7 @@ CREATORS = _golden("creators")
 MIA_W, ROWAN_W = (c["watch_id"] for c in CREATORS["response"]["creators"])
 DOWN = httpx.ConnectError("refused")
 UNKNOWN = {"seeded": False, "paused": False, "paused_since": None, "last_checked_at": None, "next_check_at": None,
-           "next_refresh_at": None, "counts": None, "this_week": None}
+           "next_refresh_at": None, "counts": None, "this_week": None, "service_status": None}
 
 
 def _rewatch(account: str, watch_id: str) -> None:
@@ -1076,6 +1076,20 @@ def case_service_without_this_week_next_refresh_at_or_new_today_still_reads():
         body = _roster()
     assert [(r["this_week"], r["next_refresh_at"], r["reachable"]) for r in body["rows"]] == [(None, None, True)] * 3, body
     assert not any("today" in r for r in body["rows"]), body
+    assert [r["counts"] and r["counts"]["new_today"] for r in body["rows"]] == [0, 0, None], body
+
+
+def case_the_roster_passes_a_known_service_status_and_drops_anything_else():
+    mia, rowan = CREATORS["response"]["creators"]
+    for sent, want in [("active", "active"), ("pending", "pending"), ("former", "former"), ("unknown", "unknown"),
+                       ("bogus", None), (7, None), ({"x": 1}, None), (None, None)]:
+        _connect()
+        with _tracker() as t, _live({}):
+            _enrol_three(t)
+            t.routes["/v1/creators"] = {**CREATORS, "response": {**CREATORS["response"],
+                                                                 "creators": [{**mia, "service_status": sent}, rowan]}}
+            body = _roster()
+        assert [r["service_status"] for r in body["rows"]] == [want, "none", None], (sent, body["rows"])
 
 
 def case_a_next_refresh_at_that_is_not_a_string_is_unreadable():

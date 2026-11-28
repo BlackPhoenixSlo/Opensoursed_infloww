@@ -11,7 +11,7 @@ import { useLeakPages } from "./leakRead";
 import type { LeakRemovalPage } from "./leakView";
 import type { OfferRead } from "./StartRemovalPopup";
 import { RemovalArea } from "@/components/leaks/RemovalArea";
-import { leadLine, type Removal, type RemovalOffer } from "@/components/leaks/removalOffer";
+import { INACTIVE_BODY, leadLine, type Removal, type RemovalOffer } from "@/components/leaks/removalOffer";
 import { relay } from "@/lib/relay";
 import { makeTestQueryClient, renderWithProviders } from "@/test-utils";
 
@@ -25,9 +25,13 @@ const removal = (over: Partial<Removal> = {}): Removal =>
   ({ status: "none", view: "offer", notices_updated_at: UPDATED, stale: false, counts: null, offer_snoozed_until: null, ...over });
 const offer = (over: Partial<RemovalOffer> = {}): RemovalOffer =>
   ({ brand: BRAND, contact_url: CONTACT, angle: "came_back", n: 2, ...over });
-const card = () => screen.queryByRole("region", { name: "Removal help" });
+const CTA = "Contact us to start removal";
+const card = () => screen.queryByRole("region", { name: "Removal" });
+const cta = () => screen.queryByRole("button", { name: CTA });
+const READ = { offer: offer(), preview_leak: null, video: null, scenes: SCENES, last_checked_at: UPDATED,
+  counts: { live: 14, cached: 5, gone: 3, listed: 4, not_checked: 0 } };
 const show = (r: Removal | null, o: RemovalOffer | null = null) =>
-  renderWithProviders(<RemovalArea creatorId="acc-a" scopeAccountId="acc-b" removal={r} offer={o} />);
+  renderWithProviders(<RemovalArea creatorId="acc-a" scopeAccountId="acc-b" name="Mia Vale" removal={r} offer={o} />);
 
 beforeEach(() => {
   for (const m of Object.values(relay) as Mock[]) m.mockReset();
@@ -48,30 +52,52 @@ describe("Removal area views", () => {
     expect(container.textContent).toBe("");
   });
 
-  it("none shows the notices line, no track, and the card when offered", () => {
+  it("none shows the inactive card with the CTA and its help line, and no notices line", () => {
     show(removal(), offer());
-    const area = screen.getByRole("region", { name: "Removal" });
-    expect(within(area).getByText(/^Notices updated /)).toBeTruthy();
-    expect(card()).toBeTruthy();
-    expect(screen.queryByText("Removal starting")).toBeNull();
+    const c = card()!;
+    expect(within(c).getByRole("heading", { name: "Removal is not active for Mia" })).toBeTruthy();
+    expect(within(c).getByText(INACTIVE_BODY)).toBeTruthy();
+    expect(within(c).getByText("Opens a message to the Removal team")).toBeTruthy();
+    expect(cta()).toBeTruthy();
+    expect(within(c).queryByText(/^Notices/)).toBeNull();
+    expect(within(c).queryByRole("list", { name: "Removal counts" })).toBeNull();
   });
 
-  it("none with no offer (Team Leader) shows only the notices line", () => {
+  it("none with no offer (Team Leader) shows the card without a CTA", () => {
     show(removal(), null);
-    expect(screen.getByRole("region", { name: "Removal" }).textContent).toMatch(/^Notices updated /);
-    expect(card()).toBeNull();
+    expect(within(card()!).getByRole("heading", { name: "Removal is not active for Mia" })).toBeTruthy();
+    expect(cta()).toBeNull();
   });
 
-  it("a never-updated feed says so", () => {
-    show(removal({ notices_updated_at: null, stale: true }), offer());
-    expect(screen.getByText("Notices not updated yet")).toBeTruthy();
-    expect(card()).toBeTruthy();
-  });
-
-  it("pending reads Removal starting and never carries a card", () => {
+  it("pending reads Removal starting with the notices line and never a CTA", () => {
     show(removal({ status: "pending", view: "starting" }), null);
-    expect(screen.getByText("Removal starting")).toBeTruthy();
-    expect(card()).toBeNull();
+    expect(within(card()!).getByRole("heading", { name: "Removal starting" })).toBeTruthy();
+    expect(screen.getByText(/^Notices updated /)).toBeTruthy();
+    expect(cta()).toBeNull();
+  });
+
+  it("active reads managed by the Removal team with tiles from the counts", () => {
+    show(removal({ status: "active", view: "track", counts: { noticed: 18, gone_after_notice: 14, gone_no_notice: 0, delisted: 0, live_after_notice: 4 } }));
+    const c = card()!;
+    expect(within(c).getByRole("heading", { name: "Removal active — managed by the Removal team" })).toBeTruthy();
+    expect(within(c).getByText("They check each Leak, file the notices and follow up. Counts update after each daily check.")).toBeTruthy();
+    const tiles = c.querySelector('dl[aria-label="Removal counts"]')!;
+    expect([...tiles.children].map((t) => t.textContent)).toEqual(["Notices sent18", "Gone after notice14", "Still up after notice4"]);
+    expect(cta()).toBeNull();
+  });
+
+  it("active with no counts (stale) shows no tiles and says the feed is not updated", () => {
+    show(removal({ status: "active", view: "track", counts: null, notices_updated_at: null, stale: true }));
+    expect(card()!.querySelector('dl[aria-label="Removal counts"]')).toBeNull();
+    expect(screen.getByText("Notices not updated yet")).toBeTruthy();
+  });
+
+  it("former shows the inactive card, its tiles and the CTA when offered", () => {
+    show(removal({ status: "former", view: "past", counts: { noticed: 2, gone_after_notice: 2, live_after_notice: 0 } }), offer());
+    const c = card()!;
+    expect(within(c).getByRole("heading", { name: "Removal is not active for Mia" })).toBeTruthy();
+    expect(c.querySelector('dl[aria-label="Removal counts"]')!.children).toHaveLength(3);
+    expect(cta()).toBeTruthy();
   });
 });
 
@@ -87,29 +113,34 @@ describe("Removal offer card", () => {
     ["live_30d", 1, "1 leak has been up for 30 days or more."],
     ["visible", 1, "1 leak is up right now."],
     ["visible", 5, "5 leaks are up right now."],
-    ["clean", 0, `No live leaks found. ${BRAND} also handles removals if you need them.`],
+    ["clean", 0, "No live leaks found. The Removal team also handles removals if you need them."],
   ] as const)("the %s angle reads its copy-table line", (angle, n, line) => {
     expect(leadLine(offer({ angle, n }))).toBe(line);
     show(removal(), offer({ angle, n }));
+    expect(card()!.textContent).not.toMatch(/[%$€£¥]/);
+    expect(card()!.textContent).not.toContain(BRAND);
+  });
+
+  it("the CTA carries its help line, under the icon row", () => {
+    show(removal(), offer());
     const c = card()!;
-    expect(within(c).getByText(BRAND)).toBeTruthy();
-    expect(within(c).getByRole("heading", { name: "Removal help" })).toBeTruthy();
-    expect(within(c).getByText(line)).toBeTruthy();
-    expect(within(c).getByText(`${BRAND} files removal notices and follows them up.`)).toBeTruthy();
-    expect(c.textContent).not.toMatch(/[%$€£¥]/);
+    const actions = within(c).getByRole("button", { name: CTA }).parentElement!;
+    expect(actions.textContent).toContain("Opens a message to the Removal team");
+    expect(actions.parentElement!.firstElementChild?.querySelector("svg")).toBeTruthy();
   });
 
   it("the only CTA opens the popup, whose contact link is contact_url exactly in a new tab with no referrer", async () => {
-    relayGet.mockResolvedValue({ offer: offer(), preview_leak: null, video: null, scenes: SCENES, last_checked_at: UPDATED });
+    relayGet.mockResolvedValue(READ);
     show(removal(), offer());
     const c = card()!;
     expect(within(c).queryByRole("link")).toBeNull();
-    expect(within(c).getAllByRole("button").map((b) => b.textContent)).toEqual(["Contact us to start removal", "Not now"]);
+    expect(within(c).getAllByRole("button").map((b) => b.textContent)).toEqual([CTA]);
     expect(c.querySelector("form, input, select, [role=switch]")).toBeNull();
-    fireEvent.click(within(c).getByRole("button", { name: "Contact us to start removal" }));
-    const dialog = await screen.findByRole("dialog", { name: `Start removal with ${BRAND}` });
+    fireEvent.click(within(c).getByRole("button", { name: CTA }));
+    const dialog = await screen.findByRole("dialog", { name: "Start removal for Mia Vale" });
     expect(relayGet).toHaveBeenCalledWith("/admin/leaks/watches/acc-a/offer", { accountId: "acc-b" });
-    const link = await within(dialog).findByRole("link", { name: `Contact ${BRAND}` });
+    expect(await within(dialog).findByText("26 Leaks found")).toBeTruthy();
+    const link = await within(dialog).findByRole("link", { name: "Message the Removal team" });
     expect(link.getAttribute("href")).toBe(CONTACT);
     expect(link.getAttribute("target")).toBe("_blank");
     expect(link.getAttribute("rel")).toBe("noopener noreferrer");
@@ -122,36 +153,44 @@ describe("Removal offer card", () => {
     vi.useFakeTimers({ toFake: ["Date"], now: new Date("2026-11-27T12:00:00Z") });
     const { rerender } = show(removal({ offer_snoozed_until: "2026-12-04T12:00:00Z" }));
     expect(screen.getByText("Removal offer hidden until 4 Dec.")).toBeTruthy();
-    rerender(<RemovalArea creatorId="acc-a" scopeAccountId="acc-b" removal={removal()} offer={offer()} />);
-    expect(card()).toBeTruthy();
+    expect(cta()).toBeNull();
+    rerender(<RemovalArea creatorId="acc-a" scopeAccountId="acc-b" name="Mia Vale" removal={removal()} offer={offer()} />);
+    expect(cta()).toBeTruthy();
     expect(screen.queryByText(/^Removal offer hidden/)).toBeNull();
   });
 
-  it("Not now keeps the offer hidden when the Creator refetch fails", async () => {
+  it("Not now in the popup keeps the offer hidden when the Creator refetch fails", async () => {
     vi.useFakeTimers({ toFake: ["Date"], now: new Date("2026-11-27T12:00:00Z") });
     relayPost.mockResolvedValue({ offer_snoozed_until: "2026-12-04T12:00:00Z" });
-    relayGet.mockResolvedValueOnce({ leaks: [], next_cursor: null, stale: false, removal: removal(), offer: offer() })
-      .mockRejectedValueOnce(new Error("refetch failed"));
+    let watchReads = 0;
+    relayGet.mockImplementation(async (path: string) => {
+      if (path.endsWith("/offer")) return READ;
+      watchReads += 1;
+      if (watchReads > 1) throw new Error("refetch failed");
+      return { leaks: [], next_cursor: null, stale: false, removal: removal(), offer: offer() };
+    });
     function Drill() {
       const { data } = useLeakPages<LeakRemovalPage>(
         leakKeys.watch("acc-a", "acc-b"), "/admin/leaks/watches/acc-a", "acc-b",
       );
       const page = data?.pages[0];
-      return page && <RemovalArea creatorId="acc-a" scopeAccountId="acc-b" {...page} />;
+      return page && <RemovalArea creatorId="acc-a" scopeAccountId="acc-b" name="Mia Vale" {...page} />;
     }
     const client = makeTestQueryClient();
     client.setDefaultOptions({ queries: { gcTime: Infinity, retry: false } });
     const offerKey = leakKeys.offer("acc-a", "acc-b");
     client.setQueryData<OfferRead>(offerKey, {
-      offer: offer(), preview_leak: null, video: null, scenes: SCENES, last_checked_at: UPDATED,
+      offer: offer(), preview_leak: null, video: null, scenes: SCENES, last_checked_at: UPDATED, counts: null,
     });
     const otherScope = [leakKeys.setup("acc-c"), leakKeys.roster("acc-c"), leakKeys.all("acc-c"), leakKeys.watch("acc-a", "acc-c")];
     for (const key of otherScope) client.setQueryData(key, {});
     renderWithProviders(<Drill />, client);
-    fireEvent.click(await screen.findByRole("button", { name: "Not now" }));
+    fireEvent.click(await screen.findByRole("button", { name: CTA }));
+    fireEvent.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "Not now" }));
     await waitFor(() => expect(client.getQueryState(leakKeys.watch("acc-a", "acc-b"))?.status).toBe("error"));
-    expect(card()).toBeNull();
-    expect(relayGet).toHaveBeenCalledTimes(2);
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(cta()).toBeNull();
+    expect(watchReads).toBe(2);
     expect(client.getQueryState(offerKey)).toBeUndefined();
     expect(otherScope.map((key) => client.getQueryState(key)?.isInvalidated)).toEqual([true, true, true, true]);
     expect(relayPost).toHaveBeenCalledWith("/admin/leaks/watches/acc-a/offer-snooze", { snoozed: true }, { accountId: "acc-b" });
@@ -162,9 +201,11 @@ describe("Removal offer card", () => {
 
   it("a failed Not now keeps the card and says why", async () => {
     relayPost.mockRejectedValue(new Error("Only the owner or an Admin can hide the Removal offer"));
+    relayGet.mockResolvedValue(READ);
     show(removal(), offer());
-    fireEvent.click(screen.getByRole("button", { name: "Not now" }));
+    fireEvent.click(screen.getByRole("button", { name: CTA }));
+    fireEvent.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "Not now" }));
     expect(await screen.findByRole("alert")).toBeTruthy();
-    expect(card()).toBeTruthy();
+    expect(cta()).toBeTruthy();
   });
 });

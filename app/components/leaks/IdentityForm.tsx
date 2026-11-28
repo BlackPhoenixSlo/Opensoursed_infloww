@@ -23,11 +23,14 @@ export type IdentityStart = {
   x?: string | null;
 };
 
-export function IdentityForm({ creatorId, scopeAccountId, start, trimmed, onDone, onCancel }: {
+export const ALIAS_HELP = "Stage names or TikTok, Reddit, Fansly handles. Each one is searched on Google.";
+
+export function IdentityForm({ creatorId, scopeAccountId, start, trimmed, focus, onDone, onCancel }: {
   creatorId: string;
   scopeAccountId: string | null;
   start: IdentityStart;
   trimmed: LeakTrimmed[];
+  focus?: "aliases";
   onDone: () => void;
   onCancel: () => void;
 }) {
@@ -93,7 +96,8 @@ export function IdentityForm({ creatorId, scopeAccountId, start, trimmed, onDone
         {fieldError(errors.display_name, true)}
       </div>
       <div>
-        <IfLabel htmlFor="leak-alias">Aliases (up to {ALIASES_MAX})</IfLabel>
+        <IfLabel htmlFor="leak-alias">Other names or tag ids (up to {ALIASES_MAX})</IfLabel>
+        <IfHelp className="mb-2">{ALIAS_HELP}</IfHelp>
         {state.aliases.length > 0 && (
           <ul className="mb-2 flex flex-col gap-1">
             {state.aliases.map((a, i) => (
@@ -108,6 +112,7 @@ export function IdentityForm({ creatorId, scopeAccountId, start, trimmed, onDone
         <div className="flex gap-2">
           <IfInput
             id="leak-alias"
+            autoFocus={focus === "aliases"}
             value={alias}
             onChange={(e) => setAlias(e.target.value)}
             onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); addAlias(); } }}

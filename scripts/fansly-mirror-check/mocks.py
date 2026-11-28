@@ -59,8 +59,8 @@ def watch(pg, relay):
     pg.on("pageerror", lambda e: relay.fail(relay.current, f"page error: {str(e)[:200]}"))
     pg.on("response", lambda r: urlsplit(r.url).hostname in LOCAL and r.status==404 and relay.fail(relay.current, f"localhost 404: {r.url}"))
 
-def new_context(browser, relay, theme=None):
-    ctx=browser.new_context(viewport={"width":1440,"height":900}, service_workers="block")
+def new_context(browser, relay, theme=None, **opts):
+    ctx=browser.new_context(**{"viewport":{"width":1440,"height":900}, "service_workers":"block", **opts})
     ctx.add_init_script("localStorage.setItem('chatterly:platform','fansly')" + (f";localStorage.setItem('chatterly:theme','{theme}')" if theme else ""))
     ctx.route("**/*", relay)
     # never connect_to_server, so the socket stays a local mock; ws.close() in this handler deadlocks the sync API (1.63)

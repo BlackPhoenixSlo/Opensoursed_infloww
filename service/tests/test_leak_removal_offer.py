@@ -375,8 +375,9 @@ def case_the_popup_read_answers_the_offer_preview_video_scenes_and_last_checked(
         assert r.status_code == 200, r.text
         body = r.json()
     one = CREATOR_ONE["response"]
-    assert set(body) == {"offer", "preview_leak", "video", "scenes", "last_checked_at"}, body
+    assert set(body) == {"offer", "preview_leak", "video", "scenes", "last_checked_at", "counts"}, body
     assert body["offer"] == OFFER
+    assert body["counts"] == {k: v for k, v in one["counts"].items() if k != "new_today"}, body["counts"]
     assert body["video"] == VIDEO
     assert body["last_checked_at"] == one["last_checked_at"]
     assert body["preview_leak"] == one["preview_leak"], body["preview_leak"]
@@ -386,6 +387,18 @@ def case_the_popup_read_answers_the_offer_preview_video_scenes_and_last_checked(
     assert body["scenes"]["mega"] == [{"leak_id": "lk_0003", "leak_site": "example-index.test", "kind": "mega",
                                        "title": "miavale folder", "pill": "listed", "preview": None}]
     assert all(not body["scenes"][kind] for kind in ("google_images", "forum", "x")), body["scenes"]
+
+
+def case_the_popup_counts_are_null_unless_seeded_and_well_formed():
+    for label, one in [("not seeded", {"seeded": False}), ("no counts", {"counts": None}),
+                       ("a bad count", {"counts": {**CREATOR_ONE["response"]["counts"], "live": "1"}})]:
+        _connect()
+        with _tracker() as t, _live({}):
+            _tracked(t)
+            _serve(t, one=one)
+            r = _popup()
+        assert r.status_code == 200, (label, r.text)
+        assert r.json()["counts"] is None, (label, r.json()["counts"])
 
 
 def case_a_missing_or_bad_video_reads_null():

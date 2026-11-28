@@ -32,6 +32,7 @@ const READ: OfferRead = {
     mega: [], forum: [], x: [],
   },
   last_checked_at: "2026-11-27T04:05:00Z",
+  counts: { live: 14, cached: 5, gone: 3, listed: 4, not_checked: 0 },
 };
 
 let media: Record<string, boolean> = {};
@@ -59,13 +60,16 @@ afterEach(() => {
   globalThis.Image = realImage;
 });
 
-const open = async (read: OfferRead | Error = READ, onClose = vi.fn()) => {
+const LINK = "Message the Removal team";
+
+const open = async (read: OfferRead | Error = READ, onClose = vi.fn(), onNotNow = vi.fn()) => {
   if (read instanceof Error) relayGet.mockRejectedValue(read);
   else relayGet.mockResolvedValue(read);
-  renderWithProviders(<StartRemovalPopup creatorId="acc-a" scopeAccountId="acc-b" offer={OFFER} onClose={onClose} />);
-  const dialog = await screen.findByRole("dialog", { name: `Start removal with ${BRAND}` });
+  renderWithProviders(<StartRemovalPopup creatorId="acc-a" scopeAccountId="acc-b" name="Mia Vale" offer={OFFER}
+    onClose={onClose} onNotNow={onNotNow} />);
+  const dialog = await screen.findByRole("dialog", { name: "Start removal for Mia Vale" });
   if (!(read instanceof Error)) await within(dialog).findByRole("region", { name: "Results" });
-  return { dialog, onClose };
+  return { dialog, onClose, onNotNow };
 };
 const video = () => document.querySelector("video");
 const overlay = () => document.querySelector<HTMLElement>("[data-overlay]");
@@ -81,13 +85,28 @@ describe("Start removal popup", () => {
     expect(relayGet).toHaveBeenCalledWith("/admin/leaks/watches/acc-a/offer", { accountId: "acc-b" });
     const v = video()!;
     const results = within(dialog).getByRole("region", { name: "Results" });
-    const link = within(dialog).getByRole("link", { name: `Contact ${BRAND}` });
+    const link = within(dialog).getByRole("link", { name: LINK });
     expect(v.compareDocumentPosition(results) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(results.compareDocumentPosition(link) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(link.getAttribute("href")).toBe(CONTACT);
-    expect(within(results).getByText("1 leak came back in the last 30 days.")).toBeTruthy();
-    expect(within(results).getByText(/^Google: 2 · example-leaks\.test — miavale onlyfans leak/)).toBeTruthy();
+    expect(within(results).getByText("26 Leaks found")).toBeTruthy();
+    expect(results.textContent).toContain("26 Leaks found, 14 live");
     expect(within(results).getByText(/^Last checked /)).toBeTruthy();
+    expect(within(dialog).getByText("Opens a message to the Removal team. Nothing is filed until you agree.")).toBeTruthy();
+    expect(dialog.querySelector("input[type=range], [role=slider]")).toBeNull();
+    expect(dialog.textContent).not.toContain(BRAND);
+  });
+
+  it("with no counts in the live read the results lead with the offer line", async () => {
+    const { dialog } = await open({ ...READ, counts: null });
+    expect(within(within(dialog).getByRole("region", { name: "Results" })).getByText("1 leak came back in the last 30 days.")).toBeTruthy();
+  });
+
+  it("Not now calls onNotNow, never onClose", async () => {
+    const { dialog, onClose, onNotNow } = await open();
+    fireEvent.click(within(dialog).getByRole("button", { name: "Not now" }));
+    expect(onNotNow).toHaveBeenCalledTimes(1);
+    expect(onClose).not.toHaveBeenCalled();
   });
 
   it("plays the generic take natively: no autoplay or loop, captions on, every src same-origin, no iframe", async () => {
@@ -191,7 +210,7 @@ describe("Start removal popup", () => {
     expect(video()).toBeNull();
     expect(overlay()).toBeNull();
     expect(screen.getByRole("region", { name: "Results" })).toBeTruthy();
-    expect(screen.getByRole("link", { name: `Contact ${BRAND}` })).toBeTruthy();
+    expect(screen.getByRole("link", { name: LINK })).toBeTruthy();
   });
 
   it("the poster is left to the video element, never fetched a second time", async () => {
@@ -213,7 +232,7 @@ describe("Start removal popup", () => {
   it.each([502, 503])("a %s keeps the popup with the contact from the card", async (status) => {
     const { dialog, onClose } = await open(new RelayError(status, { detail: "x" }));
     expect(await within(dialog).findByRole("alert")).toBeTruthy();
-    expect(within(dialog).getByRole("link", { name: `Contact ${BRAND}` }).getAttribute("href")).toBe(CONTACT);
+    expect(within(dialog).getByRole("link", { name: LINK }).getAttribute("href")).toBe(CONTACT);
     expect(onClose).not.toHaveBeenCalled();
   });
 });
@@ -223,7 +242,8 @@ function Harness() {
   return (
     <>
       <button type="button" onClick={() => setOn(true)}>Contact us to start removal</button>
-      {on && <StartRemovalPopup creatorId="acc-a" scopeAccountId="acc-b" offer={OFFER} onClose={() => setOn(false)} />}
+      {on && <StartRemovalPopup creatorId="acc-a" scopeAccountId="acc-b" name="Mia Vale" offer={OFFER} onClose={() => setOn(false)}
+        onNotNow={() => setOn(false)} />}
     </>
   );
 }
@@ -238,7 +258,7 @@ describe("popup focus", () => {
     const dialog = await screen.findByRole("dialog");
     await within(dialog).findByRole("region", { name: "Results" });
     expect(dialog.contains(document.activeElement)).toBe(true);
-    const link = within(dialog).getByRole("link", { name: `Contact ${BRAND}` });
+    const link = within(dialog).getByRole("link", { name: LINK });
     link.focus();
     fireEvent.keyDown(document, { key: "Tab" });
     expect(dialog.contains(document.activeElement)).toBe(true);

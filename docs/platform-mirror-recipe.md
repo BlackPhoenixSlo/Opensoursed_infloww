@@ -30,7 +30,7 @@ The pattern both times: pages, states and assets that should have been captured 
 13. **Intercept writes before sending them.** Stub the platform's signed client to read the real request body without sending it. Send only bodies you know (ADR-0005). Keep an undo log for every proof write.
 14. **Don't kill the logged-in session.** A browser that copied cookies but not localStorage logged out OF's stored session. Seed localStorage, probe `/me` first, and stop on a wrong user.
 15. **Capture read-only, behind a default-deny gate** (ADR-0065, `fansly/capture/gate.py`): no writes, purchases, messages or read receipts. Use the owner's creator Chrome on its own CDP port. Only the coordinator runs the live capture. Agents never read the capture output, because it holds live tokens.
-16. **Keep the Mirror out of public.** Its CSS and markup never ship public (ADR-0067): add the asset path to the leak-check never-public list in the same PR that adds the generator.
+16. **The Mirror ships to public** like the rest of the tree (owner 2026-11-28; ADR-0067 superseded): no never-public entry in leak-check.
 
 ## Deep-details checklist
 
@@ -49,7 +49,7 @@ Before calling a Mirror complete, check every row against the captured platform.
 - [ ] Identity in the page and in title/aria/alt; identity per row; All-models; dead session; no creator.
 - [ ] CSS chunks, fonts, icon fonts.
 - [ ] Writes: body, undo, read-back. Not-yet list at zero, or each item parked with a reason.
-- [ ] Scrub: no ids, emails, IPs or signed URLs; `--check` green; never-public paths gated.
+- [ ] Scrub: no ids, emails, IPs or signed URLs; `--check` green.
 
 ## Order of work
 
@@ -59,7 +59,7 @@ Before calling a Mirror complete, check every row against the captured platform.
 | 1 | Capture rig + gate: copy `fansly/capture/` (drive, record, gate, mirror plan) | gate self-test passes; nothing reaches the platform on a dry run |
 | 2 | Mirror plan: every route, plus every state from the checklist reachable without a write | plan reviewed against the checklist before the sitting |
 | 3 | One capture sitting: body dump with overlays, network log for CSS and fonts, chunked and hash-checked | every plan row captured, or listed under not captured with a reason |
-| 4 | Generator: copy `scripts/fansly-mirror*` (scrub, kinds, assets, icons, wire) with the guard and `--check` | `--check` green; identity grep empty; never-public path in leak-check |
+| 4 | Generator: copy `scripts/fansly-mirror*` (scrub, kinds, assets, icons, wire) with the guard and `--check` | `--check` green; identity grep empty |
 | 5 | Control list | every control marked wired, disabled by the platform, or not yet |
 | 6 | App: route, nav entries behind a per-Platform flag, identity swap, theme | `render.py` / `navigate.py` / `dark.py` pass; desktop + phone × light + dark screenshots |
 | 7 | Read-only data: fill Mirror pages from the Platform's Shim reads (OF hook pattern) | `data.py`-style check with a mocked relay |
@@ -81,7 +81,7 @@ Phases: 1 rig + gate + mirror plan (checklist-complete); 2 one capture sitting; 
 4 control list; 5 app route/nav/flag/identity/theme + verify-app mode + screenshots.
 Constraints: capture read-only behind the gate (no writes, purchases, messages, read receipts);
 only CDP :<port>, never other Chromes; agents never read capture output (coordinator only, counts
-only); no identity values in commits or logs; Mirror never public (leak-check never-public path);
+only); no identity values in commits or logs; Mirror ships to public (ADR-0067 superseded);
 heavy processes nice 10; Fable plan check before executing; ship per CLAUDE.md (PR, merge green,
 AE via the deploy-all window, WATCH.md line); per-agency flag write on AE waits for the owner.
 ```

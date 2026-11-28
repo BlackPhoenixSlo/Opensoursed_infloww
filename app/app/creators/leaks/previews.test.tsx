@@ -179,7 +179,7 @@ describe("/creators/leaks Google previews", () => {
     window.history.replaceState({}, "", "/creators/leaks?open=acc-a");
     serve(setup({ key: "set" }), { "/admin/leaks/roster": MERGED, "/admin/leaks/watches/acc-a": drill(TWO), [PREVIEW]: drill(SHOWN) });
     const { container } = renderWithProviders(<Page />);
-    await screen.findByRole("list", { name: "Creator A Leaks" });
+    await screen.findByRole("table", { name: "Creator A Leaks" });
     expect(relayGet.mock.calls.some(([p]) => p === PREVIEW)).toBe(false);
     expect(container.querySelector("img")).toBeNull();
     const radio = screen.getByRole("radio", { name: "Google" });
@@ -190,7 +190,7 @@ describe("/creators/leaks Google previews", () => {
     expect(document.activeElement).toBe(screen.getByRole("radio", { name: "Google" }));
     fireEvent.click(screen.getByRole("radio", { name: "List" }));
     expect(replace).toHaveBeenLastCalledWith("/creators/leaks?open=acc-a", { scroll: false });
-    await screen.findByRole("list", { name: "Creator A Leaks" });
+    await screen.findByRole("table", { name: "Creator A Leaks" });
   });
 
   it("leaving a Creator for All Models clears the view, so the next Creator opens in List", async () => {
@@ -201,7 +201,7 @@ describe("/creators/leaks Google previews", () => {
     expect(replace).toHaveBeenLastCalledWith("/creators/leaks", { scroll: false });
     fireEvent.click(row("Creator A")!);
     expect(replace).toHaveBeenLastCalledWith("/creators/leaks?open=acc-a", { scroll: false });
-    await screen.findByRole("list", { name: "Creator A Leaks" });
+    await screen.findByRole("table", { name: "Creator A Leaks" });
   });
 
   it("with no preview yet the Google view says so", async () => {
