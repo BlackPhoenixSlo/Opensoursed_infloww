@@ -1,7 +1,7 @@
 "use client";
 
 import { FileText, Folder, Images, Send, Video, type LucideIcon } from "lucide-react";
-import { useEffect, useReducer, type HTMLAttributes, type ReactNode } from "react";
+import { useEffect, useReducer, type ComponentProps, type HTMLAttributes, type ReactNode } from "react";
 import type { InfiniteData, UseInfiniteQueryResult } from "@tanstack/react-query";
 
 import { useMediaQuery } from "@/hooks/useMediaQuery";
@@ -9,10 +9,10 @@ import { IF_TABLE, IfButton, IfCard } from "@/components/ui/infloww";
 import { cn } from "@/lib/utils";
 
 import {
-  chips, filterCount, firstSeen, footer, foundCount, INITIAL_VIEW, LIMIT, lastChecked, leakKind, listView, matches, PHONE_LIMIT, siteParts,
+  chips, filterCount, footer, foundCount, INITIAL_VIEW, LIMIT, leakKind, listView, loadedLeaks, matches, PHONE_LIMIT, siteParts, moreOnServer, pageStatus, STALE_COPY, stoppedCursor,
   type LeakKind,
 } from "./leakTable";
-import { isNewToday, LEGEND, PILL_LABEL, viewerZone, type Leak, type LeakCounts, type LeakPage, type LeakPill } from "./leakView";
+import { firstSeen, isNewToday, lastChecked, LEGEND, PILL_LABEL, viewerZone, type Leak, type ListCounts, type LeakPage, type LeakPill } from "./leakView";
 
 export const LEAK_KIND_ICON: Record<LeakKind, LucideIcon> = { "Image set": Images, Video, Folder, Channel: Send, Page: FileText };
 
@@ -27,7 +27,6 @@ const PILL_CLASS: Record<LeakPill, string> = {
 const PILL_TIP = Object.fromEntries(LEGEND) as Record<LeakPill, string>;
 
 const NOT_REACHABLE_LEAKS = "The removal service is not reachable. Leaks show again once it answers.";
-const STALE_COPY = "Showing the last good copy.";
 const MORE_FAILED = "Couldn't load more Leaks.";
 
 export function Pill({ pill }: { pill: LeakPill }) {
@@ -118,57 +117,58 @@ function LeakTable({ label, leaks, creator }: { label: string; leaks: Leak[]; cr
 type LeakQuery = UseInfiniteQueryResult<InfiniteData<LeakPage>>;
 
 export function LeakCard({ query, label, title = "Leaks", head, panel, counts, creator }: {
-  query: LeakQuery; label: string; title?: string; head?: ReactNode; panel?: HTMLAttributes<HTMLDivElement>; counts: LeakCounts | null; creator?: CreatorLink;
+  query: LeakQuery; label: string; title?: string; head?: ReactNode; panel?: HTMLAttributes<HTMLDivElement>; counts: ListCounts | null; creator?: CreatorLink;
 }) {
   const [view, dispatch] = useReducer(listView, INITIAL_VIEW);
   const phone = useMediaQuery("(max-width: 767.98px)");
   const { fetchNextPage, isFetchingNextPage, isFetchNextPageError, hasNextPage } = query;
   const pages = query.data?.pages ?? [];
-  const down = pages[0]?.leaks === null;
-  const leaks = pages.flatMap((p) => p.leaks ?? []);
-  const rows = leaks.filter((l) => matches(l, view.filter, new Date(), viewerZone()));
-  const f = footer({ loaded: rows.length, total: counts ? filterCount(view.filter, counts) : null, all: view.all, hasNext: hasNextPage, limit: phone ? PHONE_LIMIT : LIMIT });
-  const found = foundCount(counts, leaks.length, hasNextPage);
-  const any = leaks.length > 0 || hasNextPage;
+  const leaks = loadedLeaks(pages);
+  const rows = (leaks ?? []).filter((l) => matches(l, view.filter, new Date(), viewerZone()));
+  const pageCount = pages.length;
+  const count = filterCount(view.filter, counts);
+  const moreExpected = moreOnServer(pages);
+  const f = footer({
+    loaded: rows.length, total: count && !count.partial ? count.n : null, all: view.all,
+    hasNext: hasNextPage, pageCount, moreExpected, fetchError: isFetchNextPageError, limit: phone ? PHONE_LIMIT : LIMIT,
+  });
+  const waitingForMatches = f.cursorStopped || hasNextPage;
+  const found = foundCount(counts, leaks?.length ?? 0, hasNextPage);
+  const any = !!leaks?.length || moreExpected;
 
   useEffect(() => {
-    if (f.autoLoad && !isFetchingNextPage && !isFetchNextPageError) void fetchNextPage();
-  }, [f.autoLoad, isFetchingNextPage, isFetchNextPageError, fetchNextPage]);
+    if (f.autoLoad && !isFetchingNextPage) void fetchNextPage();
+  }, [pageCount, f.autoLoad, isFetchingNextPage, fetchNextPage]);
 
-  const extra = !head && !down && any ? <span className="text-[13px] tabular-nums text-muted">{found} found</span> : undefined;
-  const body = down ? <p className="mt-3 text-[14px] text-muted">{NOT_REACHABLE_LEAKS}</p> : (
+  const extra = !head && leaks && any ? <span className="text-[13px] tabular-nums text-muted">{found} found</span> : undefined;
+  const body = (
+    <LeakPageContent query={query} cursorStopped={f.cursorStopped} footer={any && (f.more || isFetchNextPageError) ? (
+      <div className="-mx-6 mt-0 flex items-center justify-between gap-3 border-t border-border px-6 pt-3 text-[13px] text-muted max-md:-mx-4 max-md:px-4">
+        <span className="tabular-nums">Showing {f.shown}{f.of !== null && ` of ${f.of}`}</span>
+        {f.manualLoad ? <LoadMore query={query} variant="link" className="h-auto" /> : f.showAll && (
+          <IfButton variant="link" className="h-auto" onClick={() => dispatch({ type: "showAll" })}>Show all</IfButton>
+        )}
+      </div>
+    ) : null}>
+      {any ? (
         <>
-          {pages.some((p) => p.stale) && <p className="mt-2 text-[13px] text-muted">{STALE_COPY}</p>}
-          {any ? (
-            <>
-              <div role="group" aria-label="Filter Leaks" className="flex flex-wrap gap-2.5 py-3.5">
-                {chips(counts, view.filter).map((c) => (
-                  <button key={c.filter} type="button" aria-pressed={view.filter === c.filter}
-                    onClick={() => dispatch({ type: "filter", filter: c.filter })}
-                    className={cn("inline-flex h-[26px] shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full px-3 text-[14px] max-md:h-8",
-                      view.filter === c.filter ? "bg-accent text-white" : "bg-bg-elev-2 text-fg hover:opacity-80")}>
-                    {c.label}
-                    {c.count !== null && <span className="text-[12px] tabular-nums opacity-70">{c.count}</span>}
-                  </button>
-                ))}
-              </div>
-              {rows.length ? <LeakTable label={label} leaks={rows.slice(0, f.shown)} creator={creator} />
-                : <p className="py-6 text-[14px] text-muted">No Leaks in this filter.</p>}
-            </>
-          ) : <p className="mt-3 text-[14px] text-muted">No Leaks found yet.</p>}
-          {isFetchNextPageError && <p role="alert" className="mt-3 text-[14px] text-err">{MORE_FAILED}</p>}
-          {(f.more || isFetchNextPageError) && any && (
-            <div className="-mx-6 mt-0 flex items-center justify-between gap-3 border-t border-border px-6 pt-3 text-[13px] text-muted max-md:-mx-4 max-md:px-4">
-              <span className="tabular-nums">Showing {f.shown}{f.of !== null && ` of ${f.of}`}</span>
-              {isFetchNextPageError ? (
-                <IfButton variant="link" className="h-auto" disabled={isFetchingNextPage} onClick={() => void fetchNextPage()}>Load more</IfButton>
-              ) : f.showAll && (
-                <IfButton variant="link" className="h-auto" onClick={() => dispatch({ type: "showAll" })}>Show all</IfButton>
-              )}
-            </div>
-          )}
+          <div role="group" aria-label="Filter Leaks" className="flex flex-wrap gap-2.5 py-3.5">
+            {chips(counts, view.filter).map((c) => (
+              <button key={c.filter} type="button" aria-pressed={view.filter === c.filter}
+                onClick={() => dispatch({ type: "filter", filter: c.filter })}
+                className={cn("inline-flex h-[26px] shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full px-3 text-[14px] max-md:h-8",
+                  view.filter === c.filter ? "bg-accent text-white" : "bg-bg-elev-2 text-fg hover:opacity-80")}>
+                {c.label}
+                {c.count !== null && <span className="text-[12px] tabular-nums opacity-70">{c.count.n}{c.count.partial && "+"}</span>}
+              </button>
+            ))}
+          </div>
+          {rows.length ? <LeakTable label={label} leaks={rows.slice(0, f.shown)} creator={creator} />
+            : <p className="py-6 text-[14px] text-muted">{waitingForMatches ? "No matching Leaks loaded yet." : "No Leaks in this filter."}</p>}
         </>
-      );
+      ) : <p className="mt-3 text-[14px] text-muted">No Leaks found yet.</p>}
+    </LeakPageContent>
+  );
   return (
     <IfCard title={head ? undefined : title} extra={extra} className="max-md:px-4">
       {head}
@@ -177,17 +177,31 @@ export function LeakCard({ query, label, title = "Leaks", head, panel, counts, c
   );
 }
 
-export function LeakPages({ query, render }: { query: LeakQuery; render: (leaks: Leak[], more: boolean) => ReactNode }) {
-  const pages = query.data?.pages ?? [];
-  if (pages[0]?.leaks === null) return <p className="text-[14px] text-muted">{NOT_REACHABLE_LEAKS}</p>;
+function LoadMore({ query, ...props }: { query: LeakQuery } & Pick<ComponentProps<typeof IfButton>, "variant" | "className">) {
+  return <IfButton {...props} disabled={query.isFetchingNextPage} onClick={() => void query.fetchNextPage()}>Load more</IfButton>;
+}
+
+function LeakPageContent({ query, cursorStopped, children, footer }: {
+  query: LeakQuery; cursorStopped: boolean; children: ReactNode; footer: ReactNode;
+}) {
+  const status = pageStatus(query.data?.pages, query);
+  if (status === "unavailable") return <p className="mt-3 text-[14px] text-muted">{NOT_REACHABLE_LEAKS}</p>;
   return (
     <>
-      {pages.some((p) => p.stale) && <p className="mb-2 text-[13px] text-muted">{STALE_COPY}</p>}
-      {render(pages.flatMap((p) => p.leaks ?? []), query.hasNextPage)}
-      {query.isFetchNextPageError && <p role="alert" className="mt-3 text-[14px] text-err">{MORE_FAILED}</p>}
-      {query.hasNextPage && (
-        <IfButton className="mt-3" disabled={query.isFetchingNextPage} onClick={() => void query.fetchNextPage()}>Load more</IfButton>
-      )}
+      {status === "stale" && <p className="mb-2 text-[13px] text-muted">{STALE_COPY}</p>}
+      {children}
+      {(query.isFetchNextPageError || cursorStopped) && <p role="alert" className="mt-3 text-[14px] text-err">{MORE_FAILED}</p>}
+      {footer}
     </>
+  );
+}
+
+export function LeakPages({ query, render }: { query: LeakQuery; render: (leaks: Leak[], more: boolean) => ReactNode }) {
+  const leaks = loadedLeaks(query.data?.pages);
+  const more = moreOnServer(query.data?.pages);
+  return (
+    <LeakPageContent query={query} cursorStopped={stoppedCursor(query.hasNextPage, more)} footer={query.hasNextPage && <LoadMore query={query} className="mt-3" />}>
+      {leaks && render(leaks, more)}
+    </LeakPageContent>
   );
 }

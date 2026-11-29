@@ -17,7 +17,7 @@ import { renderWithProviders } from "@/test-utils";
 
 const BRAND = "Acme Removal";
 const relayGet = relay.get as unknown as Mock;
-const OFFER: RemovalOffer = { brand: BRAND, contact_url: "https://removal.example/contact", angle: "came_back", n: 2 };
+const OFFER: RemovalOffer & { brand: string } = { brand: BRAND, contact_url: "https://removal.example/contact", angle: "came_back", n: 2 };
 const removal = (over: Partial<Removal> = {}): Removal =>
   ({ status: "none", view: "offer", notices_updated_at: "2026-11-27T04:05:00Z", stale: false, counts: null, offer_snoozed_until: null, ...over });
 const SCENES = { google: [], google_images: [], mega: [], forum: [], x: [] };

@@ -3,6 +3,8 @@ import { join } from "node:path";
 
 import { describe, expect, it } from "vitest";
 
+import { listCounts } from "./leakTable";
+
 import {
   checkedAt, checkedLine, dayLabel, entryNote, LEGEND, pageMeta, nextCheck, pausedLabel, PILL_LABEL, pillTotal, rosterBadges, rosterNotes, seededCounts, seenNote,
   stripCells, totalCounts, untrack, weekSums, when, withoutCreator, withSnooze, type Leak, type LeakCounts, type LeakRemovalPage, type LeakRoster,
@@ -19,10 +21,10 @@ const TOKYO = "Asia/Tokyo";
 const LA = "America/Los_Angeles";
 
 const ZERO: LeakCounts = {
-  live: 0, cached: 0, gone: 0, listed: 0, not_checked: 0, new_today: 0, found_on_first_scan: 0, came_back_30d: 0,
+  live: 0, cached: 0, gone: 0, listed: 0, not_checked: 0, found_on_first_scan: 0, came_back_30d: 0,
 };
 const MIA_COUNTS: LeakCounts = {
-  cached: 1, came_back_30d: 1, found_on_first_scan: 3, gone: 0, listed: 1, live: 1, new_today: 1, not_checked: 1,
+  cached: 1, came_back_30d: 1, found_on_first_scan: 3, gone: 0, listed: 1, live: 1, not_checked: 1,
 };
 const WEEK = { since: "2026-11-21", state: "complete", new: 1, first_scan: 0, came_back: 0, gone: 0 } as const;
 const row = (over: Partial<LeakRosterRow> = {}): LeakRosterRow => ({
@@ -134,10 +136,9 @@ describe("rosterNotes", () => {
 
 describe("rosterBadges", () => {
   it.each<[string, Partial<LeakRosterRow>, ReturnType<typeof rosterBadges>[string] | undefined]>([
-    ["came back wins the dot over new today", {}, { count: 1, label: "1 up now, came back", dot: "pink" }],
-    ["new today only", { counts: { ...MIA_COUNTS, came_back_30d: 0 } }, { count: 1, label: "1 up now, new today", dot: "info" }],
-    ["no dot when quiet", { counts: { ...MIA_COUNTS, live: 4, came_back_30d: 0, new_today: 0 } }, { count: 4, label: "4 up now" }],
-    ["nothing up and quiet", { counts: { ...MIA_COUNTS, live: 0, came_back_30d: 0, new_today: 0 } }, undefined],
+    ["came back gets the dot", {}, { count: 1, label: "1 up now, came back", dot: "pink" }],
+    ["no dot when quiet", { counts: { ...MIA_COUNTS, live: 4, came_back_30d: 0 } }, { count: 4, label: "4 up now" }],
+    ["nothing up and quiet", { counts: { ...MIA_COUNTS, live: 0, came_back_30d: 0 } }, undefined],
     ["not seeded yet", { seeded: false }, undefined],
     ["not reachable", { reachable: false }, undefined],
   ])("%s", (_label, over, want) => {
@@ -196,7 +197,7 @@ describe("withSnooze", () => {
   const page: LeakRemovalPage = {
     leaks: [], next_cursor: "c2", stale: false,
     removal: { status: "none", view: "offer", notices_updated_at: null, stale: false, counts: null, offer_snoozed_until: null },
-    offer: { brand: "Example Removal", contact_url: "https://removal.example/contact", angle: "clean", n: 0 },
+    offer: { contact_url: "https://removal.example/contact", angle: "clean", n: 0 },
   };
   const until = "2026-12-04T12:00:00Z";
 
@@ -300,7 +301,7 @@ describe("pillTotal", () => {
 describe("totalCounts", () => {
   it("sums the Creators that have counts", () => {
     expect(totalCounts([MIA_COUNTS, null, MIA_COUNTS])).toEqual({
-      cached: 2, came_back_30d: 2, found_on_first_scan: 6, gone: 0, listed: 2, live: 2, new_today: 2, not_checked: 2,
+      cached: 2, came_back_30d: 2, found_on_first_scan: 6, gone: 0, listed: 2, live: 2, not_checked: 2,
     });
   });
   it("is null when no Creator has counts", () => {
@@ -320,29 +321,40 @@ describe("weekSums", () => {
 });
 
 describe("stripCells", () => {
+  it.each([
+    ["unknown", null, false, "—", null],
+    ["no older rows", [DRILL.find((leak) => leak.leak_id === "lk_0004")!], true, "1+", "Loaded so far"],
+    ["older row loaded", DRILL, true, 1, null],
+    ["invalid timestamp is neither today nor earlier", [{ ...DRILL[0], first_seen_at: "unknown" }], true, "0+", "Loaded so far"],
+    ["finished empty", [], false, 0, null],
+  ] as const)("New today: %s", (_, rows, more, value, sub) => {
+    const counts = listCounts(MIA_COUNTS, rows && [...rows], more, NOW, UTC);
+    expect(stripCells(counts, WEEK, "creator")?.[0]).toEqual({ key: "new", label: "New today", value, sub });
+  });
+
   const cells = (rows: Partial<LeakRosterRow>[], scope: "creator" | "all") => {
     const all = rows.map((o) => row(o));
-    return stripCells(totalCounts(all.map(seededCounts)), weekSums(all), scope)?.map((c) => [c.label, c.value, c.sub]);
+    return stripCells(listCounts(totalCounts(all.map(seededCounts)), null, false, NOW, UTC), weekSums(all), scope)?.map((c) => [c.label, c.value, c.sub]);
   };
   it.each<[string, Partial<LeakRosterRow>[], "creator" | "all", (string | number | null)[][] | undefined]>([
     ["the creator golden: Up now counts cached too", [{}], "creator", [
-      ["New today", 1, null], ["Came back", 1, "In the last 30 days"], ["Gone this week", 0, "0 gone in total"],
+      ["New today", "—", null], ["Came back", 1, "In the last 30 days"], ["Gone this week", 0, "0 gone in total"],
       ["Up now", 2, "1 only in Google's cache"]]],
     ["no cached Leak drops the sub", [{ counts: { ...MIA_COUNTS, cached: 0 } }], "creator", [
-      ["New today", 1, null], ["Came back", 1, "In the last 30 days"], ["Gone this week", 0, "0 gone in total"], ["Up now", 1, null]]],
+      ["New today", "—", null], ["Came back", 1, "In the last 30 days"], ["Gone this week", 0, "0 gone in total"], ["Up now", 1, null]]],
     ["gone this week from the week, total from counts", [{ this_week: { ...WEEK, gone: 2 }, counts: { ...MIA_COUNTS, gone: 5 } }], "creator", [
-      ["New today", 1, null], ["Came back", 1, "In the last 30 days"], ["Gone this week", 2, "5 gone in total"],
+      ["New today", "—", null], ["Came back", 1, "In the last 30 days"], ["Gone this week", 2, "5 gone in total"],
       ["Up now", 2, "1 only in Google's cache"]]],
     ["first scan only", [{ counts: { ...ZERO, live: 3, listed: 1, found_on_first_scan: 4 }, this_week: { ...WEEK, new: 0, first_scan: 4 } }], "creator", [
       ["Found on first scan", 4, null], ["Came back", 0, "In the last 30 days"], ["Gone this week", 0, "0 gone in total"], ["Up now", 3, null]]],
     ["All Models never says first scan", [{ counts: { ...ZERO, live: 3, found_on_first_scan: 3 }, this_week: { ...WEEK, new: 0 } }], "all", [
-      ["New today", 0, null], ["Came back", 0, "In the last 30 days"], ["Gone this week", 0, "0 gone in total"], ["Up now", 3, null]]],
+      ["New today", "—", null], ["Came back", 0, "In the last 30 days"], ["Gone this week", 0, "0 gone in total"], ["Up now", 3, null]]],
     ["All Models sums seeded rows only", [{}, { counts: { ...MIA_COUNTS, live: 4, cached: 2, gone: 3 }, this_week: { ...WEEK, gone: 1 } },
       { seeded: false }], "all", [
-      ["New today", 2, null], ["Came back", 2, "In the last 30 days"], ["Gone this week", 1, "3 gone in total"],
+      ["New today", "—", null], ["Came back", 2, "In the last 30 days"], ["Gone this week", 1, "3 gone in total"],
       ["Up now", 8, "3 only in Google's cache"]]],
     ["no week read counts zero gone this week", [{ this_week: null }], "creator", [
-      ["New today", 1, null], ["Came back", 1, "In the last 30 days"], ["Gone this week", 0, "0 gone in total"],
+      ["New today", "—", null], ["Came back", 1, "In the last 30 days"], ["Gone this week", 0, "0 gone in total"],
       ["Up now", 2, "1 only in Google's cache"]]],
     ["not seeded yet", [{ seeded: false }], "creator", undefined],
     ["no counts", [{ counts: null }], "all", undefined],

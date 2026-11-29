@@ -11,6 +11,8 @@ import { SkeletonRows } from "@/components/ui/Skeleton";
 import { useActiveAccounts } from "@/hooks/useAccounts";
 import { useIfConfirm } from "@/hooks/useIfConfirm";
 import { useCancelScheduled, useScheduledMessages } from "@/hooks/useScheduledMessages";
+import { refusalText } from "@/hooks/useVaultSweep";
+import { accountPlatform, can, liveCheck } from "@/lib/platform";
 import type { OFScheduledMessage } from "@/lib/relay";
 import { deniedPage } from "@/lib/nav";
 import { cn } from "@/lib/utils";
@@ -41,8 +43,6 @@ export default function ScheduledTab() {
 
   const refresh = () => queries.forEach((q) => q.refetch());
 
-  const accountName = (id?: string) =>
-    accounts.find((a) => a.id === id)?.nickname || id || "?";
 
   return (
     <div className="space-y-4">
@@ -68,6 +68,10 @@ export default function ScheduledTab() {
           </div>
         )}
 
+        {cancelM.error && (
+          <div role="alert" className="mb-3 text-[14px] text-err">{refusalText(cancelM.error)}</div>
+        )}
+
         <div className="@container overflow-x-auto">
           <table className={cn(IF_TABLE.table, "table-fixed")} style={{ width: TABLE_WIDTH, minWidth: "100%" }}>
             <thead>
@@ -91,20 +95,25 @@ export default function ScheduledTab() {
                     <EmptyState kind="data" size="md" text="Nothing queued." className="max-w-[100cqw] py-16" />
                   </td>
                 </tr>
-              ) : rows.map((m) => (
-                <ScheduledRow
-                  key={`${m.__accountId}:${m.id}`}
-                  m={m}
-                  accountLabel={accountName(m.__accountId)}
-                  busy={cancelM.isPending && cancelM.variables?.id === m.id}
-                  onCancel={async () => {
-                    const accountId = m.__accountId;
-                    if (!accountId) return;
-                    if (!(await ask("Cancel this scheduled send?", undefined, "Cancel send"))) return;
-                    cancelM.mutate({ id: m.id, accountId, type: m.type });
-                  }}
-                />
-              ))}
+              ) : rows.map((m) => {
+                const account = accounts.find((a) => a.id === m.__accountId);
+                return (
+                  <ScheduledRow
+                    key={`${m.__accountId}:${m.id}`}
+                    m={m}
+                    accountLabel={account?.nickname || m.__accountId || "?"}
+                    cancellable={!!account && (can(accountPlatform(account), "mass_message")
+                      || liveCheck(account, "cancel_scheduled_mass_message"))}
+                    busy={cancelM.isPending && cancelM.variables?.id === m.id && cancelM.variables.accountId === m.__accountId}
+                    onCancel={async () => {
+                      const accountId = m.__accountId;
+                      if (!accountId) return;
+                      if (!(await ask("Cancel this scheduled send?", undefined, "Cancel send"))) return;
+                      cancelM.mutate({ id: m.id, accountId, type: m.type });
+                    }}
+                  />
+                );
+              })}
             </tbody>
           </table>
         </div>
@@ -115,10 +124,11 @@ export default function ScheduledTab() {
 }
 
 function ScheduledRow({
-  m, accountLabel, busy, onCancel,
+  m, accountLabel, cancellable, busy, onCancel,
 }: {
   m: OFScheduledMessage;
   accountLabel: string;
+  cancellable: boolean;
   busy: boolean;
   onCancel: () => void;
 }) {
@@ -152,7 +162,7 @@ function ScheduledRow({
       </td>
       <td className={cn(IF_TABLE.td, "truncate")}>{accountLabel}</td>
       <td className={cn(IF_TABLE.td, "text-fg-dim")}>
-        {isMass ? `Mass (${massLabel})` : `Direct to ${directCount} fan${directCount === 1 ? "" : "s"}`}
+        {isMass ? `Mass (${massLabel})` : directCount === 0 ? "?" : `Direct to ${directCount} fan${directCount === 1 ? "" : "s"}`}
       </td>
       <td className={IF_TABLE.td}>
         {text
@@ -176,9 +186,11 @@ function ScheduledRow({
         )}
       </td>
       <td className={cn(IF_TABLE.td, IF_TABLE.fixedRight, "z-[1] bg-bg-elev-1 text-center")}>
-        <IfButton variant="link" onClick={onCancel} disabled={busy}>
-          Cancel
-        </IfButton>
+        {cancellable && (
+          <IfButton variant="link" onClick={onCancel} disabled={busy}>
+            Cancel
+          </IfButton>
+        )}
       </td>
     </tr>
   );

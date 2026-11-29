@@ -12,6 +12,34 @@ export const PREVIEW_FAILED = "Preview unavailable";
 export const STRIP_MAX = 24;
 export const RETRY_MS = 1500;
 
+export function createThumbQueue(max: number) {
+  const pending = new Set<() => void>();
+  let active = 0;
+
+  function admit() {
+    for (const start of pending) {
+      if (active >= max) break;
+      pending.delete(start);
+      active++;
+      start();
+    }
+  }
+
+  return (ready: (release: () => void) => void) => {
+    const start = () => ready(release);
+    let released = false;
+    const release = () => {
+      if (released) return;
+      released = true;
+      if (!pending.delete(start)) active--;
+      admit();
+    };
+    pending.add(start);
+    admit();
+    return release;
+  };
+}
+
 export type Tile = {
   key: string;
   leakId: string;
@@ -48,7 +76,7 @@ function tile(l: Leak, accountId: string, now: Date, tz: string): Tile {
     title: l.title || l.url,
     url: l.url,
     kind: leakKind(l),
-    pill: l.pill,
+    pill: p && l.pill === "not_checked" ? "live" : l.pill,
     seen: p ? [`Seen in ${VERTICAL[p.vertical]}`, day].filter(Boolean).join(" · ") : seenNote(l, now, tz),
     thumb: p != null,
     vertical: p?.vertical ?? null,
@@ -60,11 +88,18 @@ export function previewTiles(leaks: Leak[], creatorId: string, now: Date, tz: st
 }
 
 export function stripTiles(rows: Leak[], names: Record<string, string>, now: Date, tz: string): Tile[] {
-  return rows
-    .filter((l): l is Leak & { account_id: string } => l.preview != null && !!l.account_id && l.account_id in names)
-    .sort(newestSeen)
-    .slice(0, STRIP_MAX)
-    .map((l) => ({ ...tile(l, l.account_id, now, tz), creator: names[l.account_id] }));
+  const queues = new Map<string, Leak[]>();
+  for (const l of [...rows].sort(newestSeen)) {
+    if (l.preview == null || !l.account_id || !(l.account_id in names)) continue;
+    queues.set(l.account_id, [...(queues.get(l.account_id) ?? []), l]);
+  }
+  const picked: Leak[] = [];
+  for (let i = 0; picked.length < STRIP_MAX; i++) {
+    const round = [...queues.values()].flatMap((q) => q[i] ?? []);
+    if (!round.length) break;
+    picked.push(...round.slice(0, STRIP_MAX - picked.length));
+  }
+  return picked.map((l) => ({ ...tile(l, l.account_id!, now, tz), creator: names[l.account_id!] }));
 }
 
 export const thumbSrc = (t: Pick<Tile, "accountId" | "leakId">, scopeAccountId: string | null) =>

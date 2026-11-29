@@ -79,15 +79,30 @@ export function foreignCreator(
 }
 
 export function accountCan(
-  accounts: readonly Pick<AccountMeta, "id" | "platform">[], id: string, cap: Capability,
+  accounts: readonly Pick<AccountMeta, "id" | "platform" | "live_check">[], id: string, cap: Capability,
 ): boolean {
   const a = accounts.find((x) => x.id === id);
-  return !!a && can(accountPlatform(a), cap);
+  return !!a && canAccount(a, cap);
 }
 
 export function can(platform: AccountPlatform | null, cap: Capability): boolean {
   const lacks: readonly Capability[] | undefined = platformRow(platform)?.lacks;
   return !!lacks && !lacks.includes(cap);
+}
+
+export const LIVE_CHECK_LIGHTS: Readonly<Record<string, Capability | null>> = {
+  send_mass_message: "mass_message",
+  schedule_mass_message: "mass_message",
+  cancel_scheduled_mass_message: null,
+};
+
+export function liveCheck(a: Pick<AccountMeta, "live_check">, method: string): boolean {
+  return !!a.live_check?.includes(method);
+}
+
+export function canAccount(a: Pick<AccountMeta, "platform" | "live_check">, cap: Capability): boolean {
+  return can(accountPlatform(a), cap)
+    || Object.entries(LIVE_CHECK_LIGHTS).some(([m, c]) => c === cap && liveCheck(a, m));
 }
 
 const listeners = new Set<() => void>();

@@ -14,7 +14,7 @@ export type Removal = {
 
 export type OfferAngle = "came_back" | "cached" | "live_30d" | "new_week" | "visible" | "clean";
 
-export type RemovalOffer = { brand: string; contact_url: string; angle: OfferAngle; n: number };
+export type RemovalOffer = { contact_url: string; angle: OfferAngle; n: number };
 
 export const CONTACT_CTA = "Contact us to start removal";
 export const CONTACT_HELP = "Opens a message to the Removal team";
@@ -63,9 +63,10 @@ export const trackTiles = (counts: Record<string, number> | null): [string, numb
   counts ? TILE.filter(([k]) => typeof counts[k] === "number").map(([k, label]) => [label, counts[k]]) : [];
 
 export function removalSummary(rows: { name: string; service_status: RemovalStatus | null }[]): string | null {
-  const known = rows.filter((r) => r.service_status && r.service_status !== "unknown");
+  const known = rows.filter((r): r is typeof r & { service_status: RemovalStatus } =>
+    r.service_status != null && r.service_status !== "unknown");
   if (!known.length) return null;
-  const names = (s: RemovalStatus[]) => known.filter((r) => s.includes(r.service_status!)).map((r) => firstName(r.name)).join(", ");
+  const names = (s: RemovalStatus[]) => known.filter((r) => s.includes(r.service_status)).map((r) => firstName(r.name)).join(", ");
   const on = known.filter((r) => r.service_status === "active");
   const starting = names(["pending"]);
   const off = names(["none", "former"]);

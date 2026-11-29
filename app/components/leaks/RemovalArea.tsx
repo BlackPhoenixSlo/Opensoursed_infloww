@@ -18,9 +18,10 @@ import { StartRemovalPopup } from "./StartRemovalPopup";
 
 const SPAN = "col-start-2 max-md:col-span-2 max-md:col-start-1";
 
-export function RemovalArea({ creatorId, scopeAccountId, name, removal, offer }: {
+export function RemovalArea({ creatorId, scopeAccountId, name, removal, offer, previews = false }: {
   creatorId: string;
   scopeAccountId: string | null;
+  previews?: boolean;
   name: string;
   removal: Removal | null;
   offer: RemovalOffer | null;
@@ -87,7 +88,7 @@ export function RemovalArea({ creatorId, scopeAccountId, name, removal, offer }:
         {snooze.error && <p role="alert" className={cn(SPAN, "mt-1 text-[14px] text-err")}>{snooze.error.message}</p>}
       </div>
       {open && offer && !until && (
-        <StartRemovalPopup creatorId={creatorId} scopeAccountId={scopeAccountId} name={name} offer={offer}
+        <StartRemovalPopup creatorId={creatorId} scopeAccountId={scopeAccountId} name={name} offer={offer} previews={previews}
           onClose={() => setOpen(false)} onNotNow={() => { setOpen(false); snooze.mutate(); }} />
       )}
     </IfCard>

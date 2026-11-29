@@ -1494,14 +1494,15 @@ describe("fansly-mirror States on Fansly's own modal and dropdown markup", () =>
     expect(state).toContain(".back-drop:has(> .oi-state-backdrop){isolation:isolate}.back-drop > .oi-state-backdrop{z-index:-1}");
   });
 
-  const EDIT_PROFILE = '<div class="xdModal back-drop"><div class="modal-content"><div class="modal-header"><div class="modal-header-title">Edit profile</div><i class="fa-fw fal fa-xmark blue-1-hover-only pointer hover-effect"></i></div><div class="modal-body"><div class="btn upgrade">Upgrade</div><div class="btn large solid-blue">Create Album</div></div><div class="modal-footer"><div class="btn large">Cancel</div><div class="btn solid-blue save-changes large">Save</div><div class="btn solid-blue">Create Album</div></div></div></div>';
+  const EDIT_PROFILE = '<div class="xdModal back-drop"><div class="modal-content"><div class="modal-header"><div class="modal-header-title">Edit profile</div><i class="fa-fw fal fa-xmark blue-1-hover-only pointer hover-effect"></i></div><div class="modal-body"><div class="btn upgrade">Upgrade</div><div class="btn large solid-blue">Create Album</div></div><div class="modal-footer"><div class="btn large">Cancel</div><div class="btn solid-blue save-changes large">Save</div><div class="btn solid-blue">Create Album</div><div class="btn details">Details</div></div></div></div>';
   const CLOSE_LINK = '<a class="oi-state-link" href="/fansly-manager/tracking-links" target="_top" aria-label="Close"></a>';
   it.each([
     ["a div.btn Cancel", `<div class="btn large">${CLOSE_LINK}Cancel</div>`],
     ["a div.btn Save", `<div class="btn solid-blue save-changes large">${CLOSE_LINK}Save</div>`],
     ["an icon-only i.fa-xmark", `<i class="fa-fw fal fa-xmark blue-1-hover-only pointer hover-effect">${CLOSE_LINK}</i>`],
-    ["a multi-word Create in the body", `<div class="btn large solid-blue">${CLOSE_LINK}Create Album</div>`],
-    ["any footer button", `<div class="btn solid-blue">${CLOSE_LINK}Create Album</div>`],
+    ["leaves a Create Album control in the body alone", '<div class="btn large solid-blue">Create Album</div>'],
+    ["a Create Album commit in the footer", `<div class="btn solid-blue">${CLOSE_LINK}Create Album</div>`],
+    ["leaves an unrelated footer control alone", '<div class="btn details">Details</div>'],
     ["but not a div.btn Upgrade", '<div class="btn upgrade">Upgrade</div>'],
   ])("wires a modal State's closers back to the parent: %s", (_name, want) => {
     const t = setup();
@@ -1509,6 +1510,19 @@ describe("fansly-mirror States on Fansly's own modal and dropdown markup", () =>
     addState(t, "item-edit", "div.dropdown-item.item-edit", MORE, EDIT_PROFILE);
     generated(t);
     expect(t.page("tracking-links/state-item-edit.html")).toContain(want);
+  });
+
+  it("keeps a modal footer's Create Album wired to its sibling State", () => {
+    const t = setup();
+    const opener = '<div class="btn create-album">Create Album</div>';
+    parentWith(t, MORE + opener);
+    addState(t, "item-edit", "div.dropdown-item.item-edit", MORE,
+      EDIT_PROFILE.replace('<div class="btn solid-blue">Create Album</div>', opener));
+    addState(t, "album", ".create-album", MORE, MODAL);
+    generated(t);
+    expect(t.page("tracking-links/state-item-edit.html")).toContain(
+      '<div class="btn create-album"><a class="oi-state-link" href="/fansly-manager/tracking-links/state-album" target="_top" aria-label="Open"></a>Create Album</div>',
+    );
   });
 
   it("wires a Save inside an active-modal body that has no modal-content", () => {

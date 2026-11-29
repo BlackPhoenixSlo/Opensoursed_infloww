@@ -1,17 +1,4 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-const platform = vi.hoisted(() => ({
-  current: "onlyfans" as "onlyfans" | "fansly",
-  byId: {} as Record<string, "onlyfans" | "fansly" | null>,
-}));
-vi.mock("@/hooks/useCan", async () => {
-  const { can } = await import("@/lib/platform");
-  const of = (id: unknown) => (typeof id === "string" && id in platform.byId ? platform.byId[id] : platform.current);
-  return {
-    useCan: (id: unknown, cap: Parameters<typeof can>[1]) => can(of(id), cap),
-    useCanOrFallback: (id: unknown, cap: Parameters<typeof can>[1]) => can(of(id), cap),
-    useAccountPlatform: (id: string | null | undefined) => (id ? of(id) : null),
-  };
-});
 import { act, cleanup, fireEvent, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { QueryClient } from "@tanstack/react-query";
@@ -53,12 +40,7 @@ vi.mock("@/contexts/ScopeContext", () => ({
     eventScope: "all",
   }),
 }));
-vi.mock("@/hooks/useAccounts", async (orig) => ({
-  ...(await orig<typeof import("@/hooks/useAccounts")>()),
-  useActiveAccounts: () => ACCOUNTS,
-  usePlatformAccounts: () => ACCOUNTS,
-  useAccountLabel: (accountId?: string | null) => (accountId === ACCOUNT_ID ? "Test Creator" : ""),
-}));
+
 vi.mock("@/components/shell/useIsChatterOnly", () => ({ useIsChatterOnly: () => chatterOnly }));
 vi.mock("@/contexts/UserContext", async (orig) => {
   const value = { user: { username: "owner" }, logout: vi.fn() };
@@ -82,8 +64,8 @@ let ACCOUNTS: AccountMeta[] = [];
 
 
 const ACCOUNT_ID = "100000001";
-const CREATOR_ACCOUNT: AccountMeta = { id: ACCOUNT_ID, nickname: "Test Creator", color: "#e8618c", is_active: true, proxy_down: false };
-const OTHER_ACCOUNT: AccountMeta = { id: "100000002", nickname: "Other Creator", color: "#6a8cf0", is_active: true, proxy_down: false };
+const CREATOR_ACCOUNT: AccountMeta = { id: ACCOUNT_ID, nickname: "Test Creator", color: "#e8618c", is_active: true, has_session: true, proxy_down: false };
+const OTHER_ACCOUNT: AccountMeta = { id: "100000002", nickname: "Other Creator", color: "#6a8cf0", is_active: true, has_session: true, proxy_down: false };
 let scopeCreator = ACCOUNT_ID;
 const CREATOR = { id: Number(ACCOUNT_ID), name: "Test Creator", username: "testcreator" };
 const FANS = [
@@ -253,8 +235,6 @@ afterEach(() => {
   cleanup();
   vi.unstubAllGlobals();
   vi.useRealTimers();
-  platform.current = "onlyfans";
-  platform.byId = {};
   window.localStorage.removeItem(PLATFORM_KEY);
   resetPlatformForTests();
 });
@@ -855,7 +835,7 @@ describe("FanList", () => {
 
   it("a Fansly Creator keeps All, Owe reply and Unread, never reads its folders, and its New menu offers only Post", async () => {
     const user = userEvent.setup();
-    platform.current = "fansly";
+    ACCOUNTS = [{ ...CREATOR_ACCOUNT, platform: "fansly" }];
     serveFolders([{ id: 700000001, name: "Fixture Folder", pinned: true }]);
     serveChats(CHATS);
     renderFanList();
@@ -872,8 +852,7 @@ describe("FanList", () => {
 
   it("a Creator switch that hides the active chip shows All, and no list request carries the hidden filter", async () => {
     const user = userEvent.setup();
-    ACCOUNTS = [CREATOR_ACCOUNT, OTHER_ACCOUNT];
-    platform.byId = { [OTHER_ACCOUNT.id]: "fansly" };
+    ACCOUNTS = [CREATOR_ACCOUNT, { ...OTHER_ACCOUNT, platform: "fansly" }];
     serveChats(CHATS);
     const { rerender } = renderFanList();
     await rowOf("Fixture Fan Three");
@@ -904,13 +883,60 @@ describe("FanList", () => {
     expect(within(newMenu()).getAllByText(/\S/, { selector: "button, a" }).map((e) => e.textContent)).toEqual(["Post"]);
   });
 
+  describe("New menu with Fansly Creators in scope", () => {
+    const GRANTED = { platform: "fansly", live_check: ["schedule_mass_message", "send_mass_message"] };
+    async function newMenuRows(queryClient: QueryClient) {
+      await vi.waitFor(() => expect(queryClient.getQueryState(["accounts", "anon"])?.status).toBe("success"));
+      await userEvent.click(within(header()).getByRole("button", { name: "New" }));
+      return within(newMenu()).getAllByText(/\S/, { selector: "button, a" }).map((e) => e.textContent);
+    }
+
+    it("her own scope offers Mass message and Post, never online fans, and Mass message opens her composer", async () => {
+      setPlatform("fansly");
+      ACCOUNTS = [{ ...CREATOR_ACCOUNT, ...GRANTED }];
+      serveChats(CHATS);
+      const { queryClient } = renderFanList();
+      await rowOf("Fixture Fan Three");
+      expect(await newMenuRows(queryClient)).toEqual(["Mass message", "Post"]);
+      await userEvent.click(within(newMenu()).getByRole("button", { name: "Mass message" }));
+      expect(await screen.findByRole("heading", { name: "New mass message" })).toBeInTheDocument();
+      expect(screen.getByDisplayValue("Test Creator")).toHaveValue(ACCOUNT_ID);
+    });
+
+    it("All Models in Fansly mode with one granted Creator offers Mass message, not online fans", async () => {
+      setPlatform("fansly");
+      scopeKind = "all";
+      ACCOUNTS = [{ ...CREATOR_ACCOUNT, ...GRANTED }, { ...OTHER_ACCOUNT, platform: "fansly" }];
+      serveChats([]);
+      const { queryClient } = renderFanList();
+      expect(await newMenuRows(queryClient)).toEqual(["Mass message", "Post"]);
+    });
+
+    it("Combined All Models with an OnlyFans and a granted Fansly Creator offers Mass message, not online fans", async () => {
+      scopeKind = "all";
+      ACCOUNTS = [CREATOR_ACCOUNT, { ...OTHER_ACCOUNT, ...GRANTED }];
+      serveChats([]);
+      const { queryClient } = renderFanList({}, { allPlatforms: true });
+      expect(await newMenuRows(queryClient)).toEqual(["Mass message", "Post"]);
+    });
+
+    it("Combined All Models with an OnlyFans and an ungranted Fansly Creator offers Mass message, not online fans", async () => {
+      scopeKind = "all";
+      ACCOUNTS = [CREATOR_ACCOUNT, { ...OTHER_ACCOUNT, platform: "fansly" }];
+      serveChats([]);
+      const { queryClient } = renderFanList({}, { allPlatforms: true });
+      expect(await newMenuRows(queryClient)).toEqual(["Mass message", "Post"]);
+    });
+  });
+
   it("in Combined Messages Pro All Models reads its Creators' Platforms, never the switch", async () => {
     scopeKind = "all";
     ACCOUNTS = [{ ...CREATOR_ACCOUNT, platform: "fansly" }, { ...OTHER_ACCOUNT, platform: "fansly" }];
     serveChats([]);
     renderFanList({}, { allPlatforms: true });
-    const chips = within(await screen.findByRole("group", { name: "Fan List filters" })).getAllByRole("button");
-    expect(chips.map((b) => (b.textContent ?? "").replace(/\s*\d+$/, ""))).toEqual(["All", "Owe reply", "Unread"]);
+    const chipRow = await screen.findByRole("group", { name: "Fan List filters" });
+    await vi.waitFor(() => expect(within(chipRow).getAllByRole("button").map((b) => (b.textContent ?? "").replace(/\s*\d+$/, "")))
+      .toEqual(["All", "Owe reply", "Unread"]));
 
     cleanup();
     resetComposerHarness();
@@ -918,8 +944,10 @@ describe("FanList", () => {
     setPlatform("fansly");
     ACCOUNTS = [CREATOR_ACCOUNT, { ...OTHER_ACCOUNT, platform: "fansly" }];
     serveChats([]);
-    renderFanList({}, { allPlatforms: true });
+    const { queryClient } = renderFanList({}, { allPlatforms: true });
     await screen.findByRole("group", { name: "Fan List filters" });
+    await vi.waitFor(() => expect(queryClient.getQueryState(["accounts", "anon"])?.status).toBe("success"));
+    await settled();
     for (const name of ["Pinned", "With Tips", "Priority"]) expect(screen.getByRole("button", { name })).toBeInTheDocument();
     expect(within(header()).getByRole("button", { name: "Gallery" })).toBeInTheDocument();
   });
@@ -1025,7 +1053,7 @@ describe("FanList", () => {
 
   it("in Combined Messages Pro an OnlyFans Creator not loaded yet keeps her chips while the switch says Fansly", async () => {
     setPlatform("fansly");
-    platform.byId = { [ACCOUNT_ID]: null };
+    routeRelay("/admin/accounts", () => new Promise(() => {}));
     serveChats(CHATS);
     renderFanList({}, { allPlatforms: true });
     await rowOf("Fixture Fan Three");
@@ -1034,14 +1062,15 @@ describe("FanList", () => {
 
   it("an OnlyFans Creator not loaded yet keeps Pinned, With Tips and Priority, and a picked Pinned stays once she loads", async () => {
     const user = userEvent.setup();
-    platform.byId = { [ACCOUNT_ID]: null };
+    let loadRoster!: (resp: { accounts: AccountMeta[] }) => void;
+    routeRelay("/admin/accounts", () => new Promise((resolve) => { loadRoster = resolve; }));
     serveChats(CHATS);
     const { rerender } = renderFanList();
     await rowOf("Fixture Fan Three");
     for (const name of ["Pinned", "With Tips", "Priority"]) expect(screen.getByRole("button", { name })).toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "Pinned" }));
 
-    platform.byId = { [ACCOUNT_ID]: "onlyfans" };
+    await act(async () => loadRoster({ accounts: ACCOUNTS }));
     rerender(<FanList selected={null} onSelect={vi.fn()} />);
     await vi.waitFor(() => expect(chatRequests().map(([p]) => p)).toContain(
       "/api/of/v2/chats?limit=25&offset=0&order=recent&filter=pinned",
@@ -1050,7 +1079,6 @@ describe("FanList", () => {
   });
 
   it("skips the account-specific seed read for Pinned while the Creator is unknown", async () => {
-    platform.byId = { [ACCOUNT_ID]: null };
     routeRelay("/admin/accounts", () => new Promise(() => {}));
     serveChats(CHATS);
     const { queryClient } = renderFanList();
@@ -1133,7 +1161,7 @@ describe("FanList", () => {
   });
 
   it("on a Fansly Creator the header has no Gallery, with or without a Fan open", async () => {
-    platform.current = "fansly";
+    ACCOUNTS = [{ ...CREATOR_ACCOUNT, platform: "fansly" }];
     serveChats(CHATS);
     renderFanList();
     await rowOf("Fixture Fan Three");
@@ -1492,7 +1520,7 @@ describe("FanList", () => {
     routeRelay("/api/of/v2/chats?", (path) => (new URLSearchParams(path.split("?")[1]).get("offset") === "0"
       ? { list: CHATS, hasMore: true }
       : { list: [], hasMore: true }));
-    const { rerender } = renderFanList();
+    const { rerender, queryClient } = renderFanList();
     await rowOf("Fixture Fan Three");
     const reachEnd = () => {
       const [cb] = observerStub.mock.calls.at(-1) as unknown as [IntersectionObserverCallback];
@@ -1509,6 +1537,7 @@ describe("FanList", () => {
 
     ACCOUNTS = [CREATOR_ACCOUNT, OTHER_ACCOUNT];
     relayGet.mockClear();
+    act(() => queryClient.setQueryData(["accounts", "anon"], { accounts: ACCOUNTS }));
     rerender(<FanList selected={null} onSelect={vi.fn()} />);
     await vi.waitFor(() => expect(chatRequests()).not.toEqual([]));
     await act(() => new Promise((resolve) => setTimeout(resolve, 50)));
@@ -2046,7 +2075,7 @@ describe("FanList", () => {
   });
 
   it("hides Add to lists in Fansly select mode", async () => {
-    platform.current = "fansly";
+    ACCOUNTS = [{ ...CREATOR_ACCOUNT, platform: "fansly" }];
     serveChats(CHATS);
     const user = userEvent.setup();
     renderFanList();

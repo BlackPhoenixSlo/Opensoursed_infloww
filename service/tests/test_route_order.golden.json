@@ -1,4 +1,4 @@
-{"openapi_sha1": "88a01ed8e25681bbc32fb0da7113eca1042fc165",
+{"openapi_sha1": "53ba9500e9e4b1bb3c5abc37ff143540e32654f3",
  "routes": [
   ["GET,HEAD", "/openapi.json", "openapi"],
   ["GET,HEAD", "/docs", "swagger_ui_html"],

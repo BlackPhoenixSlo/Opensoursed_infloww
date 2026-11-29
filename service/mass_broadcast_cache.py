@@ -3,10 +3,12 @@ from __future__ import annotations
 import json
 import logging
 from datetime import datetime, timedelta, timezone
+from time import monotonic
 from typing import Any
 
 from sqlalchemy import and_ as sa_and, func, not_ as sa_not, or_ as sa_or, select, update as sa_update
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from db.engine import get_session
 from db.models import MassBroadcastCache
@@ -15,16 +17,30 @@ log = logging.getLogger("of-relay.mass_broadcast_cache")
 
 TTL_SECONDS = 24 * 60 * 60
 _MAX_SAFE_INT = 2**53 - 1
-_WALKS: dict[tuple[str, int, int], dict[str, bool]] = {}
+_MAX_WALKS = 1024
+_WALKS: dict[tuple[str, int, int], tuple[float, datetime, dict[str, bool]]] = {}
 
 
-def note_walk(account_id: str, days_back: int, limit: int, *, has_more: bool, incomplete: bool) -> None:
-    _WALKS[(account_id, days_back, limit)] = {"hasMore": has_more, "incomplete": incomplete}
+def note_walk(account_id: str, days_back: int, limit: int, *, walked_at: datetime,
+              has_more: bool, incomplete: bool) -> None:
+    key = (account_id, days_back, limit)
+    _WALKS.pop(key, None)
+    _WALKS[key] = (monotonic(), walked_at, {"hasMore": has_more, "incomplete": incomplete})
+    if len(_WALKS) > _MAX_WALKS:
+        del _WALKS[next(iter(_WALKS))]
 
 
 def last_walk(account_id: str, days_back: int, limit: int) -> dict[str, bool] | None:
-    flags = _WALKS.get((account_id, days_back, limit))
-    return dict(flags) if flags is not None else None
+    walk = _WALKS.get((account_id, days_back, limit))
+    return dict(walk[2]) if walk is not None else None
+
+
+async def walk_is_stale(account_id: str, days_back: int, limit: int) -> bool:
+    walk = _WALKS.get((account_id, days_back, limit))
+    if walk is None or monotonic() - walk[0] >= TTL_SECONDS:
+        return True
+    async with get_session() as s:
+        return await _mass_run_after(s, account_id, walk[1])
 
 
 def _parse_of_date(s: str | None) -> datetime | None:
@@ -70,8 +86,18 @@ def _row_to_dict(row: MassBroadcastCache) -> dict[str, Any]:
     }
 
 
-async def is_stale(account_id: str, ttl_seconds: int = TTL_SECONDS) -> bool:
+async def _mass_run_after(s: AsyncSession, account_id: str, timestamp: datetime) -> bool:
     from db.models import MassRun  # local: avoid import cycle
+    started, sent = (
+        await s.execute(
+            select(func.max(MassRun.started_at), func.max(MassRun.sent_at))
+            .where(MassRun.account_id == account_id)
+        )
+    ).one()
+    return any(t is not None and t > timestamp for t in (started, sent))
+
+
+async def is_stale(account_id: str, ttl_seconds: int = TTL_SECONDS) -> bool:
     cutoff = datetime.utcnow() - timedelta(seconds=ttl_seconds)
     async with get_session() as s:
         newest = (
@@ -83,14 +109,8 @@ async def is_stale(account_id: str, ttl_seconds: int = TTL_SECONDS) -> bool:
         ).scalar_one_or_none()
         if newest is None:
             return True
-        started, sent = (
-            await s.execute(
-                select(func.max(MassRun.started_at), func.max(MassRun.sent_at))
-                .where(MassRun.account_id == account_id)
-            )
-        ).one()
-    last_run = max((t for t in (started, sent) if t is not None), default=None)
-    return newest < cutoff or (last_run is not None and newest < last_run)
+        run_is_newer = await _mass_run_after(s, account_id, newest)
+    return newest < cutoff or run_is_newer
 
 
 async def list_for_account(account_id: str, *, since: datetime | None = None,
@@ -101,7 +121,8 @@ async def list_for_account(account_id: str, *, since: datetime | None = None,
         )
         if since is not None:
             stmt = stmt.where(MassBroadcastCache.sent_at >= since)
-        stmt = stmt.order_by(MassBroadcastCache.sent_at.desc().nullslast()).limit(limit)
+        stmt = stmt.order_by(MassBroadcastCache.sent_at.desc().nullslast(),
+                             MassBroadcastCache.queue_id.desc()).limit(limit)
         rows = (await s.execute(stmt)).scalars().all()
 
         attribution: dict[int, dict[str, Any]] = {}
@@ -203,6 +224,15 @@ async def upsert_many(account_id: str, items: list[dict[str, Any]]) -> int:
             await s.execute(stmt)
             written += 1
     return written
+
+
+async def has_snapshot(account_id: str) -> bool:
+    async with get_session() as s:
+        return (await s.execute(
+            select(MassBroadcastCache.queue_id)
+            .where(MassBroadcastCache.account_id == account_id)
+            .limit(1)
+        )).first() is not None
 
 
 async def is_cached(account_id: str, queue_id: int) -> bool:

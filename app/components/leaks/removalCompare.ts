@@ -31,6 +31,18 @@ function goneAt(l: Leak): string | null {
   return gone?.at ?? l.last_up_at;
 }
 
+const PILL_RANK: Record<LeakPill, number> = { live: 0, not_checked: 0, cached: 1, listed: 1, gone: 2 };
+
+export function pickSliderLeaks(leaks: Leak[], preferId: string | null, max = 2): SlideLeak[] {
+  return leaks
+    .filter((l) => l.preview != null)
+    .sort((a, b) => Number(b.leak_id === preferId) - Number(a.leak_id === preferId)
+      || PILL_RANK[a.pill] - PILL_RANK[b.pill]
+      || t(b.preview?.seen_at) - t(a.preview?.seen_at) || t(b.first_seen_at) - t(a.first_seen_at))
+    .slice(0, max)
+    .map((l) => ({ key: l.leak_id, leakId: l.leak_id, site: l.leak_site, title: l.title || l.url, kind: leakKind(l), thumb: true, at: null }));
+}
+
 export function goneTiles(leaks: Leak[], max = GONE_MAX): SlideLeak[] {
   return leaks
     .filter((l) => l.pill === "gone")

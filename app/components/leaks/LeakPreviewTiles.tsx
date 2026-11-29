@@ -12,7 +12,10 @@ import { cn } from "@/lib/utils";
 import { driftStep, googleReducer, googleStart, isRevealed, stripLine, type Drift } from "./leakGoogle";
 import { leakKeys } from "./leakKeys";
 import { LEAK_KIND_ICON, Pill } from "./LeakList";
-import { PREVIEW_FAILED, RETRY_MS, stripTiles, thumbSrc, TILE_START, tileReducer, tileView, type Tile, type TileView } from "./leakPreview";
+import {
+  createThumbQueue, PREVIEW_FAILED, RETRY_MS, stripTiles, thumbSrc, TILE_START, tileReducer, tileView, type Tile, type TileView,
+} from "./leakPreview";
+import { pageStatus, STALE_COPY } from "./leakTable";
 import { leakRead } from "./leakRead";
 import { viewerZone, type LeakPage, type LeakPill } from "./leakView";
 
@@ -26,6 +29,23 @@ export function useGoogleState(query: string, sfwOn: boolean) {
   return [state, dispatch] as const;
 }
 
+const queueThumb = createThumbQueue(4);
+
+function useThumbSlot(attempt: 0 | 1 | null) {
+  const [slot, setSlot] = useState<{ attempt: 0 | 1; release: () => void } | null>(null);
+  useEffect(() => {
+    if (attempt === null) return;
+    const cancel = queueThumb((release) => setSlot({ attempt, release }));
+    return () => {
+      cancel();
+      setSlot(null);
+    };
+  }, [attempt]);
+
+  const admitted = slot !== null && slot.attempt === attempt;
+  return { admitted, release: admitted ? slot.release : undefined };
+}
+
 export function useThumb(tile: Pick<Tile, "thumb">, sfwOn: boolean, revealed: boolean) {
   const [state, dispatch] = useReducer(tileReducer, TILE_START);
   const waiting = state.phase === "waiting";
@@ -34,24 +54,33 @@ export function useThumb(tile: Pick<Tile, "thumb">, sfwOn: boolean, revealed: bo
     const t = setTimeout(() => dispatch({ type: "retry" }), RETRY_MS);
     return () => clearTimeout(t);
   }, [waiting]);
-  return { phase: state.phase, view: tileView(state, sfwOn, tile.thumb, revealed), fail: () => dispatch({ type: "error" }) };
+  const view = tileView(state, sfwOn, tile.thumb, revealed);
+  const { admitted, release } = useThumbSlot(view.image && !view.hidden ? view.attempt : null);
+  return {
+    phase: state.phase, view, admitted, loaded: () => release?.(),
+    fail: () => {
+      release?.();
+      dispatch({ type: "error" });
+    },
+  };
 }
 
-export function ThumbImage({ tile, view, scopeAccountId, onError, onLoad, className }: {
-  tile: Pick<Tile, "kind" | "accountId" | "leakId">; view: TileView; scopeAccountId: string | null; onError: () => void; onLoad?: (img: HTMLImageElement) => void; className?: string;
+export function ThumbImage({ tile, view, admitted, scopeAccountId, onError, onLoad, className }: {
+  tile: Pick<Tile, "kind" | "accountId" | "leakId">; view: TileView; admitted: boolean; scopeAccountId: string | null;
+  onError: () => void; onLoad: (img: HTMLImageElement) => void; className?: string;
 }) {
   const Icon = LEAK_KIND_ICON[tile.kind];
-  if (!view.image) {
+  if (!view.image || (!admitted && !view.hidden)) {
     return (
       <span data-thumb="placeholder" className={cn("absolute inset-0 grid place-items-center bg-bg-elev-2 text-muted", className)}>
-        {view.failed ? <span className="px-2 text-center text-[12px]">{PREVIEW_FAILED}</span> : <Icon aria-hidden="true" className="h-6 w-6" />}
+        {!view.image && view.failed ? <span className="px-2 text-center text-[12px]">{PREVIEW_FAILED}</span> : <Icon aria-hidden="true" className="h-6 w-6" />}
       </span>
     );
   }
   return (
     // eslint-disable-next-line @next/next/no-img-element
-    <img key={view.attempt} src={thumbSrc(tile, scopeAccountId)} alt="Google preview" loading="lazy" onError={onError}
-      onLoad={onLoad && ((e) => onLoad(e.currentTarget))}
+    <img key={view.attempt} src={admitted ? thumbSrc(tile, scopeAccountId) : undefined} alt="Google preview" loading="eager" onError={onError}
+      onLoad={(e) => onLoad(e.currentTarget)}
       className={cn("absolute inset-0 h-full w-full object-cover transition-[filter]", view.blurred && "blur-md", view.hidden && "invisible", className)} />
   );
 }
@@ -70,10 +99,10 @@ const DOT: Record<LeakPill, string> = { live: "bg-err", cached: "bg-warn", gone:
 function CarouselTile({ tile, revealed, sfwOn, scopeAccountId, wide, onOpen }: {
   tile: Tile; revealed: boolean; sfwOn: boolean; scopeAccountId: string | null; wide: boolean; onOpen?: (accountId: string) => void;
 }) {
-  const { view, fail } = useThumb(tile, sfwOn, revealed);
+  const { view, admitted, loaded, fail } = useThumb(tile, sfwOn, revealed);
   const body = (
     <>
-      <ThumbImage tile={tile} view={view} scopeAccountId={scopeAccountId} onError={fail} />
+      <ThumbImage tile={tile} view={view} admitted={admitted} scopeAccountId={scopeAccountId} onError={fail} onLoad={loaded} />
       {wide ? (
         <span className="absolute inset-x-0 bottom-0 flex flex-col items-start gap-1 bg-gradient-to-t from-black/70 to-transparent px-2 pb-2 pt-6 text-left">
           <span className="max-w-full truncate text-[12px] font-medium text-white">{tile.creator}</span>
@@ -195,7 +224,18 @@ export function PreviewStrip({ accountId, names, onOpen, fallback }: {
     queryFn: () => leakRead<LeakPage>(qc, "/admin/leaks/all?preview=1", accountId),
   });
   const tiles = stripTiles(strip.data?.leaks ?? [], names, new Date(), viewerZone());
-  if (!tiles.length) return fallback;
+  const status = pageStatus(strip.data ? [strip.data] : undefined, strip);
+  if (!tiles.length && (status === "ready" || status === "pending")) return fallback;
+  const note = status === "unavailable" ? <p role="status" className="mt-3 text-[14px] text-muted">Google previews unavailable.</p>
+    : status === "stale" ? <p role="status" className="mt-3 text-[13px] text-muted">{STALE_COPY}</p> : null;
+  if (!tiles.length) {
+    return (
+      <>
+        {fallback}
+        <IfCard aria-label={STRIP_TITLE} title={STRIP_TITLE} className="max-md:px-4">{note}</IfCard>
+      </>
+    );
+  }
   return (
     <IfCard aria-label={STRIP_TITLE} title={STRIP_TITLE} className="max-md:px-4"
       extra={
@@ -204,6 +244,7 @@ export function PreviewStrip({ accountId, names, onOpen, fallback }: {
           {!sfwOn && <RevealAll on={state.all} onClick={() => dispatch({ type: "revealAll" })} />}
         </span>
       }>
+      {note}
       <div className="mt-3">
         <Carousel key={accountId ?? "all"} label={`${STRIP_TITLE} tiles`} wide tiles={tiles} sfwOn={sfwOn} scopeAccountId={accountId} onOpen={onOpen}
           revealedOf={(k) => isRevealed(state, k)}

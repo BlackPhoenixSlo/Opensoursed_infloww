@@ -3,31 +3,45 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 
 import { makeTestQueryClient, renderWithProviders as render } from "@/test-utils";
-import { relay } from "@/lib/relay";
+import { relay, RelayError } from "@/lib/relay";
 import { MassMessageComposer } from "@/components/compose/MassMessageComposer";
-import { MASS_ONE_GIF_ALL_MODELS } from "@/components/compose/massMessageReducer";
+import { MASS_NO_SCHEDULE, MASS_ONE_GIF_ALL_MODELS } from "@/components/compose/massMessageReducer";
 import CreateMessage from "@/components/growth/CreateMessagePopUp";
 import { ownerAccountsQuery } from "@/lib/ownerAccounts";
 import { IfConfirmHost } from "@/components/ui/ifConfirm";
 import { PRICE_NOTE } from "@/lib/sendGuards";
 import { AllPlatformsContext, resetPlatformForTests, setPlatform } from "@/lib/platform";
 
-type Fixture = { id: string; nickname: string; color: string; platform?: string };
+type Fixture = {
+  id: string; nickname: string; color: string; platform?: string; live_check?: string[]; has_session?: boolean;
+};
 const BASE: Fixture[] = [{ id: "acct1", nickname: "A", color: "#fff" }, { id: "acct2", nickname: "B", color: "#fff" }];
 const fixtures = vi.hoisted(() => ({
   accounts: [] as Fixture[],
   scope: { scope: { kind: "all" } } as { scope: { kind: "all" } | { kind: "model"; accountId: string } },
 }));
-vi.mock("@/contexts/UserContext", async (importOriginal) => ({
-  ...await importOriginal<typeof import("@/contexts/UserContext")>(),
-  useOptionalUser: () => ({ user: { user_id: "mass-owner" } }),
+vi.mock("@/contexts/UserContext", async (importOriginal) => {
+  const value = { user: { user_id: "mass-owner" } };
+  return {
+    ...await importOriginal<typeof import("@/contexts/UserContext")>(),
+    useOptionalUser: () => value,
+    useUser: () => value,
+  };
+});
+vi.mock("@/contexts/ChatterContext", async (importOriginal) => ({
+  ...await importOriginal<typeof import("@/contexts/ChatterContext")>(),
+  useChatter: () => ({ chatter: null }),
 }));
 
-function renderWithRoster(ui: ReactElement, client = makeTestQueryClient()) {
-  client.setQueryData(ownerAccountsQuery("mass-owner").queryKey, {
-    accounts: fixtures.accounts,
+const rosterKey = ownerAccountsQuery("mass-owner").queryKey;
+const seedRoster = (client: ReturnType<typeof makeTestQueryClient>, accounts: Fixture[]) =>
+  client.setQueryData(rosterKey, {
+    accounts: accounts.map((a) => ({ is_active: true, has_session: true, ...a })),
     active_account_id: null,
   });
+
+function renderWithRoster(ui: ReactElement, client = makeTestQueryClient()) {
+  seedRoster(client, fixtures.accounts);
   return render(ui, client);
 }
 
@@ -38,20 +52,6 @@ vi.mock("@/lib/relay", async (importOriginal) => {
 });
 vi.mock("@/contexts/EmployeeContext", () => ({ useEmployee: () => ({ current: { id: 1 } }) }));
 vi.mock("@/contexts/ScopeContext", () => ({ useScope: () => fixtures.scope }));
-vi.mock("@/hooks/useAccounts", async () => {
-  const { useContext, useMemo } = await import("react");
-  const { accountPlatform, AllPlatformsContext, usePlatform } = await import("@/lib/platform");
-  return {
-    useActiveAccounts: () => fixtures.accounts,
-    usePlatformAccounts: () => {
-      const platform = usePlatform();
-      const every = useContext(AllPlatformsContext);
-      const all = fixtures.accounts;
-      return useMemo(() => (every ? all : all.filter((a) => accountPlatform(a) === platform)), [all, platform, every]);
-    },
-    ownerAccountsQuery: (u?: string) => ({ queryKey: ["accounts", u ?? "anon"], queryFn: async () => ({ accounts: fixtures.accounts }) }),
-  };
-});
 vi.mock("@/hooks/useAllModelsInclude", () => ({
   useAllModelsInclude: () => ({ isIncluded: () => true, toggle: vi.fn() }),
 }));
@@ -163,7 +163,6 @@ describe("MassMessageComposer — the button and the send read one check", () =>
 describe("CreateMessage", () => {
   it("a cold Fansly page with the OnlyFans sidebar never POSTs a broadcast", async () => {
     const client = makeTestQueryClient();
-    const rosterKey = ownerAccountsQuery("mass-owner").queryKey;
     const fansly = { id: "900539700124344320", nickname: "Nova", color: "#fff", platform: "fansly" };
     vi.spyOn(window, "confirm").mockReturnValue(true);
     const onClose = vi.fn();
@@ -177,18 +176,13 @@ describe("CreateMessage", () => {
     expect(postSpy.mock.calls).toEqual([]);
     expect(broadcast()).toBeDisabled();
 
-    await act(async () => { client.setQueryData(rosterKey, { accounts: [BASE[0], fansly] }); });
+    await waitFor(() => expect(client.getQueryState(rosterKey)?.status).toBe("success"));
+    await act(async () => { seedRoster(client, [BASE[0], fansly]); });
     await waitFor(() => expect(screen.getByPlaceholderText("What's the broadcast?")).toHaveValue("keep this draft"));
     fireEvent.click(screen.getByRole("checkbox", { name: /Broadcast from ALL models/ }));
     fireEvent.click(broadcast());
     expect(broadcast()).toBeDisabled();
     expect(postSpy).not.toHaveBeenCalled();
-  });
-
-  it("hides all three broadcast cards for a known Fansly page Creator", () => {
-    fixtures.accounts = [BASE[0], { id: "fs1", nickname: "Nova", color: "#fff", platform: "fansly" }];
-    renderWithRoster(<CreateMessage open accountId="fs1" onClose={vi.fn()} />);
-    expect(screen.queryByRole("button", { name: /mass message|Message online fans/i })).toBeNull();
   });
 
   it("shows all three cards on a cold OnlyFans page and opens the page Creator as sender", async () => {
@@ -200,7 +194,9 @@ describe("CreateMessage", () => {
     fireEvent.click(screen.getByRole("button", { name: /OF mass message/ }));
     fireEvent.click(screen.getByRole("button", { name: "Next" }));
     popup.rerender(<CreateMessage open={false} accountId="acct1" onClose={onClose} />);
-    expect(await screen.findByLabelText("Post as")).toHaveValue("acct1");
+    await waitFor(() => expect(popup.queryClient.getQueryState(rosterKey)?.status).toBe("success"));
+    await act(async () => { seedRoster(popup.queryClient, fixtures.accounts); });
+    await waitFor(() => expect(screen.getByLabelText("Post as")).toHaveValue("acct1"));
   });
 });
 
@@ -298,15 +294,14 @@ describe("MassMessageComposer — only massSenders send", () => {
         <IfConfirmHost />
       </AllPlatformsContext>
     );
-    const { rerender } = renderWithRoster(view());
+    const { queryClient } = renderWithRoster(view());
     typeText("hello all");
     allModels();
     fireEvent.click(broadcast());
     expect(screen.getByText("Broadcast from 2 models?")).toBeInTheDocument();
 
-    fixtures.accounts = [BASE[0], { ...BASE[1], platform: "fansly" }];
-    rerender(view());
-    expect(screen.getByText("(1/1 included)")).toBeInTheDocument();
+    await act(async () => { seedRoster(queryClient, [BASE[0], { ...BASE[1], platform: "fansly" }]); });
+    await waitFor(() => expect(screen.getByText("(1/1 included)")).toBeInTheDocument());
     await act(async () => fireEvent.click(screen.getByRole("button", { name: "OK" })));
 
     expect(posted()).toEqual([]);
@@ -317,15 +312,14 @@ describe("MassMessageComposer — only massSenders send", () => {
     vi.spyOn(window, "confirm").mockReturnValue(true);
     let finish!: (value: object) => void;
     postSpy.mockImplementationOnce(() => new Promise((resolve) => { finish = resolve; }));
-    const view = <MassMessageComposer onClose={vi.fn()} />;
-    const { rerender } = renderWithRoster(view);
+    const { queryClient } = renderWithRoster(<MassMessageComposer onClose={vi.fn()} />);
     typeText("hello all");
     allModels();
     fireEvent.click(broadcast());
     await waitFor(() => expect(posted()).toEqual(["acct1"]));
 
-    fixtures.accounts = [BASE[0], { ...BASE[1], platform: "fansly" }];
-    rerender(<MassMessageComposer onClose={vi.fn()} />);
+    await act(async () => { seedRoster(queryClient, [BASE[0], { ...BASE[1], platform: "fansly" }]); });
+    await waitFor(() => expect(screen.getByText("(1/1 included)")).toBeInTheDocument());
     await act(async () => finish({}));
 
     expect(posted()).toEqual(["acct1"]);
@@ -385,6 +379,117 @@ describe("MassMessageComposer — only massSenders send", () => {
     renderWithRoster(<MassMessageComposer onClose={() => {}} />);
     allModels();
     expect(!!screen.queryByRole("button", { name: "Aa" })).toBe(aa);
+  });
+});
+
+describe("MassMessageComposer — a granted Fansly Creator gets only the controls her grants cover", () => {
+  const VIP = { id: "501", name: "VIP", type: "custom", usersCount: 3 };
+  const MASSDM = { id: "502", name: "MASSDMEXCLUDE", type: "custom", usersCount: 2 };
+  const nova = (...live_check: string[]): Fixture => ({ id: "fs1", nickname: "Nova", color: "#fff", platform: "fansly", live_check });
+  const SKY: Fixture = { id: "fs2", nickname: "Sky", color: "#fff", platform: "fansly" };
+  const options = () => within(screen.getByLabelText("Post as")).queryAllByRole("option").map((o) => o.textContent);
+  const allModelsBox = () => screen.queryByRole("checkbox", { name: /Broadcast from ALL models/ });
+  const onFansly = (...accounts: Fixture[]) => {
+    setPlatform("fansly");
+    fixtures.accounts = accounts;
+    renderWithRoster(<MassMessageComposer onClose={() => {}} />);
+  };
+
+  it("a granted Fansly Creator is the only Fansly option, and All models is hidden", () => {
+    onFansly(SKY, nova("send_mass_message"));
+    expect(options()).toEqual(["Nova"]);
+    expect(allModelsBox()).toBeNull();
+  });
+
+  it("an ungranted Fansly roster has no Fansly option", () => {
+    onFansly(SKY);
+    expect(options()).toEqual(["(no active sessions)"]);
+  });
+
+  it.each<[string, string[], boolean, string | null]>([
+    ["send only: no schedule field, Broadcast on", ["send_mass_message"], false, null],
+    ["schedule only: the schedule field, Broadcast says why", ["schedule_mass_message"], true,
+      "Schedule it: this Creator's Live check covers scheduling only"],
+    ["both: the schedule field, Broadcast on", ["send_mass_message", "schedule_mass_message"], true, null],
+  ])("%s", async (_n, grants, field, reason) => {
+    onFansly(nova(...grants));
+    typeText("hello");
+    await waitFor(() => expect(broadcast().getAttribute("title")).toBe(reason));
+    expect(!!screen.queryByLabelText("Schedule")).toBe(field);
+  });
+
+  it("the standing exclude list is not seeded: the body carries no excluded_user_lists", async () => {
+    vi.spyOn(window, "confirm").mockReturnValue(true);
+    const get = vi.mocked(relay.get);
+    get.mockImplementation(((path: string) =>
+      Promise.resolve(path.startsWith("/api/of/v2/lists") ? { list: [VIP, MASSDM], hasMore: false } : [])) as never);
+    try {
+      const onClose = vi.fn();
+      setPlatform("fansly");
+      fixtures.accounts = [nova("send_mass_message")];
+      renderWithRoster(<MassMessageComposer onClose={onClose} />);
+      await waitFor(() => expect(screen.getAllByRole("checkbox", { name: /^MASSDMEXCLUDE/ })).toHaveLength(2));
+      typeText("hello");
+      await waitFor(() => expect(broadcast()).toBeEnabled());
+      fireEvent.click(broadcast());
+      await waitFor(() => expect(onClose).toHaveBeenCalledTimes(1));
+      const [path, body, opts] = postSpy.mock.calls[0] as [string, Record<string, unknown>, { accountId: string }];
+      expect([path, opts.accountId]).toEqual(["/api/of/v2/messages/queue", "fs1"]);
+      expect(body).toMatchObject({ text: "hello", excluded_user_lists: [], scheduled_date: null });
+    } finally {
+      get.mockImplementation((async () => []) as never);
+    }
+  });
+
+  it("a Branch refusal shows its reason", async () => {
+    vi.spyOn(window, "confirm").mockReturnValue(true);
+    const reason = "platform_lacks:send_mass_message:price";
+    postSpy.mockImplementationOnce(async () => { throw new RelayError(501, { detail: reason }, reason); });
+    onFansly(nova("send_mass_message"));
+    typeText("hello");
+    typePrice("5");
+    await waitFor(() => expect(broadcast()).toBeEnabled());
+    fireEvent.click(broadcast());
+    await waitFor(() => expect(screen.getByRole("status").textContent).toBe(reason));
+    expect(postSpy).toHaveBeenCalledTimes(1);
+  });
+
+  it("a schedule set for one Creator stays visible and clearable after switching to one without the schedule grant", async () => {
+    onFansly(nova("send_mass_message", "schedule_mass_message"), { ...SKY, live_check: ["send_mass_message"] });
+    typeText("hello");
+    fireEvent.change(screen.getByLabelText("Schedule"), { target: { value: "2099-01-01T10:00" } });
+    await waitFor(() => expect(screen.getByRole("button", { name: /^Schedule$/ })).toBeEnabled());
+    fireEvent.change(screen.getByLabelText("Post as"), { target: { value: "fs2" } });
+    await waitFor(() => expect(screen.getByRole("button", { name: /^Schedule$/ }).getAttribute("title")).toBe(MASS_NO_SCHEDULE));
+    expect(screen.getByLabelText("Schedule")).toHaveValue("2099-01-01T10:00");
+    fireEvent.click(screen.getByRole("button", { name: "Clear" }));
+    await waitFor(() => expect(broadcast()).toBeEnabled());
+    expect(screen.queryByLabelText("Schedule")).toBeNull();
+  });
+
+  it("a forced launch of a granted Fansly Creator with an expired session still sends from her", async () => {
+    vi.spyOn(window, "confirm").mockReturnValue(true);
+    const onClose = vi.fn();
+    fixtures.accounts = [BASE[0], { ...nova("send_mass_message"), has_session: false }];
+    renderWithRoster(<MassMessageComposer forcedAccountId="fs1" onClose={onClose} />);
+    typeText("hello");
+    await waitFor(() => expect(broadcast()).toBeEnabled());
+    fireEvent.click(broadcast());
+    await waitFor(() => expect(onClose).toHaveBeenCalledTimes(1));
+    expect((postSpy.mock.calls[0] as [string, unknown, { accountId: string }])[2].accountId).toBe("fs1");
+  });
+
+  it("a forced launch of a granted Fansly Creator from the OnlyFans sidebar sends from her", async () => {
+    vi.spyOn(window, "confirm").mockReturnValue(true);
+    const onClose = vi.fn();
+    fixtures.accounts = [BASE[0], nova("send_mass_message")];
+    renderWithRoster(<MassMessageComposer forcedAccountId="fs1" onClose={onClose} />);
+    expect(allModelsBox()).toBeNull();
+    typeText("hello");
+    await waitFor(() => expect(broadcast()).toBeEnabled());
+    fireEvent.click(broadcast());
+    await waitFor(() => expect(onClose).toHaveBeenCalledTimes(1));
+    expect((postSpy.mock.calls[0] as [string, unknown, { accountId: string }])[2].accountId).toBe("fs1");
   });
 });
 

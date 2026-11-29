@@ -8,7 +8,7 @@ import { relay, RelayError } from "@/lib/relay";
 const relayGet = relay.get as unknown as Mock;
 
 export const setup = (over: Record<string, unknown> = {}) =>
-  ({ key: "missing", masked: null, is_owner: true, can_write: true, brand: null, previews: true, ...over });
+  ({ key: "missing", is_owner: true, can_write: true, previews: true, ...over });
 export const UNKNOWN = { seeded: false, paused: false, paused_since: null, last_checked_at: null, next_check_at: null, counts: null, this_week: null, next_refresh_at: null };
 export const LOCAL = { platform: "onlyfans", username: "miavale", display_name: "Mia Vale", on: true, synced: true, reachable: true };
 export const ROSTER = {

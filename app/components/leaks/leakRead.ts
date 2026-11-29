@@ -30,8 +30,15 @@ export const useLeakPages = <T extends LeakPage>(key: QueryKey, path: string, ac
     queryKey: key,
     enabled,
     initialPageParam: null as string | null,
-    getNextPageParam: (last: T) => last.next_cursor ?? undefined,
-    queryFn: ({ pageParam }) => leakRead<T>(qc, withCursor(path, pageParam), accountId),
+    getNextPageParam: (last: T, _pages, _param, params) => {
+      const next = last.next_cursor;
+      return next && !params.includes(next) ? next : undefined;
+    },
+    queryFn: async ({ pageParam }) => {
+      const page = await leakRead<T>(qc, withCursor(path, pageParam), accountId);
+      if (pageParam !== null && page.leaks === null) throw new Error("Leak continuation unavailable");
+      return page;
+    },
     // eslint-disable-next-line local/no-fixed-polling -- Tracker scan completion has no SSE event
     refetchInterval: () => poll?.() ?? false,
   });

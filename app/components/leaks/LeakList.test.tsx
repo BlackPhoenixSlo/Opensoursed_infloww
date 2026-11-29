@@ -28,7 +28,7 @@ const PAGE1 = [
   leak(12, "listed", { kind: "mega", url: "https://mega.example-index.test/folder/x" }),
 ];
 const PAGE2 = [leak(13, "live"), leak(14, "gone"), leak(15, "live", { kind: "telegram", url: "https://t.me/example" })];
-const COUNTS: LeakCounts = { live: 11, cached: 1, gone: 1, listed: 1, not_checked: 0, new_today: 1, found_on_first_scan: 14, came_back_30d: 1 };
+const COUNTS: LeakCounts = { live: 11, cached: 1, gone: 1, listed: 1, not_checked: 0, found_on_first_scan: 14, came_back_30d: 1 };
 
 const serve = (routes: Record<string, unknown | (() => unknown)>) => relayGet.mockImplementation(async (path: string) => {
   if (!(path in routes)) throw new RelayError(404, "Not Found");
@@ -94,13 +94,41 @@ describe("AllLeaks table", () => {
     expect(screen.queryByText(/^Showing/)).toBeNull();
   });
 
+  it("stops Show all at a repeated cursor", async () => {
+    let fetched = 0;
+    serve({ ...pages, "/admin/leaks/all?cursor=c2": () => ({
+      leaks: [], next_cursor: ++fetched === 1 ? "c2" : null, stale: false,
+    }) });
+    show();
+    await table();
+    fireEvent.click(screen.getByRole("button", { name: "Show all" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("Couldn't load more Leaks.");
+    expect(fetched).toBe(1);
+  });
+
+  it("leaves further pages to Load more after ten automatic requests", async () => {
+    serve(Object.fromEntries(Array.from({ length: 12 }, (_, index) => [
+      index === 0 ? "/admin/leaks/all" : `/admin/leaks/all?cursor=c${index}`,
+      { leaks: index === 0 ? PAGE1.slice(0, 1) : [], next_cursor: index === 11 ? null : `c${index + 1}`, stale: false },
+    ])));
+    show();
+    await table();
+    fireEvent.click(chip(/^Gone/));
+    fireEvent.click(screen.getByRole("button", { name: "Show all" }));
+    const more = await screen.findByRole("button", { name: "Load more" }, { timeout: 15000 });
+    expect(relayGet).toHaveBeenCalledTimes(11);
+    fireEvent.click(more);
+    await waitFor(() => expect(screen.queryByRole("button", { name: "Load more" })).toBeNull());
+    expect(relayGet).toHaveBeenCalledTimes(12);
+  }, 20000);
+
   it("a chip filters the loaded rows and Show all fetches the rest of that filter", async () => {
     serve(pages);
     show(COUNTS);
     await table();
     fireEvent.click(chip(/^Gone/));
     expect(chip(/^Gone/).getAttribute("aria-pressed")).toBe("true");
-    expect(screen.getByText("No Leaks in this filter.")).toBeTruthy();
+    expect(screen.getByText("No matching Leaks loaded yet.")).toBeTruthy();
     expect(screen.getByText("Showing 0 of 1")).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Show all" }));
     await waitFor(() => expect(ids(screen.getByRole("table", { name: "All Leaks" }))).toEqual(["lk_0014"]));
@@ -161,7 +189,7 @@ describe("one tally for the strip and the chips", () => {
 
   it("while pages remain, the strip and chips show the service counts with New today from the rows", async () => {
     serve(pages);
-    show({ ...COUNTS, new_today: 5, came_back_30d: 3 });
+    show({ ...COUNTS, came_back_30d: 3 });
     await table();
     expect([cell("new"), cell("back"), cell("up")]).toEqual(["1", "3", "12"]);
     expect(labels()).toEqual(["All14", "Live11", "Cached1", "Came back3", "New today1", "Listed1", "Gone1"]);
@@ -169,7 +197,7 @@ describe("one tally for the strip and the chips", () => {
 
   it("once every page is in, the strip and every chip count the rows", async () => {
     serve({ "/admin/leaks/all": { leaks: PAGE1, next_cursor: null, stale: false } });
-    show({ ...COUNTS, new_today: 5, came_back_30d: 3, gone: 4 });
+    show({ ...COUNTS, came_back_30d: 3, gone: 4 });
     await table();
     expect([cell("new"), cell("back"), cell("up")]).toEqual(["1", "1", "11"]);
     expect(document.querySelector('[data-cell="gone"]')!.textContent).toContain("0 gone in total");
@@ -195,7 +223,7 @@ describe("one tally for the strip and the chips", () => {
         "/admin/leaks/all": { leaks: [utcToday, ...PAGE1.slice(0, 3)], next_cursor: cursor, stale: false },
         "/admin/leaks/all?cursor=c2": { leaks: [], next_cursor: null, stale: false },
       });
-      show({ ...COUNTS, live: 4, cached: 0, gone: 0, listed: 0, came_back_30d: 0, new_today: 1 });
+      show({ ...COUNTS, live: 4, cached: 0, gone: 0, listed: 0, came_back_30d: 0 });
       const t = await table();
       expect(cell("new")).toBe("0");
       expect(labels()).not.toContainEqual(expect.stringMatching(/^New today/));

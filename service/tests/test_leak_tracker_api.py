@@ -52,7 +52,6 @@ def _golden(name: str) -> dict:
 ME = _golden("me")
 ERR_401 = _golden("err_401")
 ME_OTHER = {**ME, "response": {**ME["response"], "tenant_id": "tn_other0002"}}
-ME_NO_BRAND = {**ME, "response": {**ME["response"], "brand": None, "contact_url": None}}
 
 
 def _key(c: str) -> str:
@@ -158,45 +157,38 @@ def case_a_key_is_checked_against_me_then_stored_and_binds_the_tenant():
     with _tracker() as t:
         r = _put(KEY_1)
         assert r.status_code == 200, r.text
-        assert r.json() == {"key": "set", "masked": _masked(KEY_1), "brand": "Example Removal", "source": "own"}, r.json()
+        assert r.json() == {"key": "set"}, r.json()
         assert t.bearers() == [f"Bearer {KEY_1}"], t.bearers()
         assert str(t.calls[0].url) == f"{TRACKER}/v1/me", t.calls[0].url
     assert _stored() == KEY_1
     assert _binding() == "tn_example0001"
 
 
-def case_setup_shows_the_masked_key_to_the_owner_only_and_never_the_key():
+def case_setup_omits_credentials_and_brand_for_owner_and_admin():
     _reset({"enforce": True, "roles": [], "assignments": {str(EMP_A): "admin"}})
     with _tracker() as t:
         assert _put(KEY_1).status_code == 200
         owner = OWNER_A.get("/admin/leaks/setup")
-        assert owner.json() == {"key": "set", "masked": _masked(KEY_1), "is_owner": True, "can_write": True,
-                                "brand": "Example Removal", "source": "own", "previews": True}, owner.json()
+        assert owner.json() == {"key": "set", "is_owner": True, "can_write": True, "previews": True}, owner.json()
         admin = CHATTER_A.get("/admin/leaks/setup")
-        assert admin.json() == {"key": "set", "masked": None, "is_owner": False, "can_write": True,
-                                "brand": "Example Removal", "source": "own", "previews": True}, admin.json()
+        assert admin.json() == {"key": "set", "is_owner": False, "can_write": True, "previews": True}, admin.json()
         for r in (owner, admin):
             assert KEY_1 not in r.text and KEY_1[4:] not in r.text
         assert set(t.bearers()) == {f"Bearer {KEY_1}"}
 
 
-def case_setup_reports_the_brand_from_me_or_null():
+def case_setup_keeps_the_key_set_during_an_outage():
     _reset()
     with _tracker() as t:
         assert _put(KEY_1).status_code == 200
-        assert _setup()["brand"] == "Example Removal"
-        t.answer = ME_NO_BRAND
-        assert _setup()["brand"] is None
         t.answer = httpx.ConnectError("refused")
-        body = _setup()
-        assert body["key"] == "set" and body["brand"] is None, body
+        assert _setup()["key"] == "set"
 
 
 def case_setup_with_no_key_makes_no_call():
     _reset()
     with _tracker() as t:
-        assert _setup() == {"key": "missing", "masked": None, "is_owner": True, "can_write": True, "brand": None,
-                            "source": None, "previews": True}
+        assert _setup() == {"key": "missing", "is_owner": True, "can_write": True, "previews": True}
         assert t.calls == []
 
 
@@ -237,8 +229,7 @@ def case_a_later_401_marks_the_key_no_longer_valid_until_a_new_key_is_saved():
         assert _put(KEY_1).status_code == 200
         t.answer = ERR_401
         body = _setup()
-        assert body["key"] == "invalid" and body["brand"] is None, body
-        assert body["masked"] == _masked(KEY_1)
+        assert body["key"] == "invalid", body
         t.answer = ME
         calls = len(t.calls)
         assert _setup()["key"] == "invalid"
@@ -318,7 +309,7 @@ def case_an_empty_key_clears_it_and_keeps_the_binding():
         calls = len(t.calls)
         r = _put("   ")
         assert r.status_code == 200, r.text
-        assert r.json() == {"key": "missing", "masked": None, "brand": None, "source": None}
+        assert r.json() == {"key": "missing"}
         assert len(t.calls) == calls, "clearing calls nobody"
         assert _stored() == "" and _setup()["key"] == "missing"
         t.answer = ME_OTHER
@@ -870,7 +861,7 @@ def _rewatch(account: str, watch_id: str) -> None:
 
 def _service(watch_id: str) -> dict:
     (c,) = [c for c in CREATORS["response"]["creators"] if c["watch_id"] == watch_id]
-    return {k: c[k] for k in UNKNOWN}
+    return {**{k: c[k] for k in UNKNOWN}, "counts": {k: v for k, v in c["counts"].items() if k != "new_today"}}
 
 
 def _local(account: str, name: str, username: str, *, on: bool = True) -> dict:
@@ -942,7 +933,7 @@ def case_a_team_leaders_roster_lists_only_the_session_creators():
     for got in (scoped, stale):
         assert [r["account_id"] for r in got["rows"]] == [CREATOR] and got["untracked"] == [], got
         assert ROWAN_W not in json.dumps(got) and SECOND not in json.dumps(got), "the copy never widens the scope"
-    assert stale["stale"] is True and stale["rows"][0]["counts"] == CREATORS["response"]["creators"][0]["counts"], stale
+    assert stale["stale"] is True and stale["rows"][0]["counts"] == _service(MIA_W)["counts"], stale
 
 
 def case_an_unreachable_service_serves_the_last_good_copy_marked_stale():
@@ -1076,7 +1067,7 @@ def case_service_without_this_week_next_refresh_at_or_new_today_still_reads():
         body = _roster()
     assert [(r["this_week"], r["next_refresh_at"], r["reachable"]) for r in body["rows"]] == [(None, None, True)] * 3, body
     assert not any("today" in r for r in body["rows"]), body
-    assert [r["counts"] and r["counts"]["new_today"] for r in body["rows"]] == [0, 0, None], body
+    assert [r["counts"] for r in body["rows"]] == [_service(MIA_W)["counts"], _service(ROWAN_W)["counts"], None], body
 
 
 def case_the_roster_passes_a_known_service_status_and_drops_anything_else():
@@ -1228,7 +1219,7 @@ def case_delete_drops_that_watch_from_the_read_cache_only():
         t.routes["/v1/creators"] = DOWN
         stale = _roster()
     assert stale["stale"] is True and [r["account_id"] for r in stale["rows"]] == [SECOND, FANSLY], stale
-    assert stale["rows"][0]["counts"] == CREATORS["response"]["creators"][1]["counts"]
+    assert stale["rows"][0]["counts"] == _service(ROWAN_W)["counts"]
 
 
 def case_clearing_the_key_is_refused_while_a_tombstone_is_pending():

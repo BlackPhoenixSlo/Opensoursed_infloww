@@ -1,13 +1,14 @@
 "use client";
 
 
-import { useCanOrFallback } from "@/hooks/useCan";
+import { useAccountPlatform, useCanOrFallback } from "@/hooks/useCan";
 import { createContext, useContext, useState, type ReactNode } from "react";
 
 import { LazyMassMessageComposer } from "@/components/compose/LazyMassMessageComposer";
 import { IfButton, IfModal } from "@/components/ui/infloww";
 import { ExtraTag } from "@/components/ui/primitives";
 import { EXTRA_LABEL } from "@/lib/openinflowwwwExtras";
+import { can, useFallbackPlatform } from "@/lib/platform";
 import { cn } from "@/lib/utils";
 
 import { PriorityMassComposer } from "./PriorityMass";
@@ -25,11 +26,14 @@ export default function CreateMessage({
 }) {
   const [composer, setComposer] = useState<{ mode: ComposerMode; accountId: string | null } | null>(null);
   const massAllowed = useCanOrFallback(accountId, "mass_message");
+  const fallback = useFallbackPlatform();
+  const platformMass = can(useAccountPlatform(accountId) ?? fallback, "mass_message");
   return (
     <>
       {open && (
         <CreateMessagePopUp
           massAllowed={massAllowed}
+          platformMass={platformMass}
           automatedMessageCards={automatedMessageCards}
           onClose={onClose}
           onNext={(mode) => {
@@ -121,9 +125,10 @@ function PopUpSection({ id, title, children }: { id: string; title: string; chil
 }
 
 function CreateMessagePopUp({
-  automatedMessageCards, massAllowed, onClose, onNext,
+  automatedMessageCards, massAllowed, platformMass, onClose, onNext,
 }: {
   massAllowed: boolean;
+  platformMass: boolean;
   automatedMessageCards?: ReactNode;
   onClose: () => void;
   onNext: (mode: ComposerMode) => void;
@@ -148,9 +153,13 @@ function CreateMessagePopUp({
       <div className="space-y-6">
         {massAllowed && (
           <PopUpSection id="sm-create-mass" title={SM.popUpMass.label}>
-            <PopUpCard title={SM.cardPriority.label} desc={SM.cardPriority.desc} picked={picked === "priority"} onPick={() => pickMode("priority")} />
+            {platformMass && (
+              <PopUpCard title={SM.cardPriority.label} desc={SM.cardPriority.desc} picked={picked === "priority"} onPick={() => pickMode("priority")} />
+            )}
             <PopUpCard title={SM.cardOf.label} desc={SM.cardOf.desc} picked={picked === "standard"} onPick={() => pickMode("standard")} />
-            <PopUpCard title="Message online fans" picked={picked === "online"} onPick={() => pickMode("online")} extra />
+            {platformMass && (
+              <PopUpCard title="Message online fans" picked={picked === "online"} onPick={() => pickMode("online")} extra />
+            )}
           </PopUpSection>
         )}
         {automatedMessageCards && (

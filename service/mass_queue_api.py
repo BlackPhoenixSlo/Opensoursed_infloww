@@ -599,9 +599,9 @@ async def of_cancel_scheduled(request: Request, queue_id: int,
     lists is cancelled, and no mass bookkeeping runs."""
     import mass_broadcast_cache as cache
     account_id = _resolve_account_id(request)
+    if reason := platforms.unknown_refusal(account_id):
+        raise HTTPException(501, reason)
     if type_ == "chat":
-        if reason := platforms.unknown_refusal(account_id):
-            raise HTTPException(501, reason)
         if side_effect_gate.broadcast_gated(account_id):
             resp = await _cancel_scheduled_broadcast(account_id, queue_id)
         else:

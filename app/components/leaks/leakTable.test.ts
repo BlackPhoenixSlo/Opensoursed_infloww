@@ -4,18 +4,18 @@ import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 
 import {
-  chips, filterCount, firstSeen, foundCount, footer, INITIAL_VIEW, PHONE_LIMIT, lastChecked, leakKind, listCounts, listView, loadedLeaks, matches, siteParts,
+  chips, filterCount, foundCount, footer, INITIAL_VIEW, PHONE_LIMIT, leakKind, listCounts, listView, loadedLeaks, matches, siteParts,
   type LeakFilter,
 } from "./leakTable";
-import { isNewToday, stripCells, type Leak, type LeakCounts } from "./leakView";
+import { firstSeen, isNewToday, lastChecked, stripCells, type Leak, type LeakCounts, type ListCounts } from "./leakView";
 
 const V1 = join(__dirname, "..", "..", "..", "service", "tests", "fixtures", "leak_tracker_v1");
 const DRILL: Leak[] = JSON.parse(readFileSync(join(V1, "creator_leaks.json"), "utf8")).response.leaks;
 const byId = (id: string) => DRILL.find((l) => l.leak_id === id)!;
 
 const NOW = new Date("2026-11-27T12:00:00Z");
-const MIA: LeakCounts = { cached: 1, came_back_30d: 1, found_on_first_scan: 3, gone: 0, listed: 1, live: 1, new_today: 1, not_checked: 2 };
-const ZERO: LeakCounts = { live: 0, cached: 0, gone: 0, listed: 0, not_checked: 0, new_today: 0, found_on_first_scan: 0, came_back_30d: 0 };
+const MIA: LeakCounts = { cached: 1, came_back_30d: 1, found_on_first_scan: 3, gone: 0, listed: 1, live: 1, not_checked: 2 };
+const ZERO: LeakCounts = { live: 0, cached: 0, gone: 0, listed: 0, not_checked: 0, found_on_first_scan: 0, came_back_30d: 0 };
 
 describe("leakKind", () => {
   it.each([
@@ -65,7 +65,7 @@ describe("filterCount", () => {
   it.each([
     ["all", 5], ["live", 1], ["cached", 1], ["came_back", 1], ["new_today", 1], ["listed", 1], ["not_checked", 2], ["gone", 0],
   ] as [LeakFilter, number][])("%s → %d", (f, want) => {
-    expect(filterCount(f, MIA)).toBe(want);
+    expect(filterCount(f, { ...MIA, newToday: { n: 1, partial: false } })?.n).toBe(want);
   });
 });
 
@@ -80,14 +80,14 @@ describe("foundCount", () => {
 });
 
 describe("chips", () => {
-  const shape = (c: ReturnType<typeof chips>) => c.map((x) => `${x.label}${x.count === null ? "" : ` ${x.count}`}`);
+  const shape = (c: ReturnType<typeof chips>) => c.map((x) => `${x.label}${x.count === null ? "" : ` ${x.count.n}`}`);
   it.each([
-    ["counts hide empty chips, All always stays", MIA, "all", ["All 5", "Live 1", "Cached 1", "Came back 1", "New today 1", "Listed 1", "Not checked yet 2"]],
-    ["the active chip stays even at 0", MIA, "gone", ["All 5", "Live 1", "Cached 1", "Came back 1", "New today 1", "Listed 1", "Not checked yet 2", "Gone 0"]],
-    ["nothing found leaves only All", ZERO, "all", ["All 0"]],
+    ["counts hide empty chips, All always stays", { ...MIA, newToday: { n: 1, partial: false } }, "all", ["All 5", "Live 1", "Cached 1", "Came back 1", "New today 1", "Listed 1", "Not checked yet 2"]],
+    ["the active chip stays even at 0", { ...MIA, newToday: { n: 1, partial: false } }, "gone", ["All 5", "Live 1", "Cached 1", "Came back 1", "New today 1", "Listed 1", "Not checked yet 2", "Gone 0"]],
+    ["nothing found leaves only All", { ...ZERO, newToday: { n: 0, partial: false } }, "all", ["All 0"]],
     ["no counts: chips without numbers, no Not checked yet", null, "all", ["All", "Live", "Cached", "Came back", "New today", "Listed", "Gone"]],
     ["no counts but Not checked yet active keeps it", null, "not_checked", ["All", "Live", "Cached", "Came back", "New today", "Listed", "Not checked yet", "Gone"]],
-  ] as [string, LeakCounts | null, LeakFilter, string[]][])("%s", (_, counts, active, want) => {
+  ] as [string, ListCounts | null, LeakFilter, string[]][])("%s", (_, counts, active, want) => {
     expect(shape(chips(counts, active))).toEqual(want);
   });
 });
@@ -108,19 +108,29 @@ describe("matches", () => {
 });
 
 describe("listCounts", () => {
-  const pick = (c: LeakCounts | null) => c && [c.new_today, c.came_back_30d, c.live, c.gone, c.not_checked, c.found_on_first_scan];
-  const OFF: LeakCounts = { ...MIA, new_today: 3, came_back_30d: 2, live: 7, gone: 4, not_checked: 9, found_on_first_scan: 8 };
+  const pick = (c: ListCounts | null) => c && [c.newToday?.n ?? null, c.came_back_30d, c.live, c.gone, c.not_checked, c.found_on_first_scan];
+  const OFF: LeakCounts = { ...MIA, came_back_30d: 2, live: 7, gone: 4, not_checked: 9, found_on_first_scan: 8 };
   it.each<[string, LeakCounts | null, Leak[] | null, boolean, string, (number | null)[] | null]>([
     ["pages remain: service counts, New today from the rows", OFF, DRILL, true, "UTC", [1, 2, 7, 4, 9, 8]],
     ["pages remain: New today follows the viewer's day", OFF, DRILL, true, "America/Los_Angeles", [0, 2, 7, 4, 9, 8]],
-    ["pages remain, service says new but no row is: 0", { ...OFF, new_today: 1 }, DRILL.filter((l) => l.leak_id !== "lk_0004"), true, "UTC", [0, 2, 7, 4, 9, 8]],
+    ["pages remain, no qualifying row: 0", OFF, DRILL.filter((l) => l.leak_id !== "lk_0004"), true, "UTC", [0, 2, 7, 4, 9, 8]],
     ["every page in: every count from the rows", OFF, DRILL, false, "UTC", [1, 1, 1, 0, 2, 3]],
     ["every page in, viewer's day", OFF, DRILL, false, "America/Los_Angeles", [0, 1, 1, 0, 2, 3]],
     ["every page in, nothing loaded: all 0", OFF, [], false, "UTC", [0, 0, 0, 0, 0, 0]],
-    ["rows not loaded or unreachable: service counts as is", OFF, null, false, "UTC", [3, 2, 7, 4, 9, 8]],
+    ["rows not loaded or unreachable: local count unknown", OFF, null, false, "UTC", [null, 2, 7, 4, 9, 8]],
     ["no service counts stays unknown", null, DRILL, false, "UTC", null],
   ])("%s", (_, counts, leaks, hasNext, tz, want) => {
     expect(pick(listCounts(counts, leaks, hasNext, NOW, tz))).toEqual(want);
+  });
+
+  it("keeps the local count partial when the first page contains only newer nonqualifying rows", () => {
+    const first = Array.from({ length: 100 }, (_, i) => ({
+      ...byId("lk_0004"), leak_id: `newer_${i}`, kind: "media", first_seen_at: "2026-11-27T08:00:00Z",
+    }));
+    const tally = listCounts(MIA, first, true, NOW, "UTC")!;
+    expect(chips(tally, "all").find((c) => c.filter === "new_today")).toMatchObject({ count: { n: 0, partial: true } });
+    expect(tally.newToday).toEqual({ n: 0, partial: true });
+    expect(listCounts(MIA, [...first, byId("lk_0004")], false, NOW, "UTC")?.newToday?.n).toBe(1);
   });
 
   it.each<[string, Date, string, number]>([
@@ -132,8 +142,8 @@ describe("listCounts", () => {
       const tally = listCounts(MIA, DRILL, hasNext, now, tz)!;
       const strip = stripCells(tally, { new: 1, gone: 0 }, "all")!.find((c) => c.key === "new")!.value;
       const rows = DRILL.filter((l) => matches(l, "new_today", now, tz));
-      const f = footer({ loaded: rows.length, total: filterCount("new_today", tally), all: true, hasNext: false });
-      expect([strip, filterCount("new_today", tally), rows.length, f.of]).toEqual([want, want, want, want]);
+      const f = footer({ loaded: rows.length, total: filterCount("new_today", tally)?.n ?? null, all: true, hasNext: false });
+      expect([strip, filterCount("new_today", tally)?.n ?? null, rows.length, f.of]).toEqual([want, want, want, want]);
       expect(rows.every((l) => firstSeen(l.first_seen_at, now, tz) === "Today")).toBe(true);
     }
   });
@@ -141,7 +151,7 @@ describe("listCounts", () => {
   it("every page in: strip Came back and Up now match their chips", () => {
     const tally = listCounts({ ...MIA, came_back_30d: 4, live: 6 }, DRILL, false, NOW, "UTC")!;
     const cells = Object.fromEntries(stripCells(tally, { new: 1, gone: 0 }, "all")!.map((c) => [c.key, c.value]));
-    expect([cells.back, cells.up]).toEqual([filterCount("came_back", tally), filterCount("live", tally) + filterCount("cached", tally)]);
+    expect([cells.back, cells.up]).toEqual([filterCount("came_back", tally)?.n, tally.live + tally.cached]);
     expect([cells.back, cells.up]).toEqual([1, 2]);
   });
 });
@@ -177,7 +187,8 @@ describe("footer", () => {
     ["first 10 of a known total", { loaded: 100, total: 240, all: false, hasNext: true }, { shown: 10, of: 240, more: true, showAll: true, autoLoad: false }],
     ["Show all loads the rest", { loaded: 100, total: 240, all: true, hasNext: true }, { shown: 100, of: 240, more: true, showAll: false, autoLoad: true }],
     ["Show all done", { loaded: 240, total: 240, all: true, hasNext: false }, { shown: 240, of: 240, more: false, showAll: false, autoLoad: false }],
-    ["a filter already complete stops paging", { loaded: 3, total: 3, all: true, hasNext: true }, { shown: 3, of: 3, more: false, showAll: false, autoLoad: false }],
+    ["a matching roster count still leaves a next page", { loaded: 3, total: 3, all: true, hasNext: true }, { shown: 3, of: null, more: true, showAll: false, autoLoad: true }],
+    ["Show all follows a cursor past a stale roster total", { loaded: 100, total: 90, all: true, hasNext: true }, { shown: 100, of: null, more: true, showAll: false, autoLoad: true }],
     ["filtered rows under 10 but more on later pages", { loaded: 3, total: 14, all: false, hasNext: true }, { shown: 3, of: 14, more: true, showAll: true, autoLoad: false }],
     ["no counts, more pages: total unknown", { loaded: 2, total: null, all: false, hasNext: true }, { shown: 2, of: null, more: true, showAll: true, autoLoad: false }],
     ["no counts, Show all pages until done", { loaded: 2, total: null, all: true, hasNext: true }, { shown: 2, of: null, more: true, showAll: false, autoLoad: true }],
@@ -185,15 +196,27 @@ describe("footer", () => {
     ["last page: the loaded rows are the total", { loaded: 12, total: 9, all: false, hasNext: false }, { shown: 10, of: 12, more: true, showAll: true, autoLoad: false }],
     ["last page: a service count above the rows never strands the footer", { loaded: 0, total: 1, all: true, hasNext: false }, { shown: 0, of: 0, more: false, showAll: false, autoLoad: false }],
     ["last page, collapsed: a stale total is dropped", { loaded: 3, total: 5, all: false, hasNext: false }, { shown: 3, of: 3, more: false, showAll: false, autoLoad: false }],
-    ["more pages: counts behind the rows never shrink the total", { loaded: 12, total: 9, all: false, hasNext: true }, { shown: 10, of: 12, more: true, showAll: true, autoLoad: false }],
+    ["more pages: counts behind the rows read as unknown", { loaded: 12, total: 9, all: false, hasNext: true }, { shown: 10, of: null, more: true, showAll: true, autoLoad: false }],
     ["phone shows the first 6", { loaded: 12, total: 12, all: false, hasNext: false, limit: PHONE_LIMIT }, { shown: 6, of: 12, more: true, showAll: true, autoLoad: false }],
     ["phone with exactly 6 has no footer", { loaded: 6, total: 6, all: false, hasNext: false, limit: PHONE_LIMIT }, { shown: 6, of: 6, more: false, showAll: false, autoLoad: false }],
     ["phone with 7 offers Show all", { loaded: 7, total: 7, all: false, hasNext: false, limit: PHONE_LIMIT }, { shown: 6, of: 7, more: true, showAll: true, autoLoad: false }],
     ["desktop with exactly 10 has no footer", { loaded: 10, total: 10, all: false, hasNext: false }, { shown: 10, of: 10, more: false, showAll: false, autoLoad: false }],
     ["phone Show all shows every row", { loaded: 12, total: 12, all: true, hasNext: false, limit: PHONE_LIMIT }, { shown: 12, of: 12, more: false, showAll: false, autoLoad: false }],
   ])("%s", (_, input, want) => {
-    expect(footer(input)).toEqual(want);
+    expect(footer(input)).toEqual({ ...want, manualLoad: false, cursorStopped: false });
   });
+});
+
+it.each([
+  ["tenth automatic fetch", { pageCount: 10 }, true, false, false],
+  ["automatic limit reached", { pageCount: 11 }, false, true, false],
+  ["manual load past a stale roster total", { pageCount: 11, loaded: 100, total: 90 }, false, true, false],
+  ["fetch failed", { fetchError: true }, false, true, false],
+  ["cursor repeated", { hasNext: false, moreExpected: true }, false, false, true],
+] as const)("pagination controls: %s", (_, input, autoLoad, manualLoad, cursorStopped) => {
+  const defaults: Parameters<typeof footer>[0] = { loaded: 1, total: null, all: true, hasNext: true };
+  expect(footer({ ...defaults, ...input }))
+    .toMatchObject({ autoLoad, manualLoad, cursorStopped });
 });
 
 describe("siteParts", () => {

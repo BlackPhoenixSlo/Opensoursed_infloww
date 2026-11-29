@@ -68,7 +68,7 @@ Removal service repo. Tickets 81, 82, 83.
   - `first_scan` = Leaks first seen in the window with `found_on_first_scan`.
   - `came_back` and `gone` = Leaks with a status change in the window to live from gone, or to gone.
   - `state` (first match wins): `paused` if the watch is paused; `pending` if a scan is queued or running, or if today is the slot day and its scan has not started yet and was not skipped; else the outcome of the latest finished scan in the window: `complete`, `partial` or `coverage_reduced` (same mapping as today's `day_state`); else `pending` if no scan has ever finished; else `complete` (the window holds no scan because the last one is older than 7 days — this happens only right before a slot day).
-- `counts.new_today` stays in the shape (the CRM validates it) with unchanged meaning; the CRM stops showing it.
+- `counts.new_today` may remain in the upstream shape. The CRM calculates its own count from the loaded Leak rows using the viewer’s local day.
 - `pending` no longer means "before 04:00 UTC with no finished row". The 00:00–04:00 window is gone.
 
 **Golden JSON changes (the service updates them; the CRM copies them verbatim into `service/tests/fixtures/leak_tracker_v1/`).**
@@ -122,7 +122,7 @@ This repo. Tickets 84, 85.
   - Error: enabled, with the detail inline.
   - Team Leaders see no button.
 - The strip: `todayStrip`/`todayLine` become `weekStrip`/`weekLine` over `this_week`. The text is "{new} new this week · {cameBack} came back · {gone} gone · checked {checked} of {total}", plus "· {partial} partial" and "· {firstRun} found on first scans" when non-zero. `checked` counts `state === "complete"`. `LeakTodayStrip.tsx` → `LeakWeekStrip.tsx`, `aria-label="This week"`.
-- Roster and header: `dayMarker`/`rosterChips` read `this_week.state` (labels unchanged; `pending` = "Checking…"). The "New today" cell becomes "New this week" = `this_week.new`, and `entryNote` reads "{n} new this week". The `counts.new_today` fallback is removed.
+- Roster and header: `dayMarker`/`rosterChips` read `this_week.state` (labels unchanged; `pending` = "Checking…"). The "New today" cell uses the viewer’s local day. It is unknown before rows load and partial while more pages may contain rows from today. `entryNote` reads "{n} new this week" using `this_week.new`.
 - Coverage: `LANE_ORDER`, `LaneName` and `LANE_LABEL` drop `google_fresh`. `FRESHNESS` = "Each Creator is checked once a week on its scan day, and again when an Owner or Admin presses Refresh now (at most once a day). Images, videos and new sites show after the next check."
 - Tests: `leakCoverage.test.ts` (week sums, markers over every state), `leakView.test.ts` (New this week, entry note), `leakRefresh.test.ts`, and `app/creators/leaks/page.test.tsx`. The page test renders the strip, the button in each state at desktop and phone widths, and no button for a Team Leader.
 

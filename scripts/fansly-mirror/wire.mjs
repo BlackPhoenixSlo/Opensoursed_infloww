@@ -35,9 +35,14 @@ const SIMPLE = `(?:#${IDENT}|\\.${IDENT}|\\[${IDENT}(?:\\*?=(?:${IDENT}|"[^"\\\\
 const BASE = `(?:[a-zA-Z][\\w-]*${SIMPLE}*|${SIMPLE}+)`;
 const COMPOUND = `${BASE}(?::has\\((?:> )?${BASE}\\))?`;
 export const OPENER_FORM = new RegExp(`^${COMPOUND}(?:(?: | > )${COMPOUND})*$`);
-const CLOSE = /^(?:close|cancel|×|done)$/i;
-const MODAL_CLOSE = /^(?:close|cancel|×|done|ok|(?:save|confirm|apply|submit|create|update)(?:\s.*)?)$/i;
-const MODAL = ".cdk-overlay-container, .back-drop, [role=dialog], .active-modal, .modal-header, .modal-body, .modal-footer, .modal-content";
+const CLOSE_WORDS = "close|cancel|×|done";
+const CLOSE = new RegExp(`^(?:${CLOSE_WORDS})$`, "i");
+const MODAL_DISMISS = new RegExp(`^(?:${CLOSE_WORDS}|ok)$`, "i");
+const SAVE = "save";
+const COMMIT_VERBS = `${SAVE}|confirm|apply|submit|create|update`;
+const COMMIT = new RegExp(`^(?:${COMMIT_VERBS}|${SAVE} changes)$`, "i");
+const NAMED_COMMIT = new RegExp(`^(?:${COMMIT_VERBS})\\s.+$`, "i");
+export const MODAL = ".cdk-overlay-container, .back-drop, [role=dialog], .active-modal, .modal-header, .modal-body, .modal-footer, .modal-content";
 const BUTTON = "button, [role=button]";
 const ICON = "i.fa-xmark, i.fa-times, svg.fa-xmark, svg.fa-times, [class*=close]";
 const HTML_NS = "http://www.w3.org/1999/xhtml";
@@ -48,7 +53,16 @@ export function stateWires(parentDoc, stateDoc, opener, toState, toParent) {
   if (!open) return null;
   const overlay = stateDoc.querySelector(".cdk-overlay-container") || stateDoc.body;
   const labelled = (b, re) => re.test(b.textContent.trim()) || re.test((b.getAttribute("aria-label") || "").trim());
-  const isClose = (b) => (b.matches(BUTTON) && labelled(b, CLOSE)) || (b.closest(MODAL) && (labelled(b, MODAL_CLOSE) || (b.matches(ICON) && !b.textContent.trim()) || (b.closest(".modal-footer") && b.matches(`${BUTTON}, .btn`))));
+  const isClose = (b) => {
+    if (b.matches(BUTTON) && labelled(b, CLOSE)) return true;
+    if (!b.closest(MODAL)) return false;
+    if (b.matches(ICON) && !b.textContent.trim()) return true;
+    if (!b.matches(`${BUTTON}, .btn`)) return false;
+    if (labelled(b, MODAL_DISMISS)) return true;
+    const area = b.closest(".modal-body, .modal-footer, .modal-header, .modal:not(:has(.modal-body, .modal-footer))");
+    if (!area || area.matches(".modal-header")) return false;
+    return labelled(b, COMMIT) || ((b.closest(".modal-footer") || b.matches("button[type=submit]")) && labelled(b, NAMED_COMMIT));
+  };
   const toggle = stateDoc.querySelector(opener);
   const near = (a, b) => a && (a.contains(b) || b.contains(a));
   const found = [...overlay.querySelectorAll(`${BUTTON}, .btn, ${ICON}`)].filter((b) => !near(toggle, b) && isClose(b));
@@ -67,7 +81,15 @@ export function siblingWires(states) {
   for (const o of states)
     for (const s of states) {
       const el = s !== o && s.parent === o.parent && o.doc.querySelector(s.opener);
-      if (el && !o.wires.some(([w, cls]) => cls !== "oi-state-backdrop" && (w.closest("a") || w).contains(el))) o.wires.push([el, "oi-state-link", s.href, "Open"]);
+      if (!el) continue;
+      const host = el.closest("a") || el;
+      if (o.wires.some(([w, cls, , label]) => cls !== "oi-state-backdrop" && label !== "Close" && (w.closest("a") || w).contains(host))) continue;
+      for (let i = o.wires.length - 1; i >= 0; i--) {
+        const [w, cls, , label] = o.wires[i];
+        const close = w.closest("a") || w;
+        if (cls === "oi-state-link" && label === "Close" && (close.contains(host) || host.contains(close))) o.wires.splice(i, 1);
+      }
+      o.wires.push([el, "oi-state-link", s.href, "Open"]);
     }
 }
 

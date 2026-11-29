@@ -14,7 +14,7 @@ import { laneAlert } from "./leakCoverage";
 import { LeakCoverageSection } from "./LeakCoverageSection";
 import { LeakCreatorViews, type LeakViewMode } from "./LeakCreatorViews";
 import { useRefreshCheck } from "./leakRead";
-import { listCounts, loadedLeaks } from "./leakTable";
+import { listCounts, loadedLeaks, moreOnServer } from "./leakTable";
 import { RefreshButton } from "./RefreshButton";
 import {
   checkedAt, checkedLine, NOT_CHECKED, NOT_TRACKED, PAUSED, pausedLabel, seededCounts, stripCells, viewerZone, weekSums, type LeakRosterRow,
@@ -68,7 +68,7 @@ export function LeakCreator({ creatorId, scopeAccountId, name, account, canWrite
   const close = () => setEditing(false);
   const now = new Date();
   const tz = viewerZone();
-  const counts = listCounts(seededCounts(row), loadedLeaks(watch.data?.pages), watch.hasNextPage, now, tz);
+  const counts = listCounts(seededCounts(row), loadedLeaks(watch.data?.pages), moreOnServer(watch.data?.pages), now, tz);
   const cells = row ? stripCells(counts, weekSums([row]), "creator") : null;
   const checked = row ? checkedLine(row, now, tz) : checkedAt(w.last_checked_at, now, tz) ?? NOT_CHECKED;
   const alert = laneAlert(w.lanes, now);
@@ -110,7 +110,7 @@ export function LeakCreator({ creatorId, scopeAccountId, name, account, canWrite
           {alert && <LeakNotice tone="failed" text={alert} />}
           {!w.synced && <p role="status" className="text-[14px] text-muted">{SAVED}</p>}
           {cells && <LeakStrip cells={cells} />}
-          <RemovalArea creatorId={creatorId} scopeAccountId={scopeAccountId} name={name} removal={w.removal} offer={w.offer} />
+          <RemovalArea creatorId={creatorId} scopeAccountId={scopeAccountId} name={name} removal={w.removal} offer={w.offer} previews={previews} />
           {showGone(w.removal, !!watch.data?.pages.some((p) => p.stale)) && (
             <GoneLeaks leaks={goneTiles(loadedLeaks(watch.data?.pages) ?? [])}
               accountId={creatorId} scopeAccountId={scopeAccountId} />

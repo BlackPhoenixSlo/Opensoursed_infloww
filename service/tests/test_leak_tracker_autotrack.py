@@ -178,15 +178,14 @@ def case_the_instance_key_backs_an_agency_without_its_own_and_setup_never_shows_
         assert OWNER_A.get("/admin/leaks/setup").json()["key"] == "missing"
     with _tracker() as t:
         r = OWNER_A.get("/admin/leaks/setup")
-        assert r.json() == {"key": "set", "masked": None, "is_owner": True, "can_write": True,
-                            "brand": ME["brand"], "source": "instance", "previews": True}, r.json()
+        assert r.json() == {"key": "set", "is_owner": True, "can_write": True, "previews": True}, r.json()
         assert INSTANCE_KEY not in r.text and INSTANCE_KEY[-4:] not in r.text
-        assert OWNER_A.put("/admin/leaks/key", json={"key": OWN_KEY}).json()["source"] == "own"
+        assert OWNER_A.put("/admin/leaks/key", json={"key": OWN_KEY}).json() == {"key": "set"}
         own = OWNER_A.get("/admin/leaks/setup").json()
-        assert (own["source"], own["masked"]) == ("own", "••••" + OWN_KEY[-4:]), own
+        assert own["key"] == "set", own
         assert t.calls[-1].headers["authorization"] == f"Bearer {OWN_KEY}"
         cleared = OWNER_A.put("/admin/leaks/key", json={"key": ""}).json()
-        assert cleared == {"key": "missing", "masked": None, "brand": None, "source": None}, \
+        assert cleared == {"key": "missing"}, \
             "an Agency bound to its own tenant never falls back to another tenant's key"
         assert asyncio.run(leak_tracker.binding(A)) == (OWN_TENANT, False)
 
@@ -762,9 +761,9 @@ def case_f4_clearing_an_own_key_on_the_instance_tenant_answers_with_the_instance
                 return httpx.Response(200, json={**ME, "tenant_id": INSTANCE_TENANT})
             return real(request)
         t.handler = same_tenant
-        assert OWNER_A.put("/admin/leaks/key", json={"key": OWN_KEY}).json()["source"] == "own"
+        assert OWNER_A.put("/admin/leaks/key", json={"key": OWN_KEY}).json() == {"key": "set"}
         cleared = OWNER_A.put("/admin/leaks/key", json={"key": ""}).json()
-        assert cleared == {"key": "set", "masked": None, "brand": ME["brand"], "source": "instance"}, cleared
+        assert cleared == {"key": "set"}, cleared
 
 
 def case_clearing_the_own_key_reports_a_refused_instance_key_consistently():
@@ -781,9 +780,9 @@ def case_clearing_the_own_key_reports_a_refused_instance_key_consistently():
             return real(request)
 
         t.handler = instance_refused
-        assert OWNER_A.put("/admin/leaks/key", json={"key": OWN_KEY}).json()["source"] == "own"
+        assert OWNER_A.put("/admin/leaks/key", json={"key": OWN_KEY}).json() == {"key": "set"}
         cleared = OWNER_A.put("/admin/leaks/key", json={"key": ""})
-        assert cleared.json() == {"key": "invalid", "masked": None, "brand": None, "source": "instance"}
+        assert cleared.json() == {"key": "invalid"}
         assert OWNER_A.get("/admin/leaks/setup").json()["key"] == "invalid"
         assert INSTANCE_KEY not in cleared.text
 

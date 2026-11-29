@@ -27,7 +27,6 @@ CREATOR_ONE = _golden("creator_one")
 CREATOR_LEAKS = _golden("creator_leaks")
 ONE = f"/v1/creators/{MIA_W}"
 LEAKS = f"/v1/creators/{MIA_W}/leaks"
-BRAND = ME["response"]["brand"]
 CONTACT = ME["response"]["contact_url"]
 TRACK = {"noticed": 4, "gone_after_notice": 2, "gone_no_notice": 1, "delisted": 1, "live_after_notice": 1}
 TEAM_LEADER = {"enforce": True, "roles": [], "assignments": {str(EMP_SCOPED): "team-leader"}}
@@ -36,7 +35,7 @@ LEAK_ROLE = {"id": "role-leaks", "name": "Leak watcher", "description": "", "sco
              "permissions": {"/creators/leaks": True}}
 PAGE_ONLY = {"enforce": True, "roles": [LEAK_ROLE], "assignments": {str(EMP_A): "role-leaks"}}
 OWNER_ROLE = {"enforce": True, "roles": [], "assignments": {str(EMP_A): "owner"}}
-OFFER = {"brand": BRAND, "contact_url": CONTACT, "angle": "came_back", "n": 1}
+OFFER = {"contact_url": CONTACT, "angle": "came_back", "n": 1}
 
 
 def _ago(hours: float | None) -> str | None:
@@ -228,7 +227,7 @@ def case_brand_and_contact_url_must_be_valid():
             offer = _drill()["offer"]
             assert (offer is not None) == ok, (label, offer)
             if ok:
-                assert offer == {**OFFER, **me}, (label, offer)
+                assert offer == {**OFFER, "contact_url": me.get("contact_url", CONTACT)}, (label, offer)
         _serve(t)
         assert _drill()["offer"] == OFFER
         t.routes["/v1/me"] = DOWN

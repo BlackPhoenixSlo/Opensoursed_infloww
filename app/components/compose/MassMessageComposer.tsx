@@ -5,8 +5,11 @@ import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useReducer, us
 import { Lock, X } from "lucide-react";
 
 import { usePlatformAccounts } from "@/hooks/useAccounts";
+import { useAccountRow } from "@/hooks/useAccountRow";
 import { useAccountPlatform, useCanOrFallback } from "@/hooks/useCan";
-import { UNKNOWN_PLATFORM, accountPlatform, isPlatform, useFallbackPlatform } from "@/lib/platform";
+import {
+  UNKNOWN_PLATFORM, accountPlatform, can, canAccount, isPlatform, liveCheck, useFallbackPlatform,
+} from "@/lib/platform";
 import { onlineCountLabel, useOnlineSubscribers } from "@/hooks/useOnlineSubscribers";
 import { useAllModelsInclude } from "@/hooks/useAllModelsInclude";
 import { useSmartLists } from "@/hooks/useSmartLists";
@@ -26,6 +29,7 @@ import { IfButton, IfHelp, IfInput, IfLabel, IfModal, IfNativeSelect } from "@/c
 
 import { sanitizePriceInput } from "@/lib/priceInput";
 
+import { AccountPicker } from "./AccountPicker";
 import { AudiencePanel } from "./AudiencePanel";
 import { FanOutResults, FanOutStatus } from "./FanOutResults";
 import { IncludeModelsChips } from "./IncludeModelsChips";
@@ -64,6 +68,7 @@ export function MassMessageComposer({
   const platformAccounts = usePlatformAccounts();
   const fallbackPlatform = useFallbackPlatform();
   const launchPlatform = useAccountPlatform(forcedAccountId);
+  const launchRow = useAccountRow(forcedAccountId);
   const launch = forcedAccountId ? launchPlatform ?? UNKNOWN_PLATFORM : null;
   const openPlatform = isPlatform(launchPlatform) ? launchPlatform : fallbackPlatform;
   const { isIncluded } = useAllModelsInclude();
@@ -102,22 +107,27 @@ export function MassMessageComposer({
 
   const { customLists, ...listsQ } = useFanLists(accountId);
 
+  // A forced or saved Creator outside the sender list (expired session) still sends, unless her own row can't mass message.
+  const accountMaySend = useCanOrFallback(accountId, "mass_message");
+  const accountRow = useAccountRow(accountId);
+  const liveOnly = !can(form.platform, "mass_message")
+    && (activeAccounts.length > 0 || (!!accountRow && canAccount(accountRow, "mass_message")));
+  const granted = (method: string) => !liveOnly || (!!accountRow && liveCheck(accountRow, method));
+
   // The standing MASSDMEXCLUDE list is pre-selected into exclude so mass sends skip it by default; the operator can untick it.
   useEffect(() => {
-    if (!accountId || listsQ.isLoading || listsQ.isFetching) return;
-    rawDispatch({ type: "seedExclude", accountId, listId: massExcludeListId(listsQ.data ?? []) });
-  }, [accountId, allModels, form.seededFor, listsQ.isLoading, listsQ.isFetching, listsQ.data]);
+    if (!accountId || !accountRow || listsQ.isLoading || listsQ.isFetching) return;
+    const standing = can(accountPlatform(accountRow), "mass_message") ? massExcludeListId(listsQ.data ?? []) : null;
+    rawDispatch({ type: "seedExclude", accountId, listId: standing });
+  }, [accountId, accountRow, allModels, form.seededFor, listsQ.isLoading, listsQ.isFetching, listsQ.data]);
 
   const smartLists = useSmartLists(allModels ? null : accountId).data ?? [];
 
   // All-models broadcasts force free + unlocked text; per-employee, a typed price > 0 is the sole paid signal.
   const priceToSend = effectivePrice(form);
 
-
-  // A forced or saved Creator outside the sender list (expired session) still sends, unless her Platform can't mass message.
-  const accountMaySend = useCanOrFallback(accountId, "mass_message");
   const sendFrom = massSendFrom(
-    { ...form, launch }, platformAccounts, isIncluded, accountMaySend,
+    { ...form, launch }, platformAccounts, isIncluded, accountMaySend, launchRow,
   );
 
   const sensitiveHits = useSensitiveHits(isOfHtml(text) ? ofPlainText(text) : text, allModels ? null : accountId);
@@ -125,6 +135,8 @@ export function MassMessageComposer({
   const invalid = validateMass(form, {
     broadcastCount: sendFrom.length,
     sensitive: sensitiveHits.length > 0,
+    sendNow: granted("send_mass_message"),
+    schedule: granted("schedule_mass_message"),
   });
 
   const latestSend = useRef({ targets: sendFrom, platform: form.platform });
@@ -189,11 +201,15 @@ export function MassMessageComposer({
         </>}
       >
         <div className="space-y-4">
-          <IncludeModelsChips
-            noun="broadcast" accounts={activeAccounts} allModels={allModels} locked={locked}
-            onAllModels={(on) => dispatch({ type: "setAllModels", on })}
-            accountId={accountId} onAccount={setAccountId}
-          />
+          {liveOnly ? (
+            <AccountPicker accounts={activeAccounts} value={accountId} onChange={setAccountId} />
+          ) : (
+            <IncludeModelsChips
+              noun="broadcast" accounts={activeAccounts} allModels={allModels} locked={locked}
+              onAllModels={(on) => dispatch({ type: "setAllModels", on })}
+              accountId={accountId} onAccount={setAccountId}
+            />
+          )}
 
           <fieldset disabled={locked} className="min-w-0 space-y-4 disabled:opacity-60">
           <div className="space-y-2">
@@ -311,11 +327,13 @@ export function MassMessageComposer({
             </div>
           )}
 
-          <ScheduleField
-            scope={allModels ? "all-models" : accountId}
-            value={schedule}
-            onChange={set("schedule")}
-          />
+          {(granted("schedule_mass_message") || !!schedule) && (
+            <ScheduleField
+              scope={allModels ? "all-models" : accountId}
+              value={schedule}
+              onChange={set("schedule")}
+            />
+          )}
 
           <div>
             <IfLabel htmlFor={funnelSelectId}>Funnel follow-up</IfLabel>

@@ -11,16 +11,14 @@ export const NOT_REACHABLE = "Not reachable";
 export const TRACKING_ON = "Tracking on";
 export const PAUSED = "Paused";
 
-export type LeakCounts = {
-  live: number;
-  cached: number;
-  gone: number;
-  listed: number;
-  not_checked: number;
-  new_today: number;
-  found_on_first_scan: number;
-  came_back_30d: number;
-};
+export const COUNT_KEYS = ["live", "cached", "gone", "listed", "not_checked", "found_on_first_scan", "came_back_30d"] as const;
+export type LeakCounts = Record<typeof COUNT_KEYS[number], number>;
+export type Count = { n: number; partial: boolean };
+export type ListCounts = LeakCounts & { newToday: Count | null };
+
+export function mapCounts(count: (key: typeof COUNT_KEYS[number]) => number): LeakCounts {
+  return Object.fromEntries(COUNT_KEYS.map((key) => [key, count(key)])) as LeakCounts;
+}
 
 export type LeakRosterRow = {
   account_id: string;
@@ -120,13 +118,33 @@ export function dayLabel(iso: string, now: Date, tz: string): string | null {
   return a && dated(a.t, a.n);
 }
 
-export function when(iso: string, now: Date, tz: string): string | null {
+function relativeDay(iso: string, now: Date, tz: string) {
   const a = at(iso, now, tz);
   if (!a) return null;
-  const { t, n, diff } = a;
-  if (diff === 0) return `Today ${t.time}`;
-  if (diff === -1) return `Yesterday ${t.time}`;
-  return `${dated(t, n)} ${t.time}`;
+  const word = a.diff === 0 ? "Today" : a.diff === -1 ? "Yesterday" : a.diff === 1 ? "Tomorrow" : null;
+  const date = dated(a.t, a.n);
+  const pastWord = a.diff <= 0 ? word : null;
+  return { ...a, word, pastLabel: pastWord ?? date, pastLabelInSentence: pastWord?.toLowerCase() ?? date, time: a.t.time };
+}
+
+export function when(iso: string, now: Date, tz: string): string | null {
+  const day = relativeDay(iso, now, tz);
+  return day && `${day.pastLabel} ${day.time}`;
+}
+
+export function firstSeen(iso: string, now: Date, tz: string): string {
+  return relativeDay(iso, now, tz)?.pastLabel ?? iso;
+}
+
+function probeTime(iso: string, now: Date, tz: string): string | null {
+  const day = relativeDay(iso, now, tz);
+  return day && (day.diff === 0 ? day.time : `${day.pastLabel} ${day.time}`);
+}
+
+export function lastChecked(leak: Pick<Leak, "pill" | "last_probe_at">, now: Date, tz: string): { text: string; probed: boolean } {
+  if (leak.pill === "listed") return { text: "Not probed", probed: false };
+  const text = leak.pill !== "not_checked" && leak.last_probe_at && probeTime(leak.last_probe_at, now, tz);
+  return text ? { text, probed: true } : { text: "Not yet", probed: false };
 }
 
 export function nextCheck(iso: string, now: Date, tz: string): string | null {
@@ -173,10 +191,10 @@ export function rosterBadges(rows: LeakRosterRow[]): Record<string, CreatorBadge
   for (const r of rows) {
     const c = r.reachable ? seededCounts(r) : null;
     if (!c) continue;
-    const mark = c.came_back_30d > 0 ? { word: "came back", dot: "pink" as const } : c.new_today > 0 ? { word: "new today", dot: "info" as const } : null;
-    const label = [c.live > 0 && `${c.live} up now`, mark?.word].filter(Boolean).join(", ");
+    const back = c.came_back_30d > 0;
+    const label = [c.live > 0 && `${c.live} up now`, back && "came back"].filter(Boolean).join(", ");
     if (!label) continue;
-    out[r.account_id] = mark ? { count: c.live, label, dot: mark.dot } : { count: c.live, label };
+    out[r.account_id] = back ? { count: c.live, label, dot: "pink" } : { count: c.live, label };
   }
   return out;
 }
@@ -213,10 +231,13 @@ export const LEGEND: [LeakPill, string][] = [
   ["not_checked", "Found, but the daily check has not opened it yet."],
 ];
 
-export const dayOffset = (iso: string, now: Date, tz: string): number | null => at(iso, now, tz)?.diff ?? null;
+export const beforeToday = (iso: string, now: Date, tz: string): boolean => {
+  const day = relativeDay(iso, now, tz);
+  return day !== null && day.diff < 0;
+};
 
 export const isNewToday = (leak: Pick<Leak, "found_on_first_scan" | "kind" | "first_seen_at">, now: Date, tz: string): boolean =>
-  !leak.found_on_first_scan && leak.kind !== "media" && dayOffset(leak.first_seen_at, now, tz) === 0;
+  !leak.found_on_first_scan && leak.kind !== "media" && relativeDay(leak.first_seen_at, now, tz)?.diff === 0;
 
 export function seenNote(leak: Leak, now: Date, tz: string): string {
   const day = dayLabel(leak.first_seen_at, now, tz) ?? leak.first_seen_at;
@@ -225,8 +246,8 @@ export function seenNote(leak: Leak, now: Date, tz: string): string {
 }
 
 export function checkedAt(iso: string | null, now: Date, tz: string): string | null {
-  const last = iso && when(iso, now, tz);
-  return last ? `Checked ${last.charAt(0).toLowerCase()}${last.slice(1)}` : null;
+  const day = iso && relativeDay(iso, now, tz);
+  return day ? `Checked ${day.pastLabelInSentence} ${day.time}` : null;
 }
 
 export function checkedLine(row: Pick<LeakRosterRow, "reachable" | "last_checked_at" | "next_check_at">, now: Date, tz: string): string {
@@ -235,12 +256,11 @@ export function checkedLine(row: Pick<LeakRosterRow, "reachable" | "last_checked
 }
 
 function weekday(iso: string, now: Date, tz: string): string | null {
-  const a = at(iso, now, tz);
-  if (!a) return null;
-  if (a.diff === 0) return "today";
-  if (a.diff === 1) return "tomorrow";
-  if (a.diff > 1 && a.diff < 7) return new Intl.DateTimeFormat("en-GB", { timeZone: tz, weekday: "short" }).format(parseUtc(iso)!);
-  return dated(a.t, a.n);
+  const day = relativeDay(iso, now, tz);
+  if (!day) return null;
+  if (day.diff >= 0 && day.word) return day.word.toLowerCase();
+  if (day.diff > 1 && day.diff < 7) return new Intl.DateTimeFormat("en-GB", { timeZone: tz, weekday: "short" }).format(parseUtc(iso)!);
+  return dated(day.t, day.n);
 }
 
 const pickIso = (values: (string | null)[], latest: boolean): string | null => {
@@ -257,15 +277,15 @@ const pickIso = (values: (string | null)[], latest: boolean): string | null => {
 export function pageMeta(rows: Pick<LeakRosterRow, "last_checked_at" | "next_check_at">[], now: Date, tz: string): string | null {
   const bits: string[] = [];
   const last = pickIso(rows.map((r) => r.last_checked_at), true);
-  const a = last && at(last, now, tz);
-  if (a) bits.push(`Last checked ${a.diff === 0 ? a.t.time : when(last, now, tz)}`);
+  const checked = last && probeTime(last, now, tz);
+  if (checked) bits.push(`Last checked ${checked}`);
   const next = pickIso(rows.map((r) => r.next_check_at), false);
   const day = next && weekday(next, now, tz);
   if (day) bits.push(`Next full search ${day}`);
   return bits.length ? bits.join(" · ") : null;
 }
 
-export type StripCell = { key: "new" | "back" | "gone" | "up"; label: string; value: number; sub: string | null };
+export type StripCell = { key: "new" | "back" | "gone" | "up"; label: string; value: number | string; sub: string | null };
 
 export const pillTotal = (c: Pick<LeakCounts, LeakPill>): number => c.live + c.cached + c.gone + c.listed + c.not_checked;
 
@@ -275,11 +295,7 @@ export const seededCounts = (row: Pick<LeakRosterRow, "seeded" | "counts"> | nul
 export function totalCounts(all: (LeakCounts | null)[]): LeakCounts | null {
   const known = all.filter((c): c is LeakCounts => !!c);
   if (!known.length) return null;
-  const sum = (k: keyof LeakCounts) => known.reduce((n, c) => n + c[k], 0);
-  return {
-    live: sum("live"), cached: sum("cached"), gone: sum("gone"), listed: sum("listed"), not_checked: sum("not_checked"),
-    new_today: sum("new_today"), found_on_first_scan: sum("found_on_first_scan"), came_back_30d: sum("came_back_30d"),
-  };
+  return mapCounts((key) => known.reduce((n, c) => n + c[key], 0));
 }
 
 export type WeekSums = { new: number; gone: number };
@@ -287,12 +303,14 @@ export type WeekSums = { new: number; gone: number };
 export const weekSums = (rows: Pick<LeakRosterRow, "seeded" | "counts" | "this_week">[]): WeekSums =>
   rows.reduce((w, r) => (seededCounts(r) ? { new: w.new + (r.this_week?.new ?? 0), gone: w.gone + (r.this_week?.gone ?? 0) } : w), { new: 0, gone: 0 });
 
-export function stripCells(c: LeakCounts | null, week: WeekSums, scope: "creator" | "all"): StripCell[] | null {
+export function stripCells(c: ListCounts | null, week: WeekSums, scope: "creator" | "all"): StripCell[] | null {
   if (!c) return null;
+  const today = c.newToday;
+  const todayValue = today === null ? "—" : today.partial ? `${today.n}+` : today.n;
   const firstScan = scope === "creator" && c.found_on_first_scan > 0 && c.found_on_first_scan === pillTotal(c) && week.new === 0;
   return [
     firstScan ? { key: "new", label: "Found on first scan", value: c.found_on_first_scan, sub: null }
-      : { key: "new", label: "New today", value: c.new_today, sub: null },
+      : { key: "new", label: "New today", value: todayValue, sub: today?.partial ? "Loaded so far" : null },
     { key: "back", label: "Came back", value: c.came_back_30d, sub: "In the last 30 days" },
     { key: "gone", label: "Gone this week", value: week.gone, sub: `${c.gone} gone in total` },
     { key: "up", label: "Up now", value: c.live + c.cached, sub: c.cached ? `${c.cached} only in Google's cache` : null },

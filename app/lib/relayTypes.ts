@@ -43,6 +43,7 @@ export interface AccountMeta {
   role?: "watcher";
   /** The Shared refresher's snapshot of this Creator (lib/creatorFreshness), with its Knob on; absent off. */
   freshness?: Freshness;
+  live_check?: string[];
 }
 
 export type WatcherAccount = AccountMeta & { role: "watcher" };
@@ -537,7 +538,7 @@ export interface FillUndoResult {
 }
 
 export interface OFScheduledMessage {
-  id: number;
+  id: string;
   type?: string;
   text?: string;
   scheduledDate?: string;

@@ -149,6 +149,7 @@ Fansly's `schedules()` adds the Creator's scheduled broadcasts (Phase 02e's `sch
   - Screen-level, rendered with the real hooks and only the `relay` transport mocked (not the hooks):
     - `ScheduledTab.test`: a mixed OnlyFans + Fansly response; the Fansly broadcast row with the cancel grant → Cancel → `relay.delete` called with `/api/of/v2/messages/queue/900546198725955585?type=chat` and the Fansly `accountId`; without the grant no Cancel on that row; a 501 refusal renders the alert with its reason; `incomplete` renders the load error; busy matches account and id.
     - `MassMessageComposer.test`: a granted Fansly roster shows Nova's chip, hides All models, hides the schedule field without `schedule_mass_message`, sends no `excluded_user_lists`; an ungranted roster shows no Fansly chip.
+    - `ScheduledForChat.test`: an OnlyFans single-fan row shows and cancels with a string id; a broadcast with no `userIds` is not counted.
     - `FanList.test` (holds the New menu cases today) and a new `CreateMessagePopUp.test`: granted Fansly scope offers Mass message only (no online, no Priority); OnlyFans scope unchanged.
   - Prior art: `massSenders.test.ts`, `ScheduledTab.test.tsx`, `useCan.test.tsx`.
 - **Real path (verify-app `--fansly`):**
@@ -171,7 +172,7 @@ venv/bin/python service/tests/test_platform_table_drift.py
 venv/bin/python service/tests/test_chatter_roster_platform.py
 venv/bin/python fansly/test_shim_shapes.py
 venv/bin/python fansly/test_lift_table.py
-(cd app && pnpm exec vitest run hooks/scheduledRows.test.ts lib/platform.test.ts hooks/useCan.test.tsx components/compose/massSenders.test.ts components/compose/massMessageReducer.test.ts components/compose/MassMessageComposer.test.tsx components/settings/ScheduledTab.test.tsx components/chat/FanList.test.tsx components/growth/CreateMessagePopUp.test.tsx)
+(cd app && pnpm exec vitest run hooks/scheduledRows.test.ts lib/platform.test.ts hooks/useCan.test.tsx components/compose/massSenders.test.ts components/compose/massMessageReducer.test.ts components/compose/MassMessageComposer.test.tsx components/settings/ScheduledTab.test.tsx components/chat/ScheduledForChat.test.tsx components/chat/FanList.test.tsx components/growth/CreateMessagePopUp.test.tsx)
 python3 scripts/comment_budget.py --check
 test "$(PYTHONPATH=. nice -n 10 venv/bin/alembic -c service/db/migrations/alembic.ini heads | grep -c head)" = 1
 nice -n 10 scripts/run-tests.sh

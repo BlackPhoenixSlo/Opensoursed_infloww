@@ -29,7 +29,7 @@ function Favicon({ site }: { site: string }) {
 function ResultTile({ tile, revealed, sfwOn, scopeAccountId, onFlip }: {
   tile: Tile; revealed: boolean; sfwOn: boolean; scopeAccountId: string | null; onFlip: () => void;
 }) {
-  const { phase, view, fail } = useThumb(tile, sfwOn, revealed);
+  const { phase, view, admitted, loaded, fail } = useThumb(tile, sfwOn, revealed);
   const [ratio, setRatio] = useState(1);
   const button = useRef<HTMLButtonElement>(null);
   const link = useRef<HTMLAnchorElement>(null);
@@ -42,8 +42,11 @@ function ResultTile({ tile, revealed, sfwOn, scopeAccountId, onFlip }: {
       className="flex min-w-0 flex-col gap-1.5 max-md:basis-[calc(50%-6px)] md:[flex:var(--r)_1_calc(var(--r)*150px)] md:max-w-[calc(var(--r)*260px)]"
       style={{ ["--r" as string]: ratio }}>
       <div className="relative h-[150px] overflow-hidden rounded-[8px] bg-[var(--gp-box)] outline outline-2 outline-offset-2 outline-err/70 max-md:aspect-square max-md:h-auto">
-        <ThumbImage tile={tile} view={view} scopeAccountId={scopeAccountId} onError={onError}
-          onLoad={(img) => img.naturalHeight && setRatio(Math.min(2, Math.max(0.6, img.naturalWidth / img.naturalHeight)))} />
+        <ThumbImage tile={tile} view={view} admitted={admitted} scopeAccountId={scopeAccountId} onError={onError}
+          onLoad={(img) => {
+            loaded();
+            if (img.naturalHeight) setRatio(Math.min(2, Math.max(0.6, img.naturalWidth / img.naturalHeight)));
+          }} />
         <span className="absolute left-2 top-2 rounded-full bg-white/90"><Pill pill={tile.pill} /></span>
         {view.image && (
           <button ref={button} type="button" aria-pressed={view.pressed} aria-label={`${view.label} preview: ${tile.title}`} onClick={onFlip}

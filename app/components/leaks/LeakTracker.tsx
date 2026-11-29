@@ -22,7 +22,7 @@ import { LeakCard } from "./LeakList";
 import { PreviewStrip } from "./LeakPreviewTiles";
 import { rosterChips } from "./leakCoverage";
 import { leakRead, useLeakPages } from "./leakRead";
-import { listCounts, loadedLeaks } from "./leakTable";
+import { listCounts, loadedLeaks, moreOnServer } from "./leakTable";
 import { LeakStrip } from "./LeakStrip";
 import {
   pageMeta, rosterBadges, rosterNotes, seededCounts, stripCells, totalCounts, viewerZone, weekSums, type LeakCounts, type LeakPage, type LeakRoster, type WeekSums,
@@ -33,18 +33,15 @@ const TITLE = "Leak tracker";
 
 export type LeakSetup = {
   key: "missing" | "set" | "invalid";
-  masked: string | null;
   is_owner: boolean;
   can_write: boolean;
-  brand: string | null;
-  source: "own" | "instance" | null;
   previews: boolean;
 };
 
 function ConnectCard({ setup, accountId }: { setup: LeakSetup; accountId: string | null }) {
   const qc = useQueryClient();
   const save = useMutation({
-    mutationFn: (key: string) => relay.put<Pick<LeakSetup, "key" | "masked" | "brand" | "source">>("/admin/leaks/key", { key }, { accountId }),
+    mutationFn: (key: string) => relay.put<Pick<LeakSetup, "key">>("/admin/leaks/key", { key }, { accountId }),
     onSuccess: (res) => {
       qc.setQueriesData<LeakSetup>({ queryKey: leakKeys.setupRoot }, (prev) => (prev ? { ...prev, ...res } : prev));
     },
@@ -89,7 +86,7 @@ export function AllModels({ accountId, names, onPick, onPreview, previews, count
   summary: string | null;
 }) {
   const all = useLeakPages<LeakPage>(leakKeys.all(accountId), "/admin/leaks/all", accountId);
-  const tally = listCounts(counts, loadedLeaks(all.data?.pages), all.hasNextPage, new Date(), viewerZone());
+  const tally = listCounts(counts, loadedLeaks(all.data?.pages), moreOnServer(all.data?.pages), new Date(), viewerZone());
   const cells = stripCells(tally, week, "all");
   return (
     <div className="flex min-w-0 flex-col gap-4">
@@ -220,13 +217,13 @@ export function LeakTracker() {
             account={shown}
             canWrite={data.can_write}
             previews={data.previews}
-            view={search.get("view") === "google" ? "google" : "list"}
-            onView={(v) => setParams({ view: v === "google" ? v : null })}
+            view={!data.previews || search.get("view") === "list" ? "list" : "google"}
+            onView={(v) => setParams({ view: v === "list" ? v : null })}
             row={shownRow}
             onDeleted={() => choose(null)}
           />
         ) : (
-          <AllModels accountId={accountId} names={names} onPick={choose} onPreview={(id) => setParams({ open: id, view: "google" })}
+          <AllModels accountId={accountId} names={names} onPick={choose} onPreview={(id) => setParams({ open: id, view: null })}
             previews={data.previews} counts={totalCounts(rows.map(seededCounts))} week={weekSums(rows)} summary={summary} />
         )}
       </div>

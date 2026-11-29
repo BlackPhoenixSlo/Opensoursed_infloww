@@ -402,8 +402,8 @@ def daemon(rid: str):
             return route.fulfill(status=200, headers={"content-type": "text/event-stream"}, body=body)
         if request.method != "GET" and path.startswith("api/"):
             of_writes.append({"t": datetime.now(timezone.utc).isoformat(timespec="seconds"), "method": request.method,
-                              "path": "/" + path, "account": request.headers.get("x-account-id"),
-                              "body": (request.post_data or "")[:4000]})
+                              "path": "/" + path, "url": request.url.split("/", 3)[-1],
+                              "account": request.headers.get("x-account-id"), "body": (request.post_data or "")[:4000]})
         elif request.method == "GET" and (path.startswith("api/") or path == "admin/screens/inbox"):
             bundle = ({"cursor": parse_qs(urlsplit(request.url).query).get("cursor", ["0"])[0]}
                       if path == "admin/screens/inbox" else {})

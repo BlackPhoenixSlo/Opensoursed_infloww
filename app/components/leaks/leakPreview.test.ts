@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { golden } from "@/app/creators/leaks/leakPageHarness";
 
 import {
-  PREVIEW_LABEL, STRIP_MAX, previewTiles, stripTiles, thumbSrc, thumbState, TILE_START, tileReducer, tileView,
+  createThumbQueue, PREVIEW_LABEL, STRIP_MAX, previewTiles, stripTiles, thumbSrc, thumbState, TILE_START, tileReducer, tileView,
   type ThumbState, type TileAction, type TileState,
 } from "./leakPreview";
 import type { Leak } from "./leakView";
@@ -15,6 +15,23 @@ const TZ = "UTC";
 
 const media = (id: string, seen: string | null, first = "2026-11-20T00:00:00Z", over: Partial<Leak> = {}): Leak => ({
   ...MEDIA, leak_id: id, first_seen_at: first, preview: seen ? { vertical: "images", seen_at: seen } : null, ...over,
+});
+
+describe("createThumbQueue", () => {
+  it.each([
+    ["FIFO after release", [0], [0, 1], [0, 1, 2]],
+    ["cancel a queued request", [1, 0], [0, 2], [0, 2, 3]],
+    ["release is idempotent", [0, 0], [0, 1], [0, 1, 2]],
+  ] as const)("%s", (_, order, next, final) => {
+    const queue = createThumbQueue(1);
+    const started: number[] = [];
+    const releases = [0, 1, 2, 3].map((id) => queue(() => started.push(id)));
+    expect(started).toEqual([0]);
+    for (const id of order) releases[id]();
+    expect(started).toEqual(next);
+    releases[started[1]]();
+    expect(started).toEqual(final);
+  });
 });
 
 describe("thumbState", () => {
@@ -47,9 +64,20 @@ describe("previewTiles", () => {
   it("the golden media Leak reads its site, title, pill and the seen line", () => {
     const [t] = previewTiles(CREATOR_LEAKS, "acc-a", NOW, TZ);
     expect(t).toMatchObject({
-      leakId: "lk_0005", accountId: "acc-a", site: "example-leaks.test", title: "miavale set 2", pill: "not_checked",
+      leakId: "lk_0005", accountId: "acc-a", site: "example-leaks.test", title: "miavale set 2", pill: "live",
       url: "https://pics.example-leaks.test/miavale/set-2", seen: "Seen in Google Images · 27 Nov", thumb: true, vertical: "images",
     });
+  });
+
+  it.each([
+    ["not_checked", "live"],
+    ["cached", "cached"],
+    ["gone", "gone"],
+    ["listed", "listed"],
+    ["live", "live"],
+  ] as const)("a tile with a preview and pill %s reads %s", (pill, want) => {
+    const [t] = previewTiles([media("p", "2026-11-27T00:00:00Z", undefined, { pill })], "acc-a", NOW, TZ);
+    expect(t.pill).toBe(want);
   });
 
   it("videos read Google Videos, and an empty title falls back to the url", () => {
@@ -78,6 +106,28 @@ describe("stripTiles", () => {
     expect(STRIP_MAX).toBe(24);
     expect(tiles.map((t) => t.leakId)).toEqual(Array.from({ length: 24 }, (_, i) => `m${29 - i}`));
     expect(tiles.map((t) => t.creator)).toEqual(tiles.map((t) => names[t.accountId as keyof typeof names]));
+  });
+
+  it("rotates Creators: each round takes every Creator's next newest, so one busy Creator never crowds the rest out", () => {
+    const three = { ...names, "acc-d": "Creator D" };
+    const day = (d: number) => new Date(Date.UTC(2026, 10, d)).toISOString();
+    const rows = [
+      ...Array.from({ length: 6 }, (_, i) => media(`a${i}`, day(20 + i), undefined, { account_id: "acc-a" })),
+      media("c0", day(10), undefined, { account_id: "acc-c" }),
+      media("c1", day(9), undefined, { account_id: "acc-c" }),
+      media("d0", day(5), undefined, { account_id: "acc-d" }),
+    ];
+    expect(stripTiles(rows, three, NOW, TZ).map((t) => t.leakId)).toEqual(["a5", "c0", "d0", "a4", "c1", "a3", "a2", "a1", "a0"]);
+  });
+
+  it("the rotation stops at STRIP_MAX mid-round", () => {
+    const many = Object.fromEntries(Array.from({ length: 10 }, (_, i) => [`acc-${i}`, `Creator ${i}`]));
+    const rows = Array.from({ length: 10 }, (_, c) => Array.from({ length: 5 }, (_, n) =>
+      media(`c${c}n${n}`, new Date(Date.UTC(2026, 10, 25 - n, c)).toISOString(), undefined, { account_id: `acc-${c}` }))).flat();
+    const tiles = stripTiles(rows, many, NOW, TZ);
+    expect(tiles).toHaveLength(STRIP_MAX);
+    const round = (n: number) => Array.from({ length: 10 }, (_, c) => `c${9 - c}n${n}`);
+    expect(tiles.map((t) => t.leakId)).toEqual([...round(0), ...round(1), ...round(2).slice(0, 4)]);
   });
 
   it("drops rows with no preview, no account or a Creator not in view", () => {

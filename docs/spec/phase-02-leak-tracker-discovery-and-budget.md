@@ -40,8 +40,8 @@ In the CRM:
 5. As a Team Leader, I want a full Google search over web, images and videos once a week, on a fixed weekday, so that older and image-only Leaks are found without a daily bill.
 6. As a Team Leader, I want the known leak-site registry crawled for each Creator once a week, so that sites Google doesn't show are still covered.
 7. As a Team Leader, I want the handle searched in every lane, so that the Creator's main name is never dropped.
-8. As a Team Leader, I want strong aliases (5 or more characters, and handle-like: a digit, `_`, `.`, `-`, a space, or a single word of 9+ letters) searched on their own in Google web, the site searches and the weekly images and videos pass, so that a stage name finds Leaks that don't name the handle.
-9. As a Team Leader, I want weak aliases (4 characters, or a single letters-only word under 9 letters such as a first name) only searched beside the handle, so that a short alias or a plain first name doesn't flood the page with strangers. (Measured on AE 2026-11-29: "Violet" and "Kaylee" searched alone added 281 Leaks, all strangers.)
+8. As a Team Leader, I want strong aliases (at least 5 code points after percent-decoding, lowercasing and removing `_`, `.` and `-`, excluding aliases whose trimmed original consists of 1–8 Unicode letters, letter numbers or other numbers) searched on their own in Google web, the site searches and the weekly images and videos pass, so that a stage name finds Leaks that don't name the handle.
+9. As a Team Leader, I want aliases outside the strong-alias rule above only searched beside the handle, so that a short alias or a plain first name doesn't flood the page with strangers. (Measured on AE 2026-11-29: two plain first-name aliases searched alone added 281 Leaks, all strangers.)
 10. As a Team Leader, I want the Instagram handle searched as the second source after the handle (web, leaked, images, videos) and X only in Google web, so that socials widen the search without leak-site noise.
 11. As a Team Leader, I want the display name used only to confirm a hit and never to find one, Mega titles included, so that a common name never adds someone else's Leaks.
 12. As a Team Leader, I want each alias in the identity form labelled "searched on its own" or "only with the handle", so that I know what a 4-letter alias buys.
@@ -142,7 +142,7 @@ In the CRM:
 - `tracker_judge.admit_hit(watch, hit) -> Leak | PendingHit | None` and `judge_pending(day)`.
 - `tracker usage --since YYYY-MM-DD [--tenant T]`, `tracker caps global --daily-loads N --daily-judge N`, `tracker caps tenant T --month-loads N`. The Creator cap stays Phase 1's `tenant cap <tenant_id> <n>` (`tenants.creators_max`).
 - Relay: no new route. Phase 1's `GET /setup` passes through `accepting_new`, `creators_max` and `creators_used` from `/v1/me`; the roster and drill-in reads pass through `today` and `lanes`. Phase 1's `PUT /watches/{account_id}` keeps `{synced}` and adds `admission: "waitlist" | "creator_cap" | null` and `creators_max?`, answering 200 after it saves the `leak_watch` row.
-- Relay: Phase 1's `GET /all` takes `preview=1`: it calls `/v1/leaks` with the same grant-filtered `watch_id` set plus `preview_only=1` and `limit=12`, and answers 404 with the previews switch off (story 58).
+- Relay: Phase 1's `GET /all` takes `preview=1`: it calls `/v1/leaks` with the same grant-filtered `watch_id` set plus `preview_only=1` and `limit=200` (the client spreads the strip across Creators), and answers 404 with the previews switch off (story 58).
 - Relay: `GET /admin/leaks/watches/{account_id}/leaks/{leak_id}/thumb` (stories 50-55, 58).
   - The four Tracker gates, the path rule, `runtime_switches.on("LEAK_TRACKER_PREVIEWS")` (`off_only`, default off) and the local `leak_watch` row, all checked before any egress; 404 otherwise. No URL parameter (the `vault_poster` precedent).
   - Calls the Tracker route below, never the read cache. Streams and stores nothing. Sets its own `Content-Type` (only `image/jpeg`, `image/png`, `image/webp` or `image/gif`), `X-Content-Type-Options: nosniff` and `Cache-Control: no-store` on every status.
@@ -154,7 +154,7 @@ In the CRM:
   - `laneRows(lanes, now) -> Row[]` (label, state chip, last-success text, next-attempt text, skipped names);
   - `dayMarker(today) -> null | "partial" | "reduced" | "pending" | "paused"`;
   - `FRESHNESS` copy.
-  - `leakIdentityForm.ts` adds `aliasLane(alias) -> "alone" | "with_handle"` (norm length < 5 → with_handle; a single letters-only word with norm length < 9 → with_handle; else alone; the service uses the same rule).
+  - `leakIdentityForm.ts` adds `aliasLane(alias) -> "alone" | "with_handle"` using the Removal service’s strong-alias rule in story 8.
 
 **Schema.**
 
@@ -303,7 +303,7 @@ Seams, by public interface. Nothing is added to `service/` for tests, and no rea
   - Demo: Phase 1's `demo/tests/test_leak_tracker_off.py` stays green (tracker off, every `/admin/leaks` route 404, the new write routes locked, no egress), run explicitly in Acceptance.
 - **CRM relay seam, previews.** File: `service/tests/test_leak_previews.py`, same setup. Cases:
   - previews switch off → `preview: null` on every read and the thumb route 404 with no call to the fake;
-  - `/all?preview=1` sends only the session's granted `watch_id`s with `preview_only=1` and `limit=12`, and answers 404 with the switch off;
+  - `/all?preview=1` sends only the session's granted `watch_id`s with `preview_only=1` and `limit=200`, and answers 404 with the switch off;
   - wrong Agency, same Agency without the Creator grant, a custom role without the Leaks page, a deleted local row → 404 with no call to the fake;
   - a fake answering 401 marks the key invalid, 410 drops the watch, both 404 to the browser;
   - an upstream `image/svg+xml` or `text/html` → 404; every response, error included, carries `no-store` and `nosniff`;

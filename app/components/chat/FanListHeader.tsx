@@ -6,7 +6,8 @@ import { Image as ImageIcon, Plus, Search } from "lucide-react";
 import { LazyMassMessageComposer } from "@/components/compose/LazyMassMessageComposer";
 import type { FanId } from "@/lib/fanId";
 import { useCanOrFallback } from "@/hooks/useCan";
-import { can, type AccountPlatform } from "@/lib/platform";
+import { can, canAccount, type AccountPlatform } from "@/lib/platform";
+import type { AccountMeta } from "@/lib/relay";
 import { MP } from "@/lib/messagesPro";
 import { cn } from "@/lib/utils";
 import { ChatGallery } from "./ChatGallery";
@@ -27,7 +28,8 @@ const NEW_MENU_ITEMS: readonly NewMenuItem[] = [
   { label: "Post", href: "/of-manager/new-post" },
 ];
 
-function NewMenu({ mass, onCompose }: { mass: boolean; onCompose: (mode: ComposerMode) => void }) {
+function NewMenu({ mass, online, onCompose }: { mass: boolean; online: boolean; onCompose: (mode: ComposerMode) => void }) {
+  const offered = (item: NewMenuItem) => "href" in item || (item.composer === "online" ? online : mass);
   const { open, setOpen, ref, triggerProps, menuProps } = useFanListMenu<HTMLDivElement>();
   const row = (item: NewMenuItem) =>
     "href" in item ? (
@@ -51,13 +53,13 @@ function NewMenu({ mass, onCompose }: { mass: boolean; onCompose: (mode: Compose
         {...triggerProps}
         className={cn(G.iconButton, ICON_BUTTON)}
         aria-label="New"
-        title={mass ? "New: mass message, message online fans, or post" : "New: post"}
+        title={online ? "New: mass message, message online fans, or post" : mass ? "New: mass message or post" : "New: post"}
       >
         <Plus aria-hidden className={G.iconButtonIcon} />
       </button>
       {open && (
         <section {...menuProps} aria-label="New" className={cn(MENU, MP.ours.FanListHeader.menuPlace)}>
-          {NEW_MENU_ITEMS.filter((item) => mass || "href" in item).map(row)}
+          {NEW_MENU_ITEMS.filter(offered).map(row)}
         </section>
       )}
     </div>
@@ -65,11 +67,12 @@ function NewMenu({ mass, onCompose }: { mass: boolean; onCompose: (mode: Compose
 }
 
 export function FanListHeader({
-  title, creatorId, scopePlatforms, query, onQueryChange, galleryFan,
+  title, creatorId, scopePlatforms, accounts, query, onQueryChange, galleryFan,
 }: {
   title: string;
   creatorId: string | null;
   scopePlatforms: readonly AccountPlatform[];
+  accounts: readonly Pick<AccountMeta, "platform" | "live_check">[];
   query: string;
   onQueryChange: (next: string) => void;
   galleryFan: { accountId: string; fanId: FanId } | null;
@@ -79,6 +82,11 @@ export function FanListHeader({
   const scopedGallery = useCanOrFallback(scoped, "chat_media");
   const platformGallery = scopePlatforms.some((p) => can(p, "chat_media"));
   const showGallery = scoped ? scopedGallery : platformGallery;
+  const scopedMass = useCanOrFallback(creatorId, "mass_message");
+  const mass = creatorId
+    ? scopedMass
+    : accounts.some((a) => canAccount(a, "mass_message")) || scopePlatforms.some((p) => can(p, "mass_message"));
+  const online = mass && scopePlatforms.every((p) => can(p, "mass_message"));
   const [searchOpen, setSearchOpen] = useState(false);
   const [composer, setComposer] = useState<ComposerMode | null>(null);
   const searchButtonRef = useRef<HTMLButtonElement | null>(null);
@@ -117,7 +125,7 @@ export function FanListHeader({
         >
           <Search aria-hidden className={G.iconButtonIcon} />
         </button>
-        <NewMenu mass={scopePlatforms.some((p) => can(p, "mass_message"))} onCompose={setComposer} />
+        <NewMenu mass={mass} online={online} onCompose={setComposer} />
       </div>
       {searchOpen && (
         <div id={searchRowId} className="px-4 pb-3">

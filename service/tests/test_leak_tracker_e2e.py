@@ -234,7 +234,7 @@ def case_enrol_to_delete_across_both_repos():
         assert r.status_code == 200 and r.json()["key"] == "set" and key not in r.text, r.text
         assert asyncio.run(leak_tracker.bound_tenant(AGENCY)) == tenant
         setup = OWNER.get("/admin/leaks/setup").json()
-        assert setup["key"] == "set" and setup["masked"] and key not in json.dumps(setup), setup
+        assert setup["key"] == "set" and "masked" not in setup and key not in json.dumps(setup), setup
         _step("connect", bound_tenant=tenant, setup_key=setup["key"])
 
         r = OWNER.put(f"/admin/leaks/watches/{MIRA}", json={**MIRA_IDENTITY, "consent": True})

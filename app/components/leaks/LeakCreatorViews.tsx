@@ -16,7 +16,7 @@ import { useGoogleState } from "./LeakPreviewTiles";
 import { previewTiles } from "./leakPreview";
 import { useLeakPages, type useRefreshCheck } from "./leakRead";
 import { foundCount, loadedLeaks } from "./leakTable";
-import { viewerZone, type LeakCounts, type LeakPage } from "./leakView";
+import { viewerZone, type LeakPage, type ListCounts } from "./leakView";
 
 export type LeakViewMode = "list" | "google";
 
@@ -70,7 +70,7 @@ export function LeakCreatorViews({ creatorId, scopeAccountId, name, previews, vi
   view: LeakViewMode;
   onView: (view: LeakViewMode) => void;
   watch: ReturnType<typeof useRefreshCheck>["watch"];
-  counts: LeakCounts | null;
+  counts: ListCounts | null;
 }) {
   const google = useLeakPages<LeakPage>(leakKeys.google(creatorId, scopeAccountId), `/admin/leaks/watches/${creatorId}?preview=1`, scopeAccountId, previews);
   const [sfwOn] = useSfw();

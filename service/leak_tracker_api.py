@@ -5,6 +5,7 @@ import logging
 import re
 from contextlib import nullcontext
 from datetime import datetime, timedelta, timezone
+from functools import partial
 from http import HTTPStatus
 from typing import Any, Callable
 from urllib.parse import unquote, urlencode, urlsplit
@@ -31,7 +32,6 @@ from db.engine import get_session
 from db.models import Account, LeakWatch
 from db.of_writer import snapshot_session
 from leak_tracker import HANDLE, NAME_MAX
-from secrets_store import mask
 
 log = logging.getLogger("of-relay.leak_tracker_api")
 
@@ -89,25 +89,22 @@ def hidden() -> JSONResponse:
 async def get_setup(request: Request) -> dict[str, Any]:
     g = await leak_tracker.require_gates(request, need_key=False)
     agency = g.ctx.agency_user_id
-    return {**await _setup_state(agency, g.key, g.instance, g.ctx.is_owner),
+    return {**await _setup_state(agency, g.key),
             "is_owner": g.ctx.is_owner, "can_write": g.can_write, "previews": previews_on()}
 
 
-async def _setup_state(agency: str, key: str, instance: bool, is_owner: bool, *,
-                       verified: leak_tracker.Me | None = None) -> dict[str, Any]:
-    out = {"key": "missing", "masked": None, "brand": None, "source": None}
+async def _setup_state(agency: str, key: str) -> dict[str, str]:
     if not key:
-        return out
-    out["source"] = "instance" if instance else "own"
-    out["masked"] = mask(key) if is_owner and not instance else None
+        return {"key": "missing"}
     if leak_tracker.key_invalid(agency):
-        return {**out, "key": "invalid"}
+        return {"key": "invalid"}
     try:
-        return {**out, "key": "set", "brand": (verified or await leak_tracker.me(agency, key)).brand}
+        await leak_tracker.me(agency, key)
     except leak_tracker.KeyRefused:
-        return {**out, "key": "invalid"}
+        return {"key": "invalid"}
     except leak_tracker.Unreachable:
-        return {**out, "key": "set"}
+        pass
+    return {"key": "set"}
 
 
 @router.put("/key", dependencies=[Depends(credential_write)])
@@ -126,8 +123,8 @@ async def put_key(request: Request) -> dict[str, Any]:
     key = raw.strip()
     if not key:
         await leak_tracker.store_key(agency, "", pending_message=PENDING)
-        stored, instance = await leak_tracker.agency_key(agency)
-        return await _setup_state(agency, stored, instance, True)
+        stored, _ = await leak_tracker.agency_key(agency)
+        return await _setup_state(agency, stored)
     if key == leak_tracker.instance_key():
         raise HTTPException(status_code=400, detail=NOT_ACCEPTED)
     if not leak_tracker.KEY_SHAPE.fullmatch(key):
@@ -141,7 +138,7 @@ async def put_key(request: Request) -> dict[str, Any]:
     claim = await leak_tracker.claim_tenant(agency, me.tenant_id, key)
     if claim == "other_tenant":
         raise HTTPException(status_code=422, detail=OTHER_TENANT)
-    return await _setup_state(agency, key, False, True, verified=me)
+    return {"key": "set"}
 
 
 def _invalid(field: str) -> HTTPException:
@@ -260,8 +257,8 @@ def _this_week(x: Any) -> dict[str, Any] | None:
 
 def _service_row(c: dict[str, Any]) -> dict[str, Any]:
     counts = c.get("counts")
-    if isinstance(counts, dict) and type(counts.get("new_today")) is not int:
-        counts = {**counts, "new_today": 0}
+    if isinstance(counts, dict):
+        counts = {k: counts[k] for k in COUNTS}
     status = c.get("service_status")
     return {**{k: c.get(k) for k in SERVICE_FIELDS}, "counts": counts, "this_week": _this_week(c.get("this_week")),
             "service_status": status if isinstance(status, str) and status in leak_removal.STATUSES else None}
@@ -309,7 +306,7 @@ async def get_roster(request: Request) -> dict[str, Any]:
 
 
 PAGE = 100
-STRIP = 12
+STRIP = 200
 CURSOR_MAX = 512
 PILLS = frozenset({"live", "cached", "gone", "listed", "not_checked"})
 LEAK_TEXT = ("leak_id", "leak_site", "kind", "title", "first_seen_at")
@@ -377,7 +374,7 @@ def _shown(page: dict[str, Any]) -> dict[str, Any]:
     return {**page, "leaks": [{**x, "preview": None} for x in page["leaks"]]}
 
 
-def _page(body: Any, extra: tuple[str, ...], events: bool) -> dict[str, Any]:
+def _page(body: Any, extra: tuple[str, ...], events: bool, *, watch_id: str | None = None, preview: bool = False) -> dict[str, Any]:
     leaks = body.get("leaks") if isinstance(body, dict) else None
     cursor = body.get("next_cursor") if isinstance(body, dict) else None
     if not isinstance(leaks, list) or not (cursor is None or isinstance(cursor, str)):
@@ -385,6 +382,8 @@ def _page(body: Any, extra: tuple[str, ...], events: bool) -> dict[str, Any]:
     out = []
     for x in leaks:
         if (leak := _leak(x, extra)) is None:
+            continue
+        if watch_id is not None and (preview or "watch_id" in x) and x.get("watch_id") != watch_id:
             continue
         if events:
             raw = x.get("events")
@@ -398,10 +397,6 @@ def _page(body: Any, extra: tuple[str, ...], events: bool) -> dict[str, Any]:
 
 def _all_page(body: Any) -> dict[str, Any]:
     return _page(body, ("watch_id",), False)
-
-
-def _drill_page(body: Any) -> dict[str, Any]:
-    return _page(body, (), True)
 
 
 LANES = ("origin_probe", "mega_lookup", "listing_recheck", "google_full", "registry_crawl")
@@ -508,6 +503,8 @@ async def get_all(request: Request, cursor: str | None = None, preview: bool = F
         watches = await _agency_watches(agency, names, session=s)
         accounts = {w.watch_id: w.account_id for w in watches if w.synced_at is not None}
         if not accounts:
+            if cursor is not None:
+                raise HTTPException(status_code=503, detail=NOT_REACHABLE)
             return PENDING_LEAKS if watches else NO_LEAKS
         if (credential := await leak_tracker.verified_key(agency, session=s)) is None or credential[0] != g.key:
             raise HTTPException(status_code=503, detail="Reconnect the removal service to read these Leaks")
@@ -532,10 +529,12 @@ async def get_watch(account_id: str, request: Request, cursor: str | None = None
     if row is not None:
         path = f"/v1/leaks?{_query([row.watch_id], cursor, preview=True)}" if preview \
             else f"/v1/creators/{row.watch_id}/leaks?{_query([], cursor)}"
+        parse = partial(_page, extra=(), events=not preview, watch_id=row.watch_id, preview=preview)
+
         page, detail, me, extra = PENDING_LEAKS, None, None, NO_DETAIL
         try:
             if row.synced_at is not None and cursor is None and not preview:
-                page, detail, me = await asyncio.gather(_leaks(g, path, _drill_page, None),
+                page, detail, me = await asyncio.gather(_leaks(g, path, parse, None),
                                                         _read_or_none(g, f"/v1/creators/{row.watch_id}", _detail_of),
                                                         _read_or_none(g, "/v1/me", _me_of))
                 d = detail.body if detail else {}
@@ -543,7 +542,7 @@ async def get_watch(account_id: str, request: Request, cursor: str | None = None
                          "last_checked_at": d.get("last_checked_at"),
                          **_removal(g, row, d, me.body if me else {}, detail_stale=bool(detail and detail.stale))}
             elif row.synced_at is not None:
-                page = await _leaks(g, path, _drill_page, cursor)
+                page = await _leaks(g, path, parse, cursor)
         except leak_tracker.Gone:
             await leak_tracker.forget_watch(g.ctx.agency_user_id, row.watch_id)
         else:
@@ -567,7 +566,8 @@ async def get_offer(account_id: str, request: Request) -> dict[str, Any]:
         detail, me, page = await asyncio.gather(
             _read(g, f"/v1/creators/{row.watch_id}", _detail_of, keep=False),
             _read(g, "/v1/me", _popup_me, keep=False),
-            _read(g, f"/v1/creators/{row.watch_id}/leaks?{_query([], None)}", _drill_page, keep=False))
+            _read(g, f"/v1/creators/{row.watch_id}/leaks?{_query([], None)}",
+                  partial(_page, extra=(), events=True, watch_id=row.watch_id), keep=False))
     except leak_tracker.Gone:
         await leak_tracker.forget_watch(g.ctx.agency_user_id, row.watch_id)
         raise leak_tracker.not_found() from None
@@ -601,25 +601,27 @@ class _StreamLease:
         agency, self.agency = self.agency, None
         client, self.client = self.client, None
         upstream, self.upstream = self.upstream, None
-        if agency is not None:
-            if self.counts[agency] == 1:
-                del self.counts[agency]
-            else:
-                self.counts[agency] -= 1
-        with anyio.CancelScope(shield=True):
-            try:
-                if upstream is not None:
-                    await upstream.aclose()
-            finally:
-                if client is not None:
-                    await client.aclose()
+        try:
+            with anyio.move_on_after(leak_tracker.STREAM_CLEANUP_S, shield=True):
+                try:
+                    if upstream is not None:
+                        await upstream.aclose()
+                finally:
+                    if client is not None:
+                        await client.aclose()
+        finally:
+            if agency is not None:
+                if self.counts[agency] == 1:
+                    del self.counts[agency]
+                else:
+                    self.counts[agency] -= 1
 
 
 class _HeldStream(StreamingResponse):
     def __init__(self, lease: _StreamLease, upstream: httpx.Response, cap: int, ctype: str,
-                 passed: tuple[str, ...], for_s: float) -> None:
+                 passed: tuple[str, ...], *, deadline: float) -> None:
         self._lease = lease
-        self._for_s = for_s
+        self._deadline = deadline
 
         async def body():
             sent = 0
@@ -634,7 +636,7 @@ class _HeldStream(StreamingResponse):
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
         try:
-            with anyio.move_on_after(self._for_s):
+            with anyio.CancelScope(deadline=self._deadline):
                 await super().__call__(scope, receive, send)
         finally:
             await self._lease.aclose()
@@ -683,7 +685,7 @@ async def get_offer_video(part: str, request: Request) -> Response:
             return _closed(416, {"Content-Range": rng} if rng else None)
         if upstream.status_code not in (200, 206) or got != ctype or not size_ok:
             return _closed(404)
-        response = _HeldStream(lease, upstream, cap, ctype, PASSED, STREAM_FOR_S)
+        response = _HeldStream(lease, upstream, cap, ctype, PASSED, deadline=anyio.current_time() + STREAM_FOR_S)
         return response
     finally:
         if response is None:
@@ -693,6 +695,7 @@ async def get_offer_video(part: str, request: Request) -> Response:
 THUMB_TYPES = frozenset({"image/jpeg", "image/png", "image/webp", "image/gif"})
 THUMB_MAX = 3 * 1024 * 1024
 THUMB_FOR_S = 30
+THUMB_GONE_BODY_MAX = 4096
 THUMBS_MAX = 6
 LEAK_ID = re.compile(r"[A-Za-z0-9_-]{1,64}")
 _thumbs: dict[str, int] = {}
@@ -713,36 +716,51 @@ async def get_thumb(account_id: str, leak_id: str, request: Request) -> Response
         return _closed(404)
     if _thumbs.get(agency, 0) >= THUMBS_MAX:
         return _closed(429)
+    deadline = anyio.current_time() + THUMB_FOR_S
     lease = _StreamLease(agency, _thumbs)
     response = None
     try:
-        try:
-            lease.client, upstream = await leak_tracker.open_stream(
-                agency, g.key, f"/v1/creators/{row.watch_id}/leaks/{leak_id}/thumb", None)
-            lease.upstream = upstream
-        except (leak_tracker.KeyRefused, leak_tracker.Unreachable) as e:
-            log.info("leak thumb refused: %s", "key" if isinstance(e, leak_tracker.KeyRefused) else "unreachable")
-            return _closed(404)
-        status = upstream.status_code
-        ctype, size_ok = _type_and_size(upstream, THUMB_MAX)
-        if status == 410:
+        with anyio.CancelScope(deadline=deadline):
             try:
-                await upstream.aread()
-            except httpx.HTTPError:
-                log.info("leak thumb refused: 410 body unreadable")
+                lease.client, upstream = await leak_tracker.open_stream(
+                    agency, g.key, f"/v1/creators/{row.watch_id}/leaks/{leak_id}/thumb", None)
+                lease.upstream = upstream
+            except (leak_tracker.KeyRefused, leak_tracker.Unreachable) as e:
+                log.info("leak thumb refused: %s", "key" if isinstance(e, leak_tracker.KeyRefused) else "unreachable")
                 return _closed(404)
-            if leak_tracker.gone(upstream):
-                await leak_tracker.forget_watch(agency, row.watch_id)
-                log.info("leak thumb refused: watch gone")
-                return _closed(404)
-        if status != 200 or ctype not in THUMB_TYPES or not size_ok:
-            log.info("leak thumb refused: %s", status if status != 200 else "type or size")
-            return _closed(429 if status == 429 else 404)
-        response = _HeldStream(lease, upstream, THUMB_MAX, ctype, ("content-length",), THUMB_FOR_S)
-        return response
+            status = upstream.status_code
+            ctype, size_ok = _type_and_size(upstream, THUMB_MAX)
+            if status == 410:
+                try:
+                    gone = await _thumb_watch_deleted(upstream)
+                except httpx.HTTPError:
+                    log.info("leak thumb refused: 410 body unreadable")
+                    return _closed(404)
+                if gone:
+                    await leak_tracker.forget_watch(agency, row.watch_id)
+                    log.info("leak thumb refused: watch gone")
+                    return _closed(404)
+            if status != 200 or ctype not in THUMB_TYPES or not size_ok:
+                log.info("leak thumb refused: %s", status if status != 200 else "type or size")
+                return _closed(429 if status == 429 else 404)
+            response = _HeldStream(lease, upstream, THUMB_MAX, ctype, ("content-length",), deadline=deadline)
+            return response
+        log.info("leak thumb refused: deadline expired")
+        return _closed(404)
     finally:
         if response is None:
             await lease.aclose()
+
+
+async def _thumb_watch_deleted(upstream: httpx.Response) -> bool:
+    if upstream.headers.get("content-encoding", "identity").strip().lower() != "identity":
+        return False
+    body = bytearray()
+    async for chunk in upstream.aiter_raw():
+        if len(body) + len(chunk) > THUMB_GONE_BODY_MAX:
+            return False
+        body.extend(chunk)
+    return leak_tracker.gone_body(bytes(body))
 
 
 @router.put("/watches/{account_id}")

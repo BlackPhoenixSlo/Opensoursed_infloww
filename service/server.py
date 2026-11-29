@@ -59,7 +59,9 @@ from of_sends import SendsMixin  # noqa: E402
 from of_rich_text import MARKUP_MAX, is_of_html, sanitize_of_html  # noqa: E402
 import client_pool  # noqa: E402 — the relay's one OFClient pool
 import platforms  # noqa: E402
+from fansly_backend import APIError as FanslyAPIError  # noqa: E402
 from curl_cffi import requests as curl_requests  # noqa: E402  # proxy/network error types
+from requests.exceptions import RequestException  # noqa: E402
 
 from db import init_db as db_init  # noqa: E402
 from db.repo import ensure_user_account_link, sync_from_disk as _sync_db_from_disk  # noqa: E402
@@ -4270,7 +4272,8 @@ async def _walk_mass_history(aid: str, days_back: int, limit: int) -> int:
     items = (resp.get("items") if isinstance(resp, dict) else None) or []
     written = await cache.upsert_many(aid, items)
     if isinstance(resp, dict) and isinstance(resp.get("hasMore"), bool):
-        cache.note_walk(aid, days_back, limit, has_more=resp["hasMore"], incomplete=bool(resp.get("incomplete")))
+        cache.note_walk(aid, days_back, limit, walked_at=end,
+                        has_more=resp["hasMore"], incomplete=bool(resp.get("incomplete")))
     return written
 
 
@@ -4280,6 +4283,24 @@ async def _mass_rows(aid: str, days_back: int, limit: int, **extra: Any) -> dict
     items = await cache.list_for_account(aid, since=since, limit=limit)
     return {"account_id": aid, "days_back": days_back, **extra, "items": items,
             **(cache.last_walk(aid, days_back, limit) or {})}
+
+
+def _mass_history_upstream_error(exc: OFAPIError | FanslyAPIError | RequestException) -> HTTPException:
+    response = exc.response
+    return HTTPException(
+        status_code=502,
+        detail={"upstream_status": response.status_code if response is not None else 500,
+                "upstream_body": response.text[:2000] if response is not None else str(exc)},
+    )
+
+
+async def _mass_history_snapshot(aid: str, days_back: int, limit: int,
+                                 exc: OFAPIError | FanslyAPIError | RequestException, **extra: Any) -> dict:
+    import mass_broadcast_cache as cache
+    rows = await _mass_rows(aid, days_back, limit, **extra)
+    if not (rows["items"] or "hasMore" in rows or await cache.has_snapshot(aid)):
+        raise _mass_history_upstream_error(exc) from exc
+    return {**rows, "hasMore": True, "incomplete": True}
 
 
 @app.get("/admin/mass-messages")
@@ -4295,12 +4316,18 @@ async def admin_mass_messages_list(
     snappy across reloads. Pair with POST /admin/mass-messages/refresh
     to force a fresh pull from OF and re-warm the cache.
 
-    Pulls once before serving when the cache is stale, or on Fansly when this window/limit has no walk flags yet."""
+    Pulls once before serving when the cache is stale. Fansly tracks freshness per window and limit."""
     import mass_broadcast_cache as cache
     aid = account_id or _resolve_account_id(request)
     side_effect_gate.refuse_if_platform_lacks(aid, "mass_message_history", "mass message history")
-    if await cache.is_stale(aid) or (platforms.for_account(aid).mass_walk_flags_need_walk
-                                     and cache.last_walk(aid, days_back, limit) is None):
+    needs_walk = platforms.for_account(aid).mass_walk_flags_need_walk
+    if needs_walk:
+        if await cache.walk_is_stale(aid, days_back, limit):
+            try:
+                await _walk_mass_history(aid, days_back, limit)
+            except (OFAPIError, FanslyAPIError, RequestException) as e:
+                return await _mass_history_snapshot(aid, days_back, limit, e)
+    elif await cache.is_stale(aid):
         try:
             await _walk_mass_history(aid, days_back, limit)
         except Exception as e:
@@ -4324,14 +4351,12 @@ async def admin_mass_messages_refresh(
     side_effect_gate.refuse_if_platform_lacks(aid, "mass_message_history", "mass message history")
     try:
         written = await _walk_mass_history(aid, days_back, limit)
-    except OFAPIError as e:
-        r = e.response
-        status = r.status_code if r is not None else 500
-        body = r.text[:2000] if r is not None else str(e)
-        raise HTTPException(
-            status_code=502,
-            detail={"upstream_status": status, "upstream_body": body},
-        )
+    except (OFAPIError, FanslyAPIError, RequestException) as e:
+        if platforms.for_account(aid).mass_walk_flags_need_walk:
+            return await _mass_history_snapshot(aid, days_back, limit, e, written=0)
+        if isinstance(e, RequestException):
+            raise
+        raise _mass_history_upstream_error(e) from e
     return await _mass_rows(aid, days_back, limit, written=written)
 
 

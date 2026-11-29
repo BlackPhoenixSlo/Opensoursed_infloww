@@ -11,13 +11,14 @@ import { relay, RelayError } from "@/lib/relay";
 import { cn } from "@/lib/utils";
 
 import { leakKeys } from "./leakKeys";
-import { leakKind } from "./leakTable";
-import { dayLabel, viewerZone } from "./leakView";
+import { useLeakPages } from "./leakRead";
+import { leakKind, loadedLeaks } from "./leakTable";
+import { dayLabel, viewerZone, type LeakPage } from "./leakView";
 import { PopupOverlay } from "./PopupOverlayLayer";
 import type { OfferVideo, Scenes } from "./popupOverlay";
 import { PLAYER_START, playerReducer, playerView } from "./popupPlayer";
 import { RemovalSlider, SiteBadge } from "./RemovalSlider";
-import { asPreviewLeak, type PreviewLeak } from "./removalCompare";
+import { asPreviewLeak, pickSliderLeaks, type PreviewLeak } from "./removalCompare";
 import {
   foundLine, leadLine, MESSAGE_TEAM, NOT_NOW, POPUP_BODY, POPUP_HELP, popupTitle, type FoundCounts, type RemovalOffer,
 } from "./removalOffer";
@@ -98,26 +99,31 @@ function Results({ read }: { read: OfferRead }) {
   );
 }
 
-function TopLeak({ leak, creatorId, scopeAccountId }: { leak: PreviewLeak; creatorId: string; scopeAccountId: string | null }) {
-  const slide = {
+function TopLeak({ leak, creatorId, scopeAccountId, previews }: {
+  leak: PreviewLeak; creatorId: string; scopeAccountId: string | null; previews: boolean;
+}) {
+  const google = useLeakPages<LeakPage>(leakKeys.google(creatorId, scopeAccountId), `/admin/leaks/watches/${creatorId}?preview=1`, scopeAccountId, previews);
+  const [first, second] = previews ? pickSliderLeaks(loadedLeaks(google.data?.pages) ?? [], leak.leak_id) : [];
+  const slide = first ?? {
     key: leak.leak_id, leakId: leak.leak_id, site: leak.leak_site, title: leak.title, kind: leakKind({ kind: leak.kind, preview: null }),
     thumb: false, at: null,
   };
   return (
     <section data-section="top-leak" aria-label="Top Leak, before and after" className="min-w-0">
       <div className="mb-2 flex min-w-0 items-center gap-2">
-        <SiteBadge site={leak.leak_site} />
+        <SiteBadge site={slide.site} />
         <span className="shrink-0 text-[14px] font-medium text-fg">Top Leak, before and after</span>
-        <span className="ml-auto min-w-0 truncate text-[12px] text-muted">{leak.leak_site}</span>
+        <span className="ml-auto min-w-0 truncate text-[12px] text-muted">{slide.site}</span>
       </div>
-      <RemovalSlider leak={slide} accountId={creatorId} scopeAccountId={scopeAccountId} caption="Drag to compare: live today, then removed" />
+      <RemovalSlider leak={slide} also={second} accountId={creatorId} scopeAccountId={scopeAccountId} caption="Drag to compare: live today, then removed" />
     </section>
   );
 }
 
-export function StartRemovalPopup({ creatorId, scopeAccountId, name, offer, onClose, onNotNow }: {
+export function StartRemovalPopup({ creatorId, scopeAccountId, name, offer, previews = false, onClose, onNotNow }: {
   creatorId: string;
   scopeAccountId: string | null;
+  previews?: boolean;
   name: string;
   offer: RemovalOffer;
   onClose: () => void;
@@ -153,7 +159,7 @@ export function StartRemovalPopup({ creatorId, scopeAccountId, name, offer, onCl
     <IfModal title={popupTitle(name)} width={880} size="editor" onClose={onClose} footer={phone ? actions : undefined}>
       {read.data && <Player scopeAccountId={scopeAccountId} video={read.data.video} scenes={read.data.scenes} offer={read.data.offer} />}
       <div className={cn("mt-[18px] grid gap-[22px]", top && "md:grid-cols-[1.1fr_1fr]")}>
-        {top && <TopLeak leak={top} creatorId={creatorId} scopeAccountId={scopeAccountId} />}
+        {top && <TopLeak leak={top} creatorId={creatorId} scopeAccountId={scopeAccountId} previews={previews} />}
         <div className="min-w-0">
           {read.data ? <Results read={read.data} />
             : read.isPending ? <TableSkeleton rows={3} />

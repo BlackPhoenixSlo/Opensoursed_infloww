@@ -45,6 +45,8 @@ export const BANNED_ALIASES: readonly string[] = [
 
 const ALIAS_MIN = 4;
 const STRONG_MIN = 5;
+const PLAIN_NAME = /^[\p{L}\p{Nl}\p{No}]{1,8}$/u;
+const STRIP_SPACE = /^[\p{White_Space}\u001c-\u001f]+|[\p{White_Space}\u001c-\u001f]+$/gu;
 
 export function normAlias(alias: string): string {
   const decoded = alias.replace(/(%[0-9A-Fa-f]{2})+/g, (run) =>
@@ -52,12 +54,12 @@ export function normAlias(alias: string): string {
   return decoded.toLowerCase().replace(/[_.-]/g, "");
 }
 
-const normLength = (alias: string) => [...normAlias(alias)].length;
-
 export type AliasLane = "alone" | "with_handle";
 
 export function aliasLane(alias: string): AliasLane {
-  return normLength(alias) >= STRONG_MIN && !/^\p{L}{1,8}$/u.test(alias) ? "alone" : "with_handle";
+  const length = [...normAlias(alias)].length;
+  const plainName = PLAIN_NAME.test(alias.replace(STRIP_SPACE, ""));
+  return length >= STRONG_MIN && !plainName ? "alone" : "with_handle";
 }
 
 export const ALIAS_LANE_LABEL: Record<AliasLane, string> = {

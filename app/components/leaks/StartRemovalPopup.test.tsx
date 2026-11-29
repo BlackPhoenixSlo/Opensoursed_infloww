@@ -9,13 +9,15 @@ vi.mock("@/lib/relay", async (importOriginal) => {
 
 import { StartRemovalPopup, type OfferRead } from "@/components/leaks/StartRemovalPopup";
 import type { RemovalOffer } from "@/components/leaks/removalOffer";
+import type { Leak } from "@/components/leaks/leakView";
+import { golden } from "@/app/creators/leaks/leakPageHarness";
 import { relay, RelayError } from "@/lib/relay";
 import { renderWithProviders } from "@/test-utils";
 
 const relayGet = relay.get as unknown as Mock;
 const BRAND = "Example Removal";
 const CONTACT = "https://removal.example/contact";
-const OFFER: RemovalOffer = { brand: BRAND, contact_url: CONTACT, angle: "came_back", n: 1 };
+const OFFER: RemovalOffer = { contact_url: CONTACT, angle: "came_back", n: 1 };
 const CUES = [
   { t_s: 3, kind: "google" }, { t_s: 9.5, kind: "google_images" }, { t_s: 16, kind: "mega" },
   { t_s: 22, kind: "forum" }, { t_s: 28, kind: "x" }, { t_s: 40, kind: "end" },
@@ -118,6 +120,52 @@ describe("Start removal popup", () => {
     expect(within(section).getByRole("button", { name: "Show again" }).getAttribute("aria-pressed")).toBe("true");
     expect(within(section).getByText("Drag to compare: live today, then removed")).toBeTruthy();
     expect(section.querySelector("img")).toBeNull();
+  });
+
+  describe("with previews on", () => {
+    const top = { leak_id: "lk_0001", leak_site: "fapdump.example", kind: "media", title: "Mia set", first_seen_at: "2026-11-20T00:00:00Z", pill: "live" };
+    const base = golden("creator_leaks").leaks[0];
+    const pl = (id: string, site: string, preview: Leak["preview"], pill: Leak["pill"] = "live"): Leak =>
+      ({ ...base, leak_id: id, leak_site: site, title: `Mia ${id}`, pill, preview, events: [] });
+    const P = { vertical: "images" as const, seen_at: "2026-11-25T00:00:00Z" };
+    const openWith = async (leaks: Leak[]) => {
+      relayGet.mockImplementation((path: string) => Promise.resolve(path.endsWith("/offer") ? { ...READ, preview_leak: top }
+        : { leaks, next_cursor: null, stale: false }));
+      renderWithProviders(<StartRemovalPopup creatorId="acc-a" scopeAccountId="acc-b" name="Mia Vale" offer={OFFER} previews
+        onClose={vi.fn()} onNotNow={vi.fn()} />);
+      const dialog = await screen.findByRole("dialog", { name: "Start removal for Mia Vale" });
+      return within(dialog).findByRole("region", { name: "Top Leak, before and after" });
+    };
+
+    it("reads the Creator's Google previews and shows two real leak photos side by side", async () => {
+      const section = await openWith([pl("lk_0009", "mia-pics.example", P), pl("lk_0001", "fapdump.example", null), pl("lk_0002", "leakhub.example", P)]);
+      expect(relayGet).toHaveBeenCalledWith("/admin/leaks/watches/acc-a?preview=1", { accountId: "acc-b" });
+      await waitFor(() => expect(section.querySelectorAll("img")).toHaveLength(2));
+      expect([...section.querySelectorAll("[data-live-thumb]")].map((e) => e.getAttribute("data-live-thumb"))).toEqual(["lk_0009", "lk_0002"]);
+      expect(section.querySelector("img")!.getAttribute("src")).toContain("/admin/leaks/watches/acc-a/leaks/lk_0009/thumb?account_id=acc-b");
+      expect(within(section).getByRole("slider", { name: "Before and after: mia-pics.example" })).toBeTruthy();
+    });
+
+    it("one preview fills the slide alone", async () => {
+      const section = await openWith([pl("lk_0002", "leakhub.example", P)]);
+      await waitFor(() => expect(section.querySelectorAll("img")).toHaveLength(1));
+      expect(section.querySelectorAll("[data-live-thumb]")).toHaveLength(1);
+    });
+
+    it("no previews keeps the placeholder on the offer's top Leak", async () => {
+      const section = await openWith([pl("lk_0001", "fapdump.example", null)]);
+      await waitFor(() => expect(relayGet).toHaveBeenCalledWith("/admin/leaks/watches/acc-a?preview=1", { accountId: "acc-b" }));
+      expect(section.querySelector("img")).toBeNull();
+      expect(section.querySelector("[data-thumb=placeholder]")).toBeTruthy();
+      expect(within(section).getByRole("slider", { name: "Before and after: fapdump.example" })).toBeTruthy();
+    });
+
+    it("under SFW the photos stay placeholders", async () => {
+      window.localStorage.setItem("chatterly:blur-mode", "constant");
+      const section = await openWith([pl("lk_0009", "mia-pics.example", P), pl("lk_0002", "leakhub.example", P)]);
+      await waitFor(() => expect(section.querySelectorAll("[data-live-thumb]")).toHaveLength(2));
+      expect(section.querySelector("img")).toBeNull();
+    });
   });
 
   it("Not now calls onNotNow, never onClose", async () => {

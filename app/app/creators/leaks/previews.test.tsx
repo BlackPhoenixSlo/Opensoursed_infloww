@@ -1,5 +1,6 @@
+import { StrictMode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from "vitest";
-import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 
 const url = vi.hoisted(() => {
   const listeners = new Set<() => void>();
@@ -35,7 +36,10 @@ vi.mock("@/hooks/useEmployeeKey", async (importOriginal) => ({
 }));
 
 import Page from "@/app/creators/leaks/page";
-import { RETRY_MS } from "@/components/leaks/leakPreview";
+import { LeakCreatorViews } from "@/components/leaks/LeakCreatorViews";
+import { useRefreshCheck } from "@/components/leaks/leakRead";
+import { Carousel } from "@/components/leaks/LeakPreviewTiles";
+import { previewTiles, RETRY_MS } from "@/components/leaks/leakPreview";
 import { setBlurMode } from "@/hooks/useBlurMode";
 import { relay } from "@/lib/relay";
 import { renderWithProviders } from "@/test-utils";
@@ -60,19 +64,19 @@ describe("/creators/leaks Google previews", () => {
   const SHOWN = [MEDIA_LEAK, OTHER];
   const PREVIEW = "/admin/leaks/watches/acc-a?preview=1";
   const thumb = (id: string, account = "acc-a") => `/admin/leaks/watches/${account}/leaks/${id}/thumb`;
-  const grid = (name = "Creator A") => screen.findByRole("list", { name: `${name} Google previews` });
+  const grid = (name = "Creator A") => screen.findByRole("list", { name: `${name} Google previews` }, { timeout: 4000 });
   const tile = (list: HTMLElement, id: string) => list.querySelector(`[data-tile="${id}"]`) as HTMLElement;
   const unblur = (t: HTMLElement) => within(t).queryByRole("button", { name: /^(Reveal|Hide) preview: / });
   const googleTab = () => screen.getByRole("tab", { name: /^Google Images/ });
   const blurred = (t: HTMLElement) => t.querySelector("img")!.className.includes("blur-md");
   const google = (routes: Record<string, Answer> = {}, s = setup({ key: "set" })) => {
-    window.history.replaceState({}, "", "/creators/leaks?open=acc-a&view=google");
+    window.history.replaceState({}, "", "/creators/leaks?open=acc-a");
     serve(s, { "/admin/leaks/roster": MERGED, "/admin/leaks/watches/acc-a": drill(TWO), [PREVIEW]: drill(SHOWN), ...routes });
   };
 
   afterEach(() => act(() => setBlurMode("off")));
 
-  it("?view=google opens the Google view on load, newest seen first, each tile blurred under a Reveal button", async () => {
+  it("a Creator opens on the Google view with no view param, newest seen first, each tile blurred under a Reveal button", async () => {
     google();
     const { container } = renderWithProviders(<Page />);
     const list = await grid();
@@ -81,13 +85,13 @@ describe("/creators/leaks Google previews", () => {
     expect(googleTab().textContent).toBe("Google Images2");
     const t = tile(list, "lk_0005");
     const img = t.querySelector("img")!;
-    expect([img.getAttribute("src"), img.getAttribute("alt"), img.getAttribute("loading")]).toEqual([thumb("lk_0005"), "Google preview", "lazy"]);
+    expect([img.getAttribute("src"), img.getAttribute("alt"), img.getAttribute("loading")]).toEqual([thumb("lk_0005"), "Google preview", "eager"]);
     expect(blurred(t)).toBe(true);
     expect(unblur(t)!.getAttribute("aria-pressed")).toBe("false");
     expect(unblur(t)!.getAttribute("aria-label")).toBe(`Reveal preview: ${MEDIA_LEAK.title}`);
     expect(relayGet).toHaveBeenCalledWith(PREVIEW, { accountId: null });
     expect(t.getAttribute("title")).toBe("Seen in Google Images · 27 Nov");
-    expect(t.querySelector('[data-pill="not_checked"]')).toBeTruthy();
+    expect(t.querySelector('[data-pill="live"]')).toBeTruthy();
     const link = within(t).getByRole("link");
     expect([link.getAttribute("href"), link.getAttribute("target"), link.getAttribute("rel")])
       .toEqual([MEDIA_LEAK.url, "_blank", "noreferrer noopener"]);
@@ -132,7 +136,7 @@ describe("/creators/leaks Google previews", () => {
     expect(list.querySelectorAll('[data-thumb="placeholder"]')).toHaveLength(2);
     act(() => setBlurMode("off"));
     list = await grid();
-    expect([blurred(tile(list, "lk_0005")), blurred(tile(list, "lk_0006"))]).toEqual([true, true]);
+    await waitFor(() => expect([blurred(tile(list, "lk_0005")), blurred(tile(list, "lk_0006"))]).toEqual([true, true]));
   });
 
   it("a Creator or Agency change blurs every tile again", async () => {
@@ -152,6 +156,46 @@ describe("/creators/leaks Google previews", () => {
     expect(tile(list, "lk_0005").querySelector("img")!.getAttribute("src")).toBe(`${thumb("lk_0005", "acc-c")}?account_id=acc-b`);
   });
 
+  it("starts at most four thumbnail requests and releases slots on load and error", async () => {
+    const many = Array.from({ length: 12 }, (_, i) => ({ ...MEDIA_LEAK, leak_id: `thumb_${i}` }));
+    google({ [PREVIEW]: drill(many) });
+    renderWithProviders(<Page />);
+    await grid();
+    const requests = () => [...document.querySelectorAll("img[src]")];
+    expect(requests()).toHaveLength(4);
+    const [first, second] = requests();
+    fireEvent.load(first);
+    expect(requests()).toHaveLength(5);
+    fireEvent.error(second);
+    expect(requests().filter((img) => img !== first)).toHaveLength(4);
+  });
+
+  const carousel = (tiles: ReturnType<typeof previewTiles>) => (
+    <Carousel label="Slots" caption="" tiles={tiles} revealedOf={() => false} sfwOn={false} scopeAccountId={null} />
+  );
+  const slide = (root: HTMLElement, id: string) => root.querySelector(`[data-carousel-tile="${id}"]`) as HTMLElement;
+
+  it("effect replay still admits only four thumbnail requests", () => {
+    const rows = Array.from({ length: 8 }, (_, i) => ({ ...MEDIA_LEAK, leak_id: `strict_${i}` }));
+    const { container } = render(<StrictMode>{carousel(previewTiles(rows, "acc-a", new Date(), "UTC"))}</StrictMode>);
+    expect(container.querySelectorAll("img[src]")).toHaveLength(4);
+  });
+
+  it("a tile that regains its preview waits for a new thumbnail slot", () => {
+    const rows = Array.from({ length: 5 }, (_, i) => ({ ...MEDIA_LEAK, leak_id: `slot_${i}` }));
+    const tiles = previewTiles(rows, "acc-a", new Date(), "UTC");
+    const withFirstThumb = (show: boolean) => carousel([{ ...tiles[0], thumb: show }, ...tiles.slice(1)]);
+    const { rerender, container } = renderWithProviders(withFirstThumb(true));
+    const first = slide(container, "slot_0");
+    fireEvent.load(first.querySelector("img")!);
+    expect(container.querySelectorAll("img[src]")).toHaveLength(5);
+    rerender(withFirstThumb(false));
+    rerender(withFirstThumb(true));
+    expect(first.querySelector("img[src]")).toBeNull();
+    fireEvent.load(slide(container, "slot_1").querySelector("img")!);
+    expect(first.querySelector("img")?.getAttribute("src")).toBe(thumb("slot_0"));
+  });
+
   it("a failed thumb retries once, then reads Preview unavailable, keeps the pill and moves focus to the link", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     try {
@@ -169,7 +213,7 @@ describe("/creators/leaks Google previews", () => {
       fireEvent.error(second);
       expect(t.querySelector("img")).toBeNull();
       expect(t.textContent).toContain("Preview unavailable");
-      expect(t.querySelector('[data-pill="not_checked"]')).toBeTruthy();
+      expect(t.querySelector('[data-pill="live"]')).toBeTruthy();
       expect(document.activeElement).toBe(within(t).getByRole("link"));
       expect(blurred(tile(list, "lk_0006"))).toBe(true);
     } finally {
@@ -178,7 +222,7 @@ describe("/creators/leaks Google previews", () => {
   });
 
   it("the card tabs flip Leaks and Google Images in the URL, with counts, and keep focus", async () => {
-    window.history.replaceState({}, "", "/creators/leaks?open=acc-a");
+    window.history.replaceState({}, "", "/creators/leaks?open=acc-a&view=list");
     serve(setup({ key: "set" }), { "/admin/leaks/roster": MERGED, "/admin/leaks/watches/acc-a": drill(TWO), [PREVIEW]: drill(SHOWN) });
     const { container } = renderWithProviders(<Page />);
     await screen.findByRole("table", { name: "Creator A Leaks" });
@@ -193,11 +237,11 @@ describe("/creators/leaks Google previews", () => {
     const tab = googleTab();
     tab.focus();
     fireEvent.click(tab);
-    expect(replace).toHaveBeenLastCalledWith("/creators/leaks?open=acc-a&view=google", { scroll: false });
+    expect(replace).toHaveBeenLastCalledWith("/creators/leaks?open=acc-a", { scroll: false });
     expect(screen.getByRole("tabpanel", { name: /^Google Images/ })).toContainElement(await grid());
     expect(document.activeElement).toBe(googleTab());
     fireEvent.click(screen.getByRole("tab", { name: /^Leaks/ }));
-    expect(replace).toHaveBeenLastCalledWith("/creators/leaks?open=acc-a", { scroll: false });
+    expect(replace).toHaveBeenLastCalledWith("/creators/leaks?open=acc-a&view=list", { scroll: false });
     await screen.findByRole("table", { name: "Creator A Leaks" });
   });
 
@@ -244,15 +288,17 @@ describe("/creators/leaks Google previews", () => {
     }
   });
 
-  it("leaving a Creator for All Models clears the view, so the next Creator opens in List", async () => {
+  it("leaving a Creator for All Models clears the view, so the next Creator opens on Google Images", async () => {
     google();
+    window.history.replaceState({}, "", "/creators/leaks?open=acc-a&view=list");
     renderWithProviders(<Page />);
-    await grid();
+    await screen.findByRole("table", { name: "Creator A Leaks" });
     fireEvent.click(screen.getByTestId("of-all-creators-row"));
     expect(replace).toHaveBeenLastCalledWith("/creators/leaks", { scroll: false });
     fireEvent.click(row("Creator A")!);
     expect(replace).toHaveBeenLastCalledWith("/creators/leaks?open=acc-a", { scroll: false });
-    await screen.findByRole("table", { name: "Creator A Leaks" });
+    await grid();
+    expect(googleTab().getAttribute("aria-selected")).toBe("true");
   });
 
   it("with no preview yet the Google view says so", async () => {
@@ -264,12 +310,39 @@ describe("/creators/leaks Google previews", () => {
   it("an empty first preview page with more to come shows Load more, not the empty line, and page 2 fills the grid", async () => {
     google({ [PREVIEW]: drill([], "c2"), [`${PREVIEW}&cursor=c2`]: drill(SHOWN) });
     renderWithProviders(<Page />);
-    const more = await screen.findByRole("button", { name: "Load more" });
+    const more = await screen.findByRole("button", { name: "Load more" }, { timeout: 4000 });
     expect(screen.queryByText("No Google previews for this Creator yet.")).toBeNull();
     fireEvent.click(more);
     const list = await grid();
     expect(within(list).getAllByRole("listitem").map((li) => li.dataset.tile)).toEqual(["lk_0005", "lk_0006"]);
     expect(screen.queryByRole("button", { name: "Load more" })).toBeNull();
+  });
+
+  it("names the failed Google previews read", async () => {
+    const fail = () => { throw new Error("read failed"); };
+    google({ "/admin/leaks/watches/acc-a": fail, [PREVIEW]: fail });
+    function Views() {
+      const { watch } = useRefreshCheck("acc-a", null);
+      return <LeakCreatorViews creatorId="acc-a" scopeAccountId={null} name="Creator A"
+        previews view="google" onView={() => {}} watch={watch} counts={null} />;
+    }
+    renderWithProviders(<Views />);
+    expect(await screen.findByText("Couldn't load the Google previews.")).toBeTruthy();
+  });
+
+  it("?view=list opens the Leaks tab, and previews off opens the list with no tabs even without it", async () => {
+    google();
+    window.history.replaceState({}, "", "/creators/leaks?open=acc-a&view=list");
+    renderWithProviders(<Page />);
+    await screen.findByRole("table", { name: "Creator A Leaks" });
+    expect(screen.getByRole("tab", { name: /^Leaks/ }).getAttribute("aria-selected")).toBe("true");
+    expect(googleTab().getAttribute("aria-selected")).toBe("false");
+    cleanup();
+    google({}, setup({ key: "set", previews: false }));
+    renderWithProviders(<Page />);
+    await screen.findByRole("table", { name: "Creator A Leaks" });
+    expect(screen.queryByRole("tab")).toBeNull();
+    expect(screen.queryByRole("list", { name: "Creator A Google previews" })).toBeNull();
   });
 
   it("previews off: no Google Images tab or Google page, the Leak list shows, and nothing asks for previews", async () => {
@@ -303,8 +376,25 @@ describe("/creators/leaks Google previews", () => {
     fireEvent.click(within(strip).getByRole("button", { name: "Reveal all" }));
     expect(blurred(t)).toBe(false);
     fireEvent.click(within(t).getByRole("button", { name: /^Open Creator A's Google view/ }));
-    expect(replace).toHaveBeenLastCalledWith("/creators/leaks?open=acc-a&view=google", { scroll: false });
+    expect(replace).toHaveBeenLastCalledWith("/creators/leaks?open=acc-a", { scroll: false });
     expect(blurred(tile(await grid(), "lk_0005"))).toBe(true);
+  });
+
+  it("shows an unavailable state for a null strip read", async () => {
+    serve(setup({ key: "set" }), {
+      "/admin/leaks/roster": MERGED, "/admin/leaks/all?preview=1": { ...NO_LEAKS, leaks: null },
+    });
+    renderWithProviders(<Page />);
+    expect(await screen.findByText("Google previews unavailable.")).toBeTruthy();
+  });
+
+  it("labels stale strip previews", async () => {
+    serve(setup({ key: "set" }), {
+      "/admin/leaks/roster": MERGED, "/admin/leaks/all?preview=1": { ...asAll("leaks_preview_only"), stale: true },
+    });
+    renderWithProviders(<Page />);
+    const strip = await screen.findByRole("region", { name: "Google Images today" });
+    expect(await within(strip).findByText("Showing the last good copy.")).toBeTruthy();
   });
 
   it("the strip hides when empty, and SFW on draws it with no image", async () => {
@@ -331,7 +421,7 @@ describe("/creators/leaks Google previews", () => {
       removal: { status: "active", view: "track", notices_updated_at: "2026-11-27T00:00:00Z", stale: false, counts, offer_snoozed_until: null },
       offer: null,
     });
-    window.history.replaceState({}, "", "/creators/leaks?open=acc-a");
+    window.history.replaceState({}, "", "/creators/leaks?open=acc-a&view=list");
     serve(setup({ key: "set" }), { "/admin/leaks/roster": MERGED, "/admin/leaks/watches/acc-a": track({ noticed: 3, gone_after_notice: 2 }), [PREVIEW]: drill(SHOWN) });
     renderWithProviders(<Page />);
     const card = await screen.findByRole("region", { name: "Gone" });

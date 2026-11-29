@@ -24,7 +24,7 @@ const UPDATED = "2026-11-27T04:05:00Z";
 const removal = (over: Partial<Removal> = {}): Removal =>
   ({ status: "none", view: "offer", notices_updated_at: UPDATED, stale: false, counts: null, offer_snoozed_until: null, ...over });
 const offer = (over: Partial<RemovalOffer> = {}): RemovalOffer =>
-  ({ brand: BRAND, contact_url: CONTACT, angle: "came_back", n: 2, ...over });
+  ({ contact_url: CONTACT, angle: "came_back", n: 2, ...over });
 const CTA = "Contact us to start removal";
 const card = () => screen.queryByRole("region", { name: "Removal" });
 const cta = () => screen.queryByRole("button", { name: CTA });

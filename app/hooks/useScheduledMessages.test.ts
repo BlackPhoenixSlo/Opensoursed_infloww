@@ -25,8 +25,8 @@ function cancel(vars: Parameters<ReturnType<typeof useCancelScheduled>["mutateAs
 
 describe("useCancelScheduled", () => {
   it.each([
-    ["with the row's type", { id: 77, accountId: "acc-a", type: "chat" }, "/api/of/v2/messages/queue/77?type=chat"],
-    ["without a type", { id: 77, accountId: "acc-a" }, "/api/of/v2/messages/queue/77"],
+    ["with the row's type", { id: "77", accountId: "acc-a", type: "chat" }, "/api/of/v2/messages/queue/77?type=chat"],
+    ["without a type", { id: "77", accountId: "acc-a" }, "/api/of/v2/messages/queue/77"],
   ])("sends the DELETE %s", async (_name, vars, url) => {
     vi.mocked(relay.delete).mockResolvedValue({ success: true });
     await cancel(vars);
@@ -41,6 +41,6 @@ describe("useScheduledMessages", () => {
     });
     const { result } = renderHook(() => useScheduledMessages(["acc-a"]), { wrapper: wrapperFor() });
     await waitFor(() => expect(result.current.rows).toHaveLength(1));
-    expect(result.current.rows[0]).toMatchObject({ id: 77, type: "chat", __accountId: "acc-a" });
+    expect(result.current.rows[0]).toMatchObject({ id: "77", type: "chat", __accountId: "acc-a" });
   });
 });

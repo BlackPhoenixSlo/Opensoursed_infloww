@@ -743,6 +743,7 @@ export function FanList({
           title={scope.kind === "all" ? "All Models" : creatorName}
           creatorId={singleAcctId}
           scopePlatforms={scopePlatforms}
+          accounts={accounts}
           query={typed}
           onQueryChange={setTyped}
           galleryFan={selected}

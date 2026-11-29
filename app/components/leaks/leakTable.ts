@@ -1,4 +1,4 @@
-import { dayLabel, dayOffset, isNewToday, NOT_CHECKED, pillTotal, when, type Leak, type LeakCounts, type LeakPage, type LeakPill } from "./leakView";
+import { beforeToday, isNewToday, mapCounts, NOT_CHECKED, pillTotal, type Count, type ListCounts, type Leak, type LeakCounts, type LeakPage, type LeakPill } from "./leakView";
 
 export type LeakKind = "Image set" | "Video" | "Folder" | "Channel" | "Page";
 
@@ -17,24 +17,22 @@ const FILTERS: [LeakFilter, string][] = [
   ["listed", "Listed"], ["not_checked", NOT_CHECKED], ["gone", "Gone"],
 ];
 
-export function filterCount(filter: LeakFilter, c: LeakCounts): number {
-  switch (filter) {
-    case "all": return pillTotal(c);
-    case "came_back": return c.came_back_30d;
-    case "new_today": return c.new_today;
-    default: return c[filter];
-  }
+export function filterCount(filter: LeakFilter, counts: ListCounts | null): Count | null {
+  if (!counts) return null;
+  if (filter === "new_today") return counts.newToday;
+  const n = filter === "all" ? pillTotal(counts) : counts[filter === "came_back" ? "came_back_30d" : filter];
+  return { n, partial: false };
 }
 
 export const foundCount = (counts: LeakCounts | null, loaded: number, more: boolean): string =>
-  counts ? String(filterCount("all", counts)) : `${loaded}${more ? "+" : ""}`;
+  counts ? String(pillTotal(counts)) : `${loaded}${more ? "+" : ""}`;
 
-export type Chip = { filter: LeakFilter; label: string; count: number | null };
+export type Chip = { filter: LeakFilter; label: string; count: Count | null };
 
-export function chips(counts: LeakCounts | null, active: LeakFilter): Chip[] {
+export function chips(counts: ListCounts | null, active: LeakFilter): Chip[] {
   return FILTERS.flatMap(([filter, label]) => {
-    const count = counts ? filterCount(filter, counts) : null;
-    const hidden = filter !== "all" && filter !== active && (counts ? count === 0 : filter === "not_checked");
+    const count = filterCount(filter, counts);
+    const hidden = filter !== "all" && filter !== active && (counts ? count?.n === 0 && !count.partial : filter === "not_checked");
     return hidden ? [] : [{ filter, label, count }];
   });
 }
@@ -49,14 +47,30 @@ export function matches(leak: Leak, filter: LeakFilter, now: Date, tz: string): 
 export const loadedLeaks = (pages: LeakPage[] | undefined): Leak[] | null =>
   (pages?.length && pages[0].leaks !== null ? pages.flatMap((p) => p.leaks ?? []) : null);
 
-export function listCounts(counts: LeakCounts | null, leaks: Leak[] | null, hasNext: boolean, now: Date, tz: string): LeakCounts | null {
-  if (!counts || !leaks) return counts;
-  const n = (f: LeakFilter) => leaks.filter((l) => matches(l, f, now, tz)).length;
-  if (hasNext) return { ...counts, new_today: n("new_today") };
-  return {
-    live: n("live"), cached: n("cached"), gone: n("gone"), listed: n("listed"), not_checked: n("not_checked"),
-    new_today: n("new_today"), came_back_30d: n("came_back"), found_on_first_scan: leaks.filter((l) => l.found_on_first_scan).length,
-  };
+export const STALE_COPY = "Showing the last good copy.";
+
+export function pageStatus(pages: LeakPage[] | undefined, query: {
+  isPending: boolean; isError: boolean; isRefetchError: boolean;
+}) {
+  if (query.isPending) return "pending";
+  if (pages?.[0]?.leaks === null || (!pages?.length && query.isError)) return "unavailable";
+  if (pages?.some((p) => p.stale) || query.isRefetchError) return "stale";
+  return "ready";
+}
+
+export const moreOnServer = (pages: LeakPage[] | undefined): boolean => !!pages?.at(-1)?.next_cursor;
+
+export const stoppedCursor = (hasNext: boolean, moreExpected: boolean): boolean => !hasNext && moreExpected;
+
+export function listCounts(counts: LeakCounts | null, leaks: Leak[] | null, hasNext: boolean, now: Date, tz: string): ListCounts | null {
+  if (!counts) return null;
+  if (!leaks) return { ...counts, newToday: null };
+  const tally = (filter: LeakFilter) => leaks.filter((leak) => matches(leak, filter, now, tz)).length;
+  const newToday = { n: tally("new_today"), partial: hasNext && !leaks.some((l) => beforeToday(l.first_seen_at, now, tz)) };
+  const totals = hasNext ? counts : mapCounts((key) => key === "found_on_first_scan"
+    ? leaks.filter((l) => l.found_on_first_scan).length
+    : tally(key === "came_back_30d" ? "came_back" : key));
+  return { ...totals, newToday };
 }
 
 export type ListView = { filter: LeakFilter; all: boolean };
@@ -73,15 +87,20 @@ export function listView(state: ListView, action: ListAction): ListView {
 export const LIMIT = 10;
 export const PHONE_LIMIT = 6;
 
-export type Footer = { shown: number; of: number | null; more: boolean; showAll: boolean; autoLoad: boolean };
+const AUTO_PAGE_LIMIT = 10;
 
-export function footer({ loaded, total, all, hasNext, limit = LIMIT }: {
-  loaded: number; total: number | null; all: boolean; hasNext: boolean; limit?: number;
-}): Footer {
+export function footer({ loaded, total, all, hasNext, pageCount = 1, moreExpected = hasNext, fetchError = false, limit = LIMIT }: {
+  loaded: number; total: number | null; all: boolean; hasNext: boolean; pageCount?: number; moreExpected?: boolean; fetchError?: boolean; limit?: number;
+}) {
   const shown = all ? loaded : Math.min(loaded, limit);
-  const of = hasNext ? (total === null ? null : Math.max(total, loaded)) : loaded;
-  const more = of === null || shown < of;
-  return { shown, of, more, showAll: !all && more, autoLoad: all && hasNext && (of === null || loaded < of) };
+  const of = hasNext ? (total === null || total <= loaded ? null : total) : loaded;
+  const more = hasNext || shown < loaded;
+  const autoLoad = all && hasNext && pageCount <= AUTO_PAGE_LIMIT && !fetchError;
+  return {
+    shown, of, more, showAll: !all && more, autoLoad,
+    manualLoad: hasNext && (fetchError || (all && !autoLoad)),
+    cursorStopped: stoppedCursor(hasNext, moreExpected),
+  };
 }
 
 export function siteParts(url: string, fallback: string): { host: string; path: string } {
@@ -92,18 +111,4 @@ export function siteParts(url: string, fallback: string): { host: string; path: 
   } catch {
     return { host: fallback, path: "" };
   }
-}
-
-export function firstSeen(iso: string, now: Date, tz: string): string {
-  const diff = dayOffset(iso, now, tz);
-  if (diff === 0) return "Today";
-  if (diff === -1) return "Yesterday";
-  return dayLabel(iso, now, tz) ?? iso;
-}
-
-export function lastChecked(leak: Pick<Leak, "pill" | "last_probe_at">, now: Date, tz: string): { text: string; probed: boolean } {
-  if (leak.pill === "listed") return { text: "Not probed", probed: false };
-  if (leak.pill === "not_checked") return { text: "Not yet", probed: false };
-  const at = leak.last_probe_at && when(leak.last_probe_at, now, tz);
-  return at ? { text: at.replace(/^Today /, ""), probed: true } : { text: "Not yet", probed: false };
 }

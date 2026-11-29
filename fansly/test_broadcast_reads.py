@@ -94,7 +94,23 @@ class _Lines(logging.Handler):
             self.lines.append(record.getMessage())
 
 
+def test_extra_row_on_final_page_still_reports_incomplete():
+    sample = FEEDS["walk"]["0"]["messages"][1]
+    ids = [str(10**18 - n) for n in range(480)]
+    pages = {}
+    before = "0"
+    for start in range(0, len(ids), 24):
+        page_ids = ids[start:start + 24]
+        pages[before] = {"messages": [{**sample, "id": row_id} for row_id in page_ids]}
+        before = page_ids[-1]
+    feed, result = _walk(pages, limit=479)
+    assert len(feed.calls) == 20
+    assert _ids(result) == ids[:479]
+    assert (result["hasMore"], result["incomplete"]) == (True, True)
+
+
 def main() -> int:
+    test_extra_row_on_final_page_still_reports_incomplete()
     fails: list[str] = []
 
     def check(cond, msg):

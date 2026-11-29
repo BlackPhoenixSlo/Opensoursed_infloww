@@ -4,10 +4,12 @@ import _harness
 _harness.bootstrap()
 
 import asyncio  # noqa: E402
+import gzip  # noqa: E402
 import json  # noqa: E402
 import logging  # noqa: E402
 import os  # noqa: E402
 import struct  # noqa: E402
+import tracemalloc  # noqa: E402
 import zlib  # noqa: E402
 from contextlib import contextmanager  # noqa: E402
 
@@ -128,12 +130,25 @@ def case_the_google_view_reads_preview_only_pages_with_no_detail_calls():
     assert (q2.get("preview_only"), q2.get("cursor")) == ("1", "c2"), q2
     body = first.json()
     (leak,) = body["leaks"]
-    assert (leak["leak_id"], leak["preview"], leak["events"], body["next_cursor"]) == (LEAK_ID, MEDIA["preview"], [], "c2")
-    assert "watch_id" not in leak and body["lanes"] is None and body["offer"] is None, body
+    assert (leak["leak_id"], leak["preview"], body["next_cursor"]) == (LEAK_ID, MEDIA["preview"], "c2")
+    assert "events" not in leak and "watch_id" not in leak and body["lanes"] is None and body["offer"] is None, body
     with _tracker() as t, _live({}), _previews("off"):
         r = OWNER_A.get(f"/admin/leaks/watches/{CREATOR}", params={"preview": 1})
         assert not t.calls
     assert (r.status_code, r.json()) == (404, {"detail": "Not Found"}), r.text
+
+
+def case_scoped_google_view_omits_sibling_watch_rows():
+    _connect(TEAM_LEADER)
+    with _tracker() as t, _live({}), _previews(None):
+        _enrol_two(t)
+        own = PREVIEW_ONLY["response"]["leaks"][0]
+        t.routes["/v1/leaks"] = {**PREVIEW_ONLY, "path": "/v1/leaks", "response": {
+            "leaks": [own, {**own, "watch_id": ROWAN_W, "leak_id": "sibling_preview"}], "next_cursor": None,
+        }}
+        r = SCOPED.get(f"/admin/leaks/watches/{CREATOR}", params={"preview": 1})
+    assert r.status_code == 200
+    assert [row["leak_id"] for row in r.json()["leaks"]] == [LEAK_ID]
 
 
 def case_a_chatter_another_agency_a_missing_grant_or_watch_gets_404_before_egress():
@@ -235,9 +250,16 @@ def case_a_stream_with_no_length_stops_at_3_mib():
 
 
 def case_the_thumb_stream_stops_at_its_deadline():
-    async def stalls():
-        yield b"x" * leak_tracker_api.CHUNK
-        await asyncio.Event().wait()
+    closed = []
+
+    class StalledThumb(httpx.AsyncByteStream):
+        async def __aiter__(self):
+            yield b"x" * leak_tracker_api.CHUNK
+            await asyncio.Event().wait()
+
+        async def aclose(self):
+            await asyncio.sleep(0.03)
+            closed.append(True)
 
     _connect()
     saved = leak_tracker_api.THUMB_FOR_S
@@ -245,12 +267,97 @@ def case_the_thumb_stream_stops_at_its_deadline():
     try:
         with _tracker() as t, _live({}), _previews(None):
             _enrol_two(t)
-            t.routes[UPSTREAM] = {**THUMB, "raw": stalls()}
+            t.routes[UPSTREAM] = {**THUMB, "stream": StalledThumb()}
             r = _thumb()
             _no_streams()
     finally:
         leak_tracker_api.THUMB_FOR_S = saved
     assert (r.status_code, r.content) == (200, b"x" * leak_tracker_api.CHUNK), (r.status_code, len(r.content))
+    assert closed == [True]
+
+
+def case_thumb_deadline_includes_response_headers():
+    _connect()
+    real = httpx.AsyncClient
+    with _tracker() as t, _live({}), _previews(None):
+        _enrol_two(t)
+        t.routes[UPSTREAM] = THUMB
+
+        async def delayed(request):
+            await asyncio.sleep(0.15)
+            return t.handler(request)
+
+        httpx.AsyncClient = lambda **kw: real(**kw, transport=httpx.MockTransport(delayed))
+        saved = leak_tracker_api.THUMB_FOR_S
+        leak_tracker_api.THUMB_FOR_S = 0.05
+        try:
+            r = _thumb()
+            _no_streams()
+        finally:
+            leak_tracker_api.THUMB_FOR_S = saved
+    assert (r.status_code, _closed(r)) == (404, CLOSED), r.status_code
+
+
+def case_a_large_compressed_410_never_expands_in_the_relay():
+    cap = leak_tracker_api.THUMB_GONE_BODY_MAX
+    compressed = gzip.compress(b" " * (16 * 1024 * 1024))
+    assert len(compressed) > cap
+    reads = []
+
+    class Compressed410(httpx.AsyncByteStream):
+        async def __aiter__(self):
+            for offset in range(0, len(compressed), cap):
+                reads.append(offset)
+                yield compressed[offset:offset + cap]
+
+    _connect()
+    with _tracker() as t, _live({}), _previews(None):
+        _enrol_two(t)
+        t.routes[UPSTREAM] = {**THUMB, "status": 410, "stream": Compressed410(),
+                              "headers": {"content-encoding": "gzip"}}
+        tracemalloc.start()
+        try:
+            assert _thumb().status_code == 404
+            _, peak = tracemalloc.get_traced_memory()
+        finally:
+            tracemalloc.stop()
+        assert peak < 1024 * 1024, peak
+        assert reads == [], reads
+        assert _thumbs(t)[0].headers["accept-encoding"] == "identity"
+        _no_streams()
+    assert MIA_W in [w.watch_id for w in _watches()]
+
+
+def case_an_identity_410_drops_the_watch_after_stream_cleanup():
+    closed = []
+
+    class Identity410(httpx.AsyncByteStream):
+        async def __aiter__(self):
+            yield b'{"error":"watch_deleted"}'
+
+        async def aclose(self):
+            await asyncio.sleep(0.03)
+            closed.append(True)
+
+    _connect()
+    with _tracker() as t, _live({}), _previews(None):
+        _enrol_two(t)
+        t.routes[UPSTREAM] = {**THUMB, "status": 410, "stream": Identity410(),
+                              "headers": {"content-type": "application/json"}}
+        assert _thumb().status_code == 404
+        _no_streams()
+    assert closed == [True]
+    assert MIA_W not in [w.watch_id for w in _watches()]
+
+
+def case_thumb_does_not_treat_an_oversized_410_as_a_deleted_watch():
+    _connect()
+    with _tracker() as t, _live({}), _previews(None):
+        _enrol_two(t)
+        t.routes[UPSTREAM] = {**THUMB, "status": 410, "stream": httpx.ByteStream(b'{"error":"watch_deleted"}' + b" " * 4096)}
+        assert _thumb().status_code == 404
+        _no_streams()
+    assert MIA_W in [w.watch_id for w in _watches()]
 
 
 def case_an_upstream_401_marks_the_key_invalid_and_a_410_drops_the_watch_both_404():
@@ -269,28 +376,29 @@ def case_an_upstream_401_marks_the_key_invalid_and_a_410_drops_the_watch_both_40
     _connect()
     with _tracker() as t, _live({}), _previews(None):
         _enrol_two(t)
-        t.routes[UPSTREAM] = {**THUMB, "status": 410, "raw": b'{"error":"watch_deleted"}',
+        t.routes[UPSTREAM] = {**THUMB, "status": 410, "stream": httpx.ByteStream(b'{"error":"watch_deleted"}'),
                               "headers": {"content-type": "application/json"}}
         r = _thumb()
         _no_streams()
     assert (r.status_code, _closed(r)) == (404, CLOSED), r.text
     assert MIA_W not in [w.watch_id for w in _watches()], "a 410 drops the local watch"
 
-    async def broken():
-        yield b'{"error":'
-        raise httpx.ReadError("cut")
+    class Broken410(httpx.AsyncByteStream):
+        async def __aiter__(self):
+            yield b'{"error":'
+            raise httpx.ReadError("cut")
 
     _connect()
     with _tracker() as t, _live({}), _previews(None):
         _enrol_two(t)
-        t.routes[UPSTREAM] = {**THUMB, "status": 410, "raw": broken(), "headers": {"content-type": "application/json"}}
+        t.routes[UPSTREAM] = {**THUMB, "status": 410, "stream": Broken410(), "headers": {"content-type": "application/json"}}
         r = _thumb()
         _no_streams()
     assert (r.status_code, _closed(r)) == (404, CLOSED), r.text
     assert MIA_W in [w.watch_id for w in _watches()], "an unreadable 410 keeps the watch"
 
 
-def case_the_strip_sends_only_granted_watches_with_preview_only_and_limit_12():
+def case_the_strip_sends_only_granted_watches_with_preview_only_and_limit_200():
     _connect(TEAM_LEADER)
     with _tracker() as t, _live({}), _previews(None):
         _enrol_two(t)
@@ -304,8 +412,8 @@ def case_the_strip_sends_only_granted_watches_with_preview_only_and_limit_12():
     assert body.status_code == 200 and scoped.status_code == 200, (body.text, scoped.text)
     owner_q, scoped_q = (httpx.URL(u).params for u in urls)
     assert owner_q.get_list("watch_id") == sorted([MIA_W, ROWAN_W]), owner_q
-    assert (scoped_q.get_list("watch_id"), scoped_q.get("preview_only"), scoped_q.get("limit")) == ([MIA_W], "1", "12")
-    assert TRACKER + PREVIEW_ONLY["path"] in urls, urls
+    assert (scoped_q.get_list("watch_id"), scoped_q.get("preview_only"), scoped_q.get("limit")) == ([MIA_W], "1", "200")
+    assert TRACKER + PREVIEW_ONLY["path"].replace("limit=12", "limit=200") in urls, urls
     (leak,) = scoped.json()["leaks"]
     assert (leak["leak_id"], leak["account_id"], leak["preview"]) == (LEAK_ID, CREATOR, MEDIA["preview"]), leak
     assert "watch_id" not in leak and scoped.json()["next_cursor"] is None

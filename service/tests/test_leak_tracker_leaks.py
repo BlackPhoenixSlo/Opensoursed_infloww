@@ -137,6 +137,21 @@ def case_all_serves_the_last_good_copy_when_the_service_is_down():
     assert scoped == none, "a Team Leader never gets the owner's copy"
 
 
+def case_all_continuation_requires_a_synced_watch():
+    _connect()
+    with _tracker() as t, _live({}):
+        cursor = LEAKS["response"]["next_cursor"]
+        empty = OWNER_A.get("/admin/leaks/all", params={"cursor": cursor})
+        t.answer = DOWN
+        assert _enrol().json() == {"synced": False}
+        assert _all()["leaks"] is None
+        pending = OWNER_A.get("/admin/leaks/all", params={"cursor": cursor})
+        assert not _gets(t)
+    for response in (pending, empty):
+        assert (response.status_code, response.json()) == (
+            503, {"detail": "The removal service is not reachable"}), response.json()
+
+
 def case_a_later_page_is_never_kept_and_reads_503_when_the_service_is_down():
     _connect()
     with _tracker() as t, _live({}), _page_size(2):

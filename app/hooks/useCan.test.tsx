@@ -10,9 +10,9 @@ vi.mock("@/contexts/UserContext", () => ({
   useOptionalUser: () => ({ user: mockUser, loading: false }),
 }));
 
-import { useAccountPlatform, useCan } from "@/hooks/useCan";
+import { useAccountPlatform, useCan, useCanOrFallback } from "@/hooks/useCan";
 import { chatterAccountsQuery } from "@/lib/chatterAccounts";
-import type { Capability, Platform } from "@/lib/platform";
+import { PLATFORM_KEY, resetPlatformForTests, type Capability, type Platform } from "@/lib/platform";
 import { relay } from "@/lib/relay";
 
 let client: QueryClient;
@@ -80,4 +80,55 @@ describe("useAccountPlatform / useCan read the cached Creator list", () => {
     expect(read("c1")).toEqual({ platform: null, can: false });
     expect(fetch).not.toHaveBeenCalled();
   });
+});
+
+describe("useCan / useCanOrFallback light a Live-check grant on the owner's row only", () => {
+  const owner = () => {
+    mockUser = { user_id: "owner-A" };
+    client.setQueryData(["accounts", "owner-A"], {
+      accounts: [
+        { id: "nova", platform: "fansly", live_check: ["send_mass_message"] },
+        { id: "dark", platform: "fansly" },
+        { id: "of1", platform: "onlyfans" },
+      ],
+      active_account_id: null,
+      watchers: [],
+    });
+  };
+  const both = (id: string, cap: Capability = "mass_message") =>
+    renderHook(() => ({ can: useCan(id, cap), orFallback: useCanOrFallback(id, cap) }), { wrapper }).result.current;
+
+  it.each<[string, string, Capability, boolean]>([
+    ["an owner row with live_check lights mass_message", "nova", "mass_message", true],
+    ["the grant lights nothing else", "nova", "pin_message", false],
+    ["an ungranted Fansly row stays dark", "dark", "mass_message", false],
+    ["an OnlyFans row is unchanged", "of1", "mass_message", true],
+  ])("owner: %s", (_n, id, cap, want) => {
+    owner();
+    expect(both(id, cap)).toEqual({ can: want, orFallback: want });
+  });
+
+  it("a chatter row stays dark, even carrying a stray live_check", () => {
+    client.setQueryData(chatterAccountsQuery.queryKey, [{
+      account_id: "nova", nickname: "nova", color: null, owner_id: "o", owner_username: "o", is_active: true,
+      platform: "fansly", live_check: ["send_mass_message"],
+    }]);
+    expect(both("nova")).toEqual({ can: false, orFallback: false });
+  });
+
+  it.each<[string | null, boolean]>([[null, true], ["fansly", false]])(
+    "while the roster loads, useCanOrFallback reads the sidebar Platform (%s → %s)",
+    (stored, want) => {
+      mockUser = { user_id: "owner-A" };
+      if (stored === null) window.localStorage.removeItem(PLATFORM_KEY);
+      else window.localStorage.setItem(PLATFORM_KEY, stored);
+      resetPlatformForTests();
+      try {
+        expect(both("nova")).toEqual({ can: false, orFallback: want });
+      } finally {
+        window.localStorage.removeItem(PLATFORM_KEY);
+        resetPlatformForTests();
+      }
+    },
+  );
 });

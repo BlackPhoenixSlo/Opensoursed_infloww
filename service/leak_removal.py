@@ -68,7 +68,7 @@ def removal_offer(view: str, *, owner_or_admin: bool, first_daily_at: Any, snooz
             or not _brand_ok(brand) or not _contact_ok(contact_url):
         return None
     name, n = angle(counts)
-    return {"brand": brand, "contact_url": contact_url, "angle": name, "n": n}
+    return {"contact_url": contact_url, "angle": name, "n": n}
 
 
 CUE_KINDS = frozenset({"google", "google_images", "mega", "forum", "x", "end"})

@@ -216,7 +216,12 @@ export function liveMedia(f: Pick<MassForm, "allModels" | "attached">): VaultMed
 export interface MassCtx {
   broadcastCount: number;
   sensitive: boolean;
+  sendNow: boolean;
+  schedule: boolean;
 }
+
+export const MASS_SCHEDULE_ONLY = "Schedule it: this Creator's Live check covers scheduling only";
+export const MASS_NO_SCHEDULE = "This Creator's Live check doesn't cover scheduling";
 
 export const MASS_ALREADY_SENT = "The broadcast was sent. Close this and start a new one to send again.";
 
@@ -248,6 +253,8 @@ export function validateMass(f: MassForm, ctx: MassCtx): string | null {
   if (!Number.isFinite(price) || price < 0) return "Invalid price";
   const note = priceNote(price);
   if (note) return note;
+  if (!f.schedule && !ctx.sendNow) return MASS_SCHEDULE_ONLY;
+  if (f.schedule && !ctx.schedule) return MASS_NO_SCHEDULE;
   if (f.schedule && !localDatetimeToIso(f.schedule)) return "Invalid schedule date";
   return null;
 }

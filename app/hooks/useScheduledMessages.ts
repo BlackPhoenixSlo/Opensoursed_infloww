@@ -5,17 +5,9 @@ import { useMutation, useQueries, useQueryClient } from "@tanstack/react-query";
 
 import { relay, type OFScheduledMessage } from "@/lib/relay";
 
+import { scheduledRows, type SchedulesResp } from "./scheduledRows";
+
 const KEY_PREFIX = "scheduled";
-
-interface ScheduleItem {
-  type?: string;
-  publishDateTime?: string;
-  entity?: Record<string, unknown>;
-}
-
-interface SchedulesResp {
-  list?: ScheduleItem[];
-}
 
 export const TZ = (typeof Intl !== "undefined" && Intl.DateTimeFormat().resolvedOptions().timeZone) || "UTC";
 
@@ -43,31 +35,9 @@ export function useScheduledMessages(accountIds: string[]) {
           `/api/of/v2/schedules?${rangeParams()}`,
           { accountId },
         );
-        const list = resp.list ?? [];
-        return list
-          .filter(
-            (it) =>
-              it.type === "chat" &&
-              it.entity &&
-              Number.isFinite(Number((it.entity as Record<string, unknown>).id)),
-          )
-          .map((it) => {
-            const e = it.entity as Record<string, unknown>;
-            return {
-              id: Number(e.id),
-              type: it.type,
-              text: typeof e.text === "string" ? e.text : "",
-              scheduledDate: (it.publishDateTime as string) || (e.scheduledDate as string) || undefined,
-              price: typeof e.price === "number" ? e.price : 0,
-              lockedText: !!e.lockedText,
-              mediaCount: typeof e.mediaCount === "number" ? e.mediaCount : 0,
-              media: (e.media as OFScheduledMessage["media"]) ?? [],
-              userIds: (e.userIds as number[]) ?? [],
-              userLists: (e.userLists as string[]) ?? [],
-              groups: (e.groups as string[]) ?? [],
-              __accountId: accountId,
-            } satisfies OFScheduledMessage;
-          });
+        const { rows, incomplete } = scheduledRows(resp, accountId);
+        if (incomplete) throw new Error(`scheduled list for ${accountId} is incomplete`);
+        return rows;
       },
       staleTime: 30 * 1000,
       refetchOnWindowFocus: false,
@@ -91,9 +61,9 @@ export function useScheduledMessages(accountIds: string[]) {
 
 export function useCancelScheduled() {
   const qc = useQueryClient();
-  return useMutation<unknown, Error, { id: number; accountId: string; type?: string }>({
+  return useMutation<unknown, Error, { id: string; accountId: string; type?: string }>({
     mutationFn: ({ id, accountId, type }) =>
-      relay.delete(`/api/of/v2/messages/queue/${id}${type ? `?type=${encodeURIComponent(type)}` : ""}`, { accountId }),
+      relay.delete(`/api/of/v2/messages/queue/${encodeURIComponent(id)}${type ? `?type=${encodeURIComponent(type)}` : ""}`, { accountId }),
     onSuccess: (_data, { accountId }) =>
       qc.invalidateQueries({ queryKey: [KEY_PREFIX, accountId] }),
   });

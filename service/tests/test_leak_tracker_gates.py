@@ -353,8 +353,7 @@ def case_setup_is_exempt_from_the_key_gate():
         with _on():
             r = OWNER_A.get("/admin/leaks/setup")
             assert r.status_code == 200, r.text
-            assert r.json() == {"key": "missing", "masked": None, "is_owner": True, "can_write": True,
-                                "brand": None, "source": None, "previews": True}
+            assert r.json() == {"key": "missing", "is_owner": True, "can_write": True, "previews": True}
             assert OWNER_A.get(PROBE).status_code == 404
             assert _flag(OWNER_A) is True
             _set_key("agency_a_owner", "   ")
@@ -401,8 +400,7 @@ def case_role_table():
                 if passes:
                     _all_reached(CHATTER_A, label, writes=writes, offers=offers)
                     body = CHATTER_A.get("/admin/leaks/setup").json()
-                    assert body == {"key": "set", "masked": None, "is_owner": False, "can_write": writes,
-                                    "brand": None, "source": "own", "previews": True}, f"{label}: {body}"
+                    assert body == {"key": "set", "is_owner": False, "can_write": writes, "previews": True}, f"{label}: {body}"
                 else:
                     _all_404(CHATTER_A, label)
                 assert _flag(CHATTER_A) is passes, label
@@ -419,8 +417,7 @@ def case_team_leader_with_no_key_reaches_setup_only():
         with _on():
             assert _flag(CHATTER_A) is True
             body = CHATTER_A.get("/admin/leaks/setup").json()
-            assert body == {"key": "missing", "masked": None, "is_owner": False, "can_write": False,
-                            "brand": None, "source": None, "previews": True}, body
+            assert body == {"key": "missing", "is_owner": False, "can_write": False, "previews": True}, body
             assert CHATTER_A.get(PROBE).status_code == 404
     finally:
         _reset()

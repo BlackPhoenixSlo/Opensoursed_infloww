@@ -17,7 +17,7 @@ const sorted = <T,>(set: ReadonlySet<T>) => [...set].sort();
 const media = (id: number, extra: Partial<VaultMedia> = {}) => ({ id, type: "photo", ...extra }) as VaultMedia;
 const tag = (id: number): TaggedCreatorChoice => ({ id, name: `c${id}`, username: "", avatar: null });
 const gif = (id: string) => ({ id, thumbUrl: "", fullUrl: "" });
-const ctx = (over: Partial<MassCtx> = {}): MassCtx => ({ broadcastCount: 2, sensitive: false, ...over });
+const ctx = (over: Partial<MassCtx> = {}): MassCtx => ({ broadcastCount: 2, sensitive: false, sendNow: true, schedule: true, ...over });
 const form = (over: Partial<MassForm> = {}): MassForm => ({ ...initMassForm("acc1"), text: "hi", ...over });
 const tpl = (over: Partial<PickedTemplate> = {}): PickedTemplate => ({
   source: "local", text: "t", displayText: "t", mediaCount: 0, price: 0, lockedText: false,
@@ -307,6 +307,27 @@ describe("validateMass — the one check (button and mutation)", () => {
     ["markup's tags are free: 6500 formatted characters fit", { text: `<p><strong>${"x".repeat(6500)}</strong></p>` }, {}, null],
   ])("%s", (_n, over, c, want) => {
     expect(validateMass(form(over), ctx(c))).toBe(want);
+  });
+});
+
+describe("validateMass — what a Live-check grant covers", () => {
+  const scheduleOnly = "Schedule it: this Creator's Live check covers scheduling only";
+  const noSchedule = "This Creator's Live check doesn't cover scheduling";
+  const later = "2099-01-01T10:00";
+  it.each<[string, boolean, boolean, string, string | null]>([
+    ["send-only, now", true, false, "", null],
+    ["send-only, scheduled", true, false, later, noSchedule],
+    ["schedule-only, now", false, true, "", scheduleOnly],
+    ["schedule-only, scheduled", false, true, later, null],
+    ["both, now", true, true, "", null],
+    ["both, scheduled", true, true, later, null],
+    ["neither, now", false, false, "", scheduleOnly],
+    ["neither, scheduled", false, false, later, noSchedule],
+  ])("%s", (_n, sendNow, schedule, when, want) => {
+    expect(validateMass(form({ schedule: when }), ctx({ sendNow, schedule }))).toBe(want);
+  });
+  it.each<[string, string]>([["now", ""], ["scheduled", later]])("OnlyFans context unchanged: %s", (_n, when) => {
+    expect(validateMass(form({ schedule: when }), ctx())).toBeNull();
   });
 });
 

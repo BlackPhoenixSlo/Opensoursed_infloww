@@ -16,6 +16,7 @@ from typing import Any, Callable, Iterable, Literal
 from urllib.parse import urlsplit
 from weakref import WeakValueDictionary
 
+import anyio
 import httpx
 from fastapi import HTTPException, Request
 from sqlalchemy import delete, func, select, update
@@ -48,6 +49,7 @@ log = logging.getLogger("of-relay.leak_tracker")
 FLAG = "leak_tracker"
 KEY_SHAPE = re.compile(r"ltk_[A-Za-z0-9]{32,}")
 TIMEOUT = httpx.Timeout(10.0, connect=3.0)
+STREAM_CLEANUP_S = 1
 INLINE_TIMEOUT = httpx.Timeout(15.0, connect=3.0)
 INLINE_BUDGET_S = 20
 USER_DELETE_PENDING = "Leak watch deletes are still pending at the removal service; try again later"
@@ -261,10 +263,12 @@ def watch_acknowledged(r: httpx.Response, watch_id: str) -> bool:
 
 
 def gone(r: httpx.Response) -> bool:
-    if r.status_code != 410:
-        return False
+    return r.status_code == 410 and gone_body(r.content)
+
+
+def gone_body(raw: bytes) -> bool:
     try:
-        body = r.json()
+        body = json.loads(raw)
     except ValueError:
         return False
     return isinstance(body, dict) and body.get("error") == "watch_deleted"
@@ -323,13 +327,17 @@ async def open_stream(agency_user_id: str, key: str, path: str,
     try:
         r = await asyncio.wait_for(client.send(req, stream=True), timeout=TIMEOUT.read)
     except BaseException as e:
-        await client.aclose()
+        with anyio.move_on_after(STREAM_CLEANUP_S, shield=True):
+            await client.aclose()
         if isinstance(e, (httpx.HTTPError, TimeoutError)):
             raise Unreachable() from None
         raise
     if r.status_code == 401:
-        await r.aclose()
-        await client.aclose()
+        with anyio.move_on_after(STREAM_CLEANUP_S, shield=True):
+            try:
+                await r.aclose()
+            finally:
+                await client.aclose()
         await _invalidate_key(agency_user_id, key)
         raise KeyRefused()
     return client, r

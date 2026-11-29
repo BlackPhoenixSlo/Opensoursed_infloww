@@ -6,13 +6,15 @@ import type { FanOutResult } from "./fanOut";
 import { initMassForm, massMessageReducer, type MassForm } from "./massMessageReducer";
 import { massSendFrom, massSenders } from "./massSenders";
 
-type Row = { id: string; platform?: string | null };
+type Row = { id: string; platform?: string | null; live_check?: string[] };
 const of1: Row = { id: "of1", platform: "onlyfans" };
 const of2: Row = { id: "of2", platform: "onlyfans" };
 const legacy: Row = { id: "legacy" };
 const legacyNull: Row = { id: "legacyNull", platform: null };
 const fs1: Row = { id: "fs1", platform: "fansly" };
 const odd: Row = { id: "odd", platform: "mym" };
+const nova: Row = { id: "nova", platform: "fansly", live_check: ["send_mass_message"] };
+const cancelOnly: Row = { id: "cancelOnly", platform: "fansly", live_check: ["cancel_scheduled_mass_message"] };
 
 const ids = (rows: Row[]) => rows.map((r) => r.id);
 
@@ -24,6 +26,8 @@ describe("massSenders", () => {
     ["mixed list keeps only OnlyFans, in input order", [of2, fs1, legacy, of1], "onlyfans", ["of2", "legacy", "of1"]],
     ["Fansly Platform yields none while Fansly lacks mass_message", [fs1, of1, legacy], "fansly", []],
     ["empty list", [], "onlyfans", []],
+    ["a granted Fansly Creator is a Fansly sender, the ungranted ones are not", [fs1, nova, cancelOnly, of1], "fansly", ["nova"]],
+    ["a granted Fansly Creator is never an OnlyFans sender", [nova, of1], "onlyfans", ["of1"]],
   ])("%s", (_label, accounts, platform, want) => {
     expect(ids(massSenders(accounts, platform))).toEqual(want);
   });
@@ -46,16 +50,32 @@ describe("massSendFrom: the ids the confirm counts and the send POSTs", () => {
     ["a Creator whose Platform can't mass message is dropped", solo("fs1", { platform: "fansly" }), everyone, false, []],
     ["no account, no sender", solo("", { accountId: null }), everyone, true, []],
   ])("%s", (_n, form, isIncluded, accountMaySend, want) => {
-    expect(massSendFrom(form, roster, isIncluded, accountMaySend)).toEqual(want);
+    expect(massSendFrom(form, roster, isIncluded, accountMaySend, null)).toEqual(want);
   });
 });
 
-it.each([
-  ["unknown", []],
-  ["fansly", []],
-  ["onlyfans", ["of1", "of2"]],
-] as const)("forced launch with roster platform %s", (platform, expected) => {
+it.each<["unknown" | "fansly" | "onlyfans", Row | null, string[]]>([
+  ["unknown", null, []],
+  ["fansly", { id: "saved", platform: "fansly" }, []],
+  ["onlyfans", { id: "saved", platform: "onlyfans" }, ["of1", "of2"]],
+  ["onlyfans", null, []],
+])("forced launch with roster platform %s", (platform, row, expected) => {
   const form = { ...initMassForm("saved"), allModels: true };
   const resolved = massMessageReducer(form, { type: "launchPlatform", platform });
-  expect(massSendFrom(resolved, [of1, of2], () => true, true)).toEqual(expected);
+  expect(massSendFrom(resolved, [of1, of2], () => true, true, row)).toEqual(expected);
+});
+
+describe("forced launch checks the launch Creator's own row", () => {
+  const form = (id: string) => massMessageReducer(initMassForm(id), { type: "launchPlatform", platform: "fansly" });
+  it.each<[string, Row, string[]]>([
+    ["a granted Fansly Creator sends", nova, ["nova"]],
+    ["an ungranted Fansly Creator is refused", fs1, []],
+    ["a cancel-only grant is refused", cancelOnly, []],
+  ])("%s", (_n, row, want) => {
+    expect(massSendFrom(form(row.id), [of1, row], () => true, true, row)).toEqual(want);
+  });
+  it("an All-models forced launch of a granted Fansly Creator keeps only granted Fansly senders", () => {
+    const all = { ...form("nova"), allModels: true };
+    expect(massSendFrom(all, [of1, fs1, nova], () => true, true, nova)).toEqual(["nova"]);
+  });
 });

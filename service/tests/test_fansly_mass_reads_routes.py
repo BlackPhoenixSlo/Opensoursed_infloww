@@ -15,6 +15,7 @@ from datetime import datetime, timedelta  # noqa: E402
 from pathlib import Path  # noqa: E402
 from unittest.mock import patch  # noqa: E402
 
+from requests.exceptions import ReadTimeout  # noqa: E402
 from sqlalchemy import delete, select, update  # noqa: E402
 
 _ROOT = Path(__file__).resolve().parents[2]
@@ -49,6 +50,7 @@ POST = int(fansly_nova.SCHEDULED_POST)
 BROADCAST = 900539700124344901
 SCHEDULED_BROADCAST = int(fansly_nova.SCHEDULED_BROADCAST)
 OF_AID = "9999076"
+UNKNOWN_AID = "9999078"
 OF_QUEUE = 76001
 REFUSAL = "platform_lacks:unsend_mass_message"
 FAN = 900539700124344321
@@ -72,7 +74,7 @@ SHIM._request = _logged
 async def _seed_accounts() -> None:
     async with get_session() as s:
         s.add(User(id="owner-76", username="owner76", password="pw"))
-        for aid in (AID, OF_AID):
+        for aid in (AID, OF_AID, UNKNOWN_AID):
             s.add(Account(id=aid, nickname=aid))
             s.add(UserAccount(user_id="owner-76", account_id=aid))
             s.add(Fan(account_id=aid, fan_id=FAN))
@@ -81,6 +83,7 @@ async def _seed_accounts() -> None:
 asyncio.run(_seed_accounts())
 account_registry.save_meta(AID, {"id": AID, "nickname": "nova", "platform": "fansly"})
 account_registry.save_meta(OF_AID, {"id": OF_AID, "nickname": "of"})
+account_registry.save_meta(UNKNOWN_AID, {"id": UNKNOWN_AID, "platform": "unregistered"})
 
 
 async def _seed_bookkeeping(aid: str, queue_id: int, *, cached: bool) -> None:
@@ -258,6 +261,14 @@ def case_unknown_account_is_refused_before_any_request():
     assert spies == (0, 0, 0), spies
 
 
+def case_unknown_platform_is_refused_before_cached_broadcast_gate():
+    asyncio.run(_seed_bookkeeping(UNKNOWN_AID, BROADCAST, cached=True))
+    r, before, after, spies = _delete(UNKNOWN_AID, BROADCAST)
+    assert r.status_code == 501, (r.status_code, r.text)
+    assert r.json()["detail"] == "platform_unknown:unregistered", r.json()
+    assert SHIM.log == [] and after == before and spies == (0, 0, 0)
+
+
 STATS = ("GET", "/message/broadcast/stats")
 NOVA_NEWEST = "900539700124344801"
 NOVA_BOTH = [NOVA_NEWEST, "900539700124344800"]
@@ -316,6 +327,126 @@ def _stalled_stats(page_for):
     return patch.object(SHIM, "_request", _request)
 
 
+def case_nova_admin_cold_read_reports_malformed_upstream_history():
+    asyncio.run(_uncache_all(AID))
+    _restart()
+    with _stalled_stats(lambda _before: {}):
+        r = client.get("/admin/mass-messages", headers={"x-account-id": AID})
+    assert r.status_code == 502, (r.status_code, r.text)
+    assert "malformed page" in r.json()["detail"]["upstream_body"], r.json()
+
+
+def case_nova_admin_read_serves_cached_snapshot_when_upstream_fails():
+    asyncio.run(_uncache_all(AID))
+    _restart()
+    _admin("GET", AID, 30, 100)
+    _restart()
+    with _stalled_stats(lambda _before: {}):
+        body = _admin("GET", AID, 30, 100)
+        assert [i["id"] for i in body["items"]] == NOVA_BOTH, body
+        assert (body["hasMore"], body["incomplete"]) == (True, True), body
+        refresh = _admin("POST", AID, 30, 100)
+        assert refresh == {**body, "written": 0}, refresh
+
+
+def case_nova_admin_transport_timeout_uses_snapshot_or_returns_502():
+    def timeout(_before):
+        raise ReadTimeout("history timed out")
+
+    for method, suffix in (("GET", ""), ("POST", "/refresh")):
+        asyncio.run(_uncache_all(AID))
+        _restart()
+        with _stalled_stats(timeout):
+            r = client.request(method, "/admin/mass-messages" + suffix, headers={"x-account-id": AID})
+        assert r.status_code == 502, (method, r.status_code, r.text)
+        assert r.json()["detail"]["upstream_body"] == "history timed out", r.json()
+
+        _admin("GET", AID, 30, 100)
+        _restart()
+        with _stalled_stats(timeout):
+            body = _admin(method, AID, 30, 100)
+        assert [i["id"] for i in body["items"]] == NOVA_BOTH, body
+        assert body["hasMore"] and body["incomplete"], body
+        if method == "POST":
+            assert body["written"] == 0, body
+
+
+def case_nova_admin_routes_propagate_unexpected_history_errors():
+    _restart()
+
+    def broken_page(_before):
+        raise RuntimeError("unexpected history failure")
+
+    from fastapi.testclient import TestClient
+    failing_client = TestClient(server.app, raise_server_exceptions=False)
+    failing_client.cookies.update(client.cookies)
+    with _stalled_stats(broken_page):
+        for method, suffix in (("GET", ""), ("POST", "/refresh")):
+            r = failing_client.request(method, "/admin/mass-messages" + suffix,
+                                       headers={"x-account-id": AID})
+            assert r.status_code == 500, (method, r.status_code, r.text)
+
+
+def case_nova_admin_empty_walk_is_fresh_for_the_exact_window():
+    asyncio.run(_uncache_all(AID))
+    _restart()
+    with _stalled_stats(lambda _before: {"messages": []}):
+        for days_back, limit, calls in ((3, 100, 1), (3, 100, 0), (30, 100, 1),
+                                        (3, 50, 1), (3, 100, 0)):
+            body = _admin("GET", AID, days_back, limit)
+            assert SHIM.log == [STATS] * calls, (days_back, limit, SHIM.log)
+            assert body["items"] == [] and not body["hasMore"] and not body["incomplete"], body
+
+
+def case_nova_admin_rewalks_when_a_mass_run_starts_or_sends_after_an_empty_walk():
+    queue_id = BROADCAST + 100
+
+    async def mark_sent():
+        async with get_session() as s:
+            await s.execute(update(MassRun).where(
+                MassRun.account_id == AID, MassRun.queue_id == queue_id,
+            ).values(sent_at=datetime.utcnow()))
+
+    asyncio.run(_uncache_all(AID))
+    _restart()
+    with _stalled_stats(lambda _before: {"messages": []}):
+        _admin("GET", AID, 30, 100)
+        asyncio.run(_seed_bookkeeping(AID, queue_id, cached=False))
+        for update_run in (None, mark_sent):
+            if update_run is not None:
+                asyncio.run(update_run())
+            body = _admin("GET", AID, 30, 100)
+            assert SHIM.log == [STATS], SHIM.log
+            assert body["items"] == [], body
+            _admin("GET", AID, 30, 100)
+            assert not SHIM.log, SHIM.log
+
+
+def case_nova_admin_broad_walk_expires_even_after_a_narrow_refresh():
+    asyncio.run(_uncache_all(AID))
+    _restart()
+    with patch.object(mass_broadcast_cache, "monotonic", return_value=0):
+        _admin("GET", AID, 30, 100)
+    with patch.object(mass_broadcast_cache, "monotonic", return_value=mass_broadcast_cache.TTL_SECONDS):
+        _admin("POST", AID, 3, 100)
+        body = _admin("GET", AID, 30, 100)
+        assert SHIM.log == [STATS] * 2, SHIM.log
+        assert [i["id"] for i in body["items"]] == NOVA_BOTH, body
+        _admin("GET", AID, 3, 100)
+        assert SHIM.log == [], SHIM.log
+
+
+def case_nova_admin_limit_breaks_same_second_ties_by_descending_id():
+    asyncio.run(_uncache_all(AID))
+    _restart()
+    sample = _raw_request("GET", "/message/broadcast/stats", params={"before": "0"})["messages"][0]
+    rows = [{**sample, "id": row_id} for row_id in NOVA_BOTH]
+    with _stalled_stats(lambda before: {"messages": rows if before == "0" else []}):
+        _admin("POST", AID, 30, 100)
+        body = _admin("GET", AID, 30, 1)
+    assert [i["id"] for i in body["items"]] == [NOVA_NEWEST], body
+
+
 def case_nova_admin_read_on_a_repeated_cursor_answers_incomplete():
     asyncio.run(_uncache_all(AID))
     _restart()
@@ -353,11 +484,12 @@ class _OFHistory:
                            "text": f"of {i}"} for n, i in enumerate(OF_IDS)], "hasMore": False}
 
 
-async def _seed_of_cache(fetched_at: datetime) -> None:
+async def _seed_of_cache(fetched_at: datetime, *, tied: bool = False) -> None:
     async with get_session() as s:
-        for n, qid in enumerate(OF_IDS):
+        for n, qid in enumerate(reversed(OF_IDS) if tied else OF_IDS):
             s.add(MassBroadcastCache(account_id=OF_AID, queue_id=qid, body_text=f"of {qid}",
-                                     sent_at=datetime.utcnow() - timedelta(hours=n + 2), fetched_at=fetched_at))
+                                     sent_at=fetched_at if tied else datetime.utcnow() - timedelta(hours=n + 2),
+                                     fetched_at=fetched_at))
 
 
 async def _age_of_cache() -> None:
@@ -375,6 +507,15 @@ def _of_admin(of: _OFHistory) -> dict:
     assert [i["id"] for i in body["items"]] == OF_IDS, body
     assert all(type(i["id"]) is int for i in body["items"]), body
     return body
+
+
+def case_onlyfans_admin_limit_breaks_same_second_ties_by_descending_id():
+    asyncio.run(_uncache_all(OF_AID))
+    _restart()
+    asyncio.run(_seed_of_cache(datetime.utcnow(), tied=True))
+    r = client.get("/admin/mass-messages", headers={"x-account-id": OF_AID}, params={"limit": 1})
+    assert r.status_code == 200, (r.status_code, r.text)
+    assert [i["id"] for i in r.json()["items"]] == [max(OF_IDS)], r.json()
 
 
 def case_onlyfans_admin_read_keeps_int_ids_todays_staleness_and_no_flags_until_walked():

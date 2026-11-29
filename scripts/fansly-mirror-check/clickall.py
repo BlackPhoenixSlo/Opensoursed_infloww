@@ -1,11 +1,17 @@
 import json, multiprocessing as mp, os, re, subprocess, sys, time
+from pathlib import Path
 from urllib.parse import urlsplit
 from playwright.sync_api import sync_playwright
 from mocks import BASE, BUILT, Relay, href_of, is_state, mirror_frame, mirror_pages, new_context, sign_in
 HERE=os.path.dirname(os.path.abspath(__file__)); REPO=os.path.dirname(os.path.dirname(HERE))
 OUT=os.path.join(REPO,".scratch/fansly-mirror-check/clickall")
 VIEWPORTS={"desktop":{"viewport":{"width":1440,"height":900}},"phone":{"viewport":{"width":390,"height":844},"is_mobile":True,"has_touch":True}}
-MODAL=".cdk-overlay-container, .back-drop, [role=dialog], .modal-header, .modal-footer, .modal-content"
+WIRE = Path(REPO, "scripts/fansly-mirror/wire.mjs")
+MODAL = json.loads(subprocess.check_output([
+    "node", "--input-type=module", "--eval",
+    "const { MODAL } = await import(process.argv[1]); console.log(JSON.stringify(MODAL));",
+    WIRE.as_uri(),
+], text=True))
 RISKY=re.compile(r"\b(?:delete|remove|cancel subscription|unsend|send|post|publish|pay|withdraw|log ?out|sign ?out)\b", re.I)
 SETTLE_MS=600
 
@@ -67,12 +73,24 @@ SNAP="""() => { let n = 0, h = 0;
 def worker(jobs, results, claims, lock):
     failures=[]
     def fail(where, msg): failures.append(f"{where}: {msg}")
-    relay=Relay(fail); hits={"n":0}; ctxs={}
+    relay=Relay(fail); hits={"n":0}; ctxs={}; navigations={}
     def page_for(vp):
         if vp not in ctxs:
             ctx=new_context(b, relay, **VIEWPORTS[vp]); pg=ctx.new_page()
             ctx.on("page", lambda np: np is not pg and (hits.__setitem__("n", hits["n"]+1), np.close()))
-            pg.on("request", lambda r: r.is_navigation_request() and r.frame == pg.main_frame and hits.__setitem__("n", hits["n"]+1))
+            def started(request):
+                if request.is_navigation_request():
+                    navigations[request.frame] = (request, None)
+                    if request.frame == pg.main_frame:
+                        hits["n"] += 1
+
+            def finished(request):
+                response = request.response() if request.is_navigation_request() else None
+                if response and navigations.get(request.frame, (None,))[0] == request:
+                    navigations[request.frame] = (request, response)
+
+            pg.on("request", started)
+            pg.on("requestfinished", finished)
             pg.on("filechooser", lambda fc: hits.__setitem__("n", hits["n"]+1))
             pg.on("dialog", lambda d: (hits.__setitem__("n", hits["n"]+1), d.dismiss()))
             sign_in(pg, f"{href_of('home/index')}?creator=fa1"); ctxs[vp]=pg
@@ -119,21 +137,31 @@ def worker(jobs, results, claims, lock):
                 claims[claim]=1
             top=pg.url.split("#")[0]
             if vp=="desktop": pg.mouse.move(at["x"], at["y"]); pg.wait_for_timeout(120)
-            try: before=fr.evaluate(SNAP)
-            except Exception: before=None
-            n0=hits["n"]
             try:
+                before=fr.evaluate(SNAP)
+                n0=hits["n"]
+                navigations.clear()
                 if vp=="phone": pg.touchscreen.tap(at["x"], at["y"])
                 else: pg.mouse.click(at["x"], at["y"])
-            except Exception as e: rows.append({**row,"result":"error","why":str(e).splitlines()[0][:120]}); stale=True; continue
-            alive=False; end=time.time()+SETTLE_MS/1000
-            while time.time()<end and not alive:
-                pg.wait_for_timeout(100)
-                try: alive=hits["n"]!=n0 or pg.url.split("#")[0]!=top or fr.evaluate(SNAP)!=before
-                except Exception: alive=True
-            if not alive and c["select"]: alive=True
+                alive=False; end=time.time()+SETTLE_MS/1000
+                while time.time()<end and (row["modal"] or not alive):
+                    pg.wait_for_timeout(100)
+                    navigation = (navigations.get(pg.main_frame) or navigations.get(fr)) if row["modal"] else None
+                    if navigation:
+                        request, response = navigation
+                        alive = (response is not None and response.status < 400
+                                 and request.redirected_to is None
+                                 and request.frame.url.split("#")[0] == response.url)
+                    elif not alive:
+                        alive=hits["n"]!=n0 or pg.url.split("#")[0]!=top or fr.evaluate(SNAP)!=before
+            except Exception as e:
+                why = str(e).partition("\n")[0] or type(e).__name__
+                rows.append({**row,"result":"error","why":why[:120]})
+                stale=True
+                continue
+            if not alive and c["select"] and not navigation: alive=True
             rows.append({**row,"result":"alive" if alive else "dead"})
-            if alive: stale=True
+            if alive or navigation: stale=True
             if vp=="desktop": pg.mouse.move(0, 0)
         return rows
     with sync_playwright() as p:
@@ -159,6 +187,21 @@ def scrub(rows, capture, plan):
         if part=="label": r["label"]="[redacted]"
         else: r["signature"]="[redacted]"
     return len(hits)
+
+def strict_state_failures(rows, viewports):
+    failures = []
+    clicked = set()
+    for row in rows:
+        if not is_state(row["page"]):
+            continue
+        result = row["result"]
+        if row.get("modal") and result in ("alive", "dead"):
+            clicked.add(row["viewport"])
+        if result in ("error", "no-frame") or (row.get("modal") and result in ("dead", "gone", "unreachable")):
+            failures.append(f'{row["viewport"]} {row["page"]} {row["signature"]} {row["label"]}: {result}')
+    failures.extend(f"{vp}: no State modal controls clicked" for vp in viewports if vp not in clicked)
+    return failures
+
 
 def main():
     args=sys.argv[1:]
@@ -189,6 +232,7 @@ def main():
         if "done" in r: print(f"[{done}/{len(work)} {round(time.time()-t0)}s] {r['done']}: {sum(x['result']=='alive' for x in r['rows'])} alive, {sum(x['result']=='dead' for x in r['rows'])} dead ({r['secs']}s)", flush=True)
     for pr in procs: pr.join()
     masked=scrub(rows, capture, plan)
+    if strict: failures.extend(strict_state_failures(rows, vps))
     counted=[r for r in rows if r["result"] in ("alive","dead","skipped-risky")]
     alive, dead, skipped=(sum(r["result"]==k for r in counted) for k in ("alive","dead","skipped-risky"))
     other={k: sum(r["result"]==k for r in rows) for k in ("unreachable","gone","error","no-frame")}
@@ -206,6 +250,6 @@ def main():
     print(f"dead in State modals: {len(bad)}")
     for r in bad: print(f"dead in a State's modal: {r['viewport']} {r['page']} {r['signature']} {r['label']}")
     for m in failures: print("FAIL:", m)
-    if failures or (strict and bad): sys.exit(1)
+    if failures: sys.exit(1)
 
 if __name__=="__main__": main()

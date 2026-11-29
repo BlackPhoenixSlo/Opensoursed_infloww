@@ -1623,10 +1623,10 @@ class FanslyShimClient(VaultMixin, FanslyClient):
                 if needle in row["text"].casefold():
                     rows.setdefault(row["id"], row)
             cursor = str(page[-1]["id"])
-            if older or len(rows) > offset + limit:
+            if older:
                 break
-            if cursor in used or len(used) >= self._BROADCAST_PAGES:
-                incomplete = True
+            incomplete = cursor in used or len(used) >= self._BROADCAST_PAGES
+            if incomplete or len(rows) > offset + limit:
                 break
         log.info("fansly: broadcast stats walk, %d pages, skipped type=%d attachments=%d window=%d%s",
                  len(used), skips["type"], skips["attachments"], skips["window"], " (incomplete)" if incomplete else "")
