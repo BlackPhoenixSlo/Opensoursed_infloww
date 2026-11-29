@@ -104,7 +104,8 @@ export function roundRobin<T>(items: T[], keyOf: (item: T) => string): T[][] {
 
 export function stripTiles(rows: Leak[], names: Record<string, string>, now: Date, tz: string): Tile[] {
   const shown = rows.filter((l) => l.preview != null && l.account_id && l.account_id in names).sort(newestSeen);
-  return roundRobin(shown, (l) => l.account_id!).flat().slice(0, STRIP_MAX)
+  const rounds = roundRobin(shown, (l) => l.account_id!);
+  return rounds.flat().slice(0, Math.max(STRIP_MAX, rounds[0]?.length ?? 0))
     .map((l) => ({ ...tile(l, l.account_id!, now, tz), creator: names[l.account_id!] }));
 }
 

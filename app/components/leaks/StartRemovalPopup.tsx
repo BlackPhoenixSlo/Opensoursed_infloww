@@ -129,7 +129,8 @@ function TopLeak({ leak, creatorId, scopeAccountId, previews }: {
         <span className="shrink-0 text-[14px] font-medium text-fg">Top Leak, before and after</span>
         <span className="ml-auto min-w-0 truncate text-[12px] text-muted">{slide.site}</span>
       </div>
-      <RemovalSlider leak={slide} also={second} accountId={creatorId} scopeAccountId={scopeAccountId} caption="Drag to compare: live today, then removed" />
+      <RemovalSlider variant="top" leak={slide} also={second} accountId={creatorId} scopeAccountId={scopeAccountId}
+        caption="Drag to compare: live today, then removed" />
     </section>
   );
 }

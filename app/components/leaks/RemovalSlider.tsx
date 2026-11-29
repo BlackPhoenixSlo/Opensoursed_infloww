@@ -12,7 +12,7 @@ import { LEAK_KIND_ICON, Pill } from "./LeakList";
 import { PREVIEW_LABEL } from "./leakPreview";
 import { ThumbImage, useThumb } from "./LeakPreviewTiles";
 import { dayLabel, viewerZone } from "./leakView";
-import { SLIDER_START, SLIDER_STEP, sliderText, type SlideLeak } from "./removalCompare";
+import { SLIDER_LIVE, SLIDER_START, SLIDER_STEP, sliderText, type SlideLeak } from "./removalCompare";
 
 const TAG = "absolute bottom-2 rounded-[5px] px-1.5 py-0.5 text-[11px] font-bold text-white";
 
@@ -34,17 +34,13 @@ function LivePage({ leak, also, accountId, scopeAccountId }: {
   return (
     <div className="absolute inset-0 flex flex-col bg-[#121212] text-white">
       <div className="flex h-8 shrink-0 items-center gap-2 bg-[#1d1d1d] px-3 text-[12px]">
-        <span className="truncate font-bold text-[#ff4f8b]">{leak.site}</span>
+        <Icon className="h-3.5 w-3.5 shrink-0 text-[#ff4f8b]" aria-hidden />
+        <span className="shrink-0 font-bold text-[#ff4f8b]">{leak.site}</span>
+        <span className="min-w-0 truncate text-white/70">{leak.title}</span>
       </div>
-      <div className="flex min-h-0 flex-1 flex-col gap-2 p-3">
-        <div className="flex min-w-0 items-center gap-2">
-          <span className="grid h-8 w-8 shrink-0 place-items-center rounded-full border-2 border-[#ff4f8b] bg-[#2a2a2a]"><Icon className="h-4 w-4" aria-hidden /></span>
-          <span className="min-w-0 truncate text-[13px] font-bold">{leak.title}</span>
-        </div>
-        <div className="flex min-h-0 flex-1 gap-2">
-          <LiveThumb leak={leak} accountId={accountId} scopeAccountId={scopeAccountId} />
-          {also && <LiveThumb leak={also} accountId={accountId} scopeAccountId={scopeAccountId} />}
-        </div>
+      <div className="flex min-h-0 flex-1 gap-1.5 p-1.5">
+        <LiveThumb leak={leak} accountId={accountId} scopeAccountId={scopeAccountId} />
+        {also && <LiveThumb leak={also} accountId={accountId} scopeAccountId={scopeAccountId} />}
       </div>
     </div>
   );
@@ -60,21 +56,28 @@ function RemovedPage({ site }: { site: string }) {
   );
 }
 
-export function RemovalSlider({ leak, also, accountId, scopeAccountId, caption, className }: {
-  leak: SlideLeak; also?: SlideLeak; accountId: string; scopeAccountId: string | null; caption: string; className?: string;
+export function RemovalSlider({ variant, leak, also, accountId, scopeAccountId, caption, className }: {
+  variant: "top" | "gone"; leak: SlideLeak; also?: SlideLeak; accountId: string; scopeAccountId: string | null; caption: string;
+  className?: string;
 }) {
-  const [pos, setPos] = useState(SLIDER_START);
+  const top = variant === "top";
+  const [pos, setPos] = useState(top ? SLIDER_LIVE : SLIDER_START);
   const removed = pos === 0;
+  const at = `clamp(18px, ${pos}%, calc(100% - 18px))`;
   return (
     <div className={className}>
-      <div className="relative h-[220px] overflow-hidden rounded-[10px] border border-border select-none" style={{ touchAction: "pan-y" }}>
+      <div className={cn("relative overflow-hidden rounded-[10px] border border-border select-none", top ? "h-[340px] max-md:h-[280px]" : "h-[220px]")}
+        style={{ touchAction: "pan-y" }}>
         <LivePage leak={leak} also={also} accountId={accountId} scopeAccountId={scopeAccountId} />
         <div className="absolute inset-0" style={{ clipPath: `inset(0 0 0 ${pos}%)` }}><RemovedPage site={leak.site} /></div>
         {pos > 0 && <span className={cn(TAG, "left-2 bg-err")}>Live</span>}
-        {pos < 100 && <span className={cn(TAG, "right-2 bg-ok")}>Removed</span>}
-        <span aria-hidden="true" className="pointer-events-none absolute inset-y-0 w-0.5 -translate-x-1/2 bg-accent" style={{ left: `${pos}%` }} />
+        {pos < 100 ? <span className={cn(TAG, "right-2 bg-ok")}>Removed</span>
+          : <span aria-hidden="true" className="pointer-events-none absolute top-1/2 right-12 flex -translate-y-1/2 items-center gap-0.5 rounded-[5px] bg-black/70 px-1.5 py-0.5 text-[11px] font-bold text-white">
+            <ChevronLeft className="h-3 w-3" />Drag to see removed
+          </span>}
+        <span aria-hidden="true" className="pointer-events-none absolute inset-y-0 w-0.5 -translate-x-1/2 bg-accent" style={{ left: at }} />
         <span aria-hidden="true" className="pointer-events-none absolute top-1/2 grid h-9 w-9 -translate-x-1/2 -translate-y-1/2 place-items-center rounded-full bg-accent text-white shadow-md"
-          style={{ left: `${pos}%` }}>
+          style={{ left: at }}>
           <span className="flex"><ChevronLeft className="-mr-1 h-4 w-4" /><ChevronRight className="-ml-1 h-4 w-4" /></span>
         </span>
         <input type="range" min={0} max={100} step={SLIDER_STEP} value={pos} onChange={(e) => setPos(Number(e.target.value))}
@@ -118,7 +121,7 @@ export function GoneLeaks({ leaks, accountId, scopeAccountId }: {
                 <Pill pill="gone" />
                 {day && <span className="ml-auto shrink-0 text-[12px] text-muted">Gone {day}</span>}
               </div>
-              <RemovalSlider leak={l} accountId={accountId} scopeAccountId={scopeAccountId} caption="Drag to compare" />
+              <RemovalSlider variant="gone" leak={l} accountId={accountId} scopeAccountId={scopeAccountId} caption="Drag to compare" />
             </li>
           );
         })}

@@ -5,6 +5,7 @@ import type { Leak, LeakPill } from "./leakView";
 import type { Removal } from "./removalOffer";
 
 export const SLIDER_START = 50;
+export const SLIDER_LIVE = 100;
 export const SLIDER_STEP = 10;
 export const GONE_MAX = 4;
 

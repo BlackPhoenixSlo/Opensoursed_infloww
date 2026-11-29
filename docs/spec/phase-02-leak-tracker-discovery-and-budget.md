@@ -142,7 +142,7 @@ In the CRM:
 - `tracker_judge.admit_hit(watch, hit) -> Leak | PendingHit | None` and `judge_pending(day)`.
 - `tracker usage --since YYYY-MM-DD [--tenant T]`, `tracker caps global --daily-loads N --daily-judge N`, `tracker caps tenant T --month-loads N`. The Creator cap stays Phase 1's `tenant cap <tenant_id> <n>` (`tenants.creators_max`).
 - Relay: no new route. Phase 1's `GET /setup` passes through `accepting_new`, `creators_max` and `creators_used` from `/v1/me`; the roster and drill-in reads pass through `today` and `lanes`. Phase 1's `PUT /watches/{account_id}` keeps `{synced}` and adds `admission: "waitlist" | "creator_cap" | null` and `creators_max?`, answering 200 after it saves the `leak_watch` row.
-- Relay: Phase 1's `GET /all` takes `preview=1`: it calls `/v1/leaks` with the same grant-filtered `watch_id` set plus `preview_only=1` and `limit=200` (the client spreads the strip across Creators), and answers 404 with the previews switch off (story 58).
+- Relay: Phase 1's `GET /all` takes `preview=1`: it calls `/v1/leaks` once per grant-filtered `watch_id` (4 at a time, one 10 s deadline overall) with `preview_only=1` and `limit=24` (the client's strip cap), so every Creator with a preview reaches the strip; a Creator whose call fails or misses the deadline drops out and marks the strip stale, a deleted watch drops out without it, all failing reads as unavailable. The client round-robins the strip across Creators, at least one tile each. It answers 404 with the previews switch off (story 58).
 - Relay: `GET /admin/leaks/watches/{account_id}/leaks/{leak_id}/thumb` (stories 50-55, 58).
   - The four Tracker gates, the path rule, `runtime_switches.on("LEAK_TRACKER_PREVIEWS")` (`off_only`, default off) and the local `leak_watch` row, all checked before any egress; 404 otherwise. No URL parameter (the `vault_poster` precedent).
   - Calls the Tracker route below, never the read cache. Streams and stores nothing. Sets its own `Content-Type` (only `image/jpeg`, `image/png`, `image/webp` or `image/gif`), `X-Content-Type-Options: nosniff` and `Cache-Control: no-store` on every status.
@@ -303,7 +303,7 @@ Seams, by public interface. Nothing is added to `service/` for tests, and no rea
   - Demo: Phase 1's `demo/tests/test_leak_tracker_off.py` stays green (tracker off, every `/admin/leaks` route 404, the new write routes locked, no egress), run explicitly in Acceptance.
 - **CRM relay seam, previews.** File: `service/tests/test_leak_previews.py`, same setup. Cases:
   - previews switch off → `preview: null` on every read and the thumb route 404 with no call to the fake;
-  - `/all?preview=1` sends only the session's granted `watch_id`s with `preview_only=1` and `limit=200`, and answers 404 with the switch off;
+  - `/all?preview=1` sends one call per granted `watch_id` with `preview_only=1` and the per-Creator `limit`, and answers 404 with the switch off;
   - wrong Agency, same Agency without the Creator grant, a custom role without the Leaks page, a deleted local row → 404 with no call to the fake;
   - a fake answering 401 marks the key invalid, 410 drops the watch, both 404 to the browser;
   - an upstream `image/svg+xml` or `text/html` → 404; every response, error included, carries `no-store` and `nosniff`;

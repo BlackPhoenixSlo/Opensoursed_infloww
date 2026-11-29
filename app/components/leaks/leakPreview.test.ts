@@ -130,6 +130,15 @@ describe("stripTiles", () => {
     expect(tiles.map((t) => t.leakId)).toEqual([...round(0), ...round(1), ...round(2).slice(0, 4)]);
   });
 
+  it.each([15, 30])("every one of %s Creators gets a tile, past STRIP_MAX when needed", (n) => {
+    const many = Object.fromEntries(Array.from({ length: n }, (_, i) => [`acc-${i}`, `Creator ${i}`]));
+    const rows = Array.from({ length: n }, (_, c) => Array.from({ length: c === 0 ? 30 : 2 }, (_, k) =>
+      media(`c${c}n${k}`, new Date(Date.UTC(2026, 10, 25, 0, c, k)).toISOString(), undefined, { account_id: `acc-${c}` }))).flat();
+    const tiles = stripTiles(rows, many, NOW, TZ);
+    expect(tiles).toHaveLength(Math.max(STRIP_MAX, n));
+    expect(new Set(tiles.map((t) => t.creator))).toEqual(new Set(Object.values(many)));
+  });
+
   it("drops rows with no preview, no account or a Creator not in view", () => {
     const rows = [
       media("ok", "2026-11-27T00:00:00Z", undefined, { account_id: "acc-a" }),

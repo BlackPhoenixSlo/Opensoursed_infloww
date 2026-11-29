@@ -7,7 +7,7 @@ from contextlib import nullcontext
 from datetime import datetime, timedelta, timezone
 from functools import partial
 from http import HTTPStatus
-from typing import Any, Callable
+from typing import Any, Callable, Literal
 from urllib.parse import unquote, urlencode, urlsplit
 
 import anyio
@@ -306,7 +306,9 @@ async def get_roster(request: Request) -> dict[str, Any]:
 
 
 PAGE = 100
-STRIP = 200
+STRIP_EACH = 24
+STRIP_CALLS = 4
+STRIP_FOR_S = leak_tracker.TIMEOUT.read
 CURSOR_MAX = 512
 PILLS = frozenset({"live", "cached", "gone", "listed", "not_checked"})
 LEAK_TEXT = ("leak_id", "leak_site", "kind", "title", "first_seen_at")
@@ -489,6 +491,35 @@ async def _leaks(g: leak_tracker.Gates, path: str, parse: Callable[[Any], Any], 
     return PENDING_LEAKS
 
 
+async def _strip(g: leak_tracker.Gates, watch_ids: list[str]) -> dict[str, Any]:
+    gate = asyncio.Semaphore(STRIP_CALLS)
+
+    async def one(watch_id: str) -> leak_tracker.Copy | None | Literal["gone"]:
+        async with gate:
+            try:
+                return await _read_or_none(g, f"/v1/leaks?{_query([watch_id], None, preview=True, limit=STRIP_EACH)}",
+                                           partial(_page, extra=("watch_id",), events=False, watch_id=watch_id, preview=True))
+            except leak_tracker.Gone:
+                await leak_tracker.forget_watch(g.ctx.agency_user_id, watch_id)
+                return "gone"
+
+    tasks = [asyncio.create_task(one(w)) for w in watch_ids]
+    try:
+        done, _ = await asyncio.wait(tasks, timeout=STRIP_FOR_S)
+    finally:
+        for t in tasks:
+            t.cancel()
+    if errors := [e for t in done if (e := t.exception())]:
+        raise errors[0]
+    answers = [t.result() if t in done else None for t in tasks]
+    got = [c for c in answers if isinstance(c, leak_tracker.Copy)]
+    failed = answers.count(None)
+    if failed and not got:
+        return PENDING_LEAKS
+    return {"leaks": [x for c in got for x in c.body["leaks"]], "next_cursor": None,
+            "stale": bool(failed) or any(c.stale for c in got), "fetched_at": min((c.fetched_at for c in got), default=None)}
+
+
 @router.get("/all")
 async def get_all(request: Request, cursor: str | None = None, preview: bool = False) -> dict[str, Any]:
     g = await leak_tracker.require_gates(request, need_key=True)
@@ -509,7 +540,7 @@ async def get_all(request: Request, cursor: str | None = None, preview: bool = F
         if (credential := await leak_tracker.verified_key(agency, session=s)) is None or credential[0] != g.key:
             raise HTTPException(status_code=503, detail="Reconnect the removal service to read these Leaks")
     if preview:
-        page = {**await _leaks(g, f"/v1/leaks?{_query(sorted(accounts), None, preview=True, limit=STRIP)}", _all_page, None), "next_cursor": None}
+        page = await _strip(g, sorted(accounts))
     else:
         page = await _leaks(g, f"/v1/leaks?{_query(sorted(accounts), cursor)}", _all_page, cursor)
     if page["leaks"] is not None:

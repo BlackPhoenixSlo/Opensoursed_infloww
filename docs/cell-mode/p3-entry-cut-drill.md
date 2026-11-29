@@ -106,9 +106,95 @@ After wave 1, the old relay keeps running for the wave-2 accounts. If someone re
 
 Wave-2 preflight now refuses (`relogged:`) a source folder or root `session_<id>.json` whose account already lives in an open Cell. That case is pytest-proven only (`test_wave2_refuses_a_canary_relogged_on_the_source`, measured). It bounds the damage to the time between the re-login and wave 2; the relay still works the canary until then (inferred).
 
+## Ticket 60: real DB copy on the AE box (2026-11-29)
+
+Same drill, real data. Labels as above. Accounts are counted, never named.
+
+**Setup.**
+- Copy of the newest hourly backup (11-29 08:04Z, 9.9 GB, integrity ok). `drill_prep_real.py` (`box-runner/prep-real.sh`, `--network none`):
+  - strips secrets: LLM keys, proxies, cookies, push subs, owner/invite/share/domain tokens, totp;
+  - replaces passwords with drill needles;
+  - plants the fixtures 59's synth plants, via the shared `plant()`;
+  - runs `fleet.py entry-cut --offline`.
+- 22 accounts:
+  - K = 6 canaries (ticket 120's list B) → s02 in wave 1;
+  - W = 16 → s03 in wave 2;
+  - Employees: 9 real + 1 planted.
+- Runs on the box:
+  - `box-runner/run-on-box.sh a|b`, under `aso-box-run.sh` (lock, 15 s monitor, LIVE-HOLD);
+  - all containers under `aso.slice`;
+  - box capped at 8 GB / 3 CPU, or 2 CPU via `OI_DRILL_BOX_CPUS`;
+  - Part B runner has no docker socket.
+- Laptop knobs (`OI_DRILL_*`) are unset, so 59's run is unchanged.
+- `executor_owned` now skips deactivated accounts. This is the product rule; the real copy has some.
+
+**Synthetic baseline on the box (measured).** A 26/26 green in 248 s; B 14/14 green in 176 s.
+
+**Grey time, wave 1 (measured, n=5, `--timing`, journal `live` − `stop.at`).**
+
+| | min | max |
+|---|---|---|
+| grey | 621.6 s | 668.5 s |
+| stage | 340.0 s | 371.0 s |
+| hash | 130.8 s | 158.8 s |
+| copy | 51.1 s | 55.9 s |
+| verify | 48.1 s | 54.8 s |
+| boot | 20.0 s | 21.4 s |
+
+- Old relay restart after wave 1:
+  - `docker start` → `/livez`: 0.3–0.4 s (measured, n=5);
+  - the source is down 183–216 s of the window (measured), because the fence comes early.
+- Real Cell boot → `/livez` in Part B: s01 6.0 s, s02 6.0 s, s03 6.5 s (measured, n=1).
+- **ASSUMPTION grey ≤15 min:**
+  - Confirmed for wave 1: about 10.5–11 min. That is an upper bound (inferred): the 3-CPU cap covers the whole nested tree, and standins skip the WAL checkpoint.
+  - Not confirmed for wave 2 (16 accounts, the bulk of the data): every `--timing` run hit the box's load rail (load1 > 5, peak 5.25) 75–150 s after the wave-2 stop, in `hash`. That holds with the box at 2 CPU too (n=4).
+  - Wave-2 grey is therefore **not measurable within R12 on this single KVM8**. This is an accepted single-box limit (owner stand-in 2026-11-29).
+  - Wave-2 scale (inferred, from wave-1 step rates): hash and stage scale with the bytes moved, so wave 2 may exceed 15 min (guess). Ticket 120 must time wave 2 on its own box or plan a longer window.
+
+**Agency totals (measured; Part B baseline and the no-field-allowlist run; frozen DBs after backfill/verify, before boots).**
+- Source = union of Cells:
+  - messages: ≈3.5 M, equal exactly;
+  - sales: `transactions.net_cents`, status cleared or pending; equal to the cent, sum not published;
+  - Employees (distinct chatters): 10.
+- Per-account own_data checksums: 22/22 equal.
+
+**Mutants on the real copy.**
+
+| mutant | part | result |
+|---|---|---|
+| no-root-session-check | A | CAUGHT (root_session_refused) |
+| canary-folder-left | A | CAUGHT (w1_folders_out, w1_k_source_silent) |
+| open-before-fence | A | CAUGHT (open_needs_fence) |
+| no-source-fence | A | CAUGHT (old_relay_back_silent) |
+| no-field-allowlist | B | CAUGHT (no_secrets) |
+| no-reservations | B | CAUGHT (reservation_409, b_verify) |
+| no-move-aside | A | not run to the end: load rail ×2 in wave 2 |
+| session-files-only | B | not run to the end: io rail ×2 at the source checksum |
+| no-executor-filter | B | not run to the end: io rail ×2 |
+| no-read-intersect | B | not run to the end: io rail ×2 |
+
+- All 10 are CAUGHT on synthetic data (59 table above).
+- The real-copy box stays open: 6/10 CAUGHT, 4 stopped by the rails, 0 NOT CAUGHT.
+- Part B on real data reads about 10 GB per stage, checksum and verify pass. That pushes io pressure past 40 even when paced with `OI_DRILL_PACE_IO`, which waits for host io < 15 and load1 < 3 before each heavy step (measured).
+
+**0 traffic outside the internal network (measured, every run).**
+- `aso-60-net` reports `Internal: true` before and after each run.
+- `aso-box-run.sh probe` returns egress-closed before any relay boots.
+- Relays reach OF only via FakeOF on loopback.
+
+**Box impact (measured, 1,338 monitor samples across all p3 runs).**
+- Live site response max 0.16 s.
+- ae-relay CPU max 135 %.
+- io avg10 max 49.9, load1 max 5.28.
+- Trips: 12 io, 6 load, 2 wall cap; each killed the aso-60 run only.
+
+Cleanup: aso-60 containers, images, network, offline tree and evidence with account ids removed; monitor CSVs kept in `/root/aso-test/logs/`; the 11-29 copy stays in `/root/aso-test/db/` for 120 (canary pre-check) and 95.
+
+Note for 120: a real cut on a single KVM8 drives load and io close to the R12 rails while the live relay runs (inferred). Schedule it in a quiet hour, or move the copy/hash off the live disk.
+
 ## Not proven
 
-- A real DB copy: ticket 60, owner hands it over and runs `--from`.
+- Wave-2 grey on real data, and the 4 unfinished real-copy mutants above (box rails, single KVM8).
 - AE waves of 120 and 77 accounts (owner-run).
 - Load or scale.
 - Real TLS and Traefik.

@@ -9,13 +9,19 @@ import json  # noqa: E402
 import logging  # noqa: E402
 import os  # noqa: E402
 import struct  # noqa: E402
+import time  # noqa: E402
 import tracemalloc  # noqa: E402
 import zlib  # noqa: E402
 from contextlib import contextmanager  # noqa: E402
+from datetime import datetime  # noqa: E402
 
 import httpx  # noqa: E402
+from sqlalchemy import delete, select  # noqa: E402
 
+import leak_tracker  # noqa: E402
 import leak_tracker_api  # noqa: E402
+from db.engine import get_session  # noqa: E402
+from db.models import Account, LeakWatch, UserAccount  # noqa: E402
 
 from test_leak_tracker_api import (  # noqa: E402
     CHATTER_A, CREATOR, EMP_A, ERR_401, FANSLY, IDS, KEY_1, MIA_W, OWNER_A, ROWAN_W, SCOPED, SECOND, TRACKER, _connect, _golden, _live,
@@ -398,25 +404,153 @@ def case_an_upstream_401_marks_the_key_invalid_and_a_410_drops_the_watch_both_40
     assert MIA_W in [w.watch_id for w in _watches()], "an unreadable 410 keeps the watch"
 
 
-def case_the_strip_sends_only_granted_watches_with_preview_only_and_limit_200():
+ROWAN_ROW = {**PREVIEW_ONLY["response"]["leaks"][0], "watch_id": ROWAN_W, "leak_id": "rowan_preview"}
+
+
+def _per_watch(t, answers: dict) -> None:
+    real = t.handler
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        (watch,) = request.url.params.get_list("watch_id") or [None]
+        answer = answers.get(watch)
+        if request.url.path != "/v1/leaks" or answer is None:
+            return real(request)
+        t.calls.append(request)
+        if isinstance(answer, Exception):
+            raise answer
+        if "wait" in answer:
+            return answer["wait"]()
+        return httpx.Response(answer.get("status", 200), json=answer["body"])
+    t.handler = handler
+
+
+def _rows(*leaks) -> dict:
+    return {"body": {"leaks": list(leaks), "next_cursor": None}}
+
+
+def case_the_strip_reads_each_granted_watch_with_preview_only_so_every_creator_shows():
     _connect(TEAM_LEADER)
     with _tracker() as t, _live({}), _previews(None):
         _enrol_two(t)
-        t.routes["/v1/leaks"] = {**PREVIEW_ONLY, "path": "/v1/leaks"}
+        _per_watch(t, {MIA_W: _rows(PREVIEW_ONLY["response"]["leaks"][0]), ROWAN_W: _rows(ROWAN_ROW)})
+        calls = len(t.calls)
         body = OWNER_A.get("/admin/leaks/all", params={"preview": 1})
+        owner_urls = [str(c.url) for c in t.calls[calls:]]
         scoped = SCOPED.get("/admin/leaks/all", params={"preview": 1})
         urls = _gets(t)
         paged = OWNER_A.get("/admin/leaks/all", params={"preview": 1, "cursor": "c2"})
         assert _gets(t) == urls, "preview plus cursor makes no call"
     assert paged.status_code == 422, paged.text
     assert body.status_code == 200 and scoped.status_code == 200, (body.text, scoped.text)
-    owner_q, scoped_q = (httpx.URL(u).params for u in urls)
-    assert owner_q.get_list("watch_id") == sorted([MIA_W, ROWAN_W]), owner_q
-    assert (scoped_q.get_list("watch_id"), scoped_q.get("preview_only"), scoped_q.get("limit")) == ([MIA_W], "1", "200")
-    assert TRACKER + PREVIEW_ONLY["path"].replace("limit=12", "limit=200") in urls, urls
+    qs = [httpx.URL(u).params for u in owner_urls]
+    assert sorted(q.get("watch_id") for q in qs) == sorted([MIA_W, ROWAN_W]), owner_urls
+    assert all((len(q.get_list("watch_id")), q.get("preview_only"), q.get("limit")) == (1, "1", "24") for q in qs), owner_urls
+    assert sorted((x["leak_id"], x["account_id"]) for x in body.json()["leaks"]) == sorted(
+        [(LEAK_ID, CREATOR), ("rowan_preview", SECOND)]), body.json()
+    assert body.json()["next_cursor"] is None and body.json()["stale"] is False
+    scoped_q = httpx.URL(urls[-1]).params
+    assert (scoped_q.get_list("watch_id"), scoped_q.get("preview_only"), scoped_q.get("limit")) == ([MIA_W], "1", "24")
     (leak,) = scoped.json()["leaks"]
     assert (leak["leak_id"], leak["account_id"], leak["preview"]) == (LEAK_ID, CREATOR, MEDIA["preview"]), leak
     assert "watch_id" not in leak and scoped.json()["next_cursor"] is None
+
+
+def _strip_with(answers: dict, clear: bool = True):
+    _connect()
+    if clear:
+        leak_tracker.drop_copies(IDS["agency_a_owner"])
+    with _tracker() as t, _live({}), _previews(None):
+        _enrol_two(t)
+        _per_watch(t, answers)
+        calls = len(t.calls)
+        r = OWNER_A.get("/admin/leaks/all", params={"preview": 1})
+        return r, t.calls[calls:]
+
+
+def case_one_failed_creator_drops_out_of_the_strip_and_marks_it_stale():
+    mia = _rows(PREVIEW_ONLY["response"]["leaks"][0])
+    for broken in (httpx.ConnectError("x"), {"body": {"leaks": "nope"}}, _rows({**ROWAN_ROW, "watch_id": MIA_W})):
+        r, _ = _strip_with({MIA_W: mia, ROWAN_W: broken})
+        assert r.status_code == 200, (broken, r.text)
+        assert [x["account_id"] for x in r.json()["leaks"]] == [CREATOR] and r.json()["stale"] is True, (broken, r.json())
+    r, _ = _strip_with({MIA_W: httpx.ConnectError("x"), ROWAN_W: {"body": {"leaks": "nope"}}})
+    assert (r.status_code, r.json()["leaks"]) == (200, None), r.text
+
+
+def case_a_deleted_watch_drops_out_of_the_strip_without_marking_it_stale():
+    r, _ = _strip_with({MIA_W: _rows(PREVIEW_ONLY["response"]["leaks"][0]),
+                        ROWAN_W: {"status": 410, "body": {"error": "watch_deleted"}}})
+    assert r.status_code == 200, r.text
+    assert [x["account_id"] for x in r.json()["leaks"]] == [CREATOR] and r.json()["stale"] is False, r.json()
+    assert ROWAN_W not in [w.watch_id for w in _watches()], "a 410 drops the local watch"
+
+
+def case_a_hung_creator_is_cut_at_the_strip_deadline_and_marks_it_stale():
+    async def hang():
+        await asyncio.sleep(5)
+        return httpx.Response(200, json={"leaks": [], "next_cursor": None})
+
+    saved, leak_tracker_api.STRIP_FOR_S = leak_tracker_api.STRIP_FOR_S, 0.3
+    try:
+        start = time.monotonic()
+        r, _ = _strip_with({MIA_W: _rows(PREVIEW_ONLY["response"]["leaks"][0]), ROWAN_W: {"wait": hang}})
+        took = time.monotonic() - start
+    finally:
+        leak_tracker_api.STRIP_FOR_S = saved
+    assert r.status_code == 200, r.text
+    assert [x["account_id"] for x in r.json()["leaks"]] == [CREATOR] and r.json()["stale"] is True, r.json()
+    assert took < 3, took
+
+
+def case_a_refused_key_on_one_creator_answers_409_and_stops_calling():
+    r, calls = _strip_with({MIA_W: _rows(PREVIEW_ONLY["response"]["leaks"][0]), ROWAN_W: {"status": 401, "body": ERR_401["response"]}})
+    assert (r.status_code, r.json()["detail"]) == (409, leak_tracker_api.KEY_INVALID), r.text
+    assert 1 <= len([c for c in calls if c.url.path == "/v1/leaks"]) <= 2, [str(c.url) for c in calls]
+    with _tracker() as t, _live({}), _previews(None):
+        again = OWNER_A.get("/admin/leaks/all", params={"preview": 1})
+        assert not [c for c in t.calls if c.url.path == "/v1/leaks"], "an invalid key makes no more strip calls"
+    assert again.status_code == 409, again.text
+
+
+MANY = [str(2_000_000 + i) for i in range(50)]
+
+
+async def _seed_many(n: int) -> None:
+    now = datetime.utcnow()
+    agency = IDS["agency_a_owner"]
+    async with get_session() as s:
+        await s.execute(delete(LeakWatch))
+        for aid in MANY:
+            if await s.get(Account, aid) is None:
+                s.add(Account(id=aid, nickname=f"creator_{aid}", color="#aaaaaa"))
+    async with get_session() as s:
+        if not await s.scalar(select(UserAccount).where(UserAccount.account_id == MANY[0])):
+            s.add_all(UserAccount(user_id=agency, account_id=aid) for aid in MANY)
+        s.add_all(LeakWatch(agency_user_id=agency, account_id=aid, watch_id=f"w_many_{aid}", platform="onlyfans",
+                            username=f"many{aid}", consent_at=now, consent_by=agency, synced_at=now) for aid in MANY[:n])
+
+
+async def _drop_many() -> None:
+    async with get_session() as s:
+        await s.execute(delete(LeakWatch).where(LeakWatch.account_id.in_(MANY)))
+        await s.execute(delete(UserAccount).where(UserAccount.account_id.in_(MANY)))
+        await s.execute(delete(Account).where(Account.id.in_(MANY)))
+
+
+def case_every_creator_gets_its_own_call_with_the_same_limit_at_15_and_50():
+    try:
+        for n in (15, 50):
+            _connect()
+            asyncio.run(_seed_many(n))
+            with _tracker() as t, _live({}), _previews(None):
+                t.routes["/v1/leaks"] = {**PREVIEW_ONLY, "path": "/v1/leaks", "response": {"leaks": [], "next_cursor": None}}
+                r = OWNER_A.get("/admin/leaks/all", params={"preview": 1})
+                qs = [c.url.params for c in t.calls if c.url.path == "/v1/leaks"]
+            assert (r.status_code, r.json()["leaks"], r.json()["stale"]) == (200, [], False), (n, r.text)
+            assert sorted(q["watch_id"] for q in qs) == sorted(f"w_many_{aid}" for aid in MANY[:n]), n
+            assert {(len(q.get_list("watch_id")), q["preview_only"], q["limit"]) for q in qs} == {(1, "1", "24")}, (n, qs)
+    finally:
+        asyncio.run(_drop_many())
 
 
 def case_no_log_line_holds_a_key_url_or_handle():
