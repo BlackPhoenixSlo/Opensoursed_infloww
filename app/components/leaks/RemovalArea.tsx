@@ -1,6 +1,5 @@
 "use client";
 
-import { useState } from "react";
 import { type InfiniteData, useMutation, useQueryClient } from "@tanstack/react-query";
 import { Mail, ShieldCheck } from "lucide-react";
 
@@ -10,7 +9,7 @@ import { cn } from "@/lib/utils";
 
 import { afterWatchWrite, leakKeys } from "./leakKeys";
 import {
-  ACTIVE_BODY, ACTIVE_TITLE, CONTACT_CTA, CONTACT_HELP, hiddenUntil, INACTIVE_BODY, inactiveTitle, NOTICES_NEVER, REMOVAL_STARTING,
+  ACTIVE_BODY, ACTIVE_TITLE, canOffer, CONTACT_CTA, CONTACT_HELP, hiddenUntil, INACTIVE_BODY, inactiveTitle, NOTICES_NEVER, REMOVAL_STARTING,
   trackTiles, type Removal, type RemovalOffer,
 } from "./removalOffer";
 import { dayLabel, viewerZone, when, withSnooze, type LeakRemovalPage } from "./leakView";
@@ -18,16 +17,18 @@ import { StartRemovalPopup } from "./StartRemovalPopup";
 
 const SPAN = "col-start-2 max-md:col-span-2 max-md:col-start-1";
 
-export function RemovalArea({ creatorId, scopeAccountId, name, removal, offer, previews = false }: {
+export function RemovalCta({ creatorId, scopeAccountId, name, removal, offer, previews = false, open, onOpen, className }: {
   creatorId: string;
   scopeAccountId: string | null;
-  previews?: boolean;
   name: string;
   removal: Removal | null;
   offer: RemovalOffer | null;
+  previews?: boolean;
+  open: boolean;
+  onOpen: (open: boolean) => void;
+  className?: string;
 }) {
   const qc = useQueryClient();
-  const [open, setOpen] = useState(false);
   const snooze = useMutation({
     mutationFn: () => relay.post<{ offer_snoozed_until: string }>(
       `/admin/leaks/watches/${creatorId}/offer-snooze`, { snoozed: true }, { accountId: scopeAccountId }),
@@ -45,8 +46,34 @@ export function RemovalArea({ creatorId, scopeAccountId, name, removal, offer, p
     },
   });
   if (!removal || removal.view === "hidden") return null;
-  const now = new Date();
   const until = removal.offer_snoozed_until;
+  const offered = canOffer(removal, offer) ? offer : null;
+  if (!until && !offered && !snooze.error) return null;
+  const now = new Date();
+  return (
+    <div className={className}>
+      {until ? (
+        <p role="status" className="text-[14px] text-muted">{hiddenUntil(dayLabel(until, now, viewerZone()) ?? until)}</p>
+      ) : offered && (
+        <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
+          <IfButton variant="primary" size="lg" aria-haspopup="dialog" className="max-md:h-10 max-md:w-full" onClick={() => onOpen(true)}>
+            <Mail className="h-4 w-4" aria-hidden />{CONTACT_CTA}
+          </IfButton>
+          <span className="text-[12px] text-muted">{CONTACT_HELP}</span>
+        </div>
+      )}
+      {snooze.error && <p role="alert" className="mt-1 text-[14px] text-err">{snooze.error.message}</p>}
+      {open && offered && (
+        <StartRemovalPopup creatorId={creatorId} scopeAccountId={scopeAccountId} name={name} offer={offered} previews={previews}
+          onClose={() => onOpen(false)} onNotNow={() => { onOpen(false); snooze.mutate(); }} />
+      )}
+    </div>
+  );
+}
+
+export function RemovalArea({ name, removal }: { name: string; removal: Removal | null }) {
+  if (!removal || removal.view === "hidden") return null;
+  const now = new Date();
   const tz = viewerZone();
   const updated = removal.notices_updated_at && when(removal.notices_updated_at, now, tz);
   const active = removal.view === "track";
@@ -75,22 +102,7 @@ export function RemovalArea({ creatorId, scopeAccountId, name, removal, offer, p
           </dl>
         )}
         {removal.view !== "offer" && <p className={cn(SPAN, "mt-1 text-[13px] text-muted")}>{updated ? `Notices updated ${updated}` : NOTICES_NEVER}</p>}
-        {until ? (
-          <p role="status" className={cn(SPAN, "mt-1 text-[14px] text-muted")}>{hiddenUntil(dayLabel(until, now, tz) ?? until)}</p>
-        ) : offer && (
-          <div className={cn(SPAN, "mt-2.5 flex flex-wrap items-center gap-x-4 gap-y-2")}>
-            <IfButton variant="primary" size="lg" aria-haspopup="dialog" className="max-md:h-10 max-md:w-full" onClick={() => setOpen(true)}>
-              <Mail className="h-4 w-4" aria-hidden />{CONTACT_CTA}
-            </IfButton>
-            <span className="text-[12px] text-muted">{CONTACT_HELP}</span>
-          </div>
-        )}
-        {snooze.error && <p role="alert" className={cn(SPAN, "mt-1 text-[14px] text-err")}>{snooze.error.message}</p>}
       </div>
-      {open && offer && !until && (
-        <StartRemovalPopup creatorId={creatorId} scopeAccountId={scopeAccountId} name={name} offer={offer} previews={previews}
-          onClose={() => setOpen(false)} onNotNow={() => { setOpen(false); snooze.mutate(); }} />
-      )}
     </IfCard>
   );
 }

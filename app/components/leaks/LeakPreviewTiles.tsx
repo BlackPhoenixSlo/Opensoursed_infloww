@@ -94,7 +94,7 @@ export function RevealAll({ on, onClick }: { on: boolean; onClick: () => void })
   );
 }
 
-const DOT: Record<LeakPill, string> = { live: "bg-err", cached: "bg-warn", gone: "bg-ok", listed: "bg-muted", not_checked: "bg-muted" };
+export const DOT: Record<LeakPill, string> = { live: "bg-err", cached: "bg-warn", gone: "bg-ok", listed: "bg-muted", not_checked: "bg-muted" };
 
 function CarouselTile({ tile, revealed, sfwOn, scopeAccountId, wide, onOpen }: {
   tile: Tile; revealed: boolean; sfwOn: boolean; scopeAccountId: string | null; wide: boolean; onOpen?: (accountId: string) => void;

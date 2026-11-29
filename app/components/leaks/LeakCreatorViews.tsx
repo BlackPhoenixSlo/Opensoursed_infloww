@@ -62,7 +62,16 @@ function ViewTabs({ id, view, onView, leaks, google, refocusRef }: {
   );
 }
 
-export function LeakCreatorViews({ creatorId, scopeAccountId, name, previews, view, onView, watch, counts }: {
+export function useGoogleSearch(creatorId: string, scopeAccountId: string | null, name: string, previews: boolean) {
+  const google = useLeakPages<LeakPage>(leakKeys.google(creatorId, scopeAccountId), `/admin/leaks/watches/${creatorId}?preview=1`, scopeAccountId, previews);
+  const [sfwOn] = useSfw();
+  const [state, dispatch] = useGoogleState(name.toLowerCase(), sfwOn);
+  return { google, sfwOn, state, dispatch };
+}
+
+export type GoogleSearch = ReturnType<typeof useGoogleSearch>;
+
+export function LeakCreatorViews({ creatorId, scopeAccountId, name, previews, view, onView, watch, counts, search }: {
   creatorId: string;
   scopeAccountId: string | null;
   name: string;
@@ -71,10 +80,9 @@ export function LeakCreatorViews({ creatorId, scopeAccountId, name, previews, vi
   onView: (view: LeakViewMode) => void;
   watch: ReturnType<typeof useRefreshCheck>["watch"];
   counts: ListCounts | null;
+  search: GoogleSearch;
 }) {
-  const google = useLeakPages<LeakPage>(leakKeys.google(creatorId, scopeAccountId), `/admin/leaks/watches/${creatorId}?preview=1`, scopeAccountId, previews);
-  const [sfwOn] = useSfw();
-  const [state, dispatch] = useGoogleState(name.toLowerCase(), sfwOn);
+  const { google, sfwOn, state, dispatch } = search;
   const refocusRef = useRef(false);
   const id = useId();
   if (!previews) return <LeakCard label={`${name} Leaks`} query={watch} counts={counts} />;

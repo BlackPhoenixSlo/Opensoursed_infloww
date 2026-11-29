@@ -16,7 +16,7 @@ export const leakKeys = {
   strip: (scope: string | null) => [...stripRoot, scope] as const,
   watch: (creatorId: string, scope: string | null) => [...watchRoot(creatorId), scope] as const,
   google: (creatorId: string, scope: string | null) => [...watchRoot(creatorId), scope, "google"] as const,
-  offer: (creatorId: string, scope: string | null) => [...root, "offer", creatorId, scope] as const,
+  offer: (creatorId: string, scope: string | null) => [...watchRoot(creatorId), scope, "offer"] as const,
 };
 
 export function afterWatchWrite(qc: QueryClient, creatorId: string) {

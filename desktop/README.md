@@ -188,7 +188,9 @@ the 0.2.0 upgrade. `npm run dist:win` produced a valid NSIS installer straight
 from an M-series Mac, no Wine and no Windows VM. The GitHub Actions workflow is
 still useful for a clean-room build, but is no longer required.
 
-Builds are **unsigned** by default (`mac.identity: null`). See Signing below.
+Mac builds are **ad-hoc signed** (`mac.identity: "-"`, no Apple cert). With `identity: null` the arm64
+bundle keeps Electron's broken linker signature and a downloaded copy shows *"is damaged"*;
+ad-hoc gives the normal *"Not Opened"* prompt that System Settings → Open Anyway clears. See Signing below.
 
 ## Security posture (enforced in `main.js`)
 

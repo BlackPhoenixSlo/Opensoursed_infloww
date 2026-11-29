@@ -627,10 +627,14 @@ async def run_once(
         if send_ops.cells() and kind in send_ops.ANCHORLESS_EXECUTORS:
             if payload is None and job_id is None:
                 claimed = await _claim_due_job(account_id, kind, fan=fan)
-                job_id = claimed.id if claimed is not None else None
+                if claimed is not None:
+                    job_id, payload = claimed.id, run_decide.parse_payload(claimed.payload_json)
             result = {"status": "skipped", "reason": "no_anchor"}
             if job_id is None:
                 return result
+            if kind == "nudge_online_fire" and payload is not None:
+                from automations import nudge_online_fire
+                await nudge_online_fire.release_held(account_id, payload, job_id)
             run_id = await _open_run(account_id, kind)
             await _finalize_run(run_id, "skipped", {"reason": "no_anchor"}, None, job_id=job_id)
             return {**result, "run_id": run_id}

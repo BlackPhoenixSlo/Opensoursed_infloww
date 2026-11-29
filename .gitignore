@@ -243,3 +243,5 @@ scripts/assistant_draft_eval/results/
 .scratch/verify-app/
 # scripts/fansly-mirror-check runs: derived fixture, screenshots, request logs
 .scratch/fansly-mirror-check/
+.pytest_cache/
+.ruff_cache/

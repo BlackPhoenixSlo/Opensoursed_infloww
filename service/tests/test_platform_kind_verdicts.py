@@ -22,7 +22,7 @@ from typing import NamedTuple  # noqa: E402
 from unittest.mock import patch  # noqa: E402
 
 import requests  # noqa: E402
-from sqlalchemy import select  # noqa: E402
+from sqlalchemy import select, update  # noqa: E402
 
 import account_page  # noqa: E402
 import accounts as account_registry  # noqa: E402
@@ -1730,29 +1730,56 @@ async def case_a_grant_revoked_after_the_scan_refuses_the_queued_fire():
         assert await _latch(aid) is None, kept
 
 
-async def case_cell_mode_holds_a_due_fansly_fire_with_zero_provider_calls():
-    aid = await _account("fansly", SEEDS[("nudge_online_fire", "granted")])
-    account_registry.save_meta(aid, {"id": aid, "nickname": aid, "platform": "fansly"})
-    async with get_session() as s:
-        job = ScheduledJob(account_id=aid, kind="nudge_online_fire", payload_json=json.dumps(PAYLOADS[
-            "nudge_online_fire"]["granted"]), run_at=datetime.utcnow(), status="pending")
-        s.add(job)
-        await s.flush()
-        job_id = job.id
-    await hold_latch(aid, job_id)
-    fake = StatefulFansly()
-    before = _tables()
-    ax._make_client = lambda _aid: fake.client()
+async def _cell_fire(aid: str, platform: str, fake) -> dict:
+    ax._make_client = lambda _aid: fake.client() if platform == "fansly" else fake
     try:
         with nudge_grant(aid, FAN), patch.dict(os.environ, {"OI_CELL_MAP": "/nonexistent/placement.json"}):
-            result = await ax.run_once(aid, "nudge_online_fire")
+            return await ax.run_once(aid, "nudge_online_fire")
     finally:
         ax._make_client = _REAL_MAKE_CLIENT
-    assert result["status"] == "skipped" and result["reason"] == "no_anchor", result
-    assert fake.calls == [] and effect_tables(before, _tables(), _shapes()) == set(), fake.calls
-    assert await _latch(aid) == job_id
-    async with get_session() as s:
-        assert (await s.get(ScheduledJob, job_id)).status == "done"
+
+
+async def case_cell_mode_holds_a_due_fansly_fire_with_zero_provider_calls_and_clears_only_its_own_latch():
+    for newer, effects in ((False, {"table:nudge_state"}), (True, set())):
+        aid = await _account("fansly", SEEDS[("nudge_online_fire", "granted")])
+        account_registry.save_meta(aid, {"id": aid, "nickname": aid, "platform": "fansly"})
+        async with get_session() as s:
+            job = ScheduledJob(account_id=aid, kind="nudge_online_fire", payload_json=json.dumps(PAYLOADS[
+                "nudge_online_fire"]["granted"]), run_at=datetime.utcnow(), status="pending")
+            s.add(job)
+            await s.flush()
+            job_id = job.id
+        await hold_latch(aid, _NEWER_JOB if newer else job_id)
+        fake = StatefulFansly()
+        before = _tables()
+        result = await _cell_fire(aid, "fansly", fake)
+        assert result["status"] == "skipped" and result["reason"] == "no_anchor", (newer, result)
+        assert fake.calls == [] and effect_tables(before, _tables(), _shapes()) == effects, (newer, fake.calls)
+        assert await _latch(aid) == (_NEWER_JOB if newer else None), newer
+        async with get_session() as s:
+            assert (await s.get(ScheduledJob, job_id)).status == "done", newer
+
+
+async def case_a_cell_mode_held_fire_lets_the_next_scan_nudge_that_fan_again_on_both_platforms():
+    for platform in ("onlyfans", "fansly"):
+        aid = await _account(platform, SEEDS[("nudge_online", "run")])
+        with nudge_grant(aid, FAN):
+            got, fake, _aid = await _drive(platform, "nudge_online", "run", aid=aid)
+        assert got == ("ok", None, ("job:nudge_online_fire", "table:nudge_state"), None), (platform, got)
+        held = await _latch(aid)
+        async with get_session() as s:
+            await s.execute(update(ScheduledJob).where(ScheduledJob.id == held).values(run_at=datetime.utcnow()))
+        calls = list(fake.calls)
+        result = await _cell_fire(aid, platform, fake)
+        assert (result["status"], result["reason"], fake.calls) == ("skipped", "no_anchor", calls), (platform, result)
+        assert await _latch(aid) is None, platform
+        async with get_session() as s:
+            await s.execute(update(NudgeState).where(NudgeState.account_id == aid)
+                            .values(last_seen_online_at=datetime.utcnow() - timedelta(days=1)))
+        with nudge_grant(aid, FAN):
+            await _drive(platform, "nudge_online", "run", aid=aid)
+        assert (await _nudge_rows(aid))[1] == [int(FAN), int(FAN)], platform
+        assert await _latch(aid) not in (None, held), platform
 
 
 _SEND_LACKS = "platform_lacks:send_message"

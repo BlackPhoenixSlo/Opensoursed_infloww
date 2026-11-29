@@ -35,17 +35,31 @@ export type OfferRead = {
 const PHONE = "(max-width: 639px)";
 const REDUCED = "(prefers-reduced-motion: reduce)";
 
-const part = (scopeAccountId: string | null, name: "video" | "poster" | "captions") =>
+const OFFER_FRESH_MS = 5 * 60_000;
+
+export const offerPart = (scopeAccountId: string | null, name: "video" | "poster" | "captions") =>
   `/admin/leaks/offer-video/${name}${scopeAccountId ? `?account_id=${encodeURIComponent(scopeAccountId)}` : ""}`;
 
-function Player({ scopeAccountId, video, scenes, offer }: {
-  scopeAccountId: string | null; video: OfferVideo | null; scenes: Scenes; offer: RemovalOffer;
+export function useOfferRead(creatorId: string, scopeAccountId: string | null, enabled = true) {
+  return useQuery<OfferRead>({
+    queryKey: leakKeys.offer(creatorId, scopeAccountId),
+    queryFn: () => relay.get<OfferRead>(`/admin/leaks/watches/${creatorId}/offer`, { accountId: scopeAccountId }),
+    gcTime: 0,
+    staleTime: OFFER_FRESH_MS,
+    retry: false,
+    enabled,
+  });
+}
+
+export function Player({ scopeAccountId, video, scenes, offer, overlay = true }: {
+  scopeAccountId: string | null; video: OfferVideo | null; scenes: Scenes; offer: RemovalOffer; overlay?: boolean;
 }) {
   const [state, dispatch] = useReducer(playerReducer, PLAYER_START);
   const phone = useMediaQuery(PHONE);
   const reduced = useMediaQuery(REDUCED);
   const track = useRef<HTMLTrackElement>(null);
   const view = playerView(video, state);
+  const cues = overlay && view.overlay ? video?.cues : null;
 
   useEffect(() => {
     const el = track.current;
@@ -62,8 +76,8 @@ function Player({ scopeAccountId, video, scenes, offer }: {
       <div className="relative overflow-hidden rounded-[8px] bg-black">
         <video
           className="block aspect-video w-full"
-          src={part(scopeAccountId, "video")}
-          poster={view.poster ? part(scopeAccountId, "poster") : undefined}
+          src={offerPart(scopeAccountId, "video")}
+          poster={view.poster ? offerPart(scopeAccountId, "poster") : undefined}
           playsInline
           preload="metadata"
           controls
@@ -71,14 +85,14 @@ function Player({ scopeAccountId, video, scenes, offer }: {
           onTimeUpdate={sync}
           onSeeked={sync}
         >
-          <track ref={track} kind="captions" default src={part(scopeAccountId, "captions")} srcLang="en" label="English" />
+          <track ref={track} kind="captions" default src={offerPart(scopeAccountId, "captions")} srcLang="en" label="English" />
         </video>
-        {view.overlay && video.cues && !phone && (
-          <PopupOverlay cues={video.cues} scenes={scenes} offer={offer} t={state.t} phone={false} reduced={reduced} />
+        {cues && !phone && (
+          <PopupOverlay cues={cues} scenes={scenes} offer={offer} t={state.t} phone={false} reduced={reduced} />
         )}
       </div>
-      {view.overlay && video.cues && phone && (
-        <PopupOverlay cues={video.cues} scenes={scenes} offer={offer} t={state.t} phone reduced={reduced} />
+      {cues && phone && (
+        <PopupOverlay cues={cues} scenes={scenes} offer={offer} t={state.t} phone reduced={reduced} />
       )}
     </div>
   );
@@ -129,13 +143,7 @@ export function StartRemovalPopup({ creatorId, scopeAccountId, name, offer, prev
   onClose: () => void;
   onNotNow: () => void;
 }) {
-  const read = useQuery<OfferRead>({
-    queryKey: leakKeys.offer(creatorId, scopeAccountId),
-    queryFn: () => relay.get<OfferRead>(`/admin/leaks/watches/${creatorId}/offer`, { accountId: scopeAccountId }),
-    gcTime: 0,
-    staleTime: 0,
-    retry: false,
-  });
+  const read = useOfferRead(creatorId, scopeAccountId);
   const refused = read.error instanceof RelayError && read.error.status === 404;
   useEffect(() => {
     if (refused) onClose();

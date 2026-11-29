@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { PauseCircle, TriangleAlert } from "lucide-react";
 
 import { AccountAvatarPicture, type AvatarAccount } from "@/components/ui/AccountAvatarPicture";
@@ -12,14 +12,16 @@ import { DeleteWatch } from "./DeleteWatch";
 import { IdentityForm, type IdentityStart } from "./IdentityForm";
 import { laneAlert } from "./leakCoverage";
 import { LeakCoverageSection } from "./LeakCoverageSection";
-import { LeakCreatorViews, type LeakViewMode } from "./LeakCreatorViews";
+import { LeakCreatorViews, useGoogleSearch, type LeakViewMode } from "./LeakCreatorViews";
 import { useRefreshCheck } from "./leakRead";
 import { listCounts, loadedLeaks, moreOnServer } from "./leakTable";
 import { RefreshButton } from "./RefreshButton";
+import { numberLine } from "./leakHero";
+import { canOffer } from "./removalOffer";
+import { LeakHero, NumberLineView } from "./LeakFirstScreen";
 import {
-  checkedAt, checkedLine, NOT_CHECKED, NOT_TRACKED, PAUSED, pausedLabel, seededCounts, stripCells, viewerZone, weekSums, type LeakRosterRow,
+  checkedAt, checkedLine, NOT_CHECKED, NOT_TRACKED, PAUSED, pausedLabel, seededCounts, viewerZone, type LeakRosterRow,
 } from "./leakView";
-import { LeakStrip } from "./LeakStrip";
 import { OtherHandles } from "./OtherHandles";
 import { RemovalArea } from "./RemovalArea";
 import { GoneLeaks } from "./RemovalSlider";
@@ -61,6 +63,8 @@ export function LeakCreator({ creatorId, scopeAccountId, name, account, canWrite
 }) {
   const { watch, checking, expired, queued } = useRefreshCheck(creatorId, scopeAccountId);
   const [editing, setEditing] = useState<false | "identity" | "aliases">(false);
+  const views = useRef<HTMLDivElement>(null);
+  const search = useGoogleSearch(creatorId, scopeAccountId, name, previews);
 
   if (watch.isPending) return <TableSkeleton rows={3} />;
   const w = watch.data?.pages[0];
@@ -68,8 +72,9 @@ export function LeakCreator({ creatorId, scopeAccountId, name, account, canWrite
   const close = () => setEditing(false);
   const now = new Date();
   const tz = viewerZone();
-  const counts = listCounts(seededCounts(row), loadedLeaks(watch.data?.pages), moreOnServer(watch.data?.pages), now, tz);
-  const cells = row ? stripCells(counts, weekSums([row]), "creator") : null;
+  const listed = loadedLeaks(watch.data?.pages);
+  const counts = listCounts(seededCounts(row), listed, moreOnServer(watch.data?.pages), now, tz);
+  const line = numberLine(counts, listed, watch.hasNextPage);
   const checked = row ? checkedLine(row, now, tz) : checkedAt(w.last_checked_at, now, tz) ?? NOT_CHECKED;
   const alert = laneAlert(w.lanes, now);
   const paused = row ? pausedLabel(row, now, tz) : w.this_week?.state === "paused" ? PAUSED : null;
@@ -109,14 +114,21 @@ export function LeakCreator({ creatorId, scopeAccountId, name, account, canWrite
           {paused && <LeakNotice tone="paused" text={paused} />}
           {alert && <LeakNotice tone="failed" text={alert} />}
           {!w.synced && <p role="status" className="text-[14px] text-muted">{SAVED}</p>}
-          {cells && <LeakStrip cells={cells} />}
-          <RemovalArea creatorId={creatorId} scopeAccountId={scopeAccountId} name={name} removal={w.removal} offer={w.offer} previews={previews} />
+          {line && <NumberLineView line={line} />}
+          <LeakHero creatorId={creatorId} scopeAccountId={scopeAccountId} name={name} previews={previews}
+            search={search} removal={w.removal} offer={w.offer}
+            leaks={listed} more={watch.hasNextPage} onMore={() => {
+              onView("google");
+              views.current?.scrollIntoView?.({ behavior: "smooth", block: "start" });
+            }} />
+          {w.removal && !canOffer(w.removal, w.offer) && <RemovalArea name={name} removal={w.removal} />}
+          <div ref={views} className="min-w-0 scroll-mt-4">
+            <LeakCreatorViews creatorId={creatorId} scopeAccountId={scopeAccountId} name={name} previews={previews}
+              view={view} onView={onView} watch={watch} counts={counts} search={search} />
+          </div>
           {showGone(w.removal, !!watch.data?.pages.some((p) => p.stale)) && (
-            <GoneLeaks leaks={goneTiles(loadedLeaks(watch.data?.pages) ?? [])}
-              accountId={creatorId} scopeAccountId={scopeAccountId} />
+            <GoneLeaks leaks={goneTiles(listed ?? [])} accountId={creatorId} scopeAccountId={scopeAccountId} />
           )}
-          <LeakCreatorViews creatorId={creatorId} scopeAccountId={scopeAccountId} name={name} previews={previews}
-            view={view} onView={onView} watch={watch} counts={counts} />
           <OtherHandles identity={w.identity} canWrite={canWrite} onAdd={() => setEditing("aliases")} />
           <details aria-label="Settings" className="min-w-0 rounded-[12px] bg-bg-elev-1 px-5 py-3 text-[14px]">
             <summary className="cursor-pointer font-medium text-fg">Settings</summary>

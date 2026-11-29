@@ -17,7 +17,7 @@ html[data-theme="light"] .lt-gp{--gp-bg:#fff;--gp-fg:#202124;--gp-dim:#4d5156;--
 
 const WORDMARK: [string, string][] = [["G", "#4285f4"], ["o", "#ea4335"], ["o", "#fbbc05"], ["g", "#4285f4"], ["l", "#34a853"], ["e", "#ea4335"]];
 
-function Favicon({ site }: { site: string }) {
+export function Favicon({ site }: { site: string }) {
   const f = favicon(site);
   return (
     <span aria-hidden="true" className="grid h-4 w-4 shrink-0 place-items-center rounded-full text-[9px] font-bold text-white" style={{ background: f.color }}>

@@ -6,7 +6,7 @@ from typing import Iterable
 
 import re
 
-from sqlalchemy import and_, delete, func, or_, select, update
+from sqlalchemy import ColumnElement, and_, delete, func, not_, or_, select, update
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 
 import relay_cache
@@ -97,6 +97,7 @@ async def _manual_yield_seconds(account_id: str) -> int:
 _MASS_PLACEHOLDER_BASE = 5_000_000_000_000_000
 # Exclusive: transaction_ingest._TIP_MSG_ID_BASE (6e15) holds PERMANENT tip history, and adopt_thread_placeholders DELETES by range.
 _MASS_PLACEHOLDER_CEIL = 6_000_000_000_000_000
+_SYNTHETIC_ID_CEIL = 2**53
 # Generous for a stalled ingest, but refuses a stub with no real row adopting a same-caption send weeks later.
 _MAX_ADOPT_SECONDS = 6 * 3600.0
 
@@ -135,6 +136,14 @@ async def _mass_sender_tag(sent_by_employee_id: int | None, auto_id: int | None)
         log.debug("mass_sender_tag resolve failed (emp=%s)",
                   sent_by_employee_id, exc_info=True)
         return ""
+
+
+def is_synthetic_msg_id(message_id: int) -> bool:
+    return _MASS_PLACEHOLDER_BASE <= message_id < _SYNTHETIC_ID_CEIL
+
+
+def synthetic_msg_id_clause(col) -> ColumnElement[bool]:
+    return and_(col >= _MASS_PLACEHOLDER_BASE, col < _SYNTHETIC_ID_CEIL)
 
 
 def mass_placeholder_message_id(mass_run_id: int) -> int:
@@ -434,7 +443,7 @@ async def adopt_thread_placeholders(s, *, account_id: str, fan_id: int) -> int:
             select(Message).where(
                 Message.account_id == str(account_id),
                 Message.fan_id == int(fan_id),
-                Message.message_id < _MASS_PLACEHOLDER_BASE,
+                not_(synthetic_msg_id_clause(Message.message_id)),
                 Message.direction == "out",
                 or_(*[and_(Message.created_at >= lo, Message.created_at <= hi)
                       for lo, hi in ranges]),

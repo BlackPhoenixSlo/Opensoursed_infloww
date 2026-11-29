@@ -5,13 +5,13 @@ import json
 import logging
 from datetime import datetime, timedelta, timezone
 
-from sqlalchemy import and_, delete, or_, select, update
+from sqlalchemy import and_, delete, not_, or_, select, update
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 
 import automation_executor as ax
 import platforms
 import smart_message_extras as extras
-from attribution import _MASS_PLACEHOLDER_BASE, write_outbound_attribution
+from attribution import synthetic_msg_id_clause, write_outbound_attribution
 from automation_registry import register
 from automations._common import (
     apply_word_restriction, load_hard_skip_ids, quarantine_if_undeliverable,
@@ -95,7 +95,7 @@ async def _purchases(account_id: str, *, now: datetime, start: datetime,
     bought = (
         Message.account_id == aid,
         Message.direction == "out",
-        Message.message_id < _MASS_PLACEHOLDER_BASE,
+        not_(synthetic_msg_id_clause(Message.message_id)),
         Message.price_cents > 0,
         Message.is_paid.is_(True),
         or_(Message.automation_kind.is_(None), Message.automation_kind != KIND),

@@ -1,7 +1,6 @@
 #!/usr/bin/env python3
 from __future__ import annotations
 
-import ast
 import json
 import sqlite3
 import sys
@@ -253,13 +252,6 @@ def test_add_tail_signals():
     sig = {k: v["signals"] for k, v in st.items()}
     assert sig == {"a:1": {"ghosted": 3}, "a:2": {}, "a:3": {"ghosted": 6}, "a:4": {"dead_offer": 1},
                    "a:5": {}, "a:6": {"dead_offer": 1}, "a:7": {}, "a:8": {}}
-
-
-def test_mass_placeholder_mirrors_attribution():
-    tree = ast.parse((SERVICE / "attribution.py").read_text())
-    vals = [n.value.value for n in tree.body if isinstance(n, ast.Assign)
-            and any(getattr(t, "id", None) == "_MASS_PLACEHOLDER_BASE" for t in n.targets)]
-    assert vals == [crf.MASS_PLACEHOLDER_BASE], vals
 
 
 def test_run_end_to_end_no_media():

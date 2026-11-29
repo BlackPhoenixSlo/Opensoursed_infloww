@@ -65,3 +65,29 @@ export const serve = (s: Record<string, unknown>, routes: Record<string, Answer>
     return typeof v === "function" ? (v as () => unknown)() : v;
   });
 export const row = (name: string) => screen.getAllByTestId("of-creator-row").find((r) => r.textContent?.includes(name));
+
+export const REAL_SITES = ["leakhub.example", "picvault.example", "fapdump.example", "nudebay.example", "galleryrip.example", "tubefree.example",
+  "forumpics.example", "imgdrop.example", "clipzone.example", "mirrorset.example", "vaultrip.example", "setshare.example"];
+const LIVE_AT = new Set([0, 4, 9, 13, 18, 22, 27, 31]);
+const OTHER_PILLS = ["cached", "gone", "not_checked", "listed"] as const;
+
+export const realShapeLeaks = () => Array.from({ length: 78 }, (_, i) => {
+  const preview = i < 32;
+  const day = String(28 - (i % 20)).padStart(2, "0");
+  return {
+    leak_id: `rs_${String(i).padStart(3, "0")}`,
+    url: `https://${REAL_SITES[i < 60 ? i % 12 : i % 3]}/miavale/${i}`,
+    leak_site: REAL_SITES[i < 60 ? i % 12 : i % 3],
+    kind: preview ? "media" : "page",
+    sources: [preview ? "google_images" : "google"],
+    title: `Mia Vale set ${i}`,
+    pill: LIVE_AT.has(i) ? "live" : preview && i % 4 === 3 ? "not_checked" : OTHER_PILLS[i % 2],
+    came_back: false,
+    found_on_first_scan: i >= 20 && i < 60,
+    first_seen_at: `2026-11-${day}T04:00:00Z`,
+    last_up_at: null,
+    last_probe_at: null,
+    origin_status: null,
+    preview: preview ? { vertical: "images" as const, seen_at: `2026-11-${day}T04:00:00Z` } : null,
+  };
+});

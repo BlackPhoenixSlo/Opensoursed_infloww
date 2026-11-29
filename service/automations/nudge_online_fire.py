@@ -36,6 +36,18 @@ async def _clear_pending(account_id: str, fan_id: int, *, job_id: int | None = N
         )
 
 
+def _fan_id(payload: dict) -> int | None:
+    try:
+        return int(payload.get("fan_id"))
+    except (TypeError, ValueError):
+        return None
+
+
+async def release_held(account_id: str, payload: dict, job_id: int) -> None:
+    if (fan_id := _fan_id(payload)) is not None:
+        await _clear_pending(account_id, fan_id, job_id=job_id)
+
+
 async def _fan_obj(account_id: str, fan_id: int) -> dict:
     async with get_session() as s:
         fan = await s.get(Fan, (str(account_id), int(fan_id)))
@@ -80,9 +92,7 @@ async def _bump_after_send(
 @register("nudge_online_fire")
 async def run(account_id: str, payload: dict, *, run_id: int) -> dict:
     payload = payload or {}
-    try:
-        fan_id = int(payload.get("fan_id"))
-    except (TypeError, ValueError):
+    if (fan_id := _fan_id(payload)) is None:
         return {"sent": 0, "skipped": "bad_fan_id"}
     with_image = bool_knob(payload, "with_image", True)
 

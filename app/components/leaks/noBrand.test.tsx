@@ -1,3 +1,4 @@
+import { useState } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from "vitest";
 import { cleanup, fireEvent, screen, within } from "@testing-library/react";
 
@@ -9,7 +10,7 @@ vi.mock("@/hooks/useEmployeeKey", () => ({ useEmployeeKey: () => "emp-1", usePri
 
 import { DeleteWatch } from "@/components/leaks/DeleteWatch";
 import { LeakDisclaimer } from "@/components/leaks/LeakDisclaimer";
-import { RemovalArea } from "@/components/leaks/RemovalArea";
+import { RemovalArea, RemovalCta } from "@/components/leaks/RemovalArea";
 import type { Removal, RemovalOffer } from "@/components/leaks/removalOffer";
 import { IfConfirmHost } from "@/components/ui/ifConfirm";
 import { relay } from "@/lib/relay";
@@ -46,13 +47,18 @@ describe("the removal brand never renders", () => {
     ["track", removal({ status: "active", view: "track", counts: { noticed: 3, gone_after_notice: 2, live_after_notice: 1 } }), null],
     ["past", removal({ status: "former", view: "past", counts: { noticed: 1, gone_after_notice: 1, live_after_notice: 0 } }), OFFER],
   ] as const)("the %s card", (_v, r, o) => {
-    renderWithProviders(<RemovalArea creatorId="acc-a" scopeAccountId={null} name="Mia Vale" removal={r} offer={o} />);
+    renderWithProviders(<><RemovalArea name="Mia Vale" removal={r} />
+      <RemovalCta creatorId="acc-a" scopeAccountId={null} name="Mia Vale" removal={r} offer={o} open={false} onOpen={() => {}} /></>);
     expect(screen.getByRole("region", { name: "Removal" })).toBeTruthy();
     noBrand();
   });
 
   it("the Start removal popup", async () => {
-    renderWithProviders(<RemovalArea creatorId="acc-a" scopeAccountId={null} name="Mia Vale" removal={removal()} offer={OFFER} />);
+    function Cta() {
+      const [open, setOpen] = useState(false);
+      return <RemovalCta creatorId="acc-a" scopeAccountId={null} name="Mia Vale" removal={removal()} offer={OFFER} open={open} onOpen={setOpen} />;
+    }
+    renderWithProviders(<Cta />);
     fireEvent.click(screen.getByRole("button", { name: "Contact us to start removal" }));
     const d = await screen.findByRole("dialog", { name: "Start removal for Mia Vale" });
     await within(d).findByRole("link", { name: "Message the Removal team" });

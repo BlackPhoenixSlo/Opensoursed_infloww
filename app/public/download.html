@@ -22,11 +22,11 @@
                                      ^^^^^^^^^^^^  <- paste THAT part below
    ───────────────────────────────────────────────────────────────────────── */
 const DRIVE_IDS = {
-  macArm: "1RE6X2lX-1RHcOm5k6LTuEYIVDqjNg4Kh",   // Inflowwww-0.2.5-arm64.dmg   (120 MB)
-  macIntel: "1oD3Pe4UZIBeNbS55957LBiATmoEz5ERi", // Inflowwww-0.2.5-x64.dmg     (122 MB)
-  windows: "113qvRMhgiyCNQSi0F-xgRtQ8v3pWRmvE",  // Inflowwww-Setup-0.2.5.exe   (104 MB)
-  linux: "1v0nUjY9PtiYR1vFAE3owcHcjyHVDo5Zn",                   // Inflowwww-0.2.5-x86_64.AppImage (128 MB)
-  linuxArm: "18JQ5GSarpyDMwWfW382UX2S4Rv5kfCwK",              // Inflowwww-0.2.5-arm64.AppImage  (127 MB)
+  macArm: "1ZEcgL4diGMK8XcKVd6S0Y_Vlp4honh0F",    // Inflowwww-0.2.6-arm64.dmg   (120 MB)
+  macIntel: "1jc7YFWmmf4pUCAgpEP5JZTbQRu99hZ3u",  // Inflowwww-0.2.6-x64.dmg     (123 MB)
+  windows: "10kATQC2UomgNH71ZtPXNhyp-fq--6UYN",   // Inflowwww-Setup-0.2.6.exe   (104 MB)
+  linux: "1X84gSdKl329wNtKR4lyG2mYFnWoU0gh4",     // Inflowwww-0.2.6-x86_64.AppImage (128 MB)
+  linuxArm: "1J_Xm2Wa7wfblM-xLB3Jfz8ejooOSdTk_",  // Inflowwww-0.2.6-arm64.AppImage  (127 MB)
 };
 </script>
 
@@ -339,7 +339,7 @@ footer p { font-size: .84rem; color: var(--ink-faint); }
 <header class="masthead">
   <div class="wrap masthead-in">
     <span class="mark">Fa<span>s</span>tt</span>
-    <span class="version">v0.2.5</span>
+    <span class="version">v0.2.6</span>
     <span class="masthead-note">Internal build — agency use</span>
   </div>
 </header>
@@ -375,7 +375,7 @@ footer p { font-size: .84rem; color: var(--ink-faint); }
       <div class="card">
         <div class="card-os"><span class="plat">macOS</span><span class="chip">Intel</span></div>
         <p class="card-for">Older Macs with an Intel processor, roughly 2020 and earlier.</p>
-        <a class="dl" data-key="macIntel" href="#"><span>Download&nbsp;.dmg</span><span class="size">122 MB</span></a>
+        <a class="dl" data-key="macIntel" href="#"><span>Download&nbsp;.dmg</span><span class="size">123 MB</span></a>
       </div>
       <div class="card">
         <div class="card-os"><span class="plat">Windows</span><span class="chip">10&nbsp;/&nbsp;11 · 64-bit</span></div>
@@ -447,17 +447,19 @@ footer p { font-size: .84rem; color: var(--ink-faint); }
             <div class="gk">
               <div class="gk-dialog">
                 <div class="gk-icon">!</div>
-                <div class="gk-title">"Inflowwww" is damaged and can't be opened.</div>
-                <div class="gk-sub">You should move it to the Trash.</div>
-                <div class="gk-btn">Move to Trash</div>
+                <div class="gk-title">"Inflowwww" Not Opened</div>
+                <div class="gk-sub">Apple could not verify "Inflowwww" is free of malware.</div>
+                <div class="gk-btn">Done</div>
               </div>
               <div class="gk-explain">
-                <p><strong style="color:var(--ink)">The app is not damaged.</strong> This build
-                isn't signed with an Apple Developer certificate, and macOS shows this same
-                message for every unsigned app it hasn't seen before. Click
-                <strong style="color:var(--ink)">Cancel</strong> — never Move to Trash.</p>
-                <p>Open <strong style="color:var(--ink)">Terminal</strong> (⌘-Space, type "Terminal"),
-                paste this line, press <kbd>Return</kbd>, then open Inflowwww again:</p>
+                <p>This build isn't signed with a paid Apple Developer certificate, so macOS
+                asks once. Click <strong style="color:var(--ink)">Done</strong> — never Move to Trash.</p>
+                <p>Open <strong style="color:var(--ink)">System Settings → Privacy &amp; Security</strong>,
+                scroll down to <em>"Inflowwww" was blocked</em>, click
+                <strong style="color:var(--ink)">Open Anyway</strong> and confirm with your password.</p>
+                <p style="font-size:.86rem">Still says <em>"is damaged and can't be opened"</em>? Click
+                Cancel, open <strong style="color:var(--ink)">Terminal</strong>, paste this line, press
+                <kbd>Return</kbd>, then open Inflowwww again:</p>
                 <div class="cmd">
                   <code id="xattrCmd">xattr -dr com.apple.quarantine /Applications/Inflowwww.app</code>
                   <button type="button" id="copyBtn">Copy</button>
@@ -551,7 +553,7 @@ footer p { font-size: .84rem; color: var(--ink-faint); }
 </main>
 
 <footer>
-  <div class="wrap"><p>Inflowwww Desktop v0.2.5 · Built 25 October 2026 · Loads the live app from your server — it stores no messages on your computer.</p></div>
+  <div class="wrap"><p>Inflowwww Desktop v0.2.6 · Built 29 November 2026 · Loads the live app from your server — it stores no messages on your computer.</p></div>
 </footer>
 
 <script>

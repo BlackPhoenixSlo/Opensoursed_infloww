@@ -1,7 +1,7 @@
 {
   "name": "openinflowwww-desktop",
   "productName": "Inflowwww",
-  "version": "0.2.5",
+  "version": "0.2.6",
   "private": true,
   "description": "Desktop shell for Inflowwww",
   "author": "Inflowwww contributors",
@@ -60,7 +60,8 @@
           ]
         }
       ],
-      "identity": null,
+      "identity": "-",
+      "hardenedRuntime": false,
       "artifactName": "${productName}-${version}-${arch}.${ext}",
       "icon": "build/icon.icns",
       "extendInfo": {

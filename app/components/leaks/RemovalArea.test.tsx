@@ -1,3 +1,4 @@
+import { useState } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from "vitest";
 import { cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 
@@ -10,8 +11,8 @@ import { leakKeys } from "./leakKeys";
 import { useLeakPages } from "./leakRead";
 import type { LeakRemovalPage } from "./leakView";
 import type { OfferRead } from "./StartRemovalPopup";
-import { RemovalArea } from "@/components/leaks/RemovalArea";
-import { INACTIVE_BODY, leadLine, type Removal, type RemovalOffer } from "@/components/leaks/removalOffer";
+import { RemovalArea, RemovalCta } from "@/components/leaks/RemovalArea";
+import { canOffer, INACTIVE_BODY, leadLine, type Removal, type RemovalOffer } from "@/components/leaks/removalOffer";
 import { relay } from "@/lib/relay";
 import { makeTestQueryClient, renderWithProviders } from "@/test-utils";
 
@@ -30,8 +31,16 @@ const card = () => screen.queryByRole("region", { name: "Removal" });
 const cta = () => screen.queryByRole("button", { name: CTA });
 const READ = { offer: offer(), preview_leak: null, video: null, scenes: SCENES, last_checked_at: UPDATED,
   counts: { live: 14, cached: 5, gone: 3, listed: 4, not_checked: 0 } };
-const show = (r: Removal | null, o: RemovalOffer | null = null) =>
-  renderWithProviders(<RemovalArea creatorId="acc-a" scopeAccountId="acc-b" name="Mia Vale" removal={r} offer={o} />);
+function Area({ removal: r, offer: o }: { removal: Removal | null; offer: RemovalOffer | null }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <>
+      <RemovalArea name="Mia Vale" removal={r} />
+      <RemovalCta creatorId="acc-a" scopeAccountId="acc-b" name="Mia Vale" removal={r} offer={o} open={open} onOpen={setOpen} />
+    </>
+  );
+}
+const show = (r: Removal | null, o: RemovalOffer | null = null) => renderWithProviders(<Area removal={r} offer={o} />);
 
 beforeEach(() => {
   for (const m of Object.values(relay) as Mock[]) m.mockReset();
@@ -52,13 +61,13 @@ describe("Removal area views", () => {
     expect(container.textContent).toBe("");
   });
 
-  it("none shows the inactive card with the CTA and its help line, and no notices line", () => {
+  it("none shows the inactive card, the CTA outside it with its help line, and no notices line", () => {
     show(removal(), offer());
     const c = card()!;
     expect(within(c).getByRole("heading", { name: "Removal is not active for Mia" })).toBeTruthy();
     expect(within(c).getByText(INACTIVE_BODY)).toBeTruthy();
-    expect(within(c).getByText("Opens a message to the Removal team")).toBeTruthy();
-    expect(cta()).toBeTruthy();
+    expect(screen.getByText("Opens a message to the Removal team")).toBeTruthy();
+    expect(c.contains(cta())).toBe(false);
     expect(within(c).queryByText(/^Notices/)).toBeNull();
     expect(within(c).queryByRole("list", { name: "Removal counts" })).toBeNull();
   });
@@ -101,6 +110,19 @@ describe("Removal area views", () => {
   });
 });
 
+describe("canOffer", () => {
+  it.each<[string, Removal | null, RemovalOffer | null, boolean]>([
+    ["offer view with an offer", removal(), offer(), true],
+    ["past view with an offer", removal({ status: "former", view: "past" }), offer(), true],
+    ["no offer (Team Leader)", removal(), null, false],
+    ["no removal read", null, offer(), false],
+    ["hidden", removal({ view: "hidden" }), offer(), false],
+    ["snoozed", removal({ offer_snoozed_until: "2026-12-04T12:00:00Z" }), offer(), false],
+  ])("%s -> %s", (_, r, o, want) => {
+    expect(canOffer(r, o)).toBe(want);
+  });
+});
+
 describe("Removal offer card", () => {
   it.each([
     ["came_back", 3, "3 leaks came back in the last 30 days."],
@@ -121,22 +143,20 @@ describe("Removal offer card", () => {
     expect(card()!.textContent).not.toContain(BRAND);
   });
 
-  it("the CTA carries its help line, under the icon row", () => {
+  it("the CTA carries its icon and its help line", () => {
     show(removal(), offer());
-    const c = card()!;
-    const actions = within(c).getByRole("button", { name: CTA }).parentElement!;
-    expect(actions.textContent).toContain("Opens a message to the Removal team");
-    expect(actions.parentElement!.firstElementChild?.querySelector("svg")).toBeTruthy();
+    const button = screen.getByRole("button", { name: CTA });
+    expect(button.querySelector("svg")).toBeTruthy();
+    expect(button.parentElement!.textContent).toContain("Opens a message to the Removal team");
   });
 
   it("the only CTA opens the popup, whose contact link is contact_url exactly in a new tab with no referrer", async () => {
     relayGet.mockResolvedValue(READ);
-    show(removal(), offer());
-    const c = card()!;
-    expect(within(c).queryByRole("link")).toBeNull();
-    expect(within(c).getAllByRole("button").map((b) => b.textContent)).toEqual([CTA]);
-    expect(c.querySelector("form, input, select, [role=switch]")).toBeNull();
-    fireEvent.click(within(c).getByRole("button", { name: CTA }));
+    const { container } = show(removal(), offer());
+    expect(screen.queryByRole("link")).toBeNull();
+    expect(screen.getAllByRole("button").map((b) => b.textContent)).toEqual([CTA]);
+    expect(container.querySelector("form, input, select, [role=switch]")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: CTA }));
     const dialog = await screen.findByRole("dialog", { name: "Start removal for Mia Vale" });
     expect(relayGet).toHaveBeenCalledWith("/admin/leaks/watches/acc-a/offer", { accountId: "acc-b" });
     expect(await within(dialog).findByText("26 Leaks found")).toBeTruthy();
@@ -154,7 +174,7 @@ describe("Removal offer card", () => {
     const { rerender } = show(removal({ offer_snoozed_until: "2026-12-04T12:00:00Z" }));
     expect(screen.getByText("Removal offer hidden until 4 Dec.")).toBeTruthy();
     expect(cta()).toBeNull();
-    rerender(<RemovalArea creatorId="acc-a" scopeAccountId="acc-b" name="Mia Vale" removal={removal()} offer={offer()} />);
+    rerender(<Area removal={removal()} offer={offer()} />);
     expect(cta()).toBeTruthy();
     expect(screen.queryByText(/^Removal offer hidden/)).toBeNull();
   });
@@ -174,7 +194,7 @@ describe("Removal offer card", () => {
         leakKeys.watch("acc-a", "acc-b"), "/admin/leaks/watches/acc-a", "acc-b",
       );
       const page = data?.pages[0];
-      return page && <RemovalArea creatorId="acc-a" scopeAccountId="acc-b" name="Mia Vale" {...page} />;
+      return page && <Area removal={page.removal} offer={page.offer} />;
     }
     const client = makeTestQueryClient();
     client.setDefaultOptions({ queries: { gcTime: Infinity, retry: false } });

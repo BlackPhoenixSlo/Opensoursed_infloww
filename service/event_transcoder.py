@@ -263,7 +263,7 @@ async def _store_echo(aid: str, echo: td.Echo, m: dict, now: datetime, *, deferr
 
 
 async def _write_echo(conn, items: list) -> list:
-    from attribution import _MASS_PLACEHOLDER_BASE, _preview_text
+    from attribution import _preview_text, synthetic_msg_id_clause
     new: list[bool] = []
     for row, raw_json, deferred in items:
         res = await conn.execute(sqlite_insert(Message).values(**row, raw_json=raw_json).on_conflict_do_nothing(
@@ -288,7 +288,7 @@ async def _write_echo(conn, items: list) -> list:
                         | ((Chat.last_message_at == at) & (
                             Chat.last_message_id.is_(None)
                             | (Chat.last_message_id < mid)
-                            | (Chat.last_message_id >= _MASS_PLACEHOLDER_BASE)
+                            | synthetic_msg_id_clause(Chat.last_message_id)
                         ))
                     ),
                 ))
@@ -334,12 +334,12 @@ async def _write_dms(conn, items: list) -> list:
     await conn.execute(sqlite_insert(Fan).values(**values).on_conflict_do_update(
         index_elements=["account_id", "fan_id"], set_=on_conflict))
 
-    # Per-column CASE, not a statement-level WHERE: the unread bump must still land. A stored mass placeholder id is synthetic and above every real one, so time decides there.
+    # Per-column CASE, not a statement-level WHERE: the unread bump must still land. A stored synthetic id has no order against real ones, so time decides there.
     preview = td.strip_html(newest["body"])[:120]
     mid, created_at = newest["message_id"], newest["created_at"]
-    from attribution import _MASS_PLACEHOLDER_BASE
+    from attribution import synthetic_msg_id_clause
     fwd = or_(Chat.last_message_id.is_(None), Chat.last_message_id <= mid,
-              (Chat.last_message_id >= _MASS_PLACEHOLDER_BASE)
+              synthetic_msg_id_clause(Chat.last_message_id)
               & or_(Chat.last_message_at.is_(None), Chat.last_message_at <= created_at))
     await conn.execute(sqlite_insert(Chat).values(
         account_id=aid,
@@ -367,7 +367,7 @@ async def _write_dms(conn, items: list) -> list:
 
 
 def _inbox_patcher(fan_id: int | str, m: dict, *, outbound: bool = False, created_at: datetime | None = None):
-    from attribution import _MASS_PLACEHOLDER_BASE
+    from attribution import is_synthetic_msg_id
 
     msg_id = _int_or_none(m.get("id"))
     fan_key = str(fan_id)
@@ -388,7 +388,7 @@ def _inbox_patcher(fan_id: int | str, m: dict, *, outbound: bool = False, create
             return _stub_on_top(limit, value, rows_key, rows, m)
         last = rows[idx].get("lastMessage") or {}
         last_id = _int_or_none(last.get("id"))
-        synthetic = last_id is not None and last_id >= _MASS_PLACEHOLDER_BASE
+        synthetic = last_id is not None and is_synthetic_msg_id(last_id)
         at = created_at or _parse_iso(m.get("createdAt"))
         last_at = _parse_iso(last.get("createdAt"))
         if (outbound or synthetic) and at is not None and last_at is not None:

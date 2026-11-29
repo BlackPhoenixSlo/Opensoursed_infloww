@@ -87,19 +87,25 @@ export function previewTiles(leaks: Leak[], creatorId: string, now: Date, tz: st
   return leaks.filter((l) => l.preview).sort(newestSeen).map((l) => tile(l, l.account_id ?? creatorId, now, tz));
 }
 
-export function stripTiles(rows: Leak[], names: Record<string, string>, now: Date, tz: string): Tile[] {
-  const queues = new Map<string, Leak[]>();
-  for (const l of [...rows].sort(newestSeen)) {
-    if (l.preview == null || !l.account_id || !(l.account_id in names)) continue;
-    queues.set(l.account_id, [...(queues.get(l.account_id) ?? []), l]);
+export function roundRobin<T>(items: T[], keyOf: (item: T) => string): T[][] {
+  const queues = new Map<string, T[]>();
+  for (const item of items) {
+    const q = queues.get(keyOf(item));
+    if (q) q.push(item);
+    else queues.set(keyOf(item), [item]);
   }
-  const picked: Leak[] = [];
-  for (let i = 0; picked.length < STRIP_MAX; i++) {
+  const rounds: T[][] = [];
+  for (let i = 0; ; i++) {
     const round = [...queues.values()].flatMap((q) => q[i] ?? []);
-    if (!round.length) break;
-    picked.push(...round.slice(0, STRIP_MAX - picked.length));
+    if (!round.length) return rounds;
+    rounds.push(round);
   }
-  return picked.map((l) => ({ ...tile(l, l.account_id!, now, tz), creator: names[l.account_id!] }));
+}
+
+export function stripTiles(rows: Leak[], names: Record<string, string>, now: Date, tz: string): Tile[] {
+  const shown = rows.filter((l) => l.preview != null && l.account_id && l.account_id in names).sort(newestSeen);
+  return roundRobin(shown, (l) => l.account_id!).flat().slice(0, STRIP_MAX)
+    .map((l) => ({ ...tile(l, l.account_id!, now, tz), creator: names[l.account_id!] }));
 }
 
 export const thumbSrc = (t: Pick<Tile, "accountId" | "leakId">, scopeAccountId: string | null) =>

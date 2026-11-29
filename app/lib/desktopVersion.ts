@@ -1,5 +1,5 @@
 // On a release bump change desktop/package.json, app/public/download.html (static, not importable) and this together.
-export const LATEST_DESKTOP_VERSION = "0.2.5";
+export const LATEST_DESKTOP_VERSION = "0.2.6";
 
 export function isOlderVersion(version: string | null | undefined, latest: string): boolean {
   const a = parse(version);

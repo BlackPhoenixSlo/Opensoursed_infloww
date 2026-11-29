@@ -40,7 +40,7 @@ import { IfConfirmHost } from "@/components/ui/ifConfirm";
 import { relay, RelayError } from "@/lib/relay";
 import { focusManager, QueryClient } from "@tanstack/react-query";
 import { renderWithProviders } from "@/test-utils";
-import { asAll, CREATOR_LEAKS, CURSOR, drill, golden, LOCAL, MERGED, MIA_SERVICE, NO_LEAKS, ROSTER, row, serve, setup, tracked, untracked } from "./leakPageHarness";
+import { asAll, CREATOR_LEAKS, CURSOR, drill, golden, LOCAL, MERGED, MIA_SERVICE, NO_LEAKS, ROSTER, row, serve, setup, tracked, UNKNOWN, untracked } from "./leakPageHarness";
 
 const relayGet = relay.get as unknown as Mock;
 const relayPut = relay.put as unknown as Mock;
@@ -754,9 +754,9 @@ describe("/creators/leaks lists the Leaks", () => {
     const list = await within(pane).findByRole("table", { name: "Creator A Leaks" });
     expect(leakIds(list)).toEqual(["lk_0005", "lk_0004", "lk_0003", "lk_0001", "lk_0002"]);
     expect(pane.textContent).toMatch(/@miavale · Checked (today|yesterday) \d\d:\d\d/);
-    const counts = pane.querySelector('dl[aria-label="Counts"]')!;
-    expect([...counts.children].map((d) => d.textContent)).toEqual(
-      ["New today0", "Came back1In the last 30 days", "Gone this week00 gone in total", "Up now21 only in Google's cache"]);
+    expect(pane.querySelector('dl[aria-label="Counts"]')).toBeNull();
+    expect(pane.querySelector("[data-number-line]")!.textContent).toBe("5Leaks· 1 live now");
+    expect(pane.querySelector("[data-fresh]")).toBeNull();
     const settings = within(pane).getByRole("group", { name: "Settings" }) as HTMLDetailsElement;
     expect(settings.open).toBe(false);
     for (const name of ["Edit identity", "Delete", "Refresh now"]) expect(within(settings).getByRole("button", { name })).toBeTruthy();
@@ -765,6 +765,18 @@ describe("/creators/leaks lists the Leaks", () => {
     for (const id of ["lk_0003", "lk_0001", "lk_0002"]) expect(item(id).textContent).not.toMatch(/New/);
     expect(item("lk_0001").textContent).toContain("Came back");
     expect(item("lk_0002").querySelector('[data-pill="cached"]')?.getAttribute("title")).toBe("Gone from the site, but Google still shows it.");
+  });
+
+  it("a checked Creator with no seeded counts and no rows reads 0 Leaks, never Not checked yet", async () => {
+    vi.useFakeTimers({ toFake: ["Date"], now: new Date("2026-11-28T12:00:00Z") });
+    const checkedRow = { account_id: "acc-a", name: "Creator A", ...LOCAL, ...UNKNOWN, seeded: true, last_checked_at: "2026-11-28T04:05:00Z" };
+    serve(setup({ key: "set" }), { "/admin/leaks/roster": { ...ROSTER, rows: [checkedRow] }, "/admin/leaks/watches/acc-a": drill([]) });
+    renderWithProviders(<Page />);
+    const pane = await pickList("Creator A");
+    await waitFor(() => expect(pane.querySelector("[data-number-line]")).toBeTruthy());
+    expect(pane.textContent).toMatch(/@miavale · Checked today \d\d:\d\d/);
+    expect(pane.querySelector("[data-number-line]")!.textContent).toMatch(/^0Leaks/);
+    expect(pane.textContent).not.toContain("Not checked yet");
   });
 
   it("a gone Leak whose Google visibility turned unknown reads Gone, not Cached", async () => {
@@ -1002,7 +1014,7 @@ describe("/creators/leaks shows the week's change", () => {
     });
     const pane = await pickList("Creator D");
     await within(pane).findByRole("table", { name: "Creator D Leaks" });
-    expect(pane.querySelector('[data-cell="new"]')!.textContent).toMatch(/^New today\d+$/);
+    expect(pane.querySelector("[data-number-line]")!.textContent).toBe("5Leaks+1 new· 1 live now");
   });
 
   it("at phone width the counts strip and Leak chips show, and the Creator chip row carries the markers", async () => {
