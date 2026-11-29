@@ -44,7 +44,7 @@ export function PopupOverlay({ cues, scenes, offer, t, phone, reduced }: {
       data-layout={phone ? "below" : "over"}
       data-scene={scene?.kind ?? "none"}
       className={cn("pointer-events-none text-fg",
-        phone ? "mt-2" : "absolute inset-x-3 top-3 bottom-14 overflow-hidden")}
+        phone ? "mt-2" : "absolute left-1/2 right-3 top-3 bottom-3 overflow-hidden")}
     >
       {scene && (
         <div key={scene.kind} className={cn("rounded-[8px] bg-black/50 p-3", !reduced && "animate-[fade-in_300ms_ease-out_backwards]")}>

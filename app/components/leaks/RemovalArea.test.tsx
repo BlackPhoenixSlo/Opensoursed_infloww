@@ -200,7 +200,7 @@ describe("Removal offer card", () => {
     client.setDefaultOptions({ queries: { gcTime: Infinity, retry: false } });
     const offerKey = leakKeys.offer("acc-a", "acc-b");
     client.setQueryData<OfferRead>(offerKey, {
-      offer: offer(), preview_leak: null, video: null, scenes: SCENES, last_checked_at: UPDATED, counts: null,
+      offer: offer(), preview_leak: null, video: null, scenes: SCENES, last_checked_at: UPDATED, counts: null, report: null,
     });
     const otherScope = [leakKeys.setup("acc-c"), leakKeys.roster("acc-c"), leakKeys.all("acc-c"), leakKeys.watch("acc-a", "acc-c")];
     for (const key of otherScope) client.setQueryData(key, {});

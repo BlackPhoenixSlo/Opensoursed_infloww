@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { meanChroma, personFirst, personLike, setVerdict, SKIN_MIN, skinShare, subscribeVerdicts, verdictOf, verdictSnapshot, type Verdict } from "./leakPerson";
+import { bestFirst, meanChroma, personLike, setVerdict, SKIN_MIN, skinShare, subscribeVerdicts, verdictOf, verdictSnapshot, type Verdict } from "./leakPerson";
 
 const fill = (n: number, rgba: [number, number, number, number]) => new Uint8ClampedArray(Array.from({ length: n }, () => rgba).flat());
 const mix = (...parts: Uint8ClampedArray[]) => new Uint8ClampedArray(parts.flatMap((p) => [...p]));
@@ -45,15 +45,19 @@ describe("personLike", () => {
   });
 });
 
-describe("personFirst", () => {
-  const t = (key: string) => ({ key });
+describe("bestFirst", () => {
+  const t = (key: string) => ({ key, pill: key.startsWith("L") ? "live" : "cached" });
   const of = (m: Record<string, Verdict>) => (k: string): Verdict => m[k] ?? "unknown";
-  it.each<[string, Record<string, Verdict>, string[]]>([
-    ["nothing known keeps order", {}, ["a", "b", "c", "d"]],
-    ["other goes behind person and unknown", { a: "other", c: "person" }, ["b", "c", "d", "a"]],
-    ["several others keep their order", { a: "other", b: "other" }, ["c", "d", "a", "b"]],
-  ])("%s", (_label, m, want) => {
-    expect(personFirst(["a", "b", "c", "d"].map(t), of(m)).map((x) => x.key)).toEqual(want);
+  it.each<[string, string[], Record<string, Verdict>, string[]]>([
+    ["nothing known keeps order", ["a", "b", "c", "d"], {}, ["a", "b", "c", "d"]],
+    ["other goes behind person and unknown", ["a", "b", "c", "d"], { a: "other", c: "person" }, ["c", "b", "d", "a"]],
+    ["several others keep their order", ["a", "b", "c", "d"], { a: "other", b: "other" }, ["c", "d", "a", "b"]],
+    ["Live first among unknown", ["a", "La", "b", "Lb"], {}, ["La", "Lb", "a", "b"]],
+    ["person Live, person other pill, unknown Live, unknown, other", ["Lo", "u", "Lu", "p", "Lp"],
+      { Lo: "other", p: "person", Lp: "person" }, ["Lp", "p", "Lu", "u", "Lo"]],
+    ["a Live other stays behind a non-Live unknown", ["Lo", "u"], { Lo: "other" }, ["u", "Lo"]],
+  ])("%s", (_label, keys, m, want) => {
+    expect(bestFirst(keys.map(t), of(m)).map((x) => x.key)).toEqual(want);
   });
 });
 

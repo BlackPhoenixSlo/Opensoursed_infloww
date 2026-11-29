@@ -361,7 +361,7 @@ describe("/creators/leaks Google previews", () => {
     expect(screen.queryByRole("region", { name: "Google Images today" })).toBeNull();
   });
 
-  it("All Models shows the Google Images today carousel with Creator names, and a tile opens that Creator's Google view", async () => {
+  it("All Models shows the Google Images today carousel with Creator names, and a tile's pop-out opens that Creator's Google view", async () => {
     serve(setup({ key: "set" }), {
       "/admin/leaks/roster": MERGED, "/admin/leaks/all?preview=1": asAll("leaks_preview_only"),
       "/admin/leaks/watches/acc-a": drill(TWO), [PREVIEW]: drill(SHOWN),
@@ -376,9 +376,67 @@ describe("/creators/leaks Google previews", () => {
     expect(strip.textContent).not.toMatch(/worst/i);
     fireEvent.click(within(strip).getByRole("button", { name: "Reveal all" }));
     expect(blurred(t)).toBe(false);
-    fireEvent.click(within(t).getByRole("button", { name: /^Open Creator A's Google view/ }));
+    fireEvent.click(within(t).getByRole("button", { name: /^View larger: / }));
+    const pop = screen.getByRole("dialog", { name: "Creator A" });
+    fireEvent.click(within(pop).getByRole("button", { name: "Open Creator A's Google view" }));
+    expect(screen.queryByRole("dialog")).toBeNull();
     expect(replace).toHaveBeenLastCalledWith("/creators/leaks?open=acc-a", { scroll: false });
     expect(blurred(tile(await grid(), "lk_0005"))).toBe(true);
+  });
+
+  it("a strip tile pops out big and blurred with its details; Reveal, arrows, ←/→ and Esc work and nothing navigates", async () => {
+    const all = asAll("leaks_preview_only");
+    const base = all.leaks.find((l: { preview: unknown; account_id?: string }) => l.preview && l.account_id);
+    const more = ["lk_pop1", "lk_pop2"].map((leak_id) => ({ ...base, leak_id, title: leak_id }));
+    serve(setup({ key: "set" }), { "/admin/leaks/roster": MERGED, "/admin/leaks/all?preview=1": { ...all, leaks: [...all.leaks, ...more] } });
+    renderWithProviders(<Page />);
+    const strip = await screen.findByRole("region", { name: "Google Images today" });
+    const slides = [...strip.querySelectorAll<HTMLElement>("[data-carousel-tile]")];
+    expect(slides.length).toBeGreaterThan(1);
+    const calls = replace.mock.calls.length;
+    fireEvent.click(within(slides[0]).getByRole("button", { name: /^View larger: / }));
+    let pop = screen.getByRole("dialog");
+    const img = () => pop.querySelector("img")!;
+    expect(img().getAttribute("src")).toBe(slides[0].querySelector("img")!.getAttribute("src"));
+    expect(img().className).toContain("blur-2xl");
+    expect(pop.querySelector("[data-pill]")).toBeTruthy();
+    expect(pop.textContent).toContain("1 / ");
+    const open = within(pop).getByRole("link", { name: "Open page" });
+    expect([open.getAttribute("target"), open.getAttribute("rel")]).toEqual(["_blank", "noopener noreferrer"]);
+    fireEvent.click(within(pop).getByRole("button", { name: /^Reveal preview: / }));
+    expect(img().className).not.toContain("blur");
+    expect(slides[0].querySelector("img")!.className).not.toContain("blur-md");
+    fireEvent.click(within(pop).getByRole("button", { name: "Next photo" }));
+    expect(img().getAttribute("src")).toBe(slides[1].querySelector("img")!.getAttribute("src"));
+    expect(img().className).toContain("blur-2xl");
+    fireEvent.keyDown(document, { key: "ArrowLeft" });
+    expect(img().getAttribute("src")).toBe(slides[0].querySelector("img")!.getAttribute("src"));
+    fireEvent.keyDown(document, { key: "ArrowLeft" });
+    expect(pop.textContent).toContain(`${slides.length} / ${slides.length}`);
+    fireEvent.keyDown(document, { key: "Escape" });
+    expect(screen.queryByRole("dialog")).toBeNull();
+    act(() => setBlurMode("constant"));
+    fireEvent.click(within(strip.querySelector<HTMLElement>("[data-carousel-tile]")!).getByRole("button", { name: /^View larger: / }));
+    pop = screen.getByRole("dialog");
+    expect(pop.querySelector("img")).toBeNull();
+    expect(pop.querySelector('[data-thumb="placeholder"]')).toBeTruthy();
+    expect(within(pop).queryByRole("button", { name: /preview: / })).toBeNull();
+    expect(replace.mock.calls.length).toBe(calls);
+  });
+
+  it("a Creator's Google view carousel pops out too, with no Google view button, and its grid tiles still only flip", async () => {
+    google();
+    renderWithProviders(<Page />);
+    const list = await grid();
+    const carousel = screen.getByRole("list", { name: "Creator A Google Images today" });
+    fireEvent.click(within(carousel).getAllByRole("button", { name: /^View larger: / })[0]);
+    const pop = screen.getByRole("dialog", { name: "Creator A" });
+    expect(within(pop).queryByRole("button", { name: /Google view/ })).toBeNull();
+    fireEvent.click(within(pop).getByRole("button", { name: "Close" }));
+    expect(screen.queryByRole("dialog")).toBeNull();
+    fireEvent.click(unblur(tile(list, "lk_0005"))!);
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(blurred(tile(list, "lk_0005"))).toBe(false);
   });
 
   it("shows an unavailable state for a null strip read", async () => {

@@ -1,7 +1,7 @@
 import { parseUtc } from "@/lib/format";
 import { buildUrl } from "@/lib/relay";
 
-import { personFirst, type Verdict } from "./leakPerson";
+import { bestFirst, type Verdict } from "./leakPerson";
 import { leakKind, type LeakKind } from "./leakTable";
 import { dayLabel, seenNote, type Leak, type LeakPill, type LeakPreview } from "./leakView";
 
@@ -108,8 +108,14 @@ export function stripTiles(
 ): Tile[] {
   const shown = rows.filter((l) => l.preview != null && l.account_id && l.account_id in names).sort(newestSeen)
     .map((l) => ({ ...tile(l, l.account_id!, now, tz), creator: names[l.account_id!] }));
-  const [first = [], ...rest] = roundRobin(personFirst(shown, verdict), (t) => t.accountId);
+  const [first = [], ...rest] = roundRobin(bestFirst(shown, verdict), (t) => t.accountId);
   return [...first, ...rest.flat().filter((t) => verdict(t.key) !== "other")].slice(0, Math.max(STRIP_MAX, first.length));
+}
+
+export function stepTile<T extends { key: string }>(tiles: T[], key: string, dir: 1 | -1): T | null {
+  if (!tiles.length) return null;
+  const i = tiles.findIndex((t) => t.key === key);
+  return tiles[i < 0 ? 0 : (i + dir + tiles.length) % tiles.length];
 }
 
 export const thumbSrc = (t: Pick<Tile, "accountId" | "leakId">, scopeAccountId: string | null) =>

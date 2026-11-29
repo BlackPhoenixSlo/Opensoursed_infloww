@@ -4,7 +4,10 @@ import _harness
 _harness.bootstrap()
 
 import asyncio  # noqa: E402
+import os  # noqa: E402
 import sys  # noqa: E402
+import logging  # noqa: E402
+from contextlib import contextmanager  # noqa: E402
 from datetime import datetime, timedelta, timezone  # noqa: E402
 from types import SimpleNamespace  # noqa: E402
 
@@ -374,7 +377,7 @@ def case_the_popup_read_answers_the_offer_preview_video_scenes_and_last_checked(
         assert r.status_code == 200, r.text
         body = r.json()
     one = CREATOR_ONE["response"]
-    assert set(body) == {"offer", "preview_leak", "video", "scenes", "last_checked_at", "counts"}, body
+    assert set(body) == {"offer", "preview_leak", "video", "scenes", "last_checked_at", "counts", "report"}, body
     assert body["offer"] == OFFER
     assert body["counts"] == {k: v for k, v in one["counts"].items() if k != "new_today"}, body["counts"]
     assert body["video"] == VIDEO
@@ -386,6 +389,23 @@ def case_the_popup_read_answers_the_offer_preview_video_scenes_and_last_checked(
     assert body["scenes"]["mega"] == [{"leak_id": "lk_0003", "leak_site": "example-index.test", "kind": "mega",
                                        "title": "miavale folder", "pill": "listed", "preview": None}]
     assert all(not body["scenes"][kind] for kind in ("google_images", "forum", "x")), body["scenes"]
+    pills = sum(one["counts"][k] for k in ("live", "cached", "gone", "listed", "not_checked"))
+    assert body["report"]["links"] == pills, body["report"]
+    assert body["report"]["rows"][0] == {"site": "example-leaks.test", "title": "miavale onlyfans leak", "pill": "live"}, body["report"]
+
+
+def case_scan_report_counts_links_images_sites_and_lists_newest_titled_found_rows():
+    shot = {"vertical": "images", "seen_at": "2026-11-20T00:00:00Z"}
+    leaks = [_leak(1), _leak(2, seen="2026-11-29T00:00:00Z", site="b.test"), _leak(3, pill="gone", site="c.test"),
+             _leak(4, pill="cached", site="B.test"), {**_leak(5), "title": ""},
+             *(_leak(10 + i, kind="media", sources=("google_images",), preview=shot) for i in range(6))]
+    r = leak_removal.scan_report(leaks, {"live": 7, "cached": 2, "gone": 1, "listed": 0, "not_checked": 0,
+                                         "found_on_first_scan": 9, "came_back_30d": 3})
+    assert (r["links"], r["images"], r["sites"]) == (10, 6, 3), r
+    assert [x["title"] for x in r["rows"]] == ["t2", "t15", "t14", "t13", "t12"], r["rows"]
+    assert r["rows"][0] == {"site": "b.test", "title": "t2", "pill": "live"}
+    assert leak_removal.scan_report(leaks[:2], None)["links"] == 2
+    assert leak_removal.scan_report([], None) == {"links": 0, "images": 0, "sites": 0, "rows": []}
 
 
 def case_the_popup_counts_are_null_unless_seeded_and_well_formed():
@@ -888,6 +908,112 @@ def case_the_isolation_404_for_a_foreign_creator_query_is_no_store():
         assert r.status_code == 404, r.status_code
         _closed(r)
         assert len(t.calls) == before
+
+
+SITE = "https://removal.example/c/mia"
+
+
+@contextmanager
+def _warnings():
+    seen: list[str] = []
+    h = logging.Handler(logging.WARNING)
+    h.emit = lambda r: seen.append(r.getMessage())
+    lg = logging.getLogger("of-relay.leak_tracker_api")
+    lg.addHandler(h)
+    try:
+        yield seen
+    finally:
+        lg.removeHandler(h)
+
+
+@contextmanager
+def _site_link(value: str | None):
+    saved = os.environ.get("LEAK_TRACKER_SITE_LINK")
+    if value is None:
+        os.environ.pop("LEAK_TRACKER_SITE_LINK", None)
+    else:
+        os.environ["LEAK_TRACKER_SITE_LINK"] = value
+    try:
+        yield
+    finally:
+        if saved is None:
+            os.environ.pop("LEAK_TRACKER_SITE_LINK", None)
+        else:
+            os.environ["LEAK_TRACKER_SITE_LINK"] = saved
+
+
+def _detail_queries(t, before: int) -> list[str]:
+    return [r.url.query.decode() for r in t.calls[before:] if r.url.path == ONE]
+
+
+def case_site_link_off_keeps_the_plain_detail_path_and_the_me_contact():
+    for value in (None, "", "0"):
+        _connect()
+        with _site_link(value), _tracker() as t, _live({}):
+            _tracked(t)
+            _serve(t, one={"contact_url": SITE})
+            before = len(t.calls)
+            assert _drill()["offer"] == OFFER, value
+            assert _popup().json()["offer"] == OFFER, value
+            assert _detail_queries(t, before) == ["", ""], (value, _detail_queries(t, before))
+
+
+def case_site_link_on_asks_for_and_uses_the_creator_contact():
+    for roles, client in ((None, OWNER_A), (ADMIN, CHATTER_A)):
+        _connect(roles)
+        with _site_link("1"), _tracker() as t, _live({}):
+            _tracked(t)
+            _serve(t, one={"contact_url": SITE})
+            before = len(t.calls)
+            with _warnings() as seen:
+                assert _drill(client)["offer"] == {**OFFER, "contact_url": SITE}
+                assert _popup(client).json()["offer"] == {**OFFER, "contact_url": SITE}
+            assert seen == [], seen
+            assert _detail_queries(t, before) == ["site_link=1", "site_link=1"], _detail_queries(t, before)
+
+
+def case_site_link_falls_back_to_the_me_contact_on_a_bad_creator_url():
+    _connect()
+    with _site_link("1"), _tracker() as t, _live({}):
+        _tracked(t)
+        for label, one, drop in [("absent", {}, ("contact_url",)), ("null", {"contact_url": None}, ()),
+                                 ("plain http", {"contact_url": "http://removal.example/c/mia"}, ()),
+                                 ("relative", {"contact_url": "removal.example/c/mia"}, ()),
+                                 ("a space", {"contact_url": "https://removal.example/c/m ia"}, ()),
+                                 ("not a string", {"contact_url": [SITE]}, ())]:
+            _serve(t, one=one, drop=drop)
+            with _warnings() as seen:
+                assert _drill()["offer"] == OFFER, label
+                assert _popup().json()["offer"] == OFFER, label
+            assert seen == [f"leak site link: {MIA_W} missing"] * 2, (label, seen)
+
+
+def case_site_link_is_not_asked_for_a_non_offer_viewer_or_a_snoozed_offer():
+    _connect(TEAM_LEADER)
+    with _site_link("1"), _tracker() as t, _live({}):
+        _tracked(t)
+        before = len(t.calls)
+        assert _drill(SCOPED)["offer"] is None
+        assert _detail_queries(t, before) == [""], _detail_queries(t, before)
+    _connect()
+    with _site_link("1"), _tracker() as t, _live({}):
+        _tracked(t)
+        assert _snooze().status_code == 200
+        before = len(t.calls)
+        assert _drill()["offer"] is None
+        assert _detail_queries(t, before) == [""], _detail_queries(t, before)
+
+
+def case_a_loopback_http_contact_is_accepted_for_local_runs():
+    for url, ok in [("http://127.0.0.1:8000/c/mia", True), ("http://localhost/c/mia", True),
+                    ("http://[::1]:8000/c/mia", True), ("http://removal.example/c/mia", False),
+                    ("http://10.0.0.1/c/mia", False), ("ftp://localhost/c/mia", False)]:
+        assert leak_removal._contact_ok(url) is ok, url
+    _connect()
+    with _site_link("1"), _tracker() as t, _live({}):
+        _tracked(t)
+        _serve(t, one={"contact_url": "http://127.0.0.1:8000/c/mia"})
+        assert _drill()["offer"] == {**OFFER, "contact_url": "http://127.0.0.1:8000/c/mia"}
 
 
 if __name__ == "__main__":

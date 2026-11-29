@@ -31,6 +31,8 @@ const ui = localFont({
   display: "swap",
   variable: "--font-ui",
 });
+const videoSans = localFont({ src: "./fonts/schibsted-grotesk.woff2", weight: "400 900", display: "swap", preload: false, variable: "--font-video-sans" });
+const videoSerif = localFont({ src: "./fonts/young-serif.woff2", weight: "400", display: "swap", preload: false, variable: "--font-video-serif" });
 
 export const metadata: Metadata = {
   title: {
@@ -126,7 +128,7 @@ export default async function RootLayout({
     )
     : null;
   return (
-    <html lang="en" className={ui.variable} suppressHydrationWarning>
+    <html lang="en" className={`${ui.variable} ${videoSans.variable} ${videoSerif.variable}`} suppressHydrationWarning>
       <body className="min-h-dvh bg-bg text-fg antialiased" suppressHydrationWarning>
         {process.env.OI_CELL_MAP ? <meta name="oi-cells" content="1" /> : null}
         {/* Boot scripts sit in <body>: App Router's <head> can drop inline scripts in dev. */}

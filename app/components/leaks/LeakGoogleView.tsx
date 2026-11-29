@@ -116,8 +116,9 @@ export function GoogleBody({ name, tiles, more, state, dispatch, sfwOn, scopeAcc
         {canReveal && <span className="ml-auto"><RevealAll on={state.all} onClick={() => dispatch({ type: "revealAll" })} /></span>}
       </div>
       <div className="pb-4">
-        <Carousel label={`${name} Google Images today`} tiles={tiles} sfwOn={sfwOn} scopeAccountId={scopeAccountId}
-          revealedOf={(k) => isRevealed(state, k)} caption={`What Google Images shows for ${name} today`} />
+        <Carousel label={`${name} Google Images today`} tiles={tiles.map((t) => ({ ...t, creator: t.creator ?? name }))} sfwOn={sfwOn}
+          scopeAccountId={scopeAccountId} revealedOf={(k) => isRevealed(state, k)} onFlip={(key) => dispatch({ type: "flip", key })}
+          caption={`What Google Images shows for ${name} today`} />
       </div>
       <div className="lt-gp -mx-6 border-t border-[var(--gp-line)] bg-[var(--gp-bg)] px-6 pb-5 pt-5 text-[var(--gp-fg)] max-md:-mx-4 max-md:px-4">
         <style>{GP_STYLE}</style>

@@ -20,6 +20,7 @@ TRACK_COUNTS = ("noticed", "gone_after_notice", "gone_no_notice", "delisted", "l
 ANGLES = (("came_back", "came_back_30d"), ("cached", "cached"), ("live_30d", "live_30d"), ("new_week", "new_7d"),
           ("visible", "visible"))
 NO_SPACE = re.compile(r"\S+")
+LOOPBACK = frozenset({"localhost", "127.0.0.1", "::1"})
 
 
 def _instant(raw: Any) -> datetime | None:
@@ -58,7 +59,7 @@ def _contact_ok(url: Any) -> bool:
     if not isinstance(url, str) or len(url) > CONTACT_MAX or not NO_SPACE.fullmatch(url):
         return False
     parts = urlsplit(url)
-    return parts.scheme == "https" and bool(parts.hostname)
+    return bool(parts.hostname) and (parts.scheme == "https" or parts.scheme == "http" and parts.hostname in LOOPBACK)
 
 
 def removal_offer(view: str, *, owner_or_admin: bool, first_daily_at: Any, snoozed: bool, brand: Any,
@@ -140,6 +141,21 @@ def overlay_scenes(leaks: list[dict[str, Any]]) -> dict[str, list[dict[str, Any]
         if kind and len(out[kind]) < SCENE_MAX.get(kind, SCENE_DEFAULT_MAX):
             out[kind].append({k: leak[k] for k in ("leak_id", "leak_site", "kind", "title", "pill")} | {"preview": None})
     return out
+
+
+REPORT_ROWS = 5
+PILLS = ("live", "cached", "gone", "listed", "not_checked")
+
+
+def scan_report(leaks: list[dict[str, Any]], counts: dict[str, int] | None) -> dict[str, Any]:
+    found = [x for x in leaks if x.get("pill") in VISIBLE]
+    ordered = sorted(sorted(found, key=lambda x: x["leak_id"]), key=_newest_seen, reverse=True)
+    return {
+        "links": sum(counts.get(k, 0) for k in PILLS) if counts else len(leaks),
+        "images": sum(1 for x in leaks if x.get("kind") == "media"),
+        "sites": len({(x.get("leak_site") or "").lower() for x in leaks} - {""}),
+        "rows": [{"site": x["leak_site"], "title": x["title"], "pill": x["pill"]} for x in ordered if x.get("title")][:REPORT_ROWS],
+    }
 
 
 def one_range(values: list[str]) -> str | None:

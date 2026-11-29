@@ -35,6 +35,10 @@ const READ: OfferRead = {
   },
   last_checked_at: "2026-11-27T04:05:00Z",
   counts: { live: 14, cached: 5, gone: 3, listed: 4, not_checked: 0 },
+  report: {
+    links: 26, images: 1, sites: 2,
+    rows: [{ site: "example-leaks.test", title: "miavale onlyfans leak", pill: "live" }, { site: "forum.example.test", title: "mia.vale.x thread", pill: "cached" }],
+  },
 };
 
 let media: Record<string, boolean> = {};
@@ -97,7 +101,7 @@ describe("Start removal popup", () => {
     expect(results.textContent).toContain("26 Leaks found, 14 live");
     expect(within(results).getByText(/^Last checked /)).toBeTruthy();
     expect(within(dialog).getByText("Opens a message to the Removal team. Nothing is filed until you agree.")).toBeTruthy();
-    expect(dialog.querySelector("input[type=range], [role=slider]")).toBeNull();
+    expect(dialog.querySelector("input[type=range]:not([aria-label=Seek]), [role=slider]:not([aria-label=Seek])")).toBeNull();
     expect(dialog.textContent).not.toContain(BRAND);
   });
 
@@ -199,17 +203,19 @@ describe("Start removal popup", () => {
     expect(onClose).not.toHaveBeenCalled();
   });
 
-  it("plays the generic take natively: no autoplay or loop, captions on, every src same-origin, no iframe", async () => {
+  it("plays the generic take with its own controls: no autoplay or loop, hidden captions track, every src same-origin, no iframe", async () => {
     const { dialog } = await open();
     const v = video()!;
-    expect(v.hasAttribute("controls")).toBe(true);
+    expect(v.hasAttribute("controls")).toBe(false);
     expect(v.hasAttribute("autoplay")).toBe(false);
     expect(v.hasAttribute("loop")).toBe(false);
     expect(v.getAttribute("preload")).toBe("metadata");
     expect(v.hasAttribute("playsinline")).toBe(true);
     const track = v.querySelector("track")!;
     expect(track.getAttribute("kind")).toBe("captions");
-    expect(track.hasAttribute("default")).toBe(true);
+    expect(track.hasAttribute("default")).toBe(false);
+    const bar = within(dialog.querySelector<HTMLElement>("[data-controls]")!);
+    for (const name of ["Play", "Mute", "Seek", "Full screen"]) expect(bar.getByLabelText(name)).toBeTruthy();
     expect(dialog.querySelector("iframe")).toBeNull();
     const srcs = [v.getAttribute("src"), v.getAttribute("poster"), track.getAttribute("src")];
     expect(srcs).toEqual([
@@ -222,6 +228,30 @@ describe("Start removal popup", () => {
         const val = el.getAttribute(a);
         if (val) expect(val.startsWith("/admin/leaks/offer-video/")).toBe(true);
       }
+    }
+  });
+
+  it("the intro shows this Creator's scan report from the offer read, then the take's word captions, no extra request", async () => {
+    const width = vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockReturnValue(800);
+    try {
+      const take = { ...READ, video: { ...READ.video!, duration_s: 56.94, cues: [{ t_s: 10, kind: "google" as const }, ...CUES.slice(1)] } };
+      const { dialog } = await open(take);
+      const calls = relayGet.mock.calls.length;
+      expect(video()!.querySelector("track")).toBeNull();
+      await seek(3);
+      const intro = within(dialog.querySelector<HTMLElement>("[data-intro]")!);
+      expect(intro.getByText("@miavale")).toBeTruthy();
+      expect(dialog.querySelector("[data-found]")!.textContent).toBe("26 links found");
+      expect(dialog.querySelectorAll("[data-row]")).toHaveLength(2);
+      expect(intro.getByText("forum.example.test")).toBeTruthy();
+      expect(intro.getByText("+ 24 more in the full report")).toBeTruthy();
+      expect(dialog.querySelector("[data-tab=Sites]")!.textContent).toBe("Sites 2");
+      expect(dialog.querySelector("[data-captions]")).toBeTruthy();
+      await seek(12);
+      expect(dialog.querySelector("[data-intro]")).toBeNull();
+      expect(relayGet.mock.calls.length).toBe(calls);
+    } finally {
+      width.mockRestore();
     }
   });
 

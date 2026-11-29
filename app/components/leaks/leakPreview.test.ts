@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { golden } from "@/app/creators/leaks/leakPageHarness";
 
 import {
-  createThumbQueue, PREVIEW_LABEL, STRIP_MAX, previewTiles, stripTiles, thumbSrc, thumbState, TILE_START, tileReducer, tileView,
+  createThumbQueue, PREVIEW_LABEL, STRIP_MAX, previewTiles, stepTile, stripTiles, thumbSrc, thumbState, TILE_START, tileReducer, tileView,
   type ThumbState, type TileAction, type TileState,
 } from "./leakPreview";
 import type { Verdict } from "./leakPerson";
@@ -165,6 +165,37 @@ describe("stripTiles", () => {
     const verdict = (k: string): Verdict => (other.has(k) ? "other" : "unknown");
     expect(stripTiles(rows, three, NOW, TZ, verdict).map((t) => t.leakId)).toEqual(["a0", "c0", "d1"]);
   });
+
+  describe("Live first within each Creator", () => {
+    const day = (d: number) => new Date(Date.UTC(2026, 10, d)).toISOString();
+    const at = (id: string, d: number, account: string, pill: Leak["pill"]) => media(id, day(d), undefined, { account_id: account, pill });
+    it.each<[string, Leak[], Record<string, Verdict>, string[]]>([
+      ["an older Live beats a newer Cached", [at("a1", 20, "acc-a", "cached"), at("a0", 19, "acc-a", "live")], {}, ["a0", "a1"]],
+      ["not checked counts as Live", [at("a1", 20, "acc-a", "gone"), at("a0", 19, "acc-a", "not_checked")], {}, ["a0", "a1"]],
+      ["each Creator leads with its Live", [at("a1", 20, "acc-a", "cached"), at("a0", 19, "acc-a", "live"),
+        at("c1", 18, "acc-c", "gone"), at("c0", 17, "acc-c", "live")], {}, ["a0", "c0", "a1", "c1"]],
+      ["person Live, person other pill, unknown Live, unknown", [at("u", 24, "acc-a", "cached"), at("uL", 23, "acc-a", "live"),
+        at("p", 22, "acc-a", "cached"), at("pL", 21, "acc-a", "live")], { "acc-a:p": "person", "acc-a:pL": "person" }, ["pL", "p", "uL", "u"]],
+      ["a Live non-person photo still drops past round one", [at("oL", 20, "acc-a", "live"), at("u", 19, "acc-a", "cached")],
+        { "acc-a:oL": "other" }, ["u"]],
+    ])("%s", (_, rows, m, want) => {
+      expect(stripTiles(rows, names, NOW, TZ, (k) => m[k] ?? "unknown").map((t) => t.leakId)).toEqual(want);
+    });
+  });
+});
+
+describe("stepTile", () => {
+  const tiles = ["a", "b", "c"].map((key) => ({ key }));
+  it.each<[string, string, 1 | -1, string | null]>([
+    ["next", "a", 1, "b"],
+    ["previous", "b", -1, "a"],
+    ["wraps forward", "c", 1, "a"],
+    ["wraps back", "a", -1, "c"],
+    ["a tile gone from the strip restarts at the first", "z", 1, "a"],
+  ])("%s", (_, key, dir, want) => {
+    expect(stepTile(tiles, key, dir)?.key ?? null).toBe(want);
+  });
+  it("an empty strip has nothing to step to", () => expect(stepTile([], "a", 1)).toBeNull());
 });
 
 describe("thumbSrc", () => {

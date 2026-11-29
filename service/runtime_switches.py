@@ -96,6 +96,10 @@ SWITCHES: tuple[Switch, ...] = (
            "On: the Leak tracker shows Google's thumbnails of media Leaks, blurred until clicked. Off: Leak reads "
            "carry no preview, the thumbnail route answers 404 and the page shows text tiles.",
            "bool", True, _not_off, "leak_tracker_api.previews_on"),
+    Switch("LEAK_TRACKER_SITE_LINK", "Leak tracker per-Creator contact page",
+           "On: the removal offer's Contact button opens the removal service's page for that Creator. "
+           "Off: it opens the service's general contact page.",
+           "bool", False, _truthy, "leak_tracker_api.site_link_on"),
 )
 BY_NAME: dict[str, Switch] = {s.env: s for s in SWITCHES}
 

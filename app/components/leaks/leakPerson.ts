@@ -67,6 +67,9 @@ export function subscribeVerdicts(l: () => void) {
 
 export const verdictOf = (map: ReadonlyMap<string, Verdict>) => (key: string): Verdict => map.get(key) ?? "unknown";
 
-export function personFirst<T extends { key: string }>(tiles: T[], of: (key: string) => Verdict): T[] {
-  return [...tiles.filter((t) => of(t.key) !== "other"), ...tiles.filter((t) => of(t.key) === "other")];
+const RANK: Record<Verdict, number> = { person: 0, unknown: 2, other: 4 };
+
+export function bestFirst<T extends { key: string; pill: string }>(tiles: T[], of: (key: string) => Verdict): T[] {
+  const rank = (t: T) => RANK[of(t.key)] + (of(t.key) !== "other" && t.pill !== "live" ? 1 : 0);
+  return [...tiles].sort((a, b) => rank(a) - rank(b));
 }
