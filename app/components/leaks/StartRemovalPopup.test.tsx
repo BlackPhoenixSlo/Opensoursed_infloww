@@ -89,10 +89,8 @@ describe("Start removal popup", () => {
     expect(v.compareDocumentPosition(results) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(results.compareDocumentPosition(link) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(link.getAttribute("href")).toBe(CONTACT);
-    const body = results.closest(".overflow-y-auto")!;
-    expect(body).toBeTruthy();
-    expect(body).not.toContainElement(link);
-    expect(body).not.toContainElement(within(dialog).getByRole("button", { name: "Not now" }));
+    expect(results.parentElement).toContainElement(link);
+    expect(results.parentElement).toContainElement(within(dialog).getByRole("button", { name: "Not now" }));
     expect(within(results).getByText("26 Leaks found")).toBeTruthy();
     expect(results.textContent).toContain("26 Leaks found, 14 live");
     expect(within(results).getByText(/^Last checked /)).toBeTruthy();
@@ -209,6 +207,10 @@ describe("Start removal popup", () => {
     expect(video()!.parentElement!.contains(layer)).toBe(false);
     expect(video()!.compareDocumentPosition(layer) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(dialog.className).toMatch(/max-sm:h-/);
+    const body = screen.getByRole("region", { name: "Results" }).closest(".overflow-y-auto")!;
+    expect(body).toBeTruthy();
+    expect(body).not.toContainElement(within(dialog).getByRole("link", { name: LINK }));
+    expect(body).not.toContainElement(within(dialog).getByRole("button", { name: "Not now" }));
   });
 
   it("with no cue table there is no overlay, only the results card", async () => {

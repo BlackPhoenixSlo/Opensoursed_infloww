@@ -136,6 +136,7 @@ export function StartRemovalPopup({ creatorId, scopeAccountId, name, offer, onCl
   }, [refused, onClose]);
   const shown = read.data?.offer ?? offer;
   const top = asPreviewLeak(read.data?.preview_leak);
+  const phone = useMediaQuery(PHONE);
   const actions = (
     <div className="flex w-full flex-col items-start gap-2">
       <div className="flex flex-wrap items-center gap-2">
@@ -149,7 +150,7 @@ export function StartRemovalPopup({ creatorId, scopeAccountId, name, offer, onCl
     </div>
   );
   return (
-    <IfModal title={popupTitle(name)} width={880} size="editor" onClose={onClose} footer={actions}>
+    <IfModal title={popupTitle(name)} width={880} size="editor" onClose={onClose} footer={phone ? actions : undefined}>
       {read.data && <Player scopeAccountId={scopeAccountId} video={read.data.video} scenes={read.data.scenes} offer={read.data.offer} />}
       <div className={cn("mt-[18px] grid gap-[22px]", top && "md:grid-cols-[1.1fr_1fr]")}>
         {top && <TopLeak leak={top} creatorId={creatorId} scopeAccountId={scopeAccountId} />}
@@ -157,6 +158,7 @@ export function StartRemovalPopup({ creatorId, scopeAccountId, name, offer, onCl
           {read.data ? <Results read={read.data} />
             : read.isPending ? <TableSkeleton rows={3} />
             : <p role="alert" className="text-[14px] text-muted">{"Couldn't load this Creator's results."}</p>}
+          {!phone && <div className="mt-4">{actions}</div>}
         </div>
       </div>
     </IfModal>
