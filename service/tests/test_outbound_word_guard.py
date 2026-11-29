@@ -220,7 +220,7 @@ def case_fansly_shim_sends_pass_the_guard():
     shim._broadcast_group = _wire
     sends = (lambda t: shim.send_message(5, t),
              lambda t: shim.create_post(t),
-             lambda t: shim.send_mass_message(t, confirm_live_broadcast=True))
+             lambda t: shim.send_mass_message(text=t, user_lists=["7"], _before_broadcast=lambda _g: None))
     token = OUTBOUND_TEXT_GUARD.set(_wordfilter.outbound_guard(["telegram"], "block"))
     try:
         for send in sends:

@@ -656,7 +656,7 @@ export function useOfNewFans(
     retry: false,
     placeholderData: keepPreviousData,
   });
-  return charted ? q : NO_CHART;
+  return charted ? { data: q.data, isPending: q.isPending } : NO_CHART;
 }
 
 

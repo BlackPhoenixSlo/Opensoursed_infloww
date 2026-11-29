@@ -815,8 +815,7 @@ async def _send_closing_ppv(client, account_id: str, fan_id: int,
             else:
                 result = await asyncio.to_thread(send)
         except Exception as e:
-            from of_write import _may_have_sent
-            if not cells and (send_ops.pre_wire(e) or not _may_have_sent(e)):
+            if not cells and send_ops.surely_unsent(e):
                 await _set_close_anchor(account_id, fan_id, None)
             raise
         msg_id = result.get("id") if isinstance(result, dict) else None

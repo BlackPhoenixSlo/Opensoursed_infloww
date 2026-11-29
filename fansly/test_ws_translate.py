@@ -24,6 +24,10 @@ class _FakeClient:
     user_agent = _FakeSession.user_agent
     proxy_url = None
 
+    def fan_for_group(self, group_id, *, scan=True):
+        assert not scan
+        return self._group_to_fan.get(group_id)
+
     def __init__(self):
         self._group_to_fan = {"700241627807342593": "500365665494917120"}
 
@@ -186,6 +190,11 @@ def typing_checks(fails: list[str]) -> None:
         typed(ws)
     check(client.scans == 1, f"miss: one scan per hold of 2.5 s re-emits (got {client.scans})", fails)
     sent_to = client._group_for_send(FAN_ID)
+    client.session = _FakeSession()
+    delete = _frame(5, {"type": 10, "message": {"id": "900528581705445378",
+                                               "senderId": ACCOUNT_ID, "groupId": sent_to}})
+    check(ws._translate(delete) == {"chat_message_deleted": {"id": "900528581705445378", "fan_id": FAN_ID}},
+          "Creator unsend resolves a group minted by the send path", fails)
     scans = client.scans
     clock.now = 1008.0
     check(typed(ws) is True and client.posts == [sent_to],
@@ -197,6 +206,16 @@ def typing_checks(fails: list[str]) -> None:
         clock.now = 1000.0 + t
         typed(ws)
     check(client.scans == 2, f"a 5 s gap lapses the miss and a new hold re-scans once (got {client.scans})", fails)
+
+    client, clock, ws = socket({FAN_ID: group})
+    typed(ws)
+    typed(ws, "900000000000000001")
+    clock.now += 5
+    typed(ws, "900000000000000002")
+    check(set(ws._typing_slots) == {group} and set(ws._typing_misses) == {"900000000000000002"},
+          "a scan prunes expired fan misses without touching group slots", fails)
+    typed(ws)
+    check(client.posts == [group, group], "the expired group slot allows a new POST", fails)
 
     print("typing: one POST per group per 5 s, never without a group, lookups cached")
 

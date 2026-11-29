@@ -1227,10 +1227,18 @@ async def _start_event_pumps() -> None:
         _spawn_bg(tracking_stats.classify_old_rows_background(sync_database_url()), "tracking-click-classify")
     except Exception:
         log.exception("db_init failed — relay will run but SSE/inbox writes will error")
+    import send_ops
+    if not sync_database_url().startswith("sqlite:///"):
+        log.warning("Send ledger not installed: the database is not SQLite, so every ledger claim refuses")
+    else:
+        try:
+            n = await asyncio.to_thread(send_ops.install, sync_database_url())
+            log.info("Send ledger: %d open Send claims turned uncertain at boot", n)
+        except Exception:
+            log.critical("SEND LEDGER INSTALL FAILED: every ledger claim refuses 503 claim_failed; "
+                         "it retries on the next start", exc_info=True)
     if _CELLS:
         log.info("Cells: %s data_gen %d", os.environ["OI_CELL_ID"], cell_mode.install_meta(sync_database_url()))
-        import send_ops
-        log.info("Cells: %d open Send claims turned uncertain at boot", send_ops.install(sync_database_url()))
         import cell_hold
         import restore_reconcile
         restore_reconcile.install(sync_database_url())
@@ -3336,7 +3344,7 @@ async def of_labels() -> dict[str, Any]:
 async def of_notifications(
     limit: int = Query(10, ge=1, le=50),
     offset: int = Query(0, ge=0),
-    type: str | None = Query(None, description="'all','tips','subscribes','comments','mentions'"),
+    type: str | None = Query(None, description="Omit for no filter (the 'all' tab). Values: 'subscribed','commented','mentioned','tip','purchases','favorited','message','deactivated_media','followed'"),
     related_user: int | None = Query(None, description="One user's notifications (OF web's View user's comments: type=commented)."),
     refresh: bool = Query(False, alias="refresh"),
 ):

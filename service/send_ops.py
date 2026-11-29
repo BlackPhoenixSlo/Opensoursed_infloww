@@ -40,6 +40,7 @@ QUEUE = frozenset({"manual_mass_send", "manual_mass_schedule", "native_schedule"
 _HELD = "state IN ('uncertain','claimed')"
 _UNCONFIRMED = f"({_HELD} AND (state='uncertain' OR updated_at <= datetime('now','-1 hour')))"
 _HELD_IDX = f"CREATE INDEX IF NOT EXISTS send_ops_held ON send_ops (account, target) WHERE {_HELD}"
+MANUAL_MASS = frozenset({"manual_mass_send", "manual_mass_schedule"})
 NO_ANCHOR = frozenset({"autoreply", "purchase_followup", "followup", "nudge", "welcome_chatter"})
 ANCHORLESS_EXECUTORS = frozenset({"autoreply", "purchase_followup", "send_followup", "nudge_online_fire"})
 
@@ -93,11 +94,16 @@ def _connect() -> sqlite3.Connection:
 def install(sync_url: str) -> int:
     global _path
     _path = sync_url.split("sqlite:///", 1)[1]
-    with contextlib.closing(_connect()) as db:
-        db.execute(DDL)
-        db.execute(_HELD_IDX)
-        db.execute("DROP INDEX IF EXISTS send_ops_uncertain")
-        return db.execute(f"UPDATE send_ops SET state='uncertain', updated_at={_ADVANCE} WHERE state='claimed'").rowcount
+    try:
+        with contextlib.closing(_connect()) as db:
+            db.execute(DDL)
+            db.execute(_HELD_IDX)
+            db.execute("DROP INDEX IF EXISTS send_ops_uncertain")
+            return db.execute(f"UPDATE send_ops SET state='uncertain', updated_at={_ADVANCE}"
+                              " WHERE state='claimed'").rowcount
+    except BaseException:
+        _path = None
+        raise
 
 
 def _owner_epoch(platform: str, account: str) -> int:
@@ -109,8 +115,11 @@ def _owner_epoch(platform: str, account: str) -> int:
 
 
 def _capable(account: str, kind: str) -> None:
+    import side_effect_gate as gate
     from platforms import refusal_for_account
-    if (why := refusal_for_account(account, CAPABILITY[kind])) is not None:
+    method = CAPABILITY[kind]
+    if (why := refusal_for_account(account, method)) is not None and not (
+            gate.live_check_gated(account, method) and gate.live_check_targets(account, method)):
         raise SendRefused(501, "capability", reason=why)
 
 
@@ -183,9 +192,11 @@ def skip_fan(e: Exception, *, reason: str | None = None) -> str | None:
     return reason if reason in _FAN_REFUSALS else None
 
 
-def _claim(platform: str, account: str, op: str, kind: str, target: str, dig: str, epoch: int) -> Sent | None:
+def _claim(platform: str, account: str, op: str, kind: str, target: str, dig: str,
+           epoch: int | None) -> Sent | None:
     import cell_hold
     import cell_mode
+    import platforms
     from of_write import in_run
 
     try:
@@ -203,7 +214,8 @@ def _claim(platform: str, account: str, op: str, kind: str, target: str, dig: st
             if row is None or again:
                 import restore_reconcile
                 restore_reconcile.refuse_queue(platform, kind, db)
-            if (row is None or again) and kind not in MANUAL and db.execute(
+            fan_hold = kind not in MANUAL or kind in MANUAL_MASS and platforms.get(platform).manual_mass_fan_hold
+            if (row is None or again) and fan_hold and db.execute(
                     f"SELECT 1 FROM send_ops WHERE account=? AND target=? AND {_HELD} LIMIT 1",
                     (account, target)).fetchone():
                 db.execute("ROLLBACK")
@@ -266,14 +278,20 @@ def _uncertain(e: Exception, op: str) -> HTTPException:
 def pre_wire(e: BaseException | None) -> bool:
     import of_pacing
     import proxies
+    from audiences import lacks_reason
     from of_client import OFDeniedError
     known = (OFDeniedError, of_pacing.SendDispatchExpired, send_tripwire.UnclaimedSend, proxies.NoProxyRefused,
              proxies.EgressRefused)
-    return any(isinstance(cause, known) for cause in _causes(e))
+    return any(isinstance(cause, known) or lacks_reason(cause) for cause in _causes(e))
 
 
-def anchor(request) -> str | None:
-    return request.headers.get("x-op-id") if cells() else None
+def surely_unsent(e: BaseException) -> bool:
+    from of_write import _may_have_sent
+    return pre_wire(e) or not _may_have_sent(e)
+
+
+def anchor(request, *, ledger: bool = False) -> str | None:
+    return request.headers.get("x-op-id") if ledger or cells() else None
 
 
 def part(headers) -> int:
@@ -344,9 +362,10 @@ class Claim:
             _finish(self.account, self.op, "refused", self.budget)
 
 
-def begin(platform: str, account: str, op: str, kind: str, target: str, dig: str) -> Claim | Sent:
+def begin(platform: str, account: str, op: str, kind: str, target: str, dig: str,
+          *, ledger: bool = False) -> Claim | Sent:
     account, target = str(account), str(target)
-    epoch = _owner_epoch(platform, account)
+    epoch = None if ledger and not cells() else _owner_epoch(platform, account)
     _capable(account, kind)
     check_permit()
     if (replay := _claim(platform, account, op, kind, target, dig, epoch)) is not None:
@@ -356,8 +375,8 @@ def begin(platform: str, account: str, op: str, kind: str, target: str, dig: str
 
 
 def dispatch(platform: str, account: str, op: str, kind: str, target: str, dig: str,
-             send_fn: Callable[[], Any]) -> Sent:
-    claim = begin(platform, account, op, kind, target, dig)
+             send_fn: Callable[[], Any], *, ledger: bool = False) -> Sent:
+    claim = begin(platform, account, op, kind, target, dig, ledger=ledger)
     if isinstance(claim, Sent):
         return claim
     result = claim.wire(send_fn)
@@ -450,13 +469,21 @@ async def automated(account: Any, kind: str, target: Any, anchor: Any,
     return revive(sent.result) if sent.replay and revive else sent.result
 
 
+def automated_begin(account: Any, kind: str, target: Any, anchor: Any, *, part: int = 0, body: Any = None,
+                    ledger: bool = False) -> Claim | Sent:
+    platform, op, target, dig = _automated_op(str(account), kind, target, anchor, part, body)
+    import restore_reconcile
+    restore_reconcile.before_send(platform, str(account), kind, target)
+    return begin(platform, str(account), op, kind, target, dig, ledger=ledger)
+
+
 def automated_sync(account: Any, kind: str, target: Any, anchor: Any,
                    send_fn: Callable[[], T], *, part: int = 0, body: Any = None,
-                   revive: Callable[[Any], T] | None = None) -> T:
-    if not cells():
+                   revive: Callable[[Any], T] | None = None, ledger: bool = False) -> T:
+    if not cells() and not ledger:
         return send_fn()
     platform, op, target, dig = _automated_op(str(account), kind, target, anchor, part, body)
     import restore_reconcile
     restore_reconcile.before_send(platform, str(account), kind, target)
-    sent = dispatch(platform, str(account), op, kind, target, dig, send_fn)
+    sent = dispatch(platform, str(account), op, kind, target, dig, send_fn, ledger=ledger)
     return revive(sent.result) if sent.replay and revive else sent.result

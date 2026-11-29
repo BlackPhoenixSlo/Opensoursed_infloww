@@ -94,10 +94,10 @@ export function useAccounts() {
   );
   return useMemo(() => {
     if (isChatterOnly) {
-      return { ...chatterQ, data: chatterData };
+      return { ...chatterQ, data: chatterQ.data == null ? undefined : chatterData };
     }
     return ownerQ;
-  }, [isChatterOnly, chatterQ.status, chatterQ.dataUpdatedAt, chatterData, ownerQ]);
+  }, [isChatterOnly, chatterQ.status, chatterQ.data, chatterQ.dataUpdatedAt, chatterData, ownerQ]);
 }
 
 export function useAccountLabel(accountId?: string | null): string {

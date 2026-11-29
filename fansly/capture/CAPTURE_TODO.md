@@ -71,10 +71,10 @@ body + response, write the recipe into `RECIPES.md`. Group by what they unblock.
 | 5.1 | `GET /api/v1/message/automated` | ✅ | ✅ **FULL CRUD CAPTURED + VERIFIED LIVE** (run-20260901-2049). Fansly's native welcome-bot; the client calls it `chatBotApiService_`. `GET /api/v1/message/automated` (list), `POST /message/automated` (create), `/message/automated/edit`, `POST /message/automated/{id}/delete` with body `{}`. Create body: `{id:null,accountId:null,delay:0,triggerType:3,messageTemplate:{content,attachments:[]}}`. **triggerType 3 = on follow** — matches §1.3, where following a creator instantly delivered her welcome DM. Create/delete return a bare STRING not the object, so re-GET the list for the new id. Round trip verified: create 200 → listed → delete 200 → list empty. `messageTemplate.attachments` accepts media, so a welcome DM can carry a vault mediaId (§3.11). |
 | 5.2 | notification type-code map | ✅ | ✅ **Full type→label map recovered** from the client's own `this.filters=[…]` table in `main.<hash>.js`, and `15011` CONFIRMED against live data (the row's stated done-condition). 24001/24002=Fansly Alerts, 1002/2002/5003=Likes, 1004=Post Replies, 1005=Post Quotes, **7001=Tips**, 3002/3003=Followers, **2007/2008=Media Purchases**, 15006/15016=Subscribers, 15007=Expired Subscriptions, 15011=Promotions, 32007=Locked Text Purchases, 45012=Stream Ticket Purchases. 🔑 **7001 and 2007/2008 route around two blockers the parity doc calls dead ends** — tips and the PPV 'fan actually paid' signal, both of which it reports as unavailable because every sales endpoint 404s. `metadata` shape for those codes is UNVERIFIED (null on every 15011 seen). |
 
-## 6. Phase 1b: the one Capture session and the three Proof purchases
+## 6. Capture sessions and Proof purchases
 
-Owner-run, not the loop: the session takes free actions only, and the three
-purchases are the only spend. Each Blocked method's capture is named in
+Owner-run, not the loop: the session takes free actions only. Phase 1b planned
+three purchases (6.7–6.9); the current list is 6.10–6.39 and P1–P5 below. Each Blocked method's capture is named in
 `FANSLY_PARITY_STATUS.md` → "Phase 1b verdicts"; these close the ones the
 Relay and automations reach first.
 
@@ -98,6 +98,67 @@ before and after (notification row, socket frames, wallet frame):
 | 6.7 | chat PPV | 2007 still carries `accountMediaPrice` (the Banking set); net and fee from the wallet frame | ⬜ deferred (owner 2026-11-27: no more paid proofs; capture passively from real traffic, RECIPES "Paid flow up to 3DS" → "Later, from real traffic"). A fan card + billing address are now saved; every charge needs the owner's 3DS approval — the 2026-11-26 $3 sub attempt cancelled unapproved, $0 charged. |
 | 6.8 | paid subscription, not a gift code | the paid-sub code (15006 or 15016) and its price key; once it lapses, `recent_expired_subscribers` and `resubscribe_user` | ⬜ deferred (owner 2026-11-27: no more paid proofs; capture passively from real traffic, RECIPES "Paid flow up to 3DS" → "Later, from real traffic"). A fan card + billing address are now saved; every charge needs the owner's 3DS approval — the 2026-11-26 $3 sub attempt cancelled unapproved, $0 charged. |
 | 6.9 | chat tip | 7001's price key, and the unit of a message's `totalTipAmount` | ⬜ deferred (owner 2026-11-27: no more paid proofs; capture passively from real traffic, RECIPES "Paid flow up to 3DS" → "Later, from real traffic"). A fan card + billing address are now saved; every charge needs the owner's 3DS approval — the 2026-11-26 $3 sub attempt cancelled unapproved, $0 charged. |
+
+6.7–6.9 stay the dated record of the 2026-11-26 blocked attempt; the purchases now planned are P1 (6.7), P2 (6.8) and P3 (6.9) below.
+
+**Phase 2 free capture** — owner-run, no spend, the same two Chrome profiles:
+
+| # | action | records | closes | status |
+|---|---|---|---|---|
+| 6.10 | the Proof fan likes enough to pass one notification page and the creator scrolls the notifications list past page one; then one mark-read pair with read-back | notification paging cursor, ordering and termination; the mark-read request, answer and read-back | notification catch-up past page one; `notifications_read` | ⬜ |
+
+**Phase 2 later captures** — owner-run, the same two Chrome profiles; each row is worded from its `FANSLY_PARITY_STATUS.md` Lift rows:
+
+| # | action | records | closes | status |
+|---|---|---|---|---|
+| 6.11 | read one list holding more than 50 members to its end | the second page and its cursor | `list_users_in`, `list_users_in:incomplete` | ⬜ |
+| 6.12 | read `/ignore` with one blocked fan | a populated `GET /ignore` answer | `unblock_user` (with its Live check) | ⬜ |
+| 6.13 | delete a delivered broadcast | the delivered-broadcast delete | `unsend_mass_message` (once built on the Shim) | ⬜ |
+| 6.14 | edit a queued broadcast, if Fansly has one | the edit call, or that there is none | `edit_queued_message`, `queued_message` (once built) | ⬜ |
+| 6.15 | broadcast with an exclude list | the type-30001 exclude recipient on a sent broadcast | `send_mass_message:exclude_lists`, `send_mass_message:contact_guard` and their `schedule_mass_message` twins; with 6.18, `send_mass_message:funnel` | ⬜ |
+| 6.16 | broadcast to a per-fan target (temp-list emulation is out of scope) | a per-fan broadcast target | `send_mass_message:recipients`, `schedule_mass_message:recipients` | ⬜ |
+| 6.17 | a filtered broadcast | the filter on the broadcast (tier `groupFlagsMetadata`) | `send_mass_message:filters`, `schedule_mass_message:filters` | ⬜ |
+| 6.18 | a media broadcast (a priced one is P5) | the media on a broadcast | `send_mass_message:media`, `schedule_mass_message:media` (priced: with P5); with 6.15, `send_mass_message:funnel` | ⬜ |
+| 6.19 | a broadcast with each extra | locked text, tagged users and giphy on a broadcast | `send_mass_message:extras`, `schedule_mass_message:extras` | ⬜ |
+| 6.20 | a send with a tagged creator | the tag on a sent message | `tagged_users` | ⬜ |
+| 6.21 | open a fan thread's media gallery | the gallery read | `chat_media` | ⬜ |
+| 6.22 | earnings page 2 and a second earnings type | earnings paging and a second type | `earnings_chart` (then a Fansly caller) | ⬜ |
+| 6.23 | one per-sale page after a sale | a per-sale page holding a real sale | `transactions` | ⬜ |
+| 6.24 | `GET /payments/wallets` once a balance is non-zero | a non-zero wallet read | `payout_balances` | ⬜ |
+| 6.25 | open Create Promotion and look for an audience choice | whether Fansly targets a promo at expired or all fans | `promotion_type` | ⬜ |
+| 6.26 | a media post and a priced post in Fansly's UI, and the media read | a wall post with media and with a price; the `GET /media` read | `create_post:media`; `wall_media` (then a Fansly wall walk) | ⬜ |
+| 6.27 | tracking links, trials and promotions | each closed method's request and answer | `add_link_claimers_to_list`, `create_tracking_link`, `create_trial_link`, `delete_tracking_link`, `delete_trial_link`, `finish_promo`, `promotions`, `share_campaign_stats`, `share_trial_stats`, `tracking_links`, `tracking_links_shared_with_me`, `tracking_links_sorted`, `trial_links`, `trial_links_sorted`, `trials_shared_with_me`, `unshare_campaign_stats` | ⬜ |
+| 6.28 | Settings and profile screens | each closed method's request and answer | `add_social_button`, `add_users_link`, `close_all_sessions`, `countries`, `create_guest`, `delete_social_button`, `delete_users_link`, `patch_notification_settings`, `patch_security_settings`, `put_security_settings`, `set_reply_on_subscribe`, `update_profile`, `users_links` | ⬜ |
+| 6.29 | post actions and reads | each closed method's request and answer | `archive_post`, `comment_on_post`, `edit_post`, `pin_post`, `post_comments`, `post_stats`, `post_users`, `posts_chart`, `posts_top`, `publish_schedule`, `save_queued_post`, `schedules_later_chat`, `schedules_later_post`, `search_posts`, `tagged_friend_users`, `unlike_post`, `unpin_post` | ⬜ |
+| 6.30 | livestreams | each closed method's request and answer | `block_stream_viewer`, `reset_stream_key`, `schedule_stream`, `streams_feed`, `unblock_stream_viewer`, `user_streams` | ⬜ |
+| 6.31 | the thread menu's mute, hide and bookmark actions | each closed method's request and answer | `bookmark_message`, `hide_chat`, `hide_message`, `mute_chat`, `unhide_chat`, `unlike_message`, `unmute_chat`, `delete_chat` | ⬜ |
+| 6.32 | Statistics screens | each closed method's request and answer | `bookmarks_all`, `campaign_claimers`, `campaigns_chart`, `campaigns_stats`, `chargebacks`, `chargebacks_chart`, `chargebacks_ratio`, `fans_activity`, `messages_chart`, `my_profile_stats`, `my_start_date`, `my_stats_overview`, `my_stats_top_posts`, `notification_settings`, `offer_claims`, `payout_invoice`, `payouts_chart`, `promotions_chart`, `promotions_stats`, `qr_views`, `referral_payouts`, `referrals_balance`, `referrals_chart`, `sessions`, `social_buttons`, `social_media_providers`, `stats_top`, `stories_chart`, `stories_top`, `story_viewers`, `streaks`, `streaks_top`, `stream_blocked_users`, `stream_viewers`, `streams_chart`, `streams_top`, `subscribers_latest`, `subscribers_top`, `today_activity`, `trials_chart`, `trials_stats`; `referrals` | ⬜ |
+| 6.33 | list detail reads and settings | each closed method's request and answer | `clear_list`, `get_list`, `list_posts_in`, `set_list_pinned_to_chat` | ⬜ |
+| 6.34 | subscription tiers and bundles | each closed method's request and answer | `create_bundle`, `delete_bundle`, `edit_bundle`, `subscription_bundles`, `update_subscription` | ⬜ |
+| 6.35 | post labels | each closed method's request and answer | `create_label`, `labels`, `sort_labels` | ⬜ |
+| 6.36 | fan roster, profile media and search | each closed method's request and answer | `following`, `performers_search`, `user_photos`, `user_videos` | ⬜ |
+| 6.37 | story reads and settings | each closed method's request and answer | `highlight`, `my_stories_archive`, `patch_story_settings`, `settings_story`, `stories_feed`, `user_highlights`, `user_stories` | ⬜ |
+| 6.38 | release forms | each closed method's request and answer | `release_form_mentions`, `release_forms`, `toggle_release_form` | ⬜ |
+| 6.39 | schedule one DM (message lane) and read it back | `scheduledFor` on the message lane (seconds) and its read-back | `server_schedule` | ⬜ |
+
+**Phase 2 Proof purchases** — the Proof fan to the creator. Each records the
+notification row, socket frames, poll and restart, earnings before and after,
+and the receipt, with one receipt-matched row across socket, poll and restart.
+Every charge needs the saved card's billing address and the owner's 3DS approval.
+
+| # | purchase | must show | closes | status |
+|---|---|---|---|---|
+| P1 | chat PPV, minimum | stored message linkage, purchase time, receipt gross/net | `PURCHASE_LINKAGE` lift; 2007 price key re-check; `destinationTax` only if the receipt explains it | ⬜ |
+| P2 | paid sub, not a gift code and not a 15016 trial | actual charge, notification code, price key, earnings type | sub banking; lifecycle start date (P2a); renewal, lapse and return need P2b–P2d | ⬜ |
+| P2a | paid sub start (the P2 purchase) | as P2 | lifecycle start date | ⬜ |
+| P2b | later, separate observation: the fan turns auto-renew off on that active paid sub | the renewal state read on a paid sub | `RENEWAL_STATE` lift, `expiry_message` behind a Live check | ⬜ later |
+| P2c | later, separate observation: that sub lapses while it is the last subscriber | the lapse on the paid roster (a complete empty active roster) | `LAPSE_DETECTION` lift, `expired_message` behind a Live check; needs the lifecycle empty-roster fix first | ⬜ later |
+| P2d | later, separate observation: the same fan resubscribes, plus a follower's first purchase and an uninterrupted renewal, each replayed | a return told apart from a first purchase and a renewal | `RETURN_DETECTION` lift, `resubscribe_message` behind a Live check | ⬜ later |
+| P3 | chat tip, minimum | buyer, amount + unit, DM linkage | tip banking; drops `TIP_LEDGER`; `customs_watch` (a qualifying tip proves marking) | ⬜ |
+| P4 | paid post unlock | parent classification of 2007 | ADR-0055 post-unlock assumption; required before 2007 drives follow-ups | ⬜ |
+| P5 | priced broadcast, minimum | the broadcast's buyers read | `mass_message_buyers`; the priced half of `send_mass_message:media` | ⬜ |
+
+2008, 32007, 45012 and post tips — not bought: no automation reads them.
 
 ## Done condition
 Every row ✅ or ⛔. §1.10 and §4.2 may end ⛔ ("needs a real money event, not

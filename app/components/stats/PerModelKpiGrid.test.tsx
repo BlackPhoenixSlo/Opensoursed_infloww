@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { cleanup, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, screen, waitFor, within } from "@testing-library/react";
 import { QueryClient } from "@tanstack/react-query";
 
 vi.mock("@/contexts/UserContext", async (orig) => {
@@ -13,6 +13,7 @@ vi.mock("@/contexts/ChatterContext", async (orig) => {
 
 import PerModelKpiGrid, { ofReadState } from "@/components/stats/PerModelKpiGrid";
 import type { AccountMeta } from "@/lib/relay";
+import { ownerAccountsQuery } from "@/lib/ownerAccounts";
 import { forgetScreenBundles, resetScreenBundles } from "@/lib/screenBundle";
 import { jsonRes, renderWithProviders } from "@/test-utils";
 
@@ -84,6 +85,22 @@ describe("PerModelKpiGrid on a Creator with no live OnlyFans session", () => {
     expect(within(card("live")).queryByText(/connected/i)).toBeNull();
   });
 
+  it("keeps OnlyFans KPIs when a roster refetch fails", async () => {
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const { queryKey } = ownerAccountsQuery("owner-1");
+    renderWithProviders(<PerModelKpiGrid from="2026-10-26T07:00:00.000Z" to="2026-11-02T07:59:59.999Z" />, client);
+    await waitFor(() => expect(within(card("live")).getByText("7")).toBeInTheDocument());
+
+    accounts = async () => jsonRes({ detail: "roster unavailable" }, 503);
+    await act(async () => {
+      await client.refetchQueries({ queryKey });
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+    expect(client.getQueryState(queryKey)?.status).toBe("error");
+    expect(within(card("live")).getByText("7")).toBeInTheDocument();
+    expect(within(card("nosession")).getByText("Not connected")).toBeInTheDocument();
+  });
+
   it("shows the live Creator's OF logo and the others' coloured initial, with no OF read for the others", async () => {
     renderWithProviders(<PerModelKpiGrid from="2026-10-26T07:00:00.000Z" to="2026-11-02T07:59:59.999Z" />);
     await screen.findByText("Live One");
@@ -143,6 +160,17 @@ describe("PerModelKpiGrid on a Fansly Creator, which lacks the subscribers chart
       if (u.pathname === "/api/of/v2/users/me") return jsonRes(profiles[id]);
       return base(url, init);
     });
+  });
+
+  it("hides the chart and its cached value if the roster request fails", async () => {
+    accounts = async () => jsonRes({ detail: "roster unavailable" }, 503);
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: Infinity } } });
+    client.setQueryData(["of-new-fans", "flfree", FROM, TO], 99);
+    renderWithProviders(<PerModelKpiGrid from={FROM} to={TO} />, client);
+    await screen.findByText("Fansly Free");
+
+    expect(kpi("flfree", "New fans (30d)")).toBe("—");
+    expect(ofReads().filter(([path]) => path.endsWith("/subscribers/chart"))).toEqual([]);
   });
 
   it("settles the free card's New fans and LTV to — over a stale cached 0 and a warm bundle value, with no chart read; the paid card keeps New subs and LTV", async () => {

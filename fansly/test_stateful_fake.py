@@ -20,7 +20,8 @@ FLAGS = ("INVENTED: ", "ASSUMPTION: ")
 FLAGGED = {("POST", "/group"), ("GET", "/lists/itemsnew"), ("POST", "/lists/commands"), ("GET", "/message"),
            ("POST", "/message"), ("GET", "/subscribers"), ("GET", "/account/me"), ("POST", "/message/ack"),
            ("POST", "/account/ignore"), ("POST", "/lists/edit"), ("POST", "/message/typing"),
-           ("GET", "/message/broadcast/stats"), ("GET", "/message/broadcast/scheduled")}
+           ("GET", "/message/broadcast/stats"), ("GET", "/message/broadcast/scheduled"), ("GET", "/device/id"),
+           ("POST", "/message/broadcast"), ("POST", r"/message/broadcast/scheduled/(\d+)/cancel")}
 
 
 def _raises(fn) -> bool:

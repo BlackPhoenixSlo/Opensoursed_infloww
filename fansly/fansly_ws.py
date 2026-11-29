@@ -67,38 +67,41 @@ class FanslyWebSocket:
         group_id = self._resolve_group(fan_id)
         if not group_id:
             return False
-        with self._typing_lock:
-            now = self._clock()
-            last = self._typing_slots.get(group_id)
-            if last is not None and now - last < TYPING_SLOT_S:
-                return True
-            self._typing_slots[group_id] = now
+        reserved = self._typing_slot(self._typing_slots, group_id)
+        if reserved is None:
+            return True
         try:
             self.client.typing(group_id)
         except Exception:
             with self._typing_lock:
-                if self._typing_slots.get(group_id) == now:
+                if self._typing_slots.get(group_id) == reserved:
                     del self._typing_slots[group_id]
             raise
         return True
 
     def _resolve_group(self, fan_id: str) -> str | None:
-        lookup = self.client._group_or_none
+        lookup = self.client.group_for
         cached = lookup(fan_id, scan=False)
         if cached:
             return cached
-        with self._typing_lock:
-            now = self._clock()
-            last = self._typing_misses.get(fan_id)
-            self._typing_misses[fan_id] = now
-            if last is not None and now - last < TYPING_SLOT_S:
-                return None
+        if self._typing_slot(self._typing_misses, fan_id, refresh=True) is None:
+            return None
         found = lookup(fan_id)
         if found:
             with self._typing_lock:
                 self._typing_misses.pop(fan_id, None)
         return found
 
+
+    def _typing_slot(self, slots: dict[str, float], key: str, *, refresh: bool = False) -> float | None:
+        with self._typing_lock:
+            now = self._clock()
+            for expired in [k for k, t in slots.items() if now - t >= TYPING_SLOT_S]:
+                del slots[expired]
+            active = key in slots
+            if refresh or not active:
+                slots[key] = now
+            return None if active else now
 
     def _dedupe(self, key: tuple) -> bool:
         if key in self._seen:
@@ -142,7 +145,7 @@ class FanslyWebSocket:
         if sender and sender != str(self.client.account_id):
             fan_id = sender
         else:
-            fan_id = str(self.client._group_to_fan.get(str(message.get("groupId") or "")) or "")
+            fan_id = self.client.fan_for_group(message.get("groupId") or "", scan=False)
         if not fan_id:
             log.debug("dropping unsend frame %s: no fan", message_id)
             return None

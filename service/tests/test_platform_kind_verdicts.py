@@ -71,23 +71,19 @@ account_registry.MIGRATED_MARKER = Path(_TMP.name) / ".migrated"
 KIND_VERDICTS = {
     "fansly": {
         "auto_stories": {"story": "gated:platform_lacks:post_story_from_url"},
-        "mass_premade": {"drip": "gated:platform_lacks:send_mass_message"},
         "scheduled_send": {"text": "same",
                            "tags": "gated:platform_lacks:tagged_users",
                            "locked": "gated:platform_lacks:locked_text"},
         "scrape_chats": {"sweep": "same"},
         "scrape_fan": {"run": "same"},
-        "send_mass_message": {"broadcast": "gated:platform_lacks:send_mass_message"},
         "unsend_messages": {"mass": "gated:platform_lacks:unsend_mass_message", "chat": "same"},
         "welcome_chatter_for_info": {"run": "same", "spanish": "same"},
     },
     "onlyfans": {
         "auto_stories": {"story": "same"},
-        "mass_premade": {"drip": "same"},
         "scheduled_send": {"text": "same", "tags": "same", "locked": "same"},
         "scrape_chats": {"sweep": "same"},
         "scrape_fan": {"run": "same"},
-        "send_mass_message": {"broadcast": "same"},
         "unsend_messages": {"mass": "same", "chat": "same"},
         "welcome_chatter_for_info": {"run": "same", "spanish": "same"},
     },
@@ -95,9 +91,6 @@ KIND_VERDICTS = {
 
 PAYLOADS = {
     "auto_stories": {"story": {"media_files": [901]}},
-    "mass_premade": {"drip": {"messages": [
-        {"text": "m1", "online_only": True, "media_folder_id": 5, "price": 10},
-        {"text": "m2", "online_only": True, "delay_minutes": 15}]}},
     "scheduled_send": {
         "text": {"fan_id": FAN, "text": "hey", "send_purpose": "manual"},
         "tags": {"fan_id": FAN, "text": "hey", "send_purpose": "manual", "tagged_users": [46901]},
@@ -105,8 +98,6 @@ PAYLOADS = {
     },
     "scrape_chats": {"sweep": {}},
     "scrape_fan": {"run": {"fan_ids": [FAN]}},
-    "send_mass_message": {"broadcast": {
-        "text": "hey all", "user_lists": ["fans"], "exclude_replied_hours": 0, "exclude_inbound_hours": 0}},
     "unsend_messages": {"mass": {"policy": {"mass_text_hours": 8}}, "chat": {"policy": {"text_hours": 1}}},
     "welcome_chatter_for_info": {"run": {}, "spanish": {}},
 }
@@ -124,13 +115,11 @@ SAME_EFFECTS = {
     },
     "onlyfans": {
         "auto_stories": {"story": ("post_story_from_url",)},
-        "mass_premade": {"drip": ("job:mass_premade", "send_mass_message", "table:mass_runs")},
         "scheduled_send": {"text": ("send_message", "table:chats", "table:fans", "table:messages"),
                            "tags": ("send_message", "table:chats", "table:fans", "table:messages"),
                            "locked": ("send_message", "table:chats", "table:fans", "table:messages")},
         "scrape_chats": {"sweep": ("table:chats", "table:fans", "table:messages", "table:scrape_history")},
         "scrape_fan": {"run": ("table:chats", "table:fans", "table:messages", "table:scrape_history")},
-        "send_mass_message": {"broadcast": ("send_mass_message", "table:mass_runs")},
         "unsend_messages": {"mass": ("cancel_scheduled", "table:actions", "table:mass_broadcast_cache"),
                             "chat": ("table:actions", "table:messages", "unsend_message")},
         "welcome_chatter_for_info": dict.fromkeys(("run", "spanish"), (
@@ -189,7 +178,7 @@ _FLAT_TABLES = {
 _FIXTURE_CONSTANTS = {
     "BANNED", "EMPTY_POST", "FOLDER", "IDLESS_POST", "KINDS", "LEAK_REPLY", "LOST_REPLY",
     "NOTES_ANSWER", "OFF_SCRIPT_REPLY", "ONE_SEND", "OTHER_FAN", "OTHER_PROFILE", "POST_ERROR", "TYPED",
-    "AUDIENCE_LIST", "CHAT_RULES", "DEFAULTS", "FAN", "HOST", "LAPSED", "LIVE_CHECK_ENV",
+    "AUDIENCE_LIST", "CHAT_RULES", "DEFAULTS", "FAN", "HOST", "LAPSED", "LIST", "LIVE_CHECK_ENV",
     "PLATFORM_MESSAGE", "SPEND_RULE", "TAG_RULE",
 }
 

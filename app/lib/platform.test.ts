@@ -32,7 +32,7 @@ describe("accountCan", () => {
     ["a Fansly Creator's native welcome", "fa", "native_welcome", false],
     ["an OnlyFans Creator's native welcome", "of", "native_welcome", true],
     ["a Creator with no stored platform reads as OnlyFans", "legacy", "fan_activity", true],
-    ["a Creator not in the accounts list is allowed", "gone", "fan_activity", true],
+    ["a Creator not in the accounts list is refused", "gone", "fan_activity", false],
   ])("%s", (_n, id, cap, want) => {
     expect(accountCan(accounts, id, cap)).toBe(want);
   });
@@ -85,6 +85,7 @@ describe("Platform names and keys read from the table", () => {
 type BranchAllow = Record<string, { hits: number; reason: string }>;
 
 const PLATFORM_BRANCH_ALLOW: BranchAllow = {
+  "lib/nav.ts": { hits: 1, reason: "OnlyFans uses the default sidebar layout" },
   "fansly-manager/FanslyManagerPage.tsx": { hits: 1, reason: "mirror-owned single-platform gate" },
   "growth/PromotionTab.tsx": { hits: 1, reason: "promo `source` field (made on OnlyFans vs here), not a Creator's Platform" },
 };
@@ -137,11 +138,14 @@ describe("Platform-branch scan: components read the row, never a literal Platfor
       .toEqual(["setup/Scratch.tsx: allowlisted 1, found 0"]);
   });
 
-  it("app/components has no literal Platform branch beyond the allowlist's counts, and every allowlisted file exists", () => {
-    const dir = resolve(__dirname, "../components");
-    const files = readdirSync(dir, { recursive: true, encoding: "utf8" })
-      .filter((f) => /\.tsx?$/.test(f) && !/\.test\.tsx?$/.test(f) && !f.split("/").includes("node_modules"))
-      .map((f) => ({ path: f, source: readFileSync(resolve(dir, f), "utf8") }));
+  it("components, hooks and lib stay within the literal platform branch allowlist", () => {
+    const files = ["components", "hooks", "lib"].flatMap((root) => {
+      const dir = resolve(__dirname, "..", root);
+      return readdirSync(dir, { recursive: true, encoding: "utf8" })
+        .filter((f) => /\.tsx?$/.test(f) && !/\.test\.tsx?$/.test(f) && !f.split("/").includes("node_modules"))
+        .filter((f) => root !== "lib" || f !== "platform.ts")
+        .map((f) => ({ path: root === "components" ? f : `${root}/${f}`, source: readFileSync(resolve(dir, f), "utf8") }));
+    });
     expect(platformBranchOffenders(files, KEYS, PLATFORM_BRANCH_ALLOW)).toEqual([]);
     const paths = new Set(files.map((f) => f.path));
     expect(Object.keys(PLATFORM_BRANCH_ALLOW).filter((p) => !paths.has(p))).toEqual([]);

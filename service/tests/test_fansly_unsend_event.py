@@ -21,6 +21,7 @@ from fastapi.testclient import TestClient  # noqa: E402
 import accounts as account_registry  # noqa: E402
 import events  # noqa: E402
 import events_decide as ed  # noqa: E402
+import relay_cache  # noqa: E402
 import server  # noqa: E402
 import split_inbox  # noqa: E402
 from db.engine import get_session  # noqa: E402
@@ -63,7 +64,10 @@ client = TestClient(server.app)
 class _ShimFake:
     account_id = AID
     user_id = None
-    _group_to_fan: dict = {}
+
+    def fan_for_group(self, group_id, *, scan=True):
+        assert not scan
+        return None
 
     def __init__(self):
         self.calls: list[tuple] = []
@@ -127,6 +131,12 @@ def case_unsend_reaches_only_granted_chatter_and_history_refetches():
         assert fake.calls == [(FAN, None)] + [(f, b) for f, b in pages], \
             ("head page always fetched, history pages served from cache on repeat", fake.calls)
 
+        async def seed_previews():
+            for namespace, key in (("list_chats", ()), ("get_chat", (int(FAN),)),
+                                   ("get_chat", (int(OTHER_FAN),))):
+                await relay_cache.get_or_fetch(namespace, AID, key, 300, lambda: {"preview": MID})
+
+        asyncio.run(seed_previews())
         event = FanslyWebSocket(_ShimFake())._translate(_wire(5, UNSEND))
         granted, denied, owner = asyncio.run(_through_relay(AID, event, (GRANTED, DENIED, None)))
 
@@ -134,6 +144,10 @@ def case_unsend_reaches_only_granted_chatter_and_history_refetches():
         assert [{k: f[k] for k in expected} for f in granted] == [expected], granted
         assert denied == [], denied
         assert len(owner) == 1, owner
+
+        assert relay_cache.peek("list_chats", AID, ()) is None
+        assert relay_cache.peek("get_chat", AID, (int(FAN),)) is None
+        assert relay_cache.peek("get_chat", AID, (int(OTHER_FAN),)) == {"preview": MID}
 
         fake.calls.clear()
         for fan, before in pages:

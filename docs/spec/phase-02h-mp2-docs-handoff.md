@@ -105,6 +105,9 @@ grep -n 'destinationTax' fansly/capture/RECIPES.md | grep -qi unknown
 no 'destinationTax` is Fansly.s cut' fansly/capture/RECIPES.md
 grep -q '^| 6.10 |' fansly/capture/CAPTURE_TODO.md
 for p in P1 P2 P3 P4 P2a P2b P2c P2d; do grep -q "| $p |" fansly/capture/CAPTURE_TODO.md; done
+grep -q 'back no read' fansly/capture/RECIPES.md
+grep -q 'not bought: no automation reads them' fansly/capture/CAPTURE_TODO.md
+grep -qF 'destinationTax:2000' fansly/capture/RECIPES.md
 grep -q '^## Lift table' fansly/FANSLY_PARITY_STATUS.md
 grep -q 'test_platform_kind_verdicts' fansly/FANSLY_PARITY_STATUS.md
 no 'payout_requests (honest empty)' fansly/FANSLY_PARITY_STATUS.md

@@ -92,7 +92,7 @@ export function ScheduledForChat({
                       onClick={async () => {
                         if (!(await ifConfirm("Cancel this scheduled send?", { danger: true }))) return;
                         cancelM.mutate(
-                          { id: m.id, accountId },
+                          { id: m.id, accountId, type: m.type },
                           { onSuccess: () => queries.forEach((q) => q.refetch()) },
                         );
                       }}

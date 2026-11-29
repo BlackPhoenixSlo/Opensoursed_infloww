@@ -962,9 +962,10 @@ serviceId 9 type 1 {notification:{type:2007, correlationId:<accountMediaId>, cor
 So **2007 = media purchase is OBSERVED** (the namespace prediction `serviceId 2
 type 7` held for the order frame). `metadata` is the JSON string
 `{"accountMediaPrice":<1/1000 $>}`. Actor is `correlationGroupId` (the buyer),
-the media is `correlationId`. `destinationTax` is Fansly's cut: 2000 of 3000 =
-**20 %** here (labelled tax, and it is the platform fee). 2008 remains
-unobserved. Tip (7001) still not observed.
+the media is `correlationId`. `destinationTax` is **unknown**: gross 3000
+(`amount`), net 2400 (`destinationAmount`) and `destinationTax` 2000 do not
+reconcile (3000 − 2400 = 600), so nothing derives net or fee from it. 2008
+remains unobserved. Tip (7001) still not observed.
 
 ### Subscriber cancels auto-renew (fan side)
 
@@ -1132,8 +1133,12 @@ GET /account/wallets/earnings/monthlystats?before=&after=
     before, after, topPercent, maxTopPercent, brackets:null}]       ← per month
 ```
 `stats` is one row **per transaction type per day** (2110 = media purchase,
-matching the 6/3 wallet frame); net = gross × 0.8. `monthlystats[0]` is a
+matching the 6/3 wallet frame); on this one 2110 row net 2400 = gross 3000 × 0.8, not a fee rule. `monthlystats[0]` is a
 rolling window, not a month — skip `year:0`. Fixture: `fansly/fixtures/earnings.json`.
+
+The capture and fixture are kept but back no read yet: no `earnings_stats()`
+Shim read is built and `earnings_chart` stays Blocked (category map and paging
+unproven: only page 1 and type 2110 seen; no Fansly caller).
 
 ### Subscribers, expired row — M
 
@@ -1215,7 +1220,7 @@ No relay code sends money, so none of this is wired; it is reference only.
 ### Later, from real traffic
 
 The open paid rows (CAPTURE_TODO 1.10 tip half, 3.4 `resubscribe_user`, 3.5,
-6.7–6.9) close passively, without spending, once a real fan pays a recorded
+6.7–6.9, now P1–P3) close passively, without spending, once a real fan pays a recorded
 creator:
 
 1. Keep `record.py` attached to the creator profile while it has paying fans.
@@ -1226,6 +1231,7 @@ creator:
    - **6.8 paid sub:** the notification code (15006 vs 15016) and its price key.
    - **6.9 tip:** 7001's price key, and the unit of a message's `totalTipAmount`.
    - **6.7 chat PPV:** whether 2007 still carries `accountMediaPrice`, plus net
-     and fee from the wallet frame.
+     from `destinationAmount`; `destinationTax` stays unknown unless a receipt
+     explains it (P1).
    - **3.5:** with any active subscriber, `/subscribers` plus `lastSeenAt`.
    - **3.4:** a lapsed paid sub (status 5) gives `resubscribe_user`.

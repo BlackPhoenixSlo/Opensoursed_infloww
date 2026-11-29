@@ -7,7 +7,7 @@ import Link from "next/link";
 import { Bell, Settings2 } from "lucide-react";
 
 import { useScope } from "@/contexts/ScopeContext";
-import { useActiveAccounts } from "@/hooks/useAccounts";
+import { useAccounts, useActiveAccounts } from "@/hooks/useAccounts";
 import { useNotificationSettings } from "@/hooks/useNotificationSettings";
 import { useCachedOfNotifSum, useMarkAllOfNotifsRead, useMarkOfNotifsRead, useOfNotifCount } from "@/hooks/useOfNotifCount";
 import { useOfReadGate } from "@/hooks/useOfReadGate";
@@ -304,20 +304,21 @@ export function NotificationBell(props: NotificationBellProps = {}) {
   const allModelsCount = useCachedOfNotifSum(allModels ? liveIds : NO_IDS);
   const proCount = allModels ? allModelsCount : scopedCount;
   const { marking, markAll, status: markStatus } = useMarkAllOfNotifsRead();
+  const rosterReady = useAccounts().data != null;
   const { ids: markIds, shown: markShown } = useMemo(
     () => markAllControl(liveIds, activeAccounts), [liveIds, activeAccounts]);
 
   // a Dead-session Creator is not read
-  const markAccountId = accountId && !activeAccounts.some((a) => a.id === accountId && a.session_dead_at)
+  const markAccountId = accountId && liveIds.includes(accountId)
     && accountCan(activeAccounts, accountId, "notifications_read") ? accountId : null;
   const markOfNotifsRead = useMarkOfNotifsRead();
   const listShown = ofListOnScreen(bell) && !feed.loading && !feed.error && feed.reads.some((r) => r.count !== undefined);
   useEffect(() => {
     // OF mark-read once per open, only after the list it acks is answered and on screen
-    if (bell.markRead !== "due" || !listShown) return;
+    if (bell.markRead !== "due" || !listShown || !rosterReady) return;
     dispatch({ type: "markReadSent" });
     if (markAccountId) void markOfNotifsRead(markAccountId);
-  }, [bell.markRead, listShown, markAccountId, markOfNotifsRead]);
+  }, [bell.markRead, listShown, rosterReady, markAccountId, markOfNotifsRead]);
 
   const openPanel = () => {
     dispatch({ type: "open", agencyUnread: agency?.unread ?? 0 });

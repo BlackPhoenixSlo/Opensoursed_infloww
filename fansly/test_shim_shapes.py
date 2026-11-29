@@ -115,7 +115,7 @@ def main() -> int:
         def _as_group_id(self, chat_id):
             return str(chat_id)
 
-        def _fan_id_for_group(self, group_id):
+        def fan_for_group(self, group_id):
             return None
 
         def _purchases_by_fan(self):
@@ -153,13 +153,18 @@ def main() -> int:
     pp = _PageProbe([[_msg(9, 1), _msg(8, 1)], [_msg(7, 1), _msg(6, 1)],
                      [_msg(5, 1), _msg(4, 1)], [_msg(3, 1), _msg(2, 1)], [_msg(1)]])
     got = pp.get_messages("g1", limit=2, before_id=10)
-    check(_befores(pp) == ["10", "8", "6", "4"] and _ids(got) == [] and got["hasMore"] is True,
+    check(_befores(pp) == ["10", "8", "6", "4"] and _ids(got) == [] and got["hasMore"] is True
+          and got.get("nextBeforeId") == "2",
           f"messages: walk stops after 3 extra pages, got {got} {pp.calls}", fails)
 
     pp = _PageProbe([[_msg(2, 1), _msg(1, 1)]])
     got = pp.get_messages("g1", limit=3)
     check(_ids(got) == [] and got["hasMore"] is False and len(pp.calls) == 1,
           f"messages: all-deleted last page gives no rows and hasMore false, got {got} {pp.calls}", fails)
+    pp = _PageProbe([[_msg(5, 1), _msg(4)]])
+    preview = pp._last_message_for_group("g1")
+    check(preview is not None and preview["id"] == "4",
+          f"Threads preview skips the deleted newest message, got {preview}", fails)
     print("messages: deleted rows drop, raw hasMore kept, an all-deleted page walks at most 3 more")
 
     replied = shim.of_chat_row(

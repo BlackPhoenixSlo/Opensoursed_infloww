@@ -61,7 +61,7 @@ def case_fansly_shim_accepts_and_ignores_peek():
     shim = FanslyShimClient.__new__(FanslyShimClient)
     shim.session = type("S", (), {"account_id": "fs1"})()
     shim._as_group_id = lambda chat_id: "g1"
-    shim._fan_id_for_group = lambda gid: "f1"
+    shim.fan_for_group = lambda gid: "f1"
     shim._purchases_by_fan = lambda: {}
     shim._request = lambda method, path, params=None: sent.append((method, path, params)) or {}
     for kw, want in (({}, {"groupId": "g1", "limit": "25"}),

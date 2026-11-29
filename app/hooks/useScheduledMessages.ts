@@ -55,6 +55,7 @@ export function useScheduledMessages(accountIds: string[]) {
             const e = it.entity as Record<string, unknown>;
             return {
               id: Number(e.id),
+              type: it.type,
               text: typeof e.text === "string" ? e.text : "",
               scheduledDate: (it.publishDateTime as string) || (e.scheduledDate as string) || undefined,
               price: typeof e.price === "number" ? e.price : 0,
@@ -90,9 +91,9 @@ export function useScheduledMessages(accountIds: string[]) {
 
 export function useCancelScheduled() {
   const qc = useQueryClient();
-  return useMutation<unknown, Error, { id: number; accountId: string }>({
-    mutationFn: ({ id, accountId }) =>
-      relay.delete(`/api/of/v2/messages/queue/${id}`, { accountId }),
+  return useMutation<unknown, Error, { id: number; accountId: string; type?: string }>({
+    mutationFn: ({ id, accountId, type }) =>
+      relay.delete(`/api/of/v2/messages/queue/${id}${type ? `?type=${encodeURIComponent(type)}` : ""}`, { accountId }),
     onSuccess: (_data, { accountId }) =>
       qc.invalidateQueries({ queryKey: [KEY_PREFIX, accountId] }),
   });

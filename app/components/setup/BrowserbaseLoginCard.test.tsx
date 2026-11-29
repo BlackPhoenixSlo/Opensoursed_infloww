@@ -12,7 +12,7 @@ vi.mock("@/lib/relay", async (orig) => {
 
 import BrowserbaseLoginCard, { POLL_GIVE_UP_MS, type RemoteLoginStatus } from "@/components/setup/BrowserbaseLoginCard";
 import { relay, RelayError } from "@/lib/relay";
-import { PLATFORMS, platformRow } from "@/lib/platform";
+import * as platform from "@/lib/platform";
 const relayGet = relay.get as unknown as Mock;
 const relayPost = relay.post as unknown as Mock;
 
@@ -441,13 +441,12 @@ describe("BrowserbaseLoginCard, Fansly", () => {
 
 describe("BrowserbaseLoginCard reads the Platform row", () => {
   const flip = (key: "onlyfans" | "fansly") => {
-    const row = platformRow(key) as { bindsProxy: boolean };
-    row.bindsProxy = !row.bindsProxy;
+    const lookup = platform.platformRow;
+    const row = lookup(key);
+    vi.spyOn(platform, "platformRow").mockImplementation((p) =>
+      p === key ? ({ ...row, bindsProxy: !row.bindsProxy } as platform.PlatformRow) : lookup(p));
   };
-  const saved = PLATFORMS.map((r) => r.bindsProxy);
-  afterEach(() => {
-    PLATFORMS.forEach((r, i) => { (r as { bindsProxy: boolean }).bindsProxy = saved[i]; });
-  });
+  afterEach(() => { vi.restoreAllMocks(); });
 
   it("an OnlyFans row that binds no proxy says the server IP, before and after the login", async () => {
     flip("onlyfans");

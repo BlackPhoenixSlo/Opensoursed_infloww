@@ -34,6 +34,21 @@ describe("ScheduledTab Cancel", () => {
   });
 });
 
+describe("ScheduledTab Cancel carries the row's type", () => {
+  it.each([
+    ["passes the row's type", { type: "chat" }, { id: 77, accountId: "acc-a", type: "chat" }],
+    ["omits it when the row has none", {}, { id: 77, accountId: "acc-a", type: undefined }],
+  ])("%s", async (_name, extra, sent) => {
+    state.rows = [{ ...QUEUED[0], ...extra }];
+    renderWithProviders(<ScheduledTab />);
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    const ask = await screen.findByRole("dialog", { name: "Cancel this scheduled send?" });
+    fireEvent.click(within(ask).getByRole("button", { name: "Cancel send" }));
+    await vi.waitFor(() => expect(mutate).toHaveBeenCalledTimes(1));
+    expect(mutate.mock.calls[0][0]).toStrictEqual(sent);
+  });
+});
+
 describe("ScheduledTab table", () => {
   it("lists a send as a table row under the columns", () => {
     renderWithProviders(<ScheduledTab />);

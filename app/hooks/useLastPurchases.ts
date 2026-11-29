@@ -52,14 +52,12 @@ export interface FanActivity {
 }
 
 export function useFanActivity(accountIds: string[]): FanActivity & { loaded: boolean } {
-  const accountsQ = useAccounts();
-  const roster = accountsQ.data;
-  const waiting = accountsQ.isLoading;
+  const { data: roster } = useAccounts();
   const ids = useMemo(() => {
-    if (waiting) return [];
-    const known = [...(roster?.accounts ?? []), ...(roster?.watchers ?? [])];
+    if (roster == null) return [];
+    const known = [...(roster.accounts ?? []), ...(roster.watchers ?? [])];
     return accountIds.filter((id) => accountCan(known, id, "fan_activity"));
-  }, [accountIds, roster, waiting]);
+  }, [accountIds, roster]);
   const queries = useQueries({
     queries: ids.map((aid) => ({
       queryKey: ["last-purchases", aid] as const,
@@ -74,7 +72,7 @@ export function useFanActivity(accountIds: string[]): FanActivity & { loaded: bo
   });
 
   const updatedKey = queries.map((q) => q.dataUpdatedAt).join("|");
-  const loaded = !waiting && queries.every((q) => !q.isPending);
+  const loaded = roster != null && queries.every((q) => !q.isPending);
   return useMemo(
     () => ({ ...fanActivityFrom(ids.map((aid, i) => [aid, queries[i]?.data] as const)), loaded }),
     // eslint-disable-next-line react-hooks/exhaustive-deps

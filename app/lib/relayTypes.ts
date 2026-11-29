@@ -232,6 +232,7 @@ export interface OFChatsResp {
 export interface OFMessagesResp {
   list: OFMessage[];
   hasMore: boolean;
+  nextBeforeId?: string;
 }
 
 export interface AuditAction {
@@ -537,6 +538,7 @@ export interface FillUndoResult {
 
 export interface OFScheduledMessage {
   id: number;
+  type?: string;
   text?: string;
   scheduledDate?: string;
   price?: number;

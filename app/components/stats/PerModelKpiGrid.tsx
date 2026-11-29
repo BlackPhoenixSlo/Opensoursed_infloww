@@ -8,7 +8,7 @@ import { AccountAvatarPicture, type AvatarHealth } from "@/components/ui/Account
 import { useAccounts } from "@/hooks/useAccounts";
 import { useScreen } from "@/lib/screenBundle";
 import type { AccountMeta } from "@/lib/relay";
-import { accountPlatform, DEFAULT_PLATFORM, type AccountPlatform } from "@/lib/platform";
+import { accountPlatform, type AccountPlatform } from "@/lib/platform";
 import { sessionConnectivity, type Connectivity } from "@/lib/sessionConnectivity";
 import {
   useAccountProfile,
@@ -110,8 +110,8 @@ export default function PerModelKpiGrid({ from, to }: Props) {
           const account = accountsQ.data?.accounts?.find((a) => a.id === m.account_id);
           return (
             <ModelCard key={m.account_id} m={m} activeUnavail={activeUnavail} from={from} to={to}
-              color={account?.color} of={ofReadState(account, accountsQ)}
-              platform={account ? accountPlatform(account) : DEFAULT_PLATFORM} />
+              color={account?.color} of={ofReadState(account, { isPending: accountsQ.isPending, isError: accountsQ.isLoadingError })}
+              platform={account ? accountPlatform(account) : "unknown"} />
           );
         })}
       </div>

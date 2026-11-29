@@ -465,7 +465,10 @@ def drop_unsent_thread_pages(account_id: Any, event: dict) -> None:
     body = event.get("chat_message_deleted")
     chat = _int_or_none(body.get("fan_id")) if isinstance(body, dict) else None
     if chat is not None:
-        relay_cache.invalidate("get_messages_tail", str(account_id), match=lambda ex: ex[0] == chat)
+        aid = str(account_id)
+        relay_cache.invalidate("get_messages_tail", aid, match=lambda ex: ex[0] == chat)
+        relay_cache.invalidate("list_chats", aid)
+        relay_cache.invalidate("get_chat", aid, match=lambda ex: ex == (chat,))
 
 
 def _int_or_none(v: Any) -> int | None:

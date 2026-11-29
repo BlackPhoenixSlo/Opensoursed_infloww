@@ -12,7 +12,7 @@ import { useAccountPlatform } from "@/hooks/useCan";
 import { PLATFORM_NAME, useFallbackPlatform } from "@/lib/platform";
 
 import {
-  afterOfDisabled, buildSave, initWelcomeState, mergeTarget, welcomeIssues, welcomePlatformCopy,
+  afterOfDisabled, buildSave, initWelcomeState, mergeTarget, welcomeIssues, welcomePlatformCopy, welcomeRules,
   welcomeReducer, type WelcomeDraft, type WelcomeEdit,
 } from "./delayedWelcomeForm";
 import { MAX_VARIANTS, TEXT_MAX } from "./lifecycleForm";
@@ -38,6 +38,7 @@ function Form({ accountId, live, onTouched }: {
   const fallback = useFallbackPlatform();
   const platform = useAccountPlatform(accountId) ?? fallback;
   const name = PLATFORM_NAME[platform];
+  const rules = welcomeRules(platform);
   const { refusal, afterLabel } = welcomePlatformCopy(platform);
   const [state, rawDispatch] = useReducer(welcomeReducer, live, initWelcomeState);
   if (live !== state.live && !save.isPending) rawDispatch({ type: "live", rule: live });
@@ -51,10 +52,10 @@ function Form({ accountId, live, onTouched }: {
   };
   const edit = (patch: Partial<Omit<WelcomeDraft, "extras">>) => dispatch({ type: "patch", patch });
   const { enabled, minutes, afterOf, extras } = draft;
-  const { problem, invalid, refused } = welcomeIssues(draft, refusal);
+  const { problem, invalid, refused } = welcomeIssues(draft, rules);
 
   function submit() {
-    const req = accountId ? buildSave(draft, rule, accountId, refusal) : null;
+    const req = accountId ? buildSave(draft, rule, accountId, rules) : null;
     if (!req) return;
     rawDispatch({ type: "saved" });
     save.mutate(req, {
@@ -114,9 +115,9 @@ function Form({ accountId, live, onTouched }: {
       <FollowUpsField id="dw-fu" steps={draft.followUps} onChange={(followUps) => edit({ followUps })} />
       <div>
         <IfSwitch label={afterLabel}
-          checked={afterOf} disabled={afterOfDisabled(draft, refusal)} onChange={(on) => edit({ afterOf: on })} />
-        {refusal && <p className="text-warn">{refusal}</p>}
-        {afterOf && !refusal && (
+          checked={afterOf} disabled={afterOfDisabled(draft, rules)} onChange={(on) => edit({ afterOf: on })} />
+        {rules.refusal !== null && <p className="text-warn">{refusal}</p>}
+        {afterOf && rules.refusal === null && (
           <IfHelp>
             Checked once per run on {name}; while it is off or empty, the welcome above goes out as usual.
             {!draft.followUps.some((f) => f.text.trim()) && ` With no follow-up, a fan ${name} welcomes gets nothing from us.`}

@@ -9,7 +9,8 @@ from types import SimpleNamespace
 
 import platforms
 import smart_list_rules
-from side_effect_gate import LIVE_CHECK_LANES, PLATFORM_LACKS_PREFIX, PLATFORM_UNKNOWN_PREFIX, classify
+from side_effect_gate import (BROADCAST_CALLER_REFUSALS, BROADCAST_REFUSALS, LIVE_CHECK_LANES, PLATFORM_LACKS_PREFIX,
+                              PLATFORM_UNKNOWN_PREFIX, classify)
 
 ROOT = Path(__file__).resolve().parents[2]
 PARITY = ROOT / "fansly" / "FANSLY_PARITY_STATUS.md"
@@ -71,9 +72,10 @@ def raised_reasons(shim: type) -> set[str]:
 
 
 def expected_reasons(registry, lacks, verdicts: dict, lanes=LIVE_CHECK_LANES,
-                     rules=smart_list_rules.RULE_REFUSALS) -> set[str]:
+                     rules=smart_list_rules.RULE_REFUSALS,
+                     gate=BROADCAST_REFUSALS | BROADCAST_CALLER_REFUSALS) -> set[str]:
     out = {platforms.lack_reason(lack) for lack in lacks} | {UNKNOWN_ROW}
-    out |= {f"{PLATFORM_LACKS_PREFIX}{n}" for n in lanes} | set(rules)
+    out |= {f"{PLATFORM_LACKS_PREFIX}{n}" for n in lanes} | set(rules) | set(gate)
     for p in registry:
         if p.backend is None:
             continue
@@ -142,9 +144,10 @@ _FULL = (("platform_lacks:referrals",), ("platform_lacks:pin", "platform_lacks:t
          ("x:contact_guard", UNKNOWN_ROW))
 
 
-def _fake_failures(text: str, registry=None, lacks=_LACKS, verdicts=None, lanes=frozenset()) -> list[str]:
+def _fake_failures(text: str, registry=None, lacks=_LACKS, verdicts=None, lanes=frozenset(),
+                   gate=frozenset()) -> list[str]:
     return failures(table_rows(text), expected_reasons(registry or _fake_registry(pin="blocked"), lacks,
-                                                       verdicts or _VERDICTS, lanes, frozenset()))
+                                                       verdicts or _VERDICTS, lanes, frozenset(), gate))
 
 
 def case_full_fake_table_passes():
@@ -192,12 +195,17 @@ def case_new_gated_reason_without_row_fails():
     assert got == ["refusal without a Lift row: platform_lacks:create_post:media"], got
 
 
+def case_new_gate_reason_without_row_fails():
+    got = _fake_failures(_doc(*_FULL), gate=frozenset({"platform_lacks:send_mass_message:media"}))
+    assert got == ["refusal without a Lift row: platform_lacks:send_mass_message:media"], got
+
+
 def case_row_for_no_refusal_and_duplicate_fail():
     got = _fake_failures(_doc(*_FULL, ("platform_lacks:gone", "platform_lacks:referrals")))
     assert got == ["reason in more than one row: platform_lacks:referrals", "Lift row for no refusal: platform_lacks:gone"], got
 
 
-def case_owner_placeholder_cells_pass():
+def case_set_equality_ignores_cell_content_cell_grammar_is_fansly_test_lift_table():
     text = _doc(*_FULL).replace("| a | b | c | d | e | f |", "| a | owner: | owner: | owner: | owner: | owner: |", 1)
     assert _fake_failures(text) == []
 

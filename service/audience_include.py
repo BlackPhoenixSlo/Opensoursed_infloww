@@ -309,6 +309,16 @@ async def _persist_fence_state(
         row.sync_meta_json = json.dumps(meta)
 
 
+def halt_reason(pol: AudiencePolicy) -> str | None:
+    if pol.mode != "enforce":
+        return None
+    if pol.paused:
+        return "kill_switch"
+    if not pol.healthy:
+        return pol.reason or "mirror_unhealthy"
+    return None
+
+
 async def ensure_autofence(
     account_id: str,
     *,
@@ -318,11 +328,9 @@ async def ensure_autofence(
     pol = policy if policy is not None else await automation_audience(account_id)
     if pol.mode != "enforce":
         return None
-    if pol.paused:
-        raise AudienceHalt("kill_switch", "audience automation is paused")
-    if not pol.healthy:
-        raise AudienceHalt(pol.reason or "mirror_unhealthy",
-                           "include mirror is not a trustworthy snapshot")
+    if halt := halt_reason(pol):
+        raise AudienceHalt(halt, "audience automation is paused" if pol.paused
+                           else "include mirror is not a trustworthy snapshot")
     # Caller holds broadcast_lock; this must NOT re-take it
     universe = await _audience_universe_ids(account_id)
     target = universe - pol.member_ids

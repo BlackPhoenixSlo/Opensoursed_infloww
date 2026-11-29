@@ -17,7 +17,7 @@ from of_client import OFClient  # noqa: E402
 from of_write import _may_have_sent  # noqa: E402
 
 WIRE = ("_request", "request", "get", "post_json", "put_json", "delete_json", "_http_call", "_post_dropping_auto_cotag",
-        "_group_for_send", "_fan_id_for_group", "upload_media")
+        "_group_for_send", "fan_for_group", "upload_media")
 SOON = "2026-12-01T00:00:00Z"
 METHODS = {
     "post_message": lambda c: c.post_message(1, "https://onlyfans.com/api2/v2/chats/1/messages", {"text": "x"}, None),
@@ -28,7 +28,9 @@ METHODS = {
     "create_post": lambda c: c.create_post("x"),
     "create_story": lambda c: c.create_story([1]),
     "fansly.create_post": lambda c: c.create_post("x"),
-    "fansly.send_mass_message": lambda c: c.send_mass_message("x", include_lists=[1], confirm_live_broadcast=True),
+    "fansly.send_mass_message": lambda c: c.send_mass_message(text="x", user_lists=["1"], _before_broadcast=lambda _g: None),
+    "fansly.schedule_mass_message": lambda c: c.schedule_mass_message(
+        text="x", user_lists=["1"], scheduled_date="2030-01-01T00:00:00Z", _before_broadcast=lambda _g: None),
     "fansly.send_message": lambda c: c.send_message(1, "x"),
 }
 
@@ -92,6 +94,43 @@ def case_a_claim_or_env_unset_lets_the_send_reach_the_wire():
             c = _client(name)
             METHODS[name](c)
             assert c.wire, (name, "env unset must send as main")
+
+
+def _listed_fake():
+    from stateful_fake import StatefulFansly
+    fake = StatefulFansly()
+    fake.lists["7"] = {"accountId": fake.account_id, "type": 1, "label": "proof", "id": "7"}
+    fake.members["7"] = []
+    return fake
+
+
+def _paths(fake) -> list[str]:
+    return [p for m, p, _b, _q in fake.calls if m != "GET"]
+
+
+def case_fansly_broadcast_outside_cells_reaches_the_wire_as_main_does():
+    fake = _listed_fake()
+    with _Cells(False):
+        out = fake.client().send_mass_message(text="x", user_lists=["7"], _before_broadcast=lambda _g: None)
+    assert out["success"] is True and out["id"] is None, out
+    assert _paths(fake) == ["/group", "/message/broadcast"], fake.calls
+
+
+def case_fansly_claim_spends_its_one_attempt_on_the_broadcast_and_a_dm_group_send_on_the_message():
+    fake = _listed_fake()
+    fan = "900000000000000999"
+    for send, want in ((lambda c: c.send_mass_message(text="x", user_lists=["7"], _before_broadcast=lambda _g: None),
+                        ["/group", "/message/broadcast"]),
+                       (lambda c: c.send_message(fan, "x"), ["/group", "/message"])):
+        fake.calls.clear()
+        budget = send_tripwire.Budget("op-f", send_ops.check_permit)
+        with _Cells(True):
+            token = send_tripwire.claim.set(budget)
+            try:
+                send(fake.client())
+            finally:
+                send_tripwire.claim.reset(token)
+        assert _paths(fake) == want and budget.sent == 1 and not budget.open, (fake.calls, budget.sent)
 
 
 def case_fansly_claim_spends_one_attempt_on_deliveries_only():

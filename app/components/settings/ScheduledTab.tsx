@@ -101,7 +101,7 @@ export default function ScheduledTab() {
                     const accountId = m.__accountId;
                     if (!accountId) return;
                     if (!(await ask("Cancel this scheduled send?", undefined, "Cancel send"))) return;
-                    cancelM.mutate({ id: m.id, accountId });
+                    cancelM.mutate({ id: m.id, accountId, type: m.type });
                   }}
                 />
               ))}

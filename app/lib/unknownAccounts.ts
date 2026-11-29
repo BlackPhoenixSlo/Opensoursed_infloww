@@ -2,9 +2,14 @@ import { useSyncExternalStore } from "react";
 
 import type { AccountMeta } from "@/lib/relayTypes";
 
-export interface Seen { principal: string | null; roster: string | null }
+export interface Seen { revision: number }
 
-export interface UnknownState extends Seen { ids: ReadonlySet<string>; directIds: ReadonlySet<string> }
+export interface UnknownState extends Seen {
+  principal: string | null;
+  roster: string | null;
+  ids: ReadonlySet<string>;
+  directIds: ReadonlySet<string>;
+}
 
 export type Action =
   | { type: "roster"; principal: string; roster: string }
@@ -12,18 +17,18 @@ export type Action =
 
 const NONE: ReadonlySet<string> = new Set();
 
-export const initialUnknown: UnknownState = { principal: null, roster: null, ids: NONE, directIds: NONE };
+export const initialUnknown: UnknownState = { principal: null, roster: null, revision: 0, ids: NONE, directIds: NONE };
 
 // A 404 asked under an older principal or roster says nothing about the current one: the Creator may have reconnected since.
 export function unknownReducer(s: UnknownState, a: Action): UnknownState {
   switch (a.type) {
     case "roster":
       if (s.principal === a.principal && s.roster === a.roster) return s;
-      return { principal: a.principal, roster: a.roster, ids: NONE, directIds: NONE };
+      return { principal: a.principal, roster: a.roster, revision: s.revision + 1, ids: NONE, directIds: NONE };
     case "unknown":
     case "direct": {
       const key = a.type === "unknown" ? "ids" : "directIds";
-      if (a.seen.principal !== s.principal || a.seen.roster !== s.roster || s[key].has(a.id)) return s;
+      if (a.seen.revision !== s.revision || s[key].has(a.id)) return s;
       return { ...s, [key]: new Set([...s[key], a.id]) };
     }
   }
@@ -39,10 +44,12 @@ function dispatch(a: Action): void {
   for (const l of listeners) l();
 }
 
-export type RosterRow = Pick<AccountMeta, "id" | "has_session" | "session_dead_at" | "is_active">;
+export type RosterRow = Pick<AccountMeta, "id" | "has_session" | "session_dead_at" | "is_active" | "role">;
 
 export function rosterKey(rows: readonly RosterRow[] | undefined): string {
-  return (rows ?? []).map((r) => `${r.id}:${r.has_session ? 1 : 0}:${r.session_dead_at ?? ""}:${r.is_active ? 1 : 0}`).sort().join("|");
+  return (rows ?? []).map((r) =>
+    `${r.id}:${r.has_session ? 1 : 0}:${r.session_dead_at ?? ""}:${r.is_active ? 1 : 0}:${r.role ?? ""}`
+  ).sort().join("|");
 }
 
 export function noteRoster(principal: string, roster: string): void {
@@ -50,7 +57,7 @@ export function noteRoster(principal: string, roster: string): void {
 }
 
 export function seenNow(): Seen {
-  return { principal: state.principal, roster: state.roster };
+  return { revision: state.revision };
 }
 
 export function markUnknown(id: string, seen: Seen): void {
@@ -70,7 +77,7 @@ export function unknownIds(): ReadonlySet<string> {
 }
 
 export function resetUnknownAccounts(): void {
-  state = initialUnknown;
+  state = { ...initialUnknown, revision: state.revision + 1 };
   for (const l of listeners) l();
 }
 

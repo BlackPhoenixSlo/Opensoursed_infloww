@@ -24,7 +24,7 @@ These are separate edits, each owned by a step below:
 - `get(key)` strips and lower-cases first: missing, `None` or empty → `ONLYFANS`; a registered key → its entry; any other string → `UnknownPlatform(key)` (label "Unknown platform", no Backend module, every Lack, outside `ALL`). `require(key)` / `require_account(aid)` raise `UnknownPlatformKey` (a `ValueError`) where `get` would answer Unknown; `for_account(aid)`, `backends()`
 - An Unknown platform account refuses every name with `platform_unknown:<key>` (`refusal_for_account`): client loads build nothing (`client_pool.get`, the executor's client factory, the Relay's client loader answering 501), and `run_once` finalises the claimed job skipped with that reason without calling the kind
 
-A caller reads `p = platforms.for_account(aid)` and runs today's OnlyFans code when `p.backend is None` or the Lack is absent. Never compare a Platform key outside the registry's files. The source scan (`scan()` in `service/tests/test_platform_registry.py`) only catches the keys and entry names it lists, Fansly's today, so it covers a new Platform only once step 6 extends it.
+A caller reads `p = platforms.for_account(aid)` and runs today's OnlyFans code when `p.backend is None` or the Lack is absent. Never compare a Platform key outside the registry's files. The source scan (`scan()` in `service/tests/test_platform_registry.py`) builds its probes from every non-OnlyFans registry entry's key, label and entry name, so it covers a new Platform as soon as step 6 registers it.
 
 Backend module contract (`service/fansly_backend.py` is the model):
 
@@ -44,7 +44,7 @@ A step is done when its check passes.
 
 | # | Step | Check | Model |
 |---|---|---|---|
-| 0 | Triage: logged-out look at signing headers, anti-bot challenge, JSON API host, websocket | scorecard row per site | Sonnet medium |
+| 0 | Triage: logged-out look at signing headers, anti-bot challenge, JSON API host, websocket | one row per site in `docs/platform-triage.md`, every cell a Triage mark | Sonnet medium |
 | 1 | Owner: creator + fan accounts, two Chrome profiles on two ports | both account ids print before any capture | owner, Sonnet |
 | 2 | Auth / signer | signer reproduces every captured request; authenticated identity GET returns the creator | Opus; Fable consulted |
 | 3 | Free capture loop → recipes doc | every row proven or ruled out with evidence | Sonnet medium |
@@ -79,6 +79,8 @@ One Capture session per Platform, creator side recorded before and after each ac
 13. auto-renew off
 
 Free actions (1–7) turn Blocked methods into built or Unsupported ones. Paid actions (8–12) are Proof purchases: a money code joins the Banking set only after one (ADR-0055).
+
+A new Platform inherits Fansly's evidence rules: ADR-0069 (what a Grade allows per kind), ADR-0070 (a Fan-facing write lifts through a Live check in two PRs), a Platform row in the Verdict table (`KIND_VERDICTS` in `service/tests/test_platform_kind_verdicts.py`), and its own Lift table, one row per refusal reason, like Fansly's in `fansly/FANSLY_PARITY_STATUS.md`.
 
 ## Trap list
 

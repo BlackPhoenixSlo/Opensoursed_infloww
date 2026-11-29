@@ -12,8 +12,8 @@ vi.mock("@/lib/relay", () => ({
 }));
 type Acc = { id: string; nickname: string; session_dead_at?: string; platform?: string };
 const ONE: Acc[] = [{ id: "acc-1", nickname: "Creator One" }];
-const scope = vi.hoisted(() => ({ accountId: "acc-1" as string | null, accounts: [] as Acc[] }));
-vi.mock("@/hooks/useAccounts", () => ({ useActiveAccounts: () => scope.accounts }));
+const scope = vi.hoisted(() => ({ accountId: "acc-1" as string | null, accounts: [] as Acc[], rosterSuccess: true }));
+vi.mock("@/hooks/useAccounts", () => ({ useActiveAccounts: () => scope.accounts, useAccounts: () => ({ isSuccess: scope.rosterSuccess, data: { accounts: scope.accounts } }) }));
 vi.mock("@/contexts/ScopeContext", () => ({ useScope: () => ({ accountId: scope.accountId }) }));
 const wp = vi.hoisted(() => {
   const state = { id: null as string | null, failed: null as string | null };
@@ -185,6 +185,19 @@ describe("NotificationBell (OF mark-read)", () => {
     expect(posts()).toEqual([[READ, undefined, { accountId: "acc-1" }]]);
     expect(await screen.findByText("2")).toBeInTheDocument();
     expect(screen.queryByText("7")).toBeNull();
+  });
+
+  it("marks a scoped OnlyFans list read with a cached roster after a failed refetch", async () => {
+    scope.rosterSuccess = false;
+    try {
+      countSeven();
+      renderWithProviders(<NotificationBell variant="messages-pro" classNames={PRO} />);
+      await userEvent.click(button());
+      await screen.findByText("No notifications.");
+      expect(posts()).toEqual([[READ, undefined, { accountId: "acc-1" }]]);
+    } finally {
+      scope.rosterSuccess = true;
+    }
   });
 
   it("each open sends one more; none while closed", async () => {

@@ -42,7 +42,8 @@ class _Download:
 
 class OFStandIn:
     WRITES = frozenset({"send_message", "unsend_message", "cancel_scheduled", "send_mass_message",
-                        "create_list", "add_users_to_lists", "delete_list", "post_story_from_url", "follow_user",
+                        "create_list", "add_users_to_lists", "add_user_to_list", "delete_list",
+                        "post_story_from_url", "follow_user",
                         "create_post", "delete_post", "set_fan_custom_name", "set_fan_note",
                         "mark_chat_read", "create_promo", "upload_media", "remove_user_from_list"})
 
@@ -87,6 +88,10 @@ class OFStandIn:
     def add_users_to_lists(self, body):
         self.calls.append("add_users_to_lists")
         return {k: list(v) for k, v in body.items()}
+
+    def add_user_to_list(self, list_id, user_id):
+        self.calls.append("add_user_to_list")
+        return {"success": True}
 
     def get_lists(self, *, offset=0, **_kw):
         self.calls.append("get_lists")
@@ -196,6 +201,10 @@ class OFStandIn:
     def iter_online_subscribers(self, **_kw):
         self.calls.append("iter_online_subscribers")
         return [{"id": int(FAN), "name": "Synth Fan", "isOnline": True}]
+
+    def unread_chat_fan_ids(self, **_kw):
+        self.calls.append("unread_chat_fan_ids")
+        return [int(FAN)]
 
     def create_post(self, text="", **_kw):
         self.calls.append("create_post")

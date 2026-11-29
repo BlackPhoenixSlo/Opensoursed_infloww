@@ -138,7 +138,12 @@ function serveTransactions(rows: Array<{ fan: (typeof FANS)[number]; description
   }));
 }
 
+function serveAccounts() {
+  routeRelay("/admin/accounts", () => ({ accounts: ACCOUNTS, active_account_id: null }));
+}
+
 function renderFanList(props: Partial<Parameters<typeof FanList>[0]> = {}, { allPlatforms = false } = {}) {
+  serveAccounts();
   const list = <FanList selected={null} onSelect={vi.fn()} {...props} />;
   return renderWithProviders(
     allPlatforms ? <AllPlatformsContext value>{list}</AllPlatformsContext> : list,
@@ -1590,6 +1595,7 @@ describe("FanList", () => {
       : new Promise(() => {})));
     let land = (_body: unknown) => {};
     routeRelay(`/chats/${fans[1].id}/messages`, () => new Promise((r) => { land = r; }));
+    serveAccounts();
     const { queryClient } = renderWithProviders(withRealtime());
     await rowOf("Spender 5");
     await vi.waitFor(() => expect(warmed()).toHaveLength(3));

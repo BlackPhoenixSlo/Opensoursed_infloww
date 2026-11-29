@@ -5,7 +5,7 @@ vi.mock("@/lib/relay", () => ({ relay: { get: vi.fn(), post: vi.fn(), put: vi.fn
 let session: { user: object | null; chatter: object | null } = { user: { username: "owner" }, chatter: null };
 vi.mock("@/contexts/UserContext", () => ({ useUser: () => ({ user: session.user }) }));
 vi.mock("@/contexts/ChatterContext", () => ({ useChatter: () => ({ chatter: session.chatter }) }));
-vi.mock("@/hooks/useAccounts", () => ({ useActiveAccounts: () => [] }));
+vi.mock("@/hooks/useAccounts", () => ({ useActiveAccounts: () => [], useAccounts: () => ({ isSuccess: true }) }));
 vi.mock("@/contexts/ScopeContext", () => ({ useScope: () => ({ accountId: null }) }));
 
 import { renderWithProviders } from "@/test-utils";

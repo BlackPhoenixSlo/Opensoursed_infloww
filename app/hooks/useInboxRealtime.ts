@@ -248,6 +248,14 @@ export function useInboxRealtime() {
       const allowed = allowedRef.current;
       if (allowed.size > 0 && !allowed.has(accountId)) return;
       tombstoneMessage(accountId, id);
+      const isFan = fanRowMatcher(accountId, fanId);
+      const matches = (row: OFChatItem) => isFan(row) && sameUserId(row.lastMessage?.id, id);
+      patchChatCaches(qc, accountId, (data) => {
+        const pages = data.pages.map((page) => page.rows.some(matches) ? {
+          ...page, rows: page.rows.map((row) => matches(row) ? { ...row, lastMessage: undefined } : row),
+        } : page);
+        return pages.some((page, i) => page !== data.pages[i]) ? { ...data, pages } : data;
+      });
       qc.getQueryCache().findAll({
         queryKey: ["messages", accountId],
         predicate: (q) => String(q.queryKey[2]) === String(fanId),

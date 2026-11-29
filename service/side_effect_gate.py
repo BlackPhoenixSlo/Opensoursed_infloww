@@ -3,12 +3,17 @@ from __future__ import annotations
 import logging
 import os
 import re
+import time
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
+from datetime import timezone
 from typing import TYPE_CHECKING, Any
+
+from isotime import parse_iso
 
 if TYPE_CHECKING:
     import platforms
+    from audience_include import AudiencePolicy
 
 log = logging.getLogger(__name__)
 
@@ -192,6 +197,117 @@ def send_refusal(platform: platforms.Platform, payload: Mapping[str, Any], *,
         return None
     return platform.backend.Shim.send_refusal(
         {**payload, "tagged_users": payload.get("tagged_users") or would_cotag})
+
+
+_SEND_MASS, _SCHEDULE_MASS = BROADCAST_METHODS = ("send_mass_message", "schedule_mass_message")
+_BROADCAST_KEYED = (
+    ("recipients", ("included_users", "fan_ids", "user_ids", "list_ids",
+                    "recent_chat_hours", "recent_chat_limit", "unread_limit")),
+    ("exclude_lists", ("excluded_users", "excluded_user_lists", "exclude_list_ids")),
+    ("filters", ("online_only", "filters", "min_total_spent", "min_tipped",
+                 "subscribed_over_days", "expired_over_days")),
+    ("media", ("price", "media_files", "media_folder_id", "previews")),
+    ("funnel", ("funnel_id", "funnel_name", "funnel")),
+    ("extras", ("locked_text", "tagged_users", "giphy_id")),
+)
+_AUDIENCE_LISTS, _AUTOFENCE = "audience_lists", "autofence"
+BROADCAST_BRANCHES = (_AUDIENCE_LISTS, *(b for b, _ in _BROADCAST_KEYED), _AUTOFENCE)
+_SCHEDULE_BRANCHES = ("save_for_later", "scheduled_date")
+BROADCAST_REFUSALS = frozenset({*(_lacks(f"{m}:{b}") for m in BROADCAST_METHODS for b in BROADCAST_BRANCHES),
+                                *(_lacks(f"{_SCHEDULE_MASS}:{b}") for b in _SCHEDULE_BRANCHES)})
+
+
+def scheduled_for_ms(value: Any) -> int | None:
+    at = parse_iso(value)
+    if at is None:
+        return None
+    ms = round(at.replace(tzinfo=timezone.utc).timestamp() * 1000)
+    return ms if ms > time.time() * 1000 else None
+
+
+def _numeric_list_id(v: Any) -> bool:
+    if isinstance(v, bool):
+        return False
+    return isinstance(v, int) or (isinstance(v, str) and v.isascii() and v.isdigit())
+
+
+def _broadcast_branch(args: Mapping[str, Any], audience_policy: AudiencePolicy | None, method: str) -> str | None:
+    lists = args.get("user_lists")
+    if not (isinstance(lists, (list, tuple)) and len(lists) == 1 and _numeric_list_id(lists[0])):
+        return _AUDIENCE_LISTS
+    for branch, keys in _BROADCAST_KEYED:
+        if any(args.get(k) for k in keys):
+            return branch
+    if (audience_policy is not None and audience_policy.mode == "enforce"
+            and not audience_policy.paused and audience_policy.healthy):
+        return _AUTOFENCE
+    if method == _SCHEDULE_MASS:
+        if args.get("save_for_later"):
+            return "save_for_later"
+        if scheduled_for_ms(args.get("scheduled_date")) is None:
+            return "scheduled_date"
+    return None
+
+
+def broadcast_branch_refusal(args: Mapping[str, Any], audience_policy: AudiencePolicy | None, *,
+                             method: str) -> str | None:
+    if branch := _broadcast_branch(args, audience_policy, method):
+        return _lacks(f"{method}:{branch}")
+    return _lacks("unsend_mass_message") if args.get("unsend_after_hours") else None
+
+
+CANCEL_SCHEDULED_MASS = "cancel_scheduled_mass_message"
+CANCEL_AUDIENCE_UNKNOWN = _lacks(f"{CANCEL_SCHEDULED_MASS}:audience_unknown")
+BROADCAST_CALLER_REFUSALS = frozenset({*(_lacks(f"{m}:{b}") for m in BROADCAST_METHODS
+                                         for b in ("cell_mode", "list_incomplete", "contact_guard")),
+                                       CANCEL_AUDIENCE_UNKNOWN, _lacks(f"{CANCEL_SCHEDULED_MASS}:list_incomplete")})
+
+
+def broadcast_gated(account_id: str) -> bool:
+    from platforms import for_account
+
+    return for_account(account_id).backend is not None
+
+
+def broadcast_refusal(account_id: str, args: Mapping[str, Any], audience_policy: AudiencePolicy | None, *,
+                      method: str) -> str | None:
+    from platforms import for_account
+    import send_ops
+
+    if classify(for_account(account_id).backend.Shim, method)[0] in ("missing", "unsupported"):
+        return _lacks(method)
+    if send_ops.cells():
+        return _lacks(f"{method}:cell_mode")
+    return broadcast_branch_refusal(args, audience_policy, method=method)
+
+
+def broadcast_audience(client: Any, account_id: str, list_id: Any) -> ListAudience | None:
+    from of_paging import ListGone, list_audience
+    from platforms import for_account
+
+    try:
+        return list_audience(client, list_id, list_page=for_account(account_id).list_page)
+    except ListGone:
+        return None
+
+
+def broadcast_audience_refusal(account_id: str, audience: ListAudience | None,
+                               excluded: Iterable[Any], *, method: str) -> str | None:
+    if audience is None:
+        return _lacks(method)
+    if not audience.complete:
+        return _lacks(f"{method}:list_incomplete")
+    if reason := live_check(account_id, method, audience):
+        return reason
+    if n := len(audience.member_ids & {str(x) for x in excluded}):
+        return _lacks(f"{method}:contact_guard:{n}")
+    return None
+
+
+def broadcast_reread(client: Any, account_id: str, list_id: Any, excluded: Iterable[Any], *,
+                     method: str) -> str | None:
+    return broadcast_audience_refusal(account_id, broadcast_audience(client, account_id, list_id), excluded,
+                                      method=method)
 
 
 def burst_refusal(account_id: str, fan_id: int, parts: Iterable[Mapping[str, Any]] = ()) -> str | None:

@@ -21,8 +21,8 @@ import { unsaved } from "@/components/automations/sentDraft";
 
 import { DelayedWelcomeEditor } from "./DelayedWelcomeEditor";
 import {
-  afterOfDisabled, buildSave, canSubmit, initWelcome, initWelcomeState, mergeTarget, nativeWelcomeRefusal, welcomeIssues,
-  welcomePlatformCopy, welcomeReducer, type WelcomeAction, type WelcomeEdit,
+  afterOfDisabled, buildSave, canSubmit, initWelcome, initWelcomeState, mergeTarget, welcomeIssues,
+  welcomePlatformCopy, welcomeReducer, welcomeRules, type WelcomeAction, type WelcomeEdit,
 } from "./delayedWelcomeForm";
 
 const RULE = (over: Partial<AutomationRule> = {}, payload: Record<string, unknown> = {}): AutomationRule => ({
@@ -94,8 +94,8 @@ describe("buildSave pins the old inline requests", () => {
       }],
   ])("%s", (_, rule, actions, req) => {
     const s = run(rule, actions);
-    expect(canSubmit(s, null)).toBe(true);
-    expect(buildSave(s, rule, "a", null)).toEqual(req);
+    expect(canSubmit(s, { refusal: null })).toBe(true);
+    expect(buildSave(s, rule, "a", { refusal: null })).toEqual(req);
   });
 });
 
@@ -105,9 +105,9 @@ describe("one gate: welcomeIssues / canSubmit / buildSave agree", () => {
     ["a price without media", [{ type: "patchExtras", patch: { price: "5" } }], { problem: "Add media to set a price" }],
   ])("%s", (_, actions, flagged) => {
     const s = run(null, actions);
-    expect(welcomeIssues(s, null)).toMatchObject(flagged);
-    expect(canSubmit(s, null)).toBe(false);
-    expect(buildSave(s, null, "a", null)).toBeNull();
+    expect(welcomeIssues(s, { refusal: null })).toMatchObject(flagged);
+    expect(canSubmit(s, { refusal: null })).toBe(false);
+    expect(buildSave(s, null, "a", { refusal: null })).toBeNull();
   });
 });
 
@@ -189,13 +189,6 @@ describe("welcomeReducer: merge target, live, failed", () => {
 const WARNING = "Fansly's own welcome message can't be checked — turn it off in Fansly, or both will send.";
 
 describe("a Platform without a native welcome check: after-native-welcome refused on, always switchable off", () => {
-  it.each<[string, "onlyfans" | "fansly", string | null]>([
-    ["Fansly refuses with the warning", "fansly", WARNING],
-    ["OnlyFans control: no refusal", "onlyfans", null],
-  ])("%s", (_, p, want) => {
-    expect(nativeWelcomeRefusal(p)).toBe(want);
-  });
-
   it.each<[string, AccountPlatform, { refusal: string | null; afterLabel: string }]>([
     ["Fansly names Fansly", "fansly", {
       refusal: WARNING, afterLabel: "Fansly's welcome message is message 1: while it is on, send only the follow-ups",
@@ -213,15 +206,15 @@ describe("a Platform without a native welcome check: after-native-welcome refuse
 
   const ON = RULE({}, { message: "m", after_of_welcome: true });
   const OFF = RULE({}, { message: "m" });
-  type Row = [string, AutomationRule | null, WelcomeEdit[], string | null, { disabled: boolean; body: unknown }];
+  type Row = [string, AutomationRule | null, WelcomeEdit[], AccountPlatform, { disabled: boolean; body: unknown }];
   it.each<Row>([
-    ["refusal set + off: the switch is disabled, the save goes through", OFF, [], WARNING, {
+    ["refusal set + off: the switch is disabled, the save goes through", OFF, [], "fansly", {
       disabled: true,
       body: { id: 7, patch: { is_enabled: true, every_seconds: 600, payload: { message: "m", ...EXTRAS, delay_range: null } } },
     }],
-    ["refusal set + stored on: switchable, refused until switched off", ON, [], WARNING, { disabled: false, body: null }],
+    ["refusal set + stored on: switchable, refused until switched off", ON, [], "fansly", { disabled: false, body: null }],
     ["refusal set + stored on, switched off: saves off, then the switch is disabled", ON,
-      [{ type: "patch", patch: { afterOf: false } }], WARNING, {
+      [{ type: "patch", patch: { afterOf: false } }], "fansly", {
         disabled: true,
         body: {
           id: 7, patch: {
@@ -230,9 +223,9 @@ describe("a Platform without a native welcome check: after-native-welcome refuse
           },
         },
       }],
-    ["refusal set: switching on is refused", OFF, [{ type: "patch", patch: { afterOf: true } }], WARNING,
+    ["refusal set: switching on is refused", OFF, [{ type: "patch", patch: { afterOf: true } }], "fansly",
       { disabled: false, body: null }],
-    ["OnlyFans control: switched on, it saves on", OFF, [{ type: "patch", patch: { afterOf: true } }], null, {
+    ["OnlyFans control: switched on, it saves on", OFF, [{ type: "patch", patch: { afterOf: true } }], "onlyfans", {
       disabled: false,
       body: {
         id: 7, patch: {
@@ -241,12 +234,13 @@ describe("a Platform without a native welcome check: after-native-welcome refuse
         },
       },
     }],
-  ])("%s", (_, rule, actions, refusal, want) => {
+  ])("%s", (_, rule, actions, platform, want) => {
     const s = run(rule, actions);
-    expect(afterOfDisabled(s, refusal)).toBe(want.disabled);
-    expect(welcomeIssues(s, refusal).refused).toBe(want.body === null);
-    expect(canSubmit(s, refusal)).toBe(want.body !== null);
-    expect(buildSave(s, rule, "a", refusal)).toEqual(want.body);
+    const rules = welcomeRules(platform);
+    expect(afterOfDisabled(s, rules)).toBe(want.disabled);
+    expect(welcomeIssues(s, rules).refused).toBe(want.body === null);
+    expect(canSubmit(s, rules)).toBe(want.body !== null);
+    expect(buildSave(s, rule, "a", rules)).toEqual(want.body);
   });
 });
 

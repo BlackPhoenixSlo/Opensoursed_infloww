@@ -52,6 +52,20 @@ SCHEDULED_ROWS = ("INVENTED: every scheduled row past one pending one, including
                   "row, read [] after its cancel, and records the other fields by key only")
 TEMPLATE_TEXT = ("ASSUMPTION: messageTemplate is the POST /message/broadcast body as a JSON string, its text under "
                  "`content`; the recipe names only scheduledFor and gatewayMetadata inside it")
+DEVICE_ID = ("ASSUMPTION: GET /device/id answers a bare digit-string id under `response`; the capture reused a "
+             "cached id and never fetched one")
+FRESH_DEVICE_ID = "900000000000000901"
+BROADCAST_SEND = "RECIPES.md: ### Broadcast — first real send (one-account list)"
+BROADCAST_CREATED_AT = ("ASSUMPTION: the broadcast body carries /message's createdAt float seconds; §6.6 lists its "
+                        "keys without it, the first real send used the /message body")
+SCHEDULED_SEND = ("ASSUMPTION: a broadcast whose scheduledFor is future epoch ms answers like a send and adds one "
+                  "pending scheduled row for its group, its messageTemplate the body without createdAt plus "
+                  "gatewayMetadata; the recipe shows the row only as read back, not the POST that made it")
+SCHEDULED_GROUP = ("ASSUMPTION: a scheduled broadcast's group joins the scheduled read's groups[] as POST /group "
+                   "answered it; the recipe shows groups[] only as read back")
+CANCEL_ROW = ("ASSUMPTION: the cancel answers the row with only status changed to 3 and the scheduled read omits it "
+              "after; the recipe shows `the row, status:3` and a read of [] after; overturned if the live cancel "
+              "wraps its row, as the post-lane cancel answers {\"scheduledPosts\":[row]}")
 ME_WALLS = "INVENTED: the /account/me envelope and wall object; the capture names only the `walls` field and one wall id"
 WALL = "900264702215319552"
 
@@ -142,6 +156,8 @@ class StatefulFansly:
         self.blocked: set[str] = set()
         self.refused_removes: set[str] = set()
         self.posts: dict[str, dict] = {}
+        self.broadcast_groups: dict[str, dict] = {}
+        self.broadcasts: list[dict] = []
         broadcasts = json.loads(BROADCASTS.read_text())
         self.broadcast_pages = broadcasts["feeds"]["walk"]
         self.scheduled_broadcasts = broadcasts["scheduled"]
@@ -203,8 +219,26 @@ def _groups(fake: StatefulFansly, params: dict, body: Any) -> dict:
                                 "messages": copy.deepcopy([m for i, m in fake.messages.items() if i in last])}}
 
 
-@_route("POST", "/group", WRITES_FIXTURE, MINTED_ROW)
+def _broadcast_group(fake: StatefulFansly, body: Any) -> dict:
+    _expect(body, {"type": 3, "groupFlags": 32, "groupFlagsMetadata": "",
+                   "users": [{"userId": fake.account_id, "permissionFlags": 65535}],
+                   "recipients": [{"recipientId": ID, "type": 30000}], "lastMessage": None, "userSettings": None},
+            "POST /group (broadcast)")
+    lid = body["recipients"][0]["recipientId"]
+    if lid not in fake.lists:
+        raise Unmodelled(f"POST /group: list {lid} does not exist")
+    group = next((g for g in fake.broadcast_groups.values() if g["recipients"][0]["recipientId"] == lid), None)
+    if group is None:
+        gid = fake.mint()
+        group = fake.broadcast_groups[gid] = {"id": gid, **{k: copy.deepcopy(body[k]) for k in (
+            "type", "groupFlags", "groupFlagsMetadata", "users", "recipients")}}
+    return copy.deepcopy(group)
+
+
+@_route("POST", "/group", WRITES_FIXTURE, MINTED_ROW, BROADCAST, BROADCAST_FIXTURE)
 def _create_group(fake: StatefulFansly, params: dict, body: Any) -> dict:
+    if isinstance(body, dict) and body.get("type") == 3:
+        return _broadcast_group(fake, body)
     _expect(body, {"users": [{"userId": fake.account_id, "permissionFlags": 0},
                              {"userId": ID, "permissionFlags": 0}],
                    "recipients": [], "lastMessage": None, "userSettings": None, "type": 1},
@@ -231,6 +265,29 @@ def _send(fake: StatefulFansly, params: dict, body: Any) -> dict:
                           "content": body["content"], "attachments": [], "createdAt": int(body["createdAt"])}
     group["lastMessageId"] = mid
     return copy.deepcopy(fake.messages[mid])
+
+
+@_route("POST", "/message/broadcast", BROADCAST, BROADCAST_SEND, BROADCAST_CREATED_AT, SCHEDULED_SEND, TEMPLATE_TEXT,
+        SCHEDULED_GROUP)
+def _broadcast(fake: StatefulFansly, params: dict, body: Any) -> str:
+    when = body.get("scheduledFor") if isinstance(body, dict) else None
+    later = type(when) is int and when > time.time() * 1000
+    _expect({**body, "scheduledFor": 0} if later else body,
+            {"type": 1, "attachments": [], "likes": [], "content": TEXT, "groupId": ID,
+             "scheduledFor": 0, "inReplyTo": None, "createdAt": SECONDS}, "POST /message/broadcast")
+    if body["groupId"] not in fake.broadcast_groups:
+        raise Unmodelled(f"POST /message/broadcast: group {body['groupId']} is not a broadcast group")
+    fake.broadcasts.append(copy.deepcopy(body))
+    if later:
+        template = {k: v for k, v in body.items() if k != "createdAt"}
+        fake.scheduled_broadcasts["scheduledBroadcastMessages"].append({
+            "id": fake.mint(), "groupId": body["groupId"], "accountId": fake.account_id, "status": 1,
+            "messageTemplate": json.dumps({**template, "gatewayMetadata": {}}, separators=(",", ":")),
+            "version": 1, "scheduledFor": when})
+        groups = fake.scheduled_broadcasts["groups"]
+        if all(g["id"] != body["groupId"] for g in groups):
+            groups.append(copy.deepcopy(fake.broadcast_groups[body["groupId"]]))
+    return "broadcast sent"
 
 
 @_route("GET", "/message", READS_FIXTURE, UNSENT_READ)
@@ -420,6 +477,13 @@ def _accounts(fake: StatefulFansly, params: dict, body: Any) -> list:
     return copy.deepcopy([fake.profiles[i] for i in ids])
 
 
+@_route("GET", "/device/id", "STATIC_VALUES.md", DEVICE_ID)
+def _device_id(fake: StatefulFansly, params: dict, body: Any) -> str:
+    _expect(body, None, "GET /device/id body")
+    _expect_params(params, {}, "GET /device/id")
+    return FRESH_DEVICE_ID
+
+
 @_route("GET", "/account/me", POSTS, SUBSCRIBERS, ME_WALLS)
 def _me(fake: StatefulFansly, params: dict, body: Any) -> dict:
     _expect(body, None, "GET /account/me body")
@@ -460,3 +524,15 @@ def _scheduled_broadcasts(fake: StatefulFansly, params: dict, body: Any) -> dict
     _expect(body, None, "GET /message/broadcast/scheduled body")
     _expect_params(params, {}, "GET /message/broadcast/scheduled")
     return copy.deepcopy(fake.scheduled_broadcasts)
+
+
+@_route("POST", r"/message/broadcast/scheduled/(\d+)/cancel", BROADCAST, BROADCAST_FIXTURE, CANCEL_ROW)
+def _cancel_scheduled_broadcast(fake: StatefulFansly, params: dict, body: Any, qid: str) -> dict:
+    _expect(body, None, "POST /message/broadcast/scheduled/<id>/cancel body")
+    _expect_params(params, {}, "POST /message/broadcast/scheduled/<id>/cancel")
+    rows = fake.scheduled_broadcasts["scheduledBroadcastMessages"]
+    row = next((r for r in rows if r["id"] == qid), None)
+    if row is None or row["status"] != 1 or row["accountId"] != fake.account_id:
+        raise Unmodelled(f"POST /message/broadcast/scheduled/{qid}/cancel: not a pending row of this account")
+    rows.remove(row)
+    return {**copy.deepcopy(row), "status": 3}

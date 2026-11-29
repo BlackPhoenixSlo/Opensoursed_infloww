@@ -311,8 +311,8 @@ def case_fansly_sends_formatted_text_as_plain():
             elif lane == "post":
                 c.create_post(text)
             else:
-                c.send_mass_message(text, confirm_live_broadcast=True)
-            sent = [b["content"] for p, b in wire if p in ("/message", "/message/broadcast", "/post")]
+                c.send_mass_message(text=text, user_lists=["7"], _before_broadcast=lambda _g: None)
+            sent = [b["content"] for p, b in wire if p in ("/message", "/post", "/message/broadcast")]
             assert sent == [want], (name, lane, sent)
     tok = OUTBOUND_TEXT_GUARD.set(OutboundGuard(["babe"], "block"))
     try:

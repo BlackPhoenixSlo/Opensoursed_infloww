@@ -7,7 +7,7 @@ _harness.bootstrap()
 
 import asyncio  # noqa: E402
 import os  # noqa: E402
-from contextlib import contextmanager, nullcontext  # noqa: E402
+from contextlib import contextmanager  # noqa: E402
 from unittest.mock import patch  # noqa: E402
 import tempfile  # noqa: E402
 import uuid  # noqa: E402
@@ -138,8 +138,8 @@ def case_marker_recorder_records_marked_calls_only_when_set():
     def calls():
         _shim.hide_vault_media([1])
         try:
-            _shim.send_mass_message("hi")
-        except fansly_shim.FanslyBlocked:
+            _shim.send_mass_message("hi", _before_broadcast=lambda _g: None)
+        except fansly_shim.FanslyUnsupported:
             pass
 
     calls()
@@ -555,6 +555,8 @@ class _MassOF:
 
 _MASS = {"text": "hi all", "user_lists": ["7"], "excluded_users": [5]}
 _MASS_BODIES = (_MASS, {**_MASS, "scheduled_date": "2026-12-01T10:00:00.000Z"}, {**_MASS, "save_for_later": True})
+_MASS_REFUSALS = ("platform_lacks:send_mass_message:exclude_lists",
+                  *("platform_lacks:schedule_mass_message:exclude_lists",) * 2)
 
 
 import audiences  # noqa: E402
@@ -594,11 +596,11 @@ async def _mass_runs() -> int:
 
 def case_fansly_mass_route_answers_501_before_key_audience_exclude_list_or_run():
     _on("fansly")
-    for body, what in zip(_MASS_BODIES, ("mass message", "scheduled mass message", "scheduled mass message")):
+    for body, detail in zip(_MASS_BODIES, _MASS_REFUSALS):
         with _mass_spies() as seen:
             runs = asyncio.run(_mass_runs())
             r = _call("POST", "/api/of/v2/messages/queue", _shim, json=body)
-            assert r.status_code == 501 and r.json()["detail"] == f"{what}: not on this platform", (body, r.status_code, r.text)
+            assert r.status_code == 501 and r.json()["detail"] == detail, (body, r.status_code, r.text)
             assert seen == [], (body, seen)
             assert mass_queue_api._send_keys == {} and asyncio.run(_mass_runs()) == runs, body
 
@@ -630,7 +632,7 @@ _EXPIRED = {**_MASS, "expired_over_days": 30}
 
 
 @contextmanager
-def _expired_spies(*, lifted: bool):
+def _expired_spies():
     import send_ops
     from automations import lifecycle_messages
 
@@ -643,49 +645,37 @@ def _expired_spies(*, lifted: bool):
         seen.append("expired_fans")
         return await real_expired(*a, **k)
 
-    lift = (patch.object(FanslyShimClient.send_mass_message, "platform_blocked", None) if lifted
-            else nullcontext())
-    with (_mass_spies() as seen, _smart_list_refusals("mass_queue_api") as refused, lift,
-          patch.object(send_ops, "anchor", lambda _req: "op-45"), patch.object(send_ops, "begin", begin),
+    with (_mass_spies() as seen, _smart_list_refusals("mass_queue_api") as refused,
+          patch.object(send_ops, "anchor", lambda _req, **_k: "op-45"), patch.object(send_ops, "begin", begin),
           patch.object(lifecycle_messages, "expired_fans", expired)):
         yield seen, refused
 
 
-def case_fansly_expired_over_days_answers_lapse_detection_before_claim_or_audience():
+def case_fansly_expired_over_days_answers_the_filters_branch_before_lapse_detection_claim_or_audience():
     _on("fansly")
     runs = asyncio.run(_mass_runs())
-    with _expired_spies(lifted=True) as (seen, refused):
+    with _expired_spies() as (seen, refused):
         fake = _MassOF()
-        r = _call("POST", "/api/of/v2/messages/queue", fake, json=_EXPIRED)
+        r = _call("POST", "/api/of/v2/messages/queue", fake, json={**_EXPIRED, "excluded_users": []})
     assert r.status_code == 501, (r.status_code, r.text)
-    assert r.json()["detail"] == "'Expired over' filter: not on this platform", r.text
-    assert refused == ["platform_lacks:lapse_detection"], refused
+    assert r.json()["detail"] == "platform_lacks:send_mass_message:filters", r.text
+    assert refused == [], refused
     assert seen == [] and fake.writes == [], (seen, fake.writes)
     assert mass_queue_api._send_keys == {} and asyncio.run(_mass_runs()) == runs
 
 
 def case_fansly_mass_refusal_answers_before_the_expired_over_days_refusal():
     _on("fansly")
-    with _expired_spies(lifted=False) as (seen, refused):
-        for body, what in zip(_MASS_BODIES, ("mass message", "scheduled mass message", "scheduled mass message")):
+    with _expired_spies() as (seen, refused):
+        for body, detail in zip(_MASS_BODIES, _MASS_REFUSALS):
             r = _call("POST", "/api/of/v2/messages/queue", _shim, json={**body, "expired_over_days": 30})
-            assert r.status_code == 501 and r.json()["detail"] == f"{what}: not on this platform", (body, r.text)
+            assert r.status_code == 501 and r.json()["detail"] == detail, (body, r.text)
     assert refused == [] and seen == [], (refused, seen)
-
-
-def case_fansly_mass_without_expired_over_days_still_claims_resolves_and_posts():
-    _on("fansly")
-    with _expired_spies(lifted=True) as (seen, refused):
-        fake = _MassOF()
-        r = _call("POST", "/api/of/v2/messages/queue", fake, json=_MASS)
-    assert r.status_code == 200, (r.status_code, r.text)
-    assert refused == [] and seen == ["claim", "reserve", "audience", "exclude_list"], (refused, seen)
-    assert fake.writes == [("send_mass_message", [4242])], fake.writes
 
 
 def case_of_expired_over_days_still_claims_and_reads_expired_fans():
     _on("onlyfans")
-    with _expired_spies(lifted=False) as (seen, refused):
+    with _expired_spies() as (seen, refused):
         fake = _MassOF()
         r = _call("POST", "/api/of/v2/messages/queue", fake, json=_EXPIRED)
     assert r.status_code == 422 and "Expired fans aren't known yet" in r.json()["detail"], (r.status_code, r.text)

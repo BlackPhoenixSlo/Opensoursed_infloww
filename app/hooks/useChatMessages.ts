@@ -45,14 +45,19 @@ function oldestFetchedId(page: OFMessage[]): FanId | null {
   return page.find((m) => isValidFanId(m.id))?.id ?? null;
 }
 
-const headOldest = new Map<string, FanId>();
-const headMore = new Map<string, boolean>();
+type ThreadHead = { oldest: FanId | null; hasMore?: boolean; continuation?: string };
+const heads = new Map<string, ThreadHead>();
+
+function headCursor(head: ThreadHead | undefined, data: OFMessage[] | undefined): FanId | null {
+  if (!head || !data) return null;
+  return head.continuation ?? (data.some((m) => sameUserId(m.id, head.oldest)) ? head.oldest : null);
+}
 
 async function fetchHeadPage(
   accountId: string,
   fanId: FanId,
   { priority, signal, peek = false }: { priority?: "background"; signal?: AbortSignal; peek?: boolean } = {},
-): Promise<{ list: OFMessage[]; hasMore: boolean }> {
+): Promise<{ list: OFMessage[]; hasMore: boolean; cursor: FanId | null }> {
   const resp = await relay.get<OFMessagesResp>(
     `/api/of/v2/chats/${fanId}/messages?limit=${PAGE_SIZE}&order=desc${peek ? "&peek=1" : ""}`,
     { accountId, priority },
@@ -60,9 +65,9 @@ async function fetchHeadPage(
   );
   const list = (resp.list || []).slice().reverse();
   const oldest = oldestFetchedId(list);
-  if (oldest != null) headOldest.set(`${accountId}:${fanId}`, oldest);
-  headMore.set(`${accountId}:${fanId}`, !!resp.hasMore);
-  return { list, hasMore: !!resp.hasMore };
+  const key = `${accountId}:${fanId}`;
+  heads.set(key, { oldest: oldest ?? heads.get(key)?.oldest ?? null, hasMore: !!resp.hasMore, continuation: resp.nextBeforeId });
+  return { list, hasMore: !!resp.hasMore, cursor: resp.nextBeforeId ?? oldest };
 }
 
 const backgroundFetches = new Set<string>();
@@ -103,8 +108,7 @@ export function useChatMessages({
 
   // Load-older cursor prefers the lowest id FETCHED this mount over the cache minimum: a cached block below a gap would skip the unfetched middle for good
   const oldestCursorRef = useRef<FanId | null>(null);
-  const lowerCursor = useCallback((page: OFMessage[]) => {
-    const n = oldestFetchedId(page);
+  const lowerCursor = useCallback((n: FanId | null) => {
     if (n == null) return;
     const cur = oldestCursorRef.current;
     oldestCursorRef.current = cur == null || compareFanIds(n, cur) < 0 ? n : cur;
@@ -116,10 +120,10 @@ export function useChatMessages({
 
   const startPager = (): OlderPager => {
     const key = `${accountId}:${fanId}`;
-    const head = ridesPrefetch ? headOldest.get(key) : undefined;
+    const head = ridesPrefetch ? heads.get(key) : undefined;
     const cached = qc.getQueryData<OFMessage[]>(queryKey) || [];
     return initialOlderPager(
-      headMore.get(key) === false && head != null && cached.some((m) => sameUserId(m.id, head)),
+      head?.hasMore === false && cached.some((m) => sameUserId(m.id, head.oldest)),
     );
   };
   const [pager, setPager] = useState<OlderPager>(startPager);
@@ -161,9 +165,9 @@ export function useChatMessages({
         perfPaintPending(messagesPaintKey(accountId, fanId), opId);
       }
       try {
-        const { list, hasMore: more } = await fetchHeadPage(accountId, fanId, { signal, peek });
+        const { list, hasMore: more, cursor } = await fetchHeadPage(accountId, fanId, { signal, peek });
         if (chatRef.current === `${accountId}:${fanId}`) {
-          lowerCursor(list);
+          lowerCursor(cursor);
           dispatchPager({ type: "head", hasMore: more, settled: oldestCursorRef.current != null });
         }
         perfDelivered(opId, "chat.messages", {
@@ -204,11 +208,12 @@ export function useChatMessages({
   }, [chatKey, queryEnabled, qc]);
 
   const olderCursor = useCallback((): FanId | null => {
-    const current = qc.getQueryData<OFMessage[]>(queryKey) || [];
+    const current = qc.getQueryData<OFMessage[]>(queryKey);
     if (oldestCursorRef.current != null) return oldestCursorRef.current;
-    const head = ridesPrefetch ? headOldest.get(`${accountId}:${fanId}`) : undefined;
-    if (head != null && current.some((m) => sameUserId(m.id, head))) return head;
-    const oldest = current.find((m) =>
+    const head = ridesPrefetch ? heads.get(`${accountId}:${fanId}`) : undefined;
+    const cursor = headCursor(head, current);
+    if (cursor != null) return cursor;
+    const oldest = current?.find((m) =>
       isValidFanId(m.id) && !(typeof m.id === "number" && m.id >= MASS_PLACEHOLDER_MIN))?.id;
     return oldest ?? null;
   }, [qc, queryKey, accountId, fanId, ridesPrefetch]);
@@ -240,9 +245,9 @@ export function useChatMessages({
       const older = (resp.list || []).slice().reverse();
       if (chatRef.current !== startedFor) return { added: 0, hasMore: false };
       const more = !!resp.hasMore;
-      const low = oldestFetchedId(older);
+      const low = resp.nextBeforeId ?? oldestFetchedId(older);
       const progressed = low != null && compareFanIds(low, oldest) < 0;
-      lowerCursor(older);
+      lowerCursor(low);
       dispatchPager({ type: "page", seq, hasMore: more, progressed });
       perfDelivered(opId, "chat.messages", {
         count: older.length, hasMore: more, progressed, phase: "older",
@@ -293,7 +298,7 @@ export function useChatMessages({
     [qc, queryKey],
   );
 
-  const prefetchHead = ridesPrefetch ? headOldest.get(`${accountId}:${fanId}`) : undefined;
+  const prefetchHead = ridesPrefetch ? heads.get(`${accountId}:${fanId}`) : undefined;
   return {
     ...query,
     loadOlder,
@@ -301,8 +306,7 @@ export function useChatMessages({
     hasOlder: pagerHasOlder(pager),
     isLoadingOlder: pagerLoading(pager),
     olderFailed: pagerFailed(pager),
-    headSettled: pager.headSettled
-      || (prefetchHead != null && (query.data ?? []).some((m) => sameUserId(m.id, prefetchHead))),
+    headSettled: pager.headSettled || headCursor(prefetchHead, query.data) != null,
     refresh,
     appendLocal,
     reconcileLocal,
@@ -319,7 +323,12 @@ function trimLeftThread(qc: QueryClient, accountId: string, fanId: FanId): void 
     const next = trimThread(list, THREAD_KEEP);
     if (next === list) return;
     qc.setQueryData(q.queryKey, next, { updatedAt: q.state.dataUpdatedAt });
-    headMore.delete(`${accountId}:${fanId}`);
+    const key = `${accountId}:${fanId}`;
+    const head = heads.get(key);
+    if (head) {
+      head.hasMore = undefined;
+      head.continuation = undefined;
+    }
   }, 0);
 }
 

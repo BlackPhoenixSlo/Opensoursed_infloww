@@ -156,6 +156,7 @@ describe("notifications_read Capability", () => {
   it.each<[string, string[], { ids: string[]; shown: boolean }]>([
     ["OnlyFans only: every id, shown", ["of", "legacy"], { ids: ["of", "legacy"], shown: true }],
     ["mixed: only the OnlyFans ids, shown", ["of", "fa", "legacy"], { ids: ["of", "legacy"], shown: true }],
+    ["unresolved account: none, hidden", ["missing"], { ids: [], shown: false }],
     ["Fansly only: none, hidden", ["fa", "fb"], { ids: [], shown: false }],
     ["empty scope: none, shown (disabled as today)", [], { ids: [], shown: true }],
   ])("markAllControl: %s", (_n, liveIds, want) => {

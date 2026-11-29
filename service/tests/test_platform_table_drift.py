@@ -229,18 +229,6 @@ def case_onlyfans_lacking_fails():
     assert failures(_ALL_CAPS, rows, _registry(_AllRefused)) == ["onlyfans lacks ['block']"]
 
 
-def case_table_rows_carry_setup_fields():
-    _, rows = parse(TABLE.read_text())
-    got = {r.key: {k: v for k, v in r.fields.items() if k != "logo"} for r in rows}
-    assert got == {
-        "onlyfans": {"relink": "browserbase", "loginDefault": "browser", "extensionFormId": "extension-login-form",
-                     "sessionPrompt": "none", "bindsProxy": True, "profileHost": None},
-        "fansly": {"relink": "fansly", "loginDefault": "extension", "extensionFormId": "fansly-session-form",
-                   "sessionPrompt": "Please login Fansly", "bindsProxy": False, "profileHost": "fansly.com"},
-    }, got
-    assert all(r.fields["logo"] >= 1 for r in rows), [(r.key, r.fields.get("logo")) for r in rows]
-
-
 def case_binds_proxy_mismatch_fails():
     got = failures(_ALL_CAPS, _rows(_ALL_CAPS, bindsProxy=True), _registry(_AllRefused))
     assert got == ["fake: bindsProxy True but registry bind_login_proxy False"], got

@@ -498,6 +498,9 @@ class SendsMixin:
     def unsend_mass_message(self, queue_id: int) -> Any:
         return self.cancel_scheduled(queue_id)
 
+    def cancel_scheduled_mass_message(self, queue_id: int) -> Any:
+        return self.cancel_scheduled(queue_id)
+
     # Send the schedule item's own `id`, not its entity's.
     def publish_schedule(self, schedule_id: int) -> Any:
         send_tripwire.check("publish_schedule")

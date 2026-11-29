@@ -82,7 +82,7 @@ export function accountCan(
   accounts: readonly Pick<AccountMeta, "id" | "platform">[], id: string, cap: Capability,
 ): boolean {
   const a = accounts.find((x) => x.id === id);
-  return !a || can(accountPlatform(a), cap);
+  return !!a && can(accountPlatform(a), cap);
 }
 
 export function can(platform: AccountPlatform | null, cap: Capability): boolean {

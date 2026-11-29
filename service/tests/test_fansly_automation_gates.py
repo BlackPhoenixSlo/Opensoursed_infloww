@@ -496,7 +496,7 @@ async def _mass_state(aid: str) -> tuple[int, list[str]]:
 
 _BROADCAST = {"text": "hey all", "user_lists": ["fans"], "excluded_users": [5],
               "exclude_replied_hours": 0, "exclude_inbound_hours": 0}
-_LACKS_MASS = {"status": "skipped", "reason": "platform_lacks:send_mass_message"}
+_LACKS_LISTS = {"status": "skipped", "reason": "platform_lacks:send_mass_message:audience_lists"}
 
 
 async def _broadcast(aid: str, fake) -> dict:
@@ -514,7 +514,7 @@ async def case_fansly_mass_message_skips_before_list_write_or_run():
     account_registry.save_meta(aid, {"platform": "fansly"})
     fake = _Fansly()
     r = await _broadcast(aid, fake)
-    assert {k: r.get(k) for k in _LACKS_MASS} == _LACKS_MASS, r
+    assert {k: r.get(k) for k in _LACKS_LISTS} == _LACKS_LISTS, r
     assert fake.calls == [], fake.calls
     assert await _mass_state(aid) == (0, []), await _mass_state(aid)
 
@@ -547,7 +547,7 @@ async def case_fansly_premade_skips_before_client_vault_or_follow_up():
     account_registry.save_meta(aid, {"id": aid, "nickname": aid, "platform": "fansly"})
     fake = _Fansly()
     r = await _premade(aid, fake)
-    assert {k: r.get(k) for k in _LACKS_MASS} == _LACKS_MASS and "remaining" not in r, r
+    assert {k: r.get(k) for k in _LACKS_LISTS} == _LACKS_LISTS and "remaining" not in r, r
     assert fake.calls == [], fake.calls
     assert await _mass_state(aid) == (0, []), await _mass_state(aid)
 
@@ -571,7 +571,9 @@ async def case_fansly_unread_limited_mass_refuses_before_audience():
         raise AssertionError("attempted audience resolution or client load")
 
     with patch.object(audiences, "resolve_mass_audience", unexpected), patch.object(ax, "_make_client", unexpected):
-        assert await send_mass_message.run(aid, {**_BROADCAST, "unread_limit": 1}, run_id=0) == _LACKS_MASS
+        unread = {**_BROADCAST, "user_lists": ["4343"], "excluded_users": [], "unread_limit": 1}
+        assert await send_mass_message.run(aid, unread, run_id=0) == {
+            "status": "skipped", "reason": "platform_lacks:send_mass_message:recipients"}
 
 
 async def case_fansly_premade_records_skipped_run_and_terminal_job():
@@ -580,12 +582,12 @@ async def case_fansly_premade_records_skipped_run_and_terminal_job():
     account_registry.save_meta(aid, {"platform": "fansly"})
     job_id = await ax.enqueue_job(aid, "mass_premade", payload=_PREMADE)
     result = await run_once(aid, "mass_premade")
-    assert result["status"] == "skipped" and result["reason"] == _LACKS_MASS["reason"], result
+    assert result["status"] == "skipped" and result["reason"] == _LACKS_LISTS["reason"], result
     async with get_session() as s:
         run = await s.get(AutomationRun, result["run_id"])
         job = await s.get(ScheduledJob, job_id)
         assert run.status == "skipped", run.status
-        assert json.loads(run.stats_json)["reason"] == _LACKS_MASS["reason"]
+        assert json.loads(run.stats_json)["reason"] == _LACKS_LISTS["reason"]
         assert job.status == "done" and job.attempts == 1, (job.status, job.attempts)
     assert (await run_once(aid, "mass_premade"))["reason"] == "no_job"
 

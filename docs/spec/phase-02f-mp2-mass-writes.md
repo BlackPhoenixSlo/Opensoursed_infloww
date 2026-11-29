@@ -54,22 +54,22 @@ The operator can't schedule or cancel a Fansly broadcast either. Settings' Cance
 
 ## Implementation Decisions
 - **Owns.**
-  - Relay: Side-effect gate, send_mass_decide, automations send_mass_message / mass_premade, mass_queue_api, send_ops, of_write (only the no-retry option), of_sends (OFClient), server (only the boot `send_ops.install`).
+  - Relay: Side-effect gate, send_mass_decide, automations send_mass_message / mass_premade, mass_queue_api, send_ops, of_sends (OFClient), server (only the boot `send_ops.install`).
   - Shim: FanslyShimClient's `send_message` / `send_mass_message` / `schedule_mass_message` / `cancel_scheduled_mass_message` / `_broadcast_group` and its `UNBUILT` entry; FanslyClient `_request`'s `delivery` flag.
   - App: useScheduledMessages, ScheduledTab and ScheduledForChat (pass `type`).
   - Docs: the parity doc rows and the Lift table rows.
   - Tests: the Verdict table rows.
 - **Interfaces.**
-  - **`broadcast_branch_refusal(args, audience_policy) -> str | None`.** Pure, beside 02a's `send_refusal`.
+  - **`broadcast_branch_refusal(args, audience_policy, *, method) -> str | None`.** Pure, beside 02a's `send_refusal`.
     - `args` is the raw send arguments under the runner's names (`user_lists`, `included_users`, `excluded_users`, `excluded_user_lists`, `price`, `locked_text`, `media_files`, `previews`, `tagged_users`, `giphy_id`, `filters`, `online_only`, `funnel_id`, `save_for_later`, `scheduled_date`) plus the raw selectors (`recent_chat_hours`, `recent_chat_limit`, `unread_limit`, `min_total_spent`, `min_tipped`, `subscribed_over_days`, `expired_over_days`, `unsend_after_hours`). Callers pass the payload or request body before `resolve_mass_audience`, so resolution can't erase a selector.
-    - It returns `platform_lacks:<method>:<branch>`, where `method` is `send_mass_message` or `schedule_mass_message`.
+    - It returns `platform_lacks:<method>:<branch>`, where `method` is `send_mass_message` or `schedule_mass_message`, passed by the caller (the route from its scheduled path, the runner as send, the Shim as its own method), never guessed from `args`.
     - The runner, the route and the Shim all call it, so one function is the truth.
   - **Grant API (02a, unchanged).** `live_check_targets(aid, method)` is the presence probe (env only, zero requests); `live_check(aid, method, audience)` is the exact check; grants are `<aid>:<method>:fan=<id>`. 02f adds no gate helper.
   - **Gate paths for a Live-check method.** 02a's `refusal` returns a reason for a `platform_live_check` method (`phase-02a-mp2-primitives.md:61`), so every Fansly caller of the three methods replaces `refusal_for_account` / `refuse_if_platform_lacks` with grant probe + `live_check`. `send_ops._capable` admits a Live-check verdict only when `live_check_targets(aid, method)` is non-empty; otherwise it refuses as today. Presence only admits the claim: `_capable` has no audience, so the write is gated by the caller's exact `live_check` on the Complete read, re-run at `before_write` and at `_before_broadcast`. Cases 3 and 4 prove a granted wrong audience makes zero writes. OnlyFans paths are untouched.
   - **The audience passed to `live_check(aid, method, audience)`** is `ListAudience(list_id, member_ids, complete)` from `list_users_in`'s Complete read (02b); under the `fan=` grant it passes only when `complete` and `member_ids == {fan}`.
   - **OFClient `cancel_scheduled_mass_message(queue_id)`.** Delegates to `cancel_scheduled`; the wire is unchanged.
   - **Shim `send_mass_message`.** Keyword-only arguments under OFClient's names and no `**_ignored`. It calls `broadcast_branch_refusal`, then raises the typed refusal. It takes a private `_before_broadcast(group_id)` callback, run after POST /group and before POST /message/broadcast. It returns `{"success": True, "groupId": g, "id": None}`.
-  - **Broadcast group is not a delivery.** `_broadcast_group` posts /group with a private `_request(..., delivery=False)` that skips the claim Budget (hold check unchanged). POST /group type 3 is idempotent per audience and delivers nothing (`fansly/capture/RECIPES.md:1008`); without this the one-write Budget is spent on /group and the broadcast POST raises `SendBudgetSpent` (`send_tripwire.py:25-28`, `fansly_client.py:231-235`). DM `create_group` keeps its budget. This applies outside Cells only; Cell mode refuses before any request (`:cell_mode`).
+  - **Broadcast group is not a delivery.** /group is outside `DELIVERIES` (`fansly_client.py:72`), so POST /group never spends the claim Budget (hold check unchanged) and no flag is needed: the one-write Budget lands on POST /message/broadcast. POST /group type 3 is idempotent per audience and delivers nothing (`fansly/capture/RECIPES.md:1008`). DM `create_group` is outside `DELIVERIES` too; its send spends the Budget on POST /message. This applies outside Cells only; Cell mode refuses before any request (`:cell_mode`).
   - **`send_ops.pre_wire`** recognises the typed Platform refusal, so a refusal raised before the broadcast POST records `refused`, not `uncertain`.
   - **Shim `schedule_mass_message`.** Same names plus `scheduled_date` and `save_for_later`; it leaves `UNBUILT`. Both mass methods carry `platform_live_check`.
   - **Shim `send_message`.** Gains a private `_scheduled_for_ms`, which only `schedule_mass_message` passes. A broadcast response that isn't a dict yields `id: None`, following the `create_post` precedent.
@@ -80,13 +80,13 @@ The operator can't schedule or cancel a Fansly broadcast either. Settings' Cance
     - The kwarg forces the ledger outside Cells.
     - Outside Cells this skips owner-epoch, permit and hold, and stores the epoch as NULL.
     - `(kind, anchor)` dedupe and the `claimed→uncertain` boot sweep stay as they are.
-  - **`of_write_paced(..., retry=False)`.** Runs `fn` exactly once.
+  - **`of_write_paced(..., tries=1)`.** The existing `tries` knob, no new option: a Fansly broadcast passes `tries=1`, so `fn` runs exactly once, 429 included.
   - **`useCancelScheduled`.** Takes `{id, accountId, type?}` and adds `?type=<type>` only when given. ScheduledTab and ScheduledForChat both pass the row's `type` when present.
 - **Schema.** None. The send ledger table already exists. 02f only runs `send_ops.install` (CREATE IF NOT EXISTS) at every Relay boot instead of only in Cells.
 - **Contracts.**
   - **Fansly wire**, exact bodies from RECIPES §6.6:
     - POST /group: `recipients` is exactly `[{"recipientId": <listId>, "type": 30000}]`, with no 30001, `groupFlags: 32`, `groupFlagsMetadata: ""` and `users: [{userId: <creator>, permissionFlags: 65535}]`.
-    - POST /message/broadcast: `type: 1`, `attachments: []`, `likes: []`, `content`, `groupId`, `scheduledFor` (0 for send, epoch ms for schedule) and `inReplyTo: null`.
+    - POST /message/broadcast: `type: 1`, `attachments: []`, `likes: []`, `content`, `groupId`, `scheduledFor` (0 for send, epoch ms for schedule), `inReplyTo: null` and `createdAt` (float seconds): §6.6 lists the keys without it, but RECIPES says the broadcast is the same body as /message, which carries it.
     - Cancel: POST /message/broadcast/scheduled/<id>/cancel with no body.
   - **Relay routes.**
     - POST /api/of/v2/messages/queue answers 501 with `detail` = the Platform refusal reason (for the guard, `platform_lacks:<method>:contact_guard:<n>`).
@@ -115,7 +115,7 @@ The operator can't schedule or cancel a Fansly broadcast either. Settings' Cance
   6. **Fansly skips** `ensure_exclude_list` and `drop_exclude_list_members`.
   7. **Ledger first.** `send_ops.begin(..., ledger=True)` runs before mint. A `Sent` replay returns its stored result with no mint, no POST. An `uncertain` mass row on the Creator refuses 409 (`fan_held` extended to Fansly manual mass kinds, `send_ops.py:142-146`).
   8. **`before_write`** re-reads the list and re-runs both checks. A failure raises a typed refusal before mint, so no MassRun row exists. A pass mints.
-  9. **`fn`** is `claim.wire` around the Shim call, with `retry=False`; `_before_broadcast` re-reads once more after /group. A failure there raises the typed refusal: zero broadcast POSTs, ledger `refused`, the minted run closed unsent (`close_run_if_unsent`).
+  9. **`fn`** is `claim.wire` around the Shim call, with `tries=1`; `_before_broadcast` re-reads once more after /group. A failure there raises the typed refusal: zero broadcast POSTs, ledger `refused`, the minted run closed unsent (`close_run_if_unsent`).
   10. **`queue_id`** None skips the `int()` and every row keyed on it.
 - **Caller auth: route.**
   - POST /queue on a Fansly account runs the same steps over the request body before `_reserve_send`, any ledger claim, `resolve_mass_audience` reads that need a client, `_exclude_list_held` and `_open_mass_run`.
@@ -151,7 +151,7 @@ The operator can't schedule or cancel a Fansly broadcast either. Settings' Cance
 - **Deploy.** Deploy waits for 02h. With no grant passthrough, every new path is off in production.
 
 ## Testing Decisions
-- **Main seam: one test file, service/tests/test_fansly_mass_writes.py.**
+- **Main seam: service/tests/test_fansly_mass_writes.py, with the scheduled-broadcast cases in its sibling service/tests/test_fansly_mass_schedule.py (imports its helpers).**
   - It drives `run_once` for the four kinds plus the Relay routes POST and DELETE /api/of/v2/messages/queue.
   - It runs on the real FanslyShimClient with 02a's Stateful fake installed at `FanslyClient.http.request`, below the Shim and the tripwire Budget, so the claim budget is exercised (/group, /message/broadcast, scheduled GET, cancel, list members, /device/id), with an OnlyFans control.
   - Each case asserts external behaviour only:
@@ -182,7 +182,7 @@ The operator can't schedule or cancel a Fansly broadcast either. Settings' Cance
 ```sh
 set -euo pipefail
 cd "$(git rev-parse --show-toplevel)"
-for t in test_fansly_mass_writes test_platform_kind_verdicts test_fansly_automation_gates \
+for t in test_fansly_mass_writes test_fansly_mass_schedule test_platform_kind_verdicts test_fansly_automation_gates \
          test_fansly_unsupported_writes test_fansly_cancel_scheduled_route test_mass_premade test_send_mass \
          test_send_mass_decide test_unconfirmed_sends test_send_ops_kill \
          test_cell_send_tripwire test_outbound_word_guard test_of_rich_text test_of_client_mass_body \
@@ -191,6 +191,9 @@ for t in test_fansly_mass_writes test_platform_kind_verdicts test_fansly_automat
 done
 for t in fansly/test_*.py; do nice -n 10 venv/bin/python "$t"; done
 test -z "$(git grep -n -e confirm_live_broadcast -e _BROADCAST_UNCONFIRMED -- service fansly app || true)"
+# ledger=True: 84 adds no caller; 86 narrows it to its Fansly-gated runner and route, so OnlyFans paths never pass it.
+test -z "$(git grep -n 'ledger=True' -- service ':!service/tests' ':!service/automations/send_mass_message.py' \
+           ':!service/mass_queue_api.py' || true)"
 nice -n 10 venv/bin/python - <<'PY'
 import inspect, sys
 sys.path[:0] = ["fansly", "service"]
@@ -240,12 +243,12 @@ nice -n 10 scripts/run-tests.sh > "$log" 2>&1
 ASSUMPTION: branch suffix names `:audience_lists`, `:recipients`, `:exclude_lists`, `:autofence`, `:filters`, `:media`, `:funnel`, `:extras`, `:contact_guard:<n>`, `:list_incomplete`, `:cell_mode`, `:save_for_later`, `:scheduled_date`; rung 5. Overturned by an owner rename (the Lift table moves with it).
 ASSUMPTION: enforce-mode AUTOFENCE refuses rather than checking the member difference, and paused/unhealthy keeps AudienceHalt; rung 4. Overturned if the owner wants AUTOFENCE on Fansly; then it gets a Complete-read member check.
 Cell-mode reason `:cell_mode` (coordinator D4; ticket 14 item 9's `:cell_budget` was agent-written, so not rung 2; the refusal itself stands).
-ASSUMPTION: POST /group type 3 runs outside the claim Budget via a private `delivery=False`; rung 1 for idempotence (`RECIPES.md:1008`) + rung 5. Overturned if a capture shows /group alone notifies a fan; then the Budget gains a broadcast-shaped two-write allowance outside Cells, and Cell mode still refuses.
+ASSUMPTION: POST /group type 3 runs outside the claim Budget because /group is not in `DELIVERIES` (no flag); rung 1 for idempotence and `DELIVERIES` (`RECIPES.md:1008`) + rung 5. Overturned if a capture shows /group alone notifies a fan; then the Budget gains a broadcast-shaped two-write allowance outside Cells, and Cell mode still refuses.
 ASSUMPTION: `send_ops._capable` admits on `live_check_targets` presence and every Fansly caller of the three methods runs the exact `live_check` before `begin` (rung 4: `_capable` sees no audience; no grant still refuses). Overturned by a caller that reaches `begin` without the exact check; then `begin` takes the checked `ListAudience` and re-runs `live_check` itself.
 ASSUMPTION: a scheduled Fansly run stays open like OnlyFans' and settles on cancel via `mark_queue_unsent`; fire-time settlement waits for 02e history; rung 3. Overturned if 02e history can't join a run without a queue id (ticket 14 Fog).
 ASSUMPTION: `broadcast_branch_refusal` takes the runner's argument names, not the plan object, so the Shim can share it; rung 5. Overturned if the Shim can't import the Side-effect gate.
 ASSUMPTION: the forced ledger outside Cells skips epoch, permit and hold, and `send_ops.install` runs at every boot; rungs 3 and 4. Overturned if install needs Cell-only state; then it installs lazily on the first forced claim.
-ASSUMPTION: Fansly broadcasts run with `retry=False`, including on 429, because it is unknown whether a retried POST resends (Fog); rung 4. Overturned by a capture showing that a retry doesn't resend.
+ASSUMPTION: Fansly broadcasts run with `tries=1`, including on 429, because it is unknown whether a retried POST resends (Fog); rung 4. Overturned by a capture showing that a retry doesn't resend.
 ASSUMPTION: the route's ledger anchor is X-Op-Id, else the composer key hash, and any `uncertain` mass row holds the Creator's next Fansly mass send (rung 3: `fan_held`, `send_ops.py:142-146`), because the composer clears its op id on edit (`massMessageReducer.ts:158-161`) and reload loses it. Overturned if the owner wants a per-anchor hold only.
 ASSUMPTION: membership resolves at delivery, so a scheduled broadcast is re-read only at schedule time (ticket 14). Overturned if scheduled delivery uses a snapshot; then scheduling refuses until a snapshot exists.
 ASSUMPTION: scheduled `groups[]` carries the recipient list (ticket 14). Overturned and failing closed as `:audience_unknown` otherwise.

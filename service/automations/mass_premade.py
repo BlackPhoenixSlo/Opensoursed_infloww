@@ -7,7 +7,7 @@ from datetime import datetime, timedelta
 import automation_executor as ax
 from automation_registry import register
 from automations._pools import has_media_source, pick_media, pick_text
-import platforms
+import side_effect_gate
 from side_effect_gate import PLATFORM_LACKS_PREFIX
 
 log = logging.getLogger("of-relay.automation.mass_premade")
@@ -44,7 +44,16 @@ async def run(account_id: str, payload: dict, *, run_id: int) -> dict:
     if not isinstance(messages, list) or not messages:
         return {"status": "skipped", "reason": "no_messages"}
 
+    from automations.send_mass_message import mass_gate, run as send_mass_run
+    spec = messages[0] if isinstance(messages[0], dict) else {}
+    refused, _pol = await mass_gate(account_id, spec)
+    if refused:
+        return refused
+
     if payload.get("dry_run"):
+        if side_effect_gate.broadcast_gated(account_id) and (
+                refused := await _dry_refusal(account_id, _send_payload(spec, payload, pick_text(spec)), run_id)):
+            return refused
         plan = []
         for m in messages:
             if not isinstance(m, dict):
@@ -73,10 +82,6 @@ async def run(account_id: str, payload: dict, *, run_id: int) -> dict:
             })
         return {"dry_run": True, "messages": len(messages), "plan": plan, "sent": 0}
 
-    if platforms.refusal_for_account(account_id, "send_mass_message"):
-        return {"status": "skipped", "reason": f"{PLATFORM_LACKS_PREFIX}send_mass_message"}
-
-    spec = messages[0] if isinstance(messages[0], dict) else {}
     rest = messages[1:]
 
     text = pick_text(spec)
@@ -92,16 +97,12 @@ async def run(account_id: str, payload: dict, *, run_id: int) -> dict:
         remaining = await _drip_rest(account_id, rest)
         return {"status": "skipped", "reason": "paid_no_media", "remaining": remaining}
 
-    from automations.send_mass_message import run as send_mass_run
-    send_payload = {k: spec[k] for k in _SEND_KEYS if k in spec}
-    send_payload["text"] = text
-    send_payload["media_files"] = media
-    send_payload["automation_kind"] = "mass_premade"
-    if payload.get("send_anchor"):
-        send_payload["send_anchor"] = payload["send_anchor"]
-    res = await send_mass_run(account_id, send_payload, run_id=run_id)
+    res = await send_mass_run(account_id, {**_send_payload(spec, payload, text), "media_files": media},
+                              run_id=run_id)
 
     if res.get("status") not in (None, "ok"):
+        if str(res.get("reason") or "").startswith(PLATFORM_LACKS_PREFIX):
+            return {"status": "skipped", "reason": res["reason"]}
         log.warning("mass_premade: send not sent (%s) — draining rest", res.get("reason"))
         remaining = await _drip_rest(account_id, rest)
         return {"status": res["status"], "reason": res.get("reason"), "remaining": remaining}
@@ -164,6 +165,21 @@ async def run(account_id: str, payload: dict, *, run_id: int) -> dict:
         "resends_left": max(resend_count - 1, 0) if resend_count > 0 else 0,
         "remaining": remaining,
     }
+
+
+async def _dry_refusal(account_id: str, send_payload: dict, run_id: int) -> dict | None:
+    from automations.send_mass_message import run as send_mass_run
+    dry = await send_mass_run(account_id, {**send_payload, "dry_run": True}, run_id=run_id)
+    return dry if dry.get("status") not in (None, "ok") else None
+
+
+def _send_payload(spec: dict, payload: dict, text: str) -> dict:
+    out = {k: spec[k] for k in _SEND_KEYS if k in spec}
+    out["text"] = text
+    out["automation_kind"] = "mass_premade"
+    if payload.get("send_anchor"):
+        out["send_anchor"] = payload["send_anchor"]
+    return out
 
 
 async def _drip_rest(account_id: str, rest: list) -> int:

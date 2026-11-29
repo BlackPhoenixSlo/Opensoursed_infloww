@@ -194,6 +194,25 @@ describe("useInboxRealtime — chat_message_deleted", () => {
     expect(sids(client.getQueryData(["messages", "500", FAN]))).toEqual(["700000000000000002"]);
   });
 
+  it("clears only the matching fan's matching Threads preview", () => {
+    const key = ["chats", "single", AID];
+    const message = snow("700000000000000012");
+    const rows = [FAN, OTHER_FAN].map((id) => ({
+      __accountId: AID, withUser: { id }, lastMessage: message,
+    }));
+    const page = { rows, hasMore: false };
+    client.setQueryData(key, { pages: [page], pageParams: [0] });
+    renderHook(() => useInboxRealtime(), { wrapper });
+
+    fire(deleted("700000000000000013", FAN));
+    expect(client.getQueryData(key)).toEqual({ pages: [page], pageParams: [0] });
+    fire(deleted(String(message.id), FAN));
+    expect(client.getQueryData(key)).toEqual({
+      pages: [{ ...page, rows: [{ ...rows[0], lastMessage: undefined }, rows[1]] }],
+      pageParams: [0],
+    });
+  });
+
   it("a Thread keyed by a numeric fan id is matched by the string fan_id", () => {
     client.setQueryData(["messages", "500", 77], [{ id: 1 } as OFMessage, { id: 2 } as OFMessage]);
     renderHook(() => useInboxRealtime(), { wrapper });
@@ -259,6 +278,38 @@ describe("useChatMessages with the listener: an unsent Fansly message stays gone
     client = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: 0 } } });
   });
   afterEach(() => { cleanup(); });
+
+  it("loads older from an empty head and advances across an empty history page", async () => {
+    relayGet.mockResolvedValueOnce({ list: [], hasMore: true, nextBeforeId: s(63) })
+      .mockResolvedValueOnce({ list: [], hasMore: true, nextBeforeId: s(61) })
+      .mockResolvedValueOnce(resp([sm(60)], false));
+    const { result } = mount();
+    await waitFor(() => expect(result.current.headSettled).toBe(true));
+    await act(async () => { await result.current.loadOlder(); });
+    await act(async () => { await result.current.loadOlder(); });
+    expect(olderUrls().map((url) => url.split("before_id=")[1])).toEqual([s(63), s(61)]);
+    expect(sids(result.current.data)).toEqual([s(60)]);
+  });
+
+  it("uses the row-backed head after trimming prefetched history", async () => {
+    client.setQueryDefaults(FS_KEY, { gcTime: Infinity });
+    client.setQueryData(FS_KEY, Array.from({ length: 100 }, (_, i) => sm(i + 1)));
+    relayGet.mockResolvedValueOnce(resp([sm(101)]))
+      .mockResolvedValueOnce({ list: [], hasMore: true, nextBeforeId: s(1) });
+    await prefetchChatMessages(client, ACCT, FS_FAN, { staleTime: 0 });
+    await prefetchChatMessages(client, ACCT, FS_FAN, { staleTime: 0 });
+
+    const mountPrefetched = () => renderHook(() => useChatMessages({
+      accountId: ACCT, fanId: FS_FAN, prefetchWindowMs: Infinity,
+    }), { wrapper });
+    const first = mountPrefetched();
+    expect(first.result.current.olderCursor()).toBe(s(1));
+    first.unmount();
+
+    await waitFor(() => expect(sids(client.getQueryData(FS_KEY))[0]).toBe(s(12)));
+    const second = mountPrefetched();
+    expect(second.result.current.olderCursor()).toBe(s(101));
+  });
 
   it("a head response in flight when the message is unsent resolves without it", async () => {
     let release!: (r: OFMessagesResp) => void;

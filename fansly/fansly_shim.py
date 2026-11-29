@@ -8,7 +8,7 @@ import os as _os
 import sys
 import threading
 from collections import OrderedDict
-from collections.abc import Mapping, Set as AbstractSet
+from collections.abc import Callable, Mapping, Set as AbstractSet
 import logging
 from concurrent.futures import ThreadPoolExecutor, wait
 from contextvars import ContextVar
@@ -60,9 +60,6 @@ class FanslyPriceRefused(FanslyAPIError):
 
 class FanslyBlocked(FanslyAPIError):
     status_code = 501
-
-
-_BROADCAST_UNCONFIRMED = "broadcast shape is bundle-derived; sends only with confirm_live_broadcast"
 
 
 marker_calls: ContextVar[list[str] | None] = ContextVar("marker_calls", default=None)
@@ -528,7 +525,7 @@ def of_chat_row(membership: dict, fan: dict | None, last_message: dict | None,
     return {
         "id": str(membership.get("groupId") or ""),
         "withUser": fan_obj,
-        "lastMessage": of_message(last_message, account_id=account_id) if last_message else None,
+        "lastMessage": of_message(last_message, account_id=account_id) if last_message and not last_message.get("deletedAt") else None,
         "unreadMessagesCount": unread,
         "hasUnreadMessages": unread > 0,
         "canSendMessage": True,
@@ -613,6 +610,15 @@ def _price_metadata(row: dict) -> dict:
         except (ValueError, TypeError):
             return {}
     return meta if isinstance(meta, dict) else {}
+
+
+def _row_status(row: Any) -> int | None:
+    status = row.get("status") if isinstance(row, dict) else None
+    return status if type(status) is int else None
+
+
+def _cancelled_row(row: Any, qid: str) -> bool:
+    return _row_status(row) == 3 and row.get("id") == qid
 
 
 def _exact_int(raw: Any) -> int | None:
@@ -877,7 +883,7 @@ class FanslyShimClient(VaultMixin, FanslyClient):
         if before_id is not None:
             params["before"] = str(before_id)
         # Scoped to this thread's fan so one fan's purchase never unlocks another's bubble
-        fan_id = self._fan_id_for_group(group_id)
+        fan_id = self.fan_for_group(group_id)
         purchased = self._purchases_by_fan().get(str(fan_id or ""), frozenset())
         for _ in range(1 + _DELETED_PAGE_WALK):
             resp = self._request("GET", "/message", params=params)
@@ -886,6 +892,8 @@ class FanslyShimClient(VaultMixin, FanslyClient):
             if page["list"] or not page["hasMore"] or not resp.get("messages"):
                 break
             params = {**params, "before": str(min(int(m["id"]) for m in resp["messages"]))}
+        else:
+            page["nextBeforeId"] = params["before"]
         return page
 
     def chat_folders(self, *, limit: int = 10, offset: int = 0,
@@ -980,9 +988,8 @@ class FanslyShimClient(VaultMixin, FanslyClient):
         except Exception:
             return None
         msgs = (resp or {}).get("messages") or []
-        if not msgs:
-            return None
-        return of_message(msgs[0], account_id=self.session.account_id)
+        last = next((msg for msg in msgs if not msg.get("deletedAt")), None)
+        return of_message(last, account_id=self.session.account_id) if last else None
 
     def _backfill_last_messages(self, rows: list[dict], *, cap: int = 30) -> None:
         for row in rows[:cap]:
@@ -1049,7 +1056,7 @@ class FanslyShimClient(VaultMixin, FanslyClient):
                      reply_to_message_id: str | int | None = None,
                      tagged_users: Any = None, giphy_id: str | None = None,
                      auto_tag: bool = False, _broadcast: bool = False,
-                     **_ignored: Any) -> dict:
+                     _scheduled_for_ms: int = 0, **_ignored: Any) -> dict:
         if _os.environ.get("OI_CELL_MAP"):
             import send_tripwire
             send_tripwire.check("fansly.send_message")
@@ -1069,7 +1076,7 @@ class FanslyShimClient(VaultMixin, FanslyClient):
             content = f"{content} {gif_url}".strip() if content else gif_url
         attachments = []
         if vault_ids:
-            fan_id = self._fan_id_for_group(group_id)
+            fan_id = self.fan_for_group(group_id)
             if not fan_id:
                 raise FanslyAPIError(
                     f"Can't attach media to group {group_id}: its recipient "
@@ -1090,16 +1097,16 @@ class FanslyShimClient(VaultMixin, FanslyClient):
             content,
             in_reply_to=str(reply_to_message_id) if reply_to_message_id else None,
             # The web client omits scheduledFor on GIF sends
-            scheduled_for=None if giphy_id else 0,
+            scheduled_for=None if giphy_id else _scheduled_for_ms,
             attachments=attachments,
             broadcast=_broadcast,
         )
         # The send response must describe what we sent: Fansly echoes price 0 and no media, and the optimistic reconcile lets the response win (a sent PPV flips to free, tiles vanish)
         if not isinstance(created, dict):
-            # /message/broadcast answers a bare scalar in `response`: keep it as the id (the send already fanned out)
+            # /message/broadcast answers the bare string "broadcast sent", which is no message id
             log.info("fansly: send response is a %s, not a message object: %r",
                      type(created).__name__, str(created)[:80])
-            created = {"id": str(created) if created not in (None, "") else None,
+            created = {"id": None if _broadcast or created in (None, "") else str(created),
                        "content": content, "groupId": str(group_id),
                        "senderId": str(self.session.account_id),
                        "createdAt": time.time()}
@@ -1630,14 +1637,47 @@ class FanslyShimClient(VaultMixin, FanslyClient):
     def mass_message_history(self, *, start_date: str, end_date: str, limit: int = 50, offset: int = 0) -> dict:
         return self.engagement_messages("group", start_date=start_date, end_date=end_date, limit=limit, offset=offset)
 
-    def scheduled_messages(self, *, limit: int = 10, offset: int = 0) -> dict:
+    def _scheduled_read(self) -> dict:
         resp = self._request("GET", "/message/broadcast/scheduled")
-        rows = resp.get("scheduledBroadcastMessages") if isinstance(resp, dict) else None
-        if not isinstance(rows, list):
+        if not isinstance(resp, dict) or not isinstance(resp.get("scheduledBroadcastMessages"), list):
             raise FanslyAPIError("GET /message/broadcast/scheduled: malformed answer")
+        return resp
+
+    def _scheduled_rows(self) -> list:
+        return self._scheduled_read()["scheduledBroadcastMessages"]
+
+    def scheduled_broadcast_audience(self, queue_id: str | int) -> str | None:
+        resp, qid = self._scheduled_read(), str(queue_id)
+        rows = [r for r in resp["scheduledBroadcastMessages"] if isinstance(r, dict) and r.get("id") == qid]
+        if len(rows) != 1 or rows[0].get("accountId") != str(self.session.account_id) or _row_status(rows[0]) != 1:
+            return None
+        groups = resp.get("groups")
+        gid = rows[0].get("groupId")
+        matched = [g for g in groups if isinstance(g, dict) and g.get("id") == gid] \
+            if isinstance(groups, list) and isinstance(gid, str) else []
+        recipients = matched[0].get("recipients") if len(matched) == 1 else None
+        if not isinstance(recipients, list) or len(recipients) != 1 or not isinstance(recipients[0], dict) \
+                or type(recipients[0].get("type")) is not int \
+                or recipients[0]["type"] != self.RECIPIENT_INCLUDE_LIST:
+            return None
+        list_id = recipients[0].get("recipientId")
+        return list_id if isinstance(list_id, str) and list_id.isdigit() else None
+
+    def scheduled_broadcast_ids(self) -> dict[str, tuple[str, int]]:
+        out = {}
+        for row in self._scheduled_rows():
+            if _row_status(row) != 1:
+                continue
+            ids = [row.get(k) for k in ("id", "groupId")]
+            when = _exact_int(row.get("scheduledFor"))
+            if when is not None and all(isinstance(i, (str, int)) and not isinstance(i, bool) for i in ids):
+                out[str(ids[0])] = (str(ids[1]), when)
+        return out
+
+    def scheduled_messages(self, *, limit: int = 10, offset: int = 0) -> dict:
         kept, skips = [], {"status": 0, "row": 0}
-        for row in rows:
-            if not isinstance(row, dict) or type(row.get("status")) is not int or row["status"] != 1:
+        for row in self._scheduled_rows():
+            if _row_status(row) != 1:
                 skips["status" if isinstance(row, dict) else "row"] += 1
                 continue
             out = of_scheduled_broadcast_row(row)
@@ -1806,10 +1846,10 @@ class FanslyShimClient(VaultMixin, FanslyClient):
             self._purchase_cache = (time.time(), frozen)
             return frozen
 
-    def _fan_id_for_group(self, group_id: str | int) -> str | None:
+    def fan_for_group(self, group_id: str | int, *, scan: bool = True) -> str | None:
         gid = str(group_id)
         hit = self._group_to_fan.get(gid)
-        if hit:
+        if hit or not scan:
             return hit
         offset = 0
         while offset < 200:
@@ -1924,7 +1964,7 @@ class FanslyShimClient(VaultMixin, FanslyClient):
         return {"success": True}
 
     def cancel_scheduled(self, post_id: str | int, **_ignored: Any) -> dict:
-        # Alias: the relay's message-queue cancel reaches this with a post id; scheduled broadcasts have no captured cancel, and the DELETE route refuses them first
+        # Alias: the relay's message-queue cancel reaches this with a post id; a scheduled broadcast cancels only through cancel_scheduled_mass_message
         self._request("POST", f"/post/scheduled/{post_id}/cancel")
         return {"success": True}
 
@@ -2055,7 +2095,7 @@ class FanslyShimClient(VaultMixin, FanslyClient):
     def subscribers_chart(self, *_a: Any, **_k: Any) -> dict: ...
 
 
-    # GATED: derived from the JS bundle, never run against a server. Include/exclude differ by a trailing +1 (30000/30001): inverting it blasts the audience meant to be suppressed; idempotency unknown; a mass send is unrecallable
+    # Include/exclude differ by a trailing +1 (30000/30001): inverting it blasts the audience meant to be suppressed; a mass send is unrecallable
     _BROADCAST_GROUP_TYPE = 3
     _BROADCAST_GROUP_FLAGS = 32
     _LISTS_SERVICE_ID = 30
@@ -2097,33 +2137,61 @@ class FanslyShimClient(VaultMixin, FanslyClient):
                 "POST /group accepted the broadcast group but returned no id.")
         return str(gid)
 
-    def send_mass_message(self, text: str = "", *, media_files: Any = None,
-                          price: Any = 0, include_lists: Any = None,
-                          exclude_lists: Any = None, tier_id: Any = None,
-                          confirm_live_broadcast: bool = False,
-                          **_ignored: Any) -> dict:
-        _record_marker_call("send_mass_message")
+    def _mass_broadcast(self, method: str, text: str, args: dict,
+                        before_broadcast: Callable[[str], str | None]) -> dict:
         if _os.environ.get("OI_CELL_MAP"):
             import send_tripwire
-            send_tripwire.check("fansly.send_mass_message")
-        include_lists = [i for i in (include_lists or []) if i]
-        exclude_lists = [i for i in (exclude_lists or []) if i]
-        if not confirm_live_broadcast:
-            raise FanslyBlocked(f"send_mass_message: {_BROADCAST_UNCONFIRMED}")
-        # Before the broadcast group is minted: a blocked text creates nothing
+            send_tripwire.check(f"fansly.{method}")
+        from side_effect_gate import broadcast_branch_refusal, scheduled_for_ms
+        # Read before the Branch check: a date that lapses in between then refuses rather than sending now.
+        when = scheduled_for_ms(args.get("scheduled_date")) or 0
+        if reason := broadcast_branch_refusal(args, None, method=method):
+            raise FanslyUnsupported(f"{method}: {reason}", reason=reason)
         text = _guard_outbound(text)
-        check_sendable(media_files=media_files, price=price)
-        group_id = self._broadcast_group(include_lists=include_lists,
-                                         exclude_lists=exclude_lists,
-                                         tier_id=tier_id)
-        log.warning("fansly: BROADCASTING to group %s (include=%s exclude=%s)",
-                    group_id, include_lists, exclude_lists)
-        created = self.send_message(group_id, text, media_files=media_files,
-                                    price=price, _broadcast=True)
-        return {"success": True, "groupId": group_id,
-                "id": str(created.get("id")) if created.get("id") else None}
+        before = self.scheduled_broadcast_ids() if when else {}
+        group_id = self._broadcast_group(include_lists=list(args["user_lists"]), exclude_lists=[])
+        if reason := before_broadcast(group_id):
+            raise FanslyUnsupported(f"{method}: {reason}", reason=reason)
+        self.send_message(group_id, text, _broadcast=True, _scheduled_for_ms=when)
+        if not when:
+            return {"success": True, "groupId": group_id, "id": None}
+        new = [i for i, row in self.scheduled_broadcast_ids().items() if i not in before and row == (group_id, when)]
+        if len(new) != 1:
+            raise FanslyAPIError(f"{method}: {len(new)} new scheduled rows for group {group_id} at {when}, not one")
+        return {"success": True, "groupId": group_id, "id": new[0]}
 
-    send_mass_message.platform_blocked = _BROADCAST_UNCONFIRMED
+    @platform_live_check("broadcast runs only under a <aid>:send_mass_message:fan=<id> Live-check grant")
+    def send_mass_message(self, text: str = "", *, user_lists: Any = None, included_users: Any = None,
+                          excluded_users: Any = None, excluded_user_lists: Any = None, price: Any = 0,
+                          locked_text: bool = False, media_files: Any = None, previews: Any = None,
+                          tagged_users: Any = None, giphy_id: str | None = None, filters: Any = None,
+                          online_only: bool = False,
+                          _before_broadcast: Callable[[str], str | None]) -> dict:
+        args = {k: v for k, v in locals().items() if k not in ("self", "text", "_before_broadcast")}
+        return self._mass_broadcast("send_mass_message", text, args, _before_broadcast)
+
+    @platform_live_check("scheduled broadcast runs only under a <aid>:schedule_mass_message:fan=<id> Live-check grant")
+    def schedule_mass_message(self, text: str = "", *, user_lists: Any = None, included_users: Any = None,
+                              excluded_users: Any = None, excluded_user_lists: Any = None, price: Any = 0,
+                              locked_text: bool = False, media_files: Any = None, previews: Any = None,
+                              tagged_users: Any = None, giphy_id: str | None = None, filters: Any = None,
+                              online_only: bool = False, scheduled_date: str | None = None,
+                              save_for_later: bool = False,
+                              _before_broadcast: Callable[[str], str | None]) -> dict:
+        args = {k: v for k, v in locals().items() if k not in ("self", "text", "_before_broadcast")}
+        return self._mass_broadcast("schedule_mass_message", text, args, _before_broadcast)
+
+    @platform_live_check("scheduled broadcast cancel runs only under a "
+                         "<aid>:cancel_scheduled_mass_message:fan=<id> Live-check grant")
+    def cancel_scheduled_mass_message(self, queue_id: str | int) -> dict:
+        qid = str(queue_id)
+        row = self._request("POST", f"/message/broadcast/scheduled/{qid}/cancel")
+        if not _cancelled_row(row, qid):
+            raise FanslyAPIError(f"cancel_scheduled_mass_message: the cancel answered {row!r}, not row {qid} at status 3")
+        left = [r for r in self._scheduled_rows() if not isinstance(r, dict) or str(r.get("id")) == qid]
+        if not all(_cancelled_row(r, qid) for r in left):
+            raise FanslyAPIError(f"cancel_scheduled_mass_message: the scheduled read still holds {qid}: {left!r}")
+        return {"success": True}
 
     @platform_blocked("needs an expired subscription to capture",
                       returns={"list": [], "hasMore": False})
@@ -2206,7 +2274,7 @@ class FanslyShimClient(VaultMixin, FanslyClient):
     def _group_for_send(self, chat_id: str | int) -> str:
         # A send to a fan with no DM thread mints a group (POST /group): a fan id as groupId 500s. Reads must not mint
         chat_id = str(chat_id)
-        found = self._group_or_none(chat_id, scan=False)
+        found = self.group_for(chat_id, scan=False)
         if found:
             return found
         # Re-scan the WHOLE listing before minting: find_group_with only covers the 100 newest, an older thread would get a duplicate
@@ -2226,12 +2294,13 @@ class FanslyShimClient(VaultMixin, FanslyClient):
     def _remember_group(self, fan_id: str, group_id: str) -> str:
         self._known_group_ids.add(group_id)
         self._fan_to_group[fan_id] = group_id
+        self._group_to_fan[group_id] = fan_id
         return group_id
 
     def _as_group_id(self, chat_id: str | int) -> str:
-        return self._group_or_none(chat_id) or str(chat_id)
+        return self.group_for(chat_id) or str(chat_id)
 
-    def _group_or_none(self, chat_id: str | int, *, scan: bool = True) -> str | None:
+    def group_for(self, chat_id: str | int, *, scan: bool = True) -> str | None:
         chat_id = str(chat_id)
         if chat_id in self._known_group_ids:
             return chat_id
@@ -2266,7 +2335,6 @@ _OF_UPLOAD = (_UNSUPPORTED, "OnlyFans upload-claim pipeline; Fansly uploads thro
 UNBUILT: dict[str, tuple[str, str]] = {
     "unblock_user": (_BLOCKED, "unblock not captured"),
     "search_users": (_BLOCKED, "username search not captured"),
-    "schedule_mass_message": (_BLOCKED, "scheduled broadcast not captured"),
     "unsend_mass_message": (_BLOCKED, "delivered-broadcast delete not captured"),
     "restrict_user": (_UNSUPPORTED, "Fansly has no restrict"),
     "unrestrict_user": (_UNSUPPORTED, "Fansly has no restrict"),

@@ -1,9 +1,10 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { cleanup, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, render, renderHook, screen, waitFor } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 
 import type { AccountMeta } from "@/lib/relay";
+import { useFanActivity } from "@/hooks/useLastPurchases";
 
 const { relayGet } = vi.hoisted(() => ({ relayGet: vi.fn() }));
 vi.mock("@/lib/relay", async (orig) => ({
@@ -17,8 +18,8 @@ const ACCOUNTS: AccountMeta[] = [
   { id: "of-1", nickname: "Olive", is_active: true, proxy_down: false },
   { id: "fl-1", nickname: "Fern", platform: "fansly", is_active: true, proxy_down: false },
 ];
-const LOADED = { isPending: false, isLoading: false, isError: false, data: { accounts: ACCOUNTS, active_account_id: null } };
-const DISABLED = { isPending: true, isLoading: false, isError: false, fetchStatus: "idle", data: undefined };
+const LOADED = { isSuccess: true, isPending: false, isLoading: false, isError: false, data: { accounts: ACCOUNTS, active_account_id: null } };
+const DISABLED = { isSuccess: false, isPending: true, isLoading: false, isError: false, fetchStatus: "idle", data: undefined };
 let accountsQ: object = LOADED;
 vi.mock("@/hooks/useAccounts", () => ({
   useAccountLabel: (id?: string | null) => id ?? "",
@@ -64,7 +65,11 @@ beforeEach(() => {
 afterEach(() => { cleanup(); qc.clear(); window.localStorage.clear(); });
 
 describe("FanDrawer fan activity in a mixed OnlyFans + Fansly scope", () => {
-  it("reads per-account transactions for the OnlyFans Creator's Fan and never for the Fansly Creator's", async () => {
+  it.each([
+    ["loaded", LOADED],
+    ["failed with cached accounts", { ...LOADED, isSuccess: false, isError: true }],
+  ])("reads transactions only for the OnlyFans Creator when the roster is %s", async (_label, state) => {
+    accountsQ = state;
     render(<FanDrawer open onClose={vi.fn()} accountId="fl-1" fanId={7} chat={CHAT} />, { wrapper: Wrap });
     render(<FanDrawer open onClose={vi.fn()} accountId="of-1" fanId={7} chat={CHAT} />, { wrapper: Wrap });
     await screen.findAllByText("Fan Seven");
@@ -73,11 +78,18 @@ describe("FanDrawer fan activity in a mixed OnlyFans + Fansly scope", () => {
     expect(transactionReads()).toEqual(["of-1"]);
   });
 
-  it("still reads when the accounts query is disabled (no principal), not waiting on it forever", async () => {
+  it("skips transactions when the roster query is disabled", async () => {
     accountsQ = DISABLED;
     render(<FanDrawer open onClose={vi.fn()} accountId="of-1" fanId={7} chat={CHAT} />, { wrapper: Wrap });
     await screen.findByText("Fan Seven");
 
-    await waitFor(() => expect(transactionReads()).toEqual(["of-1"]));
+    expect(transactionReads()).toEqual([]);
+  });
+
+  it("keeps fan activity unsettled when the roster fails without data", () => {
+    accountsQ = { ...DISABLED, isPending: false, isError: true };
+    const { result } = renderHook(() => useFanActivity(["of-1"]), { wrapper: Wrap });
+    expect(result.current.loaded).toBe(false);
+    expect(transactionReads()).toEqual([]);
   });
 });
