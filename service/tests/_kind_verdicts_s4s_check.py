@@ -4,7 +4,7 @@ from _kind_verdict_seeds import _s4s
 from stateful_fake import _Response
 
 VERDICTS = {
-    "fansly": {"s4s_check": {"text_baseline": "noop:inconclusive", "empty_baseline": "noop:inconclusive"}},
+    "fansly": {"s4s_check": {"text_baseline": "error:inconclusive", "empty_baseline": "error:inconclusive"}},
     "onlyfans": {"s4s_check": {"text_baseline": "same", "empty_baseline": "same"}},
 }
 

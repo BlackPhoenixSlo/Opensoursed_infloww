@@ -615,13 +615,13 @@ def _claim_updates(f: Fan, claims) -> dict:
     return updates
 
 
-async def _extract_and_fill(account_id: str, fan_id: int, f: Fan,
-                            c: _Candidate, model: str,
-                            history_tail: int = _EXTRACT_HISTORY_TAIL,
-                            purpose: str = _PURPOSE,
-                            persona: str = "") -> Fan:
+async def _extract_facts(account_id: str, fan_id: int, f: Fan,
+                         c: _Candidate, model: str,
+                         history_tail: int = _EXTRACT_HISTORY_TAIL,
+                         purpose: str = _PURPOSE,
+                         persona: str = "") -> dict:
     if not _extract_worthwhile(f, c):
-        return f
+        return {}
     res = await freed_chat(
         budget_s=INLINE_MAX_S,
         model=model, messages=_extract_messages(f, c, history_tail, persona),
@@ -634,9 +634,9 @@ async def _extract_and_fill(account_id: str, fan_id: int, f: Fan,
         try:
             data = json.loads((res.content or "").strip())
         except Exception:
-            return f
+            return {}
     if not isinstance(data, dict):
-        return f
+        return {}
 
     updates: dict = {}
     for col in _EXTRACT_FIELDS:
@@ -652,9 +652,10 @@ async def _extract_and_fill(account_id: str, fan_id: int, f: Fan,
 
     updates.update(_claim_updates(f, data.get("her_claims")))
 
-    if not updates:
-        return f
+    return updates
 
+
+async def _save_extracted_facts(account_id: str, fan_id: int, updates: dict) -> None:
     now = datetime.utcnow()
     async with get_session() as s:
         await s.execute(
@@ -666,10 +667,20 @@ async def _extract_and_fill(account_id: str, fan_id: int, f: Fan,
                 set_={**updates, "grok_facts_updated_at": now, "updated_at": now},
             )
         )
-    for k, v in updates.items():
-        setattr(f, k, v)
-    return f
 
+
+async def _extract_and_fill(account_id: str, fan_id: int, f: Fan,
+                            c: _Candidate, model: str,
+                            history_tail: int = _EXTRACT_HISTORY_TAIL,
+                            purpose: str = _PURPOSE,
+                            persona: str = "") -> Fan:
+    updates = await _extract_facts(account_id, fan_id, f, c, model,
+                                   history_tail, purpose, persona)
+    if updates:
+        await _save_extracted_facts(account_id, fan_id, updates)
+        for k, v in updates.items():
+            setattr(f, k, v)
+    return f
 
 async def _graduate(client, account_id: str, fan_id: int, f: Fan) -> None:
     await _skip_and_collect(account_id, fan_id, "info")
@@ -1130,6 +1141,20 @@ class _Turn:
     sent_ok: bool = False
 
 
+def _gather_lane(t: _Turn, asked: set[str]) -> tuple[bool, _openers.Opener | None]:
+    if t.c.fan_id in t.cfg.force_ids or not _gather_done(t.f, asked):
+        return False, None
+    opener = _openers.next_for(t.f, t.profile)
+    return opener is None, opener
+
+
+def _closing_parts(t: _Turn) -> list[dict]:
+    ppv = t.cfg.closing
+    if ppv is None or t.f.gather_close_at is not None:
+        return []
+    return [{"media_files": ppv.media_ids, "price": ppv.price_cents / 100}]
+
+
 async def _close_with_ppv(t: _Turn) -> bool:
     if t.cfg.closing is None:
         return False
@@ -1147,11 +1172,20 @@ async def _close_with_ppv(t: _Turn) -> bool:
     return False
 
 
-async def _turn_fill_facts(t: _Turn) -> None:
+async def _turn_fill_facts(t: _Turn) -> str | None:
     account_id, fan_id = t.cfg.account_id, t.c.fan_id
+    prior = {}
     try:
-        t.f = await _extract_and_fill(account_id, fan_id, t.f, t.c, t.cfg.model,
+        updates = await _extract_facts(account_id, fan_id, t.f, t.c, t.cfg.model,
                                       _EXTRACT_HISTORY_TAIL, persona=t.cfg.persona)
+        if updates:
+            prior = {key: getattr(t.f, key) for key in updates}
+            for key, value in updates.items():
+                setattr(t.f, key, value)
+            if (parts := _closing_parts(t)) and _gather_lane(t, wcfi_decide.asked_topics(t.f))[0]:
+                if reason := burst_refusal(account_id, fan_id, parts):
+                    return reason
+            await _save_extracted_facts(account_id, fan_id, updates)
     except LLMCapExceeded:
         log.warning("welcome_chatter_for_info LLM cap reached (extract) account=%s — stopping",
                     account_id)
@@ -1161,8 +1195,15 @@ async def _turn_fill_facts(t: _Turn) -> None:
     except run_slot.SlotLost:
         raise
     except Exception:
+        for key, value in prior.items():
+            setattr(t.f, key, value)
         log.debug("welcome_chatter_for_info fact-extract failed account=%s fan=%s",
                   account_id, fan_id, exc_info=True)
+    return None
+
+
+async def _turn_push_nickname(t: _Turn) -> None:
+    account_id, fan_id = t.cfg.account_id, t.c.fan_id
     try:
         await _maybe_push_nickname(t.client, account_id, fan_id, t.f)
     except Exception:
@@ -1171,6 +1212,10 @@ async def _turn_fill_facts(t: _Turn) -> None:
 
 
 async def _turn_finish_lane(t: _Turn) -> None:
+    if (parts := _closing_parts(t)) and (reason := burst_refusal(t.cfg.account_id, t.c.fan_id, parts)):
+        t.out.kind, t.out.refused = "refused", reason
+        return
+    await _turn_push_nickname(t)
     if await _close_with_ppv(t):
         t.out.kind = "closing_preview"
         return  # dry-run preview: he stays in the lane
@@ -1405,7 +1450,11 @@ async def _turn(cfg: _RunConfig, c: _Candidate, fan_row: Fan | None,
     account_id, fan_id = cfg.account_id, c.fan_id
     t = _Turn(cfg, c, client, profile, now, TurnOutcome(),
               fan_row or Fan(account_id=str(account_id), fan_id=fan_id))
-    if reason := burst_refusal(account_id, fan_id):
+    parts = _closing_parts(t)
+    closing_now = parts and (c.closing_cut or (
+        not send_ops.cells() and _gather_lane(t, wcfi_decide.asked_topics(t.f))[0]))
+    reason = burst_refusal(account_id, fan_id, parts if closing_now else ())
+    if reason:
         t.out.kind, t.out.refused = "refused", reason
         return t.out
     # Another automation messaged this fan recently → rest it (W3 cooldown).
@@ -1425,14 +1474,15 @@ async def _turn(cfg: _RunConfig, c: _Candidate, fan_row: Fan | None,
         if send_ops.cells():
             t.out.kind = "no_anchor"
             return t.out
-        await _turn_fill_facts(t)
+        if reason := await _turn_fill_facts(t):
+            t.out.kind, t.out.refused = "refused", reason
+            return t.out
         asked = wcfi_decide.asked_topics(t.f)
-        opener = None
-        if fan_id not in cfg.force_ids and _gather_done(t.f, asked):
-            opener = _openers.next_for(t.f, profile)
-            if opener is None:
-                await _turn_finish_lane(t)
-                return t.out
+        finished, opener = _gather_lane(t, asked)
+        if finished:
+            await _turn_finish_lane(t)
+            return t.out
+        await _turn_push_nickname(t)
         fan_lang = _language.resolve_language(cfg.account_lang, getattr(t.f, "language", None))
         sticker_mode = _turn_sticker_roll(t)
         gen = await _turn_generate(t, asked, opener, fan_lang, sticker_mode)

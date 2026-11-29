@@ -15,7 +15,7 @@ Labels: **measured** = seen on a real run; **inferred** = follows from code or a
 2. **Canary, wave 1 (120).** The 6 lowest-revenue models (ticket 120, list B, confirmed 2026-11-26) move out of the old relay into a small **Cell 2**. The old relay keeps everyone else.
 3. **Full cut, wave 2 (77).** All other models move into **Cell 1**. The old relay container is removed and its data dir is renamed aside.
 4. **Later (78).** Cell 2 relocates whole to a new slot on box A.
-5. **After the demo (72, 79).** Days 1–7: one `cell-report` a day. Day 7: `cell-report --done`.
+5. **After the demo (72, 79).** Days 1–7: send and confirm a test page with `cell-report` each day. Day 7: `cell-report --done`.
 
 Demo done = both waves + post-cut green + the real-path check + the relocation. "2 Cells on one Box" proves the design, not 1,000 models (`phase-07-hold-1000.md`).
 
@@ -529,18 +529,20 @@ FLEET move "$CANARY_CELL" --to "$SRC_BOX/$SLOT" 2>&1 | keep M-1-move
 Expect: the `cell` fence stops only the old Cell 2 instance; Control and Cell 1 keep sending (D3 = B). The journal gets one `move` op with `status: done`, equal per-account hashes and the grey. Then R-3/R-4 once more for Cell 2.
 Leaves: the move op journal (`cell-report --done` reads it).
 
-## After the demo: days 1–7 (72, 79; not built yet)
+## After the demo: days 1–7 (72, 79)
 
 **Y-1. Daily report.** (OWNER RUNS, once a UTC day, 2 min)
 
 ```sh
 . "$HOME/.config/openinfloww/release1/lib.sh"
 need_owner go
+FLEET cell-report | keep Y-1-page || rc=$?; echo "exit=${rc:-0}"
 ask PAGE_OK "OWNER: did today's test page arrive? yes/no"
+rc=0
 FLEET cell-report --page-received "$PAGE_OK" | keep Y-1-report || rc=$?; echo "exit=${rc:-0}"
 ```
 
-Expect: one line per Cell plus a total, `exit=0`. A red day restarts the 7-day count. Path per the spec; until ticket 72 lands, `fleet.py` answers `invalid choice: 'cell-report'`.
+Expect: the first call sends the test page and reports it as unconfirmed. After the page arrives, confirm it on the same UTC day. The second call updates that day's proof record. Expect one line per Cell plus a total and `exit=0` when all checks pass. A red daily record restarts the 7-day count.
 Leaves: `/var/lib/oi-witness/<agency>/proof/<YYYY-MM-DD>.json` (Y-2 reads seven of them).
 
 **Y-2. Day 7: Release 1 done?** (OWNER RUNS, 1 min)
@@ -551,7 +553,7 @@ need_owner go
 FLEET cell-report --done | keep Y-2-done || rc=$?; echo "exit=${rc:-0}"
 ```
 
-Expect: one `OK|RED <rule>` line per rule (days, dates, coverage, cells, green, pairs, test-page, entry-cut, move), last line `Release 1 done`, `exit=0` only for 7 green contiguous days, every Cell, every page confirmed, the M-1 move in the window. A RED names the rule and what to fix. Then Fansly, then Fanvue, each by its own gate (80, 81).
+Expect: one `OK|RED <rule>` line per rule (days, dates, coverage, cells, green, pairs, test-page, entry-cut, move), last line `Release 1 done`, `exit=0` only for 7 green contiguous days, every current fleet-map Cell covered each day, every page confirmed, and the M-1 move in the window. A RED names the rule and what to fix. Then Fansly, then Fanvue, each by its own gate (80, 81).
 Leaves: `evidence/Y-2-done-*.txt` (the Release 1 record).
 
 ---

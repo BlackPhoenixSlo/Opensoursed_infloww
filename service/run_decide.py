@@ -101,6 +101,7 @@ _PARK_REASON: dict[WriteState, str] = {
 
 
 # Proxy refusals where nothing reached OF are retried PROXY_RETRY_MINUTES out; `proxy_retry:<n>` tags are read back by `proxy_tries`.
+INCONCLUSIVE = "inconclusive"
 PROXY_REFUSED = "proxy_refused"
 PROXY_RETRY = "proxy_retry"
 PROXY_RETRIES = 3
@@ -144,6 +145,8 @@ def outcome(kind: RunKind, guard_status: str | None, err: str | None = None, *,
             if isinstance(plugin_reason, str) and plugin_reason.startswith(
                     (PLATFORM_LACKS_PREFIX, PLATFORM_UNKNOWN_PREFIX)):
                 return "skipped", "done", plugin_reason
+            if plugin_status == "error" and plugin_reason == INCONCLUSIVE:
+                return "error", "done", plugin_reason
             if plugin_reason == "fan_held":
                 return "skipped", "done", "fan_held"
             status = guard_status if guard_status is not None else "ok"

@@ -11,7 +11,7 @@ from db.engine import get_session
 from db.models import Action, Post, S4SProfile, S4SRequest, S4SSlot, ScheduledJob
 from employees import AgencyContext
 from s4s_common import _owner_context
-from s4s_media import partner_media_refusal
+from s4s_media import TERMINAL_POST_JOBS, partner_media_refusal
 from s4s_requests_api import OPEN, _audit, _linked, _own_ids, _wire
 from shifts_api import _parse_range
 
@@ -101,6 +101,8 @@ def _display(slot: S4SSlot, *, own_opted_in: bool, partner_live: bool,
             return CANCELED, "opted_out"
         return WILL_POST, None
     if slot.status == "posting":
+        if job_status in TERMINAL_POST_JOBS:
+            return FAILED, media_refusal or "interrupted_mid_post"
         return IN_PROGRESS, None
     if slot.status == "posted":
         return (COMPLETED if post_status == "deleted" else IN_PROGRESS), None

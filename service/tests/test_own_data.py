@@ -82,7 +82,7 @@ def case_real_schema_is_fully_classified_and_matches_cell_scope_tables():
     live = {r[0] for r in con.execute("SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite%'")}
     con.close()
     runtime = {"cell_meta", "agency_copy_gate", "agency_copy_sections", "agency_copy_missing_owners",
-               "agency_copy_repair",
+               "agency_copy_repair", "agency_copy_policy",
                "agency_copy_version", "creator_reservations", "creator_handoff_ops", "send_ops", "cell_holds",
                "employee_floor", "employee_floor_reports", "reconcile_peeks"}
     assert set(own_data.TABLES) == live | runtime and live == set(_SCOPE), set(own_data.TABLES) ^ live ^ set(_SCOPE)

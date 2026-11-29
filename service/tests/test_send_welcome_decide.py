@@ -141,6 +141,20 @@ def case_order_and_counts():
                      account_id=A, now=N) == []
 
 
+def case_partition_duplicate_fan_table():
+    delayed, future = sub(1, m(1)), sub(1, m(2))
+    ready, earlier = sub(1, m(-1)), sub(1, m(-2))
+    other = sub(2)
+    rows = [
+        ([delayed, other, ready], [Welcome(ready), Welcome(other)]),
+        ([ready, delayed], [Welcome(ready)]),
+        ([ready, earlier], [Welcome(ready)]),
+        ([delayed, future], [Skip(delayed, "delayed")]),
+    ]
+    for subs, expected in rows:
+        assert partition(subs, Reads(), account_id=A, now=N) == expected, subs
+
+
 def _shape(segs):
     return [(round(s.seconds, 6), s.indicator, round(s.quiet_s, 6), s.check_after)
             for s in segs]

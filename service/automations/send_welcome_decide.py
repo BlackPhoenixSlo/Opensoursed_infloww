@@ -40,7 +40,7 @@ Decision = Welcome | Skip
 def partition(subs: Iterable[dict], reads: Reads, *, account_id: str, now: datetime,
               test_fan: bool = False, starts_at: datetime | None = None,
               delay: list[int] | None = None) -> list[Decision]:
-    out: list[Decision] = []
+    by_fan: dict[int, Decision] = {}
     for s in subs:
         fid = s["id"]
         at = s.get("at")
@@ -61,8 +61,12 @@ def partition(subs: Iterable[dict], reads: Reads, *, account_id: str, now: datet
                 reason = "restricted"
         if reason is None and reads.audience is not None and int(fid) not in reads.audience:
             reason = "audience"
-        out.append(Skip(s, reason) if reason else Welcome(s, reads.of_welcome_on is True))
-    return out
+        decision = Skip(s, reason) if reason else Welcome(s, reads.of_welcome_on is True)
+        if isinstance(decision, Welcome) and isinstance(by_fan.get(fid), Skip):
+            by_fan[fid] = decision
+        else:
+            by_fan.setdefault(fid, decision)
+    return list(by_fan.values())
 
 
 def welcomes(decisions: Iterable[Decision]) -> list[Welcome]:

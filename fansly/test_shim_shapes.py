@@ -425,6 +425,7 @@ def main() -> int:
     presence = json.loads((HERE / "fixtures" / "presence.json").read_text())
     with shim_clock(presence["now"]):
         seen = {k: shim.of_user(a).get("isOnline") for k, a in presence["accounts"].items()}
+        check(not shim.is_online({"lastSeenAt": presence["now"] + 1}), "presence: future timestamp", fails)
     check(seen == {"dormant": None, "recent": True, "stale": None},
           f"presence: lastSeenAt decides, statusId 1 on all three does not, got {seen}", fails)
     print("presence: dormant/recent/stale -> offline/online/offline")

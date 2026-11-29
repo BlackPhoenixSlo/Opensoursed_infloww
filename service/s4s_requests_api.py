@@ -17,6 +17,7 @@ from db.of_writer import immediate_session
 from route_wire import parse_utc, wire as _wire
 from s4s_common import (OPEN, VERBS, Refuse, _json_object, _owner_context, daily_full, next_status,
                         partner_refusal, request_refusal)
+from platforms import unknown_refusal
 from s4s_media import partner_media_refusal, snapshot
 
 
@@ -349,7 +350,11 @@ async def _transition(raw_id: str, verb: str) -> dict[str, Any]:
             raise HTTPException(status_code=new.status, detail=new.detail)
         assert r is not None and party is not None
         if verb == "accept":
-            for poster in (r.to_account_id, r.from_account_id):
+            posters = (r.to_account_id, r.from_account_id)
+            for poster in posters:
+                if reason := unknown_refusal(poster):
+                    raise HTTPException(status_code=501, detail=reason)
+            for poster in posters:
                 if reason := partner_media_refusal(r, poster):
                     raise HTTPException(status_code=501, detail=reason)
         values: dict[str, Any] = {"status": new}

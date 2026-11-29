@@ -31,8 +31,11 @@ SAME_EFFECTS = {
                                   "preview_ppv": _OF_PPV}},
 }
 
-DECLARED_WRITES = {"fansly": {"full_ai_chat": dict.fromkeys(("ppv", "preview_ppv"), {
-    "table:ai_decisions": "the stood-down Turn's no_send row, as every stood-down Turn records"})}}
+DECLARED_WRITES = {"fansly": {"full_ai_chat": {
+    branch: {"table:ai_decisions": "Records the refused inbound anchor for catch-up deduplication"}
+    for branch in ("ppv", "preview_ppv")
+}}}
+
 
 TYPED = {"typing_sign": True, "typing_notification": True, "typo_pct": 100}
 _PICKS = {"ppv": Pick(ref=711, media=(711, 712), previews=(701,), price_cents=1500, list_cents=1500,

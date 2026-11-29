@@ -12,6 +12,7 @@ from automation_registry import register
 from automations.s4s_post import _advertised, _agency
 from db.engine import get_session
 from db.models import Post, S4SRequest, S4SSlot
+from run_decide import INCONCLUSIVE
 from s4s_media import slot_media_ids
 from s4s_schedule_api import TAMPER_REASONS, move_slot
 
@@ -72,9 +73,10 @@ async def run(account_id: str, payload: dict, *, run_id: int) -> dict:
         gone = isinstance(e, OFAPIError) and post_is_gone(e)
         if not gone:
             log.warning("s4s_check: slot %s read failed, inconclusive", slot_id, exc_info=True)
-        now = None if gone else {}
-    if now is not None and not now.get("id"):
-        return {"status": "error", "reason": "inconclusive", "slot_id": slot_id}
+            return {"status": "error", "reason": INCONCLUSIVE, "slot_id": slot_id}
+        now = None
+    if backend is not None and (now is None or not now.get("id")):
+        return {"status": "error", "reason": INCONCLUSIVE, "slot_id": slot_id}
     reason = tamper_reason(now, then if isinstance(then, dict) else {}, sent_text, sent_media)
     if reason is None:
         return {"status": "ok", "slot_id": slot_id, "tamper": None}

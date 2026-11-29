@@ -27,7 +27,9 @@ vi.mock("@/contexts/ChatterContext", () => ({
 }));
 let counts: Record<string, { unread: number; owe_reply: number }> = {};
 vi.mock("@/hooks/useRosterCounts", () => ({ useRosterCounts: () => counts }));
-vi.mock("@/lib/appliedSettings", () => ({ useAppliedSettings: () => ({ data: undefined }) }));
+const resolvedSettings = { data: { flags: { fansly_manager: true, leak_tracker: false } } };
+let settings: { data?: typeof resolvedSettings.data; isPlaceholderData?: boolean; isError?: boolean };
+vi.mock("@/lib/appliedSettings", () => ({ useAppliedSettings: () => settings }));
 // ScopeProvider pushes its scope to the SSE bus.
 vi.mock("@/lib/events", () => ({ eventBus: { setScope: vi.fn(), on: () => () => {}, onStateChange: () => () => {}, onStreamState: () => () => {} } }));
 
@@ -66,6 +68,7 @@ beforeEach(() => {
   chatterOnly = false;
   push.mockReset();
   counts = {};
+  settings = resolvedSettings;
   accounts = [
     { id: "of-1", nickname: "Oscar", platform: "onlyfans", has_session: true },
     { id: "of-2", nickname: "Olive", has_session: true },
@@ -351,6 +354,19 @@ describe("Sidebar per platform", () => {
 
     act(() => setPlatform("onlyfans"));
     expect(within(nav()).getByRole("link", { name: "Dashboard" })).toBeInTheDocument();
+  });
+
+  it.each([
+    ["unavailable", {}],
+    ["from another scope", { ...resolvedSettings, isPlaceholderData: true }],
+    ["a failed refetch with cached flags", { ...resolvedSettings, isError: true }],
+  ] satisfies [string, typeof settings][])("hides Fansly Manager when settings are %s", (_, value) => {
+    settings = value;
+    window.localStorage.setItem(PLATFORM_KEY, "fansly");
+    render(<Providers><Sidebar /></Providers>);
+    const nav = screen.getByRole("navigation", { name: "Main" });
+    expect(within(nav).queryByRole("button", { name: "Fansly Manager" })).toBeNull();
+    expect(within(nav).getByRole("link", { name: "Vault pro" })).toBeInTheDocument();
   });
 
   it("a build without the Fansly mirror has no Fansly Manager group", () => {

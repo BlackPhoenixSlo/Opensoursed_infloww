@@ -48,13 +48,14 @@ from _kind_verdicts_lifecycle import ONE_SEND  # noqa: E402
 from _kind_verdicts_nudge_online import hold_latch, nudge_grant, online_beside  # noqa: E402
 from _kind_verdicts_purchase_followup import _thanked  # noqa: E402
 from _kind_verdicts_send_welcome import OTHER_FAN, LostReply  # noqa: E402
+from _kind_verdicts_reply_mass_funnel import _walking  # noqa: E402
 from _kind_verdicts_s4s_check import EMPTY_POST, IDLESS_POST, POST_ERROR, answers_post  # noqa: E402
 from _kind_verdicts_priority_mass import priority_run  # noqa: E402
 from automations import _voice, customs_watch, lifecycle_messages, purchase_followup  # noqa: E402
 from of_client import OFAPIError, OFClient  # noqa: E402
 from db.engine import get_session  # noqa: E402
 from db.models import (  # noqa: E402
-    Account, AccountAiConfig, AiDecision, AutomationRun, Fan, FanProfile, FollowupState, MassRun, Message, NudgeState, PriorityMassRecipient, PriorityMassRun, S4SMedia, S4SSlot,
+    Account, AccountAiConfig, AiDecision, AutomationRun, Fan, FanProfile, FollowupState, FunnelState, MassRun, Message, NudgeState, PriorityMassRecipient, PriorityMassRun, S4SMedia, S4SSlot,
     ScheduledJob, SkipList, SmartList, WelcomeSent,
 )
 
@@ -170,31 +171,43 @@ TYPING_CALLS = {"hold_with_typing": ["autoreply", "full_ai_live", "reply_mass_fu
 PAID_REFUSALS = {("send_welcome", "paid"): {"send_welcome.hold_with_typing"},
                  ("reply_mass_funnel", "locked"): {"reply_mass_funnel.hold_with_typing"}}
 REFUSED_READS = {"send_welcome": {("GET", "/notifications"), ("GET", "/account")}}
-LIFTED: dict = {}
+
+def _merge_verdict_table(target: dict, entries: dict, source: str) -> None:
+    assert not (overlap := target.keys() & entries.keys()), (source, sorted(overlap))
+    target.update(entries)
+
+
+_PLATFORM_TABLES = {
+    "VERDICTS": KIND_VERDICTS, "SAME_EFFECTS": SAME_EFFECTS, "OWNER_RUNS": OWNER_RUNS,
+    "PARTIAL_RUNS": PARTIAL_RUNS, "DECLARED_WRITES": DECLARED_WRITES,
+}
+_FLAT_TABLES = {
+    "PAYLOADS": PAYLOADS, "SEEDS": SEEDS, "FAKE_STATE": FAKE_STATE, "WORLDS": WORLDS,
+    "JOB_SEEDS": JOB_SEEDS, "MARKER_ALLOWLIST": MARKER_ALLOWLIST, "TYPING_SENDERS": TYPING_SENDERS,
+    "PAID_REFUSALS": PAID_REFUSALS,
+}
+_FIXTURE_CONSTANTS = {
+    "BANNED", "EMPTY_POST", "FOLDER", "IDLESS_POST", "KINDS", "LEAK_REPLY", "LOST_REPLY",
+    "NOTES_ANSWER", "OFF_SCRIPT_REPLY", "ONE_SEND", "OTHER_FAN", "OTHER_PROFILE", "POST_ERROR", "TYPED",
+    "AUDIENCE_LIST", "CHAT_RULES", "DEFAULTS", "FAN", "HOST", "LAPSED", "LIVE_CHECK_ENV",
+    "PLATFORM_MESSAGE", "SPEND_RULE", "TAG_RULE",
+}
 
 for _path in sorted(Path(__file__).parent.glob("_kind_verdicts_*.py")):
     _extra = importlib.import_module(_path.stem)
-    for _platform, _kinds in _extra.VERDICTS.items():
-        KIND_VERDICTS[_platform] = dict(sorted({**KIND_VERDICTS[_platform], **_kinds}.items()))
-    for _platform, _kinds in _extra.SAME_EFFECTS.items():
-        SAME_EFFECTS[_platform].update(_kinds)
-    PAYLOADS.update(_extra.PAYLOADS)
-    SEEDS.update(_extra.SEEDS)
-    FAKE_STATE.update(getattr(_extra, "FAKE_STATE", {}))
-    WORLDS.update(getattr(_extra, "WORLDS", {}))
-    for _platform, _kinds in getattr(_extra, "OWNER_RUNS", {}).items():
-        OWNER_RUNS.setdefault(_platform, {}).update(_kinds)
-    for _platform, _kinds in getattr(_extra, "PARTIAL_RUNS", {}).items():
-        PARTIAL_RUNS.setdefault(_platform, {}).update(_kinds)
-    for _platform, _kinds in getattr(_extra, "DECLARED_WRITES", {}).items():
-        DECLARED_WRITES.setdefault(_platform, {}).update(_kinds)
-    JOB_SEEDS.update(getattr(_extra, "JOB_SEEDS", {}))
-    MARKER_ALLOWLIST.update(getattr(_extra, "MARKER_ALLOWLIST", {}))
-    TYPING_SENDERS.update(getattr(_extra, "TYPING_SENDERS", {}))
-    PAID_REFUSALS.update(getattr(_extra, "PAID_REFUSALS", {}))
-    LIFTED.update(getattr(_extra, "LIFTED", {}))
+    _public = {name for name in vars(_extra) if name.isupper() and not name.startswith("_")}
+    assert not (_unexpected := _public - _PLATFORM_TABLES.keys() - _FLAT_TABLES.keys()
+                - _FIXTURE_CONSTANTS - {"TYPING_CALLS"}), (_path.name, sorted(_unexpected))
+    assert {"VERDICTS", "SAME_EFFECTS", "PAYLOADS", "SEEDS"} <= _public, _path.name
+    for _name, _table in _PLATFORM_TABLES.items():
+        for _platform, _kinds in getattr(_extra, _name, {}).items():
+            _merge_verdict_table(_table.setdefault(_platform, {}), _kinds, f"{_path.name}:{_name}:{_platform}")
+    for _name, _table in _FLAT_TABLES.items():
+        _merge_verdict_table(_table, getattr(_extra, _name, {}), f"{_path.name}:{_name}")
     for _name, _mods in getattr(_extra, "TYPING_CALLS", {}).items():
-        TYPING_CALLS.setdefault(_name, []).extend(_mods)
+        _merged = TYPING_CALLS.setdefault(_name, [])
+        assert not (set(_merged) & set(_mods)), (_path.name, _name, _mods)
+        _merged.extend(_mods)
 
 _ACCOUNT_IDS = count(88_220_001)
 _REAL_PACED = ax.of_write_paced
@@ -271,8 +284,8 @@ def expected_run(platform: str, kind: str, branch: str) -> tuple | None:
         if (effects := PARTIAL_RUNS.get(platform, {}).get(kind, {}).get(branch)) is not None:
             return ("partial", f"partial:{tail}", effects, None)
         return ("skipped", tail, tuple(sorted(DECLARED_WRITES.get(platform, {}).get(kind, {}).get(branch, {}))), None)
-    if head == "noop":
-        return ("ok", tail, (), None)
+    if head in {"noop", "error"}:
+        return ("ok" if head == "noop" else "error", tail, (), None)
     if head == "same":
         return ("ok", SAME_REASONS.get(kind, {}).get(branch), SAME_EFFECTS[platform][kind][branch], None)
     return None
@@ -409,7 +422,7 @@ def case_every_row_is_observed_or_owned():
                     assert not tail and effects and owned is None, where
                     assert not any(e.startswith("GET ") for e in effects), where
                 else:
-                    assert head in {"owner", "gated", "noop"} and tail and effects is None, where
+                    assert head in {"owner", "gated", "noop", "error"} and tail and effects is None, where
                     assert head != "owner" or (tail.isdigit() and owned), where
                     assert head == "owner" or owned is None, where
     for platform, kinds in DECLARED_WRITES.items():
@@ -1084,16 +1097,21 @@ def _of_post(answer):
 
 
 async def case_a_fansly_read_gap_is_inconclusive_under_both_baselines_and_never_moves_the_slot():
-    inconclusive = ("ok", "inconclusive", (), None)
+    inconclusive = ("error", run_decide.INCONCLUSIVE, (), None)
     for branch in ("text_baseline", "empty_baseline"):
         for answer, status in ((EMPTY_POST, 200), (IDLESS_POST, 200), (POST_ERROR, 200), (POST_ERROR, 404)):
             fake = StatefulFansly()
             answers_post(answer, status)(fake)
-            got, fake, _aid = await _drive("fansly", "s4s_check", branch, fake=fake)
+            got, fake, aid = await _drive("fansly", "s4s_check", branch, fake=fake)
+            async with get_session() as s:
+                job_status = await s.scalar(select(ScheduledJob.status).where(ScheduledJob.account_id == aid))
+            assert job_status == "done", (branch, job_status)
             assert (got, _bodies(fake.calls)) == (inconclusive, [("GET", "/post", None)]), (answer, status, branch, got)
     deleted = ("ok", None, SAME_EFFECTS["onlyfans"]["s4s_check"]["text_baseline"], None)
     for branch in ("text_baseline", "empty_baseline"):
-        for answer, want in ((OFAPIError("500 upstream"), inconclusive), ({}, inconclusive),
+        for answer, want in ((OFAPIError("500 upstream"), inconclusive),
+                             ({}, deleted),
+                             ({"text": "go follow\n#advertisement"}, ("ok", None, (), None)),
                              (OFAPIError("404 Not Found"), deleted)):
             got, of, _aid = await _drive("onlyfans", "s4s_check", branch,
                                          world=lambda _aid, a=answer: patch.object(OFStandIn, "get_post", _of_post(a)))
@@ -1198,6 +1216,45 @@ async def case_a_refused_fansly_s4s_media_slot_prunes_nothing_and_onlyfans_still
     await _drive("onlyfans", "s4s_post", "media")
     async with get_session() as s:
         assert await s.get(S4SMedia, orphan) is None
+
+
+async def case_fansly_funnel_refuses_before_enrollment_and_lease():
+    aid = await _account("fansly")
+    await _walking({"step": 1, "type": "paid_ppv", "messages": ["m1"], "price": 10})(aid, "fansly")
+    async with get_session() as s:
+        run_id = (await s.execute(select(MassRun.id).where(MassRun.account_id == aid))).scalar_one()
+        s.add(Message(account_id=aid, fan_id=int(FAN), message_id=PLATFORM_MESSAGE["fansly"] + 1,
+                      direction="out", mass_run_id=run_id, body="opener",
+                      created_at=datetime.utcnow() - timedelta(hours=2)))
+        await s.delete(await s.get(FunnelState, (run_id, int(FAN))))
+    with patch.object(ax, "acquire_fan_lease", wraps=ax.acquire_fan_lease) as lease:
+        got, _fake, _ = await _drive("fansly", "reply_mass_funnel", "walk",
+                                    aid=aid, extra={"mass_run_id": run_id})
+    assert got == ("skipped", "platform_lacks:message_price", (), None), got
+    lease.assert_not_called()
+
+
+async def case_fansly_funnel_refuses_price_without_media():
+    for dry_run in (False, True):
+        aid = await _account("fansly")
+        await _walking({"step": 1, "type": "paid_ppv", "messages": ["m1"],
+                        "price": 10})(aid, "fansly")
+        got, fake, _ = await _drive("fansly", "reply_mass_funnel", "walk",
+                                     aid=aid, extra={"dry_run": dry_run})
+        assert got == ("skipped", "platform_lacks:message_price", (), None), got
+        assert all(method == "GET" for method, *_ in fake.calls), fake.calls
+
+
+async def case_fansly_interrupted_media_slot_is_failed():
+    aid = await _account("fansly")
+    extra = await _s4s(media=True)(aid, "fansly")
+    async with get_session() as s:
+        (await s.get(S4SSlot, extra["slot_id"])).status = "posting"
+    got, fake, _ = await _drive("fansly", "s4s_post", "media", aid=aid, extra=extra)
+    assert got[1] == "interrupted_mid_post" and fake.calls == [], (got, fake.calls)
+    async with get_session() as s:
+        slot = await s.get(S4SSlot, extra["slot_id"])
+        assert slot.status == "failed"
 
 
 async def case_a_fansly_media_slot_keeps_not_the_poster_and_done_reasons():
@@ -1601,6 +1658,15 @@ async def case_a_granted_nudge_scan_writes_presence_and_queues_only_for_the_gran
         assert jobs == ([int(FAN)] if warmed else []), (warmed, jobs)
 
 
+async def case_online_nudge_refuses_when_only_ungranted_fans_are_online():
+    warm = SEEDS[("nudge_online", "run")]
+    fake = StatefulFansly()
+    FAKE_STATE[("nudge_online", "run")](fake)
+    got, fake, rows = await _nudge(warm, str(_OTHER), fake=fake)
+    assert got == ("skipped", _NUDGE_LACKS, (), None), got
+    assert rows == ({1}, []) and fake.calls, rows
+
+
 async def case_test_fan_and_forced_nudge_refuse_without_that_fans_grant_before_any_presence_row():
     warm = SEEDS[("nudge_online", "run")]
     for force in (False, True):
@@ -1740,13 +1806,12 @@ def _unexpected_calls(kind: str, fake) -> set:
 
 async def _refused_senders(gate_patch) -> None:
     for (kind, branch), spied in TYPING_SENDERS.items():
-        lifted, _refused = LIFTED.get((kind, branch), (None, None))
         with gate_patch(), _typing_spies() as seen:
-            got, fake, _aid = await _drive("fansly", kind, branch, world=lifted)
+            got, fake, _aid = await _drive("fansly", kind, branch)
         assert got[:2] == ("skipped", _SEND_LACKS), (kind, got)
         assert (seen, _unexpected_calls(kind, fake)) == ([], set()), (kind, seen, fake.calls)
         with gate_patch(), _typing_spies() as seen:
-            got, _fake, _aid = await _drive("onlyfans", kind, branch, world=lifted)
+            got, _fake, _aid = await _drive("onlyfans", kind, branch)
         assert (got, set(seen)) == (expected_run("onlyfans", kind, branch), spied), (kind, got, seen)
 
 
@@ -1787,7 +1852,7 @@ async def case_a_live_check_marked_send_message_sends_to_its_granted_fan_and_ref
             assert (got[:2], seen) == (("skipped", _SEND_LACKS), []), (got, seen)
 
 
-async def case_a_mixed_grant_run_sends_to_the_granted_fan_and_stays_ok_and_enabled():
+async def case_a_mixed_grant_run_sends_to_the_granted_fan_and_stays_enabled():
     aid, extra = await _seeded("fansly", "autoreply", "run")
     async with get_session() as s:
         s.add_all([Fan(account_id=aid, fan_id=_MIXED_FAN),
@@ -1796,7 +1861,7 @@ async def case_a_mixed_grant_run_sends_to_the_granted_fan_and_stays_ok_and_enabl
     with _live_send(), patch.dict("os.environ", {gate.LIVE_CHECK_ENV: f"{aid}:send_message:fan={FAN}"}):
         got, _fake, _aid = await _drive("fansly", "autoreply", "run", aid=aid, extra=extra)
     partial = f"partial:{_SEND_LACKS}"
-    assert got == ("ok", partial, SAME_EFFECTS["fansly"]["autoreply"]["run"], None), got
+    assert got == ("partial", partial, SAME_EFFECTS["fansly"]["autoreply"]["run"], None), got
     assert run_decide.outcome("ok", None, plugin_reason=partial) == ("ok", "done", None)
     async with get_session() as s:
         cfg = await s.get(AccountAiConfig, aid)
@@ -1863,12 +1928,10 @@ async def case_an_ungranted_closing_cut_fan_gets_no_typing_ppv_or_skiplist_row()
 
 async def case_a_refused_paid_part_holds_nothing_before_it_and_onlyfans_holds_and_sends():
     for (kind, branch), spied in PAID_REFUSALS.items():
-        lifted, refused = LIFTED.get((kind, branch), (None, None))
         for platform in ("fansly", "onlyfans"):
             with _typing_spies() as seen:
-                got, fake, _aid = await _drive(platform, kind, branch, world=lifted)
-            want = ("skipped", refused, (), None) if refused and platform == "fansly" else None
-            assert got == (want or expected_run(platform, kind, branch)), (platform, kind, got)
+                got, fake, _aid = await _drive(platform, kind, branch)
+            assert got == expected_run(platform, kind, branch), (platform, kind, got)
             if platform == "fansly":
                 assert (seen, _message_posts(fake)) == ([], []), (kind, seen)
             else:
@@ -1898,6 +1961,11 @@ async def case_a_refused_full_ai_ppv_burst_holds_types_and_commits_no_typo_and_o
             holds = [t for t in seen if t.endswith(".hold_with_typing")]
             if platform == "fansly":
                 assert (holds, typos, _message_posts(fake)) == ([], _PRIOR_TYPOS, []), (branch, holds, typos)
+                assert row.status == got[1] and row.trigger_key != "prior", (row.status, row.trigger_key)
+                from automations import full_ai_turn
+                with patch.object(full_ai_turn, "run_turn", wraps=full_ai_turn.run_turn) as turn:
+                    await _drive(platform, "full_ai_chat", branch, aid=aid, extra=extra, fake=fake)
+                turn.assert_not_called()
             else:
                 assert holds and typos and typos != _PRIOR_TYPOS, (branch, seen, typos)
 

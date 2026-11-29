@@ -172,9 +172,12 @@ def is_live_check_name(platform: platforms.Platform, name: str) -> bool:
 
 
 def branch_refusal(account_id: str, method: str, branch: str) -> str | None:
-    from platforms import for_account
+    from platforms import UnknownPlatform, for_account, unknown_reason
 
-    backend = for_account(account_id).backend
+    platform = for_account(account_id)
+    if isinstance(platform, UnknownPlatform):
+        return unknown_reason(platform.key)
+    backend = platform.backend
     blocked = getattr(getattr(backend.Shim, method, None), "platform_blocked_branches", {}) if backend else {}
     return f"{PLATFORM_LACKS_PREFIX}{method}:{branch}" if branch in blocked else None
 
@@ -222,7 +225,9 @@ def burst_refusal(account_id: str, fan_id: int, parts: Iterable[Mapping[str, Any
 def burst_run_reason(refused: str | None, sent: int) -> dict[str, str]:
     if refused is None:
         return {}
-    return {"reason": f"partial:{refused}" if sent else refused}
+    if sent:
+        return {"status": "partial", "reason": f"partial:{refused}"}
+    return {"reason": refused}
 
 
 def refuse_if_platform_lacks(account_id: str, name: str, what: str) -> None:
@@ -235,4 +240,5 @@ def raise_if_refused(reason: str | None, what: str) -> None:
     if reason is not None:
         from fastapi import HTTPException
 
-        raise HTTPException(status_code=501, detail=f"{what}: not on this platform")
+        detail = reason if reason.startswith(PLATFORM_UNKNOWN_PREFIX) else f"{what}: not on this platform"
+        raise HTTPException(status_code=501, detail=detail)

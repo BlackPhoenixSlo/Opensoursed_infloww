@@ -126,5 +126,11 @@ def refusal_for_account(aid: str, name: str) -> str | None:
     return None if p.backend is None else refusal(p.backend.Shim, name)
 
 
+def lacks_reason(aid: str, name: str) -> str | None:
+    if reason := refusal_for_account(aid, name):
+        return reason if reason.startswith(PLATFORM_UNKNOWN_PREFIX) else f"{PLATFORM_LACKS_PREFIX}{name}"
+    return None
+
+
 def backends() -> tuple[ModuleType, ...]:
     return tuple(p.backend for p in ALL if p.backend is not None)

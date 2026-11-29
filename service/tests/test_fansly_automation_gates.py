@@ -822,4 +822,42 @@ def case_branch_refusal_names_only_a_branch_the_accounts_platform_lists():
         assert branch_refusal(aid, method, branch) == want, (aid, method, branch)
 
 
+async def case_unknown_platform_refuses_before_direct_plugin_work():
+    from automations import apply_profiles, promo_reactivate, s4s_post
+
+    aid = "8804204"
+    with patch.object(account_registry, "get_platform", return_value="fansly-extra"):
+        for run, payload in ((apply_profiles.run, {"push_to_of": True}),
+                             (promo_reactivate.run, {}),
+                             (s4s_post.run, {"slot_id": 1}),
+                             (send_welcome.run, {"after_of_welcome": True})):
+            got = await run(aid, payload, run_id=0)
+            assert got["reason"] == "platform_unknown:fansly-extra", got
+        assert branch_refusal(aid, "create_post", "media") == "platform_unknown:fansly-extra"
+
+
+async def case_recent_subscription_survives_old_follow():
+    aid, fan = "8804203", 46901
+    await _account(aid)
+    account_registry.save_meta(aid, {"platform": "fansly"})
+    now = datetime.utcnow()
+
+    class Notifications(_Fansly):
+        def notifications(self, *, type, **_kw):
+            at = now - timedelta(hours=2 if type == "followed" else 0)
+            return {"list": [{"type": type, "createdAt": at.isoformat(),
+                              "user": {"id": fan, "name": "Ida"}}], "hasMore": False}
+
+    fake = _use(Notifications())
+    try:
+        result = await run_once(aid, "send_welcome", payload={
+            "starts_at": (now - timedelta(hours=1)).isoformat(),
+            "with_image": False, "message": "hey {name}", "follow_back": False,
+        })
+    finally:
+        _restore()
+    assert result["welcomes_sent"] == 1, result
+    assert [call[1] for call in fake.calls if call[0] == "send"] == [fan]
+
+
 _harness.run()

@@ -16,8 +16,7 @@ import llm_providers
 from llm_providers import PROVIDERS, TENANT_KEY_PROVIDERS, TYPESAFE
 from secrets_store import MASK_CHAR, mask
 
-TRACKER_PROVIDER = "leak_tracker"
-NON_LLM_PROVIDERS = (TRACKER_PROVIDER,)
+from tenant_key_providers import NON_LLM_PROVIDERS as NON_LLM_PROVIDERS, TRACKER_PROVIDER as TRACKER_PROVIDER
 
 
 def billable_owners(links: list[tuple[str, bool]]) -> list[str]:

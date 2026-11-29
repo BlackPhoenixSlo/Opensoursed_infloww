@@ -44,6 +44,7 @@ TABLES = {
     "agency_copy_version": ("",
         "",
         "epoch version grant_gen"),
+    "agency_copy_policy": ("", "", "revision"),
     "ai_decisions": ("account_id",
         "id account_id fan_id mode trigger_kind trigger_key parent_id anchor_message_id anchor_created_at arm "
         "salt_ver route heat route_row question_version router_model writer_model jev_json jev_ms jev_error "

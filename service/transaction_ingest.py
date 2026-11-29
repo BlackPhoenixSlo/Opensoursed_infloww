@@ -1054,6 +1054,8 @@ async def _is_paused(account_id: str) -> bool:
 
 
 async def _decide_mode(account_id: str) -> str:
+    if platforms.for_account(account_id).backend is not None:
+        return "recent"
     now = datetime.utcnow()
     phase = full_phase_s(account_id, _FULL_EVERY_S)
     async with get_session() as s:

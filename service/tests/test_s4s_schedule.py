@@ -11,11 +11,12 @@ from sqlalchemy import delete, select, text, update  # noqa: E402
 
 import _agency_fixtures as fx  # noqa: E402
 import accounts  # noqa: E402
+import s4s_media  # noqa: E402
 from _s4s_fixtures import (  # noqa: E402
     IDS, audit_rows, db, list_in_discovery, profile, seed_creators, with_env,
 )
 from db.engine import get_session  # noqa: E402
-from db.models import Post, S4SRequest, S4SSlot, ScheduledJob, User, UserAccount  # noqa: E402
+from db.models import Post, S4SMedia, S4SRequest, S4SSlot, ScheduledJob, User, UserAccount  # noqa: E402
 
 A = IDS["creator_a"]
 B = IDS["creator_b"]
@@ -333,7 +334,7 @@ def case_a_legacy_fansly_media_slot_whose_run_refused_reads_failed_and_the_row_i
     assert raw_slot(legacy.id) == before, "reading wrote the slot"
     assert reads(OWNER_A, of_side) == ("scheduled", "Will be posted shortly", None), "the OnlyFans poster reads failed"
 
-    for values, want in (({"status": "posting"}, ("posting", "In progress", None)),
+    for values, want in (({"status": "posting"}, ("posting", "Failed", "platform_lacks:create_post:media")),
                          ({"status": "canceled", "reason": "owner_canceled"}, ("canceled", "Canceled", "owner_canceled"))):
         db(update(S4SSlot).where(S4SSlot.id == legacy.id).values(**values))
         assert reads(OWNER_B, legacy) == want, (values, reads(OWNER_B, legacy))
@@ -342,6 +343,23 @@ def case_a_legacy_fansly_media_slot_whose_run_refused_reads_failed_and_the_row_i
 
     db(update(S4SRequest).where(S4SRequest.id == legacy.request_id).values(from_media_json=None))
     assert reads(OWNER_B, legacy) == ("scheduled", "Will be posted shortly", None), "a text-only slot reads failed"
+
+
+    async def check_prune():
+        async with get_session() as s:
+            item = S4SMedia(account_id=A, vault_media_id=7001, media_type="photo")
+            s.add(item)
+            await s.flush()
+            item_id = item.id
+            request = await s.get(S4SRequest, legacy.request_id)
+            request.from_media_json = json.dumps([{"id": item_id}])
+            (await s.get(S4SSlot, of_side.id)).status = "posted"
+            (await s.get(S4SSlot, legacy.id)).status = "posting"
+        await s4s_media.prune()
+        async with get_session() as s:
+            assert await s.get(S4SMedia, item_id) is None
+
+    asyncio.run(check_prune())
 
 
 

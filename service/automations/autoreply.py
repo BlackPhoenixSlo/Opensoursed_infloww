@@ -751,7 +751,8 @@ async def run(account_id: str, payload: dict, *, run_id: int) -> dict:
 
     return {"enabled": True, "candidates": len(cands), "sent": sent,
             **folder_stats, **audience_stats, **claimed_stats,
-            **({"reason": f"partial:{refused}"} if refused else burst_run_reason(burst_refused, sent)),
+            **burst_run_reason(burst_refused, sent),
+            **({"reason": f"partial:{refused}"} if refused else {}),
             "skipped_cap": skipped_cap,
             "skipped_raced": skipped_raced, "skipped_restricted": skipped_restricted,
             "skipped_unreachable": skipped_unreachable, "skipped_spam": skipped_spam,

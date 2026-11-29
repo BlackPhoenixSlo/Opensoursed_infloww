@@ -464,7 +464,7 @@ def is_online(account: dict) -> bool:
     seen = account.get("lastSeenAt")
     if not isinstance(seen, int) or isinstance(seen, bool) or seen <= 0:
         return False
-    return time.time() * 1000 - seen < ONLINE_WINDOW_MS
+    return 0 <= time.time() * 1000 - seen < ONLINE_WINDOW_MS
 
 
 def of_user(account: dict) -> dict:

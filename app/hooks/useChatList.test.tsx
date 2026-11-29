@@ -1446,12 +1446,12 @@ describe("useChatList: a Creator the Relay does not know is asked once, then lef
 
   it("a roster refetch clears the mark: she is read again and, back, her chats show", async () => {
     mockScope = { kind: "model", accountId: "acct-x" };
-    noteRoster("owner", 1);
+    noteRoster("owner", "1");
     serve = () => { throw unknown(); };
     const h = renderHook(() => useChatList(), { wrapper });
     await until("marked", () => h.result.current.unknownAccount);
     serve = () => ({ list: [row(7, "2026-08-25T10:00:00Z")], hasMore: false });
-    act(() => noteRoster("owner", 2));
+    act(() => noteRoster("owner", "2"));
     await until("back", () => h.result.current.data.length === 1);
     expect(h.result.current.unknownAccount).toBe(false);
     expect(callsFor("acct-x")).toBe(2);

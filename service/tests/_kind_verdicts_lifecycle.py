@@ -61,4 +61,4 @@ SAME_EFFECTS = {
 }
 
 
-SEEDS = {(kind, branch): _BASE_SEEDS[(kind, "run")] for kind, branches in PAYLOADS.items() for branch in branches}
+SEEDS = {(kind, branch): _BASE_SEEDS[(kind, "run")] for kind, branches in PAYLOADS.items() for branch in branches if branch != "run"}

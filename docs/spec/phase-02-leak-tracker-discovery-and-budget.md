@@ -20,7 +20,7 @@ Every day it runs three free lanes and one Browserbase load:
 - one past-day Google web query.
 
 Once a week, on the Weekly slot (the least-loaded weekday it was given at enable), it runs:
-- a full Google pass over web, images and videos, at most 31 loads;
+- a full Google pass over web, images and videos, at most 34 loads;
 - a crawl of the known leak-site registry.
 
 Before each paid call the service atomically reserves budget against three limits: the global daily load cap, the Tracker tenant's monthly load allowance and its Creator cap. When a cap is hit, that discovery waits, Origin probes keep running, and the day is marked partial. A new Creator that would push the busiest day over the cap goes on a waitlist instead of being half-served.
@@ -40,9 +40,9 @@ In the CRM:
 5. As a Team Leader, I want a full Google search over web, images and videos once a week, on a fixed weekday, so that older and image-only Leaks are found without a daily bill.
 6. As a Team Leader, I want the known leak-site registry crawled for each Creator once a week, so that sites Google doesn't show are still covered.
 7. As a Team Leader, I want the handle searched in every lane, so that the Creator's main name is never dropped.
-8. As a Team Leader, I want strong aliases (5 or more characters) searched on their own in Google web, the site searches and the weekly images and videos pass, so that a stage name finds Leaks that don't name the handle.
-9. As a Team Leader, I want weak aliases (4 characters) only searched beside the handle, so that a short alias doesn't flood the page with strangers.
-10. As a Team Leader, I want Instagram and X handles searched only in Google web, so that socials widen the search without leak-site noise.
+8. As a Team Leader, I want strong aliases (5 or more characters, and handle-like: a digit, `_`, `.`, `-`, a space, or a single word of 9+ letters) searched on their own in Google web, the site searches and the weekly images and videos pass, so that a stage name finds Leaks that don't name the handle.
+9. As a Team Leader, I want weak aliases (4 characters, or a single letters-only word under 9 letters such as a first name) only searched beside the handle, so that a short alias or a plain first name doesn't flood the page with strangers. (Measured on AE 2026-11-29: "Violet" and "Kaylee" searched alone added 281 Leaks, all strangers.)
+10. As a Team Leader, I want the Instagram handle searched as the second source after the handle (web, leaked, images, videos) and X only in Google web, so that socials widen the search without leak-site noise.
 11. As a Team Leader, I want the display name used only to confirm a hit and never to find one, Mega titles included, so that a common name never adds someone else's Leaks.
 12. As a Team Leader, I want each alias in the identity form labelled "searched on its own" or "only with the handle", so that I know what a 4-letter alias buys.
 13. As a Team Leader, when budget runs short I want aliases dropped first (last-added first), then Instagram and X, with the drill-in naming what was skipped, so that I can see which names weren't searched.
@@ -154,7 +154,7 @@ In the CRM:
   - `laneRows(lanes, now) -> Row[]` (label, state chip, last-success text, next-attempt text, skipped names);
   - `dayMarker(today) -> null | "partial" | "reduced" | "pending" | "paused"`;
   - `FRESHNESS` copy.
-  - `leakIdentityForm.ts` adds `aliasLane(alias) -> "alone" | "with_handle"` (length ≥5 → alone).
+  - `leakIdentityForm.ts` adds `aliasLane(alias) -> "alone" | "with_handle"` (norm length < 5 → with_handle; a single letters-only word with norm length < 9 → with_handle; else alone; the service uses the same rule).
 
 **Schema.**
 
@@ -223,18 +223,21 @@ Phase 1's `daily_scans.outcome` gains `partial`, set when any of that day's `lan
   - Every SERP load blocks image, font and media requests the parser does not need: web and video verticals block all three; the images vertical blocks fonts and media, and images only where a parser test shows the same results and thumbnail URLs with them blocked.
   - Walls keep the existing handling: a walled load retries once in a fresh session; a second wall ends the query incomplete. There is no proxy fallback; if the pilot measures walls, that becomes an owner question, and proxies stay off until the owner answers.
   - A failed load writes `scan_partial` with `google_failed`. There is no fallback engine.
-- **Full Google pass** (Weekly slot, `tracker_plan`, ≤31 loads by construction):
+- **Full Google pass** (Weekly slot, `tracker_plan`, ≤34 loads by construction):
 
   | Field | Queries (pages) | Loads |
   |---|---|---|
   | Handle | web `"H"` (2), `"H" leaked` (2), `"H" <platform>` (1) | 5 |
   | Handle | images `"H"` (1), videos `"H"` (1) | 2 |
   | Handle | `"H" mega.nz` (1), `"H" site:t.me` (1) | 2 |
+  | Instagram | web `"I"` (1), `"I" leaked` (1) | 2 |
+  | Instagram | images `"I" <platform>` (1), videos `"I" <platform>` (1) | 2 |
   | Each strong alias, up to 5 | web `"A"` (1), `"A" leaked` (1), images (1), videos (1) | 4 each |
   | Each weak alias | web `"H" "W"` (1) | 1 each |
-  | Instagram, X | web (1) each | 1 each |
+  | X | web (1) | 1 |
 
-  - The worst case is 9 + 20 + 2 = 31.
+  - Instagram runs right after the handle's queries and wins dedupe over an alias with the same value.
+  - The worst case is 9 + 4 + 20 + 1 = 34.
   - The pass reserves `partial=True`, trims to the grant, and writes the dropped fields to `lane_state.trimmed` and a `scan_partial`.
   - Queries cut by `cap_global` go to `carry_json` and run once the next UTC day, only inside that day's remaining room (a `partial=True` reserve like any other). After that they wait for the next slot.
   - Queries cut by `cap_tenant_month` wait until the 1st of the next month.
@@ -253,7 +256,7 @@ Phase 1's `daily_scans.outcome` gains `partial`, set when any of that day's `lan
 
 **Hit admission and the Leak judge.**
 - Drop hits on the Creator's own OnlyFans, Instagram or X URLs, on the Removal service's own hosts, and on aggregator hosts. These rules are reused from the service's official-URL and aggregator filters.
-- A hit whose URL holds the handle or a strong alias, or a weak alias together with the handle, becomes a Leak.
+- A hit whose URL holds the handle or a strong alias, or a weak alias together with the handle, becomes a Leak. Instagram and X are needles like aliases (5+ characters strong, 4 weak), so a URL naming only the Instagram handle is a Leak.
 - A hit where only the title holds them becomes a Pending hit. Anything else is dropped.
 - Image and video results become `media` Leaks keyed `url_key(landing) + "#google_images" | "#google_videos"`, with `landing_key` set. Their pill uses the landing page's Origin status, and no media is fetched. The tile's thumbnail URL is kept as `thumb_url` only when it is https on the thumbnail allowlist; it never enters a judge payload or a public scan.
 - The judge runs Jev first: p ≤ 0.2 is fake, p ≥ 0.8 is real (the laptop leak tools' measured band, pinned model). The middle band, and any Jev failure, goes to DeepSeek in batches with the laptop leak tools' judge prompt as input. The display name is passed as confirmation context.
@@ -287,7 +290,7 @@ Phase 1's `daily_scans.outcome` gains `partial`, set when any of that day's `lan
 
 **Deploy and cost.**
 - The service needs `TYPESAFE_API_KEY` (Jev) on the VPS beside its existing DeepSeek and Browserbase keys. That step belongs to the owner.
-- Pilot limits: 300 daily loads, which fits 50 Creators with least-loaded slots (50 + ⌈50/7⌉·31 = 298); 2000 daily judge requests; 5 Creators and 1000 monthly loads per tenant (about 30 + 31·30/7 ≈ 163 loads per Creator per month, ×5, plus slack).
+- Pilot limits: 300 daily loads, which fits 49 Creators with least-loaded slots (49 + ⌈49/7⌉·34 = 287; a 50th would need 50 + 8·34 = 322, so admission waitlists it); 2000 daily judge requests; 5 Creators and 1000 monthly loads per tenant (about 30 + 31·30/7 ≈ 163 loads per Creator per month, ×5, plus slack).
 
 ## Testing Decisions
 Seams, by public interface. Nothing is added to `service/` for tests, and no real scan or paid call is made anywhere.
@@ -310,15 +313,15 @@ Seams, by public interface. Nothing is added to `service/` for tests, and no rea
   - `laneRows` for every state × reason, including `trimmed` and the `never` and `paused` rows;
   - `dayMarker` over every `today.state`.
   - It also asserts `FRESHNESS` and no row text contains "next full search".
-  - `leakIdentityForm.test.ts` gains `aliasLane` rows for lengths 4 and 5.
+  - `leakIdentityForm.test.ts` gains `aliasLane` rows for lengths 4 and 5, plain words of 8 and 9 letters, and handle-like or two-word aliases.
   - `leakPreview.test.ts`: `thumbState` over every (sfwOn, previewsOn, revealed), `previewTiles` order, filter and copy, and `stripTiles` cap, Creator name and link.
 - **App render seam.** `page.test.tsx` for the leaks page renders the Today strip, roster chips (Partial check, Waitlist, Limit reached) and the Coverage section from fixture responses, at desktop and phone widths. It also opens the enable dialog with `accepting_new: false` and with `creators_used = creators_max` and asserts each warning shows before submit, and renders the identity form with a 4- and a 5-letter alias and asserts "Only with the handle" and "Searched on its own". It also renders the Google view: no `<img>` under SFW, blurred tiles otherwise, Reveal reset on a Creator change, "image may be unrelated" in each tile's accessible name, "Preview unavailable" on an image error, and `?view=google` restoring the view. On All Models it renders the strip with Creator names, hides it when empty, and a tile click opens that Creator at `?view=google`.
 - **Service seams** (Removal service repo, pytest, existing `app/tests` layout):
   - `test_tracker_plan.py`: tables for identity → plan. It checks:
     - the handle-only plan;
-    - 5 strong aliases giving exactly 31 loads;
+    - 5 strong aliases plus Instagram and X giving exactly 34 loads;
     - a weak alias appearing only beside the handle;
-    - IG and X in web only;
+    - IG's four queries right after the handle, X in web only;
     - the display name absent from every query;
     - the trim order, the handle-group cut order, that `trim(1)` returns exactly the handle's web page 1 and that `trim(0)` returns nothing;
     - the fresh-pass OR query with weak aliases excluded.
@@ -438,7 +441,7 @@ Reviewer: codex (blind call, then draft call), 2026-11-27.
 - B4 **accept** — a watch with zero Leaks had nowhere to record a capped day (`CONTEXT.md` Leak event log is per Leak). New append-only `lane_day` table; Contracts and an ASSUMPTION.
 - B5 **reject** — the late-verdict day is decided (judgement time, flagged ASSUMPTION) and matches Phase 4's `first_seen_at` reading.
 - B6 **accept** — scan work across tenants was neither shared nor charged (ADR-0075 "dedupes scan work across Agencies"). One-day `serp_cache`, first reserver pays; story 46.
-- B7 **reject** — the 110-watch peak overrun is about ticket 04's 600 cap; the pilot cap of 300 fits 50 watches (50 + 8·31 = 298) and admission refuses past it.
+- B7 **reject** — the 110-watch peak overrun is about ticket 04's 600 cap; the pilot cap of 300 fits 49 watches (49 + 7·34 = 287) and admission refuses past it.
 - B8 **accept** — the listing recheck had no request bounds: Phase 1's 15 s timeout, 5 redirects, 2 MB body, and oldest-first rotation with an honest Reduced state.
 - B9 **partial** — `tracker_usage` gains `finds` per lane so the pilot sees each lane's yield; a paired weekly-Google holdout is rejected, since the plan's Phase 2 measures are cost and crawl minutes (`plan/goal.md:13`).
 - B10 **reject** — a relay-driven screenshot path adds nothing the relay seam, render seam and manual AE line don't already cover; screenshots are execution-time proof, not spec.

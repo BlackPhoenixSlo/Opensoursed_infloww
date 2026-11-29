@@ -1494,12 +1494,13 @@ describe("fansly-mirror States on Fansly's own modal and dropdown markup", () =>
     expect(state).toContain(".back-drop:has(> .oi-state-backdrop){isolation:isolate}.back-drop > .oi-state-backdrop{z-index:-1}");
   });
 
-  const EDIT_PROFILE = '<div class="xdModal back-drop"><div class="modal-content"><div class="modal-header"><div class="modal-header-title">Edit profile</div><i class="fa-fw fal fa-xmark blue-1-hover-only pointer hover-effect"></i></div><div class="modal-body"><div class="btn upgrade">Upgrade</div></div><div class="modal-footer"><div class="btn large">Cancel</div><div class="btn solid-blue save-changes large">Save</div><div class="btn solid-blue">Create Album</div></div></div></div>';
+  const EDIT_PROFILE = '<div class="xdModal back-drop"><div class="modal-content"><div class="modal-header"><div class="modal-header-title">Edit profile</div><i class="fa-fw fal fa-xmark blue-1-hover-only pointer hover-effect"></i></div><div class="modal-body"><div class="btn upgrade">Upgrade</div><div class="btn large solid-blue">Create Album</div></div><div class="modal-footer"><div class="btn large">Cancel</div><div class="btn solid-blue save-changes large">Save</div><div class="btn solid-blue">Create Album</div></div></div></div>';
   const CLOSE_LINK = '<a class="oi-state-link" href="/fansly-manager/tracking-links" target="_top" aria-label="Close"></a>';
   it.each([
     ["a div.btn Cancel", `<div class="btn large">${CLOSE_LINK}Cancel</div>`],
     ["a div.btn Save", `<div class="btn solid-blue save-changes large">${CLOSE_LINK}Save</div>`],
     ["an icon-only i.fa-xmark", `<i class="fa-fw fal fa-xmark blue-1-hover-only pointer hover-effect">${CLOSE_LINK}</i>`],
+    ["a multi-word Create in the body", `<div class="btn large solid-blue">${CLOSE_LINK}Create Album</div>`],
     ["any footer button", `<div class="btn solid-blue">${CLOSE_LINK}Create Album</div>`],
     ["but not a div.btn Upgrade", '<div class="btn upgrade">Upgrade</div>'],
   ])("wires a modal State's closers back to the parent: %s", (_name, want) => {
@@ -1508,6 +1509,14 @@ describe("fansly-mirror States on Fansly's own modal and dropdown markup", () =>
     addState(t, "item-edit", "div.dropdown-item.item-edit", MORE, EDIT_PROFILE);
     generated(t);
     expect(t.page("tracking-links/state-item-edit.html")).toContain(want);
+  });
+
+  it("wires a Save inside an active-modal body that has no modal-content", () => {
+    const t = setup();
+    parentWith(t, MORE);
+    addState(t, "item-edit", "div.dropdown-item.item-edit", MORE, '<div class="modal-wrapper"><app-promo-modal class="active-modal"><div class="modal v2"><div class="modal-body"><div class="promo-actions"><div class="btn v2 solid-blue">Save</div></div></div></div></app-promo-modal></div>');
+    generated(t);
+    expect(t.page("tracking-links/state-item-edit.html")).toContain(`<div class="btn v2 solid-blue">${CLOSE_LINK}Save</div>`);
   });
 
   it("wires a State's opener into a sibling State that shows it, not only into the parent", () => {

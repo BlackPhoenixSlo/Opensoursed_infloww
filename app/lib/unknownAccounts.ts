@@ -1,11 +1,13 @@
 import { useSyncExternalStore } from "react";
 
-export interface Seen { principal: string | null; roster: number | null }
+import type { AccountMeta } from "@/lib/relayTypes";
+
+export interface Seen { principal: string | null; roster: string | null }
 
 export interface UnknownState extends Seen { ids: ReadonlySet<string>; directIds: ReadonlySet<string> }
 
 export type Action =
-  | { type: "roster"; principal: string; roster: number }
+  | { type: "roster"; principal: string; roster: string }
   | { type: "unknown" | "direct"; id: string; seen: Seen };
 
 const NONE: ReadonlySet<string> = new Set();
@@ -37,7 +39,13 @@ function dispatch(a: Action): void {
   for (const l of listeners) l();
 }
 
-export function noteRoster(principal: string, roster: number): void {
+export type RosterRow = Pick<AccountMeta, "id" | "has_session" | "session_dead_at" | "is_active">;
+
+export function rosterKey(rows: readonly RosterRow[] | undefined): string {
+  return (rows ?? []).map((r) => `${r.id}:${r.has_session ? 1 : 0}:${r.session_dead_at ?? ""}:${r.is_active ? 1 : 0}`).sort().join("|");
+}
+
+export function noteRoster(principal: string, roster: string): void {
   dispatch({ type: "roster", principal, roster });
 }
 

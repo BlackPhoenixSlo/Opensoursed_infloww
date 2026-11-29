@@ -96,15 +96,24 @@ describe("validate", () => {
 describe("aliasLane", () => {
   it.each<[string, string, "alone" | "with_handle"]>([
     ["4 characters", "miav", "with_handle"],
-    ["5 characters", "miava", "alone"],
+    ["5 characters with a digit", "miav1", "alone"],
+    ["a plain 5-letter word", "miava", "with_handle"],
+    ["a plain 8-letter word", "violetta", "with_handle"],
+    ["a plain 9-letter word", "violetbab", "alone"],
+    ["accented letters count as letters", "zoé", "with_handle"],
+    ["two words", "Mia Vale", "alone"],
+    ["a _ makes it handle-like", "mia_vale", "alone"],
+    ["a . makes it handle-like", "mia.vale", "alone"],
+    ["a - makes it handle-like", "mia-vale", "alone"],
     ["5 with _ . - counts 4", "mi.a_v", "with_handle"],
-    ["upper case counts the same", "MIAVA", "alone"],
+    ["upper case counts the same", "MIAV1", "alone"],
     ["%XX counts once decoded", "mia%2Ev", "with_handle"],
     ["a stray % counts as a character", "mia%v", "alone"],
     ["a bad %XX byte counts as one character", "abc%FF", "with_handle"],
     ["a leading byte-order mark counts as a character", "%EF%BB%BFabcd", "alone"],
     ["a mixed %XX run decodes like the service", "ab%C3%A9%FF", "with_handle"],
     ["a mixed %XX run of 5", "abc%C3%A9%FF", "alone"],
+    ["%XX is not a letter", "Vio%6Cet", "alone"],
   ])("%s", (_name, alias, want) => {
     expect(aliasLane(alias)).toBe(want);
   });

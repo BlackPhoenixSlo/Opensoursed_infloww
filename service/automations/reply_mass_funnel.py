@@ -132,6 +132,7 @@ import send_ops
 import llm_client                  # call .chat at runtime so tests can patch it
 from attribution import write_outbound_attribution
 from automation_registry import register
+import platforms
 from side_effect_gate import burst_refusal
 from ._model_pick import resolve_model
 from ._outbound_guard import apply_word_restriction
@@ -968,9 +969,18 @@ async def _adopt_list_openers(t: _Tick, a: _Anchor) -> None:
         log.warning("reply_mass_funnel adopt failed run=%s", a.mass_run_id, exc_info=True)
 
 
-async def _discover(t: _Tick, a: _Anchor) -> list[FunnelState]:
+def _paid_step_refusal(t: _Tick, f: _Funnel, fan_id: int, index: int) -> str | None:
+    step = f.script.steps[index]
+    if step.get("type") != "paid_ppv" or platforms.for_account(t.account_id) is platforms.ONLYFANS:
+        return None
+    media, previews = _resolve_step_media(step, f.acct_media)
+    return burst_refusal(t.account_id, fan_id, [fd.ppv_send_kwargs(step, media, previews)])
+
+
+async def _discover(t: _Tick, f: _Funnel) -> list[FunnelState]:
     """1) New repliers → ledger + fresh step-0 state. A dry run saves neither and
     returns the unsaved step-0 states it would walk."""
+    a = f.a
     dry_enrolled: list[FunnelState] = []
     # Past the discovery window this run only walks fans already enrolled — asking
     # ~1,600 recipients "did you reply yet?" forever is the leak
@@ -982,6 +992,9 @@ async def _discover(t: _Tick, a: _Anchor) -> list[FunnelState]:
     tracked = await _tracked_fans(a.mass_run_id)
     for fan_id in sorted(await replied_recipient_fans(t.account_id, a.mass_run_id) - tracked):
         if t.k.only_fan is not None and fan_id != t.k.only_fan:
+            continue
+        if refused := _paid_step_refusal(t, f, fan_id, 0):
+            t.tally.refused = refused
             continue
         # They ANSWERED this funnel's opener → durable dedup ledger (R1/R2),
         # regardless of the cutoff below. Not on a dry run: the ledger drops the fan
@@ -1151,10 +1164,9 @@ async def _leased_step(t: _Tick, f: _Funnel, cs: FunnelState, entry: fd.Entry) -
         return
     if t.tally.key_error and _is_generated(step):
         return  # no usable key this run — one failed call, not one per fan
-    media, previews = _resolve_step_media(step, f.acct_media) if step.get("type") == "paid_ppv" else ([], [])
-    if media and (refused := burst_refusal(t.account_id, fan_id, [fd.ppv_send_kwargs(step, media, previews)])):
-        t.tally.refused = refused
-        return
+    media, previews = [], []
+    if step.get("type") == "paid_ppv":
+        media, previews = _resolve_step_media(step, f.acct_media)
     texts = await _compose(t, fan_id, step, c)
     if texts is None:
         return
@@ -1192,7 +1204,7 @@ async def _walk_fan(t: _Tick, f: _Funnel, cs: FunnelState) -> None:
     # A fan who left (or never joined) the folder stops advancing; an admit resumes him.
     if not await _audience_allows(t, fan_id):
         return
-    if refused := burst_refusal(t.account_id, fan_id):
+    if refused := burst_refusal(t.account_id, fan_id) or _paid_step_refusal(t, f, fan_id, entry.current_step):
         t.tally.refused = refused
         return
     # Another automation messaged this fan recently → rest it (W3 cooldown).
@@ -1227,7 +1239,7 @@ async def _walk_anchor(t: _Tick, a: _Anchor) -> bool:
                              max_hops=_MAX_HOPS),
                 await _load_account_media(a.funnel_id, t.account_id))
     await _adopt_list_openers(t, a)
-    dry_enrolled = await _discover(t, a)
+    dry_enrolled = await _discover(t, f)
     for cs in [*dry_enrolled, *await _due_states(a.mass_run_id, t.now, t.k.only_fan)]:
         if t.tally.advanced >= t.k.max_chats:
             log.info("reply_mass_funnel batch capped run=%s cap=%d (rest next tick)",

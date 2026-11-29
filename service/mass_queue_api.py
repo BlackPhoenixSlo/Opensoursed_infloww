@@ -253,8 +253,7 @@ async def of_send_or_schedule_mass(
     else:
         refuse_if_platform_lacks(aid, "send_mass_message", "mass message")
     if body.expired_over_days:
-        from automations.lifecycle_messages import EXPIRED, lifecycle_refusal
-        raise_if_refused(lifecycle_refusal(aid, EXPIRED), "'Expired over' filter")
+        raise_if_refused(platforms.lack_refusal(aid, platforms.Lack.LAPSE_DETECTION), "'Expired over' filter")
     claim = None
     if anchor := send_ops.anchor(request):
         import accounts

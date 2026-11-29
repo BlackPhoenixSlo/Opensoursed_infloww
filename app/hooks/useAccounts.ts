@@ -13,7 +13,7 @@ import { accountPlatform, AllPlatformsContext, usePlatform, type Platform } from
 import type { SeedRow } from "@/lib/creatorFreshness";
 import { dispatchCreatorFreshness } from "@/hooks/useCreatorFreshness";
 import { serverOffset, setRelayOffset } from "@/lib/ageClock";
-import { noteRoster } from "@/lib/unknownAccounts";
+import { noteRoster, rosterKey } from "@/lib/unknownAccounts";
 
 const PAGE_LOADED_AT = Date.now();
 
@@ -73,8 +73,9 @@ export function useAccounts() {
     if (Number.isFinite(relayNow)) setRelayOffset(serverOffset(relayNow, at));
     dispatchCreatorFreshness(qc, principalId, { type: "seeded", rows: seedRows, receivedAt: at });
   }, [qc, principalId, seedRows, isChatterOnly, userId]);
-  const rosterAt = (isChatterOnly ? chatterQ : ownerQ).dataUpdatedAt;
-  useEffect(() => noteRoster(principalId, rosterAt), [principalId, rosterAt]);
+  const roster = useMemo(() => rosterKey(isChatterOnly ? chatterRows : ownerQ.data?.accounts),
+    [isChatterOnly, chatterRows, ownerQ.data]);
+  useEffect(() => noteRoster(principalId, roster), [principalId, roster]);
   const seenPrincipal = useRef(principalId);
   useEffect(() => {
     if (seenPrincipal.current === principalId) return;

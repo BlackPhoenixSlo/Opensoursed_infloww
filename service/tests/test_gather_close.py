@@ -382,4 +382,50 @@ async def case_capped_account_still_cuts_and_skiplists_but_calls_no_llm():
         assert (await s.get(SkipList, (aid, 7703))).reason == "spent"
         assert await s.get(SkipList, (aid, 7702)) is None
 
+async def case_fansly_closing_cotag_refuses_both_paths():
+    from unittest.mock import patch
+
+    import accounts
+
+    for seed, aid, fan in ((_seed_runaway, "acc_gc_fansly_cut", 7801),
+                           (_seed_graduate, "acc_gc_fansly_done", 7802)):
+        await seed(aid, fan)
+        fake = _use_fake()
+        _patch_llm()
+        with (patch.object(accounts, "get_platform", return_value="fansly"),
+              patch.dict("os.environ", {"OF_COTAG_ENABLED": "1"}),
+              patch.object(wc.ax, "acquire_fan_lease", side_effect=AssertionError("fan lease")) as lease,
+              patch.object(fake, "set_fan_custom_name", side_effect=AssertionError("nickname write")) as nickname):
+            result = await run_once(aid, "welcome_chatter_for_info", payload=dict(_CLOSING))
+        lease.assert_not_called()
+        nickname.assert_not_called()
+        assert result.get("reason") == "platform_lacks:tagged_users", result
+        assert fake.sent == [], fake.sent
+        async with get_session() as s:
+            assert (await s.get(Fan, (aid, fan))).gather_close_sending_at is None
+            assert await s.get(SkipList, (aid, fan)) is None
+
+
+async def case_fansly_closing_refusal_discards_the_final_extracted_fact():
+    from unittest.mock import patch
+
+    import accounts
+
+    aid, fan = "acc_gc_fansly_extracted", 7803
+    await _seed_graduate(aid, fan)
+    async with get_session() as s:
+        (await s.get(Fan, (aid, fan))).real_name = None
+    fake = _use_fake()
+    _patch_llm('{"real_name": "Jack"}')
+    with (patch.object(accounts, "get_platform", return_value="fansly"),
+          patch.dict("os.environ", {"OF_COTAG_ENABLED": "1"})):
+        result = await run_once(aid, "welcome_chatter_for_info", payload=dict(_CLOSING))
+    assert result.get("reason") == "platform_lacks:tagged_users", result
+    assert fake.sent == []
+    async with get_session() as s:
+        row = await s.get(Fan, (aid, fan))
+        assert (row.real_name, row.grok_facts_updated_at, row.gather_close_sending_at) == (None, None, None)
+        assert await s.get(SkipList, (aid, fan)) is None
+
+
 _harness.run()

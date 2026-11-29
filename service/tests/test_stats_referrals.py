@@ -12,6 +12,7 @@ import sys  # noqa: E402
 import time  # noqa: E402
 import json  # noqa: E402
 from pathlib import Path  # noqa: E402
+from unittest.mock import patch  # noqa: E402
 
 from fastapi import HTTPException  # noqa: E402
 
@@ -78,6 +79,13 @@ async def case_one_read_per_creator_in_cents():
     assert rows[B] == {"account_id": B, "total_cents": 0, "by_day": []}, rows[B]
     assert _fakes[A].calls == [("2026-10-01 00:00:00", "2026-10-02 23:59:59")], _fakes[A].calls
     assert _fakes[F].calls == [], "Fansly has no referral program"
+
+
+async def case_disconnected_fansly_is_unavailable():
+    _reset()
+    with patch.object(server.account_registry, "list_accounts", return_value=[{"id": F, "has_session": False}]):
+        assert await _call(F) == {"rows": [], "unavailable": [F]}
+    assert not _fakes[F].calls
 
 
 async def case_a_failed_creator_is_unavailable():

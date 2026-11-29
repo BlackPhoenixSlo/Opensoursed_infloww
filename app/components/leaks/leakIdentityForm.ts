@@ -57,7 +57,7 @@ const normLength = (alias: string) => [...normAlias(alias)].length;
 export type AliasLane = "alone" | "with_handle";
 
 export function aliasLane(alias: string): AliasLane {
-  return normLength(alias) >= STRONG_MIN ? "alone" : "with_handle";
+  return normLength(alias) >= STRONG_MIN && !/^\p{L}{1,8}$/u.test(alias) ? "alone" : "with_handle";
 }
 
 export const ALIAS_LANE_LABEL: Record<AliasLane, string> = {

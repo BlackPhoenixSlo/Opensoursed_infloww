@@ -316,7 +316,7 @@ def fan_updates(loaded: dict, got: dict) -> dict[str, str]:
 
 
 async def _write_facts(s, account_id: str, fan_id: int, updates: dict[str, str]) -> None:
-    """wcfi `_extract_and_fill`'s upsert shape, in the caller's transaction."""
+    """wcfi `_save_extracted_facts`'s upsert shape, in the caller's transaction."""
     if not updates:
         return
     now = datetime.utcnow()
@@ -452,8 +452,8 @@ async def _after_burst(aid: str, fan: int, at: tuple[datetime, int], client, lan
 
 
 def _io(account_id: str, fan_id: int, anchor: Message, client, state: _Run,
-        loaded: dict | None = None, config: dict | None = None, *,
-        typos: dict) -> full_ai_turn.TurnIO:
+        loaded: dict | None = None, config: dict | None = None,
+        typo_state: dict | None = None) -> full_ai_turn.TurnIO:
     config = config or {}
     aid, fan = str(account_id), int(fan_id)
     at = (anchor.created_at, int(anchor.message_id))
@@ -466,13 +466,19 @@ def _io(account_id: str, fan_id: int, anchor: Message, client, state: _Run,
         reply, landed, unknown, stop = row["reply_json"], 0, False, None
         ppv = next((part for part in reply["parts"] if "ppv" in part), None)
         if ppv is not None and (refused := burst_refusal(aid, fan, [full_ai_ppv.paid_kwargs(ppv["ppv"])])):
-            stop, state.refused = ("platform", refused, reply["parts"].index(ppv)), refused
-            reply["typo_state"] = dict(typos)
+            log.info("full_ai_live_stood_down account=%s fan=%s anchor=%s check=platform reason=%s index=%d",
+                     aid, fan, at[1], refused, reply["parts"].index(ppv))
+            reply["stood_down"] = {"check": "platform", "reason": refused, "index": reply["parts"].index(ppv)}
+            reply["typo_state"] = dict(typo_state or {})
+            reply["fan_info"] = dict(loaded or {})
+            row.update(full_ai_ppv.OFFER_NULL, status=refused)
+            state.refused = refused
+            return
         ppv_reconciled = False
         wpm = await load_typing_wpm(aid) if config.get("typing_sign") else None
         frame = bool(config.get("typing_notification")) and await load_typing_indicator(aid)
 
-        for i, part in enumerate(reply["parts"] if stop is None else ()):
+        for i, part in enumerate(reply["parts"]):
             sender = BUBBLE_SENDERS.get(_kind(part))
             if sender is None:
                 stop = ("sender", f"{_kind(part)}_unbuilt", i)
@@ -592,7 +598,8 @@ def _io(account_id: str, fan_id: int, anchor: Message, client, state: _Run,
                         log.warning("full_ai_live duplicate row account=%s fan=%s key=%s",
                                     aid, fan, row["trigger_key"])
                     return await _row_id(row)
-            await _write_facts(s, aid, fan, fan_updates(loaded or {}, row["reply_json"].get("fan_info") or {}))
+            if state.refused is None:
+                await _write_facts(s, aid, fan, fan_updates(loaded or {}, row["reply_json"].get("fan_info") or {}))
         return int(rid)
 
     return full_ai_turn.TurnIO(TRIGGER_KIND, full_ai_test.hold, send, record)
@@ -813,7 +820,9 @@ async def _run(account_id: str, payload: dict) -> dict:
             log.info("full_ai_live_stood_down account=%s fan=%s check=%s reason=%s", aid, fan, *why)
             return {"skipped": "%s:%s" % why}   # the pre-look: no Router / Writer call, no row
         res = await full_ai_turn.run_turn(facts, _io(aid, fan, anchor, client, state,
-                                                     dict(facts.fan_info), facts.config, typos=facts.typo_state))
+                                                     dict(facts.fan_info), facts.config, facts.typo_state))
+        if state.refused:
+            return {"reason": state.refused, "row_id": res.row_id, "sent": 0}
         if state.taken:
             return {"skipped": "taken"}
         log.info("full_ai_turn account=%s fan=%s mode=live route=%s status=%s", aid, fan,
@@ -821,8 +830,7 @@ async def _run(account_id: str, payload: dict) -> dict:
         if state.lost is not None:
             raise state.lost
         return {"row_id": res.row_id, "route": res.decision.route, "row_status": res.status,
-                "sent": sum("message_id" in p for p in res.parts),
-                **({"reason": state.refused} if state.refused else {})}
+                "sent": sum("message_id" in p for p in res.parts)}
     except _Draining:
         log.info("full_ai_live_draining account=%s fan=%s: re-queued", aid, fan)
         await _queue(aid, payload, datetime.utcnow() + timedelta(seconds=BUSY_RETRY_S))

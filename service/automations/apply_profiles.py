@@ -195,6 +195,8 @@ async def _write_mirror(account_id: str, fan_id: int, *, nick: str, notes: str,
 
 @register("apply_profiles")
 async def run(account_id: str, payload: dict, *, run_id: int) -> dict:
+    if reason := platforms.unknown_refusal(account_id):
+        return {"status": "skipped", "reason": reason}
     payload = payload or {}
     limit = int(payload.get("limit") or _DEFAULT_LIMIT)
     force_ids = coerce_ids(payload.get("force_ids"))

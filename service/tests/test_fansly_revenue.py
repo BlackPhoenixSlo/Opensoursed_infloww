@@ -383,7 +383,7 @@ def case_scan_state_records_success_without_disarming_backoff():
     asyncio.run(go())
 
 
-def case_a_stamped_backfill_reads_false_after_one_scan_and_the_backfill_bucket_still_ticks():
+def case_backend_scans_stay_in_recent_bucket_without_claiming_backfill():
     from fastapi import FastAPI
     from fastapi.testclient import TestClient
     import tx_ingest_admin_api
@@ -421,7 +421,7 @@ def case_a_stamped_backfill_reads_false_after_one_scan_and_the_backfill_bucket_s
             row = await s.get(TransactionScanHistory, ACCT)
         assert after_one is False, after_one
         assert (row.fully_backfilled, row.current_status, row.consecutive_failures) == (False, "ok", 0), row
-        assert modes == ["recent", "backfill"], modes
+        assert modes == ["recent", "recent"], modes
         assert stub.calls == 2, stub.calls
     asyncio.run(go())
     app = FastAPI()

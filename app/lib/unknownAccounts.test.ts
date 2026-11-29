@@ -1,14 +1,14 @@
 import { afterEach, describe, expect, it } from "vitest";
 
 import {
-  directIds, initialUnknown, markDirect, markUnknown, noteRoster, resetUnknownAccounts, seenNow, unknownIds, unknownReducer,
-  type Action, type UnknownState,
+  directIds, initialUnknown, markDirect, markUnknown, noteRoster, resetUnknownAccounts, rosterKey, seenNow, unknownIds, unknownReducer,
+  type Action, type RosterRow, type UnknownState,
 } from "./unknownAccounts";
 
 const run = (actions: Action[], from: UnknownState = initialUnknown) => actions.reduce(unknownReducer, from);
-const roster = (principal: string, at: number): Action => ({ type: "roster", principal, roster: at });
+const roster = (principal: string, at: number): Action => ({ type: "roster", principal, roster: String(at) });
 const unknown = (id: string, principal: string | null, at: number | null): Action =>
-  ({ type: "unknown", id, seen: { principal, roster: at } });
+  ({ type: "unknown", id, seen: { principal, roster: at === null ? null : String(at) } });
 
 describe("unknownReducer", () => {
   it.each<[string, Action[], string[]]>([
@@ -24,7 +24,7 @@ describe("unknownReducer", () => {
     expect([...run(actions).ids].sort()).toEqual(want);
   });
 
-  const direct: Action = { type: "direct", id: "a", seen: { principal: "u1", roster: 5 } };
+  const direct: Action = { type: "direct", id: "a", seen: { principal: "u1", roster: "5" } };
   it.each<[string, Action[], string[]]>([
     ["current roster", [roster("u1", 5), direct], ["a"]],
     ["same roster", [roster("u1", 5), direct, roster("u1", 5)], ["a"]],
@@ -50,7 +50,7 @@ describe("unknown accounts store", () => {
   afterEach(resetUnknownAccounts);
 
   it("reset clears direct reads", () => {
-    noteRoster("u1", 1);
+    noteRoster("u1", "1");
     markDirect("a", seenNow());
     expect(directIds().has("a")).toBe(true);
     resetUnknownAccounts();
@@ -58,10 +58,32 @@ describe("unknown accounts store", () => {
   });
 
   it("a mark taken with seenNow holds until the roster changes", () => {
-    noteRoster("u1", 1);
+    noteRoster("u1", "1");
     markUnknown("a", seenNow());
     expect(unknownIds().has("a")).toBe(true);
-    noteRoster("u1", 2);
+    noteRoster("u1", "2");
     expect(unknownIds().has("a")).toBe(false);
+  });
+});
+
+describe("rosterKey", () => {
+  const dead: RosterRow = { id: "a", has_session: true, session_dead_at: "2026-11-27T10:00:00Z", is_active: true };
+  const live: RosterRow = { id: "b", has_session: true, session_dead_at: null, is_active: true };
+  it.each<[string, RosterRow[], RosterRow[], boolean]>([
+    ["same rows refetched keep the key", [dead, live], [{ ...dead }, { ...live }], true],
+    ["row order does not matter", [dead, live], [live, dead], true],
+    ["reconnect changes it", [dead, live], [{ ...dead, session_dead_at: null }, live], false],
+    ["session gained changes it", [{ ...live, has_session: false }], [live], false],
+    ["reactivated changes it", [{ ...live, is_active: false }], [live], false],
+    ["Creator added changes it", [live], [live, dead], false],
+  ])("%s", (_n, before, after, same) => {
+    expect(rosterKey(before) === rosterKey(after)).toBe(same);
+  });
+
+  it("a mark survives a refetch of the same roster", () => {
+    noteRoster("u1", rosterKey([dead, live]));
+    markUnknown("a", seenNow());
+    noteRoster("u1", rosterKey([{ ...live }, { ...dead }]));
+    expect(unknownIds().has("a")).toBe(true);
   });
 });

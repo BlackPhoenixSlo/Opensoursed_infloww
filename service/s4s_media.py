@@ -10,12 +10,12 @@ from urllib.parse import urlparse
 
 from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import Response
-from sqlalchemy import delete, or_, select, update
+from sqlalchemy import and_, delete, or_, select, update
 
 from agency_scope import agency_account_ids
 import automation_executor as ax
 from db.engine import get_session
-from db.models import S4SMedia, S4SPost, S4SProfile, S4SRequest, S4SSlot
+from db.models import S4SMedia, S4SPost, S4SProfile, S4SRequest, S4SSlot, ScheduledJob
 from s4s_common import _json_object, _owner_context, listed_to
 from side_effect_gate import branch_refusal
 
@@ -25,6 +25,7 @@ router = APIRouter(prefix="/admin/s4s", tags=["s4s"])
 
 MAX_MEDIA = 5
 LIVE = ("pending", "skipped", "accepted")
+TERMINAL_POST_JOBS = ("done", "error", "cancelled")
 _EXTS = {".jpg", ".jpeg", ".png", ".gif", ".webp", ".mp4", ".mov"}
 _DEFAULT_EXT = {"photo": ".jpg", "gif": ".mp4", "video": ".mp4"}
 
@@ -93,7 +94,13 @@ async def slot_vault_ids(s, slot: S4SSlot) -> list[int]:
 
 
 async def _pinned(s, now: datetime) -> set[int]:
-    live_slots = select(S4SSlot.request_id).where(S4SSlot.status.in_(("scheduled", "posting")))
+    terminal_job = select(ScheduledJob.id).where(
+        ScheduledJob.id == S4SSlot.job_id, ScheduledJob.status.in_(TERMINAL_POST_JOBS),
+    ).exists()
+    live_slots = select(S4SSlot.request_id).where(or_(
+        S4SSlot.status == "scheduled",
+        and_(S4SSlot.status == "posting", ~terminal_job),
+    ))
     rows = (await s.execute(
         select(S4SRequest.from_media_json, S4SRequest.to_media_json).where(
             or_(S4SRequest.from_media_json.is_not(None), S4SRequest.to_media_json.is_not(None)),

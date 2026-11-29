@@ -16,6 +16,7 @@ import time  # noqa: E402
 import urllib.error  # noqa: E402
 import urllib.request  # noqa: E402
 from pathlib import Path  # noqa: E402
+from datetime import UTC, datetime, timedelta
 
 SERVICE = Path(__file__).resolve().parents[1]
 DRIVER = SERVICE.parent / "deploy/fleet/tests"
@@ -293,11 +294,226 @@ def case_control_refuses_strangers_and_foreign_creators() -> None:
                            {"rows": [row, {**row, "id": 2, "account_id": NOVA_A, "platform": "fansly"},
                                      {**row, "id": 3, "agency_user_id": "ghost", "account_id": NOVA_A}, "junk"],
                             "pinned": []})
-        assert st == 200 and json.loads(raw) == {"filed": 0, "dropped": 0, "skipped": 4}, (st, raw)
+        assert st == 503 and json.loads(raw) == {"filed": 0, "dropped": 0, "skipped": 2, "deferred": 2}, (st, raw)
         st, _h, raw = _ask(ctl, "POST", "/fleet/notices", s02, {"rows": [{**row, "account_id": NOVA_A}]})
         assert st == 200 and json.loads(raw)["filed"] == 1, (st, raw)
-        assert _q(f.db["s01"], "SELECT account_id, dedupe_key FROM agency_notifications") == [
-            (NOVA_A, "cell:s02:1:2026-11-28T10:00:00")]
+        assert _q(f.db["s01"], "SELECT account_id FROM agency_notifications") == [(NOVA_A,)]
+
+
+def case_control_checks_current_notice_recipient_grants() -> None:
+    with _fleet("s01") as f:
+        ctl, db = f.port["s01"], f.db["s01"]
+        owner, _ = _owner(ctl, db)
+        with sqlite3.connect(db) as c:
+            c.execute("DELETE FROM user_accounts WHERE user_id = ? AND account_id = ?", (owner, NOVA_A))
+        row = {"id": 1, "agency_user_id": owner, "kind": "session_dead", "text": "Session expired",
+               "platform": "onlyfans", "account_id": NOVA_A, "created_at": "2026-11-28T10:00:00"}
+        auth = {"Authorization": f"Bearer {KEYS['s02']}"}
+        st, _, raw = _ask(ctl, "POST", "/fleet/notices", auth,
+                          {"rows": [row, {**row, "id": 2, "account_id": None, "platform": None}]})
+        assert st == 200 and json.loads(raw)["skipped"] == 2, (st, raw)
+        assert _q(db, "SELECT COUNT(*) FROM agency_notifications") == [(0,)]
+
+
+def case_notice_retries_when_control_placement_lags() -> None:
+    with _fleet("s01", "s02") as f:
+        data = f.port["s02"]
+        owner, _ = _owner(f.port["s01"], f.db["s01"])
+        _wait(lambda: _q(f.db["s02"], "SELECT COUNT(*) FROM user_accounts WHERE user_id = ?", (owner,)) == [(2,)],
+              60)
+        original = f.placement.read_text()
+        stale = json.loads(original)
+        stale["accounts"][f"onlyfans:{NOVA_A}"] = "s03"
+
+        def install(text):
+            tmp = f.placement.with_suffix(".tmp")
+            tmp.write_text(text)
+            tmp.replace(f.placement)
+
+        install(json.dumps(stale))
+        assert _drive(data, "dead", NOVA_A)["result"] is True
+        _wait(lambda: "bell notice(s) from s02" in _log(f, "s01"), 3 * TICK_S)
+        assert _q(f.db["s01"], "SELECT COUNT(*) FROM agency_notifications") == [(0,)]
+        install(original)
+        _wait(lambda: _q(f.db["s01"], "SELECT account_id FROM agency_notifications") == [(NOVA_A,)], 3 * TICK_S)
+
+
+def case_permanent_placement_lag_releases_later_batch() -> None:
+    with _fleet("s01") as f:
+        owner, _ = _owner(f.port["s01"], f.db["s01"])
+        f.extra["s02"]["DRILL_NOTICE_SHORT_BATCH"] = "1"
+        f.extra["s02"]["OI_ACCOUNTS"] += f",onlyfans:{NOVA_B}"
+        f.start("s02")
+        _wait(lambda: _q(f.db["s02"], "SELECT COUNT(*) FROM user_accounts WHERE user_id = ?", (owner,)) == [(2,)],
+              60)
+        assert _drive(f.port["s02"], "dead", NOVA_B)["result"] is True
+        assert _drive(f.port["s02"], "dead", NOVA_A)["result"] is True
+        _wait(lambda: _q(f.db["s01"], "SELECT account_id FROM agency_notifications") == [(NOVA_A,)], 10)
+        assert _log(f, "s02").count("advancing past bell notice rows [1]") == 1
+
+
+async def case_deferral_bound_survives_control_timeouts() -> None:
+    import asyncio
+    from types import SimpleNamespace
+
+    import httpx
+
+    import cell_mode
+    import cell_notices
+
+    at = datetime.now(UTC).replace(tzinfo=None)
+    rows = [SimpleNamespace(id=i, agency_user_id="u", kind="session_dead", text="x", account_id=NOVA_A,
+                            employee_id=None, data_json=None, dedupe_key=None, created_at=at) for i in (1, 2)]
+    posts: list[list[int]] = []
+
+    def control(request: httpx.Request) -> httpx.Response:
+        ids = [r["id"] for r in json.loads(request.content)["rows"]]
+        posts.append(ids)
+        if ids != [1]:
+            return httpx.Response(200, json={})
+        if len(posts) % 2:
+            return httpx.Response(503, headers={cell_notices.DEFERRED_HEADER: "1"})
+        raise httpx.ConnectTimeout("control slow", request=request)
+
+    async def outbox(after, _anchor):
+        return after, [r for r in rows if r.id > after][:1], [], None
+
+    client = httpx.AsyncClient
+    saved = cell_notices._outbox, cell_mode._owned_platforms, cell_notices.TICK_S, cell_notices.MAX_DEFERRAL_S
+    cell_notices._outbox, cell_mode._owned_platforms = outbox, lambda: {NOVA_A: "onlyfans"}
+    cell_notices.TICK_S, cell_notices.MAX_DEFERRAL_S = 0.01, 0.3
+    httpx.AsyncClient = lambda **kw: client(transport=httpx.MockTransport(control), **kw)
+    os.environ["OI_CELL_CONTROL_URL"] = "http://control.invalid"
+    task = asyncio.create_task(cell_notices.forward_forever())
+    try:
+        deadline = time.monotonic() + 5
+        while [2] not in posts and time.monotonic() < deadline:
+            await asyncio.sleep(0.02)
+        assert [2] in posts and posts.count([1]) >= 4, posts[-6:]
+    finally:
+        task.cancel()
+        httpx.AsyncClient = client
+        cell_notices._outbox, cell_mode._owned_platforms, cell_notices.TICK_S, cell_notices.MAX_DEFERRAL_S = saved
+        del os.environ["OI_CELL_CONTROL_URL"]
+
+
+async def case_placement_unavailable_keeps_notice_cursor() -> None:
+    import asyncio
+    from types import SimpleNamespace
+    from unittest.mock import patch
+
+    import httpx
+    from fastapi import FastAPI
+
+    import cell_mode
+    import cell_notices
+
+    app = FastAPI()
+    app.include_router(cell_notices.router)
+    row = SimpleNamespace(id=1, agency_user_id="u", kind="session_dead", text="x", account_id=NOVA_A,
+                          employee_id=None, data_json=None, dedupe_key=None, created_at=datetime.now(UTC))
+    cursors = []
+    responses = []
+    now = 0
+
+    async def outbox(after, _anchor):
+        cursors.append(after)
+        return after, [] if after else [row], [], None
+
+    async def sleep(_delay):
+        nonlocal now
+        if len(cursors) == 3:
+            raise asyncio.CancelledError
+        now += cell_notices.MAX_DEFERRAL_S + 1
+
+    async def capture(response):
+        responses.append((response.status_code, response.headers.get(cell_notices.DEFERRED_HEADER)))
+
+    client = httpx.AsyncClient
+    key = KEYS["s02"]
+    env = {"OI_CELL_CONTROL_URL": "http://control.invalid", "OI_CELL_COPY_KEY": key,
+           "OI_CELL_COPY_KEYS": f"s02:{hashlib.sha256(key.encode()).hexdigest()}"}
+    with (patch.dict(os.environ, env),
+          patch.object(cell_mode, "read_placement", side_effect=OSError("Placement unavailable")),
+          patch.object(cell_mode, "_owned_platforms", return_value={NOVA_A: "onlyfans"}),
+          patch.object(cell_notices, "_outbox", outbox),
+          patch.object(cell_notices, "time", SimpleNamespace(monotonic=lambda: now)),
+          patch.object(cell_notices, "asyncio", SimpleNamespace(sleep=sleep, CancelledError=asyncio.CancelledError)),
+          patch.object(httpx, "AsyncClient", side_effect=lambda **kw: client(
+              transport=httpx.ASGITransport(app=app), event_hooks={"response": [capture]}, **kw)),
+          contextlib.suppress(asyncio.CancelledError)):
+        await cell_notices.forward_forever()
+
+    assert (responses, cursors) == ([(503, None)] * 3, [0, 0, 0]), (responses, cursors)
+
+
+def case_accountless_notice_stays_on_cell() -> None:
+    with _fleet("s01", "s02") as f:
+        owner, _ = _owner(f.port["s01"], f.db["s01"])
+        _wait(lambda: _q(f.db["s02"], "SELECT COUNT(*) FROM user_accounts WHERE user_id = ?", (owner,)) == [(2,)],
+              60)
+        with sqlite3.connect(f.db["s02"]) as db:
+            db.executemany("INSERT INTO agency_notifications (agency_user_id, kind, text, account_id, created_at)"
+                           " VALUES (?, 'session_dead', 'test', ?, ?)",
+                           [(owner, aid, datetime.now(UTC).replace(tzinfo=None).isoformat(" ")) for aid in (None, NOVA_A)])
+        _wait(lambda: _q(f.db["s01"], "SELECT account_id FROM agency_notifications") == [(NOVA_A,)], 3 * TICK_S)
+        assert "bell notice(s) from s02 refused" not in _log(f, "s01")
+        assert _q(f.db["s02"], "SELECT COUNT(*) FROM agency_notifications WHERE account_id IS NULL") == [(1,)]
+
+
+async def case_outbox_replays_anchor_reused_during_batch_read() -> None:
+    from sqlalchemy import event
+
+    from cell_notices import _outbox
+    from db.engine import engine
+
+    path = _harness.DB_PATH
+    new = datetime.now(UTC).replace(tzinfo=None)
+    old = new - timedelta(minutes=1)
+    with sqlite3.connect(path) as db:
+        db.execute("PRAGMA journal_mode=WAL")
+        db.execute("CREATE TABLE agency_notifications (id INTEGER PRIMARY KEY, agency_user_id, kind, text,"
+                   "account_id, employee_id, data_json, dedupe_key, created_at, read_at, dismissed_at)")
+        db.execute("INSERT INTO agency_notifications (kind, account_id, created_at) VALUES ('consent_required', ?, ?)",
+                   (NOVA_A, old.isoformat(" ")))
+
+    changed = False
+
+    def replace_anchor(conn, cursor, statement, parameters, context, executemany):
+        nonlocal changed
+        if changed or "ORDER BY agency_notifications.id" not in statement:
+            return
+        changed = True
+        with sqlite3.connect(path, timeout=1) as db:
+            db.execute("DELETE FROM agency_notifications")
+            db.executemany("INSERT INTO agency_notifications (kind, account_id, created_at) VALUES ('session_dead', ?, ?)",
+                           [(NOVA_A, new.isoformat(" "))] * 2)
+
+    event.listen(engine.sync_engine, "before_cursor_execute", replace_anchor)
+    try:
+        after, rows, _, next_anchor = await _outbox(1, (1, old.isoformat(" ")))
+        assert changed and after == 0 and [r.id for r in rows] == [1, 2], (after, [r.id for r in rows])
+        assert next_anchor == (2, new.isoformat(" "))
+    finally:
+        event.remove(engine.sync_engine, "before_cursor_execute", replace_anchor)
+        await engine.dispose()
+        path.unlink()
+
+
+def case_notice_replay_after_carve_dedupes() -> None:
+    with _fleet("s01") as f:
+        ctl, db = f.port["s01"], f.db["s01"]
+        owner, _ = _owner(ctl, db)
+        row = {"id": 1, "agency_user_id": owner, "kind": "session_dead", "text": "Session expired",
+               "platform": "onlyfans", "account_id": NOVA_A, "created_at": "2026-11-28T10:00:00"}
+        placement = json.loads(f.placement.read_text())
+        for cell, expected in (("s02", 1), ("s03", 0)):
+            placement["accounts"][f"onlyfans:{NOVA_A}"] = cell
+            f.placement.write_text(json.dumps(placement))
+            st, _, raw = _ask(ctl, "POST", "/fleet/notices", {"Authorization": f"Bearer {KEYS[cell]}"},
+                              {"rows": [row]})
+            assert st == 200 and json.loads(raw)["filed"] == expected, (st, raw)
+        assert _q(db, "SELECT COUNT(*) FROM agency_notifications") == [(1,)]
 
 
 def case_env_unset_bell_stays_local() -> None:

@@ -18,6 +18,7 @@ from s4s_api import live_posting
 from s4s_media import MediaMissing, fetch_to, partner_media_refusal, prune, slot_vault_ids
 from s4s_requests_api import _linked
 from s4s_schedule_api import claim_slot, move_slot
+from platforms import unknown_refusal
 from side_effect_gate import branch_refusal
 from tenant_keys import owners_of
 
@@ -107,11 +108,13 @@ async def _fail(slot: S4SSlot, reason: str, agency: str | None) -> None:
 
 
 async def _media_refusal(account_id: str, slot_id: int | None) -> dict | None:
-    if slot_id is None or branch_refusal(str(account_id), "create_post", "media") is None:
+    if reason := unknown_refusal(account_id):
+        return {"status": "skipped", "reason": reason, "slot_id": slot_id}
+    if slot_id is None or branch_refusal(account_id, "create_post", "media") is None:
         return None
     async with get_session() as s:
         slot = await s.get(S4SSlot, slot_id)
-        if slot is None or slot.poster_account_id != str(account_id) or slot.status in DONE:
+        if slot is None or slot.poster_account_id != str(account_id) or slot.status in DONE or slot.status == "posting":
             return None
         req = await s.get(S4SRequest, slot.request_id)
         if req is None or (reason := partner_media_refusal(req, slot.poster_account_id)) is None:

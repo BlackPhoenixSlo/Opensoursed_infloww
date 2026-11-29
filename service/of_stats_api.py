@@ -328,9 +328,9 @@ async def admin_stats_referrals(
     scoped, _ = _stats_scope_ids(account_id)
     metas = account_registry.list_accounts()
     live = {m["id"] for m in metas if m.get("has_session")}
-    ids = [a for a in (scoped if scoped is not None else [m["id"] for m in metas]) if a in live]
-    lacking = [a for a in ids if platforms.Lack.REFERRALS in platforms.for_account(a).lacks]
-    ids = [a for a in ids if a not in lacking]
+    scoped_ids = scoped if scoped is not None else [m["id"] for m in metas]
+    lacking = [a for a in scoped_ids if platforms.Lack.REFERRALS in platforms.for_account(a).lacks]
+    ids = [a for a in scoped_ids if a in live and a not in lacking]
     off = await account_health.deactivated_ids()
     start, end = f"{from_} 00:00:00", f"{to} 23:59:59"
 

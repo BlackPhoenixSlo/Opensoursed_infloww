@@ -7,6 +7,8 @@ import json  # noqa: E402
 import logging  # noqa: E402
 import os
 import sqlite3  # noqa: E402
+import subprocess
+import sys
 import tempfile  # noqa: E402
 import threading  # noqa: E402
 import time  # noqa: E402
@@ -72,6 +74,15 @@ def _doc(path: str, have: dict | None = None) -> dict:
 def _copied_state(path: str) -> dict:
     with contextlib.closing(_db(path)) as db:
         return {t: db.execute(f'SELECT * FROM "{t}" ORDER BY 1').fetchall() for t in ac.COPIED}
+
+
+def case_isolated_agency_copy_epoch_bump() -> None:
+    path = _fresh("isolated-epoch", "control")
+    before = _ver(path)[0]
+    result = subprocess.run([sys.executable, "-I", ac.__file__, "--bump-epoch", path],
+                            capture_output=True, text=True, timeout=30)
+    assert result.returncode == 0, result.stderr
+    assert _ver(path)[0] > before
 
 
 def case_allowlist_covers_every_column_and_no_secret() -> None:
@@ -244,20 +255,21 @@ def case_tracker_key_stays_on_control() -> None:
 
     ctl = _seeded_control("ctl-llm-keys")
     with contextlib.closing(_db(ctl)) as db:
+        db.execute("DROP TABLE IF EXISTS agency_copy_policy")
         db.executemany("INSERT INTO user_llm_keys (user_id, provider, api_key, updated_at) VALUES ('u1', ?, ?,"
                        " '2026-01-01')", [("deepseek", "sk-ds"), ("typesafe", "ts-key"), ("leak_tracker", "lt-key")])
     llm = [("deepseek", "sk-ds"), ("typesafe", "ts-key")]
-    for fmt, doc in (("f1", lambda: _doc(ctl)), ("f2", lambda: _doc2(ac.read_snapshot(ctl)))):
-        cell = _fresh(f"cell-llm-keys-{fmt}", "data")
-        assert ac.apply(cell, doc())["applied"]
-        assert _keys(cell) == llm, (fmt, _keys(cell))
-
     old = _fresh("cell-llm-keys-old", "data")
-    with patch.dict(ac.CONTROL_ONLY_ROWS, {}, clear=True):
-        ac.apply(old, _doc2(ac.read_snapshot(ctl)))
+    with patch.dict(ac.CONTROL_ONLY_ROWS, clear=True):
+        before = ac.read_snapshot(ctl)
+    ac.apply(old, _doc2(before))
     assert ("leak_tracker", "lt-key") in _keys(old)
-    with contextlib.closing(_db(ctl)) as db:
-        db.execute("UPDATE employees SET display_name = 'Anna' WHERE id = 7")
+
+    oldver = _ver(ctl)
+    ac.install(f"sqlite:///{ctl}", "control")
+    assert _ver(ctl) == (oldver[0], oldver[1] + 1, oldver[2])
+    ac.install(f"sqlite:///{ctl}", "control")
+    assert _ver(ctl) == (oldver[0], oldver[1] + 1, oldver[2])
     snap = ac.read_snapshot(ctl)
     res = ac.apply(old, _doc2(snap, ac.meta_at(old)["section_sha"]))
     assert res["root_ok"] and "user_llm_keys" in res["changed"], res
@@ -265,6 +277,11 @@ def case_tracker_key_stays_on_control() -> None:
     assert ac.confirm(old, _doc2(snap, snap["shas2"])), "filtered copy left a root mismatch"
     assert ac.apply(old, _doc2(snap), repair=True)["root_ok"]
     assert not ac.meta_at(old)["repair_needed"] and _keys(old) == llm
+
+    for fmt, doc in (("f1", lambda: _doc(ctl)), ("f2", lambda: _doc2(snap))):
+        cell = _fresh(f"cell-llm-keys-{fmt}", "data")
+        assert ac.apply(cell, doc())["applied"]
+        assert _keys(cell) == llm, (fmt, _keys(cell))
 
 
 _TEXT = {"recent_events": "[]", "family_names": "[]", "pets": "[]", "tags": "[]", "custom_fields": "{}"}

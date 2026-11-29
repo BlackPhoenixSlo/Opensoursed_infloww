@@ -67,7 +67,10 @@ beforeEach(() => {
   scopeAccount = null;
   window.history.replaceState({}, "", "/creators/leaks");
 });
-afterEach(() => cleanup());
+afterEach(() => {
+  cleanup();
+  vi.useRealTimers();
+});
 
 describe("/creators/leaks", () => {
   it("shows the owner the setup card when no key is stored", async () => {
@@ -301,6 +304,7 @@ describe("/creators/leaks", () => {
   });
 
   it("a stale copy shows the banner and each row's last checked time", async () => {
+    vi.useFakeTimers({ toFake: ["Date"], now: new Date("2026-11-27T12:00:00Z") });
     serve(setup({ key: "set" }), { "/admin/leaks/roster": { ...MERGED, stale: true } });
     renderWithProviders(<Page />);
     expect((await screen.findByRole("status")).textContent).toBe("The removal service is not reachable. Showing the last good copy.");
@@ -740,6 +744,7 @@ describe("/creators/leaks lists the Leaks", () => {
   });
 
   it("the drill-in shows the header and the pills explain themselves, and seeded Leaks never read new", async () => {
+    vi.useFakeTimers({ toFake: ["Date"], now: new Date("2026-11-28T12:00:00Z") });
     serve(setup({ key: "set" }), { "/admin/leaks/roster": MERGED, "/admin/leaks/watches/acc-a": drill(CREATOR_LEAKS) });
     renderWithProviders(<Page />);
     const pane = await pick("Creator A");

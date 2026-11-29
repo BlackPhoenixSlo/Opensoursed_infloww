@@ -5,6 +5,7 @@ _harness.bootstrap()
 
 import asyncio  # noqa: E402
 import json  # noqa: E402
+from unittest.mock import patch  # noqa: E402
 from datetime import datetime, timedelta  # noqa: E402
 
 from sqlalchemy import delete, select, update  # noqa: E402
@@ -445,6 +446,19 @@ def case_accept_refuses_501_when_either_poster_cannot_post_the_partners_media_an
         assert accept_state(req["id"]) == before == (("pending", None), *before[1:]), label
         assert not rows(S4SSlot, request_id=req["id"]), label
         assert act(OWNER_A, req["id"], "cancel").status_code == 200, label
+
+
+def case_text_only_accept_refuses_either_unknown_poster():
+    req = sent(OWNER_A, A, B, day(66, 9))
+    with_media(req["id"], from_media=False, to_media=False)
+    before = accept_state(req["id"])
+    real = accounts.get_platform
+    for aid in (A, B):
+        with patch.object(accounts, "get_platform", lambda key: "unknown-s4s" if key == aid else real(key)):
+            r = act(OWNER_B, req["id"], "accept")
+        assert (r.status_code, r.json().get("detail")) == (501, "platform_unknown:unknown-s4s"), r.text
+        assert accept_state(req["id"]) == before
+    assert act(OWNER_A, req["id"], "cancel").status_code == 200
 
 
 def case_accept_with_text_only_snapshots_or_only_the_fansly_posters_own_media_books_both_slots():

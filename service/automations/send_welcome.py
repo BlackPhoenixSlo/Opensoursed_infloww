@@ -24,7 +24,7 @@ import smart_message_extras as extras
 from attribution import write_outbound_attribution
 from audiences import contact_guard_excludes, resolve_window_hours
 from automation_registry import register
-from side_effect_gate import PLATFORM_LACKS_PREFIX, burst_refusal, burst_run_reason
+from side_effect_gate import burst_refusal, burst_run_reason
 from ._knobs import bool_knob, test_mode
 from ._send_failure import revive_outcome, send_dropping_bad_media, skip_unreachable_fan
 from ._skiplist import load_hard_skip_ids
@@ -624,9 +624,7 @@ async def _source_subs(client, payload: dict, *, limit: int,
         return [{"id": int(test_fan), "username": nm or None, "name": nm or None}]
     subs: list[dict] = []
     for kind in ("followed", "subscribed") if follows else ("subscribed",):
-        seen = {s["id"] for s in subs}
-        subs.extend(s for s in await _read_typed(client, kind, limit=limit, delay=delay)
-                    if s["id"] not in seen)
+        subs.extend(await _read_typed(client, kind, limit=limit, delay=delay))
     return subs
 
 
@@ -704,7 +702,7 @@ async def _candidates(account_id: str, client, payload: dict, *,
                 account_id, pending, kind="send_welcome", policy=_pol)))
 
     decisions = decide(reads)
-    return _Candidates(len(subs), send_welcome_decide.welcomes(decisions),
+    return _Candidates(len({s["id"] for s in subs}), send_welcome_decide.welcomes(decisions),
                        send_welcome_decide.skip_counts(decisions))
 
 
@@ -789,8 +787,8 @@ def _run_stats(ctx: _RunCtx, cands: _Candidates, *, after_of_welcome: bool,
 async def run(account_id: str, payload: dict, *, run_id: int) -> dict:
     payload = payload or {}
     after_of_welcome = bool_knob(payload, "after_of_welcome", False)
-    if after_of_welcome and platforms.refusal_for_account(account_id, "my_settings"):
-        return {"status": "skipped", "reason": f"{PLATFORM_LACKS_PREFIX}my_settings", "welcomes_sent": 0}
+    if after_of_welcome and (reason := platforms.lacks_reason(account_id, "my_settings")):
+        return {"status": "skipped", "reason": reason, "welcomes_sent": 0}
     if isinstance(payload.get("follow_up"), dict):
         return await run_follow_up(account_id, "send_welcome", payload["follow_up"],
                                    attribution_kind="welcome")

@@ -124,15 +124,17 @@ def paused() -> bool:
             doc = json.loads(fh.read())
         until, named = doc["until"], doc["box"]
     except (OSError, ValueError, TypeError, KeyError):
-        return not _file_store()
-    return ((not box or named != box or not isinstance(until, (int, float)) or isinstance(until, bool)
-             or until <= time.time()) and not _file_store())
+        invalid = True
+    else:
+        invalid = (not box or named != box or not isinstance(until, (int, float)) or isinstance(until, bool)
+                   or until <= time.time())
+    return invalid and not _file_store()
 
 
 def _file_store() -> bool:
+    from cell_mode import read_placement
     try:
-        with open(os.environ["OI_CELL_MAP"], "rb") as fh:
-            doc = json.loads(fh.read())
+        doc = read_placement()
     except (KeyError, OSError, ValueError):
         return False
     return isinstance(doc, dict) and doc.get("store") == "file"

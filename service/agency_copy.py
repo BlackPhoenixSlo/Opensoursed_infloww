@@ -19,12 +19,16 @@ from typing import Annotated, Any
 from fastapi import APIRouter, Header, Query
 from fastapi.responses import JSONResponse, Response
 
-from tenant_keys import NON_LLM_PROVIDERS
-
 log = logging.getLogger(__name__)
 
 FORMAT = 1
 FORMAT2 = 2
+COPY_POLICY = 1
+# Failover runs `python -I agency_copy.py --bump-epoch`; -I drops the script dir, so sibling imports would fail there.
+if __name__ != "__main__":
+    from tenant_key_providers import NON_LLM_PROVIDERS
+
+    CONTROL_ONLY_ROWS = {"user_llm_keys": ("provider", NON_LLM_PROVIDERS)}
 HOLD_S = 25.0
 _TICK_S = 0.1
 
@@ -56,7 +60,6 @@ FIELDS: dict[str, tuple[str, ...]] = {
     "runtime_switches": ("name", "value_json", "updated_by", "updated_at"),
 }
 COPIED = tuple(FIELDS)
-CONTROL_ONLY_ROWS = {"user_llm_keys": ("provider", frozenset(NON_LLM_PROVIDERS))}
 SECRET = frozenset({"password", "totp_secret", "totp_enabled_at", "totp_recovery", "totp_last_step"})
 LOCAL = {"users": ("last_seen_at",), "chatters": ("last_seen_at",), "owner_tokens": ("last_used_at",)}
 # NOT NULL columns a Cell never receives, filled only when a row is first inserted; '!' is never a valid hash.
@@ -266,6 +269,9 @@ def install(sync_url: str, role: str) -> dict[str, int]:
             if role == "control":
                 db.execute("CREATE TABLE IF NOT EXISTS agency_copy_version (epoch INTEGER NOT NULL,"
                            " version INTEGER NOT NULL, grant_gen INTEGER NOT NULL)")
+                db.execute("CREATE TABLE IF NOT EXISTS agency_copy_policy (revision INTEGER PRIMARY KEY)")
+                if db.execute("INSERT OR IGNORE INTO agency_copy_policy VALUES (?)", (COPY_POLICY,)).rowcount:
+                    db.execute("UPDATE agency_copy_version SET version = version + 1")
                 db.execute("INSERT INTO agency_copy_version SELECT ?, 1, 1"
                            " WHERE NOT EXISTS (SELECT 1 FROM agency_copy_version)", (int(time.time()),))
                 _floor_tables(db)
@@ -350,8 +356,8 @@ def read_snapshot(path: str) -> dict[str, Any]:
                 rows = [dict(zip(cols, r)) for r in db.execute(
                     f'SELECT {", ".join(chr(34) + c + chr(34) for c in cols)} FROM "{t}" ORDER BY {order}')]
                 if t in CONTROL_ONLY_ROWS:
-                    col, kept = CONTROL_ONLY_ROWS[t]
-                    rows = [r for r in rows if r[col] not in kept]
+                    column, control_only = CONTROL_ONLY_ROWS[t]
+                    rows = [r for r in rows if r[column] not in control_only]
                 for r in rows:
                     if any(isinstance(v, bytes) for v in r.values()):
                         raise ValueError(f"{t}: binary value, not copyable")

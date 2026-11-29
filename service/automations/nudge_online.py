@@ -17,7 +17,7 @@ from db.models import (
     AccountAiConfig, AutomationRule, Blacklist, Fan, FanLease, Message, NudgeState,
     SkipList, Transaction, WelcomeSent,
 )
-from side_effect_gate import live_check, live_check_fan, live_check_gated, live_check_ungranted
+from side_effect_gate import live_check_fan, live_check_ungranted
 from . import welcome_compose
 from ._fan_notes import substitute_placeholders
 from ._knobs import bool_knob
@@ -470,7 +470,6 @@ async def run(account_id: str, payload: dict, *, run_id: int) -> dict:
 
     if reason := live_check_ungranted(account_id, KIND):
         return {"online": 0, "enqueued": 0, "reason": reason}
-    gated = live_check_gated(account_id, KIND)
     client = await asyncio.to_thread(ax._make_client, account_id)
     try:
         online = await asyncio.to_thread(lambda: client.iter_online_subscribers(max_fans=limit))
@@ -479,6 +478,7 @@ async def run(account_id: str, payload: dict, *, run_id: int) -> dict:
             return {"online": 0, "enqueued": 0, "reason": reason}
         raise
 
+    refused = None
     online_objs: dict[int, dict] = {}
     for f in (online or []):
         if not isinstance(f, dict):
@@ -487,8 +487,12 @@ async def run(account_id: str, payload: dict, *, run_id: int) -> dict:
             fid = int(f.get("id"))
         except (TypeError, ValueError):
             continue
-        if not (gated and live_check(account_id, KIND, frozenset({str(fid)}))):
+        if reason := live_check_fan(account_id, KIND, fid):
+            refused = reason
+        else:
             online_objs.setdefault(fid, f)
+    if refused is not None and not online_objs:
+        return {"online": 0, "enqueued": 0, "reason": refused}
     online_ids = list(online_objs.keys())
     now = datetime.utcnow()
 
