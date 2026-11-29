@@ -158,28 +158,41 @@ async def run(account_id: str, payload: dict, *, run_id: int) -> dict:
     return out
 
 
-async def mass_gate(account_id: str, args: dict) -> tuple[dict | None, AudiencePolicy]:
-    import audience_include as _audiences
-    audience_pol = await _audiences.automation_audience(account_id)
-    fansly = side_effect_gate.broadcast_gated(account_id)
-    if fansly:
-        if reason := side_effect_gate.broadcast_refusal(account_id, args, audience_pol,
-                                                       method="send_mass_message"):
-            return {"status": "skipped", "reason": reason}, audience_pol
-        if halt := _audiences.halt_reason(audience_pol):
-            return {"status": "error", "reason": f"audience_halt:{halt}"}, audience_pol
-    if (not side_effect_gate.live_check_targets(account_id, "send_mass_message") if fansly
-            else platforms.refusal_for_account(account_id, "send_mass_message")):
-        return {"status": "skipped", "reason": f"{PLATFORM_LACKS_PREFIX}send_mass_message"}, audience_pol
-    return None, audience_pol
+async def mass_gate(account_id: str, args: dict) -> dict | None:
+    method = "send_mass_message"
+    if not side_effect_gate.broadcast_gated(account_id):
+        if platforms.refusal_for_account(account_id, method):
+            return {"status": "skipped", "reason": f"{PLATFORM_LACKS_PREFIX}{method}"}
+        return None
+    if reason := side_effect_gate.broadcast_refusal(account_id, args, None, method=method):
+        return {"status": "skipped", "reason": reason}
+    if reason := side_effect_gate.live_check_ungranted(account_id, method):
+        return {"status": "skipped", "reason": reason}
+    if "mass" in await asyncio.to_thread(send_ops.held_targets, account_id):
+        return {"status": "skipped", "reason": "fan_held"}
+    return None
+
+
+def mass_audience_refusal(args: dict, policy: AudiencePolicy) -> dict | None:
+    from audience_include import halt_reason
+
+    method = "send_mass_message"
+    if reason := side_effect_gate.broadcast_branch_refusal(args, policy, method=method):
+        return {"status": "skipped", "reason": reason}
+    if halt := halt_reason(policy):
+        return {"status": "error", "reason": f"audience_halt:{halt}"}
+    return None
 
 
 async def _run(account_id: str, payload: dict, *, run_id: int) -> dict:
     import audience_include as _audiences
-    refused, audience_pol = await mass_gate(account_id, payload)
-    if refused:
+    if refused := await mass_gate(account_id, payload):
         return refused
     fansly = side_effect_gate.broadcast_gated(account_id)
+    if fansly:
+        audience_pol = await _audiences.automation_audience(account_id)
+        if refused := mass_audience_refusal(payload, audience_pol):
+            return refused
     attr_kind = str(payload.get("automation_kind") or "send_mass_message")
     attr_ref = payload.get("automation_ref")
 
@@ -210,20 +223,24 @@ async def _run(account_id: str, payload: dict, *, run_id: int) -> dict:
     dry = smd.is_dry_run(payload)
     if dry:
         excluded = [*excluded, *sorted(await _pending_send_ids_but_dry(account_id))]
-    resolved = await resolve_mass_audience(
-        account_id,
-        included_users=included,
-        excluded_users=excluded,
-        recent_chat_hours=payload.get("recent_chat_hours"),
-        recent_chat_limit=payload.get("recent_chat_limit"),
-        exclude_replied_hours=out_h or None,
-        exclude_inbound_hours=in_h or None,
-        exclude_last_chat_hours=payload.get("exclude_last_chat_hours"),
-        exclude_funnel_responders=funnel.id if funnel else None,
-        unread_limit=payload.get("unread_limit"),
-        exclude_list_name=MASSDMEXCLUDE_LIST,
-        exclude_pending_sends=not dry,
-    )
+
+    async def resolve() -> dict:
+        return await resolve_mass_audience(
+            account_id,
+            included_users=included,
+            excluded_users=excluded,
+            recent_chat_hours=payload.get("recent_chat_hours"),
+            recent_chat_limit=payload.get("recent_chat_limit"),
+            exclude_replied_hours=out_h or None,
+            exclude_inbound_hours=in_h or None,
+            exclude_last_chat_hours=payload.get("exclude_last_chat_hours"),
+            exclude_funnel_responders=funnel.id if funnel else None,
+            unread_limit=payload.get("unread_limit"),
+            exclude_list_name=MASSDMEXCLUDE_LIST,
+            exclude_pending_sends=not dry,
+        )
+
+    resolved = await resolve()
 
     p = smd.plan(payload, funnel=funnel, resolved=resolved,
                  list_ids=list_ids, opener_media=opener_media)
@@ -255,13 +272,15 @@ async def _run(account_id: str, payload: dict, *, run_id: int) -> dict:
     client = await asyncio.to_thread(ax._make_client, account_id)
     is_list_audience = p.is_list_audience
 
-    def _reread() -> str | None:
-        return side_effect_gate.broadcast_reread(client, account_id, p.user_lists[0], p.excl_set,
+    def _reread(excluded) -> str | None:
+        return side_effect_gate.broadcast_reread(client, account_id, p.user_lists[0], excluded,
                                                  method="send_mass_message")
-    if fansly and (reason := await asyncio.to_thread(_reread)):
+    if fansly and (reason := await asyncio.to_thread(_reread, p.excl_set)):
         return {"status": "skipped", "reason": reason}
 
     audience_stats: dict = {}
+    if not fansly:
+        audience_pol = await _audiences.automation_audience(account_id)
     if audience_pol.mode != "off" and p.recipients:
         p = replace(p, recipients=await _audiences.filter_candidates(
             account_id, p.recipients, kind="send_mass_message",
@@ -357,13 +376,17 @@ async def _run(account_id: str, payload: dict, *, run_id: int) -> dict:
                 mass_run_id = int(mr.id)
 
         async def _before_write() -> None:
-            if fansly and (reason := await asyncio.to_thread(_reread)):
+            if fansly and (reason := await asyncio.to_thread(_reread, p.excl_set)):
                 raise AudienceRefusal(reason)
             await _mint()
 
+        if fansly:
+            before_broadcast = side_effect_gate.before_broadcast(
+                client, account_id, p.user_lists[0], resolve, method="send_mass_message")
+
         def _send():
             if fansly:
-                audience = dict(_before_broadcast=lambda _group_id: _reread())
+                audience = dict(_before_broadcast=before_broadcast)
             else:
                 audience = dict(included_users=p.recipients, excluded_users=sorted(p.excl_set),
                                 excluded_user_lists=list(p.excluded_user_lists))
@@ -378,9 +401,12 @@ async def _run(account_id: str, payload: dict, *, run_id: int) -> dict:
                 claim = await asyncio.to_thread(send_ops.automated_begin, account_id, op_kind, "mass", op_anchor,
                                                 body=body, ledger=True)
             except send_ops.SendRefused as e:
-                if e.detail.get("error") != "capability":
-                    raise
-                return {"status": "skipped", "reason": f"{PLATFORM_LACKS_PREFIX}send_mass_message"}
+                reason = send_ops.refusal_reason(e)
+                if reason == "capability":
+                    return {"status": "skipped", "reason": f"{PLATFORM_LACKS_PREFIX}send_mass_message"}
+                if send_ops.skip_fan(e, reason=reason):
+                    return {"status": "skipped", "reason": "fan_held"}
+                raise
             if isinstance(claim, send_ops.Sent):
                 return {"replayed": True, "result": claim.result}
             write, paced = (lambda: claim.wire(_send)), {"tries": 1}

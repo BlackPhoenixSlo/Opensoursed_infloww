@@ -14,12 +14,12 @@ from automations import send_marker_store as smst
 from isotime import iso_z, parse_iso
 from permissions import COMPOSER_PAGE, RESOLVE_SEND, UNCONFIRMED_SENDS, opt_in_refusal, require_opt_in_page, route_refusal
 from send_ops import cells
+from side_effect_gate import broadcast_gated
 
 _AUTO_FUNNEL = "/growth/auto-funnel"
 _SENDERS = {"funnel": rmf, "followup": sf}
 
 router = APIRouter()
-cell_router = APIRouter()
 
 
 async def _guard(account_id: str) -> None:
@@ -33,13 +33,13 @@ def _row_state(marker, now: datetime) -> str:
     return smd.marker_state(marker.sending_at, marker.unconfirmed_at, smd.BOOT_TS, now)
 
 
-def _op_rows(account_id: str) -> list[dict[str, Any]]:
+def _op_rows(account_id: str, *, mass_only: bool = False) -> list[dict[str, Any]]:
     import send_ops
     return [{"kind": r["kind"], "op_id": r["op_id"], "fan_id": r["target"],
              "since": iso_z(parse_iso(r["created_at"])), "updated_at": r["updated_at"],
              "state": smd.UNCONFIRMED, "retry_allowed": False,
              "link": "queue" if r["kind"] in send_ops.QUEUE else "chat"}
-            for r in send_ops.uncertain(account_id)]
+            for r in send_ops.uncertain(account_id, mass_only=mass_only)]
 
 
 async def _hint(account_id: str, m: dict) -> dict | None:
@@ -64,19 +64,23 @@ async def _marked_rows(account_id: str) -> list[dict[str, Any]]:
 
 @router.get(UNCONFIRMED_SENDS)
 async def list_unconfirmed_sends(account_id: str = Query(...)) -> dict[str, Any]:
-    if not cells():
-        await _guard(account_id)
-        return {"rows": await _marked_rows(account_id)}
     assert_account_owned(account_id)
+    in_cells = cells()
+    if not in_cells and not broadcast_gated(account_id):
+        await require_opt_in_page(_AUTO_FUNNEL, account_id)
+        return {"rows": await _marked_rows(account_id)}
     legacy_denied = await opt_in_refusal((_AUTO_FUNNEL,), account_id)
     composer_denied, _ = await route_refusal((COMPOSER_PAGE,), "GET", UNCONFIRMED_SENDS, [account_id])
     if legacy_denied is not None and composer_denied is not None:
         raise composer_denied
     rows = []
     if legacy_denied is None:
-        rows.extend({**r, "retry_allowed": False} for r in await _marked_rows(account_id))
+        marked = await _marked_rows(account_id)
+        rows.extend([{**r, "retry_allowed": False} for r in marked] if in_cells else marked)
     if composer_denied is None:
-        rows.extend(_op_rows(account_id))
+        rows.extend(_op_rows(account_id, mass_only=not in_cells))
+    if not in_cells:
+        return {"rows": rows}
     import cell_hold
     import cell_mode
     from starlette.concurrency import run_in_threadpool
@@ -168,16 +172,24 @@ class ResolveBody(BaseModel):
     outcome: Literal["was_sent", "not_sent"]
 
 
-@cell_router.post(RESOLVE_SEND)
+@router.post(RESOLVE_SEND)
 async def resolve_unconfirmed_send(account_id: str = Query(...),
                                    body: ResolveBody = Body(...)) -> dict[str, Any]:
     assert_account_owned(account_id)
     import send_ops
     from chatters import current_actor
+    in_cells = cells()
+    if not in_cells:
+        if not broadcast_gated(account_id):
+            raise HTTPException(404, "no such row for this Creator")
+        denied, _ = await route_refusal((COMPOSER_PAGE,), "POST", RESOLVE_SEND, [account_id])
+        if denied is not None:
+            raise denied
     actor = current_actor()
     by = "unknown" if actor is None else f"{actor.kind}:{actor.username}"
-    if not send_ops.resolve(account_id, body.op_id, body.outcome == "was_sent", by, updated_at=body.updated_at):
-        if any(row["op_id"] == body.op_id for row in send_ops.uncertain(account_id)):
+    if not send_ops.resolve(account_id, body.op_id, body.outcome == "was_sent", by,
+                            updated_at=body.updated_at, mass_only=not in_cells):
+        if any(row["op_id"] == body.op_id for row in send_ops.uncertain(account_id, mass_only=not in_cells)):
             raise HTTPException(409, "this row changed since it was listed: refresh")
         raise HTTPException(404, "no such row for this Creator")
     return {"status": body.outcome}

@@ -17,7 +17,7 @@ LIST = "900000000000000777"
 VERDICTS = {
     "fansly": {"send_mass_message": {
         "broadcast": "gated:platform_lacks:send_mass_message:audience_lists",
-        "ungranted": "gated:platform_lacks:send_mass_message",
+        "ungranted": "same",
         "incomplete": "gated:platform_lacks:send_mass_message:list_incomplete",
         "guarded": "gated:platform_lacks:send_mass_message:contact_guard:1",
         "cells": "gated:platform_lacks:send_mass_message:cell_mode",
@@ -55,7 +55,9 @@ PAYLOADS = {"send_mass_message": {
 }}
 
 _SENT = ("send_mass_message", "table:mass_runs")
-SAME_EFFECTS = {"onlyfans": {"send_mass_message": {
+SAME_EFFECTS = {"fansly": {"send_mass_message": {
+    "ungranted": ("POST /group", "POST /message/broadcast", "table:mass_runs", "table:send_ops")}},
+                "onlyfans": {"send_mass_message": {
     **dict.fromkeys(("broadcast", "ungranted", "incomplete", "exclude_lists", "filters", "media", "funnel",
                      "extras", "unsend"), _SENT),
     "recipients": ("send_mass_message", "table:chats", "table:mass_runs", "table:messages"),
@@ -88,19 +90,17 @@ FAKE_STATE = {("send_mass_message", b): _listed(FAN) for b in ("ungranted", "gua
     ("send_mass_message", "incomplete"): _listed(FAN, *(str(900_000_000_000_001_000 + i) for i in range(49)))}
 
 
-def _granted(aid: str):
-    return patch.dict(os.environ, {LIVE_CHECK_ENV: f"{aid}:send_mass_message:fan={FAN}"})
-
-
 @contextlib.contextmanager
-def _owned_cell(aid: str):
-    cell = {"OI_CELL_MAP": "/nonexistent/placement.json", "OI_ACCOUNTS": f"onlyfans:{aid},fansly:{aid}",
-            "OI_EPOCH": "1"}
-    with _granted(aid), patch.dict(os.environ, cell), patch.object(send_ops, "_path", None):
+def _ledgered(_aid: str, env: dict | None = None):
+    with patch.dict(os.environ, {LIVE_CHECK_ENV: "", **(env or {})}), patch.object(send_ops, "_path", None):
         send_ops.install(f"sqlite:///{_harness.DB_PATH}")
         yield
 
 
-WORLDS = {("send_mass_message", "incomplete"): _granted,
-          ("send_mass_message", "guarded"): _granted,
+def _owned_cell(aid: str):
+    return _ledgered(aid, {"OI_CELL_MAP": "/nonexistent/placement.json",
+                           "OI_ACCOUNTS": f"onlyfans:{aid},fansly:{aid}", "OI_EPOCH": "1"})
+
+
+WORLDS = {("send_mass_message", "ungranted"): _ledgered,
           ("send_mass_message", "cells"): _owned_cell}

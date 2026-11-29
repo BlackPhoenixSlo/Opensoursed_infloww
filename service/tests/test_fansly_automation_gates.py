@@ -399,19 +399,27 @@ async def _list_rows(aid: str) -> list[tuple]:
             select(SmartList).where(SmartList.account_id == aid).order_by(SmartList.id))).scalars()]
 
 
-async def case_fansly_smart_list_sync_skips_before_any_row_moves():
+class _FanslyListRemove(_Fansly):
+    def _request(self, method, path, *_a, json_body=None, **_k):
+        self.calls.append((method, path, json_body))
+        if (method, path) == ("POST", "/lists/remove"):
+            return None
+        return super()._request(method, path)
+
+
+async def case_fansly_smart_list_sync_deletes_the_tombstone_and_leaves_the_refused_row():
     aid = "8803301"
     account_registry.save_meta(aid, {"platform": "fansly"})
-    await _seed_lists(aid)
+    active, _tomb = await _seed_lists(aid)
     before = await _list_rows(aid)
-    fake = _use(_Fansly())
+    fake = _use(_FanslyListRemove())
     try:
         r = await sls.run(aid, {}, run_id=0)
     finally:
         _restore()
-    assert r == {"status": "skipped", "reason": "platform_lacks:tip_ledger"}, r
-    assert fake.calls == [], fake.calls
-    assert await _list_rows(aid) == before, (before, await _list_rows(aid))
+    assert (r["deleted"], r["ok"], r["refused_rows"]) == (1, 0, [active]), r
+    assert fake.calls == [("POST", "/lists/remove", {"listId": "702"})], fake.calls
+    assert await _list_rows(aid) == [row for row in before if row[0] == active], (before, await _list_rows(aid))
 
 
 async def case_of_smart_list_sync_deletes_and_syncs():

@@ -229,9 +229,16 @@ class FanslyClient:
                 headers=self._headers(api_path, signed=signed, body=json_body is not None),
                 timeout=self.timeout,
             )
-        if method != "GET" and os.environ.get("OI_CELL_MAP"):
-            import send_tripwire
-            response = send_tripwire.leave(request, delivery=method == "POST" and path in DELIVERIES)
+        delivery = method == "POST" and path in DELIVERIES
+        if method != "GET" and (delivery or os.environ.get("OI_CELL_MAP")):
+            try:
+                from send_tripwire import leave
+            except ModuleNotFoundError as e:
+                if e.name != "send_tripwire" or os.environ.get("OI_CELL_MAP"):
+                    raise
+                response = request()
+            else:
+                response = leave(request, delivery=delivery)
         else:
             response = request()
 
@@ -402,7 +409,10 @@ class FanslyClient:
             body["scheduledFor"] = scheduled_for
         # A broadcast is the same body on a different path (group type 3); posting it to /message is the silent wrong-path failure, so the caller states the lane.
         path = "/message/broadcast" if broadcast else "/message"
-        return self._request("POST", path, json_body=body)
+        reply = self._request("POST", path, json_body=body)
+        if broadcast and not self.dry_run and reply != "broadcast sent":
+            raise FanslyAPIError("POST /message/broadcast returned no valid broadcast acknowledgement.")
+        return reply
 
     def message_account(self, account_id: str, text: str) -> dict:
         """The whole browser sequence: find-or-create the thread, signal

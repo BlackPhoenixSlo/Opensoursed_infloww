@@ -1,6 +1,7 @@
 import { parseUtc } from "@/lib/format";
 import { buildUrl } from "@/lib/relay";
 
+import { personFirst, type Verdict } from "./leakPerson";
 import { leakKind, type LeakKind } from "./leakTable";
 import { dayLabel, seenNote, type Leak, type LeakPill, type LeakPreview } from "./leakView";
 
@@ -102,11 +103,13 @@ export function roundRobin<T>(items: T[], keyOf: (item: T) => string): T[][] {
   }
 }
 
-export function stripTiles(rows: Leak[], names: Record<string, string>, now: Date, tz: string): Tile[] {
-  const shown = rows.filter((l) => l.preview != null && l.account_id && l.account_id in names).sort(newestSeen);
-  const rounds = roundRobin(shown, (l) => l.account_id!);
-  return rounds.flat().slice(0, Math.max(STRIP_MAX, rounds[0]?.length ?? 0))
+export function stripTiles(
+  rows: Leak[], names: Record<string, string>, now: Date, tz: string, verdict: (key: string) => Verdict = () => "unknown",
+): Tile[] {
+  const shown = rows.filter((l) => l.preview != null && l.account_id && l.account_id in names).sort(newestSeen)
     .map((l) => ({ ...tile(l, l.account_id!, now, tz), creator: names[l.account_id!] }));
+  const [first = [], ...rest] = roundRobin(personFirst(shown, verdict), (t) => t.accountId);
+  return [...first, ...rest.flat().filter((t) => verdict(t.key) !== "other")].slice(0, Math.max(STRIP_MAX, first.length));
 }
 
 export const thumbSrc = (t: Pick<Tile, "accountId" | "leakId">, scopeAccountId: string | null) =>
@@ -127,13 +130,15 @@ export function tileReducer(state: TileState, action: TileAction): TileState {
 
 export type TileView =
   | { image: false; failed: boolean }
-  | { image: true; blurred: boolean; pressed: boolean; label: "Reveal" | "Hide"; attempt: 0 | 1; hidden: boolean };
+  | { image: true; blurred: boolean; pressed: boolean; label: "Reveal" | "Hide"; attempt: 0 | 1; hidden: boolean; checking: boolean };
 
-export function tileView(state: TileState, sfwOn: boolean, thumb: boolean, revealed: boolean): TileView {
+export function tileView(
+  state: TileState, sfwOn: boolean, thumb: boolean, revealed: boolean, verdict: Verdict = "person",
+): TileView {
   const s = thumbState(sfwOn, thumb, revealed);
   const failed = state.phase === "failed";
-  if (s === "placeholder" || failed) return { image: false, failed: s !== "placeholder" && failed };
+  if (s === "placeholder" || failed || verdict === "other") return { image: false, failed: s !== "placeholder" && failed };
   const clear = s === "clear";
   return { image: true, blurred: !clear, pressed: clear, label: clear ? "Hide" : "Reveal",
-    attempt: state.phase === "retry" ? 1 : 0, hidden: state.phase === "waiting" };
+    attempt: state.phase === "retry" ? 1 : 0, hidden: state.phase === "waiting", checking: verdict === "unknown" };
 }

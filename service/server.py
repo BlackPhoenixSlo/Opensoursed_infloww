@@ -116,7 +116,7 @@ from lists import router as _lists_router  # noqa: E402
 from automation_rules_api import router as _automation_rules_router  # noqa: E402
 from translate_api import router as _translate_router  # noqa: E402
 from funnels_api import router as _funnels_router  # noqa: E402
-from unconfirmed_sends_api import cell_router as _unconfirmed_cell_router, router as _unconfirmed_sends_router  # noqa: E402
+from unconfirmed_sends_api import router as _unconfirmed_sends_router  # noqa: E402
 from nudge_config_api import router as _nudge_config_router  # noqa: E402
 from purchase_followup_config_api import router as _purchase_followup_config_router  # noqa: E402
 from auto_follow_api import router as _auto_follow_router  # noqa: E402
@@ -365,8 +365,6 @@ app.include_router(_automation_rules_router)
 app.include_router(_translate_router)
 app.include_router(_funnels_router)
 app.include_router(_unconfirmed_sends_router)
-if _CELLS:
-    app.include_router(_unconfirmed_cell_router)
 app.include_router(_nudge_config_router)
 app.include_router(_purchase_followup_config_router)
 app.include_router(_auto_follow_router)

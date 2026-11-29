@@ -284,13 +284,16 @@ def _fansly_shim():
         wire.append((path, json_body))
         if path == "/account/me":
             return {"account": {"id": "1", "walls": [{"id": "9", "mainWall": True}]}}
-        if path == "/message" or path == "/message/broadcast":
+        if path == "/group":
+            return {"id": "88"}
+        if path == "/message/broadcast":
+            return "broadcast sent"
+        if path == "/message":
             return {"id": "5", "groupId": json_body["groupId"], "senderId": "1",
                     "content": json_body.get("content", ""), "createdAt": 0, "attachments": []}
         return {"id": "5"}
     c._request = fake
     c._known_group_ids.add("77")
-    c._broadcast_group = lambda **_k: "88"
     return c, wire
 
 

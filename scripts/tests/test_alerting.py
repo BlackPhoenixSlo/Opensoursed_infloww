@@ -295,6 +295,19 @@ def test_notify_status_file_names_channel_and_http_code_only_when_asked(env):
     assert notify(e, 200).returncode == 0 and not st.exists()
 
 
+@pytest.mark.parametrize("body, line", [
+    ('{"ok":true,"result":{"message_id":42}}', "http=200 msg=42 telegram ok"),
+    ('{"ok":true,"result":{"message_id":"42"}}', "http=200 telegram ok"),
+    ('{"ok":false,"result":{"message_id":42}}', "http=200 telegram failed"),
+])
+def test_notify_status_records_the_telegram_message_id(env, body, line):
+    e, tmp = env
+    st = tmp / "status"
+    (tmp / "fastt" / "watchdog.env").write_text(CHANNELS["telegram"])
+    notify({**e, "NOTIFY_STATUS": str(st), "STUB_BODY": body}, 200)
+    assert st.read_text().splitlines() == [line]
+
+
 def test_failed_page_stays_pending_then_retries(env):
     e, tmp = env
     transition(e, 500, 1)

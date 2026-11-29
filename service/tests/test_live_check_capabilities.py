@@ -79,7 +79,7 @@ def _grant(aid: str, method: str) -> str:
 
 
 _GRANTED = ",".join([
-    _grant(NOVA, "send_mass_message"), _grant(NOVA, "schedule_mass_message"),
+    _grant(NOVA, "priority_mass"), _grant(NOVA, "send_mass_message"),
     _grant(OFA, "send_mass_message"), _grant(WATCH, "send_mass_message"), _grant(FOREIGN, "send_mass_message"),
 ])
 
@@ -94,15 +94,21 @@ def _login(path: str, username: str) -> TestClient:
 def case_row_field_table():
     rows = [
         ("unset", None, NOVA, []),
-        ("this account, marked method, fan=", _grant(NOVA, "send_mass_message"), NOVA, ["send_mass_message"]),
-        ("two marked methods come back sorted",
-         f"{_grant(NOVA, 'send_mass_message')},{_grant(NOVA, 'schedule_mass_message')}", NOVA,
-         ["schedule_mass_message", "send_mass_message"]),
-        ("bare entry is inert", f"{NOVA}:send_mass_message", NOVA, []),
-        ("another account's grant", _grant(DARK, "send_mass_message"), NOVA, []),
-        ("unmarked method", _grant(NOVA, "send_message"), NOVA, []),
-        ("malformed entry", f"{NOVA}:Send_Mass_Message:fan={FAN}", NOVA, []),
+        ("this account, gated lane, fan=", _grant(NOVA, "priority_mass"), NOVA, ["priority_mass"]),
+        ("lifted methods drop out, UI-held ones stay",
+         f"{_grant(NOVA, 'send_mass_message')},{_grant(NOVA, 'priority_mass')},{_grant(NOVA, 'block_user')}", NOVA,
+         ["priority_mass", "send_mass_message"]),
+        ("every UI-held method, sorted",
+         ",".join(_grant(NOVA, m) for m in (
+             "send_mass_message", "schedule_mass_message", "cancel_scheduled_mass_message")), NOVA, ["cancel_scheduled_mass_message", "schedule_mass_message", "send_mass_message"]),
+        ("bare UI-held entry is inert", f"{NOVA}:send_mass_message", NOVA, []),
         ("OnlyFans account with a mass grant", _grant(OFA, "send_mass_message"), OFA, []),
+        ("bare entry is inert", f"{NOVA}:priority_mass", NOVA, []),
+        ("another account's grant", _grant(DARK, "priority_mass"), NOVA, []),
+        ("unmarked method", _grant(NOVA, "send_message"), NOVA, []),
+        ("passed lane", _grant(NOVA, "nudge_online"), NOVA, []),
+        ("malformed entry", f"{NOVA}:Priority_Mass:fan={FAN}", NOVA, []),
+        ("OnlyFans account with a lane grant", _grant(OFA, "priority_mass"), OFA, []),
     ]
     for name, env, aid, want in rows:
         with _env(env):
@@ -115,7 +121,7 @@ def case_owner_list_reports_grants_on_the_granted_creator_only():
         body = _login("/auth/login", "boss").get("/admin/accounts").json()
     rows = {a["id"]: a for a in body["accounts"]}
     assert set(rows) == {NOVA, DARK, OFA}, sorted(rows)
-    assert rows[NOVA]["live_check"] == ["schedule_mass_message", "send_mass_message"], rows[NOVA]
+    assert rows[NOVA]["live_check"] == ["priority_mass", "send_mass_message"], rows[NOVA]
     assert "live_check" not in rows[DARK], rows[DARK]
     assert "live_check" not in rows[OFA], rows[OFA]
     assert [w["id"] for w in body["watchers"]] == [WATCH], body["watchers"]

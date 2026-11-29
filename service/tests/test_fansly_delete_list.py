@@ -10,7 +10,7 @@ import json  # noqa: E402
 import os  # noqa: E402
 import tempfile  # noqa: E402
 import uuid  # noqa: E402
-from contextlib import contextmanager  # noqa: E402
+from contextlib import contextmanager, nullcontext  # noqa: E402
 from datetime import datetime  # noqa: E402
 from pathlib import Path  # noqa: E402
 from unittest.mock import patch  # noqa: E402
@@ -33,7 +33,7 @@ from automations import auto_follow, lifecycle_messages as lm, smart_list_sync a
 from db.engine import get_session  # noqa: E402
 from db.models import Account, AutomationRun, Fan, SmartList, SubscriberSnapshot, User, UserAccount  # noqa: E402
 import fansly_backend  # noqa: E402
-from fansly_shim import FanslyShimClient, platform_unsupported  # noqa: E402
+from fansly_shim import FanslyShimClient, platform_live_check, platform_unsupported  # noqa: E402
 
 http = _harness.make_client()
 
@@ -103,6 +103,16 @@ LIST_GRANT = f"{FANSLY_AID}:delete_list:list={LIST}"
 PROOF_GRANT = f"{LIST_GRANT},{FANSLY_AID}:block_user:fan={PROOF}"
 
 
+class _MarkedShim(_Shim):
+    @platform_live_check("a platform whose delete still waits on its Live check")
+    def delete_list(self, list_id, **kw):
+        return FanslyShimClient.delete_list(self, list_id, **kw)
+
+
+def _marked():
+    return patch.object(fansly_backend, "Shim", _MarkedShim)
+
+
 @contextmanager
 def _clients(client):
     made: list[str] = []
@@ -136,17 +146,27 @@ def _route(aid: str, list_id: str = LIST):
     return http.delete(f"/api/of/v2/lists/{list_id}", headers={"X-Account-Id": aid})
 
 
-def case_route_without_a_grant_answers_501_before_any_client_or_request():
+def case_lifted_route_deletes_with_or_without_a_grant_in_one_remove_and_no_member_read():
+    for grant in (None, f"{FANSLY_AID}:delete_list:list=900000000000000999", PROOF_GRANT):
+        shim = _Shim([REAL])
+        with _grant(grant), _clients(shim) as made, _refusals() as seen:
+            r = _route(FANSLY_AID)
+        assert r.status_code == 200 and r.json() == {"success": True}, (grant, r.text)
+        assert seen == [] and made == ["route"], (grant, seen, made)
+        assert shim.calls == [REMOVE], (grant, shim.calls)
+
+
+def case_marked_route_without_a_grant_answers_501_before_any_client_or_request():
     shim = _Shim()
     for grant in (None, f"{FANSLY_AID}:delete_list:list=900000000000000999", f"{OF_AID}:delete_list:list={LIST}"):
-        with _grant(grant), _clients(shim) as made, _refusals() as seen:
+        with _marked(), _grant(grant), _clients(shim) as made, _refusals() as seen:
             r = _route(FANSLY_AID)
         assert r.status_code == 501 and r.json()["detail"] == "delete list: not on this platform", (grant, r.text)
         assert seen == [REASON], (grant, seen)
         assert made == [] and shim.calls == [], (grant, made, shim.calls)
 
 
-def case_route_with_a_grant_reads_members_and_refuses_a_real_fan_or_an_unclear_read():
+def case_marked_route_with_a_grant_reads_members_and_refuses_a_real_fan_or_an_unclear_read():
     for label, members, grant in (
             ("a non-granted fan", [REAL], PROOF_GRANT),
             ("the Proof fan beside a real fan", [PROOF, REAL], PROOF_GRANT),
@@ -155,25 +175,25 @@ def case_route_with_a_grant_reads_members_and_refuses_a_real_fan_or_an_unclear_r
             ("a full 50-row page of the Proof fan", [PROOF] * 50, PROOF_GRANT),
             ("the Proof fan without its fan= grant", [PROOF], LIST_GRANT)):
         shim = _Shim(members)
-        with _grant(grant), _clients(shim), _refusals() as seen:
+        with _marked(), _grant(grant), _clients(shim), _refusals() as seen:
             r = _route(FANSLY_AID)
         assert r.status_code == 501, (label, r.text)
         assert seen == [REASON], (label, seen)
         assert shim.calls == list(READ), (label, shim.calls)
 
 
-def case_route_with_a_grant_on_a_list_gone_from_fansly_refuses_after_the_account_read():
+def case_marked_route_with_a_grant_on_a_list_gone_from_fansly_refuses_after_the_account_read():
     shim = _Shim([PROOF], lists=())
-    with _grant(PROOF_GRANT), _clients(shim), _refusals() as seen:
+    with _marked(), _grant(PROOF_GRANT), _clients(shim), _refusals() as seen:
         r = _route(FANSLY_AID)
     assert r.status_code == 501 and seen == [REASON], (r.text, seen)
     assert shim.calls == [READ[0]], shim.calls
 
 
-def case_route_with_a_grant_deletes_an_empty_or_proof_only_complete_list_once():
+def case_marked_route_with_a_grant_deletes_an_empty_or_proof_only_complete_list_once():
     for label, members in (("empty", []), ("Proof fan only", [PROOF])):
         shim = _Shim(members)
-        with _grant(PROOF_GRANT), _clients(shim), _refusals() as seen:
+        with _marked(), _grant(PROOF_GRANT), _clients(shim), _refusals() as seen:
             r = _route(FANSLY_AID)
         assert r.status_code == 200 and r.json() == {"success": True}, (label, r.text)
         assert seen == [], (label, seen)
@@ -223,18 +243,26 @@ def _delete_smart(list_id: int):
     return http.delete(f"/admin/smart-lists/{list_id}", params={"delete_of_list": "true"})
 
 
-def case_smart_list_delete_without_a_grant_answers_501_before_the_tombstone():
+def case_lifted_smart_list_delete_queues_the_tombstone_without_a_grant():
     lid = asyncio.run(_smart_list(FANSLY_AID))
-    with _grant(None), _refusals() as seen:
+    with _grant(None), _refusals() as seen, patch.object(smart_lists_api, "_wake"):
+        r = _delete_smart(lid)
+    assert r.status_code == 200 and r.json()["of_list_delete_queued"] is True and seen == [], (r.text, seen)
+    assert asyncio.run(_state(lid)) == smart_lists_api.DELETING
+
+
+def case_marked_smart_list_delete_without_a_grant_answers_501_before_the_tombstone():
+    lid = asyncio.run(_smart_list(FANSLY_AID))
+    with _marked(), _grant(None), _refusals() as seen:
         r = _delete_smart(lid)
     assert r.status_code == 501 and r.json()["detail"] == "delete list: not on this platform", r.text
     assert seen == [REASON], seen
     assert asyncio.run(_state(lid)) is None
 
 
-def case_smart_list_delete_with_a_grant_queues_the_tombstone():
+def case_marked_smart_list_delete_with_a_grant_queues_the_tombstone():
     lid = asyncio.run(_smart_list(FANSLY_AID))
-    with _grant(LIST_GRANT), _refusals() as seen, patch.object(smart_lists_api, "_wake"):
+    with _marked(), _grant(LIST_GRANT), _refusals() as seen, patch.object(smart_lists_api, "_wake"):
         r = _delete_smart(lid)
     assert r.status_code == 200 and r.json()["of_list_delete_queued"] is True and seen == [], (r.text, seen)
     assert asyncio.run(_state(lid)) == smart_lists_api.DELETING
@@ -252,14 +280,24 @@ async def _unpaced(_aid, fn, **_kw):
     return await asyncio.to_thread(fn)
 
 
-def _tombstone_run(shim, grant):
+def _tombstone_run(shim, grant, *, marked=True):
     lid = asyncio.run(_smart_list(FANSLY_AID, state=smart_lists_api.DELETING))
-    with _grant(grant), _clients(shim) as made, patch.object(ax, "of_write_paced", _unpaced):
+    with (_marked() if marked else nullcontext()), _grant(grant), \
+            _clients(shim) as made, patch.object(ax, "of_write_paced", _unpaced):
         out = asyncio.run(sls.run(FANSLY_AID, {}, run_id=0))
     return lid, out, made
 
 
-def case_tombstone_without_a_grant_is_held_with_no_client_or_request():
+def case_lifted_tombstone_deletes_a_list_holding_a_real_fan_in_one_remove_and_drops_the_row():
+    for grant in (None, PROOF_GRANT):
+        shim = _Shim([REAL])
+        lid, out, _made = _tombstone_run(shim, grant, marked=False)
+        assert (out["status"], out["deleted"], out["writes"]) == ("ok", 1, 1) and "reason" not in out, (grant, out)
+        assert shim.calls == [REMOVE], (grant, shim.calls)
+        assert asyncio.run(_state(lid)) is False, grant
+
+
+def case_marked_tombstone_without_a_grant_is_held_with_no_client_or_request():
     shim = _Shim()
     lid, out, made = _tombstone_run(shim, None)
     assert out == {"status": "skipped", "reason": REASON}, out
@@ -267,7 +305,7 @@ def case_tombstone_without_a_grant_is_held_with_no_client_or_request():
     assert asyncio.run(_state(lid)) == smart_lists_api.DELETING
 
 
-def case_tombstone_with_a_grant_keeps_a_list_holding_a_real_fan_or_an_unreadable_id():
+def case_marked_tombstone_with_a_grant_keeps_a_list_holding_a_real_fan_or_an_unreadable_id():
     for label, members in (("a real fan", [REAL]), ("the Proof fan and an unreadable id", [PROOF, ""])):
         shim = _Shim(members)
         lid, out, _made = _tombstone_run(shim, PROOF_GRANT)
@@ -277,7 +315,7 @@ def case_tombstone_with_a_grant_keeps_a_list_holding_a_real_fan_or_an_unreadable
         assert asyncio.run(_state(lid)) == smart_lists_api.DELETING, label
 
 
-def case_tombstone_with_a_grant_deletes_an_empty_or_proof_only_list_once_and_drops_the_row():
+def case_marked_tombstone_with_a_grant_deletes_an_empty_or_proof_only_list_once_and_drops_the_row():
     for label, members in (("empty", []), ("Proof fan only", [PROOF])):
         shim = _Shim(members)
         lid, out, _made = _tombstone_run(shim, PROOF_GRANT)
@@ -286,7 +324,7 @@ def case_tombstone_with_a_grant_deletes_an_empty_or_proof_only_list_once_and_dro
         assert asyncio.run(_state(lid)) is False, label
 
 
-def case_missing_fansly_list_finishes_tombstone_without_writing():
+def case_marked_missing_fansly_list_finishes_tombstone_without_writing():
     shim = _Shim(lists=())
     lid, out, _made = _tombstone_run(shim, PROOF_GRANT)
     assert out["deleted"] == 1 and out["writes"] == 0, out
@@ -307,7 +345,7 @@ def case_missing_fansly_list_is_cleared_for_recreation():
     assert out["error"] == 1 and upstream_id is None and "next sync" in error, (out, upstream_id, error)
 
 
-def case_tombstone_refuses_membership_change_while_waiting_for_write():
+def case_marked_tombstone_refuses_membership_change_while_waiting_for_write():
     shim = _Shim([PROOF])
     lid = asyncio.run(_smart_list(FANSLY_AID, state=smart_lists_api.DELETING))
 
@@ -315,7 +353,7 @@ def case_tombstone_refuses_membership_change_while_waiting_for_write():
         shim.members.append(REAL)
         return await asyncio.to_thread(fn)
 
-    with _grant(PROOF_GRANT), _clients(shim), patch.object(ax, "of_write_paced", changed):
+    with _marked(), _grant(PROOF_GRANT), _clients(shim), patch.object(ax, "of_write_paced", changed):
         out = asyncio.run(sls.run(FANSLY_AID, {}, run_id=0))
     assert out["held_tombstones"] == [lid] and out["deleted"] == 0, out
     assert (out["status"], out["reason"]) == ("skipped", REASON), out
@@ -325,7 +363,7 @@ def case_tombstone_refuses_membership_change_while_waiting_for_write():
     assert decision == ("skipped", "done", REASON), decision
 
 
-async def case_held_tombstone_with_completed_deletion_reports_partial():
+async def case_marked_held_tombstone_with_completed_deletion_reports_partial():
     held_id = await _smart_list(FANSLY_AID, state=smart_lists_api.DELETING)
     async with get_session() as s:
         row = SmartList(account_id=FANSLY_AID, name="local tombstone",
@@ -333,14 +371,14 @@ async def case_held_tombstone_with_completed_deletion_reports_partial():
         s.add(row)
         await s.flush()
         done_id = row.id
-    with _grant(PROOF_GRANT), _clients(_Shim([REAL])), patch.object(ax, "of_write_paced", _unpaced):
+    with _marked(), _grant(PROOF_GRANT), _clients(_Shim([REAL])), patch.object(ax, "of_write_paced", _unpaced):
         out = await sls.run(FANSLY_AID, {}, run_id=0)
     assert (out["status"], out["deleted"], out["held_tombstones"]) == ("partial", 1, [held_id]), out
     assert await _state(held_id) == smart_lists_api.DELETING
     assert await _state(done_id) is False
 
 
-def case_tombstone_allows_a_granted_joiner_while_waiting_for_write():
+def case_marked_tombstone_allows_a_granted_joiner_while_waiting_for_write():
     shim = _Shim()
     lid = asyncio.run(_smart_list(FANSLY_AID, state=smart_lists_api.DELETING))
 
@@ -348,7 +386,7 @@ def case_tombstone_allows_a_granted_joiner_while_waiting_for_write():
         shim.members.append(PROOF)
         return await asyncio.to_thread(fn)
 
-    with _grant(PROOF_GRANT), _clients(shim), patch.object(ax, "of_write_paced", joined):
+    with _marked(), _grant(PROOF_GRANT), _clients(shim), patch.object(ax, "of_write_paced", joined):
         out = asyncio.run(sls.run(FANSLY_AID, {}, run_id=0))
     assert out["deleted"] == 1 and shim.calls == [*READ, *READ, REMOVE], (out, shim.calls)
     assert asyncio.run(_state(lid)) is False

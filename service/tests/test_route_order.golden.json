@@ -1,4 +1,4 @@
-{"openapi_sha1": "53ba9500e9e4b1bb3c5abc37ff143540e32654f3",
+{"openapi_sha1": "070e926c252e1ae6c0361bc4a02a2629b1ede2b4",
  "routes": [
   ["GET,HEAD", "/openapi.json", "openapi"],
   ["GET,HEAD", "/docs", "swagger_ui_html"],
@@ -68,6 +68,7 @@
   ["GET", "/admin/unconfirmed-sends", "list_unconfirmed_sends"],
   ["POST", "/admin/unconfirmed-sends/retry", "retry_unconfirmed_send"],
   ["POST", "/admin/unconfirmed-sends/dismiss", "dismiss_unconfirmed_send"],
+  ["POST", "/admin/unconfirmed-sends/resolve", "resolve_unconfirmed_send"],
   ["GET", "/admin/nudge-config", "get_nudge_config"],
   ["PUT", "/admin/nudge-config", "put_nudge_config"],
   ["POST", "/admin/nudge-config/preview", "preview_nudge"],

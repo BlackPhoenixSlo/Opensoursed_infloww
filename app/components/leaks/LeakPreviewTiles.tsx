@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useReducer, useRef, useState, type ReactNode } from "react";
+import { useEffect, useReducer, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { ChevronLeft, ChevronRight, Eye, EyeOff, Pause, Play } from "lucide-react";
 
@@ -12,6 +12,7 @@ import { cn } from "@/lib/utils";
 import { driftStep, googleReducer, googleStart, isRevealed, stripLine, type Drift } from "./leakGoogle";
 import { leakKeys } from "./leakKeys";
 import { LEAK_KIND_ICON, Pill } from "./LeakList";
+import { classify, setVerdict, subscribeVerdicts, verdictOf, verdictSnapshot, type Verdict } from "./leakPerson";
 import {
   createThumbQueue, PREVIEW_FAILED, RETRY_MS, stripTiles, thumbSrc, TILE_START, tileReducer, tileView, type Tile, type TileView,
 } from "./leakPreview";
@@ -46,18 +47,30 @@ function useThumbSlot(attempt: 0 | 1 | null) {
   return { admitted, release: admitted ? slot.release : undefined };
 }
 
-export function useThumb(tile: Pick<Tile, "thumb">, sfwOn: boolean, revealed: boolean) {
+export const useVerdicts = () => verdictOf(useSyncExternalStore(subscribeVerdicts, verdictSnapshot, verdictSnapshot));
+
+function useVerdict(key: string | null): Verdict {
+  const read = () => (key ? verdictSnapshot().get(key) ?? "unknown" : "person");
+  return useSyncExternalStore(subscribeVerdicts, read, read);
+}
+
+export function useThumb(tile: Pick<Tile, "thumb">, sfwOn: boolean, revealed: boolean, personKey: string | null = null) {
   const [state, dispatch] = useReducer(tileReducer, TILE_START);
+  const verdict = useVerdict(personKey);
   const waiting = state.phase === "waiting";
   useEffect(() => {
     if (!waiting) return;
     const t = setTimeout(() => dispatch({ type: "retry" }), RETRY_MS);
     return () => clearTimeout(t);
   }, [waiting]);
-  const view = tileView(state, sfwOn, tile.thumb, revealed);
+  const view = tileView(state, sfwOn, tile.thumb, revealed, verdict);
   const { admitted, release } = useThumbSlot(view.image && !view.hidden ? view.attempt : null);
   return {
-    phase: state.phase, view, admitted, loaded: () => release?.(),
+    phase: state.phase, view, admitted,
+    loaded: (img: HTMLImageElement) => {
+      release?.();
+      if (personKey && verdict === "unknown") setVerdict(personKey, classify(img));
+    },
     fail: () => {
       release?.();
       dispatch({ type: "error" });
@@ -81,7 +94,7 @@ export function ThumbImage({ tile, view, admitted, scopeAccountId, onError, onLo
     // eslint-disable-next-line @next/next/no-img-element
     <img key={view.attempt} src={admitted ? thumbSrc(tile, scopeAccountId) : undefined} alt="Google preview" loading="eager" onError={onError}
       onLoad={(e) => onLoad(e.currentTarget)}
-      className={cn("absolute inset-0 h-full w-full object-cover transition-[filter]", view.blurred && "blur-md", view.hidden && "invisible", className)} />
+      className={cn("absolute inset-0 h-full w-full object-cover transition-[filter]", view.blurred && "blur-md", (view.hidden || view.checking) && "invisible", className)} />
   );
 }
 
@@ -99,7 +112,7 @@ export const DOT: Record<LeakPill, string> = { live: "bg-err", cached: "bg-warn"
 function CarouselTile({ tile, revealed, sfwOn, scopeAccountId, wide, onOpen }: {
   tile: Tile; revealed: boolean; sfwOn: boolean; scopeAccountId: string | null; wide: boolean; onOpen?: (accountId: string) => void;
 }) {
-  const { view, admitted, loaded, fail } = useThumb(tile, sfwOn, revealed);
+  const { view, admitted, loaded, fail } = useThumb(tile, sfwOn, revealed, tile.key);
   const body = (
     <>
       <ThumbImage tile={tile} view={view} admitted={admitted} scopeAccountId={scopeAccountId} onError={fail} onLoad={loaded} />
@@ -223,7 +236,8 @@ export function PreviewStrip({ accountId, names, onOpen, fallback }: {
     queryKey: leakKeys.strip(accountId),
     queryFn: () => leakRead<LeakPage>(qc, "/admin/leaks/all?preview=1", accountId),
   });
-  const tiles = stripTiles(strip.data?.leaks ?? [], names, new Date(), viewerZone());
+  const verdict = useVerdicts();
+  const tiles = stripTiles(strip.data?.leaks ?? [], names, new Date(), viewerZone(), verdict);
   const status = pageStatus(strip.data ? [strip.data] : undefined, strip);
   if (!tiles.length && (status === "ready" || status === "pending")) return fallback;
   const note = status === "unavailable" ? <p role="status" className="mt-3 text-[14px] text-muted">Google previews unavailable.</p>

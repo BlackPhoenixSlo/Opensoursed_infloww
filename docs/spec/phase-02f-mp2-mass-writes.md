@@ -47,7 +47,7 @@ The operator can't schedule or cancel a Fansly broadcast either. Settings' Cance
 24. As the owner, I want a scheduled Fansly broadcast (text, one list, `scheduledFor` in ms) behind its own grant, with `save_for_later` refused, an unparseable or not-future `scheduled_date` refused as `:scheduled_date` before any request, and the new row identified by a raw before/after read of the scheduled queue, so that I can prove scheduling before it lifts.
 25. As an operator, I want cancelling a scheduled broadcast to go through a typed `cancel_scheduled_mass_message`, which on OnlyFans calls today's wire unchanged, so that chat and post cancels never cross.
 26. As the owner, I want a Fansly cancel to probe its grant first (no grant, zero requests), bind to this Creator's pending (`status: 1`) row and its single type-30000 list, POST the cancel and confirm from the raw cancel response and a raw re-read, failing closed when the row, group or list is missing or ambiguous, so that a cancel never acts on an unknown audience and never falls back to a post cancel.
-27. As an operator in Settings or a chat's scheduled list, I want Cancel to send the row's `type` when the row has one, so that the Relay picks the chat or post cancel correctly and a typeless call keeps today's behaviour.
+27. As an OnlyFans operator in Settings or a chat's scheduled list, I want Cancel to send the row's `type` when the row has one, so that the Relay picks the chat or post cancel correctly and a typeless call keeps today's behaviour.
 28. As the owner, I want `edit_queued_message` to stay Blocked, so that an edit never loses the message by cancelling and re-creating it.
 29. As a reviewer, I want the Verdict table, the Lift table and the parity rows for send, schedule, cancel and mass_premade updated in the same PR, so that the docs match the gates.
 30. As the owner, I want the manual Live checks listed with exact steps, so that I can run them after 02g lands and lift each method in its PR 2.
@@ -122,7 +122,7 @@ The operator can't schedule or cancel a Fansly broadcast either. Settings' Cance
   - The branch check runs on the raw body: thresholds → `:filters`; `user_ids`, `recent_chat_*`, `unread_limit` → `:recipients`; `unsend_after_hours` → `platform_lacks:unsend_mass_message`.
   - The contact-guard set is the route's full `resolve_mass_audience` exclusion set (windows, MASSdmEXCLUDE, pending sends, funnel responders), resolved with no client.
   - `require_recipients` applies to the Complete read's size (an empty list refuses 422 as today).
-  - The ledger anchor is X-Op-Id read regardless of Cells (`send_ops.anchor(request, ledger=True)`), falling back to the composer key hash. `begin` runs before `_open_mass_run` (as today), and any `uncertain` mass row on the Creator refuses 409 whatever the anchor.
+  - The ledger anchor is X-Op-Id read regardless of Cells (`send_ops.anchor(request, ledger=True)`), falling back to a fresh UUID per request. Retry-safe callers must send the same `X-Op-Id` on every attempt. A headerless retry after a completed send whose response was lost can send again. `begin` runs before `_open_mass_run` (as today), and any `uncertain` mass row on the Creator refuses 409 whatever the anchor.
   - The same `_before_broadcast` re-read runs between /group and the broadcast POST.
 - **mass_premade.**
   - The gate set above runs before the dry-run return and before `pick_media`.
@@ -137,10 +137,10 @@ The operator can't schedule or cancel a Fansly broadcast either. Settings' Cance
   - The run row stays open as OnlyFans' scheduled path leaves it (`mass_queue_api.py:413-414`); a cancel settles it through `mark_queue_unsent`.
 - **E: cancel.**
   - DELETE with `type=chat` runs these steps in order:
-    1. grant probe (no grant: `platform_lacks:cancel_scheduled_mass_message`, zero requests);
-    2. `scheduled_broadcast_audience`;
-    3. the Complete read;
-    4. `live_check(aid, "cancel_scheduled_mass_message", audience)`;
+    1. Cell mode refusal, then the grant probe (no grant: `platform_lacks:cancel_scheduled_mass_message`, zero requests);
+    2. `scheduled_broadcast_audience` to validate the pending row and its account;
+    3. the Complete read if the ledger has no sent Relay schedule for this account and queue id;
+    4. `live_check(aid, "cancel_scheduled_mass_message", audience)` on that read;
     5. the Shim cancel and its raw confirmation;
     6. the existing cache `mark_canceled`, funnel close and `mark_queue_unsent`.
   - An unknown, foreign, non-pending row or an ambiguous group fails closed as `platform_lacks:cancel_scheduled_mass_message:audience_unknown`. `type=chat` never falls back to the post cancel; no `type` keeps today's post cancel and the OnlyFans path.
@@ -229,7 +229,7 @@ nice -n 10 scripts/run-tests.sh > "$log" 2>&1
 - Linear PR order (D8): 02a-1 → 02a-2 → 02b → 02c → 02d → 02e → **02f** → 02h → 02g.
 
 ## Out of Scope
-- **14 F.** The app path (grant-scoped Capability in the composer, the `schedules()` merge, string ids in Settings) is 02g's. Settings can't cancel a Fansly row until 02g's string ids land.
+- **14 F.** The app path (grant-scoped Capability in the composer, the `schedules()` merge, string ids in Settings) is 02g's. The Fansly scheduled UI in 02g also needs broadcasts in the schedule list. In 02f, Fansly broadcast cancel is available through the Relay API.
 - **Lifting `edit_queued_message`.** Stays Blocked (I grade: cancel + re-create loses the message on failure).
 - **Media, price and preview broadcasts, exclusion lists (30001), tier audiences and `groupFlags` variants.** No capture proves them (W grade covers text to one include list only).
 - **A two-write claim budget for Cell mode.** It belongs to the agency-scale-out plan; refusing costs nothing now.
@@ -249,7 +249,7 @@ ASSUMPTION: a scheduled Fansly run stays open like OnlyFans' and settles on canc
 ASSUMPTION: `broadcast_branch_refusal` takes the runner's argument names, not the plan object, so the Shim can share it; rung 5. Overturned if the Shim can't import the Side-effect gate.
 ASSUMPTION: the forced ledger outside Cells skips epoch, permit and hold, and `send_ops.install` runs at every boot; rungs 3 and 4. Overturned if install needs Cell-only state; then it installs lazily on the first forced claim.
 ASSUMPTION: Fansly broadcasts run with `tries=1`, including on 429, because it is unknown whether a retried POST resends (Fog); rung 4. Overturned by a capture showing that a retry doesn't resend.
-ASSUMPTION: the route's ledger anchor is X-Op-Id, else the composer key hash, and any `uncertain` mass row holds the Creator's next Fansly mass send (rung 3: `fan_held`, `send_ops.py:142-146`), because the composer clears its op id on edit (`massMessageReducer.ts:158-161`) and reload loses it. Overturned if the owner wants a per-anchor hold only.
+ASSUMPTION: the route's ledger anchor is X-Op-Id, else a fresh UUID per request, and any `uncertain` mass row holds the Creator's next Fansly mass send (rung 3: `fan_held`, `send_ops.py:142-146`), because the composer clears its op id on edit (`massMessageReducer.ts:158-161`) and reload loses it. Overturned if the owner wants a per-anchor hold only.
 ASSUMPTION: membership resolves at delivery, so a scheduled broadcast is re-read only at schedule time (ticket 14). Overturned if scheduled delivery uses a snapshot; then scheduling refuses until a snapshot exists.
 ASSUMPTION: scheduled `groups[]` carries the recipient list (ticket 14). Overturned and failing closed as `:audience_unknown` otherwise.
 ASSUMPTION: thresholds refuse as `:filters` (they filter fans, a list send can't apply them) and `require_recipients` applies to the Complete read's size; rung 5. Overturned if Fansly gains a per-fan broadcast target.

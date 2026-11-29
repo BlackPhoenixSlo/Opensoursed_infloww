@@ -454,8 +454,7 @@ describe("/creators/leaks first screen: what fans see", () => {
     window.history.replaceState({}, "", "/creators/leaks?open=acc-a");
     serve(setup({ key: "set" }), { "/admin/leaks/roster": MERGED, "/admin/leaks/watches/acc-a": drill(REAL), [PREVIEW]: drill(PREVIEWS), ...routes });
   };
-  const card = () => screen.findByRole("region", { name: "What fans see on Google" }, { timeout: 4000 });
-  const tiles = (c: HTMLElement) => [...c.querySelectorAll<HTMLElement>("[data-hero-tile]")];
+  const sites = () => screen.findByRole("region", { name: "Top sites" }, { timeout: 4000 });
 
   beforeEach(() => vi.useFakeTimers({ toFake: ["Date"], now: new Date("2026-11-28T12:00:00Z") }));
   afterEach(() => {
@@ -463,71 +462,23 @@ describe("/creators/leaks first screen: what fans see", () => {
     act(() => setBlurMode("off"));
   });
 
-  it("real-shape data: number line, 8 real previews one per domain with Live first, +N more, no legend when all Live, and Top sites under the card", async () => {
+  it("real-shape data: number line, then Top sites above the Leak views, and no Google preview card", async () => {
     open();
     const { container } = renderWithProviders(<Page />);
-    const c = await card();
+    const top = await sites();
     expect(container.querySelector("[data-number-line]")!.textContent).toBe("78Leaks+1 new· 8 live now");
     expect(container.querySelector('dl[aria-label="Counts"]')).toBeNull();
-    const shown = tiles(c);
-    expect(shown).toHaveLength(8);
-    for (let i = 0; i < 20 && c.querySelectorAll("img").length < 8; i++) document.querySelectorAll("img[src]").forEach((img) => fireEvent.load(img));
-    expect(shown.every((t) => t.querySelector('[data-thumb="placeholder"]') === null && t.querySelector("img[src]"))).toBe(true);
-    const sites = shown.map((t) => t.getAttribute("aria-label")!.split(" · ")[0]);
-    expect(new Set(sites).size).toBe(8);
-    expect(new Set(sites.slice(0, 6)).size).toBe(6);
-    expect(shown[0].getAttribute("aria-label")).toMatch(/ · Live · /);
-    expect(shown.slice(6).every((t) => t.className.includes("max-md:hidden"))).toBe(true);
-    expect(within(c).getByRole("button", { name: "+27 more" }).className).toContain("md:hidden");
-    expect(within(c).getByRole("button", { name: "+25 more" }).className).toContain("max-md:hidden");
-    expect(within(c).queryByRole("button", { name: /Reveal all/ })).toBeNull();
-    expect(shown.every((t) => t.getAttribute("aria-label")!.includes(" · Live · "))).toBe(true);
-    expect(c.querySelector("[data-legend]")).toBeNull();
-    expect(c.textContent).not.toContain("leaked");
-    const top = screen.getByRole("region", { name: "Top sites" });
-    expect(c.compareDocumentPosition(top) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(screen.queryByRole("region", { name: "What fans see on Google" })).toBeNull();
+    expect(container.querySelector("[data-hero] img")).toBeNull();
     expect([...top.querySelectorAll("[data-site]")].map((li) => li.textContent)).toHaveLength(5);
     expect(top.textContent).toContain("top 5 of 12");
     expect(top.compareDocumentPosition(screen.getByRole("tab", { name: /^Google Images/ })) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
 
-  it("a tap unblurs only that tile, and +N more opens the Google Images tab", async () => {
-    open();
-    window.history.replaceState({}, "", "/creators/leaks?open=acc-a&view=list");
-    renderWithProviders(<Page />);
-    const c = await card();
-    const [a, b] = tiles(c);
-    const blurred = (t: HTMLElement) => t.querySelector("img")!.className.includes("blur-md");
-    expect([blurred(a), blurred(b)]).toEqual([true, true]);
-    fireEvent.click(within(a).getByRole("button", { name: /^Reveal preview: / }));
-    expect([blurred(a), blurred(b)]).toEqual([false, true]);
-    fireEvent.click(within(c).getByRole("button", { name: "+25 more" }));
-    expect(replace).toHaveBeenLastCalledWith("/creators/leaks?open=acc-a", { scroll: false });
-  });
-
-  it("a tile unblurred in the card stays unblurred in the Google Images tab", async () => {
-    open();
-    renderWithProviders(<Page />);
-    const c = await card();
-    const [a] = tiles(c);
-    fireEvent.click(within(a).getByRole("button", { name: /^Reveal preview: / }));
-    const list = await screen.findByRole("list", { name: "Creator A Google previews" }, { timeout: 4000 });
-    const same = list.querySelector<HTMLElement>(`[data-tile="${a.dataset.heroTile}"]`)!;
-    expect(within(same).getByRole("button", { name: /^Hide preview: / })).toBeTruthy();
-  });
-
-  it("+N more reads N+ when the server has more previews", async () => {
-    open({ [PREVIEW]: drill(PREVIEWS, "cursor-2") });
-    renderWithProviders(<Page />);
-    const c = await card();
-    expect(within(c).getByRole("button", { name: "+25+ more" })).toBeTruthy();
-    expect(within(c).getByRole("button", { name: "+27+ more" })).toBeTruthy();
-  });
-
   it("a Team Leader in the offer view with no offer keeps the inactive Removal card and gets no CTA", async () => {
     open({ "/admin/leaks/watches/acc-a": { ...offered(REAL), offer: null } });
     renderWithProviders(<Page />);
-    await card();
+    await sites();
     const removalCard = screen.getByRole("region", { name: "Removal" });
     expect(within(removalCard).getByRole("heading", { name: "Removal is not active for Creator" })).toBeTruthy();
     expect(screen.queryByRole("button", { name: "Contact us to start removal" })).toBeNull();
@@ -537,41 +488,20 @@ describe("/creators/leaks first screen: what fans see", () => {
     const snoozed = offered(REAL);
     open({ "/admin/leaks/watches/acc-a": { ...snoozed, removal: { ...snoozed.removal, offer_snoozed_until: "2026-12-04T12:00:00Z" } } });
     renderWithProviders(<Page />);
-    await card();
+    await sites();
     expect(screen.getByRole("region", { name: "Removal" })).toBeTruthy();
     expect(screen.queryByRole("button", { name: "Contact us to start removal" })).toBeNull();
   });
 
-  it("SFW on keeps placeholders with no image and no unblur button", async () => {
-    act(() => setBlurMode("constant"));
-    open();
-    renderWithProviders(<Page />);
-    const c = await card();
-    expect(c.querySelector("img")).toBeNull();
-    expect(c.querySelectorAll('[data-thumb="placeholder"]')).toHaveLength(8);
-    expect(within(c).queryAllByRole("button", { name: /preview: / })).toEqual([]);
-    expect(c.textContent).not.toContain("Tap a picture");
-  });
-
-  it("with fewer than 3 previews Top sites is the hero and there is no card", async () => {
-    open({ [PREVIEW]: drill(PREVIEWS.slice(0, 2)) });
-    const { container } = renderWithProviders(<Page />);
-    await waitFor(() => expect(relayGet).toHaveBeenCalledWith(PREVIEW, { accountId: null }));
-    const top = await screen.findByRole("region", { name: "Top sites" });
-    expect(container.querySelector("[data-hero]")!.firstElementChild!.contains(top)).toBe(true);
-    expect(screen.queryByRole("region", { name: "What fans see on Google" })).toBeNull();
-  });
-
-  it("the offer video docks beside the card with no autoplay, the CTA sits under the card, Open larger opens the contact popup", async () => {
+  it("the offer video docks beside the CTA with no autoplay, Top sites under the CTA, Open larger opens the contact popup", async () => {
     open({ "/admin/leaks/watches/acc-a": offered(REAL), "/admin/leaks/watches/acc-a/offer": OFFER_READ });
     renderWithProviders(<Page />);
-    const c = await card();
+    await sites();
     const dock = await screen.findByRole("complementary", { name: "How removal works" });
     const video = dock.querySelector("video")!;
     expect(video.autoplay).toBe(false);
     expect(dock.textContent).toContain("0:57");
     const cta = screen.getByRole("button", { name: "Contact us to start removal" });
-    expect(c.compareDocumentPosition(cta) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(cta.compareDocumentPosition(screen.getByRole("region", { name: "Top sites" })) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(screen.queryByRole("region", { name: "Removal" })).toBeNull();
     fireEvent.click(within(dock).getByRole("button", { name: "Open larger" }));
@@ -590,7 +520,7 @@ describe("/creators/leaks first screen: what fans see", () => {
     try {
       open({ "/admin/leaks/watches/acc-a": offered(REAL), "/admin/leaks/watches/acc-a/offer": OFFER_READ });
       const { container } = renderWithProviders(<Page />);
-      await card();
+      await sites();
       const rowBtn = await screen.findByRole("button", { name: /^How removal works/ });
       expect(screen.queryByRole("complementary", { name: "How removal works" })).toBeNull();
       expect(container.querySelector("[data-hero] video")).toBeNull();

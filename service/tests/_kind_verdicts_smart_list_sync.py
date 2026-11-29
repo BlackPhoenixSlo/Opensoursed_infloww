@@ -9,14 +9,14 @@ from db.models import Fan, SmartList
 VERDICTS = {
     "fansly": {
         "smart_list_sync": {"sync": "gated:platform_lacks:tip_ledger",
-                            "stale": "gated:platform_lacks:delete_list",
+                            "stale": "same",
                             "chat": "same",
                             "money": "gated:platform_lacks:tip_ledger",
                             "renewal": "gated:platform_lacks:renewal_state",
                             "sub_start": "gated:platform_lacks:subscribers:paid_start",
                             "mixed": "gated:platform_lacks:tip_ledger",
                             "money_tombstone": "gated:platform_lacks:tip_ledger",
-                            "tombstone": "gated:platform_lacks:delete_list"},
+                            "tombstone": "same"},
     },
     "onlyfans": {
         "smart_list_sync": {"sync": "same", "stale": "same", "chat": "same", "money": "same", "renewal": "same",
@@ -30,7 +30,10 @@ _SYNCED = ("add_users_to_lists", "create_list", "table:smart_lists")
 _CREATED = ("create_list", "table:smart_lists", "table:subscriber_crawl", "table:subscriber_snapshot")
 
 SAME_EFFECTS = {
-    "fansly": {"smart_list_sync": {"chat": ("POST /lists", "POST /lists/commands", "table:smart_lists")}},
+    "fansly": {"smart_list_sync": {
+        "chat": ("POST /lists", "POST /lists/commands", "table:smart_lists"),
+        "stale": ("POST /lists", "POST /lists/commands", "POST /lists/remove", "table:smart_lists"),
+        "tombstone": ("POST /lists/remove", "table:smart_lists")}},
     "onlyfans": {
         "smart_list_sync": {"sync": _SYNCED,
                             "stale": ("add_users_to_lists", "create_list", "delete_list", "table:smart_lists"),
@@ -46,14 +49,8 @@ SAME_EFFECTS = {
 
 PARTIAL_RUNS = {
     "fansly": {"smart_list_sync": {"mixed": ("POST /lists", "POST /lists/commands", "table:smart_lists"),
-                                   "stale": ("POST /lists", "POST /lists/commands", "table:smart_lists"),
                                    "money_tombstone": ("table:smart_lists",)}},
 }
-
-MARKER_ALLOWLIST = {
-    "smart_list_sync": {"delete_list": "a granted tombstone deletes only a Complete, Proof-fan-only list"},
-}
-
 
 async def _seed_active_list(aid: str, _platform: str) -> None:
     async with get_session() as s:
@@ -61,6 +58,15 @@ async def _seed_active_list(aid: str, _platform: str) -> None:
         s.add(SmartList(account_id=aid, name="Whales", is_active=True,
                         rules_json=json.dumps({"rules": [SPEND_RULE]})))
 
+
+def _fansly_list(lid: int):
+    def shape(fake) -> None:
+        fake.lists[str(lid)] = {"accountId": fake.account_id, "type": 1, "label": "Gone", "id": str(lid)}
+        fake.members[str(lid)] = []
+    return shape
+
+
+FAKE_STATE = {("smart_list_sync", "stale"): _fansly_list(703), ("smart_list_sync", "tombstone"): _fansly_list(704)}
 
 SEEDS = {
     ("smart_list_sync", "sync"): _seed_active_list,

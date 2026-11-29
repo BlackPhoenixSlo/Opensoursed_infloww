@@ -54,6 +54,10 @@ class FanslyUnsupported(FanslyAPIError):
         self.reason = reason
 
 
+class FanslyBroadcastPreparationFailed(FanslyAPIError):
+    pass
+
+
 class FanslyPriceRefused(FanslyAPIError):
     reason = "platform_lacks:message_price"
 
@@ -2047,14 +2051,12 @@ class FanslyShimClient(VaultMixin, FanslyClient):
             raise FanslyAPIError(f"POST /lists/edit echoed {echo!r}, not list {lid} labelled {label!r}")
         return {"id": lid, "name": label}
 
-    @platform_live_check("list delete runs only under a <aid>:delete_list:list=<id> Live-check grant")
     def delete_list(self, list_id: str | int, **_ignored: Any) -> dict:
         out = self._request("POST", "/lists/remove", json_body={"listId": str(list_id)})
         if out is not None:
             raise FanslyAPIError(f"POST /lists/remove answered {type(out).__name__}, not null")
         return {"success": True}
 
-    @platform_live_check("block runs only under a <aid>:block_user:fan=<id> Live-check grant")
     def block_user(self, user_id: str | int, **_ignored: Any) -> dict:
         uid = str(user_id)
         state = self._request("GET", "/ignore", params={"noAggregation": "true"})
@@ -2148,9 +2150,18 @@ class FanslyShimClient(VaultMixin, FanslyClient):
         if reason := broadcast_branch_refusal(args, None, method=method):
             raise FanslyUnsupported(f"{method}: {reason}", reason=reason)
         text = _guard_outbound(text)
-        before = self.scheduled_broadcast_ids() if when else {}
-        group_id = self._broadcast_group(include_lists=list(args["user_lists"]), exclude_lists=[])
-        if reason := before_broadcast(group_id):
+        try:
+            before = self.scheduled_broadcast_ids() if when else {}
+            group_id = self._broadcast_group(include_lists=list(args["user_lists"]), exclude_lists=[])
+            if reason := before_broadcast(group_id):
+                raise FanslyUnsupported(f"{method}: {reason}", reason=reason)
+        except FanslyUnsupported:
+            raise
+        except Exception as e:
+            raise FanslyBroadcastPreparationFailed(
+                f"{method} preparation failed: {e!r}", getattr(e, "response", None)) from e
+        if when and scheduled_for_ms(args.get("scheduled_date")) is None:
+            reason = f"platform_lacks:{method}:scheduled_date"
             raise FanslyUnsupported(f"{method}: {reason}", reason=reason)
         self.send_message(group_id, text, _broadcast=True, _scheduled_for_ms=when)
         if not when:
@@ -2160,7 +2171,6 @@ class FanslyShimClient(VaultMixin, FanslyClient):
             raise FanslyAPIError(f"{method}: {len(new)} new scheduled rows for group {group_id} at {when}, not one")
         return {"success": True, "groupId": group_id, "id": new[0]}
 
-    @platform_live_check("broadcast runs only under a <aid>:send_mass_message:fan=<id> Live-check grant")
     def send_mass_message(self, text: str = "", *, user_lists: Any = None, included_users: Any = None,
                           excluded_users: Any = None, excluded_user_lists: Any = None, price: Any = 0,
                           locked_text: bool = False, media_files: Any = None, previews: Any = None,
@@ -2170,7 +2180,6 @@ class FanslyShimClient(VaultMixin, FanslyClient):
         args = {k: v for k, v in locals().items() if k not in ("self", "text", "_before_broadcast")}
         return self._mass_broadcast("send_mass_message", text, args, _before_broadcast)
 
-    @platform_live_check("scheduled broadcast runs only under a <aid>:schedule_mass_message:fan=<id> Live-check grant")
     def schedule_mass_message(self, text: str = "", *, user_lists: Any = None, included_users: Any = None,
                               excluded_users: Any = None, excluded_user_lists: Any = None, price: Any = 0,
                               locked_text: bool = False, media_files: Any = None, previews: Any = None,
@@ -2181,14 +2190,15 @@ class FanslyShimClient(VaultMixin, FanslyClient):
         args = {k: v for k, v in locals().items() if k not in ("self", "text", "_before_broadcast")}
         return self._mass_broadcast("schedule_mass_message", text, args, _before_broadcast)
 
-    @platform_live_check("scheduled broadcast cancel runs only under a "
-                         "<aid>:cancel_scheduled_mass_message:fan=<id> Live-check grant")
     def cancel_scheduled_mass_message(self, queue_id: str | int) -> dict:
         qid = str(queue_id)
         row = self._request("POST", f"/message/broadcast/scheduled/{qid}/cancel")
         if not _cancelled_row(row, qid):
             raise FanslyAPIError(f"cancel_scheduled_mass_message: the cancel answered {row!r}, not row {qid} at status 3")
-        left = [r for r in self._scheduled_rows() if not isinstance(r, dict) or str(r.get("id")) == qid]
+        rows = self._scheduled_rows()
+        if any(_row_status(r) is None or not isinstance(r.get("id"), str) or not r["id"] for r in rows):
+            raise FanslyAPIError(f"cancel_scheduled_mass_message: malformed scheduled read for {qid}")
+        left = [r for r in rows if r["id"] == qid]
         if not all(_cancelled_row(r, qid) for r in left):
             raise FanslyAPIError(f"cancel_scheduled_mass_message: the scheduled read still holds {qid}: {left!r}")
         return {"success": True}

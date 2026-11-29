@@ -106,72 +106,87 @@ describe("Start removal popup", () => {
     expect(within(within(dialog).getByRole("region", { name: "Results" })).getByText("1 leak came back in the last 30 days.")).toBeTruthy();
   });
 
-  it("a preview Leak adds the Top Leak before and after slider beside the results, with no image request", async () => {
-    const top = { leak_id: "lk_0001", leak_site: "fapdump.example", kind: "media", title: "Mia set", first_seen_at: "2026-11-20T00:00:00Z", pill: "live", preview: null };
-    const { dialog } = await open({ ...READ, preview_leak: top });
-    const section = within(dialog).getByRole("region", { name: "Top Leak, before and after" });
-    const results = within(dialog).getByRole("region", { name: "Results" });
-    expect(section.compareDocumentPosition(results) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-    expect(section.textContent).toContain("fapdump.example");
-    const slider = within(section).getByRole("slider", { name: "Before and after: fapdump.example" });
-    expect([slider.getAttribute("aria-valuetext"), slider.getAttribute("step")]).toEqual(["Live today", "10"]);
-    const removedPanel = () => (within(section).getByText("No longer available").closest("[style]") as HTMLElement).style.clipPath;
-    expect(removedPanel()).toBe("inset(0 0 0 100%)");
-    expect(within(section).getByText("Drag to see removed")).toBeTruthy();
-    fireEvent.change(slider, { target: { value: "40" } });
-    expect([slider.getAttribute("aria-valuetext"), removedPanel()]).toEqual(["40% live today, 60% removed", "inset(0 0 0 40%)"]);
-    fireEvent.click(within(section).getByRole("button", { name: "Preview removal" }));
-    expect(slider.getAttribute("aria-valuetext")).toBe("Removed");
-    expect(within(section).queryByText("Drag to see removed")).toBeNull();
-    fireEvent.click(within(section).getByRole("button", { name: "Show again" }));
-    expect(slider.getAttribute("aria-valuetext")).toBe("Live today");
-    fireEvent.click(within(section).getByRole("button", { name: "Preview removal" }));
-    expect(within(section).getByRole("button", { name: "Show again" }).getAttribute("aria-pressed")).toBe("true");
-    expect(within(section).getByText("Drag to compare: live today, then removed")).toBeTruthy();
-    expect(section.querySelector("img")).toBeNull();
-  });
-
-  describe("with previews on", () => {
+  describe("Top Leak slider is a random site mock, fapello 3 : X 1 : Reddit 1", () => {
     const top = { leak_id: "lk_0001", leak_site: "fapdump.example", kind: "media", title: "Mia set", first_seen_at: "2026-11-20T00:00:00Z", pill: "live" };
     const base = golden("creator_leaks").leaks[0];
-    const pl = (id: string, site: string, preview: Leak["preview"], pill: Leak["pill"] = "live"): Leak =>
-      ({ ...base, leak_id: id, leak_site: site, title: `Mia ${id}`, pill, preview, events: [] });
+    const pl = (id: string, preview: Leak["preview"]): Leak =>
+      ({ ...base, leak_id: id, leak_site: `${id}.example`, title: `Mia ${id}`, pill: "live", preview, events: [] });
     const P = { vertical: "images" as const, seen_at: "2026-11-25T00:00:00Z" };
-    const openWith = async (leaks: Leak[]) => {
+    const ID = { username: "mia.vale", display_name: "Mia", verified: true, platform: "onlyfans", on: true };
+    afterEach(() => vi.restoreAllMocks());
+    const openAt = async (r: number, leaks: Leak[] | null) => {
+      vi.spyOn(Math, "random").mockReturnValue(r);
       relayGet.mockImplementation((path: string) => Promise.resolve(path.endsWith("/offer") ? { ...READ, preview_leak: top }
-        : { leaks, next_cursor: null, stale: false }));
-      renderWithProviders(<StartRemovalPopup creatorId="acc-a" scopeAccountId="acc-b" name="Mia Vale" offer={OFFER} previews
+        : { tracked: true, identity: ID, leaks, next_cursor: null, stale: false }));
+      renderWithProviders(<StartRemovalPopup creatorId="acc-a" scopeAccountId="acc-b" name="Mia Vale" offer={OFFER} previews={leaks !== null}
         onClose={vi.fn()} onNotNow={vi.fn()} />);
       const dialog = await screen.findByRole("dialog", { name: "Start removal for Mia Vale" });
       return within(dialog).findByRole("region", { name: "Top Leak, before and after" });
     };
 
-    it("reads the Creator's Google previews and shows two real leak photos side by side", async () => {
-      const section = await openWith([pl("lk_0009", "mia-pics.example", P), pl("lk_0001", "fapdump.example", null), pl("lk_0002", "leakhub.example", P)]);
+    it.each([
+      [0.1, "fapello", "fapello.com", "Page Not Found"],
+      [0.7, "x", "x.com", "This media has been disabled in response to a report by the copyright owner."],
+      [0.9, "reddit", "reddit.com", "[ Removed by Reddit in response to a copyright notice. ]"],
+    ])("r=%s opens the %s mock: Creator name live, the site's removed page behind the slider", async (r, site, host, gone) => {
+      const section = await openAt(r, null);
+      const results = await within(screen.getByRole("dialog")).findByRole("region", { name: "Results" });
+      expect(section.compareDocumentPosition(results) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+      expect(section.getAttribute("data-mock")).toBe(site);
+      expect(section.textContent).toContain(`Example · ${host}`);
+      expect(section.textContent).toContain("Mia Vale");
+      const slider = within(section).getByRole("slider", { name: `Before and after: ${host}` });
+      expect([slider.getAttribute("aria-valuetext"), slider.getAttribute("step")]).toEqual(["Live today", "10"]);
+      const removedPanel = () => (within(section).getByText(gone).closest("[style]") as HTMLElement);
+      expect(removedPanel().style.clipPath).toBe("inset(0 0 0 100%)");
+      expect(removedPanel().getAttribute("aria-hidden")).toBe("true");
+      expect(within(section).getByText("Drag to see removed")).toBeTruthy();
+      fireEvent.change(slider, { target: { value: "40" } });
+      expect([slider.getAttribute("aria-valuetext"), removedPanel().style.clipPath]).toEqual(["40% live today, 60% removed", "inset(0 0 0 40%)"]);
+      fireEvent.click(within(section).getByRole("button", { name: "Preview removal" }));
+      expect(slider.getAttribute("aria-valuetext")).toBe("Removed");
+      fireEvent.click(within(section).getByRole("button", { name: "Show again" }));
+      expect(slider.getAttribute("aria-valuetext")).toBe("Live today");
+      expect(within(section).getByText("Mock-up · images from Google previews, may be unrelated")).toBeTruthy();
+      expect(section.querySelector("img")).toBeNull();
+      expect(within(section).queryAllByRole("button").map((b) => b.textContent)).toEqual(["Preview removal"]);
+    });
+
+    it("X mock shows two of the Creator's found photos, unblurred, from the thumb route", async () => {
+      const section = await openAt(0.7, [pl("lk_0009", P), pl("lk_0001", null), pl("lk_0002", P), pl("lk_0003", P)]);
       expect(relayGet).toHaveBeenCalledWith("/admin/leaks/watches/acc-a?preview=1", { accountId: "acc-b" });
       await waitFor(() => expect(section.querySelectorAll("img")).toHaveLength(2));
-      expect([...section.querySelectorAll("[data-live-thumb]")].map((e) => e.getAttribute("data-live-thumb"))).toEqual(["lk_0009", "lk_0002"]);
-      expect(section.querySelector("img")!.getAttribute("src")).toContain("/admin/leaks/watches/acc-a/leaks/lk_0009/thumb?account_id=acc-b");
-      expect(within(section).getByRole("slider", { name: "Before and after: mia-pics.example" })).toBeTruthy();
+      const ids = [...section.querySelectorAll("[data-live-thumb]")].map((e) => e.getAttribute("data-live-thumb"));
+      expect(ids.every((id) => ["lk_0009", "lk_0002", "lk_0003"].includes(id!))).toBe(true);
+      for (const img of section.querySelectorAll("img")) {
+        expect(img.className).not.toContain("blur");
+        expect(img.getAttribute("src")).toMatch(/\/admin\/leaks\/watches\/acc-a\/leaks\/lk_000\d\/thumb\?account_id=acc-b$/);
+      }
     });
 
-    it("one preview fills the slide alone", async () => {
-      const section = await openWith([pl("lk_0002", "leakhub.example", P)]);
-      await waitFor(() => expect(section.querySelectorAll("img")).toHaveLength(1));
-      expect(section.querySelectorAll("[data-live-thumb]")).toHaveLength(1);
+    it("fapello mock lists the tracked handle and fills avatar + grid from found photos", async () => {
+      const section = await openAt(0.1, ["lk_0011", "lk_0012", "lk_0013", "lk_0014", "lk_0015", "lk_0016"].map((id) => pl(id, P)));
+      await waitFor(() => expect(section.querySelectorAll("img[src]")).toHaveLength(4));
+      for (const img of section.querySelectorAll("img[src]")) fireEvent.load(img);
+      await waitFor(() => expect(section.querySelectorAll("img[src]")).toHaveLength(5));
+      expect(section.textContent).toContain("mia.vale, miavale");
+      expect(section.textContent).toContain("6 Media");
     });
 
-    it("no previews keeps the placeholder on the offer's top Leak", async () => {
-      const section = await openWith([pl("lk_0001", "fapdump.example", null)]);
+    it("Reddit mock with one photo uses it; with none keeps a gray box", async () => {
+      const one = await openAt(0.9, [pl("lk_0002", P)]);
+      await waitFor(() => expect(one.querySelectorAll("img")).toHaveLength(1));
+      expect(one.textContent).toContain("r/miavale_leaks");
+      cleanup();
+      const none = await openAt(0.9, [pl("lk_0001", null)]);
       await waitFor(() => expect(relayGet).toHaveBeenCalledWith("/admin/leaks/watches/acc-a?preview=1", { accountId: "acc-b" }));
-      expect(section.querySelector("img")).toBeNull();
-      expect(section.querySelector("[data-thumb=placeholder]")).toBeTruthy();
-      expect(within(section).getByRole("slider", { name: "Before and after: fapdump.example" })).toBeTruthy();
+      expect(none.querySelector("img")).toBeNull();
+      expect(none.querySelector("[data-thumb=placeholder]")).toBeTruthy();
     });
 
-    it("under SFW the photos stay placeholders", async () => {
+    it("under SFW the photos stay gray boxes", async () => {
       window.localStorage.setItem("chatterly:blur-mode", "constant");
-      const section = await openWith([pl("lk_0009", "mia-pics.example", P), pl("lk_0002", "leakhub.example", P)]);
+      const section = await openAt(0.7, [pl("lk_0009", P), pl("lk_0002", P)]);
       await waitFor(() => expect(section.querySelectorAll("[data-live-thumb]")).toHaveLength(2));
       expect(section.querySelector("img")).toBeNull();
     });

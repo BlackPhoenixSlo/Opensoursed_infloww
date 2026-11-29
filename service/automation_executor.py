@@ -41,6 +41,7 @@ import run_slot
 import dispatch_plan
 import run_decide
 import send_ops
+from side_effect_gate import broadcast_gated
 from of_coerce import cents_or_zero as _to_cents, strip_tags as _strip_html  # noqa: F401 — ax._to_cents / ax._strip_html importers
 from fan_lease import (  # noqa: F401 — re-exports
     _FAN_COOLDOWN_S,
@@ -634,7 +635,10 @@ async def run_once(
                 return result
             if kind == "nudge_online_fire" and payload is not None:
                 from automations import nudge_online_fire
-                await nudge_online_fire.release_held(account_id, payload, job_id)
+                try:
+                    await nudge_online_fire.release_held(account_id, payload, job_id)
+                except Exception:
+                    log.exception("held nudge latch release failed account=%s job=%s", account_id, job_id)
             run_id = await _open_run(account_id, kind)
             await _finalize_run(run_id, "skipped", {"reason": "no_anchor"}, None, job_id=job_id)
             return {**result, "run_id": run_id}
@@ -729,8 +733,10 @@ async def run_once(
                                 job_id=job_id, job_status=job_status)
             raise
         except Exception as e:
-            if ((reason := send_ops.refusal_reason(e) if _CELLS or write.state == "none" else None)
-                    and (write.state == "none" or reason == _CELL_HELD)):
+            reason = send_ops.refusal_reason(e) if _CELLS or write.state == "none" else None
+            retry_claim = (reason == "claim_failed" and kind in ("send_mass_message", "mass_premade")
+                           and broadcast_gated(account_id))
+            if reason and not retry_claim and (write.state == "none" or reason == _CELL_HELD):
                 await _release_job(job_id, defer_s=run_decide.JOB_RETRY_BACKOFF_S
                                    if _CELLS and reason in send_ops._FAN_REFUSALS else 0)
                 await _finalize_run(run_id, "skipped", {"reason": reason}, None)
@@ -753,7 +759,7 @@ async def run_once(
                     log.warning("mark_session_dead_failed account=%s", account_id, exc_info=True)
             status, job_status, err = run_decide.outcome(
                 "exception", None, err, once=once, wrote=write.state)
-            if isinstance(e, UnclaimedSend) and write.state == "none":
+            if isinstance(e, UnclaimedSend) and write.state == "none" and not retry_claim:
                 job_status = "error"
             else:
                 _log_parked(job_status, account_id, kind, run_id, job_id, write.state)

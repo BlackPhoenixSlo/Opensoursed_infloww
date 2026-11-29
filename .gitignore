@@ -92,7 +92,6 @@ OF_AUTOMATIONV1/
 !.claude/skills/thermo-nuclear-code-quality-review/
 !.claude/skills/ui-explore/
 !.claude/skills/verify-app/
-!.claude/skills/testbox/
 
 # graphify output — regenerable, and it distills private design docs + carries
 # absolute laptop paths, so it must never be committed (it reached the PUBLIC

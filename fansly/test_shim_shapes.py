@@ -719,9 +719,9 @@ def main() -> int:
         fails.append("list-delete: a non-null answer must raise")
     except shim.FanslyAPIError:
         pass
-    check(getattr(shim.FanslyShimClient.delete_list, "platform_live_check", None),
-          "list-delete: marked platform_live_check", fails)
-    print("list-delete: POST /lists/remove {listId}, null answer, Live-check marked")
+    check(not getattr(shim.FanslyShimClient.delete_list, "platform_live_check", None),
+          "list-delete: lifted, no platform_live_check", fails)
+    print("list-delete: POST /lists/remove {listId}, null answer, lifted")
 
     class _ReadProbe(_ListProbe):
         def __init__(self, rows, lists=(lid,)):
@@ -855,11 +855,11 @@ def main() -> int:
             fails.append(f"block: an echo of {label} must raise")
         except shim.FanslyAPIError:
             pass
-    check(getattr(shim.FanslyShimClient.block_user, "platform_live_check", None),
-          "block: marked platform_live_check", fails)
+    check(not getattr(shim.FanslyShimClient.block_user, "platform_live_check", None),
+          "block: lifted, no platform_live_check", fails)
     check(getattr(shim.FanslyShimClient.unblock_user, "platform_blocked", None),
           "unblock: stays platform_blocked", fails)
-    print("block: GET /ignore empty, then POST /account/ignore flags 2, Live-check marked; unblock Blocked")
+    print("block: GET /ignore empty, then POST /account/ignore flags 2, lifted; unblock Blocked")
 
     class _PromoProbe(_ListProbe):
         def _request(self, method, path, *, params=None, json_body=None, **kw):

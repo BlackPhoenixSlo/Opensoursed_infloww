@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import { ChevronLeft, ChevronRight, CircleSlash } from "lucide-react";
 
 import { IfButton, IfCard } from "@/components/ui/infloww";
@@ -27,9 +27,7 @@ function LiveThumb({ leak, accountId, scopeAccountId }: { leak: SlideLeak; accou
   );
 }
 
-function LivePage({ leak, also, accountId, scopeAccountId }: {
-  leak: SlideLeak; also?: SlideLeak; accountId: string; scopeAccountId: string | null;
-}) {
+function LivePage({ leak, accountId, scopeAccountId }: { leak: SlideLeak; accountId: string; scopeAccountId: string | null }) {
   const Icon = LEAK_KIND_ICON[leak.kind];
   return (
     <div className="absolute inset-0 flex flex-col bg-[#121212] text-white">
@@ -40,7 +38,6 @@ function LivePage({ leak, also, accountId, scopeAccountId }: {
       </div>
       <div className="flex min-h-0 flex-1 gap-1.5 p-1.5">
         <LiveThumb leak={leak} accountId={accountId} scopeAccountId={scopeAccountId} />
-        {also && <LiveThumb leak={also} accountId={accountId} scopeAccountId={scopeAccountId} />}
       </div>
     </div>
   );
@@ -56,20 +53,26 @@ function RemovedPage({ site }: { site: string }) {
   );
 }
 
-export function RemovalSlider({ variant, leak, also, accountId, scopeAccountId, caption, className }: {
-  variant: "top" | "gone"; leak: SlideLeak; also?: SlideLeak; accountId: string; scopeAccountId: string | null; caption: string;
-  className?: string;
-}) {
-  const top = variant === "top";
+export type SlideLayers = { label: string; live: ReactNode; removed: ReactNode };
+
+export function RemovalSlider({ caption, className, ...p }: { caption: string; className?: string } & (
+  | { variant: "top"; layers: SlideLayers }
+  | { variant: "gone"; leak: SlideLeak; accountId: string; scopeAccountId: string | null }
+)) {
+  const top = p.variant === "top";
   const [pos, setPos] = useState(top ? SLIDER_LIVE : SLIDER_START);
   const removed = pos === 0;
   const at = `clamp(18px, ${pos}%, calc(100% - 18px))`;
+  const label = p.variant === "top" ? p.layers.label : p.leak.site;
   return (
     <div className={className}>
       <div className={cn("relative overflow-hidden rounded-[10px] border border-border select-none", top ? "h-[340px] max-md:h-[280px]" : "h-[220px]")}
         style={{ touchAction: "pan-y" }}>
-        <LivePage leak={leak} also={also} accountId={accountId} scopeAccountId={scopeAccountId} />
-        <div className="absolute inset-0" style={{ clipPath: `inset(0 0 0 ${pos}%)` }}><RemovedPage site={leak.site} /></div>
+        {p.variant === "top" ? <div aria-hidden="true" className="absolute inset-0">{p.layers.live}</div>
+          : <LivePage leak={p.leak} accountId={p.accountId} scopeAccountId={p.scopeAccountId} />}
+        <div aria-hidden={top || undefined} className="absolute inset-0" style={{ clipPath: `inset(0 0 0 ${pos}%)` }}>
+          {p.variant === "top" ? p.layers.removed : <RemovedPage site={p.leak.site} />}
+        </div>
         {pos > 0 && <span className={cn(TAG, "left-2 bg-err")}>Live</span>}
         {pos < 100 ? <span className={cn(TAG, "right-2 bg-ok")}>Removed</span>
           : <span aria-hidden="true" className="pointer-events-none absolute top-1/2 right-12 flex -translate-y-1/2 items-center gap-0.5 rounded-[5px] bg-black/70 px-1.5 py-0.5 text-[11px] font-bold text-white">
@@ -81,7 +84,7 @@ export function RemovalSlider({ variant, leak, also, accountId, scopeAccountId, 
           <span className="flex"><ChevronLeft className="-mr-1 h-4 w-4" /><ChevronRight className="-ml-1 h-4 w-4" /></span>
         </span>
         <input type="range" min={0} max={100} step={SLIDER_STEP} value={pos} onChange={(e) => setPos(Number(e.target.value))}
-          aria-label={`Before and after: ${leak.site}`} aria-valuetext={sliderText(pos)}
+          aria-label={`Before and after: ${label}`} aria-valuetext={sliderText(pos)}
           className="absolute inset-0 h-full w-full cursor-ew-resize opacity-0" />
       </div>
       <div className="mt-2.5 flex items-center gap-3">

@@ -6,6 +6,7 @@ import {
   createThumbQueue, PREVIEW_LABEL, STRIP_MAX, previewTiles, stripTiles, thumbSrc, thumbState, TILE_START, tileReducer, tileView,
   type ThumbState, type TileAction, type TileState,
 } from "./leakPreview";
+import type { Verdict } from "./leakPerson";
 import type { Leak } from "./leakView";
 
 const CREATOR_LEAKS: Leak[] = golden("creator_leaks").leaks;
@@ -148,6 +149,22 @@ describe("stripTiles", () => {
     ];
     expect(stripTiles(rows, names, NOW, TZ).map((t) => t.leakId)).toEqual(["ok"]);
   });
+
+  it("a non-person photo is dropped past round one; a Creator with only non-person photos keeps one slot", () => {
+    const three = { ...names, "acc-d": "Creator D" };
+    const day = (d: number) => new Date(Date.UTC(2026, 10, d)).toISOString();
+    const rows = [
+      media("a1", day(20), undefined, { account_id: "acc-a" }),
+      media("a0", day(19), undefined, { account_id: "acc-a" }),
+      media("c1", day(18), undefined, { account_id: "acc-c" }),
+      media("c0", day(17), undefined, { account_id: "acc-c" }),
+      media("d1", day(16), undefined, { account_id: "acc-d" }),
+      media("d0", day(15), undefined, { account_id: "acc-d" }),
+    ];
+    const other = new Set(["acc-a:a1", "acc-c:c1", "acc-d:d1", "acc-d:d0"]);
+    const verdict = (k: string): Verdict => (other.has(k) ? "other" : "unknown");
+    expect(stripTiles(rows, three, NOW, TZ, verdict).map((t) => t.leakId)).toEqual(["a0", "c0", "d1"]);
+  });
 });
 
 describe("thumbSrc", () => {
@@ -181,7 +198,7 @@ describe("tileReducer", () => {
 });
 
 describe("tileView", () => {
-  const IMG = { image: true, attempt: 0, hidden: false } as const;
+  const IMG = { image: true, attempt: 0, hidden: false, checking: false } as const;
   const BLUR = { ...IMG, blurred: true, pressed: false, label: "Reveal" } as const;
   it.each<[string, TileState, boolean, boolean, boolean, ReturnType<typeof tileView>]>([
     ["sfw on", TILE_START, true, true, true, { image: false, failed: false }],
@@ -194,6 +211,15 @@ describe("tileView", () => {
     ["failed", { phase: "failed" }, false, true, true, { image: false, failed: true }],
   ])("%s", (_label, state, sfw, thumb, revealed, want) => {
     expect(tileView(state, sfw, thumb, revealed)).toEqual(want);
+  });
+
+  it.each<[string, boolean, Verdict, ReturnType<typeof tileView>]>([
+    ["unknown loads but stays invisible until classified", false, "unknown", { ...BLUR, checking: true }],
+    ["person shows", false, "person", BLUR],
+    ["other drops the image, keeps the tile", false, "other", { image: false, failed: false }],
+    ["sfw placeholder ignores the verdict", true, "unknown", { image: false, failed: false }],
+  ])("%s", (_label, sfw, verdict, want) => {
+    expect(tileView(TILE_START, sfw, true, false, verdict)).toEqual(want);
   });
 
   it("the label says the image may be unrelated", () => {

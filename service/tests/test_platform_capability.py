@@ -170,12 +170,15 @@ def case_fansly_counts_hold_the_lists_phase_verdicts():
     surface, routes = scan()
     shim = platforms.FANSLY.backend.Shim
     live = live_checks(shim, surface)
-    assert live == {"delete_list", "block_user", "priority_mass", "nudge_online", "send_mass_message",
-                    "schedule_mass_message", "cancel_scheduled_mass_message"}, live
+    assert live == {"priority_mass"}, live
+    lifted = ("delete_list", "block_user", "send_mass_message", "schedule_mass_message",
+              "cancel_scheduled_mass_message")
     assert {n: verdict(shim, n) for n in ("list_users_in", "rename_list", "unblock_user", "unsend_mass_message",
-                                        "engagement_messages", "mass_message_history", "scheduled_messages")} == {
+                                        "engagement_messages", "mass_message_history", "scheduled_messages",
+                                        *lifted)} == {
         "list_users_in": "built", "rename_list": "built", "unblock_user": "blocked", "unsend_mass_message": "blocked",
-        "engagement_messages": "built", "mass_message_history": "built", "scheduled_messages": "built"}
+        "engagement_messages": "built", "mass_message_history": "built", "scheduled_messages": "built",
+        **dict.fromkeys(lifted, "built")}
     assert surface.get("unsend_mass_message") == {"automations/unsend_messages.py"}, surface.get("unsend_mass_message")
     assert {"list_users_in", "rename_list", "block_user", "unblock_user"} <= routes, routes
     assert verdict_counts(shim, surface) == FANSLY_COUNTS, verdict_counts(shim, surface)
@@ -190,7 +193,7 @@ FANSLY_BLOCKED = (
     ("mass_message_buyers", "no buyers in broadcast stats; a priced broadcast needs a Proof purchase"),
     ("edit_queued_message", "Fansly scheduled-broadcast edit not captured"),
 )
-FANSLY_COUNTS = {"blocked": 146, "built": 58, "missing": 8, "unsupported": 25}
+FANSLY_COUNTS = {"blocked": 146, "built": 63, "missing": 8, "unsupported": 25}
 
 
 def case_fansly_blocked_methods_refuse_before_any_request():

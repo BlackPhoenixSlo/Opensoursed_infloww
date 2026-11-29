@@ -30,6 +30,7 @@ CAP_METHODS: dict[str, tuple[str, ...]] = {
     "native_welcome": ("my_settings",),
 }
 APP_ONLY = frozenset({"rich_text", "filter_tips", "filter_priority", "filter_folders"})
+HELD_DARK: dict[str, dict[str, str]] = {"fansly": {"mass_message": "composer Live check (02g, ticket 103) not run"}}
 assert not set(CAP_METHODS) & APP_ONLY
 
 _CAPS = re.compile(r"export const CAPABILITIES = \[(.*?)\] as const", re.S)
@@ -98,7 +99,7 @@ def _field_failures(row: Row, registered) -> list[str]:
     return out
 
 
-def failures(caps: list[str], rows: list[Row], registry) -> list[str]:
+def failures(caps: list[str], rows: list[Row], registry, held: dict[str, dict[str, str]] = HELD_DARK) -> list[str]:
     out: list[str] = []
     if not caps:
         out.append("no Capabilities parsed from the Platform table")
@@ -125,10 +126,17 @@ def failures(caps: list[str], rows: list[Row], registry) -> list[str]:
         out.append("no registered Backend module has a table row")
     for p in checked:
         shim = p.backend.Shim
+        holds = held.get(p.key, {})
+        out += [f"{p.key}: {cap} held dark but not a mapped Capability" for cap in holds if cap not in CAP_METHODS]
         for cap, names in CAP_METHODS.items():
             verdict = {n: refusal(shim, n) is not None for n in names}
-            if (cap in lacks[p.key]) != any(verdict.values()):
-                verdicts = ", ".join(f"{n}={'refused' if r else 'built'}" for n, r in verdict.items())
+            verdicts = ", ".join(f"{n}={'refused' if r else 'built'}" for n, r in verdict.items())
+            if cap in holds:
+                if cap not in lacks[p.key]:
+                    out.append(f"{p.key}: {cap} held dark but not in lacks")
+                if any(verdict.values()):
+                    out.append(f"{p.key}: {cap} held dark but Shim has {verdicts} (stale hold)")
+            elif (cap in lacks[p.key]) != any(verdict.values()):
                 out.append(f"{p.key}: {cap} {'in' if cap in lacks[p.key] else 'not in'} lacks but Shim has {verdicts}")
     return out
 
@@ -147,6 +155,20 @@ class _AllRefused:
 class _PinBuilt:
     def pin_message(self):
         return {}
+
+
+class _PinAllBuilt:
+    def pin_message(self):
+        return {}
+
+    def unpin_message(self):
+        return {}
+
+    def get_pinned_messages(self):
+        return {}
+
+
+_HELD_PIN = {"fake": {"pin_message": "its UI Live check not run"}}
 
 
 _OF = SimpleNamespace(key="onlyfans", backend=None, bind_login_proxy=True)
@@ -200,6 +222,31 @@ def case_partial_capability_must_be_lacked():
 
 def case_partial_lacked_capability_passes():
     assert failures(_ALL_CAPS, _rows(_ALL_CAPS), _registry(_PinBuilt)) == []
+
+
+def case_held_capability_lacked_while_fully_built_passes():
+    assert failures(_ALL_CAPS, _rows(_ALL_CAPS), _registry(_PinAllBuilt), _HELD_PIN) == []
+
+
+def case_unheld_built_capability_in_lacks_fails():
+    got = failures(_ALL_CAPS, _rows(_ALL_CAPS), _registry(_PinAllBuilt), {})
+    assert len(got) == 1 and got[0].startswith("fake: pin_message in lacks but Shim has"), got
+
+
+def case_held_capability_not_in_lacks_fails():
+    got = failures(_ALL_CAPS, _rows(set(_ALL_CAPS) - {"pin_message"}), _registry(_PinAllBuilt), _HELD_PIN)
+    assert got == ["fake: pin_message held dark but not in lacks"], got
+
+
+def case_held_capability_no_longer_fully_built_is_a_stale_hold():
+    got = failures(_ALL_CAPS, _rows(_ALL_CAPS), _registry(_PinBuilt), _HELD_PIN)
+    assert got == ["fake: pin_message held dark but Shim has pin_message=built, unpin_message=refused, "
+                   "get_pinned_messages=refused (stale hold)"], got
+
+
+def case_hold_on_an_unmapped_capability_fails():
+    got = failures(_ALL_CAPS, _rows(_ALL_CAPS), _registry(_AllRefused), {"fake": {"rich_text": "x"}})
+    assert got == ["fake: rich_text held dark but not a mapped Capability"], got
 
 
 def case_unlisted_capability_fails():

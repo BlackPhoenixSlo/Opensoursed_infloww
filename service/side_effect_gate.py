@@ -1,10 +1,11 @@
 from __future__ import annotations
 
+import asyncio
 import logging
 import os
 import re
 import time
-from collections.abc import Callable, Iterable, Mapping
+from collections.abc import Callable, Coroutine, Iterable, Mapping
 from dataclasses import dataclass
 from datetime import timezone
 from typing import TYPE_CHECKING, Any
@@ -61,7 +62,9 @@ class ListAudience:
 
 
 LIVE_CHECK_ENV = "PLATFORM_LIVE_CHECK"
-LIVE_CHECK_LANES: frozenset[str] = frozenset({"priority_mass", "nudge_online"})
+LIVE_CHECK_LANES: frozenset[str] = frozenset({"priority_mass"})
+UI_HELD_LIVE_CHECKS: frozenset[str] = frozenset({
+    "send_mass_message", "schedule_mass_message", "cancel_scheduled_mass_message"})
 _LIST_TARGET_METHODS = frozenset({"delete_list"})
 _WARNED: set[str] = set()
 _BAD_PART = re.compile(r"[:=\s]")
@@ -129,6 +132,14 @@ def live_check_gated(account_id: str, method: str) -> bool:
     from platforms import for_account
 
     return is_live_check_name(for_account(account_id), method)
+
+
+def live_check_lit(account_id: str, method: str) -> bool:
+    from platforms import for_account
+
+    if method in UI_HELD_LIVE_CHECKS and for_account(account_id).backend is not None:
+        return True
+    return live_check_gated(account_id, method)
 
 
 def _ungranted(account_id: str, method: str, target: Target | None) -> str | None:
@@ -225,7 +236,7 @@ def scheduled_for_ms(value: Any) -> int | None:
     return ms if ms > time.time() * 1000 else None
 
 
-def _numeric_list_id(v: Any) -> bool:
+def numeric_list_id(v: Any) -> bool:
     if isinstance(v, bool):
         return False
     return isinstance(v, int) or (isinstance(v, str) and v.isascii() and v.isdigit())
@@ -233,7 +244,7 @@ def _numeric_list_id(v: Any) -> bool:
 
 def _broadcast_branch(args: Mapping[str, Any], audience_policy: AudiencePolicy | None, method: str) -> str | None:
     lists = args.get("user_lists")
-    if not (isinstance(lists, (list, tuple)) and len(lists) == 1 and _numeric_list_id(lists[0])):
+    if not (isinstance(lists, (list, tuple)) and len(lists) == 1 and numeric_list_id(lists[0])):
         return _AUDIENCE_LISTS
     for branch, keys in _BROADCAST_KEYED:
         if any(args.get(k) for k in keys):
@@ -260,7 +271,8 @@ CANCEL_SCHEDULED_MASS = "cancel_scheduled_mass_message"
 CANCEL_AUDIENCE_UNKNOWN = _lacks(f"{CANCEL_SCHEDULED_MASS}:audience_unknown")
 BROADCAST_CALLER_REFUSALS = frozenset({*(_lacks(f"{m}:{b}") for m in BROADCAST_METHODS
                                          for b in ("cell_mode", "list_incomplete", "contact_guard")),
-                                       CANCEL_AUDIENCE_UNKNOWN, _lacks(f"{CANCEL_SCHEDULED_MASS}:list_incomplete")})
+                                       CANCEL_AUDIENCE_UNKNOWN, _lacks(f"{CANCEL_SCHEDULED_MASS}:cell_mode"),
+                                       _lacks(f"{CANCEL_SCHEDULED_MASS}:list_incomplete")})
 
 
 def broadcast_gated(account_id: str) -> bool:
@@ -269,16 +281,19 @@ def broadcast_gated(account_id: str) -> bool:
     return for_account(account_id).backend is not None
 
 
+def broadcast_cell_refusal(method: str) -> str | None:
+    import send_ops
+
+    return _lacks(f"{method}:cell_mode") if send_ops.cells() else None
+
+
 def broadcast_refusal(account_id: str, args: Mapping[str, Any], audience_policy: AudiencePolicy | None, *,
                       method: str) -> str | None:
     from platforms import for_account
-    import send_ops
 
     if classify(for_account(account_id).backend.Shim, method)[0] in ("missing", "unsupported"):
         return _lacks(method)
-    if send_ops.cells():
-        return _lacks(f"{method}:cell_mode")
-    return broadcast_branch_refusal(args, audience_policy, method=method)
+    return broadcast_cell_refusal(method) or broadcast_branch_refusal(args, audience_policy, method=method)
 
 
 def broadcast_audience(client: Any, account_id: str, list_id: Any) -> ListAudience | None:
@@ -297,7 +312,7 @@ def broadcast_audience_refusal(account_id: str, audience: ListAudience | None,
         return _lacks(method)
     if not audience.complete:
         return _lacks(f"{method}:list_incomplete")
-    if reason := live_check(account_id, method, audience):
+    if live_check_gated(account_id, method) and (reason := live_check(account_id, method, audience)):
         return reason
     if n := len(audience.member_ids & {str(x) for x in excluded}):
         return _lacks(f"{method}:contact_guard:{n}")
@@ -308,6 +323,24 @@ def broadcast_reread(client: Any, account_id: str, list_id: Any, excluded: Itera
                      method: str) -> str | None:
     return broadcast_audience_refusal(account_id, broadcast_audience(client, account_id, list_id), excluded,
                                       method=method)
+
+
+def before_broadcast(client: Any, account_id: str, list_id: Any,
+                     resolve: Callable[[], Coroutine[Any, Any, dict]], *,
+                     method: str) -> Callable[[str], str | None]:
+    loop = asyncio.get_running_loop()
+
+    def check(_group_id: str) -> str | None:
+        audience = broadcast_audience(client, account_id, list_id)
+        refresh = asyncio.run_coroutine_threadsafe(resolve(), loop)
+        try:
+            excluded = refresh.result(timeout=30)["excluded_users"]
+        except TimeoutError:
+            refresh.cancel()
+            raise
+        return broadcast_audience_refusal(account_id, audience, excluded, method=method)
+
+    return check
 
 
 def burst_refusal(account_id: str, fan_id: int, parts: Iterable[Mapping[str, Any]] = ()) -> str | None:

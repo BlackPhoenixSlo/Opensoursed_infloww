@@ -44,7 +44,7 @@ function ResultTile({ tile, revealed, sfwOn, scopeAccountId, onFlip }: {
       <div className="relative h-[150px] overflow-hidden rounded-[8px] bg-[var(--gp-box)] outline outline-2 outline-offset-2 outline-err/70 max-md:aspect-square max-md:h-auto">
         <ThumbImage tile={tile} view={view} admitted={admitted} scopeAccountId={scopeAccountId} onError={onError}
           onLoad={(img) => {
-            loaded();
+            loaded(img);
             if (img.naturalHeight) setRatio(Math.min(2, Math.max(0.6, img.naturalWidth / img.naturalHeight)));
           }} />
         <span className="absolute left-2 top-2 rounded-full bg-white/90"><Pill pill={tile.pill} /></span>

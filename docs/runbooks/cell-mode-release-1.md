@@ -27,7 +27,7 @@ Demo done = both waves + post-cut green + the real-path check + the relocation. 
 - **No AE deploys from D-3 on.** The `CELL-MODE` marker makes `deploy-here.sh`, ae-deploy and deploy-all refuse box A (118). New code goes through `fleet.py deploy` once Cells run.
 - **Never re-login a canary model on the old relay after wave 1.** It would give that model a second owner (`docs/cell-mode/p3-entry-cut-drill.md`). Witness checks for returned sessions between waves, and wave 2 refuses them (`relogged:`).
 - **The KVM4 standby is retired for AE from wave 1 on.** A restored standby would be a second owner of the moved models. Recovery is `fleet.py failover` / `fleet.py restore` from the bucket. Do not run `docs/runbooks/ae-failover-drill.md` after C-2.
-- **One quiet hour per wave:** Tue 09:00–10:00 UTC (measured on the 2026-11-26 copy, ticket 66). W-3 re-checks it.
+- **One quiet hour per wave:** 06:00–07:00 UTC (lowest-send hour of day over 14 days, measured 2026-11-29 on the 11-29 08:04Z copy, ticket 120). W-3 re-checks it.
 
 ## How to run a block
 
@@ -74,7 +74,8 @@ m = tomllib.load(open(sys.argv[1], "rb"))
 ec = m.get("entry_cut", {})
 box = {b.get("name"): b for b in m.get("box", [])}.get(ec.get("box"), {})
 print({"box": ec.get("box", ""), "checkout": ec.get("checkout", ""), "ip": box.get("ip", ""),
-       "container": ec.get("container", "openinflowwww-relay"), "front": m.get("front", "")}[sys.argv[2]])
+       "container": ec.get("container", ""), "front": m.get("front", ""),
+       "bucket": m.get("bucket", {}).get("name", "")}[sys.argv[2]])
 PY
 }
 SRC_BOX="$(mapq box)"; CK="$(mapq checkout)"; RELAY_C="$(mapq container)"; CONTROL="$(mapq front)"
@@ -118,7 +119,7 @@ grep -nE '^(agency|sha|front|min_cell_proto) *=|^\[(entry_cut|preflight|bucket)\
 ```
 
 Expect: your two answers saved, then the frame lines of `fleet.toml`.
-The AGENT drafts the frame from `deploy/fleet/fleet.toml.example` and the code's real keys: top-level `agency`, `sha` (the release commit), `front` (Control's id), `generation` and `written_at` (W-3's `--toml` prints both); one `[[box]]` for box A with `ip`, `vm_id`, `provider_account` (OWNER copies them from hPanel); `[bucket]`; `[entry_cut]` with `box`, `checkout` (AE's checkout), `container`, `project`, `compose_file`, `relay_port`; `[preflight] proofs = ["docs/cell-mode/p3-entry-cut-drill.md"]`. No `[[shard]]` yet (W-5).
+The AGENT drafts the frame from `deploy/fleet/fleet.toml.example` and the code's real keys: top-level `agency`, `sha` (the release commit), `front` (Control's id), `generation` and `written_at` (W-3's `--toml` prints both); one `[[box]]` for box A with `ip`, `vm_id`, `provider_account` (OWNER copies them from hPanel); `[bucket]`; `[entry_cut]` with `box`, `checkout` (AE's checkout), `container` and `relay_port` (both required, no default: box A also runs another product's `openinflowwww-relay` on 8787; AE's is `container = "ae-relay"`, `relay_port = 8788`), and `service`, `project`, `compose_file` read from AE's compose file; `[preflight] proofs = ["docs/cell-mode/p3-entry-cut-drill.md"]`, and optionally `single_box = true` (pre-cut `vm` turns AMBER and never reads the provider: typed-stop rule, owner 2026-11-27) and `page_confirm = "delivery"` (pre-cut `page` is OK only on a 2xx, plus `ok:true` with a `message_id` for Telegram). No `[[shard]]` yet (W-5).
 Leaves: `evidence/W-1-decisions-*.txt`; `fleet.toml` frame (the map every later step reads).
 
 **W-2. DB copy on box A, then to the laptop.** (OWNER RUNS, 10 min. Reads the live DB only through `.backup`; never copies the live file)
@@ -238,6 +239,51 @@ Expect: the marker line, then a refusal naming the marker and `rc=` not 0.
 `fleet.py` has the marker writer (`fleet.mark_cell_mode`) but no command calls it yet, so this step writes it by hand. Only a human removes it, and only if Release 1 is called off before C-2.
 Leaves: `/opt/oi/CELL-MODE` on box A (pre-cut `marker` reads it).
 
+**D-4. Host tools + bucket prep.** (OWNER RUNS, 10 min, its own step the day before; never inside the cut window)
+
+```sh
+. "$HOME/.config/openinfloww/release1/lib.sh"
+need_owner go
+ask MINIO_IMAGE "MinIO image box A can pull (minio/minio is gone; the drills use pgsty/minio)"
+BUCKET="$(mapq bucket)"; [ -n "$BUCKET" ] || { echo "fleet.toml has no [bucket] name: AGENT adds it (W-1)" >&2; exit 1; }
+BS="$REPO/deploy/fleet/bootstrap-box.sh"
+RV="$(sed -n 's/^RESTIC_VERSION=//p' "$BS")"; SA="$(sed -n 's/^RESTIC_SHA_amd64=//p' "$BS")"; SR="$(sed -n 's/^RESTIC_SHA_arm64=//p' "$BS")"
+ssh "$BOX" "RV='$RV' SA='$SA' SR='$SR' IMG='$MINIO_IMAGE' BUCKET='$BUCKET' bash -s" <<'BOX' | keep D-4-tools
+set -euo pipefail
+export DEBIAN_FRONTEND=noninteractive NEEDRESTART_SUSPEND=1
+apt-get update -qq
+command -v sqlite3 >/dev/null || apt-get install -y -qq sqlite3 >/dev/null
+if ! command -v caddy >/dev/null; then
+  [ -e /etc/caddy/Caddyfile ] || { mkdir -p /etc/caddy; printf '{\n\tadmin localhost:2019\n}\n' > /etc/caddy/Caddyfile; }
+  curl -1sLf https://dl.cloudsmith.io/public/caddy/stable/gpg.key | gpg --batch --yes --dearmor -o /usr/share/keyrings/caddy-stable-archive-keyring.gpg
+  curl -1sLf https://dl.cloudsmith.io/public/caddy/stable/debian.deb.txt > /etc/apt/sources.list.d/caddy-stable.list
+  apt-get update -qq && apt-get install -y -qq -o Dpkg::Options::=--force-confold caddy >/dev/null
+fi
+if [ "$(restic version 2>/dev/null | awk '{print $2}')" != "$RV" ]; then
+  a="$(dpkg --print-architecture)"; sha="$SA"; [ "$a" = arm64 ] && sha="$SR"
+  t="$(mktemp -d)"
+  curl -fsSL -o "$t/r.bz2" "https://github.com/restic/restic/releases/download/v$RV/restic_${RV}_linux_$a.bz2"
+  echo "$sha  $t/r.bz2" | sha256sum -c --quiet
+  bunzip2 -c "$t/r.bz2" > "$t/restic"; install -m 0755 "$t/restic" /usr/local/bin/restic; rm -rf "$t"
+fi
+if ! docker inspect oi-bucket >/dev/null 2>&1; then
+  if ss -ltnH '( sport = :9000 or sport = :9001 )' | grep -q .; then echo "port 9000/9001 taken on box A: stopped"; exit 1; fi
+  install -d -m 700 /opt/oi/minio /opt/oi/minio/data
+  [ -s /opt/oi/minio/env ] || ( umask 077; printf 'MINIO_ROOT_USER=oi%s\nMINIO_ROOT_PASSWORD=%s\n' \
+    "$(head -c 6 /dev/urandom | od -An -tx1 | tr -d ' \n')" "$(head -c 24 /dev/urandom | base64 | tr -d '/+=')" > /opt/oi/minio/env )
+  docker run -d --name oi-bucket --restart unless-stopped --network host --env-file /opt/oi/minio/env \
+    -v /opt/oi/minio/data:/data "$IMG" server /data --address localhost:9000 --console-address localhost:9001 >/dev/null
+fi
+for i in $(seq 30); do curl -fsS -o /dev/null http://localhost:9000/minio/health/live && break; sleep 1; done
+docker exec oi-bucket sh -c 'mc alias set l http://localhost:9000 "$MINIO_ROOT_USER" "$MINIO_ROOT_PASSWORD" >/dev/null && mc mb -q --ignore-existing "l/$1"' _ "$BUCKET"
+echo "tools: sqlite3=$(sqlite3 --version | awk '{print $1}') restic=$(restic version | awk '{print $2}') caddy=$(caddy version | awk '{print $1}')"
+echo "bucket: $(docker inspect -f '{{.State.Status}}' oi-bucket) http://localhost:9000/$BUCKET"
+BOX
+```
+
+Expect: `tools: sqlite3=... restic=` the version pinned in `bootstrap-box.sh`, `caddy=v2...`, then `bucket: running http://localhost:9000/...`. Watch the live AE site while it runs; `NEEDRESTART_SUSPEND` keeps apt from restarting docker. Caddy starts on a no-site Caddyfile (admin on `localhost:2019` only), so it takes no web port. The OWNER copies `/opt/oi/minio/env` into `fleet-secrets.env` as each Cell's `B2_KEY_ID`/`B2_KEY`; the AGENT sets `[bucket] endpoint = "http://localhost:9000"`. Epoch reads and writes run on box A, but pre-cut `bucket` probes from the laptop: keep `ssh -N -L 9000:localhost:9000` to box A open while H-4, C-1 and F-1 run (guess: not drilled). If this step fails, stop: pre-cut `tools` stays RED and entry-cut refuses before `stop`, so the cut window never installs anything.
+Leaves: `evidence/D-4-tools-*.txt`; sqlite3, restic and caddy on box A; `oi-bucket` container and `/opt/oi/minio` (pre-cut `tools` and `bucket` read them).
+
 ## Stage 1: Shadow (119)
 
 **H-1. Shadow up.** (OWNER RUNS, 10 min. Builds the release images on the laptop and loads them onto box A: this is the "image staged" step)
@@ -291,7 +337,7 @@ ask PAGE_OK "OWNER: did the page 'OpenInfloww preflight test page ...' arrive on
 echo "test_page_arrived=$PAGE_OK" | keep H-4-page
 ```
 
-Expect: `ok ae-<stamp>.tar.zst` (the timer is off since D-2, and pre-cut wants a bundle under 1 h old), then `exit=0`, no `RED` line; `AMBER spare`, `AMBER witness` and maybe `AMBER proxy-creds` are accepted for the demo (R8, R9). `test_page_arrived=yes`.
+Expect: `ok ae-<stamp>.tar.zst` (the timer is off since D-2, and pre-cut wants a bundle under 1 h old), then `exit=0`, no `RED` line; `OK tools` (D-4); `AMBER spare`, `AMBER witness`, `AMBER vm` (with `single_box`) and maybe `AMBER proxy-creds` are accepted for the demo (R8, R9). `test_page_arrived=yes`; with `page_confirm = "delivery"` the `page` line already says `confirmed by delivery`.
 Leaves: `evidence/H-4-precut-*.txt`, `evidence/H-4-page-*.txt`.
 
 **Go / no-go for Stage 1 → Stage 2 (OWNER):** go only if H-2 says `banner=yes send_refused=yes`, H-4 exited 0 with your test page arrived, and the live AE site worked all day.
@@ -365,6 +411,8 @@ done | keep C-4-folders
 
 Expect: six `gone` lines, no `LEFT`.
 Leaves: `evidence/C-4-folders-*.txt`.
+
+**Two tabs in wave 1.** Until 127 (old relay as a legacy Cell) lands, nothing merges the old relay into the Cells' All inbox: AE's normal site shows the retained models, the canaries show only on the Control host. Chatters of the canaries must have a written notice naming the new host before C-2 (OWNER sends it; no notice, no C-2).
 
 **Real path for Cell 2.** Run R-1 to R-4 below with Cell 2 as the owning Cell. Then check that a grant edit is refused with a clear message (grants are frozen until wave 2, ticket 120).
 
@@ -442,7 +490,7 @@ ask ALL_INBOX "OWNER: the All inbox shows models from every Cell (canaries and t
 printf 'login=%s all_inbox=%s\n' "$LOGIN_OK" "$ALL_INBOX" | keep R-1-inbox
 ```
 
-Expect: `login=yes all_inbox=yes`. Take a settled screenshot of the All inbox (desktop and phone).
+Expect: `login=yes all_inbox=yes`. Wave 1 without 127: answer for the Control host only (canaries), and check the retained models on AE's normal site in a second tab. Take a settled screenshot of the All inbox (desktop and phone).
 Leaves: `evidence/R-1-inbox-*.txt` + the two screenshots in `evidence/`.
 
 **R-2. Restricted test chatter.** (OWNER, 5 min)

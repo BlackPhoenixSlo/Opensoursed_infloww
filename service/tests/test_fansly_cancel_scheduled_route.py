@@ -31,7 +31,6 @@ from of_client import OFClient  # noqa: E402
 # A snowflake above 2^53: the id must reach Fansly digit for digit.
 POST = "900546198725955584"
 FAN = 900539700124344321
-CHAT_REFUSAL = "platform_lacks:cancel_scheduled_mass_message"
 
 IDS = fx.seed_two_agencies()
 OF_AID, FANSLY_AID = IDS["creator_a"], IDS["creator_b"]
@@ -175,14 +174,33 @@ def case_onlyfans_no_type_keeps_todays_cancel_and_bookkeeping():
     _assert_cancelled_with_bookkeeping(before, after)
 
 
-def case_fansly_type_chat_refuses_501_with_zero_shim_calls_and_no_post_cancel():
+def case_fansly_type_chat_without_a_grant_posts_the_broadcast_cancel_then_the_bookkeeping():
     queue_id = 90003
     asyncio.run(_seed_bookkeeping(FANSLY_AID, queue_id))
     c = _shim()
+
+    def fake(method, path, *, params=None, json_body=None, **_kw):
+        c.calls.append((method, path, json_body))
+        if path.endswith("/cancel"):
+            return {"id": str(queue_id), "status": 3}
+        return {"scheduledBroadcastMessages": [], "groups": []}
+
+    c._request = fake
     r, before, after, spies = _delete(c, FANSLY_AID, queue_id, "?type=chat")
-    assert r.status_code == 501, (r.status_code, r.text)
-    assert r.json()["detail"] == CHAT_REFUSAL, r.json()
-    assert c.calls == [], c.calls
+    assert r.status_code == 200, (r.status_code, r.text)
+    assert c.calls == [("POST", f"/message/broadcast/scheduled/{queue_id}/cancel", None),
+                       ("GET", "/message/broadcast/scheduled", None)], c.calls
+    assert spies == (1, 1, 1, 0), spies
+    _assert_cancelled_with_bookkeeping(before, after)
+
+
+def case_fansly_type_chat_whose_cancel_is_not_confirmed_answers_502_with_no_bookkeeping_or_post_cancel():
+    queue_id = 90006
+    asyncio.run(_seed_bookkeeping(FANSLY_AID, queue_id))
+    c = _shim()
+    r, before, after, spies = _delete(c, FANSLY_AID, queue_id, "?type=chat")
+    assert r.status_code == 502, (r.status_code, r.text)
+    assert c.calls == [("POST", f"/message/broadcast/scheduled/{queue_id}/cancel", None)], c.calls
     assert spies == (0, 0, 0, 0), spies
     assert after == before and before["cache"] == [(False, True)], (before, after)
 

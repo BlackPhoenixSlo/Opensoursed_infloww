@@ -44,14 +44,20 @@ async def run(account_id: str, payload: dict, *, run_id: int) -> dict:
     if not isinstance(messages, list) or not messages:
         return {"status": "skipped", "reason": "no_messages"}
 
-    from automations.send_mass_message import mass_gate, run as send_mass_run
+    from automations.send_mass_message import mass_audience_refusal, mass_gate, run as send_mass_run
     spec = messages[0] if isinstance(messages[0], dict) else {}
-    refused, _pol = await mass_gate(account_id, spec)
-    if refused:
+    if refused := await mass_gate(account_id, spec):
         return refused
+    fansly = side_effect_gate.broadcast_gated(account_id)
+    if fansly:
+        from audience_include import automation_audience
+
+        policy = await automation_audience(account_id)
+        if refused := mass_audience_refusal(spec, policy):
+            return refused
 
     if payload.get("dry_run"):
-        if side_effect_gate.broadcast_gated(account_id) and (
+        if fansly and (
                 refused := await _dry_refusal(account_id, _send_payload(spec, payload, pick_text(spec)), run_id)):
             return refused
         plan = []
@@ -100,9 +106,12 @@ async def run(account_id: str, payload: dict, *, run_id: int) -> dict:
     res = await send_mass_run(account_id, {**_send_payload(spec, payload, text), "media_files": media},
                               run_id=run_id)
 
+    if res.get("replayed"):
+        return {"status": "skipped", "reason": "replayed", "replayed": True}
     if res.get("status") not in (None, "ok"):
-        if str(res.get("reason") or "").startswith(PLATFORM_LACKS_PREFIX):
-            return {"status": "skipped", "reason": res["reason"]}
+        reason = res.get("reason")
+        if (fansly and reason == "fan_held") or str(reason or "").startswith(PLATFORM_LACKS_PREFIX):
+            return {"status": "skipped", "reason": reason}
         log.warning("mass_premade: send not sent (%s) — draining rest", res.get("reason"))
         remaining = await _drip_rest(account_id, rest)
         return {"status": res["status"], "reason": res.get("reason"), "remaining": remaining}

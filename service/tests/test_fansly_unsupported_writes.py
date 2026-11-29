@@ -138,8 +138,8 @@ def case_marker_recorder_records_marked_calls_only_when_set():
     def calls():
         _shim.hide_vault_media([1])
         try:
-            _shim.send_mass_message("hi", _before_broadcast=lambda _g: None)
-        except fansly_shim.FanslyUnsupported:
+            _shim.unblock_user(1)
+        except fansly_shim.FanslyBlocked:
             pass
 
     calls()
@@ -149,9 +149,9 @@ def case_marker_recorder_records_marked_calls_only_when_set():
         calls()
     finally:
         fansly_shim.marker_calls.reset(token)
-    assert seen == ["hide_vault_media", "send_mass_message"], seen
+    assert seen == ["hide_vault_media", "unblock_user"], seen
     calls()
-    assert seen == ["hide_vault_media", "send_mass_message"], seen
+    assert seen == ["hide_vault_media", "unblock_user"], seen
     assert fansly_shim.marker_calls.get() is None
 
 
@@ -298,9 +298,12 @@ def case_fansly_restrict_answers_501_before_ack_read_or_skip_row():
         assert fx.seen == [], fx.seen
 
 
+_LIFTED = ("block user", "delete list")
+
+
 def case_fansly_chat_routes_answer_501():
     _on("fansly")
-    for method, path, params, what, _ in _CHAT_ROUTES:
+    for method, path, params, what, _ in (r for r in _CHAT_ROUTES if r[3] not in _LIFTED):
         r = _call(method, path, _shim, params=params)
         assert r.status_code == 501 and r.json()["detail"] == f"{what}: not on this platform", (path, r.status_code, r.text)
 
@@ -386,7 +389,7 @@ def case_fansly_list_and_discount_answer_501():
     busted: list[str] = []
     with (patch.object(server, "_invalidate_chat_folders", side_effect=lambda *a, **k: busted.append("folders")),
           patch.object(server, "_bust_chat_list_cache", side_effect=lambda *a, **k: busted.append("chat_list"))):
-        for method, path, params, body, what, _ in _OWNER_ROUTES:
+        for method, path, params, body, what, _ in (r for r in _OWNER_ROUTES if r[4] not in _LIFTED):
             r = _call(method, path, _shim, params=params, json=body)
             assert r.status_code == 501 and r.json()["detail"] == f"{what}: not on this platform", (path, r.status_code, r.text)
     assert busted == [], f"a refused route still dropped a cache: {busted}"
@@ -888,16 +891,10 @@ async def _smart_list_job_ids(aid: str = _AID):
             ScheduledJob.account_id == aid, ScheduledJob.kind == "smart_list_sync"))).scalars().all()
 
 
-def case_fansly_smart_list_syncing_edit_passes_and_an_ungranted_list_delete_refuses():
+def case_fansly_smart_list_syncing_edit_passes_and_an_ungranted_list_delete_queues():
     _on("fansly")
     active, mirrored = asyncio.run(_seed_legacy_smart_lists())
     base = "/admin/smart-lists"
-    before = _call("GET", base, _shim, params={"account_id": _AID}).json()
-    jobs = asyncio.run(_smart_list_job_ids())
-    r = _call("DELETE", f"{base}/{mirrored}", _shim, params={"delete_of_list": True})
-    assert r.status_code == 501 and r.json()["detail"], r.text
-    assert _call("GET", base, _shim, params={"account_id": _AID}).json() == before
-    assert asyncio.run(_smart_list_job_ids()) == jobs
     with patch("automation_executor.wake_supervisor"):
         r = _call("PATCH", f"{base}/{active}", _shim, json={"name": "Changed"})
     assert r.status_code == 200 and r.json()["name"] == "Changed", r.text
@@ -908,6 +905,10 @@ def case_fansly_smart_list_syncing_edit_passes_and_an_ungranted_list_delete_refu
     r = _call("DELETE", f"{base}/{mirrored}", _shim)
     assert r.status_code == 200 and r.json()["of_list_delete_queued"] is False, r.text
     assert asyncio.run(_smart_list_job_ids()) == jobs
+    _, mirrored = asyncio.run(_seed_legacy_smart_lists())
+    with patch("automation_executor.wake_supervisor"):
+        r = _call("DELETE", f"{base}/{mirrored}", _shim, params={"delete_of_list": True})
+    assert r.status_code == 200 and r.json()["of_list_delete_queued"] is True, r.text
 
 
 def case_fansly_pin_unpin_leave_pinned_cache_untouched():
@@ -963,18 +964,18 @@ def _pm_create_all(bodies, *, grant: bool = False):
     return seen
 
 
-def case_fansly_priority_mass_create_without_grant_answers_501_a_granted_one_is_admitted():
+def case_fansly_priority_mass_create_to_fans_without_grant_answers_501_a_custom_list_needs_none():
     _on("fansly")
-    seen = _pm_create_all((_pm_body(user_lists=["4242"]), _pm_body(),
-                           _pm_body(excluded_user_lists=[77]),
+    seen = _pm_create_all((_pm_body(), _pm_body(excluded_user_lists=[77]),
                            _pm_body(user_lists=["fans", "4242"], excluded_user_lists=[77])))
-    assert seen == ["platform_lacks:priority_mass"] * 4, seen
-    runs, _, jobs = asyncio.run(_pm_rows())
-    with _pm_grant(True), patch("automation_executor.wake_supervisor"):
-        r = _call("POST", _PM, _shim, json=_pm_body(user_lists=["4242"], text="granted"))
-    assert r.status_code == 200 and r.json()["status"] == "resolving", r.text
-    after = asyncio.run(_pm_rows())
-    assert (len(after[0]) - len(runs), len(after[2]) - len(jobs)) == (1, 1), (runs, after)
+    assert seen == ["platform_lacks:priority_mass"] * 3, seen
+    for n, (grant, lists) in enumerate(((True, ["fans"]), (False, ["4242"]), (False, ["4242", "4243"]))):
+        runs, _, jobs = asyncio.run(_pm_rows())
+        with _pm_grant(grant), patch("automation_executor.wake_supervisor"):
+            r = _call("POST", _PM, _shim, json=_pm_body(user_lists=lists, text=f"admitted {n}"))
+        assert r.status_code == 200 and r.json()["status"] == "resolving", (lists, r.text)
+        after = asyncio.run(_pm_rows())
+        assert (len(after[0]) - len(runs), len(after[2]) - len(jobs)) == (1, 1), (lists, runs, after)
 
 
 def case_fansly_priority_mass_create_to_following_answers_501_even_with_a_grant():

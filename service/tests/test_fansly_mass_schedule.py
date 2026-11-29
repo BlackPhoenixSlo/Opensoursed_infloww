@@ -22,10 +22,10 @@ import mass_queue_api  # noqa: E402
 import server  # noqa: E402
 from db.engine import get_session  # noqa: E402
 from db.models import MASS_RUN_RUNNING, MassBroadcastCache, MassMessageFunnel, MassRun, Message  # noqa: E402
-from fansly_shim import FanslyUnsupported  # noqa: E402
+from fansly_shim import FanslyShimClient, FanslyUnsupported, platform_live_check  # noqa: E402
 from side_effect_gate import classify  # noqa: E402
 from test_fansly_mass_writes import (  # noqa: E402
-    _BROADCAST, _GROUP, _MEMBERSHIP, _ROUTE, FAN, LIST, OTHER_FAN, _bodies, _creator, _fake, _grant, _ledger,
+    _BROADCAST, _GROUP, _MEMBERSHIP, _ROUTE, FAN, LIST, OTHER_FAN, _bodies, _creator, _fake, _ledger,
     _mass_runs, _messaged, _on, _post, _posts, _rows, _then, _wire,
 )
 
@@ -36,8 +36,7 @@ _SCHEDULED_WIRE = [*_MEMBERSHIP, *_MEMBERSHIP, _SCHEDULED, _GROUP, *_MEMBERSHIP,
 _ROUTE_AT = {**_ROUTE, "scheduled_date": _AT}
 
 
-def _schedule_grant(aid: str) -> dict:
-    return {"PLATFORM_LIVE_CHECK": f"{aid}:schedule_mass_message:fan={FAN}"}
+_UNGRANTED = {"PLATFORM_LIVE_CHECK": ""}
 
 
 def _content(row: dict) -> str | None:
@@ -56,10 +55,10 @@ def _upstream(aid: str) -> list[str | None]:
         return [u for (u,) in c.execute("SELECT upstream_id FROM send_ops WHERE account=? ORDER BY rowid", (aid,))]
 
 
-async def case_granted_schedule_sends_ms_scheduled_for_and_returns_the_new_rows_id_with_the_run_open():
-    assert classify(fansly_backend.Shim, "schedule_mass_message")[0] == "live_check"
+async def case_ungranted_schedule_sends_ms_scheduled_for_and_returns_the_new_rows_id_with_the_run_open():
+    assert classify(fansly_backend.Shim, "schedule_mass_message")[0] == "built"
     aid, fake = await _creator(), _fake(FAN)
-    status, out, _builds = await _post(aid, _ROUTE_AT, fake.client, _schedule_grant(aid), {"x-op-id": "op-89-1"})
+    status, out, _builds = await _post(aid, _ROUTE_AT, fake.client, _UNGRANTED, {"x-op-id": "op-89-1"})
     assert status == 200, (status, out)
     assert _wire(fake) == _SCHEDULED_WIRE, fake.calls
     gid = _bodies(fake, scheduled_for=_AT_MS)
@@ -74,8 +73,8 @@ async def case_granted_schedule_sends_ms_scheduled_for_and_returns_the_new_rows_
 
 async def case_a_pre_existing_lookalike_row_is_never_matched():
     aid, fake = await _creator(), _fake(FAN)
-    first = await _post(aid, _ROUTE_AT, fake.client, _schedule_grant(aid), {"x-op-id": "op-89-look-a"})
-    second = await _post(aid, _ROUTE_AT, fake.client, _schedule_grant(aid), {"x-op-id": "op-89-look-b"})
+    first = await _post(aid, _ROUTE_AT, fake.client, _UNGRANTED, {"x-op-id": "op-89-look-a"})
+    second = await _post(aid, _ROUTE_AT, fake.client, _UNGRANTED, {"x-op-id": "op-89-look-b"})
     assert (first[0], second[0]) == (200, 200), (first, second)
     rows = _new_rows(fake, "hey all")
     assert len({(r["groupId"], r["scheduledFor"]) for r in rows}) == 1 and len(rows) == 2, rows
@@ -100,13 +99,13 @@ async def case_two_or_zero_new_matching_rows_leave_the_ledger_uncertain_and_neve
     for n, effect in enumerate((_also_add_a_twin, _drop_the_new_row)):
         aid, fake = await _creator(), _fake(FAN)
         _on(fake, "POST", "/message/broadcast", effect(fake))
-        status, detail, _builds = await _post(aid, _ROUTE_AT, fake.client, _schedule_grant(aid),
+        status, detail, _builds = await _post(aid, _ROUTE_AT, fake.client, _UNGRANTED,
                                               {"x-op-id": f"op-89-ambiguous-{n}"})
         assert detail["op_state"] == "uncertain", (n, status, detail)
         assert _wire(fake) == _SCHEDULED_WIRE, (n, fake.calls)
         assert await _mass_runs(aid) == [(MASS_RUN_RUNNING, None)] and _ledger(aid) == ["uncertain"], n
         assert _upstream(aid) == [None], (n, _upstream(aid))
-        status, detail, _builds = await _post(aid, _ROUTE_AT, fake.client, _schedule_grant(aid),
+        status, detail, _builds = await _post(aid, _ROUTE_AT, fake.client, _UNGRANTED,
                                               {"x-op-id": f"op-89-ambiguous-{n}"})
         assert (status, detail["error"]) == (409, "op_uncertain"), (n, status, detail)
         assert [p for p, _b in _posts(fake)] == ["/group", "/message/broadcast"], (n, fake.calls)
@@ -124,7 +123,7 @@ async def case_a_failed_re_read_after_the_broadcast_post_is_uncertain_with_no_re
             raise requests.exceptions.ConnectionError("connection reset")
         return call()
     _on(fake, "GET", "/message/broadcast/scheduled", effect)
-    status, detail, _builds = await _post(aid, _ROUTE_AT, fake.client, _schedule_grant(aid), {"x-op-id": "op-89-re"})
+    status, detail, _builds = await _post(aid, _ROUTE_AT, fake.client, _UNGRANTED, {"x-op-id": "op-89-re"})
     assert detail["op_state"] == "uncertain", (status, detail)
     assert _wire(fake) == _SCHEDULED_WIRE[:-1], fake.calls
     assert len(_new_rows(fake, "hey all")) == 1, fake.scheduled_broadcasts
@@ -139,25 +138,18 @@ async def case_bad_dates_and_save_for_later_refuse_before_any_request_key_or_row
                           ({"save_for_later": True}, f"{_SCHED}:save_for_later"),
                           ({"save_for_later": True, "scheduled_date": _AT}, f"{_SCHED}:save_for_later")):
         aid, fake = await _creator(), _fake(FAN)
-        got = await _post(aid, {**_ROUTE, **extra}, fake.client, _schedule_grant(aid), {"x-op-id": "op-89-bad"})
+        got = await _post(aid, {**_ROUTE, **extra}, fake.client, _UNGRANTED, {"x-op-id": "op-89-bad"})
         assert got == (501, reason, []), (extra, got)
         assert fake.calls == [] and mass_queue_api._send_keys == {}, (extra, fake.calls)
         assert await _rows(aid) == (0, 0, 0, []), extra
 
 
-async def case_a_send_grant_alone_does_not_admit_a_schedule():
-    aid, fake = await _creator(), _fake(FAN)
-    got = await _post(aid, _ROUTE_AT, fake.client, _grant(aid), {"x-op-id": "op-89-nogrant"})
-    assert got == (501, _SCHED, []), got
-    assert fake.calls == [] and await _rows(aid) == (0, 0, 0, []), fake.calls
-    assert mass_queue_api._send_keys == {}, mass_queue_api._send_keys
-
-
-async def case_a_schedule_grant_reads_the_list_under_its_own_method():
+async def case_an_ungranted_two_member_list_schedules_once():
     aid, fake = await _creator(), _fake(FAN, "900000000000000003")
-    got = await _post(aid, _ROUTE_AT, fake.client, _schedule_grant(aid), {"x-op-id": "op-89-two"})
-    assert got == (501, _SCHED, [aid]), got
-    assert _wire(fake) == _MEMBERSHIP and await _rows(aid) == (0, 0, 0, []), fake.calls
+    status, out, _builds = await _post(aid, _ROUTE_AT, fake.client, _UNGRANTED, {"x-op-id": "op-89-two"})
+    assert status == 200 and _wire(fake) == _SCHEDULED_WIRE, (status, out, fake.calls)
+    (row,) = _new_rows(fake, "hey all")
+    assert out["id"] == row["id"] and await _mass_runs(aid) == [(MASS_RUN_RUNNING, int(row["id"]))], (out, row)
 
 
 async def case_schedule_caller_refusals_answer_under_the_schedule_method_with_no_write_or_row():
@@ -169,7 +161,7 @@ async def case_schedule_caller_refusals_answer_under_the_schedule_method_with_no
         aid, fake = await _creator(), _fake(*members)
         if messaged:
             await _messaged(aid, FAN)
-        got = await _post(aid, {**_ROUTE_AT, **extra}, fake.client, {**_schedule_grant(aid), **env},
+        got = await _post(aid, {**_ROUTE_AT, **extra}, fake.client, {**_UNGRANTED, **env},
                           {"x-op-id": f"op-89-{name}"})
         assert got[:2] == (501, f"{_SCHED}:{name}"), (name, got)
         assert _wire(fake) == wire and _posts(fake) == [], (name, fake.calls)
@@ -189,7 +181,7 @@ class _OFSchedule:
 async def case_onlyfans_schedule_runs_as_before_with_no_ledger_row():
     aid, of = await _creator("onlyfans"), _OFSchedule()
     status, out, _builds = await _post(aid, {**_ROUTE_AT, "user_lists": ["fans"]}, lambda: of,
-                                       _schedule_grant(aid))
+                                       _UNGRANTED)
     assert status == 200 and out["id"] == 77301, (status, out)
     assert of.calls == [("schedule_mass_message", "hey all", _AT, False, ("fans",))], of.calls
     assert await _mass_runs(aid) == [(MASS_RUN_RUNNING, None)] and _ledger(aid) == []
@@ -225,6 +217,12 @@ _ERROR = SimpleNamespace(status_code=500, text="{}", json=lambda: {"success": Fa
 
 def _cancel_grant(aid: str) -> dict:
     return {"PLATFORM_LIVE_CHECK": f"{aid}:cancel_scheduled_mass_message:fan={FAN}"}
+
+
+class _MarkedCancelShim(FanslyShimClient):
+    @platform_live_check("a platform whose cancel still waits on its Live check")
+    def cancel_scheduled_mass_message(self, queue_id):
+        return FanslyShimClient.cancel_scheduled_mass_message(self, queue_id)
 
 
 def _cancel_path(qid: str) -> tuple[str, str]:
@@ -271,7 +269,7 @@ async def _books(aid: str, qid: str) -> tuple:
     return cache, runs, mirror
 
 
-async def _cancel(aid: str, qid: str, fake, env: dict) -> tuple:
+async def _cancel(aid: str, qid: str, fake, env: dict, *, marked: bool = False) -> tuple:
     builds: list[str] = []
 
     def load():
@@ -279,7 +277,8 @@ async def _cancel(aid: str, qid: str, fake, env: dict) -> tuple:
         return fake.client()
     with patch.object(server, "_resolve_account_id", lambda _r: aid), patch.object(server, "_get_client", load), \
             patch.object(mass_queue_api, "_cancel_listed_post", side_effect=AssertionError("post cancel")), \
-            patch.dict(os.environ, env):
+            patch.dict(os.environ, env), \
+            (patch.object(fansly_backend, "Shim", _MarkedCancelShim) if marked else contextlib.nullcontext()):
         try:
             out = await mass_queue_api.of_cancel_scheduled(SimpleNamespace(headers={}), int(qid), type_="chat")
         except HTTPException as e:
@@ -294,11 +293,10 @@ def _queued(fake, qid: str) -> list[dict]:
     return [r for r in fake.scheduled_broadcasts["scheduledBroadcastMessages"] if r["id"] == qid]
 
 
-async def case_a_granted_cancel_reads_the_row_and_its_list_posts_once_confirms_raw_and_settles_the_run():
-    assert classify(fansly_backend.Shim, "cancel_scheduled_mass_message")[0] == "live_check"
+async def case_an_ungranted_cancel_posts_once_with_no_audience_read_confirms_raw_and_settles_the_run():
+    assert classify(fansly_backend.Shim, "cancel_scheduled_mass_message")[0] == "built"
     aid, fake = await _creator(), _fake(FAN)
-    env = {"PLATFORM_LIVE_CHECK": f"{_schedule_grant(aid)['PLATFORM_LIVE_CHECK']},"
-                                  f"{_cancel_grant(aid)['PLATFORM_LIVE_CHECK']}"}
+    env = _UNGRANTED
     status, scheduled, _builds = await _post(aid, _ROUTE_AT, fake.client, env, {"x-op-id": "op-91-1"})
     assert status == 200, (status, scheduled)
     qid = scheduled["id"]
@@ -306,7 +304,7 @@ async def case_a_granted_cancel_reads_the_row_and_its_list_posts_once_confirms_r
     assert await _books(aid, qid) == ([], [(False, False)], [])
     fake.calls.clear()
     assert await _cancel(aid, qid, fake, env) == (200, {"success": True}, [aid])
-    assert _wire(fake) == [_SCHEDULED, *_MEMBERSHIP, _cancel_path(qid), _SCHEDULED], fake.calls
+    assert _wire(fake) == [_cancel_path(qid), _SCHEDULED], fake.calls
     assert [b for _p, b in _posts(fake)] == [None], fake.calls
     assert _queued(fake, qid) == [] and _new_rows(fake, "hey all") == [], fake.scheduled_broadcasts
     assert await _mass_runs(aid) == [(MASS_RUN_RUNNING, int(qid))], await _mass_runs(aid)
@@ -321,18 +319,26 @@ async def case_a_re_read_keeping_the_row_at_status_3_is_done():
     row = copy.deepcopy(_queued(fake, qid)[0])
     _on(fake, *_cancel_path(qid), _then(fake, lambda: fake.scheduled_broadcasts["scheduledBroadcastMessages"]
                                         .append({**row, "status": 3})))
-    assert await _cancel(aid, qid, fake, _cancel_grant(aid)) == (200, {"success": True}, [aid])
-    assert _wire(fake) == [_SCHEDULED, *_MEMBERSHIP, _cancel_path(qid), _SCHEDULED], fake.calls
+    assert await _cancel(aid, qid, fake, _UNGRANTED) == (200, {"success": True}, [aid])
+    assert _wire(fake) == [_cancel_path(qid), _SCHEDULED], fake.calls
     assert await _books(aid, qid) == _SETTLED and _ledger(aid) == []
+    aid, fake = await _creator(), _fake(FAN)
+    qid = _pending(fake)
+    await _booked(aid, qid)
+    marked_row = copy.deepcopy(_queued(fake, qid)[0])
+    _on(fake, *_cancel_path(qid), _then(fake, lambda: fake.scheduled_broadcasts["scheduledBroadcastMessages"]
+                                        .append({**marked_row, "status": 3})))
+    assert await _cancel(aid, qid, fake, _cancel_grant(aid), marked=True) == (200, {"success": True}, [aid])
+    assert _wire(fake) == [_SCHEDULED, *_MEMBERSHIP, _cancel_path(qid), _SCHEDULED], fake.calls
 
 
-async def case_no_cancel_grant_refuses_before_any_client_or_request_even_with_send_and_schedule_grants():
+async def case_a_marked_cancel_without_its_grant_refuses_before_any_client_or_request():
     aid, fake = await _creator(), _fake(FAN)
     qid = _pending(fake)
     await _booked(aid, qid)
     for env in ({"PLATFORM_LIVE_CHECK": ""},
                 {"PLATFORM_LIVE_CHECK": f"{aid}:send_mass_message:fan={FAN},{aid}:schedule_mass_message:fan={FAN}"}):
-        assert await _cancel(aid, qid, fake, env) == (501, _CANCEL, []), env
+        assert await _cancel(aid, qid, fake, env, marked=True) == (501, _CANCEL, []), env
     assert fake.calls == [] and len(_queued(fake, qid)) == 1, fake.calls
     assert await _books(aid, qid) == _UNSETTLED and _ledger(aid) == []
 
@@ -345,7 +351,7 @@ def _twice(fake, qid):
     fake.scheduled_broadcasts["scheduledBroadcastMessages"].append(copy.deepcopy(_queued(fake, qid)[0]))
 
 
-async def case_an_unknown_foreign_non_pending_malformed_or_ambiguous_row_fails_closed_after_one_read():
+async def case_a_marked_cancel_of_an_unknown_foreign_non_pending_malformed_or_ambiguous_row_fails_closed():
     other = "900000000000000999"
     lists = {"two lists": [{"recipientId": LIST, "type": 30000}, {"recipientId": other, "type": 30000}],
              "list and exclude": [{"recipientId": LIST, "type": 30000}, {"recipientId": other, "type": 30001}],
@@ -363,13 +369,13 @@ async def case_an_unknown_foreign_non_pending_malformed_or_ambiguous_row_fails_c
         if name == "number id":
             _queued(fake, qid)[0]["id"] = int(qid)
         await _booked(aid, qid)
-        got = await _cancel(aid, qid, fake, _cancel_grant(aid))
+        got = await _cancel(aid, qid, fake, _cancel_grant(aid), marked=True)
         assert got == (501, f"{_CANCEL}:audience_unknown", [aid]), (name, got)
         assert _wire(fake) == [_SCHEDULED], (name, fake.calls)
         assert await _books(aid, qid) == _UNSETTLED and _ledger(aid) == [], name
 
 
-async def case_a_list_holding_anyone_but_the_granted_fan_refuses_after_the_read_with_no_write():
+async def case_a_marked_cancel_on_a_list_holding_anyone_but_the_granted_fan_refuses_with_no_write():
     padding = tuple(str(900_000_000_000_001_000 + i) for i in range(49))
     for members, reason, gone in (((FAN, OTHER_FAN), _CANCEL, False), ((OTHER_FAN,), _CANCEL, False),
                                   ((), _CANCEL, False), ((FAN, *padding), f"{_CANCEL}:list_incomplete", False),
@@ -379,7 +385,7 @@ async def case_a_list_holding_anyone_but_the_granted_fan_refuses_after_the_read_
         if gone:
             del fake.lists[LIST]
         await _booked(aid, qid)
-        got = await _cancel(aid, qid, fake, _cancel_grant(aid))
+        got = await _cancel(aid, qid, fake, _cancel_grant(aid), marked=True)
         assert got == (501, reason, [aid]), (members, got)
         assert _wire(fake) == [_SCHEDULED, *_MEMBERSHIP[:1 if gone else 2]] and _posts(fake) == [], fake.calls
         assert len(_queued(fake, qid)) == 1 and await _books(aid, qid) == _UNSETTLED and _ledger(aid) == [], members
@@ -394,11 +400,11 @@ def _answer(**kw):
 
 
 async def case_a_cancel_its_answer_or_raw_re_read_does_not_confirm_answers_502_and_runs_no_bookkeeping():
-    def still(status):
+    def still(status, **overrides):
         def effect_of(fake, qid):
             row = copy.deepcopy(_queued(fake, qid)[0])
             return _then(fake, lambda: fake.scheduled_broadcasts["scheduledBroadcastMessages"]
-                         .append({**row, "status": status}))
+                         .append({**row, "status": status, **overrides}))
         return effect_of
     for name, effect_of, reread in (
             ("answer status 1", lambda _f, _q: _answer(status=1), False),
@@ -407,15 +413,59 @@ async def case_a_cancel_its_answer_or_raw_re_read_does_not_confirm_answers_502_a
             ("answer not a row", lambda _f, _q: _answer(id=None, status=None), False),
             ("error answer", lambda _f, _q: lambda call: (call(), _ERROR)[1], False),
             ("re-read still pending", still(1), True),
-            ("re-read status 2", still(2), True)):
+            ("re-read status 2", still(2), True),
+            ("re-read missing id", still(1, id=None), True),
+            ("re-read invalid status on another row", still("pending", id="65"), True)):
         aid, fake = await _creator(), _fake(FAN)
         qid = _pending(fake)
         await _booked(aid, qid)
         _on(fake, *_cancel_path(qid), effect_of(fake, qid))
-        status, detail, _builds = await _cancel(aid, qid, fake, _cancel_grant(aid))
+        status, detail, _builds = await _cancel(aid, qid, fake, _UNGRANTED)
         assert status == 502 and qid in detail, (name, status, detail)
-        assert _wire(fake) == [_SCHEDULED, *_MEMBERSHIP, _cancel_path(qid), *[_SCHEDULED][:reread]], (name, fake.calls)
+        assert _wire(fake) == [_cancel_path(qid), *[_SCHEDULED][:reread]], (name, fake.calls)
         assert await _books(aid, qid) == _UNSETTLED and _ledger(aid) == [], name
+
+
+async def case_empty_date_cannot_send_immediately():
+    aid, fake = await _creator(), _fake(FAN)
+    got = await _post(aid, {**_ROUTE, "scheduled_date": ""}, fake.client, _UNGRANTED)
+    assert got == (501, f"{_SCHED}:scheduled_date", []), got
+    assert not fake.calls and not _ledger(aid)
+
+
+async def case_cancel_refuses_in_cells_before_loading_the_client():
+    aid, fake = await _creator(), _fake(FAN)
+    qid = _pending(fake)
+    got = await _cancel(aid, qid, fake, {**_cancel_grant(aid), "OI_CELL_MAP": "/nonexistent/placement.json"})
+    assert got == (501, "platform_lacks:cancel_scheduled_mass_message:cell_mode", []), got
+    assert not fake.calls
+
+
+async def case_cancel_a_relay_schedule_even_after_the_list_grows():
+    aid, fake = await _creator(), _fake(FAN)
+    status, out, _ = await _post(aid, _ROUTE_AT, fake.client, _UNGRANTED)
+    assert status == 200, out
+    fake.members[LIST].append(OTHER_FAN)
+    got = await _cancel(aid, out["id"], fake, _cancel_grant(aid), marked=True)
+    assert got[:2] == (200, {"success": True}), got
+    assert _wire(fake)[-3:] == [_SCHEDULED, _cancel_path(out["id"]), _SCHEDULED]
+
+
+async def case_schedule_expiring_during_group_creation_is_refused_before_delivery():
+    import side_effect_gate
+
+    aid, fake = await _creator(), _fake(FAN)
+    clock = SimpleNamespace(time=lambda: (_AT_MS - 10_000) / 1000)
+
+    def expire():
+        clock.time = lambda: (_AT_MS + 1) / 1000
+
+    _on(fake, "POST", "/group", _then(fake, expire))
+    with patch.object(side_effect_gate, "time", clock):
+        got = await _post(aid, _ROUTE_AT, fake.client, _UNGRANTED)
+    assert got[:2] == (501, f"{_SCHED}:scheduled_date"), got
+    assert not fake.broadcasts and _ledger(aid) == ["refused"]
+    assert await _mass_runs(aid) == [("failed", None)]
 
 
 if __name__ == "__main__":

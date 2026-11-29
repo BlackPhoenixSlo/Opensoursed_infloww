@@ -192,7 +192,7 @@ def bootstrap_fansly_session(body: _FanslySessionBody = Body(...)) -> dict[str, 
 
 
 def granted_live_checks(aid: str) -> list[str]:
-    return sorted(m for m in side_effect_gate.live_check_methods(aid) if side_effect_gate.live_check_gated(aid, m))
+    return sorted(m for m in side_effect_gate.live_check_methods(aid) if side_effect_gate.live_check_lit(aid, m))
 
 
 @router.get("/admin/accounts")

@@ -1,6 +1,6 @@
 "use client";
 
-import { useRef, useState } from "react";
+import { useState } from "react";
 import { PauseCircle, TriangleAlert } from "lucide-react";
 
 import { AccountAvatarPicture, type AvatarAccount } from "@/components/ui/AccountAvatarPicture";
@@ -63,7 +63,6 @@ export function LeakCreator({ creatorId, scopeAccountId, name, account, canWrite
 }) {
   const { watch, checking, expired, queued } = useRefreshCheck(creatorId, scopeAccountId);
   const [editing, setEditing] = useState<false | "identity" | "aliases">(false);
-  const views = useRef<HTMLDivElement>(null);
   const search = useGoogleSearch(creatorId, scopeAccountId, name, previews);
 
   if (watch.isPending) return <TableSkeleton rows={3} />;
@@ -116,13 +115,9 @@ export function LeakCreator({ creatorId, scopeAccountId, name, account, canWrite
           {!w.synced && <p role="status" className="text-[14px] text-muted">{SAVED}</p>}
           {line && <NumberLineView line={line} />}
           <LeakHero creatorId={creatorId} scopeAccountId={scopeAccountId} name={name} previews={previews}
-            search={search} removal={w.removal} offer={w.offer}
-            leaks={listed} more={watch.hasNextPage} onMore={() => {
-              onView("google");
-              views.current?.scrollIntoView?.({ behavior: "smooth", block: "start" });
-            }} />
+            removal={w.removal} offer={w.offer} leaks={listed} more={watch.hasNextPage} />
           {w.removal && !canOffer(w.removal, w.offer) && <RemovalArea name={name} removal={w.removal} />}
-          <div ref={views} className="min-w-0 scroll-mt-4">
+          <div className="min-w-0">
             <LeakCreatorViews creatorId={creatorId} scopeAccountId={scopeAccountId} name={name} previews={previews}
               view={view} onView={onView} watch={watch} counts={counts} search={search} />
           </div>

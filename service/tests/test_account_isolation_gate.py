@@ -7,6 +7,7 @@ import os
 import shutil
 import sys
 import tempfile
+import time
 import uuid
 from pathlib import Path
 from urllib.parse import urlencode
@@ -189,6 +190,8 @@ async def main() -> None:
         shutil.rmtree(blast, ignore_errors=True)
 
     account_registry._IDS_CACHE = None
+    settled = time.time() - 60
+    os.utime(account_registry.ACCOUNTS_DIR, (settled, settled))
 
     ids = account_registry.account_ids()
     assert ids == {_MINE, _THEIRS}, f"case8: wrong id set: {sorted(ids)}"
@@ -223,6 +226,24 @@ async def main() -> None:
     assert fresh not in account_registry.account_ids(), (
         "case10: a DELETED account stayed in the master's authorised set"
     )
+
+    real_stat = Path.stat
+    (account_registry.ACCOUNTS_DIR / fresh).mkdir()
+    frozen = real_stat(account_registry.ACCOUNTS_DIR)
+
+    def _one_tick_stat(self, *a, **kw):
+        return frozen if self == account_registry.ACCOUNTS_DIR else real_stat(self, *a, **kw)
+
+    Path.stat = _one_tick_stat
+    try:
+        assert fresh in account_registry.account_ids()
+        (account_registry.ACCOUNTS_DIR / fresh).rmdir()
+        assert fresh not in account_registry.account_ids(), (
+            "case10b: a DELETED account stayed authorised — mkdir+rmdir inside "
+            "one timestamp tick left the cache stamp unchanged"
+        )
+    finally:
+        Path.stat = real_stat
 
     # A cold cache that cannot look must raise, never answer an empty set (empty reads as a verdict).
     account_registry._IDS_CACHE = None

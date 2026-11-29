@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useReducer, useRef } from "react";
+import { useEffect, useReducer, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Mail } from "lucide-react";
 
@@ -12,13 +12,15 @@ import { cn } from "@/lib/utils";
 
 import { leakKeys } from "./leakKeys";
 import { useLeakPages } from "./leakRead";
-import { leakKind, loadedLeaks } from "./leakTable";
-import { dayLabel, viewerZone, type LeakPage } from "./leakView";
+import { loadedLeaks } from "./leakTable";
+import { dayLabel, viewerZone, type LeakWatchRead } from "./leakView";
 import { PopupOverlay } from "./PopupOverlayLayer";
 import type { OfferVideo, Scenes } from "./popupOverlay";
 import { PLAYER_START, playerReducer, playerView } from "./popupPlayer";
 import { RemovalSlider, SiteBadge } from "./RemovalSlider";
-import { asPreviewLeak, pickSliderLeaks, type PreviewLeak } from "./removalCompare";
+import { asPreviewLeak, pickSliderLeaks } from "./removalCompare";
+import { MockGone, MockLive } from "./SitePage";
+import { buildMock, MOCK_NOTE } from "./siteMock";
 import {
   foundLine, leadLine, MESSAGE_TEAM, NOT_NOW, POPUP_BODY, POPUP_HELP, popupTitle, type FoundCounts, type RemovalOffer,
 } from "./removalOffer";
@@ -113,24 +115,22 @@ function Results({ read }: { read: OfferRead }) {
   );
 }
 
-function TopLeak({ leak, creatorId, scopeAccountId, previews }: {
-  leak: PreviewLeak; creatorId: string; scopeAccountId: string | null; previews: boolean;
+function TopLeak({ creatorId, scopeAccountId, previews, name, seed }: {
+  creatorId: string; scopeAccountId: string | null; previews: boolean; name: string; seed: number;
 }) {
-  const google = useLeakPages<LeakPage>(leakKeys.google(creatorId, scopeAccountId), `/admin/leaks/watches/${creatorId}?preview=1`, scopeAccountId, previews);
-  const [first, second] = previews ? pickSliderLeaks(loadedLeaks(google.data?.pages) ?? [], leak.leak_id) : [];
-  const slide = first ?? {
-    key: leak.leak_id, leakId: leak.leak_id, site: leak.leak_site, title: leak.title, kind: leakKind({ kind: leak.kind, preview: null }),
-    thumb: false, at: null,
-  };
+  const google = useLeakPages<LeakWatchRead>(leakKeys.google(creatorId, scopeAccountId), `/admin/leaks/watches/${creatorId}?preview=1`, scopeAccountId, previews);
+  const found = previews ? pickSliderLeaks(loadedLeaks(google.data?.pages) ?? [], null, Infinity) : [];
+  const mock = buildMock({ seed, name, handle: google.data?.pages[0]?.identity?.username || null, leaks: found });
+  const ctx = { accountId: creatorId, scopeAccountId };
   return (
-    <section data-section="top-leak" aria-label="Top Leak, before and after" className="min-w-0">
+    <section data-section="top-leak" data-mock={mock.site} aria-label="Top Leak, before and after" className="min-w-0">
       <div className="mb-2 flex min-w-0 items-center gap-2">
-        <SiteBadge site={slide.site} />
+        <SiteBadge site={mock.host} />
         <span className="shrink-0 text-[14px] font-medium text-fg">Top Leak, before and after</span>
-        <span className="ml-auto min-w-0 truncate text-[12px] text-muted">{slide.site}</span>
+        <span className="ml-auto min-w-0 truncate text-[12px] text-muted">Example · {mock.host}</span>
       </div>
-      <RemovalSlider variant="top" leak={slide} also={second} accountId={creatorId} scopeAccountId={scopeAccountId}
-        caption="Drag to compare: live today, then removed" />
+      <RemovalSlider variant="top" caption={MOCK_NOTE}
+        layers={{ label: mock.host, live: <MockLive mock={mock} ctx={ctx} />, removed: <MockGone mock={mock} /> }} />
     </section>
   );
 }
@@ -145,6 +145,7 @@ export function StartRemovalPopup({ creatorId, scopeAccountId, name, offer, prev
   onNotNow: () => void;
 }) {
   const read = useOfferRead(creatorId, scopeAccountId);
+  const [seed] = useState(Math.random);
   const refused = read.error instanceof RelayError && read.error.status === 404;
   useEffect(() => {
     if (refused) onClose();
@@ -168,7 +169,7 @@ export function StartRemovalPopup({ creatorId, scopeAccountId, name, offer, prev
     <IfModal title={popupTitle(name)} width={880} size="editor" onClose={onClose} footer={phone ? actions : undefined}>
       {read.data && <Player scopeAccountId={scopeAccountId} video={read.data.video} scenes={read.data.scenes} offer={read.data.offer} />}
       <div className={cn("mt-[18px] grid gap-[22px]", top && "md:grid-cols-[1.1fr_1fr]")}>
-        {top && <TopLeak leak={top} creatorId={creatorId} scopeAccountId={scopeAccountId} previews={previews} />}
+        {top && <TopLeak creatorId={creatorId} scopeAccountId={scopeAccountId} previews={previews} name={name} seed={seed} />}
         <div className="min-w-0">
           {read.data ? <Results read={read.data} />
             : read.isPending ? <TableSkeleton rows={3} />

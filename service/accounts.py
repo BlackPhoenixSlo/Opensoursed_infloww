@@ -4,6 +4,7 @@ import json
 import os
 import shutil
 import threading
+import time
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
@@ -222,10 +223,11 @@ def is_account(account_id: str) -> bool:
 
 
 _IDS_CACHE: tuple[tuple[int, int, int, int], frozenset[str]] | None = None
+_RACY_NS = 2_000_000_000
 
 
 def account_ids() -> frozenset[str]:
-    # Keyed on ACCOUNTS_DIR identity, never a TTL (a TTL keeps a DELETED account authorised); errors propagate, empty set would fail-open.
+    # Keyed on ACCOUNTS_DIR identity, never a TTL (a TTL keeps a DELETED account authorised); errors propagate, empty set would fail-open; a stamp younger than _RACY_NS is not cached (mkdir+rmdir in one coarse Linux timestamp tick leaves it unchanged).
     global _IDS_CACHE
     try:
         st = ACCOUNTS_DIR.stat()
@@ -236,7 +238,7 @@ def account_ids() -> frozenset[str]:
     if cached is not None and cached[0] == stamp:
         return cached[1]
     ids = frozenset(d.name for d in ACCOUNTS_DIR.iterdir() if d.is_dir())
-    _IDS_CACHE = (stamp, ids)
+    _IDS_CACHE = (stamp, ids) if time.time_ns() - st.st_mtime_ns >= _RACY_NS else None
     return ids
 
 

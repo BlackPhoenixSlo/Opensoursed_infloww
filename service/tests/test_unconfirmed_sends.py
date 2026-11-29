@@ -774,4 +774,43 @@ async def case_env_unset_rows_have_no_retry_flag():
     assert rows and all("retry_allowed" not in r and "op_id" not in r for r in rows), rows
 
 
+async def case_single_box_list_permissions_do_not_depend_on_ledger_rows():
+    from unittest.mock import patch
+
+    import permissions
+    import platforms
+
+    aid = "acc_us_single_auth"
+    mr = await _funnel_run(aid)
+    await _marked(mr, 91, unconfirmed_at=OLD)
+    legacy = {"rows": await usa._marked_rows(aid)}
+    assert len(legacy["rows"]) == 1 and legacy["rows"][0]["fan_id"] == "91"
+    denied = HTTPException(403, "funnel denied")
+    with _cells_on(aid) as so, patch.object(usa, "cells", return_value=False):
+        token = _owner(aid)
+        try:
+            for has_rows in (False, True):
+                if has_rows:
+                    _op(so, aid, "op-mass", "manual_mass_send", "mass")
+                with patch.object(usa, "route_refusal", return_value=(None, [])) as composer:
+                    assert await usa.list_unconfirmed_sends(aid) == legacy
+                    composer.assert_not_called()
+                    with patch.object(permissions, "opt_in_refusal", return_value=denied.detail):
+                        try:
+                            await usa.list_unconfirmed_sends(aid)
+                        except HTTPException as exc:
+                            assert (exc.status_code, exc.detail) == (403, denied.detail)
+                        else:
+                            raise AssertionError("OnlyFans list bypassed opt-in")
+                    composer.assert_not_called()
+                    with (patch.object(platforms, "for_account", return_value=platforms.FANSLY),
+                          patch.object(usa, "require_opt_in_page", side_effect=denied),
+                          patch.object(usa, "opt_in_refusal", return_value=denied.detail)):
+                        result = await usa.list_unconfirmed_sends(aid)
+                        assert [row["op_id"] for row in result["rows"]] == (["op-mass"] if has_rows else [])
+                        assert set(result) == {"rows"}
+        finally:
+            auth._request_user.reset(token)
+
+
 _harness.run()

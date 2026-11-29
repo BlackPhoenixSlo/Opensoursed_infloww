@@ -8,34 +8,34 @@
 
 | drill | exit | minutes |
 |---|---|---|
-| move | 0 | 9.6 |
-| failover | 0 | 3.0 |
-| control | 0 | 2.0 |
-| witness | 0 | 0.8 |
-| upgrade | 0 | 13.8 |
+| move | stale or unverified evidence | 0.0 |
+| failover | stale or unverified evidence | 0.0 |
+| control | stale or unverified evidence | 0.0 |
+| witness | stale or unverified evidence | 0.0 |
+| upgrade | stale or unverified evidence | 0.0 |
 
 ## Story 30
 
-10 proved · 0 red · 6 not proved
+0 proved · 0 red · 16 not proved
 
 | line | result | value / why | source |
 |---|---|---|---|
-| 10 moves: grey p95 ≤90 s | proved | p95 16.0 s over 10 timed moves (16, 13, 13, 13, 13, 13, 13, 13, 13, 13) | move |
-| hashes 10/10 | proved | 11/11 finished moves: copy digest = hash digest | move journals |
-| 0 lost, 0 duplicates | proved | lost 0 (byte-identical copies); duplicates 0 (source makes no FakeOF call after the epoch write) | move |
-| one sibling Cell on the source Box stays live through each move | proved | s03 live while s02 moved 11×; grey p95 16.0 s | move/sibling.json (ticket 53) |
-| busiest Box killed and back ≤10 min after the Fence | proved | 3 Cells restored in parallel; Fence confirmed → ready max 49.904 s (s02 49.017, s03 49.456, s04 49.904) | failover |
-| 15 min after the failover: inbox p95 ≤1 s | not proved | owner inbox p95 311.5 ms, route p95 7.1 ms (GET /admin/chats/recent, top hold); limit 1000 ms; ramp/hold ladder only (calibrate refuses --soak beside live accounts) on a standalone calibrate Cell at --scale=small beside the drills, not the restored Cell; contended with live AE; held 0 s of 900 s (R12 15-min load cap) | soak |
-| CPU ≤70% | not proved | relay 81.2 % of one core = 27 % of its 3-CPU cap; host non-idle p95 1.6/8 vCPU = 20 % (whole calibrate run); limit 70 %; ramp/hold ladder only (calibrate refuses --soak beside live accounts) on a standalone calibrate Cell at --scale=small beside the drills, not the restored Cell; contended with live AE; held 0 s of 900 s (R12 15-min load cap) | soak |
-| RAM ≥25% free | not proved | host MemAvailable min 28.4 of 31 GB = 92 % free over 10 monitor samples; limit ≥25 % free; ramp/hold ladder only (calibrate refuses --soak beside live accounts) on a standalone calibrate Cell at --scale=small beside the drills, not the restored Cell; contended with live AE; held 0 s of 900 s (R12 15-min load cap) | soak |
-| steal p95 <10% | not proved | host steal p95 1.7 % over the calibrate stages (host.csv); limit <10 %; ramp/hold ladder only (calibrate refuses --soak beside live accounts) on a standalone calibrate Cell at --scale=small beside the drills, not the restored Cell; contended with live AE; held 0 s of 900 s (R12 15-min load cap) | soak |
-| disk free ≥30% + 2× largest DB through the 15 min | not proved | free min 268 GB over 10 monitor samples; need 30 % of 387 GB + 2× 9.2 GB largest DB = 134 GB; ramp/hold ladder only (calibrate refuses --soak beside live accounts) on a standalone calibrate Cell at --scale=small beside the drills, not the restored Cell; contended with live AE; held 0 s of 900 s (R12 15-min load cap) | soak |
-| Control cell killed and back ≤10 min after the Fence | proved | Fence confirmed → ready 21.544 s; kill → ready 42.4 s; data Cell kept serving (42 pings) | control |
-| Witness crashed after every move step, incl. after an external write and before its journal line | proved | 37 processes killed before/after each step; abort probes past the boundary refused | move |
+| 10 moves: grey p95 ≤90 s | not proved | stale or unverified evidence | — |
+| hashes 10/10 | not proved | stale or unverified evidence | — |
+| 0 lost, 0 duplicates | not proved | stale or unverified evidence | — |
+| one sibling Cell on the source Box stays live through each move | not proved | stale or unverified evidence | — |
+| busiest Box killed and back ≤10 min after the Fence | not proved | stale or unverified evidence | — |
+| 15 min after the failover: inbox p95 ≤1 s | not proved | no measured soak hold | — |
+| CPU ≤70% | not proved | no measured soak hold | — |
+| RAM ≥25% free | not proved | no measured soak hold | — |
+| steal p95 <10% | not proved | no measured soak hold | — |
+| disk free ≥30% + 2× largest DB through the 15 min | not proved | no measured soak hold | — |
+| Control cell killed and back ≤10 min after the Fence | not proved | stale or unverified evidence | — |
+| Witness crashed after every move step | not proved | stale or unverified evidence | — |
 | Witness crashed after every failover step | not proved | the container drill kills fleet.py only after `down`; per-step resume is test_failover pytest | — |
-| a front Box killed through the public hostname | proved | public hostname answered 200 with one front Box killed | witness |
-| dead Box paged at 2 min with the exact command, again at 15 min | proved | 3/3 pager checks (recording notifier only) | witness |
-| N/N+1 smoke after each step | proved | 21/21 checks | upgrade |
+| a front Box killed through the public hostname | not proved | stale or unverified evidence | — |
+| dead Box paged at 2 min with the exact command, again at 15 min | not proved | stale or unverified evidence | — |
+| N/N+1 smoke after each step | not proved | stale or unverified evidence | — |
 
 ## Timings: kill → page → operator start → Fence confirmed → ready → first good backup
 
@@ -43,31 +43,31 @@
 
 | stage | at (s after kill) | since previous stage (s) | label | note |
 |---|---|---|---|---|
-| kill | 0.0 | — | measured |  |
-| page | 120.0 | 120.0 | inferred | dead-Box rule fires at 2 min (witness drill, tick clock) |
-| operator start | 1.4 | 1.4 | measured | the drill starts `fleet.py failover` at once: no human, no wait for the page |
-| Fence confirmed | 22.4 | 21.0 | measured | Hostinger stub |
-| ready | 72.3 | 49.9 | measured | slowest Cell s04; includes the drill's refusal rounds (hash, epoch, bucket, stale) before the accepted restore |
+| kill | — | — | not proved |  |
+| page | — | — | not proved | no witness evidence |
+| operator start | — | — | not proved | the drill starts `fleet.py failover` at once: no human, no wait for the page |
+| Fence confirmed | — | — | not proved | Hostinger stub |
+| ready | — | — | not proved |  |
 | first good backup | — | — | not proved | drills run no backup after ready; Cells cron backs up every 5 min (inferred ≤5 min + one run) |
 
 **Control cell (control drill)**
 
 | stage | at (s after kill) | since previous stage (s) | label | note |
 |---|---|---|---|---|
-| kill | 0.0 | — | measured |  |
-| page | 120.0 | 120.0 | inferred | dead-Box rule fires at 2 min (witness drill, tick clock) |
-| operator start | 1.0 | 1.0 | measured | the drill starts `fleet.py failover` at once: no human, no wait for the page |
-| Fence confirmed | 21.1 | 20.1 | measured | Hostinger stub |
-| ready | 42.4 | 21.3 | measured | Control cell, standin Readiness |
+| kill | — | — | not proved |  |
+| page | — | — | not proved | no witness evidence |
+| operator start | — | — | not proved | the drill starts `fleet.py failover` at once: no human, no wait for the page |
+| Fence confirmed | — | — | not proved | Hostinger stub |
+| ready | — | — | not proved |  |
 | first good backup | — | — | not proved | drills run no backup after ready; Cells cron backs up every 5 min (inferred ≤5 min + one run) |
 
 ## Data lost per class
 
 | class | moves | busiest Box failover | Control failover |
 |---|---|---|---|
-| Own data | 0 (byte-identical: data/, service/, .env hashed) (measured) | 0 messages below the count read just before the kill across 3 Cells (s02 157→163, s03 143→149, s04 129→135); `--accept-stale` copy, writes between that read and the kill not counted (measured) | not proved: backup taken right before the kill; restored rows not compared |
-| sessions | 0 (byte-identical: data/, service/, .env hashed) (measured) | not proved: restic small-file snapshot restored, not compared | not proved |
-| media | 0 (byte-identical: data/, service/, .env hashed) (measured) | not proved: media snapshot restored, not compared | not proved |
+| Own data | not proved | not proved | not proved |
+| sessions | not proved | not proved | not proved |
+| media | not proved | not proved | not proved |
 
 ## Live-safety monitor
 

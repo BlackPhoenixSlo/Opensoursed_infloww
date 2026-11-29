@@ -119,7 +119,7 @@ def _capable(account: str, kind: str) -> None:
     from platforms import refusal_for_account
     method = CAPABILITY[kind]
     if (why := refusal_for_account(account, method)) is not None and not (
-            gate.live_check_gated(account, method) and gate.live_check_targets(account, method)):
+            gate.live_check_gated(account, method) and not gate.live_check_ungranted(account, method)):
         raise SendRefused(501, "capability", reason=why)
 
 
@@ -192,6 +192,10 @@ def skip_fan(e: Exception, *, reason: str | None = None) -> str | None:
     return reason if reason in _FAN_REFUSALS else None
 
 
+def _replayed_send(state: str, result: str | None) -> Sent:
+    return Sent(RECONCILED if state == "resolved_sent" else json.loads(result) if result else None, True)
+
+
 def _claim(platform: str, account: str, op: str, kind: str, target: str, dig: str,
            epoch: int | None) -> Sent | None:
     import cell_hold
@@ -238,8 +242,20 @@ def _claim(platform: str, account: str, op: str, kind: str, target: str, dig: st
     if have != dig:
         raise SendRefused(409, "op_conflict", op_id=op)
     if state in ("sent", "resolved_sent"):
-        return Sent(RECONCILED if state == "resolved_sent" else json.loads(result) if result else None, True)
+        return _replayed_send(state, result)
     raise SendRefused(409, "op_pending" if state == "claimed" else "op_uncertain", op_id=op, state=state)
+
+
+def completed(account: str, op: str, dig: str) -> Sent | None:
+    try:
+        with contextlib.closing(_connect()) as db:
+            row = db.execute("SELECT state, result FROM send_ops WHERE account=? AND op_id=? AND digest=?"
+                             " AND state IN ('sent', 'resolved_sent')", (str(account), op, dig)).fetchone()
+    except sqlite3.Error as e:
+        raise SendRefused(503, "claim_failed", op_id=op) from e
+    if row is None:
+        return None
+    return _replayed_send(*row)
 
 
 def record_uncertain(db: sqlite3.Connection, platform: str, account: str, kind: str, target: str,
@@ -279,8 +295,10 @@ def pre_wire(e: BaseException | None) -> bool:
     import of_pacing
     import proxies
     from audiences import lacks_reason
+    from fansly_shim import FanslyBroadcastPreparationFailed
     from of_client import OFDeniedError
-    known = (OFDeniedError, of_pacing.SendDispatchExpired, send_tripwire.UnclaimedSend, proxies.NoProxyRefused,
+    known = (OFDeniedError, FanslyBroadcastPreparationFailed, of_pacing.SendDispatchExpired,
+             send_tripwire.UnclaimedSend, proxies.NoProxyRefused,
              proxies.EgressRefused)
     return any(isinstance(cause, known) or lacks_reason(cause) for cause in _causes(e))
 
@@ -399,10 +417,25 @@ def reconciled(account: str, kind: str, target: str, anchor: str) -> bool:
             (account, op)).fetchone() is not None
 
 
-def uncertain(account: str) -> list[dict]:
+def recorded_mass_schedule(account: str, queue_id: str) -> bool:
+    with contextlib.closing(_connect()) as db:
+        return db.execute(
+            "SELECT 1 FROM send_ops WHERE account=? AND kind='manual_mass_schedule' AND state='sent'"
+            " AND upstream_id=? LIMIT 1", (account, queue_id)).fetchone() is not None
+
+
+_MASS_KINDS = sorted(MANUAL_MASS | {"mass_job", "mass_premade"})
+_MASS_UNCONFIRMED = f"state='uncertain' AND target='mass' AND kind IN ({','.join('?' for _ in _MASS_KINDS)})"
+
+
+def uncertain(account: str, *, mass_only: bool = False) -> list[dict]:
+    if mass_only and _path is None:
+        return []
+    scope, kinds = (_MASS_UNCONFIRMED, _MASS_KINDS) if mass_only else (_UNCONFIRMED, [])
     with contextlib.closing(_connect()) as db:
         rows = db.execute("SELECT op_id, kind, target, created_at, attempts, updated_at FROM send_ops"
-                          f" WHERE account=? AND {_UNCONFIRMED} ORDER BY created_at", (str(account),)).fetchall()
+                          f" WHERE account=? AND {scope} ORDER BY created_at",
+                          (str(account), *kinds)).fetchall()
     return [{"op_id": op, "kind": kind, "target": target, "created_at": at, "attempts": n, "updated_at": updated}
             for op, kind, target, at, n, updated in rows]
 
@@ -414,11 +447,15 @@ def in_flight() -> dict[str, int]:
     return {"claimed": got.get("claimed", 0), "uncertain": got.get("uncertain", 0)}
 
 
-def resolve(account: str, op: str, sent: bool, by: str, *, updated_at: str | None = None) -> bool:
+def resolve(account: str, op: str, sent: bool, by: str, *, updated_at: str | None = None,
+            mass_only: bool = False) -> bool:
+    if mass_only and _path is None:
+        return False
+    scope, kinds = (_MASS_UNCONFIRMED, _MASS_KINDS) if mass_only else (_UNCONFIRMED, [])
     with contextlib.closing(_connect()) as db:
         return db.execute(f"UPDATE send_ops SET state=?, resolved_by=?, resolved_at={_NOW}, updated_at={_ADVANCE}"
-                          f" WHERE account=? AND op_id=? AND {_UNCONFIRMED} AND updated_at=coalesce(?,updated_at)",
-                          ("resolved_sent" if sent else "resolved_not_sent", by, str(account), op, updated_at)).rowcount == 1
+                          f" WHERE account=? AND op_id=? AND updated_at=coalesce(?,updated_at) AND {scope}",
+                          ("resolved_sent" if sent else "resolved_not_sent", by, str(account), op, updated_at, *kinds)).rowcount == 1
 
 
 async def adispatch(platform: str, account: str, op: str, kind: str, target: str, dig: str,

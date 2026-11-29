@@ -14,9 +14,9 @@ from db.models import NudgeState
 from side_effect_gate import LIVE_CHECK_ENV
 
 VERDICTS = {
-    "fansly": {"nudge_online": {"run": "gated:platform_lacks:nudge_online",
+    "fansly": {"nudge_online": {"run": "same",
                                 "incomplete": "gated:platform_lacks:subscribers:incomplete"},
-               "nudge_online_fire": {"run": "gated:platform_lacks:nudge_online", "granted": "same"}},
+               "nudge_online_fire": {"run": "same", "granted": "same"}},
     "onlyfans": {"nudge_online": {"run": "same", "incomplete": "same"},
                  "nudge_online_fire": {"run": "same", "granted": "same"}},
 }
@@ -25,16 +25,13 @@ _FIRE = {"fan_id": FAN, "with_image": False}
 PAYLOADS = {"nudge_online": {"run": {}, "incomplete": {}}, "nudge_online_fire": {"run": _FIRE, "granted": _FIRE}}
 
 SAME_EFFECTS = {
-    "fansly": {"nudge_online_fire": {"granted": ("POST /message", "table:chats", "table:messages", "table:nudge_state")}},
+    "fansly": {"nudge_online": {"run": ("job:nudge_online_fire", "table:nudge_state")},
+               "nudge_online_fire": dict.fromkeys(("run", "granted"), (
+                   "POST /message", "table:chats", "table:messages", "table:nudge_state"))},
     "onlyfans": {"nudge_online": dict.fromkeys(("run", "incomplete"), ("job:nudge_online_fire", "table:nudge_state")),
                  "nudge_online_fire": dict.fromkeys(("run", "granted"), (
                      "send_message", "table:chats", "table:messages", "table:nudge_state"))},
 }
-
-DECLARED_WRITES = {
-    "fansly": {"nudge_online_fire": {"run": {"table:nudge_state": "the refused fire clears the pending latch its own job holds"}}},
-}
-
 
 def nudge_grant(aid: str, *fans: str):
     return patch.dict(os.environ, {LIVE_CHECK_ENV: ",".join(f"{aid}:nudge_online:fan={f}" for f in fans)})

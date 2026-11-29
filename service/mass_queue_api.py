@@ -5,8 +5,10 @@ import contextlib
 import hashlib
 import logging
 import time
+from collections.abc import Awaitable
 from datetime import datetime, timedelta
 from typing import Annotated, Any, Literal
+from uuid import uuid4
 
 from fastapi import APIRouter, Body, HTTPException, Query, Request
 from pydantic import BaseModel, Field
@@ -31,6 +33,7 @@ router = APIRouter()
 # Send key held 10 min after a possible OF POST so a retry/twin of an unclear send is a 409; in memory, a restart forgets it.
 _MAY_HAVE_SENT_S = 600.0
 _send_keys: dict[tuple[str, str], float | None] = {}
+_fansly_sends: set[asyncio.Task] = set()
 
 
 def _send_key(account_id: str, body: BaseModel) -> tuple[str, str]:
@@ -278,10 +281,6 @@ async def _resolve_audience(aid: str, body: _MassScheduleBody) -> dict:
 
 
 async def _fansly_broadcast_gate(aid: str, body: _MassScheduleBody, method: str) -> dict:
-    if reason := side_effect_gate.broadcast_refusal(aid, body.model_dump(), None, method=method):
-        raise HTTPException(status_code=501, detail=reason)
-    if not side_effect_gate.live_check_targets(aid, method):
-        raise HTTPException(status_code=501, detail=f"{PLATFORM_LACKS_PREFIX}{method}")
     resolved = await _resolve_audience(aid, body)
     audience = await asyncio.to_thread(side_effect_gate.broadcast_audience, _get_client(), aid, body.user_lists[0])
     if body.require_recipients and audience is not None and audience.complete and not audience.member_ids:
@@ -307,9 +306,12 @@ async def of_send_or_schedule_mass(
     aid = _resolve_account_id(request)
     fansly = side_effect_gate.broadcast_gated(aid)
     fansly_audience = None
-    method = "schedule_mass_message" if body.is_later() else "send_mass_message"
+    scheduled = body.is_later() or (fansly and body.scheduled_date is not None)
+    method = "schedule_mass_message" if scheduled else "send_mass_message"
     if fansly:
-        fansly_audience = await _fansly_broadcast_gate(aid, body, method)
+        if reason := (side_effect_gate.broadcast_refusal(aid, body.model_dump(), None, method=method)
+                      or side_effect_gate.live_check_ungranted(aid, method)):
+            raise HTTPException(status_code=501, detail=reason)
     elif body.is_later():
         refuse_if_platform_lacks(aid, "schedule_mass_message", "scheduled mass message")
     else:
@@ -318,12 +320,17 @@ async def of_send_or_schedule_mass(
         raise_if_refused(platforms.lack_refusal(aid, platforms.Lack.LAPSE_DETECTION), "'Expired over' filter")
     claim = None
     key = _send_key(aid, body)
-    if anchor := send_ops.anchor(request, ledger=fansly) or (key[1] if fansly else None):
+    anchor = send_ops.anchor(request, ledger=fansly)
+    if anchor or fansly:
         import accounts
         platform, kind = accounts.get_platform(aid), "manual_mass_schedule" if body.is_later() else "manual_mass_send"
-        claim = send_ops.begin(platform, aid, send_ops.op_id(platform, aid, kind, "mass", anchor,
-                                                             send_ops.part(request.headers)),
-                               kind, "mass", send_ops.digest(body.model_dump()), ledger=fansly)
+        op = send_ops.op_id(platform, aid, kind, "mass", anchor or uuid4().hex, send_ops.part(request.headers))
+        dig = send_ops.digest(body.model_dump())
+        if fansly:
+            if anchor and (replay := send_ops.completed(aid, op, dig)):
+                return send_ops.manual_json(replay.result)
+            fansly_audience = await _fansly_broadcast_gate(aid, body, method)
+        claim = send_ops.begin(platform, aid, op, kind, "mass", dig, ledger=fansly)
         if isinstance(claim, send_ops.Sent):
             return send_ops.manual_json(claim.result)
     try:
@@ -332,9 +339,26 @@ async def of_send_or_schedule_mass(
         if claim is not None:
             claim.abort()
         raise
+    send = _send_or_schedule_mass(request, body, key, claim, fansly_audience=fansly_audience, method=method)
+    completion = _complete_mass_send(send, key, claim)
+    if not fansly:
+        return await completion
+
+    pending = asyncio.create_task(completion)
+    _fansly_sends.add(pending)
+    pending.add_done_callback(_mass_send_finished)
+    return await asyncio.shield(pending)
+
+
+def _mass_send_finished(task: asyncio.Task) -> None:
+    _fansly_sends.discard(task)
+    if not task.cancelled():
+        task.exception()
+
+
+async def _complete_mass_send(send: Awaitable[Any], key: tuple[str, str], claim: send_ops.Claim | None):
     try:
-        result = await _send_or_schedule_mass(request, body, key, claim, fansly_audience=fansly_audience,
-                                              method=method)
+        result = await send
     except BaseException as e:
         if _send_keys.get(key, 0.0) is None:
             del _send_keys[key]
@@ -362,6 +386,9 @@ async def _send_or_schedule_mass(request: Request, body: _MassScheduleBody,
     _aid = _resolve_account_id(request)
     # Even plain blasts need MASSDMEXCLUDE and dedup against explicit recipients in pending local send jobs.
     resolved = fansly_audience if fansly_audience is not None else await _resolve_audience(_aid, body)
+    raw_body = body
+    if fansly_audience is not None:
+        body = body.model_copy()
     body.user_ids = resolved["included_users"]
     body.excluded_users = resolved["excluded_users"]
     if _thresholds:
@@ -398,14 +425,12 @@ async def _send_or_schedule_mass(request: Request, body: _MassScheduleBody,
         body.excluded_users, body.user_lists, body.online_only, body.filters) else contextlib.nullcontext())
     fansly = fansly_audience is not None
 
-    def _reread() -> str | None:
-        return side_effect_gate.broadcast_reread(client, _aid, body.user_lists[0], body.excluded_users,
-                                                 method=method)
     async with _held as auto_lid:
         if auto_lid is not None and auto_lid not in (body.excluded_user_lists or []):
             body.excluded_user_lists = [*(body.excluded_user_lists or []), auto_lid]
         client = _get_client()
-        if fansly and (reason := await asyncio.to_thread(_reread)):
+        if fansly and (reason := await asyncio.to_thread(side_effect_gate.broadcast_reread, client, _aid,
+                                                         body.user_lists[0], body.excluded_users, method=method)):
             raise HTTPException(status_code=501, detail=reason)
         account_id, employee_id, mass_run_id = await _open_mass_run(
             request,
@@ -437,7 +462,9 @@ async def _send_or_schedule_mass(request: Request, body: _MassScheduleBody,
         post = client.schedule_mass_message if _later else client.send_mass_message
         if fansly:
             del shared["excluded_users"], shared["excluded_user_lists"]
-            extra = dict(_before_broadcast=lambda _group_id: _reread())
+            before_broadcast = side_effect_gate.before_broadcast(
+                client, _aid, body.user_lists[0], lambda: _resolve_audience(_aid, raw_body), method=method)
+            extra = dict(_before_broadcast=before_broadcast)
             if _later:
                 extra.update(scheduled_date=body.scheduled_date, save_for_later=body.save_for_later)
         elif _later:
@@ -569,15 +596,19 @@ async def _cancel_listed_post(account_id: str, queue_id: int) -> Any:
 
 async def _cancel_scheduled_broadcast(account_id: str, queue_id: int) -> Any:
     method = side_effect_gate.CANCEL_SCHEDULED_MASS
-    if not side_effect_gate.live_check_targets(account_id, method):
-        raise HTTPException(501, f"{PLATFORM_LACKS_PREFIX}{method}")
-    client = await asyncio.to_thread(_get_client)
-    list_id = await asyncio.to_thread(_proxy, lambda: client.scheduled_broadcast_audience(queue_id))
-    if list_id is None:
-        raise HTTPException(501, side_effect_gate.CANCEL_AUDIENCE_UNKNOWN)
-    if reason := await asyncio.to_thread(side_effect_gate.broadcast_reread, client, account_id, list_id, (),
-                                         method=method):
+    if reason := side_effect_gate.broadcast_cell_refusal(method):
         raise HTTPException(501, reason)
+    if reason := side_effect_gate.live_check_ungranted(account_id, method):
+        raise HTTPException(501, reason)
+    client = await asyncio.to_thread(_get_client)
+    if side_effect_gate.live_check_gated(account_id, method):
+        list_id = await asyncio.to_thread(_proxy, lambda: client.scheduled_broadcast_audience(queue_id))
+        if list_id is None:
+            raise HTTPException(501, side_effect_gate.CANCEL_AUDIENCE_UNKNOWN)
+        if not await asyncio.to_thread(send_ops.recorded_mass_schedule, account_id, str(queue_id)):
+            if reason := await asyncio.to_thread(side_effect_gate.broadcast_reread, client, account_id, list_id, (),
+                                                 method=method):
+                raise HTTPException(501, reason)
     return await asyncio.to_thread(_proxy, lambda: client.cancel_scheduled_mass_message(queue_id))
 
 

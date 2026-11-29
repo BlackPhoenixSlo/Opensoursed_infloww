@@ -16,12 +16,14 @@
 | 0 acts as a non-owned Creator | proved | 10/10 carves | old_half_not_owner, due_job_not_claimed, original_egress_closed, fence_closes_original, epoch_closes_original |
 | each half sends | proved | 10/10 carves | one_send_per_half, cutover_live, sibling_sends_through_carve |
 | totals equal | proved | 10/10 carves | agency_totals_equal, prune_own_equal, half_scan |
-| Witness crash after each step resumes | proved | 10/10 carves | abort_restores, fence_closes_original, cutover_live, prune_kill_resume |
+| Witness resumes after crashes at stage, fence, release and prune | proved | 10/10 carves | abort_restores, fence_closes_original, cutover_live, prune_kill_resume |
 | grey p95 ≤120 s | proved | nearest-rank p95 68.5 s over 10 carves: 66.9, 67.0, 67.1, 68.3, 66.6, 67.1, 68.5, 67.1, 66.7, 67.4 | journal done.grey_s (m) |
-| held load (--scale=small) beside every carve | proved | 10/10 carves had the load running from before the drill to its end | runs.json load_spans_drill |
+| held load (--scale=small) beside every carve | red | 0/10 carves had measured deliveries during one uninterrupted load attempt from before the drill to its end; not in carve-01, carve-02, carve-03, carve-04, carve-05, carve-06, carve-07b, carve-08, carve-09, carve-10 | runs.json held_load, load_spans_drill, load_observed |
 | all five mutants red | proved | 5/5 caught on their own check | carve-in-containers.sh --break exit 0 = own check red, no setup_* red |
-| no Telegram/LLM/proxy keys in the host relay's env, nothing left running | proved | relay env Telegram/LLM/proxy keys: none; leftover containers after: none | /proc environ key names, docker ps by project label |
+| no Telegram/LLM/proxy keys in the host relay's env, nothing left running | red | relay env Telegram/LLM/proxy keys: none; leftover containers after: none; inventory unverified: carve-01, carve-02, carve-03, carve-04, carve-05, carve-06, carve-07, carve-07b, carve-07r, carve-08, carve-09, carve-10, mut-no-executor-filter, mut-no-read-intersect, mut-no-source-epoch-bump, mut-no-source-fence, mut-sessions-only | /proc environ key names, runs.json |
 | ≤2 void runs (rail trip / shim refusal), rerun | proved | 2 void: carve-07, carve-07r | runs.json rc null or aso-shim refusal in drill.log |
+
+Held proof requires `--load-events` pointing to the load command’s `e2e.jsonl`. At least one message must be sent and delivered during the carve, with no gap over 60 seconds between deliveries or at the carve boundaries.
 
 ## Carves
 

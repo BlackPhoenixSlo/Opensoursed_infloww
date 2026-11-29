@@ -10,6 +10,7 @@ import contextlib  # noqa: E402
 import inspect  # noqa: E402
 import json  # noqa: E402
 import logging  # noqa: E402
+import threading  # noqa: E402
 import os  # noqa: E402
 import sqlite3  # noqa: E402
 import tempfile  # noqa: E402
@@ -164,6 +165,12 @@ async def _messaged(aid: str, fan: str) -> None:
 
 REQUESTS: list[str] = []
 MASS = ("send_mass_message", "schedule_mass_message")
+
+
+class _MarkedSendShim(fansly_backend.Shim):
+    @platform_live_check("a platform whose broadcast still waits on its Live check")
+    def send_mass_message(self, text, **kw):
+        return fansly_backend.Shim.send_mass_message(self, text, **kw)
 
 
 class _LiveShim(fansly_backend.Shim):
@@ -450,7 +457,7 @@ async def case_runner_refuses_each_branch_and_its_dry_run_with_a_grant_before_an
         for dry in (False, True):
             aid, fake = await _creator(), _fake(FAN)
             got = await _run(aid, {**_LISTED, **extra, **({"dry_run": True} if dry else {})}, fake.client,
-                             _grant(aid))
+                             None)
             assert got == ("skipped", reason, []), (extra, dry, got)
             assert fake.calls == [] and await _rows(aid) == _UNTOUCHED, (extra, dry, fake.calls)
 
@@ -473,30 +480,23 @@ _ROUTE_BRANCHES = (
 async def case_route_answers_each_branch_501_with_a_grant_before_any_request_key_or_row():
     for extra, reason in _ROUTE_BRANCHES:
         aid, fake = await _creator(), _fake(FAN)
-        got = await _post(aid, {**_ROUTE, **extra}, fake.client, _grant(aid))
+        got = await _post(aid, {**_ROUTE, **extra}, fake.client)
         assert got == (501, reason, []), (extra, got)
         assert fake.calls == [] and mass_queue_api._send_keys == {}, (extra, fake.calls)
         assert await _rows(aid) == (0, 0, 0, []), extra
 
 
-async def case_no_grant_refuses_on_a_cold_client_before_it_is_built_or_any_request():
-    aid, fake = await _creator(), _fake(FAN)
-    assert await _run(aid, _LISTED, lambda: _cold(fake)) == ("skipped", _SEND, [])
-    assert await _post(aid, _ROUTE, lambda: _cold(fake)) == (501, _SEND, [])
-    assert fake.calls == [] and await _rows(aid) == _UNTOUCHED, fake.calls
-    assert mass_queue_api._send_keys == {}
-
-
-async def case_granted_two_member_list_on_a_cold_client_reads_device_id_and_membership_only_and_refuses():
+async def case_ungranted_two_member_list_on_a_cold_client_reads_device_id_then_sends_once():
     aid = await _creator()
     ran, posted = _fake(FAN, OTHER_FAN), _fake(FAN, OTHER_FAN)
     with tempfile.TemporaryDirectory() as run_home, tempfile.TemporaryDirectory() as post_home:
-        assert await _run(aid, _LISTED, _from_disk(ran, Path(run_home)), _grant(aid)) == ("skipped", _SEND, [aid])
-        assert await _post(aid, _ROUTE, _from_disk(posted, Path(post_home)), _grant(aid)) == (501, _SEND, [aid])
+        assert await _run(aid, _LISTED, _from_disk(ran, Path(run_home))) == ("ok", None, [aid])
+        status, out, builds = await _post(aid, _ROUTE, _from_disk(posted, Path(post_home)), None, {"x-op-id": "op-two"})
+        assert (status, out["success"], builds) == (200, True, [aid, aid]), (status, out, builds)
         assert _rewrote_only_the_session(Path(run_home)) and _rewrote_only_the_session(Path(post_home))
     for fake in (ran, posted):
-        assert _wire(fake) == [("GET", "/device/id"), *_MEMBERSHIP], fake.calls
-    assert await _rows(aid) == _UNTOUCHED and mass_queue_api._send_keys == {}
+        assert _wire(fake) == [("GET", "/device/id"), *_SENT_WIRE], fake.calls
+    assert await _mass_runs(aid) == [(MASS_RUN_OK, None)] * 2 and mass_queue_api._send_keys == {}
 
 
 
@@ -504,8 +504,8 @@ async def case_contact_guard_overlap_refuses_with_its_count_after_the_membership
     aid, fake = await _creator(), _fake(FAN)
     await _messaged(aid, FAN)
     guarded = {k: v for k, v in _LISTED.items() if not k.startswith("exclude_")}
-    assert await _run(aid, guarded, fake.client, _grant(aid)) == ("skipped", f"{_SEND}:contact_guard:1", [aid])
-    assert await _post(aid, {**_ROUTE, "exclude_replied_hours": 6}, fake.client, _grant(aid)) == (
+    assert await _run(aid, guarded, fake.client) == ("skipped", f"{_SEND}:contact_guard:1", [aid])
+    assert await _post(aid, {**_ROUTE, "exclude_replied_hours": 6}, fake.client) == (
         501, f"{_SEND}:contact_guard:1", [aid])
     assert _wire(fake) == _MEMBERSHIP * 2 and await _rows(aid) == _UNTOUCHED, fake.calls
 
@@ -513,8 +513,8 @@ async def case_contact_guard_overlap_refuses_with_its_count_after_the_membership
 async def case_incomplete_list_read_refuses_list_incomplete():
     aid = await _creator()
     fake = _fake(FAN, *(str(900_000_000_000_001_000 + i) for i in range(49)))
-    assert await _run(aid, _LISTED, fake.client, _grant(aid)) == ("skipped", f"{_SEND}:list_incomplete", [aid])
-    assert await _post(aid, _ROUTE, fake.client, _grant(aid)) == (501, f"{_SEND}:list_incomplete", [aid])
+    assert await _run(aid, _LISTED, fake.client) == ("skipped", f"{_SEND}:list_incomplete", [aid])
+    assert await _post(aid, _ROUTE, fake.client) == (501, f"{_SEND}:list_incomplete", [aid])
     assert _wire(fake) == _MEMBERSHIP * 2 and await _rows(aid) == _UNTOUCHED, fake.calls
 
 
@@ -534,7 +534,7 @@ async def case_autofence_enforce_refuses_and_a_paused_fence_halts_before_any_lis
             return pol
         with patch.object(audience_include, "automation_audience", policy), \
                 patch.object(audience_include, "ensure_autofence", side_effect=AssertionError("fence synced")):
-            got = await _run(aid, _LISTED, fake.client, _grant(aid))
+            got = await _run(aid, _LISTED, fake.client)
             assert got == want, (pol, got)
         assert fake.calls == [] and await _rows(aid) == _UNTOUCHED, fake.calls
 
@@ -546,14 +546,14 @@ async def case_a_paused_fence_answers_after_the_branch_and_cell_refusals():
                              ({}, {"OI_CELL_MAP": "/nonexistent/placement.json"}, f"{_SEND}:cell_mode")):
         aid, fake = await _creator(), _fake(FAN)
         with patch.object(audience_include, "automation_audience", paused):
-            got = await _run(aid, {**_LISTED, **extra}, fake.client, {**_grant(aid), **env})
+            got = await _run(aid, {**_LISTED, **extra}, fake.client, env)
         assert got == ("skipped", want, []), (extra, got)
         assert fake.calls == [] and await _rows(aid) == _UNTOUCHED, fake.calls
 
 
 async def case_cell_mode_refuses_before_any_request():
     aid, fake = await _creator(), _fake(FAN)
-    cells = {**_grant(aid), "OI_CELL_MAP": "/nonexistent/placement.json"}
+    cells = {"OI_CELL_MAP": "/nonexistent/placement.json"}
     assert await _post(aid, _ROUTE, fake.client, cells) == (501, f"{_SEND}:cell_mode", [])
     assert await _run(aid, _LISTED, fake.client, cells) == ("skipped", f"{_SEND}:cell_mode", [])
     assert fake.calls == [] and await _rows(aid) == _UNTOUCHED, fake.calls
@@ -563,8 +563,8 @@ async def case_granted_eligible_list_with_the_contact_guard_on_sends_past_a_mess
     aid, fake = await _creator(), _fake(FAN)
     await _messaged(aid, OTHER_FAN)
     guarded = {k: v for k, v in _LISTED.items() if not k.startswith("exclude_")}
-    assert await _run(aid, guarded, fake.client, _grant(aid)) == ("ok", None, [aid])
-    status, out, builds = await _post(aid, {**_ROUTE, "exclude_replied_hours": 6}, fake.client, _grant(aid),
+    assert await _run(aid, guarded, fake.client) == ("ok", None, [aid])
+    status, out, builds = await _post(aid, {**_ROUTE, "exclude_replied_hours": 6}, fake.client, None,
                                       {"x-op-id": "op-86"})
     assert (status, out["success"], builds) == (200, True, [aid, aid]), (status, out, builds)
     assert _wire(fake) == _SENT_WIRE * 2, fake.calls
@@ -574,7 +574,7 @@ async def case_granted_eligible_list_with_the_contact_guard_on_sends_past_a_mess
 async def case_an_anchorless_granted_run_refuses_no_anchor_with_membership_reads_only():
     aid, fake = await _creator(), _fake(FAN)
     with patch.object(ax, "_make_client", lambda _aid: fake.client()), patch.object(ax, "of_write_paced", _unpaced), \
-            patch.dict(os.environ, _grant(aid)):
+            patch.dict(os.environ, {"PLATFORM_LIVE_CHECK": ""}):
         result = await ax.run_once(aid, "send_mass_message", payload=_LISTED)
     assert result["status"] == "error" and "no_anchor" in result["error"], result
     assert _wire(fake) == _MEMBERSHIP and await _rows(aid) == (0, 0, 0, []), fake.calls
@@ -592,8 +592,8 @@ class _OFMass:
 async def case_onlyfans_runner_and_route_send_as_before_with_no_ledger_row():
     aid, of = await _creator("onlyfans"), _OFMass()
     of_listed = {**_LISTED, "user_lists": ["fans"]}
-    assert await _run(aid, of_listed, lambda: of, _grant(aid)) == ("ok", None, [aid])
-    status, out, _builds = await _post(aid, {**_ROUTE, "user_lists": ["fans"]}, lambda: of, _grant(aid))
+    assert await _run(aid, of_listed, lambda: of) == ("ok", None, [aid])
+    status, out, _builds = await _post(aid, {**_ROUTE, "user_lists": ["fans"]}, lambda: of)
     assert status == 200 and out["id"] == 66201, out
     assert of.calls == [("send_mass_message", "hey all", ("fans",), ())] * 2, of.calls
     assert await _rows(aid) == (2, 0, 0, [("send_mass_message", "done")]), await _rows(aid)
@@ -609,13 +609,12 @@ async def _premade(aid: str, first: dict, client_of, env: dict | None = None, dr
 
 async def case_premade_refuses_its_folder_message_and_dry_run_before_any_vault_read_job_or_request():
     folder = {**_LISTED, "media_folder_id": 5, "media_count": 1}
-    for first, env, reason in ((folder, "grant", f"{_SEND}:media"),
-                               (_LISTED, None, _SEND),
-                               ({**_LISTED, "online_only": True}, "grant", f"{_SEND}:filters"),
-                               ({**_LISTED, "unsend_after_hours": 8}, "grant", "platform_lacks:unsend_mass_message")):
+    for first, reason in ((folder, f"{_SEND}:media"),
+                          ({**_LISTED, "online_only": True}, f"{_SEND}:filters"),
+                          ({**_LISTED, "unsend_after_hours": 8}, "platform_lacks:unsend_mass_message")):
         for dry in (False, True):
             aid, fake = await _creator(), _fake(FAN)
-            got = await _premade(aid, first, fake.client, _grant(aid) if env else None, dry)
+            got = await _premade(aid, first, fake.client, None, dry)
             assert got == ("skipped", reason, []), (first, dry, got)
             assert fake.calls == [] and await _rows(aid) == (0, 0, 0, [("mass_premade", "done")]), (first, dry)
 
@@ -624,7 +623,7 @@ async def _guarded_premade(dry: bool):
     aid, fake = await _creator(), _fake(FAN)
     await _messaged(aid, FAN)
     first = {"text": "m1", "user_lists": [LIST], "resend_count": 2, "resend_after_hours": 4}
-    got = await _premade(aid, first, fake.client, _grant(aid), dry)
+    got = await _premade(aid, first, fake.client, None, dry)
     assert got == ("skipped", f"{_SEND}:contact_guard:1", [aid]), (dry, got)
     assert _wire(fake) == _MEMBERSHIP, (dry, fake.calls)
     assert await _rows(aid) == (0, 0, 0, [("mass_premade", "done")]), (dry, await _rows(aid))
@@ -652,7 +651,7 @@ async def case_onlyfans_premade_reads_the_folder_sends_and_queues_unsend_resend_
     aid, of = await _creator("onlyfans"), _OFPremade()
     first = {**_LISTED, "user_lists": ["fans"], "media_folder_id": 5, "unsend_after_hours": 8,
              "resend_count": 1, "resend_after_hours": 4}
-    got = await _premade(aid, first, lambda: of, _grant(aid))
+    got = await _premade(aid, first, lambda: of)
     assert got == ("ok", None, [aid, aid]), got
     assert of.calls == [("vault_media", 5), ("send_mass_message", "hey all", ("fans",), (901,))], of.calls
     runs, ops, lists, jobs = await _rows(aid)
@@ -660,7 +659,7 @@ async def case_onlyfans_premade_reads_the_folder_sends_and_queues_unsend_resend_
     assert sorted(jobs) == [("mass_premade", "done"), ("mass_premade", "pending"), ("mass_premade", "pending"),
                             ("unsend_messages", "pending")], jobs
     dry_aid = await _creator("onlyfans")
-    dry = await _premade(dry_aid, first, lambda: of, _grant(dry_aid), dry=True)
+    dry = await _premade(dry_aid, first, lambda: of, None, dry=True)
     assert dry == ("ok", None, []), dry
     assert len(of.calls) == 2 and await _rows(dry_aid) == (0, 0, 0, [("mass_premade", "done")]), of.calls
 
@@ -742,10 +741,10 @@ def _lost(call):
     raise requests.exceptions.ReadTimeout("read timed out")
 
 
-async def case_granted_send_posts_one_group_and_one_broadcast_and_records_ok_with_a_null_queue_id():
-    assert classify(fansly_backend.Shim, "send_mass_message")[0] == "live_check"
+async def case_ungranted_send_posts_one_group_and_one_broadcast_and_records_ok_with_a_null_queue_id():
+    assert classify(fansly_backend.Shim, "send_mass_message")[0] == "built"
     aid, fake = await _creator(), _fake(FAN)
-    assert await _run(aid, _LISTED, fake.client, _grant(aid)) == ("ok", None, [aid])
+    assert await _run(aid, _LISTED, fake.client) == ("ok", None, [aid])
     assert _wire(fake) == _SENT_WIRE, fake.calls
     _bodies(fake)
     stats = await _last_stats(aid)
@@ -753,7 +752,7 @@ async def case_granted_send_posts_one_group_and_one_broadcast_and_records_ok_wit
     assert await _mass_runs(aid) == [(MASS_RUN_OK, None)] and _ledger(aid) == ["sent"]
 
     aid, fake = await _creator(), _fake(FAN)
-    status, out, _builds = await _post(aid, _ROUTE, fake.client, _grant(aid), {"x-op-id": "op-88-5"})
+    status, out, _builds = await _post(aid, _ROUTE, fake.client, None, {"x-op-id": "op-88-5"})
     assert status == 200, (status, out)
     assert _wire(fake) == _SENT_WIRE, fake.calls
     gid = _bodies(fake)
@@ -762,49 +761,51 @@ async def case_granted_send_posts_one_group_and_one_broadcast_and_records_ok_wit
     assert mass_queue_api._send_keys == {}
 
 
-async def case_a_member_added_after_authorization_refuses_at_the_pre_mint_re_read_with_no_post_or_run():
-    aid, fake = await _creator(), _fake(FAN)
-    _grows_after_first_read(fake)
-    assert await _run(aid, _LISTED, fake.client, _grant(aid)) == ("skipped", _SEND, [aid])
-    assert _wire(fake) == _MEMBERSHIP * 2, fake.calls
-    assert await _mass_runs(aid) == [] and _ledger(aid) == ["refused"]
+async def case_marked_send_with_a_member_added_after_authorization_refuses_at_the_pre_mint_re_read():
+    with patch.object(fansly_backend, "Shim", _MarkedSendShim):
+        aid, fake = await _creator(), _fake(FAN)
+        _grows_after_first_read(fake)
+        assert await _run(aid, _LISTED, fake.client, _grant(aid)) == ("skipped", _SEND, [aid])
+        assert _wire(fake) == _MEMBERSHIP * 2, fake.calls
+        assert await _mass_runs(aid) == [] and _ledger(aid) == ["refused"]
 
-    aid, fake = await _creator(), _fake(FAN)
-    _grows_after_first_read(fake)
-    assert (await _post(aid, _ROUTE, fake.client, _grant(aid), {"x-op-id": "op-88-4a"}))[:2] == (501, _SEND)
-    assert _wire(fake) == _MEMBERSHIP * 2, fake.calls
-    assert await _mass_runs(aid) == [] and _ledger(aid) == ["refused"]
-    assert mass_queue_api._send_keys == {}
+        aid, fake = await _creator(), _fake(FAN)
+        _grows_after_first_read(fake)
+        assert (await _post(aid, _ROUTE, fake.client, _grant(aid), {"x-op-id": "op-88-4a"}))[:2] == (501, _SEND)
+        assert _wire(fake) == _MEMBERSHIP * 2, fake.calls
+        assert await _mass_runs(aid) == [] and _ledger(aid) == ["refused"]
+        assert mass_queue_api._send_keys == {}
 
 
-async def case_a_member_added_in_the_group_answer_refuses_at_before_broadcast_with_no_broadcast_post():
-    want = [*_MEMBERSHIP, *_MEMBERSHIP, _GROUP, *_MEMBERSHIP]
-    aid, fake = await _creator(), _fake(FAN)
-    _on(fake, "POST", "/group", _then(fake, lambda: fake.members[LIST].append(OTHER_FAN)))
-    assert await _run(aid, _LISTED, fake.client, _grant(aid)) == ("skipped", _SEND, [aid])
-    assert _wire(fake) == want, fake.calls
-    assert await _mass_runs(aid) == [(MASS_RUN_FAILED, None)] and _ledger(aid) == ["refused"]
+async def case_marked_send_with_a_member_added_in_the_group_answer_refuses_at_before_broadcast():
+    with patch.object(fansly_backend, "Shim", _MarkedSendShim):
+        want = [*_MEMBERSHIP, *_MEMBERSHIP, _GROUP, *_MEMBERSHIP]
+        aid, fake = await _creator(), _fake(FAN)
+        _on(fake, "POST", "/group", _then(fake, lambda: fake.members[LIST].append(OTHER_FAN)))
+        assert await _run(aid, _LISTED, fake.client, _grant(aid)) == ("skipped", _SEND, [aid])
+        assert _wire(fake) == want, fake.calls
+        assert await _mass_runs(aid) == [(MASS_RUN_FAILED, None)] and _ledger(aid) == ["refused"]
 
-    aid, fake = await _creator(), _fake(FAN)
-    _on(fake, "POST", "/group", _then(fake, lambda: fake.members[LIST].append(OTHER_FAN)))
-    assert (await _post(aid, _ROUTE, fake.client, _grant(aid), {"x-op-id": "op-88-4b"}))[:2] == (501, _SEND)
-    assert _wire(fake) == want, fake.calls
-    assert await _mass_runs(aid) == [(MASS_RUN_FAILED, None)] and _ledger(aid) == ["refused"]
-    assert mass_queue_api._send_keys == {}
+        aid, fake = await _creator(), _fake(FAN)
+        _on(fake, "POST", "/group", _then(fake, lambda: fake.members[LIST].append(OTHER_FAN)))
+        assert (await _post(aid, _ROUTE, fake.client, _grant(aid), {"x-op-id": "op-88-4b"}))[:2] == (501, _SEND)
+        assert _wire(fake) == want, fake.calls
+        assert await _mass_runs(aid) == [(MASS_RUN_FAILED, None)] and _ledger(aid) == ["refused"]
+        assert mass_queue_api._send_keys == {}
 
 
 async def case_a_lost_broadcast_answer_is_uncertain_and_never_sent_again_even_after_a_restart():
     aid, fake = await _creator(), _fake(FAN)
     _on(fake, "POST", "/message/broadcast", _lost)
-    assert await _run(aid, _LISTED, fake.client, _grant(aid)) == ("error", None, [aid])
+    assert await _run(aid, _LISTED, fake.client) == ("error", None, [aid])
     assert [p for p, _b in _posts(fake)] == ["/group", "/message/broadcast"], fake.calls
     assert await _mass_runs(aid) == [(MASS_RUN_RUNNING, None)] and _ledger(aid) == ["uncertain"]
 
     aid, fake = await _creator(), _fake(FAN)
     sent = {**_ROUTE, "text": "sent once"}
-    assert (await _post(aid, sent, fake.client, _grant(aid), {"x-op-id": "op-sent"}))[0] == 200
+    assert (await _post(aid, sent, fake.client, None, {"x-op-id": "op-sent"}))[0] == 200
     _on(fake, "POST", "/message/broadcast", _lost)
-    status, detail, _builds = await _post(aid, _ROUTE, fake.client, _grant(aid), {"x-op-id": "op-lost"})
+    status, detail, _builds = await _post(aid, _ROUTE, fake.client, None, {"x-op-id": "op-lost"})
     assert detail["op_state"] == "uncertain", (status, detail)
     assert [p for p, _b in _posts(fake)] == ["/group", "/message/broadcast"] * 2, fake.calls
     assert _ledger(aid) == ["sent", "uncertain"]
@@ -813,11 +814,11 @@ async def case_a_lost_broadcast_answer_is_uncertain_and_never_sent_again_even_af
 
     await _boot()
     before = len(_posts(fake))
-    replay_status, replay, _builds = await _post(aid, sent, fake.client, _grant(aid), {"x-op-id": "op-sent"})
+    replay_status, replay, _builds = await _post(aid, sent, fake.client, None, {"x-op-id": "op-sent"})
     assert replay_status == 200 and replay["id"] is None and replay["success"] is True, replay
-    status, detail, _builds = await _post(aid, _ROUTE, fake.client, _grant(aid), {"x-op-id": "op-lost"})
+    status, detail, _builds = await _post(aid, _ROUTE, fake.client, None, {"x-op-id": "op-lost"})
     assert (status, detail["error"]) == (409, "op_uncertain"), (status, detail)
-    status, detail, _builds = await _post(aid, {**_ROUTE, "text": "new"}, fake.client, _grant(aid),
+    status, detail, _builds = await _post(aid, {**_ROUTE, "text": "new"}, fake.client, None,
                                           {"x-op-id": "op-fresh"})
     assert (status, detail["error"]) == (409, "fan_held"), (status, detail)
     assert len(_posts(fake)) == before and await _mass_runs(aid) == runs, fake.calls
@@ -842,13 +843,13 @@ async def case_a_failed_list_read_in_before_broadcast_refuses_list_incomplete_wi
     incomplete = f"{_SEND}:list_incomplete"
     aid, fake = await _creator(), _fake(FAN)
     _read_fails_after_group(fake)
-    assert await _run(aid, _LISTED, fake.client, _grant(aid)) == ("skipped", incomplete, [aid])
+    assert await _run(aid, _LISTED, fake.client) == ("skipped", incomplete, [aid])
     assert _wire(fake) == want, fake.calls
     assert await _mass_runs(aid) == [(MASS_RUN_FAILED, None)] and _ledger(aid) == ["refused"]
 
     aid, fake = await _creator(), _fake(FAN)
     _read_fails_after_group(fake)
-    assert (await _post(aid, _ROUTE, fake.client, _grant(aid), {"x-op-id": "op-88-7"}))[:2] == (501, incomplete)
+    assert (await _post(aid, _ROUTE, fake.client, None, {"x-op-id": "op-88-7"}))[:2] == (501, incomplete)
     assert _wire(fake) == want, fake.calls
     assert await _mass_runs(aid) == [(MASS_RUN_FAILED, None)] and _ledger(aid) == ["refused"]
     assert mass_queue_api._send_keys == {}
@@ -890,6 +891,330 @@ async def case_a_queued_broadcast_edit_answers_501_before_any_request():
         else:
             raise AssertionError("edit answered instead of refusing")
     assert fake.calls == [], fake.calls
+
+
+async def case_headerless_repeated_bodies_send_twice():
+    aid, fake = await _creator(), _fake(FAN)
+    for _ in range(2):
+        assert (await _post(aid, _ROUTE, fake.client, _grant(aid)))[0] == 200
+    assert [path for path, _ in _posts(fake)].count("/message/broadcast") == 2
+    assert _ledger(aid) == ["sent", "sent"]
+
+
+async def case_premade_replay_does_not_enqueue_followups():
+    aid, fake = await _creator(), _fake(FAN)
+    spec = {**_LISTED, "resend_after_hours": 1, "resend_count": 1}
+    with patch.dict(os.environ, _grant(aid)):
+        claim = send_ops.automated_begin(aid, "mass_premade", "mass", "premade-replay",
+                                        body={"text": spec["text"], "price": 0, "media_files": []},
+                                        ledger=True)
+        claim.done({"id": "99"})
+    await _run(aid, {"messages": [spec, _M2], "send_anchor": "premade-replay"},
+               fake.client, _grant(aid), kind="mass_premade")
+    assert (await _last_stats(aid)).get("replayed") is True
+    async with get_session() as s:
+        jobs = (await s.execute(select(ScheduledJob.kind).where(ScheduledJob.account_id == aid))).scalars().all()
+    assert jobs == ["mass_premade"], jobs
+    assert not _posts(fake)
+
+
+async def case_single_box_resolve_lists_and_releases_a_fansly_hold():
+    import auth
+    import httpx
+    import unconfirmed_sends_api as usa
+    from db.models import User, UserAccount
+
+    aid, fake = await _creator(), _fake(FAN)
+    with patch.dict(os.environ, _grant(aid)):
+        _lose(aid, "manual_mass_send", "resolve")
+    async with get_session() as s:
+        s.add(User(id=aid, username=f"owner_{aid}", password="test-password"))
+        await s.flush()
+        s.add(UserAccount(user_id=aid, account_id=aid))
+
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=server.app), base_url="http://test",
+                                 cookies={auth.COOKIE_NAME: auth._make_cookie(aid)}) as client:
+        query = {"account_id": aid}
+        listed = await client.get(usa.UNCONFIRMED_SENDS, params=query)
+        assert listed.status_code == 200, listed.text
+        (row,) = listed.json()["rows"]
+        assert row["op_id"] == _op(aid, "manual_mass_send", "resolve")
+        assert row["retry_allowed"] is False
+        body = {"op_id": row["op_id"], "updated_at": row["updated_at"], "outcome": "not_sent"}
+        stale = await client.post(usa.RESOLVE_SEND, params=query, json={**body, "updated_at": "stale"})
+        assert stale.status_code == 409, stale.text
+        missing = await client.post(usa.RESOLVE_SEND, params=query, json={**body, "op_id": "missing"})
+        assert missing.status_code == 404, missing.text
+        resolved = await client.post(usa.RESOLVE_SEND, params=query, json=body)
+        assert (resolved.status_code, resolved.json()) == (200, {"status": "not_sent"})
+        assert (await client.get(usa.UNCONFIRMED_SENDS, params=query)).json() == {"rows": []}
+    assert _ledger(aid) == ["resolved_not_sent"]
+    assert (await _post(aid, _ROUTE, fake.client, _grant(aid)))[0] == 200
+
+
+async def case_typed_group_refusal_is_preserved_before_delivery():
+    aid, fake = await _creator(), _fake(FAN)
+    reason = "platform_lacks:list_users_in:incomplete"
+
+    def refuse(_call):
+        raise FanslyUnsupported("group preparation refused", reason=reason)
+
+    _on(fake, "POST", "/group", refuse)
+    status, body, _ = await _post(aid, _ROUTE, fake.client, _grant(aid))
+    assert (status, body) == (501, reason)
+    assert _ledger(aid) == ["refused"]
+    assert not _posts(fake)
+
+
+async def case_a_group_rate_limit_does_not_hold_the_next_send():
+    aid, fake = await _creator(), _fake(FAN)
+    response = stateful_fake._Response({"success": False, "error": {"code": 429}})
+    response.status_code = 429
+    _on(fake, "POST", "/group", lambda _call: response)
+    with contextlib.suppress(fansly_backend.APIError):
+        await _post(aid, _ROUTE, fake.client, _grant(aid))
+    assert _ledger(aid) == ["refused"]
+    assert not _posts(fake)
+    fresh = _fake(FAN)
+    assert (await _post(aid, _ROUTE, fresh.client, _grant(aid)))[0] == 200
+
+
+async def case_a_broadcast_rate_limit_is_a_refused_attempt():
+    aid, fake = await _creator(), _fake(FAN)
+    response = stateful_fake._Response({"success": False, "error": {"code": 429}})
+    response.status_code = 429
+    _on(fake, "POST", "/message/broadcast", lambda _call: response)
+    with contextlib.suppress(fansly_backend.APIError):
+        await _post(aid, _ROUTE, fake.client, _grant(aid))
+    with contextlib.closing(sqlite3.connect(str(_harness.DB_PATH))) as c:
+        rows = c.execute("SELECT state, attempts FROM send_ops WHERE account=?", (aid,)).fetchall()
+    assert rows == [("refused", 1)], rows
+    assert (await _post(aid, _ROUTE, _fake(FAN).client, _grant(aid)))[0] == 200
+
+
+async def case_a_newly_contacted_fan_blocks_both_final_broadcasts():
+    for automated in (False, True):
+        aid, fake = await _creator(), _fake(FAN)
+        loop = asyncio.get_running_loop()
+
+        def add_contact():
+            asyncio.run_coroutine_threadsafe(_messaged(aid, FAN), loop).result(timeout=5)
+
+        _on(fake, "POST", "/group", _then(fake, add_contact))
+        reason = f"{_SEND}:contact_guard:1"
+        if automated:
+            got = await _run(aid, {**_LISTED, "exclude_replied_hours": 6}, fake.client, _grant(aid))
+            assert got[:2] == ("skipped", reason), got
+        else:
+            got = await _post(aid, {**_ROUTE, "exclude_replied_hours": 6}, fake.client, _grant(aid))
+            assert got[:2] == (501, reason), got
+        assert [path for path, _ in _posts(fake)] == ["/group"]
+        assert _ledger(aid) == ["refused"]
+
+
+async def case_held_runner_finishes_the_job_without_loading_a_client():
+    aid, fake = await _creator(), _fake(FAN)
+    with patch.dict(os.environ, _grant(aid)):
+        _lose(aid, "manual_mass_send", "held")
+    with patch.object(audience_include, "automation_audience", side_effect=AssertionError("audience read")):
+        assert await _run(aid, _LISTED, fake.client, _grant(aid)) == ("skipped", "fan_held", [])
+    async with get_session() as s:
+        (status,) = (await s.execute(select(ScheduledJob.status).where(ScheduledJob.account_id == aid))).scalars().all()
+    assert status == "done"
+    assert not fake.calls
+
+
+async def case_mass_premade_anchor_conflict_does_not_drain():
+    aid, fake = await _creator(), _fake(FAN)
+    with patch.dict(os.environ, _grant(aid)):
+        claim = _begin(aid, "mass_premade", "anchor-conflict", body={"text": "prior"})
+        claim.done(claim.wire(lambda: {"id": 17}))
+    spec = {**_LISTED, "text": "changed"}
+    status, reason, _ = await _run(aid, {"messages": [spec, _M2], "send_anchor": "anchor-conflict"},
+                                  fake.client, _grant(aid), kind="mass_premade")
+    assert (status, reason) == ("skipped", "fan_held")
+    assert not _posts(fake)
+    async with get_session() as s:
+        jobs = (await s.execute(select(ScheduledJob.kind).where(ScheduledJob.account_id == aid))).scalars().all()
+    assert jobs == ["mass_premade"], jobs
+
+
+def case_schedule_lookup_requires_an_installed_ledger():
+    with patch.object(send_ops, "_path", None):
+        try:
+            send_ops.recorded_mass_schedule("creator", "42")
+        except sqlite3.OperationalError as exc:
+            assert str(exc) == "send_ops store not installed"
+        else:
+            raise AssertionError("missing store looked like an unrecorded schedule")
+
+
+async def case_onlyfans_reads_audience_policy_after_building_the_client():
+    aid = await _creator("onlyfans")
+    builds = []
+
+    def make():
+        builds.append(aid)
+        return _OFMass()
+
+    async def policy(account_id):
+        assert builds == [account_id]
+        return _policy(mode="off")
+
+    with patch.object(audience_include, "automation_audience", policy):
+        assert await _run(aid, _LISTED, make) == ("ok", None, [aid])
+    assert (await _last_stats(aid)).get("status") != "error"
+
+
+async def case_cancelled_request_preserves_in_flight_creator_hold():
+    aid, fake = await _creator(), _fake(FAN)
+    loop = asyncio.get_running_loop()
+    entered, posted = asyncio.Event(), asyncio.Event()
+    release = threading.Event()
+
+    def pause():
+        if ("POST", "/group") in _wire(fake):
+            loop.call_soon_threadsafe(entered.set)
+            assert release.wait(5)
+
+    _on(fake, "GET", "/lists/itemsnew", _then(fake, pause))
+    _on(fake, "POST", "/message/broadcast", _then(fake, lambda: loop.call_soon_threadsafe(posted.set)))
+    headers = {"x-op-id": "cancelled-request"}
+    with patch.object(server, "_resolve_account_id", lambda _r: aid), \
+            patch.object(server, "_get_client", fake.client), patch.dict(os.environ, _grant(aid)):
+        pending = asyncio.create_task(mass_queue_api.of_send_or_schedule_mass(
+            SimpleNamespace(headers=headers), mass_queue_api._MassScheduleBody(**_ROUTE)))
+        try:
+            await asyncio.wait_for(entered.wait(), 5)
+            pending.cancel()
+            with contextlib.suppress(asyncio.CancelledError):
+                await pending
+            op = _op(aid, "manual_mass_send", "cancelled-request")
+            assert not send_ops.resolve(aid, op, False, "owner", mass_only=True)
+            with contextlib.closing(sqlite3.connect(str(_harness.DB_PATH))) as db:
+                db.execute("UPDATE send_ops SET updated_at=datetime('now', '-2 hours') WHERE account=? AND op_id=?",
+                           (aid, op))
+                db.commit()
+            assert send_ops.uncertain(aid, mass_only=True) == []
+            assert not send_ops.resolve(aid, op, False, "owner", mass_only=True)
+            assert _ledger(aid) == ["claimed"], _ledger(aid)
+            replacement = _fake(FAN)
+            status, detail, _ = await _post(aid, _ROUTE, replacement.client, _grant(aid))
+            assert status == 409 and detail["error"] == "fan_held", (status, detail)
+            assert not replacement.broadcasts
+        finally:
+            release.set()
+            await asyncio.wait_for(posted.wait(), 5)
+        for _ in range(100):
+            if _ledger(aid) == ["sent"]:
+                break
+            await asyncio.sleep(0.01)
+    assert _ledger(aid) == ["sent"]
+    assert _wire(fake).count(("POST", "/message/broadcast")) == 1
+
+
+async def case_onlyfans_premade_retains_drain_in_cells_and_sends_in_single_box():
+    for cells in (False, True):
+        aid, of = await _creator("onlyfans"), _OFMass()
+        with contextlib.closing(sqlite3.connect(str(_harness.DB_PATH))) as db:
+            send_ops.record_uncertain(db, "onlyfans", aid, "mass_job", "7", 0, "1", {})
+            db.commit()
+        env = {"OI_CELL_MAP": "/unused-placement"} if cells else {}
+        with patch.dict(os.environ, env):
+            got = await _premade(aid, {"text": "first", "included_users": [7]}, lambda: of)
+        assert got[:2] == (("skipped", "fan_held") if cells else ("ok", None)), got
+        assert len(of.calls) == (0 if cells else 1), of.calls
+        async with get_session() as s:
+            jobs = (await s.execute(select(ScheduledJob.status)
+                                    .where(ScheduledJob.account_id == aid).order_by(ScheduledJob.id))).scalars().all()
+        assert jobs == ["done", "pending"], jobs
+
+
+async def case_failed_final_exclusion_refresh_releases_creator_hold():
+    aid, fake = await _creator(), _fake(FAN)
+    resolve = mass_queue_api._resolve_audience
+
+    async def fail_after_group(account, body):
+        if ("POST", "/group") in _wire(fake):
+            raise sqlite3.OperationalError("exclusion read failed")
+        return await resolve(account, body)
+
+    with patch.object(mass_queue_api, "_resolve_audience", fail_after_group), \
+            contextlib.suppress(fansly_backend.APIError):
+        await _post(aid, _ROUTE, fake.client, _grant(aid))
+    assert _ledger(aid) == ["refused"] and not fake.broadcasts, _ledger(aid)
+    assert (await _post(aid, _ROUTE, _fake(FAN).client, _grant(aid)))[0] == 200
+
+
+async def case_fansly_claim_failure_uses_capped_job_retry():
+    from job_queue import _MAX_JOB_ATTEMPTS
+
+    aid, fake = await _creator(), _fake(FAN)
+    job_id = await ax.enqueue_job(aid, "send_mass_message", payload=_LISTED)
+    with contextlib.closing(sqlite3.connect(str(_harness.DB_PATH))) as db:
+        db.execute(f"CREATE TRIGGER fail_mass_claim BEFORE INSERT ON send_ops WHEN NEW.account = '{aid}'"
+                   " BEGIN SELECT RAISE(ABORT, 'claim write failed'); END")
+    try:
+        with patch.object(ax, "_make_client", lambda _aid: fake.client()), patch.dict(os.environ, _grant(aid)):
+            for attempt in range(1, _MAX_JOB_ATTEMPTS + 1):
+                result = await ax.run_once(aid, "send_mass_message")
+                async with get_session() as s:
+                    job = await s.get(ScheduledJob, job_id)
+                    assert job.attempts == attempt, (result, job.status, job.attempts)
+                    assert job.status == ("error" if attempt == _MAX_JOB_ATTEMPTS else "pending"), job.status
+                    if job.status == "pending":
+                        assert job.run_at > datetime.utcnow()
+                        job.run_at = datetime.utcnow() - timedelta(seconds=1)
+    finally:
+        with contextlib.closing(sqlite3.connect(str(_harness.DB_PATH))) as db:
+            db.execute("DROP TRIGGER fail_mass_claim")
+    assert not _posts(fake)
+
+
+async def case_malformed_broadcast_ack_is_uncertain_and_never_reposted():
+    for envelope in ({"success": True}, {"success": True, "response": {"id": "123"}}):
+        aid, fake = await _creator(), _fake(FAN)
+        _on(fake, "POST", "/message/broadcast", lambda call: (call(), stateful_fake._Response(envelope))[1])
+        headers = {"x-op-id": "malformed-ack"}
+        status, detail, _ = await _post(aid, _ROUTE, fake.client, _grant(aid), headers)
+        assert status == 502 and detail["op_state"] == "uncertain", (status, detail)
+        assert _ledger(aid) == ["uncertain"]
+        retry = await _post(aid, _ROUTE, fake.client, _grant(aid), headers)
+        assert retry[0] == 409 and len(fake.broadcasts) == 1, retry
+
+
+async def case_contact_committed_during_final_membership_get_blocks_broadcast():
+    aid, fake = await _creator(), _fake(FAN)
+    loop = asyncio.get_running_loop()
+
+    def contact():
+        if ("POST", "/group") in _wire(fake):
+            asyncio.run_coroutine_threadsafe(_messaged(aid, FAN), loop).result(timeout=5)
+
+    _on(fake, "GET", "/lists/itemsnew", _then(fake, contact))
+    got = await _post(aid, {**_ROUTE, "exclude_replied_hours": 6}, fake.client, _grant(aid))
+    assert got[:2] == (501, f"{_SEND}:contact_guard:1"), got
+    assert not fake.broadcasts and _ledger(aid) == ["refused"]
+
+
+async def case_completed_replay_precedes_mutable_audience_gates():
+    aid, fake = await _creator(), _fake(FAN)
+    body = {**_ROUTE, "exclude_replied_hours": 6}
+    headers = {"x-op-id": "completed"}
+    initial = await _post(aid, body, fake.client, _grant(aid), headers)
+    assert initial[0] == 200, initial
+    await _messaged(aid, FAN)
+    calls = list(fake.calls)
+    assert await _post(aid, body, fake.client, _grant(aid), headers) == (*initial[:2], [])
+    assert fake.calls == calls
+    for changed, anchor in (({**body, "text": "different"}, headers), (body, {"x-op-id": "new"})):
+        rejected = await _post(aid, changed, fake.client, _grant(aid), anchor)
+        assert rejected[:2] == (501, f"{_SEND}:contact_guard:1"), rejected
+    other = await _creator()
+    await _messaged(other, FAN)
+    rejected = await _post(other, body, fake.client, _grant(other), headers)
+    assert rejected[:2] == (501, f"{_SEND}:contact_guard:1"), rejected
+    assert len(fake.broadcasts) == 1 and _ledger(aid) == ["sent"] and not _ledger(other)
 
 
 if __name__ == "__main__":

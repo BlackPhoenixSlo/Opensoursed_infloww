@@ -9,7 +9,7 @@ VERDICTS = {
     "fansly": {"mass_premade": {
         "drip": "gated:platform_lacks:send_mass_message:audience_lists",
         "folder": "gated:platform_lacks:send_mass_message:media",
-        "ungranted": "gated:platform_lacks:send_mass_message",
+        "ungranted": "same",
         "guarded": "gated:platform_lacks:send_mass_message:contact_guard:1",
         "cells": "gated:platform_lacks:send_mass_message:cell_mode"}},
     "onlyfans": {"mass_premade": {"drip": "same", "folder": "same", "ungranted": "same", "guarded": "same",
@@ -28,7 +28,9 @@ PAYLOADS = {"mass_premade": {
 }}
 
 _SENT = ("job:mass_premade", "send_mass_message", "table:mass_runs")
-SAME_EFFECTS = {"onlyfans": {"mass_premade": {
+SAME_EFFECTS = {"fansly": {"mass_premade": {"ungranted": (
+    "POST /group", "POST /message/broadcast", "job:mass_premade", "table:mass_runs", "table:send_ops")}},
+                "onlyfans": {"mass_premade": {
     **dict.fromkeys(("drip", "folder", "ungranted"), _SENT),
     "cells": (*_SENT, "table:send_ops"),
     "guarded": ("add_user_to_list", "create_list", *_SENT)}}}
@@ -37,5 +39,4 @@ SEEDS = {("mass_premade", "guarded"): _rows(_out(timedelta(hours=1)))}
 
 FAKE_STATE = {("mass_premade", b): _SMM_STATE[("send_mass_message", b)] for b in ("ungranted", "guarded", "cells")}
 
-WORLDS = {("mass_premade", b): _SMM_WORLDS[("send_mass_message", b)] for b in ("guarded", "cells")} | {
-    ("mass_premade", "folder"): _SMM_WORLDS[("send_mass_message", "guarded")]}
+WORLDS = {("mass_premade", b): _SMM_WORLDS[("send_mass_message", b)] for b in ("ungranted", "cells")}

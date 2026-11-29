@@ -1,32 +1,9 @@
-import { roundRobin, type Tile } from "./leakPreview";
 import { foundCount, siteParts } from "./leakTable";
-import type { Leak, LeakPill, ListCounts } from "./leakView";
+import type { Leak, ListCounts } from "./leakView";
 
-export const HERO_MIN = 3;
-export const DESK_SLOTS = 8;
-export const PHONE_SLOTS = 6;
 export const TOP_SITES = 5;
 
-const RANK: Record<LeakPill, number> = { live: 0, cached: 1, listed: 2, gone: 3, not_checked: 4 };
-
 const host = (site: string) => siteParts(`https://${site}`, site).host;
-
-const byRank = (a: Tile, b: Tile) => RANK[a.pill] - RANK[b.pill];
-
-export const heroTiles = (tiles: Tile[], slots = DESK_SLOTS): Tile[] =>
-  roundRobin([...tiles].sort(byRank), (t) => host(t.site)).flatMap((round) => round.sort(byRank)).slice(0, slots);
-
-export function moreLabel(total: number, slots: number, more: boolean): string | null {
-  const n = total > slots ? total - (slots - 1) : 0;
-  return n > 0 ? `+${n}${more ? "+" : ""} more` : null;
-}
-
-
-export const legendPills = (tiles: Pick<Tile, "pill">[]): LeakPill[] => {
-  const seen = new Set(tiles.map((t) => t.pill));
-  return seen.size && [...seen].some((p) => p !== "live")
-    ? (Object.keys(RANK) as LeakPill[]).filter((p) => seen.has(p)) : [];
-};
 
 export type SiteCount = { site: string; n: number };
 

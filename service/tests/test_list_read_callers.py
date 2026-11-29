@@ -54,8 +54,8 @@ CALLERS = {
     "audiences:_ResumableLists.list_users_in": Row("behind-02f-mass-write-gate", "the refresh's retrying reader",
                                                    "send_mass_message/broadcast"),
     "of_paging:list_audience": Row("refuses", "ListGone propagates; other read errors yield an incomplete "
-                                              "ListAudience, which `live_check` refuses as `platform_lacks:delete_list`",
-                                   "test_platform_kind_verdicts:case_a_granted_tombstone_deletes_only_a_proof_fan_list"),
+                                              "ListAudience, which a gated `live_check` or `broadcast_audience_refusal` refuses",
+                                   "test_fansly_delete_list:case_marked_route_with_a_grant_reads_members_and_refuses_a_real_fan_or_an_unclear_read"),
 }
 
 ROSTER_CALLERS = {

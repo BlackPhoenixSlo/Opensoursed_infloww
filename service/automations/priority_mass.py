@@ -25,7 +25,7 @@ from db.engine import get_session
 from db.models import Blacklist, Fan, PriorityMassRecipient, PriorityMassRun, ScheduledJob
 from of_client import OFSessionRetired
 from side_effect_gate import (
-    is_live_check_name, live_check, live_check_ungranted, send_refusal,
+    is_live_check_name, live_check, live_check_ungranted, numeric_list_id, send_refusal,
 )
 
 log = logging.getLogger("of-relay.automation.priority_mass")
@@ -156,6 +156,15 @@ async def exclusions(account_id: str, fan_ids: list[int], *, priced: bool,
 
 
 
+def _custom_lists_only(run: PriorityMassRun) -> bool:
+    lists = json.loads(run.audience_json or "{}").get("user_lists")
+    return isinstance(lists, list) and bool(lists) and all(map(numeric_list_id, lists))
+
+
+def _gated(platform: platforms.Platform, run: PriorityMassRun) -> bool:
+    return is_live_check_name(platform, KIND) and not _custom_lists_only(run)
+
+
 def _platform_refusal(platform: platforms.Platform, run: PriorityMassRun) -> str | None:
     from audiences import audience_refusal
     aud = json.loads(run.audience_json or "{}")
@@ -163,7 +172,7 @@ def _platform_refusal(platform: platforms.Platform, run: PriorityMassRun) -> str
     return (audience_refusal(run.account_id, aud.get("user_lists"), aud.get("excluded_user_lists"))
             or send_refusal(platform, {"locked_text": bool(run.locked_text and run.price_cents > 0)},
                             would_cotag=cotag)
-            or live_check_ungranted(run.account_id, KIND))
+            or (live_check_ungranted(run.account_id, KIND) if _gated(platform, run) else None))
 
 
 def _recipient_refusal(account_id: str, fan_ids: Iterable[int]) -> str | None:
@@ -179,7 +188,7 @@ async def _persisted_refusal(run: PriorityMassRun) -> str | None:
 
 async def refusal(run: PriorityMassRun) -> str | None:
     platform = platforms.for_account(run.account_id)
-    gated = is_live_check_name(platform, KIND)
+    gated = _gated(platform, run)
     if reason := _platform_refusal(platform, run):
         return reason
     return await _persisted_refusal(run) if gated and run.status == RUNNING else None
@@ -415,7 +424,7 @@ async def run(account_id: str, payload: dict, *, run_id: int) -> dict:
     if row is None or row.account_id != str(account_id):
         return {"status": "skipped", "reason": "no_run"}
     platform = platforms.for_account(account_id)
-    gated = is_live_check_name(platform, KIND)
+    gated = _gated(platform, row)
     if row.status in LIVE and (reason := _platform_refusal(platform, row)):
         log.info("priority_mass refused run=%s account=%s (%s)", rid, account_id, reason)
         await _set_status(rid, ERROR, error=reason, only_from=LIVE)

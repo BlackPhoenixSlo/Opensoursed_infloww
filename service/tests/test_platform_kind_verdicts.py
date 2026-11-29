@@ -294,8 +294,8 @@ async def _account(platform: str, seed=None) -> str:
 
 
 async def _drive(platform: str, kind: str, branch: str, *, job_kind: str | None = None, aid: str | None = None,
-                 fake=None, world=None, extra: dict | None = None,
-                 job_id: int | None = None) -> tuple[tuple, "StatefulFansly | OFStandIn", str]:
+                 fake=None, world=None, extra: dict | None = None, job_id: int | None = None,
+                 recipients_ok: frozenset[str] | None = None) -> tuple[tuple, "StatefulFansly | OFStandIn", str]:
     if aid is None:
         aid = await _account(platform)
         if seed := SEEDS.get((kind, branch)):
@@ -354,8 +354,8 @@ async def _drive(platform: str, kind: str, branch: str, *, job_kind: str | None 
         writes = {c for c in fake.calls if c in OFStandIn.WRITES}
         send_effect = "send_message"
         recipients = fake.send_recipients
-    expected_recipient = str(LAPSED) if kind == "expired_message" else FAN
-    assert all(recipient == expected_recipient for recipient in recipients), (where, expected_recipient, recipients)
+    allowed = recipients_ok or {str(LAPSED) if kind == "expired_message" else FAN}
+    assert all(recipient in allowed for recipient in recipients), (where, allowed, recipients)
     if len(recipients) > 1:
         writes.remove(send_effect)
         writes.add(f"{send_effect}×{len(recipients)}")
@@ -471,10 +471,12 @@ def case_unlisted_marker_call_fails_and_a_reasoned_one_passes():
 
 async def case_every_observed_row_matches_its_run():
     misses = []
-    for platform, kind, branch, want in _observed_rows():
-        got = await observe(platform, kind, branch)
-        if got != want:
-            misses.append(f"{platform}/{kind}/{branch}: observed {got}, row says {want}")
+    with patch.object(send_ops, "_path", None):
+        send_ops.install(f"sqlite:///{_harness.DB_PATH}")
+        for platform, kind, branch, want in _observed_rows():
+            got = await observe(platform, kind, branch)
+            if got != want:
+                misses.append(f"{platform}/{kind}/{branch}: observed {got}, row says {want}")
     assert not misses, "\n".join(misses)
 
 
@@ -1264,12 +1266,14 @@ async def case_refused_smart_list_sync_sends_no_request_and_leaves_every_row():
         assert [state for state, *_ in rows.values()] == [None], (branch, rows)
 
 
-async def case_stale_smart_list_sync_syncs_the_row_and_holds_the_ungranted_tombstone():
+async def case_stale_smart_list_sync_syncs_the_row_and_deletes_the_ungranted_tombstone():
     got, calls, _stats, rows, _ids = await _observed_with_rows("fansly", "smart_list_sync", "stale")
     assert got == expected_run("fansly", "smart_list_sync", "stale"), got
-    assert [(m, p) for m, p, _b, _q in calls] == [("POST", "/lists"), ("GET", "/lists/account"),
-                                                  ("GET", "/lists/itemsnew"), ("POST", "/lists/commands")], calls
-    assert rows["Chatty"][0:3:2] == ("ok", 1) and rows["Gone (deleting #1)"] == ("deleting", 703, None, None, False), rows
+    assert [(m, p, b) for m, p, b, _q in calls][:2] == [("POST", "/lists/remove", {"listId": "703"}),
+                                                       ("POST", "/lists", {"label": "Chatty", "description": ""})], calls
+    assert [(m, p) for m, p, _b, _q in calls][2:] == [("GET", "/lists/account"), ("GET", "/lists/itemsnew"),
+                                                      ("POST", "/lists/commands")], calls
+    assert set(rows) == {"Chatty"} and rows["Chatty"][0:3:2] == ("ok", 1), rows
     got, _calls, _stats, rows, _ids = await _observed_with_rows("onlyfans", "smart_list_sync", "stale")
     assert rows == {"Chatty": ("ok", 701, 1, None, True)}, rows
 
@@ -1440,23 +1444,17 @@ async def case_a_list_gone_on_fansly_and_onlyfans_is_recreated_on_next_run():
     assert of.calls.count("create_list") == 1 and await _list_rows(aid) == {"Chatty": ("ok", 701, 1, None)}
 
 
-async def case_a_granted_tombstone_deletes_only_a_proof_fan_list():
-    for members, deleted in (([int(FAN)], True), ([int(FAN), _OTHER], False)):
+async def case_an_ungranted_tombstone_deletes_its_list_whoever_is_in_it_with_no_member_read():
+    for members in ([int(FAN)], [int(FAN), _OTHER]):
         fake = StatefulFansly()
         lid = fansly_list(fake, members)
         aid = await _account("fansly", _lists(("Gone (deleting #4)", CHAT_RULES,
                                                 {"is_active": False, "sync_state": "deleting", "of_list_id": lid})))
-        grants = f"{aid}:delete_list:list={lid},{aid}:priority_mass:fan={FAN}"
-        with patch.dict(os.environ, {gate.LIVE_CHECK_ENV: grants}):
+        with patch.dict(os.environ, {gate.LIVE_CHECK_ENV: ""}):
             got, fake, _aid = await _drive("fansly", "smart_list_sync", "tombstone", aid=aid, fake=fake)
-        if deleted:
-            assert got == ("ok", None, ("POST /lists/remove", "table:smart_lists"), None), got
-            assert _bodies(fake.calls) == [*_READ, *_READ, ("POST", "/lists/remove", {"listId": str(lid)})], fake.calls
-            assert str(lid) not in fake.lists and await _list_rows(aid) == {}, fake.lists
-        else:
-            assert got == ("skipped", "platform_lacks:delete_list", (), None), got
-            assert _bodies(fake.calls) == list(_READ), fake.calls
-            assert await _list_rows(aid) == {"Gone (deleting #4)": ("deleting", lid, None, None)}
+        assert got == ("ok", None, ("POST /lists/remove", "table:smart_lists"), None), (members, got)
+        assert _bodies(fake.calls) == [("POST", "/lists/remove", {"listId": str(lid)})], fake.calls
+        assert str(lid) not in fake.lists and await _list_rows(aid) == {}, fake.lists
 
 
 async def case_onlyfans_sync_adds_in_100_chunks_then_removes_with_no_49_cap():
@@ -1505,12 +1503,12 @@ async def _pm_fansly(aid: str, extra: dict, fake=None, grant: bool = True):
     return got, fake
 
 
-async def case_no_grant_refuses_every_priority_mass_leg_with_zero_requests_and_ends_the_run():
+async def case_no_grant_refuses_every_priority_mass_to_fans_leg_with_zero_requests_and_ends_the_run():
     legs = {"queued": ("resolving", None), "resumed": ("running", {int(FAN): "pending"}),
             "running": ("running", {int(FAN): "pending", _OTHER: "claimed"})}
     for leg, (status, recipients) in legs.items():
         fake = StatefulFansly()
-        aid, extra = await _pm_seeded("fansly", fansly_list(fake, [int(FAN)]), status=status, recipients=recipients)
+        aid, extra = await _pm_seeded("fansly", "fans", status=status, recipients=recipients)
         got, fake = await _pm_fansly(aid, extra, fake, grant=False)
         assert got == ("skipped", _PM_LACKS, (), None), (leg, got)
         assert fake.calls == [], (leg, fake.calls)
@@ -1525,14 +1523,16 @@ async def case_priority_mass_to_following_refuses_first_even_with_a_grant():
     assert fake.calls == [] and await _pm_state(extra["run_id"]) == ("error", "platform_lacks:following", {})
 
 
-async def case_a_list_without_exactly_the_proof_fan_reads_members_ends_the_run_and_sends_nothing():
-    for members in ([_OTHER], [int(FAN), _OTHER]):
-        fake = StatefulFansly()
-        aid, extra = await _pm_seeded("fansly", fansly_list(fake, members))
-        got, fake = await _pm_fansly(aid, extra, fake)
-        assert got == ("skipped", _PM_LACKS, (), None), (members, got)
-        assert _bodies(fake.calls) == list(_READ), (members, fake.calls)
-        assert await _pm_state(extra["run_id"]) == ("error", _PM_LACKS, {}), members
+async def case_an_ungranted_two_member_custom_list_sends_once_to_each_member():
+    fake = StatefulFansly()
+    online_beside(fake, str(_OTHER))
+    aid, extra = await _pm_seeded("fansly", fansly_list(fake, [int(FAN), _OTHER]))
+    with _pm_grant(None):
+        got, fake, _aid = await _drive("fansly", "priority_mass", "list", aid=aid, extra=extra, fake=fake,
+                                       recipients_ok=frozenset({FAN, str(_OTHER)}))
+    assert got[:2] == ("ok", None) and "POST /message×2" in got[2], got
+    assert _bodies(fake.calls)[:2] == list(_READ), fake.calls
+    assert await _pm_state(extra["run_id"]) == ("running", None, {int(FAN): "sent", _OTHER: "sent"})
 
 
 async def case_autoreply_refused_folder_run_is_stored_as_skipped():
@@ -1574,26 +1574,27 @@ async def case_wrong_persisted_recipients_refuse_before_the_stale_claim_update()
     assert (await _pm_state(extra["run_id"]))[2] == {int(FAN): "sent", _OTHER: "unknown"}
 
 
-async def case_a_priority_mass_grant_revoked_after_a_leg_refuses_before_the_lease():
+async def case_a_priority_mass_to_fans_grant_revoked_after_a_leg_refuses_before_the_lease():
     fake = StatefulFansly()
-    aid, extra = await _pm_seeded("fansly", fansly_list(fake, [int(FAN)]))
+    aid, extra = await _pm_seeded("fansly", "fans")
     assert await ax.acquire_fan_lease(aid, int(FAN), "held_elsewhere")
     try:
         got, fake = await _pm_fansly(aid, extra, fake)
-        assert got[:2] == ("ok", None) and _bodies(fake.calls) == list(_READ), (got, fake.calls)
+        reads = _bodies(fake.calls)
+        assert got[:2] == ("ok", None) and {m for m, _p, _b in reads} == {"GET"}, (got, fake.calls)
         assert await _pm_state(extra["run_id"]) == ("running", None, {int(FAN): "pending"})
         got, fake = await _pm_fansly(aid, extra, fake, grant=False)
         assert got == ("skipped", _PM_LACKS, ("job:priority_mass",), None), got
-        assert _bodies(fake.calls) == list(_READ), fake.calls
+        assert _bodies(fake.calls) == reads, fake.calls
         assert await _pm_state(extra["run_id"]) == ("error", _PM_LACKS, {int(FAN): "pending"})
     finally:
         await ax.release_fan_lease(aid, int(FAN))
 
 
-async def case_exactly_the_proof_fan_gets_exactly_one_priority_mass_send():
+async def case_an_ungranted_one_member_list_gets_exactly_one_priority_mass_send():
     fake = StatefulFansly()
     aid, extra = await _pm_seeded("fansly", fansly_list(fake, [int(FAN)]))
-    got, fake = await _pm_fansly(aid, extra, fake)
+    got, fake = await _pm_fansly(aid, extra, fake, grant=False)
     assert got[:2] == ("ok", None) and "POST /message" in got[2], got
     sends = [b for m, p, b, _q in fake.calls if (m, p) == ("POST", "/message")]
     assert len(sends) == 1, fake.calls
@@ -1621,55 +1622,75 @@ async def _nudge(seed, *grants: str, extra: dict | None = None, fake=None):
     return got, fake, await _nudge_rows(aid)
 
 
-async def case_nudge_keeps_disabled_and_bad_test_fan_first_then_refuses_ungranted_before_the_roster():
+def _gated_nudge_lane():
+    return patch.object(gate, "LIVE_CHECK_LANES", gate.LIVE_CHECK_LANES | {"nudge_online"})
+
+
+async def case_nudge_keeps_disabled_and_bad_test_fan_first_then_queues_every_online_fan_without_a_grant():
     off = _rows(_ai(nudge_config_json=json.dumps({"enabled": False})))
     warm = SEEDS[("nudge_online", "run")]
-    for seed, extra, want in ((off, {}, ("ok", None, (), None)),
-                              (warm, {"test_fan": "x"}, ("ok", None, (), None)),
-                              (warm, {}, ("skipped", _NUDGE_LACKS, (), None))):
+    for seed, extra in ((off, {}), (warm, {"test_fan": "x"})):
         fake = StatefulFansly()
         online_beside(fake, str(_OTHER))
         got, fake, rows = await _nudge(seed, extra=extra, fake=fake)
-        assert got == want, (extra, got)
+        assert got == ("ok", None, (), None), (extra, got)
         assert fake.calls == [] and rows[1] == [], (extra, fake.calls, rows)
+    fake = StatefulFansly()
+    online_beside(fake, str(_OTHER))
+    got, fake, (seen, jobs) = await _nudge(warm, fake=fake)
+    assert got == ("ok", None, ("job:nudge_online_fire", "table:nudge_state"), None), got
+    assert {(m, p) for m, p, _b, _q in fake.calls} <= _ROSTER_READS, fake.calls
+    assert seen == {1, int(FAN), _OTHER} and sorted(jobs) == [int(FAN), _OTHER], (seen, jobs)
+
+
+async def case_a_gated_nudge_lane_refuses_ungranted_before_the_roster():
+    with _gated_nudge_lane():
+        fake = StatefulFansly()
+        online_beside(fake, str(_OTHER))
+        got, fake, rows = await _nudge(SEEDS[("nudge_online", "run")], fake=fake)
+    assert got == ("skipped", _NUDGE_LACKS, (), None), got
+    assert fake.calls == [] and rows[1] == [], (fake.calls, rows)
 
 
 async def case_a_granted_nudge_scan_writes_presence_and_queues_only_for_the_granted_fan():
-    for warmed in (True, False):
-        fake = StatefulFansly()
-        online_beside(fake, str(_OTHER))
-        seed = SEEDS[("nudge_online", "run")] if warmed else _rows(_NUDGE_CFG)
-        got, fake, (seen, jobs) = await _nudge(seed, FAN, fake=fake)
-        effects = ("job:nudge_online_fire", "table:nudge_state") if warmed else ("table:nudge_state",)
-        assert got == ("ok", None, effects, None), (warmed, got)
-        assert {(m, p) for m, p, _b, _q in fake.calls} <= _ROSTER_READS, (warmed, fake.calls)
-        assert seen == ({1, int(FAN)} if warmed else {int(FAN)}), (warmed, seen)
-        assert jobs == ([int(FAN)] if warmed else []), (warmed, jobs)
+    with _gated_nudge_lane():
+        for warmed in (True, False):
+            fake = StatefulFansly()
+            online_beside(fake, str(_OTHER))
+            seed = SEEDS[("nudge_online", "run")] if warmed else _rows(_NUDGE_CFG)
+            got, fake, (seen, jobs) = await _nudge(seed, FAN, fake=fake)
+            effects = ("job:nudge_online_fire", "table:nudge_state") if warmed else ("table:nudge_state",)
+            assert got == ("ok", None, effects, None), (warmed, got)
+            assert {(m, p) for m, p, _b, _q in fake.calls} <= _ROSTER_READS, (warmed, fake.calls)
+            assert seen == ({1, int(FAN)} if warmed else {int(FAN)}), (warmed, seen)
+            assert jobs == ([int(FAN)] if warmed else []), (warmed, jobs)
 
 
 async def case_online_nudge_refuses_when_only_ungranted_fans_are_online():
-    warm = SEEDS[("nudge_online", "run")]
-    fake = StatefulFansly()
-    FAKE_STATE[("nudge_online", "run")](fake)
-    got, fake, rows = await _nudge(warm, str(_OTHER), fake=fake)
-    assert got == ("skipped", _NUDGE_LACKS, (), None), got
-    assert rows == ({1}, []) and fake.calls, rows
+    with _gated_nudge_lane():
+        warm = SEEDS[("nudge_online", "run")]
+        fake = StatefulFansly()
+        FAKE_STATE[("nudge_online", "run")](fake)
+        got, fake, rows = await _nudge(warm, str(_OTHER), fake=fake)
+        assert got == ("skipped", _NUDGE_LACKS, (), None), got
+        assert rows == ({1}, []) and fake.calls, rows
 
 
 async def case_test_fan_and_forced_nudge_refuse_without_that_fans_grant_before_any_presence_row():
-    warm = SEEDS[("nudge_online", "run")]
-    for force in (False, True):
-        extra = {"test_fan": FAN, "test_force": force}
-        for grants in ((), (str(_OTHER),)):
-            got, fake, rows = await _nudge(warm, *grants, extra=extra)
-            assert got == ("skipped", _NUDGE_LACKS, (), None), (force, grants, got)
-            assert fake.calls == [] and rows == ({1}, []), (force, grants, fake.calls, rows)
-        got, fake, rows = await _nudge(warm, FAN, extra=extra)
-        assert got == ("ok", None, ("job:nudge_online_fire", "table:nudge_state"), None), (force, got)
-        assert fake.calls == [] and rows == ({1, int(FAN)}, [int(FAN)]), (force, fake.calls, rows)
-        aid = await _account("onlyfans", warm)
-        got, _of, _aid = await _drive("onlyfans", "nudge_online", "run", aid=aid, extra=extra)
-        assert got == ("ok", None, ("job:nudge_online_fire", "table:nudge_state"), None), (force, got)
+    with _gated_nudge_lane():
+        warm = SEEDS[("nudge_online", "run")]
+        for force in (False, True):
+            extra = {"test_fan": FAN, "test_force": force}
+            for grants in ((), (str(_OTHER),)):
+                got, fake, rows = await _nudge(warm, *grants, extra=extra)
+                assert got == ("skipped", _NUDGE_LACKS, (), None), (force, grants, got)
+                assert fake.calls == [] and rows == ({1}, []), (force, grants, fake.calls, rows)
+            got, fake, rows = await _nudge(warm, FAN, extra=extra)
+            assert got == ("ok", None, ("job:nudge_online_fire", "table:nudge_state"), None), (force, got)
+            assert fake.calls == [] and rows == ({1, int(FAN)}, [int(FAN)]), (force, fake.calls, rows)
+            aid = await _account("onlyfans", warm)
+            got, _of, _aid = await _drive("onlyfans", "nudge_online", "run", aid=aid, extra=extra)
+            assert got == ("ok", None, ("job:nudge_online_fire", "table:nudge_state"), None), (force, got)
 
 
 _NEWER_JOB = 2_000_000_001
@@ -1685,49 +1706,52 @@ async def _newer_latch(aid: str, _job_id: int) -> None:
 
 
 async def case_a_refused_nudge_fire_sends_nothing_and_clears_only_its_own_latch():
-    for job_seed, effects, latch in ((hold_latch, ("table:nudge_state",), None), (_newer_latch, (), _NEWER_JOB)):
-        with patch.dict(JOB_SEEDS, {("nudge_online_fire", "run"): job_seed}):
-            got, fake, aid = await _drive("fansly", "nudge_online_fire", "run")
-        assert got == ("skipped", _NUDGE_LACKS, effects, None), (job_seed, got)
-        assert fake.calls == [] and await _latch(aid) == latch, (job_seed, fake.calls)
+    with _gated_nudge_lane():
+        for job_seed, effects, latch in ((hold_latch, ("table:nudge_state",), None), (_newer_latch, (), _NEWER_JOB)):
+            with patch.dict(JOB_SEEDS, {("nudge_online_fire", "run"): job_seed}):
+                got, fake, aid = await _drive("fansly", "nudge_online_fire", "run")
+            assert got == ("skipped", _NUDGE_LACKS, effects, None), (job_seed, got)
+            assert fake.calls == [] and await _latch(aid) == latch, (job_seed, fake.calls)
 
 
 async def case_nudge_fire_keeps_bad_fan_id_and_disabled_first_then_refuses_before_its_rule_and_presence_reads():
-    off = _ai(nudge_config_json=json.dumps({"enabled": False}))
-    seen = _seen(int(FAN), timedelta(0))
-    for makers, extra, want in (((_NUDGE_CFG, _rule("nudge_online"), seen), {"fan_id": "x"}, ("ok", None, (), None)),
-                                ((off, _rule("nudge_online"), seen), {}, ("ok", None, ("table:nudge_state",), None)),
-                                ((_NUDGE_CFG, seen), {}, ("skipped", _NUDGE_LACKS, ("table:nudge_state",), None)),
-                                ((_NUDGE_CFG, _rule("nudge_online"), _seen(int(FAN), timedelta(days=1))), {},
-                                 ("skipped", _NUDGE_LACKS, ("table:nudge_state",), None))):
-        aid = await _account("fansly", _rows(*makers))
-        got, fake, _aid = await _drive("fansly", "nudge_online_fire", "run", aid=aid, extra=extra)
-        assert got == want, (extra, got)
-        assert fake.calls == [], (extra, fake.calls)
+    with _gated_nudge_lane():
+        off = _ai(nudge_config_json=json.dumps({"enabled": False}))
+        seen = _seen(int(FAN), timedelta(0))
+        for makers, extra, want in (((_NUDGE_CFG, _rule("nudge_online"), seen), {"fan_id": "x"}, ("ok", None, (), None)),
+                                    ((off, _rule("nudge_online"), seen), {}, ("ok", None, ("table:nudge_state",), None)),
+                                    ((_NUDGE_CFG, seen), {}, ("skipped", _NUDGE_LACKS, ("table:nudge_state",), None)),
+                                    ((_NUDGE_CFG, _rule("nudge_online"), _seen(int(FAN), timedelta(days=1))), {},
+                                     ("skipped", _NUDGE_LACKS, ("table:nudge_state",), None))):
+            aid = await _account("fansly", _rows(*makers))
+            got, fake, _aid = await _drive("fansly", "nudge_online_fire", "run", aid=aid, extra=extra)
+            assert got == want, (extra, got)
+            assert fake.calls == [], (extra, fake.calls)
 
 
 async def case_a_grant_revoked_after_the_scan_refuses_the_queued_fire():
-    for kept in (True, False):
-        fake = StatefulFansly()
-        FAKE_STATE[("nudge_online", "run")](fake)
-        aid = await _account("fansly", _rows(_NUDGE_CFG, _rule("nudge_online"), _seen(1, timedelta(days=1))))
-        with nudge_grant(aid, FAN):
-            got, _fake, _aid = await _drive("fansly", "nudge_online", "run", aid=aid, fake=fake)
-        assert got == ("ok", None, ("job:nudge_online_fire", "table:nudge_state"), None), (kept, got)
-        async with get_session() as s:
-            job = (await s.execute(select(ScheduledJob).where(
-                ScheduledJob.account_id == aid, ScheduledJob.kind == "nudge_online_fire"))).scalar_one()
-            job.run_at = datetime.utcnow()
-            job_id = job.id
-        assert await _latch(aid) == job_id
-        with nudge_grant(aid, *((FAN,) if kept else ())):
-            got, fake, _aid = await _drive("fansly", "nudge_online_fire", "run", aid=aid, job_id=job_id)
-        want = (("ok", None, ("POST /message", "job:nudge_online", "table:chats", "table:messages",
-                              "table:nudge_state"), None) if kept
-                else ("skipped", _NUDGE_LACKS, ("job:nudge_online", "table:nudge_state"), None))
-        assert got == want, (kept, got)
-        assert kept or fake.calls == [], fake.calls
-        assert await _latch(aid) is None, kept
+    with _gated_nudge_lane():
+        for kept in (True, False):
+            fake = StatefulFansly()
+            FAKE_STATE[("nudge_online", "run")](fake)
+            aid = await _account("fansly", _rows(_NUDGE_CFG, _rule("nudge_online"), _seen(1, timedelta(days=1))))
+            with nudge_grant(aid, FAN):
+                got, _fake, _aid = await _drive("fansly", "nudge_online", "run", aid=aid, fake=fake)
+            assert got == ("ok", None, ("job:nudge_online_fire", "table:nudge_state"), None), (kept, got)
+            async with get_session() as s:
+                job = (await s.execute(select(ScheduledJob).where(
+                    ScheduledJob.account_id == aid, ScheduledJob.kind == "nudge_online_fire"))).scalar_one()
+                job.run_at = datetime.utcnow()
+                job_id = job.id
+            assert await _latch(aid) == job_id
+            with nudge_grant(aid, *((FAN,) if kept else ())):
+                got, fake, _aid = await _drive("fansly", "nudge_online_fire", "run", aid=aid, job_id=job_id)
+            want = (("ok", None, ("POST /message", "job:nudge_online", "table:chats", "table:messages",
+                                  "table:nudge_state"), None) if kept
+                    else ("skipped", _NUDGE_LACKS, ("job:nudge_online", "table:nudge_state"), None))
+            assert got == want, (kept, got)
+            assert kept or fake.calls == [], fake.calls
+            assert await _latch(aid) is None, kept
 
 
 async def _cell_fire(aid: str, platform: str, fake) -> dict:
@@ -1758,6 +1782,26 @@ async def case_cell_mode_holds_a_due_fansly_fire_with_zero_provider_calls_and_cl
         assert await _latch(aid) == (_NEWER_JOB if newer else None), newer
         async with get_session() as s:
             assert (await s.get(ScheduledJob, job_id)).status == "done", newer
+
+
+async def case_a_cell_mode_held_fire_finishes_when_latch_release_fails():
+    from automations import nudge_online_fire
+
+    for platform in ("onlyfans", "fansly"):
+        aid = await _account(platform, SEEDS[("nudge_online", "run")])
+        with nudge_grant(aid, FAN):
+            _, fake, _ = await _drive(platform, "nudge_online", "run", aid=aid)
+        held = await _latch(aid)
+        assert held is not None
+        async with get_session() as s:
+            await s.execute(update(ScheduledJob).where(ScheduledJob.id == held).values(run_at=datetime.utcnow()))
+        calls = list(fake.calls)
+        with patch.object(nudge_online_fire, "release_held", side_effect=RuntimeError("write failed")):
+            result = await _cell_fire(aid, platform, fake)
+        assert (result["status"], result["reason"], fake.calls) == ("skipped", "no_anchor", calls)
+        async with get_session() as s:
+            assert (await s.get(ScheduledJob, held)).status == "done"
+        assert await _latch(aid) == held
 
 
 async def case_a_cell_mode_held_fire_lets_the_next_scan_nudge_that_fan_again_on_both_platforms():

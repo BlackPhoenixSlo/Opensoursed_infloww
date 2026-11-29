@@ -207,17 +207,25 @@ def case_fansly_shim_sends_pass_the_guard():
     fansly_dir = str(Path(__file__).resolve().parents[2] / "fansly")
     if fansly_dir not in sys.path:
         sys.path.insert(0, fansly_dir)
+    from fansly_client import FanslySession
     from fansly_shim import FanslyShimClient
 
     class _Reached(Exception):
         pass
 
-    def _wire(*_a, **_k):
-        raise _Reached()
-    shim = FanslyShimClient.__new__(FanslyShimClient)
-    shim._group_for_send = _wire
-    shim._main_wall_id = _wire
-    shim._broadcast_group = _wire
+    def _wire(method, path, **_kw):
+        if (method, path) == ("POST", "/group"):
+            return {"id": "88"}
+        if (method, path) == ("GET", "/account/me"):
+            return {"account": {"walls": [{"id": "9", "mainWall": True}]}}
+        if method == "POST" and path in ("/message", "/post", "/message/broadcast"):
+            raise _Reached()
+        raise AssertionError((method, path))
+
+    shim = FanslyShimClient(FanslySession({"accountId": "1", "token": "t", "check_key": "k", "device_id": "d",
+                                          "user_agent": "Mozilla/5.0"}))
+    shim._known_group_ids.add("5")
+    shim._request = _wire
     sends = (lambda t: shim.send_message(5, t),
              lambda t: shim.create_post(t),
              lambda t: shim.send_mass_message(text=t, user_lists=["7"], _before_broadcast=lambda _g: None))

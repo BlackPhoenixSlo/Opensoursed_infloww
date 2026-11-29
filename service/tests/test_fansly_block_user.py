@@ -33,7 +33,6 @@ FANSLY_AID = "8803701"
 OF_AID = "8803702"
 PROOF = "900000000000000002"
 OTHER = "900000000000000777"
-REASON = "platform_lacks:block_user"
 EMPTY = {"ignoring": [], "accounts": []}
 READ = ("GET", "/ignore", {"noAggregation": "true"}, None)
 BLOCK = ("POST", "/account/ignore", None, {"ignoredId": PROOF, "ignoreFlags": 2})
@@ -123,31 +122,21 @@ def _unblock(aid: str, fan: str = PROOF):
     return http.delete(f"/api/of/v2/users/{fan}/block", headers={"X-Account-Id": aid})
 
 
-def case_block_without_a_grant_for_that_fan_answers_501_before_any_client_or_request():
-    for grant in (None, f"{FANSLY_AID}:block_user:fan={OTHER}", f"{OF_AID}:block_user:fan={PROOF}",
-                  f"{FANSLY_AID}:priority_mass:fan={PROOF}", f"{FANSLY_AID}:block_user"):
+def case_block_with_or_without_a_grant_reads_empty_ignore_then_posts_flags_2_once():
+    for grant in (None, f"{FANSLY_AID}:block_user:fan={OTHER}", f"{FANSLY_AID}:block_user", GRANT):
         shim = _Shim()
         with _grant(grant), _client(shim) as made, _refusals() as seen:
             r = _block(FANSLY_AID)
-        assert r.status_code == 501 and r.json()["detail"] == "block user: not on this platform", (grant, r.text)
-        assert seen == [REASON], (grant, seen)
-        assert made == [] and shim.calls == [], (grant, made, shim.calls)
+        assert r.status_code == 200 and r.json() == {"success": True}, (grant, r.text)
+        assert seen == [] and made == ["route"], (grant, seen, made)
+        assert shim.calls == [READ, BLOCK], (grant, shim.calls)
 
 
-def case_block_with_the_grant_reads_empty_ignore_then_posts_flags_2_once():
-    shim = _Shim()
-    with _grant(GRANT), _client(shim), _refusals() as seen:
-        r = _block(FANSLY_AID)
-    assert r.status_code == 200 and r.json() == {"success": True}, r.text
-    assert seen == [], seen
-    assert shim.calls == [READ, BLOCK], shim.calls
-
-
-def case_block_with_the_grant_on_an_unknown_block_state_raises_with_no_post():
+def case_block_on_an_unknown_block_state_raises_with_no_post():
     for label, ignore in (("populated", {"ignoring": [{"ignoredId": OTHER, "ignoreFlags": 2}], "accounts": []}),
                           ("an extra key", {**EMPTY, "x": 1}), ("a list", [])):
         shim = _Shim(ignore)
-        with _grant(GRANT), _client(shim):
+        with _grant(None), _client(shim):
             r = _block(FANSLY_AID)
         assert r.status_code == 501, (label, r.status_code, r.text)
         assert shim.calls == [READ], (label, shim.calls)
