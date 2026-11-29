@@ -22,6 +22,8 @@ import {
 import { LeakStrip } from "./LeakStrip";
 import { OtherHandles } from "./OtherHandles";
 import { RemovalArea } from "./RemovalArea";
+import { GoneLeaks } from "./RemovalSlider";
+import { showGone, goneTiles } from "./removalCompare";
 import { TrackingSwitch } from "./TrackingSwitch";
 
 const NOTICE = {
@@ -109,6 +111,10 @@ export function LeakCreator({ creatorId, scopeAccountId, name, account, canWrite
           {!w.synced && <p role="status" className="text-[14px] text-muted">{SAVED}</p>}
           {cells && <LeakStrip cells={cells} />}
           <RemovalArea creatorId={creatorId} scopeAccountId={scopeAccountId} name={name} removal={w.removal} offer={w.offer} />
+          {showGone(w.removal, !!watch.data?.pages.some((p) => p.stale)) && (
+            <GoneLeaks leaks={goneTiles(loadedLeaks(watch.data?.pages) ?? [])}
+              accountId={creatorId} scopeAccountId={scopeAccountId} />
+          )}
           <LeakCreatorViews creatorId={creatorId} scopeAccountId={scopeAccountId} name={name} previews={previews}
             view={view} onView={onView} watch={watch} counts={counts} />
           <OtherHandles identity={w.identity} canWrite={canWrite} onAdd={() => setEditing("aliases")} />

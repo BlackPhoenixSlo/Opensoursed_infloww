@@ -89,6 +89,10 @@ describe("Start removal popup", () => {
     expect(v.compareDocumentPosition(results) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(results.compareDocumentPosition(link) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(link.getAttribute("href")).toBe(CONTACT);
+    const body = results.closest(".overflow-y-auto")!;
+    expect(body).toBeTruthy();
+    expect(body).not.toContainElement(link);
+    expect(body).not.toContainElement(within(dialog).getByRole("button", { name: "Not now" }));
     expect(within(results).getByText("26 Leaks found")).toBeTruthy();
     expect(results.textContent).toContain("26 Leaks found, 14 live");
     expect(within(results).getByText(/^Last checked /)).toBeTruthy();
@@ -100,6 +104,22 @@ describe("Start removal popup", () => {
   it("with no counts in the live read the results lead with the offer line", async () => {
     const { dialog } = await open({ ...READ, counts: null });
     expect(within(within(dialog).getByRole("region", { name: "Results" })).getByText("1 leak came back in the last 30 days.")).toBeTruthy();
+  });
+
+  it("a preview Leak adds the Top Leak before and after slider beside the results, with no image request", async () => {
+    const top = { leak_id: "lk_0001", leak_site: "fapdump.example", kind: "media", title: "Mia set", first_seen_at: "2026-11-20T00:00:00Z", pill: "live", preview: null };
+    const { dialog } = await open({ ...READ, preview_leak: top });
+    const section = within(dialog).getByRole("region", { name: "Top Leak, before and after" });
+    const results = within(dialog).getByRole("region", { name: "Results" });
+    expect(section.compareDocumentPosition(results) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(section.textContent).toContain("fapdump.example");
+    const slider = within(section).getByRole("slider", { name: "Before and after: fapdump.example" });
+    expect([slider.getAttribute("aria-valuetext"), slider.getAttribute("step")]).toEqual(["50% live today, 50% removed", "10"]);
+    fireEvent.click(within(section).getByRole("button", { name: "Preview removal" }));
+    expect(slider.getAttribute("aria-valuetext")).toBe("Removed");
+    expect(within(section).getByRole("button", { name: "Show again" }).getAttribute("aria-pressed")).toBe("true");
+    expect(within(section).getByText("Drag to compare: live today, then removed")).toBeTruthy();
+    expect(section.querySelector("img")).toBeNull();
   });
 
   it("Not now calls onNotNow, never onClose", async () => {

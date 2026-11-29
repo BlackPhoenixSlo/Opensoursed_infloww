@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 
 import {
-  chips, filterCount, firstSeen, footer, INITIAL_VIEW, PHONE_LIMIT, lastChecked, leakKind, listCounts, listView, loadedLeaks, matches, siteParts,
+  chips, filterCount, firstSeen, foundCount, footer, INITIAL_VIEW, PHONE_LIMIT, lastChecked, leakKind, listCounts, listView, loadedLeaks, matches, siteParts,
   type LeakFilter,
 } from "./leakTable";
 import { isNewToday, stripCells, type Leak, type LeakCounts } from "./leakView";
@@ -66,6 +66,16 @@ describe("filterCount", () => {
     ["all", 5], ["live", 1], ["cached", 1], ["came_back", 1], ["new_today", 1], ["listed", 1], ["not_checked", 2], ["gone", 0],
   ] as [LeakFilter, number][])("%s → %d", (f, want) => {
     expect(filterCount(f, MIA)).toBe(want);
+  });
+});
+
+describe("foundCount", () => {
+  it.each<[LeakCounts | null, number, boolean, string]>([
+    [MIA, 2, true, "5"],
+    [null, 2, true, "2+"],
+    [null, 2, false, "2"],
+  ])("%j %d more=%s → %s", (c, n, more, want) => {
+    expect(foundCount(c, n, more)).toBe(want);
   });
 });
 

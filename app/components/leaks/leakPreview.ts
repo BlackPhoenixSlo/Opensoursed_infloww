@@ -9,7 +9,7 @@ export type ThumbState = "placeholder" | "blurred" | "clear";
 export const PREVIEW_LABEL = "Google preview · image may be unrelated";
 export const NO_PREVIEWS = "No Google previews for this Creator yet.";
 export const PREVIEW_FAILED = "Preview unavailable";
-export const STRIP_MAX = 12;
+export const STRIP_MAX = 24;
 export const RETRY_MS = 1500;
 
 export type Tile = {
@@ -23,6 +23,7 @@ export type Tile = {
   pill: LeakPill;
   seen: string;
   thumb: boolean;
+  vertical: LeakPreview["vertical"] | null;
   creator?: string;
 };
 
@@ -50,12 +51,12 @@ function tile(l: Leak, accountId: string, now: Date, tz: string): Tile {
     pill: l.pill,
     seen: p ? [`Seen in ${VERTICAL[p.vertical]}`, day].filter(Boolean).join(" · ") : seenNote(l, now, tz),
     thumb: p != null,
+    vertical: p?.vertical ?? null,
   };
 }
 
-export function previewTiles(leaks: Leak[], previewsOn: boolean, creatorId: string, now: Date, tz: string): Tile[] {
-  const shown = previewsOn ? leaks.filter((l) => l.preview) : leaks.filter((l) => l.kind === "media");
-  return [...shown].sort(newestSeen).map((l) => tile(l, l.account_id ?? creatorId, now, tz));
+export function previewTiles(leaks: Leak[], creatorId: string, now: Date, tz: string): Tile[] {
+  return leaks.filter((l) => l.preview).sort(newestSeen).map((l) => tile(l, l.account_id ?? creatorId, now, tz));
 }
 
 export function stripTiles(rows: Leak[], names: Record<string, string>, now: Date, tz: string): Tile[] {
@@ -71,27 +72,26 @@ export const thumbSrc = (t: Pick<Tile, "accountId" | "leakId">, scopeAccountId: 
     + (scopeAccountId ? `?account_id=${encodeURIComponent(scopeAccountId)}` : ""));
 
 export type TilePhase = "first" | "waiting" | "retry" | "failed";
-export type TileState = { revealed: boolean; phase: TilePhase };
-export type TileAction = { type: "toggle" } | { type: "error" } | { type: "retry" };
-export const TILE_START: TileState = { revealed: false, phase: "first" };
+export type TileState = { phase: TilePhase };
+export type TileAction = { type: "error" } | { type: "retry" };
+export const TILE_START: TileState = { phase: "first" };
 
 export function tileReducer(state: TileState, action: TileAction): TileState {
   if (state.phase === "failed") return state;
-  if (action.type === "toggle") return { ...state, revealed: !state.revealed };
-  if (action.type === "retry") return state.phase === "waiting" ? { ...state, phase: "retry" } : state;
-  if (state.phase === "first") return { ...state, phase: "waiting" };
-  return state.phase === "retry" ? { revealed: false, phase: "failed" } : state;
+  if (action.type === "retry") return state.phase === "waiting" ? { phase: "retry" } : state;
+  if (state.phase === "first") return { phase: "waiting" };
+  return state.phase === "retry" ? { phase: "failed" } : state;
 }
 
 export type TileView =
   | { image: false; failed: boolean }
-  | { image: true; blurred: boolean; pressed: boolean; label: "Unblur preview"; attempt: 0 | 1; hidden: boolean };
+  | { image: true; blurred: boolean; pressed: boolean; label: "Reveal" | "Hide"; attempt: 0 | 1; hidden: boolean };
 
-export function tileView(state: TileState, sfwOn: boolean, thumb: boolean): TileView {
-  const s = thumbState(sfwOn, thumb, state.revealed);
+export function tileView(state: TileState, sfwOn: boolean, thumb: boolean, revealed: boolean): TileView {
+  const s = thumbState(sfwOn, thumb, revealed);
   const failed = state.phase === "failed";
   if (s === "placeholder" || failed) return { image: false, failed: s !== "placeholder" && failed };
   const clear = s === "clear";
-  return { image: true, blurred: !clear, pressed: clear, label: "Unblur preview",
+  return { image: true, blurred: !clear, pressed: clear, label: clear ? "Hide" : "Reveal",
     attempt: state.phase === "retry" ? 1 : 0, hidden: state.phase === "waiting" };
 }

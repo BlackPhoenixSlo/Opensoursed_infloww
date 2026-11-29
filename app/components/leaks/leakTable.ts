@@ -26,6 +26,9 @@ export function filterCount(filter: LeakFilter, c: LeakCounts): number {
   }
 }
 
+export const foundCount = (counts: LeakCounts | null, loaded: number, more: boolean): string =>
+  counts ? String(filterCount("all", counts)) : `${loaded}${more ? "+" : ""}`;
+
 export type Chip = { filter: LeakFilter; label: string; count: number | null };
 
 export function chips(counts: LeakCounts | null, active: LeakFilter): Chip[] {

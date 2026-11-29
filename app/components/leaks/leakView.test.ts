@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 
 import {
-  checkedAt, checkedLine, dayLabel, entryNote, LEGEND, pageMeta, nextCheck, pausedLabel, PILL_LABEL, pillTotal, rosterNotes, seededCounts, seenNote,
+  checkedAt, checkedLine, dayLabel, entryNote, LEGEND, pageMeta, nextCheck, pausedLabel, PILL_LABEL, pillTotal, rosterBadges, rosterNotes, seededCounts, seenNote,
   stripCells, totalCounts, untrack, weekSums, when, withoutCreator, withSnooze, type Leak, type LeakCounts, type LeakRemovalPage, type LeakRoster,
   type LeakRosterRow,
 } from "./leakView";
@@ -129,6 +129,19 @@ describe("rosterNotes", () => {
     expect(rosterNotes(roster({ stale: true, rows }), NOW, UTC)).toEqual({
       "acc-a": "1 up now · 1 new this week", "acc-b": "Not tracked",
     });
+  });
+});
+
+describe("rosterBadges", () => {
+  it.each<[string, Partial<LeakRosterRow>, ReturnType<typeof rosterBadges>[string] | undefined]>([
+    ["came back wins the dot over new today", {}, { count: 1, label: "1 up now, came back", dot: "pink" }],
+    ["new today only", { counts: { ...MIA_COUNTS, came_back_30d: 0 } }, { count: 1, label: "1 up now, new today", dot: "info" }],
+    ["no dot when quiet", { counts: { ...MIA_COUNTS, live: 4, came_back_30d: 0, new_today: 0 } }, { count: 4, label: "4 up now" }],
+    ["nothing up and quiet", { counts: { ...MIA_COUNTS, live: 0, came_back_30d: 0, new_today: 0 } }, undefined],
+    ["not seeded yet", { seeded: false }, undefined],
+    ["not reachable", { reachable: false }, undefined],
+  ])("%s", (_label, over, want) => {
+    expect(rosterBadges([row(over)])["acc-a"]).toEqual(want);
   });
 });
 

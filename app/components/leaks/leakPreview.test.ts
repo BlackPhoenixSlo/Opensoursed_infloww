@@ -41,47 +41,42 @@ describe("previewTiles", () => {
       media("d", "2026-11-27T00:00:00Z", "2026-11-05T00:00:00Z"),
       { ...CREATOR_LEAKS.find((l) => l.kind === "page")!, preview: null },
     ];
-    expect(previewTiles(leaks, true, "acc-a", NOW, TZ).map((t) => t.leakId)).toEqual(["d", "c", "a"]);
+    expect(previewTiles(leaks, "acc-a", NOW, TZ).map((t) => t.leakId)).toEqual(["d", "c", "a"]);
   });
 
   it("the golden media Leak reads its site, title, pill and the seen line", () => {
-    const [t] = previewTiles(CREATOR_LEAKS, true, "acc-a", NOW, TZ);
+    const [t] = previewTiles(CREATOR_LEAKS, "acc-a", NOW, TZ);
     expect(t).toMatchObject({
       leakId: "lk_0005", accountId: "acc-a", site: "example-leaks.test", title: "miavale set 2", pill: "not_checked",
-      url: "https://pics.example-leaks.test/miavale/set-2", seen: "Seen in Google Images · 27 Nov", thumb: true,
+      url: "https://pics.example-leaks.test/miavale/set-2", seen: "Seen in Google Images · 27 Nov", thumb: true, vertical: "images",
     });
   });
 
   it("videos read Google Videos, and an empty title falls back to the url", () => {
-    const [t] = previewTiles([media("v", "2026-11-27T00:00:00Z", undefined, { title: "", preview: { vertical: "videos", seen_at: "2026-11-27T00:00:00Z" } })], true, "acc-a", NOW, TZ);
-    expect([t.seen, t.title]).toEqual(["Seen in Google Videos · 27 Nov", MEDIA.url]);
+    const [t] = previewTiles([media("v", "2026-11-27T00:00:00Z", undefined, { title: "", preview: { vertical: "videos", seen_at: "2026-11-27T00:00:00Z" } })], "acc-a", NOW, TZ);
+    expect([t.seen, t.title, t.vertical]).toEqual(["Seen in Google Videos · 27 Nov", MEDIA.url, "videos"]);
   });
 
   it("a seen_at that does not parse drops the date, never prints raw text", () => {
-    const [t] = previewTiles([media("bad", "not a date")], true, "acc-a", NOW, TZ);
+    const [t] = previewTiles([media("bad", "not a date")], "acc-a", NOW, TZ);
     expect(t.seen).toBe("Seen in Google Images");
   });
 
-  it("previews off: media Leaks become text tiles with no thumb, page Leaks stay out", () => {
-    const tiles = previewTiles([...CREATOR_LEAKS.map((l) => ({ ...l, preview: null })), media("b", null)], false, "acc-a", NOW, TZ);
-    expect(tiles.map((t) => [t.leakId, t.thumb, t.kind])).toEqual([["lk_0005", false, "Image set"], ["b", false, "Image set"]]);
-    expect(tiles[0].seen).not.toContain("Google");
-  });
-
   it("a Leak's own account_id wins over the drill-in's Creator", () => {
-    const [t] = previewTiles([media("x", "2026-11-27T00:00:00Z", undefined, { account_id: "acc-c" })], true, "acc-a", NOW, TZ);
+    const [t] = previewTiles([media("x", "2026-11-27T00:00:00Z", undefined, { account_id: "acc-c" })], "acc-a", NOW, TZ);
     expect([t.accountId, t.key]).toEqual(["acc-c", "acc-c:x"]);
   });
 });
 
 describe("stripTiles", () => {
   const names = { "acc-a": "Creator A", "acc-c": "Creator C" };
-  it("caps at 12, newest seen_at first, each naming its Creator", () => {
-    const rows = Array.from({ length: 15 }, (_, i) =>
-      media(`m${i}`, `2026-11-${String(10 + i).padStart(2, "0")}T00:00:00Z`, undefined, { account_id: i % 2 ? "acc-c" : "acc-a" }));
+  it("caps at 24, newest seen_at first, each naming its Creator", () => {
+    const rows = Array.from({ length: 30 }, (_, i) =>
+      media(`m${i}`, new Date(Date.UTC(2026, 9, 1 + i)).toISOString(), undefined, { account_id: i % 2 ? "acc-c" : "acc-a" }));
     const tiles = stripTiles(rows, names, NOW, TZ);
     expect(tiles).toHaveLength(STRIP_MAX);
-    expect(tiles.map((t) => t.leakId)).toEqual(Array.from({ length: 12 }, (_, i) => `m${14 - i}`));
+    expect(STRIP_MAX).toBe(24);
+    expect(tiles.map((t) => t.leakId)).toEqual(Array.from({ length: 24 }, (_, i) => `m${29 - i}`));
     expect(tiles.map((t) => t.creator)).toEqual(tiles.map((t) => names[t.accountId as keyof typeof names]));
   });
 
@@ -115,33 +110,31 @@ describe("thumbSrc", () => {
 
 describe("tileReducer", () => {
   it.each<[string, TileState, TileAction, TileState]>([
-    ["toggle unblurs", TILE_START, { type: "toggle" }, { revealed: true, phase: "first" }],
-    ["toggle again blurs", { revealed: true, phase: "first" }, { type: "toggle" }, TILE_START],
-    ["a first error waits to retry, reveal kept", { revealed: true, phase: "first" }, { type: "error" }, { revealed: true, phase: "waiting" }],
-    ["the wait ends in one retry", { revealed: true, phase: "waiting" }, { type: "retry" }, { revealed: true, phase: "retry" }],
+    ["a first error waits to retry", TILE_START, { type: "error" }, { phase: "waiting" }],
+    ["the wait ends in one retry", { phase: "waiting" }, { type: "retry" }, { phase: "retry" }],
     ["a retry before any error does nothing", TILE_START, { type: "retry" }, TILE_START],
-    ["an error while waiting does nothing", { revealed: false, phase: "waiting" }, { type: "error" }, { revealed: false, phase: "waiting" }],
-    ["the retry failing latches and drops the reveal", { revealed: true, phase: "retry" }, { type: "error" }, { revealed: false, phase: "failed" }],
-    ["a failed tile ignores toggles", { revealed: false, phase: "failed" }, { type: "toggle" }, { revealed: false, phase: "failed" }],
-    ["a failed tile ignores retries", { revealed: false, phase: "failed" }, { type: "retry" }, { revealed: false, phase: "failed" }],
+    ["an error while waiting does nothing", { phase: "waiting" }, { type: "error" }, { phase: "waiting" }],
+    ["the retry failing latches", { phase: "retry" }, { type: "error" }, { phase: "failed" }],
+    ["a failed tile ignores retries", { phase: "failed" }, { type: "retry" }, { phase: "failed" }],
   ])("%s", (_label, state, action, want) => {
     expect(tileReducer(state, action)).toEqual(want);
   });
 });
 
 describe("tileView", () => {
-  const IMG = { image: true, label: "Unblur preview", attempt: 0, hidden: false } as const;
-  it.each<[string, TileState, boolean, boolean, ReturnType<typeof tileView>]>([
-    ["sfw on", TILE_START, true, true, { image: false, failed: false }],
-    ["sfw on, failed", { revealed: false, phase: "failed" }, true, true, { image: false, failed: false }],
-    ["no thumb (previews off or none yet)", TILE_START, false, false, { image: false, failed: false }],
-    ["start", TILE_START, false, true, { ...IMG, blurred: true, pressed: false }],
-    ["revealed keeps one label, pressed carries it", { revealed: true, phase: "first" }, false, true, { ...IMG, blurred: false, pressed: true }],
-    ["waiting hides the broken image", { revealed: false, phase: "waiting" }, false, true, { ...IMG, blurred: true, pressed: false, hidden: true }],
-    ["the retry is a fresh image", { revealed: false, phase: "retry" }, false, true, { ...IMG, blurred: true, pressed: false, attempt: 1 }],
-    ["failed", { revealed: false, phase: "failed" }, false, true, { image: false, failed: true }],
-  ])("%s", (_label, state, sfw, thumb, want) => {
-    expect(tileView(state, sfw, thumb)).toEqual(want);
+  const IMG = { image: true, attempt: 0, hidden: false } as const;
+  const BLUR = { ...IMG, blurred: true, pressed: false, label: "Reveal" } as const;
+  it.each<[string, TileState, boolean, boolean, boolean, ReturnType<typeof tileView>]>([
+    ["sfw on", TILE_START, true, true, true, { image: false, failed: false }],
+    ["sfw on, failed", { phase: "failed" }, true, true, false, { image: false, failed: false }],
+    ["no thumb (previews off or none yet)", TILE_START, false, false, true, { image: false, failed: false }],
+    ["start", TILE_START, false, true, false, BLUR],
+    ["revealed reads Hide, pressed", TILE_START, false, true, true, { ...IMG, blurred: false, pressed: true, label: "Hide" }],
+    ["waiting hides the broken image", { phase: "waiting" }, false, true, false, { ...BLUR, hidden: true }],
+    ["the retry is a fresh image", { phase: "retry" }, false, true, false, { ...BLUR, attempt: 1 }],
+    ["failed", { phase: "failed" }, false, true, true, { image: false, failed: true }],
+  ])("%s", (_label, state, sfw, thumb, revealed, want) => {
+    expect(tileView(state, sfw, thumb, revealed)).toEqual(want);
   });
 
   it("the label says the image may be unrelated", () => {

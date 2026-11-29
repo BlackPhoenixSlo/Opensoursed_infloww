@@ -323,20 +323,20 @@ describe("/creators/leaks", () => {
     expect(within(row("Creator B")!).getByTestId("of-creator-note").textContent).toBe("Not tracked");
   });
 
-  it("at phone width the Creator dropdown with All Models on top replaces the column, with no sideways scroll", async () => {
+  it("at phone width a chip row with All Models first replaces the column, with no sideways page scroll", async () => {
     serve(setup({ key: "set" }), { "/admin/leaks/roster": MERGED });
     const { container } = renderWithProviders(<Page />);
-    const select = await screen.findByRole("combobox", { name: "Creator" });
-    expect(select.closest(".md\\:hidden")).toBeTruthy();
+    const chipRow = await screen.findByRole("group", { name: "Creators" });
+    expect(chipRow.closest(".md\\:hidden")).toBeTruthy();
     const column = screen.getByTestId("of-all-creators-row").closest("aside")!;
     expect(column).toHaveClass("hidden", "md:flex");
-    expect(column).not.toContainElement(select);
-    expect(select).toHaveTextContent("All Models");
-    fireEvent.click(select);
-    expect(screen.getAllByRole("option").map((o) => o.textContent)).toEqual(
-      ["All Models", ...["Creator A", "Creator B", "Creator C"].map((n) => expect.stringMatching(new RegExp(`${n}$`)))]);
-    fireEvent.click(screen.getByRole("option", { name: /Creator C/ }));
+    expect(column).not.toContainElement(chipRow);
+    const all = within(chipRow).getByTestId("creator-chip-all");
+    expect([all.textContent, all.getAttribute("aria-current")]).toEqual(["All Models", "true"]);
+    expect(within(chipRow).getAllByTestId("creator-chip").map((c) => c.getAttribute("aria-label"))).toEqual(["Creator A, 1 up now, came back", "Creator B", "Creator C"]);
+    fireEvent.click(within(chipRow).getByRole("button", { name: "Creator C" }));
     expect(container.querySelector("[data-leak-view]")?.getAttribute("data-leak-view")).toBe("acc-c");
+    expect(within(chipRow).getByRole("button", { name: "Creator C" }).getAttribute("aria-current")).toBe("true");
     for (let el = container.querySelector("[data-leak-view]"); el && el !== container; el = el.parentElement) {
       expect(el.className).not.toMatch(/(^|\s)(w-\[\d{3,}px\]|min-w-\[\d{3,}px\]|overflow-x-(auto|scroll))/);
     }
@@ -433,7 +433,7 @@ describe("/creators/leaks", () => {
     expect([...card.querySelectorAll("[data-handle]")].map((c) => c.textContent)).toEqual(["Instagram @mia.vale", "X @miavale", "Mia V"]);
     expect(card.closest("details")).toBeNull();
     expect(within(card).queryByRole("button")).toBeNull();
-    const leaks = within(pane).getByRole("heading", { name: "Leaks" });
+    const leaks = within(pane).getByRole("tab", { name: /^Leaks/ });
     expect(leaks.compareDocumentPosition(card) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(card.compareDocumentPosition(within(pane).getByRole("group", { name: "Settings" })) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
@@ -880,9 +880,8 @@ describe("/creators/leaks lists the Leaks", () => {
   it("at phone width the Coverage section renders in the drill-in with no sideways scroll", async () => {
     serve(setup({ key: "set" }), { "/admin/leaks/roster": MERGED, "/admin/leaks/watches/acc-a": covered });
     const { container } = renderWithProviders(<Page />);
-    const select = await screen.findByRole("combobox", { name: "Creator" });
-    fireEvent.click(select);
-    fireEvent.click(screen.getByRole("option", { name: /Creator A/ }));
+    const chipRow = await screen.findByRole("group", { name: "Creators" });
+    fireEvent.click(await within(chipRow).findByRole("button", { name: /^Creator A/ }));
     const coverage = await screen.findByRole("region", { name: "Coverage" });
     expect(within(coverage).getAllByRole("listitem")).toHaveLength(5);
     for (let el: HTMLElement | null = coverage; el && el !== container; el = el.parentElement) {
@@ -998,10 +997,10 @@ describe("/creators/leaks shows the week's change", () => {
     expect(pane.querySelector('[data-cell="new"]')!.textContent).toMatch(/^New today\d+$/);
   });
 
-  it("at phone width the counts strip and Leak chips show, and the Creator dropdown carries the markers", async () => {
+  it("at phone width the counts strip and Leak chips show, and the Creator chip row carries the markers", async () => {
     serve(setup({ key: "set" }), { "/admin/leaks/roster": WEEK_ROSTER, "/admin/leaks/all": asAll("leaks") });
     const { container } = renderWithProviders(<Page />);
-    const select = await screen.findByRole("combobox", { name: "Creator" });
+    const chipRow = await screen.findByRole("group", { name: "Creators" });
     await screen.findByRole("table", { name: "All Leaks" });
     const week = await stripIn(container);
     expect(cells(week)).toEqual(["New today1", ...STRIP.slice(1)]);
@@ -1011,18 +1010,31 @@ describe("/creators/leaks shows the week's change", () => {
     await within(leaks).findByRole("table", { name: "All Leaks" });
     for (let el: HTMLElement | null = leaks; el && el !== container; el = el.parentElement) expect(el.className).not.toMatch(WIDE);
     for (const el of leaks.querySelectorAll("*")) expect(el.getAttribute("class") ?? "").not.toMatch(WIDE);
-    fireEvent.click(select);
-    const chips = Object.fromEntries(screen.getAllByRole("option").map((o) => [
-      o.textContent?.match(/Creator [A-F]|All Models/)?.[0], within(o).queryByTestId("of-creator-chip")?.textContent ?? null,
+    const chips = Object.fromEntries(within(chipRow).getAllByRole("button").map((o) => [
+      o.getAttribute("aria-label")?.match(/Creator [A-F]|All Models/)?.[0], within(o).queryByTestId("of-creator-chip")?.textContent ?? null,
     ]));
     expect(chips).toEqual({
       "All Models": null, "Creator A": null, "Creator B": null, "Creator C": "Paused", "Creator D": "Partial check",
       "Creator E": "Checking…", "Creator F": "Reduced",
     });
-    fireEvent.click(screen.getByRole("option", { name: /Creator D/ }));
+    fireEvent.click(within(chipRow).getByRole("button", { name: /^Creator D/ }));
     expect(container.querySelector("[data-leak-view]")?.getAttribute("data-leak-view")).toBe("acc-d");
     for (let el: HTMLElement | null = week; el && el !== container; el = el.parentElement) expect(el.className).not.toMatch(WIDE);
     for (const el of week.querySelectorAll("*")) expect(el.getAttribute("class") ?? "").not.toMatch(WIDE);
+  });
+
+  it("All Models puts the Google Images today carousel in place of the counts strip, and keeps the strip when the carousel is empty", async () => {
+    serve(setup({ key: "set" }), { "/admin/leaks/roster": WEEK_ROSTER, "/admin/leaks/all": asAll("leaks"), "/admin/leaks/all?preview=1": asAll("leaks_preview_only") });
+    const { container } = renderWithProviders(<Page />);
+    const carousel = await screen.findByRole("region", { name: "Google Images today" });
+    expect(container.querySelector('dl[aria-label="Counts"]')).toBeNull();
+    expect(carousel.compareDocumentPosition(screen.getByRole("region", { name: "All Models" })) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    cleanup();
+    serve(setup({ key: "set" }), { "/admin/leaks/roster": WEEK_ROSTER, "/admin/leaks/all": asAll("leaks"), "/admin/leaks/all?preview=1": NO_LEAKS });
+    const second = renderWithProviders(<Page />);
+    const week = await stripIn(second.container);
+    await waitFor(() => expect(cells(week)).toEqual(["New today1", ...STRIP.slice(1)]));
+    expect(screen.queryByRole("region", { name: "Google Images today" })).toBeNull();
   });
 
   it("with no this_week anywhere (a pre-change service) there is no This week line and no marker, and the roster loads", async () => {
@@ -1055,8 +1067,8 @@ describe("/creators/leaks Refresh now", () => {
     (within(pane).getByRole("group", { name: "Settings" }) as HTMLDetailsElement).open = true;
   };
   const openPhone = async () => {
-    fireEvent.click(await screen.findByRole("combobox", { name: "Creator" }));
-    fireEvent.click(screen.getByRole("option", { name: /Creator A/ }));
+    const chipRow = await screen.findByRole("group", { name: "Creators" });
+    fireEvent.click(await within(chipRow).findByRole("button", { name: /^Creator A/ }));
   };
 
   it.each([["desktop", openDesktop], ["phone", openPhone]] as const)(

@@ -1,3 +1,4 @@
+import type { CreatorBadge } from "@/components/shell/CreatorRail";
 import { parseUtc } from "@/lib/format";
 
 import type { IdentityStart } from "./IdentityForm";
@@ -58,7 +59,10 @@ export type Leak = {
   origin_status: string | null;
   account_id?: string;
   preview: LeakPreview | null;
+  events?: LeakEvent[];
 };
+
+export type LeakEvent = { at: string; type: string; data?: { to?: string } | null };
 
 export type LeakPreview = { vertical: "images" | "videos"; seen_at: string };
 
@@ -162,6 +166,19 @@ export function rosterNotes(roster: LeakRoster, now: Date, tz: string): Record<s
   }
   for (const u of roster.untracked) notes[u.account_id] = NOT_TRACKED;
   return notes;
+}
+
+export function rosterBadges(rows: LeakRosterRow[]): Record<string, CreatorBadge> {
+  const out: Record<string, CreatorBadge> = {};
+  for (const r of rows) {
+    const c = r.reachable ? seededCounts(r) : null;
+    if (!c) continue;
+    const mark = c.came_back_30d > 0 ? { word: "came back", dot: "pink" as const } : c.new_today > 0 ? { word: "new today", dot: "info" as const } : null;
+    const label = [c.live > 0 && `${c.live} up now`, mark?.word].filter(Boolean).join(", ");
+    if (!label) continue;
+    out[r.account_id] = mark ? { count: c.live, label, dot: mark.dot } : { count: c.live, label };
+  }
+  return out;
 }
 
 export function untrack(roster: LeakRoster, accountId: string): LeakRoster {

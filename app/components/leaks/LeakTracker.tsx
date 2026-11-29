@@ -25,7 +25,7 @@ import { leakRead, useLeakPages } from "./leakRead";
 import { listCounts, loadedLeaks } from "./leakTable";
 import { LeakStrip } from "./LeakStrip";
 import {
-  pageMeta, rosterNotes, seededCounts, stripCells, totalCounts, viewerZone, weekSums, type LeakCounts, type LeakPage, type LeakRoster, type WeekSums,
+  pageMeta, rosterBadges, rosterNotes, seededCounts, stripCells, totalCounts, viewerZone, weekSums, type LeakCounts, type LeakPage, type LeakRoster, type WeekSums,
 } from "./leakView";
 import { removalSummary } from "./removalOffer";
 
@@ -93,8 +93,8 @@ export function AllModels({ accountId, names, onPick, onPreview, previews, count
   const cells = stripCells(tally, week, "all");
   return (
     <div className="flex min-w-0 flex-col gap-4">
-      {cells && <LeakStrip cells={cells} />}
-      {previews && <PreviewStrip accountId={accountId} names={names} onOpen={onPreview} />}
+      {previews ? <PreviewStrip accountId={accountId} names={names} onOpen={onPreview} fallback={cells && <LeakStrip cells={cells} />} />
+        : cells && <LeakStrip cells={cells} />}
       <section aria-label="All Models">
         {all.isPending ? <TableSkeleton rows={4} />
           : all.data ? <LeakCard label="All Leaks" title="All Leaks" query={all} counts={tally} creator={{ names, pick: onPick }} />
@@ -205,7 +205,8 @@ export function LeakTracker() {
           <Info className="h-4 w-4" aria-hidden /><span className="max-sm:hidden">About results</span>
         </IfButton>
       }
-      creators={{ accounts, notes, chips, value: shown?.id ?? null, onChange: choose, all: { pick: () => choose(null), label: "All Models", row: true } }}
+      creators={{ accounts, notes, chips, value: shown?.id ?? null, onChange: choose, badges: rosterBadges(rows),
+        all: { pick: () => choose(null), label: "All Models", variant: "pill" } }}
     >
       {down && <p role="status" className="mb-4 text-[14px] text-muted">{down}</p>}
       {disclaimer && <LeakDisclaimer previews={data.previews} onClose={closeDisclaimer} />}

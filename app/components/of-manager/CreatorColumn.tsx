@@ -4,7 +4,7 @@
 import { rosterUnreadText } from "@/lib/format";
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { useQueryClient } from "@tanstack/react-query";
-import { Bell, ChevronDown, ChevronsLeft, ChevronsRight, RotateCw, Search, Users } from "lucide-react";
+import { Bell, ChevronDown, ChevronsLeft, ChevronsRight, Layers, RotateCw, Search, Users } from "lucide-react";
 
 import { AccountAvatarPicture } from "@/components/ui/AccountAvatarPicture";
 import { EmptyState } from "@/components/ui/infloww";
@@ -40,7 +40,7 @@ const SEARCH_WAIT_MS = 300;
 
 const LOGGED_OUT = "Disconnected";
 
-export type AllPick = { on: boolean; pick: () => void; label?: string; row?: boolean };
+export type AllPick = { on: boolean; pick: () => void; label?: string; variant?: "menu" | "row" | "pill" };
 
 export type S4SMark = { optedIn: boolean; pending: number };
 
@@ -176,6 +176,14 @@ function ColumnBody({ accounts, value, onChange, all, watchers, groups, ofManage
       onKeyDown={onKeyDown}
     >
       {!ofManager && <style>{PALETTE}</style>}
+      {all?.variant === "pill" && menu && (
+        <div className="flex items-center gap-2.5 pl-3 pr-2.5 pt-4">
+          <AllModelsPill label={allLabel} on={all.on} pick={all.pick} />
+          <span className="truncate text-xs text-[var(--ofm-fg2)] tabular-nums">
+            {accounts.length} {accounts.length === 1 ? "creator" : "creators"}
+          </span>
+        </div>
+      )}
       {collapsed ? (
         <div className="flex justify-center pt-4">
           <button
@@ -188,7 +196,7 @@ function ColumnBody({ accounts, value, onChange, all, watchers, groups, ofManage
             <Search aria-hidden className="w-4 h-4" />
           </button>
         </div>
-      ) : <div className="flex items-center gap-2 px-2.5 pt-4">
+      ) : <div className={cn("flex items-center gap-2 px-2.5", all?.variant === "pill" && menu ? "pb-3 pt-3" : "pt-4")}>
         <label className="flex-1 min-w-0 h-10 flex items-center gap-1 px-3 rounded border border-[var(--ofm-input-line)] bg-[var(--ofm-input)]">
           <input
             ref={searchRef}
@@ -211,7 +219,7 @@ function ColumnBody({ accounts, value, onChange, all, watchers, groups, ofManage
         </button>
       </div>}
       {!menu && <div className="h-4 shrink-0" />}
-      {all?.row && menu && (
+      {all?.variant === "row" && menu && (
         <button
           type="button"
           onClick={all.pick}
@@ -232,7 +240,7 @@ function ColumnBody({ accounts, value, onChange, all, watchers, groups, ofManage
           </span>
         </button>
       )}
-      {!all?.row && menu && <div className="relative" ref={menuRef}>
+      {(all?.variant ?? "menu") === "menu" && menu && <div className="relative" ref={menuRef}>
         <button
           type="button"
           onClick={() => setMenuOpen((v) => !v)}
@@ -303,6 +311,28 @@ function ColumnBody({ accounts, value, onChange, all, watchers, groups, ofManage
         </button>
       )}
     </aside>
+  );
+}
+
+export function AllModelsPill({ label, on, pick, className, testId = "of-all-creators-row" }: {
+  label: string; on: boolean; pick: () => void; className?: string; testId?: string;
+}) {
+  return (
+    <button
+      type="button"
+      onClick={pick}
+      aria-current={on || undefined}
+      aria-label={label}
+      data-testid={testId}
+      className={cn(
+        "inline-flex h-[30px] shrink-0 items-center gap-1.5 rounded-[8px] px-3.5 text-[13px] font-bold transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent",
+        on ? "bg-accent text-white" : "bg-accent/15 text-accent hover:bg-accent hover:text-white",
+        className,
+      )}
+    >
+      <Layers aria-hidden className="h-4 w-4" />
+      {label}
+    </button>
   );
 }
 

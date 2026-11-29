@@ -1,7 +1,7 @@
 "use client";
 
 import { FileText, Folder, Images, Send, Video, type LucideIcon } from "lucide-react";
-import { useEffect, useReducer, type ReactNode } from "react";
+import { useEffect, useReducer, type HTMLAttributes, type ReactNode } from "react";
 import type { InfiniteData, UseInfiniteQueryResult } from "@tanstack/react-query";
 
 import { useMediaQuery } from "@/hooks/useMediaQuery";
@@ -9,7 +9,7 @@ import { IF_TABLE, IfButton, IfCard } from "@/components/ui/infloww";
 import { cn } from "@/lib/utils";
 
 import {
-  chips, filterCount, firstSeen, footer, INITIAL_VIEW, LIMIT, lastChecked, leakKind, listView, matches, PHONE_LIMIT, siteParts,
+  chips, filterCount, firstSeen, footer, foundCount, INITIAL_VIEW, LIMIT, lastChecked, leakKind, listView, matches, PHONE_LIMIT, siteParts,
   type LeakKind,
 } from "./leakTable";
 import { isNewToday, LEGEND, PILL_LABEL, viewerZone, type Leak, type LeakCounts, type LeakPage, type LeakPill } from "./leakView";
@@ -117,8 +117,8 @@ function LeakTable({ label, leaks, creator }: { label: string; leaks: Leak[]; cr
 
 type LeakQuery = UseInfiniteQueryResult<InfiniteData<LeakPage>>;
 
-export function LeakCard({ query, label, title = "Leaks", counts, creator }: {
-  query: LeakQuery; label: string; title?: string; counts: LeakCounts | null; creator?: CreatorLink;
+export function LeakCard({ query, label, title = "Leaks", head, panel, counts, creator }: {
+  query: LeakQuery; label: string; title?: string; head?: ReactNode; panel?: HTMLAttributes<HTMLDivElement>; counts: LeakCounts | null; creator?: CreatorLink;
 }) {
   const [view, dispatch] = useReducer(listView, INITIAL_VIEW);
   const phone = useMediaQuery("(max-width: 767.98px)");
@@ -128,17 +128,15 @@ export function LeakCard({ query, label, title = "Leaks", counts, creator }: {
   const leaks = pages.flatMap((p) => p.leaks ?? []);
   const rows = leaks.filter((l) => matches(l, view.filter, new Date(), viewerZone()));
   const f = footer({ loaded: rows.length, total: counts ? filterCount(view.filter, counts) : null, all: view.all, hasNext: hasNextPage, limit: phone ? PHONE_LIMIT : LIMIT });
-  const found = counts ? filterCount("all", counts) : `${leaks.length}${hasNextPage ? "+" : ""}`;
+  const found = foundCount(counts, leaks.length, hasNextPage);
   const any = leaks.length > 0 || hasNextPage;
 
   useEffect(() => {
     if (f.autoLoad && !isFetchingNextPage && !isFetchNextPageError) void fetchNextPage();
   }, [f.autoLoad, isFetchingNextPage, isFetchNextPageError, fetchNextPage]);
 
-  return (
-    <IfCard title={title} extra={!down && any ? <span className="text-[13px] tabular-nums text-muted">{found} found</span> : undefined}
-      className="max-md:px-4">
-      {down ? <p className="mt-3 text-[14px] text-muted">{NOT_REACHABLE_LEAKS}</p> : (
+  const extra = !head && !down && any ? <span className="text-[13px] tabular-nums text-muted">{found} found</span> : undefined;
+  const body = down ? <p className="mt-3 text-[14px] text-muted">{NOT_REACHABLE_LEAKS}</p> : (
         <>
           {pages.some((p) => p.stale) && <p className="mt-2 text-[13px] text-muted">{STALE_COPY}</p>}
           {any ? (
@@ -170,7 +168,11 @@ export function LeakCard({ query, label, title = "Leaks", counts, creator }: {
             </div>
           )}
         </>
-      )}
+      );
+  return (
+    <IfCard title={head ? undefined : title} extra={extra} className="max-md:px-4">
+      {head}
+      {panel ? <div {...panel}>{body}</div> : body}
     </IfCard>
   );
 }
