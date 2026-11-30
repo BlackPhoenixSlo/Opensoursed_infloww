@@ -81,10 +81,10 @@ async def case_one_read_per_creator_in_cents():
     assert _fakes[F].calls == [], "Fansly has no referral program"
 
 
-async def case_disconnected_fansly_is_unavailable():
+async def case_disconnected_fansly_is_hidden():
     _reset()
     with patch.object(server.account_registry, "list_accounts", return_value=[{"id": F, "has_session": False}]):
-        assert await _call(F) == {"rows": [], "unavailable": [F]}
+        assert await _call(F) == {"rows": [], "unavailable": []}
     assert not _fakes[F].calls
 
 
@@ -186,14 +186,14 @@ async def case_one_read_in_flight_per_creator():
         of_stats_api._REFERRALS_BUDGET_S = budget
 
 
-async def case_a_deactivated_creator_is_not_read():
+async def case_a_deactivated_creator_is_hidden():
     _reset(**{A: _chart(1, []), B: _chart(2, [])})
     await account_health.deactivate(B)
     try:
         out = await _call()
     finally:
         await account_health.activate(B)
-    assert out["unavailable"] == [F, B] and [r["account_id"] for r in out["rows"]] == [A], out
+    assert out["unavailable"] == [F] and [r["account_id"] for r in out["rows"]] == [A], out
     assert _fakes[B].calls == [], "a deactivated Creator was read"
 
 

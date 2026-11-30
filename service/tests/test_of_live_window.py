@@ -106,16 +106,16 @@ def _post(client, aid):
     return client.post(PATH, headers={"X-Account-Id": aid})
 
 
-def case_switch_defaults_off():
+def case_switch_defaults_on():
     import runtime_switches
     os.environ.pop(SWITCH, None)
-    assert runtime_switches.BY_NAME[SWITCH].default is False
-    assert runtime_switches.on(SWITCH) is False
+    assert runtime_switches.BY_NAME[SWITCH].default is True
+    assert runtime_switches.on(SWITCH) is True
 
 
 def case_off_both_routes_404():
     owner = fx.login_owner("agency_a_owner")
-    for value in (None, "0", ""):
+    for value in ("0", "false", "off"):
         with _switch(value):
             assert owner.get("/api/of/live-window").status_code == 404
             assert _post(owner, A).status_code == 404

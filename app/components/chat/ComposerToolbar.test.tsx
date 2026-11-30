@@ -223,7 +223,7 @@ describe("Composer toolbar: Translate", () => {
     expect(translate).toHaveAttribute("aria-expanded", "true");
     const popover = within(screen.getByRole("region", { name: "Translate" }));
     expect(popover.getByText("Translate messages from fans into")).toBeInTheDocument();
-    expect(popover.getByText("English")).toBeInTheDocument();
+    expect(popover.getByText("English", { selector: "div" })).toBeInTheDocument();
 
     const useTranslation = popover.getByRole("switch", { name: "Use translation" });
     expect(useTranslation).toHaveAttribute("aria-checked", "false");

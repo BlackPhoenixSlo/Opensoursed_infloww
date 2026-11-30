@@ -9,6 +9,8 @@ import { UPLOAD_ACCEPT } from "@/hooks/useComposerUploads";
 import { cn } from "@/lib/utils";
 import { MENU_PANEL } from "./MenuParts";
 import { useEffectiveTranslateMode } from "@/hooks/useTranslateMode";
+import { LANGUAGES, languageName, useSendTranslated } from "@/lib/fanLanguage";
+import { useTranslateOnSend } from "@/lib/appliedSettings";
 
 export const PILL = cn(
   MP.composer.pill,
@@ -47,6 +49,7 @@ export interface ComposerToolbarProps {
   canSend: boolean;
   sendBlockedReason?: string | null;
   sendLabel: string;
+  sendShort?: string;
   inflight: number;
   disabled?: boolean;
   onTogglePpv: () => void;
@@ -58,13 +61,20 @@ export interface ComposerToolbarProps {
   onSendNext?: () => void;
   accountId: string | null;
   onToggleOutbound?: () => void;
+  fanLanguage?: FanLanguageChoice | null;
   aa?: { on: boolean; onToggle: () => void } | null;
+}
+
+export interface FanLanguageChoice {
+  chosen: string | null;
+  detected: string | null;
+  onChange: (code: string | null) => void;
 }
 
 export function ComposerToolbar({
   emoji, favourites, quick, input, ai, scripts, timed, gif, tag, children,
-  vaultOn, ppvOpen, ppvHeld, vaultDisabled, scheduleOn, canSend, sendBlockedReason, sendLabel, inflight, disabled,
-  onTogglePpv, onUploadFiles, onVault, onCalendar, onSend, onClear, onSendNext, accountId, onToggleOutbound, aa,
+  vaultOn, ppvOpen, ppvHeld, vaultDisabled, scheduleOn, canSend, sendBlockedReason, sendLabel, sendShort, inflight, disabled,
+  onTogglePpv, onUploadFiles, onVault, onCalendar, onSend, onClear, onSendNext, accountId, onToggleOutbound, fanLanguage, aa,
 }: ComposerToolbarProps) {
   const fileRef = useRef<HTMLInputElement | null>(null);
   return (
@@ -167,7 +177,7 @@ export function ComposerToolbar({
             Aa
           </button>
         )}
-        <TranslatePopover accountId={accountId} onToggleOutbound={onToggleOutbound} />
+        <TranslatePopover accountId={accountId} onToggleOutbound={onToggleOutbound} fanLanguage={fanLanguage ?? null} />
         <div className="ml-auto self-end flex items-center gap-2">
           {inflight > 0 && (
             <span className={cn(MP.ours.ComposerToolbar.inflight, "text-fg-dim")}>{inflight} sending…</span>
@@ -217,6 +227,7 @@ export function ComposerToolbar({
             type="button"
             onClick={onSend}
             disabled={!canSend}
+            aria-label={sendShort ? sendLabel : undefined}
             title={sendBlockedReason || "Enter to send · Shift+Enter for newline"}
             className={cn(
               MP.composer.send,
@@ -227,7 +238,12 @@ export function ComposerToolbar({
                 : "bg-[var(--inf-send-idle,var(--color-bg-elev-2))] text-[var(--inf-send-idle-text,var(--color-fg-dim))] cursor-not-allowed",
             )}
           >
-            {sendLabel}
+            {sendShort ? (
+              <>
+                <span aria-hidden className="sm:hidden">{sendShort}</span>
+                <span aria-hidden className="hidden sm:inline">{sendLabel}</span>
+              </>
+            ) : sendLabel}
           </button>
         </div>
       </div>
@@ -259,13 +275,43 @@ export const POP_PRIMARY = cn(
   MP.ours.ComposerToolbar.popPrimary,
   "bg-accent text-white hover:bg-accent-hover disabled:bg-bg-elev-2 disabled:text-fg-dim disabled:cursor-not-allowed",
 );
-const TURNED_OFF = "Turned off by your organization";
+const TURNED_OFF = "Translation is off for this Creator";
 
-function TranslatePopover({ accountId, onToggleOutbound }: { accountId: string | null; onToggleOutbound?: () => void }) {
+function Switch({ on, labelledBy, locked, onToggle }: { on: boolean; labelledBy: string; locked: boolean; onToggle: () => void }) {
+  return (
+    <button
+      type="button"
+      role="switch"
+      aria-checked={on}
+      aria-labelledby={labelledBy}
+      disabled={locked}
+      title={locked ? TURNED_OFF : undefined}
+      onClick={onToggle}
+      className={cn(
+        MP.windowHeader.switch,
+        "relative shrink-0 transition-colors disabled:opacity-40 disabled:cursor-not-allowed",
+        on ? "bg-accent" : "bg-[var(--inf-idle-fill,var(--color-bg-elev-2))]",
+      )}
+    >
+      <span
+        aria-hidden
+        className={cn(MP.windowHeader.switchKnob, "absolute bg-white transition-transform", on && MP.windowHeader.switchKnobOn)}
+      />
+    </button>
+  );
+}
+
+function TranslatePopover({ accountId, onToggleOutbound, fanLanguage }: {
+  accountId: string | null; onToggleOutbound?: () => void; fanLanguage: FanLanguageChoice | null;
+}) {
   const { open, setOpen, rootRef } = usePopover();
   const { on: translateOn, locked, setStored } = useEffectiveTranslateMode(accountId);
+  const [sendOn, setSendOn] = useSendTranslated(accountId);
+  const onSendAllowed = useTranslateOnSend(accountId);
   const id = useId();
   const switchLabel = `${id}-use`;
+  const sendLabel = `${id}-send`;
+  const langId = `${id}-lang`;
 
   return (
     <div ref={rootRef} className="relative">
@@ -286,30 +332,28 @@ function TranslatePopover({ accountId, onToggleOutbound }: { accountId: string |
           <div className={cn(POP_ROW, MP.ours.ComposerToolbar.translateTarget)}>English</div>
           <div className={POP_ROW}>
             <span id={switchLabel} className="flex-1">Use translation</span>
-            <button
-              type="button"
-              role="switch"
-              aria-checked={translateOn}
-              aria-labelledby={switchLabel}
-              disabled={locked}
-              title={locked ? TURNED_OFF : undefined}
-              onClick={() => setStored(!translateOn)}
-              className={cn(
-                MP.windowHeader.switch,
-                "relative shrink-0 transition-colors disabled:opacity-40 disabled:cursor-not-allowed",
-                translateOn ? "bg-accent" : "bg-[var(--inf-idle-fill,var(--color-bg-elev-2))]",
-              )}
-            >
-              <span
-                aria-hidden
-                className={cn(
-                  MP.windowHeader.switchKnob,
-                  "absolute bg-white transition-transform",
-                  translateOn && MP.windowHeader.switchKnobOn,
-                )}
-              />
-            </button>
+            <Switch on={translateOn} labelledBy={switchLabel} locked={locked} onToggle={() => setStored(!translateOn)} />
           </div>
+          {onSendAllowed && <div className={POP_ROW}>
+            <span id={sendLabel} className="flex-1">Send replies in the fan&apos;s language</span>
+            <Switch on={sendOn && !locked} labelledBy={sendLabel} locked={locked} onToggle={() => setSendOn(!sendOn)} />
+          </div>}
+          {onSendAllowed && fanLanguage && !locked && (
+            <div className={POP_ROW}>
+              <label htmlFor={langId} className="flex-1 text-fg-dim">Fan&apos;s language</label>
+              <select
+                id={langId}
+                value={fanLanguage.chosen ?? ""}
+                onChange={(e) => fanLanguage.onChange(e.target.value || null)}
+                className="shrink-0 bg-transparent border border-border rounded px-1"
+              >
+                <option value="">
+                  {fanLanguage.detected ? `${languageName(fanLanguage.detected)} (detected)` : "Not detected yet"}
+                </option>
+                {LANGUAGES.map((l) => <option key={l.code} value={l.code}>{l.name}</option>)}
+              </select>
+            </div>
+          )}
           {onToggleOutbound && (
             <button
               type="button"

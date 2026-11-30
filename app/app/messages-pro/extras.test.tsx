@@ -118,6 +118,7 @@ function serveFixture() {
   }));
   routeRelay(`/admin/fans/${ACCOUNT_ID}/${FAN.id}`, () => FAN_RECORD);
   routeRelay("/admin/errors", () => ({ count: 1, since_hours: 24, list: [] }));
+  routeRelay("/admin/settings/applied", () => ({ messaging: { ai_translation: true } }));
   routeRelay("/", () => ({ list: [], items: [], rows: [], hasMore: false, next_cursor: null }));
 }
 

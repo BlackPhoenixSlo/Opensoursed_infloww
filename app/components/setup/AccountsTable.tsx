@@ -37,6 +37,11 @@ import { cn, describeDeadSession, fmtRelTime } from "@/lib/utils";
 import { sessionConnectivity, type Connectivity } from "@/lib/sessionConnectivity";
 import { fetchHealthAll, type HealthAllResp } from "@/lib/healthAll";
 import { SkeletonRows } from "@/components/ui/Skeleton";
+import { Switch } from "@/components/settings/SettingsPanel";
+import { APPLIED_SETTINGS_KEY } from "@/lib/appliedSettings";
+import { isChatterOnly } from "@/lib/session";
+import { useOptionalChatter } from "@/contexts/ChatterContext";
+import { useOptionalUser } from "@/contexts/UserContext";
 
 type Health = HealthAllResp["accounts"][number];
 
@@ -73,6 +78,7 @@ interface RowCells {
   employees: ReactNode;
   name: ReactNode;
   tag: ReactNode;
+  translate: ReactNode;
   actions: ReactNode;
 }
 
@@ -106,6 +112,7 @@ const COLUMNS: ReadonlyArray<{
   },
   { key: "creators-manage#37", head: "Creator ID", width: 160, cell: (c) => <CreatorIdCell account={c.account} /> },
   { key: "creators-manage#38", head: "Employees", width: 160, cell: (c) => c.employees },
+  { key: "creators-manage#ours-translate", head: "Translation", title: EXTRA_LABEL, width: 120, cell: (c) => c.translate },
   { key: "creators-manage#39", head: "Connectivity status", width: 190, cell: (c) => <ConnectivityCell account={c.account} conn={c.conn} /> },
   { key: "creators-manage#43", head: "Action", width: 104, sticky: true, cell: (c) => c.actions },
 ];
@@ -169,6 +176,20 @@ export default function AccountsTable({ onLink, onAdd, children }: {
     queryFn: () => relay.get<{ employees: Employee[] }>("/admin/employees?include_disabled=false"),
     staleTime: 10_000,
     retry: (n, err) => n < 2 && !(err instanceof RelayError && err.status < 500),
+  });
+
+  const canSwitch = !isChatterOnly(useOptionalUser()?.user, useOptionalChatter()?.chatter);
+  const translateM = useMutation({
+    mutationFn: ({ id, translate }: { id: string; translate: boolean }) =>
+      relay.patch<unknown>(`/admin/accounts/${encodeURIComponent(id)}`, { translate }),
+    onSuccess: (_data, { id, translate }) => {
+      qc.setQueryData<AccountsResp>(["accounts"], (old) => old && {
+        ...old, accounts: old.accounts.map((a) => (a.id === id ? { ...a, translate } : a)),
+      });
+      qc.invalidateQueries({ queryKey: ["accounts"] });
+      qc.invalidateQueries({ queryKey: APPLIED_SETTINGS_KEY });
+    },
+    onError: (e: Error) => toast(e.message, "err"),
   });
 
   const renameM = useMutation({
@@ -314,6 +335,8 @@ export default function AccountsTable({ onLink, onAdd, children }: {
                       },
                     }))}
                     isDefault={accountsQ.data?.active_account_id === a.id}
+                    onTranslate={canSwitch && !(translateM.isPending && translateM.variables?.id === a.id)
+                      ? (translate) => translateM.mutate({ id: a.id, translate }) : undefined}
                     onRename={(nickname) => renameM.mutate({ id: a.id, nickname })}
                     onActivate={() => activateM.mutate(a.id)}
                     onToggleActive={() => setToggling({ id: a.id, creator, active: !a.is_active })}
@@ -430,6 +453,7 @@ function Row({
   onActivate,
   onToggleActive,
   onDelete,
+  onTranslate,
 }: {
   account: AccountMeta;
   profile?: CreatorProfile;
@@ -445,6 +469,7 @@ function Row({
   onActivate: () => void;
   onToggleActive: () => void;
   onDelete: () => void;
+  onTranslate?: (on: boolean) => void;
 }) {
   const row = platformRow(accountPlatform(account));
   const watcher = account.role === "watcher";
@@ -497,6 +522,9 @@ function Row({
     </div>
   );
   const tag = profile?.tag ? <Badge color="muted">{profile.tag}</Badge> : null;
+  const translate = watcher ? null : (
+    <Switch checked={account.translate === true} label={`Translation for ${label}`} onChange={onTranslate} />
+  );
 
   const { connected } = conn;
   const caps: RowCaps = {
@@ -536,7 +564,7 @@ function Row({
     </>
   );
 
-  const cells: RowCells = { account, conn, employees, isDefault, name, tag, actions };
+  const cells: RowCells = { account, conn, employees, isDefault, name, tag, translate, actions };
   return (
     <tr className={HB_TABLE.row} data-testid={watcher ? "accounts-watcher-row" : undefined}>
       {COLUMNS.map((c) => (

@@ -132,6 +132,11 @@ export function useActiveAccounts(includePending = false): AccountMeta[] {
   );
 }
 
+export function useReportAccounts(): AccountMeta[] {
+  const accounts = useActiveAccounts();
+  return useMemo(() => accounts.filter((a) => !a.session_dead_at), [accounts]);
+}
+
 // Platform-selector surfaces only: global listeners (toaster, bell, money rail, inbox realtime) read useActiveAccounts so a Fansly shell still hears OnlyFans.
 export function usePlatformAccounts(on?: Platform, includePending = false): AccountMeta[] {
   const accounts = useActiveAccounts(includePending);

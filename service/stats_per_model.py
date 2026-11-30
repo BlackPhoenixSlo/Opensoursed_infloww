@@ -12,11 +12,10 @@ import msg_stats
 import of_stats_daily
 import tx_rollup
 from attribution_backfill import PPV_KINDS, REVENUE_KINDS, REVERSED_STATUSES, TRACKED_STATUSES
-from auth import clamp_account_filter
 from db.engine import get_session
 from db.models import Account, Fan, Message, Transaction
 from stats_fans import new_subs_q
-from stats_window import parse_date as _parse_date, stats_guard
+from stats_window import parse_date as _parse_date, report_scope_ids, stats_guard
 
 log = logging.getLogger("of-relay.stats")
 
@@ -283,7 +282,7 @@ async def per_model(
     applies, else `active_subs_count` and `arpu_cents` are null for every
     model and the top-level `active_subs_source` is "unavailable"."""
     import stats
-    account_ids = clamp_account_filter(account_id)
+    account_ids, _ = await report_scope_ids(account_id)
     zone = await stats._report_zone(account_id)
     if from_:
         start = _parse_date(from_, field="from", zone=zone)

@@ -73,7 +73,7 @@ SWITCHES: tuple[Switch, ...] = (
     Switch("OF_LIVE_WINDOW_ENABLED", "Go live in the desktop app",
            "On: Go live and Start open OnlyFans's own streaming page in the desktop app (the web "
            "shows a Download the app button). Off: both stay Not available.",
-           "bool", False, _truthy, "of_live_window"),
+           "bool", True, _not_off, "of_live_window"),
     Switch("OFM_NEW_WRITES_ENABLED", "OF Manager new writes",
            "On: in OF Manager, Close all sessions, Block by country / IP, Social media's and Things I "
            "Like's add and remove, Reset stream key, Streaming blocked users' block and unblock, Edit "

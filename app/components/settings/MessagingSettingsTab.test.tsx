@@ -58,9 +58,10 @@ describe("MessagingSettingsTab", () => {
     expect(box.className).toContain("border");
     const switchCard = within(box);
     expect(switchCard.getByText(/^Lets employees translate chats in/)).toHaveTextContent(
-      "Lets employees translate chats in Messages Pro. Owners always can.",
+      "Lets employees translate chats in Messages Pro. Each Creator also needs Translation on in Manage creators.",
     );
     expect(switchCard.getByRole("link", { name: "Messages Pro" })).toHaveAttribute("href", "/messages-pro");
+    expect(switchCard.getByRole("link", { name: "Manage creators" })).toHaveAttribute("href", "/creators");
     expect(screen.queryByRole("textbox", { name: "AI Translator prompt" })).toBeNull();
     expect(screen.queryByText("AI Translator prompt")).toBeNull();
     expect(toggle()).toHaveAttribute("aria-checked", "true");

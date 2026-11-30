@@ -45,7 +45,8 @@ export default function MessagingSettingsTab() {
       >
         <p className={HELP}>
           Lets employees translate chats in{" "}
-          <Link href="/messages-pro" className={LINK}>Messages Pro</Link>. Owners always can.
+          <Link href="/messages-pro" className={LINK}>Messages Pro</Link>. Each Creator also needs
+          Translation on in <Link href="/creators" className={LINK}>Manage creators</Link>.
         </p>
         {error && (
           <p role="alert" className="ml-8 mt-2 text-[length:var(--if-fs-sm)] text-[var(--if-danger)]">

@@ -10,7 +10,7 @@ K, TOP, PROBE_S = 8, 5, 10.0
 ADMISSION = re.compile(r"^\s*gate: waiting \d+s for admission(?: after the stagger)? \([^)]*\): (.*) "
                        r"\(load [^)]*; (\d{1,9})/\d+s\)\s*$")
 PS_ROW = re.compile(r"^\s*(\d+(?:\.\d+)?)\s+(\d+)\s+(.*\S)\s*$")
-WORKTREE = re.compile(r"/\.[^/]+/worktrees/[^/]+/([^/]+)")
+WORKTREE = re.compile(r"/worktrees/[^/]+/([^/]+)")
 
 
 def admission_wait(line: str) -> tuple[int, str] | None:

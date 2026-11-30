@@ -11,7 +11,7 @@ from attribution_backfill import REVENUE_KINDS, TRACKED_STATUSES
 from auth import clamp_account_filter
 from db.engine import get_session
 from db.models import Account, AutomationRun, Employee, GrokCall, GrokDailyCost, Message
-from stats_window import parse_date as _parse_date, stats_guard
+from stats_window import parse_date as _parse_date, report_scope_ids, stats_guard
 
 router = APIRouter(dependencies=[Depends(stats_guard)])
 runs_router = APIRouter(dependencies=[Depends(stats_guard)])
@@ -339,7 +339,7 @@ async def attribution_coverage(
     automation bucket is forced to 0 and `automation_employee_present`
     is `false` — never crashes."""
     import stats
-    account_ids = clamp_account_filter(account_id)
+    account_ids = (await report_scope_ids(account_id))[0]
     zone = await stats._report_zone(account_id)
     if from_:
         start = _parse_date(from_, field="from", zone=zone)

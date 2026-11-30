@@ -2,6 +2,7 @@
 import _harness  # noqa: F401 — MUST be first (binds temp DB before engine import)
 
 _harness.bootstrap()
+_harness.reports_see_db_accounts()
 
 import asyncio  # noqa: E402
 import copy  # noqa: E402

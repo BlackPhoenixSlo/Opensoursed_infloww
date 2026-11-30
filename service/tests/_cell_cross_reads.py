@@ -15,6 +15,7 @@ import sqlalchemy as sa  # noqa: E402
 from sqlalchemy import text  # noqa: E402
 
 _harness.bootstrap()
+_harness.reports_see_db_accounts()
 
 A, B, C = "900539700124344320", "900539700124344321", "900539700124344322"
 ALL = {A, B, C}

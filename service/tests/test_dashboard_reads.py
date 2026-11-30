@@ -2,6 +2,7 @@
 import _harness
 
 _harness.bootstrap()
+_harness.reports_see_db_accounts()
 
 import asyncio  # noqa: E402
 from contextlib import contextmanager  # noqa: E402

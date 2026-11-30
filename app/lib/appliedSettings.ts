@@ -7,10 +7,7 @@ import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { cellMode } from "@/lib/cellFlag";
 import { loadCellMap } from "@/lib/cellMap";
 import { relay } from "@/lib/relay";
-import { isChatterOnly } from "@/lib/session";
-import { useOptionalChatter } from "@/contexts/ChatterContext";
 import { useScope } from "@/contexts/ScopeContext";
-import { useOptionalUser } from "@/contexts/UserContext";
 import { usePrincipalId } from "@/hooks/useEmployeeKey";
 import { zoneOffsetNow } from "@/lib/creatorClock";
 import { browserTimeZone, type WeekStart } from "@/lib/shifts";
@@ -21,7 +18,7 @@ export type FeatureFlags = Record<FeatureFlag, boolean>;
 export interface AppliedSettings {
   /** `null` zones mean "use the browser's". `hide_trial_popup`: Settings › Preferences "Disable free trial popup". */
   preferences: { tz: string | null; report_tz: string | null; week_start: WeekStart; hide_trial_popup?: boolean };
-  messaging: { ai_translation: boolean };
+  messaging: { ai_translation: boolean; translate_on_send?: boolean };
   permissions: {
     enforced: boolean; pages: string[] | null; scope: "all" | "self"; opt_in?: string[]; denied_actions?: string[];
     denied_cards?: string[];
@@ -62,10 +59,11 @@ export function useAppliedSettingsAfterMount(enabled: boolean): { settings?: App
 }
 
 export function useTranslationAllowed(accountId: string | null): boolean | undefined {
-  const chatterOnly = isChatterOnly(useOptionalUser()?.user, useOptionalChatter()?.chatter);
-  const q = useQuery<AppliedSettings>({ ...appliedQuery(usePrincipalId(), accountId), enabled: chatterOnly });
-  if (!chatterOnly) return true;
-  return q.data?.messaging.ai_translation;
+  return useQuery<AppliedSettings>(appliedQuery(usePrincipalId(), accountId)).data?.messaging?.ai_translation;
+}
+
+export function useTranslateOnSend(accountId: string | null): boolean {
+  return useQuery<AppliedSettings>(appliedQuery(usePrincipalId(), accountId)).data?.messaging?.translate_on_send === true;
 }
 
 export function useReportTimeZone(accountId: string | null): string | null {

@@ -4,6 +4,7 @@ from __future__ import annotations
 import _harness
 
 _harness.bootstrap()
+_harness.reports_see_db_accounts()
 
 import json  # noqa: E402
 from datetime import datetime, timedelta  # noqa: E402

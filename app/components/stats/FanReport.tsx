@@ -12,14 +12,14 @@ import { AccountAvatarPicture } from "@/components/ui/AccountAvatarPicture";
 import { IfBody, IfSelect, InflowwPageHeader, type IfOption } from "@/components/ui/infloww";
 import { ExtraTag } from "@/components/ui/primitives";
 import { TableSkeleton } from "@/components/ui/Skeleton";
-import { useAccounts, useActiveAccounts } from "@/hooks/useAccounts";
+import { useAccounts, useReportAccounts } from "@/hooks/useAccounts";
 import { useReportRange } from "@/hooks/useReportRange";
 import { BRAND_NAME } from "@/lib/brand";
 
 export default function FanReport() {
   const { preset, from, to, fromIso, toIso, reportTz, ready, handleRange } = useReportRange("UTC");
   const accountsQ = useAccounts();
-  const accounts = useActiveAccounts();
+  const accounts = useReportAccounts();
   const [picked, setPicked] = useState<string | null>(null);
   const accountId = picked && accounts.some((a) => a.id === picked) ? picked : accounts[0]?.id ?? "";
 

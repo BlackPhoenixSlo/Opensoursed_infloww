@@ -64,6 +64,11 @@ def bootstrap() -> None:
     asyncio.run(runtime_switches.load())
 
 
+def reports_see_db_accounts() -> None:
+    import _db_accounts_live
+    _db_accounts_live.install()
+
+
 def make_client():
     from fastapi.testclient import TestClient  # noqa: E402
     import server  # noqa: E402 — registers routers + middleware

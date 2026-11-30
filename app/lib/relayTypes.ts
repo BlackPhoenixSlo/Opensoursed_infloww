@@ -41,6 +41,7 @@ export interface AccountMeta {
   /** "watcher" on a watcher account (GET /admin/accounts' `watchers`, a chatter's roster row): a fan account that
    *  reads what the Creators send, no Creator. Absent on a Creator. */
   role?: "watcher";
+  translate?: boolean;
   /** The Shared refresher's snapshot of this Creator (lib/creatorFreshness), with its Knob on; absent off. */
   freshness?: Freshness;
   live_check?: string[];

@@ -4,6 +4,7 @@ from __future__ import annotations
 import _harness
 
 _harness.bootstrap()
+_harness.reports_see_db_accounts()
 
 import csv  # noqa: E402
 import io  # noqa: E402

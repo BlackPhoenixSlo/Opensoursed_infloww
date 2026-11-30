@@ -4,6 +4,7 @@ from __future__ import annotations
 import _harness
 
 _harness.bootstrap()
+_harness.reports_see_db_accounts()
 
 import os  # noqa: E402
 

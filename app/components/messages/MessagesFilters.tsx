@@ -4,7 +4,7 @@
 import { useEffect, useState } from "react";
 
 import { Button, Input } from "@/components/ui/primitives";
-import { useActiveAccounts } from "@/hooks/useAccounts";
+import { useReportAccounts } from "@/hooks/useAccounts";
 import { useRoster } from "@/hooks/useRoster";
 import { cn } from "@/lib/utils";
 
@@ -43,7 +43,7 @@ export default function MessagesFilters({
 }: Props) {
   const renderStatus = showStatus && type !== "free";
   const employeeDisabled = direction === "in";
-  const accounts = useActiveAccounts();
+  const accounts = useReportAccounts();
   // Roster is owner-only at the Relay: a chatter's picker lists no Employees (no 403 retries).
   const { rows: employees } = useRoster({ includeDisabled: false, includeChatterMirrors: true });
 

@@ -17,6 +17,7 @@ from events import js_safe_id
 from attribution_backfill import TRACKED_STATUSES
 from stats import _parse_date
 from auth import assert_account_owned, assert_employee_filter_owned, clamp_account_filter
+from stats_window import report_scope_ids
 from of_coerce import json_list
 from of_shapes import DIM_KEYS, media_urls
 from messages_query import (  # noqa: F401 — some re-exported (tests: messages._collapsed_mass_rows)
@@ -365,7 +366,7 @@ async def list_paid_messages(
         text_query=q, min_price_cents=min_price_cents, max_price_cents=max_price_cents,
         unsent_only=unsent_only, sender_type=sender_type,
     )
-    account_ids = clamp_account_filter(account_id)
+    account_ids, _ = await report_scope_ids(account_id)
     # Without this a chatter could read any employee's messages via ?employee_id=.
     await assert_employee_filter_owned(employee_id)
     start = _parse_date(from_, field="from", request=request)

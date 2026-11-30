@@ -14,7 +14,7 @@ from auth import clamp_account_filter
 from db.engine import get_session
 from db.models import Action, Employee, EmployeeGroup, Fan, Transaction
 from sales_attribution import CREDITED_KINDS, credit_context, credit_row
-from stats_window import parse_date as _parse_date, stats_guard
+from stats_window import parse_date as _parse_date, report_scope_ids, stats_guard
 
 router = APIRouter(dependencies=[Depends(stats_guard)])
 
@@ -100,8 +100,8 @@ async def sales_records(
 
     Phase 1's Agency context answers 401 with no session (whatever
     ALLOW_ANONYMOUS_ADMIN says). Rows are the caller's own Creators
-    (`clamp_account_filter`); a named Creator outside them, another Agency's
-    or unknown, is 404. Under Role enforcement a chatter whose Data scope is
+    (`clamp_account_filter`) that are live (`report_scope_ids`); a named
+    Creator outside them, another Agency's or unknown, is 404. Under Role enforcement a chatter whose Data scope is
     not "all" sees only its own Employee's sales, or with "Self and
     subordinates" also those of the Employees in the groups below its own
     (`permissions.scoped_employee_ids`); with it off, the Employee reports
@@ -150,6 +150,7 @@ async def sales_records(
             raise HTTPException(status_code=404, detail="group not found")
     own = await scoped_employee_ids()
     zone = await stats._report_zone(accounts[0] if account_id and len(accounts) == 1 else None)
+    accounts = (await report_scope_ids(",".join(accounts)))[0] if accounts else []
     start = _parse_date(from_, field="from", zone=zone)
     end = _parse_date(to, field="to", zone=zone)
 

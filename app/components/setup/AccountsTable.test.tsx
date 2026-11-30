@@ -8,7 +8,14 @@ vi.mock("@/lib/relay", async (original) => ({
   relay: { get: vi.fn(), delete: vi.fn(), post: vi.fn(), put: vi.fn(), patch: vi.fn() },
 }));
 
+let chatterSession = false;
+vi.mock("@/contexts/ChatterContext", async (orig) => ({
+  ...(await orig<typeof import("@/contexts/ChatterContext")>()),
+  useOptionalChatter: () => (chatterSession ? { chatter: { username: "fixture-chatter" } } : null),
+}));
+
 import AccountsTable, { connectivity } from "@/components/setup/AccountsTable";
+import { APPLIED_SETTINGS_KEY } from "@/lib/appliedSettings";
 import PasteCurlCard from "@/components/setup/PasteCurlCard";
 import AddCreatorModal from "@/components/setup/AddCreatorModal";
 import { FANSLY_T } from "@/components/setup/FanslyPasteSessionCard";
@@ -31,6 +38,7 @@ beforeEach(() => {
   relayPost.mockReset();
   relayPut.mockReset();
   relayPatch.mockReset();
+  chatterSession = false;
 });
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
 
@@ -914,5 +922,55 @@ describe("AddCreatorModal — sign-in and link guards", () => {
     expect(onClose).not.toHaveBeenCalled();
     expect(relayPatch).not.toHaveBeenCalled();
     expect(relayPut).not.toHaveBeenCalled();
+  });
+});
+
+describe("AccountsTable — the Translation switch", () => {
+  function serve(accounts: object[], watchers: object[] = []) {
+    relayGet.mockImplementation((path: string) => {
+      if (path === "/admin/accounts") return Promise.resolve({ accounts, active_account_id: null, watchers });
+      if (path.startsWith("/health")) return Promise.resolve({ ok: true, accounts: [] });
+      return Promise.resolve({});
+    });
+  }
+  const sw = (name: string) => screen.getByRole("switch", { name: `Translation for ${name}` });
+
+  it("shows one switch per Creator row, off unless the row says on, none on a watcher row", async () => {
+    serve(
+      [{ id: "acct-off", nickname: "Off" }, { id: "acct-on", nickname: "On", translate: true }],
+      [{ id: "acct-w", nickname: "Watcher", role: "watcher", has_session: true }],
+    );
+    render(<AccountsTable />, { wrapper });
+    await waitFor(() => expect(sw("Off")).toBeInTheDocument());
+    expect(sw("Off")).toHaveAttribute("aria-checked", "false");
+    expect(sw("On")).toHaveAttribute("aria-checked", "true");
+    expect(screen.queryByRole("switch", { name: "Translation for Watcher" })).toBeNull();
+    expect(screen.getAllByRole("switch")).toHaveLength(2);
+  });
+
+  it("flips the Creator's switch through PATCH, then refreshes the accounts and the Applied reads", async () => {
+    const row: { id: string; nickname: string; translate?: boolean } = { id: "acct-a", nickname: "Alpha" };
+    serve([row]);
+    relayPatch.mockImplementation((_path: string, body: { translate: boolean }) => {
+      row.translate = body.translate;
+      return Promise.resolve({ ok: true });
+    });
+    client.setQueryData([...APPLIED_SETTINGS_KEY, "p1", "acct-a"], { messaging: { ai_translation: false } });
+    render(<AccountsTable />, { wrapper });
+    await waitFor(() => expect(sw("Alpha")).toBeEnabled());
+    fireEvent.click(sw("Alpha"));
+    await waitFor(() => expect(relayPatch).toHaveBeenCalledWith("/admin/accounts/acct-a", { translate: true }));
+    await waitFor(() => expect(client.getQueryState([...APPLIED_SETTINGS_KEY, "p1", "acct-a"])?.isInvalidated).toBe(true));
+    await waitFor(() => expect(sw("Alpha")).toHaveAttribute("aria-checked", "true"));
+  });
+
+  it("is read-only for a chatter session", async () => {
+    chatterSession = true;
+    serve([{ id: "acct-a", nickname: "Alpha", translate: true }]);
+    render(<AccountsTable />, { wrapper });
+    await waitFor(() => expect(sw("Alpha")).toBeDisabled());
+    expect(sw("Alpha")).toHaveAttribute("aria-checked", "true");
+    fireEvent.click(sw("Alpha"));
+    expect(relayPatch).not.toHaveBeenCalled();
   });
 });

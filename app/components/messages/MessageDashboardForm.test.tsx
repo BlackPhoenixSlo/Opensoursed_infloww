@@ -3,7 +3,7 @@ import { cleanup, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 
 vi.mock("@/hooks/useAccounts", () => ({
-  useActiveAccounts: () => [{ id: "100000001", nickname: "Creator A" }],
+  useReportAccounts: () => [{ id: "100000001", nickname: "Creator A" }],
 }));
 vi.mock("@/hooks/useRoster", () => ({
   useRoster: () => ({ rows: [{ id: 5, display_name: "Employee Ann" }] }),

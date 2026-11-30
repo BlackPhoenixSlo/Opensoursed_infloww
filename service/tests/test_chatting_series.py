@@ -2,6 +2,7 @@
 import _harness  # MUST be first: binds a throwaway temp DB (unset env falls back to PROD)
 
 _harness.bootstrap()
+_harness.reports_see_db_accounts()
 
 import asyncio  # noqa: E402
 import os  # noqa: E402

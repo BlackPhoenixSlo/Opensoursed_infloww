@@ -111,6 +111,11 @@ async def per_employee(
     bounds, only when no report time zone resolves (`stats._report_zone` is
     None: none saved, or a chatter of several Agencies); a resolved report
     zone always wins. An unknown or malformed ``tz`` is ignored (UTC days)."""
+    return await per_employee_rollup(from_, to, by_account, include_series, chatter_only, tz)
+
+
+async def per_employee_rollup(from_: str | None, to: str | None, by_account: bool, include_series: bool,
+                              chatter_only: bool, tz: str | None, *, live_only: bool = True) -> dict[str, Any]:
     import stats
     from permissions import scoped_employee_ids
     own = await _only_chatters(await scoped_employee_ids(), chatter_only)
@@ -122,7 +127,7 @@ async def per_employee(
         if start is None or end is None:
             raise HTTPException(status_code=422, detail="include_series needs both from and to")
         series_bucket = "hour" if tx_rollup.whole_hours(zone, start, end) else "minute"
-    account_ids = clamp_account_filter(None)
+    account_ids = (await stats_window.report_scope_ids(None))[0] if live_only else clamp_account_filter(None)
 
     mq = (
         select(
@@ -323,7 +328,7 @@ async def chatting_stats(
     zone, week_start = await stats._report_prefs(None)
     end = _parse_date(to, field="to", zone=zone) or datetime.utcnow()
     start = _parse_date(from_, field="from", zone=zone) or end - timedelta(days=30)
-    account_ids = clamp_account_filter(None)
+    account_ids, _ = await stats_window.report_scope_ids(None)
     if bucket is not None:
         return await _chatting_series(bucket, start=start, end=end, zone=zone, week_start=week_start, own=own,
                                       account_ids=account_ids)

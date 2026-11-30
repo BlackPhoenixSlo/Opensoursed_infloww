@@ -2,7 +2,7 @@
 
 
 import { useEffect, useId, useState } from "react";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, type QueryClient } from "@tanstack/react-query";
 import { Languages, X } from "lucide-react";
 
 import { useTranslationAllowed } from "@/lib/appliedSettings";
@@ -13,6 +13,27 @@ import { relay } from "@/lib/relay";
 import { cn } from "@/lib/utils";
 
 const DEBOUNCE_MS = 400;
+export const SEND_TRANSLATE_TIMEOUT_MS = 5_000;
+
+export function translateForSend(qc: QueryClient, accountId: string | null, target: string, draft: string): Promise<string> {
+  const fetched = qc.fetchQuery({
+    queryKey: ["translate-out", accountId, target, draft],
+    queryFn: () => relay.post<{ results: Array<{ text: string } | null> }>(
+      "/admin/translate", { texts: [draft], target, hint: "en" }, { accountId },
+    ).then((r) => {
+      const out = r.results?.[0]?.text;
+      if (!out) throw new Error("no translation");
+      return out;
+    }),
+    staleTime: Infinity,
+    retry: false,
+  });
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const timeout = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => reject(new Error("translation timed out")), SEND_TRANSLATE_TIMEOUT_MS);
+  });
+  return Promise.race([fetched, timeout]).finally(() => clearTimeout(timer));
+}
 
 export interface OutboundTranslation {
   available: boolean;

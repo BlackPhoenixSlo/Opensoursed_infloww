@@ -405,12 +405,14 @@ async def admin_sales_needing_attribution(
         LEFT JOIN employees e ON e.id = o.attributed_employee_id
        WHERE 1=1
     """
-    params: dict[str, Any] = {"lim": limit}
+    from stats_window import report_scope_ids
+    account_ids, _ = await report_scope_ids(account_id)
+    if not account_ids:
+        return {"rows": []}
+    params: dict[str, Any] = {"lim": limit, **{f"aid{i}": a for i, a in enumerate(account_ids)}}
     if not include_assigned:
         orphan_cte += " AND o.attributed_employee_id IS NULL"
-    if account_id:
-        orphan_cte += " AND o.account_id = :aid"
-        params["aid"] = account_id
+    orphan_cte += f" AND o.account_id IN ({', '.join(f':aid{i}' for i in range(len(account_ids)))})"
     if from_:
         orphan_cte += " AND o.occurred_at >= :start"
         params["start"] = from_

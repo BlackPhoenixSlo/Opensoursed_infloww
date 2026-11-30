@@ -17,7 +17,7 @@ vi.mock("@/contexts/ChatterContext", () => ({
 }));
 
 import {
-  useAccounts, useActiveAccounts, useOfManagerAccounts, usePlatformAccounts, useWatcherAccounts,
+  useAccounts, useActiveAccounts, useOfManagerAccounts, usePlatformAccounts, useReportAccounts, useWatcherAccounts,
 } from "@/hooks/useAccounts";
 import { useCreatorFreshness } from "@/hooks/useCreatorFreshness";
 import { relay } from "@/lib/relay";
@@ -60,6 +60,33 @@ describe("useAccounts principal isolation", () => {
 
     await waitFor(() => expect(result.current.data?.accounts?.[0]?.id).toBe("acct-b"));
     expect(relayGet).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe("useReportAccounts (report pickers: a disconnected Creator is in no report until reconnected)", () => {
+  it.each([
+    ["live", { has_session: true, is_active: true }, true],
+    ["disconnected", { has_session: true, is_active: true, session_dead_at: "2026-11-30T10:00:00Z" }, false],
+    ["deactivated", { has_session: true, is_active: false }, false],
+    ["no session", { has_session: false, is_active: true }, false],
+    ["reconnected", { has_session: true, is_active: true, session_dead_at: null }, true],
+  ])("%s", async (_label, row, shown) => {
+    relayGet.mockResolvedValueOnce({ accounts: [{ id: "c1", ...row }], active_account_id: null });
+    mockUser = { user_id: "owner-A", username: "owner-a" };
+    const { result } = renderHook(() => ({ all: useAccounts().data, report: useReportAccounts() }), { wrapper });
+    await waitFor(() => expect(result.current.all?.accounts.length).toBe(1));
+    expect(result.current.report.map((a) => a.id)).toEqual(shown ? ["c1"] : []);
+  });
+
+  it("keeps useActiveAccounts' disconnected Creators for non-report surfaces", async () => {
+    relayGet.mockResolvedValueOnce({
+      accounts: [{ id: "c1", has_session: true, is_active: true, session_dead_at: "2026-11-30T10:00:00Z" }],
+      active_account_id: null,
+    });
+    mockUser = { user_id: "owner-A", username: "owner-a" };
+    const { result } = renderHook(() => ({ active: useActiveAccounts(), report: useReportAccounts() }), { wrapper });
+    await waitFor(() => expect(result.current.active.map((a) => a.id)).toEqual(["c1"]));
+    expect(result.current.report).toEqual([]);
   });
 });
 

@@ -68,6 +68,13 @@ class Account(Base):
     last_used_at: Mapped[datetime | None] = mapped_column(DateTime)
 
 
+class AccountPurge(Base):
+    __tablename__ = "account_purges"
+
+    account_id: Mapped[str] = mapped_column(String, primary_key=True)
+    requested_at: Mapped[datetime] = _ts_now()
+
+
 class Proxy(Base):
     __tablename__ = "proxies"
 

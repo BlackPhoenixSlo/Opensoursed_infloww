@@ -104,6 +104,16 @@ def scope_ids(account_id: str | None) -> tuple[list[str] | None, str | None]:
     return [a for one in ids for a in clamp_account_filter(one)], ids[0]
 
 
+async def report_scope_ids(account_id: str | None) -> tuple[list[str], str | None]:
+    import transaction_ingest
+    ids, zone_id = scope_ids(account_id)
+    live = await transaction_ingest.live_account_ids()
+    if ids is None:
+        return live, zone_id
+    keep = set(live)
+    return [a for a in ids if a in keep], zone_id
+
+
 def bucket_allowed(bucket: str, days: int) -> bool:
     if bucket == "hour":
         return days <= 2

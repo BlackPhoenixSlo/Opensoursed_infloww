@@ -1,14 +1,14 @@
 "use client";
 
 
-import { useLayoutEffect, useMemo, useRef, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, type ReactNode } from "react";
 
 import { describeLoadError, isRateLimited, type OFMessage } from "@/lib/relay";
 import { type FanId } from "@/lib/fanId";
 import { cn } from "@/lib/utils";
 import { useEffectiveTranslateMode } from "@/hooks/useTranslateMode";
 import { useTranslations, type BubbleTranslation } from "@/hooks/useTranslations";
-import { useFanLanguage } from "@/lib/fanLanguage";
+import { detectFanLanguage, useFanLanguage } from "@/lib/fanLanguage";
 import { pickEagerMediaIds } from "@/components/chat/MediaTile";
 import { automationLabel } from "@/components/messages/MessageRowGeneric";
 import type { AttributionEntry } from "@/hooks/useChatAttribution";
@@ -79,6 +79,7 @@ export interface MessageListProps {
   fanAvatar?: string | null;
   creatorAvatar?: string | null;
   currentEmployeeName?: string | null;
+  onFanLanguage?: (code: string | null) => void;
 }
 
 export function MessageList(props: MessageListProps) {
@@ -87,7 +88,7 @@ export function MessageList(props: MessageListProps) {
     hasOlder, loadingOlder, olderFailed = false, headSettled = false, onLoadOlder, onDiscard, onCancelScheduled,
     onToggleLike, onQuoteReply, onTogglePin, onUnsend, onSaveAsScript,
     highlightId, lastReadByPeerId,
-    attribution, currentEmployeeName, fanAvatar, creatorAvatar,
+    attribution, currentEmployeeName, fanAvatar, creatorAvatar, onFanLanguage,
   } = props;
 
   const { on: translateOn, allowed: translateAllowed } = useEffectiveTranslateMode(accountId);
@@ -97,6 +98,13 @@ export function MessageList(props: MessageListProps) {
   );
   const [fanLanguage] = useFanLanguage(accountId, fanId ?? null);
   const translationCache = useTranslations(translatableTexts, translateOn, accountId, fanLanguage, fanId ?? null);
+  const detectedLanguage = translateOn
+    ? detectFanLanguage(messages.filter((m) => m.text).map((m) => ({
+      inbound: resolveSide(m, ownerUserId) === "left",
+      lang: translationCache.get(ofPlainText(m.text))?.lang,
+    })))
+    : null;
+  useEffect(() => { onFanLanguage?.(detectedLanguage); }, [onFanLanguage, detectedLanguage]);
 
   const { containerRef, topSentinelRef, showJumpLatest, autoPinActive, jumpToLatest, jumpToMessage } =
     useThreadPin({ messages, hasOlder, loadingOlder, olderFailed, headSettled, onLoadOlder });

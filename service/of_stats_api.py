@@ -9,8 +9,6 @@ from typing import Any
 from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi.responses import Response
 
-import account_health
-import accounts as account_registry
 import admission
 import of_promos
 import platforms
@@ -20,7 +18,7 @@ from relay_host import get_client as _get_client
 from relay_host import load_client as _load_client
 from relay_host import priority_lane_background as _priority_lane_background
 from relay_host import proxy as _proxy
-from stats_window import scope_ids as _stats_scope_ids
+from stats_window import report_scope_ids
 from stats_window import stats_guard as _stats_guard
 
 log = logging.getLogger("of-relay")
@@ -319,19 +317,15 @@ async def admin_stats_referrals(
     `_REFERRALS_BUDGET_S`. Read-only. OF buckets the days in its own time
     zone, not the report zone, so `by_day` and the window's edges can sit a
     few hours off the ledger's days. Scoped like the stats reads (the
-    caller's Creators, 403 on a foreign id), then narrowed to Creators with a
-    session. A Creator whose Platform lacks referrals (Fansly), or whose read
-    fails, runs past the budget, is still reading another window, or is
-    deactivated (the first and last get no OF call) is listed in `unavailable`
+    caller's Creators, 403 on a foreign id), then narrowed to the live ones
+    (`stats_window.report_scope_ids`). A Creator whose Platform lacks
+    referrals (Fansly, no OF call), or whose read fails, runs past the
+    budget, or is still reading another window is listed in `unavailable`
     rather than failing the rest. Rows `{account_id, total_cents, by_day:
     [{day, cents}]}`; OF's amounts are dollars."""
-    scoped, _ = _stats_scope_ids(account_id)
-    metas = account_registry.list_accounts()
-    live = {m["id"] for m in metas if m.get("has_session")}
-    scoped_ids = scoped if scoped is not None else [m["id"] for m in metas]
-    lacking = [a for a in scoped_ids if platforms.Lack.REFERRALS in platforms.for_account(a).lacks]
-    ids = [a for a in scoped_ids if a in live and a not in lacking]
-    off = await account_health.deactivated_ids()
+    scoped, _ = await report_scope_ids(account_id)
+    lacking = [a for a in scoped if platforms.Lack.REFERRALS in platforms.for_account(a).lacks]
+    ids = [a for a in scoped if a not in lacking]
     start, end = f"{from_} 00:00:00", f"{to} 23:59:59"
 
     async def one(aid: str) -> dict[str, Any]:
@@ -353,10 +347,10 @@ async def admin_stats_referrals(
                   for p in data.get("chartAmount") or [] if p.get("date")]
         return {"account_id": aid, "total_cents": of_promos.to_cents(data.get("total")), "by_day": by_day}
 
-    tasks = {asyncio.create_task(one(a)): a for a in ids if a not in off}
+    tasks = {asyncio.create_task(one(a)): a for a in ids}
     done, late = await asyncio.wait(set(tasks), timeout=_REFERRALS_BUDGET_S) if tasks else (set(), set())
     rows: list[dict[str, Any]] = []
-    unavailable: list[str] = [*lacking, *(a for a in ids if a in off)]
+    unavailable: list[str] = list(lacking)
     for t, aid in tasks.items():
         if t in late:
             _referrals_running.add(t)

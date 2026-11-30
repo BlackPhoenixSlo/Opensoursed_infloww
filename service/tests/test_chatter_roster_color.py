@@ -56,11 +56,12 @@ def _patched_list_accounts(include_watchers: bool = False):
 _UPSERT_CALLS: list[dict] = []
 
 
-def _patched_upsert(account_id, *, nickname=None, color=None):
+def _patched_upsert(account_id, *, nickname=None, color=None, translate=None):
     call = {
         "account_id": account_id,
         "nickname": nickname,
         "color": color,
+        "translate": translate,
     }
     _UPSERT_CALLS.append(call)
     return {"id": account_id, "nickname": nickname, "color": color}
@@ -169,6 +170,7 @@ def case_chatter_recolor_color_only() -> None:
     r = chatter.patch("/admin/accounts/accAva", json={
         "color": "#ff0000",
         "nickname": "HACKED",
+        "translate": True,
     })
     _expect("chatter PATCH a union account → 200", r.status_code == 200,
             detail=f"got {r.status_code} {r.text[:120]}")
@@ -177,6 +179,8 @@ def case_chatter_recolor_color_only() -> None:
             detail=f"got {call.get('color')!r}")
     _expect("chatter recolor did NOT carry nickname", call.get("nickname") is None,
             detail=f"got {call.get('nickname')!r}")
+    _expect("chatter recolor did NOT carry translate", call.get("translate") is None,
+            detail=f"got {call.get('translate')!r}")
 
 
 def case_chatter_recolor_foreign_403() -> None:
@@ -203,13 +207,15 @@ def case_owner_keeps_full_patch() -> None:
     _UPSERT_CALLS.clear()
     owner = _login_user("velvetvoice")
     r = owner.patch("/admin/accounts/accAva", json={
-        "color": "#123456", "nickname": "Ava (renamed)",
+        "color": "#123456", "nickname": "Ava (renamed)", "translate": True,
     })
     _expect("owner PATCH → 200", r.status_code == 200, detail=f"got {r.status_code}")
     call = _UPSERT_CALLS[-1] if _UPSERT_CALLS else {}
     _expect("owner PATCH still applies nickname (color-only is chatter-only)",
             call.get("nickname") == "Ava (renamed)",
             detail=f"got {call.get('nickname')!r}")
+    _expect("owner PATCH applies translate", call.get("translate") is True,
+            detail=f"got {call.get('translate')!r}")
 
 
 def case_chatter_roster_marks_the_watcher() -> None:

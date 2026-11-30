@@ -9,7 +9,7 @@ import CsvExportButton from "@/components/messages/CsvExportButton";
 import DateRangePicker, { type RangePreset } from "@/components/stats/DateRangePicker";
 import { EmptyState, IF_TABLE, IfButton, IfSelect, type IfOption } from "@/components/ui/infloww";
 import { useUser } from "@/contexts/UserContext";
-import { useAccounts } from "@/hooks/useAccounts";
+import { useReportAccounts } from "@/hooks/useAccounts";
 import { useLoadMoreSentinel } from "@/hooks/useLoadMoreSentinel";
 import { useReportRange } from "@/hooks/useReportRange";
 import { useRoster } from "@/hooks/useRoster";
@@ -188,7 +188,7 @@ function ReassignCell({ txId, accountId, employees }: { txId: number; accountId:
 export default function SalesRecords() {
   const { user } = useUser();
   const { preset, from: fromDay, to: toDay, fromIso, toIso, reportTz, ready, handleRange } = useReportRange();
-  const accounts = useAccounts().data?.accounts ?? [];
+  const accounts = useReportAccounts();
   const employees = useRoster({ includeChatterMirrors: true }).rows;
   const pickers = employees.map((e) => ({ id: e.id, label: e.display_name }));
   const groups = groupsInTreeOrder(useEmployeeGroups(!!user).data?.groups ?? []);

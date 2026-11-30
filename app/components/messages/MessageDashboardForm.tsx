@@ -3,7 +3,7 @@
 
 import { useState, type ReactNode } from "react";
 
-import { useActiveAccounts } from "@/hooks/useAccounts";
+import { useReportAccounts } from "@/hooks/useAccounts";
 import { useRoster } from "@/hooks/useRoster";
 import { IfButton, IfInput, IfSelect, type IfOption } from "@/components/ui/infloww";
 import type { MessageKind, PaidStatus, SenderType, UsePaidMessagesParams } from "@/hooks/usePaidMessages";
@@ -98,7 +98,7 @@ export default function MessageDashboardForm({ kind, fanId, onSearch, range }: {
 }) {
   const [draft, setDraft] = useState<Draft>(() => ({ ...EMPTY, sentTo: sentToFor(fanId) }));
   const set = (patch: Partial<Draft>) => setDraft((d) => ({ ...d, ...patch }));
-  const accounts = useActiveAccounts();
+  const accounts = useReportAccounts();
   const { rows: employees } = useRoster({ includeDisabled: false, includeChatterMirrors: true });
 
   const senders: IfOption[] = [

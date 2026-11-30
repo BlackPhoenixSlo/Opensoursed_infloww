@@ -57,7 +57,7 @@ async def _reset() -> None:
     _fail_for.clear()
     translate_api._cache.clear()
     translate_api._rows_since_prune = 0
-    translate_api._cooldown_until = 0.0
+    translate_api._cooldown_until.update(gtx=0.0, dict=0.0)
     async with get_session() as s:
         await s.execute(TranslationCache.__table__.delete())
         await s.commit()
@@ -207,9 +207,30 @@ async def case_429_pauses_google():
     sem = asyncio.Semaphore(1)
     async with _RealClient(transport=httpx.MockTransport(handler)) as client:
         assert await _real_fetch(client, sem, "hola", "en") is None
-        assert translate_api._cooling_down(), "a 429 must start the cooldown"
+        assert translate_api._cooling_down(), "a 429 on both endpoints must start the cooldown"
         assert await _real_fetch(client, sem, "adios", "en") is None
-    assert hits == ["hola"], f"called Google during the cooldown: {hits}"
+    assert hits == ["hola", "hola"], f"called Google during the cooldown: {hits}"
+
+
+async def case_gtx_429_falls_back_to_dict():
+    import asyncio
+    await _reset()
+    hosts: list[str] = []
+
+    def handler(req: httpx.Request) -> httpx.Response:
+        hosts.append(req.url.host)
+        if req.url.host == "translate.googleapis.com":
+            return httpx.Response(429)
+        if req.url.params["sl"] == "auto":
+            return httpx.Response(200, json=[["You are my darling", "de"]])
+        return httpx.Response(200, json=["yes"])
+
+    sem = asyncio.Semaphore(1)
+    async with _RealClient(transport=httpx.MockTransport(handler)) as client:
+        assert await _real_fetch(client, sem, "Du bist mein Liebling", "en") == {"text": "You are my darling", "lang": "de"}
+        assert translate_api._cooling_down("gtx") and not translate_api._cooling_down()
+        assert await _real_fetch(client, sem, "Ja", "en", "de") == {"text": "yes", "lang": "de"}
+    assert hosts == ["translate.googleapis.com", "clients5.google.com", "clients5.google.com"], hosts
 
 
 async def case_cooldown_skips_google_keeps_cache():
@@ -219,13 +240,13 @@ async def case_cooldown_skips_google_keeps_cache():
     translate_api._cache.clear()
     _calls.clear()
 
-    translate_api._cooldown_until = time.monotonic() + 60
+    translate_api._cooldown_until.update(gtx=time.monotonic() + 60, dict=time.monotonic() + 60)
     out = await _post(["hola", "adios"])
     assert _calls == [], f"called Google during the cooldown: {_calls}"
     assert out[0]["text"] == "EN:hola", f"cached answer must still serve: {out[0]}"
     assert out[1] is None, out[1]
 
-    translate_api._cooldown_until = 0.0
+    translate_api._cooldown_until.update(gtx=0.0, dict=0.0)
     out = await _post(["adios"])
     assert _calls == ["adios"], f"after the cooldown Google must be tried again: {_calls}"
     assert out[0]["text"] == "EN:adios", out[0]
@@ -292,13 +313,17 @@ async def case_batches_share_google_permits():
     saturated = asyncio.Event()
     release = asyncio.Event()
     hits = 0
+    in_flight = peak = 0
 
     async def handler(_req):
-        nonlocal hits
+        nonlocal hits, in_flight, peak
         hits += 1
+        in_flight += 1
+        peak = max(peak, in_flight)
         if hits >= translate_api._CONCURRENCY:
             saturated.set()
         await release.wait()
+        in_flight -= 1
         return httpx.Response(429)
 
     translate_api._fetch_one = _real_fetch
@@ -310,7 +335,7 @@ async def case_batches_share_google_permits():
     finally:
         release.set()
         await batches
-    assert hits == translate_api._CONCURRENCY, hits
+    assert peak == translate_api._CONCURRENCY, peak
 
 
 async def case_english_shortcut_respects_hint_and_cache():
@@ -368,6 +393,7 @@ _harness.run(
     case_hint_wins_for_short_text,
     case_english_skips_google,
     case_429_pauses_google,
+    case_gtx_429_falls_back_to_dict,
     case_cooldown_skips_google_keeps_cache,
     case_first_batch_calls_google_once_per_distinct_text,
     case_second_batch_is_free,

@@ -8,6 +8,9 @@ from fastapi import APIRouter, HTTPException, Request
 from sqlalchemy import select, text
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 
+import os
+
+import accounts as account_registry
 import events
 from account_security import revoke_unenrolled_employees
 from auth import require_user
@@ -259,6 +262,10 @@ def _merged(parts: list[dict[str, Any]]) -> dict[str, Any]:
     }
 
 
+def translate_on_send_enabled() -> bool:
+    return os.environ.get("TRANSLATE_ON_SEND", "").strip().lower() in ("1", "true", "on", "yes")
+
+
 @router.get("/applied")
 async def get_applied(request: Request) -> dict[str, Any]:
     """`{preferences: {tz, report_tz, week_start, hide_trial_popup}, messaging: {ai_translation},
@@ -280,16 +287,25 @@ async def get_applied(request: Request) -> dict[str, Any]:
     Agency context picks: its only Agency, or the one holding the Creator in
     `X-Account-Id` (403 when that Creator is not the chatter's). A chatter
     linked to several Agencies that names no Creator gets `_merged`.
+    `ai_translation` is false unless `X-Account-Id` names a Creator whose
+    Translation switch is on (`accounts.translate_on`); `translate_on_send` also needs the
+    `TRANSLATE_ON_SEND` env (owner: AE only).
 
     ASSUMPTION: an owner session's `enforced` reports its Agency's switch
     (its own `pages` stay null), so the owner's screens can tell the state.
     Rung 5: one meaning of `enforced` for every session. Overturned if the
     owner's read should say false because owners are never checked.
     """
-    contexts = await agency_contexts(account_id=request.headers.get("x-account-id") or None)
+    account_id = request.headers.get("x-account-id") or None
+    contexts = await agency_contexts(account_id=account_id)
     async with get_session() as s:
         parts = [await _applied_in(s, ctx) for ctx in contexts]
-    return parts[0] if len(parts) == 1 else _merged(parts)
+    out = parts[0] if len(parts) == 1 else _merged(parts)
+    if not account_id or not account_registry.translate_on(account_id):
+        out["messaging"]["ai_translation"] = False
+    if out["messaging"]["ai_translation"] and translate_on_send_enabled():
+        out["messaging"]["translate_on_send"] = True
+    return out
 
 
 @router.get("/{tab}")

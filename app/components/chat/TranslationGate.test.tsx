@@ -28,7 +28,7 @@ import {
 import { baseProps, bubbleBox, msg } from "./messageListTestHarness";
 
 const STORAGE_KEY = "chatterly:translate-en";
-const TURNED_OFF = "Turned off by your organization";
+const TURNED_OFF = "Translation is off for this Creator";
 
 let aiTranslation = false;
 const applied = (): AppliedSettings => ({
@@ -109,14 +109,18 @@ describe("the Composer's \"Use translation\" switch", () => {
     expect(useTranslation).toHaveAttribute("aria-checked", "true");
   });
 
-  it("is never disabled for an owner session, whatever the Agency's switch says", async () => {
+  it("locks an owner session too while the Applied read says translation is off for the Creator in scope", async () => {
     session = "owner";
-    await renderComposer();
+    const { queryClient } = await renderComposer();
     const useTranslation = await openTranslate();
-    await settle();
-    expect(useTranslation).toBeEnabled();
+    await waitFor(() => expect(useTranslation).toBeDisabled());
+    expect(tooltipOf(useTranslation)).toBe(TURNED_OFF);
+    expect(relayGet.mock.calls.find(([p]) => p === "/admin/settings/applied")?.[1]?.accountId).toBe("acct-1");
+
+    aiTranslation = true;
+    await act(() => queryClient.invalidateQueries({ queryKey: APPLIED_SETTINGS_KEY }));
+    await waitFor(() => expect(useTranslation).toBeEnabled());
     expect(useTranslation).toHaveAttribute("aria-checked", "true");
-    expect(tooltipOf(useTranslation)).not.toBe(TURNED_OFF);
   });
 });
 

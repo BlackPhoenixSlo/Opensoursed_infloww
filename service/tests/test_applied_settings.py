@@ -2,13 +2,16 @@
 import _harness  # MUST be first: binds a throwaway temp DB (unset env falls back to PROD)
 
 _harness.bootstrap()
+_harness.reports_see_db_accounts()
 
 import asyncio  # noqa: E402
 import json  # noqa: E402
+import os  # noqa: E402
 from contextlib import contextmanager  # noqa: E402
 from datetime import datetime  # noqa: E402
 
 import _agency_fixtures as fx  # noqa: E402
+import accounts as account_registry  # noqa: E402
 import employees  # noqa: E402
 from db.engine import get_session  # noqa: E402
 from db.models import Employee, Transaction, UserSetting  # noqa: E402
@@ -62,6 +65,7 @@ DEFAULTS = {
 ROLES_OFF = {**DEFAULTS, "permissions": {**DEFAULTS["permissions"], "enforced": False}}
 CHATTER_DEFAULTS = {**ROLES_OFF, "permissions": {**ROLES_OFF["permissions"], "opt_in": [], "denied_actions": [], "denied_cards": []}}
 CHATTER_HIDDEN_CARDS = ["/#card-earnings", "/#card-employee-sales", "/#card-per-model"]
+NO_TRANSLATION = {"ai_translation": False}
 
 
 def _put(client, tab: str, blob: dict) -> None:
@@ -94,6 +98,17 @@ _put(OWNER_A, "roles", AGENCY_A_ROLES)
 _put(OWNER_B, "preferences", {"tz": "Asia/Tokyo"})
 _put(OWNER_B, "messaging", {"ai_translation": True})
 _put(OWNER_B, "roles", {"enforce": False})
+
+
+def _switch(client, creator: str, on: bool) -> None:
+    r = client.patch(f"/admin/accounts/{IDS[creator]}", json={"translate": on})
+    assert r.status_code == 200, f"PATCH translate {creator}: {r.status_code} {r.text}"
+
+
+for _creator in ("creator_a", "creator_b"):
+    account_registry.upsert_account(IDS[_creator], nickname=_creator)
+_switch(OWNER_A, "creator_a", True)
+_switch(OWNER_B, "creator_b", True)
 
 AGENCY_A_PREFS = {"tz": "Europe/Ljubljana", "report_tz": "America/New_York", "week_start": "sunday",
                   "hide_trial_popup": True}
@@ -137,8 +152,9 @@ def case_chatter_body_carries_no_roles_list_other_assignment_or_prompt():
 
 
 def case_never_saved_agency_reads_the_defaults_enforcement_on_and_roles_off_grants_every_page():
-    assert _applied(MASTER) == DEFAULTS
-    assert _applied(CHATTER_B) == {**CHATTER_DEFAULTS, "preferences": AGENCY_B_PREFS}
+    assert _applied(MASTER) == {**DEFAULTS, "messaging": NO_TRANSLATION}
+    assert _applied(CHATTER_B) == {**CHATTER_DEFAULTS, "preferences": AGENCY_B_PREFS, "messaging": NO_TRANSLATION}
+    assert _applied(CHATTER_B, "creator_b") == {**CHATTER_DEFAULTS, "preferences": AGENCY_B_PREFS}
 
 
 def case_master_reads_its_own_agency_even_naming_another_agencys_creator():
@@ -201,13 +217,14 @@ def case_two_agency_chatter_with_both_enforcing_gets_the_union_of_granted_pages(
     try:
         assert _applied(CHATTER_AB) == {
             "preferences": {"tz": None, "report_tz": None, "week_start": "monday", "hide_trial_popup": False},
-            "messaging": {"ai_translation": True},
+            "messaging": NO_TRANSLATION,
             "permissions": {"enforced": True,
                             "pages": ["/analytics/employee-reports", "/messages-pro"],
                             "scope": "self", "opt_in": [], "denied_actions": [], "denied_cards": []},
             "flags": FLAGS_DEFAULT,
             "reports": NO_LAYOUT,
         }
+        assert _applied(CHATTER_AB, "creator_a")["messaging"] == {"ai_translation": True}
         assert _applied(CHATTER_AB, "creator_b")["permissions"] == {
             "enforced": True, "pages": ["/analytics/employee-reports"], "scope": "all", "opt_in": [], "denied_actions": [], "denied_cards": []}
     finally:
@@ -240,7 +257,7 @@ def case_enforcement_off_grants_every_page_whatever_the_role():
 
 def case_another_agencys_session_never_sees_this_agencys_values():
     body = _applied(OWNER_B)
-    assert body == {**ROLES_OFF, "preferences": AGENCY_B_PREFS}, body
+    assert body == {**ROLES_OFF, "preferences": AGENCY_B_PREFS, "messaging": NO_TRANSLATION}, body
     assert "Ljubljana" not in json.dumps(body)
     r = CHATTER_B.get(APPLIED, headers={"X-Account-Id": IDS["creator_a"]})
     assert r.status_code == 403, f"{r.status_code} {r.text}"
@@ -254,7 +271,7 @@ def case_a_stored_invalid_field_reads_as_its_default():
     fx.store_blob(IDS["agency_b_owner"], "messaging", {"ai_translation": "no"})
     fx.store_blob(IDS["agency_b_owner"], "roles", {"enforce": "yes"})
     try:
-        assert _applied(OWNER_B) == {
+        assert _applied(OWNER_B, "creator_b") == {
             "preferences": {"tz": None, "report_tz": "Asia/Tokyo", "week_start": "monday", "hide_trial_popup": False},
             "messaging": {"ai_translation": True},
             "permissions": {"enforced": True, "pages": None, "scope": "all", "opt_in": ALL_OPT_IN, "denied_actions": [], "denied_cards": []},
@@ -404,6 +421,8 @@ def case_full_iso_bounds_are_unchanged_by_the_report_zone():
 
 TRANSLATE = "/admin/translate"
 TURNED_OFF = {"detail": "Turned off by your organization"}
+CREATOR_OFF = {"detail": "Translation is off for this Creator"}
+NOT_YOURS = {"detail": "not your account"}
 _provider_calls: list[str] = []
 
 
@@ -435,25 +454,36 @@ def _translated(r, text: str) -> None:
     assert r.json() == {"results": [{"text": f"EN:{text}", "lang": "es"}]}, r.text
 
 
-def _refused(r) -> None:
-    assert (r.status_code, r.json()) == (403, TURNED_OFF), f"{r.status_code} {r.text}"
+def _refused(r, detail: dict = TURNED_OFF) -> None:
+    assert (r.status_code, r.json()) == (403, detail), f"{r.status_code} {r.text}"
     assert _provider_calls == [], _provider_calls
 
 
+def case_translate_on_send_needs_the_host_env():
+    os.environ.pop("TRANSLATE_ON_SEND", None)
+    assert _applied(OWNER_B, "creator_b")["messaging"] == {"ai_translation": True}
+    os.environ["TRANSLATE_ON_SEND"] = "1"
+    try:
+        assert _applied(OWNER_B, "creator_b")["messaging"] == {"ai_translation": True, "translate_on_send": True}
+        assert _applied(OWNER_B)["messaging"] == {"ai_translation": False}
+    finally:
+        os.environ.pop("TRANSLATE_ON_SEND", None)
+
+
 def case_translate_refuses_a_chatter_while_its_agency_has_ai_translation_off():
-    _refused(_translate(CHATTER_A, "gate hola uno"))
+    _refused(_translate(CHATTER_A, "gate hola uno"), CREATOR_OFF)
     _refused(_translate(CHATTER_A, "gate hola dos", "creator_a"))
 
 
-def case_translate_never_refuses_an_owner():
-    _translated(_translate(OWNER_A, "gate hola tres"), "gate hola tres")
+def case_translate_allows_an_owner_whatever_its_agency_switch_once_the_creator_switch_is_on():
+    _refused(_translate(OWNER_A, "gate hola tres"), CREATOR_OFF)
     _translated(_translate(OWNER_A, "gate hola cuatro", "creator_a"), "gate hola cuatro")
 
 
 def case_translate_allows_the_chatter_again_once_ai_translation_is_back_on():
     _put(OWNER_A, "messaging", {"ai_translation": True, "prompt": PROMPT})
     try:
-        _translated(_translate(CHATTER_A, "gate hola cinco"), "gate hola cinco")
+        _translated(_translate(CHATTER_A, "gate hola cinco", "creator_a"), "gate hola cinco")
     finally:
         _put(OWNER_A, "messaging", {"ai_translation": False, "prompt": PROMPT})
 
@@ -466,9 +496,9 @@ def case_translate_allows_a_chatter_whose_agency_never_stored_messaging_or_the_k
                 await s.delete(row)
     asyncio.run(_drop_messaging_blob())
     try:
-        _translated(_translate(CHATTER_B, "gate hola seis"), "gate hola seis")
+        _translated(_translate(CHATTER_B, "gate hola seis", "creator_b"), "gate hola seis")
         fx.store_blob(IDS["agency_b_owner"], "messaging", {"prompt": PROMPT})
-        _translated(_translate(CHATTER_B, "gate hola siete"), "gate hola siete")
+        _translated(_translate(CHATTER_B, "gate hola siete", "creator_b"), "gate hola siete")
     finally:
         _put(OWNER_B, "messaging", {"ai_translation": True})
 
@@ -477,7 +507,55 @@ def case_translate_follows_the_creator_in_scope_for_a_two_agency_chatter():
     with _roles_not_enforced():
         _refused(_translate(CHATTER_AB, "gate hola ocho", "creator_a"))
         _translated(_translate(CHATTER_AB, "gate hola nueve", "creator_b"), "gate hola nueve")
-        _refused(_translate(CHATTER_AB, "gate hola diez"))
+        _refused(_translate(CHATTER_AB, "gate hola diez"), CREATOR_OFF)
+
+
+def case_creator_switch_off_refuses_owner_and_chatter_and_applied_reads_false():
+    _switch(OWNER_B, "creator_b", False)
+    try:
+        _refused(_translate(OWNER_B, "gate hola once", "creator_b"), CREATOR_OFF)
+        _refused(_translate(CHATTER_B, "gate hola doce", "creator_b"), CREATOR_OFF)
+        assert _applied(OWNER_B, "creator_b")["messaging"] == NO_TRANSLATION
+        assert _applied(CHATTER_B, "creator_b")["messaging"] == NO_TRANSLATION
+    finally:
+        _switch(OWNER_B, "creator_b", True)
+    _translated(_translate(OWNER_B, "gate hola trece", "creator_b"), "gate hola trece")
+    assert _applied(OWNER_B, "creator_b")["messaging"] == {"ai_translation": True}
+
+
+def case_translate_refuses_another_agencys_creator_even_with_its_switch_on():
+    _refused(_translate(OWNER_B, "gate hola catorce", "creator_a"), NOT_YOURS)
+    r = _translate(CHATTER_B, "gate hola quince", "creator_a")
+    assert r.status_code == 403 and _provider_calls == [], f"{r.status_code} {r.text}"
+    with _patched_provider():
+        r = OWNER_B.post(TRANSLATE, json={"texts": ["gate hola dieciseis"]}, headers={"X-Account-Id": "9999999"})
+    assert r.status_code == 403 and _provider_calls == [], f"{r.status_code} {r.text}"
+
+
+def case_chatter_patch_cannot_flip_the_creator_switch():
+    r = CHATTER_B.patch(f"/admin/accounts/{IDS['creator_b']}", json={"translate": False})
+    assert r.status_code == 200, f"{r.status_code} {r.text}"
+    assert account_registry.translate_on(IDS["creator_b"])
+
+
+def case_upsert_without_translate_keeps_the_stored_switch():
+    account_registry.upsert_account(IDS["creator_b"], nickname="creator_b")
+    assert account_registry.translate_on(IDS["creator_b"])
+    r = OWNER_B.patch(f"/admin/accounts/{IDS['creator_b']}", json={"color": "#123456"})
+    assert r.status_code == 200, r.text
+    assert account_registry.translate_on(IDS["creator_b"])
+
+
+def case_accounts_list_exposes_the_switch_as_a_bool():
+    _switch(OWNER_B, "creator_b", False)
+    try:
+        assert "translate" not in account_registry.load_meta(IDS["creator_b"])
+        r = OWNER_B.get("/admin/accounts")
+        assert r.status_code == 200, r.text
+        rows = r.json()["accounts"]
+        assert {row["id"]: row["translate"] for row in rows} == {IDS["creator_b"]: False}, rows
+    finally:
+        _switch(OWNER_B, "creator_b", True)
 
 
 _harness.run()

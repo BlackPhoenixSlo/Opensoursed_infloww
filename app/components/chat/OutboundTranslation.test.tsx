@@ -9,7 +9,7 @@ vi.mock("./VaultPicker", async () =>
 
 import { fanLanguageKey } from "@/lib/fanLanguage";
 import { resetSendGapForTests } from "@/lib/sendGuards";
-import { relayPost, renderComposer, resetComposerHarness } from "./composerTestHarness";
+import { relayPost, renderComposer, resetComposerHarness, translationReadyClient } from "./composerTestHarness";
 
 const FAN = 200000001;
 const textbox = () => screen.getByPlaceholderText('Press "/" + keyword to quickly search scripts') as HTMLTextAreaElement;
@@ -34,7 +34,7 @@ afterEach(() => {
 describe("OutboundTranslation", () => {
   it("Alt+T opens the strip; the Fan's language is kept and the draft is translated into it; Use translation replaces the draft", async () => {
     const user = userEvent.setup();
-    await renderComposer({ fanId: FAN });
+    await renderComposer({ fanId: FAN }, translationReadyClient());
     expect(strip()).toBeNull();
 
     await user.click(textbox());
@@ -52,7 +52,7 @@ describe("OutboundTranslation", () => {
 
     cleanup();
     await renderComposer({ fanId: FAN });
-    expect(strip()).not.toBeNull();
+    await waitFor(() => expect(strip()).not.toBeNull());
   });
 
   it("Send translation and Ctrl+Enter send the translation in place of the draft", async () => {

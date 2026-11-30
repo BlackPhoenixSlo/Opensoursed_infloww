@@ -8,7 +8,7 @@ import type { QueryClient } from "@tanstack/react-query";
 import type * as RelayModule from "@/lib/relay";
 import type { RelayContext, VaultMedia } from "@/lib/relay";
 import { resetSendGapForTests } from "@/lib/sendGuards";
-import { renderWithProviders } from "@/test-utils";
+import { makeTestQueryClient, renderWithProviders } from "@/test-utils";
 import type { ComposerApi, ComposerProps, SendArgs } from "./Composer";
 import { clearRefusedOffers } from "./refusedOffers";
 
@@ -26,6 +26,7 @@ export const relayGet = vi.fn((
 ): Promise<any> => {
   const hit = routes.find((r) => path.includes(r.match));
   if (hit) return Promise.resolve(hit.reply(path, _ctx));
+  if (path.includes("/admin/settings/applied")) return Promise.resolve({ messaging: { ai_translation: true, translate_on_send: true } });
   if (path.includes("/admin/vault/fan-history")) return Promise.resolve({ by_media: {} });
   if (path.includes("/admin/saved-replies")) return Promise.resolve({ list: [] });
   if (path.includes("/messages/templates")) return Promise.resolve([]);
@@ -33,6 +34,12 @@ export const relayGet = vi.fn((
   if (path.includes("/giphy/proxy/gifs/")) return Promise.resolve({ data: [] });
   return Promise.resolve({});
 });
+export function translationReadyClient(): QueryClient {
+  const qc = makeTestQueryClient();
+  qc.setQueryDefaults(["applied-settings"], { initialData: { messaging: { ai_translation: true, translate_on_send: true } } });
+  return qc;
+}
+
 export const relayPost = vi.fn((_path: string, _body?: unknown, _ctx?: RelayContext): Promise<any> => Promise.resolve({}));
 
 export function mockRelayModule(actual: typeof RelayModule) {

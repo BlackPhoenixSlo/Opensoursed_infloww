@@ -10,7 +10,8 @@ from pydantic import BaseModel
 from sqlalchemy import func, select
 
 import llm_client
-from auth import assert_account_owned, clamp_account_filter
+from auth import assert_account_owned
+from stats_window import report_scope_ids
 from automations import _customs
 from customs_decide import (
     _Msg, _whole_messages, blast_counts, brief_msgs, brief_skip_reason, is_his_line,
@@ -54,7 +55,7 @@ def _chat_href(account_id: str, fan_id: int, msg_id) -> str:
 @router.get("/admin/customs")
 async def list_customs(account_id: str | None = Query(None)) -> dict[str, Any]:
     """Every fan owed a custom. `account_id` optional — omit for the whole roster."""
-    allowed = clamp_account_filter(account_id)
+    allowed, _ = await report_scope_ids(account_id)
 
     async with get_session() as s:
         q = select(Fan.account_id, Fan.fan_id, Fan.customs_owed_at,

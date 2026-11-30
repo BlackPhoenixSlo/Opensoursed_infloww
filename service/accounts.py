@@ -211,6 +211,7 @@ def list_accounts(include_watchers: bool = False) -> list[dict[str, Any]]:
         meta["has_session"] = _has_session(adir)
         meta.setdefault("platform", "onlyfans")
         meta.setdefault("name", None)
+        meta["translate"] = meta.get("translate") is True
         out.append(meta)
     out.sort(key=lambda m: m.get("last_used_at") or "", reverse=True)
     return out
@@ -252,7 +253,8 @@ def upsert_account(account_id: str, *,
                    color: str | None = None,
                    platform: str | None = None,
                    name: str | None = None,
-                   role: str | None = None) -> dict[str, Any]:
+                   role: str | None = None,
+                   translate: bool | None = None) -> dict[str, Any]:
     import platforms
     existing = load_meta(account_id) or {}
     meta = {
@@ -268,9 +270,16 @@ def upsert_account(account_id: str, *,
     kept_role = existing.get("role") if role is None else role
     if kept_role:
         meta["role"] = kept_role
+    kept_translate = existing.get("translate") is True if translate is None else translate
+    if kept_translate:
+        meta["translate"] = True
     meta["platform"] = platforms.require(meta["platform"]).key
     save_meta(account_id, meta)
     return meta
+
+
+def translate_on(account_id: str) -> bool:
+    return (load_meta(account_id) or {}).get("translate") is True
 
 
 def get_platform(account_id: str) -> str:
@@ -282,8 +291,16 @@ class PlatformCollision(Exception):
     pass
 
 
+class PurgePending(PlatformCollision):
+    pass
+
+
 def ensure_platform(account_id: str, key: str) -> None:
     import platforms
+    from db import account_purge
+    if account_purge.pending(account_id):
+        raise PurgePending(f"account {account_id} was just removed and its data is still being cleared; "
+                           "add it again in a few minutes")
     wanted = platforms.require(key)
     meta = load_meta(account_id)
     meta_platform = platforms.get(meta.get("platform")) if meta is not None else None

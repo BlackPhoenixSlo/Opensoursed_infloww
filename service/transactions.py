@@ -14,7 +14,8 @@ from attribution_backfill import TRACKED_STATUSES
 from db.engine import get_session
 from db.models import Employee, Fan, Message, Transaction
 from stats import _parse_date
-from auth import assert_employee_filter_owned, clamp_account_filter
+from auth import assert_employee_filter_owned
+from stats_window import report_scope_ids
 
 
 log = logging.getLogger("of-relay.transactions")
@@ -66,7 +67,7 @@ async def tips_list(
         raise HTTPException(status_code=400, detail="`from` and `to` are required")
     start = _parse_date(from_, field="from")
     end = _parse_date(to, field="to")
-    account_ids = clamp_account_filter(account_id)
+    account_ids, _ = await report_scope_ids(account_id)
     # Cross-employee leak guard: an arbitrary employee_id must not pull tips attributed to someone the caller cannot read.
     await assert_employee_filter_owned(employee_id)
 
@@ -210,7 +211,7 @@ async def top_tippers(
         raise HTTPException(status_code=400, detail="`from` and `to` are required")
     start = _parse_date(from_, field="from")
     end = _parse_date(to, field="to")
-    account_ids = clamp_account_filter(account_id)
+    account_ids, _ = await report_scope_ids(account_id)
 
     emp_filter: int | None = None
     if employee_id is not None:

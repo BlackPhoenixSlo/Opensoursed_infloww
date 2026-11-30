@@ -108,6 +108,7 @@ JOBS = {
     "push-send": ("cell_local", "none", "prunes sent push rows on this Relay"),
     "persist-worker": ("cell_local", "none", "drains this Relay's inbound event queue"),
     "vault-sweep": ("cell_local", "none", "vault spool sweep on this Relay"),
+    "account-purge-resume": ("cell_local", "db", "finishes this Relay's pending removed-Creator purges (account_purges)"),
     "runtime-switches-load": ("cell_local", "none", "loads runtime switches into this process"),
     "tracking-click-classify": ("cell_local", "none", "classifies this DB's old tracking clicks"),
     "storyboard-evictor": ("cell_local", "none", "file cache eviction"),

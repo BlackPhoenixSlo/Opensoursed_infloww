@@ -28,6 +28,7 @@ import vault_cache
 from audit_log import credential_write
 from auth import assert_account_owned, require_actor_account_ids
 from chatters import get_request_chatter as _get_request_chatter
+from db import account_purge
 from relay_host import assemble_chats_page as _assemble_chats_page
 from relay_host import chats_window_fetched_at as _chats_window_fetched_at
 from relay_host import get_request_user as _get_request_user
@@ -683,13 +684,14 @@ def admin_accounts_activate(body: _ActivateBody = Body(...)) -> dict[str, Any]:
 class _AccountUpdateBody(BaseModel):
     nickname: str | None = None
     color: str | None = None
+    translate: bool | None = None
 
 
 @router.patch("/admin/accounts/{account_id}")
 def admin_accounts_update(account_id: str, body: _AccountUpdateBody = Body(...)) -> dict[str, Any]:
-    """Rename / recolor. Doesn't touch sessions.
+    """Rename / recolor / Translation switch. Doesn't touch sessions.
 
-    A chatter principal may ONLY recolor — `nickname` is owner management. For
+    A chatter principal may ONLY recolor — `nickname` and `translate` are owner management. For
     a chatter every field except `color` is forced to None so a crafted body
     can't rename. Owners and unauthed internal
     callers (curl/setup flows) keep the full field set. The chatter-allowed-admin
@@ -698,13 +700,14 @@ def admin_accounts_update(account_id: str, body: _AccountUpdateBody = Body(...))
         raise HTTPException(status_code=404, detail=f"unknown account {account_id!r}")
     # Assert ownership here: the isolation middleware only checks numeric path segments.
     assert_account_owned(account_id)
-    nickname = body.nickname
+    nickname, translate = body.nickname, body.translate
     if _get_request_user() is None and _get_request_chatter() is not None:
-        nickname = None
+        nickname = translate = None
     meta = account_registry.upsert_account(
         account_id,
         nickname=nickname,
         color=body.color,
+        translate=translate,
     )
     _kick_db_sync(f"accounts-update-{account_id}")
     return {"ok": True, "account": meta}
@@ -733,8 +736,10 @@ async def admin_accounts_remove(account_id: str) -> dict[str, Any]:
             await notifications_api.drop_pinned(account_id)
         except Exception as e:  # noqa: BLE001
             log.warning("notifications: drop-pinned-on-delete failed for %s: %s", account_id, e)
+        await account_purge.mark(account_id)
         ok = account_registry.delete_account(account_id)
     _kick_db_sync(f"accounts-delete-{account_id}")
+    _spawn_bg(account_purge.purge_account(account_id), f"account-purge:{account_id}")
     return {"ok": ok}
 
 

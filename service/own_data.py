@@ -19,6 +19,7 @@ TABLES = {
     "account_health": ("",
         "",
         "account_id session_dead_at session_dead_reason last_probe_at deactivated_at"),
+    "account_purges": ("", "", "account_id requested_at"),
     "accounts": ("",
         "id nickname color proxy_label is_active_default created_at last_used_at",
         "x_of_rev static_param user_agent"),

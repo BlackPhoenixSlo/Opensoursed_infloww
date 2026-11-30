@@ -7,7 +7,7 @@ vi.mock("@/lib/relay", async (orig) =>
 
 import { renderWithProviders } from "@/test-utils";
 import { MP } from "@/lib/messagesPro";
-import { relayGet, relayPost } from "./composerTestHarness";
+import { relayGet, relayPost, translationReadyClient } from "./composerTestHarness";
 import { baseProps, bubbleBox, msg, timeRow, type SeedMsg } from "./messageListTestHarness";
 import { dateDividerLabel, MessageList, messageRuns, newestReadPointer } from "@/components/chat/MessageList";
 import { withdrawnLines } from "@/lib/withdrawnLines";
@@ -490,6 +490,7 @@ describe("MessageList Bubble action row", () => {
     const set = msg({ id: 72, text: "liked and pinned", fromUser: { id: 42 }, isLiked: true, isPinned: true });
     const { container } = renderWithProviders(
       <MessageList {...baseProps} messages={[plain, set]} ownerUserId={555} {...h} />,
+      translationReadyClient(),
     );
     const row = actionsOf(container, 70)!;
     expect(names(row, "button")).toEqual(["Pin", "Reply", "Like", "Translate"]);
@@ -519,6 +520,7 @@ describe("MessageList Bubble action row", () => {
     const tip = msg({ id: 73, text: "a tip for you", fromUser: { id: 42 }, isTip: true });
     const { container } = renderWithProviders(
       <MessageList {...baseProps} messages={[tip]} ownerUserId={555} {...h} />,
+      translationReadyClient(),
     );
     const row = actionsOf(container, 73)!;
     expect(names(row, "button")).toEqual(["Pin", "Reply", "Like", "Translate"]);
@@ -531,6 +533,7 @@ describe("MessageList Bubble action row", () => {
     const ours = msg({ id: 71, text: "ours", fromUser: { id: 555 } });
     const { container } = renderWithProviders(
       <MessageList {...baseProps} messages={[ours]} ownerUserId={555} {...h} />,
+      translationReadyClient(),
     );
     const row = actionsOf(container, 71)!;
     expect(names(row, "button")).toEqual(["Translate", "More message actions"]);
@@ -561,6 +564,7 @@ describe("MessageList Bubble action row", () => {
       <MessageList {...baseProps} ownerUserId={555} onTogglePin={() => {}} messages={[
         msg({ id: 74, text: "ours pinned", fromUser: { id: 555 }, isPinned: true }),
       ]} />,
+      translationReadyClient(),
     );
     const row = actionsOf(container, 74)!;
     fireEvent.click(within(row).getByRole("button", { name: "More message actions" }));
@@ -568,6 +572,7 @@ describe("MessageList Bubble action row", () => {
     cleanup();
     const bare = renderWithProviders(
       <MessageList {...baseProps} ownerUserId={555} messages={[msg({ id: 75, text: "ours", fromUser: { id: 555 } })]} />,
+      translationReadyClient(),
     );
     const bareRow = actionsOf(bare.container, 75)!;
     expect(names(bareRow, "button")).toEqual(["Translate", "More message actions"]);
@@ -639,6 +644,7 @@ describe("MessageList Bubble action row", () => {
         msg({ id: 77, text: "buenos días, <b>amor</b>", fromUser: { id: 42 } }),
         msg({ id: 78, text: "another one", fromUser: { id: 42 } }),
       ]} />,
+      translationReadyClient(),
     );
     const row = actionsOf(container, 77)!;
     const translate = within(row).getByRole("button", { name: "Translate" });
@@ -666,6 +672,7 @@ describe("MessageList Bubble action row", () => {
         msg({ id: 79, text: "nicht übersetzbar", fromUser: { id: 42 } }),
         msg({ id: 80, text: "", fromUser: { id: 42 }, media: [{ id: 1, type: "photo", files: { thumb: { url: "https://cdn/p.jpg" } } }] }),
       ]} />,
+      translationReadyClient(),
     );
     const row = actionsOf(container, 79)!;
     fireEvent.click(within(row).getByRole("button", { name: "Translate" }));

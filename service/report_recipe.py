@@ -210,6 +210,9 @@ async def table(ctx: AgencyContext, raw: Any, *, now: datetime | None = None) ->
                                  refuse_co_owned=rd.CATALOGUE[recipe.dataset].refuses_co_owned)
     if ids is None:
         raise RecipeError({"creators": err})
+    import transaction_ingest
+    live = set(await transaction_ingest.live_account_ids())
+    ids = [a for a in ids if a in live]
     if foreign := [e for e in recipe.employees if e not in ag.employees]:
         raise RecipeError({"employees": f"not one of your Employees: {foreign[0]}"})
     frm, to = days

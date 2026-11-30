@@ -12,7 +12,7 @@ const ACCOUNTS = [
 ];
 vi.mock("@/hooks/useAccounts", () => ({
   useAccounts: () => ({ isPending: false, data: { accounts: ACCOUNTS } }),
-  useActiveAccounts: () => ACCOUNTS,
+  useReportAccounts: () => ACCOUNTS,
 }));
 const prefs = vi.hoisted(() => ({ reportTz: "UTC" as string | null }));
 vi.mock("@/lib/appliedSettings", () => ({

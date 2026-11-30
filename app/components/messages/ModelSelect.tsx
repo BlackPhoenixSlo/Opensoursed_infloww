@@ -3,11 +3,11 @@
 
 import { useEffect, useState } from "react";
 
-import { useActiveAccounts } from "@/hooks/useAccounts";
+import { useReportAccounts } from "@/hooks/useAccounts";
 import type { AccountMeta } from "@/lib/relay";
 
 export function usePickedModel() {
-  const accounts = useActiveAccounts();
+  const accounts = useReportAccounts();
   const [accountId, setAccountId] = useState<string | null>(null);
 
   useEffect(() => {

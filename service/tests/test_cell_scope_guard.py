@@ -40,6 +40,7 @@ import cell_scope_scan as scan  # noqa: E402
 
 account_registry.list_accounts = lambda include_watchers=False: [
     {"id": a, "platform": "onlyfans", "has_session": True} for a in (OWNED, STRAY)]
+account_registry.translate_on = lambda account_id: account_id == OWNED
 accounts_admin_api._get_request_user = lambda: SimpleNamespace(user_id="u1", account_ids={OWNED, STRAY})
 _DOC = json.loads(scan.SCOPE.read_text())
 

@@ -130,7 +130,7 @@ Per-Relay tools. Perf log upload names several Creators: a down Cell's Creators 
 
 Say "yes, Release 1 features signed" in the build chat.
 We record your name, the date and the table's fingerprint
-(short form: `189d61fb6eb8dd62`).
+(short form: `8e7b9920b943724c`).
 Any change to the table needs a new yes.
 
 ## What is in each part
@@ -411,7 +411,7 @@ Generated from `service/cell_features.json` by
 
 </details>
 
-<details><summary>Connect a Creator (sessions) (partial; 13 routes, 2 jobs)</summary>
+<details><summary>Connect a Creator (sessions) (partial; 13 routes, 3 jobs)</summary>
 
 - `DELETE /admin/accounts/{account_id}`
 - `DELETE /api/of/v2/sessions`
@@ -426,6 +426,7 @@ Generated from `service/cell_features.json` by
 - `POST /api/cell/reservations/handoff`
 - `POST /api/of/live-window/session`
 - `POST /fleet/reservations`
+- `account-purge-resume`
 - `pump-supervisor`
 - `reservation-activation-retry`
 

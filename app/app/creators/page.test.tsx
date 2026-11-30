@@ -9,7 +9,9 @@ vi.mock("@/lib/relay", async (importOriginal) => ({
   relay: { get: vi.fn(), post: vi.fn(), put: vi.fn(), patch: vi.fn(), delete: vi.fn() },
 }));
 let me: { is_admin?: boolean } | null;
-vi.mock("@/contexts/UserContext", () => ({ useUser: () => ({ user: me, loading: false }) }));
+vi.mock("@/contexts/UserContext", () => ({
+  useUser: () => ({ user: me, loading: false }), useOptionalUser: () => ({ user: me, loading: false }),
+}));
 vi.mock("next/navigation", () => ({
   useRouter: () => ({ push: vi.fn(), replace: vi.fn(), back: vi.fn(), forward: vi.fn(), prefetch: vi.fn() }),
   usePathname: () => "/",
@@ -92,6 +94,7 @@ describe("/creators — the creator table leads", () => {
       "Account",
       "Creator ID",
       "Employees",
+      "Translation",
       "Connectivity status",
       "Action",
     ]);

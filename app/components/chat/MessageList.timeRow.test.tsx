@@ -8,6 +8,7 @@ import { renderWithProviders } from "@/test-utils";
 import { MP } from "@/lib/messagesPro";
 import { MessageList } from "@/components/chat/MessageList";
 import { baseProps, bubbleBox, msg, timeRow } from "./messageListTestHarness";
+import { translationReadyClient } from "./composerTestHarness";
 
 const line = (c: HTMLElement, id: number) => bubbleBox(c, id).parentElement!.parentElement!;
 
@@ -69,6 +70,7 @@ describe("MessageList Part C: bubble shape, run stacking and the time row", () =
         msg({ id: 102, text: "fan 102", fromUser: { id: 42 }, createdAt: at(41, 5) }),
         msg({ id: 103, text: "ours 103", fromUser: { id: 555 }, createdAt: at(42, 0) }),
       ]} />,
+      translationReadyClient(),
     );
     for (const id of [101, 102, 103]) expect(bubbleBox(container, id).className).toContain(MP.messageList.bubble);
     expect(bubbleBox(container, 102).className).toContain(MP.messageList.bubbleTailIn);

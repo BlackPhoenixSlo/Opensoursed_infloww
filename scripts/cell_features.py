@@ -130,7 +130,7 @@ RULES: list[tuple[str, str | None, str, list[str], list[str], list[str]]] = [
      "(platform not admitted) are refused in Cell mode.",
      ["/admin/session", "/admin/reload-session", "/admin/accounts", "/api/of/v2/sessions", "/api/of/live-window",
       "POST /fleet/reservations", "POST /api/cell/reservations/handoff"],
-     ["pump-supervisor", "reservation-activation-retry"], []),
+     ["pump-supervisor", "reservation-activation-retry", "account-purge-resume"], []),
     ("Chat with a fan", None, "Works per Creator, as today.",
      ["/api/of/v2/chats", "/api/of/v2/messages/{message_id}", "/admin/messages/{account_id}", "/admin/screens/chat",
       "/admin/fans", "/api/of/v2/giphy", "/api/of/v2/labels", "/api/of/v2/automation-restrict",

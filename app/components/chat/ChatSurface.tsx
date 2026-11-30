@@ -109,6 +109,7 @@ export function ChatSurface({
   const [quoted, setQuoted] = useState<QuotedReply | null>(null);
   const [searchOpen, setSearchOpen] = useState(false);
   const [pinnedOpen, setPinnedOpen] = useState(false);
+  const [detectedLanguage, setDetectedLanguage] = useState<string | null>(null);
   const composerApiRef = useRef<ComposerApi | null>(null);
   const threadRef = useRef<HTMLDivElement>(null);
   useSwipe(threadRef, {
@@ -518,6 +519,7 @@ export function ChatSurface({
         currentEmployeeName={currentEmployee?.display_name ?? null}
         fanAvatar={proxyImage(chat.withUser.avatar || profile?.avatar || null, accountId) || null}
         creatorAvatar={proxyImage(meQ.data?.avatar ?? null, accountId) || null}
+        onFanLanguage={setDetectedLanguage}
       />
 
       {unsend.dialog}
@@ -543,6 +545,7 @@ export function ChatSurface({
         onAdvance={onAdvance}
         onHoldChange={onHoldChange}
         enterAdvances={enterAdvances}
+        detectedLanguage={detectedLanguage}
         onSend={async (args) => {
           // Before the OF call so the panel closes even if the send errors.
           setPinnedOpen(false);

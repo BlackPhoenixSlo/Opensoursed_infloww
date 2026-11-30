@@ -2,6 +2,7 @@
 
 
 import { useEffect, useEffectEvent, useLayoutEffect, useReducer, useRef, useState } from "react";
+import { useQueryClient } from "@tanstack/react-query";
 
 import { cn } from "@/lib/utils";
 import { MP } from "@/lib/messagesPro";
@@ -37,7 +38,10 @@ import {
 } from "./composerDraft";
 import { gifPlan, scheduledToast } from "./composerSubmit";
 import { ComposerToolbar } from "./ComposerToolbar";
-import { OutboundTranslationStrip, outboundTranslationKey, useOutboundTranslation } from "./OutboundTranslation";
+import { OutboundTranslationStrip, outboundTranslationKey, translateForSend, useOutboundTranslation } from "./OutboundTranslation";
+import { autoTarget, sendPlan, TRANSLATE_MAX, type OutboundSendStatus, type SubmitOpts } from "./outboundSend";
+import { languageName, useSendTranslated } from "@/lib/fanLanguage";
+import { useTranslateOnSend } from "@/lib/appliedSettings";
 import { FreePreviews, PpvRow, toLocalInput } from "./PpvRow";
 import { PpvTiles } from "./PpvTiles";
 import {
@@ -83,13 +87,16 @@ export interface ComposerProps {
   onAdvance?: (dir: 1 | -1) => void;
   onHoldChange?: (held: boolean) => void;
   enterAdvances?: boolean;
+  detectedLanguage?: string | null;
 }
+
+const IDLE: OutboundSendStatus = { kind: "idle" };
 
 export function Composer({
   accountId, fanId, fanSpokeLastAt = null, fanName = null, onSend, disabled, inflight = 0, placeholder,
   canSend: chatCanSend = true, cannotSendReason,
   quoted, onClearQuoted,
-  composerApiRef, onAdvance, onHoldChange, enterAdvances,
+  composerApiRef, onAdvance, onHoldChange, enterAdvances, detectedLanguage = null,
 }: ComposerProps) {
   const [text, setText] = useChatDraft(accountId, fanId);
   const [slashClosedFor, setSlashClosedFor] = useState<string | null>(null);
@@ -129,8 +136,12 @@ export function Composer({
 
   const uploads = useComposerUploads(accountId, (media) => act({ type: "uploaded", media }));
   const fullDraft = { text, draft, uploadChips: uploads.chips.length };
+  const submitRef = useRef<(opts?: SubmitOpts) => Promise<void>>(async () => {});
+  const scopeRef = useRef({ accountId, fanId });
   useLayoutEffect(() => {
     latestRef.current = fullDraft;
+    submitRef.current = submit;
+    scopeRef.current = { accountId, fanId };
   });
   const uploadDisabled = !!disabled || !accountId;
   const sendCtx = {
@@ -138,6 +149,13 @@ export function Composer({
   };
   const view = composerView(draft, { ...sendCtx, uploadChips: uploads.chips.length });
   const outbound = useOutboundTranslation(accountId, fanId, text);
+  const qc = useQueryClient();
+  const [sendTranslated] = useSendTranslated(accountId);
+  const onSendAllowed = useTranslateOnSend(accountId);
+  const target = autoTarget({ on: sendTranslated, allowed: outbound.available && onSendAllowed, language: outbound.target ?? detectedLanguage });
+  const [outSend, setOutSend] = useState<OutboundSendStatus>(IDLE);
+  const translating = outSend.kind === "translating";
+  const sendLock = useRef(false);
   const sensitiveHits = useSensitiveHits(`${text}\n${outbound.translated ?? ""}`, accountId);
 
   const reorder = useReorder(attached, (next) => act({ type: "reorder", attached: next }), (m) => m.id);
@@ -168,10 +186,15 @@ export function Composer({
     if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
   }, []);
 
-  async function submit(opts?: { delayMinutes?: number; text?: string; advance?: boolean }) {
+  async function submit(opts?: SubmitOpts) {
+    if (sendLock.current) return;
     const body = (opts?.text ?? text).trim();
     const now = Date.now();
     if (!canSend(draft, { ...sendCtx, text: body, now })) return;
+    const plan = sendPlan({ target, text: body, opts });
+    if (plan.kind === "blocked") return setOutSend({ kind: "too-long", draft: body, opts: opts ?? {} });
+    if (plan.kind === "translate") return translateThenSend(plan.target, body, opts ?? {});
+    setOutSend((s) => (s.kind === "idle" ? s : IDLE));
     const args = buildSendArgs(draft, {
       text: body, delayMinutes: opts?.delayMinutes, now, plainOnly: !allowRich || opts?.text !== undefined,
     });
@@ -224,6 +247,29 @@ export function Composer({
     } else {
       await sendGifs();
     }
+  }
+
+  async function translateThenSend(to: string, body: string, opts: SubmitOpts) {
+    sendLock.current = true;
+    setOutSend({ kind: "translating" });
+    let translated: string | null = null;
+    try {
+      translated = await translateForSend(qc, accountId, to, body);
+    } catch {
+      translated = null;
+    } finally {
+      sendLock.current = false;
+    }
+    const live = latestRef.current;
+    if (!live) return;
+    const scope = scopeRef.current;
+    if (live.text !== text || live.draft !== draft || scope.accountId !== accountId || scope.fanId !== fanId) {
+      setOutSend(IDLE);
+      return;
+    }
+    if (!translated) return setOutSend({ kind: "failed", draft: body, opts });
+    setOutSend(IDLE);
+    await submitRef.current({ ...opts, text: translated });
   }
 
   useLayoutEffect(() => {
@@ -363,6 +409,12 @@ export function Composer({
     setTimeout(focusInput, 0);
   }
 
+  const canSendNow = view.canSend && !translating;
+  const verb = view.scheduling ? "Schedule" : "Send";
+  const sendingIn = text.trim() ? target : null;
+  const sendLabel = translating ? "Translating…" : sendingIn ? `${verb} in ${languageName(sendingIn)}` : verb;
+  const sendShort = !translating && sendingIn ? `${verb} · ${sendingIn.toUpperCase()}` : undefined;
+
   const composerApiBoxRef = useRef<ComposerApi>({
     applyTemplate: () => { },
   });
@@ -419,9 +471,26 @@ export function Composer({
               ⚠ {view.priceError}
             </div>
           )}
+          {(outSend.kind === "failed" || outSend.kind === "too-long") && outSend.draft === text.trim() && (
+            <div role="alert" className={cn(MP.ours.Composer.notice, "flex flex-wrap items-center bg-err/10 border-err/30 text-err")}>
+              <span className="flex-1">
+                {outSend.kind === "failed"
+                  ? "Translation failed — nothing sent."
+                  : `Too long to translate (over ${TRANSLATE_MAX} characters) — nothing sent.`}
+              </span>
+              {outSend.kind === "failed" && (
+                <button type="button" onClick={() => submit(outSend.opts)} className="underline hover:text-fg">
+                  Retry
+                </button>
+              )}
+              <button type="button" onClick={() => submit({ ...outSend.opts, english: true })} className="underline hover:text-fg">
+                Send in English
+              </button>
+            </div>
+          )}
           <SensitiveWordWarning hits={sensitiveHits} />
           <TimedReminderNotice accountId={accountId} fanId={fanId} />
-          <OutboundTranslationStrip t={outbound} onUse={setText} onSend={sendTranslation} canSend={view.canSend}
+          <OutboundTranslationStrip t={outbound} onUse={setText} onSend={sendTranslation} canSend={canSendNow}
             formatted={richOn && richHtml != null} />
           {scripts.nextSteps.map((nextStep) => {
             const loadedStep = draft.script?.scriptId === nextStep.scriptId && draft.script.scriptStep === nextStep.step;
@@ -497,6 +566,7 @@ export function Composer({
               onChange={onRichChange}
               toolbar={draft.mode.toolbar}
               disabled={disabled}
+              readOnly={translating}
               onKeyDown={onKeyDown}
               onPaste={onPaste}
               maxLength={OF_TEXT_MAX}
@@ -517,6 +587,7 @@ export function Composer({
               onPaste={onPaste}
               rows={1}
               disabled={disabled}
+              readOnly={translating}
               placeholder={placeholder ?? 'Press "/" + keyword to quickly search scripts'}
               className={cn(MP.composer.input, MP.ours.Composer.input, "w-full bg-transparent placeholder:text-muted placeholder:truncate focus:outline-none resize-none overflow-y-auto")}
             />
@@ -538,7 +609,7 @@ export function Composer({
             <TimedMessagePopover
               accountId={accountId}
               fanId={fanId}
-              canSend={view.canSend}
+              canSend={canSendNow}
               blocked={blocked}
               sendBlockedReason={view.timedBlockedReason}
               gifCount={pickedGifs.length}
@@ -569,9 +640,10 @@ export function Composer({
           ppvHeld={view.ppvHeld}
           vaultDisabled={uploadDisabled}
           scheduleOn={scheduleOpen}
-          canSend={view.canSend}
+          canSend={canSendNow}
           sendBlockedReason={view.sendBlockedReason}
-          sendLabel={view.scheduling ? "Schedule" : "Send"}
+          sendLabel={sendLabel}
+          sendShort={sendShort}
           inflight={inflight}
           disabled={disabled}
           onTogglePpv={() => act({ type: "setPriceOpen", open: !priceOpen })}
@@ -583,6 +655,7 @@ export function Composer({
           onSendNext={onAdvance ? () => submit({ advance: true }) : undefined}
           accountId={accountId}
           onToggleOutbound={outbound.toggle}
+          fanLanguage={outbound.available ? { chosen: outbound.target, detected: detectedLanguage, onChange: outbound.setTarget } : null}
           aa={allowRich ? { on: draft.mode.toolbar, onToggle: onAa } : null}
         >
           {quoted && (

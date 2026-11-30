@@ -33,6 +33,7 @@ type Props = {
   inputClassName?: string;
   toolbar?: boolean;
   disabled?: boolean;
+  readOnly?: boolean;
   onKeyDown?: (e: ReactKeyboardEvent<HTMLDivElement>) => void;
   onPaste?: (e: ReactClipboardEvent<HTMLDivElement>) => void;
 };
@@ -55,7 +56,7 @@ const ON = "text-[#4166f6] bg-[#4166f6]/10 hover:text-[#4166f6]";
 
 export const OfRichTextEditor = forwardRef<OfRichTextEditorHandle, Props>(function OfRichTextEditor(
   {
-    value, onChange, id, placeholder, maxLength, required, className, inputClassName, toolbar = true, disabled,
+    value, onChange, id, placeholder, maxLength, required, className, inputClassName, toolbar = true, disabled, readOnly,
     onKeyDown, onPaste, ...aria
   },
   ref,
@@ -260,6 +261,7 @@ export const OfRichTextEditor = forwardRef<OfRichTextEditorHandle, Props>(functi
         data-empty={len === 0 ? "true" : undefined}
         {...aria}
         aria-disabled={disabled || undefined}
+        aria-readonly={readOnly || undefined}
         contentEditable={!disabled}
         suppressContentEditableWarning
         spellCheck
@@ -272,13 +274,13 @@ export const OfRichTextEditor = forwardRef<OfRichTextEditorHandle, Props>(functi
         onBeforeInput={(e) => {
           const ev = e.nativeEvent as InputEvent;
           const t = ev.inputType ?? "insertText";
-          if (!ev.isComposing && t !== "insertCompositionText" && t.startsWith("insert") && !room((ev.data ?? " ").length)) {
+          if (readOnly || (!ev.isComposing && t !== "insertCompositionText" && t.startsWith("insert") && !room((ev.data ?? " ").length))) {
             e.preventDefault();
           }
         }}
         onKeyDown={(e) => {
           onKeyDown?.(e);
-          if (e.defaultPrevented || e.key !== "Enter" || !e.shiftKey || e.nativeEvent.isComposing) return;
+          if (e.defaultPrevented || readOnly || e.key !== "Enter" || !e.shiftKey || e.nativeEvent.isComposing) return;
           e.preventDefault();
           if (room(1)) exec(rootRef.current?.ownerDocument, "insertParagraph");
         }}
@@ -286,10 +288,11 @@ export const OfRichTextEditor = forwardRef<OfRichTextEditorHandle, Props>(functi
           onPaste?.(e);
           if (e.defaultPrevented) return;
           e.preventDefault();
-          paste(e.clipboardData.getData("text/html"), e.clipboardData.getData("text/plain"));
+          if (!readOnly) paste(e.clipboardData.getData("text/html"), e.clipboardData.getData("text/plain"));
         }}
         onDrop={(e) => {
           e.preventDefault();
+          if (readOnly) return;
           const doc = rootRef.current?.ownerDocument;
           const at = (doc as Document & { caretRangeFromPoint?: (x: number, y: number) => Range | null })
             ?.caretRangeFromPoint?.(e.clientX, e.clientY);

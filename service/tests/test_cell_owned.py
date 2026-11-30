@@ -20,6 +20,7 @@ from pathlib import Path  # noqa: E402
 from sqlalchemy import select  # noqa: E402
 
 _harness.bootstrap()
+_harness.reports_see_db_accounts()
 
 A, B, C = "900539700124344320", "900539700124344321", "900539700124344322"
 ALL = {A, B, C}
@@ -318,8 +319,9 @@ def case_running_relays_on_one_db_copy() -> None:
                             "OI_ACCOUNTS": ",".join(f"onlyfans:{a}" for a in CELLS[sid])}
                 port = ports[sid] = _port()
                 log = open(work / "relay.log", "wb")
-                procs.append((subprocess.Popen(["nice", "-n", "10", sys.executable, "-m", "uvicorn", "server:app",
-                                                "--host", "127.0.0.1", "--port", str(port)],
+                boot = ("import sys; sys.path.insert(0, 'tests'); import server, uvicorn, _db_accounts_live; "
+                        f"_db_accounts_live.install(); uvicorn.run(server.app, host='127.0.0.1', port={port})")
+                procs.append((subprocess.Popen(["nice", "-n", "10", sys.executable, "-c", boot],
                                                cwd=SERVICE, env=env, stdout=log, stderr=subprocess.STDOUT), log, work))
             deadline = time.monotonic() + 240
             for (p, _log, work), port in zip(procs, ports.values()):

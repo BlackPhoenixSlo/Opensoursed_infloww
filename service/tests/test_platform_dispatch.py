@@ -467,9 +467,7 @@ def _enqueue_recorder(order: list[str]):
 async def _referrals_on(client: _ProbeClient) -> bool:
     client.calls.clear()
     relay_cache.invalidate("payouts", AID)
-    with _patched(of_stats_api, _stats_scope_ids=lambda a: ([AID], AID)), \
-            _patched(accounts, list_accounts=lambda: [{"id": AID, "has_session": True}]), \
-            _patched(account_health, deactivated_ids=_async(set())):
+    with _patched(of_stats_api, report_scope_ids=_async(([AID], AID))):
         await of_stats_api.admin_stats_referrals(account_id=AID, from_="2026-10-01", to="2026-10-02")
     return client.calls == ["referrals_chart"]
 

@@ -171,7 +171,7 @@ async def revenue(
             detail="by_kind requires group_by=day or hour (it nests kinds inside each bucket)",
         )
 
-    account_ids, zone_id = scope_ids(account_id)
+    account_ids, zone_id = await stats_window.report_scope_ids(account_id)
     zone = await _report_zone(zone_id)
     start = _parse_date(from_, field="from", zone=zone)
     end = _parse_date(to, field="to", zone=zone)

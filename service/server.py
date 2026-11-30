@@ -1288,6 +1288,14 @@ async def _start_event_pumps() -> None:
             else:
                 log.error("Cells: OI_CELL_CONTROL_URL unset: this data Cell never receives the Agency copy")
 
+    from db import account_purge
+    try:
+        purges = await account_purge.load_pending()
+    except Exception:
+        log.exception("pending Creator purges not loaded: removed Creators keep their rows until the next start")
+    else:
+        _spawn_bg(account_purge.resume(purges), "account-purge-resume")
+
     import runtime_switches
     try:
         await runtime_switches.load()

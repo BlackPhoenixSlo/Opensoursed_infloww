@@ -13,9 +13,9 @@ vi.mock("@/lib/appliedSettings", () => ({
   }),
 }));
 vi.mock("@/hooks/useAccounts", () => ({
-  useAccounts: () => ({
-    data: { accounts: [{ id: "3000001", nickname: "fixture_creator_one" }, { id: "3000002", nickname: "fixture_creator_two" }] },
-  }),
+  useReportAccounts: () => [
+    { id: "3000001", nickname: "fixture_creator_one" }, { id: "3000002", nickname: "fixture_creator_two" },
+  ],
 }));
 
 import SalesRecords, { type SalesRecord } from "@/components/analytics/SalesRecords";

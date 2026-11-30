@@ -3,8 +3,9 @@
 
 import { useCallback, useSyncExternalStore } from "react";
 
+import { usePrincipalId } from "@/hooks/useEmployeeKey";
 import type { FanId } from "@/lib/fanId";
-import { subscribeToStorage } from "@/lib/storageSync";
+import { readStorage, subscribeToStorage } from "@/lib/storageSync";
 
 export const LANGUAGES: { code: string; name: string }[] = [
   { code: "ar", name: "Arabic" }, { code: "bg", name: "Bulgarian" }, { code: "zh", name: "Chinese" },
@@ -50,4 +51,58 @@ export function useFanLanguage(
     window.dispatchEvent(new Event(EVENT));
   }, [accountId, fanId]);
   return [code, set];
+}
+
+export function languageName(code: string): string {
+  return LANGUAGES.find((l) => l.code === code)?.name ?? code.toUpperCase();
+}
+
+const DETECT_LAST = 10;
+const DETECT_MIN = 3;
+
+export function detectFanLanguage(textsOldestFirst: ReadonlyArray<{ inbound: boolean; lang?: string | null }>): string | null {
+  const counts = new Map<string, number>();
+  let seen = 0;
+  let translated = 0;
+  for (let i = textsOldestFirst.length - 1; i >= 0 && seen < DETECT_LAST; i--) {
+    const it = textsOldestFirst[i];
+    if (!it.inbound) continue;
+    seen++;
+    if (!it.lang || it.lang === "und") continue;
+    translated++;
+    counts.set(it.lang, (counts.get(it.lang) ?? 0) + 1);
+  }
+  if (translated < DETECT_MIN) return null;
+  for (const [lang, n] of counts) {
+    if (n * 2 > translated) return lang === "en" ? null : lang;
+  }
+  return null;
+}
+
+const SEND_EVENT = "mp-send-translated-change";
+const subscribeSend = subscribeToStorage(SEND_EVENT);
+
+export const sendTranslatedKey = (principalId: string, accountId: string) => `mp:send-translated:${principalId}:${accountId}`;
+
+export function useSendTranslated(accountId: string | null): [boolean, (on: boolean) => void] {
+  const principalId = usePrincipalId();
+  const key = accountId ? sendTranslatedKey(principalId, accountId) : null;
+  const on = useSyncExternalStore(subscribeSend, () => {
+    try {
+      return readStorage(key) !== "0";
+    } catch {
+      return true;
+    }
+  }, () => true);
+  const set = useCallback((next: boolean) => {
+    if (!key) return;
+    try {
+      if (next) window.localStorage.removeItem(key);
+      else window.localStorage.setItem(key, "0");
+    } catch {
+      return;
+    }
+    window.dispatchEvent(new Event(SEND_EVENT));
+  }, [key]);
+  return [on, set];
 }

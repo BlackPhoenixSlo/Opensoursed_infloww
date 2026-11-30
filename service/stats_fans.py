@@ -12,11 +12,10 @@ from sqlalchemy.orm import aliased
 import csv_export
 import tx_rollup
 from attribution_backfill import PPV_KINDS, TIP_KINDS, TRACKED_STATUSES
-from auth import clamp_account_filter
 from db.engine import get_session
 from db.models import (Fan, LinkClaimer, LinkMeta, OfStatsDaily, PromoCampaign, SubscriberSnapshot, Transaction,
                        TrialLinkMirror)
-from stats_window import parse_date as _parse_date, scope_ids, stats_guard
+from stats_window import parse_date as _parse_date, report_scope_ids, stats_guard
 
 router = APIRouter(dependencies=[Depends(stats_guard)])
 
@@ -28,12 +27,12 @@ async def per_fan_data(
 ) -> dict[str, Any]:
     """Per-fan profile data (Fan reports → User data), read from our DB. One
     account at a time (the UI picks one); with no account_id, every account the
-    principal owns. Owner-gated via clamp_account_filter."""
+    principal owns, live ones only (`report_scope_ids`)."""
     from fan_data import _HEADER, build_fan_data
 
-    account_ids = clamp_account_filter(account_id)
+    account_ids, _ = await report_scope_ids(account_id)
     rows: list[dict] = []
-    for aid in (account_ids or []):
+    for aid in account_ids:
         rows.extend(await build_fan_data(aid, limit))
     rows.sort(key=lambda r: r.get("total_spend") or 0, reverse=True)
     return {"rows": rows, "count": len(rows), "columns": list(_HEADER)}
@@ -137,7 +136,7 @@ async def fan_report(
     the roster would miss every fan who left before its first crawl. Rung 4.
     Overturned once a daily subscriber snapshot is kept (roadmap 5.5)."""
     import stats
-    account_ids, zone_account = scope_ids(account_id)
+    account_ids, zone_account = await report_scope_ids(account_id)
     zone = await stats._report_zone(zone_account)
     start = _parse_date(from_, field="from", zone=zone) if from_ else datetime.utcnow() - timedelta(days=30)
     end = _parse_date(to, field="to", zone=zone) if to else datetime.utcnow()

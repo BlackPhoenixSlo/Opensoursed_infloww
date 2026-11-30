@@ -4,6 +4,7 @@ from __future__ import annotations
 import _harness  # MUST be first: binds temp DB
 
 _harness.bootstrap()
+_harness.reports_see_db_accounts()
 
 import asyncio  # noqa: E402
 import importlib.util  # noqa: E402

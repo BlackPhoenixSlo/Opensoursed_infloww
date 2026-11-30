@@ -2,6 +2,7 @@
 import _harness  # MUST be first: binds temp DB
 
 _harness.bootstrap()
+_harness.reports_see_db_accounts()
 
 import asyncio  # noqa: E402
 import json  # noqa: E402

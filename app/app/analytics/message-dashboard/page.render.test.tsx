@@ -46,6 +46,7 @@ vi.mock("@/components/shell/useGrantedPages", () => ({ useActionAllowed: () => t
 
 vi.mock("@/hooks/useAccounts", () => ({
   useActiveAccounts: () => [],
+  useReportAccounts: () => [],
   useAccounts: () => ({ data: [], isLoading: false }),
 }));
 

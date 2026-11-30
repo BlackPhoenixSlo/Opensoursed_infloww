@@ -51,10 +51,10 @@ def test_parse_cwd():
 
 
 @pytest.mark.parametrize("path,want", [
-    ("/home/me/.tool/worktrees/repo-x/perf-x-p3/app/node_modules", "perf-x-p3"),
-    ("/home/me/.tool/worktrees/repo-x/perf-x-p3", "perf-x-p3"),
+    ("/home/me/.tool/worktrees/repo/perf-x-p3/app/node_modules", "perf-x-p3"),
+    ("/home/me/.tool/worktrees/repo/perf-x-p3", "perf-x-p3"),
     ("/home/me/oi-slop-nightly/slop", "~/oi-slop-nightly"),
-    ("/home/me/repo-x", "~/repo-x"),
+    ("/home/me/repo", "~/repo"),
     ("/", "/"),
     ("/home/me", "/home/me"),
     ("/home/meow/x", "/home/meow/x"),
