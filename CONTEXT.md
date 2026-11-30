@@ -332,7 +332,7 @@ The check that every Closer on every Fansly State page returns to its parent, at
 _Avoid_: popup test, close test
 
 **Repeat load**:
-A direct load of a Fansly State page's URL again after an earlier direct load of it, wherever the previous round left the tab (on the parent after its Closer worked, or still on the State), as against the user flow of opener then Closer. The profile edit popup's Closer works on the first direct load and not on a Repeat load.
+A direct load of a Fansly State page's URL again after an earlier direct load of it, wherever the previous round left the tab (on the parent after its Closer worked, or still on the State), as against the user flow of opener then Closer. The Closer check loads the State once for discovery, so round 1 is already a Repeat load.
 _Avoid_: reload, refresh, re-open, double deep link
 
 **Click sweep**:
@@ -1400,6 +1400,51 @@ _Avoid_: OF welcome (`after_of_welcome`), Fansly welcome, auto-welcome
 - **P1–P4** (the four Proof purchases and what each lifts): `.scratch/multi-platform-p2/issues/06`
 - **Dummy Platform** (test-only third key that must fail the Drift test and the every-row-has-a-Backend check): `.scratch/multi-platform-p2/issues/09`
 - **Triage scorecard**, **Triage mark** (O seen logged out, D public doc, OC owner-confirmed, P pending, U unknown; training knowledge is a note, never a mark; avoid: Grade): `docs/platform-triage.md`
+
+### MYM
+
+**Pre-login ticket**:
+A build ticket buildable from logged-out evidence (public pages, bundle strings, vendor docs) and synthetic fixtures alone. Only one that also needs no captured evidence is executed before a Sandbox account signs in.
+_Avoid_: offline ticket, logged-out ticket, now ticket
+
+**Post-login ticket**:
+A build ticket that needs a signed-in Sandbox account or what one recorded: a Capture session, a Mirror capture, a proven captured session or a Proof purchase.
+_Avoid_: live ticket, blocked ticket (a Blocked method is the Shim's), login ticket
+
+**Sandbox account**:
+One of the owner's own MYM creator or fan accounts made for this work, which captures, Live checks and Proof purchases may fill freely. No write during the build touches any other account.
+_Avoid_: test account, real account, owner account, demo account
+
+**Agency API**:
+MYM's key-based access for a verified agency, granted by the creator's SMS consent, one agency per creator, suspendable by the creator. Its host, auth and coverage are unseen, so nothing is built on it (ADR-0081).
+_Avoid_: partner API, official API, public API (MYM has none), Infloww partnership
+
+**MCP consent route**:
+MYM's OAuth consent flow (`/app/connect/authorize` on `creators.mym.fans`) by which a certified creator approves an MCP client's scopes (`chat:read`, `revenue:read`, …). A post-login research lead; if its tools cover chat and revenue it re-opens the MYM route and login (ADR-0081).
+_Avoid_: MCP route, OAuth route, connected apps, Agency API (a different grant)
+
+**Capture login**:
+The dedicated MYM sign-in, in its own browser profile, whose Cognito tokens the extension copies into the Creator's session file. It is never signed out and never the owner's daily browser, because a MYM sign-out revokes the refresh token the Relay holds (ADR-0082).
+_Avoid_: owner's browser, Capture session (records requests), remote login (`remote_login_mym`, the Browserbase driver)
+
+**MYM Live connection**:
+A MYM Creator's Live connection: one server-sent-event stream (`GET styx /v1/messaging/events`) whose thin frames only say which chat changed, each followed by a thread fetch, backed by the Chat-list resync. It never acks or nacks a chat.
+_Avoid_: SSE stream, event source, websocket, Event stream (Relay to tab), poller
+ASSUMPTION: "Live connection" kept for an SSE carrier though its entry names OnlyFans's websocket, because the Backend module entry already gives every Platform one and the plan writes "Live connection = SSE" (rung 2); overturned if the owner wants a separate word for a non-websocket carrier.
+
+**Chat-list resync**:
+The MYM Live connection's own read of the chat list (`GET styx /v1/chats`) on every open and `reset` frame, then every 60 s, every 30 s while the stream is degraded, paged back to each chat's high-water mark. It is the only polling MYM gets.
+_Avoid_: poll, polling, sync, Shared refresher (Relay-wide, per Open-tab Creator)
+ASSUMPTION: coined for the plan's "60 s list resync" (rung 5); overturned by a spec or owner word for it.
+
+**Native currency**:
+The ISO currency a money row carries as its Platform's own row stated it, its amount in that currency's minor units. Never defaulted, never converted; totals across Creators group by it (ADR-0083).
+_Avoid_: base currency, reference currency (MYM's subscription setting), converted total, USD (the OnlyFans and Fansly default only)
+
+- **MYM Manager** (the app's MYM creator area under `/mym-manager/*`, the MYM mirror in a same-origin frame behind its per-Platform flag; avoid: MYM OF Manager): `docs/mym-mirror-routes.md`
+- **Mirror recipe** (steps 0-6 a Platform's creator-UI mirror takes; avoid: Platform recipe, the Relay's 11 steps): `docs/platform-mirror-recipe.md`
+- **MYM session file** (`mym_session.json`, one per Creator, schema v1, refreshed in place; avoid: token store, snapshot): ADR-0082
+- **`SessionDeadError`** (a Dead session's typed, platform-neutral error: `refresh_rejected`, `wrong_user`, `no_session`; avoid: an OnlyFans-worded notice): `.scratch/mym-relay/issues/02`
 
 ### Cell mode
 

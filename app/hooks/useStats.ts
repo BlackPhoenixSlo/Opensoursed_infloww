@@ -7,6 +7,8 @@ import type { Gran } from "@/components/stats/chart";
 import { ssePoll } from "@/lib/events";
 import { ofProfileQuery } from "@/hooks/useAccountAvatar";
 import { cellMode } from "@/lib/cellFlag";
+import { mergeChattingSeries, mergeChattingStats, mergeCoverage, mergeIngestHealth, mergeRecent, mergeSalesAttr } from "@/lib/cellMerges";
+import { acrossCells, mergePerEmployee, mergePerModel } from "@/lib/cellStats";
 import { RelayError, relay, type RelayContext } from "@/lib/relay";
 import { REFRESH_KEYS } from "@/lib/screenBundle";
 import { type FanId } from "@/lib/fanId";
@@ -64,10 +66,8 @@ export function useAttributionCoverage(
       if (to) qs.set("to", to);
       if (accountId) qs.set("account_id", accountId);
       const s = qs.toString();
-      return relay.get<CoverageResp>(
-        `/admin/stats/attribution-coverage${s ? `?${s}` : ""}`,
-        BG_CTX,
-      );
+      const path = `/admin/stats/attribution-coverage${s ? `?${s}` : ""}`;
+      return accountId ? relay.get<CoverageResp>(path, BG_CTX) : acrossCells<CoverageResp>(path, mergeCoverage, BG_CTX);
     },
     ...CACHE,
   });
@@ -127,8 +127,9 @@ export function usePerEmployee(
       if (to) qs.set("to", to);
       if (byAccount) qs.set("by_account", "true");
       if (chatterOnly) qs.set("chatter_only", "true");
-      return relay.get<PerEmployeeResp>(
+      return acrossCells<PerEmployeeResp>(
         `/admin/stats/per-employee?${qs.toString()}`,
+        mergePerEmployee,
         BG_CTX,
       );
     },
@@ -189,7 +190,7 @@ export function useChattingStats(from: string | null, to: string | null, chatter
     queryFn: () => {
       const qs = dateParams(from, to);
       const only = chatterOnly ? `${qs ? "&" : "?"}chatter_only=true` : "";
-      return relay.get<ChattingStatsResp>(`/admin/stats/chatting-stats${qs}${only}`, BG_CTX);
+      return acrossCells<ChattingStatsResp>(`/admin/stats/chatting-stats${qs}${only}`, mergeChattingStats, BG_CTX);
     },
     enabled,
     ...CACHE,
@@ -221,7 +222,8 @@ export function useChattingSeries(from: string | null, to: string | null, bucket
   if (chatterOnly) qs.set("chatter_only", "true");
   return useQuery<ChattingSeriesResp>({
     queryKey: ["stats", "chatting-series", from, to, bucket, chatterOnly],
-    queryFn: () => relay.get<ChattingSeriesResp>(`/admin/stats/chatting-stats?${qs}`, BG_CTX),
+    queryFn: () => acrossCells<ChattingSeriesResp>(`/admin/stats/chatting-stats?${qs}`,
+      (parts) => mergeChattingSeries(parts, bucket), BG_CTX),
     ...CACHE,
   });
 }
@@ -292,7 +294,7 @@ export function usePerModel(
     queryFn: () => {
       const qs = dateParams(from, to);
       const extra = engagement ? `${qs ? "&" : "?"}engagement=true` : "";
-      return relay.get<PerModelResp>(`/admin/stats/per-model${qs}${extra}`, BG_CTX);
+      return acrossCells<PerModelResp>(`/admin/stats/per-model${qs}${extra}`, mergePerModel, BG_CTX);
     },
     select: (data) => ({
       ...data,
@@ -325,8 +327,9 @@ export function useUnattributedRecent(limit: number = 20, enabled: boolean = fal
     queryKey: ["stats", "unattributed-recent", limit],
     enabled,
     queryFn: () =>
-      relay.get<UnattributedRecentResp>(
+      acrossCells<UnattributedRecentResp>(
         `/admin/stats/attribution-coverage/recent?limit=${limit}`,
+        (parts) => mergeRecent(parts, limit),
         BG_CTX,
       ),
     ...CACHE,
@@ -395,10 +398,7 @@ export function useIngestHealth() {
   return useQuery<IngestHealthResp>({
     queryKey: INGEST_HEALTH_KEY,
     queryFn: () =>
-      relay.get<IngestHealthResp>(
-        "/admin/ingest/transactions/health",
-        BG_CTX,
-      ),
+      acrossCells<IngestHealthResp>("/admin/ingest/transactions/health", mergeIngestHealth, BG_CTX),
     staleTime: 30_000,
     // eslint-disable-next-line local/no-fixed-polling -- ingest staleness grows with time, no event when a feed goes quiet
     refetchInterval: 60_000,
@@ -552,8 +552,9 @@ export function useSalesNeedingAttribution(opts: OrphanTipsOpts) {
       if (from) qs.set("from", from);
       if (to) qs.set("to", to);
       if (includeAssigned) qs.set("include_assigned", "true");
-      return relay.get<SalesNeedingAttributionResp>(
+      return acrossCells<SalesNeedingAttributionResp>(
         `/admin/ingest/transactions/sales-needing-attribution?${qs.toString()}`,
+        (parts) => mergeSalesAttr(parts, 200),
         BG_CTX,
       );
     },

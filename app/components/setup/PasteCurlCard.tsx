@@ -18,7 +18,7 @@ import { BRAND_NAME } from "@/lib/brand";
 
 const EXTENSION_URL = `https://chromewebstore.google.com/detail/chatterly-login-capture/${EXTENSION_ID}`;
 
-export default function PasteCurlCard({ extInstalled, onLinked, initialNickname = "", attach, active = true, onBusy, formId }: {
+export default function PasteCurlCard({ extInstalled, onLinked, initialNickname = "", attach, active = true, onBusy, formId, cellAccountId }: {
   extInstalled: boolean | null;
   onLinked?: (accountId: string) => void;
   initialNickname?: string;
@@ -26,6 +26,7 @@ export default function PasteCurlCard({ extInstalled, onLinked, initialNickname 
   active?: boolean;
   onBusy?: (busy: boolean) => void;
   formId?: string;
+  cellAccountId?: string;
 }) {
   const qc = useQueryClient();
   const [state, dispatch] = useReducer(pasteCurlReducer, undefined, initialPasteCurl);
@@ -36,7 +37,7 @@ export default function PasteCurlCard({ extInstalled, onLinked, initialNickname 
   async function submit() {
     dispatch({ type: "submitStart" });
     try {
-      const data = await relay.post<BootstrapResponse>("/admin/session/bootstrap", buildBootstrapBody(state, initialNickname));
+      const data = await relay.post<BootstrapResponse>("/admin/session/bootstrap", buildBootstrapBody(state, initialNickname), { cellAccountId });
       // Capture already replaced the session, even if proxy attach later fails.
       if (data.account_id) accountSessionCaptured(data.account_id);
       if (data.account_id && !(await attachStep(data.account_id))) return;

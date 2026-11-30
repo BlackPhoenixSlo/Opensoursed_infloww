@@ -24,7 +24,7 @@ export interface OpRow {
   since: string;
   state: "UNCONFIRMED";
   retry_allowed: false;
-  link: "chat" | "queue";
+  link: "chat" | "queue" | "post";
 }
 
 export type ListedRow = UnconfirmedRow | OpRow;
@@ -88,7 +88,7 @@ export function buildResolvePayload(r: OpRow, outcome: Outcome): { op_id: string
 }
 
 export function resolveQuestion(r: OpRow, outcome: Outcome): string {
-  const what = r.link === "queue" ? "this queued send" : `this send to fan ${r.fan_id}`;
+  const what = r.link === "queue" ? "this queued send" : r.link === "post" ? "this feed post" : `this send to fan ${r.fan_id}`;
   return outcome === "was_sent"
     ? `Mark ${what} as sent?\n\nOnly do this if you checked and it went out.`
     : `Mark ${what} as not sent?\n\nThis releases the hold and allows the same send to be tried again.`;

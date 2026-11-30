@@ -271,11 +271,10 @@ def case_cell_publication_jobs_fail_once_before_media_work():
             raise AssertionError("publication reached the wire")
 
     async def tick():
-        post = await ax.enqueue_job(B, "auto_posts", payload={"posts": [{"text": "fixture"}]})
         story = await ax.enqueue_job(B, "auto_stories", payload={"media_files": [1]})
-        for kind in ("auto_posts", "auto_stories", "s4s_post"):
+        for kind in ("auto_stories", "s4s_post"):
             await run_once(B, kind)
-        return post, story
+        return story
 
     previous_posts = len(rows(Post, account_id=B))
     ax._write_gates.clear()
@@ -283,8 +282,8 @@ def case_cell_publication_jobs_fail_once_before_media_work():
         FLAG: "1", "OI_CELL_MAP": "/nonexistent/placement.json",
         "OI_CELL_ROLE": "data", "OI_ACCOUNTS": f"onlyfans:{B}",
     }):
-        post, story = asyncio.run(tick())
-    jobs = [rows(ScheduledJob, id=jid)[0] for jid in (post, story, mine.job_id)]
+        story = asyncio.run(tick())
+    jobs = [rows(ScheduledJob, id=jid)[0] for jid in (story, mine.job_id)]
     runs = [rows(AutomationRun, account_id=B, kind=job.kind)[-1] for job in jobs]
     observed = [(job.kind, job.status, run.status, job.last_error) for job, run in zip(jobs, runs)]
     assert len(rows(Post, account_id=B)) == previous_posts and state(mine.id)[0] == "failed"

@@ -19,14 +19,28 @@
       "Anyone with the link" -> Viewer.   (Without this, downloads 403.)
    3. Right-click -> Copy link. You get:
         https://drive.google.com/file/d/1AbC...XyZ/view?usp=sharing
-                                     ^^^^^^^^^^^^  <- paste THAT part below
+                                     ^^^^^^^^^^^^  <- paste THAT part below and set "version" to the installer version
    ───────────────────────────────────────────────────────────────────────── */
 const DRIVE_IDS = {
-  macArm: "1ZEcgL4diGMK8XcKVd6S0Y_Vlp4honh0F",    // Inflowwww-0.2.6-arm64.dmg   (120 MB)
-  macIntel: "1jc7YFWmmf4pUCAgpEP5JZTbQRu99hZ3u",  // Inflowwww-0.2.6-x64.dmg     (123 MB)
-  windows: "10kATQC2UomgNH71ZtPXNhyp-fq--6UYN",   // Inflowwww-Setup-0.2.6.exe   (104 MB)
-  linux: "1X84gSdKl329wNtKR4lyG2mYFnWoU0gh4",     // Inflowwww-0.2.6-x86_64.AppImage (128 MB)
-  linuxArm: "1J_Xm2Wa7wfblM-xLB3Jfz8ejooOSdTk_",  // Inflowwww-0.2.6-arm64.AppImage  (127 MB)
+  "version": "0.2.6",
+  "macArm": "1ZEcgL4diGMK8XcKVd6S0Y_Vlp4honh0F",
+  "macIntel": "1jc7YFWmmf4pUCAgpEP5JZTbQRu99hZ3u",
+  "windows": "10kATQC2UomgNH71ZtPXNhyp-fq--6UYN",
+  "linux": "1X84gSdKl329wNtKR4lyG2mYFnWoU0gh4",
+  "linuxArm": "1J_Xm2Wa7wfblM-xLB3Jfz8ejooOSdTk_"
+};
+
+/* Per-brand page settings. desktop/scripts/make-download-site.js replaces this whole
+   <script> block for a white-label site; files: null means the Drive links above. */
+const SITE = {
+  brand: "Inflowwww",
+  version: "0.2.6",
+  built: "29 November 2026",
+  serverUrl: "https://app.inflowwww.com",
+  askToken: true,
+  allBuilds: "https://drive.google.com/drive/folders/11znf4elgZ4vWKDKjssMo6hjxxvlqUWER",
+  files: null,
+  macScript: "/download-files/Open-Inflowwww.command",
 };
 </script>
 
@@ -182,6 +196,8 @@ a { color: var(--accent); }
 .card-os .chip {
   font-family: "IBM Plex Mono", monospace; font-size: .7rem; color: var(--ink-faint);
 }
+.card[hidden] { display: none; }
+.mirror { display: block; margin-top: 8px; font-size: .78rem; color: var(--ink-faint); }
 .card-for { font-size: .87rem; color: var(--ink-soft); flex: 1; }
 
 .dl {
@@ -195,6 +211,7 @@ a { color: var(--accent); }
 }
 .dl:hover { background: var(--accent-hot); }
 .dl:active { transform: translateY(1px); }
+.dl.inline { display: inline-flex; align-self: flex-start; }
 .dl .size { font-family: "IBM Plex Mono", monospace; font-weight: 400; font-size: .78rem; opacity: .82; }
 .dl[aria-disabled="true"] {
   background: var(--surface-alt); color: var(--ink-faint);
@@ -234,7 +251,7 @@ section.band { border-top: 1px solid var(--line); padding: 56px 0; }
 .steps { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; }
 /* An author `display` rule outranks the UA sheet's [hidden]{display:none},
    so the inactive tab panel would render anyway. Restore it explicitly. */
-.steps[hidden] { display: none; }
+.steps[hidden], .steps li[hidden] { display: none; }
 .steps > li {
   display: grid; grid-template-columns: 34px 1fr; gap: 18px;
   padding-bottom: 26px;
@@ -338,8 +355,8 @@ footer p { font-size: .84rem; color: var(--ink-faint); }
 <body>
 <header class="masthead">
   <div class="wrap masthead-in">
-    <span class="mark">Fa<span>s</span>tt</span>
-    <span class="version">v0.2.6</span>
+    <span class="mark">Inflowwww</span>
+    <span class="version" data-site="v">v0.2.6</span>
     <span class="masthead-note">Internal build — agency use</span>
   </div>
 </header>
@@ -347,10 +364,10 @@ footer p { font-size: .84rem; color: var(--ink-faint); }
 <main>
   <div class="wrap">
     <div class="hero">
-      <span class="eyebrow">Desktop app · macOS, Windows &amp; Linux</span>
+      <span class="eyebrow">Desktop app · <span id="osList">macOS, Windows &amp; Linux</span></span>
       <h1>Your inbox, in a window that never sleeps.</h1>
       <p class="lede">
-        The same Inflowwww you use in the browser, as a real Mac, Windows and Linux app. Browsers
+        The same Inflowwww you use in the browser, as a real <span id="osListShort">Mac, Windows and Linux</span> app. Browsers
         throttle background tabs and quietly drop the live connection — a window doesn't.
         Messages keep arriving while you're in another app, and the unread count sits on
         your dock.
@@ -360,8 +377,8 @@ footer p { font-size: .84rem; color: var(--ink-faint); }
         <li>Unread count on the dock &amp; taskbar</li>
         <li>Sign in to OnlyFans without the Chrome extension</li>
       </ul>
-      <p class="all-builds">All builds &amp; older versions:
-        <a href="https://drive.google.com/drive/folders/11znf4elgZ4vWKDKjssMo6hjxxvlqUWER" target="_blank" rel="noopener">Google Drive folder</a></p>
+      <p class="all-builds" id="allBuilds">All builds &amp; older versions:
+        <a href="#" target="_blank" rel="noopener">Google Drive folder</a></p>
     </div>
   </div>
 
@@ -406,7 +423,7 @@ footer p { font-size: .84rem; color: var(--ink-faint); }
       Apple menu → About This Mac. If it says <strong style="color:var(--ink)">Chip</strong>, take Apple Silicon.
       If it says <strong style="color:var(--ink)">Processor</strong>, take Intel.
     </p>
-    <p class="prose" style="margin-top:10px;font-size:.9rem;color:var(--ink-soft)">
+    <p class="prose" id="linuxNote" style="margin-top:10px;font-size:.9rem;color:var(--ink-soft)">
       <strong style="color:var(--ink)">On Linux?</strong>
       chmod +x the file (or Properties → Allow executing) then double-click.
     </p>
@@ -425,25 +442,36 @@ footer p { font-size: .84rem; color: var(--ink-faint); }
       </div>
 
       <ol class="steps" id="steps-mac" role="tabpanel" aria-labelledby="tab-mac">
-        <li>
+        <li class="drive-only">
           <div class="num-rail"><span class="num">1</span></div>
           <div class="step-body">
-            <h3>Download and open the .dmg</h3>
-            <p>Google Drive will warn that it can't scan a file this large. That's a size
+            <h3>Download the .dmg</h3>
+            <p>Take the .dmg for your Mac above and leave it in your Downloads folder.
+            Google Drive will warn that it can't scan a file this large. That's a size
             limit on Drive's scanner, not a finding — choose <strong>Download anyway</strong>.</p>
           </div>
         </li>
         <li>
           <div class="num-rail"><span class="num">2</span></div>
           <div class="step-body">
-            <h3>Drag Inflowwww into Applications</h3>
-            <p>The window that opens shows exactly that. Then eject the disk image.</p>
+            <h3>Paste one line in Terminal</h3>
+            <p>Open <strong>Terminal</strong> (<kbd>⌘</kbd> <kbd>Space</kbd>, type Terminal, <kbd>Return</kbd>),
+            paste this line and press <kbd>Return</kbd>.
+            <span class="drive-only">It copies Inflowwww into Applications, clears the macOS download block and opens the app.</span>
+            <span class="hosted-only">It downloads Inflowwww, copies it into Applications, clears the macOS download block and opens the app.</span></p>
+            <div class="cmd">
+              <code id="helperCmd"></code>
+              <button type="button">Copy</button>
+            </div>
+            <p style="font-size:.86rem">Running the line again later is safe<span class="hosted-only">, and it is also how you update</span>.</p>
           </div>
         </li>
         <li>
           <div class="num-rail"><span class="num">3</span></div>
           <div class="step-body">
-            <h3>Open it — and expect macOS to refuse the first time</h3>
+            <h3>No Terminal? Install by hand</h3>
+            <p>Open the .dmg, drag Inflowwww into Applications, eject the disk image, then open
+            Inflowwww. Expect macOS to refuse the first time:</p>
             <div class="gk">
               <div class="gk-dialog">
                 <div class="gk-icon">!</div>
@@ -462,7 +490,7 @@ footer p { font-size: .84rem; color: var(--ink-faint); }
                 <kbd>Return</kbd>, then open Inflowwww again:</p>
                 <div class="cmd">
                   <code id="xattrCmd">xattr -dr com.apple.quarantine /Applications/Inflowwww.app</code>
-                  <button type="button" id="copyBtn">Copy</button>
+                  <button type="button">Copy</button>
                 </div>
                 <p style="font-size:.86rem">You only ever do this once, on this one app.</p>
               </div>
@@ -473,12 +501,7 @@ footer p { font-size: .84rem; color: var(--ink-faint); }
           <div class="num-rail"><span class="num">4</span></div>
           <div class="step-body">
             <h3>Sign in</h3>
-            <p>First launch asks for a <strong>Server URL</strong> — leave it at
-            <code style="font-family:'IBM Plex Mono',monospace;font-size:.86em">https://your-host.example.com</code>
-            — and your <strong>access token</strong>, which is the part after
-            <code style="font-family:'IBM Plex Mono',monospace;font-size:.86em">?t=</code>
-            in your Inflowwww link. After that the app asks for your normal username and
-            password, same as the website.</p>
+            <p class="signin"></p>
           </div>
         </li>
       </ol>
@@ -488,7 +511,7 @@ footer p { font-size: .84rem; color: var(--ink-faint); }
           <div class="num-rail"><span class="num">1</span></div>
           <div class="step-body">
             <h3>Download and run the installer</h3>
-            <p>Google Drive will warn that it can't scan a file this large. That's a size
+            <p class="drive-only">Google Drive will warn that it can't scan a file this large. That's a size
             limit on Drive's scanner, not a finding — choose <strong>Download anyway</strong>.</p>
           </div>
         </li>
@@ -513,12 +536,7 @@ footer p { font-size: .84rem; color: var(--ink-faint); }
           <div class="num-rail"><span class="num">4</span></div>
           <div class="step-body">
             <h3>Sign in</h3>
-            <p>First launch asks for a <strong>Server URL</strong> — leave it at
-            <code style="font-family:'IBM Plex Mono',monospace;font-size:.86em">https://your-host.example.com</code>
-            — and your <strong>access token</strong>, which is the part after
-            <code style="font-family:'IBM Plex Mono',monospace;font-size:.86em">?t=</code>
-            in your Inflowwww link. After that the app asks for your normal username and
-            password, same as the website.</p>
+            <p class="signin"></p>
           </div>
         </li>
       </ol>
@@ -553,7 +571,7 @@ footer p { font-size: .84rem; color: var(--ink-faint); }
 </main>
 
 <footer>
-  <div class="wrap"><p>Inflowwww Desktop v0.2.6 · Built 29 November 2026 · Loads the live app from your server — it stores no messages on your computer.</p></div>
+  <div class="wrap"><p>Inflowwww Desktop <span data-site="v">v0.2.6</span> · Built <span id="built">29 November 2026</span> · Loads the live app from your server — it stores no messages on your computer.</p></div>
 </footer>
 
 <script>
@@ -568,12 +586,43 @@ footer p { font-size: .84rem; color: var(--ink-faint); }
       encodeURIComponent(id) + "&export=download&confirm=t";
   }
 
+  var site = (typeof SITE === "object" && SITE) || {};
+  var files = site.files || null;
   var ids = (typeof DRIVE_IDS === "object" && DRIVE_IDS) || {};
   var anyUnset = false;
 
-  document.querySelectorAll(".dl").forEach(function (a) {
-    var id = ids[a.dataset.key];
-    if (!id || id.indexOf("PASTE") === 0) {
+  function esc(s) {
+    return String(s).replace(/[&<>"]/g, function (c) { return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]; });
+  }
+  function shellQuote(s) { return /^[\w.\/-]+$/.test(s) ? s : '"' + s + '"'; }
+
+  function driveId(key) {
+    var id = ids[key];
+    return id && id.indexOf("PASTE") !== 0 ? id : "";
+  }
+
+  document.querySelectorAll(".dl[data-key]").forEach(function (a) {
+    var key = a.dataset.key;
+    var id = driveId(key);
+    var f = files && files[key];
+    if (f) {
+      a.setAttribute("href", f.href);
+      a.setAttribute("download", "");
+      a.querySelector(".size").textContent = f.size;
+      if (id) {
+        var m = document.createElement("a");
+        m.className = "mirror";
+        m.href = driveUrl(id);
+        m.textContent = "Not downloading? Google Drive copy";
+        a.after(m);
+      }
+      return;
+    }
+    if (files && !id) {
+      a.closest(".card").hidden = true;
+      return;
+    }
+    if (!id) {
       anyUnset = true;
       a.setAttribute("aria-disabled", "true");
       a.setAttribute("href", "#");
@@ -581,8 +630,42 @@ footer p { font-size: .84rem; color: var(--ink-faint); }
       return;
     }
     a.setAttribute("href", driveUrl(id));
+    if (files) a.querySelector(".size").textContent = "";
   });
   if (anyUnset) document.getElementById("unsetNote").classList.add("show");
+
+  var hasLinux = !files || !!(files.linux || files.linuxArm || driveId("linux") || driveId("linuxArm"));
+  if (!hasLinux) {
+    document.getElementById("osList").textContent = "macOS & Windows";
+    document.getElementById("osListShort").textContent = "Mac and Windows";
+    document.getElementById("linuxNote").hidden = true;
+  }
+  if (files) document.querySelectorAll(".drive-only").forEach(function (el) { el.hidden = true; });
+  var allBuilds = document.getElementById("allBuilds");
+  if (site.allBuilds) allBuilds.querySelector("a").setAttribute("href", site.allBuilds);
+  else allBuilds.hidden = true;
+
+  if (site.version) document.querySelectorAll('[data-site="v"]').forEach(function (el) { el.textContent = "v" + site.version; });
+  if (site.built) document.getElementById("built").textContent = site.built;
+
+  document.getElementById("helperCmd").textContent = "curl -fsSL " + (site.serverUrl || location.origin) + site.macScript + " | bash";
+  document.querySelectorAll(".hosted-only").forEach(function (el) { el.hidden = !site.files; });
+  document.querySelectorAll("#steps-mac > li, #steps-win > li").forEach(function (li) {
+    var n = 1, prev = li;
+    while ((prev = prev.previousElementSibling)) if (!prev.hidden) n++;
+    li.querySelector(".num").textContent = n;
+  });
+  document.getElementById("xattrCmd").textContent =
+    "xattr -dr com.apple.quarantine " + shellQuote("/Applications/" + site.brand + ".app");
+
+  var mono = '<code style="font-family:\'IBM Plex Mono\',monospace;font-size:.86em">';
+  var signin = "First launch asks for a <strong>Server URL</strong> — leave it at " + mono + esc(site.serverUrl) + "</code>" +
+    (site.askToken
+      ? " — and your <strong>access token</strong>, which is the part after " + mono + "?t=</code> in your " +
+        esc(site.brand) + " link. After that the app asks"
+      : ". Then the app asks") +
+    " for your normal username and password, same as the website.";
+  document.querySelectorAll(".signin").forEach(function (p) { p.innerHTML = signin; });
 
   /* OS detection picks the opening tab only. Both panels stay one click away —
      a wrong guess must never hide the instructions someone needs. */
@@ -603,20 +686,22 @@ footer p { font-size: .84rem; color: var(--ink-faint); }
   var ua = navigator.userAgent || "";
   if (/Windows|Win32|Win64/i.test(ua)) select(false);
 
-  var btn = document.getElementById("copyBtn");
-  btn.addEventListener("click", function () {
-    var text = document.getElementById("xattrCmd").textContent;
-    function ok() { btn.textContent = "Copied"; setTimeout(function () { btn.textContent = "Copy"; }, 1600); }
-    if (navigator.clipboard && navigator.clipboard.writeText) {
-      navigator.clipboard.writeText(text).then(ok, select_fallback);
-    } else { select_fallback(); }
-    function select_fallback() {
-      var r = document.createRange();
-      r.selectNodeContents(document.getElementById("xattrCmd"));
-      var s = window.getSelection(); s.removeAllRanges(); s.addRange(r);
-      btn.textContent = "Press ⌘C";
-      setTimeout(function () { btn.textContent = "Copy"; }, 2400);
-    }
+  document.querySelectorAll(".cmd").forEach(function (box) {
+    var code = box.querySelector("code");
+    var btn = box.querySelector("button");
+    btn.addEventListener("click", function () {
+      function ok() { btn.textContent = "Copied"; setTimeout(function () { btn.textContent = "Copy"; }, 1600); }
+      function selectFallback() {
+        var r = document.createRange();
+        r.selectNodeContents(code);
+        var s = window.getSelection(); s.removeAllRanges(); s.addRange(r);
+        btn.textContent = "Press ⌘C";
+        setTimeout(function () { btn.textContent = "Copy"; }, 2400);
+      }
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        navigator.clipboard.writeText(code.textContent).then(ok, selectFallback);
+      } else { selectFallback(); }
+    });
   });
 })();
 </script>

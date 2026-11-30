@@ -58,7 +58,7 @@ def _wait(pred, limit: float = 20.0) -> float:
 
 class Fleet:
     def __init__(self, root: Path, cells: bool = True):
-        self.root, self.cells = root, cells
+        self.root, self.cells, self.app = root, cells, "cells_notice_app:app"
         self.placement = root / "placement.json"
         self.placement.write_text(json.dumps({
             "schema": 1, "agency": "acme", "generation": 1, "written_at": "2026-11-28T10:00:00Z", "by": "fleet.py",
@@ -103,7 +103,7 @@ class Fleet:
         for sid in sids:
             log = open(self.log[sid], "ab")
             self.procs[sid] = (subprocess.Popen(
-                ["nice", "-n", "10", sys.executable, "-m", "uvicorn", "cells_notice_app:app", "--host", "127.0.0.1",
+                ["nice", "-n", "10", sys.executable, "-m", "uvicorn", self.app, "--host", "127.0.0.1",
                  "--port", str(self.port[sid])], cwd=SERVICE, env=self._env(sid),
                 stdout=log, stderr=subprocess.STDOUT), log)
         deadline = time.monotonic() + 240
@@ -527,4 +527,5 @@ def case_env_unset_bell_stays_local() -> None:
         assert "bell notices" not in _log(f, "s01")
 
 
-_harness.run()
+if __name__ == "__main__":
+    _harness.run()

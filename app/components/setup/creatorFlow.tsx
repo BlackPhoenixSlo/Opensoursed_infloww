@@ -7,7 +7,10 @@ import { useEffect, useId, useRef, useState } from "react";
 
 import { FIELD, HB_DIM, RADIO, RADIO_GROUP, RADIO_ITEM, STEP_TITLE, T } from "@/components/setup/creatorFlowUi";
 import type { ProxyChoice, ProxyList } from "@/components/setup/proxyApi";
+import { mergeProxies } from "@/lib/cellMerges";
+import { acrossCells } from "@/lib/cellStats";
 import { relay, type Employee } from "@/lib/relay";
+import { controlCell } from "@/lib/cellMap";
 import { GENDERS, SETTINGS_NOT_LOADED, avatarDataUrl, type CreatorDetails, type CreatorProfile, type useCreatorProfiles } from "@/lib/creatorProfiles";
 import { cn } from "@/lib/utils";
 import { BRAND_NAME } from "@/lib/brand";
@@ -260,7 +263,7 @@ export function useSaveAccountDetails(profiles: ReturnType<typeof useCreatorProf
 export function useProxyList(fresh = false) {
   return useQuery<ProxyList>({
     queryKey: ["proxies", "list"],
-    queryFn: () => relay.get<ProxyList>("/admin/proxies"),
+    queryFn: () => acrossCells<ProxyList>("/admin/proxies", mergeProxies),
     staleTime: 60_000,
     refetchOnMount: fresh ? "always" : true,
   });
@@ -283,7 +286,8 @@ export function SelectProxyUI({ value, onChange }: { value: ProxyChoice; onChang
   const pick = async (label: string) => {
     onChange({ type: "custom", label, ok: null });
     try {
-      const r = await relay.post<{ ok?: boolean }>(`/admin/proxies/${encodeURIComponent(label)}/test`);
+      const r = await relay.post<{ ok?: boolean }>(`/admin/proxies/${encodeURIComponent(label)}/test`, undefined,
+        { cellId: await controlCell() });
       onChange({ type: "custom", label, ok: !!r?.ok });
     } catch {
       onChange({ type: "custom", label, ok: false });

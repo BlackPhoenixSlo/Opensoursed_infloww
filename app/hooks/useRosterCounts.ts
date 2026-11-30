@@ -6,6 +6,8 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 
 import { eventBus, ssePoll } from "@/lib/events";
 import { relay } from "@/lib/relay";
+import { mergeRosterCounts } from "@/lib/cellMerges";
+import { acrossCells } from "@/lib/cellStats";
 import { useOptionalUser } from "@/contexts/UserContext";
 import { useOptionalChatter } from "@/contexts/ChatterContext";
 import { usePrincipalId } from "@/hooks/useEmployeeKey";
@@ -22,6 +24,7 @@ export interface RosterCount {
 
 export interface RosterCountsResp {
   counts: Record<string, RosterCount>;
+  now?: number;
 }
 
 const EMPTY: Record<string, RosterCount> = {};
@@ -68,7 +71,7 @@ export function useRosterCountsRead(): { counts: Record<string, RosterCount>; se
 
   const q = useQuery<RosterCountsResp>({
     queryKey: rosterCountsKey(principalId),
-    queryFn: () => relay.get<RosterCountsResp>("/admin/accounts/roster-counts"),
+    queryFn: () => acrossCells<RosterCountsResp>("/admin/accounts/roster-counts", mergeRosterCounts),
     enabled: !!user || !!chatter,
     refetchInterval: poll ? ssePoll(5 * 60_000, 60_000) : false,
     staleTime: 30_000,
@@ -103,7 +106,7 @@ export function useRosterCountActions(): RosterCountActions {
         await qc.cancelQueries({ queryKey: rosterCountsKey(principalId) });
         try {
           const resp = await relay.get<RosterCountsResp>(
-            `/admin/accounts/roster-counts?bust=${encodeURIComponent(accountId)}`,
+            `/admin/accounts/roster-counts?bust=${encodeURIComponent(accountId)}`, { cellAccountId: accountId },
           );
           const fresh = resp?.counts?.[accountId];
           if (fresh) {

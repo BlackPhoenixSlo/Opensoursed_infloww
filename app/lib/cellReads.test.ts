@@ -1,0 +1,298 @@
+import { afterEach, describe, expect, it, vi } from "vitest";
+
+import { resetCellFlagForTests } from "@/lib/cellFlag";
+import type { CellMap } from "./cellInbox";
+import { forgetCellMap } from "./cellMap";
+import {
+  CELL_PAGE_LIMIT, type CellCursor, type CellPart, type CustomsResp, mergeByAccount, mergeCustoms, mergeNewestFirst,
+  mergeReportRevenue, mergeTopTippers, PAID_MESSAGES, type PagedRoute, pagedAcrossCells, type ReportRevResp, SALES_RECORDS,
+  TIPS_LIST,
+} from "./cellReads";
+import { acrossCells } from "./cellStats";
+import { relay } from "./relay";
+
+const MAP: CellMap = {
+  actor: "user:u1", grant_gen: 1, placement_gen: 1, cells: ["s02", "s03"], control: "s01",
+  accounts: [
+    { platform: "onlyfans", account_id: "10", cell: "s02" }, { platform: "onlyfans", account_id: "11", cell: "s02" },
+    { platform: "onlyfans", account_id: "20", cell: "s03" },
+  ],
+};
+
+function cellsOn(on: boolean) {
+  document.head.querySelector('meta[name="oi-cells"]')?.remove();
+  if (on) {
+    const meta = document.createElement("meta");
+    meta.name = "oi-cells";
+    document.head.appendChild(meta);
+  }
+  resetCellFlagForTests();
+}
+
+afterEach(() => { cellsOn(false); forgetCellMap(); vi.restoreAllMocks(); });
+
+const custom = (account_id: string, fan_id: number, tipped_at: string | null) => ({ account_id, fan_id, tipped_at });
+
+describe("mergeCustoms", () => {
+  it.each([
+    ["no Cells", [], [], 0],
+    ["one Cell is identity", [[custom("10", 1, "2026-11-01T00:00:00")]], [custom("10", 1, "2026-11-01T00:00:00")], 1],
+    ["oldest owed first across Cells, unknown age last (service key tipped_at or 9999)",
+      [[custom("10", 1, "2026-11-03T00:00:00"), custom("11", 2, null)], [custom("20", 3, "2026-11-02T00:00:00")]],
+      [custom("20", 3, "2026-11-02T00:00:00"), custom("10", 1, "2026-11-03T00:00:00"), custom("11", 2, null)], 3],
+  ])("%s", (_name, parts, want, count) => {
+    const got = mergeCustoms(parts.map((customs) => ({ customs, count: customs.length })));
+    expect(got.customs).toEqual(want);
+    expect(got.count).toBe(count);
+  });
+
+  it("untracked Creators concatenate in account order; absent reads as none", () => {
+    const u = (account_id: string) => ({ account_id });
+    expect(mergeCustoms([{ customs: [], untracked: [u("20")] }, { customs: [] }, { customs: [], untracked: [u("10")] }]).untracked)
+      .toEqual([u("10"), u("20")]);
+  });
+});
+
+describe("mergeByAccount (auto-follow stats)", () => {
+  const row = (account_id: string, total: number) => ({ account_id, total });
+  it.each([
+    ["no Cells", [], []],
+    ["code-point order like the service's sorted()", [[row("9", 1)], [row("10", 2), row("Z", 3)]], [row("10", 2), row("9", 1), row("Z", 3)]],
+  ])("%s", (_name, parts, want) => {
+    expect(mergeByAccount(parts.map((rows) => ({ rows }))).rows).toEqual(want);
+  });
+});
+
+type Sale = { tx_id: number; occurred_at: string; account_id: string; share: number };
+type Paid = { message_id: number; sent_at: string | null; account_id: string };
+
+function fakeSales(rows: Sale[], limit: number) {
+  const sorted = [...rows].sort((a, b) => (a.occurred_at < b.occurred_at ? 1 : a.occurred_at > b.occurred_at ? -1 : b.tx_id - a.tx_id));
+  return (q: URLSearchParams) => {
+    const beforeId = q.get("before_id");
+    let start = 0;
+    if (beforeId !== null) {
+      start = sorted.findIndex((r) => r.tx_id === Number(beforeId));
+      while (start < sorted.length && sorted[start].tx_id === Number(beforeId)) start++;
+    }
+    const page: Sale[] = [];
+    let i = start;
+    for (; i < sorted.length; i++) {
+      if (page.length >= limit && sorted[i].tx_id !== page[page.length - 1].tx_id) break;
+      page.push(sorted[i]);
+    }
+    return { rows: page, next_before_id: i < sorted.length ? page[page.length - 1].tx_id : null };
+  };
+}
+
+function fakePaid(rows: Paid[]) {
+  const key = (r: Paid) => `${r.sent_at ?? ""}|${String(r.message_id).padStart(12, "0")}`;
+  const sorted = [...rows].sort((a, b) => (key(a) < key(b) ? 1 : -1));
+  return (q: URLSearchParams) => {
+    const limit = Number(q.get("limit"));
+    const at = q.get("before_sent_at");
+    const id = q.get("before_id");
+    const after = id === null ? sorted
+      : sorted.filter((r) => key(r) < `${at ?? ""}|${id.padStart(12, "0")}`);
+    const page = after.slice(0, limit);
+    return { rows: page, next_before_id: page.length === limit ? page[limit - 1].message_id : null,
+      next_before_sent_at: page.length === limit ? page[limit - 1].sent_at : null };
+  };
+}
+
+function rng(seed: number) {
+  let x = seed;
+  return () => (x = (x * 1103515245 + 12345) % 2 ** 31) / 2 ** 31;
+}
+
+function sales(n: number, seed: number): Sale[] {
+  const rnd = rng(seed);
+  const out: Sale[] = [];
+  for (let id = 1; id <= n; id++) {
+    const acct = ["10", "11", "20"][Math.floor(rnd() * 3)];
+    const minute = String(Math.floor(rnd() * 40)).padStart(2, "0");
+    const at = `2026-11-${String(1 + Math.floor(rnd() * 3)).padStart(2, "0")}T10:${minute}:00`;
+    const shares = rnd() < 0.2 ? 2 : 1;
+    for (let s = 0; s < shares; s++) out.push({ tx_id: id, occurred_at: at, account_id: acct, share: s });
+  }
+  return out;
+}
+
+function paid(n: number, seed: number): Paid[] {
+  const rnd = rng(seed);
+  return Array.from({ length: n }, (_, i) => ({
+    message_id: i < 10 ? 5e15 + i : 1000 + i, account_id: ["10", "11", "20"][Math.floor(rnd() * 3)],
+    sent_at: `2026-11-0${1 + Math.floor(rnd() * 3)}T10:${String(Math.floor(rnd() * 60)).padStart(2, "0")}:00`,
+  }));
+}
+
+const cellOf = (a: string) => MAP.accounts.find((x) => x.account_id === a)!.cell;
+
+async function pageToEnd<R extends { account_id: string }>(
+  route: string, spec: PagedRoute<R>, all: R[], server: (rows: R[]) => (q: URLSearchParams) => { rows: R[]; next_before_id: number | null },
+  qs: URLSearchParams,
+): Promise<{ got: R[]; want: R[] }> {
+  cellsOn(true);
+  const single = server(all);
+  const want: R[] = [];
+  for (const q = new URLSearchParams(qs); ;) {
+    const page = single(q);
+    want.push(...page.rows);
+    if (page.next_before_id == null) break;
+    for (const [k, v] of Object.entries(spec.resume(page.rows[page.rows.length - 1]))) q.set(k, v);
+  }
+  const perCell = Object.fromEntries(MAP.cells.map((c) => [c, server(all.filter((r) => cellOf(r.account_id) === c))]));
+  vi.spyOn(relay, "get").mockImplementation(((path: string, ctx?: { cellId?: string }) => {
+    if (path === "/auth/cells") return Promise.resolve(MAP);
+    expect(path.split("?")[0]).toBe(route);
+    return Promise.resolve(perCell[ctx!.cellId!](new URLSearchParams(path.split("?")[1])));
+  }) as typeof relay.get);
+  const got: R[] = [];
+  let cursor: CellCursor | null = null;
+  let pages = 0;
+  do {
+    const page: { rows: R[]; next: CellCursor | null } = await pagedAcrossCells(route, spec, qs, cursor);
+    expect(page.rows.length).toBeGreaterThan(0);
+    got.push(...page.rows);
+    cursor = page.next;
+    pages++;
+  } while (cursor && pages < 100);
+  return { got, want };
+}
+
+describe("mergeNewestFirst / pagedAcrossCells", () => {
+  const r = (tx_id: number, occurred_at: string, account_id: string, share = 0): Sale => ({ tx_id, occurred_at, account_id, share });
+  const at = (id: number) => ({ before_id: String(id) });
+
+  it.each([
+    ["no Cells: done", [], {}, 2, [], null],
+    ["one done Cell, all rows taken", [{ cell: "s02", rows: [r(1, "a", "10")], more: false }], {}, 2, [1], null],
+    ["newest first across Cells, cursor per Cell",
+      [{ cell: "s02", rows: [r(5, "c", "10"), r(3, "a", "10")], more: true }, { cell: "s03", rows: [r(4, "b", "20"), r(2, "a", "20")], more: true }],
+      {}, 2, [5, 4], { s02: at(5), s03: at(4) }],
+    ["a split sale is never parted at the limit",
+      [{ cell: "s02", rows: [r(5, "c", "10"), r(5, "c", "10", 1), r(3, "a", "10")], more: false }],
+      {}, 1, [5, 5], { s02: at(5) }],
+    ["a Cell with nothing taken keeps its cursor; an empty done Cell closes",
+      [{ cell: "s02", rows: [r(9, "z", "10")], more: true }, { cell: "s03", rows: [r(1, "a", "20")], more: true },
+        { cell: "s04", rows: [], more: false }],
+      { s03: at(7) }, 1, [9], { s02: at(9), s03: at(7), s04: null }],
+    ["equal time and id on two Cells: higher account first, both kept apart",
+      [{ cell: "s02", rows: [r(4, "b", "10")], more: false }, { cell: "s03", rows: [r(4, "b", "20")], more: false }],
+      {}, 1, [4], { s03: null }],
+  ])("%s", (_name, parts, cursor, limit, ids, next) => {
+    const got = mergeNewestFirst(SALES_RECORDS, parts as CellPart<Sale>[], cursor as CellCursor["positions"], limit);
+    expect(got.rows.map((x) => x.tx_id)).toEqual(ids);
+    expect(got.next).toEqual(next);
+  });
+
+  it.each([1, 2, 3, 4])("sales records: paging every Cell to the end equals the single relay (seed %i)", async (seed) => {
+    const { got, want } = await pageToEnd("/admin/stats/sales-records", SALES_RECORDS, sales(180, seed),
+      (rows) => fakeSales(rows, CELL_PAGE_LIMIT), new URLSearchParams({ kind: "tip" }));
+    expect(got).toEqual(want);
+  });
+
+  it("rejects a saved cursor after a Creator moves to a new Cell", async () => {
+    cellsOn(true);
+    const now = vi.spyOn(Date, "now").mockReturnValue(10_000);
+    const route = "/admin/stats/sales-records";
+    const qs = new URLSearchParams({ limit: "1" });
+    const newest = r(2, "b", "10");
+    const older = r(1, "a", "10");
+    const initialPlacement = { ...MAP, accounts: MAP.accounts.filter((a) => a.account_id !== "11") };
+    let placement = initialPlacement;
+    const get = vi.spyOn(relay, "get").mockImplementation(((path: string, ctx?: { cellId?: string }) => {
+      if (path === "/auth/cells") return Promise.resolve(placement);
+      const owner = placement.accounts.find((a) => a.account_id === "10")?.cell;
+      return Promise.resolve(fakeSales(ctx?.cellId === owner ? [newest, older] : [], 1)(new URL(path, "http://test").searchParams));
+    }) as typeof relay.get);
+    const first = await pagedAcrossCells(route, SALES_RECORDS, qs, null);
+    expect(first.rows).toEqual([newest]);
+    expect(first.next).not.toBeNull();
+    placement = { ...initialPlacement, placement_gen: 2, cells: ["s03", "s04"],
+      accounts: initialPlacement.accounts.map((a) => a.account_id === "10" ? { ...a, cell: "s04" } : a) };
+    now.mockReturnValue(11_000);
+    get.mockClear();
+    await expect(pagedAcrossCells(route, SALES_RECORDS, qs, JSON.parse(JSON.stringify(first.next))))
+      .rejects.toThrow("Cell map changed between pages");
+    expect(get.mock.calls.map(([path]) => path)).toEqual(["/auth/cells"]);
+    expect((await pagedAcrossCells(route, SALES_RECORDS, qs, null)).rows).toEqual([newest]);
+  });
+
+  it.each([1, 2, 3])("paid messages: (sent_at, id) keyset across Cells equals the single relay (seed %i)", async (seed) => {
+    const { got, want } = await pageToEnd("/admin/paid-messages", PAID_MESSAGES, paid(130, seed), fakePaid,
+      new URLSearchParams({ limit: "20" }));
+    expect(got).toEqual(want);
+  });
+
+  it("tips list: id order across Cells equals the single relay", async () => {
+    const tips = Array.from({ length: 75 }, (_, i) => ({ transaction_id: 900 - i * 3, account_id: ["10", "20", "11"][i % 3] }));
+    const server = (rows: typeof tips) => (q: URLSearchParams) => {
+      const limit = Number(q.get("limit"));
+      const before = q.get("before_id");
+      const page = rows.filter((t) => before === null || t.transaction_id < Number(before))
+        .sort((a, b) => b.transaction_id - a.transaction_id).slice(0, limit);
+      return { rows: page, next_before_id: page.length === limit ? page[limit - 1].transaction_id : null };
+    };
+    const { got, want } = await pageToEnd("/admin/tips-list", TIPS_LIST, tips, server, new URLSearchParams({ limit: "25" }));
+    expect(got).toEqual(want);
+  });
+});
+
+describe("mergeTopTippers", () => {
+  const t = (account_id: string, total_cents: number, rank = 0) => ({ account_id, total_cents, rank });
+  it.each([
+    ["no Cells", [], 3, []],
+    ["re-ranked by total across Cells, cut to the limit", [[t("10", 500, 1), t("10", 100, 2)], [t("20", 300, 1)]], 2,
+      [t("10", 500, 1), t("20", 300, 2)]],
+  ])("%s", (_name, parts, limit, want) => {
+    expect(mergeTopTippers(limit)(parts.map((rows) => ({ rows }))).rows).toEqual(want);
+  });
+});
+
+describe("mergeReportRevenue (Creator reports, every Creator)", () => {
+  const k = (kind: string, total_cents: number, net_cents = total_cents) => ({ kind, total_cents, count: 1, net_cents });
+  it.each([
+    ["kind rows sum, service order (-total, kind)",
+      [{ rows: [{ day: null, ...k("tip", 100) }] }, { rows: [{ day: null, ...k("tip", 50) }, { day: null, ...k("ppv", 120) }] }],
+      { rows: [{ day: null, kind: "tip", total_cents: 150, count: 2, net_cents: 150 }, { day: null, ...k("ppv", 120) }] }],
+    ["day rows sum with nested kinds, day order",
+      [{ rows: [{ day: "2026-11-02", kind: null, total_cents: 10, count: 1, by_kind: [k("tip", 10)] }] },
+        { rows: [{ day: "2026-11-01", kind: null, total_cents: 5, count: 1, by_kind: [k("ppv", 5)] },
+          { day: "2026-11-02", kind: null, total_cents: 30, count: 1, by_kind: [k("ppv", 30)] }] }],
+      { rows: [{ day: "2026-11-01", kind: null, total_cents: 5, count: 1, by_kind: [k("ppv", 5)] },
+        { day: "2026-11-02", kind: null, total_cents: 40, count: 2, by_kind: [k("ppv", 30), k("tip", 10)] }] }],
+    ["hour-of-week slots sum, weekday then hour",
+      [{ rows: [{ weekday: 2, hour: 1, total_cents: 7, count: 1 }] },
+        { rows: [{ weekday: 1, hour: 23, total_cents: 3, count: 1 }, { weekday: 2, hour: 1, total_cents: 1, count: 1 }] }],
+      { rows: [{ weekday: 1, hour: 23, total_cents: 3, count: 1 }, { weekday: 2, hour: 1, total_cents: 8, count: 2 }] }],
+    ["history gap days add up; absent stays absent", [{ rows: [], history_missing_days: 2 }, { rows: [], history_missing_days: 3 }],
+      { rows: [], history_missing_days: 5 }],
+    ["no gap field anywhere", [{ rows: [] }, { rows: [] }], { rows: [] }],
+  ])("%s", (_name, parts, want) => {
+    expect(mergeReportRevenue(parts as ReportRevResp[])).toEqual(want);
+  });
+});
+
+type Customs = CustomsResp<{ tipped_at: string | null }, { account_id: string }>;
+type Rows = { rows: { account_id: string; total: number }[] };
+
+describe("acrossCells on the 143 routes", () => {
+  it("env unset: customs and auto-follow stats are the plain main read", async () => {
+    const get = vi.spyOn(relay, "get").mockResolvedValue({ customs: [], rows: [] });
+    await acrossCells<Customs>("/admin/customs", mergeCustoms);
+    await acrossCells<Rows>("/admin/auto-follow/stats?tz=UTC", mergeByAccount, { priority: "background" });
+    expect(get.mock.calls).toEqual([["/admin/customs", undefined], ["/admin/auto-follow/stats?tz=UTC", { priority: "background" }]]);
+  });
+
+  it("Cell mode: one ask per data Cell, merged", async () => {
+    cellsOn(true);
+    vi.spyOn(relay, "get").mockImplementation(((path: string, ctx?: { cellId?: string }) => {
+      if (path === "/auth/cells") return Promise.resolve(MAP);
+      return Promise.resolve(ctx?.cellId === "s02"
+        ? { rows: [{ account_id: "11", total: 2 }, { account_id: "10", total: 1 }] }
+        : { rows: [{ account_id: "20", total: 3 }] });
+    }) as typeof relay.get);
+    expect((await acrossCells<Rows>("/admin/auto-follow/stats", mergeByAccount)).rows.map((x) => x.account_id)).toEqual(["10", "11", "20"]);
+  });
+});

@@ -2,7 +2,9 @@ import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 
-import { ACCOUNT_PATH_RES, CONTROL_PATHS, CONTROL_WRITES, RELAY_PATHS, accountOf, routeOf } from "@/lib/cellRoute";
+import {
+  ACCOUNT_PATH_RES, CELL_PATHS, CONTROL_PATHS, CONTROL_READS, CONTROL_WRITES, RELAY_PATHS, accountOf, routeOf,
+} from "@/lib/cellRoute";
 
 const FLEET = readFileSync(resolve(__dirname, "../../deploy/fleet/fleet.py"), "utf8");
 
@@ -16,14 +18,23 @@ describe("mirror of the Front door in fleet.py", () => {
   it("control and relay paths match", () => {
     expect([...CONTROL_PATHS]).toEqual(pyTuple("CONTROL_PATHS"));
     expect([...RELAY_PATHS]).toEqual(pyTuple("RELAY_PATHS"));
+    expect([...CELL_PATHS]).toEqual(pyTuple("CELL_PATHS"));
   });
-  it("matches fleet control writes by method and path", () => {
+  it("matches fleet control reads and writes by method and path", () => {
     const { routes } = JSON.parse(readFileSync(resolve(__dirname, "../../service/cell_scope.json"), "utf8"));
-    expect([...CONTROL_WRITES]).toEqual(Object.keys(routes).filter((key) =>
-      routes[key].scope === "agency" && !/^(GET|HEAD|OPTIONS) /.test(key)));
+    const agency = Object.keys(routes).filter((key) => routes[key].scope === "agency");
+    expect([...CONTROL_READS]).toEqual(agency.filter((key) => key.startsWith("GET ")));
+    expect([...CONTROL_WRITES]).toEqual(agency.filter((key) => !/^(GET|HEAD|OPTIONS) /.test(key)));
     expect(routeOf("/admin/users/42/accounts", h(), "POST")).toBe("control");
-    expect(routeOf("/admin/users/42/accounts", h(), "GET")).toBeNull();
+    expect(routeOf("/admin/users/42/accounts", h(), "GET")).toBe("control");
+    expect(routeOf("/admin/users/42/accounts", h(), "HEAD")).toBe("control");
     expect(routeOf("/admin/my-llm-keys", h(), "PUT")).toBe("control");
+    expect(routeOf("/admin/settings/applied", h({ "X-Account-Id": "42" }))).toBe("control");
+    expect(routeOf("/admin/settings/applied?cell=s02", h())).toBe("cell");
+    expect(routeOf("/admin/users/llm-key-status", h({ "X-Cell-Id": "s02" }))).toBe("cell");
+    expect(routeOf("/admin/settings/general?cell=s02", h(), "PUT")).toBe("control");
+    expect(routeOf("/admin/errors", h())).toBeNull();
+    expect(routeOf("/admin/errors?cell=s02", h())).toBe("cell");
   });
   it("account path regexes match", () => {
     const body = /^ACCOUNT_PATH_RES = \(([\s\S]*?)\n\)\n/m.exec(FLEET)?.[1] ?? "";
@@ -40,6 +51,7 @@ describe("routeOf", () => {
     ["/auth/me", {}, "control"],
     ["/admin/shifts/7/cancel", {}, "control"],
     ["/admin/chatters", {}, "control"],
+    ["/admin/settings/roles", {}, "control"],
     ["/admin/agency-notifications?limit=30", {}, "control"],
     ["/admin/agency-notifications/read-all", {}, "control"],
     ["/admin/agency-notifications/17/dismiss", {}, "control"],
@@ -54,6 +66,13 @@ describe("routeOf", () => {
     ["/api/of/v2/users/me", { "X-Account-Id": "42" }, "account"],
     ["/admin/screens/inbox?cell=s02", {}, "cell"],
     ["/admin/screens/inbox", { "X-Cell-Id": "s02" }, "cell"],
+    ["/health?all_accounts=1", {}, "app"],
+    ["/health?all_accounts=1", { "X-Cell-Id": "s02" }, "cell"],
+    ["/health?cell=s02&all_accounts=1&t=share%26token", {}, "cell"],
+    ["/health?cell=s02", {}, "app"],
+    ["/health?all_accounts=0", { "X-Cell-Id": "s02" }, "app"],
+    ["/health?all_accounts=1&all_accounts=0", { "X-Cell-Id": "s02" }, "app"],
+    ["/health?all_accounts=1&%61ll_accounts=0", { "X-Cell-Id": "s02" }, "app"],
     ["/admin/ingest/transactions/attribute", {}, null],
     ["/admin/mass-messages/1/cancel", {}, null],
     ["/api/of/v2/users/me", {}, null],

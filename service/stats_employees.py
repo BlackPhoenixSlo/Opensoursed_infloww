@@ -9,6 +9,7 @@ from zoneinfo import ZoneInfo
 from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy import func, or_, select
 
+import cell_mode
 import msg_stats
 import stats_window
 import tx_rollup
@@ -378,8 +379,9 @@ async def chatting_stats(
             row[k] += v
         row["per_account"].append({"account_id": aid, "account_nickname": nicks.get(aid)})
     out = []
+    take = dict.get if cell_mode.cells_on() else dict.pop
     for eid, row in by_emp.items():
-        tips, seconds = row.pop("chat_tip_cents"), row.pop("reply_seconds")
+        tips, seconds = take(row, "chat_tip_cents"), take(row, "reply_seconds")
         spent = row["direct_message_sales_cents"] + tips
         minutes = None if is_chatter else clocked.get(eid, 0)
 

@@ -141,6 +141,49 @@ describe("onFanslyFrameReady", () => {
     expect(landed).toEqual([next]);
   });
 
+  it("binds a reloaded document in the same frame before load", () => {
+    vi.useFakeTimers({ toFake: ["requestAnimationFrame", "cancelAnimationFrame"] });
+    const frame = document.body.appendChild(document.createElement("iframe"));
+    const first = frame.contentDocument!;
+    Object.defineProperty(first, "URL", { value: "http://localhost/fansly-mirror/first" });
+    Object.defineProperty(first, "readyState", { value: "complete" });
+    let shown = first;
+    Object.defineProperty(frame, "contentDocument", { get: () => shown });
+    const ready = vi.fn();
+    const stop = onFanslyFrameReady(frame, ready);
+    frame.contentWindow!.dispatchEvent(new Event("pagehide"));
+    vi.advanceTimersToNextFrame();
+    shown = new DOMParser().parseFromString("<p>Reloaded</p>", "text/html");
+    Object.defineProperty(shown, "readyState", { value: "interactive" });
+    vi.advanceTimersToNextFrame();
+    expect(ready.mock.calls).toEqual([[first], [shown]]);
+    stop();
+    frame.remove();
+  });
+
+  it("stops polling when the frame loses its document after pagehide", () => {
+    vi.useFakeTimers({ toFake: ["requestAnimationFrame", "cancelAnimationFrame"] });
+    const frame = document.body.appendChild(document.createElement("iframe"));
+    const first = frame.contentDocument!;
+    Object.defineProperty(first, "URL", { value: "http://localhost/fansly-mirror/first" });
+    Object.defineProperty(first, "readyState", { value: "complete" });
+    let shown: Document | null = first;
+    Object.defineProperty(frame, "contentDocument", { get: () => shown });
+    const release = vi.fn();
+    const stop = onFanslyFrameReady(frame, () => release);
+    try {
+      frame.contentWindow!.dispatchEvent(new Event("pagehide"));
+      expect(vi.getTimerCount()).toBe(1);
+      shown = null;
+      vi.advanceTimersToNextFrame();
+      expect(vi.getTimerCount()).toBe(0);
+      expect(release).toHaveBeenCalledOnce();
+    } finally {
+      stop();
+      frame.remove();
+    }
+  });
+
   it("a document first shown while loading gets the hook again once parsed, and never after stop", () => {
     vi.useFakeTimers({ toFake: ["requestAnimationFrame", "cancelAnimationFrame"] });
     const loading = document.implementation.createHTMLDocument("");

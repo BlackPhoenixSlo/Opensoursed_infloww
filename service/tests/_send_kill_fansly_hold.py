@@ -129,19 +129,25 @@ async def held_until_release(fid: str = FID, lossy: Callable[[datetime], None] =
     import restore_reconcile
     import send_ops
     import server
+    from db.engine import get_session
+    from db.models import ScheduledJob
+
     out: list[Check] = []
     await _seed(fid)
     saved_path = restore_reconcile._path
     try:
         with cells(accounts=f"fansly:{fid},onlyfans:{OID}"), _executor(fid) as ax, \
                 patch.object(server, "actor_token", actor_token, create=True):
-            if "last_data_gen" not in {r[1] for r in _db("PRAGMA table_info(cell_meta)")}:
-                _db("ALTER TABLE cell_meta ADD COLUMN last_data_gen INTEGER")
-            _db("UPDATE cell_meta SET last_data_gen=data_gen")
             await _boot()
             gen = cell_mode.data_gen()
             out.append(("fansly: same Data generation on boot → no hold on either Creator", _open_holds(fid) == [],
                         {"holds": _open_holds(fid)}))
+
+            now = datetime.utcnow()
+            async with get_session() as session:
+                session.add(ScheduledJob(account_id=fid, kind=KIND, payload_json="{}", run_at=now - timedelta(minutes=1)))
+            before_hold = [(p[0], p[1]) for p in await ax._due_job_pairs()]
+            out.append(("due Fansly job is eligible before restore", (fid, KIND) in before_hold, {"pairs": before_hold}))
 
             lossy(datetime.utcnow() - timedelta(hours=1))
             restored = await _boot()
@@ -195,6 +201,9 @@ async def held_until_release(fid: str = FID, lossy: Callable[[datetime], None] =
                         and released == [(f"user:u_fhold:{OWNER}",)] and _open_holds(fid) == [],
                         {"status": r.status_code, "body": r.text, "audit": audit, "released": released}))
 
+            after_release = [(p[0], p[1]) for p in await ax._due_job_pairs()]
+            out.append(("due Fansly job is eligible after release", (fid, KIND) in after_release, {"pairs": after_release}))
+
             http, fan = _fresh()
             sent = await ax.run_once(fid, KIND, payload={"n": 3})
             op_id = send_ops.op_id("fansly", fid, "composer", str(fan), f"probe-{sent.get('run_id')}")
@@ -204,6 +213,7 @@ async def held_until_release(fid: str = FID, lossy: Callable[[datetime], None] =
                         and row == [("sent", http.accepts[0]["id"])],
                         {"sent": sent, "calls": http.calls, "row": row}))
     finally:
+        _db("DELETE FROM scheduled_jobs WHERE account_id=? AND kind=?", (fid, KIND))
         _db("UPDATE cell_meta SET last_data_gen=data_gen, reconcile_since=NULL, restored_at=NULL, peek_until=NULL")
         restore_reconcile._path = saved_path
     return out

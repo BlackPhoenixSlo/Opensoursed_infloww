@@ -89,7 +89,8 @@ renaming them would log existing users out.
 
 Dev-only: `npx electron . --screenshot-to /abs/path.png` captures the first
 window (Settings, or the main window when Settings is skipped) about 3s after it
-loads, writes the PNG and quits.
+loads, writes the PNG and quits. Add `--user-data-dir=/tmp/x` to run beside an
+installed copy without touching its config or login.
 The token is seeded into the app's cookie + `localStorage` once, via the
 frontend's own `?t=` mechanism — it is **not** re-appended to the URL on every
 launch. Use **Re-seed Login / Fix Access** in the menu if the token rotates or
@@ -187,6 +188,15 @@ Windows machine, it crashes under emulation on Apple Silicon" — is obsolete as
 the 0.2.0 upgrade. `npm run dist:win` produced a valid NSIS installer straight
 from an M-series Mac, no Wine and no Windows VM. The GitHub Actions workflow is
 still useful for a clean-room build, but is no longer required.
+
+**White-label builds.** Set `extraMetadata.brand` in
+`brands/<id>/electron-builder.js` (supported fields in `lib/brand.js`).
+From `desktop/`, build with `npm run dist:brand:mac -- brands/<id>/electron-builder.js`
+and `npm run dist:brand:win -- brands/<id>/electron-builder.js`.
+Run `npm run site -- <id> <outDir>` to bundle the download page, macOS helper,
+and installers. All brands share the
+`inflowwww://` scheme: on a Mac with two brands installed, the last one launched
+gets the links.
 
 Mac builds are **ad-hoc signed** (`mac.identity: "-"`, no Apple cert). With `identity: null` the arm64
 bundle keeps Electron's broken linker signature and a downloaded copy shows *"is damaged"*;

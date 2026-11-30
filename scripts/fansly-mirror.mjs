@@ -9,7 +9,7 @@ import { fileURLToPath } from "node:url";
 import { makeAssets } from "./fansly-mirror/assets.mjs";
 import { hoverRules } from "./fansly-mirror/css.mjs";
 import { iconHides } from "./fansly-mirror/icons.mjs";
-import { THEME_MARKER, OPENER_FORM, addChrome, addWires, chartPlaceholders, isBoot, siblingWires, stateWires, tagHooks } from "./fansly-mirror/wire.mjs";
+import { THEME_MARKER, OPENER_FORM, addChrome, addWires, chartPlaceholders, isBoot, siblingWires, stateWires, tabSiblingWires, tagHooks } from "./fansly-mirror/wire.mjs";
 import { menuWires, openDropdowns } from "./fansly-mirror/menus.mjs";
 import { dropNotCaptured } from "./fansly-mirror/not-captured.mjs";
 import { STATIC_URL, baseOf, needlesOf, pathOfUrl, peopleOf } from "./fansly-mirror/kinds.mjs";
@@ -174,14 +174,15 @@ const docBaseOf = (entry, doc) => {
     return baseOf(entry);
   }
 };
+const linkTo = (v, base, { aliases, pages, username }) => {
+  const p = fanslyPath(v, base);
+  if (!p) return null;
+  const route = aliases.get(p) || routeOfPath(p, username);
+  const page = route && pages.get(keyOf(route));
+  return page ? hrefOf(page.section, page.sub) : null;
+};
 function buildPage(dom, ctx, base, wires, page) {
-  const linkOf = (v) => {
-    const p = fanslyPath(v, base);
-    if (!p) return null;
-    const route = ctx.aliases.get(p) || routeOfPath(p, ctx.username);
-    const page = route && ctx.pages.get(keyOf(route));
-    return page ? hrefOf(page.section, page.sub) : null;
-  };
+  const linkOf = (v) => linkTo(v, base, ctx);
   const doc = dom.window.document;
   for (const a of doc.getElementsByTagNameNS(HTML_NS, "a")) {
     a.removeAttribute("target");
@@ -451,7 +452,13 @@ function main() {
     wires.set(dom, w.state);
     states.push({ doc: dom.window.document, parent: parentKey, opener: entry.opener, href: hrefOf(section, sub), wires: w.state });
   }
-  siblingWires(states, { pages, doms: domOf, wires });
+  siblingWires(states);
+  const baseOfKey = new Map(parsed.map((p) => [p.key, docBaseOf(p.entry, p.dom.window.document)]));
+  const linked = (key, el) => {
+    const href = el.closest("a")?.getAttribute("href");
+    return href != null && !!linkTo(href, baseOfKey.get(key), { aliases, pages, username });
+  };
+  tabSiblingWires(states, { pages, doms: domOf, wires, linked });
   const creatorNames = [creator.username, creator.displayName, creator.accountId].map((v) => v.toLowerCase());
   let rails = 0;
   for (const { key, dom } of parsed) {

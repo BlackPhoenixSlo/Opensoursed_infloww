@@ -20,6 +20,34 @@ touch out/<run>/STOP                   # stop; prints a summary
 `drive.py` has no default port and refuses `PORT=9222` (the unrelated Chrome), so it
 drives a rig Chrome on its own port (the creator rig is :9223 in RECIPES).
 
+## Second site (Fanvue)
+
+Site hosts live in `sites.py` (`FANSLY`, `FANVUE`); `CAPTURE_SITE` picks one, unset = `fansly`,
+and every script and child process reads it. Per site: mirror plan (`mirror_plan.json` /
+`mirror_plan.fanvue.json`) and its required list, capture port (every verb needs the gate: :9231 /
+:9261), user-media hosts kept out of `assets` (`cdn3`/`mediav2` / `media`), telemetry fakes (exact
+path, plus per-host path prefixes for Fanvue's Pusher/OneSignal/Firebase), and the chat rule (Fanvue
+opens a chat as `/messages?chat=<id>`). Fanvue routes and telemetry labels: `docs/fanvue-mirror-routes.md`.
+Fanvue has no default port (`start_chrome.sh` and `record.py` need one, 9222 refused), its own root
+`~/Downloads/fanvue-live-capture` and its own profile `~/.cache/capture-rig/fanvue-chrome-profile`:
+
+```bash
+export CAPTURE_SITE=fanvue
+PORT=9261 ./start_chrome.sh            # log into fanvue.com in THAT window
+../../venv/bin/python -u record.py --port 9261 --name <run> --verbose &
+PORT=9261 ../../venv/bin/python drive.py nav /                 # https://www.fanvue.com only under a gate
+../../venv/bin/python gate.py selftest --port 9261             # then run / watch / stop / audit as below
+```
+
+The On-open fakes and the unread/identity readers are still Fansly API paths; Fanvue needs its own
+once logged-in traffic is seen, so until then a Fanvue chat (`?chat=`) and `{username}` pages are refused.
+
+MYM (`CAPTURE_SITE=mym`): creator Chrome `PORT=9263` (web origin `https://creators.mym.fans`, profile
+`~/.cache/capture-rig/mym-chrome-profile`), fan Chrome `PORT=9264 PROFILE=~/.cache/capture-rig/mym-fan-chrome-profile`;
+own root `~/Downloads/mym-live-capture`; Sentry, RudderStack, GA4 and CookieFirst beacons are faked (`sites.MYM`).
+Plan `mirror_plan.mym.json`, routes `docs/mym-mirror-routes.md`. Still needs the per-site fields (plan path, On-open
+fakes, identity/unread readers, thread path) before a live sitting; `drive.py` still loads `mirror_plan.json`.
+
 `record.py` and `drive.py` run side by side — driving the page is itself
 recorded.
 
@@ -66,12 +94,12 @@ run (`eval`, `click`, `focus`, `type`, `insert` are refused). The mirror verbs: 
 (trusted click, opens CDK menus), `key <Escape|Tab|Arrow*>`, `wait [--gone] <sel> [--timeout s]`,
 `save <id> --state <page|name> --opener <sel> --settled <sel> [--reset-key K | --reset-click <sel>] [--reset-gone <sel>]`
 (a State needs one reset (Fansly dropdowns ignore Escape, so use `--reset-click` on the opener) plus `--reset-gone`; files are kept only once the State closed), `assets` (CSS, fonts, SVG
-from the resource tree into `static/`, never `cdn3`/`mediav2`), `skip <id> --reason <text> --tried <sel>...`
+from the resource tree into `static/`, never the site's user-media hosts), `skip <id> --reason <text> --tried <sel>...`
 (optional entries only). Every verb acts on the capture tab the gate recorded; `nav` goes to
 `https://fansly.com` only, and any `/messages/<id>` path is refused unless the gate's latest
 `/messaging/groups` observation shows that thread at zero unread.
 
-`gate.py plan --check` validates `mirror_plan.json` (unique ids, a State's parent is a page, at most 5
+`gate.py plan --check` validates the site's plan (unique ids, a State's parent is a page, at most 5
 tracer pages and a tracer State, every ticket 01 route and State except the deferred nested States).
 
 Capture folder: `selftest.json`, `ports/<port>.json`, `sessions/<id>/` (gate log, heartbeats, markers,

@@ -14,6 +14,7 @@ from websockets.exceptions import ConnectionClosedOK  # noqa: E402
 from websockets.frames import Close  # noqa: E402
 
 import account_health  # noqa: E402
+import of_call_counter  # noqa: E402
 import of_ws  # noqa: E402
 import of_ws_decide as d  # noqa: E402
 from of_client import OFAPIError  # noqa: E402
@@ -192,11 +193,18 @@ async def case_shell_refreshes_ticket_before_every_reconnect() -> None:
     def on_reconnect():
         recon.append(len(hellos))
         raise RuntimeError("a hook that raises never costs the socket")
-    ws = of_ws.OFWebSocket(lambda: c, session_dead=account_health.is_session_dead_error, on_reconnect=on_reconnect)
+    opens: list = []
+
+    def on_open(client):
+        opens.append((client, ws.connected_at, of_call_counter.caller_kind()))
+        raise RuntimeError("an open hook that raises never costs the socket")
+    ws = of_ws.OFWebSocket(lambda: c, session_dead=account_health.is_session_dead_error, on_reconnect=on_reconnect,
+                           on_open=on_open)
     try:
         with _Spy() as spy:
-            task = asyncio.create_task(_drain(ws))
-            await _until(lambda: len(spy.steps) == 3, 15)
+            with of_call_counter.caller("loop:ws-pump"):
+                task = asyncio.create_task(_drain(ws))
+            await _until(lambda: len(spy.steps) == 3 and len(opens) == 3, 15)
             ws.stop()
             frames = await asyncio.wait_for(task, 2)
     finally:
@@ -204,6 +212,8 @@ async def case_shell_refreshes_ticket_before_every_reconnect() -> None:
         await srv.wait_closed()
     assert len(hellos) == 3 and frames == [{"connected": True, "v": "5.4.0"}] * 3, (hellos, frames)
     assert len(recon) == 2, recon
+    assert len(opens) == 3 and all(cl is c and at is not None and label == "loop:ws-pump"
+                                   for cl, at, label in opens), opens
     assert [h for _, h in hellos] == [{"act": "connect", "token": t} for _, t in c.issued], (hellos, c.issued)
     for (t_me, _), (t_hello, _) in zip(c.issued, hellos):
         assert t_me <= t_hello, (c.issued, hellos)
@@ -212,6 +222,30 @@ async def case_shell_refreshes_ticket_before_every_reconnect() -> None:
     assert [eff for _, eff in spy.steps] == [Wait(1), Wait(2), Wait(4)], spy.steps
     g1, g2 = (b[0] - a[0] for a, b in zip(c.issued, c.issued[1:]))
     assert 0.9 <= g1 < 1.5 and 1.9 <= g2 < 2.5, (g1, g2)
+
+
+async def case_shell_needs_one_auth_ack_for_the_open_hook() -> None:
+    async def serve(conn):
+        await conn.recv()
+        for frame in ({"connected": False}, {"connected": True}, {"connected": True}):
+            await conn.send(json.dumps(frame))
+        await conn.wait_closed()
+
+    async with websockets.serve(serve, "127.0.0.1", 0) as srv:
+        c = _Client(srv.sockets[0].getsockname()[1])
+        opens: list = []
+        ws = of_ws.OFWebSocket(lambda: c, on_open=opens.append)
+        frames = ws.events()
+        try:
+            assert await asyncio.wait_for(anext(frames), 2) == {"connected": False}
+            await asyncio.to_thread(lambda: None)
+            assert not opens, opens
+            for _ in range(2):
+                assert await asyncio.wait_for(anext(frames), 2) == {"connected": True}
+        finally:
+            await frames.aclose()
+        await asyncio.get_running_loop().shutdown_default_executor()
+        assert opens == [c], opens
 
 
 async def case_shell_transient_then_dead() -> None:

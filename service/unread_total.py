@@ -10,6 +10,7 @@ import time
 from typing import Any
 from urllib.parse import urlsplit
 
+import of_pacing
 import of_ws
 import platforms
 import relay_cache
@@ -17,6 +18,7 @@ import shared_refresher
 import unread_total_decide as decide
 from env_knob import env_float
 from events_decide import InboxRowUnpatched, PriorInboxRow
+from of_client import OFAPIError
 
 log = logging.getLogger("of-relay.unread_total")
 
@@ -107,6 +109,19 @@ def observe(account_id: str, me_body: Any, asked_at: int) -> None:
                  account_id, "down" if n < (want or 0) else "up", want, n)
     if moved:
         shared_refresher.note_values(account_id)
+
+
+def socket_opened(client: Any) -> None:
+    if not ENABLED:
+        return
+    aid = client.account_id
+    try:
+        with of_pacing.read_budget(2.0):
+            of_pacing.absorb_429(aid, client.me, prio=of_pacing.BACKGROUND)
+    except (of_pacing.ReadPacingExpired, OFAPIError) as exc:
+        if not isinstance(exc, of_pacing.ReadPacingExpired) and of_pacing.retry_after(exc) is None:
+            raise
+        log.info("unread_total_socket_read_skipped account=%s reason=pacing", aid)
 
 
 def observe_counter(account_id: str, n: int, at_ms: int) -> None:

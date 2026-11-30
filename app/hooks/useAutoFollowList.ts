@@ -3,6 +3,8 @@
 
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 
+import { acrossCells } from "@/lib/cellStats";
+import { mergeByAccount } from "@/lib/cellReads";
 import { relay, type RelayContext } from "@/lib/relay";
 
 const STATS = "auto-follow-stats";
@@ -54,7 +56,8 @@ export function useAutoFollowStats() {
   return useQuery<{ rows: AutoFollowStatsRow[] }>({
     queryKey: [STATS],
     queryFn: () =>
-      relay.get<{ rows: AutoFollowStatsRow[] }>(`/admin/auto-follow/stats?tz=${encodeURIComponent(browserTz())}`, BG_CTX),
+      acrossCells<{ rows: AutoFollowStatsRow[] }>(
+        `/admin/auto-follow/stats?tz=${encodeURIComponent(browserTz())}`, mergeByAccount, BG_CTX),
     refetchOnWindowFocus: false,
   });
 }

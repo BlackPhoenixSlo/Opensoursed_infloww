@@ -400,6 +400,9 @@ WARM_REUSE_S, REUSE_OPEN_S, PAST_OPEN_S, LATE_DM_S = 20.0, 17.5, 23.0, 5.0
 HEAD_RX = re.compile(r"^/api/of/v2/chats/(\d+)/messages$")
 
 
+PEEK_ID = "9223372036854775807"
+
+
 def _head_fan(path: str, query: str) -> int | None:
     """The Fan a thread's head-page GET names (`/api/of/v2/chats/{fan}/messages`, no `before_id` / `filter`)."""
     m = HEAD_RX.match(path)
@@ -407,11 +410,13 @@ def _head_fan(path: str, query: str) -> int | None:
 
 
 def _wire_heads(fake, since: int, aid: str, fan: int) -> int:
-    """OF's head reads of (`aid`, `fan`) on the wire since call index `since` (no `id` cursor, no pinned filter)."""
+    """OF's head reads of (`aid`, `fan`) on the wire since call index `since` (no cursor bar the peek, no filter)."""
     with fake.lock:
         calls = fake.calls[since:]
+    def head(q: dict) -> bool:
+        return "filter" not in q and all(i == PEEK_ID for i in q.get("id", []))
     return sum(1 for c in calls if c["account"] == aid and c["path"] == f"/api2/v2/chats/{fan}/messages"
-               and not {"id", "filter"} & set(parse_qs(c.get("query") or "")))
+               and head(parse_qs(c.get("query") or "")))
 
 
 async def _warm_reuse(ctx, browser, edge, plan: dict, by_creator: dict) -> dict:

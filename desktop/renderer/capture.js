@@ -21,6 +21,8 @@ function banner(kind, text) {
 
 function render(s) {
   if (!s) return;
+  const brand = s.brandName;
+  for (const el of document.querySelectorAll("[data-brand]")) el.textContent = el.dataset.brand.replace("{brand}", brand);
   const done = {
     app: s.appSignedIn === true,
     of: !!s.haveCookies,
@@ -37,7 +39,7 @@ function render(s) {
   }
 
   if (s.appSignedIn === "unreachable") {
-    appDetail.textContent = `Can't reach Inflowwww at ${s.appBase || "the server"}. Check it is running.`;
+    appDetail.textContent = `Can't reach ${brand} at ${s.appBase || "the server"}. Check it is running.`;
   } else if (s.appSignedIn === false) {
     appDetail.textContent = "You're not signed in. Sign in in the main window as the agency owner; you can do the OnlyFans steps meanwhile.";
   } else {
@@ -47,15 +49,15 @@ function render(s) {
   if (s.status === "done") {
     banner("ok", `✓ Saved${s.savedAs ? ` (OnlyFans user ${s.savedAs})` : ""}. This window closes on its own.`);
   } else if (s.status === "sending") {
-    banner("", "Saving to Inflowwww…");
+    banner("", `Saving to ${brand}…`);
   } else if (s.status === "error") {
     banner("err", `${s.error || "Saving failed."} Your OnlyFans sign-in is kept.`);
   } else if (s.ready && s.appSignedIn !== true) {
-    banner("", "OnlyFans is captured. Sign in to Inflowwww in the main window and it saves on its own.");
+    banner("", `OnlyFans is captured. Sign in to ${brand} in the main window and it saves on its own.`);
   } else if (s.ready) {
     banner("", "Everything is captured. Saving…");
   } else if (s.appSignedIn === null) {
-    banner("", "Checking that you're signed in to Inflowwww…");
+    banner("", `Checking that you're signed in to ${brand}…`);
   } else if (s.haveCookies) {
     banner("", "Signed in to OnlyFans. Now open your Messages there.");
   } else {

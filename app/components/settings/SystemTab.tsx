@@ -11,7 +11,10 @@ import {
   FieldSelect, LoadError, Section, SettingsPanel, SettingsTable, Switch, TABLE_CELL, TABLE_ROW,
 } from "@/components/settings/SettingsPanel";
 import { useUser } from "@/contexts/UserContext";
+import { MissingCells } from "@/components/ui/MissingCells";
+import { perRelay } from "@/lib/cellMap";
 import { relay } from "@/lib/relay";
+import { mergeAutomations, mergeRuns, partsOf, type Answer, type Merged } from "@/lib/relayParts";
 import { cn } from "@/lib/utils";
 
 interface AutomationState {
@@ -207,12 +210,14 @@ interface SystemSwitches {
   loaded: boolean;
 }
 
+type SwitchParts = Merged<Answer<SystemSwitches>[]>;
+
 function RuntimeSwitchesSection() {
   const qc = useQueryClient();
   const [adminPassword, setAdminPassword] = useState("");
-  const q = useQuery({
+  const q = useQuery<SwitchParts>({
     queryKey: ["system-switches"],
-    queryFn: () => relay.get<SystemSwitches>("/admin/system/switches"),
+    queryFn: async () => partsOf(await perRelay((cellId) => relay.get<SystemSwitches>("/admin/system/switches", { cellId }))),
     staleTime: 15_000,
     retry: false,
   });
@@ -225,8 +230,13 @@ function RuntimeSwitchesSection() {
       });
     },
     onSuccess: ({ switch: row }) =>
-      qc.setQueryData<SystemSwitches>(["system-switches"], (old) =>
-        old ? { ...old, switches: old.switches.map((k) => (k.env === row.env ? row : k)) } : old,
+      qc.setQueryData<SwitchParts>(["system-switches"], (old) =>
+        old ? {
+          ...old,
+          value: old.value.map((part) => part.control
+            ? { ...part, value: { ...part.value, switches: part.value.switches.map((k) => (k.env === row.env ? row : k)) } }
+            : part),
+        } : old,
       ),
   });
   return (
@@ -236,7 +246,8 @@ function RuntimeSwitchesSection() {
         default.
       </p>
       <LoadError error={q.error} />
-      {q.data && !q.data.loaded && (
+      <MissingCells cells={q.data?.missing ?? []} className="mb-3" />
+      {q.data?.value.some((part) => !part.value.loaded) && (
         <p role="alert" className="mb-3 text-[length:var(--if-fs)] text-[var(--if-danger)]">
           The relay could not read its saved overrides: every switch runs on env / defaults until it does (it
           retries in the background). The Source column may be wrong until then.
@@ -258,16 +269,25 @@ function RuntimeSwitchesSection() {
           Save failed: {m.error.message}
         </p>
       )}
-      <SettingsTable columns={["Switch", "Effect", "Source", "Effective", "Set", ""]} small aria-label="Runtime switches">
-        {(q.data?.switches ?? []).map((k) => (
-          <SwitchRow
-            key={k.env}
-            k={k}
-            busy={m.isPending && m.variables?.env === k.env}
-            save={(value) => m.mutate({ env: k.env, value })}
-          />
-        ))}
-      </SettingsTable>
+      {(q.data?.value ?? [{ cell: null, control: true, value: { switches: [], loaded: true } }]).map((part) => (
+        <div key={part.cell ?? ""} data-testid={part.cell ? `switches-cell-${part.cell}` : undefined}>
+          {part.cell && (
+            <h4 className={cn("mt-4 mb-2 text-[length:var(--if-fs)]", DIM)}>
+              Cell {part.cell}{part.control ? " (Control; changes save here and copy to every Cell)" : ""}
+            </h4>
+          )}
+          <SettingsTable columns={["Switch", "Effect", "Source", "Effective", "Set", ""]} small aria-label="Runtime switches">
+            {part.value.switches.map((k) => (
+              <SwitchRow
+                key={k.env}
+                k={k}
+                busy={!part.control || (m.isPending && m.variables?.env === k.env)}
+                save={(value) => m.mutate({ env: k.env, value })}
+              />
+            ))}
+          </SettingsTable>
+        </div>
+      ))}
     </Section>
   );
 }
@@ -275,11 +295,13 @@ function RuntimeSwitchesSection() {
 function AutomationsSection() {
   const q = useQuery({
     queryKey: ["system-automations"],
-    queryFn: () => relay.get<SystemAutomations>("/admin/system/automations"),
+    queryFn: async () => mergeAutomations(
+      await perRelay((cellId) => relay.get<SystemAutomations>("/admin/system/automations", { cellId }))),
     staleTime: 30_000,
     retry: false,
   });
-  const accounts = q.data?.accounts ?? [];
+  const accounts = q.data?.value.accounts ?? [];
+  const tagged = accounts.some((a) => a.cell);
   const kinds: { kind: string; label: string }[] = [];
   for (const acct of accounts)
     for (const a of acct.automations) if (!kinds.some((k) => k.kind === a.kind)) kinds.push({ kind: a.kind, label: a.label });
@@ -288,20 +310,22 @@ function AutomationsSection() {
     <>
       <Section title="Automations on / off">
         <div className="mb-3 flex items-center gap-3 text-[length:var(--if-fs-sm)]">
-          <span className={q.data?.mismatch_count ? BAD : DIM}>
-            {q.data ? `${q.data.mismatch_count} rule/config mismatch(es)` : q.isLoading ? "Loading…" : ""}
+          <span className={q.data?.value.mismatch_count ? BAD : DIM}>
+            {q.data ? `${q.data.value.mismatch_count} rule/config mismatch(es)` : q.isLoading ? "Loading…" : ""}
           </span>
           <span className={DIM}>Hover a cell for rule ids and config flags. ×N = duplicate rules.</span>
           <button type="button" className={cn(BTN, "ml-auto")} onClick={() => q.refetch()} disabled={q.isFetching}>
             Refresh
           </button>
         </div>
-        <SettingsTable columns={["Account", ...kinds.map((k) => k.label)]} small>
+        <MissingCells cells={q.data?.missing ?? []} className="mb-3" />
+        <SettingsTable columns={["Account", ...(tagged ? ["Cell"] : []), ...kinds.map((k) => k.label)]} small>
           {accounts.map((acct) => (
-            <tr key={acct.account_id} className={TABLE_ROW}>
+            <tr key={`${acct.cell ?? ""}:${acct.account_id}`} className={TABLE_ROW}>
               <td className={TABLE_CELL} title={acct.account_id}>
                 {acct.nickname ?? acct.account_id}
               </td>
+              {tagged && <td className={TABLE_CELL}>{acct.cell}</td>}
               {kinds.map((k) => (
                 <td key={k.kind} className={TABLE_CELL}>
                   <Cell a={acct.automations.find((a) => a.kind === k.kind)} />
@@ -325,10 +349,14 @@ function RunsSection() {
   const qs = params.toString();
   const q = useQuery({
     queryKey: ["system-runs", qs],
-    queryFn: () => relay.get<SystemRuns>(`/admin/system/runs?${qs}`),
+    queryFn: async () => mergeRuns(await perRelay((cellId) => relay.get<SystemRuns>(`/admin/system/runs?${qs}`, { cellId }))),
     staleTime: 15_000,
     retry: false,
   });
+  const runs = q.data?.value.runs ?? [];
+  const jobs = q.data?.value.jobs ?? [];
+  const tagged = [...runs, ...jobs].some((r) => r.cell);
+  const cellCol = tagged ? ["Cell"] : [];
 
   return (
     <Section title="Run log">
@@ -352,10 +380,12 @@ function RunsSection() {
         </button>
       </div>
       <LoadError error={q.error} />
-      <SettingsTable columns={["Started", "Account", "Kind", "Status", "Error"]} small>
-        {(q.data?.runs ?? []).map((r) => (
-          <tr key={r.id} className={TABLE_ROW}>
+      <MissingCells cells={q.data?.missing ?? []} className="mb-3" />
+      <SettingsTable columns={["Started", ...cellCol, "Account", "Kind", "Status", "Error"]} small>
+        {runs.map((r) => (
+          <tr key={`${r.cell ?? ""}:${r.id}`} className={TABLE_ROW}>
             <td className={TABLE_CELL}>{when(r.started_at)}</td>
+            {tagged && <td className={TABLE_CELL}>{r.cell}</td>}
             <td className={TABLE_CELL}>{r.account_id ?? "—"}</td>
             <td className={TABLE_CELL}>{r.kind}</td>
             <td className={cn(TABLE_CELL, r.status === "error" && BAD)}>{r.status}</td>
@@ -365,15 +395,16 @@ function RunsSection() {
           </tr>
         ))}
       </SettingsTable>
-      {q.data && q.data.runs.length === 0 && <p className={cn("mt-2", DIM)}>No runs match.</p>}
+      {q.data && runs.length === 0 && <p className={cn("mt-2", DIM)}>No runs match.</p>}
 
       <h4 className="mt-6 mb-2 text-[length:var(--if-fs)] font-[var(--if-fw-title)] text-[var(--if-fg)]">
         Failed and pending jobs
       </h4>
-      <SettingsTable columns={["Run at", "Account", "Kind", "Status", "Attempts", "Last error"]} small>
-        {(q.data?.jobs ?? []).map((j) => (
-          <tr key={j.id} className={TABLE_ROW}>
+      <SettingsTable columns={["Run at", ...cellCol, "Account", "Kind", "Status", "Attempts", "Last error"]} small>
+        {jobs.map((j) => (
+          <tr key={`${j.cell ?? ""}:${j.id}`} className={TABLE_ROW}>
             <td className={TABLE_CELL}>{when(j.run_at)}</td>
+            {tagged && <td className={TABLE_CELL}>{j.cell}</td>}
             <td className={TABLE_CELL}>{j.account_id}</td>
             <td className={TABLE_CELL}>{j.kind}</td>
             <td className={cn(TABLE_CELL, j.status !== "pending" && BAD)}>{j.status}</td>
@@ -384,7 +415,7 @@ function RunsSection() {
           </tr>
         ))}
       </SettingsTable>
-      {q.data && q.data.jobs.length === 0 && <p className={cn("mt-2", DIM)}>No failed or pending jobs match.</p>}
+      {q.data && jobs.length === 0 && <p className={cn("mt-2", DIM)}>No failed or pending jobs match.</p>}
     </Section>
   );
 }

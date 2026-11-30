@@ -2,6 +2,7 @@
 
 
 import { relay } from "./relay";
+import { controlCell } from "./cellMap";
 
 interface ReportPayload {
   source: "browser";
@@ -56,7 +57,7 @@ export function reportError(
   if (prev && now - prev < DEDUPE_WINDOW_MS) return;
   _recent.set(key, now);
 
-  relay.post("/admin/errors", payload).catch((postErr: unknown) => {
+  controlCell().then((cellId) => relay.post("/admin/errors", payload, { cellId })).catch((postErr: unknown) => {
     console.warn("[errorReporter] failed to POST", postErr);
   });
 }

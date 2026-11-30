@@ -337,6 +337,8 @@ def build(now: datetime | None = None, *, month_target_cents: int | None = None,
                 continue
             end = start + timedelta(hours=8, minutes=rng.randint(-20, 15))
             is_open = end > now
+            if is_open and any(c["employee"] == e and c["out"] is None for c in d.clock_events):
+                end, is_open = now - timedelta(minutes=1), False
             d.clock_events.append({"employee": e, "account_id": aids[0], "slot": s, "in": start,
                                    "out": None if is_open else end, "last_seen": now - timedelta(seconds=40)
                                    if is_open else end})

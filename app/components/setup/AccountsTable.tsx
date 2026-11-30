@@ -35,24 +35,9 @@ import TagSettings from "@/components/setup/TagSettings";
 import { EXTRA_LABEL } from "@/lib/openinflowwwwExtras";
 import { cn, describeDeadSession, fmtRelTime } from "@/lib/utils";
 import { sessionConnectivity, type Connectivity } from "@/lib/sessionConnectivity";
+import { fetchHealthAll, type HealthAllResp } from "@/lib/healthAll";
 import { SkeletonRows } from "@/components/ui/Skeleton";
 
-interface HealthAllResp {
-  ok: boolean;
-  accounts: Array<{
-    account_id: string;
-    nickname?: string | null;
-    ok: boolean;
-    name?: string;
-    profile?: AvatarHealth["profile"];
-    error?: string;
-    timed_out?: boolean;
-    message?: string;
-    upstream_body?: string;
-    upstream_status?: number;
-    proxy?: { label?: string | null; url?: string | null } | null;
-  }>;
-}
 type Health = HealthAllResp["accounts"][number];
 
 const PAGE_SIZES = [10, 20, 50] as const;
@@ -153,7 +138,7 @@ type Deleting =
   | { kind: "draft"; id: string; creator: string };
 
 export default function AccountsTable({ onLink, onAdd, children }: {
-  onLink?: (at: SectionKey, expectedAccountId?: string) => void;
+  onLink?: (at: SectionKey, accountId: string) => void;
   onAdd?: (from: AddFrom) => void;
   children?: ReactNode;
 } = {}) {
@@ -173,7 +158,7 @@ export default function AccountsTable({ onLink, onAdd, children }: {
 
   const healthQ = useQuery<HealthAllResp>({
     queryKey: ["health-all"],
-    queryFn: () => relay.get<HealthAllResp>("/health?all_accounts=1"),
+    queryFn: fetchHealthAll,
     staleTime: 60_000,
   });
 
@@ -194,7 +179,7 @@ export default function AccountsTable({ onLink, onAdd, children }: {
 
   const activateM = useMutation({
     mutationFn: (account_id: string) =>
-      relay.post<unknown>("/admin/accounts/active", { account_id }),
+      relay.post<unknown>("/admin/accounts/active", { account_id }, { cellAccountId: account_id }),
     onSuccess: () => qc.invalidateQueries({ queryKey: ["accounts"] }),
   });
 
@@ -453,7 +438,7 @@ function Row({
   proxy: string | null;
   employees: ReactNode;
   isDefault: boolean;
-  onLink?: (at: SectionKey, expectedAccountId?: string) => void;
+  onLink?: (at: SectionKey, accountId: string) => void;
   onEdit: () => void;
   onLinkAnother?: () => void;
   onRename: (n: string) => void;
@@ -464,7 +449,7 @@ function Row({
   const row = platformRow(accountPlatform(account));
   const watcher = account.role === "watcher";
   const onLink = row && onLinkAt
-    ? () => (LINKERS[row.relink].pinsAccount ? onLinkAt(row.relink, account.id) : onLinkAt(row.relink))
+    ? () => onLinkAt(row.relink, account.id)
     : undefined;
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState(account.nickname || account.id);

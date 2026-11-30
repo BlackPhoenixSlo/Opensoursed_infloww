@@ -4,6 +4,8 @@
 import { keepPreviousData, useInfiniteQuery } from "@tanstack/react-query";
 
 import { reportQuery, type ReportQueryParams } from "@/hooks/reportQuery";
+import { cellMode } from "@/lib/cellFlag";
+import { type CellCursor, pagedAcrossCells, TIPS_LIST } from "@/lib/cellReads";
 import { relay } from "@/lib/relay";
 import { type FanId } from "@/lib/fanId";
 
@@ -31,6 +33,7 @@ export interface TipsListPage {
   rows: TipsListRow[];
   limit: number;
   next_before_id: number | null;
+  next?: CellCursor | null;
 }
 
 export interface UseTipsListParams extends ReportQueryParams {
@@ -67,11 +70,13 @@ export function useTipsList(params: UseTipsListParams) {
     ],
     enabled,
     initialPageParam: null as number | null,
-    queryFn: ({ pageParam }) =>
-      relay.get<TipsListPage>(
+    queryFn: ({ pageParam }) => cellMode() && !params.account_id
+      ? pagedAcrossCells<TipsListRow>("/admin/tips-list", TIPS_LIST, new URLSearchParams(buildTipsListQuery(params, null)),
+        pageParam as CellCursor | null).then(({ rows, next }) => ({ rows, next, limit: params.limit ?? 50, next_before_id: null }))
+      : relay.get<TipsListPage>(
         `/admin/tips-list?${buildTipsListQuery(params, pageParam as number | null)}`,
       ),
-    getNextPageParam: (lastPage) => lastPage.next_before_id ?? undefined,
+    getNextPageParam: (lastPage) => lastPage.next ?? lastPage.next_before_id ?? undefined,
     staleTime: 30_000,
     gcTime: 5 * 60 * 1000,
     refetchOnWindowFocus: false,

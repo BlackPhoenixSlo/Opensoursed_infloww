@@ -106,11 +106,18 @@ def reach(fr, sel, i):
         fr.wait_for_timeout(250); p=fr.evaluate(PROBE, [sel, i, True])
     if p.get("why")=="covered":
         try: loc.hover(position=p["hover"], force=True, timeout=3000)
-        except Exception: return loc, p
+        except Exception:
+            p["why"]="hover-failed"
+            return loc, p
         for _ in range(6):
             fr.wait_for_timeout(250); p=fr.evaluate(PROBE, [sel, i, False])
             if "x" in p: break
     return loc, p
+
+def press(fr, sel, i, vp):
+    loc, p=reach(fr, sel, i)
+    if "x" not in p: return p
+    (loc.tap if vp=="phone" else loc.click)(position={"x":p["x"],"y":p["y"]}, timeout=5000)
 
 def links(fr, sel):
     return fr.evaluate("sel => [...document.querySelectorAll(sel)].map(a => ({path: new URL(a.href, location.href).pathname, nav: !!a.closest('[data-oi-nav]')}))", sel)

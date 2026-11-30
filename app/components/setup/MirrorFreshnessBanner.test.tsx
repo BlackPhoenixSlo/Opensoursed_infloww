@@ -30,7 +30,7 @@ describe("MirrorFreshnessBanner", () => {
     live = report("202612010900-abcdef0123");
     renderWithProviders(<MirrorFreshnessBanner />);
     await screen.findByText(MIRROR);
-    expect(relayGet).toHaveBeenCalledWith("/admin/rev/live");
+    expect(relayGet).toHaveBeenCalledWith("/admin/rev/live", undefined);
     expect(screen.getByText(OF_MIRROR_BUILD)).toBeTruthy();
     expect(screen.getByText("202612010900-abcdef0123")).toBeTruthy();
   });

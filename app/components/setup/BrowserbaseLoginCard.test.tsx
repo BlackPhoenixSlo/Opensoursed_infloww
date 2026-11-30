@@ -66,11 +66,28 @@ describe("BrowserbaseLoginCard", () => {
     start();
     await waitFor(() => expect(relayPost).toHaveBeenCalledWith("/admin/login/remote/start", {
       email: "a@b.c", password: "pw", backend: "browserbase", proxy: undefined, nickname: undefined,
-    }));
+    }, { cellAccountId: undefined }));
     cleanup();
     relayPost.mockClear();
     start(vi.fn(), true);
-    await waitFor(() => expect(relayPost).toHaveBeenCalledWith("/admin/login/remote/start", expect.objectContaining({ proxy: "none" })));
+    await waitFor(() => expect(relayPost).toHaveBeenCalledWith("/admin/login/remote/start", expect.objectContaining({ proxy: "none" }), { cellAccountId: undefined }));
+  });
+
+  it("a re-link names its Creator to the front door on start, poll, 2FA and stop, and pins no OnlyFans account", async () => {
+    current = job({ state: "otp", message: "OnlyFans asks for the 2FA code" });
+    render(<BrowserbaseLoginCard cellAccountId="of-7" />, { wrapper });
+    fireEvent.change(screen.getByLabelText("OnlyFans email"), { target: { value: "a@b.c" } });
+    fireEvent.change(screen.getByLabelText("OnlyFans password"), { target: { value: "pw" } });
+    fireEvent.click(screen.getByRole("button", { name: "Start browser login" }));
+    const cell = { cellAccountId: "of-7" };
+    await waitFor(() => expect(relayPost).toHaveBeenCalledWith("/admin/login/remote/start",
+      expect.not.objectContaining({ expected_account_id: expect.anything() }), cell));
+    await waitFor(() => expect(relayGet).toHaveBeenCalledWith("/admin/login/remote/job1", cell));
+    fireEvent.change(await screen.findByLabelText("2FA code"), { target: { value: "123456" } });
+    fireEvent.click(screen.getByRole("button", { name: "Submit code" }));
+    await waitFor(() => expect(relayPost).toHaveBeenLastCalledWith("/admin/login/remote/job1/otp", { code: "123456" }, cell));
+    fireEvent.click(screen.getByRole("button", { name: "Stop login" }));
+    expect(relayPost).toHaveBeenLastCalledWith("/admin/login/remote/job1/cancel", undefined, cell);
   });
 
   it("Start browser login is enabled once email and password are in", () => {
@@ -126,7 +143,7 @@ describe("BrowserbaseLoginCard", () => {
     expect(full).toHaveAttribute("target", "_blank");
     expect(screen.queryByLabelText("OnlyFans password")).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Stop login" }));
-    expect(relayPost).toHaveBeenLastCalledWith("/admin/login/remote/job1/cancel");
+    expect(relayPost).toHaveBeenLastCalledWith("/admin/login/remote/job1/cancel", undefined, { cellAccountId: undefined });
   });
 
   it("asks for the 2FA code on the card, keeps the live view, and posts the code to the job's otp route", async () => {
@@ -144,7 +161,7 @@ describe("BrowserbaseLoginCard", () => {
     fireEvent.change(field, { target: { value: "123456" } });
     relayPost.mockImplementation(() => Promise.resolve(job({ state: "otp", message: "checking the 2FA code" })));
     fireEvent.click(submit);
-    await waitFor(() => expect(relayPost).toHaveBeenLastCalledWith("/admin/login/remote/job1/otp", { code: "123456" }));
+    await waitFor(() => expect(relayPost).toHaveBeenLastCalledWith("/admin/login/remote/job1/otp", { code: "123456" }, { cellAccountId: undefined }));
     expect(await screen.findByText("Checking the code with OnlyFans…")).toBeInTheDocument();
     expect(screen.getByLabelText("2FA code")).toHaveValue("");
   });
@@ -157,7 +174,7 @@ describe("BrowserbaseLoginCard", () => {
     fireEvent.change(field, { target: { value: "654321" } });
     relayPost.mockImplementation(() => Promise.reject(new RelayError(409, {}, "the login is not waiting for a 2FA code (state: typing)")));
     fireEvent.click(screen.getByRole("button", { name: "Submit code" }));
-    await waitFor(() => expect(relayPost).toHaveBeenLastCalledWith("/admin/login/remote/job1/otp", { code: "654321" }));
+    await waitFor(() => expect(relayPost).toHaveBeenLastCalledWith("/admin/login/remote/job1/otp", { code: "654321" }, { cellAccountId: undefined }));
     expect(await screen.findByText("Couldn't send the code: the login is not waiting for a 2FA code (state: typing)")).toBeInTheDocument();
     expect(screen.getByLabelText("2FA code")).toHaveValue("654321");
     expect(screen.getByRole("button", { name: "Submit code" })).toBeEnabled();
@@ -250,7 +267,7 @@ describe("BrowserbaseLoginCard", () => {
     await user.paste("1234-5678");
     relayPost.mockImplementation(() => Promise.resolve(job({ state: "otp", message: "checking the 2FA code" })));
     await user.click(submit);
-    await waitFor(() => expect(relayPost).toHaveBeenLastCalledWith("/admin/login/remote/job1/otp", { code: "12345678" }));
+    await waitFor(() => expect(relayPost).toHaveBeenLastCalledWith("/admin/login/remote/job1/otp", { code: "12345678" }, { cellAccountId: undefined }));
   });
 
   it("says when the relay couldn't type the code", async () => {
@@ -294,7 +311,7 @@ describe("BrowserbaseLoginCard", () => {
     fireEvent.click(screen.getByRole("button", { name: "Start browser login" }));
     await waitFor(() => expect(onBusy).toHaveBeenLastCalledWith(true));
     unmount();
-    expect(relayPost).toHaveBeenLastCalledWith("/admin/login/remote/job1/cancel");
+    expect(relayPost).toHaveBeenLastCalledWith("/admin/login/remote/job1/cancel", undefined, { cellAccountId: undefined });
     expect(onBusy).toHaveBeenLastCalledWith(false);
   });
 
@@ -306,10 +323,10 @@ describe("BrowserbaseLoginCard", () => {
     fireEvent.change(screen.getByLabelText("OnlyFans email"), { target: { value: "a@b.c" } });
     fireEvent.change(screen.getByLabelText("OnlyFans password"), { target: { value: "pw" } });
     fireEvent.click(screen.getByRole("button", { name: "Start browser login" }));
-    await waitFor(() => expect(relayPost).toHaveBeenCalledWith("/admin/login/remote/start", expect.anything()));
+    await waitFor(() => expect(relayPost).toHaveBeenCalledWith("/admin/login/remote/start", expect.anything(), { cellAccountId: undefined }));
     unmount();
     await act(async () => { answer(job({ id: "late" })); });
-    await waitFor(() => expect(relayPost).toHaveBeenLastCalledWith("/admin/login/remote/late/cancel"));
+    await waitFor(() => expect(relayPost).toHaveBeenLastCalledWith("/admin/login/remote/late/cancel", undefined, { cellAccountId: undefined }));
   });
 
   it("unmounting after the job finished cancels nothing", async () => {
@@ -377,7 +394,7 @@ describe("BrowserbaseLoginCard", () => {
       relayGet.mockImplementation(() => Promise.resolve(current));
       fireEvent.click(screen.getByRole("button", { name: "Stop login" }));
       await tick(100);
-      expect(relayPost).toHaveBeenCalledWith("/admin/login/remote/job1/cancel");
+      expect(relayPost).toHaveBeenCalledWith("/admin/login/remote/job1/cancel", undefined, { cellAccountId: undefined });
       expect(screen.getByText("Login cancelled.")).toBeInTheDocument();
       expect(screen.getByLabelText("OnlyFans email")).toBeInTheDocument();
     });
@@ -408,12 +425,12 @@ describe("BrowserbaseLoginCard, Fansly", () => {
     startFansly();
     await waitFor(() => expect(relayPost).toHaveBeenCalledWith("/admin/login/remote/start", {
       email: "creator_name", password: "pw", backend: "browserbase", platform: "fansly", proxy: undefined, nickname: undefined,
-    }));
+    }, { cellAccountId: undefined }));
   });
 
   it("an OnlyFans card sends no Platform", async () => {
     start();
-    await waitFor(() => expect(relayPost).toHaveBeenCalledWith("/admin/login/remote/start", expect.anything()));
+    await waitFor(() => expect(relayPost).toHaveBeenCalledWith("/admin/login/remote/start", expect.anything(), { cellAccountId: undefined }));
     expect(relayPost.mock.calls[0][1]).not.toHaveProperty("platform", expect.anything());
   });
 

@@ -257,7 +257,7 @@ def _sync_proxy_pool() -> None:
 
 app = FastAPI(title="OF Relay", version="0.1.0",
               dependencies=[Depends(cell_mode.route_guard)] if _CELL_BOOT else None,
-              **({"docs_url": None, "redoc_url": None, "openapi_url": None} if _CELLS else {}))
+              **({"docs_url": None, "redoc_url": None, "openapi_url": None} if _CELLS and not cell_mode.is_control() else {}))
 if _CELL_BOOT:
     app.add_middleware(cell_mode.FaninTags)
 
@@ -410,7 +410,7 @@ app.include_router(_script_fill_router)
 app.include_router(_shifts_router, dependencies=[Depends(_sweep_callers_agencies)])
 app.include_router(_clock_router, dependencies=[Depends(_sweep_callers_agencies)])
 app.include_router(_sales_amend_router)
-if not _CELLS:
+if not _CELLS or cell_mode.is_control():
     app.include_router(_leak_tracker_router)
 app.include_router(_s4s_router, dependencies=[Depends(_expire_s4s_requests)])
 app.include_router(_s4s_requests_router, dependencies=[Depends(_expire_s4s_requests)])
@@ -431,13 +431,18 @@ if _CELLS:
     import restore_reconcile  # noqa: E402
     app.include_router(cell_hold.router)
     app.include_router(restore_reconcile.router)
+if _LEGACY or (_CELLS and cell_mode.role() == "data"):
+    import leak_cells  # noqa: E402
+    app.include_router(leak_cells.cell_router)
 if _CELLS and cell_mode.is_control():
     import agency_copy  # noqa: E402
     import cell_notices  # noqa: E402
     import creator_reservations  # noqa: E402
+    import leak_cells  # noqa: E402
     app.include_router(agency_copy.router)
     app.include_router(cell_notices.router)
     app.include_router(creator_reservations.router)
+    app.include_router(leak_cells.router)
     app.include_router(actor_token.router())
 app.include_router(_chatters_router)
 app.include_router(_chatters_admin_router)
@@ -965,7 +970,8 @@ async def _ws_pump_for_account(account_id: str) -> bool:
                 ws = OFWebSocket(lambda: _load_client(account_id),
                                  session_dead=account_health.is_session_dead_error,
                                  account_id=account_id,
-                                 on_reconnect=lambda: relay_hooks.fire_socket_reconnected(account_id))
+                                 on_reconnect=lambda: relay_hooks.fire_socket_reconnected(account_id),
+                                 on_open=unread_total.socket_opened)
             register_pump(account_id, ws)
             log.info("ws-pump[%s]: connecting to %s", nickname, platform.label)
             try:
@@ -4986,7 +4992,6 @@ def of_tracking_links_shared_with_me(field: str | None = Query(None, description
     _campaign_sort_check(field, sort)
     return _proxy(lambda: _get_client().tracking_links_shared_with_me(limit=limit, offset=offset, field=field, sort=sort))
 
-# ofm-not-yet writes are inert until OFM_NEW_WRITES_ENABLED: off, each answers 404 before any OF call.
 _ofm_new_writes_on = runtime_switches.require_switch(OFM_NEW_WRITES, account=_current_aid)
 _OFM_WRITES = [Depends(_ofm_new_writes_on)]
 

@@ -82,7 +82,7 @@ describe("ExportMenu", () => {
     fireEvent.click(screen.getByLabelText("Excel (.xlsx)"));
     fireEvent.click(screen.getByRole("button", { name: "Download" }));
     await waitFor(() => expect(saved.name).toBe("employee-reports.xlsx"));
-    expect(relayFile).toHaveBeenCalledWith("/admin/stats/xlsx", undefined,
+    expect(relayFile).toHaveBeenCalledWith("/admin/stats/xlsx", { cellId: undefined },
       { sheet: "Employee reports", rows: SECTIONS[0].rows });
     expect(saved.blob).toBe(xlsx);
   });

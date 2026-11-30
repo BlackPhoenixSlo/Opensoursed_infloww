@@ -1,12 +1,14 @@
 from __future__ import annotations
 
 import importlib.util
+import os
 from typing import Any
 
-from fastapi import APIRouter, Body, HTTPException
+from fastapi import APIRouter, Body, HTTPException, Request
 from pydantic import BaseModel, Field, StrictStr
 
 import auth
+import cell_mode
 import login_paste
 import login_queue
 import platforms
@@ -83,14 +85,28 @@ def _require_playwright() -> None:
             "Browserbase login needs the playwright Python package on the relay"))
 
 
+def _admit_relink(platform: str, expected: str | None, named: str | None) -> str:
+    import creator_reservations
+    if expected and named and expected != named:
+        raise cell_mode.refusal(400, "account_conflict", accounts=sorted({expected, named}))
+    aid = expected or named
+    if not aid:
+        raise cell_mode.refusal(400, "account_required", why="new Creators join a Cell through ticket 141")
+    creator_reservations.admit(aid, platform)
+    return aid
+
+
 @router.post("/admin/login/remote/start")
-def remote_login_start(body: _StartBody = Body(...)) -> dict[str, Any]:
+def remote_login_start(request: Request, body: _StartBody = Body(...)) -> dict[str, Any]:
     if not body.email.strip() or not body.password:
         raise HTTPException(status_code=400, detail="email and password are required")
     if body.backend not in remote_login.BACKENDS:
         raise HTTPException(status_code=400, detail=(
             f"unknown backend {body.backend!r} (expected one of {remote_login.BACKENDS})"))
     platform = _login_platform(body.platform)
+    expected = body.expected_account_id
+    if os.environ.get("OI_CELL_MAP"):
+        expected = _admit_relink(platform, expected, request.headers.get("x-account-id"))
     if body.backend == remote_login.BACKEND_BROWSERBASE:
         _require_playwright()
 
@@ -109,7 +125,7 @@ def remote_login_start(body: _StartBody = Body(...)) -> dict[str, Any]:
             proxy_defaulted=proxy_defaulted,
             principal=_principal(), nickname=(body.nickname or "").strip() or None,
             make_active=body.make_active, backend=body.backend, platform=platform,
-            expected_account_id=body.expected_account_id,
+            expected_account_id=expected,
         )
     except remote_login.BackendUnavailable as e:
         raise HTTPException(status_code=501, detail=str(e))

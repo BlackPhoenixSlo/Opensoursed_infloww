@@ -147,6 +147,10 @@ class _Relay:
         return _ask(self.port, "POST", "/admin/session/bootstrap", headers,
                     body={"mode": "paste-curl", "curl": paste_curl(aid, rev), "make_active": False})
 
+    def remote_login(self, headers: dict | None = None, **body):
+        return _ask(self.port, "POST", "/admin/login/remote/start", headers,
+                    body={"email": "relink@example.com", "password": "pw", "backend": "local", **body})
+
 
 @contextlib.contextmanager
 def _cells():
@@ -340,12 +344,65 @@ def case_reservations_over_three_relays() -> None:
         assert f"no_proxy_refused account={NEW} at=call" in log, log[-2000:]
         assert f"no_proxy_refused account={NEW} at=client" not in log, "the cached client was rebuilt"
 
+        _remote_relink(ctl, s02, s03)
         _handoff_on_relay(ctl, s02)
 
         ctl.stop()
         st, raw = s02.bootstrap(DOWN)
         assert st == 503 and (_detail(raw) or {}).get("error") == "control_unreachable", (st, raw)
+        st, raw = s02.remote_login({"X-Account-Id": DOWN})
+        assert st == 503 and (_detail(raw) or {}).get("error") == "control_unreachable", (st, raw)
         assert not (s02.accounts / DOWN).exists()
+
+
+def _remote_relink(ctl: _Relay, s02: _Relay, s03: _Relay) -> None:
+    def refused(got, status: int, error: str) -> None:
+        assert got[0] == status and (_detail(got[1]) or {}).get("error") == error, got
+
+    refused(s02.remote_login(), 400, "account_required")
+    refused(s02.remote_login({"X-Account-Id": NEW}, expected_account_id=PEND), 400, "account_conflict")
+    refused(s03.remote_login(expected_account_id=PEND), 409, "not_owner")
+    refused(s03.remote_login({"X-Account-Id": PEND}), 409, "not_owner")
+    refused(s02.remote_login({"X-Account-Id": PEND}, platform="fansly"), 409, "platform_not_admitted")
+    before = _row(ctl, PEND)
+    st, raw = s02.remote_login({"X-Account-Id": PEND})
+    assert st == 501, (st, raw)
+    after = _row(ctl, PEND)
+    assert after[:3] == ("onlyfans", "s02", "pending") and after[3] > before[3], "the claim precedes the login"
+    for relay in (ctl, s02):
+        refused(_ask(relay.port, "POST", "/admin/login/remote/queue", body={"text": "a@example.com:pw"}),
+                403, "cell_scope_closed")
+
+
+def case_two_cells_racing_for_one_id_admit_it_once() -> None:
+    import creator_reservations as cr
+
+    aid = "900539700124344600"
+    with tempfile.TemporaryDirectory() as t:
+        db = Path(t) / "control.db"
+        cr.install(f"sqlite:///{db}")
+        for state in ("pending", "active"):
+            with contextlib.closing(sqlite3.connect(db)) as conn, conn:
+                conn.execute("DELETE FROM creator_reservations")
+            cells = ["s02", "s03"] * 8
+            gate = threading.Barrier(len(cells))
+            got: list[tuple[str, int, dict]] = []
+
+            def claim(cell: str) -> None:
+                gate.wait()
+                got.append((cell, *cr.reserve(str(db), cell, "onlyfans", aid, state)))
+
+            threads = [threading.Thread(target=claim, args=(c,)) for c in cells]
+            for th in threads:
+                th.start()
+            for th in threads:
+                th.join(30)
+            winners = {cell for cell, status, _ in got if status == 200}
+            assert len(got) == len(cells) and len(winners) == 1, got
+            (holder,) = winners
+            assert all(out == {"error": "lives_in_cell", "cell": holder, "platform": "onlyfans"}
+                       for cell, status, out in got if cell != holder), got
+            assert _q(db, "SELECT cell FROM creator_reservations WHERE account_id = ?", (aid,)) == [(holder,)]
 
 
 def case_handoff_on_a_control_sqlite() -> None:

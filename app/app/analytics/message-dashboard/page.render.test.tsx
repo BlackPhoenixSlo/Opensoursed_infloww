@@ -151,7 +151,7 @@ describe("the Message dashboard page", () => {
 
     expect(await screen.findByText("Customs owed")).toBeInTheDocument();
     expect(await screen.findByText("Test Fan")).toBeInTheDocument();
-    expect(relayGet).toHaveBeenCalledWith("/admin/customs");
+    expect(relayGet).toHaveBeenCalledWith("/admin/customs", undefined);
   });
 
   it("deep-links straight into the queue, which is where /customs lands", async () => {

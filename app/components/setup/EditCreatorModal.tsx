@@ -4,7 +4,7 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 
-import { AccountChip, LINKERS, profileLine, type SectionKey } from "@/components/setup/AddCreatorModal";
+import { AccountChip, profileLine, type SectionKey } from "@/components/setup/AddCreatorModal";
 import { FANSLY_T } from "@/components/setup/FanslyPasteSessionCard";
 import {
   CreatorsDetailsForm, EditCreatorForm, FlowButton, FlowModal, HB_DIM, STEP_TITLE, SelectProxyUI, T, applyProxy, assignedIds,
@@ -24,7 +24,7 @@ export function EditAccountModal({ account, conn, onClose, onLink }: {
   account: AccountMeta;
   conn: string;
   onClose: () => void;
-  onLink?: (at: SectionKey, expectedAccountId?: string) => void;
+  onLink?: (at: SectionKey, accountId: string) => void;
 }) {
   const profiles = useCreatorProfiles();
   const roster = useRoster();
@@ -34,8 +34,7 @@ export function EditAccountModal({ account, conn, onClose, onLink }: {
   const row = platformRow(platform);
   const relink = row && (() => {
     onClose();
-    if (LINKERS[row.relink].pinsAccount) onLink?.(row.relink, account.id);
-    else onLink?.(row.relink);
+    onLink?.(row.relink, account.id);
   });
   const [creator, setCreator] = useState<CreatorDetails>({
     name: profile.name ?? account.nickname ?? account.name ?? "", gender: profile.gender ?? "", avatar: profile.avatar,

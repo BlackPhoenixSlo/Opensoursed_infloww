@@ -53,13 +53,17 @@ vi.mock("@/contexts/ChatterContext", async (orig) => {
 });
 vi.mock("@/contexts/EmployeeContext", async (orig) => {
   const value = { current: null, clear: vi.fn() };
-  return { ...(await orig<typeof import("@/contexts/EmployeeContext")>()), useEmployee: () => value };
+  return {
+    ...(await orig<typeof import("@/contexts/EmployeeContext")>()),
+    useEmployee: () => ({ ...value, hydrated: employeeHydrated }),
+  };
 });
 vi.mock("@/components/compose/LazyMassMessageComposer", async () => ({
   LazyMassMessageComposer: (await import("@/components/compose/MassMessageComposer")).MassMessageComposer,
 }));
 
 let chatterOnly = false;
+let employeeHydrated = false;
 let scopeKind: "model" | "all" = "model";
 let ACCOUNTS: AccountMeta[] = [];
 
@@ -222,6 +226,7 @@ const chatRequests = () => relayGet.mock.calls
   .map((call) => [call[0], (call as unknown[])[3]]);
 
 beforeEach(() => {
+  employeeHydrated = false;
   chatterOnly = false;
   scopeKind = "model";
   scopeCreator = ACCOUNT_ID;
@@ -237,6 +242,7 @@ afterEach(() => {
   vi.unstubAllGlobals();
   vi.useRealTimers();
   window.localStorage.removeItem(PLATFORM_KEY);
+  window.localStorage.removeItem("chatterly:inboxGroup:anon");
   resetPlatformForTests();
 });
 
@@ -1775,6 +1781,28 @@ describe("FanList", () => {
       await chooseInbox(user, "All inboxes", "Inbox 2");
       await vi.waitFor(() => expect(rowOrder()).toEqual(["Fixture Fan One", "Fixture Fan Two", "Fixture Fan Three"]));
       expect(within(filterRow()).getByRole("button", { name: "All inboxes" })).toBeInTheDocument();
+    });
+
+    it("each Creator keeps its own pick across a switch to another Creator and back, saved per user", async () => {
+      employeeHydrated = true;
+      ACCOUNTS = [CREATOR_ACCOUNT, OTHER_ACCOUNT];
+      serveSplit(2, { [FANS[0].id]: 1, [FANS[1].id]: 2, [FANS[2].id]: 2 });
+      serveChats(CHATS);
+      const user = userEvent.setup();
+      const { rerender } = renderFanList();
+      await rowOf("Fixture Fan Three");
+      await chooseInbox(user, "Inbox 2");
+      await vi.waitFor(() => expect(rowOrder()).toEqual(["Fixture Fan Two", "Fixture Fan Three"]));
+
+      scopeCreator = OTHER_ACCOUNT.id;
+      rerender(<FanList selected={null} onSelect={vi.fn()} />);
+      expect(await within(filterRow()).findByRole("button", { name: "All inboxes" })).toBeInTheDocument();
+
+      scopeCreator = ACCOUNT_ID;
+      rerender(<FanList selected={null} onSelect={vi.fn()} />);
+      expect(await within(filterRow()).findByRole("button", { name: "Inbox 2" })).toBeInTheDocument();
+      await vi.waitFor(() => expect(rowOrder()).toEqual(["Fixture Fan Two", "Fixture Fan Three"]));
+      expect(JSON.parse(localStorage.getItem("chatterly:inboxGroup:anon")!)).toEqual({ [ACCOUNT_ID]: 2 });
     });
 
     it("in All Models, \"Inbox 1\" is group 1 of every Creator's own split, not a set of Creators", async () => {

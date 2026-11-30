@@ -86,7 +86,7 @@ async def enqueue_job(
     op_anchor: str | None = None,
 ) -> int:
     kind = canonical_kind(kind)
-    anchored = send_ops.cells() and kind in run_decide.ONE_SHOT_KINDS
+    anchored = send_ops.cells() and kind in run_decide.ANCHORED_KINDS
     if anchored:
         payload = {**(payload or {}), "send_anchor": op_anchor or uuid.uuid4().hex}
         if op_anchor:
@@ -248,11 +248,12 @@ async def enqueue_followup(
     payload: dict,
     run_at: datetime | None = None,
     created_by_employee_id: int | None = None,
+    op_anchor: str | None = None,
 ) -> int | None:
     rid = current_rule_id()
     if rid is None:
         return await enqueue_job(account_id, kind, payload=payload, run_at=run_at,
-                                 created_by_employee_id=created_by_employee_id)
+                                 created_by_employee_id=created_by_employee_id, op_anchor=op_anchor)
     async with get_session() as s:
         # Checked in the insert's own session: a rule switched OFF mid-run must not get a fresh follow-on.
         if not await rule_is_live(s, rid):
@@ -261,7 +262,7 @@ async def enqueue_followup(
             return None
         return await enqueue_job(
             account_id, kind, payload={**payload, FOLLOWUP_MARK: True}, run_at=run_at,
-            rule_id=rid, created_by_employee_id=created_by_employee_id, session=s,
+            rule_id=rid, created_by_employee_id=created_by_employee_id, session=s, op_anchor=op_anchor,
         )
 
 

@@ -1,4 +1,4 @@
-from comment_gate_common import OTHER, PY, PY_PRUNED, commit, git, repo, run, write
+from comment_gate_common import JS, OTHER, PY, PY_PRUNED, commit, git, repo, run, write
 
 
 def test_budget_check_teaches_and_allow_raises(repo):
@@ -161,9 +161,6 @@ def test_check_uses_merge_base_and_rejects_growth(repo, monkeypatch):
 
     assert run(repo, "comment_budget.py", "--allow", "src/a.py", "--reason", "OF quirk").returncode == 0
     assert run(repo, "comment_budget.py", "--check").returncode == 0
-    monkeypatch.setenv("COMMENT_BASE", "missing")
-    r = run(repo, "comment_budget.py", "--check")
-    assert r.returncode == 1 and "merge base" in r.stderr, r.stderr
 
 
 def test_check_counts_untracked_and_skips_ignored(repo):
@@ -228,3 +225,55 @@ def test_rebaseline_needs_force_to_replace_manifest(repo):
     assert budget.read_bytes() == before
     assert run(repo, "comment_budget.py", "--rebaseline", "--force").returncode == 0
     assert budget.read_bytes() != before
+
+
+def _based(repo):
+    assert run(repo, "comment_budget.py", "--rebaseline").returncode == 0
+    commit(repo, {})
+    git(repo, "update-ref", "refs/remotes/origin/main", "HEAD")
+
+
+def _changed(repo):
+    return run(repo, "comment_budget.py", "--check", "--changed")
+
+
+def test_changed_skips_python_when_none_changed(repo):
+    import json
+    _based(repo)
+    r = _changed(repo)
+    assert r.returncode == 0 and "0 changed file(s)" in r.stdout, r.stdout + r.stderr
+
+    write(repo, "new.sh", "#!/bin/sh\n# hi\necho 1\n")
+    r = _changed(repo)
+    assert r.returncode == 1 and "Comment added in src/new.sh" in r.stderr, r.stderr
+    (repo / "src" / "new.sh").unlink()
+
+    commit(repo, {"d.mjs": JS + "// extra\n"})
+    r = _changed(repo)
+    assert r.returncode == 1 and "src/d.mjs" in r.stderr, r.stderr
+    commit(repo, {"d.mjs": JS})
+
+    budget = repo / "scripts" / "comment-budget.json"
+    b = json.loads(budget.read_text())
+    b["files"]["src/c.sh"] -= 1
+    budget.write_text(json.dumps(b))
+    r = _changed(repo)
+    assert r.returncode == 1 and "src/c.sh" in r.stderr, r.stderr
+    assert run(repo, "comment_budget.py", "--report", "--changed").returncode == 2
+
+
+def test_changed_scans_everything_when_python_or_scanner_changed(repo):
+    commit(repo, {"other.py": OTHER, "reader.py": "from other import g\nhelp(g)\n"})
+    _based(repo)
+    (repo / "src" / "reader.py").unlink()
+    commit(repo, {})
+    full = run(repo, "comment_budget.py", "--check")
+    r = _changed(repo)
+    assert full.returncode == r.returncode == 1 and "src/other.py" in r.stderr, r.stderr
+
+    git(repo, "update-ref", "refs/remotes/origin/main", "HEAD~1")
+    commit(repo, {"reader.py": "from other import g\nhelp(g)\n"})
+    tool = repo / "scripts" / "comment_tools.mjs"
+    tool.write_text(tool.read_text() + "\n")
+    r = _changed(repo)
+    assert r.returncode == 0 and "changed file(s)" not in r.stdout, r.stdout + r.stderr

@@ -454,7 +454,7 @@ describe("/creators — Add creator: Browser login first, Extension second", () 
     fireEvent.click(btn("Start browser login"));
     await waitFor(() => expect(relayPost).toHaveBeenCalledWith("/admin/login/remote/start", {
       email: "a@b.c", password: "pw", backend: "browserbase", proxy: undefined, nickname: CREATOR_NAME,
-    }));
+    }, { cellAccountId: undefined }));
   });
 
   it("with a pool, the Extension binds a pool proxy after the capture, says so inline, and the linked step reads it", async () => {
@@ -469,7 +469,7 @@ describe("/creators — Add creator: Browser login first, Extension second", () 
     const posts = relayPost.mock.calls.map(([p]) => String(p));
     expect(posts.indexOf("/admin/proxy-pool/assign")).toBeGreaterThan(posts.indexOf("/admin/session/bootstrap"));
     expect(posts.indexOf("/admin/reload-session?account_id=acct-new")).toBeGreaterThan(posts.indexOf("/admin/proxy-pool/assign"));
-    expect(relayPost).toHaveBeenCalledWith("/admin/proxy-pool/assign", { account_id: "acct-new" });
+    expect(relayPost).toHaveBeenCalledWith("/admin/proxy-pool/assign", { account_id: "acct-new" }, { cellAccountId: "acct-new" });
     expect(relayPost).not.toHaveBeenCalledWith("/admin/proxies/assign", expect.anything());
     expect(await within(dialog()).findByText("Inflowwww proxy")).toBeInTheDocument();
     confirm.mockRestore();
@@ -588,7 +588,7 @@ describe("/creators — Add creator: Browser login first, Extension second", () 
     bootstrap(await toExtension());
 
     await within(dialog()).findByText("Creator account is linked to Inflowwww");
-    expect(relayPost).toHaveBeenCalledWith("/admin/session/bootstrap", expect.objectContaining({ mode: "paste-curl" }));
+    expect(relayPost).toHaveBeenCalledWith("/admin/session/bootstrap", expect.objectContaining({ mode: "paste-curl" }), { cellAccountId: undefined });
     expect(await within(dialog()).findByText("No proxy (server IP)")).toBeInTheDocument();
     expect(relayPost).not.toHaveBeenCalledWith("/admin/proxy-pool/assign", expect.anything());
     expect(within(dialog()).queryByRole("radiogroup", { name: "Login method" })).toBeNull();
@@ -934,8 +934,8 @@ describe("/creators — the row's ⋮ menu", () => {
     await waitFor(() => expect(within(change).getByRole("button", { name: "Save" })).toBeEnabled());
     fireEvent.click(within(change).getByRole("button", { name: "Save" }));
     await waitFor(() => expect(screen.getByText("Switch Proxy Success")).toBeInTheDocument());
-    expect(relayPost).toHaveBeenCalledWith("/admin/proxies/px-1/unbind", { account_id: "acct-b" });
-    expect(relayPost).toHaveBeenCalledWith("/admin/proxies/assign", { label: "px-2", account_id: "acct-b" });
+    expect(relayPost).toHaveBeenCalledWith("/admin/proxies/px-1/unbind", { account_id: "acct-b" }, { cellAccountId: "acct-b" });
+    expect(relayPost).toHaveBeenCalledWith("/admin/proxies/assign", { label: "px-2", account_id: "acct-b" }, { cellAccountId: "acct-b" });
     expect(relayPost).toHaveBeenCalledWith("/admin/reload-session?account_id=acct-b");
   });
 
@@ -973,7 +973,7 @@ describe("/creators — the row's ⋮ menu", () => {
     fireEvent.click(within(change).getByRole("radio", { name: /^No proxy/ }));
     fireEvent.click(within(change).getByRole("button", { name: "Save" }));
     await waitFor(() => expect(screen.getByText("Switch Proxy Success")).toBeInTheDocument());
-    expect(relayPost).toHaveBeenCalledWith("/admin/proxy-pool/unbind", { account_id: "acct-b" });
+    expect(relayPost).toHaveBeenCalledWith("/admin/proxy-pool/unbind", { account_id: "acct-b" }, { cellAccountId: "acct-b" });
     expect(relayPost).toHaveBeenCalledWith("/admin/reload-session?account_id=acct-b");
     expect(relayPost).not.toHaveBeenCalledWith("/admin/proxy-pool/assign", expect.anything());
     fireEvent.click(within(screen.getByRole("dialog", { name: "Edit account details" })).getByRole("button", { name: "Cancel" }));
@@ -986,7 +986,7 @@ describe("/creators — the row's ⋮ menu", () => {
     change = screen.getByRole("dialog", { name: "Change proxy" });
     fireEvent.click(within(change).getByRole("radio", { name: /^Inflowwww proxy/ }));
     fireEvent.click(within(change).getByRole("button", { name: "Save" }));
-    await waitFor(() => expect(relayPost).toHaveBeenCalledWith("/admin/proxy-pool/assign", { account_id: "acct-a" }));
+    await waitFor(() => expect(relayPost).toHaveBeenCalledWith("/admin/proxy-pool/assign", { account_id: "acct-a" }, { cellAccountId: "acct-a" }));
     expect(relayPost).toHaveBeenCalledWith("/admin/reload-session?account_id=acct-a");
     expect(relayPost).not.toHaveBeenCalledWith("/admin/proxies/assign", expect.anything());
   });
@@ -1036,7 +1036,7 @@ describe("/creators — the row's ⋮ menu", () => {
     await waitFor(() => expect(relayPatch).toHaveBeenCalledWith("/admin/accounts/acct-b", { nickname: "Bravo Two" }));
 
     fireEvent.click(within(openMenu("Bravo")).getByRole("menuitem", { name: "Make default" }));
-    await waitFor(() => expect(relayPost).toHaveBeenCalledWith("/admin/accounts/active", { account_id: "acct-b" }));
+    await waitFor(() => expect(relayPost).toHaveBeenCalledWith("/admin/accounts/active", { account_id: "acct-b" }, { cellAccountId: "acct-b" }));
 
     expect(items(openMenu("Alpha")).map((i) => i.textContent)).not.toContain("Make default");
     expect(items(screen.getByRole("menu")).map((i) => i.textContent)).not.toContain("Refresh session");
@@ -1141,7 +1141,7 @@ describe("/creators — the row's ⋮ menu", () => {
     fireEvent.change(within(bb).getByLabelText("OnlyFans email"), { target: { value: "a@b.c" } });
     fireEvent.change(within(bb).getByLabelText("OnlyFans password"), { target: { value: "pw" } });
     fireEvent.click(within(d).getByRole("button", { name: "Start browser login" }));
-    await waitFor(() => expect(relayPost).toHaveBeenCalledWith("/admin/login/remote/start", expect.objectContaining({ proxy: "none" })));
+    await waitFor(() => expect(relayPost).toHaveBeenCalledWith("/admin/login/remote/start", expect.objectContaining({ proxy: "none" }), { cellAccountId: "acct-c" }));
   });
 });
 

@@ -1,0 +1,854 @@
+{
+ "chatting": {
+  "owner": {
+   "parts": [
+    {
+     "employees": [
+      {
+       "employee_id": 7,
+       "display_name": "E7",
+       "per_account": [
+        {
+         "account_id": "10",
+         "account_nickname": "N10"
+        }
+       ],
+       "direct_messages_sent": 12000,
+       "direct_ppvs_sent": 1000,
+       "ppvs_unlocked": 1,
+       "character_count": 50,
+       "fans_chatted": 1,
+       "sales_cents": 9001,
+       "ppv_sales_cents": 0,
+       "tip_sales_cents": 0,
+       "direct_message_sales_cents": 7001,
+       "mass_message_sales_cents": 0,
+       "priority_mass_message_sales_cents": 0,
+       "fans_who_spent": 2,
+       "replies": 1,
+       "chat_tip_cents": 3,
+       "reply_seconds": 2.0,
+       "golden_ratio": 8.33,
+       "unlock_rate": 0.1,
+       "fan_cvr": 200.0,
+       "avg_spend_per_fan_cents": 3502,
+       "avg_reply_seconds": 2,
+       "clocked_minutes": 480,
+       "sales_per_clocked_hour_cents": 875,
+       "messages_per_clocked_hour": 1500.0,
+       "fans_chatted_per_clocked_hour": 0.12
+      },
+      {
+       "employee_id": 5,
+       "display_name": "E5",
+       "per_account": [
+        {
+         "account_id": "11",
+         "account_nickname": "N11"
+        }
+       ],
+       "direct_messages_sent": 3,
+       "direct_ppvs_sent": 0,
+       "ppvs_unlocked": 0,
+       "character_count": 0,
+       "fans_chatted": 8,
+       "sales_cents": 0,
+       "ppv_sales_cents": 0,
+       "tip_sales_cents": 0,
+       "direct_message_sales_cents": 0,
+       "mass_message_sales_cents": 0,
+       "priority_mass_message_sales_cents": 0,
+       "fans_who_spent": 0,
+       "replies": 2,
+       "chat_tip_cents": 0,
+       "reply_seconds": 7.0,
+       "golden_ratio": 0.0,
+       "unlock_rate": null,
+       "fan_cvr": 0.0,
+       "avg_spend_per_fan_cents": null,
+       "avg_reply_seconds": 4,
+       "clocked_minutes": 0,
+       "sales_per_clocked_hour_cents": null,
+       "messages_per_clocked_hour": null,
+       "fans_chatted_per_clocked_hour": null
+      }
+     ],
+     "attribution_fallback": null,
+     "chatter_ids": null
+    },
+    {
+     "employees": [
+      {
+       "employee_id": 9,
+       "display_name": "E9",
+       "per_account": [
+        {
+         "account_id": "20",
+         "account_nickname": "N20"
+        }
+       ],
+       "direct_messages_sent": 800,
+       "direct_ppvs_sent": 1,
+       "ppvs_unlocked": 0,
+       "character_count": 0,
+       "fans_chatted": 3,
+       "sales_cents": 12345,
+       "ppv_sales_cents": 12000,
+       "tip_sales_cents": 0,
+       "direct_message_sales_cents": 12000,
+       "mass_message_sales_cents": 0,
+       "priority_mass_message_sales_cents": 0,
+       "fans_who_spent": 7,
+       "replies": 4,
+       "chat_tip_cents": 345,
+       "reply_seconds": 10.0,
+       "golden_ratio": 0.12,
+       "unlock_rate": 0.0,
+       "fan_cvr": 233.33,
+       "avg_spend_per_fan_cents": 1763,
+       "avg_reply_seconds": 2,
+       "clocked_minutes": 480,
+       "sales_per_clocked_hour_cents": 1543,
+       "messages_per_clocked_hour": 100.0,
+       "fans_chatted_per_clocked_hour": 0.38
+      },
+      {
+       "employee_id": 7,
+       "display_name": "E7",
+       "per_account": [
+        {
+         "account_id": "20",
+         "account_nickname": "N20"
+        }
+       ],
+       "direct_messages_sent": 8000,
+       "direct_ppvs_sent": 669,
+       "ppvs_unlocked": 7,
+       "character_count": 0,
+       "fans_chatted": 2,
+       "sales_cents": 500,
+       "ppv_sales_cents": 0,
+       "tip_sales_cents": 5,
+       "direct_message_sales_cents": 500,
+       "mass_message_sales_cents": 0,
+       "priority_mass_message_sales_cents": 0,
+       "fans_who_spent": 1,
+       "replies": 1,
+       "chat_tip_cents": 0,
+       "reply_seconds": 3.0,
+       "golden_ratio": 8.36,
+       "unlock_rate": 1.05,
+       "fan_cvr": 50.0,
+       "avg_spend_per_fan_cents": 500,
+       "avg_reply_seconds": 3,
+       "clocked_minutes": 480,
+       "sales_per_clocked_hour_cents": 62,
+       "messages_per_clocked_hour": 1000.0,
+       "fans_chatted_per_clocked_hour": 0.25
+      }
+     ],
+     "attribution_fallback": null,
+     "chatter_ids": null
+    }
+   ],
+   "single": {
+    "employees": [
+     {
+      "employee_id": 9,
+      "display_name": "E9",
+      "per_account": [
+       {
+        "account_id": "20",
+        "account_nickname": "N20"
+       }
+      ],
+      "direct_messages_sent": 800,
+      "direct_ppvs_sent": 1,
+      "ppvs_unlocked": 0,
+      "character_count": 0,
+      "fans_chatted": 3,
+      "sales_cents": 12345,
+      "ppv_sales_cents": 12000,
+      "tip_sales_cents": 0,
+      "direct_message_sales_cents": 12000,
+      "mass_message_sales_cents": 0,
+      "priority_mass_message_sales_cents": 0,
+      "fans_who_spent": 7,
+      "replies": 4,
+      "golden_ratio": 0.12,
+      "unlock_rate": 0.0,
+      "fan_cvr": 233.33,
+      "avg_spend_per_fan_cents": 1763,
+      "avg_reply_seconds": 2,
+      "clocked_minutes": 480,
+      "sales_per_clocked_hour_cents": 1543,
+      "messages_per_clocked_hour": 100.0,
+      "fans_chatted_per_clocked_hour": 0.38
+     },
+     {
+      "employee_id": 7,
+      "display_name": "E7",
+      "per_account": [
+       {
+        "account_id": "10",
+        "account_nickname": "N10"
+       },
+       {
+        "account_id": "20",
+        "account_nickname": "N20"
+       }
+      ],
+      "direct_messages_sent": 20000,
+      "direct_ppvs_sent": 1669,
+      "ppvs_unlocked": 8,
+      "character_count": 50,
+      "fans_chatted": 3,
+      "sales_cents": 9501,
+      "ppv_sales_cents": 0,
+      "tip_sales_cents": 5,
+      "direct_message_sales_cents": 7501,
+      "mass_message_sales_cents": 0,
+      "priority_mass_message_sales_cents": 0,
+      "fans_who_spent": 3,
+      "replies": 2,
+      "golden_ratio": 8.35,
+      "unlock_rate": 0.48,
+      "fan_cvr": 100.0,
+      "avg_spend_per_fan_cents": 2501,
+      "avg_reply_seconds": 2,
+      "clocked_minutes": 480,
+      "sales_per_clocked_hour_cents": 938,
+      "messages_per_clocked_hour": 2500.0,
+      "fans_chatted_per_clocked_hour": 0.38
+     },
+     {
+      "employee_id": 5,
+      "display_name": "E5",
+      "per_account": [
+       {
+        "account_id": "11",
+        "account_nickname": "N11"
+       }
+      ],
+      "direct_messages_sent": 3,
+      "direct_ppvs_sent": 0,
+      "ppvs_unlocked": 0,
+      "character_count": 0,
+      "fans_chatted": 8,
+      "sales_cents": 0,
+      "ppv_sales_cents": 0,
+      "tip_sales_cents": 0,
+      "direct_message_sales_cents": 0,
+      "mass_message_sales_cents": 0,
+      "priority_mass_message_sales_cents": 0,
+      "fans_who_spent": 0,
+      "replies": 2,
+      "golden_ratio": 0.0,
+      "unlock_rate": null,
+      "fan_cvr": 0.0,
+      "avg_spend_per_fan_cents": null,
+      "avg_reply_seconds": 4,
+      "clocked_minutes": 0,
+      "sales_per_clocked_hour_cents": null,
+      "messages_per_clocked_hour": null,
+      "fans_chatted_per_clocked_hour": null
+     }
+    ],
+    "attribution_fallback": null,
+    "chatter_ids": null
+   }
+  },
+  "chatter": {
+   "parts": [
+    {
+     "employees": [
+      {
+       "employee_id": 7,
+       "display_name": "E7",
+       "per_account": [
+        {
+         "account_id": "10",
+         "account_nickname": "N10"
+        }
+       ],
+       "direct_messages_sent": 12000,
+       "direct_ppvs_sent": 1000,
+       "ppvs_unlocked": 1,
+       "character_count": 50,
+       "fans_chatted": 1,
+       "sales_cents": 9001,
+       "ppv_sales_cents": 0,
+       "tip_sales_cents": 0,
+       "direct_message_sales_cents": 7001,
+       "mass_message_sales_cents": 0,
+       "priority_mass_message_sales_cents": 0,
+       "fans_who_spent": 2,
+       "replies": 1,
+       "chat_tip_cents": 3,
+       "reply_seconds": 2.0,
+       "golden_ratio": 8.33,
+       "unlock_rate": 0.1,
+       "fan_cvr": 200.0,
+       "avg_spend_per_fan_cents": 3502,
+       "avg_reply_seconds": 2,
+       "clocked_minutes": null,
+       "sales_per_clocked_hour_cents": null,
+       "messages_per_clocked_hour": null,
+       "fans_chatted_per_clocked_hour": null
+      },
+      {
+       "employee_id": 5,
+       "display_name": "E5",
+       "per_account": [
+        {
+         "account_id": "11",
+         "account_nickname": "N11"
+        }
+       ],
+       "direct_messages_sent": 3,
+       "direct_ppvs_sent": 0,
+       "ppvs_unlocked": 0,
+       "character_count": 0,
+       "fans_chatted": 8,
+       "sales_cents": 0,
+       "ppv_sales_cents": 0,
+       "tip_sales_cents": 0,
+       "direct_message_sales_cents": 0,
+       "mass_message_sales_cents": 0,
+       "priority_mass_message_sales_cents": 0,
+       "fans_who_spent": 0,
+       "replies": 2,
+       "chat_tip_cents": 0,
+       "reply_seconds": 7.0,
+       "golden_ratio": 0.0,
+       "unlock_rate": null,
+       "fan_cvr": 0.0,
+       "avg_spend_per_fan_cents": null,
+       "avg_reply_seconds": 4,
+       "clocked_minutes": null,
+       "sales_per_clocked_hour_cents": null,
+       "messages_per_clocked_hour": null,
+       "fans_chatted_per_clocked_hour": null
+      }
+     ],
+     "attribution_fallback": null,
+     "chatter_ids": null
+    },
+    {
+     "employees": [
+      {
+       "employee_id": 9,
+       "display_name": "E9",
+       "per_account": [
+        {
+         "account_id": "20",
+         "account_nickname": "N20"
+        }
+       ],
+       "direct_messages_sent": 800,
+       "direct_ppvs_sent": 1,
+       "ppvs_unlocked": 0,
+       "character_count": 0,
+       "fans_chatted": 3,
+       "sales_cents": 12345,
+       "ppv_sales_cents": 12000,
+       "tip_sales_cents": 0,
+       "direct_message_sales_cents": 12000,
+       "mass_message_sales_cents": 0,
+       "priority_mass_message_sales_cents": 0,
+       "fans_who_spent": 7,
+       "replies": 4,
+       "chat_tip_cents": 345,
+       "reply_seconds": 10.0,
+       "golden_ratio": 0.12,
+       "unlock_rate": 0.0,
+       "fan_cvr": 233.33,
+       "avg_spend_per_fan_cents": 1763,
+       "avg_reply_seconds": 2,
+       "clocked_minutes": null,
+       "sales_per_clocked_hour_cents": null,
+       "messages_per_clocked_hour": null,
+       "fans_chatted_per_clocked_hour": null
+      },
+      {
+       "employee_id": 7,
+       "display_name": "E7",
+       "per_account": [
+        {
+         "account_id": "20",
+         "account_nickname": "N20"
+        }
+       ],
+       "direct_messages_sent": 8000,
+       "direct_ppvs_sent": 669,
+       "ppvs_unlocked": 7,
+       "character_count": 0,
+       "fans_chatted": 2,
+       "sales_cents": 500,
+       "ppv_sales_cents": 0,
+       "tip_sales_cents": 5,
+       "direct_message_sales_cents": 500,
+       "mass_message_sales_cents": 0,
+       "priority_mass_message_sales_cents": 0,
+       "fans_who_spent": 1,
+       "replies": 1,
+       "chat_tip_cents": 0,
+       "reply_seconds": 3.0,
+       "golden_ratio": 8.36,
+       "unlock_rate": 1.05,
+       "fan_cvr": 50.0,
+       "avg_spend_per_fan_cents": 500,
+       "avg_reply_seconds": 3,
+       "clocked_minutes": null,
+       "sales_per_clocked_hour_cents": null,
+       "messages_per_clocked_hour": null,
+       "fans_chatted_per_clocked_hour": null
+      }
+     ],
+     "attribution_fallback": null,
+     "chatter_ids": null
+    }
+   ],
+   "single": {
+    "employees": [
+     {
+      "employee_id": 9,
+      "display_name": "E9",
+      "per_account": [
+       {
+        "account_id": "20",
+        "account_nickname": "N20"
+       }
+      ],
+      "direct_messages_sent": 800,
+      "direct_ppvs_sent": 1,
+      "ppvs_unlocked": 0,
+      "character_count": 0,
+      "fans_chatted": 3,
+      "sales_cents": 12345,
+      "ppv_sales_cents": 12000,
+      "tip_sales_cents": 0,
+      "direct_message_sales_cents": 12000,
+      "mass_message_sales_cents": 0,
+      "priority_mass_message_sales_cents": 0,
+      "fans_who_spent": 7,
+      "replies": 4,
+      "golden_ratio": 0.12,
+      "unlock_rate": 0.0,
+      "fan_cvr": 233.33,
+      "avg_spend_per_fan_cents": 1763,
+      "avg_reply_seconds": 2,
+      "clocked_minutes": null,
+      "sales_per_clocked_hour_cents": null,
+      "messages_per_clocked_hour": null,
+      "fans_chatted_per_clocked_hour": null
+     },
+     {
+      "employee_id": 7,
+      "display_name": "E7",
+      "per_account": [
+       {
+        "account_id": "10",
+        "account_nickname": "N10"
+       },
+       {
+        "account_id": "20",
+        "account_nickname": "N20"
+       }
+      ],
+      "direct_messages_sent": 20000,
+      "direct_ppvs_sent": 1669,
+      "ppvs_unlocked": 8,
+      "character_count": 50,
+      "fans_chatted": 3,
+      "sales_cents": 9501,
+      "ppv_sales_cents": 0,
+      "tip_sales_cents": 5,
+      "direct_message_sales_cents": 7501,
+      "mass_message_sales_cents": 0,
+      "priority_mass_message_sales_cents": 0,
+      "fans_who_spent": 3,
+      "replies": 2,
+      "golden_ratio": 8.35,
+      "unlock_rate": 0.48,
+      "fan_cvr": 100.0,
+      "avg_spend_per_fan_cents": 2501,
+      "avg_reply_seconds": 2,
+      "clocked_minutes": null,
+      "sales_per_clocked_hour_cents": null,
+      "messages_per_clocked_hour": null,
+      "fans_chatted_per_clocked_hour": null
+     },
+     {
+      "employee_id": 5,
+      "display_name": "E5",
+      "per_account": [
+       {
+        "account_id": "11",
+        "account_nickname": "N11"
+       }
+      ],
+      "direct_messages_sent": 3,
+      "direct_ppvs_sent": 0,
+      "ppvs_unlocked": 0,
+      "character_count": 0,
+      "fans_chatted": 8,
+      "sales_cents": 0,
+      "ppv_sales_cents": 0,
+      "tip_sales_cents": 0,
+      "direct_message_sales_cents": 0,
+      "mass_message_sales_cents": 0,
+      "priority_mass_message_sales_cents": 0,
+      "fans_who_spent": 0,
+      "replies": 2,
+      "golden_ratio": 0.0,
+      "unlock_rate": null,
+      "fan_cvr": 0.0,
+      "avg_spend_per_fan_cents": null,
+      "avg_reply_seconds": 4,
+      "clocked_minutes": null,
+      "sales_per_clocked_hour_cents": null,
+      "messages_per_clocked_hour": null,
+      "fans_chatted_per_clocked_hour": null
+     }
+    ],
+    "attribution_fallback": null,
+    "chatter_ids": null
+   }
+  }
+ },
+ "series": {
+  "parts": [
+   {
+    "bucket": "hour",
+    "series": [
+     {
+      "start": "2026-11-01T00:00",
+      "sales_cents": 0,
+      "direct_messages_sent": 3,
+      "direct_ppvs_sent": 1,
+      "ppvs_unlocked": 1,
+      "fans_chatted": 2
+     },
+     {
+      "start": "2026-11-01T01:00",
+      "sales_cents": 500,
+      "direct_messages_sent": 5,
+      "direct_ppvs_sent": 0,
+      "ppvs_unlocked": 0,
+      "fans_chatted": 0
+     },
+     {
+      "start": "2026-11-01T01:00",
+      "sales_cents": 0,
+      "direct_messages_sent": 1,
+      "direct_ppvs_sent": 0,
+      "ppvs_unlocked": 0,
+      "fans_chatted": 0
+     },
+     {
+      "start": "2026-11-01T02:00",
+      "sales_cents": 30,
+      "direct_messages_sent": 0,
+      "direct_ppvs_sent": 0,
+      "ppvs_unlocked": 0,
+      "fans_chatted": 0
+     }
+    ],
+    "by_employee": {
+     "7": [
+      {
+       "sales_cents": 0,
+       "direct_messages_sent": 3,
+       "direct_ppvs_sent": 1,
+       "ppvs_unlocked": 1,
+       "fans_chatted": 2
+      },
+      {
+       "sales_cents": 500,
+       "direct_messages_sent": 5,
+       "direct_ppvs_sent": 0,
+       "ppvs_unlocked": 0,
+       "fans_chatted": 0
+      },
+      {
+       "sales_cents": 0,
+       "direct_messages_sent": 0,
+       "direct_ppvs_sent": 0,
+       "ppvs_unlocked": 0,
+       "fans_chatted": 0
+      },
+      {
+       "sales_cents": 0,
+       "direct_messages_sent": 0,
+       "direct_ppvs_sent": 0,
+       "ppvs_unlocked": 0,
+       "fans_chatted": 0
+      }
+     ],
+     "9": [
+      {
+       "sales_cents": 0,
+       "direct_messages_sent": 0,
+       "direct_ppvs_sent": 0,
+       "ppvs_unlocked": 0,
+       "fans_chatted": 0
+      },
+      {
+       "sales_cents": 0,
+       "direct_messages_sent": 0,
+       "direct_ppvs_sent": 0,
+       "ppvs_unlocked": 0,
+       "fans_chatted": 0
+      },
+      {
+       "sales_cents": 0,
+       "direct_messages_sent": 1,
+       "direct_ppvs_sent": 0,
+       "ppvs_unlocked": 0,
+       "fans_chatted": 0
+      },
+      {
+       "sales_cents": 30,
+       "direct_messages_sent": 0,
+       "direct_ppvs_sent": 0,
+       "ppvs_unlocked": 0,
+       "fans_chatted": 0
+      }
+     ]
+    },
+    "attribution_fallback": null
+   },
+   {
+    "bucket": "hour",
+    "series": [
+     {
+      "start": "2026-11-01T00:00",
+      "sales_cents": 7,
+      "direct_messages_sent": 0,
+      "direct_ppvs_sent": 0,
+      "ppvs_unlocked": 0,
+      "fans_chatted": 0
+     },
+     {
+      "start": "2026-11-01T01:00",
+      "sales_cents": 0,
+      "direct_messages_sent": 2,
+      "direct_ppvs_sent": 2,
+      "ppvs_unlocked": 0,
+      "fans_chatted": 1
+     },
+     {
+      "start": "2026-11-01T01:00",
+      "sales_cents": 250,
+      "direct_messages_sent": 0,
+      "direct_ppvs_sent": 0,
+      "ppvs_unlocked": 0,
+      "fans_chatted": 0
+     },
+     {
+      "start": "2026-11-01T02:00",
+      "sales_cents": 0,
+      "direct_messages_sent": 4,
+      "direct_ppvs_sent": 0,
+      "ppvs_unlocked": 0,
+      "fans_chatted": 4
+     }
+    ],
+    "by_employee": {
+     "7": [
+      {
+       "sales_cents": 0,
+       "direct_messages_sent": 0,
+       "direct_ppvs_sent": 0,
+       "ppvs_unlocked": 0,
+       "fans_chatted": 0
+      },
+      {
+       "sales_cents": 0,
+       "direct_messages_sent": 2,
+       "direct_ppvs_sent": 2,
+       "ppvs_unlocked": 0,
+       "fans_chatted": 1
+      },
+      {
+       "sales_cents": 250,
+       "direct_messages_sent": 0,
+       "direct_ppvs_sent": 0,
+       "ppvs_unlocked": 0,
+       "fans_chatted": 0
+      },
+      {
+       "sales_cents": 0,
+       "direct_messages_sent": 0,
+       "direct_ppvs_sent": 0,
+       "ppvs_unlocked": 0,
+       "fans_chatted": 0
+      }
+     ],
+     "12": [
+      {
+       "sales_cents": 7,
+       "direct_messages_sent": 0,
+       "direct_ppvs_sent": 0,
+       "ppvs_unlocked": 0,
+       "fans_chatted": 0
+      },
+      {
+       "sales_cents": 0,
+       "direct_messages_sent": 0,
+       "direct_ppvs_sent": 0,
+       "ppvs_unlocked": 0,
+       "fans_chatted": 0
+      },
+      {
+       "sales_cents": 0,
+       "direct_messages_sent": 0,
+       "direct_ppvs_sent": 0,
+       "ppvs_unlocked": 0,
+       "fans_chatted": 0
+      },
+      {
+       "sales_cents": 0,
+       "direct_messages_sent": 4,
+       "direct_ppvs_sent": 0,
+       "ppvs_unlocked": 0,
+       "fans_chatted": 4
+      }
+     ]
+    },
+    "attribution_fallback": null
+   }
+  ],
+  "single": {
+   "bucket": "hour",
+   "series": [
+    {
+     "start": "2026-11-01T00:00",
+     "sales_cents": 7,
+     "direct_messages_sent": 3,
+     "direct_ppvs_sent": 1,
+     "ppvs_unlocked": 1,
+     "fans_chatted": 2
+    },
+    {
+     "start": "2026-11-01T01:00",
+     "sales_cents": 500,
+     "direct_messages_sent": 7,
+     "direct_ppvs_sent": 2,
+     "ppvs_unlocked": 0,
+     "fans_chatted": 1
+    },
+    {
+     "start": "2026-11-01T01:00",
+     "sales_cents": 250,
+     "direct_messages_sent": 1,
+     "direct_ppvs_sent": 0,
+     "ppvs_unlocked": 0,
+     "fans_chatted": 0
+    },
+    {
+     "start": "2026-11-01T02:00",
+     "sales_cents": 30,
+     "direct_messages_sent": 4,
+     "direct_ppvs_sent": 0,
+     "ppvs_unlocked": 0,
+     "fans_chatted": 4
+    }
+   ],
+   "by_employee": {
+    "7": [
+     {
+      "sales_cents": 0,
+      "direct_messages_sent": 3,
+      "direct_ppvs_sent": 1,
+      "ppvs_unlocked": 1,
+      "fans_chatted": 2
+     },
+     {
+      "sales_cents": 500,
+      "direct_messages_sent": 7,
+      "direct_ppvs_sent": 2,
+      "ppvs_unlocked": 0,
+      "fans_chatted": 1
+     },
+     {
+      "sales_cents": 250,
+      "direct_messages_sent": 0,
+      "direct_ppvs_sent": 0,
+      "ppvs_unlocked": 0,
+      "fans_chatted": 0
+     },
+     {
+      "sales_cents": 0,
+      "direct_messages_sent": 0,
+      "direct_ppvs_sent": 0,
+      "ppvs_unlocked": 0,
+      "fans_chatted": 0
+     }
+    ],
+    "9": [
+     {
+      "sales_cents": 0,
+      "direct_messages_sent": 0,
+      "direct_ppvs_sent": 0,
+      "ppvs_unlocked": 0,
+      "fans_chatted": 0
+     },
+     {
+      "sales_cents": 0,
+      "direct_messages_sent": 0,
+      "direct_ppvs_sent": 0,
+      "ppvs_unlocked": 0,
+      "fans_chatted": 0
+     },
+     {
+      "sales_cents": 0,
+      "direct_messages_sent": 1,
+      "direct_ppvs_sent": 0,
+      "ppvs_unlocked": 0,
+      "fans_chatted": 0
+     },
+     {
+      "sales_cents": 30,
+      "direct_messages_sent": 0,
+      "direct_ppvs_sent": 0,
+      "ppvs_unlocked": 0,
+      "fans_chatted": 0
+     }
+    ],
+    "12": [
+     {
+      "sales_cents": 7,
+      "direct_messages_sent": 0,
+      "direct_ppvs_sent": 0,
+      "ppvs_unlocked": 0,
+      "fans_chatted": 0
+     },
+     {
+      "sales_cents": 0,
+      "direct_messages_sent": 0,
+      "direct_ppvs_sent": 0,
+      "ppvs_unlocked": 0,
+      "fans_chatted": 0
+     },
+     {
+      "sales_cents": 0,
+      "direct_messages_sent": 0,
+      "direct_ppvs_sent": 0,
+      "ppvs_unlocked": 0,
+      "fans_chatted": 0
+     },
+     {
+      "sales_cents": 0,
+      "direct_messages_sent": 4,
+      "direct_ppvs_sent": 0,
+      "ppvs_unlocked": 0,
+      "fans_chatted": 4
+     }
+    ]
+   },
+   "attribution_fallback": null
+  }
+ }
+}

@@ -13,14 +13,14 @@ const OTP_NOT_TYPED = "couldn't type the 2FA code";
 const OTP_CODE = /^\d{6,8}$/;
 const otpInput = (raw: string) => raw.replace(/[\s-]/g, "");
 
-export function OtpCodeForm({ jobId, message, inputId, site }: {
-  jobId: string; message: string; inputId: string; site: string;
+export function OtpCodeForm({ jobId, message, inputId, site, cellAccountId }: {
+  jobId: string; message: string; inputId: string; site: string; cellAccountId?: string;
 }) {
   const qc = useQueryClient();
   const [otp, setOtp] = useState("");
   const [otpErr, setOtpErr] = useState<string | null>(null);
   const otpM = useMutation<RemoteLoginStatus, RelayError, string>({
-    mutationFn: (code) => relay.post<RemoteLoginStatus>(`${jobPath(jobId)}/otp`, { code }),
+    mutationFn: (code) => relay.post<RemoteLoginStatus>(`${jobPath(jobId)}/otp`, { code }, { cellAccountId }),
     onSuccess: async (job, sent) => {
       setOtpErr(null);
       setOtp((cur) => (cur === sent ? "" : cur));

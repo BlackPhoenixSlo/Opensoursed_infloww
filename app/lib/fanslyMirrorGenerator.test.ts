@@ -1628,9 +1628,9 @@ describe("fansly-mirror States on Fansly's own modal and dropdown markup", () =>
     expect(html).toContain(".media-dropdown:focus-within > .dropdown-list{display:flex!important;z-index:5}");
   });
 
-  it("wires Fansly's click-handler back, logo and bottom Home controls, over an unmapped # anchor but not a mapped one, the shown page's logo and nav-bar item to it, and no composer or bottom Home to its own page", () => {
+  it("wires click-handler back, logo and Home controls, preserves a mapped anchor, and skips the composer and the bottom Home self-link", () => {
     const t = setup();
-    const LOGO = '<app-nav-bar-top><div class="middle-side"><a class="sm-mobile-visible" href="/"><i class="logo"></i></a><a class="sm-mobile-visible" href="/notifications"><i class="bell"></i></a></div></app-nav-bar-top>';
+    const LOGO = '<app-nav-bar-top><div class="middle-side"><a class="sm-mobile-visible"><i class="logo"></i></a><a class="sm-mobile-visible" href="/notifications"><i class="bell"></i></a></div></app-nav-bar-top>';
     const BOTTOM = '<app-nav-bar-mobile><div class="nav-bar-item"><i class="fa-house-window"></i></div><div class="nav-bar-item"><i class="fa-magnifying-glass"></i></div></app-nav-bar-mobile>';
     inject(t, "messages.html", [
       LOGO,
@@ -1669,9 +1669,12 @@ describe("fansly-mirror States on Fansly's own modal and dropdown markup", () =>
     ["the same text above the tab bar", "Edit profile", true, true],
     ["other text", "Edit tier", true, false],
     ["the same text below the tab bar", "Edit profile", false, false],
-  ])("wires a State's opener on a tab sibling of its parent only when it carries %s", (_name, text, above, wired) => {
+    ["the same text on a link the capture already maps", "Edit profile", true, false, "https://fansly.com/creator/stats/overview"],
+  ])("wires a State's opener on a tab sibling of its parent only when it carries %s", (_name, text, above, wired, href?: string) => {
     const t = setup();
-    const opener = (label: string) => `<div class="profile-details"><div class="edit-profile">${label}</div></div>`;
+    const opener = (label: string, link?: string) => link
+      ? `<div class="profile-details"><a class="edit-profile" href="${link}">${label}</a></div>`
+      : `<div class="profile-details"><div class="edit-profile">${label}</div></div>`;
     const header = (rel: string, html: string, top = true) => {
       const file = path.join(t.capture, "pages", rel);
       fs.writeFileSync(file, top ? fs.readFileSync(file, "utf8").replace('<div class="tab-nav">', `${html}<div class="tab-nav">`) : fs.readFileSync(file, "utf8").replace("</app-root>", `${html}</app-root>`));
@@ -1679,7 +1682,7 @@ describe("fansly-mirror States on Fansly's own modal and dropdown markup", () =>
     const id = "creator/stats/overview/state-edit";
     const file = "pages/creator/stats/overview/state-edit.html";
     header("creator/stats/overview.html", opener("Edit profile"));
-    header("creator/stats/earnings.html", opener(text), above);
+    header("creator/stats/earnings.html", opener(text, href), above);
     inject(t, "creator.html", opener("Edit profile"));
     fs.mkdirSync(path.join(t.capture, "pages/creator/stats/overview"), { recursive: true });
     fs.writeFileSync(path.join(t.capture, file), fs.readFileSync(path.join(t.capture, "pages/creator/stats/overview.html"), "utf8").replace("</app-root>", `</app-root>${MODAL}`));
@@ -1689,6 +1692,7 @@ describe("fansly-mirror States on Fansly's own modal and dropdown markup", () =>
     const link = `<div class="edit-profile">${OPEN("statistics/overview/state-edit")}`;
     expect(t.page("statistics/overview.html")).toContain(`${link}Edit profile</div>`);
     if (wired) expect(t.page("statistics/earnings.html")).toContain(`${link}Edit profile</div>`);
+    else if (href) expect(t.page("statistics/earnings.html")).toContain('<a class="edit-profile" href="/fansly-manager/statistics/overview" target="_top">Edit profile</a>');
     else expect(t.page("statistics/earnings.html")).toContain(`<div class="edit-profile">${text}</div>`);
     expect(t.page("creator/index.html")).toContain('<div class="edit-profile">Edit profile</div>');
   });
@@ -1826,7 +1830,7 @@ describe("fansly-mirror click-handler menus, tabs and dropdowns", () => {
     expect(creator).toContain('<a href="/fansly-manager/messages" target="_top"><div data-menu-item="messages" class="settings-item">Messages</div></a>');
     expect(creator).toContain('<div class="tab-nav-item" tabindex="0"><xd-localization-string>Followers</xd-localization-string></div>');
     expect(t.page("vault/index.html")).toContain(`<button data-menu-item="vault-back" aria-label="Creator Dashboard" class="btn v2 text creator-back">${link("creator")}<app-icon>`);
-    expect(t.page("settings/account.html")).toContain(`<div data-menu-item="settings" class="flex-row pointer">${link("settings/account")}<i class="fal fa-chevron-left"></i></div>`);
+    expect(t.page("settings/account.html")).toContain(`<div data-menu-item="settings" class="flex-row pointer"><i class="fal fa-chevron-left"></i></div>`);
     const overview = t.page("statistics/overview.html");
     expect(overview).toContain('<div class="tab-nav-item selected" tabindex="0"><xd-localization-string>Overview</xd-localization-string></div>');
     expect(overview).toContain('<div class="tab-nav-item" tabindex="0"><xd-localization-string>Content</xd-localization-string></div>');

@@ -18,8 +18,8 @@ import _send_kill_jobs
 import _send_kill_markers
 
 ANCHORED = ("mass_premade", "mass_job", "scheduled_send", "priority_mass", "lifecycle_initial", "lifecycle",
-            "funnel", "full_ai_live", "full_ai_ppv", "send_welcome")
-ONE_SHOT = ("scheduled_send", "mass_job", "mass_premade")
+            "funnel", "full_ai_live", "full_ai_ppv", "send_welcome", "feed_post")
+ONE_SHOT = ("scheduled_send", "mass_job", "mass_premade", "feed_post")
 GAPS = ("autoreply", "welcome_chatter", "followup", "nudge", "purchase_followup")
 _ALL = {d.kind: d for d in (*_send_kill_http.DRIVERS, *_send_kill_jobs.DRIVERS, *_send_kill_markers.DRIVERS,
                             *_send_kill_chat.DRIVERS)}
@@ -64,7 +64,7 @@ def _real_sends(http: _WireHttp):
         return send
     with contextlib.ExitStack() as stack:
         for name in ("send_message", "schedule_message", "schedule_mass_message", "send_mass_message",
-                     "publish_schedule"):
+                     "publish_schedule", "create_post"):
             stack.enter_context(patch.object(sk.WireOF, name, via(name)))
         yield
 
@@ -246,7 +246,8 @@ def _mutant(name: str):
 
 MUTANTS = {
     "anchor_per_run": ("scheduled_send: finished job run again replays its saved anchor, 0 more accepts",
-                       "send_welcome: kill after accept → uncertain, rerun replays nothing, ≤1 accept per op"),
+                       "send_welcome: kill after accept → uncertain, rerun replays nothing, ≤1 accept per op",
+                       "feed_post: finished job run again replays its saved anchor, 0 more accepts"),
     "gap_sends": tuple(f"{k}: no anchor → refused no_anchor, 0 transport sends, no claim" for k in GAPS),
 }
 

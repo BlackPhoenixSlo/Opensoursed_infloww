@@ -625,6 +625,24 @@ def case_an_abandoned_event_on_a_long_ended_shift_closes_auto_at_its_last_activi
     assert len(asyncio.run(_clock_audit(ev_id))) == 1
 
 
+def case_cell_mode_never_auto_clocks_out_because_activity_sits_on_other_cells():
+    import os
+    from clock_api import _auto_clock_out
+    owner_a = fx.login_owner("agency_a_owner")
+    _time_tracking(owner_a, {**ON, "auto_clock_out_minutes": 30})
+    emp = _employee("sweep_cells")
+    ev_id = _event(emp, _utc_now() - timedelta(hours=5))
+    agency = _row(ev_id).agency_user_id
+    os.environ["OI_CELL_MAP"] = "s01"
+    try:
+        asyncio.run(_auto_clock_out({agency}, datetime.utcnow()))
+    finally:
+        del os.environ["OI_CELL_MAP"]
+    assert _row(ev_id).out_utc is None, "cell mode closed an event on this Relay's activity alone"
+    asyncio.run(_auto_clock_out({agency}, datetime.utcnow()))
+    assert _row(ev_id).close_reason == "auto"
+
+
 def case_an_abandoned_event_with_no_shift_closes_at_last_activity_plus_the_minutes():
     owner_a = fx.login_owner("agency_a_owner")
     _time_tracking(owner_a, {**ON, "auto_clock_out_minutes": 45})
@@ -810,6 +828,7 @@ _harness.run(
     case_an_abandoned_event_with_no_shift_closes_at_last_activity_plus_the_minutes,
     case_an_event_not_yet_past_its_deadline_stays_open_past_its_shift_end_and_the_sweep_runs_with_time_tracking_off,
     case_a_non_number_or_missing_stored_minutes_makes_the_sweep_use_10,
+    case_cell_mode_never_auto_clocks_out_because_activity_sits_on_other_cells,
     case_an_owner_edit_corrects_times_and_closing_an_open_event_marks_it_owner_edit,
     case_an_owner_edit_is_refused_in_the_future_inverted_overlapping_or_outside_the_agency,
 )

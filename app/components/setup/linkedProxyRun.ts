@@ -1,6 +1,8 @@
 import { draftProblem, type ProxyDraft } from "./AddProxyModal";
 import { buildBody, failedTestText, keepTarget, type Done, type Outcome } from "./linkedProxyForm";
 import { assignProxy, bindPoolProxy, currentProxy, reloadSession, type ProxyList } from "./proxyApi";
+import { mergeProxies } from "@/lib/cellMerges";
+import { acrossCells } from "@/lib/cellStats";
 import { relay } from "@/lib/relay";
 
 const msg = (e: unknown) => (e as Error).message;
@@ -19,7 +21,7 @@ async function afterFailedAssign(accountId: string, label: string, error: string
   const unchanged = (note: string) => ({ text: `${failed} This creator's proxy is unchanged.${note}` });
   let list: ProxyList;
   try {
-    list = await relay.get<ProxyList>("/admin/proxies");
+    list = await acrossCells<ProxyList>("/admin/proxies", mergeProxies);
   } catch (e) {
     return {
       text: `${failed} Couldn't re-read the proxies (${msg(e)}), so it is unknown whether this creator is on ${label}; check it under Custom proxy.`,
@@ -41,7 +43,7 @@ async function afterFailedAssign(accountId: string, label: string, error: string
 export async function connectNewProxy(accountId: string, draft: ProxyDraft, fallback: boolean): Promise<Outcome> {
   let list: ProxyList;
   try {
-    list = await relay.get<ProxyList>("/admin/proxies");
+    list = await acrossCells<ProxyList>("/admin/proxies", mergeProxies);
   } catch (e) {
     return { kind: "failed", text: `Couldn't read the proxies: ${msg(e)}` };
   }
@@ -51,13 +53,14 @@ export async function connectNewProxy(accountId: string, draft: ProxyDraft, fall
   const body = buildBody(draft);
   const path = `/admin/proxies/${encodeURIComponent(body.label)}`;
   try {
-    await relay.post("/admin/proxies", body);
+    await relay.post("/admin/proxies", body, { cellAccountId: accountId });
   } catch (e) {
     return { kind: "failed", text: `Couldn't add your proxy: ${msg(e)}` };
   }
   let testError: string | null = null;
   try {
-    const check = await relay.post<{ ok: boolean; error?: string | null }>(`${path}/test`);
+    const check = await relay.post<{ ok: boolean; error?: string | null }>(`${path}/test`, undefined,
+      { cellAccountId: accountId });
     if (!check.ok) testError = check.error || "it did not reach OnlyFans";
   } catch (e) {
     testError = msg(e);

@@ -4,6 +4,7 @@
 import { type UseQueryResult, useQuery } from "@tanstack/react-query";
 import { useMemo } from "react";
 
+import { acrossCells, mergeReferrals } from "@/lib/cellStats";
 import { relay, type RelayContext } from "@/lib/relay";
 
 const BG_CTX: RelayContext = { priority: "background" };
@@ -21,7 +22,8 @@ export function useReferrals(
     queryKey: ["stats", "referrals", from, to, id],
     queryFn: () => {
       const qs = new URLSearchParams({ from: from!, to: to! });
-      if (id) qs.set("account_id", id);
+      if (!id) return acrossCells<ReferralsResp>(`/admin/stats/referrals?${qs.toString()}`, mergeReferrals, BG_CTX);
+      qs.set("account_id", id);
       return relay.get<ReferralsResp>(`/admin/stats/referrals?${qs.toString()}`, BG_CTX);
     },
     enabled: enabled && !!from && !!to,

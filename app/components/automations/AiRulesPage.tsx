@@ -2,6 +2,7 @@
 
 import { useEffect, useMemo, useReducer, useRef } from "react";
 import { PageFrame } from "@/components/shell/PageFrame";
+import { controlCell } from "@/lib/cellStats";
 import { relay } from "@/lib/relay";
 import { cn } from "@/lib/utils";
 import { layout } from "./aiRulesLayout";
@@ -25,7 +26,7 @@ export function AiRulesDiagram({ fill = false }: { fill?: boolean }) {
 
   useEffect(() => {
     let live = true;
-    relay.get<Rules>("/admin/full-ai/rules?mode=test", { priority: "background" })
+    controlCell().then((cellId) => relay.get<Rules>("/admin/full-ai/rules?mode=test", { priority: "background", cellId }))
       .then((data) => live && dispatch({ type: "loaded", data }))
       .catch((e: unknown) => live && dispatch({ type: "failed", error: e instanceof Error ? e.message : String(e) }));
     return () => { live = false; };

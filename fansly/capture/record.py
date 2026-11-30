@@ -12,9 +12,13 @@ from pathlib import Path
 
 import websockets
 
+import sites
+
 HERE = Path(__file__).resolve().parent
 
-BODY_HOSTS = ("apiv3.fansly.com", "fansly.com", "api.klipy.com")
+SITE = sites.current()
+BODY_HOSTS = SITE.body_hosts
+API_HOST = SITE.api_host
 
 SKIP_BODY_TYPES = {"Image", "Media", "Font", "Stylesheet", "Manifest"}
 
@@ -101,7 +105,7 @@ async def enable_session(cdp: CDP, sid: str, ttype: str) -> None:
 
 async def main() -> int:
     ap = argparse.ArgumentParser()
-    ap.add_argument("--port", type=int, default=9222)
+    ap.add_argument("--port", type=int, default=SITE.default_port, required=SITE.default_port is None)
     ap.add_argument("--name", default=time.strftime("cap-%Y%m%d-%H%M%S"))
     ap.add_argument("--verbose", action="store_true")
     args = ap.parse_args()
@@ -257,7 +261,7 @@ async def handle(cdp: CDP, rec: Recorder, method: str, params: dict, sid: str) -
                 r["bodyError"] = str(e)[:200]
         rec.write(rec.f_http, r)
         rec.n_http += 1
-        if rec.verbose and "apiv3.fansly.com" in url:
+        if rec.verbose and API_HOST in url:
             print(f"  {r.get('status')} {r.get('method')} {url[:110]}")
         return
 
@@ -294,15 +298,15 @@ def summarize(outdir: Path) -> None:
         except Exception:
             continue
         u = (o.get("url") or "").split("?")[0]
-        if "apiv3.fansly.com" in u:
-            endpoints[f"{o.get('method')} {u.split('apiv3.fansly.com')[-1]}"] = \
-                endpoints.get(f"{o.get('method')} {u.split('apiv3.fansly.com')[-1]}", 0) + 1
+        if API_HOST in u:
+            endpoints[f"{o.get('method')} {u.split(API_HOST)[-1]}"] = \
+                endpoints.get(f"{o.get('method')} {u.split(API_HOST)[-1]}", 0) + 1
 
     lines.append(f"\n=== capture summary: {outdir.name} ===")
     lines.append(f"websockets: {len(sockets)}   frames: {frames}")
     for u, n in sockets.items():
         lines.append(f"   {n:5d}  {u}")
-    lines.append(f"\nfansly API endpoints touched: {len(endpoints)}")
+    lines.append(f"\n{SITE.key} API endpoints touched: {len(endpoints)}")
     for e, n in sorted(endpoints.items(), key=lambda kv: -kv[1])[:40]:
         lines.append(f"   {n:5d}  {e}")
     text = "\n".join(lines)

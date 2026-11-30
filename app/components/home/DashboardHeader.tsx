@@ -15,7 +15,7 @@ import { EXTRA_LABEL } from "@/lib/openinflowwwwExtras";
 import { EmployeeSalesChart } from "./EmployeeSalesChart";
 import { PartialMark } from "./ReportsCharts";
 import { type Channel, TILE_ICON } from "./tileIcons";
-import { relay } from "@/lib/relay";
+import { acrossCells, mergePerEmployee, mergeRevenue, type RevenueResp, type RevenueRow } from "@/lib/cellStats";
 import { utcOffsetLabel } from "@/lib/utcOffset";
 import { cn } from "@/lib/utils";
 import { useTabParam } from "@/hooks/useTabParam";
@@ -32,12 +32,6 @@ import { InfoTip } from "@/components/ui/InfoTip";
 
 
 export const WHITE = "text-white [html[data-theme=light]_&]:text-fg";
-
-interface RevenueRow {
-  kind: string | null; total_cents: number; count: number;
-  net_cents?: number; net_missing_count?: number;
-}
-interface RevenueResp { rows: RevenueRow[] }
 
 const TILE_TIP: Record<Channel | "total", string> = {
   total: "Everything your managed Creators earned in this period: all sales plus referrals, gross or net as picked on "
@@ -263,7 +257,7 @@ export function EmployeeSalesCard() {
     queryKey: ["dashboard", "per-employee", "daily", from, to, tz],
     queryFn: async () => {
       const qs = new URLSearchParams({ from, to, include_series: "true", tz });
-      const res = await relay.get<EmployeeSalesResp>(`/admin/stats/per-employee?${qs.toString()}`);
+      const res = await acrossCells<EmployeeSalesResp>(`/admin/stats/per-employee?${qs.toString()}`, mergePerEmployee);
       if (!Array.isArray(res?.series)) throw new Error("the answer has no daily series");
       return res;
     },
@@ -296,7 +290,7 @@ export default function DashboardHeader() {
     queryFn: () => {
       const qs = new URLSearchParams({ from, to, group_by: "kind", include_net: "true" });
       if (reversedOnly) qs.set("status", "reversed");
-      return relay.get<RevenueResp>(`/admin/stats/revenue?${qs.toString()}`);
+      return acrossCells<RevenueResp>(`/admin/stats/revenue?${qs.toString()}`, mergeRevenue);
     },
     enabled: ready,
     staleTime: 30_000,

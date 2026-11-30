@@ -14,7 +14,7 @@ export function currentProxy(list: ProxyList | undefined, accountId: string): Pr
 }
 
 export async function bindPoolProxy(accountId: string) {
-  await relay.post("/admin/proxy-pool/assign", { account_id: accountId });
+  await relay.post("/admin/proxy-pool/assign", { account_id: accountId }, { cellAccountId: accountId });
 }
 
 export type ProxyOp =
@@ -40,15 +40,16 @@ export function proxyOps(current: ProxyChoice, next: ProxyChoice): ProxyOp[] {
 async function runOp(accountId: string, o: ProxyOp) {
   switch (o.op) {
     case "bindPool": return bindPoolProxy(accountId);
-    case "unbindPool": return relay.post("/admin/proxy-pool/unbind", { account_id: accountId });
-    case "unbind": return relay.post(`/admin/proxies/${encodeURIComponent(o.label)}/unbind`, { account_id: accountId });
+    case "unbindPool": return relay.post("/admin/proxy-pool/unbind", { account_id: accountId }, { cellAccountId: accountId });
+    case "unbind": return relay.post(`/admin/proxies/${encodeURIComponent(o.label)}/unbind`, { account_id: accountId },
+      { cellAccountId: accountId });
     case "assign": return assignProxy(o.label, accountId);
     case "reload": return reloadSession(accountId);
   }
 }
 
 export async function assignProxy(label: string, accountId: string) {
-  await relay.post("/admin/proxies/assign", { label, account_id: accountId });
+  await relay.post("/admin/proxies/assign", { label, account_id: accountId }, { cellAccountId: accountId });
 }
 
 export function reloadSession(accountId: string) {
@@ -61,7 +62,7 @@ export async function applyProxy(accountId: string, current: ProxyChoice, next: 
 }
 
 export async function attachDefaultProxy(accountId: string): Promise<boolean> {
-  const list = await relay.get<ProxyList>("/admin/proxies");
+  const list = await relay.get<ProxyList>("/admin/proxies", { cellAccountId: accountId });
   if (!list.pool?.size || currentProxy(list, accountId).type === "custom") return false;
   await bindPoolProxy(accountId);
   return true;

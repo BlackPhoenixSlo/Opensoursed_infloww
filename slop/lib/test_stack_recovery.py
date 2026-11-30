@@ -235,7 +235,7 @@ def test_start_failing_before_save_keeps_a_dead_holders_originals(tmp_path, monk
 
 def _member_outliving_its_leader(s, tmp_path):
     marker = tmp_path / "member"
-    p = s._spawn(["sh", "-c", f"sh -c 'trap \"\" TERM; while :; do sleep 0.2; done' & echo $! > {marker}; wait"],
+    p = s._spawn(["sh", "-c", f"sh -c 'trap \"\" TERM; echo $$ > {marker}; while :; do sleep 0.2; done' & wait"],
                  dict(os.environ), "p.log", cwd=tmp_path)
     deadline = time.monotonic() + 10
     while not (marker.exists() and marker.read_text().strip()):

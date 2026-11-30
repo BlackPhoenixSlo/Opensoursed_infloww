@@ -105,13 +105,20 @@ def parse_hunks(diff: str) -> dict[str, list[tuple[int, int, int, int]]]:
     return out
 
 
-def _touched(src: str | None, lines, known: set[str] | None = None) -> list[tuple[str | None, int]]:
+def _defs_or_none(src: str | None, parsed: dict):
+    if src is not None and src not in parsed:
+        try:
+            parsed[src] = defs(src)
+        except SyntaxError:
+            parsed[src] = None
+    return parsed.get(src)
+
+
+def _touched(src: str | None, ds, lines, known: set[str] | None = None) -> list[tuple[str | None, int]]:
     if src is None:
         return []
     text = src.splitlines()
-    try:
-        ds = defs(src)
-    except SyntaxError:
+    if ds is None:
         return [(None, ln) for ln in lines if 0 < ln <= len(text) and text[ln - 1].strip()]
     out = []
     for ln in lines:
@@ -127,17 +134,16 @@ def _touched(src: str | None, lines, known: set[str] | None = None) -> list[tupl
     return out
 
 
-def py_touched(f: dict) -> list[tuple[str | None, int]]:
-    try:
-        known = {q for q, *_ in defs(f["old"])} if f.get("old") is not None else set()
-    except SyntaxError:
-        known = None
+def py_touched(f: dict, parsed: dict | None = None) -> list[tuple[str | None, int]]:
+    parsed = {} if parsed is None else parsed
+    old, new = f.get("old"), f.get("new")
+    old_ds, new_ds = _defs_or_none(old, parsed), _defs_or_none(new, parsed)
+    known = set() if old is None else None if old_ds is None else {q for q, *_ in old_ds}
     out = []
     for a, b, c, d in f.get("hunks", ()):
-        out += _touched(f.get("old"), range(a, a + b))
-        out += _touched(f.get("new"), range(c, c + d), known)
+        out += _touched(old, old_ds, range(a, a + b))
+        out += _touched(new, new_ds, range(c, c + d), known)
     return out
-
 
 
 def app_entry(rel: str) -> tuple[str, bool] | None:
@@ -244,6 +250,8 @@ def pick(map_doc: dict, hunks_by_sha: dict, app_edges: dict, changed_files: dict
     touched_fns: set[tuple[str, str]] = set()
     reach, root_tree = app_reach(app_edges), app_root_tree(app_edges)
     share: dict = {}
+    touched: dict = {}
+    parsed: dict = {}
 
     def runs(key) -> int:
         """How many mapped scenarios run this function (file, q) / list this file (file, None) /
@@ -324,7 +332,9 @@ def pick(map_doc: dict, hunks_by_sha: dict, app_edges: dict, changed_files: dict
                 continue
             done = set()
             known = fd.get("map_known")
-            for q, ln in py_touched(fd):
+            if (sha, f) not in touched:
+                touched[sha, f] = py_touched(fd, parsed)
+            for q, ln in touched[sha, f]:
                 if q is not None and known is not None and q not in known:
                     q = None
                 if q is not None and q not in py[f]:

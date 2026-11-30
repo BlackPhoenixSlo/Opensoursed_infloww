@@ -3,10 +3,13 @@
 
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 
+import { cellMode } from "@/lib/cellFlag";
+import { loadCellMap } from "@/lib/cellMap";
 import { relay, RelayError } from "@/lib/relay";
 import { APPLIED_SETTINGS_KEY } from "@/lib/appliedSettings";
 
 const KEY = ["settings-blob", "account"] as const;
+const BLOB = "/admin/settings/account";
 interface BlobResponse { tab: string; config: Record<string, unknown> }
 
 export const GENDERS = ["Female", "Male", "Trans Man", "Trans Woman"] as const;
@@ -41,7 +44,9 @@ export function useCreatorProfiles() {
   const qc = useQueryClient();
   const q = useQuery<BlobResponse>({
     queryKey: KEY,
-    queryFn: () => relay.get<BlobResponse>("/admin/settings/account"),
+    queryFn: async () => cellMode()
+      ? relay.get<BlobResponse>(BLOB, { cellId: (await loadCellMap()).control })
+      : relay.get<BlobResponse>(BLOB),
     staleTime: 60_000,
     refetchOnWindowFocus: false,
     retry: (n, err) => n < 2 && !(err instanceof RelayError && err.status < 500),
@@ -58,7 +63,7 @@ export function useCreatorProfiles() {
     // A chatter's 401 on the blob never becomes a 200; refuse instead of replacing a blob that never loaded.
     if (!cur) throw new Error(SETTINGS_NOT_LOADED);
     const config = cur.config as AccountBlob;
-    const reply = await relay.put<BlobResponse>("/admin/settings/account", { ...config, creators: next(config.creators ?? {}) });
+    const reply = await relay.put<BlobResponse>(BLOB, { ...config, creators: next(config.creators ?? {}) });
     qc.setQueryData(KEY, reply);
     void qc.invalidateQueries({ queryKey: APPLIED_SETTINGS_KEY });
   };

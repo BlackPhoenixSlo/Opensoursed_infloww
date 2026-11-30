@@ -253,7 +253,7 @@ describe("AccountsTable reads the Platform row", () => {
     fireEvent.click(within(row("Fiona")).getByRole("button", { name: "Link creator account" }));
     expect(onLink).toHaveBeenLastCalledWith("fansly", "fy-1");
     fireEvent.click(within(row("Oscar")).getByRole("button", { name: "Link creator account" }));
-    expect(onLink).toHaveBeenLastCalledWith("browserbase");
+    expect(onLink).toHaveBeenLastCalledWith("browserbase", "of-1");
     fireEvent.click(within(row("Oscar")).getByRole("button", { name: "More actions for Oscar" }));
     expect(screen.getByRole("menuitem", { name: "Log in to account via OnlyFans" })).toBeEnabled();
   });
@@ -749,7 +749,7 @@ describe("AddCreatorModal — sign-in and link guards", () => {
     await within(d()).findByRole("button", { name: "Stop login" });
     expect(within(d()).queryByRole("button", { name: "Back" })).toBeNull();
     unmount();
-    expect(relayPost).toHaveBeenLastCalledWith("/admin/login/remote/job1/cancel");
+    expect(relayPost).toHaveBeenLastCalledWith("/admin/login/remote/job1/cancel", undefined, { cellAccountId: undefined });
   });
 
   it("Back is hidden while the Extension's capture waits on Retry / Continue, and back once it links", async () => {
@@ -776,7 +776,7 @@ describe("AddCreatorModal — sign-in and link guards", () => {
     fireEvent.click(within(d()).getByRole("radio", { name: /^Extension/ }));
     fireEvent.change(within(d()).getByLabelText("Copied cURL"), { target: { value: CURL } });
     fireEvent.click(btn("Link account"));
-    await waitFor(() => expect(relayPost).toHaveBeenCalledWith("/admin/proxy-pool/assign", { account_id: "acct-e" }));
+    await waitFor(() => expect(relayPost).toHaveBeenCalledWith("/admin/proxy-pool/assign", { account_id: "acct-e" }, { cellAccountId: "acct-e" }));
     const link = btn("Linking…");
     expect(link).toBeDisabled();
     fireEvent.submit(link.closest("form") ?? document.getElementById("extension-login-form")!);
@@ -857,7 +857,7 @@ describe("AddCreatorModal — sign-in and link guards", () => {
     fireEvent.click(within(d()).getByRole("radio", { name: /^Extension/ }));
     fireEvent.change(within(d()).getByLabelText("Copied cURL"), { target: { value: CURL } });
     fireEvent.click(btn("Link account"));
-    await waitFor(() => expect(relayPost).toHaveBeenCalledWith("/admin/proxy-pool/assign", { account_id: "acct-e" }));
+    await waitFor(() => expect(relayPost).toHaveBeenCalledWith("/admin/proxy-pool/assign", { account_id: "acct-e" }, { cellAccountId: "acct-e" }));
     expect(within(d()).queryByRole("button", { name: "Close" })).toBeNull();
     expect(btn("Cancel")).toBeDisabled();
     fireEvent.click(btn("Cancel"));

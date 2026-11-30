@@ -7,53 +7,17 @@ import urllib.parse
 from html.parser import HTMLParser
 from pathlib import Path
 
-from gate import SELFTEST_SESSION_PREFIX
+from gate import SELFTEST_SESSION_PREFIX, SITE
 from store import read_json, write_json
 
-PLAN_PATH = Path(__file__).resolve().parent / "mirror_plan.json"
-FANSLY_ORIGIN = "https://fansly.com"
-PLACEHOLDERS = frozenset({"username", "groupId", "albumId", "listId", "postId", "coperformerId"})
+PLAN_PATH = SITE.plan_path
+WEB_ORIGIN = SITE.web_origin
+PLACEHOLDERS = SITE.placeholders
 MAX_TRACER_PAGES = 5
 
-REQUIRED = {
-    "routes": [
-        "/home", "/{username}", "/{username}/media", "/{username}/media/pictures", "/{username}/followers",
-        "/{username}/following", "/post/{postId}", "/messages", "/messages/{groupId}", "/creator/chat",
-        "/notifications", "/creator", "/creator/vault", "/creator/vault/{albumId}",
-        "/creator/stats/overview", "/creator/stats/content", "/creator/stats/audience",
-        "/creator/stats/earnings", "/creator/stats/streams", "/creator/wallet/payouts",
-        "/creator/wallet/history", "/creator/payout/documentation", "/creator/plans",
-        "/creator/trackinglinks", "/creator/subscribers", "/creator/followers", "/creator/topsupporters",
-        "/creator/uploads", "/creator/management", "/creator/streaming", "/creator/coperformers",
-        "/creator/coperformers/requests", "/creator/coperformers/new", "/creator/coperformers/new/manual",
-        "/creator/coperformers/new/request", "/creator/coperformers/new/sign",
-        "/creator/coperformers/{coperformerId}", "/scheduled", "/lists", "/lists/{listId}", "/bookmarks",
-        "/lists/blocked_accounts", "/lists/muted_accounts", "/lists/vip_accounts",
-        "/lists/dm_permission_bypass", "/bookmarks/2007", "/subscriptions", "/settings/account", "/settings/profile",
-        "/settings/notifications", "/settings/display", "/settings/payments", "/settings/privacy",
-        "/settings/sessions", "/settings/connections", "/settings/about",
-    ],
-    "states": [
-        "home/state-avatar-menu", "home/state-balance-menu", "home/state-post-create",
-        "profile/state-post-menu", "profile/state-edit", "profile/state-wall-manage",
-        "profile/state-locked-text-story", "messages/state-broadcast-composer",
-        "messages/state-broadcast-queue", "messages/state-broadcast-history", "messages/thread/state-menu",
-        "messages/thread/state-reaction-picker", "messages/thread/state-notes-edit",
-        "messages/thread/state-list-select", "messages/thread/state-message-schedule",
-        "messages/thread/state-read-receipts", "creator/vault/state-album-create", "creator/vault/state-upload",
-        "creator/stats/audience/state-fan-detail", "creator/plans/state-tier-create",
-        "creator/plans/state-promotion-create", "creator/plans/state-promotion-edit",
-        "creator/plans/state-gift-code-create", "creator/trackinglinks/state-create",
-        "creator/management/state-session-create", "lists/list/state-edit", "lists/list/state-add-account",
-        "lists/list/state-row-menu", "settings/account/state-password-change",
-        "settings/account/state-email-change", "settings/account/state-2fa",
-        "settings/account/state-username-change", "settings/payments/state-add-payment-method",
-        "settings/sessions/state-session-close",
-    ],
-}
+REQUIRED = {"routes": list(SITE.required_routes), "states": list(SITE.required_states)}
 
-OUT_ROUTES = ("/explore", "/fyp", "/search", "/tag", "/tags", "/affiliates", "/leaderboard",
-              "/application", "/live", "/legal", "/tos", "/terms", "/privacy", "/cookies", "/dmca", "/admin")
+OUT_ROUTES = SITE.out_routes
 
 
 def load_plan(path: Path | None = None) -> list:
@@ -133,7 +97,7 @@ def path_matches(template: str, path: str) -> bool:
 
 def url_matches(template: str, url: str) -> bool:
     s = urllib.parse.urlsplit(url or "")
-    return f"{s.scheme}://{s.netloc}".lower() == FANSLY_ORIGIN and path_matches(template, s.path)
+    return f"{s.scheme}://{s.netloc}".lower() == WEB_ORIGIN and path_matches(template, s.path)
 
 
 class _Links(HTMLParser):
@@ -153,8 +117,8 @@ def same_origin_paths(html: str) -> set[str]:
     p.feed(html)
     out = set()
     for href in p.hrefs:
-        s = urllib.parse.urlsplit(urllib.parse.urljoin(FANSLY_ORIGIN + "/", href))
-        if f"{s.scheme}://{s.netloc}".lower() == FANSLY_ORIGIN:
+        s = urllib.parse.urlsplit(urllib.parse.urljoin(WEB_ORIGIN + "/", href))
+        if f"{s.scheme}://{s.netloc}".lower() == WEB_ORIGIN:
             out.add(s.path.rstrip("/") or "/")
     return out
 
@@ -222,7 +186,7 @@ def build_manifest(root: Path, plan: list, audits: dict) -> dict:
             continue
         if m.get("sha256") != digests:
             continue
-        if by_id[pid]["kind"] == "page" and (pid == "creator" or pid.startswith("settings/")):
+        if by_id[pid]["kind"] == "page" and SITE.harvests_links(pid):
             audited_routes.update(same_origin_paths(html.decode(errors="replace")))
         entries.append({
             "id": pid, "kind": by_id[pid]["kind"],

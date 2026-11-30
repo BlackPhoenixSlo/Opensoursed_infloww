@@ -67,13 +67,36 @@ def case_route_without_a_row_is_refused():
 
 def case_closed_row_and_untagged_fanin_are_refused():
     closed = [k for k, v in _DOC["routes"].items() if v["scope"] == "closed" and k.startswith("GET /admin/")]
-    fanin = [k for k, v in _DOC["routes"].items() if v["scope"] == "fanin" and k not in cell_mode.FANIN]
-    assert closed and fanin, (closed, fanin)
-    for key in (closed[0], "GET /admin/stats/per-employee", "GET /admin/proxies"):
-        r = client.get(key.split(" ", 1)[1])
-        assert r.status_code == 403 and _error(r) == "cell_scope_closed", (key, r.status_code, r.text[:300])
+    fanin = [k for k, v in _DOC["routes"].items()
+             if v["scope"] == "fanin" and k not in cell_mode.FANIN and v["partial"] != "fail"]
+    assert "GET /admin/s4s/discover" in closed and "DELETE /admin/proxies/{label}" in fanin, (closed, fanin)
+    for method, path in (("GET", "/admin/s4s/discover"), ("DELETE", "/admin/proxies/x")):
+        r = client.request(method, path)
+        assert r.status_code == 403 and _error(r) == "cell_scope_closed", (path, r.status_code, r.text[:300])
     assert sorted(k for k, v in _DOC["routes"].items() if v["scope"] == "fanin" and k in cell_mode.FANIN) == sorted(
         cell_mode.FANIN), "each Phase 01 fan-in has a fanin row"
+
+
+def case_img_routes_by_its_creator():
+    u = "https://example.invalid/a.jpg"
+    r = client.get("/img", params={"u": u, "account_id": OWNED})
+    assert r.status_code == 400 and r.json()["detail"] == "host not allowed", (r.status_code, r.text[:300])
+    r = client.get("/img", params={"u": u, "account_id": STRAY})
+    assert r.status_code == 409 and _error(r) == "not_owner", (r.status_code, r.text[:300])
+    for query_id, header_id in ((OWNED, STRAY), (STRAY, OWNED)):
+        r = client.get("/img", params={"u": u, "account_id": query_id}, headers={"X-Account-Id": header_id})
+        assert r.status_code == 400 and _error(r) == "account_conflict", (r.status_code, r.text[:300])
+
+
+def case_small_tools_route_by_their_creator():
+    for path, kw in (("/admin/translate", {"json": {"texts": []}}),
+                     ("/admin/vault/cache/invalidate", {}),
+                     ("/admin/full-ai/prepare-content", {"json": {"account_id": STRAY}}),
+                     ("/admin/vault-ai/standard-folders/sync", {"json": {"account_id": STRAY}})):
+        r = client.post(path, headers={"X-Account-Id": STRAY}, **kw)
+        assert r.status_code == 409 and _error(r) == "not_owner", (path, r.status_code, r.text[:300])
+    r = client.post("/admin/translate", headers={"X-Account-Id": OWNED}, json={"texts": []})
+    assert r.status_code == 200, r.text[:300]
 
 
 def case_docs_are_off_in_cell_mode():

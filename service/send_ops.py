@@ -30,13 +30,15 @@ T = TypeVar("T")
 CAPABILITY = {"composer": "send_message", "welcome_closing_ppv": "send_message", "native_schedule": "schedule_message",
               "publish_now": "publish_schedule", "manual_mass_send": "send_mass_message",
               "manual_mass_schedule": "schedule_mass_message", "vault_send": "send_message",
+              "feed_post": "create_post",
               **dict.fromkeys(("mass_premade", "mass_job"), "send_mass_message"),
               **dict.fromkeys(("scheduled_send", "priority_mass", "lifecycle", "lifecycle_initial",
                                "funnel", "full_ai_live", "full_ai_ppv", "send_welcome"),
                               "send_message")}
 MANUAL = frozenset({"composer", "manual_mass_send", "manual_mass_schedule", "native_schedule", "publish_now",
                     "vault_send", "restrict_ack"})
-QUEUE = frozenset({"manual_mass_send", "manual_mass_schedule", "native_schedule", "mass_job", "mass_premade"})
+FEED = frozenset({"feed_post"})
+QUEUE = frozenset({"manual_mass_send", "manual_mass_schedule", "native_schedule", "mass_job", "mass_premade"}) | FEED
 _HELD = "state IN ('uncertain','claimed')"
 _UNCONFIRMED = f"({_HELD} AND (state='uncertain' OR updated_at <= datetime('now','-1 hour')))"
 _HELD_IDX = f"CREATE INDEX IF NOT EXISTS send_ops_held ON send_ops (account, target) WHERE {_HELD}"

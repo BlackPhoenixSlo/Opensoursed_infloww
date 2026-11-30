@@ -20,6 +20,9 @@ page() {
   : > "$status"
   NOTIFY_STATUS="$status" "$NOTIFY" "$@"; rc=$?
   log "page sev=$1 title=\"$2\" rc=$rc $(tr '\n' ' ' < "$status")"
+  if [ "$rc" -ne 0 ] && grep -Eq '(^|[[:space:]])msg=[0-9]+[[:space:]]+telegram ok' "$status"; then
+    return 0
+  fi
   return "$rc"
 }
 
@@ -27,7 +30,12 @@ fetch() { curl -s -o /dev/null -w '%{http_code} %{redirect_url}' --max-time 15 "
 
 check() {
   local url="$1" want="$2" got code loc
-  got="$(fetch "$url")"
+  if ! got="$(fetch "$url")"; then
+    if [[ "$got" =~ ^[1-5][0-9]{2}[[:space:]] ]]; then echo "bad ${got%% *} (curl failed)"
+    else echo "bad 000"
+    fi
+    return
+  fi
   code="${got%% *}"; loc="${got#* }"
   case "$code" in [0-9][0-9][0-9]) ;; *) code=000; loc="" ;; esac
   if [ "$code" = 200 ]; then echo "ok 200"; return; fi
@@ -38,10 +46,11 @@ check() {
 }
 
 step() {
-  local key="$1" url="$2" res="$3" f="$STATE/$1" n=0 paged=0
-  [ -f "$f" ] && read -r n paged < "$f"
+  local key="$1" url="$2" res="$3" f="$STATE/$1" n=0 paged=0 pending_recovered=0
+  [ -f "$f" ] && read -r n paged pending_recovered < "$f"
   [[ "$n" =~ ^[0-9]+$ ]] || n=0
   [[ "$paged" =~ ^[01]$ ]] || paged=0
+  [[ "$pending_recovered" =~ ^[01]$ ]] || pending_recovered=0
   if [ "${res%% *}" = bad ]; then
     n=$((n + 1))
     log "fail $key n=$n $url ${res#bad }"
@@ -50,13 +59,17 @@ step() {
     fi
   else
     if [ "$paged" = 1 ]; then
-      page ok "RECOVERED (outside check): $url" "GET $url -> ${res#ok } after $n failed checks." && paged=0
+      pending_recovered=1
     elif [ "$n" -gt 0 ]; then
       log "ok $key after n=$n (no page sent)"
     fi
-    n=0
+    if [ "$pending_recovered" = 1 ] &&
+      page ok "RECOVERED (outside check): $url" "GET $url -> ${res#ok }."; then
+      pending_recovered=0
+    fi
+    n=0 paged=0
   fi
-  printf '%s %s\n' "$n" "$paged" > "$f"
+  printf '%s %s %s\n' "$n" "$paged" "$pending_recovered" > "$f"
 }
 
 if [ "${1:-}" = --test-page ]; then
@@ -66,7 +79,7 @@ fi
 
 APP_RES="$(check "$APP_URL" 200)"
 ROOT_RES="$(check "$ROOT_URL" redirect)"
-if [ "${APP_RES%% *}" = bad ] || [ "${ROOT_RES%% *}" = bad ]; then
+if [[ "$APP_RES" = "bad 000"* && "$ROOT_RES" = "bad 000"* ]]; then
   ctl="$(fetch "$CONTROL_URL")"
   case "${ctl%% *}" in
     [1-5][0-9][0-9]) ;;

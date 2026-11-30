@@ -2,7 +2,7 @@ import re
 
 import pytest
 
-from closers import discover, exit_code, generated, no_reach, pick, plant_x, public, result_of, round_of, row_lines, summary
+from closers import discover, exit_code, generated, no_reach, pick, plant_closer, plant_failures, plant_x, public, result_of, round_of, row_lines, summary
 
 
 def wire(path, label, tag="div", classes=(), backdrop=False):
@@ -182,16 +182,18 @@ OK_LOG = [{"method": "GET", "url": "u"}]
     ([res("closed"), res("unreachable", sig="backdrop")], ONE, OK_LOG, [], 0),
     ([res("closed"), res("not-closed", sig="backdrop")], ONE, OK_LOG, [], 1),
     ([res("closed"), res("wrong-target", sig="backdrop")], ONE, OK_LOG, [], 1),
-    ([res("unreachable")], ONE, OK_LOG, [], 0),
+    ([res("unreachable")], ONE, OK_LOG, [], 1),
+    ([{"viewport": "phone", "state": "home/state-avatar-menu", "result": "unreachable"}], [("phone", "home/state-avatar-menu")], OK_LOG, [], 0),
+    ([], [("phone", "home/state-avatar-menu")], OK_LOG, [], 1),
     ([], ONE, OK_LOG, [], 1),
     ([res("closed")], ONE + [("phone", "profile/state-edit")], OK_LOG, [], 1),
-    ([res("closed"), res("unreachable", vp="phone")], ONE + [("phone", "profile/state-edit")], OK_LOG, [], 0),
+    ([res("closed"), res("unreachable", vp="phone")], ONE + [("phone", "profile/state-edit")], OK_LOG, [], 1),
     ([res("closed"), res("unreachable", vp="phone", sig="backdrop"), res("not-closed", vp="phone")], ONE + [("phone", "profile/state-edit")], OK_LOG, [], 1),
     ([res("closed")], ONE, [], [], 1),
     ([res("closed")], ONE, OK_LOG, ["setup: request off localhost aborted"], 1),
     ([], [], OK_LOG, [], 1),
 ])
-def test_exit_is_zero_only_when_every_state_had_a_closer_checked_every_reachable_closer_closed_and_the_relay_is_clean_and_all_unreachable_alone_passes(rows, states, log, failures, want):
+def test_exit_is_zero_only_when_every_state_had_a_closer_checked_every_reachable_closer_closed_and_the_relay_is_clean(rows, states, log, failures, want):
     assert exit_code(rows, states, log, failures) == want
 
 
@@ -218,3 +220,38 @@ def test_the_plant_points_only_the_x_at_hash_keeping_its_class_and_label():
 
 def test_the_plant_reports_zero_when_no_x_is_there():
     assert plant_x("<p>no closer</p>") == ("<p>no closer</p>", 0)
+
+
+@pytest.mark.parametrize("host, status, ok", [
+    ("localhost", 200, True),
+    ("127.0.0.1", 200, True),
+    ("example.invalid", 200, False),
+    ("localhost", 302, False),
+    ("localhost", 404, False),
+])
+def test_plant_fetch_is_local_and_does_not_follow_redirects(host, status, ok):
+    from unittest.mock import Mock
+
+    route = Mock()
+    path = "/fansly-mirror/pages/profile/state-edit.html"
+    route.request.url = f"http://localhost{path}"
+    response = route.fetch.return_value
+    response.url = f"http://{host}{path}"
+    response.status = status
+    response.text.return_value = '<i class="fa-xmark"><a class="oi-state-link" href="/profile"></a></i>'
+    failures = []
+    assert plant_closer(route, {}, failures)
+    route.fetch.assert_called_once_with(max_redirects=0)
+    assert route.fulfill.called is ok
+    assert route.abort.called is not ok
+    assert bool(failures) is not ok
+
+
+@pytest.mark.parametrize("log, failed", [
+    ([], True),
+    ([{"method": "GET", "url": "http://localhost/fansly-manager/home"}], True),
+    ([{"method": "GET", "url": "http://localhost/x", "planted": 0}], True),
+    ([{"method": "GET", "url": "http://localhost/x", "planted": 1}], False),
+])
+def test_a_plant_run_that_substituted_no_closer_fails(log, failed):
+    assert bool(plant_failures(log)) == failed

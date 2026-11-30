@@ -614,7 +614,7 @@ async def get_watch(account_id: str, request: Request, cursor: str | None = None
             return {"tracked": True, "identity": leak_tracker.identity_out(row), "suggested": None,
                     "synced": leak_tracker.watch_synced(row), **extra, **_shown(page),
                     "stale": page["stale"] or bool(detail and detail.stale)}
-    live = await leak_tracker.live(account_id, platforms.for_account(account_id).key)
+    live = await leak_tracker.live_or_none(account_id, leak_tracker.platform_of(account_id))
     suggested = {**live, "verified": True} if live else {"username": "", "display_name": "", "verified": False}
     return {"tracked": False, "identity": None, "suggested": suggested, "synced": False, **NO_DETAIL, **NO_LEAKS}
 

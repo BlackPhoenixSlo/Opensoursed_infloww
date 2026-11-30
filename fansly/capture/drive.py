@@ -53,13 +53,14 @@ import websockets
 import gate
 import store
 from audit import read_jsonl
-from mirror import FANSLY_ORIGIN, fill, load_plan, url_matches
+from mirror import WEB_ORIGIN, fill, load_plan, url_matches
 
-CAPTURE_PORT = 9231
+CAPTURE_PORT = gate.SITE.capture_port
 MIRROR_VERBS = frozenset({"tclick", "key", "wait", "save", "assets", "skip"})
 SESSION_VERBS = MIRROR_VERBS | {"nav", "list", "shot", "links", "text", "probe"}
 KEYS = {"Escape": 27, "Tab": 9, "ArrowLeft": 37, "ArrowUp": 38, "ArrowRight": 39, "ArrowDown": 40}
-USER_MEDIA_LABELS = frozenset({"cdn3", "mediav2"})
+USER_MEDIA_LABELS = gate.SITE.user_media_labels
+THREAD_QUERY = gate.SITE.thread_query
 
 
 def env_port():
@@ -106,11 +107,17 @@ def thread_allowed(group_id: str, unread_obs: list) -> bool:
 
 def nav_refusal(url: str, unread_obs: list):
     s = urllib.parse.urlsplit((url or "").strip())
-    if f"{s.scheme}://{s.netloc}".lower() != FANSLY_ORIGIN:
-        return f"nav under the gate goes to {FANSLY_ORIGIN} only, not {s.scheme}://{s.netloc}"
+    if f"{s.scheme}://{s.netloc}".lower() != WEB_ORIGIN:
+        return f"nav under the gate goes to {WEB_ORIGIN} only, not {s.scheme}://{s.netloc}"
     path = posixpath.normpath("/" + urllib.parse.unquote(s.path).replace("\\", "/"))
     segs = [x for x in path.split("/") if x]
-    if len(segs) >= 2 and segs[0].lower() == "messages" and not thread_allowed(segs[1], unread_obs):
+    if THREAD_QUERY:
+        on_inbox = [x.lower() for x in segs] == ["messages"]
+        chats = urllib.parse.parse_qs(s.query).get(THREAD_QUERY, []) if on_inbox else []
+        if any(not thread_allowed(c, unread_obs) for c in chats):
+            return ("that chat is not at zero unread in the gate's latest unread observation; "
+                    "nav /messages first")
+    elif len(segs) >= 2 and segs[0].lower() == "messages" and not thread_allowed(segs[1], unread_obs):
         return ("that thread is not at zero unread in the gate's latest /messaging/groups "
                 "observation; nav /messages first")
     return None
@@ -531,10 +538,10 @@ async def main() -> int:
         if tgt is None:
             return _refuse("the gate's capture tab is gone; gate.py stop and start a new session")
     else:
-        tgt = next((t for t in targets if "fansly.com" in (t.get("url") or "")), targets[0])
+        tgt = next((t for t in targets if gate.SITE.host_suffix in (t.get("url") or "")), targets[0])
 
     if cmd == "nav" and arg.startswith("/"):
-        arg = FANSLY_ORIGIN + arg
+        arg = WEB_ORIGIN + arg
     if ports and cmd == "nav" and (r := nav_refusal(arg, read_jsonl(
             store.session_dir(root, session) / "unread.jsonl"))):
         return _refuse(r)

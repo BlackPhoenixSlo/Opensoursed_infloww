@@ -90,6 +90,7 @@ class RunWrites:
 
 # Kinds whose run is ONE send OF must never get twice (composer deferred DM, ready-made broadcast, one-shot mass); sweeps re-read who is owed, so a requeue is safe. Not s4s_post: it guards itself.
 ONE_SHOT_KINDS: frozenset[str] = frozenset({"scheduled_send", "mass_premade", "send_mass_message"})
+ANCHORED_KINDS: frozenset[str] = ONE_SHOT_KINDS | {"auto_posts"}
 
 MAY_HAVE_SENT = "may have sent"
 ORPHAN_REASON = f"interrupted, {MAY_HAVE_SENT}"

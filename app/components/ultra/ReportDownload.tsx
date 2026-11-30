@@ -5,6 +5,7 @@ import { useEffect, useState } from "react";
 import { saveBlob } from "@/lib/csv";
 import { errText } from "@/lib/errText";
 import { relayFile, RelayError } from "@/lib/relay";
+import { controlCell } from "@/lib/cellMap";
 
 // service/report_files.TTL_S
 const FILE_TTL_MS = 15 * 60_000;
@@ -37,7 +38,7 @@ export function ReportDownload({ fileId, endedAt, fallbackName }: {
           onClick={(e) => {
             e.preventDefault();
             setProblem(null);
-            relayFile(path)
+            controlCell().then((cellId) => relayFile(path, { cellId }))
               .then(({ blob, name }) => saveBlob(name || fallbackName, blob))
               .catch((err: unknown) => setProblem(err instanceof RelayError && err.status === 404
                 ? { kind: "expired" } : { kind: "error", text: errText(err) }));

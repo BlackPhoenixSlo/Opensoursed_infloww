@@ -5,7 +5,9 @@
 import { useCallback, useEffect, useReducer, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 
+import { perRelay } from "@/lib/cellMap";
 import { relay } from "@/lib/relay";
+import { mergeGrants, mergeKeyStatus } from "@/lib/relayParts";
 import { AgencyKeysForm } from "@/components/setup/AgencyKeysForm";
 import { AgencyKeyBadges } from "@/components/setup/AgencyKeyBadges";
 import { useUser } from "@/contexts/UserContext";
@@ -61,7 +63,8 @@ function ManageUsers({ meId }: { meId: string }) {
     // Must fail independently: Promise.all left rows null and the page on "Loading…" forever.
     const [users, roster] = await Promise.allSettled([
       relay.get<AdminUserRow[]>("/admin/users"),
-      relay.get<{ agencies: AgencyKeyStatus[] }>("/admin/users/llm-key-status"),
+      perRelay((cellId) => relay.get<{ agencies: AgencyKeyStatus[] }>("/admin/users/llm-key-status", { cellId }))
+        .then((parts) => mergeKeyStatus(parts).value),
     ]);
     dispatch({ type: "refreshSettled", seq, users, roster });
   }, []);
@@ -198,10 +201,10 @@ function GrantForm({ user, onChanged }: { user: AdminUserRow; onChanged: () => v
   const load = useCallback(async () => {
     setError(null);
     try {
-      const data = await relay.get<GrantOverview>(
-        `/admin/users/${encodeURIComponent(user.id)}/accounts`,
-      );
-      setOverview(data);
+      const parts = await perRelay((cellId) => relay.get<GrantOverview>(
+        `/admin/users/${encodeURIComponent(user.id)}/accounts`, { cellId },
+      ));
+      setOverview(mergeGrants(parts).value);
     } catch (err) {
       setError(errText(err));
     }

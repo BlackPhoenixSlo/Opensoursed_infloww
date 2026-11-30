@@ -69,10 +69,16 @@ fi
 mapq() {
   [ -f "$MAP" ] || { echo ""; return 0; }
   "$PY" - "$MAP" "$1" <<'PY'
-import sys, tomllib
+import re, sys, tomllib
 m = tomllib.load(open(sys.argv[1], "rb"))
 ec = m.get("entry_cut", {})
 box = {b.get("name"): b for b in m.get("box", [])}.get(ec.get("box"), {})
+if sys.argv[2] == "monitor_project":
+    label = ec.get("monitor_project")
+    if not isinstance(label, str) or not re.fullmatch(r"aso-[0-9a-z][0-9a-z-]*", label):
+        raise SystemExit("[entry_cut] monitor_project is required and must look like aso-NN")
+    print(label)
+    raise SystemExit(0)
 print({"box": ec.get("box", ""), "checkout": ec.get("checkout", ""), "ip": box.get("ip", ""),
        "container": ec.get("container", ""), "front": m.get("front", ""),
        "bucket": m.get("bucket", {}).get("name", "")}[sys.argv[2]])
@@ -100,6 +106,40 @@ confirm_fan() {
   export FAN_ID
 }
 keep() { tee "$EV/$1-$(date -u +%Y%m%dT%H%M%SZ).txt"; }
+watch_cut() {
+  ssh "$BOX" "bash -s -- $1 $2 ${3:-no} ${4:-no}" <<'WATCH'
+{
+set -eu
+cd /root/aso-test
+mkdir -p logs
+project="$1"; cap="$2"; post="$3"
+log="logs/$project.csv"
+start=$(mktemp)
+trap 'rm -f "$start"' EXIT
+if [ "$post" = yes ]; then
+  export ASO_SITE=https://app.agency.example/ ASO_LIVE_RELAY=
+fi
+extra=
+if [ "$4" = yes ]; then extra=--allow-missing-relay; fi
+nohup bin/aso-box-run.sh watch -p "$project" -t "$cap" -w 60 -l "$log" ${extra:+"$extra"} >"logs/$project.start" 2>&1 </dev/null &
+pid=$!
+for ((i=0; i<80; i++)); do
+  kill -0 "$pid" 2>/dev/null || break
+  if [ -f "$project.pid" ] && [ "$(cat "$project.pid")" = "$pid" ] && [ "$log" -nt "$start" ]; then
+    sample=$(tail -n 1 "$log")
+    if [[ "$sample" == *,ok ]] && [ ! -e "$project.TRIP" ] && [ ! -e "$project.EXPIRED" ]; then
+      printf 'watch pid=%s\n%s\nno trip\n' "$pid" "$sample"
+      exit 0
+    fi
+  fi
+  sleep 1
+done
+cat "logs/$project.start" >&2
+echo "no live watcher with a fresh ok sample for $project" >&2
+exit 1
+}
+WATCH
+}
 EOF
 . "$R1/lib.sh"
 echo "lib ok: map=$MAP source=${SRC_BOX:-unset} checkout=${CK:-unset} control=${CONTROL:-unset}"
@@ -119,7 +159,7 @@ grep -nE '^(agency|sha|front|min_cell_proto) *=|^\[(entry_cut|preflight|bucket)\
 ```
 
 Expect: your two answers saved, then the frame lines of `fleet.toml`.
-The AGENT drafts the frame from `deploy/fleet/fleet.toml.example` and the code's real keys: top-level `agency`, `sha` (the release commit), `front` (Control's id), `generation` and `written_at` (W-3's `--toml` prints both); one `[[box]]` for box A with `ip`, `vm_id`, `provider_account` (OWNER copies them from hPanel); `[bucket]`; `[entry_cut]` with `box`, `checkout` (AE's checkout), `container` and `relay_port` (both required, no default: box A also runs another product's `openinflowwww-relay` on 8787; AE's is `container = "ae-relay"`, `relay_port = 8788`), and `service`, `project`, `compose_file` copied from the old relay's compose labels (`docker inspect` labels `com.docker.compose.service`, `.project`, `.project.config_files`; AE: `project = "ae"`, `compose_file` = the list of both `docker-compose.yml` and `docker-compose.override.yml`, in that order; wave 2's pre-cut refuses with `abort-path:` if they differ, because its abort recreates the removed container from them); `[preflight] proofs = ["docs/cell-mode/p3-entry-cut-drill.md"]`, and optionally `single_box = true` (pre-cut `vm` turns AMBER and never reads the provider: typed-stop rule, owner 2026-11-27) and `page_confirm = "delivery"` (pre-cut `page` is OK only on a 2xx, plus `ok:true` with a `message_id` for Telegram). No `[[shard]]` yet (W-5).
+The AGENT drafts the frame from `deploy/fleet/fleet.toml.example` and the code's real keys: top-level `agency`, `sha` (the release commit), `front` (Control's id), `generation` and `written_at` (W-3's `--toml` prints both); one `[[box]]` for box A with `ip`, `vm_id`, `provider_account` (OWNER copies them from hPanel); `[bucket]`; `[entry_cut]` with `box`, `checkout` (AE's checkout), `container` and `relay_port` (both required, no default: box A also runs another product's `openinflowwww-relay` on 8787; AE's is `container = "ae-relay"`, `relay_port = 8788`), `monitor_project = "aso-77"` (entry-cut requires a live watcher and clear TRIP and EXPIRED checks before writing its first epoch), and `service`, `project`, `compose_file` copied from the old relay's compose labels (`docker inspect` labels `com.docker.compose.service`, `.project`, `.project.config_files`; AE: `project = "ae"`, `compose_file` = the list of both `docker-compose.yml` and `docker-compose.override.yml`, in that order; wave 2's pre-cut refuses with `abort-path:` if they differ, because its abort recreates the removed container from them); `[preflight] proofs = ["docs/cell-mode/p3-entry-cut-drill.md"]`, and optionally `single_box = true` (pre-cut `vm` turns AMBER and never reads the provider: typed-stop rule, owner 2026-11-27) and `page_confirm = "delivery"` (pre-cut `page` is OK only on a 2xx, plus `ok:true` with a `message_id` for Telegram). No `[[shard]]` yet (W-5).
 Leaves: `evidence/W-1-decisions-*.txt`; `fleet.toml` frame (the map every later step reads).
 
 **W-2. DB copy on box A, then to the laptop.** (OWNER RUNS, 10 min. Reads the live DB only through `.backup`; never copies the live file)
@@ -165,7 +205,7 @@ keep W-3-plan < "$PLAN/plan.txt"
 
 Expect: the plan prints the quiet hour, one admission line per Creator, any cross-Cell S4S pair, 2 data Cells, and `restricted chatters on <=2 Cells` ok (66c: 21/21 admitted, quiet hour Tue 09:00–10:00 UTC, measured on the 11-26 copy).
 Fix before going on: a Creator "not admitted" needs a proxy bound (or leaves the Agency); a cross-Cell S4S pair moves together; a Creator with no session folder (66b found 5) is placed as disconnected (next line), because wave 2 refuses an unplaced source Creator.
-Disconnected (owner decision 2026-11-30: dead sessions are never re-logged or removed for the cut): a dead-session Creator with no folder, or one on a Platform Release 1 does not admit (Fansly), goes into a Cell the next wave cuts as rows only: list it in that `[[shard]]`'s `accounts` and `disconnected`. No session or proxy binding moves (they stay in the aside dir); the plan and pre-cut print `disconnected: <key> (rows only, reconnect in <cell>)` (AMBER); it reconnects by a proxy bind + login in that Cell (Fansly only after its Platform gate). A disconnected entry that still holds a folder is RED.
+Disconnected (owner decision 2026-11-30: dead sessions are never re-logged or removed for the cut): a dead-session Creator with no folder, or one on a Platform Release 1 does not admit (Fansly), goes into a Cell the next wave cuts as rows only: list it in that `[[shard]]`'s `accounts` and `disconnected`. No session or proxy binding moves (they stay in the aside dir); the plan and pre-cut print `disconnected: <key> (rows only, reconnect in <cell>)` (AMBER); it reconnects by a proxy bind + login in that Cell (Fansly only after its Platform gate). An OnlyFans disconnected entry holding a folder is RED. A Fansly folder stays aside.
 Leaves: `plan/plan.txt` (for you), `plan/plan.toml` (W-5 pastes it).
 
 **W-4. Owner reads the Feature table and signs it.** (OWNER, 20 min)
@@ -294,24 +334,39 @@ Leaves: `evidence/D-4-tools-*.txt`; sqlite3, restic and caddy on box A; `oi-buck
 need_owner go
 FLEET legacy-env | keep D-5-legacy-env
 echo "on box A add those 5 lines as 'KEY: \"value\"' (AE's override uses the map form) under the relay service's environment: in $CK/docker-compose.override.yml, then press enter"; read -r _ </dev/tty
-ssh -n "$BOX" "cd '$CK' && docker compose up -d --no-deps \$(docker inspect -f '{{index .Config.Labels \"com.docker.compose.service\"}}' $RELAY_C) >/dev/null && sleep 20 && docker inspect -f '{{range .Config.Env}}{{println .}}{{end}}' $RELAY_C | grep -E '^OI_(LEGACY_CELL|CELL_ID|EPOCH)='" | keep D-5-legacy
+ssh -n "$BOX" "set -eu; cd '$CK'
+  svc=\$(docker inspect -f '{{index .Config.Labels \"com.docker.compose.service\"}}' '$RELAY_C')
+  case \"\$svc\" in ''|[!a-zA-Z0-9]*|*[!a-zA-Z0-9_.-]*) echo 'invalid relay service label' >&2; exit 1;; esac
+  docker compose up -d --no-deps \"\$svc\" >/dev/null
+  sleep 20
+  docker inspect -f '{{range .Config.Env}}{{println .}}{{end}}' '$RELAY_C' | grep -E '^OI_(LEGACY_CELL|CELL_ID|EPOCH)='" | keep D-5-legacy
 curl -sS -o /dev/null -w 'site=%{http_code}\n' https://agency.example/ | keep D-5-site
 ```
 
 Expect: `OI_LEGACY_CELL=<agency>`, `OI_CELL_ID=s00`, `OI_EPOCH=1`, then `site=200`. `legacy-env` reads the wave-1 map, so `OI_ACCOUNTS` already leaves out the canaries. Until C-2 nothing sends the old relay the front door's `X-Cell-Expect` header, so AE behaves exactly as before; the entry cut's fence restarts the container with this env kept. The relay refuses to start on a half-set env (log names the missing key): remove the lines and `docker compose up -d` again to undo. Post-cut's `legacy` line reads this env.
 Leaves: `evidence/D-5-legacy-*.txt`; the 5 `OI_*` lines in AE's override.
 
-**D-6. Pin the cut's images.** (OWNER RUNS, 1 min. Box A's cron runs `docker image prune -af --filter until=24h` at a random time 00:00–06:00; an image no container uses is deleted)
+**D-6. Pin the cut's images.** (OWNER RUNS, 1 min, after H-1. Box A's cron runs `docker image prune -af --filter until=24h` at a random time 00:00–06:00; an image no container uses is deleted)
 
 ```sh
 . "$HOME/.config/openinfloww/release1/lib.sh"
 need_owner go
 SHA="$(sed -n 's/^sha = "\(.*\)"$/\1/p' "$MAP")"; BIMG="$(sed -n 's/^backfill_image = "\(.*\)"$/\1/p' "$MAP")"
 [ -n "$SHA" ] || { echo "fleet.toml has no sha" >&2; exit 1; }
-ssh -n "$BOX" "for i in openinflowwww-relay:$SHA openinflowwww-app:$SHA $BIMG ae-relay:latest; do
-  n=oi-pin-\$(printf %s \"\$i\" | tr ':/' '--')
-  docker inspect \"\$n\" >/dev/null 2>&1 || docker create --name \"\$n\" --label oi.pin=1 --network none \"\$i\" >/dev/null
-  echo \"\$n \$(docker inspect -f '{{.State.Status}} {{.Image}}' \"\$n\" | cut -c1-27)\"
+ssh -n "$BOX" "set -euo pipefail
+for i in openinflowwww-relay:$SHA openinflowwww-app:$SHA $BIMG ae-relay:latest; do
+  n=oi-pin-\$(printf %s \"\$i\" | tr -- ':/' '--')
+  want=\$(docker image inspect -f '{{.Id}}' \"\$i\")
+  if have=\$(docker container inspect -f '{{.Image}}' \"\$n\" 2>/dev/null); then
+    if [ \"\$have\" != \"\$want\" ]; then
+      [ \"\$(docker container inspect -f '{{index .Config.Labels \"oi.pin\"}}' \"\$n\")\" = 1 ] || exit 1
+      docker rm \"\$n\" >/dev/null
+    fi
+  fi
+  if [ \"\${have:-}\" != \"\$want\" ]; then
+    docker create --name \"\$n\" --label oi.pin=1 --network none \"\$want\" >/dev/null
+  fi
+  docker inspect -f '{{.State.Status}} {{.Image}}' \"\$n\" | awk -v n=\"\$n\" '{print n, \$0}'
 done" | keep D-6-pins
 ```
 
@@ -381,7 +436,7 @@ Leaves: `evidence/H-4-precut-*.txt`, `evidence/H-4-page-*.txt`.
 ```sh
 . "$HOME/.config/openinfloww/release1/lib.sh"
 need_owner go
-ssh -n "$BOX" 'touch /root/aso-test/aso-120-twinmon.stop; for i in $(seq 30); do pgrep -f aso-120-twinmon >/dev/null || break; sleep 2; done; pgrep -fa aso-120-twinmon || echo "twinmon: none"'
+ssh -n "$BOX" 'touch /root/aso-test/aso-120-twin""mon.stop; for i in $(seq 30); do pgrep -f "[a]so-120-twinmon" >/dev/null || break; sleep 2; done; if pgrep -fa "[a]so-120-twinmon"; then exit 1; fi; echo "twinmon: none"' || exit 1
 FLEET shadow down --box "$SRC_BOX" | keep H-5-shadow-down
 ssh -n "$BOX" 'docker ps -a --format "{{.Names}}" | grep -E "^(shadow-|oi-shadow)" || echo "shadow containers: none"
   ls /root/traefik-dynamic/oi-shadow.yml /opt/oi/shadow 2>&1 | grep -v "No such file" || echo "shadow files: none"
@@ -396,7 +451,7 @@ Leaves: box A without shadow containers, shadow traefik file, units or trip file
 
 **Ticket 77 runs both waves in one quiet hour.** Ticket 120 dropped the live canary (its twin soak stood in), so 77 runs C-1 to C-4 and then F-1 to F-3 back to back: C-1 at 06:00 UTC, go / no-go at **06:30 UTC** (wave 1 not `live` and C-3/C-4 not clean by then: stop after wave 1; the legacy Cell keeps one inbox), then F-1 to F-3. The days-long canary soak in Stage 2's go / no-go does not apply to 77.
 
-**Cut monitor.** C-1 and F-1 start `aso-box-run.sh watch` on box A (a copy of `deploy/fleet/aso-box-run.sh`): every 15 s it logs load1, the site, the old relay's CPU, MemAvailable, io pressure and free disk, and on the first trip writes its own `/root/aso-test/aso-77-w<wave>.TRIP` (never another monitor's file). It never kills anything. While the cut runs, read the trip file every minute: a trip before the journal's `epoch` step means stop `fleet.py` and run Abort; after it, forward only. Once the cut has stopped the old relay the grey is by design, so from then on the monitor only logs the site and relay CPU (`GREY` line); load, memory, io and disk still trip.
+**Cut monitor.** C-1 and F-1 start `aso-box-run.sh watch` on box A (a copy of `deploy/fleet/aso-box-run.sh`): every 15 s it logs load1, the site, the old relay's CPU, MemAvailable, io pressure and free disk, and on the first trip writes its own `/root/aso-test/aso-77-w<wave>.TRIP` (never another monitor's file). It never kills anything. While the cut runs, check for both `TRIP` and `EXPIRED` every minute: either marker before the journal's `epoch` step means stop `fleet.py` and run Abort; after it, forward only. While the old relay is stopped or removed, the monitor logs site and relay CPU in grey; load, memory, io and disk still trip. The site and relay CPU rails resume when the relay restarts. The wall cap writes `EXPIRED` and ends the watch.
 
 Inside the quiet hour. Grey for wave 1 was 66 s in the drill, an upper bound (measured, `p3-entry-cut-drill.md`).
 
@@ -405,9 +460,9 @@ Inside the quiet hour. Grey for wave 1 was 66 s in the drill, an upper bound (me
 ```sh
 . "$HOME/.config/openinfloww/release1/lib.sh"
 need_owner go
+monitor_project="$(mapq monitor_project)"
 scp -q "$REPO/deploy/fleet/aso-box-run.sh" "$BOX:/root/aso-test/bin/aso-box-run.sh"
-ssh -n "$BOX" 'setsid nohup /root/aso-test/bin/aso-box-run.sh watch -p aso-77-w1 -t 2700 -w 60 -l /root/aso-test/logs/aso-77-w1.csv >/dev/null 2>&1 </dev/null &
-  sleep 20; tail -n 1 /root/aso-test/logs/aso-77-w1.csv; cat /root/aso-test/aso-77-w1.TRIP 2>/dev/null || echo "no trip"' | keep C-1-watch
+watch_cut "$monitor_project-w1" 2700 | keep C-1-watch
 ssh -n "$BOX" 'systemctl start ae-backup; tail -n 1 /var/log/ae-backup.log'
 FLEET preflight --stage pre-cut | keep C-1-precut || rc=$?; echo "exit=${rc:-0}"
 ask PAGE_OK "OWNER: did today's test page arrive? yes/no"
@@ -430,7 +485,7 @@ ls -1t "$HOME/.config/openinfloww/witness"/*/ops/entry-cut-*.jsonl | head -n1 | 
 ```
 
 Expect: `entry cut wave 1: ...`, you type `entry-cut wave 1` at its prompt, then `entry cut entry-cut-<ts>-<pid>: done; wave 1: ... live`. Write down the op id. If it refuses (`entry-cut refused (nothing written)`), nothing changed: fix the named line and run C-1 again. If it stops part way, read Abort below before anything else.
-While it runs, read `/root/aso-test/aso-77-w1.TRIP` every minute (Cut monitor note): a trip before `epoch` = stop `fleet.py` and run Abort.
+While it runs, check for `aso-77-w1.TRIP` and `aso-77-w1.EXPIRED` every minute (Cut monitor note): either marker before `epoch` = stop `fleet.py` and run Abort.
 `remote-login: ... pass --logins-checked`: check by hand that no remote-login job runs on the old relay, then re-run with `--logins-checked` added.
 Leaves: the op journal `witness/<agency>/ops/entry-cut-*.jsonl` (post-cut and Abort read it); `evidence/C-2-op-*.txt`.
 
@@ -474,20 +529,24 @@ Inside the quiet hour. Grey for wave 2 was 16 s in the drill, an upper bound (me
 ```sh
 . "$HOME/.config/openinfloww/release1/lib.sh"
 need_owner go
+monitor_project="$(mapq monitor_project)"
+rm -f "$EV/F-1.pass"
 cp "$MAP" "$MAP.before-F1"
-ssh -n "$BOX" 'touch /root/aso-test/aso-77-w1.stop; sleep 3; cat /root/aso-test/aso-77-w1.TRIP 2>/dev/null || echo "w1: no trip"
-  setsid nohup /root/aso-test/bin/aso-box-run.sh watch -p aso-77-w2 -t 2700 -w 60 -l /root/aso-test/logs/aso-77-w2.csv >/dev/null 2>&1 </dev/null &
-  sleep 20; tail -n 1 /root/aso-test/logs/aso-77-w2.csv; cat /root/aso-test/aso-77-w2.TRIP 2>/dev/null || echo "w2: no trip"' | keep F-1-watch
+ssh -n "$BOX" "set -e; cd /root/aso-test; touch '$monitor_project-w1.stop'; test ! -e '$monitor_project-w1.TRIP'; echo 'w1: no trip'" | keep F-1-watch
+watch_cut "$monitor_project-w2" 2700 no yes | keep F-1-wave2-watch
 echo "paste Cell 1's [[shard]] block from $PLAN/plan.toml (every Creator left) into $MAP and delete [legacy], then press enter"; read -r _ </dev/tty
 FLEET render
 ssh -n "$BOX" 'systemctl start ae-backup; tail -n 1 /var/log/ae-backup.log'
-FLEET preflight --stage pre-cut | keep F-1-precut || rc=$?; echo "exit=${rc:-0}"
+FLEET preflight --stage pre-cut | keep F-1-precut
+echo "exit=0"
 ask PAGE_OK "OWNER: did today's test page arrive? yes/no"
 echo "test_page_arrived=$PAGE_OK" | keep F-1-page
+[ "$PAGE_OK" = yes ] || exit 1
+shasum -a 256 "$MAP" > "$EV/F-1.pass"
 ```
 
-Expect: `w1: no trip`, a monitor line ending `ok`, `w2: no trip`, `render` 0, a fresh bundle, `exit=0`, page arrived. Wave 2's trip file is `aso-77-w2.TRIP` (read it during F-2 as the Cut monitor note says). Before this step an outside check must watch the front-door hostname (site down = page, ticket 77); if none does yet, write it down as AMBER.
-Leaves: `fleet.toml` with Cell 1 (`fleet.toml.before-F1` is the undo), `evidence/F-1-precut-*.txt`, `evidence/F-1-page-*.txt`; the wave-2 watch and its log on box A.
+Expect: `w1: no trip`, a monitor line ending `ok`, `w2: no trip`, `render` 0, a fresh bundle, `exit=0`, page arrived. Wave 2's trip file is `aso-77-w2.TRIP` (read it during F-2 as the Cut monitor note says). F-1 → epoch must be < 45 min or EXPIRED. Before this step an outside check must watch the front-door hostname (site down = page, ticket 77); if none does yet, write it down as AMBER.
+Leaves: `fleet.toml` with Cell 1 (`fleet.toml.before-F1` is the undo), `evidence/F-1-precut-*.txt`, `evidence/F-1-page-*.txt` and `evidence/F-1.pass`; the wave-2 watch and its log on box A.
 
 **Go / no-go for Stage 3 (OWNER):** go only if F-1 exited 0, the page arrived, it is the quiet hour, no AE deploy is planned, and you have 60 min free.
 
@@ -496,11 +555,14 @@ Leaves: `fleet.toml` with Cell 1 (`fleet.toml.before-F1` is the undo), `evidence
 ```sh
 . "$HOME/.config/openinfloww/release1/lib.sh"
 need_owner go
+[ -s "$EV/F-1.pass" ] && shasum -a 256 -c "$EV/F-1.pass" || { echo "F-1 passing receipt missing or map changed" >&2; exit 1; }
+monitor_project="$(mapq monitor_project)"
+ssh -n "$BOX" "set -e; cd /root/aso-test; test ! -e '$monitor_project-w2.TRIP'; test ! -e '$monitor_project-w2.EXPIRED'"
 FLEET entry-cut 2>&1 | keep F-2-cut
 ls -1t "$HOME/.config/openinfloww/witness"/*/ops/entry-cut-*.jsonl | head -n1 | keep F-2-op
 ```
 
-Expect: `entry cut wave 2: ...`, you type `entry-cut wave 2`, then `... done; wave 2: ... live`. The old relay container is stopped and removed (two `docker inspect` reads), its data dir renamed to `data.entry-cut-aside/<op>`. Grey sits in the journal (`stop` to `live`). While it runs, read `/root/aso-test/aso-77-w2.TRIP` every minute: a trip before `epoch` = stop `fleet.py` and run Abort; agency.example failing after `stop` is the grey and does not trip.
+Expect: `entry cut wave 2: ...`, you type `entry-cut wave 2`, then `... done; wave 2: ... live`. The old relay container is stopped and removed (two `docker inspect` reads), its data dir renamed to `data.entry-cut-aside/<op>`. Grey sits in the journal (`stop` to `live`). While it runs, check for `aso-77-w2.TRIP` and `aso-77-w2.EXPIRED` every minute: either marker before `epoch` = stop `fleet.py` and run Abort; agency.example failing after `stop` is the grey and does not trip.
 Leaves: the wave-2 op journal; the aside data dir on box A (stays frozen until G-2 passes for every Cell).
 
 **F-3. Post-cut preflight.** (OWNER RUNS, 2 min, read-only)
@@ -534,7 +596,8 @@ Leaves: `evidence/witness-journal-*.tgz` and its copy on box A.
 ```sh
 . "$HOME/.config/openinfloww/release1/lib.sh"
 need_owner go
-ssh "$BOX" 'bash -s' <<'BOX' | keep F-5-redirect
+redirect_rc=0
+ssh "$BOX" 'bash -s' <<'BOX' | keep F-5-redirect || redirect_rc=$?
 set -euo pipefail
 D=/root/traefik-dynamic
 [ "$(grep -cE '^    ae-(agency|support):$' "$D/ae.yml")" = 2 ] && ! grep -q redirectRegex "$D/ae.yml" \
@@ -579,13 +642,20 @@ Y
 mv /root/ae.yml.F5 "$D/ae.yml"
 sleep 5
 for u in 'https://agency.example/login?r=1' https://www.agency.example/ https://agency.example/support https://app.agency.example/login; do
-  curl -s -o /dev/null -m 10 -w "$u %{http_code} %{redirect_url}\n" "$u"
+  got=$(curl -s -o /dev/null -m 10 -w '%{http_code} %{redirect_url}' "$u")
+  printf '%s %s\n' "$u" "$got"
+  read -r code loc <<<"$got"
+  case "$u" in
+    https://app.agency.example/*) [ "$code" = 200 ] || exit 1 ;;
+    */support) ;;
+    *) [[ "$code" =~ ^3[0-9]{2}$ && ( "$loc" = https://app.agency.example || "$loc" = https://app.agency.example/* ) ]] || exit 1 ;;
+  esac
 done
-touch /root/aso-test/aso-77-w2.stop; sleep 3; cat /root/aso-test/aso-77-w2.TRIP 2>/dev/null || echo "w2: no trip"
-ASO_SITE=https://app.agency.example/ ASO_LIVE_RELAY= setsid nohup /root/aso-test/bin/aso-box-run.sh watch -p aso-77-post -t 3600 -w 60 \
-  -l /root/aso-test/logs/aso-77-post.csv >/dev/null 2>&1 </dev/null &
-sleep 20; tail -n 1 /root/aso-test/logs/aso-77-post.csv
 BOX
+monitor_project="$(mapq monitor_project)"
+ssh -n "$BOX" "set -e; cd /root/aso-test; touch '$monitor_project-w2.stop'; test ! -e '$monitor_project-w2.TRIP'; test ! -e '$monitor_project-w2.EXPIRED'; echo 'w2: no trip'" | keep F-5-wave2-watch
+watch_cut aso-77-post 3600 yes | keep F-5-post-watch
+exit "$redirect_rc"
 ```
 
 Expect: `agency.example/login?r=1 302 https://app.agency.example/login?r=1`, `www... 302 https://app.agency.example/`, `/support` not redirected to app (the help hub answers as before), `app.agency.example/login 200`, `w2: no trip`, then a post-cut monitor line ending `ok`. The redirect is a 302 (no browser caches it), so users log in once more on `app.agency.example`; the Cells' `SITE_URL` stays `agency.example`, so in-app links ride the redirect. From here the monitor watches the front door the cut leaves (`app.agency.example`) with no old relay; its trip file `aso-77-post.TRIP` stops heavy work (G-2), not the cut. Undo: `mv /root/ae.yml.before-F5 /root/traefik-dynamic/ae.yml`.

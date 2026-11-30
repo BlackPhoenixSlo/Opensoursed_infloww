@@ -9,6 +9,7 @@ import {
 } from "@tanstack/react-query";
 
 import { relay, type RelayContext } from "@/lib/relay";
+import { controlCell } from "@/lib/cellMap";
 
 const KEY = "funnels";
 const BG_CTX: RelayContext = { priority: "background" };
@@ -92,7 +93,8 @@ export function useFunnels(accountId?: string | null) {
     queryKey: [KEY, "list", accountId ?? null],
     queryFn: async () => {
       const q = accountId ? `?account_id=${encodeURIComponent(accountId)}` : "";
-      const r = await relay.get<{ funnels: FunnelSummary[] }>(`/admin/funnels${q}`, BG_CTX);
+      const r = await relay.get<{ funnels: FunnelSummary[] }>(`/admin/funnels${q}`,
+        { ...BG_CTX, cellId: accountId ? null : await controlCell() });
       return r.funnels ?? [];
     },
     staleTime: 60_000,
@@ -105,7 +107,7 @@ export function useFunnel(id: number | null) {
   return useQuery<FunnelFull>({
     queryKey: [KEY, id],
     enabled: id != null,
-    queryFn: () => relay.get<FunnelFull>(`/admin/funnels/${id}`, BG_CTX),
+    queryFn: async () => relay.get<FunnelFull>(`/admin/funnels/${id}`, { ...BG_CTX, cellId: await controlCell() }),
     staleTime: 60_000,
     refetchOnWindowFocus: false,
   });
@@ -123,7 +125,8 @@ export function useCreateFunnel() {
 export function useUpdateFunnel() {
   const qc = useQueryClient();
   return useMutation<FunnelFull, Error, { id: number } & FunnelUpdate>({
-    mutationFn: ({ id, ...patch }) => relay.put<FunnelFull>(`/admin/funnels/${id}`, patch),
+    mutationFn: async ({ id, ...patch }) => relay.put<FunnelFull>(`/admin/funnels/${id}`, patch,
+      { cellId: await controlCell() }),
     onSuccess: (_d, { id }) => {
       qc.invalidateQueries({ queryKey: [KEY] });
       qc.invalidateQueries({ queryKey: [KEY, id] });

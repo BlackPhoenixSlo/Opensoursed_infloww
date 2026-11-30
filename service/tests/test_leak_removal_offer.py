@@ -971,7 +971,7 @@ def _detail_queries(t, before: int) -> list[str]:
 
 
 def case_site_link_off_keeps_the_plain_detail_path_and_the_me_contact():
-    for value in (None, "", "0"):
+    for value in ("0", "false", "off"):
         _connect()
         with _site_link(value), _tracker() as t, _live({}):
             _tracked(t)
@@ -1002,9 +1002,9 @@ def case_malformed_contact_is_refused_without_breaking_reads():
 
 
 def case_site_link_on_asks_for_and_uses_the_creator_contact():
-    for roles, client in ((None, OWNER_A), (ADMIN, CHATTER_A)):
+    for (roles, client), value in zip(((None, OWNER_A), (ADMIN, CHATTER_A), (None, OWNER_A)), (None, "", "1")):
         _connect(roles)
-        with _site_link("1"), _tracker() as t, _live({}):
+        with _site_link(value), _tracker() as t, _live({}):
             _tracked(t)
             _serve(t, one={"contact_url": SITE})
             before = len(t.calls)

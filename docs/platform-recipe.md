@@ -56,7 +56,7 @@ A step is done when its check passes.
 | 9 | App Platform table + Capabilities | vitest + Platform switch screenshot | Opus |
 | 10 | Paid capture + revenue lane | each Proof purchase reconciled to its receipt: kind, amount, currency, buyer; one row across websocket + poll + restart; free actions bank nothing | owner, Opus |
 
-Step 2 and the capture rig: `fansly/capture/start_chrome.sh` already takes `PORT` + `PROFILE`; host parameterisation waits for site #2.
+Step 2 and the capture rig: hosts are per site in `fansly/capture/sites.py`, picked by `CAPTURE_SITE` (default `fansly`); `start_chrome.sh` still takes `PORT` + `PROFILE`.
 
 Step 7's route follows Fansly's order: validate id → collision check → prove identity on an unpooled, pathless client → collision check again → only then write session (0600) + meta and run `post_bootstrap_hooks`. Unproven identity → 400, collision → 409, nothing written either way.
 

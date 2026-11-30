@@ -213,13 +213,15 @@ def case_a_switch_that_reads_off_or_an_unset_url_makes_no_call_at_all():
         assert all(w.synced_at is None for w in _rows().values()), label
 
 
-def case_the_job_is_wanted_only_with_the_url_set_and_cell_mode_off():
+def case_the_job_is_wanted_only_with_the_url_set_and_off_on_data_cells():
     with _tracker():
         assert leak_tracker.jobs_on()
     with _tracker({"LEAK_TRACKER_URL": None}):
         assert not leak_tracker.jobs_on()
-    with _tracker({"OI_CELL_MAP": "/nonexistent/placement.json"}):
+    with _tracker({"OI_CELL_MAP": "/nonexistent/placement.json", "OI_CELL_ROLE": "data"}):
         assert not leak_tracker.jobs_on()
+    with _tracker({"OI_CELL_MAP": "/nonexistent/placement.json", "OI_CELL_ROLE": "control"}):
+        assert leak_tracker.jobs_on()
     assert (leak_tracker.SYNC_EVERY_S, leak_tracker.SYNC_FIRST_AFTER_S) == (3600, 60)
 
 

@@ -3,6 +3,7 @@
 
 const { BrowserWindow, session, ipcMain } = require("electron");
 const ofUa = require("../lib/of-ua");
+const { BRAND } = require("../lib/brand");
 const { chromeMajor } = ofUa;
 
 const OF_URL = "https://onlyfans.com/";
@@ -66,6 +67,7 @@ function stateSummary(s) {
     savedAs: s.savedAs,
     appSignedIn: s.appSignedIn,
     appBase: flow ? flow.getConfig().base : null,
+    brandName: BRAND.name,
     detection: s.detection,
     userId: s.headers["user-id"] || null,
     ofRev: s.headers["x-of-rev"] || null,
@@ -195,11 +197,11 @@ function saveErrorMessage(status, text) {
     detail = typeof d === "string" ? d : (d && d.message) || "";
   } catch {
   }
-  if (status === 403) return "Inflowwww refused to save this account to you. It may belong to another agency.";
+  if (status === 403) return `${BRAND.name} refused to save this account to you. It may belong to another agency.`;
   if (status === 400 || status === 422) {
     return `OnlyFans' session wasn't accepted${detail ? ` (${detail})` : ""}. Open your Messages again, then Retry save.`;
   }
-  if (status >= 500) return "The Inflowwww server had a problem saving. Wait a moment, then Retry save.";
+  if (status >= 500) return `The ${BRAND.name} server had a problem saving. Wait a moment, then Retry save.`;
   return `Saving failed (HTTP ${status}). Retry save, or see Technical details.`;
 }
 
@@ -287,8 +289,8 @@ async function submitToRelay() {
     s.diag.lastRelayError = String((err && err.message) || err);
     s.error =
       err && err.name === "TimeoutError"
-        ? "Inflowwww took too long to answer. Your OnlyFans sign-in is kept; Retry save."
-        : `Couldn't reach Inflowwww at ${base}. Check it is running, then Retry save.`;
+        ? `${BRAND.name} took too long to answer. Your OnlyFans sign-in is kept; Retry save.`
+        : `Couldn't reach ${BRAND.name} at ${base}. Check it is running, then Retry save.`;
     pushState();
   }
 }

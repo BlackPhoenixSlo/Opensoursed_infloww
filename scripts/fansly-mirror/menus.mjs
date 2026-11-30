@@ -59,10 +59,11 @@ const SELECTORS = [
   [".profile-stat.pointer, .creator-stat.pointer", "/{username}/followers"],
   [".creator-name-container > .creator-avatar.pointer, .creator-name-container > .creator-name.pointer", "/{username}"],
   [".message-content-header .back-button", "/messages"],
+  [".input-container .form-look > i.fa-pencil", "/settings/account"],
   ["app-nav-bar-top .middle-side > a.sm-mobile-visible, app-nav-bar-mobile .nav-bar-item:has(.fa-house-window)", "/home"],
 ];
 
-const SHOWN = 'button.segment.active, .bubble.active, [data-menu-item="settings"], .nav-bar-item[data-menu-item="message"], app-nav-bar-top .middle-side > a.sm-mobile-visible';
+const SHOWN = 'button.segment.active, .bubble.active, [data-menu-item="settings"]:not(:has(> .fa-chevron-left)), .nav-bar-item[data-menu-item="message"], app-nav-bar-top .middle-side > a.sm-mobile-visible';
 
 export const labelOf = (el) => el.textContent.replace(/\s+/g, " ").trim().toLowerCase();
 

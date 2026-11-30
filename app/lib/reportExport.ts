@@ -1,4 +1,5 @@
 import { downloadCsv, saveBlob } from "@/lib/csv";
+import { controlCell } from "@/lib/cellStats";
 import { relayFile } from "@/lib/relay";
 
 export type Cell = string | number | null;
@@ -18,7 +19,8 @@ export async function exportSections(fileName: string, sheet: string, sections: 
     downloadCsv(`${fileName}.csv`, rows.map((r) => r.map((c) => c ?? "")));
     return;
   }
-  const { blob } = await relayFile("/admin/stats/xlsx", undefined, { sheet, rows });
+  const cellId = await controlCell();
+  const { blob } = await relayFile("/admin/stats/xlsx", { cellId }, { sheet, rows });
   saveBlob(`${fileName}.xlsx`, blob);
 }
 

@@ -14,6 +14,11 @@
   "accepted": {"mark": "reached", "accepts": 2, "by": {"first": 1, "tick": 0, "retry": 0, "resend": 1}, "restart": {}, "tick": {}, "retry_refused": []},
   "after_update": {"mark": "reached", "accepts": 2, "by": {"first": 1, "tick": 0, "retry": 0, "resend": 1}, "restart": {}, "tick": {}, "retry_refused": []}
  },
+ "feed_post": {
+  "pre_write": {"mark": "reached", "accepts": 1, "by": {"first": 0, "tick": 1, "retry": 0, "resend": 0}, "restart": {"automation_runs": ["error"], "scheduled_jobs": ["pending"]}, "tick": {"automation_runs": ["error", "ok"], "posts": ["posted"], "scheduled_jobs": ["done"]}, "retry_refused": []},
+  "accepted": {"mark": "reached", "accepts": 2, "by": {"first": 1, "tick": 1, "retry": 0, "resend": 0}, "restart": {"automation_runs": ["error"], "scheduled_jobs": ["pending"]}, "tick": {"automation_runs": ["error", "ok"], "posts": ["posted"], "scheduled_jobs": ["done"]}, "retry_refused": []},
+  "after_update": {"mark": "reached", "accepts": 2, "by": {"first": 1, "tick": 1, "retry": 0, "resend": 0}, "restart": {"automation_runs": ["error"], "posts": ["posted"], "scheduled_jobs": ["pending"]}, "tick": {"automation_runs": ["error", "ok"], "posts": ["posted", "posted"], "scheduled_jobs": ["done"]}, "retry_refused": []}
+ },
  "followup": {
   "pre_write": {"mark": "reached", "accepts": 1, "by": {"first": 0, "tick": 0, "retry": 1, "resend": 0}, "restart": {"automation_runs": ["error"], "unconfirmed": [["followup", "72002", 1, "UNCONFIRMED", false]]}, "tick": {"automation_runs": ["error", "ok"], "unconfirmed": [["followup", "72002", 1, "UNCONFIRMED", false]]}, "retry_refused": []},
   "accepted": {"mark": "reached", "accepts": 2, "by": {"first": 1, "tick": 0, "retry": 1, "resend": 0}, "restart": {"automation_runs": ["error"], "unconfirmed": [["followup", "72002", 1, "UNCONFIRMED", false]]}, "tick": {"automation_runs": ["error", "ok"], "unconfirmed": [["followup", "72002", 1, "UNCONFIRMED", false]]}, "retry_refused": []},

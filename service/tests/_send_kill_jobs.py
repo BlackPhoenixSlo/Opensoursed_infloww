@@ -45,6 +45,18 @@ async def _scheduled_setup(aid: str, wire: Wire):
     return {"aid": aid, "of": WireOF(wire, aid), "kind": "scheduled_send", "job": job}
 
 
+async def _posts_setup(aid: str, wire: Wire):
+    from automation_executor import enqueue_job
+    from automations import auto_posts  # noqa: F401
+    await seed_account(aid)
+    job = await enqueue_job(aid, "auto_posts", payload={"posts": [{"text": "one feed post"}]})
+    return {"aid": aid, "of": WireOF(wire, aid), "kind": "auto_posts", "job": job}
+
+
+def _posted(ctx) -> bool:
+    return bool(db_row("SELECT 1 FROM posts WHERE account_id=?", (ctx["aid"],)))
+
+
 async def _mass_setup(aid: str, wire: Wire, *, premade: bool = False):
     from automation_executor import enqueue_job
     from automations import mass_premade, send_mass_message  # noqa: F401
@@ -159,6 +171,15 @@ DRIVERS = [
         pre_write=lambda ctx: _job_status(ctx) == "running",
         post_update=lambda ctx: _job_status(ctx) == "done" and bool(db_row(
             "SELECT 1 FROM messages WHERE account_id=? AND fan_id=?", (ctx["aid"], FAN))),
+    ),
+    Driver(
+        kind="feed_post",
+        setup=_posts_setup,
+        first=_run_job,
+        tick=_job_due,
+        resend=None,
+        pre_write=lambda ctx: _job_status(ctx) == "running",
+        post_update=_posted,
     ),
     Driver(
         kind="mass_job",

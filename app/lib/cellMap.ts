@@ -5,6 +5,7 @@ import { useEffect, useSyncExternalStore } from "react";
 import { cellMode } from "@/lib/cellFlag";
 import type { ListCaller } from "@/hooks/chatListLoadMore";
 import { relay, STALE_CELL_GEN_EVENT } from "@/lib/relay";
+import { relaysOf, type RelayPart } from "@/lib/relayParts";
 import {
   CELL_DEADLINE_MS, CELL_PAINT_MS, cellsReducer, cellToken, greyAccounts, groupByCell, INITIAL_CELLS, type Action,
   type CellMap, type CellsState,
@@ -15,6 +16,7 @@ let map: CellMap | null = null;
 let flight: Promise<CellMap> | null = null;
 const REFRESH_INTERVAL_MS = 1_000;
 let refreshAfter = -Infinity;
+let mapFreshUntil = -Infinity;
 let staleBypassUsed = false;
 type Source = "inbox" | "roster" | "seed";
 const initialSources: Record<Source, CellsState> = { inbox: INITIAL_CELLS, roster: INITIAL_CELLS, seed: INITIAL_CELLS };
@@ -62,6 +64,7 @@ export function refreshCellMap(stale = false): Promise<CellMap> {
       map = m;
     }
     mapGrey = [];
+    mapFreshUntil = Date.now() + REFRESH_INTERVAL_MS;
     regrey();
     flight = null;
     emit();
@@ -69,6 +72,7 @@ export function refreshCellMap(stale = false): Promise<CellMap> {
   }).catch((e: unknown) => {
     if (flight !== pending) throw e;
     flight = null;
+    mapFreshUntil = -Infinity;
     mapGrey = map?.accounts.map((a) => a.account_id) ?? [];
     if (regrey()) emit();
     throw e;
@@ -84,6 +88,7 @@ export function forgetCellMap(): void {
   map = null;
   flight = null;
   refreshAfter = -Infinity;
+  mapFreshUntil = -Infinity;
   staleBypassUsed = false;
   if (typeof window !== "undefined") window.removeEventListener(STALE_CELL_GEN_EVENT, refreshOnStale);
   sources = { ...initialSources };
@@ -185,6 +190,34 @@ export async function askCells<T>(
   } finally {
     clearTimeout(timer);
   }
+}
+
+export async function controlCell(): Promise<string | null> {
+  return cellMode() ? (await loadCellMap()).control ?? null : null;
+}
+
+export async function perRelay<T>(read: (cellId: string | null) => Promise<T>): Promise<RelayPart<T>[]> {
+  const m = cellMode() ? await loadCellMap() : null;
+  const cells = m ? relaysOf(m) : [null];
+  const settled = await Promise.allSettled(cells.map((cell) => read(cell)));
+  return settled.map((s, i) => {
+    const cell = cells[i];
+    const control = !m || cell === m.control;
+    return s.status === "fulfilled" ? { cell, control, ok: true, value: s.value } : { cell, control, ok: false, error: s.reason };
+  });
+}
+
+export async function withCellRead<T>(read: (cells: string[], token: string) => Promise<T>): Promise<T> {
+  const m = map && Date.now() < mapFreshUntil ? map : await refreshCellMap();
+  const token = cellToken(m);
+  const cells = [...new Set(m.accounts.map((a) => a.cell))].sort((a, b) => a.localeCompare(b));
+  const result = await read(cells, token);
+  if (cellScopeToken() !== token) throw new Error("Cell map changed during read");
+  return result;
+}
+
+export function eachCell<T>(read: (cell: string) => Promise<T>): Promise<T[]> {
+  return withCellRead((cells) => Promise.all(cells.map(read)));
 }
 
 export function cellBundle(m: CellMap, cell: string, accounts: readonly string[], cursor: number, signal: AbortSignal,

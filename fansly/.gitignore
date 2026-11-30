@@ -6,6 +6,7 @@
 *.json
 !fixtures/*.json
 !capture/mirror_plan.json
+!capture/mirror_plan.*.json
 sessions/
 secrets*
 

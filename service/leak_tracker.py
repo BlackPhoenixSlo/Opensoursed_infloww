@@ -28,6 +28,7 @@ import account_health
 import account_page
 import accounts
 import agency_scope
+import leak_cells
 import platforms
 import runtime_switches
 from agency_context import AgencyContext, agency_context
@@ -132,9 +133,8 @@ def tracker_url() -> str | None:
     return None
 
 
-# The Front door cannot route /admin/leaks, so cell mode keeps the tracker off whatever its env says.
 def deployment_on() -> bool:
-    return not cells() and tracker_url() is not None and runtime_switches.on("LEAK_TRACKER_ENABLED")
+    return leak_cells.here() and tracker_url() is not None and runtime_switches.on("LEAK_TRACKER_ENABLED")
 
 
 def not_found() -> HTTPException:
@@ -441,7 +441,7 @@ async def store_key(agency_user_id: str, key: str, *, pending_message: str | Non
 
 
 def jobs_on() -> bool:
-    return not cells() and tracker_url() is not None
+    return leak_cells.here() and tracker_url() is not None
 
 
 def paused(on: bool, flag: bool, deactivated: bool) -> bool:
@@ -471,11 +471,14 @@ async def sync_watches(now: datetime | None = None) -> None:
         return
     now = now or datetime.utcnow()
     day = now.replace(hour=0, minute=0, second=0, microsecond=0)
-    off = await account_health.deactivated_ids()
     by_agency: dict[str, list[LeakWatch]] = defaultdict(list)
     async with get_session() as s:
         for w in (await s.execute(select(LeakWatch).order_by(LeakWatch.id))).scalars():
             by_agency[w.agency_user_id].append(w)
+    try:
+        off, unknown = await _deactivated({(w.platform, w.account_id) for ws in by_agency.values() for w in ws})
+    except leak_cells.CellDown:
+        return
     for agency, watches in by_agency.items():
         if key_invalid(agency) or (credential := await verified_key(agency)) is None:
             continue
@@ -486,7 +489,9 @@ async def sync_watches(now: datetime | None = None) -> None:
         for w in watches:
             if w.synced_at is None and (enrolling >= ENSURE_BATCH or capped(key, now)):
                 continue
-            bit = paused(w.on, flag, w.account_id in off)
+            if (w.platform, w.account_id) in unknown:
+                continue
+            bit = paused(w.on, flag, (w.platform, w.account_id) in off)
             if watch_synced(w) and w.synced_paused == bit and w.synced_at >= day:
                 continue
             current = (LeakWatch.watch_id == w.watch_id, LeakWatch.updated_at == w.updated_at)
@@ -532,7 +537,11 @@ _removing: set[tuple[str, str | None]] = set()
 
 def _creator_available(account: str, agency: str) -> bool:
     return ((account, None) not in _removing and (account, agency) not in _removing
-            and accounts.account_dir(account).is_dir())
+            and (leak_cells.placed(account) is not None if cells() else accounts.account_dir(account).is_dir()))
+
+
+def platform_of(account_id: str) -> str:
+    return (leak_cells.placed(account_id) if cells() else None) or platforms.for_account(account_id).key
 
 
 @asynccontextmanager
@@ -542,6 +551,8 @@ async def removing_watches(account_id: str, agency_user_id: str | None = None):
         raise HTTPException(status_code=409, detail="This Creator is already being removed")
     _removing.add(scope)
     try:
+        if leak_cells.data_cell():
+            await leak_cells.drop_on_control(account_id)
         await drop_watches(account_id=account_id, agency_user_id=agency_user_id)
         yield
     finally:
@@ -675,12 +686,26 @@ async def tombstone_loop() -> None:
 async def live(account_id: str, platform: str) -> dict[str, str] | None:
     if platform != "onlyfans":
         return None
-    seen = await account_page.of_me(account_id)
+    seen = await (leak_cells.identity(platform, account_id) if cells() else account_page.of_me(account_id))
     username = seen.get("username") if seen else None
     if not isinstance(username, str) or not username:
         return None
     name = seen.get("name")
     return {"username": username, "display_name": name[:NAME_MAX] if isinstance(name, str) else ""}
+
+
+async def live_or_none(account_id: str, platform: str) -> dict[str, str] | None:
+    try:
+        return await live(account_id, platform)
+    except leak_cells.CellDown:
+        return None
+
+
+async def _deactivated(keys: set[tuple[str, str]]) -> tuple[set[tuple[str, str]], set[tuple[str, str]]]:
+    if cells():
+        return await leak_cells.deactivated(keys)
+    off = await account_health.deactivated_ids()
+    return {k for k in keys if k[1] in off}, set()
 
 
 def auto_identity(seen: dict[str, str] | None) -> dict[str, Any] | None:
@@ -804,7 +829,7 @@ async def save_watch(agency: str, key: str, account_id: str, ident: dict[str, An
                      consent_by: str) -> bool:
     if key_invalid(agency):
         raise Refused("key_invalid")
-    platform = platforms.for_account(account_id).key
+    platform = platform_of(account_id)
     row = await watch(agency, account_id)
     automatic = consent_by == AUTO_CONSENT
     while True:
@@ -815,7 +840,7 @@ async def save_watch(agency: str, key: str, account_id: str, ident: dict[str, An
         if await handle_taken(agency, platform, account_id, ident["username"]):
             raise Refused("handle_taken")
         kept = row is not None and row.verified and row.username == ident["username"]
-        seen = await live(account_id, platform) if verified and not kept else None
+        seen = await live_or_none(account_id, platform) if verified and not kept else None
         confirmed = verified and (kept or (seen is not None and seen["username"].lower() == ident["username"]))
         values = {"platform": platform, "username": ident["username"], "verified": confirmed,
                   "display_name": ident["display_name"], "aliases_json": json.dumps(ident["aliases"]),
@@ -861,9 +886,10 @@ async def save_watch(agency: str, key: str, account_id: str, ident: dict[str, An
             if (current_row := await watch(agency, account_id)) is None or current_row.watch_id != watch_id:
                 raise Refused("watch_changed")
             now = datetime.utcnow()
-            bit = paused(current_row.on, True, await account_health.is_deactivated(account_id))
+            off = await _is_deactivated(platform, account_id)
+            bit = paused(current_row.on, True, bool(off))
             try:
-                pushed = await push(agency, key, watch_id, watch_body(account_id, bit, **values))
+                pushed = off is not None and await push(agency, key, watch_id, watch_body(account_id, bit, **values))
             except Gone:
                 await forget_watch(agency, watch_id)
                 raise Refused("watch_deleted") from None
@@ -883,6 +909,16 @@ async def save_watch(agency: str, key: str, account_id: str, ident: dict[str, An
                     await s.execute(delete(LeakWatchOptOut).where(LeakWatchOptOut.agency_user_id == agency,
                                                                   LeakWatchOptOut.account_id == account_id))
             return pushed
+
+
+async def _is_deactivated(platform: str, account_id: str) -> bool | None:
+    if not cells():
+        return await account_health.is_deactivated(account_id)
+    try:
+        off, unknown = await leak_cells.deactivated({(platform, account_id)})
+    except leak_cells.CellDown:
+        return None
+    return None if unknown else (platform, account_id) in off
 
 
 async def _auto_blocked(agency: str, ids: set[str], now: datetime, *,
@@ -913,12 +949,20 @@ async def ensure_watches(agency: str, key: str, account_ids: Iterable[str], now:
     ids = set(account_ids)
     ids -= await _auto_blocked(agency, ids, now)
     owners = await owners_of_many(ids)
-    off = await account_health.deactivated_ids()
-    eligible = (aid for aid, who in owners.items() if aid not in off
-                and platforms.for_account(aid).key == "onlyfans" and agency in who)
+    plat = {aid: platform_of(aid) for aid in owners}
+    try:
+        off, unknown = await _deactivated({(p, aid) for aid, p in plat.items() if p == "onlyfans"})
+    except leak_cells.CellDown:
+        return 0
+    eligible = (aid for aid, who in owners.items() if plat[aid] == "onlyfans"
+                and (plat[aid], aid) not in off | unknown and agency in who)
     made = 0
     for aid in sorted(aid for aid in eligible if _creator_available(aid, agency))[:ENSURE_BATCH]:
-        ident = auto_identity(await live(aid, "onlyfans"))
+        try:
+            seen = await live(aid, "onlyfans")
+        except leak_cells.CellDown:
+            continue
+        ident = auto_identity(seen)
         if ident is None:
             await _skip_auto(agency, aid, "no_identity", now)
             continue

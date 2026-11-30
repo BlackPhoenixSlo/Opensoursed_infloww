@@ -45,6 +45,16 @@ PUBLIC = {
     "/share/{key}/data": ("public", "share", "share link; key needs a Front door lookup (ticket 09)"),
     "/img/by-hash/{h}": ("cell_local", "none", "content-addressed image cache on this Relay"),
 }
+NAMED = {
+    "GET /img": ("model", "query", "names its Creator in ?account_id (proxyImage always sends it); fetches through that "
+                                   "Creator's client, whose IP the CDN url is signed for"),
+    "POST /admin/translate": ("model", "header", "names its Creator in X-Account-Id (require_translation_allowed); "
+                                                 "translation_cache stays a per-Cell cache"),
+    "POST /admin/vault/cache/invalidate": ("model", "header", "drops one Creator's vault cache; Creator from "
+                                                              "X-Account-Id (_current_aid)"),
+    "POST /admin/full-ai/prepare-content": ("model", "body", "names its Creator in the body (account_id)"),
+    "POST /admin/vault-ai/standard-folders/sync": ("model", "body", "names its Creator in the body (account_id)"),
+}
 CROSS_CUTTING = {
     "site": {(None, name) for name in (
         "_touch_last_seen", "_session_identity", "audit_middleware", "_write_action",
@@ -91,10 +101,10 @@ JOBS = {
     "proxy-health-probe": ("cell_local", "none", "probes this Relay's proxies"),
     "proxy-rebalance": ("cell_local", "none", "moves this Relay's Creators between its proxies"),
     "clock-in-missed": ("agency", "db", "agency shifts and clock events; control Cell only"),
-    "leak-watch-sync": ("agency", "db", "pushes each Agency's Leak watches to the removal service; never started in "
-                                        "cell mode (leak_tracker.jobs_on)"),
-    "leak-watch-tombstones": ("agency", "db", "lands each Agency's Leak watch deletes at the removal service; never "
-                                              "started in cell mode (leak_tracker.jobs_on)"),
+    "leak-watch-sync": ("agency", "db", "pushes each Agency's Leak watches to the removal service; runs on the "
+                                        "Control cell only (leak_tracker.jobs_on)"),
+    "leak-watch-tombstones": ("agency", "db", "lands each Agency's Leak watch deletes at the removal service; runs "
+                                              "on the Control cell only (leak_tracker.jobs_on)"),
     "push-send": ("cell_local", "none", "prunes sent push rows on this Relay"),
     "persist-worker": ("cell_local", "none", "drains this Relay's inbound event queue"),
     "vault-sweep": ("cell_local", "none", "vault spool sweep on this Relay"),
@@ -407,7 +417,7 @@ def draft_route(key: str, f: dict, agency_writes: dict, unauth: set[str]) -> dic
     if any(path == prefix.rstrip("/") or path.startswith(prefix.rstrip("/") + "/") for prefix in AGENCY_PREFIXES):
         return row("agency_prefix", "agency", "none", "agency people/settings; writes go to the control Cell")
     if f["kind"] == "docs":
-        return row("docs", "closed", "none", "API docs; switched off in cell mode (ticket 09 item 3)")
+        return row("docs", "agency", "none", "API docs; Control serves them, data Cells keep them off")
     if f["kind"] == "mount":
         return row("mount", "closed", "none", "static mount; not an API route")
     if path in unauth:
@@ -417,6 +427,8 @@ def draft_route(key: str, f: dict, agency_writes: dict, unauth: set[str]) -> dic
         return row("public", scope, k, why)
     if path.startswith("/.well-known"):
         return row("public", "public", "none", "OAuth discovery document")
+    if key in NAMED:
+        return row("named", *NAMED[key])
     if "account_id" in f.get("path_params", ()):
         return row("path", "model", "path", "names its Creator in the path")
     if any(q in FANIN_HINTS for q in f.get("query", ())):

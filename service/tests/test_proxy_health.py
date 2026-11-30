@@ -254,11 +254,11 @@ def case_healthy_success_writes_nothing():
     assert proxy_health._state == {}
 
 
-def _bare_client(get):
+def _bare_client(get, label="hu-1", account_id="101"):
     c = OFClient.__new__(OFClient)
-    c.account_id = "101"
-    c.user_id = "101"
-    c.proxy_label = "hu-1"
+    c.account_id = account_id
+    c.user_id = account_id
+    c.proxy_label = label
     c.proxy_url = "http://u:p@198.51.100.1:8080"
     c.timeout_s = 5
     c._x_hash = "x"
@@ -292,7 +292,7 @@ def case_of_calls_feed_the_state():
     assert not proxy_health.snapshot("hu-1")["down"]
 
 
-def case_a_refused_proxy_connect_counts_a_timeout_does_not():
+def case_a_refused_proxy_connect_counts_a_read_timeout_does_not():
     _registry()
     from curl_cffi.const import CurlECode
 
@@ -301,7 +301,9 @@ def case_a_refused_proxy_connect_counts_a_timeout_does_not():
             raise exc
         return _bare_client(_get)
     with _Events():
-        for exc in (curl_requests.exceptions.Timeout("Operation timed out", CurlECode.OPERATION_TIMEDOUT),
+        for exc in (curl_requests.exceptions.Timeout(
+                        "Operation timed out after 30001 milliseconds with 0 bytes received",
+                        CurlECode.OPERATION_TIMEDOUT),
                     curl_requests.exceptions.ConnectionError("TLS reset", CurlECode.RECV_ERROR)):
             try:
                 _raises(exc)._http_call("GET", "https://onlyfans.com/api2/v2/users/me")
@@ -317,6 +319,28 @@ def case_a_refused_proxy_connect_counts_a_timeout_does_not():
         else:
             raise AssertionError("the error must still reach the caller")
         assert proxy_health.snapshot("hu-1")["errors"] == 1
+
+
+def case_a_proxy_connect_timeout_fails_the_account_over():
+    from curl_cffi.const import CurlECode
+    a, b, c = _pool()
+
+    def _dead(url, **kw):
+        raise curl_requests.exceptions.Timeout(
+            "Failed to perform, curl: (28) Connection timed out after 30002 ms.", CurlECode.OPERATION_TIMEDOUT)
+    client = _bare_client(_dead, label=a, account_id="1")
+    with _Events(), _Watch(dead={a}) as w:
+        proxy_health._sleep = _then(None, None, None, lambda: w.dead.discard(a))
+        for _ in range(proxy_health_decide.DOWN_AFTER):
+            try:
+                client._http_call("GET", "https://onlyfans.com/api2/v2/users/me")
+            except curl_requests.exceptions.Timeout:
+                pass
+            else:
+                raise AssertionError("the Timeout must still reach the caller")
+    assert w.probed.count(a) == 4, w.probed
+    assert _on(a) == [] and "1" in _on(b) + _on(c), (_on(a), _on(b), _on(c))
+    assert proxy_health.snapshot(a)["failed_over"] == 2
 
 
 def case_watcher_ends_when_the_proxy_is_gone():

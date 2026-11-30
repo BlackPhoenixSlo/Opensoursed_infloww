@@ -516,7 +516,8 @@ def daemon(rid: str):
             settle(p)
             return {"ok": True, "url": p.url, "title": p.title()}
         if cmd == "click":
-            locate(p, q).click()
+            el = locate(p, q)
+            el.dblclick() if q.get("double") else el.click()
             settle(p)
             return {"ok": True, "url": p.url}
         if cmd == "fill":
@@ -671,7 +672,9 @@ def main():
     p.add_argument("--as", dest="as_", required=True, choices=["owner", "manager", "chatter", "anon"])
     p.add_argument("--goto", help="route to open (default / ; anon: /login)")
     sp("goto", cmd_browser, "open a route").add_argument("route")
-    target(sp("click", cmd_browser, "click an element"))
+    p = sp("click", cmd_browser, "click an element")
+    target(p)
+    p.add_argument("--double", action="store_true", default=None, help="double-click")
     p = sp("fill", cmd_browser, "fill an input")
     target(p)
     p.add_argument("--value", required=True)

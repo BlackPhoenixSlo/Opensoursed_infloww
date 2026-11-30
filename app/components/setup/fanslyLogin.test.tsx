@@ -105,7 +105,7 @@ describe("Add creator, Fansly sign-in", () => {
       if (path === "/admin/accounts") return Promise.resolve({ accounts, active_account_id: null });
       return Promise.resolve({});
     });
-    renderWithProviders(<AddCreatorModal extInstalled={null} at="fanslyBrowser" expectedAccountId="fy-1" onClose={() => {}} />);
+    renderWithProviders(<AddCreatorModal extInstalled={null} at="fanslyBrowser" accountId="fy-1" onClose={() => {}} />);
     const region = within(dialog()).getByRole("region", { name: "Fansly browser login" });
     expect(within(dialog()).queryByRole("region", { name: "Browserbase login" })).toBeNull();
     expect(within(dialog()).queryByRole("button", { name: "Done" })).toBeNull();
@@ -114,7 +114,7 @@ describe("Add creator, Fansly sign-in", () => {
     fireEvent.click(btn("Start browser login"));
     await waitFor(() => expect(relayPost).toHaveBeenCalledWith("/admin/login/remote/start", expect.objectContaining({
       email: "fiona", platform: "fansly", backend: "browserbase", proxy: "none", expected_account_id: "fy-1",
-    })));
+    }), { cellAccountId: "fy-1" }));
     expect(await within(dialog()).findByText("fansly.com/fiona")).toBeInTheDocument();
   });
 
@@ -186,7 +186,7 @@ describe("Fansly card", () => {
   });
 
   it("a Fansly row's relink opens the modal whose card refuses another account's blob", async () => {
-    renderWithProviders(<AddCreatorModal extInstalled={null} at="fansly" expectedAccountId="fy-9" onClose={() => {}} />);
+    renderWithProviders(<AddCreatorModal extInstalled={null} at="fansly" accountId="fy-9" onClose={() => {}} />);
     fireEvent.change(within(dialog()).getAllByRole("textbox")[0], { target: { value: BLOB } });
     fireEvent.click(btn("Done"));
     expect(await within(dialog()).findByText(/fy-1, not fy-9/)).toBeInTheDocument();
@@ -218,7 +218,7 @@ describe("Manage creators, an expired Fansly session", () => {
     expect(onLink).toHaveBeenLastCalledWith("fansly", "fy-1");
   });
 
-  it("Edit creator on a disconnected OnlyFans account keeps its proxy box and relinks at Browserbase with no id", () => {
+  it("Edit creator on a disconnected OnlyFans account keeps its proxy box and relinks at Browserbase naming the account", () => {
     const onLink = vi.fn();
     renderWithProviders(
       <EditAccountModal account={{ id: "of-1", nickname: "Oscar", platform: "onlyfans", has_session: true, is_active: true, proxy_down: false }} conn="Disconnected" onClose={() => {}} onLink={onLink} />,
@@ -229,7 +229,7 @@ describe("Manage creators, an expired Fansly session", () => {
     const links = within(dialog()).getAllByRole("button", { name: "Link account" });
     expect(links).toHaveLength(2);
     for (const link of links) fireEvent.click(link);
-    expect(onLink.mock.calls).toEqual([["browserbase"], ["browserbase"]]);
+    expect(onLink.mock.calls).toEqual([["browserbase", "of-1"], ["browserbase", "of-1"]]);
   });
 
   it("an OnlyFans row keeps its own relink and recovery", async () => {
@@ -239,7 +239,7 @@ describe("Manage creators, an expired Fansly session", () => {
     renderWithProviders(<AccountsTable onLink={onLink} />);
     expect(await screen.findByTitle("auth failed")).toHaveTextContent("Disconnected");
     fireEvent.click(screen.getByRole("button", { name: "Link creator account" }));
-    expect(onLink).toHaveBeenLastCalledWith("browserbase");
+    expect(onLink).toHaveBeenLastCalledWith("browserbase", "of-1");
     fireEvent.click(screen.getByRole("button", { name: "More actions for Oscar" }));
     expect(screen.getByRole("group", { name: "Recovery" })).toBeInTheDocument();
   });

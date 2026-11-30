@@ -71,28 +71,52 @@ export function prepareFanslyDoc(doc: Document, args: DocArgs): void {
 export function onFanslyFrameReady(frame: HTMLIFrameElement, ready: (doc: Document) => void | (() => void)): () => void {
   let clean: void | (() => void);
   let seen: Document | null = null;
-  let raf = 0;
+  let leaving: Document | null = null;
+  let raf: number | null = null;
+  const schedule = () => {
+    if (raf === null) raf = requestAnimationFrame(watch);
+  };
+  const onHide = () => {
+    leaving = seen;
+    schedule();
+  };
   const bind = (doc: Document | null) => {
     clean?.();
     seen = doc;
-    clean = doc ? ready(doc) : undefined;
+    if (!doc) {
+      clean = undefined;
+      return;
+    }
+    const view = doc.defaultView;
+    const release = ready(doc);
+    const onParsed = () => bind(doc);
+    view?.addEventListener("pagehide", onHide);
+    if (doc.readyState === "loading") doc.addEventListener("DOMContentLoaded", onParsed, { once: true });
+    clean = () => {
+      view?.removeEventListener("pagehide", onHide);
+      doc.removeEventListener("DOMContentLoaded", onParsed);
+      release?.();
+    };
   };
   const watch = () => {
+    raf = null;
     const doc = frame.contentDocument;
-    if (doc && doc !== seen) {
+    if (doc !== seen) {
+      leaving = null;
       bind(doc);
-      if (doc.readyState === "loading") doc.addEventListener("DOMContentLoaded", () => seen === doc && bind(doc), { once: true });
     }
-    if (doc && (doc.readyState !== "complete" || doc.URL === "about:blank")) raf = requestAnimationFrame(watch);
+    if (leaving || (doc && (doc.readyState !== "complete" || doc.URL === "about:blank"))) schedule();
   };
-  const onLoad = () => bind(frame.contentDocument);
+  const onLoad = () => {
+    leaving = null;
+    bind(frame.contentDocument);
+  };
   watch();
   frame.addEventListener("load", onLoad);
   return () => {
-    cancelAnimationFrame(raf);
+    if (raf !== null) cancelAnimationFrame(raf);
     frame.removeEventListener("load", onLoad);
     clean?.();
-    seen = null;
   };
 }
 

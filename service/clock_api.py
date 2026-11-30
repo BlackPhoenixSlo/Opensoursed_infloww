@@ -8,6 +8,7 @@ from fastapi import APIRouter, HTTPException, Query, Request
 from sqlalchemy import func, or_, select, update
 from sqlalchemy.exc import IntegrityError
 
+import cell_mode
 from auth import get_request_user
 from db.engine import get_session
 from db.models import Account, Action, ClockEvent, Employee, Shift, ShiftAssignment
@@ -193,6 +194,8 @@ def due_clock_outs(
 # out_utc is the deadline, so up to N idle minutes count as worked (Infloww's client clocks out when it notices the idle).
 # Conditional UPDATE (out_utc IS NULL), audit only when it changed the row: overlapping sweeps or a race with clock-out never close one event twice.
 async def _auto_clock_out(agency_user_ids: set[str], now: datetime) -> None:
+    if cell_mode.cells_on():
+        return
     async with get_session() as s:
         events = (await s.execute(
             select(ClockEvent).where(ClockEvent.agency_user_id.in_(agency_user_ids),

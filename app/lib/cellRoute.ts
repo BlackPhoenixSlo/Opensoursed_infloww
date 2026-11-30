@@ -5,6 +5,7 @@ export const CONTROL_PATHS = [
   "/admin/agency-notifications", "/admin/agency-notifications/*", "/admin/shifts", "/admin/shifts/*",
   "/admin/clock", "/admin/clock/*", "/admin/impersonate", "/admin/support/*",
 ] as const;
+export const CELL_PATHS = ["/health"] as const;
 export const RELAY_PATHS = ["/api/of/*", "/img", "/img/*", "/events", "/auth/*", "/chatter/*", "/livez"] as const;
 export const ACCOUNT_PATH_RES = [
   String.raw`^/admin/(?:accounts|copilot|fans|messages|of-consent|ofm-writes|roster`
@@ -24,6 +25,7 @@ export const CONTROL_WRITES = [
   "DELETE /admin/employees/{employee_id}",
   "DELETE /admin/funnels/{funnel_id}",
   "DELETE /admin/impersonate",
+  "DELETE /admin/leaks/watches/{account_id}",
   "DELETE /admin/mcp",
   "DELETE /admin/owner-tokens/{token_id}",
   "DELETE /admin/shifts/clock-events/{clock_event_id}",
@@ -60,7 +62,9 @@ export const CONTROL_WRITES = [
   "POST /admin/employees/{employee_id}/password",
   "POST /admin/funnels",
   "POST /admin/impersonate",
-  "POST /admin/login/remote/queue",
+  "POST /admin/leaks/watches/{account_id}/offer-snooze",
+  "POST /admin/leaks/watches/{account_id}/refresh",
+  "POST /admin/leaks/watches/{account_id}/tracking",
   "POST /admin/mcp",
   "POST /admin/owner-tokens",
   "POST /admin/reports/files",
@@ -94,6 +98,7 @@ export const CONTROL_WRITES = [
   "POST /auth/register",
   "POST /auth/sessions/revoke-others",
   "POST /chatter/register",
+  "POST /fleet/leak-watches/drop",
   "POST /fleet/notices",
   "POST /fleet/reservations",
   "POST /push/test",
@@ -104,6 +109,8 @@ export const CONTROL_WRITES = [
   "PUT /admin/employee-groups/members",
   "PUT /admin/employees/{employee_id}/access",
   "PUT /admin/employees/{employee_id}/setup",
+  "PUT /admin/leaks/key",
+  "PUT /admin/leaks/watches/{account_id}",
   "PUT /admin/mcp",
   "PUT /admin/my-llm-keys",
   "PUT /admin/ofm-writes/{account_id}",
@@ -113,7 +120,68 @@ export const CONTROL_WRITES = [
   "PUT /push/subscription"
 ] as const;
 
-const controlWrites = CONTROL_WRITES.map((key) => {
+export const CONTROL_READS = [
+  "GET /admin/agency-notifications",
+  "GET /admin/assistant/history",
+  "GET /admin/bio-pages",
+  "GET /admin/bio-pages/files/{collection}/{rid}/{filename}",
+  "GET /admin/bio-pages/stock/{name}",
+  "GET /admin/bio-pages/{pid}",
+  "GET /admin/chatters/invites",
+  "GET /admin/chatters/{chatter_id}/access",
+  "GET /admin/employee-groups",
+  "GET /admin/employees",
+  "GET /admin/employees/{employee_id}/access",
+  "GET /admin/leaks/all",
+  "GET /admin/leaks/offer-video/{part}",
+  "GET /admin/leaks/roster",
+  "GET /admin/leaks/setup",
+  "GET /admin/leaks/watches/{account_id}",
+  "GET /admin/leaks/watches/{account_id}/leaks/{leak_id}/thumb",
+  "GET /admin/leaks/watches/{account_id}/offer",
+  "GET /admin/mcp",
+  "GET /admin/my-llm-keys",
+  "GET /admin/owner-tokens",
+  "GET /admin/s4s/blocks",
+  "GET /admin/s4s/profiles",
+  "GET /admin/s4s/requests",
+  "GET /admin/s4s/schedule",
+  "GET /admin/sensitive-words/export",
+  "GET /admin/sensitive-words/template",
+  "GET /admin/settings/applied",
+  "GET /admin/settings/{tab}",
+  "GET /admin/shifts",
+  "GET /admin/shifts/clock-events",
+  "GET /admin/shifts/clock-status",
+  "GET /admin/shifts/clocked-in",
+  "GET /admin/shifts/me",
+  "GET /admin/shifts/records",
+  "GET /admin/shifts/timesheet",
+  "GET /admin/support/photos/{photo_id}",
+  "GET /admin/support/thread",
+  "GET /admin/support/unread",
+  "GET /admin/ultra/plans/{plan_id}",
+  "GET /admin/users",
+  "GET /admin/users/llm-key-status",
+  "GET /admin/users/{user_id}/accounts",
+  "GET /admin/users/{user_id}/llm-keys",
+  "GET /auth/2fa",
+  "GET /auth/cells",
+  "GET /auth/fleet/whois",
+  "GET /auth/me",
+  "GET /auth/oauth/authorize",
+  "GET /chatter/invite/{token}",
+  "GET /chatter/me",
+  "GET /chatter/me/accounts",
+  "GET /docs",
+  "GET /docs/oauth2-redirect",
+  "GET /fleet/agency-copy",
+  "GET /openapi.json",
+  "GET /push/key",
+  "GET /redoc"
+] as const;
+
+const controlRoutes = [...CONTROL_READS, ...CONTROL_WRITES].map((key) => {
   const [method, path] = key.split(" ");
   return { method, path: new RegExp(`^${path.replace(/\{[^}]+\}/g, "[^/]+")}$`) };
 });
@@ -141,10 +209,16 @@ export type Route = "app" | "control" | "account" | "cell" | null;
 
 export function routeOf(url: string, headers: Headers, method = "GET"): Route {
   const u = new URL(url, "http://x");
-  if (controlWrites.some((r) => r.method === method && r.path.test(u.pathname))) return "control";
+  const cell = !!(u.searchParams.get("cell") || headers.get("X-Cell-Id"));
+  const verb = method === "HEAD" ? "GET" : method;
+  if (controlRoutes.some((r) => r.method === verb && (verb !== "GET" || !cell) && r.path.test(u.pathname))) return "control";
   if (CONTROL_PATHS.some((p) => matches(u.pathname, p))) return "control";
+  if (CELL_PATHS.some((p) => matches(u.pathname, p))) {
+    const fanIn = /^((cell|t)=[^&;]*&)*all_accounts=1(&(cell|t)=[^&;]*)*$/.test(u.search.slice(1));
+    return cell && fanIn ? "cell" : "app";
+  }
   if (!relayBound(u.pathname)) return "app";
   if (accountOf(url, headers)) return "account";
-  if (u.searchParams.get("cell") || headers.get("X-Cell-Id")) return "cell";
+  if (cell) return "cell";
   return null;
 }

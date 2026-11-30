@@ -19,7 +19,7 @@ import { EXTRA_LABEL, EXTRAS_OVERFLOW_LABEL } from "@/lib/openinflowwwwExtras";
 export default function SetupPage() {
   const { user: me } = useUser();
   const extInstalled = useExtensionProbe();
-  const [adding, setAdding] = useState<Pick<ComponentProps<typeof AddCreatorModal>, "at" | "draft" | "linkAnother" | "expectedAccountId"> | null>(null);
+  const [adding, setAdding] = useState<Pick<ComponentProps<typeof AddCreatorModal>, "at" | "draft" | "linkAnother" | "accountId"> | null>(null);
   const openAt = useCallback((at: SectionKey) => setAdding({ at }), []);
   return (
     <div className="flex flex-col bg-hb-bg md:h-[calc(100dvh-var(--shell-top,3.5rem))]">
@@ -35,11 +35,11 @@ export default function SetupPage() {
           at={adding.at}
           draft={adding.draft}
           linkAnother={adding.linkAnother}
-          expectedAccountId={adding.expectedAccountId}
+          accountId={adding.accountId}
         />
       )}
 
-      <AccountsTable onLink={(at, expectedAccountId) => setAdding({ at, expectedAccountId })} onAdd={(from) => setAdding(from)}>
+      <AccountsTable onLink={(at, accountId) => setAdding({ at, accountId })} onAdd={(from) => setAdding(from)}>
         {me?.is_admin && <MirrorFreshnessBanner />}
 
         <p className="md:hidden text-sm text-fg-dim" title={EXTRA_LABEL}>{DESKTOP_ONLY_LINE}</p>

@@ -4,14 +4,9 @@ Draft. Not signed yet.
 
 Release 1 splits the agency's Creators across several Relays (Cells).
 Most of the app works as today.
-20 parts are switched off and 9 work with a gap.
+14 parts are switched off and 11 work with a gap.
 
-## Switched off (20)
-
-**Agency calls without a front-door route**
-Some agency tools require a front-door route before they can work in cell mode.
-
-65 app call sites are marked off.
+## Switched off (14)
 
 **Public tracking links (/t/...)**
 Fans who tap a tracking link get an error page. Links need an agency-wide id first.
@@ -21,9 +16,6 @@ Stats links you shared stop opening. They need an agency-wide lookup first.
 
 **Bio pages (link-in-bio sites)**
 Bio sites stop loading and cannot be edited. Their web addresses need an agency-wide lookup first.
-
-**Reads across every Creator**
-Screens that read every Creator at once do not load: dashboard, chatting and per-employee stats, live revenue, Excel export, Full AI rules list, proxy list, AI key status, a user's Creator list. The Creator list and All inbox stay.
 
 **Auto clock-out**
 Idle chatters are not clocked out on their own: their last activity sits on other Cells. Chatters clock out by hand.
@@ -49,28 +41,24 @@ No nudges when a fan comes online. Reason: after a crash it could send one twice
 **Purchase follow-up**
 No thank-you after a purchase. Reason: after a crash it could send it twice.
 
-**Remote login**
-Logging a Creator in from the app is off until it is checked (Phase 1).
+**Bulk login queue**
+Pasting many logins at once is off: the list names new Creators, who have no Cell yet (ticket 141).
 
-**Translate**
-Translating a message is off until it is checked (Phase 1).
-
-**Leak tracker**
-The Leak tracker is off in cell mode: its pages and routes answer as if it did not exist.
+4 app call sites wait on this.
 
 **Copy or import saved replies**
 Copying replies to other Creators and importing them from a file are off.
 
-**Small tools not checked yet**
-Off until checked (Phase 1): image proxy, Full AI content prep, standard vault folders, vault cache reset.
-
-**API docs pages**
-The relay's /docs pages are off in cell mode.
-
 **Clock-event sales reassignment**
 Reassignment by Clock event is off because its sales can span Cells. Sales selected by Creator can still be reassigned.
 
-## Works with a gap (9)
+## Works with a gap (11)
+
+**Reads across every Creator**
+Reads every Cell at once. If a Cell is down the screen shows an error, never a smaller total. Clocked-hour rates in chatting stats use each Cell's copy of clock-ins, which can lag.
+
+**Remote login**
+Logging in again a Creator already in the roster works. Logging in a new Creator is refused until ticket 141.
 
 **Creator list (roster)**
 Reads several Creators at once: works, but a down Cell's Creators show as missing.
@@ -85,22 +73,31 @@ One Creator's split inbox works. Group edits are off until the Front door fans w
 Records and timesheets show, but finalising pay waits until every Creator's sales are fresh.
 
 **Feed posts and stories**
-Feed post creation and story publication are refused in Cell mode until they have send ids.
+Auto posts go out once with a send id. Stories and posts made by hand are refused in Cell mode until they have send ids.
 
 **S4S profiles and promo posts**
 Profiles work. Publishing promo posts is refused in Cell mode until feed posts have send ids.
 
 **Proxies**
-The proxy list is off (see Reads across every Creator); edits work, a down Cell's Creators show as missing.
+The list reads every Cell (a down Cell fails the list). Edits wait on the front-door route (see Agency calls without a front-door route).
+
+2 app call sites wait on this.
 
 **Connect a Creator (sessions)**
-Fansly session import is refused in Cell mode because the platform is not admitted.
+Re-linking a Creator already in the roster works. A new Creator (ticket 141) and Fansly session import (platform not admitted) are refused in Cell mode.
+
+1 app call site waits on this.
 
 **Relay health and housekeeping**
 Per-Relay tools. Perf log upload names several Creators: a down Cell's Creators are marked missing.
 
-## Works as today (27)
+## Works as today (32)
 
+- Agency calls without a front-door route
+- Translate
+- Leak tracker
+- Small tools
+- API docs pages
 - Sign-in and security
 - Team and access
 - Shifts and clock-in
@@ -133,18 +130,13 @@ Per-Relay tools. Perf log upload names several Creators: a down Cell's Creators 
 
 Say "yes, Release 1 features signed" in the build chat.
 We record your name, the date and the table's fingerprint
-(short form: `0f860c80bca4ecb7`).
+(short form: `189d61fb6eb8dd62`).
 Any change to the table needs a new yes.
 
 ## What is in each part
 
 Generated from `service/cell_features.json` by
 `scripts/cell_scope_scan.py --features`. Do not edit by hand.
-
-<details><summary>Agency calls without a front-door route (off; no members)</summary>
-
-
-</details>
 
 <details><summary>Public tracking links (/t/...) (off; 2 routes, 1 job)</summary>
 
@@ -188,22 +180,6 @@ Generated from `service/cell_features.json` by
 - `POST /admin/bio-pages/{pid}/links/{lid}/background/vault`
 - `PUT /admin/bio-pages/{pid}/domain`
 - `PUT /admin/bio-pages/{pid}/links/order`
-
-</details>
-
-<details><summary>Reads across every Creator (off; 11 routes)</summary>
-
-- `GET /admin/accounts/roster-counts`
-- `GET /admin/full-ai/rules`
-- `GET /admin/proxies`
-- `GET /admin/rev/live`
-- `GET /admin/screens/dashboard`
-- `GET /admin/stats/attribution-coverage/recent`
-- `GET /admin/stats/chatting-stats`
-- `GET /admin/stats/per-employee`
-- `GET /admin/users/llm-key-status`
-- `GET /admin/users/{user_id}/accounts`
-- `POST /admin/stats/xlsx`
 
 </details>
 
@@ -288,42 +264,12 @@ Generated from `service/cell_features.json` by
 
 </details>
 
-<details><summary>Remote login (off; 8 routes)</summary>
+<details><summary>Bulk login queue (off; 4 routes)</summary>
 
 - `GET /admin/login/remote/queue`
 - `GET /admin/login/remote/queue/{queue_id}`
-- `GET /admin/login/remote/{job_id}`
 - `POST /admin/login/remote/queue`
 - `POST /admin/login/remote/queue/{queue_id}/cancel`
-- `POST /admin/login/remote/start`
-- `POST /admin/login/remote/{job_id}/cancel`
-- `POST /admin/login/remote/{job_id}/otp`
-
-</details>
-
-<details><summary>Translate (off; 1 route)</summary>
-
-- `POST /admin/translate`
-
-</details>
-
-<details><summary>Leak tracker (off; 13 routes, 2 jobs)</summary>
-
-- `DELETE /admin/leaks/watches/{account_id}`
-- `GET /admin/leaks/all`
-- `GET /admin/leaks/offer-video/{part}`
-- `GET /admin/leaks/roster`
-- `GET /admin/leaks/setup`
-- `GET /admin/leaks/watches/{account_id}`
-- `GET /admin/leaks/watches/{account_id}/leaks/{leak_id}/thumb`
-- `GET /admin/leaks/watches/{account_id}/offer`
-- `POST /admin/leaks/watches/{account_id}/offer-snooze`
-- `POST /admin/leaks/watches/{account_id}/refresh`
-- `POST /admin/leaks/watches/{account_id}/tracking`
-- `PUT /admin/leaks/key`
-- `PUT /admin/leaks/watches/{account_id}`
-- `leak-watch-sync`
-- `leak-watch-tombstones`
 
 </details>
 
@@ -335,32 +281,33 @@ Generated from `service/cell_features.json` by
 
 </details>
 
-<details><summary>Small tools not checked yet (off; 6 routes)</summary>
-
-- `GET /admin/full-ai/prepare-content/status`
-- `GET /admin/vault-ai/standard-folders`
-- `GET /img`
-- `POST /admin/full-ai/prepare-content`
-- `POST /admin/vault-ai/standard-folders/sync`
-- `POST /admin/vault/cache/invalidate`
-
-</details>
-
-<details><summary>API docs pages (off; 8 routes)</summary>
-
-- `GET /docs`
-- `GET /docs/oauth2-redirect`
-- `GET /openapi.json`
-- `GET /redoc`
-- `HEAD /docs`
-- `HEAD /docs/oauth2-redirect`
-- `HEAD /openapi.json`
-- `HEAD /redoc`
-
-</details>
-
 <details><summary>Clock-event sales reassignment (off; no members)</summary>
 
+
+</details>
+
+<details><summary>Reads across every Creator (partial; 11 routes)</summary>
+
+- `GET /admin/accounts/roster-counts`
+- `GET /admin/full-ai/rules`
+- `GET /admin/proxies`
+- `GET /admin/rev/live`
+- `GET /admin/screens/dashboard`
+- `GET /admin/stats/attribution-coverage/recent`
+- `GET /admin/stats/chatting-stats`
+- `GET /admin/stats/per-employee`
+- `GET /admin/users/llm-key-status`
+- `GET /admin/users/{user_id}/accounts`
+- `POST /admin/stats/xlsx`
+
+</details>
+
+<details><summary>Remote login (partial; 4 routes)</summary>
+
+- `GET /admin/login/remote/{job_id}`
+- `POST /admin/login/remote/start`
+- `POST /admin/login/remote/{job_id}/cancel`
+- `POST /admin/login/remote/{job_id}/otp`
 
 </details>
 
@@ -395,7 +342,7 @@ Generated from `service/cell_features.json` by
 
 </details>
 
-<details><summary>Feed posts and stories (partial; 32 routes, 2 jobs)</summary>
+<details><summary>Feed posts and stories (partial; 32 routes, 2 jobs, 1 send kind)</summary>
 
 - `DELETE /api/of/v2/posts/{post_id}`
 - `DELETE /api/of/v2/posts/{post_id}/like`
@@ -431,6 +378,7 @@ Generated from `service/cell_features.json` by
 - `PUT /api/of/v2/queue/posts/{post_id}`
 - `automation:auto_posts`
 - `automation:auto_stories`
+- `feed_post`
 
 </details>
 
@@ -523,6 +471,63 @@ Generated from `service/cell_features.json` by
 - `runtime-switches-load`
 - `sqlite-optimize`
 - `storyboard-evictor`
+
+</details>
+
+<details><summary>Agency calls without a front-door route (works; no members)</summary>
+
+
+</details>
+
+<details><summary>Translate (works; 1 route)</summary>
+
+- `POST /admin/translate`
+
+</details>
+
+<details><summary>Leak tracker (works; 16 routes, 2 jobs)</summary>
+
+- `DELETE /admin/leaks/watches/{account_id}`
+- `GET /admin/leaks/all`
+- `GET /admin/leaks/offer-video/{part}`
+- `GET /admin/leaks/roster`
+- `GET /admin/leaks/setup`
+- `GET /admin/leaks/watches/{account_id}`
+- `GET /admin/leaks/watches/{account_id}/leaks/{leak_id}/thumb`
+- `GET /admin/leaks/watches/{account_id}/offer`
+- `GET /fleet/leak-creators`
+- `GET /fleet/leak-creators/{account_id}`
+- `POST /admin/leaks/watches/{account_id}/offer-snooze`
+- `POST /admin/leaks/watches/{account_id}/refresh`
+- `POST /admin/leaks/watches/{account_id}/tracking`
+- `POST /fleet/leak-watches/drop`
+- `PUT /admin/leaks/key`
+- `PUT /admin/leaks/watches/{account_id}`
+- `leak-watch-sync`
+- `leak-watch-tombstones`
+
+</details>
+
+<details><summary>Small tools (works; 5 routes)</summary>
+
+- `GET /admin/full-ai/prepare-content/status`
+- `GET /admin/vault-ai/standard-folders`
+- `POST /admin/full-ai/prepare-content`
+- `POST /admin/vault-ai/standard-folders/sync`
+- `POST /admin/vault/cache/invalidate`
+
+</details>
+
+<details><summary>API docs pages (works; 8 routes)</summary>
+
+- `GET /docs`
+- `GET /docs/oauth2-redirect`
+- `GET /openapi.json`
+- `GET /redoc`
+- `HEAD /docs`
+- `HEAD /docs/oauth2-redirect`
+- `HEAD /openapi.json`
+- `HEAD /redoc`
 
 </details>
 
@@ -656,7 +661,7 @@ Generated from `service/cell_features.json` by
 
 </details>
 
-<details><summary>Chat with a fan (works; 50 routes, 4 send kinds)</summary>
+<details><summary>Chat with a fan (works; 51 routes, 4 send kinds)</summary>
 
 - `DELETE /api/of/v2/chats/{chat_id}`
 - `DELETE /api/of/v2/chats/{chat_id}/hide`
@@ -688,6 +693,7 @@ Generated from `service/cell_features.json` by
 - `GET /api/of/v2/giphy/proxy/gifs/search`
 - `GET /api/of/v2/giphy/proxy/gifs/trending`
 - `GET /api/of/v2/labels`
+- `GET /img`
 - `PATCH /admin/fans/{account_id}/{fan_id}`
 - `POST /admin/copilot/{account_id}/{fan_id}/suggest`
 - `POST /admin/messages/{account_id}/{fan_id}/mark-read`

@@ -7,7 +7,12 @@ import { Badge, Button } from "@/components/ui/primitives";
 import { canAct, hintLine, isOpRow, showsRetry, type UnconfirmedView } from "@/components/automations/unconfirmedSendsReducer";
 import { useUnconfirmedSends } from "@/hooks/useUnconfirmedSends";
 
-const KIND_LABEL: Record<string, string> = { funnel: "Funnel", followup: "Follow-up", composer: "Chat message" };
+const KIND_LABEL: Record<string, string> = { funnel: "Funnel", followup: "Follow-up", composer: "Chat message", feed_post: "Feed post" };
+const OP_LINK = {
+  queue: { href: () => "/growth/smart-messages", label: "Open queue" },
+  post: { href: () => "/growth/auto-post", label: "Open posts" },
+  chat: { href: (accountId: string, fanId: string) => `/messages-pro/${encodeURIComponent(accountId)}/${encodeURIComponent(fanId)}`, label: "Open chat" },
+};
 const kindLabel = (kind: string) => {
   const words = kind.replace(/_/g, " ");
   return KIND_LABEL[kind] ?? words.charAt(0).toUpperCase() + words.slice(1);
@@ -44,10 +49,10 @@ export function UnconfirmedSends({ accountId }: { accountId: string }) {
               {op && (
                 <Link
                   data-testid="unconfirmed-send-link"
-                  href={r.link === "queue" ? "/growth/smart-messages" : `/messages-pro/${encodeURIComponent(accountId)}/${encodeURIComponent(r.fan_id)}`}
+                  href={OP_LINK[r.link].href(accountId, r.fan_id)}
                   className="underline underline-offset-2"
                 >
-                  {r.link === "queue" ? "Open queue" : "Open chat"}
+                  {OP_LINK[r.link].label}
                 </Link>
               )}
               {r.state === "UNCONFIRMED" && op && (
@@ -88,5 +93,5 @@ export function UnconfirmedSends({ accountId }: { accountId: string }) {
 
 function rowLabel(r: UnconfirmedView): string {
   if (!isOpRow(r)) return `${kindLabel(r.kind)} · fan ${r.fan_id} · ${r.step_label}`;
-  return r.link === "queue" ? kindLabel(r.kind) : `${kindLabel(r.kind)} · fan ${r.fan_id}`;
+  return r.link === "chat" ? `${kindLabel(r.kind)} · fan ${r.fan_id}` : kindLabel(r.kind);
 }

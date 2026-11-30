@@ -48,6 +48,7 @@ const EMPTY_FOOTER_ACTIONS = ".modal:has(> .modal-footer:empty):not(:has(.modal-
 export const MODAL = ".cdk-overlay-container, .back-drop, [role=dialog], .active-modal, .modal-header, .modal-body, .modal-footer, .modal-content";
 const BUTTON = "button, [role=button]";
 const ICON = "i.fa-xmark, i.fa-times, svg.fa-xmark, svg.fa-times, [class*=close]";
+const CLOSER_EXTRA = ".jump-to-latest";
 const HTML_NS = "http://www.w3.org/1999/xhtml";
 const NO_CHILDREN = new Set(["img", "input", "br", "hr", "wbr", "col", "textarea", "select"]);
 
@@ -58,7 +59,7 @@ export function stateWires(parentDoc, stateDoc, opener, toState, toParent) {
   const labelled = (b, re) => re.test(b.textContent.trim()) || re.test((b.getAttribute("aria-label") || "").trim());
   const isClose = (b) => {
     if (b.matches(BUTTON) && labelled(b, CLOSE)) return true;
-    if (b.matches(".jump-to-latest")) return true;
+    if (b.matches(CLOSER_EXTRA)) return true;
     if (!b.closest(MODAL)) return false;
     if (b.matches(ICON) && !b.textContent.trim()) return true;
     if (!b.matches(`${BUTTON}, .btn`)) return false;
@@ -82,8 +83,7 @@ export function stateWires(parentDoc, stateDoc, opener, toState, toParent) {
   };
 }
 
-export function siblingWires(states, { pages, doms, wires }) {
-  const covered = (list, el) => list.some(([w, cls]) => cls !== "oi-state-backdrop" && (w.closest("a") || w).contains(el));
+export function siblingWires(states) {
   for (const o of states)
     for (const s of states) {
       const el = s !== o && s.parent === o.parent && o.doc.querySelector(s.opener);
@@ -97,6 +97,10 @@ export function siblingWires(states, { pages, doms, wires }) {
       }
       o.wires.push([el, "oi-state-link", s.href, "Open"]);
     }
+}
+
+export function tabSiblingWires(states, { pages, doms, wires, linked }) {
+  const covered = (list, el) => list.some(([w, cls]) => cls !== "oi-state-backdrop" && (w.closest("a") || w).contains(el));
   for (const s of states) {
     const scope = TABS.find(([, match]) => match(pages.get(s.parent)));
     const opener = scope && doms.get(s.parent).window.document.querySelector(s.opener);
@@ -107,7 +111,7 @@ export function siblingWires(states, { pages, doms, wires }) {
       const el = key !== s.parent && !pages.get(key).parentKey && scope[1](pages.get(key)) && doc.querySelector(s.opener);
       const bar = el && doc.querySelector(".tab-nav-item, .tab-nav-item2");
       const list = wires.get(dom) || [];
-      if (bar && el.compareDocumentPosition(bar) & doc.defaultView.Node.DOCUMENT_POSITION_FOLLOWING && labelOf(el) === want && !covered(list, el)) wires.set(dom, [...list, [el, "oi-state-link", s.href, "Open"]]);
+      if (bar && el.compareDocumentPosition(bar) & doc.defaultView.Node.DOCUMENT_POSITION_FOLLOWING && labelOf(el) === want && !covered(list, el) && !linked(key, el)) wires.set(dom, [...list, [el, "oi-state-link", s.href, "Open"]]);
     }
   }
 }

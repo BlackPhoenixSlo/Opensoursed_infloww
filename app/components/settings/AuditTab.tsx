@@ -4,7 +4,11 @@
 import { useQuery } from "@tanstack/react-query";
 import { useMemo, useReducer, useState } from "react";
 
+import { MissingCells } from "@/components/ui/MissingCells";
+import { cellMode } from "@/lib/cellFlag";
+import { perRelay } from "@/lib/cellMap";
 import { relay, type AccountMeta, type AuditAction, type Employee } from "@/lib/relay";
+import { AUDIT_LIMIT_MAX, auditAcross, mergeAudit, type Merged, type Tagged } from "@/lib/relayParts";
 import { useRoster } from "@/hooks/useRoster";
 import { useActiveAccounts } from "@/hooks/useAccounts";
 import { TableSkeleton } from "@/components/ui/Skeleton";
@@ -17,6 +21,7 @@ import {
 import { cn } from "@/lib/utils";
 
 interface AuditResp { actions: AuditAction[]; limit: number; offset: number }
+type AuditParts = Merged<{ actions: Tagged<AuditAction>[]; limit: number; offset: number }>;
 
 const ALL_EMPLOYEES = "";
 
@@ -32,14 +37,23 @@ export default function AuditTab() {
   const accountById = useMemo(() => new Map(accounts.map((a) => [a.id, a])), [accounts]);
 
   const query = buildAuditQuery(f);
-  const auditQ = useQuery<AuditResp>({
+  const across = cellMode() && !f.accountId;
+  const auditQ = useQuery<AuditParts>({
     queryKey: ["audit", query],
-    queryFn: () => relay.get<AuditResp>(`/admin/audit?${query}`),
+    queryFn: async () => {
+      if (!across) {
+        const one = await relay.get<AuditResp>(`/admin/audit?${query}`, { cellAccountId: f.accountId });
+        return { value: { ...one, actions: one.actions.map((a) => ({ ...a, cell: null })) }, missing: [] };
+      }
+      const all = auditAcross(query, f.offset, AUDIT_PAGE);
+      return mergeAudit<AuditAction>(await perRelay((cellId) => relay.get<AuditResp>(`/admin/audit?${all}`, { cellId })), f.offset,
+        AUDIT_PAGE);
+    },
     staleTime: 5_000,
   });
 
-  const rows = auditQ.data?.actions ?? [];
-  const canPaginate = rows.length === AUDIT_PAGE;
+  const rows = auditQ.data?.value.actions ?? [];
+  const canPaginate = rows.length === AUDIT_PAGE && (!across || f.offset + 2 * AUDIT_PAGE <= AUDIT_LIMIT_MAX);
 
   return (
     <SettingsPanel title="Audit log">
@@ -93,7 +107,7 @@ export default function AuditTab() {
           {rows.map((a) => {
             const emp = a.employee_id != null ? byId.get(a.employee_id) : null;
             const acc = a.account_id ? accountById.get(a.account_id) : undefined;
-            return <AuditRow key={a.id} a={a} emp={emp ?? null} account={acc} />;
+            return <AuditRow key={`${a.cell ?? ""}:${a.id}`} a={a} emp={emp ?? null} account={acc} />;
           })}
         </SettingsTable>
       )}

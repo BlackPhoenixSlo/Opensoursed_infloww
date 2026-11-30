@@ -11,7 +11,7 @@ PRIMITIVES = frozenset({
     "send_message", "post_message", "schedule_message", "send_mass_message",
     "schedule_mass_message", "publish_schedule", "send_mass_run", "catchup_queue",
     "send_dropping_bad_media", "send_dropping_bad_media_sync", "materialize_via_message",
-    "of_send_or_schedule_mass", "_send_or_schedule_mass", "send_priced",
+    "of_send_or_schedule_mass", "_send_or_schedule_mass", "send_priced", "create_post",
 })
 
 

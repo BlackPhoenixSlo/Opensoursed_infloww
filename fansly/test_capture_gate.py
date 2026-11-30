@@ -13,12 +13,14 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE / "capture"))
+os.environ.pop("CAPTURE_SITE", None)
 
 import blank  # noqa: E402
 import drive  # noqa: E402
 import gate  # noqa: E402
 import mirror  # noqa: E402
 import policy  # noqa: E402
+import sites  # noqa: E402
 import watch  # noqa: E402
 
 API = "https://apiv3.fansly.com"
@@ -164,6 +166,144 @@ def binds_table(fails):
         r = gate.unblanked_refusal(blanked + [t])
         check(isinstance(r, str) and "blank" in r, f"unblanked_refusal refuses an open {t['type']}: {r!r}", fails)
     print("unblanked_refusal: any Fansly target refused")
+
+
+def fanvue_table(fails):
+    fv = sites.FANVUE.api_origin
+    rows = [
+        ("GET", "https://cdn.fanvue.com/abc/1.jpg", False, "continue", "continued", False),
+        ("HEAD", fv + "/me", False, "continue", "continued", False),
+        ("OPTIONS", fv + "/messages", False, "continue", "continued", False),
+        ("POST", fv + "/api/v1/message/ack", False, "fulfill", "faked", False),
+        ("POST", fv + "/messages", False, "fail", "halted", True),
+        ("PUT", fv + "/messages/1/read", False, "fail", "halted", True),
+        ("DELETE", fv + "/messages/1", False, "fail", "halted", True),
+        ("POST", "https://www.fanvue.com/api/purchase", False, "fail", "halted", True),
+        ("POST", API + "/api/v1/message/ack", False, "fail", "halted", True),
+        ("POST", "https://api-iam.intercom.io/messenger/web/ping", False, "fulfill", "faked", False),
+        ("POST", "https://metrics.fansly.com/event/track/v1/", False, "fail", "halted", True),
+        ("POST", "https://g2ytx5gg.messenger.intercom-chat.com/messenger/web/ping", False, "fail", "halted", True),
+        ("POST", "https://www.fanvue.com/activity/events", False, "fulfill", "faked", False),
+        ("POST", "https://www.fanvue.com/activity/events/x", False, "fail", "halted", True),
+        ("POST", "https://www.fanvue.com/api/v1/messages", False, "fail", "halted", True),
+        ("PUT", "https://www.fanvue.com/activity/events", False, "fail", "halted", True),
+        ("POST", "https://api2.amplitude.com/2/httpapi", False, "fulfill", "faked", False),
+        ("POST", "https://o1059622.ingest.sentry.io/api/6048544/envelope/?sentry_key=k", False, "fulfill", "faked",
+         False),
+        ("POST", "https://sockjs-eu.pusher.com/pusher/app/k/123/abc/xhr_streaming?t=1", False, "fulfill", "faked",
+         False),
+        ("POST", "https://sockjs-eu.pusher.com/pusher/app/k/123/abc/xhr_send", False, "fulfill", "faked", False),
+        ("POST", "http://sockjs-eu.pusher.com/pusher/app/k/123/abc/xhr_send", False, "fail", "halted", True),
+        ("POST", "https://sockjs-eu.pusher.com/other", False, "fail", "halted", True),
+        ("POST", "https://evil.sockjs-eu.pusher.com/pusher/app/k", False, "fail", "halted", True),
+        ("DELETE", "https://sockjs-eu.pusher.com/pusher/app/k", False, "fail", "halted", True),
+        ("POST", "https://api.onesignal.com/apps/a/users", False, "fulfill", "faked", False),
+        ("POST", "https://evil.example/x", False, "fail", "halted", True),
+        ("POST", WAF_ORIGIN + WAF_PATH, False, "continue", "waf", False),
+        ("GET", "https://www.fanvue.com/", True, "fail", "denied", False),
+        ("POST", fv + "/messages", True, "fail", "denied", False),
+    ]
+    with patch.object(gate, "SITE", sites.FANVUE), patch.object(gate, "TELEMETRY", sites.FANVUE.telemetry), \
+            patch.object(gate, "TELEMETRY_PREFIXES", sites.FANVUE.telemetry_prefixes), \
+            patch.object(policy, "WAF_ENDPOINTS", {(WAF_ORIGIN, WAF_PATH)}):
+        for method, url, halted, action, decision, halt in rows:
+            v = gate.decide(method, url, "XHR", halted, fv)
+            got = (v.action, v.decision, v.halt)
+            check(got == (action, decision, halt),
+                  f"fanvue decide {method} {url} halted={halted}: {got} != {(action, decision, halt)}", fails)
+        blanked = [{"type": "page", "url": "about:blank"}, {"type": "page", "url": "https://fansly.com/home"},
+                   {"type": "page", "url": "https://notfanvue.com/x"}]
+        check(gate.unblanked_refusal(blanked) is None, "fanvue unblanked_refusal passes non-Fanvue tabs", fails)
+        for url in ("https://fanvue.com/", "https://www.fanvue.com/messages", "https://api.fanvue.com/x"):
+            r = gate.unblanked_refusal(blanked + [{"type": "page", "url": url}])
+            check(isinstance(r, str) and "Fanvue" in r, f"fanvue unblanked_refusal refuses {url}: {r!r}", fails)
+    check(gate.decide("POST", "https://sockjs-eu.pusher.com/pusher/app/k/1/a/xhr_send", "XHR", False, API).halt,
+          "Fanvue telemetry prefixes do not fake under Fansly", fails)
+    owned = sorted(e for e in sites.FANVUE.telemetry if sites.FANVUE.owns("https://" + e[0]))
+    check(owned == [("www.fanvue.com", "/activity/events")],
+          f"the only faked Fanvue-owned write is the first-party analytics proxy: {owned}", fails)
+    check(not any(sites.FANVUE.owns("https://" + h) for h, _ in sites.FANVUE.telemetry_prefixes),
+          "no Fanvue host is faked by prefix", fails)
+    check(all(p.startswith("/") and len(p) > 1 for _, p in sites.FANVUE.telemetry_prefixes),
+          "every telemetry prefix names a path, never a whole host", fails)
+    env = {k: v for k, v in os.environ.items() if k != "CAPTURE_SITE"}
+    probe = "import gate, record, mirror; print(gate.API_ORIGIN, gate.DEFAULT_ROOT.name, len(gate.TELEMETRY), " \
+            "record.API_HOST, mirror.WEB_ORIGIN)"
+    probe2 = "import gate, drive, mirror; print(mirror.PLAN_PATH.name, len(mirror.REQUIRED['routes']), " \
+             "len(mirror.REQUIRED['states']), drive.CAPTURE_PORT, ','.join(sorted(drive.USER_MEDIA_LABELS)), " \
+             "drive.THREAD_QUERY, len(gate.TELEMETRY_PREFIXES))"
+    for site, want, want2 in (
+            (None, f"{API} fansly-live-capture 3 apiv3.fansly.com https://fansly.com",
+             "mirror_plan.json 56 34 9231 cdn3,mediav2 None 0"),
+            ("fanvue", f"{fv} fanvue-live-capture 14 api.fanvue.com https://www.fanvue.com",
+             "mirror_plan.fanvue.json 136 125 9261 media chat 4")):
+        for code, expect in ((probe, want), (probe2, want2)):
+            p = subprocess.run([sys.executable, "-c", code], cwd=HERE / "capture", capture_output=True, text=True,
+                               timeout=30, env=env if site is None else {**env, "CAPTURE_SITE": site})
+            check(p.stdout.strip() == expect, f"CAPTURE_SITE={site} wiring: {p.stdout.strip()!r} != {expect!r}",
+                  fails)
+    p = subprocess.run([sys.executable, str(HERE / "capture" / "gate.py"), "plan", "--check"],
+                       capture_output=True, text=True, timeout=30, env={**env, "CAPTURE_SITE": "bogus"})
+    check(p.returncode != 0 and "CAPTURE_SITE" in p.stderr, f"unknown CAPTURE_SITE refused: {p.stderr[-200:]}", fails)
+    print("fanvue: same decide rules on Fanvue hosts, own telemetry faked, Fansly's not, CAPTURE_SITE wiring")
+
+
+def mym_table(fails):
+    my = sites.MYM.api_origin
+    rows = [
+        ("GET", "https://media.prod-v2.mym.fans/abc/1.jpg", False, "continue", "continued", False),
+        ("GET", "https://styx.mym.fans/v1/messaging/events", False, "continue", "continued", False),
+        ("HEAD", "https://api.mym.fans/creators/me", False, "continue", "continued", False),
+        ("OPTIONS", my + "/v1/chats", False, "continue", "continued", False),
+        ("POST", my + "/v1/chats/123/ack", False, "fail", "halted", True),
+        ("POST", my + "/v2/chats/messages", False, "fail", "halted", True),
+        ("POST", my + "/v2/pushes", False, "fail", "halted", True),
+        ("POST", my + "/v1/seen-items/x", False, "fail", "halted", True),
+        ("PATCH", "https://api.mym.fans/creators/me", False, "fail", "halted", True),
+        ("DELETE", my + "/v1/cloud/medias", False, "fail", "halted", True),
+        ("POST", "https://creators.mym.fans/app/ajax/chat/fan/1/live", False, "fail", "halted", True),
+        ("POST", "https://mym.fans/app/ajax/update_email", False, "fail", "halted", True),
+        ("POST", "https://sentry.mym-service.tech/api/10/other/", False, "fail", "halted", True),
+        ("POST", "http://sentry.mym-service.tech/api/10/envelope/", False, "fail", "halted", True),
+        ("PUT", "https://mympierreqvocc.dataplane.rudderstack.com/v1/track", False, "fail", "halted", True),
+        ("POST", "https://mympierreqvocc.dataplane.rudderstack.com/beacon/v1/batch", False, "fail", "halted", True),
+        ("POST", API + "/api/v1/status", False, "fail", "halted", True),
+        ("POST", "https://api-iam.intercom.io/messenger/web/ping", False, "fail", "halted", True),
+        ("POST", "https://metrics.fansly.com/event/track/v1/", False, "fail", "halted", True),
+        ("POST", "https://www.fanvue.com/activity/events", False, "fail", "halted", True),
+        ("POST", "https://evil.example/x", False, "fail", "halted", True),
+        ("GET", "https://creators.mym.fans/app/chat", True, "fail", "denied", False),
+        ("POST", "https://sentry.mym-service.tech/api/10/envelope/", True, "fail", "denied", False),
+    ]
+    rows += [("POST", f"https://{h}{p}", False, "fulfill", "faked", False) for h, p in sorted(sites.MYM.telemetry)]
+    check(not any(h == "mym.fans" or h.endswith(".mym.fans") for h, _ in sites.MYM.telemetry),
+          "no MYM telemetry fake on a mym.fans host", fails)
+    with patch.object(gate, "SITE", sites.MYM), patch.object(gate, "TELEMETRY", sites.MYM.telemetry):
+        for method, url, halted, action, decision, halt in rows:
+            v = gate.decide(method, url, "XHR", halted, my)
+            got = (v.action, v.decision, v.halt)
+            check(got == (action, decision, halt),
+                  f"mym decide {method} {url} halted={halted}: {got} != {(action, decision, halt)}", fails)
+        v = gate.decide("POST", "https://sentry.mym-service.tech/api/20/envelope/?sentry_version=7", "Fetch", False, my)
+        check((v.status, v.body, v.provenance) == (204, "", "telemetry"), f"mym sentry fake {v}", fails)
+        blanked = [{"type": "page", "url": "about:blank"}, {"type": "page", "url": "https://fansly.com/home"},
+                   {"type": "page", "url": "https://www.fanvue.com/home"}, {"type": "page", "url": "https://notmym.fans/x"},
+                   {"type": "page", "url": "https://sentry.mym-service.tech/x"}]
+        check(gate.unblanked_refusal(blanked) is None, "mym unblanked_refusal passes non-MYM tabs", fails)
+        for url in ("https://mym.fans/app/feed", "https://creators.mym.fans/app/chat", "https://styx.mym.fans/x",
+                    "https://cdn.mym.fans/build/x.js"):
+            r = gate.unblanked_refusal(blanked + [{"type": "page", "url": url}])
+            check(isinstance(r, str) and "MYM" in r, f"mym unblanked_refusal refuses {url}: {r!r}", fails)
+    env = {k: v for k, v in os.environ.items() if k != "CAPTURE_SITE"}
+    probe = "import gate, record, mirror; print(gate.API_ORIGIN, gate.DEFAULT_ROOT.name, len(gate.TELEMETRY), " \
+            "record.API_HOST, mirror.WEB_ORIGIN)"
+    want = f"{my} mym-live-capture {len(sites.MYM.telemetry)} styx.mym.fans https://creators.mym.fans"
+    p = subprocess.run([sys.executable, "-c", probe], cwd=HERE / "capture", capture_output=True, text=True,
+                       timeout=30, env={**env, "CAPTURE_SITE": "mym"})
+    check(p.stdout.strip() == want, f"CAPTURE_SITE=mym wiring: {p.stdout.strip()!r} != {want!r}", fails)
+    errs = mirror.check_plan(mirror.load_plan(HERE / "capture" / "mirror_plan.mym.json"), None)
+    check(errs == [], f"mirror_plan.mym.json passes check_plan: {errs}", fails)
+    print("mym: same decide rules on MYM hosts, MYM telemetry faked, others not, CAPTURE_SITE wiring, plan")
 
 
 def log_line_table(fails):
@@ -649,6 +789,36 @@ def plan_table(fails):
                        capture_output=True, text=True, timeout=30)
     check(p.returncode == 0, f"gate.py plan --check exits 0: {p.returncode} {p.stdout[-300:]}", fails)
     print("check_plan: broken plans fail, the real plan covers ticket 01")
+    fv_req = {"routes": list(sites.FANVUE.required_routes), "states": list(sites.FANVUE.required_states)}
+    fv_plan = mirror.load_plan(sites.FANVUE.plan_path)
+    check(sites.FANSLY.plan_path.name == "mirror_plan.json" and sites.FANVUE.plan_path != sites.FANSLY.plan_path,
+          "each site has its own plan file, Fansly keeps mirror_plan.json", fails)
+    with patch.object(mirror, "PLACEHOLDERS", sites.FANVUE.placeholders):
+        errs = mirror.check_plan(fv_plan, fv_req)
+        check(not errs, f"the Fanvue plan passes its required list: {errs}", fails)
+        short = [e for e in fv_plan if e["id"] not in ("mass-messages", "insights/state-date-custom")]
+        errs = mirror.check_plan(short, fv_req)
+        check(any("/mass-messages" in e for e in errs) and any("state-date-custom" in e for e in errs),
+              f"a Fanvue plan short of a route and State fails: {errs}", fails)
+    with patch.object(mirror, "PLACEHOLDERS", sites.FANSLY.placeholders):
+        errs = mirror.check_plan(fv_plan, None)
+        check(any("placeholder" in e for e in errs), "Fanvue placeholders are not Fansly's", fails)
+    page_urls = {e["url"] for e in fv_plan if e["kind"] == "page"}
+    check(page_urls == set(fv_req["routes"]), "every Fanvue page url is required, nothing extra", fails)
+    check(not any(e["url"].count("?") for e in fv_plan) and all("?" in e["nav"] for e in fv_plan if "nav" in e),
+          "Fanvue plan urls are paths; query views go in nav", fails)
+    for site, pid, want in ((sites.FANSLY, "creator", True), (sites.FANSLY, "creator/vault", False),
+                            (sites.FANSLY, "settings/account", True), (sites.FANSLY, "home", False),
+                            (sites.FANVUE, "home", True), (sites.FANVUE, "settings", True),
+                            (sites.FANVUE, "settings/payouts/history", True), (sites.FANVUE, "home/state-x", False),
+                            (sites.FANVUE, "creator", False)):
+        check(site.harvests_links(pid) is want, f"{site.key} harvests links on {pid}: != {want}", fails)
+    p = subprocess.run([sys.executable, str(HERE / "capture" / "gate.py"), "plan", "--check"],
+                       capture_output=True, text=True, timeout=30,
+                       env={**{k: v for k, v in os.environ.items() if k != "CAPTURE_SITE"}, "CAPTURE_SITE": "fanvue"})
+    check(p.returncode == 0 and "139 pages, 125 states" in p.stdout,
+          f"CAPTURE_SITE=fanvue gate.py plan --check exits 0: {p.returncode} {p.stdout[-300:]}", fails)
+    print("check_plan: the Fanvue plan loads per site and covers its required list")
 
 
 CREATOR_HTML = ('<html><body><a href="/home">h</a><a href="https://fansly.com/settings/account">s</a>'
@@ -802,6 +972,8 @@ def main(argv) -> int:
     redact_table(fails)
     stale_table(fails)
     binds_table(fails)
+    fanvue_table(fails)
+    mym_table(fails)
     log_line_table(fails)
     blank_table(fails)
     stop_table(fails)

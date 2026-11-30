@@ -7,6 +7,7 @@ from types import SimpleNamespace
 import pytest
 
 from slop.lib import nightly as nt
+from slop.lib import nightly_report as nr
 from slop.lib import procs
 
 NAMES = ["a-ui", "b-vol", "c-vol", "d-new", "2026-11-03-os-ping-push", "2026-11-01-notifications-feed-volume"]
@@ -48,23 +49,26 @@ MAP_ALL_STALE = ["d-new", "2026-11-01-notifications-feed-volume", "2026-11-03-os
 
 @pytest.mark.parametrize("smoke,phases,ages,want", [
     (False, ["all", "volume", "map"], {"x": 3},
-     {"volume": ["2026-11-01-notifications-feed-volume", "2026-11-03-os-ping-push", "b-vol"], "all": NAMES,
-      "map": ["d-new"]}),
-    (False, ["map", "all"], {"x": 300}, {"all": NAMES, "map": MAP_ALL_STALE}),
+     {"volume": ["2026-11-01-notifications-feed-volume", "2026-11-03-os-ping-push", "b-vol"], "map": ["d-new"],
+      "all": NAMES}),
+    (False, ["all", "map"], {"x": 300}, {"map": MAP_ALL_STALE, "all": NAMES}),
     (False, ["map"], {"x": 3, "y": 201}, {"map": ["d-new", "2026-11-03-os-ping-push", "b-vol"]}),
     (False, ["map"], {"x": 3, "y": None}, {"map": ["d-new", "2026-11-03-os-ping-push", "b-vol"]}),
     (False, ["map"], {"x": 3}, {"map": ["d-new", "2026-11-03-os-ping-push", "b-vol"]}),
     (True, ["all", "volume", "map"], {"x": 300},
-     {"volume": ["2026-11-01-notifications-feed-volume"], "all": ["2026-11-03-os-ping-push"], "map": ["d-new"]}),
+     {"volume": ["2026-11-01-notifications-feed-volume"], "map": ["d-new"], "all": ["2026-11-03-os-ping-push"]}),
 ])
 def test_build_plan(smoke, phases, ages, want, monkeypatch):
     monkeypatch.setattr(nt.covmap, "is_volume", lambda p: p.stem in
                         {"b-vol", "c-vol", "2026-11-03-os-ping-push", "2026-11-01-notifications-feed-volume"})
     doc = MIXED if phases == ["map"] else DOC
-    plan, why, notes = nt.build_plan({n: nt.SLOP / "scenarios" / f"{n}.py" for n in NAMES}, doc, phases, smoke, ages)
+    plan, why, notes = nt.build_plan({n: nt.SLOP / "scenarios" / f"{n}.py" for n in NAMES}, doc, phases, smoke, ages,
+                                     history=[])
     assert plan == want and list(plan) == list(want)
     assert why.startswith("smoke") == smoke
-    assert notes["line"] == ("smoke set" if smoke else "every scenario (fallback: no previous nightly)")
+    assert notes["line"] == ("smoke set" if smoke else "every scenario (fallback: no previous nightly); map cycle >= 1 "
+                             "nights; every scenario within 7 finished nightlies while each night has room for its "
+                             "front group (window not full: 0 of 6 earlier finished nightlies on disk, no overdue yet)")
 
 
 @pytest.mark.parametrize("n_unmapped,ages_of,want,due", [
@@ -110,8 +114,13 @@ def test_map_attempts(tmp_path, monkeypatch):
             (d / "done").write_text("")
     night("20261101T000000Z-nightly-aaaa", [_row("map", "a", "OK"), _row("map", "b", "FAIL")])
     night("20261102T000000Z-nightly-bbbb", [_row("all", "z", "OK")])
-    night("20261103T000000Z-nightly-cccc", [_row("map", "b", "INFRA"), _row("map", "c", "SKIP", cut=nt.CUT_NOT_RUN)])
+    night("20261102T060000Z-nightly-bad1", 17)
+    night("20261102T070000Z-nightly-bad2", [{"phase": "map"}])
+    night("20261102T080000Z-nightly-bad3", [_row("map", ["x"], "OK")])
+    night("20261103T000000Z-nightly-cccc", [_row("map", "b", "INFRA"), _row("map", "c", "SKIP", cut=nt.CUT_NOT_RUN),
+                                            _row("map", "e", "SKIP", cut="not run: map budget")])
     night("20261104T000000Z-nightly-dddd", [_row("map", "d", "OK")], done=False)
+    night("20261104T060000Z-nightly-eeee", [_row("map", "a", "SKIP", cut="not run: map budget")])
     assert nt.map_attempts("20261105T000000Z-nightly-ffff") == {"b": 0, "a": 1}
     assert nt.map_attempts("20261105T000000Z-nightly-ffff", lookback=1) == {"b": 0}
     assert nt.map_attempts("20261101T000000Z-nightly-aaaa") == {}
@@ -119,7 +128,7 @@ def test_map_attempts(tmp_path, monkeypatch):
 
 ALL = ["2026-10-23-inbox-unread-fan-burst", "2026-11-03-os-ping-push", "a-ui", "b-vol", "c-vol", "d-new", "e-ok",
        "f-gone-ok"]
-ALL_MAP = {n: {"sha": "x"} for n in ALL if n != "d-new"}
+ALL_MAP = {**{n: {"sha": "x"} for n in ALL if n != "d-new"}, "c-vol": {"seconds": 40, "scale": "small"}}
 
 
 def _row(phase, name, v, **kw):
@@ -136,39 +145,58 @@ SHARED = [("shared", "service/x.py (module level @ L1; loaded by 8/8)")]
 LAYOUT = [("layout", "app: every page <- app/app/layout.tsx")]
 
 
-@pytest.mark.parametrize("prev,picked,fallback,want_run,want_why,wide", [
+CADENCE = "map cycle >= 1 nights; every scenario within 7 finished nightlies (window since 2026-11-24)"
+
+
+@pytest.mark.parametrize("prev,picked,fallback,want_run,want_why,wide,late", [
     (PREV, {"e-ok": [("flow", "service/x.py::f (hunk @ L3; run by 1/8)")]}, None,
-     ["2026-10-23-inbox-unread-fan-burst", "2026-11-03-os-ping-push", "a-ui", "b-vol", "d-new", "e-ok"],
+     ["2026-10-23-inbox-unread-fan-burst", "2026-11-03-os-ping-push", "a-ui", "b-vol", "c-vol", "d-new", "e-ok"],
      {"a-ui": ["carry-over (all FAIL)"], "b-vol": [f"carry-over (all SKIP: {nt.CUT_NOT_RUN})"],
-      "d-new": ["unmapped"],
+      "c-vol": ["unmapped"], "d-new": ["unmapped"],
       "e-ok": ["changed (flow: service/x.py::f (hunk @ L3; run by 1/8))"],
-      "2026-11-03-os-ping-push": ["canary"], "2026-10-23-inbox-unread-fan-burst": ["canary"]}, 0),
+      "2026-11-03-os-ping-push": ["canary"], "2026-10-23-inbox-unread-fan-burst": ["canary"]}, 0, []),
     ({**PREV, "rows": [_row("all", "a-ui", "FAIL")]},
      {"e-ok": SHARED, "f-gone-ok": LAYOUT, "a-ui": SHARED, "2026-11-03-os-ping-push": LAYOUT}, None,
-     ["2026-10-23-inbox-unread-fan-burst", "2026-11-03-os-ping-push", "a-ui", "d-new"],
-     {"a-ui": ["carry-over (all FAIL)"], "d-new": ["unmapped"], "2026-11-03-os-ping-push": ["canary"],
-      "2026-10-23-inbox-unread-fan-burst": ["canary"]}, 2),
+     ["2026-10-23-inbox-unread-fan-burst", "2026-11-03-os-ping-push", "a-ui", "c-vol", "d-new"],
+     {"a-ui": ["carry-over (all FAIL)"], "c-vol": ["unmapped"], "d-new": ["unmapped"],
+      "2026-11-03-os-ping-push": ["canary"], "2026-10-23-inbox-unread-fan-burst": ["canary"]}, 2, []),
     ({**PREV, "rows": []}, {}, None,
-     ["2026-10-23-inbox-unread-fan-burst", "2026-11-03-os-ping-push", "d-new"],
-     {"d-new": ["unmapped"], "2026-11-03-os-ping-push": ["canary"], "2026-10-23-inbox-unread-fan-burst": ["canary"]}, 0),
+     ["2026-10-23-inbox-unread-fan-burst", "2026-11-03-os-ping-push", "c-vol", "d-new"],
+     {"c-vol": ["unmapped"], "d-new": ["unmapped"], "2026-11-03-os-ping-push": ["canary"],
+      "2026-10-23-inbox-unread-fan-burst": ["canary"]}, 0, []),
     ({**PREV, "rows": []}, {"2026-11-03-os-ping-push": [("own", "scenario file changed")]}, None,
-     ["2026-10-23-inbox-unread-fan-burst", "2026-11-03-os-ping-push", "d-new"],
-     {"d-new": ["unmapped"], "2026-11-03-os-ping-push": ["canary", "changed (own: scenario file changed)"],
-      "2026-10-23-inbox-unread-fan-burst": ["canary"]}, 0),
-    (None, None, None, ALL, {}, None),
-    (PREV, None, "pick since 3ab64de failed: SystemExit: not a commit", ALL, {}, None),
-    (None, None, "no map", ALL, {}, None),
+     ["2026-10-23-inbox-unread-fan-burst", "2026-11-03-os-ping-push", "c-vol", "d-new"],
+     {"c-vol": ["unmapped"], "d-new": ["unmapped"],
+      "2026-11-03-os-ping-push": ["canary", "changed (own: scenario file changed)"],
+      "2026-10-23-inbox-unread-fan-burst": ["canary"]}, 0, []),
+    ({**PREV, "rows": []}, {"e-ok": SHARED}, None,
+     ["2026-10-23-inbox-unread-fan-burst", "2026-11-03-os-ping-push", "c-vol", "d-new", "e-ok"],
+     {"c-vol": ["unmapped"], "d-new": ["unmapped", "overdue"], "e-ok": ["overdue"],
+      "2026-11-03-os-ping-push": ["canary"], "2026-10-23-inbox-unread-fan-burst": ["canary"]}, 0,
+     ["d-new", "e-ok", "removed"]),
+    (None, None, None, ALL, {"c-vol": ["unmapped"], "d-new": ["unmapped"]}, None, []),
+    (PREV, None, "pick since 3ab64de failed: SystemExit: not a commit", ALL,
+     {"c-vol": ["unmapped"], "d-new": ["unmapped"]}, None, []),
+    (None, None, "no map", ALL, {"c-vol": ["unmapped"], "d-new": ["unmapped"]}, None, []),
+    (None, None, "no map", ALL, {"c-vol": ["unmapped"], "d-new": ["unmapped", "overdue"], "e-ok": ["overdue"]},
+     None, ["d-new", "e-ok"]),
 ])
-def test_all_plan_sources_and_fallback(prev, picked, fallback, want_run, want_why, wide):
-    run, notes = nt.all_plan(ALL, ALL_MAP, prev, picked, fallback)
+def test_all_plan_sources_and_fallback(prev, picked, fallback, want_run, want_why, wide, late):
+    run, notes = nt.all_plan(ALL, ALL_MAP, prev, picked, fallback, late, CADENCE)
     assert run == want_run and notes["why"] == want_why
     assert notes["left_out"] == len(ALL) - len(run) and notes.get("wide") == wide
-    if want_why:
-        assert notes["line"].startswith(f"relevant only since nightly {PREV['name']} @ 3ab64de: {len(run)} of 8 (")
+    assert "cadence" not in notes
+    tail = f"; {CADENCE}"
+    if not (fallback or prev is None or picked is None):
+        n_src = {k: sum(any(x.startswith(k) for x in v) for v in want_why.values())
+                 for k in ("changed", "carry-over", "unmapped", "canary", "overdue")}
+        assert notes["line"].startswith(f"relevant only since nightly {PREV['name']} @ 3ab64de: {len(run)} of 8 ("
+                                        + ", ".join(f"{k} {v}" for k, v in n_src.items()) + ")")
         assert notes["line"].endswith(f"; {len(ALL) - len(run)} left out as unaffected ({wide} of them shared/layout "
-                                      "picks only)")
+                                      "picks only)" + tail)
     else:
         assert notes["line"].startswith("every scenario (fallback: ") and (fallback or "no previous") in notes["line"]
+        assert notes["line"].endswith(tail)
 
 
 def test_smoke_canaries_include_electron_notification_click():
@@ -205,7 +233,14 @@ def test_last_nightly_and_relevance(tmp_path, monkeypatch):
         raise SystemExit(f"slop: --since={since}: not a commit")
     monkeypatch.setattr(nt.covmap, "pick_changed", boom)
     picked, why = nt.relevance(doc, old)
-    assert picked is None and why.startswith("pick since old failed: SystemExit")
+    assert why == "pick since old failed: SystemExit: slop: --since=old: not a commit" and picked is None
+
+    def term(_doc, since):
+        raise SystemExit(3)
+    monkeypatch.setattr(nt.covmap, "pick_changed", term)
+    with pytest.raises(SystemExit) as e:
+        nt.relevance(doc, old)
+    assert e.value.code == 3
     g0 = {"changed": {"x": ["service/a.py"]}, "untracked": [], "map_missing": {}}
     monkeypatch.setattr(nt.covmap, "pick_changed", lambda _d, since: (g0, {"a": [("own", since)]}, []))
     assert nt.relevance(doc, later) == ({"a": [("own", "later")]}, None)
@@ -215,8 +250,9 @@ def test_last_nightly_and_relevance(tmp_path, monkeypatch):
     picked, why = nt.relevance(doc, later)
     assert why == ("map cannot judge 5 file(s) changed since later: service/f0.py, service/f1.py, service/f2.py "
                    "(+2 more); refresh: slop/run all --map")
-    run, notes = nt.all_plan(["a", "b"], doc["scenarios"], later, picked, why)
+    run, notes = nt.all_plan(["a", "b"], doc["scenarios"], later, picked, why, [], "c")
     assert run == ["a", "b"] and "every scenario (fallback: map cannot judge 5" in notes["line"]
+    assert notes["why"] == {"b": ["unmapped"]}
 
 
 def test_plan_no_map_still_carries_volume_reds(monkeypatch):
@@ -228,11 +264,12 @@ def test_plan_no_map_still_carries_volume_reds(monkeypatch):
     monkeypatch.setattr(nt, "last_nightly", lambda before, phase="all": {"name": "N", "sha": "s",
                                                                          "rows": [_row("volume", "c-vol", "FAIL")]})
     monkeypatch.setattr(nt, "map_attempts", lambda before: {})
+    monkeypatch.setattr(nt, "all_history", lambda before: [])
     day0 = SimpleNamespace(toordinal=lambda: 0)
     monkeypatch.setattr(nt, "datetime", SimpleNamespace(date=SimpleNamespace(today=lambda: day0)))
     paths = {n: nt.SLOP / "scenarios" / f"{n}.py" for n in NAMES}
     plan, _why, _sha, notes = nt._plan(argparse.Namespace(smoke=False), ["volume", "all"], paths)
-    assert notes["line"] == "every scenario (fallback: no map)" and plan["all"] == NAMES
+    assert notes["line"].startswith("every scenario (fallback: no map); map cycle >= 1 nights") and plan["all"] == NAMES
     assert notes["volume_carry"] == ["c-vol"] and plan["volume"][-1] == "c-vol"
 
 
@@ -270,24 +307,11 @@ def test_volume_carry_runs_at_volume(monkeypatch):
                                               _row("volume", "2026-11-03-os-ping-push", "OK")]}
     paths = {n: nt.SLOP / "scenarios" / f"{n}.py" for n in NAMES}
     plan, _why, notes = nt.build_plan(paths, DOC, ["all", "volume"], False, {"x": 3}, prev=prev, picked={},
-                                      vol_prev=prev)
+                                      vol_prev=prev, history=[])
     assert plan["volume"] == ["2026-11-01-notifications-feed-volume", "2026-11-03-os-ping-push", "b-vol", "c-vol"]
     assert notes["volume_carry"] == ["c-vol"] and "c-vol" not in plan["all"]
-    txt = nt._plan_text("S", "abc", False, plan, "r", notes)
+    txt = nr._plan_text("S", "abc", False, plan, "r", notes)
     assert "+ 1 not OK last night: c-vol" in txt
-
-
-def test_plan_text_and_digest_record_why():
-    notes = {"line": "relevant only since nightly N @ s: 2 of 9 (changed 1, carry-over 1, unmapped 0, canary 0); "
-                     "7 left out as unaffected", "why": {"a": ["changed (own: scenario file changed)"],
-                                                       "b": ["carry-over (all FAIL)"]}, "left_out": 7}
-    txt = nt._plan_text("S", "abc", False, {"all": ["a", "b"]}, "r", notes)
-    assert "all (2): relevant only since nightly N" in txt and "  a small, UI on  <- changed (own:" in txt
-    s = {"headline": "NIGHTLY OK S", "sha": "a", "smoke": False, "started": "", "ended": "", "load_start": 0.0,
-         "load_end": 0.0, "cores": 1, "rows": [], "phases": {}, "changes": {"first": True}, "all_plan": notes}
-    md = nt.digest(s)
-    assert "all plan: relevant only" in md and "7 left out as unaffected" in md
-    assert "- changed (1): a" in md and "- carry-over (1): b" in md and "- unmapped" not in md
 
 
 @pytest.mark.parametrize("names,day,want", [
@@ -364,22 +388,7 @@ def test_merge_rerun(again, verdict, folder, failed, infra):
     m = nt.merge_rerun(first, {**again, "seconds": 5.0, "untimed": []})
     assert (m["verdict"], m["folder"], m["rerun_folder"], m["failed"], m["infra"]) == (verdict, "F1", folder, failed, infra)
     assert m["first_verdict"] == "FAIL" and m["seconds"] == 15.0 and m["p95"] == (again["p95"] or {"k": 1})
-    assert nt._folders(m) == f"F1 -> re-run {folder or '-'}"
-
-
-@pytest.mark.parametrize("vs,code,word", [
-    (["OK", "OK"], 0, "OK"), (["OK", "FLAKY", "SKIP"], 0, "OK"), (["OK", "FAIL", "FLAKY"], 1, "RED"),
-    (["FAIL", "INFRA"], 3, "INFRA"), ([], 3, "SKIPPED"), (["OK", "RED (coverage)"], 0, "OK"),
-    (["SKIP", "SKIP"], 3, "SKIPPED"),
-])
-def test_exit_and_headline(vs, code, word):
-    assert nt.exit_code(vs) == code
-    assert nt.exit_code(vs, infra=True) == 3 and nt.headline("S", vs, infra=True).startswith("NIGHTLY INFRA")
-    h = nt.headline("20261105T000000Z", vs)
-    assert h.startswith(f"NIGHTLY {word} 20261105T000000Z: ")
-    counts = h.split(": ")[1].split(" of ")[0].split("/")
-    assert sum(map(int, counts)) == len(vs)
-    assert h.endswith(f" of {len(vs)}" + ("" if vs else " (no work: nothing planned ran)"))
+    assert nr._folders(m) == f"F1 -> re-run {folder or '-'}"
 
 
 @pytest.mark.parametrize("cur,names,replaced,added,missing,keep", [
@@ -450,6 +459,9 @@ def test_stream_timeout_kills_a_child_in_its_own_session(tmp_path):
     t0 = nt.time.time()
     code, _, tail, killed, _ = n.stream([nt.sys.executable, "-c", inner], tmp_path, timeout=3)
     assert killed and code < 0 and nt.time.time() - t0 < 20
+    end = nt.time.time() + 5
+    while procs.exists(int(tail)) and nt.time.time() < end:
+        nt.time.sleep(0.05)
     assert not procs.exists(int(tail))
 
 
@@ -478,51 +490,6 @@ def _folder(root, name, meta, checks):
     return d
 
 
-def test_digest_from_fake_folders(tmp_path):
-    ok = _folder(tmp_path, "T1-a-ok", {"p95_vs_last_green": {"GET /x": 9}, "params": {"lock_wait_s": 7.2}}, [C("pass")])
-    bad = _folder(tmp_path, "T2-b-bad", {}, [C("pass"), C("fail", name="nothing dropped")])
-    inf = _folder(tmp_path, "T3-c-inf", {"infra": "stack: port taken"}, [C("fail", name="stack started")])
-    rows = [nt.row_of("all", "a", ok, 12.3, 0), nt.row_of("all", "b", bad, 20, 1),
-            nt.row_of("volume", "c", inf, 5, 3), nt.row_of("map", "d", None, 1, 2, "slop: --map needs a clean tree")]
-    assert [r["verdict"] for r in rows] == ["OK", "FAIL", "INFRA", "INFRA"]
-    assert rows[0]["p95"] == {"GET /x": 9} and "slop/run exit 2: slop: --map needs" in rows[3]["infra"]
-    vs = [r["verdict"] for r in rows]
-    s = {"headline": nt.headline("S", vs), "sha": "abc1234", "smoke": True, "started": "t0", "ended": "t1",
-         "load_start": 1.0, "load_end": 2.0, "cores": 16, "rows": rows,
-         "phases": {"all": {"wall_s": 32}, "volume": {"wall_s": 5}, "map": {"wall_s": 1}},
-         "changes": nt.changes(rows, None), "prev": None,
-         "map": {"rule": "smoke: unmapped only", "mapped": [], "unmapped_left": ["d"], "restored": "restored"}}
-    md = nt.digest(s)
-    assert md.splitlines()[0] == "NIGHTLY INFRA S: 1/0/1/2/0 of 4"
-    assert "| b | small, UI on | FAIL | 20 | T2-b-bad | nothing dropped |" in md
-    assert "infra: stack: port taken" in md and "latest" not in md
-    assert "- unmapped left: d" in md
-    assert "gate wait: 7s total, max 7s (a)" in md
-
-
-def test_digest_green_night_is_short():
-    rows = [R("all", f"s{i}", "OK") for i in range(60)] + [R("volume", f"v{i}", "OK") for i in range(40)]
-    s = {"headline": nt.headline("S", ["OK"] * 100), "sha": "a", "smoke": False, "started": "", "ended": "",
-         "load_start": 0.0, "load_end": 0.0, "cores": 1, "rows": rows,
-         "phases": {"all": {"wall_s": 1}, "volume": {"wall_s": 1}}, "changes": nt.changes(rows, rows), "prev": "P",
-         "map": {"rule": "r", "mapped": ["x", "y"], "unmapped_left": [], "restored": "restored"}}
-    md = nt.digest(s)
-    assert len(md.splitlines()) <= 60 and "60 OK rows not listed" in md
-
-
-def test_digest_invalid_map_has_no_refresh_or_unmapped_list():
-    s = {"headline": "NIGHTLY INFRA S", "sha": "abc", "smoke": False,
-         "started": "", "ended": "", "load_start": 0.0, "load_end": 0.0,
-         "cores": 1, "rows": [], "phases": {}, "changes": {"first": True},
-         "map": {"rule": "refresh", "mapped": ["a"], "unmapped_left": ["b"],
-                 "restored": "restored", "map_error": "invalid JSON"}}
-    md = nt.digest(s)
-    assert "- INFRA: invalid JSON" in md
-    assert "- entries refreshed: n/a" in md
-    assert "unmapped left" not in md
-    assert "ship:" not in md
-
-
 def test_dry_invalid_map_is_one_line_infra(tmp_path, monkeypatch, capsys):
     bad_map = tmp_path / "map.json"
     bad_map.write_text("{invalid")
@@ -537,6 +504,35 @@ def test_dry_invalid_map_is_one_line_infra(tmp_path, monkeypatch, capsys):
     assert len(lines) == 1
     assert lines[0].startswith("slop: INFRA slop/map.json invalid: Expecting property name")
     assert lines[0].endswith("(restore: git checkout slop/map.json, or slop/run all --map)")
+
+
+def test_sigterm_during_plan_stops_the_night(tmp_path, monkeypatch):
+    import os
+    import signal
+    import time
+    out = tmp_path / "20261130T020000Z-nightly-abcd"
+    out.mkdir()
+    monkeypatch.setattr(nt, "scrub_gate_env", lambda _env: False)
+    monkeypatch.setattr(nt.gate, "nice10", lambda: None)
+    monkeypatch.setattr(nt.covmap, "load_map", lambda: {"scenarios": {"a": {"sha": "x"}}})
+    monkeypatch.setattr(nt, "last_nightly", lambda *a: {"name": "prev", "sha": "old", "rows": []})
+    monkeypatch.setattr(nt, "gate_status", lambda: "")
+    swept = []
+    monkeypatch.setattr(nt, "sweep", lambda *a: swept.append(a) or 0)
+
+    def killed(_doc, since):
+        os.kill(os.getpid(), signal.SIGTERM)
+        time.sleep(5)
+    monkeypatch.setattr(nt.covmap, "pick_changed", killed)
+    old = signal.getsignal(signal.SIGTERM)
+    try:
+        code = nt.main(["--folder", str(out), "--phases", "all"], {"a": tmp_path / "a.py"})
+    finally:
+        signal.signal(signal.SIGTERM, old)
+    assert code == 3 and (out / "done").read_text() == "3\n"
+    md = (out / "summary.md").read_text().splitlines()
+    assert len(md) == 1 and md[0].startswith("NIGHTLY INFRA 20261130T020000Z: stopped (SIGTERM or exit 3) during plan")
+    assert swept == [] and not (out / "plan.txt").exists()
 
 
 def test_prev_same_phases_and_smoke_earlier_only(tmp_path, monkeypatch):
@@ -596,6 +592,106 @@ def test_app_deps_install_timeout_includes_gate_wait(tmp_path, monkeypatch):
     assert "gate wait 7200s" in err
 
 
+ADMIT = ("gate: waiting {n}s for admission (holding slot 6): 1-min load 38.41 >= SLOP_MAX_LOAD 12 "
+         "(load 38.41, threads 4990, sockets 248; {w}/1800s)")
+
+
+def fake_snapshot(calls, error=None, release=None):
+    def snap(load, cores, waited_s, reason, at_run):
+        if release:
+            release.wait(5)
+        calls.append((waited_s, reason, at_run))
+        return {"at": "03:12Z", "load": load, "cores": cores, "waited_s": waited_s, "reason": reason,
+                "at_run": at_run, "procs": [] if error else [["node", 412.0, 23]],
+                "top": [] if error else [{"pid": 9, "pct": 210.0, "name": "node", "where": "wt"}],
+                **({"error": error} if error else {})}
+    return snap
+
+
+def _cpu_lines(n, want=1):
+    until = nt.time.monotonic() + 5
+    while True:
+        lines = [ln for ln in (n.out / "run.log").read_text().splitlines() if ln.startswith("slop: nightly cpu ")]
+        if len(lines) >= want or nt.time.monotonic() > until:
+            return lines
+        nt.time.sleep(0.02)
+
+
+@pytest.mark.parametrize("error", [None, "FileNotFoundError: ps"])
+def test_stream_admission_waits_take_one_cpu_snapshot(tmp_path, monkeypatch, error):
+    calls = []
+    monkeypatch.setattr(nt.cpu_top, "snapshot", fake_snapshot(calls, error))
+    n = nt.Night(tmp_path, tee=True)
+    n.mark(phase="all", scenario="slow-connections")
+    line = ADMIT.format(n=150, w=120)
+    script = f"echo '{line}' >&2; echo '{line}'; echo hello; exit 3"
+    assert n.stream(["sh", "-c", script], tmp_path, timeout=10) == (3, None, f"{line} | {line} | hello"[:400],
+                                                                       False, "")
+    lines = _cpu_lines(n)
+    assert calls == [(120, "1-min load 38.41 >= SLOP_MAX_LOAD 12", "all slow-connections")]
+    assert len(lines) == 1 and len(n.cpu_waits) == 1
+    assert lines[0].startswith("slop: nightly cpu 03:12Z all slow-connections: ")
+    assert lines[0].endswith(f"cpu snapshot failed: {error}") if error else "top CPU: node 412% ×23" in lines[0]
+    assert "hello" in (tmp_path / "run.log").read_text()
+
+
+def test_cpu_snapshot_at_most_once_per_cpu_every_s(tmp_path, monkeypatch):
+    calls = []
+    monkeypatch.setattr(nt.cpu_top, "snapshot", fake_snapshot(calls))
+    n = nt.Night(tmp_path, tee=True)
+    line = ADMIT.format(n=40, w=30)
+    n.stream(["sh", "-c", f"echo '{line}'"], tmp_path)
+    assert len(_cpu_lines(n)) == 1
+    n.stream(["sh", "-c", f"echo '{line}'"], tmp_path)
+    assert len(_cpu_lines(n)) == 1
+    n.cpu_at -= nt.CPU_EVERY_S
+    n.stream(["sh", "-c", f"echo '{line}'"], tmp_path)
+    assert len(_cpu_lines(n, want=2)) == 2 and len(calls) == 2
+
+
+def test_stalled_cpu_snapshot_does_not_delay_stream(tmp_path, monkeypatch):
+    calls, release = [], nt.threading.Event()
+    monkeypatch.setattr(nt.cpu_top, "snapshot", fake_snapshot(calls, release=release))
+    n = nt.Night(tmp_path, tee=True)
+    t0 = nt.time.monotonic()
+    script = f"echo '{ADMIT.format(n=0, w=0)}'; echo after; exit {nt.GATE_INFRA}"
+    assert n.stream(["sh", "-c", script], tmp_path)[0] == nt.GATE_INFRA
+    assert nt.time.monotonic() - t0 < 1.5 and calls == [] and _cpu_lines(n, want=0) == []
+    assert (tmp_path / "run.log").read_text().endswith("after\n")
+    release.set()
+    assert len(_cpu_lines(n)) == 1
+
+
+@pytest.mark.parametrize("where", ["thread", "snapshot"])
+def test_cpu_probe_failure_logs_one_line_and_never_escapes_stream(tmp_path, monkeypatch, where):
+    def boom(*a, **k):
+        raise RuntimeError("can't start new thread\nsecond line")
+    if where == "thread":
+        monkeypatch.setattr(nt.threading, "Thread", boom)
+    else:
+        monkeypatch.setattr(nt.cpu_top, "snapshot", boom)
+    n = nt.Night(tmp_path, tee=True)
+    n.mark(phase="all", scenario="x")
+    assert n.stream(["sh", "-c", f"echo '{ADMIT.format(n=0, w=0)}'; echo after"], tmp_path)[0] == 0
+    assert _cpu_lines(n) == ["slop: nightly cpu all x: cpu snapshot failed: RuntimeError: can't start new thread second line"]
+    assert "after" in (tmp_path / "run.log").read_text() and n.cpu_waits == []
+
+
+def test_app_deps_admission_wait_takes_a_cpu_snapshot(tmp_path, monkeypatch):
+    calls = []
+    monkeypatch.setattr(nt.cpu_top, "snapshot", fake_snapshot(calls))
+    gate = tmp_path / "gate.py"
+    gate.write_text(f"import sys\nprint({ADMIT.format(n=30, w=0)!r}, file=sys.stderr)\n")
+    (tmp_path / "app" / "node_modules").mkdir(parents=True)
+    (tmp_path / "app" / "pnpm-lock.yaml").write_text("lock\n")
+    monkeypatch.setattr(nt, "GATE_PY", gate)
+    monkeypatch.setattr(nt, "APP", tmp_path / "app")
+    n = nt.Night(tmp_path, tee=True)
+    n.mark(phase="app deps")
+    assert n.install_app_deps("app/node_modules missing") is None
+    assert len(_cpu_lines(n)) == 1 and calls == [(0, "1-min load 38.41 >= SLOP_MAX_LOAD 12", "app deps")]
+
+
 def test_apply_map_invalid_current_map_is_infra(tmp_path, monkeypatch):
     import json
     d = tmp_path / "night"
@@ -644,13 +740,13 @@ def test_invalid_map_phase_keeps_rows_and_reports_infra(tmp_path, monkeypatch):
 def test_changed_load_not_reported_as_improvement():
     name='2026-11-05-relay-admission'
     old=R('volume',name,'FAIL',{'flood':900},knobs=['--scale=medium','--users=200','--no-ui'])
-    new=R('volume',name,'OK',{'flood':600},knobs=nt.effective_knobs('volume',name))
+    new=R('volume',name,'OK',{'flood':600},knobs=nr.effective_knobs('volume',name))
     result=nt.changes([new],[old])
     assert result['p95']==[] and result['newly_green']==[]
     assert 'not comparable' in result['load_changed'][0]
     assert '--users=200' in result['load_changed'][0]
     assert '--users=120' in result['load_changed'][0]
-    plan=nt._plan_text('stamp','sha',False,{'volume':[name]},'reason')
+    plan=nr._plan_text('stamp','sha',False,{'volume':[name]},'reason')
     assert '--users=120' in plan and '--users=200' not in plan
 
 
@@ -697,33 +793,17 @@ def test_row_of_copies_run_phases_and_gate_wait(tmp_path):
     assert nt.row_of("all", "b", nulls, 3.0, 3)["untimed"] == [3.0]
 
 
-def test_digest_totals_timed_attempts_and_lists_untimed_apart(tmp_path):
-    first = {**R("all", "f", "FAIL"), "seconds": 40.0, "gate_wait_s": 2.0, "run_phases": _ph(10.0, 2.0, 20.0, 5.0),
-             "untimed": []}
-    again = {**R("all", "f", "INFRA", seconds=30.0), "folder": None, "gate_wait_s": None}
-    ok = {**R("all", "o", "OK"), "seconds": 100.0, "gate_wait_s": 3.0, "run_phases": _ph(30.0, 4.0, 50.0, 10.0),
-          "untimed": []}
-    rows = [nt.merge_rerun(first, again), ok, {**R("volume", "i", "INFRA", seconds=25.0), "gate_wait_s": None}]
-    s = {"headline": "H", "sha": "a", "smoke": False, "started": "", "ended": "", "load_start": 0.0,
-         "load_end": 0.0, "cores": 1, "rows": rows, "phases": {"all": {"wall_s": 1}, "volume": {"wall_s": 1}},
-         "changes": nt.changes(rows, None), "prev": None}
-    md = nt.digest(s)
-    assert ("run phases (2 of 4 attempts timed): startup 40s · seeding 6s · execution 70s · teardown 15s; seeding "
-            "4.6% of 131s measured run seconds; untimed 2 attempts, 55s wall (no run phases); gate wait 5s"
-            ) in md.splitlines(), md
+def _prev_night(root, stamp, rows, phases=("all", "volume", "map"), smoke=False):
+    d = root / f"{stamp}-nightly-ab"
+    d.mkdir()
+    (d / "summary.json").write_text(json.dumps({"rows": rows, "smoke": smoke, "phase_names": list(phases)}))
+    (d / "done").write_text("0\n")
 
 
 def test_prev_rotated_volume_rows(tmp_path, monkeypatch):
     monkeypatch.setattr(nt, "EVIDENCE", tmp_path)
-
-    def night(stamp, rows, phases=("volume", "all", "map")):
-        d = tmp_path / f"{stamp}-nightly-ab"
-        d.mkdir()
-        (d / "summary.json").write_text(json.dumps({"rows": rows, "smoke": False, "phase_names": list(phases)}))
-        (d / "done").write_text("")
-
-    night("20261110T0100Z", [R("volume", "v1", "FAIL"), R("all", "a", "FAIL")], ("all", "volume", "map"))
-    night("20261111T0100Z", [R("volume", "v2", "OK"), R("all", "a", "OK")])
+    _prev_night(tmp_path, "20261110T0100Z", [R("volume", "v1", "FAIL"), R("all", "a", "FAIL")])
+    _prev_night(tmp_path, "20261111T0100Z", [R("volume", "v2", "OK"), R("all", "a", "OK")])
     name, rows = nt._prev(tmp_path / "20261112T0100Z-nightly-ab", False, ["volume", "all", "map"])
     assert name == "20261111T0100Z-nightly-ab"
     assert {(r["phase"], r["scenario"], r["verdict"]) for r in rows} == {
@@ -731,6 +811,8 @@ def test_prev_rotated_volume_rows(tmp_path, monkeypatch):
     c = nt.changes([R("volume", "v1", "FAIL"), R("volume", "v2", "OK")], rows)
     assert c["newly_red"] == []
     assert nt._prev(tmp_path / "20261110T0000Z-nightly-ab", False, ["volume", "all", "map"]) == (None, None)
+    monkeypatch.setattr(nt, "PREV_LOOKBACK", 1)
+    assert [r["scenario"] for r in nt._prev(tmp_path / "20261112T0100Z-nightly-ab", False, ["all", "volume", "map"])[1]] == ["v2", "a"]
 
 
 def test_wall_cuts_unstarted_and_stopped_runs(tmp_path, monkeypatch):
@@ -749,6 +831,157 @@ def test_wall_cuts_unstarted_and_stopped_runs(tmp_path, monkeypatch):
     s = {"headline": nt.headline("S", vs), "sha": "a", "smoke": False, "started": "", "ended": "",
          "load_start": 0.0, "load_end": 0.0, "cores": 1, "rows": rows,
          "phases": {"all": {"wall_s": 1}, "map": {"wall_s": 1}}, "changes": {"first": True}, "prev": None}
-    md = nt.digest(s)
+    md = nr.digest(s)
     assert "8 h limit: 2 scenarios not run or stopped" in md
-    assert nt.CUT_NO_RERUN in md and nt.exit_code(vs) == 1
+    assert nt.CUT_NO_RERUN in md and nr.exit_code(vs) == 1
+
+
+def _map_night(tmp_path, monkeypatch, step=0.0, out=None):
+    monkeypatch.setattr(nt.covmap, "MAP", tmp_path / "map.json")
+    monkeypatch.setattr(nt.covmap, "load_map", lambda: {"scenarios": {}})
+    monkeypatch.setattr(nt.covmap, "git", lambda *a: "")
+    clock = [0.0]
+    monkeypatch.setattr(nt.time, "monotonic", lambda: clock[0])
+    out = out or tmp_path / "night"
+    out.mkdir(parents=True)
+    night = nt.Night(out, tee=False)
+    started = []
+
+    def stream(argv, cwd, env):
+        started.append(argv[1])
+        clock[0] += step
+        return 0, None, "", False, ""
+    monkeypatch.setattr(night, "stream", stream)
+    return night, started
+
+
+@pytest.mark.parametrize("map_ok", [True, False])
+def test_wall_pattern_map_budget_cuts_unstarted_runs_not_the_started_one(map_ok, tmp_path, monkeypatch):
+    assert nt.MAP_BUDGET_S == 3600 and nt.CUT_MAP_BUDGET == "not run: map budget"
+    night, started = _map_night(tmp_path, monkeypatch, step=nt.MAP_BUDGET_S / 2)
+    if not map_ok:
+        loads = iter([{"scenarios": {}}])
+
+        def load():
+            for v in loads:
+                return v
+            raise nt.covmap.MapInvalid("invalid JSON")
+        monkeypatch.setattr(nt.covmap, "load_map", load)
+    rows, _ = nt._map_phase(night, ["a", "b", "c", "d"], "refresh", ["a", "b", "c", "d"])
+    assert started == ["a", "b"]
+    ran = "OK" if map_ok else "INFRA"
+    assert [(r["scenario"], r["verdict"], r.get("cut")) for r in rows] == [
+        ("a", ran, None), ("b", ran, None), ("c", "SKIP", "not run: map budget"), ("d", "SKIP", "not run: map budget")]
+    assert night.status["done"] == 4
+    assert nr._phase_totals(rows, 0).startswith("run phases (0 of 2 attempts timed)")
+
+
+def test_map_phase_writes_map_result_for_apply_map(tmp_path, monkeypatch):
+    night, _ = _map_night(tmp_path, monkeypatch)
+    after = iter([{"scenarios": {"a": {"sha": "old"}}}, {"scenarios": {"a": {"sha": "new"}, "b": {"sha": "new"}}}])
+    monkeypatch.setattr(nt.covmap, "load_map", lambda: next(after))
+    _rows, result = nt._map_phase(night, ["a", "b", "c"], "refresh", ["a", "b", "c"])
+    assert result["mapped"] == ["a", "b"]
+    assert json.loads((night.out / "map_result.json").read_text()) == {"mapped": ["a", "b"], "tried": ["a", "b", "c"]}
+
+
+def test_map_attempts_counts_stopped_nights_by_map_result(tmp_path, monkeypatch):
+    ev = tmp_path / "ev"
+    monkeypatch.setattr(nt, "EVIDENCE", ev)
+    names = ["u0", "u1", "u2", "u3"]
+    firsts = []
+    for stamp in ("20261201T000000Z", "20261202T000000Z", "20261203T000000Z"):
+        folder = ev / f"{stamp}-nightly-abcd"
+        tried = nt.map_attempts(folder.name)
+        picked, _due = nt.map_pick(names, {}, {}, tried=tried)
+        firsts.append((picked[0], tried))
+        night, started = _map_night(tmp_path, monkeypatch, step=nt.MAP_BUDGET_S, out=folder)
+        nt._map_phase(night, picked, "refresh", names)
+        assert started == [picked[0]] and not (folder / "summary.json").exists()
+        (folder / "done").write_text("3\n")
+    assert firsts == [("u0", {}), ("u1", {"u0": 0}), ("u2", {"u1": 0, "u0": 1})]
+
+
+@pytest.mark.parametrize("summary,want", [
+    (None, "replaced 1, added 1\n  replaced a\n  added b"),
+    ({"map": {"mapped": ["a"]}}, "replaced 1, added 0\n  replaced a"),
+])
+def test_apply_map_falls_back_to_map_result(summary, want, tmp_path, monkeypatch, capsys):
+    d = tmp_path / "20261201T010000Z-nightly-abcd"
+    d.mkdir()
+    (d / "map.json").write_text(json.dumps({"scenarios": {"a": {"sha": "new"}, "b": {"sha": "new"},
+                                                          "z": {"sha": "NOT-ASKED"}}}))
+    (d / "map_result.json").write_text(json.dumps({"mapped": ["a", "b"]}))
+    if summary:
+        (d / "summary.json").write_text(json.dumps(summary))
+    current = tmp_path / "map.json"
+    current.write_text(json.dumps({"scenarios": {"a": {"sha": "old"}, "z": {"sha": "z"}}, "version": 1}))
+    monkeypatch.setattr(nt.covmap, "MAP", current)
+    monkeypatch.setattr(nt.covmap, "MAP_LOCK", tmp_path / ".map.lock")
+    monkeypatch.setattr(nt, "SLOP", tmp_path / "slop")
+    assert nt.apply_map(str(d)) == 0
+    assert want in capsys.readouterr().out
+    got = json.loads(current.read_text())["scenarios"]
+    assert got["a"] == {"sha": "new"} and got["z"] == {"sha": "z"} and ("b" in got) == (summary is None)
+
+
+@pytest.mark.parametrize("mapped", [None, {"a-refresh": False}])
+def test_apply_map_rejects_malformed_map_result(mapped, tmp_path, monkeypatch, capsys):
+    d = tmp_path / "20261201T010000Z-nightly-abcd"
+    d.mkdir()
+    (d / "map.json").write_text(json.dumps({"scenarios": {"a-refresh": {"sha": "new"}}}))
+    (d / "map_result.json").write_text(json.dumps({"mapped": mapped}))
+    current = tmp_path / "map.json"
+    current.write_text(before := json.dumps({"scenarios": {"a-refresh": {"sha": "old"}}}))
+    monkeypatch.setattr(nt.covmap, "MAP", current)
+    monkeypatch.setattr(nt.covmap, "MAP_LOCK", tmp_path / ".map.lock")
+    assert nt.apply_map(str(d)) == 2
+    assert "no map phase result (TypeError: mapped is not a list of names" in capsys.readouterr().out
+    assert current.read_text() == before and not (tmp_path / ".map.lock").exists()
+
+
+WALL_PREV = {"name": "N", "sha": "s", "rows": [
+    _row("all", "a-ui", "FAIL"), _row("all", "c-vol", "SKIP", cut="stopped at the 8 h limit"),
+    _row("all", "d-new", "SKIP", cut="not run: 8 h limit"), _row("all", "b-vol", "FAIL", cut="no re-run: 8 h limit"),
+    _row("map", "a-ui", "SKIP", cut="not run: 8 h limit"), _row("all", "gone", "SKIP", cut="not run: 8 h limit")]}
+
+
+@pytest.mark.parametrize("run,prev,want", [
+    (["a-ui", "b-vol", "c-vol", "d-new", "e-ok"], WALL_PREV, ["c-vol", "d-new", "a-ui", "b-vol", "e-ok"]),
+    (["a-ui", "b-vol", "e-ok"], WALL_PREV, ["a-ui", "b-vol", "e-ok"]),
+    (["a-ui", "d-new"], {**WALL_PREV, "rows": [_row("all", "a-ui", "FAIL")]}, ["a-ui", "d-new"]),
+    (["a-ui", "d-new"], None, ["a-ui", "d-new"]),
+])
+def test_all_order(run, prev, want):
+    assert nt.all_order(run, prev, [], []) == want
+
+
+def test_build_plan_runs_wall_cut_carry_first_on_fallback_nights(monkeypatch):
+    monkeypatch.setattr(nt.covmap, "is_volume", lambda p: False)
+    paths = {n: nt.SLOP / "scenarios" / f"{n}.py" for n in NAMES}
+    plan, _why, notes = nt.build_plan(paths, DOC, ["all"], False, {"x": 3}, prev=WALL_PREV, picked=None,
+                                      fallback="no map", history=[])
+    assert notes["line"].startswith("every scenario (fallback: no map); map cycle")
+    assert plan["all"] == ["c-vol", "d-new", "a-ui", "b-vol", "2026-11-03-os-ping-push",
+                           "2026-11-01-notifications-feed-volume"]
+
+
+A_OK, DEPS = R("all", "a", "OK", {"GET /x": 150}), nt.deps_row("all", "a", "pnpm: boom")
+
+
+@pytest.mark.parametrize("a4, now_a, want_a, green, infra", [
+    *[(nt.cut_row("all", "a", c), A_OK, "FAIL", ["all a", "all b"], []) for c in nt.WALL_CUTS],
+    (DEPS, DEPS, "INFRA", ["all b"], []), (DEPS, A_OK, "INFRA", ["all b"], []), (R("all", "a", "OK"), DEPS, "OK", ["all b"], ["all a"]),
+])
+def test_prev_all_row_from_the_last_nightly_it_ran_in(a4, now_a, want_a, green, infra, tmp_path, monkeypatch):
+    monkeypatch.setattr(nt, "EVIDENCE", tmp_path)
+    _prev_night(tmp_path, "20261101T0100Z", [R("all", "a", "FAIL", {"GET /x": 100}), R("all", "b", "OK")])
+    _prev_night(tmp_path, "20261102T0100Z", [R("all", "a", "OK")], phases=("all",))
+    _prev_night(tmp_path, "20261103T0100Z", [R("all", "a", "OK")], smoke=True)
+    _prev_night(tmp_path, "20261104T0100Z", [a4, R("all", "b", "OK")])
+    _prev_night(tmp_path, "20261105T0100Z", [R("all", "b", "FAIL")])
+    name, rows = nt._prev(tmp_path / "20261106T0100Z-nightly-ab", False, ["all", "volume", "map"])
+    assert name == "20261105T0100Z-nightly-ab" and {(r["scenario"], r["verdict"]) for r in rows} == {("a", want_a), ("b", "FAIL")}
+    c = nt.changes([now_a, R("all", "b", "OK")], rows)
+    p95 = ["all a GET /x: 100 -> 150 ms (+50%)"] if want_a == "FAIL" else []
+    assert (c["newly_green"], c["newly_infra"], c["p95"]) == (green, infra, p95)

@@ -72,6 +72,8 @@ def _is_send(method: str, path: str) -> bool:
     if method == "POST" and (tail.startswith("/chats/") and tail.endswith("/messages")
                              or tail == "/messages/queue"):
         return True
+    if method == "POST" and tail == "/posts":
+        return True
     return method == "PUT" and tail.startswith("/schedules/") and tail.endswith("/publish")
 
 
@@ -96,6 +98,9 @@ class WireOF(VaultOF):
 
     def publish_schedule(self, schedule_id) -> dict:
         return self.wire.hit("publish_schedule", schedule_id)
+
+    def create_post(self, text, **kw) -> dict:
+        return {**self.wire.hit("create_post", "feed"), "rawText": text, "media": []}
 
     def get_user(self, user_id) -> dict:
         return {"id": int(user_id), "subscribedOn": True}

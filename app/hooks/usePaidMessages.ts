@@ -4,6 +4,8 @@
 import { keepPreviousData, useInfiniteQuery } from "@tanstack/react-query";
 
 import { reportQuery, type ReportQueryParams } from "@/hooks/reportQuery";
+import { cellMode } from "@/lib/cellFlag";
+import { type CellCursor, PAID_MESSAGES, pagedAcrossCells } from "@/lib/cellReads";
 import { relay } from "@/lib/relay";
 import { type FanId } from "@/lib/fanId";
 
@@ -49,6 +51,7 @@ export interface PaidMessagesPage {
   rows: PaidMessageRow[];
   next_before_id: number | null;
   next_before_sent_at: string | null;
+  next?: CellCursor | null;
 }
 
 export interface PaidMessagesCursor {
@@ -129,14 +132,17 @@ export function usePaidMessages(params: UsePaidMessagesParams) {
     ],
     enabled,
     initialPageParam: null as PaidMessagesCursor | null,
-    queryFn: ({ pageParam }) =>
-      relay.get<PaidMessagesPage>(
+    queryFn: ({ pageParam }) => cellMode() && !params.account_id
+      ? pagedAcrossCells<PaidMessageRow>("/admin/paid-messages", PAID_MESSAGES,
+        new URLSearchParams(buildPaidMessagesQuery(params, null)), pageParam as CellCursor | null)
+        .then(({ rows, next }) => ({ rows, next, next_before_id: null, next_before_sent_at: null }))
+      : relay.get<PaidMessagesPage>(
         `/admin/paid-messages?${buildPaidMessagesQuery(params, pageParam as PaidMessagesCursor | null)}`,
       ),
-    getNextPageParam: (lastPage): PaidMessagesCursor | undefined =>
-      lastPage.next_before_id != null
+    getNextPageParam: (lastPage): PaidMessagesCursor | CellCursor | undefined =>
+      lastPage.next ?? (lastPage.next_before_id != null
         ? { sent_at: lastPage.next_before_sent_at, id: lastPage.next_before_id }
-        : undefined,
+        : undefined),
     staleTime: 30_000,
     gcTime: 5 * 60 * 1000,
     // Paginated: refetching page 1 after scrolling deep leaves duplicate-row seams.

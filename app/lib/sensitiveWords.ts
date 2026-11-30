@@ -5,6 +5,7 @@ import { useQuery } from "@tanstack/react-query";
 import { useMemo } from "react";
 
 import { relay } from "@/lib/relay";
+import { controlCell } from "@/lib/cellMap";
 
 export const SENSITIVE_WORDS_KEY = ["sensitive-words"] as const;
 export const SENSITIVE_WORD_MAX = 32;
@@ -77,10 +78,9 @@ export function tabOf(word: string): string {
 export function useSensitiveWords(accountId?: string | null) {
   return useQuery({
     queryKey: [...SENSITIVE_WORDS_KEY, accountId ?? null],
-    queryFn: () =>
-      relay.get<{ words: string[] }>(
-        accountId ? `/admin/sensitive-words?account_id=${encodeURIComponent(accountId)}` : "/admin/sensitive-words",
-      ),
+    queryFn: async () => accountId
+      ? relay.get<{ words: string[] }>(`/admin/sensitive-words?account_id=${encodeURIComponent(accountId)}`)
+      : relay.get<{ words: string[] }>("/admin/sensitive-words", { cellId: await controlCell() }),
     staleTime: 60_000,
   });
 }

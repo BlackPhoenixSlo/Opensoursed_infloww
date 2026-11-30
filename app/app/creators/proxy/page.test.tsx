@@ -180,14 +180,14 @@ describe("/creators/proxy", () => {
     expect(bind.getAttribute("title")).toContain(EXTRA_LABEL);
     fireEvent.change(bind, { target: { value: "acc-c" } });
     await waitFor(() =>
-      expect(relayPost).toHaveBeenCalledWith("/admin/proxies/assign", { label: "px-free", account_id: "acc-c" }),
+      expect(relayPost).toHaveBeenCalledWith("/admin/proxies/assign", { label: "px-free", account_id: "acc-c" }, { cellAccountId: "acc-c" }),
     );
 
     const unbind = within(rowOf("px-shared")).getByRole("button", { name: "Unbind Creator A" });
     expect(unbind.getAttribute("title")).toContain(EXTRA_LABEL);
     fireEvent.click(unbind);
     await waitFor(() =>
-      expect(relayPost).toHaveBeenCalledWith("/admin/proxies/px-shared/unbind", { account_id: "acc-a" }),
+      expect(relayPost).toHaveBeenCalledWith("/admin/proxies/px-shared/unbind", { account_id: "acc-a" }, { cellAccountId: "acc-a" }),
     );
 
     const shared = within(rowOf("px-shared")).getByText("shared egress");
@@ -196,7 +196,7 @@ describe("/creators/proxy", () => {
     const test = within(cellOf(rowOf("px-free"), "Actions")).getByRole("button", { name: "Test" });
     expect(test.getAttribute("title")).toContain(EXTRA_LABEL);
     fireEvent.click(test);
-    await waitFor(() => expect(relayPost).toHaveBeenCalledWith("/admin/proxies/px-free/test"));
+    await waitFor(() => expect(relayPost).toHaveBeenCalledWith("/admin/proxies/px-free/test", undefined, { cellId: null }));
 
     const edit = within(cellOf(rowOf("px-free"), "Actions")).getByRole("button", { name: "Edit" });
     expect(edit).toBeDisabled();
@@ -347,7 +347,7 @@ describe("/creators/proxy — Add new proxy", () => {
       expect(relayPost).toHaveBeenCalledWith("/admin/proxies", {
         label: "192.0.2.20:8080", scheme: "socks5", host: "192.0.2.20", port: 8080,
         username: "user-a", password: "pw-a", notes: "",
-      }),
+      }, { cellId: null }),
     );
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
   });
@@ -368,7 +368,7 @@ describe("/creators/proxy — Add new proxy", () => {
     await waitFor(() =>
       expect(relayPost).toHaveBeenCalledWith("/admin/proxies", expect.objectContaining({
         label: "px edited", scheme: "http", host: "192.0.2.21", port: 3128,
-      })),
+      }), { cellId: null }),
     );
   });
 
@@ -385,7 +385,7 @@ describe("/creators/proxy — Add new proxy", () => {
     type(within(m).getByLabelText("IP address"), "192.0.2.40");
     type(within(m).getByLabelText("Port"), "3128");
     fireEvent.click(within(m).getByRole("button", { name: "Add proxy" }));
-    await waitFor(() => expect(relayPost).toHaveBeenCalledWith("/admin/proxies/192.0.2.40%3A3128/test"));
+    await waitFor(() => expect(relayPost).toHaveBeenCalledWith("/admin/proxies/192.0.2.40%3A3128/test", undefined, { cellId: null }));
     await waitFor(() => expect(relayDelete).toHaveBeenCalledWith("/admin/proxies/192.0.2.40%3A3128"));
     const toast = await screen.findByRole("alert");
     expect(toast.textContent).toContain("Proxy check failed: connect timeout");
@@ -406,7 +406,7 @@ describe("/creators/proxy — Add new proxy", () => {
     type(within(m).getByLabelText("Port"), "3128");
     fireEvent.click(within(m).getByRole("button", { name: "Add proxy" }));
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
-    expect(relayPost).toHaveBeenCalledWith("/admin/proxies/192.0.2.41%3A3128/test");
+    expect(relayPost).toHaveBeenCalledWith("/admin/proxies/192.0.2.41%3A3128/test", undefined, { cellId: null });
     expect(relayDelete).not.toHaveBeenCalled();
     expect(screen.queryByRole("alert")).toBeNull();
     expect(screen.getByRole("status").textContent).toContain("Proxy added");
@@ -500,7 +500,7 @@ describe("/creators/proxy — Add new proxy", () => {
     fireEvent.change(within(m).getByLabelText("Scheme"), { target: { value: "https" } });
     fireEvent.click(within(m).getByRole("button", { name: "Add all" }));
     await waitFor(() => expect(within(m).getByText(/Added 1/)).toBeInTheDocument());
-    expect(relayPost).toHaveBeenCalledWith("/admin/proxies/bulk", { text, scheme: "https" });
+    expect(relayPost).toHaveBeenCalledWith("/admin/proxies/bulk", { text, scheme: "https" }, { cellId: null });
     expect(within(m).getByText(/Line 2: unrecognised format/)).toBeInTheDocument();
     expect(screen.getByRole("dialog", { name: "Add new proxy" })).toBeInTheDocument();
   });
@@ -567,7 +567,7 @@ describe("/creators/proxy — Creator egress", () => {
     const test = within(cellOf(rowOf("Creator A", t), "Action")).getByRole("button", { name: "Test" });
     expect(test).toBeEnabled();
     fireEvent.click(test);
-    await waitFor(() => expect(relayPost).toHaveBeenCalledWith("/admin/proxies/px-a/test"));
+    await waitFor(() => expect(relayPost).toHaveBeenCalledWith("/admin/proxies/px-a/test", undefined, { cellId: null }));
     await waitFor(() =>
       expect(within(cellOf(rowOf("Creator A", t), "Egress")).getByText("198.51.100.9")).toBeInTheDocument(),
     );

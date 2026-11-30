@@ -100,7 +100,7 @@ SWITCHES: tuple[Switch, ...] = (
     Switch("LEAK_TRACKER_SITE_LINK", "Leak tracker per-Creator contact page",
            "On: the removal offer's Contact button opens the removal service's page for that Creator. "
            "Off: it opens the service's general contact page.",
-           "bool", False, _truthy, "leak_tracker_api.site_link_on"),
+           "bool", True, _not_off, "leak_tracker_api.site_link_on"),
 )
 BY_NAME: dict[str, Switch] = {s.env: s for s in SWITCHES}
 
@@ -165,7 +165,7 @@ def coerce(sw: Switch, v: Any) -> Any:
         if not isinstance(v, bool):
             raise ValueError(f"{sw.env} is on/off: send true or false")
         if v and sw.off_only:
-            raise ValueError(f"{sw.env} turns on only from the server's env; here it can only be forced off")
+            raise ValueError(f"{sw.env} can only be forced off here. Configure its default in the server's env.")
         return v
     if isinstance(v, bool) or not isinstance(v, (int, float)) \
             or (isinstance(v, float) and not math.isfinite(v)) or int(v) != v:

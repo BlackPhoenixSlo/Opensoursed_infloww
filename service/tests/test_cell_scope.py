@@ -218,16 +218,17 @@ def _problems(doc, scope, kinds, page=None):
     return feat.check(doc, scope, feat.sha256(feat.SCOPE), kinds, page)
 
 
-def case_feature_table_is_green_signed_and_its_page_is_current():
+def case_feature_table_is_green_and_its_page_is_current():
     rc, log = _run("--features", "--check")
     assert rc == 0, f"feature table drifted; rerun scripts/cell_scope_scan.py --features:\n{log[-3000:]}"
     doc, scope, kinds = _features()
-    assert doc["signed"]["sha256"] == feat.table_sha256(doc) and set(doc) == feat.DOC_KEYS
+    assert set(doc) == feat.DOC_KEYS
+    assert doc["signed"] is None or doc["signed"]["sha256"] == feat.table_sha256(doc)
     assert _problems(doc, scope, kinds, feat.PAGE.read_text()) == []
     assert 40 <= len(doc["features"]) <= 60, len(doc["features"])
     page = feat.PAGE.read_text()
     assert page.index("## Switched off") < page.index("## Works with a gap") < page.index("## Works as today")
-    assert f"Signed by {doc['signed']['by']}" in page
+    assert (f"Signed by {doc['signed']['by']}" if doc["signed"] else "Draft. Not signed yet.") in page
 
 
 def case_every_route_job_and_send_kind_sits_in_exactly_one_feature():
@@ -259,7 +260,7 @@ def case_every_route_job_and_send_kind_sits_in_exactly_one_feature():
 
 def case_no_feature_is_better_than_its_worst_member_and_the_scope_hash_is_current():
     doc, scope, kinds = _features()
-    for member, kind, low in (("GET /docs", "routes", "off"), ("GET /admin/accounts", "routes", "partial"),
+    for member, kind, low in (("GET /admin/s4s/discover", "routes", "off"), ("GET /admin/accounts", "routes", "partial"),
                               ("autoreply", "send_kinds", "off")):
         bad = json.loads(json.dumps(doc))
         home = _home(doc, kind, member)
@@ -267,8 +268,8 @@ def case_no_feature_is_better_than_its_worst_member_and_the_scope_hash_is_curren
         assert any(p.startswith(f"better than worst member: {home!r} says works")
                    and p.endswith(f"is {low}") for p in _problems(bad, scope, kinds)), home
     over_off = json.loads(json.dumps(doc))
-    over_off["features"]["API docs pages"]["state"] = "partial"
-    assert any("'API docs pages' says partial" in p for p in _problems(over_off, scope, kinds))
+    over_off["features"]["Copy or import saved replies"]["state"] = "partial"
+    assert any("'Copy or import saved replies' says partial" in p for p in _problems(over_off, scope, kinds))
     kind_only = json.loads(json.dumps(doc))
     kind_only["features"][_home(doc, "send_kinds", "nudge")]["send_kinds"].remove("nudge")
     kind_only["features"]["Auto clock-out"] = {"state": "works", "why": "x", "routes": [], "jobs": [],
@@ -279,6 +280,20 @@ def case_no_feature_is_better_than_its_worst_member_and_the_scope_hash_is_curren
     assert any(p.startswith("stale: scope_sha256") for p in _problems(stale, scope, kinds))
     page = feat.PAGE.read_text().replace("Translate", "Translation")
     assert any(p.startswith("stale: docs/cell-mode/release-1-features.md") for p in _problems(doc, scope, kinds, page))
+
+
+def case_ledger_calls_keep_their_feature_off():
+    doc, scope, kinds = _features()
+    assert doc["features"][feat.UNROUTED] == {**doc["features"][feat.UNROUTED], "state": "works", "calls": []}
+    owned = {n: f["calls"] for n, f in doc["features"].items() if f.get("calls")}
+    assert owned and owned == {n: c for n, c in feat.ledger_calls().items() if c}
+    name = next(iter(owned))
+    early = json.loads(json.dumps(doc))
+    early["features"][name]["state"] = "works"
+    assert any(p.startswith(f"works with unrouted calls: {name!r}") for p in _problems(early, scope, kinds))
+    drift = json.loads(json.dumps(doc))
+    drift["features"][name]["calls"] = drift["features"][name]["calls"][1:]
+    assert any(p.startswith(f"stale: {name!r} calls differ") for p in _problems(drift, scope, kinds))
 
 
 def case_draft_states_name_what_release_1_switches_off():
@@ -294,7 +309,8 @@ def case_draft_states_name_what_release_1_switches_off():
     kept = {"GET /admin/accounts", "GET /admin/chats/recent", "GET /admin/screens/inbox"}
     assert kept <= set(fanin_reads) and len(fanin_reads) >= 9
     for r in fanin_reads:
-        assert (state("routes", r) == "partial") if r in kept else (state("routes", r) == "off"), r
+        assert state("routes", r) == "partial", r
+        assert (scope["routes"][r]["partial"] == "mark") == (r in kept), r
     assert state("routes", "GET /admin/shifts/timesheet") == "partial"
     assert f["Auto clock-out"]["state"] == "off"
     assert {k for k in kinds if state("send_kinds", k) == "off"} == {

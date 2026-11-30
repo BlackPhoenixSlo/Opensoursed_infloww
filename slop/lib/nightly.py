@@ -1,13 +1,17 @@
 from __future__ import annotations
 
 import argparse
+import contextlib
 import datetime
 import hashlib
+import itertools
 import json
+import math
 import os
 import secrets
 import shutil
 import signal
+import statistics
 import subprocess
 import sys
 import threading
@@ -16,34 +20,35 @@ import traceback
 from collections import deque
 from pathlib import Path
 
-from slop.lib import covmap, gate, phases, procs, selection
+from slop.lib import covmap, cpu_top, gate, phases, procs, selection
 from slop.lib.identity import GATE_ENV, LOCK_SHA
-from slop.lib.latency_acceptance import volume_knobs
+from slop.lib.nightly_report import (ALL_SOURCES, CUT_APP_DEPS, CUT_MAP_BUDGET, CUT_NOT_RUN, CUT_STOPPED, HEAVY_K,
+                                     HEAVY_MIN_S, KNOBS, MAP_BUDGET_S, NOT_STARTED, P95_MOVE, VOLUME_PER_NIGHT, WALL_CUTS,
+                                     _plan_text, all_skipped, digest, effective_knobs, exit_code, plan_notes,
+                                     recorded_knobs, stop_md)
 from slop.lib.procs import kill_tree, stop_child
 from slop.lib.report import EVIDENCE, parse_folder_line, write_atomic
 
+HEAVY_N, HEAVY_PER_NIGHT = 10, 3
+CUT_NO_RERUN = "no re-run: 8 h limit"
 SLOP = Path(__file__).resolve().parents[1]
 RUN, APP = SLOP / "run", SLOP.parent / "app"
-PHASES = ("volume", "all", "map")  # volume first: exclusive runs queue least before the day's sessions
-VOLUME_PER_NIGHT = 3
+PHASES = ("volume", "map", "all")  # volume first: exclusive runs queue least before the day's sessions
 PREV_LOOKBACK = 40  # 57 volume scenarios / 3 per night = 19 nights
-KNOBS = {"all": [], "volume": ["--scale=medium", "--users=120", "--no-ui"], "map": ["--map"]}
 SMOKE = {"all": ("2026-11-03-os-ping-push", "2026-10-23-inbox-unread-fan-burst"),
          "volume": ("2026-11-01-notifications-feed-volume",)}
 MAP_PER_NIGHT = 10  # the laptop is never free overnight; the map refreshes over nights
-P95_MOVE = 0.20
 COV_RED = "RED (coverage)"
 GREEN, RED = ("OK", "FLAKY", COV_RED), ("FAIL",)
-FULL_TABLE_MAX = 10
 INSTALL_TIMEOUT_S = 1200
 GATE_PY = gate.GATE
 CHILD_LOCK_WAIT_S = "7200"
 GATE_INFRA = 75
+CPU_EVERY_S = 300
+HEARTBEAT_S = 600
 INSTALL_DEADLINE_S = int(CHILD_LOCK_WAIT_S) + INSTALL_TIMEOUT_S
 WALL_S = 8 * 3600  # the night ends within 8 h; the running child is stopped
 LAST_START_S = 30 * 60  # the longest scenario takes ~27 min
-CUT_NOT_RUN, CUT_STOPPED, CUT_NO_RERUN = "not run: 8 h limit", "stopped at the 8 h limit", "no re-run: 8 h limit"
-
 
 
 def map_rule(ages: dict[str, int | None], picked: int, due: int) -> str:
@@ -71,44 +76,109 @@ def map_pick(names: list[str], mapped: dict, ages: dict[str, int | None],
     return sorted(due, key=key)[:k], len(due)
 
 
-ALL_SOURCES = ("changed", "carry-over", "unmapped", "canary")
 NIGHTLY_TIERS = ("own", "flow")
+ALL_CADENCE = 7
 
 
-def plan_notes(line: str, why: dict | None = None, left_out: int = 0, wide: int | None = None,
-               volume_carry: list[str] | None = None) -> dict:
-    return {"line": line, "why": why or {}, "left_out": left_out, "wide": wide, "volume_carry": volume_carry or []}
+def unmapped(names: list[str], mapped: dict) -> list[str]:
+    return [n for n in names if not (mapped.get(n) or {}).get("sha")]
+
+
+def newest(history: list[tuple[str, list[dict]]], counts=lambda r: True) -> dict[str, tuple[int, str, dict]]:
+    out: dict[str, tuple[int, str, dict]] = {}
+    for i, (night, rows) in enumerate(history, 1):
+        for r in rows:
+            if r.get("phase") == "all" and counts(r):
+                out.setdefault(r["scenario"], (i, night, r))
+    return out
+
+
+def result_ages(history: list[tuple[str, list[dict]]]) -> dict[str, int]:
+    return {n: v[0] for n, v in newest(history, lambda r: r.get("verdict") in GREEN + RED).items()}
+
+
+def attempt_ages(history: list[tuple[str, list[dict]]]) -> dict[str, int]:
+    return {n: v[0] for n, v in newest(history, lambda r: r.get("cut") not in NOT_STARTED).items()}
+
+
+def overdue(names: list[str], history: list[tuple[str, list[dict]]], k: int = ALL_CADENCE - 1) -> list[str]:
+    if len(history) < k:
+        return []
+    ages = result_ages(history[:k])
+    return [n for n in names if n not in ages]
+
+
+def cadence_note(n: int, history: list[tuple[str, list[dict]]], k: int = ALL_CADENCE - 1) -> str:
+    if len(history) >= k:
+        d = history[k - 1][0]
+        window = f"window since {d[:4]}-{d[4:6]}-{d[6:8]}"
+    else:
+        window = f"window not full: {len(history)} of {k} earlier finished nightlies on disk, no overdue yet"
+    return (f"map cycle >= {-(-n // MAP_PER_NIGHT)} nights; every scenario within {k + 1} finished nightlies"
+            f" while each night has room for its front group ({window})")
+
+
+def changed_src(rs: list[tuple[str, str]]) -> str:
+    return f"changed ({selection.tier(rs)}: {rs[0][1][:120]})"
+
+
+def heavy_why(hp: dict, n: str, picked: dict | None) -> list[tuple[str, str]]:
+    if hp["off"]:
+        return [("rotation", "heavy rotation off")]
+    age = hp["overdue"].get(n)
+    return (([("rotation", "heavy rotation")] if n in hp["today"] else [])
+            + ([("carry-over", f"carry-over (heavy, {hp['carry'][n]})")] if n in hp["carry"] else [])
+            + ([("changed", changed_src(picked[n]))] if n in hp["changed"] else [])
+            + ([("overdue", f"overdue (heavy: {f'last result {age} nightlies ago' if age else 'no result in lookback'})")]
+               if n in hp["overdue"] else []))
 
 
 def all_plan(names: list[str], mapped: dict, prev: dict | None, picked: dict | None,
-             fallback: str | None) -> tuple[list[str], dict]:
-    if fallback or prev is None or picked is None:
-        why = fallback or ("no previous nightly" if prev is None else "no pick")
-        return list(names), plan_notes(f"every scenario (fallback: {why})")
-    have, why = set(names), {}
+             fallback: str | None, late: list[str], cadence: str, hp: dict | None = None) -> tuple[list[str], dict]:
+    have, why, kinds = set(names), {}, {}
 
-    def add(n: str, src: str) -> None:
-        if n in have and src not in why.setdefault(n, []):
-            why[n].append(src)
-    for n in SMOKE["all"]:
-        add(n, "canary")
-    for r in prev.get("rows") or []:
-        if r.get("phase") == "all" and r.get("verdict") != "OK":
-            add(r["scenario"], f"carry-over ({r['phase']} {r['verdict']}" + (f": {r['cut']}" if r.get("cut") else "") + ")")
-    for n, rs in picked.items():
-        if selection.tier(rs) in NIGHTLY_TIERS:
-            add(n, f"changed ({selection.tier(rs)}: {rs[0][1][:120]})")
-    for n in names:
-        if n not in mapped:
-            add(n, "unmapped")
-    why = {n: v for n, v in why.items() if v}
-    run = [n for n in names if n in why]
-    n_src = {k: sum(any(s.startswith(k) for s in why[n]) for n in run) for k in ALL_SOURCES}
+    def add(n: str, kind: str, src: str | None = None) -> None:
+        if n in have and kind not in kinds.setdefault(n, set()):
+            kinds[n].add(kind)
+            why.setdefault(n, []).append(src or kind)
+    fall = fallback or ("no previous nightly" if prev is None else "no pick" if picked is None else None)
+    if not fall:
+        for n in SMOKE["all"]:
+            add(n, "canary")
+        for r in prev.get("rows") or []:
+            if r.get("phase") == "all" and r.get("verdict") != "OK":
+                add(r["scenario"], "carry-over", f"carry-over ({r['phase']} {r['verdict']}" + (f": {r['cut']}" if r.get("cut") else "") + ")")
+        for n, rs in picked.items():
+            if selection.tier(rs) in NIGHTLY_TIERS:
+                add(n, "changed", changed_src(rs))
+    for n in unmapped(names, mapped):
+        add(n, "unmapped")
+    base = set(why) | set(late)
+    for n in sorted((hp or {}).get("set", ())):
+        for kind, src in heavy_why(hp, n, picked):
+            add(n, kind, src)
+    for n in late:
+        add(n, "overdue")
+    rest = {r["scenario"] for r in hp["resting"]} if hp else set()
+    run = [n for n in names if (fall or n in why) and n not in rest]
+    tail = f"; heavy rotation: {len(rest)} resting, {0 if fall else len(set(run) - base)} added" if hp else ""
+    if fall:
+        line = f"every scenario{f' but {len(rest)} resting heavies' if rest else ''} (fallback: {fall}); {cadence}"
+        return run, plan_notes(line + tail, {n: why[n] for n in run if n in why}, len(rest))
+    n_src = {k: sum(k in kinds[n] for n in run) for k in ALL_SOURCES}
     wide = sum(n in have and n not in why for n, rs in picked.items() if selection.tier(rs) not in NIGHTLY_TIERS)
     line = (f"relevant only since nightly {prev['name']} @ {prev['sha']}: {len(run)} of {len(names)} ("
             + ", ".join(f"{k} {v}" for k, v in n_src.items()) + f"); {len(names) - len(run)} left out as unaffected"
-            + f" ({wide} of them shared/layout picks only)")
+            + f" ({wide} of them shared/layout picks only); {cadence}{tail}")
     return run, plan_notes(line, {n: why[n] for n in run}, len(names) - len(run), wide)
+
+
+def all_order(run: list[str], prev: dict | None, late: list[str],
+              history: list[tuple[str, list[dict]]]) -> list[str]:
+    cut = {r["scenario"] for r in (prev or {}).get("rows") or [] if r.get("phase") == "all" and r.get("cut") in WALL_CUTS}
+    first, ages, pos = cut | set(late), attempt_ages(history), {n: i for i, n in enumerate(run)}
+    front = sorted((n for n in run if n in first), key=lambda n: (n in ages, -ages.get(n, 0), pos[n]))
+    return front + [n for n in run if n not in first]
 
 
 def volume_slice(names: list[str], day: int, k: int = VOLUME_PER_NIGHT) -> list[str]:
@@ -117,6 +187,51 @@ def volume_slice(names: list[str], day: int, k: int = VOLUME_PER_NIGHT) -> list[
         return names
     start = (day * k) % len(names)
     return [names[(start + i) % len(names)] for i in range(k)]
+
+
+def attempt_seconds(row: dict) -> float | None:
+    secs, wait = row.get("seconds"), row.get("gate_wait_s")
+    rerun_ran = "rerun_verdict" in row and row.get("rerun_cut") not in NOT_STARTED
+    if (row.get("verdict") == "INFRA" or row.get("cut") in {*WALL_CUTS, *NOT_STARTED}
+            or row.get("rerun_cut") not in (None, *NOT_STARTED) or not isinstance(secs, (int, float))):
+        return None
+    try:
+        out = (float(secs) - float(wait if isinstance(wait, (int, float)) else 0)) / (2 if rerun_ran else 1)
+    except OverflowError:
+        return None
+    return out if 0 <= out <= WALL_S else None
+
+
+def heavy_set(history: list[tuple[str, list[dict]]], names: list[str], n: int = HEAVY_N,
+              floor_s: float = HEAVY_MIN_S, k: int = HEAVY_K) -> dict[str, float]:
+    keep, got = set(names) - set(SMOKE["all"]), {}
+    for _night, rows in history:
+        for r in rows:
+            if r.get("phase") == "all" and r["scenario"] in keep and (sec := attempt_seconds(r)) is not None:
+                got.setdefault(r["scenario"], []).append(sec)
+    med = {x: statistics.median(v[:k]) for x, v in got.items()}
+    return {x: round(med[x], 1) for x in sorted((x for x in med if med[x] >= floor_s), key=lambda x: (-med[x], x))[:n]}
+
+
+def heavy_plan(heavy: dict[str, float], history: list[tuple[str, list[dict]]], day: int, picked: dict | None,
+               *, fallback: str | None = None, unmapped_names: list[str] = ()) -> dict:
+    names = sorted(heavy)
+    cadence = -(-len(names) // HEAVY_PER_NIGHT)
+    off = None if picked is not None else fallback or "no pick"
+    last = newest(history)
+    carry = {n: last[n][2]["verdict"] if n in last else "no row"
+             for n in names if n not in last or last[n][2]["verdict"] != "OK"}
+    changed = [n for n in names if n in (picked or {}) and selection.tier(picked[n]) in NIGHTLY_TIERS]
+    ages = result_ages(history)
+    late = {n: ages.get(n) for n in overdue(names, history, cadence - 1)} if cadence > 1 else {}
+    today = volume_slice(names, day, HEAVY_PER_NIGHT)
+    no_map = [n for n in names if n in set(unmapped_names)]
+    forced = {*today, *carry, *changed, *late, *no_map}
+    resting = [] if off else [{"scenario": n, "verdict": last[n][2]["verdict"], "nightly": last[n][1], "age": last[n][0]}
+                              for n in names if n not in forced]
+    front = [*late, *(n for n in carry if n in last and last[n][2].get("cut") in WALL_CUTS)]
+    return {"set": dict(heavy), "per_night": HEAVY_PER_NIGHT, "cadence": cadence, "today": today, "carry": carry,
+            "changed": changed, "overdue": late, "unmapped": no_map, "resting": resting, "off": off, "front": front}
 
 
 def volume_carry(prev: dict | None, volume: list[str]) -> list[str]:
@@ -128,24 +243,29 @@ def volume_carry(prev: dict | None, volume: list[str]) -> list[str]:
 def build_plan(paths: dict[str, Path], doc: dict, phases: list[str], smoke: bool, ages: dict[str, int | None],
                day: int = 0, *, prev: dict | None = None, picked: dict | None = None,
                fallback: str | None = None, tried: dict[str, int] | None = None,
-               vol_prev: dict | None = None) -> tuple[dict[str, list[str]], str, dict]:
+               vol_prev: dict | None = None,
+               history: list[tuple[str, list[dict]]]) -> tuple[dict[str, list[str]], str, dict]:
     names = list(paths)
     mapped = doc.get("scenarios", {})
-    unmapped = [n for n in names if n not in mapped]
     to_map, due = map_pick(names, mapped, ages, tried=tried)
     why = map_rule(ages, len(to_map), due)
     if smoke:
         plan = {"all": [n for n in SMOKE["all"] if n in names],
-                "volume": [n for n in SMOKE["volume"] if n in names], "map": unmapped}
+                "volume": [n for n in SMOKE["volume"] if n in names], "map": unmapped(names, mapped)}
         why = f"smoke: unmapped only (rule: {why})"
         notes = plan_notes("smoke set")
     else:
-        run, notes = all_plan(names, mapped, prev, picked, fallback)
+        late = overdue(names, history)
+        heavy = heavy_set(history, names)
+        hp = heavy_plan(heavy, history, day, picked, fallback=fallback, unmapped_names=unmapped(names, mapped)) if heavy else None
+        run, notes = all_plan(names, mapped, prev, picked, fallback, late, cadence_note(len(names), history), hp)
+        if hp:
+            notes = {**notes, "heavy": hp}
         vol = [n for n in names if covmap.is_volume(paths[n])]
         today = volume_slice(vol, day)
         carry = [n for n in volume_carry(vol_prev, vol) if n not in today]
         notes = {**notes, "volume_carry": carry}
-        plan = {"all": run, "volume": today + carry, "map": to_map}
+        plan = {"all": all_order(run, prev, [*late, *(hp["front"] if hp else [])], history), "volume": today + carry, "map": to_map}
     return {p: plan[p] for p in PHASES if p in phases}, why, notes
 
 
@@ -178,6 +298,7 @@ def settle(first: str, rerun: str | None) -> str:
 def merge_rerun(first: dict, again: dict) -> dict:
     return {**first, "verdict": settle(first["verdict"], again["verdict"]), "first_verdict": first["verdict"],
             "rerun_verdict": again["verdict"], "rerun_folder": again["folder"],
+            **({"rerun_cut": again["cut"]} if again.get("cut") else {}),
             "failed": again["failed"] or first["failed"], "infra": again["infra"],
             "p95": again["p95"] or first["p95"], "seconds": round(first["seconds"] + again["seconds"], 1),
             "gate_wait_s": phases.add(first.get("gate_wait_s"), again.get("gate_wait_s")),
@@ -189,12 +310,8 @@ def cut_row(phase: str, name: str, why: str = CUT_NOT_RUN) -> dict:
     return {**row_of(phase, name, None, 0, 0), "verdict": "SKIP", "untimed": [], "cut": why}
 
 
-def all_skipped(verdicts: list[str]) -> bool:
-    return all(v == "SKIP" for v in verdicts)
-
-
-def exit_code(verdicts: list[str], infra: bool = False) -> int:
-    return 3 if infra or "INFRA" in verdicts or all_skipped(verdicts) else 1 if "FAIL" in verdicts else 0
+def deps_row(phase: str, name: str, err: str) -> dict:
+    return {**cut_row(phase, name, CUT_APP_DEPS), "verdict": "INFRA", "infra": err}
 
 
 def headline(stamp: str, verdicts: list[str], infra: bool = False) -> str:
@@ -236,14 +353,6 @@ def merge_map(cur: dict, got: dict, names: list[str]) -> tuple[dict, list[str], 
     return {**cur, "scenarios": sc}, replaced, added, [n for n in names if n not in new]
 
 
-def effective_knobs(phase, name):
-    return volume_knobs(name, KNOBS[phase]) if phase == 'volume' else list(KNOBS[phase])
-
-
-def recorded_knobs(row):
-    return row.get('knobs', KNOBS[row['phase']])
-
-
 def changes(rows: list[dict], prev: list[dict] | None) -> dict:
     if prev is None:
         return {"newly_red": [], "newly_infra": [], "newly_green": [], "p95": [], "load_changed": [], "first": True}
@@ -260,99 +369,27 @@ def changes(rows: list[dict], prev: list[dict] | None) -> dict:
             infra.append(f"{k[0]} {k[1]}")
         if r["verdict"] in GREEN and b is not None and b["verdict"] in RED:
             green.append(f"{k[0]} {k[1]}")
-        for key, now in (r.get("p95") or {}).items():
-            last = ((b or {}).get("p95") or {}).get(key)
-            if now is not None and last and abs(now - last) / last > P95_MOVE:
-                p95.append(f"{k[0]} {k[1]} {key}: {last} -> {now} ms ({(now - last) / last:+.0%})")
+        for key, now in _p95(r).items():
+            last = _p95(b).get(key)
+            cur, base = _ms(now), _ms(last)
+            if cur is not None and base and abs(cur - base) / base > P95_MOVE:
+                p95.append(f"{k[0]} {k[1]} {key}: {last} -> {now} ms ({(cur - base) / base:+.0%})")
     return {"newly_red": red, "newly_infra": infra, "newly_green": green, "p95": p95, "load_changed": load_changed, "first": False}
 
 
-def _cell(r: dict) -> str:
-    bits = []
-    if r.get("failed"):
-        f = r["failed"]
-        bits.append("; ".join(x[:90] for x in f[:3]) + (f" (+{len(f) - 3} more)" if len(f) > 3 else ""))
-    if r.get("infra"):
-        bits.append(f"infra: {r['infra'][:200]}")
-    if r.get("cut"):
-        bits.append(r["cut"])
-    return " · ".join(bits).replace("|", "/")
+def _p95(r: dict | None) -> dict:
+    p = (r or {}).get("p95")
+    return p if isinstance(p, dict) else {}
 
 
-def _folders(r: dict) -> str:
-    if "rerun_verdict" in r:
-        return f"{r['folder'] or '-'} -> re-run {r['rerun_folder'] or '-'}"
-    return r["folder"] or "-"
-
-
-def _phase_totals(rows: list[dict], gate_s: float) -> str:
-    attempts = sum(2 if "rerun_verdict" in r else 1 for r in rows)
-    untimed = [x for r in rows for x in r["untimed"]]
-    tot = {k: sum((r["run_phases"] or {}).get(k) or 0 for r in rows) for k in phases.KEYS}
-    run_s = sum(tot.values())
-    share = f"{100 * tot['seeding_s'] / run_s:.1f}%" if run_s else "-"
-    return (f"run phases ({attempts - len(untimed)} of {attempts} attempts timed): "
-            + " · ".join(f"{k[:-2]} {tot[k]:.0f}s" for k in phases.KEYS)
-            + f"; seeding {share} of {run_s:.0f}s measured run seconds; untimed "
-            + (f"{len(untimed)} attempts, {sum(untimed):.0f}s wall (no run phases)" if untimed else "none")
-            + f"; gate wait {gate_s:.0f}s")
-
-
-def digest(s: dict) -> str:
-    v = [r["verdict"] for r in s["rows"]]
-    out = [s["headline"],
-           f"sha {s['sha']}{' (smoke)' if s['smoke'] else ''} · {s['started']} -> {s['ended']} · "
-           f"load {s['load_start']:.1f} -> {s['load_end']:.1f} ({s['cores']} cores)",
-           "walls: " + " · ".join(f"{p} {w['wall_s']:.0f}s" for p, w in s["phases"].items()),
-           f"exit {exit_code(v, bool(s.get('infra')))} (0 OK/FLAKY, 1 FAIL, 3 INFRA, all SKIP or no work); counts ok/flaky/fail/infra/skip"]
-    if s.get("deps"):
-        out.append(f"app deps: {s['deps']}")
-    if s.get("all_plan"):
-        a = s["all_plan"]
-        out.append(f"all plan: {a['line']}")
-        for k in ALL_SOURCES:
-            hit = [n for n, srcs in a["why"].items() if any(x.startswith(k) for x in srcs)]
-            if hit:
-                out.append(f"- {k} ({len(hit)}): " + ", ".join(hit[:20]) + (f" (+{len(hit) - 20} more)" if len(hit) > 20 else ""))
-    cut = [r for r in s["rows"] if r.get("cut") in (CUT_NOT_RUN, CUT_STOPPED)]
-    if cut:
-        out.append(f"8 h limit: {len(cut)} scenarios not run or stopped (the next night runs them)")
-    waits = [(r["gate_wait_s"], r["scenario"]) for r in s["rows"] if r.get("gate_wait_s")]
-    if waits:
-        out.append(f"gate wait: {sum(w for w, _ in waits):.0f}s total, max {max(waits)[0]:.0f}s ({max(waits)[1]})")
-    if s["rows"]:
-        out.append(_phase_totals(s["rows"], sum(w for w, _ in waits)))
-    for p in s["phases"]:
-        rows = [r for r in s["rows"] if r["phase"] == p]
-        ok = [r for r in rows if r["verdict"] == "OK"]
-        show = rows if len(rows) <= FULL_TABLE_MAX else [r for r in rows if r["verdict"] != "OK"]
-        out += ["", f"## {p}: {len(ok)} OK of {len(rows)} (effective knobs per row)"]
-        if show:
-            out += ["| scenario | knobs | verdict | s | folder | failed / infra |", "|---|---|---|---|---|---|"]
-            out += [f"| {r['scenario']} | {' '.join(recorded_knobs(r)) or 'small, UI on'} | {r['verdict']} | {r['seconds']:.0f} | {_folders(r)} | {_cell(r)} |"
-                    for r in show]
-        if len(show) < len(rows):
-            out.append(f"{len(ok)} OK rows not listed (folders: summary.json `rows`)")
-    c = s["changes"]
-    out += ["", f"## changes vs previous nightly {s.get('prev') or '(none)'}"]
-    if not c["first"]:
-        out += [f"- newly red: {', '.join(c['newly_red']) or 'none'}",
-                f"- newly infra: {', '.join(c['newly_infra']) or 'none'}",
-                f"- newly green: {', '.join(c['newly_green']) or 'none'}",
-                f"- p95 moved > {P95_MOVE:.0%}:" + ("" if c["p95"] else " none")]
-        out += [f"- load changed: {x}" for x in c.get("load_changed", [])]
-        out += [f"  - {x}" for x in c["p95"][:15]] + ([f"  - (+{len(c['p95']) - 15} more)"] if len(c["p95"]) > 15 else [])
-    if s.get("map"):
-        m = s["map"]
-        out += ["", "## map", f"- rule: {m['rule']}"]
-        if m.get("map_error"):
-            out += [f"- INFRA: {m['map_error']}", "- entries refreshed: n/a"]
-        else:
-            out += [f"- entries refreshed: {len(m['mapped'])} -> map.json here; slop/map.json {m['restored']}; "
-                    "ship: `slop/run nightly --apply-map=<this folder>` on a branch from origin/main",
-                    f"- unmapped left: {', '.join(m['unmapped_left']) or 'none'}"]
-    return "\n".join(out) + "\n"
-
+def _ms(v) -> float | None:
+    if isinstance(v, bool) or not isinstance(v, (int, float)):
+        return None
+    try:
+        f = float(v)
+    except OverflowError:
+        return None
+    return f if math.isfinite(f) else None
 
 
 def row_of(phase: str, name: str, folder: Path | None, seconds: float, code: int, tail: str = "",
@@ -402,19 +439,23 @@ class Night:
     def __init__(self, out: Path, tee: bool):
         self.out, self.log, self.proc = out, open(out / "run.log", "a") if tee else None, None
         self.t0, self.walled = time.time(), False
+        self.cpu_waits, self.cpu_at = [], None
+        self._say_lock, self._mark_lock = threading.Lock(), threading.Lock()
         self.status = {"pid": os.getpid(), "pid_lstart": procs.lstart(os.getpid()) or "", "phase": None, "scenario": None, "done": 0, "total": 0,
                        "started": time.strftime("%Y-%m-%dT%H:%M:%S%z"), "updated": None}
 
     def say(self, *lines: str) -> None:
-        for ln in lines:
-            print(ln, flush=True)
-            if self.log:
-                self.log.write(ln + "\n")
-                self.log.flush()
+        with self._say_lock:
+            for ln in lines:
+                print(ln, flush=True)
+                if self.log:
+                    self.log.write(ln + "\n")
+                    self.log.flush()
 
     def mark(self, **kw) -> None:
-        self.status.update(kw, updated=time.strftime("%Y-%m-%dT%H:%M:%S%z"))
-        write_atomic(self.out / "status.json", json.dumps(self.status, indent=1) + "\n")
+        with self._mark_lock:
+            self.status.update(kw, updated=time.strftime("%Y-%m-%dT%H:%M:%S%z"))
+            write_atomic(self.out / "status.json", json.dumps(self.status, indent=1) + "\n")
 
     def stream(self, cmd: list[str], cwd: Path, env: dict | None = None,
                timeout: float | None = None) -> tuple[int, Path | None, str, bool, str]:
@@ -425,6 +466,7 @@ class Night:
         timer = threading.Timer(timeout, lambda: (fired.set(), kill_tree(p))) if timeout else None
         if timer:
             timer.start()
+        stop_beat = self.heartbeat(p, fired)
         try:
             for line in p.stdout:
                 line = line.rstrip("\n")
@@ -432,14 +474,63 @@ class Night:
                 folder = parse_folder_line(line) or folder
                 if line.startswith("INFRA: "):
                     gate_line = line.strip()
+                if (w := cpu_top.admission_wait(line)) is not None:
+                    self.cpu_probe(*w)
                 if line.strip():
                     last.append(line.strip())
             code = p.wait()
         finally:
             if timer:
                 timer.cancel()
+            killed = fired.is_set()
+            stop_beat()
         self.proc = None
-        return code, folder, " | ".join(last)[:400], fired.is_set(), gate_line
+        return code, folder, " | ".join(last)[:400], killed, gate_line
+
+    def heartbeat(self, p: subprocess.Popen, fired: threading.Event):
+        stop, start = threading.Event(), time.monotonic()
+
+        def beat():
+            failed = False
+            while (not stop.wait(HEARTBEAT_S - (time.monotonic() - start) % HEARTBEAT_S)
+                   and p.poll() is None and not fired.is_set() and not self.walled):
+                try:
+                    self.mark()
+                except Exception as e:
+                    if not failed:
+                        failed = True
+                        with contextlib.suppress(Exception):
+                            self.say(f"slop: nightly heartbeat write failed: {cpu_top.err(e)}")
+        try:
+            t = threading.Thread(target=beat, daemon=True)
+            t.start()
+        except Exception as e:
+            self.say(f"slop: nightly heartbeat off: {cpu_top.err(e)}")
+            return lambda: None
+        return stop.set
+
+    def cpu_probe(self, waited_s: int, reason: str) -> None:
+        if self.cpu_at is not None and time.monotonic() - self.cpu_at < CPU_EVERY_S:
+            return
+        self.cpu_at = time.monotonic()
+        at_run = " ".join(str(x) for x in (self.status["phase"], self.status["scenario"]) if x)
+
+        def failed(e: BaseException) -> None:
+            self.say(f"slop: nightly cpu {at_run}: cpu snapshot failed: {cpu_top.err(e)}")
+
+        def take():
+            try:
+                snap = cpu_top.snapshot(os.getloadavg()[0], os.cpu_count(), waited_s, reason, at_run)
+                line = cpu_top.cpu_line(snap)
+            except Exception as e:
+                failed(e)
+            else:
+                self.cpu_waits.append(snap)
+                self.say(line)
+        try:
+            threading.Thread(target=take, daemon=True).start()
+        except Exception as e:
+            failed(e)
 
     def may_start(self) -> bool:
         return not self.walled and time.time() - self.t0 < WALL_S - LAST_START_S
@@ -447,8 +538,8 @@ class Night:
     def start_wall(self) -> threading.Timer:
         def hit():
             self.walled = True
-            self.say("slop: nightly 8 h limit reached: stopping the running scenario, starting no more")
             self.stop_child()
+            self.say("slop: nightly 8 h limit reached: stopping the running scenario, starting no more")
         t = threading.Timer(max(0.0, self.t0 + WALL_S - time.time()), hit)
         t.daemon = True
         t.start()
@@ -497,50 +588,72 @@ def gate_status() -> str:
         return f"(gate status failed: {type(e).__name__}: {e})"
 
 
-def _plan_text(stamp: str, sha: str, smoke: bool, plan: dict, why: str, notes: dict | None = None) -> str:
-    notes = notes or plan_notes("every scenario")
-    carry = notes.get("volume_carry") or []
-    lines = [f"nightly plan {stamp} @ {sha}{' (smoke)' if smoke else ''}: "
-             f"{sum(map(len, plan.values()))} runs, each `slop/run <scenario> <knobs>`; a FAIL in all/volume re-runs once"]
-    for p, names in plan.items():
-        how = {"all": notes["line"], "volume": f"{VOLUME_PER_NIGHT} scenarios declaring volume gates (dated rotation)"
-               + (f" + {len(carry)} not OK last night: {', '.join(carry)}" if carry else ""),
-               "map": why}[p] if not smoke else ("smoke set" if p != "map" else why)
-        lines += [f"{p} ({len(names)}): {how}; effective knobs below"]
-        lines += [f"  {n} {' '.join(effective_knobs(p, n)) or 'small, UI on'}"
-                  + (f"  <- {'; '.join(notes['why'][n])}" if p == "all" and n in notes["why"] else "") for n in names]
-    return "\n".join(lines) + "\n"
+def done_nightlies(before: str | None = None) -> list[Path]:
+    return [d for d in sorted(EVIDENCE.glob("*-nightly-*"), reverse=True)
+            if not (before and d.name >= before) and (d / "done").exists()]
 
 
 def finished_nightlies(before: str | None = None):
-    for d in sorted(EVIDENCE.glob("*-nightly-*"), reverse=True):
-        if (before and d.name >= before) or not (d / "done").exists():
-            continue
-        try:
-            s = json.loads((d / "summary.json").read_text())
-        except (OSError, ValueError):
-            continue
-        if isinstance(s, dict):
+    for d in done_nightlies(before):
+        if (s := _summary(d)) is not None:
             yield d, s
 
 
-def last_nightly(before: str | None = None, phase: str = "all") -> dict | None:
-    for d, s in finished_nightlies(before):
-        if not s.get("smoke") and phase in (s.get("phase_names") or []) and s.get("sha") \
-                and isinstance(s.get("rows"), list):
-            return {"name": d.name, "sha": s["sha"], "rows": s["rows"]}
+def _summary(d: Path) -> dict | None:
+    try:
+        s = json.loads((d / "summary.json").read_text())
+    except (OSError, ValueError):
+        return None
+    if isinstance(s, dict) and _str_list(s.get("phase_names") or []) and isinstance(s.get("rows"), list):
+        return {**s, "phase_names": s.get("phase_names") or [], "rows": [r for r in s["rows"] if _row_ok(r)]}
     return None
+
+
+def _row_ok(r) -> bool:
+    return (isinstance(r, dict) and isinstance(r.get("phase"), str) and r["phase"] in KNOBS
+            and isinstance(r.get("scenario"), str) and isinstance(r.get("verdict"), str)
+            and ("knobs" not in r or _str_list(r["knobs"]))
+            and all(r.get(k) is None or isinstance(r[k], str) for k in ("cut", "rerun_cut")))
+
+
+def phase_nightlies(before: str | None = None, phase: str = "all"):
+    for d, s in finished_nightlies(before):
+        if not s.get("smoke") and phase in s["phase_names"]:
+            yield d.name, s["sha"] if isinstance(s.get("sha"), str) else None, s["rows"]
+
+
+def last_nightly(before: str | None = None, phase: str = "all") -> dict | None:
+    return next(({"name": n, "sha": sha, "rows": rows} for n, sha, rows in phase_nightlies(before, phase) if sha), None)
+
+
+def all_history(before: str | None = None, lookback: int = PREV_LOOKBACK) -> list[tuple[str, list[dict]]]:
+    return [(n, rows) for n, _sha, rows in itertools.islice(phase_nightlies(before), lookback)]
+
+
+def _str_list(v) -> bool:
+    return isinstance(v, list) and all(isinstance(x, str) for x in v)
+
+
+def _map_tried(d: Path) -> list[str]:
+    if (d / "summary.json").exists():
+        s = _summary(d)
+        return [r["scenario"] for r in s["rows"] if r["phase"] == "map" and r.get("cut") not in NOT_STARTED] if s else []
+    try:
+        tried = json.loads((d / "map_result.json").read_text()).get("tried")
+    except (OSError, ValueError, AttributeError):
+        return []
+    return tried if _str_list(tried) else []
 
 
 def map_attempts(before: str | None = None, lookback: int = PREV_LOOKBACK) -> dict[str, int]:
     tried: dict[str, int] = {}
     i = 0
-    for _d, s in finished_nightlies(before):
-        rows = [r for r in s.get("rows") or [] if r.get("phase") == "map" and r.get("cut") != CUT_NOT_RUN]
-        if not rows:
+    for d in done_nightlies(before):
+        names = _map_tried(d)
+        if not names:
             continue
-        for r in rows:
-            tried.setdefault(r["scenario"], i)
+        for n in names:
+            tried.setdefault(n, i)
         i += 1
         if i >= lookback:
             break
@@ -555,6 +668,8 @@ def relevance(doc: dict, prev: dict | None) -> tuple[dict | None, str | None]:
     try:
         g, picked, _warns = covmap.pick_changed(doc, prev["sha"])
     except (Exception, SystemExit) as e:
+        if isinstance(e, SystemExit) and isinstance(e.code, int):
+            raise
         return None, f"pick since {prev['sha']} failed: {type(e).__name__}: {e}"
     blind = sorted(selection.unjudged(g["changed"], g["untracked"], g["map_missing"]))
     if blind:
@@ -567,28 +682,34 @@ def relevance(doc: dict, prev: dict | None) -> tuple[dict | None, str | None]:
 def _prev(out: Path, smoke: bool, phases: list[str]) -> tuple[str | None, list | None]:
     name, rows, seen, looked = None, [], set(), 0
     for d, s in finished_nightlies(out.name):
-        if s.get("rows") is None or bool(s.get("smoke")) != smoke or set(s.get("phase_names") or []) != set(phases):
+        if bool(s.get("smoke")) != smoke or set(s["phase_names"]) != set(phases):
             continue
         for r in s["rows"]:
             k = (r["phase"], r["scenario"])
-            if k not in seen and (name is None or r["phase"] == "volume"):
+            if (k not in seen and (name is None or r["phase"] in (("volume",) if smoke else ("all", "volume")))
+                    and (smoke or not (r["phase"] == "all" and r.get("cut") in WALL_CUTS))):
                 seen.add(k)
                 rows.append(r)
         name = name or d.name
         looked += 1
-        if looked >= PREV_LOOKBACK or "volume" not in phases:
+        if looked >= PREV_LOOKBACK or (smoke and "volume" not in phases):
             break
     return name, (rows if name else None)
 
 
 def _map_phase(night: Night, names: list[str], why: str, all_names: list[str]) -> tuple[list[dict], dict]:
+    t0 = time.monotonic()
     was_dirty = covmap.git("status", "--porcelain", "--", "slop/map.json").strip()
     before, rows, map_error = {}, [], None
     try:
         before = covmap.load_map()["scenarios"]
         for name in names:
             night.mark(phase="map", scenario=name)
-            rows.append(night.run("map", name))
+            if time.monotonic() - t0 < MAP_BUDGET_S:
+                rows.append(night.run("map", name))
+            else:
+                night.say(f"slop: nightly map SKIP {name} ({CUT_MAP_BUDGET})")
+                rows.append(cut_row("map", name, CUT_MAP_BUDGET))
             night.mark(done=night.status["done"] + 1)
     except covmap.MapInvalid as e:
         map_error = e
@@ -609,9 +730,13 @@ def _map_phase(night: Night, names: list[str], why: str, all_names: list[str]) -
     if map_error:
         reason = f"nightly map invalid after phase: {covmap.map_invalid_reason(map_error)}"
         for row in rows:
-            row.update(verdict="INFRA", infra=reason)
-    return rows, {"rule": why, "mapped": [] if map_error else sorted(n for n in names if after.get(n) != before.get(n)),
-                  "unmapped_left": [] if map_error else sorted(n for n in all_names if n not in after), "restored": restored,
+            if row.get("cut") not in NOT_STARTED:
+                row.update(verdict="INFRA", infra=reason)
+    mapped = [] if map_error else sorted(n for n in names if after.get(n) != before.get(n))
+    tried = [r["scenario"] for r in rows if r.get("cut") not in NOT_STARTED]
+    write_atomic(night.out / "map_result.json", json.dumps({"mapped": mapped, "tried": tried}) + "\n")
+    return rows, {"rule": why, "mapped": mapped,
+                  "unmapped_left": [] if map_error else sorted(unmapped(all_names, after)), "restored": restored,
                   "map_error": reason if map_error else None}
 
 
@@ -635,7 +760,7 @@ def sweep(night: Night, args, plan: dict, why: str, stamp: str, sha: str, all_na
     for phase, names in plan.items():
         t0 = time.time()
         if deps_err:
-            rows = [{**row_of(phase, n, None, 0, 3), "infra": deps_err} for n in names]
+            rows = [deps_row(phase, n, deps_err) for n in names]
         elif phase == "map":
             rows, s["map"] = _map_phase(night, names, why, all_names)
         else:
@@ -658,6 +783,7 @@ def sweep(night: Night, args, plan: dict, why: str, stamp: str, sha: str, all_na
     s["infra"] = deps_err or s.get("map", {}).get("map_error")
     s["headline"] = headline(stamp, [r["verdict"] for r in s["rows"]], bool(s["infra"]))
     s["exit"] = exit_code([r["verdict"] for r in s["rows"]], bool(s["infra"]))
+    s["cpu_waits"] = list(night.cpu_waits)
     write_atomic(night.out / "summary.json", json.dumps(s, indent=1) + "\n")
     md = digest(s)
     write_atomic(night.out / "summary.md", md)
@@ -668,8 +794,12 @@ def sweep(night: Night, args, plan: dict, why: str, stamp: str, sha: str, all_na
 def apply_map(arg: str) -> int:
     d = Path(arg) if Path(arg).is_dir() else EVIDENCE / arg
     try:
-        names = json.loads((d / "summary.json").read_text())["map"]["mapped"]
+        summary = d / "summary.json"
+        names = (json.loads(summary.read_text())["map"] if summary.exists()
+                 else json.loads((d / "map_result.json").read_text()))["mapped"]
         got = json.loads((d / "map.json").read_text())
+        if not _str_list(names):
+            raise TypeError(f"mapped is not a list of names: {names!r}")
     except (OSError, ValueError, KeyError, TypeError) as e:
         print(f"slop: --apply-map: {d}: no map phase result ({type(e).__name__}: {e})")
         return 2
@@ -690,7 +820,7 @@ def apply_map(arg: str) -> int:
 def main(argv: list[str], all_s: dict[str, Path]) -> int:
     ap = argparse.ArgumentParser(prog="slop/run nightly", allow_abbrev=False)
     ap.add_argument("--dry", action="store_true", help="print the plan, run nothing, write nothing")
-    ap.add_argument("--phases", default=",".join(PHASES), help="comma list of all,volume,map")
+    ap.add_argument("--phases", default=",".join(PHASES), help="comma list of volume,map,all")
     ap.add_argument("--smoke", action="store_true", help="2 UI scenarios, 1 volume, the unmapped: the mechanics")
     ap.add_argument("--detach", action="store_true", help="run in the background; print the folder, return")
     ap.add_argument("--apply-map", metavar="FOLDER", help="merge that nightly's map entries into slop/map.json")
@@ -730,7 +860,7 @@ def main(argv: list[str], all_s: dict[str, Path]) -> int:
         print(f"slop: nightly detached (pid {p.pid}) -> {out}\n"
               f"slop: progress {out}/status.json; done when {out}/done exists (holds the exit code)")
         return 0
-    code, night, why_infra = 3, None, None
+    code, night, why_infra, notes = 3, None, None, {}
 
     def term(*_):
         raise SystemExit(3)
@@ -764,7 +894,7 @@ def main(argv: list[str], all_s: dict[str, Path]) -> int:
     finally:
         try:
             if why_infra and not (out / "summary.md").exists():
-                write_atomic(out / "summary.md", f"NIGHTLY INFRA {stamp}: {why_infra} (see run.log)\n")
+                write_atomic(out / "summary.md", stop_md(stamp, why_infra, notes))
         finally:
             write_atomic(out / "done", f"{code}\n")
     return code
@@ -776,9 +906,10 @@ def _plan(args, phases: list[str], paths: dict[str, Path], before: str | None = 
     vol_prev = last_nightly(before, "volume") if "volume" in phases and not args.smoke else None
     picked, fallback = relevance(doc, prev) if "all" in phases and not args.smoke else (None, "not needed")
     tried = map_attempts(before) if "map" in phases and not args.smoke else None
+    history = all_history(before) if "all" in phases and not args.smoke else []
     plan, why, notes = build_plan(paths, doc, phases, args.smoke, covmap.map_ages(doc),
                                   datetime.date.today().toordinal(), prev=prev, picked=picked, fallback=fallback,
-                                  tried=tried, vol_prev=vol_prev)
+                                  tried=tried, vol_prev=vol_prev, history=history)
     return plan, why, covmap.git("rev-parse", "--short", "HEAD").strip(), notes
 
 

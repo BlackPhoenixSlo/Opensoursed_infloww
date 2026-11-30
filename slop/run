@@ -2,7 +2,7 @@
 # slop/run <scenario|all> [--scale=small|medium|huge] [--users=N] [--seed=N] [--break] [--no-ui] [--timeout=S] [--set k=v]
 #          --changed [--dry] (only the scenarios the diff reaches, slop/map.json) | <target> --map (rebuild it)
 #          <args> --share (join an exact live run of this checkout; not with --map/nightly)
-#          nightly [--dry] [--phases=all,volume,map] [--smoke] [--detach] [--apply-map=F] (daily full sweep)
+#          nightly [--dry] [--phases=volume,map,all] [--smoke] [--detach] [--apply-map=F] (daily full sweep)
 # Throwaway loopback stack per scenario; evidence in slop/evidence/<stamp>-<scenario>/ (latest -> newest).
 set -euo pipefail
 # --share (README "Fast local feedback"): lib/share.py, before the gate: a follower takes no slot and no stack;

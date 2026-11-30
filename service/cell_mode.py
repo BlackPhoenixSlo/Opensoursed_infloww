@@ -220,11 +220,11 @@ def _scope_check(conn: HTTPConnection) -> str:
     key = _route_key(conn)
     row = scope_rows().get(key) if key else None
     scope = row.get("scope") if isinstance(row, dict) else None
-    if scope in (None, "closed") or (scope == "fanin" and key not in FANIN):
+    if scope in (None, "closed") or (scope == "fanin" and key not in FANIN and row.get("partial") != "fail"):
         raise refusal(403, "cell_scope_closed", route=key)
     if scope == "agency" and conn.scope.get("method", "GET") not in _SAFE and not is_control():
         raise refusal(403, "agency_write_on_data_cell", route=key)
-    if scope == "fanin":
+    if scope == "fanin" and key in FANIN:
         conn.scope.setdefault("state", {})[_FANIN_KEY] = key
     return scope
 

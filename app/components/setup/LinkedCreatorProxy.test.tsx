@@ -32,7 +32,8 @@ it("create → test → assign → reload, never unbinding first", async () => {
   expect(posts()).toEqual([
     "/admin/proxies", "/admin/proxies/proxy.example%3A8080/test", "/admin/proxies/assign", "/admin/reload-session?account_id=creator%2F1",
   ]);
-  expect(relay.post).toHaveBeenCalledWith("/admin/proxies/assign", { label: "proxy.example:8080", account_id: "creator/1" });
+  expect(relay.post).toHaveBeenCalledWith("/admin/proxies/assign", { label: "proxy.example:8080", account_id: "creator/1" },
+    { cellAccountId: "creator/1" });
   await waitFor(() => expect(busy).toHaveBeenLastCalledWith(false));
 });
 

@@ -1,7 +1,7 @@
 "use client";
 
 
-import { useEffect, useLayoutEffect, useReducer, useRef, useState } from "react";
+import { useEffect, useEffectEvent, useLayoutEffect, useReducer, useRef, useState } from "react";
 
 import { cn } from "@/lib/utils";
 import { MP } from "@/lib/messagesPro";
@@ -343,9 +343,19 @@ export function Composer({
 
   async function onPickScript(t: PickedTemplate) {
     const warning = scriptPickWarning(t, fanVaultQ.data?.by_media);
-    if (warning && !(await ifConfirm(`${warning}\n\nInsert it anyway?`))) return;
+    if (warning && !(await ifConfirm(`${warning}\n\nInsert it anyway?`))) return false;
     onPickTemplate(t);
+    return true;
   }
+
+  const [pickSends, setPickSends] = useState(0);
+  async function onPickScriptSend(t: PickedTemplate) {
+    if (await onPickScript(t)) setPickSends((n) => n + 1);
+  }
+  const sendPickedScript = useEffectEvent(() => void submit());
+  useEffect(() => {
+    if (pickSends) sendPickedScript();
+  }, [pickSends]);
 
   function onPickTemplate(t: PickedTemplate) {
     setText(t.text);
@@ -516,6 +526,7 @@ export function Composer({
             <TemplatePicker
               accountId={accountId}
               onPick={onPickScript}
+              onPickSend={onPickScriptSend}
               activeScriptId={scripts.activeScriptId}
               pinnedScriptId={scripts.pinnedScriptId}
               messagesPro

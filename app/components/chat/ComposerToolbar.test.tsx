@@ -346,6 +346,11 @@ describe("Composer toolbar: GIF and tags", () => {
   });
 });
 
+async function pickScript(user: ReturnType<typeof userEvent.setup>, name: RegExp) {
+  await user.click(await screen.findByRole("button", { name }));
+  await waitFor(() => expect(screen.queryByRole("button", { name })).not.toBeInTheDocument());
+}
+
 describe('Composer toolbar: "Scripts"', () => {
   it('"Scripts": step 1 of a two-step Script loads text, price and media, and after Send step 2 is suggested', async () => {
     const step = (n: number, text: string) => ({
@@ -360,7 +365,7 @@ describe('Composer toolbar: "Scripts"', () => {
     const { onSend } = await renderComposer({ fanId: 501 });
 
     await user.click(screen.getByRole("button", { name: "Scripts" }));
-    await user.click(await screen.findByRole("button", { name: /Synthetic opener/ }));
+    await pickScript(user, /Synthetic opener/);
 
     expect(textbox().value).toBe("Synthetic opener");
     for (const input of screen.getAllByRole("textbox", { name: "PPV price" })) {
@@ -374,6 +379,31 @@ describe('Composer toolbar: "Scripts"', () => {
       attached: [{ id: 9201, type: "photo", files: null }],
     });
     expect(await screen.findByText(/Next in “synthetic-script” · step 2/)).toBeInTheDocument();
+  });
+
+  it("double-clicking a Script sends it once, as a pick and Send would", async () => {
+    routeRelay("/admin/saved-replies", () => ({
+      list: [{
+        id: 8801, account_id: "acct-1", title: "Synthetic step 1", text: "Synthetic opener",
+        price: 15, locked_text: false, media: [{ id: 9201, type: "photo" }],
+        script_id: "synthetic-script", script_step: 1,
+      }],
+    }));
+    const user = userEvent.setup();
+    const { onSend } = await renderComposer({ fanId: 501 });
+
+    await user.click(screen.getByRole("button", { name: "Scripts" }));
+    await user.dblClick(await screen.findByRole("button", { name: /Synthetic opener/ }));
+
+    await waitFor(() => expect(onSend).toHaveBeenCalledTimes(1));
+    expect(onSend).toHaveBeenCalledWith({
+      text: "Synthetic opener", price: 15, lockedText: false,
+      attached: [{ id: 9201, type: "photo", files: null }],
+    });
+    expect(screen.queryByRole("button", { name: /Synthetic opener/ })).not.toBeInTheDocument();
+    await new Promise((r) => setTimeout(r, 300));
+    expect(onSend).toHaveBeenCalledTimes(1);
+    expect(textbox().value).toBe("");
   });
 
   it("two templates at the next step show one chip each, by title; tapping one loads that one (4.16)", async () => {
@@ -392,7 +422,7 @@ describe('Composer toolbar: "Scripts"', () => {
     const { onSend } = await renderComposer({ fanId: 501 });
 
     await user.click(screen.getByRole("button", { name: "Scripts" }));
-    await user.click(await screen.findByRole("button", { name: /Synthetic opener/ }));
+    await pickScript(user, /Synthetic opener/);
     await user.click(screen.getByRole("button", { name: "Send" }));
     await waitFor(() => expect(onSend).toHaveBeenCalledTimes(1));
 
@@ -422,7 +452,7 @@ describe('Composer toolbar: "/" + keyword searches Scripts', () => {
     const user = userEvent.setup();
     const pill = await renderComposer({ fanId: 501 });
     await user.click(screen.getByRole("button", { name: "Scripts" }));
-    await user.click(await screen.findByRole("button", { name: /Synthetic opener/ }));
+    await pickScript(user, /Synthetic opener/);
     await user.click(screen.getByRole("button", { name: "Send" }));
     await waitFor(() => expect(pill.onSend).toHaveBeenCalledTimes(1));
     const pillArgs = pill.onSend.mock.calls[0][0];

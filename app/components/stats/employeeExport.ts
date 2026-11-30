@@ -1,7 +1,8 @@
 import type { ExportChoice } from "@/components/stats/ExportMenu";
 import { granShown, rangeDays } from "@/components/stats/chart";
 import type { ChattingSeriesResp, ChattingStatsRow, PerEmployeeResp } from "@/hooks/useStats";
-import { relay } from "@/lib/relay";
+import { mergeChattingSeries } from "@/lib/cellMerges";
+import { acrossCells, mergePerEmployee } from "@/lib/cellStats";
 import { type Cell, type Section, usd } from "@/lib/reportExport";
 
 export interface StatColumn { key: keyof ChattingStatsRow; label: string }
@@ -40,8 +41,8 @@ export function employeeExport({ rows, columns, from, to, chatterOnly }: {
     if (c.displays.includes("day")) {
       // A range the Relay won't show by day (over 31 days) comes by week or month.
       const bucket = granShown("day", from && to ? rangeDays(from, to) : 30);
-      const data = await relay.get<ChattingSeriesResp>(
-        `/admin/stats/chatting-stats?${query(from, to, chatterOnly, { bucket })}`);
+      const data = await acrossCells<ChattingSeriesResp>(
+        `/admin/stats/chatting-stats?${query(from, to, chatterOnly, { bucket })}`, (parts) => mergeChattingSeries(parts, bucket));
       const head = bucket === "day" ? "Day" : bucket === "week" ? "Week of" : "Month";
       const out: Cell[][] = [["Employee", head, "Sales", "Direct messages sent", "Direct PPVs sent", "PPVs unlocked",
         "Fans chatted"]];
@@ -56,8 +57,8 @@ export function employeeExport({ rows, columns, from, to, chatterOnly }: {
       sections.push({ title: "By day", rows: out });
     }
     if (c.displays.includes("creator")) {
-      const data = await relay.get<PerEmployeeResp>(
-        `/admin/stats/per-employee?${query(from, to, chatterOnly, { by_account: "true" })}`);
+      const data = await acrossCells<PerEmployeeResp>(
+        `/admin/stats/per-employee?${query(from, to, chatterOnly, { by_account: "true" })}`, mergePerEmployee);
       const byId = new Map(data.employees.map((e) => [e.employee_id, e]));
       const out: Cell[][] = [["Employee", "Creator", "Sales", "PPV sales", "Tips", "Messages sent", "PPV conversions"]];
       for (const r of rows) {

@@ -230,40 +230,61 @@ import json, os, re, sys
 sys.path.insert(0, sys.argv[1])
 import _harness
 _harness.bootstrap()
-os.environ.update({"OI_CELL_MAP": sys.argv[2], "OI_CELL_ID": "s01", "OI_CELL_ROLE": "control",
-                   "OI_ACCOUNTS": "onlyfans:1000001,onlyfans:1000002", "OI_EPOCH": "1",
-                   "LEAK_TRACKER_URL": "https://tracker.example.test", "LEAK_TRACKER_ENABLED": "1"})
+os.environ.update({"OI_CELL_MAP": sys.argv[2], "OI_CELL_ID": sys.argv[3], "OI_CELL_ROLE": sys.argv[4],
+                   "OI_ACCOUNTS": "onlyfans:1000001,onlyfans:1000002" if sys.argv[4] == "data" else "", "OI_EPOCH": "1",
+                   "LEAK_TRACKER_URL": "http://127.0.0.1:9", "LEAK_TRACKER_ENABLED": "1"})
 import _agency_fixtures as fx
 ids = fx.seed_two_agencies()
 owner = fx.login_owner("agency_a_owner")
-import server, leak_tracker_api
+import server, leak_tracker, leak_tracker_api
 assert server._CELLS
-fx.store_blob(ids["agency_a_owner"], "flags", {"leak_tracker": True})
-out = {"flag": owner.get("/admin/settings/applied").json()["flags"]["leak_tracker"], "status": []}
-for route in leak_tracker_api.router.routes:
-    path = re.sub(r"\{[^}]+\}", ids["creator_a"], route.path)
-    for m in sorted(route.methods):
-        out["status"].append(f"{m} {route.path} {owner.request(m, path, json={}).status_code}")
+out = {"jobs": leak_tracker.jobs_on(),
+       "mounted": sorted({r.path for r in server.app.routes if r.path.startswith(("/admin/leaks/", "/fleet/leak"))})}
+if sys.argv[4] == "control":
+    import asyncio
+    from datetime import datetime
+    from db.engine import get_session
+    from db.models import UserLlmKey
+
+    async def key():
+        async with get_session() as s:
+            s.add(UserLlmKey(user_id=ids["agency_a_owner"], provider="leak_tracker", api_key="ltk_" + "c" * 40,
+                             updated_at=datetime.utcnow()))
+    asyncio.run(key())
+    fx.store_blob(ids["agency_a_owner"], "flags", {"leak_tracker": True})
+    out["flag"] = owner.get("/admin/settings/applied").json()["flags"]["leak_tracker"]
+    out["status"] = {p: owner.get(p).status_code for p in ("/admin/leaks/setup", "/admin/leaks/roster")}
 print("OUT " + json.dumps(out))
 """
+PLACEMENT = {"schema": 1, "agency": "acme", "generation": 1, "written_at": "2026-11-27T10:00:00Z", "by": "fleet.py",
+             "min_cell_proto": 1,
+             "cells": {"s01": {"box": "b1", "epoch": 1, "relay": "127.0.0.1:1", "role": "control", "state": "live"},
+                       "s02": {"box": "b1", "epoch": 1, "relay": "127.0.0.1:2", "role": "data", "state": "live"}},
+             "accounts": {"onlyfans:1000001": "s02", "onlyfans:1000002": "s02"}}
 
 
-def case_cell_mode_on_reads_off():
+def _cell_child(cell: str, role: str) -> dict:
     with tempfile.TemporaryDirectory() as t:
         placement = Path(t) / "placement.json"
-        placement.write_text(json.dumps({
-            "schema": 1, "agency": "acme", "generation": 1, "written_at": "2026-11-27T10:00:00Z", "by": "fleet.py",
-            "min_cell_proto": 1,
-            "cells": {"s01": {"box": "b1", "epoch": 1, "relay": "127.0.0.1:1", "role": "control", "state": "live"}},
-            "accounts": {"onlyfans:1000001": "s01", "onlyfans:1000002": "s01"}}))
+        placement.write_text(json.dumps(PLACEMENT))
         env = {k: v for k, v in os.environ.items() if not k.startswith("OI_CELL")}
-        r = subprocess.run(["nice", "-n", "10", sys.executable, "-c", CELL_CHILD, str(TESTS), str(placement)],
+        r = subprocess.run(["nice", "-n", "10", sys.executable, "-c", CELL_CHILD, str(TESTS), str(placement), cell, role],
                            cwd=TESTS.parent, env=env, capture_output=True, text=True, timeout=300)
     line = next((x for x in r.stdout.splitlines() if x.startswith("OUT ")), None)
     assert line, r.stderr[-3000:]
-    out = json.loads(line[len("OUT "):])
-    assert out["flag"] is False, out
-    assert out["status"] and all(s.endswith(" 404") for s in out["status"]), out["status"]
+    return json.loads(line[len("OUT "):])
+
+
+def case_cell_mode_data_cell_mounts_only_the_creator_reads_and_runs_no_job():
+    out = _cell_child("s02", "data")
+    assert out == {"jobs": False, "mounted": ["/fleet/leak-creators", "/fleet/leak-creators/{account_id}"]}, out
+
+
+def case_cell_mode_control_cell_mounts_the_tracker_and_its_jobs():
+    out = _cell_child("s01", "control")
+    assert out["flag"] is True and out["jobs"] is True, out
+    assert set(out["mounted"]) == {r.path for r in leak_tracker_api.router.routes} | {"/fleet/leak-watches/drop"}, out
+    assert out["status"] == {"/admin/leaks/setup": 200, "/admin/leaks/roster": 200}, out
 
 
 def _switch_row(value) -> None:

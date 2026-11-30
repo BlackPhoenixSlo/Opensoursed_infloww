@@ -1,0 +1,181 @@
+import { afterEach, describe, expect, it, vi } from "vitest";
+
+import { resetCellFlagForTests } from "@/lib/cellFlag";
+import { forgetCellMap, loadCellMap, refreshCellMap } from "./cellMap";
+import type { CellMap } from "./cellInbox";
+import { acrossCells, controlCell, mergePerEmployee, mergePerModel, mergeReferrals, mergeRevenue, type RevenueRow } from "./cellStats";
+import { relay } from "./relay";
+import type { PerEmployeeRow, PerModelRow } from "@/hooks/useStats";
+
+const MAP: CellMap = {
+  actor: "user:u1", grant_gen: 1, placement_gen: 1, cells: ["s02", "s03"], control: "s01",
+  accounts: [
+    { platform: "onlyfans", account_id: "10", cell: "s02" }, { platform: "onlyfans", account_id: "11", cell: "s02" },
+    { platform: "fansly", account_id: "10", cell: "s03" },
+  ],
+};
+
+function cellsOn(on: boolean) {
+  document.head.querySelector('meta[name="oi-cells"]')?.remove();
+  if (on) {
+    const meta = document.createElement("meta");
+    meta.name = "oi-cells";
+    document.head.appendChild(meta);
+  }
+  resetCellFlagForTests();
+}
+
+afterEach(() => { cellsOn(false); forgetCellMap(); vi.restoreAllMocks(); });
+
+const kind = (k: string, total: number, net: number, count = 1, missing = 0): RevenueRow =>
+  ({ day: null, kind: k, total_cents: total, count, net_cents: net, net_missing_count: missing, fee_cents: total - net, vat_cents: 0 });
+
+describe("mergeRevenue", () => {
+  it.each([
+    ["no Cells", [], []],
+    ["one Cell is identity", [[kind("tip", 500, 400)]], [kind("tip", 500, 400)]],
+    ["same kind sums every figure", [[kind("tip", 500, 400, 2, 1)], [kind("tip", 300, 240, 1, 0)]],
+      [kind("tip", 800, 640, 3, 1)]],
+    ["disjoint kinds keep the service order (-total, kind)", [[kind("tip", 100, 80)], [kind("ppv_message", 900, 720), kind("custom", 100, 80)]],
+      [kind("ppv_message", 900, 720), kind("custom", 100, 80), kind("tip", 100, 80)]],
+  ])("%s", (_name, parts, rows) => {
+    expect(mergeRevenue(parts.map((r) => ({ rows: r }))).rows).toEqual(rows);
+  });
+
+  it("total of the merge equals the sum of the per-Cell totals", () => {
+    const a = [kind("subscription", 1234, 987), kind("tip", 50, 40)];
+    const b = [kind("tip", 75, 60), kind("ppv_post", 999, 799)];
+    const sum = (rs: RevenueRow[]) => rs.reduce((n, r) => n + r.total_cents, 0);
+    expect(sum(mergeRevenue([{ rows: a }, { rows: b }]).rows)).toBe(sum(a) + sum(b));
+  });
+
+  it("history gaps concatenate; absent stays absent", () => {
+    expect(mergeRevenue([{ rows: [], history_missing_days: ["a"] }, { rows: [], history_missing_days: ["b"] }]).history_missing_days)
+      .toEqual(["a", "b"]);
+    expect(mergeRevenue([{ rows: [] }])).not.toHaveProperty("history_missing_days");
+  });
+});
+
+describe("mergeReferrals", () => {
+  it("rows and unavailable concatenate across Cells", () => {
+    const r = (id: string, c: number) => ({ account_id: id, total_cents: c, by_day: [] });
+    expect(mergeReferrals([{ rows: [r("10", 5)], unavailable: ["11"] }, { rows: [r("20", 7)], unavailable: [] }]))
+      .toEqual({ rows: [r("10", 5), r("20", 7)], unavailable: ["11"] });
+  });
+});
+
+describe("mergePerEmployee", () => {
+  const emp = (id: number | null, rev: number, msgs: number, ppv = 0, tip = 0): PerEmployeeRow => ({
+    employee_id: id, display_name: id === null ? "Unattributed" : `E${id}`, messages_sent: msgs, ppv_conversions: ppv ? 1 : 0,
+    revenue_cents: rev, revenue_by_kind: { ppv, tip },
+  });
+  const day = (start: string, rev: number, msg: number, tip: number) => ({ start, revenue_cents: rev, messages_cents: msg, tips_cents: tip });
+
+  it.each([
+    ["no Cells: empty, with an empty series", [], { employees: [], attribution_fallback: null, series: [] }],
+    ["same employee and Unattributed sum; series sums per day",
+      [
+        { employees: [emp(1, 500, 3, 400, 100), emp(null, 50, 0, 0, 50)], attribution_fallback: null,
+          series: [day("2026-11-01", 300, 300, 0), day("2026-11-02", 250, 100, 150)] },
+        { employees: [emp(1, 200, 2, 200, 0), emp(2, 900, 1, 900, 0)], attribution_fallback: "fb",
+          series: [day("2026-11-01", 1100, 1100, 0), day("2026-11-02", 0, 0, 0)] },
+      ],
+      { employees: [emp(2, 900, 1, 900, 0), { ...emp(1, 700, 5, 600, 100), ppv_conversions: 2 }, emp(null, 50, 0, 0, 50)],
+        attribution_fallback: "fb", series: [day("2026-11-01", 1400, 1400, 0), day("2026-11-02", 250, 100, 150)] }],
+  ])("%s", (_name, parts, want) => {
+    expect(mergePerEmployee(parts)).toEqual(want);
+  });
+
+  it("does not mutate the Cell answers", () => {
+    const a = { employees: [emp(1, 5, 1, 5)], attribution_fallback: null };
+    mergePerEmployee([a, { employees: [emp(1, 5, 1, 5)], attribution_fallback: null }]);
+    expect(a.employees[0]).toEqual(emp(1, 5, 1, 5));
+  });
+});
+
+describe("mergePerModel", () => {
+  const model = (id: string, total: number) => ({ account_id: id, total_revenue_cents: total }) as PerModelRow;
+  it.each([
+    ["rows concat, sorted by total", ["unavailable", "unavailable"], "unavailable"],
+    ["expires_at wins over transactions", ["transactions_31d", "subscription_expires_at"], "subscription_expires_at"],
+    ["transactions over unavailable", ["unavailable", "transactions_31d"], "transactions_31d"],
+  ])("%s", (_name, sources, want) => {
+    const got = mergePerModel([
+      { from: "2026-11-01", to: "2026-11-30", active_subs_source: sources[0], per_model: [model("10", 5)] },
+      { from: "2026-11-01", to: "2026-11-30", active_subs_source: sources[1], per_model: [model("20", 9)] },
+    ]);
+    expect(got).toEqual({ from: "2026-11-01", to: "2026-11-30", active_subs_source: want, per_model: [model("20", 9), model("10", 5)] });
+  });
+});
+
+describe("acrossCells", () => {
+  it("env unset: one plain read, no Cell map asked", async () => {
+    const get = vi.spyOn(relay, "get").mockResolvedValue({ rows: [kind("tip", 5, 4)] });
+    expect(await acrossCells("/admin/stats/revenue?group_by=kind", mergeRevenue)).toEqual({ rows: [kind("tip", 5, 4)] });
+    expect(get.mock.calls).toEqual([["/admin/stats/revenue?group_by=kind", undefined]]);
+  });
+
+  it("Cell mode: one read per data Cell holding the actor's Creators, merged", async () => {
+    cellsOn(true);
+    const get = vi.spyOn(relay, "get").mockImplementation(((path: string, ctx?: { cellId?: string }) => {
+      if (path === "/auth/cells") return Promise.resolve(MAP);
+      return Promise.resolve({ rows: [kind("tip", ctx?.cellId === "s02" ? 300 : 200, 0)] });
+    }) as typeof relay.get);
+    const got = await acrossCells("/admin/stats/revenue?group_by=kind", mergeRevenue, { priority: "background" });
+    expect(got.rows).toEqual([kind("tip", 500, 0, 2)]);
+    expect(get.mock.calls.filter(([p]) => p !== "/auth/cells").map(([, ctx]) => ctx))
+      .toEqual([{ priority: "background", cellId: "s02" }, { priority: "background", cellId: "s03" }]);
+  });
+
+  it("uses a recent map immediately and refreshes it after the interval", async () => {
+    cellsOn(true);
+    const now = vi.spyOn(Date, "now").mockReturnValue(10_000);
+    const moved = { ...MAP, placement_gen: 2, cells: ["s02", "s04"],
+      accounts: MAP.accounts.map((a) => a.cell === "s03" ? { ...a, cell: "s04" } : a) };
+    const get = vi.spyOn(relay, "get").mockImplementation(((path: string, ctx?: { cellId?: string }) => {
+      if (path === "/auth/cells") return Promise.resolve(moved);
+      const total = ctx?.cellId === "s04" ? 500 : ctx?.cellId === "s02" ? 300 : 200;
+      return Promise.resolve({ rows: [kind("tip", total, 0)] });
+    }) as typeof relay.get);
+    get.mockResolvedValueOnce(MAP);
+    await loadCellMap();
+    expect((await acrossCells("/admin/stats/revenue", mergeRevenue)).rows).toEqual([kind("tip", 500, 0, 2)]);
+    expect(get.mock.calls.filter(([path]) => path === "/auth/cells")).toHaveLength(1);
+    now.mockReturnValue(11_000);
+    expect((await acrossCells("/admin/stats/revenue", mergeRevenue)).rows).toEqual([kind("tip", 800, 0, 2)]);
+    expect(get.mock.calls.filter(([path]) => path === "/auth/cells")).toHaveLength(2);
+  });
+
+  it("rejects totals when the placement changes during fan-out", async () => {
+    cellsOn(true);
+    const get = vi.spyOn(relay, "get").mockImplementation((async (path: string, ctx?: { cellId?: string }) => {
+      if (path === "/auth/cells") return { ...MAP, placement_gen: 2 };
+      if (ctx?.cellId === "s03") await refreshCellMap(true);
+      return { rows: [] };
+    }) as typeof relay.get);
+    get.mockResolvedValueOnce(MAP);
+    await expect(acrossCells("/admin/stats/revenue", mergeRevenue)).rejects.toThrow("Cell map changed");
+  });
+
+  it("Cell mode: a Cell that fails fails the read (no silent partial total)", async () => {
+    cellsOn(true);
+    vi.spyOn(relay, "get").mockImplementation(((path: string, ctx?: { cellId?: string }) => {
+      if (path === "/auth/cells") return Promise.resolve(MAP);
+      return ctx?.cellId === "s03" ? Promise.reject(new Error("down")) : Promise.resolve({ rows: [] });
+    }) as typeof relay.get);
+    await expect(acrossCells("/admin/stats/revenue", mergeRevenue)).rejects.toThrow("down");
+  });
+});
+
+describe("controlCell", () => {
+  it("env unset: undefined, no Cell map asked", async () => {
+    const get = vi.spyOn(relay, "get");
+    expect(await controlCell()).toBeUndefined();
+    expect(get).not.toHaveBeenCalled();
+  });
+  it("Cell mode: the map's Control Cell", async () => {
+    cellsOn(true);
+    vi.spyOn(relay, "get").mockResolvedValue(MAP);
+    expect(await controlCell()).toBe("s01");
+  });
+});

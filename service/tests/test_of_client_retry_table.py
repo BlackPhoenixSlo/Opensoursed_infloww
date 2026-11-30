@@ -137,6 +137,35 @@ def case_proxy_retry_curl7_proxied_vs_direct():
         assert len(calls) == 1 and spy.sleeps == [] and spy.records == want, (proxy_url, spy.records)
 
 
+CONNECT_TIMEOUT = "Failed to perform, curl: (28) Connection timed out after 30002 ms."
+
+
+def case_proxy_retry_connect_timeout_counts_like_curl7_read_timeout_does_not():
+    cases = (
+        ("http://u:p@h:1", F, requests.exceptions.Timeout(CONNECT_TIMEOUT, CurlECode.OPERATION_TIMEDOUT), True),
+        ("http://u:p@h:1", F, requests.exceptions.ConnectTimeout("connect", CurlECode.OPERATION_TIMEDOUT), True),
+        ("http://u:p@h:1", F, requests.exceptions.Timeout(
+            "Resolving timed out after 30000 milliseconds", CurlECode.OPERATION_TIMEDOUT), True),
+        (None, F, requests.exceptions.Timeout(CONNECT_TIMEOUT, CurlECode.OPERATION_TIMEDOUT), False),
+        ("http://u:p@h:1", I, requests.exceptions.Timeout(CONNECT_TIMEOUT, CurlECode.OPERATION_TIMEDOUT), False),
+        ("http://u:p@h:1", F, requests.exceptions.Timeout(
+            "Operation timed out after 30001 milliseconds with 512 bytes received",
+            CurlECode.OPERATION_TIMEDOUT), False),
+        ("http://u:p@h:1", F, requests.exceptions.ReadTimeout("read", CurlECode.OPERATION_TIMEDOUT), False),
+    )
+    for proxy_url, policy, err, counted in cases:
+        c, calls = _bare(proxy_url), []
+        with _Spy() as spy:
+            try:
+                c._proxy_retry(_raising(err, calls), policy=policy)
+            except BaseException as got:  # noqa: BLE001 — identity is the assertion
+                assert got is err, (err, got)
+            else:
+                raise AssertionError("no raise")
+        want = [("px1", False, str(err))] if counted else []
+        assert len(calls) == 1 and spy.sleeps == [] and spy.records == want, (proxy_url, err, spy.records)
+
+
 def case_proxy_retry_other_connection_error_not_counted():
     c, calls = _bare(), []
     err = requests.exceptions.ConnectionError("reset", code=CurlECode.RECV_ERROR)

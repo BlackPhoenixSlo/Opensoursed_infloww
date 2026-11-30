@@ -59,7 +59,7 @@ describe("ServerKeyCard (the Drive key)", () => {
 
     await user.type(field, "AIza-placeholder");
     await user.click(screen.getByRole("button", { name: "Save" }));
-    await waitFor(() => expect(put).toHaveBeenCalledWith("/admin/secrets", { GOOGLE_DRIVE_API_KEY: "AIza-placeholder" }));
+    await waitFor(() => expect(put).toHaveBeenCalledWith("/admin/secrets", { GOOGLE_DRIVE_API_KEY: "AIza-placeholder" }, { cellId: null }));
     expect(await screen.findByText(/set · via UI/)).toBeInTheDocument();
     expect(screen.getByLabelText("Google Drive API key")).toHaveValue("");
     expect(screen.getByLabelText("Google Drive API key").getAttribute("placeholder")).toContain("AIza…wxyz");
@@ -73,7 +73,7 @@ describe("ServerKeyCard (the Drive key)", () => {
     renderCard();
 
     await user.click(await screen.findByRole("button", { name: "clear" }));
-    await waitFor(() => expect(put).toHaveBeenCalledWith("/admin/secrets", { GOOGLE_DRIVE_API_KEY: "" }));
+    await waitFor(() => expect(put).toHaveBeenCalledWith("/admin/secrets", { GOOGLE_DRIVE_API_KEY: "" }, { cellId: null }));
   });
 
   it("for anyone else, says who sets it and never reads the master-only store", async () => {

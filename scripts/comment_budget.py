@@ -3,6 +3,7 @@
 
   scripts/comment_budget.py [--report [DIR]] [--json]   totals per top-level dir (default)
   scripts/comment_budget.py --check           fail if any file grew, a new file has comments, or a file is unparsed
+  scripts/comment_budget.py --check --changed same, full scan only if Python or the scanner changed since the merge base (PR CI)
   scripts/comment_budget.py --lower [PATH...] shrink budgets to current counts (never raises), drop deleted files
   scripts/comment_budget.py --allow FILE --reason "..."   raise FILE's budget to its count
   scripts/comment_budget.py --rebaseline      initialize scripts/comment-budget.json (--force to replace)
@@ -18,10 +19,13 @@ from collections import defaultdict
 from dataclasses import replace
 
 from comment_lang import (ROOT, PyContext, blobs, git, is_candidate, lang_of,
-                          py_context_at, read_text, scan_files, source_langs, tracked)
+                          _maybe_py, py_context_at, read_text, scan_files, source_langs, tracked)
 
 BUDGET = ROOT / "scripts" / "comment-budget.json"
 BUDGET_REL = "scripts/comment-budget.json"
+
+SCANNER = {"scripts/comment_budget.py", "scripts/comment_lang.py", "scripts/comment_tools.mjs",
+           "app/pnpm-lock.yaml", ".github/workflows/comment-budget.yml"}
 
 TEACHER = ("Comment added in {loc}. Rename/extract instead; history goes in the commit msg; only a "
            "one-line non-obvious why (OF quirk, owner decision, invariant) is allowed — add it to the "
@@ -55,7 +59,10 @@ def save_budget(b: dict) -> None:
 
 
 def counts(paths: list[str]):
-    return _counts({p: read_text(p) for p in paths}, py_context_at(None, untracked=True))
+    texts = {p: read_text(p) for p in paths}
+    ctx = py_context_at(None, untracked=True) if any(
+        lang_of(p, t) == "py" for p, t in texts.items()) else PyContext()
+    return _counts(texts, ctx)
 
 
 def _counts(texts: dict[str, str], ctx: PyContext):
@@ -96,6 +103,20 @@ def _changed_paths(base_rev: str) -> dict[str, str | None]:
         path = next(fields) if status.startswith(("R", "C")) else old
         changed[path] = None if status.startswith(("A", "C")) else old
     return changed
+
+
+def _touched(base_rev: str, head: dict, paths: list[str]) -> list[str] | None:
+    if subprocess.run(["git", "cat-file", "-e", f"{base_rev}:{BUDGET_REL}"], cwd=ROOT,
+                      capture_output=True).returncode != 0:
+        return None
+    base = load_budget(git("show", f"{base_rev}:{BUDGET_REL}"), f"{base_rev}:{BUDGET_REL}")
+    changed = _changed_paths(base_rev)
+    moved = set(changed) | set(paths) - set(tracked())
+    if any(p in SCANNER or is_candidate(p) and _maybe_py(p) for p in moved | set(filter(None, changed.values()))):
+        return None
+    moved |= {p for k in ("files", "allow") for p in head[k].keys() | base[k].keys()
+              if head[k].get(p) != base[k].get(p)}
+    return [p for p in paths if p in moved]
 
 
 def _base_counts(base_rev, candidates):
@@ -166,10 +187,13 @@ def main() -> int:
     ap.add_argument("--reason")
     ap.add_argument("--force", action="store_true", help="replace an existing baseline with --rebaseline")
     ap.add_argument("--json", action="store_true", help="with --report: per-file counts as JSON")
+    ap.add_argument("--changed", action="store_true", help="with --check: skip Python unless Python or the scanner changed")
     a = ap.parse_args()
     if a.reason and not a.allow:
         ap.error("--reason needs --allow")
 
+    if a.changed and not a.check:
+        ap.error("--changed needs --check")
     if a.force and not a.rebaseline:
         ap.error("--force needs --rebaseline")
     exists = BUDGET.exists()
@@ -212,7 +236,9 @@ def main() -> int:
             print(f"comment budget: cannot resolve merge base of HEAD and {ref!r}", file=sys.stderr)
             return 1
 
-    c, scans, errors = counts(tracked(untracked=True))
+    paths = tracked(untracked=True)
+    touched = _touched(base_rev, budget, paths) if a.changed and base_rev else None
+    c, scans, errors = counts(paths if touched is None else touched)
 
     if a.check:
         fails = []
@@ -229,7 +255,10 @@ def main() -> int:
             return 1
         if base_rev and growth(base_rev, budget, c):
             return 1
-        print(f"comment budget OK: {sum(c.values())} lines (budget {sum(budget['files'].values())})")
+        if touched is not None:
+            print(f"comment budget OK: {len(touched)} changed file(s) checked")
+        else:
+            print(f"comment budget OK: {sum(c.values())} lines (budget {sum(budget['files'].values())})")
         return 0
 
     if a.rebaseline:

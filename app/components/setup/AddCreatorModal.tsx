@@ -104,13 +104,13 @@ function MethodChoice({ state, onChange }: { state: WizardState; onChange: (m: M
   );
 }
 
-export default function AddCreatorModal({ extInstalled, onClose, at, draft, linkAnother, expectedAccountId }: {
+export default function AddCreatorModal({ extInstalled, onClose, at, draft, linkAnother, accountId }: {
   extInstalled: boolean | null;
   onClose: () => void;
   at?: SectionKey;
   draft?: DraftCreator;
   linkAnother?: { creator: CreatorDetails; linked: Platform[] };
-  expectedAccountId?: string;
+  accountId?: string;
 }) {
   const profiles = useCreatorProfiles();
   const roster = useRoster();
@@ -161,6 +161,7 @@ export default function AddCreatorModal({ extInstalled, onClose, at, draft, link
   const close = () => { if (closable) onClose(); };
   const cancel = <IfButton onClick={close} disabled={!closable}>{T.cancel}</IfButton>;
 
+  const pin = (r: PlatformRow) => (LINKERS[r.relink].pinsAccount ? accountId : undefined);
   // A Platform's sign-ins stay mounted (`hidden`, never conditionally rendered): unmounting BrowserbaseLoginCard cancels its running job.
   const loginCards: Record<Relink, (r: PlatformRow, on: boolean) => ReactNode> = {
     browserbase: (r, on) => (
@@ -168,7 +169,7 @@ export default function AddCreatorModal({ extInstalled, onClose, at, draft, link
         <Section k="browserbase" hidden={!on || method !== "browser"}>
           <BrowserbaseLoginCard
             platform={r.key} onLinked={linked(r.key)} initialNickname={nickname} keepProxy={recovery} active={on && method === "browser"}
-            onBusy={reportBusy.login} expectedAccountId={expectedAccountId}
+            onBusy={reportBusy.login} expectedAccountId={pin(r)} cellAccountId={accountId}
           />
           {!recovery && (
             <Link href={LOGINS_PAGE} className="mt-3 inline-block text-sm text-accent hover:text-accent-hover">
@@ -181,6 +182,7 @@ export default function AddCreatorModal({ extInstalled, onClose, at, draft, link
             <PasteCurlCard
               extInstalled={extInstalled} onLinked={linked(r.key)} initialNickname={nickname} formId={r.extensionFormId}
               attach={recovery ? undefined : attachDefaultProxy} active={on && method === "extension"} onBusy={reportBusy.extension}
+              cellAccountId={accountId}
             />
           </div>
           <p className="md:hidden text-sm text-muted">{MOBILE_PASTE_LINE}</p>
@@ -192,7 +194,7 @@ export default function AddCreatorModal({ extInstalled, onClose, at, draft, link
         <Section k="fanslyBrowser" hidden={!on || method !== "browser"}>
           <BrowserbaseLoginCard
             platform={r.key} onLinked={linked(r.key)} initialNickname={nickname} keepProxy={recovery}
-            active={on && method === "browser"} onBusy={reportBusy.login} expectedAccountId={expectedAccountId}
+            active={on && method === "browser"} onBusy={reportBusy.login} expectedAccountId={pin(r)} cellAccountId={accountId}
           />
         </Section>
         {on && (
@@ -200,7 +202,7 @@ export default function AddCreatorModal({ extInstalled, onClose, at, draft, link
             <p className="md:hidden text-sm text-muted">{mobileSessionLine(r.label)}</p>
             <div className="hidden md:block">
               <FanslyPasteSessionCard
-                onLinked={linked(r.key)} initialNickname={nickname} formId={r.extensionFormId} expectedAccountId={expectedAccountId}
+                onLinked={linked(r.key)} initialNickname={nickname} formId={r.extensionFormId} expectedAccountId={pin(r)}
                 onBusy={reportBusy.paste}
               />
             </div>

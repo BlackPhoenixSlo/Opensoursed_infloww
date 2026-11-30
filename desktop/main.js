@@ -17,11 +17,12 @@ const { readAdvanced, advancedPatch, applyBeforeReady, applyAfterReady } = requi
 const { createLogFile, mirrorConsole } = require("./lib/logfile");
 const { createToasts } = require("./lib/toast-window");
 const { SseClient } = require("./lib/sse");
-const { DEFAULT_BRAND, DEFAULT_SETTINGS, SETTINGS_KEY, parseSettings, shouldPing, noticesFor, SeenKeys } = require("./lib/relay-notices");
+const { DEFAULT_SETTINGS, SETTINGS_KEY, parseSettings, shouldPing, noticesFor, SeenKeys } = require("./lib/relay-notices");
 const { ClockPause } = require("./lib/clock-pause");
 const { registerCaptureIpc, openOfCaptureFlow } = require("./capture/of-capture");
 const { createGoLive, goLiveRefusal } = require("./lib/of-live-window");
 const { chromeMajor } = require("./lib/of-ua");
+const { BRAND } = require("./lib/brand");
 
 const IS_DEV = process.argv.includes("--dev");
 // keeps the old "fastt" name on purpose: renaming the partition drops every user's session
@@ -33,9 +34,9 @@ const SCREENSHOT_TO = (() => {
 const SHELL_VERSION = app.getVersion();
 const EXTERNAL_SCHEMES = new Set(["http:", "https:", "mailto:", "tel:", "sms:"]);
 
-app.setName("Inflowwww");
-// keeps the pre-rename "OpenInfloww" folder on purpose: setName alone would move it and log every user out
-app.setPath("userData", path.join(app.getPath("appData"), "OpenInfloww"));
+app.setName(BRAND.name);
+// default brand keeps the pre-rename "OpenInfloww" folder on purpose: setName alone would move it and log every user out
+if (!app.commandLine.hasSwitch("user-data-dir")) app.setPath("userData", path.join(app.getPath("appData"), BRAND.userData));
 
 const SECRET_CODEC = safeStorageCodec(safeStorage);
 const LOG = createLogFile({
@@ -577,7 +578,7 @@ function openSettingsWindow(problem) {
     minimizable: false,
     maximizable: false,
     backgroundColor: "#0b0b0f",
-    title: "Inflowwww — Settings",
+    title: `${BRAND.name} — Settings`,
     parent: anchor,
     modal: !!anchor,
     show: false,
@@ -648,6 +649,10 @@ ipcMain.handle("config:get", (event) => {
     skipStartupSettings: !!store.get("skipStartupSettings", false),
     isMac: process.platform === "darwin",
     shellVersion: SHELL_VERSION,
+    brandName: BRAND.name,
+    defaultServerUrl: BRAND.serverUrl,
+    askToken: BRAND.askToken,
+    settingsHint: BRAND.settingsHint,
     ...readAdvanced(store),
   };
 });
@@ -664,7 +669,7 @@ ipcMain.handle("config:save", async (event, incoming) => {
     skipStartupSettings: !!(incoming && incoming.skipStartupSettings),
     ...advancedPatch(incoming),
   };
-  const token = incoming && typeof incoming.shareToken === "string" ? incoming.shareToken.trim() : "";
+  const token = BRAND.askToken && incoming && typeof incoming.shareToken === "string" ? incoming.shareToken.trim() : "";
   if (token) patch.seededFor = "";
   store.setMany(patch);
   if (token) {
@@ -765,7 +770,7 @@ async function relayJson(pathname, init = {}) {
 
 const seenNotices = new SeenKeys();
 let notifSettings = DEFAULT_SETTINGS;
-let notifBrand = DEFAULT_BRAND;
+let notifBrand = BRAND.name;
 let titleUnread = 0;
 let streamUnseen = 0;
 
@@ -915,7 +920,7 @@ function buildMenu() {
     },
     {
       label: "Account",
-      submenu: [addOfAccount, reseed, { type: "separator" }, logout],
+      submenu: [addOfAccount, ...(BRAND.askToken ? [reseed] : []), { type: "separator" }, logout],
     },
     {
       label: "Edit",
@@ -965,7 +970,7 @@ function buildMenu() {
       role: "help",
       submenu: [
         {
-          label: "Open Inflowwww in Browser",
+          label: `Open ${BRAND.name} in Browser`,
           click: () => {
             const { base } = currentConfig();
             if (base) shell.openExternal(base);
@@ -993,15 +998,15 @@ async function clearCacheAndRelaunch() {
 let tray = null;
 function createTray() {
   try {
-    tray = new Tray(nativeImage.createFromPath(path.join(__dirname, "assets", "tray.png")));
+    tray = new Tray(nativeImage.createFromPath(path.join(__dirname, BRAND.trayDir, "tray.png")));
   } catch (err) {
     console.warn("[tray] unavailable:", err && err.message);
     return;
   }
-  tray.setToolTip("Inflowwww");
+  tray.setToolTip(BRAND.name);
   tray.setContextMenu(
     Menu.buildFromTemplate([
-      { label: "Open Inflowwww", click: showMain },
+      { label: `Open ${BRAND.name}`, click: showMain },
       { label: "Clear Cache and Relaunch", click: clearCacheAndRelaunch },
       { type: "separator" },
       { role: "quit" },
@@ -1016,12 +1021,12 @@ app.whenReady().then(async () => {
     .then((d) => console.log("[infloww-rea-shell]", summarize(d)))
     .catch(() => {});
   // Windows shows toasts only for an app with an AppUserModelID (= build.appId)
-  if (process.platform === "win32") app.setAppUserModelId("org.openinflowwww.desktop");
+  if (process.platform === "win32") app.setAppUserModelId(BRAND.appId);
 
   app.setAboutPanelOptions({
-    applicationName: "Inflowwww",
+    applicationName: BRAND.name,
     applicationVersion: SHELL_VERSION,
-    copyright: "© Inflowwww contributors",
+    copyright: BRAND.copyright,
   });
 
   app.on("web-contents-created", (_e, contents) => hardenContents(contents));

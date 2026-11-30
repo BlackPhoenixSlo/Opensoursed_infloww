@@ -10,6 +10,7 @@ import {
 
 import { ssePoll } from "@/lib/events";
 import { relay, type RelayContext } from "@/lib/relay";
+import { controlCell } from "@/lib/cellMap";
 
 const KEY = "automation-rules";
 const BG_CTX: RelayContext = { priority: "background" };
@@ -79,7 +80,7 @@ export function useAutomationKinds() {
     queryFn: async () => {
       const r = await relay.get<{ kinds: AutomationKind[] }>(
         "/admin/automation-kinds",
-        BG_CTX,
+        { ...BG_CTX, cellId: await controlCell() },
       );
       return r.kinds ?? [];
     },

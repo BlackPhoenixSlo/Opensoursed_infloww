@@ -17,6 +17,8 @@ import { reassignChoices, attributeTo, type ReassignEmployee } from "@/component
 import { MAX_BATCH, useAttributeTip, useBatchAttribute, type SaleRef } from "@/hooks/useStats";
 import { groupsInTreeOrder, useEmployeeGroups } from "@/lib/employeeGroups";
 import { fmtPrice } from "@/lib/format";
+import { cellMode } from "@/lib/cellFlag";
+import { type CellCursor, pagedAcrossCells, SALES_RECORDS } from "@/lib/cellReads";
 import { relay } from "@/lib/relay";
 import { cn } from "@/lib/utils";
 import { TableSkeleton } from "@/components/ui/Skeleton";
@@ -83,7 +85,8 @@ export interface SalesRecord {
 
 interface SalesRecordsPage {
   rows: SalesRecord[];
-  next_before_id: number | null;
+  next_before_id?: number | null;
+  next?: CellCursor | null;
 }
 
 const DATE_PRESETS = ["day", "7d", "30d"] as const;
@@ -215,8 +218,9 @@ export default function SalesRecords() {
   const pages = useInfiniteQuery<SalesRecordsPage>({
     queryKey: ["stats", "sales-records", qs.toString()],
     initialPageParam: null,
-    getNextPageParam: (last) => last.next_before_id ?? undefined,
+    getNextPageParam: (last) => last.next ?? last.next_before_id ?? undefined,
     queryFn: ({ pageParam, signal }) => {
+      if (cellMode() && !accountId) return pagedAcrossCells<SalesRecord>(ROUTE, SALES_RECORDS, qs, pageParam as CellCursor | null, signal);
       const page = new URLSearchParams(qs);
       if (pageParam != null) page.set("before_id", String(pageParam));
       return relay.get<SalesRecordsPage>(`${ROUTE}?${page.toString()}`, undefined, signal);
@@ -272,7 +276,7 @@ export default function SalesRecords() {
               const status = STATUS[r.status];
               return (
                 // A split sale is one row per credited Employee and Rule: the sale id alone repeats.
-                <tr key={`${r.tx_id}:${r.employee_id}:${r.rule}`} className={IF_TABLE.row}>
+                <tr key={`${r.account_id}:${r.tx_id}:${r.employee_id}:${r.rule}`} className={IF_TABLE.row}>
                   {user && (
                     <td className={CELL}>
                       <input type="checkbox" aria-label={`Select sale ${r.tx_id}`} className="accent-accent"

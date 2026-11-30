@@ -4,6 +4,8 @@
 import { useCallback } from "react";
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
 
+import { cellMode } from "@/lib/cellFlag";
+import { loadCellMap } from "@/lib/cellMap";
 import { relay } from "@/lib/relay";
 import { isChatterOnly } from "@/lib/session";
 import { useOptionalChatter } from "@/contexts/ChatterContext";
@@ -34,7 +36,9 @@ export function appliedQuery(principalId: string, accountId: string | null) {
   return {
         // principal in the key: a stale tab of the previous login must never write into this login's settings
     queryKey: [...APPLIED_SETTINGS_KEY, principalId, accountId],
-    queryFn: () => relay.get<AppliedSettings>("/admin/settings/applied", { accountId }),
+    queryFn: () => cellMode() && !accountId
+      ? loadCellMap().then((m) => relay.get<AppliedSettings>("/admin/settings/applied", { cellId: m.control }))
+      : relay.get<AppliedSettings>("/admin/settings/applied", { accountId }),
     staleTime: 60_000,
     refetchOnWindowFocus: false,
     placeholderData: keepPreviousData,

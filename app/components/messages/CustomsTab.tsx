@@ -4,6 +4,8 @@
 import { useCallback, useEffect, useReducer, useRef, useState } from "react";
 import Link from "next/link";
 
+import { acrossCells } from "@/lib/cellStats";
+import { type CustomsResp, mergeCustoms } from "@/lib/cellReads";
 import { relay } from "@/lib/relay";
 import { fmtCents as money, fmtPrice } from "@/lib/format";
 
@@ -335,10 +337,7 @@ export default function CustomsTab() {
 
   const load = useCallback(async () => {
     try {
-      const res = await relay.get<{
-        customs: CustomRow[];
-        untracked?: UntrackedRow[];
-      }>("/admin/customs");
+      const res = await acrossCells<CustomsResp<CustomRow, UntrackedRow>>("/admin/customs", mergeCustoms);
       setRows(res.customs || []);
       setUntracked(res.untracked || []);
       setErr(null);

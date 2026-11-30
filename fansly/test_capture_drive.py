@@ -4,14 +4,18 @@ import asyncio
 import contextlib
 import io
 import json
+import os
 import sys
 import tempfile
 from pathlib import Path
+from unittest.mock import patch
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE / "capture"))
+os.environ.pop("CAPTURE_SITE", None)
 
 import drive  # noqa: E402
+import sites  # noqa: E402
 
 NOW = 1000.0
 PORT = 9241
@@ -84,6 +88,16 @@ def guard_table(fails):
             check(got is not None and want in got, f"guard {name}: {got!r} lacks {want!r}", fails)
             check(ports is None, f"guard {name}: a refusal returns no ports", fails)
     print("guard: port rule, gate state and session verb allowlist table")
+    with patch.object(drive, "CAPTURE_PORT", sites.FANVUE.capture_port):
+        for name, port, verb, kw, want in (
+                ("9261 list, no session file", 9261, "list", {"ports": False, "port": 9261}, "no armed gate"),
+                ("9261 eval, no session file", 9261, "eval", {"ports": False, "port": 9261}, "no armed gate"),
+                ("9261 nav, armed and fresh", 9261, "nav", {"port": 9261}, None),
+                ("9231 is not Fanvue's capture port", 9231, "list", {"ports": False, "port": 9231}, None)):
+            got, _ = drive.guard(port, verb, make_root(**kw), NOW)
+            ok = got is None if want is None else got is not None and want in got
+            check(ok, f"fanvue guard {name}: {got!r} vs {want!r}", fails)
+    print("guard: under CAPTURE_SITE=fanvue every verb on :9261 needs the gate")
 
 
 def nav_table(fails):
@@ -115,6 +129,51 @@ def nav_table(fails):
         else:
             check(got is not None and want in got, f"nav_refusal {name}: {got!r} lacks {want!r}", fails)
     print("nav_refusal: Fansly origin only, any /messages/<seg> path needs zero unread")
+    rows = [
+        ("fanvue page", "https://www.fanvue.com/home", None),
+        ("fanvue thread unread", "https://www.fanvue.com/messages/222", "zero unread"),
+        ("fanvue bare host", "https://fanvue.com/home", "https://www.fanvue.com only"),
+        ("fansly under fanvue", "https://fansly.com/home", "https://www.fanvue.com only"),
+    ]
+    with patch.object(drive, "WEB_ORIGIN", sites.FANVUE.web_origin):
+        for name, url, want in rows:
+            got = drive.nav_refusal(url, obs)
+            ok = got is None if want is None else got is not None and want in got
+            check(ok, f"nav_refusal {name}: {got!r} vs {want!r}", fails)
+    print("nav_refusal: Fanvue web origin only under CAPTURE_SITE=fanvue")
+    rows = [
+        ("mass composer is not a chat", "https://www.fanvue.com/messages/new", obs, None),
+        ("old thread path is not a chat", "https://www.fanvue.com/messages/222", obs, None),
+        ("inbox", "https://www.fanvue.com/messages", obs, None),
+        ("chat at zero", "https://www.fanvue.com/messages?chat=111", obs, None),
+        ("chat unread", "https://www.fanvue.com/messages?chat=222", obs, "zero unread"),
+        ("chat unknown", "https://www.fanvue.com/messages?chat=999", obs, "zero unread"),
+        ("one of two unread", "https://www.fanvue.com/messages?chat=111&chat=222", obs, "zero unread"),
+        ("case-folded inbox", "https://www.fanvue.com/Messages/?chat=222", obs, "zero unread"),
+        ("no observation yet", "https://www.fanvue.com/messages?chat=111", [], "zero unread"),
+        ("chat key elsewhere", "https://www.fanvue.com/insights?chat=222", obs, None),
+    ]
+    with patch.object(drive, "WEB_ORIGIN", sites.FANVUE.web_origin), \
+            patch.object(drive, "THREAD_QUERY", sites.FANVUE.thread_query):
+        for name, url, o, want in rows:
+            got = drive.nav_refusal(url, o)
+            ok = got is None if want is None else got is not None and want in got
+            check(ok, f"nav_refusal fanvue {name}: {got!r} vs {want!r}", fails)
+    print("nav_refusal: a Fanvue chat is ?chat=<id> on /messages and needs zero unread")
+    rows = [
+        ("mym creator page", "https://creators.mym.fans/app/chat", None),
+        ("mym bare host", "https://mym.fans/app/feed", "https://creators.mym.fans only"),
+        ("mym api host", "https://styx.mym.fans/v1/chats", "https://creators.mym.fans only"),
+        ("mym http scheme", "http://creators.mym.fans/app/chat", "https://creators.mym.fans only"),
+        ("fansly under mym", "https://fansly.com/home", "https://creators.mym.fans only"),
+        ("fanvue under mym", "https://www.fanvue.com/home", "https://creators.mym.fans only"),
+    ]
+    with patch.object(drive, "WEB_ORIGIN", sites.MYM.web_origin):
+        for name, url, want in rows:
+            got = drive.nav_refusal(url, obs)
+            ok = got is None if want is None else got is not None and want in got
+            check(ok, f"nav_refusal {name}: {got!r} vs {want!r}", fails)
+    print("nav_refusal: MYM creator web origin only under CAPTURE_SITE=mym")
 
 
 def thread_table(fails):
@@ -180,6 +239,17 @@ def asset_table(fails):
     f = drive.asset_file("https://assets.fansly.com/a/../../b/c.css?v=1")
     check(f.startswith("static/assets.fansly.com/") and ".." not in f, f"asset_file stays in static/: {f}", fails)
     print("assets: CSS, fonts, SVG; never cdn3/mediav2")
+    rows = [
+        ("https://www.fanvue.com/_next/static/css/1c25595fd942d01b.css", "Stylesheet", "text/css", True),
+        ("https://www.fanvue.com/_next/static/media/x.woff2", "Font", "font/woff2", True),
+        ("https://media.fanvue.com/private/a.svg", "Image", "image/svg+xml", False),
+        ("https://media.fanvue.com/a.css", "Stylesheet", "text/css", False),
+        ("https://cdn3.fansly.com/x/a.svg", "Image", "image/svg+xml", True),
+    ]
+    with patch.object(drive, "USER_MEDIA_LABELS", sites.FANVUE.user_media_labels):
+        for url, rtype, mime, want in rows:
+            check(drive.asset_wanted(url, rtype, mime) is want, f"fanvue asset_wanted {url}: != {want}", fails)
+    print("assets: never media.fanvue.com under CAPTURE_SITE=fanvue")
 
 
 SNAP = {"html": "<html></html>", "theme": "light", "bundle_hash": "abc", "canvases": 2, "shadow_roots": 1,

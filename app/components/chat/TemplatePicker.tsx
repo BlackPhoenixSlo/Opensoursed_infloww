@@ -87,6 +87,7 @@ export function fromLocal(r: SavedReply): PickedTemplate {
 export interface TemplatePickerProps {
   accountId: string | null;
   onPick: (t: PickedTemplate) => void;
+  onPickSend?: (t: PickedTemplate) => void;
   hideImageTemplates?: boolean;
   messagesPro?: boolean;
   slashQuery?: string | null;
@@ -113,8 +114,10 @@ function templateHasNoImageMedia(t: PickedTemplate): boolean {
   });
 }
 
+const DOUBLE_CLICK_MS = 250;
+
 export function TemplatePicker({
-  accountId, onPick, hideImageTemplates, messagesPro, slashQuery = null, onSlashClose,
+  accountId, onPick, onPickSend, hideImageTemplates, messagesPro, slashQuery = null, onSlashClose,
   activeScriptId = null, pinnedScriptId = null,
 }: TemplatePickerProps) {
   const palette = useInflowwPalette();
@@ -129,6 +132,26 @@ export function TemplatePicker({
   };
   const pick = (t: PickedTemplate) => {
     onPick(t);
+    close();
+  };
+  const clickTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const cancelClick = () => {
+    if (clickTimer.current) clearTimeout(clickTimer.current);
+    clickTimer.current = null;
+  };
+  useEffect(() => cancelClick, []);
+  const onItemClick = (t: PickedTemplate) => {
+    if (!onPickSend) return pick(t);
+    cancelClick();
+    clickTimer.current = setTimeout(() => {
+      clickTimer.current = null;
+      pick(t);
+    }, DOUBLE_CLICK_MS);
+  };
+  const onItemDoubleClick = (t: PickedTemplate) => {
+    if (!onPickSend) return;
+    cancelClick();
+    onPickSend(t);
     close();
   };
   const anchorRef = useRef<Element | null>(null);
@@ -296,6 +319,7 @@ export function TemplatePicker({
                 ? "Loading…"
                 : `${items.length} of ${pool.length}`}
               {search && items.length > 0 && " · Enter to pick first"}
+              {onPickSend && items.length > 0 && " · double-click to send"}
             </div>
           </div>
           <div className="flex-1 overflow-y-auto">
@@ -327,7 +351,8 @@ export function TemplatePicker({
               <button
                 key={`${t.source}:${t.title ?? i}:${i}`}
                 type="button"
-                onClick={() => pick(t)}
+                onClick={() => onItemClick(t)}
+                onDoubleClick={() => onItemDoubleClick(t)}
                 className="w-full text-left px-3 py-2 border-b border-border/40 hover:bg-bg-elev-1 transition-colors"
               >
                 <div className="flex items-center flex-wrap md:flex-nowrap gap-x-2 gap-y-0.5 mb-0.5">

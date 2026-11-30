@@ -1,6 +1,8 @@
 import json, multiprocessing as mp, os, re, subprocess, sys, time
 from fnmatch import fnmatchcase
+from functools import cache
 from pathlib import Path
+from typing import NamedTuple
 from urllib.parse import urlsplit
 from playwright.sync_api import sync_playwright
 from mocks import BASE, BUILT, Relay, href_of, is_state, mirror_frame, mirror_pages, new_context, sign_in
@@ -8,11 +10,15 @@ HERE=os.path.dirname(os.path.abspath(__file__)); REPO=os.path.dirname(os.path.di
 OUT=os.path.join(REPO,".scratch/fansly-mirror-check/clickall")
 VIEWPORTS={"desktop":{"viewport":{"width":1440,"height":900}},"phone":{"viewport":{"width":390,"height":844},"is_mobile":True,"has_touch":True}}
 WIRE = Path(REPO, "scripts/fansly-mirror/wire.mjs")
-MODAL = json.loads(subprocess.check_output([
-    "node", "--input-type=module", "--eval",
-    "const { MODAL } = await import(process.argv[1]); console.log(JSON.stringify(MODAL));",
-    WIRE.as_uri(),
-], text=True))
+
+@cache
+def modal_selector():
+    return json.loads(subprocess.check_output([
+        "node", "--input-type=module", "--eval",
+        "const { MODAL } = await import(process.argv[1]); console.log(JSON.stringify(MODAL));",
+        WIRE.as_uri(),
+    ], text=True))
+
 RISKY=re.compile(r"\b(?:delete|remove|cancel subscription|unsend|send|post|publish|pay|withdraw|log ?out|sign ?out)\b", re.I)
 SETTLE_MS=600
 NAV_WAIT_S=15
@@ -23,8 +29,26 @@ PROFILE=("profile/index", "profile/followers", "profile/following", "profile/med
 STATS=("statistics/audience", "statistics/content", "statistics/overview", "statistics/streams")
 TOPBAR=("bookmarks/*", "creator/chat", "creator/coperformers*", "creator/index", "creator/management", "creator/payout/*", "creator/plans", "creator/streaming", "creator/subscribers", "creator/topsupporters", "creator/uploads", "creator/wallet/*", "home/*", "lists/*", *THREAD, "messages/index", *PROFILE, "settings/*", *STATS, "subscriptions/*", "tracking-links/index", "vault/index")
 TOPBAR_PHONE=tuple(g for g in TOPBAR if not g.startswith("messages/"))
+HOME=("home/index", "home/state-avatar-menu", "home/state-balance-menu", "home/state-post-create")
+SIG_MARKS = [
+    ("div.pointer", ".fa-filter-list", "filter-list"),
+    (".create-story > app-account-avatar", None, "create-story"),
+    (".story > app-account-avatar", None, "story"),
+    ("div.bubble", ".fa-arrows-rotate", "arrows-rotate"),
+    ("div.bubble", ".fa-pencil", "pencil"),
+    *(("div.nav-bar-item", f".nav-bar-icon > .fa-{icon}", icon) for icon in ("magnifying-glass", "square-plus")),
+]
+MIRROR=tuple(f"{s}/*" for s in ("bookmarks", "creator", "home", "lists", "messages", "notifications", "profile", "scheduled", "settings", "statistics", "subscriptions", "tracking-links", "vault"))
+def segments(pages, labels, reason):
+    return [
+        {"pages":pages, "sig":"button.segment [page]", "label":label, "viewports":BOTH, "kind":"not-mirrored", "reason":reason}
+        for label in labels
+    ]
+
+STAT_SEGMENT = "statistics range/metric segment; that view never captured"
 INERT=[
     {"pages":"home/*", "sig":"a [page]", "label":"Lorem ipsum", "viewports":BOTH, "kind":"not-mirrored", "reason":"link inside a feed post's text, href #; post pages not held"},
+    {"pages":"settings/account", "sig":"div.blue-1-hover-only.flex-0.margin-right-2.pointer [page]", "label":"", "viewports":BOTH, "kind":"not-mirrored", "reason":"settings back chevron; destination never captured"},
     {"pages":"settings/privacy", "sig":"a [page]", "label":"here", "viewports":BOTH, "kind":"external", "reason":"'Learn more about permissions' help-article link"},
     {"pages":"home/*", "sig":"a.available.live-mode-1.online-indicator.status-mode-1 [page]", "label":None, "viewports":BOTH, "kind":"not-mirrored", "reason":"another account's avatar link in the feed, href #; fan profiles not held"},
     {"pages":("home/index", "home/state-avatar-menu", "home/state-post-create"), "sig":"a.available.live-mode-1.online-indicator.status-mode-4 [page]", "label":None, "viewports":DESK, "kind":"not-mirrored", "reason":"another account's avatar link in the feed, href #; fan profiles not held"},
@@ -58,11 +82,11 @@ INERT=[
     {"pages":"statistics/overview/state-custom-range", "sig":"button.xdp-day [div.modal-body]", "label":None, "viewports":BOTH, "kind":"not-mirrored", "reason":"date-picker day; a picked range never captured"},
     {"pages":"statistics/overview/state-custom-range", "sig":"button.xdp-title [div.modal-body]", "label":None, "viewports":BOTH, "kind":"not-mirrored", "reason":"date-picker month title; month/year view never captured"},
     {"pages":"statistics/overview/state-custom-range", "sig":"button.xdp-today [div.modal-body]", "label":None, "viewports":BOTH, "kind":"not-mirrored", "reason":"date-picker Today; a picked range never captured"},
-    {"pages":("statistics/audience", "statistics/content", "statistics/streams"), "sig":"button.segment [page]", "label":None, "viewports":BOTH, "kind":"not-mirrored", "reason":"statistics range/metric segment; that view never captured"},
-    {"pages":"statistics/overview", "sig":"button.segment [page]", "label":"7 days", "viewports":BOTH, "kind":"not-mirrored", "reason":"overview range/chart segment; that view never captured"},
-    {"pages":"statistics/overview", "sig":"button.segment [page]", "label":"90 days", "viewports":BOTH, "kind":"not-mirrored", "reason":"overview range/chart segment; that view never captured"},
-    {"pages":"statistics/overview", "sig":"button.segment [page]", "label":"Timeline", "viewports":BOTH, "kind":"not-mirrored", "reason":"overview range/chart segment; that view never captured"},
-    {"pages":"statistics/overview", "sig":"button.segment [page]", "label":"Other", "viewports":BOTH, "kind":"not-mirrored", "reason":"overview range/chart segment; that view never captured"},
+    *segments(("statistics/audience", "statistics/content", "statistics/streams"), ("7 days", "90 days"), STAT_SEGMENT),
+    *segments(("statistics/audience", "statistics/content"), ("Timeline", "Other"), STAT_SEGMENT),
+    *segments("statistics/audience", ("Watched", "Profile visits"), STAT_SEGMENT),
+    *segments("statistics/content", ("Unique viewers", "Watch time", "Completed", "Watched %", "vs viewers"), STAT_SEGMENT),
+    *segments("statistics/overview", ("7 days", "90 days", "Timeline", "Other"), "overview range/chart segment; that view never captured"),
     {"pages":THREAD, "sig":"button.send-button [page]", "label":None, "viewports":BOTH, "kind":"write", "reason":"chat composer send button, sends a message"},
     {"pages":"settings/connections", "sig":"div.Twitch.btn.flex-row.login-provider [page]", "label":None, "viewports":BOTH, "kind":"external", "reason":"CONNECT Twitch, OAuth on twitch.tv"},
     {"pages":"settings/connections", "sig":"div.Twitter.btn.flex-row.login-provider [page]", "label":None, "viewports":BOTH, "kind":"external", "reason":"CONNECT X, OAuth on x.com"},
@@ -128,7 +152,7 @@ INERT=[
     {"pages":"home/*", "sig":"div.new-story-badge-wrapper.pointer [page]", "label":None, "viewports":BOTH, "kind":"write", "reason":"new story (fa-plus) uploads a story"},
     {"pages":("profile/index", "profile/media", "profile/media/pictures"), "sig":"div.noselect.subscription-plan.three-month [page]", "label":None, "viewports":DESK, "kind":"write", "reason":"subscription plan card starts a subscribe"},
     {"pages":"settings/privacy", "sig":"div.option [page]", "label":None, "viewports":DESK, "kind":"write", "reason":"multi-toggle option saves the setting"},
-    {"pages":"home/*", "sig":"div.pointer [page]", "label":None, "viewports":BOTH, "kind":"not-mirrored", "reason":"suggested media filter (fa-filter-list), never captured"},
+    {"pages":HOME, "sig":"div.pointer{filter-list} [page]", "label":"", "viewports":BOTH, "kind":"not-mirrored", "reason":"suggested media filter (fa-filter-list), never captured"},
     {"pages":"creator/plans/state-tier-create", "sig":"div.pointer.selected-color [div.modal-body]", "label":None, "viewports":BOTH, "kind":"write", "reason":"tier colour picker sent with Create"},
     {"pages":"settings/notifications", "sig":"div.selected.switch.v2 [page]", "label":None, "viewports":BOTH, "kind":"write", "reason":"settings switch saves the setting"},
     {"pages":"settings/notifications", "sig":"div.switch.v2 [page]", "label":None, "viewports":BOTH, "kind":"write", "reason":"settings switch saves the setting"},
@@ -156,7 +180,8 @@ INERT=[
     {"pages":"messages/index", "sig":"a.live-mode-1.offline.status-mode-1 [page]", "label":None, "viewports":BOTH, "kind":"not-mirrored", "reason":"fan's avatar link in the chat list, href #; fan profiles not held"},
     {"pages":THREAD, "sig":"a.username-wrapper [page]", "label":None, "viewports":BOTH, "kind":"not-mirrored", "reason":"fan's name link in the chat header, href #; fan profiles not held"},
     {"pages":"creator/wallet/history", "sig":"a.username-wrapper [page]", "label":None, "viewports":BOTH, "kind":"not-mirrored", "reason":"fan's name link on a wallet history row, href #; fan profiles not held"},
-    {"pages":"home/*", "sig":"app-account-avatar [page]", "label":None, "viewports":BOTH, "kind":"write", "reason":"create-story avatar uploads a story"},
+    {"pages":HOME, "sig":"app-account-avatar{create-story} [page]", "label":"", "viewports":BOTH, "kind":"write", "reason":"create-story avatar uploads a story (its profile link has pointer-events none)"},
+    {"pages":HOME, "sig":"app-account-avatar{story} [page]", "label":"", "viewports":BOTH, "kind":"not-mirrored", "reason":"another account's story avatar, href #; story viewer never captured"},
     {"pages":THREAD, "sig":"app-account-avatar.avatar [page]", "label":None, "viewports":BOTH, "kind":"not-mirrored", "reason":"message-list avatar link, href #; fan profiles not held"},
     {"pages":"profile/index", "sig":"app-account-avatar.avatar [page]", "label":"", "viewports":BOTH, "kind":"not-mirrored", "reason":"own avatar on the own profile, links to this page; avatar viewer never captured"},
     {"pages":"creator/subscribers", "sig":"button.btn.subscription-filter.text.v2 [page]", "label":"Filter by subscription tier", "viewports":DESK, "kind":"not-mirrored", "reason":"subscriber tier filter; filtered list never captured"},
@@ -172,12 +197,15 @@ INERT=[
     {"pages":"creator/plans", "sig":"div.btn.solid-grey.v2 [page]", "label":"Edit", "viewports":DESK, "kind":"not-mirrored", "reason":"plan edit popup, never captured"},
     {"pages":"settings/about", "sig":"div.btn.solid-grey.v2 [page]", "label":"Lorem ipsum", "viewports":DESK, "kind":"not-mirrored", "reason":"about-page reload button reloads the app; no view captured"},
     {"pages":"settings/about", "sig":"div.btn.solid-grey.v2 [page]", "label":"Lorem ipsum dolor sit amet.", "viewports":DESK, "kind":"not-mirrored", "reason":"check for updates; update result never captured"},
-    {"pages":("home/*", "messages/index"), "sig":"div.bubble [page]", "label":"", "viewports":BOTH, "kind":"not-mirrored", "reason":"feed or chat-list icon bubble (fa-arrows-rotate refresh, fa-pencil edit); its result never captured"},
+    *({"pages":(*HOME, "messages/index"), "sig":f"div.bubble{{{mark}}} [page]", "label":"", "viewports":BOTH, "kind":"not-mirrored", "reason":"feed or chat-list refresh/edit bubble; its result never captured"}
+      for mark in ("arrows-rotate", "pencil")),
+    {"pages":"profile/followers", "sig":"div.bubble{arrows-rotate} [page]", "label":"", "viewports":BOTH, "kind":"not-mirrored", "reason":"follower list refresh; another list never captured"},
     {"pages":"bookmarks/*", "sig":"div.bubble [page]", "label":"", "viewports":BOTH, "kind":"not-mirrored", "reason":"album back arrow (fa-arrow-left) returns to the bookmarks Overview, never captured; /bookmarks shows the same Purchases album"},
     {"pages":PROFILE, "sig":"a.col-name.no-interaction.username-wrapper [page]", "label":None, "viewports":BOTH, "kind":"not-mirrored", "reason":"Fansly's own name, class no-interaction, no href: Fansly's click does nothing"},
     {"pages":"bookmarks/*", "sig":"div.bubble [page]", "label":"Overview", "viewports":BOTH, "kind":"not-mirrored", "reason":"bookmarks Overview view, never captured"},
     {"pages":"bookmarks/*", "sig":"div.bubble.size-limited [page]", "label":"New Album", "viewports":BOTH, "kind":"not-mirrored", "reason":"bookmarks new-album popup, never captured"},
-    {"pages":("profile/index", "profile/media", "profile/media/pictures"), "sig":"div.bubble.xd-drag-ignore [page]", "label":"", "viewports":BOTH, "kind":"not-mirrored", "reason":"profile tab reorder/edit bubble; reorder mode never captured"},
+    {"pages":("profile/index", "profile/media", "profile/media/pictures"), "sig":"div.bubble.xd-drag-ignore [page]", "label":"", "viewports":BOTH, "kind":"not-mirrored", "reason":"profile tab reorder bubble (fa-arrows-up-down-left-right); reorder mode never captured"},
+    {"pages":("profile/index", "profile/media", "profile/media/pictures"), "sig":"div.bubble.xd-drag-ignore{pencil} [page]", "label":"", "viewports":BOTH, "kind":"not-mirrored", "reason":"profile tab edit bubble; tab editor never captured"},
     {"pages":PROFILE, "sig":"div.collection-item [page]", "label":"New", "viewports":BOTH, "kind":"not-mirrored", "reason":"new album card; album popup never captured"},
     {"pages":"home/state-post-create", "sig":"div.dropdown-item [page]", "label":"Upload New", "viewports":DESK, "kind":"write", "reason":"composer file upload, input type=file"},
     {"pages":"home/state-avatar-menu", "sig":"div.nav-dropdown-item [page]", "label":"Creator", "viewports":DESK, "kind":"not-mirrored", "reason":"avatar-menu Creator section expander; expanded menu never captured"},
@@ -192,7 +220,8 @@ INERT=[
     {"pages":TOPBAR_PHONE, "sig":"button.balance-dropdown.balance-trigger.sm-mobile-visible [page]", "label":"Balance and add funds", "viewports":("phone",), "kind":"not-mirrored", "reason":"phone balance sheet, never captured (balance State is the desktop dropdown)"},
     *({"pages":"messages/thread/state-reaction-picker", "sig":f"div.{c} [page]", "label":"", "viewports":DESK, "kind":"write", "reason":"message reaction emoji, sends a reaction"}
       for c in ("cry-laugh.emoji", "emoji.fire", "emoji.heart", "emoji.sad", "emoji.surprised", "emoji.thumbs-down", "emoji.thumbs-up")),
-    {"pages":"home/*", "sig":"div.nav-bar-item [page]", "label":"", "viewports":("phone",), "kind":"not-mirrored", "reason":"phone bottom-bar search (fa-magnifying-glass); search not in the plan"},
+    {"pages":MIRROR, "sig":"div.nav-bar-item{magnifying-glass} [page]", "label":"", "viewports":("phone",), "kind":"not-mirrored", "reason":"phone bottom-bar search; search not in the plan"},
+    {"pages":MIRROR, "sig":"div.nav-bar-item{square-plus} [page]", "label":"", "viewports":("phone",), "kind":"not-mirrored", "reason":"phone bottom-bar new post; the phone composer never captured"},
     {"pages":"messages/index", "sig":"div.avatar-container.noselect.pointer [page]", "label":None, "viewports":("phone",), "kind":"not-mirrored", "reason":"phone chat-list header account menu, never captured"},
     {"pages":"profile/state-edit", "sig":"a [div.xdModal]", "label":"backdrop", "viewports":("phone",), "kind":"covered", "covered_by":"frame app-profile-edit-modal.active-modal [app-profile-edit-modal.active-modal]", "reason":"phone edit-profile modal fills the viewport over its backdrop (covered_by app-profile-edit-modal.active-modal); the modal X closes it"},
 ]
@@ -200,7 +229,7 @@ INERT=[
 SHARED="""const chrome = "header, nav, footer, aside, [data-oi-nav]";
   const landOf = (e, modal) => { const l = e.closest(modal + ", " + chrome); return l ? l.localName + (l.classList[0] ? "." + l.classList[0] : "") : "page"; };"""
 
-COLLECT="""([modal, scope]) => {
+COLLECT="""([modal, scope, sigMarks]) => {
   const root = (scope && document.querySelector(scope)) || document.body;
   const cur = (e) => e && e.nodeType === 1 ? getComputedStyle(e).cursor : "";
   const set = new Set();
@@ -230,7 +259,8 @@ COLLECT="""([modal, scope]) => {
   };
   return els.map((e) => {
     const own = e.matches("a.oi-state-backdrop") ? "backdrop" : (e.getAttribute("aria-label") || e.textContent || e.getAttribute("title") || "").replace(/\\s+/g, " ").trim().slice(0, 40);
-    return { tag: e.localName, classes: [...e.classList], landmark: landOf(e, modal),
+    const marks = sigMarks.filter(([self, child]) => e.matches(self) && (!child || e.querySelector(":scope > " + child))).map(([, , mark]) => mark);
+    return { tag: e.localName, classes: [...e.classList], marks, landmark: landOf(e, modal),
       label: own, modal: !!e.closest(modal), chrome: !!e.closest(chrome), select: e.localName === "select" && !e.disabled, same: samePage(e) };
   });
 }""".replace("SHARED", SHARED)
@@ -273,9 +303,12 @@ SNAP="""() => { let n = 0, h = 0;
   return n + ":" + h + ":" + [...document.querySelectorAll("input[type=checkbox], input[type=radio]")].map((i) => +i.checked).join("") + ":" + location.href.split("#")[0];
 }"""
 
-def signature(tag, classes, landmark):
-    keep=sorted(c for c in classes if not c.startswith("oi-") and not re.search(r"[:\[\]/]", c))[:4]
-    return f"{tag}{''.join('.'+c for c in keep)} [{landmark}]"
+def class_sig(tag, classes, marks=()):
+    keep=sorted(c for c in classes if not c.startswith("oi-") and not re.search(r"[:\[\]/{}]", c))[:4]
+    return f"{tag}{''.join('.'+c for c in keep)}{''.join('{'+m+'}' for m in sorted(marks))}"
+
+def signature(tag, classes, landmark, marks=()):
+    return f"{class_sig(tag, classes, marks)} [{landmark}]"
 
 QUIET_MS=800
 FRAME_ERR=re.compile(r"detached|context was destroyed|Cannot find context|of null")
@@ -292,6 +325,12 @@ def settled(pg, key, timeout=20):
         elif time.time()-since>=QUIET_MS/1000: return fr
         pg.wait_for_timeout(100)
     return None
+
+class Attempt(NamedTuple):
+    out: str
+    nav: bool = False
+    detail: dict | str | None = None
+
 
 def worker(jobs, results, claims, lock):
     failures=[]
@@ -320,8 +359,8 @@ def worker(jobs, results, claims, lock):
         return ctxs[vp]
     def run(job):
         vp, key, built=job; relay.current=f"{vp} {key}"
-        pg=page_for(vp); rows=[]; behind=[]; here={"fr":None,"cur":[],"stale":False,"retries":0}
-        path=key if built else href_of(key)
+        pg=page_for(vp); rows=[]; here={"fr":None,"cur":[],"stale":False,"retries":0}
+        path=BUILT[key][0] if built else href_of(key)
         def load():
             pg.goto(f"{BASE}{path}?creator=fa1", wait_until="load", timeout=90000)
             if built:
@@ -336,8 +375,8 @@ def worker(jobs, results, claims, lock):
             return settled(pg, key, 10)
         def collect(fr):
             seen={}; out=[]
-            for c in fr.evaluate(COLLECT, [MODAL, "main" if built else None]):
-                sig=signature(c["tag"], c["classes"], c["landmark"]); k=(sig, c["label"]); seen[k]=seen.get(k,0)+1
+            for c in fr.evaluate(COLLECT, [modal_selector(), "main" if built else None, SIG_MARKS]):
+                sig=signature(c["tag"], c["classes"], c["landmark"], c["marks"]); k=(sig, c["label"]); seen[k]=seen.get(k,0)+1
                 out.append({"sig":sig,"label":c["label"],"ord":seen[k],"modal":c["modal"],"chrome":c["chrome"],"select":c["select"],"same":c["same"]})
             return out
         def fresh(reload):
@@ -345,7 +384,7 @@ def worker(jobs, results, claims, lock):
             if not fr: raise NoFrame()
             here.update(fr=fr, cur=collect(fr), stale=False)
         def probe(fr, idx):
-            at=fr.evaluate(PROBE, [idx, MODAL])
+            at=fr.evaluate(PROBE, [idx, modal_selector()])
             if at.get("stale"): raise Retry()
             return at
         def prep(fr, idx):
@@ -393,7 +432,7 @@ def worker(jobs, results, claims, lock):
             def give_up(out, at):
                 if mine:
                     with lock: claims.pop(claim, None)
-                return out, at
+                return Attempt(out, detail=at)
             for tries in (0, 1):
                 try:
                     if tries: here["retries"]+=1; fresh(False)
@@ -405,14 +444,14 @@ def worker(jobs, results, claims, lock):
                         if "x" not in at: return give_up("unreachable", at)
                         if not mine:
                             with lock:
-                                if claim in claims: return "claimed", None
+                                if claim in claims: return Attempt("claimed")
                                 claims[claim]=mine=1
                         top=pg.url.split("#")[0]; n0=hits["n"]; furl=here["fr"].url.split("#")[0]
                         navigations.clear()
                         if vp=="phone": pg.touchscreen.tap(at["x"], at["y"])
                         else: pg.mouse.click(at["x"], at["y"])
                         alive, nav=settle(before, top, n0, furl, modal)
-                        return ("alive" if alive else "dead"), nav
+                        return Attempt("alive" if alive else "dead", nav=nav)
                     finally:
                         if vp=="desktop":
                             try: pg.mouse.move(0, 0)
@@ -424,44 +463,45 @@ def worker(jobs, results, claims, lock):
             except Exception as e:
                 if not frame_err(e): raise
                 here["retries"]+=1; fresh(True)
-        except NoFrame: return {"rows":[{"viewport":vp,"page":key,"signature":"-","label":"-","result":"no-frame"}],"behind":[],"retries":here["retries"]}
-        cands=here["cur"]; seen=set(); dupes={}
+        except NoFrame: return {"rows":[{"viewport":vp,"page":key,"signature":"-","label":"-","result":"no-frame"}],"retries":here["retries"]}
+        cands=here["cur"]; seen=set(); dupes={}; shared=False
         for c in cands: dupes[(c["sig"],c["label"])]=dupes.get((c["sig"],c["label"]),0)+1
         for c in cands:
             ident=(c["sig"], c["label"], c["ord"]); modal=c["modal"] and is_state(key)
             claim=(vp, "" if c["chrome"] and not modal else key, c["sig"], c["label"])
             if claim in seen: continue
             with lock:
-                if claim in claims: continue
+                if claim in claims: shared=True; continue
             row={"viewport":vp,"page":key,"signature":c["sig"],"label":c["label"],"chrome":c["chrome"],"modal":modal,"dupes":dupes[(c["sig"],c["label"])]}
             if built and RISKY.search(c["label"]):
                 with lock: claims[claim]=1
                 rows.append({**row,"result":"skipped-risky"}); continue
             r0=here["retries"]
-            try: out, at=attempt(ident, claim, modal)
-            except NoFrame: out, at="no-frame", None
-            except Exception as e: out, at="error", reason(e)
+            try: result=attempt(ident, claim, modal)
+            except NoFrame: result=Attempt("no-frame")
+            except Exception as e: result=Attempt("error", detail=reason(e))
+            out, detail=result.out, result.detail
             if here["retries"]>r0: row["retried"]=here["retries"]-r0
             if out=="no-frame": rows.append({**row,"result":"no-frame"}); break
-            if out=="error": rows.append({**row,"result":"error","why":at}); here["stale"]=True; continue
-            if out=="claimed": continue
+            if out=="error": rows.append({**row,"result":"error","why":detail}); here["stale"]=True; continue
+            if out=="claimed": shared=True; continue
             if out=="unreachable":
-                if at.get("behind") and is_state(key):
-                    behind.append({k:row[k] for k in ("viewport","page","signature","label","chrome")}); continue
-                seen.add(claim); extra={"covered_by":f"{at['where']} {signature(**at['by'])}" if at.get("by") else f"{at['where']} offscreen"} if at["why"]=="covered" else {}
-                rows.append({**row,"result":"unreachable","why":at["why"],**extra}); continue
+                why="behind" if detail.get("behind") and is_state(key) else detail["why"]
+                if why!="behind": seen.add(claim)
+                extra={"covered_by":f"{detail['where']} {signature(**detail['by'])}" if detail.get("by") else f"{detail['where']} offscreen"} if detail["why"]=="covered" else {}
+                rows.append({**row,"result":"unreachable","why":why,**extra}); continue
             if out=="gone": rows.append({**row,"result":"gone"}); continue
-            if out=="alive" or at: here["stale"]=True
+            if out=="alive" or result.nav: here["stale"]=True
             if c["same"]: row["same_page"]=True
-            rows.append({**row,"result":"alive" if out=="alive" or (not at and (c["select"] or c["same"])) else "dead"})
-        return {"rows":rows,"behind":behind,"retries":here["retries"]}
+            rows.append({**row,"result":"alive" if out=="alive" or (not result.nav and (c["select"] or c["same"])) else "dead"})
+        return {"rows":rows,"retries":here["retries"],"shared":shared}
     with sync_playwright() as p:
         b=p.chromium.launch()
         while (job:=jobs.get()) is not None:
             t0=time.time()
             try: out=run(job)
             except Exception as e:
-                out={"rows":[{"viewport":job[0],"page":job[1],"signature":"-","label":"-","result":"error","why":reason(e)}],"behind":[],"retries":0}
+                out={"rows":[{"viewport":job[0],"page":job[1],"signature":"-","label":"-","result":"error","why":reason(e)}],"retries":0}
                 pg=ctxs.pop(job[0], None)
                 if pg: pg.context.close()
             results.put({**out,"failures":failures[:],"done":f"{job[0]} {job[1]}","secs":round(time.time()-t0,1)}); failures.clear()
@@ -501,14 +541,14 @@ def classify(rows, inert, swept):
 def exit_code(summary, failures, strict, strict_states):
     total=lambda k: sum(v[k] for v in summary["viewports"].values())
     if failures: return 1
-    if strict and (any(total(k) for k in ("dead-broken","error","no-frame","gone")) or summary["unused_inert"]): return 1
+    if strict and (any(total(k) for k in ("dead-broken","error","no-frame","gone")) or summary["unused_inert"] or summary["empty_pages"]): return 1
     if strict_states and summary["dead_broken_in_state_modals"]: return 1
     return 0
 
 def scrub(rows, failures, inert, capture, plan):
     texts=[{"where":f"row {i} {k}","text":r[k]} for i,r in enumerate(rows) for k in ("label","signature","covered_by","why") if r.get(k)]
     texts+=[{"where":f"failure {i}","text":m} for i,m in enumerate(failures)]
-    texts+=[{"where":f"inert {i} {k}","text":e[k]} for i,e in enumerate(inert) for k in ("sig","label","reason") if e.get(k)]
+    texts+=[{"where":f"inert {i} {k}","text":e[k]} for i,e in enumerate(inert) for k in ("sig","label","reason","covered_by") if e.get(k)]
     hits=json.loads(subprocess.run(["node",os.path.join(HERE,"kinds.mjs"),"--capture",capture,"--plan",plan],input=json.dumps(texts),capture_output=True,text=True,check=True).stdout)
     masked=0
     for h in hits:
@@ -521,6 +561,11 @@ def scrub(rows, failures, inert, capture, plan):
     return masked
 
 RESULTS=("alive","dead-broken","inert-by-design","skipped-risky","unreachable","gone","error","no-frame")
+EXERCISED=("alive","dead-broken","inert-by-design","skipped-risky")
+
+def empty_pages(rows, swept, shared=()):
+    hit={(r["viewport"], r["page"]) for r in rows if r["result"] in EXERCISED}|{w for w in shared if w[1] in BUILT}
+    return sorted(w for w in swept if w not in hit)
 
 def groups(rows, result, extra=()):
     g={}
@@ -535,9 +580,9 @@ def strict_state_failures(rows, viewports):
         if not is_state(row["page"]):
             continue
         result = row["result"]
-        if row.get("modal") and result in ("alive", "dead", "dead-broken", "inert-by-design"):
+        if row.get("modal") and result in ("alive", "dead-broken", "inert-by-design"):
             clicked.add(row["viewport"])
-        if result in ("error", "no-frame") or (row.get("modal") and result in ("dead", "gone", "unreachable") and row.get("kind")!="covered"):
+        if result in ("error", "no-frame") or (row.get("modal") and result in ("dead-broken", "gone", "unreachable") and row.get("kind")!="covered"):
             failures.append(f'{row["viewport"]} {row["page"]} {row["signature"]} {row["label"]}: {result}')
     failures.extend(f"{vp}: no State modal controls clicked" for vp in viewports if vp not in clicked)
     return failures
@@ -562,7 +607,7 @@ def main():
     for _ in range(n): jobs.put(None)
     procs=[sp.Process(target=worker, args=(jobs, results, claims, lock)) for _ in range(n)]
     for pr in procs: pr.start()
-    rows=[]; behind=[]; failures=[]; done=0; exited=0; retries=0; t0=time.time()
+    rows=[]; failures=[]; done=0; exited=0; retries=0; shared=set(); t0=time.time()
     while exited<n:
         try: r=results.get(timeout=10)
         except Exception:
@@ -570,18 +615,21 @@ def main():
             continue
         failures+=r["failures"]
         if r.get("exit"): exited+=1; continue
-        rows+=r["rows"]; behind+=r["behind"]; retries+=r["retries"]; done+=1
+        rows+=r["rows"]; retries+=r["retries"]; done+=1
+        if r.get("shared"): shared.add(tuple(r["done"].split(" ", 1)))
         print(f"[{done}/{len(work)} {round(time.time()-t0)}s] {r['done']}: {sum(x['result']=='alive' for x in r['rows'])} alive, {sum(x['result']=='dead' for x in r['rows'])} no reaction, {r['retries']} retries ({r['secs']}s)", flush=True)
     for pr in procs: pr.join()
-    behind=[dict(t) for t in sorted({tuple(x.items()) for x in behind})]
-    masked=scrub(rows+behind, failures, INERT, capture, plan)
-    unused=classify(rows, INERT, {(vp,k) for vp,k,_ in work})
+    masked=scrub(rows, failures, INERT, capture, plan)
+    swept={(vp,k) for vp,k,_ in work}
+    unused=classify(rows, INERT, swept)
+    empty=empty_pages(rows, swept, shared)
     modal=[r for r in rows if r["result"]=="dead-broken" and r.get("modal")]
     if strict_states: failures.extend(strict_state_failures(rows, vps))
     summary={"viewports":{vp:{k:sum(r["result"]==k and r["viewport"]==vp for r in rows) for k in RESULTS} for vp in vps},
+             "empty_pages":empty,
              "unused_inert":[{"pages":e["pages"],"sig":e["sig"],"label":e["label"],"kind":e["kind"]} for e in unused],
              "dead_broken_in_state_modals":len(modal)}
-    with open(os.path.join(OUT,"report.json"),"w") as f: json.dump({"rows":rows,"failures":failures,"summary":summary,"behind":behind}, f, indent=1)
+    with open(os.path.join(OUT,"report.json"),"w") as f: json.dump({"rows":rows,"failures":failures,"summary":summary}, f, indent=1)
     cell=lambda t: str(t).replace("|","/")
     with open(os.path.join(OUT,"report.md"),"w") as f:
         f.write("## Dead-broken\n\n| viewport | signature | label | pages | count |\n|---|---|---|---|---|\n")
@@ -592,18 +640,20 @@ def main():
             f.write(f"| {vp} | `{sig}` | {cell(label)} | {kind} | {cell(reason)} | {', '.join(sorted(set(pgs)))} | {len(pgs)} |\n")
         f.write("\n## All rows\n\n| viewport | page | signature | label | result |\n|---|---|---|---|---|\n")
         for r in sorted(rows, key=lambda r: (r["viewport"], r["page"], r["result"])):
-            f.write(f"| {r['viewport']} | {r['page']} | `{r['signature']}` | {cell(r['label'])} | {r['result']}{' (modal)' if r.get('modal') else ''} |\n")
+            f.write(f"| {r['viewport']} | {r['page']} | `{r['signature']}` | {cell(r['label'])} | {r['result']}{' (behind)' if r.get('why')=='behind' else ''}{' (modal)' if r.get('modal') else ''} |\n")
     print(f"masked: {masked}; report {os.path.relpath(OUT, REPO)}/report.md")
     line=lambda v: f"clickables: {sum(v[k] for k in ('alive','dead-broken','inert-by-design','skipped-risky'))}, alive: {v['alive']}, dead-broken: {v['dead-broken']}, inert-by-design: {v['inert-by-design']}, skipped: {v['skipped-risky']}"
     total={k:sum(v[k] for v in summary["viewports"].values()) for k in RESULTS}
     for vp in vps: print(f"  {vp}: {line(summary['viewports'][vp])}")
     print(line(total))
     print(f"not counted: unreachable {total['unreachable']}, gone {total['gone']}, error {total['error']}, no-frame {total['no-frame']}")
-    print(f"retries: {retries}; behind a State's overlay, not rows: {len(behind)}")
+    print(f"retries: {retries}; behind a State's overlay: {sum(r.get('why')=='behind' for r in rows)}")
     print(f"unused inert entries: {len(unused)}")
     for e in summary["unused_inert"]: print(f"unused inert entry: {e['pages']} {e['sig']} {e['label']} {e['kind']}")
     print(f"dead-broken in State modals: {len(modal)}")
     for r in modal: print(f"dead-broken in a State's modal: {r['viewport']} {r['page']} {r['signature']} {r['label']}")
+    if strict:
+        for vp, key in empty: print(f"FAIL: {vp} {key}: no controls collected")
     for m in failures: print("FAIL:", m)
     sys.exit(exit_code(summary, failures, strict, strict_states))
 

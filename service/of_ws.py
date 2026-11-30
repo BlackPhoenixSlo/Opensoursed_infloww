@@ -4,6 +4,7 @@ import asyncio
 import json
 import logging
 import time
+from contextvars import copy_context
 from typing import AsyncIterator, Callable
 
 import websockets
@@ -29,11 +30,13 @@ class OFWebSocket:
     def __init__(self, client_source: Callable[[], OFClient],
                  session_dead: Callable[[BaseException], str | None] | None = None,
                  *, account_id: str | None = None,
-                 on_reconnect: Callable[[], None] | None = None):
+                 on_reconnect: Callable[[], None] | None = None,
+                 on_open: Callable[[OFClient], None] | None = None):
         self._client_source = client_source
         self.account_id = account_id
         self._session_dead = session_dead
         self._on_reconnect = on_reconnect
+        self._on_open = on_open
         self._ws_url: str | None = None
         self._token: str | None = None
         self._stop = asyncio.Event()
@@ -107,6 +110,7 @@ class OFWebSocket:
                     opened = True
                     self._live_ws = ws
                     self.connected_at = time.monotonic()
+                    open_hook = self._on_open
                     pinger = asyncio.create_task(_pinger(ws, self._stop))
                     stop_waiter = asyncio.create_task(self._stop.wait())
                     recv_task = None
@@ -131,6 +135,15 @@ class OFWebSocket:
                             except json.JSONDecodeError:
                                 log.warning("non-JSON frame: %r", raw[:200])
                                 continue
+                            if open_hook is not None and isinstance(msg, dict) and msg.get("connected"):
+                                try:
+                                    asyncio.get_running_loop().run_in_executor(
+                                        None, copy_context().run, _run_open, open_hook, client,
+                                        self._account_id(client))
+                                except RuntimeError:
+                                    log.warning("on_open submit failed account=%s", self._account_id(client),
+                                                exc_info=True)
+                                open_hook = None
                             yield msg
                     finally:
                         self._live_ws = None
@@ -195,6 +208,13 @@ def unregister_pump(account_id: str, ws: "OFWebSocket | None" = None) -> None:
     cur = _LIVE_PUMPS.get(str(account_id))
     if ws is None or cur is ws:
         _LIVE_PUMPS.pop(str(account_id), None)
+
+
+def _run_open(hook: Callable[[OFClient], None], client: OFClient, account_id: str) -> None:
+    try:
+        hook(client)
+    except Exception:  # noqa: BLE001 — a hook never costs the socket
+        log.warning("on_open failed account=%s", account_id, exc_info=True)
 
 
 def connected_since(account_id: str) -> float | None:

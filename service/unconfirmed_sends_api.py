@@ -38,7 +38,7 @@ def _op_rows(account_id: str, *, mass_only: bool = False) -> list[dict[str, Any]
     return [{"kind": r["kind"], "op_id": r["op_id"], "fan_id": r["target"],
              "since": iso_z(parse_iso(r["created_at"])), "updated_at": r["updated_at"],
              "state": smd.UNCONFIRMED, "retry_allowed": False,
-             "link": "queue" if r["kind"] in send_ops.QUEUE else "chat"}
+             "link": "post" if r["kind"] in send_ops.FEED else "queue" if r["kind"] in send_ops.QUEUE else "chat"}
             for r in send_ops.uncertain(account_id, mass_only=mass_only)]
 
 

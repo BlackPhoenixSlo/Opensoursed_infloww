@@ -4,18 +4,23 @@ import asyncio
 import json
 import logging
 import random
+import uuid
 from datetime import datetime, timedelta
 
 import account_page
 import automation_executor as ax
-import send_tripwire
+import send_ops
 from automation_registry import register
 from automations._pools import has_media_source, pick_media, pick_text
 from db.engine import get_session
 from db.models import Post
+from job_queue import send_anchor
 from side_effect_gate import branch_refusal
+from sqlalchemy import select
 
 log = logging.getLogger("of-relay.automation.auto_posts")
+
+_KIND, _TARGET = "feed_post", "feed"
 
 
 def _int_list(raw: object) -> list[int]:
@@ -88,7 +93,9 @@ async def run(account_id: str, payload: dict, *, run_id: int) -> dict:
             "resend_count": int(payload.get("resend_count") or 0),
         }
 
-    send_tripwire.check("create_post")
+    if send_ops.cells() and _TARGET in await asyncio.to_thread(send_ops.held_targets, account_id):
+        raise send_ops.SendRefused(409, "fan_held", target=_TARGET)
+    anchor = send_anchor(payload)
     spec = posts[0] if isinstance(posts[0], dict) else {}
     rest = posts[1:]
 
@@ -109,14 +116,14 @@ async def run(account_id: str, payload: dict, *, run_id: int) -> dict:
 
     if not text and not has_media_source(spec):
         log.warning("auto_posts: empty post (no text, no media) — skipping item")
-        remaining = await _drip_rest(account_id, rest, None, cycle)
+        remaining = await _drip_rest(account_id, rest, None, cycle, anchor)
         return {"status": "skipped", "reason": "empty_post", "remaining": remaining}
 
     # A paid-subscription page has no paid-post lane: drop the priced item, never re-price to 0 (would give the locked set away).
     if price and price > 0 and await account_page.is_paid_page(account_id):
         log.info("auto_posts: account=%s is a paid-subscription page — dropping the "
                  "priced item (no paid-post lane on OF)", account_id)
-        remaining = await _drip_rest(account_id, rest, None, cycle)
+        remaining = await _drip_rest(account_id, rest, None, cycle, anchor)
         return {"status": "skipped", "reason": account_page.PAID_PAGE_SKIP,
                 "remaining": remaining}
 
@@ -131,7 +138,7 @@ async def run(account_id: str, payload: dict, *, run_id: int) -> dict:
     media_files = await asyncio.to_thread(pick_media, spec, client)
     if not text and not media_files:
         log.warning("auto_posts: media pool resolved empty + no text — skipping item")
-        remaining = await _drip_rest(account_id, rest, employee_id, cycle)
+        remaining = await _drip_rest(account_id, rest, employee_id, cycle, anchor)
         return {"status": "skipped", "reason": "empty_after_resolve", "remaining": remaining}
 
     # preview ids are added to media_files so previews is always a subset (OF unlocks only those).
@@ -159,57 +166,97 @@ async def run(account_id: str, payload: dict, *, run_id: int) -> dict:
     # OF rejects a priced text-only post.
     if price and price > 0 and not media_files:
         log.warning("auto_posts: paid post resolved to no media — skipping item")
-        remaining = await _drip_rest(account_id, rest, employee_id, cycle)
+        remaining = await _drip_rest(account_id, rest, employee_id, cycle, anchor)
         return {"status": "skipped", "reason": "paid_no_media", "remaining": remaining}
+
+    replayed = False
+
+    def _replay(stored):
+        nonlocal replayed
+        replayed = True
+        return stored
 
     # Spaced after the account's previous OF write so drips never crowd OF's 10s window.
     result = await ax.of_write_paced(
         account_id,
-        lambda: client.create_post(
+        lambda: send_ops.automated_sync(account_id, _KIND, _TARGET, anchor, lambda: client.create_post(
             text=text, media_files=media_files, price=price, previews=previews,
-        ),
+        ), body=payload, revive=_replay),
         send_purpose="not_fan_dm",
     )
+    if send_ops.is_reconciled(result):
+        return await _after_post(account_id, rest, employee_id, cycle, anchor, datetime.utcnow(),
+                                 {"status": "ok", "posted": 1, "reconciled": True})
     of_post_id = result.get("id") if isinstance(result, dict) else None
     if of_post_id is None:
         log.warning("auto_posts: create_post returned no id (result=%r)", result)
-        remaining = await _drip_rest(account_id, rest, employee_id, cycle)
+        remaining = await _drip_rest(account_id, rest, employee_id, cycle, anchor)
         return {"status": "error", "reason": "no_post_id", "remaining": remaining}
     of_post_id = int(of_post_id)
+    if replayed:
+        text = str(result.get("rawText") or result.get("text") or "")
 
     now = datetime.utcnow()
-
-    async with get_session() as s:
-        row = Post(
-            account_id=str(account_id),
-            of_post_id=of_post_id,
-            status="posted",
-            text=text,
-            # OF /posts price is dollars; stored as cents.
-            price_cents=_to_cents(price),
-            # A convert claim has no id until OF mints one: read the ids back.
-            media_ids=json.dumps(ax._media_ids(result.get("media")) if claims else media_files),
-            posted_at=now,
-            created_by_employee_id=employee_id,
-            raw_json=json.dumps(result, default=str)[:20000],
-        )
-        s.add(row)
-        await s.flush()
-        local_post_id = int(row.id)
-
     delete_job_id: int | None = None
     delete_at_iso: str | None = None
-    if hours_to_live:
-        delete_at = now + timedelta(hours=hours_to_live)
-        delete_job_id = await ax.enqueue_job(
-            account_id, "unsend_messages",
-            payload={"targets": [{"post_id": of_post_id, "local_post_id": local_post_id}]},
-            run_at=delete_at,
-            created_by_employee_id=employee_id,
-        )
+    delete_at = now + timedelta(hours=hours_to_live) if hours_to_live else None
+
+    async with get_session() as s:
+        local_post_id = (await s.scalar(select(Post.id).where(
+            Post.account_id == str(account_id), Post.of_post_id == of_post_id).limit(1))) if replayed else None
+        recorded = local_post_id is not None
+        if not recorded:
+            row = Post(
+                account_id=str(account_id),
+                of_post_id=of_post_id,
+                status="posted",
+                text=text,
+                # OF /posts price is dollars; stored as cents.
+                price_cents=_to_cents(price),
+                # A convert claim has no id until OF mints one: read the ids back.
+                media_ids=json.dumps(ax._media_ids(result.get("media")) if claims or replayed else media_files),
+                posted_at=now,
+                created_by_employee_id=employee_id,
+                raw_json=json.dumps(result, default=str)[:20000],
+            )
+            s.add(row)
+            await s.flush()
+            local_post_id = int(row.id)
+        # Cell mode: the post row and its delete job land together, so a replay that finds the row skips both.
+        if delete_at and not recorded and send_ops.cells():
+            delete_job_id = await _schedule_delete(account_id, of_post_id, local_post_id, delete_at, employee_id, s)
+
+    if delete_at and not send_ops.cells():
+        delete_job_id = await _schedule_delete(account_id, of_post_id, local_post_id, delete_at, employee_id)
+    if delete_job_id is not None:
         delete_at_iso = delete_at.isoformat() + "Z"
 
-    remaining = await _drip_rest(account_id, rest, employee_id, cycle)
+    return await _after_post(account_id, rest, employee_id, cycle, anchor, now, {
+        "status": "ok",
+        "posted": 1,
+        "of_post_id": of_post_id,
+        "local_post_id": local_post_id,
+        "delete_job_id": delete_job_id,
+        "delete_at": delete_at_iso,
+    })
+
+
+async def _schedule_delete(account_id: str, of_post_id: int, local_post_id: int, delete_at: datetime,
+                           employee_id: int | None, session=None) -> int:
+    return await ax.enqueue_job(
+        account_id, "unsend_messages",
+        payload={"targets": [{"post_id": of_post_id, "local_post_id": local_post_id}]},
+        run_at=delete_at,
+        created_by_employee_id=employee_id,
+        session=session,
+    )
+
+
+async def _after_post(account_id: str, rest: list, employee_id: int | None, cycle: dict, anchor: str,
+                      now: datetime, posted: dict) -> dict:
+    resend_after, resend_count = cycle["resend_after_hours"], cycle["resend_count"]
+    original_posts = cycle["_original_posts"]
+    remaining = await _drip_rest(account_id, rest, employee_id, cycle, anchor)
 
     resend_job_id: int | None = None
     resend_at_iso: str | None = None
@@ -226,16 +273,12 @@ async def run(account_id: str, payload: dict, *, run_id: int) -> dict:
             },
             run_at=resend_at,
             created_by_employee_id=employee_id,
+            op_anchor=_child(anchor, "resend"),
         )
         resend_at_iso = resend_at.isoformat() + "Z"
 
     return {
-        "status": "ok",
-        "posted": 1,
-        "of_post_id": of_post_id,
-        "local_post_id": local_post_id,
-        "delete_job_id": delete_job_id,
-        "delete_at": delete_at_iso,
+        **posted,
         "remaining": remaining,
         "resend_job_id": resend_job_id,
         "resend_at": resend_at_iso,
@@ -243,8 +286,12 @@ async def run(account_id: str, payload: dict, *, run_id: int) -> dict:
     }
 
 
+def _child(anchor: str, step: str) -> str | None:
+    return uuid.uuid5(uuid.NAMESPACE_URL, f"{anchor}:{step}").hex if anchor else None
+
+
 async def _drip_rest(
-    account_id: str, rest: list, employee_id: int | None, cycle: dict | None = None
+    account_id: str, rest: list, employee_id: int | None, cycle: dict | None = None, anchor: str = ""
 ) -> int:
     if not rest:
         return 0
@@ -261,5 +308,6 @@ async def _drip_rest(
         payload=drip_payload,
         run_at=run_at,
         created_by_employee_id=employee_id,
+        op_anchor=_child(anchor, "drip"),
     )
     return len(rest) if job_id is not None else 0

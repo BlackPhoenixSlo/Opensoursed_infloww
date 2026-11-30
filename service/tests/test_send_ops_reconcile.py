@@ -7,10 +7,7 @@ _harness.bootstrap()
 
 import asyncio  # noqa: E402
 import contextlib  # noqa: E402
-import json  # noqa: E402
-import re  # noqa: E402
 import sqlite3  # noqa: E402
-import subprocess  # noqa: E402
 import sys  # noqa: E402
 from datetime import datetime, timedelta  # noqa: E402
 from pathlib import Path  # noqa: E402
@@ -345,12 +342,11 @@ async def case_held_mass_job_has_no_list_writes_or_run_mint():
 
 
 def _oi_restore_lossy(since: datetime) -> None:
-    text = (Path(__file__).resolve().parents[2] / "deploy/fleet/bin/oi-restore").read_text()
-    m = re.search(r'bump="UPDATE cell_meta SET data_gen = \$\(\(g \+ 1\)\);"\s+python3 -I -c \'(.*?)\' "\$STAGE', text, re.S)
-    assert m, "oi-restore: lossy bump + reconcile snippet not found"
-    subprocess.run([sys.executable, "-I", "-c", m.group(1), str(_harness.DB_PATH),
-                    json.dumps({"commit_at": since.strftime("%Y-%m-%dT%H:%M:%SZ")}), "", "3600"], check=True, timeout=60)
-    _db_exec("UPDATE cell_meta SET data_gen = data_gen + 1")
+    sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "deploy/fleet/tests"))
+    from drill_kit import restore_lossy
+
+    gen = _db("SELECT data_gen FROM cell_meta")[0][0]
+    restore_lossy(_harness.DB_PATH, gen, since.strftime("%Y-%m-%dT%H:%M:%SZ"))
 
 
 async def case_fansly_creator_restored_by_oi_restore_stays_held_until_release():

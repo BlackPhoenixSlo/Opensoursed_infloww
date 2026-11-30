@@ -65,7 +65,7 @@ ships off: no install connects anywhere until you opt in. To opt in:
 3. Paste the key in the Tracker key card on Creators › Leak tracker, or set
    `LEAK_TRACKER_KEY=<key>` in `.env` to use one key for every agency that has
    none of its own. The service's name and contact link come from it at runtime.
-4. Optional: `LEAK_TRACKER_SITE_LINK=1` makes the removal offer's Contact button open the service's page for that Creator.
+4. The removal offer's Contact button opens the service's page for that Creator. To use the service's general contact page, set `LEAK_TRACKER_SITE_LINK=0` or turn off **Leak tracker per-Creator contact page** in Settings › System switches. A saved override takes precedence over the env setting.
 
 Once on, every agency is in unless its flags say `leak_tracker: false`, and
 every connected OnlyFans Creator is tracked automatically; deleting or pausing

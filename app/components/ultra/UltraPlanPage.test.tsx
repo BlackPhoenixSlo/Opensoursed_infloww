@@ -128,7 +128,7 @@ describe("UltraPlanPage", () => {
       expect(screen.getByText("link lasts 15 minutes")).toBeInTheDocument();
       fireEvent.click(link);
       await vi.waitFor(() => expect(saveBlob).toHaveBeenCalledWith("Ava earnings.xlsx", blob));
-      expect(relayFile).toHaveBeenCalledWith("/admin/reports/files/f1");
+      expect(relayFile).toHaveBeenCalledWith("/admin/reports/files/f1", { cellId: null });
       fireEvent.click(link);
       await vi.waitFor(() => expect(saveBlob).toHaveBeenLastCalledWith("report.xlsx", blob));
     });

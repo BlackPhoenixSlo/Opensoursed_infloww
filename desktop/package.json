@@ -1,7 +1,7 @@
 {
   "name": "openinflowwww-desktop",
   "productName": "Inflowwww",
-  "version": "0.2.7",
+  "version": "0.2.8",
   "private": true,
   "description": "Desktop shell for Inflowwww",
   "author": "Inflowwww contributors",
@@ -10,13 +10,16 @@
   "scripts": {
     "start": "electron .",
     "dev": "electron . --dev",
-    "lint:syntax": "for f in *.js lib/*.js renderer/*.js capture/*.js; do node --check \"$f\" || exit 1; done",
-    "test": "node --test 'test/**/*.test.js'",
+    "lint:syntax": "for f in *.js lib/*.js renderer/*.js capture/*.js brands/*/*.js scripts/*.js; do [ -e \"$f\" ] || continue; node --check \"$f\" || exit 1; done",
+    "test": "node --test 'test/**/*.test.js' 'brands/*/*.test.js'",
     "dist": "electron-builder",
     "dist:mac": "electron-builder --mac",
     "dist:win": "electron-builder --win",
     "dist:linux": "electron-builder --linux",
-    "pack": "electron-builder --dir"
+    "pack": "electron-builder --dir",
+    "dist:brand:mac": "electron-builder --mac --config",
+    "dist:brand:win": "electron-builder --win --config",
+    "site": "node scripts/make-download-site.js"
   },
   "devDependencies": {
     "electron": "^43.4.1",

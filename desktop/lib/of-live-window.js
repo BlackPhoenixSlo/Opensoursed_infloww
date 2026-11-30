@@ -2,6 +2,7 @@
 
 
 const ofUa = require("./of-ua");
+const { BRAND } = require("./brand");
 
 // Non-persistent partition per Creator, reseeded on every open: auth cookies (never Cloudflare's) plus localStorage.bcTokenSha = x_bc before the first load; a cookie copy without bcTokenSha killed the session ("Wrong user" 301). Nothing is written back or logged; no preload/Node in the window.
 const OF_ORIGIN = "https://onlyfans.com";
@@ -66,7 +67,7 @@ function cookieDetails(c) {
 }
 
 function goLiveRefusal(status) {
-  if (status === 401) return "Sign in to Inflowwww again, then retry Go live.";
+  if (status === 401) return `Sign in to ${BRAND.name} again, then retry Go live.`;
   if (status === 403) return "You're not allowed to go live for this Creator.";
   if (status === 404) return "Go live in the app is not turned on for this server.";
   if (status === 429) return "Too many tries. Wait a minute, then retry Go live.";

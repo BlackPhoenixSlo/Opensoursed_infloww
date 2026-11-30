@@ -133,6 +133,19 @@ describe("UnconfirmedSends · Cell mode (retry_allowed:false)", () => {
     expect(row.getByText("Mass job")).toBeTruthy();
   });
 
+  it("a feed post op links to the posts page and names no fan", async () => {
+    const confirm = vi.spyOn(window, "confirm").mockReturnValue(false);
+    rows = [{ ...OP, kind: "feed_post", fan_id: "feed", link: "post" }];
+    const row = await mount();
+    expect(row.getByTestId("unconfirmed-send-link").getAttribute("href")).toBe("/growth/auto-post");
+    expect(row.getByRole("link").textContent).toBe("Open posts");
+    expect(row.getByText("Feed post")).toBeTruthy();
+    expect(row.queryByText(/fan feed/)).toBeNull();
+    await click(row.getByRole("button", { name: "Was sent" }));
+    expect(confirm.mock.calls.at(-1)?.[0]).toMatch(/^Mark this feed post as sent\?/);
+    confirm.mockRestore();
+  });
+
   it.each([["Not sent", "not_sent"], ["Was sent", "was_sent"]] as const)(
     "%s confirms, POSTs resolve and drops the row", async (label, outcome) => {
       const confirm = vi.spyOn(window, "confirm").mockReturnValue(true);

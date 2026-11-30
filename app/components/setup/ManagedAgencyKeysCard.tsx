@@ -3,7 +3,10 @@
 
 import { useCallback, useEffect, useState } from "react";
 
+import { MissingCells } from "@/components/ui/MissingCells";
+import { perRelay } from "@/lib/cellMap";
 import { relay, RelayError } from "@/lib/relay";
+import { mergeKeyStatus } from "@/lib/relayParts";
 import { Badge, Card } from "@/components/ui/primitives";
 import { AgencyKeyBadges, needsKey } from "@/components/setup/AgencyKeyBadges";
 import { useUser } from "@/contexts/UserContext";
@@ -28,14 +31,16 @@ export default function ManagedAgencyKeysCard() {
   const [openId, setOpenId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [forbidden, setForbidden] = useState(false);
+  const [missing, setMissing] = useState<string[]>([]);
 
   const load = useCallback(async () => {
     setError(null);
     try {
-      const data = await relay.get<{ agencies: AgencyKeyStatus[] }>(
-        "/admin/users/llm-key-status",
-      );
-      setAgencies(data.agencies);
+      const merged = mergeKeyStatus(await perRelay((cellId) => relay.get<{ agencies: AgencyKeyStatus[] }>(
+        "/admin/users/llm-key-status", { cellId },
+      )));
+      setMissing(merged.missing);
+      setAgencies(merged.value.agencies);
     } catch (err) {
       // Only 401/403 hide the card; any other failure must stay visible, since load also runs after a save.
       if (err instanceof RelayError && (err.status === 401 || err.status === 403)) {
@@ -89,6 +94,7 @@ export default function ManagedAgencyKeysCard() {
             that can talk and no key for it.
           </p>
         )}
+        <MissingCells cells={missing} className="mt-1" />
       </div>
 
       {error && (

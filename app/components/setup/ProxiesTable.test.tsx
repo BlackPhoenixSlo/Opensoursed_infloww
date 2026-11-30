@@ -38,7 +38,7 @@ describe("ProxiesTable paste proxies", () => {
     });
     const invalidate = vi.spyOn(client, "invalidateQueries");
     render(<ProxiesTable />, { wrapper });
-    await waitFor(() => expect(relayGet).toHaveBeenCalledWith("/admin/proxies"));
+    await waitFor(() => expect(relayGet).toHaveBeenCalledWith("/admin/proxies", undefined));
     fireEvent.click(screen.getByRole("button", { name: "Add new proxy" }));
     expect(screen.getByRole("dialog", { name: "Add new proxy" })).toHaveClass("bg-[#1f1f1f]");
     expect(screen.getByLabelText("Paste proxies (one per line)")).toHaveClass("bg-bg", "border-border");
@@ -48,7 +48,7 @@ describe("ProxiesTable paste proxies", () => {
     fireEvent.click(screen.getByRole("button", { name: "Add all" }));
 
     await waitFor(() => expect(screen.getByText(/Added 2/)).toBeInTheDocument());
-    expect(relayPost).toHaveBeenCalledWith("/admin/proxies/bulk", { text, scheme: "socks5" });
+    expect(relayPost).toHaveBeenCalledWith("/admin/proxies/bulk", { text, scheme: "socks5" }, { cellId: null });
     expect(screen.getByText(/1\.1\.1\.1:8000, 2\.2\.2\.2:9000/)).toBeInTheDocument();
     expect(screen.getByText(/Line 3: unrecognised format/)).toBeInTheDocument();
     expect(invalidate).toHaveBeenCalledWith({ queryKey: ["proxies"] });
@@ -62,7 +62,7 @@ describe("ProxiesTable Add new proxy modal", () => {
   it("says a taken label under Proxy label, other problems only on Add proxy's tooltip; a reopen starts the paste box empty", async () => {
     relayGet.mockResolvedValue({ proxies: [{ label: "1.2.3.4:9090" }], pool: { size: 0, account_ids: [] }, accounts: [] });
     render(<ProxiesTable />, { wrapper });
-    await waitFor(() => expect(relayGet).toHaveBeenCalledWith("/admin/proxies"));
+    await waitFor(() => expect(relayGet).toHaveBeenCalledWith("/admin/proxies", undefined));
     fireEvent.click(screen.getByRole("button", { name: "Add new proxy" }));
     const dialog = within(screen.getByRole("dialog", { name: "Add new proxy" }));
     const add = dialog.getByRole("button", { name: "Add proxy" });

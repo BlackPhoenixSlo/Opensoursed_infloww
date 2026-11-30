@@ -242,11 +242,13 @@ def case_a_tenant_mismatch_keeps_the_tombstone_and_the_rest_still_land():
     assert (left[foreign].last_error, left[foreign].attempts) == ("tenant_mismatch", 0)
 
 
-def case_the_switch_reading_off_still_lands_but_no_url_or_cell_mode_sends_nothing():
+def case_the_switch_reading_off_still_lands_but_no_url_or_a_data_cell_sends_nothing():
+    cell = {"OI_CELL_MAP": "/nonexistent/placement.json"}
     for label, env, lands in [("switch env off", {"LEAK_TRACKER_ENABLED": "0"}, True),
                               ("switch unset", {"LEAK_TRACKER_ENABLED": None}, True),
                               ("url unset", {"LEAK_TRACKER_URL": None}, False),
-                              ("cell mode", {"OI_CELL_MAP": "/nonexistent/placement.json"}, False)]:
+                              ("data cell", {**cell, "OI_CELL_ROLE": "data"}, False),
+                              ("control cell", {**cell, "OI_CELL_ROLE": "control"}, True)]:
         _reset()
         watch_id = _stone(CREATOR)
         with _tracker(env) as t:
@@ -612,7 +614,7 @@ def case_user_delete_with_no_key_or_the_service_down_answers_409():
 
 def case_user_delete_with_the_tracker_off_on_this_server_says_how_to_finish():
     for label, env in [("url unset", {"LEAK_TRACKER_URL": None}),
-                       ("cell mode", {"OI_CELL_MAP": "/nonexistent/placement.json"})]:
+                       ("data cell", {"OI_CELL_MAP": "/nonexistent/placement.json", "OI_CELL_ROLE": "data"})]:
         _reset()
         uid = _agency_user()
         watch_id = _row(CREATOR, agency=uid)

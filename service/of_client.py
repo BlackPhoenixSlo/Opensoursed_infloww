@@ -104,6 +104,16 @@ def before_tunnel(exc: BaseException) -> bool:
     return isinstance(exc, requests.exceptions.ConnectionError) and code == CurlECode.COULDNT_CONNECT
 
 
+# curl_cffi maps every curl 28 to a bare Timeout; only libcurl's message tells the connect phase (no request sent) from a slow answer.
+_CONNECT_TIMED_OUT = re.compile(r"\b(?:Connection|Resolving) timed out after \d+")
+
+
+def connect_timed_out(exc: BaseException) -> bool:
+    if isinstance(exc, requests.exceptions.ConnectTimeout):
+        return True
+    return isinstance(exc, requests.exceptions.Timeout) and bool(_CONNECT_TIMED_OUT.search(str(exc)))
+
+
 ExcKind = Literal["proxy", "couldnt_connect", "connection"]
 
 
@@ -675,12 +685,13 @@ class _Transport:
                 self.require_proxy("call")
             try:
                 return self._attempt(fn)
-            # ProxyError is not a ConnectionError in curl_cffi (siblings), so this one clause dispatches like two ordered ones.
-            except (requests.exceptions.ProxyError, requests.exceptions.ConnectionError) as e:
+            # ProxyError, ConnectionError and Timeout are siblings in curl_cffi, so this one clause dispatches like ordered ones.
+            except (requests.exceptions.ProxyError, requests.exceptions.ConnectionError,
+                    requests.exceptions.Timeout) as e:
                 kind: ExcKind
                 if isinstance(e, requests.exceptions.ProxyError):
                     kind = "proxy"
-                elif getattr(e, "code", None) == CurlECode.COULDNT_CONNECT:
+                elif getattr(e, "code", None) == CurlECode.COULDNT_CONNECT or connect_timed_out(e):
                     kind = "couldnt_connect"
                 else:
                     kind = "connection"

@@ -114,4 +114,30 @@ def case_refusal_is_hard_only_on_data_cells() -> None:
         assert actor_token.refused("/admin/chats/recent", "actor_stale") is None
 
 
+def case_control_call_token_is_its_own_kind() -> None:
+    with _role("control", key=True):
+        actor_token.configure("acme")
+        now = time.time()
+        tok = actor_token.mint_call("leak-creator", now=now)
+        assert actor_token.call_ok(f"Bearer {tok}", "leak-creator", now)
+        assert not actor_token.call_ok(f"Bearer {tok}", "other", now)
+        assert not actor_token.call_ok(f"Bearer {tok}", "leak-creator", now + actor_token.CALL_TTL_S)
+        assert not actor_token.call_ok(None, "leak-creator", now)
+        assert actor_token.verify(tok, now)[0] is None
+        user = actor_token.mint("user", "u1", ggen=1, now=now)
+        assert not actor_token.call_ok(f"Bearer {user}", "leak-creator", now)
+        actor_token.configure("other-agency")
+        assert not actor_token.call_ok(f"Bearer {tok}", "leak-creator", now)
+
+
+def case_only_control_signs_cell_calls() -> None:
+    with _role("data", key=False, pub="") as (made, _t):
+        actor_token.configure("acme")
+        try:
+            actor_token.mint_call("leak-creator")
+            raise AssertionError("a data Cell signed a Cell call")
+        except RuntimeError:
+            pass
+
+
 _harness.run()

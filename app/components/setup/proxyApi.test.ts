@@ -47,17 +47,17 @@ describe("applyProxy wire calls", () => {
 
   it.each<[string, ProxyChoice, ProxyChoice, unknown[][]]>([
     ["none → pool", none, pool, [
-      ["/admin/proxy-pool/assign", { account_id: "a/1" }],
+      ["/admin/proxy-pool/assign", { account_id: "a/1" }, { cellAccountId: "a/1" }],
       ["/admin/reload-session?account_id=a%2F1"],
     ]],
     ["pool → custom", pool, custom("x y"), [
-      ["/admin/proxy-pool/unbind", { account_id: "a/1" }],
-      ["/admin/proxies/assign", { label: "x y", account_id: "a/1" }],
+      ["/admin/proxy-pool/unbind", { account_id: "a/1" }, { cellAccountId: "a/1" }],
+      ["/admin/proxies/assign", { label: "x y", account_id: "a/1" }, { cellAccountId: "a/1" }],
       ["/admin/reload-session?account_id=a%2F1"],
     ]],
     ["custom label change", custom("x y"), custom("z"), [
-      ["/admin/proxies/x%20y/unbind", { account_id: "a/1" }],
-      ["/admin/proxies/assign", { label: "z", account_id: "a/1" }],
+      ["/admin/proxies/x%20y/unbind", { account_id: "a/1" }, { cellAccountId: "a/1" }],
+      ["/admin/proxies/assign", { label: "z", account_id: "a/1" }, { cellAccountId: "a/1" }],
       ["/admin/reload-session?account_id=a%2F1"],
     ]],
     ["same → nothing sent", custom("z"), custom("z"), []],

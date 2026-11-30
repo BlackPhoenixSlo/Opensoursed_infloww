@@ -11,7 +11,7 @@ if started higher, and children inherit it).
   gate.py stop     --port P [--root R] blank, then close the session with `stopped`
   gate.py audit    --session ID [--root R]
   gate.py manifest [--root R]           R/manifest.json from audited sessions' saves
-  gate.py plan     --check              validate mirror_plan.json against ticket 01
+  gate.py plan     --check              validate the site's mirror plan against its required list
 
 Port 9222 (an unrelated Chrome) is refused by every subcommand that touches Chrome.
 Output names roles and counts, never identity values.
@@ -42,9 +42,11 @@ from store import (gate_alive, is_stale, known_identities, log_event, ports_path
                    read_json, read_ports, session_dir, write_json)
 from blank import TARGET_END, WORKER_TYPES, _is_web, blank_web_pages
 from record import CDP, browser_ws_url
+import sites
 
-DEFAULT_ROOT = Path.home() / "Downloads" / "fansly-live-capture"
-API_ORIGIN = "https://apiv3.fansly.com"
+SITE = sites.current()
+DEFAULT_ROOT = SITE.root
+API_ORIGIN = SITE.api_origin
 REFUSED_PORT = 9222
 SELFTEST_SESSION_PREFIX = "selftest-"
 BEAT_EVERY = 0.5
@@ -72,11 +74,8 @@ ON_OPEN = {
     "/api/v1/mediastory/view": (lambda: OK, "unverified"),
 }
 
-TELEMETRY = {
-    ("api-iam.intercom.io", "/messenger/web/ping"),
-    ("g2ytx5gg.messenger.intercom-chat.com", "/messenger/web/ping"),
-    ("metrics.fansly.com", "/event/track/v1/"),
-}
+TELEMETRY = SITE.telemetry
+TELEMETRY_PREFIXES = SITE.telemetry_prefixes
 
 WS_STUB = """
   if (g.WebSocket && !g.WebSocket.__gateStub) {
@@ -164,7 +163,8 @@ def decide(method: str, url: str, resource_type: str, halted: bool, api_origin: 
             return Verdict("fulfill", "on-open", body=fake[0], provenance=fake[1], decision="faked")
         s = urllib.parse.urlsplit(url)
         host = (s.hostname or "").lower()
-        if s.scheme == "https" and (host, s.path) in TELEMETRY:
+        if s.scheme == "https" and ((host, s.path) in TELEMETRY or any(
+                host == h and s.path.startswith(prefix) for h, prefix in TELEMETRY_PREFIXES)):
             return Verdict("fulfill", "telemetry", body="", provenance="telemetry", decision="faked",
                            status=204)
         if waf_allowed(m, _origin(url), s.path):
@@ -206,8 +206,8 @@ def selftest_binds(selftest, browser_id: str):
 
 
 def unblanked_refusal(targets):
-    if any(_is_fansly(t.get("url", "")) for t in targets):
-        return "a Fansly tab is open in this Chrome: run gate.py blank first"
+    if any(SITE.owns(t.get("url", "")) for t in targets):
+        return f"a {SITE.name} tab is open in this Chrome: run gate.py blank first"
     return None
 
 
@@ -275,11 +275,6 @@ def value_shape(v):
     if v is None:
         return "null"
     return {bool: "bool", int: "int", float: "float", str: "str"}.get(type(v), type(v).__name__)
-
-
-def _is_fansly(url: str) -> bool:
-    host = (urllib.parse.urlsplit(url).hostname or "").lower()
-    return host == "fansly.com" or host.endswith(".fansly.com")
 
 
 def _is_loopback(origin: str) -> bool:
@@ -756,7 +751,7 @@ def main(argv=None) -> int:
     for name in ("manifest", "plan"):
         p = sub.add_parser(name)
         p.add_argument("--root", type=Path, default=DEFAULT_ROOT)
-        p.add_argument("--plan", type=Path, help="default: mirror_plan.json beside gate.py")
+        p.add_argument("--plan", type=Path, help="default: the site's plan beside gate.py")
         if name == "plan":
             p.add_argument("--check", action="store_true", required=True)
     args = ap.parse_args(argv)

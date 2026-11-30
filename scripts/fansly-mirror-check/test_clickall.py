@@ -5,7 +5,7 @@ from pathlib import Path
 import pytest
 from playwright.sync_api import sync_playwright
 
-from clickall import COLLECT, INERT, MODAL, PROBE, classify, exit_code, signature, strict_state_failures
+from clickall import COLLECT, HOME, INERT, PROBE, SIG_MARKS, classify, empty_pages, exit_code, modal_selector, signature, strict_state_failures
 
 
 def row(result="dead", page="profile/index", sig="button.btn [page]", label="Save", vp="desktop", chrome=False):
@@ -106,10 +106,10 @@ def test_a_star_entry_over_shared_chrome_matches():
 RESULTS = ("alive", "dead-broken", "inert-by-design", "skipped-risky", "unreachable", "gone", "error", "no-frame")
 
 
-def summary(phone=None, unused=(), modal=0):
+def summary(phone=None, unused=(), modal=0, empty=()):
     clean = {k: 0 for k in RESULTS} | {"alive": 40, "inert-by-design": 3, "skipped-risky": 2, "unreachable": 1}
     return {"viewports": {"desktop": dict(clean), "phone": clean | (phone or {})},
-            "unused_inert": list(unused), "dead_broken_in_state_modals": modal}
+            "empty_pages": list(empty), "unused_inert": list(unused), "dead_broken_in_state_modals": modal}
 
 
 UNUSED = {"pages": "profile/*", "sig": "button.btn [page]", "label": None, "kind": "write"}
@@ -118,6 +118,7 @@ UNUSED = {"pages": "profile/*", "sig": "button.btn [page]", "label": None, "kind
 @pytest.mark.parametrize("s, failures, strict, strict_states, want", [
     (summary(), [], False, False, 0),
     (summary(), [], True, True, 0),
+    (summary(empty=[("phone", "profile/index")]), [], True, False, 1),
     (summary({"dead-broken": 1}), [], False, False, 0),
     (summary({"dead-broken": 1}), [], True, False, 1),
     (summary({"error": 1}), [], False, False, 0),
@@ -157,6 +158,88 @@ def test_exit_code(s, failures, strict, strict_states, want):
 ])
 def test_signature_keeps_todays_format(tag, classes, landmark, want):
     assert signature(tag, classes, landmark) == want
+
+
+@pytest.mark.parametrize("classes, marks, want", [
+    (["e", "d", "c", "b", "a"], ["pencil"], "div.a.b.c.d{pencil} [page]"),
+    (["small", "outline-dark-blue", "mark-read-btn", "margin-right-1", "btn"], [], "div.btn.margin-right-1.mark-read-btn.outline-dark-blue [page]"),
+    (["bubble", "{pencil}"], [], "div.bubble [page]"),
+])
+def test_marks_follow_the_capped_classes_and_never_collide_with_a_real_class(classes, marks, want):
+    assert signature("div", classes, "page", marks) == want
+
+
+def test_collect_marks_only_the_controls_the_table_names():
+    with sync_playwright() as playwright:
+        browser = playwright.chromium.launch()
+        page = browser.new_page()
+        page.set_content('<style>div[tabindex] { height: 20px; }</style>'
+                         '<div class="nav-bar-item" tabindex="0"><div class="nav-bar-icon"><i class="fa-magnifying-glass"></i></div></div>'
+                         '<div class="nav-bar-item" tabindex="0"><div class="nav-bar-icon"><i class="fa-square-plus"></i></div></div>'
+                         '<div class="nav-bar-item" tabindex="0"><div class="nav-bar-icon"><i class="fa-house-window"></i></div></div>'
+                         '<div class="bubble" tabindex="0"><i class="fa-pencil"></i></div>'
+                         '<div class="btn mark-read-btn" tabindex="0">Mark as read</div>')
+        got = [signature(c["tag"], c["classes"], c["landmark"], c["marks"]) for c in page.evaluate(COLLECT, [modal_selector(), None, SIG_MARKS])]
+        browser.close()
+    assert got == ["div.nav-bar-item{magnifying-glass} [page]", "div.nav-bar-item{square-plus} [page]", "div.nav-bar-item [page]", "div.bubble{pencil} [page]", "div.btn.mark-read-btn [page]"]
+
+
+@pytest.mark.parametrize("vp", ["desktop", "phone"])
+@pytest.mark.parametrize("page", HOME)
+@pytest.mark.parametrize("sig", ["app-account-avatar{create-story} [page]", "app-account-avatar{story} [page]", "div.bubble{arrows-rotate} [page]",
+                                 "div.bubble{pencil} [page]", "div.pointer{filter-list} [page]"])
+def test_feed_controls_dead_by_design_are_inert_on_home_and_its_dropdown_states(vp, page, sig):
+    rows = [row(page=page, sig=sig, label="", vp=vp)]
+    classify(rows, INERT, {(vp, page)})
+    assert rows[0]["result"] == "inert-by-design" and rows[0]["reason"].strip()
+
+
+@pytest.mark.parametrize("vp", ["desktop", "phone"])
+@pytest.mark.parametrize("page, sig", [*((p, "div.bubble.xd-drag-ignore{pencil} [page]") for p in ("profile/index", "profile/media", "profile/media/pictures")),
+                                       ("profile/followers", "div.bubble{arrows-rotate} [page]")])
+def test_profile_edit_and_refresh_bubbles_are_inert(vp, page, sig):
+    rows = [row(page=page, sig=sig, label="", vp=vp)]
+    classify(rows, INERT, {(vp, page)})
+    assert rows[0]["result"] == "inert-by-design"
+
+
+def test_mark_as_read_keeps_its_real_class_and_its_entry():
+    rows = [row(page="messages/index", sig=signature("div", ["btn", "outline-dark-blue", "small", "margin-right-1", "mark-read-btn"], "page"), label="Mark as read (1)")]
+    unused = classify(rows, INERT, {("desktop", "messages/index")})
+    assert rows[0]["result"] == "inert-by-design" and not any("mark-read-btn" in e["sig"] for e in unused)
+
+
+@pytest.mark.parametrize("vp, page, sig", [
+    ("phone", "home/index", "div.nav-bar-item [page]"),
+    ("phone", "home/state-post-create", "div.nav-bar-item [page]"),
+    ("desktop", "home/state-balance-menu", "app-account-avatar [page]"),
+    ("phone", "home/index", "div.bubble [page]"),
+])
+def test_unmarked_home_controls_are_not_exempted(vp, page, sig):
+    rows = [row(page=page, sig=sig, label="", vp=vp)]
+    classify(rows, INERT, {(vp, page)})
+    assert rows[0]["result"] == "dead-broken"
+
+
+EARNINGS = "/fansly-manager/statistics/earnings"
+
+
+@pytest.mark.parametrize("rows, swept, want", [
+    ([], {("desktop", EARNINGS), ("phone", EARNINGS)}, [("desktop", EARNINGS), ("phone", EARNINGS)]),
+    ([], {("desktop", "/fansly-manager/lists")}, [("desktop", "/fansly-manager/lists")]),
+    ([row("unreachable", "profile/state-edit") | {"why": "behind"}], {("desktop", "profile/state-edit")}, [("desktop", "profile/state-edit")]),
+    ([row("gone", "profile/index")], {("desktop", "profile/index")}, [("desktop", "profile/index")]),
+    ([row("unreachable", "profile/state-edit"), row("alive", "profile/state-edit")], {("desktop", "profile/state-edit")}, []),
+    ([row("inert-by-design", "profile/index", vp="phone")], {("desktop", "profile/index"), ("phone", "profile/index")}, [("desktop", "profile/index")]),
+])
+def test_a_page_counts_as_empty_unless_a_control_on_it_was_exercised(rows, swept, want):
+    assert empty_pages(rows, swept) == want
+
+
+@pytest.mark.parametrize("page, empty", [("/fansly-manager/scheduled", False), ("profile/index", True), ("profile/state-edit", True)])
+def test_a_shared_chrome_click_elsewhere_fills_only_a_built_page(page, empty):
+    rows = [row("unreachable", page) | {"why": "behind"}]
+    assert empty_pages(rows, {("desktop", page)}, {("desktop", page)}) == ([("desktop", page)] if empty else [])
 
 
 def test_a_page_scoped_entry_over_shared_chrome_raises():
@@ -233,7 +316,7 @@ def test_strict_states_requires_clicks_and_rejects_failed_state_probes():
     assert strict_state_failures([clicked], ["desktop", "phone"])
     for result in ("no-frame", "error"):
         assert strict_state_failures([clicked, {**base, "result": result}], ["desktop"])
-    for result in ("dead", "gone", "unreachable"):
+    for result in ("dead-broken", "gone", "unreachable"):
         assert strict_state_failures([clicked, {**base, "modal": True, "result": result}], ["desktop"])
 
 
@@ -286,9 +369,9 @@ def test_promotion_save_counts_as_modal(tmp_path):
         page.set_content('<app-promo-modal class="active-modal"><div class="modal-body">'
                          '<button onclick="this.textContent = \'Saved\'">Save</button>'
                          '</div></app-promo-modal>')
-        candidate, = page.evaluate(COLLECT, [MODAL, None])
+        candidate, = page.evaluate(COLLECT, [modal_selector(), None, SIG_MARKS])
         assert candidate["label"] == "Save" and candidate["modal"], candidate
-        point = page.evaluate(PROBE, [0, MODAL])
+        point = page.evaluate(PROBE, [0, modal_selector()])
         page.mouse.click(point["x"], point["y"])
         assert page.get_by_role("button", name="Saved", exact=True).count() == 1
         page.screenshot(path=str(tmp_path / "promotion-save.png"))
@@ -359,3 +442,12 @@ def test_modal_save_requires_successful_destination(monkeypatch, status, expecte
     row, = results.get_nowait()["rows"]
     assert row["label"] == "Save" and row["result"] == expected, row
     assert bool(strict_state_failures([row], ["desktop"])) == (status == 404)
+
+
+@pytest.mark.parametrize("candidate", [
+    row(page="statistics/content", sig="button.segment [page]", label="Custom"),
+    row(page="home/state-avatar-menu", sig="div.pointer [page]", label="Another action"),
+])
+def test_uncaptured_controls_do_not_exempt_other_dead_controls(candidate):
+    classify([candidate], INERT, {(candidate["viewport"], candidate["page"])})
+    assert candidate["result"] == "dead-broken"

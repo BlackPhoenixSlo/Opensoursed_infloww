@@ -16,6 +16,9 @@ import PerModelKpiGrid from "@/components/stats/PerModelKpiGrid";
 import { usePerModel } from "@/hooks/useStats";
 import { useTabParam } from "@/hooks/useTabParam";
 import { useAppliedSettings } from "@/lib/appliedSettings";
+import { cellMode } from "@/lib/cellFlag";
+import { mergeReportRevenue } from "@/lib/cellReads";
+import { acrossCells } from "@/lib/cellStats";
 import { priorRange, toLocalIso } from "@/lib/dateRange";
 import { EXTRA_LABEL, EXTRAS_OVERFLOW_LABEL } from "@/lib/openinflowwwwExtras";
 import { relay, type RelayContext } from "@/lib/relay";
@@ -58,6 +61,7 @@ function revenueQuery(
       if (f) qs.set("from", f);
       if (t) qs.set("to", t);
       if (id !== "__all__") qs.set("account_id", id);
+      else if (cellMode()) return acrossCells<RevResp>(`/admin/stats/revenue?${qs.toString()}`, mergeReportRevenue, BG_CTX);
       return relay.get<RevResp>(`/admin/stats/revenue?${qs.toString()}`, BG_CTX);
     },
     staleTime: 60_000,

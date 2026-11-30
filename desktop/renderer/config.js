@@ -1,8 +1,5 @@
 "use strict";
 
-
-const DEFAULT_SERVER_URL = "https://app.inflowwww.com";
-
 const urlEl = document.getElementById("url");
 const tokenEl = document.getElementById("token");
 const tokenHint = document.getElementById("tokenHint");
@@ -24,12 +21,28 @@ if (problem) {
   document.getElementById("intro").hidden = true;
 }
 
+function applyBrand({ brandName: name, askToken, settingsHint }) {
+  const text = (id, t) => (document.getElementById(id).textContent = t);
+  document.title = `${name} — Settings`;
+  text("problemTitle", `${name} didn't load.`);
+  text("heading", `Connect to ${name}`);
+  text("reopenCaption", `Reopen it anytime from the ${name} menu → Settings… (⌘,)`);
+  if (!settingsHint) {
+    document.getElementById("reopenImg").hidden = true;
+    urlEl.placeholder = "https://your-server";
+  }
+  if (askToken) return;
+  document.getElementById("tokenBlock").hidden = true;
+  text("problemFix", "Fix the URL, then Save & Open to retry.");
+  text("intro", `Enter your ${name} server. ${name} then asks you to sign in with your own username and password.`);
+}
+
 async function hydrate() {
-  urlEl.value = DEFAULT_SERVER_URL;
   try {
     const cfg = await window.fasttNative.getConfig();
     if (cfg) {
-      urlEl.value = cfg.serverUrl || DEFAULT_SERVER_URL;
+      applyBrand(cfg);
+      urlEl.value = cfg.serverUrl || cfg.defaultServerUrl;
       hwAccelEl.checked = cfg.hwAccel !== false;
       secureDnsEl.checked = cfg.secureDns === true;
       skipEl.checked = !!cfg.skipStartupSettings;
@@ -43,6 +56,7 @@ async function hydrate() {
     }
   } catch {
   }
+  document.getElementById("card").hidden = false;
   urlEl.focus();
 }
 

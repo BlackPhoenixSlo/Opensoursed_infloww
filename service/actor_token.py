@@ -135,6 +135,35 @@ def verify(raw: str, now: float | None = None) -> tuple[Claims | None, str]:
                   frozenset(d.get("accounts", []))), ""
 
 
+_CALL_DOMAIN = b"oi-control-call\n"
+CALL_TTL_S = 60
+
+
+def mint_call(aud: str, now: float | None = None) -> str:
+    if _private is None:
+        raise RuntimeError("only the Control cell signs Cell calls")
+    iat = int(now if now is not None else time.time())
+    payload = json.dumps({"v": VERSION, "agency": _agency, "aud": aud, "iat": iat, "exp": iat + CALL_TTL_S},
+                         separators=(",", ":"), sort_keys=True).encode()
+    return f"{_b64(payload)}.{_b64(_private.sign(_CALL_DOMAIN + payload))}"
+
+
+def call_ok(authorization: str | None, aud: str, now: float | None = None) -> bool:
+    if _public is None:
+        return False
+    try:
+        p64, s64 = (authorization or "").removeprefix("Bearer ").strip().split(".")
+        payload = _unb64(p64)
+        _public.verify(_unb64(s64), _CALL_DOMAIN + payload)
+        d = json.loads(payload)
+    except (ValueError, InvalidSignature):
+        return False
+    t = now if now is not None else time.time()
+    return (isinstance(d, dict) and d.get("v") == VERSION and d.get("agency") == _agency and d.get("aud") == aud
+            and _int(d.get("iat")) and _int(d.get("exp")) and 0 < d["exp"] - d["iat"] <= CALL_TTL_S
+            and d["iat"] <= t + SKEW_S and t < d["exp"])
+
+
 async def grant_gen(s) -> int | None:
     from sqlalchemy import text
     return (await s.execute(text("SELECT grant_gen FROM agency_copy_version"))).scalar()

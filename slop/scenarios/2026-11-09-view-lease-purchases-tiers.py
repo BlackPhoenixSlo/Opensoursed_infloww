@@ -239,11 +239,15 @@ def _delta(a: dict | None, b: dict | None) -> dict | None:
     return {k: n - a.get(k, 0) for k, n in b.items() if n - a.get(k, 0)}
 
 
-async def _warm(ctx, creators: list[str], wires: ExitStack) -> dict:
+async def _warm(ctx, creators: list[str], wires: ExitStack) -> dict | None:
     """The App-open warm, from the browser (phase-01 1a): a non-Messages-Pro page opened first warms every Creator
     once (WARM_ONCE), per proxy GAP apart, leased first, proxies in parallel (WARM_STAGGER); a second open inside
     the reuse window (Messages Pro) reads nothing; the browser's own selection posts read the selected Creator
     within REFRESH_WITHIN_S (folded into SELECT_REFRESH); sends made while the warm runs (FAN_WRITES_KEPT)."""
+    if not ctx.ui:
+        ctx.skip(WARM_ONCE, "--no-ui: no browser")
+        ctx.skip(WARM_STAGGER, "--no-ui: no browser")
+        return None
     from slop.actors import ui
 
     w, fake = ctx.world, ctx.of_wire

@@ -215,7 +215,7 @@ RENAMED = SRC.replace("def top(a)", "def top2(a)")
 ADDED = _ins(SRC, 14, "def fresh():\n    return 2\n\n")
 
 
-@pytest.mark.parametrize("name,hunks,changed,untracked,want,warns", [
+PICK_CASES = [
     ("function hunk: only scenarios that ran it, per their own sha",
      {"A": {"service/a.py": BODY}}, {"A": ["service/a.py"], "B": []}, [], {"s-clock": "flow"}, []),
     ("same file, both shas changed",
@@ -293,12 +293,71 @@ ADDED = _ins(SRC, 14, "def fresh():\n    return 2\n\n")
     ("same rename, base == map sha (no map_known): not executed",
      {"A": {"service/v.py": {"hunks": [(9, 1, 9, 1)], "old": RENAMED, "new": RENAMED.replace("y = a\n", "y = 0\n")}}},
      {"A": ["service/v.py"]}, [], {}, ["not executed by any scenario: service/v.py::top2"]),
-])
+]
+
+
+@pytest.mark.parametrize("name,hunks,changed,untracked,want,warns", PICK_CASES)
 def test_pick(name, hunks, changed, untracked, want, warns):
     deleted = {"app/components/Gone.tsx", "service/v.py"}
     picked, got = sel.pick(MAP, hunks, EDGES, changed, untracked, deleted)
     assert {n: sel.tier(r) for n, r in picked.items()} == want, name
     assert got == sorted(w if w.startswith("NOT VERIFIED ") else "WARN " + w for w in warns), name
+
+
+MULTI_NEW = SRC.replace("    y = a\n", "    y = a * 2\n").replace("X = 1", "X = 2").replace("return 1", "return 2")
+MULTI_FD = {"hunks": [(3, 1, 3, 1), (9, 1, 9, 1), (20, 1, 20, 1)], "old": SRC, "new": MULTI_NEW}
+MULTI_B = {"hunks": [(9, 1, 9, 1)], "old": RENAMED, "new": RENAMED.replace("y = a\n", "y = 0\n"), "map_known": SWEPT}
+MULTI_HUNKS = {sha: {f: {**fd, **{k: fd[k] + f"# {sha} {f} {k}\n" for k in ("old", "new")}} for f, fd in fs.items()}
+               for sha, fs in {"A": {"service/a.py": MULTI_FD, "service/v.py": OVERRIDE},
+                               "B": {"service/a.py": MULTI_B}}.items()}
+MULTI_CHANGED = {"A": ["service/a.py", "service/v.py", "slop/scenarios/f03.py"],
+                 "B": ["service/a.py", "service/new.py"]}
+MULTI_MISSING = {"B": {"service/new.py"}}
+
+
+def _sha_per_scenario(doc, hunks, changed, missing):
+    own = {n: f"{e['sha']}@{n}" for n, e in doc["scenarios"].items()}
+
+    def by(m):
+        return {own[n]: m[e["sha"]] for n, e in doc["scenarios"].items() if e["sha"] in m}
+    return {"scenarios": {n: {**e, "sha": own[n]} for n, e in doc["scenarios"].items()}}, by(hunks), by(changed), by(missing)
+
+
+_SHARED_A = [("shared", "service/a.py (module level @ L3; loaded by 20/20)"),
+             ("shared", "service/a.py::Box.open (hunk @ L20; run by 18/20)")]
+MULTI_PICKED = (
+    [("f03", [("own", "scenario file changed"), *_SHARED_A])]
+    + [(f"f{i:02}", _SHARED_A) for i in range(17) if i != 3]
+    + [("s-api", [("shared", "service/a.py (module level @ L9; loaded by 20/20)"),
+                  ("shared", "service/new.py (absent at map sha: every scenario)")]),
+       ("s-clock", [("flow", "service/a.py::top (hunk @ L9; run by 2/20)"),
+                    ("shared", "service/a.py (module level @ L3; loaded by 20/20)")]),
+       ("s-vault", [("flow", "service/v.py (module level @ L22; loaded by 1/20)"), *_SHARED_A])])
+MULTI_WARNS = ["WARN map cannot judge service/new.py (absent at map sha); refresh: slop/run all --map"]
+
+
+@pytest.mark.parametrize("name,hunks,changed,untracked,missing,golden",
+                         [(c[0], c[1], c[2], c[3], {}, None) for c in PICK_CASES]
+                         + [("multi-scenario, multi-hunk, two shas", MULTI_HUNKS, MULTI_CHANGED, [], MULTI_MISSING,
+                             (MULTI_PICKED, MULTI_WARNS))])
+def test_pick_same_with_and_without_reuse(name, hunks, changed, untracked, missing, golden):
+    deleted = {"app/components/Gone.tsx", "service/v.py"}
+    doc, h, c, m = _sha_per_scenario(MAP, hunks, changed, missing)
+    want, want_w = sel.pick(doc, h, EDGES, c, untracked, deleted, m)
+    got, got_w = sel.pick(MAP, hunks, EDGES, changed, untracked, deleted, missing)
+    assert (list(got.items()), got_w) == (list(want.items()), want_w), name
+    if golden:
+        assert (list(got.items()), got_w) == golden, name
+
+
+@pytest.mark.parametrize("hunks", [MULTI_HUNKS, {sha: {"service/a.py": MULTI_FD} for sha in "AB"}])
+def test_pick_parses_each_source_text_once(monkeypatch, hunks):
+    calls = []
+    real = sel.defs
+    monkeypatch.setattr(sel, "defs", lambda src: calls.append(src) or real(src))
+    picked, _ = sel.pick(MAP, hunks, EDGES, MULTI_CHANGED, [], map_missing=MULTI_MISSING)
+    assert len([n for n in picked if n in FILLERS]) == 17
+    assert sorted(calls) == sorted({fd[k] for fs in hunks.values() for fd in fs.values() for k in ("old", "new")})
 
 
 def test_side_effect_import_picks_through_app_edges(tmp_path):

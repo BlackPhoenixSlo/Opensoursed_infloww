@@ -26,6 +26,7 @@ import server  # noqa: E402
 import automation_executor as ax  # noqa: E402
 import events  # noqa: E402
 import events_decide as ed  # noqa: E402
+import of_pacing  # noqa: E402
 import of_ws  # noqa: E402
 import relay_cache  # noqa: E402
 import s4s_api  # noqa: E402
@@ -82,7 +83,10 @@ class _Wire:
         path = urlsplit(url).path
         self.calls.append((method, path))
         if method == "GET" and path == ME:
-            return _Resp(url, *self.me)
+            resp = _Resp(url, *self.me)
+            if resp.status_code == 429:
+                resp.headers["Retry-After"] = "30"
+            return resp
         if method == "GET" and path == CHATS:
             return _Resp(url, 200, {"list": self.chats, "hasMore": False})
         return _Resp(url, 200, {"chatMessagesCount": 99})
@@ -749,6 +753,45 @@ def case_knob_off_no_key_same_calls():
                     values = (row.get("freshness") or {}).get("values", {})
                     assert "unread_total" not in values, (shared, unread, where, aid, row)
                     assert ("freshness" in row) is shared, (shared, unread, where, row)
+
+
+def case_socket_open_reread_clears_the_reconnect_grey():
+    with _knobs(True, True):
+        wire = _Wire(4)
+        c = _client(A, wire)
+        c.me()
+        time.sleep(0.01)
+        with _live(time.monotonic()):
+            assert unread_total._slot(A)["grey"] == "socket_down", "the connect's own read predates the socket"
+            time.sleep(0.01)
+            unread_total.socket_opened(c)
+            got = unread_total._slot(A)
+        assert got["grey"] is None and got["n"] == 4, got
+        assert wire.calls == [("GET", ME), ("GET", ME)], wire.calls
+    with _knobs(True, False):
+        wire = _Wire(4)
+        unread_total.socket_opened(_client(A, wire))
+        assert wire.calls == [], ("knob off: no extra OF call", wire.calls)
+
+
+def case_socket_open_reread_feeds_and_respects_creator_cooldown():
+    with _knobs(True, True):
+        wire = _Wire(4)
+        c = _client(A, wire)
+        c.me()
+        before = unread_total._slot(A)
+        try:
+            wire.me = (429, {})
+            unread_total.socket_opened(c)
+            assert wire.calls == [("GET", ME)] * 2, wire.calls
+            assert unread_total._slot(A) == before
+            wire.me = (200, {"chatMessagesCount": 9})
+            unread_total.socket_opened(c)
+            assert wire.calls == [("GET", ME)] * 2, wire.calls
+            assert unread_total._slot(A) == before
+        finally:
+            with of_pacing._gates_lock:
+                of_pacing._gates.pop(A, None)
 
 
 async def case_badge_excluded_stamp():

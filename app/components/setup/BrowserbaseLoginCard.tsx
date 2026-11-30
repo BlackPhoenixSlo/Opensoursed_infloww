@@ -43,6 +43,7 @@ interface CardProps {
   active?: boolean;
   onBusy?: (running: boolean) => void;
   expectedAccountId?: string;
+  cellAccountId?: string;
 }
 
 export default function BrowserbaseLoginCard({ platform = DEFAULT_PLATFORM, ...props }: CardProps & { platform?: AccountPlatform }) {
@@ -52,7 +53,7 @@ export default function BrowserbaseLoginCard({ platform = DEFAULT_PLATFORM, ...p
 }
 
 function LoginCard({
-  onLinked, initialNickname = "", keepProxy = false, active = true, onBusy, row, expectedAccountId,
+  onLinked, initialNickname = "", keepProxy = false, active = true, onBusy, row, expectedAccountId, cellAccountId,
 }: CardProps & { row: PlatformRow }) {
   const platform = row.key;
   const site = row.label;
@@ -70,6 +71,7 @@ function LoginCard({
   const mountedRef = useRef(false);
   const runningJobRef = useRef<string | null>(null);
   const failingSinceRef = useRef<number | null>(null);
+  const cellRef = useRef(cellAccountId);
 
   const startM = useMutation<RemoteLoginStatus, RelayError, void>({
     mutationFn: async () => {
@@ -79,8 +81,8 @@ function LoginCard({
         ...(expectedAccountId === undefined ? {} : { expected_account_id: expectedAccountId }),
         proxy: keepProxy ? "none" : undefined,
         nickname: initialNickname.trim() || undefined,
-      });
-      if (!mountedRef.current) relay.post(`${jobPath(job.id)}/cancel`).catch(() => {});
+      }, { cellAccountId });
+      if (!mountedRef.current) relay.post(`${jobPath(job.id)}/cancel`, undefined, { cellAccountId }).catch(() => {});
       else runningJobRef.current = job.id;
       return job;
     },
@@ -100,7 +102,7 @@ function LoginCard({
     queryKey: ["remote-login", jobId],
     queryFn: async () => {
       try {
-        const s = await relay.get<RemoteLoginStatus>(jobPath(jobId!));
+        const s = await relay.get<RemoteLoginStatus>(jobPath(jobId!), { cellAccountId });
         failingSinceRef.current = null;
         return s;
       } catch (e) {
@@ -130,7 +132,7 @@ function LoginCard({
       mountedRef.current = false;
       // Nothing else could stop a job still running here; it would still link and bind an account.
       const id = runningJobRef.current;
-      if (id) relay.post(`${jobPath(id)}/cancel`).catch(() => {});
+      if (id) relay.post(`${jobPath(id)}/cancel`, undefined, { cellAccountId: cellRef.current }).catch(() => {});
     };
   }, []);
 
@@ -151,7 +153,7 @@ function LoginCard({
   const resume = () => { failingSinceRef.current = null; void statusQ.refetch(); };
   const cancel = () => {
     if (!jobId) return;
-    const stop = relay.post(`${jobPath(jobId)}/cancel`).catch(() => {});
+    const stop = relay.post(`${jobPath(jobId)}/cancel`, undefined, { cellAccountId }).catch(() => {});
     if (stalled) void stop.then(resume);
   };
 
@@ -221,7 +223,7 @@ function LoginCard({
               {stalled && <IfButton onClick={resume}>Try again</IfButton>}
             </div>
           )}
-          {status?.state === "otp" && <OtpCodeForm jobId={status.id} message={status.message} inputId={`${ids}-otp`} site={site} />}
+          {status?.state === "otp" && <OtpCodeForm jobId={status.id} message={status.message} inputId={`${ids}-otp`} site={site} cellAccountId={cellAccountId} />}
           {liveUrl ? (
             <div ref={liveRef} className="space-y-2">
               <a

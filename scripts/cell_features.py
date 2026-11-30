@@ -13,6 +13,7 @@ SEND_KINDS = ROOT / "service" / "tests" / "test_send_ops_kill.golden.json"
 
 APP_CALLS = ROOT / "app" / "lib" / "relayCallSites.ledger.json"
 UNROUTED = "Agency calls without a front-door route"
+UNROUTED_OFF = "Some agency tools require a front-door route before they can work in cell mode."
 
 STATES = ("off", "partial", "works")
 MEMBERS = ("routes", "jobs", "send_kinds")
@@ -35,7 +36,7 @@ CROSS_READS = "Reads across every Creator"
 KEPT_CROSS_READS = {"GET /admin/accounts", "GET /admin/chats/recent", "GET /admin/screens/inbox"}
 
 RULES: list[tuple[str, str | None, str, list[str], list[str], list[str]]] = [
-    (UNROUTED, "off", "Some agency tools require a front-door route before they can work in cell mode.", [], [], []),
+    (UNROUTED, None, "Every agency call in the app has a front-door route.", [], [], []),
     ("Public tracking links (/t/...)", "off",
      "Fans who tap a tracking link get an error page. Links need an agency-wide id first.",
      ["/t"], ["tracking-click-classify"], []),
@@ -45,10 +46,9 @@ RULES: list[tuple[str, str | None, str, list[str], list[str], list[str]]] = [
     ("Bio pages (link-in-bio sites)", "off",
      "Bio sites stop loading and cannot be edited. Their web addresses need an agency-wide lookup first.",
      ["/admin/bio-pages"], [], []),
-    (CROSS_READS, "off",
-     "Screens that read every Creator at once do not load: dashboard, chatting and per-employee stats, "
-     "live revenue, Excel export, Full AI rules list, proxy list, AI key status, "
-     "a user's Creator list. The Creator list and All inbox stay.",
+    (CROSS_READS, None,
+     "Reads every Cell at once. If a Cell is down the screen shows an error, never a smaller total. "
+     "Clocked-hour rates in chatting stats use each Cell's copy of clock-ins, which can lag.",
      ["GET /admin/rev/live", "GET /admin/accounts/roster-counts", "POST /admin/stats/xlsx"], [], []),
     ("Auto clock-out", "off",
      "Idle chatters are not clocked out on their own: their last activity sits on other Cells. "
@@ -72,20 +72,25 @@ RULES: list[tuple[str, str | None, str, list[str], list[str], list[str]]] = [
      ["/admin/nudge-config"], ["automation:nudge_online", "automation:nudge_online_fire"], ["nudge"]),
     ("Purchase follow-up", None, "No thank-you after a purchase. Reason: after a crash it could send it twice.",
      ["/admin/purchase-followup-config"], ["automation:purchase_followup"], ["purchase_followup"]),
-    ("Remote login", None, "Logging a Creator in from the app is off until it is checked (Phase 1).",
-     ["/admin/login/remote"], [], []),
-    ("Translate", None, "Translating a message is off until it is checked (Phase 1).", ["/admin/translate"], [], []),
-    ("Leak tracker", "off", "The Leak tracker is off in cell mode: its pages and routes answer as if it did not exist.",
-     ["/admin/leaks"], ["leak-watch-sync", "leak-watch-tombstones"], []),
+    ("Bulk login queue", "off", "Pasting many logins at once is off: the list names new Creators, who have no Cell yet "
+     "(ticket 141).", ["/admin/login/remote/queue"], [], []),
+    ("Remote login", "partial", "Logging in again a Creator already in the roster works. Logging in a new Creator is "
+     "refused until ticket 141.", ["/admin/login/remote"], [], []),
+    ("Translate", None, "Translating a message works; each Cell keeps its own translation cache.", ["/admin/translate"],
+     [], []),
+    ("Leak tracker", None,
+     "Runs on the Control cell. It asks each Creator's Cell for the OnlyFans handle and whether the Creator is "
+     "deactivated; while a Cell is down its Creators are not auto-tracked and their watches wait for the next sync.",
+     ["/admin/leaks", "/fleet/leak-watches", "/fleet/leak-creators"], ["leak-watch-sync", "leak-watch-tombstones"],
+     []),
     ("Copy or import saved replies", "off",
      "Copying replies to other Creators and importing them from a file are off.",
      ["/admin/saved-replies/copy", "/admin/saved-replies/import", "GET /admin/saved-replies/import-template"], [], []),
-    ("Small tools not checked yet", None,
-     "Off until checked (Phase 1): image proxy, Full AI content prep, standard vault folders, "
-     "vault cache reset.",
-     ["GET /img", "/admin/full-ai/prepare-content", "/admin/vault-ai/standard-folders",
+    ("Small tools", None,
+     "Full AI content prep, standard vault folders and vault cache reset run on the Creator's Cell.",
+     ["/admin/full-ai/prepare-content", "/admin/vault-ai/standard-folders",
       "POST /admin/vault/cache/invalidate"], [], []),
-    ("API docs pages", None, "The relay's /docs pages are off in cell mode.",
+    ("API docs pages", None, "Control serves the relay's /docs pages; data Cells keep them off.",
      ["/docs", "/redoc", "/openapi.json"], [], []),
     ("Creator list (roster)", None, CROSS, ["GET /admin/accounts"], [], []),
     ("All inbox", None, CROSS,
@@ -98,9 +103,10 @@ RULES: list[tuple[str, str | None, str, list[str], list[str], list[str]]] = [
      ["/admin/shifts/records", "/admin/shifts/timesheet", "/admin/ingest/transactions/attribute",
       "/admin/ingest/transactions/{tx_id}/attribute"], [], []),
     ("Feed posts and stories", "partial",
-     "Feed post creation and story publication are refused in Cell mode until they have send ids.",
+     "Auto posts go out once with a send id. Stories and posts made by hand are refused in Cell mode "
+     "until they have send ids.",
      ["/api/of/v2/posts", "/api/of/v2/stories", "/api/of/v2/queue/posts", "/api/of/v2/users/settings/story"],
-     ["automation:auto_posts", "automation:auto_stories"], []),
+     ["automation:auto_posts", "automation:auto_stories"], ["feed_post"]),
     ("S4S profiles and promo posts", "partial",
      "Profiles work. Publishing promo posts is refused in Cell mode until feed posts have send ids.",
      ["/admin/s4s"], ["automation:s4s_post"], []),
@@ -116,17 +122,19 @@ RULES: list[tuple[str, str | None, str, list[str], list[str], list[str]]] = [
      ["/admin/settings", "/admin/sensitive-words", "/admin/agency-notifications", "/push", "/admin/owner-tokens",
       "/admin/mcp", "/admin/my-llm-keys", "/admin/ai-key-status", "POST /fleet/notices"],
      ["push-send", "bell-notices-to-control"], []),
-    ("Proxies", None, "The proxy list is off (see Reads across every Creator); edits work, a down Cell's Creators show as missing.",
+    ("Proxies", None, "The list reads every Cell (a down Cell fails the list). Edits wait on the front-door route "
+     "(see Agency calls without a front-door route).",
      ["/admin/proxies", "/admin/proxy-pool"], ["proxy-health-probe", "proxy-rebalance"], []),
     ("Connect a Creator (sessions)", None,
-     "Fansly session import is refused in Cell mode because the platform is not admitted.",
+     "Re-linking a Creator already in the roster works. A new Creator (ticket 141) and Fansly session import "
+     "(platform not admitted) are refused in Cell mode.",
      ["/admin/session", "/admin/reload-session", "/admin/accounts", "/api/of/v2/sessions", "/api/of/live-window",
       "POST /fleet/reservations", "POST /api/cell/reservations/handoff"],
      ["pump-supervisor", "reservation-activation-retry"], []),
     ("Chat with a fan", None, "Works per Creator, as today.",
      ["/api/of/v2/chats", "/api/of/v2/messages/{message_id}", "/admin/messages/{account_id}", "/admin/screens/chat",
       "/admin/fans", "/api/of/v2/giphy", "/api/of/v2/labels", "/api/of/v2/automation-restrict",
-      "/admin/unconfirmed-sends", "/admin/copilot", "/api/of/v2/upload"],
+      "/admin/unconfirmed-sends", "/admin/copilot", "/api/of/v2/upload", "GET /img"],
      [], ["composer", "composer_shim", "restrict_ack", "native_schedule"]),
     ("Mass messages", None, "Works per Creator, as today.",
      ["/api/of/v2/messages", "/admin/mass-messages", "/admin/mass-exclude", "/admin/do-not-mass",
@@ -143,7 +151,7 @@ RULES: list[tuple[str, str | None, str, list[str], list[str], list[str]]] = [
      ["automation:expiry_message", "automation:expired_message", "automation:resubscribe_message",
       "automation:birthday_message"], ["lifecycle", "lifecycle_initial"]),
     ("Welcome message", None, "Works per Creator, as today.", [], ["automation:send_welcome"], ["send_welcome"]),
-    ("Full AI", None, "Works per Creator. Only the rules list across all Creators is off.", ["/admin/full-ai"],
+    ("Full AI", None, "Works per Creator, as today.", ["/admin/full-ai"],
      ["automation:full_ai_chat", "full-ai-catchup-boot"], ["full_ai_live", "full_ai_ppv"]),
     ("Automation rules", None, "Works per Creator, as today.",
      ["/admin/automation-rules", "/admin/automation", "/admin/system/automations", "/admin/system/runs",
@@ -244,6 +252,16 @@ def _rule_for(kind: str, name: str, scope: dict) -> str | None:
     return None
 
 
+def ledger_calls() -> dict[str, list[str]]:
+    out: dict[str, list[str]] = {UNROUTED: []}
+    for k, e in json.loads(APP_CALLS.read_text()).items():
+        if e.get("state") == "off":
+            out[UNROUTED].append(k)
+        elif e.get("class") == "feature":
+            out.setdefault(e["feature"], []).append(k)
+    return {n: sorted(c) for n, c in out.items()}
+
+
 def draft(scope: dict, kinds: list[str], old: dict | None) -> tuple[dict, list[str]]:
     old_f = (old or {}).get("features", {})
     rules = {r[0]: r for r in RULES}
@@ -251,7 +269,8 @@ def draft(scope: dict, kinds: list[str], old: dict | None) -> tuple[dict, list[s
     for name in [*rules, *[n for n in old_f if n not in rules]]:
         state, why = (rules[name][1], rules[name][2]) if name in rules else (old_f[name]["state"], old_f[name]["why"])
         features[name] = {"state": state, "why": why, "routes": [], "jobs": [], "send_kinds": []}
-    features[UNROUTED]["calls"] = sorted(k for k, e in json.loads(APP_CALLS.read_text()).items() if e.get("state") == "off")
+    for n, calls in ledger_calls().items():
+        features[n]["calls"] = calls
     placed = {(k, m): n for n, f in old_f.items() for k in MEMBERS for m in f.get(k, [])}
     unplaced = []
     for kind, names in universe(scope, kinds).items():
@@ -265,6 +284,8 @@ def draft(scope: dict, kinds: list[str], old: dict | None) -> tuple[dict, list[s
         low, _ = worst(f, scope)
         if f["state"] is None or STATES.index(f["state"]) > STATES.index(low):
             f["state"] = low
+    if features[UNROUTED]["calls"]:
+        features[UNROUTED].update(state="off", why=UNROUTED_OFF)
     doc = {"schema": 1, "scope_sha256": sha256(SCOPE), "signed": None, "features": features}
     signed = (old or {}).get("signed")
     if isinstance(signed, dict) and signed.get("sha256") == table_sha256(doc):
@@ -289,7 +310,7 @@ def check(doc: dict, scope: dict, scope_sha: str, kinds: list[str], page: str | 
     feats = doc.get("features", {})
     homes: dict[tuple[str, str], list[str]] = {}
     for name, f in feats.items():
-        if set(f) != (FEATURE_KEYS | {"calls"} if name == UNROUTED else FEATURE_KEYS):
+        if not FEATURE_KEYS <= set(f) <= FEATURE_KEYS | {"calls"}:
             out.append(f"invalid: feature {name!r} keys {sorted(f)}")
             continue
         if f["state"] not in STATES:
@@ -302,6 +323,14 @@ def check(doc: dict, scope: dict, scope_sha: str, kinds: list[str], page: str | 
         low, who = worst(f, scope)
         if f["state"] in STATES and STATES.index(f["state"]) > STATES.index(low):
             out.append(f"better than worst member: {name!r} says {f['state']}, {who} is {low}")
+        if f.get("calls") and f["state"] == "works":
+            out.append(f"works with unrouted calls: {name!r} lists {len(f['calls'])} app call site(s)")
+    calls = ledger_calls()
+    for name in sorted(set(calls) | {n for n, f in feats.items() if "calls" in f}):
+        if name not in feats:
+            out.append(f"missing: ledger feature {name!r} is not in the table")
+        elif feats[name].get("calls") != calls.get(name):
+            out.append(f"stale: {name!r} calls differ from app/lib/relayCallSites.ledger.json (rerun --features)")
     want = universe(scope, kinds)
     for kind, names in want.items():
         for m in names:
@@ -338,8 +367,9 @@ def render(doc: dict) -> str:
             lines += [head, ""]
         for n, f in by[state]:
             lines += [f"**{n}**", f["why"], ""]
-            if n == UNROUTED:
-                lines += [f"{len(f.get('calls', []))} app call sites are marked off.", ""]
+            if f.get("calls"):
+                n_calls = len(f["calls"])
+                lines += [f"{n_calls} app call site{'s' if n_calls != 1 else ''} wait{'' if n_calls != 1 else 's'} on this.", ""]
     lines += [f"## Works as today ({len(by['works'])})", ""]
     lines += [f"- {n}" for n, _ in by["works"]]
     lines += [

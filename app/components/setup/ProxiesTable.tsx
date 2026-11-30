@@ -5,7 +5,10 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Loader2, Plus } from "lucide-react";
 import { useEffect, useState } from "react";
 
+import { mergeProxies } from "@/lib/cellMerges";
+import { acrossCells } from "@/lib/cellStats";
 import { relay, type ProxyMeta, type AccountMeta } from "@/lib/relay";
+import { controlCell } from "@/lib/cellMap";
 import { EXTRA_LABEL } from "@/lib/openinflowwwwExtras";
 import { EmptyState, IfButton, IfModal, InflowwPageHeader } from "@/components/ui/infloww";
 import AddProxyModal, {
@@ -45,7 +48,7 @@ export default function ProxiesTable() {
 
   const proxiesQ = useQuery<ProxiesResp>({
     queryKey: ["proxies"],
-    queryFn: () => relay.get<ProxiesResp>("/admin/proxies"),
+    queryFn: () => acrossCells<ProxiesResp>("/admin/proxies", mergeProxies),
     staleTime: 60_000,
     retry: (n, err) => !isRefused(err) && n < 3,
   });
@@ -55,7 +58,7 @@ export default function ProxiesTable() {
 
   const assignM = useMutation({
     mutationFn: ({ label, account_id }: { label: string; account_id: string }) =>
-      relay.post<unknown>("/admin/proxies/assign", { label, account_id }),
+      relay.post<unknown>("/admin/proxies/assign", { label, account_id }, { cellAccountId: account_id }),
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ["proxies"] });
       qc.invalidateQueries({ queryKey: ["accounts"] });
@@ -64,7 +67,7 @@ export default function ProxiesTable() {
 
   const unbindM = useMutation({
     mutationFn: ({ label, account_id }: { label: string; account_id: string }) =>
-      relay.post<unknown>(`/admin/proxies/${encodeURIComponent(label)}/unbind`, { account_id }),
+      relay.post<unknown>(`/admin/proxies/${encodeURIComponent(label)}/unbind`, { account_id }, { cellAccountId: account_id }),
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ["proxies"] });
       qc.invalidateQueries({ queryKey: ["accounts"] });
@@ -72,18 +75,19 @@ export default function ProxiesTable() {
   });
 
   const testM = useMutation({
-    mutationFn: (label: string) =>
+    mutationFn: async (label: string) =>
       relay.post<TestResult>(
-        `/admin/proxies/${encodeURIComponent(label)}/test`,
+        `/admin/proxies/${encodeURIComponent(label)}/test`, undefined, { cellId: await controlCell() },
       ),
   });
 
   const createM = useMutation({
     mutationFn: async (body: { label: string } & Record<string, unknown>) => {
       // The Relay probes only a registered label: register, test, and unregister again when the check fails.
-      await relay.post<{ ok: boolean; proxy: ProxyMeta }>("/admin/proxies", body);
+      const cellId = await controlCell();
+      await relay.post<{ ok: boolean; proxy: ProxyMeta }>("/admin/proxies", body, { cellId });
       const path = `/admin/proxies/${encodeURIComponent(body.label)}`;
-      const check = await relay.post<{ ok: boolean; error?: string | null }>(`${path}/test`);
+      const check = await relay.post<{ ok: boolean; error?: string | null }>(`${path}/test`, undefined, { cellId });
       if (!check.ok) {
         await relay.delete<unknown>(path).catch(() => undefined);
         throw new Error(check.error ? `Proxy check failed: ${check.error}` : "Proxy check failed");
