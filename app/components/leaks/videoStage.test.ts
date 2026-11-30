@@ -1,14 +1,18 @@
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 
+import { slug } from "./creatorIdentity";
+import { ScanReportCard } from "./ScanReportCard";
 import { TAKE } from "./offerTake";
 import type { Cue } from "./popupOverlay";
 import {
-  captionGroups, captionView, frame, introCamera, introView, introWindow, slug, takeMatches, vttGroups,
-  type CapCue, type IntroGeo, type ScanReport,
+  captionGroups, captionView, frame, introView, introWindow, takeMatches, vttGroups,
+  type CapCue, type OfferReport,
 } from "./videoStage";
 
 const CUES: Cue[] = [{ t_s: 10, kind: "google" }, { t_s: 14.8, kind: "google_images" }];
-const REPORT: ScanReport = { links: 87, images: 12, sites: 31, rows: Array.from({ length: 7 }, (_, i) => ({ site: `s${i}.test`, title: `t${i}`, pill: "live" })) };
+const REPORT: OfferReport = { links: 87, partial: false, images: 12, sites: 31, rows: Array.from({ length: 7 }, (_, i) => ({ site: `s${i}.test`, title: `t${i}`, pill: "live" })) };
 
 describe("captions", () => {
   it("uses the take's word times only when the served duration is the take's", () => {
@@ -78,27 +82,27 @@ describe("intro", () => {
     expect(introView(CUES, 0.4, REPORT, true)).toMatchObject({ x: 0, y: 0, scale: 1, found: 87, chipPop: 1, rows: [1, 1, 1, 1, 1] });
   });
 
+  it("renders an unavailable link total without a zero count", () => {
+    const view = introView(CUES, 4, { ...REPORT, links: null, partial: true }, false)!;
+    const markup = renderToStaticMarkup(createElement(ScanReportCard, {
+      ...view, handle: "mia", rows: [], chipRef: null,
+    }));
+    expect(markup).toContain("Link total unavailable");
+    expect(markup).not.toContain("<b>0</b>");
+  });
+
   it("handles a report with no rows", () => {
-    expect(introView(CUES, 5, { links: 3, images: 0, sites: 1, rows: [] }, false)).toMatchObject({ rows: [], more: 3 });
+    expect(introView(CUES, 5, { links: 3, partial: false, images: 0, sites: 1, rows: [] }, false)).toMatchObject({ rows: [], more: 3 });
   });
 });
 
 describe("camera", () => {
-  const geo: IntroGeo = { W: 354, H: 454, pgW: 390, pgH: 900, card: { x: 14, y: 120, w: 362, h: 760 }, chip: { x: 36, y: 220, w: 150, h: 32 } };
-
   it("a page narrower than the screen is centred; a tall one is clamped to its edges", () => {
     expect(frame([195, 0, 0.8], 354, 454, 390, 900).x).toBeCloseTo((354 - 312) / 2, 5);
     expect(frame([0, 0, 2], 354, 454, 390, 900)).toEqual({ x: 0, y: 0, z: 2 });
     expect(frame([390, 900, 2], 354, 454, 390, 900)).toEqual({ x: 354 - 780, y: 454 - 1800, z: 2 });
   });
 
-  it("starts on the card top, zooms onto the count, then pulls back", () => {
-    expect(introCamera(geo, 0, false).z).toBeCloseTo(1.42, 5);
-    expect(introCamera(geo, 1.5, false).z).toBeCloseTo(2.4, 5);
-    expect(introCamera(geo, 3, false).z).toBeCloseTo(0.8, 5);
-    expect(introCamera(geo, 0.9, true).z).toBeCloseTo(1.42, 5);
-    expect(introCamera(geo, 1.0, true).z).toBeCloseTo(2.4, 5);
-  });
 });
 
 it("slug keeps letters, digits, dot and underscore", () => {

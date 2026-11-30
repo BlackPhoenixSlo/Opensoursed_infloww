@@ -274,9 +274,8 @@ def broadcast_branch_refusal(args: Mapping[str, Any], audience_policy: AudienceP
 CANCEL_SCHEDULED_MASS = "cancel_scheduled_mass_message"
 CANCEL_AUDIENCE_UNKNOWN = _lacks(f"{CANCEL_SCHEDULED_MASS}:audience_unknown")
 BROADCAST_CALLER_REFUSALS = frozenset({*(_lacks(f"{m}:{b}") for m in BROADCAST_METHODS
-                                         for b in ("cell_mode", "list_incomplete", "contact_guard")),
-                                       CANCEL_AUDIENCE_UNKNOWN, _lacks(f"{CANCEL_SCHEDULED_MASS}:cell_mode"),
-                                       _lacks(f"{CANCEL_SCHEDULED_MASS}:list_incomplete")})
+                                         for b in ("cell_mode", "list_incomplete", "contact_guard", "audience_empty")),
+                                       CANCEL_AUDIENCE_UNKNOWN, _lacks(f"{CANCEL_SCHEDULED_MASS}:cell_mode")})
 
 
 def broadcast_gated(account_id: str) -> bool:
@@ -311,27 +310,30 @@ def broadcast_audience(client: Any, account_id: str, list_id: Any) -> ListAudien
 
 
 def broadcast_audience_refusal(account_id: str, audience: ListAudience | None,
-                               excluded: Iterable[Any], *, method: str) -> str | None:
+                               excluded: Iterable[Any], *, method: str,
+                               require_recipients: bool) -> str | None:
     if audience is None:
         return _lacks(method)
     if not audience.complete:
         return _lacks(f"{method}:list_incomplete")
     if live_check_gated(account_id, method) and (reason := live_check(account_id, method, audience)):
         return reason
+    if require_recipients and not audience.member_ids:
+        return _lacks(f"{method}:audience_empty")
     if n := len(audience.member_ids & {str(x) for x in excluded}):
         return _lacks(f"{method}:contact_guard:{n}")
     return None
 
 
 def broadcast_reread(client: Any, account_id: str, list_id: Any, excluded: Iterable[Any], *,
-                     method: str) -> str | None:
+                     method: str, require_recipients: bool) -> str | None:
     return broadcast_audience_refusal(account_id, broadcast_audience(client, account_id, list_id), excluded,
-                                      method=method)
+                                      method=method, require_recipients=require_recipients)
 
 
 def before_broadcast(client: Any, account_id: str, list_id: Any,
                      resolve: Callable[[], Coroutine[Any, Any, dict]], *,
-                     method: str) -> Callable[[str], str | None]:
+                     method: str, require_recipients: bool) -> Callable[[str], str | None]:
     loop = asyncio.get_running_loop()
 
     def check(_group_id: str) -> str | None:
@@ -342,7 +344,8 @@ def before_broadcast(client: Any, account_id: str, list_id: Any,
         except TimeoutError:
             refresh.cancel()
             raise
-        return broadcast_audience_refusal(account_id, audience, excluded, method=method)
+        return broadcast_audience_refusal(account_id, audience, excluded, method=method,
+                                          require_recipients=require_recipients)
 
     return check
 

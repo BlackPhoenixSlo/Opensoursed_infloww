@@ -274,7 +274,7 @@ async def _run(account_id: str, payload: dict, *, run_id: int) -> dict:
 
     def _reread(excluded) -> str | None:
         return side_effect_gate.broadcast_reread(client, account_id, p.user_lists[0], excluded,
-                                                 method="send_mass_message")
+                                                 method="send_mass_message", require_recipients=False)
     if fansly and (reason := await asyncio.to_thread(_reread, p.excl_set)):
         return {"status": "skipped", "reason": reason}
 
@@ -382,7 +382,7 @@ async def _run(account_id: str, payload: dict, *, run_id: int) -> dict:
 
         if fansly:
             before_broadcast = side_effect_gate.before_broadcast(
-                client, account_id, p.user_lists[0], resolve, method="send_mass_message")
+                client, account_id, p.user_lists[0], resolve, method="send_mass_message", require_recipients=True)
 
         def _send():
             if fansly:

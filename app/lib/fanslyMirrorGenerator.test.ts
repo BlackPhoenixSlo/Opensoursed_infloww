@@ -1494,7 +1494,7 @@ describe("fansly-mirror States on Fansly's own modal and dropdown markup", () =>
     expect(state).toContain(".back-drop:has(> .oi-state-backdrop){isolation:isolate}.back-drop > .oi-state-backdrop{z-index:-1}");
   });
 
-  const EDIT_PROFILE = '<div class="xdModal back-drop"><div class="modal-content"><div class="modal-header"><div class="modal-header-title">Edit profile</div><i class="fa-fw fal fa-xmark blue-1-hover-only pointer hover-effect"></i></div><div class="modal-body"><div class="btn upgrade">Upgrade</div><div class="btn large solid-blue">Create Album</div></div><div class="modal-footer"><div class="btn large">Cancel</div><div class="btn solid-blue save-changes large">Save</div><div class="btn solid-blue">Create Album</div><div class="btn details">Details</div></div></div></div>';
+  const EDIT_PROFILE = '<div class="xdModal back-drop"><div class="modal-content"><div class="modal-header"><div class="modal-header-title">Edit profile</div><i class="fa-fw fal fa-xmark blue-1-hover-only pointer hover-effect"></i></div><div class="modal-body"><div class="btn upgrade">Upgrade</div><div class="btn large solid-blue">Create Album</div></div><div class="modal-footer"><div class="btn large">Cancel</div><div class="btn solid-blue save-changes large">Save</div><div class="btn solid-blue">Create Album</div><div class="btn details">Details</div><div class="btn v2 text">Dismiss</div></div></div></div>';
   const CLOSE_LINK = '<a class="oi-state-link" href="/fansly-manager/tracking-links" target="_top" aria-label="Close"></a>';
   it.each([
     ["a div.btn Cancel", `<div class="btn large">${CLOSE_LINK}Cancel</div>`],
@@ -1503,6 +1503,7 @@ describe("fansly-mirror States on Fansly's own modal and dropdown markup", () =>
     ["leaves a Create Album control in the body alone", '<div class="btn large solid-blue">Create Album</div>'],
     ["a Create Album commit in the footer", `<div class="btn solid-blue">${CLOSE_LINK}Create Album</div>`],
     ["leaves an unrelated footer control alone", '<div class="btn details">Details</div>'],
+    ["a Dismiss in the footer", `<div class="btn v2 text">${CLOSE_LINK}Dismiss</div>`],
     ["but not a div.btn Upgrade", '<div class="btn upgrade">Upgrade</div>'],
   ])("wires a modal State's closers back to the parent: %s", (_name, want) => {
     const t = setup();
@@ -1523,6 +1524,18 @@ describe("fansly-mirror States on Fansly's own modal and dropdown markup", () =>
     expect(t.page("tracking-links/state-item-edit.html")).toContain(
       '<div class="btn create-album"><a class="oi-state-link" href="/fansly-manager/tracking-links/state-album" target="_top" aria-label="Open"></a>Create Album</div>',
     );
+  });
+
+  it.each([
+    ["in the action row of a modal whose footer is empty", '<div class="flex-row flex-end"><div class="btn large solid-blue">Save this note</div></div>', true],
+    ["directly in the content of a modal whose footer is empty", '<div class="btn large solid-blue">Create Album</div>', false],
+    ["in a plain row of a modal whose footer is empty", '<div class="flex-row"><div class="btn large solid-blue">Create Album</div></div>', false],
+  ])("wires a named commit %s only in the measured action row", (_, content, wired) => {
+    const t = setup();
+    parentWith(t, MORE);
+    addState(t, "item-edit", "div.dropdown-item.item-edit", MORE, `<div class="modal-wrapper"><app-notes-edit-modal class="active-modal"><div class="modal"><div class="modal-content">${content}</div><div class="modal-footer"></div></div></app-notes-edit-modal></div>`);
+    generated(t);
+    expect(/<div class="btn large solid-blue"><a class="oi-state-link" href="\/fansly-manager\/tracking-links" target="_top"/.test(t.page("tracking-links/state-item-edit.html"))).toBe(wired);
   });
 
   it("wires a Save inside an active-modal body that has no modal-content", () => {
@@ -1568,6 +1581,170 @@ describe("fansly-mirror States on Fansly's own modal and dropdown markup", () =>
     const menu = t.page("tracking-links/state-menu.html");
     expect(menu).toContain(want);
     expect(menu).not.toContain("state-icon");
+  });
+
+  const OPEN = (to: string) => `<a class="oi-state-link" href="/fansly-manager/${to}" target="_top" aria-label="Open"></a>`;
+  const inject = (t: ReturnType<typeof setup>, rel: string, html: string) => {
+    const file = path.join(t.capture, "pages", rel);
+    fs.writeFileSync(file, fs.readFileSync(file, "utf8").replace("</app-root>", `${html}</app-root>`));
+  };
+
+  it("wires the shown view's active segment and bubble to the page they show, on a State to its parent, and leaves an inactive one dead", () => {
+    const t = setup();
+    const SHOWN = '<button class="segment active">30 days</button><button class="segment">7 days</button><div class="bubble active">All</div>';
+    parentWith(t, `${MORE}${SHOWN}`);
+    addState(t, "menu", "div.more-dropdown div.navigation-icon", `${OPEN_MORE}${SHOWN}`);
+    generated(t);
+    for (const page of ["tracking-links/index.html", "tracking-links/state-menu.html"]) {
+      const html = t.page(page);
+      expect(html).toContain(`<button class="segment active">${OPEN("tracking-links")}30 days</button>`);
+      expect(html).toContain(`<div class="bubble active">${OPEN("tracking-links")}All</div>`);
+      expect(html).toContain('<button class="segment">7 days</button>');
+    }
+  });
+
+  it("makes Fansly's button, bubble, chip and media dropdown triggers focusable when their list is in the markup, and nothing else", () => {
+    const t = setup();
+    parentWith(t, [
+      '<div class="transparent-dropdown"><div class="btn outline-blue">Language</div><div class="dropdown-list">a</div></div>',
+      '<div class="transparent-dropdown"><div class="bubble">Actions</div><div class="dropdown-list">b</div></div>',
+      '<div class="transparent-dropdown"><div class="pointer flex-row">Photos</div><div class="dropdown-list">c</div></div>',
+      '<div class="fansly-chip perm-cond-add transparent-dropdown"><span class="fansly-chip-label">Add</span><div class="dropdown-list">d</div></div>',
+      '<div class="media-dropdown pointer"><div class="media-dropdown-title">e</div><div class="dropdown-list">f</div></div>',
+      '<div class="media-dropdown pointer"><div class="media-dropdown-title">g</div></div>',
+      '<div class="transparent-dropdown"><span class="label">h</span><div class="dropdown-list">i</div></div>',
+      '<div class="transparent-dropdown hover-visible"><div class="icon-stack pointer">j</div><div class="tooltip-list">k</div></div>',
+    ].join(""));
+    generated(t);
+    const html = t.page("tracking-links/index.html");
+    expect(html).toContain('<div class="btn outline-blue" tabindex="0">Language</div>');
+    expect(html).toContain('<div class="bubble" tabindex="0">Actions</div>');
+    expect(html).toContain('<div class="pointer flex-row" tabindex="0">Photos</div>');
+    expect(html).toContain('<div class="fansly-chip perm-cond-add transparent-dropdown" tabindex="0"><span class="fansly-chip-label">Add</span>');
+    expect(html).toContain('<div class="media-dropdown pointer" tabindex="0"><div class="media-dropdown-title">e</div>');
+    expect(html).toContain('<div class="media-dropdown pointer"><div class="media-dropdown-title">g</div>');
+    expect(html).toContain('<span class="label">h</span>');
+    expect(html).toContain('<div class="icon-stack pointer">j</div>');
+    expect(html).toContain(".media-dropdown:focus-within > .dropdown-list{display:flex!important;z-index:5}");
+  });
+
+  it("wires Fansly's click-handler back, logo and bottom Home controls, over an unmapped # anchor but not a mapped one, the shown page's logo and nav-bar item to it, and no composer or bottom Home to its own page", () => {
+    const t = setup();
+    const LOGO = '<app-nav-bar-top><div class="middle-side"><a class="sm-mobile-visible" href="/"><i class="logo"></i></a><a class="sm-mobile-visible" href="/notifications"><i class="bell"></i></a></div></app-nav-bar-top>';
+    const BOTTOM = '<app-nav-bar-mobile><div class="nav-bar-item"><i class="fa-house-window"></i></div><div class="nav-bar-item"><i class="fa-magnifying-glass"></i></div></app-nav-bar-mobile>';
+    inject(t, "messages.html", [
+      LOGO,
+      BOTTOM,
+      '<div data-menu-item="message" class="stacked-icons new-message-btn"><i class="fa-circle-plus"></i></div><div data-menu-item="message" class="nav-bar-item top-msg"><i class="fa-envelope"></i></div>',
+    ].join(""));
+    inject(t, "home.html", `${LOGO}${BOTTOM}`);
+    inject(t, "messages/thread.html", '<div class="message-content-header"><div class="back-button"><i class="fal fa-arrow-left"></i></div><div class="other-button"><i class="fal fa-phone"></i></div></div>');
+    generated(t);
+    const index = t.page("messages/index.html");
+    expect(index).toContain('<a class="sm-mobile-visible" href="/fansly-manager/home" target="_top"><i class="logo"></i></a>');
+    expect(index).toContain('<a class="sm-mobile-visible" href="/fansly-manager/notifications" target="_top"><i class="bell"></i></a>');
+    expect(index).toContain(`<div class="nav-bar-item">${OPEN("home")}<i class="fa-house-window"></i></div>`);
+    expect(index).toContain('<div class="nav-bar-item"><i class="fa-magnifying-glass"></i></div>');
+    expect(index).toContain('<div data-menu-item="message" class="stacked-icons new-message-btn"><i class="fa-circle-plus"></i></div>');
+    expect(index).toContain(`<div data-menu-item="message" class="nav-bar-item top-msg">${OPEN("messages")}<i class="fa-envelope"></i></div>`);
+    const home = t.page("home/index.html");
+    expect(home).toContain('<a class="sm-mobile-visible" href="/fansly-manager/home" target="_top"><i class="logo"></i></a>');
+    expect(home).toContain('<div class="nav-bar-item"><i class="fa-house-window"></i></div>');
+    const thread = t.page("messages/thread.html");
+    expect(thread).toMatch(/<div class="back-button"><a class="oi-state-link" href="\/fansly-manager\/messages" target="_top" aria-label="[^"]*"><\/a><i class="fal fa-arrow-left"><\/i><\/div>/);
+    expect(thread).toContain('<div class="other-button"><i class="fal fa-phone"></i></div>');
+  });
+
+  it("makes a jump-to-latest in a State a Closer back to its parent and leaves another body button alone", () => {
+    const t = setup();
+    parentWith(t, MORE);
+    addState(t, "picker", "div.more-dropdown div.navigation-icon", `${OPEN_MORE}<button class="jump-to-latest">Latest</button><button class="other-btn">Other</button>`);
+    generated(t);
+    const state = t.page("tracking-links/state-picker.html");
+    expect(state).toContain(`<button class="jump-to-latest">${CLOSE_LINK}Latest</button>`);
+    expect(state).toContain('<button class="other-btn">Other</button>');
+  });
+
+  it.each([
+    ["the same text above the tab bar", "Edit profile", true, true],
+    ["other text", "Edit tier", true, false],
+    ["the same text below the tab bar", "Edit profile", false, false],
+  ])("wires a State's opener on a tab sibling of its parent only when it carries %s", (_name, text, above, wired) => {
+    const t = setup();
+    const opener = (label: string) => `<div class="profile-details"><div class="edit-profile">${label}</div></div>`;
+    const header = (rel: string, html: string, top = true) => {
+      const file = path.join(t.capture, "pages", rel);
+      fs.writeFileSync(file, top ? fs.readFileSync(file, "utf8").replace('<div class="tab-nav">', `${html}<div class="tab-nav">`) : fs.readFileSync(file, "utf8").replace("</app-root>", `${html}</app-root>`));
+    };
+    const id = "creator/stats/overview/state-edit";
+    const file = "pages/creator/stats/overview/state-edit.html";
+    header("creator/stats/overview.html", opener("Edit profile"));
+    header("creator/stats/earnings.html", opener(text), above);
+    inject(t, "creator.html", opener("Edit profile"));
+    fs.mkdirSync(path.join(t.capture, "pages/creator/stats/overview"), { recursive: true });
+    fs.writeFileSync(path.join(t.capture, file), fs.readFileSync(path.join(t.capture, "pages/creator/stats/overview.html"), "utf8").replace("</app-root>", `</app-root>${MODAL}`));
+    t.setManifest((m) => m.entries.push({ ...m.entries.find((e: any) => e.id === CREATE), id, state: "edit", file, opener: ".profile-details > .edit-profile" }));
+    t.setPlan((p) => p.push({ id, kind: "state", url: "/creator/stats", parent: "creator/stats/overview", opener: ".profile-details > .edit-profile" }));
+    generated(t);
+    const link = `<div class="edit-profile">${OPEN("statistics/overview/state-edit")}`;
+    expect(t.page("statistics/overview.html")).toContain(`${link}Edit profile</div>`);
+    if (wired) expect(t.page("statistics/earnings.html")).toContain(`${link}Edit profile</div>`);
+    else expect(t.page("statistics/earnings.html")).toContain(`<div class="edit-profile">${text}</div>`);
+    expect(t.page("creator/index.html")).toContain('<div class="edit-profile">Edit profile</div>');
+  });
+
+  it("pins emoji hover", () => {
+    const t = setup();
+    generated(t);
+    expect(t.page("tracking-links/index.html")).toContain(".emoji{transition:none!important}");
+  });
+
+  const addPage = (t: ReturnType<typeof setup>, id: string, url: string, html: string) => {
+    const file = `pages/${id}.html`;
+    fs.mkdirSync(path.dirname(path.join(t.capture, file)), { recursive: true });
+    fs.writeFileSync(path.join(t.capture, file), fs.readFileSync(path.join(t.capture, "pages/subscriptions.html"), "utf8").replace("</app-root>", `${html}</app-root>`));
+    t.setManifest((m) => m.entries.push({ ...m.entries.find((e: any) => e.id === "subscriptions"), id, url: `https://fansly.com${url}`, final_url: `https://fansly.com${url}`, file, meta: `pages/${id}.meta.json`, png: `pages/${id}.png` }));
+    t.setPlan((p) => p.push({ id, kind: "page", url }));
+  };
+
+  it("wires the co-performer choice cards, Add and Cancel to the co-performer pages they open, and leaves an unknown or nested card, another button and Continue dead", () => {
+    const t = setup();
+    addPage(t, "creator/coperformers", "/creator/coperformers", '<div class="cv-actions"><div class="btn solid-blue">Add</div></div><div class="cv-other"><div class="btn solid-blue">Other</div></div>');
+    addPage(t, "creator/coperformers/new", "/creator/coperformers/new", ["manual", "request", "sign", "upload"].map((k) => `<div class="cp-choice"><div class="cp-choice-ic ${k}"></div>${k}</div>`).join("") + '<div class="cp-choice"><span><div class="cp-choice-ic manual"></div></span>nested</div>');
+    addPage(t, "creator/coperformers/new/manual", "/creator/coperformers/new/manual", '<div class="cp-footer"><div class="btn solid-grey">Cancel</div><div class="btn solid-blue">Continue</div></div>');
+    addPage(t, "creator/coperformers/new/request", "/creator/coperformers/new/request", '<div class="cp-reqform-footer"><div class="btn solid-grey">Cancel</div></div><div class="cp-other-footer"><div class="btn solid-grey">Back</div></div>');
+    addPage(t, "creator/coperformers/new/sign", "/creator/coperformers/new/sign", "<p>sign</p>");
+    generated(t);
+    const list = t.page("creator/coperformers.html");
+    expect(list).toContain(`<div class="cv-actions"><div class="btn solid-blue">${OPEN("creator/coperformers/new")}Add</div></div>`);
+    expect(list).toContain('<div class="cv-other"><div class="btn solid-blue">Other</div></div>');
+    const choice = t.page("creator/coperformers/new.html");
+    for (const k of ["manual", "request", "sign"]) expect(choice).toContain(`<div class="cp-choice">${OPEN(`creator/coperformers/new/${k}`)}<div class="cp-choice-ic ${k}"></div>${k}</div>`);
+    expect(choice).toContain('<div class="cp-choice"><div class="cp-choice-ic upload"></div>upload</div>');
+    expect(choice).toContain('<div class="cp-choice"><span><div class="cp-choice-ic manual"></div></span>nested</div>');
+    const manual = t.page("creator/coperformers/new/manual.html");
+    expect(manual).toContain(`<div class="cp-footer"><div class="btn solid-grey">${OPEN("creator/coperformers/new")}Cancel</div><div class="btn solid-blue">Continue</div></div>`);
+    const request = t.page("creator/coperformers/new/request.html");
+    expect(request).toContain(`<div class="cp-reqform-footer"><div class="btn solid-grey">${OPEN("creator/coperformers/new")}Cancel</div></div>`);
+    expect(request).toContain('<div class="cp-other-footer"><div class="btn solid-grey">Back</div></div>');
+  });
+
+  it("wires a pointer profile or creator stat to the followers page and the account header's pointer avatar and name to the profile, and leaves a plain stat and a nested or plain name dead", () => {
+    const t = setup();
+    addPage(t, "profile/followers", "/velvetmoth/followers", "<p>list</p>");
+    inject(t, "home.html", [
+      '<div class="profile-stat pointer">Followers</div><div class="creator-stat pointer">Fans</div><div class="profile-stat">Likes</div>',
+      '<div class="creator-name-container"><div class="creator-avatar pointer">av</div><div class="creator-name pointer">nm</div><div><div class="creator-name pointer">deep</div></div><div class="creator-name">plain</div></div>',
+    ].join(""));
+    generated(t);
+    const home = t.page("home/index.html");
+    expect(home).toContain(`<div class="profile-stat pointer">${OPEN("profile/followers")}Followers</div>`);
+    expect(home).toContain(`<div class="creator-stat pointer">${OPEN("profile/followers")}Fans</div>`);
+    expect(home).toContain('<div class="profile-stat">Likes</div>');
+    expect(home).toContain(`<div class="creator-avatar pointer">${OPEN("profile")}av</div>`);
+    expect(home).toContain(`<div class="creator-name pointer">${OPEN("profile")}nm</div>`);
+    expect(home).toContain('<div><div class="creator-name pointer">deep</div></div>');
+    expect(home).toContain('<div class="creator-name">plain</div>');
   });
 
   it("refuses a profile root whose only hooked avatars sit in the rail and the top bar", () => {
@@ -1649,7 +1826,7 @@ describe("fansly-mirror click-handler menus, tabs and dropdowns", () => {
     expect(creator).toContain('<a href="/fansly-manager/messages" target="_top"><div data-menu-item="messages" class="settings-item">Messages</div></a>');
     expect(creator).toContain('<div class="tab-nav-item" tabindex="0"><xd-localization-string>Followers</xd-localization-string></div>');
     expect(t.page("vault/index.html")).toContain(`<button data-menu-item="vault-back" aria-label="Creator Dashboard" class="btn v2 text creator-back">${link("creator")}<app-icon>`);
-    expect(t.page("settings/account.html")).toContain('<div data-menu-item="settings" class="flex-row pointer"><i class="fal fa-chevron-left"></i></div>');
+    expect(t.page("settings/account.html")).toContain(`<div data-menu-item="settings" class="flex-row pointer">${link("settings/account")}<i class="fal fa-chevron-left"></i></div>`);
     const overview = t.page("statistics/overview.html");
     expect(overview).toContain('<div class="tab-nav-item selected" tabindex="0"><xd-localization-string>Overview</xd-localization-string></div>');
     expect(overview).toContain('<div class="tab-nav-item" tabindex="0"><xd-localization-string>Content</xd-localization-string></div>');

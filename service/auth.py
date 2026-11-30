@@ -531,7 +531,8 @@ async def apply_actor(s, claims) -> bool:
     if not cell_mode.front() and await agency_copy.owner_missing(s, {real.id, eff.id}):
         return False
     is_admin = bool(getattr(eff, "is_admin", False))
-    _request_user.set(AuthedUser(eff.id, eff.username, await account_ids_for(s, eff.id, is_admin), is_admin))
+    ids = await account_ids_for(s, eff.id, is_admin)
+    _request_user.set(AuthedUser(eff.id, eff.username, ids & claims.accounts if cell_mode.front() else ids, is_admin))
     if claims.ro:
         _impersonation.set(Impersonation(real.id, real.username, eff.id, eff.username))
     return True
@@ -576,6 +577,8 @@ async def session_middleware(request: Request, call_next):
         return aged
     token = owner_tokens.bearer(request.headers.get("authorization"))
     if token is not None:
+        if _ACTOR is not None and cell_mode.front():
+            return _ACTOR.refusal_response("actor_missing")
         return await _token_request(request, call_next, token)
     clears = _CookieClears() if _ACTOR is not None and _ACTOR.data() else await _resolve_session(request)
     if (_ACTOR is not None and cell_mode.cells_on() and _request_user.get() is None

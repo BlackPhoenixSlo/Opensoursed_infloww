@@ -33,7 +33,8 @@ sys.path.insert(0, str(HERE))
 
 _CELLS = bool(os.environ.get("OI_CELL_MAP"))
 _LEGACY = bool(os.environ.get("OI_LEGACY_CELL"))
-if _CELLS or _LEGACY:
+_CELL_BOOT = _CELLS or _LEGACY
+if _CELL_BOOT:
     import cell_mode  # noqa: E402
     if _LEGACY:
         cell_mode.legacy_boot()
@@ -255,9 +256,9 @@ def _sync_proxy_pool() -> None:
              r["size"], r["rebound"], r["dropped"])
 
 app = FastAPI(title="OF Relay", version="0.1.0",
-              dependencies=[Depends(cell_mode.route_guard)] if _CELLS or _LEGACY else None,
+              dependencies=[Depends(cell_mode.route_guard)] if _CELL_BOOT else None,
               **({"docs_url": None, "redoc_url": None, "openapi_url": None} if _CELLS else {}))
-if _CELLS or _LEGACY:
+if _CELL_BOOT:
     app.add_middleware(cell_mode.FaninTags)
 
 # Registered FIRST (innermost but cell mode's FaninTags): the hook chain re-streams bodies in chunks, so GZip behind it could not see a small body whole and `minimum_size` would stop applying.
@@ -423,7 +424,7 @@ app.include_router(_auth_admin_router)
 app.include_router(_auth_impersonate_router)
 if fleet_api.enabled():
     app.include_router(fleet_api.router)
-if _CELLS or _LEGACY:
+if _CELL_BOOT:
     import actor_token  # noqa: E402
 if _CELLS:
     import cell_hold  # noqa: E402
@@ -513,7 +514,7 @@ async def _account_isolation_middleware(request: Request, call_next):
             return await call_next(request)
         if mcp_api.anonymous_surface(request.method, path):
             return await call_next(request)
-        if (_CELLS or _LEGACY) and (refusal := actor_token.refused(path, "actor_missing")):
+        if _CELL_BOOT and (refusal := actor_token.refused(path, "actor_missing")):
             return refusal
         return Response("sign in required", status_code=401)
 
@@ -530,7 +531,7 @@ async def _account_isolation_middleware(request: Request, call_next):
     # `is_account` raises rather than guess if it can't read the tree: a gate that can't answer must not allow.
     # A Creator a data Cell doesn't own is route_guard's 409 not_owner: the app reloads Placement on it, not on 403.
     stray = set()
-    if (_CELLS or _LEGACY) and cell_mode.cells_on() and not cell_mode.is_control():
+    if _CELL_BOOT and cell_mode.cells_on() and not cell_mode.is_control():
         stray = {v for v in (qaid, cell_mode.account_path_param(request)) if v} - cell_mode.owned_ids()
     if any(account_registry.is_account(c) for c in candidates - allowed_ids - stray):
         if _leak_tracker_api.owns(path):
@@ -654,7 +655,7 @@ async def _share_token_gate(request: Request, call_next):
             max_age=7 * 24 * 3600, httponly=True, samesite="lax",
         )
         return resp
-    if (_CELLS or _LEGACY) and (refusal := actor_token.refused(request.url.path, "actor_missing")):
+    if _CELL_BOOT and (refusal := actor_token.refused(request.url.path, "actor_missing")):
         return refusal
     # `no-store` on the refusal: a cached 401 would outlive the token that fixes it.
     return Response("unauthorized — link missing or expired", status_code=401,
@@ -3282,8 +3283,8 @@ async def send_message(
                       send=retry_plan is None, started=started)
 
     import send_ops
-    anchor = send_ops.anchor(request)
     try:
+        anchor = send_ops.anchor(request, "composer")
         if anchor:
             platform = account_registry.get_platform(account_id)
             result, replay = await asyncio.to_thread(
@@ -4093,9 +4094,9 @@ def of_publish_schedule(schedule_id: int):
     """Publish a queue item now (OF Manager's queue "Post now" / "Message now")."""
     def send():
         return _proxy(lambda: _get_client().publish_schedule(schedule_id))
-    if not _CELLS:
-        return send()
     import send_ops
+    if not _CELLS and not send_ops.legacy_front():
+        return send()
     aid = _current_aid()
     name, sid = account_registry.get_platform(aid), str(schedule_id)
     result = send_ops.dispatch(name, aid, send_ops.op_id(name, aid, "publish_now", sid, sid), "publish_now", sid,
@@ -5296,7 +5297,8 @@ async def of_schedule_message(chat_id: int, request: Request,
             auto_tag=False,
         ))
     import send_ops
-    if anchor := send_ops.anchor(request):
+    anchor = send_ops.anchor(request, "native_schedule")
+    if anchor:
         name = account_registry.get_platform(account_id)
         outcome = await asyncio.to_thread(
             send_ops.dispatch, name, account_id,
@@ -5324,8 +5326,10 @@ async def _enqueue_scheduled(request: Request, account_id: str,
                              fan_id: int, run_at_iso: str, giphy_id: str | None) -> dict[str, Any]:
     from employees import resolve_outbound_employee_id
     from automation_executor import enqueue_job
-    from send_ops import anchor
+    from send_ops import SendRefused, anchor, legacy_front
 
+    if legacy_front():
+        raise SendRefused(409, "no_anchor")
     employee_id = await resolve_outbound_employee_id(request, account_id)
     run_at = _run_at_naive_utc(run_at_iso)
     payload = {
@@ -5343,7 +5347,7 @@ async def _enqueue_scheduled(request: Request, account_id: str,
     }
     job_id = await enqueue_job(
         account_id, "scheduled_send",
-        payload=payload, run_at=run_at, created_by_employee_id=employee_id, op_anchor=anchor(request),
+        payload=payload, run_at=run_at, created_by_employee_id=employee_id, op_anchor=anchor(request, "scheduled_send"),
     )
     return {"job_id": job_id, "fan_id": js_safe_id(fan_id), "run_at": run_at.isoformat() + "Z"}
 
@@ -5875,7 +5879,7 @@ async def sse_events(
     """
     granted_at = _sse_ring_seq()
     claims = None
-    if _CELLS:
+    if _CELL_BOOT:
         claims = getattr(request.state, "oi_actor", None)
         if stale := actor_token.stream_refusal(claims):
             return stale

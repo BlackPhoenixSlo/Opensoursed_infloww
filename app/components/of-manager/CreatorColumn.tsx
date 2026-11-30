@@ -40,7 +40,7 @@ const SEARCH_WAIT_MS = 300;
 
 const LOGGED_OUT = "Disconnected";
 
-export type AllPick = { on: boolean; pick: () => void; label?: string; variant?: "menu" | "row" | "chips" };
+export type AllPick = { on: boolean; pick: () => void; variant?: "menu" | "row" };
 
 export type S4SMark = { optedIn: boolean; pending: number };
 
@@ -145,7 +145,7 @@ function ColumnBody({ accounts, value, onChange, all, watchers, groups, ofManage
     if (next >= 0) rows[next]?.focus();
     else if (i === 0) searchRef.current?.focus();
   };
-  const allLabel = all?.label || "All creators";
+  const allLabel = "All creators";
   const reset = all ? { on: all.on, pick: all.pick, label: allLabel }
     : groups?.tags.length ? { on: !groups.value, pick: () => groups.pick(""), label: "All tags" } : null;
   const menu = s4s || collapsed ? null : reset;
@@ -211,7 +211,7 @@ function ColumnBody({ accounts, value, onChange, all, watchers, groups, ofManage
         </button>
       </div>}
       {!menu && <div className="h-4 shrink-0" />}
-      {(all?.variant === "row" || all?.variant === "chips") && menu && (
+      {all?.variant === "row" && menu && (
         <button
           type="button"
           onClick={all.pick}

@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import re
+from collections import OrderedDict
 from contextlib import nullcontext
 from datetime import datetime, timedelta, timezone
 from functools import partial
@@ -309,8 +310,10 @@ PAGE = 100
 STRIP_EACH = 24
 STRIP_CALLS = 4
 STRIP_FOR_S = leak_tracker.TIMEOUT.read
+_strip_offsets: OrderedDict[str, int] = OrderedDict()
+_strip_cleanups: set[asyncio.Task[None]] = set()
 CURSOR_MAX = 512
-PILLS = frozenset({"live", "cached", "gone", "listed", "not_checked"})
+PILLS = leak_removal.PILLS
 PAGE_KINDS = frozenset({"video", "image", "post", "unknown"})
 LEAK_TEXT = ("leak_id", "leak_site", "kind", "title", "first_seen_at")
 LEAK_WHEN = ("last_up_at", "last_probe_at", "origin_status")
@@ -351,11 +354,12 @@ def _leak(x: Any, extra: tuple[str, ...]) -> dict[str, Any] | None:
             or not isinstance(x.get("found_on_first_scan"), bool):
         return None
     sources = x.get("sources")
+    page_kind = x.get("page_kind")
     out = {k: x[k] for k in LEAK_TEXT + extra}
     out.update({k: x.get(k) for k in LEAK_WHEN})
     out.update(url=url, pill=x["pill"], came_back=x["came_back"], found_on_first_scan=x["found_on_first_scan"],
                sources=[s for s in sources if isinstance(s, str)] if isinstance(sources, list) else [],
-               page_kind=x.get("page_kind") if x.get("page_kind") in PAGE_KINDS else None)
+               page_kind=page_kind if isinstance(page_kind, str) and page_kind in PAGE_KINDS else None)
     return out
 
 
@@ -478,27 +482,19 @@ def _snoozed(row: LeakWatch, now: datetime) -> bool:
     return row.offer_snoozed_until is not None and row.offer_snoozed_until > now.replace(tzinfo=None)
 
 
-def _detail_path(g: leak_tracker.Gates, row: LeakWatch) -> str:
-    path = f"/v1/creators/{row.watch_id}"
-    if site_link_on() and g.offer_viewer and not _snoozed(row, datetime.now(timezone.utc)):
-        return path + "?site_link=1"
-    return path
-
-
 def _removal(g: leak_tracker.Gates, row: LeakWatch, detail: dict[str, Any], me: dict[str, Any], *,
-             detail_stale: bool) -> dict[str, Any]:
+             detail_stale: bool, site_link: bool = False) -> dict[str, Any]:
     now = datetime.now(timezone.utc)
     area = leak_removal.removal_view(detail.get("service_status"), me.get("notices_updated_at"), now)
     area["stale"] = area["stale"] or detail_stale
     counts = detail.get("removal") if area["view"] in leak_removal.TRACK_VIEWS and not area["stale"] else None
     snoozed = _snoozed(row, now)
-    site = detail.get("contact_url") if site_link_on() else None
-    contact = site if leak_removal._contact_ok(site) else me.get("contact_url")
+    site_url = detail.get("contact_url") if site_link else None
     offer = leak_removal.removal_offer(area["view"], owner_or_admin=g.offer_viewer, first_daily_at=detail.get("first_daily_at"),
-                                       snoozed=snoozed, brand=me.get("brand"), contact_url=contact,
-                                       counts=detail.get("offer_counts"))
-    if offer and site_link_on() and g.offer_viewer and contact is not site:
-        log.warning("leak site link: %s missing", row.watch_id)
+                                       snoozed=snoozed, brand=me.get("brand"), contact_url=me.get("contact_url"),
+                                       counts=detail.get("offer_counts"), site_url=site_url)
+    if site_link and offer and offer["contact_url"] != site_url:
+        log.info("leak site link: %s missing", row.watch_id)
     until = row.offer_snoozed_until.isoformat() + "Z" if snoozed and g.offer_viewer else None
     return {"removal": {**area, "notices_updated_at": me.get("notices_updated_at"), "counts": counts,
                         "offer_snoozed_until": until}, "offer": offer}
@@ -513,8 +509,15 @@ async def _leaks(g: leak_tracker.Gates, path: str, parse: Callable[[Any], Any], 
     return PENDING_LEAKS
 
 
+def _strip_cleanup_done(task: asyncio.Task[None]) -> None:
+    _strip_cleanups.discard(task)
+    if not task.cancelled() and (error := task.exception()) is not None:
+        log.error("Failed to forget a deleted strip watch", exc_info=error)
+
+
 async def _strip(g: leak_tracker.Gates, watch_ids: list[str]) -> dict[str, Any]:
     gate = asyncio.Semaphore(STRIP_CALLS)
+    agency = g.ctx.agency_user_id
 
     async def one(watch_id: str) -> leak_tracker.Copy | None | Literal["gone"]:
         async with gate:
@@ -522,15 +525,24 @@ async def _strip(g: leak_tracker.Gates, watch_ids: list[str]) -> dict[str, Any]:
                 return await _read_or_none(g, f"/v1/leaks?{_query([watch_id], None, preview=True, limit=STRIP_EACH)}",
                                            partial(_page, extra=("watch_id",), events=False, watch_id=watch_id, preview=True))
             except leak_tracker.Gone:
-                await leak_tracker.forget_watch(g.ctx.agency_user_id, watch_id)
+                forget = asyncio.create_task(leak_tracker.forget_watch(agency, watch_id))
+                _strip_cleanups.add(forget)
+                forget.add_done_callback(_strip_cleanup_done)
                 return "gone"
 
-    tasks = [asyncio.create_task(one(w)) for w in watch_ids]
+    offset = _strip_offsets.pop(agency, 0) % len(watch_ids)
+    _strip_offsets[agency] = offset + 1
+    if len(_strip_offsets) > 256:
+        _strip_offsets.popitem(last=False)
+    order = watch_ids[offset:] + watch_ids[:offset]
+    tasks = [asyncio.create_task(one(w)) for w in order]
     try:
         done, _ = await asyncio.wait(tasks, timeout=STRIP_FOR_S)
     finally:
         for t in tasks:
-            t.cancel()
+            if not t.done():
+                t.cancel()
+        await asyncio.gather(*tasks, return_exceptions=True)
     if errors := [e for t in done if (e := t.exception())]:
         raise errors[0]
     answers = [t.result() if t in done else None for t in tasks]
@@ -588,7 +600,7 @@ async def get_watch(account_id: str, request: Request, cursor: str | None = None
         try:
             if row.synced_at is not None and cursor is None and not preview:
                 page, detail, me = await asyncio.gather(_leaks(g, path, parse, None),
-                                                        _read_or_none(g, _detail_path(g, row), _detail_of),
+                                                        _read_or_none(g, f"/v1/creators/{row.watch_id}", _detail_of),
                                                         _read_or_none(g, "/v1/me", _me_of))
                 d = detail.body if detail else {}
                 extra = {"lanes": d.get("lanes"), "this_week": d.get("this_week"), "next_refresh_at": d.get("next_refresh_at"),
@@ -615,9 +627,11 @@ async def get_offer(account_id: str, request: Request) -> dict[str, Any]:
     row = await leak_tracker.watch(g.ctx.agency_user_id, account_id)
     if row is None or row.synced_at is None:
         raise leak_tracker.not_found()
+    site_link = site_link_on() and not _snoozed(row, datetime.now(timezone.utc))
+    path = f"/v1/creators/{row.watch_id}" + ("?site_link=1" if site_link else "")
     try:
         detail, me, page = await asyncio.gather(
-            _read(g, _detail_path(g, row), _detail_of, keep=False),
+            _read(g, path, _detail_of, keep=False),
             _read(g, "/v1/me", _popup_me, keep=False),
             _read(g, f"/v1/creators/{row.watch_id}/leaks?{_query([], None)}",
                   partial(_page, extra=(), events=True, watch_id=row.watch_id), keep=False))
@@ -626,12 +640,14 @@ async def get_offer(account_id: str, request: Request) -> dict[str, Any]:
         raise leak_tracker.not_found() from None
     if detail is None or me is None or page is None:
         raise HTTPException(status_code=503, detail=NOT_REACHABLE)
-    offer = _removal(g, row, detail.body, me.body, detail_stale=detail.stale)["offer"]
+    offer = _removal(g, row, detail.body, me.body, detail_stale=detail.stale, site_link=site_link)["offer"]
     if offer is None:
         raise leak_tracker.not_found()
+    shown = _shown(page.body)
+    leaks, counts = shown["leaks"], detail.body["counts"]
     return {"offer": offer, "preview_leak": detail.body["preview_leak"], "video": me.body["video"],
-            "scenes": leak_removal.overlay_scenes(_shown(page.body)["leaks"]), "last_checked_at": detail.body["last_checked_at"],
-            "counts": detail.body["counts"], "report": leak_removal.scan_report(page.body["leaks"], detail.body["counts"])}
+            "scenes": leak_removal.overlay_scenes(leaks), "last_checked_at": detail.body["last_checked_at"],
+            "counts": counts, "report": leak_removal.scan_report(leaks, counts, more=shown["next_cursor"] is not None)}
 
 
 STREAMS_MAX = 3

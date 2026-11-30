@@ -21,6 +21,7 @@ import _send_kill_held
 import _send_kill_cell  # noqa: E402
 import _send_kill_chat  # noqa: E402
 import _send_kill_closing  # noqa: E402
+import _send_kill_fansly_hold  # noqa: E402
 import _send_kill_hold  # noqa: E402
 import _send_kill_http  # noqa: E402
 import _send_kill_jobs  # noqa: E402
@@ -168,6 +169,13 @@ async def case_restore_copy_holds_automations_until_release():
     with tempfile.TemporaryDirectory() as tmp:
         failed = _send_kill_cell.report(await _send_kill_hold.run_all(Path(tmp)))
     assert not failed, f"restore Cell hold checks red: {failed}"
+
+
+async def case_restored_fansly_creator_stays_held_until_release():
+    if sk.writing():
+        return
+    failed = _send_kill_cell.report(await _send_kill_fansly_hold.held_until_release())
+    assert not failed, f"Fansly restore hold checks red: {failed}"
 
 
 async def case_retry_refusal_is_recorded():
@@ -502,5 +510,6 @@ if __name__ == "__main__":
                  case_lifecycle_releases_event_claim_while_fan_is_held,
                  case_restore_copy_holds_automations_until_release, case_wrapped_send_refusal_classification,
                  case_resolved_send_replays_a_single_internal_marker,
-                 case_cell_mode_automations_send_once_from_saved_anchors)
+                 case_cell_mode_automations_send_once_from_saved_anchors,
+                 case_restored_fansly_creator_stays_held_until_release)
     sk.write_golden(_store)

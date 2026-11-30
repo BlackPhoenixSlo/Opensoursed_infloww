@@ -14,6 +14,8 @@ import tracemalloc  # noqa: E402
 import zlib  # noqa: E402
 from contextlib import contextmanager  # noqa: E402
 from datetime import datetime  # noqa: E402
+from types import SimpleNamespace  # noqa: E402
+from unittest.mock import patch  # noqa: E402
 
 import httpx  # noqa: E402
 from sqlalchemy import delete, select  # noqa: E402
@@ -117,6 +119,17 @@ def case_the_drill_in_passes_the_preview_through_with_the_switch_on():
         body = _drill().json()
     assert [x["preview"] for x in body["leaks"]] == [x["preview"] for x in CREATOR_LEAKS["response"]["leaks"]], body
     assert next(x for x in body["leaks"] if x["leak_id"] == LEAK_ID)["preview"] == MEDIA["preview"]
+
+
+def case_non_string_page_kinds_are_dropped_without_dropping_leaks():
+    rows = [{**x, "page_kind": bad} for x, bad in zip(CREATOR_LEAKS["response"]["leaks"], ([], {}))]
+    _connect()
+    with _tracker() as t, _live({}), _previews(None):
+        _enrol_two(t)
+        t.routes[MIA_LEAKS] = {**CREATOR_LEAKS, "response": {**CREATOR_LEAKS["response"], "leaks": rows}}
+        response = _drill()
+    assert response.status_code == 200, response.text
+    assert [x["page_kind"] for x in response.json()["leaks"]] == [None, None]
 
 
 def case_a_leak_site_image_passes_as_vertical_site_and_unknown_verticals_drop():
@@ -493,8 +506,27 @@ def case_one_failed_creator_drops_out_of_the_strip_and_marks_it_stale():
 
 
 def case_a_deleted_watch_drops_out_of_the_strip_without_marking_it_stale():
-    r, _ = _strip_with({MIA_W: _rows(PREVIEW_ONLY["response"]["leaks"][0]),
-                        ROWAN_W: {"status": 410, "body": {"error": "watch_deleted"}}})
+    forget = leak_tracker.forget_watch
+    finished = False
+
+    async def slow_forget(agency, watch_id):
+        nonlocal finished
+        await asyncio.sleep(1)
+        await forget(agency, watch_id)
+        finished = True
+
+    async def wait_for_cleanup():
+        async with asyncio.timeout(5):
+            while not finished:
+                await asyncio.sleep(0.01)
+
+    with OWNER_A, patch.object(leak_tracker, "forget_watch", slow_forget), patch.object(leak_tracker_api, "STRIP_FOR_S", 0.3):
+        r, _ = _strip_with({MIA_W: _rows(PREVIEW_ONLY["response"]["leaks"][0]),
+                            ROWAN_W: {"status": 410, "body": {"error": "watch_deleted"}}})
+        returned_before_cleanup = not finished
+        OWNER_A.portal.call(wait_for_cleanup)
+    assert returned_before_cleanup, "strip waited for watch cleanup"
+
     assert r.status_code == 200, r.text
     assert [x["account_id"] for x in r.json()["leaks"]] == [CREATOR] and r.json()["stale"] is False, r.json()
     assert ROWAN_W not in [w.watch_id for w in _watches()], "a 410 drops the local watch"
@@ -515,6 +547,47 @@ def case_a_hung_creator_is_cut_at_the_strip_deadline_and_marks_it_stale():
     assert r.status_code == 200, r.text
     assert [x["account_id"] for x in r.json()["leaks"]] == [CREATOR] and r.json()["stale"] is True, r.json()
     assert took < 3, took
+
+
+def case_a_slow_strip_rotates_who_makes_the_deadline():
+    calls = 0
+
+    def slow(answer):
+        async def respond():
+            nonlocal calls
+            calls += 1
+            if calls % 2 == 0:
+                await asyncio.sleep(5)
+            return httpx.Response(200, json=answer["body"])
+        return {"wait": respond}
+
+    _connect()
+    with _tracker() as t, _live({}), _previews(None):
+        _enrol_two(t)
+        _per_watch(t, {MIA_W: slow(_rows(PREVIEW_ONLY["response"]["leaks"][0])), ROWAN_W: slow(_rows(ROWAN_ROW))})
+        seen = set()
+        with patch.multiple(leak_tracker_api, STRIP_CALLS=1, STRIP_FOR_S=0.3):
+            for _ in range(2):
+                leak_tracker.drop_copies(IDS["agency_a_owner"])
+                response = OWNER_A.get("/admin/leaks/all", params={"preview": 1})
+                assert response.status_code == 200, response.text
+                body = response.json()
+                assert body["stale"] is True and len(body["leaks"]) == 1, body
+                seen.add(body["leaks"][0]["account_id"])
+        assert seen == {CREATOR, SECOND}
+
+
+def case_strip_rotation_is_independent_per_agency():
+    async def run():
+        for agency in ("rotation-a", "rotation-b", "rotation-a"):
+            gates = leak_tracker.Gates(SimpleNamespace(agency_user_id=agency), KEY_1, True, False, False)
+            await leak_tracker_api._strip(gates, [MIA_W, ROWAN_W])
+
+    with _tracker() as t:
+        _per_watch(t, {MIA_W: _rows(PREVIEW_ONLY["response"]["leaks"][0]), ROWAN_W: _rows(ROWAN_ROW)})
+        asyncio.run(run())
+    calls = [c.url.params["watch_id"] for c in t.calls if c.url.path == "/v1/leaks"]
+    assert len(calls) == 6 and calls[0] == calls[2] and calls[0] != calls[4], calls
 
 
 def case_a_refused_key_on_one_creator_answers_409_and_stops_calling():

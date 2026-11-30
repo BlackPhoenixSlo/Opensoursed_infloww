@@ -135,11 +135,14 @@ def _force(client, aid, off):
     return client.put(f"/admin/ofm-writes/{aid}", json={"forced_off": off})
 
 
-def case_switch_defaults_off():
+def case_switch_defaults_on():
     os.environ.pop(SWITCH, None)
     sw = runtime_switches.BY_NAME[SWITCH]
-    assert sw.default is False and sw.kind == "bool", sw
-    assert runtime_switches.on(SWITCH) is False
+    assert sw.default is True and sw.kind == "bool", sw
+    assert runtime_switches.on(SWITCH) is True
+    for raw, want in (("", True), ("1", True), ("0", False), ("false", False), (" Off ", False), ("no", False)):
+        with _switch(raw):
+            assert runtime_switches.on(SWITCH) is want, raw
 
 
 def case_the_gate_covers_exactly_the_new_write_routes():
@@ -159,7 +162,7 @@ def case_the_gate_covers_exactly_the_new_write_routes():
 
 def case_off_every_route_and_the_probe_404_before_of():
     owner = fx.login_owner("agency_a_owner")
-    for value in (None, "0", ""):
+    for value in ("0", "false", "off"):
         with _switch(value), _fake_of() as fake:
             assert owner.get(PROBE).status_code == 404
             for method, path, kw in ROUTES:
@@ -185,7 +188,7 @@ def case_on_every_route_reaches_of_and_the_probe_answers():
 def case_profile_patch_takes_images_only_when_on():
     owner = fx.login_owner("agency_a_owner")
     body = {"header": ""}
-    with _switch(None), _fake_of() as fake:
+    with _switch("0"), _fake_of() as fake:
         r = _send(owner, "PATCH", "/api/of/v2/users/me", {"json": body})
         assert r.status_code == 422 and "header" in r.text, (r.status_code, r.text)
         r = _send(owner, "PATCH", "/api/of/v2/users/me", {"json": {"name": "x"}})
@@ -201,7 +204,7 @@ def case_profile_patch_new_key_only_when_on_and_bio_as_main():
     owner = fx.login_owner("agency_a_owner")
     tip = {"canAcceptMessageOnlyFromFriends": True}
     bios = [{"about": "Hi there"}, {"about": "<p><strong>Hi</strong> there</p>"}, {"about": "<p>s are my thing"}]
-    with _switch(None), _fake_of() as fake:
+    with _switch("0"), _fake_of() as fake:
         r = _send(owner, "PATCH", "/api/of/v2/users/me", {"json": tip})
         assert r.status_code == 422 and "canAcceptMessageOnlyFromFriends" in r.text, (r.status_code, r.text)
         for body in bios:
@@ -218,7 +221,7 @@ def case_profile_patch_new_key_only_when_on_and_bio_as_main():
 def case_security_patch_takes_fully_private_only_when_on():
     owner = fx.login_owner("agency_a_owner")
     path = "/api/of/v2/users/me/settings/security"
-    with _switch(None), _fake_of() as fake:
+    with _switch("0"), _fake_of() as fake:
         r = _send(owner, "PATCH", path, {"json": {"isPrivate": True}})
         assert r.status_code == 422, (r.status_code, r.text)
         r = _send(owner, "PATCH", path, {"json": {"showPostsTips": True}})
@@ -240,13 +243,13 @@ def case_inline_new_key_read_asks_the_creator_only_when_it_matters():
             assert server._new_writes_for({"showPostsTips": True}, keys) is False and asked == []
             assert server._new_writes_for({"isPrivate": True}, keys) is True and asked == [1]
             assert server._new_writes_for({"about": "<b>x</b>"}, keys, ask=True) is True and asked == [1, 1]
-        with _switch(None):
+        with _switch("0"):
             assert server._new_writes_for({"isPrivate": True}, keys) is False and asked == [1, 1]
     finally:
         server._current_aid = saved
 
 
-def case_env_turns_it_on_and_the_db_override_can_only_force_it_off():
+def case_env_or_default_turns_it_on_and_the_db_override_can_only_force_it_off():
     sw = runtime_switches.BY_NAME[SWITCH]
     try:
         runtime_switches.coerce(sw, True)
@@ -256,8 +259,9 @@ def case_env_turns_it_on_and_the_db_override_can_only_force_it_off():
     assert runtime_switches.coerce(sw, False) is False
     saved = runtime_switches._overrides
     try:
-        for env, override, want in ((None, None, False), ("1", None, True), ("1", False, False),
-                                    (None, True, False), ("1", True, True), (None, False, False)):
+        for env, override, want in ((None, None, True), ("1", None, True), ("1", False, False),
+                                    ("0", True, False), ("1", True, True), (None, False, False),
+                                    ("0", None, False)):
             runtime_switches._overrides = {} if override is None else {SWITCH: {
                 "value": override, "updated_at": "t", "updated_by": "x"}}
             with _switch(env):
@@ -269,7 +273,7 @@ def case_env_turns_it_on_and_the_db_override_can_only_force_it_off():
 
 def case_per_creator_env_off_refuses_every_creator_and_no_override_enables():
     owner_a, owner_b = fx.login_owner("agency_a_owner"), fx.login_owner("agency_b_owner")
-    with _switch(None), _fake_of_any_creator() as fake:
+    with _switch("0"), _fake_of_any_creator() as fake:
         assert (_probe(owner_a, A), _probe(owner_b, B)) == (404, 404)
         r = _force(owner_a, A, False)
         assert r.status_code == 200 and r.json()["on"] is False and r.json()["server_on"] is False, r.text

@@ -11,6 +11,8 @@ import time
 import uuid
 from pathlib import Path
 from urllib.parse import urlencode
+from types import SimpleNamespace
+from unittest.mock import patch
 
 # Hard-bind a throwaway DB before importing any service module.
 _TMP_DB = Path(tempfile.gettempdir()) / f"chatterly_isogate_{uuid.uuid4().hex}.db"
@@ -244,6 +246,23 @@ async def main() -> None:
         )
     finally:
         Path.stat = real_stat
+
+    def _slow_scan(self):
+        for entry in real_iterdir(self):
+            yield entry
+            if entry.name == fresh:
+                entry.rmdir()
+                clock.time_ns = lambda: frozen.st_mtime_ns + account_registry._RACY_NS
+
+    (account_registry.ACCOUNTS_DIR / fresh).mkdir()
+    frozen = real_stat(account_registry.ACCOUNTS_DIR)
+    account_registry._IDS_CACHE = None
+    clock = SimpleNamespace(time_ns=lambda: frozen.st_mtime_ns)
+    with (patch.object(Path, "stat", _one_tick_stat),
+          patch.object(Path, "iterdir", _slow_scan),
+          patch.object(account_registry, "time", clock)):
+        assert fresh in account_registry.account_ids()
+        assert fresh not in account_registry.account_ids(), "slow scan cached a deleted account"
 
     # A cold cache that cannot look must raise, never answer an empty set (empty reads as a verdict).
     account_registry._IDS_CACHE = None

@@ -292,9 +292,9 @@ def case_uncertain_fansly_mass_row_holds_the_creators_next_manual_mass_send():
 def case_anchor_reads_x_op_id_when_forced_with_cells_off():
     with_header = SimpleNamespace(headers={"x-op-id": "op-123"})
     without = SimpleNamespace(headers={})
-    assert send_ops.anchor(with_header, ledger=True) == "op-123"
-    assert send_ops.anchor(with_header) is None
-    assert send_ops.anchor(without, ledger=True) is None
+    assert send_ops.anchor(with_header, "manual_mass_send", ledger=True) == "op-123"
+    assert send_ops.anchor(with_header, "manual_mass_send") is None
+    assert send_ops.anchor(without, "manual_mass_send", ledger=True) is None
 
 
 class _RateLimited(Exception):
@@ -992,6 +992,24 @@ async def case_a_broadcast_rate_limit_is_a_refused_attempt():
     assert (await _post(aid, _ROUTE, _fake(FAN).client, _grant(aid)))[0] == 200
 
 
+async def case_final_empty_list_refuses_a_route_requiring_recipients():
+    aid, fake = await _creator(), _fake(FAN)
+    _on(fake, "POST", "/group", _then(fake, fake.members[LIST].clear))
+    got = await _post(aid, {**_ROUTE, "require_recipients": True}, fake.client, {"PLATFORM_LIVE_CHECK": ""})
+    assert got[:2] == (501, f"{_SEND}:audience_empty"), got
+    assert [path for path, _ in _posts(fake)] == ["/group"]
+    assert _ledger(aid) == ["refused"]
+
+
+async def case_final_empty_list_skips_the_runner():
+    aid, fake = await _creator(), _fake(FAN)
+    _on(fake, "POST", "/group", _then(fake, fake.members[LIST].clear))
+    got = await _run(aid, _LISTED, fake.client, {"PLATFORM_LIVE_CHECK": ""})
+    assert got[:2] == ("skipped", f"{_SEND}:audience_empty"), got
+    assert [path for path, _ in _posts(fake)] == ["/group"]
+    assert _ledger(aid) == ["refused"]
+
+
 async def case_a_newly_contacted_fan_blocks_both_final_broadcasts():
     for automated in (False, True):
         aid, fake = await _creator(), _fake(FAN)
@@ -1037,16 +1055,6 @@ async def case_mass_premade_anchor_conflict_does_not_drain():
     async with get_session() as s:
         jobs = (await s.execute(select(ScheduledJob.kind).where(ScheduledJob.account_id == aid))).scalars().all()
     assert jobs == ["mass_premade"], jobs
-
-
-def case_schedule_lookup_requires_an_installed_ledger():
-    with patch.object(send_ops, "_path", None):
-        try:
-            send_ops.recorded_mass_schedule("creator", "42")
-        except sqlite3.OperationalError as exc:
-            assert str(exc) == "send_ops store not installed"
-        else:
-            raise AssertionError("missing store looked like an unrecorded schedule")
 
 
 async def case_onlyfans_reads_audience_policy_after_building_the_client():

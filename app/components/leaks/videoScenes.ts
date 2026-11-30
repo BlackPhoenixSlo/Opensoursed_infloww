@@ -1,6 +1,7 @@
+import { creatorSubreddit } from "./creatorIdentity";
 import { favicon } from "./leakGoogle";
 import type { Cue, SceneKind, Scenes } from "./popupOverlay";
-import { back, bump, clamp, ease, frame, lens, pop, slug, type Box, type Camera, type Focus, type ScanReport } from "./videoStage";
+import { REPORT_ROWS, back, bump, clamp, ease, frame, lens, pop, type Box, type Camera, type Focus, type OfferReport, type ReportCounts, type ScanRow } from "./videoStage";
 
 export type PrefabId = "google" | "google-images" | "x" | "reddit" | "mega";
 export type Timed = { live: number; removed: number; out: number; tap: number; slide: boolean };
@@ -28,7 +29,11 @@ export const CTA_AT = 34.77;
 const timed = (live: number, out: number): Timed => ({ live, out, removed: Infinity, tap: Infinity, slide: false });
 export const SITES_CARD = timed(SITES_WIN.live, SITES_WIN.out);
 export const PILL_CARD = timed(PILL_WIN.live, PILL_WIN.out);
-export const CTA_CARD = timed(CTA_AT, Infinity);
+const CTA_MIN_WINDOW = 1;
+export const ctaCard = (cues: Cue[], duration: number) => {
+  const start = cues.find((c) => c.kind === "end")?.t_s ?? CTA_AT;
+  return timed(Math.min(start, Math.max(0, duration - CTA_MIN_WINDOW)), Infinity);
+};
 
 export function sceneCards(cues: Cue[] | null): SceneCard[] {
   return (cues ?? []).flatMap((c) => {
@@ -118,50 +123,51 @@ const CYCLE = 10, HOLD = 5, SETTLED = 9.65, NSTEP = 9;
 export const STEP_SCENES: [number, number][] = [[0, 4.1], [4.1, 6.8], [6.8, 9.8]];
 const WHERE = ["Google", "Google Images", "X", "Reddit", "Mega"];
 export const CTA_TABS: [number, number, number] = [87, 12, 31];
-export const CTA_ROWS = 5;
 const TTL = [" full set", " PPV pack", "", " video bundle", " photo set"];
 export const CTA_DOMS = ["mirror-tube.example", "fan-dump.example", "pics-board.example", "free-vault.example", "cloud-drop.example"];
 
-export type CtaRow = { dom: string; title: string; style: Vars };
-export type CtaView = {
-  u: number; so: Vars[]; typed: string; vars: Vars; status: string; found: number; tabs: [number, number, number]; rows: CtaRow[]; more: number;
+export type CtaRow = ScanRow & { opacity: number };
+export type CtaView = ReportCounts & {
+  u: number; opacity: number[]; typed: string; vars: Vars; status: string; chipPop: number; rows: CtaRow[];
 };
 
-export const ctaU = (t: number) => {
-  const v = Math.max(0, t - CTA_AT) % (CYCLE + HOLD);
+export const ctaU = (t: number, start: number, duration: number) => {
+  const available = duration - start;
+  const speed = available > 0 && available < SETTLED ? SETTLED / available : 1;
+  const v = (Math.max(0, t - start) * speed) % (CYCLE + HOLD);
   return v >= SETTLED ? Math.max(SETTLED, v - HOLD) : v;
 };
 
-export function ctaView(t: number, handle: string, report: ScanReport | null): CtaView {
-  const u = ctaU(t), h = handle;
-  const so = STEP_SCENES.map(([a0, a1], i) => {
+export function ctaView(t: number, handle: string, report: OfferReport | null, start: number, duration: number): CtaView {
+  const u = ctaU(t, start, duration), h = handle;
+  const opacity = STEP_SCENES.map(([a0, a1], i) => {
     const a = u - a0, d = a1 - a0;
-    const o = i === 0 && u >= STEP_SCENES[2][1] ? clamp((u - STEP_SCENES[2][1]) / 0.2)
+    return i === 0 && u >= STEP_SCENES[2][1] ? clamp((u - STEP_SCENES[2][1]) / 0.2)
       : a >= 0 && a < d + 0.2 ? Math.min(i ? clamp(a / 0.2) : 1, clamp((d + 0.2 - a) / 0.2)) : 0;
-    return { "--so": o.toFixed(3) };
   });
   const n = Math.round(clamp((u - 1.4) / 1.6) * h.length);
   const p = 1 - (1 - clamp((u - 4.4) / 2.2)) ** 2, k = Math.max(1, Math.ceil(p * NSTEP));
-  const tabs: [number, number, number] = report ? [report.links, report.images, report.sites] : CTA_TABS;
-  const L = tabs[0], src = report ? report.rows.slice(0, CTA_ROWS) : null, nr = src ? src.length : CTA_ROWS;
-  const rows = Array.from({ length: nr }, (_, i) => ({
-    dom: src ? src[i].site : CTA_DOMS[i],
-    title: src ? src[i].title : i === 2 ? `Search results for ${h}` : h + TTL[i],
-    style: { "--ro": (u < 7 ? 1 : clamp((u - 8.15 - i * 0.08) / 0.2)).toFixed(3) },
+  const tabs: ReportCounts["tabs"] = report ? [report.links, report.images, report.sites] : CTA_TABS;
+  const links = tabs[0];
+  const source: ScanRow[] = report ? report.rows : CTA_DOMS.map((site, i) => ({
+    site, title: i === 2 ? `Search results for ${h}` : h + TTL[i], pill: "live",
+  }));
+  const rows = source.slice(0, REPORT_ROWS).map((row, i) => ({
+    ...row, opacity: u < 7 ? 1 : clamp((u - 8.15 - i * 0.08) / 0.2),
   }));
   return {
-    u, so, typed: h.slice(0, n),
+    u, opacity, typed: h.slice(0, n),
     vars: {
       "--foc": u > 1.2 && u < 3.6 ? "1" : "0",
       "--caret": u > 1.2 && u < 3.5 && (n < h.length || Math.floor(u * 2.5) % 2 === 0) ? "1" : "0",
       "--press": bump((u - 3.55) / 0.4).toFixed(3),
       "--bar": p.toFixed(3),
       "--shim": (1 - ((u * 0.8) % 1)).toFixed(3),
-      "--cp": (1 + 0.2 * bump((u - 7.95) / 0.3)).toFixed(3),
     },
     status: p >= 1 ? `Done: ${NSTEP} of ${NSTEP} steps` : `Searching ${WHERE[Math.min(WHERE.length - 1, Math.floor(p * WHERE.length))]}, step ${k} of ${NSTEP}…`,
-    found: Math.round(L * (1 - (1 - clamp((u - 7.2) / 0.75)) ** 3)),
-    tabs, rows, more: Math.max(0, L - nr),
+    found: links === null ? null : Math.round(links * (1 - (1 - clamp((u - 7.2) / 0.75)) ** 3)),
+    chipPop: 1 + 0.2 * bump((u - 7.95) / 0.3),
+    tabs, partial: report?.partial ?? false, rows, more: links === null ? 0 : Math.max(0, links - rows.length),
   };
 }
 
@@ -192,8 +198,8 @@ const DEFAULT_FAVS: Fav[] = [
 export const OVERT = [" OnlyFans leaks", " nude photos", " leaked videos", " nudes: full leak"];
 const ORDER: SceneKind[] = ["google", "google_images", "x", "forum", "mega"];
 
-export function sceneTexts(name: string, handle: string, scenes: Scenes | null, report: ScanReport | null): SceneTexts {
-  const h = slug(handle || name), who = name.trim() || h;
+export function sceneTexts(name: string, handle: string, scenes: Scenes | null, report: OfferReport | null): SceneTexts {
+  const who = name.trim() || handle;
   const links = [...(report?.rows ?? []).map((r) => r.site), ...ORDER.flatMap((k) => (scenes?.[k] ?? []).map((l) => l.leak_site))]
     .map((s) => s.trim().toLowerCase().replace(/^www\./, "")).filter(Boolean);
   const by = new Map<string, number>();
@@ -203,8 +209,8 @@ export function sceneTexts(name: string, handle: string, scenes: Scenes | null, 
   const title = (k: SceneKind) => scenes?.[k]?.[0]?.title?.trim() || "";
   const x = title("x");
   return {
-    name: who, handle: h, site: `onlyfans.com/${h}`,
-    sub: `r/${h.replace(/\./g, "").slice(0, 14) || "creator"}_leaks`,
+    name: who, handle, site: `onlyfans.com/${handle}`,
+    sub: creatorSubreddit(handle, 14),
     rdTitle: title("forum") || `${who} full pack, link in comments`,
     xL1: x || `${who} leaked`, xL2: x ? "" : `${who} onlyfans`,
     megaTitle: title("mega") || `${who} – pack`,

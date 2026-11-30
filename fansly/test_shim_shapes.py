@@ -706,22 +706,45 @@ def main() -> int:
         fails.append(f"list-remove: {label} must raise")
     print("list-remove: counts only when the type-2 command for that fan is echoed")
 
-    dp = _RemoveProbe(lambda _c: None)
-    dp._request = lambda method, path, *, params=None, json_body=None, **kw: dp.calls.append(
-        (method, path, json_body))
+    class _DeleteProbe(_ListProbe):
+        def __init__(self, remove_answer=None):
+            super().__init__()
+            self.remove_answer = remove_answer
+
+        def _request(self, method, path, *, params=None, json_body=None, **kw):
+            self.calls.append((method, path, params if method == "GET" else json_body))
+            return [{"id": lid}] if path == "/lists/account" else self.remove_answer
+
+    inventory = ("GET", "/lists/account", {"itemId": ""})
+    dp = _DeleteProbe()
     check(dp.delete_list(int(lid)) == {"success": True}
-          and dp.calls == [("POST", "/lists/remove", {"listId": lid})],
-          f"list-delete: recipe body, null answer confirms, got {dp.calls}", fails)
+          and dp.calls == [inventory, ("POST", "/lists/remove", {"listId": lid})],
+          f"list-delete: owned list with null answer confirms, got {dp.calls}", fails)
+    builtin = _DeleteProbe()
     try:
-        bad = _ListProbe()
-        bad._request = lambda *a, **k: {"id": lid}
-        bad.delete_list(lid)
+        builtin.delete_list("fans")
+        fails.append("list-delete: built-in list must be refused")
+    except shim.FanslyUnsupported as exc:
+        check(exc.reason == "platform_lacks:delete_list" and builtin.calls == [],
+              f"list-delete: built-in refusal, got {exc.reason}, {builtin.calls}", fails)
+    gone = _DeleteProbe()
+    missing_id = str(int(lid) + 1)
+    try:
+        gone.delete_list(missing_id)
+        fails.append("list-delete: unknown numeric list must raise ListGone")
+    except shim.ListGone as exc:
+        check(str(exc) == f"list {missing_id} is not on Fansly" and gone.calls == [inventory],
+              f"list-delete: unknown numeric list, got {exc}, {gone.calls}", fails)
+    except shim.FanslyUnsupported as exc:
+        fails.append(f"list-delete: expected ListGone, got {exc.reason}")
+    try:
+        _DeleteProbe({"id": lid}).delete_list(lid)
         fails.append("list-delete: a non-null answer must raise")
     except shim.FanslyAPIError:
         pass
     check(not getattr(shim.FanslyShimClient.delete_list, "platform_live_check", None),
           "list-delete: lifted, no platform_live_check", fails)
-    print("list-delete: POST /lists/remove {listId}, null answer, lifted")
+    print("list-delete: Creator inventory check before POST, null answer confirms")
 
     class _ReadProbe(_ListProbe):
         def __init__(self, rows, lists=(lid,)):
@@ -837,7 +860,7 @@ def main() -> int:
           and bp.calls == [read, ("POST", "/account/ignore", None, {"ignoredId": fid, "ignoreFlags": 2})],
           f"block: empty /ignore read, then ignoreFlags 2 for that fan, got {bp.calls}", fails)
     for label, ignore in (
-            ("a populated read", {"ignoring": [{"ignoredId": fid, "ignoreFlags": 2}], "accounts": []}),
+            ("an unobserved flag", {"ignoring": [{"ignoredId": fid, "ignoreFlags": 1}], "accounts": []}),
             ("an extra key", {"ignoring": [], "accounts": [], "more": True}),
             ("a null read", None),
             ("a list read", [])):

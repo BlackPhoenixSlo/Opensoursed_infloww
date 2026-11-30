@@ -12,7 +12,7 @@ import { leakKeys } from "./leakKeys";
 import type { OfferVideo, Scenes } from "./popupOverlay";
 import { PLAYER_START, playerReducer, playerView } from "./popupPlayer";
 import type { FoundCounts, RemovalOffer } from "./removalOffer";
-import { captionGroups, captionView, introView, slug, takeMatches, type ScanReport } from "./videoStage";
+import { captionGroups, captionView, introView, takeMatches, type OfferReport } from "./videoStage";
 import { VideoScenes } from "./VideoScenesLayer";
 import { Captions, Intro, useStageWidth } from "./VideoStageLayer";
 
@@ -23,7 +23,7 @@ export type OfferRead = {
   scenes: Scenes;
   last_checked_at: string | null;
   counts: FoundCounts | null;
-  report: ScanReport | null;
+  report: OfferReport | null;
 };
 
 const REDUCED = "(prefers-reduced-motion: reduce)";
@@ -43,24 +43,23 @@ export function offerGate({ isFetchedAfterMount, isSuccess, error, verified }: {
 }
 
 export function useOfferRead(creatorId: string, scopeAccountId: string | null,
-  { enabled = true, popupId }: { enabled?: boolean; popupId?: string } = {},
+  popupId: string,
 ) {
   const key = leakKeys.offer(creatorId, scopeAccountId);
   return useQuery<OfferRead>({
-    queryKey: popupId ? [...key, "popup", popupId] : key,
+    queryKey: [...key, "popup", popupId],
     queryFn: () => relay.get<OfferRead>(`/admin/leaks/watches/${creatorId}/offer`, { accountId: scopeAccountId }),
-    gcTime: popupId ? 0 : OFFER_FRESH_MS,
+    gcTime: 0,
     staleTime: OFFER_FRESH_MS,
     retry: false,
-    enabled,
   });
 }
 
 const vttBand = (line: VTTCue["line"]) => (typeof line === "number" && line >= 0 && line < 50 ? "hi" : "lo");
 
-export function Player({ creatorId, scopeAccountId, video, scenes, overlay = true, paused = false, name = "", handle = "", report = null }: {
-  creatorId: string; scopeAccountId: string | null; video: OfferVideo | null; scenes: Scenes; overlay?: boolean; paused?: boolean; name?: string; handle?: string;
-  report?: ScanReport | null;
+export function Player({ creatorId, scopeAccountId, video, scenes, name, handle, report }: {
+  creatorId: string; scopeAccountId: string | null; video: OfferVideo | null; scenes: Scenes; name: string; handle: string;
+  report: OfferReport | null;
 }) {
   const [state, dispatch] = useReducer(playerReducer, PLAYER_START);
   const ctx = { accountId: creatorId, scopeAccountId };
@@ -69,10 +68,9 @@ export function Player({ creatorId, scopeAccountId, video, scenes, overlay = tru
   const box = useRef<HTMLDivElement>(null);
   const el = useRef<HTMLVideoElement>(null);
   const track = useRef<HTMLTrackElement>(null);
-  const stage = useRef<HTMLDivElement>(null);
-  const stageW = useStageWidth(stage);
+  const [stageRef, stageW] = useStageWidth();
   const view = playerView(video, state);
-  const cues = overlay && view.overlay ? video?.cues ?? null : null;
+  const cues = view.overlay ? video?.cues ?? null : null;
   const take = !!video && takeMatches(video.duration_s);
   const groups = useMemo(() => captionGroups(video?.duration_s ?? 0, state.captions, reduced), [video?.duration_s, state.captions, reduced]);
 
@@ -113,10 +111,6 @@ export function Player({ creatorId, scopeAccountId, video, scenes, overlay = tru
     return () => document.removeEventListener("fullscreenchange", sync);
   }, []);
 
-  useEffect(() => {
-    if (paused && el.current && !el.current.paused) el.current.pause();
-  }, [paused]);
-
   if (!view.player || !video) return null;
   const sync = (e: React.SyntheticEvent<HTMLVideoElement>) => dispatch({ type: "time", t: e.currentTarget.currentTime });
   const toggle = () => {
@@ -132,13 +126,13 @@ export function Player({ creatorId, scopeAccountId, video, scenes, overlay = tru
     else if (b?.requestFullscreen) void b.requestFullscreen().catch(() => {});
     else v?.webkitEnterFullscreen?.();
   };
-  const caption = overlay ? captionView(groups, state.t, reduced) : null;
+  const caption = captionView(groups, state.t, reduced);
   const intro = cues && report ? introView(cues, state.t, report, reduced) : null;
   const duration = video.duration_s;
   return (
     <div data-section="video">
       <div ref={box} data-player className="overflow-hidden rounded-[8px] bg-black [&:fullscreen]:flex [&:fullscreen]:flex-col [&:fullscreen]:justify-center [&:fullscreen]:rounded-none">
-        <div ref={stage} data-stage className="@container relative mx-auto overflow-hidden w-full [:fullscreen_&]:w-[min(100%,calc((100dvh-56px)*16/9))]">
+        <div ref={stageRef} data-stage className="@container relative mx-auto overflow-hidden w-full [:fullscreen_&]:w-[min(100%,calc((100dvh-56px)*16/9))]">
           <video
             ref={el}
             className="block aspect-video w-full cursor-pointer"
@@ -157,9 +151,9 @@ export function Player({ creatorId, scopeAccountId, video, scenes, overlay = tru
             {!take && <track ref={track} kind="captions" src={offerPart(scopeAccountId, "captions")} srcLang="en" label="English" />}
           </video>
           {caption && stageW >= 260 && <Captions view={caption} stageW={stageW} />}
-          {intro && report && stageW >= 260 && <Intro view={intro} handle={slug(handle)} report={report} stageW={stageW} reduced={reduced} />}
+          {intro && report && stageW >= 260 && <Intro view={intro} handle={handle} report={report} stageW={stageW} reduced={reduced} />}
           {cues && (
-            <VideoScenes ctx={ctx} cues={cues} t={state.t} stageW={stageW} name={name} handle={handle} scenes={scenes} report={report} reduced={reduced} />
+            <VideoScenes ctx={ctx} cues={cues} t={state.t} duration={duration} stageW={stageW} name={name} handle={handle} scenes={scenes} report={report} reduced={reduced} />
           )}
         </div>
         <div data-controls className="flex items-center gap-2 px-3 py-2 text-white">

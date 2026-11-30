@@ -49,15 +49,29 @@ export const TABS = [
   ["profile", (p) => p.section === "profile", { posts: "/{username}", media: "/{username}/media", followers: "/{username}/followers", following: "/{username}/following" }],
 ];
 
-const SELECTORS = [[".notifications.dropdown-trigger", "/notifications"]];
+const SELECTORS = [
+  [".notifications.dropdown-trigger", "/notifications"],
+  [".cp-choice:has(> .cp-choice-ic.manual)", "/creator/coperformers/new/manual"],
+  [".cp-choice:has(> .cp-choice-ic.request)", "/creator/coperformers/new/request"],
+  [".cp-choice:has(> .cp-choice-ic.sign)", "/creator/coperformers/new/sign"],
+  [".cv-actions > .btn", "/creator/coperformers/new"],
+  [".cp-footer > .btn.solid-grey, .cp-reqform-footer > .btn.solid-grey", "/creator/coperformers/new"],
+  [".profile-stat.pointer, .creator-stat.pointer", "/{username}/followers"],
+  [".creator-name-container > .creator-avatar.pointer, .creator-name-container > .creator-name.pointer", "/{username}"],
+  [".message-content-header .back-button", "/messages"],
+  ["app-nav-bar-top .middle-side > a.sm-mobile-visible, app-nav-bar-mobile .nav-bar-item:has(.fa-house-window)", "/home"],
+];
 
-const labelOf = (el) => el.textContent.replace(/\s+/g, " ").trim().toLowerCase();
+const SHOWN = 'button.segment.active, .bubble.active, [data-menu-item="settings"], .nav-bar-item[data-menu-item="message"], app-nav-bar-top .middle-side > a.sm-mobile-visible';
 
-export function menuWires(doc, { page, here, go, taken, missed }) {
+export const labelOf = (el) => el.textContent.replace(/\s+/g, " ").trim().toLowerCase();
+
+export function menuWires(doc, { page, here, shown, go, taken, missed }) {
   const out = [];
   const overlaps = (el) => taken.some((w) => w.contains(el) || el.contains(w));
+  const free = (el) => !overlaps(el) && (el.closest("a")?.getAttribute("href") ?? "#") === "#";
   const wire = (el, target, what) => {
-    if (!target || el.closest("a") || overlaps(el)) return;
+    if (!target || !free(el)) return;
     const href = go(target);
     if (!href) return void missed.add(`${what} -> ${target}`);
     if (href !== here) out.push([el, "oi-state-link", href, "Open"]);
@@ -67,6 +81,7 @@ export function menuWires(doc, { page, here, go, taken, missed }) {
     if (Object.hasOwn(MENU, name)) wire(el, MENU[name], `menu ${name}`);
   }
   for (const [sel, target] of SELECTORS) for (const el of doc.querySelectorAll(sel)) wire(el, target, `selector ${sel}`);
+  for (const el of doc.querySelectorAll(SHOWN)) if (free(el) && !out.some(([w]) => w === el)) out.push([el, "oi-state-link", shown, "Open"]);
   const scope = TABS.find(([, match]) => match(page));
   if (scope)
     for (const el of doc.querySelectorAll(".tab-nav-item, .tab-nav-item2")) {
@@ -77,5 +92,5 @@ export function menuWires(doc, { page, here, go, taken, missed }) {
 }
 
 export function openDropdowns(doc) {
-  for (const el of doc.querySelectorAll(".transparent-dropdown > .dropdown-title, div.balance-dropdown, .user-account > .avatar-container")) if (!el.hasAttribute("tabindex")) el.setAttribute("tabindex", "0");
+  for (const el of doc.querySelectorAll(".transparent-dropdown > .dropdown-title, .transparent-dropdown:has(> .dropdown-list) > :is(div.btn, div.bubble, div.pointer), .fansly-chip.transparent-dropdown, .media-dropdown:has(> .dropdown-list), div.balance-dropdown, .user-account > .avatar-container")) if (!el.hasAttribute("tabindex")) el.setAttribute("tabindex", "0");
 }

@@ -70,16 +70,29 @@ export function prepareFanslyDoc(doc: Document, args: DocArgs): void {
 
 export function onFanslyFrameReady(frame: HTMLIFrameElement, ready: (doc: Document) => void | (() => void)): () => void {
   let clean: void | (() => void);
-  const onLoad = () => {
+  let seen: Document | null = null;
+  let raf = 0;
+  const bind = (doc: Document | null) => {
     clean?.();
-    const doc = frame.contentDocument;
+    seen = doc;
     clean = doc ? ready(doc) : undefined;
   };
-  if (frame.contentDocument?.readyState === "complete") onLoad();
+  const watch = () => {
+    const doc = frame.contentDocument;
+    if (doc && doc !== seen) {
+      bind(doc);
+      if (doc.readyState === "loading") doc.addEventListener("DOMContentLoaded", () => seen === doc && bind(doc), { once: true });
+    }
+    if (doc && (doc.readyState !== "complete" || doc.URL === "about:blank")) raf = requestAnimationFrame(watch);
+  };
+  const onLoad = () => bind(frame.contentDocument);
+  watch();
   frame.addEventListener("load", onLoad);
   return () => {
+    cancelAnimationFrame(raf);
     frame.removeEventListener("load", onLoad);
     clean?.();
+    seen = null;
   };
 }
 

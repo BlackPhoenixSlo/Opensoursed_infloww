@@ -55,18 +55,41 @@ def _brand_ok(brand: Any) -> bool:
     return isinstance(brand, str) and 0 < len(brand) <= BRAND_MAX and bool(brand.strip())
 
 
-def _contact_ok(url: Any) -> bool:
+def _contact_host(url: Any, *, allow_loopback: bool = False) -> str | None:
     if not isinstance(url, str) or len(url) > CONTACT_MAX or not NO_SPACE.fullmatch(url):
-        return False
-    parts = urlsplit(url)
-    return bool(parts.hostname) and (parts.scheme == "https" or parts.scheme == "http" and parts.hostname in LOOPBACK)
+        return None
+    try:
+        parts = urlsplit(url)
+        host = parts.hostname
+    except ValueError:
+        return None
+    if parts.scheme == "https" or allow_loopback and parts.scheme == "http" and host in LOOPBACK:
+        return host
+    return None
+
+
+def _site_host(url: Any) -> str | None:
+    host = _contact_host(url, allow_loopback=True)
+    if host is None or "\\" in url:
+        return None
+    try:
+        parts = urlsplit(url)
+        parts.port
+    except ValueError:
+        return None
+    return None if "@" in parts.netloc else host
 
 
 def removal_offer(view: str, *, owner_or_admin: bool, first_daily_at: Any, snoozed: bool, brand: Any,
-                  contact_url: Any, counts: dict[str, int] | None) -> dict[str, Any] | None:
+                  contact_url: Any, counts: dict[str, int] | None, site_url: Any = None) -> dict[str, Any] | None:
     if view not in OFFER_VIEWS or not owner_or_admin or snoozed or counts is None \
-            or not (isinstance(first_daily_at, str) and first_daily_at) \
-            or not _brand_ok(brand) or not _contact_ok(contact_url):
+            or not (isinstance(first_daily_at, str) and first_daily_at) or not _brand_ok(brand):
+        return None
+    generic_host = _contact_host(contact_url)
+    site_host = _site_host(site_url)
+    if site_host is not None and site_host == generic_host:
+        contact_url = site_url
+    elif generic_host is None:
         return None
     name, n = angle(counts)
     return {"contact_url": contact_url, "angle": name, "n": n}
@@ -112,11 +135,11 @@ def video_of(raw: Any) -> dict[str, Any] | None:
 def _scene(leak: dict[str, Any]) -> str | None:
     sources = leak.get("sources") or []
     site = (leak.get("leak_site") or "").lower()
-    if site in X_SITES:
+    if any(site == host or site.endswith("." + host) for host in X_SITES):
         return "x"
     if leak.get("kind") == "mega":
         return "mega"
-    if leak.get("kind") == "media" and isinstance(leak.get("preview"), dict):
+    if leak.get("kind") == "media" and isinstance(p := leak.get("preview"), dict) and p.get("vertical") == "images":
         return "google_images"
     if "google_web" in sources:
         return "google"
@@ -130,6 +153,10 @@ def _newest_seen(leak: dict[str, Any]) -> str:
     return max(seen, default=leak.get("first_seen_at") or "")
 
 
+def _newest_first(leaks: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    return sorted(sorted(leaks, key=lambda x: x["leak_id"]), key=_newest_seen, reverse=True)
+
+
 def _card(leak: dict[str, Any]) -> dict[str, Any]:
     p = leak.get("preview")
     return {k: leak[k] for k in ("leak_id", "leak_site", "kind", "title", "pill")} | {"preview": p if isinstance(p, dict) else None}
@@ -137,7 +164,7 @@ def _card(leak: dict[str, Any]) -> dict[str, Any]:
 
 def overlay_scenes(leaks: list[dict[str, Any]]) -> dict[str, list[dict[str, Any]]]:
     out: dict[str, list[dict[str, Any]]] = {k: [] for k in SCENES}
-    ordered = sorted(sorted(leaks, key=lambda x: x["leak_id"]), key=_newest_seen, reverse=True)
+    ordered = _newest_first(leaks)
     pool = []
     for leak in sorted(ordered, key=lambda x: not isinstance(x.get("preview"), dict)):
         kind = _scene(leak)
@@ -150,24 +177,29 @@ def overlay_scenes(leaks: list[dict[str, Any]]) -> dict[str, list[dict[str, Any]
             out[kind].append(_card(leak))
     at = 0
     for kind in SCENES:
-        if out[kind] or not pool:
+        if not pool or any(card["preview"] is not None for card in out[kind]):
             continue
-        n = min(len(pool), SCENE_MAX.get(kind, SCENE_DEFAULT_MAX))
-        out[kind] = [pool[(at + i) % len(pool)] | {"fill": True} for i in range(n)]
+        cap = SCENE_MAX.get(kind, SCENE_DEFAULT_MAX)
+        own = out[kind][:cap - 1]
+        n = min(len(pool), cap - len(own))
+        out[kind] = own + [pool[(at + i) % len(pool)] | {"fill": True} for i in range(n)]
         at += n
     return out
 
 
 REPORT_ROWS = 5
-PILLS = ("live", "cached", "gone", "listed", "not_checked")
+PILLS = frozenset({"live", "cached", "gone", "listed", "not_checked"})
 
 
-def scan_report(leaks: list[dict[str, Any]], counts: dict[str, int] | None) -> dict[str, Any]:
+def scan_report(leaks: list[dict[str, Any]], counts: dict[str, int] | None, *, more: bool = False) -> dict[str, Any]:
     found = [x for x in leaks if x.get("pill") in VISIBLE]
-    ordered = sorted(sorted(found, key=lambda x: x["leak_id"]), key=_newest_seen, reverse=True)
+    ordered = _newest_first(found)
+    links = sum(counts.get(k, 0) for k in PILLS) if counts is not None else None
     return {
-        "links": sum(counts.get(k, 0) for k in PILLS) if counts else len(leaks),
-        "images": sum(1 for x in leaks if x.get("kind") == "media"),
+        "links": links,
+        "partial": more or (links is not None and links > len(leaks)),
+        "images": sum(1 for x in leaks if x.get("kind") == "media" and x.get("page_kind") != "video"
+                      and (x.get("preview") or {}).get("vertical") != "videos"),
         "sites": len({(x.get("leak_site") or "").lower() for x in leaks} - {""}),
         "rows": [{"site": x["leak_site"], "title": x["title"], "pill": x["pill"]} for x in ordered if x.get("title")][:REPORT_ROWS],
     }

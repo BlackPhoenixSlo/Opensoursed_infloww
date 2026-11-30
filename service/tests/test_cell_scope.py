@@ -218,16 +218,16 @@ def _problems(doc, scope, kinds, page=None):
     return feat.check(doc, scope, feat.sha256(feat.SCOPE), kinds, page)
 
 
-def case_feature_table_is_green_unsigned_and_its_page_is_current():
+def case_feature_table_is_green_signed_and_its_page_is_current():
     rc, log = _run("--features", "--check")
     assert rc == 0, f"feature table drifted; rerun scripts/cell_scope_scan.py --features:\n{log[-3000:]}"
     doc, scope, kinds = _features()
-    assert doc["signed"] is None and set(doc) == feat.DOC_KEYS
+    assert doc["signed"]["sha256"] == feat.table_sha256(doc) and set(doc) == feat.DOC_KEYS
     assert _problems(doc, scope, kinds, feat.PAGE.read_text()) == []
     assert 40 <= len(doc["features"]) <= 60, len(doc["features"])
     page = feat.PAGE.read_text()
     assert page.index("## Switched off") < page.index("## Works with a gap") < page.index("## Works as today")
-    assert "Draft. Not signed yet." in page
+    assert f"Signed by {doc['signed']['by']}" in page
 
 
 def case_every_route_job_and_send_kind_sits_in_exactly_one_feature():

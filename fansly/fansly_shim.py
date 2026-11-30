@@ -818,6 +818,16 @@ class PurchaseFeed(TypedDict):
     unbanked_seen: dict[str, int]
 
 
+def _observed_ignore_state(state: Any) -> bool:
+    return (isinstance(state, dict) and state.keys() == {"ignoring", "accounts"}
+            and state["accounts"] == [] and isinstance(state["ignoring"], list)
+            and all(isinstance(entry, dict) and entry.keys() == {"ignoredId", "ignoreFlags"}
+                    and isinstance(entry["ignoredId"], str) and entry["ignoredId"].isascii()
+                    and entry["ignoredId"].isdigit()
+                    and type(entry["ignoreFlags"]) is int and entry["ignoreFlags"] == 2
+                    for entry in state["ignoring"]))
+
+
 class FanslyShimClient(VaultMixin, FanslyClient):
     SEND_REFUSALS = {"tagged_users": "platform_lacks:tagged_users",
                      "locked_text": "platform_lacks:locked_text"}
@@ -2020,6 +2030,13 @@ class FanslyShimClient(VaultMixin, FanslyClient):
                          for r in rows if isinstance(r, dict) and r.get("id")],
                 "hasMore": False}
 
+    def _account_list_ids(self) -> set[str]:
+        lists = self._request("GET", "/lists/account", params={"itemId": ""})
+        if not isinstance(lists, list) or not all(
+                isinstance(r, dict) and isinstance(r.get("id"), str) and r["id"] for r in lists):
+            raise FanslyAPIError(f"GET /lists/account answered {lists!r}, not the account's lists")
+        return {r["id"] for r in lists}
+
     def list_users_in(self, list_id: str | int, limit: int = 50, offset: int = 0,
                       query: str | None = None) -> dict:
         lid = str(list_id)
@@ -2027,11 +2044,7 @@ class FanslyShimClient(VaultMixin, FanslyClient):
             raise FanslyUnsupported(f"list_users_in({list_id!r}, limit={limit}, offset={offset}, query={query!r}): "
                                     "only one 50-row first page of a created list was observed",
                                     reason="platform_lacks:list_users_in")
-        lists = self._request("GET", "/lists/account", params={"itemId": ""})
-        if not isinstance(lists, list) or not all(
-                isinstance(r, dict) and isinstance(r.get("id"), str) and r["id"] for r in lists):
-            raise FanslyAPIError(f"GET /lists/account answered {lists!r}, not the account's lists")
-        if lid not in {r["id"] for r in lists}:
+        if lid not in self._account_list_ids():
             raise ListGone(f"list {lid} is not on Fansly")
         rows = self._request("GET", "/lists/itemsnew", params={"listId": lid, "limit": "50", "sortMode": "3"})
         if not isinstance(rows, list) or not all(
@@ -2052,7 +2065,13 @@ class FanslyShimClient(VaultMixin, FanslyClient):
         return {"id": lid, "name": label}
 
     def delete_list(self, list_id: str | int, **_ignored: Any) -> dict:
-        out = self._request("POST", "/lists/remove", json_body={"listId": str(list_id)})
+        lid = str(list_id)
+        if not lid.isdigit():
+            raise FanslyUnsupported(f"delete_list({lid!r}): platform_lacks:delete_list (not a Creator list)",
+                                    reason="platform_lacks:delete_list")
+        if lid not in self._account_list_ids():
+            raise ListGone(f"list {lid} is not on Fansly")
+        out = self._request("POST", "/lists/remove", json_body={"listId": lid})
         if out is not None:
             raise FanslyAPIError(f"POST /lists/remove answered {type(out).__name__}, not null")
         return {"success": True}
@@ -2060,9 +2079,11 @@ class FanslyShimClient(VaultMixin, FanslyClient):
     def block_user(self, user_id: str | int, **_ignored: Any) -> dict:
         uid = str(user_id)
         state = self._request("GET", "/ignore", params={"noAggregation": "true"})
-        if state != {"ignoring": [], "accounts": []}:
+        if not _observed_ignore_state(state):
             raise FanslyUnsupported(f"block_user: GET /ignore answered an unobserved block state {state!r}",
                                     reason="platform_lacks:block_user")
+        if any(entry["ignoredId"] == uid for entry in state["ignoring"]):
+            return {"success": True}
         echo = self._request("POST", "/account/ignore", json_body={"ignoredId": uid, "ignoreFlags": 2})
         if not (isinstance(echo, dict) and str(echo.get("ignoredId")) == uid and echo.get("ignoreFlags") == 2):
             raise FanslyAPIError(f"POST /account/ignore echoed {echo!r}, not a block of {uid}")

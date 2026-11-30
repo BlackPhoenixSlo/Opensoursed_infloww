@@ -1,9 +1,10 @@
+import { creatorHandle } from "./creatorIdentity";
 import type { GoogleTab } from "./leakGoogle";
-import { leakKind } from "./leakTable";
+import { isVideoLeak, leakKind } from "./leakTable";
 import { firstSeen, seenNote, type Leak } from "./leakView";
 
 export function seedQuery(identity: { username?: string | null } | null | undefined, name: string): string {
-  const who = identity?.username?.trim() || name.trim();
+  const who = creatorHandle(identity, name);
   return who ? `${who} nude` : "";
 }
 
@@ -29,10 +30,8 @@ export function siteName(site: string): string {
   return base.charAt(0).toUpperCase() + base.slice(1);
 }
 
-export const isVideoLeak = (l: Pick<Leak, "preview" | "page_kind">): boolean =>
-  l.preview?.vertical === "videos" || l.page_kind === "video";
-
-export const serpRows = (leaks: Leak[]): Leak[] => leaks.filter((l) => l.kind !== "media");
+export const serpRows = (leaks: Leak[], carouselIds: ReadonlySet<string>): Leak[] =>
+  leaks.filter((l) => l.kind !== "media" || !carouselIds.has(l.leak_id));
 
 export const videoRows = (leaks: Leak[]): Leak[] => leaks.filter(isVideoLeak);
 

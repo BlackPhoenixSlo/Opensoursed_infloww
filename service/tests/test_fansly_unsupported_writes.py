@@ -649,7 +649,7 @@ def _expired_spies():
         return await real_expired(*a, **k)
 
     with (_mass_spies() as seen, _smart_list_refusals("mass_queue_api") as refused,
-          patch.object(send_ops, "anchor", lambda _req, **_k: "op-45"), patch.object(send_ops, "begin", begin),
+          patch.object(send_ops, "anchor", lambda _req, _kind, **_k: "op-45"), patch.object(send_ops, "begin", begin),
           patch.object(lifecycle_messages, "expired_fans", expired)):
         yield seen, refused
 

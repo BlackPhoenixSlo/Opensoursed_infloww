@@ -1,7 +1,6 @@
 "use client";
 
 import { useEffect, useId, useState } from "react";
-import { useQueryClient, type InfiniteData } from "@tanstack/react-query";
 import { Mail } from "lucide-react";
 
 import { TableSkeleton } from "@/components/ui/Skeleton";
@@ -10,12 +9,12 @@ import { useMediaQuery } from "@/hooks/useMediaQuery";
 import { cn } from "@/lib/utils";
 
 import { offerGate, Player, useOfferRead, type OfferRead } from "./offerVideo";
-import { leakKeys } from "./leakKeys";
-import { useGoogleLeaks } from "./leakRead";
+import { useGoogleLeaks, useWatchLeaks } from "./leakRead";
+import { creatorHandle, slug } from "./creatorIdentity";
 import { loadedLeaks } from "./leakTable";
-import { dayLabel, viewerZone, type LeakWatchRead } from "./leakView";
+import { dayLabel, viewerZone } from "./leakView";
 import { RemovalSlider, SiteBadge } from "./RemovalSlider";
-import { asPreviewLeak, rankedPreviewLeaks } from "./removalCompare";
+import { asPreviewLeak, rankedPreviewLeaks, SLIDER_LIVE, type SlideLeak } from "./removalCompare";
 import { MockGone, MockLive } from "./SitePage";
 import { buildMock } from "./siteMock";
 import {
@@ -39,12 +38,10 @@ function Results({ read }: { read: OfferRead }) {
   );
 }
 
-function TopLeak({ creatorId, scopeAccountId, previews, name, seed }: {
-  creatorId: string; scopeAccountId: string | null; previews: boolean; name: string; seed: number;
+function TopLeak({ creatorId, scopeAccountId, name, handle, seed, found }: {
+  creatorId: string; scopeAccountId: string | null; name: string; handle: string; seed: number; found: SlideLeak[];
 }) {
-  const google = useGoogleLeaks(creatorId, scopeAccountId, previews);
-  const found = previews ? rankedPreviewLeaks(loadedLeaks(google.data?.pages) ?? []) : [];
-  const mock = buildMock({ seed, name, handle: google.data?.pages[0]?.identity?.username || null, leaks: found });
+  const mock = buildMock({ seed, name, handle, leaks: found });
   const ctx = { accountId: creatorId, scopeAccountId };
   return (
     <section data-section="top-leak" data-mock={mock.site} aria-label="Top Leak, before and after" className="min-w-0">
@@ -53,8 +50,9 @@ function TopLeak({ creatorId, scopeAccountId, previews, name, seed }: {
         <span className="shrink-0 text-[14px] font-medium text-fg">Top Leak, before and after</span>
         <span className="ml-auto min-w-0 truncate text-[12px] text-muted">Example · {mock.host}</span>
       </div>
-      <RemovalSlider variant="top" caption={mock.note}
-        layers={{ label: mock.host, live: <MockLive mock={mock} ctx={ctx} />, removed: <MockGone mock={mock} /> }} />
+      <RemovalSlider start={SLIDER_LIVE} tall caption={mock.note}
+        layers={{ label: mock.host, live: <div aria-hidden="true" className="absolute inset-0"><MockLive mock={mock} ctx={ctx} /></div>,
+          removed: <div aria-hidden="true"><MockGone mock={mock} /></div> }} />
     </section>
   );
 }
@@ -68,9 +66,8 @@ export function StartRemovalPopup({ creatorId, scopeAccountId, name, previews, o
   onNotNow: () => void;
 }) {
   const popupId = useId();
-  const read = useOfferRead(creatorId, scopeAccountId, { popupId });
-  const watch = useQueryClient().getQueryData<InfiniteData<LeakWatchRead>>(leakKeys.watch(creatorId, scopeAccountId));
-  const handle = watch?.pages[0]?.identity?.username || name;
+  const read = useOfferRead(creatorId, scopeAccountId, popupId);
+  const { data: watch } = useWatchLeaks(creatorId, scopeAccountId, false);
   const [seed] = useState(Math.random);
   const [verified, setVerified] = useState(false);
   if (!verified && read.isFetchedAfterMount && read.isSuccess) setVerified(true);
@@ -80,6 +77,8 @@ export function StartRemovalPopup({ creatorId, scopeAccountId, name, previews, o
   }, [gate, onClose]);
   const fresh = gate === "ready" ? read.data : null;
   const top = asPreviewLeak(fresh?.preview_leak);
+  const google = useGoogleLeaks(creatorId, scopeAccountId, previews && !!top);
+  const handle = slug(creatorHandle(watch?.pages[0]?.identity ?? google.data?.pages[0]?.identity, name));
   const phone = useMediaQuery(PHONE);
   const actions = fresh && (
     <div className="flex w-full flex-col items-start gap-2">
@@ -97,7 +96,8 @@ export function StartRemovalPopup({ creatorId, scopeAccountId, name, previews, o
     <IfModal title={popupTitle(name)} width={880} size="editor" onClose={onClose} footer={phone ? actions ?? undefined : undefined}>
       {fresh && <Player creatorId={creatorId} scopeAccountId={scopeAccountId} video={fresh.video} scenes={fresh.scenes} name={name} handle={handle} report={fresh.report} />}
       <div className={cn("mt-[18px] grid gap-[22px]", top && "md:grid-cols-[1.1fr_1fr]")}>
-        {top && <TopLeak creatorId={creatorId} scopeAccountId={scopeAccountId} previews={previews} name={name} seed={seed} />}
+        {top && <TopLeak creatorId={creatorId} scopeAccountId={scopeAccountId} name={name} handle={handle}
+          seed={seed} found={previews ? rankedPreviewLeaks(loadedLeaks(google.data?.pages) ?? []) : []} />}
         <div className="min-w-0">
           {fresh ? <Results read={fresh} />
             : gate === "loading" ? <TableSkeleton rows={3} />

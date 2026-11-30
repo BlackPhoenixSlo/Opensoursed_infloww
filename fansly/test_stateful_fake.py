@@ -178,10 +178,18 @@ def main() -> int:
           f"a refused remove must echo without its command and keep the member: {echo}")
     fake.calls.clear()
     check(c.delete_list(other) == {"success": True}
-          and fake.calls == [("POST", "/lists/remove", {"listId": other}, {})],
-          f"list delete must be the captured POST /lists/remove: {fake.calls}")
+          and fake.calls == [("GET", "/lists/account", None, {"itemId": ""}),
+                             ("POST", "/lists/remove", {"listId": other}, {})],
+          f"list delete must read the Creator's lists, then the captured POST /lists/remove: {fake.calls}")
     check(all(r["id"] != other for r in c.get_lists()["list"]), "a deleted list must be gone on read back")
-    check(_raises(lambda: c.delete_list(other)), "deleting a gone list is not captured and must raise")
+    fake.calls.clear()
+    try:
+        c.delete_list(other)
+        gone = False
+    except ListGone:
+        gone = True
+    check(gone and not [x for x in fake.calls if x[0] == "POST"],
+          f"deleting a gone list must raise ListGone before any POST: {fake.calls}")
 
     fake = StatefulFansly()
     c = fake.client()

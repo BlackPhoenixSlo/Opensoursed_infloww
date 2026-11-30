@@ -317,6 +317,69 @@ ASSUMPTION: coined from the All-Creators scope entry's "stand-in first Creator" 
 A path that `NEVER_PATHS` in `.claude/skills/public-sync/leak-check.sh` matches under the public and strip profiles: replay skips it as "never public" and the whole-tree gate rejects a tree holding it. `app/public/client-brand/` is one; neither mirror is (owner 2026-11-28: mirrors ship to public; ADR-0067 superseded).
 _Avoid_: private path, excluded path, filtered path, OPS path (one source list inside it)
 
+### Fansly Manager clicks
+
+**State wire**:
+An anchor the Fansly generator adds or retargets (`oi-state-link`, `oi-state-backdrop`, `target=_top`) that moves the frame between a Mirror page and one of its State pages, or between sibling States (`scripts/fansly-mirror/wire.mjs`).
+_Avoid_: wire on its own (the network wire in Platform evidence), connector, Wired control (the OF mirror's runtime write binding)
+
+**Closer**:
+A State wire that leads from a State page back to its parent page: a Close control, the opener Toggle, or the backdrop.
+_Avoid_: X, close button, close link
+
+**Closer proof**:
+The check that every Closer on every Fansly State page returns to its parent, at desktop and phone (48/48 at #1348).
+_Avoid_: popup test, close test
+
+**Repeat load**:
+A direct load of a Fansly State page's URL again after an earlier direct load of it, wherever the previous round left the tab (on the parent after its Closer worked, or still on the State), as against the user flow of opener then Closer. The profile edit popup's Closer works on the first direct load and not on a Repeat load.
+_Avoid_: reload, refresh, re-open, double deep link
+
+**Click sweep**:
+One run of `scripts/fansly-mirror-check/clickall.py` that clicks everything a user would take for clickable on every routable Fansly Mirror page, State page and Built page, at desktop, phone or both, and sorts each click into an outcome.
+_Avoid_: clickall run, crawl, fuzz, Not-yet sweep (the OF mirror's), Mirror check (the OF mirror's per-control checks)
+
+**Alive click**:
+A Click sweep click after which, within the settle window, the top or frame URL, the frame's visible boxes, or a new page, file chooser or dialog changed. Report label `alive`.
+_Avoid_: working click, live click
+
+**Dead click**:
+A Click sweep click after which nothing changed; every one is either a Broken control or an Inert control.
+_Avoid_: Silent control (the OF mirror's forbidden kind), dead control (the OF Not-yet control's rejected name)
+
+**Broken control**:
+A Fansly mirror control whose click is dead where Fansly's own click would show something the mirror holds: a State, a mirrored page, a Closer. A clean Click sweep has none. Report label `dead-broken`.
+_Avoid_: dead-broken in prose, bug, gap, Not-yet control (the OF mirror's)
+
+**Inert control**:
+A Fansly mirror control whose click is dead on purpose because Fansly's click would write, leave for an outside site, or land on a Not-mirrored page; it keeps Fansly's look and answers nothing (ADR-0079). Report label `inert-by-design`.
+_Avoid_: inert-by-design in prose, Read-only note (the OF mirror's answered click), Not-yet control, skipped-risky (a Built page control the sweep never clicks)
+
+**Not-mirrored page**:
+A Fansly page with no Mirror page: never in the mirror plan, or dropped by `NOT_CAPTURED` (`scripts/fansly-mirror/not-captured.mjs`).
+_Avoid_: not-captured page (only the `NOT_CAPTURED` subset), missing page, unmirrored route
+
+**Inert list**:
+The table in the Click sweep naming every Inert control by signature and page with its reason (write, external link or Not-mirrored page); a dead click it matches counts as `inert-by-design`, never `dead-broken`.
+_Avoid_: allowlist, ignore list, skip list, exemptions
+
+**Unreachable control**:
+A clickable the Click sweep did not click because it was hidden, zero-size or covered at every probe point; neither alive nor dead.
+_Avoid_: covered on its own (one of its reasons), skipped
+
+**Mock stack**:
+A Next dev server (port 3091 by default) behind `mocks.py`'s one Playwright route, which fakes login and the Relay and aborts every request off localhost; the only stack the Fansly click work's build loop and acceptance run on.
+_Avoid_: test stack, local stack (verify-app's seeded stack with a real Relay), live run
+
+**Derived fixture**:
+The capture `derive_fixture.py` builds from the committed generator fixture into `.scratch/fansly-mirror-check/fixture-capture`, adding the openers, States and popup shapes the committed fixture lacks; it is the generator's no-capture proof. Mock-stack sweeps run on the committed tree, not on a mirror generated from it.
+_Avoid_: mock fixture, fixture capture, test capture, Mirror capture (the real one)
+
+**Live-Fansly run**:
+An optional, read-only re-check on a local Relay in test mode with a temp DB, signed in to the owner's Fansly sandbox Creator, with every non-GET except `/auth/login` blocked; its numbers inform, never gate.
+_Avoid_: live test, Live proof (the OF mirror's live writes), prod check
+ASSUMPTION: "never gate" because the plan's Phase 3 gates name only Mock-stack runs and the live re-check is "optional" (rung 2 reading); overturned if the owner wants 0 Broken controls shown live too.
+
 ### Settings layout
 
 - **Settings tab**, **Settings header**, **Tab area**, **Tab list**, **Panel**, **Panel header**, **Panel section** (avoid: section on its own): `docs/spec/settings-tabs/phase-00-shell-tokens-blob.md`

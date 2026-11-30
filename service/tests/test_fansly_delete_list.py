@@ -153,7 +153,16 @@ def case_lifted_route_deletes_with_or_without_a_grant_in_one_remove_and_no_membe
             r = _route(FANSLY_AID)
         assert r.status_code == 200 and r.json() == {"success": True}, (grant, r.text)
         assert seen == [] and made == ["route"], (grant, seen, made)
-        assert shim.calls == [REMOVE], (grant, shim.calls)
+        assert shim.calls == [READ[0], REMOVE], (grant, shim.calls)
+
+
+def case_lifted_route_refuses_builtin_and_unknown_list_ids():
+    for list_id, detail, calls in (("fans", REASON, []), (REAL, f"list {REAL} is not on Fansly", [READ[0]])):
+        shim = _Shim()
+        with _grant(None), _clients(shim):
+            r = _route(FANSLY_AID, list_id)
+        assert r.status_code == 501 and detail in r.json()["detail"], (list_id, r.text, shim.calls)
+        assert shim.calls == calls, (list_id, shim.calls)
 
 
 def case_marked_route_without_a_grant_answers_501_before_any_client_or_request():
@@ -197,7 +206,7 @@ def case_marked_route_with_a_grant_deletes_an_empty_or_proof_only_complete_list_
             r = _route(FANSLY_AID)
         assert r.status_code == 200 and r.json() == {"success": True}, (label, r.text)
         assert seen == [], (label, seen)
-        assert shim.calls == [*READ, REMOVE], (label, shim.calls)
+        assert shim.calls == [*READ, READ[0], REMOVE], (label, shim.calls)
 
 
 def case_onlyfans_route_still_deletes_without_a_grant_on_one_client_load():
@@ -293,8 +302,16 @@ def case_lifted_tombstone_deletes_a_list_holding_a_real_fan_in_one_remove_and_dr
         shim = _Shim([REAL])
         lid, out, _made = _tombstone_run(shim, grant, marked=False)
         assert (out["status"], out["deleted"], out["writes"]) == ("ok", 1, 1) and "reason" not in out, (grant, out)
-        assert shim.calls == [REMOVE], (grant, shim.calls)
+        assert shim.calls == [READ[0], REMOVE], (grant, shim.calls)
         assert asyncio.run(_state(lid)) is False, grant
+
+
+def case_lifted_tombstone_finishes_unknown_fansly_list():
+    shim = _Shim(lists=(REAL,))
+    lid, out, _made = _tombstone_run(shim, None, marked=False)
+    assert out["status"] == "ok" and out["deleted"] == 1, out
+    assert shim.calls == [READ[0]], shim.calls
+    assert asyncio.run(_state(lid)) is False
 
 
 def case_marked_tombstone_without_a_grant_is_held_with_no_client_or_request():
@@ -320,7 +337,7 @@ def case_marked_tombstone_with_a_grant_deletes_an_empty_or_proof_only_list_once_
         shim = _Shim(members)
         lid, out, _made = _tombstone_run(shim, PROOF_GRANT)
         assert out["status"] == "ok" and out["deleted"] == 1 and "reason" not in out, (label, out)
-        assert shim.calls == [*READ, *READ, REMOVE], (label, shim.calls)
+        assert shim.calls == [*READ, *READ, READ[0], REMOVE], (label, shim.calls)
         assert asyncio.run(_state(lid)) is False, label
 
 
@@ -388,7 +405,7 @@ def case_marked_tombstone_allows_a_granted_joiner_while_waiting_for_write():
 
     with _marked(), _grant(PROOF_GRANT), _clients(shim), patch.object(ax, "of_write_paced", joined):
         out = asyncio.run(sls.run(FANSLY_AID, {}, run_id=0))
-    assert out["deleted"] == 1 and shim.calls == [*READ, *READ, REMOVE], (out, shim.calls)
+    assert out["deleted"] == 1 and shim.calls == [*READ, *READ, READ[0], REMOVE], (out, shim.calls)
     assert asyncio.run(_state(lid)) is False
 
 

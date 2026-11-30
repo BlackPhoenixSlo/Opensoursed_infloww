@@ -378,6 +378,13 @@ function showWhenReady(win, ms = 8000) {
   }, ms);
 }
 
+// hiddenInset has no title bar; 2nd selector covers servers predating data-window-drag
+const MAC_WINDOW_DRAG_CSS = `
+[data-window-drag], div.sticky.top-0 > header:first-child { -webkit-app-region: drag; }
+:is([data-window-drag], div.sticky.top-0 > header:first-child) :is(a, button, input, select, textarea, label, summary, [role="button"], [tabindex]),
+[role="dialog"] { -webkit-app-region: no-drag; }
+`;
+
 function createMainWindow() {
   const bounds = sanitizeBounds(store.get("bounds", null));
   mainWindow = new BrowserWindow({
@@ -428,6 +435,8 @@ function createMainWindow() {
   });
 
   const wc = mainWindow.webContents;
+
+  if (process.platform === "darwin") wc.on("dom-ready", () => wc.insertCSS(MAC_WINDOW_DRAG_CSS).catch(() => {}));
 
   wc.on("did-navigate-in-page", (_e, _url, isMainFrame) => {
     if (isMainFrame) syncChatLinkItem();

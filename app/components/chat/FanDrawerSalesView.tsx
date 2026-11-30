@@ -398,7 +398,11 @@ function PpvSaleRow({
                     alt=""
                     loading="lazy"
                     decoding="async"
-                    className={cn("w-full h-full object-cover transition-transform group-hover:scale-105", blurImageClass(blurMode))}
+                    className={cn(
+                      "w-full h-full object-cover transition-transform group-hover:scale-105",
+                      blurImageClass(blurMode),
+                      blurMode === "hover" && "transition-[transform,translate,scale,rotate,filter]",
+                    )}
                   />
                 ) : (
                   <div className={cn(MP.ours.FanDrawer.thumbEmpty, "w-full h-full grid place-items-center text-fg-dim")}>—</div>
@@ -501,7 +505,11 @@ export function VideoScrubThumb({
             style={{
               opacity: idx === frame && frameReady ? 1 : 0,
             }}
-            className={cn("absolute inset-0 w-full h-full object-cover transition-opacity duration-200", blurCls)}
+            className={cn(
+              "absolute inset-0 w-full h-full object-cover transition-opacity duration-200",
+              blurCls,
+              blurMode === "hover" && "transition-[opacity,filter]",
+            )}
           />
         ))}
       {hovered && hover.state.scrub === "loading" && (

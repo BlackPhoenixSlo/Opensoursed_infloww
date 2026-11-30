@@ -1,7 +1,8 @@
 import { parseUtc } from "@/lib/format";
 import { buildUrl } from "@/lib/relay";
 
-import { bestFirst, type Verdict } from "./leakPerson";
+import { uniqueBy } from "./leakPump";
+import type { Verdict } from "./leakPerson";
 import { leakKind, type LeakKind } from "./leakTable";
 import { dayLabel, seenNote, type Leak, type LeakPill, type LeakPreview } from "./leakView";
 
@@ -10,7 +11,6 @@ export type ThumbState = "placeholder" | "blurred" | "clear";
 export const PREVIEW_LABEL = "Google preview · image may be unrelated";
 export const SITE_LABEL = "Leak site image · may be unrelated";
 export const MIXED_LABEL = "Google previews and leak site images · may be unrelated";
-export const NO_PREVIEWS = "No Google previews for this Creator yet.";
 export const PREVIEW_FAILED = "Preview unavailable";
 export const STRIP_MAX = 24;
 export const RETRY_MS = 1500;
@@ -81,7 +81,7 @@ export const newestSeen = (a: Leak, b: Leak) =>
 function tile(l: Leak, accountId: string, now: Date, tz: string): Tile {
   const p = l.preview;
   const day = p && dayLabel(p.seen_at, now, tz);
-  const googleVisible = !!p && l.pill === "not_checked";
+  const googleVisible = !!p && p.vertical !== "site" && l.pill === "not_checked";
   return {
     key: `${accountId}:${l.leak_id}`,
     leakId: l.leak_id,
@@ -99,7 +99,8 @@ function tile(l: Leak, accountId: string, now: Date, tz: string): Tile {
 }
 
 export function previewTiles(leaks: Leak[], creatorId: string, now: Date, tz: string): Tile[] {
-  return leaks.filter((l) => l.preview).sort(newestSeen).map((l) => tile(l, l.account_id ?? creatorId, now, tz));
+  const tiles = leaks.filter((l) => l.preview).sort(newestSeen).map((l) => tile(l, l.account_id ?? creatorId, now, tz));
+  return uniqueBy(tiles, (t) => t.key);
 }
 
 export function roundRobin<T>(items: T[], keyOf: (item: T) => string): T[][] {
@@ -117,13 +118,35 @@ export function roundRobin<T>(items: T[], keyOf: (item: T) => string): T[][] {
   }
 }
 
+export function bestFirst<T extends { key: string; pill: LeakPill }>(
+  tiles: T[], of: (key: string) => Verdict,
+): T[] {
+  const rank = (t: T) => {
+    const verdict = of(t.key);
+    if (verdict === "other") return 4;
+    return (t.pill === "live" ? 0 : 2) + (verdict === "person" ? 0 : 1);
+  };
+  return [...tiles].sort((a, b) => rank(a) - rank(b));
+}
+
 export function stripTiles(
-  rows: Leak[], names: Record<string, string>, now: Date, tz: string, verdict: (key: string) => Verdict = () => "unknown",
+  rows: Leak[], names: Record<string, string>, now: Date, tz: string, verdict: (key: string) => Verdict,
 ): Tile[] {
   const shown = rows.filter((l) => l.preview != null && l.account_id && l.account_id in names).sort(newestSeen)
     .map((l) => ({ ...tile(l, l.account_id!, now, tz), creator: names[l.account_id!] }));
-  const [first = [], ...rest] = roundRobin(bestFirst(shown, verdict), (t) => t.accountId);
-  return [...first, ...rest.flat().filter((t) => verdict(t.key) !== "other")].slice(0, Math.max(STRIP_MAX, first.length));
+  return roundRobin(bestFirst(uniqueBy(shown, (t) => t.key), verdict), (t) => t.accountId).flat();
+}
+
+export function visibleStripTiles(ordered: Tile[], of: (key: string) => Verdict, exhausted: ReadonlySet<string>): Tile[] {
+  const usable = (t: Tile) => of(t.key) !== "other" && !exhausted.has(t.key);
+  const first = new Map<string, Tile>();
+  for (const tile of ordered) {
+    const current = first.get(tile.accountId);
+    if (!current || (!usable(current) && usable(tile))) first.set(tile.accountId, tile);
+  }
+  const primary = new Set(first.values());
+  const extras = ordered.filter((t) => !primary.has(t) && usable(t));
+  return roundRobin([...primary, ...extras], (t) => t.accountId).flat().slice(0, Math.max(STRIP_MAX, primary.size));
 }
 
 export function stepTile<T extends { key: string }>(tiles: T[], key: string, dir: 1 | -1): T | null {
@@ -138,10 +161,11 @@ export const thumbSrc = (t: Pick<Tile, "accountId" | "leakId">, scopeAccountId: 
 
 export type TilePhase = "first" | "waiting" | "retry" | "failed";
 export type TileState = { phase: TilePhase };
-export type TileAction = { type: "error" } | { type: "retry" };
+export type TileAction = { type: "error" } | { type: "retry" } | { type: "refresh" };
 export const TILE_START: TileState = { phase: "first" };
 
 export function tileReducer(state: TileState, action: TileAction): TileState {
+  if (action.type === "refresh") return state.phase === "failed" ? TILE_START : state;
   if (state.phase === "failed") return state;
   if (action.type === "retry") return state.phase === "waiting" ? { phase: "retry" } : state;
   if (state.phase === "first") return { phase: "waiting" };
@@ -153,7 +177,7 @@ export type TileView =
   | { image: true; blurred: boolean; pressed: boolean; label: "Reveal" | "Hide"; attempt: 0 | 1; hidden: boolean; checking: boolean };
 
 export function tileView(
-  state: TileState, thumb: boolean, revealed: boolean, verdict: Verdict = "person",
+  state: TileState, thumb: boolean, revealed: boolean, verdict: Verdict,
 ): TileView {
   const s = thumbState(thumb, revealed);
   const failed = state.phase === "failed";

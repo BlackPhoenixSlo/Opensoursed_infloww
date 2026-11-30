@@ -12,22 +12,22 @@ describe("sceneSlide", () => {
   it("only cards with an image, keyed to their own Leak and site", () => {
     expect(sceneSlide(leak("a", "x.com", false))).toBeNull();
     expect(sceneSlide(leak("b", "thefap.net"))).toEqual({ key: "b", leakId: "b", site: "thefap.net", title: "t b", kind: "Page",
-      thumb: true, at: null, vertical: "site" });
+      thumb: true, at: null, vertical: "site", fill: false });
     expect(sceneSlide({ ...leak("c"), kind: "media", preview: { vertical: "images", seen_at: SEEN } })?.kind).toBe("Image set");
   });
 });
 
 describe("scenePics", () => {
-  const s = scenes({ google: [leak("g1")], google_images: [leak("i1"), leak("i2", "thefap.net")], forum: [leak("f1", "fapachi.com")],
-    x: [leak("x1", "x.com", false)] });
-  const ids = (k: keyof Scenes, n: number, skip?: number) => scenePics(s, k, n, skip).map((p) => p.leakId);
-
-  it.each([
-    ["own scene first, then the rest of the pool", "google", 3, 0, ["g1", "i1", "i2"]],
-    ["fills every slot by cycling a short pool", "forum", 6, 0, ["f1", "i1", "i2", "g1", "f1", "i1"]],
-    ["skip rotates the borrowed images so scenes differ", "mega", 2, 1, ["i2", "g1"]],
-    ["a scene with only imageless cards borrows images", "x", 1, 0, ["i1"]],
-  ] as const)("%s", (_n, k, n, skip, want) => expect(ids(k, n, skip)).toEqual(want));
+  it("cycles own images and preserves server fill provenance", () => {
+    const marked = scenes({
+      google: [leak("own"), { ...leak("borrowed"), fill: true }, leak("imageless", "x.com", false)],
+      x: [leak("cross")],
+    });
+    expect(scenePics(marked, "google", 3)).toMatchObject([
+      { leakId: "own", fill: false }, { leakId: "borrowed", fill: true }, { leakId: "own", fill: false },
+    ]);
+    expect(scenePics(marked, "forum", 2)).toEqual([]);
+  });
 
   it("no images anywhere: no pics, the prefab keeps its drawn placeholder", () => {
     expect(scenePics(scenes({ x: [leak("x1", "x.com", false)] }), "x", 2)).toEqual([]);

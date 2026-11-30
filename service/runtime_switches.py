@@ -83,10 +83,11 @@ SWITCHES: tuple[Switch, ...] = (
            "list's More and a chat's own-message Countdown, Copy as draft and Unsend PPV, which send requests the app "
            "already sent before. Off: all stay Not available (the own-message extras are not shown); the Relay refuses the "
            "first group's writes (the second group is only hidden in the app). "
-           "Turns on only from the server's env; here it can only be forced off, for every Creator. "
+           "On by default; OFM_NEW_WRITES_ENABLED=0 in the server's env turns it off. Here it can only be "
+           "forced off, for every Creator. "
            "Per Creator: the Creator's owner can force it off for that Creator alone "
            "(Settings › OF Manager writes); on for a Creator = on here and not forced off there.",
-           "bool", False, _truthy, "server._ofm_new_writes_on", off_only=True),
+           "bool", True, _not_off, "server._ofm_new_writes_on", off_only=True),
     Switch("LEAK_TRACKER_ENABLED", "Leak tracker",
            "On (with LEAK_TRACKER_URL set and cell mode off): Agencies whose Leak tracker flag is on see "
            "Creators › Leak tracker. Off: the page is hidden and every Leak tracker route answers 404. "

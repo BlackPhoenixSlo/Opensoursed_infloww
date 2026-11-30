@@ -86,16 +86,19 @@ class Claims:
     iat: int
     exp: int
     ggen: int
+    accounts: frozenset[str] = frozenset()
 
 
 def mint(kind: str, pid: str, *, ggen: int, eff_id: str | None = None, now: float | None = None,
-         until: int | None = None) -> str:
+         until: int | None = None, accounts: frozenset[str] = frozenset()) -> str:
     if _private is None:
         raise RuntimeError("only the Control cell mints Actor tokens")
     iat = int(now if now is not None else time.time())
     eff = eff_id or pid
     body = {"v": VERSION, "agency": _agency, "kind": kind, "id": pid, "eff_id": eff, "ro": eff != pid,
             "iat": iat, "exp": min(iat + TTL_S, until if until is not None else iat + TTL_S), "ggen": int(ggen)}
+    if accounts:
+        body["accounts"] = sorted(accounts)
     payload = json.dumps(body, separators=(",", ":"), sort_keys=True).encode()
     return f"{_b64(payload)}.{_b64(_private.sign(payload))}"
 
@@ -118,6 +121,8 @@ def verify(raw: str, now: float | None = None) -> tuple[Claims | None, str]:
           and d.get("kind") in ("user", "chatter") and all(isinstance(d.get(k), str) and d[k] for k in ("id", "eff_id"))
           and isinstance(d.get("ro"), bool) and d["ro"] == (d["eff_id"] != d["id"])
           and (d["kind"] == "user" or not d["ro"])
+          and isinstance(d.get("accounts", []), list)
+          and all(isinstance(a, str) for a in d.get("accounts", []))
           and all(_int(d.get(k)) for k in ("iat", "exp", "ggen")) and 0 < d["exp"] - d["iat"] <= TTL_S)
     if not ok:
         return None, "actor_invalid"
@@ -126,7 +131,8 @@ def verify(raw: str, now: float | None = None) -> tuple[Claims | None, str]:
         return None, "actor_invalid"
     if t >= d["exp"]:
         return None, "actor_expired"
-    return Claims(d["agency"], d["kind"], d["id"], d["eff_id"], d["ro"], d["iat"], d["exp"], d["ggen"]), ""
+    return Claims(d["agency"], d["kind"], d["id"], d["eff_id"], d["ro"], d["iat"], d["exp"], d["ggen"],
+                  frozenset(d.get("accounts", []))), ""
 
 
 async def grant_gen(s) -> int | None:
@@ -166,6 +172,10 @@ def data() -> bool:
 def refused(path: str, reason: str):
     if not data() or is_open(path):
         return None
+    return refusal_response(reason)
+
+
+def refusal_response(reason: str) -> JSONResponse:
     return JSONResponse({"detail": {"error": reason}}, status_code=401, headers={"Cache-Control": "no-store"})
 
 
@@ -186,14 +196,15 @@ async def resolve(request):
     if not is_data and (claims.kind == "user" or request.method not in ("GET", "HEAD", "OPTIONS")):
         return None
     from db.engine import get_session
-    if DATA:
-        import agency_copy
-        gen = agency_copy.held_grant_gen()
-    elif not legacy:
-        async with get_session() as s:
-            gen = await grant_gen(s)
-    if not legacy and (gen is None or claims.ggen < gen):
-        return refused(request.url.path, "actor_stale")
+    if not legacy:
+        if DATA:
+            import agency_copy
+            gen = agency_copy.held_grant_gen()
+        else:
+            async with get_session() as s:
+                gen = await grant_gen(s)
+        if gen is None or claims.ggen < gen:
+            return refused(request.url.path, "actor_stale")
     if is_data and claims.kind == "user":
         import auth
         async with get_session() as s:
@@ -204,6 +215,7 @@ async def resolve(request):
 
 
 async def chatter_identity(claims: Claims):
+    import cell_mode
     import chatters
     import chatter_identity_cache as identity_cache
     from session_stamps import session_revoked
@@ -214,7 +226,9 @@ async def chatter_identity(claims: Claims):
         if entry is None:
             return None
         identity_cache.store(claims.id, entry, gen)
-    return None if session_revoked(claims.iat * 1000, entry.sessions_valid_after) else entry.identity
+    if session_revoked(claims.iat * 1000, entry.sessions_valid_after):
+        return None
+    return entry.identity.scoped(claims.accounts) if cell_mode.front() else entry.identity
 
 
 def clear(response) -> None:
@@ -225,6 +239,19 @@ def set_cookie(response, token: str, exp: int) -> None:
     import auth
     response.set_cookie(COOKIE, token, max_age=max(1, exp - int(time.time())), httponly=True, samesite="lax",
                         secure=auth.cookie_secure(), path="/")
+
+
+def _placement() -> dict:
+    from cell_mode import read_placement
+    try:
+        doc = read_placement()
+        if (isinstance(doc, dict) and isinstance(doc.get("accounts"), dict) and isinstance(doc.get("cells"), dict)
+                and all(isinstance(row, dict) for row in doc["cells"].values())
+                and all(isinstance(sid, str) for sid in doc["accounts"].values())):
+            return doc
+    except (KeyError, OSError, ValueError):
+        pass
+    raise HTTPException(status_code=503, detail={"error": "placement_unreadable"})
 
 
 def router() -> APIRouter:
@@ -246,14 +273,18 @@ def router() -> APIRouter:
             raise HTTPException(status_code=401, detail={"error": "session_required"})
         async with get_session() as s:
             gen = int(await grant_gen(s) or 0)
+        placement = _placement()
+        legacy_ids = {sid for sid, c in placement["cells"].items() if c.get("legacy")}
+        scoped = frozenset(a.partition(":")[2] for a, sid in placement["accounts"].items() if sid in legacy_ids)
         imp = auth.get_impersonation()
         if imp is not None:
             until = auth.impersonation_expires(request)
-            token = mint("user", imp.real_user_id, ggen=gen, eff_id=imp.impersonated_user_id, until=until)
+            token = mint("user", imp.real_user_id, ggen=gen, eff_id=imp.impersonated_user_id, until=until,
+                         accounts=user.account_ids & scoped)
         elif user is not None:
-            token = mint("user", user.id, ggen=gen)
+            token = mint("user", user.id, ggen=gen, accounts=user.account_ids & scoped)
         else:
-            token = mint("chatter", chatter.id, ggen=gen)
+            token = mint("chatter", chatter.id, ggen=gen, accounts=chatter.account_ids & scoped)
         claims, _ = verify(token)
         if claims is None:
             clear(response)
@@ -270,12 +301,9 @@ def router() -> APIRouter:
         user, chatter = auth.get_request_user(), chatters.get_request_chatter()
         if user is None and chatter is None:
             raise HTTPException(status_code=401, detail={"error": "session_required"})
-        try:
-            doc = json.loads(Path(os.environ["OI_CELL_MAP"]).read_bytes())
-        except (KeyError, OSError, ValueError):
-            raise HTTPException(status_code=503, detail={"error": "placement_unreadable"})
-        placed = doc.get("accounts") if isinstance(doc.get("accounts"), dict) else {}
-        data = sorted(c for c, row in doc.get("cells", {}).items() if isinstance(row, dict) and row.get("role") == "data")
+        doc = _placement()
+        placed = doc["accounts"]
+        data = sorted(c for c, row in doc["cells"].items() if row.get("role") == "data")
         async with get_session() as s:
             gen = int(await grant_gen(s) or 0)
             if user is not None:

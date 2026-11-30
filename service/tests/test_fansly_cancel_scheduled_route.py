@@ -174,21 +174,33 @@ def case_onlyfans_no_type_keeps_todays_cancel_and_bookkeeping():
     _assert_cancelled_with_bookkeeping(before, after)
 
 
-def case_fansly_type_chat_without_a_grant_posts_the_broadcast_cancel_then_the_bookkeeping():
-    queue_id = 90003
-    asyncio.run(_seed_bookkeeping(FANSLY_AID, queue_id))
+def _broadcast_shim(queue_id: int, *, confirmed: bool):
     c = _shim()
+    rows = [{"id": str(queue_id), "accountId": c.user_id, "status": 1, "groupId": "42"}]
+    groups = [{"id": "42", "recipients": [{"type": 30000, "recipientId": "43"}]}]
 
     def fake(method, path, *, params=None, json_body=None, **_kw):
         c.calls.append((method, path, json_body))
-        if path.endswith("/cancel"):
-            return {"id": str(queue_id), "status": 3}
-        return {"scheduledBroadcastMessages": [], "groups": []}
+        if method == "POST" and path == f"/message/broadcast/scheduled/{queue_id}/cancel":
+            if confirmed:
+                rows.clear()
+                groups.clear()
+            return {"id": str(queue_id), "status": 3 if confirmed else 1}
+        assert (method, path) == ("GET", "/message/broadcast/scheduled"), (method, path)
+        return {"scheduledBroadcastMessages": rows.copy(), "groups": groups.copy()}
 
     c._request = fake
+    return c
+
+
+def case_fansly_type_chat_without_a_grant_posts_the_broadcast_cancel_then_the_bookkeeping():
+    queue_id = 90003
+    asyncio.run(_seed_bookkeeping(FANSLY_AID, queue_id))
+    c = _broadcast_shim(queue_id, confirmed=True)
     r, before, after, spies = _delete(c, FANSLY_AID, queue_id, "?type=chat")
     assert r.status_code == 200, (r.status_code, r.text)
-    assert c.calls == [("POST", f"/message/broadcast/scheduled/{queue_id}/cancel", None),
+    assert c.calls == [("GET", "/message/broadcast/scheduled", None),
+                       ("POST", f"/message/broadcast/scheduled/{queue_id}/cancel", None),
                        ("GET", "/message/broadcast/scheduled", None)], c.calls
     assert spies == (1, 1, 1, 0), spies
     _assert_cancelled_with_bookkeeping(before, after)
@@ -197,10 +209,11 @@ def case_fansly_type_chat_without_a_grant_posts_the_broadcast_cancel_then_the_bo
 def case_fansly_type_chat_whose_cancel_is_not_confirmed_answers_502_with_no_bookkeeping_or_post_cancel():
     queue_id = 90006
     asyncio.run(_seed_bookkeeping(FANSLY_AID, queue_id))
-    c = _shim()
+    c = _broadcast_shim(queue_id, confirmed=False)
     r, before, after, spies = _delete(c, FANSLY_AID, queue_id, "?type=chat")
     assert r.status_code == 502, (r.status_code, r.text)
-    assert c.calls == [("POST", f"/message/broadcast/scheduled/{queue_id}/cancel", None)], c.calls
+    assert c.calls == [("GET", "/message/broadcast/scheduled", None),
+                       ("POST", f"/message/broadcast/scheduled/{queue_id}/cancel", None)], c.calls
     assert spies == (0, 0, 0, 0), spies
     assert after == before and before["cache"] == [(False, True)], (before, after)
 

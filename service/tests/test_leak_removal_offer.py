@@ -404,8 +404,9 @@ def case_scan_report_counts_links_images_sites_and_lists_newest_titled_found_row
     assert (r["links"], r["images"], r["sites"]) == (10, 6, 3), r
     assert [x["title"] for x in r["rows"]] == ["t2", "t15", "t14", "t13", "t12"], r["rows"]
     assert r["rows"][0] == {"site": "b.test", "title": "t2", "pill": "live"}
-    assert leak_removal.scan_report(leaks[:2], None)["links"] == 2
-    assert leak_removal.scan_report([], None) == {"links": 0, "images": 0, "sites": 0, "rows": []}
+    assert leak_removal.scan_report(leaks[:2], None)["links"] is None
+    assert leak_removal.scan_report(leaks[:2], None, more=True)["partial"] is True
+    assert leak_removal.scan_report([], None) == {"links": None, "images": 0, "sites": 0, "rows": [], "partial": False}
 
 
 def case_the_popup_counts_are_null_unless_seeded_and_well_formed():
@@ -477,22 +478,23 @@ def case_overlay_scenes_maps_each_kind_caps_and_orders_newest_seen_first():
         _leak(20, kind="media", sources=("google_images",)),
         _leak(21, kind="mega", sources=("mega_index",), pill="listed"), _leak(22, kind="mega", sources=("mega_index",), pill="gone"),
         _leak(23, sources=("site_search",), site="forum.example.test"),
-        _leak(24, sources=("site_search",), site="x.com"), _leak(25, sources=("x_search",), site="twitter.com"),
+        _leak(24, sources=("site_search",), site="x.com"), _leak(25, sources=("x_search",), site="mobile.twitter.com"),
     ]
     scenes = leak_removal.overlay_scenes(leaks)
-    ids = {k: [x["leak_id"] for x in v] for k, v in scenes.items()}
+    ids = {k: [x["leak_id"] for x in v if not x.get("fill")] for k, v in scenes.items()}
     assert ids == {
-        "google": ["lk_0002", "lk_0009", "lk_0005", "lk_0004"],
+        "google": ["lk_0002", "lk_0009", "lk_0005"],
         "google_images": ["lk_0016", "lk_0015", "lk_0014", "lk_0013", "lk_0012", "lk_0011"],
         "mega": ["lk_0021"],
         "forum": ["lk_0023"],
         "x": ["lk_0025", "lk_0024"],
     }, ids
-    assert scenes["mega"] == [{"leak_id": "lk_0021", "leak_site": "example-leaks.test", "kind": "mega", "title": "t21",
-                               "pill": "listed", "preview": None}]
+    assert scenes["mega"][0] == {"leak_id": "lk_0021", "leak_site": "example-leaks.test", "kind": "mega", "title": "t21",
+                               "pill": "listed", "preview": None}
     assert all(x["preview"] == shot for x in scenes["google_images"]), scenes["google_images"]
-    assert all(x["preview"] is None for k in ("google", "mega", "forum", "x") for x in scenes[k])
-    assert not any("fill" in x for v in scenes.values() for x in v)
+    for kind in ("google", "mega", "forum", "x"):
+        assert any(x.get("fill") and x["preview"] == shot for x in scenes[kind]), scenes[kind]
+        assert all(x["preview"] is None for x in scenes[kind] if not x.get("fill"))
     assert leak_removal.overlay_scenes([]) == {k: [] for k in ("google", "google_images", "mega", "forum", "x")}
 
 
@@ -505,7 +507,7 @@ def case_overlay_scenes_put_imaged_leaks_first_and_fill_empty_scenes_from_them()
     assert ids == {
         "google": [("lk_0003", False), ("lk_0002", False), ("lk_0001", False)],
         "google_images": [("lk_0003", True), ("lk_0002", True)],
-        "mega": [("lk_0005", False)],
+        "mega": [("lk_0005", False), ("lk_0003", True), ("lk_0002", True)],
         "forum": [("lk_0003", True), ("lk_0002", True)],
         "x": [("lk_0003", True), ("lk_0002", True)],
     }, ids
@@ -980,6 +982,25 @@ def case_site_link_off_keeps_the_plain_detail_path_and_the_me_contact():
             assert _detail_queries(t, before) == ["", ""], (value, _detail_queries(t, before))
 
 
+def case_generic_contact_refuses_loopback_http_with_or_without_site_link():
+    for enabled in ("0", "1"):
+        _connect()
+        with _site_link(enabled), _tracker() as t, _live({}):
+            _tracked(t)
+            _serve(t, me={"contact_url": "http://localhost/contact"}, one={"contact_url": "http://localhost/c/mia"})
+            assert _drill()["offer"] is None
+            assert _popup().status_code == 404, enabled
+
+
+def case_malformed_contact_is_refused_without_breaking_reads():
+    _connect()
+    with _site_link("0"), _tracker() as t, _live({}):
+        _tracked(t)
+        _serve(t, me={"contact_url": "https://[bad"})
+        assert _drill()["offer"] is None
+        assert _popup().status_code == 404
+
+
 def case_site_link_on_asks_for_and_uses_the_creator_contact():
     for roles, client in ((None, OWNER_A), (ADMIN, CHATTER_A)):
         _connect(roles)
@@ -988,10 +1009,10 @@ def case_site_link_on_asks_for_and_uses_the_creator_contact():
             _serve(t, one={"contact_url": SITE})
             before = len(t.calls)
             with _warnings() as seen:
-                assert _drill(client)["offer"] == {**OFFER, "contact_url": SITE}
+                assert _drill(client)["offer"] == OFFER
                 assert _popup(client).json()["offer"] == {**OFFER, "contact_url": SITE}
             assert seen == [], seen
-            assert _detail_queries(t, before) == ["site_link=1", "site_link=1"], _detail_queries(t, before)
+            assert _detail_queries(t, before) == ["", "site_link=1"], _detail_queries(t, before)
 
 
 def case_site_link_falls_back_to_the_me_contact_on_a_bad_creator_url():
@@ -1000,6 +1021,8 @@ def case_site_link_falls_back_to_the_me_contact_on_a_bad_creator_url():
         _tracked(t)
         for label, one, drop in [("absent", {}, ("contact_url",)), ("null", {"contact_url": None}, ()),
                                  ("plain http", {"contact_url": "http://removal.example/c/mia"}, ()),
+                                 ("other host", {"contact_url": "https://other.example/c/mia"}, ()),
+                                 ("malformed", {"contact_url": "https://[bad"}, ()),
                                  ("relative", {"contact_url": "removal.example/c/mia"}, ()),
                                  ("a space", {"contact_url": "https://removal.example/c/m ia"}, ()),
                                  ("not a string", {"contact_url": [SITE]}, ())]:
@@ -1007,7 +1030,15 @@ def case_site_link_falls_back_to_the_me_contact_on_a_bad_creator_url():
             with _warnings() as seen:
                 assert _drill()["offer"] == OFFER, label
                 assert _popup().json()["offer"] == OFFER, label
-            assert seen == [f"leak site link: {MIA_W} missing"] * 2, (label, seen)
+            assert seen == [], (label, seen)
+
+
+def case_popup_rejects_a_site_contact_on_another_host():
+    _connect()
+    with _site_link("1"), _tracker() as t, _live({}):
+        _tracked(t)
+        _serve(t, one={"contact_url": "https://other.example/c/mia"})
+        assert _popup().json()["offer"] == OFFER
 
 
 def case_site_link_is_not_asked_for_a_non_offer_viewer_or_a_snoozed_offer():
@@ -1026,16 +1057,45 @@ def case_site_link_is_not_asked_for_a_non_offer_viewer_or_a_snoozed_offer():
         assert _detail_queries(t, before) == [""], _detail_queries(t, before)
 
 
+COUNTS1 = {k: 0 for _, k in leak_removal.ANGLES} | {"visible": 1}
+
+
+def case_site_contact_with_an_ambiguous_authority_falls_back_to_the_me_contact():
+    me = "https://removal.example/contact"
+    for site in ("https://evil.example\\@removal.example/c/mia", "https://evil.example\\.removal.example/c",
+                 "https://user@removal.example/c/mia", "https://removal.example:99999/c/mia"):
+        offer = leak_removal.removal_offer("offer", owner_or_admin=True, first_daily_at="2026-11-01", snoozed=False,
+                                           brand="Removal", contact_url=me, counts=COUNTS1, site_url=site)
+        assert offer is not None and offer["contact_url"] == me, site
+    ok = leak_removal.removal_offer("offer", owner_or_admin=True, first_daily_at="2026-11-01", snoozed=False,
+                                    brand="Removal", contact_url=me, counts=COUNTS1,
+                                    site_url="https://removal.example/c/mia")
+    assert ok is not None and ok["contact_url"] == "https://removal.example/c/mia"
+
+
+def case_only_google_image_previews_are_native_to_the_google_images_scene():
+    site = {"vertical": "site", "seen_at": "2026-11-20T00:00:00Z"}
+    videos = {"vertical": "videos", "seen_at": "2026-11-20T00:00:00Z"}
+    leaks = [_leak(1, kind="media", sources=("site_search",), preview=site),
+             _leak(2, kind="media", sources=("google_web",), preview=videos)]
+    scenes = leak_removal.overlay_scenes(leaks)
+    assert scenes["google_images"] and all(x.get("fill") for x in scenes["google_images"]), scenes["google_images"]
+    r = leak_removal.scan_report([*leaks, {**_leak(3, kind="media"), "page_kind": "video"},
+                                  _leak(4, kind="media", preview={"vertical": "images", "seen_at": "2026-11-20T00:00:00Z"})],
+                                 None)
+    assert r["images"] == 2, r
+
+
 def case_a_loopback_http_contact_is_accepted_for_local_runs():
     for url, ok in [("http://127.0.0.1:8000/c/mia", True), ("http://localhost/c/mia", True),
                     ("http://[::1]:8000/c/mia", True), ("http://removal.example/c/mia", False),
                     ("http://10.0.0.1/c/mia", False), ("ftp://localhost/c/mia", False)]:
-        assert leak_removal._contact_ok(url) is ok, url
+        assert bool(leak_removal._contact_host(url, allow_loopback=True)) is ok, url
     _connect()
     with _site_link("1"), _tracker() as t, _live({}):
         _tracked(t)
-        _serve(t, one={"contact_url": "http://127.0.0.1:8000/c/mia"})
-        assert _drill()["offer"] == {**OFFER, "contact_url": "http://127.0.0.1:8000/c/mia"}
+        _serve(t, one={"contact_url": "http://127.0.0.1:8000/c/mia"}, me={"contact_url": "https://127.0.0.1/contact"})
+        assert _popup().json()["offer"] == {**OFFER, "contact_url": "http://127.0.0.1:8000/c/mia"}
 
 
 if __name__ == "__main__":

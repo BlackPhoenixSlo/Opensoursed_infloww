@@ -177,6 +177,10 @@ async def of_vault_upload_batch(
     from automation_executor import of_write_paced
     aid = relay_host.current_aid()
     assert_account_owned(aid)
+    if fan_username or fan_id:
+        import send_ops
+        if send_ops.legacy_front():
+            raise send_ops.SendRefused(409, "no_anchor")
     client = relay_host.get_client()
     fan = await asyncio.to_thread(_vault_resolve_fan, client, fan_username)
     mismatch = vault_import_decide.fan_mismatch(fan, fan_id)
@@ -336,6 +340,10 @@ async def of_vault_upload_batch_append(
              if re.fullmatch(r"[\w.-]+", run_id or "") else None)
     if state is None or str(state.get("account_id")) != str(aid):
         raise HTTPException(status_code=404, detail="no such import for this account")
+    if state.get("fan_id"):
+        import send_ops
+        if send_ops.legacy_front():
+            raise send_ops.SendRefused(409, "no_anchor")
     limits = vault_upload.Limits(pace_s=0).checked()
     metas_in = vault_upload.parse_metas(meta)
     taken = 0

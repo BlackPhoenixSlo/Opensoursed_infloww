@@ -1,3 +1,5 @@
+import type { BlurMode } from "@/hooks/useBlurMode";
+
 import type { Tile } from "./leakPreview";
 
 export type GoogleTab = "all" | "images" | "videos";
@@ -5,32 +7,33 @@ export const GOOGLE_TABS: { value: GoogleTab; label: string }[] = [
   { value: "all", label: "All" }, { value: "images", label: "Images" }, { value: "videos", label: "Videos" },
 ];
 
-export type GoogleState = { all: boolean; flips: Record<string, boolean>; tab: GoogleTab; query: string; typed: boolean };
+export type GoogleState = { all: boolean; flips: Record<string, boolean>; tab: GoogleTab; query: string; typed: boolean; seed: string; blur: BlurMode };
 export type GoogleAction =
   | { type: "revealAll" }
-  | { type: "reset"; blur: boolean }
   | { type: "flip"; key: string }
   | { type: "tab"; tab: GoogleTab }
   | { type: "query"; query: string }
-  | { type: "seed"; query: string };
+  | { type: "sync"; query: string; blur: BlurMode };
 
-export const googleStart = (query: string, blur = false): GoogleState => ({ all: !blur, flips: {}, tab: "all", query, typed: false });
+export const googleStart = (query: string, blur: BlurMode = "off"): GoogleState => ({ all: blur === "off", flips: {}, tab: "all", query, typed: false, seed: query, blur });
 
 export const isRevealed = (s: Pick<GoogleState, "all" | "flips">, key: string): boolean => s.flips[key] ?? s.all;
 
 export function googleReducer(s: GoogleState, a: GoogleAction): GoogleState {
   switch (a.type) {
     case "revealAll": return { ...s, all: !s.all, flips: {} };
-    case "reset": return { ...s, all: !a.blur, flips: {} };
     case "flip": return { ...s, flips: { ...s.flips, [a.key]: !isRevealed(s, a.key) } };
     case "tab": return { ...s, tab: a.tab };
     case "query": return { ...s, query: a.query, typed: true };
-    case "seed": return s.typed ? s : { ...s, query: a.query };
+    case "sync": {
+      if (s.seed === a.query && s.blur === a.blur) return s;
+      const next = { ...s, seed: a.query, blur: a.blur, query: s.typed ? s.query : a.query };
+      return s.blur === a.blur ? next : { ...next, all: a.blur === "off", flips: {} };
+    }
   }
 }
 
-export const tabTiles = (tiles: Tile[], tab: GoogleTab): Tile[] =>
-  tab === "all" ? tiles : tiles.filter((t) => (t.vertical === "videos" ? "videos" : "images") === tab);
+export const imageTiles = (tiles: Tile[]): Tile[] => tiles.filter((t) => t.vertical !== "videos");
 
 const plus = (n: number, more: boolean) => `${n}${more ? "+" : ""}`;
 

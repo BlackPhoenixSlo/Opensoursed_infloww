@@ -3,10 +3,10 @@ import { useEffect, useState } from "react";
 export const LAND = "motion-safe:animate-[leak-land_0.45s_cubic-bezier(.16,1,.3,1)_both]";
 
 export const PUMP_MS = 250;
-export const PUMP_FAST_MS = 45;
-export const PUMP_BURST = 40;
+const PUMP_FAST_MS = 45;
+const PUMP_BURST = 40;
 
-export const pumpDelay = (left: number): number => (left > PUMP_BURST ? PUMP_FAST_MS : PUMP_MS);
+const pumpDelay = (left: number): number => (left > PUMP_BURST ? PUMP_FAST_MS : PUMP_MS);
 
 export function uniqueBy<T>(items: T[], key: (t: T) => string): T[] {
   const seen = new Set<string>();

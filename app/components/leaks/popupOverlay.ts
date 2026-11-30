@@ -9,18 +9,14 @@ export type OfferVideo = { duration_s: number; has_poster: boolean; cues: Cue[] 
 export type SceneLeak = { leak_id: string; leak_site: string; kind: string; title: string; pill: LeakPill; preview: LeakPreview | null; fill?: boolean };
 export type Scenes = Record<SceneKind, SceneLeak[]>;
 
-export const sceneSlide = (l: SceneLeak): SlideLeak | null => l.preview && {
-  key: l.leak_id, leakId: l.leak_id, site: l.leak_site, title: l.title, kind: leakKind(l), thumb: true, at: null, vertical: l.preview.vertical,
+export const FILL_NOTE = "Not found here · seen on other sites";
+export type ScenePic = SlideLeak & { fill: boolean };
+
+export const sceneSlide = (l: SceneLeak): ScenePic | null => l.preview && {
+  key: l.leak_id, leakId: l.leak_id, site: l.leak_site, title: l.title, kind: leakKind(l), thumb: true, at: null, vertical: l.preview.vertical, fill: l.fill === true,
 };
 
-const ORDER: SceneKind[] = ["google_images", "google", "forum", "x", "mega"];
-
-export function scenePics(scenes: Scenes | null, kind: SceneKind, n: number, skip = 0): SlideLeak[] {
-  if (!scenes) return [];
-  const all = [...new Map(ORDER.flatMap((k) => scenes[k] ?? []).map((l) => [l.leak_id, l])).values()];
-  const own = (scenes[kind] ?? []).filter((l) => l.preview);
-  const rest = all.filter((l) => l.preview && !own.includes(l));
-  const pool = [...own, ...rest.slice(skip % Math.max(rest.length, 1)), ...rest.slice(0, skip % Math.max(rest.length, 1))];
-  if (!pool.length) return [];
-  return Array.from({ length: n }, (_, i) => sceneSlide(pool[i % pool.length])!);
+export function scenePics(scenes: Scenes | null, kind: SceneKind, n: number): ScenePic[] {
+  const pool = (scenes?.[kind] ?? []).map(sceneSlide).filter((pic) => pic !== null);
+  return pool.length ? Array.from({ length: n }, (_, i) => pool[i % pool.length]) : [];
 }

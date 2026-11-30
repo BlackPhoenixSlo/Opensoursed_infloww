@@ -1,19 +1,19 @@
 "use client";
 
-import { useCallback, useLayoutEffect, useMemo, useRef, type CSSProperties, type ReactNode } from "react";
+import { useCallback, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
 
-import { scenePics, type Cue, type SceneKind, type Scenes } from "./popupOverlay";
-import type { SlideLeak } from "./removalCompare";
+import { FILL_NOTE, scenePics, type ScenePic, type Cue, type SceneKind, type Scenes } from "./popupOverlay";
 import { Pic, type Ctx } from "./SitePage";
 import { favicon } from "./leakGoogle";
 import styles from "./videoScenes.module.css";
 import {
-  BURST_PIECES, CTA_CARD, OVERT, PILL_CARD, SITES_CARD, cardView, ctaCameras, ctaView, rolled, sceneCards, sceneTexts, sitesView,
-  type CardView, type CtaView, type Fav, type PrefabId, type SceneTexts, type Vars,
+  BURST_PIECES, OVERT, PILL_CARD, SITES_CARD, cardView, ctaCameras, ctaCard, ctaView, rolled, sceneCards, sceneTexts, sitesView,
+  type CardView, type CtaGeo, type CtaView, type Fav, type PrefabId, type SceneTexts, type Vars,
 } from "./videoScenes";
-import { foundWord, OPEN_REPORT, type Box, type ScanReport } from "./videoStage";
+import type { OfferReport } from "./videoStage";
+import { ScanReportCard } from "./ScanReportCard";
+import { BOX_H, BOX_W, PG_W, lay } from "./videoStageGeometry";
 
-const BOX_W = 640, BOX_H = 720, PG_W = 390;
 const css = (v: Vars | object) => v as CSSProperties;
 
 const MARK = {
@@ -65,10 +65,10 @@ function Cap({ ico, label, live, gone }: { ico: ReactNode; label: string; live: 
 
 const GIco = () => <span className="vo-ico vo-ico-g"><Mark k="google" /></span>;
 
-type Pics = (kind: SceneKind, n: number, skip?: number) => SlideLeak[];
+type Pics = (kind: SceneKind, n: number) => ScenePic[];
 
-function Shot({ pic, ctx, className }: { pic: SlideLeak | undefined; ctx: Ctx; className: string }) {
-  return <span className={className}>{pic && <Pic leak={pic} ctx={ctx} className="absolute inset-0 z-[1] h-full w-full bg-transparent" />}</span>;
+function Shot({ pic, ctx, className }: { pic: ScenePic | undefined; ctx: Ctx; className: string }) {
+  return <span className={className}>{pic && <Pic leak={pic} ctx={ctx} className="absolute inset-0 z-[1] h-full w-full bg-transparent" />}{pic?.fill && <span data-fill-note className="absolute inset-x-0 bottom-0 z-[2] bg-black/80 px-1 py-0.5 text-[14px] font-semibold leading-tight text-white">{FILL_NOTE}</span>}</span>;
 }
 
 const Letter = ({ f, cls }: { f: Fav; cls: string }) => <span className={cls} style={{ background: f.color }}>{f.letter}</span>;
@@ -128,7 +128,7 @@ function Google({ x, w, ctx, pics }: Body) {
 const OWN_CAPS = [0, 0, 1, 0, 0, 1];
 
 function GoogleImages({ x, ctx, pics }: Body) {
-  const p = pics("google_images", x.caps.length, 3);
+  const p = pics("google_images", x.caps.length);
   return (
     <>
       <Cap ico={<GIco />} label="Google Images" live={<>Leaked photos of {x.name}</>} gone="No leaks: only their own photos" />
@@ -161,7 +161,7 @@ function GoogleImages({ x, ctx, pics }: Body) {
 }
 
 function XPost({ x, gone, ctx, pics }: { x: SceneTexts; gone?: boolean; ctx: Ctx; pics: Pics }) {
-  const p = gone ? [] : pics("x", 2, 9);
+  const p = gone ? [] : pics("x", 2);
   return (
     <div className={`rm-layer ${gone ? "rm-gone" : "rm-live"} xp`}>
       <div className="xp-head"><span className="xp-av">L</span><span className="xp-who"><b>Leak Mirror</b><span>@leak.mirror · 2h</span></span>
@@ -192,7 +192,7 @@ function Reddit({ x, ctx, pics }: Body) {
     <>
       <Cap ico={<span className="vo-ico rm-ico-rd"><Mark k="reddit" /></span>} label="Reddit" live="A few leaks on Reddit" gone="No leaks on Reddit" />
       <div className="vo-panel"><div className="rm-stage vo-rs">
-        <div className="rm-layer rm-live rd">{head}<p className="rd-title">{x.rdTitle}</p><Shot pic={pics("forum", 1, 11)[0]} ctx={ctx} className="rd-media vo-th3 relative block overflow-hidden" />{acts}</div>
+        <div className="rm-layer rm-live rd">{head}<p className="rd-title">{x.rdTitle}</p><Shot pic={pics("forum", 1)[0]} ctx={ctx} className="rd-media vo-th3 relative block overflow-hidden" />{acts}</div>
         <div className="rm-layer rm-gone rd rd-gone">{head}<p className="rd-title">{x.rdTitle}</p>
           <p className="rd-note">[ Removed by Reddit in response to a copyright notice. ]</p><div className="rd-media rd-off" />{acts}</div>
         <Handle />
@@ -209,7 +209,7 @@ function Mega({ x, w, ctx, pics }: Body) {
       <div className="vo-panel"><div className="rm-stage vo-rs">
         <div className="rm-layer rm-live mg">
           <div className="agg">
-            <Shot pic={pics("mega", 1, 12)[0]} ctx={ctx} className="agg-th vo-th0 relative overflow-hidden" />
+            <Shot pic={pics("mega", 1)[0]} ctx={ctx} className="agg-th vo-th0 relative overflow-hidden" />
             <span className="agg-b"><span className="agg-pill">Trending</span><span className="agg-name">{x.name}</span>
               <span className="agg-meta">{rolled("52 GB · 318 videos", 0, w)}</span></span>
             <span className="agg-open"><span className="mg-m"><Mark k="mega" /></span>Open link</span>
@@ -242,71 +242,65 @@ const PREFAB: Record<PrefabId, (p: Body) => ReactNode> = {
   google: Google, "google-images": GoogleImages, x: X, reddit: Reddit, mega: Mega,
 };
 
-function lay(el: HTMLElement, pg: HTMLElement): Box {
-  let x = 0, y = 0;
-  const w = el.offsetWidth, h = el.offsetHeight;
-  for (let e: HTMLElement | null = el; e && e !== pg; e = e.offsetParent as HTMLElement | null) { x += e.offsetLeft; y += e.offsetTop; }
-  return { x, y, w, h };
-}
-
 const Header = () => <span className="vo-hd"><i className="vo-burger"><i /></i></span>;
-const PILL_WORD: Record<string, string> = { cached: "Cached" };
 
-function Cta({ view, handle, report, reduced }: { view: CtaView; handle: string; report: ScanReport | null; reduced: boolean }) {
+function Cta({ view, handle, reduced, pics, ctx }: {
+  view: CtaView; handle: string; reduced: boolean; pics: Pics; ctx: Ctx;
+}) {
   const scr = useRef<HTMLDivElement>(null), fld = useRef<HTMLSpanElement>(null), car = useRef<HTMLSpanElement>(null);
   const btn = useRef<HTMLSpanElement>(null), card = useRef<HTMLSpanElement>(null), chip = useRef<HTMLSpanElement>(null);
   const pg0 = useRef<HTMLDivElement>(null), pg1 = useRef<HTMLDivElement>(null), pg2 = useRef<HTMLDivElement>(null);
+  const typed = useRef<HTMLSpanElement>(null);
+  const [geo, setGeo] = useState<CtaGeo | null>(null);
   useLayoutEffect(() => {
+    const screen = scr.current;
     const p0 = pg0.current, p1 = pg1.current, p2 = pg2.current;
-    if (!scr.current || !p0 || !p1 || !p2 || !fld.current || !car.current || !btn.current || !card.current || !chip.current) return;
-    const cams = ctaCameras({
-      W: scr.current.clientWidth, H: scr.current.clientHeight, pgW: PG_W, pgH: [p0.offsetHeight, p1.offsetHeight, p2.offsetHeight],
-      fld: lay(fld.current, p0), car: lay(car.current, p0), btn: lay(btn.current, p0), card: lay(card.current, p1), chip: lay(chip.current, p2),
-    }, view.u, reduced);
-    [p0, p1, p2].forEach((pg, i) => {
-      pg.style.setProperty("--cx", cams[i].x.toFixed(1));
-      pg.style.setProperty("--cy", cams[i].y.toFixed(1));
-      pg.style.setProperty("--cz", cams[i].z.toFixed(4));
+    const field = fld.current, caret = car.current, button = btn.current, scan = card.current, report = chip.current;
+    if (!screen || !p0 || !p1 || !p2 || !field || !caret || !button || !scan || !report) return;
+    const measure = () => setGeo({
+      W: screen.clientWidth, H: screen.clientHeight, pgW: PG_W, pgH: [p0.offsetHeight, p1.offsetHeight, p2.offsetHeight],
+      fld: lay(field, p0), car: lay(caret, p0), btn: lay(button, p0), card: lay(scan, p1), chip: lay(report, p2),
     });
-  });
+    measure();
+    if (typeof ResizeObserver === "undefined") return;
+    const sizes = new ResizeObserver(measure);
+    [screen, p0, p1, p2, field, button, scan, report, typed.current].forEach((el) => { if (el) sizes.observe(el); });
+    return () => sizes.disconnect();
+  }, []);
+  const cameras = geo && ctaCameras(geo, view.u, reduced);
+  const cameraStyle = (i: number) => {
+    const cam = cameras?.[i];
+    return cam ? css({ "--cx": cam.x.toFixed(1), "--cy": cam.y.toFixed(1), "--cz": cam.z.toFixed(4) }) : undefined;
+  };
   const at = `@${handle}`;
-  const tabs: [string, number][] = [["Links", view.tabs[0]], ["Images", view.tabs[1]], ["Sites", view.tabs[2]]];
+  const strip = view.opacity[2] > 0 ? pics("google_images", 4) : [];
   return (
     <div className="vo-steps" style={css(view.vars)}>
       <div ref={scr} className="vo-scr">
-        <div className="vo-step vo-sc-hero" style={css(view.so[0])}><div ref={pg0} className="vo-pg"><Header /><span className="vo-hero">
+        <div className="vo-step vo-sc-hero" style={css({ "--so": view.opacity[0] })}><div ref={pg0} className="vo-pg" style={cameraStyle(0)}><Header /><span className="vo-hero">
           <span className="vo-eyebrow">Leak removal for OnlyFans, Fansly and Patreon creators</span>
           <span className="vo-h1">Leaked content, taken down by a real person. <em>Me.</em></span>
           <span className="vo-lead">Software finds the links. I open every single one, make sure it&apos;s really yours, and file every takedown myself. Nothing goes out in your name until a human has checked it.</span>
-          <span ref={fld} className="vo-fld vo-mi"><span className="vo-pre">onlyfans.com/</span><span className="vo-mi-t">{view.typed}</span><span ref={car} className="vo-mi-c" /></span>
+          <span ref={fld} className="vo-fld vo-mi"><span className="vo-pre">onlyfans.com/</span><span ref={typed} className="vo-mi-t">{view.typed}</span><span ref={car} className="vo-mi-c" /></span>
           <span className="vo-fld"><span className="vo-pre">@</span><span className="vo-ph-t">Instagram or X (optional)</span></span>
           <span ref={btn} className="vo-mbtn"><Icon k="scan" />Scan now</span>
           <span className="vo-note">Free. No account. You see every link it finds.</span>
         </span></div></div>
-        <div className="vo-step vo-sc-scan" style={css(view.so[1])}><div ref={pg1} className="vo-pg"><Header /><span ref={card} className="vo-card">
+        <div className="vo-step vo-sc-scan" style={css({ "--so": view.opacity[1] })}><div ref={pg1} className="vo-pg" style={cameraStyle(1)}><Header /><span ref={card} className="vo-card">
           <span className="vo-kick">Free scan · OnlyFans</span><span className="vo-ttl-h vo-at">{at}</span>
           <span className="vo-hr" /><span className="vo-ms">{view.status}</span><span className="vo-mb"><i /></span>
           <span className="vo-sk"><span className="vo-sk-tabs"><b /><b /><b /></span>
             {[0, 1, 2, 3, 4].map((i) => <span key={i} className="vo-sk-row"><i /><b /></span>)}
             <span className="vo-sk-strip"><b /><span><i /><i /><i /><i /></span></span></span>
         </span></div></div>
-        <div className="vo-step vo-sc-rep" style={css(view.so[2])}><div ref={pg2} className="vo-pg"><Header /><span className="vo-card">
-          <span className="vo-kick">Free scan report · OnlyFans</span><span data-handle className="vo-ttl-h vo-at">{at}</span>
-          <span className="vo-head"><span ref={chip} data-found className="vo-chip vo-live vo-mc"><b className="vo-mc-n">{view.found}</b><span className="vo-mc-u">{foundWord(view.found)}</span></span>
-            <span className="vo-open">{OPEN_REPORT}</span></span>
-          <span className="vo-tabs2">{tabs.map(([label, n], i) => <span key={label} className={i ? undefined : "on"}>{label} <b>{n}</b></span>)}</span>
-          <span className="vo-rows">
-            {view.rows.map((r, i) => (
-              <span key={i} data-row className="vo-row" style={css(r.style)}><i className={`vo-th vo-th${i}`} />
-                <span className="vo-rt"><b className="vo-dom">{r.dom}</b><span className="vo-ttl">{r.title}</span></span>
-                <span className="vo-chip vo-live">{PILL_WORD[report?.rows[i]?.pill ?? ""] ?? "Live"}</span><i className="vo-go" /></span>
-            ))}
-          </span>
-          <span className="vo-more">+ {view.more} more in the full report</span>
-          <span className="vo-strip-h">What Google Images shows for <span className="vo-at">{at}</span></span>
-          <span className="vo-reveal">Reveal images</span>
-          <span className="vo-strip"><i className="vo-th0" /><i className="vo-th1" /><i className="vo-th2" /><i className="vo-th3" /></span>
-        </span></div></div>
+        <div className="vo-step vo-sc-rep" style={css({ "--so": view.opacity[2] })}><div ref={pg2} className="vo-pg" style={cameraStyle(2)}><Header />
+          <ScanReportCard {...view} handle={handle} chipPop={reduced ? 1 : view.chipPop} chipRef={chip}>
+            <span className="vo-strip-h">What Google Images shows for <span className="vo-at">{at}</span></span>
+            <span className="vo-reveal">Reveal images</span>
+            <span className="vo-strip">{[0, 1, 2, 3].map((i) => (
+              <Shot key={i} pic={strip[i]} ctx={ctx} className={`vo-th${i} relative h-[110px] w-[82px] shrink-0 overflow-hidden rounded-[10px]`} />
+            ))}</span>
+          </ScanReportCard></div></div>
       </div>
     </div>
   );
@@ -316,38 +310,48 @@ function Card({ id, view, className = "", children }: { id: string; view: CardVi
   return <div data-prefab={id} className={`vo-pf ${className}`} style={css(view.style)}>{children}</div>;
 }
 
-export function VideoScenes({ ctx, cues, t, stageW, name, handle, scenes, report, reduced }: {
-  ctx: Ctx; cues: Cue[]; t: number; stageW: number; name: string; handle: string; scenes: Scenes | null; report: ScanReport | null; reduced: boolean;
+export function VideoScenes({ ctx, cues, t, duration, stageW, name, handle, scenes, report, reduced }: {
+  ctx: Ctx; cues: Cue[]; t: number; duration: number; stageW: number; name: string; handle: string; scenes: Scenes | null; report: OfferReport | null; reduced: boolean;
 }) {
   const texts = useMemo(() => sceneTexts(name, handle, scenes, report), [name, handle, scenes, report]);
   const cards = useMemo(() => sceneCards(cues), [cues]);
-  const pics = useCallback<Pics>((kind, n, skip = 0) => scenePics(scenes, kind, n, skip), [scenes]);
-  const pill = cardView(PILL_CARD, t), sites = cardView(SITES_CARD, t), cta = cardView(CTA_CARD, t);
+  const pics = useCallback<Pics>((kind, n) => scenePics(scenes, kind, n), [scenes]);
+  const end = ctaCard(cues, duration);
+  const pill = cardView(PILL_CARD, t), sites = cardView(SITES_CARD, t), cta = cardView(end, t);
   const k = stageW / 2 / BOX_W;
+  const active = cards.flatMap((card, key) => {
+    const view = cardView(card, t);
+    return view ? [{ card, key, view }] : [];
+  });
   return (
-    <div data-overlay aria-hidden="true" className={`${styles.box} pointer-events-none absolute left-1/2 top-0 z-[3]`}
-      style={{ width: BOX_W, height: BOX_H, transform: `scale(${k.toFixed(4)})`, transformOrigin: "0 0" }}>
-      {cards.map((c, i) => {
-        const v = cardView(c, t), Body = PREFAB[c.id];
-        return v && <Card key={i} id={c.id} view={v} className={c.id === "google-images" ? "vo-gi" : ""}><Body x={texts} w={v.w} ctx={ctx} pics={pics} /></Card>;
-      })}
-      {sites && (() => {
-        const s = sitesView(t, texts.wall);
-        return (
-          <Card id="sites" view={sites} className="vo-sites">
-            <p className="vo-sites-h"><b className="vo-sites-n">{s.count}</b><span>sites</span></p>
-            <ul className="vo-sites-l">{s.items.map((it, i) => <li key={i} style={css(it.style)}><b>{it.name}</b><span>Removed</span></li>)}</ul>
+    <div data-overlay aria-hidden="true" className="pointer-events-none absolute inset-0 z-[3]">
+      {(sites || active.length > 0) && (
+        <span className="absolute right-2 top-2 z-10 rounded bg-bg-elev-1 px-1.5 text-[12px] text-muted">Example</span>
+      )}
+      <div className={`${styles.box} absolute left-1/2 top-0`}
+        style={{ width: BOX_W, height: BOX_H, transform: `scale(${k.toFixed(4)})`, transformOrigin: "0 0" }}>
+        {active.map(({ card, key, view }) => {
+          const Body = PREFAB[card.id];
+          return <Card key={key} id={card.id} view={view} className={card.id === "google-images" ? "vo-gi" : ""}><Body x={texts} w={view.w} ctx={ctx} pics={pics} /></Card>;
+        })}
+        {sites && (() => {
+          const s = sitesView(t, texts.wall);
+          return (
+            <Card id="sites" view={sites} className="vo-sites">
+              <p className="vo-sites-h"><b className="vo-sites-n">{s.count}</b><span>sites</span></p>
+              <ul className="vo-sites-l">{s.items.map((it, i) => <li key={i} style={css(it.style)}><b>{it.name}</b><span>Removed</span></li>)}</ul>
+            </Card>
+          );
+        })()}
+        {pill && (
+          <Card id="for" view={pill} className="vo-for"><p className="vo-cap"><GIco /><span className="vo-st">for</span><b>{texts.name}</b></p></Card>
+        )}
+        {cta && (
+          <Card id="cta-steps" view={cta} className="vo-cta">
+            <Cta view={ctaView(t, texts.handle, report, end.live, duration)} handle={texts.handle} reduced={reduced} pics={pics} ctx={ctx} />
           </Card>
-        );
-      })()}
-      {pill && (
-        <Card id="for" view={pill} className="vo-for"><p className="vo-cap"><GIco /><span className="vo-st">for</span><b>{texts.name}</b></p></Card>
-      )}
-      {cta && (
-        <Card id="cta-steps" view={cta} className="vo-cta">
-          <Cta view={ctaView(t, texts.handle, report)} handle={texts.handle} report={report} reduced={reduced} />
-        </Card>
-      )}
+        )}
+      </div>
     </div>
   );
 }

@@ -78,19 +78,71 @@ clickall.py clicks everything a user would take for clickable, on every page `ro
 and the four Built pages, at desktop 1440x900 and phone 390x844 (touch): `a`, `button`, `[role=button]`, `.btn`, checkboxes,
 radios, `select`, `[tabindex]` (not `-1`) and the outermost element with a `pointer` cursor, visible and reachable by the same
 `elementFromPoint` rule as render.py. A click is alive when within 600 ms the top or frame URL (fragment ignored) changes, the
-frame's visible elements or their boxes change, or a new page, file chooser or dialog opens (intercepted, not followed); else
-dead. Shared chrome is clicked once per viewport (signature: tag, classes, nearest landmark, label); controls inside a State's
-modal (`.cdk-overlay-container`, `.back-drop`, `[role=dialog]`, `.modal-*`) are clicked on every State. On Built pages it
-clicks only inside `main` and skips labels like delete/remove/send/post/pay/withdraw/sign out (`skipped-risky`). Labels go
-through `textKinds` like render.py's text; hits are written as `[redacted]`. Report to `.scratch/fansly-mirror-check/clickall/`
-(`report.json`, `report.md`); prints `clickables: N, alive: A, dead: D, skipped: S`. Exits 0 unless a request leaves
-localhost or the mirror sends a non-GET; `--strict-states` also fails on any dead control in a State's modal. `--jobs 4`
-browser processes, `--viewports desktop,phone`.
+frame's visible elements or their boxes change, or a new page, file chooser or dialog opens (intercepted, not followed);
+a link for the page already shown (its href path is the shown page and its query does not change creator) or Fansly's
+current mark with no link (`.tab-nav-item.selected`, `.tab-nav-item2.selected`, `.nav-bar-item.selected`,
+`[aria-current=page]`, `[aria-selected=true]`, the control itself and not a link or button inside it) is `alive` with
+`same_page: true`. Controls are collected once the same frame has come back for 800 ms; a frame evaluate that hits a
+detached frame or a null document finds the frame again, collects again, finds the control again by signature, label and
+order, and retries once (`gone` if it is no longer there, `error` if the retry fails, `no-frame` if no frame comes back).
+On desktop the pointer hovers the control and the control is probed again, so the click lands where the hovered page has
+it. A frame that detaches while a click settles is judged against the frame found again: a top navigation, new page or
+frame URL change is alive; anything else is a remount the click did not cause, and the click is run once more on the new
+frame. A row that took a retry carries `retried`. An unreachable row carries `why` (`hidden`, `zero-size`, `covered`)
+and, when covered, `covered_by` (`frame` or `top`, then the covering element's signature, or `offscreen`). On a State page,
+a control outside the State's layer (`a.oi-state-backdrop`, `.back-drop`, `.cdk-overlay-backdrop`, `.active-modal` or a
+modal) whose every probe point hits inside that layer (an offscreen point counts only when the frame's centre is inside
+it) is parent content: it is not a row, its own page clicks it, and `report.json` lists it under `behind`. Every row
+carries `dupes`, the same-identity controls on its page that the one click stood for.
+Shared chrome (a control inside `header`, `nav`, `footer`, `aside` or `[data-oi-nav]`, its row's `chrome` is true, and not
+in a State's modal) is clicked once per viewport; every other control once per page (signature: tag, up to four sorted classes, nearest modal or chrome
+landmark, label; built by `signature()`). On Built pages it clicks only inside `main` and skips labels like
+delete/remove/send/post/pay/withdraw/sign out (`skipped-risky`). A click with no reaction is `dead-broken` unless an entry in
+`INERT` matches it, then `inert-by-design` with the entry's `kind` and `reason`. An entry is `{"pages": glob or tuple of globs,
+"sig": exact signature, "label": exact label after redaction or None, "viewports": (...), "kind": "write" | "external" |
+"not-mirrored", "reason": the evidence in a few words}`; `pages: "*"` is only for a shared-chrome signature (matching page
+content raises), and shared chrome needs `pages: "*"` (it is claimed once per viewport, so a page-scoped entry raises). An Alive click stays `alive` even when an entry matches it; an entry that matched no Dead click
+on the pages and viewports swept is unused. Labels, signatures, `covered_by`, `why`, every failure line and every Inert label
+and reason go through `textKinds` like render.py's text; row and failure hits are written as `[redacted]`, an Inert hit fails
+the run. Report to `.scratch/fansly-mirror-check/clickall/`: `report.md` opens with the Dead-broken groups (viewport,
+signature, label, pages, count), then the Inert groups with kind and reason, then every row; `report.json` is `{"rows",
+"failures", "summary"}`, `summary.viewports[<vp>]` counting every result and `summary.unused_inert` listing unused entries and `summary.dead_broken_in_state_modals` counting Broken controls inside State modals.
+Prints `clickables: N, alive: A, dead-broken: B, inert-by-design: I, skipped: S` per viewport and in total, then
+`not counted: unreachable U, gone G, error E, no-frame F`, `unused inert entries: K` and `dead-broken in State modals: M`.
+Exits 0 unless a request leaves localhost, the mirror sends a non-GET or an Inert label or reason holds an identity;
+`--strict` also fails on B, E, F, G or K above 0 (the zero-Broken gate); `--strict-states` also fails on M above 0 (controls
+inside a State's modal: `.cdk-overlay-container`, `.back-drop`, `[role=dialog]`, `.modal-*`). `--jobs 4` browser
+processes, `--viewports desktop,phone`, `--pages <glob>` limits the run to matching page keys.
 
     nice -n 10 venv/bin/python scripts/fansly-mirror-check/clickall.py --capture $X --plan $X/mirror_plan.json --strict-states
 
 The derived fixture's `messages/thread/state-edit-profile` is Fansly's Edit profile popup shape (`div.btn` Cancel and Save in
 `.modal-footer`, an icon-only `i.fa-xmark` in `.modal-header`), so `--strict-states` there proves the generator wires them.
+
+closers.py is the Closer proof: every Closer on every State page `routableFanslyPages()` lists returns to its parent, at
+desktop and phone (clickall.py's `VIEWPORTS`, one signed-in tab each). A Closer is every `a.oi-state-backdrop` plus every
+`a.oi-state-link` not labelled `Open` whose href path is the State's parent or whose `aria-label` is `Close` or `Toggle`; a
+label-found Closer pointing anywhere else is a `wrong target` and is not clicked. For each Closer and each of `--repeat N`
+rounds (default 1) it loads the State URL with `?creator=fa1` directly (a Repeat load from round 2 on, wherever the last round
+left the tab), probes it with `mocks.reach`, clicks (desktop) or taps (phone) the probe point and waits for the top URL to be
+the parent with `?creator=fa1` and the parent's frame loaded; each round re-finds the Closer by signature on the fresh load. A
+round is `unreachable` only when the probe finds no point; a missing frame, a vanished Closer or a failed click is `not closed`.
+Signatures are clickall.py's `signature()` without the landmark
+(`backdrop` for a backdrop), `#2`, `#3` for repeats on one State. Prints only State keys, generator-made `/fansly-manager/`
+and `/fansly-mirror/pages/` paths (any other path prints as `(other path)`) and signatures: `FAIL: <vp> <state> <sig>: not closed (top <path>, frame <path>)`,
+`FAIL: <vp> <state> <sig>: wrong target <path>`, `FAIL: <vp> <state>: no reachable Closer`, `FAIL: <vp> <state>: no Closer checked`, `repeat <vp> <state> <sig>: <closed>/<N>`
+(N > 1), `closers <vp>: closed C/R reachable, unreachable U, States S`, `closers: closed C/R (<viewports run, joined by +>)`,
+`requests: n logged, a aborted`. Writes `closers.json` (per Closer: `viewport, state, sig, result, top, frame,
+default_prevented, href_has_creator, frame_ready_state, top_before, top_after`, result `closed | not-closed | unreachable |
+wrong-target`, paths and click-time diagnostics from the last round, null when no click reached the Closer) and `requests.json` (the Relay log) to `--out`
+(default `.scratch/fansly-mirror-check/closers`). Exits 0 only when at least one State was checked, every State had a Closer checked (no frame or a check error prints
+`FAIL: <vp> <state>: no Closer checked`), every reachable Closer closed on every round, none has a wrong target, a request was logged and the Relay recorded no
+failure; a State whose Closers are all unreachable prints its line but does not fail the run (the phone Home States sit under the page's own overlay). `--only <key>[,...]`
+limits the States, `--viewports desktop,phone`, `--hold-ms N` holds the Relay's `/users/me` replies N ms, `--shots` opens each
+`--only` State (default `profile/state-edit`) from its parent's opener and closes it by its `fa-xmark` Closer (else the first
+`Close`), screenshotting `<vp>-<key, / as __>-1-open.png` and `-2-closed.png` only after each landing is checked.
+
+    nice -n 10 venv/bin/python scripts/fansly-mirror-check/closers.py --only profile/state-edit --repeat 3
 
 Negative controls, each a switch that must make its run fail (`...` = render.py's `--capture`/`--plan`):
 
@@ -100,6 +152,7 @@ Negative controls, each a switch that must make its run fail (`...` = render.py'
     render.py ... --plant-name         # <p>velvet<span hidden>x</span>moth</p> (the fixture creator)
     navigate.py --frame-flag-off       # a mirror iframe left mounted on the flag-off panel
     dark.py --force-light-paint        # the frame's dark boot script disabled
+    closers.py --viewports desktop --only profile/state-edit --plant-dead-closer   # the Edit profile X's href served as "#": exits 1 on "FAIL: desktop profile/state-edit i.…fa-xmark…: wrong target"
 
 `derive_fixture.py --sibling-cycle` adds two thread States opened only from each other; render.py on a mirror generated from it
 must fail both. The derived thread's `hover-visible` opener uses Fansly's real pattern: shown only under a `.hover-zone` class

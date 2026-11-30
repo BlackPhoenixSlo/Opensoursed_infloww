@@ -402,6 +402,8 @@ async def _list_rows(aid: str) -> list[tuple]:
 class _FanslyListRemove(_Fansly):
     def _request(self, method, path, *_a, json_body=None, **_k):
         self.calls.append((method, path, json_body))
+        if (method, path) == ("GET", "/lists/account"):
+            return [{"id": "702"}]
         if (method, path) == ("POST", "/lists/remove"):
             return None
         return super()._request(method, path)
@@ -418,7 +420,7 @@ async def case_fansly_smart_list_sync_deletes_the_tombstone_and_leaves_the_refus
     finally:
         _restore()
     assert (r["deleted"], r["ok"], r["refused_rows"]) == (1, 0, [active]), r
-    assert fake.calls == [("POST", "/lists/remove", {"listId": "702"})], fake.calls
+    assert fake.calls == [("GET", "/lists/account", None), ("POST", "/lists/remove", {"listId": "702"})], fake.calls
     assert await _list_rows(aid) == [row for row in before if row[0] == active], (before, await _list_rows(aid))
 
 

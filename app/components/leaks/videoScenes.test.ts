@@ -2,16 +2,16 @@ import { describe, expect, it } from "vitest";
 
 import type { Cue, Scenes } from "./popupOverlay";
 import {
-  BURST_PIECES, CTA_CARD, CTA_DOMS, CTA_TABS, PILL_CARD, SITES_CARD, WALL, cardView, ctaU, ctaView, rolled, sceneCards, sceneTexts, sitesView,
+  CTA_AT, CTA_DOMS, CTA_TABS, PILL_CARD, SITES_CARD, WALL, cardView, ctaCard, ctaU, ctaView, rolled, sceneCards, sceneTexts, sitesView,
 } from "./videoScenes";
-import type { ScanReport } from "./videoStage";
+import type { OfferReport } from "./videoStage";
 
 const CUES: Cue[] = [
   { t_s: 10, kind: "google" }, { t_s: 14.81, kind: "google_images" }, { t_s: 17.96, kind: "x" },
   { t_s: 21.47, kind: "forum" }, { t_s: 24.88, kind: "mega" }, { t_s: 34.77, kind: "end" },
 ];
-const REPORT: ScanReport = {
-  links: 40, images: 6, sites: 9,
+const REPORT: OfferReport = {
+  links: 40, partial: false, images: 6, sites: 9,
   rows: [{ site: "www.Leaks.test", title: "ava set", pill: "live" }, { site: "dump.test", title: "ava pack", pill: "cached" }],
 };
 const NO_SCENES: Scenes = { google: [], google_images: [], mega: [], forum: [], x: [] };
@@ -65,8 +65,10 @@ describe("cardView", () => {
     expect(cardView(SITES_CARD, 34.61)).toBeNull();
     expect(cardView(PILL_CARD, 1)).not.toBeNull();
     expect(cardView(PILL_CARD, 2.01)).toBeNull();
-    expect(cardView(CTA_CARD, 34.7)).toBeNull();
-    expect(cardView(CTA_CARD, 60)!.style["--o"]).toBe("1.000");
+    expect(cardView(ctaCard([], 60), 34.7)).toBeNull();
+    expect(cardView(ctaCard([], 60), 60)!.style["--o"]).toBe("1.000");
+    const duration = 42;
+    expect(cardView(ctaCard([{ kind: "end", t_s: duration }], duration), duration)?.style["--o"]).toBe("1.000");
   });
 });
 
@@ -102,34 +104,34 @@ describe("cta", () => {
   it.each([
     [30, 0], [34.77, 0], [39.77, 5], [44.42, 9.65], [46.77, 9.65], [49.77, 0], [51.77, 2],
   ] as const)("ctaU(%s) = %s", (t, u) => {
-    expect(ctaU(t)).toBeCloseTo(u, 6);
+    expect(ctaU(t, CTA_AT, Infinity)).toBeCloseTo(u, 6);
   });
 
   it("types the handle, then reports", () => {
-    expect(ctaView(34.77 + 1.4, "ava", null).typed).toBe("");
-    expect(ctaView(34.77 + 3.2, "ava", null).typed).toBe("ava");
-    const done = ctaView(34.77 + 9.65, "ava", null);
+    expect(ctaView(34.77 + 1.4, "ava", null, CTA_AT, Infinity).typed).toBe("");
+    expect(ctaView(34.77 + 3.2, "ava", null, CTA_AT, Infinity).typed).toBe("ava");
+    const done = ctaView(34.77 + 9.65, "ava", null, CTA_AT, Infinity);
     expect(done.status).toBe("Done: 9 of 9 steps");
     expect(done.found).toBe(CTA_TABS[0]);
-    expect(done.rows.map((r) => r.dom)).toEqual(CTA_DOMS);
+    expect(done.rows.map((r) => r.site)).toEqual(CTA_DOMS);
     expect(done.rows[2].title).toBe("Search results for ava");
     expect(done.more).toBe(CTA_TABS[0] - 5);
   });
 
   it("uses her report when there is one", () => {
-    const v = ctaView(34.77 + 9.65, "ava", REPORT);
+    const v = ctaView(34.77 + 9.65, "ava", REPORT, CTA_AT, Infinity);
     expect(v.tabs).toEqual([40, 6, 9]);
     expect(v.found).toBe(40);
-    expect(v.rows.map((r) => [r.dom, r.title])).toEqual([["www.Leaks.test", "ava set"], ["dump.test", "ava pack"]]);
+    expect(v.rows.map((r) => [r.site, r.title])).toEqual([["www.Leaks.test", "ava set"], ["dump.test", "ava pack"]]);
     expect(v.more).toBe(38);
   });
 });
 
 describe("sceneTexts", () => {
   it("falls back to the page's generic text", () => {
-    const x = sceneTexts("Ava Rae", "", null, null);
+    const x = sceneTexts("Ava Rae", "avarae", null, null);
     expect(x).toMatchObject({
-      name: "Ava Rae", site: `onlyfans.com/${x.handle}`, rdTitle: "Ava Rae full pack, link in comments", xL1: "Ava Rae leaked",
+      name: "Ava Rae", site: "onlyfans.com/avarae", rdTitle: "Ava Rae full pack, link in comments", xL1: "Ava Rae leaked",
       xL2: "Ava Rae onlyfans", megaTitle: "Ava Rae – pack", wall: WALL,
     });
     expect(x.serp.map((f) => f.site)).toEqual(["leak-mirror.example", "free-galleries.example", "pirate-tube.example", "forum-dump.example"]);
@@ -148,9 +150,4 @@ describe("sceneTexts", () => {
     expect(x.wall.slice(0, 3)).toEqual(["dump.test", "leaks.test", "board.test"]);
     expect(x.wall).toHaveLength(WALL.length);
   });
-});
-
-it("burst rounds every third piece", () => {
-  expect(BURST_PIECES).toHaveLength(12);
-  expect(BURST_PIECES.filter((p) => p.borderRadius === "50%")).toHaveLength(4);
 });

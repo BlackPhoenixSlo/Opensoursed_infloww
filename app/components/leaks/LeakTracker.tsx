@@ -90,7 +90,7 @@ export function AllModels({ accountId, names, onPick, onPreview, previews, count
   const cells = stripCells(tally, week, "all");
   return (
     <div className="flex min-w-0 flex-col gap-4">
-      {previews ? <PreviewStrip accountId={accountId} names={names} onOpen={onPreview} fallback={cells && <LeakStrip cells={cells} />} />
+      {previews ? <PreviewStrip key={accountId ?? "all"} accountId={accountId} names={names} onOpen={onPreview} fallback={cells && <LeakStrip cells={cells} />} />
         : cells && <LeakStrip cells={cells} />}
       <section aria-label="All Models">
         {all.isPending ? <TableSkeleton rows={4} />
@@ -203,7 +203,7 @@ export function LeakTracker() {
         </IfButton>
       }
       creators={{ accounts, notes, chips, value: shown?.id ?? null, onChange: choose, badges: rosterBadges(rows),
-        all: { pick: () => choose(null), variant: "chips" } }}
+        phoneChips: true, all: { pick: () => choose(null), variant: "row" } }}
     >
       {down && <p role="status" className="mb-4 text-[14px] text-muted">{down}</p>}
       {disclaimer && <LeakDisclaimer previews={data.previews} onClose={closeDisclaimer} />}

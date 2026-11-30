@@ -1,24 +1,13 @@
 import { act, renderHook } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { pumpDelay, PUMP_FAST_MS, PUMP_MS, shownLine, uniqueBy, usePump } from "./leakPump";
+import { PUMP_MS, uniqueBy, usePump } from "./leakPump";
 
 describe("leakPump", () => {
-  it.each<[number, number]>([[1, PUMP_MS], [40, PUMP_MS], [41, PUMP_FAST_MS], [500, PUMP_FAST_MS]])("pumpDelay %i -> %i", (left, want) => {
-    expect(pumpDelay(left)).toBe(want);
-  });
-
-  it("beat is at most half a second", () => {
-    expect(PUMP_MS).toBeLessThanOrEqual(500);
-  });
-
   it("uniqueBy keeps first of each key in order", () => {
     expect(uniqueBy(["a1", "b1", "a2", "c1", "b2"], (s) => s[0])).toEqual(["a1", "b1", "c1"]);
   });
 
-  it("shownLine", () => {
-    expect(shownLine(20)).toBe("20 shown");
-  });
 });
 
 describe("usePump", () => {

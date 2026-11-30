@@ -8,7 +8,7 @@ from typing import NamedTuple
 
 import platforms
 from of_client import OFClient
-from side_effect_gate import refusal
+from side_effect_gate import UI_HELD_LIVE_CHECKS, refusal
 
 TABLE = Path(__file__).resolve().parents[2] / "app" / "lib" / "platform.ts"
 
@@ -30,7 +30,11 @@ CAP_METHODS: dict[str, tuple[str, ...]] = {
     "native_welcome": ("my_settings",),
 }
 APP_ONLY = frozenset({"rich_text", "filter_tips", "filter_priority", "filter_folders"})
-HELD_DARK: dict[str, dict[str, str]] = {"fansly": {"mass_message": "composer Live check (02g, ticket 103) not run"}}
+HELD_DARK = {
+    p.key: {cap: "UI Live check" for cap, methods in CAP_METHODS.items()
+            if UI_HELD_LIVE_CHECKS.intersection(methods)}
+    for p in platforms.ALL if p.backend is not None
+}
 assert not set(CAP_METHODS) & APP_ONLY
 
 _CAPS = re.compile(r"export const CAPABILITIES = \[(.*?)\] as const", re.S)

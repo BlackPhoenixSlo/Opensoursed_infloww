@@ -65,6 +65,7 @@ afterEach(() => {
   nav.replace.mockClear();
   window.history.replaceState(null, "", "/");
   vi.unstubAllGlobals();
+  vi.useRealTimers();
 });
 
 const SRC = "/fansly-mirror/pages/home/index.html";
@@ -282,6 +283,21 @@ describe("FanslyMirrorFrame", () => {
     const { click } = mount("fb");
     expect(click("/fansly-mirror/static/x.css").defaultPrevented).toBe(false);
     expect(nav.push).not.toHaveBeenCalled();
+  });
+
+  it("a Closer clicked on the next document before its load event still moves the app, keeping the picked creator", () => {
+    vi.useFakeTimers({ toFake: ["requestAnimationFrame", "cancelAnimationFrame"] });
+    nav.search = "creator=fb";
+    renderWithProviders(<FanslyMirrorFrame src={SRC} title="Homepage: Home" />);
+    const frame = screen.getByTitle("Homepage: Home") as HTMLIFrameElement;
+    const next = new DOMParser().parseFromString('<body><i class="fa-xmark"><a class="oi-state-link" href="/fansly-manager/profile" aria-label="Close"></a></i></body>', "text/html");
+    Object.defineProperty(next, "readyState", { value: "interactive" });
+    Object.defineProperty(frame, "contentDocument", { get: () => next, configurable: true });
+    act(() => { vi.advanceTimersToNextFrame(); });
+    const ev = new MouseEvent("click", { bubbles: true, cancelable: true, button: 0 });
+    next.querySelector("a")!.dispatchEvent(ev);
+    expect(ev.defaultPrevented).toBe(true);
+    expect(nav.push).toHaveBeenCalledWith("/fansly-manager/profile?creator=fb");
   });
 
   it("a creator switch remounts the frame", () => {

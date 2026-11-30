@@ -61,10 +61,6 @@ def boot_check() -> None:
 _front: contextvars.ContextVar[bool] = contextvars.ContextVar("oi_cell_front", default=False)
 
 
-def legacy() -> bool:
-    return bool(os.environ.get("OI_LEGACY_CELL")) and not os.environ.get("OI_CELL_MAP")
-
-
 def front() -> bool:
     return _front.get()
 

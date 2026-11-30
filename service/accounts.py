@@ -233,12 +233,13 @@ def account_ids() -> frozenset[str]:
         st = ACCOUNTS_DIR.stat()
     except FileNotFoundError:
         return frozenset()
+    now = time.time_ns()
     stamp = (st.st_dev, st.st_ino, st.st_mtime_ns, st.st_ctime_ns)
     cached = _IDS_CACHE
     if cached is not None and cached[0] == stamp:
         return cached[1]
     ids = frozenset(d.name for d in ACCOUNTS_DIR.iterdir() if d.is_dir())
-    _IDS_CACHE = (stamp, ids) if time.time_ns() - st.st_mtime_ns >= _RACY_NS else None
+    _IDS_CACHE = (stamp, ids) if now - st.st_mtime_ns >= _RACY_NS else None
     return ids
 
 

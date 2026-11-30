@@ -1,17 +1,17 @@
 "use client";
 
-import { useRef, useState, type Ref } from "react";
-import { Eye, EyeOff, Play } from "lucide-react";
+import { useRef, useState } from "react";
+import { Play } from "lucide-react";
 
 import { useMediaQuery } from "@/hooks/useMediaQuery";
 import { cn } from "@/lib/utils";
 
-import { favicon, isRevealed, tabTiles, type GoogleAction, type GoogleState } from "./leakGoogle";
+import { favicon, isRevealed, type GoogleAction, type GoogleState } from "./leakGoogle";
 import { Pill } from "./LeakList";
-import { previewTiles, tileLabel, tilesLabel, type Tile } from "./leakPreview";
-import { Carousel, ThumbImage, useThumb, useVerdicts } from "./LeakPreviewTiles";
-import { LAND, shownLine, uniqueBy, usePump } from "./leakPump";
-import { crumbs, rowSnippet, serpRows, siteName, videoMeta, videoRows } from "./leakSerp";
+import { tileLabel, tilesLabel, type Tile } from "./leakPreview";
+import { Carousel, FlipButton, ThumbImage, useThumb, useVerdicts } from "./LeakPreviewTiles";
+import { LAND, shownLine, usePump } from "./leakPump";
+import { crumbs, rowSnippet, serpRows, siteName, videoMeta } from "./leakSerp";
 import type { Leak } from "./leakView";
 
 type Shared = { state: GoogleState; dispatch: (a: GoogleAction) => void; scopeAccountId: string | null };
@@ -26,18 +26,6 @@ export function Favicon({ site }: { site: string }) {
 }
 
 const ext = { target: "_blank", rel: "noopener noreferrer nofollow" } as const;
-
-function FlipButton({ view, title, onFlip, className, ref }: {
-  view: { pressed: boolean; label: string }; title: string; onFlip: () => void; className?: string; ref?: Ref<HTMLButtonElement>;
-}) {
-  return (
-    <button ref={ref} type="button" aria-pressed={view.pressed} aria-label={`${view.label} preview: ${title}`} onClick={onFlip}
-      className={cn("absolute inline-flex h-[26px] items-center gap-1.5 rounded-[13px] bg-black/60 px-2.5 text-[12px] text-white hover:bg-black/75", className)}>
-      {view.pressed ? <EyeOff className="h-3.5 w-3.5" aria-hidden /> : <Eye className="h-3.5 w-3.5" aria-hidden />}
-      {view.label}
-    </button>
-  );
-}
 
 function Cite({ site, url }: { site: string; url: string }) {
   return (
@@ -55,8 +43,8 @@ export function SerpAll({ name, tiles, leaks, now, tz, state, dispatch, scopeAcc
   name: string; tiles: Tile[]; leaks: Leak[]; now: Date; tz: string;
 }) {
   const verdict = useVerdicts();
-  const photos = tabTiles(tiles, "images").filter((t) => verdict(t.key) !== "other");
-  const rows = serpRows(leaks);
+  const photos = tiles.filter((t) => verdict(t.key) !== "other");
+  const rows = serpRows(leaks, new Set(photos.map((photo) => photo.leakId)));
   return (
     <>
       {photos.length > 0 && (
@@ -121,18 +109,17 @@ function MasonryTile({ tile, revealed, scopeAccountId, onFlip }: {
 }
 
 export function SerpImages({ name, tiles, more, state, dispatch, scopeAccountId }: Shared & { name: string; tiles: Tile[]; more: boolean }) {
-  const photos = uniqueBy(tabTiles(tiles, "images"), (t) => t.key);
   const reduced = useMediaQuery("(prefers-reduced-motion: reduce)");
-  const shown = usePump(photos.length, reduced);
-  if (!photos.length) return more ? null : <p className="mt-4 text-[14px] text-[var(--gp-dim)]">No image results for this Creator yet.</p>;
+  const shown = usePump(tiles.length, reduced);
+  if (!tiles.length) return more ? null : <p className="mt-4 text-[14px] text-[var(--gp-dim)]">No image results for this Creator yet.</p>;
   return (
     <>
       <p className="mt-3 flex gap-3 text-[12px] text-[var(--gp-dim)]">
-        <span className="min-w-0 flex-1">{tilesLabel(photos)}</span>
+        <span className="min-w-0 flex-1">{tilesLabel(tiles)}</span>
         <span role="status" className="shrink-0 tabular-nums">{shownLine(shown)}</span>
       </p>
       <ul aria-label={`${name} Google previews`} className="mt-3 columns-2 gap-3 sm:columns-3 md:columns-4 xl:columns-5">
-        {photos.slice(0, shown).map((t) => (
+        {tiles.slice(0, shown).map((t) => (
           <MasonryTile key={t.key} tile={t} revealed={isRevealed(state, t.key)} scopeAccountId={scopeAccountId}
             onFlip={() => dispatch({ type: "flip", key: t.key })} />
         ))}
@@ -153,15 +140,15 @@ function VideoThumb({ tile, revealed, scopeAccountId, onFlip }: {
   );
 }
 
-export function SerpVideos({ name, leaks, creatorId, now, tz, state, dispatch, scopeAccountId }: Shared & {
-  name: string; leaks: Leak[]; creatorId: string; now: Date; tz: string;
+export function SerpVideos({ name, rows, tiles, more, now, tz, state, dispatch, scopeAccountId }: Shared & {
+  name: string; rows: Leak[]; tiles: Tile[]; more: boolean; now: Date; tz: string;
 }) {
-  const rows = videoRows(leaks);
-  if (!rows.length) return <p className="mt-4 text-[14px] text-[var(--gp-dim)]">No video results for this Creator yet.</p>;
+  if (!rows.length) return more ? null : <p className="mt-4 text-[14px] text-[var(--gp-dim)]">No video results for this Creator yet.</p>;
+  const byId = new Map(tiles.map((t) => [t.leakId, t]));
   return (
     <ol aria-label={`${name} video results`} className="mt-5 flex max-w-[760px] flex-col gap-6">
       {rows.map((l) => {
-        const tile = previewTiles([l], creatorId, now, tz)[0];
+        const tile = byId.get(l.leak_id);
         return (
           <li key={l.leak_id} data-serp-video={l.leak_id} className="min-w-0">
             <a href={l.url} {...ext} tabIndex={-1} className="block min-w-0"><Cite site={l.leak_site} url={l.url} /></a>

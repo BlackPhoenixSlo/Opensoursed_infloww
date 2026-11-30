@@ -4,7 +4,6 @@ import { useState } from "react";
 import { PauseCircle, TriangleAlert } from "lucide-react";
 
 import { AccountAvatarPicture, type AvatarAccount } from "@/components/ui/AccountAvatarPicture";
-import { TableSkeleton } from "@/components/ui/Skeleton";
 import { EmptyState, IfButton } from "@/components/ui/infloww";
 import { cn } from "@/lib/utils";
 
@@ -12,9 +11,9 @@ import { DeleteWatch } from "./DeleteWatch";
 import { IdentityForm, type IdentityStart } from "./IdentityForm";
 import { laneAlert } from "./leakCoverage";
 import { LeakCoverageSection } from "./LeakCoverageSection";
-import { LeakCreatorViews, type LeakViewMode } from "./LeakCreatorViews";
+import { LeakCreatorViews } from "./LeakCreatorViews";
 import { useRefreshCheck } from "./leakRead";
-import { listCounts, loadedLeaks, moreOnServer } from "./leakTable";
+import { listCounts, loadedLeaks, moreOnServer, type LeakViewMode } from "./leakTable";
 import { RefreshButton } from "./RefreshButton";
 import { numberLine, numberLineShown } from "./leakHero";
 import { showRemovalArea } from "./removalOffer";
@@ -71,7 +70,9 @@ export function LeakCreator({ creatorId, scopeAccountId, name, account, canWrite
   const { watch, checking, expired, queued } = useRefreshCheck(creatorId, scopeAccountId);
   const [editing, setEditing] = useState<false | "identity" | "aliases">(false);
 
-  if (watch.isPending) return <TableSkeleton rows={3} />;
+  if (watch.isPending) {
+    return <LeakCreatorViews {...{ creatorId, scopeAccountId, name, previews, view, onView, watch }} counts={null} leakCount={null} />;
+  }
   const w = watch.data?.pages[0];
   if (!w) return <EmptyState kind="error" className="mt-24" text={`Couldn't load ${name}.`} onRetry={() => void watch.refetch()} />;
   const lastChecked = latestChecked(w.last_checked_at, rosterRow?.last_checked_at);

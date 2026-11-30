@@ -2,10 +2,13 @@ import { beforeToday, isNewToday, mapCounts, NOT_CHECKED, pillTotal, type Count,
 
 export type LeakKind = "Image set" | "Video" | "Folder" | "Channel" | "Page";
 
+export const isVideoLeak = (leak: Pick<Leak, "preview" | "page_kind">): boolean =>
+  leak.preview?.vertical === "videos" || leak.page_kind === "video";
+
 export function leakKind(leak: Pick<Leak, "kind" | "preview" | "page_kind">): LeakKind {
   if (leak.kind === "mega") return "Folder";
   if (leak.kind === "telegram") return "Channel";
-  if (leak.preview?.vertical === "videos" || leak.page_kind === "video") return "Video";
+  if (isVideoLeak(leak)) return "Video";
   if (leak.preview?.vertical === "images" || leak.kind === "media") return "Image set";
   return "Page";
 }
@@ -13,6 +16,15 @@ export function leakKind(leak: Pick<Leak, "kind" | "preview" | "page_kind">): Le
 export type LeakViewMode = "list" | "google" | "mega";
 
 export const viewMode = (raw: string | null): LeakViewMode => (raw === "list" || raw === "mega" ? raw : "google");
+
+export function leakTabs({ previews, megaCount, more, asked }: {
+  previews: boolean; megaCount: number; more: boolean; asked: LeakViewMode;
+}): { tabs: LeakViewMode[]; view: LeakViewMode } {
+  const tabs: LeakViewMode[] = ["list"];
+  if (previews) tabs.push("google");
+  if (megaCount > 0 || more || asked === "mega") tabs.push("mega");
+  return { tabs, view: tabs.includes(asked) ? asked : previews ? "google" : "list" };
+}
 
 export const megaLeaks = (leaks: Leak[]): Leak[] => leaks.filter((l) => l.kind === "mega");
 

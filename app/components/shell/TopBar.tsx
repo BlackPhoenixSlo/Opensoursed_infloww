@@ -68,7 +68,7 @@ export default function TopBar({
 
   return (
     <div className="sticky top-0 z-30 bg-chrome flow-root">
-      <header className="h-[52px] flex items-center gap-2 sm:gap-4 px-3 in-data-[shell=mac]:pl-[84px]">
+      <header data-window-drag className="h-[52px] flex items-center gap-2 sm:gap-4 px-3 in-data-[shell=mac]:pl-[84px]">
         <SidebarToggle
           onToggleSidebar={onToggleSidebar}
           sidebarExpanded={sidebarExpanded}

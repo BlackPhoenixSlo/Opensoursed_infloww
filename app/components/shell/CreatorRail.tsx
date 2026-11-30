@@ -14,6 +14,7 @@ export type CreatorPick = {
   value: string | null;
   onChange: (accountId: string) => void;
   all?: Omit<AllPick, "on">;
+  phoneChips?: boolean;
   watchers?: WatcherAccount[];
   notes?: Record<string, string>;
   chips?: Record<string, string>;
@@ -22,12 +23,10 @@ export type CreatorPick = {
 
 export type CreatorBadge = { count: number; label: string; dot?: "info" | "pink" };
 
-function CreatorChips({ accounts, value, onChange, all, badges, chips }: Pick<CreatorPick, "accounts" | "value" | "onChange" | "badges" | "chips"> & {
-  all: Omit<AllPick, "on">;
-}) {
+function CreatorChips({ accounts, value, onChange, all, badges, chips }: Pick<CreatorPick, "accounts" | "value" | "onChange" | "all" | "badges" | "chips">) {
   return (
     <div role="group" aria-label="Creators" className="flex gap-2 overflow-x-auto px-4 py-2 [scrollbar-width:none]">
-      <AllModelsPill label={all.label || "All creators"} on={value === null} pick={all.pick} className="h-9" testId="creator-chip-all" />
+      {all && <AllModelsPill label="All creators" on={value === null} pick={all.pick} className="h-9" testId="creator-chip-all" />}
       {accounts.map((a) => {
         const name = a.nickname || a.id;
         const b = badges?.[a.id];
@@ -59,7 +58,7 @@ export function CreatorRail({ creators, top = "48px", className, children }: {
   className?: string;
   children: ReactNode;
 }) {
-  const { accounts, value, onChange, all, watchers, notes, chips, badges } = creators;
+  const { accounts, value, onChange, all, phoneChips, watchers, notes, chips, badges } = creators;
   return (
     <div className="flex min-h-0 min-w-0 flex-1 md:flex-initial md:h-[calc(var(--vvh)-var(--shell-top))]" style={{ ["--shell-top" as string]: `calc(var(--chrome-top) + ${top})` }}>
       <CreatorColumn
@@ -73,14 +72,14 @@ export function CreatorRail({ creators, top = "48px", className, children }: {
         className="md:flex w-[260px] border-r border-border"
       />
       <div className="flex min-h-0 min-w-0 flex-1 flex-col">
-        {accounts.length > 0 && all?.variant === "chips" && (
+        {accounts.length > 0 && phoneChips && (
           <div className="border-b border-border md:hidden">
             <CreatorChips accounts={accounts} value={value} onChange={onChange} all={all} badges={badges} chips={chips} />
           </div>
         )}
-        {accounts.length > 0 && all?.variant !== "chips" && (
+        {accounts.length > 0 && !phoneChips && (
           <div className="border-b border-border px-4 py-2 md:hidden">
-            <IfCreatorSelect accounts={accounts} value={value} onChange={onChange} onAll={all?.pick} allLabel={all?.label} watchers={watchers} chips={chips} />
+            <IfCreatorSelect accounts={accounts} value={value} onChange={onChange} onAll={all?.pick} watchers={watchers} chips={chips} />
           </div>
         )}
         <div className={cn("min-h-0 min-w-0 flex-1 md:overflow-y-auto", className)}>{children}</div>

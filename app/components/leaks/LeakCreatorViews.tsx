@@ -1,28 +1,25 @@
 "use client";
 
-import { useEffect, useId, useRef, type RefObject } from "react";
+import { useEffect, useId, useRef, type RefObject, type ReactNode } from "react";
 import { Folder, Image as ImageIcon } from "lucide-react";
 
 import { TableSkeleton } from "@/components/ui/Skeleton";
-import { EmptyState, IfCard } from "@/components/ui/infloww";
-import { useSfw } from "@/hooks/useBlurMode";
+import { IfCard } from "@/components/ui/infloww";
 import { cn } from "@/lib/utils";
 
-import { GoogleBody } from "./LeakGoogleView";
-import { tabCount } from "./leakGoogle";
+import { GoogleView } from "./LeakGoogleView";
+import { imageTiles, tabCount } from "./leakGoogle";
 import { LeakCard, LeakPages } from "./LeakList";
 import { useGoogleState } from "./LeakPreviewTiles";
 import { previewTiles } from "./leakPreview";
 import { useGoogleLeaks, type useRefreshCheck } from "./leakRead";
 import { seedQuery } from "./leakSerp";
 import { LeakMegaList } from "./LeakMega";
-import { loadedLeaks, megaLeaks, moreOnServer, type LeakViewMode } from "./leakTable";
+import { leakTabs, loadedLeaks, megaLeaks, moreOnServer, type LeakViewMode } from "./leakTable";
 import { viewerZone, type ListCounts } from "./leakView";
 
-export type { LeakViewMode };
-
-function ViewTabs({ id, view, onView, leaks, google, mega, refocusRef }: {
-  id: string; view: LeakViewMode; onView: (v: LeakViewMode) => void; leaks: string | null; google: string | null; mega: string | null;
+function ViewTabs({ id, view, onView, tabs, counts, refocusRef }: {
+  id: string; view: LeakViewMode; onView: (v: LeakViewMode) => void; tabs: LeakViewMode[]; counts: Record<LeakViewMode, string | null>;
   refocusRef: RefObject<boolean>;
 }) {
   const refs = useRef<Record<LeakViewMode, HTMLButtonElement | null>>({ list: null, google: null, mega: null });
@@ -36,31 +33,32 @@ function ViewTabs({ id, view, onView, leaks, google, mega, refocusRef }: {
     refocusRef.current = true;
     onView(next);
   };
-  const tabs: { value: LeakViewMode; label: string; count: string | null }[] = [
-    { value: "list", label: "Leaks", count: leaks }, { value: "google", label: "Google", count: google },
-    ...(mega ? [{ value: "mega" as const, label: "Mega", count: mega }] : []),
-  ];
-  const modes = tabs.map((t) => t.value);
+  const labels: Record<LeakViewMode, { label: string; icon?: ReactNode }> = {
+    list: { label: "Leaks" },
+    google: { label: "Google", icon: <ImageIcon className="h-4 w-4" aria-hidden /> },
+    mega: { label: "Mega", icon: <Folder className="h-4 w-4" aria-hidden /> },
+  };
   const onKey = (e: React.KeyboardEvent) => {
     if (e.key !== "ArrowLeft" && e.key !== "ArrowRight") return;
     e.preventDefault();
     const step = e.key === "ArrowRight" ? 1 : -1;
-    go(modes[(modes.indexOf(view) + step + modes.length) % modes.length]);
+    go(tabs[(tabs.indexOf(view) + step + tabs.length) % tabs.length]);
   };
   return (
     <div role="tablist" aria-label="Leak view" onKeyDown={onKey} className="-mt-2 flex gap-6">
-      {tabs.map((t) => {
-        const on = view === t.value;
+      {tabs.map((tab) => {
+        const { label, icon } = labels[tab];
+        const count = counts[tab];
+        const on = view === tab;
         return (
-          <button key={t.value} ref={(el) => { refs.current[t.value] = el; }} type="button" role="tab" aria-selected={on} tabIndex={on ? 0 : -1}
-            id={`${id}-${t.value}`} aria-controls={`${id}-panel`}
-            onClick={() => go(t.value)}
+          <button key={tab} ref={(el) => { refs.current[tab] = el; }} type="button" role="tab" aria-selected={on} tabIndex={on ? 0 : -1}
+            id={`${id}-${tab}`} aria-controls={`${id}-panel`}
+            onClick={() => go(tab)}
             className={cn("inline-flex h-11 items-center gap-2 border-b-2 text-[16px] font-medium",
               on ? "border-accent text-fg" : "border-transparent text-fg-dim hover:text-fg")}>
-            {t.value === "google" && <ImageIcon className="h-4 w-4" aria-hidden />}
-            {t.value === "mega" && <Folder className="h-4 w-4" aria-hidden />}
-            {t.label}
-            {t.count !== null && <span className="text-[12px] font-normal tabular-nums text-muted">{t.count}</span>}
+            {icon}
+            {label}
+            {count !== null && <span className="text-[12px] font-normal tabular-nums text-muted">{count}</span>}
           </button>
         );
       })}
@@ -79,30 +77,33 @@ export function LeakCreatorViews({ creatorId, scopeAccountId, name, previews, vi
   counts: ListCounts | null;
   leakCount: string | null;
 }) {
-  const google = useGoogleLeaks(creatorId, scopeAccountId, previews);
-  const [sfwOn] = useSfw();
-  const [state, dispatch] = useGoogleState(seedQuery(watch.data?.pages[0]?.identity ?? null, name), sfwOn);
+  const pending = watch.isPending;
+  const listed = loadedLeaks(watch.data?.pages);
+  const mega = megaLeaks(listed ?? []);
+  const more = moreOnServer(watch.data?.pages);
+  const { tabs, view } = leakTabs({ previews, megaCount: mega.length, more, asked });
+  const skeleton = pending && view !== "mega";
+  const google = useGoogleLeaks(creatorId, scopeAccountId, previews && !skeleton);
+  const [state, dispatch] = useGoogleState(seedQuery(watch.data?.pages[0]?.identity ?? null, name));
   const refocusRef = useRef(false);
   const id = useId();
-  if (!previews) return <LeakCard label={`${name} Leaks`} query={watch} counts={counts} />;
   const now = new Date();
   const tz = viewerZone();
+  if (skeleton) return <TableSkeleton rows={3} />;
+  if (tabs.length === 1) return <LeakCard label={`${name} Leaks`} query={watch} counts={counts} />;
   const loaded = loadedLeaks(google.data?.pages);
-  const listed = loadedLeaks(watch.data?.pages);
   const tiles = loaded ? previewTiles(loaded, creatorId, now, tz) : [];
-  const googleCount = loaded ? tabCount(tiles.length, google.hasNextPage) : null;
-  const mega = listed ? megaLeaks(listed) : null;
-  const megaCount = mega?.length ? tabCount(mega.length, moreOnServer(watch.data?.pages)) : null;
-  const view = asked === "mega" && !megaCount ? "google" : asked;
-  const head = <ViewTabs id={id} view={view} onView={onView} leaks={leakCount} google={googleCount} mega={megaCount} refocusRef={refocusRef} />;
+  const googleCount = loaded ? tabCount(imageTiles(tiles).length, moreOnServer(google.data?.pages)) : null;
+  const head = <ViewTabs id={id} view={view} onView={onView} tabs={tabs} refocusRef={refocusRef}
+    counts={{ list: leakCount, google: googleCount, mega: listed ? tabCount(mega.length, more) : null }} />;
   const panel = { id: `${id}-panel`, role: "tabpanel", "aria-labelledby": `${id}-${view}` };
   if (view === "list") return <LeakCard label={`${name} Leaks`} head={head} panel={panel} query={watch} counts={counts} />;
   if (view === "mega") return (
     <IfCard aria-label={`${name} Mega`} className="max-md:px-4">
       {head}
       <div {...panel}>
-        {watch.isPending ? <div className="mt-3"><TableSkeleton rows={2} /></div>
-          : <LeakPages query={watch} render={(all) => <LeakMegaList name={name} leaks={megaLeaks(all)} now={now} tz={tz} />} />}
+        {pending ? <div className="mt-3"><TableSkeleton rows={2} /></div>
+          : <LeakPages query={watch} render={() => <LeakMegaList name={name} leaks={mega} now={now} tz={tz} />} />}
       </div>
     </IfCard>
   );
@@ -110,13 +111,7 @@ export function LeakCreatorViews({ creatorId, scopeAccountId, name, previews, vi
     <IfCard aria-label={`${name} Google`} className="max-md:px-4">
       {head}
       <div {...panel}>
-        {google.isPending ? <div className="mt-3"><TableSkeleton rows={2} /></div>
-          : google.data ? (
-            <LeakPages query={state.tab === "images" ? google : watch} render={() => (
-              <GoogleBody name={name} creatorId={creatorId} tiles={tiles} leaks={listed ?? []} more={moreOnServer(google.data?.pages)}
-                now={now} tz={tz} state={state} dispatch={dispatch} scopeAccountId={scopeAccountId} />
-            )} />
-          ) : <EmptyState kind="error" className="mt-12" text="Couldn't load the Google previews." onRetry={() => void google.refetch()} />}
+        <GoogleView {...{ name, creatorId, now, tz, state, dispatch, scopeAccountId, google, watch }} />
       </div>
     </IfCard>
   );

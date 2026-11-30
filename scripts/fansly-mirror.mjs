@@ -192,7 +192,9 @@ function buildPage(dom, ctx, base, wires, page) {
   }
   const taken = wires.filter(([, cls]) => cls !== "oi-state-backdrop").map(([el]) => el);
   const go = (p) => linkOf(p.replace("{username}", ctx.username));
-  addWires([...wires, ...menuWires(doc, { page, here: hrefOf(page.section, page.sub), go, taken, missed: ctx.unwired })]);
+  const parent = page.parentKey && ctx.pages.get(page.parentKey);
+  const here = hrefOf(page.section, page.sub);
+  addWires([...wires, ...menuWires(doc, { page, here, shown: parent ? hrefOf(parent.section, parent.sub) : here, go, taken, missed: ctx.unwired })]);
   openDropdowns(doc);
   scrubTree(doc, ctx);
   const canvases = chartPlaceholders(doc);
@@ -449,7 +451,7 @@ function main() {
     wires.set(dom, w.state);
     states.push({ doc: dom.window.document, parent: parentKey, opener: entry.opener, href: hrefOf(section, sub), wires: w.state });
   }
-  siblingWires(states);
+  siblingWires(states, { pages, doms: domOf, wires });
   const creatorNames = [creator.username, creator.displayName, creator.accountId].map((v) => v.toLowerCase());
   let rails = 0;
   for (const { key, dom } of parsed) {

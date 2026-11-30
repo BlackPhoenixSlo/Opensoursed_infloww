@@ -132,8 +132,19 @@ def case_block_with_or_without_a_grant_reads_empty_ignore_then_posts_flags_2_onc
         assert shim.calls == [READ, BLOCK], (grant, shim.calls)
 
 
+def case_block_accepts_observed_populated_state_and_skips_a_duplicate_post():
+    for ignored, expected in ((OTHER, [READ, BLOCK]), (PROOF, [READ])):
+        shim = _Shim({"ignoring": [{"ignoredId": ignored, "ignoreFlags": 2}], "accounts": []})
+        with _grant(None), _client(shim):
+            r = _block(FANSLY_AID)
+        assert r.status_code == 200 and r.json() == {"success": True}, (ignored, r.text)
+        assert shim.calls == expected, (ignored, shim.calls)
+
+
 def case_block_on_an_unknown_block_state_raises_with_no_post():
-    for label, ignore in (("populated", {"ignoring": [{"ignoredId": OTHER, "ignoreFlags": 2}], "accounts": []}),
+    for label, ignore in (("unexpected flags", {"ignoring": [{"ignoredId": OTHER, "ignoreFlags": 1}], "accounts": []}),
+                          ("numeric id", {"ignoring": [{"ignoredId": int(OTHER), "ignoreFlags": 2}], "accounts": []}),
+                          ("float flags", {"ignoring": [{"ignoredId": OTHER, "ignoreFlags": 2.0}], "accounts": []}),
                           ("an extra key", {**EMPTY, "x": 1}), ("a list", [])):
         shim = _Shim(ignore)
         with _grant(None), _client(shim):

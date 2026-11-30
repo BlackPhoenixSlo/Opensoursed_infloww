@@ -9,11 +9,12 @@ export type Focus = [x: number, y: number, scale: number];
 export type Box = { x: number; y: number; w: number; h: number };
 export type IntroGeo = { W: number; H: number; pgW: number; pgH: number; card: Box; chip: Box };
 export type Camera = { x: number; y: number; z: number };
-export type ScanRow = { site: string; title: string; pill: string };
-export type ScanReport = { links: number; images: number; sites: number; rows: ScanRow[] };
-export type IntroView = {
+export type ScanRow = { site: string; title: string; pill: "live" | "cached" };
+export type OfferReport = { links: number | null; images: number; sites: number; rows: ScanRow[]; partial: boolean };
+export type ReportCounts = { found: number | null; tabs: [number | null, number, number]; partial: boolean; more: number };
+export type IntroView = ReportCounts & {
   opacity: number; x: number; y: number; scale: number; u: number;
-  found: number; chipPop: number; rows: number[]; more: number;
+  chipPop: number; rows: number[];
   build: { opacity: number; scale: number; bar: number };
 };
 
@@ -36,8 +37,6 @@ export const ease = (x: number) => (x < 0.5 ? 4 * x * x * x : 1 - (-2 * x + 2) *
 export const back = (x: number) => { const c = 1.2, d = x - 1; return 1 + (c + 1) * d ** 3 + c * d * d; };
 export const pop = (a: number) => (a < 0.6 ? 0.6 + 0.48 * (1 - (1 - a / 0.6) ** 2) : 1.08 - 0.08 * ease((a - 0.6) / 0.4));
 export const bump = (k: number) => (k > 0 && k < 1 ? Math.sin(Math.PI * k) : 0);
-
-export const slug = (n: string) => n.toLowerCase().replace(/[^\p{L}\p{N}._]/gu, "") || "creator";
 
 export const takeMatches = (duration: number) => Math.abs(duration - TAKE.duration) <= TAKE_SLACK;
 
@@ -97,7 +96,7 @@ export function introWindow(cues: Cue[] | null): [number, number] | null {
 
 export const foundWord = (n: number) => (n === 1 ? " link found" : " links found");
 
-export function introView(cues: Cue[] | null, t: number, report: ScanReport, reduced: boolean): IntroView | null {
+export function introView(cues: Cue[] | null, t: number, report: OfferReport, reduced: boolean): IntroView | null {
   const win = introWindow(cues);
   if (!win || t < win[0] || t >= win[1]) return null;
   const [live, out] = win;
@@ -112,10 +111,12 @@ export function introView(cues: Cue[] | null, t: number, report: ScanReport, red
     y: reduced ? 0 : b * b * 110,
     scale: reduced ? 1 : pop(a),
     u,
-    found: Math.round(report.links * roll),
+    found: report.links === null ? null : Math.round(report.links * roll),
+    tabs: [report.links, report.images, report.sites],
+    partial: report.partial,
     chipPop: reduced ? 1 : 1 + 0.2 * bump((u - ROLL[1]) / 0.3),
     rows: Array.from({ length: shown }, (_, i) => (reduced ? 1 : clamp((u - 1.85 - i * 0.08) / 0.2))),
-    more: Math.max(0, report.links - shown),
+    more: report.links === null ? 0 : Math.max(0, report.links - shown),
     build: { opacity: clamp(s / 0.25), scale: reduced ? 1 : 0.85 + 0.15 * back(clamp(s / 0.35)), bar: clamp(s / BUILD_BAR) },
   };
 }

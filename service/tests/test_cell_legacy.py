@@ -31,7 +31,7 @@ def _port() -> int:
         return s.getsockname()[1]
 
 
-def _boot(root: Path, sid: str, extra: dict, port: int):
+def _boot(root: Path, sid: str, extra: dict, port: int, service: Path = SERVICE):
     work = root / sid
     (work / "home").mkdir(parents=True, exist_ok=True)
     db = work / "relay.db"
@@ -42,7 +42,7 @@ def _boot(root: Path, sid: str, extra: dict, port: int):
            "ADMIN_PASSWORD": "cell-legacy-admin", "VAPID_KEY_FILE": str(work / "vapid.pem"), **extra}
     log = open(work / "relay.log", "ab")
     return subprocess.Popen(["nice", "-n", "10", sys.executable, "-m", "uvicorn", "server:app", "--host", "127.0.0.1",
-                             "--port", str(port)], cwd=SERVICE, env={k: v for k, v in env.items() if v != ""} | {"SHARE_TOKEN": env["SHARE_TOKEN"]},
+                             "--port", str(port)], cwd=service, env={k: v for k, v in env.items() if v != ""} | {"SHARE_TOKEN": env["SHARE_TOKEN"]},
                             stdout=log, stderr=subprocess.STDOUT), log
 
 
@@ -62,6 +62,19 @@ def _ask_h(port: int, method: str, path: str, headers: dict | None = None, body:
     data = json.dumps(body).encode() if body is not None else None
     req = urllib.request.Request(f"http://127.0.0.1:{port}{path}", data=data, method=method,
                                  headers={**({"Content-Type": "application/json"} if data else {}), **(headers or {})})
+    try:
+        with urllib.request.urlopen(req, timeout=40) as r:
+            return r.status, r.headers, r.read()
+    except urllib.error.HTTPError as e:
+        return e.code, e.headers, e.read()
+
+
+def _form(port: int, path: str, headers: dict, fields: dict):
+    boundary = "cell-legacy-boundary"
+    data = "".join(f'--{boundary}\r\nContent-Disposition: form-data; name="{k}"\r\n\r\n{v}\r\n'
+                   for k, v in fields.items()) + f"--{boundary}--\r\n"
+    req = urllib.request.Request(f"http://127.0.0.1:{port}{path}", data=data.encode(), method="POST",
+                                 headers={"Content-Type": f"multipart/form-data; boundary={boundary}", **headers})
     try:
         with urllib.request.urlopen(req, timeout=40) as r:
             return r.status, r.headers, r.read()
@@ -129,23 +142,35 @@ def _stop(proc, log) -> None:
 
 @contextlib.contextmanager
 def _pair():
-    with tempfile.TemporaryDirectory() as t:
+    from deploy.fleet.tests.cells_read_only import LoopProxy, bind_proxy, seed_session
+    from deploy.fleet.tests.env_unset_check import head_tree
+    from slop.lib.of_wire import FakeOF
+
+    with tempfile.TemporaryDirectory() as t, contextlib.ExitStack() as stack:
         root = Path(t)
+        head_tree(root)
+        service = root / "service"
+        fake = stack.enter_context(FakeOF(latency_s=0.0))
+        proxy = LoopProxy()
+        stack.callback(proxy.close)
+        bind_proxy(service, proxy, NOVA_A)
+        seed_session(service, NOVA_A)
         placement = _placement(root)
         pub = actor_token.new_key(root / "keys")
         ports = {"s00": _port(), "s01": _port()}
         procs = {}
         try:
-            procs["s00"] = _boot(root, "s00", _legacy_env(pub), ports["s00"])
+            procs["s00"] = _boot(root, "s00", _legacy_env(pub, OF_API_ORIGIN=fake.origin), ports["s00"], service)
             _live(procs["s00"][0], ports["s00"], root / "s00/relay.log")
             seed = _seed(ports["s00"], str(root / "s00/relay.db"))
             (root / "s01").mkdir()
             _backup(str(root / "s00/relay.db"), str(root / "s01/relay.db"))
             procs["s01"] = _boot(root, "s01", {
                 "OI_CELL_MAP": str(placement), "OI_CELL_ID": "s01", "OI_CELL_ROLE": "control", "OI_EPOCH": "1", "OI_CELL_ACTOR_KEY_FILE": str(root / "keys/actor_ed25519.pem"),
-                "OI_CELL_COPY_KEYS": f"s02:{hashlib.sha256(b'unused-copy-key-0123456789').hexdigest()}"}, ports["s01"])
+                "OI_CELL_COPY_KEYS": f"s02:{hashlib.sha256(b'unused-copy-key-0123456789').hexdigest()}",
+                "OF_API_ORIGIN": fake.origin}, ports["s01"], service)
             _live(procs["s01"][0], ports["s01"], root / "s01/relay.log")
-            yield ports, root, seed
+            yield ports, root, seed, fake
         finally:
             for p, log in procs.values():
                 _stop(p, log)
@@ -178,12 +203,17 @@ def _recent(port: int, account: str | None, headers: dict):
 
 
 def case_old_relay_answers_as_legacy_cell_only_through_the_front_door() -> None:
-    with _pair() as (port, root, seed):
+    with _pair() as (port, root, seed, fake):
         old, ctl = port["s00"], port["s01"]
         session = _jar(chatterly_session=seed["session"])
         assert _recent(old, NOVA_A, session)[0] == 200, "direct agency-site session read must stay as main"
         assert _recent(old, CANARY, session)[0] == 200, "direct reads are not narrowed to OI_ACCOUNTS"
 
+        st, _h, raw = _ask_h(old, "POST", "/admin/owner-tokens", session, {"name": "legacy-test"})
+        assert st == 200, (st, raw[:300])
+        bearer = {"Authorization": "Bearer " + json.loads(raw)["token"]}
+        st, h, raw = _ask_h(old, "GET", f"/admin/chats/recent?account_id={NOVA_A}", {**FRONT, **bearer})
+        assert (st, _err(raw), h["cache-control"]) == (401, "actor_missing", "no-store")
         tok = _renew(ctl, {"chatterly_session": seed["session"]})
         assert _recent(old, NOVA_A, {**FRONT, **session}) == (401, "actor_missing"), \
             "front door must not honour the Control host's session cookie on the old relay"
@@ -192,7 +222,7 @@ def case_old_relay_answers_as_legacy_cell_only_through_the_front_door() -> None:
         assert _recent(old, CANARY, {**FRONT, **_jar(oi_actor=tok)}) == (409, "not_owner")
         assert _recent(old, NOVA_A, {"X-Cell-Expect": "s00.2", **_jar(oi_actor=tok)}) == (409, "not_owner")
         st, got = _recent(old, None, {**FRONT, **_jar(oi_actor=tok)})
-        assert st == 200 and got["partial"] == sorted([f"onlyfans:{NOVA_A}", f"onlyfans:{NOVA_B}"]), got
+        assert st == 200 and got["partial"] == [f"onlyfans:{NOVA_B}"], got
         st, _h, raw = _ask_h(old, "GET", "/admin/accounts", {**FRONT, **_jar(oi_actor=tok)})
         assert st == 200, (st, raw[:300])
         assert {a["id"] for a in json.loads(raw)["accounts"]} <= {NOVA_A, NOVA_B}, raw[:400]
@@ -211,7 +241,126 @@ def case_old_relay_answers_as_legacy_cell_only_through_the_front_door() -> None:
         got = json.loads(raw)
         assert st == 200 and got["cells"] == ["s00", "s02"], (st, raw[:300])
         assert {(a["account_id"], a["cell"]) for a in got["accounts"]} == {(NOVA_A, "s00"), (CANARY, "s02")}, got
-        assert _recent(old, NOVA_A, _jar(chatterly_chatter_session=seed["chatter"]))[0] == 200, "direct chatter as main"
+        assert _recent(old, CANARY, _jar(chatterly_chatter_session=seed["chatter"]))[0] == 200, "direct chatter as main"
+        st, _h, raw = _ask_h(ctl, "PUT", f"/admin/chatters/{seed['chatter_id']}/account-access",
+                             session, {"account_ids": [CANARY]})
+        assert st == 200, (st, raw[:300])
+        renewed = _renew(ctl, {"chatterly_chatter_session": seed["chatter"]})
+        assert _recent(old, NOVA_A, {**FRONT, **_jar(oi_actor=renewed)})[0] == 403
+
+        import send_ops
+        for suffix, kind, body in (("", "composer", {"text": "test"}), (
+                "/scheduled", "native_schedule", {"text": "test", "scheduled_date": "2030-01-01T00:00:00Z"})):
+            path = f"/api/of/v2/chats/42/messages{suffix}?account_id={NOVA_A}"
+            headers = {**FRONT, **_jar(oi_actor=tok)}
+            st, _h, raw = _ask_h(old, "POST", path, headers, body)
+            assert (st, _err(raw)) == (409, "no_anchor"), (kind, st, raw[:300])
+
+            anchor = "legacy-retry"
+            op = send_ops.op_id("onlyfans", NOVA_A, kind, "42", anchor)
+            with contextlib.closing(sqlite3.connect(root / "s00/relay.db", timeout=30)) as db, db:
+                db.execute(send_ops.DDL)
+                db.execute("INSERT INTO send_ops (account, op_id, kind, target, digest, state, created_at, updated_at)"
+                           " VALUES (?, ?, ?, '42', 'other-body', 'sent', 'now', 'now')", (NOVA_A, op, kind))
+            st, _h, raw = _ask_h(old, "POST", path, {**headers, "X-Op-Id": anchor}, body)
+            assert (st, _err(raw)) == (409, "op_conflict"), (kind, st, raw[:300])
+
+        path = f"/api/of/v2/messages/queue?account_id={NOVA_A}"
+        body = {"text": "test", "user_ids": [42]}
+        st, _h, raw = _ask_h(old, "POST", path, headers, body)
+        assert (st, _err(raw)) == (409, "no_anchor"), (st, raw[:300])
+
+        mass_op = send_ops.op_id("onlyfans", NOVA_A, "manual_mass_send", "mass", anchor)
+        headers = {**headers, "X-Op-Id": anchor}
+        st, _h, first = _ask_h(old, "POST", path, headers, body)
+        assert st == 200, (st, first[:300])
+        st, _h, again = _ask_h(old, "POST", path, headers, body)
+        assert st == 200 and again == first, (st, again[:300])
+        with contextlib.closing(sqlite3.connect(root / "s00/relay.db", timeout=30)) as db:
+            rows = db.execute("SELECT state, attempts FROM send_ops WHERE account=? AND op_id=?",
+                              (NOVA_A, mass_op)).fetchall()
+        assert rows == [("sent", 1)], rows
+        assert sum(c["route"] == "POST /api2/v2/messages/queue" for c in fake.calls) == 1, fake.calls
+
+        def publish(h, method, u, uid, route, raw):
+            if method != "PUT" or not u.path.startswith("/api2/v2/schedules/"):
+                return False
+            h._record(uid, route, 200, {"success": True})
+            return True
+        fake.extra_routes.append(publish)
+        path = f"/api/of/v2/schedules/43/publish?account_id={NOVA_A}"
+        for _ in range(2):
+            st, _h, raw = _ask_h(old, "PUT", path, {**FRONT, **_jar(oi_actor=tok)})
+            assert st == 200 and json.loads(raw) == {"success": True}, (st, raw[:300])
+        assert sum(c["path"] == "/api2/v2/schedules/43/publish" for c in fake.calls) == 1, fake.calls
+
+        vault = f"/api/of/v2/vault/upload/batch?account_id={NOVA_A}"
+        before = len(fake.calls)
+        st, _h, raw = _form(old, vault, {**FRONT, **_jar(oi_actor=tok)}, {"fan_username": "u42", "fan_id": "42"})
+        assert (st, _err(raw)) == (409, "no_anchor"), (st, raw[:300])
+        assert len(fake.calls) == before, fake.calls[before:]
+        st, _h, raw = _form(old, vault, {**FRONT, **_jar(oi_actor=tok)}, {})
+        assert (st, _err(raw)) == (400, "no files and no drive links"), (st, raw[:300])
+        for run_id, fan in ((f"{NOVA_A}-20261130T120000-aaaaaa", 42), (f"{NOVA_A}-20261130T120000-bbbbbb", None)):
+            (root / "service/vault_spool" / run_id).mkdir(parents=True)
+            (root / "service/vault_spool" / run_id / "run.json").write_text(
+                json.dumps({"run_id": run_id, "account_id": NOVA_A, "status": "running", "fan_id": fan}))
+            st, _h, raw = _form(old, f"/api/of/v2/vault/upload/batch/append?account_id={NOVA_A}",
+                                {**FRONT, **_jar(oi_actor=tok)}, {"run_id": run_id, "last": "true"})
+            got = (st, _err(raw)) if fan else (st, json.loads(raw)["closed"])
+            assert got == ((409, "no_anchor") if fan else (200, False)), (fan, st, raw[:300])
+
+        sched = f"/api/of/v2/scheduled-sends?account_id={NOVA_A}"
+        for _ in range(2):
+            st, _h, raw = _ask_h(old, "POST", sched, {**FRONT, **_jar(oi_actor=tok), "X-Op-Id": "near-1"},
+                                 {"fan_id": 42, "run_at": "2030-01-01T00:00:00Z", "text": "test"})
+            assert (st, _err(raw)) == (409, "no_anchor"), (st, raw[:300])
+        with contextlib.closing(sqlite3.connect(root / "s00/relay.db", timeout=30)) as db:
+            jobs = db.execute("SELECT COUNT(*) FROM scheduled_jobs WHERE kind='scheduled_send'").fetchone()[0]
+        assert jobs == 0, jobs
+
+        publish_op = send_ops.op_id("onlyfans", NOVA_A, "publish_now", "42", "42")
+        with contextlib.closing(sqlite3.connect(root / "s00/relay.db", timeout=30)) as db, db:
+            db.execute("INSERT INTO send_ops (account, op_id, kind, target, digest, state, result, created_at, updated_at)"
+                       " VALUES (?, ?, 'publish_now', '42', ?, 'sent', ?, 'now', 'now')",
+                       (NOVA_A, publish_op, send_ops.digest({"schedule_id": "42"}), '{"success":true}'))
+        path = f"/api/of/v2/schedules/42/publish?account_id={NOVA_A}"
+        st, _h, raw = _ask_h(old, "PUT", path, {**FRONT, **_jar(oi_actor=tok)})
+        assert st == 200 and json.loads(raw) == {"success": True}, (st, raw[:300])
+
+        placement = root / "placement.json"
+        missing = placement.with_suffix(".absent")
+        placement.rename(missing)
+        try:
+            chatter_headers = _jar(chatterly_chatter_session=seed["chatter"])
+            for invalid in (None, "[]", '{"accounts":{"onlyfans:42":[]},"cells":{}}'):
+                if invalid is not None:
+                    placement.write_text(invalid)
+                for method, path in (("POST", "/auth/actor"), ("GET", "/auth/cells")):
+                    st, _h, raw = _ask_h(ctl, method, path, chatter_headers)
+                    assert (st, _err(raw)) == (503, "placement_unreadable"), (invalid, path, st, raw[:300])
+        finally:
+            missing.replace(placement)
+
+        with contextlib.closing(sqlite3.connect(root / "s01/relay.db", timeout=30)) as db, db:
+            db.execute("DELETE FROM user_accounts WHERE user_id=? AND account_id=?", (seed["owner"], NOVA_B))
+        cut = _renew(ctl, {"chatterly_session": seed["session"]})
+        assert _recent(old, NOVA_A, {**FRONT, **_jar(oi_actor=cut)})[0] == 200
+        assert _recent(old, NOVA_B, {**FRONT, **_jar(oi_actor=cut)})[0] == 403, "grant revoked on Control stays live"
+
+        key = root / "keys/actor_ed25519.pem"
+        from cryptography.hazmat.primitives.serialization import load_pem_private_key
+        from unittest.mock import patch
+        with patch.object(actor_token, "_agency", "acme"), patch.object(
+                actor_token, "_private", load_pem_private_key(key.read_bytes(), password=None)):
+            expires = int(time.time()) + 5
+            short = actor_token.mint("user", seed["owner"], ggen=0, until=expires)
+        req = urllib.request.Request(f"http://127.0.0.1:{old}/events?lease=1",
+                                     headers={**FRONT, **_jar(oi_actor=short)})
+        with urllib.request.urlopen(req, timeout=10) as stream:
+            assert stream.status == 200
+            assert b"connected" in stream.read()
+        assert time.time() >= expires
 
 
 def _refuses(env: dict, why: str) -> None:

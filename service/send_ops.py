@@ -308,8 +308,19 @@ def surely_unsent(e: BaseException) -> bool:
     return pre_wire(e) or not _may_have_sent(e)
 
 
-def anchor(request, *, ledger: bool = False) -> str | None:
-    return request.headers.get("x-op-id") if ledger or cells() else None
+def legacy_front() -> bool:
+    if not os.environ.get("OI_LEGACY_CELL"):
+        return False
+    from cell_mode import front
+    return front()
+
+
+def anchor(request, kind: str, *, ledger: bool = False) -> str | None:
+    front = legacy_front()
+    value = request.headers.get("x-op-id") if ledger or front or cells() else None
+    if front and kind in MANUAL and not value:
+        raise SendRefused(409, "no_anchor")
+    return value
 
 
 def part(headers) -> int:
@@ -383,7 +394,7 @@ class Claim:
 def begin(platform: str, account: str, op: str, kind: str, target: str, dig: str,
           *, ledger: bool = False) -> Claim | Sent:
     account, target = str(account), str(target)
-    epoch = None if ledger and not cells() else _owner_epoch(platform, account)
+    epoch = None if not cells() and (ledger or kind in MANUAL and legacy_front()) else _owner_epoch(platform, account)
     _capable(account, kind)
     check_permit()
     if (replay := _claim(platform, account, op, kind, target, dig, epoch)) is not None:
@@ -415,13 +426,6 @@ def reconciled(account: str, kind: str, target: str, anchor: str) -> bool:
         return db.execute(
             "SELECT 1 FROM send_ops WHERE account=? AND op_id=? AND state='resolved_sent'",
             (account, op)).fetchone() is not None
-
-
-def recorded_mass_schedule(account: str, queue_id: str) -> bool:
-    with contextlib.closing(_connect()) as db:
-        return db.execute(
-            "SELECT 1 FROM send_ops WHERE account=? AND kind='manual_mass_schedule' AND state='sent'"
-            " AND upstream_id=? LIMIT 1", (account, queue_id)).fetchone() is not None
 
 
 _MASS_KINDS = sorted(MANUAL_MASS | {"mass_job", "mass_premade"})

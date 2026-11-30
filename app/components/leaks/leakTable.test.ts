@@ -5,7 +5,7 @@ import { describe, expect, it } from "vitest";
 
 import {
   chips, filterCount, foundCount, footer, INITIAL_VIEW, PHONE_LIMIT, leakKind, listCounts, listView, loadedLeaks, matches, megaLeaks, siteParts, viewMode,
-  type LeakFilter,
+  leakTabs, type LeakFilter, type LeakViewMode,
 } from "./leakTable";
 import { firstSeen, isNewToday, lastChecked, stripCells, type Leak, type LeakCounts, type ListCounts } from "./leakView";
 
@@ -264,4 +264,15 @@ describe("lastChecked", () => {
   ] as [Pick<Leak, "pill" | "last_probe_at">, unknown][])("%j", (leak, want) => {
     expect(lastChecked(leak, NOW, "UTC")).toEqual(want);
   });
+});
+
+it.each<[LeakViewMode, boolean, number, boolean, LeakViewMode[], LeakViewMode]>([
+  ["mega", true, 1, false, ["list", "google", "mega"], "mega"],
+  ["mega", false, 0, true, ["list", "mega"], "mega"],
+  ["mega", true, 0, false, ["list", "google", "mega"], "mega"],
+  ["mega", false, 0, false, ["list", "mega"], "mega"],
+  ["google", false, 1, false, ["list", "mega"], "list"],
+  ["list", true, 0, false, ["list", "google"], "list"],
+])("picks tabs and view for %s, previews %s, Mega count %s, more %s", (asked, previews, megaCount, more, tabs, view) => {
+  expect(leakTabs({ previews, megaCount, more, asked })).toEqual({ tabs, view });
 });

@@ -3,11 +3,11 @@ import { afterEach, describe, expect, it } from "vitest";
 import { golden } from "@/app/creators/leaks/leakPageHarness";
 
 import {
-  createThumbQueue, MIXED_LABEL, PREVIEW_LABEL, SITE_LABEL, STRIP_MAX, tileLabel, tilesLabel, previewTiles, stepTile, stripTiles, thumbSrc, thumbState, TILE_START, tileReducer, tileView,
+  bestFirst, createThumbQueue, MIXED_LABEL, PREVIEW_LABEL, SITE_LABEL, STRIP_MAX, tileLabel, tilesLabel, previewTiles, stepTile, stripTiles, visibleStripTiles, thumbSrc, thumbState, TILE_START, tileReducer, tileView,
   type ThumbState, type TileAction, type TileState,
 } from "./leakPreview";
 import type { Verdict } from "./leakPerson";
-import type { Leak } from "./leakView";
+import type { Leak, LeakPill } from "./leakView";
 
 const CREATOR_LEAKS: Leak[] = golden("creator_leaks").leaks;
 const MEDIA = CREATOR_LEAKS.find((l) => l.preview)!;
@@ -47,6 +47,14 @@ describe("thumbState", () => {
 });
 
 describe("previewTiles", () => {
+  it("does not claim leak-site previews are visible on Google", () => {
+    const [tile] = previewTiles([media("site", "2026-11-27T00:00:00Z", undefined, {
+      pill: "not_checked", preview: { vertical: "site", seen_at: "2026-11-27T00:00:00Z" },
+    })], "acc-a", NOW, TZ);
+    expect(tile).toMatchObject({ pill: "not_checked", pillTip: undefined });
+  });
+
+
   it("keeps only Leaks with a preview, newest seen_at first, then first_seen_at", () => {
     const leaks = [
       media("a", "2026-11-25T00:00:00Z"),
@@ -98,7 +106,8 @@ describe("stripTiles", () => {
   it("caps at 24, newest seen_at first, each naming its Creator", () => {
     const rows = Array.from({ length: 30 }, (_, i) =>
       media(`m${i}`, new Date(Date.UTC(2026, 9, 1 + i)).toISOString(), undefined, { account_id: i % 2 ? "acc-c" : "acc-a" }));
-    const tiles = stripTiles(rows, names, NOW, TZ);
+    const unknown = () => "unknown" as const;
+    const tiles = visibleStripTiles(stripTiles(rows, names, NOW, TZ, unknown), unknown, new Set());
     expect(tiles).toHaveLength(STRIP_MAX);
     expect(STRIP_MAX).toBe(24);
     expect(tiles.map((t) => t.leakId)).toEqual(Array.from({ length: 24 }, (_, i) => `m${29 - i}`));
@@ -114,14 +123,14 @@ describe("stripTiles", () => {
       media("c1", day(9), undefined, { account_id: "acc-c" }),
       media("d0", day(5), undefined, { account_id: "acc-d" }),
     ];
-    expect(stripTiles(rows, three, NOW, TZ).map((t) => t.leakId)).toEqual(["a5", "c0", "d0", "a4", "c1", "a3", "a2", "a1", "a0"]);
+    expect(stripTiles(rows, three, NOW, TZ, () => "unknown").map((t) => t.leakId)).toEqual(["a5", "c0", "d0", "a4", "c1", "a3", "a2", "a1", "a0"]);
   });
 
   it("the rotation stops at STRIP_MAX mid-round", () => {
     const many = Object.fromEntries(Array.from({ length: 10 }, (_, i) => [`acc-${i}`, `Creator ${i}`]));
     const rows = Array.from({ length: 10 }, (_, c) => Array.from({ length: 5 }, (_, n) =>
       media(`c${c}n${n}`, new Date(Date.UTC(2026, 10, 25 - n, c)).toISOString(), undefined, { account_id: `acc-${c}` }))).flat();
-    const tiles = stripTiles(rows, many, NOW, TZ);
+    const tiles = visibleStripTiles(stripTiles(rows, many, NOW, TZ, () => "unknown"), () => "unknown", new Set());
     expect(tiles).toHaveLength(STRIP_MAX);
     const round = (n: number) => Array.from({ length: 10 }, (_, c) => `c${9 - c}n${n}`);
     expect(tiles.map((t) => t.leakId)).toEqual([...round(0), ...round(1), ...round(2).slice(0, 4)]);
@@ -131,7 +140,7 @@ describe("stripTiles", () => {
     const many = Object.fromEntries(Array.from({ length: n }, (_, i) => [`acc-${i}`, `Creator ${i}`]));
     const rows = Array.from({ length: n }, (_, c) => Array.from({ length: c === 0 ? 30 : 2 }, (_, k) =>
       media(`c${c}n${k}`, new Date(Date.UTC(2026, 10, 25, 0, c, k)).toISOString(), undefined, { account_id: `acc-${c}` }))).flat();
-    const tiles = stripTiles(rows, many, NOW, TZ);
+    const tiles = visibleStripTiles(stripTiles(rows, many, NOW, TZ, () => "unknown"), () => "unknown", new Set());
     expect(tiles).toHaveLength(Math.max(STRIP_MAX, n));
     expect(new Set(tiles.map((t) => t.creator))).toEqual(new Set(Object.values(many)));
   });
@@ -143,7 +152,7 @@ describe("stripTiles", () => {
       media("na", "2026-11-27T00:00:00Z"),
       media("hidden", "2026-11-27T00:00:00Z", undefined, { account_id: "acc-z" }),
     ];
-    expect(stripTiles(rows, names, NOW, TZ).map((t) => t.leakId)).toEqual(["ok"]);
+    expect(stripTiles(rows, names, NOW, TZ, () => "unknown").map((t) => t.leakId)).toEqual(["ok"]);
   });
 
   it("a non-person photo is dropped past round one; a Creator with only non-person photos keeps one slot", () => {
@@ -159,7 +168,24 @@ describe("stripTiles", () => {
     ];
     const other = new Set(["acc-a:a1", "acc-c:c1", "acc-d:d1", "acc-d:d0"]);
     const verdict = (k: string): Verdict => (other.has(k) ? "other" : "unknown");
-    expect(stripTiles(rows, three, NOW, TZ, verdict).map((t) => t.leakId)).toEqual(["a0", "c0", "d1"]);
+    expect(visibleStripTiles(stripTiles(rows, three, NOW, TZ, verdict), verdict, new Set()).map((t) => t.leakId)).toEqual(["a0", "c0", "d1"]);
+  });
+
+  it("keeps qualifying photos in order as verdicts arrive and fills exhausted slots", () => {
+    const rows = Array.from({ length: 25 }, (_, i) => media(`a${i}`, NOW.toISOString(), undefined, { account_id: "acc-a" }));
+    const ordered = stripTiles(rows, names, NOW, TZ, () => "unknown");
+    const first = visibleStripTiles(ordered, () => "unknown", new Set());
+    const verdict = (k: string): Verdict => k === first[3].key ? "person" : "unknown";
+    expect(visibleStripTiles(ordered, verdict, new Set([first[0].key]))).toEqual(ordered.slice(1));
+  });
+
+  it("backfills a failed first-round tile before the next round", () => {
+    const rows = ["a1", "c1", "a2", "c2"].map((id) =>
+      media(id, NOW.toISOString(), undefined, { account_id: `acc-${id[0]}` }));
+    const unknown = () => "unknown" as const;
+    const ordered = stripTiles(rows, names, NOW, TZ, unknown);
+    expect(visibleStripTiles(ordered, unknown, new Set(["acc-c:c1"])).map((tile) => tile.leakId))
+      .toEqual(["a1", "c2", "a2"]);
   });
 
   describe("Live first within each Creator", () => {
@@ -170,13 +196,30 @@ describe("stripTiles", () => {
       ["not checked counts as Live", [at("a1", 20, "acc-a", "gone"), at("a0", 19, "acc-a", "not_checked")], {}, ["a0", "a1"]],
       ["each Creator leads with its Live", [at("a1", 20, "acc-a", "cached"), at("a0", 19, "acc-a", "live"),
         at("c1", 18, "acc-c", "gone"), at("c0", 17, "acc-c", "live")], {}, ["a0", "c0", "a1", "c1"]],
-      ["person Live, person other pill, unknown Live, unknown", [at("u", 24, "acc-a", "cached"), at("uL", 23, "acc-a", "live"),
-        at("p", 22, "acc-a", "cached"), at("pL", 21, "acc-a", "live")], { "acc-a:p": "person", "acc-a:pL": "person" }, ["pL", "p", "uL", "u"]],
+      ["person Live, unknown Live, then cached", [at("u", 24, "acc-a", "cached"), at("uL", 23, "acc-a", "live"),
+        at("p", 22, "acc-a", "cached"), at("pL", 21, "acc-a", "live")], { "acc-a:p": "person", "acc-a:pL": "person" }, ["pL", "uL", "p", "u"]],
       ["a Live non-person photo still drops past round one", [at("oL", 20, "acc-a", "live"), at("u", 19, "acc-a", "cached")],
         { "acc-a:oL": "other" }, ["u"]],
     ])("%s", (_, rows, m, want) => {
-      expect(stripTiles(rows, names, NOW, TZ, (k) => m[k] ?? "unknown").map((t) => t.leakId)).toEqual(want);
+      const of = (key: string) => m[key] ?? "unknown";
+      expect(visibleStripTiles(stripTiles(rows, names, NOW, TZ, of), of, new Set()).map((t) => t.leakId)).toEqual(want);
     });
+  });
+});
+
+describe("bestFirst", () => {
+  const t = (key: string) => ({ key, pill: (key.startsWith("L") ? "live" : "cached") as LeakPill });
+  const of = (m: Record<string, Verdict>) => (k: string): Verdict => m[k] ?? "unknown";
+  it.each<[string, string[], Record<string, Verdict>, string[]]>([
+    ["nothing known keeps order", ["a", "b", "c", "d"], {}, ["a", "b", "c", "d"]],
+    ["other goes behind person and unknown", ["a", "b", "c", "d"], { a: "other", c: "person" }, ["c", "b", "d", "a"]],
+    ["several others keep their order", ["a", "b", "c", "d"], { a: "other", b: "other" }, ["c", "d", "a", "b"]],
+    ["Live first among unknown", ["a", "La", "b", "Lb"], {}, ["La", "Lb", "a", "b"]],
+    ["person Live, unknown Live, then cached and other", ["Lo", "u", "Lu", "p", "Lp"],
+      { Lo: "other", p: "person", Lp: "person" }, ["Lp", "Lu", "p", "u", "Lo"]],
+    ["a Live other stays behind a non-Live unknown", ["Lo", "u"], { Lo: "other" }, ["u", "Lo"]],
+  ])("%s", (_label, keys, m, want) => {
+    expect(bestFirst(keys.map(t), of(m)).map((x) => x.key)).toEqual(want);
   });
 });
 
@@ -235,7 +278,7 @@ describe("tileView", () => {
     ["the retry is a fresh image", { phase: "retry" }, true, false, { ...BLUR, attempt: 1 }],
     ["failed", { phase: "failed" }, true, true, { image: false, failed: true }],
   ])("%s", (_label, state, thumb, revealed, want) => {
-    expect(tileView(state, thumb, revealed)).toEqual(want);
+    expect(tileView(state, thumb, revealed, "person")).toEqual(want);
   });
 
   it.each<[string, boolean, Verdict, ReturnType<typeof tileView>]>([

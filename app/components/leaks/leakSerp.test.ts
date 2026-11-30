@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 
-import { crumbs, isVideoLeak, rowSnippet, searchUrl, seedQuery, serpRows, siteName, videoMeta, videoRows } from "./leakSerp";
+import { crumbs, rowSnippet, searchUrl, seedQuery, serpRows, siteName, videoMeta, videoRows } from "./leakSerp";
+import { isVideoLeak } from "./leakTable";
 import type { Leak } from "./leakView";
 
 const leak = (id: string, over: Partial<Leak> = {}): Leak => ({
@@ -13,7 +14,7 @@ const NOW = new Date("2026-11-30T12:00:00Z");
 describe("leakSerp", () => {
   it.each<[{ username?: string | null } | null, string, string]>([
     [{ username: "aillertse.otos" }, "Star", "aillertse.otos nude"],
-    [{ username: " tianaaxrose " }, "Tiana", "tianaaxrose nude"],
+    [{ username: " @tianaaxrose " }, "Tiana", "tianaaxrose nude"],
     [{ username: "" }, "Tiana Rose", "Tiana Rose nude"],
     [{ username: null }, "Tiana", "Tiana nude"],
     [null, "Mia", "Mia nude"],
@@ -54,9 +55,9 @@ describe("leakSerp", () => {
     expect(isVideoLeak(l)).toBe(want);
   });
 
-  it("serpRows drops raw image Leaks, keeps pages in order", () => {
-    const rows = [leak("a"), leak("b", { kind: "media" }), leak("c", { kind: "mega" })];
-    expect(serpRows(rows).map((l) => l.leak_id)).toEqual(["a", "c"]);
+  it("serpRows omits only media shown in the carousel", () => {
+    const rows = [leak("a"), leak("b", { kind: "media" }), leak("c", { kind: "mega" }), leak("d", { kind: "media" })];
+    expect(serpRows(rows, new Set(["b"])).map((l) => l.leak_id)).toEqual(["a", "c", "d"]);
   });
 
   it("videoRows keeps Google Videos and video pages", () => {

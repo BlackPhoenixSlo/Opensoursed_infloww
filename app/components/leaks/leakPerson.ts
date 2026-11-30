@@ -48,6 +48,7 @@ export function classify(img: HTMLImageElement): Verdict {
 }
 
 let verdicts: ReadonlyMap<string, Verdict> = new Map();
+let exhausted: ReadonlySet<string> = new Set();
 const listeners = new Set<() => void>();
 
 export const verdictSnapshot = () => verdicts;
@@ -55,6 +56,25 @@ export const verdictSnapshot = () => verdicts;
 export function setVerdict(key: string, v: Verdict) {
   if (verdicts.get(key) === v) return;
   verdicts = new Map(verdicts).set(key, v);
+  for (const l of listeners) l();
+}
+
+export const exhaustedSnapshot = () => exhausted;
+
+export function setExhausted(key: string, failed: boolean) {
+  if (exhausted.has(key) === failed) return;
+  const next = new Set(exhausted);
+  if (failed) next.add(key);
+  else next.delete(key);
+  exhausted = next;
+  for (const l of listeners) l();
+}
+
+export function clearExhausted(keys: string[]) {
+  if (!keys.some((key) => exhausted.has(key))) return;
+  const next = new Set(exhausted);
+  for (const key of keys) next.delete(key);
+  exhausted = next;
   for (const l of listeners) l();
 }
 
@@ -66,10 +86,3 @@ export function subscribeVerdicts(l: () => void) {
 }
 
 export const verdictOf = (map: ReadonlyMap<string, Verdict>) => (key: string): Verdict => map.get(key) ?? "unknown";
-
-const RANK: Record<Verdict, number> = { person: 0, unknown: 2, other: 4 };
-
-export function bestFirst<T extends { key: string; pill: string }>(tiles: T[], of: (key: string) => Verdict): T[] {
-  const rank = (t: T) => RANK[of(t.key)] + (of(t.key) !== "other" && t.pill !== "live" ? 1 : 0);
-  return [...tiles].sort((a, b) => rank(a) - rank(b));
-}

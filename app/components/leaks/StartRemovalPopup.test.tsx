@@ -9,7 +9,7 @@ vi.mock("@/lib/relay", async (importOriginal) => {
 
 import { StartRemovalPopup } from "@/components/leaks/StartRemovalPopup";
 import { leakKeys } from "./leakKeys";
-import { offerGate, type OfferRead } from "./offerVideo";
+import { offerGate, Player, type OfferRead } from "./offerVideo";
 import type { RemovalOffer } from "@/components/leaks/removalOffer";
 import type { Leak } from "@/components/leaks/leakView";
 import { golden } from "@/app/creators/leaks/leakPageHarness";
@@ -38,7 +38,7 @@ const READ: OfferRead = {
   last_checked_at: "2026-11-27T04:05:00Z",
   counts: { live: 14, cached: 5, gone: 3, listed: 4, not_checked: 0 },
   report: {
-    links: 26, images: 1, sites: 2,
+    links: 26, partial: false, images: 1, sites: 2,
     rows: [{ site: "example-leaks.test", title: "miavale onlyfans leak", pill: "live" }, { site: "forum.example.test", title: "mia.vale.x thread", pill: "cached" }],
   },
 };
@@ -243,7 +243,7 @@ describe("Start removal popup", () => {
       expect([slider.getAttribute("aria-valuetext"), slider.getAttribute("step")]).toEqual(["Live today", "10"]);
       const removedPanel = () => (within(section).getByText(gone).closest("[style]") as HTMLElement);
       expect(removedPanel().style.clipPath).toBe("inset(0 0 0 100%)");
-      expect(removedPanel().getAttribute("aria-hidden")).toBe("true");
+      expect(within(removedPanel()).getByText(gone).closest('[aria-hidden="true"]')).toBeTruthy();
       expect(within(section).getByText("Drag to see removed")).toBeTruthy();
       fireEvent.change(slider, { target: { value: "40" } });
       expect([slider.getAttribute("aria-valuetext"), removedPanel().style.clipPath]).toEqual(["40% live today, 60% removed", "inset(0 0 0 40%)"]);
@@ -331,6 +331,20 @@ describe("Start removal popup", () => {
     }
   });
 
+  it("measures the stage when video arrives after the player mounts", async () => {
+    const width = vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockReturnValue(800);
+    try {
+      const props = { creatorId: "acc-a", scopeAccountId: null, scenes: READ.scenes, name: "Mia Vale", handle: "miavale", report: READ.report };
+      const { container, rerender } = renderWithProviders(<Player {...props} video={null} />);
+      const take = { ...READ.video!, duration_s: 56.94, cues: [{ t_s: 10, kind: "google" as const }, ...CUES.slice(1)] };
+      rerender(<Player {...props} video={take} />);
+      await seek(3);
+      expect(container.querySelector("[data-intro]")).toBeTruthy();
+    } finally {
+      width.mockRestore();
+    }
+  });
+
   it("the intro shows this Creator's scan report from the offer read, then the take's word captions, no extra request", async () => {
     const width = vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockReturnValue(800);
     try {
@@ -362,12 +376,13 @@ describe("Start removal popup", () => {
     const card = (id: string) => overlay()!.querySelector<HTMLElement>(`[data-prefab="${id}"]`)!;
     expect(layer.getAttribute("aria-hidden")).toBe("true");
     expect(layer.closest("[data-stage]")!.contains(video())).toBe(true);
-    expect(layer.className).toMatch(/left-1\/2/);
+    expect(layer.querySelector('[class*="left-1/2"]')).toBeTruthy();
     await seek(1);
     expect(prefabs()).toEqual(["for"]);
     expect(card("for").textContent).toBe("forMia Vale");
     await seek(4);
     expect(prefabs()).toEqual(["google"]);
+    expect(within(overlay()!).getByText("Example")).toBeVisible();
     expect(card("google").textContent).toContain("Mia Vale nude leaks");
     expect(within(card("google")).getAllByText("example-leaks.test").length).toBeGreaterThan(0);
     expect(card("google").textContent).toContain("onlyfans.com › miavale");
@@ -384,15 +399,24 @@ describe("Start removal popup", () => {
     expect(prefabs()).toEqual(["x", "sites"]);
     await seek(32);
     expect(prefabs()).toEqual(["sites"]);
-    await seek(44);
+    expect(within(overlay()!).getByText("Example")).toBeVisible();
+    await seek(39.8);
+    expect(prefabs()).toEqual([]);
+    await seek(READ.video!.duration_s);
     expect(prefabs()).toEqual(["cta-steps"]);
+    expect(within(overlay()!).queryByText("Example")).toBeNull();
     expect(within(card("cta-steps")).getAllByText("@miavale").length).toBeGreaterThan(0);
-    expect(card("cta-steps").querySelector("[data-found]")!.textContent).toBe("26 links found");
+    const found = card("cta-steps").querySelector("[data-found]")!;
+    expect(found.textContent).toBe("26 links found");
+    expect(found.closest<HTMLElement>(".vo-step")?.style.getPropertyValue("--so")).toBe("1");
     expect(card("cta-steps").querySelectorAll("[data-row]")).toHaveLength(2);
-    expect(overlay()!.textContent).not.toMatch(/Telegram|WhatsApp|dmca@|Hi, I'm Founder/i);
-    expect(overlay()!.querySelector("img, form, input")).toBeNull();
+    expect(overlay()!.textContent?.replaceAll("@miavale", "").replace("@Instagram or X (optional)", "")).not.toMatch(/@[a-z0-9._-]+/i);
+    expect(overlay()!.querySelector("a[href], [href^='mailto:' i], img, form, input")).toBeNull();
     await seek(3.5);
     expect(prefabs()).toEqual(["google"]);
+    await seek(1);
+    expect(prefabs()).toEqual(["for"]);
+    expect(within(overlay()!).queryByText("Example")).toBeNull();
   });
 
   it("the scene layer never renders an <img>, also under SFW", async () => {

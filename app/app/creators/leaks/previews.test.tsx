@@ -36,8 +36,13 @@ vi.mock("@/hooks/useEmployeeKey", async (importOriginal) => ({
 }));
 
 import Page from "@/app/creators/leaks/page";
+import { AllModels } from "@/components/leaks/LeakTracker";
+import { weekSums } from "@/components/leaks/leakView";
 import { LeakCreatorViews } from "@/components/leaks/LeakCreatorViews";
+import type { Leak } from "@/components/leaks/leakView";
+import { leakKeys } from "@/components/leaks/leakKeys";
 import { useRefreshCheck } from "@/components/leaks/leakRead";
+import { CreatorRail } from "@/components/shell/CreatorRail";
 import { Carousel } from "@/components/leaks/LeakPreviewTiles";
 import { previewTiles, RETRY_MS } from "@/components/leaks/leakPreview";
 import { setBlurMode } from "@/hooks/useBlurMode";
@@ -63,6 +68,15 @@ beforeEach(() => {
 afterEach(() => {
   cleanup();
   vi.unstubAllGlobals();
+});
+
+it("renders phone creator chips without an All creators action", () => {
+  const onChange = vi.fn();
+  renderWithProviders(<CreatorRail creators={{ accounts: ACCOUNTS.map((a) => ({ ...a, is_active: true, proxy_down: false })), value: "acc-a", onChange, phoneChips: true }}><div /></CreatorRail>);
+  const chips = screen.getByRole("group", { name: "Creators" });
+  expect(within(chips).queryByTestId("creator-chip-all")).toBeNull();
+  fireEvent.click(within(chips).getByRole("button", { name: "Creator B" }));
+  expect(onChange).toHaveBeenCalledWith("acc-b");
 });
 
 describe("/creators/leaks Google previews", () => {
@@ -190,9 +204,20 @@ describe("/creators/leaks Google previews", () => {
   });
 
   const carousel = (tiles: ReturnType<typeof previewTiles>) => (
-    <Carousel label="Slots" caption="" tiles={tiles} revealedOf={() => false} scopeAccountId={null} />
+    <Carousel label="Slots" caption="" tiles={tiles} revealedOf={() => false} scopeAccountId={null} onFlip={() => {}} />
   );
   const slide = (root: HTMLElement, id: string) => root.querySelector(`[data-carousel-tile="${id}"]`) as HTMLElement;
+
+  it("closes the photo when the refreshed carousel drops its tile", () => {
+    const tiles = previewTiles([{ ...MEDIA_LEAK, leak_id: "removed-on-refresh" }], "acc-a", new Date(), "UTC");
+    const { rerender } = renderWithProviders(carousel(tiles));
+    fireEvent.click(screen.getByRole("button", { name: /^View larger:/ }));
+    expect(screen.getByRole("dialog")).toBeVisible();
+    rerender(carousel([]));
+    expect(screen.queryByRole("dialog")).toBeNull();
+    rerender(carousel(tiles));
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
 
   it("effect replay still admits only four thumbnail requests", () => {
     const rows = Array.from({ length: 8 }, (_, i) => ({ ...MEDIA_LEAK, leak_id: `strict_${i}` }));
@@ -278,14 +303,34 @@ describe("/creators/leaks Google previews", () => {
     expect(screen.getByRole("tabpanel", { name: /^Mega/ })).toContainElement(list);
   });
 
-  it("no Mega packs: no Mega tab, and view=mega falls back to Google", async () => {
+  it("keeps the Mega deep link while pending and paginates to packs with previews off", async () => {
+    const pack = CREATOR_LEAKS.find((l: Leak) => l.kind === "mega");
+    const other = CREATOR_LEAKS.filter((l: Leak) => l.kind !== "mega");
+    let finish!: (value: ReturnType<typeof drill>) => void;
+    const pending = new Promise<ReturnType<typeof drill>>((resolve) => { finish = resolve; });
+    google({
+      "/admin/leaks/watches/acc-a": () => pending,
+      "/admin/leaks/watches/acc-a?cursor=more": drill([pack]),
+    }, setup({ key: "set", previews: false }));
+    window.history.replaceState({}, "", "/creators/leaks?open=acc-a&view=mega");
+    renderWithProviders(<Page />);
+    const tab = await screen.findByRole("tab", { name: /^Mega/ });
+    expect(tab).toHaveAttribute("aria-selected", "true");
+    expect(screen.queryByRole("tab", { name: /^Google/ })).toBeNull();
+    finish(drill(other, "more"));
+    fireEvent.click(await screen.findByRole("button", { name: "Load more" }));
+    const packs = await screen.findByRole("list", { name: "Creator A Mega" });
+    expect(within(packs).getByRole("link")).toHaveAttribute("href", pack.url);
+    expect(relayGet.mock.calls.some(([path]) => String(path).includes("preview=1"))).toBe(false);
+  });
+
+  it("keeps the requested Mega tab and shows the empty panel", async () => {
     const NONE = TWO.filter((l: { kind: string }) => l.kind !== "mega");
     google({ "/admin/leaks/watches/acc-a": drill(NONE) });
     window.history.replaceState({}, "", "/creators/leaks?open=acc-a&view=mega");
     renderWithProviders(<Page />);
-    await grid();
-    expect(screen.queryByRole("tab", { name: /^Mega/ })).toBeNull();
-    expect(googleTab().getAttribute("aria-selected")).toBe("true");
+    const empty = await screen.findByText("No Mega packs found yet.");
+    expect(screen.getByRole("tabpanel", { name: /^Mega/ })).toContainElement(empty);
   });
 
   it("focus moving into the carousel pauses it, so the focused tile stays put", async () => {
@@ -328,7 +373,7 @@ describe("/creators/leaks Google previews", () => {
       fireEvent.click(screen.getByRole("button", { name: "Clear search" }));
       expect(box.value).toBe("");
       fireEvent.click(screen.getByRole("button", { name: "Videos", pressed: false }));
-      expect(screen.getByText("No video results for this Creator yet.")).toBeTruthy();
+      expect(await screen.findByText("No video results for this Creator yet.")).toBeTruthy();
     } finally {
       open.mockRestore();
     }
@@ -348,13 +393,21 @@ describe("/creators/leaks Google previews", () => {
     expect(strip.compareDocumentPosition(rows) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
 
+  it("All links to media left out of its carousel", async () => {
+    const media = { ...MEDIA_LEAK, title: "Media without a preview", preview: null };
+    google({ "/admin/leaks/watches/acc-a": drill([media]) });
+    renderWithProviders(<Page />);
+    const link = await screen.findByRole("link", { name: /Media without a preview/ });
+    expect(link.getAttribute("href")).toBe(media.url);
+  });
+
   it("Videos lists Leaks the service marks as video pages, each opening the Leak", async () => {
     const page = TWO.find((l: { kind: string }) => l.kind === "page");
     const video = { ...page, leak_id: "lk_vid", title: "clip", url: "https://tube.example/videos/clip", page_kind: "video" };
     google({ "/admin/leaks/watches/acc-a": drill([...TWO, video]) });
     renderWithProviders(<Page />);
     fireEvent.click(await screen.findByRole("button", { name: "Videos", pressed: false }, { timeout: 4000 }));
-    const list = screen.getByRole("list", { name: "Creator A video results" });
+    const list = await screen.findByRole("list", { name: "Creator A video results" });
     expect([...list.querySelectorAll<HTMLElement>("[data-serp-video]")].map((li) => li.dataset.serpVideo)).toEqual(["lk_vid"]);
     expect(within(list).getByRole("link", { name: /^Play on / }).getAttribute("href")).toBe(video.url);
   });
@@ -391,10 +444,11 @@ describe("/creators/leaks Google previews", () => {
   });
 
   it("with no preview yet the All tab still lists every Leak and the Images tab says so", async () => {
-    google({ [PREVIEW]: drill([]) });
+    const withoutPreviews = TWO.map((l: Leak) => ({ ...l, preview: null }));
+    google({ "/admin/leaks/watches/acc-a": drill(withoutPreviews), [PREVIEW]: drill([]) });
     renderWithProviders(<Page />);
     const rows = await screen.findByRole("list", { name: "Creator A web results" }, { timeout: 4000 });
-    expect(rows.querySelectorAll("[data-serp-row]").length).toBe(TWO.filter((l: { kind: string }) => l.kind !== "media").length);
+    expect(rows.querySelectorAll("[data-serp-row]").length).toBe(withoutPreviews.length);
     expect(screen.queryByRole("list", { name: "Creator A images" })).toBeNull();
     await imagesTab();
     expect(screen.getByText("No image results for this Creator yet.")).toBeTruthy();
@@ -403,7 +457,7 @@ describe("/creators/leaks Google previews", () => {
   it("with no Leaks and no previews the Google view says so", async () => {
     google({ "/admin/leaks/watches/acc-a": drill([]), [PREVIEW]: drill([]) });
     renderWithProviders(<Page />);
-    expect(await screen.findByText("No Google previews for this Creator yet.")).toBeTruthy();
+    expect(await screen.findByText("No Leaks for this Creator yet.")).toBeTruthy();
   });
 
   it("an empty first preview page with more to come shows Load more, not the empty line, and page 2 fills the grid", async () => {
@@ -418,6 +472,17 @@ describe("/creators/leaks Google previews", () => {
     expect(screen.queryByRole("button", { name: "Load more" })).toBeNull();
   });
 
+  it("keeps All and Videos usable when the preview query fails", async () => {
+    const video = { ...TWO.find((l: { kind: string }) => l.kind === "page"), leak_id: "lk_video", title: "Only in the Leak list", page_kind: "video" };
+    google({ "/admin/leaks/watches/acc-a": drill([video]), [PREVIEW]: () => { throw new Error("preview read failed"); } });
+    renderWithProviders(<Page />);
+    await screen.findByRole("link", { name: /Only in the Leak list/ });
+    await imagesTab();
+    await screen.findByText("Couldn't load the Google previews.");
+    fireEvent.click(screen.getByRole("button", { name: "Videos", pressed: false }));
+    expect(within(await screen.findByRole("list", { name: "Creator A video results" })).getByRole("link", { name: "Only in the Leak list" })).toBeTruthy();
+  });
+
   it("names the failed Google previews read", async () => {
     const fail = () => { throw new Error("read failed"); };
     google({ "/admin/leaks/watches/acc-a": fail, [PREVIEW]: fail });
@@ -427,6 +492,7 @@ describe("/creators/leaks Google previews", () => {
         previews view="google" onView={() => {}} watch={watch} counts={null} leakCount={null} />;
     }
     renderWithProviders(<Views />);
+    await imagesTab();
     expect(await screen.findByText("Couldn't load the Google previews.")).toBeTruthy();
   });
 
@@ -438,7 +504,7 @@ describe("/creators/leaks Google previews", () => {
     expect(screen.getByRole("tab", { name: /^Leaks/ }).getAttribute("aria-selected")).toBe("true");
     expect(googleTab().getAttribute("aria-selected")).toBe("false");
     cleanup();
-    google({}, setup({ key: "set", previews: false }));
+    google({ "/admin/leaks/watches/acc-a": drill(TWO.filter((l: Leak) => l.kind !== "mega")) }, setup({ key: "set", previews: false }));
     renderWithProviders(<Page />);
     await screen.findByRole("table", { name: "Creator A Leaks" });
     expect(screen.queryByRole("tab")).toBeNull();
@@ -450,7 +516,7 @@ describe("/creators/leaks Google previews", () => {
     google({ "/admin/leaks/watches/acc-a": drill(off) }, setup({ key: "set", previews: false }));
     const { container } = renderWithProviders(<Page />);
     await screen.findByRole("table", { name: "Creator A Leaks" });
-    expect(screen.queryByRole("tab")).toBeNull();
+    expect(screen.queryByRole("tab", { name: /^Google/ })).toBeNull();
     expect(screen.queryByRole("img", { name: "Google" })).toBeNull();
     expect(screen.queryByText(/What Google Images shows/)).toBeNull();
     expect(container.querySelector("img")).toBeNull();
@@ -543,6 +609,75 @@ describe("/creators/leaks Google previews", () => {
     });
     renderWithProviders(<Page />);
     expect(await screen.findByText("Google previews unavailable.")).toBeTruthy();
+  });
+
+  it("resets Reveal all on a strip scope change", async () => {
+    serve(setup({ key: "set" }), {
+      "/admin/leaks/roster": MERGED, "/admin/leaks/all?preview=1": asAll("leaks_preview_only"),
+    });
+    const view = (accountId: string | null) => <AllModels accountId={accountId} names={{ "acc-a": "Creator A" }}
+      onPick={() => {}} onPreview={() => {}} previews counts={null} week={weekSums([])} summary={null} />;
+    const { rerender } = renderWithProviders(view(null));
+    fireEvent.click(await screen.findByRole("button", { name: "Reveal all" }));
+    rerender(view("acc-a"));
+    const strip = await screen.findByRole("region", { name: "Google Images today" });
+    expect(within(strip).getByRole("button", { name: "Reveal all" })).toHaveAttribute("aria-pressed", "false");
+    expect(blurred(slide(strip, "lk_0005"))).toBe(true);
+  });
+
+  it("keeps mounted strip and pop-out images on an identical strip refresh", async () => {
+    const rows = ["refetch-first", "refetch-second"].map((leak_id) => ({ ...MEDIA_LEAK, leak_id, account_id: "acc-a" }));
+    const path = "/admin/leaks/all?preview=1";
+    serve(setup({ key: "set" }), { "/admin/leaks/roster": MERGED, [path]: () => drill(rows) });
+    const { queryClient } = renderWithProviders(<Page />);
+    const strip = await screen.findByRole("region", { name: "Google Images today" });
+    const stripImages = () => rows.map(({ leak_id }) => slide(strip, leak_id)?.querySelector("img[src]"));
+    const images = stripImages();
+    for (const img of images) fireEvent.load(img!);
+    fireEvent.click(within(slide(strip, rows[0].leak_id)).getByRole("button"));
+    const popImage = () => screen.getByRole("dialog").querySelector("img[src]");
+    const image = popImage()!;
+    fireEvent.load(image);
+    const reads = relayGet.mock.calls.filter(([url]) => url === path).length;
+    await act(async () => {
+      await queryClient.invalidateQueries({ queryKey: leakKeys.strip(null) });
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+    expect(relayGet.mock.calls.filter(([url]) => url === path)).toHaveLength(reads + 1);
+    stripImages().forEach((img, i) => expect(img).toBe(images[i]));
+    expect(popImage()).toBe(image);
+  });
+
+  it.each([true, false])("retries exhausted strip and pop-out thumbs on identical refresh (backfill: %s)", async (backfill) => {
+    const id = `popout-exhaustion-${backfill}`;
+    const remaining = { ...MEDIA_LEAK, leak_id: `strip-backfill-${backfill}`, account_id: "acc-a" };
+    serve(setup({ key: "set" }), {
+      "/admin/leaks/roster": MERGED, "/admin/leaks/all?preview=1": () => drill([
+        { ...remaining, leak_id: id, preview: { ...remaining.preview, seen_at: "2026-11-30T00:00:00Z" } },
+        ...(backfill ? [remaining] : []),
+      ]),
+    });
+    const { queryClient } = renderWithProviders(<Page />);
+    const strip = await screen.findByRole("region", { name: "Google Images today" });
+    if (!backfill) {
+      const stripImage = () => slide(strip, id)?.querySelector("img[src]");
+      fireEvent.error(stripImage()!);
+      await waitFor(() => expect(stripImage()).toBeTruthy(), { timeout: RETRY_MS + 1000 });
+      fireEvent.error(stripImage()!);
+    }
+    fireEvent.click(within(slide(strip, id)).getByRole("button"));
+    const pop = screen.getByRole("dialog");
+    const img = () => pop.querySelector<HTMLImageElement>("img[src]")!;
+    fireEvent.error(img());
+    await waitFor(() => expect(img()).toBeTruthy(), { timeout: RETRY_MS + 1000 });
+    fireEvent.error(img());
+    expect(within(pop).getByText("Preview unavailable")).toBeVisible();
+    if (backfill) expect(slide(strip, id)).toBeNull();
+    else expect(within(slide(strip, id)).getByText("Preview unavailable")).toBeVisible();
+    await act(() => queryClient.invalidateQueries({ queryKey: leakKeys.strip(null) }));
+    await waitFor(() => expect(slide(strip, id)?.querySelector("img[src]")).toBeTruthy());
+    expect(screen.getByRole("dialog")).toBe(pop);
+    expect(img()).toBeVisible();
   });
 
   it("labels stale strip previews", async () => {

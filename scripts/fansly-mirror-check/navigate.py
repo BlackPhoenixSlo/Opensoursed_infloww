@@ -1,6 +1,7 @@
 import os, sys, time
 from urllib.parse import parse_qs, urlsplit
 from playwright.sync_api import sync_playwright
+from clickall import VIEWPORTS
 from mocks import BASE, BUILT, M, OVERLAY, Relay, click_first, reach, href_of, is_state, key_of, links, mirror_frame, mirror_pages, new_context, sign_in, watch
 HERE=os.path.dirname(os.path.abspath(__file__)); REPO=os.path.dirname(os.path.dirname(HERE))
 SHOTS=os.path.join(REPO,".scratch/fansly-mirror-check/navigate")
@@ -68,7 +69,7 @@ with sync_playwright() as p:
     relay.current="home"; steps[0]+=1
     fr=mirror_frame(pg, "home/index")
     if not fr: fail("home", "no frame"); sys.exit(1)
-    try: fr.wait_for_function("() => [...document.querySelectorAll('[data-oi-nav]')].every(e => !e.checkVisibility())", timeout=10000)
+    try: fr.wait_for_function("() => document.readyState === 'complete' && [...document.querySelectorAll('[data-oi-nav]')].every(e => !e.checkVisibility())", timeout=10000)
     except Exception: pass
     rail=fr.evaluate("[...document.querySelectorAll('[data-oi-nav]')].map(e => e.checkVisibility())")
     shown=fr.evaluate("[...document.querySelectorAll('a.oi-state-link')].map(a => a.checkVisibility())")
@@ -197,6 +198,44 @@ with sync_playwright() as p:
     print(f"{M}?creator=fb2 -> {pg.url.replace(BASE,'')} | frame: {fr.url.replace(BASE,'') if fr else None}")
     if at(pg)!=(f"{M}/home","fb2") or not fr: fail("bare landing", f"{pg.url}, expected {M}/home?creator=fb2 with the Homepage frame")
     ctx.close()
+
+    def press(vpg, vp, key, sel):
+        fr=mirror_frame(vpg, key)
+        if fr: fr.locator(sel).first.wait_for(state="attached", timeout=10000)
+        for i in range(fr.locator(sel).count() if fr else 0):
+            loc, p=reach(fr, sel, i)
+            if "x" in p: return (loc.tap if vp=="phone" else loc.click)(position={"x":p["x"],"y":p["y"]}, timeout=5000)
+        raise RuntimeError(f"no reachable {sel} on {key}")
+    def land(vpg, label, act, path, key):
+        steps[0]+=1
+        try: act(); vpg.wait_for_url(lambda u: urlsplit(u).path==path, timeout=15000)
+        except Exception as e: fail(label, str(e).splitlines()[0][:160])
+        fr=mirror_frame(vpg, key, timeout=15000); got, cr=at(vpg)
+        print(f"{label} -> {got} | frame {urlsplit(fr.url).path if fr else None}")
+        if got!=path or cr!="fa1" or not fr: return fail(label, f"landed on {got} (creator {cr}, frame {bool(fr)}), expected {path}?creator=fa1 with its frame")
+        return True
+    def pencil_x():
+        relay.current="pencil then X"; prof, edit=f"{M}/profile", f"{M}/profile/state-edit"
+        for vp in ("desktop","phone"):
+            c=new_context(b, relay, **VIEWPORTS[vp]); vpg=c.new_page(); watch(vpg, relay)
+            sign_in(vpg, f"{prof}?creator=fa1"); vpg.goto(f"{BASE}{prof}?creator=fa1", wait_until="load", timeout=90000)
+            closed=0
+            for r in range(1, 4):
+                if not land(vpg, f"{vp} pencil {r}", lambda: press(vpg, vp, "profile/index", f'a.oi-state-link[href^="{edit}"]'), edit, "profile/state-edit"): break
+                closed+=bool(land(vpg, f"{vp} X {r}", lambda: press(vpg, vp, "profile/state-edit", "i.fa-xmark > a.oi-state-link"), prof, "profile/index"))
+            print(f"pencil then X {vp}: closed {closed}/3")
+            c.close()
+    section("pencil then X", pencil_x)
+
+    def named_closers():
+        for vp, label, state, sel in (("desktop", "custom range Close", "statistics/overview/state-custom-range", "button.modal-close > a.oi-state-link"),
+                                      ("phone", "notes blue button", "messages/thread/state-notes-edit", "div.btn.solid-blue > a.oi-state-link")):
+            relay.current=label; parent=href_of(state).rsplit("/", 1)[0]
+            c=new_context(b, relay, **VIEWPORTS[vp]); vpg=c.new_page(); watch(vpg, relay)
+            sign_in(vpg, f"{href_of(state)}?creator=fa1"); vpg.goto(f"{BASE}{href_of(state)}?creator=fa1", wait_until="load", timeout=90000)
+            land(vpg, f"{vp} {label}", lambda: press(vpg, vp, state, sel), parent, key_of(parent))
+            c.close()
+    section("named Closers", named_closers)
 
     def flag_off(r): r.flag=False
     def denied(r): r.pages=["/of-manager/profile"]

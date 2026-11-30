@@ -69,7 +69,7 @@ _SESSION_SECRET = load_secret("CHATTER_SESSION_SECRET", _SECRET_FILE)
 class ChatterIdentity:
 
     __slots__ = ("id", "username", "display_name", "color",
-                 "owner_user_ids", "account_ids")
+                 "owner_user_ids", "_account_ids")
 
     def __init__(
         self,
@@ -85,7 +85,19 @@ class ChatterIdentity:
         self.display_name = display_name
         self.color = color
         self.owner_user_ids = owner_user_ids
-        self.account_ids = cell_mode.clamp(account_ids)
+        self._account_ids = account_ids
+
+    @property
+    def account_ids(self) -> frozenset[str]:
+        return cell_mode.clamp(self._account_ids)
+
+    def scoped(self, allowed: frozenset[str] | None = None) -> ChatterIdentity:
+        ids = self.account_ids
+        if allowed is not None:
+            ids = ids & allowed
+        if ids == self._account_ids:
+            return self
+        return ChatterIdentity(self.id, self.username, self.display_name, self.color, self.owner_user_ids, ids)
 
 
 _request_chatter: ContextVar["ChatterIdentity | None"] = ContextVar(

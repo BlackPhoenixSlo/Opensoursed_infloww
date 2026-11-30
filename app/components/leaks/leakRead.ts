@@ -48,12 +48,15 @@ export function useGoogleLeaks(creatorId: string, scopeAccountId: string | null,
   return useLeakPages<LeakWatchRead>(leakKeys.google(creatorId, scopeAccountId), `/admin/leaks/watches/${creatorId}?preview=1`, scopeAccountId, previews);
 }
 
+export function useWatchLeaks(creatorId: string, scopeAccountId: string | null, enabled: boolean, poll?: () => number | false) {
+  return useLeakPages<LeakWatchRead>(leakKeys.watch(creatorId, scopeAccountId), `/admin/leaks/watches/${creatorId}`, scopeAccountId, enabled, poll);
+}
+
 export function useRefreshCheck(creatorId: string, accountId: string | null) {
   const qc = useQueryClient();
   const [state, dispatch] = useReducer(refreshCheck, { phase: "idle" });
   const deadline = state.phase === "checking" ? state.started + RECHECK_FOR_MS : null;
-  const watch = useLeakPages<LeakWatchRead>(leakKeys.watch(creatorId, accountId), `/admin/leaks/watches/${creatorId}`,
-    accountId, true, () => deadline !== null && deadline - Date.now() > RECHECK_MS ? RECHECK_MS : false);
+  const watch = useWatchLeaks(creatorId, accountId, true, () => deadline !== null && deadline - Date.now() > RECHECK_MS ? RECHECK_MS : false);
   const row = watch.data?.pages[0];
   const pending = row?.this_week?.state === "pending";
   const fresh = !!row?.this_week && !row.stale;

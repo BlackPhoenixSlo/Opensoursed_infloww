@@ -7,6 +7,7 @@ import { useSfw } from "@/hooks/useBlurMode";
 import { cn } from "@/lib/utils";
 
 import { ThumbImage, useThumb } from "./LeakPreviewTiles";
+import { tileLabel } from "./leakPreview";
 import type { SlideLeak } from "./removalCompare";
 import type { SiteMock } from "./siteMock";
 
@@ -14,13 +15,14 @@ export type Ctx = { accountId: string; scopeAccountId: string | null };
 
 const BOX = "relative min-h-0 min-w-0 overflow-hidden bg-[#2a2a2a]";
 
-export function Pic({ leak, ctx, className }: { leak: SlideLeak; ctx: Ctx; className?: string }) {
+export function Pic({ leak, ctx, className, showStatus = false }: { leak: SlideLeak; ctx: Ctx; className?: string; showStatus?: boolean }) {
   const [sfwOn] = useSfw();
   const { view, admitted, loaded, fail } = useThumb(leak, !sfwOn);
   return (
     <span data-live-thumb={leak.leakId} className={cn(BOX, "block", className)}>
-      {view.image && <ThumbImage tile={{ ...leak, accountId: ctx.accountId }} view={view} admitted={admitted}
+      {(view.image || showStatus) && <ThumbImage tile={{ ...leak, accountId: ctx.accountId }} view={view} admitted={admitted}
         scopeAccountId={ctx.scopeAccountId} onError={fail} onLoad={loaded} className="bg-[#2a2a2a] text-white/30" />}
+      {showStatus && view.image && <span className="absolute inset-x-0 bottom-0 truncate bg-black/60 px-2 py-0.5 text-[10px] text-white/80">{tileLabel(leak)}</span>}
     </span>
   );
 }
