@@ -29,9 +29,9 @@ const PILL_TIP = Object.fromEntries(LEGEND) as Record<LeakPill, string>;
 const NOT_REACHABLE_LEAKS = "The removal service is not reachable. Leaks show again once it answers.";
 const MORE_FAILED = "Couldn't load more Leaks.";
 
-export function Pill({ pill }: { pill: LeakPill }) {
+export function Pill({ pill, title = PILL_TIP[pill] }: { pill: LeakPill; title?: string }) {
   return (
-    <span data-pill={pill} title={PILL_TIP[pill]}
+    <span data-pill={pill} title={title}
       className={cn("inline-flex h-[22px] items-center gap-1.5 whitespace-nowrap rounded-full border px-2 text-[12px] font-medium", PILL_CLASS[pill])}>
       <span aria-hidden="true" className={cn("h-1.5 w-1.5 rounded-full", pill === "not_checked" ? "border-[1.5px] border-muted" : "bg-current")} />
       {PILL_LABEL[pill]}

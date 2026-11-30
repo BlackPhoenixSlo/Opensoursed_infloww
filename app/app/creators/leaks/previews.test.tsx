@@ -36,12 +36,12 @@ vi.mock("@/hooks/useEmployeeKey", async (importOriginal) => ({
 }));
 
 import Page from "@/app/creators/leaks/page";
-import { LeakCreatorViews, useGoogleSearch } from "@/components/leaks/LeakCreatorViews";
+import { LeakCreatorViews } from "@/components/leaks/LeakCreatorViews";
 import { useRefreshCheck } from "@/components/leaks/leakRead";
 import { Carousel } from "@/components/leaks/LeakPreviewTiles";
 import { previewTiles, RETRY_MS } from "@/components/leaks/leakPreview";
 import { setBlurMode } from "@/hooks/useBlurMode";
-import { relay } from "@/lib/relay";
+import { relay, RelayError } from "@/lib/relay";
 import { renderWithProviders } from "@/test-utils";
 import { type Answer, asAll, CREATOR_LEAKS, drill, MERGED, NO_LEAKS, realShapeLeaks, row, serve, setup } from "./leakPageHarness";
 
@@ -91,7 +91,7 @@ describe("/creators/leaks Google previews", () => {
     expect(unblur(t)!.getAttribute("aria-label")).toBe(`Reveal preview: ${MEDIA_LEAK.title}`);
     expect(relayGet).toHaveBeenCalledWith(PREVIEW, { accountId: null });
     expect(t.getAttribute("title")).toBe("Seen in Google Images · 27 Nov");
-    expect(t.querySelector('[data-pill="live"]')).toBeTruthy();
+    expect(t.querySelector('[data-pill="live"]')?.getAttribute("title")).toBe("Visible on Google");
     const link = within(t).getByRole("link");
     expect([link.getAttribute("href"), link.getAttribute("target"), link.getAttribute("rel")])
       .toEqual([MEDIA_LEAK.url, "_blank", "noreferrer noopener"]);
@@ -323,9 +323,8 @@ describe("/creators/leaks Google previews", () => {
     google({ "/admin/leaks/watches/acc-a": fail, [PREVIEW]: fail });
     function Views() {
       const { watch } = useRefreshCheck("acc-a", null);
-      const search = useGoogleSearch("acc-a", null, "Creator A", true);
       return <LeakCreatorViews creatorId="acc-a" scopeAccountId={null} name="Creator A"
-        previews view="google" onView={() => {}} watch={watch} counts={null} search={search} />;
+        previews view="google" onView={() => {}} watch={watch} counts={null} leakCount={null} />;
     }
     renderWithProviders(<Views />);
     expect(await screen.findByText("Couldn't load the Google previews.")).toBeTruthy();
@@ -533,6 +532,64 @@ describe("/creators/leaks first screen: what fans see", () => {
     expect(top.compareDocumentPosition(screen.getByRole("tab", { name: /^Google Images/ })) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
 
+  it.each([
+    ["an older watch timestamp", "2026-11-26T12:00:00Z", "2026-11-28T12:00:00Z"],
+    ["an invalid watch timestamp", "invalid", "2026-11-28T12:00:00Z"],
+    ["a newer watch timestamp", "2026-11-28T12:00:00Z", "2026-11-26T12:00:00Z"],
+    ["an invalid roster timestamp", "2026-11-28T12:00:00Z", "invalid"],
+  ])("uses the latest valid check with %s", async (_, watchChecked, rosterChecked) => {
+    open({
+      "/admin/leaks/roster": { ...MERGED, rows: [{ ...MERGED.rows[0], last_checked_at: rosterChecked }] },
+      "/admin/leaks/watches/acc-a": { ...drill(REAL), last_checked_at: watchChecked },
+    });
+    renderWithProviders(<Page />);
+    expect(await screen.findByText(/^@miavale · Checked today\b/i)).toBeTruthy();
+  });
+
+  it("a never-checked Creator with an empty leak read has no number line", async () => {
+    open({
+      "/admin/leaks/roster": { ...MERGED, rows: [{ ...MERGED.rows[0], seeded: false, counts: null,
+        last_checked_at: null, next_check_at: null }] },
+      "/admin/leaks/watches/acc-a": { ...drill([]), last_checked_at: null },
+    });
+    const { container } = renderWithProviders(<Page />);
+    expect(await screen.findByText("@miavale · Not checked yet")).toBeTruthy();
+    expect(container.querySelector("[data-number-line]")).toBeNull();
+  });
+
+  it("a Creator with seeded counts but no check timestamp keeps its number line", async () => {
+    open({
+      "/admin/leaks/roster": { ...MERGED, rows: [{ ...MERGED.rows[0], last_checked_at: null }] },
+      "/admin/leaks/watches/acc-a": { ...drill(REAL), last_checked_at: null },
+    });
+    const { container } = renderWithProviders(<Page />);
+    await sites();
+    expect(container.querySelector("[data-number-line]")?.textContent).toMatch(/^78Leaks/);
+  });
+
+  it("labels Top sites as loaded results when more leaks exist", async () => {
+    open({ "/admin/leaks/watches/acc-a": drill(REAL, "next") });
+    renderWithProviders(<Page />);
+    expect((await sites()).textContent).toContain("Leaks in loaded results · top 5 of 12+");
+  });
+
+  it("shows a lower bound in the number line and Leaks tab when loaded rows exceed the roster total", async () => {
+    open({ "/admin/leaks/watches/acc-a": drill(REAL, "next") });
+    const { container } = renderWithProviders(<Page />);
+    expect((await screen.findByRole("tab", { name: /^Leaks/ })).textContent).toBe("Leaks78+");
+    expect(container.querySelector("[data-number-line]")?.textContent).toMatch(/^78\+Leaks/);
+  });
+
+  it("keeps Top sites partial when a repeated cursor stops pagination", async () => {
+    const path = "/admin/leaks/watches/acc-a";
+    open({ [path]: drill(REAL.slice(0, 2), "next"), [`${path}?cursor=next`]: drill(REAL.slice(2, 4), "next") });
+    window.history.replaceState({}, "", "/creators/leaks?open=acc-a&view=list");
+    renderWithProviders(<Page />);
+    fireEvent.click(await screen.findByRole("button", { name: "Show all" }));
+    expect(await screen.findByText("Couldn't load more Leaks.")).toBeTruthy();
+    expect((await sites()).textContent).toContain("Leaks in loaded results");
+  });
+
   it("a Team Leader in the offer view with no offer keeps the inactive Removal card and gets no CTA", async () => {
     open({ "/admin/leaks/watches/acc-a": { ...offered(REAL), offer: null } });
     renderWithProviders(<Page />);
@@ -540,6 +597,25 @@ describe("/creators/leaks first screen: what fans see", () => {
     const removalCard = screen.getByRole("region", { name: "Removal" });
     expect(within(removalCard).getByRole("heading", { name: "Removal is not active for Creator" })).toBeTruthy();
     expect(screen.queryByRole("button", { name: "Contact us to start removal" })).toBeNull();
+  });
+
+  it("a former Creator with an offer keeps the counts and notices date", async () => {
+    const watch = offered(REAL);
+    open({
+      "/admin/leaks/watches/acc-a": {
+        ...watch,
+        removal: { ...watch.removal, status: "former", view: "past", counts: { noticed: 7 },
+          notices_updated_at: "2026-11-27T04:05:00Z" },
+      },
+      "/admin/leaks/watches/acc-a/offer": OFFER_READ,
+    });
+    renderWithProviders(<Page />);
+    await sites();
+    const removal = screen.getByRole("region", { name: "Removal" });
+    expect(within(removal).getByText("Notices sent")).toBeTruthy();
+    expect(within(removal).getByText("7")).toBeTruthy();
+    expect(within(removal).getByText(/^Notices updated /)).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Contact us to start removal" })).toBeTruthy();
   });
 
   it("a snoozed offer keeps the Removal card and gets no CTA", async () => {
@@ -558,15 +634,38 @@ describe("/creators/leaks first screen: what fans see", () => {
     const dock = await screen.findByRole("complementary", { name: "How removal works" });
     const video = dock.querySelector("video")!;
     expect(video.autoplay).toBe(false);
+    const pause = vi.fn();
+    Object.defineProperties(video, { paused: { value: false }, pause: { value: pause } });
     expect(dock.textContent).toContain("0:57");
     const cta = screen.getByRole("button", { name: "Contact us to start removal" });
     expect(cta.compareDocumentPosition(screen.getByRole("region", { name: "Top sites" })) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(screen.queryByRole("region", { name: "Removal" })).toBeNull();
     fireEvent.click(within(dock).getByRole("button", { name: "Open larger" }));
     const dialog = await screen.findByRole("dialog", { name: "Start removal for Creator A" });
-    expect(within(dialog).getByRole("link", { name: "Message the Removal team" }).getAttribute("href")).toBe(OFFER.contact_url);
-    expect(relayGet.mock.calls.filter(([path]) => path === "/admin/leaks/watches/acc-a/offer")).toHaveLength(1);
+    expect((await within(dialog).findByRole("link", { name: "Message the Removal team" })).getAttribute("href")).toBe(OFFER.contact_url);
+    expect(relayGet.mock.calls.filter(([path]) => path === "/admin/leaks/watches/acc-a/offer")).toHaveLength(2);
+    expect(pause).toHaveBeenCalledOnce();
     expect(relay.post).not.toHaveBeenCalled();
+  });
+
+  it("withholds contact during a fresh read and closes when the offer was withdrawn", async () => {
+    let withdrawn = false;
+    let refuse!: (error: Error) => void;
+    const pending = new Promise<never>((_, reject) => { refuse = reject; });
+    const path = "/admin/leaks/watches/acc-a/offer";
+    open({ "/admin/leaks/watches/acc-a": offered(REAL), [path]: () => withdrawn ? pending : OFFER_READ });
+    renderWithProviders(<Page />);
+    const dock = await screen.findByRole("complementary", { name: "How removal works" });
+    withdrawn = true;
+    fireEvent.click(within(dock).getByRole("button", { name: "Open larger" }));
+    const dialog = screen.getByRole("dialog", { name: "Start removal for Creator A" });
+    try {
+      expect(within(dialog).queryByRole("link", { name: "Message the Removal team" })).toBeNull();
+      expect(relayGet.mock.calls.filter(([url]) => url === path)).toHaveLength(2);
+    } finally {
+      refuse(new RelayError(404, "Not Found"));
+    }
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
   });
 
   it("on a phone the video is an inline row under the CTA that opens the popup", async () => {

@@ -2,7 +2,8 @@ import { describe, expect, it } from "vitest";
 
 import { realShapeLeaks } from "@/app/creators/leaks/leakPageHarness";
 
-import { clock, numberLine, topSites } from "./leakHero";
+import { numberLine, numberLineShown, topSites } from "./leakHero";
+import { clock } from "./offerVideo";
 import type { ListCounts } from "./leakView";
 
 const COUNTS: ListCounts = {
@@ -38,12 +39,27 @@ describe("numberLine", () => {
     ["counts give total, new and live", COUNTS, rows(78), false, { total: "78", fresh: "+3 new", live: 8 }],
     ["nothing new today, no chip", { ...COUNTS, newToday: { n: 0, partial: false } }, rows(78), false, { total: "78", fresh: null, live: 8 }],
     ["partial new reads N+", { ...COUNTS, newToday: { n: 2, partial: true } }, rows(50), true, { total: "78", fresh: "+2+ new", live: 8 }],
+    ["loaded rows exceed the roster total", COUNTS, rows(100), true, { total: "100+", fresh: "+3 new", live: 8 }],
     ["rows not loaded yet, no chip", { ...COUNTS, newToday: null }, null, false, { total: "78", fresh: null, live: 8 }],
     ["no counts but rows: total only", null, rows(40), true, { total: "40+", fresh: null, live: null }],
     ["checked with zero rows reads 0 Leaks", null, [], false, { total: "0", fresh: null, live: null }],
     ["no counts and no rows read", null, null, false, null],
   ])("%s", (_, counts, listed, more, want) => {
     expect(numberLine(counts, listed, more)).toEqual(want);
+  });
+});
+
+describe("numberLineShown", () => {
+  const ZERO: ListCounts = { live: 0, cached: 0, gone: 0, listed: 0, not_checked: 0, found_on_first_scan: 0, came_back_30d: 0, newToday: null };
+  it.each<[string, ListCounts | null, unknown[] | null, boolean, boolean]>([
+    ["unchecked with zero counts hides", ZERO, [], false, false],
+    ["unchecked with no counts and no rows hides", null, null, false, false],
+    ["unchecked with seeded counts shows", { ...ZERO, live: 3 }, [], false, true],
+    ["unchecked with rows but no counts shows", null, [1, 2, 3], false, true],
+    ["unchecked with rows and zero seeded counts shows", ZERO, [1], false, true],
+    ["checked with zero shows", ZERO, [], true, true],
+  ])("%s", (_, counts, listed, checked, want) => {
+    expect(numberLineShown(counts, listed, checked)).toBe(want);
   });
 });
 

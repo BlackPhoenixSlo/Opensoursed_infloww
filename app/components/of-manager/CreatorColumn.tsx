@@ -40,7 +40,7 @@ const SEARCH_WAIT_MS = 300;
 
 const LOGGED_OUT = "Disconnected";
 
-export type AllPick = { on: boolean; pick: () => void; label?: string; variant?: "menu" | "row" | "pill" };
+export type AllPick = { on: boolean; pick: () => void; label?: string; variant?: "menu" | "row" | "chips" };
 
 export type S4SMark = { optedIn: boolean; pending: number };
 
@@ -176,14 +176,6 @@ function ColumnBody({ accounts, value, onChange, all, watchers, groups, ofManage
       onKeyDown={onKeyDown}
     >
       {!ofManager && <style>{PALETTE}</style>}
-      {all?.variant === "pill" && menu && (
-        <div className="flex items-center gap-2.5 pl-3 pr-2.5 pt-4">
-          <AllModelsPill label={allLabel} on={all.on} pick={all.pick} />
-          <span className="truncate text-xs text-[var(--ofm-fg2)] tabular-nums">
-            {accounts.length} {accounts.length === 1 ? "creator" : "creators"}
-          </span>
-        </div>
-      )}
       {collapsed ? (
         <div className="flex justify-center pt-4">
           <button
@@ -196,7 +188,7 @@ function ColumnBody({ accounts, value, onChange, all, watchers, groups, ofManage
             <Search aria-hidden className="w-4 h-4" />
           </button>
         </div>
-      ) : <div className={cn("flex items-center gap-2 px-2.5", all?.variant === "pill" && menu ? "pb-3 pt-3" : "pt-4")}>
+      ) : <div className="flex items-center gap-2 px-2.5 pt-4">
         <label className="flex-1 min-w-0 h-10 flex items-center gap-1 px-3 rounded border border-[var(--ofm-input-line)] bg-[var(--ofm-input)]">
           <input
             ref={searchRef}
@@ -219,7 +211,7 @@ function ColumnBody({ accounts, value, onChange, all, watchers, groups, ofManage
         </button>
       </div>}
       {!menu && <div className="h-4 shrink-0" />}
-      {all?.variant === "row" && menu && (
+      {(all?.variant === "row" || all?.variant === "chips") && menu && (
         <button
           type="button"
           onClick={all.pick}

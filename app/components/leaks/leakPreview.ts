@@ -50,6 +50,7 @@ export type Tile = {
   url: string;
   kind: LeakKind;
   pill: LeakPill;
+  pillTip: string | undefined;
   seen: string;
   thumb: boolean;
   vertical: LeakPreview["vertical"] | null;
@@ -61,14 +62,15 @@ export const thumbState = (sfwOn: boolean, previewsOn: boolean, revealed: boolea
 
 const VERTICAL: Record<LeakPreview["vertical"], string> = { images: "Google Images", videos: "Google Videos" };
 
-const at = (iso: string | undefined) => parseUtc(iso)?.getTime() ?? 0;
+export const at = (iso: string | null | undefined) => parseUtc(iso ?? undefined)?.getTime() ?? 0;
 
-const newestSeen = (a: Leak, b: Leak) =>
+export const newestSeen = (a: Leak, b: Leak) =>
   at(b.preview?.seen_at) - at(a.preview?.seen_at) || at(b.first_seen_at) - at(a.first_seen_at);
 
 function tile(l: Leak, accountId: string, now: Date, tz: string): Tile {
   const p = l.preview;
   const day = p && dayLabel(p.seen_at, now, tz);
+  const googleVisible = !!p && l.pill === "not_checked";
   return {
     key: `${accountId}:${l.leak_id}`,
     leakId: l.leak_id,
@@ -77,7 +79,8 @@ function tile(l: Leak, accountId: string, now: Date, tz: string): Tile {
     title: l.title || l.url,
     url: l.url,
     kind: leakKind(l),
-    pill: p && l.pill === "not_checked" ? "live" : l.pill,
+    pill: googleVisible ? "live" : l.pill,
+    pillTip: googleVisible ? "Visible on Google" : undefined,
     seen: p ? [`Seen in ${VERTICAL[p.vertical]}`, day].filter(Boolean).join(" · ") : seenNote(l, now, tz),
     thumb: p != null,
     vertical: p?.vertical ?? null,

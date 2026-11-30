@@ -10,13 +10,12 @@ import { cn } from "@/lib/utils";
 
 import { GoogleBody } from "./LeakGoogleView";
 import { tabCount } from "./leakGoogle";
-import { leakKeys } from "./leakKeys";
 import { LeakCard, LeakPages } from "./LeakList";
 import { useGoogleState } from "./LeakPreviewTiles";
 import { previewTiles } from "./leakPreview";
-import { useLeakPages, type useRefreshCheck } from "./leakRead";
-import { foundCount, loadedLeaks } from "./leakTable";
-import { viewerZone, type LeakPage, type ListCounts } from "./leakView";
+import { useGoogleLeaks, type useRefreshCheck } from "./leakRead";
+import { loadedLeaks } from "./leakTable";
+import { viewerZone, type ListCounts } from "./leakView";
 
 export type LeakViewMode = "list" | "google";
 
@@ -62,16 +61,7 @@ function ViewTabs({ id, view, onView, leaks, google, refocusRef }: {
   );
 }
 
-export function useGoogleSearch(creatorId: string, scopeAccountId: string | null, name: string, previews: boolean) {
-  const google = useLeakPages<LeakPage>(leakKeys.google(creatorId, scopeAccountId), `/admin/leaks/watches/${creatorId}?preview=1`, scopeAccountId, previews);
-  const [sfwOn] = useSfw();
-  const [state, dispatch] = useGoogleState(name.toLowerCase(), sfwOn);
-  return { google, sfwOn, state, dispatch };
-}
-
-export type GoogleSearch = ReturnType<typeof useGoogleSearch>;
-
-export function LeakCreatorViews({ creatorId, scopeAccountId, name, previews, view, onView, watch, counts, search }: {
+export function LeakCreatorViews({ creatorId, scopeAccountId, name, previews, view, onView, watch, counts, leakCount }: {
   creatorId: string;
   scopeAccountId: string | null;
   name: string;
@@ -80,17 +70,17 @@ export function LeakCreatorViews({ creatorId, scopeAccountId, name, previews, vi
   onView: (view: LeakViewMode) => void;
   watch: ReturnType<typeof useRefreshCheck>["watch"];
   counts: ListCounts | null;
-  search: GoogleSearch;
+  leakCount: string | null;
 }) {
-  const { google, sfwOn, state, dispatch } = search;
+  const google = useGoogleLeaks(creatorId, scopeAccountId, previews);
+  const [sfwOn] = useSfw();
+  const [state, dispatch] = useGoogleState(name.toLowerCase(), sfwOn);
   const refocusRef = useRef(false);
   const id = useId();
   if (!previews) return <LeakCard label={`${name} Leaks`} query={watch} counts={counts} />;
   const now = new Date();
   const tz = viewerZone();
   const loaded = loadedLeaks(google.data?.pages);
-  const listed = loadedLeaks(watch.data?.pages);
-  const leakCount = counts || listed ? foundCount(counts, listed?.length ?? 0, watch.hasNextPage) : null;
   const googleCount = loaded ? tabCount(previewTiles(loaded, creatorId, now, tz).length, google.hasNextPage) : null;
   const head = <ViewTabs id={id} view={view} onView={onView} leaks={leakCount} google={googleCount} refocusRef={refocusRef} />;
   const panel = { id: `${id}-panel`, role: "tabpanel", "aria-labelledby": `${id}-${view}` };

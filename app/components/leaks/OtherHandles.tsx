@@ -8,7 +8,8 @@ export const HANDLES_EMPTY = "Add Instagram, X, stage names or other tag ids (Ti
 export function OtherHandles({ identity, canWrite, onAdd }: { identity: IdentityStart; canWrite: boolean; onAdd: () => void }) {
   const chips = handleChips(identity);
   return (
-    <IfCard aria-label="Other handles" title="Other handles" className="min-w-0 max-md:px-4">
+    <IfCard aria-label="Other handles" title="Other handles" className="min-w-0 max-md:px-4"
+      extra={canWrite && chips.length > 0 && <IfButton variant="link" onClick={onAdd}>Edit handles</IfButton>}>
       {chips.length ? (
         <ul className="mt-3 flex flex-wrap gap-2">
           {chips.map((c) => (

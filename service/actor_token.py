@@ -158,17 +158,24 @@ def is_open(path: str) -> bool:
     return path.startswith(_OPEN)
 
 
+def data() -> bool:
+    import cell_mode
+    return DATA or cell_mode.front()
+
+
 def refused(path: str, reason: str):
-    if not DATA or is_open(path):
+    if not data() or is_open(path):
         return None
     return JSONResponse({"detail": {"error": reason}}, status_code=401, headers={"Cache-Control": "no-store"})
 
 
 async def resolve(request):
+    import cell_mode
     raw = request.cookies.get(COOKIE)
     if not raw:
         return None
-    if not DATA:
+    is_data, legacy = data(), cell_mode.front()
+    if not is_data:
         import chatters
         c = request.cookies.get(chatters.COOKIE_NAME)
         if c and chatters.parse_cookie_issued(c):
@@ -176,18 +183,18 @@ async def resolve(request):
     claims, why = verify(raw)
     if claims is None:
         return refused(request.url.path, why)
-    if not DATA and (claims.kind == "user" or request.method not in ("GET", "HEAD", "OPTIONS")):
+    if not is_data and (claims.kind == "user" or request.method not in ("GET", "HEAD", "OPTIONS")):
         return None
     from db.engine import get_session
     if DATA:
         import agency_copy
         gen = agency_copy.held_grant_gen()
-    else:
+    elif not legacy:
         async with get_session() as s:
             gen = await grant_gen(s)
-    if gen is None or claims.ggen < gen:
+    if not legacy and (gen is None or claims.ggen < gen):
         return refused(request.url.path, "actor_stale")
-    if DATA and claims.kind == "user":
+    if is_data and claims.kind == "user":
         import auth
         async with get_session() as s:
             if not await auth.apply_actor(s, claims):

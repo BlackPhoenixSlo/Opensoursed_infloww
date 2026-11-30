@@ -8,7 +8,7 @@ import type { Tile } from "./leakPreview";
 
 const tile = (key: string, over: Partial<Tile> = {}): Tile => ({
   key, leakId: key, accountId: "acc-a", site: "fapdump.example", title: key, url: `https://fapdump.example/${key}`,
-  kind: "Image set", pill: "live", seen: "", thumb: true, vertical: "images", ...over,
+  kind: "Image set", pill: "live", pillTip: undefined, seen: "", thumb: true, vertical: "images", ...over,
 });
 
 const S = googleStart("mia vale");

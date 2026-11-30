@@ -203,7 +203,7 @@ export function LeakTracker() {
         </IfButton>
       }
       creators={{ accounts, notes, chips, value: shown?.id ?? null, onChange: choose, badges: rosterBadges(rows),
-        all: { pick: () => choose(null), label: "All Models", variant: "pill" } }}
+        all: { pick: () => choose(null), variant: "chips" } }}
     >
       {down && <p role="status" className="mb-4 text-[14px] text-muted">{down}</p>}
       {disclaimer && <LeakDisclaimer previews={data.previews} onClose={closeDisclaimer} />}
@@ -217,7 +217,7 @@ export function LeakTracker() {
             account={shown}
             canWrite={data.can_write}
             previews={data.previews}
-            view={!data.previews || search.get("view") === "list" ? "list" : "google"}
+            view={search.get("view") === "list" ? "list" : "google"}
             onView={(v) => setParams({ view: v === "list" ? v : null })}
             row={shownRow}
             onDeleted={() => choose(null)}

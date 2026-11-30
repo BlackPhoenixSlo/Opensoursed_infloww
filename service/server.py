@@ -32,9 +32,13 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 
 _CELLS = bool(os.environ.get("OI_CELL_MAP"))
-if _CELLS:
+_LEGACY = bool(os.environ.get("OI_LEGACY_CELL"))
+if _CELLS or _LEGACY:
     import cell_mode  # noqa: E402
-    cell_mode.boot_check()
+    if _LEGACY:
+        cell_mode.legacy_boot()
+    else:
+        cell_mode.boot_check()
 
 from isotime import parse_iso  # noqa: E402
 
@@ -251,9 +255,9 @@ def _sync_proxy_pool() -> None:
              r["size"], r["rebound"], r["dropped"])
 
 app = FastAPI(title="OF Relay", version="0.1.0",
-              dependencies=[Depends(cell_mode.route_guard)] if _CELLS else None,
+              dependencies=[Depends(cell_mode.route_guard)] if _CELLS or _LEGACY else None,
               **({"docs_url": None, "redoc_url": None, "openapi_url": None} if _CELLS else {}))
-if _CELLS:
+if _CELLS or _LEGACY:
     app.add_middleware(cell_mode.FaninTags)
 
 # Registered FIRST (innermost but cell mode's FaninTags): the hook chain re-streams bodies in chunks, so GZip behind it could not see a small body whole and `minimum_size` would stop applying.
@@ -419,8 +423,9 @@ app.include_router(_auth_admin_router)
 app.include_router(_auth_impersonate_router)
 if fleet_api.enabled():
     app.include_router(fleet_api.router)
-if _CELLS:
+if _CELLS or _LEGACY:
     import actor_token  # noqa: E402
+if _CELLS:
     import cell_hold  # noqa: E402
     import restore_reconcile  # noqa: E402
     app.include_router(cell_hold.router)
@@ -508,7 +513,7 @@ async def _account_isolation_middleware(request: Request, call_next):
             return await call_next(request)
         if mcp_api.anonymous_surface(request.method, path):
             return await call_next(request)
-        if _CELLS and (refusal := actor_token.refused(path, "actor_missing")):
+        if (_CELLS or _LEGACY) and (refusal := actor_token.refused(path, "actor_missing")):
             return refusal
         return Response("sign in required", status_code=401)
 
@@ -525,7 +530,7 @@ async def _account_isolation_middleware(request: Request, call_next):
     # `is_account` raises rather than guess if it can't read the tree: a gate that can't answer must not allow.
     # A Creator a data Cell doesn't own is route_guard's 409 not_owner: the app reloads Placement on it, not on 403.
     stray = set()
-    if _CELLS and not cell_mode.is_control():
+    if (_CELLS or _LEGACY) and cell_mode.cells_on() and not cell_mode.is_control():
         stray = {v for v in (qaid, cell_mode.account_path_param(request)) if v} - cell_mode.owned_ids()
     if any(account_registry.is_account(c) for c in candidates - allowed_ids - stray):
         if _leak_tracker_api.owns(path):
@@ -638,6 +643,8 @@ async def _share_token_gate(request: Request, call_next):
         return await call_next(request)
     if _CELLS and request.cookies.get(actor_token.COOKIE):
         return await call_next(request)
+    if _LEGACY and cell_mode.front() and actor_token.verify(request.cookies.get(actor_token.COOKIE) or "")[0]:
+        return await call_next(request)
     if _owner_tokens.bearer(request.headers.get("authorization")):
         return await call_next(request)
     if request.query_params.get("t") == share_token:
@@ -647,7 +654,7 @@ async def _share_token_gate(request: Request, call_next):
             max_age=7 * 24 * 3600, httponly=True, samesite="lax",
         )
         return resp
-    if _CELLS and (refusal := actor_token.refused(request.url.path, "actor_missing")):
+    if (_CELLS or _LEGACY) and (refusal := actor_token.refused(request.url.path, "actor_missing")):
         return refusal
     # `no-store` on the refusal: a cached 401 would outlive the token that fixes it.
     return Response("unauthorized — link missing or expired", status_code=401,
@@ -774,6 +781,8 @@ if _CELLS:
     app.add_middleware(cell_mode.CellGenHeader)
     app.add_exception_handler(proxy_registry.NoProxyRefused, cell_mode.no_proxy_refused)
     app.add_exception_handler(cell_hold.CellHeld, cell_hold.refused)
+if _LEGACY:
+    app.add_middleware(cell_mode.LegacyFront)
 
 
 @_http_hooks.add

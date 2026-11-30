@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import contextlib
+import contextvars
 import json
 import os
 import sqlite3
@@ -57,6 +58,52 @@ def boot_check() -> None:
     actor_token.configure(agency)
 
 
+_front: contextvars.ContextVar[bool] = contextvars.ContextVar("oi_cell_front", default=False)
+
+
+def legacy() -> bool:
+    return bool(os.environ.get("OI_LEGACY_CELL")) and not os.environ.get("OI_CELL_MAP")
+
+
+def front() -> bool:
+    return _front.get()
+
+
+def cells_on() -> bool:
+    return bool(os.environ.get("OI_CELL_MAP")) or _front.get()
+
+
+def legacy_boot() -> None:
+    if os.environ.get("OI_CELL_MAP"):
+        _refuse("OI_LEGACY_CELL and OI_CELL_MAP are exclusive (a legacy Cell is the old relay, not a Placement Cell)")
+    if os.environ.get("OI_CELL_ROLE") or os.environ.get("OI_CELL_ACTOR_KEY_FILE"):
+        _refuse("a legacy Cell takes no OI_CELL_ROLE / OI_CELL_ACTOR_KEY_FILE")
+    missing = [k for k in ("OI_CELL_ID", "OI_EPOCH", "OI_ACCOUNTS", "OI_CELL_ACTOR_PUBKEY") if not os.environ.get(k, "").strip()]
+    if missing:
+        _refuse(f"OI_LEGACY_CELL needs {', '.join(missing)}")
+    try:
+        scope_rows()
+    except (OSError, ValueError, KeyError) as e:
+        _refuse(f"Cell scope {SCOPE_PATH} is unreadable ({e})")
+    import actor_token
+    actor_token.configure(os.environ["OI_LEGACY_CELL"])
+
+
+class LegacyFront:
+    # Only the front door's Caddy sets X-Cell-Expect; a forged one only narrows the request to the data-Cell auth path.
+    def __init__(self, app):
+        self.app = app
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] not in ("http", "websocket") or not any(k == b"x-cell-expect" for k, _ in scope.get("headers", ())):
+            return await self.app(scope, receive, send)
+        token = _front.set(True)
+        try:
+            await self.app(scope, receive, send)
+        finally:
+            _front.reset(token)
+
+
 SCOPE_PATH = Path(__file__).resolve().with_name("cell_scope.json")
 _doc: dict | None = None
 
@@ -74,7 +121,9 @@ def scope_rows() -> dict:
 
 
 def role() -> str | None:
-    return os.environ.get("OI_CELL_ROLE") if os.environ.get("OI_CELL_MAP") else None
+    if os.environ.get("OI_CELL_MAP"):
+        return os.environ.get("OI_CELL_ROLE")
+    return "data" if _front.get() else None
 
 
 def is_control() -> bool:
@@ -108,7 +157,7 @@ def data_gen() -> int | None:
 
 
 def owned_set() -> frozenset[str] | None:
-    return owned_ids() if os.environ.get("OI_CELL_MAP") else None
+    return owned_ids() if cells_on() else None
 
 
 def read_scope(ids):
@@ -193,8 +242,10 @@ def account_path_param(conn: HTTPConnection) -> str | None:
 
 
 async def route_guard(conn: HTTPConnection) -> None:
+    if not cells_on():
+        return
     scope = _scope_check(conn)
-    if conn.scope["type"] == "http" and conn.scope["method"] not in _SAFE:
+    if conn.scope["type"] == "http" and conn.scope["method"] not in _SAFE and os.environ.get("OI_CELL_MAP"):
         import cell_hold
         from starlette.concurrency import run_in_threadpool
         await run_in_threadpool(cell_hold.refuse_writes)

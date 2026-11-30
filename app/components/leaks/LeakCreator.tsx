@@ -12,12 +12,12 @@ import { DeleteWatch } from "./DeleteWatch";
 import { IdentityForm, type IdentityStart } from "./IdentityForm";
 import { laneAlert } from "./leakCoverage";
 import { LeakCoverageSection } from "./LeakCoverageSection";
-import { LeakCreatorViews, useGoogleSearch, type LeakViewMode } from "./LeakCreatorViews";
+import { LeakCreatorViews, type LeakViewMode } from "./LeakCreatorViews";
 import { useRefreshCheck } from "./leakRead";
 import { listCounts, loadedLeaks, moreOnServer } from "./leakTable";
 import { RefreshButton } from "./RefreshButton";
-import { numberLine } from "./leakHero";
-import { canOffer } from "./removalOffer";
+import { numberLine, numberLineShown } from "./leakHero";
+import { showRemovalArea } from "./removalOffer";
 import { LeakHero, NumberLineView } from "./LeakFirstScreen";
 import {
   checkedAt, checkedLine, NOT_CHECKED, NOT_TRACKED, PAUSED, pausedLabel, seededCounts, viewerZone, type LeakRosterRow,
@@ -47,9 +47,16 @@ function LeakNotice({ tone, text }: { tone: keyof typeof NOTICE; text: string })
 
 const EMPTY: IdentityStart = { username: "", verified: false, display_name: "" };
 
+function latestChecked(watch: string | null | undefined, roster: string | null | undefined): string | null {
+  const watchTime = Date.parse(watch ?? "");
+  const rosterTime = Date.parse(roster ?? "");
+  if (!Number.isFinite(watchTime)) return Number.isFinite(rosterTime) ? roster ?? null : null;
+  return rosterTime > watchTime ? roster ?? null : watch ?? null;
+}
+
 export const SAVED = "Saved. Takes effect on the next check.";
 
-export function LeakCreator({ creatorId, scopeAccountId, name, account, canWrite, previews, view, onView, row, onDeleted }: {
+export function LeakCreator({ creatorId, scopeAccountId, name, account, canWrite, previews, view, onView, row: rosterRow, onDeleted }: {
   creatorId: string;
   scopeAccountId: string | null;
   name: string;
@@ -63,18 +70,20 @@ export function LeakCreator({ creatorId, scopeAccountId, name, account, canWrite
 }) {
   const { watch, checking, expired, queued } = useRefreshCheck(creatorId, scopeAccountId);
   const [editing, setEditing] = useState<false | "identity" | "aliases">(false);
-  const search = useGoogleSearch(creatorId, scopeAccountId, name, previews);
 
   if (watch.isPending) return <TableSkeleton rows={3} />;
   const w = watch.data?.pages[0];
   if (!w) return <EmptyState kind="error" className="mt-24" text={`Couldn't load ${name}.`} onRetry={() => void watch.refetch()} />;
+  const lastChecked = latestChecked(w.last_checked_at, rosterRow?.last_checked_at);
+  const row = rosterRow && { ...rosterRow, last_checked_at: lastChecked };
   const close = () => setEditing(false);
   const now = new Date();
   const tz = viewerZone();
   const listed = loadedLeaks(watch.data?.pages);
-  const counts = listCounts(seededCounts(row), listed, moreOnServer(watch.data?.pages), now, tz);
-  const line = numberLine(counts, listed, watch.hasNextPage);
-  const checked = row ? checkedLine(row, now, tz) : checkedAt(w.last_checked_at, now, tz) ?? NOT_CHECKED;
+  const more = moreOnServer(watch.data?.pages);
+  const counts = listCounts(seededCounts(row), listed, more, now, tz);
+  const line = numberLine(counts, listed, more);
+  const checked = row ? checkedLine(row, now, tz) : checkedAt(lastChecked, now, tz) ?? NOT_CHECKED;
   const alert = laneAlert(w.lanes, now);
   const paused = row ? pausedLabel(row, now, tz) : w.this_week?.state === "paused" ? PAUSED : null;
   if (editing && canWrite) {
@@ -113,14 +122,12 @@ export function LeakCreator({ creatorId, scopeAccountId, name, account, canWrite
           {paused && <LeakNotice tone="paused" text={paused} />}
           {alert && <LeakNotice tone="failed" text={alert} />}
           {!w.synced && <p role="status" className="text-[14px] text-muted">{SAVED}</p>}
-          {line && <NumberLineView line={line} />}
+          {line && numberLineShown(counts, listed, !!lastChecked) && <NumberLineView line={line} />}
           <LeakHero creatorId={creatorId} scopeAccountId={scopeAccountId} name={name} previews={previews}
-            removal={w.removal} offer={w.offer} leaks={listed} more={watch.hasNextPage} />
-          {w.removal && !canOffer(w.removal, w.offer) && <RemovalArea name={name} removal={w.removal} />}
-          <div className="min-w-0">
-            <LeakCreatorViews creatorId={creatorId} scopeAccountId={scopeAccountId} name={name} previews={previews}
-              view={view} onView={onView} watch={watch} counts={counts} search={search} />
-          </div>
+            removal={w.removal} offer={w.offer} leaks={listed} more={more} />
+          {showRemovalArea(w.removal, w.offer) && <RemovalArea name={name} removal={w.removal} />}
+          <LeakCreatorViews creatorId={creatorId} scopeAccountId={scopeAccountId} name={name} previews={previews}
+            view={view} onView={onView} watch={watch} counts={counts} leakCount={line?.total ?? null} />
           {showGone(w.removal, !!watch.data?.pages.some((p) => p.stale)) && (
             <GoneLeaks leaks={goneTiles(listed ?? [])} accountId={creatorId} scopeAccountId={scopeAccountId} />
           )}

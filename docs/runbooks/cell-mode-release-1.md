@@ -188,15 +188,17 @@ Leaves: the candidate release carries the approval metadata. The operator map pi
 ```sh
 . "$HOME/.config/openinfloww/release1/lib.sh"
 cp "$MAP" "$MAP.before-W5"
-echo "1) paste into $MAP for wave 1: Control (no accounts) + the canary Cell (list B only), from $PLAN/plan.toml"
+echo "1) paste into $MAP for wave 1: Control (no accounts, host = \"app.agency.example\") + the canary Cell (list B only, public = false), from $PLAN/plan.toml"
+echo "   plus [legacy] id = \"s00\", box = box A, epoch = 1, container = \"ae-relay\", relay_port = 8788, accounts = every AE Creator"
 echo "2) save a copy of $MAP with ALL planned Cells as $PLAN/fleet-shadow.toml (the shadow runs every Cell)"
 echo "press enter when both are saved"; read -r _ </dev/tty
 FLEET render
 FLEETS render --out "$PLAN/shadow-render"
 ```
 
-Expect: both renders exit 0. For wave 1 the map holds only Control and the canary Cell (Cell 2); wave 1 refuses any other new Cell's accounts (`placed: new Cells list ..., not in this wave`). Cell 1's block waits for F-1.
-Leaves: `fleet.toml` with Control + Cell 2 (`fleet.toml.before-W5` is the undo); `plan/fleet-shadow.toml` with every Cell (H-1, H-3, H-5 use it).
+Expect: both renders exit 0. For wave 1 the map holds Control, the canary Cell (Cell 2) and `[legacy]` (the old relay `ae-relay`, 127); wave 1 refuses any other new Cell's accounts (`placed: new Cells list ..., not in this wave`). Cell 1's block waits for F-1.
+Control's host is `app.agency.example` (its A record exists; no new DNS). Cell 2 has `public = false`: it gets no site of its own and is reached only through the front door on that host. `[legacy]` lists every AE Creator; Placement gives the legacy Cell all of them minus the ones placed in a Cell, so the canaries drop out of it at C-2 by themselves.
+Leaves: `fleet.toml` with Control + Cell 2 + `[legacy]` (`fleet.toml.before-W5` is the undo); `plan/fleet-shadow.toml` with every Cell (H-1, H-3, H-5 use it).
 
 ## Stage 0b: T-1 d, the day before
 
@@ -283,6 +285,20 @@ BOX
 
 Expect: `tools: sqlite3=... restic=` the version pinned in `bootstrap-box.sh`, `caddy=v2...`, then `bucket: running http://localhost:9000/...`. Watch the live AE site while it runs; `NEEDRESTART_SUSPEND` keeps apt from restarting docker. Caddy starts on a no-site Caddyfile (admin on `localhost:2019` only), so it takes no web port. The OWNER copies `/opt/oi/minio/env` into `fleet-secrets.env` as each Cell's `B2_KEY_ID`/`B2_KEY`; the AGENT sets `[bucket] endpoint = "http://localhost:9000"`. Epoch reads and writes run on box A, but pre-cut `bucket` probes from the laptop: keep `ssh -N -L 9000:localhost:9000` to box A open while H-4, C-1 and F-1 run (guess: not drilled). If this step fails, stop: pre-cut `tools` stays RED and entry-cut refuses before `stop`, so the cut window never installs anything.
 Leaves: `evidence/D-4-tools-*.txt`; sqlite3, restic and caddy on box A; `oi-bucket` container and `/opt/oi/minio` (pre-cut `tools` and `bucket` read them).
+
+**D-5. Old relay as the legacy Cell (127).** (OWNER RUNS, 5 min, the day before; never inside the cut window)
+
+```sh
+. "$HOME/.config/openinfloww/release1/lib.sh"
+need_owner go
+FLEET legacy-env | keep D-5-legacy-env
+echo "on box A add those 5 lines as '- KEY=value' under $RELAY_C: environment: in $CK/docker-compose.override.yml, then press enter"; read -r _ </dev/tty
+ssh -n "$BOX" "cd '$CK' && docker compose up -d $RELAY_C >/dev/null && sleep 20 && docker inspect -f '{{range .Config.Env}}{{println .}}{{end}}' $RELAY_C | grep -E '^OI_(LEGACY_CELL|CELL_ID|EPOCH)='" | keep D-5-legacy
+curl -sS -o /dev/null -w 'site=%{http_code}\n' https://agency.example/ | keep D-5-site
+```
+
+Expect: `OI_LEGACY_CELL=<agency>`, `OI_CELL_ID=s00`, `OI_EPOCH=1`, then `site=200`. `legacy-env` reads the wave-1 map, so `OI_ACCOUNTS` already leaves out the canaries. Until C-2 nothing sends the old relay the front door's `X-Cell-Expect` header, so AE behaves exactly as before; the entry cut's fence restarts the container with this env kept. The relay refuses to start on a half-set env (log names the missing key): remove the lines and `docker compose up -d` again to undo. Post-cut's `legacy` line reads this env.
+Leaves: `evidence/D-5-legacy-*.txt`; the 5 `OI_*` lines in AE's override.
 
 ## Stage 1: Shadow (119)
 
@@ -412,7 +428,7 @@ done | keep C-4-folders
 Expect: six `gone` lines, no `LEFT`.
 Leaves: `evidence/C-4-folders-*.txt`.
 
-**Two tabs in wave 1.** Until 127 (old relay as a legacy Cell) lands, nothing merges the old relay into the Cells' All inbox: AE's normal site shows the retained models, the canaries show only on the Control host. Chatters of the canaries must have a written notice naming the new host before C-2 (OWNER sends it; no notice, no C-2).
+**One inbox in wave 1 (127).** The old relay joins Placement as the legacy Cell `s00`: on `app.agency.example` the front door routes the retained models to `ae-relay` and the canaries to Cell 2, so owner and chatters see both in one All inbox. AE's normal site keeps working as before for the retained models. There is no two-tab path and no chatter notice (watcher for the owner, 2026-11-29). Users and chatters created on Control after C-2 are refused by the old relay until wave 2; grant edits stay frozen.
 
 **Real path for Cell 2.** Run R-1 to R-4 below with Cell 2 as the owning Cell. Then check that a grant edit is refused with a clear message (grants are frozen until wave 2, ticket 120).
 
@@ -428,7 +444,7 @@ Inside the quiet hour. Grey for wave 2 was 16 s in the drill, an upper bound (me
 . "$HOME/.config/openinfloww/release1/lib.sh"
 need_owner go
 cp "$MAP" "$MAP.before-F1"
-echo "paste Cell 1's [[shard]] block from $PLAN/plan.toml (every Creator left) into $MAP, then press enter"; read -r _ </dev/tty
+echo "paste Cell 1's [[shard]] block from $PLAN/plan.toml (every Creator left) into $MAP and delete [legacy], then press enter"; read -r _ </dev/tty
 FLEET render
 ssh -n "$BOX" 'systemctl start ae-backup; tail -n 1 /var/log/ae-backup.log'
 FLEET preflight --stage pre-cut | keep F-1-precut || rc=$?; echo "exit=${rc:-0}"
@@ -490,7 +506,7 @@ ask ALL_INBOX "OWNER: the All inbox shows models from every Cell (canaries and t
 printf 'login=%s all_inbox=%s\n' "$LOGIN_OK" "$ALL_INBOX" | keep R-1-inbox
 ```
 
-Expect: `login=yes all_inbox=yes`. Wave 1 without 127: answer for the Control host only (canaries), and check the retained models on AE's normal site in a second tab. Take a settled screenshot of the All inbox (desktop and phone).
+Expect: `login=yes all_inbox=yes`, on `app.agency.example`: in wave 1 the All inbox shows the canaries (Cell 2) and the retained models (legacy Cell `s00`) together. Take a settled screenshot of the All inbox (desktop and phone).
 Leaves: `evidence/R-1-inbox-*.txt` + the two screenshots in `evidence/`.
 
 **R-2. Restricted test chatter.** (OWNER, 5 min)

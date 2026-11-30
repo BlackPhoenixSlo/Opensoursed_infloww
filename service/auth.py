@@ -50,7 +50,7 @@ IMPERSONATE_COOKIE_NAME = "chatterly_impersonate"
 IMPERSONATE_TTL_SECONDS = 60 * 60
 
 _ACTOR = None
-if os.environ.get("OI_CELL_MAP"):
+if os.environ.get("OI_CELL_MAP") or os.environ.get("OI_LEGACY_CELL"):
     import actor_token as _ACTOR
 
 USERNAME_RE = re.compile(r"^[a-z0-9_.-]{3,32}$")
@@ -528,7 +528,7 @@ async def apply_actor(s, claims) -> bool:
     if real is None or eff is None or session_stamps.session_revoked(claims.iat * 1000, real.sessions_valid_after):
         return False
     import agency_copy
-    if await agency_copy.owner_missing(s, {real.id, eff.id}):
+    if not cell_mode.front() and await agency_copy.owner_missing(s, {real.id, eff.id}):
         return False
     is_admin = bool(getattr(eff, "is_admin", False))
     _request_user.set(AuthedUser(eff.id, eff.username, await account_ids_for(s, eff.id, is_admin), is_admin))
@@ -577,8 +577,9 @@ async def session_middleware(request: Request, call_next):
     token = owner_tokens.bearer(request.headers.get("authorization"))
     if token is not None:
         return await _token_request(request, call_next, token)
-    clears = _CookieClears() if _ACTOR is not None and _ACTOR.DATA else await _resolve_session(request)
-    if _ACTOR is not None and _request_user.get() is None and (refused := await _ACTOR.resolve(request)):
+    clears = _CookieClears() if _ACTOR is not None and _ACTOR.data() else await _resolve_session(request)
+    if (_ACTOR is not None and cell_mode.cells_on() and _request_user.get() is None
+            and (refused := await _ACTOR.resolve(request))):
         return refused
 
     if session_stamps.blocks_write(

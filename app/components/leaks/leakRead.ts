@@ -44,6 +44,10 @@ export const useLeakPages = <T extends LeakPage>(key: QueryKey, path: string, ac
   });
 };
 
+export function useGoogleLeaks(creatorId: string, scopeAccountId: string | null, previews: boolean) {
+  return useLeakPages<LeakWatchRead>(leakKeys.google(creatorId, scopeAccountId), `/admin/leaks/watches/${creatorId}?preview=1`, scopeAccountId, previews);
+}
+
 export function useRefreshCheck(creatorId: string, accountId: string | null) {
   const qc = useQueryClient();
   const [state, dispatch] = useReducer(refreshCheck, { phase: "idle" });

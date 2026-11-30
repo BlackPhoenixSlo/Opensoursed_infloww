@@ -10,16 +10,15 @@ vi.mock("@/lib/relay", async (importOriginal) => {
 import { leakKeys } from "./leakKeys";
 import { useLeakPages } from "./leakRead";
 import type { LeakRemovalPage } from "./leakView";
-import type { OfferRead } from "./StartRemovalPopup";
+import type { OfferRead } from "./offerVideo";
 import { RemovalArea, RemovalCta } from "@/components/leaks/RemovalArea";
-import { canOffer, INACTIVE_BODY, leadLine, type Removal, type RemovalOffer } from "@/components/leaks/removalOffer";
+import { canOffer, INACTIVE_BODY, leadLine, showRemovalArea, type Removal, type RemovalOffer } from "@/components/leaks/removalOffer";
 import { relay } from "@/lib/relay";
 import { makeTestQueryClient, renderWithProviders } from "@/test-utils";
 
 const relayPost = relay.post as unknown as Mock;
 const relayGet = relay.get as unknown as Mock;
 const SCENES = { google: [], google_images: [], mega: [], forum: [], x: [] };
-const BRAND = "Example Removal";
 const CONTACT = "https://removal.example/contact?text=Hi%2C%20I%27d%20like%20help";
 const UPDATED = "2026-11-27T04:05:00Z";
 const removal = (over: Partial<Removal> = {}): Removal =>
@@ -35,8 +34,8 @@ function Area({ removal: r, offer: o }: { removal: Removal | null; offer: Remova
   const [open, setOpen] = useState(false);
   return (
     <>
-      <RemovalArea name="Mia Vale" removal={r} />
-      <RemovalCta creatorId="acc-a" scopeAccountId="acc-b" name="Mia Vale" removal={r} offer={o} open={open} onOpen={setOpen} />
+      {showRemovalArea(r, o) && <RemovalArea name="Mia Vale" removal={r} />}
+      <RemovalCta previews={false} creatorId="acc-a" scopeAccountId="acc-b" name="Mia Vale" removal={r} offer={o} open={open} onOpen={setOpen} />
     </>
   );
 }
@@ -61,20 +60,17 @@ describe("Removal area views", () => {
     expect(container.textContent).toBe("");
   });
 
-  it("none shows the inactive card, the CTA outside it with its help line, and no notices line", () => {
+  it("an available offer shows the CTA and help line without a removal card", () => {
     show(removal(), offer());
-    const c = card()!;
-    expect(within(c).getByRole("heading", { name: "Removal is not active for Mia" })).toBeTruthy();
-    expect(within(c).getByText(INACTIVE_BODY)).toBeTruthy();
     expect(screen.getByText("Opens a message to the Removal team")).toBeTruthy();
-    expect(c.contains(cta())).toBe(false);
-    expect(within(c).queryByText(/^Notices/)).toBeNull();
-    expect(within(c).queryByRole("list", { name: "Removal counts" })).toBeNull();
+    expect(cta()).toBeTruthy();
+    expect(card()).toBeNull();
   });
 
   it("none with no offer (Team Leader) shows the card without a CTA", () => {
     show(removal(), null);
     expect(within(card()!).getByRole("heading", { name: "Removal is not active for Mia" })).toBeTruthy();
+    expect(within(card()!).getByText(INACTIVE_BODY)).toBeTruthy();
     expect(cta()).toBeNull();
   });
 
@@ -110,6 +106,21 @@ describe("Removal area views", () => {
   });
 });
 
+describe("showRemovalArea", () => {
+  it.each([
+    ["missing removal", null, offer(), false],
+    ["hidden", removal({ view: "hidden" }), offer(), false],
+    ["available offer", removal(), offer(), false],
+    ["absent offer", removal(), null, true],
+    ["snoozed offer", removal({ offer_snoozed_until: UPDATED }), offer(), true],
+    ["starting", removal({ view: "starting" }), null, true],
+    ["track", removal({ view: "track" }), null, true],
+    ["past", removal({ view: "past" }), offer(), true],
+  ] as const)("%s", (_, r, o, want) => {
+    expect(showRemovalArea(r, o)).toBe(want);
+  });
+});
+
 describe("canOffer", () => {
   it.each<[string, Removal | null, RemovalOffer | null, boolean]>([
     ["offer view with an offer", removal(), offer(), true],
@@ -138,9 +149,6 @@ describe("Removal offer card", () => {
     ["clean", 0, "No live leaks found. The Removal team also handles removals if you need them."],
   ] as const)("the %s angle reads its copy-table line", (angle, n, line) => {
     expect(leadLine(offer({ angle, n }))).toBe(line);
-    show(removal(), offer({ angle, n }));
-    expect(card()!.textContent).not.toMatch(/[%$€£¥]/);
-    expect(card()!.textContent).not.toContain(BRAND);
   });
 
   it("the CTA carries its icon and its help line", () => {
@@ -206,7 +214,7 @@ describe("Removal offer card", () => {
     for (const key of otherScope) client.setQueryData(key, {});
     renderWithProviders(<Drill />, client);
     fireEvent.click(await screen.findByRole("button", { name: CTA }));
-    fireEvent.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "Not now" }));
+    fireEvent.click(await within(await screen.findByRole("dialog")).findByRole("button", { name: "Not now" }));
     await waitFor(() => expect(client.getQueryState(leakKeys.watch("acc-a", "acc-b"))?.status).toBe("error"));
     expect(screen.queryByRole("dialog")).toBeNull();
     expect(cta()).toBeNull();
@@ -224,7 +232,7 @@ describe("Removal offer card", () => {
     relayGet.mockResolvedValue(READ);
     show(removal(), offer());
     fireEvent.click(screen.getByRole("button", { name: CTA }));
-    fireEvent.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "Not now" }));
+    fireEvent.click(await within(await screen.findByRole("dialog")).findByRole("button", { name: "Not now" }));
     expect(await screen.findByRole("alert")).toBeTruthy();
     expect(cta()).toBeTruthy();
   });

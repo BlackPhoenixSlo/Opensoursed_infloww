@@ -7,12 +7,14 @@ vi.mock("@/lib/relay", async (importOriginal) => {
   return { ...real, relay: { get: vi.fn(), put: vi.fn(), post: vi.fn(), delete: vi.fn() } };
 });
 
-import { StartRemovalPopup, type OfferRead } from "@/components/leaks/StartRemovalPopup";
+import { StartRemovalPopup } from "@/components/leaks/StartRemovalPopup";
+import { leakKeys } from "./leakKeys";
+import { offerGate, type OfferRead } from "./offerVideo";
 import type { RemovalOffer } from "@/components/leaks/removalOffer";
 import type { Leak } from "@/components/leaks/leakView";
 import { golden } from "@/app/creators/leaks/leakPageHarness";
 import { relay, RelayError } from "@/lib/relay";
-import { renderWithProviders } from "@/test-utils";
+import { makeTestQueryClient, renderWithProviders } from "@/test-utils";
 
 const relayGet = relay.get as unknown as Mock;
 const BRAND = "Example Removal";
@@ -66,12 +68,26 @@ afterEach(() => {
   globalThis.Image = realImage;
 });
 
+describe("offerGate", () => {
+  it.each([
+    ["cached success", false, true, null, false, "loading"],
+    ["cached refusal", false, false, new RelayError(404, null), false, "loading"],
+    ["fresh success", true, true, null, false, "ready"],
+    ["fresh refusal", true, false, new RelayError(404, null), false, "refused"],
+    ["fresh error", true, false, new RelayError(502, null), false, "failed"],
+    ["fresh error with data", true, false, new RelayError(502, null), true, "ready"],
+    ["refusal after a fresh success", true, false, new RelayError(404, null), true, "refused"],
+  ] as const)("%s", (_, isFetchedAfterMount, isSuccess, error, verified, want) => {
+    expect(offerGate({ isFetchedAfterMount, isSuccess, error, verified })).toBe(want);
+  });
+});
+
 const LINK = "Message the Removal team";
 
 const open = async (read: OfferRead | Error = READ, onClose = vi.fn(), onNotNow = vi.fn()) => {
   if (read instanceof Error) relayGet.mockRejectedValue(read);
   else relayGet.mockResolvedValue(read);
-  renderWithProviders(<StartRemovalPopup creatorId="acc-a" scopeAccountId="acc-b" name="Mia Vale" offer={OFFER}
+  renderWithProviders(<StartRemovalPopup creatorId="acc-a" scopeAccountId="acc-b" name="Mia Vale" previews={false}
     onClose={onClose} onNotNow={onNotNow} />);
   const dialog = await screen.findByRole("dialog", { name: "Start removal for Mia Vale" });
   if (!(read instanceof Error)) await within(dialog).findByRole("region", { name: "Results" });
@@ -105,6 +121,90 @@ describe("Start removal popup", () => {
     expect(dialog.textContent).not.toContain(BRAND);
   });
 
+  it("waits for its own offer read even when the dock read finishes first", async () => {
+    const client = makeTestQueryClient();
+    let completeDock!: (read: OfferRead) => void;
+    let completePopup!: (read: OfferRead) => void;
+    const dock = new Promise<OfferRead>((resolve) => { completeDock = resolve; });
+    const popup = new Promise<OfferRead>((resolve) => { completePopup = resolve; });
+    relayGet.mockReturnValueOnce(dock).mockReturnValueOnce(popup);
+    const pendingDock = client.fetchQuery({
+      queryKey: leakKeys.offer("acc-a", "acc-b"),
+      queryFn: () => relay.get<OfferRead>("/admin/leaks/watches/acc-a/offer", { accountId: "acc-b" }),
+    });
+    renderWithProviders(<StartRemovalPopup creatorId="acc-a" scopeAccountId="acc-b" name="Mia Vale" previews={false}
+      onClose={vi.fn()} onNotNow={vi.fn()} />, client);
+    try {
+      await act(async () => {
+        completeDock(READ);
+        await pendingDock;
+      });
+      expect(screen.queryByRole("link", { name: LINK })).toBeNull();
+      expect(video()).toBeNull();
+      expect(relayGet).toHaveBeenCalledTimes(2);
+    } finally {
+      await act(async () => { completePopup(READ); });
+    }
+    expect(await screen.findByRole("link", { name: LINK })).toBeTruthy();
+    expect(video()).toBeTruthy();
+  });
+
+  it("keeps the player and contact mounted during a background offer read", async () => {
+    const client = makeTestQueryClient();
+    relayGet.mockResolvedValueOnce(READ);
+    renderWithProviders(<StartRemovalPopup creatorId="acc-a" scopeAccountId="acc-b" name="Mia Vale" previews={false}
+      onClose={vi.fn()} onNotNow={vi.fn()} />, client);
+    const link = await screen.findByRole("link", { name: LINK });
+    const player = video();
+    expect(player).toBeTruthy();
+    let complete!: (read: OfferRead) => void;
+    relayGet.mockReturnValueOnce(new Promise<OfferRead>((resolve) => { complete = resolve; }));
+    const key = leakKeys.offer("acc-a", "acc-b");
+    try {
+      await act(async () => {
+        void client.invalidateQueries({ queryKey: key });
+        await new Promise((resolve) => setTimeout(resolve, 0));
+      });
+      await waitFor(() => {
+        expect(client.isFetching({ queryKey: key })).toBe(1);
+        expect(video()).toBe(player);
+        expect(screen.getByRole("link", { name: LINK })).toBe(link);
+      });
+    } finally {
+      await act(async () => { complete(READ); });
+    }
+  });
+
+  it("keeps the player and contact after a failed background read", async () => {
+    const client = makeTestQueryClient();
+    relayGet.mockResolvedValueOnce(READ);
+    renderWithProviders(<StartRemovalPopup creatorId="acc-a" scopeAccountId="acc-b" name="Mia Vale" previews={false}
+      onClose={vi.fn()} onNotNow={vi.fn()} />, client);
+    const link = await screen.findByRole("link", { name: LINK });
+    const player = video();
+    relayGet.mockRejectedValueOnce(new RelayError(502, { detail: "x" }));
+    const key = leakKeys.offer("acc-a", "acc-b");
+    await act(async () => {
+      await client.refetchQueries({ queryKey: key });
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+    expect(client.getQueryCache().findAll({ queryKey: key }).map((query) => query.state.status)).toEqual(["error"]);
+    expect(video()).toBe(player);
+    expect(screen.getByRole("link", { name: LINK })).toBe(link);
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it("cached data with a failed fresh read shows no contact link", async () => {
+    const client = makeTestQueryClient();
+    client.setQueryData(leakKeys.offer("acc-a", "acc-b"), READ);
+    relayGet.mockRejectedValue(new RelayError(502, { detail: "x" }));
+    renderWithProviders(<StartRemovalPopup creatorId="acc-a" scopeAccountId="acc-b" name="Mia Vale" previews={false}
+      onClose={vi.fn()} onNotNow={vi.fn()} />, client);
+    expect(await screen.findByRole("alert")).toBeTruthy();
+    expect(screen.queryByRole("link", { name: LINK })).toBeNull();
+    expect(video()).toBeNull();
+  });
+
   it("with no counts in the live read the results lead with the offer line", async () => {
     const { dialog } = await open({ ...READ, counts: null });
     expect(within(within(dialog).getByRole("region", { name: "Results" })).getByText("1 leak came back in the last 30 days.")).toBeTruthy();
@@ -122,7 +222,7 @@ describe("Start removal popup", () => {
       vi.spyOn(Math, "random").mockReturnValue(r);
       relayGet.mockImplementation((path: string) => Promise.resolve(path.endsWith("/offer") ? { ...READ, preview_leak: top }
         : { tracked: true, identity: ID, leaks, next_cursor: null, stale: false }));
-      renderWithProviders(<StartRemovalPopup creatorId="acc-a" scopeAccountId="acc-b" name="Mia Vale" offer={OFFER} previews={leaks !== null}
+      renderWithProviders(<StartRemovalPopup creatorId="acc-a" scopeAccountId="acc-b" name="Mia Vale" previews={leaks !== null}
         onClose={vi.fn()} onNotNow={vi.fn()} />);
       const dialog = await screen.findByRole("dialog", { name: "Start removal for Mia Vale" });
       return within(dialog).findByRole("region", { name: "Top Leak, before and after" });
@@ -255,59 +355,67 @@ describe("Start removal popup", () => {
     }
   });
 
-  it("the overlay is aria-hidden, over the video, and a seek moves the active scene", async () => {
+  it("the scene layer is aria-hidden, over the video's right half, and a seek swaps the page's prefab", async () => {
     await open();
     const layer = overlay()!;
+    const prefabs = () => [...overlay()!.querySelectorAll<HTMLElement>("[data-prefab]")].map((e) => e.dataset.prefab);
+    const card = (id: string) => overlay()!.querySelector<HTMLElement>(`[data-prefab="${id}"]`)!;
     expect(layer.getAttribute("aria-hidden")).toBe("true");
-    expect(layer.dataset.layout).toBe("over");
-    expect(layer.parentElement!.contains(video())).toBe(true);
-    expect(layer.dataset.scene).toBe("none");
+    expect(layer.closest("[data-stage]")!.contains(video())).toBe(true);
+    expect(layer.className).toMatch(/left-1\/2/);
+    await seek(1);
+    expect(prefabs()).toEqual(["for"]);
+    expect(card("for").textContent).toBe("forMia Vale");
     await seek(4);
-    expect(overlay()!.dataset.scene).toBe("google");
-    expect(within(overlay()!).getByText("miavale onlyfans leak")).toBeTruthy();
-    expect(within(overlay()!).queryByText("Preview · not removed")).toBeNull();
+    expect(prefabs()).toEqual(["google"]);
+    expect(card("google").textContent).toContain("Mia Vale nude leaks");
+    expect(within(card("google")).getAllByText("example-leaks.test").length).toBeGreaterThan(0);
+    expect(card("google").textContent).toContain("onlyfans.com › miavale");
     await seek(7, "timeUpdate");
-    expect(within(overlay()!).getAllByText("No longer available")).toHaveLength(2);
-    expect(within(overlay()!).getByText("Preview · not removed")).toBeTruthy();
+    expect(prefabs()).toEqual(["google"]);
+    await seek(10);
+    expect(prefabs()).toEqual(["google-images"]);
     await seek(17);
-    expect(overlay()!.dataset.scene).toBe("mega");
-    expect(within(overlay()!).getByText("None found here")).toBeTruthy();
-    await seek(41);
-    expect(overlay()!.dataset.scene).toBe("end");
-    expect(within(overlay()!).getByText("1 leak came back in the last 30 days.")).toBeTruthy();
-    await seek(3);
-    expect(overlay()!.dataset.scene).toBe("google");
+    expect(prefabs()).toEqual(["mega"]);
+    await seek(23);
+    expect(prefabs()).toEqual(["reddit"]);
+    expect(card("reddit").textContent).toContain("r/miavale_leaks");
+    await seek(29);
+    expect(prefabs()).toEqual(["x", "sites"]);
+    await seek(32);
+    expect(prefabs()).toEqual(["sites"]);
+    await seek(44);
+    expect(prefabs()).toEqual(["cta-steps"]);
+    expect(within(card("cta-steps")).getAllByText("@miavale").length).toBeGreaterThan(0);
+    expect(card("cta-steps").querySelector("[data-found]")!.textContent).toBe("26 links found");
+    expect(card("cta-steps").querySelectorAll("[data-row]")).toHaveLength(2);
+    expect(overlay()!.textContent).not.toMatch(/Telegram|WhatsApp|dmca@|Hi, I'm Founder/i);
+    expect(overlay()!.querySelector("img, form, input")).toBeNull();
+    await seek(3.5);
+    expect(prefabs()).toEqual(["google"]);
   });
 
-  it("the images scene shows site and title cards and no <img> under SFW", async () => {
+  it("the scene layer never renders an <img>, also under SFW", async () => {
     window.localStorage.setItem("chatterly:blur-mode", "constant");
     const { dialog } = await open();
     await seek(10);
-    expect(overlay()!.dataset.scene).toBe("google_images");
-    expect(within(overlay()!).getByText("mia vale images")).toBeTruthy();
-    expect(within(overlay()!).getByText("example-leaks.test")).toBeTruthy();
+    expect(overlay()!.querySelector("[data-prefab=google-images]")).toBeTruthy();
     expect(dialog.querySelector("img")).toBeNull();
   });
 
-  it("swaps scenes with a fade only when motion is allowed", async () => {
-    await open();
-    await seek(4);
-    expect(overlay()!.firstElementChild!.className).toMatch(/animate-/);
-    cleanup();
+  it("with reduced motion the scenes still follow the time", async () => {
     media = { "(prefers-reduced-motion: reduce)": true };
     await open();
     await seek(4);
-    expect(overlay()!.firstElementChild!.className).not.toMatch(/animate-/);
+    expect(overlay()!.querySelector("[data-prefab=google]")).toBeTruthy();
   });
 
-  it("at phone width the layer sits below the video and the popup is the full-height sheet", async () => {
+  it("at phone width the layer stays over the video and the popup is the full-height sheet", async () => {
     media = { "(max-width: 639px)": true };
     const { dialog } = await open();
     const layer = overlay()!;
-    expect(layer.dataset.layout).toBe("below");
-    expect(layer.parentElement!.contains(video())).toBe(true);
-    expect(video()!.parentElement!.contains(layer)).toBe(false);
-    expect(video()!.compareDocumentPosition(layer) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(layer.closest("[data-stage]")!.contains(video())).toBe(true);
+    expect(dialog.querySelectorAll("[data-overlay]")).toHaveLength(1);
     expect(dialog.className).toMatch(/max-sm:h-/);
     const body = screen.getByRole("region", { name: "Results" }).closest(".overflow-y-auto")!;
     expect(body).toBeTruthy();
@@ -353,10 +461,10 @@ describe("Start removal popup", () => {
     await waitFor(() => expect(onClose).toHaveBeenCalled());
   });
 
-  it.each([502, 503])("a %s keeps the popup with the contact from the card", async (status) => {
+  it.each([502, 503])("a %s keeps the popup without a contact link", async (status) => {
     const { dialog, onClose } = await open(new RelayError(status, { detail: "x" }));
     expect(await within(dialog).findByRole("alert")).toBeTruthy();
-    expect(within(dialog).getByRole("link", { name: LINK }).getAttribute("href")).toBe(CONTACT);
+    expect(within(dialog).queryByRole("link", { name: LINK })).toBeNull();
     expect(onClose).not.toHaveBeenCalled();
   });
 });
@@ -366,7 +474,7 @@ function Harness() {
   return (
     <>
       <button type="button" onClick={() => setOn(true)}>Contact us to start removal</button>
-      {on && <StartRemovalPopup creatorId="acc-a" scopeAccountId="acc-b" name="Mia Vale" offer={OFFER} onClose={() => setOn(false)}
+      {on && <StartRemovalPopup creatorId="acc-a" scopeAccountId="acc-b" name="Mia Vale" previews={false} onClose={() => setOn(false)}
         onNotNow={() => setOn(false)} />}
     </>
   );

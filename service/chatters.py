@@ -688,7 +688,7 @@ def _chatter_allowed_admin(path: str, method: str) -> bool:
 async def chatter_session_middleware(request: Request, call_next):
     _request_chatter.set(None)
     from auth import _ACTOR
-    cookie = None if _ACTOR is not None and _ACTOR.DATA else request.cookies.get(COOKIE_NAME)
+    cookie = None if _ACTOR is not None and _ACTOR.data() else request.cookies.get(COOKIE_NAME)
     expired = False
     if cookie:
         parsed = parse_cookie_issued(cookie)

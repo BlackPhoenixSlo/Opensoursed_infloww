@@ -8,11 +8,11 @@ import { useMediaQuery } from "@/hooks/useMediaQuery";
 import { cn } from "@/lib/utils";
 
 import { Favicon } from "./LeakGoogleView";
-import { clock, topSites, type NumberLine } from "./leakHero";
+import { topSites, type NumberLine } from "./leakHero";
 import type { Leak } from "./leakView";
 import { RemovalCta } from "./RemovalArea";
 import { canOffer, type Removal, type RemovalOffer } from "./removalOffer";
-import { offerPart, Player, useOfferRead, type OfferRead } from "./StartRemovalPopup";
+import { clock, offerPart, Player, useOfferRead, type OfferRead } from "./offerVideo";
 
 export const VIDEO_TITLE = "How removal works";
 const NARROW = "(max-width: 1279px)";
@@ -38,7 +38,7 @@ function TopSites({ leaks, more }: { leaks: Leak[]; more: boolean }) {
   const max = top[0].n;
   return (
     <IfCard aria-label="Top sites" title="Top sites" className="min-w-0 max-md:px-4"
-      extra={<span className="text-[13px] text-muted">Leaks per site · top {top.length} of {sites}{more ? "+" : ""}</span>}>
+      extra={<span className="text-[13px] text-muted">{more ? "Leaks in loaded results" : "Leaks per site"} · top {top.length} of {sites}{more ? "+" : ""}</span>}>
       <ol className="mt-3 flex flex-col gap-2.5">
         {top.map((s) => (
           <li key={s.site} data-site={s.site} className="grid grid-cols-[minmax(0,1fr)_minmax(64px,40%)_2rem] items-center gap-3 text-[14px] text-fg">
@@ -54,10 +54,10 @@ function TopSites({ leaks, more }: { leaks: Leak[]; more: boolean }) {
   );
 }
 
-function VideoDock({ read, scopeAccountId, onOpen }: { read: OfferRead; scopeAccountId: string | null; onOpen: () => void }) {
+function VideoDock({ read, scopeAccountId, open, onOpen }: { read: OfferRead; scopeAccountId: string | null; open: boolean; onOpen: () => void }) {
   return (
     <aside aria-label={VIDEO_TITLE} className="rounded-[12px] bg-bg-elev-1 p-3">
-      <Player scopeAccountId={scopeAccountId} video={read.video} scenes={read.scenes} offer={read.offer} overlay={false} />
+      <Player scopeAccountId={scopeAccountId} video={read.video} scenes={read.scenes} overlay={false} paused={open} />
       <p className="mt-2.5 text-[14px] font-medium text-fg">{VIDEO_TITLE}</p>
       {read.video && <p className="text-[13px] text-fg-dim tabular-nums">{clock(read.video.duration_s)}</p>}
       <IfButton variant="link" className="mt-1 px-0" aria-haspopup="dialog" onClick={onOpen}>
@@ -97,14 +97,14 @@ export function LeakHero({ creatorId, scopeAccountId, name, previews, removal, o
   const [open, setOpen] = useState(false);
   const narrow = useMediaQuery(NARROW);
   const offered = canOffer(removal, offer);
-  const read = useOfferRead(creatorId, scopeAccountId, offered);
+  const read = useOfferRead(creatorId, scopeAccountId, { enabled: offered });
   const video = offered && read.data?.video ? read.data : null;
   const docked = !!video && !narrow;
   return (
     <div data-hero className={cn("grid min-w-0 gap-4", docked && "grid-cols-[minmax(0,1fr)_280px]")}>
-      {docked && <div className="col-start-2 row-span-2 row-start-1 self-start"><VideoDock read={video} scopeAccountId={scopeAccountId} onOpen={() => setOpen(true)} /></div>}
+      {docked && <div className="col-start-2 row-span-2 row-start-1 self-start"><VideoDock open={open} read={video} scopeAccountId={scopeAccountId} onOpen={() => setOpen(true)} /></div>}
       <RemovalCta creatorId={creatorId} scopeAccountId={scopeAccountId} name={name} removal={removal} offer={offer} previews={previews}
-        open={open} onOpen={setOpen} className="min-w-0" />
+        open={open} onOpen={setOpen} />
       {video && !docked && <VideoRow read={video} scopeAccountId={scopeAccountId} onOpen={() => setOpen(true)} />}
       <TopSites leaks={leaks ?? []} more={more} />
     </div>

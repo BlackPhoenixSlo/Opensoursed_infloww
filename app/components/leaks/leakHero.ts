@@ -1,5 +1,5 @@
 import { foundCount, siteParts } from "./leakTable";
-import type { Leak, ListCounts } from "./leakView";
+import { pillTotal, type Leak, type ListCounts } from "./leakView";
 
 export const TOP_SITES = 5;
 
@@ -19,14 +19,14 @@ export type NumberLine = { total: string; fresh: string | null; live: number | n
 export function numberLine(counts: ListCounts | null, listed: unknown[] | null, more: boolean): NumberLine | null {
   if (!counts && !listed) return null;
   const today = counts?.newToday;
+  const loaded = listed?.length ?? 0;
+  const staleTotal = counts && more && pillTotal(counts) < loaded;
   return {
-    total: foundCount(counts, listed?.length ?? 0, more),
+    total: foundCount(staleTotal ? null : counts, loaded, more),
     fresh: today && today.n > 0 ? `+${today.n}${today.partial ? "+" : ""} new` : null,
     live: counts ? counts.live : null,
   };
 }
 
-export const clock = (s: number): string => {
-  const t = Math.max(0, Math.round(s));
-  return `${Math.floor(t / 60)}:${String(t % 60).padStart(2, "0")}`;
-};
+export const numberLineShown = (counts: ListCounts | null, listed: unknown[] | null, checked: boolean): boolean =>
+  checked || (listed?.length ?? 0) > 0 || (counts !== null && pillTotal(counts) > 0);

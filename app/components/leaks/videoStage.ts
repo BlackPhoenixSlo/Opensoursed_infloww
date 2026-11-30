@@ -31,11 +31,11 @@ const ROLL: [number, number] = [0.9, 1.65], ZOOM = 2.4;
 const CC_POP = 0.12, CC_HOLD = 0.5, WORD_POP = 0.15;
 const TAKE_SLACK = 0.1;
 
-const clamp = (x: number) => (x < 0 ? 0 : x > 1 ? 1 : x);
-const ease = (x: number) => (x < 0.5 ? 4 * x * x * x : 1 - (-2 * x + 2) ** 3 / 2);
-const back = (x: number) => { const c = 1.2, d = x - 1; return 1 + (c + 1) * d ** 3 + c * d * d; };
-const pop = (a: number) => (a < 0.6 ? 0.6 + 0.48 * (1 - (1 - a / 0.6) ** 2) : 1.08 - 0.08 * ease((a - 0.6) / 0.4));
-const bump = (k: number) => (k > 0 && k < 1 ? Math.sin(Math.PI * k) : 0);
+export const clamp = (x: number) => (x < 0 ? 0 : x > 1 ? 1 : x);
+export const ease = (x: number) => (x < 0.5 ? 4 * x * x * x : 1 - (-2 * x + 2) ** 3 / 2);
+export const back = (x: number) => { const c = 1.2, d = x - 1; return 1 + (c + 1) * d ** 3 + c * d * d; };
+export const pop = (a: number) => (a < 0.6 ? 0.6 + 0.48 * (1 - (1 - a / 0.6) ** 2) : 1.08 - 0.08 * ease((a - 0.6) / 0.4));
+export const bump = (k: number) => (k > 0 && k < 1 ? Math.sin(Math.PI * k) : 0);
 
 export const slug = (n: string) => n.toLowerCase().replace(/[^\p{L}\p{N}._]/gu, "") || "creator";
 
@@ -120,7 +120,7 @@ export function introView(cues: Cue[] | null, t: number, report: ScanReport, red
   };
 }
 
-function lens(keys: [number, Focus][], u: number, reduced: boolean): Focus {
+export function lens(keys: [number, Focus][], u: number, reduced: boolean): Focus {
   let i = 0;
   while (i < keys.length - 1 && u >= keys[i + 1][0]) i++;
   if (i === keys.length - 1 || u < keys[0][0]) return keys[u < keys[0][0] ? 0 : i][1];

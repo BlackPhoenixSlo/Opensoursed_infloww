@@ -5,9 +5,9 @@ import { Eye, EyeOff, Search, X } from "lucide-react";
 
 import { cn } from "@/lib/utils";
 
+import { Pill } from "./LeakList";
 import { Carousel, RevealAll, ThumbImage, useThumb } from "./LeakPreviewTiles";
 import { favicon, GOOGLE_TABS, googleSearchUrl, isRevealed, leakLine, tabTiles, type GoogleAction, type GoogleState } from "./leakGoogle";
-import { Pill } from "./LeakList";
 import { NO_PREVIEWS, PREVIEW_LABEL, type Tile } from "./leakPreview";
 
 const GP_STYLE = `
@@ -47,7 +47,7 @@ function ResultTile({ tile, revealed, sfwOn, scopeAccountId, onFlip }: {
             loaded(img);
             if (img.naturalHeight) setRatio(Math.min(2, Math.max(0.6, img.naturalWidth / img.naturalHeight)));
           }} />
-        <span className="absolute left-2 top-2 rounded-full bg-white/90"><Pill pill={tile.pill} /></span>
+        <span className="absolute left-2 top-2 rounded-full bg-white/90"><Pill pill={tile.pill} title={tile.pillTip} /></span>
         {view.image && (
           <button ref={button} type="button" aria-pressed={view.pressed} aria-label={`${view.label} preview: ${tile.title}`} onClick={onFlip}
             className="absolute bottom-2 right-2 inline-flex h-[26px] items-center gap-1.5 rounded-[13px] bg-black/60 px-2.5 text-[12px] text-white hover:bg-black/75">

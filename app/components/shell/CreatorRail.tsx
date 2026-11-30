@@ -73,12 +73,12 @@ export function CreatorRail({ creators, top = "48px", className, children }: {
         className="md:flex w-[260px] border-r border-border"
       />
       <div className="flex min-h-0 min-w-0 flex-1 flex-col">
-        {accounts.length > 0 && all?.variant === "pill" && (
+        {accounts.length > 0 && all?.variant === "chips" && (
           <div className="border-b border-border md:hidden">
             <CreatorChips accounts={accounts} value={value} onChange={onChange} all={all} badges={badges} chips={chips} />
           </div>
         )}
-        {accounts.length > 0 && all?.variant !== "pill" && (
+        {accounts.length > 0 && all?.variant !== "chips" && (
           <div className="border-b border-border px-4 py-2 md:hidden">
             <IfCreatorSelect accounts={accounts} value={value} onChange={onChange} onAll={all?.pick} allLabel={all?.label} watchers={watchers} chips={chips} />
           </div>

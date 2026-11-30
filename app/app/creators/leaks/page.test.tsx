@@ -94,16 +94,19 @@ describe("/creators/leaks", () => {
     expect(screen.queryByRole("region", { name: "Connect the removal service" })).toBeNull();
   });
 
-  it("with a key, draws the Creator column with All Models on top and selected", async () => {
+  it("with a key, draws the Creator column with the All creators row under Search, selected", async () => {
     serve(setup({ key: "set" }));
     const { container } = renderWithProviders(<Page />);
     const view = () => container.querySelector("[data-leak-view]")?.getAttribute("data-leak-view");
     await waitFor(() => expect(view()).toBe("all"));
     expect(screen.queryByRole("region", { name: "Connect the removal service" })).toBeNull();
     const allRow = screen.getByTestId("of-all-creators-row");
-    expect(allRow.getAttribute("aria-label")).toBe("All Models");
+    expect([allRow.getAttribute("aria-label"), allRow.textContent]).toEqual(["All creators", expect.stringMatching(/^All creators\d+ creators?$/)]);
     expect(allRow.getAttribute("aria-current")).toBe("true");
     await waitFor(() => expect(row("Creator A")).toBeTruthy());
+    const search = screen.getByRole("textbox", { name: "Search creators" });
+    expect(search.compareDocumentPosition(allRow) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(allRow.compareDocumentPosition(row("Creator A")!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     fireEvent.click(row("Creator A")!);
     expect(view()).toBe("acc-a");
     expect(screen.getByTestId("of-all-creators-row").getAttribute("aria-current")).toBeNull();
@@ -326,7 +329,7 @@ describe("/creators/leaks", () => {
     expect(within(row("Creator B")!).getByTestId("of-creator-note").textContent).toBe("Not tracked");
   });
 
-  it("at phone width a chip row with All Models first replaces the column, with no sideways page scroll", async () => {
+  it("at phone width a chip row with All creators first replaces the column, with no sideways page scroll", async () => {
     serve(setup({ key: "set" }), { "/admin/leaks/roster": MERGED });
     const { container } = renderWithProviders(<Page />);
     const chipRow = await screen.findByRole("group", { name: "Creators" });
@@ -335,7 +338,7 @@ describe("/creators/leaks", () => {
     expect(column).toHaveClass("hidden", "md:flex");
     expect(column).not.toContainElement(chipRow);
     const all = within(chipRow).getByTestId("creator-chip-all");
-    expect([all.textContent, all.getAttribute("aria-current")]).toEqual(["All Models", "true"]);
+    expect([all.textContent, all.getAttribute("aria-current")]).toEqual(["All creators", "true"]);
     expect(within(chipRow).getAllByTestId("creator-chip").map((c) => c.getAttribute("aria-label"))).toEqual(["Creator A, 1 up now, came back", "Creator B", "Creator C"]);
     fireEvent.click(within(chipRow).getByRole("button", { name: "Creator C" }));
     expect(container.querySelector("[data-leak-view]")?.getAttribute("data-leak-view")).toBe("acc-c");
@@ -435,7 +438,7 @@ describe("/creators/leaks", () => {
     const card = await handlesCard();
     expect([...card.querySelectorAll("[data-handle]")].map((c) => c.textContent)).toEqual(["Instagram @mia.vale", "X @miavale", "Mia V"]);
     expect(card.closest("details")).toBeNull();
-    expect(within(card).queryByRole("button")).toBeNull();
+    expect(within(card).getAllByRole("button").map((b) => b.textContent)).toEqual(["Edit handles"]);
     const leaks = within(pane).getByRole("tab", { name: /^Leaks/ });
     expect(leaks.compareDocumentPosition(card) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(card.compareDocumentPosition(within(pane).getByRole("group", { name: "Settings" })) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
@@ -455,8 +458,32 @@ describe("/creators/leaks", () => {
     expect(screen.getByRole("form", { name: "Leak identity" })).toBeTruthy();
   });
 
+  it("Edit handles adds, changes and removes handles through the identity PUT and the chips follow", async () => {
+    let saved: Record<string, unknown> | null = null;
+    serve(setup({ key: "set" }), {
+      "/admin/leaks/watches/acc-a": () => (saved ? { ...withHandles, identity: { ...withHandles.identity, ...saved } } : withHandles),
+    });
+    relayPut.mockImplementation(async (_p: string, body: Record<string, unknown>) => { saved = body; return { synced: true }; });
+    renderWithProviders(<Page />);
+    await pick("Creator A");
+    fireEvent.click(within(await handlesCard()).getByRole("button", { name: "Edit handles" }));
+    const names = await screen.findByLabelText(/^Other names or tag ids/);
+    expect(document.activeElement).toBe(names);
+    fireEvent.change(names, { target: { value: "mia.tok" } });
+    fireEvent.click(screen.getByRole("button", { name: "Add alias" }));
+    fireEvent.click(screen.getByRole("button", { name: "Remove Mia V" }));
+    fireEvent.change(screen.getByLabelText("Instagram"), { target: { value: "mia.vale2" } });
+    fireEvent.change(screen.getByLabelText("X"), { target: { value: "" } });
+    fireEvent.click(saveIn());
+    await waitFor(() => expect(relayPut).toHaveBeenCalledWith("/admin/leaks/watches/acc-a", expect.objectContaining({
+      aliases: ["mia.tok"], instagram: "mia.vale2", x: null,
+    }), { accountId: null }));
+    await waitFor(async () => expect([...(await handlesCard()).querySelectorAll("[data-handle]")].map((c) => c.textContent))
+      .toEqual(["Instagram @mia.vale2", "mia.tok"]));
+  });
+
   it.each([["with handles", withHandles, 3], ["with none", tracked(), 0]] as const)(
-    "a Team Leader sees Other handles %s but never Add handles", async (_l, watch, chips) => {
+    "a Team Leader sees Other handles %s but never Add or Edit handles", async (_l, watch, chips) => {
       serve(setup({ key: "set", is_owner: false, can_write: false }), { "/admin/leaks/watches/acc-a": watch });
       renderWithProviders(<Page />);
       await pick("Creator A");
@@ -1031,10 +1058,10 @@ describe("/creators/leaks shows the week's change", () => {
     for (let el: HTMLElement | null = leaks; el && el !== container; el = el.parentElement) expect(el.className).not.toMatch(WIDE);
     for (const el of leaks.querySelectorAll("*")) expect(el.getAttribute("class") ?? "").not.toMatch(WIDE);
     const chips = Object.fromEntries(within(chipRow).getAllByRole("button").map((o) => [
-      o.getAttribute("aria-label")?.match(/Creator [A-F]|All Models/)?.[0], within(o).queryByTestId("of-creator-chip")?.textContent ?? null,
+      o.getAttribute("aria-label")?.match(/Creator [A-F]|All creators/)?.[0], within(o).queryByTestId("of-creator-chip")?.textContent ?? null,
     ]));
     expect(chips).toEqual({
-      "All Models": null, "Creator A": null, "Creator B": null, "Creator C": "Paused", "Creator D": "Partial check",
+      "All creators": null, "Creator A": null, "Creator B": null, "Creator C": "Paused", "Creator D": "Partial check",
       "Creator E": "Checking…", "Creator F": "Reduced",
     });
     fireEvent.click(within(chipRow).getByRole("button", { name: /^Creator D/ }));

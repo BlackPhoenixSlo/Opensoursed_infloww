@@ -120,7 +120,7 @@ function CarouselTile({ tile, revealed, sfwOn, scopeAccountId, wide, onPop }: {
       {wide ? (
         <span className="absolute inset-x-0 bottom-0 flex flex-col items-start gap-1 bg-gradient-to-t from-black/70 to-transparent px-2 pb-2 pt-6 text-left">
           <span className="max-w-full truncate text-[12px] font-medium text-white">{tile.creator}</span>
-          <span className="rounded-full bg-white/90"><Pill pill={tile.pill} /></span>
+          <span className="rounded-full bg-white/90"><Pill pill={tile.pill} title={tile.pillTip} /></span>
         </span>
       ) : <span aria-hidden="true" className={cn("absolute left-1.5 top-1.5 h-2 w-2 rounded-full ring-2 ring-black/40", DOT[tile.pill])} />}
       <span aria-hidden="true" className="pointer-events-none absolute inset-0 rounded-[8px] ring-2 ring-inset ring-err/80" />
@@ -200,7 +200,7 @@ function TilePopout({ tile, at, count, revealed, sfwOn, scopeAccountId, onFlip, 
         )}
       </div>
       <div className="mt-3 flex min-w-0 items-center gap-2">
-        <Pill pill={tile.pill} />
+        <Pill pill={tile.pill} title={tile.pillTip} />
         <span className="min-w-0 truncate text-[13px] text-fg-dim">{tile.site}</span>
         {count > 1 && at >= 0 && <span className="ml-auto shrink-0 text-[12px] text-muted">{at + 1} / {count}</span>}
       </div>

@@ -17,16 +17,15 @@ import { StartRemovalPopup } from "./StartRemovalPopup";
 
 const SPAN = "col-start-2 max-md:col-span-2 max-md:col-start-1";
 
-export function RemovalCta({ creatorId, scopeAccountId, name, removal, offer, previews = false, open, onOpen, className }: {
+export function RemovalCta({ creatorId, scopeAccountId, name, removal, offer, previews, open, onOpen }: {
   creatorId: string;
   scopeAccountId: string | null;
   name: string;
   removal: Removal | null;
   offer: RemovalOffer | null;
-  previews?: boolean;
+  previews: boolean;
   open: boolean;
   onOpen: (open: boolean) => void;
-  className?: string;
 }) {
   const qc = useQueryClient();
   const snooze = useMutation({
@@ -51,7 +50,7 @@ export function RemovalCta({ creatorId, scopeAccountId, name, removal, offer, pr
   if (!until && !offered && !snooze.error) return null;
   const now = new Date();
   return (
-    <div className={className}>
+    <div className="min-w-0">
       {until ? (
         <p role="status" className="text-[14px] text-muted">{hiddenUntil(dayLabel(until, now, viewerZone()) ?? until)}</p>
       ) : offered && (
@@ -64,15 +63,14 @@ export function RemovalCta({ creatorId, scopeAccountId, name, removal, offer, pr
       )}
       {snooze.error && <p role="alert" className="mt-1 text-[14px] text-err">{snooze.error.message}</p>}
       {open && offered && (
-        <StartRemovalPopup creatorId={creatorId} scopeAccountId={scopeAccountId} name={name} offer={offered} previews={previews}
+        <StartRemovalPopup creatorId={creatorId} scopeAccountId={scopeAccountId} name={name} previews={previews}
           onClose={() => onOpen(false)} onNotNow={() => { onOpen(false); snooze.mutate(); }} />
       )}
     </div>
   );
 }
 
-export function RemovalArea({ name, removal }: { name: string; removal: Removal | null }) {
-  if (!removal || removal.view === "hidden") return null;
+export function RemovalArea({ name, removal }: { name: string; removal: Removal }) {
   const now = new Date();
   const tz = viewerZone();
   const updated = removal.notices_updated_at && when(removal.notices_updated_at, now, tz);

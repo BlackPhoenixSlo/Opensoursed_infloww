@@ -1,5 +1,4 @@
-import { parseUtc } from "@/lib/format";
-
+import { at, newestSeen } from "./leakPreview";
 import { leakKind, type LeakKind } from "./leakTable";
 import type { Leak, LeakPill } from "./leakView";
 import type { Removal } from "./removalOffer";
@@ -25,22 +24,17 @@ export const asPreviewLeak = (x: unknown): PreviewLeak | null => {
 
 export type SlideLeak = { key: string; leakId: string; site: string; title: string; kind: LeakKind; thumb: boolean; at: string | null };
 
-const t = (iso: string | null | undefined) => parseUtc(iso ?? undefined)?.getTime() ?? 0;
-
 function goneAt(l: Leak): string | null {
-  const gone = (l.events ?? []).filter((e) => e.type === "status" && e.data?.to === "gone").sort((a, b) => t(b.at) - t(a.at))[0];
+  const gone = (l.events ?? []).filter((e) => e.type === "status" && e.data?.to === "gone").sort((a, b) => at(b.at) - at(a.at))[0];
   return gone?.at ?? l.last_up_at;
 }
 
 const PILL_RANK: Record<LeakPill, number> = { live: 0, not_checked: 0, cached: 1, listed: 1, gone: 2 };
 
-export function pickSliderLeaks(leaks: Leak[], preferId: string | null, max = 2): SlideLeak[] {
+export function rankedPreviewLeaks(leaks: Leak[]): SlideLeak[] {
   return leaks
     .filter((l) => l.preview != null)
-    .sort((a, b) => Number(b.leak_id === preferId) - Number(a.leak_id === preferId)
-      || PILL_RANK[a.pill] - PILL_RANK[b.pill]
-      || t(b.preview?.seen_at) - t(a.preview?.seen_at) || t(b.first_seen_at) - t(a.first_seen_at))
-    .slice(0, max)
+    .sort((a, b) => PILL_RANK[a.pill] - PILL_RANK[b.pill] || newestSeen(a, b))
     .map((l) => ({ key: l.leak_id, leakId: l.leak_id, site: l.leak_site, title: l.title || l.url, kind: leakKind(l), thumb: true, at: null }));
 }
 
@@ -48,7 +42,7 @@ export function goneTiles(leaks: Leak[], max = GONE_MAX): SlideLeak[] {
   return leaks
     .filter((l) => l.pill === "gone")
     .map((l) => ({ key: l.leak_id, leakId: l.leak_id, site: l.leak_site, title: l.title || l.url, kind: leakKind(l), thumb: l.preview != null, at: goneAt(l) }))
-    .sort((a, b) => t(b.at) - t(a.at))
+    .sort((a, b) => at(b.at) - at(a.at))
     .slice(0, max);
 }
 

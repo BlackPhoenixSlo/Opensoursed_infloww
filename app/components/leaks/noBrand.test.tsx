@@ -11,7 +11,7 @@ vi.mock("@/hooks/useEmployeeKey", () => ({ useEmployeeKey: () => "emp-1", usePri
 import { DeleteWatch } from "@/components/leaks/DeleteWatch";
 import { LeakDisclaimer } from "@/components/leaks/LeakDisclaimer";
 import { RemovalArea, RemovalCta } from "@/components/leaks/RemovalArea";
-import type { Removal, RemovalOffer } from "@/components/leaks/removalOffer";
+import { showRemovalArea, type Removal, type RemovalOffer } from "@/components/leaks/removalOffer";
 import { IfConfirmHost } from "@/components/ui/ifConfirm";
 import { relay } from "@/lib/relay";
 import { renderWithProviders } from "@/test-utils";
@@ -46,17 +46,16 @@ describe("the removal brand never renders", () => {
     ["starting", removal({ status: "pending", view: "starting" }), null],
     ["track", removal({ status: "active", view: "track", counts: { noticed: 3, gone_after_notice: 2, live_after_notice: 1 } }), null],
     ["past", removal({ status: "former", view: "past", counts: { noticed: 1, gone_after_notice: 1, live_after_notice: 0 } }), OFFER],
-  ] as const)("the %s card", (_v, r, o) => {
-    renderWithProviders(<><RemovalArea name="Mia Vale" removal={r} />
-      <RemovalCta creatorId="acc-a" scopeAccountId={null} name="Mia Vale" removal={r} offer={o} open={false} onOpen={() => {}} /></>);
-    expect(screen.getByRole("region", { name: "Removal" })).toBeTruthy();
+  ] as const)("the %s card", (_, r, o) => {
+    renderWithProviders(<>{showRemovalArea(r, o) && <RemovalArea name="Mia Vale" removal={r} />}
+      <RemovalCta previews={false} creatorId="acc-a" scopeAccountId={null} name="Mia Vale" removal={r} offer={o} open={false} onOpen={() => {}} /></>);
     noBrand();
   });
 
   it("the Start removal popup", async () => {
     function Cta() {
       const [open, setOpen] = useState(false);
-      return <RemovalCta creatorId="acc-a" scopeAccountId={null} name="Mia Vale" removal={removal()} offer={OFFER} open={open} onOpen={setOpen} />;
+      return <RemovalCta previews={false} creatorId="acc-a" scopeAccountId={null} name="Mia Vale" removal={removal()} offer={OFFER} open={open} onOpen={setOpen} />;
     }
     renderWithProviders(<Cta />);
     fireEvent.click(screen.getByRole("button", { name: "Contact us to start removal" }));

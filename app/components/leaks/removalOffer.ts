@@ -46,6 +46,9 @@ export const firstName = (name: string) => name.trim().split(/\s+/)[0] || name;
 export const canOffer = (removal: Removal | null, offer: RemovalOffer | null): offer is RemovalOffer =>
   !!offer && !!removal && removal.view !== "hidden" && !removal.offer_snoozed_until;
 
+export const showRemovalArea = (removal: Removal | null, offer: RemovalOffer | null): removal is Removal =>
+  !!removal && removal.view !== "hidden" && (removal.view !== "offer" || !canOffer(removal, offer));
+
 export const inactiveTitle = (name: string) => `Removal is not active for ${firstName(name)}`;
 
 export const popupTitle = (name: string) => `Start removal for ${name}`;
