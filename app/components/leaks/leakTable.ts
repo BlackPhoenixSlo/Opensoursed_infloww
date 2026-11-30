@@ -2,10 +2,10 @@ import { beforeToday, isNewToday, mapCounts, NOT_CHECKED, pillTotal, type Count,
 
 export type LeakKind = "Image set" | "Video" | "Folder" | "Channel" | "Page";
 
-export function leakKind(leak: Pick<Leak, "kind" | "preview">): LeakKind {
+export function leakKind(leak: Pick<Leak, "kind" | "preview" | "page_kind">): LeakKind {
   if (leak.kind === "mega") return "Folder";
   if (leak.kind === "telegram") return "Channel";
-  if (leak.preview?.vertical === "videos") return "Video";
+  if (leak.preview?.vertical === "videos" || leak.page_kind === "video") return "Video";
   if (leak.preview?.vertical === "images" || leak.kind === "media") return "Image set";
   return "Page";
 }

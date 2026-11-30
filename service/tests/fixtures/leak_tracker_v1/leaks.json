@@ -14,6 +14,7 @@
         "leak_id": "lk_0004",
         "leak_site": "example-leaks.test",
         "origin_status": null,
+        "page_kind": "unknown",
         "pill": "not_checked",
         "preview": null,
         "sources": [
@@ -33,6 +34,7 @@
         "leak_id": "lk_0003",
         "leak_site": "example-index.test",
         "origin_status": null,
+        "page_kind": null,
         "pill": "listed",
         "preview": null,
         "sources": [

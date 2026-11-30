@@ -311,6 +311,7 @@ STRIP_CALLS = 4
 STRIP_FOR_S = leak_tracker.TIMEOUT.read
 CURSOR_MAX = 512
 PILLS = frozenset({"live", "cached", "gone", "listed", "not_checked"})
+PAGE_KINDS = frozenset({"video", "image", "post", "unknown"})
 LEAK_TEXT = ("leak_id", "leak_site", "kind", "title", "first_seen_at")
 LEAK_WHEN = ("last_up_at", "last_probe_at", "origin_status")
 NO_LEAKS = {"leaks": [], "next_cursor": None, "stale": False, "fetched_at": None}
@@ -353,7 +354,8 @@ def _leak(x: Any, extra: tuple[str, ...]) -> dict[str, Any] | None:
     out = {k: x[k] for k in LEAK_TEXT + extra}
     out.update({k: x.get(k) for k in LEAK_WHEN})
     out.update(url=url, pill=x["pill"], came_back=x["came_back"], found_on_first_scan=x["found_on_first_scan"],
-               sources=[s for s in sources if isinstance(s, str)] if isinstance(sources, list) else [])
+               sources=[s for s in sources if isinstance(s, str)] if isinstance(sources, list) else [],
+               page_kind=x.get("page_kind") if x.get("page_kind") in PAGE_KINDS else None)
     return out
 
 
@@ -365,7 +367,7 @@ def site_link_on() -> bool:
     return runtime_switches.on("LEAK_TRACKER_SITE_LINK")
 
 
-VERTICALS = frozenset({"images", "videos"})
+VERTICALS = frozenset({"images", "videos", "site"})
 
 
 def _preview(x: Any) -> dict[str, Any] | None:
@@ -628,7 +630,7 @@ async def get_offer(account_id: str, request: Request) -> dict[str, Any]:
     if offer is None:
         raise leak_tracker.not_found()
     return {"offer": offer, "preview_leak": detail.body["preview_leak"], "video": me.body["video"],
-            "scenes": leak_removal.overlay_scenes(page.body["leaks"]), "last_checked_at": detail.body["last_checked_at"],
+            "scenes": leak_removal.overlay_scenes(_shown(page.body)["leaks"]), "last_checked_at": detail.body["last_checked_at"],
             "counts": detail.body["counts"], "report": leak_removal.scan_report(page.body["leaks"], detail.body["counts"])}
 
 

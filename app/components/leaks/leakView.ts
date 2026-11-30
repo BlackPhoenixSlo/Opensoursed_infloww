@@ -46,6 +46,7 @@ export type Leak = {
   url: string;
   leak_site: string;
   kind: string;
+  page_kind?: "video" | "image" | "post" | "unknown" | null;
   sources: string[];
   title: string;
   pill: LeakPill;
@@ -62,7 +63,7 @@ export type Leak = {
 
 export type LeakEvent = { at: string; type: string; data?: { to?: string } | null };
 
-export type LeakPreview = { vertical: "images" | "videos"; seen_at: string };
+export type LeakPreview = { vertical: "images" | "videos" | "site"; seen_at: string };
 
 export type LeakPage = { leaks: Leak[] | null; next_cursor: string | null; stale: boolean };
 

@@ -14,7 +14,8 @@ import { LeakCard, LeakPages } from "./LeakList";
 import { useGoogleState } from "./LeakPreviewTiles";
 import { previewTiles } from "./leakPreview";
 import { useGoogleLeaks, type useRefreshCheck } from "./leakRead";
-import { loadedLeaks } from "./leakTable";
+import { seedQuery } from "./leakSerp";
+import { loadedLeaks, moreOnServer } from "./leakTable";
 import { viewerZone, type ListCounts } from "./leakView";
 
 export type LeakViewMode = "list" | "google";
@@ -34,7 +35,7 @@ function ViewTabs({ id, view, onView, leaks, google, refocusRef }: {
     onView(next);
   };
   const tabs: { value: LeakViewMode; label: string; count: string | null }[] = [
-    { value: "list", label: "Leaks", count: leaks }, { value: "google", label: "Google Images", count: google },
+    { value: "list", label: "Leaks", count: leaks }, { value: "google", label: "Google", count: google },
   ];
   const onKey = (e: React.KeyboardEvent) => {
     if (e.key !== "ArrowLeft" && e.key !== "ArrowRight") return;
@@ -74,26 +75,28 @@ export function LeakCreatorViews({ creatorId, scopeAccountId, name, previews, vi
 }) {
   const google = useGoogleLeaks(creatorId, scopeAccountId, previews);
   const [sfwOn] = useSfw();
-  const [state, dispatch] = useGoogleState(name.toLowerCase(), sfwOn);
+  const [state, dispatch] = useGoogleState(seedQuery(watch.data?.pages[0]?.identity ?? null, name), sfwOn);
   const refocusRef = useRef(false);
   const id = useId();
   if (!previews) return <LeakCard label={`${name} Leaks`} query={watch} counts={counts} />;
   const now = new Date();
   const tz = viewerZone();
   const loaded = loadedLeaks(google.data?.pages);
-  const googleCount = loaded ? tabCount(previewTiles(loaded, creatorId, now, tz).length, google.hasNextPage) : null;
+  const listed = loadedLeaks(watch.data?.pages);
+  const tiles = loaded ? previewTiles(loaded, creatorId, now, tz) : [];
+  const googleCount = loaded ? tabCount(tiles.length, google.hasNextPage) : null;
   const head = <ViewTabs id={id} view={view} onView={onView} leaks={leakCount} google={googleCount} refocusRef={refocusRef} />;
   const panel = { id: `${id}-panel`, role: "tabpanel", "aria-labelledby": `${id}-${view}` };
   if (view === "list") return <LeakCard label={`${name} Leaks`} head={head} panel={panel} query={watch} counts={counts} />;
   return (
-    <IfCard aria-label={`${name} Google Images`} className="max-md:px-4">
+    <IfCard aria-label={`${name} Google`} className="max-md:px-4">
       {head}
       <div {...panel}>
         {google.isPending ? <div className="mt-3"><TableSkeleton rows={2} /></div>
           : google.data ? (
-            <LeakPages query={google} render={(leaks, more) => (
-              <GoogleBody name={name} tiles={previewTiles(leaks, creatorId, now, tz)} more={more} state={state} dispatch={dispatch}
-                sfwOn={sfwOn} scopeAccountId={scopeAccountId} />
+            <LeakPages query={state.tab === "images" ? google : watch} render={() => (
+              <GoogleBody name={name} creatorId={creatorId} tiles={tiles} leaks={listed ?? []} more={moreOnServer(google.data?.pages)}
+                now={now} tz={tz} state={state} dispatch={dispatch} sfwOn={sfwOn} scopeAccountId={scopeAccountId} />
             )} />
           ) : <EmptyState kind="error" className="mt-12" text="Couldn't load the Google previews." onRetry={() => void google.refetch()} />}
       </div>

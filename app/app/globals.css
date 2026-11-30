@@ -346,6 +346,7 @@ html, body {
 @keyframes pop-modal-in { from { opacity: 0; scale: 0.96; } }
 @keyframes pop-menu-in  { from { opacity: 0; scale: 0.9; } }
 @keyframes pop-out      { to   { opacity: 0; scale: 0.96; } }
+@keyframes leak-land    { from { opacity: 0; transform: translateY(16px) scale(0.94); } }
 .pop-backdrop { animation: fade-in 200ms ease-out backwards; }
 .sheet-left   { animation: sheet-in-left 300ms var(--ease-sheet) backwards; }
 .sheet-right  { animation: sheet-in-right 300ms var(--ease-sheet) backwards; }

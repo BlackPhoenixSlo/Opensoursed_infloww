@@ -10,11 +10,11 @@ import { ThumbImage, useThumb } from "./LeakPreviewTiles";
 import type { SlideLeak } from "./removalCompare";
 import type { SiteMock } from "./siteMock";
 
-type Ctx = { accountId: string; scopeAccountId: string | null };
+export type Ctx = { accountId: string; scopeAccountId: string | null };
 
 const BOX = "relative min-h-0 min-w-0 overflow-hidden bg-[#2a2a2a]";
 
-function Pic({ leak, ctx, className }: { leak: SlideLeak; ctx: Ctx; className?: string }) {
+export function Pic({ leak, ctx, className }: { leak: SlideLeak; ctx: Ctx; className?: string }) {
   const [sfwOn] = useSfw();
   const { view, admitted, loaded, fail } = useThumb(leak, sfwOn, true);
   return (
@@ -29,12 +29,12 @@ const Pics = ({ images, ctx, className }: { images: SlideLeak[]; ctx: Ctx; class
   images.length ? images.map((l) => <Pic key={l.key} leak={l} ctx={ctx} className={className} />)
     : <span data-thumb="placeholder" className={cn(BOX, "block", className)} />;
 
-function FapelloChrome({ children }: { children: ReactNode }) {
+function FapelloChrome({ brand, children }: { brand: string; children: ReactNode }) {
   return (
     <div className="absolute inset-0 flex flex-col bg-[#222326] text-white">
       <div className="flex h-9 shrink-0 items-center gap-2.5 border-b border-white/10 bg-[#1b1c1e] px-3">
         <Menu className="h-4 w-4 text-white/60" />
-        <span className="text-[16px] font-light tracking-tight text-white/75"><span className="font-semibold text-[#e2457e]">f</span>apello</span>
+        <span className="text-[16px] font-light tracking-tight text-white/75"><span className="font-semibold text-[#e2457e]">{brand[0]}</span>{brand.slice(1)}</span>
         <span className="ml-auto flex h-6 w-[45%] items-center justify-between rounded-[4px] bg-[#2c2d31] px-2 text-[11px] text-white/50">
           Search<Search className="h-3 w-3" />
         </span>
@@ -50,7 +50,7 @@ const FP_BTN = "rounded-[4px] px-2.5 py-1 text-[11px] font-semibold";
 function FapelloLive({ mock, ctx }: { mock: Extract<SiteMock, { site: "fapello" }>; ctx: Ctx }) {
   const [avatar, ...grid] = mock.images;
   return (
-    <FapelloChrome>
+    <FapelloChrome brand={mock.brand}>
       <div className="flex min-h-0 flex-1 flex-col gap-2 p-3">
         <div className="flex min-w-0 items-center gap-3">
           <span className="block h-[68px] w-[68px] shrink-0 rounded-full bg-gradient-to-br from-[#e2457e] to-[#f0883e] p-[2px]">
@@ -87,9 +87,9 @@ function FapelloLive({ mock, ctx }: { mock: Extract<SiteMock, { site: "fapello" 
   );
 }
 
-function FapelloGone() {
+function FapelloGone({ brand }: { brand: string }) {
   return (
-    <FapelloChrome>
+    <FapelloChrome brand={brand}>
       <div className="m-3 flex min-h-0 flex-1 flex-col items-center justify-center gap-1.5 rounded-[6px] bg-[#151515] px-4 text-center">
         <Search className="h-6 w-6 text-white/45" />
         <span className="text-[34px] font-black leading-none text-[#e0465f]">404</span>
@@ -170,7 +170,7 @@ export function MockLive({ mock, ctx }: { mock: SiteMock; ctx: Ctx }) {
 }
 
 export function MockGone({ mock }: { mock: SiteMock }) {
-  if (mock.site === "fapello") return <FapelloGone />;
+  if (mock.site === "fapello") return <FapelloGone brand={mock.brand} />;
   if (mock.site === "x") return <XPost mock={mock} media={<Off text={X_GONE} className="bg-[#16181c]" />} />;
   return <RedditPost mock={mock} media={<Off text={REDDIT_GONE} className="bg-[#1a1d1f]" />} />;
 }

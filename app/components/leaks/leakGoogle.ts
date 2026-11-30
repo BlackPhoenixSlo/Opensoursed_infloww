@@ -1,19 +1,20 @@
 import type { Tile } from "./leakPreview";
 
-export type GoogleTab = "images" | "all" | "videos";
+export type GoogleTab = "all" | "images" | "videos";
 export const GOOGLE_TABS: { value: GoogleTab; label: string }[] = [
-  { value: "images", label: "Images" }, { value: "all", label: "All" }, { value: "videos", label: "Videos" },
+  { value: "all", label: "All" }, { value: "images", label: "Images" }, { value: "videos", label: "Videos" },
 ];
 
-export type GoogleState = { all: boolean; flips: Record<string, boolean>; tab: GoogleTab; query: string };
+export type GoogleState = { all: boolean; flips: Record<string, boolean>; tab: GoogleTab; query: string; typed: boolean };
 export type GoogleAction =
   | { type: "revealAll" }
   | { type: "hide" }
   | { type: "flip"; key: string }
   | { type: "tab"; tab: GoogleTab }
-  | { type: "query"; query: string };
+  | { type: "query"; query: string }
+  | { type: "seed"; query: string };
 
-export const googleStart = (query: string): GoogleState => ({ all: false, flips: {}, tab: "images", query });
+export const googleStart = (query: string): GoogleState => ({ all: false, flips: {}, tab: "all", query, typed: false });
 
 export const isRevealed = (s: Pick<GoogleState, "all" | "flips">, key: string): boolean => s.flips[key] ?? s.all;
 
@@ -23,15 +24,13 @@ export function googleReducer(s: GoogleState, a: GoogleAction): GoogleState {
     case "hide": return { ...s, all: false, flips: {} };
     case "flip": return { ...s, flips: { ...s.flips, [a.key]: !isRevealed(s, a.key) } };
     case "tab": return { ...s, tab: a.tab };
-    case "query": return { ...s, query: a.query };
+    case "query": return { ...s, query: a.query, typed: true };
+    case "seed": return s.typed ? s : { ...s, query: a.query };
   }
 }
 
 export const tabTiles = (tiles: Tile[], tab: GoogleTab): Tile[] =>
-  tab === "all" ? tiles : tiles.filter((t) => (t.vertical ?? "images") === tab);
-
-export const googleSearchUrl = (query: string) =>
-  `https://www.google.com/search?tbm=isch&safe=off&q=${encodeURIComponent(query.trim())}`;
+  tab === "all" ? tiles : tiles.filter((t) => (t.vertical === "videos" ? "videos" : "images") === tab);
 
 const plus = (n: number, more: boolean) => `${n}${more ? "+" : ""}`;
 

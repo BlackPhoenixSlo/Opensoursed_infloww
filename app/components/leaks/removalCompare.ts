@@ -1,6 +1,6 @@
 import { at, newestSeen } from "./leakPreview";
 import { leakKind, type LeakKind } from "./leakTable";
-import type { Leak, LeakPill } from "./leakView";
+import type { Leak, LeakPill, LeakPreview } from "./leakView";
 import type { Removal } from "./removalOffer";
 
 export const SLIDER_START = 50;
@@ -22,7 +22,9 @@ export const asPreviewLeak = (x: unknown): PreviewLeak | null => {
   return ["leak_id", "leak_site", "kind", "title"].every((k) => typeof o[k] === "string") ? (o as PreviewLeak) : null;
 };
 
-export type SlideLeak = { key: string; leakId: string; site: string; title: string; kind: LeakKind; thumb: boolean; at: string | null };
+export type SlideLeak = {
+  key: string; leakId: string; site: string; title: string; kind: LeakKind; thumb: boolean; at: string | null; vertical: LeakPreview["vertical"] | null;
+};
 
 function goneAt(l: Leak): string | null {
   const gone = (l.events ?? []).filter((e) => e.type === "status" && e.data?.to === "gone").sort((a, b) => at(b.at) - at(a.at))[0];
@@ -35,13 +37,13 @@ export function rankedPreviewLeaks(leaks: Leak[]): SlideLeak[] {
   return leaks
     .filter((l) => l.preview != null)
     .sort((a, b) => PILL_RANK[a.pill] - PILL_RANK[b.pill] || newestSeen(a, b))
-    .map((l) => ({ key: l.leak_id, leakId: l.leak_id, site: l.leak_site, title: l.title || l.url, kind: leakKind(l), thumb: true, at: null }));
+    .map((l) => ({ key: l.leak_id, leakId: l.leak_id, site: l.leak_site, title: l.title || l.url, kind: leakKind(l), thumb: true, at: null, vertical: l.preview?.vertical ?? null }));
 }
 
 export function goneTiles(leaks: Leak[], max = GONE_MAX): SlideLeak[] {
   return leaks
     .filter((l) => l.pill === "gone")
-    .map((l) => ({ key: l.leak_id, leakId: l.leak_id, site: l.leak_site, title: l.title || l.url, kind: leakKind(l), thumb: l.preview != null, at: goneAt(l) }))
+    .map((l) => ({ key: l.leak_id, leakId: l.leak_id, site: l.leak_site, title: l.title || l.url, kind: leakKind(l), thumb: l.preview != null, at: goneAt(l), vertical: l.preview?.vertical ?? null }))
     .sort((a, b) => at(b.at) - at(a.at))
     .slice(0, max);
 }

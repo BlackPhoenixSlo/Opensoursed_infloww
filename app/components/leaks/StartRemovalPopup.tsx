@@ -17,7 +17,7 @@ import { dayLabel, viewerZone, type LeakWatchRead } from "./leakView";
 import { RemovalSlider, SiteBadge } from "./RemovalSlider";
 import { asPreviewLeak, rankedPreviewLeaks } from "./removalCompare";
 import { MockGone, MockLive } from "./SitePage";
-import { buildMock, MOCK_NOTE } from "./siteMock";
+import { buildMock } from "./siteMock";
 import {
   foundLine, leadLine, MESSAGE_TEAM, NOT_NOW, POPUP_BODY, POPUP_HELP, popupTitle,
 } from "./removalOffer";
@@ -53,7 +53,7 @@ function TopLeak({ creatorId, scopeAccountId, previews, name, seed }: {
         <span className="shrink-0 text-[14px] font-medium text-fg">Top Leak, before and after</span>
         <span className="ml-auto min-w-0 truncate text-[12px] text-muted">Example · {mock.host}</span>
       </div>
-      <RemovalSlider variant="top" caption={MOCK_NOTE}
+      <RemovalSlider variant="top" caption={mock.note}
         layers={{ label: mock.host, live: <MockLive mock={mock} ctx={ctx} />, removed: <MockGone mock={mock} /> }} />
     </section>
   );
@@ -95,7 +95,7 @@ export function StartRemovalPopup({ creatorId, scopeAccountId, name, previews, o
   );
   return (
     <IfModal title={popupTitle(name)} width={880} size="editor" onClose={onClose} footer={phone ? actions ?? undefined : undefined}>
-      {fresh && <Player scopeAccountId={scopeAccountId} video={fresh.video} scenes={fresh.scenes} name={name} handle={handle} report={fresh.report} />}
+      {fresh && <Player creatorId={creatorId} scopeAccountId={scopeAccountId} video={fresh.video} scenes={fresh.scenes} name={name} handle={handle} report={fresh.report} />}
       <div className={cn("mt-[18px] grid gap-[22px]", top && "md:grid-cols-[1.1fr_1fr]")}>
         {top && <TopLeak creatorId={creatorId} scopeAccountId={scopeAccountId} previews={previews} name={name} seed={seed} />}
         <div className="min-w-0">

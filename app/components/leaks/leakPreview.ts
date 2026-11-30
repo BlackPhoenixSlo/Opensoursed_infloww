@@ -8,6 +8,8 @@ import { dayLabel, seenNote, type Leak, type LeakPill, type LeakPreview } from "
 export type ThumbState = "placeholder" | "blurred" | "clear";
 
 export const PREVIEW_LABEL = "Google preview · image may be unrelated";
+export const SITE_LABEL = "Leak site image · may be unrelated";
+export const MIXED_LABEL = "Google previews and leak site images · may be unrelated";
 export const NO_PREVIEWS = "No Google previews for this Creator yet.";
 export const PREVIEW_FAILED = "Preview unavailable";
 export const STRIP_MAX = 24;
@@ -60,12 +62,21 @@ export type Tile = {
 export const thumbState = (sfwOn: boolean, previewsOn: boolean, revealed: boolean): ThumbState =>
   sfwOn || !previewsOn ? "placeholder" : revealed ? "clear" : "blurred";
 
-const VERTICAL: Record<LeakPreview["vertical"], string> = { images: "Google Images", videos: "Google Videos" };
+const VERTICAL: Record<Exclude<LeakPreview["vertical"], "site">, string> = { images: "Google Images", videos: "Google Videos" };
+
+export const tileLabel = (t: Pick<Tile, "vertical">) => (t.vertical === "site" ? SITE_LABEL : PREVIEW_LABEL);
+
+export function tilesLabel(tiles: Pick<Tile, "vertical">[]): string {
+  const site = tiles.filter((t) => t.vertical === "site").length;
+  return !site ? PREVIEW_LABEL : site === tiles.length ? SITE_LABEL : MIXED_LABEL;
+}
 
 export const at = (iso: string | null | undefined) => parseUtc(iso ?? undefined)?.getTime() ?? 0;
 
+const isSite = (l: Leak) => Number(l.preview?.vertical === "site");
+
 export const newestSeen = (a: Leak, b: Leak) =>
-  at(b.preview?.seen_at) - at(a.preview?.seen_at) || at(b.first_seen_at) - at(a.first_seen_at);
+  isSite(a) - isSite(b) || at(b.preview?.seen_at) - at(a.preview?.seen_at) || at(b.first_seen_at) - at(a.first_seen_at);
 
 function tile(l: Leak, accountId: string, now: Date, tz: string): Tile {
   const p = l.preview;
@@ -81,7 +92,7 @@ function tile(l: Leak, accountId: string, now: Date, tz: string): Tile {
     kind: leakKind(l),
     pill: googleVisible ? "live" : l.pill,
     pillTip: googleVisible ? "Visible on Google" : undefined,
-    seen: p ? [`Seen in ${VERTICAL[p.vertical]}`, day].filter(Boolean).join(" · ") : seenNote(l, now, tz),
+    seen: p ? [p.vertical === "site" ? `Seen on ${l.leak_site}` : `Seen in ${VERTICAL[p.vertical]}`, day].filter(Boolean).join(" · ") : seenNote(l, now, tz),
     thumb: p != null,
     vertical: p?.vertical ?? null,
   };

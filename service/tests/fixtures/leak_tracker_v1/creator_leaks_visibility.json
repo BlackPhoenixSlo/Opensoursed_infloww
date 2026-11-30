@@ -61,6 +61,7 @@
         "leak_id": "lk_0201",
         "leak_site": "example-leaks.test",
         "origin_status": "gone",
+        "page_kind": "unknown",
         "pill": "cached",
         "preview": null,
         "sources": [
@@ -119,6 +120,7 @@
         "leak_id": "lk_0202",
         "leak_site": "example-leaks.test",
         "origin_status": "gone",
+        "page_kind": "unknown",
         "pill": "gone",
         "preview": null,
         "sources": [
@@ -177,6 +179,7 @@
         "leak_id": "lk_0203",
         "leak_site": "example-leaks.test",
         "origin_status": "gone",
+        "page_kind": "unknown",
         "pill": "gone",
         "preview": null,
         "sources": [

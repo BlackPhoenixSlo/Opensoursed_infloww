@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { golden } from "@/app/creators/leaks/leakPageHarness";
 
 import {
-  createThumbQueue, PREVIEW_LABEL, STRIP_MAX, previewTiles, stepTile, stripTiles, thumbSrc, thumbState, TILE_START, tileReducer, tileView,
+  createThumbQueue, MIXED_LABEL, PREVIEW_LABEL, SITE_LABEL, STRIP_MAX, tileLabel, tilesLabel, previewTiles, stepTile, stripTiles, thumbSrc, thumbState, TILE_START, tileReducer, tileView,
   type ThumbState, type TileAction, type TileState,
 } from "./leakPreview";
 import type { Verdict } from "./leakPerson";
@@ -255,5 +255,32 @@ describe("tileView", () => {
 
   it("the label says the image may be unrelated", () => {
     expect(PREVIEW_LABEL).toBe("Google preview · image may be unrelated");
+  });
+});
+
+describe("leak-site images sit beside Google previews", () => {
+  const site = (id: string, seen: string, host = "thefap.test") =>
+    media(id, null, "2026-11-20T00:00:00Z", { kind: "page", leak_site: host, preview: { vertical: "site", seen_at: seen } });
+
+  it("Google previews first, then site images, each newest first; site tiles read Seen on <site>", () => {
+    const tiles = previewTiles([site("s1", "2026-11-28T09:00:00Z"), media("g1", "2026-11-01T00:00:00Z"),
+      site("s2", "2026-11-28T08:00:00Z", "fapello.test"), media("g2", "2026-11-02T00:00:00Z")], "acc", NOW, TZ);
+    expect(tiles.map((t) => t.leakId)).toEqual(["g2", "g1", "s1", "s2"]);
+    expect(tiles[2]).toMatchObject({ vertical: "site", thumb: true, kind: "Page", seen: "Seen on thefap.test · 28 Nov" });
+    expect(tiles[0].seen.startsWith("Seen in Google Images")).toBe(true);
+  });
+
+  it.each<[string, (string | null)[], string]>([
+    ["none", [], PREVIEW_LABEL],
+    ["google only", ["images", "videos"], PREVIEW_LABEL],
+    ["site only", ["site", "site"], SITE_LABEL],
+    ["mixed", ["images", "site"], MIXED_LABEL],
+  ])("tilesLabel %s", (_, verticals, want) => {
+    expect(tilesLabel(verticals.map((v) => ({ vertical: v as "site" | null })))).toBe(want);
+  });
+
+  it("tileLabel per tile", () => {
+    expect([tileLabel({ vertical: "site" }), tileLabel({ vertical: "images" }), tileLabel({ vertical: null })])
+      .toEqual([SITE_LABEL, PREVIEW_LABEL, PREVIEW_LABEL]);
   });
 });

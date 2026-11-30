@@ -1,10 +1,11 @@
 import { describe, expect, it } from "vitest";
 
 import type { SlideLeak } from "./removalCompare";
-import { buildMock, pickImages, pickSite, SITE_IMAGES, SITE_WEIGHTS, type MockSite } from "./siteMock";
+import { buildMock, MIXED_NOTE, MOCK_NOTE, pickImages, pickSite, SITE_IMAGES, SITE_NOTE, SITE_WEIGHTS, sourceHost, type MockSite } from "./siteMock";
 
-const slide = (id: string): SlideLeak => ({ key: id, leakId: id, site: "s.com", title: id, kind: "Image set", thumb: true, at: null });
-const LEAKS = ["a", "b", "c", "d", "e", "f", "g"].map(slide);
+const slide = (id: string, site = "s.com", vertical: SlideLeak["vertical"] = "images"): SlideLeak =>
+  ({ key: id, leakId: id, site, title: id, kind: "Image set", thumb: true, at: null, vertical });
+const LEAKS = ["a", "b", "c", "d", "e", "f", "g"].map((id) => slide(id));
 
 describe("pickSite weights fapello 3 : x 1 : reddit 1", () => {
   it("weights table", () => {
@@ -70,5 +71,41 @@ describe("buildMock", () => {
   it("no handle falls back to the name", () => {
     expect(buildMock({ seed: 0.9, name: "Mia Vale", handle: null, leaks: [] })).toMatchObject({ sub: "r/miavale_leaks", images: [] });
     expect(buildMock({ seed: 0.1, name: "Mia Vale", handle: null, leaks: [] })).toMatchObject({ aka: "miavale", media: 0 });
+  });
+});
+
+describe("buildMock copies the real leak site its images come from", () => {
+  const FAP = ["f1", "f2", "f3"].map((id) => slide(id, "thefap.net", "site"));
+  const X = [slide("x1", "x.com", "site")];
+  const RD = [slide("r1", "old.reddit.com", "site")];
+  const G = ["g1", "g2", "g3", "g4"].map((id) => slide(id));
+
+  it("Google-only Leaks keep the random fapello / x / reddit pick and the Google note", () => {
+    expect(sourceHost(G, 0.1)).toBeNull();
+    expect(buildMock({ seed: 0.1, name: "Mia", handle: null, leaks: G })).toMatchObject({ site: "fapello", host: "fapello.com", brand: "fapello", note: MOCK_NOTE });
+  });
+
+  it.each([0.01, 0.4, 0.9])("seed %s picks a host weighted by its site image count", (seed) => {
+    const hosts = new Set([0.01, 0.3, 0.5, 0.7, 0.9, 0.99].map((s) => sourceHost([...FAP, ...X], s)));
+    expect(hosts).toEqual(new Set(["thefap.net", "x.com"]));
+    expect(["thefap.net", "x.com"]).toContain(sourceHost([...FAP, ...X], seed));
+  });
+
+  it("gallery host: its own wordmark, its own images first padded with the rest, Media = its count", () => {
+    const m = buildMock({ seed: 0.1, name: "Mia", handle: "mia", leaks: [...FAP, ...G] });
+    expect(m).toMatchObject({ site: "fapello", host: "thefap.net", brand: "thefap", media: SITE_IMAGES.fapello, note: MIXED_NOTE });
+    expect(m.images).toHaveLength(SITE_IMAGES.fapello);
+    expect(m.images.slice(0, 3).every((l) => l.site === "thefap.net")).toBe(true);
+  });
+
+  it("x.com and reddit hosts use their own mock; all-site images get the site note", () => {
+    expect(buildMock({ seed: 0.5, name: "Mia", handle: "mia", leaks: X })).toMatchObject({ site: "x", host: "x.com", note: SITE_NOTE, images: X });
+    expect(buildMock({ seed: 0.5, name: "Mia", handle: "mia", leaks: RD })).toMatchObject({ site: "reddit", host: "old.reddit.com", note: SITE_NOTE });
+  });
+
+  it("never blank when the Creator has any image", () => {
+    const one = buildMock({ seed: 0.2, name: "Mia", handle: null, leaks: [slide("only", "nudostar.tv", "site")] });
+    expect(one).toMatchObject({ host: "nudostar.tv", brand: "nudostar", media: 1 });
+    expect(one.images).toHaveLength(1);
   });
 });

@@ -490,8 +490,30 @@ def case_overlay_scenes_maps_each_kind_caps_and_orders_newest_seen_first():
     }, ids
     assert scenes["mega"] == [{"leak_id": "lk_0021", "leak_site": "example-leaks.test", "kind": "mega", "title": "t21",
                                "pill": "listed", "preview": None}]
-    assert all(x["preview"] is None for v in scenes.values() for x in v), "previews stay off in the CRM"
+    assert all(x["preview"] == shot for x in scenes["google_images"]), scenes["google_images"]
+    assert all(x["preview"] is None for k in ("google", "mega", "forum", "x") for x in scenes[k])
+    assert not any("fill" in x for v in scenes.values() for x in v)
     assert leak_removal.overlay_scenes([]) == {k: [] for k in ("google", "google_images", "mega", "forum", "x")}
+
+
+def case_overlay_scenes_put_imaged_leaks_first_and_fill_empty_scenes_from_them():
+    site = {"vertical": "site", "seen_at": "2026-11-20T00:00:00Z"}
+    leaks = [_leak(1, seen="2026-11-29T00:00:00Z"), _leak(2, preview=site), _leak(3, preview=site, site="thefap.test"),
+             _leak(4, preview=site, pill="gone"), _leak(5, kind="mega", sources=("mega_index",), pill="listed")]
+    scenes = leak_removal.overlay_scenes(leaks)
+    ids = {k: [(x["leak_id"], x.get("fill", False)) for x in v] for k, v in scenes.items()}
+    assert ids == {
+        "google": [("lk_0003", False), ("lk_0002", False), ("lk_0001", False)],
+        "google_images": [("lk_0003", True), ("lk_0002", True)],
+        "mega": [("lk_0005", False)],
+        "forum": [("lk_0003", True), ("lk_0002", True)],
+        "x": [("lk_0003", True), ("lk_0002", True)],
+    }, ids
+    assert scenes["google"][0]["preview"] == site and scenes["google"][2]["preview"] is None
+    many = [_leak(10 + i, preview=site) for i in range(6)]
+    rot = leak_removal.overlay_scenes(many)
+    assert [x["leak_id"] for x in rot["forum"]] != [x["leak_id"] for x in rot["x"]], rot
+    assert leak_removal.overlay_scenes([_leak(1), _leak(2, pill="gone", preview=site)])["x"] == []
 
 
 def case_the_popup_read_is_404_when_the_offer_decision_fails():

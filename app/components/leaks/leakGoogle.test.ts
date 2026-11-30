@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import {
-  driftStep, DRIFT_HOLD_MS, favicon, googleReducer, googleSearchUrl, googleStart, isRevealed, leakLine, stripLine, tabTiles,
+  driftStep, DRIFT_HOLD_MS, favicon, GOOGLE_TABS, googleReducer, googleStart, isRevealed, leakLine, stripLine, tabTiles,
   type Drift, type GoogleAction, type GoogleState,
 } from "./leakGoogle";
 import type { Tile } from "./leakPreview";
@@ -22,8 +22,10 @@ describe("googleReducer", () => {
     ["a tile hides under Reveal all", { ...S, all: true }, { type: "flip", key: "a" }, { ...S, all: true, flips: { a: false } }],
     ["a tile flips back", { ...S, flips: { a: true } }, { type: "flip", key: "a" }, { ...S, flips: { a: false } }],
     ["tab", S, { type: "tab", tab: "videos" }, { ...S, tab: "videos" }],
-    ["query typed", S, { type: "query", query: "mia" }, { ...S, query: "mia" }],
-    ["query cleared", S, { type: "query", query: "" }, { ...S, query: "" }],
+    ["query typed", S, { type: "query", query: "mia" }, { ...S, query: "mia", typed: true }],
+    ["query cleared", S, { type: "query", query: "" }, { ...S, query: "", typed: true }],
+    ["identity arriving reseeds an untouched box", S, { type: "seed", query: "miavale nude" }, { ...S, query: "miavale nude" }],
+    ["a typed query survives a reseed", { ...S, query: "x", typed: true }, { type: "seed", query: "miavale nude" }, { ...S, query: "x", typed: true }],
   ])("%s", (_label, state, action, want) => {
     expect(googleReducer(state, action)).toEqual(want);
   });
@@ -39,11 +41,11 @@ describe("googleReducer", () => {
 });
 
 describe("tabTiles", () => {
-  const tiles = [tile("i"), tile("v", { vertical: "videos" }), tile("n", { vertical: null })];
+  const tiles = [tile("i"), tile("v", { vertical: "videos" }), tile("n", { vertical: null }), tile("s", { vertical: "site" })];
   it.each<[Parameters<typeof tabTiles>[1], string[]]>([
-    ["images", ["i", "n"]],
+    ["images", ["i", "n", "s"]],
     ["videos", ["v"]],
-    ["all", ["i", "v", "n"]],
+    ["all", ["i", "v", "n", "s"]],
   ])("%s", (tab, want) => {
     expect(tabTiles(tiles, tab).map((t) => t.key)).toEqual(want);
   });
@@ -64,9 +66,10 @@ describe("lines", () => {
   });
 });
 
-describe("googleSearchUrl", () => {
-  it("opens Google Images with SafeSearch off", () => {
-    expect(googleSearchUrl(" mia vale ")).toBe("https://www.google.com/search?tbm=isch&safe=off&q=mia%20vale");
+describe("tabs", () => {
+  it("read All | Images | Videos and open on All", () => {
+    expect(GOOGLE_TABS.map((t) => t.label)).toEqual(["All", "Images", "Videos"]);
+    expect(S.tab).toBe("all");
   });
 });
 

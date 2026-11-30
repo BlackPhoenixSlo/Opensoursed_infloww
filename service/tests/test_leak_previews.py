@@ -119,6 +119,21 @@ def case_the_drill_in_passes_the_preview_through_with_the_switch_on():
     assert next(x for x in body["leaks"] if x["leak_id"] == LEAK_ID)["preview"] == MEDIA["preview"]
 
 
+def case_a_leak_site_image_passes_as_vertical_site_and_unknown_verticals_drop():
+    site = {"vertical": "site", "seen_at": "2026-11-30T00:00:00Z"}
+    rows = [{**x, "preview": site if i == 0 else {"vertical": "gifs", "seen_at": "2026-11-30T00:00:00Z"} if i == 1 else x["preview"]}
+            for i, x in enumerate(CREATOR_LEAKS["response"]["leaks"])]
+    _connect()
+    with _tracker() as t, _live({}), _previews(None):
+        _enrol_two(t)
+        t.routes[MIA_LEAKS] = {**CREATOR_LEAKS, "response": {**CREATOR_LEAKS["response"], "leaks": rows}}
+        got = [x["preview"] for x in _drill().json()["leaks"]]
+        with _previews("off"):
+            off = [x["preview"] for x in _drill().json()["leaks"]]
+    assert got[:2] == [site, None], got
+    assert off == [None] * len(rows), off
+
+
 def case_the_google_view_reads_preview_only_pages_with_no_detail_calls():
     _connect()
     with _tracker() as t, _live({}), _previews(None):

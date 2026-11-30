@@ -58,11 +58,12 @@ export function useOfferRead(creatorId: string, scopeAccountId: string | null,
 
 const vttBand = (line: VTTCue["line"]) => (typeof line === "number" && line >= 0 && line < 50 ? "hi" : "lo");
 
-export function Player({ scopeAccountId, video, scenes, overlay = true, paused = false, name = "", handle = "", report = null }: {
-  scopeAccountId: string | null; video: OfferVideo | null; scenes: Scenes; overlay?: boolean; paused?: boolean; name?: string; handle?: string;
+export function Player({ creatorId, scopeAccountId, video, scenes, overlay = true, paused = false, name = "", handle = "", report = null }: {
+  creatorId: string; scopeAccountId: string | null; video: OfferVideo | null; scenes: Scenes; overlay?: boolean; paused?: boolean; name?: string; handle?: string;
   report?: ScanReport | null;
 }) {
   const [state, dispatch] = useReducer(playerReducer, PLAYER_START);
+  const ctx = { accountId: creatorId, scopeAccountId };
   const [full, setFull] = useState(false);
   const reduced = useMediaQuery(REDUCED);
   const box = useRef<HTMLDivElement>(null);
@@ -158,7 +159,7 @@ export function Player({ scopeAccountId, video, scenes, overlay = true, paused =
           {caption && stageW >= 260 && <Captions view={caption} stageW={stageW} />}
           {intro && report && stageW >= 260 && <Intro view={intro} handle={slug(handle)} report={report} stageW={stageW} reduced={reduced} />}
           {cues && (
-            <VideoScenes cues={cues} t={state.t} stageW={stageW} name={name} handle={handle} scenes={scenes} report={report} reduced={reduced} />
+            <VideoScenes ctx={ctx} cues={cues} t={state.t} stageW={stageW} name={name} handle={handle} scenes={scenes} report={report} reduced={reduced} />
           )}
         </div>
         <div data-controls className="flex items-center gap-2 px-3 py-2 text-white">

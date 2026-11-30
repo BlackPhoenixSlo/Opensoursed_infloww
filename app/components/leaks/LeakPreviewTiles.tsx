@@ -14,19 +14,21 @@ import { leakKeys } from "./leakKeys";
 import { LEAK_KIND_ICON, Pill } from "./LeakList";
 import { classify, setVerdict, subscribeVerdicts, verdictOf, verdictSnapshot, type Verdict } from "./leakPerson";
 import {
-  createThumbQueue, PREVIEW_FAILED, PREVIEW_LABEL, RETRY_MS, stepTile, stripTiles, thumbSrc, TILE_START, tileReducer, tileView, type Tile,
+  createThumbQueue, PREVIEW_FAILED, RETRY_MS, stepTile, stripTiles, thumbSrc, TILE_START, tileLabel, tileReducer, tileView, type Tile,
   type TileView,
 } from "./leakPreview";
+import { LAND, shownLine, uniqueBy, usePump } from "./leakPump";
 import { pageStatus, STALE_COPY } from "./leakTable";
 import { leakRead } from "./leakRead";
 import { viewerZone, type LeakPage, type LeakPill } from "./leakView";
 
 export function useGoogleState(query: string, sfwOn: boolean) {
   const [state, dispatch] = useReducer(googleReducer, query, googleStart);
-  const [seenSfw, setSeenSfw] = useState(sfwOn);
-  if (seenSfw !== sfwOn) {
-    setSeenSfw(sfwOn);
-    dispatch({ type: "hide" });
+  const [seen, setSeen] = useState({ sfwOn, query });
+  if (seen.sfwOn !== sfwOn || seen.query !== query) {
+    setSeen({ sfwOn, query });
+    if (seen.sfwOn !== sfwOn) dispatch({ type: "hide" });
+    if (seen.query !== query) dispatch({ type: "seed", query });
   }
   return [state, dispatch] as const;
 }
@@ -80,7 +82,7 @@ export function useThumb(tile: Pick<Tile, "thumb">, sfwOn: boolean, revealed: bo
 }
 
 export function ThumbImage({ tile, view, admitted, scopeAccountId, onError, onLoad, className }: {
-  tile: Pick<Tile, "kind" | "accountId" | "leakId">; view: TileView; admitted: boolean; scopeAccountId: string | null;
+  tile: Pick<Tile, "kind" | "accountId" | "leakId"> & { vertical?: Tile["vertical"] }; view: TileView; admitted: boolean; scopeAccountId: string | null;
   onError: () => void; onLoad: (img: HTMLImageElement) => void; className?: string;
 }) {
   const Icon = LEAK_KIND_ICON[tile.kind];
@@ -93,7 +95,7 @@ export function ThumbImage({ tile, view, admitted, scopeAccountId, onError, onLo
   }
   return (
     // eslint-disable-next-line @next/next/no-img-element
-    <img key={view.attempt} src={admitted ? thumbSrc(tile, scopeAccountId) : undefined} alt="Google preview" loading="eager" onError={onError}
+    <img key={view.attempt} src={admitted ? thumbSrc(tile, scopeAccountId) : undefined} alt={tile.vertical === "site" ? "Leak site image" : "Google preview"} loading="eager" onError={onError}
       onLoad={(e) => onLoad(e.currentTarget)}
       className={cn("absolute inset-0 h-full w-full object-cover transition-[filter]", view.blurred && "blur-md", (view.hidden || view.checking) && "invisible", className)} />
   );
@@ -129,7 +131,7 @@ function CarouselTile({ tile, revealed, sfwOn, scopeAccountId, wide, onPop }: {
   const cls = cn("relative block shrink-0 overflow-hidden rounded-[8px] bg-bg-elev-2 focus-visible:outline-2 focus-visible:outline-accent",
     wide ? "h-[136px] w-[104px]" : "h-[96px] w-[72px]");
   return (
-    <li data-carousel-tile={tile.leakId} className="shrink-0">
+    <li data-carousel-tile={tile.leakId} className={cn("shrink-0", LAND)}>
       <button type="button" className={cls} aria-label={`View larger: ${tile.title}`} title={tile.title} onClick={() => onPop(tile)}>{body}</button>
     </li>
   );
@@ -205,14 +207,14 @@ function TilePopout({ tile, at, count, revealed, sfwOn, scopeAccountId, onFlip, 
         {count > 1 && at >= 0 && <span className="ml-auto shrink-0 text-[12px] text-muted">{at + 1} / {count}</span>}
       </div>
       <p className="mt-2 [overflow-wrap:anywhere]">{tile.title}</p>
-      <p className="mt-1 text-[12px] text-muted">{PREVIEW_LABEL}</p>
+      <p className="mt-1 text-[12px] text-muted">{tileLabel(tile)}</p>
     </IfModal>
   );
 }
 
 type Edge = "none" | "start" | "end" | "mid";
 
-export function Carousel({ label, caption, tiles, revealedOf, sfwOn, scopeAccountId, wide = false, onOpen, onFlip }: {
+export function Carousel({ label, caption, tiles: given, revealedOf, sfwOn, scopeAccountId, wide = false, onOpen, onFlip }: {
   label: string;
   caption: ReactNode;
   tiles: Tile[];
@@ -223,12 +225,14 @@ export function Carousel({ label, caption, tiles, revealedOf, sfwOn, scopeAccoun
   onOpen?: (accountId: string) => void;
   onFlip?: (key: string) => void;
 }) {
+  const tiles = uniqueBy(given, (t) => t.key);
   const [pop, setPop] = useState<Tile | null>(null);
   const popAt = pop ? tiles.findIndex((t) => t.key === pop.key) : -1;
   const popped = popAt >= 0 ? tiles[popAt] : pop;
   const reduced = useMediaQuery("(prefers-reduced-motion: reduce)");
   const [userPaused, setPaused] = useState<boolean | null>(null);
   const paused = userPaused ?? reduced;
+  const shown = usePump(tiles.length, reduced);
   const [edge, setEdge] = useState<Edge>("none");
   const list = useRef<HTMLUListElement>(null);
   const hover = useRef(false);
@@ -238,7 +242,7 @@ export function Carousel({ label, caption, tiles, revealedOf, sfwOn, scopeAccoun
     const max = el.scrollWidth - el.clientWidth;
     setEdge(max <= 1 ? "none" : el.scrollLeft <= 1 ? "start" : el.scrollLeft >= max - 1 ? "end" : "mid");
   };
-  useEffect(readEdge, [tiles.length]);
+  useEffect(readEdge, [shown]);
   useEffect(() => {
     const el = list.current;
     if (paused || !el) return;
@@ -270,6 +274,7 @@ export function Carousel({ label, caption, tiles, revealedOf, sfwOn, scopeAccoun
     <div>
       <div className="mb-3 flex items-center justify-between gap-3">
         <p className="min-w-0 text-[14px] text-fg-dim">{caption}</p>
+        <span role="status" className="ml-auto shrink-0 text-[12px] tabular-nums text-muted">{shownLine(shown)}</span>
         <button type="button" onClick={() => setPaused(!paused)} aria-pressed={paused} aria-label={paused ? "Play carousel" : "Pause carousel"}
           className="grid h-7 w-7 shrink-0 place-items-center rounded-full border border-border text-fg-dim hover:text-fg">
           {paused ? <Play className="h-3.5 w-3.5" aria-hidden /> : <Pause className="h-3.5 w-3.5" aria-hidden />}
@@ -278,7 +283,7 @@ export function Carousel({ label, caption, tiles, revealedOf, sfwOn, scopeAccoun
       <div className="relative" onMouseEnter={() => { hover.current = true; }} onMouseLeave={() => { hover.current = false; }}>
         <ul ref={list} aria-label={label} onScroll={readEdge} onPointerDown={stop} onWheel={stop} onKeyDown={stop} onFocus={stop}
           className="flex gap-2 overflow-x-auto py-0.5 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden" style={{ touchAction: "pan-x pan-y" }}>
-          {tiles.map((t) => (
+          {tiles.slice(0, shown).map((t) => (
             <CarouselTile key={`${t.key}:${sfwOn}`} tile={t} revealed={revealedOf(t.key)} sfwOn={sfwOn} scopeAccountId={scopeAccountId} wide={wide} onPop={setPop} />
           ))}
         </ul>

@@ -9,7 +9,7 @@ import { cn } from "@/lib/utils";
 
 import { favicon } from "./leakGoogle";
 import { LEAK_KIND_ICON, Pill } from "./LeakList";
-import { PREVIEW_LABEL } from "./leakPreview";
+import { tileLabel } from "./leakPreview";
 import { ThumbImage, useThumb } from "./LeakPreviewTiles";
 import { dayLabel, viewerZone } from "./leakView";
 import { SLIDER_LIVE, SLIDER_START, SLIDER_STEP, sliderText, type SlideLeak } from "./removalCompare";
@@ -22,7 +22,7 @@ function LiveThumb({ leak, accountId, scopeAccountId }: { leak: SlideLeak; accou
   return (
     <div data-live-thumb={leak.leakId} className="relative min-h-0 min-w-0 flex-1 overflow-hidden rounded-[4px] bg-[#2a2a2a]">
       <ThumbImage tile={{ ...leak, accountId }} view={view} admitted={admitted} scopeAccountId={scopeAccountId} onError={fail} onLoad={loaded} className="bg-[#2a2a2a] text-white/40" />
-      {view.image && <span className="absolute inset-x-0 bottom-0 truncate bg-black/60 px-2 py-0.5 text-[10px] text-white/80">{PREVIEW_LABEL}</span>}
+      {view.image && <span className="absolute inset-x-0 bottom-0 truncate bg-black/60 px-2 py-0.5 text-[10px] text-white/80">{tileLabel(leak)}</span>}
     </div>
   );
 }

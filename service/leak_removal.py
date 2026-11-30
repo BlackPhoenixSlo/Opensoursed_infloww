@@ -130,16 +130,31 @@ def _newest_seen(leak: dict[str, Any]) -> str:
     return max(seen, default=leak.get("first_seen_at") or "")
 
 
+def _card(leak: dict[str, Any]) -> dict[str, Any]:
+    p = leak.get("preview")
+    return {k: leak[k] for k in ("leak_id", "leak_site", "kind", "title", "pill")} | {"preview": p if isinstance(p, dict) else None}
+
+
 def overlay_scenes(leaks: list[dict[str, Any]]) -> dict[str, list[dict[str, Any]]]:
     out: dict[str, list[dict[str, Any]]] = {k: [] for k in SCENES}
-    ordered = sorted(leaks, key=lambda x: x["leak_id"])
-    for leak in sorted(ordered, key=_newest_seen, reverse=True):
+    ordered = sorted(sorted(leaks, key=lambda x: x["leak_id"]), key=_newest_seen, reverse=True)
+    pool = []
+    for leak in sorted(ordered, key=lambda x: not isinstance(x.get("preview"), dict)):
         kind = _scene(leak)
         pill = leak.get("pill")
         if pill not in VISIBLE and not (kind == "mega" and pill == "listed"):
             continue
+        if pill in VISIBLE and isinstance(leak.get("preview"), dict):
+            pool.append(_card(leak))
         if kind and len(out[kind]) < SCENE_MAX.get(kind, SCENE_DEFAULT_MAX):
-            out[kind].append({k: leak[k] for k in ("leak_id", "leak_site", "kind", "title", "pill")} | {"preview": None})
+            out[kind].append(_card(leak))
+    at = 0
+    for kind in SCENES:
+        if out[kind] or not pool:
+            continue
+        n = min(len(pool), SCENE_MAX.get(kind, SCENE_DEFAULT_MAX))
+        out[kind] = [pool[(at + i) % len(pool)] | {"fill": True} for i in range(n)]
+        at += n
     return out
 
 
