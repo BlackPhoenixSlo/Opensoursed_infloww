@@ -288,11 +288,11 @@ describe("Start removal popup", () => {
       expect(none.querySelector("[data-thumb=placeholder]")).toBeTruthy();
     });
 
-    it("under SFW the photos stay gray boxes", async () => {
+    it("under SFW the photos are blurred", async () => {
       window.localStorage.setItem("chatterly:blur-mode", "constant");
       const section = await openAt(0.7, [pl("lk_0009", P), pl("lk_0002", P)]);
-      await waitFor(() => expect(section.querySelectorAll("[data-live-thumb]")).toHaveLength(2));
-      expect(section.querySelector("img")).toBeNull();
+      await waitFor(() => expect(section.querySelectorAll("[data-live-thumb] img")).toHaveLength(2));
+      expect([...section.querySelectorAll("img")].every((i) => i.className.includes("blur-md"))).toBe(true);
     });
   });
 

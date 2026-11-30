@@ -1,12 +1,13 @@
+import type { LiveCheckMethod } from "@/lib/platform";
 import { describe, expect, it } from "vitest";
 
 import type { Platform } from "@/lib/platform";
 
 import type { FanOutResult } from "./fanOut";
 import { initMassForm, massMessageReducer, type MassForm } from "./massMessageReducer";
-import { massSendFrom, massSenders } from "./massSenders";
+import { massSendFrom, massSenders, openPlatform } from "./massSenders";
 
-type Row = { id: string; platform?: string | null; live_check?: string[] };
+type Row = { id: string; platform?: string | null; live_check?: LiveCheckMethod[] };
 const of1: Row = { id: "of1", platform: "onlyfans" };
 const of2: Row = { id: "of2", platform: "onlyfans" };
 const legacy: Row = { id: "legacy" };
@@ -31,6 +32,16 @@ describe("massSenders", () => {
   ])("%s", (_label, accounts, platform, want) => {
     expect(ids(massSenders(accounts, platform))).toEqual(want);
   });
+});
+
+it.each<[string, Row[], Platform, Platform]>([
+  ["keeps the fallback when it has a sender", [nova, of1], "onlyfans", "onlyfans"],
+  ["uses the first eligible sender when the fallback lacks one", [odd, fs1, of1], "fansly", "onlyfans"],
+  ["opens Fansly for a grant when OnlyFans has no sender", [fs1, cancelOnly, nova], "onlyfans", "fansly"],
+  ["keeps the fallback when no Creator can send", [odd, fs1, cancelOnly], "onlyfans", "onlyfans"],
+  ["keeps the fallback on an empty roster", [], "fansly", "fansly"],
+])("openPlatform %s", (_label, roster, fallback, expected) => {
+  expect(openPlatform(roster, fallback)).toBe(expected);
 });
 
 describe("massSendFrom: the ids the confirm counts and the send POSTs", () => {

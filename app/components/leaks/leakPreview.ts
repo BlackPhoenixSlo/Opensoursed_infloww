@@ -59,8 +59,8 @@ export type Tile = {
   creator?: string;
 };
 
-export const thumbState = (sfwOn: boolean, previewsOn: boolean, revealed: boolean): ThumbState =>
-  sfwOn || !previewsOn ? "placeholder" : revealed ? "clear" : "blurred";
+export const thumbState = (previewsOn: boolean, revealed: boolean): ThumbState =>
+  !previewsOn ? "placeholder" : revealed ? "clear" : "blurred";
 
 const VERTICAL: Record<Exclude<LeakPreview["vertical"], "site">, string> = { images: "Google Images", videos: "Google Videos" };
 
@@ -153,9 +153,9 @@ export type TileView =
   | { image: true; blurred: boolean; pressed: boolean; label: "Reveal" | "Hide"; attempt: 0 | 1; hidden: boolean; checking: boolean };
 
 export function tileView(
-  state: TileState, sfwOn: boolean, thumb: boolean, revealed: boolean, verdict: Verdict = "person",
+  state: TileState, thumb: boolean, revealed: boolean, verdict: Verdict = "person",
 ): TileView {
-  const s = thumbState(sfwOn, thumb, revealed);
+  const s = thumbState(thumb, revealed);
   const failed = state.phase === "failed";
   if (s === "placeholder" || failed || verdict === "other") return { image: false, failed: s !== "placeholder" && failed };
   const clear = s === "clear";

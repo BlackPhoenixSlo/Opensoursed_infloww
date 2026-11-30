@@ -14,7 +14,7 @@ import { LAND, shownLine, uniqueBy, usePump } from "./leakPump";
 import { crumbs, rowSnippet, serpRows, siteName, videoMeta, videoRows } from "./leakSerp";
 import type { Leak } from "./leakView";
 
-type Shared = { state: GoogleState; dispatch: (a: GoogleAction) => void; sfwOn: boolean; scopeAccountId: string | null };
+type Shared = { state: GoogleState; dispatch: (a: GoogleAction) => void; scopeAccountId: string | null };
 
 export function Favicon({ site }: { site: string }) {
   const f = favicon(site);
@@ -51,7 +51,7 @@ function Cite({ site, url }: { site: string; url: string }) {
   );
 }
 
-export function SerpAll({ name, tiles, leaks, now, tz, state, dispatch, sfwOn, scopeAccountId }: Shared & {
+export function SerpAll({ name, tiles, leaks, now, tz, state, dispatch, scopeAccountId }: Shared & {
   name: string; tiles: Tile[]; leaks: Leak[]; now: Date; tz: string;
 }) {
   const verdict = useVerdicts();
@@ -62,7 +62,7 @@ export function SerpAll({ name, tiles, leaks, now, tz, state, dispatch, sfwOn, s
       {photos.length > 0 && (
         <section aria-label={`${name} images`} className="mt-4 border-b border-[var(--gp-line)] pb-4">
           <Carousel label={`${name} images`} caption={<span className="text-[18px] text-[var(--gp-fg)]">Images</span>}
-            tiles={photos.map((t) => ({ ...t, creator: t.creator ?? name }))} sfwOn={sfwOn} scopeAccountId={scopeAccountId}
+            tiles={photos.map((t) => ({ ...t, creator: t.creator ?? name }))} scopeAccountId={scopeAccountId}
             revealedOf={(k) => isRevealed(state, k)} onFlip={(key) => dispatch({ type: "flip", key })} />
         </section>
       )}
@@ -85,10 +85,10 @@ export function SerpAll({ name, tiles, leaks, now, tz, state, dispatch, sfwOn, s
   );
 }
 
-function MasonryTile({ tile, revealed, sfwOn, scopeAccountId, onFlip }: {
-  tile: Tile; revealed: boolean; sfwOn: boolean; scopeAccountId: string | null; onFlip: () => void;
+function MasonryTile({ tile, revealed, scopeAccountId, onFlip }: {
+  tile: Tile; revealed: boolean; scopeAccountId: string | null; onFlip: () => void;
 }) {
-  const { phase, view, admitted, loaded, fail } = useThumb(tile, sfwOn, revealed);
+  const { phase, view, admitted, loaded, fail } = useThumb(tile, revealed);
   const [ratio, setRatio] = useState(0.75);
   const button = useRef<HTMLButtonElement>(null);
   const link = useRef<HTMLAnchorElement>(null);
@@ -120,7 +120,7 @@ function MasonryTile({ tile, revealed, sfwOn, scopeAccountId, onFlip }: {
   );
 }
 
-export function SerpImages({ name, tiles, more, state, dispatch, sfwOn, scopeAccountId }: Shared & { name: string; tiles: Tile[]; more: boolean }) {
+export function SerpImages({ name, tiles, more, state, dispatch, scopeAccountId }: Shared & { name: string; tiles: Tile[]; more: boolean }) {
   const photos = uniqueBy(tabTiles(tiles, "images"), (t) => t.key);
   const reduced = useMediaQuery("(prefers-reduced-motion: reduce)");
   const shown = usePump(photos.length, reduced);
@@ -133,7 +133,7 @@ export function SerpImages({ name, tiles, more, state, dispatch, sfwOn, scopeAcc
       </p>
       <ul aria-label={`${name} Google previews`} className="mt-3 columns-2 gap-3 sm:columns-3 md:columns-4 xl:columns-5">
         {photos.slice(0, shown).map((t) => (
-          <MasonryTile key={`${t.key}:${sfwOn}`} tile={t} revealed={isRevealed(state, t.key)} sfwOn={sfwOn} scopeAccountId={scopeAccountId}
+          <MasonryTile key={t.key} tile={t} revealed={isRevealed(state, t.key)} scopeAccountId={scopeAccountId}
             onFlip={() => dispatch({ type: "flip", key: t.key })} />
         ))}
       </ul>
@@ -141,10 +141,10 @@ export function SerpImages({ name, tiles, more, state, dispatch, sfwOn, scopeAcc
   );
 }
 
-function VideoThumb({ tile, revealed, sfwOn, scopeAccountId, onFlip }: {
-  tile: Tile; revealed: boolean; sfwOn: boolean; scopeAccountId: string | null; onFlip: () => void;
+function VideoThumb({ tile, revealed, scopeAccountId, onFlip }: {
+  tile: Tile; revealed: boolean; scopeAccountId: string | null; onFlip: () => void;
 }) {
-  const { view, admitted, loaded, fail } = useThumb(tile, sfwOn, revealed);
+  const { view, admitted, loaded, fail } = useThumb(tile, revealed);
   return (
     <>
       <ThumbImage tile={tile} view={view} admitted={admitted} scopeAccountId={scopeAccountId} onError={fail} onLoad={loaded} />
@@ -153,7 +153,7 @@ function VideoThumb({ tile, revealed, sfwOn, scopeAccountId, onFlip }: {
   );
 }
 
-export function SerpVideos({ name, leaks, creatorId, now, tz, state, dispatch, sfwOn, scopeAccountId }: Shared & {
+export function SerpVideos({ name, leaks, creatorId, now, tz, state, dispatch, scopeAccountId }: Shared & {
   name: string; leaks: Leak[]; creatorId: string; now: Date; tz: string;
 }) {
   const rows = videoRows(leaks);
@@ -179,7 +179,7 @@ export function SerpVideos({ name, leaks, creatorId, now, tz, state, dispatch, s
                   </span>
                 </a>
                 {tile && (
-                  <VideoThumb key={`${tile.key}:${sfwOn}`} tile={tile} revealed={isRevealed(state, tile.key)} sfwOn={sfwOn}
+                  <VideoThumb key={tile.key} tile={tile} revealed={isRevealed(state, tile.key)}
                     scopeAccountId={scopeAccountId} onFlip={() => dispatch({ type: "flip", key: tile.key })} />
                 )}
               </div>

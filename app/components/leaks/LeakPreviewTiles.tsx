@@ -23,11 +23,11 @@ import { leakRead } from "./leakRead";
 import { viewerZone, type LeakPage, type LeakPill } from "./leakView";
 
 export function useGoogleState(query: string, sfwOn: boolean) {
-  const [state, dispatch] = useReducer(googleReducer, query, googleStart);
+  const [state, dispatch] = useReducer(googleReducer, query, (q) => googleStart(q, sfwOn));
   const [seen, setSeen] = useState({ sfwOn, query });
   if (seen.sfwOn !== sfwOn || seen.query !== query) {
     setSeen({ sfwOn, query });
-    if (seen.sfwOn !== sfwOn) dispatch({ type: "hide" });
+    if (seen.sfwOn !== sfwOn) dispatch({ type: "reset", blur: sfwOn });
     if (seen.query !== query) dispatch({ type: "seed", query });
   }
   return [state, dispatch] as const;
@@ -57,7 +57,7 @@ function useVerdict(key: string | null): Verdict {
   return useSyncExternalStore(subscribeVerdicts, read, read);
 }
 
-export function useThumb(tile: Pick<Tile, "thumb">, sfwOn: boolean, revealed: boolean, personKey: string | null = null) {
+export function useThumb(tile: Pick<Tile, "thumb">, revealed: boolean, personKey: string | null = null) {
   const [state, dispatch] = useReducer(tileReducer, TILE_START);
   const verdict = useVerdict(personKey);
   const waiting = state.phase === "waiting";
@@ -66,7 +66,7 @@ export function useThumb(tile: Pick<Tile, "thumb">, sfwOn: boolean, revealed: bo
     const t = setTimeout(() => dispatch({ type: "retry" }), RETRY_MS);
     return () => clearTimeout(t);
   }, [waiting]);
-  const view = tileView(state, sfwOn, tile.thumb, revealed, verdict);
+  const view = tileView(state, tile.thumb, revealed, verdict);
   const { admitted, release } = useThumbSlot(view.image && !view.hidden ? view.attempt : null);
   return {
     phase: state.phase, view, admitted,
@@ -112,10 +112,10 @@ export function RevealAll({ on, onClick }: { on: boolean; onClick: () => void })
 
 export const DOT: Record<LeakPill, string> = { live: "bg-err", cached: "bg-warn", gone: "bg-ok", listed: "bg-muted", not_checked: "bg-muted" };
 
-function CarouselTile({ tile, revealed, sfwOn, scopeAccountId, wide, onPop }: {
-  tile: Tile; revealed: boolean; sfwOn: boolean; scopeAccountId: string | null; wide: boolean; onPop: (tile: Tile) => void;
+function CarouselTile({ tile, revealed, scopeAccountId, wide, onPop }: {
+  tile: Tile; revealed: boolean; scopeAccountId: string | null; wide: boolean; onPop: (tile: Tile) => void;
 }) {
-  const { view, admitted, loaded, fail } = useThumb(tile, sfwOn, revealed, tile.key);
+  const { view, admitted, loaded, fail } = useThumb(tile, revealed, tile.key);
   const body = (
     <>
       <ThumbImage tile={tile} view={view} admitted={admitted} scopeAccountId={scopeAccountId} onError={fail} onLoad={loaded} />
@@ -137,10 +137,10 @@ function CarouselTile({ tile, revealed, sfwOn, scopeAccountId, wide, onPop }: {
   );
 }
 
-function PopPhoto({ tile, revealed, sfwOn, scopeAccountId, onFlip }: {
-  tile: Tile; revealed: boolean; sfwOn: boolean; scopeAccountId: string | null; onFlip: () => void;
+function PopPhoto({ tile, revealed, scopeAccountId, onFlip }: {
+  tile: Tile; revealed: boolean; scopeAccountId: string | null; onFlip: () => void;
 }) {
-  const { view, admitted, loaded, fail } = useThumb(tile, sfwOn, revealed, tile.key);
+  const { view, admitted, loaded, fail } = useThumb(tile, revealed, tile.key);
   return (
     <>
       <ThumbImage tile={tile} view={view} admitted={admitted} scopeAccountId={scopeAccountId} onError={fail} onLoad={loaded}
@@ -156,8 +156,8 @@ function PopPhoto({ tile, revealed, sfwOn, scopeAccountId, onFlip }: {
   );
 }
 
-function TilePopout({ tile, at, count, revealed, sfwOn, scopeAccountId, onFlip, onStep, onClose, onOpen }: {
-  tile: Tile; at: number; count: number; revealed: boolean; sfwOn: boolean; scopeAccountId: string | null;
+function TilePopout({ tile, at, count, revealed, scopeAccountId, onFlip, onStep, onClose, onOpen }: {
+  tile: Tile; at: number; count: number; revealed: boolean; scopeAccountId: string | null;
   onFlip: () => void; onStep: (dir: 1 | -1) => void; onClose: () => void; onOpen?: (accountId: string) => void;
 }) {
   const step = useRef(onStep);
@@ -189,7 +189,7 @@ function TilePopout({ tile, at, count, revealed, sfwOn, scopeAccountId, onFlip, 
         </>
       }>
       <div className="relative h-[min(60dvh,440px)] w-full overflow-hidden rounded-[8px] bg-bg-elev-2">
-        <PopPhoto key={`${tile.key}:${sfwOn}`} tile={tile} revealed={revealed} sfwOn={sfwOn} scopeAccountId={scopeAccountId} onFlip={onFlip} />
+        <PopPhoto key={tile.key} tile={tile} revealed={revealed} scopeAccountId={scopeAccountId} onFlip={onFlip} />
         {count > 1 && (
           <>
             <button type="button" aria-label="Previous photo" className={cn(arrow, "left-2")} onClick={() => onStep(-1)}>
@@ -214,12 +214,11 @@ function TilePopout({ tile, at, count, revealed, sfwOn, scopeAccountId, onFlip, 
 
 type Edge = "none" | "start" | "end" | "mid";
 
-export function Carousel({ label, caption, tiles: given, revealedOf, sfwOn, scopeAccountId, wide = false, onOpen, onFlip }: {
+export function Carousel({ label, caption, tiles: given, revealedOf, scopeAccountId, wide = false, onOpen, onFlip }: {
   label: string;
   caption: ReactNode;
   tiles: Tile[];
   revealedOf: (key: string) => boolean;
-  sfwOn: boolean;
   scopeAccountId: string | null;
   wide?: boolean;
   onOpen?: (accountId: string) => void;
@@ -284,7 +283,7 @@ export function Carousel({ label, caption, tiles: given, revealedOf, sfwOn, scop
         <ul ref={list} aria-label={label} onScroll={readEdge} onPointerDown={stop} onWheel={stop} onKeyDown={stop} onFocus={stop}
           className="flex gap-2 overflow-x-auto py-0.5 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden" style={{ touchAction: "pan-x pan-y" }}>
           {tiles.slice(0, shown).map((t) => (
-            <CarouselTile key={`${t.key}:${sfwOn}`} tile={t} revealed={revealedOf(t.key)} sfwOn={sfwOn} scopeAccountId={scopeAccountId} wide={wide} onPop={setPop} />
+            <CarouselTile key={t.key} tile={t} revealed={revealedOf(t.key)} scopeAccountId={scopeAccountId} wide={wide} onPop={setPop} />
           ))}
         </ul>
         {edge !== "none" && (
@@ -299,7 +298,7 @@ export function Carousel({ label, caption, tiles: given, revealedOf, sfwOn, scop
         )}
       </div>
       {popped && (
-        <TilePopout tile={popped} at={popAt} count={tiles.length} revealed={revealedOf(popped.key)} sfwOn={sfwOn} scopeAccountId={scopeAccountId}
+        <TilePopout tile={popped} at={popAt} count={tiles.length} revealed={revealedOf(popped.key)} scopeAccountId={scopeAccountId}
           onFlip={() => onFlip?.(popped.key)} onStep={(dir) => setPop(stepTile(tiles, popped.key, dir))} onClose={() => setPop(null)} onOpen={onOpen} />
       )}
     </div>
@@ -340,12 +339,12 @@ export function PreviewStrip({ accountId, names, onOpen, fallback }: {
       extra={
         <span className="flex items-center gap-3">
           <span className="text-[13px] text-muted max-sm:hidden">{stripLine(tiles)}</span>
-          {!sfwOn && <RevealAll on={state.all} onClick={() => dispatch({ type: "revealAll" })} />}
+          <RevealAll on={state.all} onClick={() => dispatch({ type: "revealAll" })} />
         </span>
       }>
       {note}
       <div className="mt-3">
-        <Carousel key={accountId ?? "all"} label={`${STRIP_TITLE} tiles`} wide tiles={tiles} sfwOn={sfwOn} scopeAccountId={accountId} onOpen={onOpen}
+        <Carousel key={accountId ?? "all"} label={`${STRIP_TITLE} tiles`} wide tiles={tiles} scopeAccountId={accountId} onOpen={onOpen}
           revealedOf={(k) => isRevealed(state, k)} onFlip={(key) => dispatch({ type: "flip", key })}
           caption="What Google Images shows for your Creators today. Tap one to see it larger." />
       </div>

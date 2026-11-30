@@ -17,13 +17,12 @@ const MIXED: SchedulesResp = {
     { type: "chat", publishDateTime: WHEN, entity: { id: "abc", text: "bad id" } },
     { type: "chat", publishDateTime: WHEN, entity: { id: "", text: "empty id" } },
     { type: "chat", publishDateTime: WHEN, entity: { id: "12a", text: "mixed id" } },
-    { type: "chat", publishDateTime: WHEN, entity: { id: Number.NaN, text: "nan id" } },
     { type: "chat", publishDateTime: WHEN },
   ],
 };
 
 describe("scheduledRows", () => {
-  it("keeps chat rows with a digit-string or finite-number id, ids as strings digit for digit", () => {
+  it("keeps chat rows with a digit-string or safe-integer id, ids as strings digit for digit", () => {
     expect(scheduledRows(MIXED, "acc-f").rows.map((r) => r.id))
       .toEqual(["900546198725955584", "900546198725955585", "77"]);
   });
@@ -49,6 +48,14 @@ describe("scheduledRows", () => {
     ["truthy non-boolean", { incomplete: "yes" }, false],
   ])("incomplete %s passes through", (_name, extra, want) => {
     expect(scheduledRows({ ...MIXED, ...extra } as SchedulesResp, "acc-f").incomplete).toBe(want);
+  });
+
+  it.each([900546198725955585, 1.5, Number.NaN, Infinity])("flags invalid numeric id %s as incomplete", (id) => {
+    const exact = broadcast("900546198725955585");
+    const lossy = { ...exact, entity: { ...exact.entity, id } };
+    const { rows, incomplete } = scheduledRows({ list: [exact, lossy] }, "acc-f");
+    expect(rows.map((row) => row.id)).toEqual([exact.entity.id]);
+    expect(incomplete).toBe(true);
   });
 
   it("an empty response has no rows", () => {

@@ -36,17 +36,13 @@ describe("createThumbQueue", () => {
 });
 
 describe("thumbState", () => {
-  it.each<[boolean, boolean, boolean, ThumbState]>([
-    [true, true, false, "placeholder"],
-    [true, true, true, "placeholder"],
-    [true, false, false, "placeholder"],
-    [true, false, true, "placeholder"],
-    [false, false, false, "placeholder"],
-    [false, false, true, "placeholder"],
-    [false, true, false, "blurred"],
-    [false, true, true, "clear"],
-  ])("sfw %s, previews %s, revealed %s -> %s", (sfw, previews, revealed, want) => {
-    expect(thumbState(sfw, previews, revealed)).toBe(want);
+  it.each<[boolean, boolean, ThumbState]>([
+    [false, false, "placeholder"],
+    [false, true, "placeholder"],
+    [true, false, "blurred"],
+    [true, true, "clear"],
+  ])("previews %s, revealed %s -> %s", (previews, revealed, want) => {
+    expect(thumbState(previews, revealed)).toBe(want);
   });
 });
 
@@ -231,26 +227,24 @@ describe("tileReducer", () => {
 describe("tileView", () => {
   const IMG = { image: true, attempt: 0, hidden: false, checking: false } as const;
   const BLUR = { ...IMG, blurred: true, pressed: false, label: "Reveal" } as const;
-  it.each<[string, TileState, boolean, boolean, boolean, ReturnType<typeof tileView>]>([
-    ["sfw on", TILE_START, true, true, true, { image: false, failed: false }],
-    ["sfw on, failed", { phase: "failed" }, true, true, false, { image: false, failed: false }],
-    ["no thumb (previews off or none yet)", TILE_START, false, false, true, { image: false, failed: false }],
-    ["start", TILE_START, false, true, false, BLUR],
-    ["revealed reads Hide, pressed", TILE_START, false, true, true, { ...IMG, blurred: false, pressed: true, label: "Hide" }],
-    ["waiting hides the broken image", { phase: "waiting" }, false, true, false, { ...BLUR, hidden: true }],
-    ["the retry is a fresh image", { phase: "retry" }, false, true, false, { ...BLUR, attempt: 1 }],
-    ["failed", { phase: "failed" }, false, true, true, { image: false, failed: true }],
-  ])("%s", (_label, state, sfw, thumb, revealed, want) => {
-    expect(tileView(state, sfw, thumb, revealed)).toEqual(want);
+  it.each<[string, TileState, boolean, boolean, ReturnType<typeof tileView>]>([
+    ["no thumb (previews off or none yet)", TILE_START, false, true, { image: false, failed: false }],
+    ["hidden blurs", TILE_START, true, false, BLUR],
+    ["revealed reads Hide, pressed", TILE_START, true, true, { ...IMG, blurred: false, pressed: true, label: "Hide" }],
+    ["waiting hides the broken image", { phase: "waiting" }, true, false, { ...BLUR, hidden: true }],
+    ["the retry is a fresh image", { phase: "retry" }, true, false, { ...BLUR, attempt: 1 }],
+    ["failed", { phase: "failed" }, true, true, { image: false, failed: true }],
+  ])("%s", (_label, state, thumb, revealed, want) => {
+    expect(tileView(state, thumb, revealed)).toEqual(want);
   });
 
   it.each<[string, boolean, Verdict, ReturnType<typeof tileView>]>([
-    ["unknown loads but stays invisible until classified", false, "unknown", { ...BLUR, checking: true }],
-    ["person shows", false, "person", BLUR],
-    ["other drops the image, keeps the tile", false, "other", { image: false, failed: false }],
-    ["sfw placeholder ignores the verdict", true, "unknown", { image: false, failed: false }],
-  ])("%s", (_label, sfw, verdict, want) => {
-    expect(tileView(TILE_START, sfw, true, false, verdict)).toEqual(want);
+    ["unknown loads but stays invisible until classified", true, "unknown", { ...BLUR, checking: true }],
+    ["person shows", true, "person", BLUR],
+    ["other drops the image, keeps the tile", true, "other", { image: false, failed: false }],
+    ["no thumb ignores the verdict", false, "unknown", { image: false, failed: false }],
+  ])("%s", (_label, thumb, verdict, want) => {
+    expect(tileView(TILE_START, thumb, false, verdict)).toEqual(want);
   });
 
   it("the label says the image may be unrelated", () => {

@@ -8,20 +8,20 @@ export const GOOGLE_TABS: { value: GoogleTab; label: string }[] = [
 export type GoogleState = { all: boolean; flips: Record<string, boolean>; tab: GoogleTab; query: string; typed: boolean };
 export type GoogleAction =
   | { type: "revealAll" }
-  | { type: "hide" }
+  | { type: "reset"; blur: boolean }
   | { type: "flip"; key: string }
   | { type: "tab"; tab: GoogleTab }
   | { type: "query"; query: string }
   | { type: "seed"; query: string };
 
-export const googleStart = (query: string): GoogleState => ({ all: false, flips: {}, tab: "all", query, typed: false });
+export const googleStart = (query: string, blur = false): GoogleState => ({ all: !blur, flips: {}, tab: "all", query, typed: false });
 
 export const isRevealed = (s: Pick<GoogleState, "all" | "flips">, key: string): boolean => s.flips[key] ?? s.all;
 
 export function googleReducer(s: GoogleState, a: GoogleAction): GoogleState {
   switch (a.type) {
     case "revealAll": return { ...s, all: !s.all, flips: {} };
-    case "hide": return { ...s, all: false, flips: {} };
+    case "reset": return { ...s, all: !a.blur, flips: {} };
     case "flip": return { ...s, flips: { ...s.flips, [a.key]: !isRevealed(s, a.key) } };
     case "tab": return { ...s, tab: a.tab };
     case "query": return { ...s, query: a.query, typed: true };

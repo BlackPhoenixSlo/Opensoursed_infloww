@@ -3,8 +3,8 @@ import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 
 import {
-  CAPABILITIES, LIVE_CHECK_LIGHTS, PLATFORMS, PLATFORM_KEY, PLATFORM_NAME, accountCan, accountPlatform, can, canAccount,
-  getPlatform, liveCheck, platformRow, resetPlatformForTests, type AccountPlatform, type Capability, type Platform,
+  CAPABILITIES, LIVE_CHECK_LIGHTS, canMethod, scopeCan, PLATFORMS, PLATFORM_KEY, PLATFORM_NAME, accountCan, accountPlatform, can, canAccount,
+  getPlatform, liveCheck, platformRow, resetPlatformForTests, type AccountPlatform, type Capability, type LiveCheckMethod, type Platform,
 } from "@/lib/platform";
 
 describe("can", () => {
@@ -159,7 +159,7 @@ describe("Live-check grants light a lacked Capability for the granted Creator on
     });
   });
 
-  it.each<[string, { live_check?: string[] }, string, boolean]>([
+  it.each<[string, { live_check?: string[] }, LiveCheckMethod, boolean]>([
     ["no field", {}, "send_mass_message", false],
     ["the granted method", { live_check: ["send_mass_message"] }, "send_mass_message", true],
     ["another method", { live_check: ["send_mass_message"] }, "schedule_mass_message", false],
@@ -173,23 +173,24 @@ describe("Live-check grants light a lacked Capability for the granted Creator on
     ["send grant", ["send_mass_message"], true],
     ["schedule grant", ["schedule_mass_message"], true],
     ["cancel-only grant", ["cancel_scheduled_mass_message"], false],
-    ["a lane grant outside the map", ["priority_mass"], false],
+    ["a lane grant outside the map", ["priority_mass", "constructor", "__proto__"], false],
   ])("a Fansly Creator with %s → mass_message %s", (_n, live_check, want) => {
     expect(canAccount({ platform: "fansly", live_check }, "mass_message")).toBe(want);
   });
 
   it("a grant touches no other Capability", () => {
-    const granted = { platform: "fansly", live_check: ["send_mass_message", "schedule_mass_message", "cancel_scheduled_mass_message"] };
+    const granted = { platform: "fansly", live_check: ["send_mass_message", "schedule_mass_message", "cancel_scheduled_mass_message"] satisfies LiveCheckMethod[] };
     expect(CAPABILITIES.filter((c) => canAccount(granted, c))).toEqual(["mass_message", "mass_history"]);
   });
 
   it("another Fansly Creator without the field stays dark", () => {
-    const roster = [{ id: "nova", platform: "fansly", live_check: ["send_mass_message"] }, { id: "dark", platform: "fansly" }];
+    const roster = [{ id: "nova", platform: "fansly", live_check: ["send_mass_message"] satisfies LiveCheckMethod[] }, { id: "dark", platform: "fansly" }];
     expect(roster.map((a) => canAccount(a, "mass_message"))).toEqual([true, false]);
   });
 
   it("OnlyFans is unchanged with or without a field", () => {
-    for (const live_check of [undefined, [], ["send_mass_message"]]) {
+    const grants: (LiveCheckMethod[] | undefined)[] = [undefined, [], ["send_mass_message"]];
+    for (const live_check of grants) {
       expect(CAPABILITIES.filter((c) => !canAccount({ platform: "onlyfans", live_check }, c))).toEqual([]);
     }
   });
@@ -198,4 +199,21 @@ describe("Live-check grants light a lacked Capability for the granted Creator on
     expect(can("fansly", "mass_message")).toBe(false);
     expect(platformRow("fansly").lacks).toContain("mass_message");
   });
+});
+
+it.each([
+  ["native", { platform: "onlyfans" }, true],
+  ["granted", { platform: "fansly", live_check: ["schedule_mass_message"] }, true],
+  ["ungranted", { platform: "fansly" }, false],
+  ["missing", null, false],
+] satisfies [string, Parameters<typeof canMethod>[0], boolean][])("canMethod covers a %s sender", (_label, row, expected) => {
+  expect(canMethod(row, "schedule_mass_message")).toBe(expected);
+});
+
+it.each([
+  [[], true],
+  [[{ platform: "fansly" }], false],
+  [[{ platform: "fansly", live_check: ["send_mass_message"] }], true],
+] satisfies [Parameters<typeof scopeCan>[0], boolean][])("scopeCan prefers roster %j", (roster, expected) => {
+  expect(scopeCan(roster, ["onlyfans"], "mass_message")).toBe(expected);
 });

@@ -142,6 +142,10 @@ def live_check_lit(account_id: str, method: str) -> bool:
     return live_check_gated(account_id, method)
 
 
+def granted_live_checks(account_id: str) -> list[str]:
+    return sorted(m for m in live_check_methods(account_id) if live_check_lit(account_id, m))
+
+
 def _ungranted(account_id: str, method: str, target: Target | None) -> str | None:
     targets = live_check_targets(account_id, method)
     return None if (target in targets if target is not None else targets) else _lacks(method)

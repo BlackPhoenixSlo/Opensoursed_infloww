@@ -171,4 +171,19 @@ async def case_mass_placeholder_yields_to_newer_dm():
     assert await _chat(fan) == (200, NEW_T, "newer", 2), await _chat(fan)
 
 
+async def case_fansly_snowflake_cannot_replace_newer_placeholder():
+    await _seed_account()
+    fan = 700009
+    ph, ph_at = _MASS_PLACEHOLDER_BASE + 43, datetime(2026, 6, 13, 3, 30)
+    async with get_session() as s:
+        s.add(Chat(account_id=_AID, fan_id=fan, last_message_id=ph, last_message_at=ph_at,
+                   last_message_preview="mass", unread_count=0))
+    mid = 900546198725955584
+    await _send(_dm(fan, mid, OLD_AT, "older"))
+    assert await _chat(fan) == (ph, ph_at, "mass", 1), await _chat(fan)
+    assert await _stored_ids(fan) == [mid]
+    await _send(_dm(fan, mid + 1, NEW_AT, "newer"))
+    assert await _chat(fan) == (mid + 1, NEW_T, "newer", 2), await _chat(fan)
+
+
 _harness.run()

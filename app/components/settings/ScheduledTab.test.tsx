@@ -1,3 +1,4 @@
+import type { LiveCheckMethod } from "@/lib/platform";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, screen, within } from "@testing-library/react";
 
@@ -45,11 +46,11 @@ import { chatterAccountsQuery } from "@/lib/chatterAccounts";
 import { ownerAccountsQuery } from "@/lib/ownerAccounts";
 import { makeTestQueryClient, renderWithProviders } from "@/test-utils";
 
-type Roster = { id: string; nickname: string; platform?: string; live_check?: string[] }[];
+type Roster = { id: string; nickname: string; platform?: string; live_check?: LiveCheckMethod[] }[];
 const OF = { id: "acc-o", nickname: "Model A" };
 const OF2 = { id: "acc-o2", nickname: "Model B" };
 const NOVA = { id: "900539700124344320", nickname: "Nova", platform: "fansly" };
-const CANCEL_GRANT = ["cancel_scheduled_mass_message"];
+const CANCEL_GRANT: LiveCheckMethod[] = ["cancel_scheduled_mass_message"];
 
 const WHEN = "2099-01-01T10:00:00Z";
 const ofRow = (text = "fake queued") => ({ type: "chat", publishDateTime: WHEN, entity: { id: 77, text, userIds: [1] } });
@@ -112,7 +113,7 @@ describe("ScheduledTab Cancel", () => {
     expect(net.del.mock.calls).toEqual([["/api/of/v2/messages/queue/900546198725955585?type=chat", { accountId: NOVA.id }]]);
   });
 
-  it.each([
+  it.each<[string, LiveCheckMethod[] | undefined]>([
     ["no grant", undefined],
     ["only the send and schedule grants", ["send_mass_message", "schedule_mass_message"]],
   ])("%s: no Cancel on the Fansly broadcast rows, OnlyFans keeps its Cancel", async (_name, live_check) => {

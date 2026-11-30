@@ -22,7 +22,7 @@ import { LeakCard } from "./LeakList";
 import { PreviewStrip } from "./LeakPreviewTiles";
 import { rosterChips } from "./leakCoverage";
 import { leakRead, useLeakPages } from "./leakRead";
-import { listCounts, loadedLeaks, moreOnServer } from "./leakTable";
+import { listCounts, loadedLeaks, moreOnServer, viewMode } from "./leakTable";
 import { LeakStrip } from "./LeakStrip";
 import {
   pageMeta, rosterBadges, rosterNotes, seededCounts, stripCells, totalCounts, viewerZone, weekSums, type LeakCounts, type LeakPage, type LeakRoster, type WeekSums,
@@ -217,8 +217,8 @@ export function LeakTracker() {
             account={shown}
             canWrite={data.can_write}
             previews={data.previews}
-            view={search.get("view") === "list" ? "list" : "google"}
-            onView={(v) => setParams({ view: v === "list" ? v : null })}
+            view={viewMode(search.get("view"))}
+            onView={(v) => setParams({ view: v === "google" ? null : v })}
             row={shownRow}
             onDeleted={() => choose(null)}
           />

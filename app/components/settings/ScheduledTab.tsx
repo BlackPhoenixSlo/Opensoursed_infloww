@@ -11,8 +11,8 @@ import { SkeletonRows } from "@/components/ui/Skeleton";
 import { useActiveAccounts } from "@/hooks/useAccounts";
 import { useIfConfirm } from "@/hooks/useIfConfirm";
 import { useCancelScheduled, useScheduledMessages } from "@/hooks/useScheduledMessages";
-import { refusalText } from "@/hooks/useVaultSweep";
-import { accountPlatform, can, liveCheck } from "@/lib/platform";
+import { refusalText } from "@/lib/refusalText";
+import { canMethod } from "@/lib/platform";
 import type { OFScheduledMessage } from "@/lib/relay";
 import { deniedPage } from "@/lib/nav";
 import { cn } from "@/lib/utils";
@@ -102,8 +102,7 @@ export default function ScheduledTab() {
                     key={`${m.__accountId}:${m.id}`}
                     m={m}
                     accountLabel={account?.nickname || m.__accountId || "?"}
-                    cancellable={!!account && (can(accountPlatform(account), "mass_message")
-                      || liveCheck(account, "cancel_scheduled_mass_message"))}
+                    cancellable={canMethod(account, "cancel_scheduled_mass_message")}
                     busy={cancelM.isPending && cancelM.variables?.id === m.id && cancelM.variables.accountId === m.__accountId}
                     onCancel={async () => {
                       const accountId = m.__accountId;

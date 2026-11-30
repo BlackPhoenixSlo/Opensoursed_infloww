@@ -87,6 +87,7 @@ describe("/creators/leaks Google previews", () => {
     serve(s, { "/admin/leaks/roster": MERGED, "/admin/leaks/watches/acc-a": drill(TWO), [PREVIEW]: drill(SHOWN), ...routes });
   };
 
+  beforeEach(() => setBlurMode("hover"));
   afterEach(() => act(() => setBlurMode("off")));
 
   it("a Creator opens on the Google view with no view param, newest seen first, each tile blurred under a Reveal button", async () => {
@@ -138,19 +139,23 @@ describe("/creators/leaks Google previews", () => {
     expect(screen.getByText("Google preview · image may be unrelated")).toBeTruthy();
   });
 
-  it("SFW on draws a placeholder with no image and no button, and turning it off starts blurred again", async () => {
+  it("blur off shows every tile clear under a Hide button, and turning blur on blurs them all again", async () => {
+    setBlurMode("off");
     google();
-    const { container } = renderWithProviders(<Page />);
+    renderWithProviders(<Page />);
     let list = await grid();
+    const both = () => [blurred(tile(list, "lk_0005")), blurred(tile(list, "lk_0006"))];
+    expect(both()).toEqual([false, false]);
+    expect(unblur(tile(list, "lk_0005"))!.getAttribute("aria-label")).toBe(`Hide preview: ${MEDIA_LEAK.title}`);
+    expect(screen.getByRole("button", { name: "Hide all" })).toBeTruthy();
     fireEvent.click(unblur(tile(list, "lk_0005"))!);
+    expect(both()).toEqual([true, false]);
     act(() => setBlurMode("hover"));
     list = await grid();
-    expect(container.querySelector("img")).toBeNull();
-    expect(within(list).queryAllByRole("button")).toEqual([]);
-    expect(list.querySelectorAll('[data-thumb="placeholder"]')).toHaveLength(2);
+    await waitFor(() => expect(both()).toEqual([true, true]));
+    expect(screen.getByRole("button", { name: "Reveal all" })).toBeTruthy();
     act(() => setBlurMode("off"));
-    list = await grid();
-    await waitFor(() => expect([blurred(tile(list, "lk_0005")), blurred(tile(list, "lk_0006"))]).toEqual([true, true]));
+    await waitFor(() => expect(both()).toEqual([false, false]));
   });
 
   it("a Creator or Agency change blurs every tile again", async () => {
@@ -185,7 +190,7 @@ describe("/creators/leaks Google previews", () => {
   });
 
   const carousel = (tiles: ReturnType<typeof previewTiles>) => (
-    <Carousel label="Slots" caption="" tiles={tiles} revealedOf={() => false} sfwOn={false} scopeAccountId={null} />
+    <Carousel label="Slots" caption="" tiles={tiles} revealedOf={() => false} scopeAccountId={null} />
   );
   const slide = (root: HTMLElement, id: string) => root.querySelector(`[data-carousel-tile="${id}"]`) as HTMLElement;
 
@@ -257,6 +262,30 @@ describe("/creators/leaks Google previews", () => {
     fireEvent.click(screen.getByRole("tab", { name: /^Leaks/ }));
     expect(replace).toHaveBeenLastCalledWith("/creators/leaks?open=acc-a&view=list", { scroll: false });
     await screen.findByRole("table", { name: "Creator A Leaks" });
+  });
+
+  it("the Mega tab sits right of Google, keeps view=mega in the URL and lists only the leakshaven packs", async () => {
+    const PACK = CREATOR_LEAKS.find((l: { kind: string }) => l.kind === "mega");
+    google();
+    renderWithProviders(<Page />);
+    await grid();
+    await waitFor(() => expect(screen.getAllByRole("tab").map((t) => t.textContent?.replace(/\d+\+?$/, ""))).toEqual(["Leaks", "Google", "Mega"]));
+    expect(screen.getByRole("tab", { name: /^Mega/ }).textContent).toBe("Mega1");
+    fireEvent.click(screen.getByRole("tab", { name: /^Mega/ }));
+    expect(replace).toHaveBeenLastCalledWith("/creators/leaks?open=acc-a&view=mega", { scroll: false });
+    const list = await screen.findByRole("list", { name: "Creator A Mega" });
+    expect(within(list).getAllByRole("link").map((a) => [a.getAttribute("href"), a.getAttribute("target")])).toEqual([[PACK.url, "_blank"]]);
+    expect(screen.getByRole("tabpanel", { name: /^Mega/ })).toContainElement(list);
+  });
+
+  it("no Mega packs: no Mega tab, and view=mega falls back to Google", async () => {
+    const NONE = TWO.filter((l: { kind: string }) => l.kind !== "mega");
+    google({ "/admin/leaks/watches/acc-a": drill(NONE) });
+    window.history.replaceState({}, "", "/creators/leaks?open=acc-a&view=mega");
+    renderWithProviders(<Page />);
+    await grid();
+    expect(screen.queryByRole("tab", { name: /^Mega/ })).toBeNull();
+    expect(googleTab().getAttribute("aria-selected")).toBe("true");
   });
 
   it("focus moving into the carousel pauses it, so the focused tile stays put", async () => {
@@ -485,12 +514,11 @@ describe("/creators/leaks Google previews", () => {
     expect(pop.textContent).toContain(`${slides.length} / ${slides.length}`);
     fireEvent.keyDown(document, { key: "Escape" });
     expect(screen.queryByRole("dialog")).toBeNull();
-    act(() => setBlurMode("constant"));
+    act(() => setBlurMode("off"));
     fireEvent.click(within(strip.querySelector<HTMLElement>("[data-carousel-tile]")!).getByRole("button", { name: /^View larger: / }));
     pop = screen.getByRole("dialog");
-    expect(pop.querySelector("img")).toBeNull();
-    expect(pop.querySelector('[data-thumb="placeholder"]')).toBeTruthy();
-    expect(within(pop).queryByRole("button", { name: /preview: / })).toBeNull();
+    expect(img().className).not.toContain("blur");
+    expect(within(pop).getByRole("button", { name: /^Hide preview: / })).toBeTruthy();
     expect(replace.mock.calls.length).toBe(calls);
   });
 
@@ -526,20 +554,20 @@ describe("/creators/leaks Google previews", () => {
     expect(await within(strip).findByText("Showing the last good copy.")).toBeTruthy();
   });
 
-  it("the strip hides when empty, and SFW on draws it with no image", async () => {
+  it("the strip hides when empty, and blur off draws it clear under Hide all", async () => {
     serve(setup({ key: "set" }), { "/admin/leaks/roster": MERGED, "/admin/leaks/all?preview=1": NO_LEAKS });
     renderWithProviders(<Page />);
     await screen.findByRole("region", { name: "All Models" });
     await waitFor(() => expect(relayGet).toHaveBeenCalledWith("/admin/leaks/all?preview=1", { accountId: null }));
     expect(screen.queryByRole("region", { name: "Google Images today" })).toBeNull();
     cleanup();
-    act(() => setBlurMode("constant"));
+    act(() => setBlurMode("off"));
     serve(setup({ key: "set" }), { "/admin/leaks/roster": MERGED, "/admin/leaks/all?preview=1": asAll("leaks_preview_only") });
-    const { container } = renderWithProviders(<Page />);
+    renderWithProviders(<Page />);
     const strip = await screen.findByRole("region", { name: "Google Images today" });
-    expect(strip.querySelector('[data-thumb="placeholder"]')).toBeTruthy();
-    expect(within(strip).queryByRole("button", { name: "Reveal all" })).toBeNull();
-    expect(container.querySelector("img")).toBeNull();
+    await waitFor(() => expect(strip.querySelector("img")).toBeTruthy());
+    expect(strip.querySelector("img")!.className).not.toContain("blur-md");
+    expect(within(strip).getByRole("button", { name: "Hide all" })).toBeTruthy();
   });
 
   it("Gone shows before and after sliders for gone Leaks only while removal tracks takedowns, with no notice count", async () => {

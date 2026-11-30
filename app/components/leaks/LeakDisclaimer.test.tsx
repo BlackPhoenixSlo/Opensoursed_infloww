@@ -57,7 +57,7 @@ describe("Leak disclaimer", () => {
     const d = await screen.findByRole("dialog", { name: TITLE });
     expect(within(d).getByText(PREVIEW_LINE)).toBeTruthy();
     expect(PREVIEW_LINE).toBe("Google previews are automated search matches. They can be explicit or show someone else. "
-      + "They stay blurred until you click one, and this app keeps no copy.");
+      + "Turn on SFW to blur them. This app keeps no copy.");
     fireEvent.click(screen.getByRole("button", { name: "Got it" }));
     expect(window.localStorage.getItem("chatterly:leak_disclaimer_seen:v2:emp-1")).toBe("1");
     expect(window.localStorage.getItem("chatterly:leak_disclaimer_seen:emp-1")).toBeNull();

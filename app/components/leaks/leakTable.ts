@@ -10,6 +10,12 @@ export function leakKind(leak: Pick<Leak, "kind" | "preview" | "page_kind">): Le
   return "Page";
 }
 
+export type LeakViewMode = "list" | "google" | "mega";
+
+export const viewMode = (raw: string | null): LeakViewMode => (raw === "list" || raw === "mega" ? raw : "google");
+
+export const megaLeaks = (leaks: Leak[]): Leak[] => leaks.filter((l) => l.kind === "mega");
+
 export type LeakFilter = "all" | LeakPill | "came_back" | "new_today";
 
 const FILTERS: [LeakFilter, string][] = [

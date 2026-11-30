@@ -60,3 +60,9 @@ export function blurImageClass(mode: BlurMode): string {
   if (mode === "constant") return "blur-md";
   return "";
 }
+
+export function blurGroupClass(mode: BlurMode): string {
+  if (mode === "hover") return "blur-md group-hover:blur-none transition-[filter] duration-200";
+  if (mode === "constant") return "blur-md";
+  return "";
+}

@@ -6,6 +6,7 @@ import { useState } from "react";
 import { useCancelScheduled, useScheduledMessages } from "@/hooks/useScheduledMessages";
 import { stripOFHtml } from "@/lib/ofHtml";
 import { proxyImage } from "@/lib/mediaUrl";
+import { blurImageClass, useBlurMode } from "@/hooks/useBlurMode";
 import { type FanId } from "@/lib/fanId";
 import { MP } from "@/lib/messagesPro";
 import { cn } from "@/lib/utils";
@@ -18,6 +19,7 @@ export function ScheduledForChat({
   accountId, fanId,
 }: { accountId: string; fanId: FanId }) {
   const { rows, queries, isLoading, error } = useScheduledMessages([accountId]);
+  const [blurMode] = useBlurMode();
   const cancelM = useCancelScheduled();
   const [open, setOpen] = useState(false);
 
@@ -79,7 +81,7 @@ export function ScheduledForChat({
                         alt=""
                         loading="lazy"
                         decoding="async"
-                        className="w-10 h-10 rounded object-cover border border-border shrink-0"
+                        className={cn("w-10 h-10 rounded object-cover border border-border shrink-0", blurImageClass(blurMode))}
                       />
                     )}
                     <div className="flex-1 min-w-0 line-clamp-3 break-words">

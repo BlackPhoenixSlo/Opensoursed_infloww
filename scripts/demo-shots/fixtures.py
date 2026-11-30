@@ -228,8 +228,13 @@ class Fixtures:
             return out
         if path == "/api/of/v2/posts":
             return EMPTY if (one("offset") or "0") != "0" else {"list": self._posts(c), "hasMore": False}
-        if re.fullmatch(r"/api/of/v2/chats/(\d+)/media", path):
-            return {"list": [], "hasMore": False}
+        m = re.fullmatch(r"/api/of/v2/chats/(\d+)/media", path)
+        if m:
+            if int(m.group(1)) != self.d.thread["fan_id"] or one("purchased") or one("last_id"):
+                return {"list": [], "hasMore": False}
+            unsold = [{**msg, "id": msg["id"] + 50_000, "isOpened": False, "isPaid": False}
+                      for msg in self._thread if msg["price"]]
+            return {"list": unsold, "hasMore": False}
         if path == "/api/of/v2/users/notifications/count":
             return {"unread": 7, "total": 7}
         if path == "/api/of/v2/users/notifications":

@@ -92,7 +92,7 @@ afterEach(() => {
 const putBody = {
   endpoint: "https://fcm.googleapis.com/fcm/send/abc",
   keys: { p256dh: "P256", auth: "AUTH" },
-  types: ["message", "purchases", "tip", "subscribed"],
+  types: ["purchases", "tip"],
   platforms: { onlyfans: true, fansly: true },
 };
 
@@ -264,7 +264,7 @@ describe("syncPush (no gesture)", () => {
     syncPush(settings);
     await sync(latest);
     expect(calls.filter((c) => c.method === "PUT")).toHaveLength(1);
-    expect(calls.at(-1)?.body).toMatchObject({ types: ["message", "purchases", "tip", "subscribed", "favorited"] });
+    expect(calls.at(-1)?.body).toMatchObject({ types: ["purchases", "tip", "favorited"] });
 
     await sync(latest);
     expect(calls.filter((c) => c.method === "PUT")).toHaveLength(1);

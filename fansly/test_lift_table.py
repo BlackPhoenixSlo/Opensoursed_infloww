@@ -16,7 +16,7 @@ COL = {name: i for i, name in enumerate(lift.COLUMNS)}
 _CAPTURE = re.compile(r"§(\d+\.\d+)")
 _PROOF = re.compile(r"P\d+[a-z]?")
 _LIVE_CHECK = re.compile(r"PLATFORM_LIVE_CHECK=(<aid>|\d+):[a-z_]+(:[a-z]+=(<id>|\d+))?")
-_PATH = re.compile(r".+\.(md|py|json|ts|tsx|js|har)")
+_PATH = re.compile(r"(?:[\w.-]+/)+[\w.-]+|[\w.-]+\.(?:md|py|json|ts|tsx|js|har)")
 _FOLLOW_UP = re.compile(r"#\d+\b.*|https://github\.com/\S+/pull/\d+.*|pending \S.*")
 
 
@@ -86,13 +86,27 @@ def case_b_every_lifted_by_parses_and_resolves_in_capture_todo():
     _report([f"{row[0]}: {p}" for row in lift_rows() for p in lifted_by_problems(row[COL["Lifted by"]], known)])
 
 
-def case_c_every_grade_evidence_path_exists():
+def evidence_path_problems(rows: list[list[str]]) -> list[str]:
     missing = []
-    for row in lift_rows():
+    for row in rows:
         for cited in re.findall(r"`([^`]+)`", row[COL["Grade + evidence"]]):
-            if _PATH.fullmatch(cited) and not any((base / cited).exists() for base in (ROOT, lift.PARITY.parent)):
+            path = re.split(r":\d+$", cited.split("#", 1)[0], maxsplit=1)[0]
+            if _PATH.fullmatch(path) and not any((base / path).exists() for base in (ROOT, lift.PARITY.parent)):
                 missing.append(f"{row[0]}: {cited} does not exist")
-    _report(missing)
+    return missing
+
+
+def case_c_every_grade_evidence_path_exists():
+    _report(evidence_path_problems(lift_rows()))
+
+
+def case_c_fails_on_missing_yml_with_line_and_anchor():
+    row = [""] * len(lift.COLUMNS)
+    row[0] = "missing evidence"
+    row[COL["Grade + evidence"]] = "W: `fansly/capture/missing-lift-evidence.yml:42#capture`"
+    assert evidence_path_problems([row]) == [
+        "missing evidence: fansly/capture/missing-lift-evidence.yml:42#capture does not exist",
+    ]
 
 
 def case_d_no_owner_action_or_follow_up_pr_is_a_placeholder():

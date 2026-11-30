@@ -11,13 +11,18 @@ const tile = (key: string, over: Partial<Tile> = {}): Tile => ({
   kind: "Image set", pill: "live", pillTip: undefined, seen: "", thumb: true, vertical: "images", ...over,
 });
 
-const S = googleStart("mia vale");
+const S = googleStart("mia vale", true);
+
+it.each<[boolean, boolean]>([[false, true], [true, false]])("blur setting %s starts Reveal all at %s", (blur, all) => {
+  expect(googleStart("q", blur).all).toBe(all);
+});
 
 describe("googleReducer", () => {
   it.each<[string, GoogleState, GoogleAction, GoogleState]>([
     ["Reveal all reveals every tile", S, { type: "revealAll" }, { ...S, all: true }],
     ["Hide all clears single flips", { ...S, all: true, flips: { a: false } }, { type: "revealAll" }, { ...S, all: false, flips: {} }],
-    ["hide clears Reveal all and flips, keeps tab and query", { ...S, all: true, flips: { a: true }, tab: "videos" }, { type: "hide" }, { ...S, tab: "videos" }],
+    ["blur on clears Reveal all and flips, keeps tab and query", { ...S, all: true, flips: { a: true }, tab: "videos" }, { type: "reset", blur: true }, { ...S, tab: "videos" }],
+    ["blur off reveals all, clears flips", { ...S, flips: { a: false } }, { type: "reset", blur: false }, { ...S, all: true }],
     ["a tile flips on its own", S, { type: "flip", key: "a" }, { ...S, flips: { a: true } }],
     ["a tile hides under Reveal all", { ...S, all: true }, { type: "flip", key: "a" }, { ...S, all: true, flips: { a: false } }],
     ["a tile flips back", { ...S, flips: { a: true } }, { type: "flip", key: "a" }, { ...S, flips: { a: false } }],

@@ -3,7 +3,7 @@
 import { IfButton, IfModal } from "@/components/ui/infloww";
 
 export const PREVIEW_LINE = "Google previews are automated search matches. They can be explicit or show someone else. "
-  + "They stay blurred until you click one, and this app keeps no copy.";
+  + "Turn on SFW to blur them. This app keeps no copy.";
 
 const seenKey = (who: string, previews: boolean) => `chatterly:leak_disclaimer_seen:${previews ? "v2:" : ""}${who}`;
 

@@ -191,10 +191,6 @@ def bootstrap_fansly_session(body: _FanslySessionBody = Body(...)) -> dict[str, 
 
 
 
-def granted_live_checks(aid: str) -> list[str]:
-    return sorted(m for m in side_effect_gate.live_check_methods(aid) if side_effect_gate.live_check_lit(aid, m))
-
-
 @router.get("/admin/accounts")
 async def admin_accounts_list(response: Response) -> dict[str, Any]:
     """List every account the signed-in user owns + the currently-active one
@@ -240,7 +236,7 @@ async def admin_accounts_list(response: Response) -> dict[str, Any]:
         for a in all_accounts:
             a["freshness"] = shared_refresher.snapshot(a["id"])
     for a in all_accounts:
-        if granted := granted_live_checks(a["id"]):
+        if granted := side_effect_gate.granted_live_checks(a["id"]):
             a["live_check"] = granted
     active = account_registry.get_active_account_id()
     if active not in {a.get("id") for a in all_accounts}:

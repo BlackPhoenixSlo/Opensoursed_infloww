@@ -8,7 +8,7 @@ import { usePlatformAccounts } from "@/hooks/useAccounts";
 import { useAccountRow } from "@/hooks/useAccountRow";
 import { useAccountPlatform, useCanOrFallback } from "@/hooks/useCan";
 import {
-  UNKNOWN_PLATFORM, accountPlatform, can, canAccount, isPlatform, liveCheck, useFallbackPlatform,
+  UNKNOWN_PLATFORM, accountPlatform, can, canMethod, isPlatform, useFallbackPlatform, type LiveCheckMethod,
 } from "@/lib/platform";
 import { onlineCountLabel, useOnlineSubscribers } from "@/hooks/useOnlineSubscribers";
 import { useAllModelsInclude } from "@/hooks/useAllModelsInclude";
@@ -33,7 +33,7 @@ import { AccountPicker } from "./AccountPicker";
 import { AudiencePanel } from "./AudiencePanel";
 import { FanOutResults, FanOutStatus } from "./FanOutResults";
 import { IncludeModelsChips } from "./IncludeModelsChips";
-import { massSendFrom, massSenders } from "./massSenders";
+import { massSendFrom, massSenders, openPlatform } from "./massSenders";
 import { fanOutLocked } from "./fanOut";
 import { MediaTray } from "./MediaTray";
 import { AaButton, ComposeTextBox, type ComposeTextBoxHandle } from "./ComposeTextBox";
@@ -70,11 +70,14 @@ export function MassMessageComposer({
   const launchPlatform = useAccountPlatform(forcedAccountId);
   const launchRow = useAccountRow(forcedAccountId);
   const launch = forcedAccountId ? launchPlatform ?? UNKNOWN_PLATFORM : null;
-  const openPlatform = isPlatform(launchPlatform) ? launchPlatform : fallbackPlatform;
   const { isIncluded } = useAllModelsInclude();
   // No explicit employeeId attributes the send to the Automation system employee (id=2); X-Employee-Id is opt-in per call.
   const { current: currentEmployee } = useEmployee();
-  const [form, rawDispatch] = useReducer(massMessageReducer, null, () => initMassForm(forcedAccountId ?? null, openPlatform, launch));
+  const [form, rawDispatch] = useReducer(massMessageReducer, null, () => {
+    const platform = isPlatform(launchPlatform) ? launchPlatform
+      : forcedAccountId || online ? fallbackPlatform : openPlatform(platformAccounts, fallbackPlatform);
+    return initMassForm(forcedAccountId ?? null, platform, launch);
+  });
   const { touched, dispatch } = useTouched(form, rawDispatch, isMassSeed);
   useEffect(() => {
     rawDispatch({ type: "launchPlatform", platform: launch });
@@ -110,9 +113,8 @@ export function MassMessageComposer({
   // A forced or saved Creator outside the sender list (expired session) still sends, unless her own row can't mass message.
   const accountMaySend = useCanOrFallback(accountId, "mass_message");
   const accountRow = useAccountRow(accountId);
-  const liveOnly = !can(form.platform, "mass_message")
-    && (activeAccounts.length > 0 || (!!accountRow && canAccount(accountRow, "mass_message")));
-  const granted = (method: string) => !liveOnly || (!!accountRow && liveCheck(accountRow, method));
+  const nativeMass = can(form.platform, "mass_message");
+  const granted = (method: LiveCheckMethod) => nativeMass || canMethod(accountRow, method);
 
   // The standing MASSDMEXCLUDE list is pre-selected into exclude so mass sends skip it by default; the operator can untick it.
   useEffect(() => {
@@ -201,7 +203,7 @@ export function MassMessageComposer({
         </>}
       >
         <div className="space-y-4">
-          {liveOnly ? (
+          {!nativeMass ? (
             <AccountPicker accounts={activeAccounts} value={accountId} onChange={setAccountId} />
           ) : (
             <IncludeModelsChips

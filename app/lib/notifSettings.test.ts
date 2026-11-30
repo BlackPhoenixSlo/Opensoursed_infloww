@@ -10,25 +10,30 @@ const OLD_SAVE = {
 
 afterEach(() => window.localStorage.clear());
 
-describe("notif settings defaults round 2", () => {
+const SALES_ONLY = { message: false, purchases: true, tip: true, subscribed: false };
+
+describe("notif settings defaults round 3", () => {
   it.each<[string, unknown, Record<string, boolean>, boolean]>([
-    ["nothing saved → defaults", null, { message: true, purchases: true, tip: true, subscribed: true, commented: false }, true],
-    ["saved before round 2 → the four on once, other choices kept", OLD_SAVE,
-      { message: true, purchases: true, tip: true, subscribed: true, commented: true }, true],
-    ["saved in round 2 → the user's choice stays", { ...OLD_SAVE, defaultsRound: 2 },
+    ["nothing saved → sales only", null, { ...SALES_ONLY, commented: false }, true],
+    ["saved before round 2 → sales only once, re-enabled, other choices kept", OLD_SAVE,
+      { ...SALES_ONLY, commented: true }, true],
+    ["saved in round 2 → sales only once, off stays off", { ...OLD_SAVE, toast: { ...OLD_SAVE.toast, message: true }, defaultsRound: 2 },
+      { ...SALES_ONLY, commented: true }, false],
+    ["saved in round 3 → the user's choice stays", { ...OLD_SAVE, defaultsRound: 3 },
       { message: false, purchases: true, tip: false, subscribed: false, commented: true }, false],
   ])("%s", (_n, stored, toast, enabled) => {
     if (stored) window.localStorage.setItem(KEY, JSON.stringify(stored));
     const s = readNotifSettings();
     expect(s.enabled).toBe(enabled);
     expect(s.toast).toMatchObject(toast);
+    expect(s.bubble).toMatchObject(SALES_ONLY);
   });
 
-  it("a save after the migration keeps a turned-off toast off", () => {
+  it("a save after the migration keeps a turned-on toast on", () => {
     window.localStorage.setItem(KEY, JSON.stringify(OLD_SAVE));
     const s = readNotifSettings();
-    writeNotifSettings({ ...s, toast: { ...s.toast, message: false } });
-    expect(readNotifSettings().toast.message).toBe(false);
+    writeNotifSettings({ ...s, toast: { ...s.toast, message: true } });
+    expect(readNotifSettings().toast.message).toBe(true);
   });
 });
 
@@ -38,7 +43,7 @@ describe("sale sound", () => {
     ["a saved sale pick wins", { message: { on: true, sound: "s12" }, sale: { on: false, sound: "s4" } }, { on: false, sound: "s4" }],
     ["nothing saved → default", undefined, DEFAULT_NOTIF_SETTINGS.sounds.sale],
   ])("%s", (_name, sounds, want) => {
-    window.localStorage.setItem(KEY, JSON.stringify({ defaultsRound: 2, sounds }));
+    window.localStorage.setItem(KEY, JSON.stringify({ defaultsRound: 3, sounds }));
     expect(readNotifSettings().sounds.sale).toEqual(want);
   });
 });

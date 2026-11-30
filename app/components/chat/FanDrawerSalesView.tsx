@@ -5,6 +5,7 @@ import { useEffect, useState } from "react";
 
 import { type FanChatMediaItem } from "@/hooks/useFanChatMedia";
 import { type PpvHistoryItem } from "@/hooks/useFanPpvHistory";
+import { blurGroupClass, blurImageClass, useBlurMode } from "@/hooks/useBlurMode";
 import { HOVER_DELAY_MS, scrubCountdownSec, SCRUB_FRAMES, useHoverPreview } from "@/hooks/useHoverPreview";
 import { fmtPrice } from "@/lib/format";
 import { proxyImage, proxyScrubFrame } from "@/lib/mediaUrl";
@@ -253,6 +254,7 @@ function UnsoldPpvRow({
   const text = stripOFHtml(item.text);
   const priceCents = Math.round((item.price ?? 0) * 100);
   const thumbs = pickThumbs(item.media);
+  const [blurMode] = useBlurMode();
   const handleSend = () => {
     if (!onComposeWith) return;
     const media: VaultMedia[] = item.media.map((mm) => ({
@@ -308,7 +310,7 @@ function UnsoldPpvRow({
                   alt=""
                   loading="lazy"
                   decoding="async"
-                  className="w-full h-full object-cover"
+                  className={cn("w-full h-full object-cover", blurImageClass(blurMode))}
                 />
               ) : (
                 <div className={cn(MP.ours.FanDrawer.thumbEmpty, "w-full h-full grid place-items-center text-fg-dim")}>—</div>
@@ -341,6 +343,7 @@ function PpvSaleRow({
   onOpenMedia: (m: LightboxMedia) => void;
 }) {
   const accounting = formatAccounting(row);
+  const [blurMode] = useBlurMode();
   return (
     <div className="rounded-md bg-[var(--inf-card,var(--color-bg-elev-1))] border border-[var(--inf-card-border,var(--color-border))] overflow-hidden">
       <button
@@ -395,7 +398,7 @@ function PpvSaleRow({
                     alt=""
                     loading="lazy"
                     decoding="async"
-                    className="w-full h-full object-cover transition-transform group-hover:scale-105"
+                    className={cn("w-full h-full object-cover transition-transform group-hover:scale-105", blurImageClass(blurMode))}
                   />
                 ) : (
                   <div className={cn(MP.ours.FanDrawer.thumbEmpty, "w-full h-full grid place-items-center text-fg-dim")}>—</div>
@@ -447,6 +450,8 @@ export function VideoScrubThumb({
   onClick: () => void;
 }) {
   const hover = useHoverPreview(HOVER_DELAY_MS);
+  const [blurMode] = useBlurMode();
+  const blurCls = blurGroupClass(blurMode);
   const { sid, frame } = hover.state;
   const hovered = hover.state.id !== null;
   const frameReady = hover.state.scrub === "ready";
@@ -473,7 +478,7 @@ export function VideoScrubThumb({
           alt=""
           loading="lazy"
           decoding="async"
-          className="absolute inset-0 w-full h-full object-cover"
+          className={cn("absolute inset-0 w-full h-full object-cover", blurCls)}
         />
       ) : (
         <div className={cn(MP.ours.FanDrawer.scrubEmpty, "absolute grid place-items-center text-fg-dim")}>—</div>
@@ -496,7 +501,7 @@ export function VideoScrubThumb({
             style={{
               opacity: idx === frame && frameReady ? 1 : 0,
             }}
-            className="absolute inset-0 w-full h-full object-cover transition-opacity duration-200"
+            className={cn("absolute inset-0 w-full h-full object-cover transition-opacity duration-200", blurCls)}
           />
         ))}
       {hovered && hover.state.scrub === "loading" && (

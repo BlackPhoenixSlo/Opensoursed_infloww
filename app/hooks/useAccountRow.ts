@@ -10,14 +10,16 @@ import type { AccountMeta } from "@/lib/relay";
 
 type CanRow = Pick<AccountMeta, "platform" | "live_check">;
 
-export function useAccountRow(accountId: string | null | undefined): CanRow | null {
+export function useAccountRow(accountId: string | null | undefined): CanRow | null | undefined {
   const user = useOptionalUser()?.user;
-  const owner = useQuery<AccountsResp>({ ...ownerAccountsQuery(user?.user_id), enabled: false }).data;
-  const chatter = useQuery<ChatterFlatAccountDTO[]>({ ...chatterAccountsQuery, enabled: false }).data;
+  const { data: owner } = useQuery<AccountsResp>({ ...ownerAccountsQuery(user?.user_id), enabled: false });
+  const { data: chatter } = useQuery<ChatterFlatAccountDTO[]>({ ...chatterAccountsQuery, enabled: false });
   if (!accountId) return null;
   if (user) {
-    return owner?.accounts?.find((x) => x.id === accountId) ?? owner?.watchers?.find((x) => x.id === accountId) ?? null;
+    if (!owner) return undefined;
+    return owner.accounts?.find((x) => x.id === accountId) ?? owner.watchers?.find((x) => x.id === accountId) ?? null;
   }
-  const r = chatter?.find((x) => x.account_id === accountId);
+  if (!chatter) return undefined;
+  const r = chatter.find((x) => x.account_id === accountId);
   return r?.platform === undefined ? null : { platform: r.platform };
 }

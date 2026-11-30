@@ -47,7 +47,7 @@ function GoogleSearch({ state, dispatch }: { state: GoogleState; dispatch: (a: G
   );
 }
 
-export function GoogleBody({ name, creatorId, tiles, leaks, more, now, tz, state, dispatch, sfwOn, scopeAccountId }: {
+export function GoogleBody({ name, creatorId, tiles, leaks, more, now, tz, state, dispatch, scopeAccountId }: {
   name: string;
   creatorId: string;
   tiles: Tile[];
@@ -57,12 +57,11 @@ export function GoogleBody({ name, creatorId, tiles, leaks, more, now, tz, state
   tz: string;
   state: GoogleState;
   dispatch: (a: GoogleAction) => void;
-  sfwOn: boolean;
   scopeAccountId: string | null;
 }) {
   if (!tiles.length && !leaks.length) return more ? null : <p className="py-4 text-[14px] text-muted">{NO_PREVIEWS}</p>;
-  const canReveal = !sfwOn && tiles.some((t) => t.thumb);
-  const shared = { state, dispatch, sfwOn, scopeAccountId };
+  const canReveal = tiles.some((t) => t.thumb);
+  const shared = { state, dispatch, scopeAccountId };
   return (
     <>
       <div className="flex flex-wrap items-center gap-x-4 gap-y-2 py-3">

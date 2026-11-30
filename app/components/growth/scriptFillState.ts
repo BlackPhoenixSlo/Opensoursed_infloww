@@ -1,7 +1,8 @@
 import type { FillOption, FillPlan, FillStatus, FillUndoEntry, FillUndoResult } from "@/lib/relay";
 import {
-  describeSweepText, errorCode, refusalText, sweepAbortedNote, sweepCounts, type SweepProgress,
+  describeSweepText, sweepAbortedNote, sweepCounts, type SweepProgress,
 } from "@/hooks/useVaultSweep";
+import { errorCode, refusalText } from "@/lib/refusalText";
 
 export const DESCRIBE_TARGET = 1000;
 const TARGET_TEXT = DESCRIBE_TARGET.toLocaleString("en-US");

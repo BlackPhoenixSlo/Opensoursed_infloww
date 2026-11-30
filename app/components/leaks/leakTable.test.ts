@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 
 import {
-  chips, filterCount, foundCount, footer, INITIAL_VIEW, PHONE_LIMIT, leakKind, listCounts, listView, loadedLeaks, matches, siteParts,
+  chips, filterCount, foundCount, footer, INITIAL_VIEW, PHONE_LIMIT, leakKind, listCounts, listView, loadedLeaks, matches, megaLeaks, siteParts, viewMode,
   type LeakFilter,
 } from "./leakTable";
 import { firstSeen, isNewToday, lastChecked, stripCells, type Leak, type LeakCounts, type ListCounts } from "./leakView";
@@ -16,6 +16,19 @@ const byId = (id: string) => DRILL.find((l) => l.leak_id === id)!;
 const NOW = new Date("2026-11-27T12:00:00Z");
 const MIA: LeakCounts = { cached: 1, came_back_30d: 1, found_on_first_scan: 3, gone: 0, listed: 1, live: 1, not_checked: 2 };
 const ZERO: LeakCounts = { live: 0, cached: 0, gone: 0, listed: 0, not_checked: 0, found_on_first_scan: 0, came_back_30d: 0 };
+
+describe("viewMode", () => {
+  it.each([["list", "list"], ["mega", "mega"], ["google", "google"], [null, "google"], ["junk", "google"]] as const)("%s -> %s", (raw, want) => {
+    expect(viewMode(raw)).toBe(want);
+  });
+});
+
+describe("megaLeaks", () => {
+  it("keeps only Mega packs, in order", () => {
+    const rows = [{ ...DRILL[0], leak_id: "a", kind: "mega" }, { ...DRILL[0], leak_id: "b", kind: "page" }, { ...DRILL[0], leak_id: "c", kind: "mega" }];
+    expect(megaLeaks(rows).map((l) => l.leak_id)).toEqual(["a", "c"]);
+  });
+});
 
 describe("leakKind", () => {
   it.each([

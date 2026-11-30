@@ -26,7 +26,7 @@ account_registry.ACTIVE_FILE = Path(_TMP.name) / "active.json"
 account_registry.MIGRATED_MARKER = Path(_TMP.name) / ".migrated"
 
 _harness.make_client()
-import accounts_admin_api  # noqa: E402
+import side_effect_gate  # noqa: E402
 import server  # noqa: E402
 
 NOVA, DARK, OFA, WATCH, FOREIGN = (
@@ -112,7 +112,7 @@ def case_row_field_table():
     ]
     for name, env, aid, want in rows:
         with _env(env):
-            got = accounts_admin_api.granted_live_checks(aid)
+            got = side_effect_gate.granted_live_checks(aid)
         assert got == want, (name, got, want)
 
 

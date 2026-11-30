@@ -338,9 +338,10 @@ async def _write_dms(conn, items: list) -> list:
     preview = td.strip_html(newest["body"])[:120]
     mid, created_at = newest["message_id"], newest["created_at"]
     from attribution import synthetic_msg_id_clause
-    fwd = or_(Chat.last_message_id.is_(None), Chat.last_message_id <= mid,
-              synthetic_msg_id_clause(Chat.last_message_id)
-              & or_(Chat.last_message_at.is_(None), Chat.last_message_at <= created_at))
+    synthetic = synthetic_msg_id_clause(Chat.last_message_id)
+    fwd = or_(Chat.last_message_id.is_(None),
+              ~synthetic & (Chat.last_message_id <= mid),
+              synthetic & or_(Chat.last_message_at.is_(None), Chat.last_message_at <= created_at))
     await conn.execute(sqlite_insert(Chat).values(
         account_id=aid,
         fan_id=fan_id,

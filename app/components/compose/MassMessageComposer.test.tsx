@@ -1,3 +1,4 @@
+import type { LiveCheckMethod } from "@/lib/platform";
 import type { ReactElement } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
@@ -13,7 +14,7 @@ import { PRICE_NOTE } from "@/lib/sendGuards";
 import { AllPlatformsContext, resetPlatformForTests, setPlatform } from "@/lib/platform";
 
 type Fixture = {
-  id: string; nickname: string; color: string; platform?: string; live_check?: string[]; has_session?: boolean;
+  id: string; nickname: string; color: string; platform?: string; live_check?: LiveCheckMethod[]; has_session?: boolean;
 };
 const BASE: Fixture[] = [{ id: "acct1", nickname: "A", color: "#fff" }, { id: "acct2", nickname: "B", color: "#fff" }];
 const fixtures = vi.hoisted(() => ({
@@ -97,6 +98,16 @@ const broadcast = () => screen.getByRole("button", { name: /^Broadcast$/ });
 const typeText = (v: string) => fireEvent.change(screen.getByPlaceholderText("What's the broadcast?"), { target: { value: v } });
 const typePrice = (v: string) => fireEvent.change(screen.getByPlaceholderText("0 (free)"), { target: { value: v } });
 
+it.each([["pending roster", undefined], ["absent forced Creator", "absent"]] as const)(
+  "keeps OnlyFans Schedule visible with a %s",
+  (_label, forcedAccountId) => {
+    const ui = <MassMessageComposer forcedAccountId={forcedAccountId} onClose={() => {}} />;
+    if (forcedAccountId) renderWithRoster(ui);
+    else render(ui);
+    expect(screen.getByLabelText("Schedule")).toBeVisible();
+  },
+);
+
 describe("MassMessageComposer — why the button is disabled, visible without hover", () => {
   it("an empty draft shows the reason; typing clears it", async () => {
     renderWithRoster(<MassMessageComposer onClose={() => {}} />);
@@ -178,8 +189,10 @@ describe("CreateMessage", () => {
 
     await waitFor(() => expect(client.getQueryState(rosterKey)?.status).toBe("success"));
     await act(async () => { seedRoster(client, [BASE[0], fansly]); });
-    await waitFor(() => expect(screen.getByPlaceholderText("What's the broadcast?")).toHaveValue("keep this draft"));
-    fireEvent.click(screen.getByRole("checkbox", { name: /Broadcast from ALL models/ }));
+    await waitFor(() => {
+      expect(screen.getByPlaceholderText("What's the broadcast?")).toHaveValue("keep this draft");
+      expect(screen.queryByRole("checkbox", { name: /Broadcast from ALL models/ })).toBeNull();
+    });
     fireEvent.click(broadcast());
     expect(broadcast()).toBeDisabled();
     expect(postSpy).not.toHaveBeenCalled();
@@ -250,8 +263,7 @@ describe("MassMessageComposer — only massSenders send", () => {
     expect(options()).toEqual(["(no active sessions)"]);
     typeText("hello");
     await waitFor(() => expect(broadcast().getAttribute("title")).toBe("Pick an account"));
-    allModels();
-    expect(screen.getByText("No active sessions.")).toBeInTheDocument();
+    expect(screen.queryByRole("checkbox", { name: /Broadcast from ALL models/ })).toBeNull();
     expect(screen.queryByRole("button", { name: "Aa" })).toBeNull();
   });
 
@@ -357,8 +369,7 @@ describe("MassMessageComposer — only massSenders send", () => {
     expect(options()).toEqual(["(no active sessions)"]);
     typeText("hello");
     await waitFor(() => expect(broadcast().getAttribute("title")).toBe("Pick an account"));
-    allModels();
-    expect(screen.getByText("No active sessions.")).toBeInTheDocument();
+    expect(screen.queryByRole("checkbox", { name: /Broadcast from ALL models/ })).toBeNull();
     fireEvent.click(broadcast());
     await new Promise((r) => setTimeout(r, 20));
     expect(postSpy).not.toHaveBeenCalled();
@@ -385,7 +396,7 @@ describe("MassMessageComposer — only massSenders send", () => {
 describe("MassMessageComposer — a granted Fansly Creator gets only the controls her grants cover", () => {
   const VIP = { id: "501", name: "VIP", type: "custom", usersCount: 3 };
   const MASSDM = { id: "502", name: "MASSDMEXCLUDE", type: "custom", usersCount: 2 };
-  const nova = (...live_check: string[]): Fixture => ({ id: "fs1", nickname: "Nova", color: "#fff", platform: "fansly", live_check });
+  const nova = (...live_check: LiveCheckMethod[]): Fixture => ({ id: "fs1", nickname: "Nova", color: "#fff", platform: "fansly", live_check });
   const SKY: Fixture = { id: "fs2", nickname: "Sky", color: "#fff", platform: "fansly" };
   const options = () => within(screen.getByLabelText("Post as")).queryAllByRole("option").map((o) => o.textContent);
   const allModelsBox = () => screen.queryByRole("checkbox", { name: /Broadcast from ALL models/ });
@@ -401,12 +412,24 @@ describe("MassMessageComposer — a granted Fansly Creator gets only the control
     expect(allModelsBox()).toBeNull();
   });
 
+  it("losing the last grant keeps All models and Schedule hidden", async () => {
+    setPlatform("fansly");
+    fixtures.accounts = [nova("send_mass_message", "schedule_mass_message")];
+    const { queryClient } = renderWithRoster(<MassMessageComposer onClose={() => {}} />);
+    expect(screen.getByLabelText("Schedule")).toBeInTheDocument();
+    await act(async () => { seedRoster(queryClient, [nova()]); });
+    await waitFor(() => expect(screen.queryByLabelText("Schedule")).toBeNull());
+    expect(allModelsBox()).toBeNull();
+    expect(broadcast()).toBeDisabled();
+    expect(postSpy).not.toHaveBeenCalled();
+  });
+
   it("an ungranted Fansly roster has no Fansly option", () => {
     onFansly(SKY);
     expect(options()).toEqual(["(no active sessions)"]);
   });
 
-  it.each<[string, string[], boolean, string | null]>([
+  it.each<[string, LiveCheckMethod[], boolean, string | null]>([
     ["send only: no schedule field, Broadcast on", ["send_mass_message"], false, null],
     ["schedule only: the schedule field, Broadcast says why", ["schedule_mass_message"], true,
       "Schedule it: this Creator's Live check covers scheduling only"],

@@ -7,6 +7,7 @@ import { cn } from "@/lib/utils";
 import { MP } from "@/lib/messagesPro";
 import { type VaultMedia } from "@/lib/relay";
 import { proxyImage } from "@/lib/mediaUrl";
+import { blurGroupClass, useBlurMode } from "@/hooks/useBlurMode";
 import { uploadErrorText, type useComposerUploads } from "@/hooks/useComposerUploads";
 import type { FanVaultEntry } from "@/hooks/useFanVaultHistory";
 import type { UseReorderResult } from "@/hooks/useReorder";
@@ -31,6 +32,8 @@ export function PpvTiles({
   attached, view, uploads, accountId, disabled, reorder, byMedia, onRemove, gifs, onRemoveGif,
 }: PpvTilesProps) {
   const { previews, paid, priceLabel, showDivider } = view;
+  const [blurMode] = useBlurMode();
+  const blurCls = blurGroupClass(blurMode);
   return (
     <>
       {attached.map((m, idx) => {
@@ -88,7 +91,7 @@ export function PpvTiles({
               )}
             >
               {thumb ? (
-                <img src={thumb} alt="" loading="lazy" decoding="async" draggable={false} className="w-full h-full object-cover pointer-events-none" />
+                <img src={thumb} alt="" loading="lazy" decoding="async" draggable={false} className={cn("w-full h-full object-cover pointer-events-none", blurCls)} />
               ) : (
                 <div className={cn(MP.ours.Composer.tileType, "w-full h-full grid place-items-center text-fg-dim")}>
                   {m.type}
@@ -135,7 +138,7 @@ export function PpvTiles({
           title={u.status === "failed" ? `${u.file.name}: ${u.error ?? ""}` : `Uploading ${u.file.name}…`}
           className={cn(
             MP.ppvRow.attachment,
-            "relative overflow-hidden bg-bg-elev-1",
+            "relative overflow-hidden bg-bg-elev-1 group",
             u.status === "failed" ? cn(MP.ours.Composer.uploadFailed, "w-auto flex items-center border-err/50 text-err") : "border-border",
           )}
         >
@@ -143,7 +146,7 @@ export function PpvTiles({
             <>
               {u.previewUrl && u.file.type.startsWith("image/") && (
                 // eslint-disable-next-line @next/next/no-img-element
-                <img src={u.previewUrl} alt="" className="w-full h-full object-cover opacity-50" />
+                <img src={u.previewUrl} alt="" className={cn("w-full h-full object-cover opacity-50", blurCls)} />
               )}
               <span role="status" aria-label="Uploading" className="absolute inset-0 grid place-items-center">
                 <span aria-hidden className="size-4 rounded-full border-2 border-fg-dim/40 border-t-accent motion-safe:animate-spin" />

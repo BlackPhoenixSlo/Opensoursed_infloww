@@ -18,7 +18,7 @@ const TAG = "absolute bottom-2 rounded-[5px] px-1.5 py-0.5 text-[11px] font-bold
 
 function LiveThumb({ leak, accountId, scopeAccountId }: { leak: SlideLeak; accountId: string; scopeAccountId: string | null }) {
   const [sfwOn] = useSfw();
-  const { view, admitted, loaded, fail } = useThumb(leak, sfwOn, false);
+  const { view, admitted, loaded, fail } = useThumb(leak, !sfwOn);
   return (
     <div data-live-thumb={leak.leakId} className="relative min-h-0 min-w-0 flex-1 overflow-hidden rounded-[4px] bg-[#2a2a2a]">
       <ThumbImage tile={{ ...leak, accountId }} view={view} admitted={admitted} scopeAccountId={scopeAccountId} onError={fail} onLoad={loaded} className="bg-[#2a2a2a] text-white/40" />

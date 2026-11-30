@@ -1,3 +1,4 @@
+import type { LiveCheckMethod } from "@/lib/platform";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
@@ -884,7 +885,7 @@ describe("FanList", () => {
   });
 
   describe("New menu with Fansly Creators in scope", () => {
-    const GRANTED = { platform: "fansly", live_check: ["schedule_mass_message", "send_mass_message"] };
+    const GRANTED = { platform: "fansly", live_check: ["schedule_mass_message", "send_mass_message"] satisfies LiveCheckMethod[] };
     async function newMenuRows(queryClient: QueryClient) {
       await vi.waitFor(() => expect(queryClient.getQueryState(["accounts", "anon"])?.status).toBe("success"));
       await userEvent.click(within(header()).getByRole("button", { name: "New" }));
@@ -910,6 +911,17 @@ describe("FanList", () => {
       serveChats([]);
       const { queryClient } = renderFanList();
       expect(await newMenuRows(queryClient)).toEqual(["Mass message", "Post"]);
+    });
+
+    it("Combined All Models opens on the only eligible platform", async () => {
+      scopeKind = "all";
+      ACCOUNTS = [{ ...CREATOR_ACCOUNT, ...GRANTED }];
+      serveChats([]);
+      const { queryClient } = renderFanList({}, { allPlatforms: true });
+      expect(await newMenuRows(queryClient)).toEqual(["Mass message", "Post"]);
+      await userEvent.click(within(newMenu()).getByRole("button", { name: "Mass message" }));
+      expect(await screen.findByLabelText("Post as")).toHaveValue(ACCOUNT_ID);
+      expect(screen.getByRole("option", { name: /Test Creator/ })).toBeInTheDocument();
     });
 
     it("Combined All Models with an OnlyFans and a granted Fansly Creator offers Mass message, not online fans", async () => {

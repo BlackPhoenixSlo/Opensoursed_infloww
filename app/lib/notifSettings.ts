@@ -49,19 +49,19 @@ export const ALERT_KINDS: { key: AlertKind; label: string }[] = [
 export const DEFAULT_NOTIF_SETTINGS: NotifSettings = {
   enabled: true,
   toast: {
-    message: true,
+    message: false,
     purchases: true,
     tip: true,
-    subscribed: true,
+    subscribed: false,
     mentioned: false,
     commented: false,
     favorited: false,
   },
   bubble: {
-    message: true,
+    message: false,
     purchases: true,
     tip: true,
-    subscribed: true,
+    subscribed: false,
     mentioned: false,
     commented: false,
     favorited: false,
@@ -84,8 +84,9 @@ function readSoundPref(raw: unknown, def: SoundPref): SoundPref {
 
 const STORAGE_KEY = "chatterly:notif-settings:v1";
 
-const DEFAULTS_ROUND = 2;
-const DEFAULT_ON = Object.fromEntries(Object.entries(DEFAULT_NOTIF_SETTINGS.toast).filter(([, on]) => on));
+const DEFAULTS_ROUND = 3;
+const CORE_KEYS: NotifTypeKey[] = ["message", "purchases", "tip", "subscribed"];
+const coreDefaults = (d: Record<NotifTypeKey, boolean>) => Object.fromEntries(CORE_KEYS.map((k) => [k, d[k]]));
 
 export function readNotifSettings(): NotifSettings {
   const parsed = readJSON<Omit<Partial<NotifSettings>, "sounds"> & {
@@ -93,12 +94,12 @@ export function readNotifSettings(): NotifSettings {
     sounds?: Partial<NotifSettings["sounds"]> & { message?: unknown };
   }>(STORAGE_KEY);
   if (!parsed) return DEFAULT_NOTIF_SETTINGS;
-  const stale = (parsed.defaultsRound ?? 1) < DEFAULTS_ROUND;
-  const forced = stale ? DEFAULT_ON : {};
+  const round = parsed.defaultsRound ?? 1;
+  const stale = round < DEFAULTS_ROUND;
   return {
-    enabled: stale ? true : (parsed.enabled ?? DEFAULT_NOTIF_SETTINGS.enabled),
-    toast: { ...DEFAULT_NOTIF_SETTINGS.toast, ...(parsed.toast ?? {}), ...forced },
-    bubble: { ...DEFAULT_NOTIF_SETTINGS.bubble, ...(parsed.bubble ?? {}) },
+    enabled: round < 2 ? true : (parsed.enabled ?? DEFAULT_NOTIF_SETTINGS.enabled),
+    toast: { ...DEFAULT_NOTIF_SETTINGS.toast, ...(parsed.toast ?? {}), ...(stale ? coreDefaults(DEFAULT_NOTIF_SETTINGS.toast) : {}) },
+    bubble: { ...DEFAULT_NOTIF_SETTINGS.bubble, ...(parsed.bubble ?? {}), ...(stale ? coreDefaults(DEFAULT_NOTIF_SETTINGS.bubble) : {}) },
     osPing: parsed.osPing ?? DEFAULT_NOTIF_SETTINGS.osPing,
     platforms: { ...DEFAULT_NOTIF_SETTINGS.platforms, ...(parsed.platforms ?? {}) },
     sounds: {

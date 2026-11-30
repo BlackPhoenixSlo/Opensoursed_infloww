@@ -6,7 +6,7 @@ import { Image as ImageIcon, Plus, Search } from "lucide-react";
 import { LazyMassMessageComposer } from "@/components/compose/LazyMassMessageComposer";
 import type { FanId } from "@/lib/fanId";
 import { useCanOrFallback } from "@/hooks/useCan";
-import { can, canAccount, type AccountPlatform } from "@/lib/platform";
+import { can, scopeCan, type AccountPlatform } from "@/lib/platform";
 import type { AccountMeta } from "@/lib/relay";
 import { MP } from "@/lib/messagesPro";
 import { cn } from "@/lib/utils";
@@ -80,12 +80,11 @@ export function FanListHeader({
   const [galleryFor, setGalleryFor] = useState<typeof galleryFan>(null);
   const scoped = galleryFan?.accountId ?? creatorId;
   const scopedGallery = useCanOrFallback(scoped, "chat_media");
-  const platformGallery = scopePlatforms.some((p) => can(p, "chat_media"));
-  const showGallery = scoped ? scopedGallery : platformGallery;
+  const showGallery = scoped ? scopedGallery : scopeCan(accounts, scopePlatforms, "chat_media");
   const scopedMass = useCanOrFallback(creatorId, "mass_message");
   const mass = creatorId
     ? scopedMass
-    : accounts.some((a) => canAccount(a, "mass_message")) || scopePlatforms.some((p) => can(p, "mass_message"));
+    : scopeCan(accounts, scopePlatforms, "mass_message");
   const online = mass && scopePlatforms.every((p) => can(p, "mass_message"));
   const [searchOpen, setSearchOpen] = useState(false);
   const [composer, setComposer] = useState<ComposerMode | null>(null);

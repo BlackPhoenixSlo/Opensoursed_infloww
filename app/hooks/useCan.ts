@@ -18,5 +18,5 @@ export function useCan(accountId: string | null | undefined, cap: Capability): b
 export function useCanOrFallback(accountId: string | null | undefined, cap: Capability): boolean {
   const fallback = useFallbackPlatform();
   const row = useAccountRow(accountId);
-  return row ? canAccount(row, cap) : can(fallback, cap);
+  return !accountId || row === undefined ? can(fallback, cap) : !!row && canAccount(row, cap);
 }

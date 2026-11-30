@@ -95,7 +95,7 @@ describe("useCan / useCanOrFallback light a Live-check grant on the owner's row 
       watchers: [],
     });
   };
-  const both = (id: string, cap: Capability = "mass_message") =>
+  const both = (id: string | null | undefined, cap: Capability = "mass_message") =>
     renderHook(() => ({ can: useCan(id, cap), orFallback: useCanOrFallback(id, cap) }), { wrapper }).result.current;
 
   it.each<[string, string, Capability, boolean]>([
@@ -106,6 +106,27 @@ describe("useCan / useCanOrFallback light a Live-check grant on the owner's row 
   ])("owner: %s", (_n, id, cap, want) => {
     owner();
     expect(both(id, cap)).toEqual({ can: want, orFallback: want });
+  });
+
+  it.each([null, undefined])("no Creator id (%s) keeps the sidebar fallback", (id) => {
+    owner();
+    expect(both(id)).toEqual({ can: false, orFallback: true });
+  });
+
+  it("a loaded roster missing the Creator never falls back to OnlyFans", () => {
+    owner();
+    expect(both("removed")).toEqual({ can: false, orFallback: false });
+  });
+
+  it.each(["owner", "chatter"])("a failed %s roster read keeps OnlyFans fallback controls", async (role) => {
+    if (role === "owner") mockUser = { user_id: "owner-A" };
+    await expect(client.fetchQuery({
+      queryKey: mockUser ? ["accounts", "owner-A"] : chatterAccountsQuery.queryKey,
+      queryFn: async () => { throw new Error("offline"); },
+      retry: false,
+    })).rejects.toThrow("offline");
+    expect(both("of1")).toEqual({ can: false, orFallback: true });
+    expect(both("of1", "chat_media")).toEqual({ can: false, orFallback: true });
   });
 
   it("a chatter row stays dark, even carrying a stray live_check", () => {

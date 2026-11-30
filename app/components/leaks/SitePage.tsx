@@ -16,7 +16,7 @@ const BOX = "relative min-h-0 min-w-0 overflow-hidden bg-[#2a2a2a]";
 
 export function Pic({ leak, ctx, className }: { leak: SlideLeak; ctx: Ctx; className?: string }) {
   const [sfwOn] = useSfw();
-  const { view, admitted, loaded, fail } = useThumb(leak, sfwOn, true);
+  const { view, admitted, loaded, fail } = useThumb(leak, !sfwOn);
   return (
     <span data-live-thumb={leak.leakId} className={cn(BOX, "block", className)}>
       {view.image && <ThumbImage tile={{ ...leak, accountId: ctx.accountId }} view={view} admitted={admitted}

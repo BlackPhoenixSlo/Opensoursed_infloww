@@ -6,7 +6,7 @@ import {
   type SweepView,
 } from "@/components/growth/scriptFillState";
 import { stalePlan } from "@/hooks/useSavedReplies";
-import { GENERIC_REFUSAL, WHOLE_VAULT, refusalText } from "@/hooks/useVaultSweep";
+import { GENERIC_REFUSAL, WHOLE_VAULT, refusalText } from "@/lib/refusalText";
 import {
   ApiKeyError, RelayError, type FillConflictRule, type FillKeptReason, type FillOption, type FillPlan, type FillStatus,
 } from "@/lib/relay";

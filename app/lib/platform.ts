@@ -90,19 +90,35 @@ export function can(platform: AccountPlatform | null, cap: Capability): boolean 
   return !!lacks && !lacks.includes(cap);
 }
 
-export const LIVE_CHECK_LIGHTS: Readonly<Record<string, Capability | null>> = {
+export const LIVE_CHECK_LIGHTS = {
   send_mass_message: "mass_message",
   schedule_mass_message: "mass_message",
   cancel_scheduled_mass_message: null,
-};
+} as const satisfies Readonly<Record<string, Capability | null>>;
 
-export function liveCheck(a: Pick<AccountMeta, "live_check">, method: string): boolean {
+export type LiveCheckMethod = keyof typeof LIVE_CHECK_LIGHTS;
+
+export function liveCheck(a: Pick<AccountMeta, "live_check">, method: LiveCheckMethod): boolean {
   return !!a.live_check?.includes(method);
+}
+
+export function canMethod(a: Pick<AccountMeta, "platform" | "live_check"> | null | undefined, method: LiveCheckMethod): boolean {
+  return !!a && (can(accountPlatform(a), "mass_message") || liveCheck(a, method));
+}
+
+export function scopeCan(
+  accounts: readonly Pick<AccountMeta, "platform" | "live_check">[],
+  fallbackPlatforms: readonly AccountPlatform[],
+  cap: Capability,
+): boolean {
+  return accounts.length > 0
+    ? accounts.some((a) => canAccount(a, cap))
+    : fallbackPlatforms.some((p) => can(p, cap));
 }
 
 export function canAccount(a: Pick<AccountMeta, "platform" | "live_check">, cap: Capability): boolean {
   return can(accountPlatform(a), cap)
-    || Object.entries(LIVE_CHECK_LIGHTS).some(([m, c]) => c === cap && liveCheck(a, m));
+    || Object.entries(LIVE_CHECK_LIGHTS).some(([method, capability]) => capability === cap && a.live_check?.includes(method));
 }
 
 const listeners = new Set<() => void>();
