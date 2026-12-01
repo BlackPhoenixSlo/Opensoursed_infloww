@@ -69,9 +69,10 @@ describe("useReportAccounts (report pickers: a disconnected Creator is in no rep
     ["disconnected", { has_session: true, is_active: true, session_dead_at: "2026-11-30T10:00:00Z" }, false],
     ["deactivated", { has_session: true, is_active: false }, false],
     ["no session", { has_session: false, is_active: true }, false],
+    ["removal pending", { has_session: true, is_active: true }, false],
     ["reconnected", { has_session: true, is_active: true, session_dead_at: null }, true],
   ])("%s", async (_label, row, shown) => {
-    relayGet.mockResolvedValueOnce({ accounts: [{ id: "c1", ...row }], active_account_id: null });
+    relayGet.mockResolvedValueOnce({ accounts: [{ id: "c1", ...row, in_reports: shown }], active_account_id: null });
     mockUser = { user_id: "owner-A", username: "owner-a" };
     const { result } = renderHook(() => ({ all: useAccounts().data, report: useReportAccounts() }), { wrapper });
     await waitFor(() => expect(result.current.all?.accounts.length).toBe(1));
@@ -80,13 +81,28 @@ describe("useReportAccounts (report pickers: a disconnected Creator is in no rep
 
   it("keeps useActiveAccounts' disconnected Creators for non-report surfaces", async () => {
     relayGet.mockResolvedValueOnce({
-      accounts: [{ id: "c1", has_session: true, is_active: true, session_dead_at: "2026-11-30T10:00:00Z" }],
+      accounts: [{ id: "c1", has_session: true, is_active: true, session_dead_at: "2026-11-30T10:00:00Z", in_reports: false }],
       active_account_id: null,
     });
     mockUser = { user_id: "owner-A", username: "owner-a" };
     const { result } = renderHook(() => ({ active: useActiveAccounts(), report: useReportAccounts() }), { wrapper });
     await waitFor(() => expect(result.current.active.map((a) => a.id)).toEqual(["c1"]));
     expect(result.current.report).toEqual([]);
+  });
+
+  it("keeps a chatter's Creator whose liveness Control can't tell (on another Cell)", async () => {
+    mockChatter = { id: "ch1" };
+    const row = (id: string, in_reports: boolean | null) => ({
+      account_id: id, nickname: id, color: null, owner_id: "o", owner_username: "o", is_active: true, in_reports,
+    });
+    vi.stubGlobal("fetch", vi.fn(async () => ({ ok: true, json: async () => [row("cell", null), row("dead", false)] })));
+    try {
+      const { result } = renderHook(() => ({ all: useAccounts().data, report: useReportAccounts() }), { wrapper });
+      await waitFor(() => expect(result.current.all?.accounts.length).toBe(2));
+      expect(result.current.report.map((a) => a.id)).toEqual(["cell"]);
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 });
 

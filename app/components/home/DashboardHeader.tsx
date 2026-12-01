@@ -15,7 +15,8 @@ import { EXTRA_LABEL } from "@/lib/openinflowwwwExtras";
 import { EmployeeSalesChart } from "./EmployeeSalesChart";
 import { PartialMark } from "./ReportsCharts";
 import { type Channel, TILE_ICON } from "./tileIcons";
-import { acrossCells, mergePerEmployee, mergeRevenue, type RevenueResp, type RevenueRow } from "@/lib/cellStats";
+import { acrossCells, mergePerEmployee } from "@/lib/cellStats";
+import { mergeReportRevenue, type ReportRevResp, type ReportRevRow } from "@/lib/cellReads";
 import { utcOffsetLabel } from "@/lib/utcOffset";
 import { cn } from "@/lib/utils";
 import { useTabParam } from "@/hooks/useTabParam";
@@ -53,9 +54,9 @@ const CHANNEL_KINDS: Partial<Record<Channel, readonly string[]>> = {
   tips: ["tip", "tip_post"],
 };
 
-const rowsOf = (d: RevenueResp | undefined): RevenueRow[] => (Array.isArray(d?.rows) ? d.rows : []);
+const rowsOf = (d: ReportRevResp | undefined): ReportRevRow[] => (Array.isArray(d?.rows) ? d.rows : []);
 
-const cents = (r: RevenueRow, basis: Basis) => (basis === "Net" ? r.net_cents ?? 0 : r.total_cents);
+const cents = (r: ReportRevRow, basis: Basis) => (basis === "Net" ? r.net_cents ?? 0 : r.total_cents);
 
 const label = (key: DashboardControlKey) => control(key).labels[0];
 
@@ -102,7 +103,7 @@ function Figure({ text, refreshing = false, partial }: { text: string; refreshin
 }
 
 interface Tiles {
-  revenue: UseQueryResult<RevenueResp>; referrals: ReferralsQuery; reversed: UseQueryResult<RevenueResp>;
+  revenue: UseQueryResult<ReportRevResp>; referrals: ReferralsQuery; reversed: UseQueryResult<ReportRevResp>;
   ready: boolean; basis: Basis;
 }
 
@@ -290,13 +291,13 @@ export default function DashboardHeader() {
     queryFn: () => {
       const qs = new URLSearchParams({ from, to, group_by: "kind", include_net: "true" });
       if (reversedOnly) qs.set("status", "reversed");
-      return acrossCells<RevenueResp>(`/admin/stats/revenue?${qs.toString()}`, mergeRevenue);
+      return acrossCells<ReportRevResp>(`/admin/stats/revenue?${qs.toString()}`, mergeReportRevenue);
     },
     enabled: ready,
     staleTime: 30_000,
   });
-  const revenue = useQuery<RevenueResp>(byKind(false));
-  const reversed = useQuery<RevenueResp>(byKind(true));
+  const revenue = useQuery<ReportRevResp>(byKind(false));
+  const reversed = useQuery<ReportRevResp>(byKind(true));
 
   const referrals = useReferrals(dayIn(from, reportTz), dayIn(to, reportTz), null, ready);
   // Total shows without waiting on referrals (an OF read per Creator) and takes them in when they land.

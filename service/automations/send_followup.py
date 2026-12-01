@@ -16,7 +16,9 @@ from isotime import parse_iso
 import llm_client
 import of_write
 import run_slot
+import send_ops
 from ._markers import strip_asides
+from ._send_failure import revive_outcome
 from ._model_wait import freed_chat
 from . import rhythm
 from . import _voice
@@ -573,6 +575,7 @@ async def run(account_id: str, payload: dict, *, run_id: int) -> dict:
         guard_ids = await contact_guard_excludes(
             account_id, outbound_hours=guard_h)
 
+    held = await asyncio.to_thread(send_ops.held_targets, account_id) if send_ops.cells() else set()
     sent = 0
     skipped_locked = 0
     skipped_cooldown = 0
@@ -594,7 +597,7 @@ async def run(account_id: str, payload: dict, *, run_id: int) -> dict:
         e, effects = decide(state.get(fid) or Entry(),
                             Seen(now, times["in"], times["out"], fid in guard_ids), thresholds)
         due = await _perform(fid, e, effects)
-        if due is None:
+        if due is None or str(fid) in held:
             continue
         if await ax.fan_on_cooldown(account_id, fid):
             skipped_cooldown += 1
@@ -673,7 +676,8 @@ async def run(account_id: str, payload: dict, *, run_id: int) -> dict:
             try:
                 # The send-once marker is committed before OF can take anything; the DM-rate wait stays outside it.
                 await dm_rate.turn(account_id)
-                e = replace(e, sending_at=datetime.utcnow(), sending_ctx={"step": due.step})
+                ctx = {"step": due.step, "cycle": e.cycle} if send_ops.cells() else {"step": due.step}
+                e = replace(e, sending_at=datetime.utcnow(), sending_ctx=ctx)
                 await _save_entry(account_id, fid, e, now)
             except Exception as exc:
                 _note_error(f"mark: {exc}")
@@ -681,11 +685,17 @@ async def run(account_id: str, payload: dict, *, run_id: int) -> dict:
                             account_id, fid, exc_info=True)
                 continue
             try:
-                outcome = await send_dropping_bad_media(
-                    client, fid, text, media_files, log=log,
-                    send_purpose="gated")
+                outcome = await send_ops.automated(
+                    account_id, "followup", fid, f"{e.sending_ctx.get('cycle')}:{due.step}",
+                    lambda: send_dropping_bad_media(client, fid, text, media_files, log=log,
+                                                    send_purpose="gated"),
+                    revive=revive_outcome)
                 result = outcome.result
             except Exception as exc:
+                if reason := send_ops.refusal_reason(exc):
+                    await smst.clear(FollowupState, _keys(account_id, fid), if_sending_at=e.sending_at)
+                    send_ops.skip_fan(exc, reason=reason)
+                    continue
                 _note_error(f"send: {exc}")
                 unreachable = await skip_unreachable_fan(account_id, fid, exc, log=log)
                 if not unreachable:

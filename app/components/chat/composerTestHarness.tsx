@@ -40,7 +40,7 @@ export function translationReadyClient(): QueryClient {
   return qc;
 }
 
-export const relayPost = vi.fn((_path: string, _body?: unknown, _ctx?: RelayContext): Promise<any> => Promise.resolve({}));
+export const relayPost = vi.fn((_path: string, _body?: unknown, _ctx?: RelayContext, _signal?: AbortSignal): Promise<any> => Promise.resolve({}));
 
 export function mockRelayModule(actual: typeof RelayModule) {
   return {

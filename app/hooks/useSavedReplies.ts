@@ -3,6 +3,9 @@
 
 import { type QueryClient, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 
+import { cellMode } from "@/lib/cellFlag";
+import { loadCellMap } from "@/lib/cellMap";
+import { mergeCopies, writeByCell, type CopyCell, type CopyCounts } from "@/lib/cellWrites";
 import {
   relay, RelayError, type FillApplyResult, type FillPlan, type FillUndoEntry, type FillUndoResult, type SavedReply,
   type SavedReplySequenceMeta,
@@ -14,14 +17,31 @@ interface ListResp {
   list: SavedReply[];
 }
 
+const OVERVIEW_KEY = [KEY, "overview"] as const;
+
+// TanStack joins an in-flight read that has no data yet instead of refetching, so cancel first.
+function supersedeOverviewRead(qc: QueryClient) {
+  void qc.cancelQueries({ queryKey: OVERVIEW_KEY }).then(() => qc.invalidateQueries({ queryKey: OVERVIEW_KEY }));
+}
+
+function invalidateAccount(qc: QueryClient, accountId: string | null) {
+  supersedeOverviewRead(qc);
+  return qc.invalidateQueries({ queryKey: [KEY, accountId] });
+}
+
+export const NO_SEQUENCE_METAS: ReadonlyMap<string, SavedReplySequenceMeta> = new Map();
+const byName = (list: SavedReplySequenceMeta[]): ReadonlyMap<string, SavedReplySequenceMeta> =>
+  new Map(list.map((m) => [m.name, m]));
+
 export function useSavedReplySequences(accountId: string | null) {
-  return useQuery<SavedReplySequenceMeta[]>({
+  return useQuery<SavedReplySequenceMeta[], Error, ReadonlyMap<string, SavedReplySequenceMeta>>({
     queryKey: [KEY, accountId, "sequences"],
     enabled: !!accountId,
     queryFn: async () =>
       (await relay.get<{ list: SavedReplySequenceMeta[] }>(
         `/admin/saved-replies/sequences?account_id=${encodeURIComponent(accountId!)}`,
       )).list ?? [],
+    select: byName,
     staleTime: 5 * 60 * 1000,
     refetchOnWindowFocus: false,
   });
@@ -35,7 +55,7 @@ export function useDeleteSavedReplies(accountId: string | null) {
         `/admin/saved-replies/delete?account_id=${encodeURIComponent(accountId ?? "")}`,
         { ids },
       ),
-    onSuccess: () => qc.invalidateQueries({ queryKey: [KEY, accountId] }),
+    onSuccess: () => invalidateAccount(qc, accountId),
   });
 }
 
@@ -106,7 +126,7 @@ export function useCreateSavedReply(accountId: string | null) {
         `/admin/saved-replies?account_id=${encodeURIComponent(accountId ?? "")}`,
         toWire(draft),
       ),
-    onSuccess: () => qc.invalidateQueries({ queryKey: [KEY, accountId] }),
+    onSuccess: () => invalidateAccount(qc, accountId),
   });
 }
 
@@ -115,7 +135,7 @@ export function useUpdateSavedReply(accountId: string | null) {
   return useMutation<SavedReply, Error, { id: number } & SavedReplyDraft>({
     mutationFn: ({ id, ...draft }) =>
       relay.put<SavedReply>(`/admin/saved-replies/${id}`, toWire(draft), { cellAccountId: accountId }),
-    onSuccess: () => qc.invalidateQueries({ queryKey: [KEY, accountId] }),
+    onSuccess: () => invalidateAccount(qc, accountId),
   });
 }
 
@@ -123,7 +143,7 @@ export function useDeleteSavedReply(accountId: string | null) {
   const qc = useQueryClient();
   return useMutation<unknown, Error, number>({
     mutationFn: (id) => relay.delete(`/admin/saved-replies/${id}`, { cellAccountId: accountId }),
-    onSuccess: () => qc.invalidateQueries({ queryKey: [KEY, accountId] }),
+    onSuccess: () => invalidateAccount(qc, accountId),
   });
 }
 
@@ -142,7 +162,7 @@ export function useRelabelSavedReplies(accountId: string | null) {
         `/admin/saved-replies/relabel?account_id=${encodeURIComponent(accountId ?? "")}`,
         body,
       ),
-    onSuccess: () => qc.invalidateQueries({ queryKey: [KEY, accountId] }),
+    onSuccess: () => invalidateAccount(qc, accountId),
   });
 }
 
@@ -161,7 +181,7 @@ export function useImportSavedReplies(accountId: string | null) {
         `/admin/saved-replies/import?account_id=${encodeURIComponent(accountId ?? "")}`,
         file,
       ),
-    onSuccess: () => qc.invalidateQueries({ queryKey: [KEY, accountId] }),
+    onSuccess: () => invalidateAccount(qc, accountId),
   });
 }
 
@@ -172,21 +192,35 @@ export interface SavedReplyCopy {
   ids?: number[];
 }
 
-export interface SavedReplyCopyResult {
-  copied: number;
-  skipped: number;
-  media_dropped: number;
+export interface SavedReplyCopyResult extends CopyCounts {
+  cells?: CopyCell[];
+}
+
+interface CopySource { replies: unknown[]; sequences: unknown[] }
+
+async function copyAcrossCells({ fromAccountIds, toAccountIds, allCreators, ids }: SavedReplyCopy): Promise<SavedReplyCopyResult> {
+  const m = await loadCellMap();
+  const from = [...new Set(fromAccountIds)];
+  const targets = allCreators ? m.accounts.map((a) => a.account_id).filter((a) => !from.includes(a)) : toAccountIds;
+  if (!targets.length) throw new Error("no target creators");
+  const read = await Promise.all(from.map((id) => relay.post<CopySource>(
+    "/admin/saved-replies/copy-source", { account_id: id, ids }, { accountId: id })));
+  const replies = read.flatMap((r) => r.replies);
+  const sequences = read.flatMap((r) => r.sequences);
+  const results = await writeByCell(m, targets, (cell, accounts) => relay.post<CopyCounts>(
+    "/admin/saved-replies/copy", { from_account_ids: from, to_account_ids: accounts, replies, sequences }, { cellId: cell }));
+  return mergeCopies(results);
 }
 
 export interface ScriptsOverview {
-  accounts: Array<{ id: string; nickname?: string | null }>;
+  accounts: Array<{ id: string; nickname?: string | null; scripts: number }>;
   sequences: Array<{ name: string; per_account: Record<string, number> }>;
   tags: Array<{ name: string; per_account: Record<string, number> }>;
 }
 
 export function useScriptsOverview() {
   return useQuery<ScriptsOverview>({
-    queryKey: [KEY, "overview"],
+    queryKey: OVERVIEW_KEY,
     queryFn: () => relay.get<ScriptsOverview>("/admin/saved-replies/overview"),
     staleTime: 60 * 1000,
     refetchOnWindowFocus: false,
@@ -196,14 +230,18 @@ export function useScriptsOverview() {
 export function useCopySavedReplies() {
   const qc = useQueryClient();
   return useMutation<SavedReplyCopyResult, Error, SavedReplyCopy>({
-    mutationFn: ({ fromAccountIds, toAccountIds, allCreators, ids }) =>
-      relay.post<SavedReplyCopyResult>("/admin/saved-replies/copy", {
+    mutationFn: ({ fromAccountIds, toAccountIds, allCreators, ids }) => cellMode()
+      ? copyAcrossCells({ fromAccountIds, toAccountIds, allCreators, ids })
+      : relay.post<SavedReplyCopyResult>("/admin/saved-replies/copy", {
         from_account_ids: fromAccountIds,
         to_account_ids: toAccountIds,
         all_creators: allCreators,
         ids,
       }),
-    onSuccess: () => qc.invalidateQueries({ queryKey: [KEY] }),
+    onSuccess: () => {
+      supersedeOverviewRead(qc);
+      return qc.invalidateQueries({ queryKey: [KEY], predicate: (q) => q.queryKey[1] !== OVERVIEW_KEY[1] });
+    },
   });
 }
 
@@ -254,7 +292,7 @@ export function useFillApply() {
         if (fresh) seedFillPlan(qc, account, sequence, fresh);
         throw e;
       } finally {
-        await qc.invalidateQueries({ queryKey: [KEY, account] });
+        await invalidateAccount(qc, account);
       }
     },
   });
@@ -267,7 +305,7 @@ export function useFillUndo() {
       try {
         return await relay.post<FillUndoResult>(fillUrl("undo", account), body);
       } finally {
-        await qc.invalidateQueries({ queryKey: [KEY, account] });
+        await invalidateAccount(qc, account);
       }
     },
   });

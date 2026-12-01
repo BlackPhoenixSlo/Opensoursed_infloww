@@ -26,8 +26,8 @@ describe("ModelSelect on the message dashboard", () => {
   it("lists no disconnected Creator and picks the first connected one", async () => {
     (relay.get as unknown as Mock).mockResolvedValue({
       accounts: [
-        { id: "dead", nickname: "Gone Dark", has_session: true, is_active: true, session_dead_at: "2026-11-30T10:00:00Z" },
-        { id: "live", nickname: "Still Here", has_session: true, is_active: true },
+        { id: "dead", nickname: "Gone Dark", has_session: true, is_active: true, session_dead_at: "2026-11-30T10:00:00Z", in_reports: false },
+        { id: "live", nickname: "Still Here", in_reports: true, has_session: true, is_active: true },
       ],
       active_account_id: null,
     });

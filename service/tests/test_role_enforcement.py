@@ -1515,6 +1515,33 @@ def case_per_employee_stats_under_self_and_subordinates_add_the_groups_below_nev
         _members(None, [EMP_A, EMP_AB_A])
 
 
+def case_per_employee_stats_under_self_and_teammates_add_those_sharing_a_creator():
+    def restrict_ab(on: bool):
+        async def run():
+            async with get_session() as s:
+                if on:
+                    s.add(ChatterAccountAccess(chatter_id=IDS["chatter_ab"], user_id=IDS["agency_a_owner"],
+                                               account_id=IDS["creator_b"], created_at=datetime.utcnow()))
+                else:
+                    await s.execute(delete(ChatterAccountAccess).where(
+                        ChatterAccountAccess.chatter_id == IDS["chatter_ab"],
+                        ChatterAccountAccess.user_id == IDS["agency_a_owner"]))
+        asyncio.run(run())
+
+    try:
+        _roles(OWNER_A, True, {EMP_A: "role-rep"},
+               _role("role-rep", _only("/analytics/employee-reports"), "team"))
+        assert _report_rows(CHATTER_A) == {EMP_A: 2, EMP_AB_A: 1}
+        _roles(OWNER_A, True, {EMP_A: "chatter"})
+        assert _report_rows(CHATTER_A) == {EMP_A: 2, EMP_AB_A: 1}, "the built-in Chatter defaults to teammates"
+        restrict_ab(True)
+        assert _report_rows(CHATTER_A) == {EMP_A: 2}, "no shared Creator: not a teammate"
+        assert _report_rows(OWNER_A) == EVERY_ROW
+    finally:
+        restrict_ab(False)
+        _reset()
+
+
 def case_per_employee_stats_show_every_row_for_all_scope_or_enforcement_off():
     rep = _role("role-rep", _only("/analytics/employee-reports"), "all")
     try:

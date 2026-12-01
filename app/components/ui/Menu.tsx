@@ -59,7 +59,7 @@ export function menuKeys(e: ReactKeyboardEvent<HTMLElement>, close: () => void) 
     return;
   }
   if (e.key !== "ArrowDown" && e.key !== "ArrowUp") return;
-  const items = Array.from(e.currentTarget.querySelectorAll<HTMLElement>("[role='menuitem']:not([disabled])"));
+  const items = Array.from(e.currentTarget.querySelectorAll<HTMLElement>("[role^='menuitem']:not([disabled])"));
   if (!items.length) return;
   e.preventDefault();
   const at = items.indexOf(document.activeElement as HTMLElement);

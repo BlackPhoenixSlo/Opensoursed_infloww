@@ -179,6 +179,9 @@ class _Walker:
         _of_members.get(int(list_id), set()).discard(int(user_id))
         return {"success": True}
 
+    def unsend_mass_message(self, queue_id) -> dict:
+        return self.cancel_scheduled(queue_id)
+
     def cancel_scheduled(self, queue_id) -> dict:
         cfg = self._mass_cfg()
         token = f"{self.account_id}:{time.time_ns()}:{threading.get_ident()}"

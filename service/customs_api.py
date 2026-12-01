@@ -9,6 +9,7 @@ from fastapi import APIRouter, Body, HTTPException, Query
 from pydantic import BaseModel
 from sqlalchemy import func, select
 
+import cell_mode
 import llm_client
 from auth import assert_account_owned
 from stats_window import report_scope_ids
@@ -66,28 +67,30 @@ async def list_customs(account_id: str | None = Query(None)) -> dict[str, Any]:
             q = q.where(Fan.account_id.in_(allowed))
         owed = (await s.execute(q)).all()
 
-        if not owed:
-            # Still report untracked accounts: an empty queue plus a silent config gap looks like a healthy empty queue.
+        if not owed and not cell_mode.cells_on():
             return {"customs": [], "count": 0,
                     "untracked": await _untracked(allowed)}
 
-        keys = {(r[0], int(r[1])) for r in owed}
-        oldest = min((r[2] for r in owed if r[2] is not None), default=None)
-        floor_at = datetime.utcnow() - timedelta(days=_REVIEW_DAYS)
-        since = max(oldest - timedelta(minutes=_customs.BURST_MINUTES),
-                    floor_at) if oldest is not None else floor_at
-        tips = (await s.execute(_order_tips_q(
-            Transaction.account_id.in_({k[0] for k in keys}),
-            Transaction.fan_id.in_({k[1] for k in keys}),
-            Transaction.occurred_at >= since,
-        ))).all()
-        all_bursts = {k: v for k, v in _customs.bursts_per_fan(tips).items()
-                      if k in keys}
+        all_bursts = {}
+        names = {}
+        if owed:
+            keys = {(r[0], int(r[1])) for r in owed}
+            oldest = min((r[2] for r in owed if r[2] is not None), default=None)
+            floor_at = datetime.utcnow() - timedelta(days=_REVIEW_DAYS)
+            since = max(oldest - timedelta(minutes=_customs.BURST_MINUTES),
+                        floor_at) if oldest is not None else floor_at
+            tips = (await s.execute(_order_tips_q(
+                Transaction.account_id.in_({k[0] for k in keys}),
+                Transaction.fan_id.in_({k[1] for k in keys}),
+                Transaction.occurred_at >= since,
+            ))).all()
+            all_bursts = {k: v for k, v in _customs.bursts_per_fan(tips).items()
+                          if k in keys}
 
-        names = {a: (n or a) for a, n in (await s.execute(
-            select(Account.id, Account.nickname)
-            .where(Account.id.in_({k[0] for k in keys}))
-        )).all()}
+            names = {a: (n or a) for a, n in (await s.execute(
+                select(Account.id, Account.nickname)
+                .where(Account.id.in_({k[0] for k in keys}))
+            )).all()}
 
     out = []
     for acct, fid, owed_at, disp, uname, spend in owed:

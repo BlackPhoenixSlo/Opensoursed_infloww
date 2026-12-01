@@ -38,7 +38,7 @@ export function settleAll(parts: readonly RelayPart<unknown>[]): void {
 function tagged<R>(ok: { cell: string | null; value: R[] }[], newestFirst?: (r: R) => string | null): Tagged<R>[] {
   const rows = ok.flatMap(({ cell, value }) => value.map((r) => ({ ...r, cell })));
   if (ok.length < 2 || !newestFirst) return rows;
-  return rows.sort((a, b) => (newestFirst(b) ?? "").localeCompare(newestFirst(a) ?? ""));
+  return rows.sort((a, b) => byText(newestFirst(b) ?? "", newestFirst(a) ?? ""));
 }
 
 export interface ErrorList<R> { count: number; since_hours: number; list: R[] }

@@ -7,6 +7,7 @@ import asyncio  # noqa: E402
 import json  # noqa: E402
 import shutil  # noqa: E402
 from datetime import datetime, timedelta  # noqa: E402
+from unittest.mock import patch  # noqa: E402
 
 from sqlalchemy import delete, select, update  # noqa: E402
 
@@ -17,6 +18,7 @@ import accounts as account_registry  # noqa: E402
 import consent_notices as cn  # noqa: E402
 import notifications_api  # noqa: E402
 import server  # noqa: E402,F401 — mounts the routes
+from db import account_purge  # noqa: E402
 from db.engine import get_session  # noqa: E402
 from db.models import AgencyNotification, UserAccount  # noqa: E402
 from notifications_api import Notice  # noqa: E402
@@ -235,12 +237,14 @@ def case_the_account_delete_route_drops_every_agencys_row():
     shutil.copytree(d, keep)
     try:
         account_registry.upsert_account(ACC, nickname="Ava")
-        r = OWNER_A.delete(f"/admin/accounts/{ACC}")
+        with patch.object(server, "_spawn_bg", side_effect=lambda coro, name: coro.close()):
+            r = OWNER_A.delete(f"/admin/accounts/{ACC}")
         assert r.status_code == 200 and r.json() == {"ok": True}, r.text
         assert _rows() == [], [(n.agency_user_id, n.account_id) for n in _rows()]
         body = OWNER_A.get("/admin/agency-notifications").json()
         assert body["pinned"] == [] and body["unread"] == 0, body
     finally:
+        asyncio.run(account_purge.clear_mark(ACC))
         if d.exists():
             shutil.rmtree(d)
         shutil.move(keep, d)

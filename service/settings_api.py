@@ -204,12 +204,13 @@ async def write_blob(s, user_id: str, tab: str, blob: dict[str, Any]) -> None:
     )
 
 
-async def translation_allowed(s, contexts: list[AgencyContext]) -> bool:
+async def translation_denial(s, contexts: list[AgencyContext], account_id: str | None) -> str | None:
+    if not account_id or not account_registry.translate_on(account_id):
+        return "Translation is off for this Creator"
     for ctx in contexts:
-        messaging = await applied_blob(s, ctx.agency_user_id, "messaging")
-        if not messaging.get("ai_translation", True):
-            return False
-    return True
+        if not ctx.is_owner and not (await applied_blob(s, ctx.agency_user_id, "messaging")).get("ai_translation", True):
+            return "Turned off by your organization"
+    return None
 
 
 async def _applied_in(s, ctx: AgencyContext) -> dict[str, Any]:
@@ -225,7 +226,6 @@ async def _applied_in(s, ctx: AgencyContext) -> dict[str, Any]:
             "week_start": prefs.get("week_start", "monday"),
             "hide_trial_popup": prefs.get("hide_trial_popup") is True,
         },
-        "messaging": {"ai_translation": await translation_allowed(s, [ctx])},
         "permissions": {
             "enforced": enforced(roles),
             "pages": None if pages is None else sorted(pages),
@@ -248,7 +248,6 @@ def _merged(parts: list[dict[str, Any]]) -> dict[str, Any]:
     return {
         "preferences": {"tz": None, "report_tz": None, "week_start": "monday",
                         "hide_trial_popup": all(p["preferences"]["hide_trial_popup"] for p in parts)},
-        "messaging": {"ai_translation": all(p["messaging"]["ai_translation"] for p in parts)},
         "permissions": {
             "enforced": any(p["permissions"]["enforced"] for p in parts),
             "pages": None if pages is None else sorted(pages),
@@ -300,10 +299,10 @@ async def get_applied(request: Request) -> dict[str, Any]:
     contexts = await agency_contexts(account_id=account_id)
     async with get_session() as s:
         parts = [await _applied_in(s, ctx) for ctx in contexts]
+        allowed = await translation_denial(s, contexts, account_id) is None
     out = parts[0] if len(parts) == 1 else _merged(parts)
-    if not account_id or not account_registry.translate_on(account_id):
-        out["messaging"]["ai_translation"] = False
-    if out["messaging"]["ai_translation"] and translate_on_send_enabled():
+    out["messaging"] = {"ai_translation": allowed}
+    if allowed and translate_on_send_enabled():
         out["messaging"]["translate_on_send"] = True
     return out
 

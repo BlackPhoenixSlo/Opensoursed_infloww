@@ -42,6 +42,7 @@ from relay_host import roster_window_max_age_s
 from relay_host import server_module_name
 from relay_host import spawn_bg as _spawn_bg
 from relay_host import stop_account_pump as _stop_account_pump
+from tenant_keys import owners_of
 
 log = logging.getLogger("of-relay")
 
@@ -124,9 +125,9 @@ def bootstrap_session(body: _BootstrapBody = Body(...)) -> dict[str, Any]:
             raise HTTPException(status_code=400, detail=f"unknown mode: {body.mode}")
     except session_bootstrap.CurlParseError as e:
         raise HTTPException(status_code=400, detail=f"curl parse error: {e}")
-    except account_registry.PlatformCollision as e:
+    except account_registry.AccountConflict as e:
         raise HTTPException(status_code=409, detail=str(e))
-    except HTTPException:
+    except (HTTPException, account_purge.AccountWriteConflict):
         raise
     except Exception as e:
         log.exception("bootstrap failed")
@@ -177,13 +178,13 @@ def bootstrap_fansly_session(body: _FanslySessionBody = Body(...)) -> dict[str, 
     )
     try:
         me, session = fansly_backend.prove(session)
+        fansly_backend.save(session, me, nickname=body.nickname, make_active=body.make_active)
     except account_registry.NotAnAccountId as e:
         raise HTTPException(status_code=400, detail=str(e))
-    except account_registry.PlatformCollision as e:
+    except account_registry.AccountConflict as e:
         raise HTTPException(status_code=409, detail=str(e))
     except fansly_backend.SessionRefused as e:
         raise HTTPException(status_code=400, detail=str(e))
-    fansly_backend.save(session, me, nickname=body.nickname, make_active=body.make_active)
     name = me.get("name") or me.get("username")
 
     post_bootstrap_hooks(account_id)
@@ -229,6 +230,7 @@ async def admin_accounts_list(response: Response) -> dict[str, Any]:
         a["session_dead_at"] = health.at
         a["session_dead_reason"] = health.reason
         a["is_active"] = a.get("id") not in off
+        a["in_reports"] = account_registry.in_reports(a, off, dead)
         reason = bad.get((proxy_registry.get_for_account(a["id"]) or {}).get("label")) if bad else None
         a["proxy_down"] = reason is not None
         if reason:
@@ -718,29 +720,45 @@ async def admin_accounts_remove(account_id: str) -> dict[str, Any]:
     """Permanently remove an account dir (sessions + meta). Stops its WS pump,
     drops its pooled client, and clears every server-side cache scoped to it.
     Cannot be undone."""
-    if account_registry.get_account(account_id) is None:
-        raise HTTPException(status_code=404, detail=f"unknown account {account_id!r}")
-    async with leak_tracker.removing_watches(account_id):
-        _stop_account_pump(account_id)
-        _invalidate_client(account_id)
-        # Purge caches so a re-added account can't read the prior session's chats/vault; best-effort.
-        try:
-            relay_cache.invalidate_account(account_id)
-        except Exception as e:  # noqa: BLE001
-            log.warning("relay_cache: invalidate-on-delete failed for %s: %s", account_id, e)
-        try:
-            await vault_cache.invalidate(account_id)
-        except Exception as e:  # noqa: BLE001
-            log.warning("vault_cache: invalidate-on-delete failed for %s: %s", account_id, e)
-        try:
-            await notifications_api.drop_pinned(account_id)
-        except Exception as e:  # noqa: BLE001
-            log.warning("notifications: drop-pinned-on-delete failed for %s: %s", account_id, e)
+    user = _get_request_user()
+    if user is None:
+        if _get_request_chatter() is not None:
+            raise HTTPException(status_code=403, detail="owner required")
+        raise HTTPException(status_code=401, detail="sign in required")
+    assert_account_owned(account_id)
+    async with account_purge.write_guard(account_id, require_registered=False):
+        if any(owner != user.id for owner in await owners_of(account_id)):
+            raise HTTPException(status_code=409, detail="This Creator is held by another Agency")
+        if account_registry.get_account(account_id) is None:
+            raise HTTPException(status_code=404, detail=f"unknown account {account_id!r}")
         await account_purge.mark(account_id)
-        ok = account_registry.delete_account(account_id)
+    watches_ready = False
+    try:
+        async with leak_tracker.removing_watches(account_id):
+            watches_ready = True
+            _stop_account_pump(account_id)
+            _invalidate_client(account_id)
+            # Purge caches so a re-added account can't read the prior session's chats/vault; best-effort.
+            try:
+                relay_cache.invalidate_account(account_id)
+            except Exception as e:  # noqa: BLE001
+                log.warning("relay_cache: invalidate-on-delete failed for %s: %s", account_id, e)
+            try:
+                await vault_cache.invalidate(account_id)
+            except Exception as e:  # noqa: BLE001
+                log.warning("vault_cache: invalidate-on-delete failed for %s: %s", account_id, e)
+            try:
+                await notifications_api.drop_pinned(account_id)
+            except Exception as e:  # noqa: BLE001
+                log.warning("notifications: drop-pinned-on-delete failed for %s: %s", account_id, e)
+            account_registry.remove_pending_session(account_id)
+    finally:
+        if watches_ready:
+            _spawn_bg(account_registry.resume_removals([account_id]), f"account-purge:{account_id}")
+        else:
+            await account_purge.clear_mark(account_id)
     _kick_db_sync(f"accounts-delete-{account_id}")
-    _spawn_bg(account_purge.purge_account(account_id), f"account-purge:{account_id}")
-    return {"ok": ok}
+    return {"ok": True}
 
 
 class _AccountActiveBody(BaseModel):

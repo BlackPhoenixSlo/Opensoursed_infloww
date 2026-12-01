@@ -9,6 +9,8 @@ const TARGET_TEXT = DESCRIBE_TARGET.toLocaleString("en-US");
 
 export const SAVE_FIRST = "Save or close the open step first";
 
+export const FILL_LOCKED = "Wait for the Fill to finish or reload the list";
+
 export const ASK_OWNER = "Ask the owner: filling uses the whole vault";
 
 const FILL_ERRORS: Readonly<Record<string, string>> = {

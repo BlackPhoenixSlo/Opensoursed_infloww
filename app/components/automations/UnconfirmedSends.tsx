@@ -4,15 +4,10 @@
 import Link from "next/link";
 
 import { Badge, Button } from "@/components/ui/primitives";
-import { canAct, hintLine, isOpRow, showsRetry, type UnconfirmedView } from "@/components/automations/unconfirmedSendsReducer";
+import { OP_LINK, canAct, hintLine, isOpRow, showsRetry, type UnconfirmedView } from "@/components/automations/unconfirmedSendsReducer";
 import { useUnconfirmedSends } from "@/hooks/useUnconfirmedSends";
 
 const KIND_LABEL: Record<string, string> = { funnel: "Funnel", followup: "Follow-up", composer: "Chat message", feed_post: "Feed post" };
-const OP_LINK = {
-  queue: { href: () => "/growth/smart-messages", label: "Open queue" },
-  post: { href: () => "/growth/auto-post", label: "Open posts" },
-  chat: { href: (accountId: string, fanId: string) => `/messages-pro/${encodeURIComponent(accountId)}/${encodeURIComponent(fanId)}`, label: "Open chat" },
-};
 const kindLabel = (kind: string) => {
   const words = kind.replace(/_/g, " ");
   return KIND_LABEL[kind] ?? words.charAt(0).toUpperCase() + words.slice(1);

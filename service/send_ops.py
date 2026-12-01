@@ -33,7 +33,8 @@ CAPABILITY = {"composer": "send_message", "welcome_closing_ppv": "send_message",
               "feed_post": "create_post",
               **dict.fromkeys(("mass_premade", "mass_job"), "send_mass_message"),
               **dict.fromkeys(("scheduled_send", "priority_mass", "lifecycle", "lifecycle_initial",
-                               "funnel", "full_ai_live", "full_ai_ppv", "send_welcome"),
+                               "funnel", "full_ai_live", "full_ai_ppv", "send_welcome",
+                               "autoreply", "nudge", "purchase_followup", "followup", "welcome_chatter"),
                               "send_message")}
 MANUAL = frozenset({"composer", "manual_mass_send", "manual_mass_schedule", "native_schedule", "publish_now",
                     "vault_send", "restrict_ack"})
@@ -43,8 +44,8 @@ _HELD = "state IN ('uncertain','claimed')"
 _UNCONFIRMED = f"({_HELD} AND (state='uncertain' OR updated_at <= datetime('now','-1 hour')))"
 _HELD_IDX = f"CREATE INDEX IF NOT EXISTS send_ops_held ON send_ops (account, target) WHERE {_HELD}"
 MANUAL_MASS = frozenset({"manual_mass_send", "manual_mass_schedule"})
-NO_ANCHOR = frozenset({"autoreply", "purchase_followup", "followup", "nudge", "welcome_chatter"})
-ANCHORLESS_EXECUTORS = frozenset({"autoreply", "purchase_followup", "send_followup", "nudge_online_fire"})
+NO_ANCHOR: frozenset[str] = frozenset()
+ANCHORLESS_EXECUTORS: frozenset[str] = frozenset()
 
 _path: str | None = None
 
@@ -195,7 +196,9 @@ def skip_fan(e: Exception, *, reason: str | None = None) -> str | None:
 
 
 def _replayed_send(state: str, result: str | None) -> Sent:
-    return Sent(RECONCILED if state == "resolved_sent" else json.loads(result) if result else None, True)
+    if state == "resolved_sent":
+        return Sent(RECONCILED, True)
+    return Sent(json.loads(result) if result else None, True)
 
 
 def _claim(platform: str, account: str, op: str, kind: str, target: str, dig: str,
@@ -498,6 +501,11 @@ def _automated_op(account: str, kind: str, target: Any, anchor: Any, part: int,
     platform, anchor, target = accounts.get_platform(account), str(anchor), str(target)
     return (platform, op_id(platform, account, kind, target, anchor, part), target,
             digest({"kind": kind, "anchor": anchor, "part": part} if body is None else body))
+
+
+def completed_automated(account: str, kind: str, target: str, anchor: str, *, body: Any) -> Sent | None:
+    _, op, _, dig = _automated_op(account, kind, target, anchor, 0, body)
+    return completed(account, op, dig)
 
 
 async def automated(account: Any, kind: str, target: Any, anchor: Any,

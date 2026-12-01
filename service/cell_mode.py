@@ -183,6 +183,11 @@ def refusal(status_code: int, error: str, **extra) -> HTTPException:
     return HTTPException(status_code=status_code, detail={"error": error, **extra})
 
 
+def assert_owned_here(account_ids) -> None:
+    if cells_on() and (stray := sorted({str(a) for a in account_ids} - owned_ids())):
+        raise refusal(409, "not_owner", accounts=stray)
+
+
 async def _body_account(conn: HTTPConnection) -> str | None:
     if not isinstance(conn, Request) or conn.method in _SAFE:
         return None
@@ -216,17 +221,15 @@ async def route_creator(conn: HTTPConnection) -> str | None:
 _FANIN_KEY = "oi_cell_fanin"
 
 
-def _scope_check(conn: HTTPConnection) -> str:
+def _scope_check(conn: HTTPConnection) -> tuple[str, dict, str]:
     key = _route_key(conn)
     row = scope_rows().get(key) if key else None
     scope = row.get("scope") if isinstance(row, dict) else None
-    if scope in (None, "closed") or (scope == "fanin" and key not in FANIN and row.get("partial") != "fail"):
+    if key is None or scope in (None, "closed") or (scope == "fanin" and key not in FANIN and row.get("partial") != "fail"):
         raise refusal(403, "cell_scope_closed", route=key)
     if scope == "agency" and conn.scope.get("method", "GET") not in _SAFE and not is_control():
         raise refusal(403, "agency_write_on_data_cell", route=key)
-    if scope == "fanin" and key in FANIN:
-        conn.scope.setdefault("state", {})[_FANIN_KEY] = key
-    return scope
+    return key, row, scope
 
 
 def account_path_param(conn: HTTPConnection) -> str | None:
@@ -240,19 +243,30 @@ def account_path_param(conn: HTTPConnection) -> str | None:
 async def route_guard(conn: HTTPConnection) -> None:
     if not cells_on():
         return
-    scope = _scope_check(conn)
+    key, row, scope = _scope_check(conn)
     if conn.scope["type"] == "http" and conn.scope["method"] not in _SAFE and os.environ.get("OI_CELL_MAP"):
         import cell_hold
         from starlette.concurrency import run_in_threadpool
         await run_in_threadpool(cell_hold.refuse_writes)
+
     q = conn.query_params
-    named = {v for v in (conn.headers.get("x-account-id"), q.get("account_id"), q.get("account"),
-                         conn.path_params.get("account_id"), await _body_account(conn)) if v}
+    header_account = conn.headers.get("x-account-id")
+    body_account = await _body_account(conn)
+    named = {v for v in (header_account, q.get("account_id"), q.get("account"),
+                         conn.path_params.get("account_id"), body_account) if v}
     if len(named) > 1:
         raise refusal(400, "account_conflict", accounts=sorted(named))
     expect = conn.headers.get("x-cell-expect")
-    if expect is not None and expect != f"{os.environ.get('OI_CELL_ID', '')}.{os.environ.get('OI_EPOCH', '')}":
+    cell_id = os.environ.get("OI_CELL_ID", "")
+    if expect is not None and expect != f"{cell_id}.{os.environ.get('OI_EPOCH', '')}":
         raise refusal(409, "not_owner", expected=expect)
+    target = row.get("target")
+    if target == "creator" and not is_control() and not {"header": header_account, "body": body_account}.get(row["key"]):
+        raise refusal(403, "cell_scope_creator_required", route=key)
+    if target == "explicit" and not header_account and (expect is None or conn.headers.get("x-cell-id") != cell_id):
+        raise refusal(403, "cell_scope_target_required")
+    if scope == "fanin" and key in FANIN:
+        conn.scope.setdefault("state", {})[_FANIN_KEY] = key
     named.update(a.strip() for a in q.get("accounts", "").split(",") if a.strip())
     if not named:
         return

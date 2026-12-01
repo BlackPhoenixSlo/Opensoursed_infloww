@@ -633,12 +633,6 @@ async def run_once(
             result = {"status": "skipped", "reason": "no_anchor"}
             if job_id is None:
                 return result
-            if kind == "nudge_online_fire" and payload is not None:
-                from automations import nudge_online_fire
-                try:
-                    await nudge_online_fire.release_held(account_id, payload, job_id)
-                except Exception:
-                    log.exception("held nudge latch release failed account=%s job=%s", account_id, job_id)
             run_id = await _open_run(account_id, kind)
             await _finalize_run(run_id, "skipped", {"reason": "no_anchor"}, None, job_id=job_id)
             return {**result, "run_id": run_id}
@@ -789,12 +783,13 @@ def _owned_only(col) -> tuple:
 
 
 async def park_restore(account_ids: list[str], cutoff: datetime, *, data_gen: int | None = None) -> int:
+    kinds = run_decide.restore_family(in_cells=send_ops.cells())
     async with get_session() as s:
         parked = (await s.execute(
             update(ScheduledJob)
             .where(ScheduledJob.account_id.in_(account_ids), ScheduledJob.status.in_(("pending", "running")),
                    ScheduledJob.run_at <= cutoff,
-                   or_(ScheduledJob.kind.in_(run_decide.one_shot_family()), ScheduledJob.rule_id.is_not(None),
+                   or_(ScheduledJob.kind.in_(kinds), ScheduledJob.rule_id.is_not(None),
                        _json_field(ScheduledJob.payload_json, "_rule_id").is_not(None)))
             .values(status="error", last_error=run_decide.RESTORE_REASON)
         )).rowcount

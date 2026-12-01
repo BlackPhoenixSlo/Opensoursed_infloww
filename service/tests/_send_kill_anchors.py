@@ -4,7 +4,6 @@ import contextlib
 import json
 import sqlite3
 from collections import Counter
-from types import SimpleNamespace
 from unittest.mock import patch
 
 from fastapi import HTTPException
@@ -18,9 +17,10 @@ import _send_kill_jobs
 import _send_kill_markers
 
 ANCHORED = ("mass_premade", "mass_job", "scheduled_send", "priority_mass", "lifecycle_initial", "lifecycle",
-            "funnel", "full_ai_live", "full_ai_ppv", "send_welcome", "feed_post")
+            "funnel", "full_ai_live", "full_ai_ppv", "send_welcome", "feed_post", "autoreply", "nudge",
+            "purchase_followup", "followup", "welcome_chatter")
 ONE_SHOT = ("scheduled_send", "mass_job", "mass_premade", "feed_post")
-GAPS = ("autoreply", "welcome_chatter", "followup", "nudge", "purchase_followup")
+GAPS: tuple[str, ...] = ()
 _ALL = {d.kind: d for d in (*_send_kill_http.DRIVERS, *_send_kill_jobs.DRIVERS, *_send_kill_markers.DRIVERS,
                             *_send_kill_chat.DRIVERS)}
 Check = cell.Check
@@ -101,9 +101,23 @@ def _spy_outcomes(seen: list):
     return patch.object(ax, "run_once", run_once), patch.object(wcfi, "_fold", fold)
 
 
-async def run(kind: str, cut: str) -> dict:
+async def _rebatch(ctx) -> None:
+    from datetime import datetime, timedelta
+    from db.engine import get_session
+    from db.models import Message
+    with contextlib.closing(sqlite3.connect(str(_harness.DB_PATH))) as c:
+        c.execute("DELETE FROM purchase_followup_claims WHERE account_id=?", (ctx["aid"],))
+        c.commit()
+    now = datetime.utcnow()
+    async with get_session() as s:
+        s.add(Message(account_id=ctx["aid"], fan_id=ctx["fan"], message_id=ctx["bought"] + 1, direction="out",
+                      body="another locked set", price_cents=1000, is_paid=True,
+                      purchased_at=now - timedelta(minutes=2), created_at=now - timedelta(minutes=5)))
+
+
+async def run(kind: str, cut: str, between=None) -> dict:
     d = _ALL[kind]
-    aid = f"sa_{kind}_{cut}"
+    aid = f"sa_{kind}_{cut}" + ("" if between is None else f"_{between.__name__.strip('_')}")
     at_kill: dict = {}
     wire = sk.Wire(cut, lambda: at_kill.setdefault("ops", ops(aid)) is not None)
     http = _WireHttp(wire, lambda: at_kill.setdefault("ops", ops(aid)))
@@ -132,6 +146,8 @@ async def run(kind: str, cut: str) -> dict:
         await sk.restart(aid)
         restarted = ops(aid)
         sk.let_time_pass(aid)
+        if between is not None:
+            await between(ctx)
         if cut == "rerun":
             _repend(ctx["job"])
             await step(d.first)
@@ -218,9 +234,62 @@ async def run_all(kinds=ANCHORED, gaps=GAPS) -> list[Check]:
             again = await run(kind, "rerun")
             checks.append((f"{kind}: finished job run again replays its saved anchor, 0 more accepts",
                            _all_sent_once(again) and again["wire_sends"] == 1, again))
+    if "purchase_followup" in kinds:
+        again = await run("purchase_followup", "accepted", _rebatch)
+        checks.append(("purchase_followup: claims given back + a newer purchase → same op (smallest id), 0 more accepts",
+                       again["accepts"] == 1 and _states(again["final"]) == ["uncertain"], again))
     for kind in gaps:
         checks += _ok_gap(kind, await run(kind, "clean"))
+    if "welcome_chatter" in kinds:
+        checks += await uncertain_bubble_holds()
     return checks + _table_matches()
+
+
+async def uncertain_bubble_holds() -> list[Check]:
+    from datetime import datetime
+    import send_ops
+    from db.engine import get_session
+    from db.models import Message
+
+    d = _ALL["welcome_chatter"]
+    aid = "sa_wcfi_held"
+    wire = sk.Wire("accepted", None)
+    http = _WireHttp(wire)
+    seen: list = []
+
+    async def tick():
+        with contextlib.ExitStack() as stack:
+            for s in (sk._install(ctx), _real_sends(http), *_spy_outcomes(seen)):
+                stack.enter_context(s)
+            await sk._maybe(d.first, ctx)
+        sk.let_time_pass(aid)
+
+    async def fan_writes(n: int):
+        async with get_session() as s:
+            s.add(Message(account_id=aid, fan_id=ctx["fan"], message_id=ctx["fan"] * 100 + 50 + n,
+                          direction="in", body=f"<p>u there? {n}</p>", created_at=datetime.utcnow()))
+
+    with cell.cells(accounts=f"onlyfans:{aid}"):
+        cell.restart()
+        ctx = await d.setup(aid, wire)
+        await tick()
+        cell.restart()
+        await sk.restart(aid)
+        sk.let_time_pass(aid)
+        held = ops(aid)
+        await tick()
+        await fan_writes(1)
+        await tick()
+        while_held = {"accepts": len(wire.accepts), "ops": ops(aid), "outcomes": list(seen)}
+        resolved = len(held) == 1 and send_ops.resolve(aid, held[0][0], False, "test")
+        await fan_writes(2)
+        await tick()
+        after = {"accepts": len(wire.accepts), "ops": ops(aid)}
+    return [("welcome_chatter: uncertain bubble → same turn and the fan's next turn send 0 more",
+             _states(held) == ["uncertain"] and while_held["accepts"] == 1
+             and _states(while_held["ops"]) == ["uncertain"], while_held),
+            ("welcome_chatter: resolved → the fan's next turn sends once",
+             resolved and after["accepts"] == 2 and _states(after["ops"]) == ["resolved_not_sent", "sent"], after)]
 
 
 class _Every:
@@ -231,23 +300,26 @@ class _Every:
 def _mutant(name: str):
     import uuid
     import send_ops
-    from automations import welcome_chatter_for_info as wcfi
     real_op = send_ops._automated_op
 
     def fresh(account, kind, target, anchor, part, body):
         return real_op(account, kind, target, uuid.uuid4().hex, part, body)
     if name == "anchor_per_run":
-        return cell._patches((send_ops, "_automated_op", fresh), (send_ops, "MANUAL", _Every()))
+        return cell._patches((send_ops, "_automated_op", fresh), (send_ops, "MANUAL", _Every()),
+                             (send_ops, "held_targets", lambda account: set()))
     if name == "unfenced":
         return cell._patches((send_ops, "MANUAL", _Every()))
-    return cell._patches((send_ops, "NO_ANCHOR", frozenset()), (send_ops, "ANCHORLESS_EXECUTORS", frozenset()),
-                         (wcfi, "send_ops", SimpleNamespace(cells=lambda: False)))
+    return cell._patches((send_ops, "NO_ANCHOR", frozenset()), (send_ops, "ANCHORLESS_EXECUTORS", frozenset()))
 
 
 MUTANTS = {
     "anchor_per_run": ("scheduled_send: finished job run again replays its saved anchor, 0 more accepts",
                        "send_welcome: kill after accept → uncertain, rerun replays nothing, ≤1 accept per op",
-                       "feed_post: finished job run again replays its saved anchor, 0 more accepts"),
+                       "feed_post: finished job run again replays its saved anchor, 0 more accepts",
+                       *(f"{k}: kill after accept → uncertain, rerun replays nothing, ≤1 accept per op"
+                         for k in ("autoreply", "nudge", "welcome_chatter")),
+                       "welcome_chatter: uncertain bubble → same turn and the fan's next turn send 0 more",
+                       "purchase_followup: claims given back + a newer purchase → same op (smallest id), 0 more accepts"),
     "gap_sends": tuple(f"{k}: no anchor → refused no_anchor, 0 transport sends, no claim" for k in GAPS),
 }
 

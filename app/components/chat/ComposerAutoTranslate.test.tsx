@@ -10,9 +10,9 @@ vi.mock("./VaultPicker", async () =>
 import { fanLanguageKey } from "@/lib/fanLanguage";
 import { resetTranslationsForTests } from "@/hooks/useTranslations";
 import { renderWithProviders } from "@/test-utils";
-import { MessageList } from "./MessageList";
+import { useDetectedFanLanguage } from "./useDetectedFanLanguage";
 import { pickSendAt, relayPost, renderComposer, resetComposerHarness, routeRelay } from "./composerTestHarness";
-import { baseProps, msg } from "./messageListTestHarness";
+import { msg } from "./messageListTestHarness";
 import type { PickedTemplate } from "./TemplatePicker";
 
 const FAN = 200000001;
@@ -69,7 +69,7 @@ describe("Composer: send replies in the Fan's language", () => {
 
     await waitFor(() => expect(onSend).toHaveBeenCalledTimes(1));
     expect(onSend.mock.calls[0][0]).toEqual({ text: "[de] hello" });
-    expect(sendCalls()).toEqual([["/admin/translate", { texts: ["hello"], target: "de", hint: "en" }, { accountId: "acct-1" }]]);
+    expect(sendCalls()).toEqual([["/admin/translate", { texts: ["hello"], target: "de", hint: "en" }, { accountId: "acct-1" }, expect.any(AbortSignal)]]);
     expect(textbox().value).toBe("");
   });
 
@@ -122,6 +122,65 @@ describe("Composer: send replies in the Fan's language", () => {
     await waitFor(() => expect(onSend).toHaveBeenCalledTimes(1));
     expect(onSend.mock.calls[0][0]).toEqual({ text: "[de] hello" });
   });
+
+  it("Retry refuses when the failed intent loses its detected language", async () => {
+    mode = "fail";
+    const user = userEvent.setup();
+    const { onSend, rerender } = await renderComposer({ fanId: FAN, detectedLanguage: "de" });
+    const { Composer } = await import("./Composer");
+
+    await user.type(textbox(), "hello");
+    await user.keyboard("{Enter}");
+    await screen.findByText("Translation failed — nothing sent.");
+    rerender(<Composer accountId="acct-1" fanId={FAN} onSend={onSend} />);
+    mode = "ok";
+    await user.click(screen.getByRole("button", { name: "Retry" }));
+
+    expect(onSend).not.toHaveBeenCalled();
+    expect(await screen.findByText("Draft changed — nothing sent")).toBeVisible();
+    expect(sendCalls()).toHaveLength(1);
+    expect(textbox().value).toBe("hello");
+    await user.keyboard("{Enter}");
+    expect(onSend).not.toHaveBeenCalled();
+    await user.click(screen.getByRole("button", { name: "Send in English" }));
+    expect(onSend).toHaveBeenCalledWith({ text: "hello" });
+  });
+
+  it("Retry translates the current intent when the detected language changes", async () => {
+    mode = "fail";
+    const user = userEvent.setup();
+    const { onSend, rerender } = await renderComposer({ fanId: FAN, detectedLanguage: "de" });
+    const { Composer } = await import("./Composer");
+
+    await user.type(textbox(), "hello");
+    await user.keyboard("{Enter}");
+    await screen.findByText("Translation failed — nothing sent.");
+    rerender(<Composer accountId="acct-1" fanId={FAN} onSend={onSend} detectedLanguage="fr" />);
+    mode = "ok";
+    await user.click(screen.getByRole("button", { name: "Retry" }));
+
+    await waitFor(() => expect(onSend).toHaveBeenCalledExactlyOnceWith({ text: "[fr] hello" }));
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it.each([{ canSend: false }, { disabled: true }])(
+    "delivery refuses when the live send gate closes during translation (%j)",
+    async (gate) => {
+      mode = "hold";
+      const user = userEvent.setup();
+      const { onSend, rerender } = await renderComposer({ fanId: FAN, detectedLanguage: "de" });
+      const { Composer } = await import("./Composer");
+      await user.type(textbox(), "hello");
+      await user.keyboard("{Enter}");
+      await waitFor(() => expect(sendCalls()).toHaveLength(1));
+      rerender(<Composer accountId="acct-1" fanId={FAN} onSend={onSend} detectedLanguage="de" {...gate} />);
+      await release();
+
+      expect(onSend).not.toHaveBeenCalled();
+      expect(await screen.findByText("Sending is unavailable — nothing sent")).toBeVisible();
+      expect(textbox().value).toBe("hello");
+    },
+  );
 
   it("Send in English after a failure sends the untranslated draft", async () => {
     mode = "fail";
@@ -183,6 +242,74 @@ describe("Composer: send replies in the Fan's language", () => {
     expect(onSend.mock.calls[0][0].scheduledAt).toEqual(expect.any(String));
   });
 
+  it("an expired schedule never falls through to an immediate send", async () => {
+    mode = "hold";
+    const user = userEvent.setup();
+    const { onSend } = await renderComposer({ fanId: FAN, detectedLanguage: "de" });
+    await user.type(textbox(), "later");
+    await pickSendAt(user, 5);
+    await user.click(screen.getByRole("button", { name: "Schedule in German" }));
+    await waitFor(() => expect(sendCalls()).toHaveLength(1));
+
+    const clock = vi.spyOn(Date, "now").mockReturnValue(Date.now() + 10 * 60_000);
+    try {
+      await release();
+      expect(await screen.findByText("Scheduled time passed — nothing sent")).toBeVisible();
+      expect(onSend).not.toHaveBeenCalled();
+    } finally {
+      clock.mockRestore();
+    }
+  });
+
+  it("a schedule that passed before the click is refused, never sent now", async () => {
+    const user = userEvent.setup();
+    const { onSend } = await renderComposer({ fanId: FAN });
+    await user.type(textbox(), "later");
+    await pickSendAt(user, 5);
+    await user.click(textbox());
+    const clock = vi.spyOn(Date, "now").mockReturnValue(Date.now() + 10 * 60_000);
+    try {
+      await user.keyboard("{Enter}");
+      expect(await screen.findByText("Scheduled time passed — nothing sent")).toBeVisible();
+      expect(onSend).not.toHaveBeenCalled();
+    } finally {
+      clock.mockRestore();
+    }
+  });
+
+  it("a changed quote aborts the captured send", async () => {
+    mode = "hold";
+    const user = userEvent.setup();
+    const { onSend, rerender } = await renderComposer({ fanId: FAN, detectedLanguage: "de",
+      quoted: { messageId: 1, authorName: "Fan", preview: "first" } });
+    const { Composer } = await import("./Composer");
+    await user.type(textbox(), "hello");
+    await user.keyboard("{Enter}");
+    await waitFor(() => expect(sendCalls()).toHaveLength(1));
+    rerender(<Composer accountId="acct-1" fanId={FAN} onSend={onSend} detectedLanguage="de"
+      quoted={{ messageId: 2, authorName: "Fan", preview: "second" }} />);
+    await release();
+    expect(await screen.findByText("Draft changed — nothing sent")).toBeVisible();
+    expect(onSend).not.toHaveBeenCalled();
+  });
+
+  it("an equivalent draft replacement still sends after translation", async () => {
+    mode = "hold";
+    const user = userEvent.setup();
+    const { onSend, api } = await renderComposer({ fanId: FAN, detectedLanguage: "de" });
+
+    await user.type(textbox(), "hello");
+    await user.keyboard("{Enter}");
+    await waitFor(() => expect(sendCalls()).toHaveLength(1));
+    act(() => api.current!.applyTemplate({
+      source: "local", text: "hello", displayText: "hello", mediaCount: 0, price: 0, lockedText: false,
+      isWelcome: false, media: [], previews: [], taggedUsers: [],
+    }));
+    await release();
+
+    await waitFor(() => expect(onSend).toHaveBeenCalledExactlyOnceWith({ text: "[de] hello" }));
+  });
+
   it("a draft changed during the fetch sends nothing", async () => {
     mode = "hold";
     const user = userEvent.setup();
@@ -201,7 +328,7 @@ describe("Composer: send replies in the Fan's language", () => {
     await waitFor(() => expect(textbox()).not.toHaveAttribute("readonly"));
     expect(onSend).not.toHaveBeenCalled();
     expect(textbox().value).toBe("other text");
-    expect(screen.queryByRole("alert")).toBeNull();
+    expect(await screen.findByText("Draft changed — nothing sent")).toBeVisible();
   });
 
   it("a switch to another Fan during the fetch sends nothing", async () => {
@@ -234,28 +361,30 @@ describe("Composer: send replies in the Fan's language", () => {
   });
 });
 
-describe("MessageList: the Fan's detected language", () => {
+describe("the Fan's detected language", () => {
   it("comes from the Fan's own translated messages only, and never becomes the thread's translate hint", async () => {
     resetTranslationsForTests();
-    localStorage.setItem("chatterly:translate-en", "1");
+    localStorage.removeItem("chatterly:translate-en");
     relayPost.mockImplementation((path: string, body?: unknown) => Promise.resolve(path === "/admin/translate"
       ? { results: (body as { texts: string[] }).texts.map((t) => ({ text: `EN ${t}`, lang: t.startsWith("fan") ? "de" : "es" })) }
       : {}));
-    const onFanLanguage = vi.fn();
     const fan = (id: number) => msg({ id, text: `fan says ${id}`, fromUser: { id: 42 } });
     const creator = (id: number) => msg({ id, text: `creator says ${id}`, fromUser: { id: 555 } });
-    const thread = (messages: ReturnType<typeof msg>[]) => (
-      <MessageList {...baseProps} fanId={FAN} ownerUserId={555} messages={messages} onFanLanguage={onFanLanguage} />
-    );
-    const { rerender } = renderWithProviders(thread([creator(1), creator(2), creator(3)]));
-    await waitFor(() => expect(relayPost).toHaveBeenCalled());
-    await act(async () => {});
-    expect(onFanLanguage).not.toHaveBeenCalledWith("es");
-    expect(onFanLanguage).not.toHaveBeenCalledWith("de");
+    function Thread({ messages }: { messages: ReturnType<typeof msg>[] }) {
+      const { detectedLanguage } = useDetectedFanLanguage(messages, 555, "acct-1", FAN);
+      return <output>{detectedLanguage ?? "unknown"}</output>;
+    }
+    const { rerender } = renderWithProviders(<Thread messages={[creator(1), creator(2), creator(3)]} />);
+    expect(screen.getByText("unknown")).toBeVisible();
 
-    rerender(thread([creator(1), creator(2), creator(3), fan(4), fan(5)]));
-    await waitFor(() => expect(onFanLanguage).toHaveBeenLastCalledWith("de"));
-    const bodies = relayPost.mock.calls.filter(([p]) => p === "/admin/translate").map(([, b]) => b as { hint?: string });
-    expect(bodies.every((b) => b.hint === undefined)).toBe(true);
+    const history = Array.from({ length: 110 }, (_, index) => fan(index + 4));
+    rerender(<Thread messages={[creator(1), creator(2), creator(3), ...history, creator(114)]} />);
+    await waitFor(() => expect(screen.getByText("de")).toBeVisible());
+    const requests = () => relayPost.mock.calls.filter(([p]) => p === "/admin/translate").map(([, body]) => body);
+    expect(requests()).toEqual([{ texts: history.slice(-10).map((m) => m.text), target: "en" }]);
+
+    rerender(<Thread messages={[...history, creator(115)]} />);
+    expect(requests()).toHaveLength(1);
+    expect(screen.getByText("de")).toBeVisible();
   });
 });

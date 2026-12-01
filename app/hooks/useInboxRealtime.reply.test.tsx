@@ -1,3 +1,4 @@
+import type { Merged } from "@/lib/relayParts";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, renderHook } from "@testing-library/react";
 import type { ReactNode } from "react";
@@ -63,7 +64,7 @@ const wrapper = ({ children }: { children: ReactNode }) =>
 const fire = (env: unknown) => act(() => { handlers.get("chat_responded")?.forEach((h) => h(env)); });
 const rows = (key: readonly unknown[]) =>
   (client.getQueryData(key) as ReturnType<typeof infinite>).pages[0].rows;
-const roster = (aid: string) => client.getQueryData<RosterCountsResp>(rosterCountsKey("anon"))?.counts?.[aid];
+const roster = (aid: string) => client.getQueryData<Merged<RosterCountsResp>>(rosterCountsKey("anon"))?.value.counts?.[aid];
 
 beforeEach(() => {
   handlers.clear();
@@ -75,7 +76,7 @@ describe("useInboxRealtime — chat_responded", () => {
   it("another chatter's reply lifts the fan's All Models row, marks it ours + read, clears owe-reply; no reads", () => {
     client.setQueryData(ALL_KEY, infinite([chatRow(5, B, "fan", 1), chatRow(FAN, A, "fan")]));
     client.setQueryData(UNREAD_KEY, infinite([chatRow(5, B, "fan", 1)]));
-    client.setQueryData(rosterCountsKey("anon"), { counts: { [A]: { unread: 0, owe_reply: 3 } } });
+    client.setQueryData(rosterCountsKey("anon"), { value: { counts: { [A]: { unread: 0, owe_reply: 3 } } }, missing: [] });
     renderHook(() => useInboxRealtime(), { wrapper });
 
     fire(replied(A));
@@ -92,7 +93,7 @@ describe("useInboxRealtime — chat_responded", () => {
 
   it("the same event twice (or after this tab's own bump) moves nothing more", () => {
     client.setQueryData(ALL_KEY, infinite([chatRow(FAN, A, "fan", 2)]));
-    client.setQueryData(rosterCountsKey("anon"), { counts: { [A]: { unread: 4, owe_reply: 0 } } });
+    client.setQueryData(rosterCountsKey("anon"), { value: { counts: { [A]: { unread: 4, owe_reply: 0 } } }, missing: [] });
     renderHook(() => useInboxRealtime(), { wrapper });
 
     fire(replied(A));
@@ -105,7 +106,7 @@ describe("useInboxRealtime — chat_responded", () => {
   it("a fan in no cached list, an older relay's bare event, another principal's Creator: nothing, no reads", () => {
     const seeded = infinite([chatRow(5, B, "fan")]);
     client.setQueryData(ALL_KEY, seeded);
-    client.setQueryData(rosterCountsKey("anon"), { counts: { [A]: { unread: 0, owe_reply: 1 } } });
+    client.setQueryData(rosterCountsKey("anon"), { value: { counts: { [A]: { unread: 0, owe_reply: 1 } } }, missing: [] });
     renderHook(() => useInboxRealtime(), { wrapper });
 
     fire(replied(A, 424242));
@@ -130,7 +131,7 @@ describe("useInboxRealtime — Live connection messages leave the cached count a
 
   it("inbound and outbound, on a loaded and a cold row: roster-counts unchanged, no ?bust=", async () => {
     client.setQueryData(ALL_KEY, infinite([chatRow(FAN, A, "fan"), chatRow(5, A, "us")]));
-    const counts = { counts: { [A]: { unread: 2, owe_reply: 1 }, [B]: { unread: 0, owe_reply: 0 } } };
+    const counts = { value: { counts: { [A]: { unread: 2, owe_reply: 1 }, [B]: { unread: 0, owe_reply: 0 } } }, missing: [] };
     client.setQueryData(rosterCountsKey("anon"), counts);
     renderHook(() => useInboxRealtime(), { wrapper });
     const send = (env: unknown) => act(() => { handlers.get("api2_chat_message")?.forEach((h) => h(env)); });

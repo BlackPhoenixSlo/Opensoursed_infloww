@@ -15,24 +15,44 @@ import { cn } from "@/lib/utils";
 const DEBOUNCE_MS = 400;
 export const SEND_TRANSLATE_TIMEOUT_MS = 5_000;
 
-export function translateForSend(qc: QueryClient, accountId: string | null, target: string, draft: string): Promise<string> {
-  const fetched = qc.fetchQuery({
-    queryKey: ["translate-out", accountId, target, draft],
-    queryFn: () => relay.post<{ results: Array<{ text: string } | null> }>(
-      "/admin/translate", { texts: [draft], target, hint: "en" }, { accountId },
-    ).then((r) => {
-      const out = r.results?.[0]?.text;
-      if (!out) throw new Error("no translation");
+function translationQuery(accountId: string | null, target: string | null, texts: string[], kind: "preview" | "send" = "preview") {
+  return {
+    queryKey: ["translate-out", accountId, target, texts, kind],
+    queryFn: async ({ signal }: { signal: AbortSignal }) => {
+      const out: string[] = [];
+      for (let offset = 0; offset < texts.length; offset += 100) {
+        const batch = texts.slice(offset, offset + 100);
+        const r = await relay.post<{ results: Array<{ text: string } | null> }>(
+          "/admin/translate", { texts: batch, target, hint: "en" }, { accountId }, signal,
+        );
+        batch.forEach((text, index) => {
+          const translated = r.results?.[index]?.text;
+          if (!translated) throw new Error("no translation");
+          out.push(text.replace(/\S(?:[\s\S]*\S)?/, () => translated));
+        });
+      }
       return out;
-    }),
+    },
     staleTime: Infinity,
-    retry: false,
-  });
+    retry: false as const,
+  };
+}
+
+export async function translateForSend(qc: QueryClient, accountId: string | null, target: string, texts: string[]): Promise<string[]> {
+  const preview = translationQuery(accountId, target, texts);
+  const cached = qc.getQueryData<string[]>(preview.queryKey);
+  if (cached) return cached;
+  const query = translationQuery(accountId, target, texts, "send");
+  const fetched = qc.fetchQuery(query);
   let timer: ReturnType<typeof setTimeout> | undefined;
   const timeout = new Promise<never>((_, reject) => {
-    timer = setTimeout(() => reject(new Error("translation timed out")), SEND_TRANSLATE_TIMEOUT_MS);
+    timer = setTimeout(() => {
+      reject(new Error("translation timed out"));
+      void qc.cancelQueries({ queryKey: query.queryKey, exact: true });
+    }, SEND_TRANSLATE_TIMEOUT_MS);
   });
-  return Promise.race([fetched, timeout]).finally(() => clearTimeout(timer));
+  return Promise.race([fetched, timeout])
+    .finally(() => clearTimeout(timer));
 }
 
 export interface OutboundTranslation {
@@ -63,17 +83,9 @@ export function useOutboundTranslation(accountId: string | null, fanId: FanId | 
 
   const on = available && open && !!target;
   const q = useQuery({
-    queryKey: ["translate-out", accountId, target, settled],
-    queryFn: () => relay.post<{ results: Array<{ text: string } | null> }>(
-      "/admin/translate", { texts: [settled], target }, { accountId },
-    ).then((r) => {
-      const out = r.results?.[0]?.text;
-      if (!out) throw new Error("no translation");
-      return out;
-    }),
+    ...translationQuery(accountId, target, [settled]),
     enabled: on && !!settled,
-    staleTime: Infinity,
-    retry: false,
+    select: (out) => out[0],
   });
   const current = on && !!draft && settled === draft;
   return {

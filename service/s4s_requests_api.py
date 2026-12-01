@@ -18,6 +18,7 @@ from route_wire import parse_utc, wire as _wire
 from s4s_common import (OPEN, VERBS, Refuse, _json_object, _owner_context, daily_full, next_status,
                         partner_refusal, request_refusal)
 from platforms import unknown_refusal
+import s4s_cells
 from s4s_media import partner_media_refusal, snapshot
 
 
@@ -215,13 +216,16 @@ async def send_request(request: Request) -> dict[str, Any]:
         if refusal is not None:
             raise HTTPException(status_code=refusal.status, detail=refusal.detail)
         assert from_p is not None and from_caption is not None and to_caption is not None
+        from_media, to_media = await snapshot(s, from_id), await snapshot(s, to_p.account_id)
+        if (from_media or to_media) and (across := s4s_cells.media_across_cells(from_id, to_p.account_id)):
+            raise HTTPException(status_code=501, detail=across)
         row = S4SRequest(
             from_account_id=from_id, to_account_id=to_p.account_id, slot_at=slot_at,
             from_caption=from_caption, to_caption=to_caption,
             from_projection_json=json.dumps(_projection(from_p, from_caption)),
             to_projection_json=json.dumps(_projection(to_p, to_caption)),
-            from_media_json=json.dumps(await snapshot(s, from_id)),
-            to_media_json=json.dumps(await snapshot(s, to_p.account_id)),
+            from_media_json=json.dumps(from_media),
+            to_media_json=json.dumps(to_media),
             status="pending", created_at=now,
         )
         s.add(row)
@@ -326,6 +330,8 @@ async def _book(s, r: S4SRequest, employee_id: int | None) -> list[S4SSlot]:
     ]
     s.add_all(slots)
     await s.flush()
+    if s4s_cells.control():
+        return slots
     for sl in slots:
         sl.job_id = await enqueue_job(sl.poster_account_id, "s4s_post", payload={"slot_id": sl.id},
                                       run_at=sl.slot_at, created_by_employee_id=employee_id, session=s)

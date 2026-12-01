@@ -81,7 +81,7 @@ def check_name(env: str, entry: str) -> str:
 BROWSER_CHECKS = tuple(check_name("browser", e) for e in BROWSER_ENTRIES)
 DESKTOP_CHECKS = tuple(check_name("desktop", e) for e in DESKTOP_ENTRIES)
 
-SETTINGS = {"enabled": True, "osPing": True,
+SETTINGS = {"enabled": True, "osPing": True, "defaultsRound": 3,
             "toast": {"message": True, "purchases": True, "tip": True, "subscribed": False, "mentioned": False,
                       "commented": False, "favorited": False},
             "bubble": {"message": False, "purchases": True, "tip": True, "subscribed": False, "mentioned": False,

@@ -9,7 +9,7 @@ import { IfButton, IfHelp, IfInput, IfLabel, IfModal, IfNativeSelect, IfTextArea
 import { ExtraTag } from "@/components/ui/primitives";
 import { EXTRA_LABEL } from "@/lib/openinflowwwwExtras";
 import { relay } from "@/lib/relay";
-import { controlCell } from "@/lib/cellMap";
+import { proxyTarget } from "./proxyApi";
 
 export type ProxyScheme = "http" | "https" | "socks5";
 
@@ -212,7 +212,7 @@ function BulkPaste() {
   const bulkM = useMutation({
     // Pasted text carries proxy passwords: read from state here, never a mutation variable (mutations can be persisted).
     mutationFn: async () => relay.post<BulkResp>("/admin/proxies/bulk", { text: bulkText, scheme: bulkScheme },
-      { cellId: await controlCell() }),
+      proxyTarget()),
     onSuccess: (r) => {
       qc.invalidateQueries({ queryKey: ["proxies"] });
       if (r.errors.length === 0) setBulkText("");

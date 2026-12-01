@@ -2,7 +2,7 @@
 
 
 import {
-  forwardRef, useId, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode, type SelectHTMLAttributes,
+  forwardRef, useEffect, useId, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode, type SelectHTMLAttributes,
 } from "react";
 import { ChevronDown, type LucideIcon } from "lucide-react";
 
@@ -53,6 +53,9 @@ export function Listbox<T extends string>({
   const selected = options.find((o) => o.value === value);
   const q = query.trim().toLowerCase();
   const shown = searchable && q ? options.filter((o) => optionText(o).toLowerCase().includes(q)) : options;
+  useEffect(() => {
+    if (open) document.getElementById(`${listId}-${active}`)?.scrollIntoView?.({ block: "nearest" });
+  }, [open, active, listId]);
 
   const openMenu = () => {
     if (disabled) return;
@@ -136,11 +139,12 @@ export function Listbox<T extends string>({
                 role="option"
                 aria-selected={o.value === value}
                 aria-disabled={o.disabled || undefined}
+                title={o.title}
                 onMouseEnter={() => setActive(i)}
                 onMouseDown={(e) => e.preventDefault()}
                 onClick={() => pick(o)}
                 className={cn(
-                  "flex h-8 cursor-pointer items-center gap-2 whitespace-nowrap px-3 text-[14px] text-fg",
+                  "flex min-h-8 cursor-pointer items-center gap-2 whitespace-nowrap px-3 py-1 text-[14px] text-fg",
                   i === active && "bg-bg-elev-2",
                   o.value === value && "font-medium text-accent",
                   o.disabled && "cursor-not-allowed opacity-50",

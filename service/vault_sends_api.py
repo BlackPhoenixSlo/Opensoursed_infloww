@@ -318,8 +318,10 @@ async def admin_vault_wall_media(
 
     new_total = prev_total + scanned
 
-    async with get_session() as s:
-        from db.models import Account
+    from db import account_purge
+    from db.models import Account
+
+    async with account_purge.write_guard(account_id), get_session() as s:
         await s.execute(
             sqlite_insert(Account)
             .values(id=account_id, is_active_default=False)

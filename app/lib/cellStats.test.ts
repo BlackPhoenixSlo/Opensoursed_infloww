@@ -1,9 +1,10 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { resetCellFlagForTests } from "@/lib/cellFlag";
-import { forgetCellMap, loadCellMap, refreshCellMap } from "./cellMap";
+import { controlCell, forgetCellMap, loadCellMap, refreshCellMap } from "./cellMap";
 import type { CellMap } from "./cellInbox";
-import { acrossCells, controlCell, mergePerEmployee, mergePerModel, mergeReferrals, mergeRevenue, type RevenueRow } from "./cellStats";
+import { acrossCells, mergePerEmployee, mergePerModel, mergeReferrals } from "./cellStats";
+import { mergeReportRevenue, type ReportRevResp, type ReportRevRow } from "@/lib/cellReads";
 import { relay } from "./relay";
 import type { PerEmployeeRow, PerModelRow } from "@/hooks/useStats";
 
@@ -27,10 +28,10 @@ function cellsOn(on: boolean) {
 
 afterEach(() => { cellsOn(false); forgetCellMap(); vi.restoreAllMocks(); });
 
-const kind = (k: string, total: number, net: number, count = 1, missing = 0): RevenueRow =>
+const kind = (k: string, total: number, net: number, count = 1, missing = 0): ReportRevRow =>
   ({ day: null, kind: k, total_cents: total, count, net_cents: net, net_missing_count: missing, fee_cents: total - net, vat_cents: 0 });
 
-describe("mergeRevenue", () => {
+describe("mergeReportRevenue", () => {
   it.each([
     ["no Cells", [], []],
     ["one Cell is identity", [[kind("tip", 500, 400)]], [kind("tip", 500, 400)]],
@@ -39,20 +40,20 @@ describe("mergeRevenue", () => {
     ["disjoint kinds keep the service order (-total, kind)", [[kind("tip", 100, 80)], [kind("ppv_message", 900, 720), kind("custom", 100, 80)]],
       [kind("ppv_message", 900, 720), kind("custom", 100, 80), kind("tip", 100, 80)]],
   ])("%s", (_name, parts, rows) => {
-    expect(mergeRevenue(parts.map((r) => ({ rows: r }))).rows).toEqual(rows);
+    expect(mergeReportRevenue(parts.map((r) => ({ rows: r }))).rows).toEqual(rows);
   });
 
   it("total of the merge equals the sum of the per-Cell totals", () => {
     const a = [kind("subscription", 1234, 987), kind("tip", 50, 40)];
     const b = [kind("tip", 75, 60), kind("ppv_post", 999, 799)];
-    const sum = (rs: RevenueRow[]) => rs.reduce((n, r) => n + r.total_cents, 0);
-    expect(sum(mergeRevenue([{ rows: a }, { rows: b }]).rows)).toBe(sum(a) + sum(b));
+    const sum = (rs: ReportRevRow[]) => rs.reduce((n, r) => n + r.total_cents, 0);
+    expect(sum(mergeReportRevenue([{ rows: a }, { rows: b }]).rows)).toBe(sum(a) + sum(b));
   });
 
   it("history gaps concatenate; absent stays absent", () => {
-    expect(mergeRevenue([{ rows: [], history_missing_days: ["a"] }, { rows: [], history_missing_days: ["b"] }]).history_missing_days)
-      .toEqual(["a", "b"]);
-    expect(mergeRevenue([{ rows: [] }])).not.toHaveProperty("history_missing_days");
+    expect(mergeReportRevenue([{ rows: [], history_missing_days: 1 }, { rows: [], history_missing_days: 2 }]).history_missing_days)
+      .toBe(3);
+    expect(mergeReportRevenue([{ rows: [] }])).not.toHaveProperty("history_missing_days");
   });
 });
 
@@ -111,7 +112,7 @@ describe("mergePerModel", () => {
 describe("acrossCells", () => {
   it("env unset: one plain read, no Cell map asked", async () => {
     const get = vi.spyOn(relay, "get").mockResolvedValue({ rows: [kind("tip", 5, 4)] });
-    expect(await acrossCells("/admin/stats/revenue?group_by=kind", mergeRevenue)).toEqual({ rows: [kind("tip", 5, 4)] });
+    expect(await acrossCells<ReportRevResp>("/admin/stats/revenue?group_by=kind", mergeReportRevenue)).toEqual({ rows: [kind("tip", 5, 4)] });
     expect(get.mock.calls).toEqual([["/admin/stats/revenue?group_by=kind", undefined]]);
   });
 
@@ -121,7 +122,7 @@ describe("acrossCells", () => {
       if (path === "/auth/cells") return Promise.resolve(MAP);
       return Promise.resolve({ rows: [kind("tip", ctx?.cellId === "s02" ? 300 : 200, 0)] });
     }) as typeof relay.get);
-    const got = await acrossCells("/admin/stats/revenue?group_by=kind", mergeRevenue, { priority: "background" });
+    const got = await acrossCells<ReportRevResp>("/admin/stats/revenue?group_by=kind", mergeReportRevenue, { priority: "background" });
     expect(got.rows).toEqual([kind("tip", 500, 0, 2)]);
     expect(get.mock.calls.filter(([p]) => p !== "/auth/cells").map(([, ctx]) => ctx))
       .toEqual([{ priority: "background", cellId: "s02" }, { priority: "background", cellId: "s03" }]);
@@ -139,10 +140,10 @@ describe("acrossCells", () => {
     }) as typeof relay.get);
     get.mockResolvedValueOnce(MAP);
     await loadCellMap();
-    expect((await acrossCells("/admin/stats/revenue", mergeRevenue)).rows).toEqual([kind("tip", 500, 0, 2)]);
+    expect((await acrossCells<ReportRevResp>("/admin/stats/revenue", mergeReportRevenue)).rows).toEqual([kind("tip", 500, 0, 2)]);
     expect(get.mock.calls.filter(([path]) => path === "/auth/cells")).toHaveLength(1);
     now.mockReturnValue(11_000);
-    expect((await acrossCells("/admin/stats/revenue", mergeRevenue)).rows).toEqual([kind("tip", 800, 0, 2)]);
+    expect((await acrossCells<ReportRevResp>("/admin/stats/revenue", mergeReportRevenue)).rows).toEqual([kind("tip", 800, 0, 2)]);
     expect(get.mock.calls.filter(([path]) => path === "/auth/cells")).toHaveLength(2);
   });
 
@@ -154,7 +155,7 @@ describe("acrossCells", () => {
       return { rows: [] };
     }) as typeof relay.get);
     get.mockResolvedValueOnce(MAP);
-    await expect(acrossCells("/admin/stats/revenue", mergeRevenue)).rejects.toThrow("Cell map changed");
+    await expect(acrossCells<ReportRevResp>("/admin/stats/revenue", mergeReportRevenue)).rejects.toThrow("Cell map changed");
   });
 
   it("Cell mode: a Cell that fails fails the read (no silent partial total)", async () => {
@@ -163,14 +164,14 @@ describe("acrossCells", () => {
       if (path === "/auth/cells") return Promise.resolve(MAP);
       return ctx?.cellId === "s03" ? Promise.reject(new Error("down")) : Promise.resolve({ rows: [] });
     }) as typeof relay.get);
-    await expect(acrossCells("/admin/stats/revenue", mergeRevenue)).rejects.toThrow("down");
+    await expect(acrossCells<ReportRevResp>("/admin/stats/revenue", mergeReportRevenue)).rejects.toThrow("down");
   });
 });
 
 describe("controlCell", () => {
   it("env unset: undefined, no Cell map asked", async () => {
     const get = vi.spyOn(relay, "get");
-    expect(await controlCell()).toBeUndefined();
+    expect(await controlCell()).toBeNull();
     expect(get).not.toHaveBeenCalled();
   });
   it("Cell mode: the map's Control Cell", async () => {

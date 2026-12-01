@@ -287,11 +287,20 @@ export async function controlCell(): Promise<string | null> {
 
 export async function perRelay<T>(read: (cellId: string | null) => Promise<T>): Promise<RelayPart<T>[]> {
   const m = cellMode() ? await loadCellMap() : null;
-  const cells = m ? relaysOf(m) : [null];
+  return settleReads(m ? relaysOf(m) : [null], m?.control ?? null, read);
+}
+
+export function perCreatorCell<T>(read: (cellId: string | null) => Promise<T>): Promise<RelayPart<T>[]> {
+  return withCellRead((cells) => settleReads(cells, null, read));
+}
+
+async function settleReads<T>(cells: (string | null)[], controlCell: string | null,
+  read: (cellId: string | null) => Promise<T>,
+): Promise<RelayPart<T>[]> {
   const settled = await Promise.allSettled(cells.map((cell) => read(cell)));
   return settled.map((s, i) => {
     const cell = cells[i];
-    const control = !m || cell === m.control;
+    const control = cell === controlCell;
     return s.status === "fulfilled" ? { cell, control, ok: true, value: s.value } : { cell, control, ok: false, error: s.reason };
   });
 }

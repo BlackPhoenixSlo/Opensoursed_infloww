@@ -53,7 +53,10 @@ export default function AuditTab() {
   });
 
   const rows = auditQ.data?.value.actions ?? [];
-  const canPaginate = rows.length === AUDIT_PAGE && (!across || f.offset + 2 * AUDIT_PAGE <= AUDIT_LIMIT_MAX);
+  const missing = auditQ.data?.missing ?? [];
+  const capped = across && f.offset + AUDIT_PAGE >= AUDIT_LIMIT_MAX && rows.length === AUDIT_PAGE;
+  const canPaginate = (!across || f.offset + AUDIT_PAGE < AUDIT_LIMIT_MAX)
+    && (rows.length === AUDIT_PAGE || missing.length > 0);
 
   return (
     <SettingsPanel title="Audit log">
@@ -87,11 +90,12 @@ export default function AuditTab() {
         </label>
       </div>
 
+      <MissingCells cells={missing} />
       {auditQ.isLoading && <TableSkeleton rows={8} />}
       {auditQ.error && (
         <div role="alert" className="text-err text-[length:var(--if-fs)]">{(auditQ.error as Error).message || "failed"}</div>
       )}
-      {!auditQ.isLoading && !auditQ.error && rows.length === 0 && (
+      {!auditQ.isLoading && !auditQ.error && !missing.length && rows.length === 0 && (
         <div className="py-8 text-center text-[length:var(--if-fs)] text-[var(--if-fg-3)]">
           No audit entries{isFiltered(f) ? " for this filter" : ""}.
         </div>
@@ -114,7 +118,8 @@ export default function AuditTab() {
 
       <div className="mt-3 flex items-center justify-between text-[length:var(--if-fs)] text-[var(--if-fg-3)]">
         <span>
-          Showing {rows.length === 0 ? 0 : f.offset + 1}–{f.offset + rows.length}
+          Showing {rows.length === 0 ? 0 : f.offset + 1}–{rows.length === 0 ? 0 : f.offset + rows.length}
+          {capped && " · Audit display cap reached"}
         </span>
         <div className="flex items-center gap-2">
           <button type="button" className={IF_BTN} disabled={f.offset === 0}

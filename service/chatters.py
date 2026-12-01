@@ -300,6 +300,7 @@ class FlatAccountDTO(BaseModel):
     session_dead_at: str | None = None
     session_dead_reason: str | None = None
     is_active: bool = True
+    in_reports: bool | None
     role: Literal["watcher"] | None = None
     platform: str = "onlyfans"
     freshness: dict[str, Any] | None = Field(default=None, exclude_if=lambda v: v is None)
@@ -622,6 +623,8 @@ async def _flat_accounts_for(c: "ChatterIdentity") -> list[FlatAccountDTO]:
         restrictions = await _account_restrictions_for(s, c.id)
     dead = await account_health.dead_session_map()
     off = await account_health.deactivated_ids()
+    reports = {a["id"] for a in account_registry.list_accounts() if account_registry.in_reports(a, off, dead)}
+    here = cell_mode.owned_set()
     seen: dict[str, FlatAccountDTO] = {}
     for r in rows:
         if not _allowed(restrictions, r.user_id, r.account_id):
@@ -639,6 +642,7 @@ async def _flat_accounts_for(c: "ChatterIdentity") -> list[FlatAccountDTO]:
                 session_dead_at=health.at,
                 session_dead_reason=health.reason,
                 is_active=r.account_id not in off,
+                in_reports=r.account_id in reports if here is None or r.account_id in here else None,
                 role=role,
                 platform=platforms.for_account(r.account_id).key,
                 freshness=shared_refresher.snapshot(r.account_id) if shared_refresher.ENABLED and role is None

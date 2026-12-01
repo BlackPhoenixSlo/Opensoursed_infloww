@@ -16,6 +16,8 @@ from db.engine import get_session
 from db.models import Action, ClockEvent, Employee, Transaction, UserAccount
 from employees import owner_context
 from sales_attribution import NO_ONE, event_sales
+from route_wire import parse_utc, wire
+from shift_time import creator_spans
 from shifts_api import _own_row
 
 router = APIRouter(tags=["sales"])
@@ -108,6 +110,39 @@ async def reassign(s, ctx, tx_ids: list[int], employee_id: int | None,
     return [found[tid] for tid in tx_ids]
 
 
+def _window_spans(raw: Any, account_id: str | None) -> tuple[ClockEvent, list[tuple[ClockEvent, str, datetime, datetime]]]:
+    bad = HTTPException(status_code=400, detail="clock_window: {employee_id, spans: [{account_id, from, to}]}")
+    if not isinstance(raw, dict) or not isinstance(raw.get("spans"), list) or len(raw["spans"]) > MAX_BATCH:
+        raise bad
+    emp = raw.get("employee_id")
+    if not isinstance(emp, int) or isinstance(emp, bool):
+        raise bad
+    ev = ClockEvent(id=0, employee_id=emp)
+    spans = []
+    for sp in raw["spans"]:
+        if not isinstance(sp, dict) or not isinstance(sp.get("account_id"), str):
+            raise bad
+        if sp["account_id"] == account_id:
+            spans.append((ev, sp["account_id"], parse_utc(sp.get("from"), "from", 400), parse_utc(sp.get("to"), "to", 400)))
+    return ev, spans
+
+
+@router.get("/admin/shifts/clock-events/{clock_event_id}/sales-window")
+async def clock_event_sales_window(clock_event_id: str) -> dict[str, Any]:
+    """Where a Clock event's sales are, for a Clock event's reassign in
+    Cell mode: `{clock_event_id, employee_id, spans[{account_id, from,
+    to}]}`, its time on each Creator after the Auto clock-out sweep (an open
+    event runs to now). The app sends each Creator's spans to its Cell as
+    `clock_window`. Owner and Master only, like the reassign."""
+    ctx = await owner_context(None, "only the agency owner reassigns a sale")
+    await _sweep_callers_agencies()
+    async with get_session() as s:
+        ev = await _own_row(s, ctx, ClockEvent, clock_event_id, "clock event")
+        spans = await creator_spans(s, [ev], datetime.utcnow())
+    return {"clock_event_id": ev.id, "employee_id": ev.employee_id,
+            "spans": [{"account_id": acc, "from": wire(lo), "to": wire(hi)} for _, acc, lo, hi in spans if lo < hi]}
+
+
 @router.post("/admin/ingest/transactions/attribute")
 async def reassign_batch(request: Request, payload: dict[str, Any] = Body(...)) -> dict[str, Any]:
     """Reassign many sales at once: `tx_ids` (Sales records' batch select) or
@@ -133,16 +168,21 @@ async def reassign_batch(request: Request, payload: dict[str, Any] = Body(...)) 
     employee_id = parse_employee(payload)
     cells = bool(os.environ.get("OI_CELL_MAP"))
     account_id = await _attribution_scope(request, payload, cells)
-    has_ids, has_event = "tx_ids" in payload, "clock_event_id" in payload
-    if has_ids == has_event:
+    has_window = cells and "clock_window" in payload
+    has_ids, has_event = "tx_ids" in payload, "clock_event_id" in payload or has_window
+    if has_ids == has_event or has_window and "clock_event_id" in payload:
         raise HTTPException(status_code=400, detail="send tx_ids or clock_event_id")
     split: set[int] = set()
-    if has_event:
+    if has_event and not has_window:
         await _sweep_callers_agencies()
     async with get_session() as s:
         if has_event:
-            ev = await _own_row(s, ctx, ClockEvent, str(payload["clock_event_id"]), "clock event")
-            shares = (await event_sales(s, [ev], datetime.utcnow()))[ev.id]
+            if has_window:
+                ev, spans = _window_spans(payload["clock_window"], account_id)
+            else:
+                ev = await _own_row(s, ctx, ClockEvent, str(payload["clock_event_id"]), "clock event")
+                spans = None
+            shares = (await event_sales(s, [ev], datetime.utcnow(), spans))[ev.id]
             split = {c.tx_id for c in shares if c.split}
             tx_ids = [tid for tid in dict.fromkeys(c.tx_id for c in shares) if tid not in split]
         else:

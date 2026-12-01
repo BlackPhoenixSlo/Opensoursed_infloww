@@ -1,8 +1,8 @@
 import { describe, expect, it } from "vitest";
 
 import {
-  DEFAULT_LAUNCHER_DOCK, MARGIN, SIZE, TUCK_PAST,
-  initialLauncherState, launcherDockReducer, launcherSpot, parseLauncherDock, snapDock,
+  DEFAULT_ALONG, DEFAULT_LAUNCHER_DOCK, MARGIN, SIZE, TAB_WIDTH, TUCK_PAST,
+  initialLauncherState, launcherClearance, launcherDockReducer, launcherSpot, parseLauncherDock, snapDock,
   type LauncherAction, type LauncherDock, type LauncherState,
 } from "./launcherDockReducer";
 
@@ -104,5 +104,28 @@ describe("parseLauncherDock", () => {
     ["the bottom edge never tucks", '{"edge":"bottom","along":120,"tucked":true}', { edge: "bottom", along: 120, tucked: false }],
   ])("%s", (_, raw, want) => {
     expect(parseLauncherDock(raw)).toEqual(want);
+  });
+});
+
+describe("launcherClearance", () => {
+  const at = (dock: LauncherDock): LauncherState => ({ ...loaded, dock });
+  it.each<[string, LauncherDock, { bottom: number; right: number }]>([
+    ["the default tucked tab on the right", DEFAULT_LAUNCHER_DOCK,
+      { bottom: SIZE + DEFAULT_ALONG + MARGIN, right: TAB_WIDTH + MARGIN }],
+    ["tucked on the left: nothing on the right", { edge: "left", along: 300, tucked: true }, { bottom: SIZE + 300 + MARGIN, right: 0 }],
+    ["the icon on the right side", { edge: "right", along: 100, tucked: false },
+      { bottom: SIZE + 100 + MARGIN, right: SIZE + 2 * MARGIN }],
+    ["the icon on the left side", { edge: "left", along: 100, tucked: false }, { bottom: SIZE + 100 + MARGIN, right: 0 }],
+    ["the icon on the bottom edge, right half", { edge: "bottom", along: VW - SIZE - MARGIN, tucked: false },
+      { bottom: SIZE + 2 * MARGIN, right: SIZE + 2 * MARGIN }],
+    ["the icon on the bottom edge, left half", { edge: "bottom", along: MARGIN, tucked: false },
+      { bottom: SIZE + 2 * MARGIN, right: 0 }],
+  ])("%s", (_n, dock, want) => {
+    expect(launcherClearance(at(dock))).toEqual(want);
+  });
+
+  it("follows the dock, not a drag in progress", () => {
+    const dragged = run(loaded, { type: "dragMove", x: 10, y: 10 });
+    expect(launcherClearance(dragged)).toEqual(launcherClearance(loaded));
   });
 });

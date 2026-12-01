@@ -11,6 +11,8 @@ import tempfile  # noqa: E402
 from contextlib import contextmanager  # noqa: E402
 from datetime import datetime  # noqa: E402
 from pathlib import Path  # noqa: E402
+from types import SimpleNamespace  # noqa: E402
+from unittest.mock import patch  # noqa: E402
 
 import httpx  # noqa: E402
 from fastapi import FastAPI, HTTPException  # noqa: E402
@@ -103,14 +105,14 @@ def _left() -> tuple[list[str], list[str]]:
 
 def case_control_reads_creator_and_platform_from_placement():
     with _env(CONTROL):
-        assert leak_tracker._creator_available(CREATOR, AGENCY)
-        assert leak_tracker._creator_available(FANSLY, AGENCY)
-        assert not leak_tracker._creator_available(UNPLACED, AGENCY)
-        leak_tracker._removing.add((CREATOR, None))
-        try:
-            assert not leak_tracker._creator_available(CREATOR, AGENCY)
-        finally:
-            leak_tracker._removing.discard((CREATOR, None))
+        assert leak_tracker._creator_available(CREATOR, AGENCY, "onlyfans")
+        assert leak_tracker._creator_available(FANSLY, AGENCY, "fansly")
+        assert leak_cells.placed(UNPLACED) is None
+        async def removing():
+            async with leak_tracker.removing_watches(CREATOR):
+                assert not leak_tracker._creator_available(CREATOR, AGENCY, "onlyfans")
+
+        asyncio.run(removing())
         assert leak_tracker.platform_of(FANSLY) == "fansly"
         assert leak_tracker.platform_of(CREATOR) == "onlyfans"
 
@@ -125,7 +127,7 @@ def _control():
             actor_token.configure("acme")
 
 
-def _cell(identity=None, deactivated=(), down=()):
+def _cell(identity=None, deactivated=(), down=(), active=(("fansly", FANSLY), ("onlyfans", CREATOR))):
     def answer(request: httpx.Request):
         host = request.url.host
         if host in down:
@@ -133,9 +135,14 @@ def _cell(identity=None, deactivated=(), down=()):
         if not actor_token.call_ok(request.headers.get("authorization"), leak_cells.AUD):
             return httpx.Response(403)
         if request.url.path == "/fleet/leak-creators":
-            return httpx.Response(200, json={"deactivated": [{"platform": p, "account_id": a} for p, a in deactivated
-                                                             if PLACEMENT_DOC["cells"][PLACEMENT_DOC["accounts"][
-                                                                 f"{p}:{a}"]]["relay"].startswith(host)]})
+            def local_rows(keys):
+                return [{"platform": p, "account_id": a} for p, a in keys
+                        if PLACEMENT_DOC["cells"][PLACEMENT_DOC["accounts"][f"{p}:{a}"]]["relay"].startswith(host)]
+
+            return httpx.Response(200, json={
+                "deactivated": local_rows(deactivated),
+                "active": local_rows(key for key in active if key not in deactivated),
+            })
         return httpx.Response(200, json={"me": identity})
     return answer
 
@@ -163,7 +170,7 @@ def case_control_reads_the_identity_from_the_owning_cell_not_onlyfans():
                 raise AssertionError("a down Cell read as no identity")
             except leak_cells.CellDown:
                 pass
-            assert asyncio.run(leak_tracker.live_or_none(CREATOR, "onlyfans")) is None
+
     finally:
         account_page.of_me = real
 
@@ -171,15 +178,22 @@ def case_control_reads_the_identity_from_the_owning_cell_not_onlyfans():
 def case_control_reads_deactivated_creators_per_cell_and_marks_a_down_cell_unknown():
     keys = {("onlyfans", CREATOR), ("fansly", FANSLY), ("onlyfans", UNPLACED)}
     with _control(), _control_answers(_cell(deactivated=[("onlyfans", CREATOR)])) as seen:
-        assert asyncio.run(leak_tracker._deactivated(keys)) == ({("onlyfans", CREATOR)}, set())
+        assert asyncio.run(leak_tracker._deactivated(keys)) == ({("onlyfans", CREATOR)}, {("onlyfans", UNPLACED)})
         assert sorted(r.url.host for r in seen) == ["10.0.0.2", "10.0.0.3"]
         assert asyncio.run(leak_tracker._is_deactivated("onlyfans", CREATOR)) is True
         assert asyncio.run(leak_tracker._is_deactivated("fansly", FANSLY)) is False
     with _control(), _control_answers(_cell(deactivated=[("onlyfans", CREATOR)], down=("10.0.0.3",))):
-        assert asyncio.run(leak_tracker._deactivated(keys)) == ({("onlyfans", CREATOR)}, {("fansly", FANSLY)})
+        assert asyncio.run(leak_tracker._deactivated(keys)) == ({("onlyfans", CREATOR)}, {("fansly", FANSLY), ("onlyfans", UNPLACED)})
         assert asyncio.run(leak_tracker._is_deactivated("fansly", FANSLY)) is None
     with _control(), _control_answers(_cell(deactivated=[("onlyfans", CREATOR)])):
-        assert asyncio.run(leak_tracker._deactivated({("fansly", CREATOR)})) == (set(), set())
+        assert asyncio.run(leak_tracker._deactivated({("fansly", CREATOR)})) == (set(), {("fansly", CREATOR)})
+
+
+def case_cell_omission_is_unknown():
+    key = ("onlyfans", CREATOR)
+    with _control(), _control_answers(_cell(active=())):
+        assert asyncio.run(leak_tracker._deactivated({key})) == (set(), {key})
+        assert asyncio.run(leak_tracker._is_deactivated(*key)) is None
 
 
 def case_a_down_cell_skips_auto_track_without_a_skip_row():
@@ -189,6 +203,28 @@ def case_a_down_cell_skips_auto_track_without_a_skip_row():
     with _control(), _control_answers(_cell(down=("10.0.0.2",))):
         assert asyncio.run(leak_tracker.ensure_watches(AGENCY, "ltk_" + "c" * 40, [CREATOR])) == 0
     assert CREATOR not in asyncio.run(skips())
+
+
+def case_cell_or_placement_drops_during_auto_enrollment():
+    for placement_drops in (False, True):
+        reads = 0
+
+        def answer(request):
+            nonlocal reads
+            if request.url.path == "/fleet/leak-creators":
+                return _cell()(request)
+            reads += 1
+            if placement_drops:
+                os.environ["OI_CELL_MAP"] = str(_dir / "missing.json")
+            if reads == 1:
+                return _cell({"username": "mira"})(request)
+            return httpx.ConnectError("Cell dropped")
+
+        before = _left()
+        with _control(), _control_answers(answer):
+            assert asyncio.run(leak_tracker.ensure_watches(AGENCY, "ltk_" + "c" * 40, [CREATOR])) == 0
+            assert reads == (1 if placement_drops else 2)
+        assert _left() == before
 
 
 def _data_cell():
@@ -220,11 +256,23 @@ def case_data_cell_answers_only_control_and_only_for_its_creators():
                 assert c.get(f"/fleet/leak-creators/{CREATOR}?platform=onlyfans", headers=h).status_code == 403
             asyncio.run(mark(True))
             r = c.get("/fleet/leak-creators", headers=token)
-            assert r.json() == {"deactivated": [{"platform": "onlyfans", "account_id": CREATOR}]}, r.text
+            assert r.json() == {"deactivated": [{"platform": "onlyfans", "account_id": CREATOR}], "active": []}, r.text
             asyncio.run(mark(False))
-            assert c.get("/fleet/leak-creators", headers=token).json() == {"deactivated": []}
+            assert c.get("/fleet/leak-creators", headers=token).json() == {
+                "deactivated": [], "active": [{"platform": "onlyfans", "account_id": CREATOR}],
+            }
             r = c.get(f"/fleet/leak-creators/{CREATOR}?platform=onlyfans", headers=token)
             assert r.json() == {"me": {"username": "MiaVale", "name": "Mia"}}, r.text
+
+            async def removing():
+                async with leak_tracker.removing_watches(CREATOR):
+                    assert c.get(f"/fleet/leak-creators/{CREATOR}?platform=onlyfans", headers=token).json() == {"me": None}
+                    assert c.get("/fleet/leak-creators", headers=token).json() == {
+                        "deactivated": [{"platform": "onlyfans", "account_id": CREATOR}], "active": [],
+                    }
+
+            with _control_answers(200):
+                asyncio.run(removing())
             assert c.get(f"/fleet/leak-creators/{CREATOR}?platform=fansly", headers=token).status_code == 409
             assert c.get(f"/fleet/leak-creators/{FANSLY}?platform=fansly", headers=token).status_code == 409
     finally:
@@ -240,6 +288,45 @@ def _drop(token: str | None, account: str = CREATOR, platform: str = "onlyfans")
                                 headers=headers)
 
 
+def case_watch_requests_need_live_verification():
+    import leak_tracker_api as api
+
+    app = FastAPI()
+    app.include_router(api.router)
+    actor = SimpleNamespace(kind="user", id=AGENCY, username="owner")
+    gate = SimpleNamespace(ctx=SimpleNamespace(agency_user_id=AGENCY), key="test", can_write=True)
+    path = f"/admin/leaks/watches/{CREATOR}"
+    with _control(), _control_answers(_cell(down=("10.0.0.2",))), \
+            patch.object(leak_tracker, "require_gates", return_value=gate), \
+            patch.object(api, "_creators", return_value={CREATOR: "Creator"}), \
+            patch.object(api, "current_actor", return_value=actor):
+        client = TestClient(app)
+        before = _left()
+        placement = leak_cells.cell_mode.read_placement()
+        for method, kwargs in (("GET", {}), ("PUT", {"json": {"username": "mira", "verified": True}})):
+            r = client.request(method, path, **kwargs)
+            assert (r.status_code, r.json()) == (503, {"detail": {"error": "cell_unavailable"}}), r.text
+            for reads in range(3):
+                with patch.object(leak_cells.cell_mode, "read_placement",
+                                  side_effect=[placement] * reads + [OSError("down")]):
+                    r = client.request(method, path, **kwargs)
+                assert (r.status_code, r.json()) == (503, {"detail": {"error": "placement_unavailable"}}), r.text
+            with patch.object(leak_cells.cell_mode, "read_placement", return_value={"accounts": {}}):
+                r = client.request(method, path, **kwargs)
+            assert (r.status_code, r.json()) == (404, {"detail": "Not Found"}), r.text
+        assert _left() == before
+
+
+def case_unreadable_placement_refuses_platform_guess():
+    with _env({**CONTROL, "OI_CELL_MAP": str(_dir / "missing.json")}):
+        try:
+            leak_tracker.platform_of(FANSLY)
+        except leak_cells.PlacementDown as e:
+            assert e.error == "placement_unavailable"
+        else:
+            assert False, "Placement outage permitted platform guess"
+
+
 def case_control_drops_only_for_the_cell_that_holds_the_creator():
     with _env(CONTROL):
         _watch()
@@ -253,6 +340,7 @@ def case_control_drops_only_for_the_cell_that_holds_the_creator():
         r = _drop(KEYS["s02"])
         assert (r.status_code, r.json()) == (200, {"dropped": True}), r.text
         assert _left() == ([], ["w-cells"])
+        assert not leak_tracker._creator_available(CREATOR, AGENCY, "onlyfans")
     with _env({**CONTROL, "OI_CELL_MAP": str(_dir / "missing.json")}):
         assert _drop(KEYS["s02"]).status_code == 503
 
@@ -285,7 +373,7 @@ def case_data_cell_removal_stops_when_control_does_not_drop():
             except HTTPException as e:
                 assert e.status_code == want, (answer, e.status_code, e.detail)
             assert ran == [], answer
-            assert (CREATOR, None) not in leak_tracker._removing
+            assert not leak_tracker.removing(CREATOR)
 
 
 def case_env_unset_removal_calls_nobody():

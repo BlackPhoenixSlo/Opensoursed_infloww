@@ -30,6 +30,7 @@ export interface AccountMeta {
   created_at?: string | null;
   last_used_at?: string | null;
   has_session?: boolean;
+  in_reports?: boolean | null;
   // Set while the OF session is flagged dead: every automation is paused until re-captured; absent/null = healthy.
   session_dead_at?: string | null;
   session_dead_reason?: string | null;

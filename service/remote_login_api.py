@@ -7,8 +7,10 @@ from typing import Any
 from fastapi import APIRouter, Body, HTTPException, Request
 from pydantic import BaseModel, Field, StrictStr
 
+import accounts
 import auth
 import cell_mode
+import chatters
 import login_paste
 import login_queue
 import platforms
@@ -85,15 +87,14 @@ def _require_playwright() -> None:
             "Browserbase login needs the playwright Python package on the relay"))
 
 
-def _admit_relink(platform: str, expected: str | None, named: str | None) -> str:
-    import creator_reservations
-    if expected and named and expected != named:
-        raise cell_mode.refusal(400, "account_conflict", accounts=sorted({expected, named}))
-    aid = expected or named
+def _require_account_grant(aid: str | None, *, in_cells: bool) -> None:
     if not aid:
-        raise cell_mode.refusal(400, "account_required", why="new Creators join a Cell through ticket 141")
-    creator_reservations.admit(aid, platform)
-    return aid
+        return
+    actor = auth.get_request_user() or chatters.get_request_chatter()
+    if actor is None or aid in actor.account_ids:
+        return
+    if in_cells or accounts.is_account(aid):
+        raise HTTPException(status_code=403, detail="not your account")
 
 
 @router.post("/admin/login/remote/start")
@@ -106,7 +107,17 @@ def remote_login_start(request: Request, body: _StartBody = Body(...)) -> dict[s
     platform = _login_platform(body.platform)
     expected = body.expected_account_id
     if os.environ.get("OI_CELL_MAP"):
-        expected = _admit_relink(platform, expected, request.headers.get("x-account-id"))
+        import creator_reservations
+        named = request.headers.get("x-account-id")
+        if expected and named and expected != named:
+            raise cell_mode.refusal(400, "account_conflict", accounts=sorted({expected, named}))
+        expected = expected or named
+        if not expected:
+            raise cell_mode.refusal(400, "account_required", why="new Creators join a Cell through ticket 141")
+        _require_account_grant(expected, in_cells=True)
+        creator_reservations.admit(expected, platform)
+    else:
+        _require_account_grant(expected, in_cells=False)
     if body.backend == remote_login.BACKEND_BROWSERBASE:
         _require_playwright()
 

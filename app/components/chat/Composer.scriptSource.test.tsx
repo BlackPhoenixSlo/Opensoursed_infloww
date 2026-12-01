@@ -100,11 +100,14 @@ describe("the Composer's script source slot", () => {
     expect(source.markSent).toHaveBeenCalledWith("SRC1", 1);
   });
 
-  it("the Scripts picker lists the current source script first under its label and hides the others", async () => {
+  it("the Scripts picker opens on the current source script under its label and hides the others", async () => {
     await mount();
     fireEvent.click(screen.getByTitle("Insert saved template"));
     await screen.findByText("SRC1 · source script");
+    expect(screen.getByRole("tab", { name: "Sequence" })).toHaveAttribute("aria-selected", "true");
     expect(screen.queryByText("other source line")).toBeNull();
+    fireEvent.click(screen.getByRole("tab", { name: "Tag" }));
     expect(screen.getByText("promo one")).toBeTruthy();
+    expect(screen.queryByText("other source line")).toBeNull();
   });
 });

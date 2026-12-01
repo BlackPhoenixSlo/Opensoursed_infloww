@@ -1,0 +1,276 @@
+import { describe, expect, it } from "vitest";
+
+import { ALL, UNCATEGORIZED } from "@/components/growth/scriptsPageState";
+import type { SavedReply, SavedReplySequenceMeta } from "@/lib/relay";
+import {
+  cardName, INITIAL, paneEntry, paneRows, paneView, runningSequence, scriptsPopoverReducer, slashRows, slashSheet, sourceVisible,
+  type Action, type PopoverItem, type PopoverState, type SlashTab,
+} from "./scriptsPopoverState";
+import { fromLocal, type PickedTemplate } from "./TemplatePicker";
+
+const run = (actions: Action[], from: PopoverState = INITIAL) => actions.reduce(scriptsPopoverReducer, from);
+
+function reply(id: number, text: string, over: Partial<SavedReply> = {}): PopoverItem {
+  const r: SavedReply = {
+    id, account_id: "acc", title: null, text, price: 0, locked_text: false, media: [],
+    script_id: null, script_step: null, ...over,
+  };
+  return { pick: fromLocal(r), reply: r };
+}
+const welcome: PopoverItem = {
+  pick: {
+    source: "of", text: "hi new fan", displayText: "hi new fan", mediaCount: 0, price: 0, lockedText: false,
+    isWelcome: true, media: [], previews: [], taggedUsers: [],
+  } satisfies PickedTemplate,
+  reply: null,
+};
+
+const ITEMS: PopoverItem[] = [
+  welcome,
+  reply(1, "plain hello"),
+  reply(2, "vip promo", { title: "Promo", tags: ["VIP"] }),
+  reply(3, "second step", { title: "S2", script_id: "Seq", script_step: 2, tags: ["VIP", "Late"] }),
+  reply(4, "first step", { title: "S1", script_id: "Seq", script_step: 1 }),
+  reply(5, "other run", { script_id: "Other", script_step: 1 }),
+  reply(6, "fm line", { script_id: "FM12", script_step: 1 }),
+  reply(7, "fm next", { script_id: "FM13", script_step: 1 }),
+];
+const SEQS = ["Other", "Seq"];
+const texts = (rows: readonly PopoverItem[]) => rows.map((i) => i.pick.text);
+const SOURCE = { owns: (id: string | null | undefined) => /^FM\d+$/.test(id ?? ""), searchPrefix: "fm" };
+
+describe("scriptsPopoverReducer", () => {
+  it.each<[string, Action[], Partial<PopoverState>]>([
+    ["starts on Tag, All scripts, Expanded on, Script slash tab", [], {
+      tab: "tag", sel: { tag: ALL, sequence: null }, q: "", expanded: true, slashTab: "script",
+    }],
+    ["open with a running Sequence lands on it", [{ type: "open", runningSequence: "Seq" }],
+      { tab: "sequence", sel: { tag: ALL, sequence: "Seq" } }],
+    ["open with none keeps tab and selection", [
+      { type: "tab", tab: "tag" }, { type: "select", kind: "tag", id: "VIP" }, { type: "open", runningSequence: null },
+    ], { tab: "tag", sel: { tag: "VIP", sequence: null } }],
+    ["tab keeps both selections", [
+      { type: "select", kind: "tag", id: "VIP" }, { type: "select", kind: "sequence", id: "Seq" }, { type: "tab", tab: "sequence" },
+    ], { tab: "sequence", sel: { tag: "VIP", sequence: "Seq" } }],
+    ["select keeps the other tab's selection", [
+      { type: "select", kind: "sequence", id: "Seq" }, { type: "select", kind: "tag", id: "Late" },
+    ], { sel: { tag: "Late", sequence: "Seq" } }],
+    ["close clears q and resets the slash tab; tab, selection and Expanded survive", [
+      { type: "tab", tab: "sequence" }, { type: "select", kind: "sequence", id: "Seq" }, { type: "expanded" },
+      { type: "q", q: "promo" }, { type: "slashTab", tab: "sequence" }, { type: "close" },
+    ], { tab: "sequence", sel: { tag: ALL, sequence: "Seq" }, q: "", expanded: false, slashTab: "script" }],
+    ["expanded toggles", [{ type: "expanded" }, { type: "expanded" }], { expanded: true }],
+  ])("%s", (_name, actions, want) => {
+    expect(run(actions)).toMatchObject(want);
+  });
+
+  it("a close with nothing to clear keeps the same state object", () => {
+    expect(scriptsPopoverReducer(INITIAL, { type: "close" })).toBe(INITIAL);
+  });
+});
+
+describe("runningSequence", () => {
+  it.each<[string, string | null, string | null, string | null]>([
+    ["pinned before active", "Seq", "Other", "Seq"],
+    ["active when nothing is pinned", null, "Other", "Other"],
+    ["active when the pinned one is not listed", "Gone", "Other", "Other"],
+    ["none when neither is listed", "Gone", "Lost", null],
+    ["none when both are null", null, null, null],
+  ])("%s", (_name, pinned, active, want) => {
+    expect(runningSequence(ITEMS, pinned, active)).toBe(want);
+  });
+});
+
+describe("paneEntry", () => {
+  it.each<[string, PopoverState, string | null]>([
+    ["a listed tag", run([{ type: "select", kind: "tag", id: "VIP" }]), "VIP"],
+    ["a stale tag reads as All scripts", run([{ type: "select", kind: "tag", id: "Gone" }]), ALL],
+    ["Uncategorized", run([{ type: "select", kind: "tag", id: UNCATEGORIZED }]), UNCATEGORIZED],
+    ["a listed Sequence", run([{ type: "open", runningSequence: "Seq" }]), "Seq"],
+    ["a stale Sequence reads as the first one", run([{ type: "open", runningSequence: "Gone" }]), "Other"],
+    ["no Sequence picked reads as the first one", run([{ type: "tab", tab: "sequence" }]), "Other"],
+  ])("%s", (_name, state, want) => {
+    expect(paneEntry(ITEMS, SEQS, state)).toBe(want);
+  });
+
+  it("is null on the Sequence tab when no Sequence is listed", () => {
+    expect(paneEntry(ITEMS, [], run([{ type: "tab", tab: "sequence" }]))).toBeNull();
+  });
+
+  it("a stale selection is read, not stored", () => {
+    const s = run([{ type: "select", kind: "tag", id: "Gone" }]);
+    paneView(ITEMS, new Map(), s);
+    expect(s.sel.tag).toBe("Gone");
+  });
+});
+
+describe("paneRows", () => {
+  const visible = sourceVisible(ITEMS, "", null, SOURCE);
+  it.each<[string, Action[], string[]]>([
+    ["All scripts: the welcome template first, then every Script", [],
+      ["hi new fan", "plain hello", "vip promo", "second step", "first step", "other run"]],
+    ["a tag: its Scripts only", [{ type: "select", kind: "tag", id: "VIP" }], ["vip promo", "second step"]],
+    ["Uncategorized: Scripts with no tag, never the welcome template", [{ type: "select", kind: "tag", id: UNCATEGORIZED }],
+      ["plain hello", "first step", "other run"]],
+    ["a stale tag shows All scripts", [{ type: "select", kind: "tag", id: "Gone" }],
+      ["hi new fan", "plain hello", "vip promo", "second step", "first step", "other run"]],
+    ["a Sequence: its Scripts by stored step", [{ type: "open", runningSequence: "Seq" }], ["first step", "second step"]],
+    ["a stale Sequence shows the first one", [{ type: "tab", tab: "sequence" }, { type: "select", kind: "sequence", id: "Gone" }],
+      ["other run"]],
+    ["q matches the title", [{ type: "q", q: "promo" }], ["vip promo"]],
+    ["q matches the text, trimmed and any case", [{ type: "q", q: "  PLAIN " }], ["plain hello"]],
+    ["q matches the Sequence name", [{ type: "q", q: "seq" }], ["second step", "first step"]],
+    ["q filters within the open entry only", [{ type: "select", kind: "tag", id: "VIP" }, { type: "q", q: "step" }],
+      ["second step"]],
+  ])("%s", (_name, actions, want) => {
+    const s = run(actions);
+    expect(texts(paneRows(visible, paneEntry(visible, SEQS, s), s))).toEqual(want);
+  });
+});
+
+describe("paneRows step labels", () => {
+  const RUN: PopoverItem[] = [
+    reply(10, "four", { script_id: "Run", script_step: 4 }),
+    reply(11, "two b", { script_id: "Run", script_step: 2 }),
+    reply(12, "one", { script_id: "Run", script_step: 1 }),
+    reply(13, "two a", { script_id: "Run", script_step: 2 }),
+    reply(14, "twelve", { script_id: "Run", script_step: 12 }),
+    reply(16, "unnumbered", { script_id: "Run", script_step: null }),
+    reply(17, "zero", { script_id: "Run", script_step: 0 }),
+    reply(15, "elsewhere", { script_id: "Else", script_step: 1 }),
+  ];
+  const labels = (q = "") =>
+    paneRows(RUN, "Run", run([{ type: "open", runningSequence: "Run" }, { type: "q", q }]))
+      .map((r) => [r.pick.text, r.label]);
+
+  it("zero-pads the stored steps, numbers Options in id order and keeps gaps", () => {
+    expect(labels()).toEqual([
+      ["zero", "00"], ["one", "01"], ["two b", "02.1"], ["two a", "02.2"], ["four", "04"], ["twelve", "12"], ["unnumbered", "–"],
+    ]);
+  });
+
+  it("a search keeps each card's stored label", () => {
+    expect(labels("two a")).toEqual([["two a", "02.2"]]);
+  });
+
+  it("Tag-tab cards carry no step label", () => {
+    expect(paneRows(RUN, ALL, INITIAL).map((r) => r.label)).toEqual(RUN.map(() => undefined));
+  });
+});
+
+describe("paneView", () => {
+  const visible = sourceVisible(ITEMS, "", null, SOURCE);
+  const meta = (name: string, position: number): SavedReplySequenceMeta =>
+    ({ name, position, created_by: null, description: null, created_at: null, updated_at: null });
+  const SEQ_FIRST = new Map([["Seq", meta("Seq", 0)], ["Other", meta("Other", 1)]]);
+  it.each<[string, readonly PopoverItem[], ReadonlyMap<string, SavedReplySequenceMeta>, Action[], string | null, string | null, string[], string[]]>([
+    ["Tag tab: All scripts and every Script", visible, new Map(), [], null, ALL, ["Other", "Seq"],
+      ["hi new fan", "plain hello", "vip promo", "second step", "first step", "other run"]],
+    ["a stale tag reads and lists as All scripts", visible, new Map(), [{ type: "select", kind: "tag", id: "Gone" }], null, ALL,
+      ["Other", "Seq"], ["hi new fan", "plain hello", "vip promo", "second step", "first step", "other run"]],
+    ["Sequence tab with no pick opens the first Sequence in name order", visible, new Map(), [{ type: "tab", tab: "sequence" }],
+      null, "Other", ["Other", "Seq"], ["other run"]],
+    ["Sequence tab with no pick follows the Custom order", visible, SEQ_FIRST, [{ type: "tab", tab: "sequence" }],
+      null, "Seq", ["Seq", "Other"], ["first step", "second step"]],
+    ["a slash query lists slash rows, never the pane", visible, SEQ_FIRST,
+      [{ type: "select", kind: "tag", id: "VIP" }, { type: "slashTab", tab: "sequence" }], "", "VIP", ["Seq", "Other"],
+      ["first step", "second step", "other run"]],
+    ["an empty pool on the Sequence tab: no entries, no entry, no rows", [], SEQ_FIRST, [{ type: "tab", tab: "sequence" }],
+      null, null, [], []],
+  ])("%s", (_name, pool, metas, actions, slash, entry, sequences, rows) => {
+    const view = paneView(pool, metas, run(actions), slash);
+    expect(view.entry).toBe(entry);
+    expect(view.entries.sequence.map((e) => e.id)).toEqual(sequences);
+    expect(texts(view.rows)).toEqual(rows);
+  });
+});
+
+describe("slashRows", () => {
+  const visible = sourceVisible(ITEMS, "", null, SOURCE);
+  const shown = (q: string, tab: SlashTab, items: readonly PopoverItem[] = visible) =>
+    slashRows(items, SEQS, q, tab).map((r) => [r.sequence, r.label ?? null, r.pick.text]);
+
+  it.each<[string, string, SlashTab, Array<[string | null, string | null, string]>]>([
+    ['Script: "/" alone lists every Script, the welcome template first', "", "script", [
+      [null, null, "hi new fan"], [null, null, "plain hello"], [null, null, "vip promo"], [null, null, "second step"],
+      [null, null, "first step"], [null, null, "other run"],
+    ]],
+    ["Script: a keyword matches title, text and Sequence name", "step", "script",
+      [[null, null, "second step"], [null, null, "first step"]]],
+    ["Script: the welcome template leads a match", "n", "script",
+      [[null, null, "hi new fan"], [null, null, "plain hello"], [null, null, "second step"], [null, null, "other run"]]],
+    ['Sequence: "/" alone lists every Sequence in order with its steps', "", "sequence",
+      [["Other", "01", "other run"], ["Seq", "01", "first step"], ["Seq", "02", "second step"]]],
+    ["Sequence: a matching name lists its whole run, trimmed and any case", " SEQ ", "sequence",
+      [["Seq", "01", "first step"], ["Seq", "02", "second step"]]],
+    ["Sequence: a Sequence name matches", "other", "sequence", [["Other", "01", "other run"]]],
+    ["Sequence: a step's text alone matches no Sequence", "second", "sequence", []],
+    ["Sequence: no match lists nothing", "promo", "sequence", []],
+    ["All: Scripts first, then the Sequences whose name matches", "seq", "all", [
+      [null, null, "second step"], [null, null, "first step"], ["Seq", "01", "first step"], ["Seq", "02", "second step"],
+    ]],
+  ])("%s", (_name, q, tab, want) => {
+    expect(shown(q, tab)).toEqual(want);
+  });
+
+  it("the welcome template comes first wherever the list holds it", () => {
+    const late = [...visible.slice(1), visible[0]];
+    expect(shown("", "script", late)[0]).toEqual([null, null, "hi new fan"]);
+    expect(shown("", "all", late)[0]).toEqual([null, null, "hi new fan"]);
+  });
+
+  it("finds one Sequence among thousands", () => {
+    const many = Array.from({ length: 3000 }, (_, i) => reply(100 + i, `line ${i}`, { script_id: `s${i}x`, script_step: 1 }));
+    const rows = slashRows(many, many.map((i) => i.pick.scriptId!), "s2999x", "sequence");
+    expect(rows.map((r) => [r.sequence, r.label, r.pick.text])).toEqual([["s2999x", "01", "line 2999"]]);
+  });
+
+  it("lists only what the source-script filter let through", () => {
+    expect(shown("fm", "all", visible)).toEqual([]);
+    expect(shown("fm", "script", sourceVisible(ITEMS, "fm", null, SOURCE)).map(([, , t]) => t)).toEqual(["fm line", "fm next"]);
+  });
+});
+
+describe("slashSheet", () => {
+  it.each<[string, number, { top: number; height: number }, { top: number; maxHeight: number }]>([
+    ["ends at the Composer's top, at most 80% of the visible height", 735, { top: 0, height: 844 }, { top: 735, maxHeight: 675.2 }],
+    ["a Composer high on screen caps the height at the space above it", 300, { top: 0, height: 844 }, { top: 300, maxHeight: 300 }],
+    ["a Composer below the visible area: ends at the visible bottom", 900, { top: 200, height: 400 }, { top: 600, maxHeight: 320 }],
+    ["a soft keyboard shifts the visible area: measured from its top", 500, { top: 200, height: 400 }, { top: 500, maxHeight: 300 }],
+    ["a Composer above the visible area: the plain bottom sheet, never zero height", 100, { top: 200, height: 400 },
+      { top: 600, maxHeight: 320 }],
+    ["an unmeasured Composer (top 0): the plain bottom sheet", 0, { top: 0, height: 844 }, { top: 844, maxHeight: 675.2 }],
+  ])("%s", (_name, composerTop, view, want) => {
+    expect(slashSheet(composerTop, view)).toEqual(want);
+  });
+});
+
+describe("cardName", () => {
+  const long = "x".repeat(90);
+  it.each<[string, Partial<SavedReply>, string, string]>([
+    ["the title", { title: "Opener" }, "hey there", "Opener"],
+    ["a blank title falls back to the text's first line", { title: "  " }, "  hey there \nsecond line", "hey there"],
+    ["no title falls back to the text", {}, "hey there", "hey there"],
+    ["a long lead is cut at 80 characters", {}, long, `${"x".repeat(79)}…`],
+  ])("%s", (_name, over, text, want) => {
+    expect(cardName(reply(1, text, over).pick)).toBe(want);
+  });
+});
+
+describe("sourceVisible", () => {
+  it.each<[string, string, string | null, string[]]>([
+    ["source Scripts hidden by default", "", null, []],
+    ["the pinned one is listed", "", "FM12", ["fm line"]],
+    ["a search with the source prefix lists them all", "fm1", null, ["fm line", "fm next"]],
+    ["the prefix is matched trimmed and in any case", " FM", null, ["fm line", "fm next"]],
+    ["a search without the prefix keeps them hidden", "line", null, []],
+  ])("%s", (_name, q, pinned, want) => {
+    const shown = sourceVisible(ITEMS, q, pinned, SOURCE);
+    expect(texts(shown.filter((i) => SOURCE.owns(i.pick.scriptId)))).toEqual(want);
+    expect(shown.filter((i) => !SOURCE.owns(i.pick.scriptId))).toHaveLength(6);
+  });
+
+  it("with no source plugin every Script is listed", () => {
+    expect(sourceVisible(ITEMS, "", null, null)).toBe(ITEMS);
+  });
+});

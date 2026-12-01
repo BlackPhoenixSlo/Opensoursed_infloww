@@ -5,7 +5,7 @@ import { PRICE_NOTE } from "@/lib/sendGuards";
 
 import {
   EMPTY_DRAFT, FAILED_UPLOAD_NOTE, afterRefusedSchedule, type LiveDraft, buildSendArgs, canSend, composerDraft, composerView,
-  effectivePreviewCount, isEmptyDraft, isScheduling, richText, sendBlockedReason, sentReplyId,
+  effectivePreviewCount, isEmptyDraft, isScheduling, quickScriptInsertReason, richText, sendBlockedReason, sentReplyId,
   type ComposerDraft, type DraftAction, type SendCtx, type ViewCtx,
 } from "./composerDraft";
 import type { PickedTemplate } from "./TemplatePicker";
@@ -69,6 +69,9 @@ describe("composerDraft", () => {
     ["sent empties everything, the Script step too; \"Aa\" stays on", FULL, [{ type: "sent" }],
       { ...EMPTY_DRAFT, mode: { toolbar: true, rich: true } }],
     ["restore is the snapshot", draft({ price: "3" }), [{ type: "restore", snapshot: FULL }], FULL],
+    ["restore clears pending Script sends", EMPTY_DRAFT,
+      [{ type: "restore", snapshot: { ...FULL, pendingScriptSend: { accountId: "creator", fanId: "fan" } } }],
+      { ...FULL, pendingScriptSend: null }],
   ])("%s", (_name, start, actions, want) => {
     expect(run(start, ...actions)).toEqual({ ...start, ...want });
   });
@@ -86,6 +89,18 @@ describe("composerDraft", () => {
   });
 
   describe("pickTemplate", () => {
+    const recipient = { accountId: "creator", fanId: "fan" };
+
+    it.each([
+      ["insert", undefined, false, null],
+      ["double-click", recipient, false, recipient],
+      ["consumed double-click", recipient, true, null],
+    ] as const)("%s records only unconsumed send intent", (_name, sendTo, consume, expected) => {
+      const picked = run(FULL, { type: "pickTemplate", t: tpl({}), allowRich: false, sendTo });
+      const next = consume ? run(picked, { type: "consumeScriptSend" }) : picked;
+      expect(next.pendingScriptSend).toBe(expected);
+    });
+
     it("a paid template replaces media, price, lock, previews and GIF; its tags join", () => {
       const s = run(FULL, {
         type: "pickTemplate",
@@ -190,9 +205,11 @@ describe("buildSendArgs", () => {
       { text: "hey", taggedUsers: [1, 2], giphyId: "a" }],
     ["schedule ahead", { scheduleOpen: true, scheduleAt: LATER }, {},
       { text: "hey", scheduledAt: new Date(LATER).toISOString() }],
-    ["schedule past sends now", { scheduleOpen: true, scheduleAt: EARLIER }, {}, { text: "hey" }],
+    ["schedule past keeps its time (isExpired refuses it)", { scheduleOpen: true, scheduleAt: EARLIER }, {},
+      { text: "hey", scheduledAt: new Date(EARLIER).toISOString() }],
     ["schedule closed ignores the time", { scheduleAt: LATER }, {}, { text: "hey" }],
-    ["schedule garbage sends now", { scheduleOpen: true, scheduleAt: "garbage" }, {}, { text: "hey" }],
+    ["schedule garbage stays scheduled (isExpired refuses it)", { scheduleOpen: true, scheduleAt: "garbage" }, {},
+      { text: "hey", scheduledAt: "garbage" }],
     ["Timed delay wins over the schedule", { scheduleOpen: true, scheduleAt: LATER }, { delayMinutes: 5 },
       { text: "hey", scheduledAt: new Date(NOW + 5 * 60_000).toISOString() }],
   ])("%s", (_name, over, opts, want) => {
@@ -315,9 +332,21 @@ describe("afterRefusedSchedule", () => {
   it("only what `sent` leaves is empty: every draft field counts", () => {
     expect(isEmptyDraft(run(FULL, { type: "sent" }))).toBe(true);
     expect(isEmptyDraft(run(FULL, { type: "clear" }))).toBe(true);
-    for (const k of (Object.keys(EMPTY_DRAFT) as (keyof ComposerDraft)[]).filter((k) => k !== "mode")) {
+    for (const k of (Object.keys(EMPTY_DRAFT) as (keyof ComposerDraft)[]).filter((k) => k !== "mode" && k !== "pendingScriptSend")) {
       expect(FULL[k], k).not.toEqual(EMPTY_DRAFT[k]);
       expect(isEmptyDraft({ ...EMPTY_DRAFT, [k]: FULL[k] }), k).toBe(false);
     }
+  });
+});
+
+describe("quickScriptInsertReason", () => {
+  it.each([
+    { vaultMedia: true, historyLoaded: false, sensitive: false, expected: "Purchase history not loaded" },
+    { vaultMedia: true, historyLoaded: true, sensitive: false, expected: null },
+    { vaultMedia: false, historyLoaded: false, sensitive: false, expected: null },
+    { vaultMedia: false, historyLoaded: true, sensitive: true, expected: "Sensitive words" },
+    { vaultMedia: true, historyLoaded: false, sensitive: true, expected: "Sensitive words" },
+  ])("returns $expected with vault media $vaultMedia, history loaded $historyLoaded, sensitive $sensitive", ({ expected, ...input }) => {
+    expect(quickScriptInsertReason(input)).toBe(expected);
   });
 });

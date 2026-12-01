@@ -87,10 +87,19 @@ export function buildResolvePayload(r: OpRow, outcome: Outcome): { op_id: string
   return { op_id: r.op_id, updated_at: r.updated_at, outcome };
 }
 
+export const OP_LINK = {
+  queue: { href: () => "/growth/smart-messages", label: "Open queue", what: () => "this queued send", sentNote: "" },
+  post: { href: () => "/growth/auto-post", label: "Open posts", what: () => "this feed post",
+    sentNote: " If this post had an auto-delete time, delete it manually." },
+  chat: { href: (accountId: string, fanId: string) => `/messages-pro/${encodeURIComponent(accountId)}/${encodeURIComponent(fanId)}`,
+    label: "Open chat", what: (fanId: string) => `this send to fan ${fanId}`, sentNote: "" },
+};
+
 export function resolveQuestion(r: OpRow, outcome: Outcome): string {
-  const what = r.link === "queue" ? "this queued send" : r.link === "post" ? "this feed post" : `this send to fan ${r.fan_id}`;
+  const link = OP_LINK[r.link];
+  const what = link.what(r.fan_id);
   return outcome === "was_sent"
-    ? `Mark ${what} as sent?\n\nOnly do this if you checked and it went out.`
+    ? `Mark ${what} as sent?\n\nOnly do this if you checked and it went out.${link.sentNote}`
     : `Mark ${what} as not sent?\n\nThis releases the hold and allows the same send to be tried again.`;
 }
 

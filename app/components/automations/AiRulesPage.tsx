@@ -2,7 +2,7 @@
 
 import { useEffect, useMemo, useReducer, useRef } from "react";
 import { PageFrame } from "@/components/shell/PageFrame";
-import { controlCell } from "@/lib/cellStats";
+import { controlCell } from "@/lib/cellMap";
 import { relay } from "@/lib/relay";
 import { cn } from "@/lib/utils";
 import { layout } from "./aiRulesLayout";

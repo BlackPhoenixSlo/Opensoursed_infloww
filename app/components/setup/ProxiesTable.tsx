@@ -5,10 +5,9 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Loader2, Plus } from "lucide-react";
 import { useEffect, useState } from "react";
 
-import { mergeProxies } from "@/lib/cellMerges";
-import { acrossCells } from "@/lib/cellStats";
-import { relay, type ProxyMeta, type AccountMeta } from "@/lib/relay";
-import { controlCell } from "@/lib/cellMap";
+import { cellMode } from "@/lib/cellFlag";
+import { PROXY_TARGET_REQUIRED, cellRowKey, proxyTarget, readProxies, type CellAccount, type CellProxy } from "./proxyApi";
+import { relay, type ProxyMeta } from "@/lib/relay";
 import { EXTRA_LABEL } from "@/lib/openinflowwwwExtras";
 import { EmptyState, IfButton, IfModal, InflowwPageHeader } from "@/components/ui/infloww";
 import AddProxyModal, {
@@ -22,12 +21,12 @@ import CellDownNote from "@/components/cells/CellDownNote";
 
 interface ProxiesResp {
   proxies: Array<
-    ProxyMeta & {
+    CellProxy & {
       assigned_accounts?: Array<{ id: string; nickname?: string | null; color?: string | null }>;
       assigned_account?: { id: string; nickname?: string | null } | null;
     }
   >;
-  accounts: AccountMeta[];
+  accounts: CellAccount[];
 }
 
 const PAGE_SIZES = [10, 20, 50, 100] as const;
@@ -45,11 +44,11 @@ export default function ProxiesTable() {
   const qc = useQueryClient();
   const [addOpen, setAddOpen] = useState(false);
   const [toast, setToast] = useState<{ ok: boolean; text: string } | null>(null);
-  const [deleting, setDeleting] = useState<string | null>(null);
+  const [deleting, setDeleting] = useState<CellProxy | null>(null);
 
   const proxiesQ = useQuery<ProxiesResp>({
     queryKey: ["proxies"],
-    queryFn: () => acrossCells<ProxiesResp>("/admin/proxies", mergeProxies, undefined, { exclude: true }),
+    queryFn: () => readProxies<ProxiesResp>({ exclude: true }),
     staleTime: 60_000,
     retry: (n, err) => !isRefused(err) && n < 3,
   });
@@ -59,7 +58,7 @@ export default function ProxiesTable() {
 
   const assignM = useMutation({
     mutationFn: ({ label, account_id }: { label: string; account_id: string }) =>
-      relay.post<unknown>("/admin/proxies/assign", { label, account_id }, { cellAccountId: account_id }),
+      relay.post<unknown>("/admin/proxies/assign", { label, account_id }, proxyTarget(account_id)),
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ["proxies"] });
       qc.invalidateQueries({ queryKey: ["accounts"] });
@@ -68,7 +67,7 @@ export default function ProxiesTable() {
 
   const unbindM = useMutation({
     mutationFn: ({ label, account_id }: { label: string; account_id: string }) =>
-      relay.post<unknown>(`/admin/proxies/${encodeURIComponent(label)}/unbind`, { account_id }, { cellAccountId: account_id }),
+      relay.post<unknown>(`/admin/proxies/${encodeURIComponent(label)}/unbind`, { account_id }, proxyTarget(account_id)),
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ["proxies"] });
       qc.invalidateQueries({ queryKey: ["accounts"] });
@@ -76,21 +75,21 @@ export default function ProxiesTable() {
   });
 
   const testM = useMutation({
-    mutationFn: async (label: string) =>
+    mutationFn: (proxy: CellProxy) =>
       relay.post<TestResult>(
-        `/admin/proxies/${encodeURIComponent(label)}/test`, undefined, { cellId: await controlCell() },
+        `/admin/proxies/${encodeURIComponent(proxy.label)}/test`, undefined, proxyTarget(undefined, proxy.cell),
       ),
   });
 
   const createM = useMutation({
     mutationFn: async (body: { label: string } & Record<string, unknown>) => {
       // The Relay probes only a registered label: register, test, and unregister again when the check fails.
-      const cellId = await controlCell();
-      await relay.post<{ ok: boolean; proxy: ProxyMeta }>("/admin/proxies", body, { cellId });
+      const target = proxyTarget();
+      await relay.post<{ ok: boolean; proxy: ProxyMeta }>("/admin/proxies", body, target);
       const path = `/admin/proxies/${encodeURIComponent(body.label)}`;
-      const check = await relay.post<{ ok: boolean; error?: string | null }>(`${path}/test`, undefined, { cellId });
+      const check = await relay.post<{ ok: boolean; error?: string | null }>(`${path}/test`, undefined, target);
       if (!check.ok) {
-        await relay.delete<unknown>(path).catch(() => undefined);
+        await relay.delete<unknown>(path, target).catch(() => undefined);
         throw new Error(check.error ? `Proxy check failed: ${check.error}` : "Proxy check failed");
       }
     },
@@ -106,7 +105,10 @@ export default function ProxiesTable() {
   });
 
   const removeM = useMutation({
-    mutationFn: (label: string) => relay.delete<unknown>(`/admin/proxies/${encodeURIComponent(label)}`),
+    mutationFn: (proxy: CellProxy) => {
+      const path = `/admin/proxies/${encodeURIComponent(proxy.label)}`;
+      return relay.delete<unknown>(path, proxyTarget(undefined, proxy.cell));
+    },
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ["proxies"] });
       qc.invalidateQueries({ queryKey: ["accounts"] });
@@ -151,8 +153,8 @@ export default function ProxiesTable() {
           variant="primary"
           icon={Plus}
           className="whitespace-nowrap"
-          disabled={refused}
-          title={refused ? "not wired" : undefined}
+          disabled={refused || cellMode()}
+          title={cellMode() ? PROXY_TARGET_REQUIRED : refused ? "not wired" : undefined}
           onClick={() => {
             setToast(null);
             setAddOpen(true);
@@ -178,22 +180,30 @@ export default function ProxiesTable() {
             </tr>
           </thead>
           <tbody>
-            {shown.map((p) => (
-              <ProxyRow
-                key={p.label}
-                proxy={p}
-                accounts={proxiesQ.data!.accounts}
-                onBind={(account_id) => assignM.mutate({ label: p.label, account_id })}
-                onUnbind={(account_id) => unbindM.mutate({ label: p.label, account_id })}
-                onTest={() => testM.mutate(p.label)}
-                onRemove={() => setDeleting(p.label)}
-                testResult={testM.variables === p.label ? testM.data : undefined}
-                testing={testM.isPending && testM.variables === p.label}
-                removing={removeM.isPending && removeM.variables === p.label}
-                busyBind={assignM.isPending && assignM.variables?.label === p.label}
-                busyUnbind={unbindM.isPending && unbindM.variables?.label === p.label}
-              />
-            ))}
+            {shown.map((p) => {
+              const key = cellRowKey(p.cell, p.label);
+              const accounts = proxiesQ.data!.accounts.filter((a) => a.cell === p.cell);
+              const changesRow = (vars?: { label: string; account_id: string }) =>
+                vars?.label === p.label && accounts.some((a) => a.id === vars.account_id);
+              const tested = testM.variables && cellRowKey(testM.variables.cell, testM.variables.label) === key;
+              const deletingRow = removeM.variables && cellRowKey(removeM.variables.cell, removeM.variables.label) === key;
+              return (
+                <ProxyRow
+                  key={key}
+                  proxy={p}
+                  accounts={accounts}
+                  onBind={(account_id) => assignM.mutate({ label: p.label, account_id })}
+                  onUnbind={(account_id) => unbindM.mutate({ label: p.label, account_id })}
+                  onTest={() => testM.mutate(p)}
+                  onRemove={() => setDeleting(p)}
+                  testResult={tested ? testM.data : undefined}
+                  testing={testM.isPending && !!tested}
+                  removing={removeM.isPending && !!deletingRow}
+                  busyBind={assignM.isPending && changesRow(assignM.variables)}
+                  busyUnbind={unbindM.isPending && changesRow(unbindM.variables)}
+                />
+              );
+            })}
             {proxiesQ.error && !refused && (
               <tr><td colSpan={7} className="p-4 text-err">{(proxiesQ.error as Error).message}</td></tr>
             )}
@@ -223,9 +233,9 @@ export default function ProxiesTable() {
         accounts={proxiesQ.data?.accounts ?? []}
         loading={proxiesQ.isLoading}
         unavailable={!!proxiesQ.error}
-        onTest={(label) => testM.mutate(label)}
-        testResultFor={(label) => (testM.variables === label ? testM.data : undefined)}
-        testingLabel={testM.isPending ? testM.variables ?? null : null}
+        onTest={(proxy) => testM.mutate(proxy)}
+        testResultFor={(proxy) => testM.variables && cellRowKey(testM.variables.cell, testM.variables.label) === cellRowKey(proxy.cell, proxy.label) ? testM.data : undefined}
+        testingKey={testM.isPending && testM.variables ? cellRowKey(testM.variables.cell, testM.variables.label) : null}
       />
 
       {addOpen && (
@@ -389,7 +399,7 @@ function ProxyRow({
   testResult, testing, removing, busyBind, busyUnbind,
 }: {
   proxy: ProxiesResp["proxies"][number];
-  accounts: AccountMeta[];
+  accounts: CellAccount[];
   onBind: (account_id: string) => void;
   onUnbind: (account_id: string) => void;
   onTest: () => void;

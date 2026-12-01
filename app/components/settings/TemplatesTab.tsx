@@ -1,7 +1,7 @@
 "use client";
 
 
-import { useEffect, useState } from "react";
+import { useState } from "react";
 
 import {
   EMPTY_REPLY,
@@ -9,7 +9,6 @@ import {
   type TemplateDraft,
 } from "@/components/settings/TemplateDraftEditor";
 import { extractError } from "@/components/settings/extractError";
-import { useActiveAccounts } from "@/hooks/useAccounts";
 import {
   useSavedReplies,
   useCreateSavedReply,
@@ -138,13 +137,4 @@ export function useSavedReplyEditor(accountId: string | null) {
     draft, setDraft, saveErr, saving, deletingId,
     replyQ, replies, startNewReply, startEditReply, save, removeReply,
   };
-}
-
-export function useScopedAccount() {
-  const accounts = useActiveAccounts();
-  const [accountId, setAccountId] = useState<string | null>(null);
-  useEffect(() => {
-    if (!accountId && accounts.length > 0) setAccountId(accounts[0].id);
-  }, [accountId, accounts]);
-  return [accountId, setAccountId] as const;
 }

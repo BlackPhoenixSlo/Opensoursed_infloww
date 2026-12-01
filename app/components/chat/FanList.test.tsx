@@ -1783,6 +1783,50 @@ describe("FanList", () => {
       expect(within(filterRow()).getByRole("button", { name: "All inboxes" })).toBeInTheDocument();
     });
 
+    it("removes a saved pick when that inbox group disappears", async () => {
+      employeeHydrated = true;
+      serveSplit(2, { [FANS[0].id]: 1, [FANS[1].id]: 2, [FANS[2].id]: 2 });
+      serveChats(CHATS);
+      const key = "chatterly:inboxGroup:anon";
+      localStorage.setItem(key, JSON.stringify({ [ACCOUNT_ID]: 3, [OTHER_ACCOUNT.id]: 2 }));
+      const setItem = Storage.prototype.setItem;
+      const committedButtons: string[] = [];
+      const save = vi.spyOn(Storage.prototype, "setItem").mockImplementation(function (this: Storage, name, value) {
+        if (name === key) {
+          committedButtons.push(screen.queryByRole("button", { name: /^(Inbox 3|All inboxes)$/ })?.textContent ?? "");
+        }
+        setItem.call(this, name, value);
+      });
+
+      try {
+        renderFanList();
+
+        await rowOf("Fixture Fan Three");
+        expect(await within(filterRow()).findByRole("button", { name: "All inboxes" })).toBeInTheDocument();
+        expect(JSON.parse(localStorage.getItem(key)!)).toEqual({ [OTHER_ACCOUNT.id]: 2 });
+        expect(committedButtons).toEqual(["All inboxes"]);
+      } finally {
+        save.mockRestore();
+      }
+    });
+
+    it("keeps a newer saved pick when the displayed inbox group disappears", async () => {
+      employeeHydrated = true;
+      serveChats(CHATS);
+      const key = "chatterly:inboxGroup:anon";
+      localStorage.setItem(key, JSON.stringify({ [ACCOUNT_ID]: 3 }));
+      routeRelay("/admin/split-inbox?", () => {
+        localStorage.setItem(key, JSON.stringify({ [ACCOUNT_ID]: 2 }));
+        return { account_id: ACCOUNT_ID, config: { group_count: 2, assignments: { [FANS[0].id]: 1 } } };
+      });
+
+      renderFanList();
+
+      await rowOf("Fixture Fan Three");
+      expect(await within(filterRow()).findByRole("button", { name: "All inboxes" })).toBeInTheDocument();
+      expect(JSON.parse(localStorage.getItem(key)!)).toEqual({ [ACCOUNT_ID]: 2 });
+    });
+
     it("each Creator keeps its own pick across a switch to another Creator and back, saved per user", async () => {
       employeeHydrated = true;
       ACCOUNTS = [CREATOR_ACCOUNT, OTHER_ACCOUNT];

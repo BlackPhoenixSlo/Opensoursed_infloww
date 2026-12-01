@@ -27,6 +27,12 @@ class Posting:
         self.made = 0
         self.fail = fail
         self._next = 880_000
+        self.vault_items = []
+        self.vault_reads = 0
+
+    def vault_media(self, **_kw):
+        self.vault_reads += 1
+        return {"list": self.vault_items}
 
     def create_post(self, text, **_kw):
         self.calls.append(text)
@@ -128,33 +134,105 @@ async def case_replay_records_the_stored_post_not_a_new_pick():
     assert len(deletes) == 1, deletes
 
 
+async def case_media_replay_survives_empty_folder():
+    aid = "apc_media_replay"
+    cell.restart()
+    with cell.cells(accounts=f"onlyfans:{aid}"):
+        job = await _enqueue(aid, [{"media_folder_id": 17, "hours_to_live": 2}])
+        fake = Posting()
+        _client(fake)
+        fake.vault_items = [{"id": 42, "files": {"full": {"url": "https://local-fixture.invalid/42"}}}]
+        assert (await ax.run_once(aid, KIND))["status"] == "ok"
+        fake.vault_items = []
+        with sqlite3.connect(str(_harness.DB_PATH)) as c:
+            c.execute("DELETE FROM posts WHERE account_id=?", (aid,))
+            c.execute("DELETE FROM scheduled_jobs WHERE account_id=? AND kind='unsend_messages'", (aid,))
+        _repend(job)
+        out = await ax.run_once(aid, KIND)
+        assert out["status"] == "ok" and out["delete_job_id"] and fake.vault_reads == 1, out
+        assert _rows("SELECT of_post_id FROM posts WHERE account_id=?", (aid,)) == [(out["of_post_id"],)]
+        assert len(fake.calls) == 1
+
+
+async def case_missing_post_id_holds_feed():
+    aid = "apc_no_id"
+    cell.restart()
+    with cell.cells(accounts=f"onlyfans:{aid}"):
+        job = await _enqueue(aid, [{"text": "first"}, {"text": "second", "delay_minutes": 60}])
+        fake = Posting()
+        _client(fake)
+        with patch.object(fake, "create_post", return_value={"text": "accepted?"}) as send:
+            await ax.run_once(aid, KIND)
+            assert [r["kind"] for r in send_ops.uncertain(aid)] == ["feed_post"]
+            _repend(job)
+            await ax.run_once(aid, KIND)
+            assert send.call_count == 1 and len(_jobs(aid)) == 1
+
+
+async def case_restore_parks_due_standalone_post():
+    aid = "apc_restore"
+    cell.restart()
+    with cell.cells(accounts=f"onlyfans:{aid}"):
+        job = await _enqueue(aid, [{"text": "already sent after snapshot"}])
+        later = await ax.enqueue_job(aid, KIND, payload={"posts": [{"text": "future"}]},
+                                     run_at=datetime.utcnow() + timedelta(days=1))
+        assert await ax.park_restore([aid], datetime.utcnow()) == 1
+        assert [(jid, state) for jid, state, *_ in _jobs(aid)] == [(job, "error"), (later, "pending")]
+
+
+async def case_anchor_refusal_precedes_media_read():
+    aid = "apc_no_anchor"
+    with cell.cells(accounts=f"onlyfans:{aid}"):
+        fake = Posting()
+        fake.vault_items = [{"id": 42, "files": {"full": {"url": "https://local-fixture.invalid/42"}}}]
+        _client(fake)
+        try:
+            await automations.auto_posts.run(aid, {"posts": [{"media_folder_id": 17}]}, run_id=0)
+        except send_ops.SendRefused as e:
+            assert e.detail["error"] == "no_anchor", e.detail
+        else:
+            assert False, "post without anchor"
+        assert fake.vault_reads == 0 and fake.made == 0
+
+
 async def case_marked_sent_continues_the_list_without_a_post_row():
     aid = "apc_marked"
     cell.restart()
     with cell.cells(accounts=f"onlyfans:{aid}"):
-        job = await _enqueue(aid, [{"text": "maybe"}, {"text": "next", "delay_minutes": 60}])
+        job = await _enqueue(aid, [{"text": "maybe", "hours_to_live": 2}, {"text": "next", "delay_minutes": 60}])
         fake = Posting(fail=TimeoutError("reply lost"))
         _client(fake)
         await ax.run_once(aid, KIND)
         (row,) = send_ops.uncertain(aid)
         assert row["kind"] == "feed_post" and row["target"] == "feed", row
+        import httpx
+        from fastapi import FastAPI
+
+        import auth
         import unconfirmed_sends_api as usa
         assert [r["link"] for r in usa._op_rows(aid)] == ["post"], usa._op_rows(aid)
-        assert send_ops.resolve(aid, row["op_id"], True, "test")
+        app = FastAPI()
+        app.include_router(usa.router)
+        token = auth._request_user.set(auth.AuthedUser("test", "owner", frozenset({aid})))
+        try:
+            async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
+                resolved = await client.post("/admin/unconfirmed-sends/resolve", params={"account_id": aid},
+                                             json={"op_id": row["op_id"], "updated_at": row["updated_at"],
+                                                   "outcome": "was_sent"})
+            assert (resolved.status_code, resolved.json()) == (200, {"status": "was_sent"})
+        finally:
+            auth._request_user.reset(token)
         fake.fail = None
         _repend(job)
         out = await ax.run_once(aid, KIND)
     assert out["status"] == "ok" and out.get("reconciled") is True and out["remaining"] == 1, out
+    assert out.get("delete_skipped") == "post_id_unknown", out
     assert fake.calls == ["maybe"], fake.calls
     assert _rows("SELECT 1 FROM posts WHERE account_id=?", (aid,)) == []
+    assert _rows("SELECT 1 FROM scheduled_jobs WHERE account_id=? AND kind='unsend_messages'", (aid,)) == []
     drip = [json.loads(p) for (p,) in _rows("SELECT payload_json FROM scheduled_jobs WHERE account_id=? AND kind=?"
                                             " AND id != ?", (aid, KIND, job))]
     assert [d["posts"] for d in drip] == [[{"text": "next", "delay_minutes": 60}]], drip
 
 
-_harness.run(
-    case_held_feed_releases_job_before_any_of_call,
-    case_replay_keeps_one_post_row_and_one_drip,
-    case_replay_records_the_stored_post_not_a_new_pick,
-    case_marked_sent_continues_the_list_without_a_post_row,
-)
+_harness.run()

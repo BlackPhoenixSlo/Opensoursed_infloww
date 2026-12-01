@@ -17,6 +17,8 @@ import { usePerModel } from "@/hooks/useStats";
 import { useTabParam } from "@/hooks/useTabParam";
 import { useAppliedSettings } from "@/lib/appliedSettings";
 import { cellMode } from "@/lib/cellFlag";
+import { groupByCell } from "@/lib/cellInbox";
+import { loadCellMap, withCellRead } from "@/lib/cellMap";
 import { mergeReportRevenue } from "@/lib/cellReads";
 import { acrossCells } from "@/lib/cellStats";
 import { priorRange, toLocalIso } from "@/lib/dateRange";
@@ -60,6 +62,21 @@ function revenueQuery(
       if (reversed) qs.set("status", "reversed");
       if (f) qs.set("from", f);
       if (t) qs.set("to", t);
+      if (cellMode() && id.includes(",")) {
+        return withCellRead(async () => {
+          const ids = id.split(",");
+          const groups = groupByCell(ids, await loadCellMap());
+          if (groups.reduce((count, [, accounts]) => count + accounts.length, 0) !== ids.length) {
+            throw new Error("Selected Creator missing from Cell map");
+          }
+          const parts = await Promise.all(groups.flatMap(([cellId, accounts]) => accounts.map((account) => {
+            const params = new URLSearchParams(qs);
+            params.set("account_id", account);
+            return relay.get<RevResp>(`/admin/stats/revenue?${params}`, { ...BG_CTX, cellId });
+          })));
+          return mergeReportRevenue(parts);
+        });
+      }
       if (id !== "__all__") qs.set("account_id", id);
       else if (cellMode()) return acrossCells<RevResp>(`/admin/stats/revenue?${qs.toString()}`, mergeReportRevenue, BG_CTX);
       return relay.get<RevResp>(`/admin/stats/revenue?${qs.toString()}`, BG_CTX);

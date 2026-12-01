@@ -174,16 +174,19 @@ CADENCE = "map cycle >= 1 nights; every scenario within 7 finished nightlies (wi
      {"c-vol": ["unmapped"], "d-new": ["unmapped", "overdue"], "e-ok": ["overdue"],
       "2026-11-03-os-ping-push": ["canary"], "2026-10-23-inbox-unread-fan-burst": ["canary"]}, 0,
      ["d-new", "e-ok", "removed"]),
-    (None, None, None, ALL, {"c-vol": ["unmapped"], "d-new": ["unmapped"]}, None, []),
+    (None, None, "no previous nightly", ALL, {"c-vol": ["unmapped"], "d-new": ["unmapped"]}, None, []),
     (PREV, None, "pick since 3ab64de failed: SystemExit: not a commit", ALL,
-     {"c-vol": ["unmapped"], "d-new": ["unmapped"]}, None, []),
+     {"a-ui": ["carry-over (all FAIL)"], "b-vol": [f"carry-over (all SKIP: {nt.CUT_NOT_RUN})"], "c-vol": ["unmapped"], "d-new": ["unmapped"]}, None, []),
     (None, None, "no map", ALL, {"c-vol": ["unmapped"], "d-new": ["unmapped"]}, None, []),
     (None, None, "no map", ALL, {"c-vol": ["unmapped"], "d-new": ["unmapped", "overdue"], "e-ok": ["overdue"]},
      None, ["d-new", "e-ok"]),
 ])
 def test_all_plan_sources_and_fallback(prev, picked, fallback, want_run, want_why, wide, late):
-    run, notes = nt.all_plan(ALL, ALL_MAP, prev, picked, fallback, late, CADENCE)
-    assert run == want_run and notes["why"] == want_why
+    run, notes = nt.all_plan(ALL, ALL_MAP, prev, picked, fallback, late, CADENCE, history=[], day=0)
+    if fallback:
+        want_why = {**{n: ["canary"] for n in nt.SMOKE["all"]}, **want_why}
+    assert set(run) == set(want_run) and notes["why"] == want_why
+    assert set(notes["forced"]) == {n for n, v in want_why.items() if any(x.partition(" ")[0] in nr.FORCED_SOURCES for x in v)}
     assert notes["left_out"] == len(ALL) - len(run) and notes.get("wide") == wide
     assert "cadence" not in notes
     tail = f"; {CADENCE}"
@@ -250,7 +253,7 @@ def test_last_nightly_and_relevance(tmp_path, monkeypatch):
     picked, why = nt.relevance(doc, later)
     assert why == ("map cannot judge 5 file(s) changed since later: service/f0.py, service/f1.py, service/f2.py "
                    "(+2 more); refresh: slop/run all --map")
-    run, notes = nt.all_plan(["a", "b"], doc["scenarios"], later, picked, why, [], "c")
+    run, notes = nt.all_plan(["a", "b"], doc["scenarios"], later, picked, why, [], "c", history=[], day=0)
     assert run == ["a", "b"] and "every scenario (fallback: map cannot judge 5" in notes["line"]
     assert notes["why"] == {"b": ["unmapped"]}
 
@@ -902,18 +905,20 @@ def test_map_attempts_counts_stopped_nights_by_map_result(tmp_path, monkeypatch)
     assert firsts == [("u0", {}), ("u1", {"u0": 0}), ("u2", {"u1": 0, "u0": 1})]
 
 
-@pytest.mark.parametrize("summary,want", [
-    (None, "replaced 1, added 1\n  replaced a\n  added b"),
-    ({"map": {"mapped": ["a"]}}, "replaced 1, added 0\n  replaced a"),
+@pytest.mark.parametrize("summary,cached,want", [
+    (None, True, "replaced 1, added 1\n  replaced a\n  added b"),
+    ({"map": {"mapped": ["a"]}}, False, "replaced 1, added 0\n  replaced a"),
+    ("{invalid", True, "replaced 1, added 1\n  replaced a\n  added b"),
 ])
-def test_apply_map_falls_back_to_map_result(summary, want, tmp_path, monkeypatch, capsys):
+def test_apply_map_prefers_map_result(summary, cached, want, tmp_path, monkeypatch, capsys):
     d = tmp_path / "20261201T010000Z-nightly-abcd"
     d.mkdir()
     (d / "map.json").write_text(json.dumps({"scenarios": {"a": {"sha": "new"}, "b": {"sha": "new"},
                                                           "z": {"sha": "NOT-ASKED"}}}))
-    (d / "map_result.json").write_text(json.dumps({"mapped": ["a", "b"]}))
+    if cached:
+        (d / "map_result.json").write_text(json.dumps({"mapped": ["a", "b"]}))
     if summary:
-        (d / "summary.json").write_text(json.dumps(summary))
+        (d / "summary.json").write_text(summary if isinstance(summary, str) else json.dumps(summary))
     current = tmp_path / "map.json"
     current.write_text(json.dumps({"scenarios": {"a": {"sha": "old"}, "z": {"sha": "z"}}, "version": 1}))
     monkeypatch.setattr(nt.covmap, "MAP", current)
@@ -922,7 +927,7 @@ def test_apply_map_falls_back_to_map_result(summary, want, tmp_path, monkeypatch
     assert nt.apply_map(str(d)) == 0
     assert want in capsys.readouterr().out
     got = json.loads(current.read_text())["scenarios"]
-    assert got["a"] == {"sha": "new"} and got["z"] == {"sha": "z"} and ("b" in got) == (summary is None)
+    assert got["a"] == {"sha": "new"} and got["z"] == {"sha": "z"} and ("b" in got) == cached
 
 
 @pytest.mark.parametrize("mapped", [None, {"a-refresh": False}])
@@ -953,7 +958,7 @@ WALL_PREV = {"name": "N", "sha": "s", "rows": [
     (["a-ui", "d-new"], None, ["a-ui", "d-new"]),
 ])
 def test_all_order(run, prev, want):
-    assert nt.all_order(run, prev, [], []) == want
+    assert nt.all_order(run, nt.wall_cut_names(prev), []) == want
 
 
 def test_build_plan_runs_wall_cut_carry_first_on_fallback_nights(monkeypatch):
@@ -985,3 +990,176 @@ def test_prev_all_row_from_the_last_nightly_it_ran_in(a4, now_a, want_a, green, 
     c = nt.changes([now_a, R("all", "b", "OK")], rows)
     p95 = ["all a GET /x: 100 -> 150 ms (+50%)"] if want_a == "FAIL" else []
     assert (c["newly_green"], c["newly_infra"], c["p95"]) == (green, infra, p95)
+
+
+def _local_sweep(monkeypatch, out):
+    monkeypatch.setattr(nt, "app_deps_stale", lambda: None)
+    monkeypatch.setattr(nt, "warm_docker", lambda: "stub")
+    monkeypatch.setattr(nt, "gate_status", lambda: "")
+    monkeypatch.setattr(nt, "scrub_gate_env", lambda env: False)
+    monkeypatch.setattr(nt.gate, "nice10", lambda: None)
+    monkeypatch.setattr(nt.shutil, "which", lambda name: None)
+    monkeypatch.setattr(nt.Night, "start_wall", lambda self: None)
+    monkeypatch.setattr(nt, "EVIDENCE", out.parent)
+
+
+@pytest.mark.parametrize("cut", [nt.CUT_NOT_RUN, nt.CUT_STOPPED])
+@pytest.mark.parametrize("forced,result,word,want", [
+    (False, "OK", "OK", 0),
+    (True, "OK", "INCOMPLETE", 3),
+    (True, "FAIL", "RED", 1),
+    (False, "FAIL", "RED", 1),
+])
+def test_sweep_wall_cut_outcome(tmp_path, monkeypatch, cut, forced, result, word, want):
+    _local_sweep(monkeypatch, tmp_path)
+    (tmp_path / "plan.txt").write_text("plan\n")
+    night = nt.Night(tmp_path, tee=False)
+    monkeypatch.setattr(night, "run", lambda phase, name: nt.cut_row(phase, name, cut) if name == "cut"
+                        else {**nt.row_of(phase, name, None, 1, 0), "verdict": result})
+    monkeypatch.setattr(night, "may_start", lambda: False)
+    notes = nr.plan_notes("selected", forced=["cut"] if forced else [])
+    code = nt.sweep(night, SimpleNamespace(smoke=False), {"volume": ["finished"], "all": ["cut"]},
+                    "", "stamp", "sha", ["cut"], notes)
+    summary = json.loads((tmp_path / "summary.json").read_text())
+    md = (tmp_path / "summary.md").read_text()
+    assert code == summary["exit"] == want
+    assert md.startswith(f"NIGHTLY {word}") and f"\nexit {want} " in md
+
+
+@pytest.mark.parametrize("reason,want", [
+    ("changed", 3), ("carry-over", 3), ("heavy carry-over", 3), ("heavy overdue", 3),
+    ("overdue", 3), (None, 0),
+])
+def test_fallback_sweep_wall_cut(tmp_path, monkeypatch, reason, want):
+    _local_sweep(monkeypatch, tmp_path)
+    (tmp_path / "plan.txt").write_text("plan\n")
+    night = nt.Night(tmp_path, tee=False)
+    monkeypatch.setattr(night, "run", lambda phase, name: nt.cut_row(phase, name, nt.CUT_NOT_RUN)
+                        if name == "cut" else nt.row_of(phase, name, None, 1, 0))
+    names = ["cut", "ok"]
+    if reason == "heavy overdue":
+        names += ["a", "b", "c"]
+    paths = {n: tmp_path / f"{n}.py" for n in names}
+    picked = {"cut": [("own", "scenario file changed")]} if reason == "changed" else {}
+    doc = {"scenarios": {n: {"sha": "s"} for n in paths}}
+    rows = [_row("all", n, "OK", seconds=nt.HEAVY_MIN_S if reason == "heavy overdue" else 1)
+            for n in names if n != "cut"]
+    prev = {"name": "latest", "sha": "s",
+            "rows": rows + ([_row("all", "cut", "FAIL")] if reason == "carry-over" else [])}
+    history = [(prev["name"], prev["rows"])]
+    if reason == "heavy carry-over":
+        history.append(("older", [_row("all", "cut", "FAIL", seconds=nt.HEAVY_MIN_S)]))
+    if reason == "heavy overdue":
+        history.append(("older", [_row("all", "cut", "OK", seconds=nt.HEAVY_MIN_S)]))
+    if reason == "overdue":
+        history *= nt.ALL_CADENCE - 1
+    plan, why, notes = nt.build_plan(paths, doc, ["all"], False, {}, prev=prev, picked=picked,
+                                     fallback="map cannot judge 1 file(s)", history=history)
+    assert set(plan["all"]) == set(paths)
+    code = nt.sweep(night, SimpleNamespace(smoke=False), plan, why, "stamp", "sha", names, notes)
+    summary = json.loads((tmp_path / "summary.json").read_text())
+    assert code == summary["exit"] == want
+    assert summary["headline"].startswith("NIGHTLY INCOMPLETE" if want else "NIGHTLY OK")
+
+
+@pytest.mark.parametrize("report_fails", [False, True])
+def test_sigterm_during_publication_keeps_summary_and_done_consistent(tmp_path, monkeypatch, report_fails):
+    import os
+    import signal
+
+    _local_sweep(monkeypatch, tmp_path)
+    monkeypatch.setattr(nt, "_plan", lambda *a: ({"all": ["a"]}, "", "sha", nr.plan_notes("selected")))
+    monkeypatch.setattr(nt.Night, "run", lambda self, phase, name: nt.row_of(phase, name, None, 1, 0))
+    write, mark = nt.write_atomic, nt.Night.mark
+    marks = []
+    raw_row = {"unrecognized": "row"}
+
+    def write_then_term(path, data):
+        if path.name == "summary.md":
+            if data.startswith("NIGHTLY OK"):
+                write(path, data)
+                summary_path = path.with_suffix(".json")
+                summary = json.loads(summary_path.read_text())
+                summary["rows"].append(raw_row)
+                write(summary_path, json.dumps(summary))
+                os.kill(os.getpid(), signal.SIGTERM)
+            if report_fails:
+                raise RuntimeError("report failed")
+        write(path, data)
+
+    def track_done(self, **kw):
+        mark(self, **kw)
+        if kw.get("phase") == "done":
+            marks.append(kw)
+
+    monkeypatch.setattr(nt, "write_atomic", write_then_term)
+    monkeypatch.setattr(nt.Night, "mark", track_done)
+    old = signal.getsignal(signal.SIGTERM)
+    argv = ["--folder", str(tmp_path), "--phases", "all"]
+    if report_fails:
+        with pytest.raises(RuntimeError, match="report failed"):
+            nt.main(argv, {})
+    else:
+        assert nt.main(argv, {}) == 3
+        assert (tmp_path / "summary.md").read_text().startswith("NIGHTLY INFRA")
+    assert signal.getsignal(signal.SIGTERM) == old
+    assert (tmp_path / "done").read_text() == "3\n"
+    assert len(marks) == 1
+    summary = json.loads((tmp_path / "summary.json").read_text())
+    assert summary["exit"] == 3 and summary["headline"].startswith("NIGHTLY INFRA")
+    assert summary["rows"][-1] == raw_row
+
+
+def test_interrupted_map_phase_publishes_progress(tmp_path, monkeypatch):
+    folder = tmp_path / "20261201T000000Z-nightly-abcd"
+    monkeypatch.setattr(nt, "EVIDENCE", tmp_path)
+    night, _ = _map_night(tmp_path, monkeypatch, out=folder)
+    mapping = {"scenarios": {}}
+    monkeypatch.setattr(nt.covmap, "load_map", lambda: mapping)
+
+    def stream(argv, cwd, env):
+        if argv[1] == "b":
+            assert nt.map_attempts("20261202T000000Z-nightly-abcd") == {"a": 0}
+            raise SystemExit(3)
+        mapping["scenarios"] = {"a": {"sha": "new"}}
+        nt.covmap.MAP.write_text(json.dumps(mapping))
+        return 0, None, "", False, ""
+
+    monkeypatch.setattr(night, "stream", stream)
+    with pytest.raises(SystemExit, match="3"):
+        nt._map_phase(night, ["a", "b", "c"], "refresh", ["a", "b", "c"])
+    (night.out / "summary.json").write_text("{invalid")
+    assert nt._map_tried(night.out) == ["a", "b"]
+    assert json.loads((night.out / "map_result.json").read_text())["mapped"] == ["a"]
+
+
+def test_sweep_drains_final_cpu_snapshot(tmp_path, monkeypatch):
+    from threading import Event
+
+    _local_sweep(monkeypatch, tmp_path)
+    (tmp_path / "plan.txt").write_text("plan\n")
+    night = nt.Night(tmp_path, tee=False)
+    release = Event()
+    monkeypatch.setattr(nt.cpu_top, "snapshot", fake_snapshot([], release=release))
+
+    def run(phase, name):
+        night.cpu_probe(10, "busy")
+        probe = night.cpu_thread
+        join = probe.join
+
+        def release_and_join(timeout=None):
+            assert 0 < timeout <= nt.cpu_top.PROBE_S
+            release.set()
+            join(timeout)
+
+        monkeypatch.setattr(probe, "join", release_and_join)
+        return nt.row_of(phase, name, None, 1, 0)
+
+    monkeypatch.setattr(night, "run", run)
+    try:
+        assert nt.sweep(night, SimpleNamespace(smoke=False), {"all": ["a"]}, "", "stamp", "sha", ["a"],
+                        nr.plan_notes("selected")) == 0
+        summary = json.loads((tmp_path / "summary.json").read_text())
+        assert [snap["at_run"] for snap in summary["cpu_waits"]] == ["all a"]
+    finally:
+        release.set()

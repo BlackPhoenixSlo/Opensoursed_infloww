@@ -1,4 +1,5 @@
 import type { AgencyKeyFacts } from "@/components/setup/AgencyKeyBadges";
+import type { Merged } from "@/lib/relayParts";
 import { errText } from "@/lib/errText";
 
 export interface AdminUserRow {
@@ -21,6 +22,7 @@ export interface ManageState {
   rows: AdminUserRow[] | null;
   // null = roster did not load; {} = loaded empty (not the same)
   keyStatus: Record<string, AgencyKeyStatus> | null;
+  missing: string[];
   liveOnly: boolean;
   error: string | null;
   open: OpenPane;
@@ -35,7 +37,7 @@ export type ManageAction =
       type: "refreshSettled";
       seq: number;
       users: PromiseSettledResult<AdminUserRow[]>;
-      roster: PromiseSettledResult<{ agencies: AgencyKeyStatus[] }>;
+      roster: PromiseSettledResult<Merged<{ agencies: AgencyKeyStatus[] }>>;
     }
   | { type: "liveOnly"; on: boolean }
   | { type: "togglePane"; userId: string; pane: Pane }
@@ -43,7 +45,7 @@ export type ManageAction =
 
 // liveOnly OFF: a new agency has zero live models, ON would hide the row to act on; refreshing starts true so rows===null && !refreshing = first load failed
 export const initialManageState: ManageState = {
-  rows: null, keyStatus: null, liveOnly: false,
+  rows: null, keyStatus: null, missing: [], liveOnly: false,
   error: null, open: null, refreshing: true, seq: 0,
 };
 
@@ -84,8 +86,9 @@ export function manageReducer(state: ManageState, action: ManageAction): ManageS
         refreshing: false,
         rows: users.status === "fulfilled" ? users.value : state.rows,
         keyStatus: roster.status === "fulfilled"
-          ? Object.fromEntries(roster.value.agencies.map((a) => [a.user_id, a]))
+          ? Object.fromEntries(roster.value.value.agencies.map((a) => [a.user_id, a]))
           : null,
+        missing: roster.status === "fulfilled" ? roster.value.missing : [],
         error: errors.length ? errors.join(" · ") : null,
       });
     }

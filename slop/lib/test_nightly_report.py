@@ -125,7 +125,8 @@ def test_wall_pattern_plan_text_map_line_states_budget():
 def test_digest_heavy_line_after_all_plan_and_resting_never_counts():
     rows = [R("all", "a", "OK"), R("all", "b", "FAIL"), R("all", "c", "OK")]
     history = [("20261128T010000Z-nightly-aaaa", [R("all", n, "OK") for n in "abcd"])]
-    hp = nt.heavy_plan({"a": 600.0, "b": 500.0, "c": 400.0, "d": 350.0}, history, 0, {})
+    hp = nt.heavy_notes(nt.heavy_plan({"a": 600.0, "b": 500.0, "c": 400.0, "d": 350.0}, history, 0, set()),
+                        {"b": {"carry-over"}})
     s = {"headline": nt.headline("S", [r["verdict"] for r in rows]), "sha": "a", "smoke": False, "started": "", "ended": "", "load_start": 0.0,
          "load_end": 0.0, "cores": 1, "rows": rows, "phases": {"all": {"wall_s": 1}},
          "changes": nt.changes(rows, history[0][1]), "prev": history[0][0],

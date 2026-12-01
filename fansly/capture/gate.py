@@ -74,8 +74,6 @@ ON_OPEN = {
     "/api/v1/mediastory/view": (lambda: OK, "unverified"),
 }
 
-TELEMETRY = SITE.telemetry
-TELEMETRY_PREFIXES = SITE.telemetry_prefixes
 
 WS_STUB = """
   if (g.WebSocket && !g.WebSocket.__gateStub) {
@@ -155,6 +153,12 @@ def decide(method: str, url: str, resource_type: str, halted: bool, api_origin: 
     m = method.upper()
     if halted:
         return Verdict("fail", "halted", decision="denied")
+    if m in ("GET", "HEAD") and SITE.blocked_gets and SITE.owns(url):
+        s = urllib.parse.urlsplit(url)
+        path = urllib.parse.unquote(s.path).rstrip("/").lower()
+        query = urllib.parse.parse_qs(s.query, keep_blank_values=True)
+        if any(path == p and key in query for p, key in SITE.blocked_gets):
+            return Verdict("fail", "blocked read", halt=True, decision="halted")
     if m in SAFE_METHODS:
         return Verdict("continue", "read", decision="continued")
     if m == "POST":
@@ -163,8 +167,8 @@ def decide(method: str, url: str, resource_type: str, halted: bool, api_origin: 
             return Verdict("fulfill", "on-open", body=fake[0], provenance=fake[1], decision="faked")
         s = urllib.parse.urlsplit(url)
         host = (s.hostname or "").lower()
-        if s.scheme == "https" and ((host, s.path) in TELEMETRY or any(
-                host == h and s.path.startswith(prefix) for h, prefix in TELEMETRY_PREFIXES)):
+        if s.scheme == "https" and ((host, s.path) in SITE.telemetry or any(
+                host == h and s.path.startswith(prefix) for h, prefix in SITE.telemetry_prefixes)):
             return Verdict("fulfill", "telemetry", body="", provenance="telemetry", decision="faked",
                            status=204)
         if waf_allowed(m, _origin(url), s.path):
@@ -759,6 +763,8 @@ def main(argv=None) -> int:
     root = args.root.expanduser()
     if getattr(args, "port", None) == REFUSED_PORT:
         return _refuse(f"port {REFUSED_PORT} is the unrelated Chrome; never touched")
+    if hasattr(args, "port") and (refusal := sites.port_refusal(SITE, args.port)):
+        return _refuse(refusal)
     if args.cmd == "run":
         return cmd_run(args, root)
     if args.cmd == "audit":

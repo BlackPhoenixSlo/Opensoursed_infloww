@@ -11,7 +11,7 @@ vi.mock("@/lib/relay", async (orig) =>
 vi.mock("./VaultPicker", async () =>
   (await import("./composerTestHarness")).vaultPickerStubModule);
 
-import { resetComposerHarness, routeRelay } from "./composerTestHarness";
+import { relayPost, resetComposerHarness, routeRelay } from "./composerTestHarness";
 import type { SavedReply } from "@/lib/relay";
 import { resetSendGapForTests } from "@/lib/sendGuards";
 import { renderWithProviders } from "@/test-utils";
@@ -39,9 +39,9 @@ beforeEach(() => {
 });
 afterEach(() => { cleanup(); onSend.mockClear(); });
 
-async function mount(fanId: number) {
+async function mount(fanId: number, detectedLanguage?: string) {
   const { Composer } = await import("./Composer");
-  return renderWithProviders(<Composer accountId="acc" fanId={fanId} onSend={onSend}
+  return renderWithProviders(<Composer accountId="acc" fanId={fanId} onSend={onSend} detectedLanguage={detectedLanguage}
     placeholder="Message fan…" />, seeded());
 }
 const box = () => screen.getByPlaceholderText("Message fan…") as HTMLElement;
@@ -71,6 +71,21 @@ describe("a formatted script in the chat composer", () => {
     expect(fmtBar()).toBeNull();
     await enter();
     expect(onSend.mock.calls[0][0].text).toBe(HTML);
+  });
+
+  it("translates the text of a formatted draft and keeps its markup", async () => {
+    relayPost.mockImplementation(async (path, body) => path === "/admin/translate"
+      ? { results: (body as { texts: string[] }).texts.map((text) => ({ text: text.trim().toUpperCase() })) }
+      : {});
+    try {
+      await mount(7, "de");
+      await pick();
+      expect(await screen.findByRole("button", { name: "Send in German" })).toBeEnabled();
+      await enter();
+      expect(onSend.mock.calls[0][0].text).toBe(HTML.replace("Hey", "HEY").replace("babe", "BABE").replace("line two", "LINE TWO"));
+    } finally {
+      relayPost.mockImplementation(async () => ({}));
+    }
   });
 
   it("survives a chat switch and back: still formatted", async () => {

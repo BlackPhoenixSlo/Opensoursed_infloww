@@ -50,6 +50,7 @@ export function useAccounts() {
       platform: r.platform,
       // has_session=true is an assumption; the paused fields below keep a parked model distinguishable from a working one.
       has_session: true,
+      in_reports: r.in_reports,
       session_dead_at: r.session_dead_at,
       session_dead_reason: r.session_dead_reason,
       is_active: r.is_active,
@@ -133,8 +134,8 @@ export function useActiveAccounts(includePending = false): AccountMeta[] {
 }
 
 export function useReportAccounts(): AccountMeta[] {
-  const accounts = useActiveAccounts();
-  return useMemo(() => accounts.filter((a) => !a.session_dead_at), [accounts]);
+  const accounts = useAccounts().data?.accounts;
+  return useMemo(() => (accounts ?? []).filter((a) => a.in_reports !== false), [accounts]);
 }
 
 // Platform-selector surfaces only: global listeners (toaster, bell, money rail, inbox realtime) read useActiveAccounts so a Fansly shell still hears OnlyFans.

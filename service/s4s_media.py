@@ -17,6 +17,7 @@ import automation_executor as ax
 from db.engine import get_session
 from db.models import S4SMedia, S4SPost, S4SProfile, S4SRequest, S4SSlot, ScheduledJob
 from s4s_common import _json_object, _owner_context, listed_to
+import s4s_cells
 from side_effect_gate import branch_refusal
 
 log = logging.getLogger("of-relay.s4s_media")
@@ -48,6 +49,9 @@ def partner_media_refusal(r: S4SRequest, poster_account_id: str, *,
                           memo: dict[str, str | None] | None = None) -> str | None:
     if not slot_media_ids(r, poster_account_id):
         return None
+    partner = r.from_account_id if poster_account_id == r.to_account_id else r.to_account_id
+    if across := s4s_cells.media_across_cells(poster_account_id, partner):
+        return across
     memo = {} if memo is None else memo
     if poster_account_id not in memo:
         memo[poster_account_id] = branch_refusal(poster_account_id, "create_post", "media")

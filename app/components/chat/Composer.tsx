@@ -1,7 +1,7 @@
 "use client";
 
 
-import { useEffect, useEffectEvent, useLayoutEffect, useReducer, useRef, useState } from "react";
+import { useEffect, useEffectEvent, useLayoutEffect, useMemo, useReducer, useRef, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 
 import { cn } from "@/lib/utils";
@@ -34,12 +34,12 @@ import { useCanOrFallback } from "@/hooks/useCan";
 import { TagCreatorsPicker, TaggedCreatorChips, type TaggedCreatorChoice } from "./TagCreatorsPicker";
 import {
   EMPTY_DRAFT, afterRefusedSchedule, buildSendArgs, richFromEditor, richText, canBeFreePreview, canSend, composerDraft, isEmptyLiveDraft,
-  composerView, sentReplyId, type FullDraft, type LiveDraft, type SendArgs,
+  composerView, isExpired, quickScriptInsertReason, sameIntent, sendIntent, sentReplyId, type FullDraft, type ScriptRecipient, type SendArgs,
 } from "./composerDraft";
 import { gifPlan, scheduledToast } from "./composerSubmit";
 import { ComposerToolbar } from "./ComposerToolbar";
 import { OutboundTranslationStrip, outboundTranslationKey, translateForSend, useOutboundTranslation } from "./OutboundTranslation";
-import { autoTarget, sendPlan, TRANSLATE_MAX, type OutboundSendStatus, type SubmitOpts } from "./outboundSend";
+import { autoTarget, sendPlan, translateDocRuns, TRANSLATE_MAX, type OutboundSendStatus, type SubmitOpts } from "./outboundSend";
 import { languageName, useSendTranslated } from "@/lib/fanLanguage";
 import { useTranslateOnSend } from "@/lib/appliedSettings";
 import { FreePreviews, PpvRow, toLocalInput } from "./PpvRow";
@@ -53,7 +53,7 @@ import { useScriptSuggestions } from "./useScriptSuggestions";
 import { TimedMessagePopover, TimedReminderNotice } from "./TimedMessagePopover";
 import { ReplyStrip, type QuotedReply } from "./ReplyStrip";
 import { SensitiveWordWarning } from "./SensitiveWordWarning";
-import { useSensitiveHits } from "@/lib/sensitiveWords";
+import { compileWords, matchSensitiveWords, useSensitiveWords } from "@/lib/sensitiveWords";
 import { claimSendGap, SEND_GAP_NOTE } from "@/lib/sendGuards";
 import { ifConfirm } from "@/components/ui/ifConfirm";
 
@@ -115,11 +115,7 @@ export function Composer({
   }, [allowRich, accountId, fanId, draft.rich]);
   const richHtml = richText(draft, text);
   const { price, priceOpen, lockedText, attached, scheduleOpen, scheduleAt, taggedCreators, pickedGifs } = draft;
-  const latestRef = useRef<LiveDraft | null>({ text, draft, uploadChips: 0 });
   const [gifPickerOpen, setGifPickerOpen] = useState(false);
-  useEffect(() => () => {
-    latestRef.current = null;
-  }, []);
   const previews = useBlobPreviews(attached);
   const setTags = (tags: TaggedCreatorChoice[]) => act({ type: "setTags", tags });
   const [pickerOpen, setPickerOpen] = useState(false);
@@ -136,13 +132,6 @@ export function Composer({
 
   const uploads = useComposerUploads(accountId, (media) => act({ type: "uploaded", media }));
   const fullDraft = { text, draft, uploadChips: uploads.chips.length };
-  const submitRef = useRef<(opts?: SubmitOpts) => Promise<void>>(async () => {});
-  const scopeRef = useRef({ accountId, fanId });
-  useLayoutEffect(() => {
-    latestRef.current = fullDraft;
-    submitRef.current = submit;
-    scopeRef.current = { accountId, fanId };
-  });
   const uploadDisabled = !!disabled || !accountId;
   const sendCtx = {
     text, disabled, chatCanSend, uploading: uploads.uploading, uploadFailed: !!uploads.failed, now: Date.now(),
@@ -155,8 +144,27 @@ export function Composer({
   const target = autoTarget({ on: sendTranslated, allowed: outbound.available && onSendAllowed, language: outbound.target ?? detectedLanguage });
   const [outSend, setOutSend] = useState<OutboundSendStatus>(IDLE);
   const translating = outSend.kind === "translating";
-  const sendLock = useRef(false);
-  const sensitiveHits = useSensitiveHits(`${text}\n${outbound.translated ?? ""}`, accountId);
+  const intent = sendIntent(draft, {
+    text, allowRich, accountId, fanId, quoteId: quoted?.messageId, target, sendTranslated,
+    language: outbound.target ?? detectedLanguage,
+    uploadIds: uploads.chips.filter((chip) => chip.status === "uploading").map((chip) => chip.key),
+  });
+  const liveRef = useRef<{ intent: typeof intent; fullDraft: typeof fullDraft; sendCtx: typeof sendCtx } | null>(null);
+  useLayoutEffect(() => {
+    liveRef.current = { intent, fullDraft, sendCtx };
+  });
+  useLayoutEffect(() => () => { liveRef.current = null; }, []);
+  const scriptRecipient = useRef<ScriptRecipient | null>(null);
+  useLayoutEffect(() => {
+    scriptRecipient.current = { accountId, fanId };
+    return () => { scriptRecipient.current = null; };
+  }, [accountId, fanId]);
+  const sensitiveWords = useSensitiveWords(accountId).data?.words;
+  const compiledWords = useMemo(() => compileWords(sensitiveWords ?? []), [sensitiveWords]);
+  const sensitiveHits = useMemo(
+    () => matchSensitiveWords(`${text}\n${outbound.translated ?? ""}`, compiledWords),
+    [text, outbound.translated, compiledWords],
+  );
 
   const reorder = useReorder(attached, (next) => act({ type: "reorder", attached: next }), (m) => m.id);
   const blocked = !chatCanSend;
@@ -186,18 +194,56 @@ export function Composer({
     if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
   }, []);
 
-  async function submit(opts?: SubmitOpts) {
-    if (sendLock.current) return;
-    const body = (opts?.text ?? text).trim();
+  async function submit(opts?: SubmitOpts, preview?: { kind: "preview"; text: string }) {
+    if (translating) return false;
+    const body = (preview?.text ?? text).trim();
+    if (!preview && !opts?.english && outSend.kind === "failed" && outSend.draft === body &&
+        outSend.intent.target !== null && target === null) {
+      showToast("Draft changed — nothing sent");
+      return;
+    }
     const now = Date.now();
-    if (!canSend(draft, { ...sendCtx, text: body, now })) return;
-    const plan = sendPlan({ target, text: body, opts });
+    if (!canSend(draft, { ...sendCtx, text: body, now })) return false;
+    if (outSend.kind === "failed") setOutSend(IDLE);
+    const plan = sendPlan({ target: preview ? null : target, text: body, opts });
     if (plan.kind === "blocked") return setOutSend({ kind: "too-long", draft: body, opts: opts ?? {} });
-    if (plan.kind === "translate") return translateThenSend(plan.target, body, opts ?? {});
-    setOutSend((s) => (s.kind === "idle" ? s : IDLE));
     const args = buildSendArgs(draft, {
-      text: body, delayMinutes: opts?.delayMinutes, now, plainOnly: !allowRich || opts?.text !== undefined,
+      text: body, delayMinutes: opts?.delayMinutes, now, plainOnly: !allowRich || !!preview,
     });
+    if (plan.kind === "translate") {
+      setOutSend({ kind: "translating" });
+      let translated: string | null = null;
+      try {
+        const translate = (texts: string[]) => translateForSend(qc, accountId, plan.target, texts);
+        translated = args.text === body ? (await translate([body]))[0] : await translateDocRuns(args.text, translate);
+      } catch {
+        translated = null;
+      }
+      const live = liveRef.current;
+      if (!live) return;
+      if (!sameIntent(live.intent, intent)) {
+        setOutSend(IDLE);
+        showToast("Draft changed — nothing sent");
+        return;
+      }
+      if (!translated) return setOutSend({ kind: "failed", draft: body, opts: opts ?? {}, intent });
+      args.text = translated;
+    }
+    setOutSend(IDLE);
+    if (isExpired(args, Date.now())) {
+      showToast("Scheduled time passed — nothing sent");
+      return;
+    }
+    const live = liveRef.current;
+    if (plan.kind === "translate" && live &&
+        !canSend(live.fullDraft.draft, { ...live.sendCtx, now: Date.now() })) {
+      showToast("Sending is unavailable — nothing sent");
+      return;
+    }
+    await deliver(args, opts);
+  }
+
+  async function deliver(args: SendArgs, opts?: SubmitOpts) {
     const { trailing: trailingGifs } = gifPlan(pickedGifs);
     // Infloww's send-rate guard: a send at once within 3 s of the model's last one stays in the composer.
     if (!args.scheduledAt && !claimSendGap(accountId)) {
@@ -223,11 +269,11 @@ export function Composer({
       // An immediate send carries its failure on the red bubble (with retry); only scheduled paths reject here.
       if (!args.scheduledAt) throw err;
       const why = err instanceof Error && err.message ? err.message : "unknown error";
-      if (afterRefusedSchedule(latestRef.current) === "restore") {
+      if (afterRefusedSchedule(liveRef.current?.fullDraft ?? null) === "restore") {
         putBack(refused);
         showToast(`⚠ Not scheduled — ${why}`);
       } else {
-        const shown = latestRef.current?.draft.attached.map((m) => m._localPreview) ?? [];
+        const shown = liveRef.current?.fullDraft.draft.attached.map((m) => m._localPreview) ?? [];
         previews.forget(offerRefusedSchedule({ ...refused, accountId, fanId, fanName, why }, epoch, shown));
       }
       return;
@@ -247,29 +293,6 @@ export function Composer({
     } else {
       await sendGifs();
     }
-  }
-
-  async function translateThenSend(to: string, body: string, opts: SubmitOpts) {
-    sendLock.current = true;
-    setOutSend({ kind: "translating" });
-    let translated: string | null = null;
-    try {
-      translated = await translateForSend(qc, accountId, to, body);
-    } catch {
-      translated = null;
-    } finally {
-      sendLock.current = false;
-    }
-    const live = latestRef.current;
-    if (!live) return;
-    const scope = scopeRef.current;
-    if (live.text !== text || live.draft !== draft || scope.accountId !== accountId || scope.fanId !== fanId) {
-      setOutSend(IDLE);
-      return;
-    }
-    if (!translated) return setOutSend({ kind: "failed", draft: body, opts });
-    setOutSend(IDLE);
-    await submitRef.current({ ...opts, text: translated });
   }
 
   useLayoutEffect(() => {
@@ -302,7 +325,7 @@ export function Composer({
   }
 
   function sendTranslation(translated: string, advance = false) {
-    submit({ text: translated, advance });
+    submit({ advance }, { kind: "preview", text: translated });
   }
 
   function onRichChange(value: string) {
@@ -387,25 +410,37 @@ export function Composer({
     onPickSuggestion(draft);
   }
 
-  async function onPickScript(t: PickedTemplate) {
+  async function onPickScript(t: PickedTemplate, send = false) {
+    const recipient = scriptRecipient.current;
+    const insertReason = send && quickScriptInsertReason({
+      vaultMedia: t.media.length > 0,
+      historyLoaded: fanVaultQ.isSuccess,
+      sensitive: matchSensitiveWords(t.text, compiledWords).length > 0,
+    });
+    if (insertReason) {
+      onPickTemplate(t);
+      showToast(`${insertReason} — inserted, not sent`);
+      return;
+    }
     const warning = scriptPickWarning(t, fanVaultQ.data?.by_media);
-    if (warning && !(await ifConfirm(`${warning}\n\nInsert it anyway?`))) return false;
-    onPickTemplate(t);
-    return true;
+    const action = send ? (view.scheduling ? "Schedule" : "Send") : "Insert";
+    if (warning && !(await ifConfirm(`${warning}\n\n${action} it anyway?`))) return;
+    if (!recipient || recipient !== scriptRecipient.current) return;
+    onPickTemplate(t, send ? recipient : undefined);
   }
 
-  const [pickSends, setPickSends] = useState(0);
-  async function onPickScriptSend(t: PickedTemplate) {
-    if (await onPickScript(t)) setPickSends((n) => n + 1);
-  }
-  const sendPickedScript = useEffectEvent(() => void submit());
+  const sendPickedScript = useEffectEvent(async (recipient: ScriptRecipient) => {
+    act({ type: "consumeScriptSend" });
+    if (recipient !== scriptRecipient.current) return;
+    if ((await submit()) === false) showToast("Sending is unavailable — nothing sent");
+  });
   useEffect(() => {
-    if (pickSends) sendPickedScript();
-  }, [pickSends]);
+    if (draft.pendingScriptSend) void sendPickedScript(draft.pendingScriptSend);
+  }, [draft.pendingScriptSend]);
 
-  function onPickTemplate(t: PickedTemplate) {
+  function onPickTemplate(t: PickedTemplate, sendTo?: ScriptRecipient) {
     setText(t.text);
-    act({ type: "pickTemplate", t, allowRich });
+    act({ type: "pickTemplate", t, allowRich, sendTo });
     setTimeout(focusInput, 0);
   }
 
@@ -595,9 +630,10 @@ export function Composer({
           ai={<CopilotPicker key={`${accountId}:${fanId}`} accountId={accountId} fanId={fanId} onPick={onPickSuggestion} />}
           scripts={
             <TemplatePicker
+              key={`scripts:${accountId}:${fanId}`}
               accountId={accountId}
               onPick={onPickScript}
-              onPickSend={onPickScriptSend}
+              onPickSend={(t) => void onPickScript(t, true)}
               activeScriptId={scripts.activeScriptId}
               pinnedScriptId={scripts.pinnedScriptId}
               messagesPro

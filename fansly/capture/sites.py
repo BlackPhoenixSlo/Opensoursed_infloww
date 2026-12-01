@@ -25,9 +25,12 @@ class Site:
     placeholders: frozenset[str]
     out_routes: tuple[str, ...]
     link_pages: tuple[str, ...]
-    user_media_labels: frozenset[str]
+    user_media_labels: frozenset[str] | None
     telemetry_prefixes: frozenset[tuple[str, str]]
     thread_query: str | None
+    thread_prefix: tuple[str, ...]
+    thread_verifiable: bool
+    blocked_gets: frozenset[tuple[str, str]] = frozenset()
 
     @property
     def root(self) -> Path:
@@ -202,6 +205,8 @@ FANSLY = Site(
     user_media_labels=frozenset({"cdn3", "mediav2"}),
     telemetry_prefixes=frozenset(),
     thread_query=None,
+    thread_prefix=("messages",),
+    thread_verifiable=True,
 )
 
 FANVUE = Site(
@@ -248,6 +253,8 @@ FANVUE = Site(
         ("fcmregistrations.googleapis.com", "/v1/projects/"),
     }),
     thread_query="chat",
+    thread_prefix=("messages",),
+    thread_verifiable=True,
 )
 
 MYM = Site(
@@ -277,15 +284,28 @@ MYM = Site(
     plan="mirror_plan.mym.json",
     required_routes=(),
     required_states=(),
-    placeholders=FANSLY.placeholders,
-    out_routes=FANSLY.out_routes,
-    link_pages=FANSLY.link_pages,
-    user_media_labels=FANSLY.user_media_labels,
+    placeholders=frozenset({"groupId", "postId", "albumId", "listId", "coperformerId"}),
+    out_routes=("/app/login",),
+    link_pages=(),
+    user_media_labels=None,
     telemetry_prefixes=frozenset(),
     thread_query=None,
+    thread_prefix=("app", "chat"),
+    thread_verifiable=False,
+    blocked_gets=frozenset({("/app/login", "logout")}),
 )
 
 SITES = {s.key: s for s in (FANSLY, FANVUE, MYM)}
+
+RESERVED_PORTS = {port: site.key for site in SITES.values()
+                  for port in (site.default_port, site.capture_port) if port is not None}
+
+
+def port_refusal(site: Site, port: int) -> str | None:
+    owner = RESERVED_PORTS.get(port)
+    if owner is not None and owner != site.key:
+        return f"port :{port} is reserved for {owner}"
+    return None
 
 
 def current() -> Site:

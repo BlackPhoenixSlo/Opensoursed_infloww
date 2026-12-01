@@ -896,3 +896,51 @@ describe("CreatorTabs: the Amber circle", () => {
     expect(owe(m)).toHaveTextContent("4");
   });
 });
+
+describe("CreatorTabs: density", () => {
+  function stripWidths(scrollAt: Record<string, number>, client = 200) {
+    const proto = HTMLElement.prototype;
+    const isStrip = (el: HTMLElement) => el.getAttribute("role") === "tablist";
+    Object.defineProperty(proto, "scrollWidth", {
+      configurable: true,
+      get(this: HTMLElement) { return isStrip(this) ? scrollAt[this.dataset.density ?? "full"] : 0; },
+    });
+    Object.defineProperty(proto, "clientWidth", {
+      configurable: true,
+      get(this: HTMLElement) { return isStrip(this) ? client : 0; },
+    });
+    onTestFinished(() => {
+      Reflect.deleteProperty(proto, "scrollWidth");
+      Reflect.deleteProperty(proto, "clientWidth");
+    });
+  }
+  const density = () => screen.getByRole("tablist", { name: "Creator tabs" }).dataset.density;
+
+  it("full names fit: stays full", async () => {
+    stripWidths({ full: 150, icon: 100, tight: 50 });
+    renderStrip();
+    await screen.findByRole("tab", { name: "Zed Creator 3 unread" });
+    expect(density()).toBe("full");
+  });
+
+  it("names overflow: icons only, names and unread kept for screen readers and the title", async () => {
+    stripWidths({ full: 500, icon: 180, tight: 50 });
+    renderStrip();
+    const zed = await screen.findByRole("tab", { name: "Zed Creator 3 unread" });
+    expect(density()).toBe("icon");
+    expect(within(zed).getByText("Zed Creator")).toHaveClass("sr-only");
+    expect(within(zed).getByText("3")).toBeVisible();
+    expect(zed).toHaveAttribute("title", expect.stringContaining("Zed Creator"));
+  });
+
+  it("icons still overflow: tight drops the unread circle from view, the awaiting-reply circle stays", async () => {
+    COUNTS[ZED] = { unread: 3, owe_reply: 2 };
+    onTestFinished(() => { COUNTS[ZED] = { unread: 3, owe_reply: 0 }; });
+    stripWidths({ full: 500, icon: 300, tight: 150 });
+    renderStrip();
+    const zed = await screen.findByRole("tab", { name: "Zed Creator 3 unread 2 awaiting reply" });
+    expect(density()).toBe("tight");
+    expect(within(zed).getByText("3").closest(".sr-only")).not.toBeNull();
+    expect(within(zed).getByText("2").closest(".sr-only")).toBeNull();
+  });
+});

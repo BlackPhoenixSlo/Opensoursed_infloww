@@ -2695,7 +2695,10 @@ class BioProfile(Base):
     created_at: Mapped[datetime] = _ts_now()
     updated_at: Mapped[datetime] = _ts_now()
 
-    __table_args__ = (UniqueConstraint("username", name="uq_bio_profiles_username"),)
+    __table_args__ = (
+        UniqueConstraint("username", name="uq_bio_profiles_username"),
+        {"info": {"purge_account_cols": ("account_id",)}},
+    )
 
 
 class BioLink(Base):

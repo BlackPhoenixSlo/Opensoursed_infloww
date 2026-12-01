@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
+import io
 import hashlib
 import json
 import os
@@ -203,8 +205,7 @@ def fanvue_table(fails):
         ("GET", "https://www.fanvue.com/", True, "fail", "denied", False),
         ("POST", fv + "/messages", True, "fail", "denied", False),
     ]
-    with patch.object(gate, "SITE", sites.FANVUE), patch.object(gate, "TELEMETRY", sites.FANVUE.telemetry), \
-            patch.object(gate, "TELEMETRY_PREFIXES", sites.FANVUE.telemetry_prefixes), \
+    with patch.object(gate, "SITE", sites.FANVUE), \
             patch.object(policy, "WAF_ENDPOINTS", {(WAF_ORIGIN, WAF_PATH)}):
         for method, url, halted, action, decision, halt in rows:
             v = gate.decide(method, url, "XHR", halted, fv)
@@ -227,11 +228,11 @@ def fanvue_table(fails):
     check(all(p.startswith("/") and len(p) > 1 for _, p in sites.FANVUE.telemetry_prefixes),
           "every telemetry prefix names a path, never a whole host", fails)
     env = {k: v for k, v in os.environ.items() if k != "CAPTURE_SITE"}
-    probe = "import gate, record, mirror; print(gate.API_ORIGIN, gate.DEFAULT_ROOT.name, len(gate.TELEMETRY), " \
+    probe = "import gate, record, mirror; print(gate.API_ORIGIN, gate.DEFAULT_ROOT.name, len(gate.SITE.telemetry), " \
             "record.API_HOST, mirror.WEB_ORIGIN)"
     probe2 = "import gate, drive, mirror; print(mirror.PLAN_PATH.name, len(mirror.REQUIRED['routes']), " \
-             "len(mirror.REQUIRED['states']), drive.CAPTURE_PORT, ','.join(sorted(drive.USER_MEDIA_LABELS)), " \
-             "drive.THREAD_QUERY, len(gate.TELEMETRY_PREFIXES))"
+             "len(mirror.REQUIRED['states']), gate.SITE.capture_port, ','.join(sorted(gate.SITE.user_media_labels)), " \
+             "gate.SITE.thread_query, len(gate.SITE.telemetry_prefixes))"
     for site, want, want2 in (
             (None, f"{API} fansly-live-capture 3 apiv3.fansly.com https://fansly.com",
              "mirror_plan.json 56 34 9231 cdn3,mediav2 None 0"),
@@ -272,13 +273,16 @@ def mym_table(fails):
         ("POST", "https://metrics.fansly.com/event/track/v1/", False, "fail", "halted", True),
         ("POST", "https://www.fanvue.com/activity/events", False, "fail", "halted", True),
         ("POST", "https://evil.example/x", False, "fail", "halted", True),
+        ("GET", "https://creators.mym.fans/app/login", False, "continue", "continued", False),
+        ("GET", "https://creators.mym.fans/app/login?logout=true", False, "fail", "halted", True),
+        ("HEAD", "https://creators.mym.fans/app/login?logout=true", False, "fail", "halted", True),
         ("GET", "https://creators.mym.fans/app/chat", True, "fail", "denied", False),
         ("POST", "https://sentry.mym-service.tech/api/10/envelope/", True, "fail", "denied", False),
     ]
     rows += [("POST", f"https://{h}{p}", False, "fulfill", "faked", False) for h, p in sorted(sites.MYM.telemetry)]
     check(not any(h == "mym.fans" or h.endswith(".mym.fans") for h, _ in sites.MYM.telemetry),
           "no MYM telemetry fake on a mym.fans host", fails)
-    with patch.object(gate, "SITE", sites.MYM), patch.object(gate, "TELEMETRY", sites.MYM.telemetry):
+    with patch.object(gate, "SITE", sites.MYM):
         for method, url, halted, action, decision, halt in rows:
             v = gate.decide(method, url, "XHR", halted, my)
             got = (v.action, v.decision, v.halt)
@@ -295,7 +299,7 @@ def mym_table(fails):
             r = gate.unblanked_refusal(blanked + [{"type": "page", "url": url}])
             check(isinstance(r, str) and "MYM" in r, f"mym unblanked_refusal refuses {url}: {r!r}", fails)
     env = {k: v for k, v in os.environ.items() if k != "CAPTURE_SITE"}
-    probe = "import gate, record, mirror; print(gate.API_ORIGIN, gate.DEFAULT_ROOT.name, len(gate.TELEMETRY), " \
+    probe = "import gate, record, mirror; print(gate.API_ORIGIN, gate.DEFAULT_ROOT.name, len(gate.SITE.telemetry), " \
             "record.API_HOST, mirror.WEB_ORIGIN)"
     want = f"{my} mym-live-capture {len(sites.MYM.telemetry)} styx.mym.fans https://creators.mym.fans"
     p = subprocess.run([sys.executable, "-c", probe], cwd=HERE / "capture", capture_output=True, text=True,
@@ -303,6 +307,11 @@ def mym_table(fails):
     check(p.stdout.strip() == want, f"CAPTURE_SITE=mym wiring: {p.stdout.strip()!r} != {want!r}", fails)
     errs = mirror.check_plan(mirror.load_plan(HERE / "capture" / "mirror_plan.mym.json"), None)
     check(errs == [], f"mirror_plan.mym.json passes check_plan: {errs}", fails)
+    p = subprocess.run([sys.executable, str(HERE / "capture" / "gate.py"), "plan", "--check"],
+                       capture_output=True, text=True, timeout=30, env={**env, "CAPTURE_SITE": "mym"})
+    check(p.returncode == 1 and "no required routes" in p.stdout and "no required states" in p.stdout
+          and "unknown placeholder" not in p.stdout,
+          f"MYM plan without coverage requirements must fail: {p.stdout!r}", fails)
     print("mym: same decide rules on MYM hosts, MYM telemetry faked, others not, CAPTURE_SITE wiring, plan")
 
 
@@ -696,10 +705,23 @@ def cli_table(fails):
                                capture_output=True, text=True, timeout=30)
             check(p.returncode != 0 and "9222" in (p.stdout + p.stderr),
                   f"{sub} --port 9222 refused: rc={p.returncode} {p.stderr[-200:]}", fails)
-        p = subprocess.run([py, g, "run", "--port", "9241", "--root", root],
-                           capture_output=True, text=True, timeout=30)
-        check(p.returncode != 0 and "self-test" in (p.stdout + p.stderr),
-              f"run on a fresh root refuses naming the self-test: rc={p.returncode} {p.stderr[-200:]}", fails)
+        with patch.object(gate, "SITE", sites.SITES["fanvue"]), \
+                patch.object(gate, "cmd_run", return_value=0) as run, \
+                patch.object(watch, "watch", return_value=0) as watch_cmd, \
+                patch("selftest.selftest", return_value=0) as selftest_cmd, \
+                patch.object(gate, "_blank", return_value=(0, [])) as blank_cmd, \
+                patch.object(gate, "do_stop", return_value=(None, 0, [])) as stop_cmd:
+            for sub, handler in (("run", run), ("watch", watch_cmd), ("selftest", selftest_cmd),
+                                 ("blank", blank_cmd), ("stop", stop_cmd)):
+                with contextlib.redirect_stderr(io.StringIO()) as stderr:
+                    rc = gate.main([sub, "--port", "9231", "--root", root])
+                check(rc != 0 and "reserved for fansly" in stderr.getvalue() and not handler.called,
+                      f"{sub} refuses Fansly's port before dispatch", fails)
+        with patch.object(gate, "browser_id", side_effect=ConnectionRefusedError), \
+                contextlib.redirect_stderr(io.StringIO()) as stderr:
+            rc = gate.main(["run", "--port", "9241", "--root", root])
+        check(rc != 0 and "self-test" in stderr.getvalue(),
+              f"run on a fresh root refuses naming the self-test: rc={rc} {stderr.getvalue()}", fails)
         check(not (Path(root) / "ports").exists(), "refused run wrote no ports file", fails)
     print("cli: 9222 refused everywhere; run needs the self-test")
 
@@ -990,6 +1012,10 @@ def main(argv) -> int:
         return 1
     print("all capture gate checks passed")
     return 0
+
+
+def test_capture_gate():
+    assert main([]) == 0
 
 
 if __name__ == "__main__":

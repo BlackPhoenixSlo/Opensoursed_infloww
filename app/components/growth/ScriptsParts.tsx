@@ -1,17 +1,21 @@
 "use client";
 
 
-import { useLayoutEffect, useMemo, useRef, useState, type RefObject } from "react";
 import {
-  ArrowDown, ArrowRight, ArrowUp, AtSign, ChevronDown, LayoutTemplate, List, MinusCircle, MoreHorizontal, Pencil, Plus, PlusSquare,
-  Share2, StickyNote, Tags, Trash2, Workflow, type LucideIcon,
+  useEffect, useLayoutEffect, useMemo, useRef, useState, type FocusEvent, type MouseEvent, type ReactNode, type RefObject,
+} from "react";
+import {
+  ArrowRight, AtSign, ChevronDown, ChevronRight, LayoutTemplate, List, ListFilter, MoreHorizontal, Plus, PlusSquare, Search,
+  Send, Share2, StickyNote, Tags, Workflow, type LucideIcon,
 } from "lucide-react";
 
 import { MediaStrip } from "@/components/settings/TemplateDraftEditor";
 import { OfRichText } from "@/components/chat/OfRichText";
-import { Menu, menuKeys, useOutsideClose } from "@/components/ui/Menu";
+import { Menu, menuKeys, useOutsideClose, type MenuItem } from "@/components/ui/Menu";
 import { EmptyState, IfNativeSelect } from "@/components/ui/infloww";
-import type { SeqSort, SeqSortBy } from "@/components/growth/scriptsPageState";
+import {
+  chipsOf, visibleEntries, type EntryKind, type SidebarItem, type SortOrder,
+} from "@/components/growth/scriptsPageState";
 import { useRenderCap } from "@/hooks/useRenderCap";
 import { fmtPrice } from "@/lib/format";
 import { EXTRA_LABEL } from "@/lib/openinflowwwwExtras";
@@ -19,6 +23,9 @@ import type { AccountMeta, SavedReply } from "@/lib/relay";
 import { cn } from "@/lib/utils";
 
 export const NOT_WIRED = "not wired";
+
+export const SELECT_CIRCLE =
+  "appearance-none shrink-0 h-4 w-4 rounded-full border border-border cursor-pointer checked:border-accent checked:bg-[radial-gradient(white_0_3px,var(--color-accent)_3.5px)] disabled:cursor-not-allowed disabled:opacity-60";
 
 export const creatorName = (a: Pick<AccountMeta, "id" | "nickname" | "name">) => a.nickname || a.name || a.id;
 
@@ -28,6 +35,45 @@ const MENU_ITEM =
   "flex h-8 w-full items-center rounded px-3 text-left text-sm text-fg outline-none";
 const MENU_HOVER =
   "hover:bg-[#2b2b2b] focus-visible:bg-[#2b2b2b] [html[data-theme=light]_&]:hover:bg-black/5 [html[data-theme=light]_&]:focus-visible:bg-black/5";
+
+function MenuButton({
+  role = "menuitem", label, onClick, checked, close, className,
+}: {
+  role?: "menuitem" | "menuitemradio";
+  label: string;
+  onClick?: () => void;
+  checked?: boolean;
+  close: () => void;
+  className?: string;
+}) {
+  const radio = role === "menuitemradio";
+  return (
+    <button
+      type="button"
+      role={role}
+      aria-checked={radio ? !!checked : undefined}
+      disabled={!onClick}
+      title={onClick ? undefined : NOT_WIRED}
+      onClick={() => {
+        close();
+        onClick?.();
+      }}
+      className={cn(
+        MENU_ITEM,
+        radio && "gap-2",
+        className,
+        onClick ? MENU_HOVER : "text-fg-dim opacity-60 cursor-not-allowed",
+        checked && "text-accent",
+      )}
+    >
+      {radio && (
+        <span aria-hidden className={cn("h-3.5 w-3.5 shrink-0 rounded-full border",
+          checked ? "border-accent bg-[radial-gradient(var(--color-accent)_0_3px,transparent_3.5px)]" : "border-border")} />
+      )}
+      {label}
+    </button>
+  );
+}
 
 export function MoreMenu({
   onAddScript, onAddSequence, onAddTag, onImportExcel, onImportCreators,
@@ -45,24 +91,7 @@ export function MoreMenu({
     triggerRef.current?.focus();
   };
   const item = (label: string, onClick?: () => void, inset = false) => (
-    <button
-      key={label}
-      type="button"
-      role="menuitem"
-      disabled={!onClick}
-      title={onClick ? undefined : NOT_WIRED}
-      onClick={() => {
-        close();
-        onClick?.();
-      }}
-      className={cn(
-        MENU_ITEM,
-        inset && "pl-6",
-        onClick ? MENU_HOVER : "text-fg-dim opacity-60 cursor-not-allowed",
-      )}
-    >
-      {label}
-    </button>
+    <MenuButton key={label} label={label} onClick={onClick} close={close} className={inset ? "pl-6" : undefined} />
   );
   const group = (label: string, children: Array<[string, (() => void) | undefined]>) => (
     <div role="group" aria-label={label}>
@@ -80,10 +109,9 @@ export function MoreMenu({
         aria-haspopup="menu"
         aria-expanded={open}
         onClick={() => setOpen((o) => !o)}
-        className="h-8 px-3 inline-flex items-center gap-1.5 whitespace-nowrap rounded-md bg-accent text-sm text-white hover:bg-accent-hover"
+        className="grid h-8 w-8 place-items-center rounded-full bg-accent text-white hover:bg-accent-hover"
       >
-        <Plus size={16} strokeWidth={2.5} aria-hidden />
-        Add
+        <Plus size={18} strokeWidth={2.5} aria-hidden />
       </button>
       {open && (
         <div role="menu" aria-label="More" className={cn(MENU_PANEL, "right-0 w-52")}>
@@ -99,61 +127,156 @@ export function MoreMenu({
   );
 }
 
-function RowMenu({
-  label, onShare, onRename, onDelete, name = `${label} menu`,
-}: {
-  label: string; onShare: () => void; onRename: () => void; onDelete: () => void;
-  name?: string;
-}) {
+export function RowMenu({ name, items }: { name: string; items: MenuItem[] }) {
   const stop = (e: { stopPropagation: () => void }) => e.stopPropagation();
   return (
     <div className="contents" onClick={stop} onKeyDown={stop}>
-      <Menu align="right" menuLabel={name} panelClassName={cn(MENU_PANEL, "border-0 w-32")}
+      <Menu align="right" position="flip" menuLabel={name} panelClassName={cn(MENU_PANEL, "border-0 w-40")}
         itemClassName={cn(MENU_ITEM, "py-0", MENU_HOVER)}
         trigger={(p) => (
           <button type="button" aria-label={name} {...p} className="text-fg-dim hover:text-fg">
             <MoreHorizontal size={16} aria-hidden />
           </button>
         )}
-        items={[
-          { label: "Share", onClick: onShare },
-          { label: "Rename", onClick: onRename },
-          { label: "Delete", onClick: onDelete, danger: true },
-        ]} />
+        items={items} />
     </div>
   );
 }
 
-export interface SidebarItem {
-  id: string;
-  name: string;
-  count: number;
-  fixed?: boolean;
+export function entryItems(
+  onShare: () => void, onRename: () => void, onDelete: () => void, lock: string | null = null,
+): MenuItem[] {
+  return [
+    { label: "Share", onClick: onShare },
+    { label: "Rename", onClick: onRename, disabled: lock != null, title: lock ?? undefined },
+    { label: "Delete", onClick: onDelete, danger: true, disabled: lock != null, title: lock ?? undefined },
+  ];
 }
 
-const SEQ_SORTS: Array<[SeqSortBy, string]> = [["custom", "Custom"], ["recent", "Recent"], ["name", "Name"]];
-
-export function Sidebar({
-  kind, items, selected, onSelect, onShare, onRename, onDelete, sort, onSort,
-}: {
-  kind: "tag" | "sequence";
-  items: SidebarItem[];
-  selected: string | null;
-  onSelect: (id: string) => void;
+export interface EntryMenu {
   onShare: (item: SidebarItem) => void;
   onRename: (item: SidebarItem) => void;
   onDelete: (item: SidebarItem) => void;
-  sort?: SeqSort;
-  onSort: (by: SeqSortBy) => void;
+  lockOf: (item: SidebarItem) => string | null;
+}
+
+export function EntryList({
+  kind, items, selected, onSelect, statsRow, menu,
+}: {
+  kind: EntryKind;
+  items: readonly SidebarItem[];
+  selected: string | null;
+  onSelect: (id: string) => void;
+  statsRow: boolean;
+  menu?: EntryMenu;
 }) {
-  const [q, setQ] = useState("");
-  const needle = q.trim().toLowerCase();
+  return (
+    <ul aria-label={kind === "tag" ? "Tag list" : "Sequence list"} className="space-y-0.5">
+      {items.map((i) => (
+        <li key={i.id}>
+          <div
+            role="button"
+            tabIndex={0}
+            aria-current={selected === i.id ? "true" : undefined}
+            onClick={() => onSelect(i.id)}
+            onKeyDown={(e) => (e.key === "Enter" || e.key === " ") && onSelect(i.id)}
+            className={cn(
+              "px-2 py-1.5 rounded-md cursor-pointer",
+              selected === i.id ? "bg-accent/15 text-accent" : "hover:bg-bg-elev-1",
+            )}
+          >
+            <div className="flex items-center gap-2">
+              <span className="flex-1 min-w-0 truncate text-sm font-medium">{i.name}</span>
+              {menu && !i.fixed && (
+                <RowMenu name={`${i.name} menu`}
+                  items={entryItems(() => menu.onShare(i), () => menu.onRename(i), () => menu.onDelete(i), menu.lockOf(i))} />
+              )}
+            </div>
+            {statsRow && <div className="text-xs text-fg-dim">{i.count} {i.count === 1 ? "script" : "scripts"}</div>}
+          </div>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+const ORDERS: Array<[SortOrder, string]> = [["asc", "Ascending"], ["desc", "Descending"]];
+
+const focusChoice = (panel: HTMLDivElement | null) =>
+  (panel?.querySelector<HTMLElement>("[aria-checked='true']:not([disabled])")
+    ?? panel?.querySelector<HTMLElement>("[role^='menuitem']:not([disabled])"))?.focus();
+
+export function SortPopover<B extends string>({
+  value, options, onChange, onCustomize, align,
+}: {
+  value: { by: B; order: SortOrder };
+  options: ReadonlyArray<{ by: B; label: string; disabled?: boolean }>;
+  onChange: (value: { by: B; order: SortOrder }) => void;
+  onCustomize?: () => void;
+  align: "left" | "right";
+}) {
+  const { open, setOpen, ref } = useOutsideClose();
+  const triggerRef = useRef<HTMLButtonElement>(null);
+  const close = () => {
+    setOpen(false);
+    triggerRef.current?.focus();
+  };
+  const label = options.find((o) => o.by === value.by)?.label ?? "";
+  const radio = (text: string, checked: boolean, onClick?: () => void) => (
+    <MenuButton key={text} role="menuitemradio" label={text} checked={checked} onClick={onClick} close={close} />
+  );
+  const onBlur = (e: FocusEvent<HTMLDivElement>) => {
+    if (open && e.relatedTarget instanceof Node && !e.currentTarget.contains(e.relatedTarget)) setOpen(false);
+  };
+  const divider = <div role="separator" className="my-1 border-t border-border" />;
+  return (
+    <div ref={ref} className="relative shrink-0" onKeyDown={(e) => open && menuKeys(e, close)} onBlur={onBlur}>
+      <button
+        ref={triggerRef}
+        type="button"
+        aria-label={`Sort: ${label}`}
+        aria-haspopup="menu"
+        aria-expanded={open}
+        onClick={() => setOpen((o) => !o)}
+        className="h-8 inline-flex items-center gap-1 text-sm text-fg hover:text-accent"
+      >
+        {label}
+        <ListFilter size={16} aria-hidden />
+      </button>
+      {open && (
+        <div ref={focusChoice} role="menu" aria-label="Sort"
+          className={cn(MENU_PANEL, "right-0 w-44", align === "left" && "md:left-0 md:right-auto")}>
+          {options.map((o) => radio(o.label, o.by === value.by,
+            o.disabled ? undefined : () => onChange({ by: o.by, order: value.order })))}
+          {divider}
+          {ORDERS.map(([order, text]) => radio(text, value.order === order, () => onChange({ by: value.by, order })))}
+          {divider}
+          <MenuButton label="Customize order" onClick={onCustomize} close={close} />
+        </div>
+      )}
+    </div>
+  );
+}
+
+export function Sidebar({
+  kind, items, selected, onSelect, menu, pickerMenu, sort,
+}: {
+  kind: EntryKind;
+  items: SidebarItem[];
+  selected: string | null;
+  onSelect: (id: string) => void;
+  menu: EntryMenu;
+  pickerMenu?: EntryMenu;
+  sort: ReactNode;
+}) {
+  const [q, setQ] = useState<string | null>(null);
+  const needle = (q ?? "").trim().toLowerCase();
   const shown = useMemo(
     () => (needle ? items.filter((i) => i.fixed || i.name.toLowerCase().includes(needle)) : items),
     [items, needle],
   );
-  const { cap, hasMore, more, sentinel } = useRenderCap(shown.length, `${kind}|${needle}`);
-  const upTo = Math.max(cap, shown.findIndex((i) => i.id === selected) + 1);
+  const { cap, more, sentinel } = useRenderCap(shown.length, `${kind}|${needle}`);
+  const visible = visibleEntries(shown, cap, selected);
   const picked = items.find((i) => i.id === selected);
   const noun = kind === "tag" ? "tag" : "sequence";
   return (
@@ -161,84 +284,53 @@ export function Sidebar({
       aria-label={kind === "tag" ? "Tags" : "Sequences"}
       className="w-full md:w-[248px] shrink-0 px-3 md:px-4 py-2 border-b md:border-b-0 md:border-r border-border md:flex md:flex-col md:min-h-0"
     >
-      <div className="md:hidden mb-2 flex items-center gap-2">
-        <IfNativeSelect
-          aria-label={`Pick ${noun}`}
-          value={selected ?? ""}
-          onChange={(e) => onSelect(e.target.value)}
-          className="flex-1 min-w-0 text-base"
-        >
-          {selected == null && <option value="" disabled>{kind === "tag" ? "Pick a tag" : "Pick a sequence"}</option>}
-          {items.map((i) => (
-            <option key={i.id} value={i.id}>{i.name} · {i.count}</option>
-          ))}
-        </IfNativeSelect>
-        {picked && !picked.fixed && (
-          <RowMenu label={picked.name} name={`${picked.name} actions`} onShare={() => onShare(picked)}
-            onRename={() => onRename(picked)} onDelete={() => onDelete(picked)} />
+      <div className="mb-0 md:mb-2 flex items-center gap-2">
+        <div className="md:hidden flex-1 min-w-0 flex items-center gap-2">
+          <IfNativeSelect
+            aria-label={`Pick ${noun}`}
+            value={selected ?? ""}
+            onChange={(e) => onSelect(e.target.value)}
+            className="flex-1 min-w-0 text-base"
+          >
+            {selected == null && <option value="" disabled>{kind === "tag" ? "Pick a tag" : "Pick a sequence"}</option>}
+            {items.map((i) => (
+              <option key={i.id} value={i.id}>{i.name} · {i.count}</option>
+            ))}
+          </IfNativeSelect>
+          {pickerMenu && picked && !picked.fixed && (
+            <RowMenu name={`${picked.name} actions`} items={entryItems(() => pickerMenu.onShare(picked),
+              () => pickerMenu.onRename(picked), () => pickerMenu.onDelete(picked), pickerMenu.lockOf(picked))} />
+          )}
+        </div>
+        {sort}
+        {q == null ? (
+          <button type="button" aria-label={`Search ${noun}s`} onClick={() => setQ("")}
+            className="hidden md:block ml-auto text-fg-dim hover:text-fg">
+            <Search size={16} aria-hidden />
+          </button>
+        ) : (
+          <input
+            type="search"
+            autoFocus
+            aria-label={`Search ${noun}s`}
+            placeholder="Search"
+            value={q}
+            onChange={(e) => setQ(e.target.value)}
+            onBlur={() => !q && setQ(null)}
+            onKeyDown={(e) => e.key === "Escape" && setQ(null)}
+            className="hidden md:block flex-1 min-w-0 rounded-md border border-border bg-transparent px-2 py-1 text-sm"
+          />
         )}
       </div>
-      <input
-        type="search"
-        aria-label={`Search ${kind === "tag" ? "tags" : "sequences"}`}
-        placeholder="Search"
-        value={q}
-        onChange={(e) => setQ(e.target.value)}
-        className="hidden md:block w-full mb-2 rounded-md border border-border bg-transparent px-2 py-1 text-sm"
-      />
-      {sort && (
-        <div role="group" aria-label="Sort sequences" className="mb-0 md:mb-2 flex items-center gap-1 text-xs">
-          {SEQ_SORTS.map(([by, label]) => (
-            <button
-              key={by}
-              type="button"
-              aria-pressed={sort.by === by}
-              onClick={() => onSort(by)}
-              className={cn(
-                "h-6 px-2 rounded inline-flex items-center gap-0.5",
-                sort.by === by ? "bg-accent/15 text-accent" : "text-fg-dim hover:text-fg",
-              )}
-            >
-              {label}
-              {sort.by === by && (sort.order === "asc"
-                ? <ArrowUp size={12} aria-label="ascending" />
-                : <ArrowDown size={12} aria-label="descending" />)}
-            </button>
-          ))}
-        </div>
-      )}
       {shown.length === 0 && <div className="hidden md:block"><EmptyState size="sm" text="No data" /></div>}
-      <ul className="hidden md:block space-y-0.5 md:flex-1 md:min-h-0 overflow-y-auto">
-        {shown.slice(0, upTo).map((i) => (
-          <li key={i.id}>
-            <div
-              role="button"
-              tabIndex={0}
-              aria-current={selected === i.id ? "true" : undefined}
-              onClick={() => onSelect(i.id)}
-              onKeyDown={(e) => (e.key === "Enter" || e.key === " ") && onSelect(i.id)}
-              className={cn(
-                "px-2 py-1.5 rounded-md cursor-pointer",
-                selected === i.id ? "bg-accent/15 text-accent" : "hover:bg-bg-elev-1",
-              )}
-            >
-              <div className="flex items-center gap-2">
-                <span className="flex-1 min-w-0 truncate text-sm font-medium">{i.name}</span>
-                {!i.fixed && (
-                  <RowMenu label={i.name} onShare={() => onShare(i)}
-                    onRename={() => onRename(i)} onDelete={() => onDelete(i)} />
-                )}
-              </div>
-              <div className="text-xs text-fg-dim">{i.count} {i.count === 1 ? "script" : "scripts"}</div>
-            </div>
-          </li>
-        ))}
-        {hasMore && upTo < shown.length && (
-          <li ref={sentinel}>
-            <ShowMore left={shown.length - upTo} onClick={more} />
-          </li>
+      <div className="hidden md:block md:flex-1 md:min-h-0 overflow-y-auto">
+        <EntryList kind={kind} items={visible.rows} selected={selected} onSelect={onSelect} statsRow menu={menu} />
+        {visible.left > 0 && (
+          <div ref={sentinel}>
+            <ShowMore left={visible.left} onClick={more} />
+          </div>
         )}
-      </ul>
+      </div>
     </aside>
   );
 }
@@ -281,52 +373,142 @@ export function SequenceEmpty({ onCreate }: { onCreate: () => void }) {
 }
 
 function ScriptChips({
-  r, onOpen, hideEmpty = false,
+  r, onOpen,
 }: {
   r: SavedReply;
-  onOpen: (kind: "tag" | "sequence", name: string) => void;
-  hideEmpty?: boolean;
+  onOpen: (kind: EntryKind, name: string) => void;
 }) {
-  const chips: Array<{ kind: "tag" | "sequence"; name: string }> = [
-    ...(r.tags ?? []).map((name) => ({ kind: "tag" as const, name })),
-    ...(r.script_id ? [{ kind: "sequence" as const, name: r.script_id }] : []),
-  ];
+  const { sequence, tags, rest } = chipsOf(r);
   const [all, setAll] = useState(false);
-  if (chips.length === 0) return hideEmpty ? null : <span className="text-fg-dim">—</span>;
-  const shown = all ? chips : chips.slice(0, 3);
+  if (!sequence && tags.length === 0) return <span className="text-fg-dim">—</span>;
+  const chip = (kind: EntryKind, name: string) => {
+    const Icon = kind === "tag" ? List : Workflow;
+    return (
+      <button
+        key={`${kind}:${name}`}
+        type="button"
+        title={kind === "tag" ? `Tag: ${name}` : `Sequence: ${name}`}
+        onClick={() => onOpen(kind, name)}
+        className="max-w-full inline-flex items-center gap-1 rounded bg-bg-elev-1 px-1.5 py-0.5 text-xs hover:text-accent"
+      >
+        <Icon size={12} aria-hidden className="shrink-0" />
+        <span className="truncate">{name}</span>
+        {kind === "sequence" && <ChevronRight size={12} aria-hidden className="shrink-0" />}
+      </button>
+    );
+  };
   return (
     <div className="flex flex-wrap gap-1">
-      {shown.map((c) => {
-        const Icon = c.kind === "tag" ? List : Workflow;
-        return (
-          <button
-            key={`${c.kind}:${c.name}`}
-            type="button"
-            title={c.kind === "tag" ? `Tag: ${c.name}` : `Sequence: ${c.name}`}
-            onClick={() => onOpen(c.kind, c.name)}
-            className="max-w-full inline-flex items-center gap-1 rounded bg-bg-elev-1 px-1.5 py-0.5 text-xs hover:text-accent"
-          >
-            <Icon size={12} aria-hidden className="shrink-0" />
-            <span className="truncate">{c.name}</span>
-          </button>
-        );
-      })}
-      {!all && chips.length > 3 && (
+      {sequence && chip("sequence", sequence)}
+      {(all ? [...tags, ...rest] : tags).map((t) => chip("tag", t))}
+      {!all && rest.length > 0 && (
         <button
           type="button"
           onClick={() => setAll(true)}
-          title={chips.slice(3).map((c) => c.name).join(", ")}
+          title={rest.join(", ")}
           className="rounded bg-bg-elev-1 px-1.5 py-0.5 text-xs text-fg-dim hover:text-fg"
         >
-          +{chips.length - 3}
+          +{rest.length}
         </button>
       )}
     </div>
   );
 }
 
+export function StatsBox({ sends }: { sends: number; buys?: number; revenueCents?: number }) {
+  return (
+    <div role="group" aria-label="Stats"
+      className="inline-flex items-center gap-2 rounded border border-border px-2 py-0.5 text-xs text-fg-dim">
+      <span aria-label={`Sends: ${sends}`} title="Chat sends of this script" className="inline-flex items-center gap-1">
+        <Send size={12} aria-hidden className="text-warn" />
+        {sends}
+      </span>
+    </div>
+  );
+}
+
+export function StepBadge({ label }: { label: string }) {
+  return (
+    <span
+      aria-label={`Step ${label}`}
+      className="min-w-8 h-8 px-1 rounded-full bg-accent text-white text-xs font-semibold inline-flex items-center justify-center"
+    >
+      {label}
+    </span>
+  );
+}
+
+export function StepConnector() {
+  return <span aria-hidden data-connector className="absolute top-full ml-4 h-[calc(0.75rem+1px)] w-px bg-accent/50" />;
+}
+
+export function ScriptCard({
+  lead, raw, media, price, notes, connector, clampText, showMedia, mediaSummary, chips, stats, onToggleClamp,
+}: {
+  lead: ReactNode;
+  raw: string;
+  media: ReactNode;
+  price: number;
+  notes?: string | null;
+  connector?: ReactNode;
+  clampText: boolean;
+  showMedia: boolean;
+  mediaSummary?: ReactNode;
+  chips?: ReactNode;
+  stats?: ReactNode;
+  onToggleClamp?: () => void;
+}) {
+  const textRef = useRef<HTMLDivElement>(null);
+  const overflows = useOverflowsLines(textRef, 2, raw);
+  return (
+    <div className="flex-1 min-w-0 flex flex-wrap sm:flex-nowrap items-start">
+      <div className="shrink-0 w-[120px] self-stretch px-4 py-2 sm:border-r border-border">
+        {connector}
+        {lead}
+      </div>
+      <div className="flex-1 min-w-[200px] px-4 py-2">
+        <div ref={textRef}>
+          <OfRichText as="p" raw={raw} className={cn("text-sm whitespace-pre-wrap break-words", clampText && "line-clamp-2")} />
+        </div>
+        <div className="mt-1 flex items-end gap-3">
+          <div className="flex-1 min-w-0 flex flex-wrap items-center gap-3 text-xs">
+            {showMedia ? media : mediaSummary}
+            {price > 0 && <span aria-label="Price" className="text-warn">{fmtPrice(Math.round(price * 100))}</span>}
+          </div>
+          {stats && <div className="shrink-0">{stats}</div>}
+        </div>
+        {notes && (
+          <div aria-label="Internal notes" title={notes} className="mt-1 flex items-center gap-1 text-xs text-fg-dim">
+            <StickyNote size={12} aria-hidden className="shrink-0" />
+            <span className="truncate">{notes}</span>
+          </div>
+        )}
+        {chips}
+        {overflows && onToggleClamp && (
+          <div className="flex justify-center">
+            <button
+              type="button"
+              aria-label={clampText ? "Expand script" : "Collapse script"}
+              aria-expanded={!clampText}
+              onClick={onToggleClamp}
+              className="text-fg-dim hover:text-fg"
+            >
+              <ChevronDown size={12} aria-hidden className={cn("transition-transform", !clampText && "rotate-180")} />
+            </button>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
+
+const DOUBLE_CLICK_MS = 250;
+
+const onControl = (e: MouseEvent<HTMLElement>) =>
+  e.target instanceof Element && e.target.closest("button, a, input, select, textarea, label, [role='menu']") != null;
+
 export function ScriptRow({
-  r, stepLabel, last, accountId, expanded, checked, onCheck, onEdit, onShare, onDelete, removeLabel, onOpenChip, busy,
+  r, stepLabel, last, accountId, expanded, checked, onToggle, onEdit, onShare, onDelete, remove, onOpenChip, busy, lock,
 }: {
   r: SavedReply;
   stepLabel?: string;
@@ -334,13 +516,14 @@ export function ScriptRow({
   accountId: string | null;
   expanded: boolean;
   checked: boolean;
-  onCheck: (on: boolean) => void;
+  onToggle: () => void;
   onEdit: () => void;
   onShare: () => void;
   onDelete: () => void;
-  removeLabel?: string;
-  onOpenChip: (kind: "tag" | "sequence", name: string) => void;
+  remove?: { label: string; onClick: () => void };
+  onOpenChip?: (kind: EntryKind, name: string) => void;
   busy: boolean;
+  lock: string | null;
 }) {
   const media = r.media ?? [];
   const tagged = r.tagged_users?.length ?? 0;
@@ -350,109 +533,84 @@ export function ScriptRow({
     setSwitchSeen(expanded);
     setOpen(expanded);
   }
-  const textRef = useRef<HTMLDivElement>(null);
-  const overflows = useOverflowsLines(textRef, 2, r.text);
+  const clickTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
+  useEffect(() => () => clearTimeout(clickTimer.current), []);
   const inSequence = stepLabel != null;
+  const write = { disabled: busy || lock != null, title: lock ?? undefined };
   return (
     <li
+      onClick={(e) => {
+        if (e.detail > 1 || onControl(e) || window.getSelection()?.toString()) return;
+        clearTimeout(clickTimer.current);
+        clickTimer.current = setTimeout(onToggle, DOUBLE_CLICK_MS);
+      }}
+      onDoubleClick={(e) => {
+        clearTimeout(clickTimer.current);
+        if (!write.disabled && !onControl(e)) onEdit();
+      }}
       className={cn(
-        "flex flex-wrap sm:flex-nowrap items-start min-h-10 py-2 pl-4 pr-6",
-        inSequence ? "relative mx-4 my-3 rounded-lg border border-border" : "border-b border-border",
+        "flex items-stretch min-h-10",
+        inSequence
+          ? "relative mx-4 my-3 rounded-lg border border-border"
+          : "border-b border-border",
         checked && "bg-accent/5",
-        busy && "opacity-60",
+        write.disabled && "opacity-60",
       )}
     >
-      <input
-        type="checkbox"
-        aria-label={`Select ${r.title || "script"}`}
-        checked={checked}
-        onChange={(e) => onCheck(e.target.checked)}
-        className="mt-3 shrink-0 accent-accent"
-      />
-      {inSequence ? (
-        <div className="relative self-stretch w-[72px] shrink-0 flex justify-center py-1">
-          <span
-            aria-label={`Step ${stepLabel}`}
-            className="z-[1] min-w-8 h-8 px-1 rounded-full bg-accent text-white text-xs font-semibold inline-flex items-center justify-center"
-          >
-            {stepLabel}
-          </span>
-          {!last && (
-            <span aria-hidden data-connector className="absolute left-1/2 top-9 -bottom-7 w-px bg-accent/50" />
+      <div className="shrink-0 flex items-center pl-4">
+        <input
+          type="checkbox"
+          aria-label={`Select ${r.title || "script"}`}
+          checked={checked}
+          onChange={onToggle}
+          className={SELECT_CIRCLE}
+        />
+      </div>
+      <div className="flex-1 min-w-0 flex flex-col sm:flex-row sm:items-start py-2">
+        <ScriptCard
+          lead={
+            <div className="space-y-1.5">
+              {inSequence && <StepBadge label={stepLabel} />}
+              <div className="text-sm font-medium break-words line-clamp-3">{r.title}</div>
+            </div>
+          }
+          raw={r.text}
+          media={media.length > 0 && <MediaStrip media={media} accountId={accountId} />}
+          price={r.price}
+          notes={r.notes}
+          connector={inSequence && !last && <StepConnector />}
+          clampText={!open}
+          showMedia
+          stats={<StatsBox sends={r.sent_count ?? 0} />}
+          onToggleClamp={() => setOpen((o) => !o)}
+          chips={(tagged > 0 || r.conditional) && (
+            <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-fg-dim">
+              {tagged > 0 && (
+                <span aria-label={`Tagged Creators: ${tagged}`} title={EXTRA_LABEL} className="inline-flex items-center gap-1">
+                  <AtSign size={12} aria-hidden />{tagged} tagged
+                </span>
+              )}
+              {r.conditional && (
+                <span aria-label="Condition" title={EXTRA_LABEL} className="min-w-0 break-words">If: {r.conditional}</span>
+              )}
+            </div>
           )}
-        </div>
-      ) : (
-        <div className="shrink-0 w-[180px] px-4 py-2 space-y-1.5">
-          <div className="text-sm font-medium break-words line-clamp-3">{r.title}</div>
-          <div aria-label="Tags" className="text-sm">
+        />
+        {onOpenChip && (
+          <div aria-label="Tags" className="sm:w-[140px] shrink-0 px-4 py-2 text-sm">
             <ScriptChips r={r} onOpen={onOpenChip} />
-          </div>
-        </div>
-      )}
-      <div className="flex-1 min-w-[200px] py-2">
-        {inSequence && (
-          <div className="mb-1 flex flex-wrap items-center gap-x-3 gap-y-1">
-            {r.title && <div className="text-sm font-medium">{r.title}</div>}
-            <div aria-label="Tags" className="text-sm"><ScriptChips r={r} onOpen={onOpenChip} hideEmpty /></div>
-          </div>
-        )}
-        <div ref={textRef} className="flex items-start gap-2">
-          <OfRichText as="p" raw={r.text} className={cn("flex-1 text-sm whitespace-pre-wrap break-words", !open && "line-clamp-2")} />
-          {overflows && <button
-            type="button"
-            aria-label={open ? "Collapse script" : "Expand script"}
-            aria-expanded={open}
-            onClick={() => setOpen((o) => !o)}
-            className="mt-0.5 shrink-0 text-fg-dim hover:text-fg"
-          >
-            <ChevronDown size={12} aria-hidden className={cn("transition-transform", open && "rotate-180")} />
-          </button>}
-        </div>
-        {media.length > 0 && <MediaStrip media={media} accountId={accountId} />}
-        <div className="mt-1 flex flex-wrap items-center gap-3 text-xs text-fg-dim">
-          {r.price > 0 && <span aria-label="Price" className="text-warn">{fmtPrice(Math.round(r.price * 100))}</span>}
-          {r.sent_count != null && (
-            <span aria-label="Sent" title="Chat sends of this script"
-              className="rounded border border-[#FF8A00]/40 bg-[#FF8A00]/10 px-1.5 text-[#FF8A00]">
-              Sent {r.sent_count}
-            </span>
-          )}
-          <span aria-label="Stats" title={NOT_WIRED}>—</span>
-          {tagged > 0 && (
-            <span aria-label={`Tagged Creators: ${tagged}`} title={EXTRA_LABEL} className="inline-flex items-center gap-1">
-              <AtSign size={12} aria-hidden /> {tagged}
-            </span>
-          )}
-        </div>
-        {r.notes && (
-          <div aria-label="Internal notes" title={r.notes} className="mt-1 flex items-center gap-1 text-xs text-fg-dim">
-            <StickyNote size={12} aria-hidden className="shrink-0" />
-            <span className="truncate">{r.notes}</span>
-          </div>
-        )}
-        {r.conditional && (
-          <div aria-label="Condition" title={r.conditional} className="mt-1 text-xs text-fg-dim truncate">
-            If: {r.conditional}
           </div>
         )}
       </div>
-      <div className="flex items-center gap-6 pl-4 py-2 text-fg-dim">
-        <button type="button" aria-label="Edit" onClick={onEdit} disabled={busy} className="hover:text-fg">
-          <Pencil size={16} aria-hidden />
-        </button>
-        <button type="button" aria-label="Share script" onClick={onShare} className="hover:text-fg">
+      <div className="w-10 shrink-0 flex flex-col items-center gap-3 py-4 border-l border-border text-fg-dim">
+        <button type="button" aria-label="Share script" onClick={onShare} className="text-accent hover:opacity-80">
           <Share2 size={16} aria-hidden />
         </button>
-        {removeLabel ? (
-          <button type="button" aria-label={removeLabel} title={removeLabel} onClick={onDelete} disabled={busy}
-            className="text-[#FC584D] hover:opacity-80">
-            <MinusCircle size={16} aria-hidden />
-          </button>
-        ) : (
-          <button type="button" aria-label="Delete" onClick={onDelete} disabled={busy} className="hover:text-err">
-            <Trash2 size={16} aria-hidden />
-          </button>
-        )}
+        <RowMenu name="Script actions" items={[
+          { label: "Edit", onClick: onEdit, ...write },
+          ...(remove ? [{ label: remove.label, onClick: remove.onClick, ...write }] : []),
+          { label: "Delete script", onClick: onDelete, danger: true, ...write },
+        ]} />
       </div>
     </li>
   );

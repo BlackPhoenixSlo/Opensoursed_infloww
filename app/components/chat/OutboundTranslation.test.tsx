@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { cleanup, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 
 vi.mock("@/lib/relay", async (orig) =>
@@ -7,6 +7,8 @@ vi.mock("@/lib/relay", async (orig) =>
 vi.mock("./VaultPicker", async () =>
   (await import("./composerTestHarness")).vaultPickerStubModule);
 
+import { QueryClient } from "@tanstack/react-query";
+import { translateForSend, SEND_TRANSLATE_TIMEOUT_MS } from "./OutboundTranslation";
 import { fanLanguageKey } from "@/lib/fanLanguage";
 import { resetSendGapForTests } from "@/lib/sendGuards";
 import { relayPost, renderComposer, resetComposerHarness, translationReadyClient } from "./composerTestHarness";
@@ -32,6 +34,54 @@ afterEach(() => {
 });
 
 describe("OutboundTranslation", () => {
+  it("aborts stalled translation so Retry starts a fresh request", async () => {
+    const qc = new QueryClient();
+    relayPost.mockImplementationOnce(() => new Promise(() => {}));
+    vi.useFakeTimers();
+    try {
+      const first = translateForSend(qc, "acct-1", "es", ["hello"]);
+      const failed = expect(first).rejects.toThrow("translation timed out");
+      await vi.advanceTimersByTimeAsync(SEND_TRANSLATE_TIMEOUT_MS);
+      await failed;
+      expect((translateCalls()[0][3] as AbortSignal).aborted).toBe(true);
+      await expect(translateForSend(qc, "acct-1", "es", ["hello"])).resolves.toEqual(["[es] hello"]);
+      expect(translateCalls()).toHaveLength(2);
+    } finally {
+      qc.clear();
+      vi.useRealTimers();
+    }
+  });
+
+  it("a send timeout leaves the visible preview request running", async () => {
+    localStorage.setItem(fanLanguageKey("acct-1", FAN), "es");
+    const client = translationReadyClient();
+    const user = userEvent.setup();
+    let finishPreview!: (value: { results: { text: string; lang: string }[] }) => void;
+    relayPost.mockImplementation(() => new Promise(() => {}));
+    relayPost.mockImplementationOnce(() => new Promise((resolve) => { finishPreview = resolve; }));
+    await renderComposer({ fanId: FAN }, client);
+    await user.type(textbox(), "hello");
+    await waitFor(() => expect(translateCalls()).toHaveLength(1));
+
+    vi.useFakeTimers();
+    try {
+      const send = translateForSend(client, "acct-1", "es", ["hello"]);
+      const failed = expect(send).rejects.toThrow("translation timed out");
+      await vi.advanceTimersByTimeAsync(SEND_TRANSLATE_TIMEOUT_MS);
+      await failed;
+      const [previewCall, sendCall] = translateCalls();
+      expect((previewCall[3] as AbortSignal).aborted).toBe(false);
+      expect((sendCall[3] as AbortSignal).aborted).toBe(true);
+      await act(async () => { finishPreview({ results: [{ text: "hola", lang: "en" }] }); });
+      await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+      expect(strip()).toHaveTextContent("hola");
+      await expect(translateForSend(client, "acct-1", "es", ["hello"])).resolves.toEqual(["hola"]);
+      expect(translateCalls()).toHaveLength(2);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("Alt+T opens the strip; the Fan's language is kept and the draft is translated into it; Use translation replaces the draft", async () => {
     const user = userEvent.setup();
     await renderComposer({ fanId: FAN }, translationReadyClient());
@@ -45,7 +95,7 @@ describe("OutboundTranslation", () => {
 
     await user.type(textbox(), "see you soon");
     await waitFor(() => expect(screen.getByText("[es] see you soon")).toBeInTheDocument(), SETTLE);
-    expect(translateCalls().at(-1)).toEqual(["/admin/translate", { texts: ["see you soon"], target: "es" }, { accountId: "acct-1" }]);
+    expect(translateCalls().at(-1)).toEqual(["/admin/translate", { texts: ["see you soon"], target: "es", hint: "en" }, { accountId: "acct-1" }, expect.any(AbortSignal)]);
 
     await user.click(screen.getByRole("button", { name: "Use translation" }));
     expect(textbox().value).toBe("[es] see you soon");

@@ -151,7 +151,7 @@ describe("useSendMessage leaves the cached count to the Relay", () => {
 
   it("a send, a failed send and its retry: roster-counts untouched, no roster-counts request", async () => {
     resetRosterCountsModuleState();
-    const counts = { counts: { [ACCT]: { unread: 3, owe_reply: 1 } } };
+    const counts = { value: { counts: { [ACCT]: { unread: 3, owe_reply: 1 } } }, missing: [] };
     client.setQueryData(KEY_UNFILTERED, infinite([chatRow(FAN)]));
     client.setQueryData(rosterCountsKey("anon"), counts);
     const { result } = renderHook(

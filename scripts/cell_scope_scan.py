@@ -41,9 +41,15 @@ PUBLIC = {
     "/health": ("cell_local", "header", "health of this Relay and the named Creator"),
     "/events": ("cell_local", "none", "per-Cell SSE stream; the Front door fans out per Cell (ticket 08)"),
     "/": ("cell_local", "none", "Relay banner"),
-    "/t/{slug}": ("public", "slug", "tracking redirect; slug needs an agency-unique id + Front door lookup (ticket 09)"),
-    "/share/{key}/data": ("public", "share", "share link; key needs a Front door lookup (ticket 09)"),
+    "/t/{slug}": ("public", "slug", "tracking redirect; the Front door sends it to Control, which proxies to the Cell "
+                                    "holding the slug"),
+    "/t/{slug}/verify": ("public", "slug", "tracking bot check; Control proxies it to the Cell holding the slug"),
+    "/share/{key}/data": ("public", "share", "share link; the Front door sends it to Control, which proxies to the Cell "
+                                            "holding the key"),
     "/img/by-hash/{h}": ("cell_local", "none", "content-addressed image cache on this Relay"),
+}
+EXPLICIT_TARGET = {
+    "DELETE /admin/proxies/{label}": "removes a proxy from the explicitly selected Relay",
 }
 NAMED = {
     "GET /img": ("model", "query", "names its Creator in ?account_id (proxyImage always sends it); fetches through that "
@@ -88,7 +94,11 @@ JOBS = {
     "agency-copy-poll": ("cell_local", "none", "data Cell long-polls control for the Agency copy; writes only copied tables and cell_meta"),
     "reservation-activation-retry": ("cell_local", "registry", "reasserts active reservations for connected Creators owned by this data Cell"),
     "bell-notices-to-control": ("cell_local", "none", "data Cell posts its agency_notifications rows to control's bell; reads only that table"),
+    "s4s-sync": ("cell_local", "none", "data Cell sends its S4S profiles and slot outcomes to control and takes "
+                                       "its Creators' S4S orders (ticket 137)"),
     "grant-age-watch": ("cell_local", "none", "data Cell past its Grant age ends open streams; reads only memory"),
+    "public-link-backfill": ("agency", "none", "Control asks every Cell for its tracking slugs and share keys and "
+                                               "fills its public_keys index; writes only that table"),
     "pump-supervisor": ("model", "registry", "one WS pump per Creator with a session dir"),
     "tx-ingest-supervisor": ("model", "db", "per-Creator ledger ingest"),
     "tx-ingest-fast-poll": ("model", "db", "per-Creator purchase poll from live_account_ids"),
@@ -209,9 +219,9 @@ def route_facts(app) -> dict[str, dict]:
 
 
 _CALLS = re.compile(r"\b(assert_account_owned|clamp_account_filter|require_actor_account_ids|_require_actor_account_ids"
-                    r"|owned_account_ids|_resolve_account_id|list_accounts)\(")
+                    r"|owned_account_ids|_resolve_account_id|list_accounts|report_scope_ids)\(")
 _FANIN_CALLS = {"clamp_account_filter", "require_actor_account_ids", "_require_actor_account_ids", "owned_account_ids",
-                "list_accounts"}
+                "list_accounts", "report_scope_ids"}
 
 
 def _account_calls(ep) -> list[str]:
@@ -430,8 +440,14 @@ def draft_route(key: str, f: dict, agency_writes: dict, unauth: set[str]) -> dic
         return row("public", scope, k, why)
     if path.startswith("/.well-known"):
         return row("public", "public", "none", "OAuth discovery document")
+    if key in EXPLICIT_TARGET:
+        return row("named", "cell_local", "none", EXPLICIT_TARGET[key]) | {"target": "explicit"}
     if key in NAMED:
-        return row("named", *NAMED[key])
+        scope, creator_key, why = NAMED[key]
+        route = row("named", scope, creator_key, why)
+        if scope == "model" and creator_key in {"header", "body"} and method not in {"GET", "HEAD", "OPTIONS"}:
+            route["target"] = "creator"
+        return route
     if "account_id" in f.get("path_params", ()):
         return row("path", "model", "path", "names its Creator in the path")
     if any(q in FANIN_HINTS for q in f.get("query", ())):
@@ -471,7 +487,7 @@ def draft_table(name: str, f: dict, writers: list[dict], facts: dict) -> dict:
         return r | ({"writers": writers} if writers else {})
 
     if name == "s4s_requests":
-        return row("pair", "pair", "two Creators per row; cross-cell S4S closed in v1 (ticket 09)")
+        return row("pair", "pair", "two Creators per row; lives on control, poster Cells hold copies of their orders (ticket 137)")
     if name in LOCAL_TABLES or not f["models"]:
         return row("local", "cell_local", "per-DB bookkeeping owned by migrations")
     if cls in ("copied", "control"):
@@ -559,13 +575,14 @@ def merge(fresh: dict, old: dict | None) -> dict:
                     row[fld] = prev[fld]
                 else:
                     row.pop(fld, None)
-            fresh[m][k] = {f: row[f] for f in [*fields, "hint", "writers"] if f in row}
+            fresh[m][k] = {f: row[f] for f in [*fields, "target", "hint", "writers"] if f in row}
     return fresh
 
 
 def validate(doc: dict) -> list[str]:
     bad = []
-    enums = {"routes": {"scope": ROUTE_SCOPES, "key": ROUTE_KEYS, "auth": AUTHS, "partial": ("mark", "fail")},
+    enums = {"routes": {"scope": ROUTE_SCOPES, "key": ROUTE_KEYS, "auth": AUTHS, "partial": ("mark", "fail"),
+                        "target": ("explicit", "creator")},
              "tables": {"scope": TABLE_SCOPES}, "files": {"scope": FILE_SCOPES},
              "jobs": {"scope": JOB_SCOPES, "iterates": ITERATES}}
     for m, fields in enums.items():
@@ -620,7 +637,7 @@ def check(doc: dict, fresh: dict, dups: list[str] = ()) -> list[str]:
         out += [f"missing: {m} {k}" for k in sorted(want.keys() - have.keys())]
         out += [f"stale: {m} {k} (gone)" for k in sorted(have.keys() - want.keys())]
         for k in sorted(want.keys() & have.keys()):
-            for fld in ("hint", "writers"):
+            for fld in ("target", "hint", "writers"):
                 if have[k].get(fld) != want[k].get(fld):
                     out.append(f"stale: {m} {k} ({fld} changed)")
     return out

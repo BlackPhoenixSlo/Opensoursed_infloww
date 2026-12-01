@@ -5,6 +5,7 @@ import { useLayoutEffect, useRef, type HTMLAttributes, type RefObject } from "re
 import { ArrowUpDown, Plus } from "lucide-react";
 
 import { CreatorPlatformBadge } from "@/components/shell/PlatformSwitcher";
+import { MissingCells } from "@/components/ui/MissingCells";
 import { AccountAvatarPicture } from "@/components/ui/AccountAvatarPicture";
 import { useScope } from "@/contexts/ScopeContext";
 import { useCreatorWarmUp } from "@/hooks/useCreatorWarmUp";
@@ -23,6 +24,7 @@ import { circleTitle, type RedCircle } from "./redCircle";
 import { GreyMiniBadge, NotifMiniBadge, OweMiniBadge, UnreadMiniBadge } from "./UnreadMiniBadge";
 import { useCreatorTabs, useShownCreatorTabs, type CreatorSort, type CreatorTabsStore } from "./useCreatorTabs";
 import { useFanListMenu } from "./useFanListMenu";
+import { useStripDensity, type Density } from "./useStripDensity";
 
 const G = MP.creatorTabs;
 const O = MP.ours.CreatorTabs;
@@ -50,11 +52,16 @@ type FocusTarget = { tab: string } | "add" | null;
 export function CreatorTabs() {
   const store = useCreatorTabs();
   const { ready, close, reopen, reorder, sort, setSort } = store;
-  const { open, circles, ambers } = useShownCreatorTabs(store);
+  const { open, circles, ambers, missing } = useShownCreatorTabs(store);
   const track = useOnScreenLease("strip");
   const { scope, setScope } = useScope();
   const { warm, hoverThen, clearHover } = useCreatorWarmUp();
   const activeId = scope.kind === "model" ? scope.accountId : null;
+  const stripRef = useRef<HTMLDivElement | null>(null);
+  const density = useStripDensity(
+    stripRef,
+    open.map((a) => `${a.id}:${JSON.stringify(circles[a.id])}${JSON.stringify(ambers[a.id])}`).join(),
+  );
 
   const tabRefs = useRef(new Map<string, HTMLButtonElement>());
   const addRef = useRef<HTMLButtonElement | null>(null);
@@ -95,7 +102,8 @@ export function CreatorTabs() {
 
   return (
     <>
-      <div role="tablist" aria-label="Creator tabs" className={cn(G.strip, "flex items-end min-w-0 overflow-x-auto no-scrollbar")}>
+      {missing?.length > 0 && <MissingCells cells={missing} />}
+      <div ref={stripRef} role="tablist" aria-label="Creator tabs" data-density={density} className={cn(G.strip, "flex items-end min-w-0 overflow-x-auto no-scrollbar")}>
         {open.map((a, idx) => {
           const from = drag.draggingIndex;
           const dropMark = from === null || from === idx || drag.dragOverIndex !== idx
@@ -108,6 +116,7 @@ export function CreatorTabs() {
               circle={circles[a.id]}
               amber={ambers[a.id]}
               active={a.id === activeId}
+              density={density}
               dragging={from === idx}
               dropMark={dropMark}
               dragProps={{
@@ -145,12 +154,13 @@ export function CreatorTabs() {
 }
 
 function CreatorTab({
-  account, circle, amber, active, dragging, dropMark, dragProps, onMove, tabRef, leaseRef, onPick, onClose, onHover, onHoverEnd,
+  account, circle, amber, active, density, dragging, dropMark, dragProps, onMove, tabRef, leaseRef, onPick, onClose, onHover, onHoverEnd,
 }: {
   account: AccountMeta;
   circle: RedCircle;
   amber: AmberCircle;
   active: boolean;
+  density: Density;
   dragging: boolean;
   dropMark: keyof typeof DROP_MARK | null;
   dragProps: Pick<HTMLAttributes<HTMLDivElement>,
@@ -167,6 +177,8 @@ function CreatorTab({
   const { count: notifs } = useOfNotifCount(account.session_dead_at ? null : account.id);
   const mark = useLiveMark(account);
   const title = [name, circleTitle(circle), amberTitle(amber), mark?.title].filter(Boolean).join(" — ");
+  const compact = density !== "full";
+  const tight = density === "tight";
   return (
     <OpenInNewWindowMenu href={creatorWindowHref(account.id)}>
       <div
@@ -175,6 +187,7 @@ function CreatorTab({
         className={cn(
           G.tab,
           "flex flex-none items-center",
+          compact && cn(O.compactTab, "group relative"),
           active
             ? "bg-accent/15 border-accent/55 text-fg"
             : "bg-[var(--inf-tab,var(--color-panel))] border-transparent text-fg hover:bg-bg-elev-1",
@@ -199,7 +212,7 @@ function CreatorTab({
           onFocus={onHover}
           onBlur={onHoverEnd}
           title={title}
-          className={cn(O.tabPick, "flex min-w-0 h-full items-center")}
+          className={cn(O.tabPick, "flex min-w-0 h-full items-center", compact && O.compactPick, tight && "relative")}
         >
           <span aria-hidden className="relative flex flex-none">
             <span className={cn(G.avatar, "overflow-hidden flex-none")}>
@@ -207,12 +220,16 @@ function CreatorTab({
             </span>
             {mark && <MarkDot mark={mark} />}
           </span>
-          <span className={cn(G.name, "min-w-0 truncate")}>{name}</span>
-          <CreatorPlatformBadge account={account} always />
-          {circle.kind === "count" && <UnreadMiniBadge count={circle.text} />}
-          {circle.kind === "grey" && <GreyMiniBadge />}
-          {amber.kind !== "none" && <OweMiniBadge count={amber.kind === "count" ? amber.text : null} />}
-          {notifs > 0 && <NotifMiniBadge count={notifs} />}
+          <span className={compact ? "sr-only" : cn(G.name, "min-w-0 truncate")}>{name}</span>
+          {tight
+            ? <>{" "}<span className={O.tightPlatform}><CreatorPlatformBadge account={account} always /></span></>
+            : <CreatorPlatformBadge account={account} always />}
+          {circle.kind === "count" && <UnreadMiniBadge count={circle.text} className={tight ? "sr-only" : undefined} />}
+          {circle.kind === "grey" && <GreyMiniBadge className={tight ? "sr-only" : undefined} />}
+          {amber.kind !== "none" && (
+            <OweMiniBadge count={amber.kind === "count" ? amber.text : null} className={tight ? O.tightOwe : undefined} />
+          )}
+          {notifs > 0 && <NotifMiniBadge count={notifs} className={tight ? "sr-only" : undefined} />}
           <MarkWords mark={mark} />
         </button>
         {/* Sibling of the tab, not inside it: a button cannot nest in a button and would join the tab's accessible name. */}
@@ -221,7 +238,11 @@ function CreatorTab({
           onClick={onClose}
           aria-label={`Close ${name}`}
           title="Close this tab (reopen from + Add a Creator)"
-          className={cn(G.close, "flex-none grid place-items-center text-fg-dim hover:text-fg")}
+          className={cn(
+            G.close,
+            "flex-none grid place-items-center text-fg-dim hover:text-fg",
+            compact && cn(O.compactClose, "absolute z-10 hidden bg-bg-elev-1 group-hover:grid group-focus-within:grid"),
+          )}
         >
           <span aria-hidden>✕</span>
         </button>

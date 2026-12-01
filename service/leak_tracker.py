@@ -532,31 +532,42 @@ async def sync_watches(now: datetime | None = None) -> None:
                                     .values(updated_at=at, synced_at=at, synced_paused=bit))
 
 
-_removing: set[tuple[str, str | None]] = set()
+_removing_watches: set[tuple[str, str | None]] = set()
 
 
-def _creator_available(account: str, agency: str) -> bool:
-    return ((account, None) not in _removing and (account, agency) not in _removing
-            and (leak_cells.placed(account) is not None if cells() else accounts.account_dir(account).is_dir()))
+def removing(account: str) -> bool:
+    return (account, None) in _removing_watches
+
+
+def _creator_available(account: str, agency: str, platform: str) -> bool:
+    if removing(account) or (account, agency) in _removing_watches:
+        return False
+    if not cells():
+        return accounts.account_dir(account).is_dir()
+    return not leak_cells.removal_pending(platform, account)
 
 
 def platform_of(account_id: str) -> str:
-    return (leak_cells.placed(account_id) if cells() else None) or platforms.for_account(account_id).key
+    if not cells():
+        return platforms.for_account(account_id).key
+    if (platform := leak_cells.placed(account_id)) is None:
+        raise Refused("not_found")
+    return platform
 
 
 @asynccontextmanager
 async def removing_watches(account_id: str, agency_user_id: str | None = None):
     scope = (account_id, agency_user_id)
-    if scope in _removing:
+    if scope in _removing_watches:
         raise HTTPException(status_code=409, detail="This Creator is already being removed")
-    _removing.add(scope)
+    _removing_watches.add(scope)
     try:
         if leak_cells.data_cell():
             await leak_cells.drop_on_control(account_id)
         await drop_watches(account_id=account_id, agency_user_id=agency_user_id)
         yield
     finally:
-        _removing.remove(scope)
+        _removing_watches.remove(scope)
 
 
 async def drop_watches(*, account_id: str | None = None, agency_user_id: str | None = None) -> None:
@@ -694,13 +705,6 @@ async def live(account_id: str, platform: str) -> dict[str, str] | None:
     return {"username": username, "display_name": name[:NAME_MAX] if isinstance(name, str) else ""}
 
 
-async def live_or_none(account_id: str, platform: str) -> dict[str, str] | None:
-    try:
-        return await live(account_id, platform)
-    except leak_cells.CellDown:
-        return None
-
-
 async def _deactivated(keys: set[tuple[str, str]]) -> tuple[set[tuple[str, str]], set[tuple[str, str]]]:
     if cells():
         return await leak_cells.deactivated(keys)
@@ -829,9 +833,10 @@ async def save_watch(agency: str, key: str, account_id: str, ident: dict[str, An
                      consent_by: str) -> bool:
     if key_invalid(agency):
         raise Refused("key_invalid")
+    automatic = consent_by == AUTO_CONSENT
+    in_cells = cells()
     platform = platform_of(account_id)
     row = await watch(agency, account_id)
-    automatic = consent_by == AUTO_CONSENT
     while True:
         now = datetime.utcnow()
         current = identity_out(row) if row is not None else None
@@ -840,7 +845,7 @@ async def save_watch(agency: str, key: str, account_id: str, ident: dict[str, An
         if await handle_taken(agency, platform, account_id, ident["username"]):
             raise Refused("handle_taken")
         kept = row is not None and row.verified and row.username == ident["username"]
-        seen = await live_or_none(account_id, platform) if verified and not kept else None
+        seen = await live(account_id, platform) if verified and not kept else None
         confirmed = verified and (kept or (seen is not None and seen["username"].lower() == ident["username"]))
         values = {"platform": platform, "username": ident["username"], "verified": confirmed,
                   "display_name": ident["display_name"], "aliases_json": json.dumps(ident["aliases"]),
@@ -858,7 +863,8 @@ async def save_watch(agency: str, key: str, account_id: str, ident: dict[str, An
                 try:
                     async with immediate_session() as s:
                         if (account_id not in await agency_scope.agency_account_ids(s, agency)
-                                or not _creator_available(account_id, agency)):
+                                or (in_cells and leak_cells.placed(account_id) != platform)
+                                or not _creator_available(account_id, agency, platform)):
                             raise Refused("not_found")
                         candidate, via_instance, held = await _credential_candidate(agency, s)
                         if not candidate:
@@ -949,15 +955,16 @@ async def ensure_watches(agency: str, key: str, account_ids: Iterable[str], now:
     ids = set(account_ids)
     ids -= await _auto_blocked(agency, ids, now)
     owners = await owners_of_many(ids)
-    plat = {aid: platform_of(aid) for aid in owners}
     try:
+        plat = ({aid: leak_cells.placed(aid) for aid in owners} if cells()
+                else {aid: platform_of(aid) for aid in owners})
         off, unknown = await _deactivated({(p, aid) for aid, p in plat.items() if p == "onlyfans"})
     except leak_cells.CellDown:
         return 0
     eligible = (aid for aid, who in owners.items() if plat[aid] == "onlyfans"
                 and (plat[aid], aid) not in off | unknown and agency in who)
     made = 0
-    for aid in sorted(aid for aid in eligible if _creator_available(aid, agency))[:ENSURE_BATCH]:
+    for aid in sorted(aid for aid in eligible if _creator_available(aid, agency, plat[aid]))[:ENSURE_BATCH]:
         try:
             seen = await live(aid, "onlyfans")
         except leak_cells.CellDown:
@@ -968,6 +975,8 @@ async def ensure_watches(agency: str, key: str, account_ids: Iterable[str], now:
             continue
         try:
             synced = await save_watch(agency, key, aid, ident, verified=True, consent_by=AUTO_CONSENT)
+        except leak_cells.CellDown:
+            continue
         except Refused as e:
             if e.kind in ("creator_cap", "waitlist"):
                 _capped[key] = now + AUTO_RETRY

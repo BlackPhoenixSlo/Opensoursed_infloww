@@ -97,15 +97,15 @@ GREEN_H = _h(*[[_r(n) for n in TEN]] * 3)
 
 
 def test_heavy_plan_rotation_covers_every_heavy_within_cadence():
-    p = nt.heavy_plan(HEAVY, GREEN_H, 0, {})
-    assert (p["cadence"], p["per_night"], p["off"]) == (4, nt.HEAVY_PER_NIGHT, None)
+    p = nt.heavy_plan(HEAVY, GREEN_H, 0, set())
+    assert (p.cadence, p.per_night, p.off) == (4, nt.HEAVY_PER_NIGHT, None)
     for day in range(40):
-        seen = set().union(*(nt.heavy_plan(HEAVY, GREEN_H, d, {})["today"] for d in range(day, day + p["cadence"])))
+        seen = set().union(*(nt.heavy_plan(HEAVY, GREEN_H, d, set()).today for d in range(day, day + p.cadence)))
         assert seen == set(TEN)
-    rest = [r["scenario"] for r in p["resting"]]
-    assert sorted(rest + p["today"]) == TEN and not set(rest) & set(p["today"])
+    rest = [r["scenario"] for r in p.resting]
+    assert sorted(rest + p.today) == TEN and not set(rest) & set(p.today)
     assert all(r == {"scenario": r["scenario"], "verdict": "OK", "nightly": GREEN_H[0][0], "age": 1}
-               for r in p["resting"])
+               for r in p.resting)
 
 
 @pytest.mark.parametrize("row,label", [
@@ -116,62 +116,52 @@ def test_heavy_plan_rotation_covers_every_heavy_within_cadence():
 ])
 def test_heavy_plan_non_ok_newest_row_carries(row, label):
     h = _h([_r(n) for n in TEN if n != "e"] + [row], *(r for _n, r in GREEN_H[1:]))
-    p = nt.heavy_plan(HEAVY, h, 0, {})
-    assert "e" not in p["today"] and p["carry"] == {"e": label}
-    assert p["front"] == (["e"] if row.get("cut") in nt.WALL_CUTS else [])
-    assert "e" not in [r["scenario"] for r in p["resting"]]
+    p = nt.heavy_plan(HEAVY, h, 0, set())
+    assert "e" not in p.today and p.carry == {"e": label}
+    assert p.front == (["e"] if row.get("cut") in nt.WALL_CUTS else [])
+    assert "e" not in [r["scenario"] for r in p.resting]
 
 
 def test_heavy_plan_carry_reads_newest_row_anywhere_in_lookback():
     h = _h([_r(n) for n in TEN if n != "e"], [_r(n) for n in TEN if n != "e"], [_r("e", "FAIL")], [_r("e")])
-    assert nt.heavy_plan(HEAVY, h, 0, {})["carry"] == {"e": "FAIL"}
+    assert nt.heavy_plan(HEAVY, h, 0, set()).carry == {"e": "FAIL"}
     h = _h([_r(n) for n in TEN if n != "e"], [_r("e")], [_r("e", "FAIL")])
-    p = nt.heavy_plan(HEAVY, h, 0, {})
-    assert p["carry"] == {} and {"scenario": "e", "verdict": "OK", "nightly": h[1][0], "age": 2} in p["resting"]
-
-
-@pytest.mark.parametrize("pick,changed", [
-    ([("own", "scenario file changed")], ["e"]), ([("flow", "service/x.py::f")], ["e"]),
-    ([("shared", "service/x.py")], []), ([("layout", "app: every page")], []),
-    ([("shared", "x"), ("own", "y")], ["e"]),
-])
-def test_heavy_plan_changed_only_for_own_and_flow(pick, changed):
-    p = nt.heavy_plan(HEAVY, GREEN_H, 0, {"e": pick, "not-heavy": [("own", "x")]})
-    assert p["changed"] == changed and ("e" in [r["scenario"] for r in p["resting"]]) == (not changed)
+    p = nt.heavy_plan(HEAVY, h, 0, set())
+    assert p.carry == {} and {"scenario": "e", "verdict": "OK", "nightly": h[1][0], "age": 2} in p.resting
 
 
 def test_heavy_plan_no_pick_turns_rotation_off():
-    p = nt.heavy_plan(HEAVY, GREEN_H, 0, None)
-    assert p["off"] == "no pick" and p["resting"] == []
-    p = nt.heavy_plan(HEAVY, GREEN_H, 0, None, fallback="no map")
-    assert p["off"] == "no map" and p["resting"] == []
+    p = nt.heavy_plan(HEAVY, GREEN_H, 0, set(), fallback="no pick")
+    assert p.off == "no pick" and p.resting == []
+    p = nt.heavy_plan(HEAVY, GREEN_H, 0, set(), fallback="no map")
+    assert p.off == "no map" and p.resting == []
 
 
-def test_heavy_plan_unmapped_never_rests():
-    p = nt.heavy_plan(HEAVY, GREEN_H, 0, {}, unmapped_names=["e", "not-heavy"])
-    assert p["unmapped"] == ["e"] and "e" not in [r["scenario"] for r in p["resting"]]
+def test_heavy_plan_required_scenario_never_rests():
+    p = nt.heavy_plan(HEAVY, GREEN_H, 0, {"e", "not-heavy"})
+    assert "e" not in [r["scenario"] for r in p.resting]
 
 
 def test_heavy_plan_overdue_when_no_result_in_newest_cadence_minus_one():
     old = [_r(n) for n in TEN]
     others = [_r(n) for n in TEN if n != "e"]
     h = _h(others + [_r("e", "SKIP", cut=nt.CUT_NOT_RUN)], others + [_r("e", "INFRA")], others, old)
-    p = nt.heavy_plan(HEAVY, h, 0, {})
-    assert p["overdue"] == {"e": 4} and "e" in p["carry"]
+    p = nt.heavy_plan(HEAVY, h, 0, set())
+    assert p.overdue == {"e": 4} and "e" in p.carry
     h = _h(others, others, others, old)
-    p = nt.heavy_plan(HEAVY, h, 0, {})
-    assert p["overdue"] == {"e": 4} and p["carry"] == {} and "e" not in [r["scenario"] for r in p["resting"]]
-    assert nt.heavy_plan(HEAVY, _h(others, others, old), 0, {})["overdue"] == {}
-    assert nt.heavy_plan(HEAVY, _h(others, others), 0, {})["overdue"] == {}
+    p = nt.heavy_plan(HEAVY, h, 0, set())
+    assert p.overdue == {"e": 4} and p.carry == {} and "e" not in [r["scenario"] for r in p.resting]
+    assert nt.heavy_plan(HEAVY, _h(others, others, old), 0, set()).overdue == {}
+    assert nt.heavy_plan(HEAVY, _h(others, others), 0, set()).overdue == {}
     small = {n: 400.0 for n in "abc"}
-    assert nt.heavy_plan(small, _h([], [], [], [_r("a")]), 0, {})["cadence"] == 1
-    assert nt.heavy_plan(small, _h([], [], [], [_r("a")]), 0, {})["overdue"] == {}
+    assert nt.heavy_plan(small, _h([], [], [], [_r("a")]), 0, set()).cadence == 1
+    assert nt.heavy_plan(small, _h([], [], [], [_r("a")]), 0, set()).overdue == {}
 
 
 def test_heavy_plan_a_heavy_with_no_row_in_history_runs():
-    p = nt.heavy_plan({**HEAVY, "k": 400.0}, GREEN_H, 0, {})
-    assert "k" not in p["today"] and p["carry"]["k"] == "no row"
-    assert "k" not in [r["scenario"] for r in p["resting"]]
+    p = nt.heavy_plan({**HEAVY, "k": 400.0}, GREEN_H, 0, set())
+    assert "k" not in p.today and p.carry["k"] == "no row"
+    assert "k" not in [r["scenario"] for r in p.resting]
 
 
 @pytest.mark.parametrize("crash", [set(), {4}, {4, 5}, {2, 9, 10, 11}])
@@ -180,8 +170,8 @@ def test_heavy_plan_missed_dates_keep_one_result_per_cadence_finished_nightlies(
     for day in range(40):
         if day in crash:
             continue
-        p = nt.heavy_plan(HEAVY, history, day, {})
-        rest = {r["scenario"] for r in p["resting"]}
+        p = nt.heavy_plan(HEAVY, history, day, set())
+        rest = {r["scenario"] for r in p.resting}
         history.insert(0, (f"n{day:03d}", [_r(n) for n in TEN if n not in rest]))
     finished = [{r["scenario"] for r in rows} for _n, rows in reversed(history)]
     for i in range(len(finished) - cadence + 1):
@@ -231,7 +221,7 @@ def test_invariant_only_ok_heavies_rest_and_every_forced_heavy_runs(seed):
     for r in hp["resting"]:
         assert newest[r["scenario"]][0]["verdict"] == "OK" and r["verdict"] == "OK"
         assert r["nightly"] == newest[r["scenario"]][1]
-    off = picked is None
+    off = picked is None or fallback is not None
     late = nt.overdue(sorted(heavy), history, hp["cadence"] - 1) if hp["cadence"] > 1 else []
     for n in heavy:
         forced = (off or n not in newest or newest[n][0]["verdict"] != "OK" or n in late
@@ -242,6 +232,11 @@ def test_invariant_only_ok_heavies_rest_and_every_forced_heavy_runs(seed):
         if forced:
             assert n in plan["all"] and n not in resting, (n, hp)
     assert not resting & set(plan["all"]) and not resting & set(notes["why"])
+    by_prefix = {k: sorted(n for n, srcs in notes["why"].items() if any(x.partition(" ")[0] == k for x in srcs))
+                 for k in nr.FORCED_SOURCES}
+    assert set(notes["forced"]) == {n for v in by_prefix.values() for n in v} <= set(plan["all"])
+    assert (hp["carry_over"], hp["late"]) == ([n for n in by_prefix["carry-over"] if n in heavy],
+                                              [n for n in by_prefix["overdue"] if n in heavy])
     for srcs in notes["why"].values():
         for k in ("carry-over", "changed", "overdue", "heavy rotation"):
             assert sum(x.startswith((k, f"heavy {k}")) for x in srcs) <= 1, srcs
@@ -249,7 +244,7 @@ def test_invariant_only_ok_heavies_rest_and_every_forced_heavy_runs(seed):
     if picked is not None and fallback is None:
         assert f": {len(plan['all'])} of {len(names)} (" in notes["line"]
     else:
-        assert notes["line"].startswith("every scenario" + (f" but {len(resting)} resting heavies" if resting else "") + " (")
+        assert notes["line"].startswith("every scenario (")
 
 
 GREEN_E = [_r(n) for n in TEN]
@@ -282,6 +277,7 @@ def test_invariant_only_ok_heavies_rest_every_forcing_case_runs_on_every_slice(c
         assert all(r["verdict"] == "OK" for r in resting)
         rot = ["heavy rotation"] if extra is not None and "e" in notes["heavy"]["today"] else []
         assert notes["why"]["e"] == base + rot + (extra or []), (case, day)
+        assert ("e" in notes["forced"]) == (extra is not None), (case, day)
 
 
 PATHS = {n: nt.SLOP / "scenarios" / f"{n}.py" for n in TEN + list(nt.SMOKE["all"])}
@@ -293,40 +289,36 @@ def _heavy_night():
     return _h(*[[_r(n) for n in TEN] + light] * 3)
 
 
-def test_build_plan_selection_adds_tonights_slice_and_keeps_changed():
+@pytest.mark.parametrize("tier", ["own", "flow"])
+def test_build_plan_selection_adds_tonights_slice_and_keeps_changed(tier):
     history = _heavy_night()
     prev = {"name": history[0][0], "sha": "s", "rows": history[0][1]}
     plan, _w, notes = nt.build_plan(PATHS, TEN_DOC, ["all"], False, {"x": 3}, 0, prev=prev,
-                                    picked={"j": [("own", "scenario file changed")], "i": [("shared", "x")]},
+                                    picked={"j": [(tier, "x")], "i": [("shared", "x")], "h": [("layout", "x")]},
                                     history=history)
     today = nt.volume_slice(TEN, 0, nt.HEAVY_PER_NIGHT)
     assert set(plan["all"]) == set(nt.SMOKE["all"]) | set(today) | {"j"}
-    assert notes["why"]["j"] == ["changed (own: scenario file changed)"]
+    assert notes["why"]["j"] == [f"changed ({tier}: x)"] and notes["heavy"]["changed"] == ["j"]
     assert all(notes["why"][n] == ["heavy rotation"] for n in today)
     resting = {r["scenario"] for r in notes["heavy"]["resting"]}
     assert resting == set(TEN) - set(today) - {"j"} and not resting & set(notes["why"])
     head = nr._plan_text("S", "abc", False, plan, "r", notes).splitlines()[1]
     assert len(plan["all"]) == 6 and len(resting) == 6
     assert head.startswith(f"all (6): relevant only since nightly {prev['name']} @ s: 6 of 12 (changed 1, ")
-    assert "; 6 left out as unaffected (1 of them shared/layout picks only); " in notes["line"]
+    assert "; 6 left out as unaffected (2 of them shared/layout picks only); " in notes["line"]
     assert notes["line"].endswith(f"; heavy rotation: 6 resting, {len(today)} added") and notes["left_out"] == 6
 
 
-def test_build_plan_fallback_with_a_pick_rests_and_changed_runs():
+def test_build_plan_fallback_with_a_pick_runs_every_heavy():
     history = _heavy_night()
     prev = {"name": history[0][0], "sha": "s", "rows": history[0][1]}
     plan, _w, notes = nt.build_plan(PATHS, TEN_DOC, ["all"], False, {"x": 3}, 0, prev=prev,
                                     picked={"j": [("flow", "service/x.py::f")]},
                                     fallback="map cannot judge 1 file(s)", history=history)
-    today = nt.volume_slice(TEN, 0, nt.HEAVY_PER_NIGHT)
-    want = set(PATHS) - (set(TEN) - set(today) - {"j"})
-    assert set(plan["all"]) == want and notes["why"]["j"] == ["changed (flow: service/x.py::f)"]
-    r = len(set(TEN) - want)
-    assert r == 6 and notes["line"].startswith("every scenario but 6 resting heavies (fallback: map cannot judge 1 file(s));")
-    assert notes["line"].endswith(f"; heavy rotation: {r} resting, 0 added")
-    assert len(plan["all"]) == len(PATHS) - r and notes["left_out"] == r
-    head = nr._plan_text("S", "abc", False, plan, "r", notes).splitlines()[1]
-    assert head.startswith(f"all ({len(PATHS) - r}): every scenario but 6 resting heavies")
+    assert set(plan["all"]) == set(PATHS)
+    assert notes["heavy"]["off"] == "map cannot judge 1 file(s)" and notes["heavy"]["resting"] == []
+    assert notes["line"].startswith("every scenario (fallback: map cannot judge 1 file(s));")
+    assert notes["left_out"] == 0
 
 
 @pytest.mark.parametrize("prev_none,fallback", [(False, "no map"), (True, "no previous nightly with summary.json")])
@@ -392,8 +384,8 @@ def test_build_plan_overdue_by_both_rules_states_the_heavy_age():
 
 
 def test_heavy_line_small_roster_counts():
-    p = nt.heavy_plan({"a": 400.0}, _h([_r("a")]), 0, {})
-    assert nr.heavy_line(p).startswith("heavy rotation: 1 of 1 by median")
+    p = nt.heavy_plan({"a": 400.0}, _h([_r("a")]), 0, set())
+    assert nr.heavy_line(nt.heavy_notes(p, {})).startswith("heavy rotation: 1 of 1 by median")
 
 
 def test_build_plan_empty_history_and_smoke_unchanged():
@@ -462,7 +454,8 @@ def test_plan_returns_heavy_notes_and_smoke_never_reads_history(tmp_path, monkey
 ])
 def test_stop_md_keeps_the_heavy_line_once_planning_got_that_far(why, notes, heavy):
     hp = nt.heavy_plan({"a": 600.0, "b": 500.0, "c": 400.0, "d": 350.0},
-                       [("20261128T010000Z-nightly-aaaa", [_row("all", n, "OK") for n in "abcd"])], 0, {})
+                       [("20261128T010000Z-nightly-aaaa", [_row("all", n, "OK") for n in "abcd"])], 0, set())
+    hp = nt.heavy_notes(hp, {})
     md = nr.stop_md("20261130T020000Z", why, {"line": "x", "heavy": hp} if notes == "plan" else notes).splitlines()
     assert md[0] == f"NIGHTLY INFRA 20261130T020000Z: {why} (see run.log)"
     assert md[1:] == ([nr.heavy_line(hp)] if heavy else []) and ("resting: d OK" in md[-1]) == heavy

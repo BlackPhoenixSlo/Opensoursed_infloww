@@ -5,43 +5,53 @@ import { useEffect, useMemo, useReducer, useRef, useState, type ComponentProps }
 import { ArrowLeft, BookOpen, ImagePlus, List, MinusCircle, Plus, Search, Share2, Trash2, Workflow, X } from "lucide-react";
 
 import { SCRIPT_NAME_MAX, SCRIPT_TAG_MAX, TemplateDraftEditor, extractError } from "@/components/settings/TemplateDraftEditor";
-import { useSavedReplyEditor, useScopedAccount } from "@/components/settings/TemplatesTab";
+import { useSavedReplyEditor } from "@/components/settings/TemplatesTab";
 import { AllModelsView } from "@/components/growth/AllModelsView";
 import { CopyScriptsDialog, ExcelImportDialog } from "@/components/growth/ScriptsImportDialogs";
 import { NameModal, ScriptEditModal } from "@/components/growth/ScriptModals";
 import { ScriptFillDialog } from "@/components/growth/ScriptFillDialog";
 import {
-  ASK_OWNER, SAVE_FIRST, fillKey, fillRefusalText, isLocked, leftText, noticeText, undoPayload, type Action as FillAction,
+  ASK_OWNER, FILL_LOCKED, SAVE_FIRST, fillKey, fillRefusalText, isLocked, leftText, noticeText, undoPayload, type Action as FillAction,
   type FillNotice,
 } from "@/components/growth/scriptFillState";
 import { dlAccess } from "@/components/vault/vaultDownloadReducer";
 import {
-  MoreMenu, NOT_WIRED, ScriptRow, SequenceEmpty, ShowMore, Sidebar, type SidebarItem,
+  MoreMenu, NOT_WIRED, RowMenu, SELECT_CIRCLE, entryItems, type EntryMenu, ScriptRow, SequenceEmpty, ShowMore, Sidebar,
+  SortPopover,
 } from "@/components/growth/ScriptsParts";
-import { CreatorRail } from "@/components/shell/CreatorRail";
-import { EmptyState, IfSelect, InflowwPageHeader } from "@/components/ui/infloww";
+import { EmptyState, IfCreatorSelect, InflowwPageHeader, useCreatorParam } from "@/components/ui/infloww";
+import { usePageCreator } from "@/contexts/PageCreatorContext";
 import { useActiveAccounts } from "@/hooks/useAccounts";
 import { useRenderCap } from "@/hooks/useRenderCap";
 import {
   stalePlan, useDeleteSavedReplies, useDeleteSavedReply, useFillApply, useFillUndo, useRelabelSavedReplies,
-  useSavedReplySequences,
+  NO_SEQUENCE_METAS, useSavedReplySequences, useScriptsOverview,
 } from "@/hooks/useSavedReplies";
 import { useChatterFolderAccess } from "@/hooks/useVaultMedia";
 import { EXTRA_LABEL } from "@/lib/openinflowwwwExtras";
 import { cn } from "@/lib/utils";
 import {
-  ALL, INITIAL, UNCATEGORIZED, activeEntry, byName, entryIds, firstGap, kindOf, livePending, nextStep, scriptRows,
-  scriptsPageReducer, selectionOf, sequenceHeader, sequenceOrder, sequencesOf, tagCountsOf, type EntryKind,
-  type Modal, type NamePrompt,
+  ALL, INITIAL, UNCATEGORIZED, activeEntry, entryIds, firstGap, kindOf, livePending, nextStep, scriptRows,
+  scriptsPageReducer, searchIdle, searchRows, selectionOf, sequenceHeader, sequencesOf, showsChips, sidebarItems, type EntryKind,
+  type Modal, type NamePrompt, type SearchField, type SeqSortBy, type SortBy,
 } from "@/components/growth/scriptsPageState";
 import { ifConfirm } from "@/components/ui/ifConfirm";
+
+const ENTRY_SORTS: Record<EntryKind, Array<{ by: SeqSortBy; label: string; disabled?: boolean }>> = {
+  tag: [{ by: "recent", label: "Recent" }, { by: "name", label: "Name" }, { by: "custom", label: "Custom", disabled: true }],
+  sequence: [{ by: "recent", label: "Recent" }, { by: "name", label: "Name" }, { by: "custom", label: "Custom" }],
+};
+const MANAGE_SORTS: Array<{ by: SortBy; label: string }> = [{ by: "recent", label: "Recent" }, { by: "name", label: "Name" }];
+const SEARCH_FIELDS: Array<[SearchField, string]> = [
+  ["all", "All"], ["name", "Script name"], ["text", "Script text"], ["sequence", "Sequence"], ["tag", "Tag"],
+];
 
 const HEADER_BOX =
   "min-w-[75px] h-6 px-2 flex items-center justify-center text-sm font-medium text-fg disabled:cursor-not-allowed";
 
 export default function ScriptsPage() {
   const accounts = useActiveAccounts();
-  const [accountId, setAccountId] = useScopedAccount();
+  const [accountId, setAccountId] = useCreatorParam(accounts);
   const {
     draft, setDraft, saveErr, saving,
     replyQ, replies, startNewReply, startEditReply, save,
@@ -50,6 +60,13 @@ export default function ScriptsPage() {
   const deleteManyM = useDeleteSavedReplies(accountId);
   const relabelM = useRelabelSavedReplies(accountId);
   const metaQ = useSavedReplySequences(accountId);
+  const overviewQ = useScriptsOverview();
+  const counts = useMemo(
+    () => (overviewQ.isError || !overviewQ.data
+      ? undefined
+      : Object.fromEntries(overviewQ.data.accounts.map((a) => [a.id, a.scripts]))),
+    [overviewQ.isError, overviewQ.data],
+  );
   const fillApplyM = useFillApply();
   const fillUndoM = useFillUndo();
   const access = dlAccess(useChatterFolderAccess(accountId));
@@ -58,6 +75,7 @@ export default function ScriptsPage() {
 
   const [page, dispatch] = useReducer(scriptsPageReducer, INITIAL);
   const { view, checked, busy, error, modal, search, sort, allModels, fill } = page;
+  usePageCreator(allModels ? null : accountId);
   const fillDispatch = (action: FillAction) => dispatch({ type: "fill", action });
   const [expanded, setExpanded] = useState(false);
   const namePrompt = modal?.kind === "name" ? modal.prompt : null;
@@ -70,19 +88,21 @@ export default function ScriptsPage() {
     dispatch({ type: "reset", account: id });
   };
   useEffect(() => {
-    if (accountId !== page.account) dispatch({ type: "reset", account: accountId });
-  }, [accountId, page.account]);
+    if (accountId === page.account) return;
+    setDraft(null);
+    dispatch({ type: "reset", account: accountId, keepAll: true });
+  }, [accountId, page.account, setDraft]);
 
   const pending = useMemo(() => livePending(page.pendingTags, replies), [page.pendingTags, replies]);
-  const tagCounts = useMemo(() => tagCountsOf(replies, pending), [replies, pending]);
-  const tagNames = useMemo(() => [...tagCounts.keys()].sort(byName), [tagCounts]);
   const sequences = useMemo(() => sequencesOf(replies), [replies]);
-  const metas = useMemo(() => new Map((metaQ.data ?? []).map((m) => [m.name, m])), [metaQ.data]);
-  const seqNames = useMemo(
-    () => sequenceOrder(metas, sequences, page.seqSort),
-    [sequences, metas, page.seqSort],
+  const metas = metaQ.data ?? NO_SEQUENCE_METAS;
+  const entries = useMemo(
+    () => sidebarItems(replies, pending, metas, page.entrySort),
+    [replies, pending, metas, page.entrySort],
   );
-  const tagOrder = useMemo(() => [ALL, ...tagNames, UNCATEGORIZED], [tagNames]);
+  const tagOrder = useMemo(() => entries.tag.map((i) => i.id), [entries]);
+  const tagNames = useMemo(() => entries.tag.filter((i) => !i.fixed).map((i) => i.id), [entries]);
+  const seqNames = useMemo(() => entries.sequence.map((i) => i.id), [entries]);
   const orderOf = (kind: EntryKind) => (kind === "tag" ? tagOrder : seqNames);
   const activeSeq = activeEntry(page.open.sequence, seqNames);
   const activeTag = activeEntry(page.open.tag, tagOrder) ?? ALL;
@@ -90,15 +110,21 @@ export default function ScriptsPage() {
   useEffect(() => dispatch({ type: "fill", action: { type: "show", sequence: fillOpen } }), [fillOpen]);
 
   const rows = useMemo(
-    () => scriptRows({ view, replies, sequences, activeSeq, activeTag, q: search.q, sort }),
-    [view, replies, sequences, activeSeq, activeTag, search.q, sort],
+    () => (view === "search"
+      ? searchRows(replies, search.q, search.field)
+      : scriptRows({ view, replies, sequences, activeSeq, activeTag, sort })),
+    [view, replies, sequences, activeSeq, activeTag, search.q, search.field, sort],
   );
+  const idle = searchIdle(view, search.q);
 
   const inTag = view === "tags" && activeTag !== ALL && activeTag !== UNCATEGORIZED ? activeTag : null;
   const inSeq = view === "sequences" ? activeSeq : null;
   const removeLabel = inTag ? "Remove from tag" : inSeq ? "Remove from sequence" : undefined;
 
-  const { listIds, checkedInList, allChecked, selBusy } = selectionOf(rows, checked, busy);
+  const rowLocked = (r: { script_id?: string | null }) => r.script_id != null && isLocked(fill, accountId, r.script_id, replyQ.isError);
+  const { listIds, checkedInList, allChecked, selBusy, selLocked } = selectionOf(rows, checked, busy, rowLocked);
+  const seqLock = (name: string) => (isLocked(fill, accountId, name, replyQ.isError) ? FILL_LOCKED : null);
+  const barWrite = { disabled: selBusy || selLocked, title: selLocked ? FILL_LOCKED : undefined };
 
   async function run(ids: number[], fn: () => Promise<unknown>) {
     const account = accountId;
@@ -206,7 +232,7 @@ export default function ScriptsPage() {
         options: ids ? tagNames : undefined,
         onOk: async (name) => {
           if (ids?.length) await relabelM.mutateAsync({ kind: "tag", to: name, ids });
-          dispatch({ type: "addTag", name, pending: !ids?.length && !tagCounts.has(name) });
+          dispatch({ type: "addTag", name, pending: !ids?.length && !tagNames.includes(name) });
         },
       };
     }
@@ -224,6 +250,10 @@ export default function ScriptsPage() {
     };
   }
 
+  const shareEntry = (kind: EntryKind, name: string) => openModal({ kind: "share", ids: entryIds(kind, name, replies) });
+  const renameEntry = (kind: EntryKind, name: string) =>
+    openModal({ kind: "name", prompt: { kind: "rename", entry: kind, from: name } });
+
   async function deleteEntry(kind: EntryKind, name: string) {
     const ok = await ifConfirm(kind === "tag"
       ? "Delete tag?\n\nThis tag will be permanently removed from the script library. Its scripts stay."
@@ -235,18 +265,15 @@ export default function ScriptsPage() {
   }
 
   const sideKind = kindOf(view);
+  const entryMenu = (kind: EntryKind): EntryMenu => ({
+    onShare: (i) => shareEntry(kind, i.name),
+    onRename: (i) => renameEntry(kind, i.name),
+    onDelete: (i) => deleteEntry(kind, i.name),
+    lockOf: (i) => (kind === "sequence" ? seqLock(i.name) : null),
+  });
 
-  const tagItems: SidebarItem[] = useMemo(() => [
-    { id: ALL, name: "All scripts", count: replies.length, fixed: true },
-    ...tagNames.map((t) => ({ id: t, name: t, count: tagCounts.get(t) ?? 0 })),
-    { id: UNCATEGORIZED, name: "Uncategorized", count: replies.filter((r) => !(r.tags ?? []).length).length, fixed: true },
-  ], [replies, tagNames, tagCounts]);
-  const seqItems: SidebarItem[] = useMemo(
-    () => seqNames.map((s) => ({ id: s, name: s, count: sequences.get(s)?.length ?? 0 })),
-    [seqNames, sequences],
-  );
   const { cap: listShown, hasMore: listHasMore, more: listMore, sentinel: listSentinel } = useRenderCap(
-    rows.length, `${view}|${activeTag}|${activeSeq}|${search.q}|${sort.by}|${sort.order}`,
+    rows.length, `${view}|${activeTag}|${activeSeq}|${search.q}|${search.field}|${sort.by}|${sort.order}`,
   );
   const showEmptyPanel =
     !replyQ.isLoading && !replyQ.error &&
@@ -262,7 +289,6 @@ export default function ScriptsPage() {
   const fillBlocked = access !== "all" ? ASK_OWNER : editingSeqRow ? SAVE_FIRST : null;
   const activeKey = activeSeq != null ? fillKey(accountId, activeSeq) : null;
   const fillBusy = activeKey != null && fill.inflight[activeKey] != null;
-  const rowLocked = (r: { script_id?: string | null }) => r.script_id != null && isLocked(fill, accountId, r.script_id, replyQ.isError);
   const listStale = activeSeq != null && replyQ.isError;
   const fillNotice = activeKey ? fill.notices[activeKey] : undefined;
   const editingUndoRow = draft?.kind === "reply" && draft.id != null &&
@@ -270,33 +296,38 @@ export default function ScriptsPage() {
   const fillLeft = activeKey ? fill.left[activeKey] : undefined;
 
   const list = (
-    <div className="flex-1 min-w-0 min-h-0 md:overflow-y-auto">
+    <div className="flex-1 min-w-0 min-h-0 md:overflow-y-auto pb-[var(--assistant-clear-bottom,0px)]">
       {view === "sequences" && activeSeq && (
-        <div className="px-4 py-3 border-b border-border">
+        <section className="mx-4 mt-3 rounded-lg border border-border bg-bg-elev-1 px-4 py-3">
           <div className="flex items-center gap-2 flex-wrap">
             <Workflow size={20} aria-hidden />
-            <h2 className="text-base font-semibold">{activeSeq}</h2>
-            <span title={EXTRA_LABEL} className="ml-auto inline-flex">
+            <h2 className="min-w-0 break-all text-base font-semibold">{activeSeq}</h2>
+            <div className="ml-auto flex items-center gap-2">
+              <span title={EXTRA_LABEL} className="inline-flex">
+                <button
+                  type="button"
+                  disabled={fillBlocked != null || fillBusy}
+                  aria-busy={fillBusy || undefined}
+                  title={fillBlocked ?? undefined}
+                  onClick={() => void fillPress(activeSeq)}
+                  className="h-7 px-2 rounded text-sm text-accent bg-accent/15 inline-flex items-center gap-1 disabled:opacity-50 disabled:cursor-not-allowed"
+                >
+                  <ImagePlus size={14} aria-hidden /> Fill with content
+                </button>
+              </span>
               <button
                 type="button"
-                disabled={fillBlocked != null || fillBusy}
-                aria-busy={fillBusy || undefined}
-                title={fillBlocked ?? undefined}
-                onClick={() => void fillPress(activeSeq)}
-                className="h-7 px-2 rounded text-sm text-accent bg-accent/15 inline-flex items-center gap-1 disabled:opacity-50 disabled:cursor-not-allowed"
+                title={EXTRA_LABEL}
+                onClick={() => startNewReply({ scriptId: activeSeq, scriptStep: String(nextStep(activeSeqRows)) })}
+                className="h-7 px-2 rounded text-sm text-accent bg-accent/15 inline-flex items-center gap-1"
               >
-                <ImagePlus size={14} aria-hidden /> Fill with content
+                <Plus size={14} aria-hidden /> Add step
               </button>
-            </span>
-            <button
-              type="button"
-              onClick={() => startNewReply({ scriptId: activeSeq, scriptStep: String(nextStep(activeSeqRows)) })}
-              className="h-7 px-2 rounded text-sm text-accent bg-accent/15 inline-flex items-center gap-1"
-            >
-              <Plus size={14} aria-hidden /> Add step
-            </button>
+              <RowMenu name="Sequence actions" items={entryItems(() => shareEntry("sequence", activeSeq),
+                () => renameEntry("sequence", activeSeq), () => deleteEntry("sequence", activeSeq), seqLock(activeSeq))} />
+            </div>
           </div>
-          <div className="mt-1 flex flex-wrap gap-x-4 text-xs text-fg-dim">
+          <div className="mt-2 flex flex-wrap justify-between gap-x-4 text-xs text-fg-dim">
             {createdBy && <span>Created by{"："}{createdBy}</span>}
             <span>Created on{"："}{fmt(created)}</span>
             <span>Last modified on{"："}{fmt(modified)}</span>
@@ -347,75 +378,38 @@ export default function ScriptsPage() {
               </button>
             </div>
           )}
-        </div>
+        </section>
       )}
 
-      <div className={cn("h-8 px-4 flex items-center gap-2", view === "manage" && "h-10")}>
+      <div className={cn("h-8 pl-4 pr-6 flex items-center gap-2", view === "manage" && "h-10")}>
         <input
           type="checkbox"
           aria-label="Select all"
           checked={allChecked}
           disabled={listIds.length === 0}
           onChange={(e) => dispatch({ type: "setChecked", ids: e.target.checked ? listIds : [] })}
-          className="accent-accent"
+          className={SELECT_CIRCLE}
         />
-        <button
-          type="button"
-          role="switch"
-          aria-checked={expanded}
-          onClick={() => setExpanded((e) => !e)}
-          className="flex items-center gap-2 text-xs text-fg-dim"
-        >
-          Expand scripts
-          <span
-            aria-hidden
-            className={cn("relative inline-block w-7 h-4 rounded-full transition-colors", expanded ? "bg-accent" : "bg-border")}
+        <div className="ml-auto flex items-center gap-2">
+          <button
+            type="button"
+            role="switch"
+            aria-checked={expanded}
+            onClick={() => setExpanded((e) => !e)}
+            className="flex items-center gap-2 text-xs text-fg-dim"
           >
+            Expand scripts
             <span
-              className={cn("absolute top-0.5 w-3 h-3 rounded-full bg-white transition-all", expanded ? "left-3.5" : "left-0.5")}
-            />
-          </span>
-        </button>
-        {view === "manage" && (
-          <div className="ml-auto flex items-center gap-2">
-            <IfSelect aria-label="Sort by" value={sort.by} onChange={(by) => dispatch({ type: "sortBy", by })} className="w-[120px]"
-              options={[{ value: "recent", label: "Recent" }, { value: "name", label: "Name" }]} />
-            <IfSelect aria-label="Sort order" value={sort.order} onChange={(order) => dispatch({ type: "sortOrder", order })} className="w-[136px]"
-              options={[{ value: "asc", label: "Ascending" }, { value: "desc", label: "Descending" }]} />
-          </div>
-        )}
-      </div>
-
-      {checkedInList.length > 0 && (
-        <div
-          role="toolbar"
-          aria-label="Selection"
-          className="mx-4 mb-2 min-h-10 px-3 py-1 flex flex-wrap items-center gap-x-3 gap-y-1 rounded-lg bg-accent text-white text-sm whitespace-nowrap"
-        >
-          <span>Selected</span>
-          <span className="font-semibold">{checkedInList.length}</span>
-          <button type="button" aria-label="Clear selection" onClick={clearSelection} className="rounded bg-black/20 p-0.5">
-            <X size={16} aria-hidden />
+              aria-hidden
+              className={cn("relative inline-block w-7 h-4 rounded-full transition-colors", expanded ? "bg-accent" : "bg-border")}
+            >
+              <span
+                className={cn("absolute top-0.5 w-3 h-3 rounded-full bg-white transition-all", expanded ? "left-3.5" : "left-0.5")}
+              />
+            </span>
           </button>
-          <div className="ml-auto flex flex-wrap items-center gap-x-4 gap-y-1">
-            <button type="button" onClick={() => openModal({ kind: "name", prompt: { kind: "tag", ids: checkedInList } })} disabled={selBusy}
-              className="inline-flex items-center gap-1 disabled:opacity-50">
-              <List size={16} aria-hidden /> Add to tag
-            </button>
-            {removeLabel ? (
-              <button type="button" onClick={() => removeScripts(checkedInList)} disabled={selBusy}
-              className="inline-flex items-center gap-1 disabled:opacity-50">
-                <MinusCircle size={16} aria-hidden /> {removeLabel}
-              </button>
-            ) : (
-              <button type="button" onClick={() => deleteScripts(checkedInList)} disabled={selBusy}
-              className="inline-flex items-center gap-1 disabled:opacity-50">
-                <Trash2 size={16} aria-hidden /> Delete
-              </button>
-            )}
-          </div>
         </div>
-      )}
+      </div>
 
       {error && <div className="px-4 py-2 text-sm text-err">{error}</div>}
       {replyQ.error && (
@@ -439,13 +433,14 @@ export default function ScriptsPage() {
             accountId={accountId}
             expanded={expanded}
             checked={checked.has(r.id)}
-            onCheck={(on) => dispatch({ type: "check", ids: [r.id], on })}
+            onToggle={() => dispatch({ type: "toggle", id: r.id, epoch: page.selEpoch })}
             onEdit={() => startEditReply(r)}
             onShare={() => openModal({ kind: "share", ids: [r.id] })}
-            onDelete={() => (removeLabel ? removeScripts([r.id]) : deleteScripts([r.id]))}
-            removeLabel={removeLabel}
-            onOpenChip={(kind, name) => dispatch({ type: "open", kind, name })}
-            busy={busy.has(r.id) || rowLocked(r)}
+            onDelete={() => deleteScripts([r.id])}
+            remove={removeLabel ? { label: removeLabel, onClick: () => removeScripts([r.id]) } : undefined}
+            onOpenChip={showsChips(view) ? (kind, name) => dispatch({ type: "open", kind, name }) : undefined}
+            busy={busy.has(r.id)}
+            lock={rowLocked(r) ? FILL_LOCKED : null}
           />
         ))}
         {listHasMore && (
@@ -454,6 +449,41 @@ export default function ScriptsPage() {
           </li>
         )}
       </ul>
+
+      {checkedInList.length > 0 && (
+        <div
+          role="toolbar"
+          aria-label="Selection"
+          className="sticky bottom-0 z-10 ml-4 mr-[max(1rem,var(--assistant-clear-right,0px))] my-2 min-h-10 px-3 py-1 flex flex-wrap items-center gap-x-3 gap-y-1 rounded-lg bg-accent text-white text-sm whitespace-nowrap shadow-lg"
+        >
+          <span>Selected</span>
+          <span className="font-semibold">{checkedInList.length}</span>
+          <button type="button" aria-label="Clear selection" onClick={clearSelection} className="rounded bg-black/20 p-0.5">
+            <X size={16} aria-hidden />
+          </button>
+          <div className="ml-auto flex flex-wrap items-center gap-x-4 gap-y-1">
+            <button type="button" onClick={() => openModal({ kind: "share", ids: checkedInList })}
+              className="inline-flex items-center gap-1">
+              <Share2 size={16} aria-hidden /> Share
+            </button>
+            <button type="button" onClick={() => openModal({ kind: "name", prompt: { kind: "tag", ids: checkedInList } })} {...barWrite}
+              className="inline-flex items-center gap-1 disabled:opacity-50">
+              <List size={16} aria-hidden /> Add to tag
+            </button>
+            {removeLabel ? (
+              <button type="button" onClick={() => removeScripts(checkedInList)} {...barWrite}
+              className="inline-flex items-center gap-1 disabled:opacity-50">
+                <MinusCircle size={16} aria-hidden /> {removeLabel}
+              </button>
+            ) : (
+              <button type="button" onClick={() => deleteScripts(checkedInList)} {...barWrite}
+              className="inline-flex items-center gap-1 disabled:opacity-50">
+                <Trash2 size={16} aria-hidden /> Delete
+              </button>
+            )}
+          </div>
+        </div>
+      )}
     </div>
   );
 
@@ -461,7 +491,19 @@ export default function ScriptsPage() {
     <div className="flex flex-col min-h-[calc(100dvh-var(--shell-top,3.5rem))]">
       <InflowwPageHeader
         title="Scripts"
-        className="h-auto min-h-12 flex-wrap gap-y-2 px-3 py-2 sm:h-12 sm:flex-nowrap sm:px-6 sm:py-0"
+        className="px-3 sm:px-6"
+        extraRow
+        extra={(allModels || accountId !== null) && (
+          <IfCreatorSelect
+            accounts={accounts}
+            value={allModels ? null : accountId}
+            onChange={pickCreator}
+            onAll={() => dispatch({ type: "allModels" })}
+            allTitle={EXTRA_LABEL}
+            counts={counts}
+            className="w-full sm:w-[185px]"
+          />
+        )}
         actions={
           !allModels && <div className="flex items-center gap-4 h-8">
             <button type="button" disabled title={NOT_WIRED} className={HEADER_BOX}>
@@ -488,17 +530,52 @@ export default function ScriptsPage() {
         }
       />
 
-      <CreatorRail
-        creators={{
-          accounts, value: allModels ? null : accountId, onChange: pickCreator,
-          all: { pick: () => dispatch({ type: "allModels" }) },
-        }}
-        className="flex flex-col min-h-0"
+      <div
+        className="flex min-h-0 min-w-0 flex-1 flex-col md:flex-initial md:h-[calc(var(--vvh)-var(--shell-top))] md:overflow-y-auto"
+        style={{ ["--shell-top" as string]: "calc(var(--chrome-top) + 48px)" }}
       >
         {allModels ? (
           <AllModelsView accounts={accounts} />
         ) : (
         <>
+        {view === "search" ? (
+          <div className="border-b border-border">
+            <div className="min-h-14 px-3 sm:px-6 py-2 flex items-center gap-3">
+              <button type="button" aria-label="Back" onClick={() => dispatch({ type: "searchBack" })} className="text-fg-dim hover:text-fg">
+                <ArrowLeft size={20} aria-hidden />
+              </button>
+              <label className="flex-1 min-w-0 h-10 px-3 flex items-center gap-2 rounded-lg border border-accent">
+                <Search size={16} aria-hidden className="shrink-0 text-fg-dim" />
+                <input
+                  type="search"
+                  autoFocus
+                  aria-label="Search script names and text"
+                  placeholder="Search script names and text"
+                  value={search.q}
+                  onChange={(e) => dispatch({ type: "searchQ", q: e.target.value })}
+                  className="flex-1 min-w-0 bg-transparent text-sm outline-none"
+                />
+              </label>
+            </div>
+            <div role="tablist" aria-label="Search in" className="px-3 sm:px-6 flex items-center gap-4 sm:gap-8 overflow-x-auto">
+              {SEARCH_FIELDS.map(([field, label]) => (
+                <button
+                  key={field}
+                  type="button"
+                  role="tab"
+                  aria-selected={search.field === field}
+                  onClick={() => dispatch({ type: "searchField", field })}
+                  className={cn(
+                    "h-11 shrink-0 whitespace-nowrap text-sm border-b-2",
+                    search.field === field ? "text-accent border-accent" : "text-fg border-transparent",
+                  )}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+          </div>
+        ) : (
         <div className="min-h-14 px-3 sm:px-6 py-2 sm:py-0 flex flex-wrap items-center gap-y-2 border-b border-border">
           {view === "manage" ? (
             <div className="flex items-center gap-4">
@@ -533,61 +610,54 @@ export default function ScriptsPage() {
             </div>
           )}
           <div className="ml-auto flex items-center">
-            {search.open && (
-              <input
-                type="search"
-                autoFocus
-                aria-label="Search scripts"
-                placeholder="Search"
-                value={search.q}
-                onChange={(e) => dispatch({ type: "searchQ", q: e.target.value })}
-                className="mr-2 w-36 sm:w-48 rounded-md border border-border bg-transparent px-2 py-1 text-sm"
-              />
-            )}
             <button
               type="button"
               aria-label="Search"
-              aria-pressed={search.open}
-              onClick={() => dispatch({ type: "searchToggle" })}
+              onClick={() => dispatch({ type: "searchOpen" })}
               className="mr-4 text-fg-dim hover:text-fg"
             >
               <Search size={24} aria-hidden />
             </button>
             <span aria-hidden className="w-px h-[18px] bg-border mr-4" />
-            <button
-              type="button"
-              aria-pressed={view === "manage"}
-              onClick={() => dispatch({ type: "view", view: view === "manage" ? "tags" : "manage" })}
-              className="h-7 px-2 whitespace-nowrap rounded text-sm font-normal text-accent bg-bg-elev-2 [html[data-theme=light]_&]:bg-[#eff4ff]"
-            >
-              Manage scripts
-            </button>
+            {view === "manage" ? (
+              <SortPopover value={sort} options={MANAGE_SORTS} align="right" onChange={(v) => dispatch({ type: "sort", ...v })} />
+            ) : (
+              <button
+                type="button"
+                onClick={() => dispatch({ type: "view", view: "manage" })}
+                className="h-7 px-2 whitespace-nowrap rounded text-sm font-normal text-accent bg-bg-elev-2 [html[data-theme=light]_&]:bg-[#eff4ff]"
+              >
+                Manage scripts
+              </button>
+            )}
           </div>
         </div>
+        )}
 
         {showEmptyPanel ? (
           <SequenceEmpty onCreate={() => openModal({ kind: "name", prompt: { kind: "sequence" } })} />
-        ) : sideKind === null ? (
+        ) : idle ? null : sideKind === null ? (
           list
         ) : (
           <div className="flex flex-1 min-h-0 flex-col md:flex-row">
             <Sidebar
               kind={sideKind}
-              items={sideKind === "tag" ? tagItems : seqItems}
+              items={entries[sideKind]}
               selected={sideKind === "tag" ? activeTag : activeSeq}
               onSelect={(id) => dispatch({ type: "open", kind: sideKind, name: id })}
-              onShare={(i) => openModal({ kind: "share", ids: entryIds(sideKind, i.name, replies) })}
-              onRename={(i) => openModal({ kind: "name", prompt: { kind: "rename", entry: sideKind, from: i.name } })}
-              onDelete={(i) => deleteEntry(sideKind, i.name)}
-              sort={sideKind === "sequence" ? page.seqSort : undefined}
-              onSort={(by) => dispatch({ type: "seqSort", by })}
+              menu={entryMenu(sideKind)}
+              pickerMenu={sideKind === "tag" ? entryMenu(sideKind) : undefined}
+              sort={
+                <SortPopover value={page.entrySort[sideKind]} options={ENTRY_SORTS[sideKind]} align="left"
+                  onChange={(v) => dispatch({ type: "entrySort", kind: sideKind, ...v })} />
+              }
             />
             {list}
           </div>
         )}
         </>
         )}
-      </CreatorRail>
+      </div>
 
       {draft?.kind === "reply" && (
         <ScriptEditModal

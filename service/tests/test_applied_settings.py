@@ -65,6 +65,7 @@ DEFAULTS = {
 ROLES_OFF = {**DEFAULTS, "permissions": {**DEFAULTS["permissions"], "enforced": False}}
 CHATTER_DEFAULTS = {**ROLES_OFF, "permissions": {**ROLES_OFF["permissions"], "opt_in": [], "denied_actions": [], "denied_cards": []}}
 CHATTER_HIDDEN_CARDS = ["/#card-earnings", "/#card-employee-sales", "/#card-per-model"]
+CHATTER_DENIED_ACTIONS = ["/analytics/employee-reports#reassign-sales"]
 NO_TRANSLATION = {"ai_translation": False}
 
 
@@ -125,8 +126,8 @@ def case_owner_reads_its_agency_and_is_never_role_checked():
     }
 
 
-def case_owner_naming_its_own_creator_reads_the_same():
-    assert _applied(OWNER_A, "creator_a") == _applied(OWNER_A)
+def case_owner_naming_its_own_creator_adds_translation_state():
+    assert _applied(OWNER_A, "creator_a") == {**_applied(OWNER_A), "messaging": {"ai_translation": True}}
 
 
 def case_chatter_reads_its_agency_and_its_own_role():
@@ -166,8 +167,8 @@ def case_two_agency_chatter_with_no_creator_gets_no_zone_strictest_translation_a
     assert _applied(CHATTER_AB) == {
         "preferences": {"tz": None, "report_tz": None, "week_start": "monday", "hide_trial_popup": False},
         "messaging": {"ai_translation": False},
-        "permissions": {"enforced": True, "pages": None, "scope": "self", "opt_in": [], "denied_actions": [],
-                        "denied_cards": CHATTER_HIDDEN_CARDS},
+        "permissions": {"enforced": True, "pages": None, "scope": "self", "opt_in": [],
+                        "denied_actions": CHATTER_DENIED_ACTIONS, "denied_cards": CHATTER_HIDDEN_CARDS},
         "flags": FLAGS_DEFAULT,
         "reports": NO_LAYOUT,
     }
@@ -192,10 +193,11 @@ def case_two_agency_chatter_follows_the_creator_in_scope():
     assert _applied(CHATTER_AB, "creator_a") == {
         "preferences": AGENCY_A_PREFS,
         "messaging": {"ai_translation": False},
-        "permissions": {"enforced": True, "pages": ["/", "/growth/get-to-know-fans", "/growth/scripts", "/messages-pro",
-                                                    "/of-manager/messages", "/of-manager/notifications"],
+        "permissions": {"enforced": True, "pages": ["/", "/analytics/employee-reports", "/growth/get-to-know-fans",
+                                                    "/growth/scripts", "/messages-pro", "/of-manager/messages",
+                                                    "/of-manager/notifications"],
                         "scope": "self", "opt_in": [],
-                        "denied_actions": [], "denied_cards": CHATTER_HIDDEN_CARDS},
+                        "denied_actions": CHATTER_DENIED_ACTIONS, "denied_cards": CHATTER_HIDDEN_CARDS},
         "flags": FLAGS_DEFAULT,
         "reports": NO_LAYOUT,
     }
@@ -475,9 +477,17 @@ def case_translate_refuses_a_chatter_while_its_agency_has_ai_translation_off():
     _refused(_translate(CHATTER_A, "gate hola dos", "creator_a"))
 
 
-def case_translate_allows_an_owner_whatever_its_agency_switch_once_the_creator_switch_is_on():
-    _refused(_translate(OWNER_A, "gate hola tres"), CREATOR_OFF)
-    _translated(_translate(OWNER_A, "gate hola cuatro", "creator_a"), "gate hola cuatro")
+def case_applied_translation_and_write_gate_agree_for_each_switch():
+    for agency_on in (False, True):
+        for creator_on in (False, True):
+            _put(OWNER_A, "messaging", {"ai_translation": agency_on})
+            _switch(OWNER_A, "creator_a", creator_on)
+            for client, expected in ((OWNER_A, creator_on), (CHATTER_A, creator_on and agency_on)):
+                result = _translate(client, "gate hello", "creator_a")
+                assert (result.status_code == 200) == expected, result.text
+                assert _applied(client, "creator_a")["messaging"]["ai_translation"] is expected
+    _put(OWNER_A, "messaging", {"ai_translation": False, "prompt": PROMPT})
+    _switch(OWNER_A, "creator_a", True)
 
 
 def case_translate_allows_the_chatter_again_once_ai_translation_is_back_on():

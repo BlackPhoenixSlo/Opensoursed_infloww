@@ -1,41 +1,13 @@
 import type { ReferralsResp } from "@/hooks/useReferrals";
 import type { EmployeeSalesPoint, PerEmployeeResp, PerEmployeeRow, PerModelResp } from "@/hooks/useStats";
 import { cellMode } from "@/lib/cellFlag";
-import { eachCell, loadCellMap } from "@/lib/cellMap";
+import { eachCell } from "@/lib/cellMap";
 import { relay, type RelayContext } from "@/lib/relay";
 
 export function acrossCells<T>(path: string, merge: (parts: T[]) => T, ctx?: RelayContext,
   opts?: { exclude?: boolean }): Promise<T> {
   if (!cellMode()) return relay.get<T>(path, ctx);
   return eachCell((cell, signal) => relay.get<T>(path, { ...ctx, cellId: cell }, signal), opts).then(merge);
-}
-
-export async function controlCell(): Promise<string | null | undefined> {
-  return cellMode() ? (await loadCellMap()).control : undefined;
-}
-
-export interface RevenueRow {
-  day?: string | null; kind: string | null; total_cents: number; count: number;
-  net_cents?: number; net_missing_count?: number; fee_cents?: number; vat_cents?: number;
-}
-export interface RevenueResp { rows: RevenueRow[]; history_missing_days?: unknown[] }
-
-const REVENUE_SUMS = ["total_cents", "count", "net_cents", "net_missing_count", "fee_cents", "vat_cents"] as const;
-
-export function mergeRevenue(parts: RevenueResp[]): RevenueResp {
-  const byKey = new Map<string, RevenueRow>();
-  for (const p of parts) {
-    for (const r of p.rows ?? []) {
-      const key = `${r.day ?? ""}|${r.kind ?? ""}`;
-      const was = byKey.get(key);
-      if (!was) byKey.set(key, { ...r });
-      else for (const f of REVENUE_SUMS) if (r[f] !== undefined) was[f] = (was[f] ?? 0) + r[f];
-    }
-  }
-  const rows = [...byKey.values()].sort((a, b) => (a.day ?? "").localeCompare(b.day ?? "")
-    || b.total_cents - a.total_cents || (a.kind ?? "").localeCompare(b.kind ?? ""));
-  const gaps = parts.some((p) => p.history_missing_days) ? { history_missing_days: parts.flatMap((p) => p.history_missing_days ?? []) } : {};
-  return { rows, ...gaps };
 }
 
 export function mergeReferrals(parts: ReferralsResp[]): ReferralsResp {

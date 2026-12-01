@@ -20,6 +20,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from starlette.types import Receive, Scope, Send
 
 import agency_scope
+import cell_mode
+import leak_cells
 import leak_removal
 import leak_tracker
 import platforms
@@ -219,7 +221,9 @@ REFUSAL_HTTP: dict[leak_tracker.RefusalKind, tuple[int, Any]] = {
 }
 
 
-def _http(e: leak_tracker.Refused) -> HTTPException:
+def _http(e: leak_tracker.Refused | leak_cells.CellDown) -> HTTPException:
+    if isinstance(e, leak_cells.CellDown):
+        return cell_mode.refusal(503, e.error)
     status, detail = REFUSAL_HTTP[e.kind]
     if e.kind == "creator_cap" and e.detail is not None:
         detail = f"{detail} ({e.detail})"
@@ -614,7 +618,10 @@ async def get_watch(account_id: str, request: Request, cursor: str | None = None
             return {"tracked": True, "identity": leak_tracker.identity_out(row), "suggested": None,
                     "synced": leak_tracker.watch_synced(row), **extra, **_shown(page),
                     "stale": page["stale"] or bool(detail and detail.stale)}
-    live = await leak_tracker.live_or_none(account_id, leak_tracker.platform_of(account_id))
+    try:
+        live = await leak_tracker.live(account_id, leak_tracker.platform_of(account_id))
+    except (leak_tracker.Refused, leak_cells.CellDown) as e:
+        raise _http(e) from None
     suggested = {**live, "verified": True} if live else {"username": "", "display_name": "", "verified": False}
     return {"tracked": False, "identity": None, "suggested": suggested, "synced": False, **NO_DETAIL, **NO_LEAKS}
 
@@ -851,7 +858,7 @@ async def put_watch(account_id: str, request: Request) -> dict[str, Any]:
     try:
         synced = await leak_tracker.save_watch(agency, g.key, account_id, ident, verified=body.get("verified") is True,
                                                consent_by=f"{actor.kind}:{actor.id}:{actor.username}")
-    except leak_tracker.Refused as e:
+    except (leak_tracker.Refused, leak_cells.CellDown) as e:
         raise _http(e) from None
     return {"synced": synced}
 

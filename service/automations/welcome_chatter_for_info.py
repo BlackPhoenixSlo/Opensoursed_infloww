@@ -155,7 +155,7 @@ async def _load_mid_funnel_fans(account_id: str) -> set[int]:
 
 class _Candidate:
     __slots__ = ("fan_id", "fan_msg_n", "last_dir", "last_body", "messages",
-                 "last_in_body", "turn", "closing_cut")
+                 "last_in_body", "last_in_id", "turn", "closing_cut")
 
     def __init__(self, fan_id: int):
         self.fan_id = fan_id
@@ -163,6 +163,7 @@ class _Candidate:
         self.last_dir = ""
         self.last_body = ""
         self.last_in_body = ""
+        self.last_in_id: str | None = None
         # send_welcome's turn handoff — his newest WORDED inbound (distinct from
         # `last_in_body`, his newest inbound of ANY kind) and whether anything
         # but a welcome bubble has answered him since. The whole seam is
@@ -188,11 +189,11 @@ async def _gather(account_id: str,
                    Message.image_desc,
                    # Read for two things: `out_since_in_all_welcome` (the guard on
                    # the turn handoff) and the turn-neutral rule below.
-                   Message.automation_kind)
+                   Message.automation_kind, Message.message_id)
             .where(*where)
             .order_by(Message.fan_id, Message.created_at, Message.message_id)
         )).all()
-    for fan_id, direction, body, image_desc, automation_kind in rows:
+    for fan_id, direction, body, image_desc, automation_kind, message_id in rows:
         c = out.get(fan_id)
         if c is None:
             c = out[fan_id] = _Candidate(int(fan_id))
@@ -208,6 +209,7 @@ async def _gather(account_id: str,
             c.last_body = text
         if direction == "in":
             c.last_in_body = text
+            c.last_in_id = str(message_id)
             # …and the handoff seam. ⚠️ `_strip_html(body)`, NOT `text`: `text`
             # is this lane's HISTORY LINE and carries "[he sent: …]" for any
             # described row — our own synthesis, not him speaking — and the seam
@@ -1328,6 +1330,10 @@ async def _turn_shape(t: _Turn, raw: str, fan_lang: str, sticker_tag) -> list[st
     return parts
 
 
+def _turn_anchor(t: _Turn) -> str:
+    return f"wcfi:{t.c.fan_id}:{t.c.last_in_id}"
+
+
 async def _turn_send_bubbles(t: _Turn, parts: list[str]) -> bool:
     cfg, out = t.cfg, t.out
     account_id, fan_id = cfg.account_id, t.c.fan_id
@@ -1337,8 +1343,12 @@ async def _turn_send_bubbles(t: _Turn, parts: list[str]) -> bool:
                                typing_indicator=cfg.typing_indicator)
         await dm_rate.turn(account_id, release_budget_s=INLINE_MAX_S)
         try:
-            result = await asyncio.to_thread(t.client.send_message, fan_id, part)
+            result = await asyncio.to_thread(lambda p=part, i=idx: send_ops.automated_sync(
+                account_id, "welcome_chatter", fan_id, _turn_anchor(t),
+                lambda: t.client.send_message(fan_id, p), part=i))
         except Exception as e:
+            if send_ops.refusal_reason(e):
+                raise
             out.errors += 1
             await skip_unreachable_fan(account_id, fan_id, e, log=log)
             log.warning("welcome_chatter_for_info send failed account=%s fan=%s",
@@ -1346,7 +1356,9 @@ async def _turn_send_bubbles(t: _Turn, parts: list[str]) -> bool:
             out.kind = "send_failed"
             return True
         msg_id = wcfi_decide.msg_id_of(result)
-        if msg_id:
+        if send_ops.is_reconciled(result):
+            t.sent_ok = True
+        elif msg_id:
             await _record_send(account_id, fan_id, msg_id, result, part)
             t.sent_ok = True
         elif idx == 0:
@@ -1379,18 +1391,21 @@ async def _turn_send_sticker(t: _Turn, sticker_tag, parts: list[str]) -> bool:
                            typing_indicator=t.cfg.typing_indicator)
     await dm_rate.turn(account_id, release_budget_s=INLINE_MAX_S)
     try:
-        result = await asyncio.to_thread(
-            lambda g=gid: t.client.send_message(fan_id, "",
-                                                giphy_id=g))
-    except Exception:
+        result = await asyncio.to_thread(lambda g=gid: send_ops.automated_sync(
+            account_id, "welcome_chatter", fan_id, f"{_turn_anchor(t)}:sticker",
+            lambda: t.client.send_message(fan_id, "", giphy_id=g)))
+    except Exception as e:
+        if send_ops.refusal_reason(e):
+            raise
         result = None
         log.warning("welcome_chatter_for_info sticker send failed account=%s "
                     "fan=%s tag=%s", account_id, fan_id,
                     sticker_tag, exc_info=True)
     s_msg_id = wcfi_decide.msg_id_of(result)
-    if not s_msg_id:
+    if not s_msg_id and not send_ops.is_reconciled(result):
         return False
-    await _record_send(account_id, fan_id, s_msg_id, result, "")
+    if s_msg_id:
+        await _record_send(account_id, fan_id, s_msg_id, result, "")
     cat_stickers.mark_sent(account_id, fan_id,
                            tag=sticker_tag, gif_id=gid)
     t.sent_ok = True
@@ -1451,7 +1466,7 @@ async def _turn(cfg: _RunConfig, c: _Candidate, fan_row: Fan | None,
               fan_row or Fan(account_id=str(account_id), fan_id=fan_id))
     parts = _closing_parts(t)
     closing_now = parts and (c.closing_cut or (
-        not send_ops.cells() and _gather_lane(t, wcfi_decide.asked_topics(t.f))[0]))
+        _gather_lane(t, wcfi_decide.asked_topics(t.f))[0]))
     reason = burst_refusal(account_id, fan_id, parts if closing_now else ())
     if reason:
         t.out.kind, t.out.refused = "refused", reason
@@ -1470,9 +1485,11 @@ async def _turn(cfg: _RunConfig, c: _Candidate, fan_row: Fan | None,
                 await _skip_and_collect(account_id, fan_id, "too_long")
                 t.out.newly_skiplisted += 1
             return t.out
-        if send_ops.cells():
+        if send_ops.cells() and c.last_in_id is None:
             t.out.kind = "no_anchor"
             return t.out
+        if send_ops.cells() and str(fan_id) in await asyncio.to_thread(send_ops.held_targets, account_id):
+            raise send_ops.SendRefused(409, "fan_held", target=str(fan_id))
         if reason := await _turn_fill_facts(t):
             t.out.kind, t.out.refused = "refused", reason
             return t.out

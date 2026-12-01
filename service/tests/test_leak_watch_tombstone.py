@@ -21,8 +21,9 @@ import account_page  # noqa: E402
 import accounts as account_registry  # noqa: E402
 import leak_tracker  # noqa: E402
 import notifications_api  # noqa: E402
+from db import account_purge
 from db.engine import get_session  # noqa: E402
-from db.models import LeakTrackerTenant, LeakWatch, LeakWatchOptOut, LeakWatchTombstone, User, UserAccount, UserLlmKey  # noqa: E402
+from db.models import Account, LeakTrackerTenant, LeakWatch, LeakWatchOptOut, LeakWatchTombstone, User, UserAccount, UserLlmKey  # noqa: E402
 
 V1 = Path(__file__).resolve().parent / "fixtures" / "leak_tracker_v1"
 TRACKER = "http://127.0.0.1:9"
@@ -344,6 +345,13 @@ def case_the_request_time_survives_a_later_pass():
     assert _stones() == {}
 
 
+async def _finish_remove(account: str) -> None:
+    await account_purge.purge_account(account, final_sweep_delay=0)
+    async with get_session() as s:
+        if await s.get(Account, account) is None:
+            s.add(Account(id=account))
+
+
 @contextmanager
 def _kept_dir(account: str):
     d = account_registry.ACCOUNTS_DIR / account
@@ -356,6 +364,12 @@ def _kept_dir(account: str):
         if d.exists():
             shutil.rmtree(d)
         shutil.move(keep, d)
+        if account_purge.pending(account):
+            async def restore_grant():
+                await _finish_remove(account)
+                async with get_session() as s:
+                    s.add(UserAccount(user_id=AGENCY_A, account_id=account))
+            asyncio.run(restore_grant())
 
 
 def case_remove_fans_out_to_every_agencys_watch_of_that_creator():
@@ -389,6 +403,7 @@ def case_a_watch_with_no_binding_refuses_remove_and_keeps_every_row():
         r = OWNER_A.delete(f"/admin/accounts/{CREATOR}")
         assert (r.status_code, r.json()["detail"]) == (409, "Connect the removal service again before deleting"), r.text
         assert (account_registry.ACCOUNTS_DIR / CREATOR).is_dir(), "a refused Remove removes nothing"
+        assert not account_purge.pending(CREATOR)
         assert t.calls == []
     assert sorted(_rows()) == sorted([a, b]) and _stones() == {}
 
@@ -446,7 +461,7 @@ def case_remove_and_unlink_block_enrollment_before_removing_an_untracked_account
             asyncio.run(relink())
 
 
-def case_reconnecting_resumes_auto_enrollment_except_after_user_delete():
+def case_reconnecting_resumes_auto_enrollment_unless_an_unlinked_creator_was_opted_out():
     async def live(_account):
         return {"username": "miavale", "name": "Mia Vale"}
 
@@ -474,15 +489,17 @@ def case_reconnecting_resumes_auto_enrollment_except_after_user_delete():
                 asyncio.run(leak_tracker.land_tombstones())
                 assert not _stones()
                 assert asyncio.run(leak_tracker.ensure_watches(AGENCY_A, KEY_1, [CREATOR])) == 0
+                path = f"/admin/users/{AGENCY_A}/accounts"
+                grant = {"account_id": CREATOR, "admin_password": os.environ["ADMIN_PASSWORD"]}
                 if not unlink:
                     assert account_registry.get_account(CREATOR) is None
+                    assert MASTER.post(path, json=grant).status_code == 409
+                    asyncio.run(_finish_remove(CREATOR))
                     account_registry.upsert_account(CREATOR)
-                linked = MASTER.post(f"/admin/users/{AGENCY_A}/accounts", json={
-                    "account_id": CREATOR, "admin_password": os.environ["ADMIN_PASSWORD"],
-                })
+                linked = MASTER.post(path, json=grant)
                 assert linked.status_code == 200, linked.text
                 t.answer = PUT_CREATED
-                assert asyncio.run(leak_tracker.ensure_watches(AGENCY_A, KEY_1, [CREATOR])) == int(not user_deleted)
+                assert asyncio.run(leak_tracker.ensure_watches(AGENCY_A, KEY_1, [CREATOR])) == int(not (unlink and user_deleted))
             finally:
                 asyncio.run(relink())
 

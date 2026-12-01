@@ -111,13 +111,16 @@ afterEach(cleanup);
 
 describe("AssistantWidget", () => {
   it.each(["/messages-pro", "/messages-pro/1001/9001", ...POPOUT_MODE_ROUTES])(
-    "hides the launcher and an already-open panel on %s", async (path) => {
+    "hides the launcher, an already-open panel and its page clearance on %s", async (path) => {
       const view = renderWithProviders(<PageCreatorProvider><AssistantProvider><AssistantWidget /></AssistantProvider></PageCreatorProvider>);
       await userEvent.click(await screen.findByRole("button", { name: "Help assistant" }));
+      const clear = () => ["bottom", "right"].map((k) => document.documentElement.style.getPropertyValue(`--assistant-clear-${k}`));
+      expect(clear()).toEqual(["80px", "80px"]);
       nav.pathname = path;
       view.rerender(<PageCreatorProvider><AssistantProvider><AssistantWidget /></AssistantProvider></PageCreatorProvider>);
       expect(screen.queryByRole("button", { name: "Help assistant" })).toBeNull();
       expect(screen.queryByPlaceholderText("Ask a question…")).toBeNull();
+      expect(clear()).toEqual(["", ""]);
     },
   );
 
@@ -920,6 +923,15 @@ describe("AssistantWidget on a phone", () => {
     expect(tab.style.top).toBe(`${844 - 48 - 180}px`);
     expect(screen.queryByRole("button", { name: "Help assistant" })).toBeNull();
     expect(window.localStorage.getItem(LAUNCHER_KEY)).toBeNull();
+  });
+
+  it("publishes the tucked tab's clearance for pages to pad by; the open sheet drops it", async () => {
+    render();
+    const clear = () => ["bottom", "right"].map((k) => document.documentElement.style.getPropertyValue(`--assistant-clear-${k}`));
+    await screen.findByRole("button", { name: "Show help assistant" });
+    expect(clear()).toEqual([`${48 + 180 + 12}px`, `${24 + 12}px`]);
+    await userEvent.click(await pullOut());
+    expect(clear()).toEqual(["", ""]);
   });
 
   it("ignores a v1 spot: the old key never moves the launcher out of its tucked default", async () => {

@@ -24,10 +24,10 @@ drives a rig Chrome on its own port (the creator rig is :9223 in RECIPES).
 
 Site hosts live in `sites.py` (`FANSLY`, `FANVUE`); `CAPTURE_SITE` picks one, unset = `fansly`,
 and every script and child process reads it. Per site: mirror plan (`mirror_plan.json` /
-`mirror_plan.fanvue.json`) and its required list, capture port (every verb needs the gate: :9231 /
-:9261), user-media hosts kept out of `assets` (`cdn3`/`mediav2` / `media`), telemetry fakes (exact
+`mirror_plan.fanvue.json`) and its required list, capture port (:9231 / :9261), user-media hosts kept out of `assets` (`cdn3`/`mediav2` / `media`), telemetry fakes (exact
 path, plus per-host path prefixes for Fanvue's Pusher/OneSignal/Firebase), and the chat rule (Fanvue
-opens a chat as `/messages?chat=<id>`). Fanvue routes and telemetry labels: `docs/fanvue-mirror-routes.md`.
+opens a chat as `/messages?chat=<id>`). Every drive verb on a reserved capture port requires
+the matching site and its armed gate. Fanvue routes and telemetry labels: `docs/fanvue-mirror-routes.md`.
 Fanvue has no default port (`start_chrome.sh` and `record.py` need one, 9222 refused), its own root
 `~/Downloads/fanvue-live-capture` and its own profile `~/.cache/capture-rig/fanvue-chrome-profile`:
 
@@ -45,8 +45,9 @@ once logged-in traffic is seen, so until then a Fanvue chat (`?chat=`) and `{use
 MYM (`CAPTURE_SITE=mym`): creator Chrome `PORT=9263` (web origin `https://creators.mym.fans`, profile
 `~/.cache/capture-rig/mym-chrome-profile`), fan Chrome `PORT=9264 PROFILE=~/.cache/capture-rig/mym-fan-chrome-profile`;
 own root `~/Downloads/mym-live-capture`; Sentry, RudderStack, GA4 and CookieFirst beacons are faked (`sites.MYM`).
-Plan `mirror_plan.mym.json`, routes `docs/mym-mirror-routes.md`. Still needs the per-site fields (plan path, On-open
-fakes, identity/unread readers, thread path) before a live sitting; `drive.py` still loads `mirror_plan.json`.
+`drive.py` loads MYM's `mirror_plan.mym.json` through `SITE.plan_path`. See `docs/mym-mirror-routes.md`.
+Live capture still needs On-open fakes, identity and unread readers, and plan coverage requirements.
+Thread navigation is refused until the gate can verify zero unread.
 
 `record.py` and `drive.py` run side by side — driving the page is itself
 recorded.

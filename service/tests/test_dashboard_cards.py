@@ -65,10 +65,11 @@ def _denied_cards(client) -> list[str]:
 def case_the_built_in_chatter_is_refused_the_revenue_cards_routes():
     try:
         _built_in_chatter()
-        for path in (*CARD_ROUTES, "/api/of/v2/subscriptions/count/all",
+        for path in (REVENUE, PER_MODEL, "/api/of/v2/subscriptions/count/all",
                      "/api/of/v2/subscriptions/subscribers/chart?by=new"):
             r = CHATTER_A.get(path)
             assert r.status_code == 403 and r.json() == DENIED_DASHBOARD, f"{path}: {r.status_code} {r.text}"
+        assert _status(CHATTER_A, PER_EMPLOYEE) == 200, "Employee reports serves it, teammates only"
         assert _denied_cards(CHATTER_A) == sorted(permissions.REVENUE_CARD_KEYS)
         _built_in_chatter(enforce=False)
         assert _denied_cards(CHATTER_A) == []

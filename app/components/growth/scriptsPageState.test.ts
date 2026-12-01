@@ -1,12 +1,13 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, expectTypeOf, it } from "vitest";
 
 import type { SavedReply, SavedReplySequenceMeta } from "@/lib/relay";
 
 import {
-  ALL, INITIAL, UNCATEGORIZED, activeEntry, byName, entryIds, firstGap, kindOf, livePending, matchesSearch, neighbour,
-  nextStep, scriptRows, scriptsPageReducer, selectionOf, sequenceDates, sequenceHeader, sequenceOrder,
-  sequenceSteps, sequencesOf, tagCountsOf,
-  type Action, type Modal, type ScriptsPageState, type SeqSort, type SeqSortBy, type SortBy, type SortOrder, type View,
+  ALL, INITIAL, UNCATEGORIZED, activeEntry, byName, chipsOf, entryIds, firstGap, kindOf, livePending, neighbour,
+  nextStep, scriptRows, scriptsPageReducer, searchIdle, searchRows, visibleEntries, selectionOf, sequenceDates, sequenceHeader, sequenceOrder,
+  sequenceSteps, sequencesOf, showsChips, sidebarItems, tagCountsOf, tagOrder,
+  type Action, type EntryKind, type Modal, type ScriptsPageState, type SearchField, type SeqSort, type SidebarItem, type SortBy,
+  type SortOrder, type View,
 } from "./scriptsPageState";
 import { INITIAL_FILL, fillKey } from "./scriptFillState";
 
@@ -87,13 +88,30 @@ describe("checking scripts", () => {
     ["uncheck ids not checked", [1], { type: "check", ids: [5], on: false }, [1]],
     ["select all replaces", [9], { type: "setChecked", ids: [1, 2, 3] }, [1, 2, 3]],
     ["select none clears", [1, 2], { type: "setChecked", ids: [] }, []],
+    ["a card toggle checks", [1], { type: "toggle", id: 2, epoch: 0 }, [1, 2]],
+    ["a card toggle unchecks", [1, 2], { type: "toggle", id: 2, epoch: 0 }, [1]],
+    ["a card toggle queued before Clear or Select all is void", [1], { type: "toggle", id: 2, epoch: -1 }, [1]],
   ])("%s", (_n, start, action, want) => {
     expect(ids(scriptsPageReducer(st({ checked: new Set(start) }), action))).toEqual(want);
+  });
+
+  it.each<[string, Action]>([
+    ["Clear", { type: "setChecked", ids: [] }],
+    ["Select all", { type: "setChecked", ids: [1, 2, 3] }],
+    ["a view switch", { type: "view", view: "manage" }],
+    ["opening the Search view", { type: "searchOpen" }],
+    ["a tag or Sequence switch", { type: "open", kind: "tag", name: "VIP" }],
+    ["deleting the open tag", { type: "deleteEntry", kind: "tag", name: "VIP", order: ["VIP", "B"], account: null }],
+    ["a Creator reset", { type: "reset", account: "b" }],
+    ["All creators", { type: "allModels" }],
+  ])("%s voids the card toggles queued before it", (_n, reset) => {
+    const after = scriptsPageReducer(st({ open: { tag: "VIP", sequence: null } }), reset);
+    expect(scriptsPageReducer(after, { type: "toggle", id: 2, epoch: INITIAL.selEpoch })).toBe(after);
   });
 });
 
 describe("kindOf", () => {
-  it.each([["tags", "tag"], ["sequences", "sequence"], ["manage", null]] as const)("%s → %s", (view, want) => {
+  it.each([["tags", "tag"], ["sequences", "sequence"], ["manage", null], ["search", null]] as const)("%s → %s", (view, want) => {
     expect(kindOf(view)).toBe(want);
   });
 });
@@ -164,7 +182,7 @@ describe("reset (another Creator)", () => {
   it("drops the picks, checked scripts and pending tags, keeps the view and takes the Creator", () => {
     const s = st({ view: "sequences", ...opened("VIP", "B"), checked: new Set([1]), pendingTags: ["N"], account: "a" });
     expect(scriptsPageReducer(s, { type: "reset", account: "b" }))
-      .toEqual({ ...INITIAL, view: "sequences", account: "b", fill: { ...INITIAL_FILL, account: "b" } });
+      .toEqual({ ...INITIAL, selEpoch: 1, view: "sequences", account: "b", fill: { ...INITIAL_FILL, account: "b" } });
   });
 
   it("keeps the busy ids: a run still out on the last Creator's scripts keeps their rows waiting on return", () => {
@@ -176,13 +194,22 @@ describe("reset (another Creator)", () => {
     ["a failed run's error", { error: "HTTP 500" }],
     ["an open name prompt", { modal: { kind: "name", prompt: { kind: "rename", entry: "tag", from: "VIP" } } }],
     ["an open Share dialog", { modal: { kind: "share", ids: [1] } }],
-    ["an open search with text", { search: { open: true, q: "9pm" } }],
+    ["a search with text", { search: { q: "9pm", field: "tag", from: "manage" } }],
     ["all of them at once", {
-      error: "HTTP 500", modal: { kind: "excel" }, search: { open: true, q: "x" },
+      error: "HTTP 500", modal: { kind: "excel" }, search: { q: "x", field: "all", from: "tags" },
     }],
   ])("clears %s", (_n, start) => {
     const next = scriptsPageReducer(st(start), { type: "reset", account: "b" });
-    expect(next).toMatchObject({ error: null, modal: null, search: { open: false, q: "" } });
+    expect(next).toMatchObject({ error: null, modal: null, search: INITIAL.search });
+  });
+
+  it.each<[string, Exclude<View, "search">, View]>([
+    ["the Search view returns to the view it came from", "manage", "manage"],
+    ["a Search view from the Sequence tab returns there", "sequences", "sequences"],
+  ])("%s", (_n, from, want) => {
+    const s = st({ view: "search", search: { q: "9pm", field: "name", from }, checked: new Set([1]) });
+    const next = scriptsPageReducer(s, { type: "reset", account: "b" });
+    expect({ view: next.view, search: next.search, checked: ids(next) }).toEqual({ view: want, search: INITIAL.search, checked: [] });
   });
 
   it.each<[SortBy, SortOrder]>([["name", "asc"], ["recent", "asc"], ["name", "desc"]])(
@@ -209,8 +236,11 @@ describe("All models", () => {
       { account: "b", allModels: false, fill: { ...INITIAL_FILL, account: "b" } }],
     ["the same Creator's pick leaves it too", { account: "a", allModels: true }, { type: "reset", account: "a" },
       { account: "a", allModels: false, fill: { ...INITIAL_FILL, account: "a" } }],
+    ["a roster-driven account change keeps it", { account: null, allModels: true },
+      { type: "reset", account: "b", keepAll: true },
+      { account: "b", allModels: true, fill: { ...INITIAL_FILL, account: "b" } }],
   ])("%s", (_n, start, action, want) => {
-    expect(scriptsPageReducer(st(start), action)).toEqual(st(want));
+    expect(scriptsPageReducer(st(start), action)).toEqual(st({ selEpoch: 1, ...want }));
   });
 });
 
@@ -293,13 +323,8 @@ describe("the overlay and the search", () => {
     ["Share replaces an open name prompt (one overlay)", { modal: { kind: "name", prompt: { kind: "tag" } } },
       { type: "openModal", modal: { kind: "share" } }, { modal: { kind: "share" } }],
     ["close clears any overlay", { modal: { kind: "import" } }, { type: "closeModal" }, { modal: null }],
-    ["the search icon opens the search", {}, { type: "searchToggle" }, { search: { open: true, q: "" } }],
-    ["typing sets its text", { search: { open: true, q: "" } }, { type: "searchQ", q: "9pm" },
-      { search: { open: true, q: "9pm" } }],
-    ["the search icon again closes it and clears its text", { search: { open: true, q: "9pm" } },
-      { type: "searchToggle" }, { search: { open: false, q: "" } }],
-    ["sort by name keeps the order", {}, { type: "sortBy", by: "name" }, { sort: { by: "name", order: "desc" } }],
-    ["sort order keeps the key", { sort: { by: "name", order: "desc" } }, { type: "sortOrder", order: "asc" },
+    ["the Manage sort defaults to Recent descending", {}, { type: "closeModal" }, { sort: { by: "recent", order: "desc" } }],
+    ["the Manage sort takes the picked value", {}, { type: "sort", by: "name", order: "asc" },
       { sort: { by: "name", order: "asc" } }],
   ])("%s", (_n, start, action, want) => {
     expect(scriptsPageReducer(st(start), action)).toMatchObject(want);
@@ -334,10 +359,53 @@ describe("the overlay and the search", () => {
     expect(scriptsPageReducer(s, { type: "fill", action: { type: "close" } })).toBe(s);
   });
 
-  it("a search and an overlay keep the checked scripts", () => {
-    const s = st({ checked: new Set([4]) });
-    for (const a of [{ type: "searchToggle" }, { type: "searchQ", q: "x" }, { type: "openModal", modal: { kind: "excel" } },
+  it("typing, a field tab and an overlay keep the checked scripts", () => {
+    const s = st({ view: "search", checked: new Set([4]) });
+    for (const a of [{ type: "searchQ", q: "x" }, { type: "searchField", field: "tag" }, { type: "openModal", modal: { kind: "excel" } },
       { type: "closeModal" }] as Action[]) expect(ids(scriptsPageReducer(s, a))).toEqual([4]);
+  });
+});
+
+describe("the Search view", () => {
+  const searching = (from: Exclude<View, "search">, over: Partial<ScriptsPageState["search"]> = {}) =>
+    ({ view: "search" as const, search: { ...INITIAL.search, from, ...over } });
+  it.each<[string, Partial<ScriptsPageState>, Action, Partial<ScriptsPageState>]>([
+    ["opening from Tag records Tag, no text, All", {}, { type: "searchOpen" }, searching("tags")],
+    ["opening from Manage records Manage", { view: "manage" }, { type: "searchOpen" }, searching("manage")],
+    ["opening from Sequence records Sequence", { view: "sequences" }, { type: "searchOpen" }, searching("sequences")],
+    ["opening again while open changes nothing", searching("manage", { q: "x" }), { type: "searchOpen" },
+      searching("manage", { q: "x" })],
+    ["typing sets the text", searching("tags"), { type: "searchQ", q: "9pm" }, searching("tags", { q: "9pm" })],
+    ["a field tab keeps the text", searching("tags", { q: "9pm" }), { type: "searchField", field: "name" },
+      searching("tags", { q: "9pm", field: "name" })],
+    ["back returns to Tag and clears the search", searching("tags", { q: "9pm", field: "tag" }), { type: "searchBack" },
+      { view: "tags", search: INITIAL.search }],
+    ["back returns to Manage", searching("manage", { q: "9pm" }), { type: "searchBack" },
+      { view: "manage", search: INITIAL.search }],
+    ["back returns to Sequence, its open Sequence kept", { ...searching("sequences"), ...opened("VIP", "B") },
+      { type: "searchBack" }, { view: "sequences", ...opened("VIP", "B") }],
+    ["back outside the Search view changes nothing", { view: "manage" }, { type: "searchBack" }, { view: "manage" }],
+    ["a chip to a tag leaves the search, cleared", searching("manage", { q: "9pm", field: "tag" }),
+      { type: "open", kind: "tag", name: "VIP" }, { view: "tags", search: INITIAL.search, ...opened("VIP") }],
+    ["a chip to a Sequence leaves the search, cleared", searching("tags", { q: "ask" }),
+      { type: "open", kind: "sequence", name: "B" }, { view: "sequences", search: INITIAL.search, ...opened(null, "B") }],
+    ["a view switch leaves the search, cleared", searching("tags", { q: "ask", field: "name" }),
+      { type: "view", view: "manage" }, { view: "manage", search: INITIAL.search }],
+  ])("%s", (_n, start, action, want) => {
+    expect(scriptsPageReducer(st(start), action)).toMatchObject(want);
+  });
+
+  it.each<[string, Partial<ScriptsPageState>, Action, number[]]>([
+    ["opening clears the checked scripts", { view: "tags" }, { type: "searchOpen" }, []],
+    ["back clears the checked scripts", searching("tags", { q: "x" }), { type: "searchBack" }, []],
+    ["back outside the Search view keeps them", { view: "tags" }, { type: "searchBack" }, [4]],
+  ])("%s", (_n, start, action, want) => {
+    expect(ids(scriptsPageReducer(st({ ...start, checked: new Set([4]) }), action))).toEqual(want);
+  });
+
+  it("back voids a card toggle queued before it", () => {
+    const after = scriptsPageReducer(st(searching("tags", { q: "x" })), { type: "searchBack" });
+    expect(scriptsPageReducer(after, { type: "toggle", id: 2, epoch: INITIAL.selEpoch })).toBe(after);
   });
 });
 
@@ -376,7 +444,9 @@ describe("sequenceSteps and firstGap", () => {
     ["a step with options: step.option, by id", [[5, 2], [3, 1], [4, 2]], ["1", "2.1", "2.2"], [3, 4, 5], null],
     ["a skipped step", [[1, 1], [2, 3]], ["1", "3"], [1, 2], 2],
     ["no step 1", [[1, 2]], ["2"], [1], 1],
-    ["no step at all is step 0", [[1, null]], ["0"], [1], null],
+    ["no step at all reads as no step", [[1, null]], ["–"], [1], null],
+    ["a missing step never makes Options with step 0 and sorts last", [[2, null], [1, 0], [3, null], [4, 1]],
+      ["0", "1", "–", "–"], [1, 4, 2, 3], null],
     ["empty", [], [], [], null],
   ])("%s", (_n, steps, labels, order, gap) => {
     const rows = sequenceSteps(seq(steps));
@@ -445,23 +515,79 @@ describe("sequenceOrder", () => {
 
   it("no meta at all: Custom is by name, numbers by value", () => {
     const seqs = new Map(["x 10", "x 9", "X 1"].map((n) => [n, []]));
-    expect(sequenceOrder(new Map(), seqs, INITIAL.seqSort)).toEqual(["X 1", "x 9", "x 10"]);
+    expect(sequenceOrder(new Map(), seqs, INITIAL.entrySort.sequence)).toEqual(["X 1", "x 9", "x 10"]);
   });
 });
 
-describe("seqSort", () => {
-  it.each<[string, SeqSort, SeqSortBy, SeqSort]>([
-    ["Custom is the default; picking it again flips", INITIAL.seqSort, "custom", { by: "custom", order: "desc" }],
-    ["another sort starts ascending", { by: "custom", order: "desc" }, "name", { by: "name", order: "asc" }],
-    ["Recent starts newest first", INITIAL.seqSort, "recent", { by: "recent", order: "desc" }],
-    ["Recent again flips to oldest first", { by: "recent", order: "desc" }, "recent", { by: "recent", order: "asc" }],
-  ])("%s", (_n, from, by, want) => {
-    expect(scriptsPageReducer(st({ seqSort: from }), { type: "seqSort", by }).seqSort).toEqual(want);
+describe("entrySort", () => {
+  it("defaults: Tag by Name ascending, Sequence by Custom ascending", () => {
+    expect(INITIAL.entrySort).toEqual({ tag: { by: "name", order: "asc" }, sequence: { by: "custom", order: "asc" } });
+  });
+
+  type Change = Omit<Extract<Action, { type: "entrySort" }>, "type">;
+  it.each<[string, Partial<Record<EntryKind, SeqSort>>, Change, Record<EntryKind, SeqSort>]>([
+    ["a by change keeps the order", { sequence: { by: "custom", order: "desc" } }, { kind: "sequence", by: "name" },
+      { tag: { by: "name", order: "asc" }, sequence: { by: "name", order: "desc" } }],
+    ["an order change keeps the by", {}, { kind: "tag", order: "desc" },
+      { tag: { by: "name", order: "desc" }, sequence: { by: "custom", order: "asc" } }],
+    ["both at once", {}, { kind: "sequence", by: "recent", order: "desc" },
+      { tag: { by: "name", order: "asc" }, sequence: { by: "recent", order: "desc" } }],
+    ["one tab's sort leaves the other's", { tag: { by: "recent", order: "desc" } }, { kind: "sequence", by: "name" },
+      { tag: { by: "recent", order: "desc" }, sequence: { by: "name", order: "asc" } }],
+  ])("%s", (_n, over, change, want) => {
+    const s = st({ entrySort: { ...INITIAL.entrySort, ...over } });
+    expect(scriptsPageReducer(s, { type: "entrySort", ...change }).entrySort).toEqual(want);
   });
 
   it("survives another Creator", () => {
-    const s = scriptsPageReducer(st({ seqSort: { by: "name", order: "desc" } }), { type: "reset", account: "b" });
-    expect(s.seqSort).toEqual({ by: "name", order: "desc" });
+    const entrySort = { tag: { by: "recent", order: "desc" }, sequence: { by: "name", order: "desc" } } as const;
+    expect(scriptsPageReducer(st({ entrySort }), { type: "reset", account: "b" }).entrySort).toEqual(entrySort);
+  });
+});
+
+describe("sidebarItems", () => {
+  const lib = [...LIB, sr(6, { title: "alpha one", script_id: "Alpha", script_step: 1 })];
+  const metas = new Map([["New Sub", meta("New Sub", { position: 0 })], ["Alpha", meta("Alpha", { position: 1 })]]);
+  const flat = (items: SidebarItem[]) => items.map((i) => `${i.name}:${i.count}${i.fixed ? ":fixed" : ""}`);
+
+  it.each<[string, SavedReply[], string[], string[]]>([
+    ["All scripts first, each tag by name with its count, Uncategorized last", lib, [],
+      ["All scripts:6:fixed", "Opener:2", "VIP:1", "Uncategorized:4:fixed"]],
+    ["a pending tag reads 0 in name order", lib, ["Night"],
+      ["All scripts:6:fixed", "Night:0", "Opener:2", "VIP:1", "Uncategorized:4:fixed"]],
+    ["no scripts: the fixed rows at 0", [], [], ["All scripts:0:fixed", "Uncategorized:0:fixed"]],
+  ])("tag side: %s", (_n, replies, pending, want) => {
+    expect(flat(sidebarItems(replies, pending, metas, INITIAL.entrySort).tag)).toEqual(want);
+  });
+
+  it("counts take SavedReplies only, so the OF welcome template never reaches them", () => {
+    expectTypeOf(sidebarItems).parameter(0).toEqualTypeOf<readonly SavedReply[]>();
+  });
+
+  it.each<[string, SeqSort, string[]]>([
+    ["Name descending", { by: "name", order: "desc" }, ["All scripts:6:fixed", "VIP:1", "Opener:2", "Uncategorized:4:fixed"]],
+    ["Recent descending", { by: "recent", order: "desc" },
+      ["All scripts:6:fixed", "Opener:2", "VIP:1", "Uncategorized:4:fixed"]],
+    ["Recent ascending", { by: "recent", order: "asc" },
+      ["All scripts:6:fixed", "VIP:1", "Opener:2", "Uncategorized:4:fixed"]],
+  ])("tag side, %s: All scripts and Uncategorized stay pinned", (_n, tag, want) => {
+    const openerNewer = lib.map((r) => (r.id === 3 ? { ...r, updated_at: "2026-11-01" } : r));
+    expect(flat(sidebarItems(openerNewer, [], metas, { ...INITIAL.entrySort, tag }).tag)).toEqual(want);
+  });
+
+  it("the fixed rows carry the All and Uncategorized ids", () => {
+    const { tag } = sidebarItems(lib, [], metas, INITIAL.entrySort);
+    expect([tag[0].id, tag.at(-1)!.id]).toEqual([ALL, UNCATEGORIZED]);
+  });
+
+  it.each<[string, Map<string, SavedReplySequenceMeta>, SeqSort, string[]]>([
+    ["Custom ascending: stored positions, not names", metas, { by: "custom", order: "asc" },
+      ["New Sub:3", "Alpha:1"]],
+    ["Custom: an unpositioned Sequence sorts last", new Map([["Alpha", meta("Alpha", { position: 0 })]]),
+      { by: "custom", order: "asc" }, ["Alpha:1", "New Sub:3"]],
+    ["Name ascending", metas, { by: "name", order: "asc" }, ["Alpha:1", "New Sub:3"]],
+  ])("sequence side: %s", (_n, m, sequence, want) => {
+    expect(flat(sidebarItems(lib, [], m, { ...INITIAL.entrySort, sequence }).sequence)).toEqual(want);
   });
 });
 
@@ -476,22 +602,97 @@ describe("sequencesOf at scale", () => {
   });
 });
 
-describe("matchesSearch", () => {
-  it.each<[string, string, boolean]>([
-    ["no text finds all", "", true],
-    ["blank text finds all", "   ", true],
-    ["the name, case-blind", "greet", true],
-    ["the text", "TEXT 1", true],
-    ["the notes", "9pm", true],
-    ["a tag", "vip", true],
-    ["nothing else", "fantasy", false],
-  ])("%s", (_n, q, want) => expect(matchesSearch(LIB[0], q)).toBe(want));
+describe("tagOrder", () => {
+  const lib = [
+    sr(1, { tags: ["b"], updated_at: "2026-10-01" }),
+    sr(2, { tags: ["a", "b"], updated_at: "2026-10-05" }),
+    sr(3, { tags: ["Tag 10"], updated_at: "2026-10-03" }),
+    sr(4, { tags: ["Tag 2"], updated_at: "2026-10-03" }),
+    sr(5, { tags: ["a"], updated_at: "2026-09-01" }),
+  ];
+  const names = ["Tag 10", "b", "Tag 2", "a", "pending"];
+  it.each<[string, SeqSort, string[]]>([
+    ["Name ascending, numbers by value", { by: "name", order: "asc" }, ["a", "b", "pending", "Tag 2", "Tag 10"]],
+    ["Name descending", { by: "name", order: "desc" }, ["Tag 10", "Tag 2", "pending", "b", "a"]],
+    ["Recent descending: a tag's newest Script, ties by name, a tag with no Script last", { by: "recent", order: "desc" },
+      ["a", "b", "Tag 2", "Tag 10", "pending"]],
+    ["Recent ascending: a tag with no Script first", { by: "recent", order: "asc" }, ["pending", "Tag 2", "Tag 10", "a", "b"]],
+  ])("%s", (_n, sort, want) => expect(tagOrder(names, lib, sort)).toEqual(want));
+
+  it("leaves its input untouched", () => {
+    const input = ["b", "a"];
+    tagOrder(input, lib, { by: "name", order: "asc" });
+    expect(input).toEqual(["b", "a"]);
+  });
+});
+
+describe("visibleEntries", () => {
+  const item = (id: string, fixed = false): SidebarItem => ({ id, name: id, count: 1, ...(fixed ? { fixed } : {}) });
+  const tags = [item("All", true), item("a"), item("b"), item("c"), item("Unc", true)];
+  const ids = (r: ReturnType<typeof visibleEntries>) => [r.rows.map((i) => i.id), r.left];
+  it.each<[string, readonly SidebarItem[], number, string | null, [string[], number]]>([
+    ["the cap takes named entries only: both fixed rows stay", tags, 1, null, [["All", "a", "Unc"], 2]],
+    ["a cap of 0 still draws the fixed rows", tags, 0, null, [["All", "Unc"], 3]],
+    ["everything under the cap", tags, 5, null, [["All", "a", "b", "c", "Unc"], 0]],
+    ["a selected entry past the cap is drawn, with the ones before it", tags, 1, "c", [["All", "a", "b", "c", "Unc"], 0]],
+    ["a selected fixed row does not widen the cap", tags, 1, "Unc", [["All", "a", "Unc"], 2]],
+    ["no fixed rows (Sequences)", [item("x"), item("y")], 1, null, [["x"], 1]],
+    ["nothing", [], 200, null, [[], 0]],
+  ])("%s", (_n, items, cap, selected, want) => expect(ids(visibleEntries(items, cap, selected))).toEqual(want));
+});
+
+describe("searchIdle", () => {
+  it.each<[View, string, boolean]>([
+    ["search", "", true],
+    ["search", "   ", true],
+    ["search", "a", false],
+    ["tags", "", false],
+    ["manage", "", false],
+    ["sequences", "", false],
+  ])("%s with %j: %s", (view, q, want) => expect(searchIdle(view, q)).toBe(want));
+});
+
+describe("searchRows", () => {
+  it.each<[string, string, SearchField, number[]]>([
+    ["no text lists nothing", "", "all", []],
+    ["blank text lists nothing", "   ", "name", []],
+    ["All: the name, case-blind", "GREET", "all", [1]],
+    ["All: the text", "TEXT 2", "all", [2]],
+    ["All: the notes", "9pm", "all", [1]],
+    ["All: a tag", "opener", "all", [1, 3]],
+    ["All: the Sequence name", "new sub", "all", [3, 4, 5]],
+    ["Script name: the title only", "ask", "name", [3, 5]],
+    ["Script name: not the notes", "9pm", "name", []],
+    ["Script text: the plain text only", "text 4", "text", [4]],
+    ["Script text: not the title", "greeting", "text", []],
+    ["Sequence: the Sequence name", "sub", "sequence", [3, 4, 5]],
+    ["Sequence: not a tag", "vip", "sequence", []],
+    ["Tag: any tag", "vip", "tag", [1]],
+    ["Tag: not the Sequence name", "new sub", "tag", []],
+    ["nothing matches", "fantasyland", "all", []],
+  ])("%s", (_n, q, field, want) => expect(searchRows(LIB, q, field).map(({ r }) => r.id)).toEqual(want));
+
+  it("a changed reply object is read afresh, never from the last query's parse", () => {
+    const before = sr(9, { title: "same", text: "<p>old words</p>" });
+    expect(searchRows([before], "old", "text").map(({ r }) => r.id)).toEqual([9]);
+    expect(searchRows([before], "old", "all").map(({ r }) => r.id)).toEqual([9]);
+    const after = { ...before, text: "<p>new words</p>" };
+    expect(searchRows([after], "old", "text")).toEqual([]);
+    expect(searchRows([after], "new", "text").map(({ r }) => r.id)).toEqual([9]);
+    expect(searchRows([after], "old", "all")).toEqual([]);
+  });
+
+  it("Script text reads the plain text, not the markup", () => {
+    const rich = [sr(9, { text: "<p>hey <b>you</b></p>" })];
+    expect(searchRows(rich, "hey you", "text").map(({ r }) => r.id)).toEqual([9]);
+    expect(searchRows(rich, "<b>", "text")).toEqual([]);
+  });
 });
 
 describe("scriptRows", () => {
   const SEQS = sequencesOf(LIB);
   const rowsOf = (over: Partial<Parameters<typeof scriptRows>[0]>) => scriptRows({
-    view: "tags", replies: LIB, sequences: SEQS, activeSeq: null, activeTag: ALL, q: "",
+    view: "tags", replies: LIB, sequences: SEQS, activeSeq: null, activeTag: ALL,
     sort: { by: "recent", order: "desc" }, ...over,
   });
   type Row = [string, Partial<Parameters<typeof scriptRows>[0]>, Array<number | string>];
@@ -501,16 +702,12 @@ describe("scriptRows", () => {
     ["Tag, Uncategorized: the untagged", { activeTag: UNCATEGORIZED }, [2, 4, 5]],
     ["Tag, a tag: its scripts", { activeTag: "Opener" }, [1, 3]],
     ["Tag, a tag no script carries: none", { activeTag: "Night" }, []],
-    ["Tag, searched", { activeTag: "Opener", q: "location" }, [3]],
     ["Sequence: the steps, labelled", { ...view("sequences"), activeSeq: "New Sub" }, ["3:1", "4:2.1", "5:2.2"]],
-    ["Sequence, searched: the matching steps keep their labels",
-      { ...view("sequences"), activeSeq: "New Sub", q: "fantasy" }, ["5:2.2"]],
     ["Sequence, none open: none", view("sequences"), []],
     ["Manage, Recent descending: the newest edit first", view("manage"), [2, 1, 5, 4, 3]],
     ["Manage, Recent ascending", { ...view("manage"), sort: { by: "recent", order: "asc" } }, [3, 4, 5, 1, 2]],
     ["Manage, Name ascending, case-blind", { ...view("manage"), sort: { by: "name", order: "asc" } }, [4, 5, 3, 1, 2]],
     ["Manage, Name descending", { ...view("manage"), sort: { by: "name", order: "desc" } }, [2, 1, 3, 5, 4]],
-    ["Manage, searched over notes", { ...view("manage"), q: "9PM" }, [1]],
     ["Manage ignores the open tag", { ...view("manage"), activeTag: "VIP" }, [2, 1, 5, 4, 3]],
   ])("%s", (_n, over, want) => {
     expect(rowsOf(over).map(({ r, stepLabel }) => (stepLabel ? `${r.id}:${stepLabel}` : r.id))).toEqual(want);
@@ -538,6 +735,7 @@ describe("entryIds", () => {
 
 describe("selectionOf", () => {
   const rows = [1, 2, 3].map((id) => ({ r: sr(id) }));
+  const none = () => false;
   it.each<[string, number[], number[], { checkedInList: number[]; allChecked: boolean; selBusy: boolean }]>([
     ["nothing checked", [], [], { checkedInList: [], allChecked: false, selBusy: false }],
     ["some checked", [1, 3], [], { checkedInList: [1, 3], allChecked: false, selBusy: false }],
@@ -547,11 +745,38 @@ describe("selectionOf", () => {
     ["a busy script not checked: the bar does not wait", [1], [2], { checkedInList: [1], allChecked: false, selBusy: false }],
     ["busy only outside the list", [1], [9], { checkedInList: [1], allChecked: false, selBusy: false }],
   ])("%s", (_n, checked, busy, want) => {
-    expect(selectionOf(rows, new Set(checked), new Set(busy))).toEqual({ listIds: [1, 2, 3], ...want });
+    expect(selectionOf(rows, new Set(checked), new Set(busy), none))
+      .toEqual({ listIds: [1, 2, 3], selLocked: false, ...want });
+  });
+
+  it.each<[string, number[], number[], boolean]>([
+    ["no checked script in a Fill-locked sequence", [1, 3], [2], false],
+    ["one checked script Fill-locked: the bar locks", [1, 2], [2], true],
+    ["Select all takes in a locked script", [1, 2, 3], [3], true],
+    ["a locked script not checked", [], [1, 2, 3], false],
+  ])("%s", (_n, checked, locked, want) => {
+    const lockedIds = new Set(locked);
+    expect(selectionOf(rows, new Set(checked), new Set(), (r) => lockedIds.has(r.id)).selLocked).toBe(want);
   });
 
   it("an empty list is never all checked", () => {
-    expect(selectionOf([], new Set([1]), new Set())).toEqual(
-      { listIds: [], checkedInList: [], allChecked: false, selBusy: false });
+    expect(selectionOf([], new Set([1]), new Set(), none)).toEqual(
+      { listIds: [], checkedInList: [], allChecked: false, selBusy: false, selLocked: false });
   });
+});
+
+describe("showsChips", () => {
+  it.each<[View, boolean]>([["tags", true], ["manage", true], ["search", true], ["sequences", false]])(
+    "%s: %s", (view, want) => expect(showsChips(view)).toBe(want));
+});
+
+describe("chipsOf", () => {
+  it.each<[string, Partial<SavedReply>, ReturnType<typeof chipsOf>]>([
+    ["none", {}, { sequence: null, tags: [], rest: [] }],
+    ["the Sequence alone", { script_id: "VIP" }, { sequence: "VIP", tags: [], rest: [] }],
+    ["up to 3 tags", { tags: ["a", "b", "c"] }, { sequence: null, tags: ["a", "b", "c"], rest: [] }],
+    ["the 4th tag on is +N", { tags: ["a", "b", "c", "d", "e"] }, { sequence: null, tags: ["a", "b", "c"], rest: ["d", "e"] }],
+    ["the Sequence does not take a tag's place", { script_id: "VIP", tags: ["a", "b", "c", "d"] },
+      { sequence: "VIP", tags: ["a", "b", "c"], rest: ["d"] }],
+  ])("%s", (_n, over, want) => expect(chipsOf(sr(1, over))).toEqual(want));
 });

@@ -1583,11 +1583,7 @@ async def live_account_ids() -> list[str]:
     read through their modules at call time (tests swap them)."""
     off = await account_health.deactivated_ids()
     dead = await account_health.dead_session_map()
-    return [
-        m["id"] for m in account_registry.list_accounts()
-        if m.get("has_session") and m["id"] not in off and m["id"] not in dead
-    ]
-
+    return [m["id"] for m in account_registry.list_accounts() if account_registry.session_live(m, off, dead)]
 
 
 async def _seller_account_ids() -> set[str]:

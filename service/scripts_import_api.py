@@ -11,6 +11,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import delete as sa_delete, func, select
 
 from auth import assert_account_owned
+import cell_mode
 from automations import _reserved_scripts as reserved
 from db.engine import get_session
 from db.models import SavedReply, SavedReplySequence
@@ -122,11 +123,127 @@ async def import_scripts(account_id: str = Query(...), file: UploadFile = File(.
 _AccountId = Annotated[str, Field(min_length=1)]
 
 
+class _CarriedReply(BaseModel):
+    account_id: _AccountId
+    title: str | None = None
+    text: str
+    gif_id: str | None = None
+    gif_url: str | None = None
+    script_id: str | None = None
+    script_step: int | None = None
+    tags_json: str | None = None
+    notes: str | None = None
+    conditional: str | None = None
+    price_cents: int | None = 0
+    has_media: bool = False
+
+
+class _CarriedSequence(BaseModel):
+    account_id: _AccountId
+    name: str
+    description: str | None = None
+    created_by: str | None = None
+    position: int | None = None
+
+
 class _CopyBody(BaseModel):
     from_account_ids: list[_AccountId] = Field(..., min_length=1, max_length=_MAX_COPY_SOURCES)
     to_account_ids: list[_AccountId] = Field(default_factory=list)
     all_creators: bool = False
     ids: list[int] | None = Field(None, max_length=IDS_MAX)
+    replies: list[_CarriedReply] | None = None
+    sequences: list[_CarriedSequence] = Field(default_factory=list)
+
+
+class _SourceBody(BaseModel):
+    account_id: _AccountId
+    ids: list[int] | None = Field(None, max_length=IDS_MAX)
+
+
+async def _copy_sources(s, from_ids: list[str], ids: list[int] | None) -> tuple[list[dict], list[dict]]:
+    q = select(SavedReply).where(SavedReply.account_id.in_(from_ids), ~reserved.is_reserved(SavedReply.script_id))
+    rows: dict[int, SavedReply] = {}
+    if ids is None:
+        rows = {r.id: r for r in (await s.execute(q)).scalars()}
+    else:
+        # In chunks: SQLite's bound-variable cap.
+        ids = sorted(set(ids))
+        for at in range(0, len(ids), IN_CHUNK):
+            rows.update((r.id, r) for r in (await s.execute(
+                q.where(SavedReply.id.in_(ids[at:at + IN_CHUNK])))).scalars())
+        for acc in from_ids:
+            names = sorted({r.script_id for r in rows.values() if r.account_id == acc and r.script_id})
+            for at in range(0, len(names), IN_CHUNK):
+                rows.update((r.id, r) for r in (await s.execute(q.where(
+                    SavedReply.account_id == acc, SavedReply.script_id.in_(names[at:at + IN_CHUNK])))).scalars())
+    rank = {acc: i for i, acc in enumerate(from_ids)}
+    ordered = sorted(rows.values(), key=lambda r: (rank[r.account_id], r.script_id or "", r.script_step or 0, r.id))
+    sources = [{"account_id": r.account_id, "title": r.title, "text": r.text,
+                "gif_id": r.gif_id, "gif_url": r.gif_url, "script_id": r.script_id,
+                "script_step": r.script_step, "tags_json": r.tags_json, "notes": r.notes,
+                "conditional": r.conditional, "price_cents": r.price_cents,
+                "has_media": bool(json.loads(r.media_json or "[]"))}
+               for r in ordered]
+    metas = [{"account_id": m.account_id, "name": m.name, "description": m.description,
+              "created_by": m.created_by, "position": m.position}
+             for m in (await s.execute(select(SavedReplySequence).where(
+                 SavedReplySequence.account_id.in_(from_ids)))).scalars()]
+    return sources, metas
+
+
+@router.post("/copy-source")
+async def copy_source(body: _SourceBody = Body(...)) -> dict[str, Any]:
+    assert_account_owned(body.account_id)
+    async with get_session() as s:
+        replies, sequences = await _copy_sources(s, [body.account_id], body.ids)
+    return {"replies": replies, "sequences": sequences}
+
+
+async def _land(s, targets: list[str], sources: list[dict], metas: list[dict]) -> dict[str, int]:
+    copied = skipped = media_dropped = 0
+    bringer: dict[str, str] = {}
+    for src in sources:
+        if src["script_id"]:
+            bringer.setdefault(src["script_id"], src["account_id"])
+    src_metas = {(m["account_id"], m["name"]): m for m in metas}
+    for target in targets:
+        async with _BULK_LOCKS.setdefault(target, asyncio.Lock()):
+            held = (await s.execute(select(SavedReply).where(
+                SavedReply.account_id == target, ~reserved.is_reserved(SavedReply.script_id)))).scalars().all()
+            have = {_key(r.title) if r.title else "\0" + r.text for r in held}
+            held_seqs = {r.script_id for r in held if r.script_id}
+            meta_names = set((await s.execute(select(SavedReplySequence.name).where(
+                SavedReplySequence.account_id == target))).scalars())
+            for src in sources:
+                script_id = src["script_id"]
+                k = _key(src["title"]) if src["title"] else "\0" + src["text"]
+                if script_id:
+                    new = script_id not in held_seqs and bringer[script_id] == src["account_id"]
+                else:
+                    new = k not in have
+                if not new:
+                    skipped += 1
+                    continue
+                have.add(k)
+                if src["has_media"]:
+                    media_dropped += 1
+                s.add(SavedReply(
+                    account_id=target, title=src["title"], text=src["text"],
+                    gif_id=src["gif_id"], gif_url=src["gif_url"],
+                    script_id=script_id, script_step=src["script_step"],
+                    tags_json=src["tags_json"], notes=src["notes"], conditional=src["conditional"],
+                    price_cents=0 if src["has_media"] else (src["price_cents"] or 0),
+                ))
+                copied += 1
+                if script_id and script_id not in meta_names:
+                    meta_names.add(script_id)
+                    sm = src_metas.get((src["account_id"], script_id))
+                    if sm is not None:
+                        s.add(SavedReplySequence(
+                            account_id=target, name=script_id, description=sm["description"],
+                            created_by=sm["created_by"], position=sm["position"]))
+            await s.commit()
+    return {"copied": copied, "skipped": skipped, "media_dropped": media_dropped}
 
 
 @router.post("/copy")
@@ -157,77 +274,21 @@ async def copy_scripts(body: _CopyBody = Body(...)) -> dict[str, Any]:
         targets = list(dict.fromkeys(body.to_account_ids))
     if not targets:
         raise HTTPException(status_code=422, detail="no target creators")
-    for acc in {*from_ids, *targets}:
+    carried = body.replies is not None
+    if carried and any(r.account_id not in from_ids for r in [*body.replies, *body.sequences]):
+        raise HTTPException(status_code=422, detail="carried replies must come from from_account_ids")
+    # Carried: the source Cell checked the actor on copy-source, and this Cell's actor ids hold only its own Creators.
+    named = targets if carried else [*from_ids, *targets]
+    cell_mode.assert_owned_here(named)
+    for acc in set(named):
         assert_account_owned(acc)
-    copied = skipped = media_dropped = 0
     async with get_session() as s:
-        q = select(SavedReply).where(SavedReply.account_id.in_(from_ids), ~reserved.is_reserved(SavedReply.script_id))
-        rows: dict[int, SavedReply] = {}
-        if body.ids is None:
-            rows = {r.id: r for r in (await s.execute(q)).scalars()}
+        if carried:
+            sources = [r.model_dump() for r in body.replies]
+            metas = [m.model_dump() for m in body.sequences]
         else:
-            # In chunks: SQLite's bound-variable cap.
-            ids = sorted(set(body.ids))
-            for at in range(0, len(ids), IN_CHUNK):
-                rows.update((r.id, r) for r in (await s.execute(
-                    q.where(SavedReply.id.in_(ids[at:at + IN_CHUNK])))).scalars())
-            for acc in from_ids:
-                names = sorted({r.script_id for r in rows.values() if r.account_id == acc and r.script_id})
-                for at in range(0, len(names), IN_CHUNK):
-                    rows.update((r.id, r) for r in (await s.execute(q.where(
-                        SavedReply.account_id == acc, SavedReply.script_id.in_(names[at:at + IN_CHUNK])))).scalars())
-        rank = {acc: i for i, acc in enumerate(from_ids)}
-        ordered = sorted(rows.values(), key=lambda r: (rank[r.account_id], r.script_id or "", r.script_step or 0, r.id))
-        sources = [{"account_id": r.account_id, "title": r.title, "text": r.text,
-                    "gif_id": r.gif_id, "gif_url": r.gif_url, "script_id": r.script_id,
-                    "script_step": r.script_step, "tags_json": r.tags_json, "notes": r.notes,
-                    "conditional": r.conditional, "price_cents": r.price_cents,
-                    "has_media": bool(json.loads(r.media_json or "[]"))}
-                   for r in ordered]
-        bringer: dict[str, str] = {}
-        for src in sources:
-            if src["script_id"]:
-                bringer.setdefault(src["script_id"], src["account_id"])
-        src_metas = {(m.account_id, m.name): m for m in (await s.execute(select(SavedReplySequence).where(
-            SavedReplySequence.account_id.in_(from_ids)))).scalars()}
-        for target in targets:
-            async with _BULK_LOCKS.setdefault(target, asyncio.Lock()):
-                held = (await s.execute(select(SavedReply).where(
-                    SavedReply.account_id == target, ~reserved.is_reserved(SavedReply.script_id)))).scalars().all()
-                have = {_key(r.title) if r.title else "\0" + r.text for r in held}
-                held_seqs = {r.script_id for r in held if r.script_id}
-                meta_names = set((await s.execute(select(SavedReplySequence.name).where(
-                    SavedReplySequence.account_id == target))).scalars())
-                for src in sources:
-                    script_id = src["script_id"]
-                    k = _key(src["title"]) if src["title"] else "\0" + src["text"]
-                    if script_id:
-                        new = script_id not in held_seqs and bringer[script_id] == src["account_id"]
-                    else:
-                        new = k not in have
-                    if not new:
-                        skipped += 1
-                        continue
-                    have.add(k)
-                    if src["has_media"]:
-                        media_dropped += 1
-                    s.add(SavedReply(
-                        account_id=target, title=src["title"], text=src["text"],
-                        gif_id=src["gif_id"], gif_url=src["gif_url"],
-                        script_id=script_id, script_step=src["script_step"],
-                        tags_json=src["tags_json"], notes=src["notes"], conditional=src["conditional"],
-                        price_cents=0 if src["has_media"] else (src["price_cents"] or 0),
-                    ))
-                    copied += 1
-                    if script_id and script_id not in meta_names:
-                        meta_names.add(script_id)
-                        sm = src_metas.get((src["account_id"], script_id))
-                        if sm is not None:
-                            s.add(SavedReplySequence(
-                                account_id=target, name=script_id, description=sm.description,
-                                created_by=sm.created_by, position=sm.position))
-                await s.commit()
-    return {"copied": copied, "skipped": skipped, "media_dropped": media_dropped}
+            sources, metas = await _copy_sources(s, from_ids, body.ids)
+        return await _land(s, targets, sources, metas)
 
 
 @router.get("/overview")
@@ -235,7 +296,7 @@ async def saved_replies_overview() -> dict[str, Any]:
     """All-models view (read-only): per owned Creator, each sequence's step count and each
     tag's script count, by SQL GROUP BY only — no script text/bodies loaded.
 
-    Shape: {accounts:[{id, nickname}], sequences:[{name, per_account:{id:count}}],
+    Shape: {accounts:[{id, nickname, scripts}], sequences:[{name, per_account:{id:count}}],
     tags:[{name, per_account:{id:count}}]}. A tag is counted once per script that carries it
     (a script in two tags counts in both); generated scripts are excluded, as everywhere
     on this page. Same /admin/saved-replies prefix, so the Scripts Role gate applies; every
@@ -266,11 +327,13 @@ async def saved_replies_overview() -> dict[str, Any]:
         for aid, name, n in seq_rows:
             sequences.setdefault(name, {})[aid] = n
         tags: dict[str, dict[str, int]] = {}
+        scripts: dict[str, int] = {}
         for aid, tags_json, n in tag_rows:
+            scripts[aid] = scripts.get(aid, 0) + n
             for t in json.loads(tags_json or "[]"):
                 per = tags.setdefault(t, {})
                 per[aid] = per.get(aid, 0) + n
-        return {"accounts": accounts,
+        return {"accounts": [{**a, "scripts": scripts.get(a["id"], 0)} for a in accounts],
                 "sequences": [{"name": nm, "per_account": per} for nm, per in sorted(sequences.items())],
                 "tags": [{"name": nm, "per_account": per} for nm, per in sorted(tags.items())]}
 

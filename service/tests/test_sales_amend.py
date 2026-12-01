@@ -14,7 +14,8 @@ import _agency_fixtures as fx  # noqa: E402
 import accounts as account_registry  # noqa: E402
 from _clock_fixtures import IDS, employee as _employee, event as _event  # noqa: E402
 from db.engine import get_session  # noqa: E402
-from db.models import Account, Action, Message, Transaction, UserAccount  # noqa: E402
+from db.models import Account, Action, ClockEvent, Message, Transaction, UserAccount  # noqa: E402
+from sales_attribution import event_sales  # noqa: E402
 
 DAY = "2026-05-04"
 ONE = "/admin/ingest/transactions/{}/attribute"
@@ -217,6 +218,30 @@ T_OTHER = _sale(C3, "tip", 70, _at("13:00"), fan=33, message_id=_message(C3, 33,
 T_AFTER = _sale(C3, "ppv_message", 90, _at("14:30"), fan=34, message_id=_message(C3, 34, E1, _at("14:20")))
 T_IN_PENDING = _sale(C3, "ppv_message", 40, _at("13:30"), fan=35, message_id=_message(C3, 35, E1, _at("13:20")),
                      status="pending")
+
+
+def case_a_clock_events_sales_window_names_its_creator_time_and_picks_the_same_sales():
+    from sales_amend import _window_spans
+    path = f"/admin/shifts/clock-events/{EV}/sales-window"
+    r = OWNER_A.get(path)
+    assert r.status_code == 200, r.text
+    w = r.json()
+    assert w == {"clock_event_id": EV, "employee_id": E1,
+                 "spans": [{"account_id": C3, "from": f"{DAY}T12:00:00Z", "to": f"{DAY}T14:00:00Z"}]}, w
+    for client, status in ((CHATTER_A, 403), (ANON, 401), (OWNER_B, 404)):
+        assert client.get(path).status_code == status, client
+
+    async def _both():
+        async with get_session() as s:
+            now = datetime.utcnow()
+            plain = (await event_sales(s, [await s.get(ClockEvent, EV)], now))[EV]
+            ev, spans = _window_spans(w, C3)
+            return plain, (await event_sales(s, [ev], now, spans))[ev.id], _window_spans(w, "3100099")[1]
+    plain, via, elsewhere = asyncio.run(_both())
+    assert sorted(c.tx_id for c in via) == sorted(c.tx_id for c in plain) == sorted([T_IN, T_IN_MANUAL, T_IN_PENDING])
+    assert elsewhere == []
+    _post(OWNER_A, BATCH, {"employee_id": E2, "clock_window": w}, status=400)
+    assert _override(T_IN) is None
 
 
 def case_a_clock_events_sales_move_together_and_a_repeat_finds_none():

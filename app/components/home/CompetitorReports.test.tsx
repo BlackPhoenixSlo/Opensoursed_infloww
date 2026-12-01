@@ -13,6 +13,8 @@ import { REFERRALS_FAILED, TOTAL_GROWTH_EXCL } from "@/components/home/netMissin
 import { SUMMARY_TEXT } from "@/components/home/reportsMath";
 import { TILE_ICON } from "@/components/home/tileIcons";
 import { relay } from "@/lib/relay";
+import { resetCellFlagForTests } from "@/lib/cellFlag";
+import { forgetCellMap } from "@/lib/cellMap";
 
 const get = relay.get as unknown as Mock;
 const APPLIED = { preferences: { tz: null, report_tz: "UTC", week_start: "monday" } };
@@ -59,6 +61,52 @@ afterEach(() => {
   vi.useRealTimers();
   get.mockReset();
   window.history.replaceState(null, "", "/");
+});
+
+it("merges selected Creator revenue in Cells and fails the read if a selected Cell fails", async () => {
+  const marker = document.createElement("meta");
+  marker.name = "oi-cells";
+  document.head.append(marker);
+  resetCellFlagForTests();
+  const accounts = ["acc-1", "acc-2", "acc-3"].map((account_id, i) => ({
+    account_id, platform: "onlyfans", cell: `s0${i + 2}`,
+  }));
+  let fail = false;
+  get.mockImplementation(async (path: string, ctx?: { cellId?: string }) => {
+    if (path === "/auth/cells") return { actor: "owner", grant_gen: 1, placement_gen: 1, accounts, cells: accounts.map((a) => a.cell) };
+    if (path.startsWith("/admin/settings/applied")) return APPLIED;
+    if (path.startsWith("/admin/stats/per-model")) {
+      return { per_model: accounts.filter((a) => a.cell === ctx?.cellId)
+        .map((a) => ({ ...CREATOR, account_id: a.account_id, display_name: a.account_id })) };
+    }
+    if (path.startsWith("/admin/stats/revenue")) {
+      const id = new URLSearchParams(path.split("?")[1]).get("account_id");
+      if (id && !accounts.some((a) => a.account_id === id && a.cell === ctx?.cellId)) throw new Error("not_owner");
+      if (id === "acc-2" && fail) throw new Error("Cell unavailable");
+      return { rows: id ? KIND_ROWS : [] };
+    }
+    return { rows: [] };
+  });
+  try {
+    const { client } = renderCard();
+    await screen.findByRole("cell", { name: "acc-3" });
+    fireEvent.click(screen.getByRole("button", { name: "Filters" }));
+    fireEvent.click(screen.getByRole("button", { name: /^Creator$/ }));
+    fireEvent.click(screen.getByRole("checkbox", { name: "acc-3" }));
+    const selected = ["competitor", "revenue-kind", "acc-1,acc-2"];
+    await waitFor(() => {
+      const current = client.getQueriesData<{ rows: typeof KIND_ROWS }>({ queryKey: selected });
+      expect(current.some(([, data]) => data?.rows.some((r) => r.kind === "subscription" && r.net_cents === 24000))).toBe(true);
+    });
+    fail = true;
+    await act(async () => { await client.invalidateQueries({ queryKey: selected }); });
+    expect(client.getQueriesData({ queryKey: selected }).every(([key]) => client.getQueryState(key)?.status === "error")).toBe(true);
+  } finally {
+    cleanup();
+    forgetCellMap();
+    marker.remove();
+    resetCellFlagForTests();
+  }
 });
 
 describe("CompetitorReports labels", () => {

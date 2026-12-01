@@ -4,76 +4,52 @@ Draft. Not signed yet.
 
 Release 1 splits the agency's Creators across several Relays (Cells).
 Most of the app works as today.
-14 parts are switched off and 8 work with a gap.
+2 parts are switched off and 13 work with a gap.
 
-## Switched off (14)
-
-**Public tracking links (/t/...)**
-Fans who tap a tracking link get an error page. Links need an agency-wide id first.
-
-**Shared stats links (/share/...)**
-Stats links you shared stop opening. They need an agency-wide lookup first.
-
-**Bio pages (link-in-bio sites)**
-Bio sites stop loading and cannot be edited. Their web addresses need an agency-wide lookup first.
-
-**Auto clock-out**
-Idle chatters are not clocked out on their own: their last activity sits on other Cells. Chatters clock out by hand.
-
-**S4S requests between Creators**
-Shout-for-shout swaps name two Creators who may sit on different Cells.
-
-**Auto-reply**
-Fans get no automatic replies. Reason: after a crash it could send one twice.
-
-**Welcome-for-info message**
-No welcome-for-info message. Reason: after a crash it could send it twice.
-
-**Follow-ups**
-No automatic follow-ups. Reason: after a crash it could send one twice.
+## Switched off (2)
 
 **Send vault media to a fan (upload)**
 Uploads that need a temporary feed post are refused until posts have send ids. Uploads linked to a fan use a send id for the message.
-
-**Online nudge**
-No nudges when a fan comes online. Reason: after a crash it could send one twice.
-
-**Purchase follow-up**
-No thank-you after a purchase. Reason: after a crash it could send it twice.
 
 **Bulk login queue**
 Pasting many logins at once is off: the list names new Creators, who have no Cell yet (ticket 141).
 
 4 app call sites wait on this.
 
-**Copy or import saved replies**
-Copying replies to other Creators and importing them from a file are off.
+## Works with a gap (13)
 
-**Clock-event sales reassignment**
-Reassignment by Clock event is off because its sales can span Cells. Sales selected by Creator can still be reassigned.
-
-## Works with a gap (8)
+**Bio pages (link-in-bio sites)**
+Bio sites load from the Control cell at the app's /p address, and edits land there. Vault photos come from the Creator's Cell. A bio site's own web address (custom domain) does not load yet.
 
 **Reads across every Creator**
-Reads every Cell at once. If a Cell is down the screen shows an error, never a smaller total. Clocked-hour rates in chatting stats use each Cell's copy of clock-ins, which can lag.
+Reads every Cell at once. A failed Cell leaves roster counts unknown and fails totals. Chatting stats leave clocked hours and rates per clocked hour blank in Cell mode. Clock-ins live on Control.
+
+**S4S requests between Creators**
+Requests, blocks and the schedule live on the Control cell; each Creator's Cell posts its own side once. Swaps between Creators on different Cells are text only: a request where either side's primary post has media is refused. Discovery shows no media previews, and a finished slot shows Completed once its removal time passes.
+
+**Online nudge**
+Nudges when a fan comes online work; each keys on its queued job, so a crash never sends one twice. Bulk config edits name several Creators: a down Cell's Creators are marked missing.
 
 **Remote login**
 Logging in again a Creator already in the roster works. Logging in a new Creator is refused until ticket 141.
 
+**Copy or import saved replies**
+A copy reads the source replies from their Creator's Cell and writes them on each target Creator's Cell; if a Cell is down, its Creators are listed as not copied. Import from a file runs on the Creator's Cell.
+
 **Split inbox**
-One Creator's split inbox works. Group edits are off until the Front door fans writes out; other Cells' split-inbox caches also miss a newly saved default.
+Group edits save on each Creator's Cell; if a Cell is down, its Creators are listed as not saved. A new default is saved on Control and reaches every Cell with the next agency copy.
 
 **Payroll and shift records**
-Records and timesheets show, but finalising pay waits until every Creator's sales are fresh.
+Records and timesheets show; Shift history says which Cells' sales are not fresh yet, so pay is final only when every Cell is. Their sales and Recorded earnings count only the Control cell's Creators.
 
 **Feed posts and stories**
 Auto posts go out once with a send id. Stories and posts made by hand are refused in Cell mode until they have send ids.
 
 **S4S profiles and promo posts**
-Profiles work. Publishing promo posts is refused in Cell mode until feed posts have send ids.
+Profiles work. Promo posts go out once with a send id after the Control cell hands the slot to the Cell.
 
 **Proxies**
-The list reads every Cell; a down Cell's Creators show as "Cell down". Edits wait on the front-door route (see Agency calls without a front-door route).
+The list reads every Cell; a down Cell's Creators show as "Cell down". Add proxies through a Creator to choose its Cell. Existing proxy rows test and delete on the Cell where they are stored.
 
 2 app call sites wait on this.
 
@@ -82,9 +58,19 @@ Re-linking a Creator already in the roster works. A new Creator (ticket 141) and
 
 1 app call site waits on this.
 
-## Works as today (35)
+**Clock-event sales reassignment**
+Control finds the Clock event's time on each Creator; each Creator's Cell moves its own sales and the result shows per Cell. A Cell that does not answer keeps its sales until you try again.
+
+## Works as today (42)
 
 - Agency calls without a front-door route
+- Public tracking links (/t/...)
+- Shared stats links (/share/...)
+- Auto clock-out
+- Auto-reply
+- Welcome-for-info message
+- Follow-ups
+- Purchase follow-up
 - Translate
 - Leak tracker
 - Small tools
@@ -124,106 +110,13 @@ Re-linking a Creator already in the roster works. A new Creator (ticket 141) and
 
 Say "yes, Release 1 features signed" in the build chat.
 We record your name, the date and the table's fingerprint
-(short form: `9003cc30f3e707b2`).
+(short form: `cd01136b17247cf3`).
 Any change to the table needs a new yes.
 
 ## What is in each part
 
 Generated from `service/cell_features.json` by
 `scripts/cell_scope_scan.py --features`. Do not edit by hand.
-
-<details><summary>Public tracking links (/t/...) (off; 2 routes, 1 job)</summary>
-
-- `GET /t/{slug}`
-- `POST /t/{slug}/verify`
-- `tracking-click-classify`
-
-</details>
-
-<details><summary>Shared stats links (/share/...) (off; 4 routes)</summary>
-
-- `DELETE /admin/link-shares/{share_id}`
-- `GET /admin/link-shares`
-- `GET /share/{key}/data`
-- `POST /admin/link-shares`
-
-</details>
-
-<details><summary>Bio pages (link-in-bio sites) (off; 23 routes)</summary>
-
-- `DELETE /admin/bio-pages/{pid}`
-- `DELETE /admin/bio-pages/{pid}/avatar`
-- `DELETE /admin/bio-pages/{pid}/background`
-- `DELETE /admin/bio-pages/{pid}/domain`
-- `DELETE /admin/bio-pages/{pid}/links/{lid}`
-- `DELETE /admin/bio-pages/{pid}/links/{lid}/background`
-- `GET /admin/bio-pages`
-- `GET /admin/bio-pages/files/{collection}/{rid}/{filename}`
-- `GET /admin/bio-pages/stock/{name}`
-- `GET /admin/bio-pages/{pid}`
-- `PATCH /admin/bio-pages/{pid}`
-- `PATCH /admin/bio-pages/{pid}/links/{lid}`
-- `POST /admin/bio-pages`
-- `POST /admin/bio-pages/{pid}/avatar`
-- `POST /admin/bio-pages/{pid}/avatar/vault`
-- `POST /admin/bio-pages/{pid}/background`
-- `POST /admin/bio-pages/{pid}/background/vault`
-- `POST /admin/bio-pages/{pid}/domain/check`
-- `POST /admin/bio-pages/{pid}/links`
-- `POST /admin/bio-pages/{pid}/links/{lid}/background`
-- `POST /admin/bio-pages/{pid}/links/{lid}/background/vault`
-- `PUT /admin/bio-pages/{pid}/domain`
-- `PUT /admin/bio-pages/{pid}/links/order`
-
-</details>
-
-<details><summary>Auto clock-out (off; no members)</summary>
-
-
-</details>
-
-<details><summary>S4S requests between Creators (off; 13 routes, 1 job)</summary>
-
-- `DELETE /admin/s4s/blocks/{profile_id}`
-- `GET /admin/s4s/blocks`
-- `GET /admin/s4s/discover`
-- `GET /admin/s4s/requests`
-- `GET /admin/s4s/requests/proposal`
-- `GET /admin/s4s/schedule`
-- `POST /admin/s4s/blocks`
-- `POST /admin/s4s/requests`
-- `POST /admin/s4s/requests/{request_id}/accept`
-- `POST /admin/s4s/requests/{request_id}/cancel`
-- `POST /admin/s4s/requests/{request_id}/decline`
-- `POST /admin/s4s/requests/{request_id}/skip`
-- `POST /admin/s4s/slots/{slot_id}/cancel`
-- `automation:s4s_check`
-
-</details>
-
-<details><summary>Auto-reply (off; 2 routes, 1 job, 1 send kind)</summary>
-
-- `GET /admin/autoreply-config`
-- `PUT /admin/autoreply-config`
-- `automation:autoreply`
-- `autoreply`
-
-</details>
-
-<details><summary>Welcome-for-info message (off; 1 job, 2 send kinds)</summary>
-
-- `automation:welcome_chatter_for_info`
-- `welcome_chatter`
-- `welcome_closing_ppv`
-
-</details>
-
-<details><summary>Follow-ups (off; 1 job, 1 send kind)</summary>
-
-- `automation:send_followup`
-- `followup`
-
-</details>
 
 <details><summary>Send vault media to a fan (upload) (off; 5 routes, 1 job, 1 send kind)</summary>
 
@@ -237,27 +130,6 @@ Generated from `service/cell_features.json` by
 
 </details>
 
-<details><summary>Online nudge (off; 4 routes, 2 jobs, 1 send kind)</summary>
-
-- `GET /admin/nudge-config`
-- `POST /admin/nudge-config/preview`
-- `PUT /admin/nudge-config`
-- `PUT /admin/nudge-config/bulk`
-- `automation:nudge_online`
-- `automation:nudge_online_fire`
-- `nudge`
-
-</details>
-
-<details><summary>Purchase follow-up (off; 2 routes, 1 job, 1 send kind)</summary>
-
-- `GET /admin/purchase-followup-config`
-- `PUT /admin/purchase-followup-config`
-- `automation:purchase_followup`
-- `purchase_followup`
-
-</details>
-
 <details><summary>Bulk login queue (off; 4 routes)</summary>
 
 - `GET /admin/login/remote/queue`
@@ -267,16 +139,32 @@ Generated from `service/cell_features.json` by
 
 </details>
 
-<details><summary>Copy or import saved replies (off; 3 routes)</summary>
+<details><summary>Bio pages (link-in-bio sites) (partial; 24 routes)</summary>
 
-- `GET /admin/saved-replies/import-template`
-- `POST /admin/saved-replies/copy`
-- `POST /admin/saved-replies/import`
-
-</details>
-
-<details><summary>Clock-event sales reassignment (off; no members)</summary>
-
+- `DELETE /admin/bio-pages/{pid}`
+- `DELETE /admin/bio-pages/{pid}/avatar`
+- `DELETE /admin/bio-pages/{pid}/background`
+- `DELETE /admin/bio-pages/{pid}/domain`
+- `DELETE /admin/bio-pages/{pid}/links/{lid}`
+- `DELETE /admin/bio-pages/{pid}/links/{lid}/background`
+- `GET /admin/bio-pages`
+- `GET /admin/bio-pages/files/{collection}/{rid}/{filename}`
+- `GET /admin/bio-pages/stock/{name}`
+- `GET /admin/bio-pages/{pid}`
+- `GET /fleet/vault-stills/{account_id}/{media_id}`
+- `PATCH /admin/bio-pages/{pid}`
+- `PATCH /admin/bio-pages/{pid}/links/{lid}`
+- `POST /admin/bio-pages`
+- `POST /admin/bio-pages/{pid}/avatar`
+- `POST /admin/bio-pages/{pid}/avatar/vault`
+- `POST /admin/bio-pages/{pid}/background`
+- `POST /admin/bio-pages/{pid}/background/vault`
+- `POST /admin/bio-pages/{pid}/domain/check`
+- `POST /admin/bio-pages/{pid}/links`
+- `POST /admin/bio-pages/{pid}/links/{lid}/background`
+- `POST /admin/bio-pages/{pid}/links/{lid}/background/vault`
+- `PUT /admin/bio-pages/{pid}/domain`
+- `PUT /admin/bio-pages/{pid}/links/order`
 
 </details>
 
@@ -296,6 +184,40 @@ Generated from `service/cell_features.json` by
 
 </details>
 
+<details><summary>S4S requests between Creators (partial; 15 routes, 2 jobs)</summary>
+
+- `DELETE /admin/s4s/blocks/{profile_id}`
+- `GET /admin/s4s/blocks`
+- `GET /admin/s4s/discover`
+- `GET /admin/s4s/requests`
+- `GET /admin/s4s/requests/proposal`
+- `GET /admin/s4s/schedule`
+- `POST /admin/s4s/blocks`
+- `POST /admin/s4s/requests`
+- `POST /admin/s4s/requests/{request_id}/accept`
+- `POST /admin/s4s/requests/{request_id}/cancel`
+- `POST /admin/s4s/requests/{request_id}/decline`
+- `POST /admin/s4s/requests/{request_id}/skip`
+- `POST /admin/s4s/slots/{slot_id}/cancel`
+- `POST /fleet/s4s/claim`
+- `POST /fleet/s4s/sync`
+- `automation:s4s_check`
+- `s4s-sync`
+
+</details>
+
+<details><summary>Online nudge (partial; 4 routes, 2 jobs, 1 send kind)</summary>
+
+- `GET /admin/nudge-config`
+- `POST /admin/nudge-config/preview`
+- `PUT /admin/nudge-config`
+- `PUT /admin/nudge-config/bulk`
+- `automation:nudge_online`
+- `automation:nudge_online_fire`
+- `nudge`
+
+</details>
+
 <details><summary>Remote login (partial; 4 routes)</summary>
 
 - `GET /admin/login/remote/{job_id}`
@@ -305,11 +227,20 @@ Generated from `service/cell_features.json` by
 
 </details>
 
-<details><summary>Split inbox (partial; 3 routes)</summary>
+<details><summary>Copy or import saved replies (partial; 3 routes)</summary>
+
+- `GET /admin/saved-replies/import-template`
+- `POST /admin/saved-replies/copy`
+- `POST /admin/saved-replies/import`
+
+</details>
+
+<details><summary>Split inbox (partial; 4 routes)</summary>
 
 - `GET /admin/split-inbox`
 - `PATCH /admin/split-inbox`
 - `PUT /admin/split-inbox`
+- `PUT /admin/split-inbox/default`
 
 </details>
 
@@ -412,8 +343,73 @@ Generated from `service/cell_features.json` by
 
 </details>
 
+<details><summary>Clock-event sales reassignment (partial; 1 route)</summary>
+
+- `GET /admin/shifts/clock-events/{clock_event_id}/sales-window`
+
+</details>
+
 <details><summary>Agency calls without a front-door route (works; no members)</summary>
 
+
+</details>
+
+<details><summary>Public tracking links (/t/...) (works; 5 routes, 2 jobs)</summary>
+
+- `GET /fleet/public-keys/held`
+- `GET /t/{slug}`
+- `POST /fleet/public-keys`
+- `POST /fleet/public-keys/release`
+- `POST /t/{slug}/verify`
+- `public-link-backfill`
+- `tracking-click-classify`
+
+</details>
+
+<details><summary>Shared stats links (/share/...) (works; 4 routes)</summary>
+
+- `DELETE /admin/link-shares/{share_id}`
+- `GET /admin/link-shares`
+- `GET /share/{key}/data`
+- `POST /admin/link-shares`
+
+</details>
+
+<details><summary>Auto clock-out (works; no members)</summary>
+
+
+</details>
+
+<details><summary>Auto-reply (works; 2 routes, 1 job, 1 send kind)</summary>
+
+- `GET /admin/autoreply-config`
+- `PUT /admin/autoreply-config`
+- `automation:autoreply`
+- `autoreply`
+
+</details>
+
+<details><summary>Welcome-for-info message (works; 1 job, 2 send kinds)</summary>
+
+- `automation:welcome_chatter_for_info`
+- `welcome_chatter`
+- `welcome_closing_ppv`
+
+</details>
+
+<details><summary>Follow-ups (works; 1 job, 1 send kind)</summary>
+
+- `automation:send_followup`
+- `followup`
+
+</details>
+
+<details><summary>Purchase follow-up (works; 2 routes, 1 job, 1 send kind)</summary>
+
+- `GET /admin/purchase-followup-config`
+- `PUT /admin/purchase-followup-config`
+- `automation:purchase_followup`
+- `purchase_followup`
 
 </details>
 
@@ -837,7 +833,7 @@ Generated from `service/cell_features.json` by
 
 </details>
 
-<details><summary>Saved replies (works; 13 routes)</summary>
+<details><summary>Saved replies (works; 14 routes)</summary>
 
 - `DELETE /admin/saved-replies/{reply_id}`
 - `GET /admin/saved-replies`
@@ -845,6 +841,7 @@ Generated from `service/cell_features.json` by
 - `GET /admin/saved-replies/sequences`
 - `POST /admin/saved-replies`
 - `POST /admin/saved-replies/bulk`
+- `POST /admin/saved-replies/copy-source`
 - `POST /admin/saved-replies/delete`
 - `POST /admin/saved-replies/fill/apply`
 - `POST /admin/saved-replies/fill/plan`

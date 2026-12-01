@@ -131,7 +131,7 @@ def _relay(work: Path, cells_on: bool, share_token: str = ""):
                 p.wait()
 
 
-WRITES = (("POST", "/admin/s4s/requests/1/accept", {}, {}),
+WRITES = (("POST", "/admin/smart-lists/1/activate", {}, {}),
           ("POST", "/api/of/v2/promotions/1/finish", {"X-Account-Id": AID}, {}),
           ("POST", "/api/of/v2/chats/1/messages", {"X-Account-Id": AID}, {"text": "hi"}))
 READ = ("GET", f"/admin/fans/{AID}/by-ids?ids=1")

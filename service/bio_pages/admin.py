@@ -624,8 +624,11 @@ async def upload_avatar(pid: str, request: Request) -> dict[str, Any]:
 
 
 async def _vault_still(account_id: str, media_id: int) -> bytes:
+    import public_links
     import vault_frames
     import vault_stills
+    if (remote := await public_links.vault_still(account_id, media_id)) is not None:
+        return remote
     async with get_session() as s:
         item = await s.get(VaultItem, (account_id, media_id))
     if item is not None and item.removed_at is not None:

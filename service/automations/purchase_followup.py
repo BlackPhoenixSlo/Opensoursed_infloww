@@ -10,9 +10,11 @@ from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 
 import automation_executor as ax
 import platforms
+import send_ops
 import smart_message_extras as extras
 from attribution import synthetic_msg_id_clause, write_outbound_attribution
 from automation_registry import register
+from automations._send_failure import revive_outcome
 from automations._common import (
     apply_word_restriction, load_hard_skip_ids, quarantine_if_undeliverable,
     schedule_recheck_rejected_media, send_dropping_bad_media_sync, should_skip_muted_creator,
@@ -312,10 +314,17 @@ async def run(account_id: str, payload: dict, *, run_id: int) -> dict:
             try:
                 outcome = await ax.of_write_paced(
                     account_id,
-                    lambda f=int(fid), t=text, m=fan_media, p=fan_price: send_dropping_bad_media_sync(
-                        client, f, t, m, price_cents=p, log=log),
+                    lambda f=int(fid), t=text, m=fan_media, p=fan_price, a=min(claimed): send_ops.automated_sync(
+                        account_id, KIND, f, a,
+                        lambda: send_dropping_bad_media_sync(client, f, t, m, price_cents=p, log=log),
+                        revive=revive_outcome),
                     send_purpose=_SEND_PURPOSE, dm=True)
             except Exception as exc:  # noqa: BLE001
+                if reason := send_ops.refusal_reason(exc):
+                    await _release(account_id, fid, claimed)
+                    send_ops.skip_fan(exc, reason=reason)
+                    busy += 1
+                    continue
                 if await skip_unreachable_fan(account_id, fid, exc, log=log):
                     unreachable += 1
                     continue

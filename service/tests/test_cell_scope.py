@@ -260,21 +260,21 @@ def case_every_route_job_and_send_kind_sits_in_exactly_one_feature():
 
 def case_no_feature_is_better_than_its_worst_member_and_the_scope_hash_is_current():
     doc, scope, kinds = _features()
-    for member, kind, low in (("GET /admin/s4s/discover", "routes", "off"), ("GET /admin/stats/per-employee", "routes", "partial"),
-                              ("autoreply", "send_kinds", "off")):
+    for member, kind, low in (("GET /admin/login/remote/queue", "routes", "off"), ("GET /admin/stats/per-employee", "routes", "partial"),
+                              ("vault_send", "send_kinds", "off")):
         bad = json.loads(json.dumps(doc))
         home = _home(doc, kind, member)
         bad["features"][home]["state"] = "works"
         assert any(p.startswith(f"better than worst member: {home!r} says works")
                    and p.endswith(f"is {low}") for p in _problems(bad, scope, kinds)), home
     over_off = json.loads(json.dumps(doc))
-    over_off["features"]["Copy or import saved replies"]["state"] = "partial"
-    assert any("'Copy or import saved replies' says partial" in p for p in _problems(over_off, scope, kinds))
+    over_off["features"]["Bulk login queue"]["state"] = "partial"
+    assert any("'Bulk login queue' says partial" in p for p in _problems(over_off, scope, kinds))
     kind_only = json.loads(json.dumps(doc))
-    kind_only["features"][_home(doc, "send_kinds", "nudge")]["send_kinds"].remove("nudge")
+    kind_only["features"][_home(doc, "send_kinds", "vault_send")]["send_kinds"].remove("vault_send")
     kind_only["features"]["Auto clock-out"] = {"state": "works", "why": "x", "routes": [], "jobs": [],
-                                               "send_kinds": ["nudge"]}
-    assert "better than worst member: 'Auto clock-out' says works, send_kind nudge is off" in _problems(
+                                               "send_kinds": ["vault_send"]}
+    assert "better than worst member: 'Auto clock-out' says works, send_kind vault_send is off" in _problems(
         kind_only, scope, kinds)
     stale = json.loads(json.dumps(doc)) | {"scope_sha256": "0" * 64}
     assert any(p.startswith("stale: scope_sha256") for p in _problems(stale, scope, kinds))
@@ -303,8 +303,8 @@ def case_draft_states_name_what_release_1_switches_off():
     def state(kind, member):
         return f[_home(doc, kind, member)]["state"]
 
-    for r in ("GET /t/{slug}", "GET /share/{key}/data", "GET /admin/bio-pages", "POST /admin/s4s/requests"):
-        assert state("routes", r) == "off", r
+    assert state("routes", "GET /t/{slug}") == state("routes", "GET /share/{key}/data") == "works"
+    assert state("routes", "GET /admin/bio-pages") == "partial"
     fanin_reads = [k for k, r in scope["routes"].items() if r["scope"] == "fanin" and k.startswith("GET ")]
     kept = {"GET /admin/accounts", "GET /admin/chats/recent", "GET /admin/screens/inbox"}
     assert kept <= set(fanin_reads) and len(fanin_reads) >= 9
@@ -313,11 +313,13 @@ def case_draft_states_name_what_release_1_switches_off():
         assert (scope["routes"][r]["partial"] == "mark") == (r in kept), r
     for name in ("Creator list (roster)", "All inbox", "Relay health and housekeeping"):
         assert f[name]["state"] == "works", name
+    assert state("routes", "POST /admin/s4s/requests") == "partial"
     assert f["Proxies"]["state"] == "partial" and f["Proxies"]["calls"]
     assert state("routes", "GET /admin/shifts/timesheet") == "partial"
-    assert f["Auto clock-out"]["state"] == "off"
-    assert {k for k in kinds if state("send_kinds", k) == "off"} == {
-        "autoreply", "welcome_chatter", "welcome_closing_ppv", "followup", "vault_send", "nudge", "purchase_followup"}
+    assert f["Auto clock-out"]["state"] == "works"
+    assert {k for k in kinds if state("send_kinds", k) == "off"} == set(feat.ANCHORLESS) == {"vault_send"}
+    assert [state("send_kinds", k) for k in ("autoreply", "purchase_followup", "nudge")] == ["works", "works", "partial"]
+    assert state("routes", "PUT /admin/nudge-config/bulk") == "partial"
     assert state("routes", "POST /api/of/v2/posts") == state("routes", "POST /api/of/v2/stories") == "partial"
     assert state("send_kinds", "composer") == state("routes", "GET /admin/full-ai/config") == "works"
 

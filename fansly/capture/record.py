@@ -109,6 +109,9 @@ async def main() -> int:
     ap.add_argument("--name", default=time.strftime("cap-%Y%m%d-%H%M%S"))
     ap.add_argument("--verbose", action="store_true")
     args = ap.parse_args()
+    if refusal := sites.port_refusal(SITE, args.port):
+        print(f"REFUSED: {refusal}", file=sys.stderr)
+        return 2
 
     outdir = HERE / "out" / args.name
     outdir.mkdir(parents=True, exist_ok=True)

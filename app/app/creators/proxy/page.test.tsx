@@ -207,7 +207,7 @@ describe("/creators/proxy", () => {
     expect(del.getAttribute("title") ?? "").not.toContain(EXTRA_LABEL);
     fireEvent.click(del);
     fireEvent.click(within(screen.getByRole("dialog", { name: "Delete proxy" })).getByRole("button", { name: "Delete" }));
-    await waitFor(() => expect(relayDelete).toHaveBeenCalledWith("/admin/proxies/px-free"));
+    await waitFor(() => expect(relayDelete).toHaveBeenCalledWith("/admin/proxies/px-free", { cellId: null }));
   });
 
   it("asks before Delete in the capture's modal, not the browser's confirm", async () => {
@@ -232,7 +232,7 @@ describe("/creators/proxy", () => {
     fireEvent.click(del());
     m = screen.getByRole("dialog", { name: "Delete proxy" });
     fireEvent.click(within(m).getByRole("button", { name: "Delete" }));
-    await waitFor(() => expect(relayDelete).toHaveBeenCalledWith("/admin/proxies/px-free"));
+    await waitFor(() => expect(relayDelete).toHaveBeenCalledWith("/admin/proxies/px-free", { cellId: null }));
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
     expect(confirmSpy).not.toHaveBeenCalled();
   });
@@ -386,7 +386,7 @@ describe("/creators/proxy — Add new proxy", () => {
     type(within(m).getByLabelText("Port"), "3128");
     fireEvent.click(within(m).getByRole("button", { name: "Add proxy" }));
     await waitFor(() => expect(relayPost).toHaveBeenCalledWith("/admin/proxies/192.0.2.40%3A3128/test", undefined, { cellId: null }));
-    await waitFor(() => expect(relayDelete).toHaveBeenCalledWith("/admin/proxies/192.0.2.40%3A3128"));
+    await waitFor(() => expect(relayDelete).toHaveBeenCalledWith("/admin/proxies/192.0.2.40%3A3128", { cellId: null }));
     const toast = await screen.findByRole("alert");
     expect(toast.textContent).toContain("Proxy check failed: connect timeout");
     expect(within(m).queryByText(/connect timeout/)).toBeNull();

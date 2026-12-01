@@ -21,13 +21,7 @@ FEATURE_KEYS = {"state", "why", *MEMBERS}
 DOC_KEYS = {"schema", "scope_sha256", "signed", "features"}
 
 ANCHORLESS = {
-    "autoreply": "keys on a timestamp, not the fan's message id",
-    "welcome_chatter": "has no message id to key on",
-    "followup": "generic follow-up has no origin",
     "vault_send": "vault items have no id",
-    "nudge": "has no occurrence id",
-    "purchase_followup": "the purchase batch changes after it is picked",
-    "welcome_closing_ppv": "stamps its once-per-fan mark only after OF accepts",
 }
 
 ROOT_PATHS = ("/livez", "/health", "/")
@@ -43,40 +37,50 @@ KEPT_CROSS_READS = {"GET /admin/accounts", "GET /admin/chats/recent", "GET /admi
 
 RULES: list[tuple[str, str | None, str, list[str], list[str], list[str]]] = [
     (UNROUTED, None, "Every agency call in the app has a front-door route.", [], [], []),
-    ("Public tracking links (/t/...)", "off",
-     "Fans who tap a tracking link get an error page. Links need an agency-wide id first.",
-     ["/t"], ["tracking-click-classify"], []),
-    ("Shared stats links (/share/...)", "off",
-     "Stats links you shared stop opening. They need an agency-wide lookup first.",
+    ("Public tracking links (/t/...)", None,
+     "A fan's tap goes through the Control cell to the Creator's Cell, which counts the click. Each link address is "
+     "unique across the agency. If that Cell is down the fan sees a try-again page.",
+     ["/t", "/fleet/public-keys"], ["tracking-click-classify", "public-link-backfill"], []),
+    ("Shared stats links (/share/...)", None,
+     "Shared links open through the Control cell from the Creator's Cell. If that Cell is down the page says try "
+     "again.",
      ["/share", "/admin/link-shares"], [], []),
-    ("Bio pages (link-in-bio sites)", "off",
-     "Bio sites stop loading and cannot be edited. Their web addresses need an agency-wide lookup first.",
-     ["/admin/bio-pages"], [], []),
+    ("Bio pages (link-in-bio sites)", "partial",
+     "Bio sites load from the Control cell at the app's /p address, and edits land there. Vault photos come from the "
+     "Creator's Cell. A bio site's own web address (custom domain) does not load yet.",
+     ["/admin/bio-pages", "/fleet/vault-stills"], [], []),
     (CROSS_READS, None,
-     "Reads every Cell at once. If a Cell is down the screen shows an error, never a smaller total. "
-     "Clocked-hour rates in chatting stats use each Cell's copy of clock-ins, which can lag.",
+     "Reads every Cell at once. A failed Cell leaves roster counts unknown and fails totals. "
+     "Chatting stats leave clocked hours and rates per clocked hour blank in Cell mode. Clock-ins live on Control.",
      ["GET /admin/rev/live", "GET /admin/accounts/roster-counts", "POST /admin/stats/xlsx"], [], []),
-    ("Auto clock-out", "off",
-     "Idle chatters are not clocked out on their own: their last activity sits on other Cells. "
-     "Chatters clock out by hand.",
+    ("Auto clock-out", None,
+     "Control clocks out an idle chatter from every Cell's activity: each Cell reports its chatters' last "
+     "activity on its agency-copy poll. While a Cell has not reported, nobody is clocked out past its last report.",
      [], [], []),
-    ("S4S requests between Creators", "off",
-     "Shout-for-shout swaps name two Creators who may sit on different Cells.",
-     ["/admin/s4s/requests", "/admin/s4s/discover", "/admin/s4s/blocks", "/admin/s4s/slots", "/admin/s4s/schedule"],
-     ["automation:s4s_check"], []),
-    ("Auto-reply", None, "Fans get no automatic replies. Reason: after a crash it could send one twice.",
+    ("S4S requests between Creators", "partial",
+     "Requests, blocks and the schedule live on the Control cell; each Creator's Cell posts its own side once. "
+     "Swaps between Creators on different Cells are text only: a request where either side's primary post has "
+     "media is refused. Discovery shows no media previews, and a finished slot shows Completed once its removal "
+     "time passes.",
+     ["/admin/s4s/requests", "/admin/s4s/discover", "/admin/s4s/blocks", "/admin/s4s/slots", "/admin/s4s/schedule",
+      "/fleet/s4s"],
+     ["automation:s4s_check", "s4s-sync"], []),
+    ("Auto-reply", None, "Automatic replies work; each reply keys on the fan's message, so a crash never sends it twice.",
      ["/admin/autoreply-config"], ["automation:autoreply"], ["autoreply"]),
-    ("Welcome-for-info message", None, "No welcome-for-info message. Reason: after a crash it could send it twice.",
+    ("Welcome-for-info message", None,
+     "Works as today. Each bubble keys its send on the fan's message it answers, so a crash never sends it twice.",
      [], ["automation:welcome_chatter_for_info"], ["welcome_chatter", "welcome_closing_ppv"]),
-    ("Follow-ups", None, "No automatic follow-ups. Reason: after a crash it could send one twice.",
+    ("Follow-ups", None,
+     "Works as today. Each follow-up keys its send on the fan, cycle and step, so a crash never sends it twice.",
      [], ["automation:send_followup"], ["followup"]),
     ("Send vault media to a fan (upload)", None,
      "Uploads that need a temporary feed post are refused until posts have send ids. "
      "Uploads linked to a fan use a send id for the message.",
      ["/api/of/v2/vault/upload"], ["vault-sweep"], ["vault_send"]),
-    ("Online nudge", None, "No nudges when a fan comes online. Reason: after a crash it could send one twice.",
+    ("Online nudge", None, "Nudges when a fan comes online work; each keys on its queued job, so a crash never sends one twice. "
+     "Bulk config edits name several Creators: a down Cell's Creators are marked missing.",
      ["/admin/nudge-config"], ["automation:nudge_online", "automation:nudge_online_fire"], ["nudge"]),
-    ("Purchase follow-up", None, "No thank-you after a purchase. Reason: after a crash it could send it twice.",
+    ("Purchase follow-up", None, "Thank-yous after a purchase work; each keys on the purchases it covers, so a crash never sends it twice.",
      ["/admin/purchase-followup-config"], ["automation:purchase_followup"], ["purchase_followup"]),
     ("Bulk login queue", "off", "Pasting many logins at once is off: the list names new Creators, who have no Cell yet "
      "(ticket 141).", ["/admin/login/remote/queue"], [], []),
@@ -89,8 +93,9 @@ RULES: list[tuple[str, str | None, str, list[str], list[str], list[str]]] = [
      "deactivated; while a Cell is down its Creators are not auto-tracked and their watches wait for the next sync.",
      ["/admin/leaks", "/fleet/leak-watches", "/fleet/leak-creators"], ["leak-watch-sync", "leak-watch-tombstones"],
      []),
-    ("Copy or import saved replies", "off",
-     "Copying replies to other Creators and importing them from a file are off.",
+    ("Copy or import saved replies", None,
+     "A copy reads the source replies from their Creator's Cell and writes them on each target Creator's Cell; "
+     "if a Cell is down, its Creators are listed as not copied. Import from a file runs on the Creator's Cell.",
      ["/admin/saved-replies/copy", "/admin/saved-replies/import", "GET /admin/saved-replies/import-template"], [], []),
     ("Small tools", None,
      "Full AI content prep, standard vault folders and vault cache reset run on the Creator's Cell.",
@@ -101,11 +106,12 @@ RULES: list[tuple[str, str | None, str, list[str], list[str], list[str]]] = [
     ("Creator list (roster)", None, CROSS, ["GET /admin/accounts"], [], []),
     ("All inbox", None, CROSS,
      ["GET /admin/screens/inbox", "GET /admin/chats/recent", "/admin/view-lease"], [], []),
-    ("Split inbox", None, "One Creator's split inbox works. Group edits are off until the Front door fans writes out; "
-     "other Cells' split-inbox caches also miss a newly saved default.",
+    ("Split inbox", None, "Group edits save on each Creator's Cell; if a Cell is down, its Creators are listed as "
+     "not saved. A new default is saved on Control and reaches every Cell with the next agency copy.",
      ["/admin/split-inbox"], [], []),
     ("Payroll and shift records", "partial",
-     "Records and timesheets show, but finalising pay waits until every Creator's sales are fresh.",
+     "Records and timesheets show; Shift history says which Cells' sales are not fresh yet, so pay is final only "
+     "when every Cell is. Their sales and Recorded earnings count only the Control cell's Creators.",
      ["/admin/shifts/records", "/admin/shifts/timesheet", "/admin/ingest/transactions/attribute",
       "/admin/ingest/transactions/{tx_id}/attribute"], [], []),
     ("Feed posts and stories", "partial",
@@ -114,8 +120,8 @@ RULES: list[tuple[str, str | None, str, list[str], list[str], list[str]]] = [
      ["/api/of/v2/posts", "/api/of/v2/stories", "/api/of/v2/queue/posts", "/api/of/v2/users/settings/story"],
      ["automation:auto_posts", "automation:auto_stories"], ["feed_post"]),
     ("S4S profiles and promo posts", "partial",
-     "Profiles work. Publishing promo posts is refused in Cell mode until feed posts have send ids.",
-     ["/admin/s4s"], ["automation:s4s_post"], []),
+     "Profiles work. Promo posts go out once with a send id after the Control cell hands the slot to the Cell.",
+     ["/admin/s4s"], ["automation:s4s_post"], ["feed_post"]),
     ("Sign-in and security", None, "Works as today.",
      ["/auth", "/chatter/login", "/chatter/logout", "/chatter/register", "/chatter/invite", "/.well-known"], [], []),
     ("Team and access", None,
@@ -128,8 +134,8 @@ RULES: list[tuple[str, str | None, str, list[str], list[str], list[str]]] = [
      ["/admin/settings", "/admin/sensitive-words", "/admin/agency-notifications", "/push", "/admin/owner-tokens",
       "/admin/mcp", "/admin/my-llm-keys", "/admin/ai-key-status", "POST /fleet/notices"],
      ["push-send", "bell-notices-to-control"], []),
-    ("Proxies", None, "The list reads every Cell; a down Cell's Creators show as \"Cell down\". Edits wait on the front-door route "
-     "(see Agency calls without a front-door route).",
+    ("Proxies", "partial", "The list reads every Cell; a down Cell's Creators show as \"Cell down\". "
+     "Add proxies through a Creator to choose its Cell. Existing proxy rows test and delete on the Cell where they are stored.",
      ["/admin/proxies", "/admin/proxy-pool"], ["proxy-health-probe", "proxy-rebalance"], []),
     ("Connect a Creator (sessions)", None,
      "Re-linking a Creator already in the roster works. A new Creator (ticket 141) and Fansly session import "

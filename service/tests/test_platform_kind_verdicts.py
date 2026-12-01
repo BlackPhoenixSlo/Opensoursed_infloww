@@ -22,7 +22,7 @@ from typing import NamedTuple  # noqa: E402
 from unittest.mock import patch  # noqa: E402
 
 import requests  # noqa: E402
-from sqlalchemy import select, update  # noqa: E402
+from sqlalchemy import select  # noqa: E402
 
 import account_page  # noqa: E402
 import accounts as account_registry  # noqa: E402
@@ -45,7 +45,7 @@ from _kind_verdict_seeds import (  # noqa: E402
 )
 from _kind_verdicts_autoreply import BANNED, LEAK_REPLY, WireOF, typing_on  # noqa: E402
 from _kind_verdicts_lifecycle import ONE_SEND  # noqa: E402
-from _kind_verdicts_nudge_online import hold_latch, nudge_grant, online_beside  # noqa: E402
+from _kind_verdicts_nudge_online import nudge_grant, online_beside  # noqa: E402
 from _kind_verdicts_purchase_followup import _thanked  # noqa: E402
 from _kind_verdicts_send_welcome import OTHER_FAN, LostReply  # noqa: E402
 from _kind_verdicts_reply_mass_funnel import _walking  # noqa: E402
@@ -55,7 +55,7 @@ from automations import _voice, customs_watch, lifecycle_messages, purchase_foll
 from of_client import OFAPIError, OFClient  # noqa: E402
 from db.engine import get_session  # noqa: E402
 from db.models import (  # noqa: E402
-    Account, AccountAiConfig, AiDecision, AutomationRun, Fan, FanProfile, FollowupState, FunnelState, MassRun, Message, NudgeState, PriorityMassRecipient, PriorityMassRun, S4SMedia, S4SSlot,
+    Account, AccountAiConfig, AiDecision, AutomationRun, Fan, FanProfile, FollowupState, FunnelState, MassRun, Message, NudgeState, PriorityMassRecipient, PriorityMassRun, PurchaseFollowupClaim, S4SMedia, S4SSlot,
     ScheduledJob, SkipList, SmartList, WelcomeSent,
 )
 
@@ -295,7 +295,8 @@ async def _account(platform: str, seed=None) -> str:
 
 async def _drive(platform: str, kind: str, branch: str, *, job_kind: str | None = None, aid: str | None = None,
                  fake=None, world=None, extra: dict | None = None, job_id: int | None = None,
-                 recipients_ok: frozenset[str] | None = None) -> tuple[tuple, "StatefulFansly | OFStandIn", str]:
+                 recipients_ok: frozenset[str] | None = None,
+                 job_status: str = "done") -> tuple[tuple, "StatefulFansly | OFStandIn", str]:
     if aid is None:
         aid = await _account(platform)
         if seed := SEEDS.get((kind, branch)):
@@ -344,7 +345,7 @@ async def _drive(platform: str, kind: str, branch: str, *, job_kind: str | None 
         run = (await s.execute(select(AutomationRun).where(AutomationRun.account_id == aid)
                                .order_by(AutomationRun.id.desc()).limit(1))).scalar_one()
         claimed = await s.get(ScheduledJob, job_id)
-    assert claimed.status == "done" or run.status == ERROR_STATUS, f"{where}: job {claimed.status} ({result})"
+    assert claimed.status == job_status or run.status == ERROR_STATUS, f"{where}: job {claimed.status} ({result})"
     if platform == "fansly":
         writes = {f"{m} {p}" for m, p, _b, _q in fake.calls if m != "GET"}
         send_effect = "POST /message"
@@ -829,11 +830,21 @@ async def case_purchase_linkage_refuses_after_the_config_reasons_and_before_any_
         assert (got, touched, fake.calls) == (want, steps, calls), (platform, cfg, extra, got, touched, fake.calls)
 
 
-async def case_cell_mode_holds_a_due_purchase_followup_with_zero_provider_calls_and_ends_done():
-    for platform in ("fansly", "onlyfans"):
-        with _purchase_probe() as touched, patch.dict(os.environ, {"OI_CELL_MAP": "/nonexistent/placement.json"}):
-            got, fake, _aid = await _drive(platform, "purchase_followup", "run")
-        assert (got, touched, fake.calls) == (("skipped", "no_anchor", (), None), [], []), (platform, got, touched)
+async def case_cell_mode_purchase_followup_on_a_cell_that_does_not_own_the_creator_sends_nothing():
+    for platform, want, job in (("fansly", ("skipped", "platform_lacks:purchase_linkage"), "done"),
+                                ("onlyfans", ("skipped", "not_owner"), "pending")):
+        with _purchase_probe(), patch.dict(os.environ, {"OI_CELL_MAP": "/nonexistent/placement.json"}):
+            got, fake, aid = await _drive(platform, "purchase_followup", "run", job_status=job)
+        assert (got[:2], _sends(platform, fake)) == (want, []), (platform, got, fake.calls)
+        async with get_session() as s:
+            assert not (await s.execute(select(PurchaseFollowupClaim).where(
+                PurchaseFollowupClaim.account_id == aid))).first(), platform
+
+
+def _sends(platform: str, fake, since: int = 0) -> list:
+    if platform == "fansly":
+        return [c for c in fake.calls[since:] if c[0] == "POST" and c[1].rstrip("/").endswith("/message")]
+    return [c for c in fake.calls[since:] if c == "send_message"]
 
 
 def _wire(platform: str, fake) -> list[tuple]:
@@ -957,9 +968,12 @@ async def _no_anchor_in_cell_mode(platform: str, kind: str, branch: str) -> list
     return fan_groups(fake) if platform == "fansly" else []
 
 
-async def case_cell_mode_autoreply_returns_no_anchor_with_zero_provider_calls_on_both_platforms():
+async def case_cell_mode_autoreply_on_a_cell_that_does_not_own_the_creator_sends_nothing_and_keeps_the_job():
     for platform in ("fansly", "onlyfans"):
-        await _no_anchor_in_cell_mode(platform, "autoreply", "run")
+        with patch.dict(os.environ, {"OI_CELL_MAP": "/nonexistent/placement.json"}):
+            got, fake, aid = await _drive(platform, "autoreply", "run", job_status="pending")
+        assert (got[:2], _sends(platform, fake)) == (("skipped", "not_owner"), []), (platform, got, fake.calls)
+        assert await _runs_and_jobs(aid) == ([("skipped", "not_owner")], [("autoreply", "pending")]), platform
 
 
 async def case_a_banned_word_in_the_autoreply_sends_and_types_nothing_on_both_platforms():
@@ -1053,13 +1067,6 @@ async def case_send_followup_with_no_group_mints_one_fansly_group_sends_once_and
         assert (t.again[:2], t.later) == (("ok", None), []), (platform, t.again, t.later)
         assert await _runs_and_jobs(t.aid) == ([("ok", None)] * 2, [("send_followup", "done")] * 2), platform
         assert await _followup_ticks(t.aid) == (_FOLLOWUP_TICKS, ["1"], "tracking", True), platform
-
-
-async def case_cell_mode_send_followup_returns_no_anchor_with_zero_provider_calls_anchored_or_not_on_both_platforms():
-    for platform in ("fansly", "onlyfans"):
-        assert await _no_anchor_in_cell_mode(platform, "send_followup", "run") == (
-            [_FAN_GROUP] if platform == "fansly" else []), platform
-        assert await _no_anchor_in_cell_mode(platform, "send_followup", "no_group") == [], platform
 
 
 _PROMOTIONS = ("skipped", "platform_lacks:promotions", (), None)
@@ -1638,84 +1645,19 @@ async def case_nudge_keeps_disabled_and_bad_test_fan_first_then_queues_every_onl
     assert seen == {1, int(FAN), _OTHER} and sorted(jobs) == [int(FAN), _OTHER], (seen, jobs)
 
 
-_NEWER_JOB = 2_000_000_001
-
-
 async def _latch(aid: str) -> int | None:
     async with get_session() as s:
         return (await s.get(NudgeState, (aid, int(FAN)))).pending_job_id
 
 
-async def _cell_fire(aid: str, platform: str, fake) -> dict:
-    ax._make_client = lambda _aid: fake.client() if platform == "fansly" else fake
-    try:
-        with nudge_grant(aid, FAN), patch.dict(os.environ, {"OI_CELL_MAP": "/nonexistent/placement.json"}):
-            return await ax.run_once(aid, "nudge_online_fire")
-    finally:
-        ax._make_client = _REAL_MAKE_CLIENT
-
-
-async def case_cell_mode_holds_a_due_fansly_fire_with_zero_provider_calls_and_clears_only_its_own_latch():
-    for newer, effects in ((False, {"table:nudge_state"}), (True, set())):
-        aid = await _account("fansly", SEEDS[("nudge_online_fire", "granted")])
-        account_registry.save_meta(aid, {"id": aid, "nickname": aid, "platform": "fansly"})
-        async with get_session() as s:
-            job = ScheduledJob(account_id=aid, kind="nudge_online_fire", payload_json=json.dumps(PAYLOADS[
-                "nudge_online_fire"]["granted"]), run_at=datetime.utcnow(), status="pending")
-            s.add(job)
-            await s.flush()
-            job_id = job.id
-        await hold_latch(aid, _NEWER_JOB if newer else job_id)
-        fake = StatefulFansly()
-        before = _tables()
-        result = await _cell_fire(aid, "fansly", fake)
-        assert result["status"] == "skipped" and result["reason"] == "no_anchor", (newer, result)
-        assert fake.calls == [] and effect_tables(before, _tables(), _shapes()) == effects, (newer, fake.calls)
-        assert await _latch(aid) == (_NEWER_JOB if newer else None), newer
-        async with get_session() as s:
-            assert (await s.get(ScheduledJob, job_id)).status == "done", newer
-
-
-async def case_a_cell_mode_held_fire_finishes_when_latch_release_fails():
-    from automations import nudge_online_fire
-
+async def case_cell_mode_nudge_fire_on_a_cell_that_does_not_own_the_creator_keeps_its_job_and_latch():
     for platform in ("onlyfans", "fansly"):
-        aid = await _account(platform, SEEDS[("nudge_online", "run")])
-        with nudge_grant(aid, FAN):
-            _, fake, _ = await _drive(platform, "nudge_online", "run", aid=aid)
-        held = await _latch(aid)
-        assert held is not None
+        with patch.dict(os.environ, {"OI_CELL_MAP": "/nonexistent/placement.json"}):
+            got, fake, aid = await _drive(platform, "nudge_online_fire", "granted", job_status="pending")
+        assert (got[:2], _sends(platform, fake)) == (("skipped", "not_owner"), []), (platform, got, fake.calls)
         async with get_session() as s:
-            await s.execute(update(ScheduledJob).where(ScheduledJob.id == held).values(run_at=datetime.utcnow()))
-        calls = list(fake.calls)
-        with patch.object(nudge_online_fire, "release_held", side_effect=RuntimeError("write failed")):
-            result = await _cell_fire(aid, platform, fake)
-        assert (result["status"], result["reason"], fake.calls) == ("skipped", "no_anchor", calls)
-        async with get_session() as s:
-            assert (await s.get(ScheduledJob, held)).status == "done"
-        assert await _latch(aid) == held
-
-
-async def case_a_cell_mode_held_fire_lets_the_next_scan_nudge_that_fan_again_on_both_platforms():
-    for platform in ("onlyfans", "fansly"):
-        aid = await _account(platform, SEEDS[("nudge_online", "run")])
-        with nudge_grant(aid, FAN):
-            got, fake, _aid = await _drive(platform, "nudge_online", "run", aid=aid)
-        assert got == ("ok", None, ("job:nudge_online_fire", "table:nudge_state"), None), (platform, got)
-        held = await _latch(aid)
-        async with get_session() as s:
-            await s.execute(update(ScheduledJob).where(ScheduledJob.id == held).values(run_at=datetime.utcnow()))
-        calls = list(fake.calls)
-        result = await _cell_fire(aid, platform, fake)
-        assert (result["status"], result["reason"], fake.calls) == ("skipped", "no_anchor", calls), (platform, result)
-        assert await _latch(aid) is None, platform
-        async with get_session() as s:
-            await s.execute(update(NudgeState).where(NudgeState.account_id == aid)
-                            .values(last_seen_online_at=datetime.utcnow() - timedelta(days=1)))
-        with nudge_grant(aid, FAN):
-            await _drive(platform, "nudge_online", "run", aid=aid)
-        assert (await _nudge_rows(aid))[1] == [int(FAN), int(FAN)], platform
-        assert await _latch(aid) not in (None, held), platform
+            job = (await s.execute(select(ScheduledJob).where(ScheduledJob.account_id == aid))).scalar_one()
+        assert (job.status, await _latch(aid)) == ("pending", job.id), platform
 
 
 _SEND_LACKS = "platform_lacks:send_message"

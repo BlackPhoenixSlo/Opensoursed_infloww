@@ -7,12 +7,17 @@ import asyncio  # noqa: E402
 import contextlib  # noqa: E402
 import itertools  # noqa: E402
 import sqlite3  # noqa: E402
+import tempfile  # noqa: E402
+from pathlib import Path  # noqa: E402
 from datetime import date, datetime  # noqa: E402
 
 from fastapi import HTTPException  # noqa: E402
 from sqlalchemy import Boolean, Date, DateTime, Float, Integer, LargeBinary, Numeric  # noqa: E402
 
 import server  # noqa: E402
+import auth  # noqa: E402
+from unittest.mock import AsyncMock, patch
+from types import SimpleNamespace  # noqa: E402
 import accounts as account_registry  # noqa: E402
 import accounts_admin_api  # noqa: E402
 import agency_copy  # noqa: E402
@@ -23,6 +28,12 @@ import send_ops  # noqa: E402
 from db import account_purge  # noqa: E402
 from db.engine import sync_database_url  # noqa: E402
 from db.models import Base  # noqa: E402
+
+_sessions = tempfile.TemporaryDirectory()
+account_registry.SESSIONS_DIR = Path(_sessions.name)
+account_registry.ACCOUNTS_DIR = account_registry.SESSIONS_DIR / "accounts"
+account_registry.ACTIVE_FILE = account_registry.SESSIONS_DIR / "active.json"
+
 
 PATH = str(_harness.DB_PATH)
 _n = itertools.count(1)
@@ -179,6 +190,10 @@ def case_every_account_column_is_classified():
             for c in cols:
                 assert c in raw.get(name, ()), f"raw table {name}.{c} is not in RAW_PURGE/RAW_KEEP"
     for t in Base.metadata.sorted_tables:
+        for col in t.columns:
+            if any(fk.column.table.name == "accounts" and fk.ondelete == "SET NULL" for fk in col.foreign_keys):
+                assert (col.name in account_purge.NULL.get(t.name, ())
+                        or col.name in t.info.get("purge_account_cols", ())), (t.name, col.name)
         if t.name in account_purge.PURGE:
             continue
         for fk in t.foreign_key_constraints:
@@ -198,10 +213,11 @@ async def case_purge_clears_one_model_and_leaves_the_other():
     before_a, before_b = _refs(a), _refs(b)
     assert len(before_a) >= 80, before_a
     assert before_a.get("leak_watch_tombstone") is None
+    assert before_a.get("proxies"), before_a
     before = _counts()
     assert _fk_check() == [], _fk_check()
     await account_purge.mark(a)
-    counts = await account_purge.purge_account(a)
+    counts = await account_purge.purge_account(a, final_sweep_delay=0)
     assert counts, counts
     assert _refs(a) == {}, _refs(a)
     assert _refs(b) == before_b, (before_b, _refs(b))
@@ -210,9 +226,10 @@ async def case_purge_clears_one_model_and_leaves_the_other():
     for t in ("tracking_clicks", "list_members", "bio_links", "funnel_state", "priority_mass_recipients"):
         if before.get(t):
             assert after[t] == before[t] // 2, (t, before[t], after[t])
-    for t in ("users", "employees", "proxies", "leak_watch_tombstone"):
+    for t in ("users", "employees", "proxies", "clock_events", "leak_watch_tombstone"):
         assert after[t] == before[t], (t, before[t], after[t])
     with contextlib.closing(_db()) as db:
+        assert db.execute("SELECT COUNT(*) FROM clock_events WHERE account_id IS NULL").fetchone()[0] >= 2
         assert db.execute("SELECT COUNT(*) FROM proxies WHERE assigned_account_id IS NULL").fetchone()[0] >= 2
         assert db.execute("SELECT COUNT(*) FROM leak_watch_tombstone WHERE account_id = ?", (a,)).fetchone()[0] == 2
         assert db.execute("SELECT COUNT(*) FROM cell_holds").fetchone()[0] == 0
@@ -223,10 +240,10 @@ async def case_purge_is_idempotent():
     _insert_account(a)
     _seed(a)
     await account_purge.mark(a)
-    await account_purge.purge_account(a)
+    await account_purge.purge_account(a, final_sweep_delay=0)
     assert _refs(a) == {}
-    assert await account_purge.purge_account(a) == {}
-    assert await account_purge.purge_account("neverExisted") == {}
+    assert await account_purge.purge_account(a, final_sweep_delay=0) == {}
+    assert await account_purge.purge_account("neverExisted", final_sweep_delay=0) == {}
     assert not account_purge.pending(a)
     assert _fk_check() == []
 
@@ -263,7 +280,7 @@ async def case_purge_clears_on_disk_state_outside_the_account_dir():
             f.parent.mkdir(parents=True, exist_ok=True)
             f.write_bytes(b"x")
         await account_purge.mark(aid)
-        await account_purge.purge_account(aid)
+        await account_registry.resume_removals([aid])
         assert [f for f in stills if f.parent.exists()] == [], [f for f in stills if f.parent.exists()]
         assert proxy_registry.get_for_account(aid) is None, proxy_registry.load()
         assert proxy_registry.get_for_account(other)["label"] == "shared"
@@ -289,6 +306,25 @@ CURL = ("curl 'https://onlyfans.com/api2/v2/users/me' -H 'user-id: {aid}' -H 'x-
         "-H 'sign: 1:aa:bb:2' -H 'time: 1700000000000' -H 'user-agent: UA' -b 'sess=x'")
 
 
+async def case_delete_denies_other_owner_before_side_effects():
+    aid = "123456789012345678"
+    account_registry.save_meta(aid, {"id": aid, "platform": "fansly"})
+    with contextlib.closing(_db()) as db:
+        db.execute("INSERT INTO users (id, username, password) VALUES ('other', 'other', 'test-credential')")
+    client = _harness.make_client()
+    login = await asyncio.to_thread(client.post, "/auth/login", json={"username": "other", "password": "test-credential"})
+    assert login.status_code == 200
+    with patch.object(accounts_admin_api, "_stop_account_pump") as stop, \
+            patch.object(accounts_admin_api, "_invalidate_client"), \
+            patch.object(account_registry, "delete_account", return_value=False), \
+            patch.object(account_purge, "mark", side_effect=AssertionError("Delete attempted to mark an unowned Creator")):
+        response = await asyncio.to_thread(client.delete, f"/admin/accounts/{aid}")
+    assert response.status_code == 403
+    stop.assert_not_called()
+    assert account_registry.is_account(aid)
+    assert not account_purge.pending(aid)
+
+
 async def case_delete_route_tombstones_until_purge_and_boot_retry_finishes():
     aid = "4242"
     _insert_account(aid)
@@ -297,6 +333,13 @@ async def case_delete_route_tombstones_until_purge_and_boot_retry_finishes():
     real = (server._stop_account_pump, server._invalidate_client, server._kick_db_sync, server._spawn_bg,
             account_registry.get_account, account_registry.delete_account)
     _install_route_stubs(deleted, spawned)
+    with contextlib.closing(_db()) as db:
+        db.execute("DELETE FROM user_accounts WHERE account_id = ?", (aid,))
+        db.execute("INSERT INTO users (id, username, password) VALUES ('bootstrap-owner', 'bootstrap-owner', 'test-credential')")
+    client = _harness.make_client()
+    login = await asyncio.to_thread(client.post, "/auth/login", json={"username": "bootstrap-owner", "password": "test-credential"})
+    assert login.status_code == 200
+    token = auth._request_user.set(auth.AuthedUser("owner", "owner", frozenset({aid})))
     try:
         res = await accounts_admin_api.admin_accounts_remove(aid)
         assert res == {"ok": True}, res
@@ -306,26 +349,33 @@ async def case_delete_route_tombstones_until_purge_and_boot_retry_finishes():
         assert _refs(aid).get("messages"), "purge ran before the background task"
         try:
             account_registry.ensure_platform(aid, "onlyfans")
-        except account_registry.PurgePending as e:
+        except account_purge.AccountWriteConflict as e:
+            assert not isinstance(e, account_registry.PlatformCollision)
             assert "still being cleared" in str(e)
         else:
             raise AssertionError("re-add while purge pending was allowed")
-        try:
-            await asyncio.to_thread(accounts_admin_api.bootstrap_session,
-                                    accounts_admin_api._BootstrapBody(mode="paste-curl", curl=CURL.format(aid=aid)))
-        except HTTPException as e:
-            assert e.status_code == 409 and "still being cleared" in e.detail, (e.status_code, e.detail)
-        else:
-            raise AssertionError("bootstrap re-add while purge pending did not 409")
+        with patch("urllib.request.urlopen", side_effect=AssertionError("unexpected network call")):
+            response = await asyncio.to_thread(client.post, "/admin/session/bootstrap",
+                                               json={"mode": "paste-curl", "curl": CURL.format(aid=aid)})
+        assert response.status_code == 409 and "still being cleared" in response.json()["detail"], response.text
 
         account_purge._pending.clear()
         assert not account_purge.pending(aid)
-        await account_purge.resume()
+        import platforms
+        import transaction_ingest
+        account_registry.save_meta(aid, {"id": aid})
+        (account_registry.account_dir(aid) / platforms.SESSION_FILES[0]).write_text("{}")
+        await account_purge.load_pending()
+        assert aid not in await transaction_ingest.live_account_ids()
+        account_registry.delete_account = real[-1]
+        await account_registry.resume_removals(await account_purge.load_pending())
+        assert not account_registry.account_dir(aid).exists()
         assert _refs(aid) == {}, _refs(aid)
         assert not account_purge.pending(aid)
         account_registry.ensure_platform(aid, "onlyfans")
         assert _fk_check() == []
     finally:
+        auth._request_user.reset(token)
         (server._stop_account_pump, server._invalidate_client, server._kick_db_sync, server._spawn_bg,
          account_registry.get_account, account_registry.delete_account) = real
 
@@ -340,7 +390,7 @@ async def case_data_cell_leaves_control_owned_grants_and_blanks_the_stub():
     agency_copy.install(sync_database_url(), "data")
     try:
         await account_purge.mark(aid)
-        await account_purge.purge_account(aid)
+        await account_purge.purge_account(aid, final_sweep_delay=0)
         left = _refs(aid)
         frozen = {t for t in agency_copy.COPIED if t in account_purge.PURGE}
         assert set(left) - frozen == {"accounts"}, left
@@ -353,5 +403,274 @@ async def case_data_cell_leaves_control_owned_grants_and_blanks_the_stub():
             agency_copy._sync(db, agency_copy._RO, {})
 
 
+async def case_shared_creator_refuses_removal():
+    aid = "purgeShared"
+    _insert_account(aid)
+    with contextlib.closing(_db()) as db:
+        for uid in ("shared-a", "shared-b"):
+            db.execute("INSERT INTO users (id, username, password) VALUES (?, ?, 'x')", (uid, uid))
+            db.execute("INSERT INTO user_accounts (user_id, account_id) VALUES (?, ?)", (uid, aid))
+    token = auth._request_user.set(auth.AuthedUser("shared-a", "shared-a", frozenset({aid})))
+    try:
+        account_registry.save_meta(aid, {"id": aid})
+        with patch.object(accounts_admin_api, "_stop_account_pump") as stop, \
+                patch.object(accounts_admin_api, "_invalidate_client"), \
+                patch.object(account_purge, "mark", side_effect=AssertionError("Delete attempted to mark a shared Creator")):
+            try:
+                await accounts_admin_api.admin_accounts_remove(aid)
+            except HTTPException as e:
+                assert e.status_code == 409
+            else:
+                raise AssertionError("Delete accepted a shared Creator")
+        stop.assert_not_called()
+        assert account_registry.is_account(aid)
+        assert _refs(aid)["user_accounts"] == 2
+        assert not account_purge.pending(aid)
+    finally:
+        auth._request_user.reset(token)
+
+
+async def case_concurrent_grant_is_refused_during_delete():
+    from db.repo import ensure_user_account_link
+
+    aid, first, second = "purgeConcurrent", "concurrent-a", "concurrent-b"
+    account_registry.save_meta(aid, {"id": aid})
+    _insert_account(aid)
+    with contextlib.closing(_db()) as db:
+        for uid in (first, second):
+            db.execute("INSERT INTO users (id, username, password) VALUES (?, ?, 'x')", (uid, uid))
+    await ensure_user_account_link(first, aid)
+    grant = auth.GrantAccountBody(account_id=aid, admin_password="test")
+
+    async def drop_watches(**kwargs):
+        for insert in (lambda: auth.admin_grant_user_account(second, grant),
+                       lambda: ensure_user_account_link(second, aid)):
+            try:
+                await insert()
+            except account_purge.AccountWriteConflict as e:
+                assert "still being cleared" in str(e)
+            else:
+                raise AssertionError("grant succeeded after DELETE checked ownership")
+
+    tasks = []
+    token = auth._request_user.set(auth.AuthedUser(first, first, frozenset({aid})))
+    try:
+        with patch.object(auth, "_assert_admin_password"), \
+                patch.object(accounts_admin_api.leak_tracker, "drop_watches", side_effect=drop_watches), \
+                patch.object(accounts_admin_api, "_spawn_bg", side_effect=lambda coro, name: tasks.append(coro)):
+            assert await accounts_admin_api.admin_accounts_remove(aid) == {"ok": True}
+        assert _refs(aid)["user_accounts"] == 1
+        await tasks.pop()
+        assert _refs(aid) == {}
+    finally:
+        auth._request_user.reset(token)
+        for task in tasks:
+            task.close()
+
+
+async def case_chunk_never_deletes_a_reused_rowid():
+    with contextlib.closing(_db()) as db:
+        db.execute("CREATE TABLE purge_rowid_test (account_id TEXT)")
+        db.execute("INSERT INTO purge_rowid_test VALUES ('old')")
+    connect = account_purge.engine.connect
+    replaced = False
+
+    @contextlib.asynccontextmanager
+    async def replaced_after_read():
+        nonlocal replaced
+        async with connect() as conn:
+            yield conn
+        if replaced:
+            return
+        replaced = True
+        with contextlib.closing(_db()) as db:
+            db.execute("DELETE FROM purge_rowid_test")
+            db.execute("INSERT INTO purge_rowid_test VALUES ('replacement')")
+
+    with patch.object(account_purge, "engine", SimpleNamespace(connect=replaced_after_read, begin=account_purge.engine.begin)):
+        await account_purge._chunked("purge_rowid_test", "account_id = :a", "old", "DELETE FROM purge_rowid_test")
+    with contextlib.closing(_db()) as db:
+        expected = [("replacement",)] if replaced else []
+        assert db.execute("SELECT account_id FROM purge_rowid_test").fetchall() == expected
+        db.execute("DROP TABLE purge_rowid_test")
+
+
+async def case_resume_retries_and_keeps_rows_until_session_removed():
+    from of_client import DEFAULT_TIMEOUT_S, OFClient
+
+    aid = "purgeRecover"
+    account_registry.save_meta(aid, {"id": aid})
+    _insert_account(aid)
+    await account_purge.mark(aid)
+
+    attempts = []
+
+    async def purge(purge_id, *, final_sweep_delay):
+        assert final_sweep_delay > DEFAULT_TIMEOUT_S
+        assert not account_registry.is_account(aid)
+        assert account_purge.pending(aid)
+        attempts.append(purge_id)
+        if len(attempts) == 1:
+            raise OSError("database unavailable")
+
+    remove = account_registry.delete_account
+    calls = []
+
+    def fail_once(account_id):
+        calls.append(account_id)
+        return remove(account_id) if len(calls) > 1 else False
+
+    with patch.object(OFClient, "SIGNED_WAIT_S", DEFAULT_TIMEOUT_S), \
+            patch.object(account_registry, "delete_account", side_effect=fail_once), \
+            patch.object(account_registry, "clear_creator_files", new_callable=AsyncMock), \
+            patch.object(account_purge, "purge_account", side_effect=purge) as db_purge, \
+            patch.object(asyncio, "sleep", new_callable=AsyncMock) as backoff:
+        await account_registry.resume_removals([aid])
+    assert calls == [aid, aid, aid]
+    assert backoff.await_count == 2
+    assert attempts == [aid, aid] and db_purge.await_count == 2
+    await account_purge.purge_account(aid, final_sweep_delay=0)
+
+
+async def case_final_sweep_waits_for_inflight_rows():
+    from of_client import DEFAULT_TIMEOUT_S
+
+    aid = "purgeLate"
+    _insert_account(aid)
+    await account_purge.mark(aid)
+
+    async def late_write(delay):
+        assert delay > DEFAULT_TIMEOUT_S
+        assert account_purge.pending(aid)
+        with contextlib.closing(_db()) as db:
+            db.execute("""INSERT INTO messages (account_id, fan_id, message_id, direction, created_at, ingested_at,
+                       sender_name, body, media_ids, media_count, price_cents, is_tip, is_unsent, is_promise)
+                       VALUES (?, 1, 909090, 'out', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP, '', '', '[]', 0, 0, 0, 0, 0)""", (aid,))
+        assert _refs(aid)["messages"] == 1
+
+    with patch.object(asyncio, "sleep", side_effect=late_write) as wait:
+        await account_purge.purge_account(aid, final_sweep_delay=DEFAULT_TIMEOUT_S + 1)
+    wait.assert_awaited_once()
+    assert _refs(aid) == {}
+
+
+async def case_late_wall_scan_cannot_recreate_purged_creator():
+    from threading import Event
+
+    import vault_sends_api
+
+    aid = "543219"
+    _insert_account(aid)
+    account_registry.save_meta(aid, {"id": aid})
+    started, release = Event(), Event()
+
+    def posts(*args, **kwargs):
+        started.set()
+        assert release.wait(15)
+        return {"list": [{"id": 5, "media": [{"id": 4242}]}]}
+
+    client = SimpleNamespace(user_id=aid, user_posts=posts)
+    request = SimpleNamespace(is_disconnected=AsyncMock(return_value=False))
+    with patch.object(vault_sends_api, "_load_client", return_value=client):
+        scan = asyncio.create_task(vault_sends_api.admin_vault_wall_media(request, aid, 1, 50, False))
+        try:
+            assert await asyncio.to_thread(started.wait, 5)
+            await account_purge.mark(aid)
+            account_registry.remove_pending_session(aid)
+            await account_purge.purge_account(aid, final_sweep_delay=0)
+        finally:
+            release.set()
+        try:
+            await scan
+        except account_purge.AccountWriteConflict:
+            pass
+        else:
+            raise AssertionError("wall scan committed after the purge")
+    assert _refs(aid) == {}
+    with contextlib.closing(_db()) as db:
+        try:
+            db.execute("INSERT INTO wall_media (account_id, media_id) VALUES (?, 4242)", (aid,))
+        except sqlite3.IntegrityError as e:
+            assert "FOREIGN KEY" in str(e)
+        else:
+            raise AssertionError("wall media accepted without a Creator")
+
+
+async def case_late_fan_upserts_cannot_recreate_purged_creator():
+    import fans
+
+    aid = "purgeLateFan"
+    account_registry.save_meta(aid, {"id": aid})
+    with contextlib.closing(_db()) as db:
+        db.execute("INSERT INTO users (id, username, password) VALUES ('fan-owner', 'fan-owner', 'test-credential')")
+    client = _harness.make_client()
+    login = await asyncio.to_thread(client.post, "/auth/login", json={"username": "fan-owner", "password": "test-credential"})
+    assert login.status_code == 200
+    token = auth._request_user.set(auth.AuthedUser("fan-owner", "fan-owner", frozenset({aid})))
+    try:
+        assert (await fans.get_fan(aid, 1))["fan_id"] == 1
+        with contextlib.closing(_db()) as db:
+            db.execute("INSERT INTO user_accounts (user_id, account_id) VALUES ('fan-owner', ?)", (aid,))
+        await account_purge.mark(aid)
+        updated = await asyncio.to_thread(client.patch, f"/admin/fans/{aid}/1", json={"language": "de"})
+        assert updated.status_code == 200 and updated.json()["language"] == "de", updated.text
+        response = await asyncio.to_thread(client.get, f"/admin/fans/{aid}/2")
+        assert response.status_code == 409, response.text
+        assert _refs(aid)["fans"] == 1
+        account_registry.remove_pending_session(aid)
+        await account_purge.purge_account(aid, final_sweep_delay=0)
+        for write in (lambda: fans.get_fan(aid, 2),
+                      lambda: fans.update_fan(aid, 3, fans.FanUpdateBody(language="es"))):
+            try:
+                await write()
+            except (HTTPException, account_purge.AccountWriteConflict):
+                pass
+        assert _refs(aid) == {}, "fan upsert recreated the purged Creator"
+        account_registry.save_meta(aid, {"id": aid})
+        assert (await fans.update_fan(aid, 4, fans.FanUpdateBody(language="es")))["language"] == "es"
+    finally:
+        auth._request_user.reset(token)
+
+
+async def case_late_events_drop_only_unwritable_creators():
+    from db import of_writer
+    from db.repo import insert_events, log
+
+    removed, live = "purgeLateEvents", "liveLateEvents"
+    for aid in (removed, live):
+        account_registry.save_meta(aid, {"id": aid})
+    def row(aid, event_id):
+        return {"account_id": aid, "source": "of_ws", "event_type": "test",
+                "provider_event_id": event_id, "payload": {}}
+
+    of_writer.start()
+    try:
+        await insert_events([row(removed, "before-removal")])
+        assert _refs(removed)["event_inbox"] == 1
+        await account_purge.mark(removed)
+        await insert_events([row(removed, "while-pending")])
+        await account_purge.clear_mark(removed)
+        assert _refs(removed)["event_inbox"] == 2, "rolled-back removal lost a live inbox event"
+        await account_purge.mark(removed)
+        account_registry.remove_pending_session(removed)
+        await account_purge.purge_account(removed, final_sweep_delay=0)
+        with patch.object(log, "warning") as warn:
+            await insert_events([row(removed, "after-purge"), row(live, "live"), row(None, "unscoped")])
+            await insert_events([row(removed, "still-removed")])
+            warn.assert_called_once()
+        assert _refs(removed) == {}, "event recreated the purged Creator"
+        assert _refs(live)["event_inbox"] == 1
+        with contextlib.closing(_db()) as db:
+            assert db.execute("SELECT account_id FROM event_inbox WHERE provider_event_id = 'unscoped'").fetchone() == (None,)
+        account_registry.save_meta(removed, {"id": removed})
+        await insert_events([row(removed, "re-added")])
+        assert _refs(removed)["event_inbox"] == 1
+    finally:
+        await of_writer.stop()
+
+
 if __name__ == "__main__":
-    _harness.run()
+    from of_client import OFClient
+
+    with patch.object(OFClient, "SIGNED_WAIT_S", -1):
+        _harness.run()

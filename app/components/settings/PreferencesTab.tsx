@@ -35,6 +35,19 @@ const browserZones = () => (zones ??= Intl.supportedValuesOf("timeZone"));
 const browserZone = () => Intl.DateTimeFormat().resolvedOptions().timeZone;
 const subscribe = () => () => {};
 
+function zoneLabel(zone: string): string {
+  try {
+    const name = new Intl.DateTimeFormat("en-US", { timeZone: zone, timeZoneName: "shortOffset" })
+      .formatToParts()
+      .find((p) => p.type === "timeZoneName")?.value;
+    if (!name) return zone;
+    const offset = name.replace(/^GMT/, "").replace("\u2212", "-") || "+0";
+    return `${zone} (UTC${offset})`;
+  } catch {
+    return zone;
+  }
+}
+
 const WEEK_STARTS = [
   { value: "monday", label: "Monday" },
   { value: "sunday", label: "Sunday" },
@@ -48,7 +61,7 @@ function ZoneSelect({ id, value, list, onChange, describedBy }: {
   describedBy?: string;
 }) {
   const all = value && !list.includes(value) ? [value, ...list] : list;
-  const options = all.map((z) => ({ value: z, label: z }));
+  const options = all.map((z) => ({ value: z, label: zoneLabel(z) }));
   return <FieldSelect searchable id={id} aria-describedby={describedBy} value={value} options={options} onChange={onChange} />;
 }
 

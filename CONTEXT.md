@@ -146,7 +146,7 @@ _Avoid_: Auto-reply (Inflowwww's automation that does send), AI chatter (the ret
 - **Jump chip** (the "Jumping to latest…" chip): `docs/screenshots/messages-pro-compare.md`
 - **PPV mode**: `app/components/chat/Composer.tsx`
 - **Free previews** (the look-and-feel plan's "free-preview divider" and "notice"): `app/components/chat/PpvRow.tsx`
-- **Script** (avoid: template, although `TemplatePicker.tsx` is its picker): `app/components/chat/Composer.tsx`
+- **Script** (defined under Scripts surfaces; its Composer picker is the **Scripts popover**): `app/components/chat/Composer.tsx`
 - **Timed reminder** (sends nothing): `app/components/chat/TimedMessagePopover.tsx`
 - **Vault picker** (Infloww's "Vault Pro window", not the Vault Pro screen): `app/components/chat/vaultPickerSheet.ts`
 - **Fan notes**, **Creator notes**: `app/components/chat/FanDrawer.tsx`
@@ -410,7 +410,7 @@ _Avoid_: role on its own (the **Employee** entry's owner, admin, manager and cha
 ASSUMPTION: Permission roles are kept apart from the roles in the **Employee** entry because they are enforced only under the opt-in Role enforcement and never replace that access (ADR-0012); overturned if the human wants Role Settings to become the app's one role system.
 
 **Data scope**:
-A Permission role's reach over data: "All data", "Self and subordinates" or "Data about self".
+A Permission role's reach over data: "All data", "Self and subordinates", "Self and teammates" (Employees sharing one of its Creators; not in Infloww) or "Data about self".
 _Avoid_: scope on its own (that is Single-Creator or All-Creators scope), visibility
 
 **Sales attribution**:
@@ -989,6 +989,98 @@ _Avoid_: poll, tick, sweep
 **Re-check**:
 A `promo_reactivate` run the automation queues for itself (near_cap, expiry or cooldown), at most one pending per Creator.
 _Avoid_: follow-up on its own (any `enqueue_followup` job), retry, recheck
+
+### Scripts surfaces
+
+**Script**:
+One saved reply of one Creator (`saved_replies` row): text, optional media and price, optional Tags and Script note, and at most one place in a Sequence, where it is an Option. The Scripts page's row and the Composer's pick are both a Script.
+_Avoid_: template (only `TemplatePicker.tsx`'s old name), step (a **Step** is a `script_step` number), quick reply
+
+**Tag**:
+A name on a Script (`tags_json`) that groups Scripts on the Tag tab; a Script holds any number of Tags, and one with none sits under Uncategorized.
+_Avoid_: label, category, folder (an OnlyFans vault folder), tagged user (`tagged_users`, the "@N" chip: OF users tagged in the send)
+
+**Entry**:
+One row of an Entry list: a Tag, a Sequence or a Fixed row, each with its Stats row.
+_Avoid_: group, item, node
+
+**Entry list**:
+The left column of both Scripts surfaces, listing the current tab's Entries; picking one fills the right pane with Script cards (`EntryList`, `app/components/growth/ScriptsParts.tsx`).
+_Avoid_: sidebar (the code's old name), left list, rail (the **Creator rail**)
+
+**Fixed row**:
+"All scripts" (every Script) or "Uncategorized" (Scripts with no Tag), pinned in the Tag tab's Entry list (All scripts first, Uncategorized last), never sorted, never given a menu.
+_Avoid_: system tag, default tag, All Models (Creators, not Scripts)
+
+**Script card**:
+The shared body that shows one Script in either surface: lead cell (title, or the step label "01" / "2.1" on the Sequence tab), clamped text, media, price and Script note, plus a Stats box on the Scripts page only.
+_Avoid_: step card (one card is one Option, not a **Step**), template card, row (the page's `ScriptRow` is select circle + Script card + action column)
+
+**Scripts popover**:
+The Messages Pro Composer's floating Scripts panel (about 1100 px wide, a bottom sheet on phone): Tag / Sequence tabs, Entry list, Script cards, Expanded view and Manage. Click inserts, double-click sends; the mass and post composers keep their flat list.
+_Avoid_: template picker, Scripts menu, quick replies
+
+**Slash search**:
+The Scripts popover opened by typing "/" in the Composer: no Entry list, flat results under the tabs All / Script / Sequence.
+_Avoid_: slash command, command palette, Search view (the Scripts page's)
+
+**Expanded view**:
+The Scripts popover switch that shows media thumbs, price and Stats rows; off, each card shows a one-line media summary ("🖼 6 🎥 2 $9.67"). Default on, not persisted.
+_Avoid_: Expand scripts (the page's unclamp toggle, which never hides media), compact mode
+
+**Manage scripts**:
+The Scripts page view of all of one Creator's Scripts as one flat sortable list, each row with its Sequence chip and Tag chips. The popover's "Manage" opens the Manage modal: the same list over the chat, read-only.
+_Avoid_: library, All scripts (the Fixed row), Manage page
+
+**Search view**:
+The Scripts page view behind its search icon: "Search script names and text" with field tabs All / Script name / Script text / Sequence / Tag; an empty query shows nothing, and no other view filters by the query.
+_Avoid_: Slash search (the popover's), filter, quick search
+
+**Creator picker**:
+The Scripts page's header dropdown (`IfCreatorSelect`) that picks the Creator, each menu row with its Script count, plus "All creators" for the read-only All-creators view. It stands where the Creator rail stands on the other Growth pages (ADR-0086).
+_Avoid_: Creator rail (`CreatorRail`, the other Growth pages'), creator column, account switcher
+
+**Script count**:
+How many non-reserved Scripts a Creator (from `/admin/saved-replies/overview`) or an Entry holds. A Creator the overview did not answer for shows no count, never "0".
+_Avoid_: size, total
+
+- **Creator rail** (the shared left Creator column, `app/components/shell/CreatorRail.tsx`, mostly via `PageFrame`; every Growth page but Scripts keeps it): ADR-0086
+
+### Script stats
+
+**Script link**:
+`messages.saved_reply_id`: the Script an immediate Composer send rode, stamped at send after checking the Script is the sending Creator's, and nulled when the Script is deleted. Scheduled, mass and automation sends never carry one, and nothing before deploy is linked (ADR-0085).
+_Avoid_: script attribution, Sales attribution (crediting Employees), Attribution read (the badge read), source script (FU/FM)
+
+**Script send**:
+One count of `saved_replies.sent_count`: an immediate Composer send of a Script, free or paid, counted since before Script links existed. It is the Stats box's first figure.
+_Avoid_: Paid send, delivery, sends of a Script link (those are Paid sends when priced)
+
+**Paid send**:
+An outbound message with a Script link and a price above 0: the denominator of Script conversion.
+_Avoid_: Script send (counts free sends and pre-link history too), PPV on its own (any priced message), paid message
+
+**Buy**:
+A Paid send the Fan unlocked (`is_paid`, `purchased_at`, or a tracked PPV transaction carrying its exact message id) whose sale has no transaction outside `TRACKED_STATUSES`, so refunds and chargebacks drop out; the rule of `local_mass_sales`.
+_Avoid_: purchase, unlock, sale (a `transactions` row), conversion
+
+**Script revenue**:
+The sum of the send-time prices of Buys, gross, in the Creator's Native currency; never the Script's current price times Buys.
+_Avoid_: earnings, net revenue, Total spend (the Fan's), sales
+
+**Script conversion**:
+Buys over Paid sends, pooled across an Entry's Scripts, as a percent to two decimals; "—" when the Entry has no Paid sends. Per-Script conversion is computed but never shown.
+_Avoid_: conversion rate (Revenue per enrolled fan's avoided word), buy rate, CVR
+
+**Stats box**:
+The figures at the right of a Scripts page Script card: Script sends, then Buys and Script revenue only once the Script has a Paid send. The Scripts popover has none.
+_Avoid_: Sent chip (the old "Sent N" chip it replaces), stats card, metrics
+
+**Stats row**:
+An Entry's dim second line: Script count · Script conversion · Script revenue, the last two "—" while the Entry has no Paid sends. The popover shows it only under Expanded view.
+_Avoid_: subtitle, summary line, Stats box
+
+- **Script note** (a Script's `notes`, the note chip on its card; not **Fan notes** or **Creator notes**), **Sort popover** (Recent / Name / Custom + Asc / Desc; Custom = the Sequence position bulk import writes; "Customize order" is Not wired), **Selection bar** ("Selected N", sticky at the bottom, actions match the view), **Manage modal** (the popover's read-only Manage scripts): `.scratch/scripts-parity/map.md`
 
 ### Script fill
 

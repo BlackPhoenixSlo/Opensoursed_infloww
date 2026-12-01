@@ -256,7 +256,7 @@ def case_each_tab_refuses_a_bad_value_naming_its_dotted_path_and_stores_nothing(
         ("roles", {"roles": [_role("role-a", "n" * 65)]}, "roles.roles.0.name", "role name over 64"),
         ("roles", {"roles": [_role("role-a", "Closer", description="d" * 257)]},
          "roles.roles.0.description", "description over 256"),
-        ("roles", {"roles": [_role("role-a", "Closer", scope="team")]}, "roles.roles.0.scope", "scope"),
+        ("roles", {"roles": [_role("role-a", "Closer", scope="crew")]}, "roles.roles.0.scope", "scope"),
         ("roles", {"roles": [_role(f"role-{i}", f"Role {i}") for i in range(101)]}, "roles.roles",
          "101 roles"),
         ("roles", {"enforce": "yes"}, "roles.enforce", "enforce a string"),

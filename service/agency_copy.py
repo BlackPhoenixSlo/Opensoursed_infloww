@@ -30,6 +30,8 @@ if __name__ != "__main__":
 
     CONTROL_ONLY_ROWS = {"user_llm_keys": ("provider", NON_LLM_PROVIDERS)}
 HOLD_S = 25.0
+ACTIVITY_MARGIN_S = 5
+ACTIVITY_WINDOW_S = 86_400
 _TICK_S = 0.1
 
 # Allowlist, not denylist: a new column stays on control until listed here. Password/TOTP/recovery never leave it.
@@ -213,6 +215,73 @@ def placement_data_cells() -> list[str]:
     return _placement[1]
 
 
+def _activity_tables(db: sqlite3.Connection) -> None:
+    db.execute("CREATE TABLE IF NOT EXISTS employee_activity_reports (cell TEXT NOT NULL, employee_id INTEGER NOT NULL,"
+               " last_at INTEGER NOT NULL, PRIMARY KEY (cell, employee_id))")
+    db.execute("CREATE TABLE IF NOT EXISTS activity_report_cells (cell TEXT PRIMARY KEY, covered_at INTEGER NOT NULL)")
+
+
+def parse_activity(act: str) -> dict[int, int] | None:
+    out: dict[int, int] = {}
+    for part in filter(None, act.split(",")):
+        eid, sep, at = part.partition(":")
+        if not sep or not eid.isdigit() or not at.isdigit():
+            return None
+        out[int(eid)] = max(out.get(int(eid), 0), int(at))
+    return out
+
+
+def report_activity(path: str, cell: str, activity: dict[int, int], received: float) -> None:
+    with contextlib.closing(_connect(path)) as db:
+        _activity_tables(db)
+        db.execute("BEGIN IMMEDIATE")
+        try:
+            db.executemany("INSERT INTO employee_activity_reports (cell, employee_id, last_at) VALUES (?, ?, ?)"
+                           " ON CONFLICT (cell, employee_id) DO UPDATE SET last_at = MAX(last_at, excluded.last_at)",
+                           [(cell, e, at) for e, at in activity.items()])
+            db.execute("INSERT INTO activity_report_cells (cell, covered_at) VALUES (?, ?) ON CONFLICT (cell)"
+                       " DO UPDATE SET covered_at = MAX(covered_at, excluded.covered_at)",
+                       (cell, int(received - ACTIVITY_MARGIN_S)))
+            db.execute("COMMIT")
+        except BaseException:
+            db.execute("ROLLBACK")
+            raise
+
+
+def cell_activity(path: str, employee_ids: Iterable[int]) -> tuple[datetime, dict[int, datetime]]:
+    def naive(ts: int) -> datetime:
+        return datetime.fromtimestamp(ts, timezone.utc).replace(tzinfo=None)
+
+    ids = sorted(set(employee_ids))
+    with contextlib.closing(_connect(path)) as db:
+        _activity_tables(db)
+        covered = dict(db.execute("SELECT cell, covered_at FROM activity_report_cells"))
+        latest = dict(db.execute(
+            f"SELECT employee_id, MAX(last_at) FROM employee_activity_reports WHERE employee_id IN"
+            f" ({','.join('?' * len(ids))}) GROUP BY employee_id", ids)) if ids else {}
+    cells = placement_data_cells()
+    if any(c not in covered for c in cells):
+        until = datetime.min
+    else:
+        until = naive(min(covered[c] for c in cells)) if cells else datetime.max
+    return until, {e: naive(at) for e, at in latest.items()}
+
+
+def employee_activity(path: str, now: float) -> str:
+    from audit_log import BACKGROUND_WRITES, audit_action
+
+    skip = [f"{audit_action(m, p)}%" for m, p in BACKGROUND_WRITES]
+    since = datetime.fromtimestamp(now - ACTIVITY_WINDOW_S, timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
+    with contextlib.closing(_connect(path)) as db:
+        rows = db.execute("SELECT employee_id, MAX(at) FROM actions WHERE employee_id IS NOT NULL AND at >= ?"
+                          + " AND action NOT LIKE ?" * len(skip) + " GROUP BY employee_id", (since, *skip)).fetchall()
+    out = []
+    for eid, at in rows:
+        ts = datetime.fromisoformat(str(at)).replace(tzinfo=timezone.utc).timestamp()
+        out.append(f"{int(eid)}:{int(ts) + (ts % 1 > 0)}")
+    return ",".join(out)
+
+
 def is_floor_error(exc: Exception) -> bool:
     return FLOOR_MSG in str(getattr(exc, "orig", exc))
 
@@ -275,6 +344,7 @@ def install(sync_url: str, role: str) -> dict[str, int]:
                 db.execute("INSERT INTO agency_copy_version SELECT ?, 1, 1"
                            " WHERE NOT EXISTS (SELECT 1 FROM agency_copy_version)", (int(time.time()),))
                 _floor_tables(db)
+                _activity_tables(db)
                 n = {"dropped_ro": _sync(db, _RO, {}), "version": _sync(db, _VER, version_triggers(db)),
                      "floor": _sync(db, _FLOOR, floor_triggers())}
                 _maybe_floor(db)
@@ -482,7 +552,7 @@ def _format_for(accept: int) -> int:
 @router.get("/fleet/agency-copy")
 async def agency_copy(since: str = "0.0", have: str = "", hold: Annotated[float, Query(ge=0, le=HOLD_S)] = HOLD_S,
                       max_emp: Annotated[int | None, Query(ge=0)] = None, accept: int = FORMAT, full: bool = False,
-                      authorization: Annotated[str | None, Header()] = None):
+                      act: str | None = None, authorization: Annotated[str | None, Header()] = None):
     no_store = {"Cache-Control": "no-store"}
     cell = caller(authorization)
     if cell is None:
@@ -497,6 +567,15 @@ async def agency_copy(since: str = "0.0", have: str = "", hold: Annotated[float,
             await asyncio.to_thread(report_max_emp, path, cell, max_emp)
         except Exception:
             log.exception("Cells: %s reported highest Employee id %d but it was not recorded", cell, max_emp)
+    if act is not None:
+        activity = parse_activity(act)
+        if activity is None:
+            return JSONResponse({"detail": "act must be <employee_id>:<unix seconds>,..."}, status_code=422,
+                                headers=no_store)
+        try:
+            await asyncio.to_thread(report_activity, path, cell, activity, time.time())
+        except Exception:
+            log.exception("Cells: %s reported Employee activity but it was not recorded", cell)
     _asked[cell] = accept
     deadline = time.monotonic() + (0 if full and accept >= FORMAT2 else hold)
     while (await _version(path))[:2] == mine and time.monotonic() < deadline:
@@ -904,11 +983,12 @@ async def poll_forever(path: str) -> None:
             full = False
             await pending.run_due(path)
             try:
-                mine, max_emp = await asyncio.to_thread(lambda: (meta_at(path), max_employee_id(path)))
+                mine, max_emp, act = await asyncio.to_thread(
+                    lambda: (meta_at(path), max_employee_id(path), employee_activity(path, time.time())))
                 since = f"{mine['epoch'] or 0}.{mine['version'] or 0}"
                 have = ",".join(f"{t}:{s}" for t, s in sorted(mine["section_sha"].items())
                                 if t in FIELDS and t not in mine["pending"])
-                params = {"since": since, "have": have, "max_emp": max_emp, "accept": FORMAT2,
+                params = {"since": since, "have": have, "max_emp": max_emp, "act": act, "accept": FORMAT2,
                           "hold": pending.hold_cap()}
                 full = mine["repair_needed"] and failed_full is None
                 if full:

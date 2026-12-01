@@ -55,9 +55,12 @@ export default function IngestHealthBanner() {
   const [expanded, setExpanded] = useState(false);
   const q = useIngestHealth();
 
+  const unavailable = !q.data;
+  const stale = q.isError && !!q.data;
   const overall: IngestTier = q.data?.overall_status ?? "green";
   const accounts = q.data?.accounts ?? [];
   const t = tier(overall);
+  const neutral = unavailable || stale;
 
   return (
     <Card className="p-0 overflow-hidden">
@@ -67,12 +70,12 @@ export default function IngestHealthBanner() {
         className="w-full text-left p-5 flex items-center gap-4 hover:bg-bg-elev-1/40 transition-colors"
         aria-expanded={expanded}
       >
-        <span className={cn("w-3 h-3 rounded-full shrink-0", t.dot)} aria-hidden />
+        <span className={cn("w-3 h-3 rounded-full shrink-0", neutral ? "bg-fg-dim" : t.dot)} aria-hidden />
         <div className="flex-1 min-w-0">
           <div className="text-sm font-medium text-fg">
             Ingest health
-            <span className={cn("ml-2 text-[11px] uppercase tracking-wide", t.text)}>
-              {t.label}
+            <span className={cn("ml-2 text-[11px] uppercase tracking-wide", neutral ? "text-fg-dim" : t.text)}>
+              {q.isLoading ? "Loading" : unavailable ? "Unavailable" : stale ? "Stale" : t.label}
             </span>
           </div>
           <div className="text-xs text-fg-dim mt-0.5">
@@ -80,7 +83,7 @@ export default function IngestHealthBanner() {
               ? "Loading…"
               : q.isError
                 ? <span className="text-err">{(q.error as Error)?.message || "Failed to load"}</span>
-                : (
+                : unavailable ? "Ingest health unavailable." : (
                   <>
                     {overallLabel(overall, accounts.length)}
                     {accounts.length > 0 && (
@@ -100,6 +103,8 @@ export default function IngestHealthBanner() {
         <div className="border-t border-border">
           {q.isLoading ? (
             <div className="p-4 text-sm text-fg-dim">Loading per-account health…</div>
+          ) : unavailable ? (
+            <div className="p-4 text-sm text-fg-dim">Ingest health unavailable.</div>
           ) : accounts.length === 0 ? (
             <div className="p-4 text-sm text-fg-dim">
               No accounts yet — bind a session to start ingest.

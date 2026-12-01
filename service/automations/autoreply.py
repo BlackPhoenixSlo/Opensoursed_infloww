@@ -15,6 +15,7 @@ import automation_executor as ax
 import dm_rate
 import run_slot
 import llm_client
+import send_ops
 from ._persona import compose_persona
 from . import _language
 from . import _voice
@@ -469,6 +470,16 @@ async def _fan_still_waiting(account_id: str, fan_id: int, inbound_at) -> bool:
     return row is None
 
 
+async def _inbound_id(account_id: str, fan_id: int, inbound_at) -> int | None:
+    async with get_session() as s:
+        return (await s.execute(
+            select(Message.message_id).where(
+                Message.account_id == str(account_id), Message.fan_id == int(fan_id),
+                Message.direction == "in", Message.is_unsent.is_(False),
+                Message.created_at == inbound_at)
+            .order_by(Message.message_id.desc()).limit(1))).scalar()
+
+
 # autoreply ignores skip_list except this reason: the 7d undeliverable pause expires and a dead fan would be re-generated and re-failed.
 async def _load_unreachable_ids(account_id: str) -> set[int]:
     async with get_session() as s:
@@ -708,6 +719,8 @@ async def run(account_id: str, payload: dict, *, run_id: int) -> dict:
                 skipped_raced += 1
                 continue
 
+            trigger = await _inbound_id(account_id, fid, inbound_at) if send_ops.cells() else None
+            anchor = None if trigger is None else f"in:{trigger}:n{nudges}"
             lost = None
             for idx, part in enumerate(parts):
                 try:
@@ -721,8 +734,10 @@ async def run(account_id: str, payload: dict, *, run_id: int) -> dict:
                     lost = e
                     break
                 try:
-                    result = await asyncio.to_thread(client.send_message, fid, part)
+                    result = await asyncio.to_thread(lambda i=idx, p=part: send_ops.automated_sync(
+                        account_id, _PURPOSE, fid, anchor, lambda: client.send_message(fid, p), part=i))
                 except Exception as e:
+                    send_ops.skip_fan(e)
                     errors += 1
                     await skip_unreachable_fan(account_id, fid, e, log=log)
                     log.warning("autoreply send failed account=%s fan=%s", account_id, fid,

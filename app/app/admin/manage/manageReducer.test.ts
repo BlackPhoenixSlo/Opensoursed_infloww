@@ -14,8 +14,9 @@ const status = (user_id: string, live_accounts: number): AgencyKeyStatus => ({
 });
 const ROWS = [row("1"), row("2"), row("3")];
 type Users = PromiseSettledResult<AdminUserRow[]>;
-type Roster = PromiseSettledResult<{ agencies: AgencyKeyStatus[] }>;
+type Roster = Extract<ManageAction, { type: "refreshSettled" }>["roster"];
 const ok = <T,>(value: T): PromiseFulfilledResult<T> => ({ status: "fulfilled", value });
+const keyRoster = (agencies: AgencyKeyStatus[], missing: string[] = []) => ok({ value: { agencies }, missing });
 const no = (reason: unknown): PromiseRejectedResult => ({ status: "rejected", reason });
 
 const run = (actions: ManageAction[], from: ManageState = initialManageState) => actions.reduce(manageReducer, from);
@@ -26,17 +27,23 @@ const refreshed = (users: Users, roster: Roster, from: ManageState = initialMana
 const ids = (s: ManageState) => (s.keyStatus === null ? null : Object.keys(s.keyStatus));
 
 describe("refreshSettled — each call's outcome applied on its own", () => {
+  it("tracks missing Cells through partial and complete refreshes", () => {
+    const partial = refreshed(ok(ROWS), keyRoster([status("1", 2)], ["s03"]));
+    expect(partial.missing).toEqual(["s03"]);
+    expect(refreshed(ok(ROWS), keyRoster([]), partial).missing).toEqual([]);
+  });
+
   it.each<[string, Users, Roster, { rows: AdminUserRow[] | null; ids: string[] | null; error: string | null }]>([
-    ["both load", ok(ROWS), ok({ agencies: [status("1", 2)] }),
+    ["both load", ok(ROWS), keyRoster([status("1", 2)]),
       { rows: ROWS, ids: ["1"], error: null }],
-    ["roster loads EMPTY — loaded, not failed", ok(ROWS), ok({ agencies: [] }),
+    ["roster loads EMPTY — loaded, not failed", ok(ROWS), keyRoster([]),
       { rows: ROWS, ids: [], error: null }],
     ["roster fails (Error)", ok(ROWS), no(new Error("403")),
       { rows: ROWS, ids: null, error: "Key status unavailable — 403" }],
     ["roster fails (non-Error)", ok(ROWS), no("nope"),
       { rows: ROWS, ids: null, error: "Key status unavailable — nope" }],
     ["first users load fails, roster loads — no rows, the new map, the error", no(new Error("502")),
-      ok({ agencies: [status("1", 2)] }), { rows: null, ids: ["1"], error: "502" }],
+      keyRoster([status("1", 2)]), { rows: null, ids: ["1"], error: "502" }],
     ["both fail on the first load (non-Error users)", no("down"), no(new Error("x")),
       { rows: null, ids: null, error: "down · Key status unavailable — x" }],
   ])("%s", (_name, users, roster, want) => {
@@ -47,10 +54,10 @@ describe("refreshSettled — each call's outcome applied on its own", () => {
     expect(s.refreshing).toBe(false);
   });
 
-  const good = refreshed(ok(ROWS), ok({ agencies: [status("1", 2)] }));
+  const good = refreshed(ok(ROWS), keyRoster([status("1", 2)]));
   it.each<[string, Users, Roster, { ids: string[] | null; error: string }]>([
     ["users fail, roster loads — last rows kept, the NEW map taken", no(new Error("502")),
-      ok({ agencies: [status("2", 1)] }), { ids: ["2"], error: "502" }],
+      keyRoster([status("2", 1)]), { ids: ["2"], error: "502" }],
     ["both fail — last rows kept, the stale map dropped", no(new Error("502")), no(new Error("403")),
       { ids: null, error: "502 · Key status unavailable — 403" }],
   ])("after a good load: %s", (_name, users, roster, want) => {
@@ -73,21 +80,21 @@ describe("refreshSettled — each call's outcome applied on its own", () => {
   });
 
   it("refreshStart clears the error, sets refreshing and takes the seq", () => {
-    const failed = refreshed(no(new Error("502")), ok({ agencies: [] }));
+    const failed = refreshed(no(new Error("502")), keyRoster([]));
     const s = run([start(7)], failed);
     expect([s.error, s.refreshing, s.seq]).toEqual([null, true, 7]);
   });
 });
 
 describe("overlapping refreshes — only the latest lands", () => {
-  const good = refreshed(ok(ROWS), ok({ agencies: [status("1", 2)] }));
+  const good = refreshed(ok(ROWS), keyRoster([status("1", 2)]));
   const afterDelete = ROWS.slice(1);
 
   it("an older answer landing LAST is ignored: no deleted row back, newer error kept", () => {
     const s = run([
       start(good.seq + 1), start(good.seq + 2),
       settle(good.seq + 2, ok(afterDelete), no(new Error("403"))),
-      settle(good.seq + 1, ok(ROWS), ok({ agencies: [status("1", 2)] })),
+      settle(good.seq + 1, ok(ROWS), keyRoster([status("1", 2)])),
     ], good);
     expect(s.rows).toBe(afterDelete);
     expect(s.keyStatus).toBeNull();
@@ -98,7 +105,7 @@ describe("overlapping refreshes — only the latest lands", () => {
   it("an older answer landing FIRST does not end the newer refresh", () => {
     const s = run([
       start(good.seq + 1), start(good.seq + 2),
-      settle(good.seq + 1, ok(afterDelete), ok({ agencies: [] })),
+      settle(good.seq + 1, ok(afterDelete), keyRoster([])),
     ], good);
     expect(s.refreshing).toBe(true);
     expect(s.rows).toBe(good.rows);
@@ -106,14 +113,14 @@ describe("overlapping refreshes — only the latest lands", () => {
 });
 
 describe("visibleRows and the filter note", () => {
-  const roster = ok({ agencies: [status("1", 2), status("2", 0)] });
+  const roster = keyRoster([status("1", 2), status("2", 0)]);
   const on = (s: ManageState) => run([{ type: "liveOnly", on: true }], s);
   const failedRoster = refreshed(ok(ROWS), no(new Error("403")));
   it.each<[string, ManageState, string[], string]>([
     ["filter off shows all", refreshed(ok(ROWS), roster), ["1", "2", "3"], "(3 of 3)"],
     ["live-only keeps live agencies", on(refreshed(ok(ROWS), roster)), ["1"], "(1 of 3)"],
     ["live-only on an EMPTY loaded roster hides everyone (nobody is live)",
-      on(refreshed(ok(ROWS), ok({ agencies: [] }))), [], "(0 of 3)"],
+      on(refreshed(ok(ROWS), keyRoster([]))), [], "(0 of 3)"],
     ["live-only on a FAILED roster does not filter, and says so",
       on(failedRoster), ["1", "2", "3"], "(key status unavailable — filter off)"],
     ["a FAILED roster says the filter is off with the box unchecked too",
@@ -145,7 +152,7 @@ describe("panes", () => {
     expect(run(actions).open).toEqual(open);
   });
 
-  const roster = ok({ agencies: [status("1", 2), status("2", 0)] });
+  const roster = keyRoster([status("1", 2), status("2", 0)]);
   const loaded = refreshed(ok(ROWS), roster);
   const openOn = (userId: string, s: ManageState = loaded) => run([{ type: "togglePane", userId, pane: "grant" }], s);
   it.each<[string, ManageState, ManageState["open"]]>([
@@ -159,7 +166,7 @@ describe("panes", () => {
       refreshed(ok(ROWS), no(new Error("403")), run([{ type: "liveOnly", on: true }], openOn("1"))),
       { userId: "1", pane: "grant" }],
     ["a refresh's roster turns the open row non-live under live-only → closed",
-      refreshed(ok(ROWS), ok({ agencies: [status("1", 0)] }), run([{ type: "liveOnly", on: true }], openOn("1"))),
+      refreshed(ok(ROWS), keyRoster([status("1", 0)]), run([{ type: "liveOnly", on: true }], openOn("1"))),
       null],
   ])("%s", (_name, s, open) => {
     expect(s.open).toEqual(open);

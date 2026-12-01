@@ -10,6 +10,7 @@ from sqlalchemy import update
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 
 from jsonsafe import dump_capped
+from . import account_purge
 from .engine import get_session
 from .models import (
     Account,
@@ -18,12 +19,13 @@ from .models import (
 )
 
 log = logging.getLogger("of-relay.db")
+_logged_unregistered_creators: set[str] = set()
 
 
 
 async def ensure_user_account_link(user_id: str, account_id: str) -> None:
     # Caller must sync the registry into SQL first: accounts is the parent (FK on), so linking earlier raises.
-    async with get_session() as s:
+    async with account_purge.write_guard(account_id, require_registered=False), get_session() as s:
         if await s.get(UserAccount, (user_id, account_id)) is not None:
             return
         s.add(UserAccount(user_id=user_id, account_id=account_id))
@@ -43,19 +45,31 @@ async def insert_events(rows: list[dict[str, Any]]) -> None:
         "event_type": r["event_type"],
         "payload_json": dump_capped(r["payload"]),
     } for r in rows]
-    account_ids = sorted({r["account_id"] for r in rows if r["account_id"]})
     from db import of_writer
-    await of_writer.write(_insert_events_on, (account_ids, values))
+    await of_writer.write(_insert_events_on, values)
 
 
 async def _insert_events_on(s, items: list) -> list:
-    for account_ids, values in items:
-        if account_ids:
-            # An account can exist on disk/proxies.json without an accounts row; its events would FK-violate.
-            await s.execute(
-                sqlite_insert(Account).on_conflict_do_nothing(index_elements=["id"]),
-                [{"id": a, "is_active_default": False} for a in account_ids],
-            )
+    account_ids = {row["account_id"] for values in items for row in values if row["account_id"] is not None}
+    blocked = set()
+    for aid in sorted(account_ids):
+        try:
+            account_purge.check_registered(aid)
+        except account_purge.AccountWriteConflict:
+            blocked.add(aid)
+    newly_blocked = blocked - _logged_unregistered_creators
+    if newly_blocked:
+        _logged_unregistered_creators.update(newly_blocked)
+        log.warning("Dropping inbox events for unavailable Creators: %s", ", ".join(sorted(newly_blocked)))
+    if writable := sorted(account_ids - blocked):
+        await s.execute(
+            sqlite_insert(Account).on_conflict_do_nothing(index_elements=["id"]),
+            [{"id": a, "is_active_default": False} for a in writable],
+        )
+    for values in items:
+        values = [row for row in values if row["account_id"] not in blocked]
+        if not values:
+            continue
         await s.execute(
             sqlite_insert(EventInbox).on_conflict_do_nothing(
                 index_elements=["source", "provider_event_id"],
@@ -105,8 +119,9 @@ async def sync_from_disk() -> dict[str, int]:
         sync_url = DATABASE_URL.replace("+aiosqlite", "").replace("+asyncpg", "")
         eng = create_engine(sync_url)
         try:
-            # Serial: two admin saves in a row both inserted the new proxy label (UNIQUE proxies.label).
             with _SYNC_LOCK, SyncSession(eng) as s:
+                # Serialize the disk snapshot with purge before the importer reads any Creator directory.
+                s.connection().exec_driver_sql("BEGIN IMMEDIATE")
                 proxies_n = import_proxies(s, dry_run=False)
                 accounts_n, sessions_n = import_accounts_and_sessions(s, dry_run=False)
                 s.commit()

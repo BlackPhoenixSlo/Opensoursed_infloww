@@ -1,5 +1,5 @@
 import { downloadCsv, saveBlob } from "@/lib/csv";
-import { controlCell } from "@/lib/cellStats";
+import { controlCell } from "@/lib/cellMap";
 import { relayFile } from "@/lib/relay";
 
 export type Cell = string | number | null;

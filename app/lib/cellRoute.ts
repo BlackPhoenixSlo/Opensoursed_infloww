@@ -28,6 +28,7 @@ export const CONTROL_WRITES = [
   "DELETE /admin/leaks/watches/{account_id}",
   "DELETE /admin/mcp",
   "DELETE /admin/owner-tokens/{token_id}",
+  "DELETE /admin/s4s/blocks/{profile_id}",
   "DELETE /admin/shifts/clock-events/{clock_event_id}",
   "DELETE /admin/users/{user_id}",
   "DELETE /admin/users/{user_id}/accounts/{account_id}",
@@ -68,6 +69,13 @@ export const CONTROL_WRITES = [
   "POST /admin/mcp",
   "POST /admin/owner-tokens",
   "POST /admin/reports/files",
+  "POST /admin/s4s/blocks",
+  "POST /admin/s4s/requests",
+  "POST /admin/s4s/requests/{request_id}/accept",
+  "POST /admin/s4s/requests/{request_id}/cancel",
+  "POST /admin/s4s/requests/{request_id}/decline",
+  "POST /admin/s4s/requests/{request_id}/skip",
+  "POST /admin/s4s/slots/{slot_id}/cancel",
   "POST /admin/sensitive-words/add",
   "POST /admin/sensitive-words/delete",
   "POST /admin/sensitive-words/import",
@@ -100,7 +108,11 @@ export const CONTROL_WRITES = [
   "POST /chatter/register",
   "POST /fleet/leak-watches/drop",
   "POST /fleet/notices",
+  "POST /fleet/public-keys",
+  "POST /fleet/public-keys/release",
   "POST /fleet/reservations",
+  "POST /fleet/s4s/claim",
+  "POST /fleet/s4s/sync",
   "POST /push/test",
   "PUT /admin/bio-pages/{pid}/domain",
   "PUT /admin/bio-pages/{pid}/links/order",
@@ -115,6 +127,7 @@ export const CONTROL_WRITES = [
   "PUT /admin/my-llm-keys",
   "PUT /admin/ofm-writes/{account_id}",
   "PUT /admin/settings/{tab}",
+  "PUT /admin/split-inbox/default",
   "PUT /admin/system/switches/{name}",
   "PUT /admin/users/{user_id}/llm-keys",
   "PUT /push/subscription"
@@ -143,8 +156,10 @@ export const CONTROL_READS = [
   "GET /admin/my-llm-keys",
   "GET /admin/owner-tokens",
   "GET /admin/s4s/blocks",
+  "GET /admin/s4s/discover",
   "GET /admin/s4s/profiles",
   "GET /admin/s4s/requests",
+  "GET /admin/s4s/requests/proposal",
   "GET /admin/s4s/schedule",
   "GET /admin/sensitive-words/export",
   "GET /admin/sensitive-words/template",
@@ -152,6 +167,7 @@ export const CONTROL_READS = [
   "GET /admin/settings/{tab}",
   "GET /admin/shifts",
   "GET /admin/shifts/clock-events",
+  "GET /admin/shifts/clock-events/{clock_event_id}/sales-window",
   "GET /admin/shifts/clock-status",
   "GET /admin/shifts/clocked-in",
   "GET /admin/shifts/me",
@@ -211,7 +227,8 @@ export function routeOf(url: string, headers: Headers, method = "GET"): Route {
   const u = new URL(url, "http://x");
   const cell = !!(u.searchParams.get("cell") || headers.get("X-Cell-Id"));
   const verb = method === "HEAD" ? "GET" : method;
-  if (controlRoutes.some((r) => r.method === verb && (verb !== "GET" || !cell) && r.path.test(u.pathname))) return "control";
+  const creatorSettings = u.pathname === "/admin/settings/applied" && !!headers.get("X-Account-Id");
+  if (controlRoutes.some((r) => r.method === verb && (verb !== "GET" || (!cell && !creatorSettings)) && r.path.test(u.pathname))) return "control";
   if (CONTROL_PATHS.some((p) => matches(u.pathname, p))) return "control";
   if (CELL_PATHS.some((p) => matches(u.pathname, p))) {
     const fanIn = /^((cell|t)=[^&;]*&)*all_accounts=1(&(cell|t)=[^&;]*)*$/.test(u.search.slice(1));

@@ -246,7 +246,7 @@ def case_the_executor_runs_the_job_accept_queued_and_marks_it_done():
     assert job.status == "done", job.status
 
 
-def case_cell_publication_jobs_fail_once_before_media_work():
+def case_cell_publication_waits_for_control_before_media_work():
     mine = booked(A, B, 4)[B]
     db(update(ScheduledJob).where(ScheduledJob.id == mine.job_id).values(run_at=datetime.utcnow() - timedelta(seconds=1)))
     wire = []
@@ -286,9 +286,13 @@ def case_cell_publication_jobs_fail_once_before_media_work():
     jobs = [rows(ScheduledJob, id=jid)[0] for jid in (story, mine.job_id)]
     runs = [rows(AutomationRun, account_id=B, kind=job.kind)[-1] for job in jobs]
     observed = [(job.kind, job.status, run.status, job.last_error) for job, run in zip(jobs, runs)]
-    assert len(rows(Post, account_id=B)) == previous_posts and state(mine.id)[0] == "failed"
-    assert all(job == run == "error" and "unclaimed_send" in error
-               for _, job, run, error in observed) and not wire, (observed, wire)
+    assert len(rows(Post, account_id=B)) == previous_posts and state(mine.id)[0] == "scheduled"
+    (story_obs, post_obs) = observed
+    assert story_obs[1] == story_obs[2] == "error" and "unclaimed_send" in story_obs[3], observed
+    assert post_obs[1:3] == ("done", "ok") and not wire, (observed, wire)
+    retry = [j for j in rows(ScheduledJob, account_id=B, kind="s4s_post", status="pending")
+             if json.loads(j.payload_json) == {"slot_id": mine.id}]
+    assert len(retry) == 1 and retry[0].run_at > datetime.utcnow(), retry
 
 
 def case_a_slot_runs_only_on_its_posters_account():

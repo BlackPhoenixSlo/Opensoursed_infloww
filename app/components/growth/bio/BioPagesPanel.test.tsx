@@ -33,7 +33,7 @@ vi.mock("@/lib/chatterAccounts", async (importOriginal) => {
     chatterAccountsQuery: {
       ...mod.chatterAccountsQuery,
       queryFn: async (): Promise<ChatterFlatAccountDTO[]> => [
-        { account_id: "1000001", nickname: "Creator A", color: null, owner_id: "owner-1", owner_username: "Owner", is_active: true },
+        { account_id: "1000001", nickname: "Creator A", color: null, owner_id: "owner-1", owner_username: "Owner", in_reports: true, is_active: true },
       ],
     },
   };

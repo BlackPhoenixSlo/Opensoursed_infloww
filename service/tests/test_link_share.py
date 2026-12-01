@@ -310,6 +310,12 @@ def case_no_log_keeps_the_share_secret():
     for flt in logging.getLogger("uvicorn.access").filters:
         flt.filter(rec)
     assert "AbC" not in rec.getMessage() and "/share/12.<secret>/data" in rec.getMessage(), rec.getMessage()
+    import httpx
+    rec = logging.LogRecord("httpx", logging.INFO, "", 0, 'HTTP Request: %s %s "%s %d %s"', (
+        "GET", httpx.URL("http://127.0.0.1:9/share/12.AbC-_x9/data"), "HTTP/1.1", 200, "OK"), None)
+    for flt in logging.getLogger("httpx").filters:
+        flt.filter(rec)
+    assert "AbC" not in rec.getMessage() and "/share/12.<secret>/data" in rec.getMessage(), rec.getMessage()
 
 
 def case_tracking_earnings_read_refreshes_its_shares():

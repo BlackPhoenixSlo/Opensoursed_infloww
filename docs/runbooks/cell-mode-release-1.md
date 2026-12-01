@@ -545,7 +545,7 @@ echo "test_page_arrived=$PAGE_OK" | keep F-1-page
 shasum -a 256 "$MAP" > "$EV/F-1.pass"
 ```
 
-Expect: `w1: no trip`, a monitor line ending `ok`, `w2: no trip`, `render` 0, a fresh bundle, `exit=0`, page arrived. Wave 2's trip file is `aso-77-w2.TRIP` (read it during F-2 as the Cut monitor note says). F-1 → epoch must be < 45 min or EXPIRED. Before this step an outside check must watch the front-door hostname (site down = page, ticket 77); if none does yet, write it down as AMBER.
+Expect: `w1: no trip`, a monitor line ending `ok`, `w2: no trip`, `render` 0, a fresh bundle, `exit=0`, page arrived. Wave 2's trip file is `aso-77-w2.TRIP` (read it during F-2 as the Cut monitor note says). Reach `epoch` in F-2 before the wave-2 watch writes `EXPIRED`. Its 2700 s (45 min) clock starts at `watch_cut` in F-1. Before this step an outside check must watch the front-door hostname (site down = page, ticket 77); if none does yet, write it down as AMBER.
 Leaves: `fleet.toml` with Cell 1 (`fleet.toml.before-F1` is the undo), `evidence/F-1-precut-*.txt`, `evidence/F-1-page-*.txt` and `evidence/F-1.pass`; the wave-2 watch and its log on box A.
 
 **Go / no-go for Stage 3 (OWNER):** go only if F-1 exited 0, the page arrived, it is the quiet hour, no AE deploy is planned, and you have 60 min free.

@@ -6,7 +6,7 @@ import logging
 import re
 import time
 from collections import Counter
-from typing import TypedDict
+from typing import Any, Callable, NamedTuple, TypedDict
 
 import httpx
 from fastapi import APIRouter, Body, Depends, HTTPException, Request
@@ -14,14 +14,13 @@ from pydantic import BaseModel, Field
 from sqlalchemy import delete, func, select, tuple_
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 
-import accounts as account_registry
-from auth import assert_account_owned
+from auth import assert_account_owned, get_request_user
+from chatters import get_request_chatter
 from db.engine import get_session
 from db.models import TranslationCache
 from employees import agency_contexts
 from english_text import is_english, words
-from permissions import agency_chatter
-from settings_api import translation_allowed
+from settings_api import translation_denial
 
 log = logging.getLogger("uvicorn.error")
 
@@ -48,7 +47,6 @@ _CONCURRENCY = 8
 _google_permits = asyncio.Semaphore(_CONCURRENCY)
 _CACHE_CAP = 8000
 _COOLDOWN_S = 600.0
-_cooldown_until: dict[str, float] = {"gtx": 0.0, "dict": 0.0}
 
 _DB_CAP = 50_000
 _DB_PRUNE_TO = 40_000
@@ -82,19 +80,19 @@ def _mem_put(key: str, value: Translation) -> None:
     _cache[key] = value
 
 
-def _parse_gtx(data) -> Translation | None:
+def _parse_gtx(data: Any, _source: str) -> Translation | None:
     try:
         segments = data[0] or []
         translated = "".join(seg[0] for seg in segments if seg and seg[0])
         lang = (data[2] or "").lower().split("-")[0]
-        if not translated:
+        if not isinstance(translated, str) or not translated:
             return None
         return Translation(text=translated, lang=lang or "und")
-    except (IndexError, TypeError):
+    except (AttributeError, IndexError, KeyError, TypeError):
         return None
 
 
-def _parse_dict(data, source: str) -> Translation | None:
+def _parse_dict(data: Any, source: str) -> Translation | None:
     try:
         first = data[0]
         if isinstance(first, str):
@@ -102,10 +100,10 @@ def _parse_dict(data, source: str) -> Translation | None:
         else:
             translated, lang = first[0], first[1]
         lang = (lang or "").lower().split("-")[0]
-        if not translated:
+        if not isinstance(translated, str) or not translated:
             return None
         return Translation(text=translated, lang=lang or "und")
-    except (IndexError, TypeError):
+    except (AttributeError, IndexError, KeyError, TypeError):
         return None
 
 
@@ -116,23 +114,34 @@ def _cooling_down(endpoint: str | None = None) -> bool:
     return all(now < until for until in _cooldown_until.values())
 
 
-async def _try(client: httpx.AsyncClient, endpoint: str, text: str, target: str, source: str) -> Translation | None:
-    if _cooling_down(endpoint):
+class _Endpoint(NamedTuple):
+    name: str
+    url: str
+    defaults: dict[str, str]
+    parse: Callable[[Any, str], Translation | None]
+
+
+_ENDPOINTS = (
+    _Endpoint("gtx", GOOGLE_URL, {"client": "gtx", "dt": "t", "ie": "UTF-8", "oe": "UTF-8"}, _parse_gtx),
+    _Endpoint("dict", GOOGLE_DICT_URL, {"client": "dict-chrome-ex"}, _parse_dict),
+)
+_cooldown_until: dict[str, float] = dict.fromkeys((e.name for e in _ENDPOINTS), 0.0)
+
+
+async def _try(client: httpx.AsyncClient, spec: _Endpoint, text: str, target: str, source: str) -> Translation | None:
+    name, url, defaults, parse = spec
+    if _cooling_down(name):
         return None
-    if endpoint == "gtx":
-        url, params = GOOGLE_URL, {"client": "gtx", "sl": source, "tl": target, "dt": "t",
-                                   "ie": "UTF-8", "oe": "UTF-8", "q": text}
-    else:
-        url, params = GOOGLE_DICT_URL, {"client": "dict-chrome-ex", "sl": source, "tl": target, "q": text}
+    params = {**defaults, "sl": source, "tl": target, "q": text}
     try:
         r = await client.get(url, params=params)
         if r.status_code == 429:
-            if not _cooling_down(endpoint):
-                log.warning("translate: google %s 429, pausing translations %ds", endpoint, _COOLDOWN_S)
-            _cooldown_until[endpoint] = time.monotonic() + _COOLDOWN_S
+            if not _cooling_down(name):
+                log.warning("translate: google %s 429, pausing translations %ds", name, _COOLDOWN_S)
+            _cooldown_until[name] = time.monotonic() + _COOLDOWN_S
             return None
         r.raise_for_status()
-        return _parse_gtx(r.json()) if endpoint == "gtx" else _parse_dict(r.json(), source)
+        return parse(r.json(), source)
     except (httpx.HTTPError, ValueError):
         return None
 
@@ -142,7 +151,7 @@ async def _fetch_one(
     source: str = "auto",
 ) -> Translation | None:
     async with sem:
-        for endpoint in _cooldown_until:
+        for endpoint in _ENDPOINTS:
             value = await _try(client, endpoint, text, target, source)
             if value is not None:
                 return value
@@ -230,22 +239,14 @@ class TranslateBody(BaseModel):
     hint: str | None = None
 
 
-TURNED_OFF = "Turned off by your organization"
-CREATOR_OFF = "Translation is off for this Creator"
-
-
 async def require_translation_allowed(request: Request) -> None:
     account_id = request.headers.get("x-account-id") or None
     assert_account_owned(account_id)
-    if not account_id or not account_registry.translate_on(account_id):
-        raise HTTPException(status_code=403, detail=CREATOR_OFF)
-    if agency_chatter() is None:
-        return
-    contexts = await agency_contexts(account_id=account_id)
+    signed_in = get_request_user() is not None or get_request_chatter() is not None
+    contexts = await agency_contexts(account_id=account_id) if signed_in else []
     async with get_session() as s:
-        allowed = await translation_allowed(s, contexts)
-    if not allowed:
-        raise HTTPException(status_code=403, detail=TURNED_OFF)
+        if reason := await translation_denial(s, contexts, account_id):
+            raise HTTPException(status_code=403, detail=reason)
 
 
 def _echo(text: str, value: Translation) -> bool:
@@ -330,6 +331,8 @@ async def translate_batch(body: TranslateBody = Body(...)):
     hint = (body.hint or "").lower().split("-")[0]
     hint = hint if _LANG.match(hint) and hint != target else None
 
+    long_source = hint if target != "en" and hint else "auto"
+
     # Per-request map, deliberately not the module cache: that one evicts, so reading results back from it would depend on an unwritten invariant.
     resolved: dict[str, Translation] = {}
     keys: list[str] = [""] * len(texts)
@@ -342,11 +345,11 @@ async def translate_batch(body: TranslateBody = Body(...)):
         if _is_short(text):
             short.append(i)
         else:
-            keys[i] = _cache_key(text, target)
+            keys[i] = _cache_key(text, target, long_source)
             need[keys[i]] = text
 
     english_shortcut = target == "en" and hint is None
-    resolved.update(await _resolve(need, target, "auto", english_shortcut=english_shortcut))
+    resolved.update(await _resolve(need, target, long_source, english_shortcut=english_shortcut))
 
     source = hint or _thread_language([resolved[k] for k in need if k in resolved], target)
     need = {}

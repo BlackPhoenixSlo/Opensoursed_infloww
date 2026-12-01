@@ -37,11 +37,12 @@ def parse_cwd(text: str) -> dict[int, str]:
 
 
 def checkout(path: str, home: str) -> str:
-    if m := WORKTREE.search(path):
-        return m.group(1)
-    if path.startswith(home.rstrip("/") + "/"):
-        return "~/" + path[len(home.rstrip("/")) + 1:].split("/", 1)[0]
-    return path
+    home = home.rstrip("/")
+    path = path.rstrip("/")
+    if path == home or path.startswith(home + "/"):
+        match = WORKTREE.search(path[len(home):])
+        return match.group(1) if match else "~"
+    return "?"
 
 
 def groups(rows: list[tuple[float, int, str]], k: int = K) -> list[tuple[str, float, int]]:
@@ -112,7 +113,7 @@ def cpu_digest(snaps: list[dict], top: int = 3) -> str | None:
         for name, p in per.items():
             seen[name] += 1
             pct[name] += p
-        for w in {t["where"] for t in s["top"]} - {"?", "/"}:
+        for w in {t["where"] for t in s["top"]} - {"?"}:
             where_seen[w] += 1
     wts = sorted(where_seen, key=lambda w: (-where_seen[w], w))[:top]
     exes = sorted(seen, key=lambda x: (-seen[x], -pct[x] / seen[x], x))[:top]

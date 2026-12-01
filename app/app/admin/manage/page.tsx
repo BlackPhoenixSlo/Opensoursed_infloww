@@ -7,7 +7,8 @@ import { useRouter } from "next/navigation";
 
 import { perRelay } from "@/lib/cellMap";
 import { relay } from "@/lib/relay";
-import { mergeGrants, mergeKeyStatus } from "@/lib/relayParts";
+import { mergeGrants, mergeKeyStatus, type Merged } from "@/lib/relayParts";
+import { MissingCells } from "@/components/ui/MissingCells";
 import { AgencyKeysForm } from "@/components/setup/AgencyKeysForm";
 import { AgencyKeyBadges } from "@/components/setup/AgencyKeyBadges";
 import { useUser } from "@/contexts/UserContext";
@@ -54,7 +55,7 @@ export default function AdminUsersPage() {
 
 function ManageUsers({ meId }: { meId: string }) {
   const [state, dispatch] = useReducer(manageReducer, initialManageState);
-  const { rows, keyStatus, liveOnly, error, open, refreshing } = state;
+  const { rows, keyStatus, missing, liveOnly, error, open, refreshing } = state;
   const seqRef = useRef(0);
 
   const refresh = useCallback(async () => {
@@ -64,7 +65,7 @@ function ManageUsers({ meId }: { meId: string }) {
     const [users, roster] = await Promise.allSettled([
       relay.get<AdminUserRow[]>("/admin/users"),
       perRelay((cellId) => relay.get<{ agencies: AgencyKeyStatus[] }>("/admin/users/llm-key-status", { cellId }))
-        .then((parts) => mergeKeyStatus(parts).value),
+        .then((parts) => mergeKeyStatus(parts)),
     ]);
     dispatch({ type: "refreshSettled", seq, users, roster });
   }, []);
@@ -77,6 +78,7 @@ function ManageUsers({ meId }: { meId: string }) {
 
   return (
     <main className="max-w-3xl mx-auto p-6 space-y-6">
+      <MissingCells cells={missing} />
       <header className="flex items-center justify-between">
         <h1 className="text-2xl font-semibold">Users</h1>
         <button
@@ -193,7 +195,8 @@ function ManageUsers({ meId }: { meId: string }) {
 }
 
 function GrantForm({ user, onChanged }: { user: AdminUserRow; onChanged: () => void }) {
-  const [overview, setOverview] = useState<GrantOverview | null>(null);
+  const [merged, setOverview] = useState<Merged<GrantOverview> | null>(null);
+  const overview = merged?.value ?? null;
   const [adminPassword, setAdminPassword] = useState("");
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -204,7 +207,7 @@ function GrantForm({ user, onChanged }: { user: AdminUserRow; onChanged: () => v
       const parts = await perRelay((cellId) => relay.get<GrantOverview>(
         `/admin/users/${encodeURIComponent(user.id)}/accounts`, { cellId },
       ));
-      setOverview(mergeGrants(parts).value);
+      setOverview(mergeGrants(parts));
     } catch (err) {
       setError(errText(err));
     }
@@ -250,6 +253,7 @@ function GrantForm({ user, onChanged }: { user: AdminUserRow; onChanged: () => v
       </p>
       <AdminPasswordField value={adminPassword} onChange={setAdminPassword} />
       {error && <div className="text-sm text-err" role="alert">{error}</div>}
+      {merged && <MissingCells cells={merged.missing} />}
       {overview === null ? (
         <TableSkeleton rows={4} />
       ) : (

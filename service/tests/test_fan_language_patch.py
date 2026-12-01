@@ -4,6 +4,10 @@ import _harness  # noqa: F401 — MUST be first
 _harness.bootstrap()
 
 import os  # noqa: E402
+import tempfile  # noqa: E402
+from pathlib import Path  # noqa: E402
+
+import accounts  # noqa: E402
 
 os.environ["ALLOW_ANONYMOUS_ADMIN"] = "1"
 
@@ -13,6 +17,7 @@ from db.models import Account, Fan  # noqa: E402
 
 
 async def _seed(aid: str, fan: int):
+    accounts.save_meta(aid, {"id": aid})
     async with get_session() as s:
         if await s.get(Account, aid) is None:
             s.add(Account(id=aid))
@@ -57,8 +62,11 @@ async def case_clear_override():
 
 
 if __name__ == "__main__":
-    _harness.run(
-        case_patch_sets_manual_source,
-        case_patch_normalizes_and_rejects_junk,
-        case_clear_override,
-    )
+    with tempfile.TemporaryDirectory() as registry:
+        accounts.SESSIONS_DIR = Path(registry)
+        accounts.ACCOUNTS_DIR = accounts.SESSIONS_DIR / "accounts"
+        _harness.run(
+            case_patch_sets_manual_source,
+            case_patch_normalizes_and_rejects_junk,
+            case_clear_override,
+        )

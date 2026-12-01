@@ -1,6 +1,12 @@
+import { keptPrincipalKey } from "./principalKey";
+
 export type InboxGroupPicks = Readonly<Record<string, number>>;
 
-export const inboxGroupStorageKey = (employeeKey: string) => `chatterly:inboxGroup:${employeeKey}`;
+const STORAGE_PREFIX = "chatterly:inboxGroup:";
+
+export const inboxGroupStorageKey = (employeeKey: string) => STORAGE_PREFIX + employeeKey;
+
+export const isResolvedInboxGroupKey = keptPrincipalKey(STORAGE_PREFIX);
 
 const isGroup = (n: unknown): n is number => Number.isInteger(n) && (n as number) >= 1;
 

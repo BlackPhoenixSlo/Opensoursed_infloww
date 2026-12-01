@@ -70,7 +70,10 @@ def check_plan(plan, required) -> list[str]:
         errors.append(f"{len(tracer_pages)} tracer pages; at most {MAX_TRACER_PAGES}")
     if not any(e.get("tracer") and e.get("kind") == "state" for e in by_id.values()):
         errors.append("no tracer State")
-    if required:
+    if required is not None:
+        for kind in ("routes", "states"):
+            if not required.get(kind):
+                errors.append(f"no required {kind} configured")
         page_urls = {e.get("url") for e in by_id.values() if e.get("kind") == "page"}
         for route in required.get("routes", ()):
             if route not in page_urls:

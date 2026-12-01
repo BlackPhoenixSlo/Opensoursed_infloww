@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import logging
 import os
 import shutil
 import threading
@@ -16,6 +17,7 @@ ACTIVE_FILE = SESSIONS_DIR / "active.json"
 MIGRATED_MARKER = SESSIONS_DIR / ".migrated"
 _CELLS = bool(os.environ.get("OI_CELL_MAP"))
 
+log = logging.getLogger("of-relay.accounts")
 _lock = threading.Lock()
 
 _COLORS = ["#7C5CFF", "#22C55E", "#F59E0B", "#EF4444", "#06B6D4",
@@ -36,7 +38,7 @@ class NotAnAccountId(ValueError):
     pass
 
 
-def account_dir(account_id: str) -> Path:
+def _validate_account_id(account_id: str) -> str:
     # An id is one dir NAME: NAME_MAX counts bytes; NUL/lone surrogate are legal in str, illegal in a filename.
     aid = str(account_id)
     try:
@@ -46,7 +48,11 @@ def account_dir(account_id: str) -> Path:
     if (raw is None or len(raw) > 255 or b"\x00" in raw
             or aid in ("", ".", "..") or "/" in aid or "\\" in aid):
         raise NotAnAccountId(f"not an account id: {aid[:40]!r}")
-    return ACCOUNTS_DIR / aid
+    return aid
+
+
+def account_dir(account_id: str) -> Path:
+    return ACCOUNTS_DIR / _validate_account_id(account_id)
 
 
 def _account_path(account_id: str, *parts: str) -> Path | None:
@@ -287,20 +293,18 @@ def get_platform(account_id: str) -> str:
     return meta.get("platform") or "onlyfans"
 
 
-class PlatformCollision(Exception):
+class AccountConflict(Exception):
     pass
 
 
-class PurgePending(PlatformCollision):
+class PlatformCollision(AccountConflict):
     pass
 
 
 def ensure_platform(account_id: str, key: str) -> None:
     import platforms
     from db import account_purge
-    if account_purge.pending(account_id):
-        raise PurgePending(f"account {account_id} was just removed and its data is still being cleared; "
-                           "add it again in a few minutes")
+    account_purge.check_write(account_id, require_registered=False)
     wanted = platforms.require(key)
     meta = load_meta(account_id)
     meta_platform = platforms.get(meta.get("platform")) if meta is not None else None
@@ -335,6 +339,64 @@ def delete_account(account_id: str) -> bool:
             _write_active_unlocked(None)
         return True
 
+
+
+def session_live(meta: dict, off: set[str], dead: dict) -> bool:
+    from db import account_purge
+
+    aid = meta["id"]
+    return (
+        bool(meta.get("has_session"))
+        and aid not in off and aid not in dead and not account_purge.pending(aid)
+    )
+
+
+def in_reports(meta: dict, off: set[str], dead: dict) -> bool:
+    return meta.get("role") != ROLE_WATCHER and session_live(meta, off, dead)
+
+
+def remove_pending_session(account_id: str) -> None:
+    if not delete_account(account_id) and account_dir(account_id).exists():
+        raise OSError(f"could not remove Creator {account_id}")
+
+
+def _clear_creator_files(account_id: str) -> None:
+    account_id = _validate_account_id(account_id)
+    import proxies
+    import vault_stills
+
+    proxies.unbind_all_for_account(account_id)
+    for root in (vault_stills.THUMB_DIR, vault_stills.POSTER_DIR, vault_stills.IMAGE_DIR):
+        folder = root / account_id
+        if folder.exists():
+            shutil.rmtree(folder)
+
+
+async def clear_creator_files(account_id: str) -> None:
+    import asyncio
+
+    from bio_pages import files
+
+    await asyncio.to_thread(_clear_creator_files, account_id)
+    await files.discard_for_account(account_id)
+
+
+async def resume_removals(ids: list[str]) -> None:
+    import asyncio
+    from db import account_purge
+    from of_client import OFClient
+
+    for aid in ids:
+        for attempt in range(3):
+            try:
+                remove_pending_session(aid)
+                await clear_creator_files(aid)
+                await account_purge.purge_account(aid, final_sweep_delay=OFClient.SIGNED_WAIT_S + 1)
+                break
+            except Exception:
+                log.exception("account purge of %s failed (attempt %s)", aid, attempt + 1)
+                if attempt < 2:
+                    await asyncio.sleep(2 ** attempt)
 
 
 def _read_active_unlocked() -> str | None:

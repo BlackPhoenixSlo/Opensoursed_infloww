@@ -3,6 +3,7 @@ from __future__ import annotations
 import functools
 import json
 import logging
+from contextlib import asynccontextmanager
 from datetime import datetime
 from typing import Any
 
@@ -12,6 +13,7 @@ from sqlalchemy import func, select
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from db import account_purge
 from db.engine import get_session
 from db.models import (
     Account, Employee, Fan, FanProfile, Message, Transaction,
@@ -25,13 +27,21 @@ from of_coerce import json_list
 _NON_REVENUE_STATUSES = ("chargedback", "refunded", "failed")
 
 
-async def _ensure_account_row(s: AsyncSession, account_id: str) -> None:
-    stmt = (
-        sqlite_insert(Account)
-        .values(id=account_id, is_active_default=False)
-        .on_conflict_do_nothing(index_elements=["id"])
-    )
-    await s.execute(stmt)
+@asynccontextmanager
+async def _fan_stub_session(account_id: str, fan_id: int):
+    async with account_purge.write_guard(account_id), get_session() as s:
+        await s.execute(
+            sqlite_insert(Account)
+            .values(id=account_id, is_active_default=False)
+            .on_conflict_do_nothing(index_elements=["id"])
+        )
+        await s.execute(
+            sqlite_insert(Fan)
+            .values(account_id=account_id, fan_id=fan_id, source="onlyfans")
+            .on_conflict_do_nothing(index_elements=["account_id", "fan_id"])
+        )
+        yield s, await s.get(Fan, (account_id, fan_id))
+
 
 log = logging.getLogger("of-relay.fans")
 
@@ -376,18 +386,15 @@ async def get_fan(account_id: str, fan_id: int) -> dict[str, Any]:
     assert_account_owned(account_id)
     async with get_session() as s:
         f = await s.get(Fan, (account_id, fan_id))
-        if f is None:
-            # Two drawer opens race: ON CONFLICT lets the loser no-op instead of a duplicate-key 500
-            await _ensure_account_row(s, account_id)
-            await s.execute(
-                sqlite_insert(Fan)
-                .values(account_id=account_id, fan_id=fan_id, source="onlyfans")
-                .on_conflict_do_nothing(index_elements=["account_id", "fan_id"])
-            )
-            await s.commit()
-            f = await s.get(Fan, (account_id, fan_id))
-        row = _with_persona_claims(_row_to_dict(f), f)
-        prof = await s.get(FanProfile, (account_id, fan_id))
+        if f is not None:
+            return await _fan_with_profile(s, f)
+    async with _fan_stub_session(account_id, fan_id) as (s, f):
+        return await _fan_with_profile(s, f)
+
+
+async def _fan_with_profile(s: AsyncSession, f: Fan) -> dict[str, Any]:
+    row = _with_persona_claims(_row_to_dict(f), f)
+    prof = await s.get(FanProfile, (f.account_id, f.fan_id))
     row["profile"] = _profile_block(prof, f.lifetime_spend_cents or 0)
     return row
 
@@ -538,26 +545,29 @@ async def update_fan(
     payload = body.model_dump(exclude_unset=True)
     async with get_session() as s:
         f = await s.get(Fan, (account_id, fan_id))
-        if f is None:
-            await _ensure_account_row(s, account_id)
-            f = Fan(account_id=account_id, fan_id=fan_id, source="onlyfans")
-            s.add(f)
-        for k, v in payload.items():
-            if k == "tags":
-                f.tags = json.dumps(v or [])
-            elif k == "family_names":
-                f.family_names = json.dumps(v or {})
-            elif k == "communication_style":
-                f.communication_style = json.dumps(v or {})
-            elif k == "pets":
-                f.pets = json.dumps(v or [])
-            # Operator-set language is authoritative: mark manual so gen_info never overwrites it
-            elif k == "language":
-                f.language = v or None
-                f.language_source = "manual" if v else None
-            else:
-                setattr(f, k, v)
-        f.updated_at = datetime.utcnow()
-        await s.commit()
-        await s.refresh(f)
-        return _with_persona_claims(_row_to_dict(f), f)
+        if f is not None:
+            return await _apply_fan_update(s, f, payload)
+    async with _fan_stub_session(account_id, fan_id) as (s, f):
+        return await _apply_fan_update(s, f, payload)
+
+
+async def _apply_fan_update(s: AsyncSession, f: Fan, payload: dict[str, Any]) -> dict[str, Any]:
+    for k, v in payload.items():
+        if k == "tags":
+            f.tags = json.dumps(v or [])
+        elif k == "family_names":
+            f.family_names = json.dumps(v or {})
+        elif k == "communication_style":
+            f.communication_style = json.dumps(v or {})
+        elif k == "pets":
+            f.pets = json.dumps(v or [])
+        # Operator-set language is authoritative: mark manual so gen_info never overwrites it
+        elif k == "language":
+            f.language = v or None
+            f.language_source = "manual" if v else None
+        else:
+            setattr(f, k, v)
+    f.updated_at = datetime.utcnow()
+    await s.commit()
+    await s.refresh(f)
+    return _with_persona_claims(_row_to_dict(f), f)

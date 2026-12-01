@@ -38,6 +38,18 @@ describe("InflowwPageHeader", () => {
     expect(screen.getByRole("button", { name: "New" })).toBeInTheDocument();
   });
 
+  it("extraRow moves the extra slot to its own full-width last row below sm only", () => {
+    const { unmount } = render(<InflowwPageHeader title="Scripts" extra={<span>pick</span>} extraRow actions={<button type="button">New</button>} />);
+    const slot = screen.getByText("pick").parentElement!;
+    expect(slot).toHaveClass("max-sm:order-last", "max-sm:w-full");
+    expect(screen.getByRole("banner")).toHaveClass("max-sm:flex-wrap");
+    expect(slot.parentElement).toHaveClass("max-sm:contents");
+    unmount();
+    render(<InflowwPageHeader title="Scripts" extra={<span>pick</span>} />);
+    expect(screen.getByText("pick").parentElement).not.toHaveClass("max-sm:contents");
+    expect(screen.getByRole("banner")).not.toHaveClass("max-sm:flex-wrap");
+  });
+
   it("is the 48px bar with the L1 rule", () => {
     render(<InflowwPageHeader title="Scripts" />);
     const bar = screen.getByRole("banner");
@@ -855,6 +867,43 @@ describe("IfCreatorSelect + useCreatorParam", () => {
     renderWithProviders(<Harness accounts={[]} />);
     expect(screen.getByTestId("body")).toHaveTextContent("none");
     expect(screen.getByRole("combobox", { name: "Creator" })).toHaveTextContent("No creators");
+  });
+
+  const THREE: AccountMeta[] = [...ACCOUNTS, { ...ACCOUNTS[0], id: "acc3", nickname: "Cleo" }];
+  it.each<{ counts?: Record<string, number>; lines: (string | null)[] }>([
+    { counts: { acc1: 0, acc2: 1, acc3: 7 }, lines: ["0 scripts", "1 script", "7 scripts"] },
+    { counts: { acc1: 2, acc3: 1 }, lines: ["2 scripts", null, "1 script"] },
+    { counts: undefined, lines: [null, null, null] },
+  ])("counts $counts give each menu row its line, never the trigger", async ({ counts, lines }) => {
+    renderWithProviders(<IfCreatorSelect accounts={THREE} value="acc1" onChange={() => {}} counts={counts} />);
+    const trigger = screen.getByRole("combobox", { name: "Creator" });
+    expect(trigger).not.toHaveTextContent(/script/);
+    await userEvent.click(trigger);
+    const opts = within(screen.getByRole("listbox", { name: "Creator" })).getAllByRole("option");
+    expect(opts.map((o) => o.textContent?.match(/\d+ scripts?$/)?.[0] ?? null)).toEqual(lines);
+    expect(trigger).not.toHaveTextContent(/script/);
+  });
+
+  it("keeps the active option scrolled into view on open and on arrow moves", async () => {
+    const seen: string[] = [];
+    const orig = Element.prototype.scrollIntoView;
+    Element.prototype.scrollIntoView = function (this: Element) { seen.push(this.textContent ?? ""); };
+    try {
+      renderWithProviders(<IfCreatorSelect accounts={THREE} value="acc2" onChange={() => {}} />);
+      const trigger = screen.getByRole("combobox", { name: "Creator" });
+      await userEvent.click(trigger);
+      expect(seen.at(-1)).toMatch(/Bea/);
+      fireEvent.keyDown(trigger, { key: "ArrowDown" });
+      expect(seen.at(-1)).toMatch(/Cleo/);
+    } finally {
+      Element.prototype.scrollIntoView = orig;
+    }
+  });
+
+  it.each([["Extra", "Extra"], [undefined, null]])("allTitle %s titles the All option", async (allTitle, want) => {
+    renderWithProviders(<IfCreatorSelect accounts={ACCOUNTS} value={null} onChange={() => {}} onAll={() => {}} allTitle={allTitle} />);
+    await userEvent.click(screen.getByRole("combobox", { name: "Creator" }));
+    expect(screen.getByRole("option", { name: "All creators" }).getAttribute("title")).toBe(want);
   });
 });
 

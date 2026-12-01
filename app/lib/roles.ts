@@ -26,8 +26,11 @@ const BUILT_INS: PermissionRole[] = [
     ]),
   },
   {
-    id: "chatter", name: "Chatter", description: "", scope: "self",
-    permissions: { ...only(["/", ...CHATTING]), ...Object.fromEntries(REVENUE_CARD_KEYS.map((k) => [k, false])) },
+    id: "chatter", name: "Chatter", description: "", scope: "team",
+    permissions: {
+      ...only(["/", ...CHATTING, "/analytics/employee-reports"]), ...Object.fromEntries(REVENUE_CARD_KEYS.map((k) => [k, false])),
+      "/analytics/employee-reports#reassign-sales": false,
+    },
   },
   {
     id: "creator", name: "Creator", description: "", scope: "self",

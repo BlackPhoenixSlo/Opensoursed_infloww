@@ -39,6 +39,7 @@ UNKNOWN = {"platform": "myspace"}
 UNKNOWN_AID = "acc_unknown"
 
 accounts.get_account = lambda aid: {"id": aid} if aid == AID else None
+accounts.is_account = lambda aid: aid == AID
 
 
 async def _owner() -> None:

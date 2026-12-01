@@ -92,7 +92,7 @@ def test_bad_p95_keeps_the_row_and_its_verdict(bad, tmp_path, monkeypatch):
     h = nt.all_history()
     assert [(n, [r["verdict"] for r in rows]) for n, rows in h] == [
         ("20261102T000000Z-nightly-bbbb", ["FAIL"]), ("20261101T000000Z-nightly-aaaa", ["OK"])]
-    assert nt.heavy_plan({"a": 600.0}, h, 0, {})["carry"] == {"a": "FAIL"}
+    assert nt.heavy_plan({"a": 600.0}, h, 0, set()).carry == {"a": "FAIL"}
     name, rows = nt._prev(tmp_path / "20261103T000000Z-nightly-cccc", False, ["all"])
     c = nt.changes([_row("all", "a", "OK", p95={"GET /x": 150})], rows)
     assert (name, c["newly_green"], c["p95"]) == ("20261102T000000Z-nightly-bbbb", ["all a"], [])
@@ -160,6 +160,8 @@ def test_map_tried_keeps_valid_rows_beside_a_corrupt_one(tmp_path):
     (tmp_path / "summary.json").write_text(json.dumps({"phase_names": ["map"], "rows": [
         _row("map", "a", "OK"), _row("map", 17, "OK"), _row("map", "b", "SKIP", cut=nt.CUT_MAP_BUDGET)]}))
     (tmp_path / "map_result.json").write_text(json.dumps({"mapped": [], "tried": ["z"]}))
+    assert nt._map_tried(tmp_path) == ["z"]
+    (tmp_path / "map_result.json").unlink()
     assert nt._map_tried(tmp_path) == ["a"]
 
 
@@ -226,7 +228,7 @@ ORDER_PREV = {"name": "N", "sha": "s", "rows": [_row("all", "b", "SKIP", cut=nt.
     ([], _hist([("b", "OK")], [("c", "OK")]), ["c", "b", "a", "d", "e", "f"]),
 ])
 def test_all_order_front_group_oldest_last_attempt_first(late, history, want):
-    assert nt.all_order(["a", "b", "c", "d", "e", "f"], ORDER_PREV, late, history) == want
+    assert nt.all_order(["a", "b", "c", "d", "e", "f"], nt.wall_cut_names(ORDER_PREV).union(late), history) == want
 
 
 def test_all_order_beyond_the_lookback_counts_as_never_run(tmp_path, monkeypatch):
@@ -236,7 +238,7 @@ def test_all_order_beyond_the_lookback_counts_as_never_run(tmp_path, monkeypatch
                             else []}, True) for i in range(nt.PREV_LOOKBACK + 1)])
     h = nt.all_history()
     assert len(h) == nt.PREV_LOOKBACK and nt.result_ages(h) == {"d": nt.PREV_LOOKBACK}
-    assert nt.all_order(["a", "b", "c", "d"], None, ["a", "b", "c", "d"], h) == ["a", "b", "c", "d"]
+    assert nt.all_order(["a", "b", "c", "d"], {"a", "b", "c", "d"}, h) == ["a", "b", "c", "d"]
 
 
 @pytest.mark.parametrize("names,room,nights,infra", [(list("abcde"), 2, 14, ""), (list("abcdefghij"), 3, 21, ""),
@@ -245,7 +247,7 @@ def test_all_order_wall_never_starves_a_name(names, room, nights, infra):
     history, got, tried = [], {n: [] for n in names}, {n: [] for n in names}
     for night in range(nights):
         prev = {"name": f"n{night}", "sha": "s", "rows": history[0][1]} if history else None
-        order = nt.all_order(names, prev, nt.overdue(names, history), history)
+        order = nt.all_order(names, nt.wall_cut_names(prev).union(nt.overdue(names, history)), history)
         rows = [_row("all", n, "INFRA" if n in infra else "OK") if i < room
                 else _row("all", n, "SKIP", cut=nt.CUT_NOT_RUN) for i, n in enumerate(order)]
         for r in rows:

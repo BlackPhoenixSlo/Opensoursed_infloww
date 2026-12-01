@@ -10,6 +10,7 @@ import { useRoster } from "@/hooks/useRoster";
 import { useSplitInboxes } from "@/hooks/useSplitInbox";
 import type { FanId } from "@/lib/fanId";
 import { MP } from "@/lib/messagesPro";
+import { CellWriteError, creatorList } from "@/lib/cellWrites";
 import { RelayError } from "@/lib/relay";
 import { cn } from "@/lib/utils";
 import { useInflowwPalette } from "./InflowwPalette";
@@ -92,6 +93,8 @@ function SplitInboxForm({
   fans: SplitInboxFan[];
 }) {
   const [form, dispatch] = useReducer(splitInboxFormReducer, initialForm);
+  const accounts = usePlatformAccounts();
+  const nameOf = (id: string) => accounts.find((a) => a.id === id)?.nickname || id;
   const { rows: roster } = useRoster({ includeDisabled: false });
   const accountIds = useMemo(() => [...stored.keys()], [stored]);
   const chatters = useMemo(() => scopeChatters(roster, accountIds), [roster, accountIds]);
@@ -159,7 +162,11 @@ function SplitInboxForm({
         />
       )}
       {save.isError && (
-        <p role="alert" className="mt-3 text-sm text-err">{save.error.message}</p>
+        <p role="alert" className="mt-3 text-sm text-err">
+          {save.error instanceof CellWriteError
+            ? `Not saved for ${save.error.failed.map((r) => creatorList(r.accounts, nameOf, r.cell)).join(", ")}: their Cell did not answer. The other models were saved.`
+            : save.error.message}
+        </p>
       )}
       <div className="mt-5 flex justify-end gap-2">
         <Dialog.Close asChild>

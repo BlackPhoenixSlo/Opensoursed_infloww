@@ -4,7 +4,7 @@
 import { EmptyState } from "@/components/ui/infloww";
 import { ExtraTag } from "@/components/ui/primitives";
 import { EXTRA_LABEL } from "@/lib/openinflowwwwExtras";
-import type { AccountMeta, ProxyMeta } from "@/lib/relay";
+import { cellRowKey, type CellAccount, type CellProxy } from "./proxyApi";
 import { cn } from "@/lib/utils";
 import { SkeletonRows } from "@/components/ui/Skeleton";
 
@@ -19,29 +19,29 @@ export const EMPTY_TEXT = "text-[#595959] [html[data-theme=light]_&]:text-black/
 
 export type TestResult = { ok: boolean; ip?: string | null; geo?: string | null; error?: string | null };
 
-function boundProxy(proxies: ProxyMeta[], accountId: string): ProxyMeta | undefined {
-  return proxies.find((p) =>
+function boundProxy(proxies: CellProxy[], { id, cell }: CellAccount): CellProxy | undefined {
+  return proxies.find((p) => p.cell === cell &&
     (p.assigned_accounts && p.assigned_accounts.length > 0
-      ? p.assigned_accounts.some((a) => a.id === accountId)
-      : p.assigned_account?.id === accountId),
+      ? p.assigned_accounts.some((a) => a.id === id)
+      : p.assigned_account?.id === id),
   );
 }
 
-function egressOf(proxy: ProxyMeta, test?: TestResult): { ip: string | null; note: string } {
+function egressOf(proxy: CellProxy, test?: TestResult): { ip: string | null; note: string } {
   if (test) return test.ok ? { ip: test.ip ?? null, note: "" } : { ip: null, note: test.error || "test failed" };
   return proxy.verified_ip ? { ip: proxy.verified_ip, note: "" } : { ip: null, note: "unverified — run Test" };
 }
 
 export default function CreatorEgressTable({
-  proxies, accounts, loading, unavailable, onTest, testResultFor, testingLabel,
+  proxies, accounts, loading, unavailable, onTest, testResultFor, testingKey,
 }: {
-  proxies: ProxyMeta[];
-  accounts: AccountMeta[];
+  proxies: CellProxy[];
+  accounts: CellAccount[];
   loading: boolean;
   unavailable: boolean;
-  onTest: (label: string) => void;
-  testResultFor: (label: string) => TestResult | undefined;
-  testingLabel: string | null;
+  onTest: (proxy: CellProxy) => void;
+  testResultFor: (proxy: CellProxy) => TestResult | undefined;
+  testingKey: string | null;
 }) {
   return (
     <section className="mx-4 md:mx-10 mb-10" title={EXTRA_LABEL}>
@@ -62,11 +62,11 @@ export default function CreatorEgressTable({
           </thead>
           <tbody>
             {accounts.map((a) => {
-              const p = boundProxy(proxies, a.id);
-              const egress = p ? egressOf(p, testResultFor(p.label)) : null;
-              const testing = !!p && testingLabel === p.label;
+              const p = boundProxy(proxies, a);
+              const egress = p ? egressOf(p, testResultFor(p)) : null;
+              const testing = !!p && testingKey === cellRowKey(p.cell, p.label);
               return (
-                <tr key={a.id} className={PROXY_TABLE.row}>
+                <tr key={cellRowKey(a.cell, a.id)} className={PROXY_TABLE.row}>
                   <td className="p-4">{a.nickname || a.id}</td>
                   <td className="p-4 font-mono text-xs">{a.id}</td>
                   <td className="p-4">
@@ -96,7 +96,7 @@ export default function CreatorEgressTable({
                       className="h-8 px-[15px] text-sm text-accent whitespace-nowrap disabled:opacity-50 disabled:cursor-not-allowed"
                       disabled={!p || testing}
                       title={p ? `Test proxy ${p.label}` : "No custom proxy to test: this Creator leaves from the relay's own IP"}
-                      onClick={() => p && onTest(p.label)}
+                      onClick={() => p && onTest(p)}
                     >
                       {testing ? "Testing…" : "Test"}
                     </button>

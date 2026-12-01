@@ -37,6 +37,7 @@ import { perfPaintOnce } from "@/lib/perfLog";
 import { patchQueryData } from "@/lib/cacheWrite";
 import { errText } from "@/lib/errText";
 
+import { useDetectedFanLanguage } from "./useDetectedFanLanguage";
 import { MessageList, newestReadPointer } from "./MessageList";
 import { Composer, type ComposerApi } from "./Composer";
 import { FanDrawer } from "./FanDrawer";
@@ -109,7 +110,6 @@ export function ChatSurface({
   const [quoted, setQuoted] = useState<QuotedReply | null>(null);
   const [searchOpen, setSearchOpen] = useState(false);
   const [pinnedOpen, setPinnedOpen] = useState(false);
-  const [detectedLanguage, setDetectedLanguage] = useState<string | null>(null);
   const composerApiRef = useRef<ComposerApi | null>(null);
   const threadRef = useRef<HTMLDivElement>(null);
   useSwipe(threadRef, {
@@ -386,6 +386,7 @@ export function ChatSurface({
   }, [handle.data, scheduledQ.data, ownerUserId]);
 
   const lastReal = handle.data?.[handle.data.length - 1];
+  const { detectedLanguage, translations } = useDetectedFanLanguage(mergedMessages, ownerUserId, accountId, fanId);
   const fanSpokeLastAt = lastReal && ownerUserId != null && !sameUserId(lastReal.fromUser?.id, ownerUserId)
     ? lastReal.createdAt ?? null
     : null;
@@ -519,7 +520,7 @@ export function ChatSurface({
         currentEmployeeName={currentEmployee?.display_name ?? null}
         fanAvatar={proxyImage(chat.withUser.avatar || profile?.avatar || null, accountId) || null}
         creatorAvatar={proxyImage(meQ.data?.avatar ?? null, accountId) || null}
-        onFanLanguage={setDetectedLanguage}
+        translations={translations}
       />
 
       {unsend.dialog}

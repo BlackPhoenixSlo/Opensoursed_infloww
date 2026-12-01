@@ -35,6 +35,10 @@
     "class": "dynamic",
     "why": "path from SURFACES; ?account_id names the Creator"
   },
+  "components/setup/AddProxyModal.tsx post /admin/proxies/bulk": {
+    "class": "ctx",
+    "why": "proxyTarget() requires a Creator or Cell in Cell mode; this call only runs with Cells off"
+  },
   "components/setup/FanslyPasteSessionCard.tsx post /admin/session/fansly": {
     "class": "feature", "feature": "Connect a Creator (sessions)",
     "why": "a new Creator has no Cell yet (tickets 131, 141)"
@@ -59,9 +63,61 @@
     "class": "feature", "feature": "Proxies",
     "why": "fanin write: the proxy sits in one Relay's proxies.json"
   },
+  "components/setup/ProxiesTable.tsx post /admin/proxies": {
+    "class": "ctx",
+    "why": "proxyTarget() requires a Creator or Cell in Cell mode; this call only runs with Cells off"
+  },
+  "components/setup/ProxiesTable.tsx post /admin/proxies/1/test": {
+    "class": "ctx",
+    "why": "Tests use the stored proxy Cell; the add-and-test flow only runs with Cells off"
+  },
+  "components/setup/ProxiesTable.tsx post /admin/proxies/1/unbind": {
+    "class": "ctx",
+    "why": "proxyTarget(accountId) routes to the Creator's Cell"
+  },
+  "components/setup/ProxiesTable.tsx post /admin/proxies/assign": {
+    "class": "ctx",
+    "why": "proxyTarget(accountId) routes to the Creator's Cell"
+  },
+  "components/setup/creatorFlow.tsx post /admin/proxies/1/test": {
+    "class": "ctx",
+    "why": "proxyTarget() requires a Creator or Cell in Cell mode; this call only runs with Cells off"
+  },
   "components/setup/linkedProxyRun.ts delete /admin/proxies/1": {
     "class": "feature", "feature": "Proxies",
     "why": "fanin write: the proxy sits in one Relay's proxies.json"
+  },
+  "components/setup/linkedProxyRun.ts get /admin/proxies": {
+    "class": "ctx",
+    "why": "proxyTarget(accountId) routes to the Creator's Cell"
+  },
+  "components/setup/linkedProxyRun.ts post /admin/proxies": {
+    "class": "ctx",
+    "why": "proxyTarget(accountId) routes to the Creator's Cell"
+  },
+  "components/setup/linkedProxyRun.ts post /admin/proxies/1/test": {
+    "class": "ctx",
+    "why": "proxyTarget(accountId) routes to the Creator's Cell"
+  },
+  "components/setup/proxyApi.ts get /admin/proxies": {
+    "class": "cross",
+    "why": "readProxies uses eachCell in Cell mode and one relay with Cells off; attachDefaultProxy routes via proxyTarget(accountId)"
+  },
+  "components/setup/proxyApi.ts post /admin/proxies/1/unbind": {
+    "class": "ctx",
+    "why": "proxyTarget(accountId) routes to the Creator's Cell"
+  },
+  "components/setup/proxyApi.ts post /admin/proxies/assign": {
+    "class": "ctx",
+    "why": "proxyTarget(accountId) routes to the Creator's Cell"
+  },
+  "components/setup/proxyApi.ts post /admin/proxy-pool/assign": {
+    "class": "ctx",
+    "why": "proxyTarget(accountId) routes to the Creator's Cell"
+  },
+  "components/setup/proxyApi.ts post /admin/proxy-pool/unbind": {
+    "class": "ctx",
+    "why": "proxyTarget(accountId) routes to the Creator's Cell"
   },
   "components/ultra/useUltraPlan.ts post /admin/ultra/plans/1/1": {
     "class": "dynamic",
@@ -78,6 +134,10 @@
   "hooks/useRecentChatsLocal.ts get /admin/chats/recent?limit=1": {
     "class": "cross",
     "why": "account_id optional: all Creators when absent"
+  },
+  "hooks/useRosterCounts.ts get /admin/accounts/roster-counts": {
+    "class": "cross",
+    "why": "Cell mode reads per Creator Cell via perCreatorCell; Cells off uses one relay"
   },
   "hooks/useSavedReplies.ts get /admin/saved-replies/overview": {
     "class": "cross",
@@ -147,31 +207,7 @@
     "class": "ctx",
     "why": "gif helpers: GifPicker / chat mirror pass { accountId }"
   },
-  "lib/s4s.ts delete /admin/s4s/blocks/1": {
-    "class": "cross",
-    "why": "S4S marketplace spans Creators and Agencies"
-  },
-  "lib/s4s.ts get /admin/s4s/discover?q=1 | /admin/s4s/discover": {
-    "class": "cross",
-    "why": "S4S marketplace spans Creators and Agencies"
-  },
-  "lib/s4s.ts get /admin/s4s/requests/proposal?from_account_id=1&to_profile_id=1": {
-    "class": "cross",
-    "why": "S4S marketplace spans Creators and Agencies"
-  },
-  "lib/s4s.ts post /admin/s4s/blocks": {
-    "class": "cross",
-    "why": "S4S marketplace spans Creators and Agencies"
-  },
-  "lib/s4s.ts post /admin/s4s/requests": {
-    "class": "cross",
-    "why": "S4S marketplace spans Creators and Agencies"
-  },
   "lib/s4s.ts post /admin/s4s/requests/1/1": {
-    "class": "cross",
-    "why": "S4S marketplace spans Creators and Agencies"
-  },
-  "lib/s4s.ts post /admin/s4s/slots/1/cancel": {
     "class": "cross",
     "why": "S4S marketplace spans Creators and Agencies"
   },

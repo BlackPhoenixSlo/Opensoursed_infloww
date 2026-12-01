@@ -4,9 +4,12 @@ import _harness  # noqa: F401 — MUST be first (binds temp DB before engine imp
 _harness.bootstrap()
 
 import asyncio  # noqa: E402
+import tempfile  # noqa: E402
+from pathlib import Path  # noqa: E402
 
 from sqlalchemy import select  # noqa: E402
 
+import accounts  # noqa: E402
 import event_transcoder  # noqa: E402
 import events  # noqa: E402
 import events_persist  # noqa: E402
@@ -369,4 +372,9 @@ async def case_provider_id_dedups_instead_of_failing():
     assert await _inbox(acct) == ["x"], "a re-delivery must be skipped, not duplicated"
 
 
-_harness.run()
+with tempfile.TemporaryDirectory() as registry:
+    accounts.SESSIONS_DIR = Path(registry)
+    accounts.ACCOUNTS_DIR = accounts.SESSIONS_DIR / "accounts"
+    for aid in (A, B, "5103", "5104", "5105"):
+        accounts.save_meta(aid, {"id": aid})
+    _harness.run()

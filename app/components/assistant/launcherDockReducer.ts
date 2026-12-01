@@ -62,6 +62,23 @@ export function launcherSpot(s: LauncherState): { left: number; top: number } {
   };
 }
 
+export const TAB_WIDTH = 24;
+export const DESK_OFFSET = 20;
+
+export interface Clearance {
+  bottom: number;
+  right: number;
+}
+
+export const DESK_CLEARANCE: Clearance = { bottom: DESK_OFFSET + SIZE + MARGIN, right: DESK_OFFSET + SIZE + MARGIN };
+
+export function launcherClearance(s: LauncherState): Clearance {
+  const { left, top } = launcherSpot({ ...s, drag: null });
+  const { edge, tucked } = s.dock;
+  const width = edge === "left" ? 0 : tucked ? TAB_WIDTH : left + SIZE / 2 > s.vw / 2 ? s.vw - left : 0;
+  return { bottom: s.vh - top + MARGIN, right: width && width + MARGIN };
+}
+
 export function launcherDockReducer(state: LauncherState, a: LauncherAction): LauncherState {
   switch (a.type) {
     case "load":

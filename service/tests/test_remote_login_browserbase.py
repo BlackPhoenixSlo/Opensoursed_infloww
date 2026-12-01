@@ -658,6 +658,71 @@ def case_api_proxy_choice():
         rl._jobs.clear()
 
 
+def case_api_relink_requires_account_grant():
+    from types import SimpleNamespace
+    from unittest.mock import patch
+    import accounts
+    import httpx
+    import remote_login_api
+
+    user = SimpleNamespace(id="u-me", account_ids=frozenset({"123456"}))
+    body = {"email": "a@b.c", "password": OF_PW, "backend": "browserbase", "proxy": "none"}
+    registry = _TMP / "relink"
+    for aid in ("123456", "654321"):
+        (registry / aid).mkdir(parents=True)
+    env = {"OI_CELL_ROLE": "data", "OI_ACCOUNTS": "onlyfans:123456,onlyfans:654321",
+           "OI_CELL_CONTROL_URL": "http://control.cells.test"}
+    for mode in ("", "test-placement"):
+        with patch.dict(os.environ, {**env, "OI_CELL_MAP": mode}), patch.object(auth, "get_request_user", return_value=user), \
+                patch.object(accounts, "ACCOUNTS_DIR", registry), \
+                patch.object(httpx, "post", return_value=httpx.Response(200, json={})) as reserve, \
+                patch.object(remote_login_api, "_require_playwright"), \
+                patch.object(rl, "start_login", return_value=_job()) as start:
+            r = client.post("/admin/login/remote/start", json={**body, "expected_account_id": "654321"})
+            assert r.status_code == 403, r.text
+            assert not reserve.called and not start.called
+            if mode:
+                r = client.post("/admin/login/remote/start", json=body, headers={"X-Account-Id": "654321"})
+                assert r.status_code == 403 and not reserve.called and not start.called
+            r = client.post("/admin/login/remote/start", json={**body, "expected_account_id": "123456"})
+            assert r.status_code == 200 and start.call_args.kwargs["expected_account_id"] == "123456", r.text
+            assert reserve.call_count == int(bool(mode))
+
+
+def _relink_header_without_grant(mode, existing):
+    from types import SimpleNamespace
+    from unittest.mock import patch
+    import accounts
+    import httpx
+    import remote_login_api
+
+    user = SimpleNamespace(id="u-me", account_ids=frozenset())
+    aid = "654322"
+    body = {"email": "a@b.c", "password": OF_PW, "backend": "browserbase", "proxy": "none"}
+    env = {"OI_CELL_MAP": mode, "OI_CELL_ROLE": "data", "OI_ACCOUNTS": f"onlyfans:{aid}",
+           "OI_CELL_CONTROL_URL": "http://control.cells.test"}
+    with patch.dict(os.environ, env), patch.object(auth, "get_request_user", return_value=user), \
+            patch.object(accounts, "is_account", return_value=existing) as lookup, \
+            patch.object(httpx, "post", return_value=httpx.Response(200, json={})) as reserve, \
+            patch.object(remote_login_api, "_require_playwright"), \
+            patch.object(rl, "start_login", return_value=_job()) as start:
+        response = client.post("/admin/login/remote/start", json=body, headers={"X-Account-Id": aid})
+        assert response.status_code == (403 if mode else 200), response.text
+        assert not lookup.called and not reserve.called
+        if mode:
+            assert not start.called
+        else:
+            assert start.call_args.kwargs["expected_account_id"] is None
+
+
+def case_cell_relink_requires_grant_without_local_directory():
+    _relink_header_without_grant("test-placement", False)
+
+
+def case_single_relay_ignores_account_header():
+    _relink_header_without_grant("", True)
+
+
 def case_api_gates():
     proxy_registry.upsert({"label": "hu-1", "host": "203.0.113.10", "port": 12323,
                            "username": "puser", "password": PROXY_PW})

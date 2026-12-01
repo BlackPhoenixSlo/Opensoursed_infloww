@@ -163,7 +163,7 @@ async def case_watchers_listed_apart_from_accounts() -> None:
         assert body["watchers"] == [{"id": watch, "nickname": f"Company {watch}", "name": None,
                                      "has_session": True, "role": "watcher",
                                      "session_dead_at": None, "session_dead_reason": None,
-                                     "is_active": True, "proxy_down": False}], body["watchers"]
+                                     "is_active": True, "in_reports": False, "proxy_down": False}], body["watchers"]
         saved_get, saved_is = account_registry.get_account, account_registry.is_watcher
         account_registry.get_account = lambda aid: {"id": aid} if aid in _ACCOUNTS or aid == watch else None
         account_registry.is_watcher = lambda aid: aid == watch

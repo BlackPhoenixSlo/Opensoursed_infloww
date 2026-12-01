@@ -5,6 +5,11 @@ export const OURS = {
     dropMarkAfter: "inset-shadow-[-2px_0_0]",
     pickerPlace: "left-0 mt-1 z-30",
     liveMark: "absolute -bottom-px -right-px size-1.5 rounded-full ring-1",
+    compactTab: "gap-0 px-1.5",
+    compactPick: "gap-1",
+    tightPlatform: "absolute bottom-0.5 left-0 flex",
+    tightOwe: "absolute top-0.5 -right-1",
+    compactClose: "-top-1 -right-1 size-3.5 ml-0 rounded-full text-[9px]",
   },
   FanTabs: {
     tabPick: "gap-2",

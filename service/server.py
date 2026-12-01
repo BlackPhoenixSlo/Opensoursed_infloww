@@ -19,6 +19,7 @@ import functools
 from contextvars import ContextVar
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
+import httpx
 from fastapi import Body, Depends, FastAPI, HTTPException, Query, Request
 from fastapi import Path as PathParam
 from fastapi.exception_handlers import http_exception_handler
@@ -40,6 +41,9 @@ if _CELL_BOOT:
         cell_mode.legacy_boot()
     else:
         cell_mode.boot_check()
+if os.environ.get("OI_SHADOW_COPY_AT"):
+    import twin_guard  # noqa: E402
+    twin_guard.boot_check()
 
 from isotime import parse_iso  # noqa: E402
 
@@ -68,6 +72,7 @@ from fansly_backend import APIError as FanslyAPIError  # noqa: E402
 from curl_cffi import requests as curl_requests  # noqa: E402  # proxy/network error types
 from requests.exceptions import RequestException  # noqa: E402
 
+from db import account_purge  # noqa: E402
 from db import init_db as db_init  # noqa: E402
 from db.repo import ensure_user_account_link, sync_from_disk as _sync_db_from_disk  # noqa: E402
 from events import (  # noqa: E402
@@ -352,6 +357,11 @@ async def _unknown_platform_key_handler(request, exc):  # noqa: ANN001
     return JSONResponse(status_code=501, content={"detail": exc.reason})
 
 
+@app.exception_handler(account_purge.AccountWriteConflict)
+async def _account_write_conflict_handler(request: Request, exc: account_purge.AccountWriteConflict):
+    return JSONResponse(status_code=409, content={"detail": str(exc)})
+
+
 @app.exception_handler(405)
 async def _leak_paths_never_answer_405(request, exc):  # noqa: ANN001
     if _leak_tracker_api.owns(request.url.path):
@@ -433,16 +443,22 @@ if _CELLS:
     app.include_router(restore_reconcile.router)
 if _LEGACY or (_CELLS and cell_mode.role() == "data"):
     import leak_cells  # noqa: E402
+    import public_links  # noqa: E402
     app.include_router(leak_cells.cell_router)
+    app.include_router(public_links.cell_router)
 if _CELLS and cell_mode.is_control():
     import agency_copy  # noqa: E402
     import cell_notices  # noqa: E402
     import creator_reservations  # noqa: E402
     import leak_cells  # noqa: E402
+    import public_links  # noqa: E402
     app.include_router(agency_copy.router)
     app.include_router(cell_notices.router)
     app.include_router(creator_reservations.router)
     app.include_router(leak_cells.router)
+    app.include_router(public_links.router)
+    import s4s_cells  # noqa: E402
+    app.include_router(s4s_cells.router)
     app.include_router(actor_token.router())
 app.include_router(_chatters_router)
 app.include_router(_chatters_admin_router)
@@ -745,11 +761,13 @@ def redact_share_secret(text: str) -> str:
 class _RedactShareSecret(logging.Filter):
     def filter(self, record: logging.LogRecord) -> bool:
         if isinstance(record.args, tuple):
-            record.args = tuple(redact_share_secret(a) if isinstance(a, str) else a for a in record.args)
+            record.args = tuple(redact_share_secret(str(a)) if isinstance(a, (str, httpx.URL)) else a
+                                for a in record.args)
         return True
 
 
 logging.getLogger("uvicorn.access").addFilter(_RedactShareSecret())
+logging.getLogger("httpx").addFilter(_RedactShareSecret())
 
 from request_log import RequestLog as _RequestLog  # noqa: E402
 app.add_middleware(_RequestLog, redact=redact_share_secret)
@@ -1263,7 +1281,10 @@ async def _start_event_pumps() -> None:
         import creator_reservations
         role = cell_mode.role()
         if role == "control":
+            import public_links
             creator_reservations.install(sync_database_url())
+            public_links.install(sync_database_url())
+            _spawn_bg(public_links.backfill_forever(), "public-link-backfill")
         log.info("Cells: agency copy %s triggers %s", role, agency_copy.install(sync_database_url(), role))
         if role == "control":
             import employees
@@ -1285,16 +1306,17 @@ async def _start_event_pumps() -> None:
                 _spawn_bg(creator_reservations.retry_activations(), "reservation-activation-retry")
                 import cell_notices
                 _spawn_bg(cell_notices.forward_forever(), "bell-notices-to-control")
+                import s4s_cells
+                _spawn_bg(s4s_cells.sync_forever(), "s4s-sync")
             else:
                 log.error("Cells: OI_CELL_CONTROL_URL unset: this data Cell never receives the Agency copy")
 
-    from db import account_purge
     try:
         purges = await account_purge.load_pending()
     except Exception:
         log.exception("pending Creator purges not loaded: removed Creators keep their rows until the next start")
     else:
-        _spawn_bg(account_purge.resume(purges), "account-purge-resume")
+        _spawn_bg(account_registry.resume_removals(purges), "account-purge-resume")
 
     import runtime_switches
     try:
@@ -1703,6 +1725,8 @@ def _sync_and_link_after_bootstrap(account_id: str) -> None:
     try:
         # Capped so a slow import can't hang the response; on timeout the coroutine still lands the link: ordering, not this wait, makes it correct.
         fut.result(timeout=10)
+    except account_purge.AccountWriteConflict:
+        raise
     except Exception:
         log.exception("bootstrap sync+link failed for account %s", account_id)
 

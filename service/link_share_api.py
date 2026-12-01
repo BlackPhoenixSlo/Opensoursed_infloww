@@ -6,7 +6,7 @@ import secrets
 from datetime import datetime, timedelta
 from typing import Any
 
-from fastapi import APIRouter, Body, HTTPException, Query, Response
+from fastapi import APIRouter, Body, HTTPException, Query, Request, Response
 from pydantic import BaseModel, Field
 from sqlalchemy import func, select
 
@@ -16,6 +16,7 @@ from db.engine import get_session
 from db.models import LinkShare
 from isotime import iso_z
 from of_promos import safe_int
+import public_links
 
 log = logging.getLogger("of-relay.link_share_api")
 
@@ -138,16 +139,25 @@ async def create_link_share(body: _CreateBody = Body(...)) -> dict[str, Any]:
     if live >= MAX_ACTIVE:
         raise HTTPException(422, f"At most {MAX_ACTIVE} share links at a time. Delete one first")
     actor = current_actor()
-    async with get_session() as s:
-        row = LinkShare(
-            secret=secrets.token_urlsafe(24), account_id=body.account_id, kind=body.kind, name=name,
-            of_ids_json=json.dumps(ids), include_earnings=body.include_earnings,
-            rows_json=json.dumps([None] * len(ids)), snapshot_at=None,
-            created_by=actor.id if actor is not None else None,
-            created_at=now, expires_at=now + TTL)
-        s.add(row)
-        await s.flush()
-        out = _out(row, now)
+    secret = secrets.token_urlsafe(24)
+    try:
+        await public_links.claim("share", public_links.share_key(secret), body.account_id)
+    except public_links.Taken:
+        raise HTTPException(409, "Could not make a share link. Try again") from None
+    try:
+        async with get_session() as s:
+            row = LinkShare(
+                secret=secret, account_id=body.account_id, kind=body.kind, name=name,
+                of_ids_json=json.dumps(ids), include_earnings=body.include_earnings,
+                rows_json=json.dumps([None] * len(ids)), snapshot_at=None,
+                created_by=actor.id if actor is not None else None,
+                created_at=now, expires_at=now + TTL)
+            s.add(row)
+            await s.flush()
+            out = _out(row, now)
+    except Exception:
+        await public_links.release("share", public_links.share_key(secret), body.account_id)
+        raise
     log.info("link share created account=%s kind=%s id=%s links=%s earnings=%s", body.account_id, body.kind,
              out["id"], len(ids), body.include_earnings)
     return out
@@ -163,6 +173,8 @@ async def revoke_link_share(share_id: int, account_id: str = Query(...)) -> dict
         if row is None or row.account_id != account_id or row.revoked_at is not None:
             raise HTTPException(404, "share link not found")
         row.revoked_at = _now()
+        secret = row.secret
+    await public_links.release("share", public_links.share_key(secret), account_id)
     log.info("link share revoked account=%s id=%s", account_id, share_id)
     return {"revoked": share_id}
 
@@ -170,15 +182,20 @@ async def revoke_link_share(share_id: int, account_id: str = Query(...)) -> dict
 
 # No rate limit on purpose: one primary-key read, never OF or the ledger.
 @router.get("/share/{key}/data")
-async def share_data(key: str, response: Response) -> dict[str, Any]:
+async def share_data(key: str, request: Request, response: Response) -> dict[str, Any]:
     """The report behind a share link, for anyone holding the URL: 404 unless
     the id and secret match, 410 once revoked or expired. `ready` false: no
     read of the links has filled it yet."""
     sid, _, secret = key.partition(".")
     if not (sid.isascii() and sid.isdigit()) or len(sid) > 12 or not secret or len(secret) > 64:
         raise HTTPException(404, "Not found")
+    routed = await public_links.route(request, "share", public_links.share_key(secret))
+    if isinstance(routed, Response):
+        return routed
     async with get_session() as s:
         row = await s.get(LinkShare, int(sid))
+    if routed is not None and row is not None and row.account_id != routed:
+        row = None
     if row is None or not secrets.compare_digest(row.secret.encode(), secret.encode()):
         raise HTTPException(404, "Not found")
     if row.revoked_at is not None or row.expires_at <= _now():

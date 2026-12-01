@@ -44,20 +44,20 @@ function useRelayReachable(): boolean {
 }
 
 export function useShownCreatorTabs(store: CreatorTabsStore): {
-  open: AccountMeta[]; circles: Record<string, RedCircle>; ambers: Record<string, AmberCircle>; known: boolean;
+  open: AccountMeta[]; circles: Record<string, RedCircle>; ambers: Record<string, AmberCircle>; known: boolean; missing: string[];
 } {
-  const { counts, settled } = useRosterCountsRead();
+  const { counts, settled, missing, known } = useRosterCountsRead();
   const freshness = useCreatorFreshnessState();
   const reachable = useRelayReachable();
   const { open, sort, ready } = store;
   const circles = useMemo(() => Object.fromEntries(open.map((a) => [
-    a.id, redCircle(freshness[a.id]?.values.unread_total, reachable, counts[a.id]?.unread, settled),
-  ])), [open, freshness, reachable, counts, settled]);
+    a.id, redCircle(freshness[a.id]?.values.unread_total, reachable, counts[a.id]?.unread, known(a.id)),
+  ])), [open, freshness, reachable, counts, known]);
   const ambers = useMemo(() => Object.fromEntries(open.map((a) => [
     a.id, amberCircle(freshness[a.id]?.values.unread_total, circles[a.id].kind, counts[a.id]?.owe_reply),
   ])), [open, freshness, circles, counts]);
   const shown = useMemo(() => sortTabs(open, sort, (id) => shownUnread(circles[id])), [open, sort, circles]);
-  return { open: shown, circles, ambers, known: ready && (sort !== "unread" || settled) };
+  return { open: shown, circles, ambers, missing, known: ready && (sort !== "unread" || settled) };
 }
 
 type SavedTabs = { order: string[]; closed: string[]; sort?: CreatorSort };

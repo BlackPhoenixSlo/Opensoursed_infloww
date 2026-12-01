@@ -87,7 +87,13 @@ describe("mergeCoverage / mergeIngestHealth", () => {
     expect(out.totals).toEqual({ outbound_total: 4, coverage_pct: 50 });
     expect(out.per_account.map((r) => r.account_id)).toEqual(["1", "2"]);
     expect(out.automation_employee_present).toBe(true);
-    expect(mergeCoverage([]).totals).toEqual({ outbound_total: 0, coverage_pct: 0 });
+    expect(() => mergeCoverage([])).toThrow("no Cell answered");
+  });
+  it("coverage rounds exact midpoints as Python does", () => {
+    expect(mergeCoverage([cov("1", 16, 1)]).totals.coverage_pct).toBe(6.2);
+  });
+  it("ingest health with no answers is unavailable", () => {
+    expect(() => mergeIngestHealth([])).toThrow("no Cell answered");
   });
   it("ingest health takes the worst tier and the newest as_of", () => {
     const h = (t: "green" | "yellow" | "red", at: string) => ({ overall_status: t, as_of: at, accounts: [] });
@@ -128,7 +134,7 @@ describe("mergeProxies", () => {
     assigned_account: ids[0] ? { id: ids[0], nickname: `N${ids[0]}`, color: null } as ProxyMeta["assigned_account"] : null,
     assigned_account_id: ids[0] ?? null,
   });
-  it("one row per label, bindings concat, worst health, pool and accounts merged", () => {
+  it("keeps proxy rows while merging pool slots and accounts", () => {
     const s02 = {
       proxies: [proxy("p1", [], "healthy"), proxy("p2", ["10"], "suspect")],
       pool: { size: 2, account_ids: ["11"], bad: 0, proxies: [{ slot: 1, health: health("healthy") }] },
@@ -140,10 +146,15 @@ describe("mergeProxies", () => {
       accounts: [{ id: "20" }, { id: "21" }, { id: "22" }],
     };
     expect(mergeProxies([s02, s03])).toEqual({
-      proxies: [{ ...proxy("p1", ["20"], "bad") }, { ...proxy("p2", ["10", "21"], "suspect"), assigned_account: proxy("p2", ["10"], "suspect").assigned_account }],
+      proxies: [...s02.proxies, ...s03.proxies],
       pool: { size: 2, account_ids: ["11", "22"], bad: 1, proxies: [{ slot: 1, health: health("bad") }, { slot: 2, health: health("rechecking") }] },
       accounts: [{ id: "10" }, { id: "11" }, { id: "20" }, { id: "21" }, { id: "22" }],
     });
+  });
+  it("retains the Cell and endpoint of each colliding proxy label", () => {
+    const a = { ...proxy("p", ["10"], "healthy"), cell: "s02" };
+    const b = { ...proxy("p", ["20"], "bad"), cell: "s03", host: "other" };
+    expect(mergeProxies([{ proxies: [a] }, { proxies: [b] }]).proxies).toEqual([a, b]);
   });
   it("a list without pool or accounts keeps them absent", () => {
     expect(mergeProxies([{ proxies: [] }, { proxies: [] }])).toEqual({ proxies: [] });

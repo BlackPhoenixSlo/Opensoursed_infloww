@@ -34,6 +34,7 @@
  *   • Blob previews are a side effect and stay out of it (useBlobPreviews).
  */
 
+import type { FanId } from "@/lib/fanId";
 import { applyTemplate, canBeFreePreview } from "@/lib/composeDraft";
 import { isSourceScript } from "@/lib/chatSlots";
 import { hasOfFormatting, isOfHtml } from "@/lib/ofRichText";
@@ -47,6 +48,16 @@ import { gifPlan } from "./composerSubmit";
 import type { PickedGif } from "./GifPicker";
 import type { PickedTemplate } from "./TemplatePicker";
 import type { TaggedCreatorChoice } from "./TagCreatorsPicker";
+
+export function quickScriptInsertReason({ vaultMedia, historyLoaded, sensitive }: {
+  vaultMedia: boolean;
+  historyLoaded: boolean;
+  sensitive: boolean;
+}): string | null {
+  if (sensitive) return "Sensitive words";
+  if (vaultMedia && !historyLoaded) return "Purchase history not loaded";
+  return null;
+}
 
 export interface SendArgs {
   text: string;
@@ -63,7 +74,10 @@ export interface SendArgs {
   uploads?: PendingUpload[];
 }
 
+export type ScriptRecipient = Readonly<{ accountId: string | null; fanId: FanId }>;
+
 export interface ComposerDraft {
+  pendingScriptSend: ScriptRecipient | null;
   price: string;
   priceOpen: boolean;
   lockedText: boolean;
@@ -80,6 +94,7 @@ export interface ComposerDraft {
 }
 
 export const EMPTY_DRAFT: ComposerDraft = {
+  pendingScriptSend: null,
   price: "", priceOpen: false, lockedText: false, attached: [], previewCount: 0,
   scheduleOpen: false, scheduleAt: "", taggedCreators: [], pickedGifs: [], script: null, rich: null, replyId: null,
   mode: PLAIN_MODE,
@@ -97,7 +112,8 @@ export function sentReplyId(d: ComposerDraft): number | null {
 }
 
 export type DraftAction =
-  | { type: "pickTemplate"; t: PickedTemplate; allowRich: boolean }
+  | { type: "pickTemplate"; t: PickedTemplate; allowRich: boolean; sendTo?: ScriptRecipient }
+  | { type: "consumeScriptSend" }
   | { type: "aa" }
   | { type: "setRich"; rich: { html: string; plain: string } | null }
   | { type: "pickVault"; picked: VaultMedia[] }
@@ -126,8 +142,13 @@ export function composerDraft(s: ComposerDraft, a: DraftAction): ComposerDraft {
       const script = scriptId && typeof scriptStep === "number" ? { scriptId, scriptStep } : null;
       const rich = a.allowRich && hasOfFormatting(a.t.displayText) ? { html: a.t.displayText.trim(), plain: a.t.text } : null;
       const mode = richMode(s.mode, { type: "loaded", formatted: !!rich, allowed: a.allowRich });
-      return { ...applyTemplate(s, a.t), priceOpen: a.t.price > 0, script, rich, mode, replyId: a.t.replyId ?? null };
+      return {
+        ...applyTemplate(s, a.t), priceOpen: a.t.price > 0, script, rich, mode, replyId: a.t.replyId ?? null,
+        pendingScriptSend: a.sendTo ?? null,
+      };
     }
+    case "consumeScriptSend":
+      return { ...s, pendingScriptSend: null };
     case "aa":
       return { ...s, mode: richMode(s.mode, { type: "aa", formatted: s.rich != null }) };
     case "setRich": {
@@ -193,7 +214,7 @@ export function composerDraft(s: ComposerDraft, a: DraftAction): ComposerDraft {
     case "clear":
       return { ...EMPTY_DRAFT, mode: richMode(s.mode, { type: "sent" }) };
     case "restore":
-      return a.snapshot;
+      return { ...a.snapshot, pendingScriptSend: null };
   }
 }
 
@@ -305,6 +326,51 @@ export function composerView(d: ComposerDraft, ctx: ViewCtx) {
   };
 }
 
+interface SendIntentContext {
+  text: string;
+  allowRich: boolean;
+  accountId: string | null;
+  fanId: FanId;
+  quoteId: string | number | undefined;
+  language: string | null;
+  target: string | null;
+  sendTranslated: boolean;
+  uploadIds: readonly string[];
+}
+
+export function sendIntent(draft: ComposerDraft, ctx: SendIntentContext) {
+  const text = ctx.text.trim();
+  const args = buildSendArgs(draft, { text, now: 0, plainOnly: !ctx.allowRich });
+  return {
+    text,
+    markup: args.text,
+    accountId: ctx.accountId,
+    fanId: String(ctx.fanId),
+    quoteId: ctx.quoteId === undefined ? undefined : String(ctx.quoteId),
+    language: ctx.language,
+    target: ctx.target,
+    sendTranslated: ctx.sendTranslated,
+    schedule: draft.scheduleOpen ? draft.scheduleAt : "",
+    price: args.price,
+    lockedText: args.lockedText,
+    mediaIds: draft.attached.map((media) => media.id),
+    previews: args.previews,
+    taggedUsers: args.taggedUsers,
+    gifIds: draft.pickedGifs.map((gif) => gif.id),
+    uploadIds: [...ctx.uploadIds],
+  };
+}
+
+export type SendIntent = ReturnType<typeof sendIntent>;
+
+export function sameIntent(a: SendIntent, b: SendIntent): boolean {
+  return JSON.stringify(a) === JSON.stringify(b);
+}
+
+export function isExpired(args: Pick<SendArgs, "scheduledAt">, now: number): boolean {
+  return args.scheduledAt !== undefined && !(Date.parse(args.scheduledAt) > now);
+}
+
 export function buildSendArgs(
   d: ComposerDraft,
   opts: { text: string; delayMinutes?: number; now: number; plainOnly?: boolean },
@@ -324,9 +390,10 @@ export function buildSendArgs(
   if (gif) args.giphyId = gif.id;
   if (opts.delayMinutes && opts.delayMinutes > 0) {
     args.scheduledAt = new Date(opts.now + opts.delayMinutes * 60_000).toISOString();
-  } else if (isScheduling(d, opts.now)) {
+  } else if (d.scheduleOpen && d.scheduleAt) {
     // datetime-local has no tz suffix: the Date constructor reads it as local
-    args.scheduledAt = new Date(d.scheduleAt).toISOString();
+    const at = new Date(d.scheduleAt);
+    args.scheduledAt = Number.isNaN(at.getTime()) ? d.scheduleAt : at.toISOString();
   }
   return args;
 }

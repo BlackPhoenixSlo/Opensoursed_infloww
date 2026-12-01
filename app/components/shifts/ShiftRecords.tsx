@@ -8,6 +8,8 @@ import ReassignOptions, { attributeTo } from "@/components/analytics/ReassignOpt
 import { RecordEditor, clockStamp } from "@/components/stats/ClockRecordsModal";
 import { EmptyState, IF_TABLE } from "@/components/ui/infloww";
 import { useBatchAttribute } from "@/hooks/useStats";
+import { cellMode } from "@/lib/cellFlag";
+import { cellsNote, type CellOutcome } from "@/lib/clockReassign";
 import { fmtCents } from "@/lib/format";
 import { RelayError } from "@/lib/relay";
 import { deleteClockEvent, fmtHours, RECORDED_EARNINGS_TIP, type ShiftRecord } from "@/lib/shifts";
@@ -100,15 +102,17 @@ function RecordRow({ record: r, tz, names, employees }: {
         {mode === "edit" ? (
           <RecordEditor record={r} tz={tz} closing={false} onDone={() => setMode(null)} />
         ) : mode === "reassign" ? (
-          <ReassignSales clockEventId={r.clock_event_id} employees={employees} onDone={(skipped) => {
+          <ReassignSales clockEventId={r.clock_event_id} employees={employees} onDone={(skipped, cells) => {
             setMode(null);
-            setNote(skipped > 0 ? splitNote(skipped) : null);
+            setNote([skipped > 0 ? splitNote(skipped) : null, cells?.every((c) => c.ok) ? cellsNote(cells) : null]
+              .filter(Boolean).join(" ") || null);
+            setError(cells?.some((c) => !c.ok) ? cellsNote(cells) : null);
           }} />
         ) : (
           <div className="flex flex-wrap gap-3">
             <button type="button" className={LINK} onClick={() => setMode("edit")} disabled={busy}>Edit</button>
             <button type="button" className={LINK} onClick={() => void remove()} disabled={busy}>Delete</button>
-            <button type="button" className={LINK} onClick={() => setMode("reassign")} disabled={busy || r.sales === 0}>
+            <button type="button" className={LINK} onClick={() => setMode("reassign")} disabled={busy || (r.sales === 0 && !cellMode())}>
               Reassign sales
             </button>
           </div>
@@ -124,7 +128,8 @@ const splitNote = (n: number) =>
   `${n} split sale${n === 1 ? " was" : "s were"} left unchanged: shared with other employees on the shift.`;
 
 function ReassignSales({ clockEventId, employees, onDone }: {
-  clockEventId: number; employees: { id: number; label: string }[]; onDone: (skippedSplit: number) => void;
+  clockEventId: number; employees: { id: number; label: string }[];
+  onDone: (skippedSplit: number, cells?: CellOutcome[]) => void;
 }) {
   const [choice, setChoice] = useState("");
   const batch = useBatchAttribute();
@@ -134,7 +139,7 @@ function ReassignSales({ clockEventId, employees, onDone }: {
         <ReassignOptions employees={employees} />
       </select>
       <button type="button" className={LINK} disabled={!choice || batch.isPending}
-        onClick={() => batch.mutate({ employeeId: attributeTo(choice), clockEventId }, { onSuccess: (r) => onDone(r.skipped_split) })}>
+        onClick={() => batch.mutate({ employeeId: attributeTo(choice), clockEventId }, { onSuccess: (r) => onDone(r.skipped_split, r.cells) })}>
         Save
       </button>
       <button type="button" className={LINK} onClick={() => onDone(0)} disabled={batch.isPending}>Cancel</button>

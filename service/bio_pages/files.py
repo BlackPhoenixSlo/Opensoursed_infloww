@@ -52,6 +52,20 @@ async def discard(collection: str, rid: str, name: str | None = None) -> None:
         log.warning("bio admin: file cleanup failed %s/%s", collection, rid)
 
 
+async def discard_for_account(account_id: str) -> None:
+    from sqlalchemy import select
+    from db.engine import get_session
+    from db.models import BioLink, BioProfile
+
+    async with get_session() as s:
+        profiles = select(BioProfile.id).where(BioProfile.account_id == account_id)
+        pids = (await s.scalars(profiles)).all()
+        lids = (await s.scalars(select(BioLink.id).where(BioLink.profile_id.in_(profiles)))).all()
+    for collection, ids in (("profiles", pids), ("links", lids)):
+        for rid in ids:
+            await discard(collection, rid)
+
+
 @asynccontextmanager
 async def staged(collection: str, rid: str, name: str, data: bytes | None):
     try:

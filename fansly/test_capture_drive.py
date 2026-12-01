@@ -7,6 +7,7 @@ import json
 import os
 import sys
 import tempfile
+from dataclasses import replace
 from pathlib import Path
 from unittest.mock import patch
 
@@ -15,6 +16,8 @@ sys.path.insert(0, str(HERE / "capture"))
 os.environ.pop("CAPTURE_SITE", None)
 
 import drive  # noqa: E402
+import mirror  # noqa: E402
+import record  # noqa: E402
 import sites  # noqa: E402
 
 NOW = 1000.0
@@ -88,16 +91,27 @@ def guard_table(fails):
             check(got is not None and want in got, f"guard {name}: {got!r} lacks {want!r}", fails)
             check(ports is None, f"guard {name}: a refusal returns no ports", fails)
     print("guard: port rule, gate state and session verb allowlist table")
-    with patch.object(drive, "CAPTURE_PORT", sites.FANVUE.capture_port):
+    with patch.object(drive.gate, "SITE", sites.FANVUE):
         for name, port, verb, kw, want in (
                 ("9261 list, no session file", 9261, "list", {"ports": False, "port": 9261}, "no armed gate"),
                 ("9261 eval, no session file", 9261, "eval", {"ports": False, "port": 9261}, "no armed gate"),
                 ("9261 nav, armed and fresh", 9261, "nav", {"port": 9261}, None),
-                ("9231 is not Fanvue's capture port", 9231, "list", {"ports": False, "port": 9231}, None)):
+                ("9231 is reserved for Fansly", 9231, "list", {"ports": False, "port": 9231}, "reserved for")):
             got, _ = drive.guard(port, verb, make_root(**kw), NOW)
             ok = got is None if want is None else got is not None and want in got
             check(ok, f"fanvue guard {name}: {got!r} vs {want!r}", fails)
     print("guard: under CAPTURE_SITE=fanvue every verb on :9261 needs the gate")
+
+
+def recorder_port_table(fails):
+    for site, port in ((sites.FANVUE, 9222), (sites.MYM, 9231), (sites.FANVUE, 9263)):
+        with tempfile.TemporaryDirectory() as root, patch.object(record, "HERE", Path(root)), \
+                patch.object(record, "SITE", site), patch.object(sys, "argv", ["record.py", "--port", str(port)]), \
+                patch.object(record, "browser_ws_url", side_effect=RuntimeError("test CDP stub")) as cdp, \
+                contextlib.redirect_stderr(io.StringIO()) as stderr:
+            rc = asyncio.run(record.main())
+            check(rc == 2 and "reserved for" in stderr.getvalue() and not cdp.called and not list(Path(root).iterdir()),
+                  f"recorder {site.key} :{port} must refuse before CDP or output", fails)
 
 
 def nav_table(fails):
@@ -131,11 +145,10 @@ def nav_table(fails):
     print("nav_refusal: Fansly origin only, any /messages/<seg> path needs zero unread")
     rows = [
         ("fanvue page", "https://www.fanvue.com/home", None),
-        ("fanvue thread unread", "https://www.fanvue.com/messages/222", "zero unread"),
         ("fanvue bare host", "https://fanvue.com/home", "https://www.fanvue.com only"),
         ("fansly under fanvue", "https://fansly.com/home", "https://www.fanvue.com only"),
     ]
-    with patch.object(drive, "WEB_ORIGIN", sites.FANVUE.web_origin):
+    with patch.object(drive.gate, "SITE", sites.FANVUE):
         for name, url, want in rows:
             got = drive.nav_refusal(url, obs)
             ok = got is None if want is None else got is not None and want in got
@@ -153,14 +166,14 @@ def nav_table(fails):
         ("no observation yet", "https://www.fanvue.com/messages?chat=111", [], "zero unread"),
         ("chat key elsewhere", "https://www.fanvue.com/insights?chat=222", obs, None),
     ]
-    with patch.object(drive, "WEB_ORIGIN", sites.FANVUE.web_origin), \
-            patch.object(drive, "THREAD_QUERY", sites.FANVUE.thread_query):
+    with patch.object(drive.gate, "SITE", sites.FANVUE):
         for name, url, o, want in rows:
             got = drive.nav_refusal(url, o)
             ok = got is None if want is None else got is not None and want in got
             check(ok, f"nav_refusal fanvue {name}: {got!r} vs {want!r}", fails)
     print("nav_refusal: a Fanvue chat is ?chat=<id> on /messages and needs zero unread")
     rows = [
+        ("mym thread", "https://creators.mym.fans/app/chat/111", "chat navigation is refused"),
         ("mym creator page", "https://creators.mym.fans/app/chat", None),
         ("mym bare host", "https://mym.fans/app/feed", "https://creators.mym.fans only"),
         ("mym api host", "https://styx.mym.fans/v1/chats", "https://creators.mym.fans only"),
@@ -168,7 +181,7 @@ def nav_table(fails):
         ("fansly under mym", "https://fansly.com/home", "https://creators.mym.fans only"),
         ("fanvue under mym", "https://www.fanvue.com/home", "https://creators.mym.fans only"),
     ]
-    with patch.object(drive, "WEB_ORIGIN", sites.MYM.web_origin):
+    with patch.object(drive.gate, "SITE", sites.MYM):
         for name, url, want in rows:
             got = drive.nav_refusal(url, obs)
             ok = got is None if want is None else got is not None and want in got
@@ -208,6 +221,19 @@ def save_table(fails):
             check(got is None, f"save_allowed {name}: refused {got!r}", fails)
         else:
             check(got is not None and want in got, f"save_allowed {name}: {got!r} lacks {want!r}", fails)
+    entry = next(e for e in drive.load_plan(sites.FANVUE.plan_path) if e["id"] == "messages/thread")
+    inbox = sites.FANVUE.web_origin + "/messages"
+    for tab, last, want in (
+            (inbox, None, False),
+            (inbox, {"url": inbox + "?chat=123", "final_url": inbox}, False),
+            (inbox + "?chat=", None, False),
+            (inbox + "?chat=123", None, True)):
+        with patch.object(drive.gate, "SITE", sites.FANVUE), patch.object(mirror, "WEB_ORIGIN", sites.FANVUE.web_origin):
+            check((drive.save_allowed(entry, tab, last) is None) is want, f"Fanvue thread save on {tab}", fails)
+    with patch.object(drive.gate, "SITE", sites.FANVUE), patch.object(mirror, "WEB_ORIGIN", sites.FANVUE.web_origin), \
+            patch.object(drive, "load_plan", return_value=drive.load_plan(sites.FANVUE.plan_path)):
+        state = drive._plan_entry("messages/thread/state-menu", make_root())
+        check(drive.save_allowed(state, inbox, None) is not None, "Fanvue thread state requires a thread too", fails)
     check(drive.theme_refusal("light") is None, "light theme allowed", fails)
     for theme in ("dark", "unknown", ""):
         got = drive.theme_refusal(theme)
@@ -246,10 +272,15 @@ def asset_table(fails):
         ("https://media.fanvue.com/a.css", "Stylesheet", "text/css", False),
         ("https://cdn3.fansly.com/x/a.svg", "Image", "image/svg+xml", True),
     ]
-    with patch.object(drive, "USER_MEDIA_LABELS", sites.FANVUE.user_media_labels):
+    with patch.object(drive.gate, "SITE", sites.FANVUE):
         for url, rtype, mime, want in rows:
             check(drive.asset_wanted(url, rtype, mime) is want, f"fanvue asset_wanted {url}: != {want}", fails)
     print("assets: never media.fanvue.com under CAPTURE_SITE=fanvue")
+    for labels, want in ((None, False), (frozenset(), True)):
+        with patch.object(drive.gate, "SITE", replace(sites.MYM, user_media_labels=labels)):
+            url = sites.MYM.web_origin + "/site.css"
+            check(drive.asset_wanted(url, "Stylesheet", "text/css") is want,
+                  f"asset policy with user media labels {labels!r}", fails)
 
 
 SNAP = {"html": "<html></html>", "theme": "light", "bundle_hash": "abc", "canvases": 2, "shadow_roots": 1,
@@ -385,6 +416,29 @@ class FakeCDP:
         return self.inbox.pop(0)
 
 
+def save_after_navigation(fails):
+    entry = {"id": "messages/thread/state-menu", "kind": "state", "url": "/messages/{groupId}"}
+    urls = iter(("https://fansly.com/messages/111", "https://fansly.com/home"))
+
+    def routes(method, params):
+        expr = params["expression"]
+        if expr == "location.href":
+            value = next(urls)
+        elif expr == drive.SNAPSHOT_JS:
+            value = {**SNAP, "theme": "dark"}
+        else:
+            value = True
+        return {"result": {"value": value}}
+
+    ws = FakeCDP(routes)
+    err = io.StringIO()
+    with patch.object(drive, "load_plan", return_value=[entry]), contextlib.redirect_stderr(err):
+        result = asyncio.run(drive.cmd_save(ws, save_args("--reset-key", "Escape", "--reset-gone", ".menu"),
+                                            make_root(), "s1"))
+    check(result == 2 and "the tab is on fansly.com/home" in err.getvalue(),
+          f"save refuses navigation while settling: {err.getvalue()}", fails)
+
+
 def assets_roundtrip(fails):
     import base64
     root = Path(tempfile.mkdtemp(dir=TMP.name))
@@ -462,6 +516,7 @@ def assets_roundtrip(fails):
 def main(argv) -> int:
     fails: list[str] = []
     guard_table(fails)
+    recorder_port_table(fails)
     thread_table(fails)
     nav_table(fails)
     meta_table(fails)
@@ -469,6 +524,7 @@ def main(argv) -> int:
     key_table(fails)
     asset_table(fails)
     save_roundtrip(fails)
+    save_after_navigation(fails)
     font_url_table(fails)
     assets_roundtrip(fails)
     for f in fails:
@@ -478,6 +534,10 @@ def main(argv) -> int:
         return 1
     print("all capture drive checks passed")
     return 0
+
+
+def test_capture_drive():
+    assert main([]) == 0
 
 
 if __name__ == "__main__":

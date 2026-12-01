@@ -53,15 +53,21 @@ def test_parse_cwd():
 @pytest.mark.parametrize("path,want", [
     ("/home/me/.tool/worktrees/repo/perf-x-p3/app/node_modules", "perf-x-p3"),
     ("/home/me/.tool/worktrees/repo/perf-x-p3", "perf-x-p3"),
-    ("/home/me/oi-slop-nightly/slop", "~/oi-slop-nightly"),
-    ("/home/me/repo", "~/repo"),
-    ("/", "/"),
-    ("/home/me", "/home/me"),
-    ("/home/meow/x", "/home/meow/x"),
-    ("/private/tmp/x", "/private/tmp/x"),
+    ("/home/me/oi-slop-nightly/slop", "~"),
+    ("/home/me/repo", "~"),
+    ("/", "?"),
+    ("/home/me", "~"),
+    ("/home/meow/x", "?"),
+    ("/Users/Other/repo", "?"),
+    ("/Users/Other/.tool/worktrees/repo/branch", "?"),
+    ("/private/tmp/x", "?"),
+    ("/Volumes/work/repo", "?"),
 ])
 def test_checkout(path, want):
-    assert cpu_top.checkout(path, "/home/me") == want
+    label = cpu_top.checkout(path, "/home/me")
+    assert label == want
+    assert all(prefix not in label for prefix in ("/Users/", "/home/", "/private/"))
+
 
 
 def test_groups_sum_count_cut_and_ties():
@@ -124,14 +130,14 @@ def test_cpu_digest_none_without_snapshots():
 
 
 def test_cpu_digest_one_snapshot():
-    assert cpu_top.cpu_digest([_snap("03:12Z", (210.0, "node", "perf-x-p3"), (99.6, "fseventsd", "?"))]) == (
-        "CPU while the gate waited (1 snapshot, 03:12Z–03:12Z): checkouts perf-x-p3 in 1/1; "
+    assert cpu_top.cpu_digest([_snap("03:12Z", (210.0, "node", "perf-x-p3"), (99.6, "fseventsd", "~"))]) == (
+        "CPU while the gate waited (1 snapshot, 03:12Z–03:12Z): checkouts perf-x-p3 in 1/1 · ~ in 1/1; "
         "executables node in 1/1 (mean 210%) · fseventsd in 1/1 (mean 100%)")
 
 
 def test_cpu_digest_many_with_shared_checkouts():
-    snaps = [_snap("03:00Z", (300.0, "node", "wt-a"), (100.0, "node", "wt-a"), (50.0, "Python", "~/oi-slop-nightly"),
-                   (40.0, "codex", "/")),
+    snaps = [_snap("03:00Z", (300.0, "node", "wt-a"), (100.0, "node", "wt-a"), (50.0, "Python", "~"),
+                   (40.0, "codex", "?")),
              _snap("03:05Z", (200.0, "node", "wt-a"), (90.0, "Python", "wt-b"), (80.0, "codex", "wt-b"),
                    (10.0, "git", "wt-c")),
              _snap("03:10Z", error="FileNotFoundError: ps"),

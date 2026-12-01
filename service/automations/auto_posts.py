@@ -62,10 +62,17 @@ async def run(account_id: str, payload: dict, *, run_id: int) -> dict:
     posts = payload.get("posts") or []
     if not isinstance(posts, list) or not posts:
         return {"status": "skipped", "reason": "no_posts"}
-    if any(map(_has_media, posts)) and (reason := branch_refusal(account_id, "create_post", "media")):
+    dry_run = payload.get("dry_run")
+    anchor = send_anchor(payload)
+    saved = None
+    if not dry_run and send_ops.cells():
+        saved = await asyncio.to_thread(send_ops.completed_automated, account_id, _KIND, _TARGET, anchor, body=payload)
+        if saved is None and _TARGET in await asyncio.to_thread(send_ops.held_targets, account_id):
+            raise send_ops.SendRefused(409, "fan_held", target=_TARGET)
+    if saved is None and any(map(_has_media, posts)) and (reason := branch_refusal(account_id, "create_post", "media")):
         return {"status": "skipped", "reason": reason}
 
-    if payload.get("dry_run"):
+    if dry_run:
         plan = [
             {
                 "text": (pick_text(p))[:80] if isinstance(p, dict) else "",
@@ -93,9 +100,6 @@ async def run(account_id: str, payload: dict, *, run_id: int) -> dict:
             "resend_count": int(payload.get("resend_count") or 0),
         }
 
-    if send_ops.cells() and _TARGET in await asyncio.to_thread(send_ops.held_targets, account_id):
-        raise send_ops.SendRefused(409, "fan_held", target=_TARGET)
-    anchor = send_anchor(payload)
     spec = posts[0] if isinstance(posts[0], dict) else {}
     rest = posts[1:]
 
@@ -110,9 +114,15 @@ async def run(account_id: str, payload: dict, *, run_id: int) -> dict:
         "_original_posts": original_posts,
     }
 
-    text = pick_text(spec)
     price = spec.get("price") or 0
     hours_to_live = _pos_float(spec.get("hours_to_live"))
+    if saved is not None:
+        return await _finish_post(
+            account_id=account_id, rest=rest, employee_id=await _employee_id(), cycle=cycle,
+            anchor=anchor, hours_to_live=hours_to_live, result=saved.result, replayed=True, price=price,
+        )
+
+    text = pick_text(spec)
 
     if not text and not has_media_source(spec):
         log.warning("auto_posts: empty post (no text, no media) — skipping item")
@@ -127,12 +137,7 @@ async def run(account_id: str, payload: dict, *, run_id: int) -> dict:
         return {"status": "skipped", "reason": account_page.PAID_PAGE_SKIP,
                 "remaining": remaining}
 
-    employee_id: int | None = None
-    try:
-        from employees import get_automation_employee_id
-        employee_id = await get_automation_employee_id()
-    except Exception:
-        log.debug("automation employee lookup failed; post attribution NULL", exc_info=True)
+    employee_id = await _employee_id()
 
     client = await asyncio.to_thread(ax._make_client, account_id)
     media_files = await asyncio.to_thread(pick_media, spec, client)
@@ -179,15 +184,53 @@ async def run(account_id: str, payload: dict, *, run_id: int) -> dict:
     # Spaced after the account's previous OF write so drips never crowd OF's 10s window.
     result = await ax.of_write_paced(
         account_id,
-        lambda: send_ops.automated_sync(account_id, _KIND, _TARGET, anchor, lambda: client.create_post(
+        lambda: send_ops.automated_sync(account_id, _KIND, _TARGET, anchor, lambda: _checked_result(client.create_post(
             text=text, media_files=media_files, price=price, previews=previews,
-        ), body=payload, revive=_replay),
+        )), body=payload, revive=_replay),
         send_purpose="not_fan_dm",
     )
+    return await _finish_post(
+        account_id=account_id, rest=rest, employee_id=employee_id, cycle=cycle, anchor=anchor,
+        hours_to_live=hours_to_live, result=result, replayed=replayed, price=price,
+        text=text, media_files=media_files, claims=bool(claims),
+    )
+
+
+async def _employee_id() -> int | None:
+    employee_id: int | None = None
+    try:
+        from employees import get_automation_employee_id
+        employee_id = await get_automation_employee_id()
+    except Exception:
+        log.debug("automation employee lookup failed; post attribution NULL", exc_info=True)
+    return employee_id
+
+
+def _post_id(result) -> int | None:
+    value = result.get("id") if isinstance(result, dict) else None
+    if isinstance(value, bool) or not isinstance(value, (int, str)):
+        return None
+    try:
+        post_id = int(value)
+    except ValueError:
+        return None
+    return post_id if 0 < post_id <= 2**63 - 1 else None
+
+
+def _checked_result(result):
+    if send_ops.cells() and _post_id(result) is None:
+        raise ValueError("create_post returned no usable post id")
+    return result
+
+
+async def _finish_post(*, account_id, rest, employee_id, cycle, anchor, hours_to_live,
+                       result, replayed, price, text="", media_files=None, claims=False) -> dict:
     if send_ops.is_reconciled(result):
-        return await _after_post(account_id, rest, employee_id, cycle, anchor, datetime.utcnow(),
-                                 {"status": "ok", "posted": 1, "reconciled": True})
-    of_post_id = result.get("id") if isinstance(result, dict) else None
+        stats = {"status": "ok", "posted": 1, "reconciled": True}
+        if hours_to_live:
+            stats["delete_skipped"] = "post_id_unknown"
+        return await _after_post(account_id, rest, employee_id, cycle, anchor, datetime.utcnow(), stats)
+    of_post_id = _post_id(result) if send_ops.cells() else result.get("id") if isinstance(result, dict) else None
     if of_post_id is None:
         log.warning("auto_posts: create_post returned no id (result=%r)", result)
         remaining = await _drip_rest(account_id, rest, employee_id, cycle, anchor)

@@ -11,7 +11,7 @@ import { EXTRA_LABEL } from "@/lib/openinflowwwwExtras";
 import { PAGE_ACTIONS, pageActions } from "@/lib/permissionActions";
 import { cn } from "@/lib/utils";
 
-type Scope = "all" | "subordinates" | "self";
+type Scope = "all" | "subordinates" | "team" | "self";
 export interface PermissionRole {
   id: string;
   name: string;
@@ -57,6 +57,7 @@ export const PAGE_HREFS = [...PERMISSION_PAGES];
 const SCOPES: { value: Scope; label: string }[] = [
   { value: "all", label: "All data" },
   { value: "subordinates", label: "Self and subordinates" },
+  { value: "team", label: "Self and teammates (same Creators)" },
   { value: "self", label: "Data about self" },
 ];
 

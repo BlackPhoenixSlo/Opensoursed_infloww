@@ -87,7 +87,7 @@ describe("TimeZoneLabel", () => {
     await waitFor(() => expect(save).toBeEnabled());
 
     fireEvent.keyDown(screen.getByLabelText("Regular time zone"), { key: "Enter" });
-    fireEvent.click(within(screen.getByRole("listbox")).getByRole("option", { name: "Asia/Shanghai" }));
+    fireEvent.click(within(screen.getByRole("listbox")).getByRole("option", { name: "Asia/Shanghai (UTC+8)" }));
     fireEvent.click(save);
 
     await waitFor(() => expect(label()).toHaveTextContent("UTC+08:00"));

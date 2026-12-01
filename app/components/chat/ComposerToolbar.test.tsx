@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { act, cleanup, renderHook, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, renderHook, screen, waitFor, within } from "@testing-library/react";
 vi.mock("@/contexts/UserContext", async (orig) => ({
   ...(await orig<typeof import("@/contexts/UserContext")>()),
   useOptionalUser: () => ({ user: { user_id: "owner-A" }, loading: false }),
@@ -17,6 +17,8 @@ import {
 import { readTranslateMode, useTranslateMode } from "@/hooks/useTranslateMode";
 import { MP } from "@/lib/messagesPro";
 import { NOT_WIRED } from "./NotWired";
+import { IfConfirmHost } from "@/components/ui/ifConfirm";
+import { Composer } from "./Composer";
 import { QueryClient } from "@tanstack/react-query";
 
 const ownerCache = () => {
@@ -406,6 +408,97 @@ describe('Composer toolbar: "Scripts"', () => {
     expect(textbox().value).toBe("");
   });
 
+  function serveQuickScript() {
+    routeRelay("/admin/saved-replies", () => ({
+      list: [{
+        id: 8801, account_id: "acct-1", title: "Quick script", text: "Synthetic quick script",
+        price: 15, locked_text: false, media: [{ id: 9201, type: "photo" }],
+        script_id: "synthetic-script", script_step: 1,
+      }],
+    }));
+  }
+
+  it.each(["outside press", "fan change", "Creator change"])("cancels a queued script insert on %s", async (event) => {
+    serveQuickScript();
+    const user = userEvent.setup();
+    const { onSend, rerender } = await renderComposer({ fanId: 501 });
+    await user.click(screen.getByRole("button", { name: "Scripts" }));
+    const script = await screen.findByRole("button", { name: /Synthetic quick script/ });
+    fireEvent.click(script);
+    if (event === "outside press") fireEvent.pointerDown(textbox());
+    else if (event === "fan change") rerender(<Composer accountId="acct-1" fanId={502} onSend={onSend} />);
+    else rerender(<Composer accountId="acct-2" fanId={501} onSend={onSend} />);
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 300)); });
+    expect(textbox().value).toBe("");
+    expect(onSend).not.toHaveBeenCalled();
+  });
+
+  it.each(["fan", "Creator", "same recipient"])("binds paid script confirmation to the %s", async (change) => {
+    serveQuickScript();
+    const vaultRead = vi.fn(() => ({ by_media: { 9201: { was_purchased: true } } }));
+    routeRelay("/admin/vault/fan-history?", vaultRead);
+    const user = userEvent.setup();
+    const onSend = vi.fn();
+    const { rerender } = await renderComposer({ fanId: 501, onSend });
+    const withConfirm = (accountId: string, fanId: number) => (
+      <>
+        <Composer accountId={accountId} fanId={fanId} onSend={onSend} />
+        <IfConfirmHost />
+      </>
+    );
+    rerender(withConfirm("acct-1", 501));
+    await waitFor(() => expect(vaultRead).toHaveBeenCalled());
+    await user.click(screen.getByRole("button", { name: "Scripts" }));
+    await user.dblClick(await screen.findByRole("button", { name: /Synthetic quick script/ }));
+    const dialog = await screen.findByRole("dialog", { name: "Confirm" });
+    expect(within(dialog).getByText(/Send it anyway\?/)).toBeInTheDocument();
+    if (change === "fan") rerender(withConfirm("acct-1", 502));
+    if (change === "Creator") rerender(withConfirm("acct-2", 501));
+    await user.click(within(dialog).getByRole("button", { name: "OK" }));
+    if (change === "same recipient") {
+      expect(onSend).toHaveBeenCalledTimes(1);
+      expect(onSend).toHaveBeenCalledWith(expect.objectContaining({ price: 15, text: "Synthetic quick script" }));
+    } else {
+      expect(onSend).not.toHaveBeenCalled();
+      expect(textbox().value).toBe("");
+    }
+  });
+
+  it.each([
+    ["loading history", "Purchase history not loaded"],
+    ["failed history", "Purchase history not loaded"],
+    ["sensitive words", "Sensitive words"],
+  ])("inserts without sending with %s", async (scenario, reason) => {
+    serveQuickScript();
+    const historyRead = vi.fn(() => {
+      if (scenario === "failed history") throw new Error("History unavailable");
+      return new Promise(() => {});
+    });
+    const wordRead = vi.fn(() => ({ words: ["QUICK SCRIPT"] }));
+    if (scenario === "sensitive words") routeRelay("/admin/sensitive-words?", wordRead);
+    else routeRelay("/admin/vault/fan-history?", historyRead);
+    const user = userEvent.setup();
+    const { onSend } = await renderComposer({ fanId: 501 });
+    await waitFor(() => expect(scenario === "sensitive words" ? wordRead : historyRead).toHaveBeenCalled());
+
+    await user.click(screen.getByRole("button", { name: "Scripts" }));
+    await user.dblClick(await screen.findByRole("button", { name: /Synthetic quick script/ }));
+
+    expect(await screen.findByText(`${reason} — inserted, not sent`)).toBeInTheDocument();
+    expect(textbox().value).toBe("Synthetic quick script");
+    expect(onSend).not.toHaveBeenCalled();
+  });
+
+  it("shows a refusal when a double-clicked script cannot be sent", async () => {
+    serveQuickScript();
+    const user = userEvent.setup();
+    const { onSend } = await renderComposer({ fanId: 501, canSend: false });
+    await user.click(screen.getByRole("button", { name: "Scripts" }));
+    await user.dblClick(await screen.findByRole("button", { name: /Synthetic quick script/ }));
+    expect(await screen.findByText("Sending is unavailable — nothing sent")).toBeInTheDocument();
+    expect(onSend).not.toHaveBeenCalled();
+  });
+
   it("two templates at the next step show one chip each, by title; tapping one loads that one (4.16)", async () => {
     const reply = (id: number, step: number, title: string, text: string) => ({
       id, account_id: "acct-1", title, text, price: 0, locked_text: false, media: [],
@@ -520,7 +613,7 @@ describe('Composer toolbar: "/" + keyword searches Scripts', () => {
     const user = userEvent.setup();
     const { onSend } = await renderComposer({ fanId: 501 });
     await user.type(textbox(), "/nomatch");
-    expect(await screen.findByText(/No templates match/)).toBeInTheDocument();
+    expect(await screen.findByText("No data")).toBeInTheDocument();
 
     await user.keyboard("{Enter}");
 

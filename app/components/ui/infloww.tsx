@@ -34,11 +34,12 @@ function UtcLabel({ zone }: { zone: string | null }) {
 }
 
 export function InflowwPageHeader({
-  title, utc, extra, actions, children, weight = "semibold", onBack, className,
+  title, utc, extra, extraRow, actions, children, weight = "semibold", onBack, className,
 }: {
   title: ReactNode;
   utc?: string | null;
   extra?: ReactNode;
+  extraRow?: boolean;
   actions?: ReactNode;
   children?: ReactNode;
   weight?: "semibold" | "medium";
@@ -47,8 +48,9 @@ export function InflowwPageHeader({
 }) {
   const right = actions || children;
   return (
-    <header className={cn("flex h-12 shrink-0 items-center justify-between gap-4 border-b border-border bg-bg px-6", className)}>
-      <div className="flex min-w-0 items-center gap-6">
+    <header className={cn("flex h-12 shrink-0 items-center justify-between gap-4 border-b border-border bg-bg px-6",
+      extraRow && "max-sm:h-auto max-sm:flex-wrap max-sm:gap-y-2 max-sm:py-2", className)}>
+      <div className={cn("flex min-w-0 items-center gap-6", extraRow && "max-sm:contents")}>
         <div className="flex min-w-0 items-center gap-3">
           {onBack && (
             <button type="button" aria-label="Back" onClick={onBack}
@@ -61,7 +63,7 @@ export function InflowwPageHeader({
           </h1>
           {utc !== undefined && <UtcLabel zone={utc} />}
         </div>
-        {extra}
+        {extraRow && extra ? <div className="max-sm:order-last max-sm:w-full">{extra}</div> : extra}
       </div>
       {right && <div className="flex shrink-0 items-center gap-4">{actions}{children}</div>}
     </header>
@@ -483,27 +485,40 @@ function CreatorAvatar({ account }: { account: AccountMeta }) {
 
 const ALL_CREATORS = "";
 
-export function IfCreatorSelect({ accounts, value, onChange, onAll, allLabel, watchers, chips, searchable, disabled, className }: {
+export function IfCreatorSelect({
+  accounts, value, onChange, onAll, allLabel, allTitle, watchers, chips, counts, searchable, disabled, className,
+}: {
   accounts: AccountMeta[];
   value: string | null | undefined;
   onChange: (accountId: string) => void;
   onAll?: () => void;
   allLabel?: string;
+  allTitle?: string;
   watchers?: WatcherAccount[];
   chips?: Record<string, string>;
+  counts?: Record<string, number>;
   searchable?: boolean;
   disabled?: boolean;
   className?: string;
 }) {
   const byId = new Map(accounts.map((a) => [a.id, a]));
-  const all: IfOption[] = onAll ? [{ value: ALL_CREATORS, text: allLabel ?? "All creators", label: allLabel ?? "All creators" }] : [];
+  const all: IfOption[] = onAll
+    ? [{ value: ALL_CREATORS, text: allLabel ?? "All creators", label: allLabel ?? "All creators", title: allTitle }]
+    : [];
   const options: IfOption[] = [...all, ...accounts.map((a) => ({
     value: a.id,
     text: creatorName(a),
     label: (
       <>
         <CreatorAvatar account={a} />
-        <span className="truncate">{creatorName(a)}</span>
+        {counts?.[a.id] != null ? (
+          <span className="flex min-w-0 flex-col leading-tight">
+            <span className="truncate">{creatorName(a)}</span>
+            <span className="text-[12px] font-normal text-fg-dim">
+              {counts[a.id]} {counts[a.id] === 1 ? "script" : "scripts"}
+            </span>
+          </span>
+        ) : <span className="truncate">{creatorName(a)}</span>}
         {chips?.[a.id] && (
           <span data-testid="of-creator-chip" className="shrink-0 rounded-full border border-border px-1.5 text-[10px] text-fg-dim">{chips[a.id]}</span>
         )}

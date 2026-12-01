@@ -438,7 +438,7 @@ async def attribution_coverage_recent(
     """Debugging hook for the coverage endpoint: most-recent outbound
     messages whose `sent_by_employee_id` is NULL. Used to identify which
     code paths are still leaking attribution when coverage_pct drops."""
-    account_ids = clamp_account_filter(None)
+    account_ids, _ = await report_scope_ids(None)
     async with get_session() as s:
         q = (
             select(
@@ -449,12 +449,10 @@ async def attribution_coverage_recent(
                 Message.body,
                 Message.media_count,
             )
-            .where(Message.direction == "out", Message.sent_by_employee_id.is_(None))
+            .where(Message.direction == "out", Message.sent_by_employee_id.is_(None), Message.account_id.in_(account_ids))
             .order_by(Message.created_at.desc())
             .limit(limit)
         )
-        if account_ids is not None:
-            q = q.where(Message.account_id.in_(account_ids))
         rows = (await s.execute(q)).all()
 
     return {

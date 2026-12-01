@@ -8,11 +8,14 @@ from sqlalchemy import func, select, update
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 
 import automation_executor as ax
+import send_ops
 from attribution import write_outbound_attribution
 from automation_registry import register
 from db.engine import get_session
 from db.models import Fan, Message, NudgeState
+from job_queue import send_anchor
 from ._common import bool_knob, send_dropping_bad_media
+from ._send_failure import revive_outcome
 from .nudge_online import _compose_messages, _gate_skip_reason, _load_nudge_config
 
 log = logging.getLogger("of-relay.automation.nudge_online_fire")
@@ -23,13 +26,12 @@ async def _get_state(account_id: str, fan_id: int) -> NudgeState | None:
         return await s.get(NudgeState, (str(account_id), int(fan_id)))
 
 
-async def _clear_pending(account_id: str, fan_id: int, *, job_id: int | None = None) -> None:
-    only = () if job_id is None else (NudgeState.pending_job_id == job_id,)
+async def _clear_pending(account_id: str, fan_id: int) -> None:
     async with get_session() as s:
         await s.execute(
             update(NudgeState)
             .where(NudgeState.account_id == str(account_id),
-                   NudgeState.fan_id == int(fan_id), *only)
+                   NudgeState.fan_id == int(fan_id))
             .values(pending_job_id=None, updated_at=datetime.utcnow())
         )
 
@@ -39,11 +41,6 @@ def _fan_id(payload: dict) -> int | None:
         return int(payload.get("fan_id"))
     except (TypeError, ValueError):
         return None
-
-
-async def release_held(account_id: str, payload: dict, job_id: int) -> None:
-    if (fan_id := _fan_id(payload)) is not None:
-        await _clear_pending(account_id, fan_id, job_id=job_id)
 
 
 async def _fan_obj(account_id: str, fan_id: int) -> dict:
@@ -141,11 +138,15 @@ async def run(account_id: str, payload: dict, *, run_id: int) -> dict:
             await _clear_pending(account_id, fan_id)
             return {"sent": 0, "skipped": "empty"}
         client = await asyncio.to_thread(ax._make_client, account_id)
-        for m in msgs:
+        anchor = send_anchor(payload)
+        for part, m in enumerate(msgs):
             text, media = m["text"], m["media"]
             # This sender clears its latch and never retries, so a refused attachment must still deliver the text.
-            outcome = await send_dropping_bad_media(client, fan_id, text, media,
-                                                    log=log, send_purpose="gated")
+            outcome = await send_ops.automated(
+                account_id, "nudge", fan_id, anchor,
+                lambda t=text, md=media: send_dropping_bad_media(client, fan_id, t, md, log=log,
+                                                                 send_purpose="gated"),
+                part=part, revive=revive_outcome)
             result = outcome.result
             msg_id = result.get("id") if isinstance(result, dict) else None
             if msg_id:
@@ -166,9 +167,10 @@ async def run(account_id: str, payload: dict, *, run_id: int) -> dict:
             idx = m.get("idx", idx)
         await _bump_after_send(account_id, fan_id, idx, slot, now)
     except Exception as e:
+        # Only a run refusal re-raises (the job anchor replays what went out); any other re-run risks a double message.
+        send_ops.skip_fan(e)
         await _clear_pending(account_id, fan_id)
         log.warning("nudge_fire_failed account=%s fan=%s", account_id, fan_id, exc_info=True)
-        # Latch cleared above; never re-raise: a sender re-run risks a double message.
         return {"sent": 0, "skipped": "error", "error": repr(e)[:200]}
     finally:
         await ax.release_fan_lease(account_id, fan_id)

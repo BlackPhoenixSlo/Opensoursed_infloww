@@ -164,6 +164,17 @@ describe("mergeNewestFirst / pagedAcrossCells", () => {
   const r = (tx_id: number, occurred_at: string, account_id: string, share = 0): Sale => ({ tx_id, occurred_at, account_id, share });
   const at = (id: number) => ({ before_id: String(id) });
 
+  it("takes a Cell prefix when fractional timestamps straddle a page", () => {
+    const newest = r(1, "2026-11-01T10:00:00.500000Z", "10");
+    const oldest = r(2, "2026-11-01T10:00:00Z", "10");
+    const middle = r(900, "2026-11-01T10:00:00.250Z", "20");
+    const got = mergeNewestFirst(SALES_RECORDS, [
+      { cell: "s02", rows: [newest, oldest], more: false },
+      { cell: "s03", rows: [middle], more: false },
+    ], {}, 2);
+    expect(got).toEqual({ rows: [newest, middle], next: { s02: at(1), s03: null } });
+  });
+
   it.each([
     ["no Cells: done", [], {}, 2, [], null],
     ["one done Cell, all rows taken", [{ cell: "s02", rows: [r(1, "a", "10")], more: false }], {}, 2, [1], null],
@@ -189,7 +200,8 @@ describe("mergeNewestFirst / pagedAcrossCells", () => {
   it.each([1, 2, 3, 4])("sales records: paging every Cell to the end equals the single relay (seed %i)", async (seed) => {
     const { got, want } = await pageToEnd("/admin/stats/sales-records", SALES_RECORDS, sales(180, seed),
       (rows) => fakeSales(rows, CELL_PAGE_LIMIT), new URLSearchParams({ kind: "tip" }));
-    expect(got).toEqual(want);
+    expect(got.map((row) => row.occurred_at)).toEqual(want.map((row) => row.occurred_at));
+    expect([...got].sort((a, b) => a.tx_id - b.tx_id)).toEqual([...want].sort((a, b) => a.tx_id - b.tx_id));
   });
 
   it("rejects a saved cursor after a Creator moves to a new Cell", async () => {
@@ -222,11 +234,25 @@ describe("mergeNewestFirst / pagedAcrossCells", () => {
   it.each([1, 2, 3])("paid messages: (sent_at, id) keyset across Cells equals the single relay (seed %i)", async (seed) => {
     const { got, want } = await pageToEnd("/admin/paid-messages", PAID_MESSAGES, paid(130, seed), fakePaid,
       new URLSearchParams({ limit: "20" }));
-    expect(got).toEqual(want);
+    expect(got.map((row) => row.sent_at)).toEqual(want.map((row) => row.sent_at));
+    expect([...got].sort((a, b) => a.message_id - b.message_id)).toEqual([...want].sort((a, b) => a.message_id - b.message_id));
   });
 
-  it("tips list: id order across Cells equals the single relay", async () => {
-    const tips = Array.from({ length: 75 }, (_, i) => ({ transaction_id: 900 - i * 3, account_id: ["10", "20", "11"][i % 3] }));
+  it("orders tips across Cells by time even when transaction IDs overlap", () => {
+    const tip = (transaction_id: number, account_id: string, minute: number) => ({
+      transaction_id, account_id, occurred_at: `2026-11-01T10:0${minute}:00Z`,
+    });
+    const first = tip(5, "10", 3);
+    const second = tip(900, "20", 2);
+    const third = tip(5, "20", 1);
+    expect(mergeNewestFirst(TIPS_LIST, [
+      { cell: "s02", rows: [first], more: false },
+      { cell: "s03", rows: [second, third], more: false },
+    ], {}, 2)).toEqual({ rows: [first, second], next: { s02: null, s03: at(900) } });
+  });
+
+  it("tips list: timestamp merge keeps every Cell cursor independent", async () => {
+    const tips = Array.from({ length: 75 }, (_, i) => ({ transaction_id: 900 - i * 3, account_id: ["10", "20", "11"][i % 3], occurred_at: new Date(1_800_000_000_000 - i * 1000).toISOString() }));
     const server = (rows: typeof tips) => (q: URLSearchParams) => {
       const limit = Number(q.get("limit"));
       const before = q.get("before_id");

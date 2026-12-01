@@ -293,8 +293,10 @@ async def case_hint_wins_for_short_text():
     assert out[0] == {"text": "DE:Ja", "lang": "de"}, out[0]
 
     _calls.clear()
+    _sources.clear()
     await _post(["Ja", "frase larga aqui"], hint="de-AT")
     assert _calls == ["frase larga aqui"], f"hinted short text not cached: {_calls}"
+    assert _sources == ["auto"], _sources
 
     _calls.clear()
     _sources.clear()
@@ -371,7 +373,7 @@ async def case_forced_echo_retries_auto_and_never_persists_echo():
     assert (await _post(["Machin"], hint="de")) == echo
     assert calls[-2:] == [("de", "Machin"), ("auto", "Machin")]
     assert (await _post(["visit my URL"], hint="de")) == [{"text": "VISIT MY URL ", "lang": "fr"}]
-    assert calls[-1] == ("auto", "visit my URL")
+    assert calls[-1:] == [("auto", "visit my URL")]
     assert (await _post(["Machin"], hint="de")) == echo
     assert len(calls) == 5
     async with get_session() as session:
@@ -385,7 +387,24 @@ async def case_forced_echo_retries_auto_and_never_persists_echo():
     assert calls == []
 
 
+async def case_malformed_gtx_uses_clients5_with_explicit_long_draft_hint():
+    await _reset()
+    calls = []
+
+    def handler(req):
+        calls.append((req.url.host, req.url.params["sl"]))
+        if req.url.host == "translate.googleapis.com":
+            return httpx.Response(200, json={"unexpected": True})
+        return httpx.Response(200, json=[["Bonjour", "en"]])
+
+    translate_api._fetch_one = _real_fetch
+    translate_api.httpx.AsyncClient = lambda *a, **k: _RealClient(transport=httpx.MockTransport(handler))
+    assert await _post(["hello my dear friend"], target="fr", hint="en") == [{"text": "Bonjour", "lang": "en"}]
+    assert calls == [("translate.googleapis.com", "en"), ("clients5.google.com", "en")]
+
+
 _harness.run(
+    case_malformed_gtx_uses_clients5_with_explicit_long_draft_hint,
     case_batches_share_google_permits,
     case_english_shortcut_respects_hint_and_cache,
     case_forced_echo_retries_auto_and_never_persists_echo,

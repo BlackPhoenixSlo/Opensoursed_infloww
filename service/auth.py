@@ -774,9 +774,11 @@ async def admin_grant_user_account(
 ) -> dict:
     _assert_admin_password(body.admin_password)
     from accounts import get_account as _get_account
-    if _get_account(body.account_id) is None:
-        raise HTTPException(status_code=404, detail=f"unknown account {body.account_id!r}")
-    async with get_session() as s:
+    from db import account_purge
+
+    async with account_purge.write_guard(body.account_id, require_registered=False), get_session() as s:
+        if _get_account(body.account_id) is None:
+            raise HTTPException(status_code=404, detail=f"unknown account {body.account_id!r}")
         u = (await s.execute(
             select(User.id).where(User.id == user_id)
         )).scalar_one_or_none()

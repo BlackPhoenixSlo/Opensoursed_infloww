@@ -11,7 +11,7 @@ from typing import Any
 from urllib.parse import urlsplit
 
 from fastapi import APIRouter, Body, HTTPException, Query, Request
-from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
+from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, Response
 from pydantic import BaseModel
 from sqlalchemy import select, update
 from sqlalchemy.exc import IntegrityError
@@ -19,6 +19,7 @@ from sqlalchemy.exc import IntegrityError
 import client_addr
 import tracking_stats
 import click_classify
+import public_links
 import token_bucket
 import turnstile
 from auth import assert_account_owned
@@ -165,11 +166,12 @@ async def _record_click(link_id: int, slug: str, request: Request, *, gate_ref: 
         log.warning("tracking click record failed slug=%s", slug, exc_info=True)
 
 
-async def _lookup(slug: str) -> tuple[int, str, bool]:
+async def _lookup(slug: str, account_id: str | None = None) -> tuple[int, str, bool]:
+    q = select(TrackingLink).where(TrackingLink.slug == slug)
+    if account_id is not None:
+        q = q.where(TrackingLink.account_id == account_id)
     async with get_session() as s:
-        row = (await s.execute(
-            select(TrackingLink).where(TrackingLink.slug == slug)
-        )).scalar_one_or_none()
+        row = (await s.execute(q)).scalar_one_or_none()
         if row is None:
             raise HTTPException(404, "unknown link")
         return row.id, row.target_url, bool(row.bot_check)
@@ -194,7 +196,10 @@ async def follow_tracking_link(slug: str, request: Request):
     This is the one URL a real fan touches — it goes in the creator's bio — so
     resolve the target, leave the session, and only then attempt the write.
     """
-    link_id, target, gated = await _lookup(slug)
+    routed = await public_links.route(request, "slug", slug)
+    if isinstance(routed, Response):
+        return routed
+    link_id, target, gated = await _lookup(slug, routed)
     keys = turnstile.keys()
     if gated and keys:
         try:
@@ -224,7 +229,10 @@ async def verify_tracking_link(slug: str, request: Request, body: _VerifyBody = 
         log.info("tracking verify throttled slug=%s retry_after=%ss", slug, wait)
         return JSONResponse({"detail": "too many checks, retry shortly"}, status_code=429,
                             headers={"Cache-Control": "no-store", "Retry-After": str(wait)})
-    link_id, target, gated = await _lookup(slug)
+    routed = await public_links.route(request, "slug", slug)
+    if isinstance(routed, Response):
+        return routed
+    link_id, target, gated = await _lookup(slug, routed)
     gate = bool(gated and turnstile.keys())
     if gate:
         ip = str(client_addr.client_address(request)) if request.client else None
@@ -274,6 +282,11 @@ async def create_tracking_link(body: _CreateBody = Body(...)) -> dict[str, Any]:
     for attempt in range(6):
         slug = base if (attempt == 0 and body.slug) else f"{base}-{secrets.token_hex(3)}"
         try:
+            await public_links.claim("slug", slug, body.account_id)
+        except public_links.Taken as e:
+            last_err = e
+            continue
+        try:
             async with get_session() as s:
                 row = TrackingLink(account_id=body.account_id, name=name, slug=slug,
                                    target_url=target, click_count=0, bot_check=body.bot_check,
@@ -285,6 +298,7 @@ async def create_tracking_link(body: _CreateBody = Body(...)) -> dict[str, Any]:
                      out["id"], body.account_id, slug)
             return out
         except IntegrityError as e:
+            await public_links.release("slug", slug, body.account_id)
             last_err = e
             continue
     raise HTTPException(409, f"could not allocate a unique slug: {repr(last_err)[:120]}")
@@ -315,6 +329,8 @@ async def delete_tracking_link(link_id: int) -> dict[str, Any]:
         if row is None:
             raise HTTPException(404, "tracking link not found")
         assert_account_owned(row.account_id)
+        slug, account_id = row.slug, row.account_id
         await s.delete(row)
+    await public_links.release("slug", slug, account_id)
     log.info("tracking_link_deleted id=%s", link_id)
     return {"deleted": link_id}

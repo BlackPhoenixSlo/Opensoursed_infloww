@@ -600,6 +600,7 @@ async def case_cell_mode_lists_every_uncertain_op_kind_with_its_link_and_no_retr
     await _marked(mr, 61, unconfirmed_at=OLD + timedelta(seconds=5))
     with _cells_on(aid) as so:
         _op(so, aid, "op-composer", "composer", "62")
+        _op(so, aid, "op-feed", "feed_post", "feed")
         _op(so, aid, "op-mass", "mass_job", "mass:7")
         _op(so, aid, "op-sched", "scheduled_send", "63")
         _op(so, aid, "op-sent", "composer", "64", state="sent")
@@ -607,6 +608,7 @@ async def case_cell_mode_lists_every_uncertain_op_kind_with_its_link_and_no_retr
         rows = await _get(aid)
     ops = sorted((r["kind"], r["fan_id"], r["link"], r["since"]) for r in rows if "op_id" in r)
     assert ops == [("composer", "62", "chat", "2026-11-26T10:00:00Z"),
+                   ("feed_post", "feed", "post", "2026-11-26T10:00:00Z"),
                    ("mass_job", "mass:7", "queue", "2026-11-26T10:00:00Z"),
                    ("scheduled_send", "63", "chat", "2026-11-26T10:00:00Z")], ops
     assert all(r["retry_allowed"] is False and r["state"] == "UNCONFIRMED" for r in rows), rows

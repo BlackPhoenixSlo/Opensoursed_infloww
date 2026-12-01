@@ -25,6 +25,7 @@ os.environ.update({"OI_CELL_MAP": str(_placement), "OI_CELL_ID": "s02", "OI_CELL
 
 from types import SimpleNamespace  # noqa: E402
 
+import proxies as proxy_registry  # noqa: E402
 import accounts as account_registry  # noqa: E402
 import cell_mode  # noqa: E402
 import leak_tracker  # noqa: E402
@@ -70,12 +71,32 @@ def case_closed_row_and_untagged_fanin_are_refused():
     closed = [k for k, v in _DOC["routes"].items() if v["scope"] == "closed" and k.startswith("GET /admin/")]
     fanin = [k for k, v in _DOC["routes"].items()
              if v["scope"] == "fanin" and k not in cell_mode.FANIN and v["partial"] != "fail"]
-    assert "GET /admin/s4s/discover" in closed and "DELETE /admin/proxies/{label}" in fanin, (closed, fanin)
-    for method, path in (("GET", "/admin/s4s/discover"), ("DELETE", "/admin/proxies/x")):
-        r = client.request(method, path)
-        assert r.status_code == 403 and _error(r) == "cell_scope_closed", (path, r.status_code, r.text[:300])
+    assert "GET /admin/login/remote/queue" in closed, closed
+    r = client.get("/admin/login/remote/queue")
+    assert r.status_code == 403 and _error(r) == "cell_scope_closed", (r.status_code, r.text[:300])
+    route = "PUT /admin/nudge-config/bulk"
+    assert route in fanin, fanin
+    method, path = route.split(" ", 1)
+    r = client.request(method, path, json={})
+    assert r.status_code == 403 and _error(r) == "cell_scope_closed", (r.status_code, r.text[:300])
+    assert r.json()["detail"]["route"] == route
     assert sorted(k for k, v in _DOC["routes"].items() if v["scope"] == "fanin" and k in cell_mode.FANIN) == sorted(
         cell_mode.FANIN), "each Phase 01 fan-in has a fanin row"
+
+
+def case_proxy_delete_routes_to_explicit_cell():
+    registry = proxy_registry.REGISTRY_PATH
+    proxy_registry.REGISTRY_PATH = _placement.parent / "proxies.json"
+    try:
+        path = "/admin/proxies/w42-missing-proxy"
+        r = client.delete(path)
+        assert r.status_code == 403 and _error(r) == "cell_scope_target_required", r.text[:300]
+        r = client.delete(path, params={"cell": "s02"}, headers={"X-Cell-Expect": "s02.1"})
+        assert r.status_code == 403 and _error(r) == "cell_scope_target_required", r.text[:300]
+        r = client.delete(path, headers={"X-Cell-Id": "s02", "X-Cell-Expect": "s02.1"})
+        assert r.status_code == 404, (r.status_code, r.text[:300])
+    finally:
+        proxy_registry.REGISTRY_PATH = registry
 
 
 def case_img_routes_by_its_creator():
@@ -96,6 +117,9 @@ def case_small_tools_route_by_their_creator():
                      ("/admin/vault-ai/standard-folders/sync", {"json": {"account_id": STRAY}})):
         r = client.post(path, headers={"X-Account-Id": STRAY}, **kw)
         assert r.status_code == 409 and _error(r) == "not_owner", (path, r.status_code, r.text[:300])
+    for params in ({}, {"account_id": OWNED}, {"accounts": OWNED}):
+        r = client.post("/admin/translate", params=params, json={"texts": []})
+        assert r.status_code == 403 and _error(r) == "cell_scope_creator_required", r.text[:300]
     r = client.post("/admin/translate", headers={"X-Account-Id": OWNED}, json={"texts": []})
     assert r.status_code == 200, r.text[:300]
 
@@ -165,7 +189,7 @@ def case_agency_write_on_data_cell_refused_control_allowed():
 
 def case_agency_jobs_tick_only_on_control():
     agency = [k for k, v in _DOC["jobs"].items() if v["scope"] == "agency"]
-    assert agency == ["clock-in-missed", "leak-watch-sync", "leak-watch-tombstones"], agency
+    assert agency == ["clock-in-missed", "leak-watch-sync", "leak-watch-tombstones", "public-link-backfill"], agency
     assert not cell_mode.runs_job("clock-in-missed") and cell_mode.runs_job("pump-supervisor")
     assert not cell_mode.runs_job("no-such-job"), "a job without a Cell scope row must not run"
     os.environ["OI_CELL_ROLE"] = "control"

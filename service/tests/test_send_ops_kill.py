@@ -407,9 +407,12 @@ async def case_no_anchor_closes_due_job_and_records_skip():
     import automation_executor as ax
     from datetime import datetime
 
+    import send_ops
+
     aid = "no_anchor_due_job"
     await sk.seed_account(aid)
-    with _send_kill_cell.cells(accounts=f"onlyfans:{aid}"):
+    with _send_kill_cell.cells(accounts=f"onlyfans:{aid}"), \
+            patch.object(send_ops, "ANCHORLESS_EXECUTORS", frozenset({"send_followup"})):
         empty = await ax.run_once(aid, "send_followup")
         assert empty == {"status": "skipped", "reason": "no_anchor"}, empty
         assert sk.db_row("SELECT count(*) FROM automation_runs WHERE account_id=?", (aid,)) == (0,)

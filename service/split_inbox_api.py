@@ -10,6 +10,7 @@ from fastapi import APIRouter, Body, HTTPException, Query
 from pydantic import BaseModel, Field, StrictInt, StrictStr, StringConstraints
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 
+import cell_mode
 import split_inbox
 from auth import assert_account_owned
 from chatters import assert_owner
@@ -104,8 +105,11 @@ async def patch_split_inbox(body: _EditBody = Body(...)) -> dict[str, Any]:
     ids = list(dict.fromkeys(body.account_ids))
     if body.assignments is not None and len(ids) > 1:
         raise HTTPException(422, "assignments apply to one account at a time")
+    cell_mode.assert_owned_here(ids)
     for aid in ids:
         assert_account_owned(aid)
+    if body.as_default and cell_mode.cells_on():
+        raise cell_mode.refusal(409, "agency_write_on_data_cell", route="PATCH /admin/split-inbox")
     granted = await split_inbox.granted([cid for cid, g in body.chatter_groups.items() if g is not None])
     edits = {aid: {"group_count": body.group_count, "assignments": body.assignments or {},
                    "chatter_groups": {cid: g for cid, g in body.chatter_groups.items()
@@ -138,3 +142,25 @@ async def patch_split_inbox(body: _EditBody = Body(...)) -> dict[str, Any]:
     log.info("split_inbox_edited accounts=%d groups=%s bound=%d moves=%d default=%s",
              len(ids), body.group_count, len(body.chatter_groups), len(body.assignments or {}), body.as_default)
     return {"configs": configs}
+
+
+class _DefaultBody(BaseModel):
+    configs: dict[Annotated[StrictStr, StringConstraints(min_length=1)], dict] = Field(min_length=1)
+
+
+@router.put("/admin/split-inbox/default")
+async def put_split_inbox_default(body: _DefaultBody = Body(...)) -> dict[str, Any]:
+    owner = assert_owner()
+    for aid in body.configs:
+        assert_account_owned(aid)
+    configs = {aid: _validate_config(cfg) for aid, cfg in body.configs.items()}
+    async with split_inbox.save_lock(f"default:{owner.id}"):
+        async with get_session() as s:
+            default = await _derive_default(s, owner.id, configs)
+            await write_blob(s, owner.id, split_inbox.DEFAULT_TAB, default)
+        try:
+            await split_inbox.default_changed(owner.id)
+        except Exception:
+            log.exception("split_inbox_default_refresh_failed owner=%s", owner.id)
+    log.info("split_inbox_default_saved accounts=%d groups=%d", len(configs), default["group_count"])
+    return {"default": default}

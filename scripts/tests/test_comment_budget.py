@@ -78,9 +78,10 @@ def test_growth_passes_without_base_budget_and_fails_cleanly_on_bad_rev(repo, mo
     assert run(repo, "comment_budget.py", "--rebaseline").returncode == 0
     r = run(repo, "comment_budget.py", "--check")
     assert r.returncode == 0 and "growth check passes" in r.stdout
-    monkeypatch.setenv("COMMENT_BASE", "no-such-rev")
-    r = run(repo, "comment_budget.py", "--check")
-    assert r.returncode == 1 and "cannot resolve merge base" in r.stderr and "Traceback" not in r.stderr
+    monkeypatch.setenv("COMMENT_BASE", "missing")
+    for args in (("--check",), ("--check", "--changed")):
+        r = run(repo, "comment_budget.py", *args)
+        assert r.returncode == 1 and "cannot resolve merge base" in r.stderr and "Traceback" not in r.stderr
 
 
 def test_growth_needs_changed_reason_and_exact_count(repo):
@@ -277,3 +278,13 @@ def test_changed_scans_everything_when_python_or_scanner_changed(repo):
     tool.write_text(tool.read_text() + "\n")
     r = _changed(repo)
     assert r.returncode == 0 and "changed file(s)" not in r.stdout, r.stdout + r.stderr
+
+
+def test_scanner_changed_uses_shared_path_rule(repo):
+    base = git(repo, "rev-parse", "HEAD").strip()
+    commit(repo, {"ordinary.py": "x = 1\n"})
+    r = run(repo, "comment_budget.py", "--scanner-changed", base)
+    assert r.returncode == 0 and r.stdout == "0\n"
+    (repo / "scripts" / "comment_tools.mjs").write_text("\n")
+    r = run(repo, "comment_budget.py", "--scanner-changed", base)
+    assert r.returncode == 0 and r.stdout == "1\n"

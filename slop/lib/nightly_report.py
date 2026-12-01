@@ -13,19 +13,23 @@ CUT_NOT_RUN, CUT_STOPPED = "not run: 8 h limit", "stopped at the 8 h limit"
 CUT_MAP_BUDGET, CUT_APP_DEPS = "not run: map budget", "not run: app deps failed"
 WALL_CUTS, NOT_STARTED = (CUT_NOT_RUN, CUT_STOPPED), (CUT_NOT_RUN, CUT_MAP_BUDGET, CUT_APP_DEPS)
 ALL_SOURCES = ("changed", "carry-over", "unmapped", "canary", "overdue")
+FORCED_SOURCES = ("carry-over", "changed", "unmapped", "overdue")
 
 
 def plan_notes(line: str, why: dict | None = None, left_out: int = 0, wide: int | None = None,
-               volume_carry: list[str] | None = None) -> dict:
-    return {"line": line, "why": why or {}, "left_out": left_out, "wide": wide, "volume_carry": volume_carry or []}
+               volume_carry: list[str] | None = None, forced: list[str] | None = None) -> dict:
+    return {"line": line, "why": why or {}, "left_out": left_out, "wide": wide, "volume_carry": volume_carry or [],
+            "forced": forced or []}
 
 
 def all_skipped(verdicts: list[str]) -> bool:
     return all(v == "SKIP" for v in verdicts)
 
 
-def exit_code(verdicts: list[str], infra: bool = False) -> int:
-    return 3 if infra or "INFRA" in verdicts or all_skipped(verdicts) else 1 if "FAIL" in verdicts else 0
+def exit_code(verdicts: list[str], infra: bool = False, incomplete: bool = False) -> int:
+    if infra or "INFRA" in verdicts or all_skipped(verdicts):
+        return 3
+    return 1 if "FAIL" in verdicts else 3 if incomplete else 0
 
 
 def effective_knobs(phase, name):
@@ -42,8 +46,9 @@ def heavy_line(h: dict) -> str:
     if h["off"]:
         return (f"heavy rotation: off (no pick: {h['off']}); all {len(h['set'])} run: {', '.join(sorted(h['set']))};"
                 f" rule when on: {rule}")
-    tonight = [("rotation", h["today"]), ("carry-over", [f"{n} ({v})" for n, v in h["carry"].items()]),
-               ("changed", h["changed"]), ("overdue", list(h["overdue"])), ("unmapped", h["unmapped"])]
+    tonight = [("rotation", h["today"]),
+               ("carry-over", [f"{n} ({h['carry'][n]})" if n in h["carry"] else n for n in h["carry_over"]]),
+               ("changed", h["changed"]), ("overdue", h["late"]), ("unmapped", h["unmapped"])]
     rest = ", ".join(f"{r['scenario']} {r['verdict']}, {r['age']} nightlies ago ({r['nightly']})" for r in h["resting"])
     return (f"heavy rotation: {rule}; tonight: " + "; ".join(f"{k} {', '.join(v)}" for k, v in tonight if v)
             + f"; resting: {rest or 'none'}")
@@ -85,12 +90,12 @@ def stop_md(stamp: str, why: str, notes: dict) -> str:
 
 
 def digest(s: dict) -> str:
-    v = [r["verdict"] for r in s["rows"]]
+    code = s["exit"] if "exit" in s else exit_code([r["verdict"] for r in s["rows"]], bool(s.get("infra")))
     out = [s["headline"],
            f"sha {s['sha']}{' (smoke)' if s['smoke'] else ''} · {s['started']} -> {s['ended']} · "
            f"load {s['load_start']:.1f} -> {s['load_end']:.1f} ({s['cores']} cores)",
            "walls: " + " · ".join(f"{p} {w['wall_s']:.0f}s" for p, w in s["phases"].items()),
-           f"exit {exit_code(v, bool(s.get('infra')))} (0 OK/FLAKY, 1 FAIL, 3 INFRA, all SKIP or no work); counts ok/flaky/fail/infra/skip"]
+           f"exit {code} (0 OK/FLAKY, 1 FAIL, 3 INFRA, incomplete, all SKIP or no work); counts ok/flaky/fail/infra/skip"]
     if s.get("deps"):
         out.append(f"app deps: {s['deps']}")
     if s.get("all_plan"):

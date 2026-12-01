@@ -14,7 +14,7 @@ import msg_stats
 import stats_window
 import tx_rollup
 from attribution_backfill import PPV_KINDS, TIP_KINDS
-from auth import clamp_account_filter, get_request_user
+from auth import get_request_user
 from db.engine import get_session
 from db.models import Account, ClockEvent, Employee, Message
 from sales_attribution import credited_sales
@@ -97,7 +97,7 @@ async def per_employee(
     (`permissions.role_holders`), no Unattributed bucket.
 
     Under Role enforcement a chatter whose Data scope is not "all" gets only
-    its own row (`permissions.scoped_employee_ids`), no Unattributed bucket.
+    the rows its scope reaches (`permissions.scoped_employee_ids`), no Unattributed bucket.
 
     ``include_series=true`` (the Dashboard's Employee sales card) adds
     `series`: one point per local day of [from, to] (both required, else 422),
@@ -111,11 +111,12 @@ async def per_employee(
     bounds, only when no report time zone resolves (`stats._report_zone` is
     None: none saved, or a chatter of several Agencies); a resolved report
     zone always wins. An unknown or malformed ``tz`` is ignored (UTC days)."""
-    return await per_employee_rollup(from_, to, by_account, include_series, chatter_only, tz)
+    account_ids, _ = await stats_window.report_scope_ids(None)
+    return await per_employee_rollup(from_, to, by_account, include_series, chatter_only, tz, account_ids=account_ids)
 
 
 async def per_employee_rollup(from_: str | None, to: str | None, by_account: bool, include_series: bool,
-                              chatter_only: bool, tz: str | None, *, live_only: bool = True) -> dict[str, Any]:
+                              chatter_only: bool, tz: str | None, *, account_ids: list[str] | None) -> dict[str, Any]:
     import stats
     from permissions import scoped_employee_ids
     own = await _only_chatters(await scoped_employee_ids(), chatter_only)
@@ -127,7 +128,6 @@ async def per_employee_rollup(from_: str | None, to: str | None, by_account: boo
         if start is None or end is None:
             raise HTTPException(status_code=422, detail="include_series needs both from and to")
         series_bucket = "hour" if tx_rollup.whole_hours(zone, start, end) else "minute"
-    account_ids = (await stats_window.report_scope_ids(None))[0] if live_only else clamp_account_filter(None)
 
     mq = (
         select(
@@ -312,8 +312,8 @@ async def chatting_stats(
         always null for a chatter, as the Timesheet refuses chatters
 
     The Automation sentinel and the Unattributed sales get no row. Under
-    Role enforcement a chatter whose Data scope is not "all" gets only its
-    own row (`permissions.scoped_employee_ids`), as `per_employee`, and
+    Role enforcement a chatter whose Data scope is not "all" gets only the
+    rows its scope reaches (`permissions.scoped_employee_ids`), as `per_employee`, and
     ``chatter_only=true`` keeps the Chatter role's (`permissions.role_holders`)
     and answers that roster as `chatter_ids` (an owner session; else null).
 
@@ -374,7 +374,8 @@ async def chatting_stats(
                                       .where(Employee.id.in_(emp_ids)))).all()) if emp_ids else {}
         nicks = dict((await s.execute(select(Account.id, Account.nickname)
                                       .where(Account.id.in_({aid for _, aid in cells})))).all()) if cells else {}
-    clocked = {} if is_chatter else await _clocked_minutes(emp_ids, start, end)
+    clock_unavailable = is_chatter or (cell_mode.cells_on() and not cell_mode.is_control())
+    clocked = {} if clock_unavailable else await _clocked_minutes(emp_ids, start, end)
 
     by_emp: dict[int, dict[str, Any]] = {}
     for (eid, aid), c in sorted(cells.items(), key=lambda kv: -kv[1]["sales_cents"]):
@@ -388,7 +389,7 @@ async def chatting_stats(
     for eid, row in by_emp.items():
         tips, seconds = take(row, "chat_tip_cents"), take(row, "reply_seconds")
         spent = row["direct_message_sales_cents"] + tips
-        minutes = None if is_chatter else clocked.get(eid, 0)
+        minutes = None if clock_unavailable else clocked.get(eid, 0)
 
         def hourly(n: float, minutes: int | None = minutes) -> float | None:
             return round(n * 60 / minutes, 2) if minutes else None

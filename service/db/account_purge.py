@@ -2,11 +2,10 @@ from __future__ import annotations
 
 import asyncio
 import logging
-import shutil
+from contextlib import asynccontextmanager
 from datetime import datetime
-from pathlib import Path
 
-from sqlalchemy import Table, bindparam, text
+from sqlalchemy import Table, text
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 
 from .engine import engine
@@ -18,8 +17,14 @@ CHUNK = 5000
 TOMBSTONE = "account_purges"
 
 NULL: dict[str, tuple[str, ...]] = {
-    "proxies": ("assigned_account_id",),
+    table.name: tuple(
+        col.name for col in table.columns
+        if col.name not in table.info.get("purge_account_cols", ())
+        and any(fk.column.table.name == "accounts" and fk.ondelete == "SET NULL" for fk in col.foreign_keys)
+    )
+    for table in Base.metadata.sorted_tables
 }
+NULL = {name: cols for name, cols in NULL.items() if cols}
 KEEP: dict[str, tuple[str, ...]] = {
     # Pending deletes at the Leak tracker; leak_tracker.tombstone_loop drains them after the Creator is gone.
     "leak_watch_tombstone": ("account_id",),
@@ -42,9 +47,11 @@ _NAMED: dict[str, tuple[str, ...]] = {
 def _purge_map() -> dict[str, tuple[str, ...]]:
     out: dict[str, tuple[str, ...]] = {}
     for t in Base.metadata.sorted_tables:
-        if t.name in NULL or t.name in KEEP or t.name == TOMBSTONE:
+        if t.name in KEEP or t.name == TOMBSTONE:
             continue
-        cols = t.info.get("purge_account_cols") or _NAMED.get(t.name) or (("account_id",) if "account_id" in t.c else ())
+        cols = t.info.get("purge_account_cols") or _NAMED.get(t.name) or (
+            ("account_id",) if "account_id" in t.c and "account_id" not in NULL.get(t.name, ()) else ()
+        )
         if cols:
             out[t.name] = tuple(cols)
     return out
@@ -52,12 +59,38 @@ def _purge_map() -> dict[str, tuple[str, ...]]:
 
 PURGE = _purge_map()
 
+account_write_lock = asyncio.Lock()
 _pending: set[str] = set()
 _running: set[str] = set()
 
 
 def pending(account_id: str) -> bool:
     return str(account_id) in _pending
+
+
+class AccountWriteConflict(Exception):
+    pass
+
+
+def check_registered(account_id: str) -> None:
+    from accounts import is_account
+
+    if not is_account(account_id):
+        raise AccountWriteConflict("This Creator is no longer registered")
+
+
+def check_write(account_id: str, *, require_registered: bool = True) -> None:
+    if pending(account_id):
+        raise AccountWriteConflict("This Creator's data is still being cleared. Try again after cleanup finishes.")
+    if require_registered:
+        check_registered(account_id)
+
+
+@asynccontextmanager
+async def write_guard(account_id: str, *, require_registered: bool = True):
+    async with account_write_lock:
+        check_write(account_id, require_registered=require_registered)
+        yield
 
 
 async def mark(account_id: str) -> None:
@@ -67,19 +100,17 @@ async def mark(account_id: str) -> None:
     _pending.add(account_id)
 
 
+async def clear_mark(account_id: str) -> None:
+    async with engine.begin() as conn:
+        await conn.execute(text(f"DELETE FROM {TOMBSTONE} WHERE account_id = :a"), {"a": account_id})
+    _pending.discard(account_id)
+
+
 async def load_pending() -> list[str]:
     async with engine.connect() as conn:
         ids = [r[0] for r in await conn.execute(text(f"SELECT account_id FROM {TOMBSTONE} ORDER BY requested_at"))]
     _pending.update(ids)
     return ids
-
-
-async def resume(ids: list[str] | None = None) -> None:
-    for aid in ids if ids is not None else await load_pending():
-        try:
-            await purge_account(aid)
-        except Exception:
-            log.exception("account purge of %s failed: its rows stay until the next start", aid)
 
 
 def _scoped(table: Table, memo: dict[str, str | None]) -> str | None:
@@ -107,7 +138,7 @@ def plan() -> list[tuple[str, str]]:
     memo: dict[str, str | None] = {}
     out = []
     for t in reversed(Base.metadata.sorted_tables):
-        if t.name in NULL or t.name in KEEP or t.name == TOMBSTONE:
+        if t.name in KEEP or t.name == TOMBSTONE:
             continue
         if (where := _scoped(t, memo)) is not None:
             out.append((t.name, where))
@@ -122,17 +153,12 @@ def _self_refs(table: str) -> list[str]:
 
 async def _chunked(table: str, where: str, aid: str, write: str) -> int:
     total = 0
-    pick = text(f'SELECT rowid FROM "{table}" WHERE {where} LIMIT :n')
-    act = text(f'{write} WHERE rowid IN :ids').bindparams(bindparam("ids", expanding=True))
+    act = text(f'{write} WHERE rowid IN (SELECT rowid FROM "{table}" WHERE {where} LIMIT :n)')
     while True:
-        async with engine.connect() as conn:
-            ids = [r[0] for r in await conn.execute(pick, {"a": aid, "n": CHUNK})]
-        if not ids:
-            return total
         async with engine.begin() as conn:
-            await conn.execute(act, {"ids": ids})
-        total += len(ids)
-        if len(ids) < CHUNK:
+            result = await conn.execute(act, {"a": aid, "n": CHUNK})
+        total += result.rowcount
+        if result.rowcount < CHUNK:
             return total
         await asyncio.sleep(0)
 
@@ -155,7 +181,7 @@ async def _pass(aid: str, tables: set[str], frozen: set[str], counts: dict[str, 
         if n := await _chunked(table, where, aid, f'DELETE FROM "{table}"'):
             counts[table] = counts.get(table, 0) + n
     for table, cols in {**NULL, **RAW_PURGE}.items():
-        if table not in tables:
+        if table not in tables or table in frozen:
             continue
         for col in cols:
             write = f'UPDATE "{table}" SET "{col}" = NULL' if table in NULL else f'DELETE FROM "{table}"'
@@ -185,50 +211,21 @@ async def _drop_account_row(aid: str, frozen: set[str]) -> str:
     return "deleted"
 
 
-def _clear_files(aid: str) -> None:
-    if Path(aid).name != aid or aid in ("", ".", ".."):
-        return
-    import proxies as proxy_registry
-    for _ in range(64):
-        entry = proxy_registry.get_for_account(aid)
-        if entry is None:
-            break
-        proxy_registry.unbind_account(entry["label"], aid)
-    import vault_stills
-    for root in (vault_stills.THUMB_DIR, vault_stills.POSTER_DIR, vault_stills.IMAGE_DIR):
-        shutil.rmtree(root / aid, ignore_errors=True)
-
-
-async def _clear_bio_files(aid: str) -> None:
-    async with engine.connect() as conn:
-        pids = [r[0] for r in await conn.execute(text("SELECT id FROM bio_profiles WHERE account_id = :a"), {"a": aid})]
-        lids = [r[0] for r in await conn.execute(
-            text("SELECT id FROM bio_links WHERE profile_id IN :p").bindparams(bindparam("p", expanding=True)),
-            {"p": pids})] if pids else []
-    from bio_pages import files
-    for collection, ids in (("profiles", pids), ("links", lids)):
-        for rid in ids:
-            await files.discard(collection, rid)
-
-
-async def purge_account(account_id: str) -> dict[str, int] | None:
+async def purge_account(account_id: str, *, final_sweep_delay: float) -> dict[str, int] | None:
     aid = str(account_id)
     if aid in _running:
         return None
     _running.add(aid)
     try:
-        await asyncio.to_thread(_clear_files, aid)
-        await _clear_bio_files(aid)
         tables, frozen = await _live()
         counts: dict[str, int] = {}
         await _pass(aid, tables, frozen, counts)
         await _drop_account_row(aid, frozen)
-        # second pass: writers already in flight at removal can land rows after the first
+        if final_sweep_delay and pending(aid):
+            await asyncio.sleep(final_sweep_delay)
         await _pass(aid, tables, frozen, counts)
         row = await _drop_account_row(aid, frozen)
-        async with engine.begin() as conn:
-            await conn.execute(text(f"DELETE FROM {TOMBSTONE} WHERE account_id = :a"), {"a": aid})
-        _pending.discard(aid)
+        await clear_mark(aid)
         log.info("account purge of %s done: %d row(s) over %d table(s), accounts row %s",
                  aid, sum(counts.values()), len(counts), row)
         return counts

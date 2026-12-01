@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import json
 from datetime import datetime, timedelta
 from typing import Any, NamedTuple
@@ -8,9 +9,10 @@ from fastapi import APIRouter, HTTPException, Query, Request
 from sqlalchemy import func, or_, select, update
 from sqlalchemy.exc import IntegrityError
 
+import agency_copy
 import cell_mode
 from auth import get_request_user
-from db.engine import get_session
+from db.engine import get_session, sync_database_url
 from db.models import Account, Action, ClockEvent, Employee, Shift, ShiftAssignment
 from employees import (
     BACKGROUND_WRITES, agency_context, audit_action, find_owner_employee_id, get_owner_employee_id,
@@ -180,12 +182,13 @@ async def _sweep_callers_agencies() -> None:
 
 def due_clock_outs(
     open_events: list[ClockEvent], now: datetime, minutes: dict[str, timedelta], latest: dict[int, datetime],
+    every_cell_reported_until: datetime = datetime.max,
 ) -> list[tuple[ClockEvent, datetime]]:
     due: list[tuple[ClockEvent, datetime]] = []
     for ev in open_events:
         last = max(ev.in_utc, ev.last_seen_utc or ev.in_utc, latest.get(ev.employee_id) or ev.in_utc)
         deadline = last + minutes[ev.agency_user_id]
-        if now >= deadline:
+        if min(now, every_cell_reported_until) >= deadline:
             due.append((ev, deadline))
     return due
 
@@ -194,7 +197,7 @@ def due_clock_outs(
 # out_utc is the deadline, so up to N idle minutes count as worked (Infloww's client clocks out when it notices the idle).
 # Conditional UPDATE (out_utc IS NULL), audit only when it changed the row: overlapping sweeps or a race with clock-out never close one event twice.
 async def _auto_clock_out(agency_user_ids: set[str], now: datetime) -> None:
-    if cell_mode.cells_on():
+    if cell_mode.cells_on() and not cell_mode.is_control():
         return
     async with get_session() as s:
         events = (await s.execute(
@@ -212,8 +215,14 @@ async def _auto_clock_out(agency_user_ids: set[str], now: datetime) -> None:
                    *(Action.action.not_like(f"{audit_action(m, p)}%") for m, p in BACKGROUND_WRITES))
             .group_by(Action.employee_id)
         )).all()) if people else {}
+        every_cell_reported_until = datetime.max
+        if cell_mode.cells_on():
+            every_cell_reported_until, on_cells = await asyncio.to_thread(
+                agency_copy.cell_activity, agency_copy.db_path(sync_database_url()), people)
+            latest = {e: max(t for t in (latest.get(e), on_cells.get(e)) if t is not None)
+                      for e in latest.keys() | on_cells.keys()}
 
-        for ev, deadline in due_clock_outs(events, now, minutes, latest):
+        for ev, deadline in due_clock_outs(events, now, minutes, latest, every_cell_reported_until):
             before = _clock_json(ev)
             closed = await s.execute(
                 update(ClockEvent)

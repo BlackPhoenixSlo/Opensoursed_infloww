@@ -23,6 +23,7 @@ import {
 } from "@/lib/shifts";
 import { utcOffsetLabel } from "@/lib/utcOffset";
 import ShiftGrid, { type GridRow } from "@/components/shifts/ShiftGrid";
+import PayFreshness from "@/components/shifts/PayFreshness";
 import ShiftHistory, { historyCells, historyHeads } from "@/components/shifts/ShiftHistory";
 import ShiftRecords, { recordCells, recordHeads, type RecordNames } from "@/components/shifts/ShiftRecords";
 import ShiftsWindow, { type ShiftPreset } from "@/components/shifts/ShiftsWindow";
@@ -247,6 +248,7 @@ function WeekCalendar({ tz }: { tz: string }) {
         <div className="px-6 py-[15px]">
           <div className="flex flex-wrap items-center">{weekField}</div>
           <section aria-label="Shift history" className="space-y-4">
+            <PayFreshness />
             <IfSegmented
               aria-label="Group by"
               value={byShift ? "shift" : group}

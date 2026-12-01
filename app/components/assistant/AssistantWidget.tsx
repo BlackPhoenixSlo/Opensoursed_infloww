@@ -47,7 +47,8 @@ import {
 } from "./supportReducer";
 import { UltraPanel, UltraToggle, useUltraMode } from "@/components/ultra/UltraPanel";
 import {
-  initialLauncherState, launcherDockReducer, launcherSpot, parseLauncherDock,
+  DESK_CLEARANCE, DESK_OFFSET, TAB_WIDTH, initialLauncherState, launcherClearance, launcherDockReducer, launcherSpot, parseLauncherDock,
+  type Clearance,
 } from "./launcherDockReducer";
 
 export type { Turn } from "./assistantReducer";
@@ -361,6 +362,21 @@ export function useAssistant(): AssistantState {
 }
 
 
+function useClearance(c: Clearance | null) {
+  const bottom = c?.bottom;
+  const right = c?.right;
+  useEffect(() => {
+    if (bottom == null || right == null) return;
+    const root = document.documentElement.style;
+    root.setProperty("--assistant-clear-bottom", `${bottom}px`);
+    root.setProperty("--assistant-clear-right", `${right}px`);
+    return () => {
+      root.removeProperty("--assistant-clear-bottom");
+      root.removeProperty("--assistant-clear-right");
+    };
+  }, [bottom, right]);
+}
+
 export function AssistantWidget() {
   const a = useAssistant();
   const pathname = usePathname();
@@ -368,8 +384,10 @@ export function AssistantWidget() {
   const phone = useMediaQuery("(max-width: 767.98px)");
   const [expanded, setExpanded] = useState<DoRun | null>(null);
   const unread = a.unread || a.support.unread > 0;
+  const shown = a.hydrated && pathname !== HELP_PATH && !onMessagesPro;
+  useClearance(shown && !phone ? DESK_CLEARANCE : null);
 
-  if (!a.hydrated || pathname === HELP_PATH || onMessagesPro) return null;
+  if (!shown) return null;
 
   if (phone) {
     return (
@@ -389,8 +407,9 @@ export function AssistantWidget() {
         type="button"
         data-assistant-ui
         onClick={a.toggle}
+        style={{ bottom: DESK_OFFSET, right: DESK_OFFSET }}
         className={cn(
-          "fixed bottom-5 right-5 z-40 grid place-items-center",
+          "fixed z-40 grid place-items-center",
           "h-12 w-12 rounded-full bg-black text-white",
           "shadow-[0_4px_16px_rgba(0,0,0,0.35)] transition-transform hover:scale-105",
         )}
@@ -437,6 +456,8 @@ function PhoneLauncher({ hidden, unread, onOpen }: { hidden: boolean; unread: bo
     drop: () => dispatch({ type: "drop" }),
   });
 
+  useClearance(s.loaded && !hidden ? launcherClearance(s) : null);
+
   if (!s.loaded || hidden) return null;
   const { left, top } = launcherSpot(s);
   const dot = unread && (
@@ -450,9 +471,9 @@ function PhoneLauncher({ hidden, unread, onOpen }: { hidden: boolean; unread: bo
         key="tab"
         type="button"
         onClick={() => { if (!swallowClick()) dispatch({ type: "untuck" }); }}
-        style={{ top }}
+        style={{ top, width: TAB_WIDTH }}
         className={cn(
-          "fixed z-40 grid h-12 w-6 place-items-center bg-black text-white",
+          "fixed z-40 grid h-12 place-items-center bg-black text-white",
           "shadow-[0_4px_16px_rgba(0,0,0,0.35)]",
           onLeft ? "left-0 rounded-r-xl" : "right-0 rounded-l-xl",
         )}

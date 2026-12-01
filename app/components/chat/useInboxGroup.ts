@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 
 import { useEmployeeKey } from "@/hooks/useEmployeeKey";
 import { useSplitInboxes } from "@/hooks/useSplitInbox";
@@ -14,10 +14,11 @@ function readPicks(storageKey: string | null) {
   try { return parseInboxGroupPicks(readStorage(storageKey)); } catch { return {}; }
 }
 
-function savePick(storageKey: string | null, scopeKey: string, group: number | null) {
+function savePick(storageKey: string | null, scopeKey: string, group: number | null, onlyIfGroup?: number) {
   if (storageKey === null) return;
   try {
     const cur = readPicks(storageKey);
+    if (onlyIfGroup !== undefined && cur[scopeKey] !== onlyIfGroup) return;
     const next = withInboxGroup(cur, scopeKey, group);
     if (next === cur) return;
     if (Object.keys(next).length === 0) window.localStorage.removeItem(storageKey);
@@ -31,15 +32,20 @@ export function useInboxGroup(accountIds: readonly string[]) {
   const storageKey = employeeKey === null ? null : inboxGroupStorageKey(employeeKey);
   const scopeKey = accountIds.join(",");
   const selectionKey = `${storageKey ?? ""}|${scopeKey}`;
-  const [selection, setSelection] = useState<{ selectionKey: string; group: number | null }>(
+  const [selection, setSelection] = useState<{ selectionKey: string; group: number | null; invalidated?: number }>(
     () => ({ selectionKey, group: readPicks(storageKey)[scopeKey] ?? null }));
   const picked = selection.selectionKey === selectionKey ? selection.group : null;
   const scope = useMemo(() => inboxScope(splits, picked), [splits, picked]);
+  const invalid = scope.allLoaded && picked != null && picked > scope.groupCount;
   if (selection.selectionKey !== selectionKey) {
     setSelection({ selectionKey, group: readPicks(storageKey)[scopeKey] ?? null });
-  } else if (scope.allLoaded && picked != null && picked > scope.groupCount) {
-    setSelection({ selectionKey, group: null });
+  } else if (invalid) {
+    setSelection({ selectionKey, group: null, invalidated: picked });
   }
+  const invalidated = selection.selectionKey === selectionKey ? selection.invalidated : undefined;
+  useEffect(() => {
+    if (invalidated !== undefined) savePick(storageKey, scopeKey, null, invalidated);
+  }, [invalidated, storageKey, scopeKey]);
   const group = scope.locked ?? picked;
   const single = accountIds.length === 1 ? accountIds[0] : null;
   const inGroup = useMemo(() => {

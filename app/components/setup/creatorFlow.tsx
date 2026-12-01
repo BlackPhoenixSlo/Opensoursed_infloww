@@ -7,11 +7,9 @@ import { useEffect, useId, useRef, useState } from "react";
 
 import { FIELD, HB_DIM, RADIO, RADIO_GROUP, RADIO_ITEM, STEP_TITLE, T } from "@/components/setup/creatorFlowUi";
 import type { ProxyChoice, ProxyList } from "@/components/setup/proxyApi";
-import { mergeProxies } from "@/lib/cellMerges";
-import { acrossCells } from "@/lib/cellStats";
-import { cellMode } from "@/lib/cellFlag";
 import { relay, type Employee } from "@/lib/relay";
-import { controlCell } from "@/lib/cellMap";
+import { cellMode } from "@/lib/cellFlag";
+import { PROXY_TARGET_REQUIRED, proxyTarget, readProxies } from "./proxyApi";
 import { GENDERS, SETTINGS_NOT_LOADED, avatarDataUrl, type CreatorDetails, type CreatorProfile, type useCreatorProfiles } from "@/lib/creatorProfiles";
 import { cn } from "@/lib/utils";
 import { BRAND_NAME } from "@/lib/brand";
@@ -264,7 +262,7 @@ export function useSaveAccountDetails(profiles: ReturnType<typeof useCreatorProf
 export function useProxyList(fresh = false, displayOnly = false) {
   return useQuery<ProxyList>({
     queryKey: displayOnly && cellMode() ? ["proxies", "list", "display"] : ["proxies", "list"],
-    queryFn: () => acrossCells<ProxyList>("/admin/proxies", mergeProxies, undefined, { exclude: displayOnly }),
+    queryFn: () => readProxies<ProxyList>({ exclude: displayOnly }),
     staleTime: 60_000,
     refetchOnMount: fresh ? "always" : true,
   });
@@ -277,7 +275,7 @@ export const NO_PROXY = "No proxy (server IP)";
 export function proxyText(choice: ProxyChoice, list?: ProxyList) {
   if (choice.type === "infloww") return INFLOWWWW_PROXY;
   if (choice.type === "none" || !choice.label) return NO_PROXY;
-  const p = list?.proxies.find((x) => x.label === choice.label);
+  const p = list?.proxies.find((x) => x.label === choice.label && (!choice.cell || x.cell === choice.cell));
   return p ? `${p.label} ${p.scheme} ${p.host}:${p.port}` : choice.label;
 }
 
@@ -288,7 +286,7 @@ export function SelectProxyUI({ value, onChange }: { value: ProxyChoice; onChang
     onChange({ type: "custom", label, ok: null });
     try {
       const r = await relay.post<{ ok?: boolean }>(`/admin/proxies/${encodeURIComponent(label)}/test`, undefined,
-        { cellId: await controlCell() });
+        proxyTarget());
       onChange({ type: "custom", label, ok: !!r?.ok });
     } catch {
       onChange({ type: "custom", label, ok: false });
@@ -321,9 +319,9 @@ export function SelectProxyUI({ value, onChange }: { value: ProxyChoice; onChang
           poolEmpty && value.type !== "infloww",
         )}
         {radio("none", NO_PROXY, "The relay connects from its own server IP; no proxy is used.")}
-        {radio("custom", T.customProxy, T.useOwnProxy)}
+        {radio("custom", T.customProxy, cellMode() ? PROXY_TARGET_REQUIRED : T.useOwnProxy, cellMode())}
       </div>
-      {value.type === "custom" && (
+      {value.type === "custom" && !cellMode() && (
         <div className="space-y-2">
           <ul aria-label="Proxies" className="max-h-48 overflow-y-auto rounded-lg bg-[#161616] py-1 [html[data-theme=light]_&]:bg-black/5">
             {proxiesQ.isLoading && <li className="px-3 py-2 text-sm text-fg-dim">{T.checking}</li>}

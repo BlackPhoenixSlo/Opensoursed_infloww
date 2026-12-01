@@ -22,9 +22,12 @@ export default function CoverageHeader({ from, to }: Props) {
   const [expanded, setExpanded] = useState(false);
   const q = useAttributionCoverage(from, to);
 
+  const unavailable = !q.data;
+  const stale = q.isError && !!q.data;
   const totalOutbound = q.data?.totals.outbound_total ?? 0;
   const pct = q.data?.totals.coverage_pct ?? 0;
   const tier = tierColor(pct);
+  const neutral = q.isPending || unavailable || stale;
   const accounts = q.data?.per_account ?? [];
 
   return (
@@ -35,17 +38,17 @@ export default function CoverageHeader({ from, to }: Props) {
         className="w-full text-left p-5 flex items-center gap-5 hover:bg-bg-elev-1/40 transition-colors"
         aria-expanded={expanded}
       >
-        <div className={cn("w-16 h-16 rounded-2xl grid place-items-center", q.isPending ? "bg-bg-elev-1" : tier.bg)}>
-          <span className={cn("text-2xl font-semibold tabular-nums", q.isPending ? "text-fg-dim" : tier.text)}>
-            {q.isPending ? "—" : `${pct.toFixed(1)}%`}
+        <div className={cn("w-16 h-16 rounded-2xl grid place-items-center", neutral ? "bg-bg-elev-1" : tier.bg)}>
+          <span className={cn("text-2xl font-semibold tabular-nums", neutral ? "text-fg-dim" : tier.text)}>
+            {q.isPending || unavailable ? "—" : `${pct.toFixed(1)}%`}
           </span>
         </div>
         <div className="flex-1 min-w-0">
           <div className="text-sm font-medium text-fg">
             Attribution coverage
-            {!q.isPending && (
-              <span className={cn("ml-2 text-[11px] uppercase tracking-wide", tier.text)}>
-                {tier.label}
+            {!q.isPending && !unavailable && (
+              <span className={cn("ml-2 text-[11px] uppercase tracking-wide", neutral ? "text-fg-dim" : tier.text)}>
+                {stale ? "Stale" : tier.label}
               </span>
             )}
           </div>
@@ -70,6 +73,8 @@ export default function CoverageHeader({ from, to }: Props) {
         <div className="border-t border-border">
           {q.isLoading ? (
             <div className="p-4 text-sm text-fg-dim">Loading per-account coverage…</div>
+          ) : unavailable ? (
+            <div className="p-4 text-sm text-fg-dim">Coverage unavailable.</div>
           ) : accounts.length === 0 ? (
             <div className="p-4 text-sm text-fg-dim">No outbound traffic in this window.</div>
           ) : (

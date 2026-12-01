@@ -24,8 +24,13 @@ from comment_lang import (ROOT, PyContext, blobs, git, is_candidate, lang_of,
 BUDGET = ROOT / "scripts" / "comment-budget.json"
 BUDGET_REL = "scripts/comment-budget.json"
 
-SCANNER = {"scripts/comment_budget.py", "scripts/comment_lang.py", "scripts/comment_tools.mjs",
-           "app/pnpm-lock.yaml", ".github/workflows/comment-budget.yml"}
+SCANNER_PREFIXES = ("scripts/comment_", "scripts/tests/test_comment", "scripts/tests/comment_gate")
+SCANNER_FILES = {"app/pnpm-lock.yaml", ".github/workflows/comment-budget.yml"}
+
+
+def scanner_path(path: str) -> bool:
+    return path.startswith(SCANNER_PREFIXES) or path in SCANNER_FILES
+
 
 TEACHER = ("Comment added in {loc}. Rename/extract instead; history goes in the commit msg; only a "
            "one-line non-obvious why (OF quirk, owner decision, invariant) is allowed — add it to the "
@@ -112,7 +117,7 @@ def _touched(base_rev: str, head: dict, paths: list[str]) -> list[str] | None:
     base = load_budget(git("show", f"{base_rev}:{BUDGET_REL}"), f"{base_rev}:{BUDGET_REL}")
     changed = _changed_paths(base_rev)
     moved = set(changed) | set(paths) - set(tracked())
-    if any(p in SCANNER or is_candidate(p) and _maybe_py(p) for p in moved | set(filter(None, changed.values()))):
+    if any(scanner_path(p) or is_candidate(p) and _maybe_py(p) for p in moved | set(filter(None, changed.values()))):
         return None
     moved |= {p for k in ("files", "allow") for p in head[k].keys() | base[k].keys()
               if head[k].get(p) != base[k].get(p)}
@@ -180,6 +185,7 @@ def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     g = ap.add_mutually_exclusive_group()
     g.add_argument("--check", action="store_true")
+    g.add_argument("--scanner-changed", metavar="BASE", help="print 1 if scanner files changed since BASE")
     g.add_argument("--lower", nargs="*", metavar="PATH")
     g.add_argument("--allow", metavar="FILE")
     g.add_argument("--rebaseline", action="store_true")
@@ -196,6 +202,10 @@ def main() -> int:
         ap.error("--changed needs --check")
     if a.force and not a.rebaseline:
         ap.error("--force needs --rebaseline")
+    if a.scanner_changed:
+        changed = _changed_paths(a.scanner_changed)
+        print(int(any(scanner_path(p) for p in changed.keys() | set(filter(None, changed.values())))))
+        return 0
     exists = BUDGET.exists()
     budget = load_budget()
 

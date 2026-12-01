@@ -143,6 +143,7 @@ describe("UnconfirmedSends · Cell mode (retry_allowed:false)", () => {
     expect(row.queryByText(/fan feed/)).toBeNull();
     await click(row.getByRole("button", { name: "Was sent" }));
     expect(confirm.mock.calls.at(-1)?.[0]).toMatch(/^Mark this feed post as sent\?/);
+    expect(confirm.mock.calls.at(-1)?.[0]).toContain("If this post had an auto-delete time, delete it manually.");
     confirm.mockRestore();
   });
 

@@ -51,16 +51,14 @@ from pathlib import Path
 import websockets
 
 import gate
+import sites
 import store
 from audit import read_jsonl
-from mirror import WEB_ORIGIN, fill, load_plan, url_matches
+from mirror import fill, load_plan, url_matches
 
-CAPTURE_PORT = gate.SITE.capture_port
 MIRROR_VERBS = frozenset({"tclick", "key", "wait", "save", "assets", "skip"})
 SESSION_VERBS = MIRROR_VERBS | {"nav", "list", "shot", "links", "text", "probe"}
 KEYS = {"Escape": 27, "Tab": 9, "ArrowLeft": 37, "ArrowUp": 38, "ArrowRight": 39, "ArrowDown": 40}
-USER_MEDIA_LABELS = gate.SITE.user_media_labels
-THREAD_QUERY = gate.SITE.thread_query
 
 
 def env_port():
@@ -75,9 +73,11 @@ def guard(port, verb: str, root: Path, now: float):
         return "PORT is not set: drive.py needs an explicit PORT", None
     if port == gate.REFUSED_PORT:
         return f"PORT {gate.REFUSED_PORT} is the unrelated Chrome; never touched", None
+    if refusal := sites.port_refusal(gate.SITE, port):
+        return refusal, None
     ports = store.read_ports(root, port)
     if ports is None:
-        if port == CAPTURE_PORT:
+        if port == gate.SITE.capture_port:
             return f"no armed gate on :{port}, the creator capture port: every verb needs gate.py run", None
         if verb in MIRROR_VERBS:
             return f"no armed gate on :{port}: {verb} needs gate.py run", None
@@ -107,30 +107,54 @@ def thread_allowed(group_id: str, unread_obs: list) -> bool:
 
 def nav_refusal(url: str, unread_obs: list):
     s = urllib.parse.urlsplit((url or "").strip())
-    if f"{s.scheme}://{s.netloc}".lower() != WEB_ORIGIN:
-        return f"nav under the gate goes to {WEB_ORIGIN} only, not {s.scheme}://{s.netloc}"
+    site = gate.SITE
+    if f"{s.scheme}://{s.netloc}".lower() != site.web_origin:
+        return f"nav under the gate goes to {site.web_origin} only, not {s.scheme}://{s.netloc}"
     path = posixpath.normpath("/" + urllib.parse.unquote(s.path).replace("\\", "/"))
     segs = [x for x in path.split("/") if x]
-    if THREAD_QUERY:
-        on_inbox = [x.lower() for x in segs] == ["messages"]
-        chats = urllib.parse.parse_qs(s.query).get(THREAD_QUERY, []) if on_inbox else []
+    prefix = site.thread_prefix
+    if not prefix:
+        return f"{site.name} navigation is refused until its thread route is configured"
+    if tuple(x.lower() for x in segs[:len(prefix)]) != prefix:
+        return None
+    if site.thread_query and len(segs) == len(prefix):
+        chats = urllib.parse.parse_qs(s.query).get(site.thread_query, [])
+        if chats and not site.thread_verifiable:
+            return f"{site.name} chat navigation is refused until zero unread can be verified"
         if any(not thread_allowed(c, unread_obs) for c in chats):
             return ("that chat is not at zero unread in the gate's latest unread observation; "
                     "nav /messages first")
-    elif len(segs) >= 2 and segs[0].lower() == "messages" and not thread_allowed(segs[1], unread_obs):
-        return ("that thread is not at zero unread in the gate's latest /messaging/groups "
-                "observation; nav /messages first")
+    elif not site.thread_query and len(segs) > len(prefix):
+        if not site.thread_verifiable:
+            return f"{site.name} chat navigation is refused until zero unread can be verified"
+        if not thread_allowed(segs[len(prefix)], unread_obs):
+            return ("that thread is not at zero unread in the gate's latest /messaging/groups "
+                    "observation; nav /messages first")
     return None
+
+
+def plan_thread_query(entry):
+    query = gate.SITE.thread_query
+    if not query:
+        return None
+    nav_url = entry.get("nav")
+    if nav_url is None and (parent_id := entry.get("parent")):
+        nav_url = next((e.get("nav") for e in load_plan() if e["id"] == parent_id), None)
+    nav = urllib.parse.urlsplit(nav_url or "")
+    return query if query in urllib.parse.parse_qs(nav.query) else None
 
 
 def save_allowed(entry, tab_url: str, last_nav):
     if entry is None:
         return "not a mirror plan entry"
+    query = plan_thread_query(entry)
+    s = urllib.parse.urlsplit(tab_url or "")
+    if query and not any(value.strip() for value in urllib.parse.parse_qs(s.query).get(query, ())):
+        return f"{entry['id']} needs a settled thread URL with ?{query}=<id>"
     if url_matches(entry["url"], tab_url):
         return None
     if last_nav and last_nav.get("final_url") == tab_url and url_matches(entry["url"], last_nav.get("url", "")):
         return None
-    s = urllib.parse.urlsplit(tab_url or "")
     return f"the tab is on {s.netloc}{s.path}, not {entry['id']}'s {entry['url']}"
 
 
@@ -146,7 +170,8 @@ def asset_wanted(url: str, resource_type: str, mime: str) -> bool:
     s = urllib.parse.urlsplit(url)
     if s.scheme not in ("http", "https"):
         return False
-    if USER_MEDIA_LABELS & set((s.hostname or "").lower().split(".")):
+    labels = gate.SITE.user_media_labels
+    if labels is None or labels & set((s.hostname or "").lower().split(".")):
         return False
     if resource_type in ("Stylesheet", "Font"):
         return True
@@ -326,7 +351,8 @@ def _verb_args(cmd: str, rest: list):
 
 
 def _plan_entry(entry_id: str, root: Path):
-    entry = {e["id"]: e for e in load_plan()}.get(entry_id)
+    plan = {e["id"]: e for e in load_plan()}
+    entry = plan.get(entry_id)
     if entry is None:
         return None
     creator = next((i for i in store.known_identities(root) if i.get("role") == "creator"), {})
@@ -408,6 +434,9 @@ async def cmd_save(ws, a, root: Path, session: str) -> int:
         return _refuse(r)
     if not await wait_for(ws, a.settled, False, a.timeout):
         return _refuse(f"save {a.id}: {a.settled!r} never appeared")
+    tab_url = await evaluate(ws, 50, "location.href")
+    if r := save_allowed(entry, tab_url, last_nav):
+        return _refuse(f"save {a.id}: {r}")
     snap = await evaluate(ws, 51, SNAPSHOT_JS)
     if not isinstance(snap, dict) or "html" not in snap:
         return _refuse(f"save {a.id}: snapshot failed {str(snap)[:200]}")
@@ -541,10 +570,11 @@ async def main() -> int:
         tgt = next((t for t in targets if gate.SITE.host_suffix in (t.get("url") or "")), targets[0])
 
     if cmd == "nav" and arg.startswith("/"):
-        arg = WEB_ORIGIN + arg
-    if ports and cmd == "nav" and (r := nav_refusal(arg, read_jsonl(
-            store.session_dir(root, session) / "unread.jsonl"))):
-        return _refuse(r)
+        arg = gate.SITE.web_origin + arg
+    if cmd == "nav" and (ports or not gate.SITE.thread_verifiable or not gate.SITE.thread_prefix):
+        unread = read_jsonl(store.session_dir(root, session) / "unread.jsonl") if ports else []
+        if r := nav_refusal(arg, unread):
+            return _refuse(r)
 
     async with websockets.connect(tgt["webSocketDebuggerUrl"],
                                   max_size=100 * 1024 * 1024) as ws:

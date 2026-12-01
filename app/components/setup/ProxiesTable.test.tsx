@@ -6,6 +6,7 @@ import userEvent from "@testing-library/user-event";
 
 vi.mock("@/lib/relay", () => ({ relay: { get: vi.fn(), delete: vi.fn(), post: vi.fn() } }));
 
+import CreatorEgressTable from "@/components/setup/CreatorEgressTable";
 import ProxiesTable, { pagerItems } from "@/components/setup/ProxiesTable";
 import { relay } from "@/lib/relay";
 const relayGet = relay.get as unknown as Mock;
@@ -25,6 +26,25 @@ beforeEach(() => {
   relayGet.mockResolvedValue({ proxies: [], pool: { size: 0, account_ids: [] }, accounts: [] });
 });
 afterEach(() => { cleanup(); });
+
+it("tests the proxy in the Creator's Cell and displays its original label", () => {
+  const first = { label: "shared", scheme: "http", host: "first.invalid", port: 8080, cell: "s02",
+    assigned_accounts: [{ id: "10" }] };
+  const second = { ...first, host: "second.invalid", cell: "s03" };
+  const onTest = vi.fn();
+  render(<CreatorEgressTable
+    proxies={[first, second]}
+    accounts={[{ id: "10", cell: "s03", is_active: true, proxy_down: false }]}
+    loading={false}
+    unavailable={false}
+    onTest={onTest}
+    testResultFor={() => undefined}
+    testingKey={null}
+  />);
+  expect(screen.getByText("shared", { exact: true })).toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", { name: "Test" }));
+  expect(onTest).toHaveBeenCalledWith(second);
+});
 
 describe("ProxiesTable paste proxies", () => {
   it("posts the text and scheme, shows Added N and per-line errors, refreshes the table", async () => {
@@ -171,7 +191,7 @@ describe("ProxiesTable delete of a proxy in use", () => {
     fireEvent.click(await screen.findByRole("button", { name: "Delete" }));
     fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Delete" }));
     expect(await screen.findByRole("alert")).toHaveTextContent("Proxy already in use by Jade. Unbind it first.");
-    expect(relayDelete).toHaveBeenCalledWith("/admin/proxies/hu-1");
+    expect(relayDelete).toHaveBeenCalledWith("/admin/proxies/hu-1", { cellId: null });
     await waitFor(() => expect(relayGet.mock.calls.filter(([p]) => p === "/admin/proxies").length).toBeGreaterThan(1));
   });
 });

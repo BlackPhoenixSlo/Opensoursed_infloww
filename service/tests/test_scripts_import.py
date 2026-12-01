@@ -177,6 +177,33 @@ def case_role_enforcement_maps_both_routes_to_scripts():
     assert r.status_code == 200, r.text
 
 
+def case_the_sequence_order_read_is_messages_pros_and_scripts():
+    assert set(permissions.route_pages("/admin/saved-replies/sequences", "GET")) == {"/messages-pro", "/growth/scripts"}
+    for method in ("PUT", "POST", "PATCH", "DELETE"):
+        assert permissions.route_pages("/admin/saved-replies/sequences", method) == ("/growth/scripts",), method
+    for path, method in (("/admin/saved-replies/relabel", "POST"), ("/admin/saved-replies/1", "PUT"),
+                         ("/admin/saved-replies/1", "DELETE")):
+        assert permissions.route_pages(path, method) == ("/growth/scripts",), (path, method)
+    import server
+    under = [r.path for r in server.app.routes if getattr(r, "path", "").startswith("/admin/saved-replies/sequences/")]
+    assert under == [], f"a route under the Sequences list rides its Messages Pro grant: {under}"
+    emp = asyncio.run(employees.get_or_create_mirror_employee(
+        IDS["chatter_a"], IDS["agency_a_owner"], display_name="chatter_a", color="#bbbbbb"))
+    url = f"/admin/saved-replies/sequences?account_id={A}"
+    try:
+        for pages, want in (({"/dashboard": True}, 403), ({"/messages-pro": True}, 200), ({"/growth/scripts": True}, 200)):
+            r = OWNER_A.put("/admin/settings/roles", json={
+                "enforce": True, "assignments": {str(emp): "r"},
+                "roles": [{"id": "r", "name": "Fixture", "description": "", "permissions": pages, "scope": "all"}]})
+            assert r.status_code == 200, r.text
+            r = CHATTER_A.get(url)
+            assert r.status_code == want, (pages, r.status_code, r.text)
+            if pages == {"/messages-pro": True}:
+                r = CHATTER_A.post(f"/admin/saved-replies/relabel?account_id={A}", json={"kind": "sequence"})
+                assert r.status_code == 403 and r.json() == {"detail": "Your role does not allow Scripts"}, r.text
+    finally:
+        assert OWNER_A.put("/admin/settings/roles", json={"enforce": False}).status_code == 200
+
 
 def case_copy_keeps_text_tags_notes_and_sequence_drops_media_and_skips_taken_names():
     _wipe(A)
@@ -429,6 +456,8 @@ def case_overview_lists_each_sequence_and_tag_per_account():
             s.add(SavedReply(account_id=d2, title="y1", text="c", script_id="SeqX", script_step=1))
             s.add(SavedReply(account_id=d2, title="v1", text="d", tags_json='["VIP"]'))
             s.add(SavedReply(account_id=d2, title="v2", text="e", tags_json='["VIP"]'))
+            s.add(SavedReply(account_id=d2, title="v3", text="f", tags_json='["VIP", "Night"]'))
+            s.add(SavedReply(account_id=d2, title="gen", text="g", script_id="FM12", script_step=1))
     asyncio.run(seed())
 
     r = OWNER_A.get("/admin/saved-replies/overview")
@@ -439,7 +468,15 @@ def case_overview_lists_each_sequence_and_tag_per_account():
     seqx = next(s for s in ov["sequences"] if s["name"] == "SeqX")
     assert seqx["per_account"] == {d1: 2, d2: 1}, seqx
     vip = next(t for t in ov["tags"] if t["name"] == "VIP")
-    assert vip["per_account"] == {d1: 1, d2: 2}, vip
+    assert vip["per_account"] == {d1: 1, d2: 3}, vip
+
+    from automations import _reserved_scripts as reserved
+    scripts = {a["id"]: a["scripts"] for a in ov["accounts"]}
+    assert (scripts[src], scripts[d1], scripts[d2]) == (0, 2, 4), scripts
+    assert len(_list(OWNER_A, d2)) == 5
+    for aid in (src, d1, d2):
+        shown = [x for x in _list(OWNER_A, aid) if not reserved.is_reserved_name(x.get("script_id") or "")]
+        assert scripts[aid] == len(shown), (aid, scripts[aid], len(shown))
 
 
 

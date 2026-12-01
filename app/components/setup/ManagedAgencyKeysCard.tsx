@@ -6,7 +6,7 @@ import { useCallback, useEffect, useState } from "react";
 import { MissingCells } from "@/components/ui/MissingCells";
 import { perRelay } from "@/lib/cellMap";
 import { relay, RelayError } from "@/lib/relay";
-import { mergeKeyStatus } from "@/lib/relayParts";
+import { mergeKeyStatus, type Merged } from "@/lib/relayParts";
 import { Badge, Card } from "@/components/ui/primitives";
 import { AgencyKeyBadges, needsKey } from "@/components/setup/AgencyKeyBadges";
 import { useUser } from "@/contexts/UserContext";
@@ -26,12 +26,11 @@ interface AgencyKeyStatus {
 
 export default function ManagedAgencyKeysCard() {
   const { user: me } = useUser();
-  const [agencies, setAgencies] = useState<AgencyKeyStatus[] | null>(null);
+  const [roster, setRoster] = useState<Merged<{ agencies: AgencyKeyStatus[] }> | null>(null);
   const [liveOnly, setLiveOnly] = useState(true);
   const [openId, setOpenId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [forbidden, setForbidden] = useState(false);
-  const [missing, setMissing] = useState<string[]>([]);
 
   const load = useCallback(async () => {
     setError(null);
@@ -39,8 +38,7 @@ export default function ManagedAgencyKeysCard() {
       const merged = mergeKeyStatus(await perRelay((cellId) => relay.get<{ agencies: AgencyKeyStatus[] }>(
         "/admin/users/llm-key-status", { cellId },
       )));
-      setMissing(merged.missing);
-      setAgencies(merged.value.agencies);
+      setRoster(merged);
     } catch (err) {
       // Only 401/403 hide the card; any other failure must stay visible, since load also runs after a save.
       if (err instanceof RelayError && (err.status === 401 || err.status === 403)) {
@@ -54,7 +52,7 @@ export default function ManagedAgencyKeysCard() {
   useEffect(() => { void load(); }, [load]);
 
   if (forbidden) return null;
-  if (agencies === null) {
+  if (roster === null) {
     return (
       <Card className="space-y-2">
         <h2 className="text-lg font-semibold">Other agencies&apos; AI keys</h2>
@@ -72,7 +70,7 @@ export default function ManagedAgencyKeysCard() {
     );
   }
 
-  const others = agencies.filter((a) => a.user_id !== me?.user_id);
+  const others = roster.value.agencies.filter((a) => a.user_id !== me?.user_id);
   const shown = liveOnly ? others.filter((a) => a.live_accounts > 0) : others;
   const needing = others.filter(needsKey).length;
 
@@ -94,7 +92,7 @@ export default function ManagedAgencyKeysCard() {
             that can talk and no key for it.
           </p>
         )}
-        <MissingCells cells={missing} className="mt-1" />
+        <MissingCells cells={roster.missing} className="mt-1" />
       </div>
 
       {error && (

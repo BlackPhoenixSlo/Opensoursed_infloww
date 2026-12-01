@@ -234,21 +234,36 @@ async def case_get_fan_concurrent_stub() -> None:
     import fans
 
     fid = 777001
-    real = fans._ensure_account_row
+    real_guard = fans.account_purge.write_guard
+    real_session = fans.get_session
+    open_sessions = 0
 
-    async def other_open_wins(s, account_id):
-        fans._ensure_account_row = real
-        async with get_session() as other:
-            other.add(Fan(account_id=account_id, fan_id=fid, source="onlyfans"))
-            await other.commit()
-        await real(s, account_id)
+    @contextlib.asynccontextmanager
+    async def tracked_session():
+        nonlocal open_sessions
+        async with real_session() as session:
+            open_sessions += 1
+            try:
+                yield session
+            finally:
+                open_sessions -= 1
 
-    fans._ensure_account_row = other_open_wins
+    @contextlib.asynccontextmanager
+    async def other_open_wins(account_id):
+        assert open_sessions == 0, "stub took the guard while holding the read session"
+        async with real_guard(account_id):
+            async with get_session() as other:
+                other.add(Fan(account_id=account_id, fan_id=fid, source="onlyfans"))
+            yield
+
+    fans.account_purge.write_guard = other_open_wins
+    fans.get_session = tracked_session
     try:
         async with _client() as c:
             r = await c.get(f"/admin/fans/{A}/{fid}")
     finally:
-        fans._ensure_account_row = real
+        fans.account_purge.write_guard = real_guard
+        fans.get_session = real_session
     async with get_session() as s:
         n = (await s.execute(select(func.count()).select_from(Fan)
                              .where(Fan.account_id == A, Fan.fan_id == fid))).scalar_one()

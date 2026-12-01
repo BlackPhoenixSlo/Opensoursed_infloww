@@ -51,6 +51,7 @@ export function useRecentErrors(enabled = true) {
 export function ErrorPanel({ className, onCleared }: { className?: string; onCleared?: () => void }) {
   const qc = useQueryClient();
   const { q, count, missing } = useRecentErrors();
+  const unavailable = q.isError && !q.data;
   const chatterOnly = isChatterOnly(useOptionalUser()?.user, useOptionalChatter()?.chatter);
   const clear = useMutation({
     mutationFn: async () => settleAll(
@@ -68,9 +69,11 @@ export function ErrorPanel({ className, onCleared }: { className?: string; onCle
       <header className="px-3 py-2 border-b border-border flex items-center justify-between gap-2">
         <div className="text-sm font-semibold">Recent errors</div>
         <div className="flex items-center gap-2">
-          <span className="text-[11px] text-fg-dim">
-            {count} in {q.data?.value.since_hours ?? 24}h
-          </span>
+          {q.data && (
+            <span className="text-[11px] text-fg-dim">
+              {count}{missing.length > 0 ? "+" : ""} in {q.data.value.since_hours}h
+            </span>
+          )}
           {count > 0 && !chatterOnly && (
             <button
               type="button"
@@ -89,7 +92,8 @@ export function ErrorPanel({ className, onCleared }: { className?: string; onCle
         {q.isLoading && (
           <div className="p-3 text-xs text-fg-dim">Loading…</div>
         )}
-        {!q.isLoading && count === 0 && (
+        {unavailable && <div className="p-3 text-xs text-fg-dim">Recent errors unavailable.</div>}
+        {q.isSuccess && missing.length === 0 && count === 0 && (
           <div className="p-3 text-xs text-fg-dim">No errors. 🎉</div>
         )}
         {q.data?.value.list.map((row) => (
@@ -104,7 +108,10 @@ export function ErrorBadge() {
   const [open, setOpen] = useState(false);
   const popRef = useRef<HTMLDivElement | null>(null);
   const ready = useDeferredMount(1000);
-  const { count } = useRecentErrors(ready);
+  const { q, count, missing } = useRecentErrors(ready);
+  const partial = missing.length > 0;
+  const title = q.isError && !q.data ? "Recent errors unavailable"
+    : `${count} error${count === 1 ? "" : "s"} in last 24h${partial ? ` (missing Cells: ${missing.join(", ")})` : ""}`;
 
   useEffect(() => {
     if (!open) return;
@@ -130,12 +137,12 @@ export function ErrorBadge() {
           "px-2 gap-1 text-sm",
           count > 0 ? "bg-err/15 text-err hover:bg-err/25 hover:text-err" : "text-fg-dim hover:text-fg",
         )}
-        title={`${count} error${count === 1 ? "" : "s"} in last 24h`}
+        title={title}
         aria-label="Recent errors"
         aria-expanded={open}
       >
         <span aria-hidden>🐞</span>
-        {count > 0 && <span className="text-[11px] font-semibold tabular-nums">{count}</span>}
+        {(count > 0 || partial) && <span className="text-[11px] font-semibold tabular-nums">{count}{partial ? "+" : ""}</span>}
       </button>
       {open && (
         <ErrorPanel className="absolute right-0 mt-1 w-[420px] max-h-[60vh] z-40" onCleared={() => setOpen(false)} />

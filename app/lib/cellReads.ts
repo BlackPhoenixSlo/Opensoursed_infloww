@@ -35,8 +35,8 @@ export const PAID_MESSAGES: PagedRoute<{ message_id: number; sent_at: string | n
   at: (r) => r.sent_at ?? "", id: (r) => r.message_id, account: (r) => r.account_id,
   resume: (r): Record<string, string> => (r.sent_at ? { before_id: String(r.message_id), before_sent_at: r.sent_at } : { before_id: String(r.message_id) }),
 };
-export const TIPS_LIST: PagedRoute<{ transaction_id: number; account_id: string }> = {
-  at: () => "", id: (r) => r.transaction_id, account: (r) => r.account_id, resume: (r) => ({ before_id: String(r.transaction_id) }),
+export const TIPS_LIST: PagedRoute<{ transaction_id: number; account_id: string; occurred_at: string | null }> = {
+  at: (r) => r.occurred_at ?? "", id: (r) => r.transaction_id, account: (r) => r.account_id, resume: (r) => ({ before_id: String(r.transaction_id) }),
 };
 
 type CellPositions = Record<string, Record<string, string> | null>;
@@ -46,23 +46,38 @@ export interface CellPart<R> { cell: string; rows: R[]; more: boolean }
 export function mergeNewestFirst<R>(
   spec: PagedRoute<R>, parts: CellPart<R>[], cursor: CellPositions, limit: number,
 ): { rows: R[]; next: CellPositions | null } {
-  const order = (a: R, b: R) => byCodePoint(spec.at(b), spec.at(a)) || spec.id(b) - spec.id(a)
-    || byCodePoint(spec.account(b), spec.account(a));
-  const all = parts.flatMap((p) => p.rows.map((row) => ({ cell: p.cell, row }))).sort((a, b) => order(a.row, b.row));
-  const taken: typeof all = [];
-  for (const item of all) {
-    const prev = taken[taken.length - 1]?.row;
-    const sameSale = prev !== undefined && spec.account(prev) === spec.account(item.row) && spec.id(prev) === spec.id(item.row);
-    if (taken.length >= limit && !sameSale) break;
-    taken.push(item);
+  const time = (r: R) => {
+    const at = spec.at(r);
+    const parsed = Date.parse(/T\d\d:\d\d:\d\d(?:\.\d+)?$/.test(at) ? `${at}Z` : at);
+    return Number.isNaN(parsed) ? -Infinity : parsed;
+  };
+  const order = (a: R, b: R) => time(b) - time(a)
+    || (time(a) === -Infinity && time(b) === -Infinity ? byCodePoint(spec.at(b), spec.at(a)) : 0)
+    || byCodePoint(spec.account(b), spec.account(a)) || spec.id(b) - spec.id(a);
+  const positions = parts.map(() => 0);
+  const taken: R[] = [];
+  while (taken.length < limit) {
+    let best = -1;
+    for (const [i, part] of parts.entries()) {
+      if (positions[i] < part.rows.length && (best === -1 ||
+          order(part.rows[positions[i]], parts[best].rows[positions[best]]) < 0)) best = i;
+    }
+    if (best === -1) break;
+    const rows = parts[best].rows;
+    const first = rows[positions[best]];
+    do {
+      taken.push(rows[positions[best]++]);
+      const next = rows[positions[best]];
+      if (!next || spec.account(next) !== spec.account(first) || spec.id(next) !== spec.id(first)) break;
+    } while (true);
   }
   const next = { ...cursor };
-  for (const p of parts) {
-    const mine = taken.filter((t) => t.cell === p.cell);
-    if (!p.more && mine.length === p.rows.length) next[p.cell] = null;
-    else if (mine.length) next[p.cell] = spec.resume(mine[mine.length - 1].row);
+  for (const [i, part] of parts.entries()) {
+    const count = positions[i];
+    if (!part.more && count === part.rows.length) next[part.cell] = null;
+    else if (count) next[part.cell] = spec.resume(part.rows[count - 1]);
   }
-  return { rows: taken.map((t) => t.row), next: parts.some((p) => next[p.cell] !== null) ? next : null };
+  return { rows: taken, next: parts.some((p) => next[p.cell] !== null) ? next : null };
 }
 
 export const CELL_PAGE_LIMIT = 50;
@@ -97,10 +112,10 @@ export function mergeTopTippers<R extends { rank: number; total_cents: number }>
 const REV_SUMS = ["total_cents", "count", "net_cents", "net_missing_count", "fee_cents", "vat_cents"] as const;
 type RevSums = { [K in (typeof REV_SUMS)[number]]?: number };
 export interface ReportRevRow extends RevSums {
-  day: string | null; kind: string | null; total_cents: number; count: number;
+  day?: string | null; kind: string | null; total_cents: number; count: number;
   weekday?: number; hour?: number; by_kind?: (RevSums & { kind: string | null; total_cents: number; count: number })[];
 }
-export interface ReportRevResp { rows: ReportRevRow[]; history_missing_days?: number }
+export interface ReportRevResp<R extends ReportRevRow = ReportRevRow> { rows: R[]; history_missing_days?: number }
 
 function addSums<T extends RevSums>(into: T, from: RevSums): T {
   for (const f of REV_SUMS) if (from[f] !== undefined) into[f] = (into[f] ?? 0) + from[f];
@@ -110,8 +125,8 @@ function addSums<T extends RevSums>(into: T, from: RevSums): T {
 const byTotalThenKind = (a: { total_cents: number; kind: string | null }, b: { total_cents: number; kind: string | null }) =>
   b.total_cents - a.total_cents || byCodePoint(a.kind ?? "", b.kind ?? "");
 
-export function mergeReportRevenue(parts: ReportRevResp[]): ReportRevResp {
-  const rows = new Map<string, ReportRevRow>();
+export function mergeReportRevenue<R extends ReportRevRow>(parts: ReportRevResp<R>[]): ReportRevResp<R> {
+  const rows = new Map<string, R>();
   for (const p of parts) {
     for (const r of p.rows ?? []) {
       const key = `${r.day ?? ""}|${r.kind ?? ""}|${r.weekday ?? ""}|${r.hour ?? ""}`;
@@ -132,9 +147,9 @@ export function mergeReportRevenue(parts: ReportRevResp[]): ReportRevResp {
       }
     }
   }
-  const out = [...rows.values()].sort((a, b) => (a.day === null && b.day === null && a.weekday === undefined
+  const out = [...rows.values()].sort((a, b) => (a.day == null && b.day == null && a.weekday === undefined
     ? byTotalThenKind(a, b)
-    : byCodePoint(a.day ?? "", b.day ?? "") || (a.weekday ?? 0) - (b.weekday ?? 0) || (a.hour ?? 0) - (b.hour ?? 0)));
+    : byCodePoint(a.day ?? "", b.day ?? "") || (a.weekday ?? 0) - (b.weekday ?? 0) || (a.hour ?? 0) - (b.hour ?? 0) || byTotalThenKind(a, b)));
   const gaps = parts.filter((p) => p.history_missing_days !== undefined);
   return gaps.length ? { rows: out, history_missing_days: gaps.reduce((n, p) => n + (p.history_missing_days ?? 0), 0) } : { rows: out };
 }

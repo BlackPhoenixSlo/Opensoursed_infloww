@@ -68,11 +68,22 @@ describe("PreferencesTab", () => {
     renderWithProviders(<PreferencesTab />);
     const zones = Intl.supportedValuesOf("timeZone");
     for (const label of ["Report time zone", "Regular time zone"]) {
-      expect(optionTexts(label)).toEqual(expect.arrayContaining(zones));
+      expect(optionTexts(label).map((t) => t?.replace(/ \(UTC.*\)$/, ""))).toEqual(expect.arrayContaining(zones));
     }
     fireEvent.keyDown(screen.getByLabelText("Regular time zone"), { key: "Enter" });
     fireEvent.change(screen.getByRole("textbox", { name: "Search" }), { target: { value: "tokyo" } });
-    expect(within(screen.getByRole("listbox")).getAllByRole("option").map((o) => o.textContent)).toEqual(["Asia/Tokyo"]);
+    expect(within(screen.getByRole("listbox")).getAllByRole("option").map((o) => o.textContent)).toEqual(["Asia/Tokyo (UTC+9)"]);
+  });
+
+  it("labels each zone with its UTC offset so typing utc-2 finds the UTC-2 zones", () => {
+    renderWithProviders(<PreferencesTab />);
+    fireEvent.keyDown(screen.getByLabelText("Report time zone"), { key: "Enter" });
+    fireEvent.change(screen.getByRole("textbox", { name: "Search" }), { target: { value: "utc-2" } });
+    const texts = within(screen.getByRole("listbox")).getAllByRole("option").map((o) => o.textContent);
+    expect(texts).toContain("America/Noronha (UTC-2)");
+    expect(texts.every((t) => t?.includes("(UTC-2"))).toBe(true);
+    fireEvent.change(screen.getByRole("textbox", { name: "Search" }), { target: { value: "utc+0" } });
+    expect(within(screen.getByRole("listbox")).getAllByRole("option").map((o) => o.textContent)).toContain("Africa/Abidjan (UTC+0)");
   });
 
   it("offers exactly Monday and Sunday", () => {

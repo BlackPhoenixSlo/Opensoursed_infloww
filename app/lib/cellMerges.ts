@@ -6,6 +6,11 @@ import type {
 import type { Gran } from "@/components/stats/chart";
 import type { LiveRev, ProxyHealth, ProxyMeta } from "@/lib/relayTypes";
 
+function pyRound1(x: number): number {
+  const quarters = x * 4;
+  return Number.isInteger(quarters) && quarters % 2 !== 0 ? pyRoundInt(x * 10) / 10 : Number(x.toFixed(1));
+}
+
 export function pyRound2(x: number): number {
   const eighths = x * 8;
   if (Number.isInteger(eighths) && eighths % 2 !== 0) {
@@ -26,6 +31,8 @@ export function floorDiv(a: number, b: number): number {
   return q * b > a ? q - 1 : (q + 1) * b <= a ? q + 1 : q;
 }
 
+const byCodePoint = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
+
 const firstOf = <T>(xs: (T | null | undefined)[]): T | null => xs.find((x) => x != null) ?? null;
 
 export function mergeRosterCounts(parts: RosterCountsResp[]): RosterCountsResp {
@@ -40,15 +47,16 @@ export function newestLiveRev(parts: LiveRev[]): LiveRev {
 
 export function mergeRecent(parts: UnattributedRecentResp[], limit: number): UnattributedRecentResp {
   const at = (s: string | null) => s ?? "";
-  return { messages: parts.flatMap((p) => p.messages ?? []).sort((a, b) => at(b.created_at).localeCompare(at(a.created_at))).slice(0, limit) };
+  return { messages: parts.flatMap((p) => p.messages ?? []).sort((a, b) => byCodePoint(at(b.created_at), at(a.created_at))).slice(0, limit) };
 }
 
 export function mergeSalesAttr(parts: SalesNeedingAttributionResp[], limit: number): SalesNeedingAttributionResp {
   const at = (s: string | null) => s ?? "";
-  return { rows: parts.flatMap((p) => p.rows ?? []).sort((a, b) => at(b.occurred_at).localeCompare(at(a.occurred_at))).slice(0, limit) };
+  return { rows: parts.flatMap((p) => p.rows ?? []).sort((a, b) => byCodePoint(at(b.occurred_at), at(a.occurred_at))).slice(0, limit) };
 }
 
 export function mergeCoverage(parts: CoverageResp[]): CoverageResp {
+  if (!parts.length) throw new Error("Coverage unavailable: no Cell answered");
   const per_account = parts.flatMap((p) => p.per_account ?? []);
   const outbound = per_account.reduce((n, r) => n + r.outbound_total, 0);
   const attributed = per_account.reduce((n, r) => n + r.attributed_count, 0);
@@ -56,15 +64,16 @@ export function mergeCoverage(parts: CoverageResp[]): CoverageResp {
     from: parts[0]?.from ?? null, to: parts[0]?.to ?? null,
     automation_employee_present: parts.some((p) => p.automation_employee_present),
     per_account,
-    totals: { outbound_total: outbound, coverage_pct: outbound > 0 ? Math.round((attributed / outbound) * 1000) / 10 : 0 },
+    totals: { outbound_total: outbound, coverage_pct: outbound > 0 ? pyRound1((attributed / outbound) * 100) : 0 },
   };
 }
 
 const TIER_RANK: Record<IngestTier, number> = { green: 0, yellow: 1, red: 2 };
 
 export function mergeIngestHealth(parts: IngestHealthResp[]): IngestHealthResp {
+  if (!parts.length) throw new Error("Ingest health unavailable: no Cell answered");
   const overall = parts.reduce<IngestTier>((w, p) => (TIER_RANK[p.overall_status] > TIER_RANK[w] ? p.overall_status : w), "green");
-  const as_of = parts.map((p) => p.as_of).sort().at(-1) ?? new Date().toISOString();
+  const as_of = parts.reduce((latest, p) => p.as_of > latest ? p.as_of : latest, parts[0].as_of);
   return { overall_status: overall, as_of, accounts: parts.flatMap((p) => p.accounts ?? []) };
 }
 
@@ -74,23 +83,10 @@ const worse = (a: ProxyHealth | undefined, b: ProxyHealth | undefined) =>
 const uniq = <T>(xs: T[], key: (x: T) => string = String) => [...new Map(xs.map((x) => [key(x), x])).values()];
 
 interface PoolPart { size: number; account_ids: string[]; bad: number; proxies?: { slot: number; health?: ProxyHealth }[] }
-interface ProxiesPart { proxies: ProxyMeta[]; pool?: PoolPart; accounts?: { id: string }[] }
+interface ProxiesPart { proxies: (ProxyMeta & { cell?: string })[]; pool?: PoolPart; accounts?: { id: string; cell?: string }[] }
 
 export function mergeProxies<T extends ProxiesPart>(parts: T[]): T {
-  const byLabel = new Map<string, ProxyMeta>();
-  for (const p of parts.flatMap((x) => x.proxies ?? [])) {
-    const was = byLabel.get(p.label);
-    if (!was) {
-      byLabel.set(p.label, { ...p });
-      continue;
-    }
-    was.assigned_accounts = uniq([...was.assigned_accounts ?? [], ...p.assigned_accounts ?? []], (a) => a.id);
-    was.assigned_account_ids = uniq([...was.assigned_account_ids ?? [], ...p.assigned_account_ids ?? []]);
-    was.assigned_account ??= p.assigned_account;
-    was.assigned_account_id ??= p.assigned_account_id;
-    was.health = worse(was.health, p.health);
-  }
-  const out = { ...parts[0], proxies: [...byLabel.values()] } as T;
+  const out = { ...parts[0], proxies: parts.flatMap((p) => p.proxies) } as T;
   const pools = parts.flatMap((p) => p.pool ?? []);
   if (pools.length) {
     const slots = new Map<number, { slot: number; health?: ProxyHealth }>();
@@ -99,12 +95,13 @@ export function mergeProxies<T extends ProxiesPart>(parts: T[]): T {
       slots.set(r.slot, was ? { ...was, health: worse(was.health, r.health) } : r);
     }
     out.pool = {
-      size: Math.max(...pools.map((p) => p.size)), bad: Math.max(...pools.map((p) => p.bad)),
+      size: Math.max(...pools.map((p) => p.size)), bad: pools.every((p) => p.proxies) ? [...slots.values()].filter((p) => p.health?.state === "bad").length
+        : Math.max(...pools.map((p) => p.bad)),
       account_ids: uniq(pools.flatMap((p) => p.account_ids ?? [])),
       ...(pools.some((p) => p.proxies) ? { proxies: [...slots.values()].sort((a, b) => a.slot - b.slot) } : {}),
     };
   }
-  if (parts.some((p) => p.accounts)) out.accounts = uniq(parts.flatMap((p) => p.accounts ?? []), (a) => a.id);
+  if (parts.some((p) => p.accounts)) out.accounts = uniq(parts.flatMap((p) => p.accounts ?? []), (a) => JSON.stringify([a.cell, a.id]));
   return out;
 }
 

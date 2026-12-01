@@ -28,33 +28,24 @@ vi.mock("@/hooks/useRenderCap", async (importOriginal) => {
   return { useRenderCap: (total: number, key: string, step?: number) => mod.useRenderCap(total, key, renderCap.step ?? step) };
 });
 vi.mock("@/components/chat/VaultPicker", () => ({ VaultPicker: () => null }));
+const roster = vi.hoisted(() => ({ list: [] as Array<{ id: string; nickname: string; has_session: boolean }> }));
 vi.mock("@/hooks/useAccounts", () => ({
-  useActiveAccounts: () => [
-    { id: "acc-a", nickname: "Creator A", has_session: true },
-    { id: "acc-b", nickname: "Creator B", has_session: true },
-  ],
+  useActiveAccounts: () => roster.list,
   ownerAccountsQuery: (u?: string) => ({ queryKey: ["accounts", u ?? "anon"], queryFn: async () => ({ accounts: [] }) }),
 }));
 
 import ScriptsPage from "@/components/growth/ScriptsPage";
+import { PageCreatorProvider, useAppCreator } from "@/contexts/PageCreatorContext";
+import { FILL_LOCKED } from "@/components/growth/scriptFillState";
 import { EXTRA_LABEL } from "@/lib/openinflowwwwExtras";
 import { relay, RelayError } from "@/lib/relay";
 import { QueryClient } from "@tanstack/react-query";
 import { renderWithProviders } from "@/test-utils";
+import {
+  LIST_A, LIST_B, OVERVIEW, RELABEL, REPLIES, ROSTER, SETTINGS, TAGGED, TEMPLATES, box, del, expectInOrder, get, mount,
+  mountLive, mountTagged, nameBox, overview, ownerCache, patch, post, put, rowItem, rows, scriptsPageHooks, sidebar,
+} from "@/components/growth/scriptsPageTestHarness";
 
-const ownerCache = () => {
-  const c = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: Infinity } } });
-  c.setQueryData(["accounts", "owner-A"], {
-    accounts: [{ id: "acc-a", platform: "onlyfans" }, { id: "acc-b", platform: "onlyfans" }], active_account_id: null,
-  });
-  return c;
-};
-
-const get = relay.get as unknown as Mock;
-const post = relay.post as unknown as Mock;
-const put = relay.put as unknown as Mock;
-const patch = relay.patch as unknown as Mock;
-const del = relay.delete as unknown as Mock;
 const uploadFile = relay.uploadFile as unknown as Mock;
 
 
@@ -69,98 +60,53 @@ function expectInCapture(id: string, label: string) {
   expect(row, `capture row ${id} holds "${label}"`).toContain(label);
 }
 
-function expectInOrder(els: Element[]) {
-  for (let i = 1; i < els.length; i++) {
-    expect(
-      els[i - 1].compareDocumentPosition(els[i]) & Node.DOCUMENT_POSITION_FOLLOWING,
-      `element ${i} follows element ${i - 1}`,
-    ).toBeTruthy();
-  }
-}
 
 
-const TEMPLATES = "/api/of/v2/messages/templates";
-const SETTINGS = "/api/of/v2/users/me/settings";
-const LIST_A = "/admin/saved-replies?account_id=acc-a";
-const LIST_B = "/admin/saved-replies?account_id=acc-b";
-
-const REPLIES = [
-  {
-    id: 1, account_id: "acc-a", title: "Greeting", text: "Hey there", price: 0, locked_text: false,
-    media: [{ id: 501, type: "photo", files: null }], tagged_users: [9001, 9002],
-  },
-  { id: 2, account_id: "acc-a", title: "Unlock", text: "Unlock this one", price: 12.5, locked_text: true, media: [] },
-];
-
-function serve() {
-  get.mockImplementation((path: string, ctx?: { accountId?: string }) => {
-    if (path === TEMPLATES) return Promise.resolve([]);
-    if (path === SETTINGS) return Promise.resolve({ replyOnSubscribe: ctx?.accountId === "acc-a" });
-    if (path === LIST_A) return Promise.resolve({ list: REPLIES });
-    if (path.startsWith("/admin/saved-replies")) return Promise.resolve({ list: [] });
-    return Promise.reject(new Error(`unmocked GET ${path}`));
-  });
-  post.mockResolvedValue({});
-  put.mockResolvedValue({});
-  patch.mockResolvedValue({});
-  del.mockResolvedValue({});
-}
-
-beforeEach(() => {
-  vi.clearAllMocks();
+scriptsPageHooks(() => {
   access.q = { isLoading: false, isError: false, data: undefined };
-  serve();
-  vi.stubGlobal("confirm", () => true);
-  vi.stubGlobal("matchMedia", (q: string) => ({ matches: true, media: q }));
-});
-afterEach(() => {
-  cleanup();
-  vi.unstubAllGlobals();
+  roster.list = ROSTER;
 });
 
-async function mount() {
-  renderWithProviders(<ScriptsPage />, ownerCache());
-  await screen.findByText("Hey there");
-}
-
-const rows = () => screen.getAllByRole("listitem").filter((li) => li.closest("[aria-label='Scripts list']"));
 const textbox = () => screen.getByPlaceholderText("Enter your message...");
 const typeBody = (v: string) => {
   const el = textbox();
   el.innerHTML = v.split("\n").map((l) => `<p>${l}</p>`).join("");
   fireEvent.input(el);
 };
-const nameBox = () => screen.getByPlaceholderText("Enter name");
 const openMore = () => fireEvent.click(screen.getByRole("button", { name: "More" }));
 const writes = () => post.mock.calls.length + put.mock.calls.length + patch.mock.calls.length + del.mock.calls.length;
-function pick(name: string, option: string) {
-  fireEvent.click(screen.getByRole("combobox", { name }));
-  fireEvent.click(within(screen.getByRole("listbox", { name })).getByRole("option", { name: new RegExp(`${option}$`) }));
-}
-const column = () => screen.getByTestId("of-creator-column");
-const creatorRow = (name: string) => within(column()).getByRole("button", { name: new RegExp(name) });
-const pickCreator = (name: string) => fireEvent.click(creatorRow(name));
+const creatorBox = () => screen.getByRole("combobox", { name: "Creator" });
+const creatorOptions = () => {
+  if (creatorBox().getAttribute("aria-expanded") !== "true") fireEvent.click(creatorBox());
+  return within(screen.getByRole("listbox", { name: "Creator" })).getAllByRole("option");
+};
+const pickCreator = (name: string) => fireEvent.click(creatorOptions().find((o) => o.textContent!.includes(name))!);
+const pickAllCreators = () => fireEvent.click(creatorOptions()[0]);
 
 
 describe("Scripts follows the capture's order", () => {
-  it("shows the header: title, Learn, Share, More; the creator selector is the column left of the page", async () => {
+  it("shows the header: title, Creator picker, Learn, Share, More; no Creator rail", async () => {
     await mount();
     const header = [
       { id: "growth-scripts#3", label: "Scripts", el: screen.getByRole("heading", { level: 1, name: "Scripts" }) },
+      { id: "growth-scripts#6", label: "Header creator selector", el: creatorBox() },
       { id: "growth-scripts#8", label: "Learn", el: screen.getByRole("button", { name: "Learn" }) },
       { id: "growth-scripts#11", label: "Share", el: screen.getByRole("button", { name: "Share" }) },
       { id: "growth-scripts#12", label: "More menu", el: screen.getByRole("button", { name: "More" }) },
     ];
     for (const h of header) expectInCapture(h.id, h.label);
     expectInOrder(header.map((h) => h.el));
-    expectInCapture("growth-scripts#6", "creator selector");
     const banner = screen.getByRole("banner");
-    expect(within(banner).queryByRole("combobox", { name: "Creator" })).toBeNull();
-    expect(within(banner).queryByTestId("of-creator-column")).toBeNull();
-    expectInOrder([banner, column()]);
-    expect(column().nextElementSibling!.contains(screen.getByRole("tab", { name: "Sequence" }))).toBe(true);
-    expect(creatorRow("Creator A")).toHaveAttribute("aria-current", "true");
-    expect(creatorRow("Creator B")).not.toHaveAttribute("aria-current");
+    expect(within(banner).getByRole("combobox", { name: "Creator" })).toBe(creatorBox());
+    expect(screen.queryByTestId("of-creator-column")).toBeNull();
+    expect(creatorBox()).toHaveTextContent("Creator A");
+    const [, a, b] = creatorOptions();
+    expect(a).toHaveAttribute("aria-selected", "true");
+    expect(b).toHaveAttribute("aria-selected", "false");
+    const body = banner.nextElementSibling as HTMLElement;
+    expect(body.contains(screen.getByRole("tab", { name: "Sequence" }))).toBe(true);
+    expect(body).toHaveClass("md:h-[calc(var(--vvh)-var(--shell-top))]", "md:overflow-y-auto", "min-h-0", "min-w-0");
+    expect(body.style.getPropertyValue("--shell-top")).toBe("calc(var(--chrome-top) + 48px)");
     const learn = screen.getByRole("button", { name: "Learn" });
     expect(learn.querySelector("svg")).toHaveClass("lucide-book-open");
     expect(learn).toHaveClass("text-fg");
@@ -193,12 +139,12 @@ describe("Scripts follows the capture's order", () => {
     expect(more).toHaveFocus();
   });
 
-  it("draws the More trigger as a labelled \"+ Add\" accent button (#12; the bundle's bare circle read as nothing)", async () => {
+  it("draws the More trigger as a round accent icon button (#12)", async () => {
     await mount();
     const more = screen.getByRole("button", { name: "More" });
-    expect(more).toHaveClass("bg-accent");
-    expect(more).toHaveTextContent(/^Add$/);
-    expect(more.querySelector("svg")).not.toBeNull();
+    expect(more).toHaveClass("bg-accent", "rounded-full");
+    expect(more).toHaveTextContent(/^$/);
+    expect(more.querySelector("svg.lucide-plus")).not.toBeNull();
   });
 
   it("runs the tab bar and the list flush across the page, in no bordered card", async () => {
@@ -250,38 +196,27 @@ describe("Scripts follows the capture's order", () => {
     expect(screen.queryByRole("tab", { name: "Tag" })).toBeNull();
     expect(screen.getByRole("heading", { name: "Manage scripts" })).toBeInTheDocument();
     expectInCapture("growth-scripts#33", "Recent");
-    const options = (name: string) => {
-      fireEvent.click(screen.getByRole("combobox", { name }));
-      const shown = within(screen.getByRole("listbox", { name })).getAllByRole("option").map((o) => o.textContent);
-      fireEvent.click(screen.getByRole("combobox", { name }));
-      return shown;
-    };
-    expect(options("Sort by")).toEqual(["Recent", "Name"]);
-    expect(options("Sort order")).toEqual(["Ascending", "Descending"]);
-    expect(screen.getByRole("combobox", { name: "Sort by" })).toHaveTextContent("Recent");
-    expect(screen.getByRole("combobox", { name: "Sort order" })).toHaveTextContent("Descending");
+    expectInOrder([screen.getByRole("button", { name: "Search" }), screen.getByRole("button", { name: "Sort: Recent" })]);
+    expect(screen.queryByRole("combobox", { name: "Sort by" })).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Back" }));
     expect(screen.getByRole("tab", { name: "Tag" })).toHaveAttribute("aria-selected", "true");
   });
 
-  it("lays a script row out as name, tags, text, price and stats, then edit, share, delete", async () => {
+  it("lays a script row out as select circle, name, text, price, stats and chips, then Share and the row menu", async () => {
     await mount();
     const row = rows()[1];
-    expectInCapture("growth-scripts#38", "name cell");
-    expectInCapture("growth-scripts#41", "tags");
-    expectInCapture("growth-scripts#44", "$ ");
-    expectInCapture("growth-scripts#47", "edit");
     const cells = [
+      within(row).getByRole("checkbox", { name: "Select Unlock" }),
       within(row).getByText("Unlock"),
-      within(row).getByLabelText("Tags"),
       within(row).getByText("Unlock this one"),
       within(row).getByText("$12.50"),
       within(row).getByLabelText("Stats"),
-      within(row).getByRole("button", { name: "Edit" }),
+      within(row).getByLabelText("Tags"),
       within(row).getByRole("button", { name: "Share script" }),
-      within(row).getByRole("button", { name: "Delete" }),
+      within(row).getByRole("button", { name: "Script actions" }),
     ];
     expectInOrder(cells);
+    expect(within(row).queryByRole("button", { name: /^(Edit|Delete)$/ })).toBeNull();
   });
 
   it("shows the sequence empty panel for a Creator with no scripts on Tag, and No data under Manage scripts", async () => {
@@ -336,7 +271,7 @@ describe("the saved replies are the scripts", () => {
 
   it("a row's edit opens the editor on that reply, whose OK puts to its route", async () => {
     await mount();
-    fireEvent.click(within(rows()[1]).getByRole("button", { name: "Edit" }));
+    fireEvent.click(rowItem(rows()[1], "Edit"));
     expect(screen.getByRole("dialog", { name: "Edit script" })).toBeInTheDocument();
     expect(nameBox()).toHaveValue("Unlock");
     expect(textbox()).toHaveTextContent("Unlock this one");
@@ -347,9 +282,9 @@ describe("the saved replies are the scripts", () => {
     expect(put.mock.calls[0][1]).toMatchObject({ text: "Unlock it now", price: 12.5, locked_text: true });
   });
 
-  it("a row's delete calls the saved-replies delete route", async () => {
+  it("a row's Delete script calls the saved-replies delete route", async () => {
     await mount();
-    fireEvent.click(within(rows()[0]).getByRole("button", { name: "Delete" }));
+    fireEvent.click(rowItem(rows()[0], "Delete script"));
     await waitFor(() => expect(del).toHaveBeenCalledWith("/admin/saved-replies/1", { cellAccountId: "acc-a" }));
   });
 
@@ -505,7 +440,7 @@ describe("the script editor is the capture's 535px modal (#72 to #79)", () => {
 describe("the saved-reply editor's own controls follow the bundle's script modal", () => {
   async function openEdit(i: number) {
     await mount();
-    fireEvent.click(within(rows()[i]).getByRole("button", { name: "Edit" }));
+    fireEvent.click(rowItem(rows()[i], "Edit"));
     return screen.getByRole("dialog", { name: "Edit script" });
   }
 
@@ -524,7 +459,7 @@ describe("the saved-reply editor's own controls follow the bundle's script modal
         : reads(path, ctx));
     renderWithProviders(<ScriptsPage />, ownerCache());
     await screen.findByText("Unlock this one");
-    fireEvent.click(within(rows()[0]).getByRole("button", { name: "Edit" }));
+    fireEvent.click(rowItem(rows()[0], "Edit"));
     const dialog = screen.getByRole("dialog", { name: "Edit script" });
     expect(within(dialog).getByLabelText("Sequence")).toHaveValue("flow");
     expect(within(dialog).getByLabelText("Step")).toHaveValue("2");
@@ -604,11 +539,12 @@ describe("Import from Excel, Import from other creators and Share copy scripts",
   it("All creators hides the header's write actions (they would act on the hidden Creator) until a Creator's pick", async () => {
     await mount();
     expect(screen.getByRole("button", { name: "Share" })).toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: /All creators/ }));
-    fireEvent.click(screen.getAllByRole("button", { name: /All creators/ }).at(-1)!);
+    pickAllCreators();
     await waitFor(() => expect(screen.queryByRole("button", { name: "More" })).toBeNull());
     expect(screen.queryByRole("button", { name: "Share" })).toBeNull();
-    fireEvent.click(screen.getByRole("button", { name: /Creator A/ }));
+    expect(screen.queryByRole("button", { name: "Learn" })).toBeNull();
+    expect(creatorBox()).toHaveTextContent("All creators");
+    pickCreator("Creator A");
     await screen.findByRole("button", { name: "More" });
   });
 
@@ -642,11 +578,11 @@ describe("Import from Excel, Import from other creators and Share copy scripts",
     });
     fireEvent.click(within(screen.getByRole("dialog", { name: "Shared" })).getAllByRole("button", { name: "Close" })[0]);
     fireEvent.click(within(rows()[0]).getByRole("checkbox"));
-    fireEvent.click(screen.getByRole("button", { name: "Share" }));
+    fireEvent.click(within(screen.getByRole("banner")).getByRole("button", { name: "Share" }));
     fireEvent.click(within(screen.getByRole("dialog", { name: "Share script with other Creators" }))
       .getByRole("button", { name: "Cancel" }));
     expect(within(rows()[0]).getByRole("checkbox")).toBeChecked();
-    fireEvent.click(screen.getByRole("button", { name: "Share" }));
+    fireEvent.click(within(screen.getByRole("banner")).getByRole("button", { name: "Share" }));
     dialog = screen.getByRole("dialog", { name: "Share script with other Creators" });
     fireEvent.click(within(dialog).getByRole("checkbox", { name: "Creator B" }));
     fireEvent.click(within(dialog).getByRole("button", { name: "Confirm" }));
@@ -677,14 +613,16 @@ describe("controls with nothing behind them are Not wired", () => {
     expect(writes()).toBe(0);
   });
 
-  it("shows the stats cell of every row as — titled not wired, and an untagged row's tags cell as —", async () => {
+  it("shows every row's Stats box with the send icon and its sends, never — or not wired; an untagged row's tags cell as —", async () => {
     await mount();
-    expectInCapture("growth-scripts#45", "--");
+    expectInCapture("growth-scripts#45", "sent count (`SMessageSendStatus` icon");
     for (const row of rows()) {
       expect(within(row).getByLabelText("Tags")).toHaveTextContent(/^—$/);
-      const stats = within(row).getByLabelText("Stats");
-      expect(stats).toHaveAttribute("title", "not wired");
-      expect(stats).toHaveTextContent(/^—$/);
+      const stats = within(row).getByRole("group", { name: "Stats" });
+      expect(stats).not.toHaveAttribute("title", "not wired");
+      expect(stats.querySelector(".lucide-send")).not.toBeNull();
+      expect(within(stats).getByLabelText("Sends: 0")).toHaveTextContent(/^0$/);
+      expect(row).not.toHaveTextContent(/\$0\b|0%|—.*—|Sent \d/);
     }
   });
 });
@@ -724,8 +662,200 @@ describe("Inflowwww extras", () => {
   it("drops the Templates card's heading, Refresh and local-only note", async () => {
     await mount();
     expect(screen.queryByRole("heading", { name: "Templates" })).toBeNull();
-    expect(screen.queryAllByRole("button", { name: /Refresh/ }).filter((b) => !column().contains(b))).toEqual([]);
+    expect(screen.queryAllByRole("button", { name: /Refresh/ })).toEqual([]);
     expect(screen.queryByText(/OF won.t see them/)).toBeNull();
+  });
+});
+
+
+describe("the header Creator picker shows each Creator's Script count", () => {
+  const lines = () => creatorOptions().map((o) => o.textContent!.match(/\d+ scripts?$/)?.[0] ?? null);
+
+  it("draws a dim count line per Creator row, 0 included, none on the trigger; All creators is titled EXTRA_LABEL", async () => {
+    await mount();
+    await waitFor(() => expect(lines()).toEqual([null, "2 scripts", "0 scripts"]));
+    expect(creatorBox()).not.toHaveTextContent(/script/);
+    expect(creatorOptions()[0]).toHaveTextContent("All creators");
+    expect(creatorOptions()[0]).toHaveAttribute("title", EXTRA_LABEL);
+  });
+
+  it("a Creator missing from the overview shows no line", async () => {
+    overview.counts = { "acc-b": 1 };
+    await mount();
+    await waitFor(() => expect(lines()).toEqual([null, null, "1 script"]));
+  });
+
+  it("a failed overview shows no lines", async () => {
+    overview.fail = true;
+    await mount();
+    await waitFor(() => expect(get.mock.calls.map(([p]) => p)).toContain(OVERVIEW));
+    await new Promise((r) => setTimeout(r, 0));
+    expect(lines()).toEqual([null, null, null]);
+  });
+
+  async function addScript() {
+    openMore();
+    fireEvent.click(screen.getByRole("menuitem", { name: "Add script" }));
+    fireEvent.change(nameBox(), { target: { value: "New one" } });
+    typeBody("A new one");
+    fireEvent.click(screen.getByRole("button", { name: "OK" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  }
+
+  it("after an add the reopened dropdown shows the new count", async () => {
+    await mount();
+    await waitFor(() => expect(lines()[1]).toBe("2 scripts"));
+    fireEvent.click(creatorBox());
+    overview.counts = { "acc-a": 3, "acc-b": 0 };
+    await addScript();
+    await waitFor(() => expect(lines()[1]).toBe("3 scripts"));
+  });
+
+  it("after a delete the reopened dropdown shows the new count", async () => {
+    await mount();
+    await waitFor(() => expect(lines()[1]).toBe("2 scripts"));
+    fireEvent.click(creatorBox());
+    overview.counts = { "acc-a": 1, "acc-b": 0 };
+    fireEvent.click(rowItem(rows()[0], "Delete script"));
+    await waitFor(() => expect(del).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(lines()[1]).toBe("1 script"));
+  });
+
+  it("a failed refetch after a good read hides the lines instead of keeping stale ones", async () => {
+    await mount();
+    await waitFor(() => expect(lines()[1]).toBe("2 scripts"));
+    fireEvent.click(creatorBox());
+    overview.fail = true;
+    await addScript();
+    await waitFor(() => expect(lines()).toEqual([null, null, null]));
+  });
+
+  it("an add that commits while the first overview read is in flight still shows the new count", async () => {
+    const reads = get.getMockImplementation()!;
+    let release!: () => void;
+    const held = new Promise<void>((r) => { release = r; });
+    let first = true;
+    get.mockImplementation((path: string, ctx?: { accountId?: string }) => {
+      if (path !== OVERVIEW || !first) return reads(path, ctx);
+      first = false;
+      const before = reads(path, ctx);
+      return held.then(() => before);
+    });
+    await mount();
+    overview.counts = { "acc-a": 3, "acc-b": 0 };
+    await addScript();
+    release();
+    await waitFor(() => expect(lines()[1]).toBe("3 scripts"));
+  });
+
+  it("a hanging overview refetch never holds a finished add open", async () => {
+    await mount();
+    await waitFor(() => expect(lines()[1]).toBe("2 scripts"));
+    fireEvent.click(creatorBox());
+    const reads = get.getMockImplementation()!;
+    get.mockImplementation((path: string, ctx?: { accountId?: string }) =>
+      path === OVERVIEW ? new Promise(() => {}) : reads(path, ctx));
+    await addScript();
+    expect(post).toHaveBeenCalledTimes(1);
+  });
+
+  it("an empty (or still loading) roster draws no picker, so it never reads All creators outside All view", async () => {
+    roster.list = [];
+    renderWithProviders(<ScriptsPage />, ownerCache());
+    await screen.findByRole("heading", { level: 1, name: "Scripts" });
+    expect(screen.queryByRole("combobox", { name: "Creator" })).toBeNull();
+    expect(screen.queryByText("All creators")).toBeNull();
+  });
+
+  it("Import from other creators while the first overview read is in flight still shows the new count", async () => {
+    const reads = get.getMockImplementation()!;
+    let release!: () => void;
+    const held = new Promise<void>((r) => { release = r; });
+    let first = true;
+    get.mockImplementation((path: string, ctx?: { accountId?: string }) => {
+      if (path !== OVERVIEW || !first) return reads(path, ctx);
+      first = false;
+      const before = reads(path, ctx);
+      return held.then(() => before);
+    });
+    post.mockResolvedValue({ copied: 2, skipped: 0, media_dropped: 0 });
+    await mount();
+    overview.counts = { "acc-a": 4, "acc-b": 0 };
+    openMore();
+    fireEvent.click(within(screen.getByRole("menu")).getByRole("menuitem", { name: "From other creators" }));
+    const dialog = screen.getByRole("dialog", { name: "Import scripts from other creators" });
+    fireEvent.click(within(dialog).getByRole("checkbox", { name: "Creator B" }));
+    fireEvent.click(within(dialog).getByRole("button", { name: "Confirm" }));
+    await screen.findByText(/script(s)? copied/);
+    release();
+    const done = screen.getByRole("dialog", { name: "Import successful" });
+    fireEvent.click(within(done).getAllByRole("button", { name: "Close" }).at(-1)!);
+    await waitFor(() => expect(lines()[1]).toBe("4 scripts"));
+  });
+
+  it("a late roster that moves the page to ?creator=B closes an open Add script draft, so it never saves under B", async () => {
+    window.history.replaceState(null, "", "/growth/scripts?creator=acc-b");
+    roster.list = [ROSTER[0]];
+    const { rerender } = renderWithProviders(<ScriptsPage />, ownerCache());
+    await screen.findByText("Hey there");
+    openMore();
+    fireEvent.click(screen.getByRole("menuitem", { name: "Add script" }));
+    fireEvent.change(nameBox(), { target: { value: "for A" } });
+    roster.list = ROSTER;
+    rerender(<ScriptsPage />);
+    await waitFor(() => expect(creatorBox()).toHaveTextContent("Creator B"));
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(post).not.toHaveBeenCalled();
+  });
+
+  it("All creators survives a roster change that moves the scoped Creator", async () => {
+    window.history.replaceState(null, "", "/growth/scripts?creator=acc-b");
+    roster.list = [ROSTER[0]];
+    const { rerender } = renderWithProviders(<ScriptsPage />, ownerCache());
+    await screen.findByText("Hey there");
+    pickAllCreators();
+    await waitFor(() => expect(screen.queryByRole("button", { name: "More" })).toBeNull());
+    roster.list = ROSTER;
+    rerender(<ScriptsPage />);
+    await waitFor(() => expect(get.mock.calls.map(([p]) => p)).toContain(LIST_B));
+    expect(creatorBox()).toHaveTextContent("All creators");
+    expect(screen.queryByRole("button", { name: "More" })).toBeNull();
+  });
+
+  it("?creator=acc-b lands on B when the roster brings B after A", async () => {
+    window.history.replaceState(null, "", "/growth/scripts?creator=acc-b");
+    roster.list = [ROSTER[0]];
+    const { rerender } = renderWithProviders(<ScriptsPage />, ownerCache());
+    await screen.findByText("Hey there");
+    roster.list = ROSTER;
+    rerender(<ScriptsPage />);
+    await waitFor(() => expect(creatorBox()).toHaveTextContent("Creator B"));
+    await waitFor(() => expect(get.mock.calls.map(([p]) => p)).toContain(LIST_B));
+  });
+
+  it("reports the picked Creator to the Assistant, null in All creators", async () => {
+    function Probe() {
+      return <p data-testid="app-creator">{String(useAppCreator())}</p>;
+    }
+    renderWithProviders(<PageCreatorProvider><ScriptsPage /><Probe /></PageCreatorProvider>, ownerCache());
+    await screen.findByText("Hey there");
+    expect(screen.getByTestId("app-creator")).toHaveTextContent("acc-a");
+    pickCreator("Creator B");
+    await waitFor(() => expect(screen.getByTestId("app-creator")).toHaveTextContent("acc-b"));
+    pickAllCreators();
+    await waitFor(() => expect(screen.getByTestId("app-creator")).toHaveTextContent("null"));
+  });
+
+  it("opening the page at ?creator=acc-b lands on Creator B; an unknown id lands on the first", async () => {
+    window.history.replaceState(null, "", "/growth/scripts?creator=acc-b");
+    renderWithProviders(<ScriptsPage />, ownerCache());
+    await waitFor(() => expect(get.mock.calls.map(([p]) => p)).toContain(LIST_B));
+    expect(creatorBox()).toHaveTextContent("Creator B");
+    expect(get.mock.calls.map(([p]) => p)).not.toContain(LIST_A);
+    cleanup();
+    window.history.replaceState(null, "", "/growth/scripts?creator=nope");
+    await mount();
+    expect(creatorBox()).toHaveTextContent("Creator A");
   });
 });
 
@@ -733,7 +863,7 @@ describe("Inflowwww extras", () => {
 describe("the creator control scopes every read and write", () => {
   it("switching to Creator B reads B's saved replies and creates the next script under B", async () => {
     await mount();
-    fireEvent.click(within(rows()[0]).getByRole("button", { name: "Edit" }));
+    fireEvent.click(rowItem(rows()[0], "Edit"));
     pickCreator("Creator B");
     expect(screen.queryByRole("dialog")).toBeNull();
     await screen.findByText("Try out our new sequence feature");
@@ -750,25 +880,6 @@ describe("the creator control scopes every read and write", () => {
 
 
 describe("tags and sequences are stored on the scripts", () => {
-  const RELABEL = "/admin/saved-replies/relabel?account_id=acc-a";
-  const TAGGED = [
-    { ...REPLIES[0], tags: ["Opener", "VIP"], notes: "use after 9pm", updated_at: "2026-10-01T00:00:00" },
-    { ...REPLIES[1], tags: [], updated_at: "2026-10-02T00:00:00" },
-    { id: 3, account_id: "acc-a", title: "ask location", text: "where are you from?", price: 0, locked_text: false,
-      media: [], tags: ["Opener"], script_id: "New Sub", script_step: 1, updated_at: "2026-09-01T00:00:00" },
-    { id: 4, account_id: "acc-a", title: "answer job", text: "a waitress", price: 0, locked_text: false,
-      media: [], script_id: "New Sub", script_step: 2, updated_at: "2026-09-02T00:00:00" },
-    { id: 5, account_id: "acc-a", title: "ask fantasy", text: "any fantasies?", price: 0, locked_text: false,
-      media: [], script_id: "New Sub", script_step: 2, updated_at: "2026-09-03T00:00:00" },
-  ];
-  async function mountTagged() {
-    const reads = get.getMockImplementation()!;
-    get.mockImplementation((path: string, ctx?: { accountId?: string }) =>
-      path === LIST_A ? Promise.resolve({ list: TAGGED }) : reads(path, ctx));
-    renderWithProviders(<ScriptsPage />, ownerCache());
-    await screen.findByText("Hey there");
-  }
-  const sidebar = (name: string) => screen.getByRole("complementary", { name });
   const titles = () => rows().map((r) => r.querySelector(".line-clamp-3, [aria-label^='Step ']")?.textContent);
 
   it("lists All scripts, each tag with its count, then Uncategorized; a tag shows only its scripts", async () => {
@@ -777,13 +888,17 @@ describe("tags and sequences are stored on the scripts", () => {
     expect([...side.querySelectorAll("li > [role='button']")].map((b) => b.textContent)).toEqual([
       "All scripts5 scripts", "Opener2 scripts", "VIP1 script", "Uncategorized3 scripts",
     ]);
+    for (const fixed of ["All scripts", "Uncategorized"]) {
+      expect(within(side).queryByRole("button", { name: `${fixed} menu` })).toBeNull();
+    }
+    expect(within(side).getByRole("button", { name: "Opener menu" })).toBeInTheDocument();
     fireEvent.click(within(side).getByText("Opener"));
     expect(titles()).toEqual(["Greeting", "ask location"]);
     fireEvent.click(within(side).getByText("Uncategorized"));
     expect(titles()).toEqual(["Unlock", "answer job", "ask fantasy"]);
   });
 
-  it("on a phone the tags are one select (each with its count) and the picked tag's own menu", async () => {
+  it("on a phone the tags are one select (each with its count) and the picked tag's own menu; a Sequence's menu is its header's", async () => {
     await mountTagged();
     const side = sidebar("Tags");
     const pick = within(side).getByRole("combobox", { name: "Pick tag" }) as HTMLSelectElement;
@@ -795,6 +910,9 @@ describe("tags and sequences are stored on the scripts", () => {
     expect(titles()).toEqual(["Greeting", "ask location"]);
     fireEvent.click(within(side).getByRole("button", { name: "Opener actions" }));
     expect(screen.getByRole("menu", { name: "Opener actions" })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("tab", { name: "Sequence" }));
+    expect(within(sidebar("Sequences")).queryByRole("button", { name: "New Sub actions" })).toBeNull();
+    expect(screen.getAllByRole("button", { name: "Sequence actions" })).toHaveLength(1);
   });
 
   it("shows a row's tag and sequence chips, its notes, and a chip opens its tag or sequence", async () => {
@@ -823,11 +941,11 @@ describe("tags and sequences are stored on the scripts", () => {
   it("removes a script from the open tag or sequence instead of deleting it", async () => {
     await mountTagged();
     fireEvent.click(within(sidebar("Tags")).getByText("VIP"));
-    fireEvent.click(within(rows()[0]).getByRole("button", { name: "Remove from tag" }));
+    fireEvent.click(rowItem(rows()[0], "Remove from tag"));
     await waitFor(() => expect(post).toHaveBeenCalledTimes(1));
     expect(post.mock.calls[0]).toEqual([RELABEL, { kind: "tag", from: "VIP", ids: [1] }]);
     fireEvent.click(screen.getByRole("tab", { name: "Sequence" }));
-    fireEvent.click(within(rows()[0]).getByRole("button", { name: "Remove from sequence" }));
+    fireEvent.click(rowItem(rows()[0], "Remove from sequence"));
     await waitFor(() => expect(post).toHaveBeenCalledTimes(2));
     expect(post.mock.calls[1]).toEqual([RELABEL, { kind: "sequence", from: "New Sub", ids: [3] }]);
     expect(del).not.toHaveBeenCalled();
@@ -852,29 +970,7 @@ describe("tags and sequences are stored on the scripts", () => {
     expect(post.mock.calls[1]).toEqual([RELABEL, { kind: "tag", from: "VIP" }]);
   });
 
-  type Relabel = { kind: "tag" | "sequence"; from?: string; to?: string; ids?: number[] };
-  type Live = { id: number; tags?: string[]; script_id?: string | null; [k: string]: unknown };
-  async function mountLive(extra: Live[] = []) {
-    let data = structuredClone([...TAGGED, ...extra]) as Live[];
-    const reads = get.getMockImplementation()!;
-    get.mockImplementation((path: string, ctx?: { accountId?: string }) =>
-      path === LIST_A ? Promise.resolve({ list: data }) : reads(path, ctx));
-    post.mockImplementation((path: string, b: Relabel) => {
-      if (path !== RELABEL) return Promise.resolve({});
-      data = data.map((r) => {
-        if (b.ids && !b.ids.includes(r.id)) return r;
-        if (b.kind === "sequence") return r.script_id === b.from ? { ...r, script_id: b.to ?? null } : r;
-        const tags = r.tags ?? [];
-        if (b.from) return tags.includes(b.from) ? { ...r, tags: [...tags.filter((t) => t !== b.from), ...(b.to ? [b.to] : [])] } : r;
-        return tags.includes(b.to!) ? r : { ...r, tags: [...tags, b.to!] };
-      });
-      return Promise.resolve({ updated: 1 });
-    });
-    renderWithProviders(<ScriptsPage />, ownerCache());
-    await screen.findByText("Hey there");
-  }
   const openRow = (side: string) => sidebar(side).querySelector("[aria-current='true'] span")?.textContent;
-  const box = (title: string) => screen.getByRole("checkbox", { name: `Select ${title}` });
   function rowMenu(side: string, name: string, item: "Rename" | "Delete") {
     fireEvent.click(within(sidebar(side)).getByRole("button", { name: `${name} menu` }));
     fireEvent.click(screen.getByRole("menuitem", { name: item }));
@@ -933,10 +1029,10 @@ describe("tags and sequences are stored on the scripts", () => {
     fireEvent.click(within(sidebar("Tags")).getByText("VIP"));
   }
 
-  it("another Creator drops a failed remove's error, the open name modal and the search", async () => {
+  it("another Creator drops a failed remove's error and the open name modal", async () => {
     await mountTwoCreators();
     post.mockRejectedValueOnce(new Error("relay down"));
-    fireEvent.click(within(rows()[0]).getByRole("button", { name: "Remove from tag" }));
+    fireEvent.click(rowItem(rows()[0], "Remove from tag"));
     expect(await screen.findByText("relay down")).toBeInTheDocument();
     pickCreator("Creator B");
     await screen.findByText("for B");
@@ -944,28 +1040,24 @@ describe("tags and sequences are stored on the scripts", () => {
     pickCreator("Creator A");
     await screen.findByText("Hey there");
     expect(screen.queryByText("relay down")).toBeNull();
-    fireEvent.click(screen.getByRole("button", { name: "Search" }));
-    fireEvent.change(screen.getByRole("searchbox", { name: "Search scripts" }), { target: { value: "9pm" } });
     rowMenu("Tags", "Opener", "Rename");
     expect(screen.getByRole("dialog", { name: "Modify tag name" })).toBeInTheDocument();
     pickCreator("Creator B");
     await screen.findByText("for B");
     expect(screen.queryByRole("dialog")).toBeNull();
-    expect(screen.queryByRole("searchbox", { name: "Search scripts" })).toBeNull();
   });
 
   it("a remove in flight at a Creator switch: its failure stays off the next Creator; back, its row waits for it", async () => {
     await mountTwoCreators();
     let fail!: (e: Error) => void;
     post.mockImplementationOnce(() => new Promise((_, reject) => { fail = reject; }));
-    fireEvent.click(within(rows()[0]).getByRole("button", { name: "Remove from tag" }));
+    fireEvent.click(rowItem(rows()[0], "Remove from tag"));
     await waitFor(() => expect(post).toHaveBeenCalledTimes(1));
     pickCreator("Creator B");
     await screen.findByText("for B");
     pickCreator("Creator A");
     await screen.findByText("Hey there");
-    const greetingDelete = () => within(rows().find((r) => r.textContent!.includes("Hey there"))!)
-      .getByRole("button", { name: "Delete" });
+    const greetingDelete = () => rowItem(rows().find((r) => r.textContent!.includes("Hey there"))!, "Delete script");
     expect(greetingDelete()).toBeDisabled();
     pickCreator("Creator B");
     await screen.findByText("for B");
@@ -1056,16 +1148,18 @@ describe("tags and sequences are stored on the scripts", () => {
     expect(within(editor).getByLabelText("Step")).toHaveValue("1");
   });
 
-  it("searches name, text, notes and tags, and Manage scripts sorts by Name", async () => {
+  it("Manage scripts sorts from its Sort popover: Recent descending, then Name ascending", async () => {
     await mountTagged();
-    fireEvent.click(screen.getByRole("button", { name: "Search" }));
-    fireEvent.change(screen.getByRole("searchbox", { name: "Search scripts" }), { target: { value: "9pm" } });
-    expect(titles()).toEqual(["Greeting"]);
-    fireEvent.click(screen.getByRole("button", { name: "Search" }));
     fireEvent.click(screen.getByRole("button", { name: "Manage scripts" }));
-    expect(titles()[0]).toBe("Unlock");
-    pick("Sort by", "Name");
-    pick("Sort order", "Ascending");
+    expect(titles()).toEqual(["Unlock", "Greeting", "ask fantasy", "answer job", "ask location"]);
+    const sortBy = (item: string) => {
+      fireEvent.click(screen.getByRole("button", { name: /^Sort: / }));
+      fireEvent.click(within(screen.getByRole("menu", { name: "Sort" })).getByRole("menuitemradio", { name: item }));
+    };
+    sortBy("Name");
+    expect(screen.getByRole("button", { name: "Sort: Name" })).toBeInTheDocument();
+    expect(titles()).toEqual(["Unlock", "Greeting", "ask location", "ask fantasy", "answer job"]);
+    sortBy("Ascending");
     expect(titles()).toEqual(["answer job", "ask fantasy", "ask location", "Greeting", "Unlock"]);
   });
 });
@@ -1100,10 +1194,15 @@ describe("an imported library", () => {
     await waitFor(() => expect(seqOrder()).toEqual(["Seq 10", "Seq 2", "Seq 1"]));
     expect(screen.getByText(/Created by：Ana/)).toBeInTheDocument();
     expect(screen.getByText("Created on：Jan 2, 2025")).toBeInTheDocument();
-    const sorts = screen.getByRole("group", { name: "Sort sequences" });
-    fireEvent.click(within(sorts).getByRole("button", { name: /Name/ }));
+    const sortBy = (item: string) => {
+      fireEvent.click(screen.getByRole("button", { name: /^Sort: / }));
+      fireEvent.click(within(screen.getByRole("menu", { name: "Sort" })).getByRole("menuitemradio", { name: item }));
+    };
+    expect(screen.getByRole("button", { name: "Sort: Custom" })).toBeInTheDocument();
+    sortBy("Name");
     expect(seqOrder()).toEqual(["Seq 1", "Seq 2", "Seq 10"]);
-    fireEvent.click(within(sorts).getByRole("button", { name: /Recent/ }));
+    sortBy("Recent");
+    sortBy("Descending");
     expect(seqOrder()[0]).toBe("Seq 10");
   });
 
@@ -1112,12 +1211,14 @@ describe("an imported library", () => {
     await screen.findByText("S text 1");
     fireEvent.click(screen.getByRole("tab", { name: "Sequence" }));
     const [a, b] = rows();
-    expect(within(a).getByLabelText("Step 1")).toBeInTheDocument();
+    expectInOrder([within(a).getByLabelText("Step 1"), within(a).getByText("S s1"), within(a).getByText("S text 1")]);
     expect(a.querySelector("[data-connector]")).not.toBeNull();
     expect(b.querySelector("[data-connector]")).toBeNull();
-    expect(within(a).getByLabelText("Sent")).toHaveTextContent("Sent 3");
+    expect(within(within(a).getByRole("group", { name: "Stats" })).getByLabelText("Sends: 3")).toHaveTextContent(/^3$/);
+    expect(within(within(b).getByRole("group", { name: "Stats" })).getByLabelText("Sends: 0")).toHaveTextContent(/^0$/);
+    expect(within(a).queryByText(/Sent \d/)).toBeNull();
     expect(within(b).getByLabelText("Condition")).toHaveTextContent("If: if she asks");
-    expect(within(a).getByLabelText("Stats")).toHaveAttribute("title", "not wired");
+    expect(within(b).getByLabelText("Condition")).toHaveAttribute("title", EXTRA_LABEL);
   });
 
   it("renders 10k scripts 200 at a time; Show more adds the next 200; search reaches the last one", async () => {
@@ -1131,7 +1232,7 @@ describe("an imported library", () => {
     fireEvent.click(screen.getByRole("button", { name: "Show more (9800)" }));
     expect(rows()).toHaveLength(401);
     fireEvent.click(screen.getByRole("button", { name: "Search" }));
-    fireEvent.change(screen.getByRole("searchbox", { name: "Search scripts" }), { target: { value: "body 10000" } });
+    fireEvent.change(screen.getByRole("searchbox", { name: "Search script names and text" }), { target: { value: "body 10000" } });
     expect(rows()).toHaveLength(1);
     expect(screen.getByText("body 10000")).toBeInTheDocument();
   });
@@ -1430,7 +1531,7 @@ describe("Fill with content", () => {
       .toHaveTextContent("This sequence is generated by a script source and is not filled.");
   });
 
-  const editOf = (i: number) => within(rows()[i]).getByRole("button", { name: "Edit" });
+  const editOf = (i: number) => rowItem(rows()[i], "Edit");
   it.each<[string, () => Promise<unknown>]>([
     ["a refused apply (404 sequence_not_found)",
       async () => { throw new RelayError(404, { detail: { error: "sequence_not_found" } }, "sequence_not_found"); }],
@@ -1446,11 +1547,49 @@ describe("Fill with content", () => {
     fireEvent.click(fillButton());
     await waitFor(() => expect(applyCalls()).toHaveLength(1));
     [0, 1, 2].forEach((i) => expect(editOf(i)).toBeDisabled());
+    expect(editOf(0)).toHaveAttribute("title", FILL_LOCKED);
     fireEvent.click(editOf(0));
+    fireEvent.doubleClick(within(rows()[0]).getByText("say hi text"));
     expect(screen.queryByRole("dialog", { name: "Edit script" })).toBeNull();
     out.resolve();
     await waitFor(() => expect(editOf(0)).toBeEnabled());
     [1, 2].forEach((i) => expect(editOf(i)).toBeEnabled());
+  });
+
+  it("a Fill in flight locks the Sequence's Rename and Delete and the Selection bar's writes on a locked selection", async () => {
+    const out = deferred<void>();
+    mountFill({ [APPLY_A]: async () => { await out.promise; return OK; } });
+    await openSequence();
+    fireEvent.click(fillButton());
+    await waitFor(() => expect(applyCalls()).toHaveLength(1));
+    const menu = (where: HTMLElement, trigger: string, name = trigger) => {
+      fireEvent.click(within(where).getByRole("button", { name: trigger }));
+      return within(within(where).getByRole("menu", { name })).getAllByRole("menuitem")
+        .map((m) => [m.textContent, (m as HTMLButtonElement).disabled, m.getAttribute("title")]);
+    };
+    const locked = [["Share", false, null], ["Rename", true, FILL_LOCKED], ["Delete", true, FILL_LOCKED]];
+    expect(menu(screen.getByRole("heading", { name: "New Sub" }).closest("section")!, "Sequence actions")).toEqual(locked);
+    const side = screen.getByRole("complementary", { name: "Sequences" });
+    expect(menu(side, "New Sub menu")).toEqual(locked);
+    expect(menu(side, "Old Sub menu").map(([, off]) => off)).toEqual([false, false, false]);
+    const barButton = (name: string) => within(screen.getByRole("toolbar", { name: "Selection" })).getByRole("button", { name });
+    fireEvent.click(screen.getByRole("checkbox", { name: "Select say hi" }));
+    expect(barButton("Share")).toBeEnabled();
+    for (const name of ["Add to tag", "Remove from sequence"]) {
+      expect(barButton(name)).toBeDisabled();
+      expect(barButton(name)).toHaveAttribute("title", FILL_LOCKED);
+    }
+    fireEvent.click(screen.getByRole("tab", { name: "Tag" }));
+    fireEvent.click(screen.getByRole("checkbox", { name: "Select all" }));
+    expect(barButton("Delete")).toBeDisabled();
+    fireEvent.click(screen.getByRole("checkbox", { name: "Select all" }));
+    fireEvent.click(screen.getByRole("checkbox", { name: "Select old one" }));
+    expect(barButton("Delete")).toBeEnabled();
+    fireEvent.click(screen.getByRole("checkbox", { name: "Select all" }));
+    out.resolve();
+    await waitFor(() => expect(barButton("Delete")).toBeEnabled());
+    expect(post.mock.calls.filter(([p]) => p !== APPLY_A)).toEqual([]);
+    expect(del).not.toHaveBeenCalled();
   });
 
   it.each<[string, () => Promise<unknown>]>([
@@ -1548,7 +1687,7 @@ describe("Fill with content", () => {
     expect(within(notice).getByRole("button", { name: "Undo" })).toBeEnabled();
     fireEvent.click(within(screen.getByRole("complementary", { name: "Sequences" })).getByText("Old Sub"));
     await screen.findByRole("heading", { name: "Old Sub" });
-    fireEvent.click(within(rows()[0]).getByRole("button", { name: "Edit" }));
+    fireEvent.click(rowItem(rows()[0], "Edit"));
     await screen.findByRole("dialog", { name: "Edit script" });
     fireEvent.click(within(screen.getByRole("complementary", { name: "Sequences" })).getByText("New Sub"));
     await screen.findByRole("heading", { name: "New Sub" });
@@ -1562,7 +1701,7 @@ describe("Fill with content", () => {
     mountFill({});
     await openSequence();
     expect(fillButton()).toBeEnabled();
-    fireEvent.click(within(rows()[0]).getByRole("button", { name: "Edit" }));
+    fireEvent.click(rowItem(rows()[0], "Edit"));
     await screen.findByRole("dialog", { name: "Edit script" });
     expect(fillButton()).toBeDisabled();
     expect(fillButton()).toHaveAttribute("title", "Save or close the open step first");
@@ -1583,8 +1722,7 @@ describe("Fill with content", () => {
   it("All creators shows no Fill button", async () => {
     mountFill({});
     await openSequence();
-    fireEvent.click(screen.getByRole("button", { name: /All creators/ }));
-    fireEvent.click(screen.getAllByRole("button", { name: /All creators/ }).at(-1)!);
+    pickAllCreators();
     await waitFor(() => expect(screen.queryByRole("button", { name: "More" })).toBeNull());
     expect(screen.queryByRole("button", { name: "Fill with content" })).toBeNull();
   });

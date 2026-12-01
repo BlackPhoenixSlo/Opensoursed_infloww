@@ -7,6 +7,7 @@ import sys
 import tempfile
 import uuid
 from pathlib import Path
+from unittest.mock import patch
 
 # Bind a throwaway DB before importing service modules (PROD-fallback guard).
 _TMP_DB = Path(tempfile.gettempdir()) / f"chatterly_acctdel_{uuid.uuid4().hex}.db"
@@ -33,8 +34,11 @@ import relay_cache  # noqa: E402
 import vault_cache  # noqa: E402
 import accounts as account_registry  # noqa: E402
 import notifications_api  # noqa: E402
+import auth  # noqa: E402
+from db import account_purge  # noqa: E402
 
 _TEST_AID = "acctDelTest"
+_MISSING_AID = "not-a-real-account"
 
 
 def _install_recorders(deleted: dict):
@@ -63,11 +67,23 @@ def _install_recorders(deleted: dict):
     return relay_calls, vault_calls
 
 
+async def _remove_as_owner(aid: str) -> dict:
+    owner = auth.AuthedUser("owner", "owner", frozenset({_TEST_AID, _MISSING_AID}))
+    token = auth._request_user.set(owner)
+    try:
+        with patch.object(server, "_spawn_bg", side_effect=lambda coro, name: coro.close()):
+            return await accounts_admin_api.admin_accounts_remove(aid)
+    finally:
+        auth._request_user.reset(token)
+        if account_purge.pending(aid):
+            await account_purge.clear_mark(aid)
+
+
 async def main() -> None:
     deleted: dict = {}
     relay_calls, vault_calls = _install_recorders(deleted)
 
-    res = await accounts_admin_api.admin_accounts_remove(_TEST_AID)
+    res = await _remove_as_owner(_TEST_AID)
     assert res.get("ok") is True, f"case1: endpoint did not report ok: {res}"
     assert relay_calls == [_TEST_AID], f"case1: relay_cache.invalidate_account not called with id: {relay_calls}"
     assert vault_calls == [_TEST_AID], f"case1: vault_cache.invalidate not called with id: {vault_calls}"
@@ -77,7 +93,7 @@ async def main() -> None:
     vault_calls.clear()
     raised = False
     try:
-        await accounts_admin_api.admin_accounts_remove("not-a-real-account")
+        await _remove_as_owner(_MISSING_AID)
     except HTTPException as e:
         raised = True
         assert e.status_code == 404, f"case2: wrong status {e.status_code}"
@@ -91,7 +107,7 @@ async def main() -> None:
         raise RuntimeError("relay cache exploded")
     relay_cache.invalidate_account = _boom
 
-    res = await accounts_admin_api.admin_accounts_remove(_TEST_AID)
+    res = await _remove_as_owner(_TEST_AID)
     assert res.get("ok") is True, f"case3: a cache failure broke the delete: {res}"
     assert deleted.get(_TEST_AID) is True, "case3: delete_account skipped after cache failure"
 
@@ -101,7 +117,7 @@ async def main() -> None:
         raise RuntimeError("database is locked")
     notifications_api.drop_pinned = _drop_boom
     try:
-        res = await accounts_admin_api.admin_accounts_remove(_TEST_AID)
+        res = await _remove_as_owner(_TEST_AID)
     finally:
         notifications_api.drop_pinned = real_drop
     assert res.get("ok") is True and deleted.get(_TEST_AID) is True, res

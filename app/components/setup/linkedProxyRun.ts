@@ -1,8 +1,6 @@
 import { draftProblem, type ProxyDraft } from "./AddProxyModal";
 import { buildBody, failedTestText, keepTarget, type Done, type Outcome } from "./linkedProxyForm";
-import { assignProxy, bindPoolProxy, currentProxy, reloadSession, type ProxyList } from "./proxyApi";
-import { mergeProxies } from "@/lib/cellMerges";
-import { acrossCells } from "@/lib/cellStats";
+import { assignProxy, bindPoolProxy, currentProxy, reloadSession, proxyTarget, type ProxyList } from "./proxyApi";
 import { relay } from "@/lib/relay";
 
 const msg = (e: unknown) => (e as Error).message;
@@ -21,7 +19,7 @@ async function afterFailedAssign(accountId: string, label: string, error: string
   const unchanged = (note: string) => ({ text: `${failed} This creator's proxy is unchanged.${note}` });
   let list: ProxyList;
   try {
-    list = await acrossCells<ProxyList>("/admin/proxies", mergeProxies);
+    list = await relay.get<ProxyList>("/admin/proxies", proxyTarget(accountId));
   } catch (e) {
     return {
       text: `${failed} Couldn't re-read the proxies (${msg(e)}), so it is unknown whether this creator is on ${label}; check it under Custom proxy.`,
@@ -32,7 +30,7 @@ async function afterFailedAssign(accountId: string, label: string, error: string
   if (ids.includes(accountId)) return { assigned: true };
   if (ids.length) return unchanged(` The new proxy ${label} shows as in use by another account, so it was kept.`);
   try {
-    await relay.delete(`/admin/proxies/${encodeURIComponent(label)}`);
+    await relay.delete(`/admin/proxies/${encodeURIComponent(label)}`, proxyTarget(accountId));
     return unchanged("");
   } catch (e) {
     return unchanged(` Couldn't remove the new proxy ${label} (${msg(e)}); delete it under Custom proxy.`);
@@ -43,7 +41,7 @@ async function afterFailedAssign(accountId: string, label: string, error: string
 export async function connectNewProxy(accountId: string, draft: ProxyDraft, fallback: boolean): Promise<Outcome> {
   let list: ProxyList;
   try {
-    list = await acrossCells<ProxyList>("/admin/proxies", mergeProxies);
+    list = await relay.get<ProxyList>("/admin/proxies", proxyTarget(accountId));
   } catch (e) {
     return { kind: "failed", text: `Couldn't read the proxies: ${msg(e)}` };
   }
@@ -53,20 +51,20 @@ export async function connectNewProxy(accountId: string, draft: ProxyDraft, fall
   const body = buildBody(draft);
   const path = `/admin/proxies/${encodeURIComponent(body.label)}`;
   try {
-    await relay.post("/admin/proxies", body, { cellAccountId: accountId });
+    await relay.post("/admin/proxies", body, proxyTarget(accountId));
   } catch (e) {
     return { kind: "failed", text: `Couldn't add your proxy: ${msg(e)}` };
   }
   let testError: string | null = null;
   try {
     const check = await relay.post<{ ok: boolean; error?: string | null }>(`${path}/test`, undefined,
-      { cellAccountId: accountId });
+      proxyTarget(accountId));
     if (!check.ok) testError = check.error || "it did not reach OnlyFans";
   } catch (e) {
     testError = msg(e);
   }
   if (testError !== null) {
-    const cleanupError = await relay.delete(path).then(() => null, msg);
+    const cleanupError = await relay.delete(path, proxyTarget(accountId)).then(() => null, msg);
     if (!fallback) return { kind: "failed", text: failedTestText(testError, cleanupError) };
     const kept: Done = { kind: "kept", keep, testError, cleanupError };
     if (!(keep.kind === "pool" && keep.bind)) return kept;

@@ -50,6 +50,7 @@ export interface ChatterFlatAccountDTO {
   /** Session dead: automations paused; the picker must not show a parked model as normal. */
   session_dead_at?: string | null;
   session_dead_reason?: string | null;
+  in_reports: boolean | null;
   is_active: boolean;
   role?: "watcher" | null;
   platform?: string | null;

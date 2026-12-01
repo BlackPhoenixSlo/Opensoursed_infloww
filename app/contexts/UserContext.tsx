@@ -20,6 +20,7 @@ import { clearInline, takeInline } from "@/lib/inlineBoot";
 import { forgetScreenBundles } from "@/lib/screenBundle";
 import { forgetCreatorColsQueue } from "@/lib/creatorColsQueue";
 import { forgetAll as forgetStatsLastGood } from "@/lib/ofMirrorStatsLastGood";
+import { isResolvedInboxGroupKey } from "@/lib/inboxGroupPicks";
 import { keptStorage } from "@/lib/chatSlots";
 import { forgetScope } from "@/lib/screenEntry";
 import { clearPersistedCache } from "@/lib/rqPersister";
@@ -97,7 +98,7 @@ export function wipeIdentityStorage(): Promise<void> {
         const k = storage.key(i);
         if (!k) continue;
         if (!k.startsWith("chatterly:") && !k.startsWith("chatterly-")) continue;
-        if (IDENTITY_PRESERVE_KEYS.has(k) || keptStorage(k)) continue;
+        if (IDENTITY_PRESERVE_KEYS.has(k) || isResolvedInboxGroupKey(k) || keptStorage(k)) continue;
         victims.push(k);
       }
       for (const k of victims) storage.removeItem(k);

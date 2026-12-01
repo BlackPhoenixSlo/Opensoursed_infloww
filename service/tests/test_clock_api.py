@@ -6,6 +6,7 @@ _harness.bootstrap()
 import asyncio  # noqa: E402
 import json  # noqa: E402
 import threading  # noqa: E402
+import time  # noqa: E402
 import uuid  # noqa: E402
 from datetime import datetime, timedelta, timezone  # noqa: E402
 
@@ -625,7 +626,7 @@ def case_an_abandoned_event_on_a_long_ended_shift_closes_auto_at_its_last_activi
     assert len(asyncio.run(_clock_audit(ev_id))) == 1
 
 
-def case_cell_mode_never_auto_clocks_out_because_activity_sits_on_other_cells():
+def case_a_data_cell_never_auto_clocks_out():
     import os
     from clock_api import _auto_clock_out
     owner_a = fx.login_owner("agency_a_owner")
@@ -641,6 +642,43 @@ def case_cell_mode_never_auto_clocks_out_because_activity_sits_on_other_cells():
     assert _row(ev_id).out_utc is None, "cell mode closed an event on this Relay's activity alone"
     asyncio.run(_auto_clock_out({agency}, datetime.utcnow()))
     assert _row(ev_id).close_reason == "auto"
+
+
+def case_control_in_cell_mode_clocks_out_on_every_cells_activity_and_never_on_a_silent_cell():
+    import os
+    import tempfile
+    import agency_copy
+    from clock_api import _auto_clock_out
+    from db.engine import sync_database_url
+    owner_a = fx.login_owner("agency_a_owner")
+    _time_tracking(owner_a, {**ON, "auto_clock_out_minutes": 30})
+    now = datetime.utcnow()
+    busy, idle = _employee("sweep_cell_busy"), _employee("sweep_cell_idle")
+    ev_busy, ev_idle = _event(busy, _utc_now() - timedelta(hours=5)), _event(idle, _utc_now() - timedelta(hours=5))
+    agency = _row(ev_busy).agency_user_id
+    db = agency_copy.db_path(sync_database_url())
+    placement = os.path.join(tempfile.mkdtemp(), "placement.json")
+    with open(placement, "w") as f:
+        json.dump({"schema": 1, "agency": "acme", "min_cell_proto": 1,
+                   "cells": {"s01": {"role": "control"}, "s02": {"role": "data"}, "s03": {"role": "data"}}}, f)
+    ts = lambda dt: int(dt.replace(tzinfo=timezone.utc).timestamp())  # noqa: E731
+    sweep = lambda: asyncio.run(_auto_clock_out({agency}, datetime.utcnow()))  # noqa: E731
+    os.environ.update({"OI_CELL_MAP": placement, "OI_CELL_ROLE": "control"})
+    try:
+        agency_copy.report_activity(db, "s02", {busy: ts(now - timedelta(minutes=1))}, time.time())
+        sweep()
+        assert _row(ev_busy).out_utc is None and _row(ev_idle).out_utc is None, "s03 never reported: nobody is due"
+        agency_copy.report_activity(db, "s03", {idle: ts(now - timedelta(hours=4))}, time.time() - 3.9 * 3600)
+        sweep()
+        assert _row(ev_idle).out_utc is None, "s03's report is older than idle's deadline: still unknown"
+        agency_copy.report_activity(db, "s03", {}, time.time())
+        sweep()
+        assert _row(ev_busy).out_utc is None, "working on s02 only: not clocked out on Control"
+        assert _row(ev_idle).close_reason == "auto"
+        assert abs((_row(ev_idle).out_utc - (now - timedelta(hours=4) + timedelta(minutes=30))).total_seconds()) < 2
+    finally:
+        os.environ.pop("OI_CELL_MAP")
+        os.environ.pop("OI_CELL_ROLE")
 
 
 def case_an_abandoned_event_with_no_shift_closes_at_last_activity_plus_the_minutes():
@@ -828,7 +866,8 @@ _harness.run(
     case_an_abandoned_event_with_no_shift_closes_at_last_activity_plus_the_minutes,
     case_an_event_not_yet_past_its_deadline_stays_open_past_its_shift_end_and_the_sweep_runs_with_time_tracking_off,
     case_a_non_number_or_missing_stored_minutes_makes_the_sweep_use_10,
-    case_cell_mode_never_auto_clocks_out_because_activity_sits_on_other_cells,
+    case_a_data_cell_never_auto_clocks_out,
+    case_control_in_cell_mode_clocks_out_on_every_cells_activity_and_never_on_a_silent_cell,
     case_an_owner_edit_corrects_times_and_closing_an_open_event_marks_it_owner_edit,
     case_an_owner_edit_is_refused_in_the_future_inverted_overlapping_or_outside_the_agency,
 )

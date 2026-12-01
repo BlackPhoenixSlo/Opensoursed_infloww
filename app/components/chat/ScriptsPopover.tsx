@@ -1,0 +1,417 @@
+"use client";
+
+import {
+  Fragment, useEffect, useEffectEvent, useMemo, useReducer, useRef, useState, type Dispatch, type MouseEvent, type ReactNode,
+} from "react";
+import { Image as ImageIcon, Info, LayoutGrid, List, Search, Video, Workflow, type LucideIcon } from "lucide-react";
+
+import { MediaStrip } from "@/components/settings/MediaStrip";
+import { EntryList, ScriptCard, ShowMore, StepBadge, StepConnector } from "@/components/growth/ScriptsParts";
+import { useGrantedPages } from "@/components/shell/useGrantedPages";
+import { EmptyState, IfButton, IfNativeSelect } from "@/components/ui/infloww";
+import { IfModal } from "@/components/ui/ifModal";
+import { useRenderCap } from "@/hooks/useRenderCap";
+import { useAppliedSettings } from "@/lib/appliedSettings";
+import { SCRIPT_SOURCE } from "@/lib/chatSlots";
+import { isImeComposing } from "@/lib/ime";
+import { deniedPage } from "@/lib/nav";
+import type { SavedReplySequenceMeta } from "@/lib/relay";
+import { cn } from "@/lib/utils";
+import {
+  cardName, INITIAL, paneView, scriptsPopoverReducer, sourceVisible,
+  type Action, type PaneRow, type PopoverEntries, type PopoverItem, type PopoverState, type PopoverTab, type SlashTab,
+} from "./scriptsPopoverState";
+import type { PickedTemplate } from "./TemplatePicker";
+
+const TABS = [["tag", "Tag", List], ["sequence", "Sequence", Workflow]] as const;
+const SLASH_TABS: ReadonlyArray<readonly [SlashTab, string]> = [["all", "All"], ["script", "Script"], ["sequence", "Sequence"]];
+const SEARCH = "Search script names and text";
+const SCRIPTS_PAGE = "/growth/scripts";
+const keepFocus = (e: MouseEvent) => e.preventDefault();
+
+function TabStrip<K extends string>({ label, tabs, selected, onSelect, keepFocus: hold = false }: {
+  label: string;
+  tabs: ReadonlyArray<readonly [K, string, LucideIcon?]>;
+  selected: K;
+  onSelect: (key: K) => void;
+  keepFocus?: boolean;
+}) {
+  return (
+    <div role="tablist" aria-label={label} className="h-14 flex items-stretch gap-6">
+      {tabs.map(([key, name, Icon]) => (
+        <button
+          key={key}
+          type="button"
+          role="tab"
+          aria-selected={selected === key}
+          onMouseDown={hold ? keepFocus : undefined}
+          onClick={() => onSelect(key)}
+          className={cn("flex items-center gap-2 text-sm font-bold border-b-2", selected === key
+            ? "text-[var(--inf-accent-text,var(--color-accent))] border-accent" : "text-fg border-transparent")}
+        >
+          {Icon && <Icon size={20} aria-hidden />}
+          {name}
+        </button>
+      ))}
+    </div>
+  );
+}
+
+function MediaSummary({ media }: { media: PickedTemplate["media"] }) {
+  const photos = media.filter((m) => m.type === "photo").length;
+  const videos = media.filter((m) => m.type === "video").length;
+  const count = (n: number, noun: string, Icon: typeof ImageIcon) => n > 0 && (
+    <span aria-label={`${n} ${noun}${n === 1 ? "" : "s"}`} className="inline-flex items-center gap-1 text-fg-dim">
+      <Icon size={12} aria-hidden />{n}
+    </span>
+  );
+  return <>{count(photos, "photo", ImageIcon)}{count(videos, "video", Video)}</>;
+}
+
+function CardChips({ t }: { t: PickedTemplate }) {
+  if (!t.isWelcome && !t.gifId && t.previews.length === 0 && t.taggedUsers.length === 0) return null;
+  return (
+    <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-fg-dim">
+      {t.isWelcome && (
+        <span className="px-1.5 py-0.5 rounded bg-accent/15 text-[var(--inf-accent-text,var(--color-accent))]">👋 welcome</span>
+      )}
+      {t.gifId && <span title="Includes a GIF">🎬 gif</span>}
+      {t.previews.length > 0 && <span title="Free previews on apply">👁 {t.previews.length} free</span>}
+      {t.taggedUsers.length > 0 && (
+        <span title="@-tags applied on pick" className="text-[var(--inf-accent-text,var(--color-accent))]">
+          @{t.taggedUsers.length} tagged
+        </span>
+      )}
+    </div>
+  );
+}
+
+function Cards({ rows, accountId, expanded, onItemClick, onItemDoubleClick }: {
+  rows: readonly PaneRow[];
+  accountId: string | null;
+  expanded: boolean;
+  onItemClick?: (t: PickedTemplate) => void;
+  onItemDoubleClick?: (t: PickedTemplate) => void;
+}) {
+  return (
+    <ul aria-label="Script cards">
+      {rows.map(({ pick: t, reply: r, label, sequence }, i) => {
+        const name = label == null ? undefined : cardName(t);
+        const body = (
+          <ScriptCard
+            lead={label == null
+              ? <span className="text-sm font-medium break-words line-clamp-3">{t.title}</span>
+              : <StepBadge label={label} />}
+            connector={label != null && i < rows.length - 1 && rows[i + 1].sequence === sequence && <StepConnector />}
+            raw={t.displayText}
+            media={t.media.length > 0 && <MediaStrip media={t.media} accountId={accountId} />}
+            price={t.price}
+            notes={r?.notes}
+            clampText
+            showMedia={expanded}
+            mediaSummary={<MediaSummary media={t.media} />}
+            chips={<CardChips t={t} />}
+          />
+        );
+        return (
+          <Fragment key={r ? `${sequence ?? ""}:${r.id}` : `${t.source}:${i}`}>
+            {sequence != null && sequence !== rows[i - 1]?.sequence && (
+              <li className="px-4 pt-3 flex items-center gap-2 text-sm font-bold">
+                <Workflow size={16} aria-hidden className="shrink-0" />
+                <h3 className="min-w-0 truncate">{sequence}</h3>
+              </li>
+            )}
+            <li className={label == null ? "border-b border-border/40" : "relative mx-4 my-3 rounded-lg border border-border"}>
+              {onItemClick ? (
+                <button
+                  type="button"
+                  title={name}
+                  aria-label={name}
+                  onClick={() => onItemClick(t)}
+                  onDoubleClick={() => onItemDoubleClick?.(t)}
+                  className={cn("w-full flex text-left hover:bg-bg-elev-1 transition-colors", label != null && "rounded-lg")}
+                >
+                  {body}
+                </button>
+              ) : (
+                <div title={name} className="flex">{body}</div>
+              )}
+            </li>
+          </Fragment>
+        );
+      })}
+    </ul>
+  );
+}
+
+function Pane({ rows, cap, hasMore, more, sentinel, loading, error, children }: {
+  rows: readonly PaneRow[];
+  cap: number;
+  hasMore: boolean;
+  more: () => void;
+  sentinel: (el: HTMLDivElement | null) => void;
+  loading: boolean;
+  error: Error | null;
+  children: (shown: readonly PaneRow[]) => ReactNode;
+}) {
+  return (
+    <div className="flex-1 min-h-0 overflow-y-auto">
+      {error && <div className="px-4 py-2 text-xs text-err">{error.message || "failed"}</div>}
+      {rows.length === 0 && (loading
+        ? <div className="px-4 py-4 text-xs text-fg-dim text-center">Loading…</div>
+        : <EmptyState size="sm" text="No data" />)}
+      {rows.length > 0 && children(rows.slice(0, cap))}
+      {hasMore && <div ref={sentinel}><ShowMore left={rows.length - cap} onClick={more} /></div>}
+    </div>
+  );
+}
+
+function EntryPicker({ phone, tab, entries, entry, expanded, onSelect, beside }: {
+  phone: boolean;
+  tab: PopoverTab;
+  entries: PopoverEntries;
+  entry: string | null;
+  expanded: boolean;
+  onSelect: (id: string) => void;
+  beside?: ReactNode;
+}) {
+  if (!phone) {
+    return (
+      <div className="shrink-0 w-[248px] overflow-y-auto p-2 border-r border-border">
+        <EntryList kind={tab} items={entries[tab]} selected={entry} onSelect={onSelect} statsRow={expanded} />
+      </div>
+    );
+  }
+  return (
+    <div className="shrink-0 px-4 py-2 flex items-center gap-3 border-b border-border">
+      <IfNativeSelect
+        aria-label={tab === "tag" ? "Pick tag" : "Pick sequence"}
+        value={entry ?? ""}
+        onChange={(e) => onSelect(e.target.value)}
+        className="flex-1 min-w-0 text-base"
+      >
+        {entry == null && <option value="" disabled>Pick a sequence</option>}
+        {entries[tab].map((i) => (
+          <option key={i.id} value={i.id}>{expanded ? `${i.name} · ${i.count}` : i.name}</option>
+        ))}
+      </IfNativeSelect>
+      {beside}
+    </div>
+  );
+}
+
+export function ScriptsPopover({
+  state, dispatch, entries, entry, rows, phone, accountId, pinnedScriptId, slash, canSend, loading, error, onItemClick,
+  onItemDoubleClick, onPick, onPaneChange, onManage,
+}: {
+  state: PopoverState;
+  dispatch: Dispatch<Action>;
+  entries: PopoverEntries;
+  entry: string | null;
+  rows: readonly PaneRow[];
+  phone: boolean;
+  accountId: string | null;
+  pinnedScriptId: string | null;
+  slash: string | null;
+  canSend: boolean;
+  loading: boolean;
+  error: Error | null;
+  onItemClick: (t: PickedTemplate) => void;
+  onItemDoubleClick: (t: PickedTemplate) => void;
+  onPick: (t: PickedTemplate) => void;
+  onPaneChange: () => void;
+  onManage: () => void;
+}) {
+  const slashMode = slash !== null;
+  const { cap, hasMore, more, sentinel } = useRenderCap(
+    rows.length, slashMode ? `/${state.slashTab}|${slash}` : `${state.tab}|${entry}|${state.q}`,
+  );
+  const paneChanged = useEffectEvent(onPaneChange);
+  useEffect(() => paneChanged(), [rows]);
+  const [searching, setSearching] = useState(false);
+  const showSearch = slashMode || phone || state.tab === "tag" || searching || state.q !== "";
+  const rootRef = useRef<HTMLDivElement>(null);
+  const searchRef = useRef<HTMLInputElement>(null);
+  useEffect(() => {
+    if (slashMode) return;
+    const t = setTimeout(() => ((phone ? null : searchRef.current) ?? rootRef.current)?.focus(), 30);
+    return () => clearTimeout(t);
+  }, [phone, slashMode]);
+  const header = !slashMode && state.tab === "sequence" && SCRIPT_SOURCE && pinnedScriptId && entry === pinnedScriptId
+    ? `${pinnedScriptId} · ${SCRIPT_SOURCE.label}` : null;
+
+  const expandedSwitch = (
+    <button
+      type="button"
+      role="switch"
+      aria-checked={state.expanded}
+      onMouseDown={keepFocus}
+      onClick={() => dispatch({ type: "expanded" })}
+      className="shrink-0 flex items-center gap-2 text-xs text-fg-dim"
+    >
+      Expanded view
+      <span aria-hidden className={cn("relative inline-block w-7 h-4 rounded-full transition-colors", state.expanded ? "bg-accent" : "bg-border")}>
+        <span className={cn("absolute top-0.5 w-3 h-3 rounded-full bg-white transition-all", state.expanded ? "left-3.5" : "left-0.5")} />
+      </span>
+    </button>
+  );
+
+  return (
+    <div
+      ref={rootRef}
+      tabIndex={-1}
+      className="flex-1 min-h-0 flex flex-col outline-none"
+    >
+      <div className="shrink-0 min-h-14 px-4 flex flex-wrap md:flex-nowrap items-center gap-x-4 border-b border-border">
+        {slashMode
+          ? <TabStrip label="Search in" tabs={SLASH_TABS} selected={state.slashTab} keepFocus
+            onSelect={(tab) => dispatch({ type: "slashTab", tab })} />
+          : <TabStrip label="Scripts" tabs={TABS} selected={state.tab} keepFocus
+            onSelect={(tab) => dispatch({ type: "tab", tab })} />}
+        <div className="order-last md:order-none basis-full md:basis-auto flex-1 min-w-0 pb-2 md:pb-0 flex justify-end">
+          {showSearch ? (
+            <input
+              ref={searchRef}
+              type="text"
+              autoFocus={searching}
+              aria-label={SEARCH}
+              placeholder={SEARCH}
+              value={slash ?? state.q}
+              readOnly={slashMode}
+              onMouseDown={slashMode ? keepFocus : undefined}
+              onChange={(e) => dispatch({ type: "q", q: e.target.value })}
+              onKeyDown={(e) => {
+                if (!slashMode && e.key === "Enter" && rows.length > 0 && !isImeComposing(e)) {
+                  e.preventDefault();
+                  onPick(rows[0].pick);
+                }
+              }}
+              className="w-full max-w-[536px] bg-bg border border-border rounded-md px-3 py-1.5 text-base md:text-sm focus:outline-none focus:border-accent"
+            />
+          ) : (
+            <button type="button" aria-label={SEARCH} onClick={() => setSearching(true)}
+              className="text-fg-dim hover:text-fg">
+              <Search size={20} aria-hidden />
+            </button>
+          )}
+        </div>
+        {(slashMode || !phone) && expandedSwitch}
+        {!slashMode && <>
+          {!phone && <span aria-hidden className="w-px h-[18px] bg-border" />}
+          <button type="button" onClick={onManage}
+            className={cn("shrink-0 flex items-center gap-1.5 text-sm text-[var(--inf-accent-text,var(--color-accent))]",
+              phone && "ml-auto")}>
+            <LayoutGrid size={16} aria-hidden />
+            Manage
+          </button>
+        </>}
+      </div>
+      <div className={cn("flex-1 min-h-0 flex", phone ? "flex-col" : "flex-row")}>
+        {!slashMode && (
+          <EntryPicker
+            phone={phone}
+            tab={state.tab}
+            entries={entries}
+            entry={entry}
+            expanded={state.expanded}
+            onSelect={(id) => dispatch({ type: "select", kind: state.tab, id })}
+            beside={expandedSwitch}
+          />
+        )}
+        <div className="flex-1 min-w-0 min-h-0 flex flex-col">
+          {header && (
+            <div className="shrink-0 px-4 py-1 text-xs text-[var(--inf-accent-text,var(--color-accent))] border-b border-border/40 bg-accent/5">
+              {header}
+            </div>
+          )}
+          <Pane rows={rows} cap={cap} hasMore={hasMore} more={more} sentinel={sentinel} loading={loading} error={error}>
+            {(shown) => (
+              <Cards rows={shown} accountId={accountId} expanded={state.expanded}
+                onItemClick={onItemClick} onItemDoubleClick={onItemDoubleClick} />
+            )}
+          </Pane>
+          <div className="shrink-0 px-4 py-1.5 border-t border-border text-[10px] text-fg-dim">
+            {canSend ? "Click to insert · double-click to send" : "Click to insert"}
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+export function ManageScripts({ items, metas, phone, accountId, loading, error, onClose }: {
+  items: readonly PopoverItem[];
+  metas: ReadonlyMap<string, SavedReplySequenceMeta>;
+  phone: boolean;
+  accountId: string | null;
+  loading: boolean;
+  error: Error | null;
+  onClose: () => void;
+}) {
+  const [state, dispatch] = useReducer(scriptsPopoverReducer, INITIAL);
+  const { entries, entry, rows } = useMemo(
+    () => paneView(sourceVisible(items, state.q, null, SCRIPT_SOURCE), metas, state),
+    [items, metas, state],
+  );
+  const { cap, hasMore, more, sentinel } = useRenderCap(rows.length, `${state.tab}|${entry}|${state.q}`);
+  const resolved = useAppliedSettings().data != null;
+  const granted = deniedPage(SCRIPTS_PAGE, useGrantedPages()) === null;
+  return (
+    <IfModal
+      title={(
+        <span className="inline-flex items-center gap-2">
+          Manage scripts
+          <span title="Browse every Script here; edit them on the Scripts page." className="text-fg-dim">
+            <Info size={14} aria-hidden />
+          </span>
+        </span>
+      )}
+      width={1100}
+      closable={false}
+      keyboard
+      onClose={onClose}
+      footer={<>
+        {resolved && granted && accountId && (
+          <a
+            href={`${SCRIPTS_PAGE}?creator=${encodeURIComponent(accountId)}`}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="mr-auto text-sm text-[var(--inf-accent-text,var(--color-accent))] hover:underline"
+          >
+            Open Scripts page
+          </a>
+        )}
+        <IfButton onClick={onClose}>Close</IfButton>
+      </>}
+    >
+      <div className="-m-6 flex flex-col h-[min(560px,calc(var(--vvh,100dvh)-180px))]">
+        <div className="shrink-0 px-6 flex flex-wrap md:flex-nowrap items-center gap-x-6 border-b border-border">
+          <TabStrip label="Scripts" tabs={TABS} selected={state.tab} onSelect={(tab) => dispatch({ type: "tab", tab })} />
+          <input
+            type="text"
+            aria-label={SEARCH}
+            placeholder={SEARCH}
+            value={state.q}
+            onChange={(e) => dispatch({ type: "q", q: e.target.value })}
+            className="basis-full md:basis-auto flex-1 min-w-0 mb-2 md:mb-0 bg-bg border border-border rounded-md px-3 py-1.5 text-base md:text-sm focus:outline-none focus:border-accent"
+          />
+        </div>
+        <div className={cn("flex-1 min-h-0 flex", phone ? "flex-col" : "flex-row")}>
+          <EntryPicker
+            phone={phone}
+            tab={state.tab}
+            entries={entries}
+            entry={entry}
+            expanded
+            onSelect={(id) => dispatch({ type: "select", kind: state.tab, id })}
+          />
+          <div className="flex-1 min-w-0 min-h-0 flex flex-col">
+            <Pane rows={rows} cap={cap} hasMore={hasMore} more={more} sentinel={sentinel} loading={loading} error={error}>
+              {(shown) => <Cards rows={shown} accountId={accountId} expanded />}
+            </Pane>
+          </div>
+        </div>
+      </div>
+    </IfModal>
+  );
+}

@@ -111,7 +111,7 @@ function OwnerSalesNeedingAttribution({ from, to }: Props) {
         >
           {openRows.length > 0 ? (
             <ul className="divide-y divide-border">
-              {openRows.map((r) => <SaleRow key={r.id} row={r} />)}
+              {openRows.map((r) => <SaleRow key={`${r.account_id}:${r.id}`} row={r} />)}
             </ul>
           ) : (
             <div className="text-sm text-fg-dim py-1">
@@ -124,7 +124,7 @@ function OwnerSalesNeedingAttribution({ from, to }: Props) {
                 Previously assigned
               </div>
               <ul className="divide-y divide-border">
-                {assignedRows.map((r) => <SaleRow key={r.id} row={r} />)}
+                {assignedRows.map((r) => <SaleRow key={`${r.account_id}:${r.id}`} row={r} />)}
               </ul>
             </div>
           )}

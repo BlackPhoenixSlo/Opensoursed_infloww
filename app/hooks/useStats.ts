@@ -9,7 +9,9 @@ import { ofProfileQuery } from "@/hooks/useAccountAvatar";
 import { cellMode } from "@/lib/cellFlag";
 import { mergeChattingSeries, mergeChattingStats, mergeCoverage, mergeIngestHealth, mergeRecent, mergeSalesAttr } from "@/lib/cellMerges";
 import { acrossCells, mergePerEmployee, mergePerModel } from "@/lib/cellStats";
-import { RelayError, relay, type RelayContext } from "@/lib/relay";
+import { loadCellMap } from "@/lib/cellMap";
+import { mergeCellAnswers, windowPosts, type CellOutcome, type SalesWindow } from "@/lib/clockReassign";
+import { relay, type RelayContext } from "@/lib/relay";
 import { REFRESH_KEYS } from "@/lib/screenBundle";
 import { type FanId } from "@/lib/fanId";
 import { can, type AccountPlatform } from "@/lib/platform";
@@ -471,15 +473,25 @@ interface BatchAttributeResp {
   attributed_employee_id: number | null;
   tx_ids: number[];
   skipped_split: number;
+  cells?: CellOutcome[];
 }
 
 const BATCH_ROUTE = "/admin/ingest/transactions/attribute";
+
+async function clockEventAcrossCells(employeeId: AttributeTo, clockEventId: number): Promise<BatchAttributeResp> {
+  const w = await relay.get<SalesWindow>(`/admin/shifts/clock-events/${clockEventId}/sales-window`, BG_CTX);
+  const posts = windowPosts(w, await loadCellMap());
+  const settled = await Promise.allSettled(posts.map((p) => relay.post<BatchAttributeResp>(BATCH_ROUTE, {
+    employee_id: employeeId, account_id: p.accountId, clock_window: { employee_id: w.employee_id, spans: p.spans },
+  }, { ...BG_CTX, accountId: p.accountId })));
+  return mergeCellAnswers(posts, settled);
+}
 
 export async function postBatchAttribute(
   { employeeId, sales, clockEventId }: { employeeId: AttributeTo; sales?: SaleRef[]; clockEventId?: number },
 ): Promise<BatchAttributeResp> {
   if (clockEventId != null) {
-    if (cellMode()) throw new RelayError(400, null, "Clock-event sales reassignment is off in cell mode");
+    if (cellMode()) return clockEventAcrossCells(employeeId, clockEventId);
     return relay.post<BatchAttributeResp>(BATCH_ROUTE, { employee_id: employeeId, clock_event_id: clockEventId }, BG_CTX);
   }
   const refs = sales ?? [];

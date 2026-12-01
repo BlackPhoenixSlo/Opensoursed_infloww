@@ -199,6 +199,9 @@ def _gaps(ts_: list[float], lo: float, hi: float) -> list[float]:
 
 async def run(ctx) -> None:
     leg = str(ctx.param("leg", "all"))
+    if leg == "warm" and not ctx.ui:
+        ctx.check(WARM_ONCE, False, reason="leg=warm requires UI")
+        return
     w = ctx.world
     w.data["flat_creators"] = CREATORS[ctx.scale]
     await ctx.build(PROFILE)

@@ -7,7 +7,9 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { eventBus, ssePoll } from "@/lib/events";
 import { relay } from "@/lib/relay";
 import { mergeRosterCounts } from "@/lib/cellMerges";
-import { acrossCells } from "@/lib/cellStats";
+import { cellMode } from "@/lib/cellFlag";
+import { perCreatorCell } from "@/lib/cellMap";
+import { missingCells, type Merged } from "@/lib/relayParts";
 import { useOptionalUser } from "@/contexts/UserContext";
 import { useOptionalChatter } from "@/contexts/ChatterContext";
 import { usePrincipalId } from "@/hooks/useEmployeeKey";
@@ -26,6 +28,8 @@ export interface RosterCountsResp {
   counts: Record<string, RosterCount>;
   now?: number;
 }
+
+type RosterCountsCache = Merged<RosterCountsResp>;
 
 const EMPTY: Record<string, RosterCount> = {};
 
@@ -63,22 +67,38 @@ export function useRosterCounts(): Record<string, RosterCount> {
   }, [counts, freshness, reachable]);
 }
 
-export function useRosterCountsRead(): { counts: Record<string, RosterCount>; settled: boolean } {
+export function useRosterCountsRead() {
   const user = useOptionalUser()?.user;
   const chatter = useOptionalChatter()?.chatter;
   const principalId = usePrincipalId();
   const poll = useRosterPollNeeded(!user && !!chatter, user?.user_id);
 
-  const q = useQuery<RosterCountsResp>({
+  const q = useQuery<RosterCountsCache>({
     queryKey: rosterCountsKey(principalId),
-    queryFn: () => acrossCells<RosterCountsResp>("/admin/accounts/roster-counts", mergeRosterCounts),
+    queryFn: async () => {
+      const path = "/admin/accounts/roster-counts";
+      if (!cellMode()) return { value: await relay.get<RosterCountsResp>(path), missing: [] };
+      const parts = await perCreatorCell((cellId) => relay.get<RosterCountsResp>(path, { cellId }));
+      return {
+        value: mergeRosterCounts(parts.flatMap((part) => part.ok ? [part.value] : [])),
+        missing: missingCells(parts),
+      };
+    },
     enabled: !!user || !!chatter,
     refetchInterval: poll ? ssePoll(5 * 60_000, 60_000) : false,
     staleTime: 30_000,
     refetchOnWindowFocus: false,
   });
 
-  return { counts: q.data?.counts ?? EMPTY, settled: !q.isPending || q.fetchStatus === "idle" };
+  const missing = q.data?.missing ?? [];
+  const counts = q.data?.value.counts ?? EMPTY;
+  const cells = cellMode();
+  const settled = cells
+    ? !!q.data && !q.isError && missing.length === 0
+    : !q.isPending || q.fetchStatus === "idle";
+  const known = useCallback((id: string) => settled || (cells && !q.isError && counts[id] != null),
+    [settled, cells, q.isError, counts]);
+  return { counts, settled, missing, known };
 }
 
 const inFlightRefresh = new Map<string, Promise<void>>();
@@ -103,18 +123,25 @@ export function useRosterCountActions(): RosterCountActions {
       if (pending) return pending;
       const run = (async () => {
         // A full read in flight may have been served before the bust: cancel so it cannot land after it.
-        await qc.cancelQueries({ queryKey: rosterCountsKey(principalId) });
+        const queryKey = rosterCountsKey(principalId);
+        await qc.cancelQueries({ queryKey });
         try {
           const resp = await relay.get<RosterCountsResp>(
             `/admin/accounts/roster-counts?bust=${encodeURIComponent(accountId)}`, { cellAccountId: accountId },
           );
           const fresh = resp?.counts?.[accountId];
           if (fresh) {
-            qc.setQueryData<RosterCountsResp>(rosterCountsKey(principalId), (old) => ({
-              counts: { ...old?.counts, [accountId]: fresh },
-            }));
+            qc.setQueryData<RosterCountsCache>(queryKey, (old) => {
+              if (!old && cellMode()) return undefined;
+              return {
+                value: { ...old?.value, counts: { ...old?.value.counts, [accountId]: fresh } },
+                missing: old?.missing ?? [],
+              };
+            });
           }
         } catch {
+        } finally {
+          if (cellMode() && !qc.getQueryData(queryKey)) void qc.invalidateQueries({ queryKey });
         }
       })();
       inFlightRefresh.set(cacheKey, run);

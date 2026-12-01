@@ -441,6 +441,20 @@ def unbind_account(label: str, account_id: str) -> dict[str, Any]:
         return target
 
 
+def unbind_all_for_account(account_id: str) -> None:
+    with _lock:
+        data = _load_for_write()
+        changed = False
+        for proxy in data["proxies"]:
+            ids = _ids_on(proxy)
+            if account_id in ids:
+                proxy["assigned_account_ids"] = [aid for aid in ids if aid != account_id]
+                _sync_legacy_singular(proxy)
+                changed = True
+        if changed:
+            save(data)
+
+
 def migrate_legacy_assignments(filename_to_account: dict[str, str]) -> int:
     rebound = 0
     with _lock:

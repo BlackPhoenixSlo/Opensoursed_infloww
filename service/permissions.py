@@ -10,7 +10,7 @@ from auth import get_request_user, split_account_ids
 from chatters import get_request_chatter
 from db.engine import get_session
 from employee_groups_api import subtree_employee_ids
-from employees import AgencyContext, agency_contexts, remember_chatter_employee
+from employees import AgencyContext, agency_contexts, remember_chatter_employee, teammate_ids
 from send_ops import cells
 from settings_schema import (  # noqa: F401 (REVENUE_CARD_KEYS: this module's API too)
     BUILT_IN_ROLE_DEFAULTS, BUILT_IN_ROLE_IDS, CARD_KEYS, DASHBOARD_CARDS, REVENUE_CARD_KEYS,
@@ -145,13 +145,13 @@ def denied_cards(ctx: AgencyContext, roles: dict[str, Any]) -> set[str]:
 
 def _stored_scope(
     ctx: AgencyContext, roles: dict[str, Any]
-) -> Literal["all", "subordinates", "self"]:
+) -> Literal["all", "subordinates", "team", "self"]:
     if ctx.is_owner or not enforced(roles):
         return "all"
     role = _granting_role(roles, ctx.employee_id)
     # a stored role with no scope reads as "self": never wider than stored
     scope = role.get("scope") if role is not None else None
-    return scope if scope in ("all", "subordinates") else "self"
+    return scope if scope in ("all", "subordinates", "team") else "self"
 
 
 def data_scope(ctx: AgencyContext, roles: dict[str, Any]) -> Scope:
@@ -264,7 +264,7 @@ PAGE_MAP: dict[str, tuple[str, tuple[str, ...]]] = {
     "/analytics/sales-records": ("Sales records", ("/admin/stats/sales-records", _BATCH_REASSIGN)),
     # saved-replies/sent: the Composer counts a send that rode a script (Scripts' orange send box).
     COMPOSER_PAGE: ("Messages Pro", (
-        *_MASS, "/admin/account-config", "/admin/saved-replies/sent",
+        *_MASS, "/admin/account-config", "/admin/saved-replies/sent", "/admin/saved-replies/sequences",
         "/admin/chats", "/admin/copilot", "/admin/do-not-mass", "/admin/messages",
         "/admin/paid-messages", "/admin/split-inbox", "/admin/translate", "/admin/vault/sends",
         "/api/of/v2/automation-restrict", "/api/of/v2/chats", "/api/of/v2/messages",
@@ -282,8 +282,9 @@ PAGE_MAP: dict[str, tuple[str, tuple[str, ...]]] = {
     "/growth/vault-pro": ("Vault Pro", (
         *_PICKER, "/admin/vault-ai", "/admin/vault", "/api/of/v2/vault")),
     "/growth/scripts": ("Scripts", (
-        "/admin/saved-replies", "/admin/saved-replies/", *_PICKER, "/api/of/v2/messages/templates",
-        "/api/of/v2/posts/tagged-friend-users", f"{_ME}/reply-on-subscribe", f"{_ME}/settings")),
+        "/admin/saved-replies", "/admin/saved-replies/", "/admin/saved-replies/sequences", *_PICKER,
+        "/api/of/v2/messages/templates", "/api/of/v2/posts/tagged-friend-users", f"{_ME}/reply-on-subscribe",
+        f"{_ME}/settings")),
     "/growth/profile-promotion": ("Profile promotion", (
         "/admin/promotions", "/admin/automation-rules", "/admin/link-metrics", "/admin/promo-list",
         "/api/of/v2/lists")),
@@ -420,6 +421,7 @@ _ROUTES = _route_table()
 
 
 READ_ONLY_GRANTS: dict[str, frozenset[str]] = {
+    COMPOSER_PAGE: frozenset({"/admin/saved-replies/sequences"}),
     "/of-manager/home": frozenset({"/api/of/v2/lists"}),
     "/growth/tracking-links": frozenset({"/api/of/v2/lists"}),
 }
@@ -635,6 +637,8 @@ async def scoped_employee_ids() -> set[int] | None:
             continue
         if scope == "subordinates":
             own |= await subtree_employee_ids(ctx.agency_user_id, ctx.employee_id)
+        elif scope == "team":
+            own |= await teammate_ids(ctx.agency_user_id, ctx.employee_id)
         else:
             own.add(ctx.employee_id)
     return own

@@ -44,7 +44,7 @@ it("fallback on: a failed test deletes the candidate and keeps the creator on it
   expect(screen.getByRole("checkbox", { name: "If my proxy fails its test, keep this creator on its current proxy (old)" })).toBeChecked();
   connect();
   await screen.findByText("Your proxy failed its test (timed out). This creator stays on its current proxy (old).");
-  expect(relay.delete).toHaveBeenCalledWith("/admin/proxies/proxy.example%3A8080");
+  expect(relay.delete).toHaveBeenCalledWith("/admin/proxies/proxy.example%3A8080", { cellAccountId: "creator/1" });
   expect(posts()).toEqual(["/admin/proxies", "/admin/proxies/proxy.example%3A8080/test"]);
   expect(screen.queryByLabelText("Port")).toBeNull();
 });
@@ -99,7 +99,7 @@ it("fallback off: a failed test leaves the form open with the relay's error, not
   connect();
   expect(await screen.findByRole("alert")).toHaveTextContent("Your proxy failed its test (403 from OnlyFans). Check its details and try again.");
   expect(posts()).toEqual(["/admin/proxies", "/admin/proxies/proxy.example%3A8080/test"]);
-  expect(relay.delete).toHaveBeenCalledWith("/admin/proxies/proxy.example%3A8080");
+  expect(relay.delete).toHaveBeenCalledWith("/admin/proxies/proxy.example%3A8080", { cellAccountId: "creator/1" });
   expect(screen.getByLabelText("Port")).toHaveValue("8080");
 });
 
@@ -134,7 +134,7 @@ it("a failed assign: binding unchanged, the unassigned candidate deleted, the er
   vi.mocked(relay.get).mockResolvedValueOnce(ON_POOL).mockResolvedValue({ ...ON_POOL, proxies: [{ label: "proxy.example:8080", assigned_account_ids: [] }] });
   connect();
   expect(await screen.findByRole("alert")).toHaveTextContent("Couldn't assign your proxy: assign 500. This creator's proxy is unchanged.");
-  expect(relay.delete).toHaveBeenCalledWith("/admin/proxies/proxy.example%3A8080");
+  expect(relay.delete).toHaveBeenCalledWith("/admin/proxies/proxy.example%3A8080", { cellAccountId: "creator/1" });
   expect(posts()).not.toContain("/admin/proxy-pool/assign");
 });
 

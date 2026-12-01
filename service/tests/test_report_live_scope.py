@@ -6,6 +6,9 @@ import _harness
 _harness.bootstrap()
 
 import asyncio  # noqa: E402
+import inspect
+from types import ModuleType, SimpleNamespace
+from unittest.mock import patch
 from datetime import datetime  # noqa: E402
 
 from fastapi import HTTPException  # noqa: E402
@@ -117,6 +120,9 @@ def case_dead_deactivated_and_removed_creators_leave_every_report():
     assert _customs() == {LIVE}, _customs()
     assert _needing_attribution() == {LIVE}, _needing_attribution()
     assert _coverage() == {LIVE}, _coverage()
+    assert {m["account_id"] for m in _get("/admin/stats/attribution-coverage/recent")["messages"]} == {LIVE}
+    roster = OWNER.get("/admin/accounts").json()["accounts"]
+    assert {a["id"]: a["in_reports"] for a in roster if a["id"] in CENTS} == {LIVE: True, DEAD: False, OFF: False}
 
 
 def case_a_hidden_creator_asked_for_by_name_is_empty_not_everything():
@@ -162,6 +168,76 @@ async def case_scope_ids_unscoped_is_the_live_list_and_a_foreign_id_is_still_403
             raise AssertionError("a foreign Creator passed the clamp")
     finally:
         auth._actor_account_ids = real
+
+
+async def case_ledger_live_scope_preserves_watcher_from_registry():
+    import transaction_ingest
+
+    watcher = {"id": "7700009", "role": "watcher", "has_session": True}
+    with patch.object(account_registry, "list_accounts", return_value=[watcher]):
+        assert await transaction_ingest.live_account_ids() == [watcher["id"]]
+
+
+async def case_cell_chatter_roster_never_asks_cells_and_keeps_creators_it_cannot_judge():
+    import chatters
+    import leak_cells
+    from unittest.mock import AsyncMock
+
+    actor = SimpleNamespace(id="report-chatter", owner_user_ids=frozenset({IDS["agency_a_owner"]}))
+    restrictions = {IDS["agency_a_owner"]: frozenset({LIVE, DEAD})}
+    with patch.object(chatters.cell_mode, "is_control", return_value=True), \
+            patch.object(chatters.cell_mode, "owned_set", return_value=frozenset({DEAD})), \
+            patch.object(leak_cells, "_ask", new=AsyncMock()) as ask, \
+            patch.object(chatters, "_account_restrictions_for", new=AsyncMock(return_value=restrictions)), \
+            patch.object(chatters, "get_request_chatter", return_value=actor):
+        roster = await chatters.me_accounts()
+    ask.assert_not_awaited()
+    assert {a.account_id: a.in_reports for a in roster} == {LIVE: None, DEAD: False}
+    assert not chatters._chatter_allowed_admin("/admin/accounts", "GET")
+
+
+async def case_single_box_chatter_roster_judges_every_creator():
+    import chatters
+    from unittest.mock import AsyncMock
+
+    actor = SimpleNamespace(id="report-chatter", owner_user_ids=frozenset({IDS["agency_a_owner"]}))
+    with patch.object(chatters, "_account_restrictions_for", new=AsyncMock(return_value={})), \
+            patch.object(chatters, "get_request_chatter", return_value=actor):
+        roster = await chatters.me_accounts()
+    assert {a.account_id: a.in_reports for a in roster if a.account_id in CENTS} == {LIVE: True, DEAD: False, OFF: False, GONE: False}
+
+
+def case_report_data_routes_apply_live_scope():
+    import report_files
+    import server
+
+    exempt = {
+        "/admin/reports/catalogue", report_files.ROUTE, "/admin/stats/xlsx",
+        "/admin/stats/grok-cost", "/admin/stats/grok-calls",
+        "/admin/stats/per-automation", "/admin/stats/automation-runs",
+    }
+
+    def uses_live_scope(fn, checked):
+        if not inspect.isfunction(fn) or fn in checked:
+            return False
+        if fn in (stats_window.live_only, stats_window.report_scope_ids):
+            return True
+        checked.add(fn)
+        names = fn.__code__.co_names
+        for name in names:
+            value = fn.__globals__.get(name)
+            if inspect.isfunction(value) and value.__module__.startswith(("stats", "report_recipe")):
+                if uses_live_scope(value, checked):
+                    return True
+            if isinstance(value, ModuleType) and value.__name__.startswith(("stats", "report_recipe")):
+                if any(uses_live_scope(getattr(value, attr, None), checked) for attr in names):
+                    return True
+        return False
+
+    guarded = [r for r in server.app.routes
+               if r.path.startswith(("/admin/stats/", "/admin/reports/")) and r.path not in exempt]
+    assert guarded
+    assert not [r.path for r in guarded if not uses_live_scope(r.endpoint, set())]
 
 
 _harness.run()

@@ -13,10 +13,11 @@ from automations import send_marker_decide as smd
 from automations import send_marker_store as smst
 from isotime import iso_z, parse_iso
 from permissions import COMPOSER_PAGE, RESOLVE_SEND, UNCONFIRMED_SENDS, opt_in_refusal, require_opt_in_page, route_refusal
-from send_ops import cells
+from send_ops import FEED, QUEUE, cells
 from side_effect_gate import broadcast_gated
 
 _AUTO_FUNNEL = "/growth/auto-funnel"
+_OP_LINK = dict.fromkeys(QUEUE - FEED, "queue") | dict.fromkeys(FEED, "post")
 _SENDERS = {"funnel": rmf, "followup": sf}
 
 router = APIRouter()
@@ -38,7 +39,7 @@ def _op_rows(account_id: str, *, mass_only: bool = False) -> list[dict[str, Any]
     return [{"kind": r["kind"], "op_id": r["op_id"], "fan_id": r["target"],
              "since": iso_z(parse_iso(r["created_at"])), "updated_at": r["updated_at"],
              "state": smd.UNCONFIRMED, "retry_allowed": False,
-             "link": "post" if r["kind"] in send_ops.FEED else "queue" if r["kind"] in send_ops.QUEUE else "chat"}
+             "link": _OP_LINK.get(r["kind"], "chat")}
             for r in send_ops.uncertain(account_id, mass_only=mass_only)]
 
 

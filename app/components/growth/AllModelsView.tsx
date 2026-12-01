@@ -72,7 +72,7 @@ export function AllModelsView({ accounts }: { accounts: AccountMeta[] }) {
       {share.data && share.variables && (
         <div aria-label="Share result" className="px-4 py-3 border-b border-border">
           <p className="mb-1 text-center text-sm font-medium">Shared “{share.variables.name}” to all creators</p>
-          <CopySummary result={share.data} />
+          <CopySummary result={share.data} nameOf={nameOf} />
         </div>
       )}
       {overview.isLoading && <div className="px-4 py-2 text-sm text-fg-dim">Loading…</div>}

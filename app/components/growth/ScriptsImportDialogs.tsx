@@ -6,11 +6,15 @@ import { CheckCircle2, Download, Upload } from "lucide-react";
 
 import { IfButton, IfModal } from "@/components/ui/infloww";
 import { useCopySavedReplies, useImportSavedReplies, type SavedReplyCopyResult } from "@/hooks/useSavedReplies";
+import { creatorList } from "@/lib/cellWrites";
 import {
   buildPayload, canSubmit, copyDialogInit, copyDialogReducer, isFull, MAX_SOURCES,
 } from "@/components/growth/copyDialogState";
 import { creatorName } from "@/components/growth/ScriptsParts";
+import { cellMode } from "@/lib/cellFlag";
 import type { AccountMeta } from "@/lib/relay";
+
+const TEMPLATE = "/admin/saved-replies/import-template";
 
 export function ExcelImportDialog({ accountId, onClose }: { accountId: string | null; onClose: () => void }) {
   const [file, setFile] = useState<File | null>(null);
@@ -58,7 +62,7 @@ export function ExcelImportDialog({ accountId, onClose }: { accountId: string | 
       </>}
     >
       <p className="mb-2">Step1: Download the script template and fill in the data:</p>
-      <a href="/admin/saved-replies/import-template" download="Script Templates.xlsx"
+      <a href={cellMode() && accountId ? `${TEMPLATE}?account_id=${encodeURIComponent(accountId)}` : TEMPLATE} download="Script Templates.xlsx"
         className="mb-1 inline-flex items-center gap-2 text-accent hover:opacity-90">
         <Download size={18} aria-hidden />Script templates.xlsx
       </a>
@@ -118,7 +122,7 @@ export function CopyScriptsDialog({
     return (
       <IfModal title={importing ? "Import successful" : "Shared"} onClose={onClose}
         footer={<IfButton onClick={onClose}>Close</IfButton>}>
-        <CopySummary result={copy.data} />
+        <CopySummary result={copy.data} nameOf={(id) => creatorName(accounts.find((a) => a.id === id) ?? { id })} />
       </IfModal>
     );
   }
@@ -186,7 +190,7 @@ export function CopyScriptsDialog({
   );
 }
 
-export function CopySummary({ result }: { result: SavedReplyCopyResult }) {
+export function CopySummary({ result, nameOf = (id) => id }: { result: SavedReplyCopyResult; nameOf?: (id: string) => string }) {
   return (
     <div className="flex flex-col items-center text-center">
       <CheckCircle2 className="mb-2 h-[42px] w-[42px] text-ok" aria-hidden />
@@ -198,6 +202,16 @@ export function CopySummary({ result }: { result: SavedReplyCopyResult }) {
         <p className="mt-1 text-xs text-fg-dim">
           {result.media_dropped} arrived without their media: add it from the Creator&apos;s own vault.
         </p>
+      )}
+      {result.cells && (
+        <ul aria-label="Copy result per Cell" className="mt-2 space-y-1 text-xs">
+          {result.cells.map((c) => (
+            <li key={c.cell ?? ""} className={c.copied === null ? "text-err" : "text-fg-dim"}>
+              {creatorList(c.accounts, nameOf, c.cell)}:{" "}
+              {c.copied === null ? "not copied, their Cell did not answer. Try again later." : `${c.copied} copied`}
+            </li>
+          ))}
+        </ul>
       )}
     </div>
   );

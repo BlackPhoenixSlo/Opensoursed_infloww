@@ -246,6 +246,32 @@ def _creator_access(ids: list[str | None]) -> list[str] | None:
     return None if None in ids else [i for i in ids if i is not None]
 
 
+async def teammate_ids(agency_user_id: str, employee_id: int) -> set[int]:
+    async with get_session() as s:
+        rows = (await s.execute(select(Employee).where(Employee.user_id == agency_user_id))).scalars().all()
+        owned = await agency_account_ids(s, agency_user_id)
+        access: dict[int, list[str | None]] = {}
+        for eid, aid in (await s.execute(
+            select(EmployeeAccountAccess.employee_id, EmployeeAccountAccess.account_id)
+            .where(EmployeeAccountAccess.employee_id.in_([e.id for e in rows]))
+        )).all():
+            access.setdefault(eid, []).append(aid)
+        logins = await _login_facts(s, [e for e in rows if is_login(e)])
+
+    def creators(e: Employee) -> set[str]:
+        if is_login(e):
+            allowed = logins.get((e.chatter_id, e.user_id), LoginFacts()).allowed
+            return owned & set(allowed) if allowed else owned
+        if e.chatter_id:
+            return owned
+        ids = _creator_access(access.get(e.id, []))
+        return owned if ids is None else owned & set(ids)
+
+    by_id = {e.id: creators(e) for e in rows}
+    mine = by_id.get(employee_id, set())
+    return {employee_id} | {eid for eid, c in by_id.items() if c & mine}
+
+
 def _brief(e: Employee) -> dict[str, Any]:
     return {
         "id": e.id,

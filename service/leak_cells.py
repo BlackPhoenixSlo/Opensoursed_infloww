@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import os
+import time
 from collections import defaultdict
 from collections.abc import Iterable
 from typing import Annotated, Any
@@ -12,19 +13,26 @@ from fastapi import APIRouter, Header, HTTPException
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, StrictStr
 
+import accounts
 import cell_mode
 from send_ops import cells
 
 log = logging.getLogger("of-relay.leak_cells")
 
 CALL_TIMEOUT_S = 10.0
+REMOVAL_TTL_S = 300
+_removals: dict[tuple[str, str], float] = {}
 AUD = "leak-creator"
 router = APIRouter()
 cell_router = APIRouter()
 
 
 class CellDown(Exception):
-    pass
+    error = "cell_unavailable"
+
+
+class PlacementDown(CellDown):
+    error = "placement_unavailable"
 
 
 def here() -> bool:
@@ -37,10 +45,19 @@ def data_cell() -> bool:
 
 def placed(account_id: str) -> str | None:
     try:
-        keys = cell_mode.read_placement()["accounts"]
-    except (KeyError, OSError, ValueError, TypeError):
-        return None
+        keys = cell_mode.read_placement()["accounts"].keys()
+    except (KeyError, OSError, ValueError, AttributeError, TypeError):
+        raise PlacementDown("Placement unreadable") from None
     return next((k.partition(":")[0] for k in keys if k.partition(":")[2] == account_id), None)
+
+
+def removal_pending(platform: str, account_id: str) -> bool:
+    return _removals.get((platform, account_id), 0) > time.monotonic()
+
+
+def _available_here(account_id: str) -> bool:
+    import leak_tracker
+    return not leak_tracker.removing(account_id) and accounts.is_account(account_id)
 
 
 async def drop_on_control(account_id: str) -> None:
@@ -81,7 +98,11 @@ async def take_drop(body: _Drop, authorization: Annotated[str | None, Header()] 
         return JSONResponse({"detail": {"error": "not_owner"}}, status_code=403)
     import leak_tracker
     async with leak_tracker.removing_watches(body.account_id):
-        pass
+        now = time.monotonic()
+        for key, expiry in list(_removals.items()):
+            if expiry <= now:
+                del _removals[key]
+        _removals[body.platform, body.account_id] = now + REMOVAL_TTL_S
     return {"dropped": True}
 
 
@@ -89,14 +110,18 @@ def _owner(platform: str, account_id: str) -> str | None:
     try:
         cell = cell_mode.read_placement()["accounts"].get(f"{platform}:{account_id}")
     except (KeyError, OSError, ValueError, AttributeError, TypeError):
-        raise CellDown(f"Placement unreadable for {platform}:{account_id}") from None
+        raise PlacementDown(f"Placement unreadable for {platform}:{account_id}") from None
     return cell if isinstance(cell, str) else None
 
 
 async def _ask(cell: str, path: str, params: dict[str, str] | None = None) -> Any:
     import actor_token
     try:
-        relay = cell_mode.read_placement()["cells"][cell]["relay"]
+        placement = cell_mode.read_placement()
+    except (KeyError, OSError, ValueError):
+        raise PlacementDown("Placement unreadable") from None
+    try:
+        relay = placement["cells"][cell]["relay"]
         token = actor_token.mint_call(AUD)
     except (KeyError, OSError, ValueError, TypeError, RuntimeError) as e:
         log.error("Cells: Control cannot call Cell %s for the Leak tracker: %s", cell, e)
@@ -124,21 +149,31 @@ async def identity(platform: str, account_id: str) -> dict[str, Any] | None:
 
 async def deactivated(keys: Iterable[tuple[str, str]]) -> tuple[set[tuple[str, str]], set[tuple[str, str]]]:
     by_cell: dict[str, set[tuple[str, str]]] = defaultdict(set)
+    unknown: set[tuple[str, str]] = set()
     for key in keys:
-        if (cell := _owner(*key)) is not None:
+        if (cell := _owner(*key)) is None:
+            unknown.add(key)
+        else:
             by_cell[cell].add(key)
     cells_asked = sorted(by_cell)
     answers = await asyncio.gather(*(_ask(c, "/fleet/leak-creators") for c in cells_asked), return_exceptions=True)
     off: set[tuple[str, str]] = set()
-    unknown: set[tuple[str, str]] = set()
     for cell, got in zip(cells_asked, answers):
-        rows = got.get("deactivated") if isinstance(got, dict) else None
-        if not isinstance(rows, list):
+        if not isinstance(got, dict):
             unknown |= by_cell[cell]
             continue
-        said = {(r.get("platform"), r.get("account_id")) for r in rows if isinstance(r, dict)}
-        off |= by_cell[cell] & said
+        deactivated = _status_keys(got.get("deactivated"))
+        active = _status_keys(got.get("active"))
+        off |= by_cell[cell] & deactivated
+        unknown |= by_cell[cell] - deactivated - active
     return off, unknown
+
+
+def _status_keys(rows: object) -> set[tuple[str, str]]:
+    if not isinstance(rows, list):
+        return set()
+    return {(p, a) for row in rows if isinstance(row, dict)
+            and isinstance(p := row.get("platform"), str) and isinstance(a := row.get("account_id"), str)}
 
 
 def _caller_ok(authorization: str | None) -> bool:
@@ -152,8 +187,11 @@ async def deactivated_here(authorization: Annotated[str | None, Header()] = None
         return JSONResponse({"detail": "forbidden"}, status_code=403)
     import account_health
     off = await account_health.deactivated_ids()
-    return {"deactivated": [{"platform": p, "account_id": a}
-                            for a, p in sorted(cell_mode._owned_platforms().items()) if a in off]}
+    result = {"deactivated": [], "active": []}
+    for aid, platform in sorted(cell_mode._owned_platforms().items()):
+        status = "deactivated" if aid in off or not _available_here(aid) else "active"
+        result[status].append({"platform": platform, "account_id": aid})
+    return result
 
 
 @cell_router.get("/fleet/leak-creators/{account_id}")
@@ -162,7 +200,7 @@ async def identity_here(account_id: str, platform: str, authorization: Annotated
         return JSONResponse({"detail": "forbidden"}, status_code=403)
     if not cell_mode.owned(platform, account_id):
         return JSONResponse({"detail": {"error": "not_owner"}}, status_code=409)
-    if platform != "onlyfans":
+    if platform != "onlyfans" or not _available_here(account_id):
         return {"me": None}
     import account_page
     seen = await account_page.of_me(account_id)

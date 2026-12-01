@@ -227,8 +227,9 @@ def case_an_unstored_built_in_role_grants_its_defaults():
         assert role["id"] == rid and role["scope"] == BUILT_IN_ROLE_DEFAULTS[rid]["scope"], role
         assert {h for h, on in role["permissions"].items() if on} == set(BUILT_IN_ROLE_DEFAULTS[rid]["pages"])
     assert _role(blob, 2)["permissions"].get("/messages-pro") is True
+    assert _role(blob, 2)["permissions"]["/analytics/employee-reports#reassign-sales"] is False
     assert not _role(blob, 3)["permissions"].get("/messages-pro")
-    assert _role(blob, 1)["scope"] == "subordinates" and _role(blob, 2)["scope"] == "self"
+    assert _role(blob, 1)["scope"] == "subordinates" and _role(blob, 2)["scope"] == "team"
     assert _role(blob, 4) is _EVERY_PAGE and _role(blob, 5) is None
     stored = {"id": "chatter", "name": "Chatter", "permissions": {"/": True}, "scope": "self"}
     assert _role({**blob, "roles": [stored]}, 2) is stored

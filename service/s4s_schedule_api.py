@@ -10,6 +10,7 @@ from sqlalchemy import or_, select, update
 from db.engine import get_session
 from db.models import Action, Post, S4SProfile, S4SRequest, S4SSlot, ScheduledJob
 from employees import AgencyContext
+import s4s_cells
 from s4s_common import _owner_context
 from s4s_media import TERMINAL_POST_JOBS, partner_media_refusal
 from s4s_requests_api import OPEN, _audit, _linked, _own_ids, _wire
@@ -133,6 +134,7 @@ async def _outs(s, slots: list[S4SSlot]) -> list[dict[str, Any]]:
                               S4SSlot.reason.in_(TAMPER_REASONS))
     )).scalars().all()}
     refusals: dict[str, str | None] = {}
+    removed_by = datetime.utcnow() if s4s_cells.control() else None
     out = []
     for sl in slots:
         r = requests[sl.request_id]
@@ -141,7 +143,8 @@ async def _outs(s, slots: list[S4SSlot]) -> list[dict[str, Any]]:
         partner_proj = json.loads(r.to_projection_json if mine_sent else r.from_projection_json)
         display, reason = _display(
             sl, own_opted_in=sl.poster_account_id in opted, partner_live=sl.partner_account_id in live,
-            post_status=posts.get(sl.post_id), job_status=jobs.get(sl.job_id),
+            post_status=("deleted" if removed_by and sl.remove_at and sl.remove_at <= removed_by
+                         else posts.get(sl.post_id)), job_status=jobs.get(sl.job_id),
             media_refusal=partner_media_refusal(r, sl.poster_account_id, memo=refusals),
         )
         out.append({

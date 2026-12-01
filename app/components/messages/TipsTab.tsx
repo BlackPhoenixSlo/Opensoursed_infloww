@@ -85,7 +85,7 @@ export default function TipsTab({ from, to, presetFanQuery }: Props) {
           )}
         >
           {rows.map((r) => (
-            <TipRow key={r.transaction_id} row={r} />
+            <TipRow key={`${r.account_id}:${r.transaction_id}`} row={r} />
           ))}
 
           <InfiniteListFooter
