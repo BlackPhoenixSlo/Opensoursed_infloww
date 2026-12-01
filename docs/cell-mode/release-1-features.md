@@ -4,7 +4,7 @@ Draft. Not signed yet.
 
 Release 1 splits the agency's Creators across several Relays (Cells).
 Most of the app works as today.
-14 parts are switched off and 11 work with a gap.
+14 parts are switched off and 8 work with a gap.
 
 ## Switched off (14)
 
@@ -52,19 +52,13 @@ Copying replies to other Creators and importing them from a file are off.
 **Clock-event sales reassignment**
 Reassignment by Clock event is off because its sales can span Cells. Sales selected by Creator can still be reassigned.
 
-## Works with a gap (11)
+## Works with a gap (8)
 
 **Reads across every Creator**
 Reads every Cell at once. If a Cell is down the screen shows an error, never a smaller total. Clocked-hour rates in chatting stats use each Cell's copy of clock-ins, which can lag.
 
 **Remote login**
 Logging in again a Creator already in the roster works. Logging in a new Creator is refused until ticket 141.
-
-**Creator list (roster)**
-Reads several Creators at once: works, but a down Cell's Creators show as missing.
-
-**All inbox**
-Reads several Creators at once: works, but a down Cell's Creators show as missing.
 
 **Split inbox**
 One Creator's split inbox works. Group edits are off until the Front door fans writes out; other Cells' split-inbox caches also miss a newly saved default.
@@ -79,7 +73,7 @@ Auto posts go out once with a send id. Stories and posts made by hand are refuse
 Profiles work. Publishing promo posts is refused in Cell mode until feed posts have send ids.
 
 **Proxies**
-The list reads every Cell (a down Cell fails the list). Edits wait on the front-door route (see Agency calls without a front-door route).
+The list reads every Cell; a down Cell's Creators show as "Cell down". Edits wait on the front-door route (see Agency calls without a front-door route).
 
 2 app call sites wait on this.
 
@@ -88,16 +82,15 @@ Re-linking a Creator already in the roster works. A new Creator (ticket 141) and
 
 1 app call site waits on this.
 
-**Relay health and housekeeping**
-Per-Relay tools. Perf log upload names several Creators: a down Cell's Creators are marked missing.
-
-## Works as today (32)
+## Works as today (35)
 
 - Agency calls without a front-door route
 - Translate
 - Leak tracker
 - Small tools
 - API docs pages
+- Creator list (roster)
+- All inbox
 - Sign-in and security
 - Team and access
 - Shifts and clock-in
@@ -125,12 +118,13 @@ Per-Relay tools. Perf log upload names several Creators: a down Cell's Creators 
 - Support chat
 - OF profile, fans and streams
 - Live updates
+- Relay health and housekeeping
 
 ## To sign
 
 Say "yes, Release 1 features signed" in the build chat.
 We record your name, the date and the table's fingerprint
-(short form: `8e7b9920b943724c`).
+(short form: `9003cc30f3e707b2`).
 Any change to the table needs a new yes.
 
 ## What is in each part
@@ -311,20 +305,6 @@ Generated from `service/cell_features.json` by
 
 </details>
 
-<details><summary>Creator list (roster) (partial; 1 route)</summary>
-
-- `GET /admin/accounts`
-
-</details>
-
-<details><summary>All inbox (partial; 3 routes)</summary>
-
-- `GET /admin/chats/recent`
-- `GET /admin/screens/inbox`
-- `POST /admin/view-lease`
-
-</details>
-
 <details><summary>Split inbox (partial; 3 routes)</summary>
 
 - `GET /admin/split-inbox`
@@ -432,49 +412,6 @@ Generated from `service/cell_features.json` by
 
 </details>
 
-<details><summary>Relay health and housekeeping (partial; 30 routes, 8 jobs)</summary>
-
-- `DELETE /admin/errors`
-- `GET /`
-- `GET /admin/_debug/relay-cache-stats`
-- `GET /admin/automation-kinds`
-- `GET /admin/coalesce/stats`
-- `GET /admin/errors`
-- `GET /admin/events/stats`
-- `GET /admin/img-cache/disk`
-- `GET /admin/img-cache/stats`
-- `GET /admin/perflog/recent`
-- `GET /admin/priority-lanes/stats`
-- `GET /admin/secrets`
-- `GET /admin/storyboard/stats`
-- `GET /admin/streams`
-- `GET /admin/system/switches`
-- `GET /api/cell/hold`
-- `GET /health`
-- `GET /img/by-hash/{h}`
-- `GET /img/scrub`
-- `GET /lanes-panel`
-- `GET /lanes-panel/config`
-- `GET /lanes-panel/restart`
-- `GET /livez`
-- `POST /admin/errors`
-- `POST /admin/perflog/ingest`
-- `POST /img/scrub/cancel`
-- `POST /lanes-panel/config`
-- `POST /lanes-panel/restart`
-- `PUT /admin/secrets`
-- `PUT /admin/system/switches/{name}`
-- `audit-retention-evictor`
-- `img-cache-evictor`
-- `payload-size-cap`
-- `perflog-evictor`
-- `raw-json-evictor`
-- `runtime-switches-load`
-- `sqlite-optimize`
-- `storyboard-evictor`
-
-</details>
-
 <details><summary>Agency calls without a front-door route (works; no members)</summary>
 
 
@@ -529,6 +466,20 @@ Generated from `service/cell_features.json` by
 - `HEAD /docs/oauth2-redirect`
 - `HEAD /openapi.json`
 - `HEAD /redoc`
+
+</details>
+
+<details><summary>Creator list (roster) (works; 1 route)</summary>
+
+- `GET /admin/accounts`
+
+</details>
+
+<details><summary>All inbox (works; 3 routes)</summary>
+
+- `GET /admin/chats/recent`
+- `GET /admin/screens/inbox`
+- `POST /admin/view-lease`
 
 </details>
 
@@ -1251,5 +1202,48 @@ Generated from `service/cell_features.json` by
 - `chat-sweep-cadence`
 - `persist-worker`
 - `shared-refresher`
+
+</details>
+
+<details><summary>Relay health and housekeeping (works; 30 routes, 8 jobs)</summary>
+
+- `DELETE /admin/errors`
+- `GET /`
+- `GET /admin/_debug/relay-cache-stats`
+- `GET /admin/automation-kinds`
+- `GET /admin/coalesce/stats`
+- `GET /admin/errors`
+- `GET /admin/events/stats`
+- `GET /admin/img-cache/disk`
+- `GET /admin/img-cache/stats`
+- `GET /admin/perflog/recent`
+- `GET /admin/priority-lanes/stats`
+- `GET /admin/secrets`
+- `GET /admin/storyboard/stats`
+- `GET /admin/streams`
+- `GET /admin/system/switches`
+- `GET /api/cell/hold`
+- `GET /health`
+- `GET /img/by-hash/{h}`
+- `GET /img/scrub`
+- `GET /lanes-panel`
+- `GET /lanes-panel/config`
+- `GET /lanes-panel/restart`
+- `GET /livez`
+- `POST /admin/errors`
+- `POST /admin/perflog/ingest`
+- `POST /img/scrub/cancel`
+- `POST /lanes-panel/config`
+- `POST /lanes-panel/restart`
+- `PUT /admin/secrets`
+- `PUT /admin/system/switches/{name}`
+- `audit-retention-evictor`
+- `img-cache-evictor`
+- `payload-size-cap`
+- `perflog-evictor`
+- `raw-json-evictor`
+- `runtime-switches-load`
+- `sqlite-optimize`
+- `storyboard-evictor`
 
 </details>

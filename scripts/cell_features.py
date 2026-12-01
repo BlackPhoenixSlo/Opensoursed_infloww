@@ -31,7 +31,13 @@ ANCHORLESS = {
 }
 
 ROOT_PATHS = ("/livez", "/health", "/")
-CROSS = "Reads several Creators at once: works, but a down Cell's Creators show as missing."
+CROSS = "Reads several Creators at once. A down Cell's Creators show as \"Cell down\" with a retry."
+DOWN_CELL_GREY = {
+    "GET /admin/accounts": "app/components/setup/AccountsTable.cells.test.tsx",
+    "GET /admin/chats/recent": "app/components/chat/FanList.cells.test.tsx",
+    "GET /admin/screens/inbox": "app/components/chat/FanList.cells.test.tsx",
+    "GET /admin/proxies": "app/components/setup/ProxiesTable.cells.test.tsx",
+}
 CROSS_READS = "Reads across every Creator"
 KEPT_CROSS_READS = {"GET /admin/accounts", "GET /admin/chats/recent", "GET /admin/screens/inbox"}
 
@@ -122,7 +128,7 @@ RULES: list[tuple[str, str | None, str, list[str], list[str], list[str]]] = [
      ["/admin/settings", "/admin/sensitive-words", "/admin/agency-notifications", "/push", "/admin/owner-tokens",
       "/admin/mcp", "/admin/my-llm-keys", "/admin/ai-key-status", "POST /fleet/notices"],
      ["push-send", "bell-notices-to-control"], []),
-    ("Proxies", None, "The list reads every Cell (a down Cell fails the list). Edits wait on the front-door route "
+    ("Proxies", None, "The list reads every Cell; a down Cell's Creators show as \"Cell down\". Edits wait on the front-door route "
      "(see Agency calls without a front-door route).",
      ["/admin/proxies", "/admin/proxy-pool"], ["proxy-health-probe", "proxy-rebalance"], []),
     ("Connect a Creator (sessions)", None,
@@ -190,7 +196,7 @@ RULES: list[tuple[str, str | None, str, list[str], list[str], list[str]]] = [
     ("Live updates", None, "Each Cell streams its own updates; the app listens to every Cell it needs.",
      ["/events"], ["badge-reads", "chat-sweep-cadence", "shared-refresher", "persist-worker"], []),
     ("Relay health and housekeeping", None,
-     "Per-Relay tools. Perf log upload names several Creators: a down Cell's Creators are marked missing.",
+     "Per-Relay tools. Perf beacons are stored on the Control Cell in cell mode.",
      ["/lanes-panel", "/admin/perflog", "/admin/errors", "/admin/coalesce",
       "/admin/events", "/admin/_debug", "/admin/priority-lanes", "/admin/storyboard", "/admin/img-cache",
       "/admin/streams", "/admin/system", "/admin/secrets", "/admin/automation-kinds", "/img", "GET /api/cell/hold",
@@ -218,7 +224,8 @@ def route_matches(spec: str, key: str) -> bool:
 
 def member_state(kind: str, name: str, scope: dict) -> str:
     if kind == "routes":
-        return {"closed": "off", "fanin": "partial"}.get(scope["routes"][name]["scope"], "works")
+        s = scope["routes"][name]["scope"]
+        return "partial" if s == "fanin" and name not in DOWN_CELL_GREY else {"closed": "off"}.get(s, "works")
     if kind == "send_kinds":
         return "off" if name in ANCHORLESS else "works"
     return "works"

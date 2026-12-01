@@ -4,9 +4,10 @@ import { cellMode } from "@/lib/cellFlag";
 import { eachCell, loadCellMap } from "@/lib/cellMap";
 import { relay, type RelayContext } from "@/lib/relay";
 
-export function acrossCells<T>(path: string, merge: (parts: T[]) => T, ctx?: RelayContext): Promise<T> {
+export function acrossCells<T>(path: string, merge: (parts: T[]) => T, ctx?: RelayContext,
+  opts?: { exclude?: boolean }): Promise<T> {
   if (!cellMode()) return relay.get<T>(path, ctx);
-  return eachCell((cell) => relay.get<T>(path, { ...ctx, cellId: cell })).then(merge);
+  return eachCell((cell, signal) => relay.get<T>(path, { ...ctx, cellId: cell }, signal), opts).then(merge);
 }
 
 export async function controlCell(): Promise<string | null | undefined> {

@@ -37,6 +37,8 @@ import { cn, describeDeadSession, fmtRelTime } from "@/lib/utils";
 import { sessionConnectivity, type Connectivity } from "@/lib/sessionConnectivity";
 import { fetchHealthAll, type HealthAllResp } from "@/lib/healthAll";
 import { SkeletonRows } from "@/components/ui/Skeleton";
+import CellDownNote, { CELL_DOWN } from "@/components/cells/CellDownNote";
+import { downKey, useDownAccounts } from "@/lib/cellMap";
 import { Switch } from "@/components/settings/SettingsPanel";
 import { APPLIED_SETTINGS_KEY } from "@/lib/appliedSettings";
 import { isChatterOnly } from "@/lib/session";
@@ -47,7 +49,11 @@ type Health = HealthAllResp["accounts"][number];
 
 const PAGE_SIZES = [10, 20, 50] as const;
 
-export type RowConnectivity = Connectivity & { connected: boolean };
+export type RowConnectivity = Connectivity & { connected: boolean; cellDown?: true };
+const CELL_DOWN_CONN: RowConnectivity = {
+  label: CELL_DOWN, tone: "muted", connected: false, cellDown: true,
+  title: "This Creator's Cell is not answering. The app checks again on its own; Retry checks now.",
+};
 const down = (c: Connectivity): RowConnectivity => ({ ...c, connected: false });
 
 export function connectivity(a: AccountMeta, h: Health | undefined, read: { loaded: boolean; error: Error | null }): RowConnectivity {
@@ -169,7 +175,7 @@ export default function AccountsTable({ onLink, onAdd, children }: {
     staleTime: 60_000,
   });
 
-  const proxiesQ = useProxyList();
+  const proxiesQ = useProxyList(false, true);
 
   const employeesQ = useQuery<{ employees: Employee[] }>({
     queryKey: ["employees", "active"],
@@ -230,6 +236,9 @@ export default function AccountsTable({ onLink, onAdd, children }: {
     (healthQ.data?.accounts || []).map((h) => [h.account_id, h]),
   );
   const healthRead = { loaded: !!healthQ.data, error: healthQ.error };
+  const downAccounts = useDownAccounts();
+  const connOf = (a: AccountMeta, h: Health | undefined, read: typeof healthRead): RowConnectivity =>
+    a.role !== "watcher" && downAccounts.has(downKey(a.platform, a.id)) ? CELL_DOWN_CONN : connectivity(a, h, read);
   const proxyByAid = new Map<string, string>();
   for (const p of proxiesQ.data?.proxies || []) {
     for (const id of p.assigned_account_ids || []) proxyByAid.set(id, p.label);
@@ -258,7 +267,7 @@ export default function AccountsTable({ onLink, onAdd, children }: {
     platform: a.platform,
     tag: profiles.profiles[a.id]?.tag,
     isActive: a.is_active,
-    conn: () => connectivity(a, healthByAid.get(a.id), healthRead).label,
+    conn: () => connOf(a, healthByAid.get(a.id), healthRead).label,
   }, rowFilter);
   const accounts = (accountsQ.data?.accounts || []).filter(keep);
   const drafts = accountsQ.data ? [...profiles.drafts].reverse().filter((d) => keepDraft(d.name, rowFilter)) : [];
@@ -279,6 +288,7 @@ export default function AccountsTable({ onLink, onAdd, children }: {
   return (
     <div className="flex min-h-0 flex-1 flex-col">
       <div className="min-h-0 flex-1 px-4 pt-4 md:overflow-y-auto">
+        <CellDownNote className="mb-4" />
         <CreatorFilterBar
           value={filters} onChange={set} employees={roster} connWired={connWired}
           tags={profiles.wired ? profiles.tags : null}
@@ -312,7 +322,7 @@ export default function AccountsTable({ onLink, onAdd, children }: {
                 }
                 const a = it.a;
                 const profile = profiles.profiles[a.id];
-                const conn = connectivity(a, healthByAid.get(a.id), healthRead);
+                const conn = connOf(a, healthByAid.get(a.id), healthRead);
                 const creator = profile?.name || a.nickname || a.id;
                 return (
                   <Row
@@ -413,7 +423,7 @@ const PROXY_DOWN_TITLE = `${EXTRA_LABEL}\nThe proxy this Creator leaves through 
   "On the Inflowwww proxy the Creator is moved to a healthy one after two failed rechecks; on a custom proxy, or with " +
   "no healthy Inflowwww proxy left, it stays here until the proxy answers again (Creators › Custom proxy to change it).";
 
-function ConnectivityCell({ account, conn }: { account: AccountMeta; conn: Connectivity }) {
+function ConnectivityCell({ account, conn }: { account: AccountMeta; conn: RowConnectivity }) {
   return (
     <span className="flex flex-wrap items-center gap-1.5">
       <span title={conn.title} className={cn(conn.tone === "ok" && "text-ok", conn.tone === "err" && "text-err")}>
@@ -429,7 +439,7 @@ function ConnectivityCell({ account, conn }: { account: AccountMeta; conn: Conne
           </span>
         </>
       )}
-      {account.proxy_down && (
+      {account.proxy_down && !conn.cellDown && (
         <Badge color="err" title={PROXY_DOWN_TITLE}>
           {account.proxy_bad_reason === "flapping" ? "proxy refusing" : "proxy unreachable"}
         </Badge>
@@ -566,7 +576,8 @@ function Row({
 
   const cells: RowCells = { account, conn, employees, isDefault, name, tag, translate, actions };
   return (
-    <tr className={HB_TABLE.row} data-testid={watcher ? "accounts-watcher-row" : undefined}>
+    <tr className={cn(HB_TABLE.row, conn.cellDown && "opacity-60")} data-testid={watcher ? "accounts-watcher-row" : undefined}
+      data-cell-down={conn.cellDown ? account.id : undefined}>
       {COLUMNS.map((c) => (
         <td key={c.key} className={cn(HB_TABLE.td, c.sticky && STICKY)}>{c.cell(cells)}</td>
       ))}

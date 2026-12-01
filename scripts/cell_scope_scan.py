@@ -54,6 +54,8 @@ NAMED = {
                                                               "X-Account-Id (_current_aid)"),
     "POST /admin/full-ai/prepare-content": ("model", "body", "names its Creator in the body (account_id)"),
     "POST /admin/vault-ai/standard-folders/sync": ("model", "body", "names its Creator in the body (account_id)"),
+    "POST /admin/perflog/ingest": ("cell_local", "none", "this tab's perf beacons, stored on the Relay that takes them "
+                                                          "(Control in cell mode); accountId is only a soft tag"),
 }
 CROSS_CUTTING = {
     "site": {(None, name) for name in (

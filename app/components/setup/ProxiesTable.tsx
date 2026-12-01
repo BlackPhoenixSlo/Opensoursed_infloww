@@ -18,6 +18,7 @@ import CreatorEgressTable, {
   EMPTY_TEXT, PROXY_TABLE, proxyTh, type TestResult,
 } from "@/components/setup/CreatorEgressTable";
 import { SkeletonRows } from "@/components/ui/Skeleton";
+import CellDownNote from "@/components/cells/CellDownNote";
 
 interface ProxiesResp {
   proxies: Array<
@@ -48,7 +49,7 @@ export default function ProxiesTable() {
 
   const proxiesQ = useQuery<ProxiesResp>({
     queryKey: ["proxies"],
-    queryFn: () => acrossCells<ProxiesResp>("/admin/proxies", mergeProxies),
+    queryFn: () => acrossCells<ProxiesResp>("/admin/proxies", mergeProxies, undefined, { exclude: true }),
     staleTime: 60_000,
     retry: (n, err) => !isRefused(err) && n < 3,
   });
@@ -162,6 +163,7 @@ export default function ProxiesTable() {
         }
       />
 
+      <CellDownNote totals className="mx-4 mt-4 md:mx-10" />
       <div className="my-6 mx-4 md:mx-10 overflow-auto">
         <table className="w-full text-sm">
           <thead>

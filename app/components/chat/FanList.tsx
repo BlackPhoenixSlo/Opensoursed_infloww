@@ -24,7 +24,8 @@ import { prefetchChatMessages } from "@/hooks/useChatMessages";
 import { fetchAllVaultLists } from "@/hooks/useVaultMedia";
 import { ofUserNameKey, useOFUserNameMap, type OFUserName } from "@/hooks/useOFUser";
 import { useRecentChatsLocal } from "@/hooks/useRecentChatsLocal";
-import { useGreyAccounts } from "@/lib/cellMap";
+import { downKey, useDownAccounts, useGreyAccounts } from "@/lib/cellMap";
+import CellDownNote from "@/components/cells/CellDownNote";
 import { perfPaintOnce } from "@/lib/perfLog";
 import { fromThisPage, useAccountLabel, useAccounts, usePlatformAccounts } from "@/hooks/useAccounts";
 import { useCreatorFreshnessState } from "@/hooks/useCreatorFreshness";
@@ -316,8 +317,8 @@ export function FanList({
   const loadMore = useCallback((caller: ListCaller) => qRef.current.loadMore(caller, visibleRowsRef.current), []);
 
   const accountById = useMemo(() => {
-    const m = new Map<string, { color?: string | null; nickname?: string | null }>();
-    for (const a of accounts) m.set(a.id, { color: a.color, nickname: a.nickname });
+    const m = new Map<string, { color?: string | null; nickname?: string | null; platform?: string | null }>();
+    for (const a of accounts) m.set(a.id, { color: a.color, nickname: a.nickname, platform: a.platform });
     return m;
   }, [accounts]);
 
@@ -719,7 +720,10 @@ export function FanList({
     return m;
   }, [accountById]);
   const grey = useGreyAccounts();
-  const greyCreators = useMemo(() => [...grey].map((id) => accountChips.get(id)?.name ?? id).sort(), [grey, accountChips]);
+  const down = useDownAccounts();
+  const greyCreators = useMemo(() => [...grey]
+    .filter((id) => !down.has(downKey(accountById.get(id)?.platform, id)))
+    .map((id) => accountChips.get(id)?.name ?? id).sort(), [grey, down, accountById, accountChips]);
   const togglePick = useCallback((c: OFChatItem) => setPicks((prev) => {
     const next = new Set(prev);
     if (!next.delete(chatRowKey(c))) next.add(chatRowKey(c));
@@ -819,6 +823,7 @@ export function FanList({
         {inbox.failed.size > 0 && (
           <p role="alert" className="p-4 text-xs text-err">Could not load inbox groups for {inbox.failed.size} {inbox.failed.size === 1 ? "model" : "models"}.</p>
         )}
+        <CellDownNote className="mx-4 my-2" />
         {greyCreators.length > 0 && (
           <p role="status" data-cells-partial className="px-4 py-2 text-xs text-warn">
             Not loaded right now: {greyCreators.join(", ")}. Their chats may be out of date.

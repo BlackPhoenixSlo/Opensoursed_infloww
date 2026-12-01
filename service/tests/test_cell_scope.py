@@ -260,7 +260,7 @@ def case_every_route_job_and_send_kind_sits_in_exactly_one_feature():
 
 def case_no_feature_is_better_than_its_worst_member_and_the_scope_hash_is_current():
     doc, scope, kinds = _features()
-    for member, kind, low in (("GET /admin/s4s/discover", "routes", "off"), ("GET /admin/accounts", "routes", "partial"),
+    for member, kind, low in (("GET /admin/s4s/discover", "routes", "off"), ("GET /admin/stats/per-employee", "routes", "partial"),
                               ("autoreply", "send_kinds", "off")):
         bad = json.loads(json.dumps(doc))
         home = _home(doc, kind, member)
@@ -309,8 +309,11 @@ def case_draft_states_name_what_release_1_switches_off():
     kept = {"GET /admin/accounts", "GET /admin/chats/recent", "GET /admin/screens/inbox"}
     assert kept <= set(fanin_reads) and len(fanin_reads) >= 9
     for r in fanin_reads:
-        assert state("routes", r) == "partial", r
+        assert feat.member_state("routes", r, scope) == ("works" if r in feat.DOWN_CELL_GREY else "partial"), r
         assert (scope["routes"][r]["partial"] == "mark") == (r in kept), r
+    for name in ("Creator list (roster)", "All inbox", "Relay health and housekeeping"):
+        assert f[name]["state"] == "works", name
+    assert f["Proxies"]["state"] == "partial" and f["Proxies"]["calls"]
     assert state("routes", "GET /admin/shifts/timesheet") == "partial"
     assert f["Auto clock-out"]["state"] == "off"
     assert {k for k in kinds if state("send_kinds", k) == "off"} == {
@@ -318,6 +321,15 @@ def case_draft_states_name_what_release_1_switches_off():
     assert state("routes", "POST /api/of/v2/posts") == state("routes", "POST /api/of/v2/stories") == "partial"
     assert state("send_kinds", "composer") == state("routes", "GET /admin/full-ai/config") == "works"
 
+
+
+def case_every_down_cell_route_is_fanin_and_names_its_grey_render_test():
+    scope = json.loads(scan.SCOPE.read_text())
+    assert set(feat.DOWN_CELL_GREY) >= {"GET /admin/accounts", "GET /admin/chats/recent", "GET /admin/screens/inbox"}
+    for route, test in feat.DOWN_CELL_GREY.items():
+        assert scope["routes"][route]["scope"] == "fanin", route
+        body = (_REPO / test).read_text()
+        assert route in body and "Cell down" in body and "data-cell-down" in body, (route, test)
 
 
 def case_redraft_is_stable_drops_gone_members_and_never_keeps_a_stale_signature():

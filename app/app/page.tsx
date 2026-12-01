@@ -8,6 +8,7 @@ import DashboardHeader, {
   DashboardPeriodProvider, DashboardPeriodTabs, EmployeeSalesCard, useDashboardPeriod, WHITE,
 } from "@/components/home/DashboardHeader";
 import { MyShiftsCard } from "@/components/home/ShiftCards";
+import CellDownNote from "@/components/cells/CellDownNote";
 import PerModelKpiGrid from "@/components/stats/PerModelKpiGrid";
 import { useIsChatterOnly } from "@/components/shell/useIsChatterOnly";
 import { EmptyState, IfCard } from "@/components/ui/infloww";
@@ -61,6 +62,7 @@ function DashboardGrid() {
       <div data-testid="dashboard-toolbar" className="mb-4 flex flex-wrap items-center justify-end gap-3">
         <DashboardPeriodTabs />
       </div>
+      <CellDownNote className="mb-4" />
       <div data-testid="dashboard-grid" className="grid grid-cols-1 gap-4 md:grid-cols-[240px_minmax(0,1fr)] md:grid-flow-row-dense">
         {shown.map((id) => (
           <div key={id} data-card={id}

@@ -1,0 +1,84 @@
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { QueryClient } from "@tanstack/react-query";
+
+import { RelayError, type AccountMeta, type OFChatItem } from "@/lib/relay";
+import { resetCellFlagForTests } from "@/lib/cellFlag";
+import { forgetCellMap } from "@/lib/cellMap";
+import { renderWithProviders } from "@/test-utils";
+import { observerStub, relayGet, resetComposerHarness, routeRelay } from "./composerTestHarness";
+import { FanList } from "./FanList";
+
+vi.mock("@/lib/relay", async (orig) =>
+  (await import("./composerTestHarness")).mockRelayModule(await orig()));
+vi.mock("@/lib/perfLog");
+vi.mock("@/lib/events", async () => (await import("./composerTestHarness")).mockEventsModule());
+vi.mock("@/hooks/useDeferredMount", () => ({ useDeferredMount: () => true }));
+vi.mock("@/contexts/ScopeContext", () => ({
+  useScope: () => ({ scope: { kind: "all" }, setScope: vi.fn(), accountId: null, eventScope: "all" }),
+}));
+vi.mock("@/components/shell/useIsChatterOnly", () => ({ useIsChatterOnly: () => false }));
+vi.mock("@/contexts/UserContext", async (orig) => {
+  const value = { user: { username: "owner", user_id: "u1" }, logout: vi.fn() };
+  return { ...(await orig<typeof import("@/contexts/UserContext")>()), useUser: () => value, useOptionalUser: () => value };
+});
+vi.mock("@/contexts/EmployeeContext", async (orig) => {
+  const value = { current: null, clear: vi.fn(), hydrated: true };
+  return { ...(await orig<typeof import("@/contexts/EmployeeContext")>()), useEmployee: () => value };
+});
+vi.mock("@/contexts/ChatterContext", async (orig) => {
+  const value = { chatter: null, logout: vi.fn() };
+  return { ...(await orig<typeof import("@/contexts/ChatterContext")>()), useChatter: () => value, useOptionalChatter: () => value };
+});
+
+const UP: AccountMeta = { id: "100000001", platform: "onlyfans", nickname: "Nova Up", is_active: true, has_session: true, proxy_down: false };
+const DOWN: AccountMeta = { id: "100000002", platform: "onlyfans", nickname: "Nova Down", is_active: true, has_session: true, proxy_down: false };
+const MAP = {
+  actor: "user:u1", grant_gen: 1, placement_gen: 1, cells: ["s02", "s03"], control: "s01",
+  accounts: [{ platform: "onlyfans", account_id: UP.id, cell: "s02" }, { platform: "onlyfans", account_id: DOWN.id, cell: "s03" }],
+};
+const chat = (accountId: string, fan: number, name: string) => ({
+  __accountId: accountId, withUser: { id: fan, name, username: `fan${fan}`, avatar: null },
+  lastMessage: { id: fan + 1, text: `hi from ${name}`, fromUser: { id: fan }, createdAt: new Date().toISOString() },
+  hasUnread: false, unreadMessagesCount: 0,
+}) as unknown as OFChatItem;
+let s03Down = true;
+let meta: HTMLMetaElement;
+
+beforeEach(() => {
+  resetComposerHarness();
+  vi.stubGlobal("IntersectionObserver", observerStub);
+  Element.prototype.scrollIntoView = vi.fn();
+  meta = document.createElement("meta");
+  meta.name = "oi-cells";
+  document.head.append(meta);
+  resetCellFlagForTests();
+  s03Down = true;
+  const down = (ctx?: { cellId?: string | null }) => ctx?.cellId === "s03" && s03Down;
+  routeRelay("/auth/cells", () => MAP);
+  routeRelay("/admin/accounts", (_p, ctx) => down(ctx) ? Promise.reject(new RelayError(502, null, "HTTP 502"))
+    : { accounts: [ctx?.cellId === "s03" ? DOWN : UP], active_account_id: null });
+  routeRelay("/admin/screens/inbox", (path, ctx) => {
+    if (down(ctx)) return Promise.reject(new RelayError(502, null, "HTTP 502"));
+    const ids = new URLSearchParams(path.split("?")[1]).get("accounts")!.split(",");
+    return { answers: ids.map((id) => ({ accountId: id, read: "chats",
+      body: { list: [id === UP.id ? chat(id, 200000001, "Fan On Up") : chat(id, 200000002, "Fan On Down")], hasMore: false } })) };
+  });
+  routeRelay("/admin/chats/recent", (_p, ctx) => down(ctx) ? Promise.reject(new RelayError(502, null, "HTTP 502")) : { list: [] });
+});
+afterEach(() => { cleanup(); vi.unstubAllGlobals(); forgetCellMap(); meta.remove(); resetCellFlagForTests(); });
+
+it("All inbox (GET /admin/screens/inbox, GET /admin/chats/recent) with Cell s03 down: its Creator shows 'Cell down', Retry brings it back", async () => {
+  renderWithProviders(<FanList selected={null} onSelect={vi.fn()} />, new QueryClient({ defaultOptions: { queries: { retry: false } } }));
+  const note = await screen.findByText("Cell s03: Cell down", undefined, { timeout: 4_000 });
+  const box = note.closest("[data-cells-down]") as HTMLElement;
+  expect(box).toHaveAttribute("data-cells-down", "s03");
+  expect(box.querySelector(`[data-cell-down="${DOWN.id}"]`)).toHaveTextContent(`${DOWN.id} · Cell down`);
+  expect(screen.queryByText(/Not loaded right now/)).toBeNull();
+  await screen.findByText("Fan On Up");
+  s03Down = false;
+  await act(async () => { fireEvent.click(within(box).getByRole("button", { name: "Retry" })); });
+  await waitFor(() => expect(screen.queryByText("Cell s03: Cell down")).toBeNull());
+  await screen.findByText("Fan On Down", undefined, { timeout: 4_000 });
+  expect(relayGet.mock.calls.some(([p, c]) => p === "/admin/automation-kinds" && c?.cellId === "s03")).toBe(true);
+}, 15_000);

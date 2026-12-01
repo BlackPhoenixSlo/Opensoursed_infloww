@@ -58,7 +58,7 @@ export function languageName(code: string): string {
 }
 
 const DETECT_LAST = 10;
-const DETECT_MIN = 3;
+const DETECT_MIN = 2;
 
 export function detectFanLanguage(textsOldestFirst: ReadonlyArray<{ inbound: boolean; lang?: string | null }>): string | null {
   const counts = new Map<string, number>();

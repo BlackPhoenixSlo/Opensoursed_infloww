@@ -247,13 +247,13 @@ describe("MessageList: the Fan's detected language", () => {
     const thread = (messages: ReturnType<typeof msg>[]) => (
       <MessageList {...baseProps} fanId={FAN} ownerUserId={555} messages={messages} onFanLanguage={onFanLanguage} />
     );
-    const { rerender } = renderWithProviders(thread([creator(1), creator(2), creator(3), fan(4), fan(5)]));
+    const { rerender } = renderWithProviders(thread([creator(1), creator(2), creator(3)]));
     await waitFor(() => expect(relayPost).toHaveBeenCalled());
     await act(async () => {});
     expect(onFanLanguage).not.toHaveBeenCalledWith("es");
     expect(onFanLanguage).not.toHaveBeenCalledWith("de");
 
-    rerender(thread([creator(1), creator(2), creator(3), fan(4), fan(5), fan(6)]));
+    rerender(thread([creator(1), creator(2), creator(3), fan(4), fan(5)]));
     await waitFor(() => expect(onFanLanguage).toHaveBeenLastCalledWith("de"));
     const bodies = relayPost.mock.calls.filter(([p]) => p === "/admin/translate").map(([, b]) => b as { hint?: string });
     expect(bodies.every((b) => b.hint === undefined)).toBe(true);

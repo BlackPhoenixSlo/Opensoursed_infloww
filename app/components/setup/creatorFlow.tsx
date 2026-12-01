@@ -9,6 +9,7 @@ import { FIELD, HB_DIM, RADIO, RADIO_GROUP, RADIO_ITEM, STEP_TITLE, T } from "@/
 import type { ProxyChoice, ProxyList } from "@/components/setup/proxyApi";
 import { mergeProxies } from "@/lib/cellMerges";
 import { acrossCells } from "@/lib/cellStats";
+import { cellMode } from "@/lib/cellFlag";
 import { relay, type Employee } from "@/lib/relay";
 import { controlCell } from "@/lib/cellMap";
 import { GENDERS, SETTINGS_NOT_LOADED, avatarDataUrl, type CreatorDetails, type CreatorProfile, type useCreatorProfiles } from "@/lib/creatorProfiles";
@@ -260,10 +261,10 @@ export function useSaveAccountDetails(profiles: ReturnType<typeof useCreatorProf
 }
 
 
-export function useProxyList(fresh = false) {
+export function useProxyList(fresh = false, displayOnly = false) {
   return useQuery<ProxyList>({
-    queryKey: ["proxies", "list"],
-    queryFn: () => acrossCells<ProxyList>("/admin/proxies", mergeProxies),
+    queryKey: displayOnly && cellMode() ? ["proxies", "list", "display"] : ["proxies", "list"],
+    queryFn: () => acrossCells<ProxyList>("/admin/proxies", mergeProxies, undefined, { exclude: displayOnly }),
     staleTime: 60_000,
     refetchOnMount: fresh ? "always" : true,
   });

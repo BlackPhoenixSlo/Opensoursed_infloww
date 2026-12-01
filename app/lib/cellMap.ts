@@ -1,14 +1,15 @@
 "use client";
 
-import { useEffect, useSyncExternalStore } from "react";
+import { useEffect, useMemo, useSyncExternalStore } from "react";
 
 import { cellMode } from "@/lib/cellFlag";
+import { accountPlatform } from "@/lib/platform";
 import type { ListCaller } from "@/hooks/chatListLoadMore";
-import { relay, STALE_CELL_GEN_EVENT } from "@/lib/relay";
+import { relay, RelayError, STALE_CELL_GEN_EVENT } from "@/lib/relay";
 import { relaysOf, type RelayPart } from "@/lib/relayParts";
 import {
   CELL_DEADLINE_MS, CELL_PAINT_MS, cellsReducer, cellToken, greyAccounts, groupByCell, INITIAL_CELLS, type Action,
-  type CellMap, type CellsState,
+  type CellMap, type CellsState, type PlacedAccount,
 } from "@/lib/cellInbox";
 
 // Never persisted: a revoke bumps grant_gen, and a stale copy would key the inbox to the pre-revoke cache.
@@ -27,6 +28,8 @@ function refreshOnStale(event: Event) {
   if (reason) void refreshCellMap(reason === "stale").catch(() => {});
 }
 let grey: ReadonlySet<string> = new Set();
+let lastDown = new Map<string, boolean>();
+let downCells: readonly DownCell[] = [];
 let mapGrey: readonly string[] = [];
 let streamGrey: ReadonlySet<string> = new Set();
 const listeners = new Set<() => void>();
@@ -61,6 +64,7 @@ export function refreshCellMap(stale = false): Promise<CellMap> {
     if (!Array.isArray(m.accounts) || !Array.isArray(m.cells)) throw new Error("Invalid Cell map");
     if (!map || cellToken(map) !== cellToken(m)) {
       sources = { ...initialSources };
+      lastDown = new Map();
       map = m;
     }
     mapGrey = [];
@@ -92,6 +96,10 @@ export function forgetCellMap(): void {
   staleBypassUsed = false;
   if (typeof window !== "undefined") window.removeEventListener(STALE_CELL_GEN_EVENT, refreshOnStale);
   sources = { ...initialSources };
+  lastDown = new Map();
+  for (const t of probes.values()) clearTimeout(t);
+  probes.clear();
+  downCells = [];
   grey = new Set();
   streamGrey = new Set();
   mapGrey = [];
@@ -111,13 +119,67 @@ export function cellScopeToken(): string | null {
   return map ? cellToken(map) : null;
 }
 
+export interface DownCell { cell: string; accounts: readonly PlacedAccount[] }
+
 function regrey(): boolean {
   const answered = new Set(Object.values(sources.inbox.cells).flatMap((cell) => cell.outcome === "ok" ? cell.accounts : []));
   const fallbackGrey = [...greyAccounts(sources.roster), ...greyAccounts(sources.seed)].filter((id) => !answered.has(id));
+  const down = [...lastDown].filter(([, d]) => d).map(([cell]) => cell).sort((a, b) => a.localeCompare(b))
+    .map((cell) => ({ cell, accounts: (map?.accounts ?? []).filter((a) => a.cell === cell) }));
   const g = new Set([...greyAccounts(sources.inbox), ...fallbackGrey, ...streamGrey, ...mapGrey]);
-  if (g.size === grey.size && [...g].every((id) => grey.has(id))) return false;
+  const downSame = down.length === downCells.length && down.every((d, i) => d.cell === downCells[i].cell);
+  if (!downSame) downCells = down;
+  if (g.size === grey.size && [...g].every((id) => grey.has(id))) return !downSame;
   grey = g;
   return true;
+}
+
+const upListeners = new Set<() => void>();
+const probes = new Map<string, ReturnType<typeof setTimeout>>();
+const PROBE_FIRST_MS = 10_000;
+const PROBE_MAX_MS = 60_000;
+
+export function onCellsUp(fn: () => void): () => void {
+  upListeners.add(fn);
+  return () => { upListeners.delete(fn); };
+}
+
+function noteOutcome(cell: string, down: boolean, scope = cellScopeToken()): void {
+  if (!map || scope !== cellToken(map)) return;
+  const was = lastDown.get(cell);
+  if (was === down) return;
+  lastDown.set(cell, down);
+  if (down) probeLater(cell, PROBE_FIRST_MS);
+  else {
+    clearTimeout(probes.get(cell));
+    probes.delete(cell);
+  }
+  if (regrey()) emit();
+  if (was && !down) for (const fn of upListeners) fn();
+}
+
+function probeLater(cell: string, ms: number): void {
+  if (typeof window === "undefined") return;
+  clearTimeout(probes.get(cell));
+  probes.set(cell, setTimeout(() => void probe(cell, ms), ms));
+}
+
+async function probe(cell: string, ms: number): Promise<void> {
+  const scope = cellScopeToken();
+  if (!lastDown.get(cell) || !scope) return;
+  if (typeof document !== "undefined" && document.hidden) return probeLater(cell, ms);
+  let up = true;
+  try {
+    await relay.get("/admin/automation-kinds", { cellId: cell, priority: "background" }, AbortSignal.timeout(CELL_PAINT_MS));
+  } catch (e) {
+    up = !cellIsDown(e);
+  }
+  if (up) noteOutcome(cell, false, scope);
+  else probeLater(cell, Math.min(ms * 2, PROBE_MAX_MS));
+}
+
+export function retryDownCells(): void {
+  for (const [cell, down] of lastDown) if (down) void probe(cell, PROBE_FIRST_MS);
 }
 
 function dispatch(a: Action, source: Source): void {
@@ -136,6 +198,26 @@ export function setStreamGrey(ids: ReadonlySet<string>): void {
 
 export function useGreyAccounts(): ReadonlySet<string> {
   return useSyncExternalStore(subscribe, () => grey, () => grey);
+}
+
+export function useDownCells(): readonly DownCell[] {
+  return useSyncExternalStore(subscribe, () => downCells, () => downCells);
+}
+
+export const downKey = (platform: string | null | undefined, accountId: string) =>
+  `${accountPlatform({ platform })}:${accountId}`;
+
+export function useDownAccounts(): ReadonlySet<string> {
+  const down = useDownCells();
+  return useMemo(() => new Set(down.flatMap((d) => d.accounts.map((a) => downKey(a.platform, a.account_id)))), [down]);
+}
+
+export function cellIsDown(e: unknown): boolean {
+  const name = (e as Error | null)?.name;
+  if (name === "TimeoutError") return true;
+  if (name === "AbortError") return false;
+  if (!(e instanceof RelayError)) return true;
+  return e.status >= 502 && e.status <= 504 && e.upstreamStatus === undefined;
 }
 
 const bundleFlights = new Map<string, Promise<unknown>>();
@@ -168,10 +250,13 @@ export async function askCells<T>(
     try {
       const { value, partial } = await run({ cell, accounts: ids, signal });
       dispatch({ type: "answered", scope, cell, partial }, source);
+      noteOutcome(cell, false, scope);
       result = { cell, accounts: ids, ok: true, value, partial };
     } catch (e) {
       if (outer?.aborted) throw e;
-      dispatch({ type: timer.aborted || (e as Error)?.name === "TimeoutError" ? "timedOut" : "failed", scope, cell }, source);
+      const late = timer.aborted || (e as Error)?.name === "TimeoutError";
+      dispatch({ type: late ? "timedOut" : "failed", scope, cell }, source);
+      if (late || cellIsDown(e)) noteOutcome(cell, true, scope);
       result = { cell, accounts: ids, ok: false };
     }
     settled.set(cell, result);
@@ -182,7 +267,11 @@ export async function askCells<T>(
   try {
     return await Promise.race([all, new Promise<CellResult<T>[]>((resolve) => {
       timer = setTimeout(() => {
-        for (const [cell] of groups) if (!settled.has(cell)) dispatch({ type: "timedOut", scope, cell }, source);
+        for (const [cell] of groups) {
+          if (settled.has(cell)) continue;
+          dispatch({ type: "timedOut", scope, cell }, source);
+          noteOutcome(cell, true, scope);
+        }
         void all.then(onLate, () => {});
         resolve(groups.flatMap(([cell]) => settled.get(cell) ?? []));
       }, greyAfterMs);
@@ -216,8 +305,25 @@ export async function withCellRead<T>(read: (cells: string[], token: string) => 
   return result;
 }
 
-export function eachCell<T>(read: (cell: string) => Promise<T>): Promise<T[]> {
-  return withCellRead((cells) => Promise.all(cells.map(read)));
+export function eachCell<T>(read: (cell: string, signal?: AbortSignal) => Promise<T>,
+  { exclude = false }: { exclude?: boolean } = {}): Promise<T[]> {
+  return withCellRead(async (cells, token) => {
+    const settled = await Promise.allSettled(cells.map(async (cell) => {
+      try {
+        const value = await read(cell, exclude ? AbortSignal.timeout(CELL_PAINT_MS) : undefined);
+        noteOutcome(cell, false, token);
+        return value;
+      } catch (e) {
+        if (cellIsDown(e)) noteOutcome(cell, true, token);
+        throw e;
+      }
+    }));
+    const ok = settled.flatMap((s) => s.status === "fulfilled" ? [s.value] : []);
+    const failed = settled.flatMap((s) => s.status === "rejected" ? [s.reason as unknown] : []);
+    const hard = failed.find((e) => !exclude || !cellIsDown(e));
+    if (hard !== undefined || (failed.length && !ok.length)) throw hard ?? failed[0];
+    return ok;
+  });
 }
 
 export function cellBundle(m: CellMap, cell: string, accounts: readonly string[], cursor: number, signal: AbortSignal,

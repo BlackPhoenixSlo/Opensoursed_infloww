@@ -1,5 +1,7 @@
 "use client";
 
+import { cellMode } from "@/lib/cellFlag";
+import { currentCellMap } from "@/lib/cellMap";
 
 export type PerfPhase = "requested" | "delivered" | "painted" | "later" | "error" | "open";
 
@@ -214,6 +216,12 @@ function buildIngestBody(events: PerfEvent[]): string {
   });
 }
 
+function ingestUrl(): string | null {
+  if (!cellMode()) return INGEST_URL;
+  const control = currentCellMap()?.control;
+  return control ? `${INGEST_URL}?cell=${encodeURIComponent(control)}` : null;
+}
+
 function flushNow(useBeacon = false): void {
   if (ingestDisabled) {
     pendingForIngest.length = 0;
@@ -222,15 +230,17 @@ function flushNow(useBeacon = false): void {
   if (pendingForIngest.length === 0) return;
   // splice, not slice: a racing unload beacon must never double-send.
   const batch = pendingForIngest.splice(0);
+  const url = ingestUrl();
+  if (!url) return;
   const body = buildIngestBody(batch);
   try {
     if (useBeacon && typeof navigator !== "undefined" && typeof navigator.sendBeacon === "function") {
       const blob = new Blob([body], { type: "application/json" });
-      const ok = navigator.sendBeacon(INGEST_URL, blob);
+      const ok = navigator.sendBeacon(url, blob);
       if (ok) return;
     }
     if (typeof fetch !== "function") return;
-    void fetch(INGEST_URL, {
+    void fetch(url, {
       method: "POST",
       headers: { "content-type": "application/json" },
       body,

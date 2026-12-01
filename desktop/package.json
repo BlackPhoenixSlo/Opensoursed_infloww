@@ -1,7 +1,7 @@
 {
   "name": "openinflowwww-desktop",
   "productName": "Inflowwww",
-  "version": "0.2.8",
+  "version": "0.2.9",
   "private": true,
   "description": "Desktop shell for Inflowwww",
   "author": "Inflowwww contributors",
@@ -19,7 +19,8 @@
     "pack": "electron-builder --dir",
     "dist:brand:mac": "electron-builder --mac --config",
     "dist:brand:win": "electron-builder --win --config",
-    "site": "node scripts/make-download-site.js"
+    "site": "node scripts/make-download-site.js",
+    "dist:mac:signed": "APPLE_KEYCHAIN_PROFILE=${APPLE_KEYCHAIN_PROFILE:-notary} electron-builder --mac --config signed.config.js"
   },
   "devDependencies": {
     "electron": "^43.4.1",
