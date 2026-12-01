@@ -2,6 +2,7 @@ import {
   ALL, NO_STEP, sequenceSteps, sidebarItems, UNCATEGORIZED, type EntryKind, type SeqSort, type SidebarItem,
 } from "@/components/growth/scriptsPageState";
 import type { ScriptSourceSlot } from "@/lib/chatSlots";
+import { filterByQuery as filterBy, lowerFieldsCache, needleOf, rankByQuery as rankBy } from "@/lib/scriptSearch";
 import type { SavedReply, SavedReplySequenceMeta } from "@/lib/relay";
 import type { PickedTemplate } from "./TemplatePicker";
 
@@ -66,21 +67,16 @@ export function popoverEntries(
   return sidebarItems(items.flatMap((i) => (i.reply ? [i.reply] : [])), [], metas, POPOVER_SORT);
 }
 
-const needleOf = (q: string) => q.trim().toLowerCase();
+const pickFields = lowerFieldsCache<PickedTemplate>((t) => [cardName(t), t.scriptId, t.text]);
+const NAME_FIELDS = 2;
+const fieldsOf = (i: PopoverItem) => pickFields(i.pick);
 
-const haystacks = new WeakMap<PickedTemplate, string>();
-function haystackOf(t: PickedTemplate): string {
-  let h = haystacks.get(t);
-  if (h === undefined) {
-    h = [t.title, t.text, t.scriptId].map((v) => (v ?? "").toLowerCase()).join("\n");
-    haystacks.set(t, h);
-  }
-  return h;
+function filterByQuery<T extends PopoverItem>(items: readonly T[], q: string): readonly T[] {
+  return filterBy(items, q, fieldsOf, NAME_FIELDS);
 }
 
-export function filterByQuery<T extends PopoverItem>(items: readonly T[], q: string): readonly T[] {
-  const needle = needleOf(q);
-  return needle ? items.filter((i) => haystackOf(i.pick).includes(needle)) : items;
+export function rankByQuery<T extends PopoverItem>(items: readonly T[], q: string): readonly T[] {
+  return rankBy(items, q, fieldsOf, NAME_FIELDS);
 }
 
 export function sourceVisible(
@@ -150,17 +146,16 @@ export function paneRows(items: readonly PopoverItem[], entry: string | null, s:
   const rows = entry === ALL ? items
     : entry === UNCATEGORIZED ? items.filter((i) => i.reply && !(i.reply.tags ?? []).length)
       : items.filter((i) => i.reply?.tags?.includes(entry!));
-  return filterByQuery(rows, s.q).map((i) => ({ ...i, sequence: null }));
+  return rankByQuery(rows, s.q).map((i) => ({ ...i, sequence: null }));
 }
 
 export function slashRows(
   items: readonly PopoverItem[], sequences: readonly string[], q: string, tab: SlashTab,
 ): readonly PaneRow[] {
-  const scripts = tab === "sequence" ? [] : filterByQuery(items, q);
-  const needle = needleOf(q);
+  const scripts = tab === "sequence" ? [] : rankByQuery(items, q);
   const groups = tab === "script" ? null : bySequence(items);
   const runs = groups
-    ? sequences.filter((name) => name.toLowerCase().includes(needle)).flatMap((name) => stepRows(groups.get(name) ?? [], name))
+    ? rankBy(sequences, q, (name) => [name.toLowerCase()]).flatMap((name) => stepRows(groups.get(name) ?? [], name))
     : [];
   return [
     ...scripts.filter((i) => i.pick.isWelcome),

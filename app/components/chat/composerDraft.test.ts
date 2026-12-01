@@ -44,22 +44,22 @@ describe("composerDraft", () => {
       [{ type: "stepPreviews", by: 1 }], { previewCount: 1 }],
     ["stepPreviews − stops at 0", draft({ attached: [media(1)] }), [{ type: "stepPreviews", by: -1 }], { previewCount: 0 }],
     ["remove a tile then − steps from the count on show", draft({ attached: [media(1), media(2)], previewCount: 4 }),
-      [{ type: "removeAttachment", id: 2 }, { type: "stepPreviews", by: -1 }], { attached: [media(1)], previewCount: 0 }],
+      [{ type: "removeAttachment", id: 2, text: "" }, { type: "stepPreviews", by: -1 }], { attached: [media(1)], previewCount: 0 }],
     ["schedule open keeps the time", draft({ scheduleAt: LATER }), [{ type: "schedule", open: true }],
       { scheduleOpen: true, scheduleAt: LATER }],
     ["schedule at keeps it open", draft({ scheduleOpen: true }), [{ type: "schedule", at: LATER }],
       { scheduleOpen: true, scheduleAt: LATER }],
     ["addGif dedupes", draft({ pickedGifs: [gif("a")] }),
       [{ type: "addGif", gif: gif("a") }, { type: "addGif", gif: gif("b") }], { pickedGifs: [gif("a"), gif("b")] }],
-    ["removeGif", draft({ pickedGifs: [gif("a"), gif("b")] }), [{ type: "removeGif", id: "a" }], { pickedGifs: [gif("b")] }],
+    ["removeGif", draft({ pickedGifs: [gif("a"), gif("b")] }), [{ type: "removeGif", id: "a", text: "" }], { pickedGifs: [gif("b")] }],
     ["setTags", EMPTY_DRAFT, [{ type: "setTags", tags: [tag(1)] }], { taggedCreators: [tag(1)] }],
-    ["removeAttachment", draft({ attached: [media(1), media(2)] }), [{ type: "removeAttachment", id: 1 }],
+    ["removeAttachment", draft({ attached: [media(1), media(2)] }), [{ type: "removeAttachment", id: 1, text: "" }],
       { attached: [media(2)] }],
     ["uploaded skips ids already attached", draft({ attached: [media(1)] }),
       [{ type: "uploaded", media: [media(1, { type: "video" }), media(2)] }], { attached: [media(1), media(2)] }],
     ["reorder", draft({ attached: [media(1), media(2)] }), [{ type: "reorder", attached: [media(2), media(1)] }],
       { attached: [media(2), media(1)] }],
-    ["clearPpv empties the row, keeps tags, the Script step and its markup", FULL, [{ type: "clearPpv" }],
+    ["clearPpv empties the row, keeps tags, the Script step and its markup", FULL, [{ type: "clearPpv", text: "hi" }],
       { ...EMPTY_DRAFT, taggedCreators: [tag(7)], script: STEP, rich: FULL.rich, mode: FULL.mode, replyId: 42 }],
     ["dropScript (the FM bubble's AI draft) forgets the Script step and its saved reply only", FULL,
       [{ type: "dropScript" }], { script: null, replyId: null }],
@@ -227,6 +227,60 @@ describe("sentReplyId: the saved reply a send counts for", () => {
     ["a step action's draft over a pick", run(picked({ replyId: 7 }), { type: "dropScript" }), null],
     ["after the send", run(picked({ replyId: 7 }), { type: "sent" }), null],
   ])("%s", (_n, d, want) => expect(sentReplyId(d)).toBe(want));
+});
+
+describe("buildSendArgs: the Script link (savedReplyId)", () => {
+  const picked = (over: Partial<PickedTemplate>) =>
+    run(EMPTY_DRAFT, { type: "pickTemplate", t: tpl(over), allowRich: false });
+  const link = (d: ComposerDraft, opts: { delayMinutes?: number } = {}) =>
+    buildSendArgs(d, { text: "hey", now: NOW, ...opts }).savedReplyId;
+  it.each<[string, ComposerDraft, { delayMinutes?: number }, number | undefined]>([
+    ["a picked Script", picked({ replyId: 7 }), {}, 7],
+    ["a Sequence Option", picked({ replyId: 8, scriptId: "Promo", scriptStep: 2 }), {}, 8],
+    ["a priced Script", picked({ replyId: 9, price: 12, media: [media(1)] }), {}, 9],
+    ["schedule ahead", run(picked({ replyId: 7 }), { type: "schedule", open: true, at: LATER }), {}, undefined],
+    ["Timed delay", picked({ replyId: 7 }), { delayMinutes: 5 }, undefined],
+    ["an FM source script", picked({ replyId: 10, scriptId: "FM12", scriptStep: 0 }), {}, undefined],
+    ["the OF welcome", picked({ source: "of" }), {}, undefined],
+    ["a typed message", EMPTY_DRAFT, {}, undefined],
+    ["a step action's draft over a pick", run(picked({ replyId: 7 }), { type: "dropScript" }), {}, undefined],
+    ["an edited pick", run(picked({ replyId: 7, text: "Hey babe!" }), { type: "editText", to: "Hey babe! x" }), {}, 7],
+    ["a pick typed over in one go", run(picked({ replyId: 7, text: "Hey babe!" }), { type: "editText", to: "New text!" }), {}, 7],
+    ["a pick recased and repunctuated", run(picked({ replyId: 7, text: "Hey babe!" }), { type: "editText", to: "hey babe." }), {}, 7],
+    ["a cleared pick", run(picked({ replyId: 7, text: "Hey babe!" }), { type: "editText", to: "" }), {}, undefined],
+    ["a pick cleared to whitespace", run(picked({ replyId: 7, text: "Hey babe!" }), { type: "editText", to: "  " }), {}, undefined],
+    ["a cleared then retyped pick", run(picked({ replyId: 7, text: "Hey babe!" }),
+      { type: "editText", to: "" }, { type: "editText", to: "new words" }), {}, undefined],
+    ["a cleared pick that keeps its media", run(picked({ replyId: 9, price: 12, media: [media(1)] }),
+      { type: "editText", to: "" }), {}, 9],
+    ["clear the text, then remove the last attachment, then type", run(picked({ replyId: 9, price: 12, media: [media(1)] }),
+      { type: "editText", to: "" }, { type: "removeAttachment", id: 1, text: "" }, { type: "editText", to: "new" }), {}, undefined],
+    ["remove the last attachment, then clear the text, then type", run(picked({ replyId: 9, price: 12, media: [media(1)] }),
+      { type: "removeAttachment", id: 1, text: "Hey babe!" }, { type: "editText", to: "" }, { type: "editText", to: "new" }), {},
+      undefined],
+    ["remove the last attachment under kept text", run(picked({ replyId: 9, price: 12, media: [media(1)] }),
+      { type: "removeAttachment", id: 1, text: "Hey babe!" }), {}, 9],
+    ["clear the text, then clear the PPV row, then type", run(picked({ replyId: 9, price: 12, media: [media(1)] }),
+      { type: "editText", to: "" }, { type: "clearPpv", text: "" }, { type: "editText", to: "new" }), {}, undefined],
+    ["a cleared pick that keeps its GIF", run(picked({ replyId: 12, gifId: "g1" }), { type: "editText", to: "" }), {}, 12],
+    ["a GIF-only Script: remove the GIF, then type", run(picked({ replyId: 12, text: "", gifId: "g1" }),
+      { type: "removeGif", id: "g1", text: "" }, { type: "editText", to: "unrelated" }), {}, undefined],
+    ["clear the text, then remove the GIF, then type", run(picked({ replyId: 12, gifId: "g1" }),
+      { type: "editText", to: "" }, { type: "removeGif", id: "g1", text: "" }, { type: "editText", to: "new" }), {}, undefined],
+    ["remove the GIF, then clear the text, then type", run(picked({ replyId: 12, gifId: "g1" }),
+      { type: "removeGif", id: "g1", text: "Hey babe!" }, { type: "editText", to: "" }, { type: "editText", to: "new" }), {},
+      undefined],
+    ["remove the GIF under kept text", run(picked({ replyId: 12, gifId: "g1" }),
+      { type: "removeGif", id: "g1", text: "Hey babe!" }), {}, 12],
+    ["a newer pick replaces a cleared one", run(picked({ replyId: 7 }), { type: "editText", to: "" },
+      { type: "pickTemplate", t: tpl({ replyId: 11 }), allowRich: false }), {}, 11],
+  ])("%s", (_n, d, opts, want) => expect(link(d, opts)).toBe(want));
+
+  it("leaves the draft object alone when nothing is dropped", () => {
+    const d = run(EMPTY_DRAFT, { type: "pickTemplate", t: tpl({ replyId: 7 }), allowRich: false });
+    expect(composerDraft(d, { type: "editText", to: "hi!" })).toBe(d);
+    expect(composerDraft(EMPTY_DRAFT, { type: "editText", to: "" })).toBe(EMPTY_DRAFT);
+  });
 });
 
 describe("a formatted script's markup (rich)", () => {

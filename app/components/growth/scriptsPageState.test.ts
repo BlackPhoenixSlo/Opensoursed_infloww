@@ -672,6 +672,22 @@ describe("searchRows", () => {
     ["nothing matches", "fantasyland", "all", []],
   ])("%s", (_n, q, field, want) => expect(searchRows(LIB, q, field).map(({ r }) => r.id)).toEqual(want));
 
+  it.each<[SearchField, string, number[]]>([
+    ["all", "th", [14, 13]],
+    ["name", "th", [14, 13]],
+    ["text", "th", [11]],
+    ["all", "ha", [13, 14]],
+  ])("%s %s: name prefix, then word start; mid-word and other fields only when no name word start", (field, q, want) => {
+    const lib = [
+      sr(11, { title: "Gym", text: "see the pics" }),
+      sr(12, { title: "Birthday", text: "x" }),
+      sr(13, { title: "Tip thank-you", text: "x" }),
+      sr(14, { title: "Thanks", text: "x" }),
+      sr(15, { title: "Late", text: "x", notes: "these" }),
+    ];
+    expect(searchRows(lib, q, field).map(({ r }) => r.id)).toEqual(want);
+  });
+
   it("a changed reply object is read afresh, never from the last query's parse", () => {
     const before = sr(9, { title: "same", text: "<p>old words</p>" });
     expect(searchRows([before], "old", "text").map(({ r }) => r.id)).toEqual([9]);

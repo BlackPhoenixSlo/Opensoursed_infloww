@@ -42,6 +42,7 @@ assert len(_LEGS) <= 1, f"of-call-counter: one held-send leg at most, found {[m.
 LEG = _LEGS[0] if _LEGS else None
 SENDER = {LEG.KIND} if LEG else set()
 NO_5XX = "no_5xx"
+GATED = "gated_reads_paced"
 
 USER_READS = ("/api/of/v2/subscriptions/count/all", "/api/of/v2/subscriptions/subscribers/chart?by=total",
               "/api/of/v2/users/notifications/count?refresh=1", "/api/of/v2/chats?limit=10&offset=0",
@@ -122,7 +123,9 @@ async def run(ctx) -> None:
         fake.fail.add((cs[1 % len(cs)], LEDGER))
     stop = asyncio.Event()
 
-    async def user(i: int, http) -> None:
+    refused: Counter = Counter()
+
+    async def user(i: int, http, gated_http) -> None:
         r = random.Random(f"{ctx.seed}:user:{i}")
         while not stop.is_set():
             aid = cs[r.randrange(len(cs))]
@@ -131,9 +134,14 @@ async def run(ctx) -> None:
                 if stop.is_set():
                     break
                 try:
-                    await http.get(p, headers=hdr)
+                    resp = await (gated_http if aid == cs[0] else http).get(p, headers=hdr)
                 except Exception:  # noqa: BLE001 — recorded by the client (599)
-                    pass
+                    continue
+                if aid == cs[0] and resp.status_code >= 500:
+                    try:
+                        refused[(resp.status_code, resp.json()["detail"]["upstream_status"])] += 1
+                    except (ValueError, KeyError, TypeError):
+                        refused[(resp.status_code, "other")] += 1
             try:
                 await asyncio.wait_for(stop.wait(), r.uniform(1.0, 3.0))
             except asyncio.TimeoutError:
@@ -141,7 +149,9 @@ async def run(ctx) -> None:
 
     ctx.rec.stage = "load"
     pool = ctx.owner.share(limits=min(200, ctx.users + 10))
-    users = [asyncio.create_task(user(i, pool)) for i in range(ctx.users)]
+    gated_rec = Recorder()
+    gated = ctx.owner.share(rec=gated_rec, limits=min(200, ctx.users + 10))
+    users = [asyncio.create_task(user(i, pool, gated)) for i in range(ctx.users)]
     walks = []
     hook = ctx.owner.share(rec=Recorder(), limits=4)
     t_load = time.time()
@@ -157,6 +167,7 @@ async def run(ctx) -> None:
     stop.set()
     await asyncio.gather(*users, return_exceptions=True)
     await pool.aclose()
+    await gated.aclose()
     for _ in range(120):
         runs = {x["n"]: x for x in (await hook.get("/__slop/sweep-pacing/runs")).json()["runs"]}
         for x in walks:
@@ -181,6 +192,12 @@ async def run(ctx) -> None:
     reads = {k: v for k, v in summ.items() if k.startswith("GET /api/of/")}
     ctx.check(NO_5XX, bool(reads) and not any(v["5xx"] for v in reads.values()),
               routes={k: {"n": v["n"], "5xx": v["5xx"]} for k, v in reads.items()})
+    gsum = {k: v for k, v in gated_rec.summary().items() if k.startswith("GET /api/of/")}
+    g5xx = sum(v["5xx"] for v in gsum.values())
+    ctx.check(GATED, any(v["n"] > v["5xx"] + v["4xx"] for v in gsum.values())
+              and g5xx == refused[(503, "timeout")] == sum(refused.values()),
+              routes={k: {"n": v["n"], "5xx": v["5xx"], "p95_ms": v["p95_ms"]} for k, v in gsum.items()},
+              refused={f"{s} {u}": n for (s, u), n in refused.items()})
     p95 = {k: v["p95_ms"] for k, v in reads.items()}
     ctx.metric("p95_vs_last_green", p95)
     ctx.metric("p95_vs_last_green_n", {k: v["n"] for k, v in reads.items()})

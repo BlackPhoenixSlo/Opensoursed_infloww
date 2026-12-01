@@ -551,25 +551,44 @@ _DASHBOARD_TOTAL_NOT_SAVED = """(() => {
 })();"""
 
 # app/components/stats/PerModelKpiGrid.tsx: the Per-model cards blind to which Creators have a session, as before
-# 2026-10-28. `GET /admin/accounts` reaches the page as a 503 (the request itself still goes out and answers), so the
-# cards take their failed-list path and send every Creator's OnlyFans reads, the session-less one's included (404
-# Unknown account_id), with no "Not connected" label. The Dashboard's screen bundle (app/lib/screenBundle.ts) carries
-# the list too: its `accounts` answer is that read's 503 error there.
+# 2026-10-28 + report_scope_ids letting the session-less Creator through: per-model answers gain a copied row per
+# session-less Creator; `GET /admin/accounts` reaches the page as a 503, so the cards send every Creator's OF reads,
+# the session-less one's included. screenBundle.ts carries both (`perModel` rows, `accounts` 503).
 _DASHBOARD_OFFLINE_CREATOR_READS_OF = """(() => {
   const real = window.fetch;
   const detail = 'slop fault: accounts unavailable';
+  let offline = null;
+  const json = (b) => new Response(JSON.stringify(b), { status: 200, headers: { 'Content-Type': 'application/json' } });
+  const withOffline = async (url, headers, pm) => {
+    const rows = pm && Array.isArray(pm.per_model) ? pm.per_model : [];
+    if (!rows.length) return pm;
+    offline ??= real(new URL('/admin/accounts', url).href, { headers, credentials: 'include' })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((b) => ((b && b.accounts) || []).filter((a) => !a.has_session || a.session_dead_at), () => []);
+    const extra = (await offline).filter((a) => !rows.some((m) => m.account_id === a.id))
+      .map((a) => ({ ...rows[0], account_id: a.id, display_name: a.nickname || a.id }));
+    return { ...pm, per_model: rows.concat(extra) };
+  };
   window.fetch = function (input, init) {
     const url = typeof input === 'string' ? input : (input && input.url) || String(input);
+    const headers = (init && init.headers) || (input instanceof Request ? input.headers : undefined);
     const p = real.apply(this, arguments);
     const path = new URL(url, location.href).pathname;
     if (path === '/admin/screens/dashboard') {
       return p.then(async (r) => {
         if (!r.ok) return r;
         const body = await r.json();
-        body.answers = (body.answers || []).filter((a) => a.read !== 'accounts')
-          .concat([{ accountId: null, read: 'accounts', status: 503, detail: { detail } }]);
-        return new Response(JSON.stringify(body), { status: 200, headers: { 'Content-Type': 'application/json' } });
+        const kept = [];
+        for (const a of body.answers || []) {
+          if (a.read === 'accounts') continue;
+          kept.push(a.read === 'perModel' && 'body' in a ? { ...a, body: await withOffline(url, headers, a.body) } : a);
+        }
+        body.answers = kept.concat([{ accountId: null, read: 'accounts', status: 503, detail: { detail } }]);
+        return json(body);
       });
+    }
+    if (path === '/admin/stats/per-model') {
+      return p.then(async (r) => (r.ok ? json(await withOffline(url, headers, await r.json())) : r));
     }
     if (path !== '/admin/accounts') return p;
     return p.then(() => new Response(JSON.stringify({ detail }),
@@ -880,14 +899,14 @@ FAULTS: dict[str, Fault] = {
         "Auto-reply, Get to know fans, My Automations, Full AI Chat or AI rules",
     ), browser=((r'(href:\s*\\?"/full-ai-chatter\\?",[^}]*?chatterHidden:\s*)(?:true|!0)', r"\g<1>false"),),
         # next dev's eval strings escape the quotes; nav.ts sits in each chunk the run loads.
-        browser_files=4),
+        browser_files=5),
     # slop/run 2026-11-07-ai-chatter-nav --break --fault=sidebar-groups-not-accordion (client side):
     # app/components/shell/Sidebar.tsx before 2026-11-08: each group toggles on its own (a per-label
     # map, the page's group open until toggled), so every toggled group stays open. The click still
     # sets a fresh choice so the sidebar re-renders.
     "sidebar-groups-not-accordion": Fault(None, (
-        "phone: opening Growth, then My Automations (6 pages) leaves only My Automations "
-        "open, Full AI Chat the link after it",
+        "phone: opening Growth, then My Automations (8 pages) leaves only My Automations "
+        "open, Full AI Chat its last link",
     ), browser=(
         (r"openGroup\s*===\s*(?:undefined|void 0)\s*\?\s*holdsActive\s*:\s*openGroup\s*===\s*n\.label",
          "(globalThis.__slopToggled ??= {})[n.label] ?? holdsActive"),
@@ -946,8 +965,8 @@ FAULTS: dict[str, Fault] = {
     ), browser_js=_DASHBOARD_TOTAL_NOT_SAVED),
     # slop/run 2026-10-28-dashboard-load --break --fault=dashboard-offline-creator-reads-of
     "dashboard-offline-creator-reads-of": Fault(None, (
-        "the session-less Creator sent no OnlyFans request (Dashboard visits, Creator reports' Per-model card) "
-        "and its card shows 'Not connected'; on a first visit every live Creator's card read OF",
+        "the session-less Creator sent no OnlyFans request (Dashboard visits, Creator reports) and has no "
+        "Per-model card while every live Creator has one; on a first visit every live Creator's card read OF",
     ), browser_js=_DASHBOARD_OFFLINE_CREATOR_READS_OF),
     # slop/run 2026-10-28-dashboard-load --break --fault=boot-skeleton-not-drawn: the two first-paint checks.
     "boot-skeleton-not-drawn": Fault(None, (

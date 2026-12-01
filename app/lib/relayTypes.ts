@@ -361,6 +361,7 @@ export interface SendMessageBody {
   reply_to_message_id?: number | string;
   tagged_users?: number[];
   giphy_id?: string;
+  saved_reply_id?: number;
 }
 
 
@@ -480,6 +481,14 @@ export interface SavedReplySequenceMeta {
   description: string | null;
   created_at: string | null;
   updated_at: string | null;
+}
+
+export interface ScriptStatRow {
+  id: number;
+  sends: number;
+  paid_sends: number;
+  buys: number;
+  revenue_cents: number;
 }
 
 export type FillStatus =

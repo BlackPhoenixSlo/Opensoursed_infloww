@@ -67,7 +67,7 @@ describe("the Sort popover", () => {
     ]);
     expect(within(sortMenu()).getByRole("menuitemradio", { name: "Custom" })).toHaveAttribute("title", NOT_WIRED);
     expect(within(sortMenu()).getByRole("menuitem", { name: "Customize order" })).toHaveAttribute("title", NOT_WIRED);
-    const tags = (...names: string[]) => ["All scripts6 scripts", ...names.map((n) => `${n}2 scripts`), "Uncategorized3 scripts"];
+    const tags = (...names: string[]) => ["All scripts6 scripts", ...names.map((n) => `${n}2 scripts`), "Uncategorized3 scripts"].map((t) => `${t}·—·—`);
     expect(entries("Tags", "Tag list")).toEqual(tags("Opener", "VIP"));
     sortBy("Descending");
     expect(screen.queryByRole("menu", { name: "Sort" })).toBeNull();
@@ -106,7 +106,7 @@ describe("the Sort popover", () => {
     await user.keyboard("{Enter}");
     expect(screen.queryByRole("menu", { name: "Sort" })).toBeNull();
     expect(trigger()).toHaveFocus();
-    expect(entries("Tags", "Tag list")).toEqual(["All scripts5 scripts", "VIP1 script", "Opener2 scripts", "Uncategorized3 scripts"]);
+    expect(entries("Tags", "Tag list")).toEqual(["All scripts5 scripts·—·—", "VIP1 script·—·—", "Opener2 scripts·—·—", "Uncategorized3 scripts·—·—"]);
     await user.keyboard(" ");
     expect(focused()).toBe("Name");
     await user.keyboard("{Escape}");
@@ -148,8 +148,8 @@ describe("the Sort popover", () => {
     await mountList([...list, { ...list[0], id: 500, title: "loose", text: "no tag", tags: [] }], "body 1");
     const shown = entries("Tags", "Tag list");
     expect(shown).toHaveLength(202);
-    expect(shown[0]).toBe("All scripts202 scripts");
-    expect(shown.at(-1)).toBe("Uncategorized1 script");
+    expect(shown[0]).toBe("All scripts202 scripts·—·—");
+    expect(shown.at(-1)).toBe("Uncategorized1 script·—·—");
     expect(within(sidebar("Tags")).getByRole("button", { name: "Show more (1)" })).toBeInTheDocument();
   });
 
@@ -165,7 +165,7 @@ describe("the Sort popover", () => {
     expect(within(side).queryByRole("searchbox")).toBeNull();
     fireEvent.click(within(side).getByRole("button", { name: "Search tags" }));
     fireEvent.change(within(side).getByRole("searchbox", { name: "Search tags" }), { target: { value: "op" } });
-    expect(entries("Tags", "Tag list")).toEqual(["All scripts5 scripts", "Opener2 scripts", "Uncategorized3 scripts"]);
+    expect(entries("Tags", "Tag list")).toEqual(["All scripts5 scripts·—·—", "Opener2 scripts·—·—", "Uncategorized3 scripts·—·—"]);
     expect(titles()).toHaveLength(5);
     fireEvent.keyDown(within(side).getByRole("searchbox", { name: "Search tags" }), { key: "Escape" });
     expect(within(side).getByRole("button", { name: "Search tags" })).toBeInTheDocument();
@@ -231,7 +231,7 @@ describe("the Search view", () => {
     go();
     const before = titles();
     openSearch();
-    search("a");
+    search("greeting");
     fireEvent.click(box("Greeting"));
     expect(bar()).not.toBeNull();
     back();

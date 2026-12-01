@@ -28,6 +28,7 @@ from db.models import (  # noqa: E402
     MassMessageFunnel,
     MassRun,
     Message,
+    SavedReply,
     Transaction,
 )
 
@@ -244,12 +245,42 @@ async def case_pump_wins_the_race_and_we_still_tag_it() -> None:
     _ok("case_pump_wins_the_race_and_we_still_tag_it")
 
 
+async def case_script_link_lands_on_an_echo_first_row_and_is_never_moved() -> None:
+    await _seed_account()
+    async with get_session() as s:
+        for rid in (5, 6, 8):
+            if await s.get(SavedReply, rid) is None:
+                s.add(SavedReply(id=rid, account_id=AID, text=f"script {rid}"))
+    async with get_session() as s:
+        s.add(Message(account_id=AID, fan_id=32, message_id=9201, direction="out",
+                      sender_name="", body="from ws", media_ids="[]", media_count=0,
+                      price_cents=500, is_tip=False, is_unsent=False, created_at=T))
+    for link in (5, 6):
+        await write_outbound_attribution(
+            account_id=AID, fan_id=32, message_id=9201,
+            sent_by_employee_id=None, body="placeholder", price_cents=500,
+            created_at=T, saved_reply_id=link,
+        )
+        async with get_session() as s:
+            m = await s.get(Message, (AID, 32, 9201))
+        assert m.saved_reply_id == 5, (link, m.saved_reply_id)
+    await write_outbound_attribution(
+        account_id=AID, fan_id=33, message_id=9202,
+        sent_by_employee_id=7, body="fresh", price_cents=0, created_at=T, saved_reply_id=8,
+    )
+    async with get_session() as s:
+        m = await s.get(Message, (AID, 33, 9202))
+    assert m.saved_reply_id == 8, m.saved_reply_id
+    _ok("case_script_link_lands_on_an_echo_first_row_and_is_never_moved")
+
+
 async def main() -> None:
     await case_stamps_automation_kind()
     await case_mass_collapse()
     await case_per_automation_stats()
     await case_mass_ppv_no_overcount()
     await case_pump_wins_the_race_and_we_still_tag_it()
+    await case_script_link_lands_on_an_echo_first_row_and_is_never_moved()
     print("ALL PASS — test_automation_attribution")
 
 

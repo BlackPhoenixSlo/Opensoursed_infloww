@@ -360,6 +360,7 @@ class Message(Base):
     mass_run_id: Mapped[int | None] = mapped_column(Integer)
     funnel_step: Mapped[int | None] = mapped_column(Integer)
     automation_kind: Mapped[str | None] = mapped_column(String)
+    saved_reply_id: Mapped[int | None] = mapped_column(Integer)
 
     raw_json: Mapped[str | None] = mapped_column(Text)
     # Qwen3-VL description of an inbound photo the FAN sent. Nothing writes it any
@@ -398,6 +399,13 @@ class Message(Base):
             "created_at",
             sqlite_where=text("automation_kind IS NOT NULL"),
             postgresql_where=text("automation_kind IS NOT NULL"),
+        ),
+        Index(
+            "ix_messages_saved_reply",
+            "account_id",
+            "saved_reply_id",
+            sqlite_where=text("saved_reply_id IS NOT NULL"),
+            postgresql_where=text("saved_reply_id IS NOT NULL"),
         ),
         Index(
             "ix_messages_chatter_sends",

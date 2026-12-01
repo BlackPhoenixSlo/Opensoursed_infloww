@@ -276,7 +276,7 @@ TABLES = {
         "updated_at"),
     "messages": ("account_id",
         "unsent_by_employee_id unsent_reason is_promise promise_due_date sent_by_employee_id mass_run_id "
-        "funnel_step automation_kind image_desc",
+        "funnel_step automation_kind saved_reply_id image_desc",
         "account_id fan_id message_id direction sender_name body media_ids media_count price_cents is_paid "
         "is_tip purchased_at is_unsent unsent_at temp_id raw_json created_at ingested_at"),
     "nudge_state": ("account_id",

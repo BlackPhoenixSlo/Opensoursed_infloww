@@ -295,6 +295,60 @@ describe("useSendMessage sends one X-Op-Id per action", () => {
   });
 });
 
+describe("useSendMessage carries the Script link", () => {
+  const posts = () => vi.mocked(relay.post).mock.calls.map(([p, body]) => [String(p), body as Record<string, unknown>] as const);
+  const msgBodies = () => posts().filter(([p]) => p === `/api/of/v2/chats/${FAN}/messages`).map(([, b]) => b);
+  const render = () => renderHook(
+    () => useSendMessage({ accountId: ACCT, fanId: FAN, fromUserId: 100, fromUserName: "you", hookHandle: stubHandle() }),
+    { wrapper },
+  ).result;
+
+  it("the immediate POST carries saved_reply_id; a send without one has no key", async () => {
+    const result = render();
+    await act(async () => { await result.current.send({ text: "script", price: 12, savedReplyId: 7 }); });
+    await act(async () => { await result.current.send({ text: "typed" }); });
+    const [linked, typed] = msgBodies();
+    expect(linked).toMatchObject({ text: "script", price: 12, saved_reply_id: 7 });
+    expect(typed).not.toHaveProperty("saved_reply_id");
+  });
+
+  it.each([
+    ["near-term (our executor queue)", 5 * 60_000, "/api/of/v2/scheduled-sends"],
+    ["long-delay (OF's native queue)", 60 * 60_000, `/api/of/v2/chats/${FAN}/messages/scheduled`],
+  ])("a %s schedule body never carries it", async (_label, delayMs, path) => {
+    const result = render();
+    await act(async () => {
+      await result.current.send({ text: "later", savedReplyId: 7, scheduledAt: new Date(Date.now() + delayMs).toISOString() });
+    });
+    const [[sent, body]] = posts();
+    expect(sent).toBe(path);
+    expect(body).not.toHaveProperty("saved_reply_id");
+  });
+
+  it("Retry resubmits the same saved_reply_id", async () => {
+    const result = render();
+    vi.mocked(relay.post).mockRejectedValueOnce(new RelayError(400, { detail: { message: "no" } }));
+    let tempId = 0;
+    await act(async () => { tempId = (await result.current.send({ text: "again", savedReplyId: 9 }))!.tempId; });
+    await act(async () => { await result.current.retry(tempId); });
+    expect(msgBodies().map((b) => b.saved_reply_id)).toEqual([9, 9]);
+  });
+
+  it("an upload send carries it on the POST made after the upload lands", async () => {
+    let land!: (m: VaultMedia[]) => void;
+    const done = new Promise<VaultMedia[]>((r) => { land = r; });
+    const file = new File(["x"], "a.jpg", { type: "image/jpeg" });
+    const result = render();
+    await act(async () => {
+      await result.current.send({ text: "pic", savedReplyId: 4, uploads: [{ file, previewUrl: null, done, cancel: () => {} }] });
+    });
+    expect(msgBodies()).toHaveLength(0);
+    await act(async () => { land([{ id: 5, type: "photo", files: null }]); await done; });
+    await act(async () => { await Promise.resolve(); });
+    expect(msgBodies()).toEqual([expect.objectContaining({ media_files: [5], saved_reply_id: 4 })]);
+  });
+});
+
 it("clears a reconciled optimistic bubble without inventing a receipt", async () => {
   const hookHandle = stubHandle();
   const { result } = renderHook(

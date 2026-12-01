@@ -19,7 +19,7 @@ from slop.seed import creators as creators_seed
 UI = True
 # roster-counts logs each failed per-Creator OF read with a traceback; the session-less Creator's is expected (prod logs the same).
 EXPECTED_TRACEBACKS = (("roster-counts: OF read failed", "has no captured session"),
-                       ("s4s: OnlyFans profile of", "has no captured session"))
+                       ("account_page: /users/me of", "has no captured session"))
 APP_MODE = "prod"
 # Push on, as in prod: without a subject GET /push/key answers 503.
 RELAY_ENV = {"VAPID_SUBJECT": "mailto:slop@example.test"}
@@ -44,8 +44,8 @@ C_H2 = "every page request rode HTTP/2 through the TLS edge and none answered 5x
 C_NOWAIT = "Total earnings painted before the slow-proxy Creator's OnlyFans reads ended (it never waits on OF)"
 C_SAVED = ("a visit with the saved query cache painted the saved Total before its revenue read answered, "
            "the figure the settled page shows")
-C_OFFLINE = ("the session-less Creator sent no OnlyFans request (Dashboard visits, Creator reports' Per-model card) "
-             "and its card shows 'Not connected'; on a first visit every live Creator's card read OF")
+C_OFFLINE = ("the session-less Creator sent no OnlyFans request (Dashboard visits, Creator reports) and has no "
+             "Per-model card while every live Creator has one; on a first visit every live Creator's card read OF")
 
 
 C_FRAME = ("Dashboard loads whose JS comes over the network (first, after-deploy): the page's frame (the earnings "
@@ -247,8 +247,13 @@ async def _visit(ctx, pw, edge, net: str, visit: str, udir, slow: str, path: str
 
 
 REPORTS_PATH = "/analytics/creator-reports"
-OFFLINE_JS = r"""() => Array.from(document.querySelectorAll('[data-of-offline]')).map((b) =>
-  ({ label: b.textContent, card: ((b.closest('[class*="p-4"]') || {}).textContent || '') }))"""
+CARDS_JS = r"""() => {
+  const h = Array.from(document.querySelectorAll('#creator-reports-extras h2')).find((e) => e.textContent === 'Per-model KPIs');
+  const grid = h && h.closest('section').querySelector('.grid');
+  return { loading: !h || /loading/.test(h.parentElement.textContent || ''),
+    cards: grid ? Array.from(grid.children).map((c) => c.textContent || '') : [],
+    labels: Array.from(document.querySelectorAll('#creator-reports-extras [data-of-offline]')).map((b) => b.textContent) };
+}"""
 
 
 async def _reports_visit(ctx, pw, edge, udir) -> dict:
@@ -258,7 +263,7 @@ async def _reports_visit(ctx, pw, edge, udir) -> dict:
     track(ctx, bctx)
     of_sent: list[dict] = []
     bundles: list[list[str] | None] = []
-    offline: list[dict] = []
+    grid: dict = {"loading": True, "cards": [], "labels": []}
     try:
         await bctx.add_cookies([{"name": c.name, "value": c.value, "url": edge.url,
                                  "expires": time.time() + 30 * 86400} for c in ctx.owner.c.cookies.jar])
@@ -278,7 +283,8 @@ async def _reports_visit(ctx, pw, edge, udir) -> dict:
         await toggle.wait_for(timeout=60_000)
         await toggle.click()
         try:
-            await page.wait_for_selector("#creator-reports-extras [data-of-offline]", timeout=30_000)
+            await page.wait_for_function(f"() => {{ const r = ({CARDS_JS})(); return !r.loading && r.cards.length > 0; }}",
+                                         timeout=30_000)
         except Exception:  # noqa: BLE001
             pass
         last_n, still, t0 = -1, 0.0, time.time()
@@ -287,11 +293,11 @@ async def _reports_visit(ctx, pw, edge, udir) -> dict:
             still = still + 0.25 if n == last_n else 0.0
             last_n = n
             await asyncio.sleep(0.25)
-        offline = await page.evaluate(OFFLINE_JS)
+        grid = await page.evaluate(CARDS_JS)
         await page.screenshot(path=str(ctx.out / "screenshots" / "creator-reports-extras.png"), full_page=True)
     finally:
         await bctx.close()
-    return {"of_sent": of_sent, "bundles": bundles, "offline": offline}
+    return {"of_sent": of_sent, "bundles": bundles, "grid": grid}
 
 
 async def _no_ui(ctx) -> None:
@@ -507,7 +513,7 @@ async def run(ctx) -> None:  # noqa: C901  one flow, its checks in order
     edge = await asyncio.to_thread(WanEdge, ctx.stack, rtt)
     visits: dict[str, dict] = {}
     mp_visits: dict[str, dict] = {}
-    reports: dict = {"of_sent": [], "bundles": [], "offline": []}
+    reports: dict = {"of_sent": [], "bundles": [], "grid": {"loading": True, "cards": [], "labels": []}}
     sweep: dict[str, dict] = {}
     try:
         async with async_playwright() as pw:
@@ -605,16 +611,18 @@ async def run(ctx) -> None:  # noqa: C901  one flow, its checks in order
         for r in d["of_sent"]:
             of_by_visit[k][r["account"] or "-"] = of_by_visit[k].get(r["account"] or "-", 0) + 1
     ctx.metric("of_requests_by_creator", of_by_visit)
-    labelled = any(o["label"] == "Not connected" and off in o["card"] for o in reports["offline"])
+    cards = reports["grid"]["cards"]
+    carded = {a: any(a in c for c in cards) for a in [*live, off]}
+    hidden = not reports["grid"]["loading"] and not carded[off] and all(carded[a] for a in live)
     def asked(a: str) -> bool:
         return of_by_visit["reports"].get(a, 0) > 0 or any(b is None or a in b for b in reports["bundles"])
     named_off = {k: any(b is not None and off in b for b in d.get("bundles", [])) for k, d in seen.items()}
     ctx.check(C_OFFLINE, all(n.get(off, 0) == 0 for n in of_by_visit.values()) and not any(named_off.values())
-              and labelled and all(asked(a) for a in live),
-              offline_creator=off, of_requests=of_by_visit, labelled=labelled,
+              and hidden and all(asked(a) for a in live),
+              offline_creator=off, of_requests=of_by_visit, carded=carded, grid_loading=reports["grid"]["loading"],
               live_not_asked=[a for a in live if not asked(a)],
               bundles={k: d.get("bundles", []) for k, d in seen.items()}, bundle_named_offline=named_off,
-              labels=[o["label"] for o in reports["offline"]])
+              labels=reports["grid"]["labels"])
 
     def framed(k: str, route: str) -> dict:
         s = summ[k]

@@ -1,8 +1,10 @@
 import type { SavedReply, SavedReplySequenceMeta } from "@/lib/relay";
+import type { GroupStats } from "@/components/growth/scriptStats";
 import {
   INITIAL_FILL, scriptFillReducer, type Action as FillAction, type ScriptFillState,
 } from "@/components/growth/scriptFillState";
 import { ofPlainText } from "@/lib/ofRichText";
+import { lowerFieldsCache, needleOf, rankByQuery } from "@/lib/scriptSearch";
 
 export type View = "tags" | "sequences" | "manage" | "search";
 export type EntryKind = "tag" | "sequence";
@@ -53,6 +55,7 @@ export interface SidebarItem {
   name: string;
   count: number;
   fixed?: boolean;
+  stats?: GroupStats;
 }
 
 export interface ScriptsPageState {
@@ -364,15 +367,11 @@ function plainOf(r: SavedReply): string {
   return t;
 }
 
-const haystacks = new WeakMap<SavedReply, string>();
-function haystackOf(r: SavedReply): string {
-  let h = haystacks.get(r);
-  if (h === undefined) {
-    h = [r.title, plainOf(r), r.notes, r.script_id, ...(r.tags ?? [])].map((v) => (v ?? "").toLowerCase()).join("\n");
-    haystacks.set(r, h);
-  }
-  return h;
-}
+const allFields = lowerFieldsCache<SavedReply>((r) => [r.title, r.script_id, plainOf(r), r.notes, ...(r.tags ?? [])]);
+const nameFields = lowerFieldsCache<SavedReply>((r) => [r.title]);
+const textFields = lowerFieldsCache<SavedReply>((r) => [plainOf(r)]);
+const sequenceFields = lowerFieldsCache<SavedReply>((r) => [r.script_id]);
+const tagFields = lowerFieldsCache<SavedReply>((r) => r.tags ?? []);
 
 export interface ScriptListRow {
   r: SavedReply;
@@ -384,18 +383,16 @@ export function searchIdle(view: View, q: string): boolean {
 }
 
 const FIELD_OF: Record<SearchField, (r: SavedReply) => readonly string[]> = {
-  all: (r) => [haystackOf(r)],
-  name: (r) => [r.title ?? ""],
-  text: (r) => [plainOf(r)],
-  sequence: (r) => [r.script_id ?? ""],
-  tag: (r) => r.tags ?? [],
+  all: allFields,
+  name: nameFields,
+  text: textFields,
+  sequence: sequenceFields,
+  tag: tagFields,
 };
 
 export function searchRows(replies: readonly SavedReply[], q: string, field: SearchField): ScriptListRow[] {
-  const needle = q.trim().toLowerCase();
-  if (!needle) return [];
-  const of = FIELD_OF[field];
-  return replies.filter((r) => of(r).some((v) => v.toLowerCase().includes(needle))).map((r) => ({ r }));
+  if (!needleOf(q)) return [];
+  return rankByQuery(replies, q, FIELD_OF[field], field === "all" ? 2 : undefined).map((r) => ({ r }));
 }
 
 export function scriptRows(p: {

@@ -515,7 +515,7 @@ async def _run_stack(name, mod, out, report, rec, args, params, ui, shards, faul
             of_wire = wire.enter_context(FakeOF())
             for i in range(stack.shards):
                 stack.relay_env[i]["OF_API_ORIGIN"] = of_wire.origin
-        # the fake OF outlives the relays it serves
+        # the fake OF (and ctx.outlive fakes) outlive the relays they serve
         with wire, stack, (fleet or contextlib.nullcontext()):
             live["stack"] = stack
             print(f"slop: stack up in {ph.elapsed():.0f}s (relay {stack.relay}{', app ' + stack.app if stack.app else ''}"
@@ -526,6 +526,7 @@ async def _run_stack(name, mod, out, report, rec, args, params, ui, shards, faul
             live["app_hosts"] = {u.split("//", 1)[-1] for u in (*stack.app_urls.values(), stack.app,
                                                                    fleet and fleet.edge_url) if u}
             ctx.of_wire = of_wire
+            ctx.outlive = wire.enter_context
             pids = [(s.id, s.pid, s.url) for s in ctx.shards] or [(None, stack.relay_pid, stack.relay)]
             hooks = [Http(url, Recorder()) for _, _, url in pids]
             mons = {sid: ProcMon(pid, rec, h, profile=args.profile) for (sid, pid, _), h in zip(pids, hooks)}

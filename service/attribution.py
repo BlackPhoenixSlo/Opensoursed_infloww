@@ -6,7 +6,7 @@ from typing import Iterable
 
 import re
 
-from sqlalchemy import ColumnElement, and_, delete, func, not_, or_, select, update
+from sqlalchemy import ColumnElement, and_, delete, func, not_, or_, select, text, update
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 
 import relay_cache
@@ -150,40 +150,22 @@ def mass_placeholder_message_id(mass_run_id: int) -> int:
     return _MASS_PLACEHOLDER_BASE + int(mass_run_id)
 
 
-async def _backfill_attribution(
-    *,
-    account_id: str,
-    fan_id: int,
-    message_id: int,
-    sent_by_employee_id: int | None,
-    automation_kind: str | None,
-    mass_run_id: int | None,
-    funnel_step: str | None,
-) -> None:
-    # NULL automation_kind reads as a HUMAN send and resume_after_manual_hours then mutes the bot on that fan; the WS pump inserts first with NULL.
-    # coalesce keeps the first writer's value; body/media/raw_json stay untouched (the pump has the real OF payload).
-    ours = {"sent_by_employee_id": sent_by_employee_id,
-            "automation_kind": automation_kind,
-            "mass_run_id": mass_run_id,
-            "funnel_step": funnel_step}
-    have = {k: v for k, v in ours.items() if v is not None}
-    if not have:
+async def _stamp_script_link(conn, account_id: str, fan_id: int, message_id: int, reply_id: int | None) -> None:
+    if reply_id is None:
         return
+    # Own savepoint: a fault in the link must not cost the row, the credit or the cooldown already written in this txn.
+    await conn.execute(text("SAVEPOINT script_link"))
     try:
-        async with get_session() as s:
-            await s.execute(
-                update(Message)
-                .where(Message.account_id == str(account_id),
-                       Message.fan_id == int(fan_id),
-                       Message.message_id == int(message_id))
-                .values(**{k: func.coalesce(getattr(Message, k), v)
-                           for k, v in have.items()})
-            )
-        log.info("attribution backfilled onto an existing row: account=%s fan=%s "
-                 "msg=%s kind=%s", account_id, fan_id, message_id, automation_kind)
+        import saved_replies_api
+        link = await saved_replies_api.linkable_reply_id(conn, account_id, reply_id)
+        if link is not None:
+            await conn.execute(update(Message).where(
+                Message.account_id == account_id, Message.fan_id == fan_id, Message.message_id == message_id,
+            ).values(saved_reply_id=func.coalesce(Message.saved_reply_id, link)))
     except Exception:
-        log.warning("attribution backfill failed account=%s fan=%s msg=%s",
-                    account_id, fan_id, message_id, exc_info=True)
+        log.exception("script link stamp failed (account=%s msg=%s reply=%s)", account_id, message_id, reply_id)
+        await conn.execute(text("ROLLBACK TO script_link"))
+    await conn.execute(text("RELEASE script_link"))
 
 
 async def write_outbound_attribution(
@@ -199,6 +181,7 @@ async def write_outbound_attribution(
     funnel_step: int | None = None,
     automation_kind: str | None = None,
     emit_live: bool = False,
+    saved_reply_id: int | None = None,
 ) -> None:
     hook_at = created_at
     try:
@@ -292,6 +275,16 @@ async def write_outbound_attribution(
                     Message.account_id == str(account_id), Message.fan_id == int(fan_id),
                     Message.message_id == int(message_id),
                 ))).scalar_one_or_none() or created_at
+                # Somebody inserted this row first (the WS pump, with NULL automation_kind): tag it anyway, a NULL kind reads as a HUMAN send and mutes the bot on that fan.
+                # coalesce keeps the first writer's value; body/media/raw_json stay untouched (the pump has the real OF payload).
+                ours = {"sent_by_employee_id": sent_by_employee_id, "automation_kind": automation_kind,
+                        "mass_run_id": mass_run_id, "funnel_step": funnel_step}
+                have = {k: v for k, v in ours.items() if v is not None}
+                if have:
+                    await conn.execute(update(Message).where(
+                        Message.account_id == str(account_id), Message.fan_id == int(fan_id),
+                        Message.message_id == int(message_id),
+                    ).values(**{k: func.coalesce(getattr(Message, k), v) for k, v in have.items()}))
             # Not gated on a new row: an echo or a scrape may have inserted it.
             if yield_s > 0:
                 try:
@@ -300,15 +293,7 @@ async def write_outbound_attribution(
                                              cooldown_s=yield_s, conn=conn)
                 except Exception:
                     log.debug("w7 hard-yield cooldown skipped", exc_info=True)
-        if (res.rowcount or 0) == 0:
-            # Somebody inserted this row first: tag it anyway, losing the tag MUTES the engine on that fan.
-            await _backfill_attribution(
-                account_id=str(account_id), fan_id=int(fan_id),
-                message_id=int(message_id),
-                sent_by_employee_id=sent_by_employee_id,
-                automation_kind=automation_kind,
-                mass_run_id=mass_run_id, funnel_step=funnel_step,
-            )
+            await _stamp_script_link(conn, str(account_id), int(fan_id), int(message_id), saved_reply_id)
         log.info(
             "attribution: account=%s fan=%s msg=%s emp=%s mass_run=%s",
             account_id, fan_id, message_id, sent_by_employee_id, mass_run_id,

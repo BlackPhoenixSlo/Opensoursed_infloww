@@ -1,14 +1,17 @@
 "use client";
 
 
-import { type QueryClient, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import {
+  type Query, type QueryClient, type QueryFilters, type QueryKey, useMutation, useQuery, useQueryClient,
+} from "@tanstack/react-query";
 
 import { cellMode } from "@/lib/cellFlag";
 import { loadCellMap } from "@/lib/cellMap";
 import { mergeCopies, writeByCell, type CopyCell, type CopyCounts } from "@/lib/cellWrites";
+import type { ScriptStats } from "@/components/growth/scriptStats";
 import {
   relay, RelayError, type FillApplyResult, type FillPlan, type FillUndoEntry, type FillUndoResult, type SavedReply,
-  type SavedReplySequenceMeta,
+  type SavedReplySequenceMeta, type ScriptStatRow,
 } from "@/lib/relay";
 
 const KEY = "saved-replies";
@@ -20,18 +23,21 @@ interface ListResp {
 const OVERVIEW_KEY = [KEY, "overview"] as const;
 
 // TanStack joins an in-flight read that has no data yet instead of refetching, so cancel first.
-function supersedeOverviewRead(qc: QueryClient) {
-  void qc.cancelQueries({ queryKey: OVERVIEW_KEY }).then(() => qc.invalidateQueries({ queryKey: OVERVIEW_KEY }));
-}
+const supersede = (qc: QueryClient, filters: QueryFilters) =>
+  void qc.cancelQueries(filters).then(() => qc.invalidateQueries(filters));
+const isStats = (q: Query) => q.queryKey[2] === "stats";
 
-function invalidateAccount(qc: QueryClient, accountId: string | null) {
-  supersedeOverviewRead(qc);
-  return qc.invalidateQueries({ queryKey: [KEY, accountId] });
+function refreshScripts(qc: QueryClient, scope: QueryKey) {
+  supersede(qc, { queryKey: OVERVIEW_KEY });
+  supersede(qc, { queryKey: scope, predicate: isStats });
+  return qc.invalidateQueries({ queryKey: scope, predicate: (q) => q.queryKey[1] !== OVERVIEW_KEY[1] && !isStats(q) });
 }
 
 export const NO_SEQUENCE_METAS: ReadonlyMap<string, SavedReplySequenceMeta> = new Map();
 const byName = (list: SavedReplySequenceMeta[]): ReadonlyMap<string, SavedReplySequenceMeta> =>
   new Map(list.map((m) => [m.name, m]));
+export const statsMap = (rows: readonly ScriptStatRow[]): ScriptStats =>
+  new Map(rows.map((r) => [r.id, { sends: r.sends, paidSends: r.paid_sends, buys: r.buys, revenueCents: r.revenue_cents }]));
 
 export function useSavedReplySequences(accountId: string | null) {
   return useQuery<SavedReplySequenceMeta[], Error, ReadonlyMap<string, SavedReplySequenceMeta>>({
@@ -47,6 +53,21 @@ export function useSavedReplySequences(accountId: string | null) {
   });
 }
 
+export function useScriptStats(accountId: string | null, enabled = true): ScriptStats | undefined {
+  const q = useQuery<ScriptStatRow[], Error, ScriptStats>({
+    queryKey: [KEY, accountId, "stats"],
+    enabled: !!accountId && enabled,
+    queryFn: async () =>
+      (await relay.get<{ stats: ScriptStatRow[] }>(
+        `/admin/saved-replies/stats?account_id=${encodeURIComponent(accountId!)}`,
+      )).stats ?? [],
+    select: statsMap,
+    staleTime: 60_000,
+    refetchOnWindowFocus: false,
+  });
+  return q.isError ? undefined : q.data;
+}
+
 export function useDeleteSavedReplies(accountId: string | null) {
   const qc = useQueryClient();
   return useMutation<{ deleted: number }, Error, number[]>({
@@ -55,7 +76,7 @@ export function useDeleteSavedReplies(accountId: string | null) {
         `/admin/saved-replies/delete?account_id=${encodeURIComponent(accountId ?? "")}`,
         { ids },
       ),
-    onSuccess: () => invalidateAccount(qc, accountId),
+    onSuccess: () => refreshScripts(qc, [KEY, accountId]),
   });
 }
 
@@ -126,7 +147,7 @@ export function useCreateSavedReply(accountId: string | null) {
         `/admin/saved-replies?account_id=${encodeURIComponent(accountId ?? "")}`,
         toWire(draft),
       ),
-    onSuccess: () => invalidateAccount(qc, accountId),
+    onSuccess: () => refreshScripts(qc, [KEY, accountId]),
   });
 }
 
@@ -135,7 +156,7 @@ export function useUpdateSavedReply(accountId: string | null) {
   return useMutation<SavedReply, Error, { id: number } & SavedReplyDraft>({
     mutationFn: ({ id, ...draft }) =>
       relay.put<SavedReply>(`/admin/saved-replies/${id}`, toWire(draft), { cellAccountId: accountId }),
-    onSuccess: () => invalidateAccount(qc, accountId),
+    onSuccess: () => refreshScripts(qc, [KEY, accountId]),
   });
 }
 
@@ -143,7 +164,7 @@ export function useDeleteSavedReply(accountId: string | null) {
   const qc = useQueryClient();
   return useMutation<unknown, Error, number>({
     mutationFn: (id) => relay.delete(`/admin/saved-replies/${id}`, { cellAccountId: accountId }),
-    onSuccess: () => invalidateAccount(qc, accountId),
+    onSuccess: () => refreshScripts(qc, [KEY, accountId]),
   });
 }
 
@@ -162,7 +183,7 @@ export function useRelabelSavedReplies(accountId: string | null) {
         `/admin/saved-replies/relabel?account_id=${encodeURIComponent(accountId ?? "")}`,
         body,
       ),
-    onSuccess: () => invalidateAccount(qc, accountId),
+    onSuccess: () => refreshScripts(qc, [KEY, accountId]),
   });
 }
 
@@ -181,7 +202,7 @@ export function useImportSavedReplies(accountId: string | null) {
         `/admin/saved-replies/import?account_id=${encodeURIComponent(accountId ?? "")}`,
         file,
       ),
-    onSuccess: () => invalidateAccount(qc, accountId),
+    onSuccess: () => refreshScripts(qc, [KEY, accountId]),
   });
 }
 
@@ -238,10 +259,7 @@ export function useCopySavedReplies() {
         all_creators: allCreators,
         ids,
       }),
-    onSuccess: () => {
-      supersedeOverviewRead(qc);
-      return qc.invalidateQueries({ queryKey: [KEY], predicate: (q) => q.queryKey[1] !== OVERVIEW_KEY[1] });
-    },
+    onSuccess: () => refreshScripts(qc, [KEY]),
   });
 }
 
@@ -292,7 +310,7 @@ export function useFillApply() {
         if (fresh) seedFillPlan(qc, account, sequence, fresh);
         throw e;
       } finally {
-        await invalidateAccount(qc, account);
+        await refreshScripts(qc, [KEY, account]);
       }
     },
   });
@@ -305,7 +323,7 @@ export function useFillUndo() {
       try {
         return await relay.post<FillUndoResult>(fillUrl("undo", account), body);
       } finally {
-        await invalidateAccount(qc, account);
+        await refreshScripts(qc, [KEY, account]);
       }
     },
   });

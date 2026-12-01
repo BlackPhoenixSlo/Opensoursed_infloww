@@ -21,6 +21,7 @@
     drive.py inbox-msg --account <id> --text "x"        a live message lands in the Relay's chats window
     drive.py reads [--match vault/lists]                chat and inbox bundle GETs sent (--match filters recorded URLs)
     drive.py visibility hidden|visible                  emulated tab hide/return
+    drive.py viewport phone|desktop                     resize the live page, state kept (screenshot --phone reloads)
     drive.py down                                       stop what `up` started; evidence stays
 
 Every command prints one JSON object and appends it to <evidence>/log.jsonl.
@@ -579,6 +580,10 @@ def daemon(rid: str):
             hits = [{k: v for k, v in r.items() if k != "path"} for r in reads
                     if (m in r["url"] if m else r["path"].rstrip("/") in ("api/of/v2/chats", "admin/screens/inbox"))]
             return {"ok": True, "count": len(hits), "reads": hits[-q.get("last", 50):]}
+        if cmd == "viewport":
+            p.set_viewport_size(PHONE if q["size"] == "phone" else DESKTOP)
+            p.wait_for_timeout(500)
+            return {"ok": True, "viewport": p.viewport_size}
         if cmd == "visibility":
             # headless Chromium never hides a page on its own
             p.evaluate("""s => { Object.defineProperty(document, 'visibilityState', {configurable: true, get: () => s});
@@ -701,6 +706,8 @@ def main():
     p.add_argument("--match")
     sp("visibility", cmd_browser, "emulate tab hide/return (visibilitychange; focus on visible)"
        ).add_argument("state", choices=["hidden", "visible"])
+    sp("viewport", cmd_browser, "resize the live page (keeps its state; width only, not a touch device)"
+       ).add_argument("size", choices=["desktop", "phone"])
     p = sub.add_parser("_daemon")
     p.add_argument("--run", required=True)
     p.set_defaults(fn=lambda a: daemon(a.run))

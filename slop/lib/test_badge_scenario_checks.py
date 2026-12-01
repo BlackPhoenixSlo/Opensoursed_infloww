@@ -379,6 +379,19 @@ def test_restart_socket_down_polls_are_no_storm(calls, back, ok):
     assert got is ok, detail
 
 
+@pytest.mark.parametrize("calls, frames, seedable, ok", [
+    ([_unread(105, account=A), _unread(106, account=B)], [], frozenset({A, B}), True),
+    ([_unread(105, account=A), _unread(106, account=B)], [], frozenset({A}), False),
+    ([_unread(105, account=B), _unread(125, account=B)], [], frozenset({B}), False),
+    ([_unread(105, account=B), _unread(125, account=B)], [_counter(120, B)], frozenset({B}), True),
+    ([_unread(t, account=B) for t in (105, 125, 145)], [_counter(120, B)], frozenset({B}), False),
+])
+def test_restart_allows_one_seed_read_per_creator(calls, frames, seedable, ok):
+    got, detail = degraded.judge_restart(calls, frames, A, [(0, 4), (100.5, "grey")], 100.0, 101.0, 160.0,
+                                         {A: 100.2, B: 100.3}, seedable)
+    assert got is ok, detail
+
+
 def test_known_at_and_log_reads():
     me = {"t0": 103.0, "t": 103.1, "account": A, "route": "GET /api2/v2/users/me", "status": 200, "query": ""}
     assert degraded.known_at([me], [_counter(105, A)], A, 100.0, 160.0) == 103.1

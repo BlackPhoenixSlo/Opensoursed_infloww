@@ -72,6 +72,7 @@ export interface SendArgs {
   // OF accepts a single GIF per send; the parent splits multiple
   giphyId?: string;
   uploads?: PendingUpload[];
+  savedReplyId?: number;
 }
 
 export type ScriptRecipient = Readonly<{ accountId: string | null; fanId: FanId }>;
@@ -111,24 +112,29 @@ export function sentReplyId(d: ComposerDraft): number | null {
   return d.replyId != null && !isSourceScript(d.script?.scriptId) ? d.replyId : null;
 }
 
+function unlinked(left: Pick<ComposerDraft, "attached" | "pickedGifs">, text: string): boolean {
+  return text.trim() === "" && left.attached.length === 0 && left.pickedGifs.length === 0;
+}
+
 export type DraftAction =
   | { type: "pickTemplate"; t: PickedTemplate; allowRich: boolean; sendTo?: ScriptRecipient }
+  | { type: "editText"; to: string }
   | { type: "consumeScriptSend" }
   | { type: "aa" }
   | { type: "setRich"; rich: { html: string; plain: string } | null }
   | { type: "pickVault"; picked: VaultMedia[] }
   | { type: "uploaded"; media: VaultMedia[] }
   | { type: "reorder"; attached: VaultMedia[] }
-  | { type: "removeAttachment"; id: number }
+  | { type: "removeAttachment"; id: number; text: string }
   | { type: "setPrice"; raw: string }
   | { type: "setPriceOpen"; open: boolean }
   | { type: "setLockText"; on: boolean }
   | { type: "stepPreviews"; by: 1 | -1 }
   | { type: "schedule"; open?: boolean; at?: string }
   | { type: "addGif"; gif: PickedGif }
-  | { type: "removeGif"; id: string }
+  | { type: "removeGif"; id: string; text: string }
   | { type: "setTags"; tags: TaggedCreatorChoice[] }
-  | { type: "clearPpv" }
+  | { type: "clearPpv"; text: string }
   | { type: "dropScript" }
   | { type: "endScript"; scriptId: string }
   | { type: "sent" }
@@ -149,6 +155,8 @@ export function composerDraft(s: ComposerDraft, a: DraftAction): ComposerDraft {
     }
     case "consumeScriptSend":
       return { ...s, pendingScriptSend: null };
+    case "editText":
+      return s.replyId != null && unlinked(s, a.to) ? { ...s, replyId: null } : s;
     case "aa":
       return { ...s, mode: richMode(s.mode, { type: "aa", formatted: s.rich != null }) };
     case "setRich": {
@@ -180,8 +188,10 @@ export function composerDraft(s: ComposerDraft, a: DraftAction): ComposerDraft {
     }
     case "reorder":
       return { ...s, attached: a.attached };
-    case "removeAttachment":
-      return { ...s, attached: s.attached.filter((m) => m.id !== a.id) };
+    case "removeAttachment": {
+      const attached = s.attached.filter((m) => m.id !== a.id);
+      return { ...s, attached, replyId: unlinked({ ...s, attached }, a.text) ? null : s.replyId };
+    }
     case "setPrice":
       return { ...s, price: sanitizePriceInput(a.raw) };
     case "setPriceOpen":
@@ -200,12 +210,14 @@ export function composerDraft(s: ComposerDraft, a: DraftAction): ComposerDraft {
         ...s,
         pickedGifs: s.pickedGifs.some((p) => p.id === a.gif.id) ? s.pickedGifs : [...s.pickedGifs, a.gif],
       };
-    case "removeGif":
-      return { ...s, pickedGifs: s.pickedGifs.filter((p) => p.id !== a.id) };
+    case "removeGif": {
+      const pickedGifs = s.pickedGifs.filter((p) => p.id !== a.id);
+      return { ...s, pickedGifs, replyId: unlinked({ ...s, pickedGifs }, a.text) ? null : s.replyId };
+    }
     case "setTags":
       return { ...s, taggedCreators: a.tags };
     case "clearPpv":
-      return { ...s, ...PPV_EMPTY };
+      return { ...s, ...PPV_EMPTY, replyId: unlinked(PPV_EMPTY, a.text) ? null : s.replyId };
     case "endScript":
       return s.script?.scriptId === a.scriptId ? { ...s, script: null } : s;
     case "dropScript":
@@ -358,6 +370,7 @@ export function sendIntent(draft: ComposerDraft, ctx: SendIntentContext) {
     taggedUsers: args.taggedUsers,
     gifIds: draft.pickedGifs.map((gif) => gif.id),
     uploadIds: [...ctx.uploadIds],
+    savedReplyId: args.savedReplyId,
   };
 }
 
@@ -395,6 +408,8 @@ export function buildSendArgs(
     const at = new Date(d.scheduleAt);
     args.scheduledAt = Number.isNaN(at.getTime()) ? d.scheduleAt : at.toISOString();
   }
+  const replyId = sentReplyId(d);
+  if (replyId != null && !args.scheduledAt) args.savedReplyId = replyId;
   return args;
 }
 

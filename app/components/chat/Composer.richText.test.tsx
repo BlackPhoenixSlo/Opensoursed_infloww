@@ -30,7 +30,7 @@ const row = (id: number, text: string, over: Partial<SavedReply> = {}): SavedRep
 });
 
 let saved: SavedReply[];
-const onSend = vi.fn(async (_a: { text: string }): Promise<undefined> => undefined);
+const onSend = vi.fn(async (_a: { text: string; savedReplyId?: number }): Promise<undefined> => undefined);
 beforeEach(() => {
   resetComposerHarness();
   window.sessionStorage.clear();
@@ -46,9 +46,9 @@ async function mount(fanId: number, detectedLanguage?: string) {
 }
 const box = () => screen.getByPlaceholderText("Message fan…") as HTMLElement;
 const boxText = () => { const b = box(); return b instanceof HTMLTextAreaElement ? b.value : b.innerText ?? b.textContent; };
-async function pick() {
+async function pick(title = "Rich") {
   fireEvent.click(screen.getByTitle("Insert saved template"));
-  fireEvent.click(await screen.findByText("Rich"));
+  fireEvent.click(await screen.findByText(title));
 }
 async function enter() {
   resetSendGapForTests();
@@ -56,6 +56,12 @@ async function enter() {
   await waitFor(() => expect(onSend).toHaveBeenCalled());
 }
 const formatted = () => box().querySelector("span.m-editor-fc__blue-1 strong");
+function typeInBox(value: string) {
+  const b = box();
+  if (b instanceof HTMLTextAreaElement) return fireEvent.change(b, { target: { value } });
+  b.innerHTML = value ? `<p>${value}</p>` : "";
+  fireEvent.input(b);
+}
 const aa = () => screen.queryByRole("button", { name: "Aa" });
 const fmtBar = () => screen.queryByRole("toolbar", { name: "Text formatting" });
 
@@ -156,6 +162,51 @@ describe("a formatted script in the chat composer", () => {
     expect(formatted()).not.toBeNull();
     await enter();
     expect(onSend.mock.calls[0][0].text).toBe(HTML);
+  });
+
+  it("a pick over a typed draft sends its Script link", async () => {
+    await mount(7);
+    typeInBox("typed first");
+    await pick();
+    await waitFor(() => expect(formatted()?.textContent).toBe("Hey"));
+    await enter();
+    expect(onSend.mock.calls[0][0]).toMatchObject({ text: HTML, savedReplyId: 1 });
+  });
+
+  it("a pick cleared to nothing (no media) and retyped sends no Script link", async () => {
+    await mount(7);
+    await pick();
+    await waitFor(() => expect(formatted()).not.toBeNull());
+    typeInBox("");
+    await waitFor(() => expect(boxText()?.trim()).toBe(""));
+    typeInBox("new words");
+    await waitFor(() => expect(boxText()?.trim()).toBe("new words"));
+    await enter();
+    expect(onSend.mock.calls[0][0].text).toContain("new words");
+    expect(onSend.mock.calls[0][0]).not.toHaveProperty("savedReplyId");
+  });
+
+  it("plain textarea: an unformatted pick cleared to nothing (no media) and retyped sends no Script link", async () => {
+    saved = [row(2, "plain words", { title: "Plain" })];
+    await mount(7);
+    await pick("Plain");
+    await waitFor(() => expect(boxText()).toBe("plain words"));
+    expect(box()).toBeInstanceOf(HTMLTextAreaElement);
+    fireEvent.change(box(), { target: { value: "" } });
+    fireEvent.change(box(), { target: { value: "new words" } });
+    await enter();
+    expect(onSend.mock.calls[0][0].text).toBe("new words");
+    expect(onSend.mock.calls[0][0]).not.toHaveProperty("savedReplyId");
+  });
+
+  it("plain textarea: an unformatted pick, edited, sends its Script link", async () => {
+    saved = [row(2, "plain words", { title: "Plain" })];
+    await mount(7);
+    await pick("Plain");
+    await waitFor(() => expect(boxText()).toBe("plain words"));
+    fireEvent.change(box(), { target: { value: "plain words babe" } });
+    await enter();
+    expect(onSend.mock.calls[0][0]).toMatchObject({ text: "plain words babe", savedReplyId: 2 });
   });
 
   it("a plain typed message stays in the textarea and goes out byte-identical", async () => {

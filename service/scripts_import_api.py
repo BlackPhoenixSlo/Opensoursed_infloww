@@ -8,7 +8,7 @@ from typing import Annotated, Any, Literal
 from fastapi import APIRouter, Body, File, HTTPException, Query, UploadFile
 from fastapi.responses import Response
 from pydantic import BaseModel, Field
-from sqlalchemy import delete as sa_delete, func, select
+from sqlalchemy import delete as sa_delete, func, select, text as sa_text
 
 from auth import assert_account_owned
 import cell_mode
@@ -18,7 +18,8 @@ from db.models import SavedReply, SavedReplySequence
 from of_rich_text import of_text, plain_length
 import permissions
 from infloww_dump import parse_step, sequence_dates
-from saved_replies_api import CONDITIONAL_MAX, IDS_MAX, IN_CHUNK, NOTES_MAX, TAG_MAX, sync_sequences, text_reason
+from saved_replies_api import (CONDITIONAL_MAX, IDS_MAX, IN_CHUNK, NOTES_MAX, TAG_MAX, sync_sequences, text_reason,
+                                unlink_script_links)
 from xlsx_io import read_xlsx, write_xlsx
 
 router = APIRouter(prefix="/admin/saved-replies", tags=["scripts"])
@@ -472,30 +473,49 @@ async def _bulk_import(account_id: str, body: _BulkBody) -> dict[str, Any]:
     skipped_names: list[str] = []
     failed: list[dict[str, Any]] = []
     now = datetime.utcnow()
+    ready: list[tuple[_BulkSequence, str, list]] = []
+    in_payload: set[str] = set()
+    for q in body.sequences:
+        name = q.name.strip()
+        why, parsed = _parse_sequence(q)
+        if why is None and name in in_payload:
+            why = "name twice in this request"
+        if why:
+            seq["failed"] += 1
+            failed.append({"kind": "sequence", "name": name, "reason": why})
+            continue
+        in_payload.add(name)
+        ready.append((q, name, parsed))
+    tag_ready: list[tuple[str, _BulkScript, str, str, str]] = []
+    for t in body.tags:
+        tag = t.name.strip()
+        for sc in t.scripts:
+            name, text, notes = (sc.name or "").strip(), of_text(sc.text or ""), (sc.notes or "").strip()
+            why = _tag_script_reason(tag, name, sc.text or "", text, notes, sc.price)
+            if why:
+                tagged["failed"] += 1
+                failed.append({"kind": "tag_script", "tag": tag, "name": name, "reason": why})
+                continue
+            tag_ready.append((tag, sc, name, text, notes))
     async with get_session() as s:
+        if body.mode == "replace" and ready:
+            await s.execute(sa_text("BEGIN IMMEDIATE"))
         have = set((await s.execute(select(SavedReply.script_id).where(
             SavedReply.account_id == account_id, SavedReply.script_id.is_not(None)).distinct())).scalars())
         metas = {m.name: m for m in (await s.execute(select(SavedReplySequence).where(
             SavedReplySequence.account_id == account_id))).scalars()}
-        in_payload: set[str] = set()
-        for q in body.sequences:
-            name = q.name.strip()
-            why, parsed = _parse_sequence(q)
-            if why is None and name in in_payload:
-                why = "name twice in this request"
-            if why:
-                seq["failed"] += 1
-                failed.append({"kind": "sequence", "name": name, "reason": why})
-                continue
-            in_payload.add(name)
+        for q, name, parsed in ready:
             if name in have and body.mode == "skip":
                 seq["skipped"] += 1
                 skipped_names.append(name)
                 continue
             if name in have:
-                gone = await s.execute(sa_delete(SavedReply).where(SavedReply.account_id == account_id,
-                                                                   SavedReply.script_id == name))
-                steps["deleted"] += gone.rowcount or 0
+                mine = (SavedReply.account_id == account_id, SavedReply.script_id == name)
+                gone = list((await s.execute(select(SavedReply.id).where(*mine))).scalars())
+                await unlink_script_links(s, account_id, gone)
+                for at in range(0, len(gone), IN_CHUNK):
+                    steps["deleted"] += (await s.execute(sa_delete(SavedReply).where(
+                        *mine, SavedReply.id.in_(gone[at:at + IN_CHUNK])))).rowcount or 0
                 seq["replaced"] += 1
             else:
                 seq["created"] += 1
@@ -525,30 +545,22 @@ async def _bulk_import(account_id: str, body: _BulkBody) -> dict[str, Any]:
                 .where(SavedReply.account_id == account_id, ~reserved.is_reserved(SavedReply.script_id))
                 .order_by(SavedReply.id))).scalars():
             index.setdefault((_key(row.title), row.text), row)
-        for t in body.tags:
-            tag = t.name.strip()
-            for sc in t.scripts:
-                name, text, notes = (sc.name or "").strip(), of_text(sc.text or ""), (sc.notes or "").strip()
-                why = _tag_script_reason(tag, name, sc.text or "", text, notes, sc.price)
-                if why:
-                    tagged["failed"] += 1
-                    failed.append({"kind": "tag_script", "tag": tag, "name": name, "reason": why})
-                    continue
-                row = index.get((_key(name), text))
-                if row is not None:
-                    tags = json.loads(row.tags_json or "[]")
-                    if not tag or tag in tags:
-                        tagged["skipped"] += 1
-                    else:
-                        row.tags_json = json.dumps([*tags, tag])
-                        tagged["tagged"] += 1
-                    continue
-                row = index[(_key(name), text)] = SavedReply(
-                    account_id=account_id, title=name or None, text=text,
-                    price_cents=int(round((sc.price or 0) * 100)), tags_json=json.dumps([tag] if tag else []),
-                    notes=notes or None)
-                s.add(row)
-                tagged["created"] += 1
+        for tag, sc, name, text, notes in tag_ready:
+            row = index.get((_key(name), text))
+            if row is not None:
+                tags = json.loads(row.tags_json or "[]")
+                if not tag or tag in tags:
+                    tagged["skipped"] += 1
+                else:
+                    row.tags_json = json.dumps([*tags, tag])
+                    tagged["tagged"] += 1
+                continue
+            row = index[(_key(name), text)] = SavedReply(
+                account_id=account_id, title=name or None, text=text,
+                price_cents=int(round((sc.price or 0) * 100)), tags_json=json.dumps([tag] if tag else []),
+                notes=notes or None)
+            s.add(row)
+            tagged["created"] += 1
         await sync_sequences(s, account_id)
         if body.dry_run:
             await s.rollback()

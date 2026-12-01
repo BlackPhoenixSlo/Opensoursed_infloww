@@ -53,10 +53,18 @@ const CURSOR_KEY = `chatterly:scriptCursor:acct-1:${HARNESS_FAN}`;
 const meta = (name: string, position: number | null): SavedReplySequenceMeta =>
   ({ name, position, created_by: null, description: null, created_at: null, updated_at: null });
 const CUSTOM = { list: [meta("synthetic-script", 0)] };
+const STATS = {
+  stats: [
+    { id: 2, sends: 4, paid_sends: 2, buys: 1, revenue_cents: 1500 },
+    { id: 4, sends: 3, paid_sends: 1, buys: 1, revenue_cents: 999 },
+  ],
+};
+const statsCalls = () => relayGet.mock.calls.filter(([p]) => String(p).startsWith("/admin/saved-replies/stats"));
 
 beforeEach(() => {
   resetComposerHarness();
   routeRelay("/admin/saved-replies/sequences", () => CUSTOM);
+  routeRelay("/admin/saved-replies/stats", () => STATS);
   routeRelay("/admin/saved-replies", () => ({ list: LIST }));
   routeRelay("/messages/templates", () => [WELCOME]);
 });
@@ -118,9 +126,11 @@ describe("Scripts popover: panel", () => {
 
   it("the Tag tab's Entry list reads All scripts, each tag, Uncategorized; All scripts leads with the OF welcome template, cards led by title", async () => {
     await openPill();
-    const tags = within(within(panel()).getByRole("list", { name: "Tag list" })).getAllByRole("button");
-    expect(tags.map((t) => t.textContent)).toEqual(["All scripts5 scripts", "Late3 scripts", "VIP2 scripts", "Uncategorized0 scripts"]);
-    expect(tags[0]).toHaveAttribute("aria-current", "true");
+    const tags = () => within(within(panel()).getByRole("list", { name: "Tag list" })).getAllByRole("button");
+    await waitFor(() => expect(tags().map((t) => t.textContent)).toEqual([
+      "All scripts5 scripts·66.67%·$24.99", "Late3 scripts·100.00%·$9.99", "VIP2 scripts·50.00%·$15.00", "Uncategorized0 scripts·—·—",
+    ]));
+    expect(tags()[0]).toHaveAttribute("aria-current", "true");
     expect(cardTexts()).toEqual([
       "Welcome in", "Synthetic hello", "Synthetic gallery", "Synthetic step two", "Synthetic step one", "Other run",
     ]);
@@ -150,8 +160,8 @@ describe("Scripts popover: panel", () => {
   it("the Sequence tab lists Sequences in Custom order (no position last) with their Scripts by step; its search is an icon", async () => {
     await openPill();
     fireEvent.click(tab("Sequence"));
-    const seqs = within(within(panel()).getByRole("list", { name: "Sequence list" })).getAllByRole("button");
-    expect(seqs.map((s) => s.textContent)).toEqual(["synthetic-script2 scripts", "other-script1 script"]);
+    const seqs = () => within(within(panel()).getByRole("list", { name: "Sequence list" })).getAllByRole("button");
+    await waitFor(() => expect(seqs().map((s) => s.textContent)).toEqual(["synthetic-script2 scripts·100.00%·$9.99", "other-script1 script·—·—"]));
     expect(cardTexts()).toEqual(["Synthetic step one", "Synthetic step two"]);
     fireEvent.click(entry(/^other-script/));
     expect(cardTexts()).toEqual(["Other run"]);
@@ -199,11 +209,12 @@ describe("Scripts popover: Sequence tab", () => {
   it("a failed Sequence order read (403) lists Sequences in name order", async () => {
     resetComposerHarness();
     routeRelay("/admin/saved-replies/sequences", () => Promise.reject(new RelayError(403, { detail: "Your role does not allow Scripts" })));
+    routeRelay("/admin/saved-replies/stats", () => STATS);
     routeRelay("/admin/saved-replies", () => ({ list: LIST }));
     await openPill();
     fireEvent.click(tab("Sequence"));
     await waitFor(() => expect(relayGet.mock.calls.some(([p]) => String(p).startsWith("/admin/saved-replies/sequences"))).toBe(true));
-    expect(sequenceNames()).toEqual(["other-script1 script", "synthetic-script2 scripts"]);
+    await waitFor(() => expect(sequenceNames()).toEqual(["other-script1 script·—·—", "synthetic-script2 scripts·100.00%·$9.99"]));
     expect(cardTexts()).toEqual(["Other run"]);
   });
 
@@ -287,6 +298,13 @@ describe("Scripts popover: phone sheet", () => {
     fireEvent.change(within(panel()).getByRole("combobox", { name: "Pick sequence" }), { target: { value: "other-script" } });
     expect(cardTexts()).toEqual(["Other run"]);
   });
+
+  it("reads no stats: the native select shows no figures", async () => {
+    await openPill();
+    await waitFor(() => expect(cardTexts()).toContain("Synthetic hello"));
+    await act(async () => {});
+    expect(statsCalls()).toEqual([]);
+  });
 });
 
 describe("Scripts popover: Expanded view", () => {
@@ -306,6 +324,60 @@ describe("Scripts popover: Expanded view", () => {
     expect(gallery().getByLabelText("1 video")).toBeInTheDocument();
     expect(gallery().getByLabelText("Price")).toHaveTextContent("$15");
     expect(within(panel()).queryByText(/\d+ scripts?$/)).toBeNull();
+  });
+
+  it("on: each Entry's Stats row (count · conversion · revenue); off: none; Script cards never get a Stats box", async () => {
+    await openPill();
+    const tagList = () => within(panel()).getByRole("list", { name: "Tag list" });
+    await waitFor(() => expect(within(tagList()).getByLabelText("Script conversion 66.67%")).toBeInTheDocument());
+    expect(within(tagList()).getByLabelText("Script revenue $24.99")).toBeInTheDocument();
+    expect(within(cardList()!).queryByLabelText(/^(Script sends|Buys|Script revenue|Script conversion)/)).toBeNull();
+
+    fireEvent.click(within(panel()).getByRole("switch", { name: "Expanded view" }));
+
+    expect(within(tagList()).queryByLabelText(/^Script (conversion|revenue)/)).toBeNull();
+    expect(within(tagList()).queryByText(/\d+ scripts?$/)).toBeNull();
+    expect(within(cardList()!).queryByLabelText(/^(Script sends|Buys|Script revenue|Script conversion)/)).toBeNull();
+  });
+});
+
+describe("Scripts popover: stats read", () => {
+  it("opening the chat reads no stats; opening the popover reads them once, and a reopen within 60 s reads none", async () => {
+    await renderComposer({}, ownerCache());
+    await act(async () => {});
+    expect(statsCalls()).toEqual([]);
+    fireEvent.click(screen.getByRole("button", { name: "Scripts" }));
+    await waitFor(() => expect(statsCalls()).toHaveLength(1));
+    expect(statsCalls()[0][0]).toBe("/admin/saved-replies/stats?account_id=acct-1");
+    fireEvent.click(screen.getByRole("button", { name: "Scripts" }));
+    fireEvent.click(screen.getByRole("button", { name: "Scripts" }));
+    await waitFor(() => expect(cardTexts()).toContain("Synthetic hello"));
+    expect(statsCalls()).toHaveLength(1);
+  });
+
+  it.each<[string, () => unknown]>([
+    ["a 403 (role lacks the route)", () => Promise.reject(new RelayError(403, { detail: "Your role does not allow this page" }))],
+    ["a 500", () => Promise.reject(new RelayError(500, { detail: "stats exploded" }))],
+  ])("%s leaves the Script count only and no error text", async (_why, reply) => {
+    resetComposerHarness();
+    routeRelay("/admin/saved-replies/sequences", () => CUSTOM);
+    routeRelay("/admin/saved-replies/stats", reply);
+    routeRelay("/admin/saved-replies", () => ({ list: LIST }));
+    await openPill();
+    await waitFor(() => expect(statsCalls()).toHaveLength(1));
+    await act(async () => {});
+    const tags = within(within(panel()).getByRole("list", { name: "Tag list" })).getAllByRole("button");
+    expect(tags.map((t) => t.textContent)).toEqual(["All scripts5 scripts", "Late3 scripts", "VIP2 scripts", "Uncategorized0 scripts"]);
+    expect(within(panel()).queryByText(/does not allow|exploded|failed/)).toBeNull();
+    expect(cardTexts()).toContain("Synthetic hello");
+  });
+
+  it("the mass and post composers' picker (no Messages Pro) reads no stats", async () => {
+    renderWithProviders(<TemplatePicker accountId="acct-1" onPick={vi.fn()} hideImageTemplates />, ownerCache());
+    fireEvent.click(screen.getByTitle("Insert saved template"));
+    await waitFor(() => expect(screen.getByText("Synthetic hello")).toBeInTheDocument());
+    await act(async () => {});
+    expect(statsCalls()).toEqual([]);
   });
 });
 
@@ -396,7 +468,7 @@ describe("Scripts popover: click inserts, double-click sends", () => {
     await act(async () => { vi.advanceTimersByTime(1000); });
     vi.useRealTimers();
     await waitFor(() => expect(onSend).toHaveBeenCalledTimes(1));
-    expect(onSend).toHaveBeenCalledWith({ text: "Synthetic hello" });
+    expect(onSend).toHaveBeenCalledWith({ text: "Synthetic hello", savedReplyId: 1 });
     expect(textbox().value).toBe("");
     await act(async () => { await new Promise<void>((r) => queueMicrotask(r)); });
     expect(sentPosts().map(([, body]) => body)).toEqual(posts);
@@ -451,7 +523,7 @@ describe("Scripts popover: click inserts, double-click sends", () => {
       </div>,
       ownerCache(),
     );
-    await waitFor(() => expect(cardTexts()).toContain("Synthetic hello"));
+    await waitFor(() => expect(cardTexts()).toContain("Synthetic step two"));
     fireEvent.pointerDown(screen.getByText("/synth"));
     expect(onSlashClose).not.toHaveBeenCalled();
     fireEvent.pointerDown(document.body);
@@ -474,7 +546,7 @@ describe("Scripts popover: click inserts, double-click sends", () => {
   it("an Escape that only clears the search also cancels a pending single click", async () => {
     await openPill();
     const box = () => within(panel()).getByPlaceholderText("Search script names and text") as HTMLInputElement;
-    fireEvent.change(box(), { target: { value: "Synthetic" } });
+    fireEvent.change(box(), { target: { value: "hello" } });
     vi.useFakeTimers();
     fireEvent.click(card("Synthetic hello"));
     fireEvent.keyDown(document.body, { key: "Escape" });
@@ -503,7 +575,7 @@ describe("Scripts popover: click inserts, double-click sends", () => {
     await openPill();
     vi.useFakeTimers();
     fireEvent.click(card("Synthetic gallery"));
-    fireEvent.change(within(panel()).getByPlaceholderText("Search script names and text"), { target: { value: "Synthetic" } });
+    fireEvent.change(within(panel()).getByPlaceholderText("Search script names and text"), { target: { value: "hello" } });
     fireEvent.keyDown(within(panel()).getByPlaceholderText("Search script names and text"), { key: "Enter" });
     await act(async () => { vi.advanceTimersByTime(1000); });
     expect(textbox().value).toBe("Synthetic hello");
@@ -555,7 +627,7 @@ describe('Scripts popover: "/" search', () => {
     expect(box).toHaveAttribute("readonly");
     expect(within(panel()).queryByRole("list", { name: "Tag list" })).toBeNull();
     expect(within(panel()).queryByRole("button", { name: "Manage" })).toBeNull();
-    expect(cardTexts()).toEqual(["Synthetic hello", "Synthetic gallery", "Synthetic step two", "Synthetic step one"]);
+    expect(cardTexts()).toEqual(["Synthetic step two", "Synthetic step one"]);
     expect(textbox()).toHaveFocus();
   });
 
@@ -576,7 +648,7 @@ describe('Scripts popover: "/" search', () => {
     await user.click(tab("All"));
     expect(headings()).toEqual(["synthetic-script"]);
     expect(cardTexts()).toEqual([
-      "Synthetic hello", "Synthetic gallery", "Synthetic step two", "Synthetic step one", "Synthetic step one", "Synthetic step two",
+      "Synthetic step two", "Synthetic step one", "Synthetic step one", "Synthetic step two",
     ]);
   });
 
@@ -590,7 +662,7 @@ describe('Scripts popover: "/" search', () => {
 
   it("clicking the tabs or the Expanded switch keeps focus in the Composer; Enter picks the open tab's first result and sends nothing", async () => {
     const { user, onSend } = await slash("/synthetic");
-    expect(cardTexts()[0]).toBe("Synthetic hello");
+    expect(cardTexts()[0]).toBe("Synthetic step two");
     await user.click(tab("Sequence"));
     expect(textbox()).toHaveFocus();
     await user.click(within(panel()).getByRole("switch", { name: "Expanded view" }));
@@ -638,7 +710,7 @@ describe('Scripts popover: "/" search', () => {
   });
 
   it.each<[string, string, string]>([
-    ["Enter picks the first result", "{Enter}", "Synthetic hello"],
+    ["Enter picks the first result", "{Enter}", "Synthetic step two"],
     ["Escape closes", "{Escape}", "/synth"],
   ])("a restored /synth draft: %s", async (_what, key, want) => {
     sessionStorage.setItem(chatDraftKey("acct-1", HARNESS_FAN), "/synth");
@@ -753,7 +825,7 @@ describe('Scripts popover: "/" search', () => {
       await waitFor(() => expect(cardList()).not.toBeNull());
       sheetAtComposerTop();
       await user.keyboard("{Enter}");
-      expect(textbox().value).toBe("Synthetic hello");
+      expect(textbox().value).toBe("Synthetic step two");
     });
   });
 });
@@ -780,6 +852,7 @@ describe("Scripts popover: Manage scripts", () => {
     expect(within(manage()).getAllByRole("tab").map((t) => t.textContent)).toEqual(["Tag", "Sequence"]);
     const tags = within(within(manage()).getByRole("list", { name: "Tag list" })).getAllByRole("button");
     expect(tags.map((t) => t.textContent)).toEqual(["All scripts5 scripts", "Late3 scripts", "VIP2 scripts", "Uncategorized0 scripts"]);
+    expect(within(manage()).queryByLabelText(/^(Script sends|Buys|Script revenue|Script conversion)/)).toBeNull();
     expect(manageTexts()).toEqual([
       "Welcome in", "Synthetic hello", "Synthetic gallery", "Synthetic step two", "Synthetic step one", "Other run",
     ]);

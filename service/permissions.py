@@ -265,6 +265,7 @@ PAGE_MAP: dict[str, tuple[str, tuple[str, ...]]] = {
     # saved-replies/sent: the Composer counts a send that rode a script (Scripts' orange send box).
     COMPOSER_PAGE: ("Messages Pro", (
         *_MASS, "/admin/account-config", "/admin/saved-replies/sent", "/admin/saved-replies/sequences",
+        "/admin/saved-replies/stats",
         "/admin/chats", "/admin/copilot", "/admin/do-not-mass", "/admin/messages",
         "/admin/paid-messages", "/admin/split-inbox", "/admin/translate", "/admin/vault/sends",
         "/api/of/v2/automation-restrict", "/api/of/v2/chats", "/api/of/v2/messages",
@@ -282,9 +283,9 @@ PAGE_MAP: dict[str, tuple[str, tuple[str, ...]]] = {
     "/growth/vault-pro": ("Vault Pro", (
         *_PICKER, "/admin/vault-ai", "/admin/vault", "/api/of/v2/vault")),
     "/growth/scripts": ("Scripts", (
-        "/admin/saved-replies", "/admin/saved-replies/", "/admin/saved-replies/sequences", *_PICKER,
-        "/api/of/v2/messages/templates", "/api/of/v2/posts/tagged-friend-users", f"{_ME}/reply-on-subscribe",
-        f"{_ME}/settings")),
+        "/admin/saved-replies", "/admin/saved-replies/", "/admin/saved-replies/sequences",
+        "/admin/saved-replies/stats", *_PICKER, "/api/of/v2/messages/templates",
+        "/api/of/v2/posts/tagged-friend-users", f"{_ME}/reply-on-subscribe", f"{_ME}/settings")),
     "/growth/profile-promotion": ("Profile promotion", (
         "/admin/promotions", "/admin/automation-rules", "/admin/link-metrics", "/admin/promo-list",
         "/api/of/v2/lists")),
@@ -421,7 +422,7 @@ _ROUTES = _route_table()
 
 
 READ_ONLY_GRANTS: dict[str, frozenset[str]] = {
-    COMPOSER_PAGE: frozenset({"/admin/saved-replies/sequences"}),
+    COMPOSER_PAGE: frozenset({"/admin/saved-replies/sequences", "/admin/saved-replies/stats"}),
     "/of-manager/home": frozenset({"/api/of/v2/lists"}),
     "/growth/tracking-links": frozenset({"/api/of/v2/lists"}),
 }

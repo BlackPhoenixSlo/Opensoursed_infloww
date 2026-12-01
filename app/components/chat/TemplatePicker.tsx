@@ -7,7 +7,7 @@ import { MessageCircle } from "lucide-react";
 
 import { useRenderCap } from "@/hooks/useRenderCap";
 import { useMediaQuery } from "@/hooks/useMediaQuery";
-import { NO_SEQUENCE_METAS, useSavedReplies, useSavedReplySequences } from "@/hooks/useSavedReplies";
+import { NO_SEQUENCE_METAS, useSavedReplies, useSavedReplySequences, useScriptStats } from "@/hooks/useSavedReplies";
 import { useTemplates } from "@/hooks/useTemplates";
 import { SCRIPT_SOURCE } from "@/lib/chatSlots";
 import { isImeComposing } from "@/lib/ime";
@@ -19,9 +19,10 @@ import { PILL, PILL_ICON, PILL_LABEL } from "./ComposerToolbar";
 import { fmtPrice } from "@/lib/format";
 import { hasHtml, isOfHtml, ofPlainText, ofText } from "@/lib/ofRichText";
 import { OfRichText } from "./OfRichText";
+import { withStats } from "@/components/growth/scriptStats";
 import { ManageScripts, ScriptsPopover } from "./ScriptsPopover";
 import {
-  filterByQuery, INITIAL, paneView, runningSequence, scriptsPopoverReducer, slashSheet, sourceVisible, type PopoverItem,
+  INITIAL, paneView, rankByQuery, runningSequence, scriptsPopoverReducer, slashSheet, sourceVisible, type PopoverItem,
 } from "./scriptsPopoverState";
 
 export interface PickedTemplate {
@@ -185,6 +186,8 @@ export function TemplatePicker({
   const tplQ = useTemplates(live ? accountId : null);
   const replyQ = useSavedReplies(live ? accountId : null);
   const metas = useSavedReplySequences(live && wide ? accountId : null).data ?? NO_SEQUENCE_METAS;
+  const panel = wide && open;
+  const statMap = useScriptStats(accountId, panel && !sheet);
   const refetchReplies = replyQ.refetch;
   // Re-read on every open: a cached list can be a restored snapshot predating a script just saved.
   useEffect(() => {
@@ -265,13 +268,16 @@ export function TemplatePicker({
     () => sourceVisible(visibleByImageFilter, q, pinnedScriptId, SCRIPT_SOURCE),
     [visibleByImageFilter, q, pinnedScriptId],
   );
-  const items = useMemo(() => filterByQuery(pool, q), [q, pool]);
+  const items = useMemo(() => rankByQuery(pool, q), [q, pool]);
   const { cap, hasMore, more, sentinel } = useRenderCap(items.length, `${open}|${q}`);
-  const panel = wide && open;
   const { entries, entry, rows } = useMemo(
     () => paneView(panel ? pool : [], metas, pop, slashQuery),
     [panel, pool, metas, pop, slashQuery],
   );
+  const shownEntries = useMemo(() => {
+    const replies = panel && !sheet ? pool.flatMap((i) => (i.reply ? [i.reply] : [])) : [];
+    return { tag: withStats("tag", entries.tag, replies, statMap), sequence: withStats("sequence", entries.sequence, replies, statMap) };
+  }, [panel, sheet, pool, entries, statMap]);
 
   const running = useMemo(
     () => runningSequence(sourceVisible(visibleByImageFilter, "", pinnedScriptId, SCRIPT_SOURCE), pinnedScriptId, activeScriptId),
@@ -369,7 +375,7 @@ export function TemplatePicker({
             <ScriptsPopover
               state={pop}
               dispatch={dispatch}
-              entries={entries}
+              entries={shownEntries}
               entry={entry}
               rows={rows}
               phone={sheet}

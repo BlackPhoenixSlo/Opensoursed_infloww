@@ -83,6 +83,7 @@ describe("the Composer's script source slot", () => {
     await act(async () => { fireEvent.keyDown(ta(), { key: "Enter" }); });
     await waitFor(() => expect(source.markSent).toHaveBeenCalledWith("SRC1", 1));
     expect(window.localStorage.getItem("chatterly:scriptCursor:acc:7")).toBeNull();
+    expect(onSend).toHaveBeenCalledWith({ text: "source line one" });
   });
 
   it("Skip goes to the source with the shown step and is disabled after loading", async () => {

@@ -330,6 +330,7 @@ export function Composer({
 
   function onRichChange(value: string) {
     const next = richFromEditor(value, editorPlain);
+    act({ type: "editText", to: next.text });
     setText(next.text);
     act({ type: "setRich", rich: next.rich });
     if (next.text !== slashClosedFor) setSlashClosedFor(null);
@@ -360,11 +361,11 @@ export function Composer({
   }
 
   function removeAttachment(id: number) {
-    act({ type: "removeAttachment", id });
+    act({ type: "removeAttachment", id, text });
   }
 
   function clearPpvRow() {
-    act({ type: "clearPpv" });
+    act({ type: "clearPpv", text });
     uploads.clear();
   }
 
@@ -615,6 +616,7 @@ export function Composer({
               ref={textareaRef}
               value={text}
               onChange={(e) => {
+                act({ type: "editText", to: e.target.value });
                 setText(e.target.value);
                 if (e.target.value !== slashClosedFor) setSlashClosedFor(null);
               }}
@@ -729,7 +731,7 @@ export function Composer({
                 byMedia={fanVaultQ.data?.by_media}
                 onRemove={removeAttachment}
                 gifs={pickedGifs}
-                onRemoveGif={(id) => act({ type: "removeGif", id })}
+                onRemoveGif={(id) => act({ type: "removeGif", id, text })}
               />
             </PpvRow>
           )}

@@ -60,6 +60,7 @@ function buildBody(input: SendInput, attached: VaultMedia[]): SendMessageBody {
     body.tagged_users = input.taggedUsers;
   }
   if (input.giphyId) body.giphy_id = input.giphyId;
+  if (input.savedReplyId != null) body.saved_reply_id = input.savedReplyId;
   return body;
 }
 

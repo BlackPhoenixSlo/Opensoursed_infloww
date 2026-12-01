@@ -18,25 +18,26 @@ GTKF = "/growth/get-to-know-fans"
 FULL = "/full-ai-chatter"
 RULES = "/ai-rules"
 
-_AUTOMATIONS = (*navs.extras("MY_AUTOMATIONS"), "Auto Mass", "Auto Post", "Auto Story", "Auto Funnel", "Gen-Info")
+_AUTOMATIONS = (*navs.extras("MY_AUTOMATIONS"), "Auto Mass", "Auto Post", "Auto Story", "Auto Funnel", "Gen-Info",
+                "Full AI Chat")
 MY_AUTOMATIONS = "My Automations: " + " / ".join(_AUTOMATIONS)
 GONE = ("My AI Chatter", "Auto-reply", "Get to know fans", "AI rules")
 SHADOW = "Live: replies to the fans on its Fans list on OnlyFans. Off: sends nothing."
-ENTRIES = ["Messages Pro", "Vault Pro", "Growth", "Share for Share", "My Automations", "Full AI Chat"]
+ENTRIES = ["Messages Pro", "Vault Pro", "Growth", "Share for Share", "My Automations"]
 
 C_ROLE = "PUT /admin/settings/roles (enforced, a role ticking Auto-reply of the opt-in pages) is stored and read back"
 C_APPLIED = ("chatter's GET /admin/settings/applied: opt_in is exactly Auto-reply; pages hold Auto-reply, "
              "Get to know fans and Full AI Chatter")
 C_PHONE_DRAWER = ("phone (390x844): the nav drawer's entries run Messages Pro, Vault Pro, Growth, Share for "
-                  "Share, My Automations, Full AI Chat (no Focus, no My AI Chatter, Auto-reply, Get to know fans or "
-                  "AI rules); Vault Pro is not in Growth")
+                  "Share, My Automations (no Focus, no top-level Full AI Chat, no My AI Chatter, Auto-reply, Get to "
+                  "know fans or AI rules); Vault Pro is not in Growth")
 C_ACCORDION = (f"phone: opening Growth, then My Automations ({len(_AUTOMATIONS)} pages) leaves only My Automations "
-               "open, Full AI Chat the link after it")
+               "open, Full AI Chat its last link")
 C_PHONE_PAGE = "phone: tapping Full AI Chat in the drawer closes it on /full-ai-chatter showing its Off / Live settings"
 C_RULES_POPUP = ("phone: Full AI Chat's header AI rules opens the diagram in a popup on /full-ai-chatter; "
                  "Close shuts it on the same page")
-C_DESKTOP = ("desktop (1440px): Auto-reply opened by URL renders with no sidebar entry current, My Automations "
-             "then Full AI Chat the last entries; /ai-rules lights Full AI Chat")
+C_DESKTOP = ("desktop (1440px): Auto-reply opened by URL renders with no sidebar entry current and My Automations, "
+             "the last entry, closed; opened, Full AI Chat is its last link; /ai-rules lights Full AI Chat")
 C_CHATTER = ("chatter (role ticks Auto-reply only): Auto-reply opens by URL; the sidebar shows no My AI Chatter, "
              "Auto-reply, Get to know fans, My Automations, Full AI Chat or AI rules")
 C_5XX = "no 5xx from the relay in any browser session"
@@ -147,7 +148,7 @@ async def run(ctx) -> None:
             then = _window(await page.evaluate(_OUTLINE, drawer))
             open_ = [t.strip() for t in await expanded.all_text_contents()]
             await ui.shot(ctx, page, "phone-accordion")
-            ctx.check(C_ACCORDION, first == ["Growth"] and then == [MY_AUTOMATIONS, "Full AI Chat"]
+            ctx.check(C_ACCORDION, first == ["Growth"] and then == [MY_AUTOMATIONS]
                       and open_ == ["My Automations"], first=first, then=then, open=open_)
             await full.tap()
             ok = True
@@ -186,11 +187,15 @@ async def run(ctx) -> None:
         async with ui.owner_browser(ctx, viewport=DESKTOP) as page:
             await page.goto(f"{ctx.app}{AUTO_REPLY}", wait_until="domcontentloaded")
             await page.locator("h1", has_text="Auto-reply").first.wait_for(timeout=90_000)
+            await page.locator("#app-sidebar nav[aria-label='Main'] button[aria-expanded]",
+                               has_text="My Automations").first.wait_for(timeout=30_000)
+            closed = _window(await page.evaluate(_OUTLINE, "#app-sidebar"))
+            current = await page.locator("#app-sidebar a[aria-current='page']").count()
+            await _expand(page, "#app-sidebar", ("My Automations",))
             await page.locator(f"#app-sidebar a[href='{FULL}']").scroll_into_view_if_needed()
             await page.wait_for_timeout(300)
             lines = await page.evaluate(_OUTLINE, "#app-sidebar") or []
             got = _window(lines)
-            current = await page.locator("#app-sidebar a[aria-current='page']").count()
             await ui.shot(ctx, page, "desktop-sidebar")
             await page.goto(f"{ctx.app}{RULES}", wait_until="domcontentloaded")
             lit = page.locator(f"#app-sidebar a[aria-current='page'][href='{FULL}']")
@@ -198,8 +203,9 @@ async def run(ctx) -> None:
                 await lit.wait_for(timeout=60_000)
             except Exception as e:  # noqa: BLE001
                 ctx.metric("ai_rules_lit_error", str(e)[:200])
-            ctx.check(C_DESKTOP, got == ["My Automations: ", "Full AI Chat"] and current == 0 and not _gone(lines)
-                      and await lit.count() == 1, got=got, current=current, gone=_gone(lines))
+            ctx.check(C_DESKTOP, closed == ["My Automations: "] and got == [MY_AUTOMATIONS] and current == 0
+                      and not _gone(lines) and await lit.count() == 1, closed=closed, got=got, current=current,
+                      gone=_gone(lines))
             statuses += page.slop["statuses"]
 
         async with ui.chatter_tab(ctx, http, ctx.app, viewport=DESKTOP) as page:
@@ -210,12 +216,21 @@ async def run(ctx) -> None:
             except Exception as e:  # noqa: BLE001
                 opened = False
                 ctx.metric("chatter_auto_reply_error", str(e)[:200])
+            drawn = True
+            try:
+                await page.locator("#app-sidebar nav[aria-label='Main'] a[href='/messages-pro']").wait_for(
+                    timeout=60_000)
+            except Exception as e:  # noqa: BLE001
+                drawn = False
+                ctx.metric("chatter_sidebar_error", str(e)[:200])
             await page.wait_for_timeout(1_000)
+            await _expand(page, "#app-sidebar", ("My Automations",))
             lines = await page.evaluate(_OUTLINE, "#app-sidebar") or []
+            links = await page.locator(f"#app-sidebar a[href='{FULL}'], #app-sidebar a[href='{RULES}']").count()
             await ui.shot(ctx, page, "chatter-auto-reply")
-            ctx.check(C_CHATTER, opened and not _gone(lines)
+            ctx.check(C_CHATTER, opened and drawn and links == 0 and not _gone(lines)
                       and not any(l.startswith("My Automations") or "Full AI Chat" in l for l in lines),
-                      lines=lines, opened=opened)
+                      lines=lines, opened=opened, drawn=drawn, full_ai_links=links)
             statuses += page.slop["statuses"]
         bad = [u for s, u in statuses if s >= 500 and "/api/of/" not in u]
         ctx.check(C_5XX, not bad, count=len(bad), sample=bad[:5])

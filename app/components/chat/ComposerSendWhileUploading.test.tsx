@@ -381,7 +381,27 @@ describe("Send while a file uploads", () => {
     await waitFor(() => expect(cursor()).toEqual({ scriptId: "s2", step: 4 }));
   });
 
-  async function sendFileWithTwoGifs() {
+  it("a Script send waiting on its files carries its saved_reply_id on the POST after the upload, and Retry resubmits it", async () => {
+    const user = userEvent.setup();
+    const pending = queueUploads();
+    renderChat();
+
+    await user.upload(fileInput(), png("a.png"));
+    await waitFor(() => expect(uploadFile).toHaveBeenCalledTimes(1));
+    act(() => api.current!.applyTemplate({ ...script("s1", 1, "step one"), replyId: 31 }));
+    await user.click(sendButton());
+    pending[0].reject(new Error("upstream 502: bad gateway"));
+    await screen.findByRole("button", { name: "failed — retry" });
+    expect(sends()).toHaveLength(0);
+
+    await user.click(screen.getByRole("button", { name: "failed — retry" }));
+    await waitFor(() => expect(uploadFile).toHaveBeenCalledTimes(2));
+    pending[1].resolve(ok(8));
+    await waitFor(() => expect(sends()).toHaveLength(1));
+    expect(sends()[0][1]).toMatchObject({ text: "step one", media_files: [8], saved_reply_id: 31 });
+  });
+
+  async function sendFileWithTwoGifs(replyId?: number) {
     routeRelay("/giphy/proxy/gifs/trending", () => ({
       data: [1, 2].map((n) => ({
         type: "gif", id: `gif-synthetic-${n}`, title: `Synthetic ${n}`,
@@ -395,6 +415,7 @@ describe("Send while a file uploads", () => {
 
     await user.upload(fileInput(), png("a.png"));
     await waitFor(() => expect(uploadFile).toHaveBeenCalledTimes(1));
+    if (replyId) act(() => api.current!.applyTemplate({ ...script("s1", 1, "step one"), replyId }));
     await user.click(screen.getByRole("button", { name: "GIF" }));
     await user.click(await screen.findByRole("button", { name: "Synthetic 1" }));
     await user.click(screen.getByRole("button", { name: "GIF" }));
@@ -430,6 +451,15 @@ describe("Send while a file uploads", () => {
     await waitFor(() => expect(sends()).toHaveLength(2));
     expect(sends()[0][1]).toMatchObject({ giphy_id: "gif-synthetic-1", media_files: [3] });
     expect(sends()[1][1]).toMatchObject({ text: "", giphy_id: "gif-synthetic-2", media_files: [] });
+  });
+
+  it("a multi-GIF Script send links only its first POST; the trailing GIF carries no saved_reply_id", async () => {
+    const { pending } = await sendFileWithTwoGifs(32);
+    pending[0].resolve(ok(3));
+    await waitFor(() => expect(sends()).toHaveLength(2));
+    expect(sends()[0][1]).toMatchObject({ text: "step one", giphy_id: "gif-synthetic-1", saved_reply_id: 32 });
+    expect(sends()[1][1]).toMatchObject({ giphy_id: "gif-synthetic-2" });
+    expect(sends()[1][1]).not.toHaveProperty("saved_reply_id");
   });
 });
 

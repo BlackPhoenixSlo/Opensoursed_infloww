@@ -21,8 +21,19 @@ describe("sameIntent", () => {
     ["schedule", { ...draft, scheduleOpen: true, scheduleAt: "2026-12-01T03:00" }, ctx, false],
     ["media", { ...draft, attached: [] }, ctx, false],
     ["upload", draft, { ...ctx, uploadIds: [] }, false],
+    ["another Option with the same text and send fields", { ...draft, replyId: 9 }, ctx, false],
   ])("%s", (_label, next, nextCtx, expected) => {
     expect(sameIntent(sendIntent(draft, ctx), sendIntent(next, nextCtx))).toBe(expected);
+  });
+
+  const at = "2026-12-01T03:00";
+  it.each<[string, ComposerDraft, ComposerDraft, boolean]>([
+    ["scheduled Options with different ids", { ...draft, replyId: 8, scheduleOpen: true, scheduleAt: at },
+      { ...draft, replyId: 9, scheduleOpen: true, scheduleAt: at }, true],
+    ["immediate Options with different ids", { ...draft, replyId: 8 }, { ...draft, replyId: 9 }, false],
+    ["immediate, same id", { ...draft, replyId: 8 }, { ...draft, replyId: 8 }, true],
+  ])("%s", (_label, a, b, expected) => {
+    expect(sameIntent(sendIntent(a, ctx), sendIntent(b, ctx))).toBe(expected);
   });
 });
 

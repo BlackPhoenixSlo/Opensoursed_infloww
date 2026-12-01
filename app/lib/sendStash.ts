@@ -12,6 +12,7 @@ export interface SendInput {
   replyToMessage?: OFMessage["replyToMessage"];
   taggedUsers?: number[];
   giphyId?: string;
+  savedReplyId?: number;
 }
 
 export interface StashedFile {

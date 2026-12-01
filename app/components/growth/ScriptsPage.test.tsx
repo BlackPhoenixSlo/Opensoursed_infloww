@@ -621,7 +621,7 @@ describe("controls with nothing behind them are Not wired", () => {
       const stats = within(row).getByRole("group", { name: "Stats" });
       expect(stats).not.toHaveAttribute("title", "not wired");
       expect(stats.querySelector(".lucide-send")).not.toBeNull();
-      expect(within(stats).getByLabelText("Sends: 0")).toHaveTextContent(/^0$/);
+      expect(within(stats).getByLabelText(/^Script sends/)).toHaveTextContent(/^0$/);
       expect(row).not.toHaveTextContent(/\$0\b|0%|—.*—|Sent \d/);
     }
   });
@@ -886,7 +886,7 @@ describe("tags and sequences are stored on the scripts", () => {
     await mountTagged();
     const side = sidebar("Tags");
     expect([...side.querySelectorAll("li > [role='button']")].map((b) => b.textContent)).toEqual([
-      "All scripts5 scripts", "Opener2 scripts", "VIP1 script", "Uncategorized3 scripts",
+      "All scripts5 scripts·—·—", "Opener2 scripts·—·—", "VIP1 script·—·—", "Uncategorized3 scripts·—·—",
     ]);
     for (const fixed of ["All scripts", "Uncategorized"]) {
       expect(within(side).queryByRole("button", { name: `${fixed} menu` })).toBeNull();
@@ -1214,8 +1214,8 @@ describe("an imported library", () => {
     expectInOrder([within(a).getByLabelText("Step 1"), within(a).getByText("S s1"), within(a).getByText("S text 1")]);
     expect(a.querySelector("[data-connector]")).not.toBeNull();
     expect(b.querySelector("[data-connector]")).toBeNull();
-    expect(within(within(a).getByRole("group", { name: "Stats" })).getByLabelText("Sends: 3")).toHaveTextContent(/^3$/);
-    expect(within(within(b).getByRole("group", { name: "Stats" })).getByLabelText("Sends: 0")).toHaveTextContent(/^0$/);
+    expect(within(within(a).getByRole("group", { name: "Stats" })).getByLabelText("Script sends 3")).toHaveTextContent(/^3$/);
+    expect(within(within(b).getByRole("group", { name: "Stats" })).getByLabelText(/^Script sends/)).toHaveTextContent(/^0$/);
     expect(within(a).queryByText(/Sent \d/)).toBeNull();
     expect(within(b).getByLabelText("Condition")).toHaveTextContent("If: if she asks");
     expect(within(b).getByLabelText("Condition")).toHaveAttribute("title", EXTRA_LABEL);
@@ -1736,5 +1736,124 @@ describe("Fill with content", () => {
     await screen.findByText("b hi text");
     await screen.findByRole("heading", { name: "New Sub" });
     expect(screen.queryByRole("status", { name: "Fill notice" })).toBeNull();
+  });
+});
+
+
+describe("Script stats", () => {
+  const STATS_A = "/admin/saved-replies/stats?account_id=acc-a";
+  const STATS = [
+    { id: 1, sends: 5, paid_sends: 4, buys: 3, revenue_cents: 77054 },
+    { id: 2, sends: 3, paid_sends: 0, buys: 0, revenue_cents: 0 },
+    { id: 3, sends: 2, paid_sends: 6, buys: 1, revenue_cents: 500 },
+  ];
+  const LIB = [...TAGGED, { id: 6, account_id: "acc-a", title: "fresh one", text: "brand new", price: 0, locked_text: false,
+    media: [], tags: ["Fresh"], sent_count: 4, updated_at: "2026-08-01T00:00:00" }];
+  const statCalls = () => get.mock.calls.filter(([p]) => String(p).startsWith("/admin/saved-replies/stats")).length;
+  async function mountStats(answer: () => Promise<unknown> = () => Promise.resolve({ stats: STATS })) {
+    const reads = get.getMockImplementation()!;
+    get.mockImplementation((path: string, ctx?: { accountId?: string }) =>
+      path === LIST_A ? Promise.resolve({ list: LIB }) : path === STATS_A ? answer() : reads(path, ctx));
+    renderWithProviders(<ScriptsPage />, ownerCache());
+    await screen.findByText("Hey there");
+  }
+  const card = (text: string) => within(rows().find((r) => r.textContent!.includes(text))!).getByRole("group", { name: "Stats" });
+  const figures = (box: HTMLElement) =>
+    ["Script sends", "Buys", "Script revenue"].map((l) => within(box).queryByLabelText(new RegExp(`^${l}`))?.textContent ?? null);
+  const entryRows = () => [...sidebar("Tags").querySelectorAll("li > [role='button']")].map((b) => b.textContent);
+
+  it("a card with a Paid send shows sends, Buys and revenue; one without shows sends only", async () => {
+    await mountStats();
+    await waitFor(() => expect(figures(card("Hey there"))).toEqual(["5", "3", "770.54"]));
+    expect(figures(card("Unlock this one"))).toEqual(["3", null, null]);
+    expect(figures(card("brand new"))).toEqual(["4", null, null]);
+    expect(within(card("Hey there")).getByLabelText(/^Script sends/)).toHaveAttribute("title", "Chat sends of this script");
+  });
+
+  it("Stats rows pool their Scripts, with — for a tag with no Paid send and real totals on the fixed rows", async () => {
+    await mountStats();
+    await waitFor(() => expect(entryRows()).toEqual([
+      "All scripts6 scripts·40.00%·$775.54",
+      "Fresh1 script·—·—",
+      "Opener2 scripts·40.00%·$775.54",
+      "VIP1 script·75.00%·$770.54",
+      "Uncategorized3 scripts·—·—",
+    ]));
+  });
+
+  it("Manage scripts and Search show the bought Script's three figures", async () => {
+    await mountStats();
+    await waitFor(() => expect(figures(card("Hey there"))).toEqual(["5", "3", "770.54"]));
+    fireEvent.click(screen.getByRole("button", { name: "Manage scripts" }));
+    expect(figures(card("Hey there"))).toEqual(["5", "3", "770.54"]);
+    fireEvent.click(screen.getByRole("button", { name: "Search" }));
+    fireEvent.change(screen.getByRole("searchbox", { name: "Search script names and text" }), { target: { value: "Hey" } });
+    expect(rows()).toHaveLength(1);
+    expect(figures(card("Hey there"))).toEqual(["5", "3", "770.54"]);
+  });
+
+  it("a /stats 403 leaves the Phase 1 look and no error text", async () => {
+    await mountStats(() => Promise.reject(new RelayError(403, { detail: "Your role does not allow Scripts" })));
+    await waitFor(() => expect(statCalls()).toBeGreaterThan(0));
+    await act(async () => {});
+    expect(figures(card("Hey there"))).toEqual(["0", null, null]);
+    expect(figures(card("brand new"))).toEqual(["4", null, null]);
+    expect(entryRows()).toEqual(["All scripts6 scripts", "Fresh1 script", "Opener2 scripts", "VIP1 script", "Uncategorized3 scripts"]);
+    expect(screen.queryByText(/allow Scripts|relay 403/)).toBeNull();
+  });
+
+  it("All creators makes no /stats request", async () => {
+    window.history.replaceState(null, "", "/growth/scripts?creator=acc-b");
+    roster.list = [ROSTER[0]];
+    const { rerender } = renderWithProviders(<ScriptsPage />, ownerCache());
+    await screen.findByText("Hey there");
+    pickAllCreators();
+    await waitFor(() => expect(screen.queryByRole("button", { name: "More" })).toBeNull());
+    const before = statCalls();
+    roster.list = ROSTER;
+    rerender(<ScriptsPage />);
+    await waitFor(() => expect(get.mock.calls.map(([p]) => p)).toContain(LIST_B));
+    expect(statCalls()).toBe(before);
+    expect(get.mock.calls.map(([p]) => p)).not.toContain("/admin/saved-replies/stats?account_id=acc-b");
+  });
+
+  it("a remount refetches /stats only once the last read is older than 60 s", async () => {
+    const reads = get.getMockImplementation()!;
+    get.mockImplementation((path: string, ctx?: { accountId?: string }) =>
+      path === STATS_A ? Promise.resolve({ stats: STATS }) : reads(path, ctx));
+    const cache = ownerCache();
+    const first = renderWithProviders(<ScriptsPage />, cache);
+    await waitFor(() => expect(statCalls()).toBe(1));
+    first.unmount();
+    const second = renderWithProviders(<ScriptsPage />, cache);
+    await screen.findByText("Hey there");
+    expect(statCalls()).toBe(1);
+    second.unmount();
+    cache.getQueryCache().find({ queryKey: ["saved-replies", "acc-a", "stats"] })!.setState({ dataUpdatedAt: Date.now() - 61_000 });
+    renderWithProviders(<ScriptsPage />, cache);
+    await waitFor(() => expect(statCalls()).toBe(2));
+  });
+
+  it("deleting a Script refetches /stats after the delete and the Stats rows stop counting it", async () => {
+    let gone = false;
+    del.mockImplementation(async () => { gone = true; return {}; });
+    const reads = get.getMockImplementation()!;
+    get.mockImplementation((path: string, ctx?: { accountId?: string }) =>
+      path === LIST_A ? Promise.resolve({ list: LIB.filter((r) => !gone || r.id !== 1) })
+        : path === STATS_A ? Promise.resolve({ stats: STATS.filter((r) => !gone || r.id !== 1) }) : reads(path, ctx));
+    renderWithProviders(<ScriptsPage />, ownerCache());
+    await screen.findByText("Hey there");
+    await waitFor(() => expect(statCalls()).toBe(1));
+    fireEvent.click(rowItem(rows().find((r) => r.textContent!.includes("Hey there"))!, "Delete script"));
+    await waitFor(() => expect(del).toHaveBeenCalledWith("/admin/saved-replies/1", { cellAccountId: "acc-a" }));
+    await waitFor(() => expect(statCalls()).toBe(2));
+    const statOrder = get.mock.invocationCallOrder.filter((_, i) => String(get.mock.calls[i][0]) === STATS_A);
+    expect(statOrder[1]).toBeGreaterThan(del.mock.invocationCallOrder[0]);
+    await waitFor(() => expect(entryRows()).toEqual([
+      "All scripts5 scripts·16.67%·$5.00",
+      "Fresh1 script·—·—",
+      "Opener1 script·16.67%·$5.00",
+      "Uncategorized3 scripts·—·—",
+    ]));
   });
 });

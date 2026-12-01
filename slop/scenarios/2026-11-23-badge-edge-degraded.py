@@ -7,7 +7,6 @@ import re
 import threading
 import time
 from collections import Counter
-from contextlib import ExitStack
 from pathlib import Path
 from urllib.parse import parse_qs
 
@@ -238,7 +237,8 @@ def known_at(calls: list[dict], frames: list[dict], aid: str, t_ready: float, t_
 
 
 def judge_restart(calls: list[dict], frames: list[dict], quiet: str, drawn: list[tuple[float, object]],
-                  t_ready: float, t_seeded: float, t_end: float, back: dict[str, float]) -> tuple:
+                  t_ready: float, t_seeded: float, t_end: float, back: dict[str, float],
+                  seedable: frozenset[str] = frozenset()) -> tuple:
     t_known = known_at(calls, frames, quiet, t_ready, t_end)
     grey_ok, grey = judge_grey({quiet: drawn}, {quiet: (t_seeded, t_known)})
     hi = min(t_ready + RESTART_WINDOW_S, t_end)
@@ -251,10 +251,11 @@ def judge_restart(calls: list[dict], frames: list[dict], quiet: str, drawn: list
     fast = {a: [round(y - x, 3) for x, y in zip(ts, ts[1:]) if y - x < POLL_S - POLL_TOL_S] for a, ts in by.items()}
     fast = {a: g for a, g in fast.items() if g}
     with_frame = {str(f["account"]) for f in frames if f["kind"] == "counter" and t_ready <= f["t"] <= hi}
-    storm_ok = len(reads) <= len(with_frame) and not fast
+    seeds = {r.account for r in reads} & seedable
+    storm_ok = len(reads) - len(seeds) <= len(with_frame) and not fast
     return storm_ok and grey_ok is not False, {
         "quiet_grey": grey_ok, "quiet": grey, "known_after_s": round(t_known - t_ready, 3),
-        "read_starts": len(reads), "creators_with_frame": len(with_frame),
+        "read_starts": len(reads), "seed_reads": len(seeds), "creators_with_frame": len(with_frame),
         "per_creator": dict(Counter(r.account for r in reads)),
         "socket_down_polls": dict(Counter(r.account for r in polls)), "fast_polls": fast}
 
@@ -312,9 +313,8 @@ async def run(ctx) -> None:
     tabs: list[BadgeTab] = []
     sessions = await open_ts(ctx, 1)
     try:
-        with ExitStack() as stack:
-            live_px, down_px = stack.enter_context(ProxyWire()), stack.enter_context(ProxyWire())
-            await _degraded(ctx, tier, fake, wire, truth, tabs, sessions[0], creators, seeds, r, live_px, down_px)
+        live_px, down_px = ctx.outlive(ProxyWire()), ctx.outlive(ProxyWire())
+        await _degraded(ctx, tier, fake, wire, truth, tabs, sessions[0], creators, seeds, r, live_px, down_px)
     finally:
         await asyncio.gather(*(t.stop() for t in tabs), return_exceptions=True)
         await asyncio.gather(*(s.close() for s in sessions), return_exceptions=True)
@@ -518,7 +518,8 @@ async def _degraded(ctx, tier: dict, fake, wire: BadgeWire, truth: Truth, tabs: 
                  and f["t"] >= back[str(f["account"])]]
     restart_calls = [c for c in calls if c["t0"] >= t_ready]
     verdict[GREY_AFTER_RESTART] = judge_restart(restart_calls, delivered, r["quiet"], drawn[r["quiet"]],
-                                                t_ready, t_seeded, t_end, back)
+                                                t_ready, t_seeded, t_end, back,
+                                                frozenset(back) - {*r["dead"], *r["proxy_down"]})
 
     ctx.metric("faults", {"t_otp": log["t_otp"] - t0, "dead_dropped": log.get("dead_dropped"),
                           "t_kill": log["t_kill"] - t0, "down_sends": log.get("down_sends"),

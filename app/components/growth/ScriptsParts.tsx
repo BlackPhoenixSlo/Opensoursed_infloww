@@ -5,8 +5,8 @@ import {
   useEffect, useLayoutEffect, useMemo, useRef, useState, type FocusEvent, type MouseEvent, type ReactNode, type RefObject,
 } from "react";
 import {
-  ArrowRight, AtSign, ChevronDown, ChevronRight, LayoutTemplate, List, ListFilter, MoreHorizontal, Plus, PlusSquare, Search,
-  Send, Share2, StickyNote, Tags, Workflow, type LucideIcon,
+  ArrowRight, AtSign, ChevronDown, ChevronRight, Coins, LayoutTemplate, List, ListFilter, MoreHorizontal, Percent, Plus,
+  PlusSquare, Search, Send, Share2, ShoppingBag, StickyNote, Tags, Workflow, type LucideIcon,
 } from "lucide-react";
 
 import { MediaStrip } from "@/components/settings/TemplateDraftEditor";
@@ -16,6 +16,7 @@ import { EmptyState, IfNativeSelect } from "@/components/ui/infloww";
 import {
   chipsOf, visibleEntries, type EntryKind, type SidebarItem, type SortOrder,
 } from "@/components/growth/scriptsPageState";
+import { fmtConv, fmtRevenue, showsSales, type ScriptStat } from "@/components/growth/scriptStats";
 import { useRenderCap } from "@/hooks/useRenderCap";
 import { fmtPrice } from "@/lib/format";
 import { EXTRA_LABEL } from "@/lib/openinflowwwwExtras";
@@ -192,7 +193,23 @@ export function EntryList({
                   items={entryItems(() => menu.onShare(i), () => menu.onRename(i), () => menu.onDelete(i), menu.lockOf(i))} />
               )}
             </div>
-            {statsRow && <div className="text-xs text-fg-dim">{i.count} {i.count === 1 ? "script" : "scripts"}</div>}
+            {statsRow && (
+              <div className="flex flex-wrap items-center gap-x-1.5 text-xs text-fg-dim">
+                <span>{i.count} {i.count === 1 ? "script" : "scripts"}</span>
+                {i.stats && (
+                  <>
+                    <span aria-hidden>·</span>
+                    <span aria-label={`Script conversion ${fmtConv(i.stats.convPct)}`} className="inline-flex items-center gap-0.5">
+                      <Percent size={11} aria-hidden />{fmtConv(i.stats.convPct)}
+                    </span>
+                    <span aria-hidden>·</span>
+                    <span aria-label={`Script revenue ${fmtRevenue(i.stats.revenueCents, { dollar: true })}`} className="inline-flex items-center gap-0.5">
+                      <Coins size={11} aria-hidden />{fmtRevenue(i.stats.revenueCents, { dollar: true })}
+                    </span>
+                  </>
+                )}
+              </div>
+            )}
           </div>
         </li>
       ))}
@@ -415,14 +432,26 @@ function ScriptChips({
   );
 }
 
-export function StatsBox({ sends }: { sends: number; buys?: number; revenueCents?: number }) {
+export function StatsBox({ stats }: { stats: ScriptStat }) {
   return (
     <div role="group" aria-label="Stats"
       className="inline-flex items-center gap-2 rounded border border-border px-2 py-0.5 text-xs text-fg-dim">
-      <span aria-label={`Sends: ${sends}`} title="Chat sends of this script" className="inline-flex items-center gap-1">
+      <span aria-label={`Script sends ${stats.sends}`} title="Chat sends of this script" className="inline-flex items-center gap-1">
         <Send size={12} aria-hidden className="text-warn" />
-        {sends}
+        {stats.sends}
       </span>
+      {showsSales(stats) && (
+        <>
+          <span aria-label={`Buys ${stats.buys}`} className="inline-flex items-center gap-1">
+            <ShoppingBag size={12} aria-hidden />
+            {stats.buys}
+          </span>
+          <span aria-label={`Script revenue ${fmtRevenue(stats.revenueCents, { dollar: false })}`} className="inline-flex items-center gap-1">
+            <Coins size={12} aria-hidden />
+            {fmtRevenue(stats.revenueCents, { dollar: false })}
+          </span>
+        </>
+      )}
     </div>
   );
 }
@@ -508,9 +537,11 @@ const onControl = (e: MouseEvent<HTMLElement>) =>
   e.target instanceof Element && e.target.closest("button, a, input, select, textarea, label, [role='menu']") != null;
 
 export function ScriptRow({
-  r, stepLabel, last, accountId, expanded, checked, onToggle, onEdit, onShare, onDelete, remove, onOpenChip, busy, lock,
+  r, stats, stepLabel, last, accountId, expanded, checked, onToggle, onEdit, onShare, onDelete, remove, onOpenChip, busy,
+  lock,
 }: {
   r: SavedReply;
+  stats: ScriptStat;
   stepLabel?: string;
   last?: boolean;
   accountId: string | null;
@@ -581,7 +612,7 @@ export function ScriptRow({
           connector={inSequence && !last && <StepConnector />}
           clampText={!open}
           showMedia
-          stats={<StatsBox sends={r.sent_count ?? 0} />}
+          stats={<StatsBox stats={stats} />}
           onToggleClamp={() => setOpen((o) => !o)}
           chips={(tagged > 0 || r.conditional) && (
             <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-fg-dim">

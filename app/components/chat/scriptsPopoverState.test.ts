@@ -197,8 +197,10 @@ describe("slashRows", () => {
     ]],
     ["Script: a keyword matches title, text and Sequence name", "step", "script",
       [[null, null, "second step"], [null, null, "first step"]]],
-    ["Script: the welcome template leads a match", "n", "script",
-      [[null, null, "hi new fan"], [null, null, "plain hello"], [null, null, "second step"], [null, null, "other run"]]],
+    ["Script: the welcome template leads a match", "e", "script", [
+      [null, null, "hi new fan"], [null, null, "plain hello"], [null, null, "other run"], [null, null, "second step"],
+      [null, null, "first step"],
+    ]],
     ['Sequence: "/" alone lists every Sequence in order with its steps', "", "sequence",
       [["Other", "01", "other run"], ["Seq", "01", "first step"], ["Seq", "02", "second step"]]],
     ["Sequence: a matching name lists its whole run, trimmed and any case", " SEQ ", "sequence",
@@ -228,6 +230,29 @@ describe("slashRows", () => {
   it("lists only what the source-script filter let through", () => {
     expect(shown("fm", "all", visible)).toEqual([]);
     expect(shown("fm", "script", sourceVisible(ITEMS, "fm", null, SOURCE)).map(([, , t]) => t)).toEqual(["fm line", "fm next"]);
+  });
+});
+
+describe("search ranking", () => {
+  const LIB = [
+    reply(11, "see the pics", { title: "Gym" }),
+    reply(12, "happy day", { title: "Birthday" }),
+    reply(13, "so kind", { title: "Tip thank-you" }),
+    reply(14, "x", { title: "Thanks" }),
+  ];
+  const ranked = ["Thanks", "Tip thank-you"];
+  const titles = (rows: readonly PopoverItem[]) => rows.map((i) => i.pick.title);
+
+  it.each<[string, string, string[]]>([
+    ["name prefix, then name word start; mid-word and text dropped", "th", ranked],
+    ["no name word start: name mid-word, then text", "ha", ["Tip thank-you", "Thanks", "Birthday"]],
+  ])("paneRows: %s", (_n, q, want) => {
+    expect(titles(paneRows(LIB, ALL, run([{ type: "q", q }])))).toEqual(want);
+  });
+
+  it("slashRows: same cut, the welcome template still first", () => {
+    const rows = slashRows([...LIB, { ...welcome, pick: { ...welcome.pick, text: "hi there" } }], [], "TH", "script");
+    expect(rows.map((r) => r.pick.title ?? r.pick.text)).toEqual(["hi there", ...ranked]);
   });
 });
 

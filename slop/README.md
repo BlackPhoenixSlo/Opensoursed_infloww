@@ -1081,8 +1081,8 @@ A flow with a `README.<flow>.md` lists its scenarios there (every one: `ls slop/
 - `2026-10-28-dashboard-load`: the owner opens the Dashboard on a phone ~190 ms from the
   host (production build behind `lib/wan.py`, OnlyFans on `lib/of_wire.py`): Total
   earnings paints from the saved snapshot before any answer and never waits on OF, the
-  session-less Creator reads no OF (Dashboard; its Per-model card, on Creator reports since
-  PR #374, says "Not connected" while live cards read OF); the Dashboard and Messages Pro paint their frame
+  session-less Creator reads no OF (Dashboard, Creator reports) and has no Per-model card
+  there (reports hide disconnected models) while live cards read OF); the Dashboard and Messages Pro paint their frame
   (skeleton) from the server's HTML before the app's first relay read; the page sweep opens
   every signed-in page with its relay reads held: placeholder bars, never blank, a spinner,
   "Loading…" or an empty state before the first data. Checks (incl. the saved-Total,
@@ -1331,7 +1331,8 @@ A flow with a `README.<flow>.md` lists its scenarios there (every one: `ls slop/
   routes while real ledger walks run (`/__slop/sweep-pacing/run` `tx_cycles`), FakeOF answering a 429 (`throttle`) and 500s (`fail`);
   then SIGTERM with a mass send held at OF and a restart. Checks: `counts_match_wire` (the file beside the DB equals FakeOF's `/api2/`
   calls per method, folded path, Creator, status class), `callers_labelled` (every driven call under its Caller kind:
-  `route:`, `walk:`, `auto:`, the WS pumps' `loop:ws-pump`, two composer list mass sends `route:POST /api/of/v2/messages/queue` and no roster page after them; zero `unlabelled`), `survives_restart`, `no_5xx`, p95 vs last green. Fault
+  `route:`, `walk:`, `auto:`, the WS pumps' `loop:ws-pump`, two composer list mass sends `route:POST /api/of/v2/messages/queue` and no roster page after them; zero `unlabelled`), `survives_restart`, `no_5xx` + p95 vs last green (Creators OF never 429'd), `gated_reads_paced` (the 429'd Creator's reads
+  go through the pacer's recovery: 2xx, or its 503 `upstream_status=timeout` refusal, nothing else, at least one 2xx). Fault
   `of-counter-drops-errors` (`lib/faults.py`). Details: the scenario's docstring.
 - `2026-11-12-mass-send-no-roster-reads` (`OF_WIRE`, volume): a list-audience mass send reads no OF roster (the
   Audience crawl is deleted; who received a send is assumed from its `audience_filter`): `--users` sends (`fans` +

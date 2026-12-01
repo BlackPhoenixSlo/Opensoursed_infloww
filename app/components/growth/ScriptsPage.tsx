@@ -25,7 +25,7 @@ import { useActiveAccounts } from "@/hooks/useAccounts";
 import { useRenderCap } from "@/hooks/useRenderCap";
 import {
   stalePlan, useDeleteSavedReplies, useDeleteSavedReply, useFillApply, useFillUndo, useRelabelSavedReplies,
-  NO_SEQUENCE_METAS, useSavedReplySequences, useScriptsOverview,
+  NO_SEQUENCE_METAS, useSavedReplySequences, useScriptStats, useScriptsOverview,
 } from "@/hooks/useSavedReplies";
 import { useChatterFolderAccess } from "@/hooks/useVaultMedia";
 import { EXTRA_LABEL } from "@/lib/openinflowwwwExtras";
@@ -36,6 +36,7 @@ import {
   type Modal, type NamePrompt, type SearchField, type SeqSortBy, type SortBy,
 } from "@/components/growth/scriptsPageState";
 import { ifConfirm } from "@/components/ui/ifConfirm";
+import { cardStats, withStats } from "@/components/growth/scriptStats";
 
 const ENTRY_SORTS: Record<EntryKind, Array<{ by: SeqSortBy; label: string; disabled?: boolean }>> = {
   tag: [{ by: "recent", label: "Recent" }, { by: "name", label: "Name" }, { by: "custom", label: "Custom", disabled: true }],
@@ -76,6 +77,7 @@ export default function ScriptsPage() {
   const [page, dispatch] = useReducer(scriptsPageReducer, INITIAL);
   const { view, checked, busy, error, modal, search, sort, allModels, fill } = page;
   usePageCreator(allModels ? null : accountId);
+  const statMap = useScriptStats(accountId, !allModels);
   const fillDispatch = (action: FillAction) => dispatch({ type: "fill", action });
   const [expanded, setExpanded] = useState(false);
   const namePrompt = modal?.kind === "name" ? modal.prompt : null;
@@ -103,6 +105,10 @@ export default function ScriptsPage() {
   const tagOrder = useMemo(() => entries.tag.map((i) => i.id), [entries]);
   const tagNames = useMemo(() => entries.tag.filter((i) => !i.fixed).map((i) => i.id), [entries]);
   const seqNames = useMemo(() => entries.sequence.map((i) => i.id), [entries]);
+  const shownEntries = useMemo(
+    () => ({ tag: withStats("tag", entries.tag, replies, statMap), sequence: withStats("sequence", entries.sequence, replies, statMap) }),
+    [entries, replies, statMap],
+  );
   const orderOf = (kind: EntryKind) => (kind === "tag" ? tagOrder : seqNames);
   const activeSeq = activeEntry(page.open.sequence, seqNames);
   const activeTag = activeEntry(page.open.tag, tagOrder) ?? ALL;
@@ -428,6 +434,7 @@ export default function ScriptsPage() {
           <ScriptRow
             key={r.id}
             r={r}
+            stats={cardStats(r, statMap)}
             stepLabel={stepLabel}
             last={i === rows.length - 1}
             accountId={accountId}
@@ -642,7 +649,7 @@ export default function ScriptsPage() {
           <div className="flex flex-1 min-h-0 flex-col md:flex-row">
             <Sidebar
               kind={sideKind}
-              items={entries[sideKind]}
+              items={shownEntries[sideKind]}
               selected={sideKind === "tag" ? activeTag : activeSeq}
               onSelect={(id) => dispatch({ type: "open", kind: sideKind, name: id })}
               menu={entryMenu(sideKind)}

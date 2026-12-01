@@ -27,7 +27,7 @@ from fastapi.responses import FileResponse, JSONResponse, Response, StreamingRes
 from starlette.middleware.gzip import DEFAULT_EXCLUDED_CONTENT_TYPES as _GZIP_SKIP
 from starlette.middleware.base import BaseHTTPMiddleware
 from starlette.middleware.gzip import GZipMiddleware
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, BeforeValidator, Field, field_validator
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
@@ -3196,6 +3196,10 @@ async def _sync_of_user_overlay(
 
 
 
+def _script_link_id(v: Any) -> int | None:
+    return v if type(v) is int and v > 0 else None
+
+
 class SendMessageBody(BaseModel):
     text: str = Field(..., max_length=MARKUP_MAX, description="Message body. Plain text or HTML. At most of_rich_text.MARKUP_MAX (422).")
     locked_text: bool = Field(False, description="Lock the text behind the PPV price.")
@@ -3219,6 +3223,7 @@ class SendMessageBody(BaseModel):
     )
     rf_guest: list[int] = Field(default_factory=list, description="Release-form guest ids (sent as `rfGuest`).")
     rf_partner: list[int] = Field(default_factory=list, description="Release-form link / document ids (sent as `rfPartner`).")
+    saved_reply_id: Annotated[int | None, BeforeValidator(_script_link_id)] = Field(None, description="The Script this send rode; stored as its Script link, never sent to OF.")
 
 
 # Re-sale guard: charging twice for one file is a refund + chargeback, which kills OF accounts (8 paid messages re-charged $456 for owned content). Rules live in ownership.resale_verdict.
@@ -3328,7 +3333,7 @@ async def send_message(
             result, replay = await asyncio.to_thread(
                 send_ops.dispatch, platform, account_id,
                 send_ops.op_id(platform, account_id, "composer", str(chat_id), anchor),
-                "composer", str(chat_id), send_ops.digest(body.model_dump()), send)
+                "composer", str(chat_id), send_ops.digest(body.model_dump(exclude={"saved_reply_id"})), send)
             if replay:
                 return send_ops.manual_json(result, explicit_reconciliation=True)
         else:
@@ -3338,13 +3343,14 @@ async def send_message(
         relay_hooks.fire_send_failed(account_id, int(chat_id), e)
         raise
 
-    await _record_fan_send(account_id, int(chat_id), result,
-                           employee_id=employee_id, price=body.price, before_send_at=before_send_at)
+    await _record_fan_send(account_id, int(chat_id), result, employee_id=employee_id, price=body.price,
+                           before_send_at=before_send_at, saved_reply_id=body.saved_reply_id)
     return result
 
 
 async def _record_fan_send(account_id: str, fan_id: int, result: Any, *,
-                           employee_id: int | None, price: float, before_send_at: int) -> None:
+                           employee_id: int | None, price: float, before_send_at: int,
+                           saved_reply_id: int | None) -> None:
     # A reply reads an unread chat: prior state peeked before the bust below, before an awaited write lets the WS echo drop it.
     read_flip.after_reply(account_id, fan_id, before_send_at)
     # Best-effort: the OF send already succeeded; never raise.
@@ -3361,6 +3367,7 @@ async def _record_fan_send(account_id: str, fan_id: int, result: Any, *,
                 body=str(result.get("text") or ""),
                 price_cents=_to_cents(price),
                 created_at=parse_iso(result.get("createdAt")) or datetime.utcnow(),
+                saved_reply_id=saved_reply_id,
             )
     except Exception:
         log.exception("attribution write failed (chat_id=%s)", fan_id)
