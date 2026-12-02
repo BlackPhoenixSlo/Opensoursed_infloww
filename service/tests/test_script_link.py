@@ -17,7 +17,7 @@ from sqlalchemy import delete, select, update  # noqa: E402
 import _send_kill_cell as kc  # noqa: E402
 import accounts  # noqa: E402
 import platforms  # noqa: E402
-import saved_replies_api  # noqa: E402
+import script_links  # noqa: E402
 import send_ops  # noqa: E402
 import server  # noqa: E402
 from attribution import write_outbound_attribution  # noqa: E402
@@ -116,10 +116,10 @@ class _NoReads:
 
 async def case_linkable_reply_id_reads_nothing_for_none_or_non_positive():
     for rid in (None, 0, -1):
-        assert await saved_replies_api.linkable_reply_id(_NoReads(), AID, rid) is None, rid
+        assert await script_links.linkable_reply_id(_NoReads(), AID, rid) is None, rid
     async with of_writer.immediate() as conn:
-        assert await saved_replies_api.linkable_reply_id(conn, AID, IDS["standalone"]) == IDS["standalone"]
-        assert await saved_replies_api.linkable_reply_id(conn, OTHER, IDS["standalone"]) is None
+        assert await script_links.linkable_reply_id(conn, AID, IDS["standalone"]) == IDS["standalone"]
+        assert await script_links.linkable_reply_id(conn, OTHER, IDS["standalone"]) is None
 
 
 async def case_a_bad_link_id_never_rejects_the_send_and_stores_null():
@@ -140,7 +140,7 @@ async def case_raising_link_check_costs_neither_the_send_nor_the_credit():
     async def broken(*_a, **_k):
         raise RuntimeError("script check down")
 
-    with kc.cells(on=False), patch.object(saved_replies_api, "linkable_reply_id", broken):
+    with kc.cells(on=False), patch.object(script_links, "linkable_reply_id", broken):
         status, body = await _post(kc.client(http), fan, saved_reply_id=IDS["option"])
     assert status == 200 and len(http.accepts) == 1, (status, body)
     assert _stored(AID, fan) == [(body["id"], 0, None, EMP)], _stored(AID, fan)
@@ -150,7 +150,7 @@ async def case_raising_link_check_costs_neither_the_send_nor_the_credit():
         s.add(Message(account_id=AID, fan_id=fan, message_id=fan, direction="out", sender_name="", body="hi",
                       media_ids="[]", media_count=0, price_cents=0, is_tip=False, is_unsent=False,
                       created_at=datetime(2026, 12, 1, 10)))
-    with patch.object(saved_replies_api, "linkable_reply_id", broken):
+    with patch.object(script_links, "linkable_reply_id", broken):
         await write_outbound_attribution(account_id=AID, fan_id=fan, message_id=fan, sent_by_employee_id=EMP,
                                          body="hi", price_cents=0, created_at=datetime(2026, 12, 1, 10),
                                          saved_reply_id=IDS["option"])

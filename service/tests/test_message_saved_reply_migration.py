@@ -67,7 +67,8 @@ def _assert_upgraded(path: Path) -> None:
 
 def case_single_head():
     script = ScriptDirectory.from_config(_cfg())
-    assert script.get_heads() == [REV], script.get_heads()
+    heads = script.get_heads()
+    assert len(heads) == 1 and REV in {r.revision for r in script.iterate_revisions(heads[0], PREV)}, heads
     assert script.get_revision(REV).down_revision == PREV
 
 

@@ -40,6 +40,7 @@ PREV_LOOKBACK = 40  # 57 volume scenarios / 3 per night = 19 nights
 SMOKE = {"all": ("2026-11-03-os-ping-push", "2026-10-23-inbox-unread-fan-burst"),
          "volume": ("2026-11-01-notifications-feed-volume",)}
 MAP_PER_NIGHT = 10  # the laptop is never free overnight; the map refreshes over nights
+MAP_NIGHT_EVERY = 3
 COV_RED = "RED (coverage)"
 GREEN, RED = ("OK", "FLAKY", COV_RED), ("FAIL",)
 INSTALL_TIMEOUT_S = 1200
@@ -67,6 +68,11 @@ def stale_entry(entry: dict, ages: dict[str, int | None]) -> bool:
 def map_pick(names: list[str], mapped: dict, ages: dict[str, int | None],
              k: int = MAP_PER_NIGHT, tried: dict[str, int] | None = None) -> tuple[list[str], int]:
     due = [n for n in names if n not in mapped or stale_entry(mapped[n], ages)]
+    return map_order(due, mapped, ages, tried)[:k], len(due)
+
+
+def map_order(names: list[str], mapped: dict, ages: dict[str, int | None],
+              tried: dict[str, int] | None = None) -> list[str]:
     tried = tried or {}
 
     def key(n: str):
@@ -75,7 +81,26 @@ def map_pick(names: list[str], mapped: dict, ages: dict[str, int | None],
             return (*t, 0, 0, n)
         a = ages.get(mapped[n].get("sha") or "")
         return (*t, 1, 0, n) if a is None else (*t, 2, -a, n)
-    return sorted(due, key=key)[:k], len(due)
+    return sorted(names, key=key)
+
+
+def is_map_night(day: int, smoke: bool, phases: list[str]) -> bool:
+    return not smoke and {"map", "all"} <= set(phases) and day % MAP_NIGHT_EVERY == 0
+
+
+def normal_night(day: int) -> int:
+    return day - day // MAP_NIGHT_EVERY
+
+
+def map_night_rule(n: int, due: int) -> str:
+    return (f"map night (every {MAP_NIGHT_EVERY} nights): all {n} scenarios under --map, the {due} unmapped + stale"
+            " first, no map budget; all phase rests")
+
+
+def map_night_order(names: list[str], mapped: dict, ages: dict[str, int | None],
+                    tried: dict[str, int] | None) -> tuple[list[str], int]:
+    due, n_due = map_pick(names, mapped, ages, len(names), tried)
+    return due + map_order([n for n in names if n not in set(due)], mapped, ages, tried), n_due
 
 
 NIGHTLY_TIERS = ("own", "flow")
@@ -110,13 +135,13 @@ def overdue(names: list[str], history: Sequence[tuple[str, list[dict]]], k: int 
     return [n for n in names if n not in ages]
 
 
-def cadence_note(n: int, history: list[tuple[str, list[dict]]], k: int = ALL_CADENCE - 1) -> str:
+def cadence_note(history: list[tuple[str, list[dict]]], k: int = ALL_CADENCE - 1) -> str:
     if len(history) >= k:
         d = history[k - 1][0]
         window = f"window since {d[:4]}-{d[4:6]}-{d[6:8]}"
     else:
         window = f"window not full: {len(history)} of {k} earlier finished nightlies on disk, no overdue yet"
-    return (f"map cycle >= {-(-n // MAP_PER_NIGHT)} nights; every scenario within {k + 1} finished nightlies"
+    return (f"map night every {MAP_NIGHT_EVERY} nights; every scenario within {k + 1} finished non-map nightlies"
             f" while each night has room for its front group ({window})")
 
 
@@ -267,28 +292,34 @@ def volume_carry(prev: dict | None, volume: list[str]) -> list[str]:
 def build_plan(paths: dict[str, Path], doc: dict, phases: list[str], smoke: bool, ages: dict[str, int | None],
                day: int = 0, *, prev: dict | None = None, picked: dict | None = None,
                fallback: str | None = None, tried: dict[str, int] | None = None,
-               vol_prev: dict | None = None,
+               vol_prev: dict | None = None, map_night: bool = False,
                history: list[tuple[str, list[dict]]]) -> tuple[dict[str, list[str]], str, dict]:
     names = list(paths)
     mapped = doc.get("scenarios", {})
-    to_map, due = map_pick(names, mapped, ages, tried=tried)
-    why = map_rule(ages, len(to_map), due)
+    if smoke or not map_night:
+        to_map, due = map_pick(names, mapped, ages, tried=tried)
+        why = map_rule(ages, len(to_map), due)
     if smoke:
         plan = {"all": [n for n in SMOKE["all"] if n in names],
                 "volume": [n for n in SMOKE["volume"] if n in names], "map": unmapped(names, mapped)}
         why = f"smoke: unmapped only (rule: {why})"
         notes = plan_notes("smoke set")
     else:
-        fallback = fallback or ("no previous nightly" if prev is None else "no pick" if picked is None else None)
-        late = overdue(names, history)
-        run, notes = all_plan(names, mapped, prev, picked, fallback, late, cadence_note(len(names), history),
-                              history=history, day=day)
         vol = [n for n in names if covmap.is_volume(paths[n])]
         today = volume_slice(vol, day)
         carry = [n for n in volume_carry(vol_prev, vol) if n not in today]
-        notes = {**notes, "volume_carry": carry}
-        plan = {"all": run, "volume": today + carry, "map": to_map}
-    return {p: plan[p] for p in PHASES if p in phases}, why, notes
+        if map_night:
+            order, due = map_night_order(names, mapped, ages, tried)
+            plan, why = {"volume": today + carry, "map": order}, map_night_rule(len(names), due)
+            notes = {**plan_notes(why, volume_carry=carry), "map_night": True}
+        else:
+            fallback = fallback or ("no previous nightly" if prev is None else "no pick" if picked is None else None)
+            late = overdue(names, history)
+            run, notes = all_plan(names, mapped, prev, picked, fallback, late, cadence_note(history),
+                                  history=history, day=normal_night(day))
+            notes = {**notes, "volume_carry": carry}
+            plan = {"all": run, "volume": today + carry, "map": to_map}
+    return {p: plan[p] for p in PHASES if p in phases and p in plan}, why, notes
 
 
 def verdict(code: int, checks: list[dict] | None, meta: dict | None, *, map_run: bool = False,
@@ -770,7 +801,8 @@ def _prev(out: Path, smoke: bool, phases: list[str]) -> tuple[str | None, list |
     return name, (rows if name else None)
 
 
-def _map_phase(night: Night, names: list[str], why: str, all_names: list[str]) -> tuple[list[dict], dict]:
+def _map_phase(night: Night, names: list[str], why: str, all_names: list[str],
+               budget: float | None = MAP_BUDGET_S) -> tuple[list[dict], dict]:
     t0 = time.monotonic()
     was_dirty = covmap.git("status", "--porcelain", "--", "slop/map.json").strip()
     before, rows, tried, map_error = {}, [], [], None
@@ -778,7 +810,7 @@ def _map_phase(night: Night, names: list[str], why: str, all_names: list[str]) -
         before = covmap.load_map()["scenarios"]
         for name in names:
             night.mark(phase="map", scenario=name)
-            if time.monotonic() - t0 < MAP_BUDGET_S:
+            if budget is None or time.monotonic() - t0 < budget:
                 tried.append(name)
                 rows.append(night.run("map", name))
                 if rows[-1].get("cut") in NOT_STARTED:
@@ -827,6 +859,7 @@ def sweep(night: Night, args, plan: dict, why: str, stamp: str, sha: str, all_na
     night.say(f"slop: nightly {stamp} @ {sha} -> {night.out.name}", (night.out / "plan.txt").read_text().rstrip())
     cores = os.cpu_count() or 1
     s = {"stamp": stamp, "sha": sha, "smoke": args.smoke, "phase_names": list(plan), "cores": cores,
+         "map_night": bool(notes.get("map_night")),
          "load_start": os.getloadavg()[0], "started": time.strftime("%Y-%m-%d %H:%M %Z"), "phases": {}, "rows": [],
          "all_plan": notes if "all" in plan and not args.smoke else None}
     night.mark(phase="app deps", total=sum(map(len, plan.values())))
@@ -841,7 +874,8 @@ def sweep(night: Night, args, plan: dict, why: str, stamp: str, sha: str, all_na
         if deps_err:
             rows = [deps_row(phase, n, deps_err) for n in names]
         elif phase == "map":
-            rows, s["map"] = _map_phase(night, names, why, all_names)
+            rows, s["map"] = _map_phase(night, names, why, all_names,
+                                        budget=None if notes.get("map_night") else MAP_BUDGET_S)
         else:
             rows = []
             for name in names:
@@ -990,14 +1024,17 @@ def main(argv: list[str], all_s: dict[str, Path]) -> int:
 
 def _plan(args, phases: list[str], paths: dict[str, Path], before: str | None = None) -> tuple[dict, str, str, dict]:
     doc = covmap.load_map()
-    prev = None if args.smoke else last_nightly(before)
+    day = datetime.date.today().toordinal()
+    map_night = is_map_night(day, args.smoke, phases)
+    need_all = "all" in phases and not args.smoke and not map_night
+    prev = last_nightly(before) if need_all else None
     vol_prev = last_nightly(before, "volume") if "volume" in phases and not args.smoke else None
-    picked, fallback = relevance(doc, prev) if "all" in phases and not args.smoke else (None, "not needed")
+    picked, fallback = relevance(doc, prev) if need_all else (None, "not needed")
     tried = map_attempts(before) if "map" in phases and not args.smoke else None
-    history = all_history(before) if "all" in phases and not args.smoke else []
-    plan, why, notes = build_plan(paths, doc, phases, args.smoke, covmap.map_ages(doc),
-                                  datetime.date.today().toordinal(), prev=prev, picked=picked, fallback=fallback,
-                                  tried=tried, vol_prev=vol_prev, history=history)
+    history = all_history(before) if need_all else []
+    plan, why, notes = build_plan(paths, doc, phases, args.smoke, covmap.map_ages(doc), day, prev=prev,
+                                  picked=picked, fallback=fallback, tried=tried, vol_prev=vol_prev,
+                                  map_night=map_night, history=history)
     return plan, why, covmap.git("rev-parse", "--short", "HEAD").strip(), notes
 
 

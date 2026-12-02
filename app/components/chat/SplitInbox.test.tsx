@@ -8,7 +8,13 @@ import { RelayError } from "@/lib/relay";
 import { renderWithProviders } from "@/test-utils";
 import { SplitInbox } from "./SplitInbox";
 
-const relayMock = vi.hoisted(() => ({ get: vi.fn(), patch: vi.fn() }));
+const relayMock = vi.hoisted(() => ({ get: vi.fn(), patch: vi.fn(), put: vi.fn() }));
+const mapMock = vi.hoisted(() => ({ loadCellMap: vi.fn() }));
+vi.mock("@/lib/cellMap", async (orig) => ({
+  ...(await orig<typeof import("@/lib/cellMap")>()),
+  loadCellMap: mapMock.loadCellMap,
+}));
+import { resetCellFlagForTests } from "@/lib/cellFlag";
 vi.mock("@/lib/relay", async (orig) => ({
   ...(await orig<typeof import("@/lib/relay")>()),
   relay: relayMock,
@@ -80,6 +86,43 @@ describe("SplitInbox", () => {
     });
   });
 
+  it.each([
+    ["not_owner", "Could not save for Fixture Creator Nine", "Default settings were skipped"],
+    ["split_inbox_stale_group", "Could not save for Fixture Creator Nine", "Default settings were skipped"],
+    ["default", "Could not save default settings", "HTTP 403"],
+  ])("keeps committed Creator writes visible when %s fails", async (error, failure, defaultOutcome) => {
+    const user = userEvent.setup();
+    const other = "100000009";
+    const meta = document.createElement("meta");
+    meta.name = "oi-cells";
+    document.head.append(meta);
+    resetCellFlagForTests();
+    try {
+      mapMock.loadCellMap.mockResolvedValue({
+        accounts: [{ account_id: ACCOUNT_ID, cell: "s02" }, { account_id: other, cell: "s03" }],
+      });
+      relayMock.get.mockResolvedValue({ config: STORED });
+      relayMock.patch.mockImplementation((_path, { account_ids: [id] }) => {
+        if (error !== "default" && id === other) {
+          return Promise.reject(new RelayError(409, { detail: { error } }, "Fixture request refused"));
+        }
+        return Promise.resolve({ configs: { [id]: STORED } });
+      });
+      relayMock.put.mockRejectedValue(new RelayError(403, null));
+      renderWithProviders(<SplitInbox scope="all" accountIds={[ACCOUNT_ID, other]} open onClose={() => {}} fans={FANS} />);
+      await user.selectOptions(await countSelect(), "2");
+      await user.click(screen.getByRole("button", { name: "Save" }));
+      const alert = await screen.findByRole("alert");
+      expect(alert).toHaveTextContent("Saved for Fixture Creator One");
+      expect(alert).toHaveTextContent(failure);
+      expect(alert).toHaveTextContent(defaultOutcome);
+      expect(relayMock.put).toHaveBeenCalledTimes(error === "default" ? 1 : 0);
+    } finally {
+      meta.remove();
+      resetCellFlagForTests();
+    }
+  });
+
   it("the count select offers exactly 1 to 9 and starts at the stored count", async () => {
     renderWithProviders(<Host />);
     const select = await countSelect();
@@ -135,7 +178,7 @@ describe("SplitInbox", () => {
     const user = userEvent.setup();
     rosterMock.rows = ROSTER;
     const conflict = "Split Inbox changed elsewhere: Inbox 3 no longer exists. Review the settings and save again.";
-    relayMock.patch.mockRejectedValueOnce(new RelayError(409, null, conflict)).mockResolvedValueOnce({ configs: {} });
+    relayMock.patch.mockRejectedValueOnce(new RelayError(409, { detail: conflict }, conflict)).mockResolvedValueOnce({ configs: {} });
     renderWithProviders(<Host />);
     await countSelect();
     const chatterB = () => within(screen.getByRole("region", { name: "Chatters" }))

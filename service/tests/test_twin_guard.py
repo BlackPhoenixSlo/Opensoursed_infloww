@@ -27,7 +27,8 @@ def _live_copy(root: Path, aid: str = AID, session_file: str = "latest.json") ->
     adir = root / "accounts" / aid
     adir.mkdir(parents=True)
     (adir / session_file).write_text(json.dumps({"session": "session_1.json", "ts": "1"}))
-    (adir / "session_1.json").write_text("{}")
+    if session_file == "latest.json":
+        (adir / "session_1.json").write_text("{}")
     (adir / "meta.json").write_text(json.dumps({"id": aid, "platform": "onlyfans"}))
     return adir
 
@@ -57,6 +58,16 @@ def case_server_refuses_a_copied_live_session_under_a_twin():
         r = _boot(root, "2026-12-01T06:02:00Z")
         assert r.returncode != 0 and "BOOTED" not in r.stdout, (r.returncode, r.stdout[-400:])
         assert f"onlyfans:{AID}" in r.stderr and "twin: refusing to start" in r.stderr, r.stderr[-800:]
+
+
+def case_server_refuses_pointerless_sessions():
+    with tempfile.TemporaryDirectory() as td:
+        root = Path(td)
+        adir = _live_copy(root)
+        (adir / "latest.json").unlink()
+        r = _boot(root, "-")
+        assert r.returncode != 0 and f"onlyfans:{AID}" in r.stderr, r.stderr[-800:]
+
 
 
 def case_server_boots_the_same_folder_with_env_unset():
@@ -89,6 +100,15 @@ def case_marker_must_name_this_folders_platform_and_string_id():
         e = _live_copy(root, "555")
         (e / "twin_capture.json").write_text("{not json")
         assert _copied(root) == ["onlyfans:111", "onlyfans:333", "onlyfans:444", "onlyfans:555"], _copied(root)
+
+
+def case_fansly_capture_does_not_cover_a_pointerless_onlyfans_session():
+    with tempfile.TemporaryDirectory() as td:
+        root = Path(td)
+        adir = _live_copy(root, FANSLY_AID, session_file="fansly_session.json")
+        _mark(adir, platform="fansly")
+        (adir / "session_1.json").write_text("{}")
+        assert _copied(root) == [f"onlyfans:{FANSLY_AID}"]
 
 
 def case_fansly_copy_and_legacy_root_session_are_refused():

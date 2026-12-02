@@ -85,7 +85,7 @@ async def case_new_echo_stores_and_updates_everything():
 
     row = await _row(fan, mid)
     assert row is not None and row.direction == "out" and row.body == "<p>on it</p>", row
-    assert row.sent_by_employee_id is None and row.automation_kind is None and row.raw_json
+    assert row.sent_by_employee_id is None and row.automation_kind is None and row.raw_json is None
     chat = await _chat(fan)
     assert (chat.last_message_id, chat.last_message_preview, chat.unread_count) == (mid, "on it", 0), chat
     win = relay_cache.peek("list_chats", _AID, extras)

@@ -175,7 +175,7 @@ export default function AccountsTable({ onLink, onAdd, children }: {
     staleTime: 60_000,
   });
 
-  const proxiesQ = useProxyList(false, true);
+  const proxiesQ = useProxyList({ displayOnly: true });
 
   const employeesQ = useQuery<{ employees: Employee[] }>({
     queryKey: ["employees", "active"],

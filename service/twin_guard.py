@@ -24,7 +24,9 @@ def copied_sessions(sessions_dir: Path, accounts_dir: Path) -> list[str]:
         return bad
     for adir in sorted(p for p in accounts_dir.iterdir() if p.is_dir()):
         for p in platforms.ALL:
-            if (adir / p.session_file).exists() and not _twin_capture(adir, p.key):
+            has_session = (adir / p.session_file).exists() or (
+                p is platforms.ONLYFANS and any(adir.glob("session_*.json")))
+            if has_session and not _twin_capture(adir, p.key):
                 bad.append(f"{p.key}:{adir.name}")
     return bad
 

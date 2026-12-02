@@ -9,6 +9,7 @@ log = logging.getLogger("of-relay.automation.registry")
 
 Automation = Callable[..., Awaitable[dict]]
 _REGISTRY: dict[str, Automation] = {}
+_REQUEUE_ON_REFUSAL: dict[str, bool] = {}
 
 # Retired kind -> live name; the one home for renames, delete an entry once prod rows are migrated
 LEGACY_KINDS: dict[str, str] = {
@@ -29,7 +30,7 @@ def kind_family(kind: str) -> tuple[str, ...]:
     return (live,) + legacy_names(live)
 
 
-def register(kind: str) -> Callable[[Automation], Automation]:
+def register(kind: str, *, requeue_on_refusal: bool = False) -> Callable[[Automation], Automation]:
     def deco(fn: Automation) -> Automation:
         prev = _REGISTRY.get(kind)
         if prev is not None and prev is not fn:
@@ -38,12 +39,17 @@ def register(kind: str) -> Callable[[Automation], Automation]:
                 kind, getattr(prev, "__name__", prev), getattr(fn, "__name__", fn),
             )
         _REGISTRY[kind] = fn
+        _REQUEUE_ON_REFUSAL[kind] = requeue_on_refusal
         return fn
     return deco
 
 
 def get_automation(kind: str) -> Automation | None:
     return _REGISTRY.get(canonical_kind(kind))
+
+
+def requeues_on_refusal(kind: str) -> bool:
+    return _REQUEUE_ON_REFUSAL.get(canonical_kind(kind), False)
 
 
 def registered_kinds() -> list[str]:

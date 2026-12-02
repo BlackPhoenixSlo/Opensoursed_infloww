@@ -24,6 +24,7 @@ export interface AppliedSettings {
     denied_cards?: string[];
   };
   flags: FeatureFlags;
+  vault?: { fresh_filter?: boolean };
   reports?: { creator_cols: string[] | null };
 }
 
@@ -64,6 +65,10 @@ export function useTranslationAllowed(accountId: string | null): boolean | undef
 
 export function useTranslateOnSend(accountId: string | null): boolean {
   return useQuery<AppliedSettings>(appliedQuery(usePrincipalId(), accountId)).data?.messaging?.translate_on_send === true;
+}
+
+export function useVaultFreshFilter(accountId: string | null): boolean {
+  return useQuery<AppliedSettings>({ ...appliedQuery(usePrincipalId(), accountId), placeholderData: undefined }).data?.vault?.fresh_filter === true;
 }
 
 export function useReportTimeZone(accountId: string | null): string | null {

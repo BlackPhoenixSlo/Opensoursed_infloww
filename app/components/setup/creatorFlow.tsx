@@ -259,7 +259,7 @@ export function useSaveAccountDetails(profiles: ReturnType<typeof useCreatorProf
 }
 
 
-export function useProxyList(fresh = false, displayOnly = false) {
+export function useProxyList({ fresh, displayOnly }: { fresh?: boolean; displayOnly?: boolean } = {}) {
   return useQuery<ProxyList>({
     queryKey: displayOnly && cellMode() ? ["proxies", "list", "display"] : ["proxies", "list"],
     queryFn: () => readProxies<ProxyList>({ exclude: displayOnly }),

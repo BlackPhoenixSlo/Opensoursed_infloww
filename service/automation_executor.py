@@ -31,7 +31,7 @@ import accounts as account_registry  # noqa: F401
 import platforms
 from automation_registry import (get_automation, canonical_kind,
                                  kind_family, load_automation_plugins,
-                                 failed_plugins)
+                                 failed_plugins, requeues_on_refusal)
 from automations import rhythm
 import account_health
 import account_page
@@ -625,17 +625,6 @@ async def run_once(
             run_id = await _open_run(account_id, kind)
             await _finalize_run(run_id, "skipped", {"reason": "writes_paused"}, None)
             return {**result, "run_id": run_id}
-        if send_ops.cells() and kind in send_ops.ANCHORLESS_EXECUTORS:
-            if payload is None and job_id is None:
-                claimed = await _claim_due_job(account_id, kind, fan=fan)
-                if claimed is not None:
-                    job_id, payload = claimed.id, run_decide.parse_payload(claimed.payload_json)
-            result = {"status": "skipped", "reason": "no_anchor"}
-            if job_id is None:
-                return result
-            run_id = await _open_run(account_id, kind)
-            await _finalize_run(run_id, "skipped", {"reason": "no_anchor"}, None, job_id=job_id)
-            return {**result, "run_id": run_id}
         rule_id: int | None = None
         if payload is None and job_id is None:
             claimed = await _claim_due_job(account_id, kind, fan=fan)
@@ -730,9 +719,10 @@ async def run_once(
             reason = send_ops.refusal_reason(e) if _CELLS or write.state == "none" else None
             retry_claim = (reason == "claim_failed" and kind in ("send_mass_message", "mass_premade")
                            and broadcast_gated(account_id))
-            if reason and not retry_claim and (write.state == "none" or reason == _CELL_HELD):
-                await _release_job(job_id, defer_s=run_decide.JOB_RETRY_BACKOFF_S
-                                   if _CELLS and reason in send_ops._FAN_REFUSALS else 0)
+            plugin_retry = _CELLS and requeues_on_refusal(kind)
+            if reason and not retry_claim and (write.state == "none" or reason == _CELL_HELD or plugin_retry):
+                defer = _CELLS and (plugin_retry or reason in send_ops._FAN_REFUSALS)
+                await _release_job(job_id, defer_s=run_decide.JOB_RETRY_BACKOFF_S if defer else 0)
                 await _finalize_run(run_id, "skipped", {"reason": reason}, None)
                 return {"status": "skipped", "reason": reason, "run_id": run_id, "job_id": job_id}
             err = repr(e)[:2000]

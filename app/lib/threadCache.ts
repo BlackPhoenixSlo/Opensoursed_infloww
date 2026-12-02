@@ -66,6 +66,7 @@ export function failMsg(prev: OFMessage[], tempId: number, failure?: SendFailure
           _failedMediaIds: failure?.refusedMediaIds,
           _failedUncertain: failure?.uncertain,
           _failedPaused: failure?.paused,
+          _failedUpdating: failure?.updating,
         }
       : m,
   );

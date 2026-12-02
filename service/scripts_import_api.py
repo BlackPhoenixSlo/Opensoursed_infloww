@@ -8,18 +8,19 @@ from typing import Annotated, Any, Literal
 from fastapi import APIRouter, Body, File, HTTPException, Query, UploadFile
 from fastapi.responses import Response
 from pydantic import BaseModel, Field
-from sqlalchemy import delete as sa_delete, func, select, text as sa_text
+from sqlalchemy import func, select
 
 from auth import assert_account_owned
 import cell_mode
 from automations import _reserved_scripts as reserved
 from db.engine import get_session
 from db.models import SavedReply, SavedReplySequence
+from db.of_writer import immediate_session
 from of_rich_text import of_text, plain_length
 import permissions
 from infloww_dump import parse_step, sequence_dates
-from saved_replies_api import (CONDITIONAL_MAX, IDS_MAX, IN_CHUNK, NOTES_MAX, TAG_MAX, sync_sequences, text_reason,
-                                unlink_script_links)
+from saved_replies_api import CONDITIONAL_MAX, IDS_MAX, NOTES_MAX, TAG_MAX, sync_sequences, text_reason
+from script_links import IN_CHUNK, delete_replies
 from xlsx_io import read_xlsx, write_xlsx
 
 router = APIRouter(prefix="/admin/saved-replies", tags=["scripts"])
@@ -276,6 +277,8 @@ async def copy_scripts(body: _CopyBody = Body(...)) -> dict[str, Any]:
     if not targets:
         raise HTTPException(status_code=422, detail="no target creators")
     carried = body.replies is not None
+    if (carried or "sequences" in body.model_fields_set) and not cell_mode.cells_on():
+        raise HTTPException(status_code=422, detail="carried replies and sequences require Cells")
     if carried and any(r.account_id not in from_ids for r in [*body.replies, *body.sequences]):
         raise HTTPException(status_code=422, detail="carried replies must come from from_account_ids")
     # Carried: the source Cell checked the actor on copy-source, and this Cell's actor ids hold only its own Creators.
@@ -285,8 +288,8 @@ async def copy_scripts(body: _CopyBody = Body(...)) -> dict[str, Any]:
         assert_account_owned(acc)
     async with get_session() as s:
         if carried:
-            sources = [r.model_dump() for r in body.replies]
-            metas = [m.model_dump() for m in body.sequences]
+            sources = [r.model_dump() for r in body.replies if not reserved.is_reserved_name(r.script_id or "")]
+            metas = [m.model_dump() for m in body.sequences if not reserved.is_reserved_name(m.name)]
         else:
             sources, metas = await _copy_sources(s, from_ids, body.ids)
         return await _land(s, targets, sources, metas)
@@ -497,9 +500,9 @@ async def _bulk_import(account_id: str, body: _BulkBody) -> dict[str, Any]:
                 failed.append({"kind": "tag_script", "tag": tag, "name": name, "reason": why})
                 continue
             tag_ready.append((tag, sc, name, text, notes))
-    async with get_session() as s:
-        if body.mode == "replace" and ready:
-            await s.execute(sa_text("BEGIN IMMEDIATE"))
+    session = immediate_session if body.mode == "replace" and ready else get_session
+    async with session() as s:
+        dry_run = await s.begin_nested() if body.dry_run else None
         have = set((await s.execute(select(SavedReply.script_id).where(
             SavedReply.account_id == account_id, SavedReply.script_id.is_not(None)).distinct())).scalars())
         metas = {m.name: m for m in (await s.execute(select(SavedReplySequence).where(
@@ -510,12 +513,7 @@ async def _bulk_import(account_id: str, body: _BulkBody) -> dict[str, Any]:
                 skipped_names.append(name)
                 continue
             if name in have:
-                mine = (SavedReply.account_id == account_id, SavedReply.script_id == name)
-                gone = list((await s.execute(select(SavedReply.id).where(*mine))).scalars())
-                await unlink_script_links(s, account_id, gone)
-                for at in range(0, len(gone), IN_CHUNK):
-                    steps["deleted"] += (await s.execute(sa_delete(SavedReply).where(
-                        *mine, SavedReply.id.in_(gone[at:at + IN_CHUNK])))).rowcount or 0
+                steps["deleted"] += await delete_replies(s, account_id, SavedReply.script_id == name)
                 seq["replaced"] += 1
             else:
                 seq["created"] += 1
@@ -562,9 +560,7 @@ async def _bulk_import(account_id: str, body: _BulkBody) -> dict[str, Any]:
             s.add(row)
             tagged["created"] += 1
         await sync_sequences(s, account_id)
-        if body.dry_run:
-            await s.rollback()
-        else:
-            await s.commit()
+        if dry_run is not None:
+            await dry_run.rollback()
     return {"dry_run": body.dry_run, "mode": body.mode, "sequences": seq, "steps": steps,
             "tag_scripts": tagged, "skipped": skipped_names, "failed": failed}

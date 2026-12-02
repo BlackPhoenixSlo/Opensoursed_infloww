@@ -623,12 +623,9 @@ async def upload_avatar(pid: str, request: Request) -> dict[str, Any]:
                            await _encode(request, images.AVATAR_SIDE))
 
 
-async def _vault_still(account_id: str, media_id: int) -> bytes:
-    import public_links
+async def vault_still_bytes(account_id: str, media_id: int) -> bytes:
     import vault_frames
     import vault_stills
-    if (remote := await public_links.vault_still(account_id, media_id)) is not None:
-        return remote
     async with get_session() as s:
         item = await s.get(VaultItem, (account_id, media_id))
     if item is not None and item.removed_at is not None:
@@ -661,7 +658,10 @@ async def _vault_image(owner: str, pid: str, request: Request, side: int) -> tup
     if not aid[0]:
         raise HTTPException(409, "Connect a Creator to pick from its vault.")
     await owner_context(aid[0], _OWNER_ONLY)
-    raw = await _vault_still(aid[0], mid)
+    import public_links
+    raw = await public_links.vault_still(aid[0], mid)
+    if raw is None:
+        raw = await vault_still_bytes(aid[0], mid)
     async with _ENCODE:
         try:
             return aid[0], mid, await asyncio.to_thread(images.encode, raw, side)

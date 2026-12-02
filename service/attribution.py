@@ -11,6 +11,7 @@ from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 
 import relay_cache
 import relay_hooks
+import script_links
 # Re-exported: other modules import _norm_body and _seconds_apart from here.
 from attribution_pair import (  # noqa: F401
     _DEFAULT_MANUAL_YIELD_S,
@@ -151,13 +152,12 @@ def mass_placeholder_message_id(mass_run_id: int) -> int:
 
 
 async def _stamp_script_link(conn, account_id: str, fan_id: int, message_id: int, reply_id: int | None) -> None:
-    if reply_id is None:
+    if script_links.positive_reply_id(reply_id) is None:
         return
     # Own savepoint: a fault in the link must not cost the row, the credit or the cooldown already written in this txn.
     await conn.execute(text("SAVEPOINT script_link"))
     try:
-        import saved_replies_api
-        link = await saved_replies_api.linkable_reply_id(conn, account_id, reply_id)
+        link = await script_links.linkable_reply_id(conn, account_id, reply_id)
         if link is not None:
             await conn.execute(update(Message).where(
                 Message.account_id == account_id, Message.fan_id == fan_id, Message.message_id == message_id,

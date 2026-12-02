@@ -166,19 +166,14 @@ async def _record_click(link_id: int, slug: str, request: Request, *, gate_ref: 
         log.warning("tracking click record failed slug=%s", slug, exc_info=True)
 
 
-async def _lookup(slug: str, account_id: str | None = None) -> tuple[int, str, bool]:
-    q = select(TrackingLink).where(TrackingLink.slug == slug)
-    if account_id is not None:
-        q = q.where(TrackingLink.account_id == account_id)
+async def _lookup(slug: str) -> TrackingLink | None:
     async with get_session() as s:
-        row = (await s.execute(q)).scalar_one_or_none()
-        if row is None:
-            raise HTTPException(404, "unknown link")
-        return row.id, row.target_url, bool(row.bot_check)
+        row = (await s.execute(select(TrackingLink).where(TrackingLink.slug == slug))).scalar_one_or_none()
+        return row
 
 
 @router.get("/t/{slug}")
-async def follow_tracking_link(slug: str, request: Request):
+async def follow_tracking_link(slug: str, request: Request, response: Response):
     """Record a click and 302 to the target. An unknown slug 404s; a known slug
     ALWAYS redirects — or, with bot_check on and Turnstile keys set, answers the
     check page (no click yet; POST /t/{slug}/verify counts it).
@@ -196,21 +191,20 @@ async def follow_tracking_link(slug: str, request: Request):
     This is the one URL a real fan touches — it goes in the creator's bio — so
     resolve the target, leave the session, and only then attempt the write.
     """
-    routed = await public_links.route(request, "slug", slug)
-    if isinstance(routed, Response):
-        return routed
-    link_id, target, gated = await _lookup(slug, routed)
-    keys = turnstile.keys()
-    if gated and keys:
-        try:
-            ref = click_classify.ref_family(request.headers.get("referer"))
-        except Exception as e:
-            log.warning("tracking gate referer classify failed slug=%s: %r", slug, e)
-            ref = ""
-        return _gate_page(keys[0], ref)
-    await _record_click(link_id, slug, request)
-    # 302 so the browser doesn't cache the hop: each click must re-record.
-    return RedirectResponse(url=target, status_code=302)
+    async def serve(link: TrackingLink) -> Response:
+        keys = turnstile.keys()
+        if link.bot_check and keys:
+            try:
+                ref = click_classify.ref_family(request.headers.get("referer"))
+            except Exception as e:
+                log.warning("tracking gate referer classify failed slug=%s: %r", slug, e)
+                ref = ""
+            return _gate_page(keys[0], ref)
+        await _record_click(link.id, slug, request)
+        # 302 so the browser doesn't cache the hop: each click must re-record.
+        return RedirectResponse(url=link.target_url, status_code=302)
+
+    return await public_links.resolve(request, "slug", slug, lambda: _lookup(slug), serve, response=response)
 
 
 class _VerifyBody(BaseModel):
@@ -219,7 +213,7 @@ class _VerifyBody(BaseModel):
 
 
 @router.post("/t/{slug}/verify")
-async def verify_tracking_link(slug: str, request: Request, body: _VerifyBody = Body(...)):
+async def verify_tracking_link(slug: str, request: Request, response: Response, body: _VerifyBody = Body(...)):
     """The gate page's widget callback: Cloudflare's siteverify on the token, then
     the click and the target. A link that is not gated (or keys unset) passes as
     its GET would. Fail → 403 (rejected) / 503 (Cloudflare unreachable): the page
@@ -229,20 +223,19 @@ async def verify_tracking_link(slug: str, request: Request, body: _VerifyBody = 
         log.info("tracking verify throttled slug=%s retry_after=%ss", slug, wait)
         return JSONResponse({"detail": "too many checks, retry shortly"}, status_code=429,
                             headers={"Cache-Control": "no-store", "Retry-After": str(wait)})
-    routed = await public_links.route(request, "slug", slug)
-    if isinstance(routed, Response):
-        return routed
-    link_id, target, gated = await _lookup(slug, routed)
-    gate = bool(gated and turnstile.keys())
-    if gate:
-        ip = str(client_addr.client_address(request)) if request.client else None
-        ok = await turnstile.check(body.token, ip)
-        if not ok:
-            log.info("tracking bot check failed slug=%s verdict=%s", slug, ok)
-            return JSONResponse({"detail": "bot check failed"}, status_code=503 if ok is None else 403,
-                                headers={"Cache-Control": "no-store"})
-    await _record_click(link_id, slug, request, gate_ref=body.ref if gate else None, verified=gate)
-    return JSONResponse({"url": target}, headers={"Cache-Control": "no-store"})
+    async def serve(link: TrackingLink) -> Response:
+        gate = bool(link.bot_check and turnstile.keys())
+        if gate:
+            ip = str(client_addr.client_address(request)) if request.client else None
+            ok = await turnstile.check(body.token, ip)
+            if not ok:
+                log.info("tracking bot check failed slug=%s verdict=%s", slug, ok)
+                return JSONResponse({"detail": "bot check failed"}, status_code=503 if ok is None else 403,
+                                    headers={"Cache-Control": "no-store"})
+        await _record_click(link.id, slug, request, gate_ref=body.ref if gate else None, verified=gate)
+        return JSONResponse({"url": link.target_url}, headers={"Cache-Control": "no-store"})
+
+    return await public_links.resolve(request, "slug", slug, lambda: _lookup(slug), serve, response=response)
 
 
 

@@ -755,6 +755,21 @@ done | keep G-2-restore
 Expect: `drill=ok` for every Cell, and the total inside the quiet hour (no spare Box, so this is the only proof a Cell comes back). A `FAILED` Cell: keep the aside data dir frozen and tell the AGENT; do not relocate (M-1).
 Leaves: `evidence/G-2-restore-*.txt`; `/var/lib/oi/<cell>.drill-ok` on box A. Only after every Cell is `ok` may the aside data dir be archived (not before).
 
+**G-3. Daily deploys roll the Cells (148).** (OWNER RUNS, 1 min, right after G-2)
+
+```sh
+. "$HOME/.config/openinfloww/release1/lib.sh"
+need_owner go
+"$PY" -c 'import sys, tomllib; m = tomllib.load(open(sys.argv[1], "rb")); sys.exit("legacy" in m or "agency" not in m)' "$MAP" || { echo "$MAP is not the final Cells map (wave 2); stop"; exit 1; }
+ln -sfn "$(cd "$(dirname "$MAP")" && pwd -P)/$(basename "$MAP")" "$R1/ae-live.toml"
+printf 'OI_FLEET_SECRETS=%s\nOI_WITNESS_DIR=%s\nOI_FLEET_KEY=%s\n' "$OI_FLEET_SECRETS" "$OI_WITNESS_DIR" "$K" > "$R1/ae-live.env"
+ssh -n "$BOX" 'mkdir -p /root/aso-test; [ -e /root/aso-test/LIVE-HOLD ] || printf "%s release-1 cut, hold 24 h (runbook G-3)\n" "$(date -u +%FT%TZ)" > /root/aso-test/LIVE-HOLD; cat /root/aso-test/LIVE-HOLD'
+"$PY" "$REPO/deploy/fleet/ae_mode.py" "$BOX" | keep G-3-ae-mode
+```
+
+Expect: the LIVE-HOLD line, then `AE: LIVE-HOLD …`. From now on deploy-all and ae-deploy ask `deploy/fleet/ae_mode.py` instead of skipping AE: for 24 h after the link (or while `/root/aso-test/LIVE-HOLD` exists) they report `AE: LIVE-HOLD` and skip AE; after that, `AE: cells $R1/ae-live.toml` and they push the leak-gated client sha S, then run `fleet.py --map $R1/ae-live.toml deploy --rolling --sha S` with the env in `$R1/ae-live.env` (secrets, witness dir, ssh key; no env file = `AE: skip`). That command re-pins the linked map (`sha` = S, `generation` + 1) before it rolls the Cells, Control last; a red health gate stops the roll, untouched Cells keep the old sha, no hand restarts. Keep `ae-live.toml` a symlink to this map (never a copy), so the map the runbook edits and the one deploys bump stay one file.
+Leaves: `$R1/ae-live.toml` → the final map; `$R1/ae-live.env`; `/root/aso-test/LIVE-HOLD` on box A. The owner removes the LIVE-HOLD file 24 h after F-2 once the G-1 WATCH check is green (`ssh "$BOX" rm /root/aso-test/LIVE-HOLD`); until then every deploy-all run reports `AE: LIVE-HOLD`.
+
 ## Later: relocate Cell 2 (78)
 
 **M-1. Cell 2 moves whole to a new slot on box A.** (OWNER RUNS at a quiet hour, ~5 min. Steps and pre-move checks are ticket 78's; not built yet)

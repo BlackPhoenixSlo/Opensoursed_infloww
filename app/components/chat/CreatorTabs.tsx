@@ -58,10 +58,7 @@ export function CreatorTabs() {
   const { warm, hoverThen, clearHover } = useCreatorWarmUp();
   const activeId = scope.kind === "model" ? scope.accountId : null;
   const stripRef = useRef<HTMLDivElement | null>(null);
-  const density = useStripDensity(
-    stripRef,
-    open.map((a) => `${a.id}:${JSON.stringify(circles[a.id])}${JSON.stringify(ambers[a.id])}`).join(),
-  );
+  const density = useStripDensity(stripRef);
 
   const tabRefs = useRef(new Map<string, HTMLButtonElement>());
   const addRef = useRef<HTMLButtonElement | null>(null);

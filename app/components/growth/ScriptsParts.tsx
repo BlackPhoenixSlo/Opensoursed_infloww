@@ -2,8 +2,10 @@
 
 
 import {
-  useEffect, useLayoutEffect, useMemo, useRef, useState, type FocusEvent, type MouseEvent, type ReactNode, type RefObject,
+  useLayoutEffect, useMemo, useRef, useState, type FocusEvent, type MouseEvent, type ReactNode, type RefObject,
 } from "react";
+import { useDeferredClick } from "@/hooks/useDeferredClick";
+import { filterByQuery, needleOf } from "@/lib/scriptSearch";
 import {
   ArrowRight, AtSign, ChevronDown, ChevronRight, Coins, LayoutTemplate, List, ListFilter, MoreHorizontal, Percent, Plus,
   PlusSquare, Search, Send, Share2, ShoppingBag, StickyNote, Tags, Workflow, type LucideIcon,
@@ -28,7 +30,11 @@ export const NOT_WIRED = "not wired";
 export const SELECT_CIRCLE =
   "appearance-none shrink-0 h-4 w-4 rounded-full border border-border cursor-pointer checked:border-accent checked:bg-[radial-gradient(white_0_3px,var(--color-accent)_3.5px)] disabled:cursor-not-allowed disabled:opacity-60";
 
-export const creatorName = (a: Pick<AccountMeta, "id" | "nickname" | "name">) => a.nickname || a.name || a.id;
+export const knownCreatorName = (account?: Pick<AccountMeta, "nickname" | "name">) =>
+  account?.nickname || account?.name || undefined;
+
+export const creatorName = (account: Pick<AccountMeta, "id" | "nickname" | "name">) =>
+  knownCreatorName(account) || account.id;
 
 const MENU_PANEL =
   "absolute z-20 mt-1 rounded-lg bg-[#1f1f1f] p-1 shadow-lg [html[data-theme=light]_&]:bg-white";
@@ -287,9 +293,13 @@ export function Sidebar({
   sort: ReactNode;
 }) {
   const [q, setQ] = useState<string | null>(null);
-  const needle = (q ?? "").trim().toLowerCase();
+  const needle = needleOf(q ?? "");
   const shown = useMemo(
-    () => (needle ? items.filter((i) => i.fixed || i.name.toLowerCase().includes(needle)) : items),
+    () => {
+      if (!needle) return items;
+      const matching = new Set(filterByQuery(items, needle, (i) => ({ names: [needleOf(i.name)] })));
+      return items.filter((i) => i.fixed || matching.has(i));
+    },
     [items, needle],
   );
   const { cap, more, sentinel } = useRenderCap(shown.length, `${kind}|${needle}`);
@@ -531,8 +541,6 @@ export function ScriptCard({
   );
 }
 
-const DOUBLE_CLICK_MS = 250;
-
 const onControl = (e: MouseEvent<HTMLElement>) =>
   e.target instanceof Element && e.target.closest("button, a, input, select, textarea, label, [role='menu']") != null;
 
@@ -559,24 +567,17 @@ export function ScriptRow({
   const media = r.media ?? [];
   const tagged = r.tagged_users?.length ?? 0;
   const [open, setOpen] = useState(expanded);
-  const [switchSeen, setSwitchSeen] = useState(expanded);
-  if (switchSeen !== expanded) {
-    setSwitchSeen(expanded);
-    setOpen(expanded);
-  }
-  const clickTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
-  useEffect(() => () => clearTimeout(clickTimer.current), []);
+  const { defer: deferClick, cancel: cancelClick } = useDeferredClick();
   const inSequence = stepLabel != null;
   const write = { disabled: busy || lock != null, title: lock ?? undefined };
   return (
     <li
       onClick={(e) => {
         if (e.detail > 1 || onControl(e) || window.getSelection()?.toString()) return;
-        clearTimeout(clickTimer.current);
-        clickTimer.current = setTimeout(onToggle, DOUBLE_CLICK_MS);
+        deferClick(onToggle);
       }}
       onDoubleClick={(e) => {
-        clearTimeout(clickTimer.current);
+        cancelClick();
         if (!write.disabled && !onControl(e)) onEdit();
       }}
       className={cn(

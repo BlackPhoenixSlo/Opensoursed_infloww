@@ -5,6 +5,7 @@ import { useEffect, useState } from "react";
 import type { OFMessage } from "@/lib/relay";
 import { clockTime } from "@/lib/format";
 import { MP } from "@/lib/messagesPro";
+import { useRelayUpdating } from "@/lib/relayUpdating";
 import { cn } from "@/lib/utils";
 
 function fmtTime(iso?: string): string {
@@ -107,27 +108,36 @@ export function BubbleStatusRow({ msg, side, scheduled, pending, failed, onRetry
       )}
       {failed && (
         <>
-          {msg._failedUncertain ? (
-            <span className="text-err">not confirmed</span>
-          ) : (
-            <button
-              type="button"
-              onClick={() => msg._tempId != null && onRetry(msg._tempId)}
-              className="text-err hover:underline"
-            >
-              {msg._failedPaused ? "Sending paused — retry" : "failed — retry"}
-            </button>
-          )}
-          {msg._failedReason && (
-            <span className="text-err/80" title={msg._failedReason}>
-              · {truncate(msg._failedReason, 80)}
-            </span>
-          )}
+          <FailedStatus msg={msg} onRetry={onRetry} />
           {onDiscard && <DiscardButton msg={msg} onDiscard={onDiscard} />}
           {/* The "remove N of M" count lives in the tile row, the only place that knows which ids it rendered (MediaStrip `refusedHere`). */}
         </>
       )}
     </div>
+  );
+}
+
+function FailedStatus({ msg, onRetry }: { msg: OFMessage; onRetry: (tempId: number) => void }) {
+  const updating = useRelayUpdating() && !!msg._failedUpdating;
+  return (
+    <>
+      {msg._failedUncertain ? (
+        <span className="text-err">not confirmed</span>
+      ) : (
+        <button
+          type="button"
+          onClick={() => msg._tempId != null && onRetry(msg._tempId)}
+          className="text-err hover:underline"
+        >
+          {updating ? "App updating — retry soon" : msg._failedPaused ? "Sending paused — retry" : "failed — retry"}
+        </button>
+      )}
+      {msg._failedReason && !updating && (
+        <span className="text-err/80" title={msg._failedReason}>
+          · {truncate(msg._failedReason, 80)}
+        </span>
+      )}
+    </>
   );
 }
 

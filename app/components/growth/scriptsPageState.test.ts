@@ -653,6 +653,11 @@ describe("searchIdle", () => {
 });
 
 describe("searchRows", () => {
+  it("counts an untitled Script's text lead as a name in All search", () => {
+    const lib = [sr(7, { title: null, text: "Hello there" }), sr(8, { title: "Hello world" })];
+    expect(searchRows(lib, "hello", "all").map(({ r }) => r.id)).toEqual([7, 8]);
+  });
+
   it.each<[string, string, SearchField, number[]]>([
     ["no text lists nothing", "", "all", []],
     ["blank text lists nothing", "   ", "name", []],
@@ -675,12 +680,13 @@ describe("searchRows", () => {
   it.each<[SearchField, string, number[]]>([
     ["all", "th", [14, 13]],
     ["name", "th", [14, 13]],
-    ["text", "th", [11]],
+    ["text", "th", [11, 12]],
+    ["tag", "ice", [11, 12]],
     ["all", "ha", [13, 14]],
   ])("%s %s: name prefix, then word start; mid-word and other fields only when no name word start", (field, q, want) => {
     const lib = [
-      sr(11, { title: "Gym", text: "see the pics" }),
-      sr(12, { title: "Birthday", text: "x" }),
+      sr(11, { title: "Gym", text: "see the pics", tags: ["ice"] }),
+      sr(12, { title: "Birthday", text: "bathroom", tags: ["nice"] }),
       sr(13, { title: "Tip thank-you", text: "x" }),
       sr(14, { title: "Thanks", text: "x" }),
       sr(15, { title: "Late", text: "x", notes: "these" }),

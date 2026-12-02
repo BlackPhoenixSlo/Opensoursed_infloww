@@ -138,14 +138,14 @@ describe("composerDraft", () => {
       const claim = media(-1, { _claim: { processId: "p" }, _localPreview: "blob:c" });
       const up = media(3, { _localPreview: "blob:3", files: { thumb: { url: "mine" } } as VaultMedia["files"] });
       const s = run(draft({ attached: [media(1), up, claim], price: "4" }), {
-        type: "pickVault", picked: [media(2), media(3, { files: null })],
+        type: "pickVault", text: "", picked: [media(2), media(3, { files: null })],
       });
       expect(s.attached).toEqual([media(2), up, claim]);
       expect(s.price).toBe("4");
     });
     it("prices the bundle at its highest suggested price and opens the PPV row", () => {
       const priced = (id: number, cents: number | null) => media(id, { _ai: { suggested_price_cents: cents } });
-      const s = run(draft({ price: "50" }), { type: "pickVault", picked: [priced(1, 799), priced(2, 1299), priced(3, null)] });
+      const s = run(draft({ price: "50" }), { type: "pickVault", text: "", picked: [priced(1, 799), priced(2, 1299), priced(3, null)] });
       expect(s).toMatchObject({ price: "12.99", priceOpen: true });
     });
   });
@@ -262,6 +262,9 @@ describe("buildSendArgs: the Script link (savedReplyId)", () => {
       { type: "removeAttachment", id: 1, text: "Hey babe!" }), {}, 9],
     ["clear the text, then clear the PPV row, then type", run(picked({ replyId: 9, price: 12, media: [media(1)] }),
       { type: "editText", to: "" }, { type: "clearPpv", text: "" }, { type: "editText", to: "new" }), {}, undefined],
+    ["emptying the Vault selection after clearing the text unlinks the pick",
+      run(picked({ replyId: 9, media: [media(1)] }), { type: "editText", to: "" },
+        { type: "pickVault", text: "", picked: [] }, { type: "editText", to: "new words" }), {}, undefined],
     ["a cleared pick that keeps its GIF", run(picked({ replyId: 12, gifId: "g1" }), { type: "editText", to: "" }), {}, 12],
     ["a GIF-only Script: remove the GIF, then type", run(picked({ replyId: 12, text: "", gifId: "g1" }),
       { type: "removeGif", id: "g1", text: "" }, { type: "editText", to: "unrelated" }), {}, undefined],

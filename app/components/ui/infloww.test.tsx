@@ -870,18 +870,15 @@ describe("IfCreatorSelect + useCreatorParam", () => {
   });
 
   const THREE: AccountMeta[] = [...ACCOUNTS, { ...ACCOUNTS[0], id: "acc3", nickname: "Cleo" }];
-  it.each<{ counts?: Record<string, number>; lines: (string | null)[] }>([
-    { counts: { acc1: 0, acc2: 1, acc3: 7 }, lines: ["0 scripts", "1 script", "7 scripts"] },
-    { counts: { acc1: 2, acc3: 1 }, lines: ["2 scripts", null, "1 script"] },
-    { counts: undefined, lines: [null, null, null] },
-  ])("counts $counts give each menu row its line, never the trigger", async ({ counts, lines }) => {
-    renderWithProviders(<IfCreatorSelect accounts={THREE} value="acc1" onChange={() => {}} counts={counts} />);
+  it("shows custom detail text in the menu only", async () => {
+    renderWithProviders(<IfCreatorSelect accounts={THREE} value="acc1" onChange={() => {}}
+      details={{ acc1: "On duty", acc3: "Available now" }} />);
     const trigger = screen.getByRole("combobox", { name: "Creator" });
-    expect(trigger).not.toHaveTextContent(/script/);
     await userEvent.click(trigger);
     const opts = within(screen.getByRole("listbox", { name: "Creator" })).getAllByRole("option");
-    expect(opts.map((o) => o.textContent?.match(/\d+ scripts?$/)?.[0] ?? null)).toEqual(lines);
-    expect(trigger).not.toHaveTextContent(/script/);
+    expect(opts[0]).toHaveTextContent("On duty");
+    expect(opts[2]).toHaveTextContent("Available now");
+    expect(trigger).not.toHaveTextContent("On duty");
   });
 
   it("keeps the active option scrolled into view on open and on arrow moves", async () => {

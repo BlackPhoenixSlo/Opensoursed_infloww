@@ -364,7 +364,8 @@ def _counter(t, account):
     ([(0, 4), (100.5, "grey")], [_unread(105, account=B), _unread(170, account=B)], [_counter(108, B)], True),
 ])
 def test_grey_after_restart(drawn, calls, frames, ok):
-    got, detail = degraded.judge_restart(calls, frames, A, drawn, 100.0, 101.0, 160.0, {A: 100.2, B: 100.3})
+    got, detail = degraded.judge_restart(calls, frames, A, drawn, 100.0, 101.0, 160.0, {A: 100.2, B: 100.3},
+                                         frozenset())
     assert got is ok, detail
 
 
@@ -375,7 +376,8 @@ def test_grey_after_restart(drawn, calls, frames, ok):
     ([_unread(t, account=B) for t in (115, 117, 119)], {}, False),
 ])
 def test_restart_socket_down_polls_are_no_storm(calls, back, ok):
-    got, detail = degraded.judge_restart(calls, [], A, [(0, 4), (100.5, "grey")], 100.0, 101.0, 160.0, back)
+    got, detail = degraded.judge_restart(calls, [], A, [(0, 4), (100.5, "grey")], 100.0, 101.0, 160.0, back,
+                                         frozenset())
     assert got is ok, detail
 
 
@@ -385,6 +387,10 @@ def test_restart_socket_down_polls_are_no_storm(calls, back, ok):
     ([_unread(105, account=B), _unread(125, account=B)], [], frozenset({B}), False),
     ([_unread(105, account=B), _unread(125, account=B)], [_counter(120, B)], frozenset({B}), True),
     ([_unread(t, account=B) for t in (105, 125, 145)], [_counter(120, B)], frozenset({B}), False),
+    pytest.param(
+        [_unread(t) for t in (105, 125, 145)], [_counter(108, B), _counter(109, "3")],
+        frozenset({A}), False, id="mixed-creator-storm",
+    ),
 ])
 def test_restart_allows_one_seed_read_per_creator(calls, frames, seedable, ok):
     got, detail = degraded.judge_restart(calls, frames, A, [(0, 4), (100.5, "grey")], 100.0, 101.0, 160.0,

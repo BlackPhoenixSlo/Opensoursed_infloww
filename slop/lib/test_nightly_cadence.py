@@ -2,12 +2,13 @@ from __future__ import annotations
 
 import argparse
 import json
+from types import SimpleNamespace
 
 import pytest
 
 from slop.lib import nightly as nt
 from slop.lib import nightly_report as nr
-from slop.lib.test_nightly import DOC, NAMES, R, _map_night, _prev_night, _row
+from slop.lib.test_nightly import DOC, MIXED, NAMES, R, _local_sweep, _map_night, _prev_night, _row
 
 
 def _nightlies(root, specs):
@@ -199,17 +200,17 @@ def test_overdue_skips_smoke_nightlies_through_the_reader(tmp_path, monkeypatch)
     assert nt.overdue(OD_NAMES, nt.all_history(), 6) == OD_NAMES
 
 
-@pytest.mark.parametrize("n,nights,want", [
-    (102, 7, "map cycle >= 11 nights; every scenario within 7 finished nightlies while each night has room for its "
-             "front group (window since 2026-11-25)"),
-    (100, 6, "map cycle >= 10 nights; every scenario within 7 finished nightlies while each night has room for its "
-             "front group (window since 2026-11-25)"),
-    (8, 3, "map cycle >= 1 nights; every scenario within 7 finished nightlies while each night has room for its "
-           "front group (window not full: 3 of 6 earlier "
-           "finished nightlies on disk, no overdue yet)"),
+CAD = "map night every 3 nights; every scenario within 7 finished non-map nightlies"
+
+
+@pytest.mark.parametrize("nights,want", [
+    (7, f"{CAD} while each night has room for its front group (window since 2026-11-25)"),
+    (6, f"{CAD} while each night has room for its front group (window since 2026-11-25)"),
+    (3, f"{CAD} while each night has room for its front group (window not full: 3 of 6 earlier "
+        "finished nightlies on disk, no overdue yet)"),
 ])
-def test_cadence_note_names_the_window_oldest_date(n, nights, want):
-    assert nt.cadence_note(n, _hist(*[[]] * nights)) == want
+def test_cadence_note_names_the_window_oldest_date(nights, want):
+    assert nt.cadence_note(_hist(*[[]] * nights)) == want
 
 
 ORDER_PREV = {"name": "N", "sha": "s", "rows": [_row("all", "b", "SKIP", cut=nt.CUT_NOT_RUN),
@@ -279,7 +280,7 @@ def test_build_plan_runs_overdue_first_and_states_cadence(picked, fallback, want
     plan, _why, notes = nt.build_plan(paths, DOC, ["all"], False, {"x": 3}, prev=prev, picked=picked,
                                       fallback=fallback, history=history)
     assert plan["all"] == want_all
-    assert notes["line"].endswith("; map cycle >= 1 nights; every scenario within 7 finished nightlies while each "
+    assert notes["line"].endswith(f"; {CAD} while each "
                                   "night has room for its front group (window since 2026-11-25)")
     assert notes["why"]["c-vol"] == ["overdue"] and notes["why"]["d-new"][-2:] == ["unmapped", "overdue"]
     assert ("overdue 2)" in notes["line"]) == (picked is not None)
@@ -325,3 +326,123 @@ def test_plan_reads_history_for_overdue_never_for_smoke(tmp_path, monkeypatch):
     monkeypatch.setattr(nt, "all_history", boom)
     plan, _why, _sha, notes = nt._plan(argparse.Namespace(smoke=True), ["all"], paths)
     assert notes["line"] == "smoke set"
+
+
+@pytest.mark.parametrize("day,smoke,phases,want", [
+    (9, False, ["volume", "map", "all"], True),
+    (3, False, ["map", "all"], True),
+    (3, False, ["map"], False),
+    (3, False, ["volume", "map"], False),
+    (10, False, ["volume", "map", "all"], False),
+    (11, False, ["volume", "map", "all"], False),
+    (9, True, ["volume", "map", "all"], False),
+    (9, False, ["volume", "all"], False),
+])
+def test_is_map_night(day, smoke, phases, want):
+    assert nt.is_map_night(day, smoke, phases) is want
+
+
+MAP_NIGHT_ORDER = ["d-new", "2026-11-03-os-ping-push", "b-vol", "2026-11-01-notifications-feed-volume", "c-vol", "a-ui"]
+
+
+@pytest.mark.parametrize("map_night,phases,want", [
+    (True, ["volume", "map", "all"], {"volume": ["2026-11-01-notifications-feed-volume", "2026-11-03-os-ping-push",
+                                                 "b-vol"], "map": MAP_NIGHT_ORDER}),
+    (True, ["map", "all"], {"map": MAP_NIGHT_ORDER}),
+    (False, ["volume", "map", "all"], {"volume": ["2026-11-01-notifications-feed-volume", "2026-11-03-os-ping-push",
+                                                  "b-vol"], "map": ["d-new", "2026-11-03-os-ping-push", "b-vol"],
+                                       "all": NAMES}),
+])
+def test_build_plan_map_night_maps_every_scenario_and_rests_all(map_night, phases, want, monkeypatch):
+    monkeypatch.setattr(nt.covmap, "is_volume", lambda p: p.stem in
+                        {"b-vol", "c-vol", "2026-11-03-os-ping-push", "2026-11-01-notifications-feed-volume"})
+    paths = {n: nt.SLOP / "scenarios" / f"{n}.py" for n in NAMES}
+    plan, why, notes = nt.build_plan(paths, MIXED, phases, False, {"x": 3, "y": 300}, tried={"a-ui": 0, "b-vol": 0},
+                                     map_night=map_night, history=[])
+    assert plan == want and list(plan) == list(want)
+    assert why.startswith("map night") == map_night == bool(notes.get("map_night"))
+    if map_night:
+        assert why == ("map night (every 3 nights): all 6 scenarios under --map, the 3 unmapped + stale first,"
+                       " no map budget; all phase rests")
+        txt = nr._plan_text("S", "abc", False, plan, why, notes)
+        assert f"map (6): {why}; only the 8 h limit stops it" in txt and "budget 3600" not in txt
+
+
+def test_plan_on_map_night_skips_all_inputs(monkeypatch):
+    monkeypatch.setattr(nt, "is_map_night", lambda day, smoke, phases: True)
+    monkeypatch.setattr(nt.covmap, "is_volume", lambda p: False)
+    monkeypatch.setattr(nt.covmap, "load_map", lambda: DOC)
+    monkeypatch.setattr(nt.covmap, "map_ages", lambda doc: {"x": 3})
+    monkeypatch.setattr(nt.covmap, "git", lambda *a: "abc\n")
+    monkeypatch.setattr(nt, "map_attempts", lambda before: {})
+
+    def boom(*_a, **_k):
+        raise AssertionError("map night read all inputs")
+    for f in ("relevance", "all_history", "last_nightly"):
+        monkeypatch.setattr(nt, f, boom)
+    paths = {n: nt.SLOP / "scenarios" / f"{n}.py" for n in NAMES}
+    plan, why, _sha, notes = nt._plan(argparse.Namespace(smoke=False), ["map", "all"], paths)
+    assert list(plan) == ["map"] and sorted(plan["map"]) == sorted(NAMES) and notes["map_night"]
+
+
+@pytest.mark.parametrize("phases,map_night", [
+    (["volume", "map", "all"], True),
+    (["map", "all"], True),
+    (["map"], False),
+    (["volume", "map"], False),
+])
+def test_plan_map_night_needs_the_all_phase(phases, map_night, monkeypatch):
+    day = SimpleNamespace(toordinal=lambda: 739002)
+    monkeypatch.setattr(nt, "datetime", SimpleNamespace(date=SimpleNamespace(today=lambda: day)))
+    monkeypatch.setattr(nt.covmap, "is_volume", lambda p: False)
+    monkeypatch.setattr(nt.covmap, "load_map", lambda: MIXED)
+    monkeypatch.setattr(nt.covmap, "map_ages", lambda doc: {"x": 3, "y": 300})
+    monkeypatch.setattr(nt.covmap, "git", lambda *a: "abc\n")
+    monkeypatch.setattr(nt, "map_attempts", lambda before: {"a-ui": 0, "b-vol": 0})
+    monkeypatch.setattr(nt, "last_nightly", lambda before, phase="all": None)
+    monkeypatch.setattr(nt, "relevance", lambda doc, prev: ({}, None))
+    monkeypatch.setattr(nt, "all_history", lambda before: [])
+    paths = {n: nt.SLOP / "scenarios" / f"{n}.py" for n in NAMES}
+    plan, why, _sha, notes = nt._plan(argparse.Namespace(smoke=False), phases, paths)
+    assert bool(notes.get("map_night")) == map_night == why.startswith("map night") and "all" not in plan
+    assert plan["map"] == (MAP_NIGHT_ORDER if map_night else ["d-new", "2026-11-03-os-ping-push", "b-vol"])
+    assert ("budget 3600" in nr._plan_text("S", "abc", False, plan, why, notes)) != map_night
+
+
+def test_map_night_map_phase_has_no_budget(tmp_path, monkeypatch):
+    night, started = _map_night(tmp_path, monkeypatch, step=nt.MAP_BUDGET_S)
+    rows, _ = nt._map_phase(night, ["a", "b", "c"], "map night", ["a", "b", "c"], budget=None)
+    assert started == ["a", "b", "c"] and [r.get("cut") for r in rows] == [None, None, None]
+
+
+@pytest.mark.parametrize("map_verdicts,want,word", [
+    (["OK", "RED (coverage)"], 0, "OK"),
+    (["FAIL", "OK"], 1, "RED"),
+    (["OK", "SKIP"], 0, "OK"),
+    (["SKIP", "SKIP"], 0, "OK"),
+])
+def test_sweep_map_night_exits_on_map_verdicts(map_verdicts, want, word, tmp_path, monkeypatch):
+    _local_sweep(monkeypatch, tmp_path)
+    (tmp_path / "plan.txt").write_text("plan\n")
+    night = nt.Night(tmp_path, tee=False)
+    monkeypatch.setattr(night, "run", lambda phase, name: nt.row_of(phase, name, None, 1, 0))
+    budgets = []
+
+    def map_phase(night, names, why, all_names, budget):
+        budgets.append(budget)
+        rows = [nt.cut_row("map", n) if v == "SKIP" else {**nt.row_of("map", n, None, 1, 0), "verdict": v}
+                for n, v in zip(names, map_verdicts)]
+        return rows, {"rule": why, "mapped": names, "unmapped_left": [], "restored": "restored", "map_error": None}
+    monkeypatch.setattr(nt, "_map_phase", map_phase)
+    why = nt.map_night_rule(2, 1)
+    notes = {**nr.plan_notes(why), "map_night": True}
+    code = nt.sweep(night, SimpleNamespace(smoke=False), {"volume": ["v"], "map": ["a", "b"]}, why, "stamp", "sha",
+                    ["a", "b"], notes)
+    s = json.loads((tmp_path / "summary.json").read_text())
+    md = (tmp_path / "summary.md").read_text()
+    assert code == s["exit"] == want and budgets == [None]
+    assert s["phase_names"] == ["volume", "map"] and s["all_plan"] is None
+    assert md.startswith(f"NIGHTLY {word}") and f"- rule: {why}" in md
+    cuts = map_verdicts.count("SKIP")
+    assert (f"8 h limit: {cuts} map runs not run or stopped (unmapped / stale ones stay due" in md) == bool(cuts)
+    assert "the next night runs them" not in md

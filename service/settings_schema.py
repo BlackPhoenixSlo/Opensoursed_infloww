@@ -16,6 +16,7 @@ Check = Callable[[Any], "str | None"]
 
 VERSION = 1
 MAX_ROLES = 100
+ROLE_SCOPES = ("all", "subordinates", "team", "self")
 CHATTING_PAGES = ("/messages-pro", "/of-manager/messages", "/of-manager/notifications", "/growth/scripts",
                   "/growth/get-to-know-fans")
 DASHBOARD_CARDS: dict[str, tuple[str, tuple[str, ...], bool]] = {
@@ -34,7 +35,8 @@ BUILT_IN_ROLE_DEFAULTS: dict[str, dict[str, Any]] = {
                               "/analytics/employee-reports", "/analytics/message-dashboard",
                               "/analytics/sales-records")},
     "chatter": {"name": "Chatter", "scope": "team", "pages": ("/", *CHATTING_PAGES, "/analytics/employee-reports"),
-                "denied": (*REVENUE_CARD_KEYS, "/analytics/employee-reports#reassign-sales")},
+                "denied": (*REVENUE_CARD_KEYS, "/analytics/employee-reports#reassign-sales",
+                           "/analytics/employee-reports#manage-report-data", "/analytics/employee-reports#export")},
     "creator": {"name": "Creator", "scope": "self",
                 "pages": ("/of-manager/home", "/of-manager/new-post", "/of-manager/vault", "/of-manager/queue",
                           "/of-manager/collections", "/of-manager/collections/bookmarks/all",
@@ -180,7 +182,7 @@ def _permissions(v: Any) -> str | None:
 
 _ROLE_FIELDS: dict[str, Any] = {
     "name": _text(64), "description": _text(256), "permissions": _permissions,
-    "scope": _enum("all", "subordinates", "team", "self"),
+    "scope": _enum(*ROLE_SCOPES),
     "disabled": _bool,
 }
 

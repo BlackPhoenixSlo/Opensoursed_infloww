@@ -12,16 +12,20 @@ from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 
 from db import of_writer, write_telemetry
 from db.engine import get_session
-from db.models import Chat, Fan, Message, Transaction, is_paid_ratchet
+from db.models import Chat, Fan, Message, Transaction, is_paid_ratchet, raw_json_merge
 from automations._common import source_self_heal_set
 import event_transcode_decide as td
+import unread_total_decide as utd
 from events_decide import InboxRowUnpatched, PriorInboxRow, can_stub_chat_view
 import relay_cache
-from jsonsafe import dump_capped
+from of_shapes import slim_frame
 
 # An outbound echo is the only signal for sends made outside our endpoint (OF web, other device); debounced so bursts don't keep caches cold.
 _OUT_BUST_DEBOUNCE_S = 20.0
 _last_out_bust: dict[str, float] = {}
+# The badge window + roster fold cost an OF read per drop on every roster poll; our own replies patch it instead (read_flip.reply_landed).
+_WINDOW_BUST_DEBOUNCE_S = 120.0
+_last_window_bust: dict[str, float] = {}
 
 # chat_queue_* frames are the only real-time signal for a HUMAN blast; in-process, keyed on receipt time (a replayed frame must not look fresh).
 _queue_finishes: dict[str, td.Ring] = {}
@@ -163,15 +167,17 @@ async def _transcode_chat_message(account_id: str | None, m: dict, prior: PriorI
         now_mono = time.monotonic()
         if now_mono - _last_out_bust.get(aid_out, 0.0) >= _OUT_BUST_DEBOUNCE_S:
             _last_out_bust[aid_out] = now_mono
-            relay_cache.invalidate("list_chats", aid_out)
+            relay_cache.invalidate("list_chats", aid_out, match=lambda ex: ex != utd.WINDOW_KEY)
+        if now_mono - _last_window_bust.get(aid_out, 0.0) >= _WINDOW_BUST_DEBOUNCE_S:
+            _last_window_bust[aid_out] = now_mono
+            relay_cache.invalidate("list_chats", aid_out, match=lambda ex: ex == utd.WINDOW_KEY)
             relay_cache.invalidate("roster_count", aid_out)
         log.debug("skipping outbound chat_message %s — will be written at send time",
                   plan.message_id)
         return
 
     aid_s, fan_id, message_id = plan.msg["account_id"], plan.msg["fan_id"], plan.msg["message_id"]
-    # raw_json is capped at 64 KB so one rogue media array cannot blow up disk.
-    is_new = await of_writer.write(_write_dms, (plan, dump_capped(m)), key=(aid_s, fan_id))
+    is_new = await of_writer.write(_write_dms, (plan, slim_frame(m, inbound=True)), key=(aid_s, fan_id))
 
     log.info(
         "chat_message persisted: account=%s fan=%s msg=%s direction=in price=%s tip=%s",
@@ -247,7 +253,7 @@ async def _wait_for_attribution(aid: str, echo: td.Echo, m: dict, now: datetime)
 async def _store_echo(aid: str, echo: td.Echo, m: dict, now: datetime, *, deferred: bool = False) -> None:
     try:
         row = td.echo_row(aid, m, echo, now)
-        new = row is not None and await of_writer.write(_write_echo, (row, dump_capped(m), deferred),
+        new = row is not None and await of_writer.write(_write_echo, (row, slim_frame(m, inbound=False), deferred),
                                                         key=("echo", aid, echo.fan_id))
     except Exception:
         log.exception("creator_echo_failed account=%s fan=%s msg=%s", aid, echo.fan_id, echo.message_id)
@@ -321,7 +327,7 @@ async def _write_dms(conn, items: list) -> list:
                 "is_paid": is_paid_ratchet(p.msg["is_paid"]),
                 "is_tip": p.msg["is_tip"],
                 "media_count": p.msg["media_count"],
-                "raw_json": raw_json,
+                "raw_json": raw_json_merge(raw_json),
             },
         ))
 

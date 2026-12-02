@@ -8,8 +8,14 @@ import { VaultPicker } from "./VaultPicker";
 
 vi.mock("@/lib/relay", async (orig) =>
   (await import("./composerTestHarness")).mockRelayModule(await orig()));
-vi.mock("@/contexts/UserContext", () => ({ useUser: () => ({ user: { username: "owner" } }) }));
-vi.mock("@/contexts/ChatterContext", () => ({ useChatter: () => ({ chatter: null }) }));
+vi.mock("@/contexts/UserContext", () => ({
+  useUser: () => ({ user: { username: "owner" } }),
+  useOptionalUser: () => ({ user: { username: "owner" } }),
+}));
+vi.mock("@/contexts/ChatterContext", () => ({
+  useChatter: () => ({ chatter: null }),
+  useOptionalChatter: () => ({ chatter: null }),
+}));
 
 function Probe() {
   const style = useInflowwPalette();

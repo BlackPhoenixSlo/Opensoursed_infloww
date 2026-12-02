@@ -53,6 +53,28 @@ def bust_chat_list_and_badges(aid: str, chat_id: int | None = None) -> None:
         log.warning("chat list bust failed (account=%s chat=%s)", aid, chat_id, exc_info=True)
 
 
+def reply_landed(aid: str, fan_id: int, message: Any) -> None:
+    import unread_total_decide as utd
+    from event_transcoder import _inbox_patcher, _int_or_none
+    m = message if isinstance(message, dict) and message.get("id") is not None else None
+    me = _int_or_none(((m or {}).get("fromUser") or {}).get("id")) or _int_or_none(aid)
+    if m is None or me is None:
+        bust_chat_list_and_badges(aid, fan_id)
+        return
+    try:
+        move = _inbox_patcher(fan_id, {**m, "fromUser": {"id": me}}, outbound=True)
+        relay_cache.patch("list_chats", aid, lambda ex, v: move(ex, v) if ex == utd.WINDOW_KEY else v)
+        relay_cache.invalidate("list_chats", aid, match=lambda ex: ex != utd.WINDOW_KEY)
+        relay_cache.invalidate("roster_count", aid)
+        relay_cache.invalidate("get_chat", aid, match=lambda ex, c=int(fan_id): ex == (c,))
+    except Exception:  # noqa: BLE001
+        log.warning("reply window patch failed (account=%s chat=%s)", aid, fan_id, exc_info=True)
+        bust_chat_list_and_badges(aid, fan_id)
+        return
+    import accounts_admin_api
+    accounts_admin_api.amber_refresh(aid)
+
+
 def now_ms() -> int:
     return int(time.time() * 1000)
 

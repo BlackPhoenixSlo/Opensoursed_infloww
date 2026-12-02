@@ -98,7 +98,7 @@ JOBS = {
                                        "its Creators' S4S orders (ticket 137)"),
     "grant-age-watch": ("cell_local", "none", "data Cell past its Grant age ends open streams; reads only memory"),
     "public-link-backfill": ("agency", "none", "Control asks every Cell for its tracking slugs and share keys and "
-                                               "fills its public_keys index; writes only that table"),
+                                               "fills its public_keys index and records clashes in public_key_conflicts"),
     "pump-supervisor": ("model", "registry", "one WS pump per Creator with a session dir"),
     "tx-ingest-supervisor": ("model", "db", "per-Creator ledger ingest"),
     "tx-ingest-fast-poll": ("model", "db", "per-Creator purchase poll from live_account_ids"),
@@ -126,7 +126,6 @@ JOBS = {
     "storyboard-evictor": ("cell_local", "none", "file cache eviction"),
     "img-cache-evictor": ("cell_local", "none", "file cache eviction"),
     "perflog-evictor": ("cell_local", "none", "perflog eviction"),
-    "raw-json-evictor": ("cell_local", "none", "row retention on this DB"),
     "payload-size-cap": ("cell_local", "none", "row retention on this DB"),
     "audit-retention-evictor": ("cell_local", "none", "row retention on this DB"),
     "sqlite-optimize": ("cell_local", "none", "PRAGMA optimize on this DB"),

@@ -1,20 +1,23 @@
 import type { IngestHealthResp } from "@/hooks/useStats";
 
-export type CellHealth = { cell: string; ok: true; value: IngestHealthResp } | { cell: string; ok: false };
+export type CellHealth = { cell: string; ok: true; value: IngestHealthResp }
+  | { cell: string; ok: false; down: boolean };
 
-export interface PayFreshness { final: boolean; down: string[]; behind: string[] }
-
-export function payFreshness(parts: CellHealth[]): PayFreshness {
-  const down = parts.filter((p) => !p.ok).map((p) => p.cell);
+export function payFreshness(parts: CellHealth[]) {
+  const down = parts.filter((p) => !p.ok && p.down).map((p) => p.cell);
+  const failed = parts.filter((p) => !p.ok && !p.down).map((p) => p.cell);
   const behind = parts.filter((p) => p.ok && p.value.overall_status !== "green").map((p) => p.cell);
-  return { final: parts.length > 0 && !down.length && !behind.length, down, behind };
+  return { healthy: parts.length > 0 && !down.length && !behind.length && !failed.length, down, behind, failed };
 }
 
-export function payFreshnessText(f: PayFreshness): string {
-  if (f.final) return "Every Cell's sales are up to date: these figures are final.";
+export const PAY_SCOPE = "These figures exclude sales from Creators on data Cells.";
+
+export function payFreshnessText(f: ReturnType<typeof payFreshness>): string {
+  if (f.healthy) return PAY_SCOPE;
   const why = [
     f.down.length ? `${f.down.join(", ")} not answering` : null,
     f.behind.length ? `${f.behind.join(", ")} sales behind` : null,
+    f.failed.length ? `${f.failed.join(", ")} health check failed` : null,
   ].filter(Boolean).join("; ");
-  return `Not final yet: ${why || "no Cell answered"}. Earnings can still change.`;
+  return `${PAY_SCOPE} ${why || "No Cell reported sales health"}.`;
 }

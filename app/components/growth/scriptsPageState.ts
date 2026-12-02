@@ -4,7 +4,7 @@ import {
   INITIAL_FILL, scriptFillReducer, type Action as FillAction, type ScriptFillState,
 } from "@/components/growth/scriptFillState";
 import { ofPlainText } from "@/lib/ofRichText";
-import { lowerFieldsCache, needleOf, rankByQuery } from "@/lib/scriptSearch";
+import { lowerFieldsCache, needleOf, rankByQuery, scriptName } from "@/lib/scriptSearch";
 
 export type View = "tags" | "sequences" | "manage" | "search";
 export type EntryKind = "tag" | "sequence";
@@ -367,7 +367,8 @@ function plainOf(r: SavedReply): string {
   return t;
 }
 
-const allFields = lowerFieldsCache<SavedReply>((r) => [r.title, r.script_id, plainOf(r), r.notes, ...(r.tags ?? [])]);
+const allNames = lowerFieldsCache<SavedReply>((r) => [scriptName(r.title, plainOf(r)), r.script_id]);
+const allRest = lowerFieldsCache<SavedReply>((r) => [plainOf(r), r.notes, ...(r.tags ?? [])]);
 const nameFields = lowerFieldsCache<SavedReply>((r) => [r.title]);
 const textFields = lowerFieldsCache<SavedReply>((r) => [plainOf(r)]);
 const sequenceFields = lowerFieldsCache<SavedReply>((r) => [r.script_id]);
@@ -382,8 +383,7 @@ export function searchIdle(view: View, q: string): boolean {
   return view === "search" && !q.trim();
 }
 
-const FIELD_OF: Record<SearchField, (r: SavedReply) => readonly string[]> = {
-  all: allFields,
+const FIELD_OF: Record<Exclude<SearchField, "all">, (r: SavedReply) => readonly string[]> = {
   name: nameFields,
   text: textFields,
   sequence: sequenceFields,
@@ -392,7 +392,10 @@ const FIELD_OF: Record<SearchField, (r: SavedReply) => readonly string[]> = {
 
 export function searchRows(replies: readonly SavedReply[], q: string, field: SearchField): ScriptListRow[] {
   if (!needleOf(q)) return [];
-  return rankByQuery(replies, q, FIELD_OF[field], field === "all" ? 2 : undefined).map((r) => ({ r }));
+  const matches = field === "all"
+    ? rankByQuery(replies, q, (r) => ({ names: allNames(r), rest: allRest(r) }), true)
+    : rankByQuery(replies, q, (r) => ({ names: FIELD_OF[field](r) }), field === "name" || field === "sequence");
+  return matches.map((r) => ({ r }));
 }
 
 export function scriptRows(p: {

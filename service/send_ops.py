@@ -44,8 +44,6 @@ _HELD = "state IN ('uncertain','claimed')"
 _UNCONFIRMED = f"({_HELD} AND (state='uncertain' OR updated_at <= datetime('now','-1 hour')))"
 _HELD_IDX = f"CREATE INDEX IF NOT EXISTS send_ops_held ON send_ops (account, target) WHERE {_HELD}"
 MANUAL_MASS = frozenset({"manual_mass_send", "manual_mass_schedule"})
-NO_ANCHOR: frozenset[str] = frozenset()
-ANCHORLESS_EXECUTORS: frozenset[str] = frozenset()
 
 _path: str | None = None
 
@@ -185,6 +183,14 @@ def refusal_reason(e: BaseException | None) -> str | None:
             if reason in _RUN_REFUSALS or reason in _FAN_REFUSALS:
                 return reason
     return None
+
+
+def outcome(e: BaseException) -> tuple[str | None, bool]:
+    refusal = refusal_reason(e)
+    uncertain = refusal in {"op_uncertain", "op_pending", "op_conflict"} or any(
+        is_uncertain(cause) for cause in _causes(e, include_context=True)
+    )
+    return refusal, uncertain
 
 
 def skip_fan(e: Exception, *, reason: str | None = None) -> str | None:
@@ -495,7 +501,7 @@ def cells() -> bool:
 
 def _automated_op(account: str, kind: str, target: Any, anchor: Any, part: int,
                   body: Any) -> tuple[str, str, str, str]:
-    if kind in NO_ANCHOR or anchor in (None, ""):
+    if anchor in (None, ""):
         raise SendRefused(409, "no_anchor", kind=kind)
     import accounts
     platform, anchor, target = accounts.get_platform(account), str(anchor), str(target)
@@ -506,6 +512,25 @@ def _automated_op(account: str, kind: str, target: Any, anchor: Any, part: int,
 def completed_automated(account: str, kind: str, target: str, anchor: str, *, body: Any) -> Sent | None:
     _, op, _, dig = _automated_op(account, kind, target, anchor, 0, body)
     return completed(account, op, dig)
+
+
+def started_automated(account: str, kind: str, target: str, anchor: str) -> bool:
+    _, op, _, _ = _automated_op(account, kind, target, anchor, 0, None)
+    with contextlib.closing(_connect()) as db:
+        return db.execute(
+            "SELECT 1 FROM send_ops WHERE account=? AND op_id=? AND state NOT IN ('refused', 'resolved_not_sent')",
+            (account, op)).fetchone() is not None
+
+
+async def held_fans(account: str) -> set[str]:
+    if not cells():
+        return set()
+    import accounts
+    _owner_epoch(accounts.get_platform(account), str(account))
+    try:
+        return await asyncio.to_thread(held_targets, account)
+    except sqlite3.Error as e:
+        raise SendRefused(503, "claim_failed") from e
 
 
 async def automated(account: Any, kind: str, target: Any, anchor: Any,

@@ -325,15 +325,6 @@ def case_draft_states_name_what_release_1_switches_off():
 
 
 
-def case_every_down_cell_route_is_fanin_and_names_its_grey_render_test():
-    scope = json.loads(scan.SCOPE.read_text())
-    assert set(feat.DOWN_CELL_GREY) >= {"GET /admin/accounts", "GET /admin/chats/recent", "GET /admin/screens/inbox"}
-    for route, test in feat.DOWN_CELL_GREY.items():
-        assert scope["routes"][route]["scope"] == "fanin", route
-        body = (_REPO / test).read_text()
-        assert route in body and "Cell down" in body and "data-cell-down" in body, (route, test)
-
-
 def case_redraft_is_stable_drops_gone_members_and_never_keeps_a_stale_signature():
     doc, scope, kinds = _features()
     again, unplaced = feat.draft(scope, kinds, doc)

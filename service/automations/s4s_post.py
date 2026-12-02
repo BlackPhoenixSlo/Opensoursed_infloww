@@ -9,7 +9,9 @@ from pathlib import Path
 from sqlalchemy import select
 
 import automation_executor as ax
+import cell_mode
 import s4s_cells
+import send_ops
 import send_tripwire
 from automation_registry import register
 from automations import auto_posts
@@ -20,6 +22,7 @@ from s4s_media import MediaMissing, fetch_to, partner_media_refusal, prune, slot
 from s4s_requests_api import _linked
 from s4s_schedule_api import claim_slot, move_slot
 from platforms import unknown_refusal
+from run_decide import INCONCLUSIVE
 from side_effect_gate import branch_refusal
 from tenant_keys import owners_of
 
@@ -41,13 +44,17 @@ async def _copy(account_id: str, partner_id: str, vault_ids: list[int]) -> list 
             except MediaMissing:
                 log.warning("s4s_post: vault item %s of account=%s is gone", vid, partner_id)
                 return "media_missing"
-            except Exception:  # noqa: BLE001 — the slot ends `media_fetch_failed`; the error is logged
+            except Exception as e:
+                if s4s_cells.data_cell() and send_ops.refusal_reason(e):
+                    raise
                 log.warning("s4s_post: vault item %s of account=%s could not be read", vid, partner_id, exc_info=True)
                 return "media_fetch_failed"
             try:
                 up = await ax.of_write_paced(account_id, lambda p=p: client.upload_media(p),
                                              send_purpose="not_fan_dm")
-            except Exception:  # noqa: BLE001 — the slot ends `upload_failed`; the error is logged, not stored
+            except Exception as e:
+                if s4s_cells.data_cell() and send_ops.refusal_reason(e):
+                    raise
                 log.warning("s4s_post: upload of %s failed for account=%s", p.name, account_id, exc_info=True)
                 return "upload_failed"
             finally:
@@ -80,7 +87,8 @@ async def _agency(account_id: str) -> str | None:
 
 
 async def _cancel_reason(s, slot: S4SSlot, now: datetime) -> str | None:
-    if not live_posting():
+    cells = s4s_cells.data_cell()
+    if not cells and not live_posting():
         return "live posting off"
     ids = {slot.poster_account_id, slot.partner_account_id}
     opted = set((await s.execute(
@@ -92,7 +100,8 @@ async def _cancel_reason(s, slot: S4SSlot, now: datetime) -> str | None:
     if slot.poster_account_id not in linked:
         return "no_agency"
     # Cell mode: the partner may sit on another Cell; Control checks it when this Cell claims the slot.
-    if not s4s_cells.data_cell() and (slot.partner_account_id not in opted or slot.partner_account_id not in linked):
+    local_partner = not cells or slot.partner_account_id in cell_mode.owned_ids()
+    if local_partner and (slot.partner_account_id not in opted or slot.partner_account_id not in linked):
         return "partner_opted_out"
     if now - slot.slot_at >= MISSED_AFTER:
         return "missed"
@@ -135,12 +144,15 @@ async def _control_claim(account_id: str, slot: S4SSlot, agency: str | None) -> 
     if reason is None:
         return None
     async with get_session() as s:
-        await move_slot(s, slot, "scheduled", {"status": "canceled", "reason": reason}, action="s4s.slot_cancel",
-                        audit={"actor": "control", "reason": reason}, agency_user_id=agency, employee_id=None)
+        if reason == s4s_cells.PUBLICATION_UNCERTAIN:
+            await claim_slot(s, slot, "scheduled", {"status": "posting", "reason": reason})
+        else:
+            await move_slot(s, slot, "scheduled", {"status": "canceled", "reason": reason}, action="s4s.slot_cancel",
+                            audit={"actor": "control", "reason": reason}, agency_user_id=agency, employee_id=None)
     return {"status": "skipped", "reason": reason, "slot_id": slot.id}
 
 
-@register("s4s_post")
+@register("s4s_post", requeue_on_refusal=True)
 async def run(account_id: str, payload: dict, *, run_id: int) -> dict:
     """Post one S4S slot, or end it with a reason. Returns a stats dict."""
     try:
@@ -158,6 +170,7 @@ async def run(account_id: str, payload: dict, *, run_id: int) -> dict:
 async def _run(account_id: str, slot_id: int | None, *, run_id: int) -> dict:
     if slot_id is None:
         return {"status": "skipped", "reason": "no_slot_id"}
+    anchor = f"s4s:{slot_id}"
     now = datetime.utcnow()
     async with get_session() as s:
         slot = await s.get(S4SSlot, slot_id)
@@ -170,6 +183,10 @@ async def _run(account_id: str, slot_id: int | None, *, run_id: int) -> dict:
             return {"status": "skipped", "reason": slot.status, "slot_id": slot_id}
         agency = await _agency(str(account_id))
         if slot.status == "posting":
+            if s4s_cells.data_cell() and (
+                    slot.reason == s4s_cells.PUBLICATION_UNCERTAIN or await auto_posts.publication_started(account_id, anchor)):
+                await claim_slot(s, slot, "posting", {"reason": s4s_cells.PUBLICATION_UNCERTAIN})
+                return {"status": "skipped", "reason": s4s_cells.PUBLICATION_UNCERTAIN, "slot_id": slot_id}
             await move_slot(s, slot, "posting", {"status": "failed", "reason": "interrupted_mid_post"},
                             action="s4s.slot_fail", audit={"actor": "system", "reason": "interrupted_mid_post"},
                             agency_user_id=agency, employee_id=None)
@@ -205,17 +222,32 @@ async def _run(account_id: str, slot_id: int | None, *, run_id: int) -> dict:
             await _fail(slot, repr(e), agency)
             raise
     item: dict = {"text": text, "hours_to_live": HOURS_TO_LIVE}
-    if vault_ids:
-        claims = await _copy(str(account_id), slot.partner_account_id, vault_ids)
-        if isinstance(claims, str):
-            await _fail(slot, claims, agency)
-            return {"status": "error", "reason": claims, "slot_id": slot_id}
-        item["media_claims"] = claims
+    publishing = False
     try:
-        job = {"posts": [item], "send_anchor": f"s4s:{slot_id}"} if cells else {"posts": [item]}
+        if vault_ids:
+            claims = await _copy(str(account_id), slot.partner_account_id, vault_ids)
+            if isinstance(claims, str):
+                await _fail(slot, claims, agency)
+                return {"status": "error", "reason": claims, "slot_id": slot_id}
+            item["media_claims"] = claims
+        publishing = True
+        job = {"posts": [item], "send_anchor": anchor} if cells else {"posts": [item]}
         res = await auto_posts.run(str(account_id), job, run_id=run_id)
     except Exception as e:
-        await _fail(slot, repr(e), agency)
+        refusal, uncertain = send_ops.outcome(e) if cells else (None, False)
+        if not publishing and not refusal:
+            raise
+        if cells and publishing and not refusal and not uncertain:
+            uncertain = await auto_posts.publication_started(account_id, anchor)
+        if uncertain:
+            async with get_session() as s:
+                await claim_slot(s, slot, "posting", {"reason": s4s_cells.PUBLICATION_UNCERTAIN})
+            return {"status": "error", "reason": INCONCLUSIVE, "slot_id": slot_id}
+        if refusal:
+            async with get_session() as s:
+                await claim_slot(s, slot, "posting", {"status": "scheduled"})
+        else:
+            await _fail(slot, repr(e), agency)
         raise
     if res["status"] != "ok":
         reason = str(res.get("reason") or res["status"])

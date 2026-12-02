@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import contextlib
-import json
 import sqlite3
 from collections import Counter
 from unittest.mock import patch
@@ -20,7 +19,6 @@ ANCHORED = ("mass_premade", "mass_job", "scheduled_send", "priority_mass", "life
             "funnel", "full_ai_live", "full_ai_ppv", "send_welcome", "feed_post", "autoreply", "nudge",
             "purchase_followup", "followup", "welcome_chatter")
 ONE_SHOT = ("scheduled_send", "mass_job", "mass_premade", "feed_post")
-GAPS: tuple[str, ...] = ()
 _ALL = {d.kind: d for d in (*_send_kill_http.DRIVERS, *_send_kill_jobs.DRIVERS, *_send_kill_markers.DRIVERS,
                             *_send_kill_chat.DRIVERS)}
 Check = cell.Check
@@ -196,36 +194,7 @@ def _ok_anchored(kind: str, got: dict[str, dict]) -> list[Check]:
     ]
 
 
-def _ok_gap(kind: str, r: dict) -> list[Check]:
-    return [(f"{kind}: no anchor → refused no_anchor, 0 transport sends, no claim",
-             r["accepts"] == 0 and r["wire_sends"] == 0 and not r["final"]
-             and "no_anchor" in r["outcomes"] + r["refusals"], r)]
-
-
-def _table_matches() -> list[Check]:
-    import sys
-    from pathlib import Path
-    import send_ops
-    from automation_registry import load_automation_plugins, registered_kinds
-
-    load_automation_plugins()
-    unknown_executors = send_ops.ANCHORLESS_EXECUTORS.difference(registered_kinds())
-    sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "scripts"))
-    import cell_features
-    table = json.loads(cell_features.FEATURES.read_text())
-    off = {k for f in table["features"].values() if f["state"] == "off" for k in f["send_kinds"]}
-    return [("all anchored automation kinds have an explicit capability",
-             set(ANCHORED) <= send_ops.CAPABILITY.keys(),
-             {"missing": sorted(set(ANCHORED) - send_ops.CAPABILITY.keys())}),
-            ("gap kinds match send_ops.NO_ANCHOR and are listed off",
-             set(GAPS) == send_ops.NO_ANCHOR and set(GAPS) <= set(cell_features.ANCHORLESS) <= off,
-             {"no_anchor": sorted(send_ops.NO_ANCHOR), "anchorless": sorted(cell_features.ANCHORLESS),
-              "off": sorted(off)}),
-            ("anchorless executor kinds are registered", not unknown_executors,
-             {"unknown": sorted(unknown_executors)})]
-
-
-async def run_all(kinds=ANCHORED, gaps=GAPS) -> list[Check]:
+async def run_all(kinds=ANCHORED) -> list[Check]:
     checks: list[Check] = []
     for kind in kinds:
         got = {cut: await run(kind, cut) for cut in ("clean", "pre_write", "accepted", "after_update")}
@@ -238,11 +207,17 @@ async def run_all(kinds=ANCHORED, gaps=GAPS) -> list[Check]:
         again = await run("purchase_followup", "accepted", _rebatch)
         checks.append(("purchase_followup: claims given back + a newer purchase → same op (smallest id), 0 more accepts",
                        again["accepts"] == 1 and _states(again["final"]) == ["uncertain"], again))
-    for kind in gaps:
-        checks += _ok_gap(kind, await run(kind, "clean"))
+    for kind in ("autoreply", "welcome_chatter"):
+        if kind in kinds:
+            checks.append(await no_regeneration(kind))
     if "welcome_chatter" in kinds:
         checks += await uncertain_bubble_holds()
-    return checks + _table_matches()
+        checks.append(await hold_during_welcome_batch())
+    import send_ops
+    checks.append(("all anchored automation kinds have an explicit capability",
+                   set(ANCHORED) <= send_ops.CAPABILITY.keys(),
+                   {"missing": sorted(set(ANCHORED) - send_ops.CAPABILITY.keys())}))
+    return checks
 
 
 async def uncertain_bubble_holds() -> list[Check]:
@@ -292,6 +267,74 @@ async def uncertain_bubble_holds() -> list[Check]:
              resolved and after["accepts"] == 2 and _states(after["ops"]) == ["resolved_not_sent", "sent"], after)]
 
 
+async def no_regeneration(kind: str) -> Check:
+    import automation_executor as ax
+    import llm_client
+    import send_ops
+
+    aid = f"sa_{kind}_no_regeneration"
+    wire = sk.Wire("clean", None)
+    http = _WireHttp(wire)
+    lane = "autoreply" if kind == "autoreply" else "welcome_chatter_for_info"
+    with cell.cells(accounts=f"onlyfans:{aid}"):
+        cell.restart()
+        ctx = await _ALL[kind].setup(aid, wire)
+        fan = str(ctx["fan"])
+        if kind == "autoreply":
+            send_ops.begin("onlyfans", aid, "held", "composer", fan, "digest")
+            expected = "fan_held"
+        else:
+            anchor = f"wcfi:{fan}:{int(fan) * 100 + 1}"
+            platform, op, _, dig = send_ops._automated_op(aid, kind, fan, anchor, 0, None)
+            send_ops.dispatch(platform, aid, op, kind, fan, dig, lambda: {"id": 1001})
+            expected = "turn_started"
+
+        async def generate(**_kw):
+            raise AssertionError("an LLM call reached a turn that cannot send")
+
+        with sk._install(ctx), _real_sends(http), patch.object(llm_client, "chat", generate):
+            result = await ax.run_once(aid, lane, payload={})
+    observed = result.get("reason") if kind != "autoreply" else "fan_held" if result.get("fan_held") == 1 else None
+    return (f"{kind}: {expected} before generation", observed == expected and not http.sends, result)
+
+
+async def hold_during_welcome_batch() -> Check:
+    from types import SimpleNamespace
+
+    import automation_executor as ax
+    import llm_client
+    import send_ops
+    from db.engine import get_session
+    from db.models import Fan
+
+    aid = "sa_welcome_chatter_mid_batch_hold"
+    wire = sk.Wire("clean", None)
+    http = _WireHttp(wire)
+    llm_fans = []
+    with cell.cells(accounts=f"onlyfans:{aid}"):
+        cell.restart()
+        ctx = await _ALL["welcome_chatter"].setup(aid, wire)
+        first, second = ctx["fan"], ctx["fan"] + 1
+        async with get_session() as s:
+            s.add(Fan(account_id=aid, fan_id=second, of_display_name="Tom", lifetime_spend_cents=0))
+        await _send_kill_chat._msgs(aid, second, [("out", "hey babe", 30), ("in", "hi! how are you", 29)])
+
+        async def generate(*, fan_id, response_format=None, **_kw):
+            if not llm_fans and fan_id == first:
+                send_ops.begin("onlyfans", aid, "held", "composer", str(second), "digest")
+            llm_fans.append(fan_id)
+            reply = "{}" if response_format else _send_kill_chat._WCFI_REPLY
+            return SimpleNamespace(content=reply, call_id=1)
+
+        with sk._install(ctx), _real_sends(http), patch.object(llm_client, "chat", generate):
+            result = await ax.run_once(aid, "welcome_chatter_for_info", payload={})
+    sent = [msg["fan_id"] for msg in ctx["of"].sent]
+    return ("welcome_chatter: a mid-batch hold skips the next fan before generation",
+            set(llm_fans) == {first} and sent == [first]
+            and result.get("candidates") == 2 and result.get("fan_held") == 1,
+            {"llm_fans": llm_fans, "sent": sent, "result": result})
+
+
 class _Every:
     def __contains__(self, kind) -> bool:
         return True
@@ -307,9 +350,7 @@ def _mutant(name: str):
     if name == "anchor_per_run":
         return cell._patches((send_ops, "_automated_op", fresh), (send_ops, "MANUAL", _Every()),
                              (send_ops, "held_targets", lambda account: set()))
-    if name == "unfenced":
-        return cell._patches((send_ops, "MANUAL", _Every()))
-    return cell._patches((send_ops, "NO_ANCHOR", frozenset()), (send_ops, "ANCHORLESS_EXECUTORS", frozenset()))
+    raise ValueError(name)
 
 
 MUTANTS = {
@@ -320,21 +361,21 @@ MUTANTS = {
                          for k in ("autoreply", "nudge", "welcome_chatter")),
                        "welcome_chatter: uncertain bubble → same turn and the fan's next turn send 0 more",
                        "purchase_followup: claims given back + a newer purchase → same op (smallest id), 0 more accepts"),
-    "gap_sends": tuple(f"{k}: no anchor → refused no_anchor, 0 transport sends, no claim" for k in GAPS),
 }
 
 
 def run_mutant(name: str) -> int:
     import asyncio
-    if name not in MUTANTS:
+    if not MUTANTS.get(name):
         return 2
-    kinds = ANCHORED if name == "anchor_per_run" else ()
-    gaps = () if name == "anchor_per_run" else GAPS
 
     async def go():
         with _mutant(name):
-            return await run_all(kinds, gaps)
-    failed = cell.report(asyncio.run(go()))
+            return await run_all()
+    checks = asyncio.run(go())
+    if not set(MUTANTS[name]) <= {label for label, _, _ in checks}:
+        return 1
+    failed = cell.report(checks)
     green = [c for c in MUTANTS[name] if c not in failed]
     print(f"--break {name}: {len(MUTANTS[name]) - len(green)}/{len(MUTANTS[name])} own checks red"
           + (f"; still green: {green}" if green else ""))

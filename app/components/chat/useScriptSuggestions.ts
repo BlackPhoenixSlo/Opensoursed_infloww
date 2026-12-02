@@ -7,6 +7,7 @@ import type { FanId } from "@/lib/fanId";
 import { SCRIPT_SOURCE, type ScriptSourceSlot, type SourceStep } from "@/lib/chatSlots";
 import { useSavedReplies } from "@/hooks/useSavedReplies";
 import { useScriptCursor } from "@/hooks/useScriptCursor";
+import { sequenceSteps } from "@/components/growth/scriptsPageState";
 
 import type { ComposerDraft } from "./composerDraft";
 import { EMPTY_SCRIPT_PROGRESS, canSkip, epochOf, scriptProgress } from "./scriptProgress";
@@ -31,8 +32,8 @@ export function useScriptSuggestions(accountId: string | null, fanId: FanId | nu
       const step = scriptCursor.step + 1;
       const replies = replyQ.data.filter((r) => r.script_id === scriptId && r.script_step === step);
       if (replies.length > 0) {
-        return replies.map((r) => ({
-          key: String(r.id), scriptId, step, label: String(step),
+        return sequenceSteps(replies).map(({ r, label }) => ({
+          key: String(r.id), scriptId, step, label,
           title: r.title, text: r.text, picked: savedReplyToPicked(r),
         }));
       }

@@ -944,30 +944,6 @@ async def case_one_autoreply_turn_sends_the_same_visible_text_on_both_platforms_
         assert await _runs_and_jobs(t.aid) == ([("ok", None)] * 2, [("autoreply", "done")] * 2), platform
 
 
-async def _no_anchor_in_cell_mode(platform: str, kind: str, branch: str) -> list:
-    real = ax.run_once
-    returned = []
-
-    async def spy(*a, **k):
-        returned.append(await real(*a, **k))
-        return returned[-1]
-    aid = await _account(platform)
-    extra = await SEEDS[(kind, branch)](aid, platform)
-    fake = StatefulFansly() if platform == "fansly" else WireOF(aid)
-    if platform == "fansly" and (shape := FAKE_STATE.get((kind, branch))):
-        shape(fake)
-    where = (platform, kind, branch)
-    with typing_on(aid, platform, fake) as frames, patch.object(ax, "run_once", spy), \
-            patch.dict(os.environ, {"OI_CELL_MAP": "/nonexistent/placement.json"}):
-        got, _fake, _aid = await _drive(platform, kind, branch, aid=aid, fake=fake, extra=extra)
-    async with get_session() as s:
-        run_ids = (await s.execute(select(AutomationRun.id).where(AutomationRun.account_id == aid))).scalars().all()
-    assert returned == [{"status": "skipped", "reason": "no_anchor", "run_id": run_ids[0]}], (where, returned)
-    assert (got, fake.calls, frames) == (("skipped", "no_anchor", (), None), [], []), (where, got, fake.calls)
-    assert await _runs_and_jobs(aid) == ([("skipped", "no_anchor")], [(kind, "done")]), where
-    return fan_groups(fake) if platform == "fansly" else []
-
-
 async def case_cell_mode_autoreply_on_a_cell_that_does_not_own_the_creator_sends_nothing_and_keeps_the_job():
     for platform in ("fansly", "onlyfans"):
         with patch.dict(os.environ, {"OI_CELL_MAP": "/nonexistent/placement.json"}):

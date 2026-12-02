@@ -89,6 +89,7 @@ class Ctx:
                                owner=self.owner)
         self.check, self.metric, self.note, self.skip = report.check, report.metric, report.note, report.skip
         self.of_wire = None
+        self.outlive = None
         self.mon: ProcMon | None = None
         self.browser_fault_hits: dict[str, int] = {}
         self.browser_fault_files: dict[str, int] = {}

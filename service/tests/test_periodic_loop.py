@@ -96,7 +96,6 @@ def case_cancellation_returns_cleanly() -> None:
 def case_the_real_sweepers_ask_for_the_right_first_delay() -> None:
     grace = db_retention._EVICT_BOOT_GRACE_S
     expectations = [
-        (db_retention, "_raw_json_evictor_loop", grace, "_raw_json_sweep"),
         (db_retention, "_audit_retention_evictor_loop", grace, "_audit_retention_sweep"),
         (img_api, "_img_cache_evictor_loop", img_api._IMG_CACHE_EVICT_INTERVAL_S, "_img_cache_sweep"),
         (diag_api, "_perflog_evictor_loop", diag_api._PERFLOG_EVICT_INTERVAL_S, "_perflog_sweep"),

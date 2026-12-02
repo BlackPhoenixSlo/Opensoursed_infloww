@@ -7,17 +7,18 @@ import * as Dialog from "@radix-ui/react-dialog";
 import { IfButton } from "@/components/ui/infloww";
 import { usePlatformAccounts } from "@/hooks/useAccounts";
 import { useRoster } from "@/hooks/useRoster";
-import { useSplitInboxes } from "@/hooks/useSplitInbox";
+import { isSplitInboxStaleGroup, SplitInboxWriteError, useSplitInboxes } from "@/hooks/useSplitInbox";
 import type { FanId } from "@/lib/fanId";
 import { MP } from "@/lib/messagesPro";
-import { CellWriteError, creatorList } from "@/lib/cellWrites";
-import { RelayError } from "@/lib/relay";
+import { cellFailure, creatorList } from "@/lib/cellWrites";
 import { cn } from "@/lib/utils";
 import { useInflowwPalette } from "./InflowwPalette";
 import {
   allowedGroups, buildEdits, chatterGroupOf, fanGroupOf, GROUP_COUNTS, initialForm, scopeChatters, shownGroupCount,
   splitInboxFormReducer, widestGroupCount, type Stored,
 } from "./splitInboxForm";
+
+import { initialSnapshot, splitInboxSnapshotReducer } from "./splitInboxSnapshot";
 
 const SELECT_CLASS = cn(MP.fanList.splitSelect, "border-border bg-bg-elev-1 text-fg");
 
@@ -60,17 +61,16 @@ function SplitInboxBody({
   const accounts = usePlatformAccounts();
   const [{ targets, targetScope }] = useState(() => ({ targets: accountIds, targetScope: scope }));
   const { splits, save } = useSplitInboxes(targets, { refetchOnMount: "always" });
-  const [stored, setStored] = useState<Stored | null>(null);
-  const [round, setRound] = useState(0);
+  const [{ stored, round }, dispatchSnapshot] = useReducer(splitInboxSnapshotReducer, initialSnapshot);
   const reads = [...splits];
   const fresh = reads.length > 0 && reads.every(([, r]) => r.status === "success" && !r.fetching && !r.failed);
   if (!stored && fresh) {
-    setStored(new Map(reads.flatMap(([id, r]) => (r.status === "success" ? [[id, r.config] as const] : []))));
+    const current = new Map(reads.flatMap(([id, r]) => (r.status === "success" ? [[id, r.config] as const] : [])));
+    dispatchSnapshot({ type: "loaded", stored: current });
   }
   if (stored) {
     const reload = () => {
-      setStored(null);
-      setRound((r) => r + 1);
+      dispatchSnapshot({ type: "reload" });
     };
     return <SplitInboxForm key={round} stored={stored} scope={targetScope} save={save} onClose={onClose} onStale={reload} fans={fans} />;
   }
@@ -94,7 +94,7 @@ function SplitInboxForm({
 }) {
   const [form, dispatch] = useReducer(splitInboxFormReducer, initialForm);
   const accounts = usePlatformAccounts();
-  const nameOf = (id: string) => accounts.find((a) => a.id === id)?.nickname || id;
+  const nameOf = (id: string) => accounts.find((a) => a.id === id)?.nickname || undefined;
   const { rows: roster } = useRoster({ includeDisabled: false });
   const accountIds = useMemo(() => [...stored.keys()], [stored]);
   const chatters = useMemo(() => scopeChatters(roster, accountIds), [roster, accountIds]);
@@ -109,7 +109,9 @@ function SplitInboxForm({
     if (edits) {
       save.mutate(edits, {
         onSuccess: onClose,
-        onError: (e) => { if (e instanceof RelayError && e.status === 409) onStale(); },
+        onError: (e) => {
+          if (isSplitInboxStaleGroup(e)) onStale();
+        },
       });
     }
     else onClose();
@@ -161,13 +163,19 @@ function SplitInboxForm({
           onBind={(chatterId, group) => dispatch({ type: "bindChatter", chatterId, group })}
         />
       )}
-      {save.isError && (
-        <p role="alert" className="mt-3 text-sm text-err">
-          {save.error instanceof CellWriteError
-            ? `Not saved for ${save.error.failed.map((r) => creatorList(r.accounts, nameOf, r.cell)).join(", ")}: their Cell did not answer. The other models were saved.`
-            : save.error.message}
-        </p>
-      )}
+      {save.error instanceof SplitInboxWriteError ? (
+        <div role="alert" className="mt-3 space-y-1 text-sm text-err">
+          <p>{save.error.message}</p>
+          {save.error.saved.length > 0 && <p>Saved for {creatorList(save.error.saved, nameOf, null)}.</p>}
+          {save.error.failed.map((r) => (
+            <p key={r.cell ?? ""}>Could not save for {creatorList(r.accounts, nameOf, r.cell)}. {cellFailure(r.error, r.cell)}</p>
+          ))}
+          {save.error.defaultOutcome === "not_attempted" && <p>Default settings were skipped because some Creator saves failed.</p>}
+          {typeof save.error.defaultOutcome === "object" && (
+            <p>{cellFailure(save.error.defaultOutcome.error)}</p>
+          )}
+        </div>
+      ) : save.error && <p role="alert" className="mt-3 text-sm text-err">{save.error.message}</p>}
       <div className="mt-5 flex justify-end gap-2">
         <Dialog.Close asChild>
           <IfButton>Cancel</IfButton>

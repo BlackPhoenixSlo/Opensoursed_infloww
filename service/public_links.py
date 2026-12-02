@@ -6,8 +6,10 @@ import hashlib
 import logging
 import os
 import sqlite3
+from collections.abc import Awaitable, Callable
 from datetime import datetime
-from typing import Annotated, Any
+from enum import Enum, auto
+from typing import Annotated, Any, Protocol, TypeVar
 
 import httpx
 from fastapi import APIRouter, Header, HTTPException, Request
@@ -25,20 +27,36 @@ AUD = "public-links"
 VAULT_AUD = "vault-still"
 router = APIRouter()
 cell_router = APIRouter()
+_scanned: dict[str, tuple[str, int | None, frozenset[str]]] = {}
+_OWNER_VERIFIED = "X-Public-Link-Owner-Verified"
 _DROP = frozenset({"host", "cookie", "authorization", "content-length", "connection", "keep-alive", "te", "upgrade",
                    "transfer-encoding", "proxy-authorization", "accept-encoding", "x-cell-expect", "x-cell-id",
-                   "x-account-id", "x-cell-gen"})
+                   "x-account-id", "x-cell-gen", "x-public-link-owner", _OWNER_VERIFIED.lower()})
 _KEEP = frozenset({"content-type", "location", "cache-control", "x-robots-tag", "referrer-policy",
                    "content-security-policy", "retry-after"})
 _DOWN_PAGE = ("<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\"><meta name=\"robots\" "
               "content=\"noindex,nofollow\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">"
               "<title>Try again</title></head><body style=\"font:15px system-ui,sans-serif;text-align:center;"
               "padding:3em\">This link is not available right now. Try again in a minute.</body></html>")
-_conflicts: set[tuple[str, str, str]] = set()
 
 
 class Taken(Exception):
     pass
+
+
+class Conflict(Exception):
+    pass
+
+
+class Pending(Exception):
+    pass
+
+
+class Reservation(Enum):
+    CREATED = auto()
+    HELD = auto()
+    TAKEN = auto()
+    CONFLICT = auto()
 
 
 def cells() -> bool:
@@ -70,25 +88,36 @@ def install(sync_url: str) -> None:
     from agency_copy import db_path
     with _db(db_path(sync_url)) as db:
         db.execute("CREATE TABLE IF NOT EXISTS public_keys (kind TEXT NOT NULL, key TEXT NOT NULL,"
-                   " platform TEXT NOT NULL, account_id TEXT NOT NULL, PRIMARY KEY (kind, key))")
+                   " platform TEXT NOT NULL, account_id TEXT NOT NULL, confirmed INTEGER NOT NULL DEFAULT 0,"
+                   " PRIMARY KEY (kind, key))")
+        if "confirmed" not in {row[1] for row in db.execute("PRAGMA table_info(public_keys)")}:
+            db.execute("ALTER TABLE public_keys ADD COLUMN confirmed INTEGER NOT NULL DEFAULT 0")
+
+        db.execute("CREATE TABLE IF NOT EXISTS public_key_conflicts (kind TEXT NOT NULL, key TEXT NOT NULL,"
+                   " PRIMARY KEY (kind, key))")
 
 
-def take(path: str, cell: str, kind: str, key: str, platform: str, account_id: str,
-         placed: dict[str, str]) -> dict[str, str] | None:
-    """Hold (kind, key) for the Creator; the holder it lost to, or None. A holder whose Creator is on the asking Cell
-    (or on none) is replaced: that Cell's own DB keeps the key unique there."""
+def take(path: str, kind: str, key: str, platform: str, account_id: str, *,
+         seeding: bool = False) -> Reservation:
     with _db(path) as db:
         db.execute("BEGIN IMMEDIATE")
+        if db.execute("SELECT 1 FROM public_key_conflicts WHERE kind = ? AND key = ?", (kind, key)).fetchone():
+            db.execute("ROLLBACK")
+            return Reservation.CONFLICT
         row = db.execute("SELECT platform, account_id FROM public_keys WHERE kind = ? AND key = ?",
                          (kind, key)).fetchone()
-        if row is not None and row != (platform, account_id) and placed.get(f"{row[0]}:{row[1]}") not in (cell, None):
-            db.execute("ROLLBACK")
-            return {"platform": row[0], "account_id": row[1]}
-        db.execute("INSERT INTO public_keys (kind, key, platform, account_id) VALUES (?, ?, ?, ?)"
-                   " ON CONFLICT (kind, key) DO UPDATE SET platform = excluded.platform,"
-                   " account_id = excluded.account_id", (kind, key, platform, account_id))
+        if row is not None and row != (platform, account_id):
+            if seeding:
+                db.execute("INSERT OR IGNORE INTO public_key_conflicts VALUES (?, ?)", (kind, key))
+            db.execute("COMMIT")
+            if seeding:
+                log.error("Cells: conflicted public %s key for %s:%s and %s:%s", kind, platform, account_id, *row)
+            return Reservation.TAKEN
+        if row is None:
+            db.execute("INSERT INTO public_keys VALUES (?, ?, ?, ?, ?)",
+                       (kind, key, platform, account_id, not seeding))
         db.execute("COMMIT")
-    return None
+        return Reservation.CREATED if row is None else Reservation.HELD
 
 
 def drop(path: str, kind: str, key: str, platform: str, account_id: str) -> None:
@@ -97,11 +126,18 @@ def drop(path: str, kind: str, key: str, platform: str, account_id: str) -> None
                    (kind, key, platform, account_id))
 
 
-def holder(path: str, kind: str, key: str) -> tuple[str, str] | None:
+def holder(path: str, kind: str, key: str, *, confirmed_only: bool = False) -> tuple[str, str] | None:
     with _db(path) as db:
-        row = db.execute("SELECT platform, account_id FROM public_keys WHERE kind = ? AND key = ?",
-                         (kind, key)).fetchone()
-    return (row[0], row[1]) if row else None
+        row = db.execute(
+            "SELECT p.platform, p.account_id, c.key IS NOT NULL, p.confirmed FROM (SELECT ? AS kind, ? AS key) k"
+            " LEFT JOIN public_keys p USING (kind, key) LEFT JOIN public_key_conflicts c USING (kind, key)",
+            (kind, key),
+        ).fetchone()
+    if row[2]:
+        raise Conflict(key)
+    if confirmed_only and row[3] == 0:
+        raise Pending(key)
+    return (row[0], row[1]) if row[0] is not None else None
 
 
 def seed(path: str, cell: str, keys: list[dict], placed: dict[str, str]) -> tuple[int, int]:
@@ -109,16 +145,11 @@ def seed(path: str, cell: str, keys: list[dict], placed: dict[str, str]) -> tupl
     for k in keys:
         if placed.get(f"{k['platform']}:{k['account_id']}") != cell:
             continue
-        won = take(path, cell, k["kind"], k["key"], k["platform"], k["account_id"], placed)
-        if won is None:
+        won = take(path, k["kind"], k["key"], k["platform"], k["account_id"], seeding=True)
+        if won in (Reservation.CREATED, Reservation.HELD):
             took += 1
             continue
         lost += 1
-        if (k["kind"], k["key"], cell) not in _conflicts:
-            _conflicts.add((k["kind"], k["key"], cell))
-            log.warning("Cells: %s %s of %s:%s on %s is already held by %s:%s; it stays with that Creator",
-                        k["kind"], k["key"] if k["kind"] == "slug" else "(share)", k["platform"], k["account_id"],
-                        cell, won["platform"], won["account_id"])
     return took, lost
 
 
@@ -129,7 +160,7 @@ class _Key(BaseModel):
     account_id: StrictStr
 
 
-def _asker(body: _Key, authorization: str | None) -> tuple[str | None, dict[str, str] | JSONResponse]:
+def _asker(body: _Key, authorization: str | None) -> tuple[str | None, JSONResponse | None]:
     from agency_copy import caller
     cell = caller(authorization)
     if cell is None:
@@ -142,31 +173,35 @@ def _asker(body: _Key, authorization: str | None) -> tuple[str | None, dict[str,
         return None, JSONResponse({"detail": {"error": "placement_unavailable"}}, status_code=503)
     if placed.get(f"{body.platform}:{body.account_id}") != cell:
         return None, JSONResponse({"detail": {"error": "not_owner"}}, status_code=403)
-    return cell, placed
+    return cell, None
 
 
 @router.post("/fleet/public-keys")
 def take_key(body: _Key, authorization: Annotated[str | None, Header()] = None):
-    cell, placed = _asker(body, authorization)
+    cell, denied = _asker(body, authorization)
     if cell is None:
-        return placed
-    won = take(_db_path(), cell, body.kind, body.key, body.platform, body.account_id, placed)
-    if won is not None:
-        return JSONResponse({"detail": {"error": "slug_taken"}}, status_code=409)
-    return {"held": True}
+        return denied
+    won = take(_db_path(), **body.model_dump())
+    if won is not Reservation.CREATED:
+        return JSONResponse({"detail": {"error": f"{body.kind}_taken"}}, status_code=409)
+    return {"held": True, "created": True}
 
 
 @router.post("/fleet/public-keys/release")
 def release_key(body: _Key, authorization: Annotated[str | None, Header()] = None):
-    cell, placed = _asker(body, authorization)
+    cell, denied = _asker(body, authorization)
     if cell is None:
-        return placed
+        return denied
     drop(_db_path(), body.kind, body.key, body.platform, body.account_id)
     return {"released": True}
 
 
+def _owned_platforms() -> dict[str, str]:
+    return cell_mode._owned_platforms()
+
+
 def _platform(account_id: str) -> str:
-    platform = cell_mode._owned_platforms().get(str(account_id))
+    platform = _owned_platforms().get(str(account_id))
     if platform is None:
         raise cell_mode.refusal(409, "not_owner", account_id=str(account_id))
     return platform
@@ -191,7 +226,10 @@ async def claim(kind: str, key: str, account_id: str) -> None:
     body = {"kind": kind, "key": key, "platform": _platform(account_id), "account_id": str(account_id)}
     if cell_mode.is_control():
         placed = cell_mode.read_placement()["accounts"]
-        if await asyncio.to_thread(take, _db_path(), os.environ.get("OI_CELL_ID", ""), *body.values(), placed):
+        if placed.get(f"{body['platform']}:{body['account_id']}") != os.environ.get("OI_CELL_ID"):
+            raise cell_mode.refusal(409, "not_owner", account_id=str(account_id))
+        won = await asyncio.to_thread(take, _db_path(), **body)
+        if won is not Reservation.CREATED:
             raise Taken(key)
         return
     r = await _to_control("/fleet/public-keys", body)
@@ -200,6 +238,13 @@ async def claim(kind: str, key: str, account_id: str) -> None:
     if r.status_code != 200:
         log.error("Cells: Control answered %d to public key %s of %s", r.status_code, kind, account_id)
         raise cell_mode.refusal(503, "control_unreachable", account_id=str(account_id), status=r.status_code)
+    try:
+        created = r.json().get("created")
+    except (ValueError, AttributeError):
+        created = None
+    if created is not True:
+        log.error("Cells: Control did not report reservation ownership for %s of %s", kind, account_id)
+        raise cell_mode.refusal(503, "public_keys_protocol_mismatch", account_id=str(account_id))
 
 
 async def release(kind: str, key: str, account_id: str) -> None:
@@ -208,12 +253,12 @@ async def release(kind: str, key: str, account_id: str) -> None:
     try:
         body = {"kind": kind, "key": key, "platform": _platform(account_id), "account_id": str(account_id)}
         if cell_mode.is_control():
-            await asyncio.to_thread(drop, _db_path(), *body.values())
+            await asyncio.to_thread(drop, _db_path(), **body)
             return
         r = await _to_control("/fleet/public-keys/release", body)
         r.raise_for_status()
     except Exception as e:
-        log.warning("Cells: public key %s of %s not released on Control (%s); the next backfill keeps it held",
+        log.warning("Cells: public key %s of %s not released on Control (%s)",
                     kind, account_id, getattr(e, "detail", e))
 
 
@@ -235,15 +280,45 @@ def _relay_base(c: dict) -> str:
     return (relay if "://" in relay else f"http://{relay}").rstrip("/")
 
 
-async def route(request: Request, kind: str, key: str) -> Response | str | None:
-    """The owning Cell's answer; a Creator id: Control holds it, serve only its row; None: not a Cell."""
+class _OwnedRow(Protocol):
+    account_id: str
+
+
+_Row = TypeVar("_Row", bound=_OwnedRow)
+_Result = TypeVar("_Result")
+
+
+async def resolve(request: Request, kind: str, key: str, load: Callable[[], Awaitable[_Row | None]],
+                  serve: Callable[[_Row], Awaitable[_Result]], *, response: Response) -> Response | _Result:
+    async def local(owner: str | None = None) -> _Result:
+        row = await load()
+        if row is None or (owner is not None and row.account_id != owner):
+            raise _miss(kind)
+        return await serve(row)
+
     if not resolves_here():
-        return None
-    held = await asyncio.to_thread(holder, _db_path(), kind, key)
-    if held is None:
-        raise _miss(kind)
+        expected = request.headers.get("x-public-link-owner") if cell_mode.cells_on() else None
+        if expected is None:
+            return await local()
+        platform, sep, account_id = expected.partition(":")
+        if not sep or _owned_platforms().get(account_id) != platform:
+            raise _miss(kind)
+        result = await local(account_id)
+        reply = result if isinstance(result, Response) else response
+        reply.headers[_OWNER_VERIFIED] = expected
+        return result
+    try:
+        held = await asyncio.to_thread(holder, _db_path(), kind, key, confirmed_only=True)
+    except Conflict:
+        return _down(request, kind, "conflicting owners")
+    except Pending:
+        return _down(request, kind, "index backfill incomplete")
     try:
         placement = cell_mode.read_placement()
+        if held is None:
+            if not _inventory_complete(placement):
+                return _down(request, kind, "index backfill incomplete")
+            raise _miss(kind)
         cell = placement["accounts"].get(f"{held[0]}:{held[1]}")
         c = placement["cells"].get(cell) if cell else None
     except (KeyError, OSError, ValueError, AttributeError, TypeError) as e:
@@ -251,10 +326,11 @@ async def route(request: Request, kind: str, key: str) -> Response | str | None:
     if cell is None:
         raise _miss(kind)
     if cell == os.environ.get("OI_CELL_ID"):
-        return held[1]
+        return await local(held[1])
     if not isinstance(c, dict) or c.get("state", "live") != "live" or "relay" not in c:
         return _down(request, kind, f"Cell {cell} is not live")
     headers = {k: v for k, v in request.headers.items() if k.lower() not in _DROP}
+    headers["X-Public-Link-Owner"] = f"{held[0]}:{held[1]}"
     headers["X-Cell-Expect"] = f"{cell}.{c.get('epoch')}"
     if "x-forwarded-for" not in request.headers and request.client:
         headers["X-Forwarded-For"] = request.client.host
@@ -266,6 +342,8 @@ async def route(request: Request, kind: str, key: str) -> Response | str | None:
         return _down(request, kind, f"Cell {cell} did not answer ({type(e).__name__})")
     if r.status_code == 409:
         return _down(request, kind, f"Cell {cell} is not epoch {c.get('epoch')}")
+    if r.status_code < 400 and r.headers.get(_OWNER_VERIFIED) != headers["X-Public-Link-Owner"]:
+        return _down(request, kind, f"Cell {cell} did not verify the public link owner")
     return Response(r.content, status_code=r.status_code,
                     headers={k: v for k, v in r.headers.items() if k.lower() in _KEEP})
 
@@ -275,7 +353,7 @@ async def held_here() -> list[dict[str, str]]:
 
     from db.engine import get_session
     from db.models import LinkShare, TrackingLink
-    plat = cell_mode._owned_platforms()
+    plat = _owned_platforms()
     async with get_session() as s:
         links = (await s.execute(select(TrackingLink.slug, TrackingLink.account_id))).all()
         shares = (await s.execute(select(LinkShare.secret, LinkShare.account_id).where(
@@ -300,22 +378,53 @@ async def _call_cell(cell: str, aud: str, path: str) -> httpx.Response:
         return await client.get(_relay_base(c) + path, headers={"Authorization": f"Bearer {actor_token.mint_call(aud)}"})
 
 
+def _scan_target(placement: dict, cell: str) -> tuple[str, int | None, frozenset[str]]:
+    target = placement["cells"][cell]
+    accounts = frozenset(key for key, owner in placement["accounts"].items() if owner == cell)
+    return target.get("relay", ""), target.get("epoch"), accounts
+
+
+def _inventory_complete(placement: dict) -> bool:
+    return all(_scanned.get(cid) == _scan_target(placement, cid) for cid in _inventory_cells(placement))
+
+
+def _confirm_seeded(path: str) -> None:
+    with _db(path) as db:
+        db.execute("UPDATE public_keys SET confirmed = 1 WHERE confirmed = 0")
+
+
+def _inventory_cells(placement: dict) -> set[str]:
+    return {cid for cid, c in placement["cells"].items() if c.get("state", "live") == "live"} | (
+        set(placement["accounts"].values()) & placement["cells"].keys())
+
+
 async def backfill_once() -> dict[str, Any]:
     placement = cell_mode.read_placement()
     me, path, out = os.environ.get("OI_CELL_ID"), _db_path(), {}
-    for cell in sorted(placement["cells"]):
+    wanted = _inventory_cells(placement)
+    for cell in _scanned.keys() - wanted:
+        del _scanned[cell]
+    for cell in sorted(wanted):
         try:
             if cell == me:
                 keys = await held_here()
             else:
                 r = await _call_cell(cell, AUD, "/fleet/public-keys/held")
                 r.raise_for_status()
-                keys = [k for k in r.json()["keys"] if isinstance(k, dict) and k.get("kind") in KINDS
-                        and all(isinstance(k.get(f), str) and k[f] for f in ("key", "platform", "account_id"))]
+                keys = r.json()["keys"]
+                if not isinstance(keys, list) or not all(
+                    isinstance(k, dict) and k.get("kind") in KINDS
+                    and all(isinstance(k.get(f), str) and k[f] for f in ("key", "platform", "account_id"))
+                    for k in keys
+                ):
+                    raise ValueError("invalid public-key inventory")
             out[cell] = await asyncio.to_thread(seed, path, cell, keys, placement["accounts"])
+            _scanned[cell] = _scan_target(placement, cell)
         except Exception as e:
             out[cell] = f"{type(e).__name__}: {e}"[:200]
             log.warning("Cells: public link backfill from %s failed (%s)", cell, out[cell])
+    if _inventory_complete(cell_mode.read_placement()):
+        await asyncio.to_thread(_confirm_seeded, path)
     return out
 
 
@@ -366,5 +475,5 @@ async def vault_still_here(account_id: str, media_id: int, authorization: Annota
         return JSONResponse({"detail": "forbidden"}, status_code=403)
     if account_id not in cell_mode.owned_ids():
         return JSONResponse({"detail": {"error": "not_owner"}}, status_code=409)
-    from bio_pages.admin import _vault_still
-    return Response(await _vault_still(account_id, media_id), media_type="application/octet-stream")
+    from bio_pages.admin import vault_still_bytes
+    return Response(await vault_still_bytes(account_id, media_id), media_type="application/octet-stream")

@@ -17,7 +17,7 @@ export interface S4SMedia {
 }
 
 export interface S4SPost {
-  id: number;
+  id: number | null;
   caption: string;
   is_primary: boolean;
   media: (S4SMedia & { vault_media_id: number })[];
@@ -58,7 +58,7 @@ const postPath = (accountId: string, postId: number) => `${profilePath(accountId
 export const updateS4SProfile = (accountId: string, body: S4SProfileUpdate) =>
   relay.put<S4SProfile>(profilePath(accountId), body);
 export const createS4SPost = (accountId: string, caption: string) =>
-  relay.post<S4SPost>(`${profilePath(accountId)}/posts`, { caption });
+  relay.post<S4SPost & { id: number }>(`${profilePath(accountId)}/posts`, { caption });
 export const editS4SPost = (accountId: string, postId: number, caption: string) =>
   relay.patch<S4SPost>(postPath(accountId, postId), { caption });
 export const deleteS4SPost = (accountId: string, postId: number) =>

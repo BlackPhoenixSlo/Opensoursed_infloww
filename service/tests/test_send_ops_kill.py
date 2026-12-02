@@ -136,11 +136,13 @@ async def case_cell_mode_automations_send_once_from_saved_anchors():
         return
     only = os.environ.get("SEND_KILL_KINDS")
     pick = (lambda ks: [k for k in ks if k in only.split(",")]) if only else (lambda ks: list(ks))
-    anchored, gaps = pick(_send_kill_anchors.ANCHORED), pick(_send_kill_anchors.GAPS)
-    if not anchored and not gaps:
+    anchored = pick(_send_kill_anchors.ANCHORED)
+    if not anchored:
         print("[skip] filter selected no Cell automation kinds")
         return
-    failed = _send_kill_cell.report(await _send_kill_anchors.run_all(anchored, gaps))
+    checks = await _send_kill_anchors.run_all(anchored)
+    assert checks
+    failed = _send_kill_cell.report(checks)
     assert not failed, f"Cell mode automation checks red: {failed}"
 
 
@@ -403,26 +405,6 @@ async def case_paid_online_broadcast_excludes_held_fan():
     assert http.calls and http.calls[-1][2]["userIds"] == [clear], (result, http.calls)
 
 
-async def case_no_anchor_closes_due_job_and_records_skip():
-    import automation_executor as ax
-    from datetime import datetime
-
-    import send_ops
-
-    aid = "no_anchor_due_job"
-    await sk.seed_account(aid)
-    with _send_kill_cell.cells(accounts=f"onlyfans:{aid}"), \
-            patch.object(send_ops, "ANCHORLESS_EXECUTORS", frozenset({"send_followup"})):
-        empty = await ax.run_once(aid, "send_followup")
-        assert empty == {"status": "skipped", "reason": "no_anchor"}, empty
-        assert sk.db_row("SELECT count(*) FROM automation_runs WHERE account_id=?", (aid,)) == (0,)
-        job = await ax.enqueue_job(aid, "send_followup", run_at=datetime(2000, 1, 1))
-        result = await ax.run_once(aid, "send_followup")
-    assert result.get("reason") == "no_anchor" and result.get("run_id"), result
-    assert sk.db_row("SELECT status FROM scheduled_jobs WHERE id=?", (job,)) == ("done",)
-    assert sk.db_row("SELECT status FROM automation_runs WHERE id=?", (result["run_id"],)) == ("skipped",)
-
-
 async def case_lifecycle_releases_event_claim_while_fan_is_held():
     from fastapi import HTTPException
     import send_ops
@@ -490,6 +472,22 @@ async def case_resolved_send_replays_a_single_internal_marker():
         assert send_ops.is_reconciled(result)
 
 
+async def case_resolved_not_sent_reopens_same_welcome_turn():
+    import send_ops
+
+    cell = _send_kill_cell
+    await cell._seed()
+    cell.restart()
+    with cell.cells():
+        kind, fan, anchor = "welcome_chatter", "45", "wcfi:45:88"
+        platform, op, target, dig = send_ops._automated_op(cell.AID, kind, fan, anchor, 0, None)
+        send_ops.begin(platform, cell.AID, op, kind, target, dig)
+        assert send_ops.started_automated(cell.AID, kind, fan, anchor)
+        cell.restart()
+        assert send_ops.resolve(cell.AID, op, False, "test")
+        assert not send_ops.started_automated(cell.AID, kind, fan, anchor)
+
+
 if __name__ == "__main__":
     if "--break" in sys.argv:
         mutant = sys.argv[sys.argv.index("--break") + 1]
@@ -512,10 +510,10 @@ if __name__ == "__main__":
                  case_explicit_broadcast_excludes_held_fan, case_paid_online_broadcast_excludes_held_fan,
                  _send_kill_held.case_stale_resolution_cannot_release_new_attempt,
                  _send_kill_paused.case_single_box_ignores_leftover_permit,
-                 case_no_anchor_closes_due_job_and_records_skip,
                  case_lifecycle_releases_event_claim_while_fan_is_held,
                  case_restore_copy_holds_automations_until_release, case_wrapped_send_refusal_classification,
                  case_resolved_send_replays_a_single_internal_marker,
+                 case_resolved_not_sent_reopens_same_welcome_turn,
                  case_cell_mode_automations_send_once_from_saved_anchors,
                  case_restored_fansly_creator_stays_held_until_release)
     sk.write_golden(_store)

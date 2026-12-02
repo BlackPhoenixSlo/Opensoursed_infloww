@@ -204,6 +204,7 @@ SSE_TYPES = frozenset({
     "chat_read_changed",
     "chat_restrict_changed",
     "chat_message_deleted",
+    "deploy_notice",
 }) | STATE_TYPES
 
 ANY_SCOPE_TYPES = frozenset({"creator_warmed", "creator_refreshed", "chat_read_changed", "chat_restrict_changed",
@@ -265,6 +266,8 @@ def any_scope(event: Mapping) -> bool:
 
 
 def wants(scope: str, accounts: Optional[frozenset], agencies: frozenset, event: Mapping) -> bool:
+    if first_key(event) == "deploy_notice":
+        return True
     agency = event.get("__agency")
     if agency is not None:
         return str(agency) in agencies

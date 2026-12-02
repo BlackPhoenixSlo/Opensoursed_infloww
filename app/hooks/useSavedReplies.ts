@@ -2,7 +2,7 @@
 
 
 import {
-  type Query, type QueryClient, type QueryFilters, type QueryKey, useMutation, useQuery, useQueryClient,
+  type QueryClient, type QueryFilters, type QueryKey, useMutation, useQuery, useQueryClient,
 } from "@tanstack/react-query";
 
 import { cellMode } from "@/lib/cellFlag";
@@ -24,13 +24,16 @@ const OVERVIEW_KEY = [KEY, "overview"] as const;
 
 // TanStack joins an in-flight read that has no data yet instead of refetching, so cancel first.
 const supersede = (qc: QueryClient, filters: QueryFilters) =>
-  void qc.cancelQueries(filters).then(() => qc.invalidateQueries(filters));
-const isStats = (q: Query) => q.queryKey[2] === "stats";
+  qc.cancelQueries(filters).then(() => qc.invalidateQueries(filters));
 
 function refreshScripts(qc: QueryClient, scope: QueryKey) {
-  supersede(qc, { queryKey: OVERVIEW_KEY });
-  supersede(qc, { queryKey: scope, predicate: isStats });
-  return qc.invalidateQueries({ queryKey: scope, predicate: (q) => q.queryKey[1] !== OVERVIEW_KEY[1] && !isStats(q) });
+  void supersede(qc, { queryKey: OVERVIEW_KEY, exact: true });
+  const isStats = ({ queryKey }: { queryKey: QueryKey }) => queryKey.length === 3 && queryKey[2] === "stats";
+  void supersede(qc, { queryKey: scope, predicate: isStats });
+  return supersede(qc, {
+    queryKey: scope,
+    predicate: (query) => query.queryKey[1] !== OVERVIEW_KEY[1] && !isStats(query),
+  });
 }
 
 export const NO_SEQUENCE_METAS: ReadonlyMap<string, SavedReplySequenceMeta> = new Map();

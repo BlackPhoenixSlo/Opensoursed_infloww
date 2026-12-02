@@ -13,10 +13,12 @@ const MAP = {
 };
 const WINDOW = {
   clock_event_id: 10, employee_id: 7,
+  clock: [{ account_id: "a3", employee_id: 8, from: "2026-12-01T09:30:00Z", to: "2026-12-01T10:00:00Z" }],
   spans: [
     { account_id: "a1", from: "2026-12-01T09:00:00Z", to: "2026-12-01T10:00:00Z" },
     { account_id: "a2", from: "2026-12-01T09:00:00Z", to: "2026-12-01T10:00:00Z" },
     { account_id: "a3", from: "2026-12-01T09:30:00Z", to: "2026-12-01T10:00:00Z" },
+    { account_id: "missing", from: "2026-12-01T09:00:00Z", to: "2026-12-01T10:00:00Z" },
   ],
 };
 
@@ -47,8 +49,13 @@ it("Clock-event reassign in cell mode: window from Control, one write per Creato
   const r = await postBatchAttribute({ employeeId: 9, clockEventId: 10 });
   expect(posts.map((p) => p.account).sort()).toEqual(["a1", "a2", "a3"]);
   expect(posts.find((p) => p.account === "a3")!.body).toEqual({
-    employee_id: 9, account_id: "a3", clock_window: { employee_id: 7, spans: [WINDOW.spans[2]] },
+    employee_id: 9, account_id: "a3", clock_window: { employee_id: 7, spans: [WINDOW.spans[2]], clock: WINDOW.clock },
   });
   expect(r.updated).toBe(3);
-  expect(r.cells).toEqual([{ cell: "s02", ok: true, updated: 2 }, { cell: "s03", ok: false, updated: 1 }]);
+  expect(r.cells).toEqual([
+    { cell: null, accountId: "missing", ok: false, reason: "Creator missing from the Cell map" },
+    { cell: "s02", accountId: "a1", ok: true, updated: 2 },
+    { cell: "s03", accountId: "a2", ok: true, updated: 1 },
+    { cell: "s03", accountId: "a3", ok: false, reason: "Cell did not answer, move unconfirmed" },
+  ]);
 });

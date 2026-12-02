@@ -96,8 +96,10 @@ def _reset() -> None:
                 if await s.get(Account, aid) is None:
                     s.add(Account(id=aid))
     asyncio.run(go())
+    public_links._scanned.clear()
     with public_links._db(DB) as db:
         db.execute("DELETE FROM public_keys")
+        db.execute("DELETE FROM public_key_conflicts")
 
 
 def _held() -> list[tuple]:
@@ -108,16 +110,15 @@ def _held() -> list[tuple]:
 PLACED = json.loads(PLACEMENT.read_text())["accounts"]
 
 
-def case_take_refuses_another_cells_key_and_replaces_its_own_or_an_unplaced_holder():
+def case_take_refuses_another_creators_key_including_an_unplaced_holder():
     _reset()
-    assert public_links.take(DB, "s02", "slug", "promo", "onlyfans", A2, PLACED) is None
-    assert public_links.take(DB, "s03", "slug", "promo", "onlyfans", A3, PLACED) == {"platform": "onlyfans",
-                                                                                      "account_id": A2}
-    assert public_links.take(DB, "s02", "slug", "promo", "onlyfans", A2, PLACED) is None
+    assert public_links.take(DB, "slug", "promo", "onlyfans", A2) is public_links.Reservation.CREATED
+    assert public_links.take(DB, "slug", "promo", "onlyfans", A3) is public_links.Reservation.TAKEN
+    assert public_links.take(DB, "slug", "promo", "onlyfans", A2) is public_links.Reservation.HELD
     with public_links._db(DB) as db:
-        db.execute("INSERT INTO public_keys VALUES ('slug', 'old', 'onlyfans', '777')")
-    assert public_links.take(DB, "s03", "slug", "old", "onlyfans", A3, PLACED) is None
-    assert _held() == [("slug", "old", "onlyfans", A3), ("slug", "promo", "onlyfans", A2)]
+        db.execute("INSERT INTO public_keys (kind, key, platform, account_id) VALUES ('slug', 'old', 'onlyfans', '777')")
+    assert public_links.take(DB, "slug", "old", "onlyfans", A3) is public_links.Reservation.TAKEN
+    assert _held() == [("slug", "old", "onlyfans", "777"), ("slug", "promo", "onlyfans", A2)]
     assert public_links.seed(DB, "s03", [{"kind": "slug", "key": "promo", "platform": "onlyfans", "account_id": A3},
                                          {"kind": "slug", "key": "stray", "platform": "onlyfans", "account_id": A2},
                                          {"kind": "slug", "key": "mine", "platform": "onlyfans", "account_id": A3}],
@@ -125,6 +126,27 @@ def case_take_refuses_another_cells_key_and_replaces_its_own_or_an_unplaced_hold
     assert ("slug", "stray", "onlyfans", A2) not in _held() and ("slug", "mine", "onlyfans", A3) in _held()
     public_links.drop(DB, "slug", "promo", "onlyfans", A3)
     assert ("slug", "promo", "onlyfans", A2) in _held(), "a release by another Creator frees nothing"
+
+    with _env(CONTROL):
+        assert _client().get("/t/promo", follow_redirects=False).status_code == 503
+
+
+def case_failed_create_keeps_preexisting_control_claims():
+    _reset()
+    slug = "reserved"
+    public_links.take(DB, "slug", slug, "onlyfans", A1)
+    with public_links._db(DB) as db:
+        db.execute("CREATE TRIGGER reject_test_tracking_link BEFORE INSERT ON tracking_links"
+                   " BEGIN SELECT RAISE(ABORT, 'test insert refused'); END")
+    try:
+        with _env(CONTROL):
+            r = _client().post("/admin/tracking-links", json={
+                "account_id": A1, "slug": slug, "name": "Promo", "target_url": "x.com/a"})
+            assert r.status_code == 409, r.text
+        assert _held() == [("slug", slug, "onlyfans", A1)]
+    finally:
+        with public_links._db(DB) as db:
+            db.execute("DROP TRIGGER reject_test_tracking_link")
 
 
 def case_control_endpoint_needs_the_cells_copy_key_and_its_placed_creator():
@@ -136,7 +158,9 @@ def case_control_endpoint_needs_the_cells_copy_key_and_its_placed_creator():
         r = c.post("/fleet/public-keys", json=body, headers={"Authorization": f"Bearer {KEYS['s03']}"})
         assert r.status_code == 403 and r.json()["detail"]["error"] == "not_owner", r.text
         assert c.post("/fleet/public-keys", json=body, headers={"Authorization": f"Bearer {KEYS['s02']}"}).json() \
-            == {"held": True}
+            == {"held": True, "created": True}
+        assert c.post("/fleet/public-keys", json=body, headers={"Authorization": f"Bearer {KEYS['s02']}"}) \
+            .status_code == 409
         r = c.post("/fleet/public-keys", json={**body, "account_id": A3},
                    headers={"Authorization": f"Bearer {KEYS['s03']}"})
         assert r.status_code == 409 and r.json()["detail"]["error"] == "slug_taken", r.text
@@ -151,7 +175,7 @@ def _control_says(status: int):
         if request.url.path == "/fleet/public-keys":
             if request.headers["authorization"] != f"Bearer {KEYS['s02']}":
                 return httpx.Response(403)
-            return httpx.Response(status, json={"held": True} if status == 200 else {"detail": {"error": "slug_taken"}})
+            return httpx.Response(status, json={"held": True, "created": True} if status == 200 else {"detail": {"error": "slug_taken"}})
         return httpx.Response(200, json={"released": True})
     return answer
 
@@ -172,7 +196,7 @@ def case_data_cell_holds_the_slug_on_control_before_insert_and_suffixes_a_taken_
         assert all(json.loads(q.content)["key"].startswith("taken") for q in seen)
 
     def first_taken(request):
-        return httpx.Response(409 if json.loads(request.content)["key"] == "shop" else 200, json={})
+        return httpx.Response(409 if json.loads(request.content)["key"] == "shop" else 200, json={"created": True})
     with _env(DATA), _http(first_taken):
         r = c.post("/admin/tracking-links", json={"account_id": A2, "name": "Shop", "target_url": "x.com/a",
                                                   "slug": "shop"})
@@ -186,18 +210,21 @@ def case_data_cell_holds_the_slug_on_control_before_insert_and_suffixes_a_taken_
             return sorted((await s.scalars(select(TrackingLink.slug))).all())
     got = asyncio.run(slugs())
     assert len(got) == 2 and got[0] == "promo" and got[1].startswith("shop-"), got
-    with _env(DATA), _http(_control_says(200)) as seen:
-        r = c.post("/admin/tracking-links", json={"account_id": A2, "name": "Promo", "target_url": "x.com/a",
-                                                  "slug": "promo"})
-        assert r.status_code == 200 and r.json()["slug"].startswith("promo-"), r.text
-        assert [(q.url.path, json.loads(q.content)["key"]) for q in seen][:2] == [
-            ("/fleet/public-keys", "promo"), ("/fleet/public-keys/release", "promo")], seen
     link = next(x for x in c.get("/admin/tracking-links", params={"account_id": A2}).json()["links"]
                 if x["slug"] == "promo")
     with _env(DATA), _http(_control_says(200)) as seen:
         assert c.delete(f"/admin/tracking-links/{link['id']}").status_code == 200
         assert [q.url.path for q in seen] == ["/fleet/public-keys/release"]
         assert json.loads(seen[0].content)["key"] == "promo"
+
+
+def case_old_control_claim_response_fails_closed_without_retrying():
+    _reset()
+    for body in ({"held": True}, {"held": True, "created": False}):
+        with _env(DATA), _http(lambda _q: httpx.Response(200, json=body)) as seen:
+            r = _client().post("/admin/tracking-links", json={"account_id": A2, "name": "Promo", "target_url": "x.com/a"})
+            assert r.status_code == 503 and r.json()["detail"]["error"] == "public_keys_protocol_mismatch", r.text
+            assert [q.url.path for q in seen] == ["/fleet/public-keys"]
 
 
 def case_share_key_is_held_as_a_hash_and_released_on_revoke():
@@ -218,7 +245,8 @@ def _cell_answers(down=()):
     def answer(request):
         if request.url.host in down:
             return httpx.ConnectError("down")
-        return httpx.Response(302, headers={"location": "https://onlyfans.com/a2", "x-secret": "no"},
+        return httpx.Response(302, headers={"location": "https://onlyfans.com/a2", "x-secret": "no",
+                                           "X-Public-Link-Owner-Verified": request.headers["x-public-link-owner"]},
                               content=json.dumps({"seen": dict(request.headers),
                                                   "url": str(request.url)}).encode())
     return answer
@@ -226,17 +254,18 @@ def _cell_answers(down=()):
 
 def case_control_proxies_the_public_link_to_the_owning_cell():
     _reset()
-    public_links.take(DB, "s02", "slug", "promo", "onlyfans", A2, PLACED)
-    public_links.take(DB, "s03", "slug", "three", "onlyfans", A3, PLACED)
+    public_links.take(DB, "slug", "promo", "onlyfans", A2)
+    public_links.take(DB, "slug", "three", "onlyfans", A3)
     c = _client()
     with _env(CONTROL), _http(_cell_answers(down=("10.0.0.3",))) as seen:
         r = c.get("/t/promo?utm=x", headers={"Cookie": "chatterly_session=abc", "User-Agent": "UA/1",
                                              "X-Forwarded-For": "203.0.113.9", "X-Cell-Expect": "s01.1"},
                   follow_redirects=False)
         assert r.status_code == 302 and r.headers["location"] == "https://onlyfans.com/a2", r.text
-        assert "x-secret" not in r.headers
+        assert "x-secret" not in r.headers and "x-public-link-owner-verified" not in r.headers
         sent = seen[0]
         assert str(sent.url) == "http://10.0.0.2:8802/t/promo?utm=x"
+        assert sent.headers["x-public-link-owner"] == f"onlyfans:{A2}"
         assert sent.headers["x-cell-expect"] == "s02.4" and sent.headers["x-forwarded-for"] == "203.0.113.9"
         assert sent.headers["user-agent"] == "UA/1" and "cookie" not in sent.headers
         r = c.post("/t/promo/verify", json={"token": "t"}, follow_redirects=False)
@@ -247,7 +276,7 @@ def case_control_proxies_the_public_link_to_the_owning_cell():
         r = c.post("/t/three/verify", json={"token": "t"})
         assert r.status_code == 503 and r.headers["content-type"] == "application/json"
         n = len(seen)
-        assert c.get("/t/unknown", follow_redirects=False).status_code == 404 and len(seen) == n
+        assert c.get("/t/unknown", follow_redirects=False).status_code == 503 and len(seen) == n
 
 
 def case_control_serves_its_own_creators_row_only():
@@ -258,8 +287,8 @@ def case_control_serves_its_own_creators_row_only():
             s.add(TrackingLink(account_id=A1, name="Own", slug="own", target_url="https://a.com/1", click_count=0))
             s.add(TrackingLink(account_id=A2, name="Stale", slug="stale", target_url="https://a.com/2", click_count=0))
     asyncio.run(seed())
-    public_links.take(DB, "s01", "slug", "own", "onlyfans", A1, PLACED)
-    public_links.take(DB, "s01", "slug", "stale", "onlyfans", A1, PLACED)
+    public_links.take(DB, "slug", "own", "onlyfans", A1)
+    public_links.take(DB, "slug", "stale", "onlyfans", A1)
     c = _client()
     with _env(CONTROL), _http(lambda _r: AssertionError("no Cell call")) as seen:
         r = c.get("/t/own", follow_redirects=False)
@@ -277,19 +306,48 @@ def case_share_through_control_and_a_revoked_share_404s():
             s.add(LinkShare(id=7, secret="sec-a2", account_id=A2, kind="trial", name="x", of_ids_json="[]",
                             rows_json="[]", created_at=now, expires_at=now + timedelta(days=1)))
     asyncio.run(seed())
-    public_links.take(DB, "s02", "share", public_links.share_key("sec-a2"), "onlyfans", A2, PLACED)
+    public_links.take(DB, "share", public_links.share_key("sec-a2"), "onlyfans", A2)
     c = _client()
 
+    with _env(DATA):
+        owner = f"onlyfans:{A2}"
+        r = c.get("/share/7.sec-a2/data", headers={"X-Public-Link-Owner": owner})
+        assert r.status_code == 200 and r.headers["X-Public-Link-Owner-Verified"] == owner
+        r = c.get("/share/7.sec-a2/data", headers={"X-Public-Link-Owner": f"onlyfans:{A1}"})
+        assert r.status_code == 404 and "X-Public-Link-Owner-Verified" not in r.headers
+
     def cell(request):
-        return httpx.Response(200, json={"name": "from s02"}, headers={"cache-control": "no-store"})
+        return httpx.Response(200, json={"name": "from s02"}, headers={"cache-control": "no-store",
+                                       "X-Public-Link-Owner-Verified": request.headers["x-public-link-owner"]})
     with _env(CONTROL), _http(cell) as seen:
         r = c.get("/share/7.sec-a2/data")
         assert r.json() == {"name": "from s02"} and r.headers["cache-control"] == "no-store"
         assert str(seen[0].url) == "http://10.0.0.2:8802/share/7.sec-a2/data"
-        assert c.get("/share/7.wrong/data").status_code == 404 and len(seen) == 1
+        assert c.get("/share/7.wrong/data").status_code == 503 and len(seen) == 1
     public_links.drop(DB, "share", public_links.share_key("sec-a2"), "onlyfans", A2)
     with _env(CONTROL), _http(cell) as seen:
-        assert c.get("/share/7.sec-a2/data").status_code == 404 and seen == []
+        assert c.get("/share/7.sec-a2/data").status_code == 503 and seen == []
+
+
+def case_forwarded_legacy_slug_cannot_resolve_to_a_different_creator():
+    from cell_mode import LegacyFront
+
+    _reset()
+    async def seed():
+        async with get_session() as s:
+            s.add(TrackingLink(account_id=A2, name="P", slug="reused", target_url="https://a.com", click_count=0))
+    asyncio.run(seed())
+    c = _client()
+    c.app.add_middleware(LegacyFront)
+    with _env({"OI_LEGACY_CELL": "acme", "OI_ACCOUNTS": f"onlyfans:{A1},onlyfans:{A2}"}):
+        headers = {"X-Cell-Expect": "s00.1", "X-Public-Link-Owner": f"onlyfans:{A1}"}
+        assert c.get("/t/reused", headers=headers, follow_redirects=False).status_code == 404
+        assert c.post("/t/reused/verify", headers=headers, json={}).status_code == 404
+        headers["X-Public-Link-Owner"] = f"fansly:{A2}"
+        assert c.get("/t/reused", headers=headers, follow_redirects=False).status_code == 404
+        headers["X-Public-Link-Owner"] = f"onlyfans:{A2}"
+        r = c.get("/t/reused", headers=headers, follow_redirects=False)
+        assert r.status_code == 302 and r.headers["X-Public-Link-Owner-Verified"] == f"onlyfans:{A2}"
 
 
 def case_data_cell_lists_its_keys_for_control_only():
@@ -329,13 +387,90 @@ def case_backfill_seeds_every_cell_and_survives_a_down_one():
         assert actor_token.call_ok(request.headers.get("authorization"), public_links.AUD)
         return httpx.Response(200, json={"keys": [
             {"kind": "slug", "key": "b2", "platform": "onlyfans", "account_id": A2},
-            {"kind": "slug", "key": "moved", "platform": "onlyfans", "account_id": A3},
-            {"kind": "bad", "key": "x", "platform": "onlyfans", "account_id": A2}]})
+            {"kind": "slug", "key": "moved", "platform": "onlyfans", "account_id": A3}]})
     with _env(CONTROL), _http(cells):
         actor_token.configure("acme")
         got = asyncio.run(public_links.backfill_once())
     assert got["s02"] == (1, 0) and got["s01"] == (0, 0) and isinstance(got["s03"], str), got
     assert _held() == [("slug", "b2", "onlyfans", A2)]
+
+    with _env(CONTROL), _http(lambda _q: httpx.Response(200, json={"keys": []})):
+        asyncio.run(public_links.backfill_once())
+        assert _client().get("/t/unknown", follow_redirects=False).status_code == 404
+
+
+def case_seeded_key_waits_for_clash_checks_and_confirmation_survives_restart():
+    _reset()
+
+    def scan(request):
+        if request.url.host == "10.0.0.3":
+            return httpx.ConnectError("down")
+        return httpx.Response(200, json={"keys": [
+            {"kind": "slug", "key": "seeded", "platform": "onlyfans", "account_id": A2}]})
+
+    c = _client()
+    with _env(CONTROL):
+        actor_token.configure("acme")
+        with _http(scan):
+            asyncio.run(public_links.backfill_once())
+        with _http(_cell_answers()) as seen:
+            assert c.get("/t/seeded", follow_redirects=False).status_code == 503
+            assert seen == []
+        with _http(lambda _q: httpx.Response(200, json={"keys": []})):
+            asyncio.run(public_links.backfill_once())
+        public_links._scanned.clear()
+        with _http(_cell_answers()):
+            assert c.get("/t/seeded", follow_redirects=False).status_code == 302
+        public_links.seed(DB, "s03", [
+            {"kind": "slug", "key": "seeded", "platform": "onlyfans", "account_id": A3}], PLACED)
+        with _http(_cell_answers()) as seen:
+            assert c.get("/t/seeded", follow_redirects=False).status_code == 503
+            assert seen == []
+
+
+def case_control_rejects_success_without_owner_confirmation():
+    _reset()
+    public_links.take(DB, "slug", "promo", "onlyfans", A2)
+    with _env(CONTROL), _http(lambda _q: httpx.Response(302, headers={"location": "https://a.com/wrong"})):
+        r = _client().get("/t/promo", follow_redirects=False)
+        assert r.status_code == 503 and "location" not in r.headers, r.text
+
+
+def case_down_cell_blocks_misses_only_while_it_has_assigned_creators():
+    _reset()
+    placement = json.loads(PLACEMENT.read_text())
+    placement["cells"]["s03"]["state"] = "down"
+    del placement["accounts"][f"onlyfans:{A3}"]
+    path = _dir / "retired.json"
+
+    def cells(request):
+        if request.url.host == "10.0.0.3":
+            return httpx.ConnectError("down")
+        return httpx.Response(200, json={"keys": []})
+
+    path.write_text(json.dumps(placement))
+    with _env({**CONTROL, "OI_CELL_MAP": str(path)}), _http(cells):
+        actor_token.configure("acme")
+        c = _client()
+        assert "s03" not in asyncio.run(public_links.backfill_once())
+        assert c.get("/t/unknown").status_code == 404
+        placement["accounts"][f"onlyfans:{A3}"] = "s03"
+        path.write_text(json.dumps(placement))
+        assert c.get("/t/unknown").status_code == 503
+
+
+def case_malformed_inventory_does_not_confirm_a_missing_link():
+    _reset()
+
+    def cells(request):
+        keys = ["invalid"] if request.url.host == "10.0.0.3" else []
+        return httpx.Response(200, json={"keys": keys})
+
+    with _env(CONTROL), _http(cells):
+        actor_token.configure("acme")
+        answers = asyncio.run(public_links.backfill_once())
+        assert isinstance(answers["s03"], str), answers
+        assert _client().get("/t/unknown", follow_redirects=False).status_code == 503
 
 
 def case_vault_still_comes_from_the_owning_cell():

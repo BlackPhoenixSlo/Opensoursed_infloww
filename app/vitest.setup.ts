@@ -4,7 +4,16 @@ import { afterEach, beforeEach, vi } from "vitest";
 import { EXIT_GHOST } from "@/hooks/layerMarks";
 import { resetSendGapForTests } from "@/lib/sendGuards";
 
-beforeEach(() => resetSendGapForTests());
+beforeEach(() => {
+  resetSendGapForTests();
+  if (typeof HTMLElement !== "undefined" && typeof ResizeObserver === "undefined") {
+    vi.stubGlobal("ResizeObserver", class {
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+    });
+  }
+});
 
 vi.mock("next/navigation", () => ({
   useRouter: () => ({

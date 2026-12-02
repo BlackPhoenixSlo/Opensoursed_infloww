@@ -519,7 +519,8 @@ describe('Composer toolbar: "Scripts"', () => {
     await user.click(screen.getByRole("button", { name: "Send" }));
     await waitFor(() => expect(onSend).toHaveBeenCalledTimes(1));
 
-    expect(await screen.findAllByText(/Next in “synthetic-script” · step 2/)).toHaveLength(2);
+    expect(await screen.findByText(/Next in “synthetic-script” · step 2\.1$/)).toBeInTheDocument();
+    expect(screen.getByText(/Next in “synthetic-script” · step 2\.2$/)).toBeInTheDocument();
     expect(screen.getByText("Bought:")).toBeInTheDocument();
     await user.click(screen.getByText("Not bought:"));
     expect(textbox().value).toBe("Synthetic nudge");
@@ -583,8 +584,8 @@ describe('Composer toolbar: "/" + keyword searches Scripts', () => {
 
     await user.type(textbox(), "/");
 
-    expect(await screen.findByRole("button", { name: /Synthetic opener/ })).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: /Synthetic follow-up/ })).toBeInTheDocument();
+    expect(await screen.findByText("Synthetic opener")).toBeInTheDocument();
+    expect(screen.getByText("Synthetic follow-up")).toBeInTheDocument();
   });
 
   it("Escape closes the list until the draft changes, and closes only the list", async () => {
@@ -592,7 +593,7 @@ describe('Composer toolbar: "/" + keyword searches Scripts', () => {
     const user = userEvent.setup();
     await renderComposer({ fanId: 501 });
     await user.type(textbox(), "/synth");
-    await screen.findByRole("button", { name: /Synthetic opener/ });
+    await screen.findByText("Synthetic opener");
     const windowEscape = vi.fn((e: KeyboardEvent) => { if (e.key === "Escape") return e.key; });
     window.addEventListener("keydown", windowEscape);
 
@@ -600,12 +601,12 @@ describe('Composer toolbar: "/" + keyword searches Scripts', () => {
 
     window.removeEventListener("keydown", windowEscape);
     expect(windowEscape).not.toHaveBeenCalled();
-    expect(screen.queryByRole("button", { name: /Synthetic opener/ })).not.toBeInTheDocument();
+    expect(screen.queryByText("Synthetic opener")).not.toBeInTheDocument();
     expect(textbox().value).toBe("/synth");
 
     await user.type(textbox(), "e");
 
-    expect(await screen.findByRole("button", { name: /Synthetic opener/ })).toBeInTheDocument();
+    expect(await screen.findByText("Synthetic opener")).toBeInTheDocument();
   });
 
   it('Enter with no match sends nothing; Send still sends the "/word" draft as typed', async () => {

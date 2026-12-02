@@ -30,6 +30,8 @@ const BUILT_INS: PermissionRole[] = [
     permissions: {
       ...only(["/", ...CHATTING, "/analytics/employee-reports"]), ...Object.fromEntries(REVENUE_CARD_KEYS.map((k) => [k, false])),
       "/analytics/employee-reports#reassign-sales": false,
+      "/analytics/employee-reports#manage-report-data": false,
+      "/analytics/employee-reports#export": false,
     },
   },
   {

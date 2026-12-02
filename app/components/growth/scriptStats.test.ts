@@ -2,18 +2,21 @@ import { describe, expect, it } from "vitest";
 
 import { ALL, UNCATEGORIZED, entryIds, type EntryKind, type SidebarItem } from "./scriptsPageState";
 import {
-  cardStats, fmtConv, fmtRevenue, showsSales, withStats, type GroupStats,
+  cardStats, fmtConv, fmtRevenue, showsSales, entriesWithStats, type GroupStats,
   type ScriptStat, type ScriptStats,
 } from "./scriptStats";
 import type { SavedReply } from "@/lib/relay";
 
 const stat = (sends: number, paidSends = 0, buys = 0, revenueCents = 0): ScriptStat => ({ sends, paidSends, buys, revenueCents });
 const reply = (id: number, extra: Partial<SavedReply> = {}) => ({ id, text: "t", sent_count: 0, ...extra }) as SavedReply;
-const MAP: ScriptStats = new Map([[1, stat(9, 4, 3, 247601)], [2, stat(2, 6, 1, 500)], [3, stat(5)]]);
+const MAP: ScriptStats = new Map([[1, stat(5, 4, 3, 247601)], [2, stat(6, 6, 1, 500)], [3, stat(0)]]);
+const group = (kind: EntryKind, items: SidebarItem[], replies: SavedReply[], map?: ScriptStats) =>
+  entriesWithStats({ tag: [], sequence: [], [kind]: items }, replies, map)[kind];
 
 describe("cardStats", () => {
   it.each<[string, Pick<SavedReply, "id" | "sent_count">, ScriptStats | undefined, ScriptStat]>([
-    ["map row wins", { id: 1, sent_count: 1 }, MAP, stat(9, 4, 3, 247601)],
+    ["stats row provides sends and sales", { id: 1, sent_count: 1 }, MAP, stat(5, 4, 3, 247601)],
+    ["stats row can report zero sends", { id: 3, sent_count: 1 }, MAP, stat(0)],
     ["absent id: sends from sent_count, rest 0", { id: 7, sent_count: 4 }, MAP, stat(4)],
     ["no map: Phase 1 sends", { id: 1, sent_count: 2 }, undefined, stat(2)],
     ["no sent_count", { id: 7 }, undefined, stat(0)],
@@ -28,15 +31,15 @@ describe("showsSales", () => {
   ])("%o → %s", (s, want) => expect(showsSales(s)).toBe(want));
 });
 
-describe("withStats pools one Entry", () => {
+describe("entriesWithStats pools one Entry", () => {
   it.each<[string, number[], ScriptStats, GroupStats]>([
     ["pooled 3/4 + 1/6 → 40%", [1, 2], MAP, { count: 2, convPct: 40, revenueCents: 248101 }],
     ["no Paid sends → nulls", [3, 8], MAP, { count: 2, convPct: null, revenueCents: null }],
     ["empty Entry", [], MAP, { count: 0, convPct: null, revenueCents: null }],
-    ["Paid sends, no Buy → 0", [9], new Map([[9, stat(1, 2)]]), { count: 1, convPct: 0, revenueCents: 0 }],
+    ["Paid sends, no Buy → 0", [9], new Map([[9, stat(2, 2)]]), { count: 1, convPct: 0, revenueCents: 0 }],
   ])("%s", (_n, ids, map, want) => {
     const replies = ids.map((id) => reply(id, { tags: ["X"] }));
-    expect(withStats("tag", [{ id: "X", name: "X", count: ids.length }], replies, map)[0].stats).toEqual(want);
+    expect(group("tag", [{ id: "X", name: "X", count: ids.length }], replies, map)[0].stats).toEqual(want);
   });
 });
 
@@ -54,7 +57,7 @@ describe("fmtConv / fmtRevenue", () => {
   ])("fmtRevenue(%s, dollar %s) = %s", (c, dollar, want) => expect(fmtRevenue(c, { dollar })).toBe(want));
 });
 
-describe("withStats", () => {
+describe("entriesWithStats", () => {
   const replies = [reply(1, { tags: ["A"] }), reply(2, { tags: ["A", "B"] }), reply(3), reply(4, { script_id: "S" })];
 
   it("tag rows pool their Scripts, fixed rows their sets, a fresh tag reads nulls", () => {
@@ -64,7 +67,7 @@ describe("withStats", () => {
       { id: "fresh", name: "fresh", count: 0 },
       { id: UNCATEGORIZED, name: "Uncategorized", count: 2, fixed: true },
     ];
-    expect(withStats("tag", items, replies, MAP).map((i) => [i.id, i.stats])).toEqual([
+    expect(group("tag", items, replies, MAP).map((i) => [i.id, i.stats])).toEqual([
       [ALL, { count: 4, convPct: 40, revenueCents: 248101 }],
       ["A", { count: 2, convPct: 40, revenueCents: 248101 }],
       ["fresh", { count: 0, convPct: null, revenueCents: null }],
@@ -74,20 +77,20 @@ describe("withStats", () => {
 
   it("sequence rows use script_id; no map leaves items without stats", () => {
     const seq: SidebarItem[] = [{ id: "S", name: "S", count: 1 }];
-    expect(withStats("sequence", seq, replies, new Map([[4, stat(1, 1, 1, 900)]]))[0].stats)
+    expect(group("sequence", seq, replies, new Map([[4, stat(1, 1, 1, 900)]]))[0].stats)
       .toEqual({ count: 1, convPct: 100, revenueCents: 900 });
-    expect(withStats("sequence", seq, replies, undefined)[0].stats).toBeUndefined();
+    expect(group("sequence", seq, replies, undefined)[0].stats).toBeUndefined();
   });
 });
 
-describe("withStats at library scale", () => {
+describe("entriesWithStats at library scale", () => {
   const library = (n: number) =>
     Array.from({ length: n }, (_, i) => reply(i + 1, {
       tags: i % 7 === 0 ? [] : [`t${i}`, `t${i % 13}`, `t${i % 13}`],
       script_id: i % 5 === 0 ? null : `s${i % 977}`,
     }));
   const statsOf = (replies: SavedReply[]): ScriptStats =>
-    new Map(replies.filter((r) => r.id % 3).map((r) => [r.id, stat(r.id % 4, r.id % 5, r.id % 2, r.id * 10)]));
+    new Map(replies.filter((r) => r.id % 3).map((r) => [r.id, stat(5, r.id % 5, r.id % 2, r.id * 10)]));
   const itemsOf = (kind: EntryKind, replies: SavedReply[]): SidebarItem[] => {
     const names = new Set(replies.flatMap((r) => (kind === "tag" ? r.tags ?? [] : r.script_id ? [r.script_id] : [])));
     const named = [...names, "fresh"].map((n) => ({ id: n, name: n, count: 0 }));
@@ -111,7 +114,7 @@ describe("withStats at library scale", () => {
       return paid > 0 ? { count: rows.length, convPct: (buys / paid) * 100, revenueCents: cents }
         : { count: rows.length, convPct: null, revenueCents: null };
     });
-    expect(withStats(kind, itemsOf(kind, replies), replies, map).map((i) => i.stats)).toEqual(want);
+    expect(group(kind, itemsOf(kind, replies), replies, map).map((i) => i.stats)).toEqual(want);
   });
 
   it("20k Scripts with distinct Tags and Sequences aggregate in one pass", () => {
@@ -120,8 +123,7 @@ describe("withStats at library scale", () => {
     const tags = itemsOf("tag", replies);
     const seqs = itemsOf("sequence", replies);
     const t0 = performance.now();
-    withStats("tag", tags, replies, map);
-    withStats("sequence", seqs, replies, map);
+    entriesWithStats({ tag: tags, sequence: seqs }, replies, map);
     expect(performance.now() - t0).toBeLessThan(200);
   });
 });

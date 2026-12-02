@@ -87,10 +87,19 @@ class _EditBody(BaseModel):
     as_default: bool = False
 
 
-async def _derive_default(s, user_id: str, configs: dict[str, dict]) -> dict:
+async def _save_default(s, user_id: str, configs: dict[str, dict]) -> dict:
     previous = await read_blob(s, user_id, split_inbox.DEFAULT_TAB)
     grants = await split_inbox.granted(sorted({cid for cfg in configs.values() for cid in cfg["chatter_groups"]}))
-    return split_inbox.derive_default(configs, grants, split_inbox.parse(previous)["group_count"])
+    default = split_inbox.derive_default(configs, grants, split_inbox.parse(previous)["group_count"])
+    await write_blob(s, user_id, split_inbox.DEFAULT_TAB, default)
+    return default
+
+
+async def _refresh_default(owner_id: str) -> None:
+    try:
+        await split_inbox.default_changed(owner_id)
+    except Exception:
+        log.exception("split_inbox_default_refresh_failed owner=%s", owner_id)
 
 
 def _stale_group(cfg: dict, edit: dict) -> int | None:
@@ -108,7 +117,7 @@ async def patch_split_inbox(body: _EditBody = Body(...)) -> dict[str, Any]:
     cell_mode.assert_owned_here(ids)
     for aid in ids:
         assert_account_owned(aid)
-    if body.as_default and cell_mode.cells_on():
+    if body.as_default and cell_mode.cells_on() and not cell_mode.is_control():
         raise cell_mode.refusal(409, "agency_write_on_data_cell", route="PATCH /admin/split-inbox")
     granted = await split_inbox.granted([cid for cid, g in body.chatter_groups.items() if g is not None])
     edits = {aid: {"group_count": body.group_count, "assignments": body.assignments or {},
@@ -124,21 +133,18 @@ async def patch_split_inbox(body: _EditBody = Body(...)) -> dict[str, Any]:
             current = {aid: cfg for aid, (cfg, _) in (await split_inbox.resolve(s, ids)).items()}
             for aid in ids:
                 if (g := _stale_group(current[aid], edits[aid])) is not None:
-                    raise HTTPException(409, f"Split Inbox changed elsewhere: Inbox {g} no longer exists. "
-                                             "Review the settings and save again.")
+                    msg = f"Split Inbox changed elsewhere: Inbox {g} no longer exists. Review the settings and save again."
+                    detail = {"error": "split_inbox_stale_group", "message": msg} if cell_mode.cells_on() else msg
+                    raise HTTPException(409, detail)
             configs = {aid: split_inbox.apply(current[aid], edits[aid]) for aid in ids}
-            default = await _derive_default(s, owner.id, configs) if body.as_default else None
             for aid, cfg in configs.items():
                 await _upsert(s, aid, cfg)
-            if default is not None:
-                await write_blob(s, owner.id, split_inbox.DEFAULT_TAB, default)
+            if body.as_default:
+                await _save_default(s, owner.id, configs)
         for aid, cfg in configs.items():
             split_inbox.remember(aid, cfg)
         if body.as_default:
-            try:
-                await split_inbox.default_changed(owner.id)
-            except Exception:
-                log.exception("split_inbox_default_refresh_failed owner=%s", owner.id)
+            await _refresh_default(owner.id)
     log.info("split_inbox_edited accounts=%d groups=%s bound=%d moves=%d default=%s",
              len(ids), body.group_count, len(body.chatter_groups), len(body.assignments or {}), body.as_default)
     return {"configs": configs}
@@ -156,11 +162,7 @@ async def put_split_inbox_default(body: _DefaultBody = Body(...)) -> dict[str, A
     configs = {aid: _validate_config(cfg) for aid, cfg in body.configs.items()}
     async with split_inbox.save_lock(f"default:{owner.id}"):
         async with get_session() as s:
-            default = await _derive_default(s, owner.id, configs)
-            await write_blob(s, owner.id, split_inbox.DEFAULT_TAB, default)
-        try:
-            await split_inbox.default_changed(owner.id)
-        except Exception:
-            log.exception("split_inbox_default_refresh_failed owner=%s", owner.id)
+            default = await _save_default(s, owner.id, configs)
+        await _refresh_default(owner.id)
     log.info("split_inbox_default_saved accounts=%d groups=%d", len(configs), default["group_count"])
     return {"default": default}

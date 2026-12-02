@@ -278,6 +278,91 @@ def case_real_ledger_ingest_moves_a_buy_in_and_its_chargeback_out():
     assert _one(rid) == (1, 1, 0, 0)
 
 
+def case_ws_and_ledger_on_different_bubbles_count_once():
+    _run(_wipe())
+    rid = _run(_script(sent=2))
+    ws = _run(_send(rid, 1800, fan=11, is_paid=True))
+    _run(_send(rid, 1800, fan=11, created_at=SENT + timedelta(minutes=1)))
+    _run(_tx(ws, amount=1800, fan=11))
+    _run(transaction_ingest.write_page(A, [_ledger_row("ptx-duplicate", "pending")]))
+    assert _one(rid) == (2, 2, 1, 1800), _one(rid)
+
+
+def case_same_price_ws_buy_stays_and_the_other_bubble_waits_for_its_own_ledger_row():
+    _run(_wipe())
+    ws_script, ledger_script = _run(_script(sent=1)), _run(_script(sent=1))
+    ws = _run(_send(ws_script, 1800, fan=11))
+    _run(_send(ledger_script, 1800, fan=11, created_at=SENT + timedelta(minutes=1)))
+    _run(_tx(ws, amount=1800, fan=11))
+    assert _one(ws_script) == (1, 1, 1, 1800)
+    assert _run(transaction_ingest.write_page(A, [_ledger_row("ptx-second-buy", "done")])) == (1, 0)
+    assert _one(ws_script) == (1, 1, 1, 1800)
+    assert _one(ledger_script) == (1, 1, 0, 0)
+    first = {**_ledger_row("ptx-first-buy", "done"), "createdAt": "2026-11-20T12:05:00+00:00"}
+    assert _run(transaction_ingest.write_page(A, [first])) == (1, 0)
+    assert _one(ws_script) == (1, 1, 1, 1800)
+    assert _one(ledger_script) == (1, 1, 1, 1800)
+
+
+def case_unlinked_ledger_chargeback_cancels_ws_buy():
+    _run(_wipe())
+    rid = _run(_script(sent=1))
+    ws = _run(_send(rid, 1800, fan=11, is_paid=True))
+    _run(_tx(ws, amount=1800, fan=11))
+    _run(transaction_ingest.write_page(A, [_ledger_row("ptx-reversal", "undo")]))
+    assert _one(rid) == (1, 1, 0, 0), _one(rid)
+
+
+def _ledger_at(pid: str, status: str, fan: int, seconds: int) -> dict:
+    return {**_ledger_row(pid, status, fan=fan),
+            "createdAt": (SENT + timedelta(seconds=seconds)).isoformat() + "+00:00"}
+
+
+async def _ledger_links(pids: list[str]) -> list[int | None]:
+    async with get_session() as s:
+        got = dict((await s.execute(select(Transaction.provider_transaction_id, Transaction.message_id)
+                                    .where(Transaction.provider_transaction_id.in_(pids)))).all())
+    return [got[p] for p in pids]
+
+
+def case_ws_buy_keeps_its_script_when_the_ledger_links_a_regular_bubble():
+    _run(_wipe())
+    rid = _run(_script(sent=1))
+    ws = _run(_send(rid, 1800, fan=11, is_paid=True))
+    regular = _run(_send(None, 1800, fan=11, created_at=SENT + timedelta(minutes=1)))
+    _run(_tx(ws, amount=1800, fan=11, at=SENT + timedelta(seconds=300)))
+    _run(transaction_ingest.write_page(A, [_ledger_at("ptx-regular", "pending", 11, 540)]))
+    assert _run(_ledger_links(["ptx-regular"])) == [regular]
+    assert _one(rid) == (1, 1, 1, 1800), _one(rid)
+
+
+def case_two_ledger_chargebacks_cancel_both_ws_buys():
+    _run(_wipe())
+    first, second = _run(_script(sent=1)), _run(_script(sent=1))
+    a = _run(_send(first, 1800, fan=22, is_paid=True))
+    b = _run(_send(second, 1800, fan=22, is_paid=True))
+    _run(_tx(a, amount=1800, fan=22, at=SENT + timedelta(seconds=300)))
+    _run(_tx(b, amount=1800, fan=22, at=SENT + timedelta(seconds=420)))
+    _run(transaction_ingest.write_page(A, [_ledger_at("ptx-undo-a", "undo", 22, 180),
+                                           _ledger_at("ptx-undo-b", "undo", 22, 330)]))
+    assert (_one(first), _one(second)) == ((1, 1, 0, 0), (1, 1, 0, 0)), (_one(first), _one(second))
+
+
+def case_two_ws_buys_and_their_two_linked_ledger_rows_count_twice():
+    _run(_wipe())
+    rid = _run(_script(sent=4))
+    a, b = _run(_send(rid, 1800, fan=33, is_paid=True)), _run(_send(rid, 1800, fan=33, is_paid=True))
+    later = SENT + timedelta(minutes=1)
+    c = _run(_send(rid, 1800, fan=33, is_paid=True, created_at=later))
+    d = _run(_send(rid, 1800, fan=33, created_at=later))
+    _run(_tx(a, amount=1800, fan=33, at=SENT + timedelta(seconds=300)))
+    _run(_tx(b, amount=1800, fan=33, at=SENT + timedelta(seconds=360)))
+    _run(transaction_ingest.write_page(A, [_ledger_at("ptx-dup-a", "pending", 33, 310),
+                                           _ledger_at("ptx-dup-b", "pending", 33, 320)]))
+    assert sorted(_run(_ledger_links(["ptx-dup-a", "ptx-dup-b"]))) == sorted([c, d])
+    assert _one(rid) == (4, 4, 2, 3600), _one(rid)
+
+
 async def _links(mids: list[int]) -> list:
     async with get_session() as s:
         return list((await s.execute(select(Message.saved_reply_id).where(
@@ -374,25 +459,25 @@ async def _b_links(mids: list[int]) -> list:
 
 
 def case_single_delete_never_deletes_the_id_once_another_creator_holds_it():
-    import saved_replies_api
+    import script_links
     _run(_wipe())
     rid = _run(_script(sent=1))
     b_mids = _bought(rid, acc=B)
 
     async def handed_to_b(s) -> None:
         await s.execute(update(SavedReply).where(SavedReply.id == rid).values(account_id=B))
-    real = _racing(saved_replies_api, handed_to_b)
+    real = _racing(script_links, handed_to_b)
     try:
         r = OWNER_A.delete(f"/admin/saved-replies/{rid}")
     finally:
-        saved_replies_api.unlink_script_links = real
+        script_links.unlink_script_links = real
     assert r.status_code == 404, r.text
     assert _run(_row(rid)) is not None
     assert _run(_b_links(b_mids)) == [rid, rid]
 
 
 def case_bulk_replace_deletes_only_rows_still_in_the_sequence_and_creator():
-    import scripts_import_api
+    import script_links
     _run(_wipe())
     body = {"sequences": [{"name": "Stats M", "order": 1, "steps": [
         {"step": "1", "name": "s1", "text": "m 1"}, {"step": "2", "name": "s2", "text": "m 2"},
@@ -409,11 +494,11 @@ def case_bulk_replace_deletes_only_rows_still_in_the_sequence_and_creator():
     async def raced(s) -> None:
         await s.execute(update(SavedReply).where(SavedReply.id == moved).values(script_id="Elsewhere"))
         await s.execute(update(SavedReply).where(SavedReply.id == reused).values(account_id=B))
-    real = _racing(scripts_import_api, raced)
+    real = _racing(script_links, raced)
     try:
         r = OWNER_A.post(f"/admin/saved-replies/bulk?account_id={A}", json={**body, "mode": "replace"})
     finally:
-        scripts_import_api.unlink_script_links = real
+        script_links.unlink_script_links = real
     assert r.status_code == 200, r.text
     assert r.json()["steps"]["deleted"] == 1, r.json()
     assert tuple(_run(_row(moved))) == (A, "Elsewhere")

@@ -79,7 +79,7 @@ async def _turn(aid: str, fan_id: int, client) -> a05.TurnOutcome:
     c = (await a05._gather(aid, {fan_id}))[fan_id]
     async with get_session() as s:
         f = await s.get(Fan, (aid, fan_id))
-    return await a05._turn(cfg, c, f, None, client, datetime.utcnow())
+    return await a05._turn(cfg, c, f, None, client, datetime.utcnow(), set())
 
 
 async def _fan(aid: str, fan_id: int) -> Fan:

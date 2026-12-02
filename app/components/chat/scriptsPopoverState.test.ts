@@ -41,9 +41,17 @@ const SOURCE = { owns: (id: string | null | undefined) => /^FM\d+$/.test(id ?? "
 
 describe("scriptsPopoverReducer", () => {
   it.each<[string, Action[], Partial<PopoverState>]>([
-    ["starts on Tag, All scripts, Expanded on, Script slash tab", [], {
-      tab: "tag", sel: { tag: ALL, sequence: null }, q: "", expanded: true, slashTab: "script",
+    ["starts on Tag, All scripts, Expanded on, All slash tab", [], {
+      tab: "tag", sel: { tag: ALL, sequence: null }, q: "", expanded: true, slashTab: "all",
     }],
+    ["opening the pill", [{ type: "open", runningSequence: null }], { surface: "pill" }],
+    ["managing clears pill search", [{ type: "q", q: "promo" }, { type: "manage" }],
+      { surface: "manage", q: "" }],
+    ["slash replaces the pill and resets it like close", [
+      { type: "open", runningSequence: null }, { type: "tab", tab: "sequence" }, { type: "q", q: "promo" }, { type: "slash", active: true },
+    ], { surface: "closed", tab: "tag", q: "", awaitingRunning: false }],
+    ["ending slash resets its tab to All", [{ type: "slashTab", tab: "sequence" }, { type: "slash", active: false }],
+      { slashTab: "all" }],
     ["open with a running Sequence lands on it", [{ type: "open", runningSequence: "Seq" }],
       { tab: "sequence", sel: { tag: ALL, sequence: "Seq" } }],
     ["open with none keeps tab and selection", [
@@ -55,11 +63,26 @@ describe("scriptsPopoverReducer", () => {
     ["select keeps the other tab's selection", [
       { type: "select", kind: "sequence", id: "Seq" }, { type: "select", kind: "tag", id: "Late" },
     ], { sel: { tag: "Late", sequence: "Seq" } }],
-    ["close clears q and resets the slash tab; tab, selection and Expanded survive", [
+    ["close resets tab, selection, q and the slash tab to All; Expanded survives", [
       { type: "tab", tab: "sequence" }, { type: "select", kind: "sequence", id: "Seq" }, { type: "expanded" },
       { type: "q", q: "promo" }, { type: "slashTab", tab: "sequence" }, { type: "close" },
-    ], { tab: "sequence", sel: { tag: ALL, sequence: "Seq" }, q: "", expanded: false, slashTab: "script" }],
+    ], { tab: "tag", sel: { tag: ALL, sequence: null }, q: "", expanded: false, slashTab: "all" }],
     ["expanded toggles", [{ type: "expanded" }, { type: "expanded" }], { expanded: true }],
+    ["running arriving after an empty open lands on it", [
+      { type: "open", runningSequence: null }, { type: "running", name: "Seq" },
+    ], { tab: "sequence", sel: { tag: ALL, sequence: "Seq" }, awaitingRunning: false }],
+    ["running after the user picks a tab is ignored", [
+      { type: "open", runningSequence: null }, { type: "tab", tab: "tag" }, { type: "running", name: "Seq" },
+    ], { tab: "tag", sel: { tag: ALL, sequence: null } }],
+    ["running after the user selects is ignored", [
+      { type: "open", runningSequence: null }, { type: "select", kind: "tag", id: "VIP" }, { type: "running", name: "Seq" },
+    ], { tab: "tag", sel: { tag: "VIP", sequence: null } }],
+    ["running while closed is ignored", [{ type: "running", name: "Seq" }],
+      { surface: "closed", tab: "tag", sel: { tag: ALL, sequence: null } }],
+    ["running while managing is ignored", [{ type: "open", runningSequence: null }, { type: "manage" }, { type: "running", name: "Seq" }],
+      { surface: "manage", tab: "tag", sel: { tag: ALL, sequence: null } }],
+    ["running null keeps waiting", [{ type: "open", runningSequence: null }, { type: "running", name: null }],
+      { tab: "tag", awaitingRunning: true }],
   ])("%s", (_name, actions, want) => {
     expect(run(actions)).toMatchObject(want);
   });
@@ -208,17 +231,27 @@ describe("slashRows", () => {
     ["Sequence: a Sequence name matches", "other", "sequence", [["Other", "01", "other run"]]],
     ["Sequence: a step's text alone matches no Sequence", "second", "sequence", []],
     ["Sequence: no match lists nothing", "promo", "sequence", []],
-    ["All: Scripts first, then the Sequences whose name matches", "seq", "all", [
-      [null, null, "second step"], [null, null, "first step"], ["Seq", "01", "first step"], ["Seq", "02", "second step"],
+    ['All: "/" alone lists every Sequence with its steps, then the Scripts outside them, welcome first', "", "all", [
+      ["Other", "01", "other run"], ["Seq", "01", "first step"], ["Seq", "02", "second step"],
+      [null, null, "hi new fan"], [null, null, "plain hello"], [null, null, "vip promo"],
     ]],
+    ["All: a Sequence name hit lists its run; its steps are not repeated as Scripts", "seq", "all",
+      [["Seq", "01", "first step"], ["Seq", "02", "second step"]]],
+    ["All: a Sequence name hit drops the Scripts' text and mid-word hits", "o", "all", [["Other", "01", "other run"]]],
+    ["All: text-only hits fall back across both; a step outside a listed Sequence stays a Script", "step", "all",
+      [[null, null, "second step"], [null, null, "first step"]]],
   ])("%s", (_name, q, tab, want) => {
     expect(shown(q, tab)).toEqual(want);
+  });
+
+  it("All: a Script name hit drops a Sequence's mid-word hit", () => {
+    expect(shown("the", "all", [...visible, reply(8, "x", { title: "Them" })])).toEqual([[null, null, "x"]]);
   });
 
   it("the welcome template comes first wherever the list holds it", () => {
     const late = [...visible.slice(1), visible[0]];
     expect(shown("", "script", late)[0]).toEqual([null, null, "hi new fan"]);
-    expect(shown("", "all", late)[0]).toEqual([null, null, "hi new fan"]);
+    expect(shown("", "all", late).find(([seq]) => seq === null)).toEqual([null, null, "hi new fan"]);
   });
 
   it("finds one Sequence among thousands", () => {

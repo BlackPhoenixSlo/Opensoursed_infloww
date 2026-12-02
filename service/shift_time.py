@@ -109,3 +109,18 @@ async def creator_spans(
                            for o_start, o_end in shift_occurrences(sh, ev.in_utc, stop)]
         out += [(ev, acc, lo, hi) for acc, pieces in spans.items() for lo, hi in _merged(pieces) if lo < hi]
     return out
+
+
+async def peer_spans(s, event: ClockEvent, spans: list[tuple[str, datetime, datetime]],
+                     now: datetime) -> list[tuple[ClockEvent, str, datetime, datetime]]:
+    if not spans:
+        return []
+    start, end = min(lo for _, lo, _ in spans), max(hi for _, _, hi in spans)
+    peers = (await s.scalars(select(ClockEvent).where(
+        ClockEvent.agency_user_id == event.agency_user_id, ClockEvent.employee_id != event.employee_id,
+        ClockEvent.in_utc < end, or_(ClockEvent.out_utc.is_(None), ClockEvent.out_utc > start),
+        or_(ClockEvent.account_id.is_(None), ClockEvent.account_id.in_({acc for acc, _, _ in spans})),
+    ))).all()
+    return [(peer, acc, max(a, lo), min(b, hi))
+            for peer, acc, lo, hi in await creator_spans(s, peers, now) for target, a, b in spans
+            if acc == target and max(a, lo) < min(b, hi)]

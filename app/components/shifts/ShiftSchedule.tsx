@@ -14,6 +14,8 @@ import { useAccounts } from "@/hooks/useAccounts";
 import { useRoster } from "@/hooks/useRoster";
 import { useTabParam } from "@/hooks/useTabParam";
 import { useAgencyTimeZone, useWeekStart } from "@/lib/appliedSettings";
+import { cellMode } from "@/lib/cellFlag";
+import { PAY_SCOPE } from "@/lib/payFreshness";
 import { downloadCsv } from "@/lib/csv";
 import { fmtPrice } from "@/lib/format";
 import { groupsInTreeOrder, useEmployeeGroups } from "@/lib/employeeGroups";
@@ -182,9 +184,13 @@ function WeekCalendar({ tz }: { tz: string }) {
     </IfButton>
   ) : exportAllowed && (
     <IfButton disabled={(byShift ? recordRows : historyRows).length === 0}
-      onClick={() => downloadCsv(`shift-${byShift ? "records" : "history"}-${days[0].date}.csv`, byShift
-        ? [recordHeads(tz), ...recordRows.map((r) => recordCells(r, tz, recordNames, fmtPrice))]
-        : [historyHeads(group), ...historyRows.map((r) => historyCells(r, fmtPrice))])}>
+      onClick={() => {
+        const rows = byShift
+          ? [recordHeads(tz), ...recordRows.map((r) => recordCells(r, tz, recordNames, fmtPrice))]
+          : [historyHeads(group), ...historyRows.map((r) => historyCells(r, fmtPrice))];
+        downloadCsv(`shift-${byShift ? "records" : "history"}-${days[0].date}.csv`,
+          cellMode() ? rows.map((row, i) => [...row, i === 0 ? "Sales scope" : PAY_SCOPE]) : rows);
+      }}>
       Export
     </IfButton>
   );

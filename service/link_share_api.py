@@ -181,27 +181,29 @@ async def revoke_link_share(share_id: int, account_id: str = Query(...)) -> dict
 
 
 # No rate limit on purpose: one primary-key read, never OF or the ledger.
-@router.get("/share/{key}/data")
-async def share_data(key: str, request: Request, response: Response) -> dict[str, Any]:
+@router.get("/share/{key}/data", response_model=dict[str, Any])
+async def share_data(key: str, request: Request, response: Response) -> Response | dict[str, Any]:
     """The report behind a share link, for anyone holding the URL: 404 unless
     the id and secret match, 410 once revoked or expired. `ready` false: no
     read of the links has filled it yet."""
     sid, _, secret = key.partition(".")
     if not (sid.isascii() and sid.isdigit()) or len(sid) > 12 or not secret or len(secret) > 64:
         raise HTTPException(404, "Not found")
-    routed = await public_links.route(request, "share", public_links.share_key(secret))
-    if isinstance(routed, Response):
-        return routed
-    async with get_session() as s:
-        row = await s.get(LinkShare, int(sid))
-    if routed is not None and row is not None and row.account_id != routed:
-        row = None
-    if row is None or not secrets.compare_digest(row.secret.encode(), secret.encode()):
-        raise HTTPException(404, "Not found")
-    if row.revoked_at is not None or row.expires_at <= _now():
-        raise HTTPException(410, "This share link has expired")
-    response.headers["Cache-Control"] = "no-store"
-    response.headers["X-Robots-Tag"] = "noindex"
-    return {"name": row.name, "kind": row.kind, "include_earnings": bool(row.include_earnings),
-            "updated_at": iso_z(row.snapshot_at), "expires_at": iso_z(row.expires_at),
-            "ready": row.snapshot_at is not None, "links": [r for r in json.loads(row.rows_json) if r]}
+
+    async def load() -> LinkShare | None:
+        async with get_session() as s:
+            row = await s.get(LinkShare, int(sid))
+            if row is None or not secrets.compare_digest(row.secret.encode(), secret.encode()):
+                return None
+            return row
+
+    async def serve(row: LinkShare) -> dict[str, Any]:
+        if row.revoked_at is not None or row.expires_at <= _now():
+            raise HTTPException(410, "This share link has expired")
+        response.headers["Cache-Control"] = "no-store"
+        response.headers["X-Robots-Tag"] = "noindex"
+        return {"name": row.name, "kind": row.kind, "include_earnings": bool(row.include_earnings),
+                "updated_at": iso_z(row.snapshot_at), "expires_at": iso_z(row.expires_at),
+                "ready": row.snapshot_at is not None, "links": [r for r in json.loads(row.rows_json) if r]}
+
+    return await public_links.resolve(request, "share", public_links.share_key(secret), load, serve, response=response)

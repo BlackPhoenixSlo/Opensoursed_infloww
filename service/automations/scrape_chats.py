@@ -20,10 +20,10 @@ from automation_executor import _media_ids, _parse_iso, _strip_html, _to_cents
 from automation_registry import register
 from db import of_writer
 from db.engine import get_session
-from db.models import Chat, Fan, Message, ScrapeHistory, SkipList, Transaction, is_paid_ratchet
-from jsonsafe import dump_capped
+from db.models import Chat, Fan, Message, ScrapeHistory, SkipList, Transaction, is_paid_ratchet, raw_json_merge
 import of_call_counter
 import of_pacing
+from of_shapes import slim_frame
 from of_client import OFAPIError, OFClient, proxy_refused
 
 log = logging.getLogger("of-relay.automation")
@@ -107,7 +107,7 @@ async def _upsert_message(
     is_paid = m.get("isOpened") if price_cents > 0 else None
     sender_name = (from_user.get("name") or from_user.get("username") or "")[:255]
     body = m.get("text") or ""
-    raw = dump_capped(m)
+    raw = slim_frame(m, inbound=direction == "in")
 
     updates = {
         "body": body,
@@ -120,7 +120,7 @@ async def _upsert_message(
                             else_=Message.price_cents),
         "media_ids": case((Message.media_ids == "[]", json.dumps(media_ids)),
                           else_=Message.media_ids),
-        "raw_json": raw,
+        "raw_json": raw_json_merge(raw),
     }
     if peek_head and direction == "in":
         await s.execute(update(Message).where(

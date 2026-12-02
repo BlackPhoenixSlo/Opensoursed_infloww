@@ -60,21 +60,29 @@ export function languageName(code: string): string {
 export const DETECT_LAST = 10;
 const DETECT_MIN = 2;
 
-export function detectFanLanguage(textsOldestFirst: ReadonlyArray<{ inbound: boolean; lang?: string | null }>): string | null {
+export function detectFanLanguage(textsOldestFirst: ReadonlyArray<{ inbound: boolean; text: string; lang?: string | null }>): string | null {
   const counts = new Map<string, number>();
+  const distinct = new Set<string>();
   let seen = 0;
   let translated = 0;
+  let latestLanguage: string | null = null;
   for (let i = textsOldestFirst.length - 1; i >= 0 && seen < DETECT_LAST; i--) {
     const it = textsOldestFirst[i];
     if (!it.inbound) continue;
     seen++;
+    const text = it.text.normalize("NFKC").trim().replace(/\s+/g, " ").toLowerCase();
+    if (!text) continue;
+    if (it.lang === undefined) return null;
+    if (it.lang && it.lang !== "und") latestLanguage ??= it.lang;
+    if (distinct.has(text)) continue;
+    distinct.add(text);
     if (!it.lang || it.lang === "und") continue;
     translated++;
     counts.set(it.lang, (counts.get(it.lang) ?? 0) + 1);
   }
   if (translated < DETECT_MIN) return null;
   for (const [lang, n] of counts) {
-    if (n * 2 > translated) return lang === "en" ? null : lang;
+    if (n * 2 > translated) return lang === latestLanguage && lang !== "en" ? lang : null;
   }
   return null;
 }

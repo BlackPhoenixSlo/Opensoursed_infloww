@@ -89,6 +89,11 @@ def _diff(want: Counter, got: Counter) -> dict:
     return {" | ".join(k): {"wire": want[k], "file": got[k]} for k in sorted(keys) if want[k] != got[k]}
 
 
+def gated_reads_paced(rec: Recorder, refused: Counter) -> bool:
+    return (rec.count(lambda status: 200 <= status < 300) > 0
+            and rec.count(lambda status: not 200 <= status < 300) == refused[(503, "timeout")])
+
+
 async def run(ctx) -> None:
     w, fake = ctx.world, ctx.of_wire
     await ctx.build(PROFILE)
@@ -118,8 +123,9 @@ async def run(ctx) -> None:
     ids = [m["run"] for m in mass_runs if m["run"] is not None]
     ctx.metric("mass_recipients", {"sends": mass_runs})
 
+    throttled = cs[0]
     with fake.lock:
-        fake.throttle[(cs[0], LEDGER)] = 1
+        fake.throttle[(throttled, LEDGER)] = 1
         fake.fail.add((cs[1 % len(cs)], LEDGER))
     stop = asyncio.Event()
 
@@ -134,10 +140,10 @@ async def run(ctx) -> None:
                 if stop.is_set():
                     break
                 try:
-                    resp = await (gated_http if aid == cs[0] else http).get(p, headers=hdr)
+                    resp = await (gated_http if aid == throttled else http).get(p, headers=hdr)
                 except Exception:  # noqa: BLE001 — recorded by the client (599)
                     continue
-                if aid == cs[0] and resp.status_code >= 500:
+                if aid == throttled and not 200 <= resp.status_code < 300:
                     try:
                         refused[(resp.status_code, resp.json()["detail"]["upstream_status"])] += 1
                     except (ValueError, KeyError, TypeError):
@@ -182,7 +188,7 @@ async def run(ctx) -> None:
 
     raw1, file1, wire1 = await of_call_stats.settled(fake, stats, _wire)
     led = {k: n for k, n in wire1.items() if k[0] == LEDGER}
-    armed = {"429": led.get((LEDGER, cs[0], "429"), 0), "retry_2xx": led.get((LEDGER, cs[0], "2xx"), 0),
+    armed = {"429": led.get((LEDGER, throttled, "429"), 0), "retry_2xx": led.get((LEDGER, throttled, "2xx"), 0),
              "5xx": sum(n for k, n in wire1.items() if k[2] == "5xx")}
     bad = _diff(wire1, file1)
     ctx.check(COUNTS, not bad and armed["429"] >= 1 and armed["retry_2xx"] >= 1 and armed["5xx"] >= 1,
@@ -193,9 +199,7 @@ async def run(ctx) -> None:
     ctx.check(NO_5XX, bool(reads) and not any(v["5xx"] for v in reads.values()),
               routes={k: {"n": v["n"], "5xx": v["5xx"]} for k, v in reads.items()})
     gsum = {k: v for k, v in gated_rec.summary().items() if k.startswith("GET /api/of/")}
-    g5xx = sum(v["5xx"] for v in gsum.values())
-    ctx.check(GATED, any(v["n"] > v["5xx"] + v["4xx"] for v in gsum.values())
-              and g5xx == refused[(503, "timeout")] == sum(refused.values()),
+    ctx.check(GATED, gated_reads_paced(gated_rec, refused),
               routes={k: {"n": v["n"], "5xx": v["5xx"], "p95_ms": v["p95_ms"]} for k, v in gsum.items()},
               refused={f"{s} {u}": n for (s, u), n in refused.items()})
     p95 = {k: v["p95_ms"] for k, v in reads.items()}
@@ -204,7 +208,7 @@ async def run(ctx) -> None:
     ctx.metric("of_call_counter_phase1", {"wire_calls": sum(wire1.values()), "keys": len(wire1), "armed": armed,
                                           "callers": sorted({r[0] for r in raw1["rows"]})[:40]})
 
-    aid = cs[0]
+    aid = throttled
     sent, arrived = {"leg": None}, True
     if LEG:
         with fake.lock:

@@ -17,7 +17,6 @@ import { useReorder } from "@/hooks/useReorder";
 import { SCRIPT_SOURCE } from "@/lib/chatSlots";
 import { EXECUTOR_MAX_MINUTES, type SendOutcome } from "@/hooks/useSendMessage";
 import { useQueueKeys } from "@/hooks/useQueueKeys";
-import { markScriptSent } from "@/hooks/useSavedReplies";
 
 import dynamic from "next/dynamic";
 
@@ -34,7 +33,7 @@ import { useCanOrFallback } from "@/hooks/useCan";
 import { TagCreatorsPicker, TaggedCreatorChips, type TaggedCreatorChoice } from "./TagCreatorsPicker";
 import {
   EMPTY_DRAFT, afterRefusedSchedule, buildSendArgs, richFromEditor, richText, canBeFreePreview, canSend, composerDraft, isEmptyLiveDraft,
-  composerView, isExpired, quickScriptInsertReason, sameIntent, sendIntent, sentReplyId, type FullDraft, type ScriptRecipient, type SendArgs,
+  composerView, isExpired, quickScriptInsertReason, sameIntent, sendIntent, type FullDraft, type ScriptRecipient, type SendArgs,
 } from "./composerDraft";
 import { gifPlan, scheduledToast } from "./composerSubmit";
 import { ComposerToolbar } from "./ComposerToolbar";
@@ -280,10 +279,6 @@ export function Composer({
     }
     if (args.scheduledAt) showToast(scheduledToast(args.scheduledAt, Date.now(), EXECUTOR_MAX_MINUTES));
     advanceScript?.(!!sent?.failure);
-    const replyId = sentReplyId(refused.draft);
-    if (replyId != null && sent && !args.scheduledAt) {
-      void sent.settled.then((ended) => (ended.sent ? markScriptSent(replyId, accountId) : undefined));
-    }
     const sendGifs = async () => {
       for (const g of trailingGifs) await onSend({ text: "", giphyId: g.id });
     };
@@ -316,7 +311,7 @@ export function Composer({
       return;
     }
     const advance = queue.isAdvanceKey(e);
-    if (outboundTranslationKey(e, outbound, setText, (t) => sendTranslation(t, advance))) return;
+    if (outboundTranslationKey(e, outbound, editText, (t) => sendTranslation(t, advance))) return;
     if (e.key === "Enter" && !e.shiftKey) {
       e.preventDefault();
       submit({ advance });
@@ -328,10 +323,14 @@ export function Composer({
     submit({ advance }, { kind: "preview", text: translated });
   }
 
+  function editText(next: string) {
+    act({ type: "editText", to: next });
+    setText(next);
+  }
+
   function onRichChange(value: string) {
     const next = richFromEditor(value, editorPlain);
-    act({ type: "editText", to: next.text });
-    setText(next.text);
+    editText(next.text);
     act({ type: "setRich", rich: next.rich });
     if (next.text !== slashClosedFor) setSlashClosedFor(null);
   }
@@ -345,10 +344,10 @@ export function Composer({
     if (editorRef.current) return editorRef.current.insert(em);
     const ta = textareaRef.current;
     if (!ta) {
-      setText((t) => t + em);
+      editText(text + em);
       return;
     }
-    insertAtCursor(ta, text, em, setText);
+    insertAtCursor(ta, text, em, editText);
   }
 
   const openVault = () => setPickerOpen(true);
@@ -357,7 +356,7 @@ export function Composer({
    *  wholesale; media with a suggested price (set in /vault) price the bundle
    *  at the highest of them. */
   function onPicked(picked: VaultMedia[]) {
-    act({ type: "pickVault", picked });
+    act({ type: "pickVault", picked, text });
   }
 
   function removeAttachment(id: number) {
@@ -402,8 +401,8 @@ export function Composer({
   function onPickSuggestion(suggestion: string) {
     if (editorRef.current) return editorRef.current.insert(suggestion);
     const ta = textareaRef.current;
-    if (ta) insertAtCursor(ta, text, suggestion, setText);
-    else setText((t) => (t ? `${t} ${suggestion}` : suggestion));
+    if (ta) insertAtCursor(ta, text, suggestion, editText);
+    else editText(text ? `${text} ${suggestion}` : suggestion);
   }
 
   function onStepDraft(draft: string) {
@@ -526,7 +525,7 @@ export function Composer({
           )}
           <SensitiveWordWarning hits={sensitiveHits} />
           <TimedReminderNotice accountId={accountId} fanId={fanId} />
-          <OutboundTranslationStrip t={outbound} onUse={setText} onSend={sendTranslation} canSend={canSendNow}
+          <OutboundTranslationStrip t={outbound} onUse={editText} onSend={sendTranslation} canSend={canSendNow}
             formatted={richOn && richHtml != null} />
           {scripts.nextSteps.map((nextStep) => {
             const loadedStep = draft.script?.scriptId === nextStep.scriptId && draft.script.scriptStep === nextStep.step;
@@ -616,8 +615,7 @@ export function Composer({
               ref={textareaRef}
               value={text}
               onChange={(e) => {
-                act({ type: "editText", to: e.target.value });
-                setText(e.target.value);
+                editText(e.target.value);
                 if (e.target.value !== slashClosedFor) setSlashClosedFor(null);
               }}
               onKeyDown={onKeyDown}

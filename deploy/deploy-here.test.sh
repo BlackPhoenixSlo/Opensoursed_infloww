@@ -46,10 +46,11 @@ refused() {
 
 M="$T/mark"; mkdir -p "$M/shards/cell-1"; echo x > "$M/shards/cell-1/override.yml"; echo "2026-11-26T00:00:00Z fleet.py shadow" > "$M/CELL-MODE"
 refused "marker + Cell: refused before any call" "$M" "refused: cell-mode marker $M/CELL-MODE .*fleet.py deploy"
-refused "marker + Cell: ignores OI_FLEET_ROOT with --cell-mode-check" "$M" "refused: cell-mode marker" --cell-mode-check
+refused "marker + Cell, --cell-mode-check: cells line" "$M" "^cell-mode check: cells \(refused: cell-mode marker $M/CELL-MODE .*fleet.py deploy --rolling --sha <S>\)$" --cell-mode-check
 
 N="$T/nocell"; mkdir -p "$N"; echo "x" > "$N/CELL-MODE"
 refused "mixed: marker, no Cell" "$N" "refused \(mixed\): cell-mode marker .* but no Cell"
+refused "mixed, --cell-mode-check: not the cells line" "$N" "^[^c]*refused \(mixed\)" --cell-mode-check
 
 C="$T/nomark"; mkdir -p "$C/shards/cell-2"; echo x > "$C/shards/cell-2/override.yml"
 refused "mixed: Cell, no marker" "$C" "refused \(mixed\): Cells cell-2 .* no marker .*fleet.py deploy"
@@ -72,6 +73,11 @@ if [ -n "$gate_line" ] && [ -n "$build_line" ] && [ "$gate_line" -lt "$build_lin
 else bad "ae-deploy: gate step missing or after build"; fi
 if grep -q -- "--cell-mode-check' < deploy/deploy-here.sh" "$DA" && grep -q "cell-mode refusal stops only AE" "$DA"; then ok "deploy-all: gate step, AE only"
 else bad "deploy-all: gate step missing"; fi
+
+for f in "$AE" "$DA"; do
+  if grep -q "deploy/fleet/ae_mode.py" "$f" && grep -q "fleet.py --map <map> deploy --rolling --sha" "$f" && grep -q "AE: LIVE-HOLD" "$f"
+  then ok "$(basename "$(dirname "$f")"): cell mode rolls Cells, LIVE-HOLD skips"; else bad "$f: cells path missing"; fi
+done
 
 [ "$fail" = 0 ] && echo "deploy-here.test.sh: all passed"
 exit "$fail"

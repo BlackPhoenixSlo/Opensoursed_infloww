@@ -20,6 +20,7 @@ from sqlalchemy import (
     String,
     Text,
     UniqueConstraint,
+    func,
     text,
     type_coerce,
 )
@@ -2611,6 +2612,12 @@ class LinkClaimer(Base):
 # Use in EVERY is_paid upsert: writing the scraped value directly lets a later re-scrape erase a real sale.
 def is_paid_ratchet(is_paid: bool | None):
     return case((Message.is_paid.is_(True), True), else_=is_paid)
+
+
+def raw_json_merge(raw: str | None):
+    if raw is None:
+        return Message.raw_json
+    return case((func.json_valid(Message.raw_json) == 1, func.json_patch(Message.raw_json, raw)), else_=raw)
 
 
 class PushSubscription(Base):

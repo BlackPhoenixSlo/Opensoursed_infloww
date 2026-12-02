@@ -1,7 +1,9 @@
 import { describe, expect, it } from "vitest";
 
 import type { CellMap } from "@/lib/cellInbox";
-import { CellWriteError, creatorList, mergeCopies, mergeSplitConfigs, writeByCell } from "@/lib/cellWrites";
+import { cellFailure, copyOutcome, creatorList, relayErrorKey, mergeCopies, mergeSplitConfigs, writeByCell } from "@/lib/cellWrites";
+
+import { RelayError } from "@/lib/relay";
 
 const MAP: CellMap = {
   actor: "u1", grant_gen: 1, placement_gen: 1, cells: ["s02", "s03"], control: "s01",
@@ -53,7 +55,7 @@ describe("mergeSplitConfigs", () => {
 });
 
 describe("creatorList", () => {
-  const nameOf = (id: string) => ({ a: "Ann", b: "Bea" } as Record<string, string>)[id] ?? id;
+  const nameOf = (id: string) => ({ a: "Ann", b: "Bea" } as Record<string, string>)[id];
   it.each([
     [["a", "b"], "s02", "Ann, Bea"],
     [["c"], "s04", "1 Creator on Cell s04"],
@@ -63,9 +65,25 @@ describe("creatorList", () => {
     expect(creatorList(ids, nameOf, cell)).toBe(want);
   });
 
-  it("CellWriteError keeps each failed Cell", () => {
-    const e = new CellWriteError([{ cell: "s03", accounts: ["b"] }, { cell: null, accounts: ["c"] }], new Error("x"));
-    expect(e.accounts).toEqual(["b", "c"]);
-    expect(e.failed.map((r) => r.cell)).toEqual(["s03", null]);
-  });
+
+});
+
+
+it.each([
+  [new RelayError(409, { detail: { error: "not_owner" } }), "not_owner", "Request failed (HTTP 409, not_owner)"],
+  [new RelayError(409, { detail: { error: "split_inbox_stale_group" } }, "Inbox changed"), "split_inbox_stale_group", "Request failed (HTTP 409, split_inbox_stale_group)"],
+  [new RelayError(409, { detail: "some text" }), undefined, "Request failed (HTTP 409)"],
+  [new TypeError("fetch failed"), undefined, "Connection failed"],
+])("describes %s", (error, key, message) => {
+  expect(relayErrorKey(error)).toBe(key);
+  expect(cellFailure(error)).toBe(message);
+});
+
+it.each([
+  [[true, true], "success"], [[true, false], "partial"], [[false, false], "failed"],
+] as const)("summarizes Cell outcomes %j", (oks, expected) => {
+  const cells = mergeCopies(oks.map((ok, i) => ok
+    ? { cell: String(i), accounts: [], ok, value: { copied: 0, skipped: 0, media_dropped: 0 } }
+    : { cell: String(i), accounts: [], ok, error: new Error("failed") })).cells;
+  expect(copyOutcome(cells)).toBe(expected);
 });

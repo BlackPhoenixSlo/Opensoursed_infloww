@@ -5,17 +5,17 @@ import { payFreshness, payFreshnessText, type CellHealth } from "./payFreshness"
 
 const ok = (cell: string, overall: IngestHealthResp["overall_status"]): CellHealth =>
   ({ cell, ok: true, value: { overall_status: overall, as_of: "", accounts: [] } });
-const down = (cell: string): CellHealth => ({ cell, ok: false });
+const down = (cell: string): CellHealth => ({ cell, ok: false, down: true });
 
 describe("payFreshness", () => {
   it.each([
-    ["every Cell green", [ok("s02", "green"), ok("s03", "green")], { final: true, down: [], behind: [] },
-      "Every Cell's sales are up to date: these figures are final."],
-    ["a stale Cell", [ok("s02", "green"), ok("s03", "yellow")], { final: false, down: [], behind: ["s03"] },
-      "Not final yet: s03 sales behind. Earnings can still change."],
-    ["a down and a red Cell", [down("s02"), ok("s03", "red")], { final: false, down: ["s02"], behind: ["s03"] },
-      "Not final yet: s02 not answering; s03 sales behind. Earnings can still change."],
-    ["no Cells", [], { final: false, down: [], behind: [] }, "Not final yet: no Cell answered. Earnings can still change."],
+    ["every Cell green", [ok("s02", "green"), ok("s03", "green")], { healthy: true, down: [], behind: [], failed: [] },
+      "These figures exclude sales from Creators on data Cells."],
+    ["a stale Cell", [ok("s02", "green"), ok("s03", "yellow")], { healthy: false, down: [], behind: ["s03"], failed: [] },
+      "These figures exclude sales from Creators on data Cells. s03 sales behind."],
+    ["a down and a red Cell", [down("s02"), ok("s03", "red")], { healthy: false, down: ["s02"], behind: ["s03"], failed: [] },
+      "These figures exclude sales from Creators on data Cells. s02 not answering; s03 sales behind."],
+    ["no Cells", [], { healthy: false, down: [], behind: [], failed: [] }, "These figures exclude sales from Creators on data Cells. No Cell reported sales health."],
   ])("%s", (_n, parts, want, text) => {
     const f = payFreshness(parts);
     expect(f).toEqual(want);

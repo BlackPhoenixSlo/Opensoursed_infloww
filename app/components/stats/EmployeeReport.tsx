@@ -7,7 +7,7 @@ import { Suspense, useState } from "react";
 
 import styles from "./EmployeeReport.module.css";
 import SalesRecords from "@/components/analytics/SalesRecords";
-import { useGrantedPages } from "@/components/shell/useGrantedPages";
+import { useActionAllowed, useGrantedPages } from "@/components/shell/useGrantedPages";
 import ChattingStatsTable, { ChatterOnlyCheckbox } from "@/components/stats/ChattingStatsTable";
 import ClockedHoursCard from "@/components/stats/ClockedHoursCard";
 import CoverageHeader from "@/components/stats/CoverageHeader";
@@ -137,6 +137,8 @@ function SalesSettingsNotice({ fallback }: { fallback: string | null }) {
 function Extras({ from, to, chatterOnly }: {
   from: string | null; to: string | null; chatterOnly: boolean;
 }) {
+  const canReassignSales = useActionAllowed("reassign-sales");
+  const canManageReportData = useActionAllowed("manage-report-data");
   const health = useIngestHealth();
   const lastIngest = (health.data?.accounts ?? [])
     .map((a) => a.last_scan_at)
@@ -160,10 +162,18 @@ function Extras({ from, to, chatterOnly }: {
         </span>
       </header>
       <PerEmployeeTable from={from} to={to} chatterOnly={chatterOnly} />
-      <SalesNeedingAttributionCard from={from} to={to} />
-      <UnattributedDrawer />
-      <CoverageHeader from={from} to={to} />
-      <IngestHealthBanner />
+      {canReassignSales && (
+        <>
+          <SalesNeedingAttributionCard from={from} to={to} />
+          <UnattributedDrawer />
+        </>
+      )}
+      {canManageReportData && (
+        <>
+          <CoverageHeader from={from} to={to} />
+          <IngestHealthBanner />
+        </>
+      )}
     </section>
   );
 }

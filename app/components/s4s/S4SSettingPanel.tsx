@@ -152,16 +152,18 @@ function PartnerProfile({ profile }: { profile: S4SProfile }) {
   );
 }
 
-function ManagePosts({ profile, onBack }: { profile: S4SProfile; onBack: () => void }) {
+function ManagePosts({ profile, onBack }: {
+  profile: S4SProfile; onBack: () => void;
+}) {
   const qc = useQueryClient();
   const [editing, setEditing] = useState<PostDraft | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [picking, setPicking] = useState<S4SPost | null>(null);
+  const [picking, setPicking] = useState<(S4SPost & { id: number }) | null>(null);
   const full = profile.posts.length >= S4S_MAX_POSTS;
   const acc = profile.account_id;
 
-  function pickMedia(post: S4SPost, ids: number[]) {
+  function pickMedia(post: S4SPost & { id: number }, ids: number[]) {
     setPicking(null);
     if (ids.length > S4S_MAX_MEDIA) {
       setError(tooMany(ids.length));
@@ -197,6 +199,9 @@ function ManagePosts({ profile, onBack }: { profile: S4SProfile; onBack: () => v
           <IfButton variant="primary" disabled={full} onClick={() => setEditing({ id: null, caption: "" })}>Create post</IfButton>
         </span>
       </div>
+      {profile.posts.some((p) => p.id === null) && (
+        <p className="mt-4 text-sm text-fg-dim">Mirrored posts are read-only here. Changes require the Creator’s Cell.</p>
+      )}
       {error && <p role="alert" className="mt-4 text-[14px] text-err">{error}</p>}
       <div className="mt-4 overflow-x-auto">
         <table aria-label="S4S posts" className={cn(IF_TABLE.table, "min-w-[560px]")}>
@@ -211,32 +216,47 @@ function ManagePosts({ profile, onBack }: { profile: S4SProfile; onBack: () => v
             {profile.posts.length === 0 && (
               <tr><td colSpan={4} className="py-10"><EmptyState size="md" /></td></tr>
             )}
-            {profile.posts.map((p) => (
-              <tr key={p.id} className={IF_TABLE.row}>
-                <td className={cn(IF_TABLE.td, "max-w-[300px] truncate")} title={p.caption}>{p.caption}</td>
-                <td className={cn(IF_TABLE.td, "space-y-1")}>
-                  <S4SMediaStrip media={p.media} />
-                  <IfButton variant="link" disabled={busy} onClick={() => setPicking(p)}>
-                    {`Add from Vault (${p.media.length}/${S4S_MAX_MEDIA})`}
-                  </IfButton>
-                </td>
-                <td className={IF_TABLE.td}>
-                  {p.is_primary ? (
-                    <span className="rounded bg-[#2ad4ac] px-2 py-0.5 text-[12px] font-medium text-[#151515]">Primary</span>
-                  ) : (
-                    <IfButton variant="link" disabled={busy} onClick={() => void run(() => setPrimaryS4SPost(acc, p.id))}>
-                      Set as Primary Post
+            {profile.posts.map((p, index) => {
+              const { id } = p;
+              const primary = p.is_primary && (
+                <span className="rounded bg-[#2ad4ac] px-2 py-0.5 text-[12px] font-medium text-[#151515]">Primary</span>
+              );
+              const caption = <td className={cn(IF_TABLE.td, "max-w-[300px] truncate")} title={p.caption}>{p.caption}</td>;
+              if (id === null) {
+                return (
+                  <tr key={`mirror-${index}`} className={IF_TABLE.row}>
+                    {caption}
+                    <td className={IF_TABLE.td}><S4SMediaStrip media={p.media} /></td>
+                    <td className={IF_TABLE.td}>{primary}</td>
+                    <td className={IF_TABLE.td} />
+                  </tr>
+                );
+              }
+              return (
+                <tr key={id} className={IF_TABLE.row}>
+                  {caption}
+                  <td className={cn(IF_TABLE.td, "space-y-1")}>
+                    <S4SMediaStrip media={p.media} />
+                    <IfButton variant="link" disabled={busy} onClick={() => setPicking({ ...p, id })}>
+                      {`Add from Vault (${p.media.length}/${S4S_MAX_MEDIA})`}
                     </IfButton>
-                  )}
-                </td>
-                <td className={IF_TABLE.td}>
-                  <span className="flex items-center gap-4">
-                    <IfButton variant="link" disabled={busy} onClick={() => setEditing(p)}>Edit</IfButton>
-                    <IfButton variant="link" disabled={busy} onClick={() => void run(() => deleteS4SPost(acc, p.id))}>Delete</IfButton>
-                  </span>
-                </td>
-              </tr>
-            ))}
+                  </td>
+                  <td className={IF_TABLE.td}>
+                    {primary || (
+                      <IfButton variant="link" disabled={busy} onClick={() => void run(() => setPrimaryS4SPost(acc, id))}>
+                        Set as Primary Post
+                      </IfButton>
+                    )}
+                  </td>
+                  <td className={IF_TABLE.td}>
+                    <span className="flex items-center gap-4">
+                      <IfButton variant="link" disabled={busy} onClick={() => setEditing(p)}>Edit</IfButton>
+                      <IfButton variant="link" disabled={busy} onClick={() => void run(() => deleteS4SPost(acc, id))}>Delete</IfButton>
+                    </span>
+                  </td>
+                </tr>
+              );
+            })}
           </tbody>
         </table>
       </div>

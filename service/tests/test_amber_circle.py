@@ -496,6 +496,7 @@ async def case_late_window_keeps_dm():
 async def case_echo_keeps_debounced_bust():
     with _world(_Wire()) as (clock, noted):
         event_transcoder._last_out_bust.pop(A, None)
+        event_transcoder._last_window_bust.pop(A, None)
         await _land_window([_row(F), _row(M)])
         await _deliver(_echo(F, 941), clock)
         assert _slot()["amber"] == 1, _slot()
@@ -509,6 +510,7 @@ async def case_echo_keeps_debounced_bust():
         assert relay_cache.peek("list_chats", A, _ROSTER_WINDOW_KEY) is not None, "inside 20 s: no second bust"
         assert event_transcoder._OUT_BUST_DEBOUNCE_S == 20.0
         event_transcoder._last_out_bust.pop(A, None)
+        event_transcoder._last_window_bust.pop(A, None)
 
 
 async def case_route_matches_after_echo():
@@ -1000,6 +1002,92 @@ async def case_read_write_keeps_inflight_dm():
         with _routes(Writer(), clock):
             await server.of_mark_chat_read(F)
         assert _slot()["amber"] == 0, _slot()
+
+
+_OTHER_LIST_KEY = (10, 0, "recent", None, None, None)
+
+
+async def _warm_other_list_and_count() -> None:
+    await relay_cache.get_or_fetch("list_chats", A, _OTHER_LIST_KEY, ttl_seconds=600, fetcher=lambda: {"list": []})
+    await relay_cache.get_or_fetch("roster_count", A, (), ttl_seconds=300, fetcher=lambda: {"owe_reply": 0})
+
+
+def _age_bust(table: dict, seconds: float) -> None:
+    table[A] = time.monotonic() - seconds
+
+
+async def case_outbound_drops_window_at_most_every_120s():
+    with _world(_Wire()) as (clock, _):
+        event_transcoder._last_out_bust.pop(A, None)
+        event_transcoder._last_window_bust.pop(A, None)
+        try:
+            await _land_window([_row(F), _row(M)])
+            await _warm_other_list_and_count()
+            await _deliver(_outbound(1101), clock)
+            assert _held_window() is None and relay_cache.peek("roster_count", A, ()) is None, "first: both drop"
+            assert relay_cache.peek("list_chats", A, _OTHER_LIST_KEY) is None
+            await _land_window([_row(F), _row(M)])
+            await _warm_other_list_and_count()
+            _age_bust(event_transcoder._last_out_bust, 21)
+            _age_bust(event_transcoder._last_window_bust, 21)
+            await _deliver(_outbound(1102), clock)
+            assert relay_cache.peek("list_chats", A, _OTHER_LIST_KEY) is None, "other keys keep the 20 s drop"
+            assert _held_window() is not None, "window spared inside 120 s"
+            assert relay_cache.peek("roster_count", A, ()) is not None, "roster fold spared inside 120 s"
+            _age_bust(event_transcoder._last_window_bust, 121)
+            await _deliver(_outbound(1103), clock)
+            assert _held_window() is None and relay_cache.peek("roster_count", A, ()) is None, "past 120 s: drop"
+        finally:
+            event_transcoder._last_out_bust.pop(A, None)
+            event_transcoder._last_window_bust.pop(A, None)
+
+
+class _IdWriter(_Writer):
+    def __init__(self, clock: _Clock):
+        super().__init__()
+        self.clock, self.mid = clock, 5_000_000
+
+    def send_message(self, fan, **kwargs):
+        self.calls.append(("send_message", fan))
+        self.mid += 1
+        return {"id": self.mid, "text": kwargs["text"], "createdAt": _iso(self.clock.t + 1000),
+                "fromUser": {"id": int(A)}}
+
+
+async def case_reply_patches_window_and_badges_without_of_read():
+    wire = _Wire()
+    with _world(wire, "off") as (clock, _), _routes(_IdWriter(clock), clock), _quiet_hooks():
+        await _land_window([_row(M), _row(K), _row(F, unread=1)])
+        await _warm_other_list_and_count()
+        before = await accounts_admin_api._compute_roster_count_of(A)
+        assert (before["unread"], before["owe_reply"]) == (1, 2), before
+        sent = await server.send_message(None, F, server.SendMessageBody(text="answered"))
+        held = _held_window()
+        assert held is not None, "our reply patches the window, never drops it"
+        top = held["list"][0]
+        assert top["withUser"]["id"] == F and top["lastMessage"]["id"] == sent["id"], held["list"]
+        assert str(top["lastMessage"]["fromUser"]["id"]) == A and not top["unreadMessagesCount"], top
+        assert [r["withUser"]["id"] for r in held["list"]] == [F, M, K], held["list"]
+        assert relay_cache.peek("list_chats", A, _OTHER_LIST_KEY) is None, "other list keys still drop"
+        assert relay_cache.peek("roster_count", A, ()) is None, "roster fold dropped for a re-fold"
+        after = await accounts_admin_api._compute_roster_count_of(A)
+        assert (after["unread"], after["owe_reply"]) == (0, 2), after
+        assert wire.calls == [], ("0 OF reads", wire.calls)
+
+
+async def case_mass_send_echo_does_not_patch_window():
+    with _world(_Wire(), "off") as (clock, _):
+        rows = [_row(M), _row(F, unread=1)]
+        await _land_window(rows)
+        _age_bust(event_transcoder._last_out_bust, 0)
+        _age_bust(event_transcoder._last_window_bust, 0)
+        try:
+            await _deliver(_outbound(1201), clock)
+            assert _held_window()["list"] == rows, ("a mass/OF-direct echo names no fan: window untouched",
+                                                    _held_window())
+        finally:
+            event_transcoder._last_out_bust.pop(A, None)
+            event_transcoder._last_window_bust.pop(A, None)
 
 
 _harness.run()

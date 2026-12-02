@@ -168,8 +168,10 @@ async def run(account_id: str, payload: dict, *, run_id: int) -> dict:
         await _bump_after_send(account_id, fan_id, idx, slot, now)
     except Exception as e:
         # Only a run refusal re-raises (the job anchor replays what went out); any other re-run risks a double message.
-        send_ops.skip_fan(e)
+        reason = send_ops.skip_fan(e)
         await _clear_pending(account_id, fan_id)
+        if reason:
+            return {"sent": sent, "skipped": reason}
         log.warning("nudge_fire_failed account=%s fan=%s", account_id, fan_id, exc_info=True)
         return {"sent": 0, "skipped": "error", "error": repr(e)[:200]}
     finally:

@@ -11,7 +11,7 @@ from datetime import datetime, timedelta  # noqa: E402
 from pathlib import Path  # noqa: E402
 
 from s4s_cells import TICK_S  # noqa: E402
-from test_cell_notices_relays import NOVA_A, NOVA_B, Fleet, _ask, _cookie, _log, _q, _save, _wait  # noqa: E402
+from test_cell_notices_relays import KEYS, NOVA_A, NOVA_B, Fleet, _ask, _cookie, _log, _q, _save, _wait  # noqa: E402
 
 NOVA_C = "900539700124344322"
 CELL = {NOVA_A: "s02", NOVA_B: "s03", NOVA_C: "s02"}
@@ -132,13 +132,53 @@ def case_cross_cell_pair_posts_once_on_each_cell() -> None:
     with _fleet("s01", "s02", "s03") as f:
         who = _signed_in(f)
         pids = _opt_in(f, who, NOVA_A, NOVA_B)
+        profiles = _call(f.port["s01"], "GET", "/admin/s4s/profiles", who)["profiles"]
+        mirrored = next(profile for profile in profiles if profile["account_id"] == NOVA_A)["posts"]
+        assert len(mirrored) == 1 and mirrored[0]["id"] is None, mirrored
+        assert mirrored[0]["caption"] == f"Go follow {NOVA_A[-4:]}", mirrored
+        owned = _call(f.port["s02"], "PUT", f"/admin/s4s/profiles/{NOVA_A}", who, {"daily_limit": 3})
+        assert isinstance(owned["posts"][0]["id"], int), owned
         slots = _accepted(f, who, pids, NOVA_A, NOVA_B)
+        headers = {"Authorization": f"Bearer {KEYS['s02']}"}
+        foreign_slot = next(slot for slot in slots if _poster(f, slot) == NOVA_B)
+        status, _headers, raw = _ask(f.port["s01"], "POST", "/fleet/s4s/claim", headers,
+                                     {"account_id": NOVA_B, "slot_id": foreign_slot})
+        refused = _call(f.port["s01"], "POST", "/fleet/s4s/sync", headers,
+                        {"profiles": [{"account_id": NOVA_B}]})
+        assert (status, json.loads(raw), refused["refused"]) == (
+            404, {"claimed": False, "reason": "not_placed"}, 1
+        ), (status, raw, refused)
+        assert _control(f, foreign_slot) == "scheduled"
         _materialized(f, slots)
         for sid in ("s02", "s03"):
             assert len(_q(f.db[sid], ORDERS)) == 1, (sid, _q(f.db[sid], ORDERS))
         assert _q(f.db["s02"], "SELECT COUNT(*) FROM s4s_requests") == [(1,)]
+        f.stop("s01")
+        f.extra["s01"]["S4S_LIVE_POSTING"] = "0"
+        f.start("s01")
+        mine = next(s for s in slots if _poster(f, s) == NOVA_A)
+        paused = _call(f.port["s01"], "POST", "/fleet/s4s/claim", headers,
+                       {"account_id": NOVA_A, "slot_id": mine, "platform": "onlyfans"})
+        assert paused == {"claimed": False, "reason": "writes_paused"}, paused
+        assert _control(f, mine) == "scheduled"
+        _due(f, "s02", mine)
+        run = _run(f, NOVA_A)
+        assert [r.get("reason") for r in run] == ["writes_paused"], run
+        assert _local(f, "s02", mine) == ("scheduled", None) and not f.posts("s02")
+        assert _q(f.db["s02"], "SELECT status FROM scheduled_jobs WHERE kind = 's4s_post'") == [("pending",)]
+        f.stop("s01")
+        del f.extra["s01"]["S4S_LIVE_POSTING"]
+        f.start("s01")
         for slot in slots:
             _due(f, CELL[_poster(f, slot)], slot)
+        pause = f.root / "s02" / "pause.hold"
+        pause.touch()
+        run = _run(f, NOVA_A)
+        assert run and all(r.get("reason") == "writes_paused" for r in run), run
+        assert _local(f, "s02", mine)[0] == "scheduled" and not f.posts("s02")
+        assert _q(f.db["s02"], "SELECT status FROM scheduled_jobs WHERE kind = 's4s_post'") == [("pending",)]
+        pause.unlink()
+        _due(f, "s02", mine)
         for aid in (NOVA_A, NOVA_B):
             runs = _run(f, aid)
             assert [r["status"] for r in runs] == ["ok"], runs
@@ -152,6 +192,18 @@ def case_cross_cell_pair_posts_once_on_each_cell() -> None:
         sched = _call(f.port["s01"], "GET", f"/admin/s4s/schedule?from={day}T00:00:00Z"
                       f"&to={day + timedelta(days=30)}T00:00:00Z", who)
         assert sorted(s["display_status"] for s in sched) == ["In progress", "In progress"], sched
+        mine = next(s for s in slots if _poster(f, s) == NOVA_A)
+        for sid in ("s01", "s02"):
+            with contextlib.closing(sqlite3.connect(f.db[sid], timeout=30)) as c, c:
+                c.execute("UPDATE s4s_schedule SET remove_at = datetime('now', '-1 hour') WHERE id = ?", (mine,))
+        path = f"/admin/s4s/schedule?from={day}T00:00:00Z&to={day + timedelta(days=30)}T00:00:00Z"
+        def display():
+            return next(s["display_status"] for s in _call(f.port["s01"], "GET", path, who) if s["id"] == mine)
+        assert display() == "In progress"
+        with contextlib.closing(sqlite3.connect(f.db["s02"], timeout=30)) as c, c:
+            c.execute("UPDATE posts SET status = 'deleted' WHERE id = (SELECT post_id FROM s4s_schedule WHERE id = ?)",
+                      (mine,))
+        _wait(lambda: display() == "Completed", 20)
         _save("137-01-schedule.json", sched)
         for sid in ("s02", "s03"):
             st, _h, raw = _ask(f.port[sid], "POST", "/admin/s4s/requests", who,
@@ -193,6 +245,17 @@ def case_cancel_before_slot_and_control_down() -> None:
         print("box2b: cancel on Control not yet synced to s02; the due post's Control claim is refused, 0 posts")
 
         other = next(s for s in raced if s != mine)
+        original = f.placement.read_text()
+        moved = json.loads(original)
+        del moved["accounts"][f"onlyfans:{NOVA_B}"]
+        f.placement.write_text(json.dumps(moved))
+        try:
+            _due(f, "s03", other)
+            runs = _run(f, NOVA_B)
+            assert [r.get("reason") for r in runs] == ["control_unreachable"], runs
+            assert _local(f, "s03", other) == ("scheduled", None)
+        finally:
+            f.placement.write_text(original)
         f.stop("s01")
         _due(f, "s03", other)
         runs = _run(f, NOVA_B)
@@ -231,9 +294,15 @@ def case_cut_points_never_post_twice() -> None:
             _run(f, NOVA_A)
             got = f.posts("s02")
             assert len(got) == posts, (cut, got)
-            end = "posted" if cut == "after_control_claim" else "failed"
+            end = {"after_control_claim": "posted", "before_wire": "failed", "after_wire": "posting"}[cut]
             _wait(lambda: _control(f, mine) == end, 20)
             assert _local(f, "s02", mine)[0] == end
+            if cut == "after_wire":
+                _wait(lambda: _local(f, "s01", mine) == ("posting", "uncertain"), 20)
+                claim = _call(f.port["s01"], "POST", "/fleet/s4s/claim",
+                              {"Authorization": f"Bearer {KEYS['s02']}"},
+                              {"account_id": NOVA_A, "slot_id": mine, "platform": "onlyfans"})
+                assert claim == {"claimed": False, "reason": "uncertain"}, claim
             print(f"cut {cut}: s02 killed, restarted, rerun -> {len(got)} FakeOF post(s), Control order {end}")
 
 
@@ -253,16 +322,53 @@ def case_same_cell_pair_posts_once_and_keeps_media() -> None:
         who = _signed_in(f)
         pids = _opt_in(f, who, NOVA_A, NOVA_C)
         local = _media_on_cell(f, NOVA_C, 55)
+        hold = f.root / "s02" / "sync.hold"
+        hold.write_text("1")
         slots = _accepted(f, who, pids, NOVA_C, NOVA_A)
+        with contextlib.closing(sqlite3.connect(f.db["s02"], timeout=30)) as c, c:
+            c.execute("DELETE FROM s4s_media WHERE id = ?", (local,))
+        hold.unlink()
         _materialized(f, slots)
         assert len(_q(f.db["s02"], ORDERS)) == 2 and _q(f.db["s03"], ORDERS) == []
         (from_media,), = _q(f.db["s02"], "SELECT from_media_json FROM s4s_requests")
-        assert [m["id"] for m in json.loads(from_media)] == [local], from_media
+        (restored,) = [m["id"] for m in json.loads(from_media)]
+        assert _q(f.db["s02"], "SELECT vault_media_id FROM s4s_media WHERE id = ?", (restored,)) == [(55,)]
         c_slot = next(s for s in slots if _poster(f, s) == NOVA_C)
         _due(f, "s02", c_slot)
         assert [r["status"] for r in _run(f, NOVA_C)] == ["ok"]
         assert [p["account"] for p in f.posts("s02")] == [NOVA_C]
+        a_slot = next(s for s in slots if s != c_slot)
+        pause = f.root / "s02" / "media-pause.hold"
+        pause.touch()
+        _due(f, "s02", a_slot)
+        runs = _run(f, NOVA_A)
+        assert [r.get("reason") for r in runs] == ["writes_paused"], runs
+        assert _local(f, "s02", a_slot)[0] == "scheduled"
+        pause.unlink()
+        hold.touch()
+        with contextlib.closing(sqlite3.connect(f.db["s02"], timeout=30)) as c, c:
+            c.execute("UPDATE s4s_profiles SET opted_in = 0 WHERE account_id = ?", (NOVA_C,))
+        _due(f, "s02", a_slot)
+        runs = _run(f, NOVA_A)
+        assert [r.get("reason") for r in runs] == ["partner_opted_out"], runs
+        assert _local(f, "s02", a_slot) == ("canceled", "partner_opted_out")
+        assert [p["account"] for p in f.posts("s02")] == [NOVA_C]
         print("box3: same-Cell pair on s02: 2 orders on s02, partner media maps to the Cell's own row, post once")
+
+
+def case_unexpected_media_copy_failure_propagates() -> None:
+    with _fleet("s01", "s02", "s03") as f:
+        who = _signed_in(f)
+        pids = _opt_in(f, who, NOVA_A, NOVA_C)
+        _media_on_cell(f, NOVA_C, 55)
+        slots = _accepted(f, who, pids, NOVA_C, NOVA_A)
+        _materialized(f, slots)
+        slot = next(s for s in slots if _poster(f, s) == NOVA_A)
+        (f.root / "s02" / "media-malformed.hold").touch()
+        _due(f, "s02", slot)
+        runs = _run(f, NOVA_A)
+        assert [r["status"] for r in runs] == ["error"], runs
+        assert _local(f, "s02", slot) == ("posting", None) and not f.posts("s02")
 
 
 def case_cross_cell_media_refused_at_send() -> None:

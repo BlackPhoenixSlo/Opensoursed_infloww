@@ -238,7 +238,7 @@ def known_at(calls: list[dict], frames: list[dict], aid: str, t_ready: float, t_
 
 def judge_restart(calls: list[dict], frames: list[dict], quiet: str, drawn: list[tuple[float, object]],
                   t_ready: float, t_seeded: float, t_end: float, back: dict[str, float],
-                  seedable: frozenset[str] = frozenset()) -> tuple:
+                  seedable: frozenset[str]) -> tuple:
     t_known = known_at(calls, frames, quiet, t_ready, t_end)
     grey_ok, grey = judge_grey({quiet: drawn}, {quiet: (t_seeded, t_known)})
     hi = min(t_ready + RESTART_WINDOW_S, t_end)
@@ -251,12 +251,13 @@ def judge_restart(calls: list[dict], frames: list[dict], quiet: str, drawn: list
     fast = {a: [round(y - x, 3) for x, y in zip(ts, ts[1:]) if y - x < POLL_S - POLL_TOL_S] for a, ts in by.items()}
     fast = {a: g for a, g in fast.items() if g}
     with_frame = {str(f["account"]) for f in frames if f["kind"] == "counter" and t_ready <= f["t"] <= hi}
-    seeds = {r.account for r in reads} & seedable
-    storm_ok = len(reads) - len(seeds) <= len(with_frame) and not fast
+    per_creator = Counter(r.account for r in reads)
+    seeds = per_creator.keys() & seedable
+    storm_ok = not fast and all(n <= (aid in seedable) + (aid in with_frame) for aid, n in per_creator.items())
     return storm_ok and grey_ok is not False, {
         "quiet_grey": grey_ok, "quiet": grey, "known_after_s": round(t_known - t_ready, 3),
         "read_starts": len(reads), "seed_reads": len(seeds), "creators_with_frame": len(with_frame),
-        "per_creator": dict(Counter(r.account for r in reads)),
+        "per_creator": dict(per_creator),
         "socket_down_polls": dict(Counter(r.account for r in polls)), "fast_polls": fast}
 
 

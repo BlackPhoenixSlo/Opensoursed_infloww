@@ -1747,7 +1747,7 @@ describe("Script stats", () => {
     { id: 2, sends: 3, paid_sends: 0, buys: 0, revenue_cents: 0 },
     { id: 3, sends: 2, paid_sends: 6, buys: 1, revenue_cents: 500 },
   ];
-  const LIB = [...TAGGED, { id: 6, account_id: "acc-a", title: "fresh one", text: "brand new", price: 0, locked_text: false,
+  const LIB = [...TAGGED.map((r) => ({ ...r, sent_count: STATS.find((s) => s.id === r.id)?.sends })), { id: 6, account_id: "acc-a", title: "fresh one", text: "brand new", price: 0, locked_text: false,
     media: [], tags: ["Fresh"], sent_count: 4, updated_at: "2026-08-01T00:00:00" }];
   const statCalls = () => get.mock.calls.filter(([p]) => String(p).startsWith("/admin/saved-replies/stats")).length;
   async function mountStats(answer: () => Promise<unknown> = () => Promise.resolve({ stats: STATS })) {
@@ -1796,7 +1796,7 @@ describe("Script stats", () => {
     await mountStats(() => Promise.reject(new RelayError(403, { detail: "Your role does not allow Scripts" })));
     await waitFor(() => expect(statCalls()).toBeGreaterThan(0));
     await act(async () => {});
-    expect(figures(card("Hey there"))).toEqual(["0", null, null]);
+    expect(figures(card("Hey there"))).toEqual(["5", null, null]);
     expect(figures(card("brand new"))).toEqual(["4", null, null]);
     expect(entryRows()).toEqual(["All scripts6 scripts", "Fresh1 script", "Opener2 scripts", "VIP1 script", "Uncategorized3 scripts"]);
     expect(screen.queryByText(/allow Scripts|relay 403/)).toBeNull();
@@ -1817,13 +1817,18 @@ describe("Script stats", () => {
     expect(get.mock.calls.map(([p]) => p)).not.toContain("/admin/saved-replies/stats?account_id=acc-b");
   });
 
-  it("a remount refetches /stats only once the last read is older than 60 s", async () => {
+  it("a remount refreshes Sends from /stats after 60 s while the list stays cached", async () => {
+    let stats = [{ id: 1, sends: 0, paid_sends: 0, buys: 0, revenue_cents: 0 }];
     const reads = get.getMockImplementation()!;
     get.mockImplementation((path: string, ctx?: { accountId?: string }) =>
-      path === STATS_A ? Promise.resolve({ stats: STATS }) : reads(path, ctx));
+      path === LIST_A ? Promise.resolve({ list: LIB.map((r) => ({ ...r, sent_count: 0 })) })
+        : path === STATS_A ? Promise.resolve({ stats }) : reads(path, ctx));
     const cache = ownerCache();
     const first = renderWithProviders(<ScriptsPage />, cache);
+    await screen.findByText("Hey there");
+    expect(figures(card("Hey there"))).toEqual(["0", null, null]);
     await waitFor(() => expect(statCalls()).toBe(1));
+    stats = [{ id: 1, sends: 1, paid_sends: 1, buys: 1, revenue_cents: 500 }];
     first.unmount();
     const second = renderWithProviders(<ScriptsPage />, cache);
     await screen.findByText("Hey there");
@@ -1832,6 +1837,8 @@ describe("Script stats", () => {
     cache.getQueryCache().find({ queryKey: ["saved-replies", "acc-a", "stats"] })!.setState({ dataUpdatedAt: Date.now() - 61_000 });
     renderWithProviders(<ScriptsPage />, cache);
     await waitFor(() => expect(statCalls()).toBe(2));
+    expect(get.mock.calls.filter(([p]) => p === LIST_A)).toHaveLength(1);
+    await waitFor(() => expect(figures(card("Hey there"))).toEqual(["1", "1", "5.00"]));
   });
 
   it("deleting a Script refetches /stats after the delete and the Stats rows stop counting it", async () => {

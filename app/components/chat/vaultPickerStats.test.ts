@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import type { VaultMediaStat } from "@/hooks/useVaultMediaStats";
 
-import { isStatsSort, seenByFan, sortByStats, statsLabel } from "./vaultPickerStats";
+import { attachable, hiddenBySeenFilter, seenFilterState, seenFilterSwitch, isStatsSort, seenByFan, sortByStats, statsLabel, usedOnAccount } from "./vaultPickerStats";
 
 const st = (sent: number, unlocks: number, rate: number | null, last: string | null): VaultMediaStat =>
   ({ sent, priced: sent, unlocks, unlock_rate: rate, last_sent_at: last });
@@ -45,5 +45,69 @@ describe("seenByFan / isStatsSort", () => {
   it("knows its own sorts, not OF's", () => {
     expect(isStatsSort("recent")).toBe(true);
     expect(isStatsSort("newest")).toBe(false);
+  });
+});
+
+describe("usedOnAccount", () => {
+  const used = { bought: new Set([1]), sentFree: new Set([2]) };
+  it.each([
+    [1, false, true], [2, false, true], [3, true, true], [3, false, false],
+  ])("media %i onWall=%s → %s", (id, onWall, want) => {
+    expect(usedOnAccount(id, used, onWall)).toBe(want);
+  });
+  it("keeps everything off the wall until the list loads", () => {
+    expect(usedOnAccount(1, undefined, false)).toBe(false);
+  });
+});
+
+
+describe("seen filter", () => {
+  const used = { bought: new Set([1]), sentFree: new Set([2]) };
+  it.each([
+    [false, true, "unlocked", used, false, false],
+    [true, true, "locked", used, false, false],
+    [true, true, "on-wall", used, true, true],
+    [true, true, "free", undefined, false, true],
+    [true, false, null, undefined, true, false],
+    [true, false, null, used, false, true],
+  ] as const)("active %s, fan %s, status %s, usage %o, wall %s", (active, hasFan, status, usage, wall, want) => {
+    expect(hiddenBySeenFilter(1, active, hasFan, status, usage, wall)).toBe(want);
+  });
+
+  it.each([
+    [false, false, undefined], [false, true, "Hide seen"],
+    [true, true, "Fresh only"], [true, false, "Fresh only"],
+  ] as const)("flag %s, fan %s", (fresh, hasFan, label) => {
+    expect(seenFilterSwitch(fresh, hasFan)?.label).toBe(label);
+  });
+});
+
+describe("seen filter state", () => {
+  it.each([
+    [false, false, true, false, false, false, false, false, false, false],
+    [false, true, true, true, false, false, false, false, false, true],
+    [true, false, false, false, false, false, false, false, false, false],
+    [true, false, true, false, false, true, true, false, true, false],
+    [true, false, true, false, true, false, true, false, true, false],
+    [true, false, true, true, false, false, true, true, false, false],
+    [true, false, true, false, true, true, true, false, false, true],
+  ])("fresh %s, fan %s, hide %s, usage failed %s, usage ready %s, wall ready %s",
+    (fresh, hasFan, hideSeen, usageFailed, usageReady, wallReady, massFresh, filterUnavailable, filterPending, filterActive) => {
+      expect(seenFilterState({ fresh, hasFan, hideSeen, usageFailed, usageReady, wallFailed: false, wallReady })).toMatchObject({
+        massFresh, filterUnavailable, filterPending, filterActive,
+      });
+    });
+
+  it("disables mass Fresh only when the wall lookup fails", () => {
+    expect(seenFilterState({
+      fresh: true, hasFan: false, hideSeen: true,
+      usageFailed: false, usageReady: true, wallFailed: true, wallReady: true,
+    })).toMatchObject({ massFresh: true, filterUnavailable: true, filterPending: false, filterActive: false });
+  });
+
+  it.each([
+    [false, 1, true], [true, 1, false], [true, 2, true],
+  ])("mass fresh %s, media %i is attachable %s", (massFresh, id, expected) => {
+    expect(attachable(id, massFresh, (mediaId) => mediaId === 1)).toBe(expected);
   });
 });

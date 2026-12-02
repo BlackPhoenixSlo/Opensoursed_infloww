@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import json
+
 # thumb is excluded from DIM_KEYS: OF thumbs are 300x300 squares, not real dims.
 DIM_KEYS = ("full", "source", "preview")
 
@@ -90,3 +92,35 @@ def reply_to_id(frame: dict) -> int | None:
     return got if got is not None else _as_id(frame.get("replyToMessageId"))
 
 
+MAX_STILLS = 4
+_MAX_URL = 4096
+
+
+# messages.raw_json keeps only what its readers parse (queue_id, giphy_dm_id, reply_to_id, inbound_describe stills), forever: a full frame later nulled left an in-page hole SQLite never reuses.
+def slim_frame(m: dict, *, inbound: bool) -> str | None:
+    if not isinstance(m, dict):
+        return None
+    out: dict = {}
+    if queue_id(m) is not None:
+        out["queueId"] = m["queueId"]
+    if giphy_dm_id(m) is not None:
+        out["giphyId"] = m["giphyId"]
+        out["media"] = []
+    rid = reply_to_id(m)
+    if rid is not None:
+        out["replyToMessage"] = {"id": rid}
+    media = m.get("media")
+    if inbound and isinstance(media, list):
+        stills = []
+        for it in media:
+            try:
+                url = still_url(it) if isinstance(it, dict) else None
+            except (AttributeError, TypeError):
+                url = None
+            if isinstance(url, str) and len(url) <= _MAX_URL:
+                stills.append({"type": it.get("type"), "url": url})
+            if len(stills) >= MAX_STILLS:
+                break
+        if stills:
+            out["media"] = stills
+    return json.dumps(out) if out else None

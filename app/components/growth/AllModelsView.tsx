@@ -5,8 +5,9 @@ import { useState } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { Check, Minus, Share2 } from "lucide-react";
 
+import { copyOutcome } from "@/lib/cellWrites";
 import { CopySummary } from "@/components/growth/ScriptsImportDialogs";
-import { ShowMore, creatorName } from "@/components/growth/ScriptsParts";
+import { ShowMore, knownCreatorName } from "@/components/growth/ScriptsParts";
 import { entryIds } from "@/components/growth/scriptsPageState";
 import { EmptyState } from "@/components/ui/infloww";
 import { useRenderCap } from "@/hooks/useRenderCap";
@@ -43,9 +44,11 @@ export function AllModelsView({ accounts }: { accounts: AccountMeta[] }) {
     },
   });
 
+  const shareOutcome = copyOutcome(share.data?.cells);
   const data = overview.data;
   const cols = data?.accounts ?? [];
-  const nameOf = (id: string) => creatorName(accounts.find((x) => x.id === id) ?? cols.find((c) => c.id === id) ?? { id });
+  const nameOf = (id: string) => knownCreatorName(accounts.find((a) => a.id === id)) ||
+    knownCreatorName(cols.find((c) => c.id === id));
   const rows = (kind === "sequences" ? data?.sequences : data?.tags) ?? [];
   const { cap, hasMore, more, sentinel } = useRenderCap(rows.length, `all-models|${kind}`);
 
@@ -71,7 +74,10 @@ export function AllModelsView({ accounts }: { accounts: AccountMeta[] }) {
       {share.error && <div role="alert" className="px-4 py-2 text-sm text-err">{share.error.message || "Share failed"}</div>}
       {share.data && share.variables && (
         <div aria-label="Share result" className="px-4 py-3 border-b border-border">
-          <p className="mb-1 text-center text-sm font-medium">Shared “{share.variables.name}” to all creators</p>
+          <p className="mb-1 text-center text-sm font-medium">
+            {{ success: "Shared", partial: "Partially shared", failed: "Could not share" }[shareOutcome]} “{share.variables.name}”
+            {shareOutcome === "success" && " to all creators"}
+          </p>
           <CopySummary result={share.data} nameOf={nameOf} />
         </div>
       )}
@@ -86,11 +92,10 @@ export function AllModelsView({ accounts }: { accounts: AccountMeta[] }) {
             <thead>
               <tr className="text-left text-xs text-fg-dim">
                 <th className="sticky left-0 z-[1] bg-bg px-4 py-2">{kind === "sequences" ? "Sequence" : "Tag"}</th>
-                {cols.map((c) => (
-                  <th key={c.id} className="px-3 py-2 whitespace-nowrap max-w-[140px] truncate" title={nameOf(c.id)}>
-                    {nameOf(c.id)}
-                  </th>
-                ))}
+                {cols.map((c) => {
+                  const name = nameOf(c.id) ?? c.id;
+                  return <th key={c.id} className="px-3 py-2 whitespace-nowrap max-w-[140px] truncate" title={name}>{name}</th>;
+                })}
                 <th className="px-3 py-2" />
               </tr>
             </thead>

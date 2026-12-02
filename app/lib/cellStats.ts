@@ -4,10 +4,10 @@ import { cellMode } from "@/lib/cellFlag";
 import { eachCell } from "@/lib/cellMap";
 import { relay, type RelayContext } from "@/lib/relay";
 
-export function acrossCells<T>(path: string, merge: (parts: T[]) => T, ctx?: RelayContext,
-  opts?: { exclude?: boolean }): Promise<T> {
-  if (!cellMode()) return relay.get<T>(path, ctx);
-  return eachCell((cell, signal) => relay.get<T>(path, { ...ctx, cellId: cell }, signal), opts).then(merge);
+export function acrossCells<T>(path: string, merge: (parts: T[]) => T, options?: RelayContext & { exclude?: boolean }): Promise<T> {
+  const { exclude, ...ctx } = options ?? {};
+  if (!cellMode()) return relay.get<T>(path, options && ctx);
+  return eachCell((cell, signal) => relay.get<T>(path, { ...ctx, cellId: cell }, signal), { exclude }).then(merge);
 }
 
 export function mergeReferrals(parts: ReferralsResp[]): ReferralsResp {

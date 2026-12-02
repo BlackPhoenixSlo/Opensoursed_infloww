@@ -2,15 +2,15 @@
 
 
 import { useReducer, useRef, useState } from "react";
-import { CheckCircle2, Download, Upload } from "lucide-react";
+import { CheckCircle2, Download, Upload, TriangleAlert } from "lucide-react";
 
 import { IfButton, IfModal } from "@/components/ui/infloww";
 import { useCopySavedReplies, useImportSavedReplies, type SavedReplyCopyResult } from "@/hooks/useSavedReplies";
-import { creatorList } from "@/lib/cellWrites";
+import { copyOutcome, creatorList } from "@/lib/cellWrites";
 import {
   buildPayload, canSubmit, copyDialogInit, copyDialogReducer, isFull, MAX_SOURCES,
 } from "@/components/growth/copyDialogState";
-import { creatorName } from "@/components/growth/ScriptsParts";
+import { creatorName, knownCreatorName } from "@/components/growth/ScriptsParts";
 import { cellMode } from "@/lib/cellFlag";
 import type { AccountMeta } from "@/lib/relay";
 
@@ -119,10 +119,13 @@ export function CopyScriptsDialog({
   };
 
   if (copy.data) {
+    const outcome = copyOutcome(copy.data.cells);
+    const title = outcome === "failed" ? "Copy failed" : outcome === "partial" ? "Copy partially completed"
+      : importing ? "Import successful" : "Shared";
     return (
-      <IfModal title={importing ? "Import successful" : "Shared"} onClose={onClose}
+      <IfModal title={title} onClose={onClose}
         footer={<IfButton onClick={onClose}>Close</IfButton>}>
-        <CopySummary result={copy.data} nameOf={(id) => creatorName(accounts.find((a) => a.id === id) ?? { id })} />
+        <CopySummary result={copy.data} nameOf={(id) => knownCreatorName(accounts.find((a) => a.id === id))} />
       </IfModal>
     );
   }
@@ -190,12 +193,14 @@ export function CopyScriptsDialog({
   );
 }
 
-export function CopySummary({ result, nameOf = (id) => id }: { result: SavedReplyCopyResult; nameOf?: (id: string) => string }) {
+export function CopySummary({ result, nameOf = () => undefined }: { result: SavedReplyCopyResult; nameOf?: (id: string) => string | undefined }) {
+  const outcome = copyOutcome(result.cells);
   return (
     <div className="flex flex-col items-center text-center">
-      <CheckCircle2 className="mb-2 h-[42px] w-[42px] text-ok" aria-hidden />
+      {outcome === "success" ? <CheckCircle2 className="mb-2 h-[42px] w-[42px] text-ok" aria-hidden />
+        : <TriangleAlert className="mb-2 h-[42px] w-[42px] text-err" aria-hidden />}
       <p className="text-fg-dim">
-        <span className="text-ok">{result.copied}</span> script{result.copied === 1 ? "" : "s"} copied
+        <span className={outcome === "success" ? "text-ok" : undefined}>{result.copied}</span> script{result.copied === 1 ? "" : "s"} copied
         {result.skipped > 0 && <>, {result.skipped} skipped (the name or sequence was already there)</>}.
       </p>
       {result.media_dropped > 0 && (
@@ -208,7 +213,7 @@ export function CopySummary({ result, nameOf = (id) => id }: { result: SavedRepl
           {result.cells.map((c) => (
             <li key={c.cell ?? ""} className={c.copied === null ? "text-err" : "text-fg-dim"}>
               {creatorList(c.accounts, nameOf, c.cell)}:{" "}
-              {c.copied === null ? "not copied, their Cell did not answer. Try again later." : `${c.copied} copied`}
+              {c.copied === null ? c.failure : `${c.copied} copied`}
             </li>
           ))}
         </ul>

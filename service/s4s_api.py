@@ -13,6 +13,9 @@ from sqlalchemy.exc import IntegrityError
 
 import account_health
 import account_page
+import accounts as creator_accounts
+import cell_mode
+import s4s_cells
 from db.engine import get_session
 from db.models import Account, Action, S4SBlock, S4SPost, S4SProfile, UserAccount
 from employees import AgencyContext
@@ -108,6 +111,13 @@ async def _profile_out(s, row: S4SProfile) -> dict[str, Any]:
         select(S4SPost).where(S4SPost.account_id == row.account_id).order_by(S4SPost.id)
     )).scalars().all()
     media = await post_media(s, [p.id for p in posts])
+    mirrored = s4s_cells.control() and not cell_mode.owned(
+        creator_accounts.get_platform(row.account_id), row.account_id
+    )
+    rendered = [_post_out(p, media.get(p.id, [])) for p in posts]
+    if mirrored:
+        for post in rendered:
+            post["id"] = None
     return {
         "account_id": row.account_id,
         "profile_id": row.id,
@@ -117,7 +127,7 @@ async def _profile_out(s, row: S4SProfile) -> dict[str, Any]:
         "display_name": row.display_name,
         "username": row.username,
         "avatar_url": row.avatar_url,
-        "posts": [_post_out(p, media.get(p.id, [])) for p in posts],
+        "posts": rendered,
     }
 
 

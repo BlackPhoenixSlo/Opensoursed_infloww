@@ -155,39 +155,29 @@ async def list_employees(include_disabled: bool = Query(True)) -> dict[str, Any]
             # Master/unauthed (ALLOW_ANONYMOUS_ADMIN=1): every owner's roster minus the system Automation sentinel (user_id IS NULL).
             stmt = stmt.where(Employee.user_id.isnot(None))
         rows = (await s.execute(stmt)).scalars().all()
-        access: dict[int, list[str | None]] = {}
-        if rows:
-            for employee_id, account_id in (await s.execute(
-                select(EmployeeAccountAccess.employee_id, EmployeeAccountAccess.account_id)
-                .where(EmployeeAccountAccess.employee_id.in_([e.id for e in rows]))
-                .order_by(EmployeeAccountAccess.account_id)
-            )).all():
-                access.setdefault(employee_id, []).append(account_id)
-        logins = await _login_facts(s, [e for e in rows if is_login(e)])
+        roster = await _employee_access(s, rows)
         out = []
         for e in rows:
             kind = "login" if is_login(e) else "owner" if e.chatter_id else "name"
+            active, creators, facts = roster[e.id]
+            if not include_disabled and not active:
+                continue
             row = {
                 "id": e.id,
                 "display_name": e.display_name,
                 "color": e.color,
-                "is_active": e.is_active,
+                "is_active": active,
                 "chatter_id": e.chatter_id if kind == "login" else None,
                 "kind": kind,
                 "user_id": e.user_id,
                 "created_at": e.created_at.isoformat() if e.created_at else None,
-                "account_ids": _creator_access(access.get(e.id, [])),
+                "account_ids": creators,
                 "group_id": e.group_id,
             }
             if kind == "login":
-                facts = logins.get((e.chatter_id, e.user_id), LoginFacts())
                 row["username"] = facts.username
                 row["last_login_at"] = iso_z(facts.last_seen)
                 row["two_factor"] = facts.two_factor
-                row["is_active"] = bool(e.is_active and facts.linked)
-                row["account_ids"] = list(facts.allowed) or None
-                if not include_disabled and not row["is_active"]:
-                    continue
             out.append(row)
         return {"employees": out}
 
@@ -246,28 +236,41 @@ def _creator_access(ids: list[str | None]) -> list[str] | None:
     return None if None in ids else [i for i in ids if i is not None]
 
 
+async def _employee_access(s, rows: list[Employee]) -> dict[int, tuple[bool, list[str] | None, LoginFacts]]:
+    access: dict[int, list[str | None]] = {}
+    if rows:
+        for eid, aid in (await s.execute(
+            select(EmployeeAccountAccess.employee_id, EmployeeAccountAccess.account_id)
+            .where(EmployeeAccountAccess.employee_id.in_([e.id for e in rows]))
+            .order_by(EmployeeAccountAccess.account_id)
+        )).all():
+            access.setdefault(eid, []).append(aid)
+    logins = await _login_facts(s, [e for e in rows if is_login(e)])
+    out = {}
+    for e in rows:
+        login = is_login(e)
+        facts = logins.get((e.chatter_id, e.user_id), LoginFacts())
+        creators = (list(facts.allowed) or None) if login else _creator_access(access.get(e.id, []))
+        out[e.id] = (bool(e.is_active and (not login or facts.linked)), creators, facts)
+    return out
+
+
+async def agency_employee_ids(agency_ids: list[str]) -> set[int]:
+    async with get_session() as s:
+        return set((await s.scalars(select(Employee.id).where(Employee.user_id.in_(agency_ids)))).all())
+
+
 async def teammate_ids(agency_user_id: str, employee_id: int) -> set[int]:
     async with get_session() as s:
         rows = (await s.execute(select(Employee).where(Employee.user_id == agency_user_id))).scalars().all()
         owned = await agency_account_ids(s, agency_user_id)
-        access: dict[int, list[str | None]] = {}
-        for eid, aid in (await s.execute(
-            select(EmployeeAccountAccess.employee_id, EmployeeAccountAccess.account_id)
-            .where(EmployeeAccountAccess.employee_id.in_([e.id for e in rows]))
-        )).all():
-            access.setdefault(eid, []).append(aid)
-        logins = await _login_facts(s, [e for e in rows if is_login(e)])
+        roster = await _employee_access(s, rows)
 
-    def creators(e: Employee) -> set[str]:
-        if is_login(e):
-            allowed = logins.get((e.chatter_id, e.user_id), LoginFacts()).allowed
-            return owned & set(allowed) if allowed else owned
-        if e.chatter_id:
-            return owned
-        ids = _creator_access(access.get(e.id, []))
-        return owned if ids is None else owned & set(ids)
-
-    by_id = {e.id: creators(e) for e in rows}
+    by_id = {}
+    for e in rows:
+        active, ids, _ = roster[e.id]
+        if active:
+            by_id[e.id] = owned if ids is None or (e.chatter_id and not is_login(e)) else owned & set(ids)
     mine = by_id.get(employee_id, set())
     return {employee_id} | {eid for eid, c in by_id.items() if c & mine}
 

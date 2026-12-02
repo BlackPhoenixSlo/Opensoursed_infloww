@@ -23,6 +23,10 @@ log = logging.getLogger("of-relay.automation.auto_posts")
 _KIND, _TARGET = "feed_post", "feed"
 
 
+async def publication_started(account_id: str, anchor: str) -> bool:
+    return await asyncio.to_thread(send_ops.started_automated, account_id, _KIND, _TARGET, anchor)
+
+
 def _int_list(raw: object) -> list[int]:
     out: list[int] = []
     if isinstance(raw, list):

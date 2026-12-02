@@ -340,7 +340,7 @@ function LinkedAccount({ accountId, platform }: { accountId: string; platform: P
   const meQ = useAccountAvatar(accountId);
   const me = meQ.data;
   const row = platformRow(platform);
-  const proxiesQ = useProxyList(true);
+  const proxiesQ = useProxyList({ fresh: true });
   return (
     <div className="space-y-4">
       <LinkedLine />

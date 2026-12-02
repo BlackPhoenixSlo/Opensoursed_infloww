@@ -40,7 +40,7 @@ A copy reads the source replies from their Creator's Cell and writes them on eac
 Group edits save on each Creator's Cell; if a Cell is down, its Creators are listed as not saved. A new default is saved on Control and reaches every Cell with the next agency copy.
 
 **Payroll and shift records**
-Records and timesheets show; Shift history says which Cells' sales are not fresh yet, so pay is final only when every Cell is. Their sales and Recorded earnings count only the Control cell's Creators.
+Records, timesheets, and Recorded earnings count only the Control Cell's Creators. Shift history shows Cells with unavailable or delayed sales health.
 
 **Feed posts and stories**
 Auto posts go out once with a send id. Stories and posts made by hand are refused in Cell mode until they have send ids.
@@ -110,7 +110,7 @@ Control finds the Clock event's time on each Creator; each Creator's Cell moves 
 
 Say "yes, Release 1 features signed" in the build chat.
 We record your name, the date and the table's fingerprint
-(short form: `1d8d071c5a8e6cf8`).
+(short form: `754a7be174a37fb7`).
 Any change to the table needs a new yes.
 
 ## What is in each part
@@ -853,7 +853,7 @@ Generated from `service/cell_features.json` by
 
 </details>
 
-<details><summary>Vault library (works; 67 routes, 1 job)</summary>
+<details><summary>Vault library (works; 68 routes, 1 job)</summary>
 
 - `DELETE /admin/vault-ai/category-icons/{category}`
 - `DELETE /admin/vault-ai/internal-folders/{folder_id}`
@@ -884,6 +884,7 @@ Generated from `service/cell_features.json` by
 - `GET /admin/vault-ai/thumb`
 - `GET /admin/vault/fan-history`
 - `GET /admin/vault/media-stats`
+- `GET /admin/vault/used-media`
 - `GET /admin/vault/wall-media`
 - `GET /api/of/v2/vault/lists`
 - `GET /api/of/v2/vault/media`
@@ -1203,7 +1204,7 @@ Generated from `service/cell_features.json` by
 
 </details>
 
-<details><summary>Relay health and housekeeping (works; 30 routes, 8 jobs)</summary>
+<details><summary>Relay health and housekeeping (works; 30 routes, 7 jobs)</summary>
 
 - `DELETE /admin/errors`
 - `GET /`
@@ -1239,7 +1240,6 @@ Generated from `service/cell_features.json` by
 - `img-cache-evictor`
 - `payload-size-cap`
 - `perflog-evictor`
-- `raw-json-evictor`
 - `runtime-switches-load`
 - `sqlite-optimize`
 - `storyboard-evictor`

@@ -85,7 +85,8 @@ def case_real_schema_is_fully_classified_and_matches_cell_scope_tables():
                "agency_copy_repair", "agency_copy_policy",
                "agency_copy_version", "creator_reservations", "creator_handoff_ops", "send_ops", "cell_holds",
                "employee_floor", "employee_floor_reports", "reconcile_peeks",
-               "employee_activity_reports", "activity_report_cells"}
+               "employee_activity_reports", "activity_snapshot_cells",
+               "public_keys", "public_key_conflicts"}
     assert set(own_data.TABLES) == live | runtime and live == set(_SCOPE), set(own_data.TABLES) ^ live ^ set(_SCOPE)
     for t, (_, own, other) in own_data.TABLES.items():
         assert not set(own.split()) & set(other.split()), t
@@ -93,9 +94,11 @@ def case_real_schema_is_fully_classified_and_matches_cell_scope_tables():
 
 def case_cells_runtime_tables_are_classified():
     import agency_copy
+    import cell_activity
     import cell_hold
     import cell_mode
     import creator_reservations
+    import public_links
     import restore_reconcile
     import send_ops
     for role in ("control", "data"):
@@ -107,6 +110,8 @@ def case_cells_runtime_tables_are_classified():
         agency_copy.install(f"sqlite:///{path}", role)
         if role == "control":
             creator_reservations.install(f"sqlite:///{path}")
+            public_links.install(f"sqlite:///{path}")
+            cell_activity.report_activity(str(path), "s02", {1: 1}, 1, 0)
         con = sqlite3.connect(str(path))
         assert own_data.unclassified(con) == [], (role, own_data.unclassified(con))
         con.close()

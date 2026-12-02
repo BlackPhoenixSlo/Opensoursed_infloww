@@ -668,7 +668,7 @@ def case_vault_photo_creator_relinked_mid_fetch():
     import vault_stills
     vault_dir = Path(tempfile.mkdtemp(prefix="bio_vault_relink_"))
     real_dir, vault_stills.IMAGE_DIR = vault_stills.IMAGE_DIR, vault_dir
-    real_still = bio_admin._vault_still
+    real_still = bio_admin.vault_still_bytes
     aid = IDS["creator_a"]
     sql("INSERT INTO vault_items(account_id, media_id, kind, tags, send_count, created_at) VALUES "
         "(?, 9101, 'photo', '[]', 0, '2026-11-01 00:00:00')", aid)
@@ -682,7 +682,7 @@ def case_vault_photo_creator_relinked_mid_fetch():
         data = await real_still(account_id, media_id)
         sql("UPDATE bio_profiles SET account_id = NULL WHERE id = ?", pid)
         return data
-    bio_admin._vault_still = relinked
+    bio_admin.vault_still_bytes = relinked
     try:
         for u in (f"{BASE}/{pid}/avatar/vault", f"{BASE}/{pid}/background/vault",
                   f"{BASE}/{pid}/links/{lid}/background/vault"):
@@ -694,7 +694,7 @@ def case_vault_photo_creator_relinked_mid_fetch():
         assert not next(x for x in page["links"] if x["id"] == lid)["background_image"], page["links"]
         assert not (FILES / "profiles" / pid).exists() or not any((FILES / "profiles" / pid).iterdir())
     finally:
-        bio_admin._vault_still = real_still
+        bio_admin.vault_still_bytes = real_still
         vault_stills.IMAGE_DIR = real_dir
 
 

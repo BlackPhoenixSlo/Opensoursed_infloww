@@ -1,7 +1,7 @@
 "use client";
 
 
-import { useState } from "react";
+import { useReducer, useState } from "react";
 import { useQueryClient, type UseQueryResult } from "@tanstack/react-query";
 
 import ReassignOptions, { attributeTo } from "@/components/analytics/ReassignOptions";
@@ -9,9 +9,9 @@ import { RecordEditor, clockStamp } from "@/components/stats/ClockRecordsModal";
 import { EmptyState, IF_TABLE } from "@/components/ui/infloww";
 import { useBatchAttribute } from "@/hooks/useStats";
 import { cellMode } from "@/lib/cellFlag";
-import { cellsNote, type CellOutcome } from "@/lib/clockReassign";
+import type { CellOutcome } from "@/lib/clockReassign";
+import { canReassignSales, INITIAL_RECORD, recordReducer } from "./shiftRecordRow";
 import { fmtCents } from "@/lib/format";
-import { RelayError } from "@/lib/relay";
 import { deleteClockEvent, fmtHours, RECORDED_EARNINGS_TIP, type ShiftRecord } from "@/lib/shifts";
 import { cn } from "@/lib/utils";
 import { ifConfirm } from "@/components/ui/ifConfirm";
@@ -74,22 +74,19 @@ function RecordRow({ record: r, tz, names, employees }: {
   record: ShiftRecord; tz: string; names: RecordNames; employees: { id: number; label: string }[];
 }) {
   const queryClient = useQueryClient();
-  const [mode, setMode] = useState<"edit" | "reassign" | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  const [note, setNote] = useState<string | null>(null);
-  const [busy, setBusy] = useState(false);
+  const [{ mode, note, error, busy }, dispatch] = useReducer(recordReducer, INITIAL_RECORD);
 
   const remove = async () => {
     if (!(await ifConfirm(DELETE_CONFIRM, { danger: true }))) return;
-    setBusy(true);
-    setError(null);
+    dispatch({ type: "deleting" });
+    let failure = null;
     try {
       await deleteClockEvent(r.clock_event_id);
       await queryClient.invalidateQueries({ queryKey: ["shifts"] });
     } catch (e) {
-      setError(e instanceof RelayError || e instanceof Error ? e.message : "Couldn't delete the record.");
+      failure = e instanceof Error ? e.message : "Couldn't delete the record.";
     } finally {
-      setBusy(false);
+      dispatch({ type: "deleted", error: failure });
     }
   };
 
@@ -100,19 +97,16 @@ function RecordRow({ record: r, tz, names, employees }: {
       ))}
       <td className={IF_TABLE.td}>
         {mode === "edit" ? (
-          <RecordEditor record={r} tz={tz} closing={false} onDone={() => setMode(null)} />
+          <RecordEditor record={r} tz={tz} closing={false} onDone={() => dispatch({ type: "mode", mode: null })} />
         ) : mode === "reassign" ? (
-          <ReassignSales clockEventId={r.clock_event_id} employees={employees} onDone={(skipped, cells) => {
-            setMode(null);
-            setNote([skipped > 0 ? splitNote(skipped) : null, cells?.every((c) => c.ok) ? cellsNote(cells) : null]
-              .filter(Boolean).join(" ") || null);
-            setError(cells?.some((c) => !c.ok) ? cellsNote(cells) : null);
-          }} />
+          <ReassignSales clockEventId={r.clock_event_id} employees={employees} onDone={(skipped, cells) => dispatch({
+            type: "reassigned", skipped, cells,
+          })} />
         ) : (
           <div className="flex flex-wrap gap-3">
-            <button type="button" className={LINK} onClick={() => setMode("edit")} disabled={busy}>Edit</button>
+            <button type="button" className={LINK} onClick={() => dispatch({ type: "mode", mode: "edit" })} disabled={busy}>Edit</button>
             <button type="button" className={LINK} onClick={() => void remove()} disabled={busy}>Delete</button>
-            <button type="button" className={LINK} onClick={() => setMode("reassign")} disabled={busy || (r.sales === 0 && !cellMode())}>
+            <button type="button" className={LINK} onClick={() => dispatch({ type: "mode", mode: "reassign" })} disabled={busy || !canReassignSales(r.sales, cellMode())}>
               Reassign sales
             </button>
           </div>
@@ -123,9 +117,6 @@ function RecordRow({ record: r, tz, names, employees }: {
     </tr>
   );
 }
-
-const splitNote = (n: number) =>
-  `${n} split sale${n === 1 ? " was" : "s were"} left unchanged: shared with other employees on the shift.`;
 
 function ReassignSales({ clockEventId, employees, onDone }: {
   clockEventId: number; employees: { id: number; label: string }[];

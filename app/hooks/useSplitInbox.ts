@@ -6,7 +6,7 @@ import { useMutation, useQueries, useQueryClient, type UseQueryResult } from "@t
 
 import { cellMode } from "@/lib/cellFlag";
 import { loadCellMap } from "@/lib/cellMap";
-import { CellWriteError, mergeSplitConfigs, writeByCell } from "@/lib/cellWrites";
+import { mergeSplitConfigs, relayErrorKey, writeByCell, type FailedCell } from "@/lib/cellWrites";
 import { relay, RelayError } from "@/lib/relay";
 import {
   splitInboxKey, splitInboxQueryOptions, type SplitInboxConfig, type SplitInboxEdits, type SplitInboxResponse,
@@ -14,6 +14,24 @@ import {
 } from "@/lib/splitInbox";
 
 export type SplitReadState = SplitRead & { fetching: boolean; failed: boolean };
+
+export class SplitInboxWriteError extends Error {
+  constructor(
+    readonly failed: FailedCell[],
+    readonly saved: string[],
+    readonly defaultOutcome: "not_requested" | "not_attempted" | { error: unknown },
+  ) {
+    super(!failed.length ? "Could not save default settings."
+      : saved.length ? "Some Creator settings could not be saved." : "Could not save Creator settings.");
+  }
+}
+
+export function isSplitInboxStaleGroup(error: unknown): boolean {
+  if (error instanceof SplitInboxWriteError) {
+    return error.failed.some(({ error }) => relayErrorKey(error) === "split_inbox_stale_group");
+  }
+  return error instanceof RelayError && error.status === 409;
+}
 
 function readOf(r: UseQueryResult<SplitInboxResponse>): SplitReadState {
   const myGroup = r.data?.my_group ?? null;
@@ -30,11 +48,16 @@ async function saveAcrossCells(edits: SplitInboxEdits): Promise<Saved> {
   const results = await writeByCell(m, edits.account_ids, (cell, accountIds) => relay.patch<Saved>(
     "/admin/split-inbox", { ...edits, account_ids: accountIds, as_default: false }, { cellId: cell }));
   const failed = results.flatMap((r) => (r.ok ? [] : [r]));
-  const stale = failed.find((r) => r.error instanceof RelayError && r.error.status === 409);
-  if (stale) throw stale.error;
-  if (failed.length) throw new CellWriteError(failed, failed[0].error);
   const configs = mergeSplitConfigs(results);
-  if (edits.as_default) await relay.put("/admin/split-inbox/default", { configs });
+  const saved = Object.keys(configs);
+  if (failed.length) throw new SplitInboxWriteError(failed, saved, edits.as_default ? "not_attempted" : "not_requested");
+  if (edits.as_default) {
+    try {
+      await relay.put("/admin/split-inbox/default", { configs });
+    } catch (error) {
+      throw new SplitInboxWriteError([], saved, { error });
+    }
+  }
   return { configs };
 }
 

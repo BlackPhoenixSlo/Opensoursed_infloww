@@ -2,7 +2,7 @@ import {
   ALL, NO_STEP, sequenceSteps, sidebarItems, UNCATEGORIZED, type EntryKind, type SeqSort, type SidebarItem,
 } from "@/components/growth/scriptsPageState";
 import type { ScriptSourceSlot } from "@/lib/chatSlots";
-import { filterByQuery as filterBy, lowerFieldsCache, needleOf, rankByQuery as rankBy } from "@/lib/scriptSearch";
+import { filterByQuery as filterBy, lowerFieldsCache, needleOf, rankByQuery as rankBy, scriptName } from "@/lib/scriptSearch";
 import type { SavedReply, SavedReplySequenceMeta } from "@/lib/relay";
 import type { PickedTemplate } from "./TemplatePicker";
 
@@ -10,6 +10,8 @@ export type PopoverTab = EntryKind;
 export type SlashTab = "all" | "script" | "sequence";
 
 export interface PopoverState {
+  surface: "closed" | "pill" | "manage";
+  awaitingRunning: boolean;
   tab: PopoverTab;
   sel: { tag: string; sequence: string | null };
   q: string;
@@ -18,11 +20,14 @@ export interface PopoverState {
 }
 
 export const INITIAL: PopoverState = {
-  tab: "tag", sel: { tag: ALL, sequence: null }, q: "", expanded: true, slashTab: "script",
+  surface: "closed", awaitingRunning: false, tab: "tag", sel: { tag: ALL, sequence: null }, q: "", expanded: true, slashTab: "all",
 };
 
 export type Action =
   | { type: "open"; runningSequence: string | null }
+  | { type: "running"; name: string | null }
+  | { type: "manage" }
+  | { type: "slash"; active: boolean }
   | { type: "tab"; tab: PopoverTab }
   | { type: "select"; kind: PopoverTab; id: string }
   | { type: "q"; q: string }
@@ -33,11 +38,23 @@ export type Action =
 export function scriptsPopoverReducer(s: PopoverState, a: Action): PopoverState {
   switch (a.type) {
     case "open":
-      return a.runningSequence ? { ...s, tab: "sequence", sel: { ...s.sel, sequence: a.runningSequence } } : s;
+      return {
+        ...s, surface: "pill", awaitingRunning: !a.runningSequence,
+        ...(a.runningSequence && { tab: "sequence", sel: { ...s.sel, sequence: a.runningSequence } }),
+      };
+    case "running":
+      return s.surface === "pill" && s.awaitingRunning && a.name
+        ? { ...s, awaitingRunning: false, tab: "sequence", sel: { ...s.sel, sequence: a.name } }
+        : s;
+    case "manage":
+      return { ...s, surface: "manage", awaitingRunning: false, q: "", slashTab: INITIAL.slashTab };
+    case "slash":
+      if (a.active) return s.surface === "pill" ? { ...INITIAL, expanded: s.expanded } : s;
+      return s.slashTab === INITIAL.slashTab ? s : { ...s, slashTab: INITIAL.slashTab };
     case "tab":
-      return { ...s, tab: a.tab };
+      return { ...s, tab: a.tab, awaitingRunning: false };
     case "select":
-      return { ...s, sel: { ...s.sel, [a.kind]: a.id } };
+      return { ...s, awaitingRunning: false, sel: { ...s.sel, [a.kind]: a.id } };
     case "q":
       return { ...s, q: a.q };
     case "expanded":
@@ -45,7 +62,8 @@ export function scriptsPopoverReducer(s: PopoverState, a: Action): PopoverState 
     case "slashTab":
       return { ...s, slashTab: a.tab };
     case "close":
-      return s.q === "" && s.slashTab === "script" ? s : { ...s, q: "", slashTab: "script" };
+      return s.surface === INITIAL.surface && s.q === INITIAL.q && s.slashTab === INITIAL.slashTab
+        && s.tab === INITIAL.tab && s.sel === INITIAL.sel ? s : { ...INITIAL, expanded: s.expanded };
   }
 }
 
@@ -67,16 +85,16 @@ export function popoverEntries(
   return sidebarItems(items.flatMap((i) => (i.reply ? [i.reply] : [])), [], metas, POPOVER_SORT);
 }
 
-const pickFields = lowerFieldsCache<PickedTemplate>((t) => [cardName(t), t.scriptId, t.text]);
-const NAME_FIELDS = 2;
-const fieldsOf = (i: PopoverItem) => pickFields(i.pick);
+const pickNames = lowerFieldsCache<PickedTemplate>((t) => [cardName(t), t.scriptId]);
+const pickText = lowerFieldsCache<PickedTemplate>((t) => [t.text]);
+const fieldsOf = (i: PopoverItem) => ({ names: pickNames(i.pick), rest: pickText(i.pick) });
 
 function filterByQuery<T extends PopoverItem>(items: readonly T[], q: string): readonly T[] {
-  return filterBy(items, q, fieldsOf, NAME_FIELDS);
+  return filterBy(items, q, fieldsOf, true);
 }
 
 export function rankByQuery<T extends PopoverItem>(items: readonly T[], q: string): readonly T[] {
-  return rankBy(items, q, fieldsOf, NAME_FIELDS);
+  return rankBy(items, q, fieldsOf, true);
 }
 
 export function sourceVisible(
@@ -118,8 +136,7 @@ const padStep = (label: string) => {
 };
 
 export function cardName(t: PickedTemplate): string {
-  const lead = t.text.trim().split("\n")[0].trim();
-  return t.title?.trim() || (lead.length > 80 ? `${lead.slice(0, 79)}…` : lead);
+  return scriptName(t.title, t.text);
 }
 
 function bySequence(items: readonly PopoverItem[]): Map<string, PopoverItem[]> {
@@ -149,18 +166,25 @@ export function paneRows(items: readonly PopoverItem[], entry: string | null, s:
   return rankByQuery(rows, s.q).map((i) => ({ ...i, sequence: null }));
 }
 
+type SlashHit = { seq: string } | { item: PopoverItem };
+const hitFields = (h: SlashHit) => ("seq" in h ? { names: [needleOf(h.seq)] } : fieldsOf(h.item));
+
 export function slashRows(
   items: readonly PopoverItem[], sequences: readonly string[], q: string, tab: SlashTab,
 ): readonly PaneRow[] {
-  const scripts = tab === "sequence" ? [] : rankByQuery(items, q);
-  const groups = tab === "script" ? null : bySequence(items);
-  const runs = groups
-    ? rankBy(sequences, q, (name) => [name.toLowerCase()]).flatMap((name) => stepRows(groups.get(name) ?? [], name))
-    : [];
+  const hits = rankBy<SlashHit>([
+    ...(tab === "script" ? [] : sequences.map((seq) => ({ seq }))),
+    ...(tab === "sequence" ? [] : items.map((item) => ({ item }))),
+  ], q, hitFields, true);
+  const runs = hits.flatMap((h) => ("seq" in h ? [h.seq] : []));
+  const inRun = new Set(runs);
+  const scripts = hits.flatMap((h) => ("item" in h && !inRun.has(h.item.pick.scriptId ?? "") ? [h.item] : []));
+  const groups = bySequence(items);
   return [
-    ...scripts.filter((i) => i.pick.isWelcome),
-    ...scripts.filter((i) => !i.pick.isWelcome),
-  ].map((i): PaneRow => ({ ...i, sequence: null })).concat(runs);
+    ...runs.flatMap((name) => stepRows(groups.get(name) ?? [], name)),
+    ...[...scripts.filter((i) => i.pick.isWelcome), ...scripts.filter((i) => !i.pick.isWelcome)]
+      .map((i): PaneRow => ({ ...i, sequence: null })),
+  ];
 }
 
 export interface PaneView {

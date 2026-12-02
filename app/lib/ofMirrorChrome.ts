@@ -26,6 +26,8 @@ html[${OF_INSIGHTS_ATTR}] .b-chats__conversations-content{max-width:none!importa
 .b-make-post__actions{min-width:0!important;max-width:100%!important}
 .b-make-post__actions__btns{flex:0 1 auto!important;min-width:0!important;overflow-x:auto;overflow-y:hidden;scrollbar-width:none}
 .b-make-post__actions .b-chat__btn-submit{flex:0 0 auto!important}
+.vue-recycle-scroller__item-view,.vue-recycle-scroller__item-view .g-btn,.swipeout .swipeout-content{will-change:auto!important}
+.vue-recycle-scroller__item-view .g-btn .g-icon{transform:none!important}
 `;
 
 export function injectOfChrome(doc: Document | null | undefined): boolean {

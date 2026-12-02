@@ -253,7 +253,7 @@ async def admin_accounts_list(response: Response) -> dict[str, Any]:
 
 # Badge window must equal the inbox first page (same list_chats entry); local chats (phantom rows, drifting unread_count), deep scans and filter=unread all disagreed.
 _ROSTER_SCAN_MAX = unread_total_decide.WINDOW
-_ROSTER_WINDOW_KEY = (_ROSTER_SCAN_MAX, 0, "recent", None, None, None)
+_ROSTER_WINDOW_KEY = unread_total_decide.WINDOW_KEY
 ROSTER_COUNT_TTL_S = 300.0
 _roster_last: dict[str, dict[str, int]] = {}
 

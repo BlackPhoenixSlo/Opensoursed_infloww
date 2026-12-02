@@ -1,4 +1,4 @@
-{"openapi_sha1": "37cf240956af0c9730b7b730f732bbd9f3f3b6b8",
+{"openapi_sha1": "3f9203caed1a420583d268ca62a30c7c4662ebd5",
  "routes": [
   ["GET,HEAD", "/openapi.json", "openapi"],
   ["GET,HEAD", "/docs", "swagger_ui_html"],
@@ -44,6 +44,7 @@
   ["GET", "/admin/tips-list", "tips_list"],
   ["GET", "/admin/top-tippers", "top_tippers"],
   ["GET", "/admin/vault/media-stats", "vault_media_stats"],
+  ["GET", "/admin/vault/used-media", "vault_used_media"],
   ["GET", "/admin/do-not-mass", "get_do_not_mass"],
   ["POST", "/admin/do-not-mass", "add_do_not_mass"],
   ["DELETE", "/admin/do-not-mass", "remove_do_not_mass"],

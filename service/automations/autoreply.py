@@ -559,6 +559,9 @@ async def run(account_id: str, payload: dict, *, run_id: int) -> dict:
     describe_on = bool(cfg.get("describe_photos"))
     skip_photo_only = bool(cfg.get("skip_photo_only"))
 
+    cells = send_ops.cells()
+    held = await send_ops.held_fans(account_id)
+    fan_refusals: dict[str, int] = {}
     sent = skipped_cap = skipped_raced = errors = 0
     skipped_restricted = 0
     skipped_unreachable = 0
@@ -575,6 +578,9 @@ async def run(account_id: str, payload: dict, *, run_id: int) -> dict:
         if sent >= max_sends:
             break
         fid = int(f.fan_id)
+        if str(fid) in held:
+            fan_refusals["fan_held"] = fan_refusals.get("fan_held", 0) + 1
+            continue
         if fid in hard_skip or should_skip_muted_creator(f):
             skipped_restricted += 1
             continue
@@ -592,6 +598,10 @@ async def run(account_id: str, payload: dict, *, run_id: int) -> dict:
             continue
         # Per-message dedup: don't cover the SAME waiting message twice (a new fan
         # message → new anchor → fresh spell, so it can be covered after the gap).
+        trigger = await _inbound_id(account_id, fid, inbound_at) if cells else None
+        if cells and trigger is None:
+            fan_refusals["no_anchor"] = fan_refusals.get("no_anchor", 0) + 1
+            continue
         spell_anchor = inbound_at
         nudges = int(st.nudges_sent or 0) if (st is not None and st.spell_inbound_at == spell_anchor) else 0
         if nudges >= max_nudges:
@@ -719,7 +729,6 @@ async def run(account_id: str, payload: dict, *, run_id: int) -> dict:
                 skipped_raced += 1
                 continue
 
-            trigger = await _inbound_id(account_id, fid, inbound_at) if send_ops.cells() else None
             anchor = None if trigger is None else f"in:{trigger}:n{nudges}"
             lost = None
             for idx, part in enumerate(parts):
@@ -737,7 +746,9 @@ async def run(account_id: str, payload: dict, *, run_id: int) -> dict:
                     result = await asyncio.to_thread(lambda i=idx, p=part: send_ops.automated_sync(
                         account_id, _PURPOSE, fid, anchor, lambda: client.send_message(fid, p), part=i))
                 except Exception as e:
-                    send_ops.skip_fan(e)
+                    if reason := send_ops.skip_fan(e):
+                        fan_refusals[reason] = fan_refusals.get(reason, 0) + 1
+                        break
                     errors += 1
                     await skip_unreachable_fan(account_id, fid, e, log=log)
                     log.warning("autoreply send failed account=%s fan=%s", account_id, fid,
@@ -775,6 +786,7 @@ async def run(account_id: str, payload: dict, *, run_id: int) -> dict:
             "skipped_locked": skipped_locked, "skipped_banned": skipped_banned,
             "skipped_photo_only": skipped_photo_only,
             "photos_described": photos_described,
+            **fan_refusals,
             "errors": errors, "dry_run": dry_run, "model": model,
             **({"key_error": key_error} if key_error else {})}
 

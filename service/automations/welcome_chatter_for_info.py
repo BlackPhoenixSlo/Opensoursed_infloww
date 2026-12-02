@@ -1330,13 +1330,15 @@ async def _turn_shape(t: _Turn, raw: str, fan_lang: str, sticker_tag) -> list[st
     return parts
 
 
-def _turn_anchor(t: _Turn) -> str:
-    return f"wcfi:{t.c.fan_id}:{t.c.last_in_id}"
+def _turn_keys(t: _Turn) -> tuple[str, str, str]:
+    anchor = f"wcfi:{t.c.fan_id}:{t.c.last_in_id}"
+    return "welcome_chatter", anchor, f"{anchor}:sticker"
 
 
 async def _turn_send_bubbles(t: _Turn, parts: list[str]) -> bool:
     cfg, out = t.cfg, t.out
     account_id, fan_id = cfg.account_id, t.c.fan_id
+    kind, anchor, _ = _turn_keys(t)
     for idx, part in enumerate(parts):
         await hold_with_typing(account_id, fan_id,
                                typing_delay_seconds(part, cfg.typing_wpm),
@@ -1344,7 +1346,7 @@ async def _turn_send_bubbles(t: _Turn, parts: list[str]) -> bool:
         await dm_rate.turn(account_id, release_budget_s=INLINE_MAX_S)
         try:
             result = await asyncio.to_thread(lambda p=part, i=idx: send_ops.automated_sync(
-                account_id, "welcome_chatter", fan_id, _turn_anchor(t),
+                account_id, kind, fan_id, anchor,
                 lambda: t.client.send_message(fan_id, p), part=i))
         except Exception as e:
             if send_ops.refusal_reason(e):
@@ -1390,9 +1392,10 @@ async def _turn_send_sticker(t: _Turn, sticker_tag, parts: list[str]) -> bool:
                            2.0 + 4.0 * srng.random(),
                            typing_indicator=t.cfg.typing_indicator)
     await dm_rate.turn(account_id, release_budget_s=INLINE_MAX_S)
+    kind, _, sticker = _turn_keys(t)
     try:
         result = await asyncio.to_thread(lambda g=gid: send_ops.automated_sync(
-            account_id, "welcome_chatter", fan_id, f"{_turn_anchor(t)}:sticker",
+            account_id, kind, fan_id, sticker,
             lambda: t.client.send_message(fan_id, "", giphy_id=g)))
     except Exception as e:
         if send_ops.refusal_reason(e):
@@ -1460,7 +1463,7 @@ async def _turn_release(t: _Turn) -> None:
 
 
 async def _turn(cfg: _RunConfig, c: _Candidate, fan_row: Fan | None,
-                profile: FanProfile | None, client, now: datetime) -> TurnOutcome:
+                profile: FanProfile | None, client, now: datetime, held: set[str]) -> TurnOutcome:
     account_id, fan_id = cfg.account_id, c.fan_id
     t = _Turn(cfg, c, client, profile, now, TurnOutcome(),
               fan_row or Fan(account_id=str(account_id), fan_id=fan_id))
@@ -1488,7 +1491,7 @@ async def _turn(cfg: _RunConfig, c: _Candidate, fan_row: Fan | None,
         if send_ops.cells() and c.last_in_id is None:
             t.out.kind = "no_anchor"
             return t.out
-        if send_ops.cells() and str(fan_id) in await asyncio.to_thread(send_ops.held_targets, account_id):
+        if str(fan_id) in held:
             raise send_ops.SendRefused(409, "fan_held", target=str(fan_id))
         if reason := await _turn_fill_facts(t):
             t.out.kind, t.out.refused = "refused", reason
@@ -1498,6 +1501,15 @@ async def _turn(cfg: _RunConfig, c: _Candidate, fan_row: Fan | None,
         if finished:
             await _turn_finish_lane(t)
             return t.out
+        if send_ops.cells():
+            kind, anchor, sticker = _turn_keys(t)
+            started = await asyncio.to_thread(lambda: any(
+                send_ops.started_automated(account_id, kind, str(fan_id), key)
+                for key in (anchor, sticker)
+            ))
+            if started:
+                t.out.kind, t.out.refused = "refused", "turn_started"
+                return t.out
         await _turn_push_nickname(t)
         fan_lang = _language.resolve_language(cfg.account_lang, getattr(t.f, "language", None))
         sticker_mode = _turn_sticker_roll(t)
@@ -1619,8 +1631,9 @@ async def run(account_id: str, payload: dict, *, run_id: int) -> dict:
             log.info("welcome_chatter_for_info batch capped account=%s cap=%d (rest next tick)",
                      account_id, cfg.max_replies)
             break
+        held = await send_ops.held_fans(account_id)
         try:
-            out = await _turn(cfg, c, fans.get(c.fan_id), profiles.get(c.fan_id), client, now)
+            out = await _turn(cfg, c, fans.get(c.fan_id), profiles.get(c.fan_id), client, now, held)
         except LLMCapExceeded:
             cap_hit = True
             break

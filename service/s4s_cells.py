@@ -10,11 +10,12 @@ from typing import Annotated, Any
 
 from fastapi import APIRouter, Body, Header
 from fastapi.responses import JSONResponse
-from sqlalchemy import select, text, update
+from sqlalchemy import and_, or_, select, text, update
 
 import cell_mode
+import send_ops
 from db.engine import get_session
-from db.models import S4SMedia, S4SPost, S4SProfile, S4SRequest, S4SSlot
+from db.models import Post, S4SMedia, S4SPost, S4SProfile, S4SRequest, S4SSlot
 
 log = logging.getLogger("of-relay.s4s_cells")
 router = APIRouter()
@@ -25,6 +26,8 @@ TICK_S = 3.0
 CALL_TIMEOUT_S = 10.0
 CLAIM_TIMEOUT_S = 5.0
 RETRY_S = 60
+PUBLICATION_UNCERTAIN = "uncertain"
+POST_REMOVED = "post_removed"
 WINDOW = timedelta(hours=25)
 PROFILE_FIELDS = ("opted_in", "discovery_visible", "daily_limit", "display_name", "username", "avatar_url")
 SLOT_FIELDS = ("status", "reason", "of_post_id", "posted_at", "remove_at")
@@ -113,8 +116,14 @@ async def _statuses(s, now: datetime) -> list[dict[str, Any]]:
     ids = list(cell_mode.owned_ids())
     rows = (await s.execute(select(S4SSlot).where(
         S4SSlot.poster_account_id.in_(ids), S4SSlot.slot_at >= now - WINDOW,
-        S4SSlot.status.in_(("posted", "canceled", "failed"))))).scalars().all()
-    return [{"id": r.id, "request_id": r.request_id, "status": r.status, "reason": r.reason, "of_post_id": r.of_post_id,
+        or_(S4SSlot.status.in_(("posted", "canceled", "failed")),
+            and_(S4SSlot.status == "posting", S4SSlot.reason == PUBLICATION_UNCERTAIN))))).scalars().all()
+    post_ids = {r.post_id for r in rows if r.post_id is not None}
+    deleted = set((await s.scalars(select(Post.id).where(
+        Post.id.in_(post_ids), Post.status == "deleted"))).all()) if post_ids else set()
+    return [{"id": r.id, "request_id": r.request_id, "status": r.status,
+             "reason": POST_REMOVED if r.status == "posted" and r.post_id in deleted else r.reason,
+             "of_post_id": r.of_post_id,
              "posted_at": _iso(r.posted_at), "remove_at": _iso(r.remove_at)} for r in rows]
 
 
@@ -123,7 +132,13 @@ async def _local_media(s, account_id: str, entries: list[dict[str, Any]]) -> str
     vault = [int(m["vault_media_id"]) for m in entries]
     by_vault = {v: i for i, v in (await s.execute(select(S4SMedia.id, S4SMedia.vault_media_id).where(
         S4SMedia.account_id == account_id, S4SMedia.vault_media_id.in_(vault)))).all()} if vault else {}
-    return json.dumps([{"id": by_vault.get(v, 0), "media_type": m["media_type"]} for v, m in zip(vault, entries)])
+    for vid, entry in zip(vault, entries):
+        if vid not in by_vault:
+            row = S4SMedia(account_id=account_id, vault_media_id=vid, media_type=entry["media_type"])
+            s.add(row)
+            await s.flush()
+            by_vault[vid] = row.id
+    return json.dumps([{"id": by_vault[v], "media_type": m["media_type"]} for v, m in zip(vault, entries)])
 
 
 async def _materialize(o: dict[str, Any]) -> str:
@@ -229,7 +244,14 @@ async def claim(account_id: str, slot_id: int) -> str | None:
         out = None
     if r.status_code not in (200, 404) or not isinstance(out, dict) or "claimed" not in out:
         raise ControlDown(f"HTTP {r.status_code}")
-    return None if out.get("claimed") else str(out.get("reason") or "canceled")
+    reason = str(out.get("reason") or "canceled")
+    if out.get("claimed"):
+        return None
+    if reason == "writes_paused":
+        raise send_ops.SendRefused(503, reason)
+    if reason == "not_placed":
+        raise ControlDown(reason)
+    return reason
 
 
 
@@ -322,7 +344,11 @@ async def _media_of(s, raw: str | None) -> list[dict[str, Any]]:
 
 async def _apply_status(s, slot: S4SSlot, st: dict[str, Any]) -> bool:
     new = st.get("status")
-    if new not in _RANK or _RANK[new] <= _RANK.get(slot.status, 0):
+    reason = st.get("reason")
+    confirmed = {"posting": PUBLICATION_UNCERTAIN, "posted": POST_REMOVED}
+    same_status_update = (new == slot.status and reason is not None and
+                          reason == confirmed.get(new) and reason != slot.reason)
+    if new not in _RANK or (_RANK[new] <= _RANK.get(slot.status, 0) and not same_status_update):
         return False
     values: dict[str, Any] = {"status": new, "reason": st.get("reason") if isinstance(st.get("reason"), str) else None}
     if isinstance(st.get("of_post_id"), int):
@@ -374,7 +400,7 @@ async def take_sync(body: Annotated[dict, Body()], authorization: Annotated[str 
     refused = 0
     for p in body.get("profiles") if isinstance(body.get("profiles"), list) else []:
         aid = p.get("account_id") if isinstance(p, dict) else None
-        if not isinstance(aid, str) or placed.get(aid) != p.get("platform"):
+        if not isinstance(aid, str) or not placed.get(aid) or placed[aid] != p.get("platform"):
             refused += 1
             continue
         await _apply_profile(aid, _clean_profile(p.get("profile")), _clean_primary(p.get("primary")))
@@ -403,6 +429,7 @@ async def _partner_reason(s, slot: S4SSlot) -> str | None:
 
 @router.post(CLAIM)
 async def take_claim(body: Annotated[dict, Body()], authorization: Annotated[str | None, Header()] = None):
+    from s4s_api import live_posting
     from s4s_schedule_api import claim_slot, move_slot
     cell = _cell_or_403(authorization)
     if isinstance(cell, JSONResponse):
@@ -412,14 +439,19 @@ async def take_claim(body: Annotated[dict, Body()], authorization: Annotated[str
     except (KeyError, OSError, ValueError, AttributeError, TypeError):
         return JSONResponse({"detail": {"error": "placement_unavailable"}}, status_code=503)
     aid, sid = body.get("account_id"), body.get("slot_id")
-    if not isinstance(aid, str) or placed.get(aid) != body.get("platform") or not isinstance(sid, int):
+    if (not isinstance(aid, str) or not placed.get(aid) or placed[aid] != body.get("platform")
+            or not isinstance(sid, int)):
         return JSONResponse({"claimed": False, "reason": "not_placed"}, status_code=404)
     async with get_session() as s:
         slot = await s.get(S4SSlot, sid)
         if slot is None or slot.poster_account_id != aid:
             return JSONResponse({"claimed": False, "reason": "no_order"}, status_code=404)
-        if slot.status == "scheduled" and (reason := await _partner_reason(s, slot)) is not None:
-            await move_slot(s, slot, "scheduled", {"status": "canceled", "reason": reason}, action="s4s.slot_cancel",
+        if slot.status == "posting" and slot.reason == PUBLICATION_UNCERTAIN:
+            return {"claimed": False, "reason": PUBLICATION_UNCERTAIN}
+        if not live_posting():
+            return {"claimed": False, "reason": "writes_paused"}
+        if slot.status in ("scheduled", "posting") and (reason := await _partner_reason(s, slot)) is not None:
+            await move_slot(s, slot, slot.status, {"status": "canceled", "reason": reason}, action="s4s.slot_cancel",
                             audit={"actor": "system", "reason": reason}, agency_user_id=None, employee_id=None)
             await s.refresh(slot)
         elif slot.status == "scheduled" and await claim_slot(s, slot, "scheduled", {"status": "posting"}):

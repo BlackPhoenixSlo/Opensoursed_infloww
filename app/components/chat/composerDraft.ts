@@ -122,7 +122,7 @@ export type DraftAction =
   | { type: "consumeScriptSend" }
   | { type: "aa" }
   | { type: "setRich"; rich: { html: string; plain: string } | null }
-  | { type: "pickVault"; picked: VaultMedia[] }
+  | { type: "pickVault"; picked: VaultMedia[]; text: string }
   | { type: "uploaded"; media: VaultMedia[] }
   | { type: "reorder"; attached: VaultMedia[] }
   | { type: "removeAttachment"; id: number; text: string }
@@ -178,9 +178,9 @@ export function composerDraft(s: ComposerDraft, a: DraftAction): ComposerDraft {
         const c = m._ai?.suggested_price_cents;
         return typeof c === "number" && c > max ? c : max;
       }, 0);
-      return top > 0
-        ? { ...s, attached, price: (top / 100).toFixed(2), priceOpen: true }
-        : { ...s, attached };
+      const next = { ...s, attached };
+      if (unlinked(next, a.text)) next.replyId = null;
+      return top > 0 ? { ...next, price: (top / 100).toFixed(2), priceOpen: true } : next;
     }
     case "uploaded": {
       const have = new Set(s.attached.map((m) => m.id));

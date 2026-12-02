@@ -193,6 +193,7 @@ def case_the_owner_row_cannot_be_deleted_or_limited():
     assert OWNER_A.delete(f"{LIST}/{oid}").status_code == 400
     assert OWNER_A.put(f"{LIST}/{oid}/access", json={"account_ids": [IDS["creator_a"]]}).status_code == 400
     assert _owner_row(OWNER_A)["is_active"] is True
+    assert _owner_row(OWNER_A)["account_ids"] == []
 
 
 def case_the_role_presets_are_seeded_once_and_stay_deleted():

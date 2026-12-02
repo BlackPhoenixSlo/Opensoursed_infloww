@@ -110,8 +110,8 @@ RULES: list[tuple[str, str | None, str, list[str], list[str], list[str]]] = [
      "not saved. A new default is saved on Control and reaches every Cell with the next agency copy.",
      ["/admin/split-inbox"], [], []),
     ("Payroll and shift records", "partial",
-     "Records and timesheets show; Shift history says which Cells' sales are not fresh yet, so pay is final only "
-     "when every Cell is. Their sales and Recorded earnings count only the Control cell's Creators.",
+     "Records, timesheets, and Recorded earnings count only the Control Cell's Creators. "
+     "Shift history shows Cells with unavailable or delayed sales health.",
      ["/admin/shifts/records", "/admin/shifts/timesheet", "/admin/ingest/transactions/attribute",
       "/admin/ingest/transactions/{tx_id}/attribute"], [], []),
     ("Feed posts and stories", "partial",
@@ -207,7 +207,7 @@ RULES: list[tuple[str, str | None, str, list[str], list[str], list[str]]] = [
       "/admin/events", "/admin/_debug", "/admin/priority-lanes", "/admin/storyboard", "/admin/img-cache",
       "/admin/streams", "/admin/system", "/admin/secrets", "/admin/automation-kinds", "/img", "GET /api/cell/hold",
       *ROOT_PATHS],
-     ["runtime-switches-load", "storyboard-evictor", "img-cache-evictor", "perflog-evictor", "raw-json-evictor",
+     ["runtime-switches-load", "storyboard-evictor", "img-cache-evictor", "perflog-evictor",
       "payload-size-cap", "audit-retention-evictor", "sqlite-optimize"], []),
 ]
 

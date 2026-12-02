@@ -71,7 +71,15 @@ export function serve() {
         accounts: Object.entries(overview.counts).map(([id, scripts]) => ({ id, scripts })), sequences: [], tags: [],
       });
     }
-    if (path.startsWith("/admin/saved-replies")) return Promise.resolve({ list: [] });
+    switch (path) {
+      case LIST_B:
+      case "/admin/saved-replies/sequences?account_id=acc-a":
+      case "/admin/saved-replies/sequences?account_id=acc-b":
+        return Promise.resolve({ list: [] });
+      case "/admin/saved-replies/stats?account_id=acc-a":
+      case "/admin/saved-replies/stats?account_id=acc-b":
+        return Promise.resolve({ stats: [] });
+    }
     return Promise.reject(new Error(`unmocked GET ${path}`));
   });
   post.mockResolvedValue({});

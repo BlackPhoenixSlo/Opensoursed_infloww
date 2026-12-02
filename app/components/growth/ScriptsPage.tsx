@@ -36,7 +36,7 @@ import {
   type Modal, type NamePrompt, type SearchField, type SeqSortBy, type SortBy,
 } from "@/components/growth/scriptsPageState";
 import { ifConfirm } from "@/components/ui/ifConfirm";
-import { cardStats, withStats } from "@/components/growth/scriptStats";
+import { cardStats, entriesWithStats } from "@/components/growth/scriptStats";
 
 const ENTRY_SORTS: Record<EntryKind, Array<{ by: SeqSortBy; label: string; disabled?: boolean }>> = {
   tag: [{ by: "recent", label: "Recent" }, { by: "name", label: "Name" }, { by: "custom", label: "Custom", disabled: true }],
@@ -62,10 +62,10 @@ export default function ScriptsPage() {
   const relabelM = useRelabelSavedReplies(accountId);
   const metaQ = useSavedReplySequences(accountId);
   const overviewQ = useScriptsOverview();
-  const counts = useMemo(
+  const creatorDetails = useMemo(
     () => (overviewQ.isError || !overviewQ.data
       ? undefined
-      : Object.fromEntries(overviewQ.data.accounts.map((a) => [a.id, a.scripts]))),
+      : Object.fromEntries(overviewQ.data.accounts.map((a) => [a.id, `${a.scripts} ${a.scripts === 1 ? "script" : "scripts"}`]))),
     [overviewQ.isError, overviewQ.data],
   );
   const fillApplyM = useFillApply();
@@ -106,7 +106,7 @@ export default function ScriptsPage() {
   const tagNames = useMemo(() => entries.tag.filter((i) => !i.fixed).map((i) => i.id), [entries]);
   const seqNames = useMemo(() => entries.sequence.map((i) => i.id), [entries]);
   const shownEntries = useMemo(
-    () => ({ tag: withStats("tag", entries.tag, replies, statMap), sequence: withStats("sequence", entries.sequence, replies, statMap) }),
+    () => entriesWithStats(entries, replies, statMap),
     [entries, replies, statMap],
   );
   const orderOf = (kind: EntryKind) => (kind === "tag" ? tagOrder : seqNames);
@@ -432,7 +432,7 @@ export default function ScriptsPage() {
       <ul aria-label="Scripts list">
         {rows.slice(0, listShown).map(({ r, stepLabel }, i) => (
           <ScriptRow
-            key={r.id}
+            key={`${r.id}:${expanded}`}
             r={r}
             stats={cardStats(r, statMap)}
             stepLabel={stepLabel}
@@ -507,7 +507,7 @@ export default function ScriptsPage() {
             onChange={pickCreator}
             onAll={() => dispatch({ type: "allModels" })}
             allTitle={EXTRA_LABEL}
-            counts={counts}
+            details={creatorDetails}
             className="w-full sm:w-[185px]"
           />
         )}

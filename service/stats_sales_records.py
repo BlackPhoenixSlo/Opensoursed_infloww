@@ -3,7 +3,7 @@ from __future__ import annotations
 import json
 from typing import Any
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.responses import StreamingResponse
 from sqlalchemy import String, and_, case, cast, or_, select
 from sqlalchemy.orm import aliased
@@ -59,6 +59,7 @@ def _sales_record(r: Any, employee_id: int | None, cents: int, rule: str) -> dic
 
 @router.get("/admin/stats/sales-records", response_model=None)
 async def sales_records(
+    request: Request,
     from_: str | None = Query(None, alias="from"),
     to: str | None = Query(None),
     account_id: list[str] | None = Query(None),
@@ -148,7 +149,7 @@ async def sales_records(
             group = await s.get(EmployeeGroup, group_id)
         if group is None or group.agency_user_id not in {c.agency_user_id for c in contexts}:
             raise HTTPException(status_code=404, detail="group not found")
-    own = await scoped_employee_ids()
+    own = await scoped_employee_ids(request.url.path)
     zone = await stats._report_zone(accounts[0] if account_id and len(accounts) == 1 else None)
     accounts = await live_only(accounts) if accounts else []
     start = _parse_date(from_, field="from", zone=zone)

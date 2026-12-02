@@ -216,7 +216,9 @@ export function cellIsDown(e: unknown): boolean {
   const name = (e as Error | null)?.name;
   if (name === "TimeoutError") return true;
   if (name === "AbortError") return false;
-  if (!(e instanceof RelayError)) return true;
+  if (!(e instanceof RelayError)) {
+    return e instanceof TypeError && /^(failed to fetch|fetch failed|load failed|networkerror when attempting to fetch)/i.test(e.message);
+  }
   return e.status >= 502 && e.status <= 504 && e.upstreamStatus === undefined;
 }
 
@@ -270,7 +272,6 @@ export async function askCells<T>(
         for (const [cell] of groups) {
           if (settled.has(cell)) continue;
           dispatch({ type: "timedOut", scope, cell }, source);
-          noteOutcome(cell, true, scope);
         }
         void all.then(onLate, () => {});
         resolve(groups.flatMap(([cell]) => settled.get(cell) ?? []));
@@ -314,25 +315,31 @@ export async function withCellRead<T>(read: (cells: string[], token: string) => 
   return result;
 }
 
-export function eachCell<T>(read: (cell: string, signal?: AbortSignal) => Promise<T>,
-  { exclude = false }: { exclude?: boolean } = {}): Promise<T[]> {
-  return withCellRead(async (cells, token) => {
-    const settled = await Promise.allSettled(cells.map(async (cell) => {
-      try {
-        const value = await read(cell, exclude ? AbortSignal.timeout(CELL_PAINT_MS) : undefined);
-        noteOutcome(cell, false, token);
-        return value;
-      } catch (e) {
-        if (cellIsDown(e)) noteOutcome(cell, true, token);
-        throw e;
-      }
-    }));
-    const ok = settled.flatMap((s) => s.status === "fulfilled" ? [s.value] : []);
-    const failed = settled.flatMap((s) => s.status === "rejected" ? [s.reason as unknown] : []);
-    const hard = failed.find((e) => !exclude || !cellIsDown(e));
-    if (hard !== undefined || (failed.length && !ok.length)) throw hard ?? failed[0];
-    return ok;
-  });
+type CellRead<T> = (cell: string, signal?: AbortSignal) => Promise<T>;
+
+export function eachCellSettled<T>(read: CellRead<T>, { exclude = false }: { exclude?: boolean } = {}) {
+  return withCellRead((cells, token) => Promise.all(cells.map(async (cell) => {
+    const paint = exclude ? AbortSignal.timeout(CELL_PAINT_MS) : undefined;
+    try {
+      const value = await read(cell, paint);
+      noteOutcome(cell, false, token);
+      return { cell, ok: true as const, value };
+    } catch (error) {
+      const late = paint?.aborted === true;
+      const down = !late && cellIsDown(error);
+      if (down) noteOutcome(cell, true, token);
+      return { cell, ok: false as const, down, late, error };
+    }
+  })));
+}
+
+export async function eachCell<T>(read: CellRead<T>, { exclude = false }: { exclude?: boolean } = {}): Promise<T[]> {
+  const settled = await eachCellSettled(read, { exclude });
+  const ok = settled.flatMap((s) => s.ok ? [s.value] : []);
+  const failed = settled.filter((s) => !s.ok);
+  const hard = failed.find((s) => !exclude || (!s.down && !s.late));
+  if (hard || (failed.length && !ok.length)) throw (hard ?? failed[0]).error;
+  return ok;
 }
 
 export function cellBundle(m: CellMap, cell: string, accounts: readonly string[], cursor: number, signal: AbortSignal,

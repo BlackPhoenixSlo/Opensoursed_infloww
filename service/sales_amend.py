@@ -4,7 +4,7 @@ import json
 import logging
 import os
 from datetime import datetime
-from typing import Any
+from typing import Any, NamedTuple
 
 from fastapi import APIRouter, Body, HTTPException, Request
 from sqlalchemy import select, update
@@ -15,9 +15,9 @@ from clock_api import _sweep_callers_agencies
 from db.engine import get_session
 from db.models import Action, ClockEvent, Employee, Transaction, UserAccount
 from employees import owner_context
-from sales_attribution import NO_ONE, event_sales
+from sales_attribution import NO_ONE, NonbillableClock, credit_context, credit_sales_rows, event_sales
 from route_wire import parse_utc, wire
-from shift_time import creator_spans
+from shift_time import creator_spans, peer_spans
 from shifts_api import _own_row
 
 router = APIRouter(tags=["sales"])
@@ -110,21 +110,61 @@ async def reassign(s, ctx, tx_ids: list[int], employee_id: int | None,
     return [found[tid] for tid in tx_ids]
 
 
-def _window_spans(raw: Any, account_id: str | None) -> tuple[ClockEvent, list[tuple[ClockEvent, str, datetime, datetime]]]:
-    bad = HTTPException(status_code=400, detail="clock_window: {employee_id, spans: [{account_id, from, to}]}")
-    if not isinstance(raw, dict) or not isinstance(raw.get("spans"), list) or len(raw["spans"]) > MAX_BATCH:
+class ClockWindow(NamedTuple):
+    employee_id: int
+    spans: list[tuple[datetime, datetime]]
+    clock: list[tuple[int, datetime, datetime]]
+
+
+def _window_spans(raw: Any, account_id: str | None) -> ClockWindow:
+    bad = HTTPException(status_code=400, detail="Invalid clock window. Refresh Shift records and try again.")
+    if not isinstance(raw, dict):
         raise bad
     emp = raw.get("employee_id")
-    if not isinstance(emp, int) or isinstance(emp, bool):
+    if type(emp) is not int:
         raise bad
-    ev = ClockEvent(id=0, employee_id=emp)
-    spans = []
-    for sp in raw["spans"]:
-        if not isinstance(sp, dict) or not isinstance(sp.get("account_id"), str):
+
+    def bounds(pieces):
+        if not isinstance(pieces, list) or len(pieces) > MAX_BATCH:
             raise bad
-        if sp["account_id"] == account_id:
-            spans.append((ev, sp["account_id"], parse_utc(sp.get("from"), "from", 400), parse_utc(sp.get("to"), "to", 400)))
-    return ev, spans
+        for sp in pieces:
+            if not isinstance(sp, dict) or sp.get("account_id") != account_id:
+                raise bad
+            lo, hi = parse_utc(sp.get("from"), "from", 400), parse_utc(sp.get("to"), "to", 400)
+            if lo >= hi:
+                raise bad
+            yield sp, lo, hi
+
+    spans = [(lo, hi) for _, lo, hi in bounds(raw.get("spans"))]
+    clock = [(emp, lo, hi) for lo, hi in spans]
+    for sp, lo, hi in bounds(raw.get("clock")):
+        peer = sp.get("employee_id")
+        if type(peer) is not int:
+            raise bad
+        clock.append((peer, lo, hi))
+    return ClockWindow(emp, spans, clock)
+
+
+async def _window_sales(s, account_id: str, window: ClockWindow, agency: str | None) -> tuple[list[int], set[int]]:
+    if not window.spans:
+        return [], set()
+    start, end = min(lo for lo, _ in window.spans), max(hi for _, hi in window.spans)
+    home = await s.scalar(select(Employee.user_id).where(Employee.id == window.employee_id))
+    if home is None or (agency is not None and home != agency):
+        raise HTTPException(422, detail="Clock window employee must belong to the requesting Agency.")
+    try:
+        ctx = await credit_context(s, [account_id], start, end, clock=(home, {account_id: window.clock}))
+    except NonbillableClock:
+        raise HTTPException(422, detail="Clock window must belong to the Creator's billable Agency.") from None
+    ids, split = [], set()
+    for sale in await credit_sales_rows(s, ctx, [account_id], start, end):
+        if sale.employee_id != window.employee_id or not any(lo <= sale.occurred_at < hi for lo, hi in window.spans):
+            continue
+        if sale.split:
+            split.add(sale.tx_id)
+        else:
+            ids.append(sale.tx_id)
+    return ids, split
 
 
 @router.get("/admin/shifts/clock-events/{clock_event_id}/sales-window")
@@ -138,9 +178,15 @@ async def clock_event_sales_window(clock_event_id: str) -> dict[str, Any]:
     await _sweep_callers_agencies()
     async with get_session() as s:
         ev = await _own_row(s, ctx, ClockEvent, clock_event_id, "clock event")
-        spans = await creator_spans(s, [ev], datetime.utcnow())
-    return {"clock_event_id": ev.id, "employee_id": ev.employee_id,
-            "spans": [{"account_id": acc, "from": wire(lo), "to": wire(hi)} for _, acc, lo, hi in spans if lo < hi]}
+        now = datetime.utcnow()
+        spans = [(acc, lo, hi) for _, acc, lo, hi in await creator_spans(s, [ev], now) if lo < hi]
+        out = {"clock_event_id": ev.id, "employee_id": ev.employee_id,
+               "spans": [{"account_id": acc, "from": wire(lo), "to": wire(hi)} for acc, lo, hi in spans]}
+        if os.environ.get("OI_CELL_MAP"):
+            out["clock"] = [{"employee_id": peer.employee_id, "account_id": acc, "from": wire(lo), "to": wire(hi)}
+                            for peer, acc, lo, hi in await peer_spans(s, ev, spans, now)]
+        return out
+
 
 
 @router.post("/admin/ingest/transactions/attribute")
@@ -168,21 +214,24 @@ async def reassign_batch(request: Request, payload: dict[str, Any] = Body(...)) 
     employee_id = parse_employee(payload)
     cells = bool(os.environ.get("OI_CELL_MAP"))
     account_id = await _attribution_scope(request, payload, cells)
-    has_window = cells and "clock_window" in payload
-    has_ids, has_event = "tx_ids" in payload, "clock_event_id" in payload or has_window
-    if has_ids == has_event or has_window and "clock_event_id" in payload:
+    modes = [key for key in ("tx_ids", "clock_event_id") if key in payload]
+    if "clock_window" in payload and os.environ.get("OI_LEGACY_CELL"):
+        raise HTTPException(422, detail="Shift reassignment is unavailable for Creators on the legacy Cell.")
+    if cells and "clock_window" in payload:
+        modes.append("clock_window")
+    if len(modes) != 1:
         raise HTTPException(status_code=400, detail="send tx_ids or clock_event_id")
+    mode = modes[0]
     split: set[int] = set()
-    if has_event and not has_window:
+    if mode == "clock_event_id":
         await _sweep_callers_agencies()
     async with get_session() as s:
-        if has_event:
-            if has_window:
-                ev, spans = _window_spans(payload["clock_window"], account_id)
-            else:
-                ev = await _own_row(s, ctx, ClockEvent, str(payload["clock_event_id"]), "clock event")
-                spans = None
-            shares = (await event_sales(s, [ev], datetime.utcnow(), spans))[ev.id]
+        if mode == "clock_window":
+            agency = None if ctx.is_master else ctx.agency_user_id
+            tx_ids, split = await _window_sales(s, account_id, _window_spans(payload[mode], account_id), agency)
+        elif mode == "clock_event_id":
+            ev = await _own_row(s, ctx, ClockEvent, str(payload[mode]), "clock event")
+            shares = (await event_sales(s, [ev], datetime.utcnow()))[ev.id]
             split = {c.tx_id for c in shares if c.split}
             tx_ids = [tid for tid in dict.fromkeys(c.tx_id for c in shares) if tid not in split]
         else:
@@ -192,7 +241,7 @@ async def reassign_batch(request: Request, payload: dict[str, Any] = Body(...)) 
                 raise HTTPException(status_code=400, detail=f"tx_ids: 1 to {MAX_BATCH} sale ids")
             tx_ids = list(dict.fromkeys(raw))
         if tx_ids:
-            scope = None if has_event and not cells else account_id
+            scope = None if mode == "clock_event_id" and not cells else account_id
             await reassign(s, ctx, tx_ids, employee_id, scope)
     return {"updated": len(tx_ids), "attributed_employee_id": employee_id, "tx_ids": tx_ids,
             "skipped_split": len(split)}

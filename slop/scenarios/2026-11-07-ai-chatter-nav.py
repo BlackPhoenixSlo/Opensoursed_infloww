@@ -5,6 +5,7 @@ import json
 from slop.actors import ui
 from slop.lib import navs
 from slop.lib.client import Http
+from slop.lib.faults import SIDEBAR_ACCORDION_CHECK
 from slop.seed import chatters
 
 PROFILE = "agency_inbox"
@@ -31,8 +32,7 @@ C_APPLIED = ("chatter's GET /admin/settings/applied: opt_in is exactly Auto-repl
 C_PHONE_DRAWER = ("phone (390x844): the nav drawer's entries run Messages Pro, Vault Pro, Growth, Share for "
                   "Share, My Automations (no Focus, no top-level Full AI Chat, no My AI Chatter, Auto-reply, Get to "
                   "know fans or AI rules); Vault Pro is not in Growth")
-C_ACCORDION = (f"phone: opening Growth, then My Automations ({len(_AUTOMATIONS)} pages) leaves only My Automations "
-               "open, Full AI Chat its last link")
+C_ACCORDION = SIDEBAR_ACCORDION_CHECK
 C_PHONE_PAGE = "phone: tapping Full AI Chat in the drawer closes it on /full-ai-chatter showing its Off / Live settings"
 C_RULES_POPUP = ("phone: Full AI Chat's header AI rules opens the diagram in a popup on /full-ai-chatter; "
                  "Close shuts it on the same page")

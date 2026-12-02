@@ -8,6 +8,7 @@ import { Captions, Library, Loader2, RefreshCw, Star, X, Zap } from "lucide-reac
 import { IfButton, IfSegmented, IfSwitch } from "@/components/ui/infloww";
 import { useModalFocus } from "@/components/ui/ifModal";
 import { IF_FIELD, IfNativeSelect } from "@/components/ui/ifSelect";
+import { useVaultFreshFilter } from "@/lib/appliedSettings";
 import { cn } from "@/lib/utils";
 
 
@@ -19,6 +20,7 @@ import { useMirrorItems, useOfSearch, useVaultCacheSummary } from "@/hooks/useVa
 import { useFanVaultHistory } from "@/hooks/useFanVaultHistory";
 import { useVaultMediaStats } from "@/hooks/useVaultMediaStats";
 import { useWallMedia } from "@/hooks/useWallMedia";
+import { useVaultUsedMedia } from "@/hooks/useVaultUsedMedia";
 import { useBlurMode, blurImageClass } from "@/hooks/useBlurMode";
 import { type VaultMedia } from "@/lib/relay";
 import { type FanId } from "@/lib/fanId";
@@ -30,7 +32,7 @@ import { buildPicked, pickedInit, pickedReducer } from "./vaultPickerPicked";
 import { VAULT_SHEET } from "./vaultPickerSheet";
 import { HOVER_DELAY_MS, useHoverPreview } from "@/hooks/useHoverPreview";
 import { KEYBOARD_HINT, PhotoHoverPanel, useGridSelection, usePhotoHover } from "./vaultPickerSelection";
-import { STATS_SORTS, isStatsSort, seenByFan, sortByStats } from "./vaultPickerStats";
+import { STATS_SORTS, attachable, hiddenBySeenFilter, isStatsSort, seenFilterState, sortByStats } from "./vaultPickerStats";
 import { aiCaptionFor, useCaptionOverlay } from "./vaultAiCaption";
 import { TILE_HINT, VaultPickerTile } from "./VaultPickerTile";
 import { VaultVideoPreview } from "./VaultVideoPreview";
@@ -175,6 +177,19 @@ export function VaultPicker(props: VaultPickerProps) {
   const statsQ = useVaultMediaStats(accountId, open && (cosmeticReady || isStatsSort(sort)));
   const statsMap = statsQ.data?.by_media;
   const wall = useWallMedia(accountId, open && cosmeticReady);
+  const freshFlag = useVaultFreshFilter(accountId);
+  const usedQ = useVaultUsedMedia(accountId, open && freshFlag && fanId == null && hideSeen);
+  const usedMap = usedQ.data;
+  const { filterSwitch, massFresh, filterUnavailable, filterPending, filterActive } = seenFilterState({
+    fresh: freshFlag, hasFan: fanId != null, hideSeen,
+    usageFailed: usedQ.isError, usageReady: !!usedMap,
+    wallFailed: wall.isError, wallReady: cosmeticReady && !wall.isLoading,
+  });
+  const historyByMedia = historyQ.data?.by_media;
+  const hiddenBySeen = useCallback((id: number) => hiddenBySeenFilter(
+    id, filterActive, fanId != null,
+    resolveStatus(historyByMedia?.[String(id)], wall.set.has(id)), usedMap, wall.set.has(id),
+  ), [filterActive, fanId, historyByMedia, usedMap, wall.set]);
   const [blurMode] = useBlurMode();
   const blurCls = blurImageClass(blurMode);
   const [captionOn, setCaptionOn] = useCaptionOverlay("picker");
@@ -299,14 +314,17 @@ export function VaultPicker(props: VaultPickerProps) {
 
   const confirmWith = useCallback(
     (extra?: VaultMedia) => {
-      onConfirm(buildPicked(picked, vault.items, extra));
+      if (filterPending) return;
+      const media = buildPicked(picked, vault.items, extra).filter((m) => attachable(m.id, massFresh, hiddenBySeen));
+      if (!media.length) return;
+      onConfirm(media);
       onClose();
     },
-    [vault.items, picked, onConfirm, onClose],
+    [vault.items, picked, filterPending, massFresh, hiddenBySeen, onConfirm, onClose],
   );
   const confirm = useCallback(() => confirmWith(), [confirmWith]);
 
-  const historyByMedia = historyQ.data?.by_media;
+  const attachableCount = massFresh ? [...selectedIds].filter((id) => attachable(id, massFresh, hiddenBySeen)).length : selectedIds.size;
   // Order is server-side (OF honors sort=asc|desc); a client reverse would put new pages at the top under infinite scroll.
   const visibleItems = useMemo(() => {
     // OF repeats items across adjacent pages; keep the first occurrence.
@@ -316,12 +334,11 @@ export function VaultPicker(props: VaultPickerProps) {
       if (seen.has(m.id)) continue;
       seen.add(m.id);
       if (!inDurationRange(m, lengthRange)) continue;
-      if (hideSeen && fanId != null
-        && seenByFan(resolveStatus(historyByMedia?.[String(m.id)], wall.set.has(m.id)))) continue;
+      if (hiddenBySeen(m.id)) continue;
       out.push(m);
     }
     return isStatsSort(sort) && statsMap ? sortByStats(out, statsMap, sort) : out;
-  }, [vault.items, lengthRange, hideSeen, fanId, historyByMedia, wall.set, sort, statsMap]);
+  }, [vault.items, lengthRange, hiddenBySeen, sort, statsMap]);
   const { stop: stopHover } = hover;
   const hoveredId = hover.state.id;
   useEffect(() => {
@@ -379,6 +396,20 @@ export function VaultPicker(props: VaultPickerProps) {
               <span className="md:hidden">Tap to select, then Attach.</span>
             </p>
           </div>
+          {filterSwitch && (
+            <span className="ml-auto mr-3 shrink-0" title={filterSwitch.title}>
+              <IfSwitch
+                checked={hideSeen && !filterUnavailable}
+                onChange={(value) => dispatch({ type: "setHideSeen", value })}
+                label={filterUnavailable ? "Fresh only unavailable" : filterSwitch.label}
+                aria-label={filterSwitch.label}
+                disabled={filterUnavailable}
+                loading={filterPending}
+                className="gap-2"
+              />
+              {filterPending && <span role="status" className="sr-only">Checking media usage</span>}
+            </span>
+          )}
           <button
             type="button"
             onClick={onClose}
@@ -425,17 +456,6 @@ export function VaultPicker(props: VaultPickerProps) {
             <option value="oldest">Oldest</option>
             {STATS_SORTS.map((s) => <option key={s.value} value={s.value}>{s.label}</option>)}
           </IfNativeSelect>
-
-          {fanId != null && (
-            <span className="shrink-0 ml-2" title="Hide content viewed or unlocked by fan, or posted on Creator's feed">
-              <IfSwitch
-                checked={hideSeen}
-                onChange={(value) => dispatch({ type: "setHideSeen", value })}
-                label="Hide seen"
-                className="gap-2"
-              />
-            </span>
-          )}
 
           {fanId != null && (
             <IfNativeSelect
@@ -623,13 +643,13 @@ export function VaultPicker(props: VaultPickerProps) {
 
         <footer className="border-t border-border px-6 pt-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] flex items-center gap-3 bg-panel">
           <span className="text-[12px] text-fg-dim">
-            {selectedIds.size === 0
+            {attachableCount === 0
               ? "No items selected"
-              : `${selectedIds.size} item${selectedIds.size === 1 ? "" : "s"} selected`}
+              : `${attachableCount} item${attachableCount === 1 ? "" : "s"} selected`}
           </span>
           <div className="ml-auto flex items-center gap-2">
             <IfButton onClick={onClose}>Cancel</IfButton>
-            <IfButton variant="primary" disabled={selectedIds.size === 0} onClick={confirm}>
+            <IfButton variant="primary" disabled={filterPending || attachableCount === 0} onClick={confirm}>
               Attach
             </IfButton>
           </div>

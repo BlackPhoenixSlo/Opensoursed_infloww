@@ -10,10 +10,10 @@ vi.mock("next/navigation", () => ({
   useSearchParams: () => new URLSearchParams(window.location.search),
   useParams: () => ({}),
 }));
-const role = vi.hoisted(() => ({ pages: null as Set<string> | null }));
+const role = vi.hoisted(() => ({ pages: null as Set<string> | null, denied: new Set<string>() }));
 vi.mock("@/components/shell/useGrantedPages", () => ({
   useGrantedPages: () => role.pages,
-  useActionAllowed: () => true,
+  useActionAllowed: (action: string) => !role.denied.has(action),
 }));
 vi.mock("@/contexts/ScopeContext", () => ({ useScope: () => ({ accountId: null }) }));
 vi.mock("@/contexts/UserContext", () => { const v = () => ({ user: { user_id: "o", username: "owner" }, loading: false }); return { useUser: v, useOptionalUser: v }; });
@@ -30,6 +30,7 @@ let fetchMock: ReturnType<typeof vi.fn>;
 
 beforeEach(() => {
   role.pages = null;
+  role.denied.clear();
   fetchMock = vi.fn(async (url: string) => {
     const path = String(url).split("?")[0];
     if (path === "/admin/settings/applied") {
@@ -48,6 +49,23 @@ afterEach(() => {
   push.mockReset();
   vi.unstubAllGlobals();
   window.history.replaceState(null, "", "/");
+});
+
+it("keeps employee statistics available without requesting report management data", async () => {
+  role.pages = new Set([EMPLOYEE_PAGE]);
+  role.denied.add("manage-report-data");
+  role.denied.add("reassign-sales");
+  renderWithProviders(<EmployeeReport />);
+  await waitFor(() => expect(fetchMock.mock.calls.some(([url]) => url.startsWith("/admin/stats/per-employee"))).toBe(true));
+  expect(fetchMock.mock.calls.some(([url]) => /attribution-coverage|sales-needing-attribution|orphan-tips/.test(url))).toBe(false);
+  expect(screen.queryByText("Ingest health")).toBeNull();
+});
+
+it("loads attribution candidates without ingest access", async () => {
+  role.denied.add("manage-report-data");
+  renderWithProviders(<EmployeeReport />);
+  await waitFor(() => expect(fetchMock.mock.calls.some(([url]) => url.includes("sales-needing-attribution"))).toBe(true));
+  expect(fetchMock.mock.calls.some(([url]) => url.includes("attribution-coverage"))).toBe(false);
 });
 
 const tabNames = () => within(screen.getByRole("tablist", { name: "Employee reports" })).getAllByRole("tab")

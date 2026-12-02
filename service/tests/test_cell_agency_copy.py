@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import _harness
 
+import hashlib
 import contextlib  # noqa: E402
 import json  # noqa: E402
 import logging  # noqa: E402
@@ -502,6 +503,66 @@ def case_format2_tampered_section_repairs_from_full_copy() -> None:
     assert ac.confirm(cell, _doc2(snap1, snap1["shas2"]))
     assert ac.apply(cell, _doc(ctl), repair=True)["root_ok"]
     assert _wire_rows(cell) == _wire_rows(ctl)
+
+
+async def case_poll_bridges_activity_gap_after_control_echo() -> None:
+    import asyncio
+    from datetime import datetime, timezone
+    from unittest.mock import patch
+
+    import httpx
+    from fastapi import FastAPI
+
+    from cell_activity import cell_activity, report_activity
+
+    ctl, cell = _people_control("ctl-activity-gap"), _fresh("cell-activity-gap", "data")
+    ac.apply(cell, _doc2(ac.read_snapshot(ctl)))
+    now = int(time.time())
+    prior = now - 2 * ac.ACTIVITY_WINDOW_S
+    activity_at = now - ac.ACTIVITY_WINDOW_S - 60
+    report_activity(ctl, "s02", {}, prior, prior - 60)
+    with contextlib.closing(_db(cell)) as db:
+        db.execute("INSERT INTO actions (employee_id, at, action) VALUES (?, ?, ?)",
+                   (7, str(datetime.fromtimestamp(activity_at, timezone.utc).replace(tzinfo=None)), "POST /admin/chats/x"))
+    placement = _TMP / "activity-gap-placement.json"
+    placement.write_text(json.dumps({"schema": 1, "agency": "acme", "min_cell_proto": 1,
+                                    "cells": {"s02": {"role": "data"}}}))
+    key = "test-gap-key"
+    digest = hashlib.sha256(key.encode()).hexdigest()
+    app = FastAPI()
+    app.include_router(ac.router)
+    seen = []
+    done = asyncio.Event()
+    real_get = httpx.AsyncClient.get
+
+    async def get(client, url, *, params):
+        if len(seen) == 2:
+            done.set()
+            await asyncio.Future()
+        response = await real_get(wire, url, params=params | {"hold": 0}, headers=client.headers)
+        response.raise_for_status()
+        seen.append((params["act_from"], params["act_at"], cell_activity(ctl, [7])))
+        return response
+
+    with (patch.dict(os.environ, {"OI_CELL_MAP": str(placement), "OI_CELL_COPY_KEYS": f"s02:{digest}",
+                                  "OI_CELL_CONTROL_URL": "http://control.test", "OI_CELL_COPY_KEY": key}),
+          patch("db.engine.sync_database_url", return_value=f"sqlite:///{ctl}"),
+          patch.object(httpx.AsyncClient, "get", get)):
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app)) as wire:
+            task = asyncio.create_task(ac.poll_forever(cell))
+            try:
+                await asyncio.wait_for(done.wait(), 3)
+            finally:
+                task.cancel()
+                await asyncio.gather(task, return_exceptions=True)
+
+    def dt(at):
+        return datetime.fromtimestamp(at, timezone.utc).replace(tzinfo=None)
+
+    (first_from, _, before), (second_from, second_at, after) = seen
+    assert first_from > prior and before == (dt(prior), {}), seen
+    assert second_from == prior, seen
+    assert after == (dt(second_at), {7: dt(activity_at)}), seen
 
 
 async def case_poll_repairs_rejected_delta_after_format1_fallback() -> None:

@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import json
 import os
+import re
 import shutil
 import socket
 import subprocess
@@ -81,7 +82,16 @@ def check_name(env: str, entry: str) -> str:
 BROWSER_CHECKS = tuple(check_name("browser", e) for e in BROWSER_ENTRIES)
 DESKTOP_CHECKS = tuple(check_name("desktop", e) for e in DESKTOP_ENTRIES)
 
-SETTINGS = {"enabled": True, "osPing": True, "defaultsRound": 3,
+
+def _defaults_round() -> int:
+    path = ROOT / "app/lib/notifSettings.ts"
+    match = re.search(r"^const DEFAULTS_ROUND\s*=\s*(\d+)\s*;", path.read_text(), re.M)
+    if match is None:
+        raise ValueError(f"{path}: DEFAULTS_ROUND is not a literal integer")
+    return int(match.group(1))
+
+
+SETTINGS = {"enabled": True, "osPing": True, "defaultsRound": _defaults_round(),
             "toast": {"message": True, "purchases": True, "tip": True, "subscribed": False, "mentioned": False,
                       "commented": False, "favorited": False},
             "bubble": {"message": False, "purchases": True, "tip": True, "subscribed": False, "mentioned": False,

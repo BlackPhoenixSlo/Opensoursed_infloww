@@ -397,7 +397,7 @@ describe("Scripts popover: search", () => {
 });
 
 describe("Scripts popover: where it opens", () => {
-  it("reopening keeps the last tab, Sequence and Expanded view, and clears the search", async () => {
+  it("reopening starts on Tag, All scripts with the search cleared; Expanded view survives", async () => {
     await openPill();
     fireEvent.click(tab("Sequence"));
     fireEvent.click(entry(/^synthetic-script/));
@@ -408,10 +408,11 @@ describe("Scripts popover: where it opens", () => {
     expect(screen.queryByRole("dialog", { name: "Scripts" })).toBeNull();
 
     fireEvent.click(screen.getByRole("button", { name: "Scripts" }));
-    await waitFor(() => expect(cardTexts()).toEqual(["Synthetic step one", "Synthetic step two"]));
-    expect(tab("Sequence")).toHaveAttribute("aria-selected", "true");
+    await waitFor(() => expect(cardTexts()).toContain("Synthetic hello"));
+    expect(tab("Tag")).toHaveAttribute("aria-selected", "true");
+    expect(entry(/^All scripts/)).toHaveAttribute("aria-current", "true");
     expect(within(panel()).getByRole("switch", { name: "Expanded view" })).toHaveAttribute("aria-checked", "false");
-    expect(within(panel()).queryByPlaceholderText("Search script names and text")).toBeNull();
+    expect(within(panel()).getByPlaceholderText("Search script names and text")).toHaveValue("");
   });
 
   it("an active Script opens on its Sequence, also when the list resolves after the click", async () => {
@@ -429,6 +430,9 @@ describe("Scripts popover: where it opens", () => {
     await waitFor(() => expect(tab("Sequence")).toHaveAttribute("aria-selected", "true"));
     expect(entry(/^other-script/)).toHaveAttribute("aria-current", "true");
     expect(cardTexts()).toEqual(["Other run"]);
+
+    fireEvent.click(entry(/^synthetic-script/));
+    expect(tab("Sequence")).toHaveAttribute("aria-selected", "true");
 
     fireEvent.click(tab("Tag"));
     fireEvent.click(screen.getByRole("button", { name: "Scripts" }));
@@ -449,12 +453,7 @@ describe("Scripts popover: click inserts, double-click sends", () => {
     expect(onSend).not.toHaveBeenCalled();
   });
 
-  const sentPosts = () => relayPost.mock.calls.filter(([path]) => path === "/admin/saved-replies/sent");
-
-  it.each<[string, boolean, unknown[]]>([
-    ["a receipt counts the send on the Script", true, [{ id: 1 }]],
-    ["a failed send counts nothing", false, []],
-  ])("a double-click sends exactly once and inserts nothing; %s", async (_name, delivered, posts) => {
+  it.each([true, false])("a double-click sends exactly once and inserts nothing (accepted: %s)", async (delivered) => {
     const { onSend } = await openPill();
     onSend.mockImplementationOnce(async () => ({
       tempId: -1, failure: delivered ? null : { reason: "OF said no" },
@@ -471,7 +470,6 @@ describe("Scripts popover: click inserts, double-click sends", () => {
     expect(onSend).toHaveBeenCalledWith({ text: "Synthetic hello", savedReplyId: 1 });
     expect(textbox().value).toBe("");
     await act(async () => { await new Promise<void>((r) => queueMicrotask(r)); });
-    expect(sentPosts().map(([, body]) => body)).toEqual(posts);
   });
 
   it("Escape after switching tabs, with focus on the page, closes and cancels a pending single click", async () => {
@@ -617,29 +615,37 @@ describe('Scripts popover: "/" search', () => {
     return { ...utils, user };
   }
 
-  it('opens on the Script tab with All / Script / Sequence, Expanded view and a read-only search mirroring the query; no Entry list, no Manage', async () => {
+  it('opens on the All tab with All / Script / Sequence, Expanded view and a read-only search mirroring the query; no Entry list, no Manage', async () => {
     await slash("/synth");
     expect(slashTabs().map((t) => t.textContent)).toEqual(["All", "Script", "Sequence"]);
-    expect(tab("Script")).toHaveAttribute("aria-selected", "true");
+    expect(tab("All")).toHaveAttribute("aria-selected", "true");
     expect(within(panel()).getByRole("switch", { name: "Expanded view" })).toHaveAttribute("aria-checked", "true");
     const box = within(panel()).getByRole("textbox", { name: "Search script names and text" });
     expect(box).toHaveValue("synth");
     expect(box).toHaveAttribute("readonly");
     expect(within(panel()).queryByRole("list", { name: "Tag list" })).toBeNull();
     expect(within(panel()).queryByRole("button", { name: "Manage" })).toBeNull();
-    expect(cardTexts()).toEqual(["Synthetic step two", "Synthetic step one"]);
+    expect(headings()).toEqual(["synthetic-script"]);
+    expect(cardTexts()).toEqual(["Synthetic step one", "Synthetic step two"]);
     expect(textbox()).toHaveFocus();
   });
 
-  it('"/" alone lists everything, the OF welcome template first', async () => {
-    await slash("/");
+  it('"/" alone on All lists every Sequence first, then the other Scripts led by the OF welcome template; Script lists every Script', async () => {
+    const { user } = await slash("/");
+    expect(headings()).toEqual(["synthetic-script", "other-script"]);
+    expect(cardTexts()).toEqual([
+      "Synthetic step one", "Synthetic step two", "Other run", "Welcome in", "Synthetic hello", "Synthetic gallery",
+    ]);
+    expect(within(card("Welcome in")).getByText("👋 welcome")).toBeInTheDocument();
+    await user.click(tab("Script"));
+    expect(headings()).toEqual([]);
     expect(cardTexts()).toEqual([
       "Welcome in", "Synthetic hello", "Synthetic gallery", "Synthetic step two", "Synthetic step one", "Other run",
     ]);
     expect(within(card("Welcome in")).getByText("👋 welcome")).toBeInTheDocument();
   });
 
-  it("the Sequence tab lists Sequences whose name matches as headers with their whole run; All shows both", async () => {
+  it("the Sequence tab lists Sequences whose name matches as headers with their whole run; All lists the run, its steps not repeated", async () => {
     const { user } = await slash("/synthetic");
     await user.click(tab("Sequence"));
     expect(headings()).toEqual(["synthetic-script"]);
@@ -647,9 +653,9 @@ describe('Scripts popover: "/" search', () => {
     expect(within(within(cardList()!).getByRole("button", { name: "Seq one" })).getByText("01")).toBeInTheDocument();
     await user.click(tab("All"));
     expect(headings()).toEqual(["synthetic-script"]);
-    expect(cardTexts()).toEqual([
-      "Synthetic step two", "Synthetic step one", "Synthetic step one", "Synthetic step two",
-    ]);
+    expect(cardTexts()).toEqual(["Synthetic step one", "Synthetic step two"]);
+    await user.click(tab("Script"));
+    expect(cardTexts()).toEqual(["Synthetic step two", "Synthetic step one"]);
   });
 
   it("a step's text alone does not list its Sequence", async () => {
@@ -662,6 +668,7 @@ describe('Scripts popover: "/" search', () => {
 
   it("clicking the tabs or the Expanded switch keeps focus in the Composer; Enter picks the open tab's first result and sends nothing", async () => {
     const { user, onSend } = await slash("/synthetic");
+    await user.click(tab("Script"));
     expect(cardTexts()[0]).toBe("Synthetic step two");
     await user.click(tab("Sequence"));
     expect(textbox()).toHaveFocus();
@@ -699,18 +706,18 @@ describe('Scripts popover: "/" search', () => {
     expect(panel()).toBeInTheDocument();
   });
 
-  it("Escape closes; reopening is back on the Script tab", async () => {
+  it("Escape closes; reopening is back on the All tab", async () => {
     const { user } = await slash("/step");
     await user.click(tab("Sequence"));
     await user.keyboard("{Escape}");
     expect(screen.queryByRole("dialog", { name: "Scripts" })).toBeNull();
     expect(textbox().value).toBe("/step");
     await user.type(textbox(), "s");
-    await waitFor(() => expect(tab("Script")).toHaveAttribute("aria-selected", "true"));
+    await waitFor(() => expect(tab("All")).toHaveAttribute("aria-selected", "true"));
   });
 
   it.each<[string, string, string]>([
-    ["Enter picks the first result", "{Enter}", "Synthetic step two"],
+    ["Enter picks the first result", "{Enter}", "Synthetic step one"],
     ["Escape closes", "{Escape}", "/synth"],
   ])("a restored /synth draft: %s", async (_what, key, want) => {
     sessionStorage.setItem(chatDraftKey("acct-1", HARNESS_FAN), "/synth");
@@ -723,18 +730,18 @@ describe('Scripts popover: "/" search', () => {
     expect(textbox().value).toBe(want);
   });
 
-  it("typing a slash query with the pill open replaces the pill; every reopen starts on the Script tab", async () => {
+  it("typing a slash query with the pill open replaces the pill; every reopen starts on the All tab", async () => {
     const user = userEvent.setup();
     await openPill();
     textbox().focus();
     await user.type(textbox(), "/synth", { skipClick: true });
     await waitFor(() => expect(within(panel()).getByRole("tablist", { name: "Search in" })).toBeInTheDocument());
-    expect(tab("Script")).toHaveAttribute("aria-selected", "true");
+    expect(tab("All")).toHaveAttribute("aria-selected", "true");
     await user.click(tab("Sequence"));
     await user.type(textbox(), " ", { skipClick: true });
     expect(screen.queryByRole("dialog", { name: "Scripts" })).toBeNull();
     await user.type(textbox(), "{Backspace}", { skipClick: true });
-    await waitFor(() => expect(tab("Script")).toHaveAttribute("aria-selected", "true"));
+    await waitFor(() => expect(tab("All")).toHaveAttribute("aria-selected", "true"));
     expect(tab("Sequence")).toHaveAttribute("aria-selected", "false");
   });
 
@@ -825,7 +832,7 @@ describe('Scripts popover: "/" search', () => {
       await waitFor(() => expect(cardList()).not.toBeNull());
       sheetAtComposerTop();
       await user.keyboard("{Enter}");
-      expect(textbox().value).toBe("Synthetic step two");
+      expect(textbox().value).toBe("Synthetic step one");
     });
   });
 });

@@ -3,6 +3,7 @@ export interface SendFailure {
   refusedMediaIds?: number[];
   uncertain?: true;
   paused?: true;
+  updating?: true;
 }
 
 export const UNCERTAIN_REASON = "May have sent — check the chat before sending again";

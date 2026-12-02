@@ -60,6 +60,25 @@ describe("AllModelsView", () => {
     expect(post.mock.calls[1]).toEqual(post.mock.calls[0]);
   });
 
+  it.each([
+    [4, "Partially shared “Night”"],
+    [null, "Could not share “Night”"],
+  ])("labels failed Cell writes when the other Cell copied %s", async (copied, title) => {
+    post.mockResolvedValue({
+      copied: copied ?? 0, skipped: 0, media_dropped: 0,
+      cells: [
+        { cell: "s02", accounts: ["a"], copied, failure: "Connection failed" },
+        { cell: "s03", accounts: ["c"], copied: null, failure: "Request failed (HTTP 403)" },
+      ],
+    });
+    renderWithProviders(<AllModelsView accounts={ACCOUNTS} />);
+    await screen.findByRole("row", { name: /Night/ });
+    shareNight();
+    const result = await screen.findByLabelText("Share result");
+    expect(result).toHaveTextContent(title);
+    expect(result).toHaveTextContent("only here: Request failed (HTTP 403)");
+  });
+
   it("shares the holder's list as it is now, never a cached (stale) one", async () => {
     post.mockResolvedValue({ copied: 2, skipped: 0, media_dropped: 0 });
     const queryClient = makeTestQueryClient();

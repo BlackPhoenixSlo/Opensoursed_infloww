@@ -2,6 +2,7 @@
 
 
 import { useEffect, useEffectEvent, useLayoutEffect, useMemo, useReducer, useRef, useState } from "react";
+import { useDeferredClick } from "@/hooks/useDeferredClick";
 import { createPortal } from "react-dom";
 import { MessageCircle } from "lucide-react";
 
@@ -19,7 +20,7 @@ import { PILL, PILL_ICON, PILL_LABEL } from "./ComposerToolbar";
 import { fmtPrice } from "@/lib/format";
 import { hasHtml, isOfHtml, ofPlainText, ofText } from "@/lib/ofRichText";
 import { OfRichText } from "./OfRichText";
-import { withStats } from "@/components/growth/scriptStats";
+import { entriesWithStats } from "@/components/growth/scriptStats";
 import { ManageScripts, ScriptsPopover } from "./ScriptsPopover";
 import {
   INITIAL, paneView, rankByQuery, runningSequence, scriptsPopoverReducer, slashSheet, sourceVisible, type PopoverItem,
@@ -110,7 +111,6 @@ function templateHasNoImageMedia(t: PickedTemplate): boolean {
   });
 }
 
-const DOUBLE_CLICK_MS = 250;
 const PHONE = "(max-width: 767.98px)";
 
 const COMPOSER = "[data-composer-area]";
@@ -131,8 +131,8 @@ export function TemplatePicker({
   activeScriptId = null, pinnedScriptId = null,
 }: TemplatePickerProps) {
   const palette = useInflowwPalette();
-  const [surface, setSurface] = useState<"closed" | "pill" | "manage">("closed");
-  const [pop, dispatch] = useReducer(scriptsPopoverReducer, INITIAL);
+  const [state, dispatch] = useReducer(scriptsPopoverReducer, INITIAL);
+  const { surface } = state;
   const pillOpen = surface === "pill";
   const slash = slashQuery !== null;
   const open = pillOpen || slash;
@@ -140,24 +140,19 @@ export function TemplatePicker({
   const wide = !!messagesPro;
   const phone = useMediaQuery(PHONE);
   const sheet = phone && wide;
-  const search = slash ? slashQuery : pop.q;
-  const clickTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const cancelClick = () => {
-    if (clickTimer.current) clearTimeout(clickTimer.current);
-    clickTimer.current = null;
-  };
-  useLayoutEffect(() => cancelClick, []);
+  const search = slash ? slashQuery : state.q;
+  const { defer: deferClick, cancel: cancelClick } = useDeferredClick();
   const close = () => {
     cancelClick();
-    setSurface("closed");
+    dispatch({ type: "close" });
     if (slash) onSlashClose?.();
   };
   const openManage = () => {
     cancelClick();
-    setSurface("manage");
+    dispatch({ type: "manage" });
   };
   const closeManage = () => {
-    setSurface("closed");
+    dispatch({ type: "close" });
     buttonRef.current?.focus();
   };
   const pick = (t: PickedTemplate) => {
@@ -166,12 +161,10 @@ export function TemplatePicker({
   };
   const onItemClick = (t: PickedTemplate) => {
     if (!onPickSend) return pick(t);
-    cancelClick();
     const popover = popRef.current;
-    clickTimer.current = setTimeout(() => {
-      clickTimer.current = null;
+    deferClick(() => {
       if (popover && popover === popRef.current) pick(t);
-    }, DOUBLE_CLICK_MS);
+    });
   };
   const onItemDoubleClick = (t: PickedTemplate) => {
     if (!onPickSend) return;
@@ -194,13 +187,11 @@ export function TemplatePicker({
     if (live && accountId) void refetchReplies({ cancelRefetch: false });
   }, [live, accountId, refetchReplies]);
 
-  if (slash && surface === "pill") setSurface("closed");
+  useLayoutEffect(() => {
+    return cancelClick;
+  }, [slash, cancelClick]);
   useEffect(() => {
-    if (!open) {
-      cancelClick();
-      dispatch({ type: "close" });
-      return;
-    }
+    if (!open) return;
     if (slash || wide) return;
     const t = setTimeout(() => searchRef.current?.focus(), 30);
     return () => clearTimeout(t);
@@ -270,24 +261,22 @@ export function TemplatePicker({
   );
   const items = useMemo(() => rankByQuery(pool, q), [q, pool]);
   const { cap, hasMore, more, sentinel } = useRenderCap(items.length, `${open}|${q}`);
-  const { entries, entry, rows } = useMemo(
-    () => paneView(panel ? pool : [], metas, pop, slashQuery),
-    [panel, pool, metas, pop, slashQuery],
-  );
-  const shownEntries = useMemo(() => {
-    const replies = panel && !sheet ? pool.flatMap((i) => (i.reply ? [i.reply] : [])) : [];
-    return { tag: withStats("tag", entries.tag, replies, statMap), sequence: withStats("sequence", entries.sequence, replies, statMap) };
-  }, [panel, sheet, pool, entries, statMap]);
-
   const running = useMemo(
     () => runningSequence(sourceVisible(visibleByImageFilter, "", pinnedScriptId, SCRIPT_SOURCE), pinnedScriptId, activeScriptId),
     [visibleByImageFilter, pinnedScriptId, activeScriptId],
   );
-  useEffect(() => {
-    if (!pillOpen) return;
-    cancelClick();
-    dispatch({ type: "open", runningSequence: running });
-  }, [pillOpen, running]);
+  useLayoutEffect(() => {
+    dispatch({ type: "slash", active: slash });
+    dispatch({ type: "running", name: running });
+  }, [slash, running]);
+  const { entries, entry, rows } = useMemo(
+    () => paneView(panel ? pool : [], metas, state, slashQuery),
+    [panel, pool, metas, state, slashQuery],
+  );
+  const shownEntries = useMemo(() => {
+    const replies = panel && !sheet ? pool.flatMap((i) => (i.reply ? [i.reply] : [])) : [];
+    return entriesWithStats(entries, replies, statMap);
+  }, [panel, sheet, pool, entries, statMap]);
 
   // Escape stops at document so it never reaches the window Escape of Find or Fan insights.
   const onSlashKey = useEffectEvent((e: KeyboardEvent) => {
@@ -308,7 +297,7 @@ export function TemplatePicker({
     e.preventDefault();
     e.stopPropagation();
     cancelClick();
-    if (pop.q) dispatch({ type: "q", q: "" });
+    if (state.q) dispatch({ type: "q", q: "" });
     else close();
   });
   useEffect(() => {
@@ -332,7 +321,7 @@ export function TemplatePicker({
       <button
         ref={buttonRef}
         type="button"
-        onClick={() => (open ? close() : setSurface("pill"))}
+        onClick={() => (open ? close() : dispatch({ type: "open", runningSequence: running }))}
         disabled={!accountId}
         title="Insert saved template"
         className={messagesPro ? cn(PILL, "bg-[var(--inf-scripts-pill,var(--color-bg-elev-2))] text-[var(--inf-accent-text,var(--color-accent))]") : cn(
@@ -373,7 +362,7 @@ export function TemplatePicker({
         >
           {wide ? (
             <ScriptsPopover
-              state={pop}
+              state={state}
               dispatch={dispatch}
               entries={shownEntries}
               entry={entry}

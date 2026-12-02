@@ -66,8 +66,8 @@ def test_build_plan(smoke, phases, ages, want, monkeypatch):
                                      history=[])
     assert plan == want and list(plan) == list(want)
     assert why.startswith("smoke") == smoke
-    assert notes["line"] == ("smoke set" if smoke else "every scenario (fallback: no previous nightly); map cycle >= 1 "
-                             "nights; every scenario within 7 finished nightlies while each night has room for its "
+    assert notes["line"] == ("smoke set" if smoke else "every scenario (fallback: no previous nightly); map night every 3 "
+                             "nights; every scenario within 7 finished non-map nightlies while each night has room for its "
                              "front group (window not full: 0 of 6 earlier finished nightlies on disk, no overdue yet)")
 
 
@@ -145,7 +145,7 @@ SHARED = [("shared", "service/x.py (module level @ L1; loaded by 8/8)")]
 LAYOUT = [("layout", "app: every page <- app/app/layout.tsx")]
 
 
-CADENCE = "map cycle >= 1 nights; every scenario within 7 finished nightlies (window since 2026-11-24)"
+CADENCE = "map night every 3 nights; every scenario within 7 finished non-map nightlies (window since 2026-11-24)"
 
 
 @pytest.mark.parametrize("prev,picked,fallback,want_run,want_why,wide,late", [
@@ -272,7 +272,7 @@ def test_plan_no_map_still_carries_volume_reds(monkeypatch):
     monkeypatch.setattr(nt, "datetime", SimpleNamespace(date=SimpleNamespace(today=lambda: day0)))
     paths = {n: nt.SLOP / "scenarios" / f"{n}.py" for n in NAMES}
     plan, _why, _sha, notes = nt._plan(argparse.Namespace(smoke=False), ["volume", "all"], paths)
-    assert notes["line"].startswith("every scenario (fallback: no map); map cycle >= 1 nights") and plan["all"] == NAMES
+    assert notes["line"].startswith("every scenario (fallback: no map); map night every 3 nights") and plan["all"] == NAMES
     assert notes["volume_carry"] == ["c-vol"] and plan["volume"][-1] == "c-vol"
 
 
@@ -966,7 +966,7 @@ def test_build_plan_runs_wall_cut_carry_first_on_fallback_nights(monkeypatch):
     paths = {n: nt.SLOP / "scenarios" / f"{n}.py" for n in NAMES}
     plan, _why, notes = nt.build_plan(paths, DOC, ["all"], False, {"x": 3}, prev=WALL_PREV, picked=None,
                                       fallback="no map", history=[])
-    assert notes["line"].startswith("every scenario (fallback: no map); map cycle")
+    assert notes["line"].startswith("every scenario (fallback: no map); map night every")
     assert plan["all"] == ["c-vol", "d-new", "a-ui", "b-vol", "2026-11-03-os-ping-push",
                            "2026-11-01-notifications-feed-volume"]
 

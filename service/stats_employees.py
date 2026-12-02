@@ -6,7 +6,7 @@ from datetime import datetime, timedelta, timezone, tzinfo
 from typing import Any
 from zoneinfo import ZoneInfo
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from sqlalchemy import func, or_, select
 
 import cell_mode
@@ -17,6 +17,7 @@ from attribution_backfill import PPV_KINDS, TIP_KINDS
 from auth import get_request_user
 from db.engine import get_session
 from db.models import Account, ClockEvent, Employee, Message
+from permissions import scoped_employee_ids
 from sales_attribution import credited_sales
 from shift_time import minutes_up
 from stats_window import parse_date as _parse_date, stats_guard
@@ -65,6 +66,7 @@ def _empty_employee_row(eid: int | None, display_name: str | None) -> dict[str, 
 
 @router.get("/admin/stats/per-employee")
 async def per_employee(
+    request: Request,
     from_: str | None = Query(None, alias="from"),
     to: str | None = Query(None),
     by_account: bool = Query(False),
@@ -112,14 +114,17 @@ async def per_employee(
     None: none saved, or a chatter of several Agencies); a resolved report
     zone always wins. An unknown or malformed ``tz`` is ignored (UTC days)."""
     account_ids, _ = await stats_window.report_scope_ids(None)
-    return await per_employee_rollup(from_, to, by_account, include_series, chatter_only, tz, account_ids=account_ids)
+    return await per_employee_rollup(
+        from_, to, by_account, include_series, chatter_only, tz, account_ids=account_ids,
+        own=await scoped_employee_ids(request.url.path),
+    )
 
 
 async def per_employee_rollup(from_: str | None, to: str | None, by_account: bool, include_series: bool,
-                              chatter_only: bool, tz: str | None, *, account_ids: list[str] | None) -> dict[str, Any]:
+                              chatter_only: bool, tz: str | None, *, account_ids: list[str] | None,
+                              own: set[int] | None) -> dict[str, Any]:
     import stats
-    from permissions import scoped_employee_ids
-    own = await _only_chatters(await scoped_employee_ids(), chatter_only)
+    own = await _only_chatters(own, chatter_only)
     zone = await stats._report_zone(None) or _query_zone(tz)
     start = _parse_date(from_, field="from", zone=zone)
     end = _parse_date(to, field="to", zone=zone)
@@ -285,6 +290,7 @@ async def _clocked_minutes(employee_ids: list[int], start: datetime, end: dateti
 
 @router.get("/admin/stats/chatting-stats")
 async def chatting_stats(
+    request: Request,
     from_: str | None = Query(None, alias="from"),
     to: str | None = Query(None),
     chatter_only: bool = Query(False),
@@ -322,8 +328,7 @@ async def chatting_stats(
     and of each."""
     import stats
     from chatters import get_request_chatter
-    from permissions import scoped_employee_ids
-    own = await _only_chatters(await scoped_employee_ids(), chatter_only)
+    own = await _only_chatters(await scoped_employee_ids(request.url.path), chatter_only)
     is_chatter = get_request_user() is None and get_request_chatter() is not None
     zone, week_start = await stats._report_prefs(None)
     end = _parse_date(to, field="to", zone=zone) or datetime.utcnow()

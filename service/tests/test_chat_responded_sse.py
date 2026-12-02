@@ -14,15 +14,15 @@ AID, FAN = "acct-reply", 9101
 
 def _send(result):
     log: list = []
-    orig = (events.publish, server._bust_chat_list_and_badges, server.unread_total.on_reply)
+    orig = (events.publish, server._settle_lists_after_reply, server.unread_total.on_reply)
     events.publish = lambda e: log.append(("publish", e))
-    server._bust_chat_list_and_badges = lambda aid, fan=None: log.append(("bust", aid, fan))
+    server._settle_lists_after_reply = lambda aid, fan, sent: log.append(("bust", aid, fan))
     server.unread_total.on_reply = lambda *args: log.append(("reply", *args))
     try:
         import relay_host
         asyncio.run(relay_host.record_fan_send(AID, FAN, result, employee_id=None, price=0, before_send_at=123))
     finally:
-        events.publish, server._bust_chat_list_and_badges, server.unread_total.on_reply = orig
+        events.publish, server._settle_lists_after_reply, server.unread_total.on_reply = orig
     return log
 
 

@@ -648,6 +648,7 @@ def case_control_in_cell_mode_clocks_out_on_every_cells_activity_and_never_on_a_
     import os
     import tempfile
     import agency_copy
+    import cell_activity
     from clock_api import _auto_clock_out
     from db.engine import sync_database_url
     owner_a = fx.login_owner("agency_a_owner")
@@ -665,13 +666,14 @@ def case_control_in_cell_mode_clocks_out_on_every_cells_activity_and_never_on_a_
     sweep = lambda: asyncio.run(_auto_clock_out({agency}, datetime.utcnow()))  # noqa: E731
     os.environ.update({"OI_CELL_MAP": placement, "OI_CELL_ROLE": "control"})
     try:
-        agency_copy.report_activity(db, "s02", {busy: ts(now - timedelta(minutes=1))}, time.time())
+        start = ts(now - timedelta(days=1))
+        cell_activity.report_activity(db, "s02", {busy: ts(now - timedelta(minutes=1))}, int(time.time()), start)
         sweep()
         assert _row(ev_busy).out_utc is None and _row(ev_idle).out_utc is None, "s03 never reported: nobody is due"
-        agency_copy.report_activity(db, "s03", {idle: ts(now - timedelta(hours=4))}, time.time() - 3.9 * 3600)
+        cell_activity.report_activity(db, "s03", {idle: ts(now - timedelta(hours=4))}, int(time.time() - 3.9 * 3600), start)
         sweep()
         assert _row(ev_idle).out_utc is None, "s03's report is older than idle's deadline: still unknown"
-        agency_copy.report_activity(db, "s03", {}, time.time())
+        cell_activity.report_activity(db, "s03", {}, int(time.time()), start)
         sweep()
         assert _row(ev_busy).out_utc is None, "working on s02 only: not clocked out on Control"
         assert _row(ev_idle).close_reason == "auto"
@@ -848,7 +850,32 @@ def case_an_owner_edit_is_refused_in_the_future_inverted_overlapping_or_outside_
     assert audit["payload"]["actor"] == f"owner:{IDS['agency_b_owner']}", audit
 
 
+def case_manual_clock_out_preserves_a_concurrent_auto_close():
+    from unittest.mock import AsyncMock, patch
+    import clock_api
+
+    chatter = fx.login_chatter("clock_out")
+    now = datetime.utcnow()
+    agency = IDS["agency_a_owner"]
+    event = _event(MIRROR["clock_out"], now - timedelta(hours=4))
+    original = clock_api._my_employees
+    sweep = clock_api._auto_clock_out
+
+    async def close_after_manual_read(*args):
+        emps = await original(*args)
+        await sweep({agency}, now)
+        return emps
+
+    with (patch.object(clock_api, "_auto_clock_out", AsyncMock()),
+          patch.object(clock_api, "_my_employees", close_after_manual_read)):
+        r = _clock_out(chatter, event)
+    assert r.status_code == 200 and r.json()["close_reason"] == "auto", r.text
+    assert _row(event).close_reason == "auto"
+    assert [a["action"] for a in asyncio.run(_clock_audit(event))] == ["clock.auto_out"]
+
+
 _harness.run(
+    case_manual_clock_out_preserves_a_concurrent_auto_close,
     case_clock_endpoints_are_401_signed_out_and_an_owner_is_403_until_its_role_is_enabled,
     case_clock_in_inside_an_assigned_occurrence_links_it_and_clock_out_closes_it_manual,
     case_clock_in_takes_the_earliest_starting_occurrence_then_the_lowest_id,

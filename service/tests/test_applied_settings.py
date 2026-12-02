@@ -65,7 +65,11 @@ DEFAULTS = {
 ROLES_OFF = {**DEFAULTS, "permissions": {**DEFAULTS["permissions"], "enforced": False}}
 CHATTER_DEFAULTS = {**ROLES_OFF, "permissions": {**ROLES_OFF["permissions"], "opt_in": [], "denied_actions": [], "denied_cards": []}}
 CHATTER_HIDDEN_CARDS = ["/#card-earnings", "/#card-employee-sales", "/#card-per-model"]
-CHATTER_DENIED_ACTIONS = ["/analytics/employee-reports#reassign-sales"]
+CHATTER_DENIED_ACTIONS = [
+    "/analytics/employee-reports#export",
+    "/analytics/employee-reports#manage-report-data",
+    "/analytics/employee-reports#reassign-sales",
+]
 NO_TRANSLATION = {"ai_translation": False}
 
 
@@ -459,6 +463,16 @@ def _translated(r, text: str) -> None:
 def _refused(r, detail: dict = TURNED_OFF) -> None:
     assert (r.status_code, r.json()) == (403, detail), f"{r.status_code} {r.text}"
     assert _provider_calls == [], _provider_calls
+
+
+def case_vault_fresh_filter_needs_the_host_env():
+    os.environ.pop("VAULT_FRESH_FILTER", None)
+    assert "vault" not in _applied(OWNER_B)
+    os.environ["VAULT_FRESH_FILTER"] = "1"
+    try:
+        assert _applied(OWNER_B)["vault"]["fresh_filter"] is True
+    finally:
+        os.environ.pop("VAULT_FRESH_FILTER", None)
 
 
 def case_translate_on_send_needs_the_host_env():

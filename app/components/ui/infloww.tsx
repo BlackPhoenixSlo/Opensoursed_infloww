@@ -486,7 +486,7 @@ function CreatorAvatar({ account }: { account: AccountMeta }) {
 const ALL_CREATORS = "";
 
 export function IfCreatorSelect({
-  accounts, value, onChange, onAll, allLabel, allTitle, watchers, chips, counts, searchable, disabled, className,
+  accounts, value, onChange, onAll, allLabel, allTitle, watchers, chips, details, searchable, disabled, className,
 }: {
   accounts: AccountMeta[];
   value: string | null | undefined;
@@ -496,7 +496,7 @@ export function IfCreatorSelect({
   allTitle?: string;
   watchers?: WatcherAccount[];
   chips?: Record<string, string>;
-  counts?: Record<string, number>;
+  details?: Readonly<Record<string, string>>;
   searchable?: boolean;
   disabled?: boolean;
   className?: string;
@@ -511,11 +511,11 @@ export function IfCreatorSelect({
     label: (
       <>
         <CreatorAvatar account={a} />
-        {counts?.[a.id] != null ? (
+        {details?.[a.id] != null ? (
           <span className="flex min-w-0 flex-col leading-tight">
             <span className="truncate">{creatorName(a)}</span>
             <span className="text-[12px] font-normal text-fg-dim">
-              {counts[a.id]} {counts[a.id] === 1 ? "script" : "scripts"}
+              {details[a.id]}
             </span>
           </span>
         ) : <span className="truncate">{creatorName(a)}</span>}

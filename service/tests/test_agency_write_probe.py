@@ -192,7 +192,6 @@ def _ticks() -> dict:
         "storyboard-evictor": storyboard._storyboard_lock_sweep,
         "img-cache-evictor": img_api._img_cache_sweep,
         "perflog-evictor": diag_api._perflog_sweep,
-        "raw-json-evictor": db_retention._raw_json_sweep,
         "payload-size-cap": db_retention._payload_size_cap_sweep,
         "audit-retention-evictor": db_retention._audit_retention_sweep,
         "sqlite-optimize": optimize,

@@ -78,6 +78,7 @@ const nextConfig: NextConfig = {
   async rewrites() {
     return [
       { source: "/health",       destination: `${RELAY_URL}/health` },
+      { source: "/livez",        destination: `${RELAY_URL}/livez` },
       { source: "/admin/:path*", destination: `${RELAY_URL}/admin/:path*` },
       // Must be reachable before the share-token gate (relay exempts /auth/* and /chatter/* too).
       { source: "/auth/:path*",  destination: `${RELAY_URL}/auth/:path*` },
@@ -112,7 +113,11 @@ export default function config(phase: string): NextConfig {
     const { writePluginBarrel } = require("./lib/pluginBarrel.js") as { writePluginBarrel: (appRoot: string) => string[] };
     writePluginBarrel(__dirname);
     const mirror = existsSync(path.join(__dirname, "public/fansly-mirror/pages"));
-    return { ...nextConfig, env: { NEXT_PUBLIC_FANSLY_MIRROR_ABSENT: mirror ? "" : "1" } };
+    return {
+      ...nextConfig,
+      // Via process.env so build workers that reload this file inherit one id.
+      env: { NEXT_PUBLIC_FANSLY_MIRROR_ABSENT: mirror ? "" : "1", NEXT_PUBLIC_BUILD_ID: (process.env.NEXT_PUBLIC_BUILD_ID ||= Date.now().toString(36)) },
+    };
   }
   return nextConfig;
 }

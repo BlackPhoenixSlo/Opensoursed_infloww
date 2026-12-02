@@ -481,10 +481,14 @@ const BATCH_ROUTE = "/admin/ingest/transactions/attribute";
 async function clockEventAcrossCells(employeeId: AttributeTo, clockEventId: number): Promise<BatchAttributeResp> {
   const w = await relay.get<SalesWindow>(`/admin/shifts/clock-events/${clockEventId}/sales-window`, BG_CTX);
   const posts = windowPosts(w, await loadCellMap());
+  const routed = new Set(posts.map((p) => p.accountId));
+  const unmapped = w.employee_id == null ? [] : [...new Set(w.spans.map((s) => s.account_id))]
+    .filter((id) => !routed.has(id));
   const settled = await Promise.allSettled(posts.map((p) => relay.post<BatchAttributeResp>(BATCH_ROUTE, {
-    employee_id: employeeId, account_id: p.accountId, clock_window: { employee_id: w.employee_id, spans: p.spans },
+    employee_id: employeeId, account_id: p.accountId,
+    clock_window: { employee_id: w.employee_id, spans: p.spans, clock: w.clock.filter((s) => s.account_id === p.accountId) },
   }, { ...BG_CTX, accountId: p.accountId })));
-  return mergeCellAnswers(posts, settled);
+  return mergeCellAnswers(posts, settled, unmapped);
 }
 
 export async function postBatchAttribute(

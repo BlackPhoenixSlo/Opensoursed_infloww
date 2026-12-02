@@ -190,6 +190,7 @@ export interface OFMessage {
   _failedMediaIds?: number[];
   _failedUncertain?: boolean;
   _failedPaused?: boolean;
+  _failedUpdating?: boolean;
   _tempId?: number;
   _isFutureScheduled?: boolean;
   _fireAt?: string;

@@ -18,11 +18,11 @@ export interface GroupStats {
 
 export function cardStats(reply: Pick<SavedReply, "id" | "sent_count">, map?: ScriptStats): ScriptStat {
   const s = map?.get(reply.id);
-  return {
-    sends: s?.sends ?? reply.sent_count ?? 0,
-    paidSends: s?.paidSends ?? 0,
-    buys: s?.buys ?? 0,
-    revenueCents: s?.revenueCents ?? 0,
+  return s ?? {
+    sends: reply.sent_count ?? 0,
+    paidSends: 0,
+    buys: 0,
+    revenueCents: 0,
   };
 }
 
@@ -56,7 +56,7 @@ export function fmtRevenue(cents: number | null, { dollar }: { dollar: boolean }
   return dollar ? `$${v}` : v;
 }
 
-export function withStats(
+function withStats(
   kind: EntryKind, items: readonly SidebarItem[], replies: readonly SavedReply[], map: ScriptStats | undefined,
 ): SidebarItem[] {
   if (!map) return [...items];
@@ -82,4 +82,13 @@ export function withStats(
     ...i,
     stats: pooled((kind === "tag" ? fixed.get(i.id) : undefined) ?? named.get(i.id) ?? emptyPool()),
   }));
+}
+
+export function entriesWithStats(
+  entries: Record<EntryKind, SidebarItem[]>, replies: readonly SavedReply[], map: ScriptStats | undefined,
+): Record<EntryKind, SidebarItem[]> {
+  return {
+    tag: withStats("tag", entries.tag, replies, map),
+    sequence: withStats("sequence", entries.sequence, replies, map),
+  };
 }

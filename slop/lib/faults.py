@@ -671,6 +671,10 @@ class Fault:
     desktop: str | None = None  # JS the Electron wrapper (actors/notif_click) runs before desktop/main.js
 
 
+SIDEBAR_ACCORDION_CHECK = ("phone: opening Growth, then My Automations leaves only My Automations "
+                           "open, Full AI Chat its last link")
+
+
 FAULTS: dict[str, Fault] = {
     "transcoder-drops-1-in-10": Fault(_transcoder_drops_1_in_10, (
         "every DM is in its thread (/admin/messages)",
@@ -904,10 +908,7 @@ FAULTS: dict[str, Fault] = {
     # app/components/shell/Sidebar.tsx before 2026-11-08: each group toggles on its own (a per-label
     # map, the page's group open until toggled), so every toggled group stays open. The click still
     # sets a fresh choice so the sidebar re-renders.
-    "sidebar-groups-not-accordion": Fault(None, (
-        "phone: opening Growth, then My Automations (8 pages) leaves only My Automations "
-        "open, Full AI Chat its last link",
-    ), browser=(
+    "sidebar-groups-not-accordion": Fault(None, (SIDEBAR_ACCORDION_CHECK,), browser=(
         (r"openGroup\s*===\s*(?:undefined|void 0)\s*\?\s*holdsActive\s*:\s*openGroup\s*===\s*n\.label",
          "(globalThis.__slopToggled ??= {})[n.label] ?? holdsActive"),
         (r"label:\s*open\s*\?\s*null\s*:\s*n\.label",

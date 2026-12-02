@@ -7,6 +7,7 @@ from typing import TYPE_CHECKING, Any
 
 from fastapi import APIRouter, Body, HTTPException, Query
 from pydantic import BaseModel, Field
+from sqlalchemy import bindparam
 
 from auth import assert_account_owned
 from auth import get_request_user as _get_request_user
@@ -152,6 +153,7 @@ async def admin_ingest_tx_run(
     account_id: str,
     body: _TxRunBody | None = Body(None),
 ) -> dict[str, Any]:
+    assert_account_owned(account_id)
     from db.engine import get_session
     mode = (body.mode if body else "refresh") or "refresh"
     async with get_session() as s:
@@ -228,6 +230,7 @@ async def admin_ingest_tx_pause(
     account_id: str,
     body: _TxPauseBody = Body(...),
 ) -> dict[str, Any]:
+    assert_account_owned(account_id)
     from db.engine import get_session
     from db.models import TransactionScanHistory
     paused_until = datetime.utcnow() + timedelta(hours=body.duration_hours)
@@ -246,6 +249,7 @@ async def admin_ingest_tx_resume(account_id: str) -> dict[str, Any]:
     """Clear `paused_until` so the supervisor picks this account back up
     on the next tick. Idempotent — calling on an already-unpaused row
     is a no-op."""
+    assert_account_owned(account_id)
     from db.engine import get_session
     async with get_session() as s:
         h = await _scan_history_or_404(s, account_id)
@@ -296,12 +300,15 @@ async def admin_ingest_tx_orphan_tips(
               AND m.created_at > datetime(t.occurred_at, '-7 days')
          )
     """
-    params: dict[str, Any] = {"lim": limit}
+    from stats_window import report_scope_ids
+
+    account_ids, _ = await report_scope_ids(account_id)
+    if not account_ids:
+        return {"rows": []}
+    params: dict[str, Any] = {"lim": limit, "account_ids": account_ids}
     if not include_assigned:
         sql += " AND t.attributed_employee_id IS NULL"
-    if account_id:
-        sql += " AND t.account_id = :aid"
-        params["aid"] = account_id
+    sql += " AND t.account_id IN :account_ids"
     if from_:
         sql += " AND t.occurred_at >= :start"
         params["start"] = from_
@@ -311,7 +318,7 @@ async def admin_ingest_tx_orphan_tips(
     sql += " ORDER BY t.occurred_at DESC LIMIT :lim"
 
     async with get_session() as s:
-        rows = (await s.execute(sql_text(sql), params)).all()
+        rows = (await s.execute(sql_text(sql).bindparams(bindparam("account_ids", expanding=True)), params)).all()
     return {
         "rows": [
             {
@@ -409,10 +416,10 @@ async def admin_sales_needing_attribution(
     account_ids, _ = await report_scope_ids(account_id)
     if not account_ids:
         return {"rows": []}
-    params: dict[str, Any] = {"lim": limit, **{f"aid{i}": a for i, a in enumerate(account_ids)}}
+    params: dict[str, Any] = {"lim": limit, "account_ids": account_ids}
     if not include_assigned:
         orphan_cte += " AND o.attributed_employee_id IS NULL"
-    orphan_cte += f" AND o.account_id IN ({', '.join(f':aid{i}' for i in range(len(account_ids)))})"
+    orphan_cte += " AND o.account_id IN :account_ids"
     if from_:
         orphan_cte += " AND o.occurred_at >= :start"
         params["start"] = from_
@@ -444,7 +451,7 @@ async def admin_sales_needing_attribution(
         return v if isinstance(v, str) else (v.isoformat() if hasattr(v, "isoformat") else str(v))
 
     async with get_session() as s:
-        rows = (await s.execute(sql_text(orphan_cte), params)).all()
+        rows = (await s.execute(sql_text(orphan_cte).bindparams(bindparam("account_ids", expanding=True)), params)).all()
         out: list[dict[str, Any]] = []
         for r in rows:
             occ = _iso(r.occurred_at)

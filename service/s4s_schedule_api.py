@@ -102,6 +102,8 @@ def _display(slot: S4SSlot, *, own_opted_in: bool, partner_live: bool,
             return CANCELED, "opted_out"
         return WILL_POST, None
     if slot.status == "posting":
+        if slot.reason == s4s_cells.PUBLICATION_UNCERTAIN:
+            return IN_PROGRESS, slot.reason
         if job_status in TERMINAL_POST_JOBS:
             return FAILED, media_refusal or "interrupted_mid_post"
         return IN_PROGRESS, None
@@ -134,7 +136,7 @@ async def _outs(s, slots: list[S4SSlot]) -> list[dict[str, Any]]:
                               S4SSlot.reason.in_(TAMPER_REASONS))
     )).scalars().all()}
     refusals: dict[str, str | None] = {}
-    removed_by = datetime.utcnow() if s4s_cells.control() else None
+    control = s4s_cells.control()
     out = []
     for sl in slots:
         r = requests[sl.request_id]
@@ -143,7 +145,7 @@ async def _outs(s, slots: list[S4SSlot]) -> list[dict[str, Any]]:
         partner_proj = json.loads(r.to_projection_json if mine_sent else r.from_projection_json)
         display, reason = _display(
             sl, own_opted_in=sl.poster_account_id in opted, partner_live=sl.partner_account_id in live,
-            post_status=("deleted" if removed_by and sl.remove_at and sl.remove_at <= removed_by
+            post_status=("deleted" if control and sl.reason == s4s_cells.POST_REMOVED
                          else posts.get(sl.post_id)), job_status=jobs.get(sl.job_id),
             media_refusal=partner_media_refusal(r, sl.poster_account_id, memo=refusals),
         )

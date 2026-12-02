@@ -35,10 +35,16 @@ const browserZones = () => (zones ??= Intl.supportedValuesOf("timeZone"));
 const browserZone = () => Intl.DateTimeFormat().resolvedOptions().timeZone;
 const subscribe = () => () => {};
 
+const zoneFormatters = new Map<string, Intl.DateTimeFormat>();
+
 function zoneLabel(zone: string): string {
   try {
-    const name = new Intl.DateTimeFormat("en-US", { timeZone: zone, timeZoneName: "shortOffset" })
-      .formatToParts()
+    let formatter = zoneFormatters.get(zone);
+    if (!formatter) {
+      formatter = new Intl.DateTimeFormat("en-US", { timeZone: zone, timeZoneName: "shortOffset" });
+      zoneFormatters.set(zone, formatter);
+    }
+    const name = formatter.formatToParts()
       .find((p) => p.type === "timeZoneName")?.value;
     if (!name) return zone;
     const offset = name.replace(/^GMT/, "").replace("\u2212", "-") || "+0";

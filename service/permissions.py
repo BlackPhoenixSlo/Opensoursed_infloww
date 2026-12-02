@@ -10,10 +10,10 @@ from auth import get_request_user, split_account_ids
 from chatters import get_request_chatter
 from db.engine import get_session
 from employee_groups_api import subtree_employee_ids
-from employees import AgencyContext, agency_contexts, remember_chatter_employee, teammate_ids
+from employees import AgencyContext, agency_contexts, agency_employee_ids, remember_chatter_employee, teammate_ids
 from send_ops import cells
 from settings_schema import (  # noqa: F401 (REVENUE_CARD_KEYS: this module's API too)
-    BUILT_IN_ROLE_DEFAULTS, BUILT_IN_ROLE_IDS, CARD_KEYS, DASHBOARD_CARDS, REVENUE_CARD_KEYS,
+    BUILT_IN_ROLE_DEFAULTS, BUILT_IN_ROLE_IDS, CARD_KEYS, DASHBOARD_CARDS, REVENUE_CARD_KEYS, ROLE_SCOPES,
 )
 
 Scope = Literal["all", "self"]
@@ -130,8 +130,7 @@ def denied_actions(ctx: AgencyContext, roles: dict[str, Any]) -> set[str]:
     role = _granting_role(roles, ctx.employee_id)
     if role is None or role is _EVERY_PAGE:
         return set()
-    return {k for k, ok in (role.get("permissions") or {}).items()
-            if "#" in k and k not in CARD_KEYS and ok is False}
+    return {k for k, ok in (role.get("permissions") or {}).items() if k in ACTION_KEYS and ok is False}
 
 
 def denied_cards(ctx: AgencyContext, roles: dict[str, Any]) -> set[str]:
@@ -151,7 +150,7 @@ def _stored_scope(
     role = _granting_role(roles, ctx.employee_id)
     # a stored role with no scope reads as "self": never wider than stored
     scope = role.get("scope") if role is not None else None
-    return scope if scope in ("all", "subordinates", "team") else "self"
+    return scope if scope in ROLE_SCOPES else "self"
 
 
 def data_scope(ctx: AgencyContext, roles: dict[str, Any]) -> Scope:
@@ -164,7 +163,8 @@ _PICKER = (
     "/admin/vault-ai/cache", "/admin/vault-ai/image", "/admin/vault-ai/items",
     "/admin/vault-ai/poster", "/admin/vault-ai/search-of", "/admin/vault-ai/thumb",
     "/admin/vault/cache", "/admin/vault/fan-history", "/admin/vault/media-stats",
-    "/admin/vault/wall-media", "/api/of/v2/vault/lists", "/api/of/v2/vault/media",
+    "/admin/vault/used-media", "/admin/vault/wall-media", "/api/of/v2/vault/lists",
+    "/api/of/v2/vault/media",
 )
 _MASS = (
     "/admin/fans", "/admin/funnels", "/admin/saved-replies", "/admin/smart-lists",
@@ -172,7 +172,7 @@ _MASS = (
     "/api/of/v2/subscribers",
     "/api/of/v2/messages/templates", "/api/of/v2/posts/tagged-friend-users", *_PICKER,
 )
-_STATS_REPORT = ("/admin/ingest/transactions",)
+_INGEST = "/admin/ingest/transactions"
 _BATCH_REASSIGN = "/admin/ingest/transactions/attribute"
 _SUBS_CHART = "/api/of/v2/subscriptions/subscribers/chart"
 
@@ -246,16 +246,15 @@ PAGE_MAP: dict[str, tuple[str, tuple[str, ...]]] = {
         "/api/of/v2/streams/users",
         "/api/of/v2/streams/obs")),
     "/analytics/creator-reports": ("Creator reports", (
-        *_STATS_REPORT, "/admin/stats/revenue", "/admin/stats/per-model", "/admin/stats/referrals", "/admin/stats/xlsx",
+        _INGEST, "/admin/stats/revenue", "/admin/stats/per-model", "/admin/stats/referrals", "/admin/stats/xlsx",
         "/admin/reports",
         "/api/of/v2/subscriptions/count",
         "/api/of/v2/subscriptions/subscribers", _SUBS_CHART, _ME)),
     "/analytics/employee-reports": ("Employee reports", (
-        *_STATS_REPORT, "/admin/stats/per-employee", "/admin/stats/chatting-stats", "/admin/stats/xlsx", "/admin/reports",
-        "/admin/stats/attribution-coverage", "/admin/stats/automation-runs",
-        "/admin/stats/per-automation")),
+        _INGEST, "/admin/stats/per-employee", "/admin/stats/chatting-stats", "/admin/stats/xlsx", "/admin/reports",
+        "/admin/stats/attribution-coverage")),
     "/analytics/fan-reports": ("Fan reports", (
-        *_STATS_REPORT, "/admin/stats/per-fan-data", "/admin/stats/fan-report", "/admin/reports")),
+        "/admin/stats/per-fan-data", "/admin/stats/fan-report", "/admin/reports")),
     "/analytics/message-dashboard": ("Message dashboard", (
         "/admin/customs", "/admin/tips-list", "/admin/top-tippers", "/admin/paid-messages",
         "/admin/messages", "/admin/fans", "/admin/saved-replies", *_PICKER, "/api/of/v2/posts",
@@ -496,7 +495,12 @@ ACTIONS: dict[str, tuple[str, tuple[str, ...]]] = {
     "edit-clock": ("Edit or delete clock records", (
         "PATCH /admin/shifts/clock-events/*", "DELETE /admin/shifts/clock-events/*")),
     "reassign-sales": ("Reassign sales", (
-        f"POST {_BATCH_REASSIGN}", "POST /admin/ingest/transactions/*/attribute")),
+        f"POST {_BATCH_REASSIGN}", "POST /admin/ingest/transactions/*/attribute",
+        "GET /admin/ingest/transactions/orphan-tips", "GET /admin/ingest/transactions/sales-needing-attribution")),
+    "manage-report-data": ("Manage report data", (
+        "POST /admin/ingest/transactions/*/run", "POST /admin/ingest/transactions/*/pause",
+        "POST /admin/ingest/transactions/*/resume",
+        "GET /admin/stats/attribution-coverage", "GET /admin/stats/attribution-coverage/recent")),
     "delete-link": ("Delete links and promotions", (
         "DELETE /admin/tracking-links/*", "DELETE /admin/of-tracking-links/*", "DELETE /admin/trial-links/*",
         "DELETE /api/of/v2/campaigns/*", "DELETE /api/of/v2/trials/*",
@@ -547,14 +551,22 @@ ACTION_KEYS: dict[str, str] = {
 }
 
 
+def _open_pages(ctx: AgencyContext, roles: dict[str, Any], pages: tuple[str, ...], path: str) -> set[str] | None:
+    granted = granted_pages(ctx, roles)
+    if granted is None:
+        return None
+    hidden = denied_cards(ctx, roles) if "/" in pages else set()
+    return {p for p in pages if p in granted and (p != "/" or _card_route_open(path, hidden))}
+
+
 def require_permission(
     ctx: AgencyContext, roles: dict[str, Any], pages: tuple[str, ...], path: str, action: str | None = None,
 ) -> None:
-    granted = granted_pages(ctx, roles)
-    if granted is None or not pages:
+    if not pages:
         return
-    hidden = denied_cards(ctx, roles) if "/" in pages else set()
-    open_pages = [p for p in pages if p in granted and (p != "/" or _card_route_open(path, hidden))]
+    open_pages = _open_pages(ctx, roles, pages, path)
+    if open_pages is None:
+        return
     if not open_pages:
         raise HTTPException(status_code=403, detail=f"Your role does not allow {PAGE_MAP[pages[0]][0]}")
     if action is not None:
@@ -624,24 +636,39 @@ async def require_opt_in_kind(kind: str, account_id: str | None) -> None:
         await require_opt_in_page(page, account_id)
 
 
-async def scoped_employee_ids() -> set[int] | None:
+_EMPLOYEE_SCOPE_RESOLVERS = {"subordinates": subtree_employee_ids, "team": teammate_ids}
+
+
+async def scoped_employee_ids(path: str) -> set[int] | None:
     if (roles := await _enforcing_roles()) is None:
         return None
-    # per_employee takes no Creator filter: every linked Agency is checked, the narrowest scope wins
+    pages = route_pages(path, "GET") or ()
     contexts = await agency_contexts()
-    scopes = [_stored_scope(ctx, roles[ctx.agency_user_id]) for ctx in contexts]
-    if narrowest_scope(scopes) == "all":
-        return None
+    scoped = []
+    dashboard = []
+    for ctx in contexts:
+        blob = roles[ctx.agency_user_id]
+        open_pages = _open_pages(ctx, blob, pages, path)
+        if open_pages is None or open_pages - {"/"}:
+            scoped.append((ctx, _stored_scope(ctx, blob)))
+        elif "/" in open_pages:
+            dashboard.append((ctx, _stored_scope(ctx, blob)))
+    scoped = scoped or dashboard
+    if not scoped:
+        return set()
+    if narrowest_scope(scope for _, scope in scoped) == "all":
+        if len(scoped) == len(contexts):
+            return None
+        return await agency_employee_ids([ctx.agency_user_id for ctx, _ in scoped])
     own: set[int] = set()
-    for ctx, scope in zip(contexts, scopes):
+    for ctx, scope in scoped:
         if ctx.employee_id is None:
             continue
-        if scope == "subordinates":
-            own |= await subtree_employee_ids(ctx.agency_user_id, ctx.employee_id)
-        elif scope == "team":
-            own |= await teammate_ids(ctx.agency_user_id, ctx.employee_id)
-        else:
+        resolve = _EMPLOYEE_SCOPE_RESOLVERS.get(scope)
+        if resolve is None:
             own.add(ctx.employee_id)
+        else:
+            own |= await resolve(ctx.agency_user_id, ctx.employee_id)
     return own
 
 

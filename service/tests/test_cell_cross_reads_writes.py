@@ -102,6 +102,19 @@ def case_copy_refuses_creators_of_another_cell() -> None:
         assert r.status_code == 422, (r.status_code, r.text[:300])
 
 
+def case_copy_rejects_carried_data_in_single_box_and_filters_reserved_rows_in_cells() -> None:
+    with _cell("s02"):
+        source = _ok(_req("POST", "/admin/saved-replies/copy-source", json={"account_id": A}))
+    reply = {**source["replies"][0], "title": "w136 reserved", "script_id": "FM1", "script_step": 1}
+    body = {"from_account_ids": [A], "to_account_ids": [B], "replies": [reply]}
+    with _env():
+        response = _req("POST", "/admin/saved-replies/copy", json=body)
+    assert response.status_code == 422, response.text
+    with _cell("s03"):
+        assert _ok(_req("POST", "/admin/saved-replies/copy", json=body))["copied"] == 0
+    assert all(r[0] != "w136 reserved" for r in _run(_scripts(B)))
+
+
 def case_split_inbox_group_edit_per_cell() -> None:
     with _cell("s03"):
         configs = _ok(_req("PATCH", "/admin/split-inbox", json={"account_ids": [B, C], "group_count": 2}))["configs"]
@@ -115,6 +128,21 @@ def case_split_inbox_group_edit_per_cell() -> None:
         assert _ok(_req("GET", f"/admin/split-inbox?account_id={A}"))["config"]["group_count"] != 3
 
 
+async def _read_default() -> dict:
+    async with get_session() as s:
+        raw = (await s.execute(select(UserSetting.config_json).where(
+            UserSetting.user_id == MASTER, UserSetting.tab == split_inbox.DEFAULT_TAB))).scalar_one()
+    return split_inbox.parse(raw)
+
+
+def case_control_can_patch_split_inbox_and_save_the_default() -> None:
+    with _env(**{**x._CELL_ENV, "OI_CELL_ROLE": "control", "OI_CELL_ID": "ctl"}):
+        body = {"account_ids": [A], "group_count": 4, "as_default": True}
+        result = _ok(_req("PATCH", "/admin/split-inbox", json=body))
+    assert result["configs"][A]["group_count"] == 4
+    assert _run(_read_default())["group_count"] == 4
+
+
 def case_split_inbox_default_from_cell_configs() -> None:
     configs = {B: {"group_count": 3, "assignments": {}, "chatter_groups": {}},
                C: {"group_count": 3, "assignments": {"9": 2}, "chatter_groups": {}}}
@@ -122,11 +150,7 @@ def case_split_inbox_default_from_cell_configs() -> None:
         default = _ok(_req("PUT", "/admin/split-inbox/default", json={"configs": configs}))["default"]
     assert default == {"group_count": 3, "assignments": {}, "chatter_groups": {}}, default
 
-    async def blob():
-        async with get_session() as s:
-            return (await s.execute(select(UserSetting.config_json).where(
-                UserSetting.user_id == MASTER, UserSetting.tab == split_inbox.DEFAULT_TAB))).scalar_one()
-    assert split_inbox.parse(_run(blob()))["group_count"] == 3
+    assert _run(_read_default())["group_count"] == 3
     with _env():
         r = _req("PUT", "/admin/split-inbox/default", json={"configs": {B: {"group_count": 99}}})
     assert r.status_code == 422, (r.status_code, r.text[:300])

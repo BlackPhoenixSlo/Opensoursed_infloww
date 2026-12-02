@@ -12,6 +12,7 @@ from datetime import datetime, timedelta  # noqa: E402
 
 from sqlalchemy import func, select  # noqa: E402
 
+import auth  # noqa: E402
 import events  # noqa: E402
 import of_client  # noqa: E402
 import of_pacing  # noqa: E402
@@ -599,12 +600,14 @@ async def case_the_admin_run_is_a_paced_walk():
     of = Paced(_spread(150, step_s=4000))
     orig = ti._client_for
     ti._client_for = lambda _aid: of
+    token = auth._request_user.set(auth.AuthedUser("fixture", "fixture", frozenset({aid})))
     try:
         out = await admin_ingest_tx_run(aid, _TxRunBody(mode="backfill"))
         assert out["accepted"], out
         for t in [t for t in __import__("asyncio").all_tasks() if t.get_name().endswith(aid)]:
             await t
     finally:
+        auth._request_user.reset(token)
         ti._client_for = orig
     assert kinds == ["transactions", "transactions"], kinds
     assert (await _scan(aid)).fully_backfilled
@@ -624,11 +627,13 @@ async def case_an_admin_backfill_on_a_given_up_walk_restarts_it():
     orig, tb._BACKFILL_TICK_PAGES = tb._BACKFILL_TICK_PAGES, 2
     orig_client = ti._client_for
     ti._client_for = lambda _aid: of
+    token = auth._request_user.set(auth.AuthedUser("fixture", "fixture", frozenset({aid})))
     try:
         assert (await admin_ingest_tx_run(aid, _TxRunBody(mode="backfill")))["accepted"]
         for t in [t for t in __import__("asyncio").all_tasks() if t.get_name().endswith(aid)]:
             await t
     finally:
+        auth._request_user.reset(token)
         ti._client_for = orig_client
         tb._BACKFILL_TICK_PAGES = orig
     scan = await _scan(aid)

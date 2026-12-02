@@ -146,9 +146,12 @@ def net_or_80(amount_cents: int, net_cents: int | None) -> int:
     return net_cents if net_cents is not None else amount_cents * 8 // 10
 
 
+ClockSpans = dict[str, list[tuple[int, datetime, datetime]]]
+
+
 class Context(NamedTuple):
     rules: dict[str, Timeline]
-    clock: dict[str, list[tuple[int, datetime, datetime]]]
+    clock: ClockSpans
     shift_accounts: list[str]
     per_row: list[str]
 
@@ -157,13 +160,23 @@ class Context(NamedTuple):
         return FALLBACK_LINE if any(r.fell_back for tl in self.rules.values() for _, r in tl) else None
 
 
+class NonbillableClock(ValueError):
+    pass
+
+
 async def credit_context(s, account_ids: list[str] | None, start: datetime | None,
-                         end: datetime | None) -> Context:
+                         end: datetime | None, *,
+                         clock: tuple[str, ClockSpans] | None = None) -> Context:
     rules, owner = await _rules_by_account(s, account_ids, start, end)
     shift_accounts = [a for a, tl in rules.items()
                       if any("shift" in (r.messages, r.posts_tips, r.subscriptions) for _, r in tl)]
-    clock: dict[str, list[tuple[int, datetime, datetime]]] = defaultdict(list)
-    if shift_accounts:
+    clock_spans = defaultdict(list)
+    if clock is not None:
+        agency, spans = clock
+        if any(owner.get(aid) != agency for aid in spans):
+            raise NonbillableClock
+        clock_spans.update(spans)
+    if shift_accounts and clock is None:
         agencies = sorted({owner[aid] for aid in shift_accounts})
         cq = select(ClockEvent).where(
             or_(ClockEvent.account_id.in_(shift_accounts),
@@ -176,8 +189,8 @@ async def credit_context(s, account_ids: list[str] | None, start: datetime | Non
         events = (await s.execute(cq)).scalars().all()
         for ev, aid, lo, hi in await creator_spans(s, events, datetime.utcnow()):
             if owner.get(aid) == ev.agency_user_id:
-                clock[aid].append((ev.employee_id, lo, hi))
-    return Context(rules, clock, shift_accounts,
+                clock_spans[aid].append((ev.employee_id, lo, hi))
+    return Context(rules, clock_spans, shift_accounts,
                    [a for a, tl in rules.items() if len(tl) > 1 or any(r.per_row for _, r in tl)])
 
 
@@ -224,7 +237,6 @@ CREDITED_KINDS = REVENUE_KINDS + SUBSCRIPTION_KINDS
 async def credited_sales(account_ids: list[str] | None, start: datetime | None,
                          end: datetime | None, *, grouped: bool = False,
                          bucket: str | None = None) -> tuple[list[CreditedSale], str | None]:
-    t = Transaction
     out: list[CreditedSale] = []
     async with get_session() as s:
         ctx = await credit_context(s, account_ids, start, end)
@@ -242,24 +254,32 @@ async def credited_sales(account_ids: list[str] | None, start: datetime | None,
                                                        r.rule, r.automation_kind, r.gross_cents,
                                                        r.net_or_80_cents, None))
         per_row = ctx.per_row if grouped else account_ids
-        if per_row is None or per_row:
-            q = (select(t.id, t.account_id, t.kind, t.message_id, t.credit_employee_id, t.credit_rule,
-                        t.credit_automation_kind, t.credit_sender_id, t.credit_converter_id,
-                        t.credit_converter_at, t.amount_cents, t.net_cents, t.occurred_at)
-                 .where(t.status.in_(TRACKED_STATUSES), t.kind.in_(CREDITED_KINDS))
-                 .order_by(t.id))
-            if per_row is not None:
-                q = q.where(t.account_id.in_(per_row))
-            if start:
-                q = q.where(t.occurred_at >= start)
-            if end:
-                q = q.where(t.occurred_at <= end)
-            for r in (await s.execute(q)).all():
-                shares = credit_row(ctx, r)
-                out.extend(CreditedSale(eid, r.account_id, r.kind, cents, r.occurred_at, tx_id=r.id,
-                                        split=len(shares) > 1)
-                           for eid, cents, _ in shares)
+        out.extend(await credit_sales_rows(s, ctx, per_row, start, end))
     return out, ctx.fallback
+
+
+async def credit_sales_rows(s, ctx: Context, account_ids: list[str] | None,
+                            start: datetime | None, end: datetime | None) -> list[CreditedSale]:
+    t = Transaction
+    out: list[CreditedSale] = []
+    if account_ids is None or account_ids:
+        q = (select(t.id, t.account_id, t.kind, t.message_id, t.credit_employee_id, t.credit_rule,
+                    t.credit_automation_kind, t.credit_sender_id, t.credit_converter_id,
+                    t.credit_converter_at, t.amount_cents, t.net_cents, t.occurred_at)
+             .where(t.status.in_(TRACKED_STATUSES), t.kind.in_(CREDITED_KINDS))
+             .order_by(t.id))
+        if account_ids is not None:
+            q = q.where(t.account_id.in_(account_ids))
+        if start:
+            q = q.where(t.occurred_at >= start)
+        if end:
+            q = q.where(t.occurred_at <= end)
+        for r in (await s.execute(q)).all():
+            shares = credit_row(ctx, r)
+            out.extend(CreditedSale(eid, r.account_id, r.kind, cents, r.occurred_at, tx_id=r.id,
+                                    split=len(shares) > 1)
+                       for eid, cents, _ in shares)
+    return out
 
 
 async def event_sales(s, events: list[ClockEvent], now: datetime,

@@ -9,6 +9,7 @@ from pydantic import BaseModel, Field
 
 import relay_coalesce
 from auth import assert_account_owned
+from script_links import IN_CHUNK, delete_replies, script_stats
 from of_rich_text import MARKUP_MAX, PLAIN_MAX, drops_all_text, of_text, plain_length
 
 router = APIRouter()
@@ -36,33 +37,7 @@ class _SavedReplyBody(BaseModel):
 
 
 TAG_MAX = 32
-IN_CHUNK = 500
 IDS_MAX = 20_000
-
-
-async def linkable_reply_id(conn: Any, account_id: str, reply_id: int | None) -> int | None:
-    if reply_id is None or reply_id < 1:
-        return None
-    from automations._reserved_scripts import is_reserved_name
-    from db.models import SavedReply
-    from sqlalchemy import select
-    row = (await conn.execute(select(SavedReply.account_id, SavedReply.script_id)
-                              .where(SavedReply.id == reply_id))).first()
-    if row is None or row.account_id != account_id:
-        return None
-    if row.script_id is not None and is_reserved_name(row.script_id):
-        return None
-    return reply_id
-
-
-async def unlink_script_links(s: Any, account_id: str, ids: Iterable[int]) -> None:
-    from db.models import Message
-    from sqlalchemy import update
-    ids = sorted(set(ids))
-    for at in range(0, len(ids), IN_CHUNK):
-        await s.execute(update(Message).where(Message.account_id == account_id,
-                                              Message.saved_reply_id.in_(ids[at:at + IN_CHUNK]))
-                        .values(saved_reply_id=None))
 
 
 async def prune_sequences(s: Any, account_id: str) -> None:
@@ -271,17 +246,14 @@ async def admin_saved_replies_update(
 async def admin_saved_replies_delete(reply_id: int) -> dict[str, Any]:
     from db.models import SavedReply
     from db.of_writer import immediate_session
-    from sqlalchemy import delete, select
+    from sqlalchemy import select
     async with immediate_session() as s:
         row = (await s.execute(select(SavedReply.account_id, SavedReply.script_id)
                                .where(SavedReply.id == reply_id))).first()
         if row is None:
             raise HTTPException(status_code=404, detail="saved reply not found")
         assert_account_owned(row.account_id)
-        await unlink_script_links(s, row.account_id, [reply_id])
-        gone = await s.execute(delete(SavedReply).where(SavedReply.id == reply_id,
-                                                        SavedReply.account_id == row.account_id))
-        if not gone.rowcount:
+        if not await delete_replies(s, row.account_id, ids=[reply_id]):
             raise HTTPException(status_code=404, detail="saved reply not found")
         await sync_sequences(s, row.account_id, {row.script_id})
     return {"ok": True}
@@ -300,20 +272,18 @@ async def admin_saved_replies_delete_many(
     another account's ids are ignored, never an error. Role enforcement gates it as Delete scripts
     (`permissions.ACTIONS["delete-script"]`)."""
     assert_account_owned(account_id)
-    from db.engine import get_session
+    from db.of_writer import immediate_session
     from db.models import SavedReply
-    from sqlalchemy import delete, select
+    from sqlalchemy import select
     ids = sorted(set(body.ids))
     deleted = 0
-    async with get_session() as s:
+    async with immediate_session() as s:
         seqs: set[str | None] = set()
         for at in range(0, len(ids), IN_CHUNK):
             where = (SavedReply.account_id == account_id, SavedReply.id.in_(ids[at:at + IN_CHUNK]))
             seqs.update((await s.execute(select(SavedReply.script_id).where(*where))).scalars().all())
-            await unlink_script_links(s, account_id, ids[at:at + IN_CHUNK])
-            deleted += (await s.execute(delete(SavedReply).where(*where))).rowcount or 0
+            deleted += await delete_replies(s, account_id, ids=ids[at:at + IN_CHUNK])
         await sync_sequences(s, account_id, seqs)
-        await s.commit()
     return {"deleted": deleted}
 
 
@@ -364,38 +334,7 @@ async def admin_saved_reply_sequences(account_id: str = Query(...)) -> dict[str,
 @router.get("/admin/saved-replies/stats")
 async def admin_saved_reply_stats(account_id: str = Query(...)) -> dict[str, Any]:
     assert_account_owned(account_id)
-    import platforms
-    from attribution_backfill import TRACKED_STATUSES
-    from db.engine import get_session
-    from db.models import Message, SavedReply, Transaction as T
-    from sqlalchemy import and_, case, func, or_, select
-    tracked = T.status.in_(TRACKED_STATUSES)
-    # ppv_fields banks a paid-post unlock as kind="ppv" under the post id: a WS ppv counts only at this price
-    unlocked = and_(tracked, or_(T.kind == "ppv_message", and_(T.kind == "ppv", T.amount_cents == Message.price_cents)))
-    # uq_tx_msg keeps one Transaction per send, so the join cannot fan a send out
-    bought = and_(or_(Message.is_paid.is_(True), Message.purchased_at.is_not(None), unlocked), or_(T.id.is_(None), tracked))
-    linked = Message.__table__.outerjoin(T.__table__, and_(
-        T.account_id == Message.account_id, T.fan_id == Message.fan_id, T.message_id == Message.message_id))
-    async with get_session() as s:
-        sends = dict((await s.execute(select(SavedReply.id, SavedReply.sent_count)
-                                      .where(SavedReply.account_id == account_id))).all())
-        sales: dict[int, tuple[int, int, int]] = {}
-        if not platforms.lacks_for_account(account_id, platforms.Lack.PURCHASE_LINKAGE):
-            rows = await s.execute(select(
-                Message.saved_reply_id, func.count(),
-                func.coalesce(func.sum(case((bought, 1), else_=0)), 0),
-                func.coalesce(func.sum(case((bought, Message.price_cents), else_=0)), 0),
-            ).select_from(linked).where(Message.account_id == account_id, Message.saved_reply_id.is_not(None),
-                    Message.direction == "out", Message.price_cents > 0, Message.is_unsent.is_(False))
-             .group_by(Message.saved_reply_id))
-            sales = {int(rid): (int(n), int(b), int(c)) for rid, n, b, c in rows.all()}
-    out = []
-    for rid in sorted(sends):
-        paid, buys, cents = sales.get(rid, (0, 0, 0))
-        n = int(sends[rid] or 0)
-        if n or paid:
-            out.append({"id": rid, "sends": n, "paid_sends": paid, "buys": buys, "revenue_cents": cents})
-    return {"stats": out}
+    return {"stats": await script_stats(account_id)}
 
 
 class _SavedReplyRelabelBody(BaseModel):

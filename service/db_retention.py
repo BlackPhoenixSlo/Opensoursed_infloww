@@ -4,63 +4,14 @@ import asyncio
 import logging
 import os
 from datetime import datetime, timedelta
-from time import monotonic
 
 import relay_host
 
 log = logging.getLogger("of-relay")
 
 
-_RAW_JSON_RETAIN_S = int(os.environ.get("RAW_JSON_RETAIN_S", str(60 * 24 * 60 * 60)))
-_RAW_JSON_EVICT_INTERVAL_S = int(os.environ.get("RAW_JSON_EVICT_INTERVAL_S", str(24 * 60 * 60)))
-
 # First pass of a daily sweeper after startup; short enough that a relay restarted twice a day still prunes twice a day.
 _EVICT_BOOT_GRACE_S = int(os.environ.get("EVICT_BOOT_GRACE_S", str(5 * 60)))
-
-
-_RAW_JSON_MAX_BATCH = 500
-_RAW_JSON_BATCH = int(os.environ.get("RAW_JSON_BATCH", str(_RAW_JSON_MAX_BATCH)))
-_RAW_JSON_BUDGET_S = 60.0
-
-
-async def _raw_json_sweep() -> None:
-    # No index serves this filter: one UPDATE scans every row (3M on AE, ~75 s) under the write lock and every other writer hits busy_timeout. Scan under a WAL read, write in batches.
-    from db.engine import get_session
-    from sqlalchemy import bindparam, text
-    cutoff = _floor_cutoff_str(_RAW_JSON_RETAIN_S)
-    scan = text(
-        "SELECT rowid FROM messages WHERE rowid > :last AND created_at < :cutoff "
-        "AND raw_json IS NOT NULL ORDER BY rowid LIMIT :batch"
-    )
-    clear = text(
-        "UPDATE messages SET raw_json = NULL WHERE rowid IN :ids "
-        "AND created_at < :cutoff AND raw_json IS NOT NULL"
-    ).bindparams(bindparam("ids", expanding=True))
-    last = cleared = 0
-    batch = min(_RAW_JSON_MAX_BATCH, max(1, _RAW_JSON_BATCH))
-    deadline = monotonic() + _RAW_JSON_BUDGET_S
-    while monotonic() < deadline:
-        async with get_session() as s:
-            ids = (await s.execute(scan, {"last": last, "cutoff": cutoff, "batch": batch})).scalars().all()
-        if not ids:
-            break
-        last = ids[-1]
-        async with get_session() as s:
-            res = await s.execute(clear, {"ids": ids, "cutoff": cutoff})
-            await s.commit()
-        cleared += int(res.rowcount or 0)
-        if len(ids) < batch:
-            break
-        await asyncio.sleep(0)
-    if cleared:
-        log.info("raw_json evictor cleared %d rows (retain=%ds)", cleared, _RAW_JSON_RETAIN_S)
-
-
-async def _raw_json_evictor_loop() -> None:
-    await relay_host.periodic(
-        "raw_json evictor", _RAW_JSON_EVICT_INTERVAL_S, _raw_json_sweep,
-        first_after_s=_EVICT_BOOT_GRACE_S,
-    )
 
 
 # Row deletes only: prod is auto_vacuum=NONE, so deleted pages go to the freelist and the file never shrinks (_reclaim_freelist no-ops until INCREMENTAL); reclaiming disk needs an offline VACUUM. 0 disables a table.
@@ -152,8 +103,8 @@ async def _db_optimize_loop() -> None:
     await relay_host.periodic("sqlite optimize", _DB_OPTIMIZE_INTERVAL_S, _db_optimize)
 
 
-# Cap is driven off logical bytes (SUM(LENGTH)), not file size: auto_vacuum is off so the file plateaus. Never deletes messages/fans/transactions rows, nor anything newer than the retention floor.
-_PAYLOAD_BUDGET_BYTES = int(os.environ.get("PAYLOAD_BUDGET_BYTES", str(1_500_000_000)))
+# Cap is driven off logical bytes (SUM(LENGTH)), not file size: auto_vacuum is off so the file plateaus. event_inbox only; never touches messages/fans/transactions, nor anything newer than the retention floor.
+_PAYLOAD_BUDGET_BYTES = int(os.environ.get("PAYLOAD_BUDGET_BYTES", str(300_000_000)))
 _PAYLOAD_RETAIN_FLOOR_S = int(os.environ.get("EVENT_INBOX_RETAIN_FLOOR_S", str(2 * 24 * 60 * 60)))
 _PAYLOAD_CAP_INTERVAL_S = int(os.environ.get("PAYLOAD_CAP_INTERVAL_S", str(60 * 60)))
 _PAYLOAD_EVICT_BATCH = int(os.environ.get("PAYLOAD_EVICT_BATCH", "2000"))
@@ -172,14 +123,10 @@ def _floor_cutoff_str(floor_s: int) -> str:
     return (datetime.utcnow() - timedelta(seconds=floor_s)).strftime("%Y-%m-%d %H:%M:%S.%f")
 
 
-async def _payload_bytes(conn) -> tuple[int, int]:
-    ev = (await conn.exec_driver_sql(
+async def _payload_bytes(conn) -> int:
+    return int((await conn.exec_driver_sql(
         "SELECT COALESCE(SUM(LENGTH(payload_json)), 0) FROM event_inbox"
-    )).scalar() or 0
-    rj = (await conn.exec_driver_sql(
-        "SELECT COALESCE(SUM(LENGTH(raw_json)), 0) FROM messages"
-    )).scalar() or 0
-    return int(ev), int(rj)
+    )).scalar() or 0)
 
 
 async def evict_payloads_once(
@@ -196,12 +143,11 @@ async def evict_payloads_once(
         return {"skipped": 1}
 
     cutoff = _floor_cutoff_str(floor)
-    deleted_events = nulled_messages = freed = 0
+    deleted_events = freed = 0
 
     async with engine.connect() as conn:
         await conn.execution_options(isolation_level="AUTOCOMMIT")
-        ev0, rj0 = await _payload_bytes(conn)
-        before = ev0 + rj0
+        before = await _payload_bytes(conn)
         over = before - budget
 
         if over > 0:
@@ -225,39 +171,14 @@ async def evict_payloads_once(
                 freed += nbytes
                 await asyncio.sleep(0)
 
-            while freed < over:
-                row = (await conn.exec_driver_sql(
-                    "SELECT COALESCE(SUM(LENGTH(raw_json)), 0), COUNT(*) FROM "
-                    "(SELECT raw_json FROM messages "
-                    " WHERE raw_json IS NOT NULL AND created_at < ? "
-                    " ORDER BY rowid ASC LIMIT ?)",
-                    (cutoff, bsize),
-                )).first()
-                nbytes, cnt = int(row[0] or 0), int(row[1] or 0)
-                if cnt == 0:
-                    break
-                await conn.exec_driver_sql(
-                    "UPDATE messages SET raw_json = NULL WHERE rowid IN "
-                    "(SELECT rowid FROM messages WHERE raw_json IS NOT NULL "
-                    " AND created_at < ? ORDER BY rowid ASC LIMIT ?)",
-                    (cutoff, bsize),
-                )
-                nulled_messages += cnt
-                freed += nbytes
-                await asyncio.sleep(0)
+        after = await _payload_bytes(conn)
 
-        ev1, rj1 = await _payload_bytes(conn)
-
-    after = ev1 + rj1
     summary = {
         "before_bytes": before,
         "after_bytes": after,
         "budget_bytes": budget,
         "freed_bytes": freed,
         "deleted_events": deleted_events,
-        "nulled_messages": nulled_messages,
-        "event_bytes_after": ev1,
-        "raw_json_bytes_after": rj1,
         "floor_bound": int(after > budget),
     }
     return summary
@@ -346,13 +267,11 @@ async def _payload_size_cap_sweep() -> None:
     summary = await evict_payloads_once()
     if summary.get("freed_bytes"):
         log.info(
-            "payload-cap: %d→%d MB (budget %d MB) — deleted %d events, "
-            "nulled %d raw_json%s",
+            "payload-cap: %d→%d MB (budget %d MB) — deleted %d events%s",
             summary["before_bytes"] // 1_000_000,
             summary["after_bytes"] // 1_000_000,
             summary["budget_bytes"] // 1_000_000,
             summary["deleted_events"],
-            summary["nulled_messages"],
             " (floor-bound)" if summary.get("floor_bound") else "",
         )
     await _reclaim_freelist()

@@ -9,6 +9,7 @@ import {
 import { withQuery, type Screen } from "@/lib/screenKey";
 import { accountOf, routeOf } from "@/lib/cellRoute";
 import { fetchRenewing } from "@/lib/actorRenew";
+import { relayAnswered, relayUnreachable } from "@/lib/relayUpdating";
 import type { GiphyResponse } from "./relayTypes";
 export type * from "./relayTypes";
 export { SALARY_FREQUENCIES, toChoice } from "./relayTypes";
@@ -169,6 +170,14 @@ export function describeLoadError(
 
 export function isRateLimited(error: unknown): boolean {
   return error instanceof RelayError && (error.status === 429 || error.upstreamStatus === 429);
+}
+
+const GATEWAY_STATUSES = new Set([500, 502, 503, 504]);
+
+// The relay answers every error as JSON, so a non-JSON 5xx came from Traefik/Next/Cloudflare in front of it.
+export function isGatewayDown(error: unknown): boolean {
+  return error instanceof TypeError ||
+    (error instanceof RelayError && GATEWAY_STATUSES.has(error.status) && typeof error.body === "string");
 }
 
 export function isDeepRefused(error: unknown): boolean {
@@ -336,7 +345,12 @@ export async function request<T = unknown>(
   try {
     const priority = FETCH_PRIORITY ? { priority: background ? "low" : "high" } as RequestInit : undefined;
     const send = cells ? fetchRenewing : fetch;
-    return await cellAware<T>(url, account, await send(url, { cache, ...priority, ...init, headers, credentials: "same-origin" }), cells, readFence);
+    const value = await cellAware<T>(url, account, await send(url, { cache, ...priority, ...init, headers, credentials: "same-origin" }), cells, readFence);
+    relayAnswered();
+    return value;
+  } catch (e) {
+    if (isGatewayDown(e)) relayUnreachable();
+    throw e;
   } finally {
     release?.();
   }

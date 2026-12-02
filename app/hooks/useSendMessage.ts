@@ -4,7 +4,7 @@
 import { useCallback, useRef, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 
-import { relay, RelayError, type OFMedia, type OFMessage, type SendMessageBody, type VaultMedia } from "@/lib/relay";
+import { isGatewayDown, relay, RelayError, type OFMedia, type OFMessage, type SendMessageBody, type VaultMedia } from "@/lib/relay";
 import { type FanId } from "@/lib/fanId";
 import { relayNow } from "@/lib/ageClock";
 import { bumpAfterSend, patchChatCaches, type SentMessage } from "@/lib/chatsCache";
@@ -14,6 +14,7 @@ import { uploadErrorText, uploadToVault, type PendingUpload } from "@/hooks/useC
 import { sendStash, type SendInput, type StashEntry } from "@/lib/sendStash";
 import { newOpId, sendKey, withRetainedOp, type RetainedOps } from "@/lib/opId";
 
+import { markScriptSent } from "./useSavedReplies";
 import { useChatMessages } from "./useChatMessages";
 import { scheduledSendsKey } from "./useServerScheduledSends";
 
@@ -133,7 +134,11 @@ export function useSendMessage(opts: UseSendMessageOpts) {
           recordVaultSends(qc, capturedAccountId, capturedFanId, server, body.price ?? 0);
         }
         qc.invalidateQueries({ queryKey: ["msg-attribution", capturedAccountId, capturedFanId] });
+        const firstReceipt = !sendStash.delivered(tempId);
         sendStash.sent(tempId);
+        if (firstReceipt && body.saved_reply_id != null) {
+          void markScriptSent(body.saved_reply_id, capturedAccountId);
+        }
         return null;
       } catch (err) {
         let failure: SendFailure;
@@ -145,6 +150,7 @@ export function useSendMessage(opts: UseSendMessageOpts) {
           console.warn("[send] failed", err);
           failure = { reason: (err as Error)?.message };
         }
+        if (isGatewayDown(err)) failure.updating = true;
         failLocal(tempId, failure);
         return failure;
       } finally {

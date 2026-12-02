@@ -6,16 +6,17 @@ from datetime import datetime, timedelta
 from typing import Any, NamedTuple
 
 from fastapi import APIRouter, HTTPException, Query, Request
-from sqlalchemy import func, or_, select, update
+from sqlalchemy import or_, select, update
 from sqlalchemy.exc import IntegrityError
 
 import agency_copy
 import cell_mode
+from cell_activity import cell_activity, latest_activity
 from auth import get_request_user
 from db.engine import get_session, sync_database_url
 from db.models import Account, Action, ClockEvent, Employee, Shift, ShiftAssignment
 from employees import (
-    BACKGROUND_WRITES, agency_context, audit_action, find_owner_employee_id, get_owner_employee_id,
+    agency_context, find_owner_employee_id, get_owner_employee_id,
 )
 from route_wire import parse_utc, wire
 from sales_attribution import event_sales
@@ -193,6 +194,16 @@ def due_clock_outs(
     return due
 
 
+async def _close_open_event(s, ev: ClockEvent, out: datetime, reason: str) -> bool:
+    closed = await s.execute(
+        update(ClockEvent)
+        .where(ClockEvent.id == ev.id, ClockEvent.out_utc.is_(None))
+        .values(out_utc=out, close_reason=reason)
+        .execution_options(synchronize_session=False)
+    )
+    return closed.rowcount == 1
+
+
 # Deadline = last activity plus the Agency's minutes, for every event Shift or not: Infloww clocks out on inactivity only, so working past the Shift's end stays clocked in.
 # out_utc is the deadline, so up to N idle minutes count as worked (Infloww's client clocks out when it notices the idle).
 # Conditional UPDATE (out_utc IS NULL), audit only when it changed the row: overlapping sweeps or a race with clock-out never close one event twice.
@@ -209,31 +220,19 @@ async def _auto_clock_out(agency_user_ids: set[str], now: datetime) -> None:
         minutes = {a: timedelta(minutes=(await _time_tracking(s, a)).auto_clock_out_minutes)
                    for a in {ev.agency_user_id for ev in events}}
         people = {ev.employee_id for ev in events if ev.employee_id is not None}
-        latest = dict((await s.execute(
-            select(Action.employee_id, func.max(Action.at))
-            .where(Action.employee_id.in_(people),
-                   *(Action.action.not_like(f"{audit_action(m, p)}%") for m, p in BACKGROUND_WRITES))
-            .group_by(Action.employee_id)
-        )).all()) if people else {}
+        latest = dict((await s.execute(latest_activity(people))).all()) if people else {}
         every_cell_reported_until = datetime.max
         if cell_mode.cells_on():
             every_cell_reported_until, on_cells = await asyncio.to_thread(
-                agency_copy.cell_activity, agency_copy.db_path(sync_database_url()), people)
+                cell_activity, agency_copy.db_path(sync_database_url()), people)
             latest = {e: max(t for t in (latest.get(e), on_cells.get(e)) if t is not None)
                       for e in latest.keys() | on_cells.keys()}
 
         for ev, deadline in due_clock_outs(events, now, minutes, latest, every_cell_reported_until):
             before = _clock_json(ev)
-            closed = await s.execute(
-                update(ClockEvent)
-                .where(ClockEvent.id == ev.id, ClockEvent.out_utc.is_(None))
-                .values(out_utc=deadline, close_reason="auto")
-                .execution_options(synchronize_session=False)
-            )
-            if closed.rowcount != 1:
-                continue
-            await s.refresh(ev)
-            _clock_audit(s, "clock.auto_out", ev, before, actor="system")
+            if await _close_open_event(s, ev, deadline, "auto"):
+                await s.refresh(ev)
+                _clock_audit(s, "clock.auto_out", ev, before, actor="system")
 
 
 @router.post("/clock-in")
@@ -310,7 +309,8 @@ async def clock_out(request: Request) -> dict[str, Any]:
 
     Only the caller's own open event (a chatter's Mirror Employee's, an
     owner's own row's): another Employee's (in this Agency or another) or a
-    missing one is 404, a closed one is 409.
+    missing one is 404, an already closed one is 409. If another close wins
+    after this request reads an open event, return the winning close.
 
     ASSUMPTION: the Agency comes from the event, whose Employee must be one of
     the caller's Mirror Employees in a linked Agency (or the owner's own row
@@ -340,10 +340,11 @@ async def clock_out(request: Request) -> dict[str, Any]:
         if ev.out_utc is not None:
             raise HTTPException(status_code=409, detail="this clock event is already closed")
         before = _clock_json(ev)
-        ev.out_utc = max(datetime.utcnow(), ev.in_utc + timedelta(microseconds=1))
-        ev.close_reason = "manual"
-        await s.flush()
-        _clock_audit(s, "clock.out", ev, before)
+        out = max(datetime.utcnow(), ev.in_utc + timedelta(microseconds=1))
+        closed = await _close_open_event(s, ev, out, "manual")
+        await s.refresh(ev)
+        if closed:
+            _clock_audit(s, "clock.out", ev, before)
         return _clock_json(ev)
 
 

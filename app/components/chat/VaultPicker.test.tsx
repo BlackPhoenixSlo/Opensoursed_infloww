@@ -17,8 +17,8 @@ const session = vi.hoisted(() => ({
   user: { username: "owner" } as { username: string } | null,
   chatter: null as { id: number } | null,
 }));
-vi.mock("@/contexts/UserContext", () => ({ useUser: () => ({ user: session.user }) }));
-vi.mock("@/contexts/ChatterContext", () => ({ useChatter: () => ({ chatter: session.chatter }) }));
+vi.mock("@/contexts/UserContext", () => ({ useUser: () => ({ user: session.user }), useOptionalUser: () => ({ user: session.user }) }));
+vi.mock("@/contexts/ChatterContext", () => ({ useChatter: () => ({ chatter: session.chatter }), useOptionalChatter: () => ({ chatter: session.chatter }) }));
 
 
 const MEDIA: VaultMedia[] = [
@@ -46,6 +46,7 @@ const FAN_HISTORY: FanVaultHistoryResp = {
 };
 
 const ALLOWED_PATHS = new Set([
+  "/admin/settings/applied",
   "/admin/vault-ai/cache/summary",
   "/api/of/v2/vault/lists",
   "/chatter/me/folder-access",
@@ -889,5 +890,78 @@ describe("VaultPicker revalidates on open (fetch-diet 17)", () => {
     await waitFor(() => expect(revalidated("/api/of/v2/vault/lists")).toHaveLength(1));
     await settled();
     expect(reads("/api/of/v2/vault/media").filter((p) => p.includes("revalidate=1"))).toEqual([]);
+  });
+});
+
+describe("VaultPicker Fresh only switch (VAULT_FRESH_FILTER)", () => {
+  const freshOn = () => routeRelay("/admin/settings/applied", () => ({ vault: { fresh_filter: true } }));
+  const shownIds = () => MEDIA.map((m) => m.id).filter((id) => screen.queryByTitle(new RegExp(`· ${id} ·`)));
+
+  it("is absent with the flag off; the fan picker keeps Hide seen", async () => {
+    renderPicker(42);
+    await waitFor(() => expect(card(7001)).toBeTruthy());
+    await settled();
+    expect(screen.queryByRole("switch", { name: "Fresh only" })).toBeNull();
+    expect(screen.getByText("Hide seen")).toBeTruthy();
+  });
+
+  it("fan picker: hides what this fan bought, got free, or saw on the feed", async () => {
+    freshOn();
+    routeRelay("/admin/vault/wall-media", () => ({ media_ids: [7004], scanned_posts: 1, has_more: false }));
+    const user = userEvent.setup();
+    renderPicker(42);
+    const sw = await screen.findByRole("switch", { name: "Fresh only" });
+    expect(screen.queryByText("Hide seen")).toBeNull();
+    await waitFor(() => expect(requestedPaths().some((p) => p.startsWith("/admin/vault/wall-media"))).toBe(true));
+    await settled();
+    await user.click(sw);
+    await waitFor(() => expect(shownIds()).toEqual([7003]));
+  });
+
+  it("mass attach waits for usage and drops selections hidden by Fresh only", async () => {
+    freshOn();
+    let settleUsage!: (data: { bought: number[]; sent_free: number[] }) => void;
+    routeRelay("/admin/vault/used-media", () => new Promise((resolve) => { settleUsage = resolve; }));
+    const onConfirm = vi.fn();
+    const user = userEvent.setup();
+    renderPicker(null, onConfirm);
+    const sw = await screen.findByRole("switch", { name: "Fresh only" });
+    await waitFor(() => expect(tiles()).toHaveLength(MEDIA.length));
+    await user.click(tiles()[0]);
+    await user.click(tiles()[1]);
+    await user.click(sw);
+    expect(sw).toHaveAttribute("aria-busy", "true");
+    const attach = screen.getByRole("button", { name: "Attach" });
+    expect(attach).toBeDisabled();
+    await waitFor(() => expect(settleUsage).toBeDefined());
+    await act(async () => settleUsage({ bought: [7001], sent_free: [] }));
+    await waitFor(() => expect(attach).toBeEnabled());
+    await user.click(attach);
+    expect(onConfirm).toHaveBeenCalledWith([expect.objectContaining({ id: 7002 })]);
+  });
+
+  it("mass picker marks Fresh only unavailable when usage fails", async () => {
+    freshOn();
+    routeRelay("/admin/vault/used-media", () => Promise.reject(new RelayError(503, null)));
+    const user = userEvent.setup();
+    renderPicker(null);
+    const sw = await screen.findByRole("switch", { name: "Fresh only" });
+    await user.click(sw);
+    expect(await screen.findByText("Fresh only unavailable")).toBeVisible();
+    expect(sw).toBeDisabled();
+    expect(sw).toHaveAttribute("aria-checked", "false");
+    await waitFor(() => expect(tiles()).toHaveLength(MEDIA.length));
+  });
+
+  it("no-fan picker: hides media any fan bought or got free, account-wide", async () => {
+    freshOn();
+    routeRelay("/admin/vault/used-media", () => ({ bought: [7001], sent_free: [7003] }));
+    const user = userEvent.setup();
+    renderPicker(null);
+    const sw = await screen.findByRole("switch", { name: "Fresh only" });
+    await waitFor(() => expect(screen.getAllByTitle(TILE_HINT)).toHaveLength(4));
+    expect(requestedPaths().some((p) => p.startsWith("/admin/vault/used-media"))).toBe(false);
+    await user.click(sw);
+    await waitFor(() => expect(screen.getAllByTitle(TILE_HINT)).toHaveLength(2));
   });
 });

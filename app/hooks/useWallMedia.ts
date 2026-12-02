@@ -113,6 +113,7 @@ export function useWallMedia(accountId: string | null, enabled = true) {
     fullyBackfilled: !!q.data?.fully_backfilled,
     lastScanAt: q.data?.last_scan_at ?? null,
     isLoading: q.isLoading,
+    isError: q.isError,
     isFetching: q.isFetching,
     refresh,
   };

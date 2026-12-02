@@ -1,19 +1,25 @@
 from __future__ import annotations
 
 import logging
+import os
 from typing import Any
 
-from fastapi import APIRouter, Query
+from fastapi import APIRouter, HTTPException, Query
 from sqlalchemy import case, func, or_, select
 
 from db.engine import get_session
 from db.models import Message, VaultItem, VaultSend
 from auth import assert_account_owned
 from chatters import allowed_folder_ids_for_chatter
+from of_coerce import json_list
 from vault_mirror import in_of_folders
 
 log = logging.getLogger("of-relay.vault")
 router = APIRouter()
+
+
+def fresh_filter_enabled() -> bool:
+    return os.environ.get("VAULT_FRESH_FILTER", "").strip().lower() in ("1", "true", "on", "yes")  ##ae_only
 
 
 @router.get("/admin/vault/media-stats")
@@ -22,7 +28,7 @@ async def vault_media_stats(account_id: str = Query(...)) -> dict[str, Any]:
     Sent count / Unlock count / Unlock rate, plus "Recently used"), over 1:1
     chat sends only. One GROUP BY over `vault_sends` on `ix_vault_sends_media`.
 
-    by_media: { "<media_id>": { sent, priced, unlocks, unlock_rate, last_sent_at } }
+    by_media: { "<media_id>": { sent, priced, unlocks, unlock_rate, last_sent_at } },
       sent    — distinct fans a 1:1 send reached,
       priced  — of those, fans it reached with a price,
       unlocks — fans who bought it (`was_purchased`),
@@ -71,3 +77,52 @@ async def vault_media_stats(account_id: str = Query(...)) -> dict[str, Any]:
     }}
 
 
+def _media_id(v: Any) -> int | None:
+    try:
+        return int(v)
+    except (TypeError, ValueError):
+        return None
+
+
+@router.get("/admin/vault/used-media")
+async def vault_used_media(account_id: str = Query(...)) -> dict[str, list[int]]:
+    """Account-wide media the mass picker's "Fresh only" switch hides: `bought` by any fan
+    and `sent_free` to any fan, mass included (unsent messages left out). Wall posts come
+    from the client's wall set."""
+    if not fresh_filter_enabled():
+        raise HTTPException(status_code=404)
+    assert_account_owned(account_id)
+    allowed = await allowed_folder_ids_for_chatter(account_id)
+    if allowed is not None and not allowed:
+        return {"bought": [], "sent_free": []}
+    unsent = select(Message.message_id).where(
+        Message.account_id == VaultSend.account_id,
+        Message.fan_id == VaultSend.fan_id,
+        Message.message_id == VaultSend.message_id,
+        Message.is_unsent.is_(True),
+    ).exists()
+    bought: set[int] = set()
+    free: set[int] = set()
+    async with get_session() as s:
+        sends = await s.execute(
+            select(VaultSend.media_id, VaultSend.was_purchased.is_(True))
+            .where(VaultSend.account_id == account_id, ~unsent,
+                   or_(VaultSend.was_purchased.is_(True), VaultSend.price_cents == 0))
+            .distinct())
+        for mid, paid in sends.all():
+            (bought if paid else free).add(int(mid))
+        paid_msg = or_(Message.is_paid.is_(True), Message.purchased_at.is_not(None))
+        msgs = await s.execute(
+            select(Message.media_ids, paid_msg)
+            .where(Message.account_id == account_id, Message.direction == "out",
+                   Message.media_count > 0, Message.is_unsent.is_(False),
+                   or_(Message.price_cents == 0, paid_msg))
+            .distinct())
+        for raw, paid in msgs.all():
+            (bought if paid else free).update(i for i in json_list(raw, _media_id) if i is not None)
+        if allowed is not None:
+            visible = set(await s.scalars(select(VaultItem.media_id).where(
+                VaultItem.account_id == account_id, in_of_folders(allowed))))
+            bought &= visible
+            free &= visible
+    return {"bought": sorted(bought), "sent_free": sorted(free - bought)}

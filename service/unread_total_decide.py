@@ -341,6 +341,7 @@ def excluded_from_badges(fan_id: Any, row: Any, restricted_ids: AbstractSet[int]
 
 
 WINDOW = 25
+WINDOW_KEY = (WINDOW, 0, "recent", None, None, None)
 
 
 def amber_count(rows: Any, me: Any, restricted_ids: AbstractSet[int], unread_fans: AbstractSet[int] | None) -> int:

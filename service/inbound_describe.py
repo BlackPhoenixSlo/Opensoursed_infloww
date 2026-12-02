@@ -10,7 +10,7 @@ from db.engine import get_session
 from db.models import Message
 from jsonsafe import load_dict
 from llm_client import LLMCapExceeded, LLMConfigError, LLMError
-from of_shapes import still_url
+from of_shapes import MAX_STILLS, still_url
 from vision import download_frames, is_refusal, shrink_data_url
 
 log = logging.getLogger("of-relay.inbound_describe")
@@ -21,7 +21,7 @@ PURPOSE_TEST = "full_ai_test_photo"
 _MODELS = ("qwen3-vl-30b", "qwen3-vl-235b")
 PROVIDER = llm_client.MODELS[_MODELS[0]].provider
 
-_MAX_IMAGES = 4
+_MAX_IMAGES = MAX_STILLS
 _IMG_MAX_EDGE = 1024
 _DESC_CLIP = 600
 

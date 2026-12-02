@@ -1,7 +1,15 @@
+import { cellIsDown } from "@/lib/cellMap";
+import { RelayError } from "@/lib/relay";
 import { groupByCell, type CellMap } from "@/lib/cellInbox";
 
 export interface WindowSpan { account_id: string; from: string; to: string }
-export interface SalesWindow { clock_event_id: number; employee_id: number | null; spans: WindowSpan[] }
+export interface PeerSpan extends WindowSpan { employee_id: number }
+export interface SalesWindow {
+  clock_event_id: number;
+  employee_id: number | null;
+  spans: WindowSpan[];
+  clock: PeerSpan[];
+}
 
 export interface CellPost { cell: string; accountId: string; spans: WindowSpan[] }
 
@@ -14,34 +22,50 @@ export function windowPosts(w: SalesWindow, m: CellMap): CellPost[] {
 }
 
 export interface CellAnswer { updated: number; tx_ids: number[]; skipped_split: number; attributed_employee_id: number | null }
-export interface CellOutcome { cell: string; ok: boolean; updated: number }
+export type CellOutcome =
+  | { cell: string; accountId: string; ok: true; updated: number }
+  | { cell: string | null; accountId: string; ok: false; reason: string };
 
-export function mergeCellAnswers(posts: CellPost[], settled: PromiseSettledResult<CellAnswer>[]) {
-  const byCell = new Map<string, CellOutcome>();
+export function mergeCellAnswers(posts: CellPost[], settled: PromiseSettledResult<CellAnswer>[], unmapped: string[] = []) {
+  const cells: CellOutcome[] = unmapped.map((accountId) => ({
+    accountId, cell: null, ok: false, reason: "Creator missing from the Cell map",
+  }));
   let updated = 0, skipped = 0;
   const txIds: number[] = [];
   let employee: number | null = null;
-  posts.forEach((p, i) => {
+  posts.forEach(({ cell, accountId }, i) => {
     const s = settled[i];
-    const was = byCell.get(p.cell) ?? { cell: p.cell, ok: true, updated: 0 };
     if (s.status === "fulfilled") {
-      was.updated += s.value.updated;
-      updated += s.value.updated;
-      skipped += s.value.skipped_split;
-      txIds.push(...s.value.tx_ids);
-      employee = s.value.attributed_employee_id;
+      const answer = s.value;
+      cells.push({ cell, accountId, ok: true, updated: answer.updated });
+      updated += answer.updated;
+      skipped += answer.skipped_split;
+      txIds.push(...answer.tx_ids);
+      employee = answer.attributed_employee_id;
     } else {
-      was.ok = false;
+      const error = s.reason;
+      const reason = cellIsDown(error) ? "Cell did not answer, move unconfirmed"
+        : error instanceof RelayError && error.status < 500 ? error.message : "Move unconfirmed";
+      cells.push({ cell, accountId, ok: false, reason });
     }
-    byCell.set(p.cell, was);
   });
-  return { updated, attributed_employee_id: employee, tx_ids: txIds, skipped_split: skipped, cells: [...byCell.values()] };
+  return { updated, attributed_employee_id: employee, tx_ids: txIds, skipped_split: skipped, cells };
 }
 
-export function cellsNote(cells: CellOutcome[] | undefined): string | null {
-  if (!cells?.length) return null;
-  const down = cells.filter((c) => !c.ok).map((c) => c.cell);
-  const moved = cells.filter((c) => c.ok).map((c) => `${c.cell}: ${c.updated}`).join(", ");
-  if (!down.length) return `Sales moved per Cell: ${moved}.`;
-  return `${down.join(", ")} did not answer; ${down.length === 1 ? "its" : "their"} sales were not moved. Try again.${moved ? ` Moved: ${moved}.` : ""}`;
+export function reassignResult(skipped: number, cells: CellOutcome[] | undefined) {
+  const moved = [];
+  const failed = [];
+  for (const c of cells ?? []) {
+    const name = c.cell ? `${c.accountId} (${c.cell})` : c.accountId;
+    if (c.ok) moved.push(`${name} ${c.updated}`);
+    else failed.push(`${name} — ${c.reason}`);
+  }
+  const split = skipped > 0
+    ? `${skipped} split sale${skipped === 1 ? " was" : "s were"} left unchanged: shared with other employees on the shift.`
+    : null;
+  const movedNote = moved.length ? `Sales moved by Creator — ${moved.join(", ")}.` : null;
+  return {
+    note: [split, movedNote].filter(Boolean).join(" ") || null,
+    error: failed.length ? failed.join(". ") + "." : null,
+  };
 }

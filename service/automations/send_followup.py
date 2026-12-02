@@ -575,7 +575,7 @@ async def run(account_id: str, payload: dict, *, run_id: int) -> dict:
         guard_ids = await contact_guard_excludes(
             account_id, outbound_hours=guard_h)
 
-    held = await asyncio.to_thread(send_ops.held_targets, account_id) if send_ops.cells() else set()
+    held = await send_ops.held_fans(account_id)
     sent = 0
     skipped_locked = 0
     skipped_cooldown = 0

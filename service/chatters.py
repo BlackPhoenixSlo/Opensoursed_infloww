@@ -685,6 +685,7 @@ _CHATTER_BLOCKED_ADMIN_PREFIXES: tuple[str, ...] = (
     "/admin/roster",
     "/admin/bio-pages",
     "/admin/full-ai/prepare-content",
+    "/admin/stats/per-automation",
 )
 
 

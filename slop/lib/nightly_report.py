@@ -108,8 +108,12 @@ def digest(s: dict) -> str:
             if hit:
                 out.append(f"- {k} ({len(hit)}): " + ", ".join(hit[:20]) + (f" (+{len(hit) - 20} more)" if len(hit) > 20 else ""))
     cut = [r for r in s["rows"] if r.get("cut") in WALL_CUTS]
-    if cut:
-        out.append(f"8 h limit: {len(cut)} scenarios not run or stopped (the next night runs them)")
+    map_cut = [r for r in cut if s.get("map_night") and r["phase"] == "map"]
+    if len(cut) > len(map_cut):
+        out.append(f"8 h limit: {len(cut) - len(map_cut)} scenarios not run or stopped (the next night runs them)")
+    if map_cut:
+        out.append(f"8 h limit: {len(map_cut)} map runs not run or stopped (unmapped / stale ones stay due for the"
+                   " nightly map phase, 10 a night; fresh ones wait for the next map night)")
     waits = [(r["gate_wait_s"], r["scenario"]) for r in s["rows"] if r.get("gate_wait_s")]
     if waits:
         out.append(f"gate wait: {sum(w for w, _ in waits):.0f}s total, max {max(waits)[0]:.0f}s ({max(waits)[1]})")
@@ -152,7 +156,10 @@ def digest(s: dict) -> str:
 def _plan_text(stamp: str, sha: str, smoke: bool, plan: dict, why: str, notes: dict | None = None) -> str:
     notes = notes or plan_notes("every scenario")
     carry = notes.get("volume_carry") or []
-    map_how = (f"{why}; budget {MAP_BUDGET_S} s wall, gate waits included, then no map run starts ({CUT_MAP_BUDGET}); "
+    map_how = (f"{why}; only the 8 h limit stops it; wall-cut unmapped / stale entries stay due for the nightly map"
+               " phase, fresh ones wait for the next map night"
+               if notes.get("map_night") else
+               f"{why}; budget {MAP_BUDGET_S} s wall, gate waits included, then no map run starts ({CUT_MAP_BUDGET}); "
                f"the budget never stops a started run, so on a loaded night up to {MAP_BUDGET_S} s + 1 run moves from all to wall-cut carry")
     lines = [f"nightly plan {stamp} @ {sha}{' (smoke)' if smoke else ''}: "
              f"{sum(map(len, plan.values()))} runs, each `slop/run <scenario> <knobs>`; a FAIL in all/volume re-runs once"]

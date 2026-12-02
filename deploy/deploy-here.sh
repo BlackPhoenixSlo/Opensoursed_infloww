@@ -32,14 +32,16 @@ cell_mode_gate() {
     fi
   done
   if [ -e "$mark" ] && [ -n "$cells" ]; then
-    die "refused: cell-mode marker $mark ($(head -c 200 "$mark" | tr '\n' ' ')); deploy Cells with: deploy/fleet/fleet.py deploy <box>"
+    local why="refused: cell-mode marker $mark ($(head -c 200 "$mark" | tr '\n' ' '))"
+    [ "${1:-}" = "--cell-mode-check" ] && { echo "cell-mode check: cells ($why; roll with: deploy/fleet/fleet.py deploy --rolling --sha <S>)"; exit 1; }
+    die "$why; deploy Cells with: deploy/fleet/fleet.py deploy --rolling --sha <S>"
   elif [ -e "$mark" ]; then
     die "refused (mixed): cell-mode marker $mark but no Cell under $root/shards; a human checks the box, then fleet.py deploy or removes the marker"
   elif [ -n "$cells" ]; then
     die "refused (mixed): Cells$cells under $root/shards but no marker $mark; deploy with: deploy/fleet/fleet.py deploy <box>"
   fi
 }
-cell_mode_gate
+cell_mode_gate "${1:-}"
 [ "${1:-}" = "--cell-mode-check" ] && { echo "cell-mode check: clear"; exit 0; }
 
 SUDO=""; [ "$(id -u)" -ne 0 ] && SUDO="sudo"

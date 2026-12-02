@@ -5,6 +5,7 @@ import _harness  # MUST be first: binds temp DB
 _harness.bootstrap()
 
 import json  # noqa: E402
+import os  # noqa: E402
 import tempfile  # noqa: E402
 import time  # noqa: E402
 import uuid  # noqa: E402
@@ -110,6 +111,17 @@ def case_items_gate_and_exact_folder_match():
     assert _ids(chatter.get(q + "&of_folder_id=12")) == [101]
     assert _ids(chatter.get(q + "&of_folder_id=123")) == []
     assert _ids(chatter.get(q + "&internal_folder_id=1")) == []
+
+
+def case_used_media_follows_the_chatter_folder_allowlist():
+    owner, chatter = _login("/auth/login", "ownerv"), _login("/chatter/login", "cf")
+    path = f"/admin/vault/used-media?account_id={AID}"
+    os.environ["VAULT_FRESH_FILTER"] = "1"
+    try:
+        assert owner.get(path).json() == {"bought": [101, 102, 103, 999], "sent_free": []}
+        assert chatter.get(path).json() == {"bought": [101], "sent_free": []}
+    finally:
+        os.environ.pop("VAULT_FRESH_FILTER", None)
 
 
 def case_of_folders_filtered():

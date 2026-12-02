@@ -24,7 +24,7 @@ import permissions  # noqa: E402
 import server  # noqa: E402
 from chatters import _CHATTER_BLOCKED_ADMIN_PREFIXES  # noqa: E402
 from db.engine import engine, get_session  # noqa: E402
-from db.models import Action, AiDecision, ChatterAccountAccess, Message, SavedReply, Transaction  # noqa: E402
+from db.models import Action, AiDecision, ChatterAccountAccess, ChatterUser, Employee, Message, SavedReply, Transaction  # noqa: E402
 from sqlalchemy import delete, event, func, select, text  # noqa: E402
 
 IDS = fx.seed_two_agencies()
@@ -1133,7 +1133,14 @@ def case_every_action_matches_a_route_a_chatter_reaches_and_no_opt_in_only_route
             assert permissions.route_action(method, path, {"format": "csv"}) == action, pattern
             pages = permissions.route_pages(path, method)
             assert pages and not set(pages) <= permissions.OPT_IN_PAGES, f"{pattern}: {pages}"
-    assert len(permissions.ACTION_KEYS) == 43
+    assert len(permissions.ACTION_KEYS) == 44
+    assert {key for key in permissions.ACTION_KEYS if key.endswith("#manage-report-data")} == {
+        "/analytics/creator-reports#manage-report-data", "/analytics/employee-reports#manage-report-data",
+    }
+    assert permissions.route_pages("/admin/stats/attribution-coverage/recent", "GET") == (
+        "/analytics/employee-reports",)
+    assert permissions.route_pages("/admin/ingest/transactions/health", "GET") == (
+        "/analytics/creator-reports", "/analytics/employee-reports")
 
 
 def case_each_actions_alternate_routes_map_to_it():
@@ -1167,7 +1174,7 @@ _NOT_ACTION_DELETES: dict[str, str] = {
     "/admin/s4s/blocks/{profile_id}": "unblocks an S4S profile, undoing a block",
     "/admin/s4s/profiles/{account_id}/posts/{post_id}": "an S4S profile's relay-side post entry",
     "/admin/vault-ai/category-icons/{category}": "resets a standard vault category thumbnail to its default",
-    "/admin/smart-lists/{list_id}": "a whole Smart list, a saved fan filter: the fans and chats stay",
+    "/admin/smart-lists/{list_id}":"a whole Smart list, a saved fan filter: the fans and chats stay",
     "/api/of/v2/lists/{list_id}": "a whole OF fan list (collection): the fans and chats stay; Infloww has no such action",
     "/api/of/v2/lists/{list_id}/users/{user_id}": "takes a fan out of a list",
     "/api/of/v2/lists/{list_id}/users": "takes fans out of a list",
@@ -1476,6 +1483,129 @@ def _report_rows(client) -> dict:
 EVERY_ROW = {EMP_A: 2, EMP_AB_A: 1, None: 0}
 
 
+def case_builtin_chatter_only_reads_scoped_employee_reports():
+    aid = IDS["creator_a"]
+    tx = "/admin/ingest/transactions"
+    try:
+        _roles(OWNER_A, True, {EMP_A: "chatter"})
+        assert _report_rows(CHATTER_A) == {EMP_A: 2, EMP_AB_A: 1}
+        assert CHATTER_A.get("/admin/stats/chatting-stats").status_code == 200
+        for path, body in (("run", {"mode": "fixture"}), ("pause", {"duration_hours": 0}), ("resume", None)):
+            r = CHATTER_A.post(f"{tx}/{aid}/{path}", json=body)
+            assert r.status_code == 403, (path, r.status_code, r.text)
+        assert OWNER_B.post(f"{tx}/{aid}/resume").status_code == 403
+        for path in (f"{tx}/orphan-tips", f"{tx}/sales-needing-attribution",
+                     "/admin/stats/attribution-coverage", "/admin/stats/attribution-coverage/recent",
+                     "/admin/stats/automation-runs", "/admin/stats/per-automation", "/admin/reports/catalogue"):
+            r = CHATTER_A.get(path)
+            assert r.status_code == 403, (path, r.status_code, r.text)
+        _roles(OWNER_A, True, {EMP_A: "custom"}, _role("custom", _only("/analytics/employee-reports")))
+        for endpoint in ("orphan-tips", "sales-needing-attribution"):
+            assert OWNER_B.get(f"{tx}/{endpoint}").json() == {"rows": []}
+            r = CHATTER_A.get(f"{tx}/{endpoint}")
+            assert r.status_code == 200 and {row["account_id"] for row in r.json()["rows"]} == {aid}, r.text
+    finally:
+        _reset()
+
+
+def case_ingest_permission_does_not_control_automation_runs():
+    perms = _only("/analytics/employee-reports", "/growth/auto-post", "/growth/auto-mass")
+    perms["/analytics/employee-reports#manage-report-data"] = False
+    try:
+        _roles(OWNER_A, True, {EMP_A: "custom"}, _role("custom", perms))
+        assert CHATTER_A.get("/admin/stats/attribution-coverage").status_code == 403
+        assert CHATTER_A.get("/admin/stats/automation-runs").status_code == 200
+        assert CHATTER_A.get("/admin/stats/per-automation").status_code == 403
+        assert OWNER_A.get("/admin/stats/per-automation").status_code == 200
+    finally:
+        _reset()
+
+
+def case_fan_reports_reach_no_ingest_route_and_its_retired_action_key_denies_nothing():
+    tx = "/admin/ingest/transactions"
+    try:
+        _roles(OWNER_A, True, {EMP_A: "custom"}, _role("custom", _only("/analytics/fan-reports")))
+        for path in (f"{tx}/health", f"{tx}/orphan-tips"):
+            assert CHATTER_A.get(path).status_code == 403, path
+        perms = {**_only("/analytics/employee-reports"), "/analytics/fan-reports#reassign-sales": False}
+        _roles(OWNER_A, True, {EMP_A: "custom"}, _role("custom", perms))
+        assert CHATTER_A.get(f"{tx}/orphan-tips").status_code == 200
+    finally:
+        _reset()
+
+
+def case_enforced_employee_scope_is_empty_when_no_agency_grants_the_page():
+    import chatters
+
+    async def scope():
+        identity = chatters.ChatterIdentity(
+            id_=IDS["chatter_a"], username="chatter_a", display_name=None, color=None,
+            owner_user_ids=frozenset({IDS["agency_a_owner"]}), account_ids=frozenset({IDS["creator_a"]}),
+        )
+        token = chatters._request_chatter.set(identity)
+        try:
+            return await permissions.scoped_employee_ids(PER_EMPLOYEE.split("?")[0])
+        finally:
+            chatters._request_chatter.reset(token)
+
+    try:
+        _roles(OWNER_A, True, {EMP_A: "no-report"}, _role("no-report", _only("/messages-pro"), "all"))
+        assert asyncio.run(scope()) == set()
+        assert CHATTER_A.get(PER_EMPLOYEE).status_code == 403
+    finally:
+        _reset()
+
+
+def case_employee_reports_exclude_agencies_without_the_page():
+    page = "/analytics/employee-reports"
+    when = datetime(2026, 6, 10, 12)
+    aid = IDS["creator_b"]
+
+    async def set_message(on):
+        async with get_session() as s:
+            if on:
+                s.add(Message(account_id=aid, fan_id=75, message_id=9004, direction="out",
+                              body="x", sent_by_employee_id=EMP_AB_B, created_at=when, ingested_at=when))
+            else:
+                await s.execute(delete(Message).where(Message.account_id == aid, Message.message_id == 9004))
+
+    try:
+        asyncio.run(set_message(True))
+        _roles(OWNER_B, True, {EMP_AB_B: "no-report"}, _role("no-report", {page: False}, "team"))
+        for scope in ("team", "all"):
+            _roles(OWNER_A, True, {EMP_AB_A: "report"}, _role("report", _only(page), scope))
+            r = CHATTER_AB.get(PER_EMPLOYEE, headers={"X-Account-Id": IDS["creator_a"]})
+            assert r.status_code == 200, r.text
+            assert {row["employee_id"] for row in r.json()["employees"]} == {EMP_A, EMP_AB_A}, r.text
+    finally:
+        _reset()
+        asyncio.run(set_message(False))
+
+
+def case_disabled_and_unlinked_employees_are_not_teammates():
+    uid = IDS["agency_a_owner"]
+    cid = IDS["chatter_ab"]
+
+    async def set_status(active, linked):
+        async with get_session() as s:
+            employee = await s.get(Employee, EMP_AB_A)
+            employee.is_active = active
+            link = await s.scalar(select(ChatterUser).where(ChatterUser.user_id == uid, ChatterUser.chatter_id == cid))
+            if linked and link is None:
+                s.add(ChatterUser(user_id=uid, chatter_id=cid, created_at=datetime.utcnow()))
+            elif not linked and link is not None:
+                await s.delete(link)
+
+    try:
+        _roles(OWNER_A, True, {EMP_A: "chatter"})
+        for active, linked in ((False, True), (True, False)):
+            asyncio.run(set_status(active, linked))
+            assert _report_rows(CHATTER_A) == {EMP_A: 2}
+    finally:
+        asyncio.run(set_status(True, True))
+        _reset()
+
+
 def case_per_employee_stats_show_a_self_scope_only_its_own_row():
     try:
         assert _report_rows(CHATTER_A) == EVERY_ROW
@@ -1532,6 +1662,8 @@ def case_per_employee_stats_under_self_and_teammates_add_those_sharing_a_creator
         _roles(OWNER_A, True, {EMP_A: "role-rep"},
                _role("role-rep", _only("/analytics/employee-reports"), "team"))
         assert _report_rows(CHATTER_A) == {EMP_A: 2, EMP_AB_A: 1}
+        owner_id = next(r["id"] for r in OWNER_A.get("/admin/employees").json()["employees"] if r["kind"] == "owner")
+        assert owner_id in asyncio.run(employees.teammate_ids(IDS["agency_a_owner"], EMP_A)), "the owner holds every Creator"
         _roles(OWNER_A, True, {EMP_A: "chatter"})
         assert _report_rows(CHATTER_A) == {EMP_A: 2, EMP_AB_A: 1}, "the built-in Chatter defaults to teammates"
         restrict_ab(True)

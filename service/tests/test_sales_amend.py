@@ -6,6 +6,8 @@ _harness.reports_see_db_accounts()
 
 import asyncio  # noqa: E402
 import json  # noqa: E402
+import os  # noqa: E402
+from unittest.mock import patch  # noqa: E402
 from datetime import datetime  # noqa: E402
 
 from sqlalchemy import select  # noqa: E402
@@ -221,7 +223,7 @@ T_IN_PENDING = _sale(C3, "ppv_message", 40, _at("13:30"), fan=35, message_id=_me
 
 
 def case_a_clock_events_sales_window_names_its_creator_time_and_picks_the_same_sales():
-    from sales_amend import _window_spans
+    from sales_amend import _window_sales, _window_spans
     path = f"/admin/shifts/clock-events/{EV}/sales-window"
     r = OWNER_A.get(path)
     assert r.status_code == 200, r.text
@@ -235,11 +237,11 @@ def case_a_clock_events_sales_window_names_its_creator_time_and_picks_the_same_s
         async with get_session() as s:
             now = datetime.utcnow()
             plain = (await event_sales(s, [await s.get(ClockEvent, EV)], now))[EV]
-            ev, spans = _window_spans(w, C3)
-            return plain, (await event_sales(s, [ev], now, spans))[ev.id], _window_spans(w, "3100099")[1]
-    plain, via, elsewhere = asyncio.run(_both())
-    assert sorted(c.tx_id for c in via) == sorted(c.tx_id for c in plain) == sorted([T_IN, T_IN_MANUAL, T_IN_PENDING])
-    assert elsewhere == []
+            window = _window_spans({**w, "clock": []}, C3)
+            return [c.tx_id for c in plain], await _window_sales(s, C3, window, IDS["agency_a_owner"])
+    plain, (via, split) = asyncio.run(_both())
+    assert sorted(via) == sorted(plain) == sorted([T_IN, T_IN_MANUAL, T_IN_PENDING])
+    assert not split
     _post(OWNER_A, BATCH, {"employee_id": E2, "clock_window": w}, status=400)
     assert _override(T_IN) is None
 
@@ -264,8 +266,8 @@ T_SPLIT = _sale(C4, "tip", 800, _at("16:30"), fan=52)
 SINCE_THE_START = {"effective_from": "1970-01-01T00:00:00Z"}
 
 
-def _put(tab: str, blob: dict) -> None:
-    r = OWNER_A.put(f"/admin/settings/{tab}", json=blob, params=SINCE_THE_START)
+def _put(tab: str, blob: dict, client=OWNER_A) -> None:
+    r = client.put(f"/admin/settings/{tab}", json=blob, params=SINCE_THE_START)
     assert r.status_code == 200, f"PUT {tab}: {r.status_code} {r.text}"
 
 
@@ -283,6 +285,68 @@ def case_a_clock_events_reassign_leaves_a_split_sale_to_its_sharers():
     finally:
         _put("sales", {})
         _put("time-tracking", {})
+
+
+def case_cell_window_uses_control_clock_to_keep_a_split_sale():
+    from sqlalchemy import delete
+
+    _put("sales", {"attribution": {"messages": "sender", "posts_tips": "shift", "subscriptions_chatter_opt_in": False}})
+    _put("time-tracking", {"enabled": True})
+    account = _creator("3100014")
+    event = _event(E1, _at("15:00"), _at("17:00"), account_id=account)
+    peer = _event(E2, _at("16:00"), _at("17:00"), account_id=account)
+    solo = _sale(account, "tip", 600, _at("15:30"), fan=51)
+    shared = _sale(account, "tip", 800, _at("16:30"), fan=52)
+
+    async def lag_copy():
+        async with get_session() as s:
+            await s.execute(delete(ClockEvent).where(ClockEvent.id == peer))
+
+    try:
+        with patch.dict(os.environ, {"OI_CELL_MAP": "/unused", "OI_CELL_ROLE": "control"}):
+            w = OWNER_A.get(f"/admin/shifts/clock-events/{event}/sales-window").json()
+            assert w["clock"] == [{"account_id": account, "employee_id": E2,
+                                   "from": f"{DAY}T16:00:00Z", "to": f"{DAY}T17:00:00Z"}]
+            asyncio.run(lag_copy())
+            response = _post(OWNER_A, BATCH, {"employee_id": "no_one", "account_id": account, "clock_window": w})
+            assert response["tx_ids"] == [solo] and response["skipped_split"] == 1, response
+            assert _override(solo) == 0 and _override(shared) is None
+        with patch.dict(os.environ, {"OI_LEGACY_CELL": "acme"}):
+            r = OWNER_A.post(BATCH, json={"employee_id": "no_one", "clock_window": w})
+            assert r.status_code == 422 and "legacy Cell" in r.json()["detail"], r.text
+    finally:
+        _put("sales", {})
+        _put("time-tracking", {})
+
+
+def case_cell_window_cannot_reassign_sales_from_a_nonbillable_agency_shift():
+    billable, other = sorted(("agency_a_owner", "agency_b_owner"), key=IDS.__getitem__)
+    owner = OWNER_A if billable == "agency_a_owner" else OWNER_B
+    client = OWNER_B if owner is OWNER_A else OWNER_A
+    emp = E_B if client is OWNER_B else E1
+    _put("sales", {"attribution": {"messages": "sender", "posts_tips": "shift", "subscriptions_chatter_opt_in": False}}, owner)
+    _put("time-tracking", {"enabled": True}, owner)
+    account = _creator("3100015", billable)
+
+    async def link():
+        async with get_session() as s:
+            s.add(UserAccount(user_id=IDS[other], account_id=account))
+
+    asyncio.run(link())
+    event = _event(emp, _at("15:00"), _at("17:00"), owner=other, account_id=account)
+    sale = _sale(account, "tip", 600, _at("15:30"))
+    try:
+        _post(client, BATCH, {"employee_id": "no_one", "clock_event_id": event})
+        assert _override(sale) is None
+        with patch.dict(os.environ, {"OI_CELL_MAP": "/unused", "OI_CELL_ROLE": "control"}):
+            w = client.get(f"/admin/shifts/clock-events/{event}/sales-window")
+            assert w.status_code == 200 and w.json()["spans"], w.text
+            r = client.post(BATCH, json={"employee_id": "no_one", "account_id": account, "clock_window": w.json()})
+            assert r.status_code == 422 and "billable Agency" in r.json()["detail"], r.text
+        assert _override(sale) is None
+    finally:
+        _put("sales", {}, owner)
+        _put("time-tracking", {}, owner)
 
 
 def case_another_agencys_or_a_missing_clock_event_is_404():

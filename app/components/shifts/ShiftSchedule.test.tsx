@@ -2,6 +2,8 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } 
 import { cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 
 import { jsonRes, renderWithProviders } from "@/test-utils";
+import { resetCellFlagForTests } from "@/lib/cellFlag";
+import { forgetCellMap } from "@/lib/cellMap";
 
 let session: { user: { user_id: string; username: string } | null; chatter: { username: string } | null };
 vi.mock("@/contexts/UserContext", () => { const v = () => ({ user: session.user, loading: false }); return { useUser: v, useOptionalUser: v }; });
@@ -730,6 +732,38 @@ describe("ShiftSchedule", () => {
     fireEvent.click(screen.getByRole("tab", { name: "Shift schedule" }));
     expect(screen.getByRole("grid", { name: "Shift schedule" })).toBeInTheDocument();
     expect(button("Create shift(s)")).toBeInTheDocument();
+  });
+
+  it("keeps the Cell sales scope visible with unavailable health and includes it in CSV", async () => {
+    const scope = "These figures exclude sales from Creators on data Cells.";
+    const meta = document.createElement("meta");
+    meta.name = "oi-cells";
+    document.head.append(meta);
+    resetCellFlagForTests();
+    let failMap!: (res: Response) => void;
+    const pending = new Promise<Response>((resolve) => { failMap = resolve; });
+    const respond = fetchMock.getMockImplementation() as (url: string, init?: RequestInit) => Promise<Response>;
+    fetchMock.mockImplementation((url: string, init?: RequestInit) =>
+      String(url).endsWith("/auth/cells") ? pending : respond(url, init));
+    try {
+      window.history.replaceState(null, "", "/employees/shifts?tab=history");
+      renderWithProviders(<ShiftSchedule />);
+      expect(screen.getByText(scope)).toHaveAttribute("role", "status");
+      failMap(jsonRes({ detail: "unavailable" }, 503));
+      expect(await screen.findByRole("alert")).toHaveTextContent(scope);
+      const exportButton = button("Export");
+      await waitFor(() => expect(exportButton).toBeEnabled());
+      fireEvent.click(exportButton);
+      expect(downloadCsv).toHaveBeenCalledWith("shift-history-2026-10-12.csv", [
+        ["Employee", "Scheduled Shifts", "Shifts Worked", "Scheduled hours", "Worked hours", "Recorded earnings", "Sales scope"],
+        ["Avery", 3, 2, "20h 00m", "4h 30m", "$170", scope],
+        ["Blake", 1, 1, "4h 00m", "1h 05m", "$2.50", scope],
+      ]);
+    } finally {
+      meta.remove();
+      resetCellFlagForTests();
+      forgetCellMap();
+    }
   });
 
   it("the Shift history tab offers no Export to a role denied Export CSV", async () => {

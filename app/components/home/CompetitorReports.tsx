@@ -322,6 +322,7 @@ function CreatorReportsCard({ range, frame }: { range: CreatorRange; frame: Fram
   const exportPerf = () => void exportSections(`creator-performance_${from ?? ""}_${to ?? ""}`, "Creator performance",
     [{ title: "Total", rows: creatorRows(orderedCols, perfList, colCtx) }], "csv");
   const exportAllowed = useActionAllowed("export");
+  const canManageReportData = useActionAllowed("manage-report-data");
   const buildExport = async (c: ExportChoice): Promise<Section[]> => {
     const ctx = ctxFor(c.net);
     const sections: Section[] = [];
@@ -405,7 +406,7 @@ function CreatorReportsCard({ range, frame }: { range: CreatorRange; frame: Fram
               </Link>
             </span>
           </div>
-          <div title={EXTRA_LABEL}><IngestHealthBanner /></div>
+          {canManageReportData && <div title={EXTRA_LABEL}><IngestHealthBanner /></div>}
           <div title={EXTRA_LABEL}><PerModelKpiGrid from={fromIso} to={toIso} /></div>
         </section>
       )}

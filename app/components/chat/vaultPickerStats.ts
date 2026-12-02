@@ -41,3 +41,45 @@ export function statsLabel(st: VaultMediaStat): string {
 export function seenByFan(status: string | null): boolean {
   return status === "unlocked" || status === "free" || status === "on-wall";
 }
+
+export function usedOnAccount(id: number, used: { bought: Set<number>; sentFree: Set<number> } | undefined, onWall: boolean): boolean {
+  return onWall || !!used && (used.bought.has(id) || used.sentFree.has(id));
+}
+
+
+export function seenFilterSwitch(fresh: boolean, hasFan: boolean) {
+  if (!fresh && !hasFan) return null;
+  if (!fresh) return { label: "Hide seen", title: "Hide content viewed or unlocked by fan, or posted on Creator's feed" };
+  return {
+    label: "Fresh only",
+    title: hasFan
+      ? "Only media this fan hasn't bought, wasn't sent free, and isn't on the Creator's feed"
+      : "Only media no fan has bought or been sent free, and not on the Creator's feed",
+  };
+}
+
+export function seenFilterState({
+  fresh, hasFan, hideSeen, usageFailed, usageReady, wallFailed, wallReady,
+}: {
+  fresh: boolean; hasFan: boolean; hideSeen: boolean;
+  usageFailed: boolean; usageReady: boolean; wallFailed: boolean; wallReady: boolean;
+}) {
+  const filterSwitch = seenFilterSwitch(fresh, hasFan);
+  const massFresh = fresh && !hasFan && hideSeen;
+  const filterUnavailable = massFresh && (usageFailed || wallFailed);
+  const filterPending = massFresh && !filterUnavailable && (!usageReady || !wallReady);
+  const filterActive = hideSeen && filterSwitch !== null && !filterPending && !filterUnavailable;
+  return { filterSwitch, massFresh, filterUnavailable, filterPending, filterActive };
+}
+
+export function attachable(id: number, massFresh: boolean, hiddenBySeen: (id: number) => boolean): boolean {
+  return !massFresh || !hiddenBySeen(id);
+}
+
+export function hiddenBySeenFilter(
+  id: number, active: boolean, hasFan: boolean, status: string | null,
+  used: Parameters<typeof usedOnAccount>[1], onWall: boolean,
+): boolean {
+  if (!active) return false;
+  return hasFan ? seenByFan(status) : !!used && usedOnAccount(id, used, onWall);
+}

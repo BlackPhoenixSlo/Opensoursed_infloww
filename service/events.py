@@ -495,6 +495,7 @@ async def sse_stream(
     readable: frozenset[str] | None = None, granted_at: int | None = None, chatter: str | None = None,
     expires_at: int | None = None,
 ) -> AsyncIterator[bytes]:
+    import deploy_notice
     import shared_refresher
     fresh_on = shared_refresher.ENABLED
     sub = _register(scope, accounts, agencies, tab, readable, chatter)
@@ -514,6 +515,8 @@ async def sse_stream(
         if granted_at is not None and ed.ended_since(_ring, granted_at, lambda f: _wants(sub, f)):
             return
         yield ew.CONNECTED
+        if notice := deploy_notice.frame():
+            yield ew.sse_frame(notice)
         if fresh_on:
             yield _ping(sub, shared_refresher)
         for e in replay:

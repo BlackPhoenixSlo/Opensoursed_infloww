@@ -6,12 +6,13 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 
 import { useSendMessage } from "@/hooks/useSendMessage";
 import { rosterCountsKey, resetRosterCountsModuleState } from "@/hooks/useRosterCounts";
-import { relay, RelayError, type OFChatItem, type VaultMedia } from "@/lib/relay";
+import { isGatewayDown, relay, RelayError, type OFChatItem, type VaultMedia } from "@/lib/relay";
 import { sendStash } from "@/lib/sendStash";
 import { UNCERTAIN_REASON } from "@/lib/sendFailure";
 
 vi.mock("@/lib/relay", () => ({
-  relay: { get: vi.fn(), post: vi.fn(() => Promise.resolve({ id: 999, media: [] })) },
+  relay: { get: vi.fn(), uploadFile: vi.fn(), post: vi.fn(() => Promise.resolve({ id: 999, media: [] })) },
+  isGatewayDown: vi.fn(() => false),
   RelayError: class RelayError extends Error {
     constructor(public status = 0, public body: unknown = null) { super(`relay ${status}`); }
   },
@@ -293,6 +294,23 @@ describe("useSendMessage sends one X-Op-Id per action", () => {
       vi.useRealTimers();
     }
   });
+
+  it("a proxy 502 mid-deploy: marked updating, one POST, never re-sent on its own", async () => {
+    vi.useFakeTimers();
+    try {
+      const handle = stubHandle();
+      const result = render(handle);
+      vi.mocked(isGatewayDown).mockReturnValueOnce(true);
+      vi.mocked(relay.post).mockRejectedValueOnce(new RelayError(502, "Bad Gateway"));
+      let failure: unknown;
+      await act(async () => { failure = (await result.current.send({ text: "deploying" }))!.failure; });
+      expect(failure).toEqual({ reason: "HTTP 502", updating: true });
+      await act(async () => { await vi.runAllTimersAsync(); });
+      expect(msgPosts()).toHaveLength(1);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });
 
 describe("useSendMessage carries the Script link", () => {
@@ -332,6 +350,27 @@ describe("useSendMessage carries the Script link", () => {
     await act(async () => { tempId = (await result.current.send({ text: "again", savedReplyId: 9 }))!.tempId; });
     await act(async () => { await result.current.retry(tempId); });
     expect(msgBodies().map((b) => b.saved_reply_id)).toEqual([9, 9]);
+  });
+
+  it("counts a Script once after a failed upload succeeds on bubble Retry", async () => {
+    const file = new File(["x"], "a.jpg", { type: "image/jpeg" });
+    vi.mocked(relay.uploadFile).mockResolvedValueOnce({ ready: true, send_with: [5] });
+    const result = render();
+    let tempId = 0;
+    const counts = () => posts().filter(([path]) => path === "/admin/saved-replies/sent");
+    await act(async () => {
+      const done = Promise.reject(new Error("upload failed"));
+      const send = (await result.current.send({
+        text: "pic", savedReplyId: 4, uploads: [{ file, previewUrl: null, done, cancel: () => {} }],
+      }))!;
+      tempId = send.tempId;
+      expect((await send.settled).sent).toBe(false);
+    });
+    expect(counts()).toEqual([]);
+    await act(async () => { expect((await result.current.retry(tempId)).sent).toBe(true); });
+    await act(async () => { expect((await result.current.retry(tempId)).sent).toBe(false); });
+    expect(msgBodies()).toEqual([expect.objectContaining({ media_files: [5], saved_reply_id: 4 })]);
+    expect(counts()).toEqual([["/admin/saved-replies/sent", { id: 4 }]]);
   });
 
   it("an upload send carries it on the POST made after the upload lands", async () => {

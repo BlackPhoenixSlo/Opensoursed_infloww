@@ -105,6 +105,19 @@ describe("S4SSettingPanel", () => {
     expect(within(page).queryByRole("button", { name: "Create post" })).toBeNull();
   });
 
+  it("shows mirrored posts without post-id actions", async () => {
+    profiles.profiles = [{ ...SAVED, posts: SAVED.posts.map((p) => ({ ...p, id: null })) }];
+    const page = await mount("7000002", "Fixture Two");
+    fireEvent.click(within(page).getByRole("button", { name: "Manage posts" }));
+    expect(screen.getByText(/Mirrored posts are read-only/)).toBeInTheDocument();
+    const table = within(screen.getByRole("table", { name: "S4S posts" }));
+    const primaryRow = within(table.getByRole("row", { name: /Promo eleven/ }));
+    expect(primaryRow.getByText("Primary")).toBeInTheDocument();
+    expect(primaryRow.getByRole("img", { name: "S4S photo" })).toHaveAttribute("src", "/admin/s4s/media/70");
+    expect(table.queryAllByRole("button")).toEqual([]);
+    expect(writes()).toEqual([]);
+  });
+
   it("Limit daily S4S saves daily_limit only, on pick, and says Saved", async () => {
     const page = await mount("7000001", "fixture_one");
     fireEvent.click(within(page).getByRole("combobox", { name: "Limit daily S4S" }));

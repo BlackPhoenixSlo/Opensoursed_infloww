@@ -65,6 +65,7 @@ import owner_tokens as _owner_tokens  # noqa: E402  # `Bearer ifw_…` parse, fo
 import token_auth as _token_auth  # noqa: E402  # owner-token cookie strip (ASGI) + route allowlist
 from of_client import DEFAULT_TIMEOUT_S, IMPERSONATE, INTERACTIVE_READ, OF_CDN_SUFFIXES, READ_TIMING, OFClient, OFAPIError, OFDeactivatedError, OFDeniedError, OFDispatchRefused, OFSessionRetired, OFSignedPoolBusy, PRE_DISPATCH, timing_add  # noqa: E402
 from of_sends import SendsMixin  # noqa: E402
+from script_links import positive_reply_id  # noqa: E402
 from of_rich_text import MARKUP_MAX, is_of_html, sanitize_of_html  # noqa: E402
 import client_pool  # noqa: E402 — the relay's one OFClient pool
 import platforms  # noqa: E402
@@ -121,7 +122,7 @@ import send_tripwire  # noqa: E402
 import side_effect_gate  # noqa: E402
 import read_flip  # noqa: E402  # what follows a landed read flip (routes + automations)
 import chats_page  # noqa: E402  # one logical page of OF /chats
-import db_retention  # noqa: E402  # DB retention loops (raw_json, audit, optimize, payload cap)
+import db_retention  # noqa: E402  # DB retention loops (audit, optimize, payload cap)
 from lists import router as _lists_router  # noqa: E402
 from automation_rules_api import router as _automation_rules_router  # noqa: E402
 from translate_api import router as _translate_router  # noqa: E402
@@ -901,6 +902,9 @@ async def _persist_unhandled_errors(request: Request, call_next):
         raise
 
 
+import deploy_notice  # noqa: E402
+# Added after the share-token and session gates so it runs before them; its own loopback guard is the gate.
+_http_hooks.add(deploy_notice.deploy_notice_hook)
 
 
 _event_stats: dict[str, Any] = {
@@ -1394,7 +1398,6 @@ async def _start_event_pumps() -> None:
 
     asyncio.create_task(_perflog_evictor_loop(), name="perflog-evictor")
 
-    asyncio.create_task(db_retention._raw_json_evictor_loop(), name="raw-json-evictor")
     asyncio.create_task(db_retention._payload_size_cap_loop(), name="payload-size-cap")
     asyncio.create_task(db_retention._audit_retention_evictor_loop(), name="audit-retention-evictor")
     asyncio.create_task(db_retention._db_optimize_loop(), name="sqlite-optimize")
@@ -3196,10 +3199,6 @@ async def _sync_of_user_overlay(
 
 
 
-def _script_link_id(v: Any) -> int | None:
-    return v if type(v) is int and v > 0 else None
-
-
 class SendMessageBody(BaseModel):
     text: str = Field(..., max_length=MARKUP_MAX, description="Message body. Plain text or HTML. At most of_rich_text.MARKUP_MAX (422).")
     locked_text: bool = Field(False, description="Lock the text behind the PPV price.")
@@ -3223,7 +3222,7 @@ class SendMessageBody(BaseModel):
     )
     rf_guest: list[int] = Field(default_factory=list, description="Release-form guest ids (sent as `rfGuest`).")
     rf_partner: list[int] = Field(default_factory=list, description="Release-form link / document ids (sent as `rfPartner`).")
-    saved_reply_id: Annotated[int | None, BeforeValidator(_script_link_id)] = Field(None, description="The Script this send rode; stored as its Script link, never sent to OF.")
+    saved_reply_id: Annotated[int | None, BeforeValidator(positive_reply_id)] = Field(None, description="The Script this send rode; stored as its Script link, never sent to OF.")
 
 
 # Re-sale guard: charging twice for one file is a refund + chargeback, which kills OF accounts (8 paid messages re-charged $456 for owned content). Rules live in ownership.resale_verdict.
@@ -3372,8 +3371,8 @@ async def _record_fan_send(account_id: str, fan_id: int, result: Any, *,
     except Exception:
         log.exception("attribution write failed (chat_id=%s)", fan_id)
 
-    # Busted before the announcement: a list read after `chat_responded` must be fresh; the WS echo of our send can lag or be missed.
-    _bust_chat_list_and_badges(account_id, fan_id)
+    # Settled before the announcement: a list read after `chat_responded` must be fresh; the WS echo of our send can lag or be missed.
+    _settle_lists_after_reply(account_id, fan_id, result)
     await publish_chat_responded(account_id=account_id, fan_id=int(fan_id), employee_id=employee_id,
                                  message=result)
 
@@ -4566,6 +4565,10 @@ def of_unpin_message(message_id: int, user_id: int):
 
 def _bust_chat_list_and_badges(aid: str, chat_id: int | None = None) -> None:
     read_flip.bust_chat_list_and_badges(aid, chat_id)
+
+
+def _settle_lists_after_reply(aid: str, chat_id: int, sent: Any) -> None:
+    read_flip.reply_landed(aid, chat_id, sent)
 
 def _read_not_landed(result: Any) -> HTTPException:
     reason = result.get("reason") if isinstance(result, dict) else None

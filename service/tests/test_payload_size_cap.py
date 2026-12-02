@@ -19,8 +19,7 @@ FLOOR_S = 2 * 24 * 60 * 60
 _OLD_TS = datetime.utcnow() - timedelta(days=10)
 _RECENT_TS = datetime.utcnow() - timedelta(hours=1)
 
-RECENT_BYTES = 2 * N_RECENT * BIG
-BUDGET = 2_000_000
+BUDGET = 600_000
 
 
 async def _reset_and_seed() -> None:
@@ -66,9 +65,6 @@ async def _counts() -> dict:
             "msg_raw_present": await c(
                 select(func.count()).select_from(Message)
                 .where(Message.raw_json.isnot(None))),
-            "msg_raw_recent": await c(
-                select(func.count()).select_from(Message)
-                .where(Message.raw_json.isnot(None), Message.created_at >= _RECENT_TS)),
             "fans": await c(select(func.count()).select_from(Fan)),
             "txns": await c(select(func.count()).select_from(Transaction)),
             "event_bytes": await c(
@@ -84,21 +80,20 @@ async def case_evicts_under_budget_keeps_floor_and_rows():
     seeded_total = (N_OLD + N_RECENT)
     assert before["events"] == seeded_total, before
     assert before["messages"] == seeded_total, before
-    assert before["event_bytes"] + before["raw_bytes"] > BUDGET, "seed not over budget"
+    assert before["event_bytes"] > BUDGET, "seed not over budget"
 
     summary = await db_retention.evict_payloads_once(
         budget_bytes=BUDGET, floor_s=FLOOR_S, batch=16)
 
     after = await _counts()
-    logical = after["event_bytes"] + after["raw_bytes"]
-    assert logical <= BUDGET, f"still over budget: {logical} > {BUDGET}"
-    assert summary["after_bytes"] == logical, summary
+    assert after["event_bytes"] <= BUDGET, f"still over budget: {after['event_bytes']} > {BUDGET}"
+    assert summary["after_bytes"] == after["event_bytes"], summary
     assert summary["freed_bytes"] > 0, summary
 
     assert after["events_recent"] == N_RECENT, after
-    assert after["msg_raw_recent"] == N_RECENT, after
     assert after["event_bytes"] >= N_RECENT * BIG, after
-    assert after["raw_bytes"] >= N_RECENT * BIG, after
+    assert after["msg_raw_present"] == before["msg_raw_present"], (after, before)
+    assert after["raw_bytes"] == before["raw_bytes"], (after, before)
 
     assert after["messages"] == before["messages"], (after, before)
     assert after["fans"] == before["fans"] == 3, (after, before)
@@ -112,7 +107,7 @@ async def case_second_pass_is_idempotent_noop():
         budget_bytes=BUDGET, floor_s=FLOOR_S, batch=16)
     after = await _counts()
     assert summary["freed_bytes"] == 0, summary
-    assert summary["deleted_events"] == 0 and summary["nulled_messages"] == 0, summary
+    assert summary["deleted_events"] == 0, summary
     assert after == before, ("idempotent pass mutated state", before, after)
 
 
@@ -123,10 +118,10 @@ async def case_zero_budget_still_honors_floor():
     after = await _counts()
 
     assert after["events"] == N_RECENT, after
-    assert after["msg_raw_present"] == N_RECENT, after
+    assert after["msg_raw_present"] == N_OLD + N_RECENT, after
     assert after["events_recent"] == N_RECENT, after
-    assert after["msg_raw_recent"] == N_RECENT, after
-    assert after["event_bytes"] + after["raw_bytes"] == RECENT_BYTES, after
+    assert after["event_bytes"] == N_RECENT * BIG, after
+    assert after["raw_bytes"] == before["raw_bytes"], (after, before)
     assert summary["floor_bound"] == 1, summary
     assert after["messages"] == before["messages"], (after, before)
     assert after["fans"] == 3 and after["txns"] == 1, after
