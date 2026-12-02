@@ -16,7 +16,7 @@ from db.models import AccountAiConfig, Fan, FanProfile, GrokCall, Message, Scrap
 import llm_client
 from llm_client import LLMCapExceeded, LLMError
 from ._fan_notes import build_facts_note, facts_from_fan, push_nick_and_notes
-from ._knobs import coerce_ids
+from ._knobs import bool_knob, coerce_ids
 from ._model_pick import resolve_model
 from ._skiplist import load_promo_spam_ids
 from ._textutil import is_substantive_msg
@@ -377,7 +377,7 @@ async def _existing_profiles(
 async def _lazy_from_rule(account_id: str) -> bool:
     async with get_session() as s:
         rules = await rules_of_kind(s, account_id, _PURPOSE)
-    return bool(rule_steps(primary_rule(rules)).get("lazy_profiling"))
+    return bool_knob(rule_steps(primary_rule(rules)), "lazy_profiling", True)
 
 
 async def _gen_info_counts(account_id: str, fan_ids: list[int]) -> dict[int, int]:
@@ -483,8 +483,8 @@ async def run(account_id: str, payload: dict, *, run_id: int) -> dict:
                                force_ids it does NOT bypass the new-message guard,
                                so a refill with nothing new no-ops.
       limit:      int          sweep ceiling (default 200).
-      lazy_profiling: bool     overrides the account's gen_info rule flag (rule-bound
-                               jobs carry their own rule's payload, so absent = off).
+      lazy_profiling: bool     overrides the account's gen_info rule flag; absent = on
+                               (rule-bound jobs carry their own rule's payload).
       model:      str          override the resolved model for this run.
     """
     payload = payload or {}
@@ -497,8 +497,9 @@ async def run(account_id: str, payload: dict, *, run_id: int) -> dict:
         return {"no_llm_key": provider, "candidates": 0, "generated": 0}
 
     now = datetime.utcnow()
-    lazy = payload.get("lazy_profiling")
-    if lazy is None and current_rule_id() is None:
+    if "lazy_profiling" in payload or current_rule_id() is not None:
+        lazy = bool_knob(payload, "lazy_profiling", True)
+    else:
         lazy = await _lazy_from_rule(account_id)
     todo: list[gen_info_plan.Candidate] = []
     skipped_fresh = 0

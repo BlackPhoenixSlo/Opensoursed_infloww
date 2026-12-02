@@ -114,6 +114,17 @@ def connect_timed_out(exc: BaseException) -> bool:
     return isinstance(exc, requests.exceptions.Timeout) and bool(_CONNECT_TIMED_OUT.search(str(exc)))
 
 
+_OP_TIMED_OUT = re.compile(r"Operation timed out after (\d+) milli")
+
+
+# A proxy that tunnels then black-holes: curl 28 at the full timeout or curl 56 mid-answer; one alone can be OnlyFans, so proxy_health judges only a cluster.
+def stalled_call(exc: BaseException) -> bool:
+    if isinstance(exc, requests.exceptions.ConnectionError):
+        return getattr(exc, "code", None) == CurlECode.RECV_ERROR
+    m = _OP_TIMED_OUT.search(str(exc)) if isinstance(exc, requests.exceptions.Timeout) else None
+    return m is not None and int(m.group(1)) >= DEFAULT_TIMEOUT_S * 1000
+
+
 ExcKind = Literal["proxy", "couldnt_connect", "connection"]
 
 
@@ -662,7 +673,7 @@ class _Transport:
     def _attempt(self, fn):
         label = self.proxy_label
         proxy_health.attempt_start(label)
-        refused = None
+        refused, stalled = None, False
         try:
             r = fn()
             refused = False
@@ -670,8 +681,11 @@ class _Transport:
         except requests.exceptions.ProxyError:
             refused = True
             raise
+        except (requests.exceptions.Timeout, requests.exceptions.ConnectionError) as e:
+            stalled = bool(self.proxy_url) and stalled_call(e)
+            raise
         finally:
-            proxy_health.attempt_end(label, refused)
+            proxy_health.attempt_end(label, refused, stalled)
 
     def require_proxy(self, where: str) -> None:
         if not self.proxy_url:

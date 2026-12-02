@@ -16,6 +16,7 @@ const ACTION = cn(MP.messageList.action, "grid place-items-center shrink-0");
 const GREY = "text-[var(--inf-action,var(--color-fg-dim))] hover:text-fg";
 const PRESSED = "text-[var(--inf-accent-text,var(--color-accent))]";
 const ICON = MP.messageList.actionIcon;
+const ITEM = cn(MENU_ITEM, MP.ours.BubbleActions.menuItem);
 
 export type TranslateState = "idle" | "failed";
 
@@ -138,7 +139,7 @@ export function BubbleActions({
         <>
           {translate}
           {hasMenu && (
-            <div ref={menuRef}>
+            <div ref={menuRef} className="relative">
               <button
                 type="button"
                 onClick={() => setPanel((v) => (v ? null : "menu"))}
@@ -153,34 +154,34 @@ export function BubbleActions({
               {menuOpen && (
                 <div role="menu" className={cn(MENU, MP.ours.BubbleActions.menu)}>
                   {canReply && (
-                    <button type="button" role="menuitem" className={MENU_ITEM} title="Quote-reply"
+                    <button type="button" role="menuitem" className={ITEM} title="Quote-reply"
                             onClick={() => pick(onQuoteReply!)}>
                       Reply
                     </button>
                   )}
                   {canPin && (
-                    <button type="button" role="menuitem" className={MENU_ITEM}
+                    <button type="button" role="menuitem" className={ITEM}
                             title={msg.isPinned ? "Unpin from chat" : "Pin to chat"}
                             onClick={() => pick(onTogglePin!)}>
                       {msg.isPinned ? "Unpin" : "Pin"}
                     </button>
                   )}
                   {onSaveAsScript && (
-                    <button type="button" role="menuitem" className={MENU_ITEM}
+                    <button type="button" role="menuitem" className={ITEM}
                             title="Save this message (text, media and price) to Scripts"
                             onClick={() => pick(onSaveAsScript)}>
                       Save as script
                     </button>
                   )}
                   {details && (
-                    <button type="button" role="menuitem" className={MENU_ITEM}
+                    <button type="button" role="menuitem" className={ITEM}
                             title="When it was sent, by whom, and whether it was seen"
                             onClick={() => setPanel("details")}>
                       Details
                     </button>
                   )}
                   {canUnsend && (
-                    <button type="button" role="menuitem" className={cn(MENU_ROW, "text-err hover:bg-err/10")}
+                    <button type="button" role="menuitem" className={cn(MENU_ROW, MP.ours.BubbleActions.menuItem, "text-err hover:bg-err/10")}
                             title="Unsend (within OF's 24h window)"
                             onClick={() => pick(onUnsend!)}>
                       Unsend
@@ -189,7 +190,7 @@ export function BubbleActions({
                 </div>
               )}
               {panel === "details" && details && (
-                <div role="dialog" aria-label="Message details" className={cn(MENU, MP.ours.BubbleActions.menu)}>
+                <div role="dialog" aria-label="Message details" className={cn(MENU, MP.ours.BubbleActions.details)}>
                   <dl>
                     {([
                       ["Sent", fmtSent(msg.createdAt)],

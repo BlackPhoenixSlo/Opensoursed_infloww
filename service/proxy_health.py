@@ -29,6 +29,7 @@ FLAP_WINDOW_ENV = "PROXY_FLAP_WINDOW_S"
 WINDOW_S = 600.0
 # 20% refused flags the two bad proxies and none of the clean ones in the prod replay.
 FLAP_PCT_DEFAULT = 20.0
+STALL_ENV = "PROXY_STALL_FAILOVER"
 _WINDOW_CAP = 50_000
 
 _lock = threading.Lock()
@@ -78,30 +79,40 @@ def flap_bad_pct() -> float:
         return FLAP_PCT_DEFAULT
 
 
+def stall_on() -> bool:
+    return (os.environ.get(STALL_ENV) or "").strip() != "0"
+
+
 def _tele_entry(label: str) -> dict[str, Any]:
     e = _tele.get(label)
     if e is None:
         e = _tele[label] = {"q": collections.deque(), "refused": 0, "tenths": collections.Counter(),
-                            "inflight": 0, "inflight_peak": 0}
+                            "stalled": 0, "stall_tenths": collections.Counter(), "inflight": 0, "inflight_peak": 0}
     return e
+
+
+def _drop(e: dict[str, Any], count: str, tenths: str, tenth: int) -> None:
+    e[count] -= 1
+    e[tenths][tenth] -= 1
+    if not e[tenths][tenth]:
+        del e[tenths][tenth]
 
 
 def _prune(e: dict[str, Any], now: float) -> None:
     q, edge = e["q"], now - window_s()
     while q and (q[0][0] < edge or len(q) > _WINDOW_CAP):
-        _, refused, tenth = q.popleft()
+        _, refused, stalled, tenth = q.popleft()
         if refused:
-            e["refused"] -= 1
-            e["tenths"][tenth] -= 1
-            if not e["tenths"][tenth]:
-                del e["tenths"][tenth]
+            _drop(e, "refused", "tenths", tenth)
+        if stalled:
+            _drop(e, "stalled", "stall_tenths", tenth)
 
 
 def _stats(e: dict[str, Any] | None, now: float) -> ph.WindowStats:
     if not e:
         return ph.WindowStats(0, 0, 0)
     _prune(e, now)
-    return ph.WindowStats(len(e["q"]), e["refused"], len(e["tenths"]))
+    return ph.WindowStats(len(e["q"]), e["refused"], len(e["tenths"]), e["stalled"], len(e["stall_tenths"]))
 
 
 def _window(label: str) -> ph.WindowStats:
@@ -118,26 +129,35 @@ def attempt_start(label: str | None) -> None:
         e["inflight_peak"] = max(e["inflight_peak"], e["inflight"])
 
 
-def attempt_end(label: str | None, refused: bool | None) -> None:
+def attempt_end(label: str | None, refused: bool | None, stalled: bool = False) -> None:
     if not label:
         return
     with _tele_lock:
         _tele_entry(label)["inflight"] -= 1
-    if refused is not None:
-        _sample(label, refused)
+    stalled = stalled and stall_on()
+    if refused is not None or stalled:
+        _sample(label, bool(refused), stalled)
 
 
-def _sample(label: str, refused: bool) -> None:
+def _sample(label: str, refused: bool, stalled: bool = False) -> None:
+    herd = None
     with _tele_lock:
         e, now = _tele_entry(label), _now()
         tenth = int(now // (window_s() / 10))
-        e["q"].append((now, refused, tenth))
+        e["q"].append((now, refused, stalled, tenth))
         if refused:
             e["refused"] += 1
             e["tenths"][tenth] += 1
+        if stalled:
+            e["stalled"] += 1
+            e["stall_tenths"][tenth] += 1
         w = _stats(e, now)
+        if stalled and ph.stall_trips(w):
+            herd = _herd(now)
     if refused and ph.flap_trips(w, flap_bad_pct()):
         _step(label, lambda: ph.FlapBad(_now(), label in _watchers, w.pct, w.calls))
+    elif herd is not None:
+        _step(label, lambda: ph.FlapBad(_now(), label in _watchers, w.pct, w.calls, w.stalled, herd))
 
 
 def refusals(label: str) -> dict[str, Any]:
@@ -145,8 +165,17 @@ def refusals(label: str) -> dict[str, Any]:
     return {"window_s": window_s(), "refused": w.refused, "calls": w.calls, "pct": w.pct}
 
 
+def _herd(now: float) -> int:
+    return sum(_stats(o, now).stalled >= ph.STALL_HERD_EACH for o in _tele.values())
+
+
 def still_flapping(label: str) -> bool:
-    return ph.flap_holds(_window(label), flap_bad_pct())
+    stall_trip = bool((_state.get(label) or {}).get("stall_trip")) and stall_on()
+    with _tele_lock:
+        now = _now()
+        w = _stats(_tele.get(label), now)
+        held = stall_trip and ph.stall_holds(w, _herd(now))
+    return held or ph.flap_holds(w, flap_bad_pct())
 
 
 def herd_guarded(label: str) -> bool:

@@ -249,8 +249,8 @@ ones not counted), onto an idle proxy of the same tier and country (or unknown) 
 
 Refusals: `health.refusals = {window_s, refused, calls, pct}` counts every `_proxy_retry`
 attempt and probe through the proxy over the last `PROXY_FLAP_WINDOW_S` seconds (default
-600): a refused CONNECT (ProxyError) is refused, an answer is a call, other failures are
-left out. `inflight` is OF calls through it right now, `inflight_peak` the most at once
+600): a refused CONNECT (ProxyError) is refused, an answer is a call, a stall (below) is a
+call, other failures are left out. `inflight` is OF calls through it right now, `inflight_peak` the most at once
 since the relay started (counting only, no cap). The chat WebSocket and /img's raw CDN gets
 skip `_proxy_retry` and are not in either. The Proxies table adds "refusing 32% (10 min)"
 after the health text while the share is above 0.
@@ -288,6 +288,26 @@ minute reads in seconds ("(45 s)"). `inflight`/`inflight_peak` are shown to the 
 only; an Agency's pool rows carry `state`, `down`, `refusals`. To stop the automatic moves
 (each one changes the IP OnlyFans sees), set `PROXY_FLAP_BAD_PCT=0` and restart the relay; the
 rate stays visible either way.
+
+Stall knob, ON by default: `PROXY_STALL_FAILOVER` (`=0` turns it off). A proxy that tunnels and
+then black-holes (AE 2026-12-02: 30 s timeouts and resets between successes for 2 h, the
+Creator's sends 16-30 s) refuses nothing and rarely strings 3 errors together, so neither rule
+above sees it. A stall is a `_proxy_retry` attempt through a proxy that ends in curl 28
+"Operation timed out" at the full 30 s or curl 56 (reset); a connect timeout is the confirm
+path's. One stall can be OnlyFans, so:
+
+- Goes bad (log `proxy <label> is DOWN (<n> timeouts/resets in <m> calls)`, `bad_reason`
+  `"flapping"`, then the same rechecks and failover) when at least 20 attempts are in the window,
+  at least 3 stalled, in at least 2 different tenths of it. Replayed on the AE log 2026-12-01 21Z
+  to 2026-12-02 19Z: the bad proxy trips 9 min after its first stalls, no other proxy ever had
+  more than 1 stall in a window.
+- Not when 3 or more proxies each have 2+ stalls in the window at once (OnlyFans or our host:
+  log `... proxies stall at once ...; not marked bad`), and at most once an hour per proxy (each
+  trip moves its Creators: a new IP).
+- Stays bad while any stall is left in the window and 20+ attempts are, so a trip reaches its
+  failover; back as standby once the window drains, or at the next recheck if a herd forms
+  meanwhile. This hold applies only to a stall trip; a refusal trip keeps the refusal hold.
+- Off (`=0`): stall-only attempts are not counted at all, so refusal rates read as before.
 
 Not done, on purpose: no fail-back, no per-call rotation, no automatic replacement of a
 proxy that stays dead (replace its env entry; the sync rebinds its Creators).

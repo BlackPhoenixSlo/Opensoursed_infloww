@@ -90,20 +90,21 @@ describe("Gen-Info page", () => {
     expect(relayPost).not.toHaveBeenCalled();
   });
 
-  it("Lazy profiling starts unchecked and ticking it merges into the rule's payload", async () => {
+  it("Lazy profiling starts checked and unticking it merges into the rule's payload", async () => {
     mount([rule(true, null, { limit: 150 })]);
     await waitFor(() => expect(lazyBox().disabled).toBe(false));
-    expect(lazyBox().checked).toBe(false);
+    expect(lazyBox().checked).toBe(true);
     await act(async () => { fireEvent.click(lazyBox()); });
     await waitFor(() => expect(relayPatch).toHaveBeenCalledTimes(1));
     expect(relayPatch.mock.calls[0][0]).toBe("/admin/automation-rules/7");
-    expect(relayPatch.mock.calls[0][1]).toEqual({ payload: { limit: 150, lazy_profiling: true } });
+    expect(relayPatch.mock.calls[0][1]).toEqual({ payload: { limit: 150, lazy_profiling: false } });
     expect(relayPost).not.toHaveBeenCalled();
   });
 
   it("Lazy profiling shows the stored flag and unticks it", async () => {
     mount([rule(true, null, { lazy_profiling: true })]);
-    await waitFor(() => expect(lazyBox().checked).toBe(true));
+    await waitFor(() => expect(lazyBox().disabled).toBe(false));
+    expect(lazyBox().checked).toBe(true);
     await act(async () => { fireEvent.click(lazyBox()); });
     await waitFor(() => expect(relayPatch).toHaveBeenCalledTimes(1));
     expect(relayPatch.mock.calls[0][1]).toEqual({ payload: { lazy_profiling: false } });
@@ -113,7 +114,7 @@ describe("Gen-Info page", () => {
     mount([]);
     await screen.findByText(/Turn Gen-Info on once/);
     expect(lazyBox().disabled).toBe(true);
-    expect(lazyBox().checked).toBe(false);
+    expect(lazyBox().checked).toBe(true);
   });
 
   it("runs the old fans once: process_old_fans over the 100 most recent, pushed to OnlyFans", async () => {

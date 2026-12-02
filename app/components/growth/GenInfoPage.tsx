@@ -41,8 +41,8 @@ function GenInfo({ accountId, creators }: { accountId: string; creators: Creator
   const on = rules.some((r) => r.is_enabled);
   const generated = rule?.last_run?.stats?.generated;
   const lazy = updateRule.isPending
-    ? updateRule.variables.payload?.lazy_profiling === true
-    : rule?.payload?.lazy_profiling === true;
+    ? updateRule.variables.payload?.lazy_profiling !== false
+    : rule?.payload?.lazy_profiling !== false;
 
   const actions = (
     <>

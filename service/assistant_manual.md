@@ -1716,7 +1716,7 @@ creates the daily rule the first time.
 
 **Key knobs:** `limit` 200 fans per run, highest spend first · `model` ·
 `force_ids` profile these now ignoring every gate · `refill_ids` narrow the pass
-with gates on · `lazy_profiling` (off; the page's **Lazy profiling** checkbox)
+with gates on · `lazy_profiling` (on; the page's **Lazy profiling** checkbox)
 profiles less to save AI credits.
 
 **Prerequisites:** an AI key; chat history already in the system (it reads that

@@ -53,13 +53,13 @@ def _seed_rules(w, aids: list[str]) -> dict[str, int]:
             cur = con.execute(
                 "INSERT INTO automation_rules (account_id, name, kind, trigger_json, steps_json, is_enabled, created_at)"
                 " VALUES (?, 'Fan info', 'gen_info', ?, ?, 1, ?)",
-                (a, json.dumps({"every_seconds": EVERY_S}), json.dumps({"limit": LIMIT}),
+                (a, json.dumps({"every_seconds": EVERY_S}), json.dumps({"limit": LIMIT, "lazy_profiling": False}),
                  ts(now - timedelta(days=3))))
             rules[a] = int(cur.lastrowid)
             at = ts(now - timedelta(hours=1))
             con.execute("INSERT INTO scheduled_jobs (account_id, kind, payload_json, run_at, status, attempts, rule_id,"
                         " created_at) VALUES (?, 'gen_info', ?, ?, 'done', 1, ?, ?)",
-                        (a, json.dumps({"limit": LIMIT}), at, rules[a], at))
+                        (a, json.dumps({"limit": LIMIT, "lazy_profiling": False}), at, rules[a], at))
     con.close()
     return rules
 

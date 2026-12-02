@@ -118,6 +118,8 @@ def _use_fake_of() -> _FakeOF:
     return fake
 
 
+_CLASSIC = {"lazy_profiling": False}
+
 async def _seed_account(aid: str) -> None:
     async with get_session() as s:
         if await s.get(Account, aid) is None:
@@ -155,7 +157,7 @@ async def case_gen_info_acceptance():
     await _seed_fan_with_msgs(aid, fan, in_msgs=9)
 
     _LLM_REQUESTS.clear()
-    res = await run_once(aid, "gen_info", payload={})
+    res = await run_once(aid, "gen_info", payload=_CLASSIC)
     assert res["status"] == "ok", res
     assert res["generated"] == 1, res
     assert res["attempted"] == 1, res
@@ -215,7 +217,7 @@ async def case_qualification_gate():
     await _seed_fan_with_msgs(aid, 6002, in_msgs=8)
     await _seed_fan_with_msgs(aid, 6004, in_msgs=1)
 
-    res = await run_once(aid, "gen_info", payload={})
+    res = await run_once(aid, "gen_info", payload=_CLASSIC)
     assert res["status"] == "ok", res
     assert res["candidates"] == 2, res
     assert res["deferred_for_scrape"] == 0, res
@@ -236,7 +238,7 @@ async def case_thin_paying_fan_autoscraped():
     await _seed_scrape_history(aid, 8002, datetime.utcnow() - timedelta(days=1))
     await _seed_fan_with_msgs(aid, 8003, in_msgs=8, spend_cents=0)
 
-    res = await run_once(aid, "gen_info", payload={})
+    res = await run_once(aid, "gen_info", payload=_CLASSIC)
     assert res["status"] == "ok", res
     assert res["deferred_for_scrape"] == 1, res
 
@@ -326,10 +328,10 @@ async def case_rerun_gate():
     await _seed_account(aid)
     await _seed_fan_with_msgs(aid, fan, in_msgs=10)
 
-    r1 = await run_once(aid, "gen_info", payload={})
+    r1 = await run_once(aid, "gen_info", payload=_CLASSIC)
     assert r1["generated"] == 1, r1
 
-    r2 = await run_once(aid, "gen_info", payload={})
+    r2 = await run_once(aid, "gen_info", payload=_CLASSIC)
     assert r2["candidates"] == 1 and r2["skipped_fresh"] == 1, r2
     assert r2["generated"] == 0, r2
 
@@ -339,13 +341,13 @@ async def case_rerun_gate():
             s.add(Message(account_id=aid, fan_id=fan, message_id=fan * 1000 + 500 + i,
                           direction="in", body=f"<p>more {i}</p>",
                           created_at=base + timedelta(minutes=i)))
-    r_small = await run_once(aid, "gen_info", payload={})
+    r_small = await run_once(aid, "gen_info", payload=_CLASSIC)
     assert r_small["generated"] == 0 and r_small["skipped_fresh"] == 1, r_small
 
     async with get_session() as s:
         prof = await s.get(FanProfile, (aid, fan))
         prof.last_generated_at = datetime.utcnow() - timedelta(days=8)
-    r_aged = await run_once(aid, "gen_info", payload={})
+    r_aged = await run_once(aid, "gen_info", payload=_CLASSIC)
     assert r_aged["generated"] == 1 and r_aged["skipped_fresh"] == 0, r_aged
 
     r3 = await run_once(aid, "gen_info", payload={"force_ids": [fan]})
@@ -478,7 +480,7 @@ async def case_list_shaped_fields_are_coerced():
     orig = llm_client.httpx.AsyncClient
     llm_client.httpx.AsyncClient = _ListClient  # type: ignore[attr-defined]
     try:
-        res = await run_once(aid, "gen_info", payload={})
+        res = await run_once(aid, "gen_info", payload=_CLASSIC)
     finally:
         llm_client.httpx.AsyncClient = orig
 
@@ -540,12 +542,12 @@ async def case_lineless_profile_not_reprofiled():
     _install_fake_llm()
     await _seed_account(aid)
     await _seed_fan_with_msgs(aid, fan, in_msgs=9)
-    r1 = await run_once(aid, "gen_info", payload={})
+    r1 = await run_once(aid, "gen_info", payload=_CLASSIC)
     assert r1["generated"] == 1, r1
 
     await _add_inbound(aid, fan, 1)
 
-    for payload in ({}, {"refill_ids": [fan]}):
+    for payload in (_CLASSIC, {**_CLASSIC, "refill_ids": [fan]}):
         res = await run_once(aid, "gen_info", payload=payload)
         assert res["candidates"] == 1, (payload, res)
         assert res["skipped_fresh"] == 1, (payload, res)
@@ -586,7 +588,7 @@ async def case_rule_schedules_gen_info():
         s.add(AutomationRule(
             account_id=aid, name="periodic gen_info", kind="gen_info",
             trigger_json=json.dumps({"every_seconds": 1}),
-            steps_json=json.dumps({}),
+            steps_json=json.dumps(_CLASSIC),
             is_enabled=True,
         ))
 
@@ -627,7 +629,7 @@ async def case_peer_creator_not_profiled():
                       direction="in", created_at=datetime(2026, 6, 1, 9, 0, 0),
                       body='<p><strong>FLASH SALE!!</strong> onlyfans.com/promo</p>'))
 
-    res = await run_once(aid, "gen_info", payload={})
+    res = await run_once(aid, "gen_info", payload=_CLASSIC)
     assert res["status"] == "ok", res
     async with get_session() as s:
         assert await s.get(FanProfile, (aid, 9001)) is None, "peer creator must be skipped"
@@ -648,7 +650,7 @@ async def case_labelled_fan_without_promo_profiled():
     async with get_session() as s:
         (await s.get(Fan, (aid, 9101))).source = "creator_we_follow"
 
-    res = await run_once(aid, "gen_info", payload={})
+    res = await run_once(aid, "gen_info", payload=_CLASSIC)
     assert res["status"] == "ok", res
     async with get_session() as s:
         assert await s.get(FanProfile, (aid, 9101)) is not None, \
@@ -668,7 +670,7 @@ async def case_lagging_spend_column_rescues_payer():
                       direction="in", created_at=datetime(2026, 6, 1, 9, 0, 0),
                       body='<p><strong>FLASH SALE!!</strong> onlyfans.com/promo</p>'))
 
-    res = await run_once(aid, "gen_info", payload={})
+    res = await run_once(aid, "gen_info", payload=_CLASSIC)
     assert res["status"] == "ok", res
     async with get_session() as s:
         assert await s.get(FanProfile, (aid, 9201)) is not None, \
@@ -685,7 +687,7 @@ async def case_muted_creator_not_profiled():
         a = await s.get(Fan, (aid, 9101)); a.source = "creator_we_follow"; a.is_muted = True
         b = await s.get(Fan, (aid, 9102)); b.source = "creator_we_follow"
 
-    res = await run_once(aid, "gen_info", payload={})
+    res = await run_once(aid, "gen_info", payload=_CLASSIC)
     assert res["status"] == "ok", res
     async with get_session() as s:
         assert await s.get(FanProfile, (aid, 9101)) is None, "muted creator must be skipped"
@@ -708,7 +710,7 @@ async def case_of_nickname_resynced():
     await _seed_account(aid)
     await _seed_fan_with_msgs(aid, fan, in_msgs=9)
 
-    res = await run_once(aid, "gen_info", payload={})
+    res = await run_once(aid, "gen_info", payload=_CLASSIC)
     assert res["status"] == "ok", res
     assert res["generated"] == 1, res
 
@@ -744,7 +746,7 @@ async def case_name_only_trims_display_name():
             await _seed_account(aid)
             await _seed_fan_with_msgs(aid, fan, in_msgs=9, name=display)
             fake.nicks.clear()
-            res = await run_once(aid, "gen_info", payload={})
+            res = await run_once(aid, "gen_info", payload=_CLASSIC)
             assert res["status"] == "ok", res
             assert fake.nicks == exp, (display, fake.nicks)
     finally:
@@ -762,7 +764,7 @@ async def case_hand_typed_note_kept():
         f = await s.get(Fan, (aid, fan))
         f.notes = "VIP, call him Bobby"
 
-    res = await run_once(aid, "gen_info", payload={})
+    res = await run_once(aid, "gen_info", payload=_CLASSIC)
     assert res["generated"] == 1, res
     assert fake.nicks == [(fan, "Bob/Toronto,Canada/31/Software Dev")], fake.nicks
     assert fake.notes == [], fake.notes
@@ -822,10 +824,10 @@ async def _seed_gen_info_rule(aid: str, steps: dict) -> None:
         ))
 
 
-async def case_lazy_off_keeps_old_selection():
+async def case_lazy_default_on_and_off_keeps_old_selection():
     _install_fake_llm()
     for aid, steps, payload, want_gen in (
-        ("acc_gi_lazy_off", {}, {}, 1),
+        ("acc_gi_lazy_default_on", {}, {}, 0),
         ("acc_gi_lazy_false", {"lazy_profiling": False}, {}, 1),
         ("acc_gi_lazy_on", {"lazy_profiling": True}, {}, 0),
         ("acc_gi_lazy_job_off", {"lazy_profiling": True}, {"lazy_profiling": False}, 1),
@@ -846,14 +848,14 @@ async def case_lazy_rule_bound_job_uses_own_payload():
     aid = "acc_gi_lazy_bound"
     await _seed_account(aid)
     await _seed_fan_with_msgs(aid, 8311, in_msgs=9)
-    await _seed_gen_info_rule(aid, {"lazy_profiling": True})
+    await _seed_gen_info_rule(aid, {"lazy_profiling": False})
     from automations import gen_info
     tok = job_queue._current_rule_id.set(999)
     try:
         res = await gen_info.run(aid, {}, run_id=0)
     finally:
         job_queue._current_rule_id.reset(tok)
-    assert res["generated"] == 1 and res["skipped_lazy"] == 0, res
+    assert res["generated"] == 0 and res["skipped_lazy"] == 1, res
 
 
 async def case_lazy_refill_skips_named_payer_under_50():
@@ -928,7 +930,7 @@ _harness.run(
     case_lineless_profile_not_reprofiled,
     case_stored_lines_left_alone,
     case_rule_schedules_gen_info,
-    case_lazy_off_keeps_old_selection,
+    case_lazy_default_on_and_off_keeps_old_selection,
     case_lazy_rule_bound_job_uses_own_payload,
     case_lazy_refill_skips_named_payer_under_50,
     case_lazy_filter_before_limit,

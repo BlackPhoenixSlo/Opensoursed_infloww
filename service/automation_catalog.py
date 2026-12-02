@@ -132,7 +132,7 @@ _CATALOG: dict[str, dict[str, Any]] = {
             {"key": "model", "type": "str", "hint": "LLM override"},
             {"key": "force_ids", "type": "ids", "hint": "[fan_id,…] re-profile specific fans"},
             {"key": "refill_ids", "type": "ids", "hint": "[fan_id,…] refresh just these (still gated by staleness)"},
-            {"key": "lazy_profiling", "type": "bool", "default": False, "hint": "Lazy profiling: free fans once after 2 days of chatting; payers until named (max 3 tries), then at most weekly on 50+ new messages"},
+            {"key": "lazy_profiling", "type": "bool", "default": True, "hint": "Lazy profiling: free fans once after 2 days of chatting; payers until named (max 3 tries), then at most weekly on 50+ new messages"},
         ],
     },
     "apply_profiles": {

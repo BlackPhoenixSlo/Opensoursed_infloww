@@ -10,6 +10,11 @@ FAILOVER_AFTER_RECHECKS = 2
 RECHECK_MAX_S = 600.0  # the recheck's doubling stops here (6 probes an hour for a proxy that stays dead)
 FLAP_MIN_CALLS = 20
 FLAP_BUCKETS = 3  # refusals must land in this many tenths of the window, else a blip; a short full outage sits in one or two and the confirm path owns it
+STALL_MIN = 3
+STALL_BUCKETS = 2
+STALL_HERD = 3  # this many proxies each with STALL_HERD_EACH stalls at once is OnlyFans or our host, not one proxy: nobody moves
+STALL_HERD_EACH = 2
+STALL_MOVE_GAP_S = 3600.0
 
 State = Optional[dict[str, Any]]
 
@@ -19,6 +24,8 @@ class WindowStats:
     calls: int
     refused: int
     spread: int
+    stalled: int = 0
+    stall_spread: int = 0
 
     @property
     def pct(self) -> float:
@@ -39,6 +46,15 @@ def flap_guards(w: WindowStats, knob: float) -> bool:
     return flap_holds(w, knob) and w.spread >= FLAP_BUCKETS
 
 
+def stall_trips(w: WindowStats) -> bool:
+    return w.calls >= FLAP_MIN_CALLS and w.stalled >= STALL_MIN and w.stall_spread >= STALL_BUCKETS
+
+
+# Holds while any stall is in the window, so a trip reaches its failover (two rechecks, ~1 min) instead of reading clean once the cluster's oldest stall ages out; a herd forming after the trip releases it.
+def stall_holds(w: WindowStats, herd: int) -> bool:
+    return w.calls >= FLAP_MIN_CALLS and w.stalled > 0 and herd < STALL_HERD
+
+
 @dataclass(frozen=True)
 class CallOk:
     now: float
@@ -51,6 +67,8 @@ class FlapBad:
     watching: bool
     pct: float
     calls: int
+    stalled: int = 0
+    herd: int = 0
 
 
 @dataclass(frozen=True)
@@ -197,9 +215,20 @@ def decide(st: State, ev: Event) -> tuple[State, list[Effect], Next]:
         cur = st if st is not None else blank()
         if cur["down"] or cur["errors"] >= DOWN_AFTER:
             return st, [], None
-        nxt = {**cur, "down": True, "bad_reason": "flapping", "bad_since": ev.now, "rechecks_failed": 0}
-        return nxt, [Log(logging.WARNING, "proxy %s is DOWN (refusing %.0f%% of %d calls)", (ev.pct, ev.calls)),
-                     Announce(True), *([] if ev.watching else [Watch()])], None
+        nxt = {**cur, "down": True, "bad_reason": "flapping", "bad_since": ev.now, "rechecks_failed": 0,
+               "stall_trip": bool(ev.stalled)}
+        why = Log(logging.WARNING, "proxy %s is DOWN (refusing %.0f%% of %d calls)", (ev.pct, ev.calls))
+        if ev.stalled:
+            if ev.herd >= STALL_HERD:
+                return st, [Log(logging.WARNING, "proxy %s: %d timeouts/resets in %d calls, but %d proxies stall at "
+                                "once (OnlyFans or our side); not marked bad", (ev.stalled, ev.calls, ev.herd))], None
+            last = cur.get("stall_at")
+            if last is not None and ev.now - last < STALL_MOVE_GAP_S:
+                return st, [Log(logging.INFO, "proxy %s: %d timeouts/resets in %d calls within the hour of its last "
+                                "stall trip; not marked bad", (ev.stalled, ev.calls))], None
+            nxt["stall_at"] = ev.now
+            why = Log(logging.WARNING, "proxy %s is DOWN (%d timeouts/resets in %d calls)", (ev.stalled, ev.calls))
+        return nxt, [why, Announce(True), *([] if ev.watching else [Watch()])], None
 
     if isinstance(ev, CallErr):
         cur = st if st is not None else blank()

@@ -17,7 +17,8 @@ import proxy_probe  # noqa: E402
 from of_client import OFClient, RetryPolicy  # noqa: E402
 from _of_wire import fake_wire  # noqa: E402
 from _proxy_health_fixtures import (  # noqa: E402
-    _Events, _Watch, _advance, _fail, _on, _pool, _registry, _spread_refusals, _then)
+    _CLOCK, _Events, _Watch, _advance, _fail, _on, _pool, _registry, _spread_refusals, _then)
+from _stall_timelines import BLACKHOLE, EVERY_CLEAN_PROXY_STALL_ON_ONE, OK_EVERY_S  # noqa: E402
 
 
 def case_down_after_consecutive_errors_confirmed_and_back_up():
@@ -804,6 +805,156 @@ def case_flap_hysteresis_probe_class_and_bad_reason():
     assert proxy_health.refusals("hu-1") == {"window_s": 600.0, "refused": 1, "calls": 2, "pct": 50.0}
     proxy_health._state["hu-1"] = {**proxy_health_decide.blank(), "down": True, "bad_reason": "down"}
     assert proxy_health.snapshot("hu-1")["bad_reason"] == "down"
+
+
+def case_op_timeouts_and_resets_through_a_proxy_count_as_stalls():
+    _registry()
+    from curl_cffi.const import CurlECode
+    timeout, conn = curl_requests.exceptions.Timeout, curl_requests.exceptions.ConnectionError
+    rows = [
+        (timeout("curl: (28) Operation timed out after 30002 milliseconds with 0 bytes received",
+                 CurlECode.OPERATION_TIMEDOUT), True),
+        (conn("curl: (56) Recv failure: Connection reset by peer", CurlECode.RECV_ERROR), True),
+        (timeout("curl: (28) Operation timed out after 10001 milliseconds with 0 bytes received",
+                 CurlECode.OPERATION_TIMEDOUT), False),
+        (timeout("curl: (28) Connection timed out after 30002 milliseconds", CurlECode.OPERATION_TIMEDOUT), False),
+        (conn("Failed to connect to 198.51.100.1 port 8080", CurlECode.COULDNT_CONNECT), False),
+    ]
+    with _Events():
+        for exc, stalled in rows:
+            proxy_health._tele.clear()
+
+            def _get(url, exc=exc, **kw):
+                raise exc
+            try:
+                _bare_client(_get)._http_call("GET", "https://onlyfans.com/api2/v2/users/me")
+            except type(exc):
+                pass
+            else:
+                raise AssertionError("the error must still reach the caller")
+            w = proxy_health._window("hu-1")
+            assert (w.stalled, w.calls) == ((1, 1) if stalled else (0, 0)), (exc, w)
+
+
+def _replay(label: str, stalls: list[int]) -> int | None:
+    t0, i, t = _CLOCK[0], 0, 0
+    while t <= stalls[-1]:
+        while i < len(stalls) and stalls[i] <= t:
+            _CLOCK[0] = t0 + stalls[i]
+            proxy_health._sample(label, False, True)
+            i += 1
+            if proxy_health.snapshot(label)["down"]:
+                return stalls[i - 1]
+        _CLOCK[0] = t0 + t
+        proxy_health._sample(label, False)
+        t += OK_EVERY_S
+    return None
+
+
+def case_stall_cluster_marks_bad_within_10_min_and_fails_over():
+    a, b, c = _pool()
+    os.environ[proxy_health.RECHECK_ENV] = "5"
+    try:
+        with _Events() as ev, _Watch():
+            spawned = []
+            proxy_health._spawn = lambda fn, name: spawned.append(fn)
+            tripped = _replay(a, BLACKHOLE)
+            assert tripped is not None and tripped <= 600, tripped
+            snap = proxy_health.snapshot(a)
+            assert snap["state"] == "bad" and snap["bad_reason"] == "flapping" and len(spawned) == 1, snap
+            assert [(e[1]["account_id"], e[1]["down"]) for e in ev.seen] == [("1", True), ("4", True)], ev.seen
+            spawned[0]()
+    finally:
+        os.environ.pop(proxy_health.RECHECK_ENV, None)
+    assert _on(a) == [] and sorted(_on(b) + _on(c)) == ["1", "2", "3", "4", "5", "6"], "moved at the 2nd recheck"
+    snap = proxy_health.snapshot(a)
+    assert snap["failed_over"] == 2 and snap["state"] == "healthy", "back as standby once the window drained"
+
+
+def case_stall_clean_day_never_marks_bad():
+    a, b, c = _pool()
+    with _Events() as ev, _Watch():
+        spawned = []
+        proxy_health._spawn = lambda fn, name: spawned.append(fn)
+        assert _replay(a, EVERY_CLEAN_PROXY_STALL_ON_ONE) is None
+    assert ev.seen == [] and spawned == [] and proxy_health.snapshot(a)["state"] == "healthy"
+
+
+def _stall_together(labels) -> None:
+    for lb in labels:
+        for _ in range(20):
+            proxy_health._sample(lb, False)
+    for n in (2, 1):
+        for lb in labels:
+            for _ in range(n):
+                proxy_health._sample(lb, False, True)
+        _advance(proxy_health.window_s() / 10)
+
+
+def case_stalls_on_three_proxies_at_once_move_nobody():
+    a, b, c = _pool()
+    with _Events() as ev, _Watch():
+        proxy_health._spawn = lambda fn, name: None
+        _stall_together((a, b, c))
+    assert ev.seen == [] and not any(proxy_health.snapshot(lb)["down"] for lb in (a, b, c))
+    assert proxy_health._window(a).stalled == proxy_health_decide.STALL_MIN, "the rule would trip: the guard held it"
+    a, b, c = _pool()
+    with _Events(), _Watch():
+        proxy_health._spawn = lambda fn, name: None
+        _stall_together((a, b))
+    assert proxy_health.snapshot(a)["down"], "two proxies are not a herd"
+
+
+def case_stall_knob_on_by_default_zero_turns_it_off():
+    os.environ.pop(proxy_health.STALL_ENV, None)
+    assert proxy_health.stall_on()
+    a, b, c = _pool()
+    os.environ[proxy_health.STALL_ENV] = "0"
+    try:
+        with _Events() as ev, _Watch():
+            proxy_health._spawn = lambda fn, name: None
+            for refused in [False] * 20 + [None] * 3:
+                proxy_health.attempt_start(a)
+                proxy_health.attempt_end(a, refused, refused is None)
+                _advance(proxy_health.window_s() / 10 if refused is None else 0)
+            assert not proxy_health.still_flapping(a)
+        assert ev.seen == [] and not proxy_health.snapshot(a)["down"]
+        assert proxy_health._window(a).calls == 20, "off: a stall-only attempt never dilutes the refusal rate"
+    finally:
+        os.environ.pop(proxy_health.STALL_ENV, None)
+
+
+def case_stall_hold_only_keeps_a_stall_trip_down():
+    a, b, c = _pool()
+    for _ in range(20):
+        proxy_health._sample(a, False)
+    proxy_health._sample(a, False, True)
+    proxy_health._state[a] = {**proxy_health_decide.blank(), "down": True, "bad_reason": "flapping",
+                              "stall_trip": False}
+    assert not proxy_health.still_flapping(a), "a refusal trip is not held by one unrelated stall"
+    proxy_health._state[a]["stall_trip"] = True
+    assert proxy_health.still_flapping(a)
+
+
+def case_herd_forming_after_a_stall_trip_brings_it_back_unmoved():
+    a, b, c = _pool()
+    os.environ[proxy_health.RECHECK_ENV] = "5"
+    try:
+        with _Events(), _Watch():
+            spawned = []
+            proxy_health._spawn = lambda fn, name: spawned.append(fn)
+            _stall_together((a,))
+            assert proxy_health.snapshot(a)["down"] and len(spawned) == 1
+            for lb in (b, "elsewhere-1"):
+                for _ in range(20):
+                    proxy_health._sample(lb, False)
+                for _ in range(2):
+                    proxy_health._sample(lb, False, True)
+            spawned[0]()
+    finally:
+        os.environ.pop(proxy_health.RECHECK_ENV, None)
+    snap = proxy_health.snapshot(a)
+    assert snap["state"] == "healthy" and snap.get("failed_over", 0) == 0 and _on(a) == ["1", "4"], snap
 
 
 def case_verify_pick_judges_by_probe_of_and_fills_the_region_once():

@@ -333,6 +333,68 @@ def test_flap_hysteresis_does_not_oscillate():
     assert not st["down"] and _kinds(effects) == ["Announce(False)"]
 
 
+@table("w, herd, trips, holds", [
+    (W(20, 0, 0, 3, 2), 1, True, True),
+    (W(19, 0, 0, 3, 2), 1, False, False),
+    (W(20, 0, 0, 3, 1), 1, False, True),
+    (W(20, 0, 0, 2, 2), 1, False, True),
+    (W(20, 0, 0, 1, 1), 1, False, True),
+    (W(20, 0, 0, 0, 0), 1, False, False),
+    (W(60, 0, 0, 9, 9), 1, True, True),
+    (W(60, 0, 0, 9, 9), ph.STALL_HERD - 1, True, True),
+    (W(60, 0, 0, 9, 9), ph.STALL_HERD, True, False),
+])
+def test_stall_thresholds(w, herd, trips, holds):
+    assert (ph.stall_trips(w), ph.stall_holds(w, herd)) == (trips, holds)
+
+
+def _stall(now: float, herd: int = 1, watching: bool = False) -> FlapBad:
+    return FlapBad(now=now, watching=watching, pct=0.0, calls=60, stalled=3, herd=herd)
+
+
+def test_stall_bad_goes_down_like_a_flap():
+    st, effects, nxt = decide(_st(), _stall(5.0))
+    assert _kinds(effects) == ["Announce(True)", "Watch"] and nxt is None
+    assert st["down"] and st["bad_reason"] == "flapping" and st["stall_at"] == 5.0 and st["rechecks_failed"] == 0
+    assert st["stall_trip"] and "timeouts/resets" in effects[0].msg
+
+
+def test_refusal_trip_after_a_stall_trip_is_not_a_stall_trip():
+    st, _, _ = decide(_st(), _stall(0.0))
+    st, _, _ = decide(st, CallOk(now=700.0, flapping=False))
+    st, _, _ = decide(st, FlapBad(now=800.0, watching=False, pct=40.0, calls=60))
+    assert st["down"] and not st["stall_trip"]
+
+
+@table("herd, down", [(1, True), (ph.STALL_HERD - 1, True), (ph.STALL_HERD, False), (ph.STALL_HERD + 4, False)])
+def test_stall_herd_guard_moves_nobody(herd, down):
+    before = _st()
+    st, effects, nxt = decide(before, _stall(5.0, herd=herd))
+    assert st["down"] is down and nxt is None
+    if not down:
+        assert st == before and _kinds(effects) == [] and len(effects) == 1, "held: one log line"
+
+
+def test_stall_second_trip_within_the_hour_moves_nobody():
+    st, _, _ = decide(_st(), _stall(0.0))
+    st, effects, _ = decide(st, CallOk(now=700.0, flapping=False))
+    assert not st["down"] and _kinds(effects) == ["Announce(False)"] and st["stall_at"] == 0.0
+    again, effects, _ = decide(st, _stall(ph.STALL_MOVE_GAP_S - 1))
+    assert again == st and _kinds(effects) == [] and len(effects) == 1, "capped: a log line, no move"
+    later, effects, _ = decide(st, _stall(ph.STALL_MOVE_GAP_S))
+    assert later["down"] and later["stall_at"] == ph.STALL_MOVE_GAP_S and "Announce(True)" in _kinds(effects)
+
+
+def test_stall_hysteresis_holds_until_the_window_drains():
+    st, _, _ = decide(_st(), _stall(0.0, watching=True))
+    for w in (W(60, 0, 0, 3, 2), W(55, 0, 0, 1, 1)):
+        st, effects, _ = decide({**st, "rechecking": True}, RecheckResult(ok=True, flapping=ph.stall_holds(w, 1)))
+        assert st["down"], w
+    assert "Failover" in _kinds(effects), "the second failed recheck moves the Creators"
+    st, effects, _ = decide({**st, "rechecking": True}, RecheckResult(ok=True, flapping=ph.stall_holds(W(3, 0, 0, 0, 0), 1)))
+    assert not st["down"] and "Announce(False)" in _kinds(effects)
+
+
 _D = {**AT_100, "down": True, "bad_reason": "down", "bad_since": 105.0, "rechecks_failed": 0,
       "rechecking": False, "next_recheck_at": 130.0}
 _R = {**_D, "rechecking": True, "next_recheck_at": None, "rechecks_failed": FAILOVER_AFTER_RECHECKS - 1}
@@ -377,7 +439,7 @@ RECHECK_IN_FLIGHT = {"rechecking": True, "next_recheck_at": None}
 RECHECK_FAILED_1 = {"rechecking": False, "rechecks_failed": 1}
 RECHECK_FAILED_PAST_DUE = {"rechecking": False, "rechecks_failed": FAILOVER_AFTER_RECHECKS + 1}
 FAILED_OVER_ONE = {"failed_over_at": 110.0, "failed_over": 1}
-FLAPPED = {"down": True, "bad_reason": "flapping", "bad_since": 110.0, "rechecks_failed": 0}
+FLAPPED = {"down": True, "bad_reason": "flapping", "bad_since": 110.0, "rechecks_failed": 0, "stall_trip": False}
 _FLAP_ROWS = [(s, "flap_bad", ["Log", "Announce(True)", "Watch"], None, FLAPPED)
               for s in ("none", "healthy", "suspect", "threshold")] + \
              [(s, "flap_bad_watching", ["Log", "Announce(True)"], None, FLAPPED)
