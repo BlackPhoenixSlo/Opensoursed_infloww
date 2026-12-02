@@ -7,8 +7,8 @@ import { HeaderSwitch } from "@/components/automations/HeaderSwitch";
 import { OnboardRecentCard } from "@/components/automations/OnboardRecentCard";
 import type { CreatorPick } from "@/components/shell/CreatorRail";
 import { PageFrame } from "@/components/shell/PageFrame";
-import { IfLearn } from "@/components/ui/infloww";
-import { useAutomationRules, useSwitchKind } from "@/hooks/useAutomations";
+import { IfHelp, IfLearn } from "@/components/ui/infloww";
+import { useAutomationRules, useSwitchKind, useUpdateRule } from "@/hooks/useAutomations";
 
 const TITLE = "Gen-Info";
 const KIND = "gen_info";
@@ -17,7 +17,7 @@ const LEARN = (
   <IfLearn tip={<>
     It lands on OnlyFans as <b>Name/City,Country/Age/Job</b>, for example <code>Garrett/Delta,Canada/30/Paramedic</code>.
     Only what he actually said is used; unknown parts are left out. A fan is (re)profiled once he has sent at least 8
-    new messages, so a quiet fan costs nothing. It uses the AI (it spends credits); fans never see the nickname.
+    new messages, so a quiet fan costs nothing; Lazy profiling checks fans even less often. It uses the AI (it spends credits); fans never see the nickname.
   </>}>
     <span className="max-sm:sr-only">Learn</span>
   </IfLearn>
@@ -35,10 +35,14 @@ export default function GenInfoPage() {
 function GenInfo({ accountId, creators }: { accountId: string; creators: CreatorPick }) {
   const rulesQ = useAutomationRules(accountId);
   const switchKind = useSwitchKind(accountId);
+  const updateRule = useUpdateRule(accountId);
   const rules = (rulesQ.data ?? []).filter((r) => r.kind === KIND);
   const rule = rules.find((r) => r.is_enabled) ?? rules[0] ?? null;
   const on = rules.some((r) => r.is_enabled);
   const generated = rule?.last_run?.stats?.generated;
+  const lazy = updateRule.isPending
+    ? updateRule.variables.payload?.lazy_profiling === true
+    : rule?.payload?.lazy_profiling === true;
 
   const actions = (
     <>
@@ -72,6 +76,26 @@ function GenInfo({ accountId, creators }: { accountId: string; creators: Creator
           {switchKind.isError && (
             <p className="text-[12px] text-err">
               {switchKind.error?.message || "Couldn't switch Gen-Info."} Try again.
+            </p>
+          )}
+        </div>
+
+        <div>
+          <label className="flex items-center gap-2 text-[14px] text-fg">
+            <input type="checkbox" checked={lazy} disabled={!rule || updateRule.isPending}
+              onChange={(e) => rule && updateRule.mutate({
+                id: rule.id, payload: { ...rule.payload, lazy_profiling: e.target.checked },
+              })} />
+            Lazy profiling (saves AI credits)
+          </label>
+          <IfHelp>
+            Free fans: profiled once, after 2 days of chatting. Paying fans: until we know their name, then at most
+            once a week if they sent 50+ new messages.
+          </IfHelp>
+          {!rule && rulesQ.isSuccess && <IfHelp>Turn Gen-Info on once to choose this.</IfHelp>}
+          {updateRule.isError && (
+            <p className="mt-1 text-[12px] text-err">
+              {updateRule.error?.message || "Couldn't save Lazy profiling."} Try again.
             </p>
           )}
         </div>

@@ -700,48 +700,56 @@ describe("the Messages Pro page", () => {
   });
 
 
-  const ONLINE_LIST = "/api/of/v2/subscribers?";
+  const ONLINE_LIST = "/api/of/v2/subscribers/online-ids";
   const onlineListReads = () => relayGet.mock.calls.filter(([path]) => path.includes(ONLINE_LIST));
+  const dotOf = (f: (typeof FANS)[number]) => within(row(f)).getByRole("img", { name: /^(Online|Offline)$/ });
 
-  it("\"Online Fans\" keeps a Fan on the Creator's online list even though its row does not say online", async () => {
+  it("every Fan row's avatar dot reads the Creator's online list (green when listed, gray otherwise) and \"Online Fans\" keeps the listed Fan", async () => {
     window.localStorage.setItem("chatterly:scope", `model:${ACCOUNT_ID}`);
     routeRelay(ONLINE_LIST, (_path, ctx) =>
-      ({ list: ctx?.accountId === ACCOUNT_ID ? [fanUser(FANS[1])] : [], hasMore: false }));
+      ({ ids: ctx?.accountId === ACCOUNT_ID ? [String(FANS[1].id)] : [], capped: false }));
     renderPage("/messages-pro");
 
     await vi.waitFor(() => expect(listedFans()).toEqual(["Fixture Fan One", "Fixture Fan Two", "Fixture Fan Three"]));
-    expect(onlineListReads()).toEqual([]);
-    await userEvent.click(onlineFans());
-    await vi.waitFor(() => expect(listedFans()).toEqual(["Fixture Fan Two"]));
-
+    await vi.waitFor(() => expect(dotOf(FANS[1])).toHaveAccessibleName("Online"));
+    expect(dotOf(FANS[0])).toHaveAccessibleName("Offline");
+    expect(dotOf(FANS[2])).toHaveAccessibleName("Offline");
     expect(onlineListReads()).toHaveLength(1);
     const [path, ctx] = onlineListReads()[0];
-    expect(Object.fromEntries(new URLSearchParams(path.split("?")[1]))).toEqual({ type: "active", online: "1", limit: "50" });
+    expect(path).toBe(ONLINE_LIST);
     expect(ctx?.accountId).toBe(ACCOUNT_ID);
+
+    await userEvent.click(onlineFans());
+    await vi.waitFor(() => expect(listedFans()).toEqual(["Fixture Fan Two"]));
+    expect(onlineListReads()).toHaveLength(1);
     expect(tooltipOf(onlineFans())).toBe("Showing only fans online now: click to show all");
   });
 
-  it("\"Online Fans\" falls back to the row rule when the online list fails, with the tooltip \"Online list unavailable\"; under All Models the list is not read", async () => {
+  it("\"Online Fans\" falls back to the row rule when the online list fails, with the tooltip \"Online list unavailable\"; under All Models each Creator's list is read once and kept Fans follow it", async () => {
     window.localStorage.setItem("chatterly:scope", `model:${ACCOUNT_ID}`);
     PRESENCE.online.add(FANS[0].id);
-    routeRelay(ONLINE_LIST, () => Promise.reject(new Error("HTTP 502")));
+    let listUp = false;
+    routeRelay(ONLINE_LIST, (_path, ctx) => listUp
+      ? { ids: ctx?.accountId === OTHER_ACCOUNT_ID ? [String(FAN_FOUR.id)] : [], capped: false }
+      : Promise.reject(new Error("HTTP 502")));
     const scoped = renderPage("/messages-pro");
 
     await vi.waitFor(() => expect(listedFans()).toEqual(["Fixture Fan One", "Fixture Fan Two", "Fixture Fan Three"]));
     await userEvent.click(onlineFans());
     await vi.waitFor(() => expect(tooltipOf(onlineFans())).toBe("Online list unavailable"));
     expect(listedFans()).toEqual(["Fixture Fan One"]);
-    expect(onlineListReads()).toHaveLength(1);
+    expect(dotOf(FANS[0])).toHaveAccessibleName("Online");
     scoped.unmount();
 
     relayGet.mockClear();
+    listUp = true;
     window.localStorage.setItem("chatterly:scope", "all");
     renderPage("/messages-pro");
     expect(await screen.findByRole("heading", { level: 2, name: "All Models" })).toBeInTheDocument();
     await vi.waitFor(() => expect(listedFans()).toContain("Fixture Fan Four"));
     await userEvent.click(onlineFans());
-    await vi.waitFor(() => expect(listedFans()).toEqual(["Fixture Fan One"]));
-    expect(onlineListReads()).toEqual([]);
+    await vi.waitFor(() => expect(listedFans()).toEqual(["Fixture Fan One", "Fixture Fan Four"]));
+    expect(onlineListReads().map(([, c]) => c?.accountId).sort()).toEqual([ACCOUNT_ID, OTHER_ACCOUNT_ID]);
     expect(tooltipOf(onlineFans())).toBe("Showing only fans online now: click to show all");
   });
 

@@ -25,7 +25,7 @@ const resp = (over: Record<string, unknown> = {}) => ({
 
 beforeEach(() => {
   relayGet.mockReset();
-  relayGet.mockResolvedValue({ account_id: ACC, config: { persona: "Ella.", model_notes: null }, model_notes_template: TEMPLATE });
+  relayGet.mockResolvedValue({ account_id: ACC, config: { persona: "Wren.", model_notes: null }, model_notes_template: TEMPLATE });
   relayPut.mockReset();
   relayPost.mockReset();
 });
@@ -70,5 +70,34 @@ describe("ModelInfoBlock › Make persona from the Creator's images", () => {
     fireEvent.click(screen.getByRole("button", { name: BUTTON }));
     expect(await screen.findByText("No described images yet. Run Prepare content or the vault describe first.")).toBeTruthy();
     expect((await box()).value).toBe(TEMPLATE);
+  });
+});
+
+describe("ModelInfoBlock › Default fan name", () => {
+  it("shows the voice default as placeholder and saves the trimmed name with the rest of the config", async () => {
+    relayGet.mockResolvedValue({ account_id: ACC, config: { persona: "Wren.", model_notes: null, default_fan_name: null },
+      model_notes_template: TEMPLATE, fan_address_default: "boy" });
+    relayPut.mockResolvedValue({});
+    renderWithProviders(<ModelInfoBlock accountId={ACC} />, makeTestQueryClient());
+    const input = (await screen.findByTestId("default-fan-name")) as HTMLInputElement;
+    expect(input.placeholder).toBe("boy");
+    fireEvent.change(input, { target: { value: "  handsome " } });
+    fireEvent.click(screen.getByRole("button", { name: "Save default fan name" }));
+    await waitFor(() => expect(relayPut).toHaveBeenCalledTimes(1));
+    expect(relayPut.mock.calls[0][1]).toMatchObject({ account_id: ACC,
+      config: { persona: "Wren.", model_notes: null, default_fan_name: "handsome" } });
+  });
+
+  it("an emptied field saves null so the voice default comes back", async () => {
+    relayGet.mockResolvedValue({ account_id: ACC, config: { persona: "Wren.", default_fan_name: "love" },
+      model_notes_template: TEMPLATE, fan_address_default: "babe" });
+    relayPut.mockResolvedValue({});
+    renderWithProviders(<ModelInfoBlock accountId={ACC} />, makeTestQueryClient());
+    const input = (await screen.findByTestId("default-fan-name")) as HTMLInputElement;
+    expect(input.value).toBe("love");
+    fireEvent.change(input, { target: { value: " " } });
+    fireEvent.click(screen.getByRole("button", { name: "Save default fan name" }));
+    await waitFor(() => expect(relayPut).toHaveBeenCalledTimes(1));
+    expect(relayPut.mock.calls[0][1].config.default_fan_name).toBeNull();
   });
 });

@@ -9,7 +9,7 @@ import { FIELD, HB_DIM, RADIO, RADIO_GROUP, RADIO_ITEM, STEP_TITLE, T } from "@/
 import type { ProxyChoice, ProxyList } from "@/components/setup/proxyApi";
 import { relay, type Employee } from "@/lib/relay";
 import { cellMode } from "@/lib/cellFlag";
-import { PROXY_TARGET_REQUIRED, proxyTarget, readProxies } from "./proxyApi";
+import { PROXY_TARGET_REQUIRED, proxyTarget, proxyUseCount, readProxies, unusedFirst } from "./proxyApi";
 import { GENDERS, SETTINGS_NOT_LOADED, avatarDataUrl, type CreatorDetails, type CreatorProfile, type useCreatorProfiles } from "@/lib/creatorProfiles";
 import { cn } from "@/lib/utils";
 import { BRAND_NAME } from "@/lib/brand";
@@ -326,13 +326,16 @@ export function SelectProxyUI({ value, onChange }: { value: ProxyChoice; onChang
           <ul aria-label="Proxies" className="max-h-48 overflow-y-auto rounded-lg bg-[#161616] py-1 [html[data-theme=light]_&]:bg-black/5">
             {proxiesQ.isLoading && <li className="px-3 py-2 text-sm text-fg-dim">{T.checking}</li>}
             {proxiesQ.data && proxiesQ.data.proxies.length === 0 && <li className="px-3 py-2 text-sm text-fg-dim">No data</li>}
-            {(proxiesQ.data?.proxies ?? []).map((p) => (
+            {unusedFirst(proxiesQ.data?.proxies ?? []).map((p) => (
               <li key={p.label}>
                 <button
                   type="button" aria-pressed={value.label === p.label} onClick={() => void pick(p.label)}
                   className={cn("flex w-full items-center justify-between px-3 py-2 text-left text-sm hover:bg-white/[.055]", value.label === p.label && "bg-white/[.09]")}
                 >
-                  <span>{proxyText({ type: "custom", label: p.label, ok: null }, proxiesQ.data)}</span>
+                  <span>
+                    {proxyText({ type: "custom", label: p.label, ok: null }, proxiesQ.data)}
+                    {proxyUseCount(p) > 0 && <span className={cn("ml-2 text-xs", HB_DIM)}>used by {proxyUseCount(p)} Creator{proxyUseCount(p) === 1 ? "" : "s"}</span>}
+                  </span>
                   {value.label === p.label && (
                     value.ok === null ? <Loader2 className="h-4 w-4 animate-spin text-fg-dim" aria-label={T.checking} />
                       : value.ok ? <Check className="h-4 w-4 text-[#58A744]" aria-label="Proxy works" />

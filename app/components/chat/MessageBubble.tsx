@@ -18,6 +18,7 @@ import { PPV_BORDER, PPV_FILL, PpvStatusLine } from "@/components/chat/PpvStatus
 import { MP } from "@/lib/messagesPro";
 import { ofPlainText } from "@/lib/ofRichText";
 import { MediaStrip } from "./MessageMedia";
+import { OnlineDot } from "./OnlineDot";
 import { QuoteCard, TranslatableText } from "./messageListParts";
 
 export const Bubble = memo(function Bubble({
@@ -25,7 +26,7 @@ export const Bubble = memo(function Bubble({
   onRetry, onDiscard, onCancelScheduled,
   onToggleLike, onQuoteReply, onTogglePin, onUnsend, onSaveAsScript, onJumpTo,
   highlighted, isRealOutgoing, seenByPeer,
-  eagerMediaIds, employeeLabel, threadTranslate, threadTranslation, translateAllowed, runFirst, runLast, avatarUrl,
+  eagerMediaIds, employeeLabel, threadTranslate, threadTranslation, translateAllowed, runFirst, runLast, avatarUrl, fanOnline = false,
 }: {
   msg: OFMessage;
   replyTo: OFMessage["replyToMessage"] | null;
@@ -54,6 +55,7 @@ export const Bubble = memo(function Bubble({
   runFirst: boolean;
   runLast: boolean;
   avatarUrl: string | null;
+  fanOnline?: boolean;
 }) {
   const bubbleRef = useRef<HTMLDivElement | null>(null);
   const [ownTranslate, setOwnTranslate] = useState<boolean | null>(null);
@@ -130,18 +132,19 @@ export const Bubble = memo(function Bubble({
     <div
       data-msg-avatar={side === "right" ? "creator" : "fan"}
       className={cn(
-        MP.messageList.avatar, avatarSide, "shrink-0 self-end grid place-items-center overflow-hidden",
+        MP.messageList.avatar, avatarSide, "shrink-0 self-end grid place-items-center",
         side === "right"
-          ? "bg-[var(--inf-creator-avatar,var(--color-bg-elev-2))] text-white"
-          : cn("bg-[var(--inf-fan-avatar,var(--color-bg-elev-1))]", timeRoom),
+          ? "overflow-hidden bg-[var(--inf-creator-avatar,var(--color-bg-elev-2))] text-white"
+          : cn("relative bg-[var(--inf-fan-avatar,var(--color-bg-elev-1))]", timeRoom),
       )}
     >
       {avatarUrl ? (
         // eslint-disable-next-line @next/next/no-img-element
-        <img src={avatarUrl} alt="" loading="lazy" className="size-full object-cover" />
+        <img src={avatarUrl} alt="" loading="lazy" className="size-full object-cover rounded-[inherit]" />
       ) : side === "right" ? (
         <User aria-hidden className={MP.messageList.avatarGlyph} />
       ) : null}
+      {side === "left" && <OnlineDot online={fanOnline} />}
     </div>
   ) : (
     <div aria-hidden="true" className={cn(MP.messageList.avatar, avatarSide, "shrink-0")} />

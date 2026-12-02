@@ -55,6 +55,21 @@ refused "mixed, --cell-mode-check: not the cells line" "$N" "^[^c]*refused \(mix
 C="$T/nomark"; mkdir -p "$C/shards/cell-2"; echo x > "$C/shards/cell-2/override.yml"
 refused "mixed: Cell, no marker" "$C" "refused \(mixed\): Cells cell-2 .* no marker .*fleet.py deploy"
 
+PA="$T/parallel"; mkdir -p "$PA/shards/cell-3"; echo x > "$PA/shards/cell-3/override.yml"; echo "fleet-149.toml 2026-12-03T06:10Z P-1" > "$PA/PARALLEL"
+run "$ROOT/deploy/deploy-here.sh" "$PA" --cell-mode-check
+if [ "$(cat "$T/rc")" = 0 ] && [ ! -s "$T/calls" ] && [ "$(wc -l < "$T/out")" -eq 1 ] \
+   && grep -Eq "^cell-mode check: parallel fleet-149.toml \(Cells: cell-3; old relay deploys plain; roll Cells with: deploy/fleet/fleet.py --map <map> deploy --rolling --sha <S>\)$" "$T/out"
+then ok "parallel + Cell, --cell-mode-check: parallel line, exit 0, no calls"; else bad "parallel check: rc=$(cat "$T/rc") out=$(cat "$T/out")"; fi
+run "$ROOT/deploy/deploy-here.sh" "$PA"
+if [ "$(cat "$T/rc")" = 0 ] && grep -q "parallel run (fleet-149.toml): deploying the old relay; Cells: cell-3" "$T/out" \
+   && grep -q '^docker compose up -d --build' "$T/calls"; then ok "parallel + Cell: plain deploy goes on"
+else bad "parallel plain deploy: rc=$(cat "$T/rc") calls=$(cat "$T/calls") out=$(tail -3 "$T/out")"; fi
+echo x > "$PA/CELL-MODE"
+refused "CELL-MODE + PARALLEL: refused (ambiguous) before any call" "$PA" "refused \(ambiguous\): both $PA/CELL-MODE and $PA/PARALLEL"
+refused "CELL-MODE + PARALLEL, --cell-mode-check: ambiguous, not cells/parallel" "$PA" "^[^c]*refused \(ambiguous\)" --cell-mode-check
+rm "$PA/CELL-MODE"; : > "$PA/PARALLEL"
+refused "empty PARALLEL: refused" "$PA" "refused: parallel marker $PA/PARALLEL names no map" --cell-mode-check
+
 U="$T/unreadable"; mkdir -p "$U/shards"
 if [ "$(id -u)" -ne 0 ]; then
   chmod 000 "$U/shards"
@@ -77,6 +92,8 @@ else bad "deploy-all: gate step missing"; fi
 for f in "$AE" "$DA"; do
   if grep -q "deploy/fleet/ae_mode.py" "$f" && grep -q "fleet.py --map <map> deploy --rolling --sha" "$f" && grep -q "AE: LIVE-HOLD" "$f"
   then ok "$(basename "$(dirname "$f")"): cell mode rolls Cells, LIVE-HOLD skips"; else bad "$f: cells path missing"; fi
+  if grep -q "AE: both <map>" "$f" && grep -q "AE: plain, Cells skip" "$f" && grep -q "Cells: STOP" "$f"
+  then ok "$(basename "$(dirname "$f")"): both = old relay plain + Cells roll"; else bad "$f: both path missing"; fi
 done
 
 [ "$fail" = 0 ] && echo "deploy-here.test.sh: all passed"

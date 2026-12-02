@@ -522,6 +522,8 @@ Leaves: `evidence/C-4-folders-*.txt`.
 
 ## Stage 3: Full cut, wave 2 (77)
 
+Cancelled 2026-12-02 (owner: no cut). Do not run F-*. The live plan is `docs/runbooks/parallel-run.md` (149).
+
 Inside the quiet hour. Grey for wave 2 was 16 s in the drill, an upper bound (measured).
 
 **F-1. Cell 1 into fleet.toml, pre-cut again, fresh backup, the wave-2 monitor.** (OWNER RUNS, 10 min)

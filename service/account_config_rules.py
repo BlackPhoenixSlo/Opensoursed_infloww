@@ -275,4 +275,6 @@ def _clean(cfg: Any, existing: PutContext) -> dict[str, Any]:
         vals["cotag_tag_videos"] = True if bool(cfg.get("cotag_tag_videos")) else None
     if cotag_user_sent:
         vals["cotag_username"] = cotag_username
+    if "default_fan_name" in cfg:
+        vals["default_fan_name"] = clean_text(cfg.get("default_fan_name"), "default_fan_name")
     return vals

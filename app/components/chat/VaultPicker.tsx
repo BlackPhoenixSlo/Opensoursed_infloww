@@ -51,6 +51,7 @@ const TYPE_CHIPS: Array<{ value: MediaType; label: string }> = [
   { value: "photo", label: "Photos" },
   { value: "video", label: "Videos" },
   { value: "gif",   label: "GIFs"   },
+  { value: "audio", label: "Audio"  },
 ];
 
 export interface VaultPickerSheetClassNames {

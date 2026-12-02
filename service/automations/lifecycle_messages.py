@@ -20,6 +20,7 @@ from audiences import _page_all_checked
 from automation_registry import register
 from automations import welcome_turn
 from automations._fan_notes import substitute_placeholders, template_fan_name
+from automations._style_flags import load_fan_address
 from automations._knobs import coerce_ids
 from automations._outbound_guard import apply_word_restriction
 from automations._send_failure import (
@@ -489,7 +490,8 @@ async def run_follow_up(account_id: str, kind: str, job: dict, *,
             return _skip("already_sent")
         client = await asyncio.to_thread(ax._make_client, account_id)
         text = apply_word_restriction(
-            substitute_placeholders(steps[0]["text"], fan, name=template_fan_name(fan)))
+            substitute_placeholders(steps[0]["text"], fan, name=template_fan_name(fan),
+                                    fallback=await load_fan_address(account_id)))
         try:
             result = await ax.of_write_paced(
                 account_id, lambda: send_ops.automated_sync(
@@ -647,6 +649,7 @@ async def sweep(kind: str, account_id: str, payload: dict) -> dict:
     follows: Counter = Counter()
     if plans and client is None:
         client = await asyncio.to_thread(ax._make_client, account_id)
+    address = await load_fan_address(account_id) if plans else ""
     for i, (fid, key, idx, template) in enumerate(plans):
         if attempted >= _LIMIT:
             capped = len(plans) - i
@@ -687,7 +690,8 @@ async def sweep(kind: str, account_id: str, payload: dict) -> dict:
                                 kind, account_id, fid, key, exc_info=True)
                     continue
             text = apply_word_restriction(
-                substitute_placeholders(template, fans[fid], name=template_fan_name(fans[fid])))
+                substitute_placeholders(template, fans[fid], name=template_fan_name(fans[fid]),
+                                        fallback=address))
             fan_media, fan_price = ([], 0) if fid in owned else (media, price_cents)
             try:
                 outcome = await ax.of_write_paced(

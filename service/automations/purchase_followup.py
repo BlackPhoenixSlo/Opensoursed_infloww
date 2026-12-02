@@ -18,7 +18,7 @@ from automations._send_failure import revive_outcome
 from automations._common import (
     apply_word_restriction, load_hard_skip_ids, quarantine_if_undeliverable,
     schedule_recheck_rejected_media, send_dropping_bad_media_sync, should_skip_muted_creator,
-    skip_unreachable_fan, substitute_placeholders, template_fan_name,
+    skip_unreachable_fan, substitute_placeholders, template_fan_name, load_fan_address,
 )
 from db.engine import get_session
 from db.models import (
@@ -292,6 +292,7 @@ async def run(account_id: str, payload: dict, *, run_id: int) -> dict:
     sent = no_id = errors = busy = unreachable = capped = attempted = 0
     # Before any claim: a client that cannot be built leaves every purchase for the next sweep.
     client = await asyncio.to_thread(ax._make_client, account_id) if plans else None
+    address = await load_fan_address(account_id) if plans else ""
     for i, (fid, pending) in enumerate(plans):
         if attempted >= _LIMIT:
             capped = len(plans) - i
@@ -308,7 +309,8 @@ async def run(account_id: str, payload: dict, *, run_id: int) -> dict:
                 continue
             attempted += 1
             text = apply_word_restriction(
-                substitute_placeholders(template, fans[fid], name=template_fan_name(fans[fid])))
+                substitute_placeholders(template, fans[fid], name=template_fan_name(fans[fid]),
+                                        fallback=address))
             # A fan who already owns the media gets the text alone, free (no re-selling).
             fan_media, fan_price = ([], 0) if fid in owned else (media, price_cents)
             try:

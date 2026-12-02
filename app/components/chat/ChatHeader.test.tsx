@@ -397,6 +397,13 @@ describe("ChatHeader", () => {
       expect(dot()).toHaveClass("bg-[var(--inf-offline,var(--color-fg-dim))]");
     });
 
+    it('reads "Available now" for a Fan on the Creator\'s OnlyFans online list, though the row and the cached user say nothing', async () => {
+      serve({ "/api/of/v2/subscribers/online-ids": { ids: [String(FAN_ID)], capped: false } });
+      renderHeader();
+      expect(await screen.findByText("Available now")).toBeInTheDocument();
+      expect(relayGet).toHaveBeenCalledWith("/api/of/v2/subscribers/online-ids", { accountId: ACCOUNT_ID, priority: "background" });
+    });
+
     it('reads "Available now" for a Fan last seen 2 minutes ago', () => {
       renderHeader({ chat: withSeen(minutesAgo(2)) });
       expect(screen.getByText("Available now")).toBeInTheDocument();

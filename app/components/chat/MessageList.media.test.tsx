@@ -111,6 +111,57 @@ describe("MessageList video tiles", () => {
   });
 });
 
+describe("MessageList audio", () => {
+  const MP3 = "https://cdn/voice.mp3";
+  const audio = (over: Partial<OFMedia> = {}): OFMedia => ({
+    id: 701, type: "audio", duration: 7, files: { full: { url: MP3 }, source: { url: MP3 } }, ...over,
+  });
+
+  it.each([
+    ["inbound", incoming([audio()])],
+    ["outbound", [msg({ id: 3, fromUser: { id: 555 }, media: [audio()] })]],
+    ["mixed with a photo", incoming([photo(602), audio()])],
+  ])("%s voice renders a playable proxied player, never an image", (_label, messages) => {
+    const { container } = renderWithProviders(
+      <MessageList {...baseProps} messages={messages} ownerUserId={555} />,
+    );
+    const el = container.querySelector("audio")!;
+    expect(el).toBeTruthy();
+    expect(el.hasAttribute("controls")).toBe(true);
+    expect(el.getAttribute("src")).toContain(encodeURIComponent(MP3));
+    expect([...container.querySelectorAll("img")].some((i) => (i.getAttribute("src") ?? "").includes("mp3"))).toBe(false);
+  });
+
+  it.each([
+    [7, "0:07"],
+    [125, "2:05"],
+    [undefined, null],
+  ])("voice length %s shows %s from OF's duration before any play", (duration, want) => {
+    const { container } = renderWithProviders(
+      <MessageList {...baseProps} messages={incoming([audio({ duration })])} ownerUserId={555} />,
+    );
+    expect(container.querySelector('[data-testid="voice-duration"]')?.textContent ?? null).toBe(want);
+  });
+
+  it("a locked inbound PPV voice shows the lock, no player", () => {
+    const { container, getByText } = renderWithProviders(
+      <MessageList {...baseProps} ownerUserId={555}
+                   messages={[msg({ id: 4, fromUser: { id: 42 }, price: 5, media: [audio({ canView: false })] })]} />,
+    );
+    expect(container.querySelector("audio")).toBeNull();
+    expect(getByText("🔒")).toBeTruthy();
+  });
+
+  it("our PPV voice keeps its price badge", () => {
+    const { container, getByTitle } = renderWithProviders(
+      <MessageList {...baseProps} ownerUserId={555}
+                   messages={[msg({ id: 5, fromUser: { id: 555 }, price: 5, media: [audio()] })]} />,
+    );
+    expect(container.querySelector("audio")).toBeTruthy();
+    expect(getByTitle("PPV-locked — fan hasn't unlocked this tile").textContent).toBe("$5");
+  });
+});
+
 describe("MessageList viewer on a video", () => {
   it("renders a video element with controls, the poster and the proxied clip, not autoplaying", () => {
     const { container } = renderWithProviders(

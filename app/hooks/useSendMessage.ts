@@ -13,6 +13,9 @@ import { useEmployee } from "@/contexts/EmployeeContext";
 import { uploadErrorText, uploadToVault, type PendingUpload } from "@/hooks/useComposerUploads";
 import { sendStash, type SendInput, type StashEntry } from "@/lib/sendStash";
 import { newOpId, sendKey, withRetainedOp, type RetainedOps } from "@/lib/opId";
+import {
+  classifySendError, markSendPosting, sendPerfDelivered, sendPerfFailed, startSendPerf, type SendPerf,
+} from "@/lib/sendPerf";
 
 import { markScriptSent } from "./useSavedReplies";
 import { useChatMessages } from "./useChatMessages";
@@ -117,8 +120,10 @@ export function useSendMessage(opts: UseSendMessageOpts) {
   const doSend = useCallback(
     async (
       tempId: number, body: SendMessageBody, opId: string, capturedAccountId: string, capturedFanId: FanId,
+      perf: SendPerf,
     ): Promise<SendFailure | null> => {
       setInflight((n) => n + 1);
+      markSendPosting(perf);
       try {
         const server = await relay.post<OFMessage | { status: "reconciled" }>(
           `/api/of/v2/chats/${capturedFanId}/messages`,
@@ -127,9 +132,11 @@ export function useSendMessage(opts: UseSendMessageOpts) {
         );
         if (!("id" in server)) {
           if (server.status !== "reconciled") throw new Error("Message send returned no receipt");
+          sendPerfDelivered(perf);
           dropLocal(tempId);
           void qc.invalidateQueries({ queryKey: ["messages", capturedAccountId, capturedFanId] });
         } else {
+          sendPerfDelivered(perf);
           reconcileLocal(tempId, server);
           recordVaultSends(qc, capturedAccountId, capturedFanId, server, body.price ?? 0);
         }
@@ -141,6 +148,9 @@ export function useSendMessage(opts: UseSendMessageOpts) {
         }
         return null;
       } catch (err) {
+        const gatewayDown = isGatewayDown(err);
+        const { outcome, status } = classifySendError(err, gatewayDown);
+        sendPerfFailed(perf, outcome, status);
         let failure: SendFailure;
         if (err instanceof RelayError) {
           console.warn("[send] failed", { status: err.status, body: err.body, message: err.message });
@@ -150,7 +160,7 @@ export function useSendMessage(opts: UseSendMessageOpts) {
           console.warn("[send] failed", err);
           failure = { reason: (err as Error)?.message };
         }
-        if (isGatewayDown(err)) failure.updating = true;
+        if (gatewayDown) failure.updating = true;
         failLocal(tempId, failure);
         return failure;
       } finally {
@@ -182,11 +192,14 @@ export function useSendMessage(opts: UseSendMessageOpts) {
   const sendAfterUploads = useCallback(
     async (
       tempId: number, entry: StashEntry, done: Array<Promise<VaultMedia[]>>,
-      capturedAccountId: string, capturedFanId: FanId,
+      capturedAccountId: string, capturedFanId: FanId, perf: SendPerf,
     ): Promise<SendSettled> => {
       const waited = entry.files.some((f) => !f.media);
       const settled = await Promise.allSettled(done);
-      if (sendStash.get(tempId) !== entry) return { sent: false };
+      if (sendStash.get(tempId) !== entry) {
+        sendPerfFailed(perf, "cancelled");
+        return { sent: false };
+      }
       settled.forEach((r, i) => {
         if (r.status === "fulfilled") entry.files[i].media = r.value;
         entry.files[i].cancel = undefined;
@@ -196,6 +209,7 @@ export function useSendMessage(opts: UseSendMessageOpts) {
         console.warn("[send] upload failed", lost.reason);
         const raw = lost.reason instanceof Error ? lost.reason.message : "";
         const failure: SendFailure = { reason: uploadErrorText(raw) };
+        sendPerfFailed(perf, "upload_failed");
         failLocal(tempId, failure);
         return { sent: false, failure };
       }
@@ -204,7 +218,7 @@ export function useSendMessage(opts: UseSendMessageOpts) {
         dropLocal(tempId);
         appendLocal(optimisticMessage(tempId, entry.input, attached.map(vaultToOFMedia), false));
       }
-      const failure = await doSend(tempId, buildBody(entry.input, attached), entry.opId, capturedAccountId, capturedFanId);
+      const failure = await doSend(tempId, buildBody(entry.input, attached), entry.opId, capturedAccountId, capturedFanId, perf);
       return failure ? { sent: false, failure } : { sent: true };
     },
     [appendLocal, dropLocal, failLocal, doSend, optimisticMessage],
@@ -214,6 +228,7 @@ export function useSendMessage(opts: UseSendMessageOpts) {
     async (input: SendOpts, capturedAccountId: string, capturedFanId: FanId): Promise<SendOutcome> => {
       const { uploads = [], ...rest } = input;
       const attached = rest.attached ?? [];
+      const perf = startSendPerf(capturedAccountId, attached.length + uploads.length > 0 || !!rest.giphyId);
       const tempId = nextTempId--;
       const entry: StashEntry = {
         input: rest,
@@ -234,7 +249,7 @@ export function useSendMessage(opts: UseSendMessageOpts) {
         mediaCount: optimisticMedia.length,
         price: input.price ?? 0,
       });
-      const sending = sendAfterUploads(tempId, entry, uploads.map((u) => u.done), capturedAccountId, capturedFanId);
+      const sending = sendAfterUploads(tempId, entry, uploads.map((u) => u.done), capturedAccountId, capturedFanId, perf);
       if (uploads.length > 0) return { tempId, failure: null, settled: sending };
       const ended = await sending;
       return { tempId, failure: ended.sent ? null : ended.failure ?? null, settled: sending };
@@ -315,6 +330,9 @@ export function useSendMessage(opts: UseSendMessageOpts) {
         onSettled?.("failed");
         return { sent: false };
       }
+      const perf = startSendPerf(
+        accountId, (entry.input.attached?.length ?? 0) + entry.files.length > 0 || !!entry.input.giphyId, true,
+      );
       const done = entry.files.map((f) => {
         if (f.media) return Promise.resolve(f.media);
         const ctl = new AbortController();
@@ -327,7 +345,7 @@ export function useSendMessage(opts: UseSendMessageOpts) {
       ].map(vaultToOFMedia);
       dropLocal(tempId);
       appendLocal(optimisticMessage(tempId, entry.input, media, entry.files.some((f) => !f.media)));
-      const sending = sendAfterUploads(tempId, entry, done, accountId, fanId);
+      const sending = sendAfterUploads(tempId, entry, done, accountId, fanId, perf);
       report(sending);
       return await sending;
     },

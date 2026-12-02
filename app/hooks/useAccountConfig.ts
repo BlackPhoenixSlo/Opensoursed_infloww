@@ -32,6 +32,7 @@ export interface BrainConfig {
   cotag_tag_videos?: boolean;
   cotag_username?: string | null;
   model_notes?: string | null;
+  default_fan_name?: string | null;
 }
 
 export interface PersonaFactField {
@@ -62,6 +63,7 @@ export interface AccountConfigResp {
   languages: LanguageOption[];
   persona_fact_fields: PersonaFactField[];
   model_notes_template?: string;
+  fan_address_default?: string;
   ai_spend_today?: AiSpendToday;
 }
 
@@ -97,6 +99,7 @@ export function useSaveAccountConfig(accountId: string | null, { cap = false }: 
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ["account-config", accountId] });
       qc.invalidateQueries({ queryKey: ["ai-key-status", accountId] });
+      qc.invalidateQueries({ queryKey: ["fan", accountId] });
     },
   });
 }

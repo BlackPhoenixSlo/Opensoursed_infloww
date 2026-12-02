@@ -17,7 +17,8 @@ import { cn } from "@/lib/utils";
 import { OpenInNewWindowMenu } from "./OpenInNewWindowMenu";
 import { UnreadMiniBadge } from "./UnreadMiniBadge";
 import { ROW_BADGE_LABEL, type RowBadge, rowBadges } from "./fanRowBadges";
-import { isFanOnline, type Seen } from "./isFanOnline";
+import type { Seen } from "./isFanOnline";
+import { FanOnlineDot } from "./OnlineDot";
 import { FAN_TABS_FULL_LABEL, fanTabKey, useFanTabs, useFanTabsCloseRule, type FanTab } from "./useFanTabs";
 
 const G = MP.fanTabs;
@@ -30,7 +31,7 @@ function freshestFirst(qc: QueryClient, queryKey: readonly unknown[]) {
     .sort((a, b) => b.state.dataUpdatedAt - a.state.dataUpdatedAt);
 }
 
-type TabFacts = { online: boolean; unread: number | null; signal: RowBadge | null };
+type TabFacts = { row: OFChatItem | undefined; profile: Seen | undefined; unread: number | null; signal: RowBadge | null };
 
 function tabFactsFrom(qc: QueryClient, tabs: FanTab[]): Map<string, TabFacts> {
   const now = Date.now();
@@ -70,7 +71,8 @@ function tabFactsFrom(qc: QueryClient, tabs: FanTab[]): Map<string, TabFacts> {
     }, now);
     const count = row?.unreadMessagesCount ?? 0;
     out.set(key, {
-      online: isFanOnline(row, profile),
+      row,
+      profile,
       unread: count > 0 ? count : row?.hasUnread ? null : 0,
       signal: badges[0] ?? null,
     });
@@ -116,8 +118,6 @@ export function FanTabs({ activeKey, onActivate, onClosed }: {
         const key = fanTabKey(t.accountId, t.fanId);
         const active = key === activeKey;
         const f = facts.get(key);
-        const online = f?.online ?? false;
-        const presence = online ? "Online" : "Offline";
         const signal = f?.signal ?? null;
         return (
           <OpenInNewWindowMenu key={key} href={fanDeepLinkHref(t.accountId, t.fanId)}>
@@ -130,11 +130,12 @@ export function FanTabs({ activeKey, onActivate, onClosed }: {
                   : "bg-[var(--inf-fan-tab,var(--color-panel))] border-border text-fg-dim hover:bg-bg-elev-1 hover:text-fg",
               )}
             >
-              <span
-                role="img"
-                aria-label={presence}
-                title={presence}
-                className={cn(G.dot, "flex-none", online ? "bg-ok" : "bg-[var(--inf-offline,var(--color-fg-dim))]")}
+              <FanOnlineDot
+                accountId={t.accountId}
+                fanId={t.fanId}
+                row={f?.row}
+                profile={f?.profile}
+                className={cn(G.dot, "flex-none")}
               />
               <button
                 ref={(el) => {

@@ -24,7 +24,8 @@ import { ChatGallery } from "./ChatGallery";
 import { patchCachedChat } from "./useMarkChatRead";
 import { ICON_BUTTON } from "./MenuParts";
 import { OpenInNewTabButton } from "./FanTabs";
-import { isFanOnline, newestSeen, type Seen } from "./isFanOnline";
+import { newestSeen, type Seen } from "./isFanOnline";
+import { useFanOnline } from "./OnlineDot";
 import { NotWiredButton, type NotWiredKey } from "./NotWired";
 import { useMenuDismiss } from "./useMenuDismiss";
 
@@ -74,7 +75,7 @@ export function ChatHeader({
   // (OF's `isVerified`, on the cached user or the chat row, as the Clone reads
   // it, messages.js:1458-1462).
   const profile = useCachedOFUser<Seen & Pick<OFUserMini, "isVerified">>(accountId, fanId);
-  const presence = presenceOf(chat, profile);
+  const presence = presenceOf(useFanOnline(accountId, fanId, chat, profile), chat, profile);
   const typing = useFanTyping(accountId, fanId);
   const verified = !!(chat.withUser.isVerified || profile?.isVerified);
   const editNameSlot = cn(MP.chatHeader.editName, verified ? MP.chatHeader.editNameAfterBadge : MP.chatHeader.editNameSlot, "flex-none");
@@ -262,8 +263,8 @@ export function ChatHeader({
   );
 }
 
-function presenceOf(chat: OFChatItem, profile: Seen | undefined) {
-  if (isFanOnline(chat, profile)) return { online: true, text: "Available now" };
+function presenceOf(online: boolean, chat: OFChatItem, profile: Seen | undefined) {
+  if (online) return { online: true, text: "Available now" };
   const ago = fmtAgo(newestSeen(chat, profile));
   return { online: false, text: ago ? `Last seen ${ago}` : "Offline" };
 }

@@ -17,6 +17,8 @@ import { useFanTyping } from "@/lib/fanTyping";
 import type { FanListSelection } from "./FanList";
 import { ROW_BADGE_LABEL, type RowBadge, rowBadges } from "./fanRowBadges";
 import { fanRowPreview } from "./fanRowPreview";
+import type { Seen } from "./isFanOnline";
+import { FanOnlineDot } from "./OnlineDot";
 import { OpenInNewWindowMenu } from "./OpenInNewWindowMenu";
 import { NOT_WIRED, NotWiredNote, notWiredTitle, useNotWiredNote } from "./NotWired";
 
@@ -46,7 +48,7 @@ export const FanRow = memo(function FanRow({
 }: {
   chat: OFChatItem;
   accountId: string;
-  profile: OFUserMini | undefined;
+  profile: (OFUserMini & Seen) | undefined;
   totalSpendCents: number | null;
   subscriptionStatus: FanSpend["subscription_status"];
   expiredAt: FanSpend["expired_at"];
@@ -162,14 +164,13 @@ export const FanRow = memo(function FanRow({
               {picked && <Check className="size-3" />}
             </span>
           )}
-          {c.isOnline && (
-            <span
-              role="img"
-              aria-label="Online"
-              title="Online"
-              className={cn(G.onlineDot, "absolute bg-[var(--inf-online,var(--color-ok))] group-hover:border-bg-elev-1", isSelected ? "border-[var(--inf-row-selected,var(--color-bg-elev-1))]" : "border-[var(--inf-pane,var(--color-panel))]")}
-            />
-          )}
+          <FanOnlineDot
+            accountId={accountId}
+            fanId={c.withUser.id}
+            row={c}
+            profile={profile}
+            className={cn(G.onlineDot, "absolute group-hover:border-bg-elev-1", isSelected ? "border-[var(--inf-row-selected,var(--color-bg-elev-1))]" : "border-[var(--inf-pane,var(--color-panel))]")}
+          />
           {pill && (
             <span
               className={cn(

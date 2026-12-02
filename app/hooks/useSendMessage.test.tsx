@@ -20,8 +20,18 @@ vi.mock("@/lib/relay", () => ({
 vi.mock("@/lib/events", () => ({
   eventBus: { isConnected: () => false, onStateChange: () => () => {} },
 }));
+const perf = vi.hoisted(() => ({ n: 0, events: [] as Array<{ opId: string; kind: string; phase: string; meta?: Record<string, unknown> }> }));
 vi.mock("@/lib/perfLog", () => ({
-  perfOpId: () => "op", perfLog: () => {}, perfDelivered: () => {}, perfError: () => {},
+  perfOpId: (scope: string) => `${scope}:${++perf.n}`,
+  perfLog: (opId: string, kind: string, phase: string, meta?: Record<string, unknown>) => {
+    perf.events.push({ opId, kind, phase, meta });
+  },
+  perfDelivered: (opId: string, kind: string, meta?: Record<string, unknown>) => {
+    perf.events.push({ opId, kind, phase: "delivered", meta });
+  },
+  perfError: (opId: string, kind: string, meta?: Record<string, unknown>) => {
+    perf.events.push({ opId, kind, phase: "error", meta });
+  },
 }));
 vi.mock("@/contexts/EmployeeContext", () => ({
   useEmployee: () => ({ current: null }),
@@ -78,7 +88,7 @@ const rowIds = (inf: Infinite | undefined) =>
 beforeEach(() => {
   client = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: Infinity } } });
 });
-afterEach(() => { cleanup(); vi.clearAllMocks(); });
+afterEach(() => { cleanup(); vi.clearAllMocks(); perf.events.length = 0; });
 
 describe("useSendMessage chat-list cache scoping", () => {
   it("lifts the row to the top of the UNFILTERED cache but patches filtered caches in place", async () => {
@@ -462,4 +472,103 @@ it("retains the mirror send op when another chat sends before retry", async () =
   const [first, other, retry] = vi.mocked(relay.post).mock.calls;
   expect(other[2]?.opId).not.toBe(first[2]?.opId);
   expect(retry).toEqual(first);
+});
+
+describe("useSendMessage chat.send timing", () => {
+  const sendEvents = () => perf.events.filter((e) => e.kind === "chat.send");
+  const render = (handle = stubHandle()) => renderHook(
+    () => useSendMessage({ accountId: ACCT, fanId: FAN, fromUserId: 100, fromUserName: "you", hookHandle: handle }),
+    { wrapper },
+  ).result;
+
+  it("a text send logs requested then delivered on one op with POST timing", async () => {
+    const result = render();
+    await act(async () => { await result.current.send({ text: "hi" }); });
+    const [req, del] = sendEvents();
+    expect(sendEvents()).toHaveLength(2);
+    expect(req).toMatchObject({ phase: "requested", meta: { accountId: ACCT, hasMedia: false, retry: false } });
+    expect(del.opId).toBe(req.opId);
+    expect(del).toMatchObject({ phase: "delivered", meta: { accountId: ACCT, hasMedia: false } });
+    expect(del.meta).toEqual(expect.objectContaining({
+      uploadWaitMs: expect.any(Number), postMs: expect.any(Number), totalMs: expect.any(Number),
+    }));
+  });
+
+  it("measures the upload wait before the POST", async () => {
+    const now = 1_000_000;
+    const clock = vi.spyOn(Date, "now").mockReturnValue(now);
+    try {
+      let land!: (m: VaultMedia[]) => void;
+      const done = new Promise<VaultMedia[]>((r) => { land = r; });
+      const file = new File(["x"], "a.jpg", { type: "image/jpeg" });
+      const result = render();
+      await act(async () => {
+        await result.current.send({ text: "pic", uploads: [{ file, previewUrl: null, done, cancel: () => {} }] });
+      });
+      clock.mockReturnValue(now + 4_000);
+      await act(async () => { land([{ id: 5, type: "photo", files: null }]); await done; });
+      await act(async () => { await Promise.resolve(); });
+      const del = sendEvents().find((e) => e.phase === "delivered")!;
+      expect(del.meta).toMatchObject({ hasMedia: true, uploadWaitMs: 4_000, postMs: 0, totalMs: 4_000 });
+    } finally {
+      clock.mockRestore();
+    }
+  });
+
+  it.each([
+    ["rejected", () => new RelayError(400, { detail: { message: "no" } }), false, { outcome: "rejected", status: 400 }],
+    ["updating", () => new RelayError(502, "Bad Gateway"), true, { outcome: "updating", status: 502 }],
+    ["transport", () => new TypeError("Failed to fetch"), false, { outcome: "transport" }],
+  ])("a %s failure logs error with outcome", async (_l, err, gateway, want) => {
+    if (gateway) vi.mocked(isGatewayDown).mockReturnValueOnce(true);
+    vi.mocked(relay.post).mockRejectedValueOnce(err());
+    const result = render();
+    await act(async () => { await result.current.send({ text: "x" }); });
+    const errEv = sendEvents().find((e) => e.phase === "error")!;
+    expect(errEv.meta).toMatchObject(want);
+    if (!("status" in want)) expect(errEv.meta).not.toHaveProperty("status");
+  });
+
+  it("a failed upload logs upload_failed with no POST timing", async () => {
+    const file = new File(["x"], "a.jpg", { type: "image/jpeg" });
+    const result = render();
+    await act(async () => {
+      const s = (await result.current.send({
+        text: "pic", uploads: [{ file, previewUrl: null, done: Promise.reject(new Error("boom")), cancel: () => {} }],
+      }))!;
+      await s.settled;
+    });
+    expect(sendEvents().map((e) => e.phase)).toEqual(["requested", "error"]);
+    expect(sendEvents()[1].meta).toMatchObject({ outcome: "upload_failed", postMs: null });
+  });
+
+  it("a send cancelled during upload logs cancelled", async () => {
+    let land!: (m: VaultMedia[]) => void;
+    const done = new Promise<VaultMedia[]>((r) => { land = r; });
+    const file = new File(["x"], "a.jpg", { type: "image/jpeg" });
+    const result = render();
+    let tempId = 0;
+    await act(async () => {
+      tempId = (await result.current.send({ text: "pic", uploads: [{ file, previewUrl: null, done, cancel: () => {} }] }))!.tempId;
+    });
+    act(() => { result.current.cancelOptimistic(tempId); });
+    await act(async () => { land([{ id: 5, type: "photo", files: null }]); await done; });
+    await act(async () => { await Promise.resolve(); });
+    expect(sendEvents()[1]).toMatchObject({ phase: "error", meta: { outcome: "cancelled" } });
+  });
+
+  it("Retry is a new telemetry attempt but keeps the send X-Op-Id", async () => {
+    const result = render();
+    vi.mocked(relay.post).mockRejectedValueOnce(new RelayError(400, { detail: { message: "no" } }));
+    let tempId = 0;
+    await act(async () => { tempId = (await result.current.send({ text: "again" }))!.tempId; });
+    await act(async () => { await result.current.retry(tempId); });
+    const ev = sendEvents();
+    expect(ev.map((e) => e.phase)).toEqual(["requested", "error", "requested", "delivered"]);
+    expect(ev[2].opId).not.toBe(ev[0].opId);
+    expect(ev[3].opId).toBe(ev[2].opId);
+    expect(ev[2].meta).toMatchObject({ retry: true });
+    const ops = vi.mocked(relay.post).mock.calls.map(([, , ctx]) => ctx?.opId);
+    expect(ops[1]).toBe(ops[0]);
+  });
 });

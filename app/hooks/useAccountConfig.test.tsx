@@ -30,4 +30,17 @@ describe("useSaveAccountConfig", () => {
     await result.current.mutateAsync(CONFIG);
     expect(relayPut.mock.calls[0]).toEqual(["/admin/account-config", { account_id: "acc1", config: sent }, { cellAccountId: "acc1" }]);
   });
+
+  it("a Save marks this account's fans stale so script_name re-resolves", async () => {
+    relayPut.mockResolvedValue({ account_id: "acc1", config: CONFIG });
+    const qc = new QueryClient();
+    qc.setQueryData(["fan", "acc1", 7], { id: 7 });
+    qc.setQueryData(["fan", "acc2", 7], { id: 7 });
+    const { result } = renderHook(() => useSaveAccountConfig("acc1"), {
+      wrapper: ({ children }: { children: ReactNode }) => createElement(QueryClientProvider, { client: qc }, children),
+    });
+    await result.current.mutateAsync(CONFIG);
+    expect(qc.getQueryState(["fan", "acc1", 7])?.isInvalidated).toBe(true);
+    expect(qc.getQueryState(["fan", "acc2", 7])?.isInvalidated).toBe(false);
+  });
 });

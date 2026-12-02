@@ -68,6 +68,7 @@ export default function MessageRowGeneric({ row }: Props) {
           url={row.fan.avatar_url}
           accountId={row.account_id}
           alt={row.fan.username ?? "fan"}
+          fanId={row.fan_id}
         />
 
         <div className="flex-1 min-w-0">

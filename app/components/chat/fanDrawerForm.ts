@@ -1,4 +1,4 @@
-export type FormField = "nick" | "notes" | "tags";
+export type FormField = "nick" | "notes" | "tags" | "bot";
 type Values = Record<FormField, string>;
 
 export interface FanDrawerForm extends Values {
@@ -7,14 +7,14 @@ export interface FanDrawerForm extends Values {
 }
 
 export type Action =
-  | { type: "adopt"; nick: string; notes: string; tags: string }
+  | { type: "adopt"; nick: string; notes: string; tags: string; bot?: string }
   | { type: "edit"; field: FormField; value: string }
   | { type: "ofWriteFailed"; field: "nick" | "notes" }
   | { type: "clearError" };
 
 export const INITIAL_FORM: FanDrawerForm = {
-  nick: "", notes: "", tags: "",
-  applied: { nick: "", notes: "", tags: "" },
+  nick: "", notes: "", tags: "", bot: "",
+  applied: { nick: "", notes: "", tags: "", bot: "" },
   ofWriteError: null,
 };
 
@@ -27,14 +27,16 @@ export function fanDrawerFormReducer(state: FanDrawerForm, action: Action): FanD
   switch (action.type) {
     case "adopt": {
       const prev = state.applied;
-      const fresh: Values = { nick: action.nick, notes: action.notes, tags: action.tags };
+      const fresh: Values = { nick: action.nick, notes: action.notes, tags: action.tags, bot: action.bot ?? "" };
       // Only untouched fields adopt the fresh value: a late OF read must not clobber an in-progress edit.
       const next: Values = {
         nick: state.nick === prev.nick ? fresh.nick : state.nick,
         notes: state.notes === prev.notes ? fresh.notes : state.notes,
         tags: state.tags === prev.tags ? fresh.tags : state.tags,
+        bot: state.bot === prev.bot ? fresh.bot : state.bot,
       };
-      const same = (a: Values, b: Values) => a.nick === b.nick && a.notes === b.notes && a.tags === b.tags;
+      const same = (a: Values, b: Values) =>
+        a.nick === b.nick && a.notes === b.notes && a.tags === b.tags && a.bot === b.bot;
       if (same(next, state) && same(fresh, prev)) return state;
       return { ...state, ...next, applied: fresh };
     }
@@ -75,6 +77,20 @@ export function nickPatch(nick: string, saved: string): { custom_nickname: strin
   const next = nick.trim();
   if (next === saved.trim()) return null;
   return { custom_nickname: next || null };
+}
+
+export function botPatch(bot: string, saved: string): { nickname_for_bot: string | null } | null {
+  const next = bot.trim();
+  if (next === saved.trim()) return null;
+  return { nickname_for_bot: next || null };
+}
+
+export function ofNickFromBot(
+  bot: string | null | undefined, nickBefore: string, savedNick: string | null | undefined, platform: string | null,
+): string | null {
+  const name = (bot ?? "").trim();
+  if (!name || platform !== "onlyfans" || nickBefore.trim()) return null;
+  return savedNick === name ? name : null;
 }
 
 export function notesPatch(notes: string, saved: string): { notes: string | null } | null {

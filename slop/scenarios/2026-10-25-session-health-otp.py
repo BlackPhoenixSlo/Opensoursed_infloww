@@ -219,7 +219,7 @@ async def run(ctx) -> None:
         burst = READS if aid == race else READS // 2
         await asyncio.sleep(0 if k < burst else 1.5 * (k - burst + 1) / (READS - burst))
         r = await readers_http[owner_of[aid]].get(f"/api/of/v2/chats?limit=10&offset={10 * k}&refresh=1",
-                                                   headers={"X-Account-Id": aid})
+                                                   headers={"X-Account-Id": aid, "X-List-Intent": "explicit"})
         detail = r.json().get("detail") if r.headers.get("content-type", "").startswith("application/json") else None
         reads.append({"account": aid, "status": r.status_code,
                       "upstream": detail.get("upstream_status") if isinstance(detail, dict) else None})

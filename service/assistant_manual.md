@@ -1716,7 +1716,8 @@ creates the daily rule the first time.
 
 **Key knobs:** `limit` 200 fans per run, highest spend first · `model` ·
 `force_ids` profile these now ignoring every gate · `refill_ids` narrow the pass
-with gates on.
+with gates on · `lazy_profiling` (off; the page's **Lazy profiling** checkbox)
+profiles less to save AI credits.
 
 **Prerequisites:** an AI key; chat history already in the system (it reads that
 from our own database, never from OnlyFans); daily AI cap headroom. Note: after
@@ -1729,6 +1730,12 @@ still has the one it wrote last, so a note typed in the drawer is kept.
 - A fan is never profiled until he has sent **8 new messages** since his last
   profile. Raising the limit or the cadence will not profile a quiet fan — only
   `force_ids` will.
+- **Lazy profiling** (off by default) replaces the refresh rule below: a free
+  fan is profiled once, only after his messages span 2 different days; a paying
+  fan is profiled until we know his name (at most 3 tries a month), then at most
+  once a week and only after 50+ new messages. Fans still need 8 new messages.
+  Get to know fans' end-of-chat profiles follow it too; "Also run on old fans"
+  ignores it.
 - OnlyFans keeps notes for subscribers only, so a fan who is not subscribed
   gets the nickname but no Fan notes.
 - Refresh frequency is set by his spending, not your cadence: every 2 days for

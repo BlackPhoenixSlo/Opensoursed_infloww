@@ -25,8 +25,8 @@ def main() -> None:
     _eq(resolve_fan_name({"real_name": "Alex"}), "Alex", "real_name_wins")
     _eq(resolve_fan_name({"generated_nickname": "Sexy John/City"}), "John",
         "generated_label_parsed")
-    _eq(resolve_fan_name({"of_display_name": "garrett baydala"}), "garrett baydala",
-        "display_chain_raw")
+    _eq(resolve_fan_name({"of_display_name": "garrett baydala"}), "garrett",
+        "display_chain_first_word")
 
     _eq(resolve_fan_name({"generated_nickname": "Kentucky,USA/Musician"}), "",
         "location_label_is_not_a_name")
@@ -34,7 +34,7 @@ def main() -> None:
         "city_country_label_is_not_a_name")
     _eq(resolve_fan_name({"generated_nickname": "USA/Free",
                           "of_display_name": "Foxy's Hubby Jeremiah"}),
-        "Foxy's Hubby Jeremiah", "display_name_beats_country_label")
+        "Foxy's", "display_name_beats_country_label")
     _eq(resolve_fan_name({"custom_nickname": "John/Orange City,USA/Horny-Fan"}), "John",
         "custom_nickname_fallback")
     _eq(resolve_fan_name({"of_username": "", "of_display_name": "", "real_name": "",
@@ -66,7 +66,7 @@ def main() -> None:
     _eq(resolve_fan_name({"of_display_name": "Fan_g22",
                           "custom_nickname": "Daryl/Kelowna,Canada/44"}), "Daryl",
         "handle_falls_through_to_nickname")
-    _eq(resolve_fan_name({"of_display_name": "garrett baydala"}), "garrett baydala",
+    _eq(resolve_fan_name({"of_display_name": "garrett baydala"}), "garrett",
         "plain_display_name_still_kept")
 
     _eq(resolve_fan_name({"custom_nickname": "Tyren", "of_display_name": "Fan_e"}),
@@ -74,8 +74,10 @@ def main() -> None:
     _eq(resolve_fan_name({"custom_nickname": "Garrett/Delta,Canada/30",
                           "generated_nickname": "Kyle/Delta,Canada/30"}), "Garrett",
         "curated_beats_ai_label")
-    _eq(resolve_fan_name({"real_name": "Mike", "custom_nickname": "Garrett"}), "Mike",
-        "confirmed_real_name_still_wins")
+    _eq(resolve_fan_name({"real_name": "Mike", "custom_nickname": "Garrett"}), "Garrett",
+        "hand_typed_nickname_beats_real_name")
+    _eq(resolve_fan_name({"real_name": "Mike", "custom_nickname": "Garrett/Delta,Canada/30"}),
+        "Mike", "real_name_beats_structured_nickname")
 
     # OF stores name fields HTML-escaped; stripping the entity to letters invents names (Chrisamp).
     _eq(name_token("Chris&amp;Char"), "Chris", "html_entity_and_ampersand")

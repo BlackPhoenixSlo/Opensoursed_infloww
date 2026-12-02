@@ -3804,6 +3804,26 @@ def of_user_videos(user_id: str, limit: int = Query(10, ge=1, le=50), offset: in
 
 
 
+ONLINE_IDS_CAP = 300
+ONLINE_IDS_TTL_S = 50.0
+
+
+@app.get("/api/of/v2/subscribers/online-ids")
+async def of_subscribers_online_ids():
+    """Ids (as text) of fans online now, for the avatar dots. OF sorts by last
+    activity, so the first `ONLINE_IDS_CAP` are the freshest; `capped` = more exist."""
+    aid = _current_aid()
+
+    async def _fetch() -> dict[str, Any]:
+        rows = await relay_coalesce.coalesce(("online_ids", aid), lambda: asyncio.to_thread(
+            _proxy, lambda: _get_client().iter_online_subscribers(max_fans=ONLINE_IDS_CAP + 1)))
+        ids = [str(f["id"]) for f in rows if f.get("id") is not None]
+        return {"ids": ids[:ONLINE_IDS_CAP], "capped": len(ids) > ONLINE_IDS_CAP}
+
+    return await relay_cache.get_or_fetch(
+        "online_ids", aid, (), ttl_seconds=ONLINE_IDS_TTL_S, fetcher=_fetch)
+
+
 @app.get("/api/of/v2/subscribers")
 def of_subscribers(
     type: str = Query("active", pattern="^(active|expired|all|attention|muted|recent)$"),

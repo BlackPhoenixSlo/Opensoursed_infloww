@@ -13,7 +13,7 @@ from datetime import datetime, timedelta  # noqa: E402
 import messages as messages_api  # noqa: E402
 import saved_replies_api  # noqa: E402
 from db.engine import get_session  # noqa: E402
-from db.models import Account, Message, SavedReply, VaultItem  # noqa: E402
+from db.models import Account, Employee, MassRun, Message, SavedReply, VaultItem  # noqa: E402
 
 AID = "acct-script-guard"
 OTHER = "acct-script-guard-other"
@@ -68,6 +68,30 @@ async def case_attribution_carries_our_unsends():
     assert gone["unsent_at"] is not None and gone["unsent_reason"] == "manual:chat", gone
     assert gone["created_at"] is not None, gone
     assert kept["unsent_at"] is None and kept["unsent_reason"] is None, kept
+
+
+async def case_attribution_names_untagged_blast_copies():
+    await _seed_account()
+    now = datetime.utcnow()
+    async with get_session() as s:
+        emp = Employee(display_name="mia")
+        s.add(emp)
+        await s.flush()
+        s.add(MassRun(id=8801, account_id=AID, queue_id=51420277677, automation_kind="online_blast",
+                      started_at=now))
+        s.add(MassRun(id=8802, account_id=AID, queue_id=51420277678, started_by_employee_id=emp.id,
+                      started_at=now))
+        rows = [(8001, '{"queueId": 51420277677}', None), (8002, '{"queueId": 51420277678}', None),
+                (8003, '{"queueId": 99}', None), (8004, '{"queueId": 51420277677}', emp.id)]
+        for mid, raw, by in rows:
+            s.add(Message(account_id=AID, fan_id=FAN, message_id=mid, direction="out", body="hey",
+                          raw_json=raw, sent_by_employee_id=by, created_at=now))
+
+    got = (await messages_api.list_message_attribution(AID, FAN, since_id=None, limit=200))["by_msg_id"]
+    assert got["8001"]["automation_kind"] == "online_blast" and got["8001"]["display_name"] is None, got["8001"]
+    assert got["8002"]["automation_kind"] == "send_mass_message" and got["8002"]["display_name"] == "mia", got["8002"]
+    assert got["8003"]["automation_kind"] is None and got["8003"]["display_name"] is None, got["8003"]
+    assert got["8004"]["automation_kind"] is None and got["8004"]["display_name"] == "mia", got["8004"]
 
 
 _harness.run()

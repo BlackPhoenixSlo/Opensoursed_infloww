@@ -160,7 +160,7 @@ async def case_max_welcomes_caps_the_batch():
         assert res["status"] == "ok", res
         assert res["new_subscribers"] == 3 and res["batch_capped"] is True, res
         assert res["welcomes_sent"] == 2 and res["errors"] == 0, res
-        want = (await _expected_burst(cfg, "Quinn")) + (await _expected_burst(cfg, "rex"))
+        want = (await _expected_burst(cfg, "Quinn")) + (await _expected_burst(cfg, "babe"))
         assert [t for _, t, _ in fake.sent] == want, fake.sent
         ws, msgs = await _rows(aid)
         assert ws == [71, 72], ws
@@ -168,7 +168,7 @@ async def case_max_welcomes_caps_the_batch():
         fake.sent.clear()
         res2 = await run_once(aid, "send_welcome", payload=pay)
     assert res2["welcomes_sent"] == 1 and res2["new_subscribers"] == 1, res2
-    assert fake.sent[0][1] == wc._local_greeting("cutie"), fake.sent
+    assert fake.sent[0][1] == wc._local_greeting("babe"), fake.sent
     assert (await _rows(aid))[0] == [71, 72, 73]
 
 

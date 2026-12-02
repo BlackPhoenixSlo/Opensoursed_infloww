@@ -45,7 +45,7 @@ RUN if [ -n "$NEXT_PUBLIC_BRAND_NAME" ]; then \
       grep -rlZ --include='*.html' Inflowwww public/of-mirror | xargs -0 -r node -e \
         'const fs = require("fs"); for (const f of process.argv.slice(1)) fs.writeFileSync(f, fs.readFileSync(f, "utf8").replaceAll("Inflowwww", process.env.NEXT_PUBLIC_BRAND_NAME))'; \
     fi
-RUN pnpm build
+RUN NODE_OPTIONS=--max-old-space-size=4096 pnpm build
 
 FROM node:20-bookworm-slim AS runner
 WORKDIR /app

@@ -1,16 +1,40 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { relay } from "@/lib/relay";
-import { isUploadable, toAttachments, uploadDeadlineMs, uploadErrorText, uploadToVault } from "./useComposerUploads";
+import { isUploadable, toAttachments, UPLOAD_ACCEPT, uploadDeadlineMs, uploadErrorText, uploadKind, uploadToVault } from "./useComposerUploads";
 
 const file = (name: string, type: string) => new File(["x"], name, { type });
 
 describe("useComposerUploads helpers", () => {
-  it("takes images and videos only", () => {
-    expect(isUploadable(file("a.png", "image/png"))).toBe(true);
-    expect(isUploadable(file("a.mp4", "video/mp4"))).toBe(true);
-    expect(isUploadable(file("a.txt", "text/plain"))).toBe(false);
-    expect(isUploadable(file("a", ""))).toBe(false);
+  it.each([
+    ["image/png", "photo"],
+    ["image/jpeg", "photo"],
+    ["image/gif", "gif"],
+    ["video/mp4", "video"],
+    ["video/quicktime", "video"],
+    ["audio/mpeg", "audio"],
+    ["audio/mp4", "audio"],
+    ["audio/webm;codecs=opus", "audio"],
+    ["audio/wav", "audio"],
+    ["text/plain", null],
+    ["application/pdf", null],
+    ["", null],
+  ])("%s → %s", (mime, kind) => {
+    expect(uploadKind(mime)).toBe(kind);
+    expect(isUploadable(file("f", mime))).toBe(kind != null);
+  });
+
+  it("the picker offers images, videos and audio", () => {
+    expect(UPLOAD_ACCEPT.split(",")).toEqual(["image/*", "video/*", "audio/*"]);
+  });
+
+  it.each([
+    ["a.mp3", "audio/mpeg", "audio"],
+    ["a.gif", "image/gif", "gif"],
+    ["a.jpg", "image/jpeg", "photo"],
+  ])("a fresh %s upload claims as %s", (name, mime, type) => {
+    const [m] = toAttachments({ ready: true, deduped: false, vault_id: null, send_with: [{ a: 1 }] }, file(name, mime), null);
+    expect(m.type).toBe(type);
   });
 
   it("maps vault ids to attachments with the vault's files and claims to claim attachments", () => {
@@ -89,6 +113,24 @@ describe("uploadToVault", () => {
     expect(signals[1]?.aborted).toBe(false);
 
     await vi.advanceTimersByTimeAsync(uploadDeadlineMs(1));
+  });
+
+  it("sends mp3 as is and re-encodes OF-refused audio (m4a) to WAV before upload", async () => {
+    const sent: File[] = [];
+    vi.spyOn(relay, "uploadFile").mockImplementation((...args: unknown[]) => {
+      sent.push(args[1] as File);
+      return Promise.resolve({ ready: true, deduped: false, vault_id: null, send_with: [{ a: 1 }] });
+    });
+    vi.stubGlobal("OfflineAudioContext", class {
+      decodeAudioData() {
+        return Promise.resolve({ numberOfChannels: 1, length: 2, sampleRate: 16000, getChannelData: () => new Float32Array(2) });
+      }
+    });
+    await uploadToVault("acct-audio", file("v.mp3", "audio/mpeg"), null);
+    const [m] = await uploadToVault("acct-audio", file("v.m4a", "audio/mp4"), null);
+    vi.unstubAllGlobals();
+    expect(sent.map((f) => [f.name, f.type])).toEqual([["v.mp3", "audio/mpeg"], ["v.wav", "audio/wav"]]);
+    expect(m.type).toBe("audio");
   });
 
   it("allows a big file longer: two minutes plus 50 KB a second", () => {

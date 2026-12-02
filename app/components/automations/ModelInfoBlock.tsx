@@ -1,12 +1,12 @@
 "use client";
 
 
-import { useReducer, type ReactNode } from "react";
+import { useReducer, useState, type ReactNode } from "react";
 
 import { FormBlock } from "@/components/automations/automationPage";
 import { Skeleton } from "@/components/ui/Skeleton";
 import { ifConfirm } from "@/components/ui/ifConfirm";
-import { IfButton, IfTextArea, SaveRow, saveVerdict } from "@/components/ui/infloww";
+import { IfButton, IfInput, IfTextArea, SaveRow, saveVerdict } from "@/components/ui/infloww";
 import { useAccountConfig, useAccountConfigBusy, useSaveAccountConfig, type AccountConfigResp } from "@/hooks/useAccountConfig";
 import { relay } from "@/lib/relay";
 
@@ -34,7 +34,10 @@ export function ModelInfoBlock({ accountId, draftFromImages = false, saveNote }:
   const cfgQ = useAccountConfig(accountId);
   return (
     <FormBlock title="Model info">
-      {cfgQ.data ? <ModelInfoForm accountId={accountId} resp={cfgQ.data} draftFromImages={draftFromImages} saveNote={saveNote} /> : cfgQ.isLoading ? <FormSkeleton /> : (
+      {cfgQ.data ? <>
+        <ModelInfoForm accountId={accountId} resp={cfgQ.data} draftFromImages={draftFromImages} saveNote={saveNote} />
+        <DefaultFanName accountId={accountId} resp={cfgQ.data} />
+      </> : cfgQ.isLoading ? <FormSkeleton /> : (
         <p className="text-[14px] text-err">{(cfgQ.error as Error)?.message || "Could not load Model info."}</p>
       )}
     </FormBlock>
@@ -113,5 +116,36 @@ function ModelInfoForm({ accountId, resp, draftFromImages, saveNote }: {
         </ul>
       )}
     </>
+  );
+}
+
+function DefaultFanName({ accountId, resp }: { accountId: string; resp: AccountConfigResp }) {
+  const saveM = useSaveAccountConfig(accountId);
+  const busy = useAccountConfigBusy(accountId);
+  const saved = resp.config.default_fan_name ?? "";
+  const [value, setValue] = useState(saved);
+  return (
+    <div className="space-y-2">
+      <label htmlFor={`${accountId}-default-fan-name`} className="block text-[14px]">Default fan name</label>
+      <p className="text-[12px] text-muted">Used by the AI and {"{name}"} when a fan has no name.</p>
+      <IfInput
+        id={`${accountId}-default-fan-name`}
+        data-testid="default-fan-name"
+        value={value}
+        placeholder={resp.fan_address_default ?? ""}
+        maxLength={40}
+        onChange={(e) => {
+          if (saveM.isSuccess || saveM.isError) saveM.reset();
+          setValue(e.target.value);
+        }}
+        className="w-full max-w-[260px]"
+      />
+      <SaveRow
+        save={saveVerdict(saveM, value.trim() === saved)}
+        label="Save default fan name"
+        disabled={busy}
+        onSave={() => saveM.mutate({ ...resp.config, default_fan_name: value.trim() || null })}
+      />
+    </div>
   );
 }

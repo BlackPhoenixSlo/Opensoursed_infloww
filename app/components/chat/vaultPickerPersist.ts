@@ -31,7 +31,7 @@ export function loadFanState(accountId: string | null, fanId: FanId | null): Pic
         ? parsed.listId : null,
       sort: parsed.sort === "oldest" || isStatsSort(parsed.sort) ? parsed.sort : "newest",
       type:
-        parsed.type === "photo" || parsed.type === "video" || parsed.type === "gif"
+        parsed.type === "photo" || parsed.type === "video" || parsed.type === "gif" || parsed.type === "audio"
           ? parsed.type
           : "all",
     };

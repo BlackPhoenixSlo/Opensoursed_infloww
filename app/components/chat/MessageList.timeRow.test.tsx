@@ -40,6 +40,26 @@ describe("MessageList time row and empty conversation", () => {
     expect(bubbleBox(container, 40).contains(row)).toBe(false);
   });
 
+  it("a sent message the relay knows but nobody in the app sent reads 'Sent by unknown'; a blast copy names its mass kind", () => {
+    const createdAt = "2026-06-04T12:34:00.000Z";
+    const none = { employee_id: null, display_name: null, automation_kind: null, sender_name: "", color: null };
+    const { container, getByText } = renderWithProviders(
+      <MessageList {...baseProps} ownerUserId={555}
+                   attribution={{ "70": none, "72": { ...none, automation_kind: "online_blast" } }}
+                   messages={[
+                     msg({ id: 70, text: "outside", fromUser: { id: 555 }, createdAt }),
+                     msg({ id: 71, text: "fan", fromUser: { id: 42 }, createdAt }),
+                     msg({ id: 72, text: "blast", fromUser: { id: 555 }, createdAt }),
+                     msg({ id: 73, text: "fan", fromUser: { id: 42 }, createdAt }),
+                     msg({ id: 74, text: "not ingested", fromUser: { id: 555 }, createdAt }),
+                   ]} />,
+    );
+    expect(getByText("Sent by unknown").getAttribute("title")).toMatch(/^No teammate/);
+    expect(timeRow(container, 70)!.textContent).toContain("Sent by unknown");
+    expect(timeRow(container, 72)!.textContent).toContain("Sent by Online blast");
+    expect(timeRow(container, 74)!.textContent).not.toContain("Sent by");
+  });
+
   it("an empty conversation shows 'No messages yet'", () => {
     const { getByText } = renderWithProviders(
       <MessageList {...baseProps} messages={[]} ownerUserId={555} />,

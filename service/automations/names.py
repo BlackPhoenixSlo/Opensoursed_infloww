@@ -2,8 +2,9 @@ from __future__ import annotations
 
 import html
 import re
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping
 
+from automations import _voice
 from db.models import Fan
 
 
@@ -72,13 +73,19 @@ def is_place_word(s: str | None) -> bool:
     return bool(t) and t in _PLACE_WORDS
 
 
+_NOT_NAMES = frozenset("""
+baby babe bae daddy papi papa honey hun okay ok yes no yo hey hi hello user guest anon anonymous
+king queen boss bro bruh dude buddy stranger fan subscriber
+""".split())
+
+
 def is_greetable_name(s: str | None, *, here: Iterable[str] = ()) -> bool:
     t = " ".join(str(s or "").lower().split())
     if not t or not any(ch.isalpha() for ch in t):
         return False
     if any(ch.isdigit() or ch == "_" for ch in t):
         return False
-    if is_place_word(t):
+    if is_place_word(t) or t in _NOT_NAMES:
         return False
     return t not in {" ".join(str(p or "").lower().split()) for p in here if p}
 
@@ -94,64 +101,86 @@ def name_token(s: str | None, *, last: bool = False) -> str:
     words = [w for w in words if w]
     if not words:
         return ""
-    raw = words[-1] if last else words[0]
-    if not raw[:1].isupper():
+    w = clean_name(re.sub(r"\d+$", "", words[-1] if last else words[0]))
+    if not w[:1].isupper():
         return ""
     # A shouted token is a country code from the location slot, never a first name.
-    if raw.isupper() and len(raw) <= 4:
-        return ""
-    w = "".join(ch for ch in raw if ch.isalpha())
-    if len(w) < 2:
+    if w.isupper() and len(w) <= 4:
         return ""
     if is_place_word(w) or is_place_word(seg):
         return ""
     return w
 
 
+_TITLE_WORDS = frozenset("mr mrs ms miss mister dr sir the big lil little vip el la".split())
+_INNER_OK = "-'’"
+
+
+def clean_name(s: str | None) -> str:
+    t = html.unescape(str(s or ""))
+    start = next((i for i, ch in enumerate(t) if ch.isalnum()), None)
+    if start is None:
+        return ""
+    words = [w for w in re.split(r"[\s();&]+", t[start:]) if w]
+    if not words:
+        return ""
+    w = words[0]
+    while w and not (w[-1].isalnum() or w[-1] == "_"):
+        w = w[:-1]
+    if not 2 <= len(w) <= 20:
+        return ""
+    if any(not (ch.isalpha() or ch in _INNER_OK) for ch in w):
+        return ""
+    if w.lower() in _TITLE_WORDS:
+        return ""
+    return w
+
+
 def resolve_fan_name(f) -> str:
-    """Single source of truth for 'what real first name do we greet this fan by'.
+    """The name the bot and `{name}` greet this fan by; '' when nothing usable (callers fall back
+    to `fan_address`). `f` is a Fan row or a dict of the same fields.
 
-    Why this exists: OF *message* payloads carry only `fromUser:{id}` — no name — so
-    `of_username`/`of_display_name` are empty for ~80% of fans, and the WS pump used
-    to clobber them to NULL on every message. The team-curated `custom_nickname`
-    ('John/City/Tag') is then the most reliable name signal we hold, but the senders
-    never consulted it and emitted a literal 'Babe'.
+    Order: `nickname_for_bot` exactly as typed → hand-typed `custom_nickname` → real_name →
+    structured `custom_nickname` → generated_nickname → of_display_name; each below the bot field
+    cut to one clean word (`clean_name`) that must pass `is_greetable_name`.
 
-    Precedence: real_name → custom_nickname → generated_nickname → of_display_name.
-    CURATED BEATS RAW: `custom_nickname` is the CRM label the whole UI shows, so it
-    outranks OF's own display name — on 154 prod fans the chat greeted "hey
-    surferdude" / "hey Gym Guy" while the team had typed 'Marcus' / 'Dave', and
-    send_welcome had always ordered it this way. Note the column is NOT purely
-    hand-typed: `push_nick_and_notes` mirrors `build_structured_nickname` back into
-    it, so ~1.6k of 2k prod values are our own structured push. That is why it sits
-    ABOVE generated_nickname rather than below — measured, the two orders disagree on
-    exactly ONE fan in 8,550, so the mirror never robs the AI label of a better name.
-    `of_username` is deliberately excluded — handles like 'u123' / 'alexnielsen'
-    aren't greetable names. Returns '' when we truly have nothing; callers keep their
-    own soft 'babe' fallback.
-
-    BOTH nickname columns hold a STRUCTURED LABEL, not a name: gen_info builds
-    `Name/City,Country/Age/Job/Tag` and, when it can't find a usable name, blanks the
-    first slot — `_clean_nickname` then drops the empty slot so the LOCATION slides
-    into first position ('Vancouver,Canada/39', 'USA/Free'). generated_nickname used
-    to be returned verbatim, so those labels reached the chat engines as the fan's
-    name and she greeted people with "hey Kentucky,USA u still there?". Both now go
-    through `name_token`, which keeps a real name slot and rejects a location one.
-
-    `f` may be a Fan ORM row or a dict of the same fields."""
+    A `custom_nickname` with `/` or `,` is our own `build_structured_nickname` push mirrored back
+    (`Name/City,Country/Age/Job`, older `City,Country`), so only `name_token` reads it; without
+    them a chatter typed it and it outranks real_name. A display name with a digit, `_` or `@` is
+    a handle. `of_username` is never used."""
     def _g(attr: str) -> str:
         if f is None:
             return ""
         raw = f.get(attr) if isinstance(f, dict) else getattr(f, attr, "")
-        # OF returns these fields HTML-escaped and the greeting uses them verbatim
         return html.unescape(str(raw or "")).strip()
 
+    raw_bot = None if f is None else (f.get("nickname_for_bot") if isinstance(f, dict)
+                                      else getattr(f, "nickname_for_bot", None))
+    bot = str(raw_bot or "").strip()
+    if bot:
+        return bot
     here = (_g("home_country"), _g("home_city"))
-    candidates = (_g("real_name"),
-                  name_token(_g("custom_nickname")),
+    custom = _g("custom_nickname")
+    structured = "/" in custom or "," in custom
+    head = custom.split()[0] if custom else ""
+    typed = "" if structured else clean_name(custom) or clean_name(re.sub(r"\d+$", "", head))
+    display = _g("of_display_name")
+    candidates = (typed,
+                  _g("real_name"),
+                  name_token(custom) if structured else "",
                   name_token(_g("generated_nickname"), last=True),
-                  _g("of_display_name"))
-    return next((n for n in candidates if is_greetable_name(n, here=here)), "")
+                  "" if re.search(r"[\d_@]", display) else display)
+    return next((n for n in map(clean_name, candidates) if is_greetable_name(n, here=here)), "")
+
+
+# Never counts as a known name (no CALL_HIM / durable): it is the stranger address.
+def fan_address(cfg) -> str:
+    def _g(attr: str):
+        if cfg is None:
+            return None
+        return cfg.get(attr) if isinstance(cfg, Mapping) else getattr(cfg, attr, None)
+
+    return str(_g("default_fan_name") or "").strip() or _voice.blocks(_g("voice")).fan_address
 
 
 _NICK_MAX = 70
@@ -163,11 +192,9 @@ def build_structured_nickname(f: Fan) -> str:
     age = (f.his_age or "").strip()
     country = (f.home_country or "").strip()
     city = (f.home_city or "").strip()
-    # custom_nickname is mirrored back every tick: take only its name slot or loc/age/job re-append and grow to the cap.
-    name = next((n for n in ((getattr(f, "real_name", None) or "").strip(),
-                             name_token(getattr(f, "custom_nickname", None)),
-                             (getattr(f, "of_display_name", None) or "").strip())
-                 if is_greetable_name(n, here=(country, city))), "")
+    # nickname_for_bot stays bot-only; generated_nickname is this label's own previous output
+    name = resolve_fan_name({k: getattr(f, k, None) for k in
+                             ("custom_nickname", "real_name", "of_display_name", "home_country", "home_city")})
     job = (f.occupation or "").strip()
     loc = ",".join(p for p in (city, country) if p)
     parts = [p for p in (name, loc, age, job) if p]

@@ -25,10 +25,11 @@ import { makeTestQueryClient, renderWithProviders } from "@/test-utils";
 
 const relayGet = relay.get as unknown as Mock;
 const relayPost = relay.post as unknown as Mock;
+const relayPatch = relay.patch as unknown as Mock;
 
-const rule = (is_enabled: boolean, last_run: unknown = null) => ({
+const rule = (is_enabled: boolean, last_run: unknown = null, payload: Record<string, unknown> = {}) => ({
   id: 7, account_id: "acc-a", name: "Generate fan profiles", kind: "gen_info", is_enabled,
-  every_seconds: 86400, trigger: { every_seconds: 86400 }, payload: {},
+  every_seconds: 86400, trigger: { every_seconds: 86400 }, payload,
   quiet_hours: null, created_at: null, last_run, next_due_at: null, has_pending_job: false,
 });
 
@@ -38,6 +39,8 @@ beforeEach(() => {
   relayGet.mockReset();
   relayPost.mockReset();
   relayPost.mockResolvedValue({ action: "created", enqueued_job_id: 42 });
+  relayPatch.mockReset();
+  relayPatch.mockResolvedValue({});
 });
 afterEach(() => {
   cleanup();
@@ -52,6 +55,7 @@ const mount = (rules: unknown[] | Promise<never>) => {
   renderWithProviders(<GenInfoPage />, client);
 };
 const theSwitch = () => within(screen.getByRole("banner")).getByRole("switch", { name: "Gen-Info" }) as HTMLButtonElement;
+const lazyBox = () => screen.getByRole("checkbox", { name: "Lazy profiling (saves AI credits)" }) as HTMLInputElement;
 const callsTo = (path: string) => relayPost.mock.calls.filter((c) => String(c[0]) === path);
 
 describe("Gen-Info page", () => {
@@ -84,6 +88,32 @@ describe("Gen-Info page", () => {
     await screen.findByText(/Every day, reads your fans/);
     expect(theSwitch().disabled).toBe(true);
     expect(relayPost).not.toHaveBeenCalled();
+  });
+
+  it("Lazy profiling starts unchecked and ticking it merges into the rule's payload", async () => {
+    mount([rule(true, null, { limit: 150 })]);
+    await waitFor(() => expect(lazyBox().disabled).toBe(false));
+    expect(lazyBox().checked).toBe(false);
+    await act(async () => { fireEvent.click(lazyBox()); });
+    await waitFor(() => expect(relayPatch).toHaveBeenCalledTimes(1));
+    expect(relayPatch.mock.calls[0][0]).toBe("/admin/automation-rules/7");
+    expect(relayPatch.mock.calls[0][1]).toEqual({ payload: { limit: 150, lazy_profiling: true } });
+    expect(relayPost).not.toHaveBeenCalled();
+  });
+
+  it("Lazy profiling shows the stored flag and unticks it", async () => {
+    mount([rule(true, null, { lazy_profiling: true })]);
+    await waitFor(() => expect(lazyBox().checked).toBe(true));
+    await act(async () => { fireEvent.click(lazyBox()); });
+    await waitFor(() => expect(relayPatch).toHaveBeenCalledTimes(1));
+    expect(relayPatch.mock.calls[0][1]).toEqual({ payload: { lazy_profiling: false } });
+  });
+
+  it("Lazy profiling is disabled with a hint until a Gen-Info rule exists", async () => {
+    mount([]);
+    await screen.findByText(/Turn Gen-Info on once/);
+    expect(lazyBox().disabled).toBe(true);
+    expect(lazyBox().checked).toBe(false);
   });
 
   it("runs the old fans once: process_old_fans over the 100 most recent, pushed to OnlyFans", async () => {

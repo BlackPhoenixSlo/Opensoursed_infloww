@@ -39,6 +39,8 @@ import { errText } from "@/lib/errText";
 
 import { useDetectedFanLanguage } from "./useDetectedFanLanguage";
 import { MessageList, newestReadPointer } from "./MessageList";
+import { useFanOnline } from "./OnlineDot";
+import type { Seen } from "./isFanOnline";
 import { Composer, type ComposerApi } from "./Composer";
 import { FanDrawer } from "./FanDrawer";
 import { ChatSearch } from "./ChatSearch";
@@ -194,6 +196,7 @@ export function ChatSurface({
   const fanQ = useFan(accountId, fanId);
 
   const profile = useCachedOFUser(accountId, fanId);
+  const fanOnline = useFanOnline(accountId, fanId, chat, profile as Seen | undefined);
 
   const [isRefreshing, setIsRefreshing] = useState(false);
   const handleRefresh = useCallback(async () => {
@@ -519,6 +522,7 @@ export function ChatSurface({
         attribution={attributionMap}
         currentEmployeeName={currentEmployee?.display_name ?? null}
         fanAvatar={proxyImage(chat.withUser.avatar || profile?.avatar || null, accountId) || null}
+        fanOnline={fanOnline}
         creatorAvatar={proxyImage(meQ.data?.avatar ?? null, accountId) || null}
         translations={translations}
       />
@@ -540,6 +544,7 @@ export function ChatSurface({
         fanId={fanId}
         fanSpokeLastAt={fanSpokeLastAt}
         fanName={headerName}
+        scriptName={fanQ.data?.script_name ?? null}
         composerApiRef={composerApiRef}
         quoted={quoted}
         onClearQuoted={() => setQuoted(null)}

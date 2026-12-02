@@ -4,6 +4,7 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 
+import { FanOnlineDot } from "@/components/chat/OnlineDot";
 import { useAccountLabel } from "@/hooks/useAccounts";
 import { useChatMessages } from "@/hooks/useChatMessages";
 import { ofUserNameQuery } from "@/hooks/useOFUser";
@@ -147,18 +148,21 @@ export function GroupPane({
           className="flex items-center gap-2 flex-1 min-w-0 hover:bg-bg-elev-1/50 -mx-1 px-1 py-0.5 rounded-md transition-colors"
           title="Open full chat in new tab"
         >
-          <div className="w-7 h-7 rounded-full bg-bg-elev-1 grid place-items-center text-xs overflow-hidden shrink-0">
-            {headerAvatar ? (
-              <img
-                src={headerAvatar}
-                alt=""
-                loading="lazy"
-                decoding="async"
-                className="w-full h-full object-cover"
-              />
-            ) : (
-              <span>{headerName.slice(0, 1).toUpperCase()}</span>
-            )}
+          <div className="relative shrink-0">
+            <div className="w-7 h-7 rounded-full bg-bg-elev-1 grid place-items-center text-xs overflow-hidden">
+              {headerAvatar ? (
+                <img
+                  src={headerAvatar}
+                  alt=""
+                  loading="lazy"
+                  decoding="async"
+                  className="w-full h-full object-cover"
+                />
+              ) : (
+                <span>{headerName.slice(0, 1).toUpperCase()}</span>
+              )}
+            </div>
+            <FanOnlineDot accountId={accountId} fanId={fanId} profile={userQ.data ?? undefined} />
           </div>
           <div className="flex-1 min-w-0">
             <div className="text-xs font-medium truncate">{headerName}</div>

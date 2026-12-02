@@ -126,6 +126,7 @@ class TurnFacts:
     purchases: list = field(default_factory=list)
     offer_ask: OfferAsk = field(default_factory=OfferAsk)
     offer_facts: OfferFacts | None = None
+    fan_address: str = ""
 
 
 @dataclass

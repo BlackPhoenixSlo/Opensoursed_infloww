@@ -395,7 +395,8 @@ def _build_messages(persona: str, f: Fan, c: _Candidate,
     facts = []
     name = resolve_fan_name(f)
     have_durable_name = bool(name) and (nonempty(f.custom_nickname)
-                                        or nonempty(f.real_name))
+                                        or nonempty(f.real_name)
+                                        or nonempty(getattr(f, "nickname_for_bot", None)))
     if name:
         facts.append(f"name/nickname: {name.split('/')[0][:40]}")
     for label, val in (("age", f.his_age), ("city", f.home_city),
@@ -552,7 +553,8 @@ async def _add_to_skip_list(account_id: str, fan_id: int, reason: str) -> None:
 
 async def _skip_and_collect(account_id: str, fan_id: int, reason: str) -> None:
     await _add_to_skip_list(account_id, fan_id, reason)
-    await ax.enqueue_job(account_id, "gen_info", payload={"force_ids": [int(fan_id)]})
+    await ax.enqueue_job(account_id, "gen_info",
+                         payload={"force_ids": [int(fan_id)], "lazy_gates_force": True})
 
 
 _EXTRACT_FIELDS = ("real_name", "his_age", "home_country", "home_city",

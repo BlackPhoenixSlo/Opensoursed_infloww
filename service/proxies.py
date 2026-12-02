@@ -587,7 +587,7 @@ def sync_pool(text: str | None, rng: random.Random | None = None) -> dict[str, A
                 seen.add(label)
                 kept.append(p)
             else:
-                orphans.extend(_ids_on(p))
+                orphans.extend((aid, p) for aid in _ids_on(p))
         for label, e in want.items():
             if label not in seen:
                 kept.append({**e, "pool": True, "user_id": None, "notes": "", "assigned_session": None,
@@ -596,10 +596,11 @@ def sync_pool(text: str | None, rng: random.Random | None = None) -> dict[str, A
         pool = [p for p in kept if is_pool(p)]
         rebound = 0
         if pool:
-            for aid in orphans:
+            for aid, gone in orphans:
                 if any(aid in _ids_on(p) for p in kept):
                     continue
-                target = rng.choice(pool)
+                target = _pick_pool(_tiers(pool, _tier(gone))[0], {"proxies": kept}, aid, rng,
+                                    like=gone, geo=lambda _: None, deactivated=frozenset())
                 target["assigned_account_ids"] = _ids_on(target) + [aid]
                 _sync_legacy_singular(target)
                 rebound += 1
@@ -656,11 +657,15 @@ def _pick_pool(candidates: list[dict[str, Any]], data: dict[str, Any], aid: str,
                rng: random.Random, *, like: dict[str, Any] | None, geo: Geo,
                deactivated: frozenset[str]) -> dict[str, Any]:
     key, used = _loads(data, deactivated, skip=aid)
+    _, held = _loads(data, frozenset(), skip=aid)
     want_geo = _country(like, geo)
     same = [p for p in candidates if _near(p, want_geo, geo)]
     candidates = same or candidates
-    least = min(used.get(key(p), 0) for p in candidates)
-    return rng.choice([p for p in candidates if used.get(key(p), 0) == least])
+
+    def rank(p: dict[str, Any]) -> tuple[int, int]:
+        return used.get(key(p), 0), held.get(key(p), 0)
+    least = min(map(rank, candidates))
+    return rng.choice([p for p in candidates if rank(p) == least])
 
 
 def _pick_answering(candidates: list[dict[str, Any]], data: dict[str, Any], aid: str,

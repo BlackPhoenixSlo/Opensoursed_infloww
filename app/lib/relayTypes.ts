@@ -266,6 +266,8 @@ export interface FanRecord {
   of_display_name: string | null;
   avatar_url: string | null;
   custom_nickname: string | null;
+  nickname_for_bot?: string | null;
+  script_name?: string | null;
   generated_nickname: string | null;
   real_name: string | null;
   his_age: string | null;
@@ -333,6 +335,7 @@ export interface FanProfileBlock {
 
 export interface FanUpdate {
   custom_nickname?: string | null;
+  nickname_for_bot?: string | null;
   notes?: string | null;
   tags?: string[];
   real_name?: string | null;

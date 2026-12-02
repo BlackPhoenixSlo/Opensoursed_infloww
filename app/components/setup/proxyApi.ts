@@ -37,6 +37,11 @@ export interface ProxyList {
   pool: { size: number; account_ids: string[]; bad: number };
 }
 
+export const proxyUseCount = (p: Pick<CellProxy, "assigned_account_ids">) => p.assigned_account_ids?.length ?? 0;
+
+export const unusedFirst = <P extends Pick<CellProxy, "assigned_account_ids">>(proxies: P[]) =>
+  [...proxies].sort((a, b) => proxyUseCount(a) - proxyUseCount(b));
+
 export function currentProxy(list: ProxyList | undefined, accountId: string): ProxyChoice {
   if (list?.pool?.account_ids.includes(accountId)) return { type: "infloww" };
   const bound = list?.proxies.find((p) => p.assigned_account_ids?.includes(accountId));

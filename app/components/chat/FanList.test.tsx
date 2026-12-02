@@ -213,6 +213,7 @@ const PRE_RESTYLE_URLS = [
   "/api/of/v2/chats/folders?limit=50",
   "/api/of/v2/chats?limit=25&offset=0&order=recent",
   "/api/of/v2/payouts/transactions?limit=50&offset=0",
+  "/api/of/v2/subscribers/online-ids",
   "/api/of/v2/users/list?ids=200000001&ids=200000002&ids=200000003&view=m",
   "/api/of/v2/users/me",
 ];

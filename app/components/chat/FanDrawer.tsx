@@ -12,7 +12,7 @@ import { OF_USER_STALE_MS, ofUserNameKey, useOFUser } from "@/hooks/useOFUser";
 import { useFanActivity } from "@/hooks/useLastPurchases";
 import { useFanPpvHistory } from "@/hooks/useFanPpvHistory";
 import { useFanChatMedia } from "@/hooks/useFanChatMedia";
-import { useCan } from "@/hooks/useCan";
+import { useAccountPlatform, useCan } from "@/hooks/useCan";
 import { useFanInsights } from "@/hooks/useFanInsights";
 import { fmtCents } from "@/lib/messageFormat";
 import { fmtPrice } from "@/lib/format";
@@ -24,11 +24,14 @@ import { extraTitle } from "@/lib/openinflowwwwExtras";
 import { useReorder } from "@/hooks/useReorder";
 import { useOutsideClose } from "@/components/ui/Menu";
 import { cn, fmtRelTime, interpretSubStatus } from "@/lib/utils";
+import { FanOnlineDot } from "./OnlineDot";
 import { PersonaClaims } from "./PersonaClaims";
 import { storedSpendCents } from "./totalSpend";
 import { useInsightsBlocks, type InsightsBlockId } from "./useInsightsBlocks";
 import { type PickedTemplate } from "./TemplatePicker";
-import { effectiveFields, fanDrawerFormReducer, INITIAL_FORM, nickPatch, notesPatch, tagsPatch } from "./fanDrawerForm";
+import {
+  botPatch, effectiveFields, fanDrawerFormReducer, INITIAL_FORM, nickPatch, notesPatch, ofNickFromBot, tagsPatch,
+} from "./fanDrawerForm";
 import { fmtSummDollars, pageFigure, unsoldOf, type LightboxMedia } from "./fanDrawerSales";
 import { MediaLightbox, PpvSalesSection, PurchasesOverTime, SalesTable, UnsoldPpvsSection } from "./FanDrawerSalesView";
 import {
@@ -111,6 +114,7 @@ export function FanDrawer({
   const [tab, setTab] = useState<InsightsTab>("insights");
   const { open: addOpen, setOpen: setAddOpen, ref: addRef } = useOutsideClose();
   const canMedia = useCan(accountId, "chat_media");
+  const platform = useAccountPlatform(accountId);
   const blocks = useInsightsBlocks(canMedia ? null : "unsoldPpvs");
   const drag = useReorder(blocks.shown, blocks.reorder, (id) => id);
   const uid = useId();
@@ -137,7 +141,10 @@ export function FanDrawer({
 
   useEffect(() => {
     if (!fan) return;
-    dispatch({ type: "adopt", nick: effectiveNickname, notes: effectiveNotes, tags: (fan.tags ?? []).join(", ") });
+    dispatch({
+      type: "adopt", nick: effectiveNickname, notes: effectiveNotes, tags: (fan.tags ?? []).join(", "),
+      bot: fan.nickname_for_bot ?? "",
+    });
   }, [fan, effectiveNickname, effectiveNotes]);
 
   // While the media lightbox is open it owns Esc: no listener here, so one Esc closes one layer
@@ -344,6 +351,43 @@ export function FanDrawer({
           }
         />
         <InsightsRow
+          term={
+            <>
+              <label htmlFor={`${uid}-bot-nickname`}>Nickname for bot</label>
+              <InfoIcon title="Name the AI and {name} use. Empty = taken from Nickname." />
+            </>
+          }
+          value={
+            <NickEdit>
+              <input
+                id={`${uid}-bot-nickname`}
+                data-testid="fan-bot-nickname"
+                type="text"
+                value={form.bot}
+                onChange={(e) => dispatch({ type: "edit", field: "bot", value: e.target.value })}
+                onBlur={() => {
+                  const patch = botPatch(form.bot, fan.nickname_for_bot ?? "");
+                  if (!patch) return;
+                  const nickBefore = effectiveNickname;
+                  dispatch({ type: "clearError" });
+                  update.mutate(patch, {
+                    onSuccess: (next) => {
+                      const name = ofNickFromBot(patch.nickname_for_bot, nickBefore, next.custom_nickname, platform);
+                      if (!name) return;
+                      void writeOFCustomName(accountId, fanId, name).catch((err) => {
+                        console.warn("[fan-drawer] OF custom-name write failed", err);
+                        dispatch({ type: "ofWriteFailed", field: "nick" });
+                      });
+                    },
+                  });
+                }}
+                placeholder={fan.script_name ?? ""}
+                className={INLINE_EDIT}
+              />
+            </NickEdit>
+          }
+        />
+        <InsightsRow
           term={<label htmlFor={`${uid}-tags`} title="Comma-separated. Saves on blur.">Tags</label>}
           value={
             <NickEdit>
@@ -505,20 +549,23 @@ export function FanDrawer({
         title={BLOCK_TITLE.fan}
         trail={
           <div title={extraTitle("Fan identity")} className="flex items-start gap-3">
-            <div className="w-12 h-12 rounded-full bg-bg-elev-1 overflow-hidden shrink-0 grid place-items-center">
-              {avatar ? (
-                <img
-                  src={avatar}
-                  alt=""
-                  loading="lazy"
-                  decoding="async"
-                  className="w-full h-full object-cover"
-                />
-              ) : (
-                <span className="text-base">
-                  {displayName.slice(0, 1).toUpperCase()}
-                </span>
-              )}
+            <div className="relative shrink-0">
+              <div className="w-12 h-12 rounded-full bg-bg-elev-1 overflow-hidden grid place-items-center">
+                {avatar ? (
+                  <img
+                    src={avatar}
+                    alt=""
+                    loading="lazy"
+                    decoding="async"
+                    className="w-full h-full object-cover"
+                  />
+                ) : (
+                  <span className="text-base">
+                    {displayName.slice(0, 1).toUpperCase()}
+                  </span>
+                )}
+              </div>
+              <FanOnlineDot accountId={accountId} fanId={fanId} row={chat} profile={ofUserQ.data} />
             </div>
             <div className="min-w-0 flex-1">
               <div className="text-sm font-semibold truncate">{displayName}</div>

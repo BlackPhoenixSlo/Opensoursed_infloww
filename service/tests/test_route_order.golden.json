@@ -1,4 +1,4 @@
-{"openapi_sha1": "3f9203caed1a420583d268ca62a30c7c4662ebd5",
+{"openapi_sha1": "f22d8a425688dfb3a27bef7a075e2fb4ec9b8acb",
  "routes": [
   ["GET,HEAD", "/openapi.json", "openapi"],
   ["GET,HEAD", "/docs", "swagger_ui_html"],
@@ -491,6 +491,7 @@
   ["GET", "/api/of/v2/stories/highlights/{highlight_id}", "of_highlight"],
   ["GET", "/api/of/v2/users/{user_id}/posts/photos", "of_user_photos"],
   ["GET", "/api/of/v2/users/{user_id}/posts/videos", "of_user_videos"],
+  ["GET", "/api/of/v2/subscribers/online-ids", "of_subscribers_online_ids"],
   ["GET", "/api/of/v2/subscribers", "of_subscribers"],
   ["GET", "/api/of/v2/posts", "of_list_posts"],
   ["GET", "/api/of/v2/posts/chart", "of_posts_chart"],

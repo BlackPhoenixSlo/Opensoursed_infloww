@@ -69,6 +69,7 @@ from automations import full_ai_offer_details
 from automations.full_ai_look import Look
 from automations.full_ai_scene import saved_scene, scene_words
 from automations._send_failure import quarantine_if_undeliverable, skip_unreachable_fan
+from automations._style_flags import load_fan_address
 from automations._typing_hold import (
     hold_with_typing, load_typing_indicator, load_typing_wpm, typing_delay_seconds,
 )
@@ -84,7 +85,7 @@ COOLDOWN_S = 10                        # after a send; never shortens a longer p
 # `fans` columns the loader reads as `fan_info` (empty ones left out); `record` writes back only
 # the extract's fields, never the two name-only ones.
 FACT_FIELDS = tuple(_info_jev._EXTRACT_FIELDS)
-FAN_INFO_FIELDS = (*FACT_FIELDS, "generated_nickname", "of_display_name")
+FAN_INFO_FIELDS = (*FACT_FIELDS, "generated_nickname", "of_display_name", "custom_nickname", "nickname_for_bot")
 WELCOME = "welcome"                    # send_welcome's automation_kind: never answers his DM
 _TURN_KEY = ["account_id", "fan_id", "mode", "trigger_key"]
 BUSY_RETRY_S, BUSY_RUNS = 20, 3        # a busy Fan: same payload at +20 s; after 3 runs the sweep (68)
@@ -248,7 +249,7 @@ async def load(account_id: str, fan_id: int, client) -> full_ai_turn.TurnFacts |
         config=side, side="checkpoint", config_rev=cfg["rev"], owned=k["owned"], spent=k["spent"],
         tips=k["tips"], sent=k["sent"], tease=k["tease"], offer_piece=k["offer_piece"], scene=k["scene"],
         purchases=full_ai_test.purchases_of(rows) if side.get("chat_tease") else [], photo=photo,
-        dared=dared, dare_due=due,
+        dared=dared, dare_due=due, fan_address=await load_fan_address(aid),
         offer_ask=full_ai_offer_details.live_ask(rows, anchor.created_at, k["tease"], turn))
 
 

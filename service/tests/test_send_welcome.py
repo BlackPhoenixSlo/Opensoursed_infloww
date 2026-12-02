@@ -313,7 +313,7 @@ async def case_cap_never_costs_a_welcome():
     res = await run_once(aid, "send_welcome", payload={"with_image": False})
     assert res["status"] == "ok", res
     assert res["welcomes_sent"] == 2, res
-    assert fake.sent[0][1] == "Hey G-G-G-Gorgeous gus ! !!", fake.sent[0]
+    assert fake.sent[0][1] == welcome_compose._local_greeting("babe"), fake.sent[0]
     assert fake.sent[1][1].startswith("doing "), fake.sent[1]
 
     async with get_session() as s:
@@ -452,9 +452,15 @@ async def case_welcome_name_resolution_matrix():
         ("curated 'First Last' greets by the FIRST name",
          dict(custom_nickname="Randy Lahey/Vancouver", of_display_name="RLdude"),
          None, None, "Randy"),
-        ("a confirmed real_name still outranks everything",
+        ("a hand-typed nickname outranks real_name",
          dict(real_name="Mike", custom_nickname="Garrett", of_display_name="zzz"),
+         None, None, "Garrett"),
+        ("real_name outranks a structured nickname",
+         dict(real_name="Mike", custom_nickname="Garrett/Delta,Canada/30", of_display_name="zzz"),
          None, None, "Mike"),
+        ("the bot nickname is used as typed",
+         dict(nickname_for_bot="T-man", real_name="Mike", custom_nickname="Garrett"),
+         None, None, "T-man"),
         ("the gen_info profile nickname fills an empty row",
          dict(), "Sexy Sofie/Delta,Canada/30", None, "Sofie"),
         ("brand-new sub, no Fan row: the notification name is used",
@@ -476,7 +482,7 @@ async def case_welcome_name_resolution_matrix():
         assert got == want, f"{label}: got {got!r}, want {want!r}"
 
 
-async def case_random_handle_no_name_greets_deterministically():
+async def case_random_handle_no_name_greets_with_the_creator_address():
     aid = "acc_w13"
     await _seed_account(aid)
     fake = _use_fake([_sub(13001, username="xx_gamer_99")])
@@ -486,18 +492,16 @@ async def case_random_handle_no_name_greets_deterministically():
 
     res = await run_once(aid, "send_welcome", payload={"with_image": False})
     assert res["welcomes_sent"] == 1, res
-    assert fake.sent[0][1] == "Hey G-G-G-Gorgeous gamer ! !!", fake.sent[0]
+    assert fake.sent[0][1] == welcome_compose._local_greeting("babe"), fake.sent[0]
 
-    assert welcome_compose._greet_token({"username": "u4471223"}) == "cutie"
-    assert welcome_compose._greet_token({"username": "4471223"}) == "cutie"
-    assert welcome_compose._greet_token({"username": "u4471223"}, "him") == "boy"
-    assert "#" not in welcome_compose._local_greeting(
-        welcome_compose._greet_token({"username": "u800000704"}))
-    assert welcome_compose._greet_token({"username": "xx_rider_92"}) == "rider"
-    assert welcome_compose._greet_token({"username": "bigdaddy69"}) == "bigdaddy"
-    assert welcome_compose._greet_token({"name": "Zoe", "username": "zz"}) == "zoe"
-    assert welcome_compose._greet_token({"username": "__99"}) == "cutie"
-    assert welcome_compose._greet_token({}) == "cutie"
+    aid = "acc_w13b"
+    await _seed_account(aid)
+    async with get_session() as s:
+        s.add(AccountAiConfig(account_id=aid, voice="him", default_fan_name="handsome"))
+    fake = _use_fake([_sub(13002, username="xx_gamer_99")])
+    res = await run_once(aid, "send_welcome", payload={"with_image": False})
+    assert res["welcomes_sent"] == 1, res
+    assert fake.sent[0][1] == welcome_compose._local_greeting("handsome", "him"), fake.sent[0]
 
 
 async def case_word_restriction_applied_to_sent_welcome():
@@ -612,7 +616,7 @@ async def case_nameless_fan_gets_activity_bubble_and_pin():
     res = await run_once(aid, "send_welcome", payload={"with_image": False})
     assert res["welcomes_sent"] == 1 and res["pinned_used"] == 1, res
     assert len(fake.sent) == 2, fake.sent
-    assert fake.sent[0][1] == "Hey G-G-G-Gorgeous gamer ! !!", fake.sent[0]
+    assert fake.sent[0][1] == welcome_compose._local_greeting("babe"), fake.sent[0]
     assert fake.sent[1][1] == line, fake.sent[1]
 
 
@@ -2869,7 +2873,7 @@ _harness.run(
     case_real_name_no_nick_proposes_stutter,
     case_name_resolved_from_db_still_stutters,
     case_welcome_name_resolution_matrix,
-    case_random_handle_no_name_greets_deterministically,
+    case_random_handle_no_name_greets_with_the_creator_address,
     case_word_restriction_applied_to_sent_welcome,
     case_slot_hour_roundtrip,
     case_pinned_line_weekday_refresh,

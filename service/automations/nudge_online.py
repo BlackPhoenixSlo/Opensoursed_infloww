@@ -19,6 +19,7 @@ from db.models import (
 )
 from . import welcome_compose
 from ._fan_notes import substitute_placeholders
+from ._style_flags import load_fan_address
 from ._knobs import bool_knob
 
 log = logging.getLogger("of-relay.automation.nudge_online")
@@ -330,6 +331,7 @@ async def _compose_messages(
     if slot == "night" and h < 5:
         weekday = _DAYS[(_DAYS.index(weekday.lower()) - 1) % 7] if weekday.lower() in _DAYS else weekday
 
+    address = await load_fan_address(account_id)
     if fan_id is not None:
         async with get_session() as s:
             fan = await s.get(Fan, (str(account_id), int(fan_id)))
@@ -352,7 +354,7 @@ async def _compose_messages(
 
     text = ""
     if cfg.get("nudge_line_text", True) and texts:
-        text = substitute_placeholders(texts[nidx], fan, name=name)
+        text = substitute_placeholders(texts[nidx], fan, name=name, fallback=address)
     imgs = pool.get("image") or []
     if not imgs or len(imgs) == len(texts):
         iidx = nidx

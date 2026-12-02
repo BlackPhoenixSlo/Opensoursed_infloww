@@ -772,7 +772,5 @@ export function useFanReport(
 
 export function useStatsRefresh() {
   const qc = useQueryClient();
-  return () => {
-    qc.invalidateQueries({ queryKey: ["stats"] });
-  };
+  return () => qc.invalidateQueries({ queryKey: ["stats"] });
 }

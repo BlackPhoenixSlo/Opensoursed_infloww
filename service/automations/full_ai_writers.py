@@ -384,7 +384,7 @@ OFFER_FREE = "free"
 OFFER_UNKNOWN = "not on record"
 OFFER_SAME = "- same pieces as the 1st offer, sent {day}: {same}"
 
-_FAN_FIELDS = ("real_name", "custom_nickname", "generated_nickname", "of_display_name", "his_age",
+_FAN_FIELDS = ("real_name", "custom_nickname", "nickname_for_bot", "generated_nickname", "of_display_name", "his_age",
                "home_country", "home_city", "occupation", "hobbies", "fetishes", "likes_boobs",
                "likes_ass", "recent_events")
 _FACT_LABELS = (("age", "his_age"), ("city", "home_city"), ("country", "home_country"),
@@ -563,15 +563,12 @@ def typo_rate(config: dict) -> float | None:
     return None if pct is None else pct / 100
 
 
-def _his_first_name(f: SimpleNamespace, v: _voice.VoiceBlocks) -> str:
-    """The name an apology frame opens with, as the old make_right `_fan_first_name` took it: the
-    first word of his name when it is 2-20 letters, else her lane's fan address."""
-    name = (resolve_fan_name(f) or "").split("/")[0].split()
-    first = name[0] if name else ""
-    return first if first.isalpha() and 2 <= len(first) <= 20 else v.fan_address
+def _his_first_name(f: SimpleNamespace, address: str) -> str:
+    return resolve_fan_name(f) or address or _voice.HER.fan_address
 
 
-def _beat(route: str, heat: int, f: SimpleNamespace, item: Pick | None, test: bool = False) -> str | None:
+def _beat(route: str, heat: int, f: SimpleNamespace, item: Pick | None, test: bool = False,
+          address: str = "") -> str | None:
     """The Route's beat in OLD-AIC-18's goal slot; None keeps the chat goal (`_need_block`).
     `item` is the Pick the prompt carries (`_carries_item`). A tease with one: OLD-CORE-24's head,
     the DRAFT tease goal line and the item line without terms. make_right with a Free item: the
@@ -584,7 +581,7 @@ def _beat(route: str, heat: int, f: SimpleNamespace, item: Pick | None, test: bo
     if route == "ai_dare":
         return BRUSH_OFF
     if route == "make_right":
-        name = _his_first_name(f, _voice.HER)
+        name = _his_first_name(f, address)
         return (MAKE_RIGHT_HEAD + "".join(f"  - {x.replace('{name}', name)}\n" for x in APOLOGY_FRAMES)
                 + (item_line(item, FREE_TERMS) if item else MAKE_RIGHT_TAIL))
     return None
@@ -865,7 +862,7 @@ def prompt(route: str, row: str, heat: int, facts, pick: Pick | Refusal | None, 
     details = row == "offer_details"
     if apart:
         if route == "make_right":
-            name = _his_first_name(f, _voice.HER)
+            name = _his_first_name(f, getattr(facts, "fan_address", ""))
             need = (MAKE_RIGHT_HEAD + "".join(f"  - {x.replace('{name}', name)}\n" for x in APOLOGY_FRAMES)
                     + CAPTION_APART)
         else:
@@ -884,7 +881,7 @@ def prompt(route: str, row: str, heat: int, facts, pick: Pick | Refusal | None, 
         if scene:
             need = _scene_head(scene) + (f"\n{SEXT_HEAT.format(heat=heat)}" if route == "sext" else "")
         else:
-            beat = _beat(route, heat, f, item, test)
+            beat = _beat(route, heat, f, item, test, getattr(facts, "fan_address", ""))
             ask = Need(beat) if beat else _need_block(facts, "?" in " ".join(fan_run), rng, lead)
             if not item:
                 ask = _dare_beat(route, ask, his_photo(rows), bool(getattr(facts, "dared", False)),
@@ -904,7 +901,7 @@ def prompt(route: str, row: str, heat: int, facts, pick: Pick | Refusal | None, 
             offers = SELL_OFF_SCENE if scene else SELL_OFF_LINE
     if broke and route not in ("make_right", "ai_dare"):   # an apology / the dare stay as they are
         need = need.rstrip("\n") + "\n" + BROKE_JOKE
-    durable = _filled(f.real_name) or _filled(f.custom_nickname)
+    durable = _filled(f.real_name) or _filled(f.custom_nickname) or _filled(f.nickname_for_bot)
     name = resolve_fan_name(f)
     call_him = CALL_HIM.format(name=name.split("/")[0][:40]) if durable and name else ""
     good = (_good_examples(f, set(_ALL_ASKED), durable) if details    # riffs only, no asks

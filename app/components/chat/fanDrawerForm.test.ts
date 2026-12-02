@@ -1,7 +1,8 @@
 import { describe, expect, it } from "vitest";
 
 import {
-  effectiveFields, fanDrawerFormReducer, INITIAL_FORM, nickPatch, notesPatch, tagsPatch, type Action, type FanDrawerForm,
+  botPatch, effectiveFields, fanDrawerFormReducer, INITIAL_FORM, nickPatch, notesPatch, ofNickFromBot, tagsPatch, type Action,
+  type FanDrawerForm,
 } from "./fanDrawerForm";
 
 const run = (actions: Action[], from: FanDrawerForm = INITIAL_FORM) => actions.reduce(fanDrawerFormReducer, from);
@@ -23,7 +24,7 @@ describe("fanDrawerFormReducer", () => {
 
   it("applied always takes the fresh values, dirty or not", () => {
     const s = run([adopt("Ann", "n1", "a"), edit("nick", "Typed"), adopt("Bea", "n2", "b")]);
-    expect(s.applied).toEqual({ nick: "Bea", notes: "n2", tags: "b" });
+    expect(s.applied).toEqual({ nick: "Bea", notes: "n2", tags: "b", bot: "" });
   });
 
   it("an adopt that changes nothing keeps the same state object", () => {
@@ -76,5 +77,40 @@ describe("blur patches", () => {
     ["tags duplicate is not the same list", tagsPatch("a, a", ["a"]), { tags: ["a", "a"] }],
   ])("%s", (_name, got, want) => {
     expect(got).toEqual(want);
+  });
+});
+
+describe("bot nickname", () => {
+  const adoptBot = (bot: string, nick = ""): Action => ({ type: "adopt", nick, notes: "", tags: "", bot });
+  const editBot = (value: string): Action => ({ type: "edit", field: "bot", value });
+
+  it.each<[string, Action[], string]>([
+    ["clean adopt takes fresh", [adoptBot("T-man"), adoptBot("Bear")], "Bear"],
+    ["dirty adopt keeps typing", [adoptBot("T-man"), editBot("Be"), adoptBot("Kai")], "Be"],
+    ["adopt without bot reads empty", [adoptBot("T-man"), adopt("Ann")], ""],
+  ])("reducer: %s", (_name, actions, want) => {
+    expect(run(actions).bot).toBe(want);
+  });
+
+  it.each<[string, string, ReturnType<typeof botPatch>]>([
+    ["", "", null],
+    ["T-man", "T-man", null],
+    ["  T-man ", "T-man", null],
+    ["Mike 🔥", "", { nickname_for_bot: "Mike 🔥" }],
+    ["", "T-man", { nickname_for_bot: null }],
+    ["   ", "T-man", { nickname_for_bot: null }],
+  ])("botPatch(%j, saved %j)", (bot, saved, want) => {
+    expect(botPatch(bot, saved)).toEqual(want);
+  });
+
+  it.each<[string, string | null, string, string | null, string | null, string | null]>([
+    ["OF, empty nickname, server copied", "T-man", "", "T-man", "onlyfans", "T-man"],
+    ["Fansly never writes OF", "T-man", "", "T-man", "fansly", null],
+    ["unknown platform never writes OF", "T-man", "", "T-man", null, null],
+    ["nickname already set", "T-man", "Bob", "Bob", "onlyfans", null],
+    ["server did not copy", "T-man", "", null, "onlyfans", null],
+    ["cleared bot never refills", null, "", null, "onlyfans", null],
+  ])("ofNickFromBot: %s", (_name, bot, nickBefore, savedNick, platform, want) => {
+    expect(ofNickFromBot(bot, nickBefore, savedNick, platform)).toBe(want);
   });
 });

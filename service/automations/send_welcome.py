@@ -40,10 +40,11 @@ from .auto_follow import follow_is_free, gated_follow, stamp_ping
 from .welcome_compose import (_ADJS, _ADJS_HIM,
                               _bot_folder_media_id,
                               _clock_hours, _compose_bubbles,
-                              _custom_message, _greet_token, _load_ai_config,
+                              _custom_message, _load_ai_config,
                               message_variants,
                               _local_greeting, _model_hour,
                               _resolve_welcome_name, _slot_image_id)
+from .names import fan_address
 from . import welcome_turn
 from . import send_welcome_decide
 from .welcome_turn import WELCOME_REST_S as _WELCOME_REST_S, Landed as _Landed
@@ -286,7 +287,7 @@ async def _compose_plan(ctx: _RunCtx, sub: dict) -> list[_Bubble] | None:
     fan_id = sub["id"]
     try:
         name = await _resolve_welcome_name(ctx.account_id, fan_id, sub)
-        greeting = _local_greeting(name or _greet_token(sub, ctx.voice), ctx.voice)
+        greeting = _local_greeting(name or fan_address(ctx.cfg), ctx.voice)
     except Exception:
         ctx.tally.errors += 1
         log.warning("send_welcome generate failed account=%s fan=%s",
@@ -294,7 +295,7 @@ async def _compose_plan(ctx: _RunCtx, sub: dict) -> list[_Bubble] | None:
         return None
     if ctx.message:
         text = _custom_message(pick(ctx.message, "welcome", ctx.account_id, fan_id), name,
-                               strip_emoji_on=ctx.strip_emoji_on)
+                               strip_emoji_on=ctx.strip_emoji_on, fallback=fan_address(ctx.cfg))
         if not text.strip():
             ctx.tally.errors += 1
             return None

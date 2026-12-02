@@ -4,13 +4,25 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 
 import { revokePreviews } from "@/lib/blobPreviews";
+import { bareType, refusedAudio, voiceFile } from "@/lib/voiceFile";
 import { relay, type VaultMedia, type VaultUploadResp } from "@/lib/relay";
 
 export const UPLOAD_PATH = "/api/of/v2/upload";
-export const UPLOAD_ACCEPT = "image/*,video/*";
+export const UPLOAD_ACCEPT = "image/*,video/*,audio/*";
+
+export type UploadKind = "photo" | "gif" | "video" | "audio";
+
+export function uploadKind(mime: string): UploadKind | null {
+  const t = bareType(mime);
+  if (t === "image/gif") return "gif";
+  if (t.startsWith("image/")) return "photo";
+  if (t.startsWith("video/")) return "video";
+  if (t.startsWith("audio/")) return "audio";
+  return null;
+}
 
 export function isUploadable(f: File): boolean {
-  return f.type.startsWith("image/") || f.type.startsWith("video/");
+  return uploadKind(f.type) != null;
 }
 
 export interface UploadChip {
@@ -26,7 +38,7 @@ let claimSeq = 0;
 
 export function toAttachments(resp: VaultUploadResp, file: File, previewUrl: string | null): VaultMedia[] {
   if (resp?.ready !== true) throw new Error(resp?.note || "Upload not ready");
-  const type = file.type.startsWith("video") ? "video" : "photo";
+  const type = uploadKind(file.type) ?? "photo";
   const local = previewUrl ?? undefined;
   const media = (resp.send_with ?? []).map((entry): VaultMedia =>
     typeof entry === "number"
@@ -76,8 +88,9 @@ export function uploadToVault(
     cancel?.addEventListener("abort", onCancel);
     const timer = setTimeout(() => stop(new Error("timed out")), uploadDeadlineMs(file.size));
     try {
+      const sent = refusedAudio(file) ? await Promise.race([voiceFile(file), stopped]) : file;
       const resp = await Promise.race([
-        relay.uploadFile<VaultUploadResp>(UPLOAD_PATH, file, "file", { accountId }, ctl.signal),
+        relay.uploadFile<VaultUploadResp>(UPLOAD_PATH, sent, "file", { accountId }, ctl.signal),
         stopped,
       ]);
       return toAttachments(resp, file, previewUrl);

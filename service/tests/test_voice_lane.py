@@ -349,8 +349,6 @@ def case_prompt_builders_never_assert_a_female_creator():
     for letter in ("C", "J", "Y"):
         assert send_welcome._ADJS[letter] != send_welcome._ADJS_HIM[letter], letter
     assert set(send_welcome._ADJS) == set(send_welcome._ADJS_HIM), "a letter has no male form"
-    assert send_welcome._greet_token({"name": "xx_99"}) == "cutie"
-    assert send_welcome._greet_token({"name": "xx_99"}, "him") == "boy"
 
 
 def case_canned_surfaces_are_laned():

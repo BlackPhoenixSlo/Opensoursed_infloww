@@ -12,7 +12,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 import csv_export
 from db.engine import get_session
-from db.models import Account, Chat, Employee, Message, MessageMedia, Transaction
+from db.models import Account, Chat, Employee, MassRun, Message, MessageMedia, Transaction
 from events import js_safe_id
 from attribution_backfill import TRACKED_STATUSES
 from stats import _parse_date
@@ -517,6 +517,8 @@ async def list_message_attribution(
                 Message.unsent_at,
                 Message.unsent_reason,
                 Message.created_at,
+                Message.mass_run_id,
+                func.json_extract(Message.raw_json, "$.queueId").label("queue_id"),
             )
             .select_from(Message)
             .outerjoin(Employee, Employee.id == Message.sent_by_employee_id)
@@ -530,20 +532,53 @@ async def list_message_attribution(
             q = q.where(Message.message_id >= since_id)
         q = q.order_by(Message.message_id.desc()).limit(limit)
         rows = (await s.execute(q)).all()
+        by_run, by_queue = await _mass_runs_for(s, account_id, rows)
 
     by_msg_id: dict[str, dict[str, Any]] = {}
     for r in rows:
+        run = by_run.get(r.mass_run_id) or by_queue.get(_as_int(r.queue_id))
+        employee_id, display_name, color = r.sent_by_employee_id, r.display_name, r.color
+        kind = r.automation_kind
+        if run is not None and employee_id is None and not kind:
+            kind = run.automation_kind or "send_mass_message"
+            employee_id, display_name, color = run.employee_id, run.display_name, run.color
         by_msg_id[str(r.message_id)] = {
-            "employee_id": r.sent_by_employee_id,
-            "display_name": r.display_name,
-            "automation_kind": r.automation_kind,
+            "employee_id": employee_id,
+            "display_name": display_name,
+            "automation_kind": kind,
             "sender_name": r.sender_name,
-            "color": r.color,
+            "color": color,
             "unsent_at": r.unsent_at.isoformat() if r.unsent_at else None,
             "unsent_reason": r.unsent_reason,
             "created_at": r.created_at.isoformat() if r.created_at else None,
         }
     return {"by_msg_id": by_msg_id}
+
+
+def _as_int(v: Any) -> int | None:
+    try:
+        return int(v) if v is not None else None
+    except (TypeError, ValueError):
+        return None
+
+
+async def _mass_runs_for(s: AsyncSession, account_id: str, rows: list) -> tuple[dict, dict]:
+    # LIST-audience and automation blasts never stamp mass_run_id on the per-fan copies; OF's queueId on the copy is the run's queue_id.
+    loose = [r for r in rows if r.sent_by_employee_id is None and not r.automation_kind]
+    run_ids = {r.mass_run_id for r in loose if r.mass_run_id is not None}
+    queue_ids = {q for r in loose if r.mass_run_id is None and (q := _as_int(r.queue_id)) is not None}
+    if not run_ids and not queue_ids:
+        return {}, {}
+    found = (await s.execute(
+        select(MassRun.id, MassRun.queue_id, MassRun.automation_kind,
+               MassRun.started_by_employee_id.label("employee_id"),
+               Employee.display_name, Employee.color)
+        .outerjoin(Employee, Employee.id == MassRun.started_by_employee_id)
+        .where(MassRun.account_id == account_id,
+               or_(MassRun.id.in_(run_ids), MassRun.queue_id.in_(queue_ids)))
+    )).all()
+    return ({r.id: r for r in found if r.id in run_ids},
+            {r.queue_id: r for r in found if r.queue_id in queue_ids})
 
 
 def _iso(v: Any) -> datetime | None:

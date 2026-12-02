@@ -17,8 +17,8 @@ die() { printf '\033[31m✗ %s\033[0m\n' "$*" >&2; exit 1; }
 
 # Files only: with no marker and no Cell this must print and call nothing (unset = byte-identical to before).
 cell_mode_gate() {
-  local root=/opt/oi mark cells="" d
-  mark="$root/CELL-MODE"
+  local root=/opt/oi mark par map cells="" d
+  mark="$root/CELL-MODE"; par="$root/PARALLEL"
   for d in "$root" "$root/shards"; do
     if [ -e "$d" ] || [ -L "$d" ]; then
       [ -d "$d" ] && [ -r "$d" ] && [ -x "$d" ] || die "refused: cannot inspect $d"
@@ -31,7 +31,14 @@ cell_mode_gate() {
       cells="$cells $(basename "$d")"
     fi
   done
-  if [ -e "$mark" ] && [ -n "$cells" ]; then
+  if [ -e "$mark" ] && [ -e "$par" ]; then
+    die "refused (ambiguous): both $mark and $par exist; a human removes the wrong one (CELL-MODE = Cells only, PARALLEL = old relay + Cells)"
+  elif [ -e "$par" ]; then
+    map=$(head -n1 "$par" | awk '{print $1}') || die "refused: cannot read $par"
+    [ -n "$map" ] || die "refused: parallel marker $par names no map"
+    [ "${1:-}" = "--cell-mode-check" ] && { echo "cell-mode check: parallel $map (Cells:${cells:- none}; old relay deploys plain; roll Cells with: deploy/fleet/fleet.py --map <map> deploy --rolling --sha <S>)"; exit 0; }
+    say "parallel run ($map): deploying the old relay; Cells:${cells:- none} roll with fleet.py"
+  elif [ -e "$mark" ] && [ -n "$cells" ]; then
     local why="refused: cell-mode marker $mark ($(head -c 200 "$mark" | tr '\n' ' '))"
     [ "${1:-}" = "--cell-mode-check" ] && { echo "cell-mode check: cells ($why; roll with: deploy/fleet/fleet.py deploy --rolling --sha <S>)"; exit 1; }
     die "$why; deploy Cells with: deploy/fleet/fleet.py deploy --rolling --sha <S>"

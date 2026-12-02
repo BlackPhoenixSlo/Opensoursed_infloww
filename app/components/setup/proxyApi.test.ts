@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it, vi, type Mock } from "vitest";
 
 vi.mock("@/lib/relay", () => ({ relay: { post: vi.fn() } }));
 
-import { applyProxy, proxyOps, type ProxyChoice, type ProxyOp } from "@/components/setup/proxyApi";
+import { applyProxy, proxyOps, unusedFirst, type ProxyChoice, type ProxyOp } from "@/components/setup/proxyApi";
 import { relay } from "@/lib/relay";
 const relayPost = relay.post as unknown as Mock;
 
@@ -70,5 +70,16 @@ describe("applyProxy wire calls", () => {
     relayPost.mockRejectedValueOnce(new Error("409"));
     await expect(applyProxy("a", custom("x"), custom("y"))).rejects.toThrow("409");
     expect(relayPost).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("unusedFirst", () => {
+  const p = (label: string, n?: number) => ({ label, ...(n === undefined ? {} : { assigned_account_ids: Array.from({ length: n }, (_, i) => `${label}${i}`) }) });
+  it.each<[string, ReturnType<typeof p>[], string[]]>([
+    ["empty", [], []],
+    ["unused before used, stable among equals", [p("a", 2), p("b", 0), p("c", 1), p("d")], ["b", "d", "c", "a"]],
+    ["already sorted", [p("a"), p("b", 1)], ["a", "b"]],
+  ])("%s", (_, list, want) => {
+    expect(unusedFirst(list).map((x) => x.label)).toEqual(want);
   });
 });

@@ -7,6 +7,7 @@ from db.engine import get_session
 from db.models import AccountAiConfig
 
 from . import _voice
+from .names import fan_address
 
 
 STYLE_AUTOMATIONS = ("welcome_chatter_for_info", "autoreply")
@@ -82,6 +83,12 @@ async def load_voice_blocks(account_id: str) -> "_voice.VoiceBlocks":
     async with get_session() as s:
         cfg = await s.get(AccountAiConfig, str(account_id))
     return _voice.blocks(getattr(cfg, "voice", None) if cfg else None)
+
+
+async def load_fan_address(account_id: str) -> str:
+    async with get_session() as s:
+        cfg = await s.get(AccountAiConfig, str(account_id))
+    return fan_address(cfg)
 
 
 async def load_cat_stickers_flag(account_id: str) -> bool:

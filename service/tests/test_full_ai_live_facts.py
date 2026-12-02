@@ -39,13 +39,14 @@ async def case_fans_row_reaches_writer():
     res, _fake, _j, info, fw = await dm_turn(aid, fan, 6011, "hey u up")
     assert res["row_status"] == "sent", res
     w = _writer_text(fw)
-    assert "Tom" in w and "Leeds" in w, w
+    assert "call him T-bone" in w and "Leeds" in w, w
     offered = _offered(info)
     assert offered and "real_name" not in offered and "home_city" not in offered, offered
     assert "occupation" in offered, offered
     (row,) = await live_rows(aid, fan)
     fi = reply(row)["fan_info"]
-    assert fi == {"real_name": "Tom", "home_city": "Leeds", "of_display_name": "tommy_of"}, fi
+    assert fi == {"real_name": "Tom", "home_city": "Leeds", "of_display_name": "tommy_of",
+                  "custom_nickname": "T-bone"}, fi
 
 
 async def case_extract_lands_in_fans():

@@ -21,6 +21,7 @@ import { cn } from "@/lib/utils";
 import { EmptyState } from "@/components/ui/infloww";
 import { Bell01Line } from "@/components/shell/inflowwIcons";
 import { HEADER_TILE, HEADER_TILE_ICON } from "@/components/shell/headerTile";
+import { FanOnlineDot } from "@/components/chat/OnlineDot";
 import { FAN_TABS_FULL_LABEL, type FanTab } from "@/components/chat/useFanTabs";
 import type { FanId } from "@/lib/fanId";
 import type { NotificationUser } from "@/lib/moneyRailStorage";
@@ -556,17 +557,20 @@ export function Row({
   const page = size === "page";
   const body = (
     <>
-      <div className={cn(
-        "rounded-full overflow-hidden shrink-0 grid place-items-center",
-        page ? "w-9 h-9 bg-bg-elev-2" : "w-7 h-7 bg-bg-elev-1",
-      )}>
-        {avatar ? (
-          <img src={avatar} alt="" loading="lazy" decoding="async" className="w-full h-full object-cover" />
-        ) : (
-          <span className={cn(page ? "text-[14px]" : "text-[10px]", "text-fg-dim")}>
-            {(user.name || user.username || "?").slice(0, 1).toUpperCase()}
-          </span>
-        )}
+      <div className="relative shrink-0">
+        <div className={cn(
+          "rounded-full overflow-hidden grid place-items-center",
+          page ? "w-9 h-9 bg-bg-elev-2" : "w-7 h-7 bg-bg-elev-1",
+        )}>
+          {avatar ? (
+            <img src={avatar} alt="" loading="lazy" decoding="async" className="w-full h-full object-cover" />
+          ) : (
+            <span className={cn(page ? "text-[14px]" : "text-[10px]", "text-fg-dim")}>
+              {(user.name || user.username || "?").slice(0, 1).toUpperCase()}
+            </span>
+          )}
+        </div>
+        {user.id != null && <FanOnlineDot accountId={accountId} fanId={user.id} />}
       </div>
       <div className="min-w-0 flex-1">
         <div className={cn(page ? "text-[14px]" : "text-[12px]", "text-fg leading-snug")}>

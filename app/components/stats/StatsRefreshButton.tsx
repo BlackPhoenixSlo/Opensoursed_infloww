@@ -1,7 +1,7 @@
 "use client";
 
 
-import { useIsFetching } from "@tanstack/react-query";
+import { useState } from "react";
 import { RotateCw } from "lucide-react";
 
 import { IfButton } from "@/components/ui/infloww";
@@ -10,16 +10,19 @@ import { cn } from "@/lib/utils";
 
 export default function StatsRefreshButton() {
   const refresh = useStatsRefresh();
-  const fetching = useIsFetching({ queryKey: ["stats"] }) > 0;
+  const [busy, setBusy] = useState(false);
   return (
     <IfButton
       aria-label="Refresh"
       className="w-8 border-transparent bg-nav-surface px-0 text-nav-fg-active"
-      onClick={() => refresh()}
-      disabled={fetching}
-      title={fetching ? "Refreshing…" : "Re-fetch all stats now"}
+      onClick={() => {
+        setBusy(true);
+        void refresh().finally(() => setBusy(false));
+      }}
+      disabled={busy}
+      title={busy ? "Refreshing…" : "Re-fetch all stats now"}
     >
-      <RotateCw aria-hidden className={cn("h-4 w-4", fetching && "animate-spin")} />
+      <RotateCw aria-hidden className={cn("h-4 w-4", busy && "animate-spin")} />
     </IfButton>
   );
 }

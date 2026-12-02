@@ -25,14 +25,16 @@ interface GalleryTile {
   mediaId: number;
   url: string;
   price: number;
+  audio: boolean;
 }
 
 function toTiles(items: FanChatMediaItem[]): GalleryTile[] {
   return items.flatMap((item) =>
     item.media.flatMap((m) => {
       const f = m.files;
-      const url = (f?.thumb ?? f?.squarePreview ?? f?.preview ?? f?.full)?.url;
-      return url ? [{ key: `${item.id}-${m.id}`, mediaId: m.id, url, price: item.price }] : [];
+      const audio = m.type === "audio";
+      const url = audio ? f?.full?.url : (f?.thumb ?? f?.squarePreview ?? f?.preview ?? f?.full)?.url;
+      return url ? [{ key: `${item.id}-${m.id}`, mediaId: m.id, url, price: item.price, audio }] : [];
     }),
   );
 }
@@ -109,12 +111,19 @@ export function ChatGallery({ accountId, fanId, onClose }: {
             <ul className={cn(S.grid, "grid")}>
               {tiles.map((t) => (
                 <li key={t.key} className={cn(S.tile, "relative aspect-square overflow-hidden border-border bg-bg-elev-2")}>
-                  <MediaTile
-                    mediaId={t.mediaId}
-                    proxiedUrl={proxyImage(t.url, accountId)}
-                    eager={false}
-                    className={cn("rounded-none", blurCls)}
-                  />
+                  {t.audio ? (
+                    <div className="w-full h-full grid place-items-center content-center gap-2 p-2">
+                      <span aria-hidden className="text-2xl">🎤</span>
+                      <audio src={proxyImage(t.url, accountId, t.mediaId)} controls preload="none" aria-label="Voice message" className="w-full" />
+                    </div>
+                  ) : (
+                    <MediaTile
+                      mediaId={t.mediaId}
+                      proxiedUrl={proxyImage(t.url, accountId)}
+                      eager={false}
+                      className={cn("rounded-none", blurCls)}
+                    />
+                  )}
                   {t.price > 0 && (
                     <span className={cn(S.tileTag, "absolute bg-black/70 text-white")}>
                       {fmtPrice(Math.round(t.price * 100))}

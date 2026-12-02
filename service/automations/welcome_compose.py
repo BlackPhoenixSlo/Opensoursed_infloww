@@ -11,7 +11,7 @@ from . import rhythm
 from ._fan_notes import substitute_placeholders
 from ._outbound_guard import apply_word_restriction
 from ._textutil import strip_emojis
-from .names import name_token, resolve_fan_name
+from .names import resolve_fan_name
 from .pacing import (ROLE_GAP as _ROLE_GAP, ROLE_OPENER as _ROLE_OPENER,
                      ROLE_TAIL as _ROLE_TAIL)
 from db.engine import get_session
@@ -38,7 +38,6 @@ _ADJS_HIM = {
     "Z": "Zealous",
 }
 _ADJ_DEFAULT = {"her": "Flirty", "him": "Eager"}
-_NAMELESS_GREET = {"her": "cutie", "him": "boy"}
 
 
 def _adjs(voice: str) -> tuple[dict, str]:
@@ -167,6 +166,8 @@ async def _load_ai_config(account_id: str) -> dict:
             "time_images": imgs,
             "welcome_pins": pins,
             "model": cfg.model,
+            "voice": getattr(cfg, "voice", None),
+            "default_fan_name": getattr(cfg, "default_fan_name", None),
         }
 
 
@@ -178,8 +179,6 @@ def _model_weekday(utc_offset) -> str:
     return (datetime.utcnow() + timedelta(hours=off)).strftime("%A")
 
 
-_name_token = name_token
-
 
 async def _resolve_welcome_name(account_id: str, fan_id: int, sub: dict) -> str:
     async with get_session() as s:
@@ -187,14 +186,14 @@ async def _resolve_welcome_name(account_id: str, fan_id: int, sub: dict) -> str:
             FanProfile.account_id == str(account_id),
             FanProfile.fan_id == int(fan_id)))).scalar_one_or_none()
         fan = (await s.execute(select(
-            Fan.real_name, Fan.generated_nickname, Fan.custom_nickname,
+            Fan.real_name, Fan.generated_nickname, Fan.custom_nickname, Fan.nickname_for_bot,
             Fan.of_display_name, Fan.home_country, Fan.home_city
         ).where(Fan.account_id == str(account_id), Fan.fan_id == int(fan_id)))).first()
-    row = dict(zip(("real_name", "generated_nickname", "custom_nickname",
+    row = dict(zip(("real_name", "generated_nickname", "custom_nickname", "nickname_for_bot",
                     "of_display_name", "home_country", "home_city"), fan or ()))
     row["generated_nickname"] = row.get("generated_nickname") or prof
     row["of_display_name"] = row.get("of_display_name") or sub.get("name")
-    return _name_token(resolve_fan_name(row))
+    return resolve_fan_name(row)
 
 
 
@@ -202,18 +201,6 @@ def _local_greeting(name: str, voice: str = "her") -> str:
     L = name[0].upper()
     table, default = _adjs(voice)
     return f"Hey {L}-{L}-{L}-{table.get(L, default)} {name} ! !!"
-
-
-_HANDLE_WORD = re.compile(r"[A-Za-z]{3,}")
-
-
-def _greet_token(sub: dict, voice: str = "her") -> str:
-    target = (sub.get("name") or sub.get("username") or "").strip()
-    words = _HANDLE_WORD.findall(target)
-    if words:
-        return max(words, key=len).lower()
-    return _NAMELESS_GREET["him" if str(voice or "").strip().lower() == "him"
-                           else "her"]
 
 
 def _activity_bubble(cfg: dict, hour: int | None = None, *,
@@ -306,8 +293,9 @@ def message_variants(raw) -> tuple[str, ...]:
     return tuple(s.strip() for s in items if isinstance(s, str) and s.strip())
 
 
-def _custom_message(message: str, name: str, *, strip_emoji_on: bool) -> str:
-    text = apply_word_restriction(substitute_placeholders(message, None, name=name or None))
+def _custom_message(message: str, name: str, *, strip_emoji_on: bool, fallback: str = "babe") -> str:
+    text = apply_word_restriction(substitute_placeholders(message, None, name=name or None,
+                                                          fallback=fallback))
     return strip_emojis(text) if strip_emoji_on else text
 
 

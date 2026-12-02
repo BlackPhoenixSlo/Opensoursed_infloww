@@ -58,7 +58,7 @@ export function OtpCodeForm({ jobId, message, inputId, site, cellAccountId }: {
       {otpChecking && <p className="text-xs text-muted">Checking the code with {site}…</p>}
       {otpRejected && (
         <div role="alert" className="text-err text-sm">
-          {site} didn&apos;t accept that code (or hasn&apos;t answered yet). Check it and try again.
+          {`${site} didn't accept that code (or hasn't answered yet). Check it and try again.`}
         </div>
       )}
       {otpNotTyped && (

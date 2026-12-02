@@ -205,7 +205,7 @@ export function CopySummary({ result, nameOf = () => undefined }: { result: Save
       </p>
       {result.media_dropped > 0 && (
         <p className="mt-1 text-xs text-fg-dim">
-          {result.media_dropped} arrived without their media: add it from the Creator&apos;s own vault.
+          {`${result.media_dropped} arrived without their media: add it from the Creator's own vault.`}
         </p>
       )}
       {result.cells && (

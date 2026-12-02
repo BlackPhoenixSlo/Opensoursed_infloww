@@ -39,9 +39,10 @@ describe("loaders tolerate bad storage", () => {
   it.each<[string, string | null, unknown]>([
     ["missing", null, null],
     ["corrupt JSON", "{nope", null],
-    ["foreign values → defaults", JSON.stringify({ listId: {}, sort: "bogus", type: "audio" }),
+    ["foreign values → defaults", JSON.stringify({ listId: {}, sort: "bogus", type: "pdf" }),
       { listId: null, sort: "newest", type: "all" }],
     ["valid", JSON.stringify({ listId: "s1", sort: "oldest", type: "gif" }), { listId: "s1", sort: "oldest", type: "gif" }],
+    ["audio", JSON.stringify({ listId: null, sort: "newest", type: "audio" }), { listId: null, sort: "newest", type: "audio" }],
   ])("fan state: %s", (_n, raw, want) => {
     if (raw != null) ls().setItem("chatterly:vault-state:a:1", raw);
     expect(loadFanState("a", 1)).toEqual(want);

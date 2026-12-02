@@ -15,6 +15,9 @@ function fmtTime(iso?: string): string {
   return clockTime(d);
 }
 
+export const UNKNOWN_SENDER = "unknown";
+const UNKNOWN_TITLE = "No teammate, automation or mass message in this app sent this: it was sent on the platform directly or by another tool";
+
 type TimeRowProps = {
   side: "left" | "right";
   createdAt?: string;
@@ -51,7 +54,7 @@ export function BubbleTimeRow(props: TimeRowProps) {
         </span>
       )}
       {employeeLabel && (
-        <span className={cn(MP.messageList.sentBy, "whitespace-nowrap")} title={`Sent by ${employeeLabel}`}>
+        <span className={cn(MP.messageList.sentBy, "whitespace-nowrap")} title={employeeLabel === UNKNOWN_SENDER ? UNKNOWN_TITLE : `Sent by ${employeeLabel}`}>
           {`Sent by ${employeeLabel}`}
         </span>
       )}

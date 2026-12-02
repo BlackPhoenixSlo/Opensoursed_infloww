@@ -168,7 +168,7 @@ describe("Composer toolbar: Upload, @ and Aa", () => {
     const input = screen.getByLabelText("Upload from computer");
     expect(input).toHaveAttribute("type", "file");
     expect(input).toHaveAttribute("multiple");
-    expect(input).toHaveAttribute("accept", "image/*,video/*");
+    expect(input).toHaveAttribute("accept", "image/*,video/*,audio/*");
     expect(click).toHaveBeenCalledTimes(1);
     expect(click.mock.contexts[0]).toBe(input);
     expect(screen.queryByRole("dialog", { name: "Vault picker stub" })).not.toBeInTheDocument();

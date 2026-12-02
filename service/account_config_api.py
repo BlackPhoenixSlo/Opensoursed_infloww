@@ -33,7 +33,7 @@ from account_config_rules import TIME_SLOTS, clean_text  # noqa: E402
 import account_config_rules as rules  # noqa: E402
 from automations._language import KNOWN_LANGS, LANG_DISPLAY, norm_lang  # noqa: E402
 from automations._voice import (  # noqa: E402
-    VOICE_HER, VOICE_HIM, fact_labels, fact_placeholders, norm_voice)
+    VOICE_HER, VOICE_HIM, blocks, fact_labels, fact_placeholders, norm_voice)
 LANGUAGES: tuple[dict, ...] = tuple(
     {"code": c, "label": LANG_DISPLAY.get(c, c)} for c in KNOWN_LANGS
 )
@@ -85,6 +85,7 @@ def _serialize(row: AccountAiConfig | None) -> dict[str, Any]:
         "model_notes": getattr(row, "model_notes", None) if row else None,
         "language": (norm_lang(row.language) or "en") if row else "en",
         "voice": (norm_voice(row.voice) if row else VOICE_HER),
+        "default_fan_name": getattr(row, "default_fan_name", None) if row else None,
         "timezone": row.timezone if row else None,
         "utc_offset": row.utc_offset if row else 0,
         "daily_cost_cap_cents": row.daily_cost_cap_cents if row else 100,
@@ -202,6 +203,7 @@ async def get_account_config(account_id: str = Query(...)) -> dict[str, Any]:
         "languages": list(LANGUAGES),
         "persona_fact_fields": canon[cfg["voice"]],
         "persona_fact_fields_by_voice": canon,
+        "fan_address_default": blocks(cfg["voice"]).fan_address,
         "model_notes_template": MODEL_NOTES_TEMPLATE,
         "audience": audience,
         # Outside `config`, so a Save never echoes it.

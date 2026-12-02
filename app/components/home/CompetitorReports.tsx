@@ -3,7 +3,7 @@
 
 import Link from "next/link";
 import { useId, useMemo, useReducer, useState } from "react";
-import { keepPreviousData, useIsFetching, useQueries, useQueryClient } from "@tanstack/react-query";
+import { keepPreviousData, useQueries, useQueryClient } from "@tanstack/react-query";
 import { RefreshCw } from "lucide-react";
 
 import { useActionAllowed } from "@/components/shell/useGrantedPages";
@@ -161,12 +161,13 @@ function CreatorReportsCard({ range, frame }: { range: CreatorRange; frame: Fram
   const reset = () => dispatch({ type: "reset" });
 
   const qc = useQueryClient();
-  const fetchingStats = useIsFetching({ queryKey: ["stats"] });
-  const fetchingReports = useIsFetching({ queryKey: ["competitor"] });
-  const fetching = fetchingStats + fetchingReports > 0;
+  const [fetching, setFetching] = useState(false);
   const refresh = () => {
-    qc.invalidateQueries({ queryKey: ["stats"] });
-    qc.invalidateQueries({ queryKey: ["competitor"] });
+    setFetching(true);
+    void Promise.allSettled([
+      qc.invalidateQueries({ queryKey: ["stats"] }),
+      qc.invalidateQueries({ queryKey: ["competitor"] }),
+    ]).finally(() => setFetching(false));
   };
   const zone = reportTz ?? Intl.DateTimeFormat().resolvedOptions().timeZone;
 

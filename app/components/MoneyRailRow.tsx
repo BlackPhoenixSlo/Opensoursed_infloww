@@ -2,6 +2,7 @@
 
 
 import { notificationHref, onNotificationClick } from "@/lib/notificationLink";
+import { FanOnlineDot, ONLINE_DOT_TOP_RIGHT } from "@/components/chat/OnlineDot";
 import { fmtPrice } from "@/lib/format";
 import { proxyImage } from "@/lib/mediaUrl";
 import { cn } from "@/lib/utils";
@@ -46,15 +47,18 @@ export function Row({
   const href = notificationHref(accountId, user, { refresh: true });
   const body = (
     <>
-      <div className="w-7 h-7 rounded-full bg-bg-elev-1 overflow-hidden shrink-0 grid place-items-center relative">
-        {avatar ? (
-          <img src={avatar} alt="" loading="lazy" decoding="async" className="w-full h-full object-cover" />
-        ) : (
-          <span className="text-[10px] text-fg-dim">{name.slice(0, 1).toUpperCase()}</span>
-        )}
-        <span className="absolute -bottom-1 -right-1 text-[10px]" aria-hidden>
-          {typeKey === "tip" ? "💸" : "💰"}
-        </span>
+      <div className="relative shrink-0">
+        <div className="w-7 h-7 rounded-full bg-bg-elev-1 overflow-hidden grid place-items-center relative">
+          {avatar ? (
+            <img src={avatar} alt="" loading="lazy" decoding="async" className="w-full h-full object-cover" />
+          ) : (
+            <span className="text-[10px] text-fg-dim">{name.slice(0, 1).toUpperCase()}</span>
+          )}
+          <span className="absolute -bottom-1 -right-1 text-[10px]" aria-hidden>
+            {typeKey === "tip" ? "💸" : "💰"}
+          </span>
+        </div>
+        {user.id != null && <FanOnlineDot accountId={accountId} fanId={user.id} className={ONLINE_DOT_TOP_RIGHT} />}
       </div>
       <div className="min-w-0 flex-1">
         <div className="flex items-center gap-2 leading-snug">

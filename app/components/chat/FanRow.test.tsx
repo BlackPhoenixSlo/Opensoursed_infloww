@@ -1,4 +1,10 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+const relayGet = vi.hoisted(() => vi.fn(async (_path: string, _ctx?: unknown): Promise<unknown> => ({})));
+vi.mock("@/lib/relay", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/relay")>()),
+  relay: { get: (path: string, ctx?: unknown) => relayGet(path, ctx) },
+}));
 import { act, cleanup, fireEvent, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 
@@ -188,13 +194,26 @@ describe("FanRow", () => {
     expect(screen.getByRole("img", { name: "Read · awaiting your reply" })).toBeInTheDocument();
   });
 
-  it("shows the online dot when the Fan is online, and not otherwise", () => {
+  it("always draws the avatar dot: green when the row, the OF online list or a last-seen under 5 minutes says online, grey otherwise", async () => {
     renderRow({ chat: { ...CHAT, isOnline: true } });
+    expect(within(row()).getByRole("img", { name: "Online" })).toHaveClass("bg-[var(--inf-online,var(--color-ok))]");
+
+    cleanup();
+    renderRow({ chat: { ...CHAT, withUser: { ...CHAT.withUser, lastSeen: new Date(Date.now() - 4 * 60_000).toISOString() } } as OFChatItem });
     expect(within(row()).getByRole("img", { name: "Online" })).toBeInTheDocument();
 
     cleanup();
-    renderRow({ chat: { ...CHAT, isOnline: false } });
-    expect(screen.queryByRole("img", { name: "Online" })).not.toBeInTheDocument();
+    renderRow({ profile: { id: FAN.id, lastSeen: new Date(Date.now() - 6 * 60_000).toISOString() } as never });
+    const off = within(row()).getByRole("img", { name: "Offline" });
+    expect(off).toHaveClass("bg-[var(--inf-offline,var(--color-fg-dim))]");
+    expect(within(row()).queryByRole("img", { name: "Online" })).not.toBeInTheDocument();
+
+    cleanup();
+    relayGet.mockImplementation(async (path) => (path === "/api/of/v2/subscribers/online-ids" ? { ids: [String(FAN.id)], capped: false } : {}));
+    renderRow();
+    expect(await within(row()).findByRole("img", { name: "Online" })).toBeInTheDocument();
+    expect(relayGet).toHaveBeenCalledWith("/api/of/v2/subscribers/online-ids", { accountId: ACCOUNT_ID, priority: "background" });
+    relayGet.mockImplementation(async () => ({}));
   });
 
   it("rings the online dot in the row's background: the pane, the hover fill, the selected fill", () => {

@@ -94,7 +94,7 @@ export function PpvTiles({
                 <img src={thumb} alt="" loading="lazy" decoding="async" draggable={false} className={cn("w-full h-full object-cover pointer-events-none", blurCls)} />
               ) : (
                 <div className={cn(MP.ours.Composer.tileType, "w-full h-full grid place-items-center text-fg-dim")}>
-                  {m.type}
+                  {m.type === "audio" ? "🎤 audio" : m.type}
                 </div>
               )}
               {(paid != null || wasBought) && (

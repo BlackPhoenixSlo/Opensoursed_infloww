@@ -221,6 +221,7 @@ class Fan(Base):
     custom_nickname: Mapped[str | None] = mapped_column(String)
     generated_nickname: Mapped[str | None] = mapped_column(String)
     fan_chosen_nickname: Mapped[str | None] = mapped_column(String)
+    nickname_for_bot: Mapped[str | None] = mapped_column(String)
 
     real_name: Mapped[str | None] = mapped_column(String)
     is_name_real: Mapped[bool] = mapped_column(Boolean, default=True)
@@ -1016,6 +1017,7 @@ class AccountAiConfig(Base):
     model_notes: Mapped[str | None] = mapped_column(Text)
     language: Mapped[str | None] = mapped_column(String)
     voice: Mapped[str | None] = mapped_column(String)
+    default_fan_name: Mapped[str | None] = mapped_column(String)
     time_activities_json: Mapped[str | None] = mapped_column(Text)
     day_log_json: Mapped[str | None] = mapped_column(Text)
     # Parallel per-slot vault image IDs, same 6 keys → media_id (int). When set,

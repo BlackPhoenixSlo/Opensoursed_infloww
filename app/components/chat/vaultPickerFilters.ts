@@ -2,7 +2,7 @@ import type { FanId } from "@/lib/fanId";
 import type { DurationRange } from "./vaultDurationFilter";
 import type { StatsSort } from "./vaultPickerStats";
 
-export type MediaType = "all" | "photo" | "video" | "gif";
+export type MediaType = "all" | "photo" | "video" | "gif" | "audio";
 export type Sort = "newest" | "oldest" | StatsSort;
 
 export interface VaultFilterState {

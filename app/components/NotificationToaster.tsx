@@ -3,6 +3,7 @@
 
 import { useEffect } from "react";
 
+import { FanOnlineDot, ONLINE_DOT_TOP_RIGHT } from "@/components/chat/OnlineDot";
 import ClockDialog from "@/components/shifts/ClockDialog";
 import { useOptionalChatter } from "@/contexts/ChatterContext";
 import { useOptionalUser } from "@/contexts/UserContext";
@@ -46,17 +47,20 @@ function ToastCard({ t }: { t: Toast }) {
         ring
       }
     >
-      <div className="w-9 h-9 rounded-full bg-bg-elev-1 overflow-hidden shrink-0 grid place-items-center relative">
-        {avatar ? (
-          <img src={avatar} alt="" loading="lazy" decoding="async" className="w-full h-full object-cover" />
-        ) : (
-          <span className="text-[11px] text-fg-dim">
-            {(t.user?.name || t.user?.username || "?").slice(0, 1).toUpperCase()}
+      <div className="relative shrink-0">
+        <div className="w-9 h-9 rounded-full bg-bg-elev-1 overflow-hidden grid place-items-center relative">
+          {avatar ? (
+            <img src={avatar} alt="" loading="lazy" decoding="async" className="w-full h-full object-cover" />
+          ) : (
+            <span className="text-[11px] text-fg-dim">
+              {(t.user?.name || t.user?.username || "?").slice(0, 1).toUpperCase()}
+            </span>
+          )}
+          <span className={`absolute -bottom-1 -right-1 ${sticker}`} aria-hidden>
+            {stickerFor(t.typeKey)}
           </span>
-        )}
-        <span className={`absolute -bottom-1 -right-1 ${sticker}`} aria-hidden>
-          {stickerFor(t.typeKey)}
-        </span>
+        </div>
+        {t.user?.id != null && <FanOnlineDot accountId={t.accountId} fanId={t.user.id} className={ONLINE_DOT_TOP_RIGHT} />}
       </div>
       <div className="min-w-0 flex-1">
         <div className="text-[12px] text-fg leading-snug">

@@ -2,9 +2,12 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } 
 const platform = vi.hoisted(() => ({ current: "onlyfans" as "onlyfans" | "fansly" }));
 vi.mock("@/hooks/useCan", async () => {
   const { can } = await import("@/lib/platform");
-  return { useCan: (_: unknown, cap: Parameters<typeof can>[1]) => can(platform.current, cap) };
+  return {
+    useCan: (_: unknown, cap: Parameters<typeof can>[1]) => can(platform.current, cap),
+    useAccountPlatform: () => platform.current,
+  };
 });
-import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { ReactNode } from "react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
@@ -28,6 +31,7 @@ const { update, fan } = vi.hoisted(() => ({
       home_city?: string | null; home_country?: string | null; local_timezone?: string | null;
       salary?: string | null; last_pay_date?: string | null;
       last_message_received_at?: string | null;
+      nickname_for_bot?: string | null; script_name?: string | null;
     },
   },
 }));
@@ -301,6 +305,45 @@ describe("Fan insights edits", () => {
     } finally {
       warn.mockRestore();
     }
+  });
+
+  const bot = () => screen.getByTestId("fan-bot-nickname") as HTMLInputElement;
+  const leaveBot = async (value: string, ofNick = "") => {
+    const user = userEvent.setup();
+    renderInsights();
+    act(() => { qc.setQueryData(["of-user", "acct-a", 7, "full"], { id: 7, displayName: ofNick, notice: "" }); });
+    await waitFor(() => expect(nick().value).toBe(ofNick));
+    await user.type(bot(), value);
+    await user.tab();
+  };
+
+  it("Nickname for bot shows the derived script name greyed when empty, and leaving it saves the name as typed", async () => {
+    fan.current = { ...fan.current, script_name: "babe" };
+    await leaveBot("Mike 🔥");
+    expect(bot().placeholder).toBe("babe");
+    expect(update.mutate).toHaveBeenCalledWith({ nickname_for_bot: "Mike 🔥" }, expect.anything());
+  });
+
+  it.each<[string, "onlyfans" | "fansly", string | null, boolean]>([
+    ["OnlyFans: the copied Nickname is written to OnlyFans", "onlyfans", "T-man", true],
+    ["Fansly: local only, no OnlyFans call", "fansly", "T-man", false],
+    ["OnlyFans: no copy made, no OnlyFans call", "onlyfans", null, false],
+  ])("leaving Nickname for bot with an empty Nickname — %s", async (_name, plat, copied, writes) => {
+    platform.current = plat;
+    update.mutate.mockImplementation((_patch: unknown, opts?: { onSuccess?: (n: unknown) => void }) =>
+      opts?.onSuccess?.({ ...fan.current, nickname_for_bot: "T-man", custom_nickname: copied }));
+    await leaveBot("T-man");
+    expect(update.mutate).toHaveBeenCalledWith({ nickname_for_bot: "T-man" }, expect.anything());
+    const ofWrites = relayPut.mock.calls.filter(([p]) => String(p).includes("/custom-name"));
+    expect(ofWrites).toEqual(writes ? [["/api/of/v2/subscriptions/7/custom-name", { name: "T-man" }, { accountId: "acct-a" }]] : []);
+  });
+
+  it("leaving Nickname for bot when OnlyFans already has a Nickname makes no OnlyFans call", async () => {
+    update.mutate.mockImplementation((_patch: unknown, opts?: { onSuccess?: (n: unknown) => void }) =>
+      opts?.onSuccess?.({ ...fan.current, nickname_for_bot: "T-man", custom_nickname: "T-man" }));
+    await leaveBot("T-man", "Old Nick");
+    expect(update.mutate).toHaveBeenCalledTimes(1);
+    expect(relayPut).not.toHaveBeenCalled();
   });
 });
 
@@ -780,10 +823,10 @@ describe("Fan insights Profile, Lists and Notes", () => {
     const profile = within(pane).getByRole("region", { name: "Profile" });
     const rows = rowsOf(profile);
     expect(rows.map(([k]) => k)).toEqual([
-      "Nickname", "Tags", "Language", "Birthday", "Source", "Local time", "Salary", "Salary frequency", "Last pay date",
+      "Nickname", "Nickname for bot", "Tags", "Language", "Birthday", "Source", "Local time", "Salary", "Salary frequency", "Last pay date",
     ]);
-    expect(rows[4]).toEqual(["Source", "—"]);
-    expect(rows[5]).toEqual(["Local time", "—"]);
+    expect(rows[5]).toEqual(["Source", "—"]);
+    expect(rows[6]).toEqual(["Local time", "—"]);
     const birthday = within(profile).getByRole("textbox", { name: "Birthday" }) as HTMLInputElement;
     expect(birthday.value).toBe("");
     expect(birthday.placeholder).toBe("MM-DD");

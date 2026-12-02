@@ -16,8 +16,9 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from db import account_purge
 from db.engine import get_session
 from db.models import (
-    Account, Employee, Fan, FanProfile, Message, Transaction,
+    Account, AccountAiConfig, Employee, Fan, FanProfile, Message, Transaction,
 )
+from automations.names import fan_address, resolve_fan_name
 from auth import assert_account_owned
 from geo_timezones import resolve_timezone_for_place
 import relay_hooks
@@ -60,6 +61,7 @@ def _row_to_dict(f: Fan) -> dict[str, Any]:
         "of_display_name": f.of_display_name,
         "avatar_url": f.avatar_url,
         "custom_nickname": f.custom_nickname,
+        "nickname_for_bot": f.nickname_for_bot,
         "generated_nickname": f.generated_nickname,
         "real_name": f.real_name,
         "his_age": f.his_age,
@@ -164,6 +166,7 @@ _RELATIONSHIP_STATUSES = frozenset({
 
 class FanUpdateBody(BaseModel):
     custom_nickname: str | None = Field(None, description="Set null to clear")
+    nickname_for_bot: str | None = None
     notes: str | None = None
     tags: list[str] | None = None
     real_name: str | None = None
@@ -392,8 +395,13 @@ async def get_fan(account_id: str, fan_id: int) -> dict[str, Any]:
         return await _fan_with_profile(s, f)
 
 
+async def _script_name(s: AsyncSession, f: Fan) -> str:
+    return resolve_fan_name(f) or fan_address(await s.get(AccountAiConfig, f.account_id))
+
+
 async def _fan_with_profile(s: AsyncSession, f: Fan) -> dict[str, Any]:
     row = _with_persona_claims(_row_to_dict(f), f)
+    row["script_name"] = await _script_name(s, f)
     prof = await s.get(FanProfile, (f.account_id, f.fan_id))
     row["profile"] = _profile_block(prof, f.lifetime_spend_cents or 0)
     return row
@@ -552,6 +560,11 @@ async def update_fan(
 
 
 async def _apply_fan_update(s: AsyncSession, f: Fan, payload: dict[str, Any]) -> dict[str, Any]:
+    if "nickname_for_bot" in payload:
+        bot = (payload["nickname_for_bot"] or "").strip() or None
+        payload = {**payload, "nickname_for_bot": bot}
+        if bot and "custom_nickname" not in payload and not (f.custom_nickname or "").strip():
+            payload["custom_nickname"] = bot
     for k, v in payload.items():
         if k == "tags":
             f.tags = json.dumps(v or [])
@@ -570,4 +583,6 @@ async def _apply_fan_update(s: AsyncSession, f: Fan, payload: dict[str, Any]) ->
     f.updated_at = datetime.utcnow()
     await s.commit()
     await s.refresh(f)
-    return _with_persona_claims(_row_to_dict(f), f)
+    row = _with_persona_claims(_row_to_dict(f), f)
+    row["script_name"] = await _script_name(s, f)
+    return row

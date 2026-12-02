@@ -9,8 +9,10 @@ from sqlalchemy import case, func, or_, select
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 
 from automation_registry import register
+from automation_rule_read import primary_rule, rule_steps, rules_of_kind
 from db.engine import get_session
-from db.models import AccountAiConfig, Fan, FanProfile, Message, ScrapeHistory, Transaction
+from job_queue import current_rule_id
+from db.models import AccountAiConfig, Fan, FanProfile, GrokCall, Message, ScrapeHistory, Transaction
 import llm_client
 from llm_client import LLMCapExceeded, LLMError
 from ._fan_notes import build_facts_note, facts_from_fan, push_nick_and_notes
@@ -26,6 +28,7 @@ log = logging.getLogger("of-relay.automation.gen_info")
 _PURPOSE = "gen_info"
 _MAX_CONCURRENCY = 4
 _DEFAULT_FAN_LIMIT = 200
+_NO_LIMIT = 1 << 62
 
 # a paying fan with thin local history was never deep-scraped (WS pump only sees live traffic): scrape and defer profiling instead of burning an LLM call on empty input
 _THIN_HISTORY_MSG_FLOOR = 30
@@ -140,13 +143,14 @@ async def _gather_candidates(
                     Message.price_cents,
                     Message.is_paid,
                     Message.is_tip,
+                    Message.created_at,
                 )
                 .where(Message.account_id == account_id)
                 .order_by(Message.fan_id, Message.created_at)
             )
         ).all()
 
-        for fan_id, direction, body, price_cents, is_paid, is_tip in rows:
+        for fan_id, direction, body, price_cents, is_paid, is_tip, created_at in rows:
             c = counts.get(fan_id)
             if c is None:
                 c = counts[fan_id] = gen_info_plan.Candidate(int(fan_id))
@@ -155,6 +159,9 @@ async def _gather_candidates(
             # WCFI can count media descriptions. Gen Info applies the same predicate to message text alone.
             if direction == "in" and is_substantive_msg(text):
                 c.fan_msg_n += 1
+                if c.first_in_at is None:
+                    c.first_in_at = created_at
+                c.last_in_at = created_at
             if direction == "out" and is_paid and (price_cents or 0) > 0:
                 c.spend_cents += int(price_cents or 0)
             c.messages.append((direction, text))
@@ -312,7 +319,7 @@ async def _sync_of_fan_info(
         of_display_name=str(c.known.get("of_display_name") or "").strip(),
     )
     nick = build_structured_nickname(ftmp)
-    if not nick or "/" not in nick:
+    if nick == ftmp.custom_nickname or ("/" not in nick and nick == ftmp.of_display_name):
         nick = ""
     # 200 pinned explicitly: this PUTs to OnlyFans
     notes = build_facts_note(facts_from_fan(ftmp), max_len=200, short_bio=short_bio)
@@ -365,6 +372,53 @@ async def _existing_profiles(
         ).all()
     return {int(fid): (int(cnt or 0), gen_at) for fid, cnt, gen_at in rows}
 
+
+
+async def _lazy_from_rule(account_id: str) -> bool:
+    async with get_session() as s:
+        rules = await rules_of_kind(s, account_id, _PURPOSE)
+    return bool(rule_steps(primary_rule(rules)).get("lazy_profiling"))
+
+
+async def _gen_info_counts(account_id: str, fan_ids: list[int]) -> dict[int, int]:
+    if not fan_ids:
+        return {}
+    async with get_session() as s:
+        rows = (await s.execute(
+            select(GrokCall.fan_id, func.count())
+            .where(GrokCall.account_id == account_id,
+                   GrokCall.fan_id.in_(fan_ids),
+                   GrokCall.purpose == _PURPOSE,
+                   GrokCall.status == "done")
+            .group_by(GrokCall.fan_id)
+        )).all()
+    return {int(fid): int(n) for fid, n in rows}
+
+
+async def _lazy_todo(
+    account_id: str, force_ids: set[int], refill_ids: set[int], bypass: set[int],
+    limit: int, now: datetime,
+) -> tuple[list[gen_info_plan.Candidate], int, set[int], int]:
+    candidates = await _gather_candidates(account_id, force_ids, _NO_LIMIT, now)
+    if refill_ids:
+        candidates = [c for c in candidates if c.fan_id in refill_ids]
+    prior = await _existing_profiles(account_id, [c.fan_id for c in candidates])
+    counts = await _gen_info_counts(account_id, [
+        c.fan_id for c in candidates
+        if c.fan_id in prior and c.spend_cents > 0 and not gen_info_plan.has_usable_name(c)])
+    due: list[gen_info_plan.Candidate] = []
+    skipped = 0
+    for c in candidates:
+        stored = prior.get(c.fan_id)
+        if c.fan_id in bypass or gen_info_plan.lazy_is_due(
+                c, stored[0] if stored else None, stored[1] if stored else None,
+                counts.get(c.fan_id, 0), now):
+            due.append(c)
+        else:
+            skipped += 1
+    due = due[:max(limit, len(bypass))]
+    deferred = await _enqueue_thin_fan_scrapes(account_id, due, bypass, now)
+    return [c for c in due if c.fan_id not in deferred], len(candidates), deferred, skipped
 
 
 async def _enqueue_thin_fan_scrapes(
@@ -421,13 +475,16 @@ async def run(account_id: str, payload: dict, *, run_id: int) -> dict:
     """Generate/refresh fan_profiles for the qualifying fans of one account.
 
     payload:
-      force_ids:  [fan_id, …]  bypass qualification + re-run gates.
+      force_ids:  [fan_id, …]  bypass qualification + re-run gates (with lazy on and
+                               lazy_gates_force set, still lazy-gated).
       refill_ids: [fan_id, …]  narrow the sweep to JUST these ids but still run the
                                GATED check (profile_is_stale) — used by
                                welcome_chatter_for_info's refresh-if-stale hook. Unlike
                                force_ids it does NOT bypass the new-message guard,
                                so a refill with nothing new no-ops.
       limit:      int          sweep ceiling (default 200).
+      lazy_profiling: bool     overrides the account's gen_info rule flag (rule-bound
+                               jobs carry their own rule's payload, so absent = off).
       model:      str          override the resolved model for this run.
     """
     payload = payload or {}
@@ -440,30 +497,40 @@ async def run(account_id: str, payload: dict, *, run_id: int) -> dict:
         return {"no_llm_key": provider, "candidates": 0, "generated": 0}
 
     now = datetime.utcnow()
-    candidates = await _gather_candidates(account_id, force_ids, limit, now)
-    if refill_ids:
-        candidates = [c for c in candidates if c.fan_id in refill_ids]
-
-    deferred = await _enqueue_thin_fan_scrapes(account_id, candidates, force_ids, now)
-    prior = await _existing_profiles(account_id, [c.fan_id for c in candidates])
+    lazy = payload.get("lazy_profiling")
+    if lazy is None and current_rule_id() is None:
+        lazy = await _lazy_from_rule(account_id)
     todo: list[gen_info_plan.Candidate] = []
     skipped_fresh = 0
-    for c in candidates:
-        if c.fan_id in deferred:
-            continue
-        if c.fan_id in force_ids:
-            todo.append(c)
-            continue
-        stored = prior.get(c.fan_id)
-        prev_count = stored[0] if stored else None
-        last_gen_at = stored[1] if stored else None
-        fresh_after, volume_cap = gen_info_plan.tier_knobs(
-            c.spend_cents, c.recent_spend_cents, c.subscribed_at, now)
-        if gen_info_plan.profile_is_stale(prev_count, last_gen_at, c.fan_msg_n, now,
-                            fresh_after=fresh_after, volume_cap=volume_cap):
-            todo.append(c)
-        else:
-            skipped_fresh += 1
+    skipped_lazy = 0
+    if lazy:
+        bypass = set() if payload.get("lazy_gates_force") else force_ids
+        todo, n_candidates, deferred, skipped_lazy = await _lazy_todo(
+            account_id, force_ids, refill_ids, bypass, limit, now)
+    else:
+        candidates = await _gather_candidates(account_id, force_ids, limit, now)
+        if refill_ids:
+            candidates = [c for c in candidates if c.fan_id in refill_ids]
+        n_candidates = len(candidates)
+
+        deferred = await _enqueue_thin_fan_scrapes(account_id, candidates, force_ids, now)
+        prior = await _existing_profiles(account_id, [c.fan_id for c in candidates])
+        for c in candidates:
+            if c.fan_id in deferred:
+                continue
+            if c.fan_id in force_ids:
+                todo.append(c)
+                continue
+            stored = prior.get(c.fan_id)
+            prev_count = stored[0] if stored else None
+            last_gen_at = stored[1] if stored else None
+            fresh_after, volume_cap = gen_info_plan.tier_knobs(
+                c.spend_cents, c.recent_spend_cents, c.subscribed_at, now)
+            if gen_info_plan.profile_is_stale(prev_count, last_gen_at, c.fan_msg_n, now,
+                                fresh_after=fresh_after, volume_cap=volume_cap):
+                todo.append(c)
+            else:
+                skipped_fresh += 1
     sem = asyncio.Semaphore(_MAX_CONCURRENCY)
     generated = 0
     capped = 0
@@ -529,9 +596,10 @@ async def run(account_id: str, payload: dict, *, run_id: int) -> dict:
         await asyncio.gather(*(_one(c) for c in todo))
 
     return {
-        "candidates": len(candidates),
+        "candidates": n_candidates,
         "deferred_for_scrape": len(deferred),
         "skipped_fresh": skipped_fresh,
+        "skipped_lazy": skipped_lazy,
         "attempted": len(todo),
         "generated": generated,
         "capped": capped,

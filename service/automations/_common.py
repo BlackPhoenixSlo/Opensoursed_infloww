@@ -40,7 +40,7 @@ from ._style_flags import (  # noqa: F401
     _style_default, _style_force_off, consistency_flag_key, load_cat_stickers_flag,
     load_consistency_flags, load_factground_flag, load_nonnative_flags,
     load_painful_texting_flag, load_spacing_flags, load_strip_emojis, load_style_flags,
-    load_typo_flags, load_voice_blocks, nonnative_flag_key, spacing_flag_key,
+    load_fan_address, load_typo_flags, load_voice_blocks, nonnative_flag_key, spacing_flag_key,
     typo_flag_key,
 )
 from ._nonnative import (  # noqa: F401
@@ -156,6 +156,7 @@ __all__ = [
     "load_style_flags",
     "load_typo_flags",
     "load_voice_blocks",
+    "load_fan_address",
     "nonnative_flag_key",
     "spacing_flag_key",
     "typo_flag_key",

@@ -306,5 +306,36 @@ async def case_persist_reads_keep_if_empty_at_call_time():
     assert p.short_bio is None, p.short_bio
 
 
+
+def case_lazy_is_due_table():
+    day0 = datetime(2026, 10, 20, 23, 0, 0)
+
+    def C(msgs, spend=0, span_h=0, name=""):
+        return _cand(1, fan_msg_n=msgs, spend_cents=spend, first_in_at=day0,
+                     last_in_at=day0 + timedelta(hours=span_h), known={"real_name": name})
+
+    d = timedelta(days=1)
+    rows = [
+        ("free 1 day", C(20, span_h=0.5), None, None, 0, False),
+        ("free 2 calendar days", C(20, span_h=2), None, None, 0, True),
+        ("free 2 days under 8 msgs", C(7, span_h=30), None, None, 0, False),
+        ("free profiled never again", C(200, span_h=200), 10, NOW - 30 * d, 1, False),
+        ("paid unprofiled", C(8, spend=500), None, None, 0, True),
+        ("paid unprofiled under 8 msgs", C(3, spend=500), None, None, 0, False),
+        ("paid unnamed stale", C(20, spend=500), 10, NOW - 3 * d, 1, True),
+        ("paid unnamed fresh", C(20, spend=500), 10, NOW - d, 1, False),
+        ("paid place-name is unnamed", C(20, spend=500, name="Canada"), 10, NOW - 3 * d, 1, True),
+        ("paid unnamed at cap → named rule", C(20, spend=500), 10, NOW - 3 * d, 3, False),
+        ("paid unnamed at cap, 50/7d", C(60, spend=500), 10, NOW - 7 * d, 3, True),
+        ("named 49 msgs 8d", C(59, spend=500, name="Bob"), 10, NOW - 8 * d, 1, False),
+        ("named 50 msgs 6d", C(60, spend=500, name="Bob"), 10, NOW - 6 * d, 1, False),
+        ("named 50 msgs 7d", C(60, spend=500, name="Bob"), 10, NOW - 7 * d, 1, True),
+        ("free-turned-paid unnamed → stale gate", C(18, spend=100), 10, NOW - 3 * d, 1, True),
+    ]
+    for label, c, prev, last, n, want in rows:
+        got = P.lazy_is_due(c, prev, last, n, NOW)
+        assert got is want, (label, got, want)
+
+
 if __name__ == "__main__":
     _harness.run()

@@ -24,6 +24,10 @@ MSG_CLIP = 250
 MSG_HEAD_SPENDER = 500
 MSG_TAIL_SPENDER = 500
 SPENDER_CENTS = 5000
+LAZY_FREE_MIN_DAYS = 2
+LAZY_UNNAMED_MAX_PROFILES = 3
+LAZY_NAMED_MIN_NEW_MSGS = 50
+LAZY_NAMED_MIN_AGE = timedelta(days=7)
 
 HTML_OPEN = "<"
 TAG_RE = re.compile(r"<[^>]+>")
@@ -142,6 +146,31 @@ def profile_is_stale(prev_count: int | None, last_gen_at: datetime | None,
     return False
 
 
+def has_usable_name(c: "Candidate") -> bool:
+    real = (c.known.get("real_name") or "").strip()
+    return bool(real) and is_greetable_name(real, here=_here(c))
+
+
+def lazy_is_due(c: "Candidate", prev_count: int | None, last_gen_at: datetime | None,
+                gen_count: int, now: datetime) -> bool:
+    new_msgs = c.fan_msg_n - (int(prev_count) if prev_count is not None else 0)
+    if new_msgs < MIN_NEW_MSGS:
+        return False
+    if c.spend_cents <= 0 and c.recent_spend_cents <= 0:
+        if prev_count is not None or c.first_in_at is None or c.last_in_at is None:
+            return False
+        return (c.last_in_at.date() - c.first_in_at.date()).days + 1 >= LAZY_FREE_MIN_DAYS
+    if prev_count is None:
+        return True
+    if not has_usable_name(c) and gen_count < LAZY_UNNAMED_MAX_PROFILES:
+        fresh_after, volume_cap = tier_knobs(c.spend_cents, c.recent_spend_cents,
+                                             c.subscribed_at, now)
+        return profile_is_stale(prev_count, last_gen_at, c.fan_msg_n, now,
+                                fresh_after=fresh_after, volume_cap=volume_cap)
+    return (new_msgs >= LAZY_NAMED_MIN_NEW_MSGS
+            and (last_gen_at is None or now - last_gen_at >= LAZY_NAMED_MIN_AGE))
+
+
 def known_block(c: "Candidate") -> str:
     k = c.known or {}
     lines: list[str] = []
@@ -173,7 +202,7 @@ def known_block(c: "Candidate") -> str:
 
 class Candidate:
     __slots__ = ("fan_id", "fan_msg_n", "total_msg_n", "spend_cents",
-                 "recent_spend_cents", "subscribed_at",
+                 "recent_spend_cents", "subscribed_at", "first_in_at", "last_in_at",
                  "source", "is_muted", "of_name", "of_username", "known", "messages")
 
     def __init__(self, fan_id: int):
@@ -183,6 +212,8 @@ class Candidate:
         self.spend_cents = 0
         self.recent_spend_cents = 0
         self.subscribed_at = None
+        self.first_in_at: datetime | None = None
+        self.last_in_at: datetime | None = None
         self.source = ""
         self.is_muted = False
         self.of_name = ""

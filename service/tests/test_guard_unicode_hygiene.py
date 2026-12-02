@@ -8,26 +8,16 @@ import sqlite3
 from automations._common import is_substantive_msg, name_token  # noqa: E402
 
 _OLD_TOKEN_RE = re.compile(r"[a-z0-9']+")
-_OLD_NAME_STRIP = re.compile(r"[^A-Za-z]")
 _DB = os.path.join(os.path.dirname(__file__), "..", "chatterly.db")
 
 
 
-def case_name_token_ascii_unchanged():
-    samples = ["John", "Mary-Jane", "O'Brien", "Sofie", "R342", "xx_gamer_99",
-               "u123", "Mike2", "A", "Bo", "Jean Luc", "Anne.Marie"]
-    for s in samples:
-        seg = s.split("/")[0].strip()
-        if "," in seg:
-            continue
-        words = re.split(r"\s+", seg) if seg else []
-        if not words or not words[0][:1].isupper():
-            old = ""
-        else:
-            w = _OLD_NAME_STRIP.sub("", words[0])
-            old = w if len(w) >= 2 else ""
-        new = name_token(s)
-        assert new == old, f"name_token('{s}')={new!r} != old {old!r}"
+def case_name_token_ascii_pins():
+    pins = {"John": "John", "Mary-Jane": "Mary-Jane", "O'Brien": "O'Brien", "Sofie": "Sofie",
+            "R342": "", "xx_gamer_99": "", "u123": "", "Mike2": "Mike", "A": "", "Bo": "Bo",
+            "Jean Luc": "Jean", "Anne.Marie": ""}
+    for s, want in pins.items():
+        assert name_token(s) == want, f"name_token('{s}')={name_token(s)!r} != {want!r}"
 
 
 def case_tokenizer_ascii_unchanged():
@@ -91,7 +81,7 @@ def case_is_substantive_msg_unchanged():
 
 if __name__ == "__main__":
     _harness.run(
-        case_name_token_ascii_unchanged,
+        case_name_token_ascii_pins,
         case_tokenizer_ascii_unchanged,
         case_tokenizer_english_corpus_identical,
         case_accented_names_survive,

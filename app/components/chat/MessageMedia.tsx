@@ -17,6 +17,7 @@ import { clipUrl, isVideoMedia, mediaCountLabel, VideoTileMarks, ViewerVideo } f
 import { useInflowwPalette } from "@/components/chat/InflowwPalette";
 import { ppvPriceLabel } from "@/components/chat/PpvStatus";
 import { MP } from "@/lib/messagesPro";
+import { fmtDuration } from "@/lib/format";
 
 export function MediaStrip({ msg, locked, accountId, fanId, isOutgoing, eagerMediaIds }: {
   msg: OFMessage;
@@ -119,6 +120,24 @@ export function MediaStrip({ msg, locked, accountId, fanId, isOutgoing, eagerMed
               >
                 {overlays}
                 🔒
+              </div>
+            );
+          }
+          if (m.type === "audio") {
+            const src = proxyImage(clipUrl(m), accountId);
+            const voiceLen = fmtDuration(m.duration ?? m.files?.full?.duration);
+            return (
+              <div
+                key={m.id ?? i}
+                data-testid="message-audio"
+                className="relative flex-none flex w-72 items-center gap-2 rounded-md bg-black/20 px-2 py-2"
+              >
+                {overlays}
+                <span aria-hidden>🎤</span>
+                {src
+                  ? <audio src={src} controls preload="none" aria-label="Voice message" className="h-9 min-w-0 flex-1" />
+                  : <span className="text-xs opacity-70">audio</span>}
+                {voiceLen && <span data-testid="voice-duration" className="text-xs tabular-nums opacity-80">{voiceLen}</span>}
               </div>
             );
           }
@@ -305,7 +324,9 @@ function MediaLightbox({
       )}
 
       <div className={cn(MP.ours.MessageList.zoomFrame, "relative")} onClick={(e) => e.stopPropagation()}>
-        {isVideo ? <ViewerVideo key={index} media={m} accountId={accountId} /> : (
+        {isVideo ? <ViewerVideo key={index} media={m} accountId={accountId} /> : m?.type === "audio" ? (
+          <audio key={index} src={full} controls autoPlay aria-label="Voice message" />
+        ) : (
           <>
             {!loaded && (
               <div className="absolute inset-0 grid place-items-center text-white/70 text-sm">

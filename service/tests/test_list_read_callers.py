@@ -62,6 +62,9 @@ ROSTER_CALLERS = {
     "of_reads:ReadsMixin.iter_online_subscribers": Row("read", "OnlyFans' own online walk; the Shim overrides it"),
     "server:of_subscribers": Row("pass-through", "the route answers the Platform's page with its hasMore, true on "
                                                  "an incomplete Fansly roster"),
+    "server:of_subscribers_online_ids._fetch": Row("refuses", "the online adapter raises "
+                                                              "`platform_lacks:subscribers:incomplete`; the route "
+                                                              "errors, nothing is cached and the avatar dots stay grey"),
     "automations.lifecycle_messages:_crawl_blocking": Row("refuses", "pages until hasMore is false; an empty page "
                                                                      "with hasMore marks it truncated and "
                                                                      "`_refresh_roster` keeps the old snapshot "

@@ -20,6 +20,7 @@ import {
 } from "@/hooks/useChatList";
 import { useUnreadMessagesPrefetch } from "@/hooks/useUnreadMessagesPrefetch";
 import { useTrailingDebounce } from "@/hooks/useTrailingDebounce";
+import { useOnlineIdsByAccount } from "@/hooks/useOnlineSubscribers";
 import { prefetchChatMessages } from "@/hooks/useChatMessages";
 import { fetchAllVaultLists } from "@/hooks/useVaultMedia";
 import { ofUserNameKey, useOFUserNameMap, type OFUserName } from "@/hooks/useOFUser";
@@ -553,10 +554,24 @@ export function FanList({
 
   // The rows on screen: the sorted rows, narrowed to online Fans while
   // `onlineOnly` is on.
+  const onlineAccountIds = useMemo(() => {
+    if (!onlineOnly) return [];
+    const set = new Set<string>();
+    for (const r of sortedDisplayRows) {
+      const aid = chatAccountOf(r, singleAcctId);
+      if (aid) set.add(aid);
+    }
+    return Array.from(set).sort();
+  }, [onlineOnly, sortedDisplayRows, singleAcctId]);
+  const onlineByAccount = useOnlineIdsByAccount(onlineAccountIds);
   const shownRows = useMemo(() => {
     if (!onlineOnly) return sortedDisplayRows;
-    return sortedDisplayRows.filter((c) => isFanOnline(c, profileMap.get(chatRowKey(c)), onlineIds));
-  }, [onlineOnly, sortedDisplayRows, profileMap, onlineIds]);
+    return sortedDisplayRows.filter((c) => {
+      const aid = chatAccountOf(c, singleAcctId);
+      return (aid != null && !!onlineByAccount.get(aid)?.has(String(c.withUser.id)))
+        || isFanOnline(c, profileMap.get(chatRowKey(c)), onlineIds);
+    });
+  }, [onlineOnly, sortedDisplayRows, profileMap, onlineIds, onlineByAccount, singleAcctId]);
   visibleRowsRef.current = shownRows.length;
   // Warm the top unread threads in the order on screen (sort mode, Online
   // Fans). A spend sort re-orders as spend and activity land: warm the

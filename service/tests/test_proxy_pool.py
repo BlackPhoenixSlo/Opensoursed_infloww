@@ -727,6 +727,49 @@ def case_pick_pool_table():
         assert got["label"] == want, (want, got)
 
 
+def case_pick_pool_prefers_empty_over_deactivated_only():
+    nogeo = lambda p: None  # noqa: E731
+    for entries, off, want in [
+        ([_e("a", "a.invalid", ids=["1"]), _e("b", "b.invalid")], {"1"}, "b"),
+        ([_e("a", "a.invalid", ids=["1", "2"]), _e("b", "b.invalid", ids=["3"])], {"1", "2"}, "a"),
+        ([_e("a", "a.invalid", ids=["1"]), _e("b", "b.invalid", ids=["2"])], {"1"}, "a"),
+        ([_e("a", "a.invalid", ids=["1"]), _e("b", "b.invalid", ids=["2", "3"])], {"2", "3"}, "b"),
+    ]:
+        got = proxy_registry._pick_pool(entries, {"proxies": entries}, "9", _FirstRng(), like=None, geo=nogeo,
+                                       deactivated=frozenset(off))
+        assert got["label"] == want, (entries, off, got)
+
+
+def case_every_auto_path_prefers_a_free_proxy():
+    nogeo = lambda p: None  # noqa: E731
+
+    def pool(label, ids=()):
+        return {**_e(label, f"{label}.invalid", ids=ids), "pool": True}
+
+    def write(*entries):
+        proxy_registry.REGISTRY_PATH.write_text(json.dumps({"proxies": list(entries)}))
+    for seed in range(20):
+        rng = random.Random(seed)
+        write(pool("used", ["1"]), pool("free"))
+        got, kept = proxy_registry.assign_pool("9", bad=set(), dead=set(), due=set(), geo=nogeo,
+                                               verify=lambda p: True, deactivated=frozenset(), rng=rng)
+        assert (got["label"], kept) == ("free", False), ("assign", seed, got)
+        write(pool("src", ["9"]), pool("used", ["1"]), pool("free"))
+        assert proxy_registry.failover_pool("src", bad={"src"}, geo=nogeo, verify=lambda p: True,
+                                            deactivated=frozenset(), rng=rng) == ["9"]
+        assert proxy_registry.get_for_account("9")["label"] == "free", ("failover", seed)
+        write(pool("used", ["1", "2"]), pool("free"))
+        assert proxy_registry.rebalance_step(bad=set(), due=set(), geo=nogeo, verify=lambda p: True,
+                                             deactivated=frozenset(), rng=rng) == ("2", "used", "free")
+        _reset(f"{L1},{L2},{L3}")
+        gone, used, free = _labels(f"{L1},{L2},{L3}")
+        proxy_registry.assign_account(gone, CREATOR_A)
+        proxy_registry.assign_account(used, CREATOR_B)
+        r = proxy_registry.sync_pool(f"{L2},{L3}", rng=rng)
+        assert r["rebound"] == 1, r
+        assert proxy_registry.get_for_account(CREATOR_A)["label"] == free, ("sync", seed)
+
+
 def case_pick_answering_table():
     nogeo = lambda p: None  # noqa: E731
     a, b, c = _e("a", "a.invalid"), _e("b", "b.invalid", ids=["1"]), _e("c", "c.invalid", ids=["1", "2"])

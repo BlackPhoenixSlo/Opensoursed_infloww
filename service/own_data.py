@@ -11,7 +11,7 @@ from pathlib import Path
 TABLES = {
     "account_ai_config": ("account_id",
         "account_id persona welcome_rules utc_offset timezone location persona_facts_json model_notes "
-        "language voice time_activities_json day_log_json time_images_json welcome_pinned_json "
+        "language voice default_fan_name time_activities_json day_log_json time_images_json welcome_pinned_json "
         "daily_cost_cap_cents model model_by_purpose reasoning_effort nudge_config_json webhook_config_json "
         "full_ai_config_json autoreply_config_json style_config_json audience_mode audience_list_id "
         "audience_auto_add cotag_tag_videos cotag_username split_inbox_json updated_at",
@@ -173,7 +173,7 @@ TABLES = {
         "last_applied_nickname last_applied_notes last_generated_at generated_by_grok_call_id",
         ""),
     "fans": ("account_id",
-        "custom_nickname generated_nickname fan_chosen_nickname real_name is_name_real his_age birthday "
+        "custom_nickname generated_nickname fan_chosen_nickname nickname_for_bot real_name is_name_real his_age birthday "
         "salary salary_frequency last_pay_date home_country home_city hobbies fetishes recent_events "
         "recent_events_timeline self_description description likes_boobs likes_ass timezone language "
         "language_source occupation employer relationship_status partner_name has_kids family_names pets "

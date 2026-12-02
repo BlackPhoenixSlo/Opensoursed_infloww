@@ -17,6 +17,7 @@ import { MP } from "@/lib/messagesPro";
 import { ofPlainText } from "@/lib/ofRichText";
 import { Skeleton } from "@/components/ui/Skeleton";
 import { Bubble } from "./MessageBubble";
+import { UNKNOWN_SENDER } from "./BubbleMeta";
 import {
   dateDividerLabel, DateSeparator, localDateKey, messageRuns, resolveSide, type RunLabel,
 } from "./messageListParts";
@@ -77,6 +78,7 @@ export interface MessageListProps {
   lastReadByPeerId?: number | null;
   attribution?: Record<string, AttributionEntry> | null;
   fanAvatar?: string | null;
+  fanOnline?: boolean;
   creatorAvatar?: string | null;
   currentEmployeeName?: string | null;
   translations?: Map<string, BubbleTranslation | null>;
@@ -88,7 +90,7 @@ export function MessageList(props: MessageListProps) {
     hasOlder, loadingOlder, olderFailed = false, headSettled = false, onLoadOlder, onDiscard, onCancelScheduled,
     onToggleLike, onQuoteReply, onTogglePin, onUnsend, onSaveAsScript,
     highlightId, lastReadByPeerId,
-    attribution, currentEmployeeName, fanAvatar, creatorAvatar, translations,
+    attribution, currentEmployeeName, fanAvatar, fanOnline = false, creatorAvatar, translations,
   } = props;
 
   const { on: translateOn, allowed: translateAllowed } = useEffectiveTranslateMode(accountId);
@@ -179,6 +181,8 @@ export function MessageList(props: MessageListProps) {
         employeeLabel = entry.display_name;
       } else if (isOptimisticOutgoing && currentEmployeeName) {
         employeeLabel = currentEmployeeName;
+      } else if (entry && isRealOutgoing) {
+        employeeLabel = UNKNOWN_SENDER;
       }
     }
     return { isOutgoing, isOptimisticOutgoing, isRealOutgoing, seenByPeer, employeeLabel };
@@ -311,6 +315,7 @@ export function MessageList(props: MessageListProps) {
             runFirst={runFirst.has(m)}
             runLast={runLast.has(m)}
             avatarUrl={(isOutgoing || isOptimisticOutgoing ? creatorAvatar : fanAvatar) ?? null}
+            fanOnline={fanOnline}
           />
         );
         if (!showDateSep) return [...lines.nodes, bubble];

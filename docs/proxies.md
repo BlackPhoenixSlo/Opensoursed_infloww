@@ -103,7 +103,8 @@ logged (password redacted) and blocks the sync (below).
   change keeps the label and its accounts; changing the scheme, user, host or port makes a
   new label, so that proxy counts as removed and its accounts are re-picked.
 - A proxy removed from a valid env is dropped, and each account that was on it is
-  re-bound to a random remaining pool proxy.
+  re-bound to the least-used remaining pool proxy of its tier (else the first tier), same
+  country first.
 - Fails closed: while pool entries exist, an unset or empty `INFLOWW_PROXIES`, or one
   with any line that doesn't parse, leaves the pool and every binding untouched and logs a WARNING.
   Only `INFLOWW_PROXIES=none` clears the pool (its accounts are left with no proxy).
@@ -142,7 +143,8 @@ POST /admin/proxy-pool/unbind  {account_id}  → {ok, removed}
 `assign` keeps the account's current pool proxy (`kept: true`); otherwise it picks the
 least-used one, the pool proxy whose egress (the IP a probe verified for its host:port,
 on this entry or a custom one with the same host:port, else host:port) the fewest other
-accounts leave from (bindings on any proxy count), ties at random, and binds it (moving
+accounts leave from (bindings on any proxy count; deactivated Creators break ties, so a
+proxy nobody holds beats one held only by a deactivated Creator), ties at random, and binds it (moving
 the account off any custom proxy). A new account so gets an IP of its own while the pool
 has one free. The app
 calls it, then `POST /admin/reload-session`, in Paste cURL's attach step (Add creator:

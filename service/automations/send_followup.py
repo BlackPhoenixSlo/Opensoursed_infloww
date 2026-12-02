@@ -36,6 +36,7 @@ from ._common import (
     quarantine_if_undeliverable, resolve_fan_name,
     resolve_model, send_dropping_bad_media, skip_unreachable_fan, strip_emojis,
 )
+from .names import fan_address
 from db.engine import get_session
 from db.models import (
     AccountAiConfig,
@@ -174,8 +175,9 @@ def _compose_system(cfg: dict, tod: str, activity: str, clock: str,
 
 def _compose_user(step: int, fan_name: str, silence_hours: float,
                   fan_address: str = "babe") -> str:
-    name = (fan_name or "").strip() or fan_address
-    header = (f"Fan first name: {name}\n"
+    name = (fan_name or "").strip()
+    who = f"Fan first name: {name}\n" if name else f"Fan name: unknown, call him {fan_address}\n"
+    header = (who +
               f"Hours of silence: ~{silence_hours:.0f}h\n"
               f"Follow-up step: {step} of 3\n\n")
     return header + _STEP_USER_INSTRUCTIONS[step]
@@ -207,6 +209,8 @@ async def _load_ai_config(account_id: str) -> dict:
             "time_activities": acts,
             "time_images": imgs,
             "model": cfg.model,
+            "voice": getattr(cfg, "voice", None),
+            "default_fan_name": getattr(cfg, "default_fan_name", None),
             "_voice": _voice.blocks(getattr(cfg, "voice", None)),
         }
 
@@ -230,7 +234,7 @@ async def _load_eligible_fans(account_id: str, limit: int) -> list[dict]:
     async with get_session() as s:
         rows = (await s.execute(
             select(Fan.fan_id, Fan.of_display_name, Fan.real_name,
-                   Fan.generated_nickname, Fan.custom_nickname,
+                   Fan.generated_nickname, Fan.custom_nickname, Fan.nickname_for_bot,
                    Fan.home_country, Fan.home_city)
             .where(
                 Fan.account_id == account_id,
@@ -475,16 +479,15 @@ async def preview_compose(
     if fan_id is not None:
         async with get_session() as s:
             row = (await s.execute(
-                select(Fan.of_display_name, Fan.of_username).where(
+                select(Fan.of_display_name, Fan.real_name, Fan.generated_nickname, Fan.custom_nickname,
+                       Fan.nickname_for_bot, Fan.home_country, Fan.home_city).where(
                     Fan.account_id == str(account_id),
                     Fan.fan_id == int(fan_id),
                 )
             )).first()
         if row and not name:
-            name = (row[0] or row[1] or "").strip()
+            name = resolve_fan_name(row)
         bio = (await _load_bios(account_id, [int(fan_id)])).get(int(fan_id), "")
-    if not name:
-        name = "babe"
 
     silence_hours = float(_STEP_THRESHOLDS_H[step])
     model = model or await resolve_model(account_id, _PURPOSE, None)
@@ -495,7 +498,7 @@ async def preview_compose(
                 cfg, tod, activity, clock, name, bio)},
             {"role": "user", "content": _compose_user(
                 step, name, silence_hours,
-                (cfg.get("_voice") or _voice.HER).fan_address)},
+                fan_address(cfg))},
         ],
         purpose=_PURPOSE,
         account_id=account_id,
@@ -618,7 +621,7 @@ async def run(account_id: str, payload: dict, *, run_id: int) -> dict:
                             fan["name"], bios.get(fid, ""))},
                         {"role": "user", "content": _compose_user(
                             due.step, fan["name"], due.silence_hours,
-                            (cfg.get("_voice") or _voice.HER).fan_address)},
+                            fan_address(cfg))},
                     ],
                     purpose=_PURPOSE,
                     account_id=account_id,

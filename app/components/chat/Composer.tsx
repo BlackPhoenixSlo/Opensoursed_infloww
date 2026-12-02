@@ -25,6 +25,7 @@ import { EmojiFavouritesButton, QuickEmojiRow } from "./EmojiFavourites";
 import { CopilotPicker } from "./CopilotPicker";
 import { GifPickerButton, GifPickerStrip } from "./GifPicker";
 import { TemplatePicker, type PickedTemplate } from "./TemplatePicker";
+import { fillName, fillNameText } from "./fillName";
 import { isOfHtml, OF_TEXT_MAX, ofPreviewText } from "@/lib/ofRichText";
 import { editorPlain } from "@/lib/ofRichTextEditor";
 import { PLAIN_MODE, richMode } from "@/lib/ofRichMode";
@@ -87,6 +88,7 @@ export interface ComposerProps {
   onHoldChange?: (held: boolean) => void;
   enterAdvances?: boolean;
   detectedLanguage?: string | null;
+  scriptName?: string | null;
 }
 
 const IDLE: OutboundSendStatus = { kind: "idle" };
@@ -95,7 +97,7 @@ export function Composer({
   accountId, fanId, fanSpokeLastAt = null, fanName = null, onSend, disabled, inflight = 0, placeholder,
   canSend: chatCanSend = true, cannotSendReason,
   quoted, onClearQuoted,
-  composerApiRef, onAdvance, onHoldChange, enterAdvances, detectedLanguage = null,
+  composerApiRef, onAdvance, onHoldChange, enterAdvances, detectedLanguage = null, scriptName = null,
 }: ComposerProps) {
   const [text, setText] = useChatDraft(accountId, fanId);
   const [slashClosedFor, setSlashClosedFor] = useState<string | null>(null);
@@ -410,7 +412,8 @@ export function Composer({
     onPickSuggestion(draft);
   }
 
-  async function onPickScript(t: PickedTemplate, send = false) {
+  async function onPickScript(picked: PickedTemplate, send = false) {
+    const t = fillName(picked, scriptName);
     const recipient = scriptRecipient.current;
     const insertReason = send && quickScriptInsertReason({
       vaultMedia: t.media.length > 0,
@@ -454,7 +457,7 @@ export function Composer({
     applyTemplate: () => { },
   });
   // Updated through a stable box so onPickTemplate's identity churn does not re-fire the effect below.
-  composerApiBoxRef.current.applyTemplate = onPickTemplate;
+  composerApiBoxRef.current.applyTemplate = (t) => onPickTemplate(fillName(t, scriptName));
   useEffect(() => {
     if (!composerApiRef) return;
     composerApiRef.current = composerApiBoxRef.current;
@@ -545,7 +548,9 @@ export function Composer({
                   </span>
                   <span className="flex-1 min-w-0 text-fg-dim truncate">
                     {nextStep.title ? <strong className="text-fg mr-1">{nextStep.title}:</strong> : null}
-                    {isOfHtml(nextStep.text) ? ofPreviewText(nextStep.text) : nextStep.text}
+                    {isOfHtml(nextStep.text)
+                      ? ofPreviewText(fillNameText(nextStep.text, scriptName, true))
+                      : fillNameText(nextStep.text, scriptName)}
                   </span>
                 </button>
                 {StepAction && SCRIPT_SOURCE?.owns(nextStep.scriptId) && accountId && (
