@@ -47,5 +47,23 @@ description: "This site sets no cookies, loads nothing from third parties and ru
   <li>Building the app image downloads its font from Google Fonts. At runtime the font is served from your server.</li>
 </ul>
 
+<h2>The phone apps</h2>
+<p>
+  The Android app opens the same hosted app and keeps no data of its own on
+  the phone beyond the sign-in session and files you choose to save.
+</p>
+<ul>
+  <li>Push notices: when you allow notifications, the phone gets a Firebase Cloud Messaging token. The app's server stores that token with your login and sends each notice through Google Firebase Cloud Messaging, under Google's terms. A notice carries its title and short text, such as who wrote and the start of the message, plus the chat to open. Turning notifications off in the phone's settings stops them.</li>
+  <li>Downloads and exports you start are saved to the phone's Downloads folder.</li>
+</ul>
+
+<h2>Accounts and deleting your data</h2>
+<p>
+  Accounts are created by an agency on its website, never inside the phone apps. When the agency removes a staff
+  member, that login stops working; the agency's record of who did what stays, so
+  its history reads correctly. To have your login and its data erased, ask the agency that gave you the login, or
+  <a href="{{ '/contact/' | url }}">contact us</a> with the app's address and your username and we will erase it.
+</p>
+
 <h2>Questions</h2>
 <p><a href="{{ '/contact/' | url }}">Contact us</a>. Others can read it, so leave out anything personal.</p>
