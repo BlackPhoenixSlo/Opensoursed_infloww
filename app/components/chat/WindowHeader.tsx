@@ -13,6 +13,7 @@ import { MP } from "@/lib/messagesPro";
 import { railVisibleOn, surfaceOf, withRailOn } from "@/lib/moneyRailStorage";
 import { cn } from "@/lib/utils";
 import { CreatorTabs } from "./CreatorTabs";
+import { HeaderTranslate } from "./HeaderTranslate";
 import { AllModelsTab } from "./MessagesProExtras";
 
 const G = MP.windowHeader;
@@ -70,6 +71,7 @@ export function WindowHeader({ actions, tabs = true }: {
       {tabs && <CreatorTabs />}
       <div className={cn(G.right, "ml-auto self-center flex items-center")}>
         {actions}
+        <HeaderTranslate />
         <RailSwitch />
         <button
           type="button"

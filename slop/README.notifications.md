@@ -22,7 +22,8 @@ docstring is its spec (phases, load, bypasses).
 
 - `2026-11-01-notifications-feed-volume`: `agency_inbox` plus `seed/agency_notifications` (one session_dead per
   Creator) and `seed/agency_notifications_bulk`; through the real routes 3 owner-made logins, 4 plain Employees,
-  time tracking on. `min(--users, 10)` owner SSE streams listen throughout. 1, page: every `--users` session opens
+  time tracking on. `min(--users, 10)` owner SSE streams listen throughout, reconnecting with Last-Event-ID like a
+  browser (a role toggle's `permissions_changed` ends owner streams by design). 1, page: every `--users` session opens
   the bell, clicks one unread row, and takes its share of every page at sizes 30 / 50 / 100 / 200 on a frozen feed.
   2, prune: one sweep at the seed's `now`, then a running Shift and a sweep that files its missed clock-in. 3,
   read: Mark all read / one row / reopen while a filer files for real (role toggles, deactivate + reactivate, a
@@ -30,7 +31,7 @@ docstring is its spec (phases, load, bypasses).
   /notifications and the bell (screenshots `notifications-page`, `bell-trigger`, `bell-agency-open`,
   `bell-agency-settled`); side effect SQL and API unread 0. Checks (`lib/notifications_faults.py`): `PAGED`,
   `READ_ONE`, `CLICK_SYNC`, `PRUNED`, `PRUNE_PUSHED` (a prune-only sweep pushes the
-  new count to each Agency it pruned unread rows of), `LATER_UNREAD`, `BADGE`, `UI_FEED`; budget `p95 GET /admin/agency-notifications`, plus GET,
+  new count to each Agency it pruned unread rows of), `LATER_UNREAD`, `BADGE`, `UI_FEED`, `UI_SETTINGS` (default toasts Purchases + Tips on, Messages + Subscribers off); budget `p95 GET /admin/agency-notifications`, plus GET,
   `POST read-all` and `POST /:id/read` p95 vs the last green run, all in the scenario. Faults:
   `read-all-marks-later-rows` (default; targets `LATER_UNREAD`), `notif-page-skips-offset` (`PAGED`),
   `notif-prune-ignores-retention` (`PRUNED`), `notif-prune-not-pushed` (`PRUNE_PUSHED`). Knob: `--notif_rows=` bulk rows (SCALES `notifications_feed_rows`).

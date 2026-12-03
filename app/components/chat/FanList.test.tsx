@@ -213,7 +213,6 @@ const PRE_RESTYLE_URLS = [
   "/api/of/v2/chats/folders?limit=50",
   "/api/of/v2/chats?limit=25&offset=0&order=recent",
   "/api/of/v2/payouts/transactions?limit=50&offset=0",
-  "/api/of/v2/subscribers/online-ids",
   "/api/of/v2/users/list?ids=200000001&ids=200000002&ids=200000003&view=m",
   "/api/of/v2/users/me",
 ];
@@ -1740,32 +1739,17 @@ describe("FanList", () => {
     expect(screen.queryByRole("list", { name: "Loading conversations" })).not.toBeInTheDocument();
   });
 
-  it("keeps an empty Online Fans view neutral until the roster answers", async () => {
-    serveChats(CHATS.map((chat) => ({ ...chat, isOnline: false, withUser: { ...chat.withUser, lastSeen: ago(60) } })));
-    let pending = true;
-    routeRelay("/api/of/v2/subscribers/online-ids", () => pending ? { pending, retry_after_s: 120 } : { ids: [] });
-    const { queryClient } = renderFanList({ onlineOnly: true });
-
-    expect(await screen.findByText("Online status unavailable")).toBeInTheDocument();
-    expect(screen.queryByText("No Fans online now")).not.toBeInTheDocument();
-
-    pending = false;
-    await act(() => queryClient.refetchQueries({ queryKey: ["of-online-subscribers"] }));
-    expect(await screen.findByText("No Fans online now")).toBeInTheDocument();
-  });
-
-  it("the gear offers no Focus mode, and the rows follow the live order cut by Online Fans: a Fan's new message moves its row at once, with no \"new messages\" banner", async () => {
+  it("the gear offers no Focus mode, and the rows follow the live order: a Fan's new message moves its row at once, with no \"new messages\" banner", async () => {
     const user = userEvent.setup();
     serveChats(CHATS);
-    const online = new Set([String(FANS[0].id), String(FANS[2].id)]);
     renderWithProviders(
       <>
         <InboxRealtime />
-        <FanList selected={null} onSelect={vi.fn()} onlineOnly onlineIds={online} />
+        <FanList selected={null} onSelect={vi.fn()} />
       </>,
     );
     await rowOf("Fixture Fan Three");
-    expect(rowOrder()).toEqual(["Fixture Fan One", "Fixture Fan Three"]);
+    expect(rowOrder()).toEqual(["Fixture Fan One", "Fixture Fan Two", "Fixture Fan Three"]);
 
     await openSettings(user);
     const menu = screen.getByRole("region", { name: "Inbox settings" });
@@ -1776,7 +1760,7 @@ describe("FanList", () => {
     await user.keyboard("{Escape}");
 
     fanWrites(FANS[2], 800000010, "Are you there?", new Date().toISOString());
-    await vi.waitFor(() => expect(rowOrder()).toEqual(["Fixture Fan Three", "Fixture Fan One"]));
+    await vi.waitFor(() => expect(rowOrder()).toEqual(["Fixture Fan Three", "Fixture Fan One", "Fixture Fan Two"]));
     expect(within(await rowOf("Fixture Fan Three")).getByText("Are you there?")).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /new messages/ })).not.toBeInTheDocument();
   });

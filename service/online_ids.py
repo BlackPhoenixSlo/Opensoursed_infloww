@@ -36,7 +36,7 @@ def _kept(aid: str, retry_after: float | None = None) -> dict[str, Any]:
         if age < MAX_AGE_S:
             return {**value, "stale": True, "age_s": age,
                     "retry_after_s": math.ceil(min(TTL_S, MAX_AGE_S - age))}
-    pending = {"ids": [], "capped": False, "pending": True}
+    pending = {"ids": [], "fans": [], "capped": False, "pending": True}
     if retry_after is not None:
         pending["retry_after_s"] = math.ceil(retry_after)
     return pending
@@ -56,8 +56,10 @@ async def read(aid: str, fetch_rows: Callable[[], Awaitable[list[dict]]]) -> dic
 
     async def _fetch() -> dict[str, Any]:
         rows = await relay_coalesce.coalesce((NS, aid), fetch_rows)
-        ids = [str(f["id"]) for f in rows if f.get("id") is not None]
-        return {"ids": ids[:CAP], "capped": len(ids) > CAP}
+        rows = [f for f in rows if f.get("id") is not None]
+        fans = [{"id": str(f["id"]), "name": f.get("name"), "username": f.get("username"), "avatar": f.get("avatar")}
+                for f in rows[:CAP]]
+        return {"ids": [f["id"] for f in fans], "fans": fans, "capped": len(rows) > CAP}
 
     try:
         out = await relay_cache.get_or_fetch(NS, aid, (), ttl_seconds=TTL_S, fetcher=_fetch)

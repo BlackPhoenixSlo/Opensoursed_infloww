@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { act, cleanup, fireEvent, renderHook, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 vi.mock("@/contexts/UserContext", async (orig) => ({
   ...(await orig<typeof import("@/contexts/UserContext")>()),
   useOptionalUser: () => ({ user: { user_id: "owner-A" }, loading: false }),
@@ -14,7 +14,9 @@ vi.mock("./VaultPicker", async () =>
 import {
   expectDomOrder, pickSendAt, renderComposer, resetComposerHarness, routeRelay,
 } from "./composerTestHarness";
-import { readTranslateMode, useTranslateMode } from "@/hooks/useTranslateMode";
+import { readTranslateMode } from "@/hooks/useTranslateMode";
+import { renderWithProviders } from "@/test-utils";
+import { ComposerToolbar } from "./ComposerToolbar";
 import { MP } from "@/lib/messagesPro";
 import { NOT_WIRED } from "./NotWired";
 import { IfConfirmHost } from "@/components/ui/ifConfirm";
@@ -64,7 +66,7 @@ describe("Composer toolbar: the three rows", () => {
       toolbar.getByRole("button", { name: "Schedule" }),
       toolbar.getByRole("button", { name: "Tag other Creators" }),
       toolbar.getByRole("button", { name: "Aa" }),
-      toolbar.getByRole("button", { name: "Translate" }),
+      toolbar.getByRole("button", { name: "Translation" }),
       toolbar.getByRole("button", { name: "Send" }),
     ];
     expectDomOrder(toolbarButtons);
@@ -215,28 +217,42 @@ describe("Composer toolbar: Upload, @ and Aa", () => {
 });
 
 describe("Composer toolbar: Translate", () => {
-  it('"Use translation" flips aria-checked and the translate mode the Chat header shares', async () => {
-    const user = userEvent.setup();
-    await renderComposer();
+  const toolbar = (onToggleOutbound: () => void, outboundOpen = false) => (
+    <ComposerToolbar
+      emoji={null} favourites={null} quick={null} input={null} ai={null} scripts={null} timed={null} gif={null} tag={null}
+      vaultOn={false} ppvOpen={false} ppvHeld={false} vaultDisabled={false} scheduleOn={false} canSend={false}
+      sendLabel="Send" inflight={0} onTogglePpv={vi.fn()} onUploadFiles={vi.fn()} onVault={vi.fn()}
+      onCalendar={vi.fn()} onSend={vi.fn()} accountId="acct-1"
+      onToggleOutbound={onToggleOutbound} outboundOpen={outboundOpen}
+    />
+  );
 
-    const translate = screen.getByRole("button", { name: "Translate" });
-    expect(translate).toHaveAttribute("aria-expanded", "false");
-    await user.click(translate);
-    expect(translate).toHaveAttribute("aria-expanded", "true");
-    const popover = within(screen.getByRole("region", { name: "Translate" }));
-    expect(popover.getByText("Translate messages from fans into")).toBeInTheDocument();
-    expect(popover.getByText("English", { selector: "div" })).toBeInTheDocument();
-
-    const useTranslation = popover.getByRole("switch", { name: "Use translation" });
-    expect(useTranslation).toHaveAttribute("aria-checked", "false");
-    await user.click(useTranslation);
-    expect(useTranslation).toHaveAttribute("aria-checked", "true");
-    expect(readTranslateMode()).toBe(true);
-
-    const header = renderHook(() => useTranslateMode());
-    act(() => header.result.current[1](false));
-    expect(useTranslation).toHaveAttribute("aria-checked", "false");
+  it("one click on Translation calls onToggleOutbound; no popover opens and the reading mode is left alone", async () => {
+    const onToggle = vi.fn();
+    renderWithProviders(toolbar(onToggle));
+    const translate = screen.getByRole("button", { name: "Translation" });
+    await waitFor(() => expect(translate).toBeEnabled());
+    expect(translate).toHaveAttribute("title", "Translation (⌥/Alt+T)");
+    expect(translate).toHaveAttribute("aria-pressed", "false");
+    await userEvent.setup().click(translate);
+    expect(onToggle).toHaveBeenCalledTimes(1);
+    expect(screen.queryByRole("region")).toBeNull();
     expect(readTranslateMode()).toBe(false);
+  });
+
+  it("shows pressed while the strip is open", async () => {
+    renderWithProviders(toolbar(vi.fn(), true));
+    expect(screen.getByRole("button", { name: "Translation" })).toHaveAttribute("aria-pressed", "true");
+  });
+
+  it("is disabled with the turned-off tooltip while translation is off for the Creator", async () => {
+    routeRelay("/admin/settings/applied", () => ({ messaging: { ai_translation: false } }));
+    const onToggle = vi.fn();
+    renderWithProviders(toolbar(onToggle));
+    const translate = screen.getByRole("button", { name: "Translation" });
+    await act(() => new Promise((r) => setTimeout(r, 30)));
+    expect(translate).toBeDisabled();
+    expect(translate).toHaveAttribute("title", "Translation is off for this Creator");
   });
 });
 
@@ -760,11 +776,11 @@ describe("Composer toolbar: popover placement", () => {
     expect(panel).not.toContain("right-0");
   });
 
-  it("⏱ and Translate keep the shared pop: their right edge on the trigger's, 8px above", async () => {
+  it("⏱ keeps the shared pop: their right edge on the trigger's, 8px above", async () => {
     const user = userEvent.setup();
     await renderComposer();
 
-    for (const name of ["Timed message", "Translate"]) {
+    for (const name of ["Timed message"]) {
       await user.click(screen.getByRole("button", { name }));
       const panel = classes(screen.getByRole("region", { name }));
       expect(panel).toEqual(expect.arrayContaining(["right-0", "mb-2"]));

@@ -42,7 +42,7 @@ Budgets [g] (stage `load`): p95 list <= LIST_P95_MS, P <= P_P95_MS, every write 
 UPLOAD_P95_MS, PR1's visitor budgets; every p95 vs the last green run (P95_VS_LAST: tagged volume).
 
 Bypasses (declared): no Traefik/Caddy in front of either port (the visitors send X-Forwarded-For and CF-* headers
-themselves); CHATTERLY_TEST_MODE neuters the relay's pumps and ingest; the past bio_daily rows are seeded by SQL; the
+themselves, from an `EDGE_PROXIES` hop standing in for Cloudflare: client_addr.from_edge); CHATTERLY_TEST_MODE neuters the relay's pumps and ingest; the past bio_daily rows are seeded by SQL; the
 images are generated in-process (Pillow), not picked in a browser (the UI leg uploads none). The relay-side `serving`
 probe is real (BIO_HEALTH_URL at the bio port). BIO_PUBLIC_URLS sends each URL's Host straight to the bio port (the
 box's Traefik route is not run; the runbook installs its static file on each box).
@@ -80,7 +80,7 @@ P95_VS_LAST_MIN_N = 20
 SIDECARS = {"bio": ("slop/lib/bio.py", "BIO_PORT", "/internal/healthz")}
 RELAY_ENV = {"BIO_FLUSH_SECONDS": "0.5", "BIO_ESCAPE_TAP": "1", "BIO_PRIMARY_HOSTS": "127.0.0.1,localhost,bio.slop.test",
              "BIO_PUBLIC_URL": "http://127.0.0.1:{BIO_PORT}",
-             "BIO_HEALTH_URL": "http://127.0.0.1:{BIO_PORT}/internal/healthz"}
+             "BIO_HEALTH_URL": "http://127.0.0.1:{BIO_PORT}/internal/healthz", "EDGE_PROXIES": "100.64.0.0/10"}
 LIST_P95_MS, P_P95_MS, WRITE_P95_MS, UPLOAD_P95_MS = 150, 100, 200, 1500   # [g]
 PAGE_P95_MS, JSON_P95_MS, VISIT_WRITE_P95_MS = 60, 80, 150                  # PR1's
 MODES = ("direct", "escape_ig")

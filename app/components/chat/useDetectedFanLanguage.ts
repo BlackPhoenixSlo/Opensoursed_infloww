@@ -1,6 +1,6 @@
 import { useMemo } from "react";
 
-import { useEffectiveTranslateMode } from "@/hooks/useTranslateMode";
+import { useEffectiveTranslateMode, useTranslateTarget } from "@/hooks/useTranslateMode";
 import { useTranslations } from "@/hooks/useTranslations";
 import { useTranslateOnSend } from "@/lib/appliedSettings";
 import type { FanId } from "@/lib/fanId";
@@ -17,13 +17,14 @@ export function useDetectedFanLanguage(
   const [sendTranslated] = useSendTranslated(accountId);
   const sendAllowed = useTranslateOnSend(accountId);
   const [hint] = useFanLanguage(accountId, fanId);
+  const [target] = useTranslateTarget();
   const detect = sendAllowed && sendTranslated && !hint;
   const texts = useMemo(() => {
     if (!reading && !detect) return [];
     const candidates = messages.filter((m) => m.text && (reading || resolveSide(m, ownerUserId) === "left"));
     return (reading ? candidates : candidates.slice(-DETECT_LAST)).map((m) => ofPlainText(m.text));
   }, [messages, ownerUserId, reading, detect]);
-  const translations = useTranslations(texts, reading || detect, accountId, hint, fanId);
+  const translations = useTranslations(texts, reading || detect, accountId, hint, fanId, target);
   const detectedLanguage = detectFanLanguage(messages.filter((m) => m.text).map((m) => {
     const text = ofPlainText(m.text);
     const translation = translations.get(text);

@@ -1,6 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, screen, waitFor, within } from "@testing-library/react";
-import userEvent from "@testing-library/user-event";
 
 vi.mock("@/lib/relay", async (orig) =>
   (await import("./composerTestHarness")).mockRelayModule(await orig()));
@@ -57,70 +56,52 @@ afterEach(() => {
   window.dispatchEvent(new Event("storage"));
 });
 
-async function openTranslate() {
-  await userEvent.setup().click(screen.getByRole("button", { name: "Translate" }));
-  return within(screen.getByRole("region", { name: "Translate" })).getByRole("switch", { name: "Use translation" });
-}
+const translateButton = () => screen.getByRole("button", { name: "Translation" });
 
-describe("the Composer's \"Use translation\" switch", () => {
-  it("is disabled with the tooltip while the Agency's AI translation is off, and a click leaves the stored mode as it was", async () => {
-    const { queryClient } = await renderComposer();
-    const useTranslation = await openTranslate();
-    await waitFor(() => expect(useTranslation).toBeDisabled());
-    expect(tooltipOf(useTranslation)).toBe(TURNED_OFF);
-    expect(useTranslation).toHaveAttribute("aria-checked", "false");
-    await userEvent.setup().click(useTranslation);
-    expect(readTranslateMode()).toBe(true);
-    expect(localStorage.getItem(STORAGE_KEY)).toBe("1");
+describe("the Composer's Translation button", () => {
+  it("is disabled with the tooltip while the Agency's AI translation is off, and enabled once it is on; the stored reading mode is untouched", async () => {
+    const { queryClient } = await renderComposer({ fanId: 200000001 });
+    await waitFor(() => expect(translateButton()).toBeDisabled());
+    expect(tooltipOf(translateButton())).toBe(TURNED_OFF);
     expect(relayGet.mock.calls.find(([p]) => p === "/admin/settings/applied")?.[1]?.accountId).toBe("acct-1");
 
     aiTranslation = true;
     await act(() => queryClient.invalidateQueries({ queryKey: APPLIED_SETTINGS_KEY }));
-    await waitFor(() => expect(useTranslation).toBeEnabled());
-    expect(useTranslation).toHaveAttribute("aria-checked", "true");
-    expect(tooltipOf(useTranslation)).not.toBe(TURNED_OFF);
+    await waitFor(() => expect(translateButton()).toBeEnabled());
+    expect(tooltipOf(translateButton())).not.toBe(TURNED_OFF);
+    expect(readTranslateMode()).toBe(true);
     expect(localStorage.getItem(STORAGE_KEY)).toBe("1");
   });
 
-  it("offers no outbound translation while the Agency's AI translation is off: no strip for a Fan with a language, and \"Translate my messages\" disabled", async () => {
+  it("offers no outbound translation while the Agency's AI translation is off: no strip for a Fan with a language", async () => {
     localStorage.setItem(fanLanguageKey("acct-1", 200000001), "es");
     await renderComposer({ fanId: 200000001 });
-    await openTranslate();
-    const toggle = within(screen.getByRole("region", { name: "Translate" })).getByRole("button", { name: "Translate my messages" });
-    await waitFor(() => expect(toggle).toBeDisabled());
-    expect(tooltipOf(toggle)).toBe(TURNED_OFF);
+    await waitFor(() => expect(translateButton()).toBeDisabled());
     expect(screen.queryByRole("region", { name: "Translate my message" })).toBeNull();
   });
 
   it("is disabled until the chatter's Applied read answers, then follows the answer", async () => {
     let answer: (a: AppliedSettings) => void = () => {};
     heldApplied = new Promise<AppliedSettings>((r) => { answer = r; });
-    await renderComposer();
-    const useTranslation = await openTranslate();
+    await renderComposer({ fanId: 200000001 });
     await settle();
-    expect(useTranslation).toBeDisabled();
-    expect(useTranslation).toHaveAttribute("aria-checked", "false");
-    await userEvent.setup().click(useTranslation);
-    expect(localStorage.getItem(STORAGE_KEY)).toBe("1");
+    expect(translateButton()).toBeDisabled();
 
     aiTranslation = true;
     await act(async () => answer(applied()));
-    await waitFor(() => expect(useTranslation).toBeEnabled());
-    expect(useTranslation).toHaveAttribute("aria-checked", "true");
+    await waitFor(() => expect(translateButton()).toBeEnabled());
   });
 
   it("locks an owner session too while the Applied read says translation is off for the Creator in scope", async () => {
     session = "owner";
-    const { queryClient } = await renderComposer();
-    const useTranslation = await openTranslate();
-    await waitFor(() => expect(useTranslation).toBeDisabled());
-    expect(tooltipOf(useTranslation)).toBe(TURNED_OFF);
+    const { queryClient } = await renderComposer({ fanId: 200000001 });
+    await waitFor(() => expect(translateButton()).toBeDisabled());
+    expect(tooltipOf(translateButton())).toBe(TURNED_OFF);
     expect(relayGet.mock.calls.find(([p]) => p === "/admin/settings/applied")?.[1]?.accountId).toBe("acct-1");
 
     aiTranslation = true;
     await act(() => queryClient.invalidateQueries({ queryKey: APPLIED_SETTINGS_KEY }));
-    await waitFor(() => expect(useTranslation).toBeEnabled());
-    expect(useTranslation).toHaveAttribute("aria-checked", "true");
+    await waitFor(() => expect(translateButton()).toBeEnabled());
   });
 });
 

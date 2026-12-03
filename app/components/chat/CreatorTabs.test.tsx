@@ -257,7 +257,7 @@ describe("CreatorTabs", () => {
   const closeButton = (name: string) => screen.getByRole("button", { name: `Close ${name}` });
   const addCreator = () => screen.getByRole("button", { name: "Add a Creator" });
   const picker = () => screen.queryByRole("region", { name: "Creator picker" });
-  const ALL_CLOSED = "All creator tabs closed — use “+ Add a Creator”";
+  const ALL_CLOSED = "All creator tabs closed — use + to add one";
 
   it("✕ on the active tab closes it, activates the first remaining tab and moves focus there", async () => {
     renderStrip();
@@ -810,8 +810,8 @@ describe("CreatorTabs: the Red circle", () => {
     expect(z).toHaveAttribute("title", "Zed Creator — 9+ unread");
     const a = strip().getByRole("tab", { name: "Amy Creator 3 unread" });
     expect(a).toHaveAttribute("title", "Amy Creator — 3 unread");
-    const m = strip().getByRole("tab", { name: "Max Creator unread count unknown" });
-    expect(m).toHaveAttribute("title", "Max Creator — unread count unknown");
+    const m = strip().getByRole("tab", { name: "Max Creator unread count unknown awaiting reply unknown" });
+    expect(m).toHaveAttribute("title", "Max Creator — unread count unknown — awaiting reply unknown");
     expect(m.querySelector("[data-red-circle='grey']")).toBeInTheDocument();
     expect(m.textContent).not.toMatch(/\d/);
   });
@@ -831,7 +831,7 @@ describe("CreatorTabs: the Red circle", () => {
     renderStrip();
     const m = await screen.findByRole("tab", { name: "Max Creator" });
     expect(m).toHaveAttribute("title", "Max Creator — 0 unread");
-    expect(strip().getByRole("tab", { name: "Zed Creator unread count unknown" })).toBeInTheDocument();
+    expect(strip().getByRole("tab", { name: "Zed Creator unread count unknown awaiting reply unknown" })).toBeInTheDocument();
     await sortBy("Most unread first");
     expect(names()).toEqual(["Amy Creator", "Zed Creator", "Max Creator"]);
   });
@@ -847,9 +847,9 @@ describe("CreatorTabs: the Red circle", () => {
     bus.connected = false;
     relayAccounts = [withTotal(zed, total(3)), amy, nia, max];
     renderStrip();
-    await screen.findByRole("tab", { name: "Zed Creator unread count unknown" });
-    expect(strip().getByRole("tab", { name: "Amy Creator unread count unknown" })).toBeInTheDocument();
-    expect(strip().getByRole("tab", { name: "Max Creator unread count unknown" })).toBeInTheDocument();
+    await screen.findByRole("tab", { name: "Zed Creator unread count unknown awaiting reply unknown" });
+    expect(strip().getByRole("tab", { name: "Amy Creator unread count unknown awaiting reply unknown" })).toBeInTheDocument();
+    expect(strip().getByRole("tab", { name: "Max Creator unread count unknown awaiting reply unknown" })).toBeInTheDocument();
   });
 });
 
@@ -880,7 +880,7 @@ describe("CreatorTabs: the Amber circle", () => {
     expect(owe(m)!.textContent).not.toMatch(/\d/);
   });
 
-  it("0 draws none; a whole-Creator grey draws exactly one grey circle; a slot with no `amber` key draws the route's owe_reply", async () => {
+  it("0 draws none; a whole-Creator grey draws two grey circles (unread + awaiting reply); a slot with no `amber` key draws the route's owe_reply", async () => {
     relayAccounts = [withTotal(zed, total(2, 0)), withTotal(amy, total(5, 2, "socket_down")), nia,
                      withTotal(max, { n: 0, at: Date.now() - 1_000, v: 1, grey: null })];
     COUNTS[MAX] = { unread: 0, owe_reply: 4 };
@@ -889,9 +889,9 @@ describe("CreatorTabs: the Amber circle", () => {
     const z = await screen.findByRole("tab", { name: "Zed Creator 2 unread" });
     expect(owe(z)).toBeNull();
     expect(z).toHaveAttribute("title", "Zed Creator — 2 unread");
-    const a = strip().getByRole("tab", { name: "Amy Creator unread count unknown" });
-    expect(a.querySelectorAll("[data-red-circle='grey'], [data-badge='owe']")).toHaveLength(1);
-    expect(a).toHaveAttribute("title", "Amy Creator — unread count unknown");
+    const a = strip().getByRole("tab", { name: "Amy Creator unread count unknown awaiting reply unknown" });
+    expect(a.querySelectorAll("[data-red-circle='grey'], [data-badge='owe']")).toHaveLength(2);
+    expect(a).toHaveAttribute("title", "Amy Creator — unread count unknown — awaiting reply unknown");
     const m = strip().getByRole("tab", { name: "Max Creator 4 awaiting reply" });
     expect(owe(m)).toHaveTextContent("4");
   });

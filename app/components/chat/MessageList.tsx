@@ -6,7 +6,7 @@ import { useLayoutEffect, useMemo, useRef, type ReactNode } from "react";
 import { describeLoadError, isRateLimited, type OFMessage } from "@/lib/relay";
 import { type FanId } from "@/lib/fanId";
 import { cn } from "@/lib/utils";
-import { useEffectiveTranslateMode } from "@/hooks/useTranslateMode";
+import { useEffectiveTranslateMode, useTranslateTarget } from "@/hooks/useTranslateMode";
 import { useTranslations, type BubbleTranslation } from "@/hooks/useTranslations";
 import { useFanLanguage } from "@/lib/fanLanguage";
 import { pickEagerMediaIds } from "@/components/chat/MediaTile";
@@ -98,7 +98,8 @@ export function MessageList(props: MessageListProps) {
     [messages, translateOn, translations],
   );
   const [fanLanguage] = useFanLanguage(accountId, fanId ?? null);
-  const localTranslations = useTranslations(translatableTexts, translateOn && !translations, accountId, fanLanguage, fanId ?? null);
+  const [target] = useTranslateTarget();
+  const localTranslations = useTranslations(translatableTexts, translateOn && !translations, accountId, fanLanguage, fanId ?? null, target);
   const translationCache = translations ?? localTranslations;
 
   const { containerRef, topSentinelRef, showJumpLatest, autoPinActive, jumpToLatest, jumpToMessage } =

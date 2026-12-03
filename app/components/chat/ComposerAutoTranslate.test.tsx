@@ -55,7 +55,8 @@ describe("Composer: send replies in the Fan's language", () => {
     await waitFor(() => expect(onSend).toHaveBeenCalledTimes(1));
     expect(onSend.mock.calls[0][0]).toEqual({ text: "hello" });
     expect(sendCalls()).toEqual([]);
-    await user.click(screen.getAllByRole("button", { name: "Translate" }).at(-1)!);
+    await user.click(screen.getByRole("button", { name: "Translation" }));
+    expect(screen.getByRole("region", { name: "Translate my message" })).toBeInTheDocument();
     expect(screen.queryByRole("switch", { name: "Send replies in the fan's language" })).toBeNull();
   });
 
@@ -211,12 +212,13 @@ describe("Composer: send replies in the Fan's language", () => {
     const user = userEvent.setup();
     const { onSend } = await renderComposer({ fanId: FAN, detectedLanguage: "de" });
 
-    await user.click(screen.getByRole("button", { name: "Translate" }));
-    const popover = within(screen.getByRole("region", { name: "Translate" }));
+    await user.click(screen.getByRole("button", { name: "Translation" }));
+    const popover = within(screen.getByRole("region", { name: "Translate my message" }));
     const sw = popover.getByRole("switch", { name: "Send replies in the fan's language" });
     expect(sw).toHaveAttribute("aria-checked", "true");
-    expect(popover.getByRole("combobox", { name: "Fan's language" })).toHaveDisplayValue("German (detected)");
+    expect(popover.getByRole("combobox", { name: "Translate into" })).toHaveDisplayValue("German (detected)");
     await user.click(sw);
+    await user.click(screen.getByRole("button", { name: "Translation" }));
     expect(sw).toHaveAttribute("aria-checked", "false");
 
     await user.type(textbox(), "hello");

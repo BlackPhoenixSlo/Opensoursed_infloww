@@ -37,6 +37,7 @@ WORDS = ("hey", "babe", "miss", "you", "so", "much", "today", "special", "just",
 EMOJI = ("😭", "💖", "⭐", "❤️", "👆", "")
 LONG = (7, 13, 19)
 DAYS = ("Sep 16, 2026", "Sep 22, 2026", "Oct 1, 2026", "Oct 13, 2026")
+POPOVER_SEARCH = "Search script names and text"
 
 
 def _dump(w, n: int) -> tuple[list[dict], list[dict], dict, dict]:
@@ -356,7 +357,7 @@ _SIDEBAR = """(label) => { const a = document.querySelector(`aside[aria-label="$
     .find(Boolean);
   return { items, more: more ? Number(more[1]) : 0 }; }"""
 _CARDS = r"""() => [...document.querySelectorAll('[aria-label^="Step "]')].map((e) => { const li = e.closest('li');
-  return { label: e.textContent.trim(), name: li.querySelector('div.flex-1 > div.mb-1 > div.font-medium')?.textContent ?? null,
+  return { label: e.textContent.trim(), name: e.parentElement.querySelector(':scope > div.font-medium')?.textContent || null,
     text: (li.querySelector('p')?.textContent ?? '').replace(/\s+/g, ' ').trim(),
     notes: li.querySelector('[aria-label="Internal notes"]')?.getAttribute('title') ?? null }; })"""
 
@@ -367,9 +368,17 @@ def _cards_want(q: dict, truth: dict) -> list[dict]:
             for s in sorted(q["steps"], key=lambda s: _order(s["step"]))]
 
 
+async def _side_search(page, aside: str, noun: str, text: str) -> None:
+    side = page.locator(f'aside[aria-label="{aside}"]')
+    box = side.get_by_role("searchbox", name=f"Search {noun}s")
+    if not await box.count():
+        await side.get_by_role("button", name=f"Search {noun}s").click()
+    await box.fill(text)
+
+
 async def _open_sequence(page, q: dict, want: list[dict]) -> tuple[list[dict], list[str]]:
     name = q["name"].strip()
-    await page.get_by_label("Search sequences").fill(name)
+    await _side_search(page, "Sequences", "sequence", name)
     row = page.locator('aside[aria-label="Sequences"] li div[role="button"]').filter(
         has=page.locator("span.truncate", has_text=re.compile(f"^{re.escape(name)}$")))
     await row.first.click()
@@ -428,11 +437,10 @@ async def _ui_page(ctx, seqs: list[dict], opened: list[dict], truth: dict, store
         except Exception as e:  # noqa: BLE001 — the check reports it
             ctx.note(f"sidebar: {type(e).__name__}: {str(e)[:160]}")
         await ui.shot(ctx, page, "scripts-sequences-trigger")
-        search = page.get_by_label("Search sequences")
         last = seqs[-1]["name"]
         found: list[str] = []
         try:
-            await search.fill(last)
+            await _side_search(page, "Sequences", "sequence", last)
             await page.wait_for_function(f"() => ({_SIDEBAR})('Sequences')?.items.length === 1", timeout=15_000)
             found = [i["name"] for i in (await page.evaluate(_SIDEBAR, "Sequences"))["items"]]
         except Exception:  # noqa: BLE001
@@ -471,11 +479,11 @@ async def _ui_page(ctx, seqs: list[dict], opened: list[dict], truth: dict, store
         probe = " ".join(next(s for s in seqs[-1]["steps"] if s["step"] == "1")["text"].split())[:40]
         try:
             await page.get_by_role("tab", name="Tag").click()
-            await page.get_by_label("Search tags").fill("")
+            await _side_search(page, "Tags", "tag", "")
             await page.wait_for_function(f"() => ({_SIDEBAR})('Tags')?.items.length >= 3", timeout=30_000)
             tag_counts = {i["name"]: i["count"] for i in (await page.evaluate(_SIDEBAR, "Tags"))["items"]}
             await page.get_by_role("button", name="Search", exact=True).click()
-            await page.get_by_label("Search scripts").fill(probe)
+            await page.get_by_role("searchbox", name="Search script names and text").fill(probe)
             await page.wait_for_function("(t) => [...document.querySelectorAll('li p')].some((p) => "
                                          "p.textContent.replace(/\\s+/g, ' ').includes(t))", arg=probe, timeout=15_000)
             hit = await page.evaluate("(t) => [...document.querySelectorAll('li p')].filter((p) => "
@@ -524,9 +532,8 @@ async def _ui_all_models(ctx, page, accounts: list[dict], ov: dict) -> None:
         await page.get_by_role("menuitem", name="Add script", exact=True).wait_for(timeout=10_000)
         before = await _present(page)
         await page.keyboard.press("Escape")
-        col = page.locator('aside[aria-label="Creators"]')
-        await col.locator("button[aria-expanded]", has_text="All creators").click()
-        pick = col.locator("button:not([aria-expanded])", has_text=re.compile(r"^All creators$"))
+        await page.get_by_role("combobox", name="Creator").click()
+        pick = page.get_by_role("listbox", name="Creator").get_by_role("option", name="All creators", exact=True)
         await pick.wait_for(timeout=10_000)
         await ui.shot(ctx, page, "scripts-all-models-trigger")
         await pick.click()
@@ -581,8 +588,13 @@ async def _ui_send(ctx, aid: str, fan, q: dict, by_seq: dict[str, list[dict]]) -
             composer = page.get_by_placeholder('Press "/" + keyword').first
             await composer.wait_for(timeout=60_000)
             await page.get_by_title("Insert saved template").first.click()
-            await page.get_by_placeholder("Search templates…").fill(key)
-            hit = page.get_by_text(key).first
+            pop = page.get_by_role("dialog", name="Scripts")
+            search = pop.get_by_role("textbox", name=POPOVER_SEARCH)
+            await search.or_(pop.get_by_role("button", name=POPOVER_SEARCH)).first.wait_for(timeout=30_000)
+            if not await search.count():
+                await pop.get_by_role("button", name=POPOVER_SEARCH).click()
+            await search.fill(key)
+            hit = pop.get_by_text(key).first
             await hit.wait_for(timeout=30_000)
             await ui.shot(ctx, page, "chat-picker-trigger")
             await hit.click()

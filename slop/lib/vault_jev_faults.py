@@ -65,7 +65,7 @@ JEV_DESCRIBE_REVIEW = ("Jev-fed describe (D51): every photo Jev left in review (
                        "/ px 960; its description is the fake's, unchanged")
 JEV_DESCRIBE_VIDEO = ("Jev-fed video describe (D54): every clip Jev read is described with the vid recipe (V2 + the "
                       "clip facts block; the clip hedge iff its `_jev.review` or review lane), on 6 of its scrub frames "
-                      "(400 px, its tint), stamped `_describe` path vid with its `_jev` version and no px, the "
+                      "(400 px, its tint), stamped `_describe` path vid with its `_jev` version and px 400, the "
                       "fake's description; a Jev-down clip ends `_jev` error with no describe call")
 JEV_UI_DESCRIBED = ("Jev v8 UI: Vault Pro on Creator 0, one click on a prose-described photo's tile opens its "
                     "panel, whose Description box settles on the stored Jev-fed text; the row's `_describe.path` is "

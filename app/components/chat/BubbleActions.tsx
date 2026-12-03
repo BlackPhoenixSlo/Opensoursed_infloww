@@ -36,7 +36,7 @@ export function fmtSent(iso?: string): string {
 export function BubbleActions({
   msg, side, canPin, canReply, canLike, canUnsend,
   onTogglePin, onQuoteReply, onToggleLike, onUnsend, onSaveAsScript, details,
-  translated, onToggleTranslate, translateState, className,
+  translated, onToggleTranslate, translateState, translateTo = "English", className,
 }: {
   msg: OFMessage;
   side: "left" | "right";
@@ -53,6 +53,7 @@ export function BubbleActions({
   translated: boolean;
   onToggleTranslate?: () => void;
   translateState: TranslateState;
+  translateTo?: string;
   className?: string;
 }) {
   const [panel, setPanel] = useState<"menu" | "details" | null>(null);
@@ -86,7 +87,7 @@ export function BubbleActions({
       aria-label={translated ? "Show original" : "Translate"}
       aria-pressed={translated}
       title={translated && translateState === "failed" ? "No translation available"
-        : translated ? "Show original" : "Translate to English"}
+        : translated ? "Show original" : `Translate to ${translateTo}`}
     >
       <Languages aria-hidden className={ICON} />
     </button>

@@ -3844,8 +3844,8 @@ _BACKGROUND_ONLY_READ_PATHS = frozenset({_ONLINE_IDS_PATH})
 
 @app.get(_ONLINE_IDS_PATH)
 async def of_subscribers_online_ids():
-    """Ids (as text) of fans online now, for the avatar dots. OF sorts by last
-    activity, so the first `online_ids.CAP` are the freshest; `capped` = more exist.
+    """Fans online now: `ids` (as text) and `fans` (id, name, username, avatar) for the Online fans panel.
+    OF sorts by last activity, so the first `online_ids.CAP` are the freshest; `capped` = more exist.
     `stale` = the last good list kept while OF is limiting the Creator; `pending` = none yet."""
     aid = _current_aid()
     if reason := platforms.lack_refusal(aid, platforms.Lack.ONLINE_SUBSCRIBERS):

@@ -208,7 +208,7 @@ function navigateTo(rendered: ReturnType<typeof renderPage>, url: string) {
 
 const threadText = () => screen.queryByRole("region", { name: "Thread" })?.textContent ?? null;
 const rowsOf = (f: (typeof FANS)[number]) =>
-  screen.queryAllByText(f.name).filter((el) => !el.closest('[role="tablist"]')).map((el) => el.closest("button")!);
+  screen.queryAllByText(f.name).filter((el) => !el.closest('[role="tablist"], [role="dialog"]')).map((el) => el.closest("button")!);
 const row = (f: (typeof FANS)[number]) => {
   const rows = rowsOf(f);
   if (rows.length !== 1) throw new Error(`expected one Fan List row for ${f.name}, found ${rows.length}`);
@@ -646,11 +646,23 @@ describe("the Messages Pro page", () => {
 
 
   const onlineFans = () => screen.getByRole("button", { name: "Online Fans" });
+  const ONLINE_LIST = "/api/of/v2/subscribers/online-ids";
+  const onlineListReads = () => relayGet.mock.calls.filter(([path]) => path.includes(ONLINE_LIST));
+  const dotOf = (f: (typeof FANS)[number]) => within(row(f)).getByRole("img", { name: /^(Online|Offline)$/ });
+  const popup = () => within(screen.getByRole("dialog", { name: "Online fans" }));
+  const onlineFan = (f: { id: number; name: string; username: string }) => ({ id: String(f.id), name: f.name, username: f.username, avatar: null });
+  const serveOnline = (byAccount: Record<string, (typeof FANS)[number][]>) =>
+    routeRelay(ONLINE_LIST, (_path, ctx) => {
+      const fans = byAccount[ctx?.accountId ?? ""] ?? [];
+      return { ids: fans.map((f) => String(f.id)), fans: fans.map(onlineFan), capped: false };
+    });
 
-  it("\"Online Fans\" sits between the Fan List header and its filters, sets aria-pressed and narrows the list to online Fans; pressing it again restores every row", async () => {
+  it("\"Online Fans\" sits between the Fan List header and its filters; the list and its dots read no online list until it opens a panel of the Creator's online Fans with their spend, read once; Escape closes it and the list keeps every row", async () => {
     window.localStorage.setItem("chatterly:scope", `model:${ACCOUNT_ID}`);
-    PRESENCE.online.add(FANS[0].id);
-    PRESENCE.lastSeen.set(FANS[2].id, ago(1));
+    serveOnline({ [ACCOUNT_ID]: [FANS[1]] });
+    routeRelay(`/admin/fans/${ACCOUNT_ID}/spend-batch?ids=${FANS[1].id}`, () => ({
+      spend: { [FANS[1].id]: { spend_cents: 1559, last_purchase_at: null, subscription_status: null, expired_at: null } },
+    }));
     renderPage("/messages-pro");
 
     const all = ["Fixture Fan One", "Fixture Fan Two", "Fixture Fan Three"];
@@ -661,96 +673,76 @@ describe("the Messages Pro page", () => {
       button,
       screen.getByRole("group", { name: "Inbox, settings and sort" }),
     ]);
-    expect(button).toHaveAttribute("aria-pressed", "false");
+    expect(button).toHaveAttribute("aria-expanded", "false");
+    expect(dotOf(FANS[1])).toHaveAccessibleName("Offline");
+    expect(onlineListReads()).toHaveLength(0);
 
     await userEvent.click(button);
-    expect(button).toHaveAttribute("aria-pressed", "true");
-    await vi.waitFor(() => expect(listedFans()).toEqual(["Fixture Fan One", "Fixture Fan Three"]));
-
-    await userEvent.click(button);
-    expect(button).toHaveAttribute("aria-pressed", "false");
-    expect(listedFans()).toEqual(all);
-  });
-
-  it("\"Online Fans\" keeps a Fan last seen 4m59s ago and drops one last seen 5m01s ago", async () => {
-    const now = Date.now();
-    vi.useFakeTimers({ toFake: ["Date"] });
-    vi.setSystemTime(now);
-    PRESENCE.lastSeen.set(FANS[0].id, new Date(now - (4 * 60 + 59) * 1000).toISOString());
-    PRESENCE.lastSeen.set(FANS[1].id, new Date(now - (5 * 60 + 1) * 1000).toISOString());
-    window.localStorage.setItem("chatterly:scope", `model:${ACCOUNT_ID}`);
-    renderPage("/messages-pro");
-
-    await vi.waitFor(() => expect(listedFans()).toEqual(["Fixture Fan One", "Fixture Fan Two", "Fixture Fan Three"]));
-    await userEvent.click(onlineFans());
-    await vi.waitFor(() => expect(listedFans()).toEqual(["Fixture Fan One"]));
-  });
-  it("\"Online Fans\" with no Fan online says so in place of the rows", async () => {
-    window.localStorage.setItem("chatterly:scope", `model:${ACCOUNT_ID}`);
-    renderPage("/messages-pro");
-
-    await vi.waitFor(() => expect(listedFans()).toEqual(["Fixture Fan One", "Fixture Fan Two", "Fixture Fan Three"]));
-    await userEvent.click(onlineFans());
-    await vi.waitFor(() => expect(listedFans()).toEqual([]));
-    expect(screen.getByText("No Fans online now")).toBeInTheDocument();
-    expect(screen.queryByText("End of inbox.")).toBeNull();
-
-    await userEvent.click(onlineFans());
-    expect(screen.queryByText("No Fans online now")).toBeNull();
-  });
-
-
-  const ONLINE_LIST = "/api/of/v2/subscribers/online-ids";
-  const onlineListReads = () => relayGet.mock.calls.filter(([path]) => path.includes(ONLINE_LIST));
-  const dotOf = (f: (typeof FANS)[number]) => within(row(f)).getByRole("img", { name: /^(Online|Offline)$/ });
-
-  it("every Fan row's avatar dot reads the Creator's online list (green when listed, gray otherwise) and \"Online Fans\" keeps the listed Fan", async () => {
-    window.localStorage.setItem("chatterly:scope", `model:${ACCOUNT_ID}`);
-    routeRelay(ONLINE_LIST, (_path, ctx) =>
-      ({ ids: ctx?.accountId === ACCOUNT_ID ? [String(FANS[1].id)] : [], capped: false }));
-    renderPage("/messages-pro");
-
-    await vi.waitFor(() => expect(listedFans()).toEqual(["Fixture Fan One", "Fixture Fan Two", "Fixture Fan Three"]));
+    expect(button).toHaveAttribute("aria-expanded", "true");
+    const fanRow = await popup().findByRole("button", { name: /^Fixture Fan Two/ });
+    await vi.waitFor(() => expect(fanRow).toHaveTextContent("$15.59"));
+    expect(popup().queryByText("Test Creator")).toBeNull();
+    expect(popup().getByRole("button", { name: "Message all online fans" })).toBeInTheDocument();
+    expect(onlineListReads()).toHaveLength(1);
+    expect(onlineListReads()[0][1]?.accountId).toBe(ACCOUNT_ID);
     await vi.waitFor(() => expect(dotOf(FANS[1])).toHaveAccessibleName("Online"));
-    expect(dotOf(FANS[0])).toHaveAccessibleName("Offline");
-    expect(dotOf(FANS[2])).toHaveAccessibleName("Offline");
-    expect(onlineListReads()).toHaveLength(1);
-    const [path, ctx] = onlineListReads()[0];
-    expect(path).toBe(ONLINE_LIST);
-    expect(ctx?.accountId).toBe(ACCOUNT_ID);
+    expect(listedFans()).toEqual(all);
 
-    await userEvent.click(onlineFans());
-    await vi.waitFor(() => expect(listedFans()).toEqual(["Fixture Fan Two"]));
-    expect(onlineListReads()).toHaveLength(1);
-    expect(tooltipOf(onlineFans())).toBe("Showing only fans online now: click to show all");
+    await userEvent.keyboard("{Escape}");
+    expect(screen.queryByRole("dialog", { name: "Online fans" })).toBeNull();
+    expect(button).toHaveAttribute("aria-expanded", "false");
   });
 
-  it("\"Online Fans\" falls back to the row rule when the online list fails, with the tooltip \"Online list unavailable\"; under All Models each Creator's list is read once and kept Fans follow it", async () => {
+  it("a Fan's row in the Online fans panel opens that Fan's chat and closes the panel; its chat icon does the same", async () => {
     window.localStorage.setItem("chatterly:scope", `model:${ACCOUNT_ID}`);
-    PRESENCE.online.add(FANS[0].id);
-    let listUp = false;
-    routeRelay(ONLINE_LIST, (_path, ctx) => listUp
-      ? { ids: ctx?.accountId === OTHER_ACCOUNT_ID ? [String(FAN_FOUR.id)] : [], capped: false }
-      : Promise.reject(new Error("HTTP 502")));
-    const scoped = renderPage("/messages-pro");
+    serveOnline({ [ACCOUNT_ID]: [FANS[0], FANS[2]] });
+    renderPage("/messages-pro");
+    await vi.waitFor(() => expect(listedFans()).toHaveLength(3));
 
-    await vi.waitFor(() => expect(listedFans()).toEqual(["Fixture Fan One", "Fixture Fan Two", "Fixture Fan Three"]));
     await userEvent.click(onlineFans());
-    await vi.waitFor(() => expect(tooltipOf(onlineFans())).toBe("Online list unavailable"));
-    expect(listedFans()).toEqual(["Fixture Fan One"]);
-    expect(dotOf(FANS[0])).toHaveAccessibleName("Online");
-    scoped.unmount();
+    await userEvent.click(await popup().findByRole("button", { name: /^Fixture Fan Three/ }));
+    expect(screen.queryByRole("dialog", { name: "Online fans" })).toBeNull();
+    await vi.waitFor(() => expect(threadText()).toBe(`Creator ${ACCOUNT_ID}, Fan ${FANS[2].id}`));
 
-    relayGet.mockClear();
-    listUp = true;
+    await userEvent.click(onlineFans());
+    await userEvent.click(await popup().findByRole("button", { name: "Open chat with Fixture Fan One" }));
+    await vi.waitFor(() => expect(threadText()).toBe(`Creator ${ACCOUNT_ID}, Fan ${FANS[0].id}`));
+    expect(onlineListReads()).toHaveLength(1);
+  });
+
+  it("the Online fans panel spins while the relay says pending and reads again at its retry time; no Fan online says so; a failed read says the status is unavailable; refresh reads again", async () => {
+    window.localStorage.setItem("chatterly:scope", `model:${ACCOUNT_ID}`);
+    let answer: "pending" | "none" | "fail" = "pending";
+    routeRelay(ONLINE_LIST, () => answer === "pending" ? { ids: [], pending: true, retry_after_s: 1 }
+      : answer === "none" ? { ids: [], fans: [], capped: false }
+      : Promise.reject(new Error("HTTP 502")));
+    renderPage("/messages-pro");
+    await vi.waitFor(() => expect(listedFans()).toHaveLength(3));
+
+    await userEvent.click(onlineFans());
+    expect(await popup().findByRole("status", { name: "Loading online fans" })).toBeInTheDocument();
+    answer = "none";
+    expect(await popup().findByText("No fans online now", {}, { timeout: 3000 })).toBeInTheDocument();
+    expect(onlineListReads()).toHaveLength(2);
+
+    answer = "fail";
+    await userEvent.click(popup().getByRole("button", { name: "Refresh online fans" }));
+    expect(await popup().findByText("Online status unavailable")).toBeInTheDocument();
+    expect(onlineListReads()).toHaveLength(3);
+  });
+
+  it("under All Models the Online fans panel reads each Creator with rows loaded once, names each Fan's Creator, and offers no \"Message all online fans\"", async () => {
     window.localStorage.setItem("chatterly:scope", "all");
+    serveOnline({ [ACCOUNT_ID]: [FANS[0]], [OTHER_ACCOUNT_ID]: [FAN_FOUR] });
     renderPage("/messages-pro");
     expect(await screen.findByRole("heading", { level: 2, name: "All Models" })).toBeInTheDocument();
     await vi.waitFor(() => expect(listedFans()).toContain("Fixture Fan Four"));
+
     await userEvent.click(onlineFans());
-    await vi.waitFor(() => expect(listedFans()).toEqual(["Fixture Fan One", "Fixture Fan Four"]));
+    expect(await popup().findByRole("button", { name: /^Fixture Fan One\s*Test Creator/ })).toBeInTheDocument();
+    expect(await popup().findByRole("button", { name: /^Fixture Fan Four\s*Other Creator/ })).toBeInTheDocument();
+    expect(popup().queryByRole("button", { name: "Message all online fans" })).toBeNull();
     expect(onlineListReads().map(([, c]) => c?.accountId).sort()).toEqual([ACCOUNT_ID, OTHER_ACCOUNT_ID]);
-    expect(tooltipOf(onlineFans())).toBe("Showing only fans online now: click to show all");
   });
 
 

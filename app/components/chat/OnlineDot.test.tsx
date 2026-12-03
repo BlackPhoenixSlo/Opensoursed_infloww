@@ -11,7 +11,9 @@ import { act, cleanup, screen } from "@testing-library/react";
 
 import { findAccountRow } from "@/hooks/useAccountRow";
 import { canOrFallback } from "@/hooks/useCan";
-import { onlineCountLabel, onlineSubscribersKey, useOnlineSubscribers } from "@/hooks/useOnlineSubscribers";
+import {
+  cancelQueuedOnlineReads, ONLINE_DOT_FRESH_MS, onlineCountLabel, onlineSubscribersKey, useOnlineRosters, useOnlineSubscribers,
+} from "@/hooks/useOnlineSubscribers";
 import { chatterAccountsQuery } from "@/lib/chatterAccounts";
 import { makeTestQueryClient, renderWithProviders } from "@/test-utils";
 import { FanOnlineDot, OnlineDot } from "./OnlineDot";
@@ -47,9 +49,12 @@ describe("OnlineDot", () => {
 });
 
 describe("FanOnlineDot", () => {
-  it("many Fans of one Creator share one online-ids read; each lights from it, snowflake ids kept as text", async () => {
-    relayGet.mockImplementation(async (path, ctx) =>
-      path === ONLINE_IDS ? { ids: ctx?.accountId === A ? ["200000001", SNOWFLAKE] : [], capped: false } : {});
+  const seed = (client: ReturnType<typeof makeTestQueryClient>, accountId: string, ids: string[], updatedAt?: number) =>
+    client.setQueryData(onlineSubscribersKey(accountId), { ids: new Set(ids), fans: [], hasMore: false }, { updatedAt });
+
+  it("never reads the online list; each dot lights from its Creator's cached list, snowflake ids kept as text", async () => {
+    const client = makeTestQueryClient();
+    seed(client, A, ["200000001", SNOWFLAKE]);
     renderWithProviders(
       <>
         <span data-testid="one"><FanOnlineDot accountId={A} fanId={200000001} /></span>
@@ -57,25 +62,21 @@ describe("FanOnlineDot", () => {
         <span data-testid="off"><FanOnlineDot accountId={A} fanId={200000003} /></span>
         <span data-testid="other"><FanOnlineDot accountId={B} fanId={200000001} /></span>
       </>,
+      client,
     );
-    await vi.waitFor(() => expect(screen.getAllByRole("img", { name: "Online" })).toHaveLength(2));
     expect(screen.getByTestId("one").firstElementChild).toHaveAccessibleName("Online");
     expect(screen.getByTestId("snow").firstElementChild).toHaveAccessibleName("Online");
     expect(screen.getByTestId("off").firstElementChild).toHaveAccessibleName("Offline");
     expect(screen.getByTestId("other").firstElementChild).toHaveAccessibleName("Offline");
-    expect(relayGet.mock.calls.filter(([p]) => p === ONLINE_IDS).map(([, c]) => c?.accountId).sort()).toEqual([A, B]);
+    await act(() => new Promise((r) => setTimeout(r, 20)));
+    expect(relayGet).not.toHaveBeenCalled();
   });
 
-  it("stays grey and asks nothing with no Creator; grey when the read fails", async () => {
-    renderWithProviders(<FanOnlineDot accountId={null} fanId={1} />);
-    expect(screen.getByRole("img", { name: "Offline" })).toBeInTheDocument();
+  it("stays grey and asks nothing with no Creator or no cached list", async () => {
+    renderWithProviders(<><FanOnlineDot accountId={null} fanId={1} /><FanOnlineDot accountId={A} fanId={1} /></>);
+    expect(screen.getAllByRole("img", { name: "Offline" })).toHaveLength(2);
+    await act(() => new Promise((r) => setTimeout(r, 20)));
     expect(relayGet).not.toHaveBeenCalled();
-    cleanup();
-
-    relayGet.mockImplementation(async () => { throw new Error("HTTP 502"); });
-    renderWithProviders(<FanOnlineDot accountId={A} fanId={1} />);
-    await vi.waitFor(() => expect(relayGet).toHaveBeenCalled());
-    expect(screen.getByRole("img", { name: "Offline" })).toBeInTheDocument();
   });
 
   it("skips the OF roster for a Fansly Creator", () => {
@@ -91,28 +92,51 @@ describe("FanOnlineDot", () => {
     expect(screen.getByRole("img", { name: "Online" })).toBeInTheDocument();
   });
 
-  it("skips a dot render when a roster refresh changes another Fan", async () => {
-    relayGet.mockResolvedValue({ ids: ["7"] });
-    const onRender = vi.fn();
-    const { queryClient } = renderWithProviders(
+  it("ignores a list read more than 5 minutes ago, and goes grey when the list it lit from turns 5 minutes old", async () => {
+    vi.useFakeTimers();
+    const client = makeTestQueryClient();
+    seed(client, A, ["7"], Date.now() - ONLINE_DOT_FRESH_MS - 1);
+    seed(client, B, ["7"]);
+    renderWithProviders(
       <>
-        <Profiler id="dot" onRender={onRender}><FanOnlineDot accountId={A} fanId={7} /></Profiler>
-        <FanOnlineDot accountId={A} fanId={8} />
+        <span data-testid="old"><FanOnlineDot accountId={A} fanId={7} /></span>
+        <span data-testid="fresh"><FanOnlineDot accountId={B} fanId={7} /></span>
       </>,
+      client,
     );
-    expect(await screen.findByRole("img", { name: "Online" })).toBeInTheDocument();
+    expect(screen.getByTestId("old").firstElementChild).toHaveAccessibleName("Offline");
+    expect(screen.getByTestId("fresh").firstElementChild).toHaveAccessibleName("Online");
+    await act(() => vi.advanceTimersByTimeAsync(ONLINE_DOT_FRESH_MS - 1));
+    expect(screen.getByTestId("fresh").firstElementChild).toHaveAccessibleName("Online");
+    await act(() => vi.advanceTimersByTimeAsync(2));
+    expect(screen.getByTestId("fresh").firstElementChild).toHaveAccessibleName("Offline");
+    expect(relayGet).not.toHaveBeenCalled();
+  });
+
+  it("skips an off-list dot's render when a roster refresh changes another Fan", async () => {
+    const client = makeTestQueryClient();
+    seed(client, A, ["7"]);
+    const onRender = vi.fn();
+    renderWithProviders(
+      <>
+        <FanOnlineDot accountId={A} fanId={7} />
+        <Profiler id="dot" onRender={onRender}><FanOnlineDot accountId={A} fanId={8} /></Profiler>
+        <FanOnlineDot accountId={A} fanId={9} />
+      </>,
+      client,
+    );
+    expect(screen.getAllByRole("img", { name: "Online" })).toHaveLength(1);
     onRender.mockClear();
-    relayGet.mockResolvedValue({ ids: ["7", "8"] });
-    await act(() => queryClient.refetchQueries({ queryKey: onlineSubscribersKey(A) }));
+    act(() => { seed(client, A, ["7", "9"]); });
     await vi.waitFor(() => expect(screen.getAllByRole("img", { name: "Online" })).toHaveLength(2));
     expect(onRender).not.toHaveBeenCalled();
   });
 
   it("turns green when a refresh puts the Fan on the list", async () => {
-    const { queryClient } = renderWithProviders(<FanOnlineDot accountId={A} fanId={7} />);
-    await vi.waitFor(() => expect(queryClient.getQueryState(onlineSubscribersKey(A))?.status).toBe("success"));
+    const client = makeTestQueryClient();
+    renderWithProviders(<FanOnlineDot accountId={A} fanId={7} />, client);
     expect(screen.getByRole("img", { name: "Offline" })).toBeInTheDocument();
-    act(() => queryClient.setQueryData(onlineSubscribersKey(A), { ids: new Set(["7"]), hasMore: false }));
+    act(() => { seed(client, A, ["7"]); });
     expect(await screen.findByRole("img", { name: "Online" })).toBeInTheDocument();
   });
 });
@@ -174,5 +198,48 @@ describe("useOnlineSubscribers", () => {
     expect(relayGet.mock.calls.filter(([p]) => p === ONLINE_IDS)).toHaveLength(2);
     await act(() => vi.advanceTimersByTimeAsync(3));
     expect(screen.getByText("1")).toBeInTheDocument();
+  });
+
+  it("reads once with no fixed polling unless the caller asks for a rate", async () => {
+    vi.useFakeTimers();
+    relayGet.mockImplementation(async () => ({ ids: ["1"], capped: false }));
+    renderWithProviders(<Count accountId={A} />);
+    await act(() => vi.advanceTimersByTimeAsync(10 * 60_000));
+    expect(relayGet.mock.calls.filter(([p]) => p === ONLINE_IDS)).toHaveLength(1);
+  });
+});
+
+describe("useOnlineRosters", () => {
+  const IDS = ["100000011", "100000012", "100000013", "100000014", "100000015", "100000016"];
+  function Rosters({ ids }: { ids: readonly string[] }) {
+    const rosters = useOnlineRosters(ids);
+    return <ul>{rosters.map((r) => <li key={r.accountId}>{r.accountId}:{r.roster ? r.roster.fans.map((f) => f.name).join(",") : "…"}</li>)}</ul>;
+  }
+
+  it("reads at most 4 Creators at once, each Creator's Fans landing as its read answers; a closed panel drops the queued reads", async () => {
+    const held = new Map<string, () => void>();
+    let inFlight = 0;
+    let peak = 0;
+    relayGet.mockImplementation((path, ctx) => {
+      if (path !== ONLINE_IDS) return Promise.resolve({});
+      inFlight++;
+      peak = Math.max(peak, inFlight);
+      return new Promise((resolve) => held.set(ctx!.accountId!, () => {
+        inFlight--;
+        resolve({ ids: ["1"], fans: [{ id: "1", name: `fan of ${ctx!.accountId}` }], capped: false });
+      }));
+    });
+    const { queryClient, unmount } = renderWithProviders(<Rosters ids={IDS} />);
+    await vi.waitFor(() => expect(held.size).toBe(4));
+    act(() => held.get(IDS[0])!());
+    expect(await screen.findByText(`${IDS[0]}:fan of ${IDS[0]}`)).toBeInTheDocument();
+    await vi.waitFor(() => expect(held.size).toBe(5));
+    expect(peak).toBe(4);
+
+    unmount();
+    cancelQueuedOnlineReads(queryClient);
+    for (const aid of IDS.slice(1, 5)) await act(async () => held.get(aid)!());
+    await act(() => new Promise((r) => setTimeout(r, 20)));
+    expect(held.size).toBe(5);
   });
 });

@@ -56,8 +56,8 @@ UI (one owner, Chromium 1440x900, Vault Pro on A, the folder picker stubbed, fil
   phone    a fresh phone browser on B (390x844, touch, no folder picker, share stubbed): Select all (> 20) is off
            with "Phone: up to 20 at a time", 20 ticked is on, 21 off, Download folder / whole vault off with their
            reason (`vault-download-phone-cap`).                                                PHONE_CAP.
-           The Extras drawer's Download on that phone: shown (icon and label), disabled, titled with the
-           desktop-only reason (`vault-download-phone-header`).                                PHONE_HEADER.
+           The Extras drawer's Download on that phone: shown (icon, label "Download full vault (desktop only)"),
+           disabled, titled with the desktop-only reason (`vault-download-phone-header`).                                PHONE_HEADER.
            Then 3 photos + 2 videos padded to PHONE_VIDEO_MB each (> SHARE_BATCH_BYTES/2, so never one batch):
            Download selected (`vault-download-phone-trigger`), the first "Save 1–N" (`-ready`) dismissed once
            (AbortError: the button stays), then every Save tapped until all are saved (`-settled`).  PHONE_SHARE.
@@ -1358,7 +1358,7 @@ async def _phone(ctx, vw, b: str, peg: str, port: int, assets: dict) -> None:
             async with captured(ctx, page, cap, "failed-vault-download-phone-cap"):
                 raise
         ctx.check(PHONE_HEADER, "error" not in ph and ph["visible"] and ph["icon_px"] > 0 and ph["label_px"] > 0
-                  and ph["label"] == "Download full vault" and ph["enabled"] is False and ph["title"] == PHONE_MODE_OFF, **ph)
+                  and ph["label"] == "Download full vault (desktop only)" and ph["enabled"] is False and ph["title"] == PHONE_MODE_OFF, **ph)
         ok = "error" not in cap
         ctx.check(PHONE_CAP, ok and cap["picker"] == "undefined"
                   and int(cap["all"]["count"] or 0) > PHONE_MAX and not cap["all"]["enabled"]

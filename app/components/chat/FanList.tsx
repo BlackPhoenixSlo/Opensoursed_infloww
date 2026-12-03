@@ -20,7 +20,6 @@ import {
 } from "@/hooks/useChatList";
 import { useUnreadMessagesPrefetch } from "@/hooks/useUnreadMessagesPrefetch";
 import { useTrailingDebounce } from "@/hooks/useTrailingDebounce";
-import { useOnlineIdsByAccount } from "@/hooks/useOnlineSubscribers";
 import { prefetchChatMessages } from "@/hooks/useChatMessages";
 import { fetchAllVaultLists } from "@/hooks/useVaultMedia";
 import { ofUserNameKey, useOFUserNameMap, type OFUserName } from "@/hooks/useOFUser";
@@ -69,7 +68,6 @@ import {
 import { attentionCount, chipCountsWithUnreadView, sortFanRows } from "./fanListSort";
 import { FolderPicker } from "./FolderPicker";
 import { SplitInbox } from "./SplitInbox";
-import { isFanOnline } from "./isFanOnline";
 import { totalSpendOf } from "./totalSpend";
 import { useFanListMarkRead } from "./useFanListMarkRead";
 import { useInboxGroup } from "./useInboxGroup";
@@ -100,7 +98,7 @@ export interface FanListSelection {
 }
 
 export function FanList({
-  selected, onSelect, setTabTitle = true, actions, onlineOnly = false, onlineIds, warmWindowMs,
+  selected, onSelect, setTabTitle = true, actions, warmWindowMs,
 }: {
   selected: FanListSelection | null;
   onSelect: (sel: FanListSelection) => void;
@@ -109,14 +107,8 @@ export function FanList({
    *  tab-title format (e.g. /group) opt out and set their own. */
   setTabTitle?: boolean;
   /** Rendered between the Fan List header and its filters: Messages Pro's
-   *  Fan List buttons. */
-  actions?: ReactNode;
-  /** Show only the Fans `isFanOnline` counts as online, on top of the
-   *  active filter chip (Messages Pro's "Online Fans"). */
-  onlineOnly?: boolean;
-  /** Fan ids (as text) on the scoped Creator's OnlyFans online list: each
-   *  counts as online alongside the row rule. */
-  onlineIds?: ReadonlySet<string>;
+   *  Fan List buttons, given the Creators that have rows loaded. */
+  actions?: (rowAccountIds: readonly string[]) => ReactNode;
   /** The opened Thread's prefetch window (its `prefetchWindowMs`): a row's
    *  hover or press warm-up skips a thread fetched more recently than this,
    *  so the open rides that read instead of reading again. Unset: 15 s. */
@@ -552,38 +544,22 @@ export function FanList({
     id: c.withUser.id, name: fanNameOf(c, profileMap.get(chatRowKey(c))), accountId: chatAccountOf(c, singleAcctId),
   })), [q.data, profileMap, singleAcctId]);
 
-  // The rows on screen: the sorted rows, narrowed to online Fans while
-  // `onlineOnly` is on.
-  const onlineAccountIds = useMemo(() => {
-    if (!onlineOnly) return [];
+  const rowAccountSig = useMemo(() => {
     const set = new Set<string>();
     for (const r of sortedDisplayRows) {
       const aid = chatAccountOf(r, singleAcctId);
       if (aid) set.add(aid);
     }
-    return Array.from(set).sort();
-  }, [onlineOnly, sortedDisplayRows, singleAcctId]);
-  const { byAccount: onlineByAccount, unavailable: rosterUnavailable } = useOnlineIdsByAccount(onlineAccountIds);
-  const shownRows = useMemo(() => {
-    if (!onlineOnly) return sortedDisplayRows;
-    return sortedDisplayRows.filter((c) => {
-      const aid = chatAccountOf(c, singleAcctId);
-      const roster = onlineIds ?? onlineByAccount.get(aid ?? "");
-      return isFanOnline(c, profileMap.get(chatRowKey(c)), roster?.has(String(c.withUser.id)));
-    });
-  }, [onlineOnly, sortedDisplayRows, profileMap, onlineIds, onlineByAccount, singleAcctId]);
+    return Array.from(set).sort().join(",");
+  }, [sortedDisplayRows, singleAcctId]);
+  const rowAccountIds = useMemo(() => (rowAccountSig ? rowAccountSig.split(",") : []), [rowAccountSig]);
+  const shownRows = sortedDisplayRows;
   visibleRowsRef.current = shownRows.length;
-  // Warm the top unread threads in the order on screen (sort mode, Online
-  // Fans). A spend sort re-orders as spend and activity land: warm the
+  // Warm the top unread threads in the order on screen (sort mode). A spend sort re-orders as spend and activity land: warm the
   // order once both have landed, not each step on the way (a refetch does not
-  // hold it again; new Fans' spend does). Online Fans may still re-cut the top
-  // as `lastSeen` fills in, or as `onlineIds` (model scope) arrive after the
-  // toggle; nothing says when either is done, so it is accepted.
+  // hold it again; new Fans' spend does).
   const sortLoaded = sortMode === "recent" || (spendLoaded && activityLoaded);
   useUnreadMessagesPrefetch(shownRows, q.fetchedLive && sortLoaded);
-  // Online Fans has narrowed a loaded list to nothing: one line says so, in
-  // place of the rows and of "End of inbox.".
-  const noneOnline = onlineOnly && rows.length > 0 && shownRows.length === 0;
   // The rows drawn: the first `renderCap` (ROW_RENDER_STEP).
   const renderedRows = shownRows.length > paging.renderCap ? shownRows.slice(0, paging.renderCap) : shownRows;
   const hiddenRows = shownRows.length - renderedRows.length;
@@ -767,7 +743,7 @@ export function FanList({
           onQueryChange={setTyped}
           galleryFan={selected}
         />
-        {actions}
+        {actions?.(rowAccountIds)}
         <FanListFilters
           showInboxSelector={shownCreators.length > 0}
           groupCount={inbox.groupCount}
@@ -850,7 +826,6 @@ export function FanList({
         {q.unknownAccount && <FanListEmpty text={CREATOR_UNKNOWN_LINE} />}
         {!q.isError && !q.unknownAccount && rows.length === 0 && q.isFetched && !groupFilling &&
           inbox.failed.size === 0 && inbox.pending.size === 0 && <FanListEmpty />}
-        {!q.isError && noneOnline && <FanListEmpty text={!onlineIds && rosterUnavailable ? "Online status unavailable" : "No Fans online now"} />}
         {/* Skeleton rows during the cold first fetch — only when we have
          *  NO seed rows to render in their place. With the local-DB seed
          *  populated, `displayRows` already paints clickable placeholders
@@ -926,7 +901,7 @@ export function FanList({
               ? "Loading more…"
               : q.isFetching && rows.length > 0
                 ? "Refreshing…"
-                : rows.length > 0 && !noneOnline
+                : rows.length > 0
                   ? "End of inbox."
                   : ""}
         </div>

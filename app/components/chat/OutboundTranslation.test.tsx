@@ -141,15 +141,19 @@ describe("OutboundTranslation", () => {
     expect(textbox().value).toBe("hello");
   });
 
-  it("the Translate popover's Translate my messages opens and closes the strip", async () => {
+  it("the composer's Translation button opens and closes the strip in one click and shows it pressed while open", async () => {
     const user = userEvent.setup();
     await renderComposer({ fanId: FAN });
-    await user.click(screen.getByRole("button", { name: "Translate" }));
-    await user.click(screen.getByRole("button", { name: "Translate my messages" }));
+    const button = screen.getByRole("button", { name: "Translation" });
+    await waitFor(() => expect(button).toBeEnabled());
+    expect(button).toHaveAttribute("title", "Translation (⌥/Alt+T)");
+    expect(button).toHaveAttribute("aria-pressed", "false");
+    await user.click(button);
     expect(strip()).not.toBeNull();
-    await user.click(screen.getByRole("button", { name: "Translate" }));
-    await user.click(screen.getByRole("button", { name: "Translate my messages" }));
+    expect(button).toHaveAttribute("aria-pressed", "true");
+    await user.click(button);
     expect(strip()).toBeNull();
+    expect(button).toHaveAttribute("aria-pressed", "false");
   });
 
   it("a failed translation says so and Retry asks again", async () => {

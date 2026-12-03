@@ -22,7 +22,8 @@ BIG = 900000000000000320
 
 class _Fake(ReadsMixin):
     def __init__(self, online: int):
-        self.online = [{"id": BIG + i} for i in range(online)]
+        self.online = [{"id": BIG + i, "name": f"Fan {i}", "username": f"u{i}", "avatar": f"https://a/{i}.jpg",
+                        "subscribedOnData": {"totalSumm": 9}} for i in range(online)]
         self.pages = 0
         self.fail = False
 
@@ -51,6 +52,7 @@ def case_pages_to_cap_and_flags_capped():
     assert len(r["ids"]) == online_ids.CAP, len(r["ids"])
     assert r["capped"] is True
     assert r["ids"][0] == str(BIG), r["ids"][0]
+    assert [f["id"] for f in r["fans"]] == r["ids"], r["fans"][:2]
     assert fake.pages == (online_ids.CAP + 1 + 19) // 20, fake.pages
 
 
@@ -58,7 +60,9 @@ def case_under_cap_not_capped():
     fake = _Fake(45)
     _use(fake)
     r = asyncio.run(server.of_subscribers_online_ids())
-    assert r == {"ids": [str(BIG + i) for i in range(45)], "capped": False}, r
+    assert r == {"ids": [str(BIG + i) for i in range(45)], "capped": False,
+                 "fans": [{"id": str(BIG + i), "name": f"Fan {i}", "username": f"u{i}", "avatar": f"https://a/{i}.jpg"}
+                          for i in range(45)]}, r
     assert fake.pages == 3, fake.pages
 
 
@@ -100,7 +104,7 @@ def case_startup_spreads_first_reads_and_never_calls_of():
     aid = next(str(a) for a in range(7000, 8000) if online_ids._startup_slot(str(a)) > 5)
     server._current_aid = lambda: aid
     r = asyncio.run(server.of_subscribers_online_ids())
-    assert r["pending"] and r["retry_after_s"] == online_ids._startup_slot(aid), r
+    assert r["pending"] and r["fans"] == [] and r["retry_after_s"] == online_ids._startup_slot(aid), r
     assert fake.pages == 0, fake.pages
     online_ids._t0 -= online_ids.STARTUP_SPREAD_S
     r = asyncio.run(server.of_subscribers_online_ids())
@@ -114,7 +118,7 @@ def case_a_failed_read_keeps_the_last_list_and_holds_off():
     _expire()
     fake.fail = True
     r = asyncio.run(server.of_subscribers_online_ids())
-    assert r["ids"] == good["ids"] and r["stale"] and r["age_s"] < online_ids.MAX_AGE_S, r
+    assert r["ids"] == good["ids"] and r["fans"] == good["fans"] and r["stale"] and r["age_s"] < online_ids.MAX_AGE_S, r
     pages = fake.pages
     _expire()
     r = asyncio.run(server.of_subscribers_online_ids())

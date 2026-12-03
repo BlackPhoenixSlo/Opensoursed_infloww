@@ -11,7 +11,9 @@ import userEvent from "@testing-library/user-event";
 import { chatDraftKey } from "@/lib/chatDrafts";
 import { applyTypingEvent } from "@/lib/fanTyping";
 import type { OFChatItem } from "@/lib/relay";
-import { renderWithProviders } from "@/test-utils";
+import type { QueryClient } from "@tanstack/react-query";
+import { onlineSubscribersKey } from "@/hooks/useOnlineSubscribers";
+import { makeTestQueryClient, renderWithProviders } from "@/test-utils";
 import { expectDomOrder } from "./composerTestHarness";
 import { FanRow } from "./FanRow";
 import { NOT_WIRED } from "./NotWired";
@@ -28,7 +30,7 @@ const CHAT = {
   __accountId: ACCOUNT_ID,
 } as OFChatItem;
 
-function renderRow(props: Partial<Parameters<typeof FanRow>[0]> = {}) {
+function renderRow(props: Partial<Parameters<typeof FanRow>[0]> = {}, client?: QueryClient) {
   const callbacks = {
     onSelect: vi.fn(),
     schedulePrefetch: vi.fn(),
@@ -53,6 +55,7 @@ function renderRow(props: Partial<Parameters<typeof FanRow>[0]> = {}) {
       {...callbacks}
       {...props}
     />,
+    client,
   );
   return callbacks;
 }
@@ -194,7 +197,7 @@ describe("FanRow", () => {
     expect(screen.getByRole("img", { name: "Read · awaiting your reply" })).toBeInTheDocument();
   });
 
-  it("always draws the avatar dot: green when the row, the OF online list or a last-seen under 5 minutes says online, grey otherwise", async () => {
+  it("always draws the avatar dot: green when the row, a cached OF online list or a last-seen under 5 minutes says online, grey otherwise", async () => {
     renderRow({ chat: { ...CHAT, isOnline: true } });
     expect(within(row()).getByRole("img", { name: "Online" })).toHaveClass("bg-[var(--inf-online,var(--color-ok))]");
 
@@ -209,11 +212,11 @@ describe("FanRow", () => {
     expect(within(row()).queryByRole("img", { name: "Online" })).not.toBeInTheDocument();
 
     cleanup();
-    relayGet.mockImplementation(async (path) => (path === "/api/of/v2/subscribers/online-ids" ? { ids: [String(FAN.id)], capped: false } : {}));
-    renderRow();
-    expect(await within(row()).findByRole("img", { name: "Online" })).toBeInTheDocument();
-    expect(relayGet).toHaveBeenCalledWith("/api/of/v2/subscribers/online-ids", { accountId: ACCOUNT_ID, priority: "background" });
-    relayGet.mockImplementation(async () => ({}));
+    const client = makeTestQueryClient();
+    client.setQueryData(onlineSubscribersKey(ACCOUNT_ID), { ids: new Set([String(FAN.id)]), fans: [], hasMore: false });
+    renderRow({}, client);
+    expect(within(row()).getByRole("img", { name: "Online" })).toBeInTheDocument();
+    expect(relayGet.mock.calls.filter(([p]) => p === "/api/of/v2/subscribers/online-ids")).toHaveLength(0);
   });
 
   it("rings the online dot in the row's background: the pane, the hover fill, the selected fill", () => {

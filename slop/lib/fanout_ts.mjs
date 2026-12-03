@@ -6,9 +6,9 @@
 // /api/of/v2/messages/queue (the operator's cookie, X-Account-Id), as useMassSend's `post`
 // (app/lib/relay.ts) makes it, a non-2xx throwing as relay.post does; dispatch runs the reducer.
 //
-// Input: {base, cookie, accounts: [included ids, chip order], users, text, edit, rounds: [per user
-//         {text, results}] | null}
-//   rounds null: a first Broadcast (blank form, all models on, `text` typed).
+// Input: {base, cookie, accounts: [included ids, chip order], users, texts: [per user], edit, rounds: [per
+//         user {text, results}] | null}
+//   rounds null: a first Broadcast (blank form, all models on, the user's `texts` entry typed).
 //   rounds given: a retry. Each operator's form is rebuilt through the reducer (all models on, its
 //   text, the earlier round's results merged by the `results` action), then Broadcast again.
 // Mid-round (its first progress, the first send not yet answered) each operator types `edit` and
@@ -21,14 +21,14 @@ export async function run(load, input) {
   const fo = await load("/components/compose/fanOut.ts");
   const mm = await load("/components/compose/massMessageReducer.ts");
   const mf = await load("/components/compose/massFanOut.ts");
-  const { base, cookie, accounts, text, edit } = input;
+  const { base, cookie, accounts, texts, edit } = input;
   const red = mm.massMessageReducer;
 
   function form(i) {
     let f = mm.initMassForm(null);
     f = red(f, { type: "setAllModels", on: true });
     const prior = input.rounds?.[i];
-    f = red(f, mm.fieldAction("text", prior ? prior.text : text));
+    f = red(f, mm.fieldAction("text", prior ? prior.text : texts[i]));
     if (prior) f = red(f, { type: "results", v: prior.results });
     return f;
   }

@@ -18,8 +18,8 @@ DISMISSED = ("notifications: Clear all (POST /dismiss-all from the bell's Agency
              "leaves no undismissed or unread row in SQL, and a sweep after it files none of the cleared events again "
              "(the dedupe survives the dismiss)")
 UI_SETTINGS = ("notifications UI: the bell's Settings tab (beside OnlyFans / Agency) opens the notification settings, "
-               "with the Messages, Purchases, Tips and Subscribers toasts and Enabled on, also for a browser that "
-               "saved them off before the 2026-11-10 defaults (one-time migration)")
+               "with the Purchases and Tips toasts and Enabled on, Messages and Subscribers off, also for a browser "
+               "that saved the opposite before the 2026-11-30 defaults (one-time migration)")
 UI_FEED = ("notifications UI: /notifications renders, the bell's badge shows the API unread, its Agency tab "
            "lists the newest rows, and its Mark all read leaves SQL and API unread at 0")
 

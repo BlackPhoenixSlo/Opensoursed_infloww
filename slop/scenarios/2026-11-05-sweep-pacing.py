@@ -16,7 +16,7 @@ from slop.lib.client import Recorder
 from slop.lib.procmon import pct
 from slop.lib import sweep_pacing_backfill
 from slop.lib.sweep_pacing_evidence import TX_START as _TX_START, held, scan_one, tx_status as _tx_status
-from slop.lib.sweep_pacing_faults import (BG_P95, COUNTS, GROWTH, GROWTH_ROUTE, NO_429_USER, NO_5XX,
+from slop.lib.sweep_pacing_faults import (BG_P95, COUNTS, GATED, GROWTH, GROWTH_ROUTE, NO_429_USER, NO_5XX,
                                           PAGES_SPACED, PREWARM_SCOPE, RETRY_ONCE, SKIPS, STARTDATE_ISO, TERMINAL, TX_BUDGET,
                                           TX_NEW_ROW, TX_WINDOW, USER_P95, WINDOW_IGNORED)
 from slop.lib import sweep_pacing_promo_cap, sweep_pacing_proxy, sweep_pacing_watermark
@@ -28,7 +28,7 @@ from slop.lib.sweep_pacing_wire import TOO_MANY, TX_CAP, SweepWire
 from slop.seed import creators, fans, of_sessions, ts
 
 sys.path.append(str(Path(__file__).resolve().parents[2] / "service"))
-from of_pacing import JITTER_S, PAGE_GAP_S  # noqa: E402
+from of_pacing import JITTER_S, PAGE_GAP_S, READ_BUDGET_S  # noqa: E402
 
 PROFILE = "agency_inbox"
 UI = False
@@ -39,6 +39,10 @@ IDLE_SLACK_S = 1.0
 SPACE_SLACK_S = 0.1
 RETRY_SLACK_S = 0.1
 RETRY_WINDOW_S = 15.0
+CLOSE_SLACK_S = 1.0
+IN_FLIGHT_S = 0.5
+COOL_ROUND_S = 0.5
+LOOKUP_TIMEOUT_S = READ_BUDGET_S + 15.0
 BURSTS, BURST_N, BURST_EVERY_S = 6, 8, 15.0
 USER_AT_S = tuple(round(3.0 + 1.6 * k, 1) for k in range(5))
 GROWTH_SETTLE_S = 2.5
@@ -75,12 +79,7 @@ _NO_LIST = re.compile(r"link_prewarm_skip account=(\S+) reason=no_list_sync")
 _TX_FULL_OK = re.compile(r"ingest_tx_scan_end account=(\S+) mode=refresh ")
 _TX_IGNORED = "ingest_tx_recent_window_ignored"
 _TX_EMPTY = "ingest_tx_recent_walk_empty"
-_ALLOW = re.compile(r"allow\s+(\d+(?:\.\d+)?)\s*sec", re.I)
-
-
-def _asked(text: str | None) -> float:
-    m = _ALLOW.search(text or "")
-    return float(m.group(1)) if m else 1.0
+_CLOSED = re.compile(r"of_gate_closed account=(\S+) step=\d+ cooldown_s=(\d+)")
 
 
 def _seed_of(sw: SweepWire, w, aids: list[str], n_promo: dict[str, int], n_sub: int, n_tx: int,
@@ -330,11 +329,19 @@ async def _run(ctx, wires: ExitStack) -> None:  # noqa: C901  one flow, its chec
         hdr = {"X-Account-Id": a, **({"X-Priority": "background"} if background else {})}
         q = "&".join(f"ids={i}" for i in ids) + f"&view={'x' if background else 'm'}"
         t0 = time.perf_counter()
+        up = None
         try:
-            st = (await (bg_http if background else users_http).get(f"/api/of/v2/users/list?{q}", headers=hdr)).status_code
+            resp = await (bg_http if background else users_http).get(f"/api/of/v2/users/list?{q}", headers=hdr,
+                                                                     timeout=LOOKUP_TIMEOUT_S)
+            st = resp.status_code
+            if st >= 500:
+                try:
+                    up = resp.json()["detail"]["upstream_status"]
+                except (ValueError, KeyError, TypeError):
+                    up = "other"
         except Exception:  # noqa: BLE001  recorded as 599 by the client
             st = 599
-        lookups.append({"account": a, "background": background, "status": st, "t": time.time(),
+        lookups.append({"account": a, "background": background, "status": st, "upstream": up, "t": time.time(),
                         "ms": (time.perf_counter() - t0) * 1000})
 
     await asyncio.gather(*(lookup(a, False) for a in busy))
@@ -486,23 +493,44 @@ async def _run(ctx, wires: ExitStack) -> None:  # noqa: C901  one flow, its chec
     for e in log:
         if bg(e):
             same[(e["account"], e["route"], e["query"])].append(e)
+    closes: dict[str, list[tuple[float, float]]] = defaultdict(list)
+    for y in plog:
+        if m := _CLOSED.search(y["msg"]):
+            closes[m.group(1)].append((y["t"], float(m.group(2))))
+    gated_of: dict[str, list[float]] = defaultdict(list)
+    for e in log:
+        if e["route"] != "list_add" and not person_read(e):
+            gated_of[e["account"]].append(e["t"])
     bad_retry, n429, terminal_429s = [], 0, 0
     for e in log:
         if e["status"] != 429 or not bg(e):
             continue
         n429 += 1
-        page = same[(e["account"], e["route"], e["query"])]
-        before = [x for x in page if x["t"] < e["t"]]
-        cut = min((t for t in pass_starts if t > e["t"]), default=float("inf")) if e["route"] == "transactions" else float("inf")
-        nxt = [x for x in page if e["t"] < x["t"] <= min(e["t"] + RETRY_WINDOW_S, cut)]
-        if before and before[-1]["status"] == 429:
-            terminal_429s += 1
-            ok = not nxt
+        a = e["account"]
+        c = min((x for x in closes[a] if abs(x[0] - e["t"]) <= CLOSE_SLACK_S), key=lambda x: abs(x[0] - e["t"]),
+                default=None)
+        early = [] if c is None else [round(t - c[0], 2) for t in gated_of[a]
+                                      if c[0] + IN_FLIGHT_S < t < c[0] + c[1] - COOL_ROUND_S - RETRY_SLACK_S]
+        ok = c is not None and not early
+        nxt = []
+        probe = min((t for t in gated_of[a] if c and t > c[0] + IN_FLIGHT_S), default=None)
+        if e["route"] == "users_list":
+            ok = ok and probe is not None and probe <= c[0] + c[1] + RETRY_WINDOW_S
         else:
-            ok = len(nxt) == 1 and nxt[0]["t"] >= e["t"] + _asked(e["asked"]) - RETRY_SLACK_S
+            page = same[(a, e["route"], e["query"])]
+            before = [x for x in page if x["t"] < e["t"]]
+            cut = min((t for t in pass_starts if t > e["t"]), default=float("inf")) if e["route"] == "transactions" else float("inf")
+            nxt = [x for x in page if e["t"] < x["t"] <= min(e["t"] + (c[1] if c else 0.0) + RETRY_WINDOW_S, cut)]
+            if before and before[-1]["status"] == 429:
+                terminal_429s += 1
+                ok = ok and not nxt
+            else:
+                ok = ok and len(nxt) == 1
         if not ok:
-            bad_retry.append({"account": e["account"], "route": e["route"], "offset": e["offset"],
-                              "asked_s": _asked(e["asked"]),
+            bad_retry.append({"account": a, "route": e["route"], "offset": e["offset"],
+                              "cooldown_s": c[1] if c else None, "gate_closed": c is not None,
+                              "sent_in_cooldown_s": early[:3],
+                              "probe_s": None if probe is None or c is None else round(probe - c[0], 2),
                               "after": [(x["status"], round(x["t"] - e["t"], 2)) for x in nxt][:3]})
     unfired = [f"{a} {r_}" for (a, r_), v in sw.inject.items() if not v.get("done")]
     ctx.check(RETRY_ONCE, n429 > 0 and not bad_retry and not unfired, of_429s=n429, retry_429s=terminal_429s,
@@ -634,21 +662,29 @@ async def _run(ctx, wires: ExitStack) -> None:  # noqa: C901  one flow, its chec
     ctx.check(COUNTS, not errs and not cnt_bad and not timed_out and len(runs) == 3 + TX_CYCLES - 1 + len(aids),
               runs=len(runs), failed=errs[:6], n_failed=len(errs), wrong=cnt_bad, timed_out=timed_out)
 
-    lost = sum(1 for k, page in same.items() if k[1] == "users_list" and page[-1]["status"] == 429)
-    look5 = sum(1 for x in lookups if x["status"] >= 500)
+    hit = {e["account"] for e in log if e["status"] == 429}
+    free = [x for x in lookups if x["account"] not in hit]
+    gated = [x for x in lookups if x["account"] in hit]
+    look5 = sum(1 for x in free if x["status"] >= 500)
     other5 = {k: v["5xx"] for rec in (ctx.rec,) for k, v in rec.summary().items() if v["5xx"]}
-    ctx.check(NO_5XX, not other5 and look5 <= lost and not any(x["status"] == 599 for x in lookups),
-              other_5xx=other5, lookup_5xx=look5, lookups_left_429=lost, chatter_actions=chatters.actions)
+    ctx.check(NO_5XX, not other5 and not look5, other_5xx=other5, lookup_5xx=look5,
+              lookups_on_429d_creators=len(gated), chatter_actions=chatters.actions)
+    ctx.check(GATED, any(x["status"] == 200 for x in gated)
+              and all(x["status"] == 200 or (x["status"] == 503 and x["upstream"] == "timeout") for x in gated),
+              creators=sorted({x["account"] for x in gated}), lookups=len(gated), read_budget_s=READ_BUDGET_S,
+              statuses=dict(Counter(f"{x['status']} {x['upstream']}" if x["upstream"] else str(x["status"])
+                                    for x in gated)),
+              max_ms=round(max((x["ms"] for x in gated), default=0)))
 
     lat = [x["ms"] for x in user_relay if x["status"] == 200]
     p95 = pct(lat)
     ctx.check(USER_P95, p95 is not None and p95 <= USER_READ_P95_MS, budget=True,
               p95_ms=p95, n=len(lat), budget_ms=USER_READ_P95_MS)
-    bgl = [x["ms"] for x in lookups if x["background"]]
+    bgl = [x["ms"] for x in free if x["background"]]
     bg95 = pct(bgl)
     ctx.check(BG_P95, bg95 is not None and bg95 <= BACKGROUND_LOOKUP_P95_MS, budget=True,
-              p95_ms=bg95, n=len(bgl), budget_ms=BACKGROUND_LOOKUP_P95_MS,
-              not_200=dict(Counter(x["status"] for x in lookups if x["background"] and x["status"] != 200)))
+              p95_ms=bg95, n=len(bgl), budget_ms=BACKGROUND_LOOKUP_P95_MS, skipped_429d=sorted(hit & set(busy)),
+              not_200=dict(Counter(x["status"] for x in free if x["background"] and x["status"] != 200)))
     ctx.metric("p95_vs_last_green", {"user lookup": p95, "background lookup": bg95})
     ctx.metric("p95_vs_last_green_n", {"user lookup": len(lat), "background lookup": len(bgl)})
 

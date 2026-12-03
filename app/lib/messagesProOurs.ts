@@ -3,7 +3,7 @@ export const OURS = {
     tabPick: "gap-2",
     dropMarkBefore: "inset-shadow-[2px_0_0]",
     dropMarkAfter: "inset-shadow-[-2px_0_0]",
-    pickerPlace: "left-0 mt-1 z-30",
+    pickerPlace: "right-0 mt-1 z-30",
     liveMark: "absolute -bottom-px -right-px size-1.5 rounded-full ring-1",
     compactTab: "gap-0 px-1.5",
     compactPick: "gap-1",
@@ -18,7 +18,7 @@ export const OURS = {
     place: "mt-1 z-30",
   },
   FanListButtons: {
-    notifPanel: "inset-x-4 top-12.5 max-h-[min(30rem,calc(var(--vvh)-16rem))]",
+    panel: "inset-x-4 top-12.5 max-h-[min(30rem,calc(var(--vvh)-16rem))]",
   },
   FanListHeader: {
     menuPlace: "right-0 mt-1 z-30",
@@ -139,7 +139,9 @@ export const OURS = {
     zoomFrame: "max-w-[92vw] max-h-[92vh]",
     zoomImage: "max-w-[92vw] max-h-[92vh] rounded-md",
     quote: "mb-1.5 pl-2 pr-2 py-1 rounded-md border-l-2 text-[11px] leading-tight",
-    langTag: "text-[9px] font-bold tracking-wide",
+    translation: "mt-1 px-2.5 py-1.5 rounded-lg",
+    translationDots: "gap-1 min-h-7",
+    translationDot: "size-1.5 rounded-full",
     highlight: "rounded-md",
   },
   BubbleMeta: {
@@ -192,7 +194,15 @@ export const OURS = {
     extrasPop: "right-0 mb-2 max-w-[min(360px,calc(100vw-24px))]",
     popStart: "left-0 mb-2",
     popPrimary: "rounded-[7px] px-3 py-[7px] text-[12.5px] font-semibold",
-    translateTarget: "font-semibold",
+  },
+  HeaderTranslate: {
+    toggle: "size-7 rounded-md",
+    icon: "size-4",
+    chevron: "h-7 w-4 rounded-md",
+    chevronIcon: "size-3.5",
+    pop: "right-0 top-full mt-1 z-50 w-72",
+    select: "px-2 py-1 rounded-md border",
+    hint: "text-[11px]",
   },
   TimedMessagePopover: {
     tabs: "gap-3",

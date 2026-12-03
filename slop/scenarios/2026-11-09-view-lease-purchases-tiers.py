@@ -48,12 +48,12 @@ rail alone):
   dm       (1b story 52, lib/view_lease_dm_bust.py) an ALL_OFF Creator's money reads through the relay (the rail's
            purchases and tip lists, the bell's count), PLAIN_N plain DMs at the pump boundary, each followed by the same
            reads, then a tip DM and the reads: OF calls per stage. Evidence `dm-no-bust.json`.
-  visible  (ticket 20, lib/view_lease_visible.py) the owner's pages in Chromium in the All view post exactly the
-           on-screen Creators (strip + rail + open chat + OF Manager's column).
   latency  the owner's Messages Pro in Chromium (`/messages-pro`, the rail's and the strip's reads let through to
            the relay and fake OF): CLICKS Creator-tab clicks, each timed to settled (the tab selected and no
            /admin/ or let-through /api/of/ read in flight for IDLE_MS); p95 `click_settled_ms`. Screenshots
            `trigger-strip` (before the first click) and `settled-strip` (after the last).
+  visible  (last; ticket 20, lib/view_lease_visible.py) Creators seeded up to VIS_STRIP_CREATORS: ~17 compacted tabs fit
+           the strip; the owner's All-view pages post exactly the on-screen Creators (strip, rail, chat, OF Manager).
 
 Checks (names in lib/view_lease_faults.py): WARM_ONCE (each read-set read once, the pass-through reads no OF
 call), RAIL_OUT_OF_SCOPE_LIVE and RAIL_LEASED_ONLY (the rail leg), WARM_STAGGER (the warm leg; same-proxy read starts >= GAP -
@@ -120,6 +120,9 @@ from slop.lib.view_lease_feed import POLL_ROUTE, is_feed, next_poll
 from slop.lib.view_lease_feed import feed as _feed
 from slop.lib.view_lease_feed import until as _until
 from slop.seed import chatters as chatter_seed
+from slop.seed import creators as creators_seed
+from slop.seed import fans as fans_seed
+from slop.seed import of_sessions
 from slop.seed import ppv_purchases
 from slop.seed import ts
 
@@ -128,6 +131,7 @@ UI = True
 OF_WIRE = True
 FAULT = "admin-online-all-fast"
 CREATORS = {"small": 10, "medium": 50, "huge": 50}
+VIS_STRIP_CREATORS = 24
 FAST_S, SLOW_S, TTL_S = 5.0, 20.0, 6.0
 RENEW_S = 2.0                # app VIEW_LEASE_RENEW_MS (20 s) scaled as TTL
 RELAY_ENV = {"PURCHASES_POLL_FAST_S": str(FAST_S), "PURCHASES_POLL_SLOW_S": str(SLOW_S),
@@ -218,10 +222,24 @@ async def run(ctx) -> None:
             await _tiers(ctx, creators, warm)
         if leg in ("all", "dm"):
             await view_lease_dm_bust.run(ctx, _roles(creators)["all_off"][0])
-        if leg in ("all", "visible"):
-            await view_lease_visible.run(ctx, creators, TTL_S, THROUGH)
         if leg in ("all", "latency"):
             await _latency(ctx)
+        if leg in ("all", "visible"):
+            await view_lease_visible.run(ctx, [*creators, *_strip_extras(w, len(creators))], TTL_S, THROUGH)
+
+
+def _strip_extras(w, have: int) -> list[str]:
+    n = VIS_STRIP_CREATORS - have
+    if n <= 0:
+        return []
+    first, keep, sess = w.data["creators"], w.data["fans"], w.data.get("of_sessions") or []
+    extras = creators_seed.extra(w, n, names=[f"Strip{k:02d} Vis" for k in range(n)])
+    made = fans_seed.seed(w, [*first, *extras], {**{c["id"]: 0 for c in first}, **{c["id"]: 1 for c in extras}})
+    of_sessions.seed(w, extras)
+    w.data["fans"] = {**keep, **{c["id"]: made[c["id"]] for c in extras}}
+    w.data["of_sessions"] = [*sess, *(c["id"] for c in extras)]
+    w.data["creators"] = [*first, *extras]
+    return [c["id"] for c in extras]
 
 
 def _warm_counts(ctx) -> dict[str, int] | None:

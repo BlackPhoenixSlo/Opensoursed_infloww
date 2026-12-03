@@ -17,7 +17,6 @@ import { useCreatorTabs } from "@/components/chat/useCreatorTabs";
 import { ScopeSelect } from "@/components/shell/ScopeSelect";
 import { UNREAD_WARM_REUSE_MS } from "@/hooks/useUnreadMessagesPrefetch";
 import { ofUserFullKey, ofUserNameKey, ofUserNameQuery, ofUserQuery, type OFUserName } from "@/hooks/useOFUser";
-import { useOnlineSubscribers } from "@/hooks/useOnlineSubscribers";
 import { fetchAllVaultLists } from "@/hooks/useVaultMedia";
 import { usePlatformAccounts } from "@/hooks/useAccounts";
 import { usePickAllModels } from "@/hooks/usePickAllModels";
@@ -52,7 +51,6 @@ export function MessagesPro({ deepLink }: { deepLink?: MessagesProDeepLink } = {
     (link) => initialMessagesProSelection(link ? { ...link, chat: deepLinkChat(link, undefined) } : null),
   );
   const arrival = fromLink ? deepLink : undefined;
-  const [onlineOnly, setOnlineOnly] = useState(false);
   const desktop = useIsDesktop();
   const qc = useQueryClient();
   const accounts = usePlatformAccounts();
@@ -64,11 +62,6 @@ export function MessagesPro({ deepLink }: { deepLink?: MessagesProDeepLink } = {
     setRelayFocus(focusAccountId);
     return () => setRelayFocus(null);
   }, [focusAccountId]);
-
-  const onlineAccountId = onlineOnly && scope.kind === "model" ? scope.accountId : null;
-  const onlineListQ = useOnlineSubscribers(onlineAccountId);
-  const onlineIds = onlineListQ.ids;
-  const onlineListFailed = onlineListQ.isError;
 
   const profileQ = useQuery({
     ...ofUserNameQuery(deepLink?.accountId ?? "", deepLink?.fanId ?? ""),
@@ -121,6 +114,9 @@ export function MessagesPro({ deepLink }: { deepLink?: MessagesProDeepLink } = {
     const t = setTimeout(() => setTabsFull(false), TABS_FULL_NOTICE_MS);
     return () => clearTimeout(t);
   }, [tabsFull]);
+  const handleOpenOnlineFan = useCallback((tab: FanTab) => {
+    if (handleOpenNotificationFan(tab) === "full") setTabsFull(true);
+  }, [handleOpenNotificationFan]);
   useEffect(() => fanTabsEmployeeKey === null ? undefined : setFanTabOpener((tab, { refresh }) => {
     if (handleOpenNotificationFan(tab) === "full") setTabsFull(true);
     if (refresh) refreshMoney(tab);
@@ -310,15 +306,12 @@ export function MessagesPro({ deepLink }: { deepLink?: MessagesProDeepLink } = {
           <FanList
             selected={selected}
             onSelect={handleSelect}
-            onlineOnly={onlineOnly}
-            onlineIds={onlineIds}
             warmWindowMs={UNREAD_WARM_REUSE_MS}
-            actions={(
+            actions={(rowAccountIds) => (
               <FanListButtons
-                onlineOnly={onlineOnly}
-                onToggleOnline={() => setOnlineOnly((on) => !on)}
+                rowAccountIds={rowAccountIds}
                 onOpenFan={handleOpenNotificationFan}
-                onlineListFailed={onlineListFailed}
+                onOpenOnlineFan={handleOpenOnlineFan}
               />
             )}
           />

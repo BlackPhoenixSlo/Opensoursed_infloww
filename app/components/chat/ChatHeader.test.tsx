@@ -45,6 +45,7 @@ import type { ComponentProps } from "react";
 import { QueryClient } from "@tanstack/react-query";
 import type { OFChatItem } from "@/lib/relay";
 import { applyTypingEvent } from "@/lib/fanTyping";
+import { onlineSubscribersKey } from "@/hooks/useOnlineSubscribers";
 import { makeTestQueryClient, renderWithProviders } from "@/test-utils";
 import { MP } from "@/lib/messagesPro";
 import { CHAT_MUTE, ChatHeader } from "./ChatHeader";
@@ -398,11 +399,13 @@ describe("ChatHeader", () => {
       expect(dot()).toHaveClass("bg-[var(--inf-offline,var(--color-fg-dim))]");
     });
 
-    it('reads "Available now" for a Fan on the Creator\'s OnlyFans online list, though the row and the cached user say nothing', async () => {
-      serve({ "/api/of/v2/subscribers/online-ids": { ids: [String(FAN_ID)], capped: false } });
-      renderHeader();
+    it('reads "Available now" for a Fan on the Creator\'s cached OnlyFans online list, though the row and the cached user say nothing, and never reads the list itself', async () => {
+      serve();
+      const client = makeTestQueryClient();
+      client.setQueryData(onlineSubscribersKey(ACCOUNT_ID), { ids: new Set([String(FAN_ID)]), fans: [], hasMore: false });
+      renderHeader({}, client);
       expect(await screen.findByText("Available now")).toBeInTheDocument();
-      expect(relayGet).toHaveBeenCalledWith("/api/of/v2/subscribers/online-ids", { accountId: ACCOUNT_ID, priority: "background" });
+      expect(relayGet).not.toHaveBeenCalledWith("/api/of/v2/subscribers/online-ids", expect.anything());
     });
 
     it('reads "Available now" for a Fan last seen 2 minutes ago', () => {
@@ -451,12 +454,14 @@ describe("ChatHeader", () => {
     const MUTE_ROUTE = `/api/of/v2/chats/${FAN_ID}/mute`;
     const named = (label: string) => screen.queryAllByRole("button", { name: new RegExp(`^\\W*${label}$`, "u") });
 
-    it('line 1 holds back, "Avatar menu", "Edit name", "Open in new tab", "Refresh", "Fan insights" and "More actions", line 2 Priority, mute, Notes, Pinned chat, "Gallery" and "Find", in DOM order, and no Persona, "Inflowwww extras", "Message statistics" or "pop out" button shows (tickets 140, 141, 142)', () => {
+    it('line 1 holds back, "Avatar menu", "Edit name", "Open in new tab", the phone-only translate pair, "Refresh", "Fan insights" and "More actions", line 2 Priority, mute, Notes, Pinned chat, "Gallery" and "Find", in DOM order, and no Persona, "Inflowwww extras", "Message statistics" or "pop out" button shows (tickets 140, 141, 142)', () => {
       const button = (name: string) => (name === "Avatar menu" ? screen.getByTitle(name) : screen.getByRole("button", { name }));
       renderHeader({ onBack: vi.fn() });
       const lines = [1, 2].map((n) => document.querySelector<HTMLElement>(`[data-chat-header-line="${n}"]`)!);
-      const want = [["Back", "Avatar menu", "Edit name", "Open in new tab", "Refresh", "Fan insights", "More actions"],
+      const want = [["Back", "Avatar menu", "Edit name", "Open in new tab", "Translate messages", "Translation settings",
+        "Refresh", "Fan insights", "More actions"],
         ["Priority", "Mute notifications", "Notes", "Pinned chat", "Gallery", "Find"]];
+      expect(screen.getByRole("button", { name: "Translate messages" }).closest(".lg\\:hidden")).not.toBeNull();
       lines.forEach((line, i) => {
         const got = within(line).getAllByRole("button");
         expect(got).toHaveLength(want[i].length);

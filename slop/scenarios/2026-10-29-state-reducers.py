@@ -38,11 +38,10 @@ clock-out on Creator 0, as `/clock-in` + `/clock-out` would leave it).
 1b. Mass all-models partial failure (compose/fanOut.ts via MassMessageComposer): a new draft, all models
    on, Creator 1's OF mass queue armed to answer 500 at OF's wire (`FakeOF.fail`), Broadcast -> the relay
    answers 502 for it and 200 for the rest, the modal stays with "N-1/N succeeded", the text box and the
-   ALL-models box are disabled and Start over is offered (content locked); the fault cleared, the retry
-   Broadcast -> exactly one more queue POST, for Creator 1, with the original text, OF's wire ends with
-   one such mass message per Creator, the modal closes. Had the box been enabled, an edit is typed before
-   the retry (the operator's edit the lock exists to stop). Screenshots mass-partial-trigger,
-   mass-partial-failure, mass-retry-done; bodies in mass-retry-bodies.json.
+   ALL-models box are disabled, Start over offered; retry -> Creator 1 only, original text, relay 409 (5xx may
+   have sent), row says check OF's sent, OF not asked. Start over, new text, Creator 1's OF 400 (surely unsent)
+   -> locked again; retry -> one queue POST to OF for Creator 1, one per Creator in all, modal closes. An edit
+   is typed before each retry if the box is enabled. Shots mass-partial-*, mass-retry-unsure, mass-retry-done.
 1c. Mass messages tab bulk unsend (Smart Messages > Mass Messages, `?tab=mass`; components/settings/
    massUnsendRules.ts `bulkTargets`): Creators 0 and 1's cached broadcasts by SQL (seed/mass_broadcast_cache.py,
    as `upsert_many` writes OF's feed: free text, GIF-only, image, paid text, each 5-9 h old; fresh ones (1 h, and
@@ -208,9 +207,9 @@ clock-out on Creator 0, as `/clock-in` + `/clock-out` would leave it).
    mutation once B's tab is selected is sampled: no A row ever; the settled list holds B's first
    page and only B's Fans; no 5xx in the browser session. `fanlist-scope-switch.json`. Then B's "Load more
    conversations" -> B's offset-25 read and its Fans on the list; then back on A's tab, A's page that was held
-   across the switch is on A's list. While the owner is on B, one chat on A's head page turns unread on OF (or
-   read, if all are unread); back on A (past the Relay's 30 s shared Hover cooldown since A's warm bust, so the
-   return's bust re-reads OF), the tab's badge and the list agree: A's tab says the head page's unread count and
+   across the switch is on A's list. While the owner is on B, one chat on A's head page turns unread on OF (or,
+   from 8 unread up, chats turn read to 7: the badge draws 1-8, then "9+"); back on A (past the Relay's 30 s
+   Hover cooldown, so the return's bust re-reads OF), A's tab badge says the head page's unread count and
    A's list shows exactly that many unread rows among the head page's Fans (the badge folds OF's first 25
    chats, `_ROSTER_SCAN_MAX`). Screenshots fanlist-a-next-page-in-flight (trigger), fanlist-b-settled,
    fanlist-b-page2-settled, fanlist-a-back-settled.
@@ -239,20 +238,20 @@ clock-out on Creator 0, as `/clock-in` + `/clock-out` would leave it).
 19b. Scripts (app/components/growth/scriptsPageState.ts, Growth > Scripts) on the Creator the page opens on (the
    first active one): three scripts through the real `POST /admin/saved-replies` (A and B in "slop Keep", C in it
    too). More > Add tag "slop Night" (page-only: no script carries it); another session (the owner's client) tags A
-   "slop Night"; on All scripts the seeded FREE template's Delete is held at the browser's wire, Night's Rename opens,
-   the Delete goes on to the relay and its refetch lands under the open prompt (Night: 1 script); OK "slop Late" ->
-   one relabel POST {tag, from Night, to Late} 200, A carries Late, not Night (route, saved_replies row). On "slop
-   Keep": B ticked, Remove from tag -> its relabel POST held at the browser's wire: the bar stays at "Selected 1",
-   Add to tag and Remove from tag disabled, one POST (screenshot scripts-remove-busy); released -> 200, B leaves the
-   tag; the owner's client puts B back; A ticked, Remove from tag answered 500 at the browser's wire -> A stays
-   listed, ticked, "Selected 1", the error shown, its row keeps Keep; C's row Remove (200) refetches: B is back,
-   unticked. Then two Creator switches on the creator column (to another world Creator and back), each from A's
-   row Remove answered 500 on Keep: settled (error shown, then away and back: no error either side); in flight (POST
-   held at the browser's wire: away and back -> A's row still busy; away again, released -> the 500 lands there, no
-   error; back -> row free, no error, one POST); A keeps Keep (route). `scripts-relabels.json`.
-   Screenshots scripts-rename-prompt-refetched (trigger), scripts-renamed, scripts-remove-failed,
-   scripts-remove-settled, scripts-switch-trigger, scripts-switch-other, scripts-switch-settled,
-   scripts-switch-inflight-back, scripts-switch-inflight-other, scripts-switch-inflight-settled.
+   "slop Night"; on All scripts the seeded FREE template's ⋯ > Delete script is held at the browser's wire, Night's
+   Rename opens, the Delete goes on to the relay and its refetch lands under the open prompt (Night: 1 script); OK
+   "slop Late" -> one relabel POST {tag, from Night, to Late} 200, A carries Late, not Night (route, saved_replies
+   row). On "slop Keep": B ticked, Remove from tag -> its relabel POST held at the browser's wire: the bar stays at
+   "Selected 1", Add to tag and Remove from tag disabled, one POST (screenshot scripts-remove-busy); released -> 200,
+   B leaves the tag; the owner's client puts B back; A ticked, Remove from tag answered 500 at the browser's wire ->
+   A stays listed, ticked, "Selected 1", the error shown, its row keeps Keep; C's row ⋯ > Remove from tag (200)
+   refetches: B is back, unticked. Then two Creator switches on the header Creator picker (to another world Creator
+   and back), each from A's row Remove answered 500 on Keep: settled (error shown, then away and back: no error
+   either side); in flight (POST held at the browser's wire: away and back -> A's row still busy (dimmed); away
+   again, released -> the 500 lands there, no error; back -> row free, no error, one POST); A keeps Keep (route).
+   `scripts-relabels.json`. Screenshots scripts-rename-prompt-refetched (trigger), scripts-renamed,
+   scripts-remove-failed, scripts-remove-settled, scripts-switch-{trigger,other,settled},
+   scripts-switch-inflight-{back,other,settled}.
 20. Session (app/contexts/userSessionReducer.ts), last since it signs the page out: on Smart
    Messages, a window focus whose /auth/me fails on the network keeps the page and the saved
    snapshot; a focus answered 401 puts the sign-in form in place and clears the snapshot while
@@ -282,15 +281,15 @@ SKIP (unreachable): the Fan drawer's PPV video hover (FanDrawer `VideoScrubThumb
 its sales from /api/of/* chat-media reads ui.py holds; vitest (FanDrawer.scrub.test.tsx) covers it.
 24. Mass fan-out at volume (lib/fanout_ts.mjs through lib/app_ts.py, after the browser closed, and in a
    `--no-ui` run): `--users` operators at once, each its own form in the app's massMessageReducer.ts (all
-   models on, the text), each round the app's compose/massFanOut.ts `massFanOutRound` (as useMassSend calls
-   it: targets, body, runFanOut) to the relay's real `POST /api/of/v2/messages/queue` (owner cookie,
-   X-Account-Id) over every Creator. Mid-round (the first send in flight) each operator types an edit and
-   clicks Start over: both refused (the text and the earlier round's results stand). Creator 1's OF queue
-   answers 500 in round 1: every other send 200 and
-   on OF's wire once per operator, Creator 1's 502; each operator's form is locked (an edit refused); the
-   retry (its form rebuilt with round 1's results) goes to Creator 1 only, with the original text; OF's
-   wire ends with one mass message per operator per Creator; one `mass_runs` row per send. Budget: an
-   operator's round 1, start to its last send answered, p95 <= `MASS_FANOUT_P95_MS`. `mass-volume.json`.
+   models on, its own text), each round the app's compose/massFanOut.ts `massFanOutRound` (as useMassSend calls
+   it) to the relay's real `POST /api/of/v2/messages/queue` (owner cookie, X-Account-Id) over every Creator.
+   Mid-round (the first send in flight) each operator types an edit and clicks Start over: both refused.
+   Creator 1's OF queue answers 400 in round 1 (surely unsent): every other send 200 and on OF's wire once
+   per operator, Creator 1's 502; each operator's form is locked (an edit refused); the retry goes to
+   Creator 1 only, with the original text; OF's wire ends with one mass message per operator per Creator;
+   one `mass_runs` row per send. Then one body POSTed twice at once to Creator 0: one 200, one 409, one on
+   OF's wire. Budget: an operator's round 1, start to its last send answered, p95 <= `MASS_FANOUT_P95_MS`.
+   `mass-volume.json`.
 25. OF rich text (lib/rich_text_faults.py; app/components/ui/OfRichTextEditor.tsx, components/chat/OfRichText.tsx,
    service/of_rich_text.py). UI: Growth > Scripts > More > Add script, RT_LINES typed, "Hey" Bold + Light blue
    and line 2 Large through the toolbar, OK: the saved_replies row is RT_MARKUP and the row renders it; the same
@@ -511,8 +510,8 @@ from slop.lib.reducers_faults import (ADMIN_EMPTY, ADMIN_GATE, ADMIN_ROSTER_FAIL
                                         FANLIST_LOAD_MORE, FANLIST_RETURN, FANLIST_REWARM, FANLIST_SCOPE, FL_SEED,
                                         FL_SWITCH, FRAME_PAGE1, GROUP_ACK, GROUP_ACK_MS, GROUP_BURST, GROUP_FANSLY,
                                         GTKF_INFLIGHT, GTKF_OFF, MASS_ALL, MASS_BODY, MASS_FREE, MASS_GATE,
-                                        MASS_GATE_SEND, MASS_PARTIAL, MASS_RETRY, MASS_TEMPLATE_GIF, MASS_VOLUME,
-                                        NUDGE_KEEP,
+                                        MASS_GATE_SEND, MASS_PARTIAL, MASS_RETRY, MASS_RETRY_UNSURE, MASS_TEMPLATE_GIF,
+                                        MASS_VOLUME, NUDGE_KEEP,
                                         NUDGE_STALE, NUDGE_STORED,
                                         NUDGE_SWITCH, PM_ROW, PM_SWITCH, POST_ALL, POST_BODIES, POST_LOCKED,
                                         POST_PRICED, POST_RETRY, PREMADE_PAYLOAD, PREMADE_ROWS, PREMADE_STORED,
@@ -549,7 +548,7 @@ WELCOME_TEXT = "slop welcome after Escape"
 
 SECTIONS = {
     "mass": (MASS_FREE, MASS_GATE, MASS_GATE_SEND, MASS_BODY, MASS_TEMPLATE_GIF, MASS_ALL),
-    "mass-retry": (MASS_PARTIAL, MASS_RETRY),
+    "mass-retry": (MASS_PARTIAL, MASS_RETRY_UNSURE, MASS_RETRY),
     "mass-unsend": (MASS_BULK_UNSEND,),
     "auto-unsend": (AUTO_UNSEND_SAVE, AUTO_UNSEND_OFF, AUTO_UNSEND_TABS),
     "post": (POST_PRICED, POST_ALL, POST_BODIES, POST_RETRY, POST_LOCKED),
@@ -601,6 +600,8 @@ FREE_TPL = {"title": "slop free tpl", "text": "slop free template text", "price"
 MASS_TEXT = "slop broadcast text"
 MASS_ALL_TEXT = "slop all-models broadcast"
 MASS_RETRY_TEXT = "slop partial-failure broadcast"
+MASS_UNSENT_TEXT = "slop refused-by-OF broadcast"
+OF_REFUSED_BODY = {"error": {"code": 0, "message": "slop fake: OF refused the mass message"}}
 EDIT = " (edited after the partial failure)"  # typed only if the box is not locked
 OF_QUEUE = "POST /api2/v2/messages/queue"  # lib/of_wire.py's route label, `fail` key
 # Mass fan-out at volume (lib/fanout_ts.mjs): --users operators, each an all-models Broadcast over the
@@ -1073,7 +1074,7 @@ async def _mass(ctx, page, chk) -> None:
 
 
 async def _mass_retry(ctx, page, chk) -> None:
-    """All models, one Creator's OF mass queue failing at OF's wire: the partial round, the lock, the retry."""
+    """One Creator's OF mass queue failing: 500 -> lock + retry refused (409); Start over, 400 -> retry sent."""
     bodies: list[dict] = []
     creators = [c["id"] for c in ctx.world.data["creators"]]
     failing = creators[1]  # picked from the seed
@@ -1083,13 +1084,13 @@ async def _mass_retry(ctx, page, chk) -> None:
             bodies.append({"body": route.request.post_data_json, "account": route.request.headers.get("x-account-id")})
         await route.fallback()  # ui.py's THROUGH: on to the relay, whose OFClient reaches OF's wire
 
-    def sent() -> dict[str, list[str]]:
-        return {a: [x.get("text") for x in v if (x.get("text") or "").startswith(MASS_RETRY_TEXT)]
+    def sent(text: str = MASS_RETRY_TEXT) -> dict[str, list[str]]:
+        return {a: [x.get("text") for x in v if (x.get("text") or "").startswith(text)]
                 for a, v in _wire(ctx, "queue").items()}
 
-    def of_500s() -> int:
+    def of_hits(status: int) -> int:
         with ctx.of_wire.lock:
-            return sum(1 for c in ctx.of_wire.calls if c["route"] == OF_QUEUE and c["status"] == 500)
+            return sum(1 for c in ctx.of_wire.calls if c["route"] == OF_QUEUE and c["status"] == status)
 
     await page.route(lambda u: urlsplit(u).path == QUEUE, queue)
     await _open_create_message(ctx, page, re.compile(r"^OF mass message"))
@@ -1101,7 +1102,7 @@ async def _mass_retry(ctx, page, chk) -> None:
     n = int(re.match(r"\((\d+)/", included).group(1))
     await ta.fill(MASS_RETRY_TEXT)
     send = page.get_by_role("button", name="Broadcast", exact=True)
-    s0, f0 = len(_statuses(page, QUEUE)), of_500s()
+    s0, f0 = len(_statuses(page, QUEUE)), of_hits(500)
     with ctx.of_wire.lock:
         ctx.of_wire.fail.add((failing, OF_QUEUE))
     await ui.shot(ctx, page, "mass-partial-trigger")
@@ -1115,7 +1116,7 @@ async def _mass_retry(ctx, page, chk) -> None:
     await summary.wait_for(timeout=10_000)
     await _painted(page)
     round1 = {"summary": await summary.inner_text(), "statuses": _statuses(page, QUEUE)[s0:],
-              "browser": [x["account"] for x in bodies], "of_wire": sent(), "of_500s": of_500s() - f0,
+              "browser": [x["account"] for x in bodies], "of_wire": sent(), "of_500s": of_hits(500) - f0,
               "text_disabled": await ta.is_disabled(), "all_models_disabled": await all_box.is_disabled(),
               "start_over": await page.get_by_role("button", name="Start over").count()}
     await ui.shot(ctx, page, "mass-partial-failure")
@@ -1128,20 +1129,60 @@ async def _mass_retry(ctx, page, chk) -> None:
         and round1["text_disabled"] and round1["all_models_disabled"] and round1["start_over"] == 1,
         included=included, failing=failing, **round1)
 
-    b0, s1 = len(bodies), len(_statuses(page, QUEUE))
+    b0, s1, c0 = len(bodies), len(_statuses(page, QUEUE)), len(ctx.of_wire.calls)
     await send.click(timeout=10_000)  # the retry (confirm() accepted)
-    await _until(lambda: len(sent().get(failing, ())) >= 1 and len(_statuses(page, QUEUE)) > s1, 15)
+    await _until(lambda: len(_statuses(page, QUEUE)) > s1, 15)
     await page.wait_for_timeout(1000)  # a re-send to every model would land within this
+    await _painted(page)
+    row = page.get_by_text(re.compile(rf"^{re.escape(failing)} — "))
+    unsure = {"retried": [{"account": x["account"], "text": x["body"].get("text")} for x in bodies[b0:]],
+              "relay_statuses": _statuses(page, QUEUE)[s1:], "of_wire": sent(),
+              "of_queue_calls": [c for c in ctx.of_wire.calls[c0:] if c["route"] == OF_QUEUE],
+              "row": await row.first.inner_text() if await row.count() else None,
+              "summary": await summary.inner_text() if await summary.count() else None}
+    await ui.shot(ctx, page, "mass-retry-unsure")
+    chk(MASS_RETRY_UNSURE, unsure["retried"] == [{"account": failing, "text": MASS_RETRY_TEXT}]
+        and unsure["relay_statuses"] == [409] and not unsure["of_queue_calls"]
+        and "Check OF's sent mass messages" in (unsure["row"] or "")
+        and unsure["summary"] == f"Fan-out results — {n - 1}/{n} succeeded"
+        and {a: v for a, v in unsure["of_wire"].items() if v} == {a: [MASS_RETRY_TEXT] for a in others},
+        want=failing, **unsure)
+
+    await page.get_by_role("button", name="Start over").click(timeout=10_000)
+    await ta.fill(MASS_UNSENT_TEXT, timeout=10_000)
+    unlocked = await ta.is_enabled() and await all_box.is_enabled()
+    b1, s2, f1 = len(bodies), len(_statuses(page, QUEUE)), of_hits(400)
+    with ctx.of_wire.lock:
+        ctx.of_wire.status[(failing, OF_QUEUE)] = (400, None, OF_REFUSED_BODY)
+    try:
+        await send.click(timeout=10_000)
+        await _until(lambda: len(_statuses(page, QUEUE)) >= s2 + n, 30)
+    finally:
+        with ctx.of_wire.lock:
+            ctx.of_wire.status.pop((failing, OF_QUEUE), None)
+    await page.get_by_text(f"Fan-out results — {n - 1}/{n} succeeded", exact=True).wait_for(timeout=10_000)
+    round2 = {"unlocked": unlocked, "statuses": _statuses(page, QUEUE)[s2:],
+              "browser": [x["account"] for x in bodies[b1:]], "of_400s": of_hits(400) - f1,
+              "locked": await ta.is_disabled()}
+    if not round2["locked"]:
+        await ta.fill(MASS_UNSENT_TEXT + EDIT)
+    b2, s3 = len(bodies), len(_statuses(page, QUEUE))
+    await send.click(timeout=10_000)
+    await _until(lambda: len(sent(MASS_UNSENT_TEXT).get(failing, ())) >= 1 and len(_statuses(page, QUEUE)) > s3, 30)
+    await page.wait_for_timeout(1000)
     closed = await ta.count() == 0
     await ui.shot(ctx, page, "mass-retry-done")
-    retry, wire = bodies[b0:], sent()
-    (ctx.out / "mass-retry-bodies.json").write_text(json.dumps({"browser": bodies, "of_wire": wire}, indent=2))
-    chk(MASS_RETRY, [x["account"] for x in retry] == [failing]
-        and [x["body"].get("text") for x in retry] == [MASS_RETRY_TEXT]
-        and _statuses(page, QUEUE)[s1:] == [200] and closed
-        and {a: v for a, v in wire.items() if v} == {a: [MASS_RETRY_TEXT] for a in creators},
-        retried=[{"account": x["account"], "text": x["body"].get("text")} for x in retry], want=[failing],
-        relay_statuses=_statuses(page, QUEUE)[s1:], modal_closed=closed, of_wire=wire)
+    retry, wire = bodies[b2:], sent(MASS_UNSENT_TEXT)
+    (ctx.out / "mass-retry-bodies.json").write_text(json.dumps(
+        {"browser": bodies, "of_wire": {"round1": sent(), "round2": wire}}, indent=2))
+    chk(MASS_RETRY, round2["unlocked"] and round2["locked"] and sorted(round2["browser"]) == sorted(creators)
+        and sorted(round2["statuses"]) == [200] * (n - 1) + [502] and round2["of_400s"] == 1
+        and [x["account"] for x in retry] == [failing]
+        and [x["body"].get("text") for x in retry] == [MASS_UNSENT_TEXT]
+        and _statuses(page, QUEUE)[s3:] == [200] and closed
+        and {a: v for a, v in wire.items() if v} == {a: [MASS_UNSENT_TEXT] for a in creators},
+        **round2, retried=[{"account": x["account"], "text": x["body"].get("text")} for x in retry], want=[failing],
+        relay_statuses=_statuses(page, QUEUE)[s3:], modal_closed=closed, of_wire=wire)
     await page.unroute(lambda u: urlsplit(u).path == QUEUE)
 
 
@@ -2766,11 +2807,16 @@ def _unread(row: dict) -> bool:  # app/lib/chatUnread.ts isUnreadChat
     return bool(row.get("hasUnread")) or int(row.get("unreadMessagesCount") or 0) > 0
 
 
-async def _tab_unread(page, creator) -> int | None:
-    """The Creator tab's unread badge, from its title ('<name> — N unread', CreatorTabs)."""
-    title = await page.get_by_role("tab", name=creator["nickname"]).first.get_attribute("title", timeout=10_000)
-    m = re.search(r"— (\d+) unread$", title or "")
-    return int(m.group(1)) if m else None
+async def _tab_unread(page, creator, want: str, timeout_s: float = 15.0) -> str | None:
+    """The tab's circle from its title: '0'-'8', '9+', or 'grey' (relay stream reconnecting), waited on until `want`."""
+    tab, end = page.get_by_role("tab", name=creator["nickname"]).first, time.monotonic() + timeout_s
+    while True:
+        title = await tab.get_attribute("title", timeout=10_000) or ""
+        m = re.search(r"— (\d+\+?) unread(?: —|$)", title)
+        got = m.group(1) if m else "grey" if "unread count unknown" in title else None
+        if got == want or time.monotonic() >= end:
+            return got
+        await asyncio.sleep(0.25)
 
 
 async def _creator_tab(page, creator) -> None:
@@ -2920,13 +2966,15 @@ async def _fanlist(ctx, page, chk) -> None:
         def a_read(off: int):
             return lambda r: (r.request.method == "GET" and chats_path(r.url) and r.request.headers.get("x-account-id") == a["id"]
                               and parse_qs(urlsplit(r.url).query).get("offset") == [str(off)])
-        # Meanwhile on OF one chat of A's head page turns unread (a fan's DM; read, if all are): the badge and the list
-        # each change only when re-read. Replaced, not edited in place: the fake serialises rows off its lock.
+        # On OF one head chat turns unread, or from 8 unread chats turn read to 7 (badge caps at "9+"); each side
+        # changes only when re-read. Replaced, not edited in place: the fake serialises rows off its lock.
         head = view[a["id"]][:PAGE]
-        i_flip = next((i for i, r in enumerate(head) if not _unread(r)), 0)
-        was_unread = _unread(head[i_flip])
+        before = sum(_unread(r) for r in head)
+        to_unread = before < 8
+        flips = [i for i, r in enumerate(head) if _unread(r) != to_unread][:1 if to_unread else before - 7]
         with fake.lock:
-            view[a["id"]][i_flip] = {**head[i_flip], "hasUnread": not was_unread, "unreadMessagesCount": 0 if was_unread else 1}
+            for i in flips:
+                view[a["id"]][i] = {**head[i], "hasUnread": to_unread, "unreadMessagesCount": 1 if to_unread else 0}
         head = view[a["id"]][:PAGE]
         head_handles = [r["withUser"]["username"] for r in head]
         want_unread = sum(_unread(r) for r in head)
@@ -2946,18 +2994,17 @@ async def _fanlist(ctx, page, chk) -> None:
             a=a["id"], page2=len(want_a2), shown=len(a_shown), warm_bust=busts, warm_bust_landed_in_flight=bust_done,
             landed_after_switch=hold["landed"], refetched_head_page2=rewarmed, reads_on_return=a_reads_back,
             missing=sorted(set(want_a2) - set(a_shown))[:5])
-        # Badge and list agree on A's head page: the tab's count (the bust's fold of OF's first 25) is the number of
-        # unread rows the list shows among those Fans, and both carry the flip.
-        badge = await _tab_unread(page, a)
+        # The tab's count (the bust's fold of OF's first 25) == unread rows the list shows among those Fans.
+        badge = await _tab_unread(page, a, str(want_unread))
         list_unread = await page.evaluate(
             "(H) => [...document.querySelectorAll('[data-chat-row]')].filter(r => H.includes((" + ROW_HANDLE + ")(r))"
             " && r.querySelector('[role=img][aria-label^=\"Unread\"]')).length",
             head_handles)
         chk(FANLIST_REWARM, rewarmed[0] and (a["id"], 0, True) in a_reads_back and busted_back
-            and badge == want_unread and list_unread == want_unread,
+            and badge == str(want_unread) and list_unread == want_unread,
             a=a["id"], page2_settled_before=hold["landed"], refetched_head_page2=rewarmed, reads_on_return=a_reads_back,
-            bust_on_return=busted_back, flipped=head_handles[i_flip], flipped_to_unread=not was_unread,
-            head_unread_on_of=want_unread, badge=badge, list_unread_in_head=list_unread)
+            bust_on_return=busted_back, flipped=[head_handles[i] for i in flips], flipped_to_unread=to_unread,
+            head_unread_before=before, head_unread_on_of=want_unread, badge=badge, list_unread_in_head=list_unread)
         fives = [u for st, u in page.slop["statuses"][n_status:] if st >= 500 and "/api/of/" not in u]
         a_on_b = sorted(set(shown) & a_set)
         out = {"a": a["id"], "b": b["id"], "a_chats": len(a_set), "b_chats": len(b_set), "on_a": len(on_a),
@@ -3349,19 +3396,19 @@ RELABEL = "/admin/saved-replies/relabel"
 # the bar; the predicates below judge its result.
 SELECTION_BAR = """() => { const bar = document.querySelector('[role=toolbar][aria-label=Selection]');
   if (!bar) return null;
-  const btns = [...bar.querySelectorAll('button')].filter((x) => x.getAttribute('aria-label') !== 'Clear selection');
+  const btns = [...bar.querySelectorAll('button')].filter((x) => x.getAttribute('aria-label') !== 'Clear selection'
+    && x.textContent.trim() !== 'Share');
   return { selected: (bar.textContent.match(/Selected\\s*(\\d+)/) || [])[1] || null,
            disabled: Object.fromEntries(btns.map((x) => [x.textContent.trim(), x.disabled])) }; }"""
 BAR_BUSY = "(bar) => !!bar && Object.values(bar.disabled).some(Boolean)"
 BAR_SETTLED = "(bar) => !bar || bar.disabled['Remove from tag'] === false"  # remove no longer busy, or no bar left
-# What a Creator switch must not carry over, as drawn: whether the failed run's error text shows, the scripts whose
-# remove / delete is disabled (busy) and the listed scripts, each named by its box ("Select <title>").
+# What a Creator switch must not carry over, as drawn: whether the failed run's error text shows, the scripts drawn
+# busy (dimmed: their menu's remove / delete disabled) and the listed scripts, each named by its box ("Select <title>").
 SWITCH_STATE = """(err) => { const rows = [...document.querySelectorAll('[aria-label="Scripts list"] li')];
   const title = (li) => (li.querySelector('input[type=checkbox][aria-label^="Select "]')?.getAttribute('aria-label')
     || '').slice('Select '.length);
   return { error: document.body.innerText.includes(err),
-           busy: rows.filter((li) => [...li.querySelectorAll('button[aria-label^="Remove from"],button[aria-label=Delete]')]
-             .some((b) => b.disabled)).map(title),
+           busy: rows.filter((li) => li.classList.contains('opacity-60')).map(title),
            titles: rows.map(title) }; }"""
 
 
@@ -3372,6 +3419,11 @@ async def _selection_bar(page, until: str, timeout_ms: int) -> dict | None:
     except PwTimeout:
         pass
     return await page.evaluate(SELECTION_BAR)
+
+
+async def _row_action(page, li, item: str) -> None:
+    await li.get_by_role("button", name="Script actions").click(timeout=10_000)
+    await page.get_by_role("menuitem", name=item, exact=True).click(timeout=10_000)
 
 
 def _script_tags(ctx, ids: list[int]) -> dict[int, list[str]]:
@@ -3392,7 +3444,7 @@ async def _scripts(ctx, page, chk) -> None:
     accts = [a for a in (await ctx.owner.get("/admin/accounts")).json().get("accounts", [])
              if a.get("has_session") and a.get("is_active", True)]
     aid = accts[0]["id"]
-    # The Creator the switch checks pick on the creator column (by nickname, so one of the world's Creators).
+    # The Creator the switch checks pick on the header Creator picker (by nickname, so one of the world's Creators).
     world_ids = {c["id"] for c in ctx.world.data["creators"]}
     other = next(a["id"] for a in accts if a["id"] != aid and a["id"] in world_ids)
     ids = []
@@ -3456,7 +3508,7 @@ async def _scripts_steps(ctx, page, chk, creators: tuple, ids: tuple, relabels: 
     r = await ctx.owner.post(f"{RELABEL}?account_id={aid}", json={"kind": "tag", "to": SCRIPT_NIGHT, "ids": [a_id]})
     other_session = r.status_code
     await side_row("All scripts").click()
-    await row(FREE_TPL["title"]).first.get_by_role("button", name="Delete").click(timeout=10_000)  # confirm accepted
+    await _row_action(page, row(FREE_TPL["title"]).first, "Delete script")  # confirm accepted
     await asyncio.wait_for(hold.seen.wait(), 15)
     await side_row(SCRIPT_NIGHT).get_by_role("button", name=f"{SCRIPT_NIGHT} menu").click(timeout=10_000)
     await page.get_by_role("menuitem", name="Rename").click(timeout=10_000)
@@ -3549,7 +3601,7 @@ async def _scripts_steps(ctx, page, chk, creators: tuple, ids: tuple, relabels: 
 
     # C's own Remove succeeds and refetches: B (put back by the other session) is listed again, unticked.
     n3 = len(relabels)
-    await row(c_t).first.get_by_role("button", name="Remove from tag").click(timeout=10_000)
+    await _row_action(page, row(c_t).first, "Remove from tag")
     await row(c_t).first.wait_for(state="detached", timeout=15_000)
     await row(b_t).first.wait_for(timeout=15_000)
     b_ticked = await box(b_t).is_checked()
@@ -3579,8 +3631,8 @@ def _switch_on_other(st: dict) -> bool:
 
 async def _scripts_switch(ctx, page, chk, creators: tuple, a_id: int, relabels: list, fail: dict, row,
                           side_row) -> None:
-    """Two Creator switches on the page's creator column, each from A's Remove from tag answered 500 (on "slop Keep"):
-    settled (`_switch_settled`) then in flight (`_switch_in_flight`); A's script keeps its tag (route)."""
+    """Two Creator switches on the page's header Creator picker, each from A's Remove from tag answered 500 (on
+    "slop Keep"): settled (`_switch_settled`) then in flight (`_switch_in_flight`); A's script keeps its tag (route)."""
     aid, other = creators
     a_t = SCRIPT_TITLES[0]
     nick = {c["id"]: c["nickname"] for c in ctx.world.data["creators"]}
@@ -3588,7 +3640,7 @@ async def _scripts_switch(ctx, page, chk, creators: tuple, a_id: int, relabels: 
     async def switch(to: str, err_text: str, shot: str | None = None) -> dict:
         """Picks Creator `to`; on the other Creator, waits for A's rows to go (its list carries the seeded templates,
         not A's scripts), on A for A's row. SWITCH_STATE for `err_text`."""
-        await ui.pick_creator(page, nick[to], timeout_ms=WAIT_MS)
+        await ui.pick_header_creator(page, nick[to], timeout_ms=WAIT_MS)
         if to == aid:
             await row(a_t).first.wait_for(timeout=WAIT_MS)
         else:
@@ -3601,7 +3653,7 @@ async def _scripts_switch(ctx, page, chk, creators: tuple, a_id: int, relabels: 
 
     a_before = (await _route_tags(ctx, aid)).get(a_id)
     want_sent = [{"body": {"kind": "tag", "from": SCRIPT_KEEP, "ids": [a_id]}, "status": 500}]
-    remove_a = row(a_t).first.get_by_role("button", name="Remove from tag")
+    remove_a = row(a_t).first
     settled_ok, settled = await _switch_settled(ctx, page, switch, creators, remove_a, relabels, fail, want_sent)
     flight_ok, flight = await _switch_in_flight(ctx, page, switch, creators, remove_a, side_row, relabels, fail,
                                                 want_sent, settled["error"])
@@ -3617,7 +3669,7 @@ async def _switch_settled(ctx, page, switch, creators: tuple, remove_a, relabels
     a_t = SCRIPT_TITLES[0]
     fail["next"] = True
     n = len(relabels)
-    await remove_a.click(timeout=10_000)  # confirm accepted
+    await _row_action(page, remove_a, "Remove from tag")  # confirm accepted
     err = page.get_by_text(re.compile(r"^HTTP 500"))
     await err.first.wait_for(timeout=15_000)
     err_text = await err.first.inner_text()
@@ -3642,11 +3694,11 @@ async def _switch_in_flight(ctx, page, switch, creators: tuple, remove_a, side_r
     aid, other = creators
     a_t = SCRIPT_TITLES[0]
     await side_row(SCRIPT_KEEP).click()  # A reopens on All scripts: Remove from tag lives on the tag
-    await remove_a.wait_for(timeout=10_000)
+    await remove_a.get_by_role("button", name="Script actions").wait_for(timeout=10_000)
     fail["next"] = True
     n = len(relabels)
     async with held(page, lambda u: urlsplit(u).path == RELABEL, "POST") as hold:
-        await remove_a.click(timeout=10_000)  # confirm accepted
+        await _row_action(page, remove_a, "Remove from tag")  # confirm accepted
         await asyncio.wait_for(hold.seen.wait(), 15)
         await switch(other, err_text)
         held_back = await switch(aid, err_text, "scripts-switch-inflight-back")  # A's row still waits for its answer
@@ -4705,21 +4757,23 @@ def _p95(xs: list[float]) -> float | None:
 
 async def _mass_volume(ctx) -> None:
     """The Mass composer's all-models fan-out at volume (lib/fanout_ts.mjs: the app's reducer and fan-out
-    runner in node, the relay's real queue route, OF's wire): --users operators at once over every Creator,
-    one Creator's OF queue answering 500 in round 1, then each operator's retry."""
+    runner in node, the relay's real queue route, OF's wire): --users operators at once over every Creator, each
+    its own text (identical bodies to one Creator are twins the relay refuses), one Creator's OF queue refusing
+    400 (surely unsent) in round 1, then each operator's retry; last, one twin pair."""
     creators = [c["id"] for c in ctx.world.data["creators"]]
     failing, users = creators[1], max(1, ctx.users)
+    texts = [f"{VOLUME_TEXT} #{i}" for i in range(users)]
     cookie = "; ".join(f"{k}={v}" for k, v in ctx.owner.c.cookies.items())
-    plan = {"base": ctx.relay, "cookie": cookie, "accounts": creators, "users": users, "text": VOLUME_TEXT,
+    plan = {"base": ctx.relay, "cookie": cookie, "accounts": creators, "users": users, "texts": texts,
             "edit": VOLUME_TEXT + EDIT}
 
     def wire() -> dict[str, list[str]]:
         return {a: [x.get("text") for x in v if (x.get("text") or "").startswith(VOLUME_TEXT)]
                 for a, v in _wire(ctx, "queue").items()}
 
-    def of_500s() -> int:
+    def of_400s() -> int:
         with ctx.of_wire.lock:
-            return sum(1 for c in ctx.of_wire.calls if c["route"] == OF_QUEUE and c["status"] == 500)
+            return sum(1 for c in ctx.of_wire.calls if c["route"] == OF_QUEUE and c["status"] == 400)
 
     def mass_runs() -> dict[str, int]:
         con = ctx.world.sql()
@@ -4728,15 +4782,15 @@ async def _mass_volume(ctx) -> None:
         finally:
             con.close()
 
-    f0, runs0 = of_500s(), mass_runs()
+    f0, runs0 = of_400s(), mass_runs()
     with ctx.of_wire.lock:
-        ctx.of_wire.fail.add((failing, OF_QUEUE))
+        ctx.of_wire.status[(failing, OF_QUEUE)] = (400, None, OF_REFUSED_BODY)
     try:
         r1 = await app_ts.run(ctx, VOLUME_TS, {**plan, "rounds": None})
     finally:
         with ctx.of_wire.lock:
-            ctx.of_wire.fail.discard((failing, OF_QUEUE))
-    wire1, fails1 = wire(), of_500s() - f0
+            ctx.of_wire.status.pop((failing, OF_QUEUE), None)
+    wire1, fails1 = wire(), of_400s() - f0
     r2 = await app_ts.run(ctx, VOLUME_TS, {**plan, "rounds": [{"text": u["text"], "results": u["results"]}
                                                                 for u in r1["users"]]})
     wire2, runs2 = wire(), mass_runs()
@@ -4745,33 +4799,38 @@ async def _mass_volume(ctx) -> None:
     st2 = [(s["account"], s["status"]) for u in u2 for s in u["sends"]]
     others = [a for a in creators if a != failing]
     # Mid-round the edit and Start over were refused: round 1 had no results yet, the retry kept round 1's.
-    mid_ok = (all(u["mid"] == {"text": VOLUME_TEXT, "results": None} for u in u1)
-              and all(b["mid"] == {"text": VOLUME_TEXT, "results": a["results"]} for a, b in zip(u1, u2)))
+    mid_ok = (all(u["mid"] == {"text": t, "results": None} for u, t in zip(u1, texts))
+              and all(b["mid"] == {"text": t, "results": a["results"]} for a, b, t in zip(u1, u2, texts)))
+    twin_body = {**(r1["body"] or {}), "text": VOLUME_TEXT + " twin"}
+    twin = sorted(r.status_code for r in await asyncio.gather(*(
+        ctx.owner.post(QUEUE, json=twin_body, headers={"X-Account-Id": creators[0]}) for _ in range(2))))
+    twin_wire = wire().get(creators[0], []).count(twin_body["text"])
     ok = (len(u1) == len(u2) == users and mid_ok
           and all(u["targets"] == creators for u in u1)
           and st1 == sorted([(False, 200)] * (users * len(others)) + [(True, 502)] * users)
           and fails1 == users
-          and {a: len(v) for a, v in wire1.items() if v} == {a: users for a in others}
-          and all(u["locked"] and u["text"] == VOLUME_TEXT for u in u1)
+          and {a: sorted(v) for a, v in wire1.items() if v} == {a: sorted(texts) for a in others}
+          and all(u["locked"] and u["text"] == t for u, t in zip(u1, texts))
           and all(u["targets"] == [failing] for u in u2) and st2 == [(failing, 200)] * users
-          and {a: sorted(set(v)) for a, v in wire2.items() if v} == {a: [VOLUME_TEXT] for a in creators}
-          and {a: len(v) for a, v in wire2.items() if v} == {a: users for a in creators}
-          and r1["body"] and r1["body"].get("user_lists") == ["fans", "following"] and r1["body"].get("price") == 0)
+          and {a: sorted(v) for a, v in wire2.items() if v} == {a: sorted(texts) for a in creators}
+          and r1["body"] and r1["body"].get("user_lists") == ["fans", "following"] and r1["body"].get("price") == 0
+          and twin == [200, 409] and twin_wire == 1)
     e2e1 = [u["t1"] - u["t0"] for u in u1]
     e2e2 = [u["t1"] - u["t0"] for u in u2]
     send_ms = [s["t1"] - s["t0"] for u in u1 + u2 for s in u["sends"]]
-    detail = {"users": users, "creators": len(creators), "failing": failing, "of_500s_round1": fails1,
+    detail = {"users": users, "creators": len(creators), "failing": failing, "of_400s_round1": fails1,
               "round1_statuses": dict(sorted({f"{'failed' if f else 'other'} {st}": st1.count((f, st))
                                               for f, st in set(st1)}.items())),
               "round1_of_wire": {a: len(v) for a, v in wire1.items()},
               "round1_locked": sum(1 for u in u1 if u["locked"]),
               "mid_round_refused": mid_ok,
-              "mid_round_texts": sorted({u["mid"]["text"] for u in u1 + u2 if u["mid"]}),
+              "mid_round_edited": sum(1 for u in u1 + u2 if u["mid"] and u["mid"]["text"] not in texts),
               "retry_mid_results_kept": sum(1 for a, b in zip(u1, u2) if b["mid"] and b["mid"]["results"] == a["results"]),
-              "round1_text_after_edit": sorted({u["text"] for u in u1}),
+              "round1_text_kept": sum(1 for u, t in zip(u1, texts) if u["text"] == t),
               "retry_targets": sorted({tuple(u["targets"]) for u in u2}),
               "retry_statuses": sorted(set(st2)), "of_wire_end": {a: len(v) for a, v in wire2.items()},
-              "of_wire_texts": sorted({t for v in wire2.values() for t in v}), "body": r1["body"]}
+              "of_wire_texts_end": {a: len(set(v)) for a, v in wire2.items()},
+              "twin_statuses": twin, "twin_on_of_wire": twin_wire, "body": r1["body"]}
     ctx.check(MASS_VOLUME, ok, **detail)
     ctx.metric("mass_volume", {"round1_ms_p50": sorted(e2e1)[len(e2e1) // 2], "round1_ms_p95": _p95(e2e1),
                                "round1_ms_max": max(e2e1), "retry_ms_p95": _p95(e2e2),
@@ -5119,6 +5178,21 @@ PHONE_COMPOSER_FIT = """([tb, aa, ed]) => ({
 })"""
 
 
+_ON_TOP = "(el, [x, y]) => { const e = document.elementFromPoint(x, y); return !!e && el.contains(e); }"
+
+
+async def _finger_tap(page, loc) -> bool:
+    """Tap where `loc` is drawn, as a finger would: Playwright's tap scrolls the page when something covers it."""
+    await loc.scroll_into_view_if_needed(timeout=10_000)
+    r = await loc.bounding_box(timeout=10_000)
+    pt = [r["x"] + r["width"] / 2, r["y"] + r["height"] / 2]
+    el, end = await loc.element_handle(), time.monotonic() + 10
+    while not (on_top := await el.evaluate(_ON_TOP, pt)) and time.monotonic() < end:
+        await asyncio.sleep(0.1)
+    await page.touchscreen.tap(*pt)
+    return on_top
+
+
 def _rt_fit_ok(fit: dict | None) -> bool:
     f = fit or {}
     box = f.get("box") or [0, 1, 0]
@@ -5245,7 +5319,7 @@ async def _rt_mass(ctx, page, browser, aid: str, chk, out) -> None:
         if await sel.input_value() != aid:
             await sel.select_option(aid)
         aa = phone.get_by_role("button", name="Aa", exact=True)
-        await aa.tap(timeout=10_000)
+        res["aa_on_top"] = await _finger_tap(phone, aa)
         fmt_bar = phone.get_by_role("toolbar", name="Text formatting")
         await fmt_bar.wait_for(timeout=10_000)
         await ui.shot(ctx, phone, "rich-mass-phone-trigger")
@@ -5263,7 +5337,7 @@ async def _rt_mass(ctx, page, browser, aid: str, chk, out) -> None:
     chk(RT_MASS, res["of_wire"] == [RT_MARKUP] and res["browser"] == [RT_MARKUP] and res["aa_shown"] == 1
         and _rt_row_ok(res["editor_html"]) and _rt_row_ok(ph.get("editor_html")) and _rt_fit_ok(ph.get("fit"))
         and min((ph.get("fit") or {}).get("aa") or [0]) >= 44,
-        of_wire=res["of_wire"], want=[RT_MARKUP], browser=res["browser"], phone=ph)
+        of_wire=res["of_wire"], want=[RT_MARKUP], browser=res["browser"], phone=ph, aa_on_top=res.get("aa_on_top"))
 
 
 def _fansly_accounts(aid: str):

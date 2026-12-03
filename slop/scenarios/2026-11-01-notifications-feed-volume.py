@@ -8,7 +8,7 @@ World: `agency_inbox` + `seed/agency_notifications` (one session_dead per Creato
 owner-made logins (`POST /admin/employees/login`, role Chatter, one Creator each), 4 plain Employees
 (`POST /admin/employees`), time tracking on for Chatter + Team Leader (`PUT
 /admin/settings/time-tracking`). `min(--users, 10)` owner SSE streams listen throughout
-(actors/manager, states agency_notifications).
+(actors/manager, states agency_notifications; resume via Last-Event-ID, permissions_changed ends them).
 
 1. page: every `--users` owner session opens the bell (`GET ?limit=30`), clicks one seeded unread
    row (`POST /{id}/read`), and takes its share of the pages: for each page size 30/50/100/200 the
@@ -37,8 +37,8 @@ owner-made logins (`POST /admin/employees/login`, role Chatter, one Creator each
    notifications-page), the bell's badge = the API unread, re-read until they agree or BADGE_WAIT_S
    (shot bell-trigger), its Agency tab with the newest row (shot bell-agency-open), Mark all read
    -> badge gone (shot bell-agency-settled); side effect: SQL and API unread 0. Its Settings tab
-   (shot bell-settings): the default toasts and Enabled on in a browser that saved them off before the
-   2026-11-10 defaults (the one-time migration). Back on Agency, Clear all (shot bell-agency-cleared;
+   (shot bell-settings): toasts Purchases+Tips on, Messages+Subscribers off, Enabled on where the opposite was
+   saved before the 2026-11-30 defaults (one-time migration). Back on Agency, Clear all (shot bell-agency-cleared;
    it sends the newest shown id as up_to_id, nothing is filed meanwhile): API list empty, SQL has no
    undismissed/unread row, and one sweep after it files none of the cleared missed clock-ins again
    (DISMISSED).
@@ -267,7 +267,7 @@ async def _setup(s: _State) -> None:
                         "older_than_retention": _q(w, "SELECT COUNT(*) FROM agency_notifications WHERE created_at < ?",
                                                    ts(w.now - RETENTION))[0][0]})
     s.https = [owner.share(limits=2) for _ in range(s.users)]
-    s.listeners = [SseListener(owner.share(limits=2), states=("agency_notifications",))
+    s.listeners = [SseListener(owner.share(limits=2), resume=True, states=("agency_notifications",))
                    for _ in range(min(N_SSE, s.users))]
     await asyncio.gather(*(li.start() for li in s.listeners))
 
@@ -445,10 +445,10 @@ async def _ui(s: _State) -> None:
     try:
         async with ui.owner_browser(ctx, viewport=(1440, 900)) as page:
             await page.goto(f"{ctx.app}/notifications", wait_until="domcontentloaded")
-            # A browser that saved its toasts before the 2026-11-10 defaults (Messages, Subscribers,
-            # Tips off, master off): the app's one-time migration must turn them on (UI_SETTINGS).
+            # A browser that saved the opposite of the 2026-11-30 defaults, master off: the app's one-time
+            # migration must apply them (UI_SETTINGS).
             await page.evaluate("""() => localStorage.setItem('chatterly:notif-settings:v1', JSON.stringify(
-                {enabled: false, toast: {message: false, purchases: true, tip: false, subscribed: false}}))""")
+                {enabled: false, toast: {message: true, purchases: false, tip: false, subscribed: true}}))""")
             await page.reload(wait_until="domcontentloaded")
             await page.get_by_role("tablist", name="Notification types").wait_for(timeout=WAIT_MS)
             await ui.shot(ctx, page, "notifications-page")
@@ -494,17 +494,19 @@ async def _ui(s: _State) -> None:
                 ctx.check(name, False, error=f"{type(e).__name__}: {e}"[:600], **detail)
 
 
-DEFAULT_ON = ("Messages", "Purchases", "Tips", "Subscribers")
+DEFAULT_ON = ("Purchases", "Tips")
+DEFAULT_OFF = ("Messages", "Subscribers")
 
 
 async def _ui_settings(s: _State, page, panel) -> None:
     await panel.get_by_role("tab", name="Settings", exact=True).click()
     await panel.get_by_text("Notification settings", exact=True).wait_for(timeout=STEP_MS)
     on = {name: await panel.get_by_role("checkbox", name=f"{name} toast", exact=True).is_checked()
-          for name in DEFAULT_ON}
+          for name in (*DEFAULT_ON, *DEFAULT_OFF)}
     on["Enabled"] = await panel.get_by_role("checkbox", name="Enabled", exact=True).is_checked()
     await ui.shot(s.ctx, page, "bell-settings")
-    s.ctx.check(UI_SETTINGS, all(on.values()), toasts=on)
+    s.ctx.check(UI_SETTINGS, all(on[k] for k in (*DEFAULT_ON, "Enabled")) and not any(on[k] for k in DEFAULT_OFF),
+                toasts=on)
 
 
 def _undismissed(w) -> int:

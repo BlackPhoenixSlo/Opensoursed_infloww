@@ -1,3 +1,5 @@
+import type { ReactNode } from "react";
+
 import type { OFMessage } from "@/lib/relay";
 import type { BubbleTranslation } from "@/hooks/useTranslations";
 import { cn } from "@/lib/utils";
@@ -91,37 +93,52 @@ export function resolveSide(
   return ownerUserId != null && m.fromUser?.id === ownerUserId ? "right" : "left";
 }
 
-const LANG_TAG_COLOR: Record<string, string> = {
-  es: "text-warn",
-  sl: "text-accent",
-  pt: "text-ok",
-  fr: "text-info",
-  de: "text-warn",
-  it: "text-ok",
-};
-
-export function TranslatableText({ raw, translation, textClassName }: {
+export function TranslatableText({
+  raw, translation, pending = false, target = "en", hideOriginal = false, side = "left", lead, textClassName,
+}: {
   raw: string;
   translation?: BubbleTranslation | null;
+  pending?: boolean;
+  target?: string;
+  hideOriginal?: boolean;
+  side?: "left" | "right";
+  lead?: ReactNode;
   textClassName?: string;
 }) {
   const original = ofPlainText(raw);
   const t = translation;
-  const show = !!t?.text && t.lang !== "en"
+  const show = !!t?.text && t.lang.split("-")[0] !== target
     && t.text.trim().toLowerCase() !== original.trim().toLowerCase();
-  if (!show && !isOfHtml(raw)) return <span className={textClassName}>{original}</span>;
-  if (!show) return <OfRichText raw={raw} className={textClassName} />;
+  const line = (body: ReactNode) => (
+    <span className="inline-flex flex-wrap items-baseline gap-1.5 align-baseline">{lead}{body}</span>
+  );
+  if (show && hideOriginal) return line(<span className={textClassName} title={original}>{t.text}</span>);
+  const text = line(isOfHtml(raw)
+    ? <OfRichText raw={raw} className={textClassName} />
+    : <span className={textClassName}>{original}</span>);
+  if (!show && !pending) return text;
+  const box = cn(MP.ours.MessageList.translation, side === "right" ? "bg-black/20" : "bg-black/25");
   return (
     <>
-      <span
-        className={cn(
-          MP.ours.MessageList.langTag, "self-center",
-          LANG_TAG_COLOR[t.lang] ?? "text-info",
-        )}
-      >
-        ({t.lang})
-      </span>
-      <span className={textClassName} title={original}>{t.text}</span>
+      {text}
+      {show ? (
+        <div data-translation="" className={cn(box, "block", textClassName)}>{t.text}</div>
+      ) : (
+        <div role="status" aria-label="Translating" data-translation-pending=""
+             className={cn(box, MP.ours.MessageList.translationDots, "flex items-center")}>
+          {[0, 1, 2].map((i) => (
+            <span
+              key={i}
+              aria-hidden
+              className={cn(
+                MP.ours.MessageList.translationDot, "motion-safe:animate-pulse",
+                side === "right" ? "bg-white" : "bg-accent",
+              )}
+              style={{ animationDelay: `${i * 200}ms` }}
+            />
+          ))}
+        </div>
+      )}
     </>
   );
 }

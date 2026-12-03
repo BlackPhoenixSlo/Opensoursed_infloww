@@ -6,7 +6,7 @@ opening a notifications tab) lowers it. Before the fix it was never sent: the ba
 World: `agency_inbox`, a captured session per Creator, OnlyFans on lib/of_wire.py with Creator A's count at
 COUNTS (`all` 7) and Creator B's at COUNTS too.
 1. UI (not --no-ui): the owner, scoped to A, opens /messages-pro: the button reads "Notifications 7" (shot
-   `notif-badge-trigger`); click it, the panel lists, Escape closes it (shot `notif-badge-settled`).
+   `notif-badge-trigger`); click it, wait for the mark-read (sent once the list loaded), Escape (shot `notif-badge-settled`).
    WIRE_ONE: the wire got exactly one mark-read for A, All (no type), none for B. BADGE: the button read 7 before
    and has no number after. RELAY_ZERO: the relay's count route for A answers `all` 0 (OF's lowered count).
 2. API: `POST /api/of/v2/users/notifications/read` as B (X-Account-Id): its answer's `counters.all` 0, the wire
@@ -34,6 +34,7 @@ COUNT = "/api/of/v2/users/notifications/count"
 READ = "/api/of/v2/users/notifications/read"
 THROUGH = (COUNT, re.compile(r"/api/of/v2/users/notifications"), ("POST", re.compile(re.escape(READ))))
 SETTLE_S = 30
+MARK_WAIT_MS = 30_000
 
 
 def _reads(fake, aid: str) -> list:
@@ -71,7 +72,12 @@ async def run(ctx) -> None:
             except Exception:  # noqa: BLE001 — BADGE fails on it
                 before = await button.get_attribute("aria-label") or await button.inner_text()
             trigger = await ui.shot(ctx, page, "notif-badge-trigger")
-            await button.click()
+            try:
+                async with page.expect_response(lambda r: r.request.method == "POST" and READ in r.url,
+                                                timeout=MARK_WAIT_MS):
+                    await button.click()
+            except Exception:  # noqa: BLE001 — WIRE_ONE fails on it
+                pass
             await page.get_by_role("button", name="Subscriptions").first.wait_for(timeout=30_000)
             await page.keyboard.press("Escape")
             try:   # the badge gone: the button's name is the word alone

@@ -10,7 +10,8 @@ import { cn } from "@/lib/utils";
 import { giphyUrl } from "@/lib/ofMedia";
 import { useCompactMedia } from "@/hooks/useCompactMedia";
 import { useTranslations, type BubbleTranslation } from "@/hooks/useTranslations";
-import { useFanLanguage } from "@/lib/fanLanguage";
+import { useHideOriginal, useTranslateTarget } from "@/hooks/useTranslateMode";
+import { languageName, useFanLanguage } from "@/lib/fanLanguage";
 import { scriptDraftHasContent } from "@/lib/messageScripts";
 import { BubbleStatusRow, BubbleTimeRow, timeRowShows } from "@/components/chat/BubbleMeta";
 import { BubbleActions } from "@/components/chat/BubbleActions";
@@ -64,13 +65,16 @@ export const Bubble = memo(function Bubble({
   const own = translateAllowed ? ownTranslate : null;
   const ownTexts = useMemo(() => (own && strippedText ? [strippedText] : []), [own, strippedText]);
   const [fanLanguage] = useFanLanguage(accountId, fanId);
-  const translationCache = useTranslations(ownTexts, own === true, accountId, fanLanguage, fanId);
+  const [target] = useTranslateTarget();
+  const [hideOriginal] = useHideOriginal();
+  const translationCache = useTranslations(ownTexts, own === true, accountId, fanLanguage, fanId, target);
   const translated = (own ?? threadTranslate) && !!strippedText;
   const entry = !translated ? undefined
     : own === true ? (translationCache.has(strippedText) ? translationCache.get(strippedText) ?? null : undefined)
     : threadTranslation;
   const translation = entry ?? null;
   const translateFailed = translated && entry === null;
+  const translatePending = translated && entry === undefined;
   useEffect(() => {
     if (!highlighted) return;
     const id = setTimeout(() => {
@@ -124,6 +128,7 @@ export const Bubble = memo(function Bubble({
       translated={translated}
       onToggleTranslate={strippedText && translateAllowed ? () => setOwnTranslate(!translated) : undefined}
       translateState={translateFailed ? "failed" : "idle"}
+      translateTo={languageName(target)}
       className={timeRoom}
     />
   );
@@ -192,8 +197,11 @@ export const Bubble = memo(function Bubble({
             />
           )}
           {msg.text && (
-            <span className="inline-flex flex-wrap items-baseline gap-1.5 align-baseline">
-              {(isOutgoing || isOptimisticOutgoing) && isPPV && (
+            <TranslatableText
+              raw={msg.text} translation={translation} pending={translatePending}
+              target={target} hideOriginal={hideOriginal} side={side}
+              textClassName={isPPV ? MP.messageList.ppvTitle : undefined}
+              lead={(isOutgoing || isOptimisticOutgoing) && isPPV && (
                 <span
                   className={cn(
                     MP.ours.MessageList.textBadge, "text-white shadow self-center",
@@ -204,9 +212,7 @@ export const Bubble = memo(function Bubble({
                   {msg.lockedText ? "PAID" : "FREE"}
                 </span>
               )}
-              <TranslatableText raw={msg.text} translation={translation}
-                                textClassName={isPPV ? MP.messageList.ppvTitle : undefined} />
-            </span>
+            />
           )}
           {msg.media?.length ? <MediaStrip msg={msg} locked={locked} accountId={accountId} fanId={fanId} isOutgoing={ours} eagerMediaIds={eagerMediaIds} /> : null}
           {isPPV && <PpvStatusLine price={msg.price!} paid={unlocked} />}

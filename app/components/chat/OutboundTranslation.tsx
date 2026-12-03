@@ -5,9 +5,10 @@ import { useEffect, useId, useState } from "react";
 import { useQuery, type QueryClient } from "@tanstack/react-query";
 import { Languages, X } from "lucide-react";
 
+import { SwitchTrack } from "@/components/ui/SwitchTrack";
 import { useTranslationAllowed } from "@/lib/appliedSettings";
 import type { FanId } from "@/lib/fanId";
-import { LANGUAGES, useFanLanguage } from "@/lib/fanLanguage";
+import { LANGUAGES, languageName, useFanLanguage } from "@/lib/fanLanguage";
 import { MP } from "@/lib/messagesPro";
 import { relay } from "@/lib/relay";
 import { cn } from "@/lib/utils";
@@ -122,15 +123,18 @@ export function outboundTranslationKey(
 }
 
 export function OutboundTranslationStrip({
-  t, onUse, onSend, canSend, formatted = false,
+  t, onUse, onSend, canSend, formatted = false, detected = null, sendReplies = null,
 }: {
   t: OutboundTranslation;
   onUse: (s: string) => void;
   onSend: (s: string) => void;
   canSend: boolean;
   formatted?: boolean;
+  detected?: string | null;
+  sendReplies?: { on: boolean; onToggle: () => void } | null;
 }) {
   const selectId = useId();
+  const sendId = `${selectId}-send`;
   if (!t.open) return null;
   return (
     <section
@@ -145,7 +149,7 @@ export function OutboundTranslationStrip({
         onChange={(e) => t.setTarget(e.target.value || null)}
         className="shrink-0 bg-transparent border border-border rounded px-1"
       >
-        <option value="">Choose the Fan&apos;s language</option>
+        <option value="">{detected ? `${languageName(detected)} (detected)` : "Choose the Fan's language"}</option>
         {LANGUAGES.map((l) => <option key={l.code} value={l.code}>{l.name}</option>)}
       </select>
       <span className="flex-1 min-w-0 truncate" title={t.translated ?? undefined}>
@@ -179,6 +183,14 @@ export function OutboundTranslationStrip({
       <button type="button" onClick={t.toggle} aria-label="Close translation" title="Close (Alt+T)" className="shrink-0 text-fg-dim hover:text-fg">
         <X aria-hidden className="size-3.5" />
       </button>
+      {sendReplies && (
+        <span className="basis-full flex items-center gap-2">
+          <span id={sendId} className="flex-1 text-fg-dim">Send replies in the fan&apos;s language</span>
+          <button type="button" role="switch" aria-checked={sendReplies.on} aria-labelledby={sendId} onClick={sendReplies.onToggle}>
+            <SwitchTrack on={sendReplies.on} />
+          </button>
+        </span>
+      )}
       {formatted && (
         <span data-translation-plain="" className="basis-full text-fg-dim">
           The translation is plain text: Use or Send translation drops the formatting.

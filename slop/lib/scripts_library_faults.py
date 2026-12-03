@@ -17,7 +17,7 @@ UI_STEPS = ("scripts page: a deep sequence opened from the sidebar shows its ste
             "(labels N / N.M), notes shown, header Created by / Created on as the dump")
 UI_EXPAND = ("scripts page: a sequence card's expand arrow shows only when its two-line clamp cuts the text (no "
              "dead arrow on a short step), and clicking it lifts the clamp and turns it \"Collapse script\"")
-UI_SEND = ("chat: picking a sequence's step 1 from the template picker and sending it offers step 2 next, and the "
+UI_SEND = ("chat: picking a sequence's step 1 from the Scripts popover and sending it offers step 2 next, and the "
            "row's sent_count is 1 (DB via API)")
 SHARE_ALL = ("scripts share-to-all: POST /copy all_creators resolves the owner's full Creator roster server-side and "
              "copies the source library to every other owned Creator (each gains >= the source's coverage), carrying "
@@ -26,9 +26,10 @@ SHARE_ALL_NOOP = ("scripts share-to-all: re-sharing the same library to all crea
                   "is a true no-op) and the coverage is unchanged")
 ALL_MODELS_VIEW = ("scripts all-models view: GET /admin/saved-replies/overview lists every owned Creator and, per "
                    "sequence / tag name, each Creator's count == that Creator's own stored rows (lean, read-only)")
-UI_ALL_MODELS = ("scripts page: \"All models\" (Creator column) shows the coverage matrix, a column per roster Creator, "
-                 "each sequence / tag row's counts == GET /overview, with the header's write actions (Learn, Share, More: "
-                 "Add script / Add sequence / Add tag / Import) gone; every Creator's saved-reply rows unchanged")
+UI_ALL_MODELS = ("scripts page: \"All models\" (header Creator picker) shows the coverage matrix, a column per roster "
+                 "Creator, each sequence / tag row's counts == GET /overview, with the header's write actions (Learn, "
+                 "Share, More: Add script / Add sequence / Add tag / Import) gone; every Creator's saved-reply rows "
+                 "unchanged")
 
 
 def _drop_last_step() -> None:

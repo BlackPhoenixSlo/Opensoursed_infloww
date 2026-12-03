@@ -9,10 +9,10 @@ FIRST = ["Ava", "Mia", "Luna", "Zoe", "Ivy", "Nora", "Ella", "Ruby", "Skye", "Ja
 COLORS = ["#e11d48", "#7c3aed", "#0891b2", "#16a34a", "#ea580c", "#db2777", "#2563eb", "#ca8a04"]
 
 
-def _add(w: World, con, i: int, aid: int, owner: str) -> dict:
+def _add(w: World, con, i: int, aid: int, owner: str, name: str | None = None) -> dict:
     acc_dir = w.sessions / "accounts"
     acc_dir.mkdir(parents=True, exist_ok=True)
-    name = f"{FIRST[i % len(FIRST)]} {chr(65 + i // len(FIRST))}{i}"
+    name = name or f"{FIRST[i % len(FIRST)]} {chr(65 + i // len(FIRST))}{i}"
     c = {"id": str(aid), "name": name, "owner": owner, "nickname": name.split()[0], "color": COLORS[i % len(COLORS)],
          "created_at": w.now - timedelta(days=90 + i)}
     a = acc_dir / c["id"]
@@ -44,10 +44,10 @@ def seed(w: World, n: int | None = None, owners: list[str] | None = None) -> lis
     return out
 
 
-def extra(w: World, n: int) -> list[dict]:
+def extra(w: World, n: int, names: list[str] | None = None) -> list[dict]:
     ids = sorted(w.rng("creators:extra").sample(range(400_000_000, 500_000_000), n))
     con = w.sql()
     with con:
-        out = [_add(w, con, 1000 + i, aid, w.user_id) for i, aid in enumerate(ids)]
+        out = [_add(w, con, 1000 + i, aid, w.user_id, names[i] if names else None) for i, aid in enumerate(ids)]
     con.close()
     return out

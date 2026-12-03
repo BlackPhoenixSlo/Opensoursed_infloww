@@ -28,7 +28,7 @@ Per Creator, `--users` tile fetches in flight:
             Pro's review routes and the picker's stats (pack-candidates, flags-review, flags-accuracy,
             media-stats; 3 in-folder + 3 outside photos seeded as reviewed and sent, by SQL): the owner lists every
             seeded id, the chatter only in-folder ids and counts; flags-review/grade and
-            pack-triage on an outside item 404 for the chatter, 200 in-folder, 200 for the owner.
+            pack-triage (rung nude: bare rows refuse free) on an outside item 404 for the chatter, 200 in-folder, 200 owner.
                                                                      vault_pro_restricted_chatter_scoped.
   proxy     Creator 1 on proxy A (POST /admin/proxies + /assign, lib/proxy_wire.py); the folder list reopened
             twice (0 OF calls the second time), then moved to proxy B: the next open reaches OF.
@@ -198,7 +198,7 @@ async def _scoped(owner, ch, aid: str, seeded_in: list[int], seeded_out: list[in
     posts = (("grade", "/admin/vault-ai/flags-review/grade",
               lambda m: {"account_id": aid, "media_id": m, "corrections": {}}),
              ("triage", "/admin/vault-ai/pack-triage",
-              lambda m: {"account_id": aid, "category": "feet", "verdicts": [{"media_id": m, "rung": "tease"}]}))
+              lambda m: {"account_id": aid, "category": "feet", "verdicts": [{"media_id": m, "rung": "nude"}]}))
     writes = {}
     for name, path, body in posts:
         got = ((await ch.post(path, json=body(seeded_out[0]))).status_code,

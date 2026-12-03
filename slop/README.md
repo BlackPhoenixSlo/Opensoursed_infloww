@@ -1191,8 +1191,8 @@ A flow with a `README.<flow>.md` lists its scenarios there (every one: `ls slop/
   the kept draft gone (`NUDGE_ACK_LOST`); faults `nudge-draft-not-stashed` (`NUDGE_TAB_CLOSED`),
   `nudge-draft-kept-after-ack` (both). Each targets only its
   own check. Mass fan-out at volume (`lib/fanout_ts.mjs` via `lib/app_ts.py`, also `--no-ui`): `--users`
-  operators' all-models Broadcasts over every Creator, one Creator's OF queue answering 500, a mid-round edit and
-  Start over refused; faults (`lib/reducers_faults.py`) `fanout-content-unlocked` (never locks: the Mass partial
+  operators' all-models Broadcasts over every Creator, each its own text, one Creator's OF queue refusing 400
+  (surely unsent), a mid-round edit and Start over refused, then a twin pair (one 200, one 409); faults (`lib/reducers_faults.py`) `fanout-content-unlocked` (never locks: the Mass partial
   and retry, Post lock and volume checks), `fanout-inflight-unlocked` and `fanout-startover-in-flight` (only the
   volume check), `mass-retry-resends-all` (the Mass retry and volume checks).
 - `2026-10-30-session-relay-outage`: the auth session across a real relay outage
@@ -1297,10 +1297,14 @@ A flow with a `README.<flow>.md` lists its scenarios there (every one: `ls slop/
   roster crawl, four ledger supervisor passes (backfill, full 7 days, two recent 24 h), a Growth page's claimer
   refresh, a second prewarm pass) against
   a guessed OF 429 limit while `--users` chatters and the Fan List's background name lookups work half the
-  Creators. Checks: walk pages spaced >= 1 s per Creator across jobs, one same-page retry per 429, zero 429s
+  Creators. Checks: walk pages spaced >= 1 s per Creator across jobs, a 429 closes the Creator's gate and no OF
+  call leaves before its logged cooldown (`of_gate_closed`), a walk page retried once after it (a lookup: a probe
+  within 15 s of it), zero 429s
   on a person's reads, the prewarm skips a Creator with a read < 10 s ago and walks it next pass, the Growth
   refresh walks its claimers, the Growth earnings read never waits on a walk, a twice-429'd page fails the
-  walk and keeps the mirror, counts match OF, no 5xx, both lookups' p95, the ledger's OF calls an hour
+  walk and keeps the mirror, counts match OF, no 5xx and the background lookups' p95 on Creators OF never 429'd,
+  `gated_lookups_paced` (lookups on a 429'd Creator: 2xx or the pacer's 503 `upstream_status=timeout`, client waits
+  past the 45 s read budget), the person lookups' p95, the ledger's OF calls an hour
   (recent + full walks) within budget, OF's `startDate` honoured and a row 10 h old landed by the recent
   walk; the backfill's marker walk (a 6,000-row cold Creator with a twice-429'd page and its streak at 2, a reactivated one
   with a blank page, resumed by admin `/run`, a reactivated one with a blank FIRST page, a walk with 1,540 rows above its top,

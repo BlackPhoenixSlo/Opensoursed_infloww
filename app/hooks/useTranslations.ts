@@ -36,9 +36,10 @@ export function useTranslations(
   accountId: string | null,
   hint: string | null = null,
   fanId: FanId | null = null,
+  target = "en",
 ): Map<string, BubbleTranslation | null> {
   const [, bump] = useState(0);
-  const scope = hint ? JSON.stringify([hint]) : JSON.stringify([accountId, fanId == null ? null : String(fanId)]);
+  const scope = hint ? JSON.stringify([target, hint]) : JSON.stringify([target, accountId, fanId == null ? null : String(fanId)]);
   const cache = cacheFor(scope);
 
   useEffect(() => {
@@ -60,7 +61,7 @@ export function useTranslations(
         try {
           const resp = await relay.post<{ results: Array<BubbleTranslation | null> }>(
             "/admin/translate",
-            hint ? { texts: chunk, target: "en", hint } : { texts: chunk, target: "en" },
+            hint ? { texts: chunk, target, hint } : { texts: chunk, target },
             { accountId },
           );
           results = resp.results ?? [];
@@ -81,7 +82,7 @@ export function useTranslations(
       }
     })();
     return () => { cancelled = true; };
-  }, [texts, enabled, accountId, hint, cache, scope]);
+  }, [texts, enabled, accountId, hint, cache, scope, target]);
 
   return cache;
 }

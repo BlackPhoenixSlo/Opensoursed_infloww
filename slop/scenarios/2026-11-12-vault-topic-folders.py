@@ -28,7 +28,7 @@ Stages:
 Checks (lib/vault_topic_folders_faults.py names):
   topic_folders_off_by_default         no topics: no `topic` folder, `topics` [], `split` true; the lanes / scripts
                                        with all 27 ticked == without (names and members: additive); `jev` ==
-                                       {enabled true, items, with_jev} from SQL; 27 entries in `topic_catalogue`.
+                                       {items, with_jev} from SQL; 27 entries in `topic_catalogue`.
   topic_folders_unknown_422            GET and POST with `nope`, and with `feet`: 422 {error unknown_topics, unknown
                                        [nope] / [feet]}; no `feet` in the catalogue, no `feet_preview` in the plan.
   topic_folders_plan_exact             all 27: topic folder names == the planted names; every planted item in
@@ -48,7 +48,7 @@ Checks (lib/vault_topic_folders_faults.py names):
                                        bikini's split-named folders.
 
 Bypasses (declared): the vault and its Jev answers are SQL as the Jev pass leaves them (no OF, TypeSafe, NudeNet,
-LLM); Jev switched on by SQL (the Extras toggle's column); thumbs written by the harness into the run's still store;
+LLM); thumbs written by the harness into the run's still store;
 "Also create on OnlyFans" switched off (the OF list writes are not modelled); collector off. No volume: --users
 and --scale only resize the vault.
 Break-it-once: vault-topics-free-guard-off (default; server: `vault_topic_folders.free_ok` always true:
@@ -176,7 +176,7 @@ async def run(ctx):
     s1, every = await _plan(ctx, aid, ALL)
     s2, picked = await _plan(ctx, aid, PICK)
     lanes_off, lanes_all = _members(off.get("folders") or [], False), _members(every.get("folders") or [], False)
-    want_jev = {"enabled": True, "items": truth["items"], "with_jev": truth["with_jev"]}
+    want_jev = {"items": truth["items"], "with_jev": truth["with_jev"]}
     ctx.check(OFF_BY_DEFAULT, s0 == s1 == 200 and not _members(off.get("folders") or [], True)
               and off.get("topics") == [] and off.get("split") is True and lanes_off == lanes_all
               and off.get("jev") == want_jev

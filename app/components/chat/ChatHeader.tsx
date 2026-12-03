@@ -20,6 +20,7 @@ import { MP } from "@/lib/messagesPro";
 
 import { ChatActionsMenu } from "./ChatActionsMenu";
 import { FanAvatarMenu } from "./AvatarMenu";
+import { HeaderTranslate } from "./HeaderTranslate";
 import { ChatGallery } from "./ChatGallery";
 import { patchCachedChat } from "./useMarkChatRead";
 import { ICON_BUTTON } from "./MenuParts";
@@ -141,6 +142,9 @@ export function ChatHeader({
           </div>
           <div className={cn(MP.chatHeader.right, "col-start-4 row-start-1 md:row-end-3 justify-self-end flex flex-none items-center")}>
             <OpenInNewTabButton accountId={accountId} fanId={fanId} name={name} />
+            <div className="lg:hidden">
+              <HeaderTranslate />
+            </div>
             <button
               type="button"
               onClick={() => onRefresh()}

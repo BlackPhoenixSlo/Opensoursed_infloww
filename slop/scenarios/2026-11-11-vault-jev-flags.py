@@ -7,11 +7,11 @@ World: `agency_inbox` plus seed/vault_items_describe.py (`--set items=`, SCALES 
 armed as in 2026-11-01-vault-describe-sweep (DeepInfra fake, still stores, the Agency's dummy key through
 `PUT /admin/my-llm-keys`), with these changes made here between the seeder's plan and its write:
   - every photo gets a unique size with both edges in [280, 448], so each Jev pass sends the still at that size
-    (lib/vault_jev_relay.py says why) and both fakes tell items apart by it; audio keeps the seeder's.
+    (lib/vault_jev_relay.py says why) and both fakes tell items apart by it; audio keeps the seeder's. A `lower`
+    photo is LOWER_W (560-640) wide: pass L's 0.6-width crops clear vault_jev.MIN_L_EDGE, the prose describe's 640 cap.
   - every photo gets a Jev profile (lib/vault_jev_relay.py `PROFILES`): what the fake TypeSafe answers about it.
     Per Creator round robin over its single photos (every profile, `down` included), a planted re-upload set one
-    answering profile for all its members (the same picture; never `down`). Creator 0 must hold every profile
-    (raises otherwise: raise `--set items=`).
+    answering profile for all its members (never `down`). Creator 0 must hold every profile (else raise `--set items=`).
   - every clip gets real mp4s on OF's CDN (lib/img_relay.py, `mp4_frames`), served through the Creator's own
     client.http, and OF's by-id read (`OF.vault_media_by_id`, lib/vault_jev_relay.py) answering them freshly signed:
     a 12 s colour clip, frames 800 x H (H unique, 480-956 step 4, plus a tint past 120 clips), second i a flat colour that
@@ -130,7 +130,7 @@ from slop.lib.vault_jev_faults import (
     JEV_VIDEO_FRAMES, JEV_VIDEO_LANE, JEV_VIDEO_NO_720, JEV_VIDEO_NO_QWEN_FLAGS, JEV_VIDEO_OVER_CAP, JEV_VIDEO_SCRUB,
     JEV_VIDEO_TOP3,
 )
-from slop.lib.vault_jev_relay import DOWN, PROFILES, arm_jev, clip_keys, photo_sizes, price_mc
+from slop.lib.vault_jev_relay import DOWN, PHOTO_EDGE, PROFILES, arm_jev, clip_keys, photo_sizes, price_mc
 from slop.seed import vault_items_describe
 
 
@@ -172,7 +172,7 @@ REVIEW_PROFILES = {"unsure", "pen_unsure"}
 SAYS = {"none": set(), "pen": {"pen"}, "vulva": {"vulva"}, "nipple": {"nipple"}, "lower": {"nipple", "vulva"},
         "p2_clear": {"nipple"}}
 assert set(SAYS) | REVIEW_PROFILES == set(WANT)
-PX = {"prose": 640, "v6": 960}
+PX = {"prose": 640, "v6": 960, "vid": 400}
 FLAG_KEYS = ("breasts_vis", "vulva_vis", "anus_vis", "underwear_visible")
 # A prose row's garment names (`over_`), from the fake's PROSE_GARMENTS (["red lace bra", "black thong"]): the bra
 # can cover only the breasts, the thong only the vulva / anus (service/vault_jev_flags.garments).
@@ -204,6 +204,16 @@ CLIPS = {"free": (_at(), "free", set(), set()),
          "top3": (_at(**{f"f{i}": "p2_clear" for i in _TOP3}), "$10", set(_TOP3), set()),
          DOWN: ([DOWN] * FRAMES, None, set(), set())}
 MAX_FRAME = 6   # "max": the frame whose lane the clip must take
+
+
+LOWER_W = (560, 640)
+
+
+def _lower_sizes(items) -> None:
+    lo, hi = LOWER_W
+    span = hi - lo + 1
+    for j, it in enumerate(it for it in items if it.get("jev") == "lower"):
+        it["size"] = (lo + j % span, PHOTO_EDGE[0] + j // span)
 
 
 def _profiles(items) -> None:
@@ -402,6 +412,7 @@ async def run(ctx) -> None:
     items = vault_items_describe.plan(w, creators, ctx.param("items", w.size["vault_jev_items"]))
     photo_sizes(items)
     _profiles(items)
+    _lower_sizes(items)
     missing = set(PROFILES) - {it["jev"] for it in items if it["account_id"] == c0 and it.get("jev")}
     if missing:
         raise ValueError(f"slop: Creator 0 got no photo for profiles {sorted(missing)}; raise --set items=")

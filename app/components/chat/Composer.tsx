@@ -141,7 +141,7 @@ export function Composer({
   const view = composerView(draft, { ...sendCtx, uploadChips: uploads.chips.length });
   const outbound = useOutboundTranslation(accountId, fanId, text);
   const qc = useQueryClient();
-  const [sendTranslated] = useSendTranslated(accountId);
+  const [sendTranslated, setSendTranslated] = useSendTranslated(accountId);
   const onSendAllowed = useTranslateOnSend(accountId);
   const target = autoTarget({ on: sendTranslated, allowed: outbound.available && onSendAllowed, language: outbound.target ?? detectedLanguage });
   const [outSend, setOutSend] = useState<OutboundSendStatus>(IDLE);
@@ -535,7 +535,8 @@ export function Composer({
           <SensitiveWordWarning hits={sensitiveHits} />
           <TimedReminderNotice accountId={accountId} fanId={fanId} />
           <OutboundTranslationStrip t={outbound} onUse={editText} onSend={sendTranslation} canSend={canSendNow}
-            formatted={richOn && richHtml != null} />
+            formatted={richOn && richHtml != null} detected={detectedLanguage ?? null}
+            sendReplies={onSendAllowed ? { on: sendTranslated, onToggle: () => setSendTranslated(!sendTranslated) } : null} />
           {scripts.nextSteps.map((nextStep) => {
             const loadedStep = draft.script?.scriptId === nextStep.scriptId && draft.script.scriptStep === nextStep.step;
             return (
@@ -701,8 +702,8 @@ export function Composer({
           onClear={quoted || !isEmptyLiveDraft(fullDraft) ? clearDraft : undefined}
           onSendNext={onAdvance ? () => submit({ advance: true }) : undefined}
           accountId={accountId}
-          onToggleOutbound={outbound.toggle}
-          fanLanguage={outbound.available ? { chosen: outbound.target, detected: detectedLanguage, onChange: outbound.setTarget } : null}
+          onToggleOutbound={outbound.available ? outbound.toggle : undefined}
+          outboundOpen={outbound.open}
           aa={allowRich ? { on: draft.mode.toolbar, onToggle: onAa } : null}
         >
           {quoted && (

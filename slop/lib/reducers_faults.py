@@ -32,15 +32,20 @@ POST_LOCKED = ("post composer: after the partial failure the text box and the AL
 MASS_PARTIAL = ("mass composer: an all-models Broadcast whose one Creator's OF mass queue answers 500 at OF's wire "
                 "keeps the modal with 'N-1/N succeeded' (relay 502 for that Creator, 200 for the rest), the text box "
                 "and the ALL-models box disabled (content locked)")
-MASS_RETRY = ("mass composer: the retry Broadcast reaches OF's wire exactly once more, for the failed Creator only, with "
-              "the original text (no duplicate to a Creator that took it: one mass message per Creator in all), then "
-              "the modal closes")
+MASS_RETRY_UNSURE = ("mass composer: after OF's 500 (the send may have gone out) the retry Broadcast goes to the failed "
+                     "Creator only, with the original text, and the relay refuses it (409, the row says to check OF's "
+                     "sent mass messages): OF's wire is not asked again")
+MASS_RETRY = ("mass composer: Start over unlocks the form; a new text whose one Creator OF refuses (400: surely unsent) "
+              "locks again, and its retry Broadcast reaches OF's wire exactly once more, for that Creator only, with "
+              "that text (no duplicate to a Creator that took it: one mass message per Creator in all), then the modal "
+              "closes")
 MASS_VOLUME = ("mass fan-out at volume (the app's compose/massFanOut.ts + massMessageReducer.ts in node, --users operators "
-               "x --scale Creators, one Creator's OF queue answering 500): mid-round an edit and Start over are refused, "
-               "round 1 reaches OF's wire once per operator per "
+               "x --scale Creators, each operator its own text, one Creator's OF queue refusing 400): mid-round an edit "
+               "and Start over are refused, round 1 reaches OF's wire once per operator per "
                "other Creator (relay 200, the failed one 502), every operator's content is locked (an edit refused), the "
                "retry goes to the failed Creator only with the original text, and OF's wire ends with exactly one mass "
-               "message per operator per Creator")
+               "message per operator per Creator; an identical body sent twice at once to one Creator: one 200, one 409, "
+               "one mass message on OF's wire")
 DUPES_CONFIRM = ("vault duplicates: changing the strictness while 'Remove N copies' is confirming drops the confirm "
                  "('Yes, remove them' gone, the new scan's Remove button back)")
 DUPES_PARTIAL = ("vault duplicates: a 2-batch hide whose second batch fails says in the done panel how many the "
@@ -162,7 +167,7 @@ SCRIPTS_REMOVE_FAIL = ("scripts: a Remove from tag answered 500 keeps the script
 SCRIPTS_BAR_BUSY = ("scripts: while a Remove from tag is in flight the selection bar stays at 'Selected 1' with "
                     "Add to tag / Remove from tag disabled, one relabel POST")
 SCRIPTS_SWITCH_CLEARS = ("scripts: a Remove from tag answered 500 (its error shown), then another Creator picked in the "
-                         "creator column and this one again: neither shows the error; that remove again, held in "
+                         "header Creator picker and this one again: neither shows the error; that remove again, held in "
                          "flight: back on this Creator its row is still busy, and its 500 landing on the other "
                          "Creator shows no error there; back again the row is free, no error, one POST each time; "
                          "the script keeps its tag (route)")
@@ -252,7 +257,7 @@ def register(Fault) -> dict:
         # checks go red: Post's, Mass's and the volume run's (the module in node). `next dev` serves the
         # module in the dynamic MassMessageComposer chunk and the message-dashboard and auto-post page
         # chunks: 3 files (measured); in node it is the one source file.
-        "post-retry-reposts-all": Fault(None, (POST_RETRY, MASS_RETRY, MASS_VOLUME), browser=(
+        "post-retry-reposts-all": Fault(None, (POST_RETRY, MASS_RETRY_UNSURE, MASS_RETRY, MASS_VOLUME), browser=(
             (r"return includedIds\.filter\(\(id\)\s*=>\s*!done\.has\(id\)\)", "return includedIds"),
         ), browser_files=3, ts_files=1),
         # slop/run 2026-10-29-state-reducers --break --fault=fanout-content-unlocked
@@ -261,7 +266,8 @@ def register(Fault) -> dict:
         # edited text to the failed models while the others kept the original. The scenario types the edit
         # only when the box is enabled. Only the new lock checks go red: the retry targets are
         # fanOutTargets' (POST_RETRY stays green). 3 files and 1 node module, as above.
-        "fanout-content-unlocked": Fault(None, (MASS_PARTIAL, MASS_RETRY, POST_LOCKED, MASS_VOLUME), browser=(
+        "fanout-content-unlocked": Fault(None, (MASS_PARTIAL, MASS_RETRY_UNSURE, MASS_RETRY, POST_LOCKED,
+                                                 MASS_VOLUME), browser=(
             (r"return s\.progress !== null \|\| \(s\.results\?\.some\(\(r\)\s*=>\s*r\.ok\)\s*\?\?\s*false\)",
              "return false"),
         ), browser_files=3, ts_files=1),
@@ -290,7 +296,7 @@ def register(Fault) -> dict:
         # the import as `(0, m.fanOutTargets)(`, node sees the TS before vite's SSR rewrite (`fanOutTargets(`).
         # No leading `[\w$]+`: on the served chunks' long inline source-map runs it backtracked quadratically
         # (a run hung 15 min).
-        "mass-retry-resends-all": Fault(None, (MASS_RETRY, MASS_VOLUME), browser=(
+        "mass-retry-resends-all": Fault(None, (MASS_RETRY_UNSURE, MASS_RETRY, MASS_VOLUME), browser=(
             (r"(fanOutTargets\)?\()form\.results(, includedIds\))", r"\1null\2"),
         )),
         # slop/run 2026-10-29-state-reducers --break --fault=nudge-hydrate-overwrites

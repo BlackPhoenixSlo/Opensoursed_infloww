@@ -27,8 +27,8 @@ ONE_SWEEP = "describe-all pressed by several owners at once: one sweep per Creat
 UI_SETTLED = ("UI: Vault Pro's 'Describe all (N)' shows the plan's count, the click starts the sweep and the button "
               "settles on the plan's count after it; the Creator's rows are described in the DB")
 TARGET = ("describe-all `target`: a press at a met target is zero work (status done, target_remaining 0, no model "
-          "call, no sweep), before and after; a target K above the described count walks exactly K undescribed "
-          "items (progress total K, each described) and walks past the Terminal ones (no call for a refused blank)")
+          "call, no sweep), before and after; a target K above described + Terminal (a Terminal item fills "
+          "its slot) walks exactly K undescribed items (progress total K, each described) and walks past the Terminal ones (no call for a refused blank)")
 
 
 def _ignores_cache() -> None:

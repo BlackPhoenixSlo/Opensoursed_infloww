@@ -8,6 +8,7 @@ vi.mock("@/lib/relay", async (orig) =>
 import { renderWithProviders } from "@/test-utils";
 import { MP } from "@/lib/messagesPro";
 import { relayGet, relayPost, translationReadyClient } from "./composerTestHarness";
+import { resetTranslationsForTests } from "@/hooks/useTranslations";
 import { baseProps, bubbleBox, msg, timeRow, type SeedMsg } from "./messageListTestHarness";
 import { dateDividerLabel, MessageList, messageRuns, newestReadPointer } from "@/components/chat/MessageList";
 import { withdrawnLines } from "@/lib/withdrawnLines";
@@ -706,6 +707,93 @@ describe("MessageList Bubble action row", () => {
       window.localStorage.removeItem("chatterly:translate-en");
       act(() => { window.dispatchEvent(new Event("storage")); });
     }
+  });
+});
+
+describe("MessageList: Infloww translation layout", () => {
+  type Reply = { results: Array<{ text: string; lang: string } | null> };
+  const store = (key: string, value: string) => {
+    window.localStorage.setItem(key, value);
+    act(() => { window.dispatchEvent(new Event("storage")); });
+  };
+  const thread = (id: number, text: string, side: "left" | "right" = "left") => (
+    <MessageList {...baseProps} ownerUserId={555} messages={[msg({ id, text, fromUser: { id: side === "left" ? 42 : 555 } })]} />
+  );
+  beforeEach(() => {
+    resetTranslationsForTests();
+    relayPost.mockReset();
+    store("chatterly:translate-en", "1");
+  });
+  afterEach(() => {
+    window.localStorage.clear();
+    act(() => { window.dispatchEvent(new Event("storage")); });
+    relayPost.mockReset();
+    relayPost.mockImplementation(() => Promise.resolve({}));
+  });
+
+  it("shows the original first, then the translation in an inner box inside the same bubble, fan and creator alike", async () => {
+    relayPost.mockImplementation((_p: string, body?: unknown) => Promise.resolve(
+      { results: (body as { texts: string[] }).texts.map((t) => ({ text: `EN ${t}`, lang: "de" })) }));
+    for (const [id, side] of [[91, "left"], [92, "right"]] as const) {
+      const { container, unmount } = renderWithProviders(thread(id, `Oder hast du etwas dagegen ${id}`, side));
+      const bubble = bubbleBox(container, id);
+      await waitFor(() => expect(bubble.querySelector("[data-translation]")).not.toBeNull());
+      const box = bubble.querySelector<HTMLElement>("[data-translation]")!;
+      expect(box.textContent).toBe(`EN Oder hast du etwas dagegen ${id}`);
+      expect(box.className.split(/\s+/)).toEqual(expect.arrayContaining(MP.ours.MessageList.translation.split(" ")));
+      expect(bubble.textContent!.indexOf(`Oder hast du etwas dagegen ${id}`)).toBeLessThan(bubble.textContent!.indexOf("EN "));
+      unmount();
+    }
+  });
+
+  it("shows a three-dot loader in the inner box while the translation is pending, then the translation", async () => {
+    let release!: (r: Reply) => void;
+    relayPost.mockImplementation(() => new Promise<Reply>((r) => { release = r; }));
+    const { container } = renderWithProviders(thread(93, "ich warte noch"));
+    const bubble = bubbleBox(container, 93);
+    const loader = await within(bubble).findByRole("status", { name: "Translating" });
+    expect(loader.querySelectorAll("span")).toHaveLength(3);
+    loader.querySelectorAll("span").forEach((dot) => expect(dot).toHaveClass("motion-safe:animate-pulse"));
+    expect(bubble.textContent).toContain("ich warte noch");
+    await act(async () => release({ results: [{ text: "still waiting", lang: "de" }] }));
+    await waitFor(() => expect(bubble.querySelector("[data-translation]")?.textContent).toBe("still waiting"));
+    expect(within(bubble).queryByRole("status", { name: "Translating" })).toBeNull();
+  });
+
+  it("a failed translation shows no box and no loader", async () => {
+    relayPost.mockImplementation(() => Promise.resolve({ results: [null] }));
+    const { container } = renderWithProviders(thread(94, "gar nichts"));
+    await waitFor(() => expect(relayPost).toHaveBeenCalled());
+    await act(async () => {});
+    const bubble = bubbleBox(container, 94);
+    expect(bubble.querySelector("[data-translation]")).toBeNull();
+    expect(within(bubble).queryByRole("status")).toBeNull();
+  });
+
+  it("hide original shows only the translation, with the original in its title", async () => {
+    store("chatterly:translate-hide-original", "1");
+    relayPost.mockImplementation(() => Promise.resolve({ results: [{ text: "only this", lang: "de" }] }));
+    const { container } = renderWithProviders(thread(95, "nur das hier"));
+    const bubble = bubbleBox(container, 95);
+    await waitFor(() => expect(bubble.textContent).toBe("only this"));
+    expect(within(bubble).getByText("only this")).toHaveAttribute("title", "nur das hier");
+    expect(bubble.querySelector("[data-translation]")).toBeNull();
+  });
+
+  it("asks /admin/translate for the chosen target and skips the box when the message is already in it", async () => {
+    store("chatterly:translate-target", "es");
+    relayPost.mockImplementation((_p: string, body?: unknown) => Promise.resolve({
+      results: (body as { texts: string[] }).texts.map((t) => (t.startsWith("hola") ? { text: t, lang: "es" } : { text: "buenas", lang: "de" })),
+    }));
+    const { container } = renderWithProviders(
+      <MessageList {...baseProps} ownerUserId={555} messages={[
+        msg({ id: 96, text: "guten Tag", fromUser: { id: 42 } }),
+        msg({ id: 97, text: "hola guapa", fromUser: { id: 42 } }),
+      ]} />,
+    );
+    await waitFor(() => expect(bubbleBox(container, 96).querySelector("[data-translation]")?.textContent).toBe("buenas"));
+    expect(relayPost).toHaveBeenCalledWith("/admin/translate", { texts: ["guten Tag", "hola guapa"], target: "es" }, { accountId: "acct1" });
+    expect(bubbleBox(container, 97).querySelector("[data-translation]")).toBeNull();
   });
 });
 

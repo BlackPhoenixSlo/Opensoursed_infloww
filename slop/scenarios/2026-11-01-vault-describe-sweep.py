@@ -43,8 +43,8 @@ reds REUSE alone.
 
 Then the Describe target (`_check_target`, stage "target"), on the Creator with the most plain ok photos: a press of
 describe-all with `target` 1000 (the Fill dialog's) must be zero work, every item being described or Terminal (its
-blank ones refused); TARGET_RESET of its ok photos are put back to undescribed and a press at described +
-TARGET_WALK must walk exactly TARGET_WALK of them and past the refused blanks; a press at the new count is zero work.
+blank ones refused); TARGET_RESET ok photos reset to undescribed, a press at described + Terminal (fills its slot) +
+TARGET_WALK walks exactly TARGET_WALK of them, past the refused blanks; a press at the new total is zero work.
 
 Checks (names in lib/vault_describe_faults.py): EXACTLY_ONCE, PLAN, CACHE, ESCALATE, COST, COST_INCL_FLAGS, FLAGS,
 REUSE, ONE_SWEEP, UI_SETTLED (with UI), TARGET, budgets on the status routes' p95 (`STATUS_P95_MS`) and p95 vs the
@@ -682,9 +682,9 @@ async def _check_target(ctx, r: Run) -> None:
     """After the phases, on one Creator (stage "target", out of BUDGET_STAGES): every photo/clip is described or
     Terminal (its blank ones end refused), so a press at DESCRIBE_TARGET is zero work. Then TARGET_RESET of its ok,
     uncached, unset photos are put back to undescribed (declared bypass: SQL `describe_status` NULL, as a collect
-    leaves a new item; their stills and fake answers stay armed) and a press at described + TARGET_WALK must call
-    the model for exactly TARGET_WALK of them, none of the refused blanks the walk passes, and settle described;
-    then a press at the new described count is zero work again."""
+    leaves a new item; their stills and fake answers stay armed) and a press at described + terminal + TARGET_WALK
+    (a Terminal item fills its target slot) must call the model for exactly TARGET_WALK of them, none of the refused
+    blanks the walk passes, and settle described; then a press at the new described + terminal is zero work again."""
     def resettable(aid):
         return [i for i in r.targets if i["account_id"] == aid and i["kind"] == "photo" and i["outcome"] == "ok"
                 and not i["dupe_set"] and r.p3.rows[i["key"]]["status"] == "described"]
@@ -715,8 +715,11 @@ async def _check_target(ctx, r: Run) -> None:
         con.executemany("UPDATE vault_items SET describe_status = NULL WHERE account_id = ? AND media_id = ?",
                         [(aid, i["media_id"]) for i in pick])
     con.close()
+    def met(cov: dict) -> int:
+        return int(cov.get("described") or 0) + int(cov.get("terminal") or 0)
+
     cov0 = await coverage()
-    want = int(cov0.get("described") or 0) + TARGET_WALK
+    want = met(cov0) + TARGET_WALK
     n0 = await _count(ctx)
     res = await ctx.owner.post(DESCRIBE, json={"account_id": aid, "target": want})
     st = (await _wait_done(ctx, STATUS, {aid: TARGET_WALK}))[aid]
@@ -725,14 +728,14 @@ async def _check_target(ctx, r: Run) -> None:
               if c["purpose"] == "describe" and c["account_id"] is not None}
     rows = _rows(ctx)
     cov1 = await coverage()
-    after = await zero(int(cov1.get("described") or 0))
+    after = await zero(met(cov1))
     ctx.rec.stage = None
     keys = {i["key"] for i in pick}
     start = res.json() if res.status_code == 200 else res.text[:200]
     walked_ok = (res.status_code == 200 and start.get("target_remaining") == TARGET_WALK
                  and not st.get("timed_out") and len(called) == TARGET_WALK and called <= keys
                  and all(rows[k]["status"] == "described" for k in called)
-                 and int(cov1.get("described") or 0) == want)
+                 and met(cov1) == want)
     ctx.check(TARGET, len(pick) == TARGET_RESET and bool(blank) and before["ok"] and walked_ok and after["ok"]
               and not (called & blank), account_id=aid, reset=sorted(keys), blank=len(blank), zero_before=before,
               start=start, progress=_prog(st), called=sorted(called), called_blank=sorted(called & blank),

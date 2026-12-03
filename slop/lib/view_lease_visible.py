@@ -43,7 +43,7 @@ VIS_GAIN_S = 3.0                   # a gain posts at once
 VIS_HIDDEN_S = APP_RENEW_S + 4.0   # hidden past one renewal: no post
 VIS_LAPSE_SLACK_S = 1.5            # the registry read every VIS_SAMPLE_S, plus the post's own trip
 VIS_RETURN_S = 3.0                 # shown again: a post at once
-VIS_VIEWPORT = (1280, 900)         # the strip (58vw) shows about 7 of the 10 small-scale tabs
+VIS_VIEWPORT = (1280, 900)         # the strip (58vw) fits ~17 compacted tabs: the scenario seeds more
 VIS_COLUMN_VIEWPORT = (1280, 500)  # OF Manager's column shows about 5 of its 10 rows
 VIS_MAX_POSTS = 30                 # per page: opening, layout, gains, a few ticks, the return; never a storm
 
