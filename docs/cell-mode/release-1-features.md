@@ -110,7 +110,7 @@ Control finds the Clock event's time on each Creator; each Creator's Cell moves 
 
 Say "yes, Release 1 features signed" in the build chat.
 We record your name, the date and the table's fingerprint
-(short form: `3be3abb75095203f`).
+(short form: `4261656335593beb`).
 Any change to the table needs a new yes.
 
 ## What is in each part
@@ -1127,7 +1127,7 @@ Generated from `service/cell_features.json` by
 
 </details>
 
-<details><summary>OF profile, fans and streams (works; 66 routes)</summary>
+<details><summary>OF profile, fans and streams (works; 66 routes, 1 job)</summary>
 
 - `DELETE /api/of/v2/streams/obs/key`
 - `DELETE /api/of/v2/streams/users/{user_id}/block`
@@ -1195,6 +1195,7 @@ Generated from `service/cell_features.json` by
 - `PUT /api/of/v2/users/me/settings/security/blocked-countries`
 - `PUT /api/of/v2/users/me/settings/security/blocked-ips`
 - `PUT /api/of/v2/users/social/buttons`
+- `online-ids-warm`
 
 </details>
 

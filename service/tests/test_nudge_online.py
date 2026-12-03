@@ -480,7 +480,41 @@ async def case_a_roster_read_error_without_a_lack_is_still_an_error():
     assert [fid for fid, _seen in states] == [1] and jobs == [], (states, jobs)
 
 
+async def case_the_scan_fills_the_online_fans_list():
+    import online_ids
+    import relay_cache
+    aid = "n_writethrough"
+    await _seed_cfg(aid)
+    _use_fake([_online(4001, "Gus", avatar="https://a/g.jpg"), {"name": "no id"}])
+    await run_once(aid, "nudge_online", payload={})
+    assert relay_cache.peek_fresh(online_ids.NS, aid, ()) == {
+        "ids": ["4001"], "capped": False,
+        "fans": [{"id": "4001", "name": "Gus", "username": "Gus", "avatar": "https://a/g.jpg"}]}
+
+
+async def case_a_scan_cut_short_by_its_limit_is_kept_as_partial():
+    import online_ids
+    import relay_cache
+    aid = "n_writethrough_cut"
+    await _seed_cfg(aid)
+    _use_fake([_online(5000 + i) for i in range(5)])
+    await run_once(aid, "nudge_online", payload={"limit": 3})
+    assert relay_cache.peek_fresh(online_ids.NS, aid, ()) is None
+    value, _ = relay_cache.peek_with_expiry(online_ids.NS, aid, ())
+    assert value["partial"] is True and value["ids"] == ["5000", "5001", "5002"], value
+
+
+async def case_a_failed_scan_writes_nothing():
+    import online_ids
+    import relay_cache
+    await _roster_refused_run("n_writethrough_fail", RuntimeError("network"))
+    assert relay_cache.peek_with_expiry(online_ids.NS, "n_writethrough_fail", ()) is None
+
+
 _harness.run(
+    case_the_scan_fills_the_online_fans_list,
+    case_a_scan_cut_short_by_its_limit_is_kept_as_partial,
+    case_a_failed_scan_writes_nothing,
     case_warmup_seeds_no_send,
     case_newly_online_enqueues,
     case_pending_dedup_skips,

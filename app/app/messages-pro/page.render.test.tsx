@@ -731,6 +731,30 @@ describe("the Messages Pro page", () => {
     expect(onlineListReads()).toHaveLength(3);
   });
 
+  it("the Online fans panel shows a kept list at once with its age, a + count while partial, and a spinner; the full list swaps in at the retry", async () => {
+    window.localStorage.setItem("chatterly:scope", `model:${ACCOUNT_ID}`);
+    let full = false;
+    routeRelay(ONLINE_LIST, () => full
+      ? { ids: [FANS[0], FANS[2]].map((f) => String(f.id)), fans: [FANS[0], FANS[2]].map(onlineFan), capped: false }
+      : { ids: [String(FANS[0].id)], fans: [onlineFan(FANS[0])], capped: false, partial: true,
+          stale: true, refreshing: true, age_s: 900, retry_after_s: 1 });
+    renderPage("/messages-pro");
+    await vi.waitFor(() => expect(listedFans()).toHaveLength(3));
+
+    await userEvent.click(onlineFans());
+    expect(await popup().findByRole("button", { name: /^Fixture Fan One/ })).toBeInTheDocument();
+    expect(popup().getByText("updated 15 min ago")).toBeInTheDocument();
+    expect(popup().getByText("1+")).toBeInTheDocument();
+    expect(popup().getByRole("status", { name: "Refreshing" })).toBeInTheDocument();
+    expect(popup().queryByRole("status", { name: "Loading online fans" })).toBeNull();
+    full = true;
+    expect(await popup().findByRole("button", { name: /^Fixture Fan Three/ }, { timeout: 3000 })).toBeInTheDocument();
+    expect(popup().getByText("2")).toBeInTheDocument();
+    expect(popup().queryByText(/^updated/)).toBeNull();
+    await vi.waitFor(() => expect(popup().queryByRole("status", { name: "Refreshing" })).toBeNull());
+    expect(onlineListReads()).toHaveLength(2);
+  });
+
   it("under All Models the Online fans panel reads each Creator with rows loaded once, names each Fan's Creator, and offers no \"Message all online fans\"", async () => {
     window.localStorage.setItem("chatterly:scope", "all");
     serveOnline({ [ACCOUNT_ID]: [FANS[0]], [OTHER_ACCOUNT_ID]: [FAN_FOUR] });

@@ -198,7 +198,7 @@ RULES: list[tuple[str, str | None, str, list[str], list[str], list[str]]] = [
      ["/admin/support", "/support"], [], []),
     ("OF profile, fans and streams", None, "Works per Creator, as today.",
      ["/api/of/v2/users", "/api/of/v2/subscriptions", "/api/of/v2/subscribers", "/api/of/v2/guests",
-      "/api/of/v2/countries", "/api/of/v2/release-forms", "/api/of/v2/streams"], [], []),
+      "/api/of/v2/countries", "/api/of/v2/release-forms", "/api/of/v2/streams"], ["online-ids-warm"], []),
     ("Live updates", None, "Each Cell streams its own updates; the app listens to every Cell it needs.",
      ["/events"], ["badge-reads", "chat-sweep-cadence", "shared-refresher", "persist-worker"], []),
     ("Relay health and housekeeping", None,

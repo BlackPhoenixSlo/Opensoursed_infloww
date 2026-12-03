@@ -22,6 +22,9 @@ export type OnlineIdsResp = {
   capped?: boolean;
   pending?: boolean;
   stale?: boolean;
+  partial?: boolean;
+  refreshing?: boolean;
+  age_s?: number;
   retry_after_s?: number;
 };
 
@@ -29,6 +32,9 @@ export interface OnlineSubscribers {
   ids: ReadonlySet<string>;
   fans: readonly OnlineFan[];
   hasMore: boolean;
+  partial?: boolean;
+  refreshing?: boolean;
+  ageS?: number;
 }
 
 type OnlineQueryData = (OnlineSubscribers | { ids?: undefined; fans?: undefined }) & { retryMs?: number };
@@ -92,10 +98,13 @@ function onlineSubscribersQuery(accountId: string | null, refetchInterval?: numb
         releaseSlot();
       }
       const retryMs = resp?.retry_after_s == null ? undefined : resp.retry_after_s * 1000;
-      if (resp?.pending || (resp?.stale && retryMs == null)) return { retryMs };
+      if (resp?.pending) return { retryMs };
       const ids = (resp?.ids ?? []).map(String);
       const fans = resp?.fans?.map((f) => ({ ...f, id: String(f.id) })) ?? ids.map((id) => ({ id }));
-      return { ids: new Set(ids), fans, hasMore: !!resp?.capped, retryMs };
+      return {
+        ids: new Set(ids), fans, hasMore: !!(resp?.capped || resp?.partial), retryMs,
+        partial: !!resp?.partial, refreshing: !!resp?.refreshing, ageS: resp?.stale ? resp.age_s ?? 0 : undefined,
+      };
     } : skipToken,
     staleTime: ONLINE_REFETCH_MS - 10_000,
     // eslint-disable-next-line local/no-fixed-polling -- caller's rate; OF online status has no relay event
@@ -117,10 +126,13 @@ export function useOnlineSubscribers(accountId: string | null, refetchInterval?:
 
 export function useOnlineFanMembership(accountId: string | null, fanId: string | null): boolean {
   const options = useSupportedOnlineQuery(fanId === null ? null : accountId);
-  const select = useCallback((data: OnlineQueryData) => fanId !== null && !!data.ids?.has(fanId), [fanId]);
+  const select = useCallback(
+    (data: OnlineQueryData) => (fanId !== null && data.ids?.has(fanId) ? (data.ageS ?? 0) * 1000 : null),
+    [fanId],
+  );
   const q = useQuery({ ...options, enabled: false, select });
-  const listed = !q.isError && q.data === true;
-  return useBefore(listed ? q.dataUpdatedAt + ONLINE_DOT_FRESH_MS : 0);
+  const listedAgoMs = q.isError ? null : q.data ?? null;
+  return useBefore(listedAgoMs === null ? 0 : q.dataUpdatedAt - listedAgoMs + ONLINE_DOT_FRESH_MS);
 }
 
 function useBefore(until: number): boolean {

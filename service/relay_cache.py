@@ -237,6 +237,13 @@ def last_failure_at(namespace: str, account_id: str, key_extras: tuple) -> float
     )
 
 
+def put(namespace: str, account_id: str, key_extras: tuple, value: Any, expires_at: float) -> None:
+    key = (namespace, account_id, tuple(key_extras))
+    _cache[key] = (value, expires_at)
+    _written[key] = next(_fetch_seq)
+    _maintain(keep=key)
+
+
 def retain(namespace: str, *, expired_for: float, failures_for: float) -> None:
     _ns_grace[namespace] = max(expired_for, _ns_grace.get(namespace, 0.0))
     _failure_hold[namespace] = max(failures_for, _failure_hold.get(namespace, 0.0))

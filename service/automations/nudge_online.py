@@ -11,6 +11,7 @@ from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 
 from audiences import lacks_reason
 import automation_executor as ax
+import online_ids as online_cache
 from automation_registry import kind_family, register
 from db.engine import get_session
 from db.models import (
@@ -474,6 +475,7 @@ async def run(account_id: str, payload: dict, *, run_id: int) -> dict:
         if reason := lacks_reason(e):
             return {"online": 0, "enqueued": 0, "reason": reason}
         raise
+    online_cache.store(account_id, online, partial=limit <= online_cache.CAP and len(online or ()) >= limit)
 
     online_objs: dict[int, dict] = {}
     for f in (online or []):

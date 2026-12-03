@@ -48,8 +48,13 @@ export function OnlineFansPanel({ accountIds, showCreator, onOpenFan, onMessageA
   );
   const { spend, loaded: spendLoaded } = useFanSpend(spendRows);
 
-  const fetching = rosters.some((r) => r.isFetching);
-  const waiting = rosters.some((r) => !r.roster && !r.isError);
+  const fetching = rosters.some((r) => r.isFetching || r.roster?.refreshing);
+  const known = rosters.flatMap((r) => (r.roster ? [r.roster] : []));
+  const count = known.reduce((n, r) => n + r.ids.size, 0);
+  const more = known.some((r) => r.hasMore);
+  const oldest = Math.max(-1, ...known.map((r) => r.ageS ?? -1));
+  const updated = oldest < 0 ? null : oldest < 60 ? "updated just now" : `updated ${Math.floor(oldest / 60)} min ago`;
+  const waiting = rosters.some((r) => !r.roster && !r.isError) || (rows.length === 0 && known.some((r) => r.partial || r.refreshing));
   const unavailable = rosters.length > 0 && rosters.every((r) => r.isError);
   const refresh = () => { for (const r of rosters) void r.refetch(); };
 
@@ -61,6 +66,8 @@ export function OnlineFansPanel({ accountIds, showCreator, onOpenFan, onMessageA
     >
       <div className="flex items-center gap-2 border-b border-border px-3 py-2">
         <h3 className="text-sm font-semibold text-fg">Online fans</h3>
+        {known.length > 0 && <span className="text-xs tabular-nums text-fg-dim">{count}{more ? "+" : ""}</span>}
+        {updated && <span className="text-xs text-fg-dim">{updated}</span>}
         {fetching && rows.length > 0 && (
           <span role="status" aria-label="Refreshing" className="flex gap-0.5">
             {[0, 1, 2].map((i) => (

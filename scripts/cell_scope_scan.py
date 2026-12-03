@@ -105,6 +105,7 @@ JOBS = {
     "of-stats-daily": ("model", "db", "per-Creator OF stats snapshot"),
     "automation-exec": ("model", "db", "drains due automation jobs for every Creator in the DB"),
     "chat-sweep-cadence": ("model", "registry", "per-Creator chat sweep"),
+    "online-ids-warm": ("model", "db", "per-Creator online fans warm read from live_account_ids"),
     "shared-refresher": ("model", "db", "per-Creator shared fetch refresher"),
     "badge-reads": ("model", "registry", "per-Creator unread badge"),
     "full-ai-catchup-boot": ("model", "db", "per-Creator Full AI catch-up after boot"),

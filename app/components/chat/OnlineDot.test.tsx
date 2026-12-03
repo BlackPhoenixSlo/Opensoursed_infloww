@@ -132,6 +132,24 @@ describe("FanOnlineDot", () => {
     expect(onRender).not.toHaveBeenCalled();
   });
 
+  it("lights from a kept list only for what is left of its 5 minutes", async () => {
+    vi.useFakeTimers();
+    const client = makeTestQueryClient();
+    client.setQueryData(onlineSubscribersKey(A), { ids: new Set(["7"]), fans: [], hasMore: false, ageS: 290 });
+    client.setQueryData(onlineSubscribersKey(B), { ids: new Set(["7"]), fans: [], hasMore: false, ageS: 301 });
+    renderWithProviders(
+      <>
+        <span data-testid="kept"><FanOnlineDot accountId={A} fanId={7} /></span>
+        <span data-testid="old"><FanOnlineDot accountId={B} fanId={7} /></span>
+      </>,
+      client,
+    );
+    expect(screen.getByTestId("kept").firstElementChild).toHaveAccessibleName("Online");
+    expect(screen.getByTestId("old").firstElementChild).toHaveAccessibleName("Offline");
+    await act(() => vi.advanceTimersByTimeAsync(10_001));
+    expect(screen.getByTestId("kept").firstElementChild).toHaveAccessibleName("Offline");
+  });
+
   it("turns green when a refresh puts the Fan on the list", async () => {
     const client = makeTestQueryClient();
     renderWithProviders(<FanOnlineDot accountId={A} fanId={7} />, client);
@@ -151,6 +169,7 @@ describe("useOnlineSubscribers", () => {
     [{ ids: ["1", "2"], capped: false }, "2"],
     [{ ids: ["1", "2", "3"], capped: true }, "3+"],
     [{}, "0"],
+    [{ ids: ["1", "2"], partial: true, stale: true, age_s: 30, retry_after_s: 2 }, "2+"],
   ])("reads %j as %s", async (resp, label) => {
     relayGet.mockImplementation(async () => resp);
     renderWithProviders(<Count accountId={A} />);

@@ -961,6 +961,7 @@
  "leak-watch-tombstones":{"scope":"agency","iterates":"db","why":"lands each Agency's Leak watch deletes at the removal service; runs on the Control cell only (leak_tracker.jobs_on)","hint":{"kind":"task","rule":"named"}},
  "link-figures-prewarm":{"scope":"model","iterates":"registry","why":"per-Creator link figures","hint":{"kind":"task","rule":"named"}},
  "of-stats-daily":{"scope":"model","iterates":"db","why":"per-Creator OF stats snapshot","hint":{"kind":"task","rule":"named"}},
+ "online-ids-warm":{"scope":"model","iterates":"db","why":"per-Creator online fans warm read from live_account_ids","hint":{"kind":"task","rule":"named"}},
  "payload-size-cap":{"scope":"cell_local","iterates":"none","why":"row retention on this DB","hint":{"kind":"task","rule":"named"}},
  "perflog-evictor":{"scope":"cell_local","iterates":"none","why":"perflog eviction","hint":{"kind":"task","rule":"named"}},
  "persist-worker":{"scope":"cell_local","iterates":"none","why":"drains this Relay's inbound event queue","hint":{"kind":"task","rule":"named"}},

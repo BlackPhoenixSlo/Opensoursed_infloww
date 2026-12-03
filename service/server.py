@@ -1476,6 +1476,9 @@ async def _start_event_pumps() -> None:
     _spawn_bg(_periodic("chat sweep cadence", sweep_cadence.TICK_S, sweep_cadence.tick,
                         first_after_s=sweep_cadence.FIRST_AFTER_S), "chat-sweep-cadence")
 
+    _spawn_bg(_periodic("online ids warm", online_ids.WARM_TICK_S, online_ids.warm_tick,
+                        first_after_s=online_ids.WARM_TICK_S), "online-ids-warm")
+
 
 if _CELLS:
     @app.on_event("startup")
