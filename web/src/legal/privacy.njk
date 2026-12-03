@@ -49,12 +49,17 @@ description: "This site sets no cookies, loads nothing from third parties and ru
 
 <h2>The phone apps</h2>
 <p>
-  The Android app opens the same hosted app and keeps no data of its own on
-  the phone beyond the sign-in session and files you choose to save.
+  The phone apps open a hosted install of the app, not one you run yourself, and keep no data of their own on the phone
+  beyond the sign-in session and files you choose to save. The iPhone app (Inflowwww) uses <code>app.inflowwww.com</code>
+  unless you set another server under iOS Settings → Inflowwww → Server; the Android app uses its agency's server. Each server's operator runs it and holds its data.
 </p>
 <ul>
-  <li>Push notices: when you allow notifications, the phone gets a Firebase Cloud Messaging token. The app's server stores that token with your login and sends each notice through Google Firebase Cloud Messaging, under Google's terms. A notice carries its title and short text, such as who wrote and the start of the message, plus the chat to open. Turning notifications off in the phone's settings stops them.</li>
-  <li>Downloads and exports you start are saved to the phone's Downloads folder.</li>
+  <li>Push notices on iPhone: when you allow notifications, the server stores your iPhone's Apple push notification (APNs) device token, the app's bundle id, which notice types you want and which login turned them on. Notices go through Apple's push notification service, under Apple's terms.</li>
+  <li>Push notices on Android: the phone gets a Firebase Cloud Messaging token. The server stores that token with your login and sends each notice through Google Firebase Cloud Messaging, under Google's terms.</li>
+  <li>A notice carries its title and short text, such as who wrote and the start of the message, plus the chat to open. Turning notifications off in the phone's settings stops them; signing out, or switching the iPhone app to another server, removes that phone from the server.</li>
+  <li>App lock (Face ID) runs on the iPhone only. The server never sees your face data or passcode.</li>
+  <li>Photos you pick in the app are uploaded to that server, and to OnlyFans when you post or send them. Downloads and exports you start are saved to the phone.</li>
+  <li>Third-party services: the list above applies to each server as its operator turns items on.</li>
 </ul>
 
 <h2>Accounts and deleting your data</h2>
