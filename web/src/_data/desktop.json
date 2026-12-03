@@ -2,6 +2,7 @@
   "version": "0.2.5",
   "hostedUrl": "https://app.inflowwww.com",
   "guideUrl": "https://app.inflowwww.com/download",
+  "android": { "version": "1.0.0", "size": "4.3 MB", "url": "https://app.inflowwww.com/download/Inflowwww-1.0.0.apk" },
   "builds": [
     { "os": "macOS", "arch": "Apple Silicon", "ext": ".dmg", "size": "120 MB", "id": "1RE6X2lX-1RHcOm5k6LTuEYIVDqjNg4Kh" },
     { "os": "macOS", "arch": "Intel", "ext": ".dmg", "size": "122 MB", "id": "1oD3Pe4UZIBeNbS55957LBiATmoEz5ERi" },

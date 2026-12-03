@@ -1,7 +1,7 @@
 ---
 layout: page.njk
 title: "Download Inflowwww"
-description: "Download the Inflowwww desktop app for Mac, Windows and Linux, or use it in a browser on any computer or phone."
+description: "Download the Inflowwww desktop app for Mac, Windows and Linux, the Android app, or use it in a browser on any computer or phone."
 ---
 {#- Follows infloww.com/download: one section per surface, then theirs for comparison. -#}
 {#- Same Drive builds as the app's /download (app/public/download.html DRIVE_IDS); ids live in _data/desktop.json.
@@ -29,6 +29,23 @@ description: "Download the Inflowwww desktop app for Mac, Windows and Linux, or 
 </p>
 <p>No install needed to try it: the browser and phone work just as well, see below. {% include "tos.njk" %}</p>
 
+<h2 id="android">Android app</h2>
+<div class="not-prose my-6 grid gap-3 sm:grid-cols-2">
+  <a class="card flex items-center justify-between gap-4 no-underline hover:border-black/40" href="{{ desktop.android.url }}">
+    <span>
+      <span class="block font-semibold text-ink">Android</span>
+      <span class="block text-sm text-muted">7.0 and newer</span>
+    </span>
+    <span class="btn-primary shrink-0">&#8595; .apk <span class="font-normal opacity-80">{{ desktop.android.size }}</span></span>
+  </a>
+</div>
+<p>
+  The Android app (v{{ desktop.android.version }}) opens our hosted app at <code>{{ desktop.hostedUrl }}</code> and
+  notifies you of new purchases and tips even when it's closed. It is not on Google Play yet: open the .apk on your
+  phone and allow installs from your browser when Android asks. It does not connect to a server you host yourself;
+  use your phone's browser for that.
+</p>
+
 <h2>Web: your server's URL</h2>
 <p>
   The web app is the download. Run the <a href="{{ '/help/' | url }}">Quick start</a>, then forward the port from your
@@ -48,7 +65,7 @@ description: "Download the Inflowwww desktop app for Mac, Windows and Linux, or 
 <h2>Phone: the same web app</h2>
 <p>
   Open your server's URL (not 127.0.0.1) on your phone. The layout is responsive: the sidebar becomes a drawer and
-  Messages Pro shows one pane at a time. There is no native app in the App Store or on Google Play.
+  Messages Pro shows one pane at a time. There is no app in the App Store yet.
 </p>
 {% shot "messages-pro-thread-phone.webp", "A fan chat in Messages Pro on a phone: a photo, a paid PPV and a tip, from a demo agency" %}
 
