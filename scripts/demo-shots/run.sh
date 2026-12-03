@@ -20,8 +20,13 @@ for bin in cwebp magick; do
   command -v "$bin" >/dev/null || { echo "demo-shots: $bin not on PATH (brew install webp imagemagick)" >&2; exit 3; }
 done
 
+SLOT="${DEMO_SHOTS_SLOT:-}"
+if ! [[ "$SLOT" =~ ^(-[a-z0-9]+)?$ ]]; then
+  echo "demo-shots: DEMO_SHOTS_SLOT must be empty or -<lowercase letters/digits>, got $SLOT" >&2
+  exit 3
+fi
 mkdir -p "$ROOT/.scratch"
-exec 9>"$ROOT/.scratch/demo-shots.lock"
+exec 9>"$ROOT/.scratch/demo-shots$SLOT.lock"
 if ! "$PY" -c 'import fcntl; fcntl.flock(9, fcntl.LOCK_EX | fcntl.LOCK_NB)' 2>/dev/null; then
   echo "demo-shots: another stack is running in this checkout" >&2
   exit 3
@@ -95,7 +100,7 @@ env -u OPENINFLOWW_LEGACY_AUTOMATIONS \
   "$PY" "$HERE/relay_guarded.py" >"$TMP/relay.log" 2>&1 &
 PIDS+=($!); disown $!
 
-(cd "$ROOT/app" && exec env RELAY_URL="$RELAY" NEXT_DIST_DIR=.next/demo-shots NEXT_TELEMETRY_DISABLED=1 \
+(cd "$ROOT/app" && exec env RELAY_URL="$RELAY" NEXT_DIST_DIR=".next/demo-shots$SLOT" NEXT_TELEMETRY_DISABLED=1 \
   HTTP_PROXY="$DEAD_PROXY" HTTPS_PROXY="$DEAD_PROXY" http_proxy="$DEAD_PROXY" https_proxy="$DEAD_PROXY" \
   NO_PROXY=127.0.0.1,localhost no_proxy=127.0.0.1,localhost \
   NODE_OPTIONS="--require $HERE/fetch-guard.cjs" DEMO_SHOTS_TMP="$TMP" \

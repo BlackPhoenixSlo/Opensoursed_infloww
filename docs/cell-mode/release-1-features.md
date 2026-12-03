@@ -110,7 +110,7 @@ Control finds the Clock event's time on each Creator; each Creator's Cell moves 
 
 Say "yes, Release 1 features signed" in the build chat.
 We record your name, the date and the table's fingerprint
-(short form: `fb6c043146f7e8b3`).
+(short form: `3be3abb75095203f`).
 Any change to the table needs a new yes.
 
 ## What is in each part
@@ -323,7 +323,7 @@ Generated from `service/cell_features.json` by
 
 </details>
 
-<details><summary>Connect a Creator (sessions) (partial; 14 routes, 4 jobs)</summary>
+<details><summary>Connect a Creator (sessions) (partial; 14 routes, 3 jobs)</summary>
 
 - `DELETE /admin/accounts/{account_id}`
 - `DELETE /api/of/v2/sessions`
@@ -340,7 +340,6 @@ Generated from `service/cell_features.json` by
 - `POST /fleet/accounts/left`
 - `POST /fleet/reservations`
 - `account-purge-resume`
-- `creator-leave-resend`
 - `pump-supervisor`
 - `reservation-activation-retry`
 

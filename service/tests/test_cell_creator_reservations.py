@@ -19,7 +19,6 @@ import threading  # noqa: E402
 import time  # noqa: E402
 import urllib.error  # noqa: E402
 import urllib.request  # noqa: E402
-from datetime import datetime, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer  # noqa: E402
 from pathlib import Path  # noqa: E402
 
@@ -52,6 +51,17 @@ def _ask(port: int, method: str, path: str, headers: dict | None = None, body: d
             return r.status, r.read()
     except urllib.error.HTTPError as e:
         return e.code, e.read()
+
+
+def _control_db(url: str) -> None:
+    import creator_reservations as cr
+    from sqlalchemy import create_engine
+
+    from db.models import LeftCreator
+    cr.install(url)
+    engine = create_engine(url)
+    LeftCreator.__table__.create(engine, checkfirst=True)
+    engine.dispose()
 
 
 def _detail(raw: bytes):
@@ -303,13 +313,13 @@ def case_reservations_over_three_relays() -> None:
         st, raw = s02.bootstrap(NEW)
         assert st == 200 and _row(ctl, NEW) == ("onlyfans", "s02", "active", None), (st, raw[:300])
 
-        claimed, = _q(ctl.db, "SELECT claimed_at FROM creator_reservations WHERE account_id = ?", (NEW,))[0]
-        left_at = datetime.fromtimestamp(claimed + 2, timezone.utc).isoformat()
-        body = {"account_id": NEW, "platform": "onlyfans", "left_at": left_at, "by_user_id": owner}
+        gen, = _q(ctl.db, "SELECT gen FROM creator_links WHERE account_id = ?", (NEW,))[0]
+        assert _q(s02.db, "SELECT gen FROM creator_links WHERE account_id = ?", (NEW,)) == [(gen,)]
+        body = {"account_id": NEW, "platform": "onlyfans", "link_gen": gen - 1, "by_user_id": owner}
         st, raw = _ask(ctl.port, "POST", "/fleet/accounts/left", {"Authorization": "Bearer old-copy-key"}, body)
         assert st == 403 and _detail(raw) == "forbidden", (st, raw)
         st, raw = _ask(ctl.port, "POST", "/fleet/accounts/left", {"Authorization": f"Bearer {KEYS['s02']}"}, body)
-        assert st == 409 and _detail(raw) == {"error": "stale_margin"}, (st, raw)
+        assert st == 409 and _detail(raw) == {"error": "stale", "link_gen": gen}, (st, raw)
         assert _row(ctl, NEW) == ("onlyfans", "s02", "active", None)
         assert not _q(ctl.db, "SELECT 1 FROM account_purges WHERE account_id = ?", (NEW,))
 
@@ -391,7 +401,7 @@ def case_two_cells_racing_for_one_id_admit_it_once() -> None:
     aid = "900539700124344600"
     with tempfile.TemporaryDirectory() as t:
         db = Path(t) / "control.db"
-        cr.install(f"sqlite:///{db}")
+        _control_db(f"sqlite:///{db}")
         for state in ("pending", "active"):
             with contextlib.closing(sqlite3.connect(db)) as conn, conn:
                 conn.execute("DELETE FROM creator_reservations")
@@ -430,9 +440,9 @@ def case_handoff_on_a_control_sqlite() -> None:
                 (a, "onlyfans", "s02", "active", None), (b, "onlyfans", "s02", "active", None),
                 (c, "onlyfans", "s02", "active", None), (d, "onlyfans", "s02", "pending", now + 60),
                 (e, "onlyfans", "s03", "active", None), (f, "onlyfans", "s02", "pending", now - 1)])
+        _control_db(f"sqlite:///{db}")
         cr.install(f"sqlite:///{db}")
-        cr.install(f"sqlite:///{db}")
-        assert _all(db)[0] == (a, "onlyfans", "s02", "active", None, None, None, None), "existing rows keep their holder"
+        assert _all(db)[0] == (a, "onlyfans", "s02", "active", None, None, None), "existing rows keep their holder"
 
         def go(op, accounts, frm="s02", to="s04", expect=5, have=5):
             return cr.handoff(str(db), op, frm, to, [("onlyfans", x) if isinstance(x, str) else x for x in accounts],
@@ -735,7 +745,7 @@ def case_handoff_receipt_survives_later_move() -> None:
         tmp_path = Path(tmp)
 
         path = str(tmp_path / "control.db")
-        reservations.install(f"sqlite:///{path}")
+        _control_db(f"sqlite:///{path}")
         ids = [("onlyfans", "001"), ("onlyfans", "002")]
         for platform, account in ids:
             assert reservations.reserve(path, "source", platform, account, "active")[0] == 200
@@ -770,7 +780,7 @@ def case_reservation_route_checks_exact_placement_and_platform() -> None:
         path = str(tmp_path / "control.db")
         url = f"sqlite:///{path}"
         patches.enter_context(patch("db.engine.sync_database_url", return_value=url))
-        reservations.install(url)
+        _control_db(url)
         app = FastAPI()
         app.include_router(reservations.router)
 
@@ -789,6 +799,7 @@ def case_reservation_route_checks_exact_placement_and_platform() -> None:
 
 
 def case_activation_reasserts_healthy_creators_while_one_is_unreadable() -> None:
+    import creator_links
     import creator_reservations as reservations
     from unittest.mock import patch
 
@@ -799,6 +810,8 @@ def case_activation_reasserts_healthy_creators_while_one_is_unreadable() -> None
         import httpx
 
         patches.enter_context(patch.object(accounts, "ACCOUNTS_DIR", tmp_path / "accounts"))
+        creator_links.install(f"sqlite:///{tmp_path / 'cell.db'}")
+        patches.enter_context(patch("db.engine.sync_database_url", return_value=f"sqlite:///{tmp_path / 'cell.db'}"))
         for aid in ("001", "002", "003"):
             directory = accounts.ACCOUNTS_DIR / aid
             directory.mkdir(parents=True)

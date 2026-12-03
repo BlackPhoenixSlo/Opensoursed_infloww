@@ -39,6 +39,7 @@ declare global {
         };
       };
     };
+    SHELL_LEAVE_TO?: unknown;
   }
 }
 
@@ -79,6 +80,17 @@ export async function shareOrCopy(text: string): Promise<"shared" | "copied" | n
   if (!navigator.clipboard?.writeText) return null;
   await navigator.clipboard.writeText(text);
   return "copied";
+}
+
+export function leaveTarget(raw: unknown, here: string): string | null {
+  if (typeof raw !== "string") return null;
+  try {
+    const to = new URL(raw);
+    if ((to.protocol !== "https:" && to.protocol !== "http:") || to.username || to.password) return null;
+    return to.origin === new URL(here).origin ? null : `${to.origin}/`;
+  } catch {
+    return null;
+  }
 }
 
 const MARKER = /(?:^|\s)InflowwwwApp\/([A-Za-z0-9.-]+)(?=\s|$)/;

@@ -31,6 +31,7 @@ import auth  # noqa: E402
 import chatters  # noqa: E402
 import events  # noqa: E402
 import push_api  # noqa: E402
+import push_decide as pd  # noqa: E402
 import push_native  # noqa: E402
 import push_notice as pn  # noqa: E402
 import push_scope  # noqa: E402
@@ -55,6 +56,8 @@ FCM_TOKEN = "fGx1:APA91b" + "Q" * 40
 class Fake:
     def __init__(self, on=True, status=200, retry_after=None):
         self.on, self.status, self.retry_after = on, status, retry_after
+        self.gone_ms: int | None = None
+        self.note: str | None = None
         self.calls: list[tuple] = []
         self.closed = 0
         self.entered: asyncio.Event | None = None
@@ -70,7 +73,7 @@ class Fake:
         if self.gate is not None:
             await self.gate.wait()
         st = self.status(token) if callable(self.status) else self.status
-        return st, self.retry_after
+        return pd.Sent(st, self.retry_after, self.gone_ms, self.note)
 
     async def aclose(self):
         self.closed += 1
@@ -163,7 +166,7 @@ def test_off_or_raising_enabled_is_off():
 
 
 _REGISTRY_PROBE = """
-import logging, os, sys, threading
+import asyncio, logging, os, sys, threading
 sys.path[:0] = [{tmp!r}, {service!r}]
 os.environ["PUSH_NATIVE_TOPICS"] = "brand:project, ok.app"
 import gate, push_native
@@ -187,6 +190,8 @@ assert gate.tries == {{"yy": 1, "ww": 1}}, gate.tries
 for name in ("zz", "yy", "ww"):
     lines = [r.getMessage() for r in records if f"push_{{name}}" in r.getMessage()]
     assert len(lines) == 1, (name, lines)
+got = asyncio.run(push_native.send("zz", "t", "x" * 40, {{}}, "normal", None, lambda: True))
+assert got.status is None and "zz" in (got.note or ""), got
 """
 
 
@@ -471,6 +476,33 @@ def test_rebind_during_scope_resolution_sends_nothing():
         asyncio.run(go())
 
 
+def test_alerts_turned_off_while_the_worker_resolves_scope_send_nothing():
+    async def go():
+        fake = Fake()
+        row = _row(OWNER_A, types=("purchases",))
+        token = push_native.parse(row.endpoint)[2]
+        entered, gate, calls = asyncio.Event(), asyncio.Event(), [0]
+        real = push_send._scope
+
+        async def held(sub):
+            calls[0] += 1
+            if calls[0] == 2:
+                entered.set()
+                await gate.wait()
+            return await real(sub)
+        with installed("apns", fake), mock.patch.object(push_send, "_scope", held):
+            await _boot([row])
+            await events.broadcast(purchase(5131))
+            await asyncio.wait_for(entered.wait(), 3)
+            r = await _put(OWNER_A, _native_body(token=token, types=["tip"]))
+            assert r.json()["id"] == row.id and push_send._subs[row.id].types == frozenset({"tip"}), r.text
+            gate.set()
+            await _settle()
+            assert fake.calls == [], "the worker sent with the prefs it had before the update"
+            await push_send.stop()
+    asyncio.run(go())
+
+
 def test_same_owner_cookie_refresh_releases_the_dropped_claim():
     async def go():
         fake = Fake()
@@ -517,6 +549,35 @@ def test_late_410_prunes_the_rebound_row():
             fake.gate.set()
             await _settle()
             assert await _arows(id=row.id) == [] and row.id not in push_send._subs
+            assert push_send.stats()["pruned"] == 1, push_send.stats()
+            await push_send.stop()
+    asyncio.run(go())
+
+
+def test_delayed_410_spares_a_registration_newer_than_apples_timestamp():
+    async def go():
+        fake = Fake()
+        fake.entered, fake.gate = asyncio.Event(), asyncio.Event()
+        row = _row(OWNER_A, types=("purchases",))
+        token = push_native.parse(row.endpoint)[2]
+        with installed("apns", fake):
+            await _boot([row])
+            await events.broadcast(purchase(5181))
+            await asyncio.wait_for(fake.entered.wait(), 3)
+            gone_ms = int(time.time() * 1000)
+            await asyncio.sleep(0.02)
+            r = await _put(OWNER_A, _native_body(token=token, types=["purchases"]))
+            assert r.json()["id"] == row.id, r.text
+            fake.status, fake.gone_ms = 410, gone_ms
+            fake.gate.set()
+            await _settle()
+            assert [x.id for x in await _arows()] == [row.id] and row.id in push_send._subs, \
+                "Apple's 410 predates the re-registration, yet the row was pruned"
+            fake.entered = fake.gate = None
+            fake.gone_ms = int(time.time() * 1000) + 1000
+            await events.broadcast(purchase(5182))
+            await _settle(lambda: row.id not in push_send._subs)
+            assert await _arows() == [] and row.id not in push_send._subs, "a 410 newer than the row kept it"
             assert push_send.stats()["pruned"] == 1, push_send.stats()
             await push_send.stop()
     asyncio.run(go())
@@ -570,7 +631,7 @@ def test_native_employee_filtering_matches_browser():
                 await _settle()
             assert built.call_count == 1, built.call_count
             n = pn.notices_for(purchase(5201))[0]
-            assert fake.calls == [(push_native.parse(ok.endpoint)[2], TOPIC, pn.payload(n), pn.urgency(n),
+            assert fake.calls == [(push_native.parse(ok.endpoint)[2], TOPIC, {**pn.payload(n), "sid": ok.id}, pn.urgency(n),
                                    push_send._client)], fake.calls
             split_inbox.remember(A, {"group_count": 2, "assignments": {}, "chatter_groups": {IDS["chatter_a"]: 2}})
             try:
@@ -685,8 +746,7 @@ def test_post_test_native_reasons():
             post = lambda sid: asyncio.to_thread(OWNER_A.post, "/push/test", json={"id": sid})  # noqa: E731
             assert (await post(theirs.id)).status_code == 404
             push_send._disabled = "push is off: set VAPID_SUBJECT"
-            r = await post(theirs.id)
-            assert r.status_code == 503 and "VAPID_SUBJECT" in r.text, r.text
+            assert (await post(theirs.id)).status_code == 404, "not yours comes before web push being off"
             assert (await post(mine.id)).json() == {"status": 200, "reason": "accepted"}
             assert fake.calls[-1][2]["type"] == "test" and "account_id" not in fake.calls[-1][2]
             fake.on = False
@@ -695,7 +755,9 @@ def test_post_test_native_reasons():
             fake.on, fake.status = True, 401
             assert (await post(mine.id)).json() == {
                 "status": 401, "reason": "apns refused the relay's push credentials; check its key file"}
-            assert mine.id in push_send._subs and len(fake.calls) == 2
+            fake.note = "the transport's own words"
+            assert (await post(mine.id)).json() == {"status": 401, "reason": "the transport's own words"}
+            assert mine.id in push_send._subs and len(fake.calls) == 3
             await push_send.stop()
     asyncio.run(go())
 
@@ -714,7 +776,8 @@ def test_enabled_fcm_module_gets_puts_and_notices():
             await events.broadcast(purchase(5601))
             await _settle(lambda: len(fcm.calls) == 1)
             n = pn.notices_for(purchase(5601))[0]
-            assert fcm.calls == [(FCM_TOKEN, TOPIC, pn.payload(n), pn.urgency(n), push_send._client)], fcm.calls
+            assert fcm.calls == [(FCM_TOKEN, TOPIC, {**pn.payload(n), "sid": r.json()["id"]}, pn.urgency(n),
+                                  push_send._client)], fcm.calls
             assert push_send.stats()["native"]["fcm"] == {"sent": 1, "failed": 0, "pruned": 0}
             await push_send.stop()
     asyncio.run(go())
@@ -741,6 +804,43 @@ def test_delete_and_logout_remove_native_row():
         sid = a.put("/push/native", json=_native_body()).json()["id"]
         assert a.post("/auth/logout").status_code == 200
         assert not _rows(id=sid) and sid not in push_send._subs
+
+
+def test_put_paused_across_logout_leaves_no_row_and_no_cache_entry():
+    import server
+    _fresh()
+    a = fx.login_owner("agency_a_owner")
+    pid, _ = _who(a)
+    real = push_api._store
+
+    async def go():
+        entered, gate = asyncio.Event(), asyncio.Event()
+
+        async def paused(*args):
+            entered.set()
+            await gate.wait()
+            return await real(*args)
+        with mock.patch.object(push_api, "_store", paused):
+            async with httpx.AsyncClient(transport=httpx.ASGITransport(app=server.app), base_url="http://testserver",
+                                         cookies=dict(a.cookies)) as hc:
+                put = asyncio.create_task(hc.put("/push/native", json=_native_body()))
+                await asyncio.wait_for(entered.wait(), 3)
+                assert (await hc.post("/auth/logout")).status_code == 200
+                gate.set()
+                return await put
+    with installed("apns", Fake()):
+        r = asyncio.run(go())
+    assert r.status_code == 401, r.text
+    assert not _rows(principal_id=pid), "a PUT that commits after logout must not leave a row"
+    assert not [s for s in push_send._subs.values() if s.principal_id == pid]
+
+
+def test_test_push_for_unknown_id_is_404_even_with_web_push_off():
+    _fresh()
+    a = fx.login_owner("agency_a_owner")
+    with mock.patch.object(push_send, "_disabled", "push is off: set VAPID_SUBJECT"):
+        r = a.post("/push/test", json={"id": "nope"})
+    assert r.status_code == 404, r.text
 
 
 def test_queued_retry_after_rebind_never_reaches_new_owner():

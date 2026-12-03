@@ -1920,23 +1920,27 @@ _Avoid_: warning, terms, consent (that is the enrolment consent attestation), on
 ### Native shell
 
 **Native shell**:
-The Capacitor app under `mobile/` whose web view loads one Deployment's hosted app by `server.url` and adds native push, App lock, the share sheet and photo picking (ADR-0087). The hosted app asks `inNativeShell()` (`app/lib/nativeShell.ts`).
-_Avoid_: shell on its own (the web app's frame, `app/components/shell/`), wrapper, Capacitor app, mobile app, iOS app (there are two Brand apps), Desktop app (`desktop/`, Electron); platform for iOS or Android (a Platform is OnlyFans, Fansly or MYM; say OS)
+The Capacitor app under `mobile/` whose web view loads one Deployment's hosted app by `server.url` (on iOS the Server setting can name another) and adds native push, App lock, the share sheet and photo picking (ADR-0087). iOS is one app; Android has two flavors. The hosted app asks `inNativeShell()` (`app/lib/nativeShell.ts`).
+_Avoid_: shell on its own (the web app's frame, `app/components/shell/`), wrapper, Capacitor app, mobile app, iOS app (say Brand app), Desktop app (`desktop/`, Electron); platform for iOS or Android (a Platform is OnlyFans, Fansly or MYM; say OS)
 
 **Brand**:
-One of the identities the Native shell is built as, `mobile/brands/<brand>/brand.json`: name, app id, server URL, colours, icon, mirroring `desktop/brands/`. Inflowwww loads https://app.inflowwww.com.
+One of the identities the Native shell is built as, `mobile/brands/<brand>/brand.json`: name, app id, server URL, colours, icon, mirroring `desktop/brands/`. Inflowwww loads https://app.inflowwww.com. iOS builds Inflowwww only and reaches other Deployments through the Server setting (ADR-0091 one iOS app); Android builds each Brand as a flavor (ADR-0091 Android flavors).
 _Avoid_: flavor (Android's build mechanism for it), target, white-label, tenant, client brand (`app/public/client-brand/`), the Removal service's brand (Leak tracker)
 
 **Brand app**:
-One Brand's build of the Native shell for one OS, with its own bundle id, App Store record and Unlisted distribution request.
+One Brand's build of the Native shell for one OS, with its own bundle id, store record and Unlisted distribution request. iOS has one (Inflowwww, whatever Deployment it points at); Android has two.
 _Avoid_: iOS app, store app, app variant
 
 **Brand switch**:
-`mobile/scripts/brand.mjs <brand>`, which writes one Brand's generated files (iOS `Brand.xcconfig`, `www/brand.js`, icons, splash) into the one project before `cap sync`. The working tree holds one Brand at a time (ADR-0089).
+`mobile/scripts/brand.mjs <brand>`, which writes one Brand's generated files (`www/brand.js`, Android Flavor configs, and for `inflowwww` only the iOS `Brand.xcconfig`, icons, splash) into the one project before `cap sync`. The working tree holds one Brand at a time; iOS scripts always apply `inflowwww` (ADR-0089, ADR-0091 one iOS app).
 _Avoid_: brand script, per-brand project, rebrand
 
+**Server setting**:
+The Server field in iOS Settings → Inflowwww: an https host the iOS Brand app loads instead of its default server URL, read at cold launch only. On a change the app first opens the old server so its web code deletes that server's push registration, then goes to the new one; if the old server cannot be reached the app still ends on the new one and retries the cleanup on the next 2 cold launches, after which the old server keeps pushing until the user switches back and signs out there (taps on those pushes do nothing) (ADR-0091 one iOS app). Android has none; each Brand flavor loads its Brand's server URL.
+_Avoid_: server picker, host switch, Brand switch (applies a Brand to the working tree)
+
 **Offline page**:
-`mobile/www/index.html`, the only web page the Native shell bundles, shown when its Brand's server URL cannot load; Retry reloads that URL.
+`mobile/www/index.html`, the only web page the Native shell bundles, shown when the server it loads (on iOS the Server setting's, else the Brand's) cannot load; Retry reloads that server (during a Server setting change, the old one, so its cleanup still runs).
 _Avoid_: fallback page, error page, splash, bundled app
 
 **Shell marker**:
@@ -1980,7 +1984,7 @@ The adapter that delivers a notice through one native push provider, `service/pu
 _Avoid_: provider on its own (the endpoint's `<provider>` name), push service (Web Push's), driver, channel (Android's notification channel `activity`)
 
 **Topic**:
-A Brand app's bundle id (e.g. `com.inflowwww.app`) as a Native subscription carries it and APNs receives it as `apns-topic`. The Relay accepts only Topics in `PUSH_NATIVE_TOPICS`.
+A Brand app's bundle id (`com.inflowwww.app` on iOS, the one app on every host; the Brand's app id on Android) as a Native subscription carries it and APNs receives it as `apns-topic`. The Relay accepts only Topics in `PUSH_NATIVE_TOPICS`.
 _Avoid_: bundle id in push code, app id (Capacitor's name for the same string, fine in config), FCM topic (FCM's pub-sub feature, unused)
 
 **Rebind**:

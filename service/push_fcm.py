@@ -17,8 +17,8 @@ import httpx
 from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import padding, rsa
 
+import push_decide as pd
 import push_native
-import push_send
 
 log = logging.getLogger("of-relay.push")
 
@@ -234,7 +234,7 @@ def _message(token: str, payload: dict) -> dict:
         "token": token,
         "notification": {"title": payload.get("title", ""), "body": payload.get("body", "")},
         "data": data,
-        "android": {"priority": "HIGH", "ttl": f"{push_send.TTL_S}s",
+        "android": {"priority": "HIGH", "ttl": f"{pd.TTL_S}s",
                     "notification": {"tag": data.get("tag", ""), "channel_id": CHANNEL}},
     }}
 
@@ -247,8 +247,11 @@ def _error_codes(r: httpx.Response) -> set[str]:
         return set()
 
 
-async def send(token: str, topic: str, payload: dict, urgency: str,
-               client: httpx.AsyncClient) -> Answer:
+async def send(token: str, topic: str, payload: dict, urgency: str, client: httpx.AsyncClient) -> pd.Sent:
+    return pd.Sent(*await _send(token, payload, client))
+
+
+async def _send(token: str, payload: dict, client: httpx.AsyncClient) -> Answer:
     global _token
     cfg = _current()
     if cfg is None:

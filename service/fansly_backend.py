@@ -113,13 +113,15 @@ def prove(session: dict) -> tuple[dict, dict]:
 
 def save(session: dict, me: dict, *, nickname: str | None, make_active: bool) -> Path:
     import platforms
+    from db import account_purge
 
     account_id = str(session["accountId"])
     platforms.require_account(account_id)
     name = me.get("name") or me.get("username")
     adir = account_registry.account_dir(account_id)
-    adir.mkdir(parents=True, exist_ok=True)
     session_file = adir / SESSION_FILENAME
+    account_purge.check_write(account_id, require_registered=False)
+    adir.mkdir(parents=True, exist_ok=True)
     session_file.write_text(json.dumps(session, indent=2) + "\n")
     try:
         session_file.chmod(0o600)

@@ -1912,16 +1912,7 @@ class LeftCreator(Base):
     platform: Mapped[str] = mapped_column(String, nullable=False)
     left_at: Mapped[datetime] = mapped_column(DateTime, nullable=False)
     by_user_id: Mapped[str | None] = mapped_column(String)
-
-
-class LeftPending(Base):
-    __tablename__ = "left_pending"
-
-    account_id: Mapped[str] = mapped_column(String, primary_key=True)
-    platform: Mapped[str] = mapped_column(String, nullable=False)
-    left_at: Mapped[datetime] = mapped_column(DateTime, nullable=False)
-    by_user_id: Mapped[str | None] = mapped_column(String)
-    failure: Mapped[str | None] = mapped_column(Text)
+    link_gen: Mapped[int | None] = mapped_column(Integer)
 
 
 class LeakWatchOptOut(Base):

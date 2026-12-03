@@ -7,8 +7,7 @@ import logging
 import os
 import re
 import threading
-import types
-from typing import TYPE_CHECKING, Callable
+from typing import TYPE_CHECKING, Callable, Protocol, cast
 
 import push_decide as pd
 
@@ -17,10 +16,18 @@ if TYPE_CHECKING:
 
 log = logging.getLogger("of-relay.push")
 
+
+class Transport(Protocol):
+    def enabled(self) -> bool: ...
+
+    async def send(self, token: str, topic: str, payload: dict, urgency: str,
+                   client: httpx.AsyncClient) -> pd.Sent: ...
+
+
 PROVIDERS = ("apns", "fcm")
 DEFAULT_TOPICS = ("com.inflowwww.app",)
 _TOKEN = {"apns": re.compile(r"[0-9a-fA-F]{64,200}"), "fcm": re.compile(r"[A-Za-z0-9_:\-]{32,1024}")}
-_mods: dict[str, types.ModuleType | None] = {}
+_mods: dict[str, Transport | None] = {}
 _lock = threading.Lock()
 _fence: contextvars.ContextVar[Callable[[], bool] | None] = contextvars.ContextVar("push_fence", default=None)
 
@@ -40,9 +47,9 @@ def _parse_topics(raw: str | None) -> frozenset[str]:
 TOPICS = _parse_topics(os.environ.get("PUSH_NATIVE_TOPICS"))
 
 
-def _load(name: str) -> types.ModuleType | None:
+def _load(name: str) -> Transport | None:
     try:
-        return importlib.import_module(f"push_{name}")
+        return cast(Transport, importlib.import_module(f"push_{name}"))
     except (Exception, SystemExit) as e:
         if isinstance(e, ModuleNotFoundError) and e.name == f"push_{name}":
             log.info("push_%s not installed: %s push is off", name, name)
@@ -51,7 +58,7 @@ def _load(name: str) -> types.ModuleType | None:
         return None
 
 
-def transport(name: str) -> types.ModuleType | None:
+def transport(name: str) -> Transport | None:
     if name not in PROVIDERS:
         return None
     if name not in _mods:
@@ -101,13 +108,16 @@ def fenced() -> bool:
 
 
 async def send(provider: str, topic: str, token: str, payload: dict, urgency: str,
-               client: httpx.AsyncClient, fence: Callable[[], bool] | None = None) -> tuple[int | None, str | None]:
+               client: httpx.AsyncClient, fence: Callable[[], bool]) -> pd.Sent:
+    t = transport(provider)
+    if t is None:
+        return pd.Sent(None, note=f"{provider} push has no transport on this relay")
     reset = _fence.set(fence)
     try:
-        return await transport(provider).send(token, topic, payload, urgency, client)
+        return await t.send(token, topic, payload, urgency, client)
     except Exception:
         log.warning("push_%s send raised", provider, exc_info=True)
-        return None, None
+        return pd.Sent(None)
     finally:
         _fence.reset(reset)
 

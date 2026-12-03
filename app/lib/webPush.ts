@@ -49,6 +49,8 @@ export interface PushTransport {
   sync(settings: NotifSettings, gen: number, forced: boolean): Promise<void>;
   show(title: string, options: NotificationOptions): Promise<void>;
   unsubscribe(): Promise<void>;
+  owed(): boolean;
+  leave(): Promise<void>;
   cancel(reason: Error): void;
   reset(): void;
 }
@@ -58,6 +60,7 @@ export type PushKey = ({ key: string } | { key: null; reason: string }) & { nati
 export const SYNC_DEBOUNCE_MS = 1_000;
 const READY_MS = 5_000;
 const DRAIN_MS = 3_000;
+export const LEAVE_MS = 5_000;
 
 let state: PushState = { id: null, failed: null };
 // Bumped by logout: an in-flight PUT/DELETE must not revive the id.
@@ -75,6 +78,10 @@ function set(next: Partial<PushState>): void {
 
 export function pushSupported(): boolean {
   return transport().supported();
+}
+
+function canTurnOff(): boolean {
+  return pushSupported() || transport().owed();
 }
 
 export function pushPermission(): NotificationPermission | null {
@@ -251,6 +258,8 @@ const web: PushTransport = {
     const sub = await (reg ?? await registration().catch(() => null))?.pushManager.getSubscription();
     if (sub) await relay.delete("/push/subscription", undefined, { endpoint: sub.endpoint });
   },
+  owed: () => false,
+  leave: async () => {},
   cancel: () => {},
   reset() {
     key = null;
@@ -325,14 +334,14 @@ async function unsubscribeNow(gen: number): Promise<void> {
 
 export function unsubscribePush(): Promise<void> {
   lastSettings = null;
-  return pushSupported() ? queued(unsubscribeNow).catch(failed) : Promise.resolve();
+  return canTurnOff() ? queued(unsubscribeNow).catch(failed) : Promise.resolve();
 }
 
 let syncTimer: ReturnType<typeof setTimeout> | null = null;
 let syncForce = false;
 
 export function syncPush(settings: NotifSettings, { force = false }: { force?: boolean } = {}): void {
-  if (closed || !pushSupported()) return;
+  if (closed || !canTurnOff()) return;
   lastSettings = settings;
   if (syncTimer) clearTimeout(syncTimer);
   syncForce ||= force;
@@ -342,6 +351,7 @@ export function syncPush(settings: NotifSettings, { force = false }: { force?: b
     syncForce = false;
     void queued(async (gen) => {
       if (!pushWanted(settings)) return synced === OFF && !forced ? undefined : unsubscribeNow(gen);
+      if (!pushSupported()) return;
       await transport().sync(settings, gen, forced);
     }).catch(failed);
   }, SYNC_DEBOUNCE_MS);
@@ -361,6 +371,20 @@ export async function forgetPush(): Promise<void> {
     await Promise.race([chain, new Promise<void>((r) => { cap = setTimeout(r, DRAIN_MS); })]);
   } finally {
     clearTimeout(cap);
+  }
+}
+
+export async function leaveServer(to: string, go: (url: string) => void = (u) => window.location.replace(u)): Promise<void> {
+  let cap: ReturnType<typeof setTimeout> | undefined;
+  const cleanup = (async () => {
+    await forgetPush();
+    await transport().leave();
+  })().catch(() => undefined);
+  try {
+    await Promise.race([cleanup, new Promise<void>((r) => { cap = setTimeout(r, LEAVE_MS); })]);
+  } finally {
+    clearTimeout(cap);
+    go(to);
   }
 }
 

@@ -92,7 +92,6 @@ LOCAL_TABLES = {"alembic_version", "data_migrations", "cell_meta"}
 
 JOBS = {
     "agency-copy-poll": ("cell_local", "none", "data Cell long-polls control for the Agency copy; writes only copied tables and cell_meta"),
-    "creator-leave-resend": ("cell_local", "db", "sends committed left_pending rows from the data Cell to Control"),
     "reservation-activation-retry": ("cell_local", "registry", "reasserts active reservations for connected Creators owned by this data Cell"),
     "bell-notices-to-control": ("cell_local", "none", "data Cell posts its agency_notifications rows to control's bell; reads only that table"),
     "s4s-sync": ("cell_local", "none", "data Cell sends its S4S profiles and slot outcomes to control and takes "
@@ -148,6 +147,8 @@ FILES = {
     ".env": ("cell_local", False, True, ["lit:.env"], "this Relay's env file"),
     "secrets.json": ("cell_local", False, True, ["lit:secrets.json"], "this Relay's secrets store"),
     "$VAPID_KEY_FILE": ("cell_local", False, True, ["env:VAPID_KEY_FILE"], "Web Push key; one per Relay, never rotates"),
+    "$APNS_CONFIG_FILE": ("cell_local", False, True, ["env:APNS_CONFIG_FILE"],
+                          "APNs provider key; one per Relay, every sending Cell needs it"),
     "$FCM_SERVICE_ACCOUNT_FILE": ("cell_local", False, True, ["env:FCM_SERVICE_ACCOUNT_FILE"],
                                   "FCM service-account key; one per Relay, every sending Cell needs it"),
     "$SETTINGS_BACKUP_DIR/": ("cell_local", False, False, ["env:SETTINGS_BACKUP_DIR"], "settings backups"),

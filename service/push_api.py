@@ -25,9 +25,11 @@ router = APIRouter(prefix="/push", tags=["push"])
 
 MAX_PER_PRINCIPAL = 10
 RATE_PUT = 20
+SIGNED_OUT_S = 600
 TYPE_KEYS = frozenset({"message", "purchases", "tip", "subscribed", "commented", "mentioned", "favorited"})
 _puts: dict[tuple[str, str], deque] = {}
 _endpoint_locks: weakref.WeakValueDictionary[str, asyncio.Lock] = weakref.WeakValueDictionary()
+_signed_out: dict[tuple[str, str, int], float] = {}
 
 
 def _cookie_principals(request: Request) -> list[tuple[str, str, int]]:
@@ -159,6 +161,13 @@ async def _save(kind: str, pid: str, issued: int, endpoint: str, p256dh: str, au
             sub, evicted = await _store(*args)
         for sid in evicted:
             push_send.forget(sid)
+        if (kind, pid, issued) in _signed_out:
+            async with get_session() as s:
+                await s.execute(delete(PushSubscription).where(
+                    PushSubscription.id == sub.id, PushSubscription.principal_kind == kind,
+                    PushSubscription.principal_id == pid, PushSubscription.issued_ms == issued))
+            push_send.forget(sub.id)
+            raise HTTPException(status_code=401, detail="signed out meanwhile")
         push_send.upsert(sub)
     return sub.id
 
@@ -227,21 +236,36 @@ class _TestBody(BaseModel):
     delay_s: float = Field(0, ge=0, le=15)
 
 
+async def _unloaded_web_row(sub_id: str, kind: str, pid: str) -> bool:
+    async with get_session() as s:
+        ep = (await s.execute(select(PushSubscription.endpoint).where(
+            PushSubscription.id == sub_id, PushSubscription.principal_kind == kind,
+            PushSubscription.principal_id == pid))).scalar_one_or_none()
+    return ep is not None and push_native.parse(ep) is None
+
+
 @router.post("/test")
 async def post_test(request: Request, body: _TestBody = Body(...)) -> dict:
     kind, pid, _ = _principal(request)
     sub = push_send.owned(body.id, kind, pid)
-    if sub is None or sub.provider is None:
-        _live()
     if sub is None:
+        if await _unloaded_web_row(body.id, kind, pid):
+            _live()
         raise HTTPException(status_code=404, detail="no such subscription")
+    if sub.provider is None:
+        _live()
     return await push_send.send_test(body.id, body.delay_s, kind, pid)
 
 
 async def forget_cookies(request: Request) -> int:
     n = 0
     try:
+        now = time.monotonic()
+        for k, t in list(_signed_out.items()):
+            if now - t > SIGNED_OUT_S:
+                del _signed_out[k]
         for kind, pid, issued in _cookie_principals(request):
+            _signed_out[(kind, pid, issued)] = now
             async with get_session() as s:
                 ids = (await s.execute(delete(PushSubscription).where(
                     PushSubscription.principal_kind == kind, PushSubscription.principal_id == pid,

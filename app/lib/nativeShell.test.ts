@@ -5,7 +5,7 @@ import { cleanup, fireEvent, render, renderHook, screen } from "@testing-library
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { POPOUT_FEATURES, POPOUT_WINDOW } from "./nav";
-import { inNativeShell, install, nativePlatform, nativeShare, shellTopic, useInNativeShell } from "./nativeShell";
+import { inNativeShell, install, leaveTarget, nativePlatform, nativeShare, shellTopic, useInNativeShell } from "./nativeShell";
 
 const IPHONE_UA =
   "Mozilla/5.0 (iPhone; CPU iPhone OS 18_1 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148 InflowwwwApp/com.inflowwww.app";
@@ -74,6 +74,27 @@ describe("detection", () => {
     stubShell("electron", IPHONE_UA);
     expect(inNativeShell()).toBe(true);
     expect(nativePlatform()).toBeNull();
+  });
+});
+
+describe("leaveTarget", () => {
+  const OLD = "https://app.inflowwww.com/messages-pro?x=1";
+  it.each<[string, unknown, string, string | null]>([
+    ["another https server", "https://other.example/", OLD, "https://other.example/"],
+    ["no trailing slash, path and query dropped", "https://other.example:8443/a?b=1#c", OLD, "https://other.example:8443/"],
+    ["already on the target", "https://app.inflowwww.com/", OLD, null],
+    ["target differs only by path", "https://app.inflowwww.com/chat", OLD, null],
+    ["same host, other port", "https://app.inflowwww.com:8443/", OLD, "https://app.inflowwww.com:8443/"],
+    ["dev http", "http://localhost:3000/", OLD, "http://localhost:3000/"],
+    ["not set", undefined, OLD, null],
+    ["not a string", { href: "https://other.example/" }, OLD, null],
+    ["empty", "", OLD, null],
+    ["not a URL", "other.example", OLD, null],
+    ["javascript:", "javascript:alert(1)", OLD, null],
+    ["credentials", "https://u:p@other.example/", OLD, null],
+    ["unparseable here", "https://other.example/", "not a url", null],
+  ])("%s", (_l, raw, here, want) => {
+    expect(leaveTarget(raw, here)).toBe(want);
   });
 });
 

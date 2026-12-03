@@ -61,7 +61,7 @@ FIELDS: dict[str, tuple[str, ...]] = {
     "push_subscriptions": ("id", "endpoint", "p256dh", "auth", "principal_kind", "principal_id", "issued_ms", "types",
                            "platforms", "created_at", "updated_at"),
     "runtime_switches": ("name", "value_json", "updated_by", "updated_at"),
-    "left_creators": ("account_id", "platform", "left_at", "by_user_id"),
+    "left_creators": ("account_id", "platform", "left_at", "by_user_id", "link_gen"),
 }
 COPIED = tuple(FIELDS)
 SECRET = frozenset({"password", "totp_secret", "totp_enabled_at", "totp_recovery", "totp_last_step"})
@@ -840,6 +840,9 @@ async def _reload_push(path: str) -> None:
     with contextlib.closing(_connect(path)) as db:
         db.row_factory = sqlite3.Row
         rows = db.execute("SELECT * FROM push_subscriptions").fetchall()
+        moved = [(r["id"],) for r in rows if push_send.rebound(r["id"], r["principal_kind"], r["principal_id"])]
+        if moved:
+            db.executemany("DELETE FROM push_sent WHERE sub_id = ?", moved)
     keep = set()
     for r in rows:
         if push_send.usable(r["endpoint"]):

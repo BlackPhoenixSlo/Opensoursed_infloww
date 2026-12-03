@@ -62,5 +62,7 @@ numpy==2.5.4
 http-ece==1.2.1
 py-vapid==1.9.6
 cryptography==50.0.2
+# APNs (service/push_apns.py): Apple only accepts HTTP/2.
+h2==4.3.0
 # slop/run --map only (slop/README.md "Which scenarios to run"): the relay under coverage.py.
 coverage==7.17.2

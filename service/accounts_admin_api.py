@@ -691,6 +691,16 @@ def admin_accounts_update(account_id: str, body: _AccountUpdateBody = Body(...))
     return {"ok": True, "account": meta}
 
 
+async def _leaving_platform(account_id: str, user_id: str, *, placeholder: bool) -> str:
+    if any(owner != user_id for owner in await owners_of(account_id)):
+        raise cell_mode.refusal(409, "held_elsewhere", message="This Creator is held by another Agency")
+    if account_registry.get_account(account_id) is not None:
+        return account_registry.get_platform(account_id)
+    if placeholder and (platform := cell_mode.owned_platform(account_id)):
+        return platform
+    raise HTTPException(status_code=404, detail=f"unknown account {account_id!r}")
+
+
 @router.delete("/admin/accounts/{account_id}")
 async def admin_accounts_remove(account_id: str) -> dict[str, Any]:
     user = _get_request_user()
@@ -699,17 +709,14 @@ async def admin_accounts_remove(account_id: str) -> dict[str, Any]:
             raise HTTPException(status_code=403, detail="owner required")
         raise HTTPException(status_code=401, detail="sign in required")
     assert_account_owned(account_id)
-    here = True
-    async with account_purge.write_guard(account_id, require_registered=False):
-        if any(owner != user.id for owner in await owners_of(account_id)):
-            raise cell_mode.refusal(409, "held_elsewhere", message="This Creator is held by another Agency")
-        if account_registry.get_account(account_id) is not None:
-            platform = account_registry.get_platform(account_id)
-        elif leak_cells.data_cell() and (platform := cell_mode.owned_platform(account_id)):
-            here = False
-        else:
-            raise HTTPException(status_code=404, detail=f"unknown account {account_id!r}")
-        leave = await left_creators.begin(account_id, platform, user.id, here=here)
+    if leak_cells.data_cell():
+        account_purge.check_write(account_id, require_registered=False)
+        platform = await _leaving_platform(account_id, user.id, placeholder=True)
+        leave = await left_creators.leave_via_control(account_id, platform, user.id)
+    else:
+        async with account_purge.write_guard(account_id, require_registered=False):
+            platform = await _leaving_platform(account_id, user.id, placeholder=False)
+            leave = await left_creators.begin(account_id, platform, user.id)
     await leave.finish()
     _kick_db_sync(f"accounts-delete-{account_id}")
     return {"ok": True}

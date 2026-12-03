@@ -34,6 +34,7 @@ _HERMETIC_KEYS = ("ANTHROPIC_API_KEY", "HELP_ASSISTANT_ANTHROPIC_KEY")
 for _k in _HERMETIC_KEYS:
     os.environ.setdefault(_k, "")
 os.environ.setdefault("VAPID_KEY_FILE", str(Path(tempfile.gettempdir()) / f"vapid_test_{uuid.uuid4().hex}.pem"))
+os.environ.setdefault("APNS_CONFIG_FILE", str(Path(tempfile.gettempdir()) / f"apns_test_{uuid.uuid4().hex}.json"))
 
 
 def bootstrap() -> None:
@@ -60,6 +61,8 @@ def bootstrap() -> None:
     llm_providers._api_key = _api_key
 
     asyncio.run(init_db())
+    import creator_links
+    creator_links.install(os.environ["CHATTERLY_DB_URL"])
     import runtime_switches
     asyncio.run(runtime_switches.load())
 

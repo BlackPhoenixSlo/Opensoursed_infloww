@@ -385,6 +385,33 @@ async def case_changed_grant_section_clears_caches() -> None:
 
 
 
+async def case_copied_rebind_drops_the_cells_dedup_tags_for_that_sub() -> None:
+    import push_send
+    ctl, cell = _seeded_control("ctl-rebind"), _fresh("cell-rebind", "data")
+    with contextlib.closing(_db(ctl)) as db:
+        for sid in ("r1", "r2"):
+            db.execute("INSERT INTO push_subscriptions (id, endpoint, p256dh, auth, principal_kind, principal_id,"
+                       " issued_ms, types, platforms, created_at, updated_at) VALUES (?, ?, '', '', 'user', 'u1', 1,"
+                       " '[\"purchases\"]', '{}', '2026', '2026')",
+                       (sid, f"native:apns:com.inflowwww.app:{sid * 32}"))
+
+    async def copy(have: dict | None) -> None:
+        res = ac.apply(cell, _doc(ctl, have))
+        await ac._reload_runtime(cell, set(res["tables"]))
+    await copy(None)
+    with contextlib.closing(_db(cell)) as db:
+        db.executemany("INSERT INTO push_sent (sub_id, tag, sent_at) VALUES (?, 'A:1', '2026-12-01 00:00:00')",
+                       [("r1",), ("r2",)])
+    with contextlib.closing(_db(ctl)) as db:
+        db.execute("UPDATE push_subscriptions SET principal_id = 'u2', updated_at = '2027' WHERE id = 'r1'")
+        db.execute("UPDATE push_subscriptions SET types = '[\"purchases\", \"tip\"]', updated_at = '2027' WHERE id = 'r2'")
+    await copy(ac.meta_at(cell)["section_sha"])
+    assert push_send._subs["r1"].principal_id == "u2"
+    with contextlib.closing(_db(cell)) as db:
+        left = sorted(r[0] for r in db.execute("SELECT sub_id FROM push_sent"))
+    assert left == ["r2"], f"the previous owner's dedup tags survive a copied rebind: {left}"
+
+
 async def case_held_polls_share_one_version_read_and_one_snapshot() -> None:
     import asyncio
     ctl = _seeded_control("ctl-herd")

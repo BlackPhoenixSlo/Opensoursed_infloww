@@ -1308,9 +1308,11 @@ async def _start_event_pumps() -> None:
         restore_reconcile.install(sync_database_url())
         await cell_hold.boot(sync_database_url())
         import agency_copy
+        import creator_links
         import creator_reservations
         import left_creators
         role = cell_mode.role()
+        creator_links.install(sync_database_url())
         if role == "control":
             import public_links
             creator_reservations.install(sync_database_url())
@@ -1335,7 +1337,6 @@ async def _start_event_pumps() -> None:
             if os.environ.get("OI_CELL_CONTROL_URL"):
                 _spawn_bg(agency_copy.poll_forever(agency_copy.db_path(sync_database_url())), "agency-copy-poll")
                 _spawn_bg(creator_reservations.retry_activations(), "reservation-activation-retry")
-                _spawn_bg(left_creators.resend_forever(), "creator-leave-resend")
                 import cell_notices
                 _spawn_bg(cell_notices.forward_forever(), "bell-notices-to-control")
                 import s4s_cells

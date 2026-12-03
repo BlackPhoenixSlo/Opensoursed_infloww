@@ -544,7 +544,7 @@ def case_herd_cutoff_discards_old_bursts():
     with _Events(), _Watch():
         proxy_health._spawn = lambda *_: None
         start = _CLOCK[0]
-        events = {0: a, 160: a, 165: b, 175: b, 320: a, 321: a, 325: c, 335: c}
+        events = {0: a, 160: a, 165: b, 175: b, 320: a, 325: c, 335: c}
         for t in range(501):
             _CLOCK[0] = start + t
             if label := events.get(t):

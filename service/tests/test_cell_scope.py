@@ -116,10 +116,10 @@ def case_unreviewed_job_and_file_refuse_a_scope_write():
     assert not [b for b in scan.validate(again) if "fixture" in b], scan.validate(again)
 
 
-def case_named_leave_job_replaces_unreviewed_registry_iteration():
-    name = "creator-leave-resend"
+def case_named_job_replaces_unreviewed_registry_iteration():
+    name = "account-purge-resume"
     live = {"routes": {}, "tables": {}, "files": set(), "jobs": {name: {}}}
-    old = {"jobs": {name: {"scope": "cell_local", "iterates": "registry", "why": "sends leaves",
+    old = {"jobs": {name: {"scope": "cell_local", "iterates": "registry", "why": "resumes purges",
                             "hint": {"kind": "task", "rule": "unreviewed"}}}}
     row = scan.merge(scan.draft(live, {}, set()), old)["jobs"][name]
     assert (row["scope"], row["iterates"], row["hint"]["rule"]) == ("cell_local", "db", "named")

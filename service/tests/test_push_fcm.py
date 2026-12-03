@@ -150,9 +150,15 @@ def _payload(**kw):
     return pn.payload(n)
 
 
+async def _fcm(*a):
+    got = await push_fcm.send(*a)
+    assert isinstance(got, pd.Sent) and got[2:] == (None, None), got
+    return got[:2]
+
+
 async def _send(g: Google, payload=None, urgency="normal", token=DEVICE):
     async with httpx.AsyncClient(transport=httpx.MockTransport(g)) as client:
-        return await push_fcm.send(token, "com.example.brand", payload or _payload(), urgency, client)
+        return await _fcm(token, "com.example.brand", payload or _payload(), urgency, client)
 
 
 def _clock(start=1000.0):
@@ -183,7 +189,7 @@ def test_message_mapping():
     assert msg["token"] == DEVICE
     assert msg["notification"] == {"title": "Fan Name", "body": "hey there"}
     assert msg["data"] == {"v": "1", "tag": "1001:m42", "type": "message", "account_id": "1001"}, msg["data"]
-    assert msg["android"] == {"priority": "HIGH", "ttl": f"{push_send.TTL_S}s",
+    assert msg["android"] == {"priority": "HIGH", "ttl": f"{pd.TTL_S}s",
                               "notification": {"tag": "1001:m42", "channel_id": "activity"}}, msg["android"]
     asyncio.run(_send(g, _payload(), urgency="high"))
     msg = _body(g.sends[1])["message"]
@@ -194,7 +200,7 @@ def test_message_mapping():
 
 def test_ttl_follows_web_push_ttl():
     g = Google(_install())
-    with mock.patch.object(push_send, "TTL_S", 90):
+    with mock.patch.object(pd, "TTL_S", 90):
         asyncio.run(_send(g))
     assert _body(g.sends[0])["message"]["android"]["ttl"] == "90s"
 
@@ -270,7 +276,7 @@ def test_concurrent_sends_mint_once():
 
         async def go():
             async with httpx.AsyncClient(transport=httpx.MockTransport(g)) as client:
-                return await asyncio.gather(*(push_fcm.send(f"{DEVICE}{i}", "t", _payload(), "normal", client)
+                return await asyncio.gather(*(_fcm(f"{DEVICE}{i}", "t", _payload(), "normal", client)
                                               for i in range(8)))
         assert asyncio.run(go()) == [(200, None)] * 8
         assert len(g.mints) == 1 and len(g.sends) == 8, (len(g.mints), len(g.sends))
@@ -452,7 +458,7 @@ def test_mint_failures_are_retryable():
 
 async def _gather8(g: Google):
     async with httpx.AsyncClient(transport=httpx.MockTransport(g)) as client:
-        return await asyncio.gather(*(push_fcm.send(f"{DEVICE}{i}", "t", _payload(), "normal", client)
+        return await asyncio.gather(*(_fcm(f"{DEVICE}{i}", "t", _payload(), "normal", client)
                                       for i in range(8)))
 
 
@@ -508,7 +514,7 @@ def test_mint_failure_shared_by_waiters_until_retry_after():
 def test_key_removed_or_swapped_mid_mint_sends_nothing_to_old_project():
     async def race(g, change):
         async with httpx.AsyncClient(transport=httpx.MockTransport(g)) as client:
-            tasks = [asyncio.create_task(push_fcm.send(f"{DEVICE}{i}", "t", _payload(), "normal", client))
+            tasks = [asyncio.create_task(_fcm(f"{DEVICE}{i}", "t", _payload(), "normal", client))
                      for i in range(2)]
             await asyncio.sleep(0.01)
             change()

@@ -13,11 +13,13 @@ import { DEFAULT_NOTIF_SETTINGS, type NotifSettings } from "@/lib/notifSettings"
 import { pushBody } from "@/lib/pushPrefs";
 import {
   KEY_CHANGED,
+  LEAVE_MS,
   NOT_READY,
   SYNC_DEBOUNCE_MS,
   forgetPush,
   iosTab,
   isPushLive,
+  leaveServer,
   listenNotificationClicks,
   listenPushNotices,
   primePush,
@@ -516,11 +518,13 @@ describe("in the Native shell", () => {
     expect(fp.api.addListener.mock.invocationCallOrder[0]).toBeLessThan(fp.api.register.mock.invocationCallOrder[0]);
   });
 
-  it("a second sync with the same token and settings PUTs nothing; a forced (visible) one re-PUTs", async () => {
+  it("a second sync with the same token and settings PUTs nothing; a forced (visible) one re-PUTs after a minute", async () => {
+    const now = vi.spyOn(Date, "now").mockReturnValue(1_000_000);
     await sync(settings);
     await sync(settings);
     expect(fp.api.register).toHaveBeenCalledTimes(2);
     expect(puts()).toHaveLength(1);
+    now.mockReturnValue(1_000_000 + 60_000);
     await sync(settings, { force: true });
     expect(fp.api.register).toHaveBeenCalledTimes(3);
     expect(puts()).toHaveLength(2);
@@ -554,7 +558,7 @@ describe("in the Native shell", () => {
       for (const m of ["getItem", "setItem", "removeItem"] as const) {
         vi.spyOn(Storage.prototype, m).mockImplementation(() => { throw new DOMException("denied", "SecurityError"); });
       }
-    }, 2],
+    }, 1],
     ["PUT /push/native 400", () => { routes["PUT /push/native"] = json({ detail: { reason: "bad device token" } }, 400); }, 2],
   ])("%s: the app's own register() does not wake the watcher into a sync loop", async (_l, arrange, wantPuts) => {
     arrange();
@@ -807,6 +811,52 @@ describe("in the Native shell", () => {
     expect(fp.listening("pushNotificationReceived")).toBe(0);
   });
 
+  it("a forced foreground sync re-PUTs the same token at most once a minute (the relay's row may be gone)", async () => {
+    const now = vi.spyOn(Date, "now").mockReturnValue(1_000_000);
+    await sync(settings);
+    await sync(settings, { force: true });
+    expect(puts()).toHaveLength(1);
+    now.mockReturnValue(1_000_000 + 60_000);
+    await sync(settings);
+    expect(puts()).toHaveLength(1);
+    await sync(settings, { force: true });
+    expect(puts()).toEqual([
+      { method: "PUT", path: "/push/native", body: nativeBody(TOKEN_LC) },
+      { method: "PUT", path: "/push/native", body: nativeBody(TOKEN_LC) },
+    ]);
+    await sync(settings, { force: true });
+    expect(puts()).toHaveLength(2);
+  });
+
+  it("a rotated token whose old-endpoint DELETE fails: the old endpoint stays owed and is DELETEd on turning off", async () => {
+    await sync(settings);
+    fp.token = NEW_TOKEN;
+    routes["DELETE /push/subscription"] = json({ detail: "busy" }, 500);
+    await sync(settings);
+    routes["DELETE /push/subscription"] = json({ deleted: 1 });
+    calls = [];
+    await unsubscribePush();
+    expect(calls.filter((c) => c.method === "DELETE").map((c) => (c.body as { endpoint: string }).endpoint)).toEqual([
+      `native:apns:${TOPIC}:${NEW_TOKEN}`, `native:apns:${TOPIC}:${TOKEN_LC}`,
+    ]);
+    calls = [];
+    await unsubscribePush();
+    expect(calls).toEqual([]);
+  });
+
+  it("a rotated token whose old-endpoint DELETE fails: the next sync DELETEs it again", async () => {
+    await sync(settings);
+    fp.token = NEW_TOKEN;
+    routes["DELETE /push/subscription"] = json({ detail: "busy" }, 500);
+    await sync(settings);
+    routes["DELETE /push/subscription"] = json({ deleted: 1 });
+    calls = [];
+    await sync(settings);
+    expect(calls.filter((c) => c.method !== "GET")).toEqual([
+      { method: "DELETE", path: "/push/subscription", body: { endpoint: `native:apns:${TOPIC}:${TOKEN_LC}` } },
+    ]);
+  });
+
   it("turning off after a cold start (remembered endpoint only, no fresh token): DELETEs it", async () => {
     await sync(settings);
     resetPushForTests();
@@ -817,6 +867,14 @@ describe("in the Native shell", () => {
       { method: "DELETE", path: "/push/subscription", body: { endpoint: `native:apns:${TOPIC}:${TOKEN_LC}` } },
     ]);
     expect(fp.api.register).not.toHaveBeenCalled();
+  });
+
+  it("turning off with an endpoint stored as one plain string (older builds): DELETEs it", async () => {
+    localStorage.setItem("chatterly:push-native-endpoint", `native:apns:${TOPIC}:${TOKEN_LC}`);
+    await unsubscribePush();
+    expect(calls).toEqual([
+      { method: "DELETE", path: "/push/subscription", body: { endpoint: `native:apns:${TOPIC}:${TOKEN_LC}` } },
+    ]);
   });
 
   it("OS ping off in a sync: DELETEs the remembered endpoint once", async () => {
@@ -882,6 +940,33 @@ describe("in the Native shell", () => {
     expect(fp.listening(TAP)).toBe(0);
   });
 
+  it("a tap carrying a sid opens only when that sid is this server's registration", async () => {
+    await sync(settings);
+    const off = listenNotificationClicks();
+    await settle();
+    const withSid = (href: string, sid: unknown) => ({ actionId: "tap", notification: { data: { href, sid } } });
+    fp.emit(TAP, withSid("/mine", "nat-1"));
+    fp.emit(TAP, withSid("/other-server", "nat-9"));
+    fp.emit(TAP, withSid("/bad-sid", 1));
+    expect(openNotification.mock.calls).toEqual([["/mine"]]);
+    off();
+  });
+
+  it("while leaving for another Server no tap listener attaches, so the launch tap waits for the next server", async () => {
+    window.SHELL_LEAVE_TO = "https://other.example/";
+    try {
+      const off = listenNotificationClicks();
+      await settle();
+      expect(fp.listening(TAP)).toBe(0);
+      off();
+      window.SHELL_LEAVE_TO = window.location.href;
+      listenNotificationClicks()();
+      expect(fp.api.addListener).toHaveBeenCalledWith(TAP, expect.any(Function));
+    } finally {
+      delete window.SHELL_LEAVE_TO;
+    }
+  });
+
   it("cleanup before the plugin hands back its listener handle still removes the listener", async () => {
     listenNotificationClicks()();
     expect(fp.api.addListener).toHaveBeenCalledWith(TAP, expect.any(Function));
@@ -903,6 +988,61 @@ describe("in the Native shell", () => {
     await settle();
     process.off("unhandledRejection", unhandled);
     expect(unhandled).not.toHaveBeenCalled();
+  });
+});
+
+describe("in the Native shell, leaving for another Server", () => {
+  const TO = "https://other.example/";
+  const ENDPOINT = `native:apns:${TOPIC}:${TOKEN_LC}`;
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    stubShell();
+  });
+  afterEach(() => {
+    delete window.Capacitor;
+    vi.restoreAllMocks();
+    localStorage.clear();
+  });
+
+  it("DELETEs this server's registration, then goes, and a later sync PUTs nothing", async () => {
+    await sync(settings);
+    const go = vi.fn();
+    await leaveServer(TO, go);
+    expect(calls.filter((c) => c.method === "DELETE")).toEqual([
+      { method: "DELETE", path: "/push/subscription", body: { endpoint: ENDPOINT } },
+    ]);
+    expect(go.mock.calls).toEqual([[TO]]);
+    const n = calls.length;
+    await sync(settings, { force: true });
+    expect(calls.length).toBe(n);
+  });
+
+  it("nothing registered here: goes at once with no request", async () => {
+    const go = vi.fn();
+    await leaveServer(TO, go);
+    expect(calls.filter((c) => c.method !== "GET")).toEqual([]);
+    expect(go.mock.calls).toEqual([[TO]]);
+  });
+
+  it("the DELETE failing: goes anyway", async () => {
+    await sync(settings);
+    routes["DELETE /push/subscription"] = json({ detail: "boom" }, 500);
+    const go = vi.fn();
+    await leaveServer(TO, go);
+    expect(go.mock.calls).toEqual([[TO]]);
+  });
+
+  it("the DELETE hanging: goes at the cap", async () => {
+    await sync(settings);
+    const real = vi.mocked(fetch).getMockImplementation()!;
+    vi.mocked(fetch).mockImplementation(async (url, init) =>
+      init?.method === "DELETE" ? new Promise<Response>(() => undefined) : real(url as string, init));
+    const go = vi.fn();
+    void leaveServer(TO, go);
+    await vi.advanceTimersByTimeAsync(LEAVE_MS - 100);
+    expect(go).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(100);
+    expect(go.mock.calls).toEqual([[TO]]);
   });
 });
 

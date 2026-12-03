@@ -3,7 +3,7 @@ from __future__ import annotations
 import ipaddress
 import zlib
 from collections import OrderedDict
-from typing import Any, Literal, Optional
+from typing import Any, Literal, NamedTuple, Optional
 from urllib.parse import urlsplit
 
 import events_decide as ed
@@ -11,6 +11,7 @@ import events_decide as ed
 DEDUPE_MAX = 4096
 # Longer than the 2 h purchase re-offer; a bad timestamp re-offers forever.
 DEDUPE_TTL_S = 24 * 3600
+TTL_S = 14400
 RETRY_DELAYS_S = (1.0, 4.0)
 RETRY_AFTER_MAX_S = 30.0
 ENDPOINT_MAX = 2048
@@ -19,6 +20,13 @@ DEFAULT_HOSTS = ("fcm.googleapis.com", "updates.push.services.mozilla.com", "web
                  "*.push.apple.com", "*.notify.windows.com")
 
 Outcome = Literal["ok", "prune", "retry", "fail"]
+
+
+class Sent(NamedTuple):
+    status: Optional[int]
+    retry_after: Optional[str] = None
+    gone_ms: Optional[int] = None
+    note: Optional[str] = None
 
 
 def should_push(sub: Any, notice: Any, accounts: Optional[frozenset], platform: str, seen: "Seen | None",

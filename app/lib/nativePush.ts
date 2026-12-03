@@ -2,7 +2,7 @@
 
 import { localPath } from "@/components/auth/nextPath";
 import { nativePushReady } from "@/lib/androidShell";
-import { inNativeShell, nativePlatform, shellTopic } from "@/lib/nativeShell";
+import { inNativeShell, leaveTarget, nativePlatform, shellTopic } from "@/lib/nativeShell";
 import { relay, RelayError } from "@/lib/relay";
 import { pushBody } from "@/lib/pushPrefs";
 import type { NotifSettings } from "@/lib/notifSettings";
@@ -14,7 +14,10 @@ type Plugin = NonNullable<NonNullable<Window["Capacitor"]>["Plugins"]["PushNotif
 type Waiter = { token: (value: string) => void; error: (e: Error) => void };
 
 const STORE = "chatterly:push-native-endpoint";
+const IDS = "chatterly:push-native-ids";
+const KNOWN_MAX = 5;
 const TOKEN_MS = 15_000;
+const REFRESH_MS = 60_000;
 const BLOCKED = "notifications are blocked for this app";
 
 function plugin(): Plugin | undefined {
@@ -38,6 +41,36 @@ function nativeEndpoint(token: string): string {
   return `native:${nativeProvider()}:${shellTopic()}:${wireToken(token)}`;
 }
 
+const memo = new Map<string, string[]>();
+
+function readList(key: string): string[] {
+  const m = memo.get(key);
+  if (m) return m;
+  try {
+    const raw = localStorage.getItem(key);
+    if (raw === null) return [];
+    if (raw.startsWith("native:")) return [raw];
+    const v: unknown = JSON.parse(raw);
+    return Array.isArray(v) ? v.filter((x): x is string => typeof x === "string") : [];
+  } catch {
+    return [];
+  }
+}
+
+function writeList(key: string, all: string[]): void {
+  const list = all.slice(-KNOWN_MAX);
+  memo.set(key, list);
+  try {
+    if (list.length) localStorage.setItem(key, JSON.stringify(list));
+    else localStorage.removeItem(key);
+  } catch { }
+}
+
+const knownEndpoints = () => readList(STORE);
+const setKnown = (all: string[]) => writeList(STORE, all);
+const knownIds = () => readList(IDS);
+const rememberId = (id: string) => writeList(IDS, [...knownIds().filter((x) => x !== id), id]);
+
 const relaySaysNotConfigured = (e: unknown) => e instanceof RelayError && e.status === 503
   && typeof (e.body as { detail?: { reason?: unknown } } | null)?.detail?.reason === "string";
 
@@ -46,7 +79,7 @@ export function nativeTransport(core: PushCore): PushTransport {
   let ready = false;
   let priming: Promise<void> | null = null;
   let cachedPermission: Permission | null = null;
-  let memo: string | null | undefined;
+  let putAt = 0;
   let waiter: Waiter | null = null;
   let wired: Promise<unknown> | null = null;
 
@@ -62,21 +95,13 @@ export function nativeTransport(core: PushCore): PushTransport {
     return cachedPermission;
   }
 
-  function rememberedEndpoint(): string | null {
-    if (memo !== undefined) return memo;
-    try {
-      return localStorage.getItem(STORE);
-    } catch {
-      return null;
+  async function dropKnown(keep: string | null, gen?: number): Promise<void> {
+    for (const ep of knownEndpoints()) {
+      if (gen !== undefined && !core.live(gen)) return;
+      if (ep === keep) continue;
+      const ok = await relay.delete("/push/subscription", undefined, { endpoint: ep }).then(() => true, () => false);
+      if (ok) setKnown(knownEndpoints().filter((x) => x !== ep));
     }
-  }
-
-  function remember(ep: string | null): void {
-    memo = ep;
-    try {
-      if (ep) localStorage.setItem(STORE, ep);
-      else localStorage.removeItem(STORE);
-    } catch { }
   }
 
   function onUnaskedToken(token: string): void {
@@ -153,14 +178,18 @@ export function nativeTransport(core: PushCore): PushTransport {
     const prefs = pushBody(core.wanted() ?? settings);
     const key = JSON.stringify([endpoint, prefs]);
     const have = always ? null : core.current(key);
-    if (have) return have;
-    const old = rememberedEndpoint();
+    if (have) {
+      await dropKnown(endpoint, gen);
+      return have;
+    }
     const id = await core.put(relay.put<{ id: string }>("/push/native", {
       provider: nativeProvider(), topic: shellTopic(), token: wireToken(t), ...prefs,
     }), key, gen);
     if (!core.live(gen)) return id;
-    remember(endpoint);
-    if (old && old !== endpoint) await relay.delete("/push/subscription", undefined, { endpoint: old }).catch(() => undefined);
+    rememberId(id);
+    putAt = Date.now();
+    setKnown([...knownEndpoints().filter((ep) => ep !== endpoint), endpoint]);
+    await dropKnown(endpoint, gen);
     return id;
   }
 
@@ -184,33 +213,50 @@ export function nativeTransport(core: PushCore): PushTransport {
       if (perm !== "granted") throw new Error(perm === "denied" ? BLOCKED : "notifications not allowed");
       return await core.queued((gen) => register(settings, gen, true));
     },
-    sync: (settings, gen, forced) => sync(settings, gen, forced),
+    sync: (settings, gen, forced) => sync(settings, gen, forced && Date.now() - putAt >= REFRESH_MS),
     show: async () => {},
     async unsubscribe() {
-      const ep = rememberedEndpoint();
-      if (ep) await relay.delete("/push/subscription", undefined, { endpoint: ep });
-      remember(null);
+      const ep = knownEndpoints().at(-1);
+      if (ep) {
+        await relay.delete("/push/subscription", undefined, { endpoint: ep });
+        setKnown(knownEndpoints().filter((x) => x !== ep));
+      }
+      await dropKnown(null);
     },
+    owed: () => knownEndpoints().length > 0,
+    leave: () => dropKnown(null),
     cancel: (reason) => waiter?.error(reason),
     reset() {
       off = false;
       ready = false;
       priming = null;
       cachedPermission = null;
-      memo = undefined;
+      putAt = 0;
+      memo.clear();
       waiter = null;
       wired = null;
     },
   };
 }
 
+type TapAction = { actionId?: string; notification?: { data?: Record<string, unknown> } };
+
+export function tapPath(a: TapAction, mine: string[]): string | null {
+  const data = a.notification?.data;
+  const href = data?.href;
+  const path = a.actionId === "tap" && typeof href === "string" ? localPath(href) : null;
+  if (!path) return null;
+  const sid = data?.sid;
+  return sid === undefined || (typeof sid === "string" && mine.includes(sid)) ? path : null;
+}
+
 export function listenNativeTaps(onHref: (href: string) => void): () => void {
   const p = inNativeShell() ? plugin() : undefined;
-  if (!p) return () => {};
+  // the plugin retains an unconsumed launch tap, so the next server's page gets it
+  if (!p || leaveTarget(window.SHELL_LEAVE_TO, window.location.href)) return () => {};
   const handles = [
     p.addListener("pushNotificationActionPerformed", (a) => {
-      const href = a.notification?.data?.href;
-      const path = a.actionId === "tap" && typeof href === "string" ? localPath(href) : null;
+      const path = tapPath(a, knownIds());
       if (path) onHref(path);
     }),
     p.addListener("pushNotificationReceived", () => {}),

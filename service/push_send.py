@@ -10,9 +10,9 @@ import os
 import time
 import uuid
 from dataclasses import dataclass, field
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from typing import Any, NamedTuple
+from typing import Any, Callable, NamedTuple
 from urllib.parse import urlsplit
 
 import events_decide as ed
@@ -28,7 +28,6 @@ N_WORKERS = 8
 INBOX_MAX = 20000
 WORKER_MAX = 2000
 RETRY_TASKS = 1000
-TTL_S = 14400
 JWT_CACHE_S = 3600
 JWT_EXP_S = 12 * 3600
 PLATFORM_TTL_S = 60.0
@@ -219,7 +218,7 @@ async def _deliver(sub: Sub, job: _Job) -> None:
     n = job.notice
     accounts = await _scope(sub)
     plat = await _platform(n.account_id)
-    if _current(sub.id, job.bound) is None:
+    if (sub := _current(sub.id, job.bound)) is None:
         return _skip(job)
     if accounts is None:
         await prune(sub.id, "dead session", job.bound)
@@ -234,22 +233,22 @@ async def _deliver(sub: Sub, job: _Job) -> None:
         if _current(sub.id, job.bound) is None:
             stale.append(True)
         return not stale
-    status, retry_after = await _send(sub, n, fence)
+    sent = await _send(sub, n, fence)
     if stale:
         return _skip(job)
-    verdict = pd.outcome(status)
+    verdict = pd.outcome(sent.status)
     if verdict == "ok":
         _count(sub.provider, "sent")
         _lat_ms.append((time.monotonic() - job.t0) * 1000)
         if job.durable:
             await _record_sent(sub.id, n.tag, job.bound)
-    elif verdict == "retry" and (delay := pd.retry_delay(job.attempt, retry_after)) is not None \
+    elif verdict == "retry" and (delay := pd.retry_delay(job.attempt, sent.retry_after)) is not None \
             and len(_retries) < RETRY_TASKS:
         _n["retries"] += 1
         _spawn(_retry_later(delay, job._replace(attempt=job.attempt + 1)), _retries)
     else:
         _release(job)
-        await _settle(sub, status, verdict)
+        await _settle(sub, sent, verdict)
 
 
 async def _retry_later(delay: float, job: _Job) -> None:
@@ -258,14 +257,14 @@ async def _retry_later(delay: float, job: _Job) -> None:
         _to_worker(job)
 
 
-async def _settle(sub: Sub, status: int | None, verdict: str) -> None:
+async def _settle(sub: Sub, sent: pd.Sent, verdict: str) -> None:
     if verdict == "prune":
-        await prune_gone(sub, f"push service {status}")
+        await prune_gone(sub, f"push service {sent.status}", sent.gone_ms)
         return
     _count(sub.provider, "failed")
-    if status == 403:
+    if sent.status == 403:
         _n["forbidden"] += 1
-    log.warning("push failed sub=%s status=%s", sub.id, status)
+    log.warning("push failed sub=%s status=%s", sub.id, sent.status)
 
 
 def wire(n: pn.Notice) -> bytes:
@@ -289,18 +288,19 @@ def usable(ep: str) -> bool:
     return _disabled is None and pd.endpoint_allowed(ep, HOSTS)
 
 
-async def _send(sub: Sub, n: pn.Notice, fence: Any = None) -> tuple[int | None, str | None]:
+async def _send(sub: Sub, n: pn.Notice, fence: Callable[[], bool]) -> pd.Sent:
     import httpx
     if sub.native is not None:
-        return await push_native.send(*sub.native, pn.payload(n), pn.urgency(n), _client, fence)
+        return await push_native.send(*sub.native, {**pn.payload(n), "sid": sub.id}, pn.urgency(n), _client, fence)
     body = encrypt(sub, wire(n))
-    headers = {**vapid_headers(sub.endpoint), "TTL": str(TTL_S), "Urgency": pn.urgency(n),
+    headers = {**vapid_headers(sub.endpoint), "TTL": str(pd.TTL_S), "Urgency": pn.urgency(n),
                "Content-Encoding": "aes128gcm", "Content-Type": "application/octet-stream"}
     try:
         r = await _client.post(sub.endpoint, content=body, headers=headers)
     except httpx.HTTPError:
-        return None, None
-    return r.status_code, r.headers.get("retry-after")
+        return pd.Sent(None)
+    note = "push service refused the VAPID key (403); reopen the app to resubscribe" if r.status_code == 403 else None
+    return pd.Sent(r.status_code, r.headers.get("retry-after"), None, note)
 
 
 def encrypt(sub: Sub, data: bytes) -> bytes:
@@ -374,8 +374,7 @@ def sub_from_row(r: Any) -> Sub:
 
 
 def upsert(sub: Sub) -> None:
-    old = _subs.get(sub.id)
-    if old is not None and (old.kind, old.principal_id) == (sub.kind, sub.principal_id):
+    if (old := owned(sub.id, sub.kind, sub.principal_id)) is not None:
         sub.seen = old.seen
     _subs[sub.id] = sub
 
@@ -383,6 +382,10 @@ def upsert(sub: Sub) -> None:
 def owned(sub_id: str, kind: str, principal_id: str) -> Sub | None:
     sub = _subs.get(sub_id)
     return sub if sub is not None and (sub.kind, sub.principal_id) == (kind, principal_id) else None
+
+
+def rebound(sub_id: str, kind: str, principal_id: str) -> bool:
+    return sub_id in _subs and owned(sub_id, kind, principal_id) is None
 
 
 def forget(sub_id: str) -> None:
@@ -396,21 +399,27 @@ async def prune(sub_id: str, why: str, bound: Binding) -> None:
     await _drop(sub_id, sub, why, _bound_rows(sub_id, bound))
 
 
-async def prune_gone(sub: Sub, why: str) -> None:
+async def prune_gone(sub: Sub, why: str, gone_ms: int | None = None) -> None:
     from db.models import PushSubscription as P
-    await _drop(sub.id, sub, why, (P.id == sub.id, P.endpoint == sub.endpoint))
+    where = (P.id == sub.id, P.endpoint == sub.endpoint)
+    if gone_ms is not None:
+        where += (P.updated_at <= datetime.fromtimestamp(gone_ms / 1000, timezone.utc).replace(tzinfo=None),)
+    await _drop(sub.id, sub, why, where)
 
 
 async def _drop(sub_id: str, sub: Sub | None, why: str, where: tuple) -> None:
     from sqlalchemy import delete
     from db.engine import get_session
-    from db.models import PushSubscription
+    from db.models import PushSubscription as P
+    try:
+        async with get_session() as s:
+            if (await s.execute(delete(P).where(*where).returning(P.id))).first() is None:
+                return
+    except Exception:
+        log.warning("push prune failed sub=%s", sub_id, exc_info=True)
     _subs.pop(sub_id, None)
     _count(sub.provider if sub is not None else None, "pruned")
     log.info("push sub pruned id=%s (%s)", sub_id, why)
-    with contextlib.suppress(Exception):
-        async with get_session() as s:
-            await s.execute(delete(PushSubscription).where(*where))
 
 
 _TEST_REASONS = {"ok": "accepted", "prune": "subscription gone at the push service (removed); reopen the app",
@@ -437,22 +446,20 @@ async def send_test(sub_id: str, delay_s: float, kind: str, principal_id: str) -
         if owned(sub_id, kind, principal_id) is None:
             stale.append(True)
         return not stale
-    status, _ = await _send(sub, n, fence)
+    sent = await _send(sub, n, fence)
     if stale:
         _n["skipped"] += 1
         return {"status": None, "reason": "subscription gone"}
-    verdict = pd.outcome(status)
+    verdict = pd.outcome(sent.status)
     if verdict == "ok":
         _count(sub.provider, "sent")
     else:
-        await _settle(sub, status, verdict)
-    reason = ("transport error" if status is None
-              else f"{sub.provider} refused the relay's push credentials; check its key file"
-              if sub.provider is not None and status == 401
-              else "push service refused the VAPID key (403); reopen the app to resubscribe"
-              if sub.provider is None and status == 403
-              else _TEST_REASONS.get(verdict, f"push service answered {status}"))
-    return {"status": status, "reason": reason}
+        await _settle(sub, sent, verdict)
+    reason = sent.note or ("transport error" if sent.status is None
+                           else f"{sub.provider} refused the relay's push credentials; check its key file"
+                           if sub.provider is not None and sent.status == 401
+                           else _TEST_REASONS.get(verdict, f"push service answered {sent.status}"))
+    return {"status": sent.status, "reason": reason}
 
 
 
