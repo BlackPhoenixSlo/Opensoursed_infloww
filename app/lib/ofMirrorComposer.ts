@@ -7,7 +7,6 @@ import { bindFormatPanel, lock } from "@/lib/ofMirrorPost";
 import { message, note } from "@/lib/ofMirrorWrites";
 import { bareType, VOICE_TYPES } from "@/lib/voiceFile";
 
-export { bareType, NO_DECODER, refusedAudio, VOICE_TYPES, VOICE_WAV_RATE, voiceFile, wavBytes } from "@/lib/voiceFile";
 
 const FORMAT_BTN = "button[aria-label='Format Text']";
 const FORMAT_PANEL = "[data-oi-format-panel]";

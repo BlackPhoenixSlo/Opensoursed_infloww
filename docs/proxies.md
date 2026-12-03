@@ -190,7 +190,7 @@ The confirm probe runs no sooner than `CONFIRM_GAP_S` (30 s) after the streak's 
 error, and not at all if an answer through the proxy reset the count meanwhile. A bad
 proxy is rechecked with one probe after `PROXY_RECHECK_S` (default 20 s, floor 1 s), then
 twice that, doubling up to 600 s (six probes an hour for a proxy that stays dead);
-`PROXY_RECHECK_S` scales the confirm's wait with it. After the second failed recheck, and
+`PROXY_RECHECK_S` scales the confirm's wait with it. After the first failed recheck, and
 again after every later one while Creators are still on it, the Creators on a bad
 **pool** proxy are moved to the least-used pool proxies that answer a probe right then,
 same country first when both countries are known (a Creator is never moved onto a proxy
@@ -249,13 +249,14 @@ ones not counted), onto an idle proxy of the same tier and country (or unknown) 
 
 Refusals: `health.refusals = {window_s, refused, calls, pct}` counts every `_proxy_retry`
 attempt and probe through the proxy over the last `PROXY_FLAP_WINDOW_S` seconds (default
-600): a refused CONNECT (ProxyError) is refused, an answer is a call, a stall (below) is a
+300): a refused CONNECT (ProxyError) is refused, an answer is a call, a stall (below) is a
 call, other failures are left out. `inflight` is OF calls through it right now, `inflight_peak` the most at once
 since the relay started (counting only, no cap). The chat WebSocket and /img's raw CDN gets
-skip `_proxy_retry` and are not in either. The Proxies table adds "refusing 32% (10 min)"
+skip `_proxy_retry` and are not in either. The Proxies table adds "refusing 32% (5 min)"
 after the health text while the share is above 0.
 
-Flap knob, ON by default: `PROXY_FLAP_BAD_PCT` = X, default 20 (`PROXY_FLAP_BAD_PCT=0` turns it off).
+Flap knob, ON by default: `PROXY_FLAP_BAD_PCT` = X, default 10 (`PROXY_FLAP_BAD_PCT=0` turns it off; 20 % / 600 s until 2026-12-02,
+lowered on the owner's "more aggressive with proxy swaps": clean AE proxies measured under 1 % failed attempts).
 The owner accepted the IP change on 2026-11-05 ("switching IPs is fine"), so a flapping proxy leaves
 rotation on its own and its Creators move once. Measured on prod 2026-11, per attempt on user
 requests: 30 % refused on 52339bd6, 17 % on 8ce1b29a; inferred similar for background traffic. An
@@ -263,25 +264,25 @@ offline replay of the defaults over that record (ADR 0030 Consequences) flags th
 only briefly, the four clean proxies never. With the knob on:
 
 - Goes bad (log `proxy <label> is DOWN (refusing <n>% of <m> calls)`, no confirm probe) when
-  at least 20 attempts are in the window, at least X % were refused, and the refusals fall in
-  at least 3 different tenths of the window (by default: refused in 3 different minutes of
-  the last 10). A short full outage is not flapping: it takes the 30 s confirm path. A proxy
+  at least 10 attempts are in the window, at least X % were refused, and the refusals fall in
+  at least 4 different tenths of the window (by default: 4 different 30 s slots of the last
+  5 min, so more than 60 s apart, past prod's longest blip, 32 s). A short full outage is not flapping: it takes the 30 s confirm path. A proxy
   already down, or with a refused-calls streak awaiting its confirm, is left to that path.
-- Stays bad while at least 20 attempts are in the window and at least X/2 % of them were
+- Stays bad while at least 10 attempts are in the window and at least X/2 % of them were
   refused, however long ago (no recency rule: a burst minutes ago that is still in the window
   holds it, so it never reads clean and goes bad again on its next refusal, each time moving
   Creators): a passing recheck still counts as failed, so the failover goes ahead. It comes back
-  (standby) once the window drains: the share under X/2 % or fewer than 20 attempts. Its
-  Creators moved away, only rechecks reach it, so that is up to one window (10 min) after the
+  (standby) once the window drains: the share under X/2 % or fewer than 10 attempts. Its
+  Creators moved away, only rechecks reach it, so that is up to one window (5 min) after the
   move plus the next recheck, by design.
 - Neither the failover nor a new login (`assign`) moves anyone onto a proxy not marked bad that
-  is herd-guarded: the stay rule holds AND its refusals fall in at least 3 tenths of the window
-  (`flap_guards`; one blip on a clean proxy sits in 1-2 and does not take it out of rotation),
+  is herd-guarded: the stay rule holds AND its refusals fall in at least 4 tenths of the window
+  (`flap_guards`; one blip on a clean proxy sits in 1-3 and does not take it out of rotation),
   even when its probe answers; none left: the failover moves nobody (retried at the next failed
   recheck), a login is still bound (least-used, not a dead one while another is left).
 
 `health.bad_reason` is `"flapping"` (or `"down"` from the confirm path) and `/admin/accounts`
-carries `proxy_bad_reason`: the Proxies table reads "refusing 27% (10 min) since <time> —
+carries `proxy_bad_reason`: the Proxies table reads "refusing 27% (5 min) since <time> —
 recheck at <time>" ("was refusing — recheck at <time>" once nothing refused is left in the
 window), the Accounts badge "proxy refusing" instead of "proxy unreachable". A window under a
 minute reads in seconds ("(45 s)"). `inflight`/`inflight_peak` are shown to the site owner
@@ -293,21 +294,52 @@ Stall knob, ON by default: `PROXY_STALL_FAILOVER` (`=0` turns it off). A proxy t
 then black-holes (AE 2026-12-02: 30 s timeouts and resets between successes for 2 h, the
 Creator's sends 16-30 s) refuses nothing and rarely strings 3 errors together, so neither rule
 above sees it. A stall is a `_proxy_retry` attempt through a proxy that ends in curl 28
-"Operation timed out" at the full 30 s or curl 56 (reset); a connect timeout is the confirm
-path's. One stall can be OnlyFans, so:
+"Operation timed out" at the default 30 s (up to 60 s; uploads' longer timeouts are not judged)
+or curl 56 (reset); a connect timeout is the confirm path's. One stall can be OnlyFans, so:
 
 - Goes bad (log `proxy <label> is DOWN (<n> timeouts/resets in <m> calls)`, `bad_reason`
-  `"flapping"`, then the same rechecks and failover) when at least 20 attempts are in the window,
-  at least 3 stalled, in at least 2 different tenths of it. Replayed on the AE log 2026-12-01 21Z
-  to 2026-12-02 19Z: the bad proxy trips 9 min after its first stalls, no other proxy ever had
-  more than 1 stall in a window.
+  `"flapping"`, then the same rechecks and failover) when at least 10 attempts are in the window,
+  at least 3 stalled, in at least 3 different tenths of it (30 s slots at the default window), and,
+  when 2+ active Creators are bound to it (deactivated ones do not count) or called through it in
+  the window, stalls from at least 2 of them (one Creator's stalls can be its own OnlyFans side,
+  even when it is the only one calling). Judged on every counted attempt, so a success completing
+  the 10 trips too. Replayed on the AE log 2026-12-01 21Z to 2026-12-02 19Z: the bad proxy trips
+  9 min after its first stalls, no other proxy ever had more than 1 stall in a window.
+- Or spread-out bursts: 3 stall bursts within 30 min (a burst = a stall 60 s or more after that
+  proxy's previous one; `STALL_BURST_*`), with 10+ attempts in the window and, on a shared proxy
+  (same bound/called rule), bursts from 2+ Creators. Catches a proxy that stalls once every
+  10-15 min, which never puts 3 stalls in one 5-min window. A burst is judged once 60 s old; one
+  that 3 or more proxies share within 60 s is not counted (herd). Replayed on the AE log
+  2026-12-02 15-20Z (measured): only the bad proxy trips, 11 min after its first stall; no other
+  proxy had more than 2 bursts in 30 min. Log `proxy X is DOWN (3 stall bursts in 30 min)`.
 - Not when 3 or more proxies each have 2+ stalls in the window at once (OnlyFans or our host:
-  log `... proxies stall at once ...; not marked bad`), and at most once an hour per proxy (each
-  trip moves its Creators: a new IP).
-- Stays bad while any stall is left in the window and 20+ attempts are, so a trip reaches its
-  failover; back as standby once the window drains, or at the next recheck if a herd forms
-  meanwhile. This hold applies only to a stall trip; a refusal trip keeps the refusal hold.
-- Off (`=0`): stall-only attempts are not counted at all, so refusal rates read as before.
+  log `... proxies stall at once ...; not marked bad`, at most once per fresh set of stalls), and
+  at most once per 20 min per proxy (`STALL_MOVE_GAP_S`; each trip moves its Creators: a new IP).
+  Stalls seen during a herd never count later, even when no proxy in it could trip: once the herd
+  clears, a proxy trips only on stalls after it.
+- Stays bad for those 20 min (a passing recheck counts as failed), so a trip reaches its failover
+  and the emptied proxy is never a placement target while it could not trip again; back as
+  standby at the first recheck after. A herd forming meanwhile releases it at the next recheck,
+  and while the herd lasts a failed recheck moves nobody (log `... proxies stall at once ...; not
+  moving`), re-checked inside the registry write itself, so a herd forming while the failover
+  probes targets (or a re-login probes its pick) still moves nobody off a stall trip. This hold
+  applies only to a stall trip; a refusal trip keeps the refusal hold. A new login never lands on
+  a held proxy unless every proxy not marked dead is held. A proxy also stays bad while the move
+  brake keeps any of its Creators on it, so the next failed recheck retries their move.
+- Off (`=0`, compose forwards it to the relay): stall-only attempts are not counted at all, so
+  refusal rates read as before.
+
+Move brake, ON by default (`proxy_health_decide.move_held`): every automatic move (failover, rebalance,
+a binding that leaves a failover-due proxy) is stamped per Creator in memory (lost on a relay restart).
+A Creator moved less than `PROXY_MOVE_COOLDOWN_S` ago (default 1200), or already moved
+`PROXY_MOVES_PER_HOUR` times in the last hour (default 2) or `PROXY_MOVES_PER_DAY` times in the last
+24 h (default 6), stays where it is: the failover moves the others and retries it at a later failed
+recheck (log `proxy <label>: <n> Creator(s) stay, moved too recently`), the rebalance picks another
+mover, a binding keeps it. On a proxy confirmed dead (`bad_reason` `"down"`) only the two caps apply.
+`0` turns each off. Measured on AE 2026-11-12..12-02 (hourly assignment snapshots + `session_dead`
+notifications): 18 moves over 15 Creators, at most 1 per hour and 2 in 14 h for one Creator, and no
+logout within 72 h of any move; the caps sit just past that envelope, so the line where swaps start
+costing sessions is not measured (guess: OnlyFans does not tie a session to its IP within that rate).
 
 Not done, on purpose: no fail-back, no per-call rotation, no automatic replacement of a
 proxy that stays dead (replace its env entry; the sync rebinds its Creators).

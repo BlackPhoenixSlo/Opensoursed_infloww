@@ -10,6 +10,8 @@ Amended (2026-11-07): failover tiers. On AE the failover moved Creators off ISP 
 
 Amended (2026-11-28) by ADR 0078: stacked Creators are spread onto idle same-tier pool proxies, one move per pass, and an unknown country no longer excludes a destination.
 
+Amended (2026-12-02), owner: "more aggressive with proxy swaps". Creators move at the first failed recheck (`FAILOVER_AFTER_RECHECKS` 1: ~20 s after a flap/stall trip, ~50 s after the first failure on the confirm path, still past the 32 s blip), flap 10 % over 300 s with 10+ attempts and refusals in 4 tenths (>60 s apart), stall trip in 3 tenths, same-proxy stall re-trip gap 20 min. In exchange every automatic move is braked per Creator (`move_held`: 20 min cooldown, 2 per hour, 6 per day; a confirmed-dead proxy skips the cooldown). The IP-change risk this ADR assumed was measured on AE 2026-11-12..12-02: 18 moves, none followed by a logout within 72 h (docs/proxies.md, Move brake).
+
 ## Consequences
 
 - `service/proxy_health.py`: states, the confirm's wait, the watcher's recheck loop with backoff, `failover_due`, `_failover` (`proxies.failover_pool`), `verify_pick` (the destination probe), `assign_pool` (injects its view into `proxies.assign_pool`). `PROXY_RECHECK_S` (default 20, floor 1) is the only knob and scales the confirm's wait with it; `--break` and the scenario compress it to 2.

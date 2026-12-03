@@ -2,12 +2,13 @@ from __future__ import annotations
 
 import json
 import re
+from collections import deque
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import Any
 
 from ._skiplist import should_skip_muted_creator
-from .names import is_greetable_name, strip_spend_tier
+from .names import durable_fan_name, is_greetable_name, strip_spend_tier
 
 QUAL_MIN_FAN_MSGS = 1
 QUAL_MIN_SPEND_CENTS = 1
@@ -146,13 +147,16 @@ def profile_is_stale(prev_count: int | None, last_gen_at: datetime | None,
     return False
 
 
-def has_usable_name(c: "Candidate") -> bool:
-    real = (c.known.get("real_name") or "").strip()
-    return bool(real) and is_greetable_name(real, here=_here(c))
+def classic_is_due(c: "Candidate", prev_count: int | None, last_gen_at: datetime | None,
+                   now: datetime) -> bool:
+    fresh_after, volume_cap = tier_knobs(c.spend_cents, c.recent_spend_cents,
+                                         c.subscribed_at, now)
+    return profile_is_stale(prev_count, last_gen_at, c.fan_msg_n, now,
+                            fresh_after=fresh_after, volume_cap=volume_cap)
 
 
 def lazy_is_due(c: "Candidate", prev_count: int | None, last_gen_at: datetime | None,
-                gen_count: int, now: datetime) -> bool:
+                gen_count: int, now: datetime, *, last_attempt: datetime | None) -> bool:
     new_msgs = c.fan_msg_n - (int(prev_count) if prev_count is not None else 0)
     if new_msgs < MIN_NEW_MSGS:
         return False
@@ -160,15 +164,17 @@ def lazy_is_due(c: "Candidate", prev_count: int | None, last_gen_at: datetime | 
         if prev_count is not None or c.first_in_at is None or c.last_in_at is None:
             return False
         return (c.last_in_at.date() - c.first_in_at.date()).days + 1 >= LAZY_FREE_MIN_DAYS
-    if prev_count is None:
-        return True
-    if not has_usable_name(c) and gen_count < LAZY_UNNAMED_MAX_PROFILES:
-        fresh_after, volume_cap = tier_knobs(c.spend_cents, c.recent_spend_cents,
-                                             c.subscribed_at, now)
-        return profile_is_stale(prev_count, last_gen_at, c.fan_msg_n, now,
-                                fresh_after=fresh_after, volume_cap=volume_cap)
+    if gen_count < LAZY_UNNAMED_MAX_PROFILES:
+        if prev_count is None:
+            return True
+        if not durable_fan_name(c.known):
+            return classic_is_due(c, prev_count, last_gen_at, now)
+    if last_attempt is not None and (last_gen_at is None or last_attempt > last_gen_at):
+        if len(c.recent_in_at) < LAZY_NAMED_MIN_NEW_MSGS or c.recent_in_at[0] <= last_attempt:
+            return False
+    last_refresh = max(filter(None, (last_gen_at, last_attempt)), default=None)
     return (new_msgs >= LAZY_NAMED_MIN_NEW_MSGS
-            and (last_gen_at is None or now - last_gen_at >= LAZY_NAMED_MIN_AGE))
+            and (last_refresh is None or now - last_refresh >= LAZY_NAMED_MIN_AGE))
 
 
 def known_block(c: "Candidate") -> str:
@@ -202,7 +208,7 @@ def known_block(c: "Candidate") -> str:
 
 class Candidate:
     __slots__ = ("fan_id", "fan_msg_n", "total_msg_n", "spend_cents",
-                 "recent_spend_cents", "subscribed_at", "first_in_at", "last_in_at",
+                 "recent_spend_cents", "subscribed_at", "first_in_at", "last_in_at", "recent_in_at",
                  "source", "is_muted", "of_name", "of_username", "known", "messages")
 
     def __init__(self, fan_id: int):
@@ -214,6 +220,7 @@ class Candidate:
         self.subscribed_at = None
         self.first_in_at: datetime | None = None
         self.last_in_at: datetime | None = None
+        self.recent_in_at: deque[datetime] = deque(maxlen=LAZY_NAMED_MIN_NEW_MSGS)
         self.source = ""
         self.is_muted = False
         self.of_name = ""

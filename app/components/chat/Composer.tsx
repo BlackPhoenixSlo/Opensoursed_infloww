@@ -25,7 +25,7 @@ import { EmojiFavouritesButton, QuickEmojiRow } from "./EmojiFavourites";
 import { CopilotPicker } from "./CopilotPicker";
 import { GifPickerButton, GifPickerStrip } from "./GifPicker";
 import { TemplatePicker, type PickedTemplate } from "./TemplatePicker";
-import { fillName, fillNameText } from "./fillName";
+import { fillName, fillNameText, hasScriptPlaceholder } from "./fillName";
 import { isOfHtml, OF_TEXT_MAX, ofPreviewText } from "@/lib/ofRichText";
 import { editorPlain } from "@/lib/ofRichTextEditor";
 import { PLAIN_MODE, richMode } from "@/lib/ofRichMode";
@@ -33,7 +33,7 @@ import { OfRichTextEditor, type OfRichTextEditorHandle } from "@/components/ui/O
 import { useCanOrFallback } from "@/hooks/useCan";
 import { TagCreatorsPicker, TaggedCreatorChips, type TaggedCreatorChoice } from "./TagCreatorsPicker";
 import {
-  EMPTY_DRAFT, afterRefusedSchedule, buildSendArgs, richFromEditor, richText, canBeFreePreview, canSend, composerDraft, isEmptyLiveDraft,
+  EMPTY_DRAFT, PLACEHOLDER_REASON, afterRefusedSchedule, buildSendArgs, richFromEditor, richText, canBeFreePreview, canSend, composerDraft, isEmptyLiveDraft,
   composerView, isExpired, quickScriptInsertReason, sameIntent, sendIntent, type FullDraft, type ScriptRecipient, type SendArgs,
 } from "./composerDraft";
 import { gifPlan, scheduledToast } from "./composerSubmit";
@@ -90,6 +90,7 @@ export interface ComposerProps {
   detectedLanguage?: string | null;
   scriptName?: string | null;
 }
+
 
 const IDLE: OutboundSendStatus = { kind: "idle" };
 
@@ -206,11 +207,15 @@ export function Composer({
     const now = Date.now();
     if (!canSend(draft, { ...sendCtx, text: body, now })) return false;
     if (outSend.kind === "failed") setOutSend(IDLE);
-    const plan = sendPlan({ target: preview ? null : target, text: body, opts });
-    if (plan.kind === "blocked") return setOutSend({ kind: "too-long", draft: body, opts: opts ?? {} });
     const args = buildSendArgs(draft, {
       text: body, delayMinutes: opts?.delayMinutes, now, plainOnly: !allowRich || !!preview,
     });
+    if (hasScriptPlaceholder(args.text)) {
+      showToast(PLACEHOLDER_REASON);
+      return;
+    }
+    const plan = sendPlan({ target: preview ? null : target, text: body, opts });
+    if (plan.kind === "blocked") return setOutSend({ kind: "too-long", draft: body, opts: opts ?? {} });
     if (plan.kind === "translate") {
       setOutSend({ kind: "translating" });
       let translated: string | null = null;
@@ -416,6 +421,7 @@ export function Composer({
     const t = fillName(picked, scriptName);
     const recipient = scriptRecipient.current;
     const insertReason = send && quickScriptInsertReason({
+      placeholder: hasScriptPlaceholder(t.text) || hasScriptPlaceholder(t.displayText),
       vaultMedia: t.media.length > 0,
       historyLoaded: fanVaultQ.isSuccess,
       sensitive: matchSensitiveWords(t.text, compiledWords).length > 0,

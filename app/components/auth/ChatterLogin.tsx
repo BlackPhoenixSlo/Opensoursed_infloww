@@ -7,7 +7,8 @@ import { useQuery } from "@tanstack/react-query";
 
 import { useChatter } from "@/contexts/ChatterContext";
 import { useUser } from "@/contexts/UserContext";
-import { useInDesktopApp } from "@/hooks/useInDesktopApp";
+import { useHidesDesktopDownload } from "@/hooks/useHidesDesktopDownload";
+import { useInNativeShell, useNativeShellConfirmed } from "@/lib/nativeShell";
 import { TwoFactorRequired, type TwoFactorChallenge } from "@/lib/twoFactor";
 import TwoFactorStep from "@/components/auth/TwoFactorStep";
 import { Bang, EyeIcon, EyeOffIcon, HINT, INPUT, Logo, Notice, PINK, WRAP } from "@/components/auth/SiteLook";
@@ -28,13 +29,14 @@ export default function ChatterLogin() {
   const { chatter, login, register } = useChatter();
   const { user, clearUserLocally } = useUser();
 
-  const isRegister = !!token;
-  const inApp = useInDesktopApp();
+  const inShell = useInNativeShell();
+  const isRegister = !!token && !inShell;
+  const shellConfirmed = useNativeShellConfirmed();
+  const hidesDownload = useHidesDesktopDownload();
 
   const invitePreview = useQuery<InvitePreview | null>({
     queryKey: ["chatter", "invite-preview", token],
     queryFn: async () => {
-      if (!token) return null;
       const r = await fetch(`/chatter/invite/${encodeURIComponent(token)}`, {
         credentials: "same-origin",
         headers: { Accept: "application/json" },
@@ -42,7 +44,7 @@ export default function ChatterLogin() {
       if (!r.ok) return null;
       return (await r.json()) as InvitePreview;
     },
-    enabled: !!token,
+    enabled: isRegister,
     staleTime: 60_000,
   });
 
@@ -105,6 +107,11 @@ export default function ChatterLogin() {
           {!isRegister && (
             <p className="mt-4 text-lg text-pretty text-white/80">
               Sign in with the username you picked when you opened your owner&apos;s invite.
+            </p>
+          )}
+          {token && shellConfirmed && (
+            <p className="mt-4 rounded-2xl bg-white/[0.06] p-5 text-base text-white/85">
+              To join, open this invite link in a browser.
             </p>
           )}
 
@@ -277,7 +284,7 @@ export default function ChatterLogin() {
             )}
           </p>
 
-          {!inApp && <a
+          {!hidesDownload && <a
             href={DESKTOP_URL}
             className="mt-8 hidden w-full items-center gap-4 rounded-2xl bg-white/[0.06] px-5 py-4 hover:bg-white/[0.09] focus-visible:outline-2 focus-visible:outline-accent sm:flex"
           >

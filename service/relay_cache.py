@@ -13,30 +13,37 @@ log = logging.getLogger("of-relay.relay_cache")
 
 _cache: dict[tuple[str, str, tuple], tuple[Any, float]] = {}
 
-# A fetch snapshots this before going upstream and skips write-back if bumped, else an in-flight fetch re-caches pre-change state.
-_pair_gen: dict[tuple[str, str], int] = {}
+_active_fetches: dict[int, tuple[str, str, tuple]] = {}
 
 
-def _bump_gen(namespace: str, account_id: str) -> None:
-    pair = (namespace, account_id)
-    _pair_gen[pair] = _pair_gen.get(pair, 0) + 1
+def _fence_fetches(namespace: str, account_id: str, match: Callable[[tuple], bool] | None = None) -> None:
+    if namespace in _failure_hold:
+        for lock_key in list(_failed):
+            ns, aid, extras = lock_key.key
+            if ns == namespace and aid == account_id and (match is None or match(extras)):
+                _failed.pop(lock_key, None)
+    for seq, (ns, aid, extras) in list(_active_fetches.items()):
+        if ns == namespace and aid == account_id and (match is None or match(extras)):
+            _active_fetches.pop(seq, None)
+
+
+class _LockKey(NamedTuple):
+    key: tuple[str, str, tuple]
+    priority: str
+
 
 # Guarded by _registry_lock so two coroutines can't both mint a lock for one key.
-_locks: dict[tuple[str, str, tuple], asyncio.Lock] = {}
+_locks: dict[_LockKey, asyncio.Lock] = {}
 _registry_lock = asyncio.Lock()
 
 # A caller queued on the key's lock while the fetch failed gets that failure instead of going upstream again (single-flight on errors).
-_failed: dict[tuple[str, str, tuple], tuple[BaseException, float]] = {}
+_failed: dict[_LockKey, tuple[BaseException, float]] = {}
+_failure_hold: dict[str, float] = {}
 
 
 # Write fence: of two classes fetching one key, the one that STARTED later wins, whichever finishes last.
 _fetch_seq = itertools.count()
 _written: dict[tuple[str, str, tuple], int] = {}
-
-
-def _lock_key(key: tuple[str, str, tuple]) -> tuple[str, str, tuple]:
-    cls = relay_coalesce.priority_class()
-    return key if cls == "user" else (key[0], key[1], (*key[2], ("priority", cls)))
 
 
 def _fresh(e: BaseException) -> BaseException:
@@ -73,7 +80,7 @@ def _dead(key: tuple[str, str, tuple], expires_at: float, now: float) -> bool:
     return expires_at + _ns_grace.get(key[0], 0.0) <= now
 
 
-def _idle_lock(key: tuple[str, str, tuple]) -> bool:
+def _idle_lock(key: _LockKey) -> bool:
     lock = _locks.get(key)
     return lock is not None and not lock.locked() and not getattr(lock, "_waiters", None)
 
@@ -90,10 +97,10 @@ def _maintain(keep: tuple[str, str, tuple]) -> None:
         if k != keep and _dead(k, entry[1], now):
             _cache.pop(k, None)
     for k in list(_locks):
-        if k != keep and k not in _cache and _idle_lock(k):
+        if k.key != keep and k.key not in _cache and _idle_lock(k):
             _locks.pop(k, None)
     for k in list(_failed):
-        if k not in _locks:
+        if k not in _locks and _failed[k][1] + _failure_hold.get(k.key[0], 0.0) <= now:
             _failed.pop(k, None)
     for k in list(_written):
         if k not in _cache:
@@ -106,13 +113,15 @@ def _maintain(keep: tuple[str, str, tuple]) -> None:
                               key=lambda e: e[1][1])
     for k, _entry in victims:
         _cache.pop(k, None)
-        if _idle_lock(k):
-            _locks.pop(k, None)
+        for priority in ("user", "background"):
+            lock_key = _LockKey(k, priority)
+            if _idle_lock(lock_key):
+                _locks.pop(lock_key, None)
     log.info("relay_cache.evicted count=%d cap=%d low_water=%d",
              len(victims), _MAX_ENTRIES, low_water)
 
 
-async def _get_or_make_lock(key: tuple[str, str, tuple]) -> asyncio.Lock:
+async def _get_or_make_lock(key: _LockKey) -> asyncio.Lock:
     async with _registry_lock:
         lock = _locks.get(key)
         if lock is None:
@@ -175,7 +184,7 @@ async def _fetch_locked(
     key: tuple[str, str, tuple], ttl_seconds: float, fetcher, *, bypass: bool,
 ) -> Any:
     namespace, account_id, _extras = key
-    lkey = _lock_key(key)
+    lkey = _LockKey(key, relay_coalesce.priority_class())
     lock = await _get_or_make_lock(lkey)
     arrived = time.monotonic()
     async with lock:
@@ -194,8 +203,8 @@ async def _fetch_locked(
                     return value
 
         _record_miss(namespace)
-        gen0 = _pair_gen.get((namespace, account_id), 0)
         seq0 = next(_fetch_seq)
+        _active_fetches[seq0] = key
         try:
             if asyncio.iscoroutinefunction(fetcher):
                 value = await fetcher()
@@ -204,20 +213,41 @@ async def _fetch_locked(
                 async with relay_coalesce.admission():
                     value = await asyncio.to_thread(fetcher)
         except Exception as e:
-            _failed[lkey] = (e, time.monotonic())
+            if namespace not in _failure_hold or seq0 in _active_fetches:
+                _failed[lkey] = (e, time.monotonic())
             raise
+        finally:
+            current = _active_fetches.pop(seq0, None) is not None
         _failed.pop(lkey, None)
 
         # Latest-wins: skip write-back if an invalidation landed or the other class's later-started fetch already wrote.
-        if _pair_gen.get((namespace, account_id), 0) == gen0 and seq0 > _written.get(key, -1):
+        if current and seq0 > _written.get(key, -1):
             _cache[key] = (value, time.monotonic() + float(ttl_seconds))
             _written[key] = seq0
         _maintain(keep=key)
         return value
 
 
+def last_failure_at(namespace: str, account_id: str, key_extras: tuple) -> float | None:
+    key = (namespace, account_id, key_extras)
+    return max(
+        (failed[1] for priority in ("user", "background")
+         if (failed := _failed.get(_LockKey(key, priority))) is not None),
+        default=None,
+    )
+
+
+def retain(namespace: str, *, expired_for: float, failures_for: float) -> None:
+    _ns_grace[namespace] = max(expired_for, _ns_grace.get(namespace, 0.0))
+    _failure_hold[namespace] = max(failures_for, _failure_hold.get(namespace, 0.0))
+
+
+def peek_with_expiry(namespace: str, account_id: str, key_extras: tuple) -> tuple[Any, float] | None:
+    return _cache.get((namespace, account_id, tuple(key_extras)))
+
+
 def peek(namespace: str, account_id: str, key_extras: tuple) -> Any | None:
-    entry = _cache.get((namespace, account_id, tuple(key_extras)))
+    entry = peek_with_expiry(namespace, account_id, key_extras)
     return entry[0] if entry is not None else None
 
 
@@ -233,8 +263,8 @@ def invalidate(
     *,
     match: Callable[[tuple], bool] | None = None,
 ) -> int:
-    # Bump FIRST so in-flight fetches skip write-back; locks are NOT popped (a fresh lock would defeat single-flight).
-    _bump_gen(namespace, account_id)
+    # Keep the locks so invalidating during a fetch preserves single-flight.
+    _fence_fetches(namespace, account_id, match)
     removed = 0
     to_drop: list[tuple[str, str, tuple]] = []
     for key in list(_cache):
@@ -264,7 +294,7 @@ def patch(
     account_id: str,
     fn: Callable[[tuple, Any], Any],
 ) -> None:
-    _bump_gen(namespace, account_id)
+    _fence_fetches(namespace, account_id)
     for key in [k for k in list(_cache) if k[0] == namespace and k[1] == account_id]:
         entry = _cache.get(key)
         if entry is None:
@@ -295,8 +325,11 @@ def invalidate_money_feeds(account_id: str) -> int:
 
 def invalidate_account(account_id: str) -> int:
     to_drop = [key for key in list(_cache) if key[1] == account_id]
-    for ns in {key[0] for key in to_drop} | {key[0] for key in list(_locks) if key[1] == account_id}:
-        _bump_gen(ns, account_id)
+    namespaces = {key[0] for key in to_drop}
+    namespaces.update(ns for (ns, aid, _), _ in _locks if aid == account_id)
+    namespaces.update(ns for (ns, aid, _), _ in _failed if aid == account_id and ns in _failure_hold)
+    for ns in namespaces:
+        _fence_fetches(ns, account_id)
     for key in to_drop:
         _cache.pop(key, None)
     if to_drop:

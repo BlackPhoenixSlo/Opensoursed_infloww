@@ -62,7 +62,7 @@ def test_build_plan(smoke, phases, ages, want, monkeypatch):
     monkeypatch.setattr(nt.covmap, "is_volume", lambda p: p.stem in
                         {"b-vol", "c-vol", "2026-11-03-os-ping-push", "2026-11-01-notifications-feed-volume"})
     doc = MIXED if phases == ["map"] else DOC
-    plan, why, notes = nt.build_plan({n: nt.SLOP / "scenarios" / f"{n}.py" for n in NAMES}, doc, phases, smoke, ages,
+    plan, why, notes = nt.build_plan({n: nt.SLOP / "scenarios" / f"{n}.py" for n in NAMES}, doc, phases, smoke, ages, day=4,
                                      history=[])
     assert plan == want and list(plan) == list(want)
     assert why.startswith("smoke") == smoke
@@ -309,7 +309,7 @@ def test_volume_carry_runs_at_volume(monkeypatch):
                                               _row("volume", "a-ui", "FAIL"), _row("volume", "gone", "FAIL"),
                                               _row("volume", "2026-11-03-os-ping-push", "OK")]}
     paths = {n: nt.SLOP / "scenarios" / f"{n}.py" for n in NAMES}
-    plan, _why, notes = nt.build_plan(paths, DOC, ["all", "volume"], False, {"x": 3}, prev=prev, picked={},
+    plan, _why, notes = nt.build_plan(paths, DOC, ["all", "volume"], False, {"x": 3}, day=0, prev=prev, picked={},
                                       vol_prev=prev, history=[])
     assert plan["volume"] == ["2026-11-01-notifications-feed-volume", "2026-11-03-os-ping-push", "b-vol", "c-vol"]
     assert notes["volume_carry"] == ["c-vol"] and "c-vol" not in plan["all"]
@@ -732,7 +732,7 @@ def test_invalid_map_phase_keeps_rows_and_reports_infra(tmp_path, monkeypatch):
             pass
         def say(self, *lines):
             pass
-    rows, result = nt._map_phase(Night(), ["a"], "refresh", ["a"])
+    rows, result = nt._map_phase(Night(), ["a"], ["a"], budget=nt.MAP_BUDGET_S)
     assert rows[0]["verdict"] == "INFRA"
     assert "invalid JSON" in rows[0]["infra"]
     assert result["map_error"] == rows[0]["infra"]
@@ -796,10 +796,11 @@ def test_row_of_copies_run_phases_and_gate_wait(tmp_path):
     assert nt.row_of("all", "b", nulls, 3.0, 3)["untimed"] == [3.0]
 
 
-def _prev_night(root, stamp, rows, phases=("all", "volume", "map"), smoke=False):
+def _prev_night(root, stamp, rows, phases=("all", "volume", "map"), smoke=False, *, map_night=False):
     d = root / f"{stamp}-nightly-ab"
     d.mkdir()
-    (d / "summary.json").write_text(json.dumps({"rows": rows, "smoke": smoke, "phase_names": list(phases)}))
+    (d / "summary.json").write_text(json.dumps({"rows": rows, "smoke": smoke, "phase_names": list(phases),
+                                                **({"map_night": True} if map_night else {})}))
     (d / "done").write_text("0\n")
 
 
@@ -839,6 +840,16 @@ def test_wall_cuts_unstarted_and_stopped_runs(tmp_path, monkeypatch):
     assert nt.CUT_NO_RERUN in md and nr.exit_code(vs) == 1
 
 
+def test_digest_renders_saved_legacy_map_rule():
+    summary = {"headline": "nightly", "sha": "a", "smoke": False, "started": "", "ended": "",
+               "load_start": 0.0, "load_end": 0.0, "cores": 1, "rows": [], "phases": {},
+               "changes": {"first": True},
+               "map": {"rule": "refresh due scenarios", "mapped": ["a"],
+                       "restored": "restored", "unmapped_left": []}}
+
+    assert "## map\n- rule: refresh due scenarios\n- entries refreshed: 1" in nr.digest(summary)
+
+
 def _map_night(tmp_path, monkeypatch, step=0.0, out=None):
     monkeypatch.setattr(nt.covmap, "MAP", tmp_path / "map.json")
     monkeypatch.setattr(nt.covmap, "load_map", lambda: {"scenarios": {}})
@@ -870,7 +881,7 @@ def test_wall_pattern_map_budget_cuts_unstarted_runs_not_the_started_one(map_ok,
                 return v
             raise nt.covmap.MapInvalid("invalid JSON")
         monkeypatch.setattr(nt.covmap, "load_map", load)
-    rows, _ = nt._map_phase(night, ["a", "b", "c", "d"], "refresh", ["a", "b", "c", "d"])
+    rows, _ = nt._map_phase(night, ["a", "b", "c", "d"], ["a", "b", "c", "d"], budget=nt.MAP_BUDGET_S)
     assert started == ["a", "b"]
     ran = "OK" if map_ok else "INFRA"
     assert [(r["scenario"], r["verdict"], r.get("cut")) for r in rows] == [
@@ -883,7 +894,7 @@ def test_map_phase_writes_map_result_for_apply_map(tmp_path, monkeypatch):
     night, _ = _map_night(tmp_path, monkeypatch)
     after = iter([{"scenarios": {"a": {"sha": "old"}}}, {"scenarios": {"a": {"sha": "new"}, "b": {"sha": "new"}}}])
     monkeypatch.setattr(nt.covmap, "load_map", lambda: next(after))
-    _rows, result = nt._map_phase(night, ["a", "b", "c"], "refresh", ["a", "b", "c"])
+    _rows, result = nt._map_phase(night, ["a", "b", "c"], ["a", "b", "c"], budget=nt.MAP_BUDGET_S)
     assert result["mapped"] == ["a", "b"]
     assert json.loads((night.out / "map_result.json").read_text()) == {"mapped": ["a", "b"], "tried": ["a", "b", "c"]}
 
@@ -899,7 +910,7 @@ def test_map_attempts_counts_stopped_nights_by_map_result(tmp_path, monkeypatch)
         picked, _due = nt.map_pick(names, {}, {}, tried=tried)
         firsts.append((picked[0], tried))
         night, started = _map_night(tmp_path, monkeypatch, step=nt.MAP_BUDGET_S, out=folder)
-        nt._map_phase(night, picked, "refresh", names)
+        nt._map_phase(night, picked, names, budget=nt.MAP_BUDGET_S)
         assert started == [picked[0]] and not (folder / "summary.json").exists()
         (folder / "done").write_text("3\n")
     assert firsts == [("u0", {}), ("u1", {"u0": 0}), ("u2", {"u1": 0, "u0": 1})]
@@ -964,7 +975,7 @@ def test_all_order(run, prev, want):
 def test_build_plan_runs_wall_cut_carry_first_on_fallback_nights(monkeypatch):
     monkeypatch.setattr(nt.covmap, "is_volume", lambda p: False)
     paths = {n: nt.SLOP / "scenarios" / f"{n}.py" for n in NAMES}
-    plan, _why, notes = nt.build_plan(paths, DOC, ["all"], False, {"x": 3}, prev=WALL_PREV, picked=None,
+    plan, _why, notes = nt.build_plan(paths, DOC, ["all"], False, {"x": 3}, day=0, prev=WALL_PREV, picked=None,
                                       fallback="no map", history=[])
     assert notes["line"].startswith("every scenario (fallback: no map); map night every")
     assert plan["all"] == ["c-vol", "d-new", "a-ui", "b-vol", "2026-11-03-os-ping-push",
@@ -1053,7 +1064,7 @@ def test_fallback_sweep_wall_cut(tmp_path, monkeypatch, reason, want):
         history.append(("older", [_row("all", "cut", "OK", seconds=nt.HEAVY_MIN_S)]))
     if reason == "overdue":
         history *= nt.ALL_CADENCE - 1
-    plan, why, notes = nt.build_plan(paths, doc, ["all"], False, {}, prev=prev, picked=picked,
+    plan, why, notes = nt.build_plan(paths, doc, ["all"], False, {}, day=0, prev=prev, picked=picked,
                                      fallback="map cannot judge 1 file(s)", history=history)
     assert set(plan["all"]) == set(paths)
     code = nt.sweep(night, SimpleNamespace(smoke=False), plan, why, "stamp", "sha", names, notes)
@@ -1127,7 +1138,7 @@ def test_interrupted_map_phase_publishes_progress(tmp_path, monkeypatch):
 
     monkeypatch.setattr(night, "stream", stream)
     with pytest.raises(SystemExit, match="3"):
-        nt._map_phase(night, ["a", "b", "c"], "refresh", ["a", "b", "c"])
+        nt._map_phase(night, ["a", "b", "c"], ["a", "b", "c"], budget=nt.MAP_BUDGET_S)
     (night.out / "summary.json").write_text("{invalid")
     assert nt._map_tried(night.out) == ["a", "b"]
     assert json.loads((night.out / "map_result.json").read_text())["mapped"] == ["a"]

@@ -111,9 +111,53 @@ async def case_single_flight_survives_invalidation():
     relay_cache.invalidate(ns, aid)
 
 
+async def case_queued_reads_share_a_failure_even_when_invalidated():
+    ns, aid = "genguard", "acct-error"
+    started, release = asyncio.Event(), asyncio.Event()
+    calls = []
+
+    async def fetch():
+        calls.append(1)
+        started.set()
+        await release.wait()
+        raise RuntimeError("offline")
+
+    first = asyncio.create_task(relay_cache.get_or_fetch(ns, aid, (), 60, fetch))
+    await started.wait()
+    second = asyncio.create_task(relay_cache.get_or_fetch(ns, aid, (), 60, fetch))
+    await asyncio.sleep(0)
+    relay_cache.invalidate(ns, aid)
+    release.set()
+    results = await asyncio.gather(first, second, return_exceptions=True)
+    assert all(isinstance(result, RuntimeError) for result in results), results
+    assert len(calls) == 1, calls
+
+
+async def case_filtered_list_bust_fences_only_matching_fetches():
+    aid = "acct-g5"
+    kept, dropped = ("kept",), ("dropped",)
+    for key, cached in ((kept, True), (dropped, False)):
+        started, finish = asyncio.Event(), asyncio.Event()
+
+        async def fetch():
+            started.set()
+            await finish.wait()
+            return {"list": []}
+
+        relay_cache.invalidate("list_chats", aid)
+        task = asyncio.create_task(relay_cache.get_or_fetch("list_chats", aid, key, 600, fetch))
+        await started.wait()
+        relay_cache.invalidate("list_chats", aid, match=lambda ex: ex == dropped)
+        finish.set()
+        result = await task
+        assert relay_cache.peek("list_chats", aid, key) is (result if cached else None)
+
+
 _harness.run(
     case_invalidate_mid_flight_skips_write_back,
     case_no_invalidation_still_caches,
     case_guard_covers_uncached_keys,
     case_single_flight_survives_invalidation,
+    case_queued_reads_share_a_failure_even_when_invalidated,
+    case_filtered_list_bust_fences_only_matching_fetches,
 )

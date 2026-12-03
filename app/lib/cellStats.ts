@@ -1,13 +1,49 @@
 import type { ReferralsResp } from "@/hooks/useReferrals";
 import type { EmployeeSalesPoint, PerEmployeeResp, PerEmployeeRow, PerModelResp } from "@/hooks/useStats";
 import { cellMode } from "@/lib/cellFlag";
-import { eachCell } from "@/lib/cellMap";
+import { eachCell, eachCellSettled } from "@/lib/cellMap";
 import { relay, type RelayContext } from "@/lib/relay";
 
-export function acrossCells<T>(path: string, merge: (parts: T[]) => T, options?: RelayContext & { exclude?: boolean }): Promise<T> {
+export interface CellPartial {
+  failedCells?: string[];
+}
+
+type CellOptions = RelayContext & { exclude?: boolean };
+
+export function acrossCells<T>(path: string, merge: (parts: T[]) => T,
+  options?: CellOptions): Promise<T> {
   const { exclude, ...ctx } = options ?? {};
   if (!cellMode()) return relay.get<T>(path, options && ctx);
-  return eachCell((cell, signal) => relay.get<T>(path, { ...ctx, cellId: cell }, signal), { exclude }).then(merge);
+  return eachCell(
+    (cellId, signal) => relay.get<T>(path, { ...ctx, cellId }, signal), { exclude },
+  ).then(merge);
+}
+
+export function acrossCellsPartial<T extends object>(path: string, merge: (parts: T[]) => T,
+  options?: CellOptions): Promise<T & CellPartial> {
+  const { exclude, ...ctx } = options ?? {};
+  if (!cellMode()) return relay.get<T>(path, options && ctx);
+  return eachCellSettled(
+    (cellId, signal) => relay.get<T>(path, { ...ctx, cellId }, signal), { exclude },
+  ).then((results) => {
+    const values = results.flatMap((r) => r.ok ? [r.value] : []);
+    const failed = results.filter((r) => !r.ok);
+    if (!values.length && failed.length) throw failed[0].error;
+    const merged = merge(values);
+    return failed.length ? { ...merged, failedCells: failed.map((r) => r.cell) } : merged;
+  });
+}
+
+export function oneOrAcrossCells<T>(
+  path: string, account: string | null | undefined, merge: (parts: T[]) => T, ctx?: RelayContext,
+): Promise<T> {
+  return account ? relay.get<T>(path, ctx) : acrossCells(path, merge, ctx);
+}
+
+export function oneOrAcrossCellsPartial<T extends object>(
+  path: string, account: string | null | undefined, merge: (parts: T[]) => T, ctx?: RelayContext,
+): Promise<T & CellPartial> {
+  return account ? relay.get<T>(path, ctx) : acrossCellsPartial(path, merge, ctx);
 }
 
 export function mergeReferrals(parts: ReferralsResp[]): ReferralsResp {

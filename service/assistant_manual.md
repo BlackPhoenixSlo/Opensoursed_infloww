@@ -1728,11 +1728,11 @@ still has the one it wrote last, so a note typed in the drawer is kept.
 
 **Caveats:**
 - A fan is never profiled until he has sent **8 new messages** since his last
-  profile. Raising the limit or the cadence will not profile a quiet fan — only
-  `force_ids` will.
-- **Lazy profiling** (off by default) replaces the refresh rule below: a free
+  profile. A `force_ids` job bypasses the floor unless `lazy_gates_force` is set.
+- **Lazy profiling** (on by default) replaces the refresh rule below: a free
   fan is profiled once, only after his messages span 2 different days; a paying
-  fan is profiled until we know his name (at most 3 tries a month), then at most
+  fan gets up to 3 paid attempts to learn his name, counted across all runs.
+  After that, or once a profile and name exist, refreshes run at most
   once a week and only after 50+ new messages. Fans still need 8 new messages.
   Get to know fans' end-of-chat profiles follow it too; "Also run on old fans"
   ignores it.

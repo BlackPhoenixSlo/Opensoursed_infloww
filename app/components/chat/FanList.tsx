@@ -318,8 +318,8 @@ export function FanList({
   const loadMore = useCallback((caller: ListCaller) => qRef.current.loadMore(caller, visibleRowsRef.current), []);
 
   const accountById = useMemo(() => {
-    const m = new Map<string, { color?: string | null; nickname?: string | null; platform?: string | null }>();
-    for (const a of accounts) m.set(a.id, { color: a.color, nickname: a.nickname, platform: a.platform });
+    const m = new Map<string, { color?: string | null; nickname?: string | null; platform?: string | null; session_dead_at?: string | null }>();
+    for (const a of accounts) m.set(a.id, { color: a.color, nickname: a.nickname, platform: a.platform, session_dead_at: a.session_dead_at });
     return m;
   }, [accounts]);
 
@@ -563,13 +563,13 @@ export function FanList({
     }
     return Array.from(set).sort();
   }, [onlineOnly, sortedDisplayRows, singleAcctId]);
-  const onlineByAccount = useOnlineIdsByAccount(onlineAccountIds);
+  const { byAccount: onlineByAccount, unavailable: rosterUnavailable } = useOnlineIdsByAccount(onlineAccountIds);
   const shownRows = useMemo(() => {
     if (!onlineOnly) return sortedDisplayRows;
     return sortedDisplayRows.filter((c) => {
       const aid = chatAccountOf(c, singleAcctId);
-      return (aid != null && !!onlineByAccount.get(aid)?.has(String(c.withUser.id)))
-        || isFanOnline(c, profileMap.get(chatRowKey(c)), onlineIds);
+      const roster = onlineIds ?? onlineByAccount.get(aid ?? "");
+      return isFanOnline(c, profileMap.get(chatRowKey(c)), roster?.has(String(c.withUser.id)));
     });
   }, [onlineOnly, sortedDisplayRows, profileMap, onlineIds, onlineByAccount, singleAcctId]);
   visibleRowsRef.current = shownRows.length;
@@ -737,7 +737,7 @@ export function FanList({
   const grey = useGreyAccounts();
   const down = useDownAccounts();
   const greyCreators = useMemo(() => [...grey]
-    .filter((id) => !down.has(downKey(accountById.get(id)?.platform, id)))
+    .filter((id) => !down.has(downKey(accountById.get(id)?.platform, id)) && !accountById.get(id)?.session_dead_at)
     .map((id) => accountChips.get(id)?.name ?? id).sort(), [grey, down, accountById, accountChips]);
   const togglePick = useCallback((c: OFChatItem) => setPicks((prev) => {
     const next = new Set(prev);
@@ -850,7 +850,7 @@ export function FanList({
         {q.unknownAccount && <FanListEmpty text={CREATOR_UNKNOWN_LINE} />}
         {!q.isError && !q.unknownAccount && rows.length === 0 && q.isFetched && !groupFilling &&
           inbox.failed.size === 0 && inbox.pending.size === 0 && <FanListEmpty />}
-        {!q.isError && noneOnline && <FanListEmpty text="No Fans online now" />}
+        {!q.isError && noneOnline && <FanListEmpty text={!onlineIds && rosterUnavailable ? "Online status unavailable" : "No Fans online now"} />}
         {/* Skeleton rows during the cold first fetch — only when we have
          *  NO seed rows to render in their place. With the local-DB seed
          *  populated, `displayRows` already paints clickable placeholders

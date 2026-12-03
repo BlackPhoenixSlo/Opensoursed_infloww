@@ -109,10 +109,12 @@ import vault_upload  # noqa: E402  # batch vault import (spool -> OF -> clear sp
 import vault_ai_api  # noqa: E402  # an import's per-file details -> mirror rows
 import gdrive  # noqa: E402  # the Drive key's reader, for the import card's on/off flag
 from events_decide import is_plain_chat_view  # noqa: E402
+import chat_window  # noqa: E402
 import relay_cache  # noqa: E402  # in-process TTL cache for hot-path OF endpoints (Stage C will wire call-sites)
 import of_promos  # noqa: E402  # `to_cents`, OF's dollars to our cents
 import of_paging  # noqa: E402
 import of_pacing  # noqa: E402  # background walks: the per-Creator pacer, 429 retry, busy signal
+import online_ids  # noqa: E402
 import of_call_counter  # noqa: E402  # every OF call counted (Caller kind, path, Creator, status), to a file
 import stats_file  # noqa: E402  # lane-stats file: path, read, tmp + os.replace
 import relay_coalesce  # noqa: E402  # in-flight dedup for idempotent OF GETs (Stage B-2)
@@ -203,6 +205,7 @@ from auth import (  # noqa: E402
     session_middleware as _auth_session_middleware,
     get_request_user as _get_request_user,
     require_master as _require_master,
+    self_revoke_surface as _self_revoke_surface,
     assert_account_owned,
     allow_anonymous_account_access as _allow_anonymous_account_access,
     require_actor_account_ids as _require_actor_account_ids,
@@ -220,6 +223,7 @@ from chatters import (  # noqa: E402
 )
 import split_inbox  # noqa: E402
 import unread_total  # noqa: E402  # registers `values.unread_total` with the Shared refresher (UNREAD_TOTAL); on_reply
+from unread_total_decide import WINDOW, WINDOW_KEY  # noqa: E402
 
 
 def _kick_db_sync(reason: str) -> None:
@@ -452,11 +456,13 @@ if _CELLS and cell_mode.is_control():
     import cell_notices  # noqa: E402
     import creator_reservations  # noqa: E402
     import leak_cells  # noqa: E402
+    import left_creators  # noqa: E402
     import public_links  # noqa: E402
     app.include_router(agency_copy.router)
     app.include_router(cell_notices.router)
     app.include_router(creator_reservations.router)
     app.include_router(leak_cells.router)
+    app.include_router(left_creators.router)
     app.include_router(public_links.router)
     import s4s_cells  # noqa: E402
     app.include_router(s4s_cells.router)
@@ -540,6 +546,9 @@ async def _account_isolation_middleware(request: Request, call_next):
             return refusal
         return Response("sign in required", status_code=401)
 
+    if _self_revoke_surface(request.method, path):
+        return await call_next(request)
+
     candidates: set[str] = set()
     qaid = request.query_params.get("account_id")
     if qaid:
@@ -581,8 +590,14 @@ async def _deactivated_write_guard(request: Request, call_next):
     return await call_next(request)
 
 
+def _request_priority(request: Request) -> str:
+    if getattr(getattr(request, "url", None), "path", None) in _BACKGROUND_ONLY_READ_PATHS:
+        return "background"
+    return (request.headers.get("x-priority") or "user").lower()
+
+
 async def _bg_admission_route(request: Request, call_next):
-    if ((request.headers.get("x-priority") or "").lower() == "background"
+    if (_request_priority(request) == "background"
             and request.method in ("GET", "HEAD")
             and request.url.path.startswith("/api/of/")):
         async with _bg_admission(request):
@@ -853,6 +868,37 @@ async def _no_store_by_default(request: Request, call_next):
     return response
 
 
+async def _client_gone(request: Request, exc: Exception) -> bool:
+    # Starlette's call_next raises this when the browser drops the request (an <img> scrolled away), not a server fault.
+    return isinstance(exc, RuntimeError) and str(exc) == "No response returned." and await request.is_disconnected()
+
+
+async def record_unhandled_error(request: Request, exc: Exception) -> None:
+    import traceback as _tb
+    try:
+        from db.engine import get_session
+        from db.models import AppError as _AE
+        _scrub = proxy_registry.scrub_pool_secrets
+        stack = _scrub("".join(_tb.format_exception(type(exc), exc, exc.__traceback__)))[:16384]
+        account_id, employee_id = await diag_api.owned_attribution(
+            *diag_api.header_attribution(request))
+        async with get_session() as s:
+            s.add(_AE(
+                source="server",
+                kind=type(exc).__name__[:64],
+                message=_scrub(str(exc))[:4096],
+                stack=stack,
+                url=str(request.url)[:1024],
+                account_id=account_id,
+                employee_id=employee_id,
+                user_agent=(request.headers.get("user-agent") or "")[:512] or None,
+                context_json=json.dumps({"request_id": getattr(request.state, "request_id", None)}),
+            ))
+            await s.commit()
+    except Exception:
+        log.exception("failed to persist server-side error to app_errors")
+
+
 @_http_hooks.add
 async def _persist_unhandled_errors(request: Request, call_next):
     try:
@@ -861,29 +907,9 @@ async def _persist_unhandled_errors(request: Request, call_next):
         # A pool timeout is backpressure (_DbBusy503): writing its row would take another connection from the exhausted pool.
         raise
     except Exception as exc:
-        import traceback as _tb
-        try:
-            from db.engine import get_session
-            from db.models import AppError as _AE
-            _scrub = proxy_registry.scrub_pool_secrets
-            stack = _scrub("".join(_tb.format_exception(type(exc), exc, exc.__traceback__)))[:16384]
-            account_id, employee_id = await diag_api.owned_attribution(
-                *diag_api.header_attribution(request))
-            async with get_session() as s:
-                s.add(_AE(
-                    source="server",
-                    kind=type(exc).__name__[:64],
-                    message=_scrub(str(exc))[:4096],
-                    stack=stack,
-                    url=str(request.url)[:1024],
-                    account_id=account_id,
-                    employee_id=employee_id,
-                    user_agent=(request.headers.get("user-agent") or "")[:512] or None,
-                    context_json=json.dumps({"request_id": getattr(request.state, "request_id", None)}),
-                ))
-                await s.commit()
-        except Exception:
-            log.exception("failed to persist server-side error to app_errors")
+        if await _client_gone(request, exc):
+            raise
+        await record_unhandled_error(request, exc)
         # A session-dead error (wrong user, OTP required, no session) pauses the account and drops the pooled client so a re-captured session loads on the next request.
         try:
             dead_reason = account_health.is_session_dead_error(exc)
@@ -1283,6 +1309,7 @@ async def _start_event_pumps() -> None:
         await cell_hold.boot(sync_database_url())
         import agency_copy
         import creator_reservations
+        import left_creators
         role = cell_mode.role()
         if role == "control":
             import public_links
@@ -1308,6 +1335,7 @@ async def _start_event_pumps() -> None:
             if os.environ.get("OI_CELL_CONTROL_URL"):
                 _spawn_bg(agency_copy.poll_forever(agency_copy.db_path(sync_database_url())), "agency-copy-poll")
                 _spawn_bg(creator_reservations.retry_activations(), "reservation-activation-retry")
+                _spawn_bg(left_creators.resend_forever(), "creator-leave-resend")
                 import cell_notices
                 _spawn_bg(cell_notices.forward_forever(), "bell-notices-to-control")
                 import s4s_cells
@@ -1715,11 +1743,14 @@ def _sync_and_link_after_bootstrap(account_id: str) -> None:
     user = _get_request_user()
 
     async def _run() -> None:
+        import left_creators
+
         await _sync_db_from_disk()
-        if user is None or (_CELLS and cell_mode.role() == "data"):
-            return
-        await ensure_user_account_link(user.id, account_id)
-        user.account_ids = frozenset(user.account_ids | {account_id})  # type: ignore[misc]
+        data_cell = _CELLS and cell_mode.role() == "data"
+        if user is not None and not data_cell:
+            await ensure_user_account_link(user.id, account_id)
+            user.account_ids = frozenset(user.account_ids | {account_id})  # type: ignore[misc]
+        await asyncio.to_thread(left_creators.linked, account_id, account_registry.get_platform(account_id))
 
     loop = _main_loop
     if loop is None:
@@ -2001,7 +2032,7 @@ def _bg_long_wait(aid: str, waited: float, where: str, outcome: str) -> None:
 async def _bg_admission(request: Request | None = None, *, own: bool = False):
     req = request if request is not None else _request_ctx.get()
     aid = _bg_reads_aid.get() if req is None else None
-    if req is not None and (req.headers.get("x-priority") or "").lower() == "background":
+    if req is not None and _request_priority(req) == "background":
         try:
             aid = _resolve_account_id(req)
         except HTTPException:
@@ -2052,7 +2083,7 @@ def _current_priority() -> str:
     req = _request_ctx.get()
     if req is None:
         return "background" if _bg_reads_aid.get() is not None else "user"
-    return (req.headers.get("x-priority") or "user").lower()
+    return _request_priority(req)
 
 
 def _list_header(name: str) -> str | None:
@@ -2194,7 +2225,8 @@ def _proxy(call, *, client: OFClient | None = None, send: bool = False, started:
     except of_pacing.ReadPacingExpired as e:
         raise HTTPException(status_code=503, detail={"upstream_status": "timeout", "upstream_body": str(e)}) from e
     except of_pacing.SendDispatchExpired as e:
-        raise HTTPException(status_code=504, detail="Send window expired before dispatch.") from e
+        raise HTTPException(status_code=504, detail={"upstream_status": "send_window_expired",
+                                                     "upstream_body": "Send window expired before dispatch."}) from e
     except send_tripwire.SendBudgetSpent as e:
         raise HTTPException(status_code=502, detail={"upstream_status": "send_budget_spent",
                                                      "upstream_body": str(e)}) from e
@@ -2748,12 +2780,13 @@ async def list_chats(
 ) -> dict[str, Any]:
     aid = _current_aid()
     q = query or search
-    coalesce_key = ("list_chats", aid, limit, offset, order, filter, list_id, q)
+    list_key = (limit, offset, order, filter, list_id, q)
+    coalesce_key = ("list_chats", aid, *list_key)
     plain_view = is_plain_chat_view(filter, list_id, q)
-    is_badge_window = (
-        limit == _ROSTER_SCAN_MAX and offset == 0 and order == "recent"
-        and plain_view
-    )
+    is_badge_window = plain_view and limit == WINDOW and offset == 0 and order == "recent"
+    if is_badge_window:
+        list_key = WINDOW_KEY
+
     async def _fetch():
         _timing_detach_foreign()
         # The 429 hold gates the upstream read only: a cached window is still served.
@@ -2791,14 +2824,14 @@ async def list_chats(
                     name=f"reconcile-chats-{aid}",
                 )
         return value
-    held_before = accounts_admin_api.held_window(aid) if is_badge_window else None
+    held_before = chat_window.held_window(aid) if is_badge_window else None
     with _of_read_timing("chats", aid) as t:
         t.update(caller=chats_page.list_caller(_list_header("x-list-caller")),
                  intent=chats_page.list_intent(_list_header("x-list-intent")), offset=offset, limit=limit)
         if chats_page.deep_page_refused(offset, limit, t["intent"]):
             raise HTTPException(status_code=428, detail=chats_page.DEEP_REFUSED_DETAIL)
         resp, _ = await _cached_or_held_on_429(
-            "list_chats", aid, (limit, offset, order, filter, list_id, q),
+            "list_chats", aid, list_key,
             ttl_seconds=_LIST_CHATS_TTL, fetcher=_fetch, bypass=refresh,
             stale_while_revalidate=_LIST_CHATS_SWR,
         )
@@ -2806,7 +2839,7 @@ async def list_chats(
         # Refresh on the plain view drops the cached badge fold, else the badge serves pre-refresh counts for its TTL.
         if refresh and offset == 0 and plain_view:
             relay_cache.invalidate("roster_count", aid)
-        held = accounts_admin_api.held_window(aid) if is_badge_window else None
+        held = chat_window.held_window(aid) if is_badge_window else None
         if held is not None and held is resp and held is not held_before and unread_total.ENABLED:
             try:
                 me = getattr(await asyncio.to_thread(_get_client), "user_id", None)
@@ -3372,7 +3405,7 @@ async def _record_fan_send(account_id: str, fan_id: int, result: Any, *,
         log.exception("attribution write failed (chat_id=%s)", fan_id)
 
     # Settled before the announcement: a list read after `chat_responded` must be fresh; the WS echo of our send can lag or be missed.
-    _settle_lists_after_reply(account_id, fan_id, result)
+    read_flip.reply_landed(account_id, fan_id, result)
     await publish_chat_responded(account_id=account_id, fan_id=int(fan_id), employee_id=employee_id,
                                  message=result)
 
@@ -3804,24 +3837,24 @@ def of_user_videos(user_id: str, limit: int = Query(10, ge=1, le=50), offset: in
 
 
 
-ONLINE_IDS_CAP = 300
-ONLINE_IDS_TTL_S = 50.0
+_ONLINE_IDS_PATH = "/api/of/v2/subscribers/online-ids"
+_BACKGROUND_ONLY_READ_PATHS = frozenset({_ONLINE_IDS_PATH})
 
 
-@app.get("/api/of/v2/subscribers/online-ids")
+@app.get(_ONLINE_IDS_PATH)
 async def of_subscribers_online_ids():
     """Ids (as text) of fans online now, for the avatar dots. OF sorts by last
-    activity, so the first `ONLINE_IDS_CAP` are the freshest; `capped` = more exist."""
+    activity, so the first `online_ids.CAP` are the freshest; `capped` = more exist.
+    `stale` = the last good list kept while OF is limiting the Creator; `pending` = none yet."""
     aid = _current_aid()
+    if reason := platforms.lack_refusal(aid, platforms.Lack.ONLINE_SUBSCRIBERS):
+        raise HTTPException(501, detail=reason)
 
-    async def _fetch() -> dict[str, Any]:
-        rows = await relay_coalesce.coalesce(("online_ids", aid), lambda: asyncio.to_thread(
-            _proxy, lambda: _get_client().iter_online_subscribers(max_fans=ONLINE_IDS_CAP + 1)))
-        ids = [str(f["id"]) for f in rows if f.get("id") is not None]
-        return {"ids": ids[:ONLINE_IDS_CAP], "capped": len(ids) > ONLINE_IDS_CAP}
+    def _rows() -> list[dict]:
+        with of_pacing.read_budget(online_ids.READ_BUDGET_S):
+            return _proxy(lambda: _get_client().iter_online_subscribers(max_fans=online_ids.CAP + 1))
 
-    return await relay_cache.get_or_fetch(
-        "online_ids", aid, (), ttl_seconds=ONLINE_IDS_TTL_S, fetcher=_fetch)
+    return await online_ids.read(aid, lambda: asyncio.to_thread(_rows))
 
 
 @app.get("/api/of/v2/subscribers")
@@ -4587,9 +4620,6 @@ def _bust_chat_list_and_badges(aid: str, chat_id: int | None = None) -> None:
     read_flip.bust_chat_list_and_badges(aid, chat_id)
 
 
-def _settle_lists_after_reply(aid: str, chat_id: int, sent: Any) -> None:
-    read_flip.reply_landed(aid, chat_id, sent)
-
 def _read_not_landed(result: Any) -> HTTPException:
     reason = result.get("reason") if isinstance(result, dict) else None
     return HTTPException(status_code=502, detail={"upstream_status": reason or "partial", "upstream_body": result})
@@ -4806,7 +4836,7 @@ async def restrict_landed(aid: str, user_id: int, restricted: bool, *, visibilit
 
     try:
         badge_reads.patch_restriction(aid, user_id, change)
-        accounts_admin_api.patch_window(aid, {user_id: change})
+        chat_window.patch_window(aid, {user_id: change})
         relay_cache.invalidate("roster_count", aid)
         relay_cache.invalidate("get_chat", aid, match=lambda ex: ex == (user_id,))
     except Exception:
@@ -5896,7 +5926,6 @@ async def of_create_story_upload(file: UploadFile = File(...)):
 
 import accounts_admin_api  # noqa: E402
 import proxies_admin_api  # noqa: E402
-from accounts_admin_api import _ROSTER_SCAN_MAX  # noqa: E402  # list_chats' page-0 window = the badge's
 app.include_router(accounts_admin_api.router)
 app.include_router(proxies_admin_api.router)
 import screens_api  # noqa: E402  # /admin/screens/*: one call per screen (dashboard, inbox)

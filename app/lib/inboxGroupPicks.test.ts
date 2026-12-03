@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { inboxGroupStorageKey, parseInboxGroupPicks, withInboxGroup } from "./inboxGroupPicks";
+import { inboxGroupStorageKey, parseInboxGroupPicks, withInboxGroup, withInboxGroups } from "./inboxGroupPicks";
 
 describe("parseInboxGroupPicks", () => {
   it.each([
@@ -29,6 +29,19 @@ describe("withInboxGroup", () => {
   it("returns the same object when nothing changes", () => {
     expect(withInboxGroup(picks, "a", 2)).toBe(picks);
     expect(withInboxGroup(picks, "b", null)).toBe(picks);
+  });
+});
+
+describe("withInboxGroups", () => {
+  const picks = { a: 1, "a,b": 1, c: 3 };
+  it.each([
+    ["sets every scope", ["a,b", "a", "b"], 2, { a: 2, "a,b": 2, b: 2, c: 3 }],
+    ["null drops every scope", ["a,b", "a", "b"], null, { c: 3 }],
+  ] as const)("%s", (_, keys, group, want) => {
+    expect(withInboxGroups(picks, keys, group)).toEqual(want);
+  });
+  it("returns the same object when nothing changes", () => {
+    expect(withInboxGroups(picks, ["a", "a,b"], 1)).toBe(picks);
   });
 });
 

@@ -65,14 +65,16 @@ async def _next_notice(gen, frames: int = 6) -> dict | None:
     return None
 
 
-def _scoped():
-    return events.sse_stream(_Req(), f"model:{A}", accounts=frozenset({A}), agencies=frozenset({OWNER}))
+def _scoped(last_event_id=None):
+    return events.sse_stream(_Req(), f"model:{A}", accounts=frozenset({A}), agencies=frozenset({OWNER}),
+                             last_event_id=last_event_id)
 
 
 def case_guard_refuses_remote_and_forwarded():
     _reset()
     assert _client("10.0.0.7").post(PATH, json={"in_s": 60}).status_code == 403
     local = _client("127.0.0.1")
+    assert local.post("/admin/deploy-notice", json={"in_s": 60}).status_code in (401, 404)
     for hop in ({"X-Forwarded-For": "203.0.113.9"}, {"x-forwarded-host": "app.example"}, {"Forwarded": "for=1.2.3.4"},
                 {"Via": "1.1 caddy"}):
         assert local.post(PATH, json={"in_s": 60}, headers=hop).status_code == 403, hop
@@ -88,7 +90,8 @@ def case_loopback_sets_notice():
     body = r.json()
     assert before <= body["set_at"] <= time.time()
     assert abs(body["deadline_ts"] - body["set_at"] - 60) < 1e-6
-    assert _client("::1").post(PATH).json()["deadline_ts"] - time.time() <= 60
+    default = _client("::1").post(PATH).json()
+    assert abs(default["deadline_ts"] - default["set_at"] - 60) < 1e-6
     import server
     real, server.SHARE_TOKEN = server.SHARE_TOKEN, "s" * 32
     try:
@@ -101,7 +104,7 @@ def case_loopback_sets_notice():
 def case_bad_in_s_refused():
     _reset()
     local = _client("127.0.0.1")
-    for bad in ({"in_s": "soon"}, {"in_s": -1}, {"in_s": 99999}, [1]):
+    for bad in ({"in_s": "soon"}, {"in_s": -1}, {"in_s": 99999}, {"in_s": 10**400}, [1]):
         assert local.post(PATH, json=bad).status_code == 422, bad
     assert deploy_notice._notice is None
 
@@ -112,7 +115,7 @@ async def case_reaches_scoped_session():
     assert await asyncio.wait_for(gen.__anext__(), 3) == events.ew.CONNECTED
     sent = deploy_notice.announce(60)
     got = await _next_notice(gen)
-    assert got == sent, (got, sent)
+    assert got == sent and got["linger_s"] == deploy_notice.LINGER_S, (got, sent)
     await gen.aclose()
 
 
@@ -121,16 +124,31 @@ async def case_other_account_frames_still_scoped():
     sub = events._register(f"model:{A}", frozenset({A}), frozenset({OWNER}))
     events.publish({"api2_chat_message": {"id": 1}, "__account_id": B})
     events.publish({"deploy_notice": {"deadline_ts": 1.0, "set_at": 0.0}, "__agency": "owner-2"})
+    await events.handle_event({"deploy_notice": {"deadline_ts": 3}, "__relay_notice": True})
     got = [events.ed.first_key(sub.q.get_nowait()) for _ in range(sub.q.qsize())]
-    assert got == ["deploy_notice"], got
+    assert not got, got
 
 
 async def case_late_connect_gets_notice():
     _reset()
+    last_id = events.ed.head_id(events._ring)
     sent = deploy_notice.announce(60)
+    assert events.ed.head_id(events._ring) == last_id
+    gen = _scoped(last_id)
+    connected = await asyncio.wait_for(gen.__anext__(), 3)
+    assert connected.startswith(events.ew.CONNECTED)
+    assert _notices(connected[len(events.ew.CONNECTED):]) == [sent]
+    assert next(iter(events._subs.values())).q.empty()
+    await gen.aclose()
+
+
+async def case_notice_after_connect_is_delivered_once():
+    _reset()
     gen = _scoped()
-    assert await asyncio.wait_for(gen.__anext__(), 3) == events.ew.CONNECTED
-    assert _notices(await asyncio.wait_for(gen.__anext__(), 3)) == [sent]
+    assert await gen.__anext__() == events.ew.CONNECTED
+    sent = deploy_notice.announce(60)
+    assert await _next_notice(gen) == sent
+    assert next(iter(events._subs.values())).q.empty()
     await gen.aclose()
 
 

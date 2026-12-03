@@ -29,6 +29,12 @@ export class RelayError extends Error {
   }
 }
 
+export function relayReason(e: unknown): string | null {
+  const body = e instanceof RelayError ? (e.body as { reason?: unknown; detail?: { reason?: unknown } } | null) : null;
+  const r = body && typeof body === "object" ? body.reason ?? body.detail?.reason : undefined;
+  return typeof r === "string" && r ? r : null;
+}
+
 export function ackedFanIds(err: unknown): (number | string)[] {
   const body = err instanceof RelayError
     ? (err.body as { detail?: { upstream_body?: { acked_fan_ids?: unknown } } } | null) : null;
@@ -172,12 +178,26 @@ export function isRateLimited(error: unknown): boolean {
   return error instanceof RelayError && (error.status === 429 || error.upstreamStatus === 429);
 }
 
-const GATEWAY_STATUSES = new Set([500, 502, 503, 504]);
+const GATEWAY_STATUSES = new Set([502, 503, 504]);
 
-// The relay answers every error as JSON, so a non-JSON 5xx came from Traefik/Next/Cloudflare in front of it.
-export function isGatewayDown(error: unknown): boolean {
+// The relay normally returns structured errors; a bare 502–504 can come from the proxy.
+export function isGatewayDown(error: unknown, { includeBare500 = false } = {}): boolean {
   return error instanceof TypeError ||
-    (error instanceof RelayError && GATEWAY_STATUSES.has(error.status) && typeof error.body === "string");
+    (error instanceof RelayError && typeof error.body === "string" &&
+      (GATEWAY_STATUSES.has(error.status) || (includeBare500 && error.status === 500)));
+}
+
+export function sendTransportOutcome(error: unknown): "updating" | "uncertain" | null {
+  if (!(error instanceof RelayError)) return "uncertain";
+  if ((error.status === 502 || error.status === 503) && isGatewayDown(error)) return "updating";
+
+  const detail = (error.body as { detail?: { upstream_status?: unknown; error?: unknown } } | null)?.detail;
+  if ((error.status >= 400 && error.status < 500) || error.upstreamStatus !== undefined ||
+      detail?.upstream_status === "proxy_unreachable" || detail?.upstream_status === "send_budget_spent" ||
+      detail?.upstream_status === "signed_pool_busy" || detail?.upstream_status === "session_retired" ||
+      detail?.upstream_status === "send_window_expired" || detail?.error === "writes_paused" ||
+      detail?.error === "claim_failed" || detail?.error === "capability") return null;
+  return "uncertain";
 }
 
 export function isDeepRefused(error: unknown): boolean {

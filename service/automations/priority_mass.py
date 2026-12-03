@@ -18,9 +18,10 @@ from automation_registry import register
 from automations._common import (
     apply_word_restriction, is_media_rejected_error, load_hard_skip_ids,
     quarantine_if_undeliverable, schedule_recheck_rejected_media, should_skip_muted_creator,
-    skip_unreachable_fan, substitute_placeholders, template_fan_name, load_fan_address,
+    skip_unreachable_fan, substitute_placeholders, load_fan_address,
 )
 from automations._wordfilter import banned_hit_summary, filter_banned, load_banned_words, sensitive_hits
+from automations.names import resolve_fan_name
 from db.engine import get_session
 from db.models import Blacklist, Fan, PriorityMassRecipient, PriorityMassRun, ScheduledJob
 from of_client import OFSessionRetired
@@ -337,7 +338,7 @@ async def _leg(run: PriorityMassRun, gated: bool) -> dict:
             if not await _set_recipient(rid, fid, CLAIMED, only_from=PENDING):
                 continue
             text = apply_word_restriction(
-                substitute_placeholders(template, fans.get(fid), name=template_fan_name(fans.get(fid)),
+                substitute_placeholders(template, fans.get(fid), name=resolve_fan_name(fans.get(fid)),
                                         fallback=address))
             try:
                 result = await ax.of_write_paced(

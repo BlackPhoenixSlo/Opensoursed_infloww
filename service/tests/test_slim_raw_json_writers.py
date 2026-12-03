@@ -73,6 +73,37 @@ async def case_ws_inbound_stores_slim_then_merges():
     assert json.loads(await _raw(fan, mid))["queueId"] == 9, "an empty frame never nulls"
 
 
+async def case_ws_partial_media_preserves_stills():
+    await _seed()
+    fan, mid = 81005, 5_100_005
+    other = {"type": "photo", "url": "https://cdn.example/other.jpg"}
+    await et.transcode(_dm(fan, mid, media=[PHOTO, other], mediaCount=2))
+    before = json.loads(await _raw(fan, mid))["media"]
+    await et.transcode(_dm(fan, mid, media=[other], mediaCount=1, queueId=9))
+    assert json.loads(await _raw(fan, mid)) == {"media": before, "queueId": 9}
+
+
+async def case_ws_slim_still_replaces_legacy_videos():
+    await _seed()
+    fan, mid = 81007, 5_100_007
+    await et.transcode(_dm(fan, mid))
+    videos = [{"id": i, "type": "video", "files": {"full": {"url": f"https://cdn.example/{i}.mp4"}}}
+              for i in (1, 2)]
+    await _set_raw(fan, mid, json.dumps({"media": videos, "queueId": 7}))
+    await et.transcode(_dm(fan, mid, media=[PHOTO], mediaCount=1, queueId=9))
+    assert json.loads(await _raw(fan, mid)) == {
+        "media": [{"type": "photo", "url": "https://cdn.example/full.jpg"}], "queueId": 9}
+
+
+async def case_ws_giphy_projection_preserves_stills():
+    await _seed()
+    fan, mid = 81006, 5_100_006
+    await et.transcode(_dm(fan, mid, media=[PHOTO], mediaCount=1, replyToMessageId=42))
+    before = json.loads(await _raw(fan, mid))["media"]
+    await et.transcode(_dm(fan, mid, media=[], giphyId="g", replyToMessageId=43))
+    assert json.loads(await _raw(fan, mid)) == {"media": before, "replyToMessage": {"id": 43}, "giphyId": "g"}
+
+
 async def case_ws_inbound_merges_into_old_full_and_bad_rows():
     await _seed()
     fan, mid = 81002, 5_100_002

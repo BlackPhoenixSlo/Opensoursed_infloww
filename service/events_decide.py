@@ -187,6 +187,9 @@ STATE_TYPES = frozenset({
 # The stream ends after these so the browser reconnects and reads the session afresh.
 ENDS_STREAM = frozenset({"permissions_changed", "assignment_changed", "sessions_revoked"})
 
+BROADCAST_TYPES = frozenset({"deploy_notice"})
+RELAY_NOTICE = object()
+
 # Allow-list of what a browser tab listens for; every other OF frame is persisted to event_inbox but not pushed.
 SSE_TYPES = frozenset({
     "api2_chat_message",
@@ -204,8 +207,7 @@ SSE_TYPES = frozenset({
     "chat_read_changed",
     "chat_restrict_changed",
     "chat_message_deleted",
-    "deploy_notice",
-}) | STATE_TYPES
+}) | STATE_TYPES | BROADCAST_TYPES
 
 ANY_SCOPE_TYPES = frozenset({"creator_warmed", "creator_refreshed", "chat_read_changed", "chat_restrict_changed",
                              "chat_responded", "transaction_recorded", "purchase_notified", "toasts"})
@@ -265,9 +267,12 @@ def any_scope(event: Mapping) -> bool:
     return kind in ANY_SCOPE_TYPES and (kind != "toasts" or is_money_toast(event))
 
 
+def is_relay_broadcast(event: Mapping) -> bool:
+    return (first_key(event) in BROADCAST_TYPES and event.get("__relay_notice") is RELAY_NOTICE
+            and "__account_id" not in event and "__agency" not in event)
+
+
 def wants(scope: str, accounts: Optional[frozenset], agencies: frozenset, event: Mapping) -> bool:
-    if first_key(event) == "deploy_notice":
-        return True
     agency = event.get("__agency")
     if agency is not None:
         return str(agency) in agencies

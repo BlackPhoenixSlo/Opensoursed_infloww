@@ -327,13 +327,28 @@ def case_lazy_is_due_table():
         ("paid place-name is unnamed", C(20, spend=500, name="Canada"), 10, NOW - 3 * d, 1, True),
         ("paid unnamed at cap → named rule", C(20, spend=500), 10, NOW - 3 * d, 3, False),
         ("paid unnamed at cap, 50/7d", C(60, spend=500), 10, NOW - 7 * d, 3, True),
+        ("generated nickname and display do not count as known",
+         _cand(1, fan_msg_n=20, spend_cents=500,
+               known={"generated_nickname": "Johnny", "of_display_name": "John Parker"}),
+         10, NOW - 3 * d, 1, True),
+        ("our bare display push is not a known name",
+         _cand(1, fan_msg_n=20, spend_cents=500,
+               known={"custom_nickname": "John", "of_display_name": "John Parker"}),
+         10, NOW - 3 * d, 1, True),
+        ("hand-typed nickname counts as known",
+         _cand(1, fan_msg_n=20, spend_cents=500,
+               known={"custom_nickname": "Garrett", "of_display_name": "John Parker"}),
+         10, NOW - 3 * d, 1, False),
+        ("bot nickname counts as known",
+         _cand(1, fan_msg_n=20, spend_cents=500, known={"nickname_for_bot": "Mike/Tom"}),
+         10, NOW - 3 * d, 1, False),
         ("named 49 msgs 8d", C(59, spend=500, name="Bob"), 10, NOW - 8 * d, 1, False),
         ("named 50 msgs 6d", C(60, spend=500, name="Bob"), 10, NOW - 6 * d, 1, False),
         ("named 50 msgs 7d", C(60, spend=500, name="Bob"), 10, NOW - 7 * d, 1, True),
         ("free-turned-paid unnamed → stale gate", C(18, spend=100), 10, NOW - 3 * d, 1, True),
     ]
     for label, c, prev, last, n, want in rows:
-        got = P.lazy_is_due(c, prev, last, n, NOW)
+        got = P.lazy_is_due(c, prev, last, n, NOW, last_attempt=None)
         assert got is want, (label, got, want)
 
 

@@ -10,6 +10,7 @@ os.environ["ALLOW_ANONYMOUS_ADMIN"] = "1"
 import json  # noqa: E402
 from datetime import datetime, timedelta  # noqa: E402
 
+import auth
 import messages as messages_api  # noqa: E402
 import saved_replies_api  # noqa: E402
 from db.engine import get_session  # noqa: E402
@@ -74,7 +75,7 @@ async def case_attribution_names_untagged_blast_copies():
     await _seed_account()
     now = datetime.utcnow()
     async with get_session() as s:
-        emp = Employee(display_name="mia")
+        emp = Employee(display_name="mia", user_id="agency-a", color="#123456")
         s.add(emp)
         await s.flush()
         s.add(MassRun(id=8801, account_id=AID, queue_id=51420277677, automation_kind="online_blast",
@@ -87,7 +88,17 @@ async def case_attribution_names_untagged_blast_copies():
             s.add(Message(account_id=AID, fan_id=FAN, message_id=mid, direction="out", body="hey",
                           raw_json=raw, sent_by_employee_id=by, created_at=now))
 
-    got = (await messages_api.list_message_attribution(AID, FAN, since_id=None, limit=200))["by_msg_id"]
+    async def attribution_as(agency):
+        token = auth._request_user.set(auth.AuthedUser(agency, agency, frozenset({AID})))
+        try:
+            return (await messages_api.list_message_attribution(AID, FAN, since_id=None, limit=200))["by_msg_id"]
+        finally:
+            auth._request_user.reset(token)
+
+    other = (await attribution_as("agency-b"))["8002"]
+    assert other["automation_kind"] == "send_mass_message", other
+    assert other["display_name"] is other["employee_id"] is other["color"] is None, other
+    got = await attribution_as("agency-a")
     assert got["8001"]["automation_kind"] == "online_blast" and got["8001"]["display_name"] is None, got["8001"]
     assert got["8002"]["automation_kind"] == "send_mass_message" and got["8002"]["display_name"] == "mia", got["8002"]
     assert got["8003"]["automation_kind"] is None and got["8003"]["display_name"] is None, got["8003"]

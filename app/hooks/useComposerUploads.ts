@@ -4,7 +4,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 
 import { revokePreviews } from "@/lib/blobPreviews";
-import { bareType, refusedAudio, voiceFile } from "@/lib/voiceFile";
+import { bareType, voiceFile } from "@/lib/voiceFile";
 import { relay, type VaultMedia, type VaultUploadResp } from "@/lib/relay";
 
 export const UPLOAD_PATH = "/api/of/v2/upload";
@@ -86,9 +86,12 @@ export function uploadToVault(
     });
     const onCancel = () => stop(new UploadCancelled());
     cancel?.addEventListener("abort", onCancel);
-    const timer = setTimeout(() => stop(new Error("timed out")), uploadDeadlineMs(file.size));
+    const timeOut = () => stop(new Error("timed out"));
+    let timer = setTimeout(timeOut, uploadDeadlineMs(0));
     try {
-      const sent = refusedAudio(file) ? await Promise.race([voiceFile(file), stopped]) : file;
+      const sent = await Promise.race([voiceFile(file), stopped]);
+      clearTimeout(timer);
+      timer = setTimeout(timeOut, uploadDeadlineMs(sent.size));
       const resp = await Promise.race([
         relay.uploadFile<VaultUploadResp>(UPLOAD_PATH, sent, "file", { accountId }, ctl.signal),
         stopped,

@@ -10,7 +10,7 @@ import { useAccountPlatform, useCanOrFallback } from "@/hooks/useCan";
 import {
   UNKNOWN_PLATFORM, accountPlatform, can, canMethod, isPlatform, useFallbackPlatform, type LiveCheckMethod,
 } from "@/lib/platform";
-import { onlineCountLabel, useOnlineSubscribers } from "@/hooks/useOnlineSubscribers";
+import { ONLINE_REFETCH_MS, onlineCountLabel, useOnlineSubscribers } from "@/hooks/useOnlineSubscribers";
 import { useAllModelsInclude } from "@/hooks/useAllModelsInclude";
 import { useSmartLists } from "@/hooks/useSmartLists";
 import { useFunnels } from "@/hooks/useFunnels";
@@ -101,8 +101,8 @@ export function MassMessageComposer({
   // Funnel steps run server-side per replying fan after the opener; inert on the live OF-queue path.
   const funnelsQ = useFunnels();
   const [pickerOpen, setPickerOpen] = useState(false);
-  const onlineCountQ = useOnlineSubscribers(online && !allModels ? accountId : null, 60_000);
-  const onlineCount = onlineCountQ.data ? onlineCountLabel(onlineCountQ.data) : null;
+  const onlineCountQ = useOnlineSubscribers(online && !allModels ? accountId : null, ONLINE_REFETCH_MS);
+  const onlineCount = onlineCountQ.roster ? onlineCountLabel(onlineCountQ.roster) : null;
   const textRef = useRef<ComposeTextBoxHandle | null>(null);
   const allowRich = useCanOrFallback(allModels ? activeAccounts[0]?.id : accountId, "rich_text");
   const priceId = useId();

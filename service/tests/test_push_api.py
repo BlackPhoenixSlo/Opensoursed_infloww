@@ -4,12 +4,14 @@ import _harness  # noqa: E402  (first: temp DB)
 
 import asyncio  # noqa: E402
 import base64  # noqa: E402
-import contextlib  # noqa: E402
 import os  # noqa: E402
 import secrets  # noqa: E402
+import tempfile  # noqa: E402
 import time  # noqa: E402
+from datetime import datetime  # noqa: E402
 
 os.environ.setdefault("VAPID_SUBJECT", "mailto:push-test@example.com")
+os.environ["FCM_SERVICE_ACCOUNT_FILE"] = os.path.join(tempfile.mkdtemp(), "absent-fcm.json")
 
 from cryptography.hazmat.primitives import serialization  # noqa: E402
 from cryptography.hazmat.primitives.asymmetric import ec  # noqa: E402
@@ -22,7 +24,7 @@ import chatters  # noqa: E402
 import push_api  # noqa: E402
 import push_send  # noqa: E402
 from db.engine import get_session  # noqa: E402
-from db.models import PushSubscription  # noqa: E402
+from db.models import PushSent, PushSubscription  # noqa: E402
 
 IDS = fx.seed_two_agencies()
 
@@ -53,6 +55,20 @@ def _rows(**where) -> list:
                 stmt = stmt.where(getattr(PushSubscription, k) == v)
             return (await s.execute(stmt)).scalars().all()
     return asyncio.run(q())
+
+
+def _add_sent(sub_id: str, tag: str) -> None:
+    async def go():
+        async with get_session() as s:
+            s.add(PushSent(sub_id=sub_id, tag=tag, sent_at=datetime.utcnow()))
+    asyncio.run(go())
+
+
+def _sent(sub_id: str) -> list:
+    async def go():
+        async with get_session() as s:
+            return (await s.execute(select(PushSent.tag).where(PushSent.sub_id == sub_id))).scalars().all()
+    return asyncio.run(go())
 
 
 def _fresh():
@@ -119,10 +135,15 @@ def test_put_upsert_and_rebind():
     assert row.issued_ms > 0 and push_send._subs[sid].types == frozenset({"message"})
     assert b.put("/push/subscription", json={**body, "keys": _keys()}).status_code == 409
     assert _rows(id=sid)[0].principal_id == IDS["agency_a_owner"], "409 left the row alone"
+    _add_sent(sid, "1:9")
+    push_send._subs[sid].seen.add("1:9", time.monotonic())
+    assert a.put("/push/subscription", json=body).json()["id"] == sid
+    assert _sent(sid) == ["1:9"] and push_send._subs[sid].seen.has("1:9", time.monotonic()), "same owner keeps dedup"
     r = b.put("/push/subscription", json=body)
     assert r.status_code == 200 and r.json()["id"] == sid
     assert _rows(id=sid)[0].principal_id == IDS["agency_b_owner"]
     assert push_send._subs[sid].principal_id == IDS["agency_b_owner"]
+    assert _sent(sid) == [] and not push_send._subs[sid].seen.has("1:9", time.monotonic()), "rebind drops dedup"
 
 
 def test_put_validation():
@@ -172,6 +193,20 @@ def test_cap_and_rate():
     assert codes.count(429) == 2 and codes[-1] == 429, codes
 
 
+def test_test_on_unloaded_web_row_while_web_push_off_is_503():
+    _fresh()
+    a = fx.login_owner("agency_a_owner")
+    sid = a.put("/push/subscription", json=_body()).json()["id"]
+    push_send.forget(sid)
+    push_send._disabled = "push is off: set VAPID_SUBJECT"
+    try:
+        r = a.post("/push/test", json={"id": sid})
+        assert r.status_code == 503 and "VAPID_SUBJECT" in r.json()["detail"]["reason"], r.text
+    finally:
+        push_send._disabled = None
+    assert a.post("/push/test", json={"id": sid}).status_code == 404
+
+
 def test_delete_and_test_ownership():
     _fresh()
     a, b = fx.login_owner("agency_a_owner"), fx.login_owner("agency_b_owner")
@@ -214,33 +249,11 @@ def test_concurrent_first_put_one_row():
     a = fx.login_owner("agency_a_owner")
     pid, issued = auth.parse_cookie_issued(a.cookies.get(auth.COOKIE_NAME))
     body = push_api._SubBody(**_body())
-    real = push_api.get_session
+    args = (body.endpoint, body.keys.p256dh, body.keys.auth, body.types, body.platforms)
 
     async def go():
-        arrived, both = [0], asyncio.Event()
-
-        @contextlib.asynccontextmanager
-        async def gated():
-            async with real() as s:
-                orig, first = s.execute, [True]
-
-                async def execute(*args, **kw):
-                    r = await orig(*args, **kw)
-                    if first[0] and not both.is_set():
-                        first[0] = False
-                        arrived[0] += 1
-                        if arrived[0] == 2:
-                            both.set()
-                        await asyncio.wait_for(both.wait(), 5)
-                    return r
-                s.execute = execute
-                yield s
-        push_api.get_session = gated
-        try:
-            return await asyncio.gather(*(push_api._save("user", pid, issued, body) for _ in range(2)),
-                                        return_exceptions=True)
-        finally:
-            push_api.get_session = real
+        return await asyncio.gather(*(push_api._save("user", pid, issued, *args) for _ in range(2)),
+                                    return_exceptions=True)
     ids = asyncio.run(go())
     assert all(isinstance(i, str) for i in ids) and ids[0] == ids[1], ids
     assert [r.id for r in _rows(endpoint=body.endpoint)] == [ids[0]] and ids[0] in push_send._subs

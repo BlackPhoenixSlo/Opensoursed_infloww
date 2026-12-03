@@ -8,7 +8,7 @@ vi.mock("@/lib/relay", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/lib/relay")>()),
   relay: { get: vi.fn(), post: vi.fn(), put: vi.fn(), patch: vi.fn(), delete: vi.fn() },
 }));
-let me: { is_admin?: boolean } | null;
+let me: { is_admin?: boolean; user_id?: string } | null;
 vi.mock("@/contexts/UserContext", () => ({
   useUser: () => ({ user: me, loading: false }), useOptionalUser: () => ({ user: me, loading: false }),
 }));
@@ -38,7 +38,7 @@ let settings: Record<string, unknown> | null;
 let fetchMock: Mock;
 
 beforeEach(() => {
-  me = { is_admin: false };
+  me = { is_admin: false, user_id: "u1" };
   accounts = [];
   health = () => Promise.resolve({ ok: true, accounts: [] });
   proxies = () => Promise.resolve({ proxies: [], pool: { size: 0, account_ids: [] }, accounts: [] });
@@ -1022,9 +1022,25 @@ describe("/creators — the row's ⋮ menu", () => {
     expect(relayDelete).not.toHaveBeenCalled();
     fireEvent.click(within(dialog()).getByRole("button", { name: "Submit" }));
     await waitFor(() => expect(relayDelete).toHaveBeenCalledWith("/admin/accounts/acct-b"));
-    expect(relayDelete).toHaveBeenCalledTimes(1);
+    expect(relayDelete.mock.calls).toEqual([["/admin/accounts/acct-b"]]);
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
     expect(screen.getByText("Bravo deleted")).toBeInTheDocument();
+  });
+
+  it("Delete on a Creator another Agency holds only leaves it and says so", async () => {
+    fleet();
+    relayDelete.mockRejectedValueOnce(new RelayError(409, { detail: { error: "held_elsewhere" } }, "This Creator is held by another Agency"));
+    renderWithProviders(<Page />);
+    await screen.findAllByText("Bravo");
+    fireEvent.click(within(openMenu("Bravo")).getByRole("menuitem", { name: "Delete" }));
+    const dialog = screen.getByRole("dialog", { name: "Delete Bravo" });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Delete creator" }));
+    fireEvent.click(within(dialog).getByRole("button", { name: "Submit" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(relayDelete.mock.calls).toEqual([
+      ["/admin/accounts/acct-b"], ["/admin/users/u1/accounts/acct-b", undefined, { only_if_shared: true }],
+    ]);
+    expect(screen.getByText("Bravo removed from your agency. The other agency keeps it.")).toBeInTheDocument();
   });
 
   it("Rename edits the Creator name in place, Make default posts the default", async () => {

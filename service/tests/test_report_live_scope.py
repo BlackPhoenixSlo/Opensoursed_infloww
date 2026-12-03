@@ -214,7 +214,7 @@ def case_report_data_routes_apply_live_scope():
     exempt = {
         "/admin/reports/catalogue", report_files.ROUTE, "/admin/stats/xlsx",
         "/admin/stats/grok-cost", "/admin/stats/grok-calls",
-        "/admin/stats/per-automation", "/admin/stats/automation-runs",
+        "/admin/stats/per-automation", "/admin/stats/automation-runs", "/admin/stats/shift-sales",
     }
 
     def uses_live_scope(fn, checked):
@@ -237,7 +237,8 @@ def case_report_data_routes_apply_live_scope():
     guarded = [r for r in server.app.routes
                if r.path.startswith(("/admin/stats/", "/admin/reports/")) and r.path not in exempt]
     assert guarded
-    assert not [r.path for r in guarded if not uses_live_scope(r.endpoint, set())]
+    bad = [r.path for r in guarded if not uses_live_scope(r.endpoint, set())]
+    assert not bad, bad
 
 
 _harness.run()

@@ -31,7 +31,7 @@ import accounts as account_registry  # noqa: F401
 import platforms
 from automation_registry import (get_automation, canonical_kind,
                                  kind_family, load_automation_plugins,
-                                 failed_plugins, requeues_on_refusal)
+                                 failed_plugins, held_reasons_for, requeues_on_refusal)
 from automations import rhythm
 import account_health
 import account_page
@@ -689,7 +689,8 @@ async def run_once(
                 stats.update(guard.summary())
                 guard_status = guard.run_status()
             status, job_status, skip_reason = run_decide.outcome(
-                ran, guard_status, plugin_reason=stats.get("reason"), plugin_status=stats.get("status"))
+                ran, guard_status, plugin_reason=stats.get("reason"), plugin_status=stats.get("status"),
+                held_reasons=held_reasons_for(kind))
             plugin_skipped = status == "skipped" and guard_status != "skipped"
             if plugin_skipped:
                 stats.update(status="skipped", reason=skip_reason)

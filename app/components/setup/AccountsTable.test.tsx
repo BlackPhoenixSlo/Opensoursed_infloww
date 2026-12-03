@@ -14,6 +14,11 @@ vi.mock("@/contexts/ChatterContext", async (orig) => ({
   useOptionalChatter: () => (chatterSession ? { chatter: { username: "fixture-chatter" } } : null),
 }));
 
+vi.mock("@/contexts/UserContext", async (orig) => ({
+  ...(await orig<typeof import("@/contexts/UserContext")>()),
+  useOptionalUser: () => (chatterSession ? null : { user: { user_id: "u1", username: "owner" }, loading: false }),
+}));
+
 import AccountsTable, { connectivity } from "@/components/setup/AccountsTable";
 import { APPLIED_SETTINGS_KEY } from "@/lib/appliedSettings";
 import PasteCurlCard from "@/components/setup/PasteCurlCard";
@@ -84,7 +89,7 @@ describe("AccountsTable delete — full per-account cache eviction", () => {
     fireEvent.click(screen.getByRole("button", { name: "Submit" }));
 
     await waitFor(() =>
-      expect(relayDelete).toHaveBeenCalledWith("/admin/accounts/acct-del"),
+      expect(relayDelete.mock.calls).toEqual([["/admin/accounts/acct-del"]]),
     );
 
     await waitFor(() => {

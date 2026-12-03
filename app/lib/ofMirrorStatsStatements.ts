@@ -1,6 +1,7 @@
 "use client";
 
 
+import { saveBlob } from "@/lib/saveFile";
 import { relayFile } from "@/lib/relay";
 import { plain } from "@/lib/ofMirrorData";
 import { make, valid } from "@/lib/ofMirrorDom";
@@ -362,18 +363,7 @@ function bindInvoices(doc: Document, x: StatementsCtx) {
     const ctx = invoiceCtx.get(doc);
     b.disabled = true;
     relayFile(`/api/of/v2/payouts/download-approved-invoice?invoiceId=${encodeURIComponent(id)}&isRefbonus=${ref}`, { accountId: ctx?.accountId })
-      .then(({ blob, name }) => {
-        const url = URL.createObjectURL(blob);
-        const a = doc.createElement("a");
-        a.href = url;
-        a.download = name ?? `invoice-${id}.pdf`;
-        a.style.display = "none";
-        doc.body.append(a);
-        a.click();
-        a.remove();
-        setTimeout(() => URL.revokeObjectURL(url), 60_000);
-        note(doc, b, "Invoice downloaded");
-      })
+      .then(({ blob, name }) => saveBlob(name ?? `invoice-${id}.pdf`, blob))
       .catch(() => note(doc, b, "Couldn't download the invoice", true))
       .finally(() => (b.disabled = false));
   });

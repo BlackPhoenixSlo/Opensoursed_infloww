@@ -7,6 +7,8 @@ import {
 
 import { cellMode } from "@/lib/cellFlag";
 import { loadCellMap } from "@/lib/cellMap";
+import { mergeScriptsOverview } from "@/lib/cellReads";
+import { acrossCellsPartial, type CellPartial } from "@/lib/cellStats";
 import { mergeCopies, writeByCell, type CopyCell, type CopyCounts } from "@/lib/cellWrites";
 import type { ScriptStats } from "@/components/growth/scriptStats";
 import {
@@ -236,7 +238,7 @@ async function copyAcrossCells({ fromAccountIds, toAccountIds, allCreators, ids 
   return mergeCopies(results);
 }
 
-export interface ScriptsOverview {
+export interface ScriptsOverview extends CellPartial {
   accounts: Array<{ id: string; nickname?: string | null; scripts: number }>;
   sequences: Array<{ name: string; per_account: Record<string, number> }>;
   tags: Array<{ name: string; per_account: Record<string, number> }>;
@@ -245,7 +247,7 @@ export interface ScriptsOverview {
 export function useScriptsOverview() {
   return useQuery<ScriptsOverview>({
     queryKey: OVERVIEW_KEY,
-    queryFn: () => relay.get<ScriptsOverview>("/admin/saved-replies/overview"),
+    queryFn: () => acrossCellsPartial<ScriptsOverview>("/admin/saved-replies/overview", mergeScriptsOverview),
     staleTime: 60 * 1000,
     refetchOnWindowFocus: false,
   });

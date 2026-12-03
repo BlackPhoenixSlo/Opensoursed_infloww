@@ -34,7 +34,7 @@ import relay_hooks  # noqa: E402
 import shared_refresher  # noqa: E402
 import unread_total  # noqa: E402
 from unread_total_decide import Restricted  # noqa: E402
-from accounts_admin_api import _ROSTER_WINDOW_KEY  # noqa: E402
+from unread_total_decide import WINDOW_KEY  # noqa: E402
 from of_client import OFAPIError, OFClient  # noqa: E402
 
 A, B = "8231", "8232"
@@ -189,7 +189,7 @@ def _row(fan: int, unread: bool = True, muted=False) -> dict:
 
 async def _hold_window(rows: list, aid=A, *, fetched_at: int | None = None) -> None:
     relay_cache.invalidate("list_chats", aid)
-    await relay_cache.get_or_fetch("list_chats", aid, _ROSTER_WINDOW_KEY, ttl_seconds=600,
+    await relay_cache.get_or_fetch("list_chats", aid, WINDOW_KEY, ttl_seconds=600,
                                    fetcher=lambda: {"list": rows, "hasMore": False,
                                                     "fetched_at": fetched_at})
 
@@ -201,7 +201,7 @@ async def _hold_other(aid=A) -> tuple:
 
 
 def _window(aid=A) -> list:
-    return relay_cache.peek("list_chats", aid, _ROSTER_WINDOW_KEY)["list"]
+    return relay_cache.peek("list_chats", aid, WINDOW_KEY)["list"]
 
 
 async def _frame(n: int, aid=A) -> None:
@@ -865,7 +865,7 @@ def _roster(wire: _Wire):
             accounts_admin_api._roster_last.pop(a, None)
         stamp = int((time.time() + ahead_s) * 1000)
         relay_cache.patch("list_chats", A, lambda key, value: (
-            {**value, "fetched_at": stamp} if key == _ROSTER_WINDOW_KEY else None
+            {**value, "fetched_at": stamp} if key == WINDOW_KEY else None
         ))
         await accounts_admin_api.admin_accounts_roster_counts(_R())
     try:

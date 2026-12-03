@@ -19,6 +19,7 @@ import threading  # noqa: E402
 import time  # noqa: E402
 import urllib.error  # noqa: E402
 import urllib.request  # noqa: E402
+from datetime import datetime, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer  # noqa: E402
 from pathlib import Path  # noqa: E402
 
@@ -302,6 +303,16 @@ def case_reservations_over_three_relays() -> None:
         st, raw = s02.bootstrap(NEW)
         assert st == 200 and _row(ctl, NEW) == ("onlyfans", "s02", "active", None), (st, raw[:300])
 
+        claimed, = _q(ctl.db, "SELECT claimed_at FROM creator_reservations WHERE account_id = ?", (NEW,))[0]
+        left_at = datetime.fromtimestamp(claimed + 2, timezone.utc).isoformat()
+        body = {"account_id": NEW, "platform": "onlyfans", "left_at": left_at, "by_user_id": owner}
+        st, raw = _ask(ctl.port, "POST", "/fleet/accounts/left", {"Authorization": "Bearer old-copy-key"}, body)
+        assert st == 403 and _detail(raw) == "forbidden", (st, raw)
+        st, raw = _ask(ctl.port, "POST", "/fleet/accounts/left", {"Authorization": f"Bearer {KEYS['s02']}"}, body)
+        assert st == 409 and _detail(raw) == {"error": "stale_margin"}, (st, raw)
+        assert _row(ctl, NEW) == ("onlyfans", "s02", "active", None)
+        assert not _q(ctl.db, "SELECT 1 FROM account_purges WHERE account_id = ?", (NEW,))
+
         st, raw = s03.bootstrap(NEW)
         assert st == 409 and _detail(raw) == {"error": "not_owner", "account_id": NEW}, (st, raw)
         assert not (s03.accounts / NEW).exists(), "a refused admission wrote an account dir"
@@ -421,7 +432,7 @@ def case_handoff_on_a_control_sqlite() -> None:
                 (e, "onlyfans", "s03", "active", None), (f, "onlyfans", "s02", "pending", now - 1)])
         cr.install(f"sqlite:///{db}")
         cr.install(f"sqlite:///{db}")
-        assert _all(db)[0] == (a, "onlyfans", "s02", "active", None, None, None), "existing rows keep their holder"
+        assert _all(db)[0] == (a, "onlyfans", "s02", "active", None, None, None, None), "existing rows keep their holder"
 
         def go(op, accounts, frm="s02", to="s04", expect=5, have=5):
             return cr.handoff(str(db), op, frm, to, [("onlyfans", x) if isinstance(x, str) else x for x in accounts],

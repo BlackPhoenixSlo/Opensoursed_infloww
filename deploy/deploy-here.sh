@@ -31,19 +31,21 @@ cell_mode_gate() {
       cells="$cells $(basename "$d")"
     fi
   done
-  if [ -e "$mark" ] && [ -e "$par" ]; then
+  if { [ -e "$mark" ] || [ -L "$mark" ]; } && { [ -e "$par" ] || [ -L "$par" ]; }; then
     die "refused (ambiguous): both $mark and $par exist; a human removes the wrong one (CELL-MODE = Cells only, PARALLEL = old relay + Cells)"
-  elif [ -e "$par" ]; then
-    map=$(head -n1 "$par" | awk '{print $1}') || die "refused: cannot read $par"
-    [ -n "$map" ] || die "refused: parallel marker $par names no map"
+  elif [ -e "$par" ] || [ -L "$par" ]; then
+    [ -f "$par" ] && [ -r "$par" ] || die "refused: cannot read parallel marker $par"
+    map=$(LC_ALL=C awk 'NR == 1 && $1 ~ /^[a-zA-Z0-9][a-zA-Z0-9_.-]*\.toml$/ {map=$1}
+      END {if (NR == 1 && map != "") print map; else exit 1}' "$par") ||
+      die "refused: parallel marker $par must name one map"
     [ "${1:-}" = "--cell-mode-check" ] && { echo "cell-mode check: parallel $map (Cells:${cells:- none}; old relay deploys plain; roll Cells with: deploy/fleet/fleet.py --map <map> deploy --rolling --sha <S>)"; exit 0; }
     say "parallel run ($map): deploying the old relay; Cells:${cells:- none} roll with fleet.py"
-  elif [ -e "$mark" ] && [ -n "$cells" ]; then
+  elif [ -e "$mark" ] || [ -L "$mark" ]; then
+    [ -f "$mark" ] && [ -r "$mark" ] || die "refused: cannot read cell-mode marker $mark"
+    [ -n "$cells" ] || die "refused (mixed): cell-mode marker $mark but no Cell under $root/shards; a human checks the box, then fleet.py deploy or removes the marker"
     local why="refused: cell-mode marker $mark ($(head -c 200 "$mark" | tr '\n' ' '))"
     [ "${1:-}" = "--cell-mode-check" ] && { echo "cell-mode check: cells ($why; roll with: deploy/fleet/fleet.py deploy --rolling --sha <S>)"; exit 1; }
     die "$why; deploy Cells with: deploy/fleet/fleet.py deploy --rolling --sha <S>"
-  elif [ -e "$mark" ]; then
-    die "refused (mixed): cell-mode marker $mark but no Cell under $root/shards; a human checks the box, then fleet.py deploy or removes the marker"
   elif [ -n "$cells" ]; then
     die "refused (mixed): Cells$cells under $root/shards but no marker $mark; deploy with: deploy/fleet/fleet.py deploy <box>"
   fi

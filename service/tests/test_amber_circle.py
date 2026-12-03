@@ -14,6 +14,7 @@ import time  # noqa: E402
 from dataclasses import replace
 from datetime import datetime, timezone  # noqa: E402
 from urllib.parse import parse_qs, urlsplit  # noqa: E402
+from unittest.mock import patch  # noqa: E402
 
 import accounts as account_registry  # noqa: E402
 
@@ -36,7 +37,7 @@ import relay_cache  # noqa: E402
 import shared_refresher  # noqa: E402
 import unread_total  # noqa: E402
 import unread_total_decide  # noqa: E402
-from accounts_admin_api import _ROSTER_WINDOW_KEY  # noqa: E402
+from unread_total_decide import WINDOW_KEY  # noqa: E402
 from of_client import OFClient  # noqa: E402
 
 ME, F, G, H = 7, 4301, 4302, 4303
@@ -158,9 +159,11 @@ class _Clock:
 
 
 @contextlib.contextmanager
-def _world(wire: _Wire, badge_reads_mode: str | None = None):
+def _world(wire: _Wire, badge_reads_mode: str | None = None, *, unread_total_enabled=True):
     saved_env = {k: os.environ.get(k) for k in ("SHARED_REFRESHER", "UNREAD_TOTAL", "BADGE_READS")}
     os.environ.update(SHARED_REFRESHER="1", UNREAD_TOTAL="1")
+    if not unread_total_enabled:
+        os.environ.pop("UNREAD_TOTAL", None)
     os.environ.pop("BADGE_READS", None)
     if badge_reads_mode is not None:
         os.environ["BADGE_READS"] = badge_reads_mode
@@ -211,7 +214,7 @@ def _routes(writer: _Writer, clock: _Clock):
 
 async def _land_window(rows: list) -> None:
     relay_cache.invalidate("list_chats", A)
-    await relay_cache.get_or_fetch("list_chats", A, _ROSTER_WINDOW_KEY, ttl_seconds=600,
+    await relay_cache.get_or_fetch("list_chats", A, WINDOW_KEY, ttl_seconds=600,
                                    fetcher=lambda: {"list": rows, "hasMore": False, "asked_at": unread_total._clock(),
                                                     "fetched_at": unread_total._clock()})
     server._chats_window_fetched_at[A] = time.monotonic()
@@ -255,7 +258,7 @@ async def case_read_elsewhere_moves_red_to_amber():
             await server.of_mark_chat_read(K)
         assert writer.calls == [("mark_chat_read", K)] and len(wire.calls) == 1, (writer.calls, wire.calls)
         assert _slot()["amber"] == 3 and A in noted, ("our mark read of unread K: amber +1", _slot())
-        assert relay_cache.peek("list_chats", A, _ROSTER_WINDOW_KEY) is None, "the route's bust still drops it"
+        assert relay_cache.peek("list_chats", A, WINDOW_KEY) is None, "the route's bust still drops it"
         assert _slot()["amber"] == 3, ("kept across the bust", _slot())
 
 
@@ -338,7 +341,7 @@ async def case_lift_restores_amber_no_window_read():
             with _routes(writer, clock):
                 await server.of_restrict_user(M, request=None, ack=False, hide=False)
                 assert _slot()["amber"] == 0, ("restrict owed M: amber -1", _slot())
-                held = relay_cache.peek("list_chats", A, _ROSTER_WINDOW_KEY)
+                held = relay_cache.peek("list_chats", A, WINDOW_KEY)
                 assert held is not None, "the route patches the held window, never drops it"
                 m = next(r for r in held["list"] if r["withUser"]["id"] == M)
                 assert (m["canSendMessage"], m["canNotSendReason"], m["withUser"].get("isRestricted")) == \
@@ -346,7 +349,7 @@ async def case_lift_restores_amber_no_window_read():
                 noted.clear()
                 await server.of_unrestrict_user(M, request=None, unhide=False)
                 assert _slot()["amber"] == 1 and A in noted, ("lift M: amber +1 with no window read", _slot())
-                m = next(r for r in relay_cache.peek("list_chats", A, _ROSTER_WINDOW_KEY)["list"]
+                m = next(r for r in relay_cache.peek("list_chats", A, WINDOW_KEY)["list"]
                          if r["withUser"]["id"] == M)
                 assert (m["canSendMessage"], m["canNotSendReason"], "isRestricted" in m["withUser"]) == \
                     (True, None, False), m
@@ -428,7 +431,7 @@ async def _deliver(event: dict, clock: _Clock) -> None:
 
 
 def _held_window() -> dict:
-    return relay_cache.peek("list_chats", A, _ROSTER_WINDOW_KEY)
+    return relay_cache.peek("list_chats", A, WINDOW_KEY)
 
 
 async def case_echo_clears_amber_no_call():
@@ -495,22 +498,20 @@ async def case_late_window_keeps_dm():
 
 async def case_echo_keeps_debounced_bust():
     with _world(_Wire()) as (clock, noted):
-        event_transcoder._last_out_bust.pop(A, None)
-        event_transcoder._last_window_bust.pop(A, None)
+        _reset_outbound_busts()
         await _land_window([_row(F), _row(M)])
         await _deliver(_echo(F, 941), clock)
         assert _slot()["amber"] == 1, _slot()
         await relay_cache.get_or_fetch("roster_count", A, (), ttl_seconds=300, fetcher=lambda: {"owe_reply": 1})
         await _deliver(_outbound(942), clock)
-        assert relay_cache.peek("list_chats", A, _ROSTER_WINDOW_KEY) is None, "the existing bust drops the window"
+        assert relay_cache.peek("list_chats", A, WINDOW_KEY) is None, "the existing bust drops the window"
         assert relay_cache.peek("roster_count", A, ()) is None, "...and the route's count"
         assert _slot()["amber"] == 1, ("published amber kept across the drop", _slot())
         await _land_window([_row(F), _row(M)])
         await _deliver(_outbound(943), clock)
-        assert relay_cache.peek("list_chats", A, _ROSTER_WINDOW_KEY) is not None, "inside 20 s: no second bust"
+        assert relay_cache.peek("list_chats", A, WINDOW_KEY) is not None, "inside 20 s: no second bust"
         assert event_transcoder._OUT_BUST_DEBOUNCE_S == 20.0
-        event_transcoder._last_out_bust.pop(A, None)
-        event_transcoder._last_window_bust.pop(A, None)
+        _reset_outbound_busts()
 
 
 async def case_route_matches_after_echo():
@@ -1012,14 +1013,20 @@ async def _warm_other_list_and_count() -> None:
     await relay_cache.get_or_fetch("roster_count", A, (), ttl_seconds=300, fetcher=lambda: {"owe_reply": 0})
 
 
+def _reset_outbound_busts() -> None:
+    event_transcoder._last_out_bust.pop(A, None)
+    event_transcoder._last_window_bust.pop(A, None)
+    if timer := event_transcoder._pending_window_bust.pop(A, None):
+        timer.cancel()
+
+
 def _age_bust(table: dict, seconds: float) -> None:
     table[A] = time.monotonic() - seconds
 
 
 async def case_outbound_drops_window_at_most_every_120s():
     with _world(_Wire()) as (clock, _):
-        event_transcoder._last_out_bust.pop(A, None)
-        event_transcoder._last_window_bust.pop(A, None)
+        _reset_outbound_busts()
         try:
             await _land_window([_row(F), _row(M)])
             await _warm_other_list_and_count()
@@ -1038,8 +1045,7 @@ async def case_outbound_drops_window_at_most_every_120s():
             await _deliver(_outbound(1103), clock)
             assert _held_window() is None and relay_cache.peek("roster_count", A, ()) is None, "past 120 s: drop"
         finally:
-            event_transcoder._last_out_bust.pop(A, None)
-            event_transcoder._last_window_bust.pop(A, None)
+            _reset_outbound_busts()
 
 
 class _IdWriter(_Writer):
@@ -1086,8 +1092,120 @@ async def case_mass_send_echo_does_not_patch_window():
             assert _held_window()["list"] == rows, ("a mass/OF-direct echo names no fan: window untouched",
                                                     _held_window())
         finally:
-            event_transcoder._last_out_bust.pop(A, None)
-            event_transcoder._last_window_bust.pop(A, None)
+            _reset_outbound_busts()
+
+
+async def case_reply_clears_unread_with_unread_total_unset():
+    with _world(_Wire(), unread_total_enabled=False) as (clock, _), _quiet_hooks():
+        with _routes(_IdWriter(clock), clock):
+            await _land_window([_row(F, unread=1)])
+            await server.send_message(None, F, server.SendMessageBody(text="answered"))
+        row = _held_window()["list"][0]
+        assert not row["hasUnread"] and row["unreadMessagesCount"] == 0, row
+
+
+async def case_reply_preserves_newer_inbound_with_unread_total_unset():
+    with _world(_Wire(), unread_total_enabled=False) as (clock, _), _quiet_hooks():
+        row = _row(F, unread=1)
+        row["lastMessage"]["createdAt"] = _iso(clock.t + 5000)
+        with _routes(_IdWriter(clock), clock):
+            await _land_window([row])
+            await server.send_message(None, F, server.SendMessageBody(text="answered"))
+        assert _held_window()["list"] == [row]
+
+
+async def case_reply_already_in_window_clears_unread_in_place():
+    row = _row(F, unread=1)
+    row["lastMessage"]["fromUser"] = {"id": int(A)}
+    other = _row(M)
+    await _land_window([other, row])
+    await _warm_other_list_and_count()
+    read_flip.reply_landed(A, F, row["lastMessage"])
+    assert relay_cache.peek("list_chats", A, _OTHER_LIST_KEY) is None, "reply_landed drops other lists"
+    assert _held_window()["list"] == [
+        other, {**row, "hasUnread": False, "unreadMessagesCount": 0},
+    ]
+
+
+async def case_reply_outside_window_busts():
+    await _land_window([_row(M)])
+    read_flip.reply_landed(A, F, {"id": 5000000})
+    assert _held_window() is None
+
+
+async def case_reply_with_invalid_id_busts():
+    await _land_window([_row(F)])
+    read_flip.reply_landed(A, F, {"id": "invalid"})
+    assert _held_window() is None
+
+
+async def case_reply_with_invalid_sender_busts():
+    await _land_window([_row(F)])
+    read_flip.reply_landed(A, F, {"id": 5000000, "fromUser": 123})
+    assert _held_window() is None
+
+
+async def case_suppressed_echo_drops_window_after_cooldown():
+    with _world(_Wire()) as (clock, _):
+        _reset_outbound_busts()
+        try:
+            await _deliver(_outbound(1301), clock)
+            await _land_window([_row(F)])
+            await _warm_other_list_and_count()
+            _age_bust(event_transcoder._last_window_bust, event_transcoder._WINDOW_BUST_DEBOUNCE_S - 60)
+            with patch.object(asyncio.get_running_loop(), "call_later") as schedule:
+                await event_transcoder.transcode(_outbound(1302))
+            assert _held_window() is not None, "suppressed echo keeps the warm window"
+            delay, drop, aid = schedule.call_args.args
+            assert 0 < delay <= 60
+            drop(aid)
+            assert _held_window() is None and relay_cache.peek("roster_count", A, ()) is None, "trailing drop"
+        finally:
+            _reset_outbound_busts()
+
+
+def case_suppressed_echo_without_a_running_loop_drops_on_next_due_echo():
+    async def warm():
+        await relay_cache.get_or_fetch("list_chats", A, WINDOW_KEY, 600, lambda: {"list": [_row(F)]})
+
+    _reset_outbound_busts()
+    try:
+        event_transcoder._bust_outbound_lists(A)
+        asyncio.run(warm())
+        event_transcoder._bust_outbound_lists(A)
+        assert _held_window() is not None
+        _age_bust(event_transcoder._last_window_bust, event_transcoder._WINDOW_BUST_DEBOUNCE_S + 1)
+        event_transcoder._bust_outbound_lists(A)
+        assert _held_window() is None
+    finally:
+        _reset_outbound_busts()
+        relay_cache.invalidate("list_chats", A)
+
+
+async def case_empty_plain_filters_share_the_badge_window():
+    urls = []
+
+    class Wire(_Wire):
+        def _answer(self, method, url):
+            urls.append(url)
+            return super()._answer(method, url)
+
+    wire = Wire()
+    with _world(wire, "off") as (clock, _):
+        client = server._load_client(A)
+        with _routes(client, clock):
+            async def page(filter=None, list_id=None, query=None, refresh=True):
+                return await server.list_chats(limit=unread_total_decide.WINDOW, offset=0, order="recent",
+                                               filter=filter, list_id=list_id, query=query, search=None, refresh=refresh)
+
+            await page()
+            relay_cache.invalidate("list_chats", A)
+            await page(filter="", query="")
+            assert len(urls) == 2 and urls[0] == urls[1], urls
+            await page(refresh=False)
+            assert len(urls) == 2, urls
+            await page(list_id="", refresh=False)
+            assert len(urls) == 3 and parse_qs(urlsplit(urls[-1]).query, keep_blank_values=True)["list_id"] == [""]
 
 
 _harness.run()

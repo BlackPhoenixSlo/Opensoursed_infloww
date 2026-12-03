@@ -3,6 +3,8 @@ import _harness  # noqa: F401 — MUST be first (binds temp DB before engine imp
 
 _harness.bootstrap()
 
+from unread_total_decide import WINDOW_KEY  # noqa: E402
+
 import asyncio  # noqa: E402
 import contextlib  # noqa: E402
 import logging  # noqa: E402
@@ -616,7 +618,7 @@ async def case_read_set_on_the_real_routes():
             got = counts["counts"][P1A]
             assert {k: got[k] for k in ("unread", "owe_reply")} == {"unread": 1, "owe_reply": 0}, counts
             assert got["as_of"] > 0, counts
-            page0 = relay_cache._cache.get(("list_chats", P1A, (server._ROSTER_SCAN_MAX, 0, "recent", None, None, None)))
+            page0 = relay_cache._cache.get(("list_chats", P1A, WINDOW_KEY))
             assert page0 is not None, "the Fan List's page-0 window is warm"
             assert len(of.calls) == n, f"a pass-through read 25 s after the warm makes no OF call: {of.calls[n:]}"
             # 31 s: past the pass-through's 30 s TTL

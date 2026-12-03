@@ -11,6 +11,7 @@ from sqlalchemy import bindparam
 
 from auth import assert_account_owned
 from auth import get_request_user as _get_request_user
+from cell_mode import owned_set
 from chatters import get_request_chatter as _get_request_chatter
 from transaction_ingest_decide import BACKFILL_PARTIAL, IN_FLIGHT
 
@@ -71,6 +72,8 @@ async def admin_ingest_tx_health() -> dict[str, Any]:
 
     if allowed_ids is not None:
         acct_rows = [r for r in acct_rows if r[0] in allowed_ids]
+    if (owned := owned_set()) is not None:
+        acct_rows = [r for r in acct_rows if r[0] in owned]
 
     hist_by_acct = {h.account_id: h for h in hist_rows}
     accounts_out: list[dict[str, Any]] = []

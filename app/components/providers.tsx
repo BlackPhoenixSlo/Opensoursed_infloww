@@ -18,6 +18,7 @@ import { ErrorBoundary } from "@/components/ErrorBoundary";
 import { installGlobalErrorHandlers } from "@/lib/errorReporter";
 import { perfBoot } from "@/lib/perfLog";
 import { registerImageSW } from "@/lib/registerImageSW";
+import { install as installNativeShell } from "@/lib/nativeShell";
 import { listenNotificationClicks } from "@/lib/webPush";
 import { createIdbPersister, LEGACY_LOCALSTORAGE_KEY, persistQueryClientLazily } from "@/lib/rqPersister";
 import { onScreenRefreshed } from "@/lib/screenBundle";
@@ -99,9 +100,13 @@ export default function Providers({ children }: { children: React.ReactNode }) {
   useEffect(() => {
     installGlobalErrorHandlers();
     registerImageSW();
+    const uninstallShell = installNativeShell();
     const unlistenPush = listenNotificationClicks();
     perfBoot();
-    return unlistenPush;
+    return () => {
+      unlistenPush();
+      uninstallShell();
+    };
   }, []);
 
   useEffect(() => onScreenRefreshed((queryKey) => { void queryClient.invalidateQueries({ queryKey }); }), [queryClient]);

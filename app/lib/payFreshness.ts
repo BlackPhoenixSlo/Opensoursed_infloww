@@ -10,7 +10,7 @@ export function payFreshness(parts: CellHealth[]) {
   return { healthy: parts.length > 0 && !down.length && !behind.length && !failed.length, down, behind, failed };
 }
 
-export const PAY_SCOPE = "These figures exclude sales from Creators on data Cells.";
+export const PAY_SCOPE = "Sales include every Cell.";
 
 export function payFreshnessText(f: ReturnType<typeof payFreshness>): string {
   if (f.healthy) return PAY_SCOPE;

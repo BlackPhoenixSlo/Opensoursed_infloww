@@ -30,7 +30,7 @@ import { storedSpendCents } from "./totalSpend";
 import { useInsightsBlocks, type InsightsBlockId } from "./useInsightsBlocks";
 import { type PickedTemplate } from "./TemplatePicker";
 import {
-  botPatch, effectiveFields, fanDrawerFormReducer, INITIAL_FORM, nickPatch, notesPatch, ofNickFromBot, tagsPatch,
+  botPatch, effectiveFields, fanDrawerFormReducer, INITIAL_FORM, nickPatch, notesPatch, ofNickToPush, tagsPatch,
 } from "./fanDrawerForm";
 import { fmtSummDollars, pageFigure, unsoldOf, type LightboxMedia } from "./fanDrawerSales";
 import { MediaLightbox, PpvSalesSection, PurchasesOverTime, SalesTable, UnsoldPpvsSection } from "./FanDrawerSalesView";
@@ -366,13 +366,13 @@ export function FanDrawer({
                 value={form.bot}
                 onChange={(e) => dispatch({ type: "edit", field: "bot", value: e.target.value })}
                 onBlur={() => {
-                  const patch = botPatch(form.bot, fan.nickname_for_bot ?? "");
+                  const patch = botPatch(form.bot, fan.nickname_for_bot ?? "", effectiveNickname,
+                    platform, ofUserQ.isSuccess);
                   if (!patch) return;
-                  const nickBefore = effectiveNickname;
                   dispatch({ type: "clearError" });
                   update.mutate(patch, {
                     onSuccess: (next) => {
-                      const name = ofNickFromBot(patch.nickname_for_bot, nickBefore, next.custom_nickname, platform);
+                      const name = ofNickToPush(patch, next.custom_nickname);
                       if (!name) return;
                       void writeOFCustomName(accountId, fanId, name).catch((err) => {
                         console.warn("[fan-drawer] OF custom-name write failed", err);

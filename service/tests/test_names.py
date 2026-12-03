@@ -8,6 +8,7 @@ _harness.bootstrap()
 from db.models import Fan  # noqa: E402
 from automations.names import (  # noqa: E402
     build_structured_nickname,
+    durable_fan_name,
     is_greetable_name,
     is_place_word,
     name_token,
@@ -152,6 +153,13 @@ def case_resolve_fan_name():
         ({"real_name": "Alex&amp;Sam"}, "Alex", "real_name unescaped, first name"),
         ({"custom_nickname": "John Miller", "of_display_name": "surferdude"}, "John",
          "curated first word beats display"),
+        ({"custom_nickname": "John", "of_display_name": "john Parker", "real_name": "Mike"},
+         "Mike", "bare automatic label yields to learned name"),
+        ({"custom_nickname": "Garrett", "of_display_name": "John Parker", "real_name": "Mike"},
+         "Garrett", "manual label beats learned name"),
+        ({"custom_nickname": "John!", "of_display_name": "John Parker", "real_name": "Mike"},
+         "Mike", "punctuated automatic label yields to learned name"),
+        ({"fan_chosen_nickname": "My King!"}, "", "pet phrase with trailing punctuation"),
         ({"custom_nickname": "DaddyWilko/Free"}, "DaddyWilko", "tier suffix"),
         ({"custom_nickname": "Spender", "of_display_name": "garrett baydala"}, "garrett",
          "tier-only curated falls to display"),
@@ -175,12 +183,40 @@ def case_resolve_fan_name():
         ({"custom_nickname": "_/Canada/office job", "of_display_name": "Marcus"}, "Marcus",
          "_NO_NAME marker skipped"),
     ]
+    rows += [
+        ({field: pet}, "", f"{field} pet address {pet}")
+        for field in ("fan_chosen_nickname", "custom_nickname")
+        for pet in ("babe", "baby", "king", "my king", "master", "sir", "daddy", "papi",
+                    "handsome", "love", "honey", "stud")
+    ]
     for fan, exp, label in rows:
         got = resolve_fan_name(fan)
         assert got == exp, f"resolve_fan_name[{label}]: got {got!r}, expected {exp!r}"
     orm = Fan(account_id="a", fan_id=1, custom_nickname="Dave/Leeds", of_display_name="x_1")
     got = resolve_fan_name(orm)
     assert got == "Dave", f"resolve_fan_name[ORM row]: got {got!r}, expected 'Dave'"
+
+
+def case_durable_fan_name():
+    rows = [
+        ({"custom_nickname": "John", "of_display_name": "John Parker"}, "", "bare display push"),
+        ({"custom_nickname": "John/Toronto,Canada", "of_display_name": "John Parker"}, "",
+         "structured display push"),
+        ({"custom_nickname": "Garrett", "of_display_name": "John Parker"}, "Garrett", "hand-typed"),
+        ({"custom_nickname": "Garrett/Delta,Canada", "of_display_name": "John Parker"}, "Garrett",
+         "structured hand-typed"),
+        ({"custom_nickname": "John", "of_display_name": "John Parker", "real_name": "Mike"}, "Mike",
+         "learned name"),
+        ({"generated_nickname": "Johnny", "of_display_name": "John Parker",
+          "fan_chosen_nickname": "Jay"}, "", "generated, display, fan-chosen never durable"),
+        ({"nickname_for_bot": "Mike/Tom", "of_display_name": "Mike"}, "Mike/Tom", "bot verbatim"),
+        ({"custom_nickname": "my king7"}, "", "pet phrase after digit strip"),
+    ]
+    for fan, exp, label in rows:
+        got = durable_fan_name(fan)
+        assert got == exp, f"durable_fan_name[{label}]: got {got!r}, expected {exp!r}"
+    orm = Fan(account_id="a", fan_id=1, custom_nickname="John", of_display_name="John Parker")
+    assert durable_fan_name(orm) == "", "durable_fan_name[ORM bare push]"
 
 
 def _fan(**kw):
@@ -228,5 +264,6 @@ _harness.run(
     case_is_greetable_name,
     case_name_token,
     case_resolve_fan_name,
+    case_durable_fan_name,
     case_build_structured_nickname,
 )

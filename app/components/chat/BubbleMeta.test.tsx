@@ -1,10 +1,11 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 
+import { dispatchDeployNotice } from "@/lib/deployNotice";
 import { failMsg } from "@/lib/threadCache";
 import type { OFMessage } from "@/lib/relay";
 import { relayUnreachable, resetRelayUpdating } from "@/lib/relayUpdating";
-import { parseSendFailure } from "@/lib/sendFailure";
+import { parseSendFailure, UNCERTAIN } from "@/lib/sendFailure";
 
 import { BubbleStatusRow } from "./BubbleMeta";
 
@@ -24,6 +25,12 @@ describe("BubbleStatusRow failed send", () => {
     expect(retry).toHaveBeenCalledWith(-1);
   });
 
+  it("an ambiguous send has no Retry button", () => {
+    row(failed({ detail: { error: "op_uncertain" } }));
+    expect(screen.getByText("not confirmed")).toBeVisible();
+    expect(screen.queryByRole("button", { name: /retry/i })).toBeNull();
+  });
+
   it("an ordinary refusal keeps failed — retry", () => {
     row(failed({ detail: { message: "Cannot send message to this user" } }));
     expect(screen.getByRole("button", { name: /retry/ })).toBeTruthy();
@@ -35,21 +42,35 @@ describe("BubbleStatusRow send failed while the app updates", () => {
   afterEach(() => { resetRelayUpdating(); vi.unstubAllGlobals(); });
 
   const gatewayFailed = (): OFMessage =>
-    failMsg([{ id: -1, _tempId: -1, _pending: true, text: "hi" } as OFMessage], -1, { reason: "HTTP 502", updating: true })[0];
+    failMsg([{ id: -1, _tempId: -1, _pending: true, text: "hi" } as OFMessage], -1, { ...UNCERTAIN, updating: true })[0];
 
-  it("banner up: says App updating, Retry stays manual", async () => {
+  it("banner up: delivery remains unconfirmed and Retry is absent", async () => {
     vi.stubGlobal("fetch", vi.fn(() => Promise.reject(new TypeError("Failed to fetch"))));
-    const retry = vi.fn();
-    row(gatewayFailed(), retry);
+    row(gatewayFailed());
     await act(async () => { relayUnreachable(); await new Promise((r) => setTimeout(r, 0)); });
-    fireEvent.click(screen.getByRole("button", { name: "App updating — retry soon" }));
-    expect(retry).toHaveBeenCalledWith(-1);
-    expect(screen.queryByText(/HTTP 502/)).toBeNull();
+    expect(screen.getByText("not confirmed")).toBeVisible();
+    expect(screen.queryByRole("button", { name: /retry/i })).toBeNull();
+    expect(screen.queryByText(/May have sent/)).toBeNull();
   });
 
-  it("banner down: the plain failed label and reason", () => {
+  it("the collapsed notice and failed send share the updating state", () => {
     row(gatewayFailed());
-    expect(screen.getByRole("button", { name: "failed — retry" })).toBeTruthy();
-    expect(screen.getByText(/HTTP 502/)).toBeTruthy();
+    const now = Date.now();
+    const until = now + 60_000;
+    try {
+      act(() => {
+        dispatchDeployNotice({ type: "announce", until, expires: until + 600_000, now, total: 60_000 });
+        dispatchDeployNotice({ type: "ok" });
+      });
+      expect(screen.queryByText(/May have sent/)).toBeNull();
+    } finally {
+      act(() => dispatchDeployNotice({ type: "expire", until }));
+    }
+  });
+
+  it("banner down: check the chat before resending", () => {
+    row(gatewayFailed());
+    expect(screen.queryByRole("button", { name: /retry/i })).toBeNull();
+    expect(screen.getByText(/May have sent/)).toBeVisible();
   });
 });

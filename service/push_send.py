@@ -17,6 +17,7 @@ from urllib.parse import urlsplit
 
 import events_decide as ed
 import push_decide as pd
+import push_native
 import push_notice as pn
 import push_scope
 import split_inbox
@@ -47,7 +48,12 @@ class Sub:
     issued_ms: int
     types: frozenset
     platforms: dict
+    native: tuple[str, str, str] | None = None
     seen: pd.Seen = field(default_factory=pd.Seen)
+
+    @property
+    def provider(self) -> str | None:
+        return self.native[0] if self.native is not None else None
 
 
 _subs: dict[str, Sub] = {}
@@ -91,12 +97,26 @@ def _put(q: asyncio.Queue, item: Any, on_drop: Any = None) -> None:
         q.put_nowait(item)
 
 
+Binding = tuple[str, str, int]
+
+
 class _Job(NamedTuple):
     t0: float
     sub_id: str
     notice: pn.Notice
     attempt: int
     durable: bool
+    bound: Binding
+    seen: pd.Seen
+
+
+def _binding(sub: Sub) -> Binding:
+    return sub.kind, sub.principal_id, sub.issued_ms
+
+
+def _current(sub_id: str, bound: Binding) -> Sub | None:
+    sub = _subs.get(sub_id)
+    return sub if sub is not None and _binding(sub) == bound else None
 
 
 def _to_worker(job: _Job) -> None:
@@ -104,9 +124,12 @@ def _to_worker(job: _Job) -> None:
 
 
 def _release(job: _Job) -> None:
-    sub = _subs.get(job.sub_id)
-    if sub is not None:
-        sub.seen.discard(job.notice.tag)
+    job.seen.discard(job.notice.tag)
+
+
+def _skip(job: _Job, counter: str = "skipped") -> None:
+    _n[counter] += 1
+    _release(job)
 
 
 def _spawn(coro: Any, bag: set) -> asyncio.Task:
@@ -159,17 +182,21 @@ async def _dispatch() -> None:
                 mine = [n for n in notices if pd.wanted(sub, n, plat[n.account_id]) and _in_group(sub, n)]
                 if not mine:
                     continue
+                bound = _binding(sub)
                 accounts = await _scope(sub)
-                if accounts is None:
-                    await prune(sub.id, "dead session")
+                if _current(sub.id, bound) is None:
+                    _n["skipped"] += len(mine)
                     continue
                 if accounts is False:
+                    continue
+                if accounts is None:
+                    await prune(sub.id, "dead session", bound)
                     continue
                 now = time.monotonic()
                 for n in mine:
                     if pd.should_push(sub, n, accounts, plat[n.account_id], sub.seen, now):
                         sub.seen.add(n.tag, now)
-                        _to_worker(_Job(t0, sub.id, n, 0, durable))
+                        _to_worker(_Job(t0, sub.id, n, 0, durable, bound, sub.seen))
         except Exception:
             log.exception("push dispatch failed")
 
@@ -177,8 +204,9 @@ async def _dispatch() -> None:
 async def _work(q: asyncio.Queue) -> None:
     while True:
         job = await q.get()
-        sub = _subs.get(job.sub_id)
+        sub = _current(job.sub_id, job.bound)
         if sub is None:
+            _skip(job)
             continue
         try:
             await _deliver(sub, job)
@@ -190,20 +218,31 @@ async def _work(q: asyncio.Queue) -> None:
 async def _deliver(sub: Sub, job: _Job) -> None:
     n = job.notice
     accounts = await _scope(sub)
+    plat = await _platform(n.account_id)
+    if _current(sub.id, job.bound) is None:
+        return _skip(job)
     if accounts is None:
-        await prune(sub.id, "dead session")
+        await prune(sub.id, "dead session", job.bound)
         return
-    if accounts is False or not pd.should_push(sub, n, accounts, await _platform(n.account_id), None):
-        _n["skipped"] += 1
-        _release(job)
-        return
-    status, retry_after = await _send(sub, n)
+    if accounts is False or not pd.should_push(sub, n, accounts, plat, None):
+        return _skip(job)
+    if _off(sub):
+        return _skip(job, "off_native")
+    stale = []
+
+    def fence() -> bool:
+        if _current(sub.id, job.bound) is None:
+            stale.append(True)
+        return not stale
+    status, retry_after = await _send(sub, n, fence)
+    if stale:
+        return _skip(job)
     verdict = pd.outcome(status)
     if verdict == "ok":
-        _n["sent"] += 1
+        _count(sub.provider, "sent")
         _lat_ms.append((time.monotonic() - job.t0) * 1000)
         if job.durable:
-            await _record_sent(sub.id, n.tag)
+            await _record_sent(sub.id, n.tag, job.bound)
     elif verdict == "retry" and (delay := pd.retry_delay(job.attempt, retry_after)) is not None \
             and len(_retries) < RETRY_TASKS:
         _n["retries"] += 1
@@ -221,9 +260,9 @@ async def _retry_later(delay: float, job: _Job) -> None:
 
 async def _settle(sub: Sub, status: int | None, verdict: str) -> None:
     if verdict == "prune":
-        await prune(sub.id, f"push service {status}")
+        await prune_gone(sub, f"push service {status}")
         return
-    _n["failed"] += 1
+    _count(sub.provider, "failed")
     if status == 403:
         _n["forbidden"] += 1
     log.warning("push failed sub=%s status=%s", sub.id, status)
@@ -234,8 +273,26 @@ def wire(n: pn.Notice) -> bytes:
     return json.dumps(pn.payload(n), separators=(",", ":"), ensure_ascii=False).encode("utf-8", "replace")
 
 
-async def _send(sub: Sub, n: pn.Notice) -> tuple[int | None, str | None]:
+def _count(provider: str | None, what: str) -> None:
+    _n[what] += 1
+    if provider is not None:
+        _n[f"{provider}:{what}"] += 1
+
+
+def _off(sub: Sub) -> bool:
+    return sub.provider is not None and not push_native.enabled(sub.provider)
+
+
+def usable(ep: str) -> bool:
+    if push_native.parse(ep) is not None:
+        return True
+    return _disabled is None and pd.endpoint_allowed(ep, HOSTS)
+
+
+async def _send(sub: Sub, n: pn.Notice, fence: Any = None) -> tuple[int | None, str | None]:
     import httpx
+    if sub.native is not None:
+        return await push_native.send(*sub.native, pn.payload(n), pn.urgency(n), _client, fence)
     body = encrypt(sub, wire(n))
     headers = {**vapid_headers(sub.endpoint), "TTL": str(TTL_S), "Urgency": pn.urgency(n),
                "Content-Encoding": "aes128gcm", "Content-Type": "application/octet-stream"}
@@ -259,14 +316,24 @@ def b64d(s: str) -> bytes:
 
 
 
-async def _record_sent(sub_id: str, tag: str) -> None:
+def _bound_rows(sub_id: str, bound: Binding, cookie: bool = True) -> tuple:
+    from db.models import PushSubscription as P
+    rows = (P.id == sub_id, P.principal_kind == bound[0], P.principal_id == bound[1])
+    return rows + (P.issued_ms == bound[2],) if cookie else rows
+
+
+async def _record_sent(sub_id: str, tag: str, bound: Binding) -> None:
     global _db_warned
+    from sqlalchemy import insert, literal, select
     from sqlalchemy.exc import IntegrityError
     from db.engine import get_session
-    from db.models import PushSent
+    from db.models import PushSent, PushSubscription
     try:
         async with get_session() as s:
-            s.add(PushSent(sub_id=sub_id, tag=tag, sent_at=datetime.utcnow()))
+            await s.execute(insert(PushSent).from_select(
+                ["sub_id", "tag", "sent_at"],
+                select(PushSubscription.id, literal(tag), literal(datetime.utcnow())).where(
+                    *_bound_rows(sub_id, bound, cookie=False))))
     except IntegrityError:
         pass
     except Exception:
@@ -303,12 +370,12 @@ def sub_from_row(r: Any) -> Sub:
     except (ValueError, TypeError):
         platforms = {}
     return Sub(r.id, r.endpoint, r.p256dh, r.auth, r.principal_kind, r.principal_id, int(r.issued_ms),
-               types, platforms if isinstance(platforms, dict) else {})
+               types, platforms if isinstance(platforms, dict) else {}, push_native.parse(r.endpoint))
 
 
 def upsert(sub: Sub) -> None:
     old = _subs.get(sub.id)
-    if old is not None:
+    if old is not None and (old.kind, old.principal_id) == (sub.kind, sub.principal_id):
         sub.seen = old.seen
     _subs[sub.id] = sub
 
@@ -322,41 +389,68 @@ def forget(sub_id: str) -> None:
     _subs.pop(sub_id, None)
 
 
-async def prune(sub_id: str, why: str) -> None:
+async def prune(sub_id: str, why: str, bound: Binding) -> None:
+    sub = _subs.get(sub_id)
+    if sub is not None and _binding(sub) != bound:
+        return
+    await _drop(sub_id, sub, why, _bound_rows(sub_id, bound))
+
+
+async def prune_gone(sub: Sub, why: str) -> None:
+    from db.models import PushSubscription as P
+    await _drop(sub.id, sub, why, (P.id == sub.id, P.endpoint == sub.endpoint))
+
+
+async def _drop(sub_id: str, sub: Sub | None, why: str, where: tuple) -> None:
     from sqlalchemy import delete
     from db.engine import get_session
     from db.models import PushSubscription
     _subs.pop(sub_id, None)
-    _n["pruned"] += 1
+    _count(sub.provider if sub is not None else None, "pruned")
     log.info("push sub pruned id=%s (%s)", sub_id, why)
     with contextlib.suppress(Exception):
         async with get_session() as s:
-            await s.execute(delete(PushSubscription).where(PushSubscription.id == sub_id))
+            await s.execute(delete(PushSubscription).where(*where))
 
 
 _TEST_REASONS = {"ok": "accepted", "prune": "subscription gone at the push service (removed); reopen the app",
                  "retry": "push service unavailable, try again"}
 
 
-async def send_test(sub_id: str, delay_s: float) -> dict:
+async def send_test(sub_id: str, delay_s: float, kind: str, principal_id: str) -> dict:
     from brand import BRAND_NAME
     await asyncio.sleep(max(0.0, delay_s))
-    sub = _subs.get(sub_id)
+    sub = owned(sub_id, kind, principal_id)
     if sub is None:
         return {"status": None, "reason": "subscription gone"}
     if _client is None:
         _n["skipped"] += 1
         return {"status": None, "reason": "push is stopped"}
+    if _off(sub):
+        _n["off_native"] += 1
+        return {"status": None, "reason": f"{sub.provider} push is not configured on this relay"}
     n = pn.Notice(f"test-{uuid.uuid4().hex[:12]}", "", "test", f"{BRAND_NAME} test",
                   "Push works with the app closed.", "/", "test")
-    status, _ = await _send(sub, n)
+    stale = []
+
+    def fence() -> bool:
+        if owned(sub_id, kind, principal_id) is None:
+            stale.append(True)
+        return not stale
+    status, _ = await _send(sub, n, fence)
+    if stale:
+        _n["skipped"] += 1
+        return {"status": None, "reason": "subscription gone"}
     verdict = pd.outcome(status)
     if verdict == "ok":
-        _n["sent"] += 1
+        _count(sub.provider, "sent")
     else:
         await _settle(sub, status, verdict)
     reason = ("transport error" if status is None
-              else "push service refused the VAPID key (403); reopen the app to resubscribe" if status == 403
+              else f"{sub.provider} refused the relay's push credentials; check its key file"
+              if sub.provider is not None and status == 401
+              else "push service refused the VAPID key (403); reopen the app to resubscribe"
+              if sub.provider is None and status == 403
               else _TEST_REASONS.get(verdict, f"push service answered {status}"))
     return {"status": status, "reason": reason}
 
@@ -397,19 +491,25 @@ def vapid() -> Any:
 def public_key() -> str:
     import base64
     from cryptography.hazmat.primitives import serialization
-    raw = vapid().public_key.public_bytes(serialization.Encoding.X962,
-                                          serialization.PublicFormat.UncompressedPoint)
+    from cryptography.hazmat.primitives.asymmetric import ec
+    pk = vapid().public_key
+    if not isinstance(getattr(pk, "curve", None), ec.SECP256R1):
+        raise ValueError("Web Push needs an EC P-256 VAPID key")
+    raw = pk.public_bytes(serialization.Encoding.X962, serialization.PublicFormat.UncompressedPoint)
     return base64.urlsafe_b64encode(raw).rstrip(b"=").decode()
 
 
 def subject() -> tuple[str | None, str]:
     # Apple refuses an empty or localhost VAPID subject.
     s = os.environ.get("VAPID_SUBJECT", "").strip()
-    if s:
-        host = s.partition("@")[2] if s.startswith("mailto:") else urlsplit(s).hostname or ""
-    else:
-        host = urlsplit(os.environ.get("SITE_URL", "").strip()).hostname or ""
-        s = f"mailto:admin@{host}"
+    try:
+        if s:
+            host = s.partition("@")[2] if s.startswith("mailto:") else urlsplit(s).hostname or ""
+        else:
+            host = urlsplit(os.environ.get("SITE_URL", "").strip()).hostname or ""
+            s = f"mailto:admin@{host}"
+    except ValueError:
+        host = ""
     host = host.strip().lower().rstrip(".")
     try:
         loop = host == "localhost" or ipaddress.ip_address(host).is_loopback
@@ -445,14 +545,14 @@ async def start() -> None:
     if sub is None:
         _disabled = why
         log.error("WEB PUSH DISABLED: %s", why)
-        return
-    try:
-        vapid()
-    except Exception as e:
-        _disabled = f"push is off: VAPID key unusable ({e.__class__.__name__})"
-        log.exception("WEB PUSH DISABLED: VAPID key unusable")
-        return
-    _disabled = None
+    else:
+        try:
+            vapid()
+            public_key()
+            _disabled = None
+        except Exception as e:
+            _disabled = f"push is off: VAPID key unusable ({e.__class__.__name__})"
+            log.exception("WEB PUSH DISABLED: VAPID key unusable")
     import httpx
     from sqlalchemy import select
     from db.engine import get_session
@@ -467,9 +567,9 @@ async def start() -> None:
     _subs.clear()
     off = 0
     for r in rows:
-        if pd.endpoint_allowed(r.endpoint, HOSTS):
+        if usable(r.endpoint):
             upsert(sub_from_row(r))
-        else:
+        elif _disabled is None:
             off += 1
     _n["off_hosts"] = off
     if off:
@@ -503,13 +603,15 @@ async def stop() -> None:
         with contextlib.suppress(Exception):
             await _client.aclose()
     _client = None
+    await push_native.aclose()
 
 
 def stats() -> dict:
     lat = sorted(_lat_ms)
     return {"disabled": _disabled, "subs": len(_subs),
             **{k: _n[k] for k in ("sent", "pruned", "dropped", "failed", "forbidden", "retries", "skipped",
-                                  "off_hosts")},
+                                  "off_hosts", "off_native")},
+            "native": {p: {k: _n[f"{p}:{k}"] for k in ("sent", "failed", "pruned")} for p in push_native.PROVIDERS},
             "inbox": _inbox.qsize() if _inbox is not None else 0,
             "queued": sum(q.qsize() for q in _workers), "retry_pending": len(_retries),
             "p95_ms": round(lat[min(len(lat) - 1, int(len(lat) * 0.95))]) if lat else None}

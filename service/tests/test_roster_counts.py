@@ -3,11 +3,14 @@ import _harness  # noqa: F401 — MUST be first (binds temp DB before engine imp
 
 _harness.bootstrap()
 
+from unread_total_decide import WINDOW, WINDOW_KEY  # noqa: E402
+
 import asyncio
 from datetime import datetime  # noqa: E402
 
 import server  # noqa: E402
 import accounts_admin_api  # noqa: E402
+import chat_window  # noqa: E402
 from db.engine import get_session  # noqa: E402
 from db.models import Account, Chat, Message  # noqa: E402
 import unread_total_decide  # noqa: E402
@@ -72,7 +75,7 @@ async def case_compute_roster_count_from_of():
 
 async def case_roster_count_caps_at_window():
     me = 5
-    cap = server._ROSTER_SCAN_MAX
+    cap = WINDOW
     recent = [_chat(1000 + i, unread=0, last_from=1000 + i) for i in range(cap * 2)]
 
     fake = _FakeClient(me, recent)
@@ -90,7 +93,7 @@ async def case_roster_count_caps_at_window():
 
 def case_unread_capped_when_full_window_all_unread():
     me = "5"
-    cap = server._ROSTER_SCAN_MAX
+    cap = WINDOW
     fold = accounts_admin_api._roster_counts_from_rows
     all_unread = [_chat(2000 + i, unread=1) for i in range(cap + 5)]
     assert fold(all_unread) == {"unread": cap, "unread_capped": True}, fold(all_unread)
@@ -352,7 +355,7 @@ async def case_bust_rewarms_shared_list_window():
             raise AssertionError("list endpoint fetcher ran — window not shared")
         resp = await server.relay_cache.get_or_fetch(
             "list_chats", AID,
-            (server._ROSTER_SCAN_MAX, 0, "recent", None, None, None),
+            WINDOW_KEY,
             ttl_seconds=server._LIST_CHATS_TTL, fetcher=_must_not_fetch,
         )
         got = [r["withUser"]["id"] for r in (resp.get("list") or [])]
@@ -760,7 +763,7 @@ async def case_invalidated_window_does_not_cache_roster_count():
     server._load_client = lambda _aid: InvalidatedClient(999, [_chat(1)])
     try:
         await accounts_admin_api.rewarm_roster_count(aid)
-        assert accounts_admin_api.held_window(aid) is None
+        assert chat_window.held_window(aid) is None
         assert server.relay_cache.peek_fresh("roster_count", aid, ()) is None
     finally:
         server._load_client = original

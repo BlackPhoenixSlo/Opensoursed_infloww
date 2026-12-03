@@ -177,6 +177,8 @@ def case_send_cutoff_counts_from_request_arrival():
     started = server._time_mod.monotonic() - of_pacing.SEND_BUDGET_S - 1
     out = _run("POST", call, send=True, started=started)
     assert isinstance(out, HTTPException) and out.status_code == 504 and not n, (out, n)
+    assert out.detail == {"upstream_status": "send_window_expired",
+                          "upstream_body": "Send window expired before dispatch."}
     assert _lane_free()
 
 

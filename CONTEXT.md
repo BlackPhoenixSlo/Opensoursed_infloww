@@ -1916,3 +1916,146 @@ _Avoid_: warning, terms, consent (that is the enrolment consent attestation), on
 - **`leak_daily` row** (one agency-bell row per UTC day with news, a dated snapshot, owner only; avoid: digest, alert): ticket 07
 - **Demo tracker** (the demo's fixture-only Tracker API, held by a zero-egress test), **consent attestation** (the required checkbox at enable): tickets 03, 10
 - **Purge** (30 days after a delete request, Phase 1's daily job; or after a tenant offboard, Phase 4; backups roll off within 30 more): ADR-0076
+
+### Native shell
+
+**Native shell**:
+The Capacitor app under `mobile/` whose web view loads one Deployment's hosted app by `server.url` and adds native push, App lock, the share sheet and photo picking (ADR-0087). The hosted app asks `inNativeShell()` (`app/lib/nativeShell.ts`).
+_Avoid_: shell on its own (the web app's frame, `app/components/shell/`), wrapper, Capacitor app, mobile app, iOS app (there are two Brand apps), Desktop app (`desktop/`, Electron); platform for iOS or Android (a Platform is OnlyFans, Fansly or MYM; say OS)
+
+**Brand**:
+One of the identities the Native shell is built as, `mobile/brands/<brand>/brand.json`: name, app id, server URL, colours, icon, mirroring `desktop/brands/`. Inflowwww loads https://app.inflowwww.com.
+_Avoid_: flavor (Android's build mechanism for it), target, white-label, tenant, client brand (`app/public/client-brand/`), the Removal service's brand (Leak tracker)
+
+**Brand app**:
+One Brand's build of the Native shell for one OS, with its own bundle id, App Store record and Unlisted distribution request.
+_Avoid_: iOS app, store app, app variant
+
+**Brand switch**:
+`mobile/scripts/brand.mjs <brand>`, which writes one Brand's generated files (iOS `Brand.xcconfig`, `www/brand.js`, icons, splash) into the one project before `cap sync`. The working tree holds one Brand at a time (ADR-0089).
+_Avoid_: brand script, per-brand project, rebrand
+
+**Offline page**:
+`mobile/www/index.html`, the only web page the Native shell bundles, shown when its Brand's server URL cannot load; Retry reloads that URL.
+_Avoid_: fallback page, error page, splash, bundled app
+
+**Shell marker**:
+The `InflowwwwApp/<appId>` the Native shell appends to its user agent, from which the hosted app reads its Brand's Topic.
+_Avoid_: UA sniffing, app header, shell flag
+
+**Shell-hidden UI**:
+Web UI the hosted app drops inside the Native shell because App Review forbids or questions it there: every account creation path, purchase, tip and buy links, desktop download links. Browsers keep it (ADR-0090).
+_Avoid_: review mode, store mode, hidden features, feature flag (nothing gates it but `inNativeShell()`)
+
+**In-place navigation**:
+The Native shell's handling of a same-origin `window.open` or `target=_blank` link: the web view navigates to it instead of opening a window. Cross-origin links leave for Safari.
+_Avoid_: popout, pop-out window (ADR-0002, browsers only), new tab
+
+**App lock**:
+The Native shell's Face ID gate, with passcode fallback, over the web view on cold launch and on return from background. On by default, off through the iOS Settings switch `faceIdLock`; a device with no passcode gets no lock.
+_Avoid_: Face ID lock (one way to unlock it), biometric lock, PIN, passcode screen
+
+**Privacy cover**:
+The opaque view the Native shell lays over the web view whenever the app stops being active, so the app switcher's snapshot shows no chats. It needs no authentication to lift; App lock does.
+_Avoid_: blur, splash, lock screen
+
+- **Retry state** (App lock after Cancel or a failed match: Unlock button only, no automatic re-prompt), **`Brand.xcconfig`** (generated base of both iOS build configurations; the pbxproj carries no literal bundle id or version), **`build-ios.sh`** (archive + upload, asserting the archived Brand): `.scratch/ios-app/issues/04`
+
+### Native push
+
+**Push subscription**:
+One `push_subscriptions` row: a Web Push subscription or a Native subscription. Every push rule (types, Platforms, dedup, scope, prune, logout cleanup) treats both alike.
+_Avoid_: device, registration on its own
+
+**Web Push subscription**:
+A Push subscription a browser made: endpoint a push service URL on the host allowlist, with VAPID keys `p256dh` and `auth`.
+_Avoid_: browser push, OS notification (what either kind shows), push subscription on its own
+
+**Native subscription**:
+A Push subscription a Brand app made: endpoint `native:<provider>:<topic>:<token>`, `p256dh` and `auth` empty, written by `PUT /push/native` (ADR-0088).
+_Avoid_: device token row, native row, APNs subscription, device registration
+
+**Push transport**:
+The adapter that delivers a notice through one native push provider, `service/push_<provider>.py` keyed `apns` or `fcm` in the `push_native` registry. It answers in Web Push statuses so `push_decide.outcome` still decides retry and prune, and it is on exactly when its config file exists.
+_Avoid_: provider on its own (the endpoint's `<provider>` name), push service (Web Push's), driver, channel (Android's notification channel `activity`)
+
+**Topic**:
+A Brand app's bundle id (e.g. `com.inflowwww.app`) as a Native subscription carries it and APNs receives it as `apns-topic`. The Relay accepts only Topics in `PUSH_NATIVE_TOPICS`.
+_Avoid_: bundle id in push code, app id (Capacitor's name for the same string, fine in config), FCM topic (FCM's pub-sub feature, unused)
+
+**Rebind**:
+A `PUT /push/native` for a Native subscription another sign-in already holds: the row moves to the newest signed-in Agency or Employee and its dedup state resets. A new login on the same phone is the case it serves.
+_Avoid_: takeover, transfer, re-register (the shell asking APNs or FCM for a token again)
+
+- **Native push config** (`service/secrets/apns.json` or `APNS_CONFIG_FILE`, `service/secrets/fcm-service-account.json` or `FCM_SERVICE_ACCOUNT_FILE`; re-read on mtime change, independent of VAPID), **sandbox fallback** (a production `BadDeviceToken` retried on APNs sandbox, the token's environment remembered in memory), **`GET /push/key` `native`** (which transports are on; the hosted app registers only for those): `.scratch/ios-app/issues/02`
+
+### App Store distribution
+
+**Unlisted distribution**:
+Apple's App Store release that only a direct link reaches, after full App Review, requested once per Brand app; how both Brand apps reach agency staff.
+_Avoid_: private app, hidden app, TestFlight, ad hoc, enterprise
+
+**Review demo agency**:
+A synthetic Agency the owner creates by hand on each Brand's Deployment for App Review to sign in to, with no OnlyFans account connected. Its password lives only in App Store Connect.
+_Avoid_: demo account, Sandbox account (MYM's), Northstar Studio (verify-app's local seed), demo site (demo.inflowwww.com)
+
+**Review notes**:
+The per-Brand text pasted into App Store Connect, `mobile/review/<brand>.md`: what the app is for, who may sign in, the Review demo agency, and steps to each native feature.
+_Avoid_: release notes, What's New, review guide
+
+- **iOS wizard** (`mobile/scripts/ios-wizard.sh`, the owner-only steps from Xcode install to the unlisted request, in order; avoid: runbook, setup script): `.scratch/ios-app/issues/05`
+
+## Android shell
+
+**Brand flavor**:
+The Gradle product flavor (e.g. `inflowwww`, dimension `brand`) that builds one Brand's Brand app on Android. One Gradle run builds both, whichever Brand the working tree holds (ADR-0091).
+_Avoid_: flavor on its own when the Brand is meant, variant (flavor plus build type), Brand switch (applies one Brand to the working tree)
+
+**Flavor config**:
+`mobile/android/app/src/<brand>/assets/capacitor.config.json` plus `public/brand.js`, written for both Brands on every Brand switch run by `mobile/scripts/brand-android.mjs`. It outranks the synced main config, so each Brand flavor loads its own server URL and Shell marker (ADR-0091).
+_Avoid_: generated config, brand config, Capacitor config on its own (the shared `capacitor.config.ts`)
+
+**AndroidShell plugin**:
+The Android-only native plugin `Capacitor.Plugins.AndroidShell`, with `info()` (Push ready, Brand, version) and `saveFile()`. The hosted app reaches it only through `app/lib/androidShell.ts`.
+_Avoid_: AppInfo (superseded name), bridge (Capacitor's channel between JS and native), native module
+
+**Push ready**:
+`AndroidShell.info().pushReady`: the Brand app was built with its `google-services.json`, so it can safely ask FCM for a token. `nativePushReady()` returns it on Android and true everywhere else, and the hosted app calls `register()` only when it is true (it never calls `unregister()`; relay logout cleanup is authoritative).
+_Avoid_: push enabled (the Relay's Push transport being on, `/push/key` `native.fcm`), Firebase configured, push permission (the user's OS consent)
+
+**Shell save**:
+How the hosted app saves a blob or data file inside the Android shell: `saveBlob` passes base64 bytes to `AndroidShell.saveFile`, which writes them to Downloads. A failure shows an error toast and never falls back to an anchor click (ADR-0093).
+_Avoid_: Shell download (http(s) only), export (the feature that makes the file), share
+
+**Shell download**:
+An http(s) download that the Android web view's DownloadListener hands to the system DownloadManager, along with the web view's cookies. Blob and data URLs never take this path.
+_Avoid_: Shell save, in-app download, Vault bulk download (not available in the shell)
+
+**Notification channel**:
+Android's channel `activity`, shown to users as "Messages". The shell creates it at start, every FCM notice names it, and users turn Brand app notices off through it in OS settings.
+_Avoid_: channel on its own (see Push transport), notification category, Topic
+
+**Release key**:
+The one keystore (`~/.config/inflowwww/android-release.jks`, alias `release`, outside the repo) that signs both Brands' release builds, and that Play enrols as the app signing key. If it is lost, no install of either Brand can be updated in place again (ADR-0092).
+_Avoid_: Upload key, debug key, keystore on its own, signing cert, app signing key (Play's name for the same key, fine in PLAY.md)
+
+**Upload key**:
+The separate key that signs the AABs uploaded to Play in phase 2. Play re-signs them with the Release key, so this key can be reset.
+_Avoid_: Release key, signing key on its own
+
+**Sideload APK**:
+A Brand app's release APK, signed with the Release key, offered on its Deployment's existing download page (Android card and install tab, with its own version and sha256) and installed outside Play. This is phase 1 distribution.
+_Avoid_: Play build, AAB, Proof build, store app
+
+**Proof build**:
+A debug APK whose server URL is `http://localhost:<port>`, reached through `adb reverse`, with cleartext allowed only in the debug manifest. It drives the emulator against a local seeded stack and is never published.
+_Avoid_: dev build, test build, `10.0.2.2` (superseded host)
+
+**Closed test**:
+Play's gate for a personal developer account created after 2023-11-13: at least 12 testers opted in for 14 days, for each app, before it can apply for production. An organisation account skips it.
+_Avoid_: beta, internal test, TestFlight
+
+- **Native back** (`OnBackPressedCallback` registered after `super.onCreate()`: `goBack()` while the web view has history, otherwise the task moves to the back; no `@capacitor/app`): `.scratch/android-app/issues/03`
+- **versionCode** (`git rev-list --count HEAD`, no env override; publishable releases are built on main by Android wizard step 5, which owns the merged-to-main check), **`build-android.sh`** (`[debug|release] [--server-url URL]`, writes `mobile/dist/android/<BrandName>-<version>.apk` + `.sha256`): `.scratch/android-app/issues/04`
+- **Android wizard** (`mobile/scripts/android-wizard.sh`, owner-only steps 0–8 from Release key to Play, each one verified; avoid: runbook, setup script), **PLAY.md** (`mobile/android/PLAY.md`, Play phase 2 steps written for the owner): `.scratch/android-app/issues/05`
+- **FCM access token** (an RS256 service-account JWT signed with `cryptography` and exchanged for a bearer token, cached until 300 s before expiry, minted once across workers): `.scratch/android-app/issues/02`

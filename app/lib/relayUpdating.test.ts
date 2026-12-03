@@ -2,24 +2,22 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { isGatewayDown, relay, RelayError } from "./relay";
 import {
-  FAIL_WINDOW_MS, PING_EVERY_MS, relayAnswered, relayUnreachable, relayUpdating, resetRelayUpdating,
+  PING_EVERY_MS, relayAnswered, relayUnreachable, relayUpdating, resetRelayUpdating,
   updatingReducer, UPDATING_OK, type UpdatingAction, type UpdatingState,
 } from "./relayUpdating";
 
-const T = 1_000_000;
-const suspect = (since = T): UpdatingState => ({ phase: "suspect", since });
+const suspect: UpdatingState = { phase: "suspect" };
 const updating: UpdatingState = { phase: "updating" };
-const fail = (at = T): UpdatingAction => ({ type: "fail", at });
+const fail: UpdatingAction = { type: "fail" };
 
 describe("updatingReducer", () => {
   it.each<[string, UpdatingState, UpdatingAction, UpdatingState]>([
-    ["first failure only arms", UPDATING_OK, fail(), suspect()],
-    ["second failure inside the window shows", suspect(), fail(T + FAIL_WINDOW_MS), updating],
-    ["second failure past the window re-arms", suspect(), fail(T + FAIL_WINDOW_MS + 1), suspect(T + FAIL_WINDOW_MS + 1)],
-    ["failure + failed ping shows", suspect(), { type: "pingFailed" }, updating],
+    ["first failure only arms", UPDATING_OK, fail, suspect],
+    ["second failure still waits for the ping", suspect, fail, suspect],
+    ["failure + failed ping shows", suspect, { type: "pingFailed" }, updating],
     ["failed ping while fine is ignored", UPDATING_OK, { type: "pingFailed" }, UPDATING_OK],
-    ["more failures keep it shown", updating, fail(T + 60_000), updating],
-    ["one OK clears an armed failure", suspect(), { type: "ok" }, UPDATING_OK],
+    ["more failures keep it shown", updating, fail, updating],
+    ["one OK clears an armed failure", suspect, { type: "ok" }, UPDATING_OK],
     ["one OK clears the banner", updating, { type: "ok" }, UPDATING_OK],
   ])("%s", (_, from, action, want) => {
     expect(updatingReducer(from, action)).toEqual(want);
@@ -36,11 +34,11 @@ describe("isGatewayDown", () => {
     ["network failure", new TypeError("Failed to fetch"), true],
     ["Traefik 502 text", new RelayError(502, "Bad Gateway", "Bad Gateway"), true],
     ["empty 503", new RelayError(503, "", "HTTP 503"), true],
-    ["Next rewrite 500 text", new RelayError(500, "Internal Server Error"), true],
+    ["plain relay 500", new RelayError(500, "Internal Server Error"), false],
     ["504 html", new RelayError(504, "<html>timeout</html>"), true],
     ["relay JSON 502 (OF upstream)", new RelayError(502, { detail: { upstream_status: 500, upstream_body: "x" } }), false],
     ["relay JSON 503 writes_paused", new RelayError(503, { detail: { error: "writes_paused" } }), false],
-    ["relay JSON 504", new RelayError(504, { detail: "Send window expired before dispatch." }), false],
+    ["relay JSON 504", new RelayError(504, { detail: { upstream_status: "send_window_expired", upstream_body: "Send window expired before dispatch." } }), false],
     ["text 404", new RelayError(404, "404 page not found"), false],
     ["abort", new DOMException("aborted", "AbortError"), false],
     ["timeout", new DOMException("timed out", "TimeoutError"), false],
@@ -66,6 +64,8 @@ describe("relay store", () => {
   it("one failure + live relay: no banner", async () => {
     const f = livez(() => true);
     relayUnreachable();
+    relayUnreachable();
+    expect(relayUpdating()).toBe(false);
     await vi.advanceTimersByTimeAsync(0);
     expect(f).toHaveBeenCalledTimes(1);
     expect(relayUpdating()).toBe(false);

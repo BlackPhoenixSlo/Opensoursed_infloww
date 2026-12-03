@@ -312,21 +312,20 @@ def ensure_platform(account_id: str, key: str) -> None:
         raise PlatformCollision(
             f"account {account_id} has the unknown Platform key {meta_platform.key!r}; "
             f"a {wanted.label} session can't be linked to it until the key is fixed")
+    adir = _account_path(account_id)
+    if adir is not None and adir.is_dir():
+        for held in platforms.ALL:
+            if held is wanted:
+                continue
+            if (held is meta_platform
+                    or (adir / held.session_file).exists()
+                    or (held is platforms.ONLYFANS and any(adir.glob("session_*.json")))):
+                raise PlatformCollision(
+                    f"account {account_id} is already a {held.label} Creator; "
+                    f"a {wanted.label} session can't be linked to it")
     if _CELLS:
         import creator_reservations
         creator_reservations.admit(account_id, wanted.key)
-    adir = _account_path(account_id)
-    if adir is None or not adir.is_dir():
-        return
-    for held in platforms.ALL:
-        if held is wanted:
-            continue
-        if (held is meta_platform
-                or (adir / held.session_file).exists()
-                or (held is platforms.ONLYFANS and any(adir.glob("session_*.json")))):
-            raise PlatformCollision(
-                f"account {account_id} is already a {held.label} Creator; "
-                f"a {wanted.label} session can't be linked to it")
 
 
 def delete_account(account_id: str) -> bool:
@@ -381,22 +380,69 @@ async def clear_creator_files(account_id: str) -> None:
     await files.discard_for_account(account_id)
 
 
-async def resume_removals(ids: list[str]) -> None:
+async def resume_removals(ids: list[str], *, wait: bool = False) -> None:
     import asyncio
     from db import account_purge
     from of_client import OFClient
 
-    for aid in ids:
-        for attempt in range(3):
+    delay = 1
+    attempt = 0
+    max_wait_attempts = 3
+    while ids:
+        attempt += 1
+        retry = []
+        for aid in ids:
             try:
                 remove_pending_session(aid)
                 await clear_creator_files(aid)
-                await account_purge.purge_account(aid, final_sweep_delay=OFClient.SIGNED_WAIT_S + 1)
-                break
+                if await account_purge.purge_account(aid, final_sweep_delay=OFClient.SIGNED_WAIT_S + 1) is None:
+                    raise RuntimeError(f"Creator {aid} cleanup is already running")
             except Exception:
-                log.exception("account purge of %s failed (attempt %s)", aid, attempt + 1)
-                if attempt < 2:
-                    await asyncio.sleep(2 ** attempt)
+                log.exception("account purge of %s failed", aid)
+                if wait and attempt == max_wait_attempts:
+                    raise
+                retry.append(aid)
+        if retry:
+            await asyncio.sleep(delay)
+            delay = min(delay * 2, 60)
+        ids = [aid for aid in retry if account_purge.pending(aid)]
+
+
+async def tear_down(account_id: str, *, wait: bool = False, tell_control: bool = True, keep_mark: bool = False) -> None:
+    import leak_tracker
+    import notifications_api
+    import relay_cache
+    import relay_host
+    import vault_cache
+    from db import account_purge
+
+    watches_ready = False
+    try:
+        async with leak_tracker.removing_watches(account_id, tell_control=tell_control):
+            watches_ready = True
+            relay_host.stop_account_pump(account_id)
+            relay_host.invalidate_client(account_id)
+            # Purge caches so a re-added account can't read the prior session's chats/vault; best-effort.
+            try:
+                relay_cache.invalidate_account(account_id)
+            except Exception as e:  # noqa: BLE001
+                log.warning("relay_cache: invalidate-on-delete failed for %s: %s", account_id, e)
+            try:
+                await vault_cache.invalidate(account_id)
+            except Exception as e:  # noqa: BLE001
+                log.warning("vault_cache: invalidate-on-delete failed for %s: %s", account_id, e)
+            try:
+                await notifications_api.drop_pinned(account_id)
+            except Exception as e:  # noqa: BLE001
+                log.warning("notifications: drop-pinned-on-delete failed for %s: %s", account_id, e)
+            remove_pending_session(account_id)
+    finally:
+        if not watches_ready and not keep_mark:
+            await account_purge.clear_mark(account_id)
+        elif wait:
+            await resume_removals([account_id], wait=True)
+        else:
+            relay_host.spawn_bg(resume_removals([account_id]), f"account-purge:{account_id}")
 
 
 def _read_active_unlocked() -> str | None:

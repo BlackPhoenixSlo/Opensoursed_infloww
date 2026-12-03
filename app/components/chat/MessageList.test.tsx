@@ -546,6 +546,7 @@ describe("MessageList Bubble action row", () => {
       fireEvent.click(more);
       expect(more.getAttribute("aria-expanded")).toBe("true");
       const menu = within(row).getByRole("menu");
+      expect(menu).toHaveClass("absolute", "top-full", "right-0", "md:static", "md:flex", "md:order-first");
       expect(names(menu, "menuitem")).toEqual(["Reply", "Pin", "Save as script", "Details", "Unsend"]);
       fireEvent.click(within(menu).getByRole("menuitem", { name: item }));
       expect(cb).toHaveBeenCalledWith(ours);

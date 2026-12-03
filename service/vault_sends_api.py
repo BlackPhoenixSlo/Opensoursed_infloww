@@ -7,6 +7,7 @@ from collections import defaultdict
 from datetime import datetime, timedelta
 from typing import Any
 
+from curl_cffi import requests as curl_requests
 from fastapi import APIRouter, Body, HTTPException, Query, Request
 from pydantic import BaseModel, Field
 
@@ -14,6 +15,7 @@ import of_pacing
 import platforms
 from auth import assert_account_owned
 from of_coerce import cents_or_zero
+from of_client import OFAPIError
 from relay_host import load_client as _load_client
 
 log = logging.getLogger("of-relay.vault_sends")
@@ -251,17 +253,22 @@ async def admin_vault_wall_media(
     page_oldest_ts: datetime | None = None
     hit_known_top = False
     of_has_more = False
+    failed: Exception | None = None
     for _ in range(pages):
         if await request.is_disconnected():
             raise HTTPException(status_code=499, detail="client disconnected")
-        resp = await asyncio.to_thread(
-            client.user_posts,
-            my_id,
-            limit=limit,
-            skip_users="all",
-            format="infinite",
-            before_publish_time=before,
-        )
+        try:
+            resp = await asyncio.to_thread(
+                client.user_posts,
+                my_id,
+                limit=limit,
+                skip_users="all",
+                format="infinite",
+                before_publish_time=before,
+            )
+        except (OFAPIError, curl_requests.exceptions.RequestException) as e:
+            failed = e
+            break
         posts = resp.get("list", []) if isinstance(resp, dict) else []
         if not posts:
             break
@@ -302,12 +309,15 @@ async def admin_vault_wall_media(
         if not before:
             break
 
+    if failed is not None and not scanned and mode == "first":
+        status, body, _ = of_pacing.upstream(failed)
+        raise HTTPException(status_code=502, detail={"upstream_status": status if status is not None else "network",
+                                                     "upstream_body": (body or str(failed))[:2000]}) from failed
+
     now = datetime.utcnow()
     new_fully_backfilled = prev_backfilled
-    if mode == "first":
+    if failed is None and (mode == "first" or (mode == "backfill" and not of_has_more)):
         new_fully_backfilled = not of_has_more
-    elif mode == "backfill" and not of_has_more:
-        new_fully_backfilled = True
 
     new_newest = page_newest_ts
     if prev_newest is not None and (new_newest is None or prev_newest > new_newest):
@@ -375,6 +385,7 @@ async def admin_vault_wall_media(
         "new_media_count": len(new_rows),
         "has_more": not new_fully_backfilled,
         "fully_backfilled": new_fully_backfilled,
+        "incomplete": failed is not None,
         "mode": mode,
         "last_scan_at": now.isoformat() + "Z",
         "newest_post_published_at": new_newest.isoformat() + "Z" if new_newest else None,

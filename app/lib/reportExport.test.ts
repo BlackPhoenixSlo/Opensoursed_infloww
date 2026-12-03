@@ -1,6 +1,11 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
-import { mapLimit, sectionsToRows, usd } from "@/lib/reportExport";
+import { saveBlob } from "@/lib/saveFile";
+import { exportSections, mapLimit, sectionsToRows, usd } from "@/lib/reportExport";
+
+vi.mock("@/lib/saveFile", () => ({ saveBlob: vi.fn() }));
+vi.mock("@/lib/cellMap", () => ({ controlCell: vi.fn(async () => "c1") }));
+vi.mock("@/lib/relay", () => ({ relayFile: vi.fn(async () => ({ blob: new Blob(["x"]) })) }));
 
 describe("sectionsToRows", () => {
   it("writes a lone section as its rows, several under their titles with a blank line between", () => {
@@ -35,5 +40,24 @@ describe("mapLimit", () => {
     expect(out).toEqual([50, 10, 40, 20, 30]);
     expect(peak).toBe(2);
     expect(await mapLimit([], 4, async (n: number) => n)).toEqual([]);
+  });
+});
+
+describe("exportSections", () => {
+  const sections = [{ title: "T", rows: [["a", null]] }];
+  it.each(["csv", "xlsx"] as const)("%s: settles only after the save, rejects when the save fails", async (format) => {
+    const save = vi.mocked(saveBlob).mockReset();
+    let finish!: () => void;
+    save.mockReturnValueOnce(new Promise((r) => { finish = r; }));
+    let done = false;
+    const run = exportSections("r", "S", sections, format).then(() => { done = true; });
+    await vi.waitFor(() => expect(save).toHaveBeenCalled());
+    expect(done).toBe(false);
+    expect(save.mock.calls.at(-1)![0]).toBe(`r.${format}`);
+    finish();
+    await run;
+    expect(done).toBe(true);
+    save.mockRejectedValueOnce(new Error("Couldn't save the file"));
+    await expect(exportSections("r", "S", sections, format)).rejects.toThrow("Couldn't save the file");
   });
 });

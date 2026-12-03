@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { fillName, fillNameText } from "./fillName";
+import { fillName, fillNameText, hasScriptPlaceholder } from "./fillName";
 import type { PickedTemplate } from "./TemplatePicker";
 
 const tpl = (text: string, displayText = text): PickedTemplate => ({
@@ -36,5 +36,18 @@ describe("fillName", () => {
     expect(fillName(t, "Tobi")).toBe(t);
     const u = tpl("hi {name}");
     expect(fillName(u, null)).toBe(u);
+  });
+});
+
+describe("hasScriptPlaceholder", () => {
+  it.each([
+    ["hi {NaMe}", true],
+    ["hi {CITY}", true],
+    ["<p>hi {<strong>name</strong>}</p>", true],
+    ["<p>hi &#123;age&#125;</p>", true],
+    ["<p>hi <strong>Tobi</strong></p>", false],
+    ["hi {other}", false],
+  ])("%j", (text, blocked) => {
+    expect(hasScriptPlaceholder(text)).toBe(blocked);
   });
 });

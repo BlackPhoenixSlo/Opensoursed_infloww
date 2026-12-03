@@ -36,7 +36,7 @@ vi.mock("@/lib/relay", () => {
     relayFile: (...a: unknown[]) => relayFile(...a),
   };
 });
-vi.mock("@/lib/csv", async (orig) => ({ ...(await orig<object>()), saveBlob: (...a: unknown[]) => saveBlob(...a) }));
+vi.mock("@/lib/saveFile", () => ({ saveBlob: (...a: unknown[]) => saveBlob(...a) }));
 
 vi.mock("next/navigation", () => {
   const router = { push: (href: string) => { nav.pushed.push(href); } };
@@ -93,7 +93,7 @@ beforeEach(() => {
   relayGet.mockReset();
   relayPut.mockReset();
   relayFile.mockReset();
-  saveBlob.mockReset();
+  saveBlob.mockReset().mockResolvedValue(undefined);
   relayGet.mockResolvedValue({ count: 0, since_hours: 24, list: [] });
   nav.pathname = "/";
   nav.pushed = [];
@@ -804,14 +804,15 @@ describe("AssistantWidget: Do it for me", () => {
     expect(saveBlob).toHaveBeenCalledWith("sales_2026-02-01_2026-02-28.xlsx", expect.any(Blob));
   });
 
+  const CSV_RECIPE = { dataset: "sales", window: { from: "2026-02-01", to: "2026-02-28" }, creators: ["1002"], format: "csv" };
+  const CSV_EXPORT = {
+    recipe: CSV_RECIPE, format: "csv", window: { from: "2026-02-01", to: "2026-02-28", tz: "UTC" },
+    labels: { dataset: "Sales", about: "", creators: ["Blake2"], all_creators: 2, employees: null, kinds: [] },
+    columns: ["Creator", "Total"], filename: "sales.csv",
+  };
+
   it("two exports whose server draft id is null each download (the key is the plan's client id)", async () => {
-    const RECIPE = { dataset: "sales", window: { from: "2026-02-01", to: "2026-02-28" }, creators: ["1002"], format: "csv" };
-    const EXPORT = {
-      recipe: RECIPE, format: "csv", window: { from: "2026-02-01", to: "2026-02-28", tz: "UTC" },
-      labels: { dataset: "Sales", about: "", creators: ["Blake2"], all_creators: 2, employees: null, kinds: [] },
-      columns: ["Creator", "Total"], filename: "sales.csv",
-    };
-    relayPost.mockResolvedValue(draft({ id: null, flow: "report_export", account_id: null, slots: EXPORT, assumptions: [], unresolved: [] }));
+    relayPost.mockResolvedValue(draft({ id: null, flow: "report_export", account_id: null, slots: CSV_EXPORT, assumptions: [], unresolved: [] }));
     relayFile.mockResolvedValueOnce({ blob: new Blob(["x"]), name: "first.csv" })
       .mockResolvedValueOnce({ blob: new Blob(["y"]), name: "second.csv" });
     scope.accountId = null;
@@ -825,6 +826,21 @@ describe("AssistantWidget: Do it for me", () => {
     }
     expect(relayFile).toHaveBeenCalledTimes(2);
     expect(saveBlob.mock.calls.map(([f]) => f)).toEqual(["first.csv", "second.csv"]);
+  });
+
+  it("an export whose save fails shows the fail message, not Downloaded", async () => {
+    relayPost.mockResolvedValue(draft({ id: "e3", flow: "report_export", account_id: null, slots: CSV_EXPORT, assumptions: [], unresolved: [] }));
+    relayFile.mockResolvedValueOnce({ blob: new Blob(["x"]), name: "sales.csv" });
+    saveBlob.mockRejectedValue(new Error("Couldn't save sales.csv"));
+    scope.accountId = null;
+    await openPanel();
+    await userEvent.click(doCard()!);
+    await userEvent.type(screen.getByPlaceholderText("What should I set up?"), "export sales for Blake2");
+    await userEvent.click(screen.getByRole("button", { name: "Ask" }));
+    await userEvent.click(within(await screen.findByTestId("do-export-plan")).getByRole("button", { name: "Download" }));
+    expect(await screen.findByText(/Couldn't save sales.csv/)).toBeTruthy();
+    expect(saveBlob).toHaveBeenCalledWith("sales.csv", expect.any(Blob));
+    expect(screen.queryByText("Downloaded sales.csv")).toBeNull();
   });
 
   it("an export with an unresolved name shows its card with Download off", async () => {

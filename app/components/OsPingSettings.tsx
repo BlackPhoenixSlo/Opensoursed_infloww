@@ -4,13 +4,17 @@
 import { useState } from "react";
 
 import { BRAND_NAME } from "@/lib/brand";
+import { inNativeShell, nativePlatform } from "@/lib/nativeShell";
 import { hasShellNotify, osNotify } from "@/lib/osNotify";
 import { pushWanted } from "@/lib/pushPrefs";
 import type { NotifSettings } from "@/lib/notifSettings";
 import {
   iosTab,
+  primePush,
+  pushFailed,
+  pushPermission,
   pushSupported,
-  showViaWorker,
+  showLocalNotification,
   subscribePush,
   testPush,
   unsubscribePush,
@@ -24,22 +28,30 @@ export const DENIED_MSG = "✗ Notifications are blocked for this site: no OS al
   `Allow them in the browser's site settings (iPhone / iPad: Settings > Notifications > ${BRAND_NAME}).`;
 export const IOS_TAB_MSG = "✗ On iPhone / iPad, alerts need the app: Share > Add to Home Screen, " +
   "open it from there, then tap Test.";
+export const NATIVE_DENIED_MSG = "✗ Notifications are blocked for this app. " +
+  `Allow them in iOS Settings > Notifications > ${BRAND_NAME}.`;
+export const ANDROID_DENIED_MSG = "✗ Notifications are blocked for this app. " +
+  `Allow them in Android Settings > Apps > ${BRAND_NAME} > Notifications.`;
+export const NATIVE_WANT_MSG = "✗ Switch on OS notifications and at least one alert type, then tap Test.";
+const nativeOffMessage = (reason: string | null) => `✗ Push is not available in this app${reason ? `: ${reason}` : ""}.`;
 const TEST_BODY = "If you see this in your OS tray, it works.";
 const TEST_TAG = "chatterly-test";
 
-const permission = (): NotificationPermission | null =>
-  typeof Notification === "undefined" ? null : Notification.permission;
-
 export function pushHintShown(settings: NotifSettings, push: PushState): boolean {
   return pushWanted(settings) && pushSupported() && push.id === null &&
-    (push.failed !== null || permission() === "default");
+    (push.failed !== null || pushPermission() === "default");
 }
 
 export function pushFailMessage(reason: string, perm: NotificationPermission | null): string {
-  return perm === "denied" ? DENIED_MSG : `✗ push unavailable: ${reason}, alerts only while open`;
+  if (perm === "denied") {
+    if (!inNativeShell()) return DENIED_MSG;
+    return nativePlatform() === "android" ? ANDROID_DENIED_MSG : NATIVE_DENIED_MSG;
+  }
+  return `✗ push unavailable: ${reason}, alerts only while open`;
 }
 
-async function inPageTest(): Promise<string> {
+async function fallbackTest(): Promise<string> {
+  if (inNativeShell()) return pushSupported() ? NATIVE_WANT_MSG : nativeOffMessage(pushFailed());
   if (typeof Notification === "undefined") return "✗ This browser has no Notification API.";
   let perm = Notification.permission;
   if (perm === "default") {
@@ -93,19 +105,20 @@ export function OsPingSettings({ settings, update }: {
       setTest({ msg: IOS_TAB_MSG });
       return;
     }
+    if (inNativeShell()) await primePush();
     if (!pushSupported() || !pushWanted(settings)) {
-      setTest({ msg: await inPageTest() });
+      setTest({ msg: await fallbackTest() });
       return;
     }
     setTest({ msg: "Turning push on…" });
     try {
       // first: inside the tap, so it can ask the permission
       await subscribePush(settings);
-      await showViaWorker(`${BRAND_NAME} test`, { body: TEST_BODY, tag: TEST_TAG });
+      await showLocalNotification(`${BRAND_NAME} test`, { body: TEST_BODY, tag: TEST_TAG });
       setTest({ msg: "✓ Push on: lock screen alerts active", sendable: true });
     } catch (e) {
-      const perm = permission();
-      if (perm === "granted") await inPageTest();
+      const perm = pushPermission();
+      if (perm === "granted") await fallbackTest();
       setTest({ msg: pushFailMessage(why(e), perm) });
     }
   };
@@ -114,7 +127,8 @@ export function OsPingSettings({ settings, update }: {
     setTest({ msg: "Push in 8 s: lock your phone now." });
     try {
       const r = await testPush(8);
-      if (r?.status && r.status >= 300) setTest({ msg: `✗ the push service said ${r.status}${r.reason ? `: ${r.reason}` : ""}` });
+      if (r.status === null) setTest({ msg: `✗ push not sent: ${r.reason}` });
+      else if (r.status >= 300) setTest({ msg: `✗ the push service said ${r.status}${r.reason ? `: ${r.reason}` : ""}` });
     } catch (e) {
       setTest({ msg: `✗ test push failed: ${why(e)}` });
     }

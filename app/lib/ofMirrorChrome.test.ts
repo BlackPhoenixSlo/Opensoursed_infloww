@@ -19,6 +19,17 @@ describe("injectOfChrome", () => {
     expect(OF_CHROME_CSS).toContain("@media(max-width:1003.98px){.b-chats__conversations-list{flex:1 1 auto!important}.b-chats__conversations-content.m-empty-chat{display:none!important}}");
   });
 
+  it("scopes the recycle-layer overrides to the chat list", () => {
+    const prefix = ".b-chats__conversations-list ";
+    expect(OF_CHROME_CSS).toContain(
+      [".vue-recycle-scroller__item-view", ".vue-recycle-scroller__item-view .g-btn", ".swipeout .swipeout-content"]
+        .map((selector) => prefix + selector).join(",") + "{will-change:auto!important}",
+    );
+    expect(OF_CHROME_CSS).toContain(
+      prefix + ".vue-recycle-scroller__item-view .g-btn .g-icon{transform:none!important}",
+    );
+  });
+
   it("waits for a document with a head", () => {
     expect(injectOfChrome(null)).toBe(false);
   });

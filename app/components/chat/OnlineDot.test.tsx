@@ -6,10 +6,14 @@ vi.mock("@/lib/relay", async (importOriginal) => ({
   relay: { get: (path: string, ctx?: { accountId?: string }) => relayGet(path, ctx) },
 }));
 
+import { Profiler } from "react";
 import { act, cleanup, screen } from "@testing-library/react";
 
+import { findAccountRow } from "@/hooks/useAccountRow";
+import { canOrFallback } from "@/hooks/useCan";
 import { onlineCountLabel, onlineSubscribersKey, useOnlineSubscribers } from "@/hooks/useOnlineSubscribers";
-import { renderWithProviders } from "@/test-utils";
+import { chatterAccountsQuery } from "@/lib/chatterAccounts";
+import { makeTestQueryClient, renderWithProviders } from "@/test-utils";
 import { FanOnlineDot, OnlineDot } from "./OnlineDot";
 
 const A = "100000001";
@@ -19,10 +23,18 @@ const ONLINE_IDS = "/api/of/v2/subscribers/online-ids";
 
 afterEach(() => {
   cleanup();
+  vi.useRealTimers();
   relayGet.mockReset().mockImplementation(async () => ({}));
 });
 
 describe("OnlineDot", () => {
+  it("keeps an inline fan dot in tab flow", () => {
+    renderWithProviders(<FanOnlineDot accountId={null} fanId={1} placement="inline" className="flex-none" />);
+    const dot = screen.getByRole("img", { name: "Offline" });
+    expect(dot).toHaveClass("flex-none");
+    expect(dot).not.toHaveClass("absolute");
+  });
+
   it.each([
     [true, "Online", "bg-[var(--inf-online,var(--color-ok))]"],
     [false, "Offline", "bg-[var(--inf-offline,var(--color-fg-dim))]"],
@@ -66,9 +78,34 @@ describe("FanOnlineDot", () => {
     expect(screen.getByRole("img", { name: "Offline" })).toBeInTheDocument();
   });
 
+  it("skips the OF roster for a Fansly Creator", () => {
+    const client = makeTestQueryClient();
+    client.setQueryData(chatterAccountsQuery.queryKey, [{ account_id: A, platform: "fansly" }]);
+    renderWithProviders(<FanOnlineDot accountId={A} fanId={1} />, client);
+    expect(screen.getByRole("img", { name: "Offline" })).toBeInTheDocument();
+    expect(relayGet).not.toHaveBeenCalled();
+  });
+
   it("falls back to a last-seen under 5 minutes when the list does not hold the Fan", () => {
     renderWithProviders(<FanOnlineDot accountId={null} fanId={1} profile={{ lastSeen: new Date(Date.now() - 60_000).toISOString() }} />);
     expect(screen.getByRole("img", { name: "Online" })).toBeInTheDocument();
+  });
+
+  it("skips a dot render when a roster refresh changes another Fan", async () => {
+    relayGet.mockResolvedValue({ ids: ["7"] });
+    const onRender = vi.fn();
+    const { queryClient } = renderWithProviders(
+      <>
+        <Profiler id="dot" onRender={onRender}><FanOnlineDot accountId={A} fanId={7} /></Profiler>
+        <FanOnlineDot accountId={A} fanId={8} />
+      </>,
+    );
+    expect(await screen.findByRole("img", { name: "Online" })).toBeInTheDocument();
+    onRender.mockClear();
+    relayGet.mockResolvedValue({ ids: ["7", "8"] });
+    await act(() => queryClient.refetchQueries({ queryKey: onlineSubscribersKey(A) }));
+    await vi.waitFor(() => expect(screen.getAllByRole("img", { name: "Online" })).toHaveLength(2));
+    expect(onRender).not.toHaveBeenCalled();
   });
 
   it("turns green when a refresh puts the Fan on the list", async () => {
@@ -83,7 +120,7 @@ describe("FanOnlineDot", () => {
 describe("useOnlineSubscribers", () => {
   function Count({ accountId }: { accountId: string }) {
     const q = useOnlineSubscribers(accountId);
-    return <span>{q.data ? onlineCountLabel(q.data) : "…"}</span>;
+    return <span>{q.roster ? onlineCountLabel(q.roster) : "…"}</span>;
   }
 
   it.each([
@@ -95,5 +132,47 @@ describe("useOnlineSubscribers", () => {
     renderWithProviders(<Count accountId={A} />);
     expect(await screen.findByText(label)).toBeInTheDocument();
     expect(relayGet).toHaveBeenCalledWith(ONLINE_IDS, { accountId: A, priority: "background" });
+  });
+
+  it.each([
+    ["owner watcher on OnlyFans", { accounts: [], active_account_id: null, watchers: [
+      { id: A, platform: "onlyfans", is_active: true, proxy_down: false, role: "watcher" as const },
+    ] }, true],
+    ["owner watcher on Fansly", { accounts: [], active_account_id: null, watchers: [
+      { id: A, platform: "fansly", is_active: true, proxy_down: false, role: "watcher" as const },
+    ] }, false],
+    ["account absent from loaded roster", { accounts: [], active_account_id: null }, false],
+    ["roster loading", undefined, true],
+  ])("applies the same fallback rule for %s", (_, owner, expected) => {
+    const row = findAccountRow({ owner, isOwner: true }, A);
+    expect(canOrFallback(row, "onlyfans", "online_subscribers")).toBe(expected);
+  });
+
+  it("hides the previous count after a failed refresh", async () => {
+    relayGet.mockResolvedValue({ ids: ["1"] });
+    const { queryClient } = renderWithProviders(<Count accountId={A} />);
+    expect(await screen.findByText("1")).toBeInTheDocument();
+    relayGet.mockRejectedValue(new Error("HTTP 502"));
+    await act(() => queryClient.refetchQueries({ queryKey: onlineSubscribersKey(A) }));
+    expect(await screen.findByText("…")).toBeInTheDocument();
+  });
+
+  it("marks the roster unknown on pending and retries at the assigned slot", async () => {
+    vi.useFakeTimers();
+    relayGet.mockImplementation(async () => ({ ids: ["1", "2"], capped: false }));
+    const { queryClient } = renderWithProviders(<Count accountId={A} />);
+    await act(() => vi.advanceTimersByTimeAsync(1));
+    expect(screen.getByText("2")).toBeInTheDocument();
+    relayGet.mockImplementation(async () => ({ pending: true, retry_after_s: 7 }));
+    await act(() => queryClient.refetchQueries({ queryKey: onlineSubscribersKey(A) }));
+    await act(() => vi.advanceTimersByTimeAsync(1));
+    expect(queryClient.getQueryState(onlineSubscribersKey(A))?.status).toBe("success");
+    expect(screen.getByText("…")).toBeInTheDocument();
+    expect(relayGet.mock.calls.filter(([p]) => p === ONLINE_IDS)).toHaveLength(2);
+    relayGet.mockImplementation(async () => ({ ids: ["3"] }));
+    await act(() => vi.advanceTimersByTimeAsync(6998));
+    expect(relayGet.mock.calls.filter(([p]) => p === ONLINE_IDS)).toHaveLength(2);
+    await act(() => vi.advanceTimersByTimeAsync(3));
+    expect(screen.getByText("1")).toBeInTheDocument();
   });
 });

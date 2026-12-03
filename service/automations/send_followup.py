@@ -174,7 +174,7 @@ def _compose_system(cfg: dict, tod: str, activity: str, clock: str,
 
 
 def _compose_user(step: int, fan_name: str, silence_hours: float,
-                  fan_address: str = "babe") -> str:
+                  fan_address: str) -> str:
     name = (fan_name or "").strip()
     who = f"Fan first name: {name}\n" if name else f"Fan name: unknown, call him {fan_address}\n"
     header = (who +

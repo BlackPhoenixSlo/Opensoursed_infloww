@@ -479,6 +479,21 @@ def case_overview_lists_each_sequence_and_tag_per_account():
         assert scripts[aid] == len(shown), (aid, scripts[aid], len(shown))
 
 
+def case_overview_on_a_cell_lists_only_its_placed_creators():
+    import cell_mode
+    d1, d2 = "1000011", "1000012"
+    real = cell_mode.owned_set
+    cell_mode.owned_set = lambda: frozenset({d1})
+    try:
+        r = OWNER_A.get("/admin/saved-replies/overview")
+    finally:
+        cell_mode.owned_set = real
+    assert r.status_code == 200, r.text
+    ov = r.json()
+    assert [a["id"] for a in ov["accounts"]] == [d1], ov["accounts"]
+    assert all(set(x["per_account"]) <= {d1} for x in ov["sequences"] + ov["tags"]), ov
+
+
 
 def _raw_sheet(cells: str) -> bytes:
     buf = io.BytesIO()

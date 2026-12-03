@@ -49,11 +49,15 @@ import type { PickedGif } from "./GifPicker";
 import type { PickedTemplate } from "./TemplatePicker";
 import type { TaggedCreatorChoice } from "./TagCreatorsPicker";
 
-export function quickScriptInsertReason({ vaultMedia, historyLoaded, sensitive }: {
+export const PLACEHOLDER_REASON = "Fill in the script placeholders";
+
+export function quickScriptInsertReason({ vaultMedia, historyLoaded, sensitive, placeholder }: {
   vaultMedia: boolean;
   historyLoaded: boolean;
   sensitive: boolean;
+  placeholder: boolean;
 }): string | null {
+  if (placeholder) return PLACEHOLDER_REASON;
   if (sensitive) return "Sensitive words";
   if (vaultMedia && !historyLoaded) return "Purchase history not loaded";
   return null;

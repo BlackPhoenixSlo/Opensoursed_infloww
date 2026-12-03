@@ -15,6 +15,7 @@ vi.mock("@/hooks/useAccounts", async (importOriginal) => {
 });
 
 import ReadyMadePanel from "@/components/automations/ReadyMadePanel";
+import { resetCellFlagForTests } from "@/lib/cellFlag";
 import { relay } from "@/lib/relay";
 import { renderWithProviders } from "@/test-utils";
 
@@ -79,6 +80,25 @@ describe("Auto Post (ReadyMadePanel only=auto_posts)", () => {
     const name = await within(table).findByText("Morning feed");
     expect(name).toHaveAttribute("title", "Morning feed");
     expect(name.closest("td")).toHaveClass("sm:w-full", "sm:max-w-0");
+  });
+
+  it.each([false, true])("filters previous runs before the limit (Cells: %s)", async (cells) => {
+    const meta = document.createElement("meta");
+    meta.name = "oi-cells";
+    if (cells) document.head.append(meta);
+    resetCellFlagForTests();
+    try {
+      renderWithProviders(<ReadyMadePanel only="auto_posts" />);
+      await waitFor(() => expect(get).toHaveBeenCalledWith(
+        "/admin/stats/automation-runs?limit=200&account_id=acc-a&kind=auto_posts",
+        expect.objectContaining({ accountId: "acc-a" }),
+      ));
+      fireEvent.click(await screen.findByRole("button", { name: "Previous runs of Morning feed" }));
+      expect(await screen.findByText(/post #4242/)).toBeTruthy();
+    } finally {
+      meta.remove();
+      resetCellFlagForTests();
+    }
   });
 
   it("opens previous runs from the Name cell's chevron", async () => {

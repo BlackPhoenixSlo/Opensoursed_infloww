@@ -357,6 +357,18 @@ def _pacing(g: _Gate) -> bool:
     return g.closed or g.gap is not None
 
 
+def cooling(account_id: Any, clock: Callable[[], float] = time.monotonic) -> bool:
+    with _gates_lock:
+        g = _gates.get(str(account_id))
+        if g is None:
+            return False
+        now = clock()
+        _step(g, now)
+        if g.closed and not g.probing and now >= g.cool_until:
+            return False
+        return _pacing(g)
+
+
 def _reads_full(g: _Gate, prio: int, now: float) -> bool:
     _step(g, now)
     return _pacing(g) and sum(

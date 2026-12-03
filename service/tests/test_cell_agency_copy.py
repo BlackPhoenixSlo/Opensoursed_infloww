@@ -362,12 +362,17 @@ async def case_changed_grant_section_clears_caches() -> None:
         db.execute("INSERT INTO push_subscriptions (id, endpoint, p256dh, auth, principal_kind, principal_id,"
                    " issued_ms, types, platforms, created_at, updated_at) VALUES ('p1',"
                    " 'https://fcm.googleapis.com/x', 'k', 'a', 'user', 'u1', 1, '[]', '{}', '2026', '2026')")
+        db.execute("INSERT INTO push_subscriptions (id, endpoint, p256dh, auth, principal_kind, principal_id,"
+                   " issued_ms, types, platforms, created_at, updated_at) VALUES ('n1',"
+                   " 'native:apns:com.inflowwww.app:" + "ab" * 32 + "', '', '', 'user', 'u1', 1, '[]', '{}',"
+                   " '2026', '2026')")
     gen = chatter_identity_cache.generation()
     res = ac.apply(cell, _doc(ctl))
     ac._notify_apply(cell, set(res["tables"]), set(res.get("revoked", ())))
     await ac._reload_runtime(cell, set(res["tables"]))
     assert chatter_identity_cache.generation() > gen, "grant change did not drop the identity cache"
     assert "p1" in push_send._subs, "copied push subscription not loaded"
+    assert "n1" in push_send._subs, "copied native subscription not loaded"
     with contextlib.closing(_db(ctl)) as db:
         db.execute("DELETE FROM push_subscriptions")
         db.execute("UPDATE employees SET display_name = 'Z'")
@@ -375,7 +380,7 @@ async def case_changed_grant_section_clears_caches() -> None:
     res = ac.apply(cell, _doc(ctl, ac.meta_at(cell)["section_sha"]))
     ac._notify_apply(cell, set(res["tables"]), set(res.get("revoked", ())))
     await ac._reload_runtime(cell, set(res["tables"]))
-    assert "p1" not in push_send._subs
+    assert "p1" not in push_send._subs and "n1" not in push_send._subs
     assert chatter_identity_cache.generation() > gen
 
 

@@ -13,7 +13,7 @@ import { Skeleton, TableSkeleton } from "@/components/ui/Skeleton";
 import { referralsGap, referralsShown, useReferralRevenue } from "@/hooks/useReferrals";
 import IngestHealthBanner from "@/components/stats/IngestHealthBanner";
 import PerModelKpiGrid from "@/components/stats/PerModelKpiGrid";
-import { usePerModel } from "@/hooks/useStats";
+import { usePerModel, useStatsRefresh } from "@/hooks/useStats";
 import { useTabParam } from "@/hooks/useTabParam";
 import { useAppliedSettings } from "@/lib/appliedSettings";
 import { cellMode } from "@/lib/cellFlag";
@@ -25,6 +25,7 @@ import { priorRange, toLocalIso } from "@/lib/dateRange";
 import { EXTRA_LABEL, EXTRAS_OVERFLOW_LABEL } from "@/lib/openinflowwwwExtras";
 import { relay, type RelayContext } from "@/lib/relay";
 import { type Section, exportSections } from "@/lib/reportExport";
+import { noticeOnFailure } from "@/lib/saveFile";
 import { utcOffsetLabel } from "@/lib/utcOffset";
 import { cn } from "@/lib/utils";
 
@@ -161,14 +162,7 @@ function CreatorReportsCard({ range, frame }: { range: CreatorRange; frame: Fram
   const reset = () => dispatch({ type: "reset" });
 
   const qc = useQueryClient();
-  const [fetching, setFetching] = useState(false);
-  const refresh = () => {
-    setFetching(true);
-    void Promise.allSettled([
-      qc.invalidateQueries({ queryKey: ["stats"] }),
-      qc.invalidateQueries({ queryKey: ["competitor"] }),
-    ]).finally(() => setFetching(false));
-  };
+  const { refresh, busy: fetching } = useStatsRefresh("competitor");
   const zone = reportTz ?? Intl.DateTimeFormat().resolvedOptions().timeZone;
 
   const dayDates = useMemo(() => daysFrom(from, to), [from, to]);
@@ -320,8 +314,8 @@ function CreatorReportsCard({ range, frame }: { range: CreatorRange; frame: Fram
       ? forGrowth(sumKinds([...perfPriorQueries, { data: perfRefPriorRev.kind }], money), perfGrowth) : null),
     [perfPriorQueries, perfRefPriorRev, money, perfGrowth],
   );
-  const exportPerf = () => void exportSections(`creator-performance_${from ?? ""}_${to ?? ""}`, "Creator performance",
-    [{ title: "Total", rows: creatorRows(orderedCols, perfList, colCtx) }], "csv");
+  const exportPerf = () => noticeOnFailure(exportSections(`creator-performance_${from ?? ""}_${to ?? ""}`, "Creator performance",
+    [{ title: "Total", rows: creatorRows(orderedCols, perfList, colCtx) }], "csv"));
   const exportAllowed = useActionAllowed("export");
   const canManageReportData = useActionAllowed("manage-report-data");
   const buildExport = async (c: ExportChoice): Promise<Section[]> => {

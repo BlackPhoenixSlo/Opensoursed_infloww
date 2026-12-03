@@ -13,9 +13,20 @@ export interface SendPerf {
   postAt: number | null;
 }
 
+function bestEffort(emit: () => void): void {
+  try {
+    emit();
+  } catch {
+    return;
+  }
+}
+
 export function startSendPerf(accountId: string, hasMedia: boolean, retry = false): SendPerf {
-  const p: SendPerf = { opId: perfOpId(SEND_KIND), accountId, hasMedia, startedAt: Date.now(), postAt: null };
-  perfLog(p.opId, SEND_KIND, "requested", { accountId, hasMedia, retry });
+  const p: SendPerf = { opId: "", accountId, hasMedia, startedAt: Date.now(), postAt: null };
+  bestEffort(() => {
+    p.opId = perfOpId(SEND_KIND);
+    perfLog(p.opId, SEND_KIND, "requested", { accountId, hasMedia, retry });
+  });
   return p;
 }
 
@@ -35,11 +46,11 @@ function timings(p: SendPerf): Record<string, unknown> {
 }
 
 export function sendPerfDelivered(p: SendPerf): void {
-  perfDelivered(p.opId, SEND_KIND, timings(p));
+  bestEffort(() => perfDelivered(p.opId, SEND_KIND, timings(p)));
 }
 
 export function sendPerfFailed(p: SendPerf, outcome: SendPerfOutcome, status?: number): void {
-  perfError(p.opId, SEND_KIND, { ...timings(p), outcome, ...(status != null ? { status } : {}) });
+  bestEffort(() => perfError(p.opId, SEND_KIND, { ...timings(p), outcome, ...(status != null ? { status } : {}) }));
 }
 
 export function classifySendError(err: unknown, gatewayDown: boolean): { outcome: SendPerfOutcome; status?: number } {

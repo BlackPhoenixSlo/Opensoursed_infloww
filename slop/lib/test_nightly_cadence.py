@@ -128,6 +128,33 @@ def test_prev_all_rows_reach_back_without_volume_and_stop_at_lookback(tmp_path, 
     assert [r["scenario"] for r in rows] == ["b", "n"] and nt.changes(now, rows)["newly_red"] == ["all a"]
 
 
+def test_prev_map_night_backfills_wall_cut_rows(tmp_path, monkeypatch):
+    monkeypatch.setattr(nt, "EVIDENCE", tmp_path)
+    _prev_night(tmp_path, "20261101T0100Z", [R("map", "a", "FAIL")], ("map",), map_night=True)
+    _prev_night(tmp_path, "20261104T0100Z", [nt.cut_row("map", "a")], ("map",), map_night=True)
+    _prev_night(tmp_path, "20261105T0100Z", [R("map", "a", "OK")], ("map",))
+    out = tmp_path / "20261107T0100Z-nightly-ab"
+
+    name, rows = nt._prev(out, False, ["map"], map_night=True)
+    assert name == "20261104T0100Z-nightly-ab"
+    assert nt.changes([R("map", "a", "FAIL")], rows)["newly_red"] == []
+    monkeypatch.setattr(nt, "PREV_LOOKBACK", 1)
+    assert nt._prev(out, False, ["map"], map_night=True) == (name, [])
+
+
+def test_prev_capped_run_compares_volume_against_map_night(tmp_path, monkeypatch):
+    monkeypatch.setattr(nt, "EVIDENCE", tmp_path)
+    phases = ("volume", "map")
+    _prev_night(tmp_path, "20261101T0100Z", [R("map", "m", "OK")], phases)
+    _prev_night(tmp_path, "20261104T0100Z", [R("volume", "v", "FAIL"), R("map", "m", "FAIL")],
+                phases, map_night=True)
+
+    name, rows = nt._prev(tmp_path / "20261105T0100Z-nightly-ab", False, list(phases))
+    assert nt.changes([R("volume", "v", "OK"), R("map", "m", "OK")], rows)["newly_green"] == ["volume v"]
+    assert name == "20261104T0100Z-nightly-ab"
+    assert [r["verdict"] for r in rows if r["phase"] == "map"] == ["OK"]
+
+
 def test_smoke_prev_keeps_the_head_rules(tmp_path, monkeypatch):
     monkeypatch.setattr(nt, "EVIDENCE", tmp_path)
     _prev_night(tmp_path, "20261101T0100Z", [R("all", "a", "FAIL"), R("all", "b", "FAIL")], ("all", "map"), smoke=True)
@@ -277,7 +304,7 @@ def test_build_plan_runs_overdue_first_and_states_cadence(picked, fallback, want
              ("2026-11-01-notifications-feed-volume", "OK")]
     history = _hist(fresh, *[[]] * 5, [("c-vol", "OK")])
     prev = {"name": history[0][0], "sha": "s", "rows": history[0][1] + [_row("all", "d-new", "SKIP", cut=nt.CUT_NOT_RUN)]}
-    plan, _why, notes = nt.build_plan(paths, DOC, ["all"], False, {"x": 3}, prev=prev, picked=picked,
+    plan, _why, notes = nt.build_plan(paths, DOC, ["all"], False, {"x": 3}, day=0, prev=prev, picked=picked,
                                       fallback=fallback, history=history)
     assert plan["all"] == want_all
     assert notes["line"].endswith(f"; {CAD} while each "
@@ -287,7 +314,7 @@ def test_build_plan_runs_overdue_first_and_states_cadence(picked, fallback, want
     txt = nr._plan_text("S", "abc", False, plan, "r", notes)
     assert "  c-vol small, UI on  <- overdue" in txt and "unmapped; overdue\n" in txt.split("  d-new small, UI on  <- ")[1]
     placeholder = {"scenarios": {**DOC["scenarios"], "c-vol": {"scale": "small"}}}
-    smoke, _w, smoke_notes = nt.build_plan(paths, placeholder, ["all", "map"], True, {"x": 3}, prev=prev,
+    smoke, _w, smoke_notes = nt.build_plan(paths, placeholder, ["all", "map"], True, {"x": 3}, day=0, prev=prev,
                                            history=history)
     assert smoke == {"map": ["c-vol", "d-new"], "all": ["2026-11-03-os-ping-push"]} and smoke_notes["line"] == "smoke set"
 
@@ -296,7 +323,7 @@ def test_map_digest_counts_sha_less_entries_as_unmapped_left(tmp_path, monkeypat
     night, _ = _map_night(tmp_path, monkeypatch)
     after = iter([{"scenarios": {}}, {"scenarios": {"a": {"sha": "new"}, "c": {"scale": "small"}}}])
     monkeypatch.setattr(nt.covmap, "load_map", lambda: next(after))
-    _rows, result = nt._map_phase(night, ["a"], "refresh", ["a", "b", "c"])
+    _rows, result = nt._map_phase(night, ["a"], ["a", "b", "c"], budget=nt.MAP_BUDGET_S)
     assert result["unmapped_left"] == ["b", "c"]
 
 
@@ -357,11 +384,12 @@ def test_build_plan_map_night_maps_every_scenario_and_rests_all(map_night, phase
     monkeypatch.setattr(nt.covmap, "is_volume", lambda p: p.stem in
                         {"b-vol", "c-vol", "2026-11-03-os-ping-push", "2026-11-01-notifications-feed-volume"})
     paths = {n: nt.SLOP / "scenarios" / f"{n}.py" for n in NAMES}
-    plan, why, notes = nt.build_plan(paths, MIXED, phases, False, {"x": 3, "y": 300}, tried={"a-ui": 0, "b-vol": 0},
-                                     map_night=map_night, history=[])
+    plan, why, notes = nt.build_plan(paths, MIXED, phases, False, {"x": 3, "y": 300},
+                                     day=0 if map_night else 4, tried={"a-ui": 0, "b-vol": 0}, history=[])
     assert plan == want and list(plan) == list(want)
     assert why.startswith("map night") == map_night == bool(notes.get("map_night"))
     if map_night:
+        assert notes["forced"] == MAP_NIGHT_ORDER[:3]
         assert why == ("map night (every 3 nights): all 6 scenarios under --map, the 3 unmapped + stale first,"
                        " no map budget; all phase rests")
         txt = nr._plan_text("S", "abc", False, plan, why, notes)
@@ -411,31 +439,33 @@ def test_plan_map_night_needs_the_all_phase(phases, map_night, monkeypatch):
 
 def test_map_night_map_phase_has_no_budget(tmp_path, monkeypatch):
     night, started = _map_night(tmp_path, monkeypatch, step=nt.MAP_BUDGET_S)
-    rows, _ = nt._map_phase(night, ["a", "b", "c"], "map night", ["a", "b", "c"], budget=None)
+    rows, _ = nt._map_phase(night, ["a", "b", "c"], ["a", "b", "c"], budget=None)
     assert started == ["a", "b", "c"] and [r.get("cut") for r in rows] == [None, None, None]
 
 
-@pytest.mark.parametrize("map_verdicts,want,word", [
-    (["OK", "RED (coverage)"], 0, "OK"),
-    (["FAIL", "OK"], 1, "RED"),
-    (["OK", "SKIP"], 0, "OK"),
-    (["SKIP", "SKIP"], 0, "OK"),
+@pytest.mark.parametrize("due,map_verdicts,want,word", [
+    (1, ["OK", "RED (coverage)"], 0, "OK"),
+    (1, ["FAIL", "OK"], 1, "RED"),
+    (1, ["OK", "SKIP"], 0, "OK"),
+    (1, ["SKIP", "OK"], 3, "INCOMPLETE"),
+    (1, ["SKIP", "SKIP"], 3, "INCOMPLETE"),
+    (0, ["SKIP", "SKIP"], 3, "INCOMPLETE"),
 ])
-def test_sweep_map_night_exits_on_map_verdicts(map_verdicts, want, word, tmp_path, monkeypatch):
+def test_sweep_map_night_exits_on_map_verdicts(due, map_verdicts, want, word, tmp_path, monkeypatch):
     _local_sweep(monkeypatch, tmp_path)
     (tmp_path / "plan.txt").write_text("plan\n")
     night = nt.Night(tmp_path, tee=False)
     monkeypatch.setattr(night, "run", lambda phase, name: nt.row_of(phase, name, None, 1, 0))
     budgets = []
 
-    def map_phase(night, names, why, all_names, budget):
+    def map_phase(night, names, all_names, budget):
         budgets.append(budget)
         rows = [nt.cut_row("map", n) if v == "SKIP" else {**nt.row_of("map", n, None, 1, 0), "verdict": v}
                 for n, v in zip(names, map_verdicts)]
-        return rows, {"rule": why, "mapped": names, "unmapped_left": [], "restored": "restored", "map_error": None}
+        return rows, {"mapped": names, "unmapped_left": [], "restored": "restored", "map_error": None}
     monkeypatch.setattr(nt, "_map_phase", map_phase)
-    why = nt.map_night_rule(2, 1)
-    notes = {**nr.plan_notes(why), "map_night": True}
+    why = nt.map_night_rule(2, due)
+    notes = {**nr.plan_notes(why, forced=["a"] if due else []), "map_night": True}
     code = nt.sweep(night, SimpleNamespace(smoke=False), {"volume": ["v"], "map": ["a", "b"]}, why, "stamp", "sha",
                     ["a", "b"], notes)
     s = json.loads((tmp_path / "summary.json").read_text())
@@ -446,3 +476,22 @@ def test_sweep_map_night_exits_on_map_verdicts(map_verdicts, want, word, tmp_pat
     cuts = map_verdicts.count("SKIP")
     assert (f"8 h limit: {cuts} map runs not run or stopped (unmapped / stale ones stay due" in md) == bool(cuts)
     assert "the next night runs them" not in md
+
+
+@pytest.mark.parametrize("map_night", [True, False])
+def test_sweep_reports_map_rule_when_app_deps_fail(map_night, tmp_path, monkeypatch):
+    _local_sweep(monkeypatch, tmp_path)
+    why = nt.map_night_rule(1, 1) if map_night else nt.map_rule({}, 1, 1)
+    notes = {**nr.plan_notes(why, forced=["a"]), "map_night": map_night}
+    plan = {"map": ["a"]}
+    (tmp_path / "plan.txt").write_text(nr._plan_text("S", "sha", False, plan, why, notes))
+    night = nt.Night(tmp_path, tee=False)
+    monkeypatch.setattr(nt, "app_deps_stale", lambda: "missing")
+    monkeypatch.setattr(night, "install_app_deps", lambda _stale: "install failed")
+
+    assert nt.sweep(night, SimpleNamespace(smoke=False), plan, why, "S", "sha", ["a"], notes) == 3
+    summary = json.loads((tmp_path / "summary.json").read_text())
+    md = (tmp_path / "summary.md").read_text()
+    assert summary["map_rule"] == why and "map" not in summary
+    assert summary["rows"][0]["cut"] == nt.CUT_APP_DEPS
+    assert f"- rule: {why}" in md and "entries refreshed:" not in md

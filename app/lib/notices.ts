@@ -10,7 +10,9 @@ export interface Notice {
 const listeners = new Set<(n: Notice) => void>();
 
 export function pushNotice(n: Notice): void {
-  for (const fn of listeners) fn(n);
+  for (const fn of listeners) {
+    try { fn(n); } catch (e) { console.error(e); }
+  }
 }
 
 export function onNotice(fn: (n: Notice) => void): () => void {

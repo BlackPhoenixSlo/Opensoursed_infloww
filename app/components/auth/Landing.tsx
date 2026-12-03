@@ -27,7 +27,8 @@ import { useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 
 import { useUser } from "@/contexts/UserContext";
-import { useInDesktopApp } from "@/hooks/useInDesktopApp";
+import { useHidesDesktopDownload } from "@/hooks/useHidesDesktopDownload";
+import { useInNativeShell } from "@/lib/nativeShell";
 import { SITE_URL } from "@/lib/site";
 import { errorCode, signIn, TwoFactorRequired, type TwoFactorChallenge } from "@/lib/twoFactor";
 import TwoFactorStep from "@/components/auth/TwoFactorStep";
@@ -44,10 +45,12 @@ export default function Landing({ next }: { next?: string } = {}) {
   const { register, clearUserLocally } = useUser();
   const router = useRouter();
   const sp = useSearchParams();
-  const inApp = useInDesktopApp();
+  const hidesDownload = useHidesDesktopDownload();
+  const inShell = useInNativeShell();
   const nextHref = pickNext(sp.get("next"), next);
 
-  const [mode, setMode] = useState<Mode>(sp.get("mode") === "register" ? "register" : "login");
+  const [chosenMode, setMode] = useState<Mode>(sp.get("mode") === "register" ? "register" : "login");
+  const mode: Mode = inShell ? "login" : chosenMode;
   const prefilled = sp.get("username") ?? "";
   const [username, setUsername] = useState(prefilled);
   const [password, setPassword] = useState("");
@@ -271,7 +274,7 @@ export default function Landing({ next }: { next?: string } = {}) {
 
   // The desktop app, on both layouts: a plain <a> (/download is a static file outside the router), left out inside
   // the app. The server renders as if in the app, so it appears after hydration on the web and never flashes there.
-  const download = !inApp && (
+  const download = !hidesDownload && (
     <p className="mt-2 text-sm text-pretty text-white/[0.62]">
       <a className={LINK} href={DESKTOP_URL}>Download the desktop app</a> for {DESKTOP_PLATFORMS}.
     </p>
@@ -350,12 +353,14 @@ export default function Landing({ next }: { next?: string } = {}) {
 
         <section aria-label="Sign in" className="w-full">
           {form}
-          <p className="mt-8 text-base text-white/85">
-            Don&apos;t have an account?{" "}
-            <button type="button" onClick={() => switchTo("register")} className={LINK}>
-              Sign up
-            </button>
-          </p>
+          {!inShell && (
+            <p className="mt-8 text-base text-white/85">
+              Don&apos;t have an account?{" "}
+              <button type="button" onClick={() => switchTo("register")} className={LINK}>
+                Sign up
+              </button>
+            </p>
+          )}
           <p className="mt-2 text-sm text-pretty text-white/[0.62]">
             Chatters sign in here too, with the username they picked when they opened their owner&apos;s invite.
           </p>

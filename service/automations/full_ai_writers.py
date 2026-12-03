@@ -70,7 +70,7 @@ from automations.full_ai_config import style_layers
 from automations.full_ai_mode import full
 from automations.full_ai_offer_details import OfferFacts
 from automations.full_ai_sell import Pick, Refusal, Teased, _buckets, _media_phrase, _money, kind_of
-from automations.names import resolve_fan_name
+from automations.names import durable_fan_name, resolve_fan_name
 from automations.welcome_chatter_for_info import (
     _ASK_PRIORITY, _BREATHER_VARIANTS, _HISTORY_TAIL, _REPLY_TEMPERATURE, _STYLE_VARIANTS,
     _good_examples, _load_persona, _questions_still_needed,
@@ -537,7 +537,7 @@ def _chat_user(f: SimpleNamespace, rows: list, spent: list, tips=()) -> str:
     facts = []
     name = resolve_fan_name(f)
     if name:
-        facts.append(f"name/nickname: {name.split('/')[0][:40]}")
+        facts.append(f"name/nickname: {name[:40]}")
     for label, attr in _FACT_LABELS:
         val = getattr(f, attr)
         if _filled(val):
@@ -564,11 +564,11 @@ def typo_rate(config: dict) -> float | None:
 
 
 def _his_first_name(f: SimpleNamespace, address: str) -> str:
-    return resolve_fan_name(f) or address or _voice.HER.fan_address
+    return resolve_fan_name(f) or address
 
 
-def _beat(route: str, heat: int, f: SimpleNamespace, item: Pick | None, test: bool = False,
-          address: str = "") -> str | None:
+def _beat(route: str, heat: int, f: SimpleNamespace, item: Pick | None, test: bool = False, *,
+          address: str) -> str | None:
     """The Route's beat in OLD-AIC-18's goal slot; None keeps the chat goal (`_need_block`).
     `item` is the Pick the prompt carries (`_carries_item`). A tease with one: OLD-CORE-24's head,
     the DRAFT tease goal line and the item line without terms. make_right with a Free item: the
@@ -855,6 +855,7 @@ def prompt(route: str, row: str, heat: int, facts, pick: Pick | Refusal | None, 
         elif fan_run:
             break
     f = _fan(facts.fan_info)
+    address = getattr(facts, "fan_address", "") or _voice.HER.fan_address
     test = full(getattr(facts, "mode", None))
     ride = route == "sell_now" and is_ride(pick) and not plain
     selling = route == "sell_now" and isinstance(pick, Pick) and not ride
@@ -862,7 +863,7 @@ def prompt(route: str, row: str, heat: int, facts, pick: Pick | Refusal | None, 
     details = row == "offer_details"
     if apart:
         if route == "make_right":
-            name = _his_first_name(f, getattr(facts, "fan_address", ""))
+            name = _his_first_name(f, address)
             need = (MAKE_RIGHT_HEAD + "".join(f"  - {x.replace('{name}', name)}\n" for x in APOLOGY_FRAMES)
                     + CAPTION_APART)
         else:
@@ -881,7 +882,7 @@ def prompt(route: str, row: str, heat: int, facts, pick: Pick | Refusal | None, 
         if scene:
             need = _scene_head(scene) + (f"\n{SEXT_HEAT.format(heat=heat)}" if route == "sext" else "")
         else:
-            beat = _beat(route, heat, f, item, test, getattr(facts, "fan_address", ""))
+            beat = _beat(route, heat, f, item, test, address=address)
             ask = Need(beat) if beat else _need_block(facts, "?" in " ".join(fan_run), rng, lead)
             if not item:
                 ask = _dare_beat(route, ask, his_photo(rows), bool(getattr(facts, "dared", False)),
@@ -901,9 +902,9 @@ def prompt(route: str, row: str, heat: int, facts, pick: Pick | Refusal | None, 
             offers = SELL_OFF_SCENE if scene else SELL_OFF_LINE
     if broke and route not in ("make_right", "ai_dare"):   # an apology / the dare stay as they are
         need = need.rstrip("\n") + "\n" + BROKE_JOKE
-    durable = _filled(f.real_name) or _filled(f.custom_nickname) or _filled(f.nickname_for_bot)
-    name = resolve_fan_name(f)
-    call_him = CALL_HIM.format(name=name.split("/")[0][:40]) if durable and name else ""
+    name = durable_fan_name(f)
+    durable = bool(name)
+    call_him = CALL_HIM.format(name=name[:40]) if name else ""
     good = (_good_examples(f, set(_ALL_ASKED), durable) if details    # riffs only, no asks
             else lead_examples(f, durable) if lead else _good_examples(f, set(), durable))
     system = _chat_system(persona, need, call_him, style, good, lead=lead,

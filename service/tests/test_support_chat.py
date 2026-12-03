@@ -784,6 +784,54 @@ def case_db_budget_refuses_new_photos():
         assert r.status_code == 507 and "full" in r.json()["detail"], r.text
 
 
+def case_everyone_thread_reaches_every_user_including_new_ones():
+    owner = _hub_owner()
+    c = _hub_client()
+    fresh = {"instance": "AE", "user_key": f"fresh:{uuid.uuid4().hex}"}
+    elsewhere = {"instance": "Twin", "user_key": f"fresh:{uuid.uuid4().hex}"}
+    assert c.post("/support/api/instance/messages", headers=INST, json={
+        **elsewhere, "name": "twin_user", "text": "hi"}).status_code == 200
+    rows = owner.get("/support/api/threads").json()["threads"]
+    keys = [(t["instance"], t["user_key"]) for t in rows]
+    pinned = keys[:sum(k[1] == "*" for k in keys)]
+    assert pinned[0] == ("*", "*") and {("AE", "*"), ("Twin", "*")} <= set(pinned), keys
+    assert all(k[1] == "*" for k in pinned), keys
+    assert all(t["user_key"] == "*" or t["name"] for t in rows), rows
+    every = rows[0]["id"]
+    ae_only = next(t["id"] for t in rows if (t["instance"], t["user_key"]) == ("AE", "*"))
+    hi = owner.post(f"/support/api/threads/{every}/reply", json={"text": "thanks for trusting my crm 🫶"}).json()
+    hi_id = hi["messages"][-1]["id"]
+    owner.post(f"/support/api/threads/{ae_only}/reply/upload", data={"text": "AE only"}, files=_files(_jpeg()))
+
+    def view(who):
+        return [m["text"] for m in c.get("/support/api/instance/thread", headers=INST, params=who).json()["messages"]]
+
+    assert view(fresh) == ["thanks for trusting my crm 🫶", "AE only"]
+    assert view(elsewhere) == ["hi", "thanks for trusting my crm 🫶"]
+    assert c.get("/support/api/instance/unread", headers=INST, params=fresh).json() == {"unread": 2}
+    assert c.get("/support/api/instance/unread", headers=INST, params=elsewhere).json() == {"unread": 1}
+    support_api._unread.clear()
+    msgs = CHATTER.get("/admin/support/thread").json()["messages"]
+    assert [m["text"] for m in msgs[-2:]] == ["thanks for trusting my crm 🫶", "AE only"] and msgs[-1]["from"] == "support"
+    pid = msgs[-1]["photos"][0]["id"]
+    assert CHATTER.get(f"/admin/support/photos/{pid}").status_code == 200
+    assert c.get(f"/support/api/instance/photos/{pid}", headers=INST, params=elsewhere).status_code == 404
+    opened = owner.get(f"/support/api/threads/{_thread_of(owner, 'chatter_a')['id']}").json()
+    assert opened["messages"][-1]["text"] == "AE only"
+
+    assert c.post("/support/api/instance/read", headers=INST, json={**fresh, "up_to": hi_id}).status_code == 200
+    assert c.get("/support/api/instance/unread", headers=INST, params=fresh).json() == {"unread": 1}
+    assert c.post("/support/api/instance/read", headers=INST, json=fresh).status_code == 200
+    assert c.get("/support/api/instance/unread", headers=INST, params=fresh).json() == {"unread": 0}
+    assert not any(t["user_key"] == fresh["user_key"] for t in owner.get("/support/api/threads").json()["threads"])
+
+    bad = {"instance": "AE", "user_key": "*"}
+    assert c.post("/support/api/instance/messages", headers=INST, json={**bad, "text": "x"}).status_code == 400
+    assert c.post("/support/api/instance/read", headers=INST, json=bad).status_code == 400
+    body, _, _ = support_hub._digest_input()
+    assert "Everyone" not in body
+
+
 def case_support_traffic_not_audited():
     async def rows():
         async with get_session() as s:

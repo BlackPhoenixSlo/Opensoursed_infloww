@@ -104,6 +104,7 @@ export function BubbleActions({
       className={cn(
         "flex items-center self-center shrink-0",
         incoming ? MP.messageList.actionsIn : MP.messageList.actionsOut, className,
+        menuOpen && "md:shrink md:min-w-0",
         panel ? "md:opacity-100" : "md:opacity-0 md:group-hover:opacity-100 md:group-focus-within:opacity-100",
       )}
     >
@@ -139,7 +140,7 @@ export function BubbleActions({
         <>
           {translate}
           {hasMenu && (
-            <div ref={menuRef} className="relative">
+            <div ref={menuRef} className="md:flex md:min-w-0 md:items-center md:gap-1.5">
               <button
                 type="button"
                 onClick={() => setPanel((v) => (v ? null : "menu"))}

@@ -87,6 +87,25 @@ def case_the_open_reads_are_the_routes_bodies_in_one_call():
     assert got["thumbs"] == [] and isinstance(got["asOf"], int), got
 
 
+def case_bundled_attribution_error_records_its_standalone_path():
+    from unittest.mock import patch
+
+    from sqlalchemy import select
+    from db.engine import get_session
+    from db.models import AppError
+
+    with patch.object(chat_screen_api.messages, "list_message_attribution", side_effect=RuntimeError("attribution check")):
+        r = _chat(OWNER_A)
+    assert r.status_code == 200, r.text
+    assert {e["read"]: e["status"] for e in _flat(r.json())["errors"]} == {"attribution": 500}
+
+    async def urls():
+        async with get_session() as s:
+            return (await s.scalars(select(AppError.url).where(AppError.message == "attribution check"))).all()
+
+    assert asyncio.run(urls()) == [f"http://testserver/admin/messages/{A1}/{FAN}/attribution"]
+
+
 def case_lacks_names_the_lists_read_else_none():
     got = _flat(_chat(OWNER_A).json())
     assert "savedReplies" not in got and "sensitiveWords" not in got, sorted(got)
@@ -155,6 +174,53 @@ def case_another_agencys_creator_is_403_before_any_read():
     r = OWNER_A.get("/admin/screens/chat", params={"account": B1, "fan": FAN})
     assert r.status_code == 403, (r.status_code, r.text)
     assert OWNER_A.get(f"/admin/fans/{B1}/{FAN}").status_code == 403
+
+
+def case_attribution_uses_the_allowed_holder_for_a_restricted_chatter():
+    from datetime import datetime
+    from db.engine import get_session
+    from db.models import ChatterAccountAccess, Employee, MassRun, Message, UserAccount
+
+    owners = ("agency_a_owner", "agency_b_owner")
+    for owner in owners:
+        client = _one_loop(fx.login_owner(owner))
+        response = client.put("/admin/settings/roles", json={"enforce": False})
+        assert response.status_code == 200, response.text
+    blocked, allowed = sorted(IDS[owner] for owner in owners)
+    shared = A1 if blocked == IDS["agency_a_owner"] else B1
+    other = B1 if shared == A1 else A1
+    fan = FAN + 50
+
+    async def seed():
+        async with get_session() as s:
+            s.add_all([
+                UserAccount(user_id=allowed, account_id=shared),
+                UserAccount(user_id=blocked, account_id=other),
+                ChatterAccountAccess(chatter_id=IDS["chatter_ab"], user_id=blocked, account_id=other),
+            ])
+            employee = Employee(user_id=allowed, display_name="Allowed agency sender")
+            outsider = Employee(user_id=blocked, display_name="Other agency sender", color="#123456")
+            s.add_all([employee, outsider])
+            await s.flush()
+            run = MassRun(account_id=shared, started_by_employee_id=employee.id, started_at=datetime.utcnow())
+            s.add(run)
+            await s.flush()
+            s.add(Message(account_id=shared, fan_id=fan, message_id=1, direction="out", body="hi",
+                          mass_run_id=run.id, created_at=datetime.utcnow()))
+            for mid, sender in [(2, outsider), (3, employee)]:
+                s.add(Message(account_id=shared, fan_id=fan, message_id=mid, direction="out", body="hi",
+                              sent_by_employee_id=sender.id, automation_kind="send_mass_message",
+                              created_at=datetime.utcnow()))
+
+    asyncio.run(seed())
+    chatter = _one_loop(fx.login_chatter("chatter_ab"))
+    status, body = _get(chatter, f"/admin/messages/{shared}/{fan}/attribution")
+    assert status == 200 and body["by_msg_id"]["1"]["display_name"] == "Allowed agency sender", body
+    hidden = body["by_msg_id"]["2"]
+    assert all(hidden[key] is None for key in ("employee_id", "display_name", "color")), hidden
+    assert hidden["automation_kind"] == "send_mass_message", hidden
+    visible = body["by_msg_id"]["3"]
+    assert visible["employee_id"] is not None and visible["display_name"] == "Allowed agency sender", visible
 
 
 def case_thumbs_fresh_photos_newest_first_at_most_six():

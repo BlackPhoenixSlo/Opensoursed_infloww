@@ -718,7 +718,23 @@ class GrantAccountBody(BaseModel):
 
 
 class RevokeAccountBody(BaseModel):
-    admin_password: str = Field(..., min_length=1, max_length=512)
+    admin_password: str | None = Field(None, min_length=1, max_length=512)
+    only_if_shared: bool = False
+
+
+def _is_self_revoke(user_id: str) -> bool:
+    from chatters import get_request_chatter
+    me = _request_user.get()
+    return (_request_token.get() is None and get_request_chatter() is None
+            and me is not None and me.id == user_id)
+
+
+def self_revoke_surface(method: str, path: str) -> bool:
+    if method != "DELETE":
+        return False
+    parts = path.split("/")
+    return (len(parts) == 6 and parts[1:3] == ["admin", "users"] and parts[4] == "accounts"
+            and _is_self_revoke(parts[3]))
 
 
 class GrantedAccount(BaseModel):
@@ -794,29 +810,52 @@ async def admin_grant_user_account(
     return {"ok": True, "user_id": user_id, "account_id": body.account_id}
 
 
+async def _refuse_last_owner(s, user_id: str, account_id: str) -> None:
+    other = (await s.execute(
+        select(UserAccount.user_id)
+        .join(User, User.id == UserAccount.user_id)
+        .where(UserAccount.account_id == account_id,
+               UserAccount.user_id != user_id, User.is_admin.is_(False))
+        .limit(1)
+    )).first()
+    if other is None:
+        raise cell_mode.refusal(409, "last_owner", message="This Agency is the last owner")
+
+
 @admin_router.delete("/{user_id}/accounts/{account_id}")
 async def admin_revoke_user_account(
     user_id: str, account_id: str, body: RevokeAccountBody = Body(...),
 ) -> dict:
-    _assert_admin_password(body.admin_password)
-    import leak_tracker  # lazy: both import this module
+    self_revoke = body.only_if_shared and _is_self_revoke(user_id)
+    if body.admin_password is not None or not self_revoke:
+        _assert_admin_password(body.admin_password or "")
+    import leak_tracker
     import notifications_api
-    async with leak_tracker.removing_watches(account_id, user_id):
-        # Both drops run before the link goes; each is safe to retry after a 500.
-        await notifications_api.drop_pinned(account_id, [user_id])
-        async with get_session() as s:
+    from db import account_purge
+
+    async def clean_up() -> None:
+        async with leak_tracker.removing_watches(account_id, user_id):
+            await notifications_api.drop_pinned(account_id, [user_id])
+
+    # Shared revoke cleans up only after the last-owner check commits; a plain revoke cleans up first so a
+    # failed cleanup leaves the grant in place and the retry finds it.
+    if not body.only_if_shared:
+        await clean_up()
+    async with account_purge.account_write_lock:
+        async with immediate_session() as s:
             result = await s.execute(
-                delete(UserAccount).where(
-                    UserAccount.user_id == user_id,
-                    UserAccount.account_id == account_id,
-                )
+                delete(UserAccount).where(UserAccount.user_id == user_id, UserAccount.account_id == account_id)
             )
-            if (result.rowcount or 0) == 0:
+            if result.rowcount:
+                if body.only_if_shared:
+                    await _refuse_last_owner(s, user_id, account_id)
+                events.on_commit(s, "assignment_changed", agency=user_id)
+            elif not self_revoke:
                 raise HTTPException(
-                    status_code=404,
-                    detail=f"user {user_id!r} does not hold account {account_id!r}",
+                    status_code=404, detail=f"user {user_id!r} does not hold account {account_id!r}"
                 )
-            events.on_commit(s, "assignment_changed", agency=user_id)
+    if body.only_if_shared:
+        await clean_up()
     await split_inbox.owner_link_changed(account_id)
     return {"ok": True, "user_id": user_id, "account_id": account_id}
 

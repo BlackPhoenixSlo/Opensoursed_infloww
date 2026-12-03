@@ -3,60 +3,55 @@ import { useSyncExternalStore } from "react";
 import { relayOffset } from "@/lib/ageClock";
 import { useRelayUpdating } from "@/lib/relayUpdating";
 
-export const DONE_TOAST_MS = 8_000;
-export const LINGER_MS = 600_000;
 export const BUILD_ID_PATH = "/api/build-id";
+const BUILD_POLL_MS = 15_000;
 
 export type DeployNotice =
-  | { phase: "idle" }
-  | { phase: "pre"; until: number; total: number; open: boolean }
-  | { phase: "down" }
-  | { phase: "done"; reload: boolean };
+  | { phase: "idle"; until?: number }
+  | { phase: "pre"; until: number; expires: number; total: number; open: boolean; countingDown: boolean }
+  | { phase: "done"; until: number };
 
 export type DeployNoticeAction =
-  | { type: "announce"; until: number; total: number; now: number }
+  | { type: "announce"; until: number; expires: number; total: number; now: number }
   | { type: "ok" }
-  | { type: "expire" }
-  | { type: "down" }
-  | { type: "back"; buildChanged: boolean }
+  | { type: "deadline"; until: number }
+  | { type: "expire" | "buildChanged"; until: number }
   | { type: "close" };
 
 export const NOTICE_IDLE: DeployNotice = { phase: "idle" };
-const DOWN: DeployNotice = { phase: "down" };
 
 export function deployNoticeReducer(s: DeployNotice, a: DeployNoticeAction): DeployNotice {
   switch (a.type) {
     case "announce":
-      if (s.phase === "down" || a.until <= a.now) return s;
-      if (s.phase === "pre" && s.until === a.until) return s;
-      return { phase: "pre", until: a.until, total: a.total, open: s.phase === "pre" ? s.open : true };
+      if (a.expires <= a.now || a.until === s.until) return s;
+      return {
+        phase: "pre", until: a.until, expires: a.expires, total: a.total,
+        countingDown: a.until > a.now,
+        open: a.until > a.now && (s.phase !== "pre" || s.open),
+      };
     case "ok":
       return s.phase === "pre" && s.open ? { ...s, open: false } : s;
+    case "deadline":
+      return s.phase === "pre" && s.until === a.until && s.countingDown
+        ? { ...s, open: false, countingDown: false } : s;
     case "expire":
-      return s.phase === "pre" ? NOTICE_IDLE : s;
-    case "down":
-      return s.phase === "down" ? s : DOWN;
-    case "back":
-      return s.phase === "down" ? { phase: "done", reload: a.buildChanged } : s;
+      return s.phase === "pre" && s.until === a.until ? { phase: "idle", until: s.until } : s;
+    case "buildChanged":
+      return s.phase === "pre" && s.until === a.until ? { phase: "done", until: s.until } : s;
     case "close":
-      return s.phase === "done" ? NOTICE_IDLE : s;
+      return s.phase === "done" ? { phase: "idle", until: s.until } : s;
   }
 }
 
-export type Link = { updating: boolean; live: boolean; wasLive: boolean };
-
-export function linkStep(s: DeployNotice, l: Link): "down" | "back" | null {
-  if (s.phase === "down") return !l.updating && (l.live || !l.wasLive) ? "back" : null;
-  if (l.updating) return "down";
-  return s.phase === "pre" && l.wasLive && !l.live ? "down" : null;
-}
-
 export function fromFrame(e: unknown, now = Date.now(), offset = relayOffset()): DeployNoticeAction | null {
-  const body = (e as { deploy_notice?: { deadline_ts?: unknown; set_at?: unknown } } | null)?.deploy_notice;
-  const deadline = Number(body?.deadline_ts);
-  const setAt = Number(body?.set_at);
-  if (!Number.isFinite(deadline) || !Number.isFinite(setAt)) return null;
-  return { type: "announce", until: deadline * 1000 + offset, total: Math.max(0, deadline - setAt) * 1000, now };
+  const body = (e as { deploy_notice?: { deadline_ts?: unknown; set_at?: unknown; linger_s?: unknown } } | null)?.deploy_notice;
+  const deadline = body?.deadline_ts;
+  const setAt = body?.set_at;
+  const linger = body?.linger_s ?? 0;
+  if (typeof deadline !== "number" || typeof setAt !== "number" || typeof linger !== "number" ||
+      ![deadline, setAt, linger].every(Number.isFinite) || linger < 0) return null;
+  const until = deadline * 1000 + offset;
+  return { type: "announce", until, expires: until + linger * 1000, total: Math.max(0, deadline - setAt) * 1000, now };
 }
 
 export function fmtCountdown(ms: number): string {
@@ -69,12 +64,26 @@ export async function buildChanged(fetchFn: typeof fetch = fetch): Promise<boole
   if (!mine) return false;
   try {
     const r = await fetchFn(BUILD_ID_PATH, { cache: "no-store", signal: AbortSignal.timeout(4_000) });
-    if (!r.ok) return true;
+    if (!r.ok) return false;
     const id = (await r.json() as { id?: unknown }).id;
-    return typeof id === "string" && id !== "" && id !== mine;
+    return typeof id === "string" && id.trim() !== "" && id !== mine;
   } catch {
-    return true;
+    return false;
   }
+}
+
+export function pollDeployBuild(until: number, expires: number, dispatch = dispatchDeployNotice): () => void {
+  let stopped = false;
+  let timer: ReturnType<typeof setTimeout>;
+  const poll = async () => {
+    if (Date.now() >= expires) return;
+    const changed = await buildChanged();
+    if (stopped || Date.now() >= expires) return;
+    if (changed) dispatch({ type: "buildChanged", until });
+    else if (Date.now() + BUILD_POLL_MS < expires) timer = setTimeout(poll, BUILD_POLL_MS);
+  };
+  timer = setTimeout(poll, Math.max(0, until - Date.now()));
+  return () => { stopped = true; clearTimeout(timer); };
 }
 
 let state: DeployNotice = NOTICE_IDLE;
@@ -87,24 +96,17 @@ export function dispatchDeployNotice(a: DeployNoticeAction): void {
   listeners.forEach((l) => l());
 }
 
-export const deployNotice = (): DeployNotice => state;
-
 function subscribe(l: () => void): () => void {
   listeners.add(l);
   return () => { listeners.delete(l); };
 }
 
 export function useDeployNotice(): DeployNotice {
-  return useSyncExternalStore(subscribe, deployNotice, () => NOTICE_IDLE);
+  return useSyncExternalStore(subscribe, () => state, () => NOTICE_IDLE);
 }
 
 export function useUpdatingBanner(): boolean {
   const updating = useRelayUpdating();
-  const n = useDeployNotice();
-  return updating || n.phase === "down" || (n.phase === "pre" && !n.open);
-}
-
-export function resetDeployNotice(): void {
-  state = NOTICE_IDLE;
-  listeners.forEach((l) => l());
+  const notice = useDeployNotice();
+  return updating || (notice.phase === "pre" && notice.countingDown && !notice.open);
 }

@@ -7,11 +7,9 @@ export type Seen = { lastSeen?: string | null };
 export function isFanOnline(
   row: OFChatItem | undefined,
   profile: Seen | undefined,
-  // Fan ids as text: a Fansly snowflake exceeds 2^53.
-  onlineIds?: ReadonlySet<string>,
+  onRoster = false,
 ): boolean {
-  if (row?.isOnline) return true;
-  if (row && onlineIds?.has(String(row.withUser.id))) return true;
+  if (row?.isOnline || onRoster) return true;
   const seen = newestSeen(row, profile);
   return seen != null && Date.now() - Date.parse(seen) < ONLINE_WINDOW_MS;
 }

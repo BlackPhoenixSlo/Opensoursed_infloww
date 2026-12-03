@@ -28,7 +28,10 @@ describe("mirror of the Front door in fleet.py", () => {
     expect(routeOf("/admin/users/42/accounts", h(), "POST")).toBe("control");
     expect(routeOf("/admin/users/42/accounts", h(), "GET")).toBe("control");
     expect(routeOf("/admin/users/42/accounts", h(), "HEAD")).toBe("control");
+    expect(routeOf("/admin/users/u1/accounts/80000112", h(), "DELETE")).toBe("control");
+    expect(accountOf("/admin/users/u1/accounts/80000112", h())).toBeNull();
     expect(routeOf("/admin/my-llm-keys", h(), "PUT")).toBe("control");
+    expect(routeOf("/push/native", h(), "PUT")).toBe("control");
     expect(routeOf("/admin/settings/applied", h({ "X-Account-Id": "42" }))).toBe("account");
     expect(routeOf("/admin/settings/applied?cell=s02", h())).toBe("cell");
     expect(routeOf("/admin/users/llm-key-status", h({ "X-Cell-Id": "s02" }))).toBe("cell");

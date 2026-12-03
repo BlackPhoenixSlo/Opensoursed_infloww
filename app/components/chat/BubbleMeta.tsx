@@ -5,7 +5,7 @@ import { useEffect, useState } from "react";
 import type { OFMessage } from "@/lib/relay";
 import { clockTime } from "@/lib/format";
 import { MP } from "@/lib/messagesPro";
-import { useRelayUpdating } from "@/lib/relayUpdating";
+import { useUpdatingBanner } from "@/lib/deployNotice";
 import { cn } from "@/lib/utils";
 
 function fmtTime(iso?: string): string {
@@ -15,23 +15,21 @@ function fmtTime(iso?: string): string {
   return clockTime(d);
 }
 
-export const UNKNOWN_SENDER = "unknown";
-const UNKNOWN_TITLE = "No teammate, automation or mass message in this app sent this: it was sent on the platform directly or by another tool";
-
 type TimeRowProps = {
   side: "left" | "right";
   createdAt?: string;
   scheduled: boolean;
   receipt: "delivered" | "seen" | null;
   employeeLabel?: string | null;
+  unattributed?: boolean;
 };
 
-export function timeRowShows({ createdAt, scheduled, receipt, employeeLabel }: TimeRowProps): boolean {
-  return !!(scheduled ? "" : fmtTime(createdAt)) || !!receipt || !!employeeLabel;
+export function timeRowShows({ createdAt, scheduled, receipt, employeeLabel, unattributed }: TimeRowProps): boolean {
+  return !!(scheduled ? "" : fmtTime(createdAt)) || !!receipt || !!employeeLabel || !!unattributed;
 }
 
 export function BubbleTimeRow(props: TimeRowProps) {
-  const { side, createdAt, scheduled, receipt, employeeLabel } = props;
+  const { side, createdAt, scheduled, receipt, employeeLabel, unattributed } = props;
   const time = scheduled ? "" : fmtTime(createdAt);
   if (!timeRowShows(props)) return null;
   return (
@@ -53,9 +51,9 @@ export function BubbleTimeRow(props: TimeRowProps) {
           {receipt === "seen" ? "✓✓" : "✓"}
         </span>
       )}
-      {employeeLabel && (
-        <span className={cn(MP.messageList.sentBy, "whitespace-nowrap")} title={employeeLabel === UNKNOWN_SENDER ? UNKNOWN_TITLE : `Sent by ${employeeLabel}`}>
-          {`Sent by ${employeeLabel}`}
+      {(employeeLabel || unattributed) && (
+        <span className={cn(MP.messageList.sentBy, "whitespace-nowrap")} title={unattributed ? "No sender recorded" : `Sent by ${employeeLabel}`}>
+          {unattributed ? "No sender recorded" : `Sent by ${employeeLabel}`}
         </span>
       )}
     </div>
@@ -121,7 +119,7 @@ export function BubbleStatusRow({ msg, side, scheduled, pending, failed, onRetry
 }
 
 function FailedStatus({ msg, onRetry }: { msg: OFMessage; onRetry: (tempId: number) => void }) {
-  const updating = useRelayUpdating() && !!msg._failedUpdating;
+  const updating = useUpdatingBanner() && !!msg._failedUpdating;
   return (
     <>
       {msg._failedUncertain ? (

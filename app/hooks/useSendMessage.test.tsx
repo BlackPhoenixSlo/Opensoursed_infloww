@@ -6,33 +6,62 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 
 import { useSendMessage } from "@/hooks/useSendMessage";
 import { rosterCountsKey, resetRosterCountsModuleState } from "@/hooks/useRosterCounts";
-import { isGatewayDown, relay, RelayError, type OFChatItem, type VaultMedia } from "@/lib/relay";
+import { relay, RelayError, sendTransportOutcome, type OFChatItem, type VaultMedia } from "@/lib/relay";
 import { sendStash } from "@/lib/sendStash";
 import { UNCERTAIN_REASON } from "@/lib/sendFailure";
 
-vi.mock("@/lib/relay", () => ({
+vi.mock("@/lib/relay", async (importOriginal) => ({
+  ...await importOriginal<typeof import("@/lib/relay")>(),
   relay: { get: vi.fn(), uploadFile: vi.fn(), post: vi.fn(() => Promise.resolve({ id: 999, media: [] })) },
-  isGatewayDown: vi.fn(() => false),
-  RelayError: class RelayError extends Error {
-    constructor(public status = 0, public body: unknown = null) { super(`relay ${status}`); }
-  },
 }));
 vi.mock("@/lib/events", () => ({
   eventBus: { isConnected: () => false, onStateChange: () => () => {} },
 }));
-const perf = vi.hoisted(() => ({ n: 0, events: [] as Array<{ opId: string; kind: string; phase: string; meta?: Record<string, unknown> }> }));
-vi.mock("@/lib/perfLog", () => ({
-  perfOpId: (scope: string) => `${scope}:${++perf.n}`,
-  perfLog: (opId: string, kind: string, phase: string, meta?: Record<string, unknown>) => {
-    perf.events.push({ opId, kind, phase, meta });
-  },
-  perfDelivered: (opId: string, kind: string, meta?: Record<string, unknown>) => {
-    perf.events.push({ opId, kind, phase: "delivered", meta });
-  },
-  perfError: (opId: string, kind: string, meta?: Record<string, unknown>) => {
-    perf.events.push({ opId, kind, phase: "error", meta });
-  },
+it.each([
+  ["bare 502", 502, "Bad Gateway", "updating"],
+  ["bare 503", 503, "Unavailable", "updating"],
+  ["bare 500", 500, "Internal Server Error", "uncertain"],
+  ["bare 599", 599, "Unknown Server Error", "uncertain"],
+  ["JSON 503 without a refusal code", 503, { detail: "Unavailable" }, "uncertain"],
+  ["JSON 500 without a refusal code", 500, { detail: "Error" }, "uncertain"],
+  ["relay timeout", 504, { detail: { upstream_status: "timeout" } }, "uncertain"],
+  ["relay network error", 502, { detail: { upstream_status: "network" } }, "uncertain"],
+  ["proxy unreachable", 502, { detail: { upstream_status: "proxy_unreachable" } }, null],
+  ["send budget spent", 502, { detail: { upstream_status: "send_budget_spent" } }, null],
+  ["signed pool busy", 503, { detail: { upstream_status: "signed_pool_busy" } }, null],
+  ["session retired", 503, { detail: { upstream_status: "session_retired" } }, null],
+  ["writes paused", 503, { detail: { error: "writes_paused" } }, null],
+  ["send window expired", 504, { detail: { upstream_status: "send_window_expired" } }, null],
+  ["upstream numeric error", 502, { detail: { upstream_status: 500 } }, null],
+  ["upstream 429", 502, { detail: { upstream_status: 429 } }, null],
+  ["HTTP 429", 429, "Too Many Requests", null],
+  ["HTTP 403", 403, { detail: "Forbidden" }, null],
+])("classifies send transport for %s", (_label, status, body, want) => {
+  expect(sendTransportOutcome(new RelayError(status, body))).toBe(want);
+});
+
+it.each([new TypeError("Failed to fetch"), new Error("Message send returned no receipt")])(
+  "classifies %s as uncertain",
+  (error) => expect(sendTransportOutcome(error)).toBe("uncertain"),
+);
+
+const perf = vi.hoisted(() => ({
+  n: 0,
+  throwOn: null as string | null,
+  events: [] as Array<{ opId: string; kind: string; phase: string; meta?: Record<string, unknown> }>,
 }));
+vi.mock("@/lib/perfLog", () => {
+  const push = (opId: string, kind: string, phase: string, meta?: Record<string, unknown>) => {
+    if (perf.throwOn === phase) throw new Error(`perf ${phase} broke`);
+    perf.events.push({ opId, kind, phase, meta });
+  };
+  return {
+    perfOpId: (scope: string) => `${scope}:${++perf.n}`,
+    perfLog: push,
+    perfDelivered: (opId: string, kind: string, meta?: Record<string, unknown>) => push(opId, kind, "delivered", meta),
+    perfError: (opId: string, kind: string, meta?: Record<string, unknown>) => push(opId, kind, "error", meta),
+  };
+});
 vi.mock("@/contexts/EmployeeContext", () => ({
   useEmployee: () => ({ current: null }),
 }));
@@ -88,7 +117,7 @@ const rowIds = (inf: Infinite | undefined) =>
 beforeEach(() => {
   client = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: Infinity } } });
 });
-afterEach(() => { cleanup(); vi.clearAllMocks(); perf.events.length = 0; });
+afterEach(() => { cleanup(); vi.clearAllMocks(); perf.events.length = 0; perf.throwOn = null; });
 
 describe("useSendMessage chat-list cache scoping", () => {
   it("lifts the row to the top of the UNFILTERED cache but patches filtered caches in place", async () => {
@@ -171,7 +200,7 @@ describe("useSendMessage leaves the cached count to the Relay", () => {
     );
 
     await act(async () => { await result.current.send({ text: "hi" }); });
-    vi.mocked(relay.post).mockRejectedValueOnce(new Error("OF said no"));
+    vi.mocked(relay.post).mockRejectedValueOnce(new RelayError(400, { detail: { message: "OF said no" } }));
     let failed = 0;
     await act(async () => { failed = (await result.current.send({ text: "again" }))?.tempId ?? 0; });
     await act(async () => { await result.current.retry(failed); });
@@ -287,6 +316,11 @@ describe("useSendMessage sends one X-Op-Id per action", () => {
 
   it.each([
     ["a 502 the relay marked uncertain", () => new RelayError(502, { detail: { upstream_status: 502, op_state: "uncertain" } })],
+    ["a proxy timeout", () => new RelayError(504, "Gateway Timeout")],
+    ["a relay timeout", () => new RelayError(504, { detail: { upstream_status: "timeout" } })],
+    ["a relay network error", () => new RelayError(502, { detail: { upstream_status: "network" } })],
+    ["a lost network response", () => new TypeError("Failed to fetch")],
+    ["a bare 500", () => new RelayError(500, "Internal Server Error")],
     ["a resubmit the relay answers op_uncertain", () => new RelayError(409, { detail: { error: "op_uncertain", op_id: "x" } })],
   ])("%s: one POST, shown as uncertain, never re-sent", async (_label, err) => {
     vi.useFakeTimers();
@@ -294,10 +328,12 @@ describe("useSendMessage sends one X-Op-Id per action", () => {
       const handle = stubHandle();
       const result = render(handle);
       vi.mocked(relay.post).mockRejectedValueOnce(err());
-      let failure: unknown;
-      await act(async () => { failure = (await result.current.send({ text: "maybe" }))!.failure; });
+      let sent: Awaited<ReturnType<typeof result.current.send>>;
+      await act(async () => { sent = await result.current.send({ text: "maybe" }); });
+      const { tempId, failure } = sent!;
       expect(failure).toEqual({ reason: UNCERTAIN_REASON, uncertain: true });
-      expect(handle.failLocal).toHaveBeenCalledWith(expect.any(Number), expect.objectContaining({ uncertain: true }));
+      expect(handle.failLocal).toHaveBeenCalledWith(tempId, expect.objectContaining({ uncertain: true }));
+      await act(async () => { expect((await result.current.retry(tempId)).sent).toBe(false); });
       await act(async () => { await vi.runAllTimersAsync(); });
       expect(msgPosts()).toHaveLength(1);
     } finally {
@@ -305,16 +341,30 @@ describe("useSendMessage sends one X-Op-Id per action", () => {
     }
   });
 
-  it("a proxy 502 mid-deploy: marked updating, one POST, never re-sent on its own", async () => {
+  it("a send window expiry keeps Retry and the relay reason", async () => {
+    const handle = stubHandle();
+    const result = render(handle);
+    const reason = "Send window expired before dispatch.";
+    vi.mocked(relay.post).mockRejectedValueOnce(new RelayError(504, {
+      detail: { upstream_status: "send_window_expired", upstream_body: reason },
+    }));
+    await act(async () => {
+      expect((await result.current.send({ text: "expired" }))!.failure).toEqual({ reason });
+    });
+    const tempId = vi.mocked(handle.failLocal).mock.calls[0][0];
+    await act(async () => { expect((await result.current.retry(tempId)).sent).toBe(true); });
+    expect(msgPosts()).toHaveLength(2);
+  });
+
+  it("a proxy 502 mid-deploy: marked updating and uncertain after one POST", async () => {
     vi.useFakeTimers();
     try {
       const handle = stubHandle();
       const result = render(handle);
-      vi.mocked(isGatewayDown).mockReturnValueOnce(true);
       vi.mocked(relay.post).mockRejectedValueOnce(new RelayError(502, "Bad Gateway"));
       let failure: unknown;
       await act(async () => { failure = (await result.current.send({ text: "deploying" }))!.failure; });
-      expect(failure).toEqual({ reason: "HTTP 502", updating: true });
+      expect(failure).toEqual({ reason: UNCERTAIN_REASON, uncertain: true, updating: true });
       await act(async () => { await vi.runAllTimersAsync(); });
       expect(msgPosts()).toHaveLength(1);
     } finally {
@@ -516,11 +566,12 @@ describe("useSendMessage chat.send timing", () => {
   });
 
   it.each([
-    ["rejected", () => new RelayError(400, { detail: { message: "no" } }), false, { outcome: "rejected", status: 400 }],
-    ["updating", () => new RelayError(502, "Bad Gateway"), true, { outcome: "updating", status: 502 }],
-    ["transport", () => new TypeError("Failed to fetch"), false, { outcome: "transport" }],
-  ])("a %s failure logs error with outcome", async (_l, err, gateway, want) => {
-    if (gateway) vi.mocked(isGatewayDown).mockReturnValueOnce(true);
+    ["rejected", () => new RelayError(400, { detail: { message: "no" } }), { outcome: "rejected", status: 400 }],
+    ["updating", () => new RelayError(502, "Bad Gateway"), { outcome: "updating", status: 502 }],
+    ["gateway timeout", () => new RelayError(504, "Gateway Timeout"), { outcome: "updating", status: 504 }],
+    ["bare 500", () => new RelayError(500, "Internal Server Error"), { outcome: "updating", status: 500 }],
+    ["transport", () => new TypeError("Failed to fetch"), { outcome: "transport" }],
+  ])("a %s failure logs error with outcome", async (_l, err, want) => {
     vi.mocked(relay.post).mockRejectedValueOnce(err());
     const result = render();
     await act(async () => { await result.current.send({ text: "x" }); });
@@ -555,6 +606,25 @@ describe("useSendMessage chat.send timing", () => {
     await act(async () => { land([{ id: 5, type: "photo", files: null }]); await done; });
     await act(async () => { await Promise.resolve(); });
     expect(sendEvents()[1]).toMatchObject({ phase: "error", meta: { outcome: "cancelled" } });
+  });
+
+  it.each(["requested", "delivered"])("a telemetry throw at %s never blocks or fails the send", async (phase) => {
+    perf.throwOn = phase;
+    const handle = stubHandle();
+    const result = render(handle);
+    await act(async () => { await result.current.send({ text: "hi" }); });
+    expect(relay.post).toHaveBeenCalledTimes(1);
+    expect(handle.reconcileLocal).toHaveBeenCalledTimes(1);
+    expect(handle.failLocal).not.toHaveBeenCalled();
+    expect(sendEvents().filter((e) => e.phase === "error")).toHaveLength(0);
+  });
+
+  it("a local bookkeeping throw after the receipt logs one terminal event", async () => {
+    const handle = stubHandle();
+    vi.mocked(handle.reconcileLocal).mockImplementationOnce(() => { throw new Error("cache broke"); });
+    const result = render(handle);
+    await act(async () => { await result.current.send({ text: "hi" }); });
+    expect(sendEvents().map((e) => e.phase)).toEqual(["requested", "error"]);
   });
 
   it("Retry is a new telemetry attempt but keeps the send X-Op-Id", async () => {

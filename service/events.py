@@ -208,6 +208,8 @@ def _for(sub: _Sub, frame: ew.Frame) -> ew.Frame | None:
 async def handle_event(event: dict) -> None:
     account_id = event.get("__account_id") if isinstance(event, dict) else None
     event_type = ed.first_key(event)
+    if event_type in ed.BROADCAST_TYPES:
+        return
     write_telemetry.frame(account_id, event_type, event)
 
     if ed.is_feed_noise(event, account_id):
@@ -280,12 +282,21 @@ def _resync(sub: _Sub) -> bytes:
 
 def _fanout(event: dict) -> int:
     global _ring
-    if ed.first_key(event) not in ed.SSE_TYPES:
+    kind = ed.first_key(event)
+    if kind not in ed.SSE_TYPES:
         return 0
     frame = ew.Frame(event)
     if cell := _cell_stamp():
         frame.update(cell)
     frame.t = time.monotonic()
+    if kind in ed.BROADCAST_TYPES:
+        if not ed.is_relay_broadcast(frame):
+            return 0
+        frame.pop("__relay_notice")
+        subs = [sub for sub in _subs.values() if not sub.ended]
+        for sub in subs:
+            _put(sub, frame)
+        return len(subs)
     _ring = ed.decide_ring(_ring, ed.Published(frame))
     frame.eid = ed.head_id(_ring)
     push_send.offer(frame)
@@ -514,9 +525,8 @@ async def sse_stream(
             return
         if granted_at is not None and ed.ended_since(_ring, granted_at, lambda f: _wants(sub, f)):
             return
-        yield ew.CONNECTED
-        if notice := deploy_notice.frame():
-            yield ew.sse_frame(notice)
+        notice = deploy_notice.frame()
+        yield ew.CONNECTED if notice is None else ew.CONNECTED + ew.sse_frame(notice)
         if fresh_on:
             yield _ping(sub, shared_refresher)
         for e in replay:

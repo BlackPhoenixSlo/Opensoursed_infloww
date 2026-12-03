@@ -844,6 +844,24 @@ def case_a_deactivated_creator_is_enrolled_paused():
         asyncio.run(account_health.load_write_gate())
 
 
+def case_a_disconnected_creator_is_paused_until_reconnected():
+    _connect()
+    try:
+        with _tracker() as t, _live({}):
+            t.answer = PUT_CREATED
+            assert _enrol().status_code == 200
+            assert _pushed(t)[-1]["paused"] is False
+            asyncio.run(account_health.mark_session_dead(CREATOR, "wrong_user"))
+            t.answer = PUT_UPDATED
+            asyncio.run(leak_tracker.sync_watches())
+            assert _pushed(t)[-1]["paused"] is True and _watches()[0].synced_paused is True
+            asyncio.run(account_health.clear_session_dead(CREATOR))
+            asyncio.run(leak_tracker.sync_watches())
+            assert _pushed(t)[-1]["paused"] is False and _watches()[0].synced_paused is False
+    finally:
+        asyncio.run(account_health.clear_session_dead(CREATOR))
+
+
 CREATORS = _golden("creators")
 MIA_W, ROWAN_W = (c["watch_id"] for c in CREATORS["response"]["creators"])
 DOWN = httpx.ConnectError("refused")

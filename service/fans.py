@@ -9,7 +9,7 @@ from typing import Any
 
 from fastapi import APIRouter, Body, HTTPException, Query
 from pydantic import BaseModel, Field, field_validator
-from sqlalchemy import func, select
+from sqlalchemy import func, select, update
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -167,6 +167,7 @@ _RELATIONSHIP_STATUSES = frozenset({
 class FanUpdateBody(BaseModel):
     custom_nickname: str | None = Field(None, description="Set null to clear")
     nickname_for_bot: str | None = None
+    custom_nickname_if_empty: str | None = None
     notes: str | None = None
     tags: list[str] | None = None
     real_name: str | None = None
@@ -363,6 +364,7 @@ async def fans_spend_batch(
                 Transaction.account_id == account_id,
                 Transaction.fan_id.in_(parsed),
                 Transaction.amount_cents > 0,
+                Transaction.status.notin_(_NON_REVENUE_STATUSES),
             )
             .group_by(Transaction.fan_id)
         )).all()
@@ -560,11 +562,11 @@ async def update_fan(
 
 
 async def _apply_fan_update(s: AsyncSession, f: Fan, payload: dict[str, Any]) -> dict[str, Any]:
+    payload = dict(payload)
+    copy_nick = (payload.pop("custom_nickname_if_empty", None) or "").strip()
     if "nickname_for_bot" in payload:
         bot = (payload["nickname_for_bot"] or "").strip() or None
         payload = {**payload, "nickname_for_bot": bot}
-        if bot and "custom_nickname" not in payload and not (f.custom_nickname or "").strip():
-            payload["custom_nickname"] = bot
     for k, v in payload.items():
         if k == "tags":
             f.tags = json.dumps(v or [])
@@ -581,6 +583,12 @@ async def _apply_fan_update(s: AsyncSession, f: Fan, payload: dict[str, Any]) ->
         else:
             setattr(f, k, v)
     f.updated_at = datetime.utcnow()
+    if copy_nick and "custom_nickname" not in payload:
+        await s.flush()
+        await s.execute(update(Fan).where(
+            Fan.account_id == f.account_id, Fan.fan_id == f.fan_id,
+            func.coalesce(func.trim(Fan.custom_nickname), "") == "",
+        ).values(custom_nickname=copy_nick))
     await s.commit()
     await s.refresh(f)
     row = _with_persona_claims(_row_to_dict(f), f)

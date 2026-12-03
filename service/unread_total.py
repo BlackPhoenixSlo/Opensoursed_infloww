@@ -10,6 +10,7 @@ import time
 from typing import Any
 from urllib.parse import urlsplit
 
+import chat_window
 import of_pacing
 import of_ws
 import platforms
@@ -192,8 +193,7 @@ def set_grey_cause(account_id: str, cause: str | None) -> None:
 
 
 def _window_rows(account_id: str) -> list | None:
-    from accounts_admin_api import held_window
-    value = held_window(account_id)
+    value = chat_window.held_window(account_id)
     return decide.window_rows(value) if value is not None else None
 
 
@@ -287,7 +287,7 @@ async def window_read(account_id: str) -> Any:
         for fan, unread in flipped:
             read_flip.publish(aid, fan, unread, asked_at)
         if flipped or drift:
-            relay_cache.invalidate("list_chats", aid, match=lambda ex: ex != accounts_admin_api._ROSTER_WINDOW_KEY)
+            chat_window.drop_other_chat_lists(aid)
     except Exception:  # noqa: BLE001 — the read landed; a missed diff waits for the next window read
         log.warning("unread_total_window_diff_failed account=%s", aid, exc_info=True)
     return out

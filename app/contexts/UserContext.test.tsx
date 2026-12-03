@@ -5,8 +5,13 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { UserProvider, useUser, wipeIdentityStorage } from "@/contexts/UserContext";
 import { cookieValue, rememberScope } from "@/lib/screenEntry";
 import { clearPersistedCache } from "@/lib/rqPersister";
+import { forgetPush } from "@/lib/webPush";
 
 vi.mock("@/lib/rqPersister", () => ({ clearPersistedCache: vi.fn(async () => {}) }));
+vi.mock("@/lib/webPush", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/webPush")>()),
+  forgetPush: vi.fn(async () => {}),
+}));
 
 type Body = { user_id?: string; username?: string } | null;
 function jsonRes(body: Body, ok = true, status = ok ? 200 : 500) {
@@ -145,6 +150,39 @@ describe("UserContext logout", () => {
       await act(async () => { commit(); });
       await vi.waitFor(() => expect(done).toBe(true));
       expect(replace).toHaveBeenCalledWith("/");
+    } finally {
+      Object.defineProperty(window, "location", { configurable: true, value: realLocation });
+    }
+  });
+});
+
+describe("UserContext logout and push", () => {
+  it("waits for the push drain (forgetPush) before the logout request leaves", async () => {
+    const realLocation = window.location;
+    Object.defineProperty(window, "location", { configurable: true, value: { ...realLocation, replace: vi.fn() } });
+    try {
+      fetchMock.mockResolvedValue(jsonRes(ALICE));
+      function LogoutProbe() {
+        const { logout } = useUser();
+        return <button onClick={() => void logout()}>Log out</button>;
+      }
+      render(
+        <QueryClientProvider client={new QueryClient()}>
+          <UserProvider><LogoutProbe /></UserProvider>
+        </QueryClientProvider>,
+      );
+      await vi.waitFor(() => expect(fetchMock).toHaveBeenCalled());
+      let drained!: () => void;
+      vi.mocked(forgetPush).mockImplementationOnce(() => new Promise<void>((r) => { drained = r; }));
+      const loggedOut = () => fetchMock.mock.calls.some(([u]) => u === "/auth/logout");
+
+      act(() => { screen.getByRole("button", { name: "Log out" }).click(); });
+      await act(async () => { await new Promise((r) => setTimeout(r, 20)); });
+      expect(forgetPush).toHaveBeenCalled();
+      expect(loggedOut()).toBe(false);
+
+      await act(async () => { drained(); });
+      await vi.waitFor(() => expect(loggedOut()).toBe(true));
     } finally {
       Object.defineProperty(window, "location", { configurable: true, value: realLocation });
     }

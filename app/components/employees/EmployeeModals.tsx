@@ -14,6 +14,7 @@ import {
   buildEmployeeRequest, canSaveEmployee, picksNoCreators, type SignIn,
 } from "@/components/employees/employeeRequest";
 import { errText } from "@/lib/errText";
+import { shareOrCopy, useInNativeShell } from "@/lib/nativeShell";
 import { relay, type AccountMeta, type Employee } from "@/lib/relay";
 import type { EmployeeGroup } from "@/lib/employeeGroups";
 import type { PermissionRole } from "@/components/settings/PermissionEditor";
@@ -128,7 +129,7 @@ export interface InviteResp { token: string; expires_at: string; accept_path: st
 
 function InviteLink({ invite, onDone }: { invite: InviteResp; onDone: () => void }) {
   const linkId = useId();
-  const [copied, setCopied] = useState(false);
+  const [done, setDone] = useState<"shared" | "copied" | null>(null);
   const url = `${typeof window !== "undefined" ? window.location.origin : ""}${invite.accept_path}`;
   return (
     <div>
@@ -140,8 +141,11 @@ function InviteLink({ invite, onDone }: { invite: InviteResp; onDone: () => void
       <div className="flex items-center gap-2">
         <IfInput id={linkId} readOnly value={url} onFocus={(e) => e.currentTarget.select()} className="min-w-0 flex-1" />
         <IfButton onClick={async () => {
-          try { await navigator.clipboard.writeText(url); setCopied(true); } catch { }
-        }}>{copied ? "Copied" : "Copy"}</IfButton>
+          try {
+            const how = await shareOrCopy(url);
+            if (how) setDone(how);
+          } catch { }
+        }}>{done === "shared" ? "Shared" : done ? "Copied" : "Copy"}</IfButton>
       </div>
       <EditorFooter><IfButton variant="primary" onClick={onDone}>Done</IfButton></EditorFooter>
     </div>
@@ -188,7 +192,9 @@ function EmployeeForm({ employee, initialRole, roles, creators, groups, onDone }
 }) {
   const formId = useId();
   const qc = useQueryClient();
-  const [signIn, setSignIn] = useState<SignIn>("create");
+  const inShell = useInNativeShell();
+  const [chosenSignIn, setSignIn] = useState<SignIn>("create");
+  const signIn: SignIn = inShell && chosenSignIn === "create" ? "invite" : chosenSignIn;
   const [name, setName] = useState(employee?.display_name ?? "");
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
@@ -222,7 +228,7 @@ function EmployeeForm({ employee, initialRole, roles, creators, groups, onDone }
     <form id={formId} onSubmit={(e) => { e.preventDefault(); if (canSave) saveM.mutate(); }} className="space-y-4">
       {!employee && (
         <IfSegmented aria-label="How they sign in" className="max-w-full overflow-x-auto" value={signIn} onChange={setSignIn}
-          options={SIGN_IN.map((o) => ({ value: o.key, label: o.label }))} />
+          options={SIGN_IN.filter((o) => !inShell || o.key !== "create").map((o) => ({ value: o.key, label: o.label }))} />
       )}
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
         <div className={cn(employee && "sm:col-span-2")}>

@@ -4,6 +4,7 @@
 import { useEffect, useState, type ReactNode } from "react";
 
 import { MP } from "@/lib/messagesPro";
+import { useInNativeShell } from "@/lib/nativeShell";
 import { cn } from "@/lib/utils";
 import { MENU_ITEM, MENU_PANEL } from "./MenuParts";
 import { useFanListMenu } from "./useFanListMenu";
@@ -11,6 +12,7 @@ import { useFanListMenu } from "./useFanListMenu";
 export function OpenInNewWindowMenu({ href, children }: { href: string; children: ReactNode }) {
   const { open, setOpen, ref, menuProps } = useFanListMenu<HTMLDivElement>();
   const [at, setAt] = useState({ top: 0, left: 0 });
+  const inShell = useInNativeShell();
   useEffect(() => {
     if (!open) return;
     const close = () => setOpen(false);
@@ -22,6 +24,7 @@ export function OpenInNewWindowMenu({ href, children }: { href: string; children
       window.removeEventListener("resize", close);
     };
   }, [open, setOpen]);
+  if (inShell) return <>{children}</>;
   return (
     <div
       ref={ref}

@@ -110,9 +110,9 @@ RULES: list[tuple[str, str | None, str, list[str], list[str], list[str]]] = [
      "not saved. A new default is saved on Control and reaches every Cell with the next agency copy.",
      ["/admin/split-inbox"], [], []),
     ("Payroll and shift records", "partial",
-     "Records, timesheets, and Recorded earnings count only the Control Cell's Creators. "
+     "Records, timesheets, and Recorded earnings add every Cell's sales; a Cell that does not answer fails the read. "
      "Shift history shows Cells with unavailable or delayed sales health.",
-     ["/admin/shifts/records", "/admin/shifts/timesheet", "/admin/ingest/transactions/attribute",
+     ["/admin/shifts/records", "/admin/shifts/timesheet", "POST /admin/stats/shift-sales", "/admin/ingest/transactions/attribute",
       "/admin/ingest/transactions/{tx_id}/attribute"], [], []),
     ("Feed posts and stories", "partial",
      "Auto posts go out once with a send id. Stories and posts made by hand are refused in Cell mode "
@@ -141,8 +141,8 @@ RULES: list[tuple[str, str | None, str, list[str], list[str], list[str]]] = [
      "Re-linking a Creator already in the roster works. A new Creator (ticket 141) and Fansly session import "
      "(platform not admitted) are refused in Cell mode.",
      ["/admin/session", "/admin/reload-session", "/admin/accounts", "/api/of/v2/sessions", "/api/of/live-window",
-      "POST /fleet/reservations", "POST /api/cell/reservations/handoff"],
-     ["pump-supervisor", "reservation-activation-retry", "account-purge-resume"], []),
+      "POST /fleet/reservations", "POST /api/cell/reservations/handoff", "POST /fleet/accounts/left"],
+     ["pump-supervisor", "reservation-activation-retry", "account-purge-resume", "creator-leave-resend"], []),
     ("Chat with a fan", None, "Works per Creator, as today.",
      ["/api/of/v2/chats", "/api/of/v2/messages/{message_id}", "/admin/messages/{account_id}", "/admin/screens/chat",
       "/admin/fans", "/api/of/v2/giphy", "/api/of/v2/labels", "/api/of/v2/automation-restrict",

@@ -4,7 +4,7 @@ import asyncio
 import logging
 import os
 import time as _time_mod
-from typing import Any, Callable
+from typing import Any
 
 from fastapi import APIRouter, Body, Depends, HTTPException, Query
 from fastapi.responses import Response
@@ -12,10 +12,11 @@ from pydantic import BaseModel, Field
 
 import account_health
 import accounts as account_registry
+import cell_mode
 import client_pool
-import leak_tracker
+import leak_cells
+import left_creators
 import live_rev
-import notifications_api
 import proxies as proxy_registry
 import proxy_health
 import relay_cache
@@ -24,9 +25,9 @@ import side_effect_gate
 import sign_rules
 import split_inbox
 import unread_total_decide
-import vault_cache
 from audit_log import credential_write
 from auth import assert_account_owned, require_actor_account_ids
+from chat_window import held_window as held_window, patch_window as patch_window
 from chatters import get_request_chatter as _get_request_chatter
 from db import account_purge
 from relay_host import assemble_chats_page as _assemble_chats_page
@@ -49,8 +50,6 @@ log = logging.getLogger("of-relay")
 router = APIRouter()
 
 _CELLS = bool(os.environ.get("OI_CELL_MAP"))
-if _CELLS:
-    import cell_mode
 
 
 
@@ -252,31 +251,8 @@ async def admin_accounts_list(response: Response) -> dict[str, Any]:
 
 
 # Badge window must equal the inbox first page (same list_chats entry); local chats (phantom rows, drifting unread_count), deep scans and filter=unread all disagreed.
-_ROSTER_SCAN_MAX = unread_total_decide.WINDOW
-_ROSTER_WINDOW_KEY = unread_total_decide.WINDOW_KEY
 ROSTER_COUNT_TTL_S = 300.0
 _roster_last: dict[str, dict[str, int]] = {}
-
-
-def held_window(aid: str) -> dict | None:
-    value = relay_cache.peek("list_chats", aid, _ROSTER_WINDOW_KEY)
-    return value if isinstance(value, dict) else None
-
-
-def patch_window(aid: str, changes: dict[int, Callable[[dict], dict]]) -> None:
-    def patch(extras: tuple, value: Any) -> Any:
-        if extras != _ROSTER_WINDOW_KEY:
-            return None
-        if not isinstance(value, dict):
-            return value
-        key = "list" if "list" in value else "chats"
-        rows = []
-        for row in unread_total_decide.window_rows(value):
-            change = changes.get(unread_total_decide.window_fan_id(row))
-            rows.append(change(row) if change is not None else row)
-        return {**value, key: rows}
-
-    relay_cache.patch("list_chats", aid, patch)
 
 
 def _roster_counts_from_rows(
@@ -297,7 +273,7 @@ def _window_roster_counts(
         if int(ch.get("unreadMessagesCount") or 0) > 0:
             blue += 1
     out = {"unread": blue}
-    if len(window) >= _ROSTER_SCAN_MAX and blue > 0 and blue == counted:
+    if len(window) >= unread_total_decide.WINDOW and blue > 0 and blue == counted:
         out["unread_capped"] = True
     return out
 
@@ -309,7 +285,7 @@ def _window_chats(rows: list[dict[str, Any]]) -> list[tuple[Any, dict[str, Any]]
         fid = (ch.get("withUser") or {}).get("id")
         if fid is None or fid in seen:
             continue
-        if len(seen) >= _ROSTER_SCAN_MAX:
+        if len(seen) >= unread_total_decide.WINDOW:
             break
         seen.add(fid)
         out.append((fid, ch))
@@ -334,13 +310,13 @@ async def _compute_roster_count_of(account_id: str, *, bypass: bool = False) -> 
     def _fetch_window() -> dict[str, Any]:
         nonlocal fetched_at
         value = _assemble_chats_page(
-            client, limit=_ROSTER_SCAN_MAX, offset=0, order="recent",
+            client, limit=unread_total_decide.WINDOW, offset=0, order="recent",
         )
         fetched_at = _time_mod.monotonic()
         return {**value, "fetched_at": int(_time_mod.time() * 1000)}
 
     resp = await relay_cache.get_or_fetch(
-        "list_chats", account_id, _ROSTER_WINDOW_KEY,
+        "list_chats", account_id, unread_total_decide.WINDOW_KEY,
         ttl_seconds=list_chats_ttl(),
         fetcher=_fetch_window,
         bypass=bypass,
@@ -717,46 +693,24 @@ def admin_accounts_update(account_id: str, body: _AccountUpdateBody = Body(...))
 
 @router.delete("/admin/accounts/{account_id}")
 async def admin_accounts_remove(account_id: str) -> dict[str, Any]:
-    """Permanently remove an account dir (sessions + meta). Stops its WS pump,
-    drops its pooled client, and clears every server-side cache scoped to it.
-    Cannot be undone."""
     user = _get_request_user()
     if user is None:
         if _get_request_chatter() is not None:
             raise HTTPException(status_code=403, detail="owner required")
         raise HTTPException(status_code=401, detail="sign in required")
     assert_account_owned(account_id)
+    here = True
     async with account_purge.write_guard(account_id, require_registered=False):
         if any(owner != user.id for owner in await owners_of(account_id)):
-            raise HTTPException(status_code=409, detail="This Creator is held by another Agency")
-        if account_registry.get_account(account_id) is None:
-            raise HTTPException(status_code=404, detail=f"unknown account {account_id!r}")
-        await account_purge.mark(account_id)
-    watches_ready = False
-    try:
-        async with leak_tracker.removing_watches(account_id):
-            watches_ready = True
-            _stop_account_pump(account_id)
-            _invalidate_client(account_id)
-            # Purge caches so a re-added account can't read the prior session's chats/vault; best-effort.
-            try:
-                relay_cache.invalidate_account(account_id)
-            except Exception as e:  # noqa: BLE001
-                log.warning("relay_cache: invalidate-on-delete failed for %s: %s", account_id, e)
-            try:
-                await vault_cache.invalidate(account_id)
-            except Exception as e:  # noqa: BLE001
-                log.warning("vault_cache: invalidate-on-delete failed for %s: %s", account_id, e)
-            try:
-                await notifications_api.drop_pinned(account_id)
-            except Exception as e:  # noqa: BLE001
-                log.warning("notifications: drop-pinned-on-delete failed for %s: %s", account_id, e)
-            account_registry.remove_pending_session(account_id)
-    finally:
-        if watches_ready:
-            _spawn_bg(account_registry.resume_removals([account_id]), f"account-purge:{account_id}")
+            raise cell_mode.refusal(409, "held_elsewhere", message="This Creator is held by another Agency")
+        if account_registry.get_account(account_id) is not None:
+            platform = account_registry.get_platform(account_id)
+        elif leak_cells.data_cell() and (platform := cell_mode.owned_platform(account_id)):
+            here = False
         else:
-            await account_purge.clear_mark(account_id)
+            raise HTTPException(status_code=404, detail=f"unknown account {account_id!r}")
+        leave = await left_creators.begin(account_id, platform, user.id, here=here)
+    await leave.finish()
     _kick_db_sync(f"accounts-delete-{account_id}")
     return {"ok": True}
 

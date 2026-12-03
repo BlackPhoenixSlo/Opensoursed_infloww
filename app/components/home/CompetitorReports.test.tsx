@@ -7,6 +7,11 @@ vi.mock("@/lib/relay", async (importOriginal) => {
   return { ...mod, relay: { ...mod.relay, get: vi.fn() } };
 });
 vi.mock("@/contexts/ScopeContext", () => ({ useScope: () => ({ accountId: null }) }));
+const { saveBlob } = vi.hoisted(() => ({ saveBlob: vi.fn() }));
+vi.mock("@/lib/saveFile", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/saveFile")>()),
+  saveBlob: (...a: unknown[]) => saveBlob(...a),
+}));
 
 import CompetitorReports from "@/components/home/CompetitorReports";
 import { REFERRALS_FAILED, TOTAL_GROWTH_EXCL } from "@/components/home/netMissingNote";
@@ -15,6 +20,7 @@ import { TILE_ICON } from "@/components/home/tileIcons";
 import { relay } from "@/lib/relay";
 import { resetCellFlagForTests } from "@/lib/cellFlag";
 import { forgetCellMap } from "@/lib/cellMap";
+import { onNotice, type Notice } from "@/lib/notices";
 
 const get = relay.get as unknown as Mock;
 const APPLIED = { preferences: { tz: null, report_tz: "UTC", week_start: "monday" } };
@@ -313,6 +319,22 @@ describe("CompetitorReports Creator performance (#161, #164, #166, #167)", () =>
     const title = within(legend).getByText("Subscription");
     expect(title.className).toContain("tracking-[0.15px]");
     expect((title.firstElementChild as HTMLElement).style.background).toBe("rgb(52, 103, 255)");
+  });
+
+  it("a failed Export CSV shows the save error as a notice", async () => {
+    saveBlob.mockReset().mockRejectedValue(new Error("Couldn't save creator-performance.csv"));
+    const notices: Notice[] = [];
+    const stop = onNotice((n) => notices.push(n));
+    try {
+      await openPerformance();
+      const button = await screen.findByRole("button", { name: "Export CSV" });
+      await waitFor(() => expect(button).toBeEnabled());
+      fireEvent.click(button);
+      await waitFor(() => expect(notices.map((n) => n.text)).toEqual(["Couldn't save creator-performance.csv"]));
+      expect(saveBlob).toHaveBeenCalledWith(expect.stringMatching(/^creator-performance_.*\.csv$/), expect.any(Blob));
+    } finally {
+      stop();
+    }
   });
 
   it("shows each growth row's count before its change", async () => {

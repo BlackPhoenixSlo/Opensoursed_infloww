@@ -3,20 +3,39 @@ from __future__ import annotations
 
 import logging
 from dataclasses import dataclass
-from typing import Any, Optional, Union
+from typing import Any, Optional, Sequence, Union
 
 DOWN_AFTER = 3
-FAILOVER_AFTER_RECHECKS = 2
+FAILOVER_AFTER_RECHECKS = 1
 RECHECK_MAX_S = 600.0  # the recheck's doubling stops here (6 probes an hour for a proxy that stays dead)
-FLAP_MIN_CALLS = 20
-FLAP_BUCKETS = 3  # refusals must land in this many tenths of the window, else a blip; a short full outage sits in one or two and the confirm path owns it
+FLAP_MIN_CALLS = 10
+FLAP_BUCKETS = 4  # refusals must land in this many tenths of the window (>60 s apart at the 300 s default, past prod's longest blip, 32 s), else a blip; a short full outage sits in a few and the confirm path owns it
 STALL_MIN = 3
-STALL_BUCKETS = 2
+STALL_BUCKETS = 3
 STALL_HERD = 3  # this many proxies each with STALL_HERD_EACH stalls at once is OnlyFans or our host, not one proxy: nobody moves
 STALL_HERD_EACH = 2
-STALL_MOVE_GAP_S = 3600.0
+STALL_MOVE_GAP_S = 1200.0
+STALL_BURST_GAP_S = 60.0
+STALL_BURSTS = 3
+STALL_BURST_WINDOW_S = 1800.0  # AE 2026-12 (measured): a bad proxy stalled once every 5-20 min, never 3 in one 5-min window
+
+MOVE_COOLDOWN_S = 1200.0
+MOVES_PER_HOUR = 2
+MOVES_PER_DAY = 6
+DAY_S = 86400.0
 
 State = Optional[dict[str, Any]]
+
+
+def move_held(times: Sequence[float], now: float, *, cooldown: float, per_hour: int, per_day: int,
+              dead: bool) -> bool:
+    recent = [t for t in times if now - t < DAY_S]
+    if per_day and len(recent) >= per_day:
+        return True
+    if per_hour and sum(now - t < 3600.0 for t in recent) >= per_hour:
+        return True
+    # A confirmed-dead proxy serves nothing, so only the caps hold its Creators there.
+    return not dead and cooldown > 0 and bool(recent) and now - max(recent) < cooldown
 
 
 @dataclass(frozen=True)
@@ -26,6 +45,8 @@ class WindowStats:
     spread: int
     stalled: int = 0
     stall_spread: int = 0
+    accounts: int = 0
+    stall_accounts: int = 0
 
     @property
     def pct(self) -> float:
@@ -46,13 +67,35 @@ def flap_guards(w: WindowStats, knob: float) -> bool:
     return flap_holds(w, knob) and w.spread >= FLAP_BUCKETS
 
 
-def stall_trips(w: WindowStats) -> bool:
-    return w.calls >= FLAP_MIN_CALLS and w.stalled >= STALL_MIN and w.stall_spread >= STALL_BUCKETS
+def stall_accounts_enough(stalling: int, total: int) -> bool:
+    return stalling >= min(2, total)
 
 
-# Holds while any stall is in the window, so a trip reaches its failover (two rechecks, ~1 min) instead of reading clean once the cluster's oldest stall ages out; a herd forming after the trip releases it.
-def stall_holds(w: WindowStats, herd: int) -> bool:
-    return w.calls >= FLAP_MIN_CALLS and w.stalled > 0 and herd < STALL_HERD
+# Stalls from one Creator on a shared proxy can be that Creator's OnlyFans side, so a proxy with two Creators bound (or calling) needs two stalling.
+def stall_trips(w: WindowStats, bound: int = 0) -> bool:
+    return (w.calls >= FLAP_MIN_CALLS and w.stalled >= STALL_MIN and w.stall_spread >= STALL_BUCKETS
+            and stall_accounts_enough(w.stall_accounts, max(bound, w.accounts)))
+
+
+def burst_trips(bursts: Sequence[float], now: float, calls: int, stall_accounts: int = 0, accounts: int = 0) -> bool:
+    return (calls >= FLAP_MIN_CALLS and sum(now - t < STALL_BURST_WINDOW_S for t in bursts) >= STALL_BURSTS
+            and stall_accounts_enough(stall_accounts, accounts))
+
+
+def herd_free(bursts: Sequence[float], stalls: Sequence[tuple[float, str]]) -> list[float]:
+    return [t for t in bursts
+            if len({lb for s, lb in stalls if abs(s - t) < STALL_BURST_GAP_S}) < STALL_HERD]
+
+
+# A stall trip stays down for its re-trip gap, so it reaches its failover and is never a placement target while the cap would stop a re-trip; a herd releases it.
+def stall_holds(st: State, now: float, herd: int) -> bool:
+    at = (st or {}).get("stall_at")
+    return bool((st or {}).get("stall_trip")) and at is not None and now - at < STALL_MOVE_GAP_S and herd < STALL_HERD
+
+
+def stall_due(st: State, now: float) -> bool:
+    at = (st or {}).get("stall_at")
+    return not (st or {}).get("down") and (at is None or now - at >= STALL_MOVE_GAP_S)
 
 
 @dataclass(frozen=True)
@@ -69,6 +112,7 @@ class FlapBad:
     calls: int
     stalled: int = 0
     herd: int = 0
+    bursts: int = 0
 
 
 @dataclass(frozen=True)
@@ -106,6 +150,7 @@ class RecheckDue:
 class RecheckResult:
     ok: bool
     flapping: bool
+    herd: int = 0
 
 
 @dataclass(frozen=True)
@@ -183,7 +228,7 @@ def blank() -> dict[str, Any]:
 
 
 _UP = {"errors": 0, "first_error_at": None, "down": False, "bad_reason": None, "rechecks_failed": 0,
-       "next_recheck_at": None, "rechecking": False}
+       "next_recheck_at": None, "rechecking": False, "stall_trip": False}
 
 
 def failover_due(st: State) -> bool:
@@ -224,10 +269,13 @@ def decide(st: State, ev: Event) -> tuple[State, list[Effect], Next]:
                                 "once (OnlyFans or our side); not marked bad", (ev.stalled, ev.calls, ev.herd))], None
             last = cur.get("stall_at")
             if last is not None and ev.now - last < STALL_MOVE_GAP_S:
-                return st, [Log(logging.INFO, "proxy %s: %d timeouts/resets in %d calls within the hour of its last "
-                                "stall trip; not marked bad", (ev.stalled, ev.calls))], None
+                return st, [Log(logging.INFO, "proxy %s: %d timeouts/resets in %d calls within %d min of its last "
+                                "stall trip; not marked bad", (ev.stalled, ev.calls, STALL_MOVE_GAP_S // 60))], None
             nxt["stall_at"] = ev.now
             why = Log(logging.WARNING, "proxy %s is DOWN (%d timeouts/resets in %d calls)", (ev.stalled, ev.calls))
+            if ev.bursts:
+                why = Log(logging.WARNING, "proxy %s is DOWN (%d stall bursts in %d min)",
+                          (ev.bursts, STALL_BURST_WINDOW_S // 60))
         return nxt, [why, Announce(True), *([] if ev.watching else [Watch()])], None
 
     if isinstance(ev, CallErr):
@@ -282,6 +330,10 @@ def decide(st: State, ev: Event) -> tuple[State, list[Effect], Next]:
             nxt: State = {**cur, **_UP} if st is not None else None
             effects, then = _resume(nxt)
             return nxt, [Log(logging.WARNING, "proxy %s is back up (recheck)"), Announce(False), *effects], then
+        if st is not None and cur.get("stall_trip") and ev.herd >= STALL_HERD:
+            effects, then = _resume(cur)
+            return cur, [Log(logging.WARNING, "proxy %s: %d proxies stall at once (OnlyFans or our side); not moving",
+                             (ev.herd,)), *effects], then
         nxt = {**cur, "rechecks_failed": cur.get("rechecks_failed", 0) + 1} if st is not None else None
         effects, then = _resume(nxt)
         return nxt, ([Failover()] if failover_due(nxt) else []) + effects, then

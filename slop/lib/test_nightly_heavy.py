@@ -227,7 +227,7 @@ def test_invariant_only_ok_heavies_rest_and_every_forced_heavy_runs(seed):
         forced = (off or n not in newest or newest[n][0]["verdict"] != "OK" or n in late
                   or n not in {k for k, v in doc["scenarios"].items() if v.get("sha")}
                   or (picked and n in picked and picked[n][0][0] in nt.NIGHTLY_TIERS)
-                  or n in nt.volume_slice(sorted(heavy), nt.normal_night(day), nt.HEAVY_PER_NIGHT))
+                  or n in nt.volume_slice(sorted(heavy), day, nt.HEAVY_PER_NIGHT))
         assert (n in plan["all"]) == (n not in resting), n
         if forced:
             assert n in plan["all"] and n not in resting, (n, hp)
@@ -462,14 +462,15 @@ def test_stop_md_keeps_the_heavy_line_once_planning_got_that_far(why, notes, hea
 
 
 @pytest.mark.parametrize("n", [9, 10])
-def test_heavy_rotation_gives_every_heavy_a_slot_within_cadence_normal_nights(n):
+@pytest.mark.parametrize("phases", [["all"], ["volume", "all"], list(nt.PHASES)])
+def test_heavy_rotation_gives_every_heavy_a_slot_within_cadence_normal_nights(n, phases):
     names = TEN[:n]
     paths = {x: nt.SLOP / "scenarios" / f"{x}.py" for x in names}
     doc = {"scenarios": {x: {"sha": "x"} for x in names}}
     history = _h(*[[_r(x) for x in names]] * 3)
     prev = {"name": history[0][0], "sha": "s", "rows": history[0][1]}
-    normal = [d for d in range(739000, 739060) if not nt.is_map_night(d, False, list(nt.PHASES))]
-    today = [nt.build_plan(paths, doc, ["all"], False, {"x": 3}, d, prev=prev, picked={},
+    normal = [d for d in range(739000, 739060) if not nt.is_map_night(d, False, phases)]
+    today = [nt.build_plan(paths, doc, phases, False, {"x": 3}, d, prev=prev, picked={},
                            history=history)[2]["heavy"]["today"] for d in normal]
     k = -(-n // nt.HEAVY_PER_NIGHT)
     assert all(set().union(*today[i:i + k]) == set(names) for i in range(len(today) - k + 1))

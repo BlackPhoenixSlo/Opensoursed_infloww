@@ -105,6 +105,37 @@ def case_another_agencys_records_never_appear_and_a_chatter_is_refused():
     _records(ANON, status=401)
 
 
+def _shares(client=OWNER_A, body: dict | None = None, status: int = 200):
+    if body is None:
+        body = {"events": [{k: r[k] for k in ("clock_event_id", "employee_id", "account_id", "in_utc", "out_utc")}
+                           for r in _records() if r["clock_event_id"] in (EV1, EV2)]}
+    r = client.post("/admin/stats/shift-sales", json=body)
+    assert r.status_code == status, f"{body}: {r.status_code} {r.text}"
+    return sorted((x["clock_event_id"], x["employee_id"], x["account_id"], x["cents"], x["sales"])
+                  for x in r.json()["shares"]) if status == 200 else None
+
+
+def case_a_cell_answers_shift_sales_for_posted_events_inside_the_range():
+    assert _shares() == sorted([(EV1, E1, C, 1200, 2), (EV2, E2, C, 425, 2)])
+    evs = {"events": [{"clock_event_id": EV1, "employee_id": E1, "account_id": C,
+                       "in_utc": f"{DAY}T09:00:00Z", "out_utc": f"{DAY}T11:00:00Z"}]}
+    assert _shares(body={**evs, "from": f"{DAY}T10:00:00Z", "to": f"{DAY}T12:00:00Z"}) == [(EV1, E1, C, 200, 1)]
+    assert _shares(OWNER_B, body=evs) == []
+    _shares(body={"events": "x"}, status=422)
+    _shares(body={"events": [{"clock_event_id": "x", "employee_id": E1, "in_utc": DAY}]}, status=422)
+    _shares(CHATTER_A, body=evs, status=403)
+
+
+def case_a_cell_counts_only_the_creators_it_owns():
+    import sales_attribution
+    real = sales_attribution.owned_set
+    sales_attribution.owned_set = lambda: frozenset({"someone_else"})
+    try:
+        assert _shares() == []
+    finally:
+        sales_attribution.owned_set = real
+
+
 def _delete(client, ev, status: int = 200):
     r = client.delete(f"/admin/shifts/clock-events/{ev}")
     assert r.status_code == status, f"delete {ev}: {r.status_code} {r.text}"

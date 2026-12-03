@@ -10,6 +10,7 @@ log = logging.getLogger("of-relay.automation.registry")
 Automation = Callable[..., Awaitable[dict]]
 _REGISTRY: dict[str, Automation] = {}
 _REQUEUE_ON_REFUSAL: dict[str, bool] = {}
+_HELD_REASONS: dict[str, frozenset[str]] = {}
 
 # Retired kind -> live name; the one home for renames, delete an entry once prod rows are migrated
 LEGACY_KINDS: dict[str, str] = {
@@ -30,7 +31,8 @@ def kind_family(kind: str) -> tuple[str, ...]:
     return (live,) + legacy_names(live)
 
 
-def register(kind: str, *, requeue_on_refusal: bool = False) -> Callable[[Automation], Automation]:
+def register(kind: str, *, requeue_on_refusal: bool = False,
+             held_reasons: frozenset[str] = frozenset()) -> Callable[[Automation], Automation]:
     def deco(fn: Automation) -> Automation:
         prev = _REGISTRY.get(kind)
         if prev is not None and prev is not fn:
@@ -40,6 +42,7 @@ def register(kind: str, *, requeue_on_refusal: bool = False) -> Callable[[Automa
             )
         _REGISTRY[kind] = fn
         _REQUEUE_ON_REFUSAL[kind] = requeue_on_refusal
+        _HELD_REASONS[kind] = held_reasons
         return fn
     return deco
 
@@ -50,6 +53,10 @@ def get_automation(kind: str) -> Automation | None:
 
 def requeues_on_refusal(kind: str) -> bool:
     return _REQUEUE_ON_REFUSAL.get(canonical_kind(kind), False)
+
+
+def held_reasons_for(kind: str) -> frozenset[str]:
+    return _HELD_REASONS.get(canonical_kind(kind), frozenset())
 
 
 def registered_kinds() -> list[str]:

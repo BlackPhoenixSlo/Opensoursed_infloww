@@ -101,9 +101,9 @@ export const OURS = {
     moreError: "mt-2.5",
   },
   BubbleActions: {
-    menu: "left-0 mt-1 z-30 md:left-auto md:top-1/2 md:right-full md:mt-0 md:mr-1.5 md:-translate-y-1/2 md:flex md:min-w-0 md:max-w-none md:p-1 md:whitespace-nowrap md:origin-right",
-    menuItem: "md:w-auto",
-    details: "left-0 mt-1 z-30 md:left-auto md:right-0",
+    menu: "right-0 mt-1 z-30 !min-w-0 w-60 max-w-full md:static md:order-first md:mt-0 md:flex md:w-auto md:p-1 md:origin-right",
+    menuItem: "md:w-auto md:whitespace-nowrap md:px-1.5",
+    details: "right-0 mt-1 z-30 !min-w-0 w-60 max-w-full",
     detailsRow: "gap-3 px-2.5 py-1",
   },
   MessageList: {

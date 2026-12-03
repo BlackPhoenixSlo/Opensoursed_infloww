@@ -84,6 +84,15 @@ const pickCreator = (name: string) => fireEvent.click(creatorOptions().find((o) 
 const pickAllCreators = () => fireEvent.click(creatorOptions()[0]);
 
 
+it("identifies partial Creator counts in the per-Creator view", async () => {
+  const reads = get.getMockImplementation()!;
+  get.mockImplementation((path: string, ctx) => path === OVERVIEW
+    ? Promise.resolve({ accounts: [], sequences: [], tags: [], failedCells: ["s03"] })
+    : reads(path, ctx));
+  await mount();
+  expect(await screen.findByText("Partial data · s03 unavailable")).toBeVisible();
+});
+
 describe("Scripts follows the capture's order", () => {
   it("shows the header: title, Creator picker, Learn, Share, More; no Creator rail", async () => {
     await mount();

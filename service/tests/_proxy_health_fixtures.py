@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import logging
 import tempfile
 import time
 from pathlib import Path
@@ -21,6 +22,8 @@ def _registry() -> None:
     proxy_health._state.clear()
     proxy_health._watchers.clear()
     proxy_health._tele.clear()
+    proxy_health._moves.clear()
+    proxy_health._recent_stalls.clear()
     proxy_health.verify_pick = lambda p, **_: True
 
 
@@ -109,6 +112,8 @@ def _pool(n: int = 3, tier_break: int | None = None) -> list[str]:
     proxy_health._state.clear()
     proxy_health._watchers.clear()
     proxy_health._tele.clear()
+    proxy_health._moves.clear()
+    proxy_health._recent_stalls.clear()
     proxy_health.verify_pick = _REAL_VERIFY
     return labels
 
@@ -122,7 +127,7 @@ def _bad(label: str, due: bool = False) -> None:
                                   "rechecks_failed": proxy_health_decide.FAILOVER_AFTER_RECHECKS if due else 0}
 
 
-def _spread_refusals(label: str, ok: int, refused: int, buckets: int = 3) -> None:
+def _spread_refusals(label: str, ok: int, refused: int, buckets: int = proxy_health_decide.FLAP_BUCKETS) -> None:
     for _ in range(ok):
         proxy_health._sample(label, False)
     for i in range(refused):
@@ -131,3 +136,21 @@ def _spread_refusals(label: str, ok: int, refused: int, buckets: int = 3) -> Non
         proxy_health._sample(label, True)
 
 
+DOWN_PROBES = (False,) * (1 + proxy_health_decide.FAILOVER_AFTER_RECHECKS)
+
+
+def _herd_guard(label: str) -> None:
+    refused = proxy_health_decide.FLAP_BUCKETS
+    calls = round(refused * 150 / proxy_health.FLAP_PCT_DEFAULT)
+    _spread_refusals(label, calls - refused, refused)
+
+
+class _Lines:
+    def __enter__(self):
+        self.lines, self._h = [], logging.Handler()
+        self._h.emit = lambda r: self.lines.append(r.getMessage())
+        proxy_health.log.addHandler(self._h)
+        return self.lines
+
+    def __exit__(self, *_):
+        proxy_health.log.removeHandler(self._h)

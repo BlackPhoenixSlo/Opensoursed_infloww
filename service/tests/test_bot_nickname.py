@@ -12,11 +12,12 @@ _harness.bootstrap()
 from types import MappingProxyType, SimpleNamespace  # noqa: E402
 
 from account_config_api import _ConfigBody, get_account_config, put_account_config  # noqa: E402
-from automations._fan_notes import substitute_placeholders, template_fan_name  # noqa: E402
+from automations._fan_notes import substitute_placeholders  # noqa: E402
 from automations.names import clean_name, fan_address, resolve_fan_name  # noqa: E402
 from db.engine import get_session  # noqa: E402
-from db.models import Account, AccountAiConfig, Fan  # noqa: E402
-from fans import FanUpdateBody, get_fan, update_fan  # noqa: E402
+from db.models import Account, AccountAiConfig, Fan, List as ListModel  # noqa: E402
+from sqlalchemy import select  # noqa: E402
+from fans import FanUpdateBody, _apply_fan_update, get_fan, update_fan  # noqa: E402
 
 
 def case_plan_table():
@@ -92,10 +93,12 @@ def case_template_fan_name():
         (fan(), None),
         (fan(nickname_for_bot="T-man", real_name="Mike Ross", is_name_real=True), "T-man"),
         (fan(real_name="Mike Ross", is_name_real=True), "Mike"),
-        (fan(real_name="Mike", fan_chosen_nickname="Daddy"), "Daddy"),
+        (fan(real_name="Mike", fan_chosen_nickname="Daddy"), "Mike"),
+        (fan(real_name="Okay", is_name_real=True), None),
+        (fan(fan_chosen_nickname="Daddy"), None),
     ]
     for f, exp in rows:
-        assert template_fan_name(f) == exp, (f, template_fan_name(f), exp)
+        assert (resolve_fan_name(f) or None) == exp, (f, resolve_fan_name(f), exp)
     assert substitute_placeholders("hey {name}", None, fallback="handsome") == "hey handsome"
     assert substitute_placeholders("hey {name}", None, name="T-man", fallback="x") == "hey T-man"
     assert substitute_placeholders("hallo {Name} aus {CITY}", None, name="Tobi") == "hallo Tobi aus"
@@ -120,20 +123,36 @@ async def case_patch_rule_and_script_name():
 
     row = await update_fan(aid, 1, FanUpdateBody(nickname_for_bot="  T-man "))
     assert (row["nickname_for_bot"], row["custom_nickname"], row["script_name"]) == \
-        ("T-man", "T-man", "T-man"), row
+        ("T-man", None, "T-man"), row
 
     row = await update_fan(aid, 1, FanUpdateBody(nickname_for_bot="Bear"))
-    assert (row["custom_nickname"], row["script_name"]) == ("T-man", "Bear"), row
+    assert (row["custom_nickname"], row["script_name"]) == (None, "Bear"), row
 
     row = await update_fan(aid, 1, FanUpdateBody(nickname_for_bot=""))
     assert (row["nickname_for_bot"], row["custom_nickname"], row["script_name"]) == \
-        (None, "T-man", "T-man"), row
+        (None, None, "babe"), row
 
     row = await update_fan(aid, 1, FanUpdateBody(custom_nickname=None))
     assert row["custom_nickname"] is None and row["nickname_for_bot"] is None, row
 
     row = await update_fan(aid, 2, FanUpdateBody(nickname_for_bot="Kai", custom_nickname="Bob"))
     assert (row["custom_nickname"], row["script_name"]) == ("Bob", "Kai"), row
+
+    await _seed(aid, 3, 4)
+    row = await update_fan(aid, 3, FanUpdateBody(nickname_for_bot="T-man", custom_nickname_if_empty="T-man"))
+    assert (row["nickname_for_bot"], row["custom_nickname"]) == ("T-man", "T-man"), row
+    await update_fan(aid, 4, FanUpdateBody(custom_nickname="Old Nick"))
+    row = await update_fan(aid, 4, FanUpdateBody(nickname_for_bot="T-man", custom_nickname_if_empty="T-man"))
+    assert (row["nickname_for_bot"], row["custom_nickname"]) == ("T-man", "Old Nick"), row
+
+    await _seed(aid, 5)
+    async with get_session() as s:
+        f = await s.get(Fan, (aid, 5))
+        async with get_session() as other:
+            (await other.get(Fan, (aid, 5))).custom_nickname = "Race Nick"
+            await other.commit()
+        row = await _apply_fan_update(s, f, {"nickname_for_bot": "T-man", "custom_nickname_if_empty": "T-man"})
+    assert (row["nickname_for_bot"], row["custom_nickname"]) == ("T-man", "Race Nick"), row
 
 
 async def case_script_name_uses_creator_default():
@@ -143,15 +162,45 @@ async def case_script_name_uses_creator_default():
         s.add(AccountAiConfig(account_id=aid, voice="him"))
         await s.commit()
     assert (await get_fan(aid, 5))["script_name"] == "boy"
+    assert (await get_account_config(account_id=aid))["fan_address"] == "boy"
+    from fastapi import HTTPException
+
+    for invalid in ("{name}", "x" * 41):
+        try:
+            await put_account_config(_ConfigBody(account_id=aid, config={"default_fan_name": invalid}))
+        except HTTPException as exc:
+            assert exc.status_code == 422, exc
+        else:
+            raise AssertionError(invalid)
+    try:
+        await put_account_config(_ConfigBody(account_id=aid, config={
+            "default_fan_name": "{name}", "audience_of_list_id": 777}))
+    except HTTPException as exc:
+        assert exc.status_code == 422, exc
+    else:
+        raise AssertionError("refused default_fan_name saved")
+    async with get_session() as s:
+        mirrors = (await s.execute(select(ListModel).where(ListModel.account_id == aid))).scalars().all()
+    assert mirrors == [], mirrors
     await put_account_config(_ConfigBody(account_id=aid, config={"default_fan_name": " handsome "}))
     resp = await get_account_config(account_id=aid)
     assert resp["config"]["default_fan_name"] == "handsome", resp["config"]
+    assert resp["fan_address"] == "handsome"
     assert resp["fan_address_default"] == "boy", resp["fan_address_default"]
     assert (await get_fan(aid, 5))["script_name"] == "handsome"
     await put_account_config(_ConfigBody(account_id=aid, config={"persona": "x"}))
     assert (await get_account_config(account_id=aid))["config"]["default_fan_name"] == "handsome"
     await put_account_config(_ConfigBody(account_id=aid, config={"default_fan_name": ""}))
     assert (await get_account_config(account_id=aid))["config"]["default_fan_name"] is None
+
+    for legacy in (" {name} ", "x" * 41):
+        async with get_session() as s:
+            row = await s.get(AccountAiConfig, aid)
+            row.default_fan_name = legacy
+        resp = await put_account_config(_ConfigBody(
+            account_id=aid, config={"default_fan_name": legacy, "persona": "updated"}))
+        assert resp["config"]["default_fan_name"] == legacy
+        assert resp["config"]["persona"] == "updated"
 
 
 async def case_followup_never_labels_the_address_a_name():
@@ -191,6 +240,60 @@ async def case_followup_never_labels_the_address_a_name():
     assert "name/handle is T-man." in sys1 and user1.startswith("Fan first name: T-man\n"), (sys1, user1)
     assert "name/handle" not in sys2 and "u12345" not in sys2 + user2, (sys2, user2)
     assert "Fan name: unknown, call him handsome" in user2, user2
+
+
+async def case_failed_followup_config_read_does_not_claim_step():
+    from sqlalchemy import event, select
+    from unittest.mock import patch
+
+    from automations import lifecycle_messages
+    from db.engine import engine
+    from db.models import LifecycleMessageClaim
+
+    aid, fid = "bn_followup_claim", 11
+    await _seed(aid, fid)
+    config_reads = 0
+
+    def fail_second_config_read(_conn, _cursor, statement, params, *_args):
+        nonlocal config_reads
+        if "FROM account_ai_config" in statement and aid in params:
+            config_reads += 1
+            if config_reads == 2:
+                raise RuntimeError("config read unavailable")
+
+    event.listen(engine.sync_engine, "before_cursor_execute", fail_second_config_read)
+    try:
+        try:
+            with patch.object(lifecycle_messages.ax, "_make_client", return_value=object()):
+                await lifecycle_messages.run_follow_up(aid, lifecycle_messages.BIRTHDAY, {
+                    "fan_id": fid, "event": "test", "steps": [
+                        {"text": "Hi {name}", "delay_minutes": 1},
+                    ],
+                })
+        except RuntimeError as exc:
+            assert str(exc) == "config read unavailable", exc
+        else:
+            raise AssertionError("config read failure was not reached")
+    finally:
+        event.remove(engine.sync_engine, "before_cursor_execute", fail_second_config_read)
+    async with get_session() as s:
+        claim = await s.scalar(select(LifecycleMessageClaim).where(
+            LifecycleMessageClaim.account_id == aid))
+    assert claim is None, claim
+
+
+def case_reply_prompt_uses_address_or_verbatim_nickname():
+    from automations import full_ai_writers, welcome_chatter_for_info
+
+    wcfi = welcome_chatter_for_info
+    for name, expected in (("", "- if you address him, use: handsome"),
+                           ("Mike/Tom", "- name/nickname: Mike/Tom")):
+        fan = Fan(account_id="bn_prompt", fan_id=1, nickname_for_bot=name)
+        messages, _ = wcfi._build_messages("persona", fan, wcfi._Candidate(1), set(),
+                                            address="handsome")
+        assert expected in messages[1]["content"], messages[1]
+    user = full_ai_writers._chat_user(full_ai_writers._fan({"nickname_for_bot": "Mike/Tom"}), [], [])
+    assert "- name/nickname: Mike/Tom" in user, user
 
 
 _harness.run()

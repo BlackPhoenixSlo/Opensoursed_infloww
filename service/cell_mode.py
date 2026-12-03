@@ -135,6 +135,10 @@ def owned(platform: str, account_id: str) -> bool:
     return f"{platform}:{account_id}" in {a.strip() for a in os.environ.get("OI_ACCOUNTS", "").split(",")}
 
 
+def owned_platform(account_id: str) -> str | None:
+    return _owned_platforms().get(str(account_id))
+
+
 _STATE_KEY = "oi_cell_gen"
 _data_gen: int | None = None
 

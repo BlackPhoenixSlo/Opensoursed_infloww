@@ -200,6 +200,10 @@ services:
       # Inflowwww proxy pool (Add creator › "Inflowwww proxy"): the proxy
       # lines, comma-separated, read at startup. Format: docs/proxies.md.
       INFLOWW_PROXIES: "${INFLOWW_PROXIES:-}"
+      PROXY_STALL_FAILOVER: "${PROXY_STALL_FAILOVER:-}"
+      PROXY_MOVE_COOLDOWN_S: "${PROXY_MOVE_COOLDOWN_S:-}"
+      PROXY_MOVES_PER_HOUR: "${PROXY_MOVES_PER_HOUR:-}"
+      PROXY_MOVES_PER_DAY: "${PROXY_MOVES_PER_DAY:-}"
       # Keep running's Host fence (ADR-0041): this box's id, UNIQUE per box (never shared by
       # a failover pair). Ticking Keep running stamps it; only the box whose id matches makes
       # automatic promo creates. Unset = none here (test, shadow, demo and copied stacks).

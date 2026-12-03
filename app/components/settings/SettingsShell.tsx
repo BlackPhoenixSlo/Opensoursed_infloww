@@ -7,7 +7,7 @@ import { X } from "lucide-react";
 import SettingsNav from "@/components/settings/SettingsNav";
 import { DeniedPagePanel } from "@/components/shell/DeniedPage";
 import { useIsChatterOnly } from "@/components/shell/useIsChatterOnly";
-import { useInDesktopApp } from "@/hooks/useInDesktopApp";
+import { useHidesDesktopDownload } from "@/hooks/useHidesDesktopDownload";
 import { SETTINGS_TABS } from "@/lib/nav";
 import { DESKTOP_TITLE, DESKTOP_URL } from "@/lib/brand";
 
@@ -15,7 +15,7 @@ export default function SettingsShell({ children }: { children: React.ReactNode 
   const router = useRouter();
   const pathname = usePathname();
   const chatterOnly = useIsChatterOnly();
-  const inApp = useInDesktopApp();
+  const hidesDownload = useHidesDesktopDownload();
   const ownerOnly = chatterOnly && SETTINGS_TABS.some((t) => t.chatterHidden && t.href === pathname);
   // A deep link opened in a new tab has no history to go back to.
   const close = () => (window.history.length > 1 ? router.back() : router.push("/"));
@@ -28,7 +28,7 @@ export default function SettingsShell({ children }: { children: React.ReactNode 
       >
         <h1 className="text-[length:var(--if-fs-lg)] font-[var(--if-fw-title)] text-[var(--if-fg)]">Settings</h1>
         <div className="ml-auto flex items-center gap-3">
-          {!inApp && (
+          {!hidesDownload && (
             <a
               href={DESKTOP_URL}
               title={DESKTOP_TITLE}

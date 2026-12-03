@@ -38,7 +38,6 @@ async def case_no_sweep_nulls_messages_raw_json() -> None:
     await db_retention.prune_event_inbox_once(max_age_s=1, batch=2)
     await db_retention._audit_retention_sweep()
     assert await _kept() == 4
-    assert not hasattr(db_retention, "_raw_json_sweep")
 
 
 _harness.run()

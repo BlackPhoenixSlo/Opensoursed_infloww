@@ -32,7 +32,7 @@ vi.mock("@/lib/relay", async (orig) => ({
   },
   relayFile: (...a: unknown[]) => relayFile(...a),
 }));
-vi.mock("@/lib/csv", () => ({ saveBlob: (...a: unknown[]) => saveBlob(...a) }));
+vi.mock("@/lib/saveFile", () => ({ saveBlob: (...a: unknown[]) => saveBlob(...a) }));
 
 afterEach(() => {
   cleanup();

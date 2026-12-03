@@ -25,6 +25,7 @@ export interface StashedFile {
 export interface StashEntry {
   input: SendInput;
   opId: string;
+  uncertain?: true;
   files: StashedFile[];
 }
 

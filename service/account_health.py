@@ -146,6 +146,15 @@ async def deactivated_ids() -> set[str]:
     return {r[0] for r in rows}
 
 
+async def unscannable_ids() -> set[str]:
+    async with get_session() as s:
+        rows = (await s.execute(
+            select(AccountHealth.account_id)
+            .where(AccountHealth.deactivated_at.isnot(None) | AccountHealth.session_dead_at.isnot(None))
+        )).all()
+    return {r[0] for r in rows}
+
+
 async def deactivate(account_id: str) -> bool:
     async with get_session() as s:
         row = (await s.execute(

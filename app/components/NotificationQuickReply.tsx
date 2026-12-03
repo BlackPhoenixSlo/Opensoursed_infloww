@@ -22,15 +22,22 @@ export function QuickReplyField({ accountId, fanId, name }: { accountId: string;
     fromUserName: meQ.data?.name ?? meQ.data?.username ?? "you",
   });
 
+  const id = state.failed?.tempId;
+  const readFailedBubble = () => id == null ? undefined : handle.data?.find((m) => m._tempId === id);
+  const uncertain = Boolean(state.failed?.uncertain || readFailedBubble()?._failedUncertain);
+
   const submit = async (e: FormEvent) => {
     e.preventDefault();
-    if (!canSubmit(state)) return;
+    const entry = id == null ? undefined : sendStash.get(id);
+    const bubble = readFailedBubble();
+    const uncertainNow = Boolean(uncertain || bubble?._failedUncertain || entry?.uncertain);
+    if (!canSubmit(state, uncertainNow)) return;
     // A failed send keeps its bubble; resending retries or replaces it: one bubble, one send per message.
-    const id = state.failed?.tempId;
     const plan = planSubmit(state, {
-      stashed: id != null && sendStash.get(id) !== undefined,
+      stashed: entry !== undefined,
       delivered: id != null && sendStash.delivered(id),
-      pending: id != null && !!handle.data?.find((m) => m._tempId === id)?._pending,
+      pending: !!bubble?._pending,
+      uncertain: uncertainNow,
     });
     if (plan.kind === "done" || plan.kind === "busy") return dispatch({ type: plan.kind });
     dispatch({ type: "submit" });
@@ -65,7 +72,7 @@ export function QuickReplyField({ accountId, fanId, name }: { accountId: string;
         />
         <button
           type="submit"
-          disabled={!canSubmit(state)}
+          disabled={!canSubmit(state, uncertain)}
           className="h-8 px-3 rounded-md bg-accent text-white text-xs font-semibold disabled:opacity-50"
         >
           Send

@@ -102,6 +102,7 @@ class PutContext(NamedTuple):
     stored_cap: int | None = None
     # Chatter's PUT: the cap is the owner's money, a sent value is ignored.
     cap_locked: bool = False
+    stored_default_fan_name: str | None = None
 
 
 def _head(cfg: Any, allowed: set[str]) -> Head:
@@ -275,6 +276,14 @@ def _clean(cfg: Any, existing: PutContext) -> dict[str, Any]:
         vals["cotag_tag_videos"] = True if bool(cfg.get("cotag_tag_videos")) else None
     if cotag_user_sent:
         vals["cotag_username"] = cotag_username
-    if "default_fan_name" in cfg:
-        vals["default_fan_name"] = clean_text(cfg.get("default_fan_name"), "default_fan_name")
+    vals.update(default_fan_name_put(cfg, existing.stored_default_fan_name))
     return vals
+
+
+def default_fan_name_put(cfg: Any, stored: str | None) -> dict[str, Any]:
+    if "default_fan_name" not in cfg or cfg["default_fan_name"] == stored:
+        return {}
+    name = clean_text(cfg.get("default_fan_name"), "default_fan_name")
+    if name and (len(name) > 40 or "{" in name or "}" in name):
+        raise HTTPException(422, "default_fan_name must be at most 40 characters and cannot contain braces")
+    return {"default_fan_name": name}

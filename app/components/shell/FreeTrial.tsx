@@ -27,6 +27,7 @@ import { IF_MODAL_BOX, IF_MODAL_MASK } from "@/components/ui/ifModal";
 import { InfoCircleSolid } from "@/components/shell/inflowwIcons";
 import { BUY_URL, trialDaysLeft } from "@/lib/freeTrial";
 import { subscribeToStorage } from "@/lib/storageSync";
+import { useInNativeShell } from "@/lib/nativeShell";
 
 /** Days left on the signed-in principal's trial (the User cookie wins, as
  *  everywhere), 0 once over, null while unknown. */
@@ -107,8 +108,9 @@ function ExpiredNag() {
   const allowed = settings ? settings.preferences?.hide_trial_popup !== true : failed;
   // Per mount: AppShell mounts once per page load, so this is per app start.
   const [closed, setClosed] = useState(false);
+  const inShell = useInNativeShell();
   return (
-    <Dialog.Root open={allowed && !closed} onOpenChange={(o) => { if (!o) setClosed(true); }}>
+    <Dialog.Root open={allowed && !closed && !inShell} onOpenChange={(o) => { if (!o) setClosed(true); }}>
       <Dialog.Portal>
         {/* IfModal's look (antd's modal), kept on Radix: the 70% mask, the kit box, the × 16px in. */}
         <Dialog.Overlay className={`fixed inset-0 z-[60] ${IF_MODAL_MASK}`} />

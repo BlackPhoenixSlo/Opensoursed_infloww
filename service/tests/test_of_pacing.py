@@ -97,6 +97,18 @@ def case_asked_wait_table():
         assert of_pacing.asked_wait("Thu, 01 Jan 1970 00:00:01 GMT", 7.0) == 7.0
 
 
+def case_cooling_while_closed_or_recovering():
+    of_pacing._gates.clear()
+    assert of_pacing.cooling("c1") is False
+    of_pacing._gates["c1"] = of_pacing._Gate(closed=True, cool_until=10.0)
+    assert of_pacing.cooling("c1", clock=lambda: 1.0) is True
+    assert of_pacing.cooling("c1", clock=lambda: 10.0) is False
+    of_pacing._gates["c1"] = of_pacing._Gate(gap=of_pacing.PAGE_GAP_S, clean_since=0.0)
+    assert of_pacing.cooling("c1", clock=lambda: 1.0) is True
+    assert of_pacing.cooling("c1", clock=lambda: 10_000.0) is False
+    of_pacing._gates.clear()
+
+
 def case_outside_walk_plain():
     _knobs(PAGE_GAP_S=0.5)
     t0 = time.monotonic()

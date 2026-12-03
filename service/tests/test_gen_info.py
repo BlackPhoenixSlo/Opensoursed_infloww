@@ -236,9 +236,9 @@ async def case_thin_paying_fan_autoscraped():
     await _seed_fan_with_msgs(aid, 8001, in_msgs=5, spend_cents=500)
     await _seed_fan_with_msgs(aid, 8002, in_msgs=8, spend_cents=500)
     await _seed_scrape_history(aid, 8002, datetime.utcnow() - timedelta(days=1))
-    await _seed_fan_with_msgs(aid, 8003, in_msgs=8, spend_cents=0)
+    await _seed_fan_with_msgs(aid, 8003, in_msgs=8, spend_cents=0, step=timedelta(hours=6))
 
-    res = await run_once(aid, "gen_info", payload=_CLASSIC)
+    res = await run_once(aid, "gen_info", payload={})
     assert res["status"] == "ok", res
     assert res["deferred_for_scrape"] == 1, res
 
@@ -749,6 +749,13 @@ async def case_name_only_trims_display_name():
             res = await run_once(aid, "gen_info", payload=_CLASSIC)
             assert res["status"] == "ok", res
             assert fake.nicks == exp, (display, fake.nicks)
+            if exp:
+                _GROK_PROFILE["real_name"] = "Mike"
+                fake.nicks.clear()
+                res = await run_once(aid, "gen_info", payload={"force_ids": [fan]})
+                assert res["generated"] == 1, res
+                assert fake.nicks == [(fan, "Mike")], fake.nicks
+                _GROK_PROFILE["real_name"] = ""
     finally:
         _GROK_PROFILE.clear()
         _GROK_PROFILE.update(saved)
@@ -901,11 +908,48 @@ async def case_lazy_gates_marked_force_only():
     _install_fake_llm()
     await _seed_account(aid)
     await _seed_fan_with_msgs(aid, fan, in_msgs=9)
+    await _seed_fan_with_msgs(aid, 8602, in_msgs=9, step=timedelta(hours=6))
     await _seed_gen_info_rule(aid, {"lazy_profiling": True})
     res = await run_once(aid, "gen_info", payload={"force_ids": [fan], "lazy_gates_force": True})
     assert res["generated"] == 0 and res["skipped_lazy"] == 1, res
     res = await run_once(aid, "gen_info", payload={"force_ids": [fan]})
-    assert res["generated"] == 1 and res["skipped_lazy"] == 0, res
+    assert res["generated"] == 2 and res["skipped_lazy"] == 0, res
+
+
+async def case_spent_attempts_without_profile():
+    aid, fan = "acc_gi_attempts", 8701
+    _install_fake_llm()
+    await _seed_account(aid)
+    await _seed_fan_with_msgs(aid, fan, in_msgs=55, name="user8701", spend_cents=500)
+    async with get_session() as s:
+        for status, cost in (("done", 1), ("done", 1), ("error", 1)):
+            s.add(GrokCall(account_id=aid, fan_id=fan, purpose="gen_info",
+                           model="test", endpoint="test", prompt_json="{}",
+                           status=status, cost_cents=cost,
+                           called_at=datetime.utcnow() - timedelta(days=8)))
+    res = await run_once(aid, "gen_info", payload={})
+    assert res["attempted"] == 0 and res["skipped_lazy"] == 1, res
+
+
+async def case_fansly_syncs_notes_never_nickname():
+    from pathlib import Path
+    from tempfile import TemporaryDirectory
+    from unittest.mock import patch
+
+    import accounts
+
+    aid, fan = "acc_gi_fansly", 8702
+    _install_fake_llm()
+    with TemporaryDirectory() as registry, patch.object(accounts, "ACCOUNTS_DIR", Path(registry)):
+        accounts.upsert_account(aid, platform="fansly")
+        await _seed_account(aid)
+        await _seed_fan_with_msgs(aid, fan, in_msgs=9)
+        fake = _FakeOF()
+        with patch.object(ax, "_make_client", return_value=fake):
+            res = await run_once(aid, "gen_info", payload=_CLASSIC)
+        assert res["generated"] == 1, res
+        assert fake.nicks == [], fake.nicks
+        assert fake.notes == [(fan, _EXPECTED_NOTE)], fake.notes
 
 
 _harness.run(
@@ -935,4 +979,6 @@ _harness.run(
     case_lazy_refill_skips_named_payer_under_50,
     case_lazy_filter_before_limit,
     case_lazy_gates_marked_force_only,
+    case_spent_attempts_without_profile,
+    case_fansly_syncs_notes_never_nickname,
 )

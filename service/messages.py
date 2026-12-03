@@ -6,7 +6,7 @@ from datetime import datetime, timedelta
 from typing import Any
 
 from fastapi import APIRouter, HTTPException, Query, Request
-from sqlalchemy import and_, func, or_, select, update
+from sqlalchemy import and_, false, func, or_, select, update
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -17,6 +17,7 @@ from events import js_safe_id
 from attribution_backfill import TRACKED_STATUSES
 from stats import _parse_date
 from auth import assert_account_owned, assert_employee_filter_owned, clamp_account_filter
+from agency_context import read_agency_user_id
 from stats_window import report_scope_ids
 from of_coerce import json_list
 from of_shapes import DIM_KEYS, media_urls
@@ -506,12 +507,14 @@ async def list_message_attribution(
     them — never the literal string "null"."""
     assert_account_owned(account_id)
     async with get_session() as s:
+        agency_id = await read_agency_user_id(account_id, db_session=s)
         q = (
             select(
                 Message.message_id,
                 Message.sent_by_employee_id,
                 Message.automation_kind,
                 Message.sender_name,
+                Employee.id.label("employee_id"),
                 Employee.display_name,
                 Employee.color,
                 Message.unsent_at,
@@ -521,7 +524,8 @@ async def list_message_attribution(
                 func.json_extract(Message.raw_json, "$.queueId").label("queue_id"),
             )
             .select_from(Message)
-            .outerjoin(Employee, Employee.id == Message.sent_by_employee_id)
+            .outerjoin(Employee, and_(Employee.id == Message.sent_by_employee_id, Employee.user_id == agency_id)
+                       if agency_id is not None else false())
             .where(
                 Message.account_id == account_id,
                 Message.fan_id == fan_id,
@@ -532,14 +536,14 @@ async def list_message_attribution(
             q = q.where(Message.message_id >= since_id)
         q = q.order_by(Message.message_id.desc()).limit(limit)
         rows = (await s.execute(q)).all()
-        by_run, by_queue = await _mass_runs_for(s, account_id, rows)
+        by_run, by_queue = await _mass_runs_for(s, account_id, rows, agency_id)
 
     by_msg_id: dict[str, dict[str, Any]] = {}
     for r in rows:
         run = by_run.get(r.mass_run_id) or by_queue.get(_as_int(r.queue_id))
-        employee_id, display_name, color = r.sent_by_employee_id, r.display_name, r.color
+        employee_id, display_name, color = r.employee_id, r.display_name, r.color
         kind = r.automation_kind
-        if run is not None and employee_id is None and not kind:
+        if run is not None and r.sent_by_employee_id is None and not kind:
             kind = run.automation_kind or "send_mass_message"
             employee_id, display_name, color = run.employee_id, run.display_name, run.color
         by_msg_id[str(r.message_id)] = {
@@ -562,18 +566,21 @@ def _as_int(v: Any) -> int | None:
         return None
 
 
-async def _mass_runs_for(s: AsyncSession, account_id: str, rows: list) -> tuple[dict, dict]:
+async def _mass_runs_for(s: AsyncSession, account_id: str, rows: list,
+                         agency_id: str | None) -> tuple[dict, dict]:
     # LIST-audience and automation blasts never stamp mass_run_id on the per-fan copies; OF's queueId on the copy is the run's queue_id.
     loose = [r for r in rows if r.sent_by_employee_id is None and not r.automation_kind]
     run_ids = {r.mass_run_id for r in loose if r.mass_run_id is not None}
     queue_ids = {q for r in loose if r.mass_run_id is None and (q := _as_int(r.queue_id)) is not None}
     if not run_ids and not queue_ids:
         return {}, {}
+    starter = (and_(Employee.id == MassRun.started_by_employee_id, Employee.user_id == agency_id)
+               if agency_id is not None else false())
     found = (await s.execute(
         select(MassRun.id, MassRun.queue_id, MassRun.automation_kind,
-               MassRun.started_by_employee_id.label("employee_id"),
+               Employee.id.label("employee_id"),
                Employee.display_name, Employee.color)
-        .outerjoin(Employee, Employee.id == MassRun.started_by_employee_id)
+        .outerjoin(Employee, starter)
         .where(MassRun.account_id == account_id,
                or_(MassRun.id.in_(run_ids), MassRun.queue_id.in_(queue_ids)))
     )).all()

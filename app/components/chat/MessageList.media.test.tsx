@@ -113,6 +113,23 @@ describe("MessageList video tiles", () => {
 
 describe("MessageList audio", () => {
   const MP3 = "https://cdn/voice.mp3";
+
+  it("uses the full voice source and hides locked audio when paging the lightbox", () => {
+    const { container } = renderWithProviders(
+      <MessageList {...baseProps} ownerUserId={555} messages={incoming([
+        photo(601),
+        { id: 702, type: "audio", files: { full: { url: MP3 } } },
+        { id: 703, type: "audio", canView: false, files: { source: { url: MP3 } } },
+      ])} />,
+    );
+    const dialog = openViewer(container);
+    const next = dialog.querySelector("[aria-label='Next image']")!;
+    fireEvent.click(next);
+    expect(dialog.querySelector("audio")?.getAttribute("src")).toContain(encodeURIComponent(MP3));
+    fireEvent.click(next);
+    expect(dialog.querySelector("audio")).toBeNull();
+    expect(dialog.textContent).toContain("Locked media");
+  });
   const audio = (over: Partial<OFMedia> = {}): OFMedia => ({
     id: 701, type: "audio", duration: 7, files: { full: { url: MP3 }, source: { url: MP3 } }, ...over,
   });

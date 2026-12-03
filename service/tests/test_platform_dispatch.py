@@ -530,6 +530,13 @@ async def _server_schedule_on(client: _ProbeClient) -> bool:
     return client.calls == ["schedule_message"]
 
 
+async def _online_subscribers_on(client: _ProbeClient) -> bool:
+    _login()
+    r = http.get(server._ONLINE_IDS_PATH, headers={"X-Account-Id": AID})
+    assert r.status_code != 500, r.text
+    return r.status_code != 501
+
+
 async def _history_unread_gate_on(client: _ProbeClient) -> bool:
     client.calls.clear()
     await scrape_chats._scrape_one_chat(
@@ -541,6 +548,7 @@ async def _history_unread_gate_on(client: _ProbeClient) -> bool:
 
 
 PROBES = {
+    Lack.ONLINE_SUBSCRIBERS: _online_subscribers_on,
     Lack.REFERRALS: _referrals_on,
     Lack.WALL_MEDIA: _wall_media_on,
     Lack.HISTORY_UNREAD_GATE: _history_unread_gate_on,

@@ -161,4 +161,38 @@ def case_fansly_wall_scan_stays_a_500() -> None:
     assert fake.posts_for == [] and fake.me_calls == 0, (fake.posts_for, fake.me_calls)
 
 
+class _FailingWall(_WallClient):
+    def __init__(self, exc):
+        super().__init__("12345")
+        self.exc = exc
+
+    def user_posts(self, uid, **_kw):
+        self.posts_for.append(uid)
+        raise self.exc
+
+
+def case_an_of_or_network_failure_is_a_502_or_the_stored_wall_never_a_500() -> None:
+    from types import SimpleNamespace
+
+    from curl_cffi import requests as curl_requests
+    from of_client import OFAPIError
+    c = _login("owner_a")
+    wrong_user = OFAPIError("400", response=SimpleNamespace(
+        status_code=400, text='{"error":{"code":301,"message":"Wrong user."}}', headers={}))
+    r = _wall(c, _FailingWall(wrong_user))
+    assert r.status_code == 502, f"{r.status_code} {r.text}"
+    assert r.json()["detail"]["upstream_status"] == 400 and "Wrong user" in r.json()["detail"]["upstream_body"], r.text
+
+    assert _wall(c, _WallClient("12345")).status_code == 200
+    orig = server._load_client
+    server._load_client = lambda _aid: _FailingWall(curl_requests.exceptions.ConnectionError("curl: (56) Recv failure"))
+    try:
+        r = c.get("/admin/vault/wall-media", params={"account_id": ACC_A})
+    finally:
+        server._load_client = orig
+    assert r.status_code == 200, f"{r.status_code} {r.text}"
+    assert r.json()["incomplete"] is True and 4242 in r.json()["media_ids"], r.json()
+    assert r.json()["fully_backfilled"] is True, r.json()
+
+
 _harness.run()

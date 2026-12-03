@@ -73,6 +73,26 @@ describe("cell-mode roster", () => {
       resetCellFlagForTests();
     }
   });
+
+  it("a placed watcher comes back only as a watcher, never also as a bare Creator row", async () => {
+    const meta = document.createElement("meta");
+    meta.name = "oi-cells";
+    document.head.appendChild(meta);
+    resetCellFlagForTests();
+    try {
+      vi.spyOn(relay, "get").mockImplementation(((path: string, ctx?: { cellId?: string }) => {
+        if (path === "/auth/cells") return Promise.resolve(MAP);
+        if (ctx?.cellId === "s02") return Promise.resolve({ accounts: [{ id: "10", nickname: "Ten" }] });
+        return Promise.resolve({ accounts: [], watchers: [{ id: "20", nickname: "Watcher", role: "watcher" }] });
+      }) as typeof relay.get);
+      const r = await fetchAccounts();
+      expect(r.accounts.map((a) => a.id)).toEqual(["10"]);
+      expect(r.watchers?.map((w) => w.id)).toEqual(["20"]);
+    } finally {
+      meta.remove();
+      resetCellFlagForTests();
+    }
+  });
 });
 
 it("reloads once and keeps the prior grants when the control Cell fails", async () => {

@@ -26,7 +26,8 @@ import { bindLabels, bindTags, labelsOf, type PostLabelsResp, tagsRoute, type Ta
 import { refetchOwnStories, vaultStoryBody, type VaultStoryBody } from "@/lib/ofMirrorStory";
 import { lock, RECORD_POPUP, recordPopup, toast } from "@/lib/ofMirrorToast";
 import { useOfmNewWrites } from "@/lib/ofMirrorNewWrites";
-import { prefetchRecorder, recordSession, refusedAudio, voiceFile, type TakeRecording } from "@/lib/ofMirrorComposer";
+import { prefetchRecorder, recordSession, type TakeRecording } from "@/lib/ofMirrorComposer";
+import { refusedAudio, voiceFile } from "@/lib/voiceFile";
 
 export { clearDraft, collectPost, collectSchedule, type CreatePostBody, draftKey, loadDraft, mergeSendWith, type PostContext, type PostDraft, type PostHandlers, type PriceLimits, renderCalendar, saveDraft, type SearchPost, type SearchUser, type UploadsInFlight, type Voting } from "@/lib/ofMirrorPostDraft";
 export { applyFormsEmpty, applyLabelRows, applyTagRows, bindTags, labelsOf, LIST_ROW, markTagTabs, NO_RELEASE_FORMS, NOTHING_FOUND, type PostLabel, postLabelsOf, type PostLabelsResp, sortLabelRows, TAG_SORT_LABELS, type TagContext, tagHref, type TagPicks, tagRowMenu, tagsRoute, type TagView, tagViewClick, tagViewOf } from "@/lib/ofMirrorPostTags";

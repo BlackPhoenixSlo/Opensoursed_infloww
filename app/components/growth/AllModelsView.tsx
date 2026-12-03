@@ -1,6 +1,7 @@
 "use client";
 
 
+import { PartialCells } from "@/components/ui/PartialCells";
 import { useState } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { Check, Minus, Share2 } from "lucide-react";
@@ -82,6 +83,7 @@ export function AllModelsView({ accounts }: { accounts: AccountMeta[] }) {
         </div>
       )}
       {overview.isLoading && <div className="px-4 py-2 text-sm text-fg-dim">Loading…</div>}
+      <PartialCells cells={data?.failedCells} className="px-4 py-2 text-sm" />
       {overview.error && <div className="px-4 py-2 text-sm text-err">Failed to load: {overview.error.message || "unknown"}</div>}
 
       {!overview.isLoading && !overview.error && rows.length === 0 ? (

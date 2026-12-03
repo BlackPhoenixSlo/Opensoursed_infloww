@@ -14,7 +14,7 @@ export const PAUSED: SendFailure = { reason: PAUSED_REASON, paused: true };
 // A refused item is not a duration ceiling near 5:00: videos over 300s were delivered (measured); OF's vault API exposes no cause.
 export function parseSendFailure(body: unknown): SendFailure {
   const detail = (body as {
-    detail?: { message?: unknown; owned_media?: unknown; upstream_body?: unknown; op_state?: unknown; error?: unknown };
+    detail?: { message?: unknown; owned_media?: unknown; upstream_body?: unknown; upstream_status?: unknown; op_state?: unknown; error?: unknown };
   })?.detail;
   if (detail?.op_state === "uncertain" || detail?.error === "op_uncertain" || detail?.error === "op_pending") {
     return { ...UNCERTAIN };
@@ -28,6 +28,7 @@ export function parseSendFailure(body: unknown): SendFailure {
 
   const raw = detail?.upstream_body;
   if (typeof raw !== "string") return {};
+  if (detail?.upstream_status === "send_window_expired") return { reason: raw };
   let parsed: unknown;
   try {
     parsed = JSON.parse(raw);

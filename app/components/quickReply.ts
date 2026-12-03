@@ -1,12 +1,12 @@
 import type { SendSettled } from "@/hooks/useSendMessage";
 
-export type QuickReplyOutcome = { ok: true } | { ok: false; reason: string };
+export type QuickReplyOutcome = { ok: true } | { ok: false; reason: string; uncertain?: true };
 
 export interface QuickReplyState {
   text: string;
   sending: boolean;
   outcome: QuickReplyOutcome | null;
-  failed: { tempId: number; text: string } | null;
+  failed: { tempId: number; text: string; uncertain?: true } | null;
 }
 
 export type QuickReplyAction =
@@ -28,7 +28,9 @@ export function quickReplyReducer(s: QuickReplyState, a: QuickReplyAction): Quic
       if (a.outcome.ok) return { text: "", sending: false, outcome: a.outcome, failed: null };
       return {
         text: s.text, sending: false, outcome: a.outcome,
-        failed: a.tempId == null ? null : { tempId: a.tempId, text: buildPayload(s).text },
+        failed: a.tempId == null ? null : {
+          tempId: a.tempId, text: buildPayload(s).text, ...(a.outcome.uncertain && { uncertain: true }),
+        },
       };
     case "done":
       return QUICK_REPLY_EMPTY;
@@ -39,7 +41,10 @@ export function quickReplyReducer(s: QuickReplyState, a: QuickReplyAction): Quic
 
 export const BUSY_REASON = "Already sending from the chat.";
 
-export const canSubmit = (s: QuickReplyState) => !s.sending && s.text.trim() !== "";
+export function canSubmit(s: QuickReplyState, uncertain = Boolean(s.failed?.uncertain)): boolean {
+  const { text } = buildPayload(s);
+  return !s.sending && text !== "" && !(uncertain && text === s.failed?.text);
+}
 
 export const buildPayload = (s: QuickReplyState) => ({ text: s.text.trim() });
 
@@ -50,13 +55,13 @@ export type QuickReplyPlan =
   | { kind: "done" }
   | { kind: "busy" };
 
-export interface FailedBubble { stashed: boolean; delivered: boolean; pending: boolean }
+export interface FailedBubble { stashed: boolean; delivered: boolean; pending: boolean; uncertain?: boolean }
 
 export function planSubmit(s: QuickReplyState, bubble: FailedBubble): QuickReplyPlan {
   const payload = buildPayload(s);
   if (!s.failed) return { kind: "send", payload };
   const same = s.failed.text === payload.text;
-  if (bubble.pending) return same ? { kind: "busy" } : { kind: "send", payload };
+  if (bubble.pending || bubble.uncertain || s.failed.uncertain) return same ? { kind: "busy" } : { kind: "send", payload };
   if (bubble.stashed) return same ? { kind: "retry", tempId: s.failed.tempId } : { kind: "replace", tempId: s.failed.tempId, payload };
   if (bubble.delivered && same) return { kind: "done" };
   return { kind: "send", payload };
@@ -69,5 +74,6 @@ export function outcomeOf(ended: SendEnded): QuickReplyOutcome {
   if (ended && "error" in ended) {
     return { ok: false, reason: (ended.error instanceof Error && ended.error.message) || "Send failed." };
   }
-  return { ok: false, reason: (ended && !ended.sent && ended.failure?.reason) || "Send failed." };
+  const failure = ended && !ended.sent ? ended.failure : undefined;
+  return { ok: false, reason: failure?.reason || "Send failed.", ...(failure?.uncertain && { uncertain: true }) };
 }

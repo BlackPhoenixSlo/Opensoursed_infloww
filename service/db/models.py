@@ -21,6 +21,7 @@ from sqlalchemy import (
     Text,
     UniqueConstraint,
     func,
+    select,
     text,
     type_coerce,
 )
@@ -1904,6 +1905,25 @@ class LeakWatchTombstone(Base):
     created_at: Mapped[datetime] = _ts_now()
 
 
+class LeftCreator(Base):
+    __tablename__ = "left_creators"
+
+    account_id: Mapped[str] = mapped_column(String, primary_key=True)
+    platform: Mapped[str] = mapped_column(String, nullable=False)
+    left_at: Mapped[datetime] = mapped_column(DateTime, nullable=False)
+    by_user_id: Mapped[str | None] = mapped_column(String)
+
+
+class LeftPending(Base):
+    __tablename__ = "left_pending"
+
+    account_id: Mapped[str] = mapped_column(String, primary_key=True)
+    platform: Mapped[str] = mapped_column(String, nullable=False)
+    left_at: Mapped[datetime] = mapped_column(DateTime, nullable=False)
+    by_user_id: Mapped[str | None] = mapped_column(String)
+    failure: Mapped[str | None] = mapped_column(Text)
+
+
 class LeakWatchOptOut(Base):
     __tablename__ = "leak_watch_opt_out"
 
@@ -2619,7 +2639,18 @@ def is_paid_ratchet(is_paid: bool | None):
 def raw_json_merge(raw: str | None):
     if raw is None:
         return Message.raw_json
-    return case((func.json_valid(Message.raw_json) == 1, func.json_patch(Message.raw_json, raw)), else_=raw)
+    media = "$.media"
+    entry = func.json_each(Message.raw_json, media).table_valued("type", "value")
+    obj = case((entry.c.type == "object", entry.c.value), else_="{}")
+    non_slim = select(1).select_from(entry).where(
+        (func.json_remove(obj, "$.type", "$.url") != "{}")
+        | func.json_type(obj, "$.type").is_(None)
+        | func.json_type(obj, "$.url").is_not("text")
+        | (func.json_extract(obj, "$.url") == "")
+    ).exists()
+    keep_media = (func.json_array_length(Message.raw_json, media) > func.json_array_length(raw, media)) & ~non_slim
+    patch = case((keep_media, func.json_remove(raw, media)), else_=raw)
+    return case((func.json_valid(Message.raw_json) == 1, func.json_patch(Message.raw_json, patch)), else_=raw)
 
 
 class PushSubscription(Base):

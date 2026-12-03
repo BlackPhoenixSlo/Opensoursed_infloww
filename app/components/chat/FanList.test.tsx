@@ -1740,6 +1740,20 @@ describe("FanList", () => {
     expect(screen.queryByRole("list", { name: "Loading conversations" })).not.toBeInTheDocument();
   });
 
+  it("keeps an empty Online Fans view neutral until the roster answers", async () => {
+    serveChats(CHATS.map((chat) => ({ ...chat, isOnline: false, withUser: { ...chat.withUser, lastSeen: ago(60) } })));
+    let pending = true;
+    routeRelay("/api/of/v2/subscribers/online-ids", () => pending ? { pending, retry_after_s: 120 } : { ids: [] });
+    const { queryClient } = renderFanList({ onlineOnly: true });
+
+    expect(await screen.findByText("Online status unavailable")).toBeInTheDocument();
+    expect(screen.queryByText("No Fans online now")).not.toBeInTheDocument();
+
+    pending = false;
+    await act(() => queryClient.refetchQueries({ queryKey: ["of-online-subscribers"] }));
+    expect(await screen.findByText("No Fans online now")).toBeInTheDocument();
+  });
+
   it("the gear offers no Focus mode, and the rows follow the live order cut by Online Fans: a Fan's new message moves its row at once, with no \"new messages\" banner", async () => {
     const user = userEvent.setup();
     serveChats(CHATS);
@@ -1848,6 +1862,34 @@ describe("FanList", () => {
       expect(await within(filterRow()).findByRole("button", { name: "Inbox 2" })).toBeInTheDocument();
       await vi.waitFor(() => expect(rowOrder()).toEqual(["Fixture Fan Two", "Fixture Fan Three"]));
       expect(JSON.parse(localStorage.getItem("chatterly:inboxGroup:anon")!)).toEqual({ [ACCOUNT_ID]: 2 });
+    });
+
+    it("a pick in All Models becomes every Creator's pick, so switching to any Creator keeps it", async () => {
+      employeeHydrated = true;
+      scopeKind = "all";
+      ACCOUNTS = [CREATOR_ACCOUNT, OTHER_ACCOUNT];
+      serveSplit(2, { [FANS[0].id]: 1, [FANS[1].id]: 2, [FANS[2].id]: 2 });
+      routeRelay("/api/of/v2/chats?", (path, ctx) => ({
+        list: (new URLSearchParams(path.split("?")[1]).get("offset") ?? "0") !== "0" ? []
+          : ctx?.accountId === OTHER_ACCOUNT.id ? [answered(FAN_FOUR, 30)] : CHATS,
+        hasMore: false,
+      }));
+      const key = "chatterly:inboxGroup:anon";
+      localStorage.setItem(key, JSON.stringify({ [ACCOUNT_ID]: 1 }));
+      const user = userEvent.setup();
+      const { rerender } = renderFanList();
+      await rowOf("Fixture Fan Four");
+      await chooseInbox(user, "Inbox 2");
+      await vi.waitFor(() => expect(JSON.parse(localStorage.getItem(key)!)).toEqual({
+        [`${ACCOUNT_ID},${OTHER_ACCOUNT.id}`]: 2, [ACCOUNT_ID]: 2, [OTHER_ACCOUNT.id]: 2,
+      }));
+
+      scopeKind = "model";
+      for (const id of [OTHER_ACCOUNT.id, ACCOUNT_ID]) {
+        scopeCreator = id;
+        rerender(<FanList selected={null} onSelect={vi.fn()} />);
+        expect(await within(filterRow()).findByRole("button", { name: "Inbox 2" })).toBeInTheDocument();
+      }
     });
 
     it("in All Models, \"Inbox 1\" is group 1 of every Creator's own split, not a set of Creators", async () => {

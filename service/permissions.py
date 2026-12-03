@@ -333,7 +333,7 @@ PAGE_MAP: dict[str, tuple[str, tuple[str, ...]]] = {
     "/creators/proxy": ("Custom proxy", ()),
     "/creators/leaks": ("Leak tracker", ()),
     "/employees": ("Manage employees", ("/api/of/v2/vault/lists",)),
-    "/employees/shifts": ("Shift schedule", ("/admin/shifts", _BATCH_REASSIGN)),
+    "/employees/shifts": ("Shift schedule", ("/admin/shifts", "/admin/stats/shift-sales", _BATCH_REASSIGN)),
 }
 
 UNMAPPED: dict[str, str] = {

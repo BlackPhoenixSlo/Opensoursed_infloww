@@ -37,6 +37,7 @@ CAP_CENTS = 100
 DIALOG = '[role="dialog"][aria-modal="true"]'
 IMG = re.compile(r"/img(/scrub)?\?")
 COMPOSER = 'Press "/" + keyword'
+POPOVER_SEARCH = "Search script names and text"
 SENT_STEPS = (1, 3, 7)
 CHECKS = (FILL_ONE_PRESS, FILL_READ_BACK, FILL_SEND, FILL_ISOLATION, FILL_UNDO, DESCRIBE_OFFER, DESCRIBE_BLOCKED,
           DESCRIBE_REFUSED)
@@ -114,10 +115,15 @@ async def _poll(fn, timeout_s: float):
 
 
 async def _open(page, nickname: str, sequence: str, n_cards: int) -> None:
-    await ui.pick_creator(page, nickname, timeout_ms=WAIT_MS)
+    await ui.pick_header_creator(page, nickname, timeout_ms=WAIT_MS)
     await page.get_by_role("tab", name="Sequence").click(timeout=WAIT_MS)
-    await page.get_by_label("Search sequences").fill(sequence)
-    row = page.locator('aside[aria-label="Sequences"] li div[role="button"]').filter(
+    side = page.locator('aside[aria-label="Sequences"]')
+    search = side.get_by_role("searchbox", name="Search sequences")
+    await search.or_(side.get_by_role("button", name="Search sequences")).first.wait_for(timeout=WAIT_MS)
+    if not await search.count():
+        await side.get_by_role("button", name="Search sequences").click(timeout=WAIT_MS)
+    await search.fill(sequence)
+    row = side.locator('li div[role="button"]').filter(
         has=page.locator("span.truncate", has_text=re.compile(f"^{re.escape(sequence)}$")))
     await row.first.click(timeout=WAIT_MS)
     if not await _poll(lambda: page.evaluate(f"() => ({CARDS_JS})().length === {int(n_cards)}"), 60):
@@ -130,8 +136,7 @@ async def _scripts_state(page) -> dict:
         out["sequence_aside"] = await page.locator('aside[aria-label="Sequences"]').count() > 0
         out["notice"] = await page.get_by_role("status", name="Fill notice").count() > 0
         out["headings"] = await page.locator("h2").all_inner_texts()
-        out["creator"] = await page.get_by_test_id("of-creator-row").and_(
-            page.locator("[aria-current='true']")).all_inner_texts()
+        out["creator"] = await page.get_by_role("combobox", name="Creator").all_inner_texts()
     except Exception as e:  # noqa: BLE001 — evidence only
         out["error"] = f"{type(e).__name__}: {str(e)[:200]}"
     return out
@@ -253,8 +258,13 @@ async def _send(ctx, chat, aid: str, fan, row: dict) -> dict:
         composer = chat.get_by_placeholder(COMPOSER).first
         await composer.wait_for(timeout=WAIT_MS)
         await chat.get_by_title("Insert saved template").first.click(timeout=30_000)
-        await chat.get_by_placeholder("Search templates…").fill(key)
-        hit = chat.get_by_text(key).first
+        pop = chat.get_by_role("dialog", name="Scripts")
+        search = pop.get_by_role("textbox", name=POPOVER_SEARCH)
+        await search.or_(pop.get_by_role("button", name=POPOVER_SEARCH)).first.wait_for(timeout=30_000)
+        if not await search.count():
+            await pop.get_by_role("button", name=POPOVER_SEARCH).click(timeout=30_000)
+        await search.fill(key)
+        hit = pop.get_by_text(key).first
         await hit.wait_for(timeout=30_000)
         await hit.click()
         if not await _poll(lambda: chat.evaluate("(t) => [...document.querySelectorAll('textarea')].some((e) => "

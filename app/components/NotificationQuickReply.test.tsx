@@ -56,6 +56,24 @@ describe("QuickReplyField", () => {
     expect(field().value).toBe("hi");
   });
 
+  it("uncertain delivery blocks resubmitting the same line and keeps the failed bubble", async () => {
+    const failure = { reason: "May have sent", uncertain: true } as const;
+    sendStash.set(-1, { input: { text: "hi" }, opId: "op", files: [] });
+    send.mockResolvedValueOnce({ tempId: -1, failure, settled: Promise.resolve({ sent: false, failure }) });
+    send.mockResolvedValueOnce({ tempId: -2, failure: null, settled: Promise.resolve({ sent: true }) });
+    mount();
+    reply("hi");
+    expect(await screen.findByRole("alert")).toHaveTextContent("May have sent");
+    expect(screen.getByRole("button", { name: "Send" })).toBeDisabled();
+    reply(" hi ");
+    expect(send).toHaveBeenCalledTimes(1);
+    expect(retry).not.toHaveBeenCalled();
+    reply("different");
+    expect(await screen.findByRole("status")).toHaveTextContent("Sent");
+    expect(send).toHaveBeenCalledTimes(2);
+    expect(cancelOptimistic).not.toHaveBeenCalled();
+  });
+
   const failOnce = (text: string) => {
     const failure = { reason: "Fan blocked you" };
     send.mockImplementationOnce(async () => {

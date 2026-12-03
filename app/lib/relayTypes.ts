@@ -336,6 +336,7 @@ export interface FanProfileBlock {
 export interface FanUpdate {
   custom_nickname?: string | null;
   nickname_for_bot?: string | null;
+  custom_nickname_if_empty?: string;
   notes?: string | null;
   tags?: string[];
   real_name?: string | null;

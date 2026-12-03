@@ -21,7 +21,7 @@ COPIED = frozenset({
     "user_accounts", "chatter_account_access", "chatter_folder_access", "employee_account_access",
     "shift_assignments", "user_settings", "settings_versions", "sensitive_words", "owner_tokens",
     "user_llm_keys", "shifts", "mass_message_funnels", "blacklist",
-    "push_subscriptions", "runtime_switches",
+    "push_subscriptions", "runtime_switches", "left_creators",
 })
 CONTROL = frozenset({
     "clock_events", "chatters_invites", "ultra_plans", "grok_user_daily_cost",
@@ -29,7 +29,7 @@ CONTROL = frozenset({
     "leak_watch_tombstone", "leak_watch_opt_out", "leak_watch_auto_skip",
 })
 CONTROL_PREFIX = "bio_"
-CELL_MODE_ONLY_JOBS = frozenset({"agency-copy-poll", "bell-notices-to-control", "grant-age-watch", "public-link-backfill",
+CELL_MODE_ONLY_JOBS = frozenset({"agency-copy-poll", "bell-notices-to-control", "grant-age-watch", "public-link-backfill", "creator-leave-resend",
                                  "reservation-activation-retry", "s4s-sync"})
 LOCAL_BUT_REQUIRED = frozenset({"actions", "agency_notifications"})
 MODES = ("block", "record")

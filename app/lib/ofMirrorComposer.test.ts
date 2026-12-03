@@ -5,7 +5,8 @@ import { bindChat, chatDraftKey, collectMessage, loadChatDraft, loadVaultPick, v
 import { NO_EDIT_GIF, type ChatContext, type ChatDraft } from "./ofMirrorChatShared";
 import { bindMass, collectMass, loadMassDraft, massDraftKey, NO_MASS_FORMS, type MassDraft } from "./ofMirrorMass";
 import { applyData } from "./ofMirrorData";
-import { bareType, CAMERA_BLOCKED, GIF_ALONE, GIF_SEARCH_MS, MIC_BLOCKED, NO_GIFS, NO_MIC, notMedia, VOICE_MAX_MS, VOICE_WAV_RATE, wavBytes } from "./ofMirrorComposer";
+import { CAMERA_BLOCKED, GIF_ALONE, GIF_SEARCH_MS, MIC_BLOCKED, NO_GIFS, NO_MIC, notMedia, VOICE_MAX_MS } from "./ofMirrorComposer";
+import { bareType, VOICE_WAV_RATE, wavBytes } from "./voiceFile";
 import { uploadFailed } from "./ofMirrorPost";
 import { localIso, NOT_YET, SELECT_MODEL } from "./ofMirrorWrites";
 import type { GiphyItem, TaggedFriendUser, VaultMedia, VaultUploadResp } from "./relay";
@@ -335,6 +336,17 @@ function stubDecoder(undecodable = false) {
     }
   }
   vi.stubGlobal("OfflineAudioContext", Ctx);
+  vi.stubGlobal("Audio", class {
+    duration = 1;
+    onloadedmetadata?: () => void;
+    removeAttribute() {}
+    load() {}
+    set src(_url: string) { this.onloadedmetadata?.(); }
+  });
+  vi.stubGlobal("URL", class extends URL {
+    static createObjectURL = () => "blob:synthetic";
+    static revokeObjectURL = () => {};
+  });
   return { decoded, rates };
 }
 

@@ -4,10 +4,8 @@
 import { useQuery } from "@tanstack/react-query";
 
 import { reportQuery, type ReportQueryParams } from "@/hooks/reportQuery";
-import { cellMode } from "@/lib/cellFlag";
 import { mergeTopTippers } from "@/lib/cellReads";
-import { acrossCells } from "@/lib/cellStats";
-import { relay } from "@/lib/relay";
+import { oneOrAcrossCells } from "@/lib/cellStats";
 import { type FanId } from "@/lib/fanId";
 
 export interface TopTipperFan {
@@ -54,9 +52,8 @@ export function useTopTippers(params: UseTopTippersParams) {
       params.limit ?? 20,
     ],
     enabled,
-    queryFn: () => cellMode() && !params.account_id
-      ? acrossCells<TopTippersResp>(`/admin/top-tippers?${buildTopTippersQuery(params)}`, mergeTopTippers(params.limit ?? 20))
-      : relay.get<TopTippersResp>(`/admin/top-tippers?${buildTopTippersQuery(params)}`),
+    queryFn: () => oneOrAcrossCells<TopTippersResp>(
+      `/admin/top-tippers?${buildTopTippersQuery(params)}`, params.account_id, mergeTopTippers(params.limit ?? 20)),
     staleTime: 2 * 60_000,
     gcTime: 5 * 60 * 1000,
     refetchOnWindowFocus: false,

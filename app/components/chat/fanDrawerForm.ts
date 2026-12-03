@@ -79,18 +79,20 @@ export function nickPatch(nick: string, saved: string): { custom_nickname: strin
   return { custom_nickname: next || null };
 }
 
-export function botPatch(bot: string, saved: string): { nickname_for_bot: string | null } | null {
+export function botPatch(
+  bot: string, saved: string, nickBefore: string, platform: string | null, ofNickLoaded: boolean,
+): { nickname_for_bot: string | null; custom_nickname_if_empty?: string } | null {
   const next = bot.trim();
   if (next === saved.trim()) return null;
-  return { nickname_for_bot: next || null };
+  const patch = { nickname_for_bot: next || null };
+  return next && platform === "onlyfans" && ofNickLoaded && !nickBefore.trim() ? { ...patch, custom_nickname_if_empty: next } : patch;
 }
 
-export function ofNickFromBot(
-  bot: string | null | undefined, nickBefore: string, savedNick: string | null | undefined, platform: string | null,
+export function ofNickToPush(
+  patch: { custom_nickname_if_empty?: string }, savedNick: string | null | undefined,
 ): string | null {
-  const name = (bot ?? "").trim();
-  if (!name || platform !== "onlyfans" || nickBefore.trim()) return null;
-  return savedNick === name ? name : null;
+  const name = patch.custom_nickname_if_empty;
+  return name && savedNick === name ? name : null;
 }
 
 export function notesPatch(notes: string, saved: string): { notes: string | null } | null {

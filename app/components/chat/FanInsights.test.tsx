@@ -4,6 +4,7 @@ vi.mock("@/hooks/useCan", async () => {
   const { can } = await import("@/lib/platform");
   return {
     useCan: (_: unknown, cap: Parameters<typeof can>[1]) => can(platform.current, cap),
+    useCanOrFallback: (_: unknown, cap: Parameters<typeof can>[1]) => can(platform.current, cap),
     useAccountPlatform: () => platform.current,
   };
 });
@@ -321,28 +322,38 @@ describe("Fan insights edits", () => {
     fan.current = { ...fan.current, script_name: "babe" };
     await leaveBot("Mike 🔥");
     expect(bot().placeholder).toBe("babe");
-    expect(update.mutate).toHaveBeenCalledWith({ nickname_for_bot: "Mike 🔥" }, expect.anything());
+    expect(update.mutate).toHaveBeenCalledWith({ nickname_for_bot: "Mike 🔥", custom_nickname_if_empty: "Mike 🔥" }, expect.anything());
   });
 
-  it.each<[string, "onlyfans" | "fansly", string | null, boolean]>([
-    ["OnlyFans: the copied Nickname is written to OnlyFans", "onlyfans", "T-man", true],
-    ["Fansly: local only, no OnlyFans call", "fansly", "T-man", false],
-    ["OnlyFans: no copy made, no OnlyFans call", "onlyfans", null, false],
-  ])("leaving Nickname for bot with an empty Nickname — %s", async (_name, plat, copied, writes) => {
+  it.each([
+    ["onlyfans", true],
+    ["fansly", false],
+  ] as const)("leaving an empty Nickname on %s", async (plat, writes) => {
     platform.current = plat;
     update.mutate.mockImplementation((_patch: unknown, opts?: { onSuccess?: (n: unknown) => void }) =>
-      opts?.onSuccess?.({ ...fan.current, nickname_for_bot: "T-man", custom_nickname: copied }));
+      opts?.onSuccess?.({ ...fan.current, nickname_for_bot: "T-man", custom_nickname: writes ? "T-man" : null }));
     await leaveBot("T-man");
-    expect(update.mutate).toHaveBeenCalledWith({ nickname_for_bot: "T-man" }, expect.anything());
+    expect(update.mutate).toHaveBeenCalledWith(
+      writes ? { nickname_for_bot: "T-man", custom_nickname_if_empty: "T-man" } : { nickname_for_bot: "T-man" },
+      expect.anything(),
+    );
     const ofWrites = relayPut.mock.calls.filter(([p]) => String(p).includes("/custom-name"));
     expect(ofWrites).toEqual(writes ? [["/api/of/v2/subscriptions/7/custom-name", { name: "T-man" }, { accountId: "acct-a" }]] : []);
+  });
+
+  it("a Nickname saved elsewhere after the drawer loaded is not pushed over on OnlyFans", async () => {
+    update.mutate.mockImplementation((_patch: unknown, opts?: { onSuccess?: (n: unknown) => void }) =>
+      opts?.onSuccess?.({ ...fan.current, nickname_for_bot: "T-man", custom_nickname: "Old Nick" }));
+    await leaveBot("T-man");
+    expect(update.mutate).toHaveBeenCalledWith({ nickname_for_bot: "T-man", custom_nickname_if_empty: "T-man" }, expect.anything());
+    expect(relayPut.mock.calls.filter(([p]) => String(p).includes("/custom-name"))).toEqual([]);
   });
 
   it("leaving Nickname for bot when OnlyFans already has a Nickname makes no OnlyFans call", async () => {
     update.mutate.mockImplementation((_patch: unknown, opts?: { onSuccess?: (n: unknown) => void }) =>
       opts?.onSuccess?.({ ...fan.current, nickname_for_bot: "T-man", custom_nickname: "T-man" }));
     await leaveBot("T-man", "Old Nick");
-    expect(update.mutate).toHaveBeenCalledTimes(1);
+    expect(update.mutate).toHaveBeenCalledWith({ nickname_for_bot: "T-man" }, expect.anything());
     expect(relayPut).not.toHaveBeenCalled();
   });
 });

@@ -159,7 +159,7 @@ def case_refused_proxy_port_counts_in_the_warmup_too():
 
 
 def _under_request(headers, fn):
-    req = None if headers is None else types.SimpleNamespace(headers=headers, query_params={})
+    req = None if headers is None else types.SimpleNamespace(method="GET", headers=headers, query_params={})
     token = server._request_ctx.set(req)
     try:
         return server._proxy(fn)

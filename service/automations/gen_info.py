@@ -14,6 +14,7 @@ from db.engine import get_session
 from job_queue import current_rule_id
 from db.models import AccountAiConfig, Fan, FanProfile, GrokCall, Message, ScrapeHistory, Transaction
 import llm_client
+import platforms
 from llm_client import LLMCapExceeded, LLMError
 from ._fan_notes import build_facts_note, facts_from_fan, push_nick_and_notes
 from ._knobs import bool_knob, coerce_ids
@@ -162,6 +163,7 @@ async def _gather_candidates(
                 if c.first_in_at is None:
                     c.first_in_at = created_at
                 c.last_in_at = created_at
+                c.recent_in_at.append(created_at)
             if direction == "out" and is_paid and (price_cents or 0) > 0:
                 c.spend_cents += int(price_cents or 0)
             c.messages.append((direction, text))
@@ -174,7 +176,8 @@ async def _gather_candidates(
                     Fan.hobbies, Fan.occupation, Fan.relationship_status,
                     Fan.fetishes, Fan.recent_events, Fan.recent_events_timeline,
                     Fan.generated_nickname,
-                    Fan.custom_nickname, Fan.source, Fan.is_muted, Fan.subscribed_at,
+                    Fan.custom_nickname, Fan.nickname_for_bot, Fan.fan_chosen_nickname,
+                    Fan.source, Fan.is_muted, Fan.subscribed_at,
                     Fan.notes, Fan.applied_notes,
                 ).where(
                     Fan.account_id == account_id,
@@ -200,6 +203,8 @@ async def _gather_candidates(
                     "recent_events_timeline": r.recent_events_timeline or "[]",
                     "generated_nickname": r.generated_nickname or "",
                     "custom_nickname": r.custom_nickname or "",
+                    "nickname_for_bot": r.nickname_for_bot or "",
+                    "fan_chosen_nickname": r.fan_chosen_nickname or "",
                     "notes": r.notes or "",
                     "applied_notes": r.applied_notes or "",
                     "source": r.source or "",
@@ -319,7 +324,8 @@ async def _sync_of_fan_info(
         of_display_name=str(c.known.get("of_display_name") or "").strip(),
     )
     nick = build_structured_nickname(ftmp)
-    if nick == ftmp.custom_nickname or ("/" not in nick and nick == ftmp.of_display_name):
+    if (nick == ftmp.custom_nickname or ("/" not in nick and nick == ftmp.of_display_name)
+            or platforms.for_account(account_id).key != "onlyfans"):
         nick = ""
     # 200 pinned explicitly: this PUTs to OnlyFans
     notes = build_facts_note(facts_from_fan(ftmp), max_len=200, short_bio=short_bio)
@@ -380,44 +386,52 @@ async def _lazy_from_rule(account_id: str) -> bool:
     return bool_knob(rule_steps(primary_rule(rules)), "lazy_profiling", True)
 
 
-async def _gen_info_counts(account_id: str, fan_ids: list[int]) -> dict[int, int]:
+async def _gen_info_attempts(account_id: str, fan_ids: list[int]) -> dict[int, tuple[int, datetime]]:
     if not fan_ids:
         return {}
     async with get_session() as s:
         rows = (await s.execute(
-            select(GrokCall.fan_id, func.count())
+            select(GrokCall.fan_id, func.count(), func.max(GrokCall.called_at))
             .where(GrokCall.account_id == account_id,
                    GrokCall.fan_id.in_(fan_ids),
                    GrokCall.purpose == _PURPOSE,
-                   GrokCall.status == "done")
+                   GrokCall.was_dry_run.is_(False),
+                   or_(GrokCall.status == "done", GrokCall.cost_cents > 0))
             .group_by(GrokCall.fan_id)
         )).all()
-    return {int(fid): int(n) for fid, n in rows}
+    return {int(fid): (int(n), at) for fid, n, at in rows}
 
 
 async def _lazy_todo(
     account_id: str, force_ids: set[int], refill_ids: set[int], bypass: set[int],
     limit: int, now: datetime,
 ) -> tuple[list[gen_info_plan.Candidate], int, set[int], int]:
+    target_ids = refill_ids
+    if force_ids and not bypass:
+        target_ids = force_ids & refill_ids if refill_ids else force_ids
+        if not target_ids:
+            return [], 0, set(), 0
     candidates = await _gather_candidates(account_id, force_ids, _NO_LIMIT, now)
-    if refill_ids:
-        candidates = [c for c in candidates if c.fan_id in refill_ids]
+    if target_ids:
+        candidates = [c for c in candidates if c.fan_id in target_ids]
     prior = await _existing_profiles(account_id, [c.fan_id for c in candidates])
-    counts = await _gen_info_counts(account_id, [
-        c.fan_id for c in candidates
-        if c.fan_id in prior and c.spend_cents > 0 and not gen_info_plan.has_usable_name(c)])
+    attempts = await _gen_info_attempts(account_id, [c.fan_id for c in candidates])
     due: list[gen_info_plan.Candidate] = []
     skipped = 0
     for c in candidates:
         stored = prior.get(c.fan_id)
+        count, last_attempt = attempts.get(c.fan_id, (0, None))
         if c.fan_id in bypass or gen_info_plan.lazy_is_due(
                 c, stored[0] if stored else None, stored[1] if stored else None,
-                counts.get(c.fan_id, 0), now):
+                count, now, last_attempt=last_attempt):
             due.append(c)
         else:
             skipped += 1
     due = due[:max(limit, len(bypass))]
-    deferred = await _enqueue_thin_fan_scrapes(account_id, due, bypass, now)
+    due_ids = {c.fan_id for c in due}
+    scrape_candidates = [c for c in candidates
+                         if c.fan_id in due_ids or c.fan_msg_n < gen_info_plan.MIN_NEW_MSGS]
+    deferred = await _enqueue_thin_fan_scrapes(account_id, scrape_candidates, bypass, now)
     return [c for c in due if c.fan_id not in deferred], len(candidates), deferred, skipped
 
 
@@ -525,10 +539,7 @@ async def run(account_id: str, payload: dict, *, run_id: int) -> dict:
             stored = prior.get(c.fan_id)
             prev_count = stored[0] if stored else None
             last_gen_at = stored[1] if stored else None
-            fresh_after, volume_cap = gen_info_plan.tier_knobs(
-                c.spend_cents, c.recent_spend_cents, c.subscribed_at, now)
-            if gen_info_plan.profile_is_stale(prev_count, last_gen_at, c.fan_msg_n, now,
-                                fresh_after=fresh_after, volume_cap=volume_cap):
+            if gen_info_plan.classic_is_due(c, prev_count, last_gen_at, now):
                 todo.append(c)
             else:
                 skipped_fresh += 1

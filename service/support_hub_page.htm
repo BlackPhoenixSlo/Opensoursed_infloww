@@ -102,6 +102,8 @@ form { display:flex; flex-direction:column; gap:10px; max-width:360px; margin:40
       $("title").textContent = "Support";
     }
   }
+  function everyone(t) { return t.user_key === "*"; }
+  function reach(t) { return t.instance === "*" ? "every install" : t.instance; }
   function when(iso) {
     var d = new Date(iso);
     return isNaN(d) ? "" : d.toLocaleString([], { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" });
@@ -131,10 +133,16 @@ form { display:flex; flex-direction:column; gap:10px; max-width:360px; margin:40
         b.type = "button";
         var who = el("div", "who");
         if (t.unread) { var d = el("span", "dot"); d.title = "Unread"; who.appendChild(d); }
-        who.appendChild(el("span", null, (t.name || "?") + " · " + (t.role || "user")));
-        b.appendChild(who);
-        b.appendChild(el("div", "meta", t.instance + " · " + (t.agency_name || t.agency_id || "no agency") + " · " + when(t.last_at)));
-        b.appendChild(el("div", "last", (t.last_sender === "support" ? "You: " : "") + (t.last_text || "[photo]")));
+        if (everyone(t)) {
+          who.appendChild(el("span", null, "📣 Message everyone · " + reach(t)));
+          b.appendChild(who);
+          b.appendChild(el("div", "last", t.last_text ? "You: " + t.last_text : "Shows in every user's Support chat"));
+        } else {
+          who.appendChild(el("span", null, (t.name || "?") + " · " + (t.role || "user")));
+          b.appendChild(who);
+          b.appendChild(el("div", "meta", t.instance + " · " + (t.agency_name || t.agency_id || "no agency") + " · " + when(t.last_at)));
+          b.appendChild(el("div", "last", (t.last_sender === "support" ? "You: " : "") + (t.last_text || "[photo]")));
+        }
         b.addEventListener("click", function () { openThread(t.id); });
         box.appendChild(b);
       });
@@ -165,8 +173,10 @@ form { display:flex; flex-direction:column; gap:10px; max-width:360px; margin:40
   function renderThread(j) {
     var t = j.thread;
     if (t.id !== openId) return;
-    $("title").textContent = t.name || "Thread";
-    $("threadMeta").textContent = (t.role || "user") + " · " + (t.agency_name || t.agency_id || "no agency") + " · " + t.instance;
+    $("title").textContent = everyone(t) ? "Message everyone" : (t.name || "Thread");
+    $("threadMeta").textContent = everyone(t)
+      ? "Goes to every user's Support chat on " + reach(t) + ", including people who never wrote in."
+      : (t.role || "user") + " · " + (t.agency_name || t.agency_id || "no agency") + " · " + t.instance;
     var box = $("msgs");
     var fresh = shown.thread !== t.id;
     shown.thread = t.id;

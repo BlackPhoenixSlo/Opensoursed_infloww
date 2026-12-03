@@ -1,6 +1,8 @@
 "use client";
 
 
+import { useState } from "react";
+
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 
 import type { Gran } from "@/components/stats/chart";
@@ -8,7 +10,7 @@ import { ssePoll } from "@/lib/events";
 import { ofProfileQuery } from "@/hooks/useAccountAvatar";
 import { cellMode } from "@/lib/cellFlag";
 import { mergeChattingSeries, mergeChattingStats, mergeCoverage, mergeIngestHealth, mergeRecent, mergeSalesAttr } from "@/lib/cellMerges";
-import { acrossCells, mergePerEmployee, mergePerModel } from "@/lib/cellStats";
+import { acrossCells, mergePerEmployee, mergePerModel, oneOrAcrossCells } from "@/lib/cellStats";
 import { loadCellMap } from "@/lib/cellMap";
 import { mergeCellAnswers, windowPosts, type CellOutcome, type SalesWindow } from "@/lib/clockReassign";
 import { relay, type RelayContext } from "@/lib/relay";
@@ -69,7 +71,7 @@ export function useAttributionCoverage(
       if (accountId) qs.set("account_id", accountId);
       const s = qs.toString();
       const path = `/admin/stats/attribution-coverage${s ? `?${s}` : ""}`;
-      return accountId ? relay.get<CoverageResp>(path, BG_CTX) : acrossCells<CoverageResp>(path, mergeCoverage, BG_CTX);
+      return oneOrAcrossCells<CoverageResp>(path, accountId, mergeCoverage, BG_CTX);
     },
     ...CACHE,
   });
@@ -354,14 +356,15 @@ export interface AutomationRunsResp {
   runs: AutomationRunRow[];
 }
 
-export function useAutomationRuns(limit: number = 200) {
+export function useAutomationRuns(limit: number, accountId: string | null | undefined, kind: string) {
   return useQuery<AutomationRunsResp>({
-    queryKey: ["stats", "automation-runs", limit] as const,
-    queryFn: () =>
-      relay.get<AutomationRunsResp>(
-        `/admin/stats/automation-runs?limit=${limit}`,
-        BG_CTX,
-      ),
+    queryKey: ["stats", "automation-runs", limit, accountId, kind] as const,
+    enabled: !!accountId,
+    queryFn: () => {
+      if (!accountId) return { runs: [] };
+      const filters = new URLSearchParams({ account_id: accountId, kind });
+      return relay.get<AutomationRunsResp>(`/admin/stats/automation-runs?limit=${limit}&${filters}`, { ...BG_CTX, accountId });
+    },
     staleTime: 30_000,
     refetchInterval: ssePoll(5 * 60_000, 60_000),
     refetchOnWindowFocus: true,
@@ -770,7 +773,14 @@ export function useFanReport(
 }
 
 
-export function useStatsRefresh() {
+export function useStatsRefresh(extra?: string) {
   const qc = useQueryClient();
-  return () => qc.invalidateQueries({ queryKey: ["stats"] });
+  const [busy, setBusy] = useState(false);
+  const refresh = () => {
+    setBusy(true);
+    const roots = extra ? ["stats", extra] : ["stats"];
+    void Promise.allSettled(roots.map((root) => qc.invalidateQueries({ queryKey: [root] })))
+      .finally(() => setBusy(false));
+  };
+  return { refresh, busy };
 }

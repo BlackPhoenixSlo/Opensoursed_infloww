@@ -43,6 +43,8 @@ const chat = (accountId: string, fan: number, name: string) => ({
   hasUnread: false, unreadMessagesCount: 0,
 }) as unknown as OFChatItem;
 let s03Down = true;
+let downFails = false;
+let downDeadAt: string | null = null;
 let meta: HTMLMetaElement;
 
 beforeEach(() => {
@@ -54,15 +56,18 @@ beforeEach(() => {
   document.head.append(meta);
   resetCellFlagForTests();
   s03Down = true;
+  downFails = false;
+  downDeadAt = null;
   const down = (ctx?: { cellId?: string | null }) => ctx?.cellId === "s03" && s03Down;
   routeRelay("/auth/cells", () => MAP);
   routeRelay("/admin/accounts", (_p, ctx) => down(ctx) ? Promise.reject(new RelayError(502, null, "HTTP 502"))
-    : { accounts: [ctx?.cellId === "s03" ? DOWN : UP], active_account_id: null });
+    : { accounts: [ctx?.cellId === "s03" ? { ...DOWN, session_dead_at: downDeadAt } : UP], active_account_id: null });
   routeRelay("/admin/screens/inbox", (path, ctx) => {
     if (down(ctx)) return Promise.reject(new RelayError(502, null, "HTTP 502"));
     const ids = new URLSearchParams(path.split("?")[1]).get("accounts")!.split(",");
-    return { answers: ids.map((id) => ({ accountId: id, read: "chats",
-      body: { list: [id === UP.id ? chat(id, 200000001, "Fan On Up") : chat(id, 200000002, "Fan On Down")], hasMore: false } })) };
+    return { answers: ids.map((id) => downFails && id === DOWN.id ? { accountId: id, read: "chats", status: 502, detail: "Wrong user." }
+      : { accountId: id, read: "chats",
+          body: { list: [id === UP.id ? chat(id, 200000001, "Fan On Up") : chat(id, 200000002, "Fan On Down")], hasMore: false } }) };
   });
   routeRelay("/admin/chats/recent", (_p, ctx) => down(ctx) ? Promise.reject(new RelayError(502, null, "HTTP 502")) : { list: [] });
 });
@@ -81,4 +86,17 @@ it("All inbox (GET /admin/screens/inbox, GET /admin/chats/recent) with Cell s03 
   await waitFor(() => expect(screen.queryByText("Cell s03: Cell down")).toBeNull());
   await screen.findByText("Fan On Down", undefined, { timeout: 4_000 });
   expect(relayGet.mock.calls.some(([p, c]) => p === "/admin/automation-kinds" && c?.cellId === "s03")).toBe(true);
+}, 15_000);
+
+it.each([
+  ["live", null, true],
+  ["dead (already shown Disconnected)", "2026-12-02T21:14:18Z", false],
+])("All inbox: a %s Creator whose chats failed is listed as 'Not loaded right now': %s", async (_n, deadAt, listed) => {
+  s03Down = false;
+  downFails = true;
+  downDeadAt = deadAt;
+  renderWithProviders(<FanList selected={null} onSelect={vi.fn()} />, new QueryClient({ defaultOptions: { queries: { retry: false } } }));
+  await screen.findByText("Fan On Up", undefined, { timeout: 4_000 });
+  if (listed) expect(await screen.findByText(/Not loaded right now: Nova Down\./, undefined, { timeout: 4_000 })).toBeInTheDocument();
+  else await new Promise((r) => setTimeout(r, 300)).then(() => expect(screen.queryByText(/Not loaded right now/)).toBeNull());
 }, 15_000);

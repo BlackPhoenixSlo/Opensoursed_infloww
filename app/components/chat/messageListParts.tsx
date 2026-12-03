@@ -16,6 +16,7 @@ export function dateDividerLabel(iso: string, now: Date): string {
 
 export interface RunLabel {
   sentBy: string | null;
+  unattributed?: boolean;
   receipt: "delivered" | "seen" | null;
 }
 
@@ -35,7 +36,7 @@ function runKey(m: OFMessage, ownerUserId: number | null, label: RunLabel): stri
   const side = (m._tempId ?? 0) < 0 ? "right" : resolveSide(m, ownerUserId);
   const d = new Date(m.createdAt ?? "");
   const minute = Number.isNaN(d.getTime()) ? "" : `${localDateKey(m.createdAt!)}-${d.getHours()}-${d.getMinutes()}`;
-  return JSON.stringify([side, minute, label.sentBy, side === "right" ? label.receipt : null]);
+  return JSON.stringify([side, minute, label.sentBy, !!label.unattributed, side === "right" ? label.receipt : null]);
 }
 
 export function QuoteCard({

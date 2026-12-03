@@ -50,7 +50,7 @@ async function cellsRoster(ctx?: QueryFunctionContext): Promise<AccountsResp> {
       for (const w of r?.watchers ?? []) if (!watchers.has(w.id)) watchers.set(w.id, w);
       active ??= r?.active_account_id ?? null;
     }
-    for (const a of m.accounts) if (!byId.has(a.account_id)) {
+    for (const a of m.accounts) if (!byId.has(a.account_id) && !watchers.has(a.account_id)) {
       byId.set(a.account_id, { id: a.account_id, platform: a.platform, is_active: true, proxy_down: true,
         ...(!answers[a.cell] ? { rosterPending: true } : {}),
       });

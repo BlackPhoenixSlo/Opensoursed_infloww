@@ -713,6 +713,45 @@ describe("ManageEmployees", () => {
     ]);
   });
 
+  it("in a browser, Copy on the invite link writes the clipboard inside the click", async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText } });
+    try {
+      await loaded();
+      const dialog = openAdd();
+      fireEvent.click(dialog.getByRole("radio", { name: "Invite link" }));
+      fireEvent.click(dialog.getByRole("button", { name: "Create invite link" }));
+      await dialog.findByRole("textbox", { name: "Invite link" });
+      fireEvent.click(dialog.getByRole("button", { name: "Copy" }));
+      expect(writeText).toHaveBeenCalledExactlyOnceWith(`${window.location.origin}/chatter-login?token=tok`);
+      expect(await dialog.findByRole("button", { name: "Copied" })).toBeInTheDocument();
+    } finally {
+      Object.defineProperty(navigator, "clipboard", { configurable: true, value: undefined });
+    }
+  });
+
+  it("in the Native shell, Copy on the invite link opens the share sheet with that URL, not the clipboard", async () => {
+    const share = vi.fn().mockResolvedValue({});
+    window.Capacitor = { isNativePlatform: () => true, getPlatform: () => "ios", Plugins: { Share: { share } } };
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText } });
+    try {
+      await loaded();
+      const dialog = openAdd();
+      fireEvent.click(dialog.getByRole("radio", { name: "Invite link" }));
+      fireEvent.click(dialog.getByRole("button", { name: "Create invite link" }));
+      const link = (await dialog.findByRole("textbox", { name: "Invite link" })) as HTMLInputElement;
+      fireEvent.click(dialog.getByRole("button", { name: "Copy" }));
+      expect(await dialog.findByRole("button", { name: "Shared" })).toBeInTheDocument();
+      expect(share).toHaveBeenCalledExactlyOnceWith({ url: `${window.location.origin}/chatter-login?token=tok` });
+      expect(link.value).toBe(`${window.location.origin}/chatter-login?token=tok`);
+      expect(writeText).not.toHaveBeenCalled();
+    } finally {
+      delete window.Capacitor;
+      Object.defineProperty(navigator, "clipboard", { configurable: true, value: undefined });
+    }
+  });
+
   it("Edit opens on the row's name, role, group and Creators, and saves them together", async () => {
     await loaded();
     fireEvent.click(within(rowOf("Beta Two")).getByRole("button", { name: "Edit" }));

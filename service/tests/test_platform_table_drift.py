@@ -29,7 +29,7 @@ CAP_METHODS: dict[str, tuple[str, ...]] = {
     "fan_activity": ("transactions",),
     "native_welcome": ("my_settings",),
 }
-APP_ONLY = frozenset({"rich_text", "filter_tips", "filter_priority", "filter_folders"})
+APP_ONLY = frozenset({"rich_text", "filter_tips", "filter_priority", "filter_folders", "online_subscribers"})
 HELD_DARK = {
     p.key: {cap: "UI Live check" for cap, methods in CAP_METHODS.items()
             if UI_HELD_LIVE_CHECKS.intersection(methods)}

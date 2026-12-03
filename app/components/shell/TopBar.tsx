@@ -33,7 +33,7 @@ import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { useUser } from "@/contexts/UserContext";
 import { useChatter } from "@/contexts/ChatterContext";
 import { useTheme } from "@/hooks/useTheme";
-import { useInDesktopApp } from "@/hooks/useInDesktopApp";
+import { useHidesDesktopDownload } from "@/hooks/useHidesDesktopDownload";
 import { useSfw } from "@/hooks/useBlurMode";
 import { NotificationBell } from "@/components/NotificationBell";
 import { AgencyFeed, AgencyKindSwitches, useAgencyUnread } from "@/components/AgencyNotifications";
@@ -196,7 +196,7 @@ export function AvatarMenu() {
   const { user, logout } = useUser();
   const { chatter, logout: chatterLogout } = useChatter();
   const { theme, toggle } = useTheme();
-  const inApp = useInDesktopApp();
+  const hidesDownload = useHidesDesktopDownload();
   const [open, setOpen] = useState(false);
   const ref = useRef<HTMLDivElement | null>(null);
 
@@ -236,7 +236,7 @@ export function AvatarMenu() {
           <button type="button" className={item} onClick={toggle}>
             {theme === "dark" ? "Light mode" : "Dark mode"}
           </button>
-          {!inApp && (
+          {!hidesDownload && (
             <a href={DESKTOP_URL} className={item} title={DESKTOP_TITLE}>
               <span aria-hidden="true">&#8595;</span>
               Download desktop app

@@ -19,7 +19,7 @@ describe("Go live's Start with the desktop Go live window on (ticket 127)", () =
   it("outside the desktop app: Start becomes the Download the app button, opening the download page", () => {
     const doc = load(GO_LIVE_PAGE);
     const download = vi.fn();
-    bindGoLiveWindow(doc, { desktop: false, accountId: "1001", download });
+    bindGoLiveWindow(doc, { desktop: false, shell: false, accountId: "1001", download });
     const b = start(doc);
     expect(DOWNLOAD_APP).toBe(`Download the ${BRAND_NAME} app`);
     expect([b.disabled, b.title, b.textContent!.trim(), b.hasAttribute("data-oi-wired")]).toEqual([false, "", DOWNLOAD_APP, true]);
@@ -32,7 +32,7 @@ describe("Go live's Start with the desktop Go live window on (ticket 127)", () =
     const doc = load(GO_LIVE_PAGE);
     const open = vi.fn().mockResolvedValue({ ok: true });
     const download = vi.fn();
-    bindGoLiveWindow(doc, { desktop: true, accountId: "1001", open, download });
+    bindGoLiveWindow(doc, { desktop: true, shell: false, accountId: "1001", open, download });
     const b = start(doc);
     expect([b.disabled, b.title, b.textContent!.trim()]).toEqual([false, "", "Start Live Video"]);
     expect(status(doc)).toBe(DESKTOP_HINT);
@@ -46,7 +46,7 @@ describe("Go live's Start with the desktop Go live window on (ticket 127)", () =
   it("no Relay session: the desktop opened OF's login page, so the note says to sign in there", async () => {
     const doc = load(GO_LIVE_PAGE);
     const open = vi.fn().mockResolvedValue({ ok: true, signIn: true });
-    bindGoLiveWindow(doc, { desktop: true, accountId: "1001", open, download: vi.fn() });
+    bindGoLiveWindow(doc, { desktop: true, shell: false, accountId: "1001", open, download: vi.fn() });
     start(doc).click();
     await flush();
     expect(noteText(doc)).toBe(OPENED_SIGN_IN);
@@ -55,7 +55,7 @@ describe("Go live's Start with the desktop Go live window on (ticket 127)", () =
   it("inside the desktop app with All Creators: asks to pick one, calls nothing", () => {
     const doc = load(GO_LIVE_PAGE);
     const open = vi.fn();
-    bindGoLiveWindow(doc, { desktop: true, accountId: null, open, download: vi.fn() });
+    bindGoLiveWindow(doc, { desktop: true, shell: false, accountId: null, open, download: vi.fn() });
     start(doc).click();
     expect(open).not.toHaveBeenCalled();
     expect(noteText(doc)).toBe(SELECT_MODEL);
@@ -64,7 +64,7 @@ describe("Go live's Start with the desktop Go live window on (ticket 127)", () =
   it("a refused open shows the desktop's plain message as an error; a thrown one a generic error", async () => {
     const doc = load(GO_LIVE_PAGE);
     const open = vi.fn().mockResolvedValueOnce({ ok: false, error: "You're not allowed to go live for this Creator." }).mockRejectedValueOnce(new Error("x"));
-    bindGoLiveWindow(doc, { desktop: true, accountId: "1001", open, download: vi.fn() });
+    bindGoLiveWindow(doc, { desktop: true, shell: false, accountId: "1001", open, download: vi.fn() });
     start(doc).click();
     await flush();
     expect(noteText(doc)).toBe("You're not allowed to go live for this Creator.");
@@ -76,14 +76,14 @@ describe("Go live's Start with the desktop Go live window on (ticket 127)", () =
 
   it("an old desktop app without the bridge call gets the Download button, as the web", () => {
     const doc = load(GO_LIVE_PAGE);
-    bindGoLiveWindow(doc, { desktop: true, accountId: "1001", download: vi.fn() });
+    bindGoLiveWindow(doc, { desktop: true, shell: false, accountId: "1001", download: vi.fn() });
     expect(start(doc).textContent!.trim()).toBe(DOWNLOAD_APP);
   });
 
   it("the read-only click fallback leaves the wired Start alone", async () => {
     const doc = load(GO_LIVE_PAGE);
     const open = vi.fn().mockResolvedValue({ ok: true });
-    bindGoLiveWindow(doc, { desktop: true, accountId: "1001", open, download: vi.fn() });
+    bindGoLiveWindow(doc, { desktop: true, shell: false, accountId: "1001", open, download: vi.fn() });
     const handlers = { uploadProfileImage: vi.fn(), saveProfile: vi.fn(), setReplyOnSubscribe: vi.fn(), submit: vi.fn(), navigate: vi.fn() };
     const unbind = bindWrites(doc, GO_LIVE_PAGE, handlers, true);
     start(doc).click();
@@ -96,7 +96,7 @@ describe("Go live's Start with the desktop Go live window on (ticket 127)", () =
   it("unbinding restores today's disabled Start and Not available status", () => {
     const doc = load(GO_LIVE_PAGE);
     const download = vi.fn();
-    const unbind = bindGoLiveWindow(doc, { desktop: false, accountId: "1", download });
+    const unbind = bindGoLiveWindow(doc, { desktop: false, shell: false, accountId: "1", download });
     unbind();
     const b = start(doc);
     expect([b.disabled, b.title, b.textContent!.trim(), b.hasAttribute("data-oi-wired")]).toEqual([true, NOT_YET, "Start Live Video", false]);

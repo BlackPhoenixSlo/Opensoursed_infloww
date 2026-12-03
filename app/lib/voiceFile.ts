@@ -1,7 +1,8 @@
 // OF's own recorder order; OF refused audio/mp4 .m4a (signed/create 400 "Invalid file type"), so anything else is re-encoded to WAV. mp3/ogg/wav accepted is assumed.
 export const VOICE_TYPES: Readonly<Record<string, string>> = { "audio/mpeg": "mp3", "audio/ogg": "ogg", "audio/wav": "wav" };
+const MAX_CONVERT_BYTES = 16 * 1024 * 1024;
+const MAX_CONVERT_SECONDS = 10 * 60;
 const WAV = "audio/wav";
-// OF's recorder asks 16 kHz on Android only; 16 kHz everywhere is assumed (a third of 48 kHz's size under OF's 350 MB cap).
 export const VOICE_WAV_RATE = 16_000;
 export const bareType = (t: string) => t.split(";")[0].trim().toLowerCase();
 
@@ -33,12 +34,47 @@ export function refusedAudio(file: File): boolean {
   return type.startsWith("audio/") && !Object.hasOwn(VOICE_TYPES, type);
 }
 export const NO_DECODER = "this browser cannot convert audio";
+async function readDuration(file: File): Promise<number> {
+  const media = new Audio();
+  const url = URL.createObjectURL(file);
+  let timeout: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return await new Promise<number>((resolve, reject) => {
+      const unavailable = () => reject(new Error("Unable to read audio duration"));
+      const read = () => {
+        if (Number.isFinite(media.duration)) resolve(media.duration);
+      };
+      media.preload = "metadata";
+      media.onerror = unavailable;
+      media.ondurationchange = read;
+      media.onloadedmetadata = () => {
+        // MediaRecorder WebM may omit duration; seeking past the end lets the browser discover it.
+        if (media.duration === Infinity) media.currentTime = Number.MAX_SAFE_INTEGER;
+        read();
+      };
+      timeout = setTimeout(unavailable, 3000);
+      media.src = url;
+    });
+  } finally {
+    clearTimeout(timeout);
+    media.onloadedmetadata = media.ondurationchange = media.onerror = null;
+    media.removeAttribute("src");
+    media.load();
+    URL.revokeObjectURL(url);
+  }
+}
+
 export async function voiceFile(file: File): Promise<File> {
   if (!refusedAudio(file)) return file;
+  if (file.size > MAX_CONVERT_BYTES) throw new Error("Audio is too large to convert (16 MB maximum)");
   const w = globalThis as unknown as { OfflineAudioContext?: typeof OfflineAudioContext; webkitOfflineAudioContext?: typeof OfflineAudioContext };
   const Ctx = w.OfflineAudioContext ?? w.webkitOfflineAudioContext;
   if (!Ctx) throw new Error(NO_DECODER);
+  const duration = await readDuration(file);
+  const tooLong = "Audio is too long to convert (10 minutes maximum)";
+  if (duration > MAX_CONVERT_SECONDS) throw new Error(tooLong);
   const audio = await new Ctx(1, 1, VOICE_WAV_RATE).decodeAudioData(await file.arrayBuffer());
+  if (audio.duration > MAX_CONVERT_SECONDS) throw new Error(tooLong);
   const n = audio.numberOfChannels;
   let mono = audio.getChannelData(0);
   if (n > 1) {

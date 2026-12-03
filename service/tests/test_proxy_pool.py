@@ -994,5 +994,13 @@ def case_tier_order_table():
         got = name_of[proxy_registry.get_for_account(moved[0])["label"]]
         assert (got, "".join(seen)) == (want, probed), (src, dead, got, seen)
 
+def case_sync_prefers_idle_later_tier_to_sharing():
+    _reset(f"{L1},{L2},|,{L3}")
+    first, second, spare = _labels(f"{L1},{L2},|,{L3}")
+    proxy_registry.assign_account(first, CREATOR_A)
+    proxy_registry.assign_account(second, CREATOR_B)
+    proxy_registry.sync_pool(f"{L2},|,{L3}")
+    assert proxy_registry.get_for_account(CREATOR_A)["label"] == spare
+    assert proxy_registry.get_for_account(CREATOR_B)["label"] == second
 
 _harness.run()

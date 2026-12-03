@@ -87,6 +87,7 @@ describe("uploadToVault", () => {
   afterEach(() => {
     vi.useRealTimers();
     vi.restoreAllMocks();
+    vi.unstubAllGlobals();
   });
 
   it("gives a hung upload a deadline from its turn: it aborts, fails as timed out, and the Creator's queue moves on", async () => {
@@ -115,7 +116,24 @@ describe("uploadToVault", () => {
     await vi.advanceTimersByTimeAsync(uploadDeadlineMs(1));
   });
 
+  function mockAudioDuration(duration: number) {
+    const revoke = vi.fn();
+    vi.stubGlobal("URL", class extends URL {
+      static createObjectURL = () => "blob:voice";
+      static revokeObjectURL = revoke;
+    });
+    vi.stubGlobal("Audio", class {
+      duration = duration;
+      onloadedmetadata?: () => void;
+      removeAttribute() {}
+      load() {}
+      set src(_url: string) { this.onloadedmetadata?.(); }
+    });
+    return revoke;
+  }
+
   it("sends mp3 as is and re-encodes OF-refused audio (m4a) to WAV before upload", async () => {
+    const revoke = mockAudioDuration(2);
     const sent: File[] = [];
     vi.spyOn(relay, "uploadFile").mockImplementation((...args: unknown[]) => {
       sent.push(args[1] as File);
@@ -131,6 +149,33 @@ describe("uploadToVault", () => {
     vi.unstubAllGlobals();
     expect(sent.map((f) => [f.name, f.type])).toEqual([["v.mp3", "audio/mpeg"], ["v.wav", "audio/wav"]]);
     expect(m.type).toBe("audio");
+    expect(revoke).toHaveBeenCalledWith("blob:voice");
+  });
+
+  it("rejects oversized conversions before decode, and long audio before decode", async () => {
+    const revoke = mockAudioDuration(601);
+    const decode = vi.fn(async () => ({ duration: 601 }));
+    vi.stubGlobal("OfflineAudioContext", class { decodeAudioData = decode; });
+    const large = file("voice.m4a", "audio/mp4");
+    Object.defineProperty(large, "size", { value: 16 * 1024 * 1024 + 1 });
+    await expect(uploadToVault("acct-caps", large, null)).rejects.toThrow("too large to convert");
+    expect(decode).not.toHaveBeenCalled();
+    await expect(uploadToVault("acct-caps", file("voice.m4a", "audio/mp4"), null)).rejects.toThrow("too long to convert");
+    expect(decode).not.toHaveBeenCalled();
+    expect(revoke).toHaveBeenCalledWith("blob:voice");
+  });
+
+  it("times out unreadable metadata and releases the URL before decode", async () => {
+    vi.useFakeTimers();
+    const revoke = mockAudioDuration(NaN);
+    const decode = vi.fn();
+    vi.stubGlobal("OfflineAudioContext", class { decodeAudioData = decode; });
+    const check = expect(uploadToVault("acct-no-duration", file("voice.m4a", "audio/mp4"), null))
+      .rejects.toThrow("Unable to read audio duration");
+    await vi.advanceTimersByTimeAsync(3000);
+    await check;
+    expect(decode).not.toHaveBeenCalled();
+    expect(revoke).toHaveBeenCalledWith("blob:voice");
   });
 
   it("allows a big file longer: two minutes plus 50 KB a second", () => {

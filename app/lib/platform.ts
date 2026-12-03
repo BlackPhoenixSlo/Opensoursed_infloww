@@ -8,7 +8,7 @@ import type { AccountMeta } from "@/lib/relay";
 export const CAPABILITIES = [
   "pin_message", "mark_unread", "restrict", "block", "chat_search", "chat_media", "vault_remove", "mass_message",
   "mass_history", "discount", "native_templates", "filter_tips", "filter_priority", "filter_folders", "rich_text",
-  "notifications_read", "subscriber_chart", "fan_activity", "native_welcome",
+  "notifications_read", "subscriber_chart", "fan_activity", "native_welcome", "online_subscribers",
 ] as const;
 export type Capability = (typeof CAPABILITIES)[number];
 
@@ -23,7 +23,7 @@ export const PLATFORMS = [
   { key: "fansly", label: "Fansly", lacks: [
     "pin_message", "mark_unread", "restrict", "block", "chat_search", "chat_media", "vault_remove", "mass_message",
     "discount", "native_templates", "filter_tips", "filter_priority", "filter_folders", "rich_text", "notifications_read",
-    "subscriber_chart", "fan_activity", "native_welcome",
+    "subscriber_chart", "fan_activity", "native_welcome", "online_subscribers",
   ],
     relink: "fansly", loginDefault: "extension", extensionFormId: "fansly-session-form", sessionPrompt: "Please login Fansly",
     bindsProxy: false, profileHost: "fansly.com",

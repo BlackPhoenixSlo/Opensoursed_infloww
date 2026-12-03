@@ -199,6 +199,7 @@ a { color: var(--accent); }
 .card[hidden] { display: none; }
 .mirror { display: block; margin-top: 8px; font-size: .78rem; color: var(--ink-faint); }
 .card-for { font-size: .87rem; color: var(--ink-soft); flex: 1; }
+.card-sum { font-family: "IBM Plex Mono", monospace; font-size: .72rem; color: var(--ink-faint); word-break: break-all; }
 
 .dl {
   display: flex; align-items: center; justify-content: space-between; gap: 12px;
@@ -271,6 +272,7 @@ section.band { border-top: 1px solid var(--line); padding: 56px 0; }
 .step-body { min-width: 0; padding-top: 5px; display: flex; flex-direction: column; gap: 11px; }
 .step-body p { color: var(--ink-soft); font-size: .95rem; max-width: 60ch; }
 .step-body strong { color: var(--ink); font-weight: 600; }
+.vers { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 11px 22px; }
 
 kbd {
   font-family: "IBM Plex Mono", monospace; font-size: .8em;
@@ -409,6 +411,12 @@ footer p { font-size: .84rem; color: var(--ink-faint); }
         <p class="card-for">ARM Linux machines, such as a Raspberry Pi 4/5 or an ARM laptop.</p>
         <a class="dl" data-key="linuxArm" href="#"><span>Download&nbsp;.AppImage</span><span class="size">127 MB</span></a>
       </div>
+      <div class="card" hidden>
+        <div class="card-os"><span class="plat">Android</span><span class="chip">Android&nbsp;7+</span></div>
+        <p class="card-for">Android phones and tablets. Version <span id="apkVersion"></span>.</p>
+        <p class="card-sum">SHA-256 <span id="apkSha"></span></p>
+        <a class="dl" data-key="android" href="#"><span>Download&nbsp;.apk</span><span class="size"></span></a>
+      </div>
     </div>
 
     <div class="unset-note" id="unsetNote">
@@ -433,12 +441,13 @@ footer p { font-size: .84rem; color: var(--ink-faint); }
     <div class="wrap">
       <div class="section-head">
         <h2>Installing</h2>
-        <span class="eyebrow">Four steps, about two minutes</span>
+        <span class="eyebrow">A few steps, about two minutes</span>
       </div>
 
       <div class="switch" role="tablist" aria-label="Choose your operating system">
         <button role="tab" id="tab-mac" aria-controls="steps-mac" aria-selected="true">macOS</button>
         <button role="tab" id="tab-win" aria-controls="steps-win" aria-selected="false">Windows</button>
+        <button role="tab" id="tab-android" aria-controls="steps-android" aria-selected="false" hidden>Android</button>
       </div>
 
       <ol class="steps" id="steps-mac" role="tabpanel" aria-labelledby="tab-mac">
@@ -540,6 +549,37 @@ footer p { font-size: .84rem; color: var(--ink-faint); }
           </div>
         </li>
       </ol>
+
+      <ol class="steps" id="steps-android" role="tabpanel" aria-labelledby="tab-android" hidden>
+        <li>
+          <div class="num-rail"><span class="num">1</span></div>
+          <div class="step-body">
+            <h3>Download the .apk</h3>
+            <p>Tap <strong>Download .apk</strong> above. If your browser warns that this type of
+            file can harm your device, choose <strong>Download anyway</strong>.</p>
+          </div>
+        </li>
+        <li>
+          <div class="num-rail"><span class="num">2</span></div>
+          <div class="step-body">
+            <h3>Allow installs from this browser</h3>
+            <p>Open the downloaded file.</p>
+            <div class="vers">
+              <p><strong>Android 8 and later:</strong> Android asks to allow <strong>Install unknown apps</strong>
+              for your browser. Tap Settings, turn on <strong>Allow from this source</strong>, go back and tap Install.</p>
+              <p><strong>Android 7:</strong> turn on <strong>Unknown sources</strong> in Settings → Security,
+              then open the file again and tap Install. Turn <strong>Unknown sources</strong> off again afterwards.</p>
+            </div>
+          </div>
+        </li>
+        <li>
+          <div class="num-rail"><span class="num">3</span></div>
+          <div class="step-body">
+            <h3>Open the app and sign in</h3>
+            <p id="androidSignin"></p>
+          </div>
+        </li>
+      </ol>
     </div>
   </section>
 
@@ -603,6 +643,18 @@ footer p { font-size: .84rem; color: var(--ink-faint); }
 
   document.querySelectorAll(".dl[data-key]").forEach(function (a) {
     var key = a.dataset.key;
+    if (key === "android") {
+      var apk = files && files.android;
+      if (!apk) return;
+      a.setAttribute("href", apk.href);
+      a.setAttribute("download", "");
+      a.querySelector(".size").textContent = apk.size;
+      document.getElementById("apkVersion").textContent = apk.version;
+      document.getElementById("apkSha").textContent = apk.sha256;
+      a.closest(".card").hidden = false;
+      document.getElementById("tab-android").hidden = false;
+      return;
+    }
     var id = driveId(key);
     var f = files && files[key];
     if (f) {
@@ -650,7 +702,7 @@ footer p { font-size: .84rem; color: var(--ink-faint); }
 
   document.getElementById("helperCmd").textContent = "curl -fsSL " + (site.serverUrl || location.origin) + site.macScript + " | bash";
   document.querySelectorAll(".hosted-only").forEach(function (el) { el.hidden = !site.files; });
-  document.querySelectorAll("#steps-mac > li, #steps-win > li").forEach(function (li) {
+  document.querySelectorAll(".steps > li").forEach(function (li) {
     var n = 1, prev = li;
     while ((prev = prev.previousElementSibling)) if (!prev.hidden) n++;
     li.querySelector(".num").textContent = n;
@@ -666,25 +718,25 @@ footer p { font-size: .84rem; color: var(--ink-faint); }
       : ". Then the app asks") +
     " for your normal username and password, same as the website.";
   document.querySelectorAll(".signin").forEach(function (p) { p.innerHTML = signin; });
+  document.getElementById("androidSignin").innerHTML = "Open " + esc(site.brand) + ". It opens " + mono + esc(site.serverUrl) +
+    "</code> by itself; sign in the same way you do there in your phone's browser.";
 
-  /* OS detection picks the opening tab only. Both panels stay one click away —
+  /* OS detection picks the opening tab only. Every panel stays one click away —
      a wrong guess must never hide the instructions someone needs. */
-  var tabMac = document.getElementById("tab-mac");
-  var tabWin = document.getElementById("tab-win");
-  var panelMac = document.getElementById("steps-mac");
-  var panelWin = document.getElementById("steps-win");
-
-  function select(isMac) {
-    tabMac.setAttribute("aria-selected", String(isMac));
-    tabWin.setAttribute("aria-selected", String(!isMac));
-    panelMac.hidden = !isMac;
-    panelWin.hidden = isMac;
+  var oses = ["mac", "win", "android"];
+  function select(os) {
+    oses.forEach(function (k) {
+      document.getElementById("tab-" + k).setAttribute("aria-selected", String(k === os));
+      document.getElementById("steps-" + k).hidden = k !== os;
+    });
   }
-  tabMac.addEventListener("click", function () { select(true); });
-  tabWin.addEventListener("click", function () { select(false); });
+  oses.forEach(function (k) {
+    document.getElementById("tab-" + k).addEventListener("click", function () { select(k); });
+  });
 
   var ua = navigator.userAgent || "";
-  if (/Windows|Win32|Win64/i.test(ua)) select(false);
+  if (/Android/i.test(ua) && !document.getElementById("tab-android").hidden) select("android");
+  else if (/Windows|Win32|Win64/i.test(ua)) select("win");
 
   document.querySelectorAll(".cmd").forEach(function (box) {
     var code = box.querySelector("code");

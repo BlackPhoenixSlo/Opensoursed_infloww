@@ -67,7 +67,7 @@ export function MessagesPro({ deepLink }: { deepLink?: MessagesProDeepLink } = {
 
   const onlineAccountId = onlineOnly && scope.kind === "model" ? scope.accountId : null;
   const onlineListQ = useOnlineSubscribers(onlineAccountId);
-  const onlineIds = onlineListQ.data?.ids;
+  const onlineIds = onlineListQ.ids;
   const onlineListFailed = onlineListQ.isError;
 
   const profileQ = useQuery({

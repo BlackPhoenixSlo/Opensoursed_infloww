@@ -106,6 +106,7 @@ export const CONTROL_WRITES = [
   "POST /auth/register",
   "POST /auth/sessions/revoke-others",
   "POST /chatter/register",
+  "POST /fleet/accounts/left",
   "POST /fleet/leak-watches/drop",
   "POST /fleet/notices",
   "POST /fleet/public-keys",
@@ -130,6 +131,7 @@ export const CONTROL_WRITES = [
   "PUT /admin/split-inbox/default",
   "PUT /admin/system/switches/{name}",
   "PUT /admin/users/{user_id}/llm-keys",
+  "PUT /push/native",
   "PUT /push/subscription"
 ] as const;
 

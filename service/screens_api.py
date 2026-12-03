@@ -11,6 +11,7 @@ from urllib.parse import urlencode
 
 from fastapi import APIRouter, HTTPException, Query, Request, Response
 from fastapi.encoders import jsonable_encoder
+from sqlalchemy.exc import TimeoutError as DbTimeout
 from starlette.requests import Request as StarletteRequest
 
 import accounts_admin_api
@@ -52,6 +53,7 @@ class Read:
     call: Callable[[], Awaitable[Any]]
     reuse: bool = False
     needs: tuple[str, str] | None = None
+    record_errors: bool = False
 
 
 @dataclass
@@ -122,8 +124,10 @@ async def _serve(outer: Request, read: Read, sem: asyncio.Semaphore, focus: str 
             return _Done(read, value=await _shared(read, inner))
         except HTTPException as e:
             return _Done(read, status=e.status_code, detail=e.detail)
-        except Exception:  # noqa: BLE001  one Creator's bug must not sink the screen
+        except Exception as e:  # noqa: BLE001  one Creator's bug must not sink the screen
             log.exception("screen read failed read=%s account=%s", read.name, read.aid)
+            if read.record_errors and not isinstance(e, DbTimeout):
+                await srv.record_unhandled_error(inner, e)
             return _Done(read, status=500, detail="internal error")
         finally:
             srv._request_ctx.reset(token)

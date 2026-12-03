@@ -8,6 +8,7 @@ from sqlalchemy import and_, or_, select
 
 import tx_rollup
 from attribution_backfill import REVENUE_KINDS, TRACKED_STATUSES
+from cell_mode import owned_set
 from db.engine import get_session
 from db.models import ClockEvent, Transaction, User, UserAccount
 from shift_time import creator_spans
@@ -288,7 +289,9 @@ async def event_sales(s, events: list[ClockEvent], now: datetime,
     out: dict[int, list[CreditedSale]] = {ev.id: [] for ev in events}
     if spans is None:
         spans = await creator_spans(s, events, now)
-    spans = [(ev, acc, lo, hi) for ev, acc, lo, hi in spans if ev.employee_id is not None and lo < hi]
+    owned = owned_set()
+    spans = [(ev, acc, lo, hi) for ev, acc, lo, hi in spans
+             if ev.employee_id is not None and lo < hi and (owned is None or acc in owned)]
     if not spans:
         return out
     held: dict[tuple[int, str], list[tuple[datetime, datetime, int]]] = {}

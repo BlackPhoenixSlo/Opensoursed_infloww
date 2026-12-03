@@ -456,8 +456,8 @@ async def case_concurrent_grant_is_refused_during_delete():
     token = auth._request_user.set(auth.AuthedUser(first, first, frozenset({aid})))
     try:
         with patch.object(auth, "_assert_admin_password"), \
-                patch.object(accounts_admin_api.leak_tracker, "drop_watches", side_effect=drop_watches), \
-                patch.object(accounts_admin_api, "_spawn_bg", side_effect=lambda coro, name: tasks.append(coro)):
+                patch("leak_tracker.drop_watches", side_effect=drop_watches), \
+                patch.object(server, "_spawn_bg", side_effect=lambda coro, name: tasks.append(coro)):
             assert await accounts_admin_api.admin_accounts_remove(aid) == {"ok": True}
         assert _refs(aid)["user_accounts"] == 1
         await tasks.pop()
@@ -512,6 +512,7 @@ async def case_resume_retries_and_keeps_rows_until_session_removed():
         attempts.append(purge_id)
         if len(attempts) == 1:
             raise OSError("database unavailable")
+        return {}
 
     remove = account_registry.delete_account
     calls = []

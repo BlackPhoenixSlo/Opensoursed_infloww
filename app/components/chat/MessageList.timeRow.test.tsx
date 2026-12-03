@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { cleanup, within } from "@testing-library/react";
+import { cleanup, fireEvent, within } from "@testing-library/react";
 
 vi.mock("@/lib/relay", async (orig) =>
   (await import("./composerTestHarness")).mockRelayModule(await orig()));
@@ -40,22 +40,29 @@ describe("MessageList time row and empty conversation", () => {
     expect(bubbleBox(container, 40).contains(row)).toBe(false);
   });
 
-  it("a sent message the relay knows but nobody in the app sent reads 'Sent by unknown'; a blast copy names its mass kind", () => {
+  it("uses a neutral label when unattributed and favors resolved attribution over scraped names", () => {
     const createdAt = "2026-06-04T12:34:00.000Z";
     const none = { employee_id: null, display_name: null, automation_kind: null, sender_name: "", color: null };
-    const { container, getByText } = renderWithProviders(
+    const { container, getByText, getByRole } = renderWithProviders(
       <MessageList {...baseProps} ownerUserId={555}
-                   attribution={{ "70": none, "72": { ...none, automation_kind: "online_blast" } }}
+                   attribution={{
+                     "70": none, "72": { ...none, automation_kind: "online_blast", sender_name: "Creator" },
+                     "73": { ...none, display_name: "mia", automation_kind: "send_mass_message", sender_name: "Creator" },
+                   }}
                    messages={[
                      msg({ id: 70, text: "outside", fromUser: { id: 555 }, createdAt }),
                      msg({ id: 71, text: "fan", fromUser: { id: 42 }, createdAt }),
                      msg({ id: 72, text: "blast", fromUser: { id: 555 }, createdAt }),
-                     msg({ id: 73, text: "fan", fromUser: { id: 42 }, createdAt }),
+                     msg({ id: 73, text: "teammate", fromUser: { id: 555 }, createdAt }),
                      msg({ id: 74, text: "not ingested", fromUser: { id: 555 }, createdAt }),
                    ]} />,
     );
-    expect(getByText("Sent by unknown").getAttribute("title")).toMatch(/^No teammate/);
-    expect(timeRow(container, 70)!.textContent).toContain("Sent by unknown");
+    expect(getByText("No sender recorded")).toHaveAttribute("title", "No sender recorded");
+    expect(getByText("Sent by mia · Mass message")).toHaveAttribute("title", "Sent by mia · Mass message");
+    fireEvent.click(within(line(container, 73)).getByRole("button", { name: "More message actions" }));
+    fireEvent.click(getByRole("menuitem", { name: "Details" }));
+    expect(within(getByRole("dialog")).getByText("mia · Mass message")).toBeInTheDocument();
+    expect(timeRow(container, 70)!.textContent).toContain("No sender recorded");
     expect(timeRow(container, 72)!.textContent).toContain("Sent by Online blast");
     expect(timeRow(container, 74)!.textContent).not.toContain("Sent by");
   });

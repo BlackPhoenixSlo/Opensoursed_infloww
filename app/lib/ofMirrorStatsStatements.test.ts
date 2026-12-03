@@ -3,8 +3,10 @@ import { resolve } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("./relay", async (orig) => ({ ...(await orig<typeof import("./relay")>()), relayFile: vi.fn() }));
+vi.mock("./saveFile", () => ({ saveBlob: vi.fn() }));
 
 import { relayFile } from "./relay";
+import { saveBlob } from "./saveFile";
 import { PICK_DEFAULTS, periodOf, startOf, type EarningsType, type PagedBody, type Picks, type StatsData } from "./ofMirrorStats";
 import { applyEarningsAside, applyEarningsTabs, applyPayouts, applyRatio, applyStatements, applyTransactions, rekeyFor, rekeyReferrals, statementsSeries, type StatementsCtx } from "./ofMirrorStatsStatements";
 import { chartSpecOf } from "./ofMirrorChart";
@@ -568,11 +570,10 @@ describe("applyStatements: the phase-2 parts per Statements page", () => {
     applyStatements(doc, "statements/referrals/earnings", { referralsChart: chart }, ALL, ctx());
     expect(doc.querySelector(".b-statistics-level")).toBeNull();
   });
-  it("Download invoice: enabled only with v2; a click reads OF's file through the Relay with its refbonus flag, then a note", async () => {
+  it("Download invoice: enabled only with v2; a click reads OF's file through the Relay with its refbonus flag and saves it, no note of its own", async () => {
     const blob = new Blob(["%PDF"]);
     vi.mocked(relayFile).mockResolvedValue({ blob, name: "inv.pdf" });
-    const created = vi.spyOn(URL, "createObjectURL").mockReturnValue("blob:x");
-    vi.spyOn(URL, "revokeObjectURL").mockImplementation(() => {});
+    vi.mocked(saveBlob).mockResolvedValue(undefined);
     const doc = load("statistics/statements/referrals/earnings");
     applyPayouts(doc, "referrals", { list: [payout()] }, D30);
     applyStatements(doc, "statements/referrals/earnings", {}, D30, ctx());
@@ -586,8 +587,23 @@ describe("applyStatements: the phase-2 parts per Statements page", () => {
     expect(dl.disabled).toBe(true);
     expect(relayFile).toHaveBeenCalledWith("/api/of/v2/payouts/download-approved-invoice?invoiceId=61000000&isRefbonus=1", { accountId: "7" });
     await vi.waitFor(() => expect(dl.disabled).toBe(false));
-    expect(created).toHaveBeenCalledWith(blob);
-    expect(doc.getElementById("oi-note")!.textContent).toContain("Invoice downloaded");
+    expect(saveBlob).toHaveBeenCalledWith("inv.pdf", blob);
+    expect(doc.getElementById("oi-note")).toBeNull();
+  });
+  it("Download invoice: a failed save shows the error note", async () => {
+    vi.mocked(relayFile).mockResolvedValue({ blob: new Blob(["%PDF"]), name: "inv.pdf" });
+    vi.mocked(saveBlob).mockResolvedValueOnce(undefined).mockRejectedValueOnce(new Error("Couldn't save inv.pdf"));
+    const doc = load("statistics/statements/referrals/earnings");
+    applyPayouts(doc, "referrals", { list: [payout()] }, D30);
+    applyStatements(doc, "statements/referrals/earnings", {}, D30, ctx({ v2: true, accountId: "7" }));
+    const dl = doc.querySelector<HTMLButtonElement>("button[data-oi-invoice]")!;
+    dl.click();
+    await vi.waitFor(() => expect(dl.disabled).toBe(false));
+    expect(doc.getElementById("oi-note")).toBeNull();
+    dl.click();
+    await vi.waitFor(() => expect(saveBlob).toHaveBeenCalledTimes(2));
+    await vi.waitFor(() => expect(dl.disabled).toBe(false));
+    expect(doc.getElementById("oi-note")!.textContent).toBe("Couldn't download the invoice");
   });
 
   describe("Referrals › Referred creators / users: OF's child page instead of the referral payouts", () => {

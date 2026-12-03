@@ -40,7 +40,7 @@ A copy reads the source replies from their Creator's Cell and writes them on eac
 Group edits save on each Creator's Cell; if a Cell is down, its Creators are listed as not saved. A new default is saved on Control and reaches every Cell with the next agency copy.
 
 **Payroll and shift records**
-Records, timesheets, and Recorded earnings count only the Control Cell's Creators. Shift history shows Cells with unavailable or delayed sales health.
+Records, timesheets, and Recorded earnings add every Cell's sales; a Cell that does not answer fails the read. Shift history shows Cells with unavailable or delayed sales health.
 
 **Feed posts and stories**
 Auto posts go out once with a send id. Stories and posts made by hand are refused in Cell mode until they have send ids.
@@ -110,7 +110,7 @@ Control finds the Clock event's time on each Creator; each Creator's Cell moves 
 
 Say "yes, Release 1 features signed" in the build chat.
 We record your name, the date and the table's fingerprint
-(short form: `754a7be174a37fb7`).
+(short form: `fb6c043146f7e8b3`).
 Any change to the table needs a new yes.
 
 ## What is in each part
@@ -244,12 +244,13 @@ Generated from `service/cell_features.json` by
 
 </details>
 
-<details><summary>Payroll and shift records (partial; 4 routes)</summary>
+<details><summary>Payroll and shift records (partial; 5 routes)</summary>
 
 - `GET /admin/shifts/records`
 - `GET /admin/shifts/timesheet`
 - `POST /admin/ingest/transactions/attribute`
 - `POST /admin/ingest/transactions/{tx_id}/attribute`
+- `POST /admin/stats/shift-sales`
 
 </details>
 
@@ -322,7 +323,7 @@ Generated from `service/cell_features.json` by
 
 </details>
 
-<details><summary>Connect a Creator (sessions) (partial; 13 routes, 3 jobs)</summary>
+<details><summary>Connect a Creator (sessions) (partial; 14 routes, 4 jobs)</summary>
 
 - `DELETE /admin/accounts/{account_id}`
 - `DELETE /api/of/v2/sessions`
@@ -336,8 +337,10 @@ Generated from `service/cell_features.json` by
 - `POST /admin/session/fansly`
 - `POST /api/cell/reservations/handoff`
 - `POST /api/of/live-window/session`
+- `POST /fleet/accounts/left`
 - `POST /fleet/reservations`
 - `account-purge-resume`
+- `creator-leave-resend`
 - `pump-supervisor`
 - `reservation-activation-retry`
 
@@ -572,7 +575,7 @@ Generated from `service/cell_features.json` by
 
 </details>
 
-<details><summary>Agency settings and alerts (works; 30 routes, 2 jobs)</summary>
+<details><summary>Agency settings and alerts (works; 31 routes, 2 jobs)</summary>
 
 - `DELETE /admin/mcp`
 - `DELETE /admin/owner-tokens/{token_id}`
@@ -603,6 +606,7 @@ Generated from `service/cell_features.json` by
 - `PUT /admin/mcp`
 - `PUT /admin/my-llm-keys`
 - `PUT /admin/settings/{tab}`
+- `PUT /push/native`
 - `PUT /push/subscription`
 - `bell-notices-to-control`
 - `push-send`
@@ -1124,7 +1128,7 @@ Generated from `service/cell_features.json` by
 
 </details>
 
-<details><summary>OF profile, fans and streams (works; 65 routes)</summary>
+<details><summary>OF profile, fans and streams (works; 66 routes)</summary>
 
 - `DELETE /api/of/v2/streams/obs/key`
 - `DELETE /api/of/v2/streams/users/{user_id}/block`
@@ -1142,6 +1146,7 @@ Generated from `service/cell_features.json` by
 - `GET /api/of/v2/streams/users/blocked`
 - `GET /api/of/v2/streams/viewers`
 - `GET /api/of/v2/subscribers`
+- `GET /api/of/v2/subscribers/online-ids`
 - `GET /api/of/v2/subscriptions/bundles`
 - `GET /api/of/v2/subscriptions/count/all`
 - `GET /api/of/v2/subscriptions/subscribers/chart`

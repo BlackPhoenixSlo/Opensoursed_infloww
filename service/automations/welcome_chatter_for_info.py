@@ -40,7 +40,7 @@ from ._textutil import is_substantive_msg, nonempty
 from ._style_flags import (
     load_consistency_flags, load_factground_flag, load_nonnative_flags,
     load_painful_texting_flag, load_spacing_flags, load_strip_emojis, load_style_flags,
-    load_typo_flags, load_voice_blocks,
+    load_fan_address, load_typo_flags, load_voice_blocks,
 )
 from ._nonnative import NONNATIVE_OUTPUTS, NONNATIVE_REGISTER
 from ._inbound import (
@@ -48,7 +48,7 @@ from ._inbound import (
     TURN_NEUTRAL_KINDS, _REACTION_TAG,
 )
 from ._fan_notes import build_facts_note, facts_from_fan, push_nick_and_notes
-from .names import build_structured_nickname, resolve_fan_name
+from .names import build_structured_nickname, durable_fan_name, resolve_fan_name
 from ._knobs import coerce_ids
 from ._intent import content_payer_fans
 from ._typing_hold import (
@@ -387,6 +387,7 @@ def _build_messages(persona: str, f: Fan, c: _Candidate,
                     opener: "_openers.Opener | None" = None,
                     v: "_voice.VoiceBlocks" = _voice.HER,
                     day: "_daylog.Day" = _daylog.NO_DAY,
+                    address: str | None = None,
                     ) -> tuple[list[dict], list[str]]:
     questions = _questions_still_needed(f, asked)
     question_lines = "\n".join(line for _, line in questions)
@@ -394,11 +395,11 @@ def _build_messages(persona: str, f: Fan, c: _Candidate,
 
     facts = []
     name = resolve_fan_name(f)
-    have_durable_name = bool(name) and (nonempty(f.custom_nickname)
-                                        or nonempty(f.real_name)
-                                        or nonempty(getattr(f, "nickname_for_bot", None)))
+    have_durable_name = bool(durable_fan_name(f))
     if name:
-        facts.append(f"name/nickname: {name.split('/')[0][:40]}")
+        facts.append(f"name/nickname: {name[:40]}")
+    elif address:
+        facts.append(f"if you address him, use: {address}")
     for label, val in (("age", f.his_age), ("city", f.home_city),
                        ("country", f.home_country), ("hobbies", f.hobbies),
                        ("occupation", f.occupation), ("fetishes", f.fetishes)):
@@ -1033,6 +1034,7 @@ class _RunConfig(_PayloadKnobs):
     sticker_cfg: cat_stickers.StickerConfig
     account_lang: str
     voice_blocks: _voice.VoiceBlocks
+    fan_address: str
     strip_emoji_on: bool
     max_bubbles: int
     persona: str
@@ -1081,6 +1083,7 @@ async def _load_run_config(account_id: str, payload: dict, knobs: _PayloadKnobs,
         consistency_on=consistency_on, typo_on=typo_on, nonnative_on=nonnative_on,
         spacing_on=spacing_on, factground_on=factground_on, painful_on=painful_on,
         sticker_cfg=sticker_cfg, account_lang=account_lang, voice_blocks=voice_blocks,
+        fan_address=await load_fan_address(account_id),
         strip_emoji_on=strip_emoji_on, max_bubbles=max_bubbles, persona=persona,
         clock_tz=clock_tz, day=day, banned_words=banned_words, banned_mode=banned_mode,
         blacklist=blacklist, skip_list=skip_list, max_fan_messages=max_fan_messages,
@@ -1249,7 +1252,7 @@ async def _turn_generate(t: _Turn, asked: set, opener, fan_lang: str,
         clock=clock_line(cfg.clock_tz),
         sticker_mode=sticker_mode,
         day=cfg.day,
-        opener=opener, v=cfg.voice_blocks)
+        opener=opener, v=cfg.voice_blocks, address=cfg.fan_address)
     try:
         res = await freed_chat(
             budget_s=INLINE_MAX_S,

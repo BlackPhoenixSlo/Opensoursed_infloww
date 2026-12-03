@@ -1,6 +1,7 @@
 "use client";
 
 
+import { PartialCells } from "@/components/ui/PartialCells";
 import { useEffect, useMemo, useReducer, useRef, useState, type ComponentProps } from "react";
 import { ArrowLeft, BookOpen, ImagePlus, List, MinusCircle, Plus, Search, Share2, Trash2, Workflow, X } from "lucide-react";
 
@@ -541,6 +542,7 @@ export default function ScriptsPage() {
         className="flex min-h-0 min-w-0 flex-1 flex-col md:flex-initial md:h-[calc(var(--vvh)-var(--shell-top))] md:overflow-y-auto"
         style={{ ["--shell-top" as string]: "calc(var(--chrome-top) + 48px)" }}
       >
+        {!allModels && <PartialCells cells={overviewQ.data?.failedCells} className="px-3 py-2 text-sm sm:px-6" />}
         {allModels ? (
           <AllModelsView accounts={accounts} />
         ) : (

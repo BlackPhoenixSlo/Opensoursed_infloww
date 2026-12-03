@@ -10,6 +10,7 @@ from fastapi.responses import JSONResponse
 from sqlalchemy import delete, or_, select
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 
+import cell_mode
 import events
 import restore_reconcile
 from chatters import _account_restrictions_for, _filter_owner_accounts
@@ -764,4 +765,9 @@ async def timesheet(
         for r, key in zip(out, rows):
             r["restore_held"] = key in held
     out.sort(key=lambda r: (r["display_name"].lower(), r["key"]))
-    return {"rows": out}
+    if not cell_mode.cells_on():
+        return {"rows": out}
+    return {"rows": out, "events": [{
+        "clock_event_id": ev.id, "employee_id": ev.employee_id, "account_id": ev.account_id,
+        "in_utc": wire(ev.in_utc), "out_utc": wire(ev.out_utc),
+    } for ev in events]}

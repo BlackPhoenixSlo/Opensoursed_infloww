@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from "react";
 
-import { saveBlob } from "@/lib/csv";
+import { saveBlob } from "@/lib/saveFile";
 import { errText } from "@/lib/errText";
 import { relayFile, RelayError } from "@/lib/relay";
 import { controlCell } from "@/lib/cellMap";

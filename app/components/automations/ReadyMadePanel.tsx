@@ -37,7 +37,7 @@ export default function ReadyMadePanel({ only }: { only: Kind }) {
   const accountId = creator.accountId;
 
   const rulesQ = useAutomationRules(accountId);
-  const runsQ = useAutomationRuns(200);
+  const runsQ = useAutomationRuns(200, accountId, only);
   const updateM = useUpdateRule(accountId);
   const deleteM = useDeleteRule(accountId);
   const runM = useRunRuleNow(accountId);

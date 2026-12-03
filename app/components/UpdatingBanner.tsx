@@ -2,7 +2,7 @@
 
 import { Clock } from "lucide-react";
 
-import { useNow } from "@/components/DeployNotice";
+import { useNow } from "@/hooks/useNow";
 import { BRAND_NAME } from "@/lib/brand";
 import { fmtCountdown, useDeployNotice, useUpdatingBanner } from "@/lib/deployNotice";
 import { cn } from "@/lib/utils";
@@ -11,10 +11,10 @@ export function UpdatingBanner({ className }: { className?: string }) {
   const shown = useUpdatingBanner();
   const n = useDeployNotice();
   const soon = n.phase === "pre" && !n.open;
-  const now = useNow(soon);
+  const now = useNow(soon && n.countingDown);
   if (!shown) return null;
   if (soon) {
-    const left = n.until - now;
+    const left = n.countingDown ? n.until - now : 0;
     return (
       <div
         role="status"
@@ -27,7 +27,7 @@ export function UpdatingBanner({ className }: { className?: string }) {
             ? <>{BRAND_NAME} is updating in <span className="font-medium tabular-nums">{fmtCountdown(left)}</span></>
             : <>{BRAND_NAME} is updating now</>}
           <span className="text-fg/70"> — back in about 5 minutes.</span>
-          <span className="hidden sm:inline text-fg/70"> Sending pauses during the update.</span>
+          <span className="hidden sm:inline text-fg/70"> Sends may fail during the restart.</span>
         </span>
       </div>
     );
@@ -40,7 +40,6 @@ export function UpdatingBanner({ className }: { className?: string }) {
     >
       <span className="flex-1 min-w-0 truncate">
         {BRAND_NAME} is updating — please wait about 5 minutes.
-        <span className="hidden sm:inline"> Retry any failed message once it&apos;s back.</span>
       </span>
     </div>
   );

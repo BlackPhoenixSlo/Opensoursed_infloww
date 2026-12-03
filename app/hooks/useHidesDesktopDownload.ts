@@ -1,6 +1,7 @@
 "use client";
 
 import { useSyncExternalStore } from "react";
+import { inNativeShell } from "@/lib/nativeShell";
 
 declare global {
   interface Window {
@@ -16,10 +17,10 @@ declare global {
 
 const subscribe = () => () => {};
 
-export function useInDesktopApp(): boolean {
+export function useHidesDesktopDownload(): boolean {
   return useSyncExternalStore(
     subscribe,
-    () => window.fasttShell?.isDesktop === true,
+    () => window.fasttShell?.isDesktop === true || inNativeShell(),
     // Server renders as in-app: web-only links appear after hydration on the web, never flash inside the app.
     () => true,
   );

@@ -91,6 +91,17 @@ async def agency_contexts(*, account_id: str | None = None, db_session=None) -> 
     return [await agency_context(account_id=account_id, db_session=db_session)]
 
 
+async def read_agency_user_id(account_id: str, *, db_session) -> str | None:
+    user = get_request_user()
+    if user is not None:
+        return user.id
+    from chatters import get_request_chatter
+    chatter = get_request_chatter()
+    if chatter is None:
+        return None
+    return await _allowed_holder(db_session, chatter.id, chatter.owner_user_ids, account_id)
+
+
 async def _chatter_agency_for_creator(
     chatter_id: str,
     owner_user_ids: set[str] | frozenset[str],

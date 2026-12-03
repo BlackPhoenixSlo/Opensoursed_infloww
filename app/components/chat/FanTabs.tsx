@@ -135,6 +135,7 @@ export function FanTabs({ activeKey, onActivate, onClosed }: {
                 fanId={t.fanId}
                 row={f?.row}
                 profile={f?.profile}
+                placement="inline"
                 className={cn(G.dot, "flex-none")}
               />
               <button

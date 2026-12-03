@@ -1,8 +1,10 @@
 from __future__ import annotations
 
+import asyncio
 import json
 import time
 import uuid
+import weakref
 from collections import deque
 from datetime import datetime
 
@@ -10,12 +12,14 @@ from fastapi import APIRouter, Body, HTTPException, Request
 from pydantic import BaseModel, Field
 from sqlalchemy import delete, select
 from sqlalchemy.exc import IntegrityError
+from sqlalchemy.orm.exc import StaleDataError
 
 import platforms
 import push_decide as pd
+import push_native
 import push_send
 from db.engine import get_session
-from db.models import PushSubscription
+from db.models import PushSent, PushSubscription
 
 router = APIRouter(prefix="/push", tags=["push"])
 
@@ -23,6 +27,7 @@ MAX_PER_PRINCIPAL = 10
 RATE_PUT = 20
 TYPE_KEYS = frozenset({"message", "purchases", "tip", "subscribed", "commented", "mentioned", "favorited"})
 _puts: dict[tuple[str, str], deque] = {}
+_endpoint_locks: weakref.WeakValueDictionary[str, asyncio.Lock] = weakref.WeakValueDictionary()
 
 
 def _cookie_principals(request: Request) -> list[tuple[str, str, int]]:
@@ -52,13 +57,6 @@ def _principal(request: Request) -> tuple[str, str, int]:
     raise HTTPException(status_code=401, detail="sign in required")
 
 
-def _own(sub_id: str, kind: str, pid: str) -> push_send.Sub:
-    sub = push_send.owned(sub_id, kind, pid)
-    if sub is None:
-        raise HTTPException(status_code=404, detail="no such subscription")
-    return sub
-
-
 def _rate(kind: str, pid: str) -> None:
     now = time.monotonic()
     q = _puts.setdefault((kind, pid), deque())
@@ -86,8 +84,13 @@ def _key_ok(s: str, n: int) -> bool:
 @router.get("/key")
 def get_key(request: Request) -> dict:
     _principal(request)
-    _live()
-    return {"key": push_send.public_key()}
+    native = push_native.status()
+    why = push_send.disabled()
+    if why is None:
+        return {"key": push_send.public_key(), "native": native}
+    if not any(native.values()):
+        raise HTTPException(status_code=503, detail={"reason": why})
+    return {"key": None, "native": native, "reason": why}
 
 
 class _Keys(BaseModel):
@@ -111,44 +114,96 @@ async def put_subscription(request: Request, body: _SubBody = Body(...)) -> dict
     if not (_key_ok(body.keys.p256dh, 65) and _key_ok(body.keys.auth, 16)):
         raise HTTPException(status_code=400, detail="bad subscription keys")
     _rate(kind, pid)
-    return {"id": await _save(kind, pid, issued, body)}
+    return {"id": await _save(kind, pid, issued, body.endpoint, body.keys.p256dh, body.keys.auth, body.types,
+                              body.platforms)}
 
 
-async def _save(kind: str, pid: str, issued: int, body: _SubBody) -> str:
-    try:
-        sub, evicted = await _store(kind, pid, issued, body)
-    except IntegrityError:
-        sub, evicted = await _store(kind, pid, issued, body)
-    for sid in evicted:
-        push_send.forget(sid)
-    push_send.upsert(sub)
+class _NativeBody(BaseModel):
+    provider: str = ""
+    topic: str = ""
+    token: str = ""
+    types: list[str] = Field(default_factory=list)
+    platforms: dict[str, bool] = Field(default_factory=dict)
+
+
+@router.put("/native")
+async def put_native(request: Request, body: _NativeBody = Body(...)) -> dict:
+    kind, pid, issued = _principal(request)
+    if len(body.types) > 32:
+        raise HTTPException(status_code=422, detail="at most 32 types")
+    if body.provider not in push_native.PROVIDERS:
+        raise HTTPException(status_code=400, detail="unknown push provider")
+    if not push_native.enabled(body.provider):
+        raise HTTPException(status_code=400, detail=f"{body.provider} push is not configured on this relay")
+    if body.topic not in push_native.TOPICS:
+        raise HTTPException(status_code=400, detail="push topic not allowed")
+    token = push_native.clean_token(body.provider, body.token)
+    if token is None:
+        raise HTTPException(status_code=400, detail="bad device token")
+    endpoint = push_native.endpoint(body.provider, body.topic, token)
+    if len(endpoint) > pd.ENDPOINT_MAX:
+        raise HTTPException(status_code=400, detail="push endpoint too long")
+    _rate(kind, pid)
+    return {"id": await _save(kind, pid, issued, endpoint, "", "", body.types, body.platforms)}
+
+
+async def _save(kind: str, pid: str, issued: int, endpoint: str, p256dh: str, auth: str, types: list[str],
+                platforms: dict[str, bool]) -> str:
+    args = (kind, pid, issued, endpoint, p256dh, auth, types, platforms)
+    native = push_native.parse(endpoint)
+    lock = f"native:fcm::{native[2]}" if native is not None and native[0] == "fcm" else endpoint
+    async with _endpoint_locks.setdefault(lock, asyncio.Lock()):
+        try:
+            sub, evicted = await _store(*args)
+        except (IntegrityError, StaleDataError):
+            sub, evicted = await _store(*args)
+        for sid in evicted:
+            push_send.forget(sid)
+        push_send.upsert(sub)
     return sub.id
 
 
-async def _store(kind: str, pid: str, issued: int, body: _SubBody) -> tuple[push_send.Sub, list[str]]:
-    types = json.dumps(sorted(set(body.types) & TYPE_KEYS))
-    prefs = json.dumps({k: bool(v) for k, v in body.platforms.items() if k in platforms.KEYS})
+async def _store(kind: str, pid: str, issued: int, endpoint: str, p256dh: str, auth: str, types: list[str],
+                 prefs: dict[str, bool]) -> tuple[push_send.Sub, list[str]]:
+    types_json = json.dumps(sorted(set(types) & TYPE_KEYS))
+    prefs_json = json.dumps({k: bool(v) for k, v in prefs.items() if k in platforms.KEYS})
     now = datetime.utcnow()
     async with get_session() as s:
         row = (await s.execute(select(PushSubscription).where(
-            PushSubscription.endpoint == body.endpoint))).scalar_one_or_none()
+            PushSubscription.endpoint == endpoint))).scalar_one_or_none()
         if row is None:
-            row = PushSubscription(id=uuid.uuid4().hex, endpoint=body.endpoint, created_at=now)
+            row = PushSubscription(id=uuid.uuid4().hex, endpoint=endpoint, created_at=now)
             s.add(row)
-        elif (row.principal_kind, row.principal_id) != (kind, pid) and (
-                row.p256dh, row.auth) != (body.keys.p256dh, body.keys.auth):
-            raise HTTPException(status_code=409, detail="endpoint bound to another session")
-        row.p256dh, row.auth = body.keys.p256dh, body.keys.auth
+        elif (row.principal_kind, row.principal_id) != (kind, pid):
+            if (row.p256dh, row.auth) != (p256dh, auth):
+                raise HTTPException(status_code=409, detail="endpoint bound to another session")
+            await s.execute(delete(PushSent).where(PushSent.sub_id == row.id))
+        row.p256dh, row.auth = p256dh, auth
         row.principal_kind, row.principal_id, row.issued_ms = kind, pid, issued
-        row.types, row.platforms, row.updated_at = types, prefs, now
+        row.types, row.platforms, row.updated_at = types_json, prefs_json, now
         await s.flush()
+        await s.refresh(row)
+        moved = await _other_fcm_topics(s, endpoint, row.id)
+        if moved:
+            await s.execute(delete(PushSubscription).where(PushSubscription.id.in_(moved)))
         mine = (await s.execute(select(PushSubscription).where(
             PushSubscription.principal_kind == kind, PushSubscription.principal_id == pid,
         ).order_by(PushSubscription.updated_at.desc(), PushSubscription.created_at.desc()))).scalars().all()
         evicted = [r.id for r in mine[MAX_PER_PRINCIPAL:] if r.id != row.id]
         if evicted:
             await s.execute(delete(PushSubscription).where(PushSubscription.id.in_(evicted)))
-        return push_send.sub_from_row(row), evicted
+        return push_send.sub_from_row(row), moved + evicted
+
+
+async def _other_fcm_topics(s, endpoint: str, keep: str) -> list[str]:
+    native = push_native.parse(endpoint)
+    if native is None or native[0] != "fcm":
+        return []
+    rows = (await s.execute(select(PushSubscription.id, PushSubscription.endpoint).where(
+        PushSubscription.endpoint.startswith("native:fcm:", autoescape=True),
+        PushSubscription.endpoint.endswith(f":{native[2]}", autoescape=True),
+        PushSubscription.id != keep))).all()
+    return [r.id for r in rows if (push_native.parse(r.endpoint) or ("", "", ""))[2] == native[2]]
 
 
 class _DelBody(BaseModel):
@@ -159,11 +214,9 @@ class _DelBody(BaseModel):
 async def delete_subscription(request: Request, body: _DelBody = Body(...)) -> dict:
     kind, pid, _ = _principal(request)
     async with get_session() as s:
-        ids = (await s.execute(select(PushSubscription.id).where(
+        ids = (await s.execute(delete(PushSubscription).where(
             PushSubscription.endpoint == body.endpoint, PushSubscription.principal_kind == kind,
-            PushSubscription.principal_id == pid))).scalars().all()
-        if ids:
-            await s.execute(delete(PushSubscription).where(PushSubscription.id.in_(ids)))
+            PushSubscription.principal_id == pid).returning(PushSubscription.id))).scalars().all()
     for sid in ids:
         push_send.forget(sid)
     return {"deleted": len(ids)}
@@ -177,9 +230,12 @@ class _TestBody(BaseModel):
 @router.post("/test")
 async def post_test(request: Request, body: _TestBody = Body(...)) -> dict:
     kind, pid, _ = _principal(request)
-    _live()
-    _own(body.id, kind, pid)
-    return await push_send.send_test(body.id, body.delay_s)
+    sub = push_send.owned(body.id, kind, pid)
+    if sub is None or sub.provider is None:
+        _live()
+    if sub is None:
+        raise HTTPException(status_code=404, detail="no such subscription")
+    return await push_send.send_test(body.id, body.delay_s, kind, pid)
 
 
 async def forget_cookies(request: Request) -> int:
@@ -187,11 +243,9 @@ async def forget_cookies(request: Request) -> int:
     try:
         for kind, pid, issued in _cookie_principals(request):
             async with get_session() as s:
-                ids = (await s.execute(select(PushSubscription.id).where(
+                ids = (await s.execute(delete(PushSubscription).where(
                     PushSubscription.principal_kind == kind, PushSubscription.principal_id == pid,
-                    PushSubscription.issued_ms == issued))).scalars().all()
-                if ids:
-                    await s.execute(delete(PushSubscription).where(PushSubscription.id.in_(ids)))
+                    PushSubscription.issued_ms == issued).returning(PushSubscription.id))).scalars().all()
             for sid in ids:
                 push_send.forget(sid)
             n += len(ids)

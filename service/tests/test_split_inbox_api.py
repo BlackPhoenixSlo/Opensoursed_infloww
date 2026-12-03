@@ -23,6 +23,8 @@ import _harness  # MUST be first — binds a throwaway temp DB
 
 _harness.bootstrap()
 
+from unread_total_decide import WINDOW_KEY  # noqa: E402
+
 import asyncio  # noqa: E402
 import json  # noqa: E402
 import sqlite3  # noqa: E402
@@ -454,7 +456,7 @@ def case_a_bound_chatter_s_badge_counts_its_group_only():
         {"withUser": {"id": 401}, "unreadMessagesCount": 1, "lastMessage": {"fromUser": {"id": 401}}},
         {"withUser": {"id": 403}, "unreadMessagesCount": 2, "lastMessage": {"fromUser": {"id": 403}}},
     ], "hasMore": False}
-    asyncio.run(relay_cache.get_or_fetch("list_chats", ACCOUNT, aa._ROSTER_WINDOW_KEY,
+    asyncio.run(relay_cache.get_or_fetch("list_chats", ACCOUNT, WINDOW_KEY,
                                          ttl_seconds=600, fetcher=lambda: window))
     aa._amber_ctx[ACCOUNT] = ("999", frozenset())
     aa._roster_last[ACCOUNT] = {"unread": 3, "owe_reply": 0, "as_of": 1}

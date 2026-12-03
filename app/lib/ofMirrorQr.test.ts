@@ -1,6 +1,10 @@
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+vi.mock("./saveFile", () => ({ downloadBlob: vi.fn(), noticeOnFailure: vi.fn((p: Promise<unknown>) => { p.catch(() => undefined); }) }));
+
+import { downloadBlob, noticeOnFailure } from "./saveFile";
 import { bindQr, drawQr, exportSize, qrSize, qrSrc } from "./ofMirrorQr";
 
 
@@ -20,7 +24,12 @@ const toggle = (el: HTMLInputElement) => {
 };
 const unbinds: (() => void)[] = [];
 beforeEach(() => localStorage.clear());
-afterEach(() => unbinds.splice(0).forEach((u) => u()));
+afterEach(() => {
+  unbinds.splice(0).forEach((u) => u());
+  vi.restoreAllMocks();
+  vi.mocked(downloadBlob).mockReset();
+  vi.mocked(noticeOnFailure).mockClear();
+});
 
 describe("OF's code", () => {
   it("is (modules + 8) dots of 6px, on the profile URL with ?qr=1", () => {
@@ -122,13 +131,13 @@ describe("the page", () => {
     expect(svgOf(img().src)).toContain('fill="#00aeef"');
   });
 
-  it("Download saves <username>.png", async () => {
+  it.each<[string, Blob | null]>([
+    ["saves <username>.png through downloadBlob", new Blob(["png"], { type: "image/png" })],
+    ["shows a failure notice when the canvas gives no blob", null],
+  ])("Download %s", async (_, blob) => {
     const d = load();
-    const clicks: string[] = [];
-    vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(function (this: HTMLAnchorElement) {
-      clicks.push(this.download);
-    });
-    vi.spyOn(HTMLCanvasElement.prototype, "toDataURL").mockReturnValue("data:image/png;base64,AAAA");
+    const clicks = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
+    vi.spyOn(HTMLCanvasElement.prototype, "toBlob").mockImplementation((cb: BlobCallback) => cb(blob));
     const real = Object.getOwnPropertyDescriptor(HTMLImageElement.prototype, "src")!;
     Object.defineProperty(HTMLImageElement.prototype, "src", {
       ...real,
@@ -142,10 +151,11 @@ describe("the page", () => {
       await flush();
       download().click();
       await flush();
-      expect(clicks).toEqual(["yourmodel.png"]);
+      expect(vi.mocked(downloadBlob).mock.calls).toEqual(blob ? [["yourmodel.png", blob]] : []);
+      expect(vi.mocked(noticeOnFailure)).toHaveBeenCalledTimes(blob ? 0 : 1);
+      expect(clicks).not.toHaveBeenCalled();
     } finally {
       Object.defineProperty(HTMLImageElement.prototype, "src", real);
-      vi.restoreAllMocks();
     }
   });
 

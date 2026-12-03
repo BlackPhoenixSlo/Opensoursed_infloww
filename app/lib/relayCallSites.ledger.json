@@ -139,10 +139,6 @@
     "class": "cross",
     "why": "Cell mode reads per Creator Cell via perCreatorCell; Cells off uses one relay"
   },
-  "hooks/useSavedReplies.ts get /admin/saved-replies/overview": {
-    "class": "cross",
-    "why": "scripts across Creators"
-  },
   "hooks/useSavedReplies.ts post /admin/saved-replies/copy": {
     "class": "cross",
     "why": "scripts across Creators"
@@ -150,14 +146,6 @@
   "hooks/useSplitInbox.ts patch /admin/split-inbox": {
     "class": "cross",
     "why": "one PATCH for many Creators (edits.account_ids)"
-  },
-  "hooks/useStats.ts get /admin/stats/attribution-coverage?1 | /admin/stats/attribution-coverage": {
-    "class": "cross",
-    "why": "stats across Creators"
-  },
-  "hooks/useStats.ts get /admin/stats/automation-runs?limit=1": {
-    "class": "cross",
-    "why": "stats across Creators"
   },
   "hooks/useStats.ts post /admin/ingest/transactions/1/attribute": {
     "class": "cross",
@@ -170,10 +158,6 @@
   "hooks/useTipsList.ts get /admin/tips-list?1": {
     "class": "cross",
     "why": "env-unset or one Creator; Cell mode with none pages per Cell (cellReads TIPS_LIST)"
-  },
-  "hooks/useTopTippers.ts get /admin/top-tippers?1": {
-    "class": "cross",
-    "why": "env-unset or one Creator; Cell mode with none merges per Cell (cellReads.mergeTopTippers)"
   },
   "hooks/useVaultMedia.ts get /api/of/v2/vault/lists?view=main&limit=1&offset=1&refresh=1 | /api/of/v2/vault/lists?view=main&limit=1&offset=1&revalidate=1 | /api/of/v2/vault/lists?view=main&limit=1&offset=1": {
     "class": "ctx",

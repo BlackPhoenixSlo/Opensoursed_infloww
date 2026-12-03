@@ -4,6 +4,7 @@
 import { useEffect, type RefObject } from "react";
 import { useScope } from "@/contexts/ScopeContext";
 import { BRAND_NAME } from "@/lib/brand";
+import { inNativeShell } from "@/lib/nativeShell";
 import { note, SELECT_MODEL } from "@/lib/ofMirrorWrites";
 import { useRelaySwitch } from "@/lib/ofMirrorNewWrites";
 
@@ -24,6 +25,7 @@ export interface GoLiveResult {
 
 export interface GoLiveEnv {
   desktop: boolean;
+  shell: boolean;
   accountId: string | null;
   open?: (creatorId: string) => Promise<GoLiveResult>;
   download: () => void;
@@ -35,15 +37,16 @@ export function bindGoLiveWindow(doc: Document, env: GoLiveEnv): () => void {
   const value = doc.querySelector(".b-stream-status-connect .b-text-progress__value") ?? doc.querySelector(".b-stream-status-connect");
   const was = { disabled: b.disabled, title: b.getAttribute("title"), text: b.textContent, status: value?.textContent ?? null };
   const viaApp = env.desktop && !!env.open;
-  b.disabled = false;
+  b.disabled = env.shell;
   b.removeAttribute("title");
   b.setAttribute("data-oi-wired", "");
-  if (!viaApp) b.textContent = ` ${DOWNLOAD_APP} `;
+  if (!viaApp && !env.shell) b.textContent = ` ${DOWNLOAD_APP} `;
   if (value) value.textContent = viaApp ? DESKTOP_HINT : WEB_HINT;
 
   let busy = false;
   const onClick = (e: Event) => {
     e.preventDefault();
+    if (env.shell) return;
     if (!viaApp) return env.download();
     if (!env.accountId) return note(doc, b, SELECT_MODEL, true);
     if (busy) return;
@@ -74,12 +77,13 @@ export function useOfGoLiveWindow(frameRef: RefObject<HTMLIFrameElement | null>,
   useEffect(() => {
     const frame = frameRef.current;
     if (!frame || !on || !enabled) return;
-    const shell = typeof window !== "undefined" ? window.fasttShell : undefined;
+    const desktopShell = typeof window !== "undefined" ? window.fasttShell : undefined;
     const env: GoLiveEnv = {
-      desktop: shell?.isDesktop === true,
+      desktop: desktopShell?.isDesktop === true,
+      shell: inNativeShell(),
       accountId,
       // Only the creator id crosses; the desktop's main process reads the session from the Relay, so this page never sees it.
-      open: shell?.openGoLive,
+      open: desktopShell?.openGoLive,
       download: () => window.open("/download", "_blank", "noopener"),
     };
     let unbind = () => {};

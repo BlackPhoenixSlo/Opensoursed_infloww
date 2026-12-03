@@ -28,8 +28,14 @@ asyncio.run(init_db())
 
 from starlette.datastructures import Headers, UploadFile  # noqa: E402
 
+import accounts  # noqa: E402
 import server  # noqa: E402
 import vault_cache  # noqa: E402
+
+accounts.SESSIONS_DIR = Path(tempfile.mkdtemp(prefix="upname_sessions_"))
+accounts.ACCOUNTS_DIR = accounts.SESSIONS_DIR / "accounts"
+accounts.ACTIVE_FILE = accounts.SESSIONS_DIR / "active.json"
+accounts.MIGRATED_MARKER = accounts.SESSIONS_DIR / ".migrated"
 
 failures: list[str] = []
 
@@ -137,6 +143,7 @@ class _SlowClient(_Client):
 
 
 class _Req:
+    method = "POST"
     headers: dict = {}
     query_params: dict = {}
 

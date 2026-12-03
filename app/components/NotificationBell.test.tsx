@@ -23,8 +23,8 @@ const wp = vi.hoisted(() => {
     ios: false,
     subscribePush: vi.fn(async () => { state.id = "sub-1"; return "sub-1"; }),
     unsubscribePush: vi.fn(async () => { state.id = null; }),
-    showViaWorker: vi.fn(async () => undefined),
-    testPush: vi.fn(async () => ({ status: 201 })),
+    showLocalNotification: vi.fn(async () => undefined),
+    testPush: vi.fn(async (): Promise<TestPushResult> => ({ status: 201, reason: "accepted" })),
   };
 });
 vi.mock("./NotificationQuickReply", async () => {
@@ -39,15 +39,17 @@ vi.mock("./NotificationQuickReply", async () => {
 vi.mock("@/lib/webPush", () => ({
   pushSupported: () => wp.supported,
   iosTab: () => wp.ios,
+  pushPermission: () => (typeof Notification === "undefined" ? null : Notification.permission),
   subscribePush: wp.subscribePush,
   unsubscribePush: wp.unsubscribePush,
-  showViaWorker: wp.showViaWorker,
+  showLocalNotification: wp.showLocalNotification,
   testPush: wp.testPush,
   usePushState: () => ({ ...wp.state }),
   why: (e: unknown) => (e instanceof Error ? e.message : String(e)),
 }));
 
 import { makeTestQueryClient, renderWithProviders } from "@/test-utils";
+import type { TestPushResult } from "@/lib/webPush";
 import { NOTIF_CLEARED_EVENT, appendNotifHistory, dispatchNotifArrived, markNotifHistoryResponded } from "@/lib/notifSettings";
 import { armRead, resetReadGate } from "@/lib/ofReadGate";
 import { NotificationBell, Row } from "./NotificationBell";
@@ -488,12 +490,25 @@ describe("NotificationBell (OS notifications: Web Push)", () => {
       expect(await screen.findByText(/✓ Push on: lock screen alerts active/)).toBeInTheDocument();
       expect(wp.subscribePush).toHaveBeenCalledTimes(1);
       expect(Notification.requestPermission).not.toHaveBeenCalled();
-      expect(wp.showViaWorker).toHaveBeenCalledWith("Inflowwww test", expect.objectContaining({ tag: "chatterly-test" }));
+      expect(wp.showLocalNotification).toHaveBeenCalledWith("Inflowwww test", expect.objectContaining({ tag: "chatterly-test" }));
       expect(Notification).not.toHaveBeenCalled();
 
       await user.click(screen.getByRole("button", { name: "Send push in 8 s, lock your phone" }));
       expect(wp.testPush).toHaveBeenCalledWith(8);
       expect(await screen.findByText(/Push in 8 s: lock your phone now/)).toBeInTheDocument();
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("Send answered with status null: the relay's reason shows", async () => {
+    vi.stubGlobal("Notification", Object.assign(vi.fn(), { permission: "default", requestPermission: vi.fn() }));
+    wp.testPush.mockResolvedValueOnce({ status: null, reason: "subscription gone" });
+    try {
+      const user = await openSettings();
+      await user.click(screen.getByRole("button", { name: "Test" }));
+      await user.click(await screen.findByRole("button", { name: "Send push in 8 s, lock your phone" }));
+      expect(await screen.findByText("✗ push not sent: subscription gone")).toBeInTheDocument();
     } finally {
       vi.unstubAllGlobals();
     }

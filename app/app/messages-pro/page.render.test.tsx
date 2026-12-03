@@ -67,7 +67,7 @@ import { eventBus } from "@/lib/events";
 import { resetReadGate } from "@/lib/ofReadGate";
 import { holdLease } from "@/lib/viewLease";
 import { openNotification } from "@/lib/notificationLink";
-import type { OFMessage } from "@/lib/relay";
+import { RelayError, type OFMessage } from "@/lib/relay";
 import MessagesProPage from "./page";
 import DeepLinkPage from "./[accountId]/[fanId]/page";
 
@@ -1087,7 +1087,7 @@ describe("the Messages Pro page", () => {
   it("a rejected Reply keeps the text and shows the error, with no \"Sent\", and leaves its failed bubble in the Fan's messages", async () => {
     const { field, fanFourMessages } = await openReply();
     relayPost.mockImplementation((path: string) => path === THREAD_OF_FAN_FOUR
-      ? Promise.reject(new Error("Fixture relay refused the send"))
+      ? Promise.reject(new RelayError(400, { detail: { message: "Fixture relay refused the send" } }))
       : Promise.resolve({}));
 
     await userEvent.type(field, "Fixture quick reply");

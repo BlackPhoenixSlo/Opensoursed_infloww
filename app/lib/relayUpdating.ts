@@ -1,16 +1,15 @@
 import { useSyncExternalStore } from "react";
 
-export const FAIL_WINDOW_MS = 10_000;
 export const PING_EVERY_MS = 5_000;
 export const PING_PATH = "/livez";
 
 export type UpdatingState =
   | { phase: "ok" }
-  | { phase: "suspect"; since: number }
+  | { phase: "suspect" }
   | { phase: "updating" };
 
 export type UpdatingAction =
-  | { type: "fail"; at: number }
+  | { type: "fail" }
   | { type: "pingFailed" }
   | { type: "ok" };
 
@@ -24,9 +23,7 @@ export function updatingReducer(s: UpdatingState, a: UpdatingAction): UpdatingSt
     case "pingFailed":
       return s.phase === "suspect" ? UPDATING : s;
     case "fail":
-      if (s.phase === "updating") return s;
-      if (s.phase === "suspect" && a.at - s.since <= FAIL_WINDOW_MS) return UPDATING;
-      return { phase: "suspect", since: a.at };
+      return s.phase === "ok" ? { phase: "suspect" } : s;
   }
 }
 
@@ -63,7 +60,7 @@ async function ping(): Promise<void> {
 
 export function relayUnreachable(): void {
   if (typeof window === "undefined" || navigator.onLine === false) return;
-  dispatch({ type: "fail", at: Date.now() });
+  dispatch({ type: "fail" });
   step();
 }
 

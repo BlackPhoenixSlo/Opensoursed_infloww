@@ -364,13 +364,14 @@ def test_send_test_reasons():
         codes = iter([201, 403, 410])
         svc = PushService([b], status=lambda _b, n: next(codes))
         await _boot([b], svc)
-        assert await push_send.send_test(b.id, 0) == {"status": 201, "reason": "accepted"}
+        who = (b.row.principal_kind, b.row.principal_id)
+        assert await push_send.send_test(b.id, 0, *who) == {"status": 201, "reason": "accepted"}
         assert b.got[0]["type"] == "test" and b.got[0]["href"] == "/" and "account_id" not in b.got[0]
-        r = await push_send.send_test(b.id, 0)
+        r = await push_send.send_test(b.id, 0, *who)
         assert r["status"] == 403 and "VAPID" in r["reason"] and push_send.stats()["forbidden"] == 1
-        r = await push_send.send_test(b.id, 0)
+        r = await push_send.send_test(b.id, 0, *who)
         assert r["status"] == 410 and b.id not in push_send._subs
-        assert (await push_send.send_test(b.id, 0))["reason"] == "subscription gone"
+        assert (await push_send.send_test(b.id, 0, *who))["reason"] == "subscription gone"
         await push_send.stop()
     asyncio.run(go())
 

@@ -9,8 +9,11 @@ import json  # noqa: E402
 import sqlite3  # noqa: E402
 from types import SimpleNamespace  # noqa: E402
 
+from sqlalchemy import create_engine, select  # noqa: E402
+
 import messages_unsent  # noqa: E402
-from automations import _human_outbound, full_ai_settle  # noqa: E402
+from db.models import raw_json_merge  # noqa: E402
+from automations import full_ai_settle  # noqa: E402
 from inbound_describe import _MAX_IMAGES, _still_urls  # noqa: E402
 from of_shapes import MAX_STILLS, giphy_dm_id, has_video, queue_id, reply_to_id, slim_frame  # noqa: E402
 
@@ -72,7 +75,6 @@ def _readers(frame: dict, raw: str | None) -> dict:
     return {
         "queue_id": queue_id(frame),
         "unsent_qid": messages_unsent._queue_id_of(raw),
-        "outbound_qid": _human_outbound._queue_id_of(raw),
         "giphy": giphy_dm_id(frame),
         "reply": reply_to_id(frame),
         "stills": _still_urls(media),
@@ -151,14 +153,16 @@ def case_bad_media_url_is_skipped_not_raised():
 
 
 def case_slim_reply_overrides_legacy_alias_on_merge():
-    legacy = {"replyToMessage": {"id": 42, "text": "x"}, "media": [PHOTO]}
-    merged = _json_patch(legacy, json.loads(slim_frame(F(replyToMessageId=43, giphyId="g", media=[]), inbound=False)))
-    assert reply_to_id(merged) == 43 and giphy_dm_id(merged) == "g", merged
-
-
-def _json_patch(target, patch):
-    return json.loads(sqlite3.connect(":memory:").execute(
-        "select json_patch(?, ?)", (json.dumps(target), json.dumps(patch))).fetchone()[0])
+    stills = json.loads(slim_frame(F(media=[PHOTO]), inbound=True))["media"]
+    legacy = {"replyToMessage": {"id": 42, "text": "x"}, "media": stills}
+    slim = slim_frame(F(replyToMessageId=43, giphyId="g", media=[]), inbound=False)
+    with create_engine("sqlite://").begin() as conn:
+        conn.exec_driver_sql("CREATE TABLE messages (raw_json TEXT)")
+        conn.exec_driver_sql("INSERT INTO messages VALUES (?)", (json.dumps(legacy),))
+        merged = json.loads(conn.scalar(select(raw_json_merge(slim))))
+    assert reply_to_id(merged) == 43, merged
+    assert merged["giphyId"] == "g" and merged["media"] == stills, merged
+    assert giphy_dm_id(merged) is None, merged
 
 
 def case_inbound_cap_matches_describe():

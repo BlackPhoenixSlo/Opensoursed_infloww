@@ -61,6 +61,7 @@ FIELDS: dict[str, tuple[str, ...]] = {
     "push_subscriptions": ("id", "endpoint", "p256dh", "auth", "principal_kind", "principal_id", "issued_ms", "types",
                            "platforms", "created_at", "updated_at"),
     "runtime_switches": ("name", "value_json", "updated_by", "updated_at"),
+    "left_creators": ("account_id", "platform", "left_at", "by_user_id"),
 }
 COPIED = tuple(FIELDS)
 SECRET = frozenset({"password", "totp_secret", "totp_enabled_at", "totp_recovery", "totp_last_step"})
@@ -841,7 +842,7 @@ async def _reload_push(path: str) -> None:
         rows = db.execute("SELECT * FROM push_subscriptions").fetchall()
     keep = set()
     for r in rows:
-        if push_send.pd.endpoint_allowed(r["endpoint"], push_send.HOSTS):
+        if push_send.usable(r["endpoint"]):
             push_send.upsert(push_send.sub_from_row(types.SimpleNamespace(**dict(r))))
             keep.add(r["id"])
     for sid in list(push_send._subs):
@@ -892,11 +893,16 @@ def _applied(path: str, doc: dict, result: dict, pending: _RuntimeReload, previo
     if previous_epoch is not None and doc["epoch"] > previous_epoch:
         import creator_reservations
         creator_reservations.reseed_activations()
+    if "left_creators" in result["tables"]:
+        import left_creators
+        left_creators.kick(path)
 
 
 async def poll_forever(path: str) -> None:
     import httpx
 
+    import left_creators
+    left_creators.kick(path)
     url = os.environ["OI_CELL_CONTROL_URL"].rstrip("/") + "/fleet/agency-copy"
     key = os.environ.get("OI_CELL_COPY_KEY", "")
     backoff = 0.5

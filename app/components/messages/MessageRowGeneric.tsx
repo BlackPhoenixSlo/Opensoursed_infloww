@@ -32,6 +32,7 @@ const AUTOMATION_LABELS: Record<string, string> = {
   mass_nudge: "Mass nudge",
   online_blast: "Online blast",
   nudge_online: "Online nudge",
+  detected_blast: "Detected mass message",
   gen_info: "Profiler",
   ai_chatter: "AI Chatter",
   ai_upseller: "AI Upseller",

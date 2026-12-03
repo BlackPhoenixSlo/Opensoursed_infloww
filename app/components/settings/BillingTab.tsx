@@ -4,6 +4,7 @@
 import { CopyButton } from "@/components/ui/CopyButton";
 import { Section, SettingsPanel } from "@/components/settings/SettingsPanel";
 import { BRAND_NAME } from "@/lib/brand";
+import { useInNativeShell } from "@/lib/nativeShell";
 
 const TIP_URL = "https://jackbase.me/tip";
 
@@ -17,10 +18,11 @@ export const WALLETS = [
 const NOTE = "text-[length:var(--if-fs)] text-[var(--if-fg-2)]";
 
 export default function BillingTab() {
+  const inShell = useInNativeShell();
   return (
     <SettingsPanel title="Billing">
       <p className={`mb-6 ${NOTE}`}>{BRAND_NAME} is self-hosted and free: nothing to pay, no invoices.</p>
-      <Section title="Support (optional)">
+      {!inShell && <Section title="Support (optional)">
         <p className={`mb-3 ${NOTE}`}>
           Free gifts keep it going. Tip directly at{" "}
           <a
@@ -46,7 +48,7 @@ export default function BillingTab() {
             </li>
           ))}
         </ul>
-      </Section>
+      </Section>}
     </SettingsPanel>
   );
 }

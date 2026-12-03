@@ -1,6 +1,15 @@
-import type { MouseEvent } from "react";
+import { createElement, type MouseEvent, type ReactNode } from "react";
+import { act, render } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
+const { pass } = vi.hoisted(() => ({ pass: ({ children }: { children: ReactNode }) => children }));
+vi.mock("@/contexts/UserContext", () => ({ UserProvider: pass }));
+vi.mock("@/contexts/ChatterContext", () => ({ ChatterProvider: pass }));
+vi.mock("@/contexts/EmployeeContext", () => ({ EmployeeProvider: pass }));
+vi.mock("@/contexts/ScopeContext", () => ({ ScopeProvider: pass, useDropWatcherScope: vi.fn() }));
+vi.mock("@/hooks/useAccounts", () => ({ useWatcherAccounts: () => [] }));
+
+import Providers from "@/components/providers";
 import { fanTabOf, IN_PLACE_KEY, notificationHref, onNotificationClick, openNotification, setFanTabOpener } from "./notificationLink";
 
 function ev(overrides: Partial<MouseEvent> = {}): MouseEvent {
@@ -10,7 +19,11 @@ function ev(overrides: Partial<MouseEvent> = {}): MouseEvent {
   } as unknown as MouseEvent;
 }
 
-afterEach(() => vi.restoreAllMocks());
+afterEach(() => {
+  delete window.Capacitor;
+  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
+});
 
 describe("notificationHref", () => {
   it("links a known Fan's Deep link marked to open as a Fan tab, money with ?refresh=media", () => {
@@ -83,6 +96,82 @@ describe("openNotification", () => {
     off();
     expect(inPage).not.toHaveBeenCalled();
     expect(window.open).toHaveBeenLastCalledWith("/messages-pro/300/u/ann?fanTab=ann", "messages-pro", "popup,width=1470,height=915");
+  });
+});
+
+describe("openNotification inside the Native shell", () => {
+  function stubShell(pathname: string) {
+    window.Capacitor = { isNativePlatform: () => true, getPlatform: () => "ios", Plugins: {} };
+    const assign = vi.fn();
+    vi.spyOn(window, "location", "get").mockReturnValue({ pathname, search: "", href: "", assign } as unknown as Location);
+    return { assign, open: vi.spyOn(window, "open") };
+  }
+
+  it("a Fan-tab link with no in-page opener navigates in place: no blank-window probe, no popout", () => {
+    const { assign, open } = stubShell("/dashboard");
+    openNotification("/messages-pro/300/555?fanTab=Ann");
+    openNotification("/messages-pro/300/u/ann?fanTab=ann");
+    expect(assign.mock.calls).toEqual([["/messages-pro/300/555?fanTab=Ann"], ["/messages-pro/300/u/ann?fanTab=ann"]]);
+    expect(open).not.toHaveBeenCalled();
+  });
+
+  it("with the in-page Fan tab opener up, it is taken in place", () => {
+    const { assign, open } = stubShell("/messages-pro");
+    const inPage = vi.fn();
+    const off = setFanTabOpener(inPage);
+    openNotification("/messages-pro/300/555?refresh=media&fanTab=Ann");
+    off();
+    expect(inPage).toHaveBeenCalledWith({ accountId: "300", fanId: 555, name: "Ann" }, { refresh: true });
+    expect(assign).not.toHaveBeenCalled();
+    expect(open).not.toHaveBeenCalled();
+  });
+});
+
+describe("a cold-start push tap in the Native shell", () => {
+  async function coldStart(href: string) {
+    let retained: unknown = { actionId: "tap", notification: { data: { href } } };
+    const addListener = vi.fn(async (event: string, cb: (a: unknown) => void) => {
+      await Promise.resolve();
+      if (event === "pushNotificationActionPerformed" && retained) {
+        const a = retained;
+        retained = null;
+        cb(a);
+      }
+      return { remove: async () => {} };
+    });
+    window.Capacitor = {
+      isNativePlatform: () => true,
+      getPlatform: () => "ios",
+      Plugins: { PushNotifications: { addListener } as unknown as NonNullable<Window["Capacitor"]>["Plugins"]["PushNotifications"] },
+    };
+    const assign = vi.fn();
+    vi.spyOn(window, "location", "get").mockReturnValue(
+      { pathname: "/dashboard", search: "", href: "http://localhost/dashboard", origin: "http://localhost", assign } as unknown as Location,
+    );
+    vi.stubGlobal("fetch", vi.fn(async () => new Response("{}", { status: 401 })));
+    const original = window.open;
+    const view = render(createElement(Providers, null, "x"));
+    const wrapped = window.open;
+    const open = vi.spyOn(window, "open");
+    await act(async () => { for (let i = 0; i < 10; i++) await Promise.resolve(); });
+    const openCalls = [...open.mock.calls];
+    open.mockRestore();
+    view.unmount();
+    return { assign, openCalls, wrapped, original, restored: window.open, addListener };
+  }
+
+  it("the tap the plugin kept for the first listener opens its Fan chat once, in place, with In-place navigation installed", async () => {
+    const r = await coldStart("/messages-pro/300/555?fanTab=Ann");
+    expect(r.assign.mock.calls).toEqual([["/messages-pro/300/555?fanTab=Ann"]]);
+    expect(r.openCalls).toEqual([]);
+    expect(r.wrapped).not.toBe(r.original);
+    expect(r.restored).toBe(r.original);
+  });
+
+  it("a kept protocol-relative tap navigates nowhere", async () => {
+    const r = await coldStart("//evil.example");
+    expect(r.addListener).toHaveBeenCalledWith("pushNotificationActionPerformed", expect.any(Function));
+    expect(r.assign).not.toHaveBeenCalled();
   });
 });
 

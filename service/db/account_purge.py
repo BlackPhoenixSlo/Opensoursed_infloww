@@ -28,6 +28,8 @@ NULL = {name: cols for name, cols in NULL.items() if cols}
 KEEP: dict[str, tuple[str, ...]] = {
     # Pending deletes at the Leak tracker; leak_tracker.tombstone_loop drains them after the Creator is gone.
     "leak_watch_tombstone": ("account_id",),
+    "left_creators": ("account_id",),
+    "left_pending": ("account_id",),
 }
 RAW_PURGE: dict[str, tuple[str, ...]] = {
     "send_ops": ("account",),
@@ -68,6 +70,10 @@ def pending(account_id: str) -> bool:
     return str(account_id) in _pending
 
 
+def running(account_id: str) -> bool:
+    return str(account_id) in _running
+
+
 class AccountWriteConflict(Exception):
     pass
 
@@ -79,31 +85,48 @@ def check_registered(account_id: str) -> None:
         raise AccountWriteConflict("This Creator is no longer registered")
 
 
-def check_write(account_id: str, *, require_registered: bool = True) -> None:
-    if pending(account_id):
+def check_write(account_id: str, *, require_registered: bool = True, resume: bool = False) -> None:
+    if running(account_id) or (not resume and pending(account_id)):
         raise AccountWriteConflict("This Creator's data is still being cleared. Try again after cleanup finishes.")
     if require_registered:
         check_registered(account_id)
 
 
 @asynccontextmanager
-async def write_guard(account_id: str, *, require_registered: bool = True):
+async def write_guard(account_id: str, *, require_registered: bool = True, resume: bool = False):
     async with account_write_lock:
-        check_write(account_id, require_registered=require_registered)
+        check_write(account_id, require_registered=require_registered, resume=resume)
         yield
 
 
-async def mark(account_id: str) -> None:
+@asynccontextmanager
+async def marking(account_id: str):
     async with engine.begin() as conn:
         await conn.execute(sqlite_insert(AccountPurge).values(account_id=account_id, requested_at=datetime.utcnow())
                            .on_conflict_do_nothing(index_elements=["account_id"]))
+        yield conn
     _pending.add(account_id)
+
+
+async def mark(account_id: str) -> None:
+    async with marking(account_id):
+        pass
 
 
 async def clear_mark(account_id: str) -> None:
     async with engine.begin() as conn:
         await conn.execute(text(f"DELETE FROM {TOMBSTONE} WHERE account_id = :a"), {"a": account_id})
     _pending.discard(account_id)
+
+
+def unmarked_sql() -> str:
+    return f"account_id NOT IN (SELECT account_id FROM {TOMBSTONE})"
+
+
+def has_mark(db, account_id: str) -> bool:
+    if not db.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?", (TOMBSTONE,)).fetchone():
+        return False
+    return db.execute(f"SELECT 1 FROM {TOMBSTONE} WHERE account_id = ?", (account_id,)).fetchone() is not None
 
 
 async def load_pending() -> list[str]:

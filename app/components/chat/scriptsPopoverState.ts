@@ -49,7 +49,7 @@ export function scriptsPopoverReducer(s: PopoverState, a: Action): PopoverState 
     case "manage":
       return { ...s, surface: "manage", awaitingRunning: false, q: "", slashTab: INITIAL.slashTab };
     case "slash":
-      if (a.active) return s.surface === "pill" ? { ...INITIAL, expanded: s.expanded } : s;
+      if (a.active) return s.surface === "pill" ? scriptsPopoverReducer(s, { type: "close" }) : s;
       return s.slashTab === INITIAL.slashTab ? s : { ...s, slashTab: INITIAL.slashTab };
     case "tab":
       return { ...s, tab: a.tab, awaitingRunning: false };
@@ -61,9 +61,10 @@ export function scriptsPopoverReducer(s: PopoverState, a: Action): PopoverState 
       return { ...s, expanded: !s.expanded };
     case "slashTab":
       return { ...s, slashTab: a.tab };
-    case "close":
-      return s.surface === INITIAL.surface && s.q === INITIAL.q && s.slashTab === INITIAL.slashTab
-        && s.tab === INITIAL.tab && s.sel === INITIAL.sel ? s : { ...INITIAL, expanded: s.expanded };
+    case "close": {
+      const reset = { ...INITIAL, expanded: s.expanded };
+      return (Object.keys(reset) as (keyof PopoverState)[]).every((key) => s[key] === reset[key]) ? s : reset;
+    }
   }
 }
 

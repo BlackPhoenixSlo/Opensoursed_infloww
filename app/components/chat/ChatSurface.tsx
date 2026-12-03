@@ -21,8 +21,9 @@ import { setVaultHistory, vaultHistoryKey, type FanVaultHistoryResp } from "@/ho
 import { useUnsendMessage } from "@/hooks/useUnsendMessage";
 import { useCreateSavedReply } from "@/hooks/useSavedReplies";
 import { scriptDraftFromMessage } from "@/lib/messageScripts";
+import { useAccountConfig } from "@/hooks/useAccountConfig";
 import { useFan } from "@/hooks/useFan";
-import { ofUserNameKey, useCachedOFUser } from "@/hooks/useOFUser";
+import { ofUserNameKey, useCachedOFUser, type OFUserName } from "@/hooks/useOFUser";
 import { useRosterCountActions } from "@/hooks/useRosterCounts";
 import { useViewLease } from "@/hooks/useViewLease";
 import {
@@ -194,9 +195,10 @@ export function ChatSurface({
   }, [accountId, fanId, handle.data, handle.headSettled]);
 
   const fanQ = useFan(accountId, fanId);
+  const nameConfig = useAccountConfig(accountId).data;
 
-  const profile = useCachedOFUser(accountId, fanId);
-  const fanOnline = useFanOnline(accountId, fanId, chat, profile as Seen | undefined);
+  const profile = useCachedOFUser<OFUserName & Seen>(accountId, fanId);
+  const fanOnline = useFanOnline(accountId, fanId, chat, profile);
 
   const [isRefreshing, setIsRefreshing] = useState(false);
   const handleRefresh = useCallback(async () => {
@@ -544,7 +546,7 @@ export function ChatSurface({
         fanId={fanId}
         fanSpokeLastAt={fanSpokeLastAt}
         fanName={headerName}
-        scriptName={fanQ.data?.script_name ?? null}
+        scriptName={fanQ.data?.script_name ?? nameConfig?.fan_address ?? null}
         composerApiRef={composerApiRef}
         quoted={quoted}
         onClearQuoted={() => setQuoted(null)}

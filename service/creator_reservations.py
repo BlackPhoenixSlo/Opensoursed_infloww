@@ -16,6 +16,9 @@ from fastapi import APIRouter, Header
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, StrictInt, StrictStr
 
+from sqlalchemy import text
+
+import left_creators
 from agency_copy import caller, db_path, matching_digest
 from cell_mode import refusal, read_placement
 
@@ -27,7 +30,7 @@ ADMITTED_PLATFORMS = frozenset({"onlyfans"})
 router = APIRouter()
 _activation_lock = threading.Lock()
 _reseed_activations = threading.Event()
-_pending_activation: set[tuple[str, str]] = set()
+_pending_activation: dict[tuple[str, str], bool] = {}
 
 
 def _connect(path: str) -> sqlite3.Connection:
@@ -54,18 +57,33 @@ def install(sync_url: str) -> None:
                    " state TEXT CHECK (state IN ('pending','active')), expires_at REAL)")
         db.execute("CREATE TABLE IF NOT EXISTS creator_handoff_ops (op TEXT PRIMARY KEY, batch TEXT NOT NULL)")
         have = {r[1] for r in db.execute("PRAGMA table_info(creator_reservations)")}
-        for col in ("handoff_op", "handoff_batch"):
+        for col, kind in (("handoff_op", "TEXT"), ("handoff_batch", "TEXT"), ("claimed_at", "REAL")):
             if col not in have:
-                db.execute(f"ALTER TABLE creator_reservations ADD COLUMN {col} TEXT")
+                db.execute(f"ALTER TABLE creator_reservations ADD COLUMN {col} {kind}")
         db.execute("INSERT OR IGNORE INTO creator_handoff_ops (op, batch)"
                    " SELECT handoff_op, handoff_batch FROM creator_reservations"
                    " WHERE handoff_op IS NOT NULL AND handoff_batch IS NOT NULL")
 
 
+async def claimed_after(conn, account_id: str, platform: str, cutoff: float) -> bool:
+    return (await conn.execute(
+        text("SELECT 1 FROM creator_reservations WHERE account_id = :a AND platform = :p AND claimed_at > :t"),
+        {"a": account_id, "p": platform, "t": cutoff},
+    )).first() is not None
+
+
+async def drop_claim(conn, account_id: str, platform: str) -> None:
+    await conn.execute(text("DELETE FROM creator_reservations WHERE account_id = :a AND platform = :p"),
+                       {"a": account_id, "p": platform})
+
+
 def reserve(path: str, cell: str, platform: str, account_id: str, state: str,
-            now: float | None = None) -> tuple[int, dict]:
+            now: float | None = None, *, linked: bool = False) -> tuple[int, dict]:
+    from db import account_purge
     now = time.time() if now is None else now
     with _immediate(path) as db:
+        if account_purge.running(account_id) or account_purge.pending(account_id) or account_purge.has_mark(db, account_id):
+            return 409, {"error": "purge_running", "account_id": account_id}
         row = db.execute("SELECT platform, cell, state, expires_at FROM creator_reservations"
                          " WHERE account_id = ?", (account_id,)).fetchone()
         live = row is not None and not (row[2] == "pending" and row[3] is not None and row[3] <= now)
@@ -78,10 +96,13 @@ def reserve(path: str, cell: str, platform: str, account_id: str, state: str,
         active = state == "active" or (live and row[2] == "active")
         got = "active" if active else "pending"
         expires = None if active else now + PENDING_TTL_S
-        db.execute("INSERT INTO creator_reservations (account_id, platform, cell, state, expires_at)"
-                   " VALUES (?, ?, ?, ?, ?) ON CONFLICT (account_id) DO UPDATE SET platform = excluded.platform,"
-                   " cell = excluded.cell, state = excluded.state, expires_at = excluded.expires_at",
-                   (account_id, platform, cell, got, expires))
+        db.execute("INSERT INTO creator_reservations (account_id, platform, cell, state, expires_at, claimed_at)"
+                   " VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT (account_id) DO UPDATE SET platform = excluded.platform,"
+                   " cell = excluded.cell, state = excluded.state, expires_at = excluded.expires_at,"
+                   " claimed_at = COALESCE(excluded.claimed_at, creator_reservations.claimed_at)",
+                   (account_id, platform, cell, got, expires, now if state == "pending" else None))
+        if state == "active" and linked:
+            left_creators.forget(db, account_id, platform)
         db.execute("COMMIT")
     return 200, {"account_id": account_id, "platform": platform, "cell": cell, "state": got, "expires_at": expires}
 
@@ -158,6 +179,7 @@ class _Claim(BaseModel):
     creator_id: StrictStr
     platform: StrictStr
     state: Literal["pending", "active"]
+    linked: bool = False
 
 
 @router.post("/fleet/reservations")
@@ -178,22 +200,24 @@ def take(body: _Claim, authorization: Annotated[str | None, Header()] = None):
         return JSONResponse({"detail": {"error": "not_owner"}}, status_code=403)
     from db.engine import sync_database_url
     status, out = reserve(db_path(sync_database_url()), cell, body.platform, body.creator_id,
-                          body.state)
+                          body.state, linked=body.linked)
     if status != 200:
         log.warning("Cells: reservation %s:%s for %s refused: %s", body.platform, body.creator_id, cell, out)
     return JSONResponse(out if status == 200 else {"detail": out}, status_code=status)
 
 
-def claim_on_control(platform: str, account_id: str, state: str) -> dict:
+def claim_on_control(platform: str, account_id: str, state: str, *, linked: bool = False) -> dict:
     import httpx
 
     import accounts
     url = os.environ.get("OI_CELL_CONTROL_URL", "").rstrip("/")
     if not url:
         raise refusal(503, "control_unreachable", account_id=account_id, why="OI_CELL_CONTROL_URL unset")
+    body = {"creator_id": account_id, "platform": platform, "state": state}
+    if linked:
+        body["linked"] = True
     try:
-        r = httpx.post(f"{url}/fleet/reservations", timeout=CALL_TIMEOUT_S,
-                       json={"creator_id": account_id, "platform": platform, "state": state},
+        r = httpx.post(f"{url}/fleet/reservations", timeout=CALL_TIMEOUT_S, json=body,
                        headers={"Authorization": f"Bearer {os.environ.get('OI_CELL_COPY_KEY', '')}"})
     except httpx.HTTPError as e:
         log.error("Cells: control unreachable for the %s reservation of %s: %s", state, account_id, e)
@@ -208,6 +232,8 @@ def claim_on_control(platform: str, account_id: str, state: str) -> dict:
         raise refusal(409, detail["error"], account_id=account_id)
     if r.status_code == 409 and detail.get("error") == "PlatformCollision":
         raise accounts.PlatformCollision(f"{detail.get('message')} (Cell {detail.get('cell')})")
+    if r.status_code == 409 and detail.get("error") == "purge_running":
+        raise refusal(409, "purge_running", account_id=account_id)
     if r.status_code == 409 and detail.get("error") == "lives_in_cell":
         raise refusal(409, "lives_in_cell", cell=detail.get("cell"), account_id=account_id)
     log.error("Cells: control answered %d to the %s reservation of %s", r.status_code, state, account_id)
@@ -227,20 +253,21 @@ def admit(account_id: str, platform: str) -> None:
 def activate(account_id: str) -> None:
     import accounts
 
-    _activate(accounts.get_platform(account_id), str(account_id))
+    _activate(accounts.get_platform(account_id), str(account_id), linked=True)
 
 
-def _activate(platform: str, account_id: str) -> bool:
+def _activate(platform: str, account_id: str, *, linked: bool = False) -> bool:
+    key = platform, account_id
+    with _activation_lock:
+        linked = _pending_activation.pop(key, False) or linked
     try:
-        claim_on_control(platform, account_id, "active")
+        claim_on_control(platform, account_id, "active", linked=linked)
     except Exception as e:
         with _activation_lock:
-            _pending_activation.add((platform, account_id))
+            _pending_activation[key] = _pending_activation.get(key, False) or linked
         log.error("Cells: Creator reservation activation for %s:%s failed; queued for retry (%s: %s)",
                   platform, account_id, type(e).__name__, getattr(e, "detail", e))
         return False
-    with _activation_lock:
-        _pending_activation.discard((platform, account_id))
     return True
 
 
@@ -279,7 +306,7 @@ def _retry_activation(platform: str, account_id: str) -> bool:
         if _is_connected(platform, account_id):
             return _activate(platform, account_id)
         with _activation_lock:
-            _pending_activation.discard((platform, account_id))
+            _pending_activation.pop((platform, account_id), None)
         return True
     except Exception:
         log.exception("Cells: could not inspect Creator %s:%s; retrying reservation activation", platform, account_id)
@@ -295,7 +322,8 @@ async def retry_activations() -> None:
             try:
                 connected = await asyncio.to_thread(_connected_owned)
                 with _activation_lock:
-                    _pending_activation.update(connected)
+                    for key in connected:
+                        _pending_activation.setdefault(key, False)
                 seed_backoff = 1
             except Exception:
                 log.exception("Cells: could not seed reservation activation retries")

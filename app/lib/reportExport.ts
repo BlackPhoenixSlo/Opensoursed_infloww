@@ -1,4 +1,5 @@
-import { downloadCsv, saveBlob } from "@/lib/csv";
+import { csvBlob } from "@/lib/csv";
+import { saveBlob } from "@/lib/saveFile";
 import { controlCell } from "@/lib/cellMap";
 import { relayFile } from "@/lib/relay";
 
@@ -16,12 +17,12 @@ export function sectionsToRows(sections: Section[]): Cell[][] {
 export async function exportSections(fileName: string, sheet: string, sections: Section[], format: ExportFormat) {
   const rows = sectionsToRows(sections);
   if (format === "csv") {
-    downloadCsv(`${fileName}.csv`, rows.map((r) => r.map((c) => c ?? "")));
+    await saveBlob(`${fileName}.csv`, csvBlob(rows.map((r) => r.map((c) => c ?? ""))));
     return;
   }
   const cellId = await controlCell();
   const { blob } = await relayFile("/admin/stats/xlsx", { cellId }, { sheet, rows });
-  saveBlob(`${fileName}.xlsx`, blob);
+  await saveBlob(`${fileName}.xlsx`, blob);
 }
 
 export async function mapLimit<T, R>(items: readonly T[], limit: number, fn: (item: T) => Promise<R>): Promise<R[]> {

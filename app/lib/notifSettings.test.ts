@@ -43,7 +43,17 @@ describe("sale sound", () => {
     ["a saved sale pick wins", { message: { on: true, sound: "s12" }, sale: { on: false, sound: "s4" } }, { on: false, sound: "s4" }],
     ["nothing saved → default", undefined, DEFAULT_NOTIF_SETTINGS.sounds.sale],
   ])("%s", (_name, sounds, want) => {
-    window.localStorage.setItem(KEY, JSON.stringify({ defaultsRound: 3, sounds }));
+    window.localStorage.setItem(KEY, JSON.stringify({ defaultsRound: 4, sounds }));
     expect(readNotifSettings().sounds.sale).toEqual(want);
+  });
+
+  it.each<[string, unknown, boolean]>([
+    ["nothing saved → on", null, true],
+    ["saved off before round 4 → on once, sound kept", { defaultsRound: 3, sounds: { sale: { on: false, sound: "s4" } } }, true],
+    ["saved off in round 4 → stays off", { defaultsRound: 4, sounds: { sale: { on: false, sound: "s4" } } }, false],
+  ])("default on: %s", (_name, stored, on) => {
+    if (stored) window.localStorage.setItem(KEY, JSON.stringify(stored));
+    expect(readNotifSettings().sounds.sale.on).toBe(on);
+    if (stored) expect(readNotifSettings().sounds.sale.sound).toBe("s4");
   });
 });

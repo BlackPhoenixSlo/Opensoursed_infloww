@@ -184,15 +184,11 @@ def _drive(outcomes: list, base: float = 2.0, max_steps: int = 50):
 
 
 @table("outcomes, failovers, back", [
-    ([True], [], True),
-    ([False, True], [], True),
-    ([False, False, True], [2], True),
-    ([False, False, False, True], [2, 3], True),
-    ([False] * 6 + [True], [2, 3, 4, 5, 6], True),
+    ([False] * k + [True], list(range(FAILOVER_AFTER_RECHECKS, k + 1)), True)
+    for k in (0, FAILOVER_AFTER_RECHECKS - 1, FAILOVER_AFTER_RECHECKS, FAILOVER_AFTER_RECHECKS + 1, 6)
 ])
 def test_recheck_then_failover_sequence(outcomes, failovers, back):
     st, sleeps, log, failover_at = _drive(outcomes)
-    assert FAILOVER_AFTER_RECHECKS == 2
     assert failover_at == failovers, failover_at
     assert log.count("Announce(True)") == 1 and log.count("Announce(False)") == (1 if back else 0), log
     assert log[-1] == "Announce(False)" and not st["down"] and st["rechecks_failed"] == 0
@@ -219,7 +215,7 @@ def test_recheck_sleeps_double():
 def test_gone_mid_recheck_ends_the_loop():
     st, sleeps, log, failover_at = _drive([False, Gone(), False])
     assert st is None, "the entry is dropped"
-    assert sleeps == [2.0, 4.0] and failover_at == [], (sleeps, failover_at)
+    assert sleeps == [2.0, 4.0] and failover_at == list(range(FAILOVER_AFTER_RECHECKS, 2)), (sleeps, failover_at)
     assert log == ["Announce(True)"], "nothing announced, nobody moved after the label left"
     st, effects, nxt = decide(DOWN, Gone())
     assert st is None and _kinds(effects) == ["Unwatch"] and nxt is None
@@ -296,15 +292,18 @@ def test_flap_bad_then_the_watcher_rechecks():
 W = ph.WindowStats
 
 
+M, B = ph.FLAP_MIN_CALLS, ph.FLAP_BUCKETS
+
+
 @table("w, knob, trips, holds, guards", [
-    (W(20, 4, 3), 20.0, True, True, True),
-    (W(19, 4, 3), 20.0, False, False, False),
-    (W(20, 4, 2), 20.0, False, True, False),
-    (W(720, 150, 2), 20.0, False, True, False),
-    (W(20, 3, 3), 20.0, False, True, True),
-    (W(20, 2, 5), 20.0, False, True, True),
-    (W(21, 2, 5), 20.0, False, False, False),
-    (W(10, 10, 5), 20.0, False, False, False),
+    (W(M, M // 5, B), 20.0, True, True, True),
+    (W(M - 1, M // 5, B), 20.0, False, False, False),
+    (W(M, M // 5, B - 1), 20.0, False, True, False),
+    (W(720, 150, B - 1), 20.0, False, True, False),
+    (W(20, 3, B), 20.0, False, True, True),
+    (W(20, 2, B + 1), 20.0, False, True, True),
+    (W(21, 2, B + 1), 20.0, False, False, False),
+    (W(M - 1, M - 1, B + 1), 20.0, False, False, False),
     (W(100, 100, 10), 0.0, False, False, False),
 ])
 def test_flap_thresholds(w, knob, trips, holds, guards):
@@ -329,23 +328,58 @@ def test_flap_hysteresis_does_not_oscillate():
         failovers += "Failover" in _kinds(effects)
         assert st["down"], w
     assert flips == 0 and failovers == len(hovering) - FAILOVER_AFTER_RECHECKS + 1, (flips, failovers)
-    st, effects, _ = decide(st, CallOk(now=2.0, flapping=ph.flap_holds(W(12, 2, 2), 20.0)))
+    st, effects, _ = decide(st, CallOk(now=2.0, flapping=ph.flap_holds(W(M - 1, 2, 2), 20.0)))
     assert not st["down"] and _kinds(effects) == ["Announce(False)"]
 
 
-@table("w, herd, trips, holds", [
-    (W(20, 0, 0, 3, 2), 1, True, True),
-    (W(19, 0, 0, 3, 2), 1, False, False),
-    (W(20, 0, 0, 3, 1), 1, False, True),
-    (W(20, 0, 0, 2, 2), 1, False, True),
-    (W(20, 0, 0, 1, 1), 1, False, True),
-    (W(20, 0, 0, 0, 0), 1, False, False),
-    (W(60, 0, 0, 9, 9), 1, True, True),
-    (W(60, 0, 0, 9, 9), ph.STALL_HERD - 1, True, True),
-    (W(60, 0, 0, 9, 9), ph.STALL_HERD, True, False),
+SM, SB = ph.STALL_MIN, ph.STALL_BUCKETS
+
+
+@table("w, trips", [
+    (W(M, 0, 0, SM, SB, 1, 1), True),
+    (W(M - 1, 0, 0, SM, SB, 1, 1), False),
+    (W(M, 0, 0, SM, SB - 1, 1, 1), False),
+    (W(M, 0, 0, SM - 1, SB, 1, 1), False),
+    (W(60, 0, 0, 9, 9, 1, 1), True),
+    (W(60, 0, 0, 9, 9, 2, 1), False),
+    (W(60, 0, 0, 9, 9, 3, 1), False),
+    (W(60, 0, 0, 9, 9, 2, 2), True),
+    (W(60, 0, 0, 9, 9, 5, 2), True),
 ])
-def test_stall_thresholds(w, herd, trips, holds):
-    assert (ph.stall_trips(w), ph.stall_holds(w, herd)) == (trips, holds)
+def test_stall_thresholds(w, trips):
+    assert ph.stall_trips(w) == trips
+
+
+@table("bound, stall_accounts, trips", [(0, 1, True), (1, 1, True), (2, 1, False), (5, 1, False), (2, 2, True)])
+def test_stall_needs_two_creators_when_two_are_bound(bound, stall_accounts, trips):
+    assert ph.stall_trips(W(20, 0, 0, 3, SB, 1, stall_accounts), bound) == trips
+
+
+_TRIPPED = {"stall_trip": True, "stall_at": 100.0}
+
+
+@table("st, now, herd, holds", [
+    (_TRIPPED, 100.0, 0, True),
+    (_TRIPPED, 100.0 + ph.STALL_MOVE_GAP_S - 1, ph.STALL_HERD - 1, True),
+    (_TRIPPED, 100.0 + ph.STALL_MOVE_GAP_S, 0, False),
+    (_TRIPPED, 101.0, ph.STALL_HERD, False),
+    ({**_TRIPPED, "stall_trip": False}, 101.0, 0, False),
+    ({"stall_trip": True}, 101.0, 0, False),
+    (None, 101.0, 0, False),
+])
+def test_stall_holds_for_its_retrip_gap(st, now, herd, holds):
+    assert ph.stall_holds(st, now, herd) == holds
+
+
+@table("st, now, due", [
+    (None, 0.0, True),
+    (_st(), 0.0, True),
+    (_st(down=True), 0.0, False),
+    (_st(stall_at=100.0), 100.0 + ph.STALL_MOVE_GAP_S - 1, False),
+    (_st(stall_at=100.0), 100.0 + ph.STALL_MOVE_GAP_S, True),
+])
+def test_stall_due_skips_down_and_capped_labels(st, now, due):
+    assert ph.stall_due(st, now) == due
 
 
 def _stall(now: float, herd: int = 1, watching: bool = False) -> FlapBad:
@@ -375,7 +409,7 @@ def test_stall_herd_guard_moves_nobody(herd, down):
         assert st == before and _kinds(effects) == [] and len(effects) == 1, "held: one log line"
 
 
-def test_stall_second_trip_within_the_hour_moves_nobody():
+def test_stall_second_trip_within_the_move_gap_moves_nobody():
     st, _, _ = decide(_st(), _stall(0.0))
     st, effects, _ = decide(st, CallOk(now=700.0, flapping=False))
     assert not st["down"] and _kinds(effects) == ["Announce(False)"] and st["stall_at"] == 0.0
@@ -385,14 +419,103 @@ def test_stall_second_trip_within_the_hour_moves_nobody():
     assert later["down"] and later["stall_at"] == ph.STALL_MOVE_GAP_S and "Announce(True)" in _kinds(effects)
 
 
-def test_stall_hysteresis_holds_until_the_window_drains():
+def test_stall_hysteresis_holds_for_the_hour():
     st, _, _ = decide(_st(), _stall(0.0, watching=True))
-    for w in (W(60, 0, 0, 3, 2), W(55, 0, 0, 1, 1)):
-        st, effects, _ = decide({**st, "rechecking": True}, RecheckResult(ok=True, flapping=ph.stall_holds(w, 1)))
-        assert st["down"], w
-    assert "Failover" in _kinds(effects), "the second failed recheck moves the Creators"
-    st, effects, _ = decide({**st, "rechecking": True}, RecheckResult(ok=True, flapping=ph.stall_holds(W(3, 0, 0, 0, 0), 1)))
+    for now in (20.0, 60.0):
+        st, effects, _ = decide({**st, "rechecking": True},
+                                RecheckResult(ok=True, flapping=ph.stall_holds(st, now, 1), herd=1))
+        assert st["down"], now
+    assert "Failover" in _kinds(effects), "a failed recheck past the due count moves the Creators"
+    st, effects, _ = decide({**st, "rechecking": True},
+                            RecheckResult(ok=True, flapping=ph.stall_holds(st, ph.STALL_MOVE_GAP_S, 1), herd=1))
     assert not st["down"] and "Announce(False)" in _kinds(effects)
+
+
+@table("herd, moves", [(ph.STALL_HERD - 1, True), (ph.STALL_HERD, False), (ph.STALL_HERD + 2, False)])
+def test_stall_trip_never_moves_while_a_herd_stalls(herd, moves):
+    st, _, _ = decide(_st(), _stall(0.0, watching=True))
+    for _ in range(FAILOVER_AFTER_RECHECKS):
+        st, effects, nxt = decide({**st, "rechecking": True}, RecheckResult(ok=False, flapping=False, herd=herd))
+        assert st["down"] and nxt == ArmRecheck()
+    assert ("Failover" in _kinds(effects)) is moves and ph.failover_due(st) is moves
+    if not moves:
+        assert st["rechecks_failed"] == 0 and "stall at once" in effects[0].msg
+
+
+def test_back_up_clears_the_stall_trip_so_a_later_dead_proxy_moves_in_a_herd():
+    st, _, _ = decide(_st(), _stall(0.0, watching=True))
+    st, _, _ = decide({**st, "rechecking": True}, RecheckResult(ok=True, flapping=False))
+    assert not st["down"] and not st["stall_trip"] and st["stall_at"] == 0.0
+    st = {**st, "down": True, "bad_reason": "down", "rechecks_failed": FAILOVER_AFTER_RECHECKS - 1, "rechecking": True}
+    st, effects, _ = decide(st, RecheckResult(ok=False, flapping=False, herd=ph.STALL_HERD))
+    assert "Failover" in _kinds(effects)
+
+
+def test_refusal_trip_moves_whatever_the_stall_herd():
+    st, _, _ = decide(_st(), FlapBad(now=0.0, watching=True, pct=40.0, calls=30))
+    for _ in range(FAILOVER_AFTER_RECHECKS):
+        st, effects, _ = decide({**st, "rechecking": True}, RecheckResult(ok=False, flapping=True, herd=ph.STALL_HERD))
+    assert "Failover" in _kinds(effects)
+
+
+BW, BN = ph.STALL_BURST_WINDOW_S, ph.STALL_BURSTS
+_BURSTS = [1000.0 + 600.0 * i for i in range(BN)]
+_LAST = _BURSTS[-1]
+
+
+@table("bursts, now, calls, trips", [
+    (_BURSTS, _LAST, M, True),
+    (_BURSTS, _LAST, M - 1, False),
+    (_BURSTS[1:], _LAST, M, False),
+    ([], _LAST, M, False),
+    (_BURSTS, _BURSTS[0] + BW, M, False),
+    (_BURSTS, _BURSTS[0] + BW - 1, M, True),
+    (_BURSTS + [_LAST + 1.0] * 2, _LAST + 1.0, M, True),
+])
+def test_burst_trips(bursts, now, calls, trips):
+    assert ph.burst_trips(bursts, now, calls) is trips
+
+
+@table("stall_accounts, accounts, trips", [(1, 1, True), (1, 2, False), (1, 5, False), (2, 2, True), (2, 5, True)])
+def test_burst_trips_on_a_shared_proxy_need_two_creators_stalling(stall_accounts, accounts, trips):
+    assert ph.burst_trips(_BURSTS, _LAST, M, stall_accounts, accounts) is trips
+
+
+def test_burst_trip_logs_bursts():
+    st, effects, _ = decide(_st(), FlapBad(now=5.0, watching=False, pct=0.0, calls=M, stalled=1, herd=1, bursts=BN))
+    assert st["down"] and st["stall_trip"] and _kinds(effects) == ["Announce(True)", "Watch"]
+    assert effects[0].msg % ("p", *effects[0].args) == f"proxy p is DOWN ({BN} stall bursts in {int(BW // 60)} min)"
+    held, effects, _ = decide(_st(), FlapBad(now=5.0, watching=False, pct=0.0, calls=M, stalled=1,
+                                             herd=ph.STALL_HERD, bursts=BN))
+    assert not held["down"] and _kinds(effects) == [], "herd: not marked bad"
+
+
+NOW, C, H, D =1_000_000.0, ph.MOVE_COOLDOWN_S, ph.MOVES_PER_HOUR, ph.MOVES_PER_DAY
+_IN_HOUR = [NOW - C - 1 - i for i in range(H)]
+_IN_DAY = [NOW - 3600.0 * (i + 1) for i in range(D)]
+
+
+@table("times, dead, cooldown, per_hour, per_day, held", [
+    ([], False, C, H, D, False),
+    ([NOW - C + 1], False, C, H, D, True),
+    ([NOW - C], False, C, H, D, False),
+    ([NOW - 1], True, C, H, D, False),
+    ([NOW - 1], False, 0, H, D, False),
+    (_IN_HOUR, False, C, H, D, True),
+    (_IN_HOUR, True, C, H, D, True),
+    (_IN_HOUR[1:], False, C, H, D, False),
+    ([NOW - 3600.0, *_IN_HOUR[1:]], False, C, H, D, False),
+    (_IN_HOUR, False, C, 0, D, False),
+    (_IN_DAY, False, C, H, D, True),
+    (_IN_DAY, True, C, H, D, True),
+    (_IN_DAY[1:], False, C, H, D, False),
+    (_IN_DAY, False, C, H, 0, False),
+    ([NOW - ph.DAY_S, *_IN_DAY[1:]], False, C, H, D, False),
+    ([NOW - ph.DAY_S - 1] * (D + H), False, C, H, D, False),
+    ([NOW - 1] * (D + H), False, 0, 0, 0, False),
+])
+def test_move_held(times, dead, cooldown, per_hour, per_day, held):
+    assert ph.move_held(times, NOW, cooldown=cooldown, per_hour=per_hour, per_day=per_day, dead=dead) is held
 
 
 _D = {**AT_100, "down": True, "bad_reason": "down", "bad_since": 105.0, "rechecks_failed": 0,
@@ -506,7 +629,7 @@ MATRIX = [
     ("down", "recheck_wait", [], Wait(10.0, RecheckDue), {"next_recheck_at": 120.0}),
     ("down", "recheck_due", [], Recheck(), RECHECK_IN_FLIGHT),
     ("down", "recheck_ok", ["Log", "Announce(False)", "Unwatch"], None, ph._UP),
-    ("down", "recheck_bad", [], ArmRecheck(), RECHECK_FAILED_1),
+    ("down", "recheck_bad", ["Failover"], ArmRecheck(), RECHECK_FAILED_1),
     ("down", "gone", ["Log", "Unwatch"], None, None),
     ("down", "failed_over", ["Log"], None, FAILED_OVER_ONE),
     ("rechecking", "call_ok", ["Log", "Announce(False)"], None, ph._UP),
@@ -515,7 +638,7 @@ MATRIX = [
     ("rechecking", "confirm_due", [], ArmRecheck(), {}),
     ("rechecking", "confirm_ok", ["Log"], ArmRecheck(), CONFIRM_RESET),
     ("rechecking", "confirm_bad", [], ArmRecheck(), {}),
-    ("rechecking", "recheck_wait", [], Wait(20.0, RecheckDue), {"next_recheck_at": 130.0}),
+    ("rechecking", "recheck_wait", [], Wait(10.0, RecheckDue), {"next_recheck_at": 120.0}),
     ("rechecking", "recheck_due", [], Recheck(), RECHECK_IN_FLIGHT),
     ("rechecking", "recheck_ok", ["Log", "Announce(False)", "Unwatch"], None, ph._UP),
     ("rechecking", "recheck_bad", ["Failover"], ArmRecheck(),
@@ -528,7 +651,7 @@ MATRIX = [
     ("due", "confirm_due", [], ArmRecheck(), {}),
     ("due", "confirm_ok", ["Log"], ArmRecheck(), CONFIRM_RESET),
     ("due", "confirm_bad", [], ArmRecheck(), {}),
-    ("due", "recheck_wait", [], Wait(40.0, RecheckDue), {"next_recheck_at": 150.0}),
+    ("due", "recheck_wait", [], Wait(20.0, RecheckDue), {"next_recheck_at": 130.0}),
     ("due", "recheck_due", [], Recheck(), RECHECK_IN_FLIGHT),
     ("due", "recheck_ok", ["Log", "Announce(False)", "Unwatch"], None, ph._UP),
     ("due", "recheck_bad", ["Failover"], ArmRecheck(), RECHECK_FAILED_PAST_DUE),
@@ -540,7 +663,7 @@ MATRIX = [
     ("failed_over", "confirm_due", [], ArmRecheck(), {}),
     ("failed_over", "confirm_ok", ["Log"], ArmRecheck(), CONFIRM_RESET),
     ("failed_over", "confirm_bad", [], ArmRecheck(), {}),
-    ("failed_over", "recheck_wait", [], Wait(40.0, RecheckDue), {"next_recheck_at": 150.0}),
+    ("failed_over", "recheck_wait", [], Wait(20.0, RecheckDue), {"next_recheck_at": 130.0}),
     ("failed_over", "recheck_due", [], Recheck(), RECHECK_IN_FLIGHT),
     ("failed_over", "recheck_ok", ["Log", "Announce(False)", "Unwatch"], None, ph._UP),
     ("failed_over", "recheck_bad", ["Failover"], ArmRecheck(), RECHECK_FAILED_PAST_DUE),
@@ -560,9 +683,9 @@ def test_every_state_and_event(state, event, effects, then, write):
 
 def test_matrix_is_exhaustive():
     import typing
-    assert FAILOVER_AFTER_RECHECKS == 2, "the recheck delays and Failover cells above assume it"
+    assert FAILOVER_AFTER_RECHECKS == 1, "the recheck delays and Failover cells above assume it"
     assert ph._UP == {"errors": 0, "first_error_at": None, "down": False, "bad_reason": None, "rechecks_failed": 0,
-                      "next_recheck_at": None, "rechecking": False}, \
+                      "next_recheck_at": None, "rechecking": False, "stall_trip": False}, \
         "the matrix's answer cells write ph._UP"
     assert {type(e) for e in EVENTS.values()} == set(typing.get_args(ph.Event)), "an event class is missing"
     cells = [(s, e) for s, e, *_ in MATRIX]
@@ -588,6 +711,12 @@ def test_the_watcher_goes_on_exactly_while_the_state_warrants_one():
         else:
             assert then is None and effects[-1:] == ["Unwatch"] and effects.count("Unwatch") == 1, \
                 (state, event, effects, then)
+
+
+def test_owner_move_and_trip_thresholds():
+    assert (ph.FAILOVER_AFTER_RECHECKS, ph.FLAP_MIN_CALLS, ph.FLAP_BUCKETS,
+            ph.STALL_BUCKETS, ph.STALL_BURSTS, ph.STALL_BURST_WINDOW_S, ph.STALL_MOVE_GAP_S,
+            ph.MOVE_COOLDOWN_S, ph.MOVES_PER_HOUR, ph.MOVES_PER_DAY) == (1, 10, 4, 3, 3, 1800, 1200, 1200, 2, 6)
 
 
 if __name__ == "__main__":

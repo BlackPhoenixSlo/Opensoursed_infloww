@@ -57,7 +57,7 @@ from ._typing_hold import (  # noqa: F401
 )
 from ._fan_notes import (  # noqa: F401
     build_facts_note, build_rich_note, facts_from_fan, push_nick_and_notes,
-    rich_note_cap, substitute_placeholders, template_fan_name,
+    rich_note_cap, substitute_placeholders,
 )
 from ._inbound import (  # noqa: F401
     MSG_CLIP, TURN_NEUTRAL_KINDS, TurnHandoff, _REACTION_TAG, inbound_is_words,
@@ -185,7 +185,6 @@ __all__ = [
     "push_nick_and_notes",
     "rich_note_cap",
     "substitute_placeholders",
-    "template_fan_name",
     "MSG_CLIP",
     "TURN_NEUTRAL_KINDS",
     "_REACTION_TAG",

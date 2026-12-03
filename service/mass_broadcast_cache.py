@@ -43,7 +43,7 @@ async def walk_is_stale(account_id: str, days_back: int, limit: int) -> bool:
         return await _mass_run_after(s, account_id, walk[1])
 
 
-def _parse_of_date(s: str | None) -> datetime | None:
+def parse_of_date(s: str | None) -> datetime | None:
     if not s:
         return None
     try:
@@ -187,7 +187,7 @@ async def upsert_many(account_id: str, items: list[dict[str, Any]]) -> int:
             values = {
                 "account_id": account_id,
                 "queue_id": queue_id,
-                "sent_at": _parse_of_date(it.get("date")),
+                "sent_at": parse_of_date(it.get("date")),
                 "body_text": it.get("text"),
                 "raw_text": it.get("rawText"),
                 "giphy_id": it.get("giphyId"),

@@ -75,8 +75,8 @@ def is_place_word(s: str | None) -> bool:
 
 _NOT_NAMES = frozenset("""
 baby babe bae daddy papi papa honey hun okay ok yes no yo hey hi hello user guest anon anonymous
-king queen boss bro bruh dude buddy stranger fan subscriber
-""".split())
+king queen boss bro bruh dude buddy stranger fan subscriber master sir handsome love stud
+""".split()) | {"my king"}
 
 
 def is_greetable_name(s: str | None, *, here: Iterable[str] = ()) -> bool:
@@ -122,7 +122,7 @@ def clean_name(s: str | None) -> str:
     if start is None:
         return ""
     words = [w for w in re.split(r"[\s();&]+", t[start:]) if w]
-    if not words:
+    if not words or re.sub(r"\W+$", "", " ".join(words).casefold()) in _NOT_NAMES:
         return ""
     w = words[0]
     while w and not (w[-1].isalnum() or w[-1] == "_"):
@@ -136,18 +136,25 @@ def clean_name(s: str | None) -> str:
     return w
 
 
-def resolve_fan_name(f) -> str:
+def _custom_name(custom: str, display: str) -> tuple[str, str]:
+    structured = "/" in custom or "," in custom
+    name = name_token(custom) if structured else clean_name(re.sub(r"\d+(?=\s|$)", "", custom))
+    if name and name.casefold() == clean_name(display).casefold():
+        return name, "push"
+    return name, "structured" if structured else "typed"
+
+
+def resolve_fan_name(f, *, durable: bool = False) -> str:
     """The name the bot and `{name}` greet this fan by; '' when nothing usable (callers fall back
     to `fan_address`). `f` is a Fan row or a dict of the same fields.
 
     Order: `nickname_for_bot` exactly as typed → hand-typed `custom_nickname` → real_name →
-    structured `custom_nickname` → generated_nickname → of_display_name; each below the bot field
+    structured `custom_nickname` → generated_nickname → of_display_name → fan_chosen_nickname; each below the bot field
     cut to one clean word (`clean_name`) that must pass `is_greetable_name`.
 
-    A `custom_nickname` with `/` or `,` is our own `build_structured_nickname` push mirrored back
-    (`Name/City,Country/Age/Job`, older `City,Country`), so only `name_token` reads it; without
-    them a chatter typed it and it outranks real_name. A display name with a digit, `_` or `@` is
-    a handle. `of_username` is never used."""
+    Structured labels and labels whose name is the first display word can be mirrored
+    automatic pushes, so they rank below real_name. A display name with a digit, `_` or `@` is
+    a handle. `of_username` is never used. `durable=True` drops such pushes and all slots after structured."""
     def _g(attr: str) -> str:
         if f is None:
             return ""
@@ -160,17 +167,20 @@ def resolve_fan_name(f) -> str:
     if bot:
         return bot
     here = (_g("home_country"), _g("home_city"))
-    custom = _g("custom_nickname")
-    structured = "/" in custom or "," in custom
-    head = custom.split()[0] if custom else ""
-    typed = "" if structured else clean_name(custom) or clean_name(re.sub(r"\d+$", "", head))
     display = _g("of_display_name")
-    candidates = (typed,
+    name, kind = _custom_name(_g("custom_nickname"), display)
+    candidates = [name if kind == "typed" else "",
                   _g("real_name"),
-                  name_token(custom) if structured else "",
-                  name_token(_g("generated_nickname"), last=True),
-                  "" if re.search(r"[\d_@]", display) else display)
+                  name if kind == "structured" or (kind == "push" and not durable) else ""]
+    if not durable:
+        candidates += [name_token(_g("generated_nickname"), last=True),
+                       "" if re.search(r"[\d_@]", display) else display,
+                       _g("fan_chosen_nickname")]
     return next((n for n in map(clean_name, candidates) if is_greetable_name(n, here=here)), "")
+
+
+def durable_fan_name(f) -> str:
+    return resolve_fan_name(f, durable=True)
 
 
 # Never counts as a known name (no CALL_HIM / durable): it is the stranger address.

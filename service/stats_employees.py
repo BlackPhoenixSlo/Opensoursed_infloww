@@ -17,9 +17,11 @@ from attribution_backfill import PPV_KINDS, TIP_KINDS
 from auth import get_request_user
 from db.engine import get_session
 from db.models import Account, ClockEvent, Employee, Message
+from route_wire import parse_utc
 from permissions import scoped_employee_ids
-from sales_attribution import credited_sales
-from shift_time import minutes_up
+from sales_attribution import credited_sales, event_sales
+from shift_time import creator_spans, minutes_up
+from shifts_common import agency_account_ids, agency_employee_ids, json_body, shift_owner_context
 from stats_window import parse_date as _parse_date, stats_guard
 
 router = APIRouter(dependencies=[Depends(stats_guard)])
@@ -456,3 +458,52 @@ def fold_series(edges: list[datetime], sends: list[Any], credited: list[Any], au
         if _shown(cs.employee_id, auto, own) and cs.occurred_at is not None:
             _add(int(cs.employee_id), bucket_of(edges, cs.occurred_at), sales_cents=cs.amount_cents)
     return points, {str(k): v for k, v in sorted(by_emp.items())}
+
+
+_CELL_SALES_MAX = 5000
+
+
+def _posted_event(raw: Any, agency_user_id: str) -> ClockEvent:
+    if not isinstance(raw, dict):
+        raise HTTPException(status_code=422, detail="each event must be an object")
+    try:
+        ev_id, emp = int(raw["clock_event_id"]), raw.get("employee_id")
+        emp = None if emp is None else int(emp)
+    except (KeyError, TypeError, ValueError):
+        raise HTTPException(status_code=422, detail="clock_event_id and employee_id must be integers") from None
+    acc = raw.get("account_id")
+    out = raw.get("out_utc")
+    return ClockEvent(id=ev_id, agency_user_id=agency_user_id, employee_id=emp,
+                      account_id=None if acc is None else str(acc), in_utc=parse_utc(raw.get("in_utc"), "in_utc"),
+                      out_utc=None if out is None else parse_utc(out, "out_utc"))
+
+
+@router.post("/admin/stats/shift-sales")
+async def shift_sales(request: Request) -> dict[str, Any]:
+    ctx = await shift_owner_context()
+    body = await json_body(request)
+    raw = body.get("events")
+    if not isinstance(raw, list) or len(raw) > _CELL_SALES_MAX:
+        raise HTTPException(status_code=422, detail=f"events must be a list of at most {_CELL_SALES_MAX}")
+    lo = parse_utc(body["from"], "from") if body.get("from") is not None else None
+    hi = parse_utc(body["to"], "to") if body.get("to") is not None else None
+    now = datetime.utcnow()
+    stop = min(hi, now) if hi is not None else None
+    async with get_session() as s:
+        events = [_posted_event(r, ctx.agency_user_id) for r in raw]
+        known = await agency_employee_ids(s, ctx.agency_user_id, list({e.employee_id for e in events
+                                                                        if e.employee_id is not None}))
+        events = [e for e in events if e.employee_id in known]
+        mine = await agency_account_ids(s, ctx.agency_user_id)
+        spans = [sp for sp in await creator_spans(s, events, now) if sp[1] in mine]
+        sales = await event_sales(s, events, now, spans)
+    shares: dict[tuple[int, int, str], tuple[int, set[str]]] = {}
+    for ev_id, credited in sales.items():
+        for c in credited:
+            if (lo is not None and c.occurred_at < lo) or (stop is not None and c.occurred_at >= stop):
+                continue
+            cents, txs = shares.get((ev_id, c.employee_id, c.account_id), (0, set()))
+            shares[(ev_id, c.employee_id, c.account_id)] = (cents + c.amount_cents, txs | {c.tx_id})
+    return {"shares": [{"clock_event_id": ev_id, "employee_id": emp, "account_id": acc,
+                        "cents": int(cents), "sales": len(txs)}
+                       for (ev_id, emp, acc), (cents, txs) in shares.items()]}

@@ -18,6 +18,7 @@ import { useInflowwPalette } from "@/components/chat/InflowwPalette";
 import { ppvPriceLabel } from "@/components/chat/PpvStatus";
 import { MP } from "@/lib/messagesPro";
 import { fmtDuration } from "@/lib/format";
+import { VoicePlayer, voiceUrl } from "./VoicePlayer";
 
 export function MediaStrip({ msg, locked, accountId, fanId, isOutgoing, eagerMediaIds }: {
   msg: OFMessage;
@@ -42,6 +43,7 @@ export function MediaStrip({ msg, locked, accountId, fanId, isOutgoing, eagerMed
   const isRefused = (m: OFMedia) => refusedIds.some((r) => sameUserId(r, m.id));
   const refusedHere = items.filter(isRefused);
   const [expanded, setExpanded] = useState(false);
+  const isLocked = (m: OFMedia) => locked || (m.canView === false && !isOutgoing);
   const indexed = items.map((m, i) => [m, i] as const);
   const visible = expanded
     ? indexed
@@ -93,7 +95,7 @@ export function MediaStrip({ msg, locked, accountId, fanId, isOutgoing, eagerMed
           );
           const wasRefused = isRefused(m);
           // Fansly locked media reports price=0 but canView=false; outgoing exempt as Bubble does.
-          const mLocked = locked || (m.canView === false && !isOutgoing);
+          const mLocked = isLocked(m);
           const overlays = (
             <>
               {badge}
@@ -124,7 +126,6 @@ export function MediaStrip({ msg, locked, accountId, fanId, isOutgoing, eagerMed
             );
           }
           if (m.type === "audio") {
-            const src = proxyImage(clipUrl(m), accountId);
             const voiceLen = fmtDuration(m.duration ?? m.files?.full?.duration);
             return (
               <div
@@ -134,9 +135,7 @@ export function MediaStrip({ msg, locked, accountId, fanId, isOutgoing, eagerMed
               >
                 {overlays}
                 <span aria-hidden>🎤</span>
-                {src
-                  ? <audio src={src} controls preload="none" aria-label="Voice message" className="h-9 min-w-0 flex-1" />
-                  : <span className="text-xs opacity-70">audio</span>}
+                <VoicePlayer url={voiceUrl(m)} accountId={accountId} className="h-9 min-w-0 flex-1" />
                 {voiceLen && <span data-testid="voice-duration" className="text-xs tabular-nums opacity-80">{voiceLen}</span>}
               </div>
             );
@@ -215,6 +214,7 @@ export function MediaStrip({ msg, locked, accountId, fanId, isOutgoing, eagerMed
           items={items}
           accountId={accountId}
           index={lightboxIdx}
+          locked={isLocked(items[lightboxIdx])}
           onClose={() => setLightboxIdx(null)}
           onIndex={setLightboxIdx}
         />
@@ -227,12 +227,14 @@ function MediaLightbox({
   items,
   accountId,
   index,
+  locked,
   onClose,
   onIndex,
 }: {
   items: OFMedia[];
   accountId: string | null;
   index: number;
+  locked: boolean;
   onClose: () => void;
   onIndex: (next: number) => void;
 }) {
@@ -240,7 +242,8 @@ function MediaLightbox({
   const [loaded, setLoaded] = useState(false);
   const count = items.length;
   const m = items[index];
-  const fullRaw = m?.files?.source?.url || m?.files?.thumb?.url || m?.url || null;
+  const isAudio = m?.type === "audio";
+  const fullRaw = locked || isAudio ? null : m?.files?.source?.url || m?.files?.thumb?.url || m?.url || null;
   const full = proxyImage(fullRaw, accountId);
   const isVideo = m != null && isVideoMedia(m);
 
@@ -268,7 +271,7 @@ function MediaLightbox({
     return () => document.removeEventListener("keydown", onKey);
   }, [index, count, onClose, onIndex]);
 
-  if (!full && !isVideo) return null;
+  if (!m || (!locked && !full && !isVideo && !isAudio)) return null;
 
   return createPortal(
     <div
@@ -324,8 +327,10 @@ function MediaLightbox({
       )}
 
       <div className={cn(MP.ours.MessageList.zoomFrame, "relative")} onClick={(e) => e.stopPropagation()}>
-        {isVideo ? <ViewerVideo key={index} media={m} accountId={accountId} /> : m?.type === "audio" ? (
-          <audio key={index} src={full} controls autoPlay aria-label="Voice message" />
+        {locked ? <span className="text-white" role="status">Locked media</span> : isVideo ? (
+          <ViewerVideo key={index} media={m} accountId={accountId} />
+        ) : isAudio ? (
+          <VoicePlayer key={index} url={voiceUrl(m)} accountId={accountId} autoPlay />
         ) : (
           <>
             {!loaded && (

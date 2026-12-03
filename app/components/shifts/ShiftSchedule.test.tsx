@@ -735,7 +735,7 @@ describe("ShiftSchedule", () => {
   });
 
   it("keeps the Cell sales scope visible with unavailable health and includes it in CSV", async () => {
-    const scope = "These figures exclude sales from Creators on data Cells.";
+    const scope = "Sales include every Cell.";
     const meta = document.createElement("meta");
     meta.name = "oi-cells";
     document.head.append(meta);

@@ -4,11 +4,11 @@
 import { useCallback, useRef, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 
-import { isGatewayDown, relay, RelayError, type OFMedia, type OFMessage, type SendMessageBody, type VaultMedia } from "@/lib/relay";
+import { isGatewayDown, relay, RelayError, sendTransportOutcome, type OFMedia, type OFMessage, type SendMessageBody, type VaultMedia } from "@/lib/relay";
 import { type FanId } from "@/lib/fanId";
 import { relayNow } from "@/lib/ageClock";
 import { bumpAfterSend, patchChatCaches, type SentMessage } from "@/lib/chatsCache";
-import { parseSendFailure, type SendFailure } from "@/lib/sendFailure";
+import { parseSendFailure, UNCERTAIN, type SendFailure } from "@/lib/sendFailure";
 import { useEmployee } from "@/contexts/EmployeeContext";
 import { uploadErrorText, uploadToVault, type PendingUpload } from "@/hooks/useComposerUploads";
 import { sendStash, type SendInput, type StashEntry } from "@/lib/sendStash";
@@ -101,6 +101,10 @@ function vaultToOFMedia(v: VaultMedia): OFMedia {
   };
 }
 
+function hasMedia(entry: StashEntry): boolean {
+  return (entry.input.attached?.length ?? 0) + entry.files.length > 0 || !!entry.input.giphyId;
+}
+
 export function useSendMessage(opts: UseSendMessageOpts) {
   const { accountId, fanId, fromUserId, fromUserName, hookHandle, onStart, onSettled } = opts;
   const { appendLocal, reconcileLocal, failLocal, dropLocal } = hookHandle;
@@ -132,11 +136,9 @@ export function useSendMessage(opts: UseSendMessageOpts) {
         );
         if (!("id" in server)) {
           if (server.status !== "reconciled") throw new Error("Message send returned no receipt");
-          sendPerfDelivered(perf);
           dropLocal(tempId);
           void qc.invalidateQueries({ queryKey: ["messages", capturedAccountId, capturedFanId] });
         } else {
-          sendPerfDelivered(perf);
           reconcileLocal(tempId, server);
           recordVaultSends(qc, capturedAccountId, capturedFanId, server, body.price ?? 0);
         }
@@ -146,10 +148,11 @@ export function useSendMessage(opts: UseSendMessageOpts) {
         if (firstReceipt && body.saved_reply_id != null) {
           void markScriptSent(body.saved_reply_id, capturedAccountId);
         }
+        sendPerfDelivered(perf);
         return null;
       } catch (err) {
-        const gatewayDown = isGatewayDown(err);
-        const { outcome, status } = classifySendError(err, gatewayDown);
+        const transport = sendTransportOutcome(err);
+        const { outcome, status } = classifySendError(err, isGatewayDown(err, { includeBare500: true }));
         sendPerfFailed(perf, outcome, status);
         let failure: SendFailure;
         if (err instanceof RelayError) {
@@ -160,7 +163,8 @@ export function useSendMessage(opts: UseSendMessageOpts) {
           console.warn("[send] failed", err);
           failure = { reason: (err as Error)?.message };
         }
-        if (gatewayDown) failure.updating = true;
+        if (transport) failure = { ...UNCERTAIN };
+        if (transport === "updating") failure.updating = true;
         failLocal(tempId, failure);
         return failure;
       } finally {
@@ -219,6 +223,7 @@ export function useSendMessage(opts: UseSendMessageOpts) {
         appendLocal(optimisticMessage(tempId, entry.input, attached.map(vaultToOFMedia), false));
       }
       const failure = await doSend(tempId, buildBody(entry.input, attached), entry.opId, capturedAccountId, capturedFanId, perf);
+      if (failure?.uncertain) entry.uncertain = true;
       return failure ? { sent: false, failure } : { sent: true };
     },
     [appendLocal, dropLocal, failLocal, doSend, optimisticMessage],
@@ -228,13 +233,13 @@ export function useSendMessage(opts: UseSendMessageOpts) {
     async (input: SendOpts, capturedAccountId: string, capturedFanId: FanId): Promise<SendOutcome> => {
       const { uploads = [], ...rest } = input;
       const attached = rest.attached ?? [];
-      const perf = startSendPerf(capturedAccountId, attached.length + uploads.length > 0 || !!rest.giphyId);
       const tempId = nextTempId--;
       const entry: StashEntry = {
         input: rest,
         opId: newOpId(),
         files: uploads.map((u) => ({ file: u.file, previewUrl: u.previewUrl, cancel: u.cancel })),
       };
+      const perf = startSendPerf(capturedAccountId, hasMedia(entry));
       sendStash.set(tempId, entry);
       const optimisticMedia: OFMedia[] = [
         ...attached,
@@ -330,9 +335,11 @@ export function useSendMessage(opts: UseSendMessageOpts) {
         onSettled?.("failed");
         return { sent: false };
       }
-      const perf = startSendPerf(
-        accountId, (entry.input.attached?.length ?? 0) + entry.files.length > 0 || !!entry.input.giphyId, true,
-      );
+      if (entry.uncertain) {
+        onSettled?.("failed");
+        return { sent: false, failure: UNCERTAIN };
+      }
+      const perf = startSendPerf(accountId, hasMedia(entry), true);
       const done = entry.files.map((f) => {
         if (f.media) return Promise.resolve(f.media);
         const ctl = new AbortController();

@@ -1,6 +1,7 @@
 "use client";
 
 
+import { PartialCells } from "@/components/ui/PartialCells";
 import Link from "next/link";
 import { useQuery } from "@tanstack/react-query";
 
@@ -8,19 +9,20 @@ import { usePrincipalId } from "@/hooks/useEmployeeKey";
 import { appliedQuery, type AppliedSettings } from "@/lib/appliedSettings";
 import { fmtCents } from "@/lib/format";
 import { fanDeepLinkHref } from "@/lib/nav";
+import { mergeReportRevenue, mergeTopFans, mergeTopTippers, type ReportRevResp } from "@/lib/cellReads";
+import { mergePerModel, oneOrAcrossCellsPartial, type CellPartial } from "@/lib/cellStats";
 import { relay } from "@/lib/relay";
+import type { TopTippersResp } from "@/hooks/useTopTippers";
+import type { PerModelResp } from "@/hooks/useStats";
 import { CREATOR_POOL, settlePool } from "@/lib/settlePool";
 import {
   METRIC_LABEL, metricPath, WINDOW_LABEL, windowRange,
   type ChatMarker, type DataMarker, type Marker,
 } from "./markers";
 
-type Reading = { total: string } | { rows: Array<{ name: string; value: string }>; more?: number };
+type Reading = CellPartial & ({ total: string } | { rows: Array<{ name: string; value: string }>; more?: number });
 
-interface RevenueResp { rows?: Array<{ total_cents?: number | null }> }
-interface PerModelResp { per_model?: Array<{ display_name?: string | null; account_id: string; total_revenue_cents?: number | null }> }
 interface FanReportResp { top_fans?: Array<{ fan_name?: string | null; username?: string | null; fan_id: number | string; total_cents?: number | null }> }
-interface TopTippersResp { rows?: Array<{ fan?: { display_name?: string | null; username?: string | null } | null; fan_id: number | string; total_cents?: number | null }> }
 
 const BG = { priority: "background" as const };
 const fan = (name: string | null | undefined, user: string | null | undefined, id: number | string) =>
@@ -40,23 +42,25 @@ async function read(m: DataMarker, account: string | null, accounts: string[], t
   const path = metricPath(m.metric, windowRange(m.window, tz)!, account);
   switch (m.metric) {
     case "revenue": {
-      const r = await relay.get<RevenueResp>(path, BG);
-      return { total: fmtCents((r?.rows ?? []).reduce((a, x) => a + (x.total_cents ?? 0), 0)) };
+      const r = await oneOrAcrossCellsPartial<ReportRevResp>(path, account, mergeReportRevenue, BG);
+      return { failedCells: r.failedCells, total: fmtCents(r.rows.reduce((a, x) => a + x.total_cents, 0)) };
     }
     case "per_model": {
-      const all = (await relay.get<PerModelResp>(path, BG))?.per_model ?? [];
+      const r = await oneOrAcrossCellsPartial<PerModelResp>(path, account, mergePerModel, BG);
+      const all = r.per_model ?? [];
       return {
+        failedCells: r.failedCells,
         rows: all.slice(0, SHOWN).map((x) => ({ name: x.display_name || x.account_id, value: fmtCents(x.total_revenue_cents ?? 0) })),
         more: Math.max(0, all.length - SHOWN),
       };
     }
     case "top_spenders": {
-      const r = await relay.get<FanReportResp>(path, BG);
-      return { rows: (r?.top_fans ?? []).slice(0, 5).map((x) => ({ name: fan(x.fan_name, x.username, x.fan_id), value: fmtCents(x.total_cents ?? 0) })) };
+      const r = await oneOrAcrossCellsPartial<FanReportResp>(path, account, mergeTopFans(5), BG);
+      return { failedCells: r.failedCells, rows: (r.top_fans ?? []).slice(0, 5).map((x) => ({ name: fan(x.fan_name, x.username, x.fan_id), value: fmtCents(x.total_cents ?? 0) })) };
     }
     case "top_tippers": {
-      const r = await relay.get<TopTippersResp>(path, BG);
-      return { rows: (r?.rows ?? []).slice(0, 5).map((x) => ({ name: fan(x.fan?.display_name, x.fan?.username, x.fan_id), value: fmtCents(x.total_cents ?? 0) })) };
+      const r = await oneOrAcrossCellsPartial<TopTippersResp>(path, account, mergeTopTippers(5), BG);
+      return { failedCells: r.failedCells, rows: r.rows.slice(0, 5).map((x) => ({ name: fan(x.fan?.display_name, x.fan?.username, x.fan_id), value: fmtCents(x.total_cents ?? 0) })) };
     }
   }
 }
@@ -99,6 +103,7 @@ function DataCard({ marker, account, accounts }: { marker: DataMarker; account: 
   return (
     <div className={CARD} data-testid="assistant-data-card">
       <p className="text-[11px] text-fg-dim">{title}</p>
+      <PartialCells cells={q.data?.failedCells} className="text-[11px]" />
       {body}
     </div>
   );

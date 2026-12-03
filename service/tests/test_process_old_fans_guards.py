@@ -110,7 +110,7 @@ async def case_force_ids_bypasses_rerun_gate():
     llm_calls: list = []
     _patch_llm(calls=llm_calls)
 
-    plain = await gen_info.run(aid, {}, run_id=0)
+    plain = await gen_info.run(aid, {"lazy_profiling": False}, run_id=0)
     assert plain["candidates"] == 1 and plain["generated"] == 0, plain
     assert plain["skipped_fresh"] == 1 and llm_calls == [], (plain, llm_calls)
 

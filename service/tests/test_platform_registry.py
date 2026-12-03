@@ -17,6 +17,7 @@ LACK_REASONS = {
     "SERVER_SCHEDULE": "platform_lacks:server_schedule",
     "NEAR_SCHEDULE_MEDIA": "platform_lacks:near_schedule_media",
     "HISTORY_UNREAD_GATE": "platform_lacks:history_unread_gate",
+    "ONLINE_SUBSCRIBERS": "platform_lacks:online_subscribers",
     "UNREAD_TOTAL": "platform_lacks:unread_total",
     "SHARED_REFRESH": "platform_lacks:shared_refresh",
     "TIP_LEDGER": "platform_lacks:tip_ledger",

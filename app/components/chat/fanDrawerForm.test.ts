@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import {
-  botPatch, effectiveFields, fanDrawerFormReducer, INITIAL_FORM, nickPatch, notesPatch, ofNickFromBot, tagsPatch, type Action,
+  botPatch, effectiveFields, fanDrawerFormReducer, INITIAL_FORM, nickPatch, notesPatch, ofNickToPush, tagsPatch, type Action,
   type FanDrawerForm,
 } from "./fanDrawerForm";
 
@@ -100,17 +100,25 @@ describe("bot nickname", () => {
     ["", "T-man", { nickname_for_bot: null }],
     ["   ", "T-man", { nickname_for_bot: null }],
   ])("botPatch(%j, saved %j)", (bot, saved, want) => {
-    expect(botPatch(bot, saved)).toEqual(want);
+    expect(botPatch(bot, saved, "", "onlyfans", false)).toEqual(want);
   });
 
-  it.each<[string, string | null, string, string | null, string | null, string | null]>([
-    ["OF, empty nickname, server copied", "T-man", "", "T-man", "onlyfans", "T-man"],
-    ["Fansly never writes OF", "T-man", "", "T-man", "fansly", null],
-    ["unknown platform never writes OF", "T-man", "", "T-man", null, null],
-    ["nickname already set", "T-man", "Bob", "Bob", "onlyfans", null],
-    ["server did not copy", "T-man", "", null, "onlyfans", null],
-    ["cleared bot never refills", null, "", null, "onlyfans", null],
-  ])("ofNickFromBot: %s", (_name, bot, nickBefore, savedNick, platform, want) => {
-    expect(ofNickFromBot(bot, nickBefore, savedNick, platform)).toBe(want);
+  it.each([
+    ["", "onlyfans", true, { nickname_for_bot: "T-man", custom_nickname_if_empty: "T-man" }],
+    ["", "onlyfans", false, { nickname_for_bot: "T-man" }],
+    ["", "fansly", true, { nickname_for_bot: "T-man" }],
+    ["", null, true, { nickname_for_bot: "T-man" }],
+    ["Old Nick", "onlyfans", true, { nickname_for_bot: "T-man" }],
+  ])("copies only into a confirmed empty OnlyFans nickname (%j, %s, %s)", (nick, platform, loaded, want) => {
+    expect(botPatch("T-man", "", nick, platform, loaded)).toEqual(want);
+  });
+
+  it.each<[string, { custom_nickname_if_empty?: string }, string | null | undefined, string | null]>([
+    ["server applied the copy", { custom_nickname_if_empty: "T-man" }, "T-man", "T-man"],
+    ["nickname saved elsewhere first", { custom_nickname_if_empty: "T-man" }, "Old Nick", null],
+    ["response without nickname", { custom_nickname_if_empty: "T-man" }, null, null],
+    ["no copy requested", {}, "T-man", null],
+  ])("ofNickToPush: %s", (_name, patch, saved, want) => {
+    expect(ofNickToPush(patch, saved)).toBe(want);
   });
 });

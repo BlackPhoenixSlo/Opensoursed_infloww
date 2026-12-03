@@ -3,6 +3,8 @@ import _harness  # noqa: F401 — MUST be first (binds temp DB before engine imp
 
 _harness.bootstrap()
 
+from unread_total_decide import WINDOW_KEY  # noqa: E402
+
 import asyncio  # noqa: E402
 import time  # noqa: E402
 
@@ -137,13 +139,12 @@ async def case_receipt_patch_before_broadcast():
     import event_transcoder
     import unread_total
     aid = "acct-receipt-1"
-    win = __import__("accounts_admin_api")._ROSTER_WINDOW_KEY
-    await _seed(aid, win, {"list": [_row(1), _row(2)], "hasMore": False})
+    await _seed(aid, WINDOW_KEY, {"list": [_row(1), _row(2)], "hasMore": False})
     seen, enq, dm_in, patches = [], [], [], []
     frame = {"__account_id": aid, "api2_chat_message": _dm(2, 90)}
 
     async def _bcast(ev):
-        seen.append(relay_cache.peek("list_chats", aid, win)["list"][0]["withUser"]["id"])
+        seen.append(relay_cache.peek("list_chats", aid, WINDOW_KEY)["list"][0]["withUser"]["id"])
         return 0
     orig = (events.broadcast, events_persist.enqueue, unread_total.on_dm_in, relay_cache.patch,
             event_transcoder.of_writer.write)

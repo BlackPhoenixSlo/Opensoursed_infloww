@@ -428,4 +428,19 @@ def case_the_access_log_is_written_by_its_writer_without_the_share_token():
         server._API_LOG_PATH = original
 
 
+def case_a_request_the_browser_dropped_is_not_a_server_error():
+    class _Req:
+        def __init__(self, gone):
+            self.gone = gone
+
+        async def is_disconnected(self):
+            return self.gone
+
+    dropped = RuntimeError("No response returned.")
+    for req, exc, want in ((_Req(True), dropped, True), (_Req(False), dropped, False),
+                           (_Req(True), RuntimeError("boom"), False), (_Req(True), ValueError("No response returned."), False)):
+        got = asyncio.run(server._client_gone(req, exc))
+        assert got is want, (req.gone, exc, got)
+
+
 _harness.run()

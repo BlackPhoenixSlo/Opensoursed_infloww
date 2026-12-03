@@ -7,6 +7,10 @@ VOLUME_PER_NIGHT = 3
 HEAVY_MIN_S, HEAVY_K = 300, 7
 KNOBS = {"all": [], "volume": ["--scale=medium", "--users=120", "--no-ui"], "map": ["--map"]}
 MAP_BUDGET_S = 3600
+MAP_PER_NIGHT = 10
+MAP_NIGHT_EVERY = 3
+MAP_WALL_RULE = (f"unmapped / stale ones stay due for the nightly map phase, {MAP_PER_NIGHT} a night; "
+                 "a due cut or no uncut map run makes the night incomplete; fresh ones wait for the next map night")
 P95_MOVE = 0.20
 FULL_TABLE_MAX = 10
 CUT_NOT_RUN, CUT_STOPPED = "not run: 8 h limit", "stopped at the 8 h limit"
@@ -112,8 +116,7 @@ def digest(s: dict) -> str:
     if len(cut) > len(map_cut):
         out.append(f"8 h limit: {len(cut) - len(map_cut)} scenarios not run or stopped (the next night runs them)")
     if map_cut:
-        out.append(f"8 h limit: {len(map_cut)} map runs not run or stopped (unmapped / stale ones stay due for the"
-                   " nightly map phase, 10 a night; fresh ones wait for the next map night)")
+        out.append(f"8 h limit: {len(map_cut)} map runs not run or stopped ({MAP_WALL_RULE})")
     waits = [(r["gate_wait_s"], r["scenario"]) for r in s["rows"] if r.get("gate_wait_s")]
     if waits:
         out.append(f"gate wait: {sum(w for w, _ in waits):.0f}s total, max {max(waits)[0]:.0f}s ({max(waits)[1]})")
@@ -141,9 +144,10 @@ def digest(s: dict) -> str:
                 f"- p95 moved > {P95_MOVE:.0%}:" + ("" if c["p95"] else " none")]
         out += [f"- load changed: {x}" for x in c.get("load_changed", [])]
         out += [f"  - {x}" for x in c["p95"][:15]] + ([f"  - (+{len(c['p95']) - 15} more)"] if len(c["p95"]) > 15 else [])
-    if s.get("map"):
-        m = s["map"]
-        out += ["", "## map", f"- rule: {m['rule']}"]
+    m = s.get("map")
+    if rule := s.get("map_rule", (m or {}).get("rule")):
+        out += ["", "## map", f"- rule: {rule}"]
+    if m:
         if m.get("map_error"):
             out += [f"- INFRA: {m['map_error']}", "- entries refreshed: n/a"]
         else:
@@ -156,8 +160,7 @@ def digest(s: dict) -> str:
 def _plan_text(stamp: str, sha: str, smoke: bool, plan: dict, why: str, notes: dict | None = None) -> str:
     notes = notes or plan_notes("every scenario")
     carry = notes.get("volume_carry") or []
-    map_how = (f"{why}; only the 8 h limit stops it; wall-cut unmapped / stale entries stay due for the nightly map"
-               " phase, fresh ones wait for the next map night"
+    map_how = (f"{why}; only the 8 h limit stops it; if wall-cut, {MAP_WALL_RULE}"
                if notes.get("map_night") else
                f"{why}; budget {MAP_BUDGET_S} s wall, gate waits included, then no map run starts ({CUT_MAP_BUDGET}); "
                f"the budget never stops a started run, so on a loaded night up to {MAP_BUDGET_S} s + 1 run moves from all to wall-cut carry")

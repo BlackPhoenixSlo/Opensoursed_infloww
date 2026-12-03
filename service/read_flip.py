@@ -5,6 +5,7 @@ import logging
 import time
 from typing import Any, Callable
 
+import chat_window
 import relay_cache
 
 log = logging.getLogger("relay.read_flip")
@@ -54,24 +55,21 @@ def bust_chat_list_and_badges(aid: str, chat_id: int | None = None) -> None:
 
 
 def reply_landed(aid: str, fan_id: int, message: Any) -> None:
-    import unread_total_decide as utd
-    from event_transcoder import _inbox_patcher, _int_or_none
-    m = message if isinstance(message, dict) and message.get("id") is not None else None
-    me = _int_or_none(((m or {}).get("fromUser") or {}).get("id")) or _int_or_none(aid)
-    if m is None or me is None:
-        bust_chat_list_and_badges(aid, fan_id)
-        return
+    import accounts_admin_api
+    from event_transcoder import reply_window_patcher
+
     try:
-        move = _inbox_patcher(fan_id, {**m, "fromUser": {"id": me}}, outbound=True)
-        relay_cache.patch("list_chats", aid, lambda ex, v: move(ex, v) if ex == utd.WINDOW_KEY else v)
-        relay_cache.invalidate("list_chats", aid, match=lambda ex: ex != utd.WINDOW_KEY)
+        patch = reply_window_patcher(aid, fan_id, message)
+        if patch is None:
+            bust_chat_list_and_badges(aid, fan_id)
+            return
+        relay_cache.patch("list_chats", aid, patch)
         relay_cache.invalidate("roster_count", aid)
         relay_cache.invalidate("get_chat", aid, match=lambda ex, c=int(fan_id): ex == (c,))
     except Exception:  # noqa: BLE001
         log.warning("reply window patch failed (account=%s chat=%s)", aid, fan_id, exc_info=True)
         bust_chat_list_and_badges(aid, fan_id)
         return
-    import accounts_admin_api
     accounts_admin_api.amber_refresh(aid)
 
 
@@ -132,7 +130,7 @@ def _apply_amber_arrival(aid: str, fan: int, kind: str, at: int,
             return
         arrivals = badge_reads.arrivals(aid).get(fan, {})
         if max(arrivals.items(), key=utd.arrival_order, default=None) == (kind, at):
-            accounts_admin_api.patch_window(aid, {fan: row_change})
+            chat_window.patch_window(aid, {fan: row_change})
         accounts_admin_api.amber_refresh(aid)
     except Exception:
         log.warning("amber move failed account=%s fan=%s kind=%s", aid, fan, kind, exc_info=True)

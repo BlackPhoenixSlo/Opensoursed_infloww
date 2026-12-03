@@ -1889,7 +1889,17 @@ describe("Record video and Record voice on Home and New post", () => {
     Object.defineProperty(window.navigator, "mediaDevices", { value: { getUserMedia }, configurable: true });
     vi.stubGlobal("MediaRecorder", Rec);
     vi.stubGlobal("OfflineAudioContext", Ctx);
-    vi.stubGlobal("URL", Object.assign(URL, { createObjectURL: () => "blob:synthetic" }));
+    vi.stubGlobal("Audio", class {
+      duration = 1;
+      onloadedmetadata?: () => void;
+      removeAttribute() {}
+      load() {}
+      set src(_url: string) { this.onloadedmetadata?.(); }
+    });
+    vi.stubGlobal("URL", class extends URL {
+      static createObjectURL = () => "blob:synthetic";
+      static revokeObjectURL = () => {};
+    });
     const fetched = vi.fn(async (_url: string) => new Response(NEW_POST_HTML, { status: 200 }));
     vi.stubGlobal("fetch", fetched);
     return { getUserMedia, tracks, fetched };

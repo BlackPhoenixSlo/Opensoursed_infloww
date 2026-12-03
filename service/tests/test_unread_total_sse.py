@@ -33,7 +33,7 @@ import s4s_api  # noqa: E402
 import shared_refresher  # noqa: E402
 import shared_refresher_decide  # noqa: E402
 import unread_total  # noqa: E402
-from unread_total_decide import Restricted  # noqa: E402
+from unread_total_decide import WINDOW_KEY, Restricted  # noqa: E402
 from of_client import OFClient  # noqa: E402
 
 A, B = "8131", "8132"
@@ -190,9 +190,8 @@ FAN, FAN2 = 9101, 9102
 
 
 async def _hold_window(rows: list, *, fetched_at: int | None = None) -> None:
-    from accounts_admin_api import _ROSTER_WINDOW_KEY
     relay_cache.invalidate("list_chats", A)
-    await relay_cache.get_or_fetch("list_chats", A, _ROSTER_WINDOW_KEY, ttl_seconds=600,
+    await relay_cache.get_or_fetch("list_chats", A, WINDOW_KEY, ttl_seconds=600,
                                    fetcher=lambda: {"list": rows, "hasMore": False,
                                                     "fetched_at": fetched_at})
 
@@ -490,7 +489,7 @@ async def case_reply_into_unread_then_mark_read_minus_one_once():
             await _confirmed(wire, pub)
             await _hold_window([_row(FAN, True)])
             await server.send_message(request=None, chat_id=FAN, body=server.SendMessageBody(text="hi"))
-            assert relay_cache.peek("list_chats", A, _window_key()) is None, "the send route dropped the window"
+            assert relay_cache.peek("list_chats", A, WINDOW_KEY) is None, "the send route dropped the window"
             await _settle()
             assert _ns(pub) == [2], ("the reply moved it", pub)
             await server.of_mark_chat_read(FAN)
@@ -538,11 +537,6 @@ async def case_mark_all_keeps_a_dm_after_its_pre_write_at():
             assert _ns(pub)[-1] == 1 and _slot()["n"] == 1, ("the DM after the write's ask stays", pub, _slot())
             assert [c for c in wire.calls if c[0] == "GET"] == [], wire.calls
             relay_cache.invalidate("list_chats", A)
-
-
-def _window_key():
-    from accounts_admin_api import _ROSTER_WINDOW_KEY
-    return _ROSTER_WINDOW_KEY
 
 
 _OTHER_LISTS = ((25, 25, "recent", None, None, None), (25, 0, "recent", "unread", None, None))
@@ -626,7 +620,7 @@ async def case_drift_down_one_window_read_flips_the_row_and_drops_the_other_list
             assert t0 <= flip["at"] <= t1, ("stamped at the read's ask time", flip, t0, t1)
             assert _ns(pub) == [2, 2], ("n 2; the read's first Amber fold republishes it", pub)
             assert _others_held() == [False, False], "the other lists dropped"
-            held = relay_cache.peek("list_chats", A, _window_key())
+            held = relay_cache.peek("list_chats", A, WINDOW_KEY)
             assert held is not None and held["list"] == wire.chats, ("the new window kept", held)
             assert drifts() == [f"unread_total_drift account={A} dir=down expected=3 observed=2"], drifts()
             assert unread_total.window_due(A) is False, "served"

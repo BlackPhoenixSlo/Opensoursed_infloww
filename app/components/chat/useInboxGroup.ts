@@ -5,7 +5,7 @@ import { useEffect, useMemo, useState } from "react";
 import { useEmployeeKey } from "@/hooks/useEmployeeKey";
 import { useSplitInboxes } from "@/hooks/useSplitInbox";
 import { chatAccountOf } from "@/lib/chatsCache";
-import { inboxGroupStorageKey, parseInboxGroupPicks, withInboxGroup } from "@/lib/inboxGroupPicks";
+import { inboxGroupStorageKey, parseInboxGroupPicks, withInboxGroups } from "@/lib/inboxGroupPicks";
 import type { OFChatItem } from "@/lib/relay";
 import { inboxScope } from "@/lib/splitInbox";
 import { readStorage } from "@/lib/storageSync";
@@ -14,12 +14,12 @@ function readPicks(storageKey: string | null) {
   try { return parseInboxGroupPicks(readStorage(storageKey)); } catch { return {}; }
 }
 
-function savePick(storageKey: string | null, scopeKey: string, group: number | null, onlyIfGroup?: number) {
+function savePick(storageKey: string | null, scopeKeys: readonly string[], group: number | null, onlyIfGroup?: number) {
   if (storageKey === null) return;
   try {
     const cur = readPicks(storageKey);
-    if (onlyIfGroup !== undefined && cur[scopeKey] !== onlyIfGroup) return;
-    const next = withInboxGroup(cur, scopeKey, group);
+    if (onlyIfGroup !== undefined && scopeKeys.some((k) => cur[k] !== onlyIfGroup)) return;
+    const next = withInboxGroups(cur, scopeKeys, group);
     if (next === cur) return;
     if (Object.keys(next).length === 0) window.localStorage.removeItem(storageKey);
     else window.localStorage.setItem(storageKey, JSON.stringify(next));
@@ -44,7 +44,7 @@ export function useInboxGroup(accountIds: readonly string[]) {
   }
   const invalidated = selection.selectionKey === selectionKey ? selection.invalidated : undefined;
   useEffect(() => {
-    if (invalidated !== undefined) savePick(storageKey, scopeKey, null, invalidated);
+    if (invalidated !== undefined) savePick(storageKey, [scopeKey], null, invalidated);
   }, [invalidated, storageKey, scopeKey]);
   const group = scope.locked ?? picked;
   const single = accountIds.length === 1 ? accountIds[0] : null;
@@ -61,7 +61,7 @@ export function useInboxGroup(accountIds: readonly string[]) {
     group: inGroup ? group : null,
     setGroup: (group: number | null) => {
       setSelection({ selectionKey, group });
-      savePick(storageKey, scopeKey, group);
+      savePick(storageKey, accountIds.length > 1 ? [scopeKey, ...accountIds] : [scopeKey], group);
     },
     inGroup,
     locked: scope.locked != null,

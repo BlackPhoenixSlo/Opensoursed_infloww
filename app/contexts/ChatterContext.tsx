@@ -157,7 +157,7 @@ export function ChatterProvider({ children }: { children: React.ReactNode }) {
   );
 
   const logout = useCallback(async () => {
-    forgetPush();
+    await forgetPush();
     try { await postAuthJSON<unknown>("/chatter/logout", {}); } catch { }
     try { queryClient.cancelQueries(); } catch { }
     try { queryClient.clear(); } catch { }

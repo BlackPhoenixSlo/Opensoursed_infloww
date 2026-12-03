@@ -92,6 +92,7 @@ LOCAL_TABLES = {"alembic_version", "data_migrations", "cell_meta"}
 
 JOBS = {
     "agency-copy-poll": ("cell_local", "none", "data Cell long-polls control for the Agency copy; writes only copied tables and cell_meta"),
+    "creator-leave-resend": ("cell_local", "db", "sends committed left_pending rows from the data Cell to Control"),
     "reservation-activation-retry": ("cell_local", "registry", "reasserts active reservations for connected Creators owned by this data Cell"),
     "bell-notices-to-control": ("cell_local", "none", "data Cell posts its agency_notifications rows to control's bell; reads only that table"),
     "s4s-sync": ("cell_local", "none", "data Cell sends its S4S profiles and slot outcomes to control and takes "
@@ -147,6 +148,8 @@ FILES = {
     ".env": ("cell_local", False, True, ["lit:.env"], "this Relay's env file"),
     "secrets.json": ("cell_local", False, True, ["lit:secrets.json"], "this Relay's secrets store"),
     "$VAPID_KEY_FILE": ("cell_local", False, True, ["env:VAPID_KEY_FILE"], "Web Push key; one per Relay, never rotates"),
+    "$FCM_SERVICE_ACCOUNT_FILE": ("cell_local", False, True, ["env:FCM_SERVICE_ACCOUNT_FILE"],
+                                  "FCM service-account key; one per Relay, every sending Cell needs it"),
     "$SETTINGS_BACKUP_DIR/": ("cell_local", False, False, ["env:SETTINGS_BACKUP_DIR"], "settings backups"),
     "$VAULT_SPOOL_DIR/": ("cache", False, False, ["env:VAULT_SPOOL_DIR", "lit:vault_spool", "lit:locks", "lit:incoming"],
                           "vault upload spool, its locks and staging"),
@@ -568,6 +571,8 @@ def merge(fresh: dict, old: dict | None) -> dict:
         for k, row in fresh[m].items():
             prev = old.get(m, {}).get(k)
             if not prev or prev.get("why") in (UNREVIEWED_JOB, UNREVIEWED_FILE):
+                continue
+            if m == "jobs" and k in JOBS and prev.get("hint", {}).get("rule") == "unreviewed":
                 continue
             for fld in fields:
                 if fld in prev:

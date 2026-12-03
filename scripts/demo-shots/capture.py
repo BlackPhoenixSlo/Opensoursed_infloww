@@ -64,8 +64,9 @@ def asset_file(url: str) -> Path | None:
 
 
 class Router:
-    def __init__(self, fx: Fixtures):
+    def __init__(self, fx: Fixtures, origins: tuple[str, ...] = (APP, RELAY)):
         self.fx = fx
+        self.origins = origins
         self.unmatched: list[str] = []
         self.offhost: list[str] = []
 
@@ -83,7 +84,7 @@ class Router:
             return self._file(route, asset_file(request.url))
         if u.hostname in FONT_HOSTS:
             return route.fulfill(status=200, body="", content_type="text/css")
-        if f"{u.scheme}://{u.netloc}" not in (APP, RELAY):
+        if f"{u.scheme}://{u.netloc}" not in self.origins:
             self.offhost.append(request.url)
             return route.abort()
         p = u.path
@@ -118,7 +119,7 @@ class Router:
 
     def ws(self, ws):
         u = urlsplit(ws.url)
-        if f"{'https' if u.scheme == 'wss' else 'http'}://{u.netloc}" in (APP, RELAY) and not relay_bound(u.path):
+        if f"{'https' if u.scheme == 'wss' else 'http'}://{u.netloc}" in self.origins and not relay_bound(u.path):
             ws.connect_to_server()
 
 

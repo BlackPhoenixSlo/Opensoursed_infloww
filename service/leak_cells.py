@@ -186,7 +186,7 @@ async def deactivated_here(authorization: Annotated[str | None, Header()] = None
     if not _caller_ok(authorization):
         return JSONResponse({"detail": "forbidden"}, status_code=403)
     import account_health
-    off = await account_health.deactivated_ids()
+    off = await account_health.unscannable_ids()
     result = {"deactivated": [], "active": []}
     for aid, platform in sorted(cell_mode._owned_platforms().items()):
         status = "deactivated" if aid in off or not _available_here(aid) else "active"

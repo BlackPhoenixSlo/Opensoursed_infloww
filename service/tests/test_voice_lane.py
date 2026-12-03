@@ -279,7 +279,7 @@ def case_send_followup_refusal_and_address_are_laned():
     assert "facetime babe" not in him_sys, "the male lane still refuses like a woman"
     assert "you get me right here or not at all" in him_sys
 
-    assert "babe" in send_followup._compose_user(1, "", 5.0)
+    assert "babe" in send_followup._compose_user(1, "", 5.0, _voice.HER.fan_address)
     assert "babe" not in send_followup._compose_user(1, "", 5.0, "man")
 
 

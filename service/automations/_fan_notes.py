@@ -164,13 +164,3 @@ def substitute_placeholders(text: str, fan, *, name: str | None = None,
         v = html.escape(v, quote=False) if markup else v
         out = re.sub(re.escape(k), lambda _m, v=v: v, out, flags=re.IGNORECASE)
     return re.sub(r"[ \t]{2,}", " ", out).strip()
-
-
-def template_fan_name(fan) -> str | None:
-    if fan is None:
-        return None
-    if bot := (getattr(fan, "nickname_for_bot", None) or "").strip():
-        return bot
-    if fan.real_name and fan.is_name_real:
-        return fan.real_name.split()[0]
-    return fan.fan_chosen_nickname or None

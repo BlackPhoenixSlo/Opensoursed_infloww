@@ -55,7 +55,7 @@ refused "mixed, --cell-mode-check: not the cells line" "$N" "^[^c]*refused \(mix
 C="$T/nomark"; mkdir -p "$C/shards/cell-2"; echo x > "$C/shards/cell-2/override.yml"
 refused "mixed: Cell, no marker" "$C" "refused \(mixed\): Cells cell-2 .* no marker .*fleet.py deploy"
 
-PA="$T/parallel"; mkdir -p "$PA/shards/cell-3"; echo x > "$PA/shards/cell-3/override.yml"; echo "fleet-149.toml 2026-12-03T06:10Z P-1" > "$PA/PARALLEL"
+PA="$T/parallel"; mkdir -p "$PA/shards/cell-3"; echo x > "$PA/shards/cell-3/override.yml"; echo "fleet-149.toml 2026-12-03T06:10:00Z parallel-run P-1" > "$PA/PARALLEL"
 run "$ROOT/deploy/deploy-here.sh" "$PA" --cell-mode-check
 if [ "$(cat "$T/rc")" = 0 ] && [ ! -s "$T/calls" ] && [ "$(wc -l < "$T/out")" -eq 1 ] \
    && grep -Eq "^cell-mode check: parallel fleet-149.toml \(Cells: cell-3; old relay deploys plain; roll Cells with: deploy/fleet/fleet.py --map <map> deploy --rolling --sha <S>\)$" "$T/out"
@@ -67,8 +67,18 @@ else bad "parallel plain deploy: rc=$(cat "$T/rc") calls=$(cat "$T/calls") out=$
 echo x > "$PA/CELL-MODE"
 refused "CELL-MODE + PARALLEL: refused (ambiguous) before any call" "$PA" "refused \(ambiguous\): both $PA/CELL-MODE and $PA/PARALLEL"
 refused "CELL-MODE + PARALLEL, --cell-mode-check: ambiguous, not cells/parallel" "$PA" "^[^c]*refused \(ambiguous\)" --cell-mode-check
-rm "$PA/CELL-MODE"; : > "$PA/PARALLEL"
-refused "empty PARALLEL: refused" "$PA" "refused: parallel marker $PA/PARALLEL names no map" --cell-mode-check
+rm "$PA/CELL-MODE"
+ln -s "$PA/absent" "$PA/CELL-MODE"
+refused "dangling CELL-MODE + PARALLEL: refused" "$PA" "refused \(ambiguous\)" --cell-mode-check
+rm "$PA/CELL-MODE"
+echo "fleet-149 garbage" > "$PA/PARALLEL"
+refused "non-TOML PARALLEL token: refused" "$PA" "refused: parallel marker $PA/PARALLEL must name one map" --cell-mode-check
+: > "$PA/PARALLEL"
+refused "empty PARALLEL: refused" "$PA" "refused: parallel marker $PA/PARALLEL must name one map" --cell-mode-check
+
+rm "$PA/PARALLEL"
+ln -s "$PA/absent" "$PA/PARALLEL"
+refused "dangling PARALLEL marker: refused" "$PA" "refused: cannot read parallel marker $PA/PARALLEL" --cell-mode-check
 
 U="$T/unreadable"; mkdir -p "$U/shards"
 if [ "$(id -u)" -ne 0 ]; then

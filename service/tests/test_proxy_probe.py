@@ -122,7 +122,8 @@ def case_routes_carry_health():
     h = rows["hu-1"]["health"]
     assert h["trace"] == {"ip": "203.0.113.7", "geo": "HU", "colo": "BUD"} and "probe" not in h, h
     assert rows["spare"]["health"] == {"down": False, "errors": 0, "state": "healthy", "inflight": 0, "inflight_peak": 0,
-                                       "refusals": {"window_s": 600.0, "refused": 0, "calls": 0, "pct": 0.0}}, rows["spare"]
+                                       "refusals": {"window_s": proxy_health.WINDOW_S, "refused": 0, "calls": 0,
+                                                    "pct": 0.0}}, rows["spare"]
     assert rows["hu-1"]["health"]["refusals"]["calls"] == 0, "the Test trace is display only: never counted"
     assert rows["hu-1"]["health"]["state"] == "healthy"
 

@@ -38,7 +38,9 @@ import { sessionConnectivity, type Connectivity } from "@/lib/sessionConnectivit
 import { fetchHealthAll, type HealthAllResp } from "@/lib/healthAll";
 import { SkeletonRows } from "@/components/ui/Skeleton";
 import CellDownNote, { CELL_DOWN } from "@/components/cells/CellDownNote";
-import { downKey, useDownAccounts } from "@/lib/cellMap";
+import { downKey, refreshCellMap, useDownAccounts } from "@/lib/cellMap";
+import { cellMode } from "@/lib/cellFlag";
+import { deleteCreator } from "@/components/setup/deleteCreator";
 import { Switch } from "@/components/settings/SettingsPanel";
 import { APPLIED_SETTINGS_KEY } from "@/lib/appliedSettings";
 import { isChatterOnly } from "@/lib/session";
@@ -184,7 +186,8 @@ export default function AccountsTable({ onLink, onAdd, children }: {
     retry: (n, err) => n < 2 && !(err instanceof RelayError && err.status < 500),
   });
 
-  const canSwitch = !isChatterOnly(useOptionalUser()?.user, useOptionalChatter()?.chatter);
+  const user = useOptionalUser()?.user;
+  const canSwitch = !isChatterOnly(user, useOptionalChatter()?.chatter);
   const translateM = useMutation({
     mutationFn: ({ id, translate }: { id: string; translate: boolean }) =>
       relay.patch<unknown>(`/admin/accounts/${encodeURIComponent(id)}`, { translate }),
@@ -216,11 +219,16 @@ export default function AccountsTable({ onLink, onAdd, children }: {
     onSuccess: () => qc.invalidateQueries({ queryKey: ["accounts"] }),
   });
 
+  const me = user?.user_id;
   const deleteM = useMutation({
-    mutationFn: (id: string) =>
-      relay.delete<unknown>(`/admin/accounts/${encodeURIComponent(id)}`),
+    mutationFn: (id: string) => {
+      if (!me) throw new Error("sign in required");
+      return deleteCreator(relay, me, id);
+    },
     onSuccess: (_data, id) => {
-      qc.invalidateQueries({ queryKey: ["accounts"] });
+      const accounts = () => qc.invalidateQueries({ queryKey: ["accounts"] });
+      if (cellMode()) void refreshCellMap().then(accounts, accounts);
+      else void accounts();
       qc.removeQueries({
         predicate: (q) =>
           q.queryKey.some(
@@ -373,16 +381,19 @@ export default function AccountsTable({ onLink, onAdd, children }: {
           error={deleteM.error}
           onClose={() => { setDeleting(null); deleteM.reset(); }}
           onDelete={() => {
-            const done = () => { toast(T.deleted(deleting.creator)); setDeleting(null); };
+            const done = (left = false) => {
+              toast(left ? T.left(deleting.creator) : T.deleted(deleting.creator));
+              setDeleting(null);
+            };
             if (deleting.kind === "draft") {
-              profiles.removeDraft(deleting.id).then(done, (e: Error) => toast(e.message, "err"));
+              profiles.removeDraft(deleting.id).then(() => done(), (e: Error) => toast(e.message, "err"));
               return;
             }
             const id = deleting.id;
             deleteM.mutate(id, {
-              onSuccess: () => {
+              onSuccess: ({ outcome }) => {
                 if (profiles.profiles[id]) void profiles.removeProfile(id).catch(() => {});
-                done();
+                done(outcome === "left");
               },
             });
           }}

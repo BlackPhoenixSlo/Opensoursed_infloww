@@ -43,7 +43,7 @@ async def case_the_interval_sweep_drops_expired_entries_and_their_locks_only():
     assert rc._sweeps == 1
     a_keys = sorted(k[2] for k in rc._cache if k[:2] == ("payouts", "A"))
     assert a_keys == [("between-sweeps",), ("fresh",)], a_keys
-    assert sorted(k[2] for k in rc._locks if k[:2] == ("payouts", "A")) == a_keys
+    assert sorted(k.key[2] for k in rc._locks if k.key[:2] == ("payouts", "A")) == a_keys
     assert ("payouts", "B", ("2026-10-01",)) in rc._cache, "a live entry was swept"
     assert ("me_stats", "A", ("x",)) in rc._cache, "a live entry was swept"
     assert rc._next_sweep_at > rc.time.monotonic() + rc._SWEEP_INTERVAL_S - 5
@@ -88,13 +88,14 @@ async def case_crossing_the_cap_evicts_to_low_water_and_the_next_100_misses_swee
 async def case_a_held_lock_is_never_dropped():
     _reset(cap=5)
     await _put("payouts", "A", ("held",), 60)
-    held = rc._locks[("payouts", "A", ("held",))]
+    key = rc._LockKey(("payouts", "A", ("held",)), "user")
+    held = rc._locks[key]
     _expire("payouts", "A")
     async with held:
         for i in range(10):
             _sweep_due()
             await _put("payouts", "A", (f"n{i}",), 60)
-        assert rc._locks.get(("payouts", "A", ("held",))) is held, "a held lock was dropped"
+        assert rc._locks.get(key) is held, "a held lock was dropped"
 
 
 async def case_a_failed_fetch_is_swept_with_its_lock():

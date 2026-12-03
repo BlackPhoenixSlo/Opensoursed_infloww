@@ -1,4 +1,4 @@
-{"openapi_sha1": "f22d8a425688dfb3a27bef7a075e2fb4ec9b8acb",
+{"openapi_sha1": "37c7e8e4b4ee6d4bedb9a76ad4e3dee90720ff35",
  "routes": [
   ["GET,HEAD", "/openapi.json", "openapi"],
   ["GET,HEAD", "/docs", "swagger_ui_html"],
@@ -36,6 +36,7 @@
   ["GET", "/admin/stats/automation-runs", "automation_runs"],
   ["GET", "/admin/stats/per-employee", "per_employee"],
   ["GET", "/admin/stats/chatting-stats", "chatting_stats"],
+  ["POST", "/admin/stats/shift-sales", "shift_sales"],
   ["GET", "/admin/stats/attribution-coverage", "attribution_coverage"],
   ["GET", "/admin/stats/attribution-coverage/recent", "attribution_coverage_recent"],
   ["GET", "/admin/stats/per-model", "per_model"],
@@ -239,6 +240,7 @@
   ["POST", "/admin/agency-notifications/{notification_id}/dismiss", "dismiss_one"],
   ["GET", "/push/key", "get_key"],
   ["PUT", "/push/subscription", "put_subscription"],
+  ["PUT", "/push/native", "put_native"],
   ["DELETE", "/push/subscription", "delete_subscription"],
   ["POST", "/push/test", "post_test"],
   ["GET", "/admin/employee-groups", "list_groups"],

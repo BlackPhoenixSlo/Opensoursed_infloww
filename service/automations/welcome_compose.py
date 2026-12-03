@@ -293,7 +293,7 @@ def message_variants(raw) -> tuple[str, ...]:
     return tuple(s.strip() for s in items if isinstance(s, str) and s.strip())
 
 
-def _custom_message(message: str, name: str, *, strip_emoji_on: bool, fallback: str = "babe") -> str:
+def _custom_message(message: str, name: str, *, strip_emoji_on: bool, fallback: str) -> str:
     text = apply_word_restriction(substitute_placeholders(message, None, name=name or None,
                                                           fallback=fallback))
     return strip_emojis(text) if strip_emoji_on else text

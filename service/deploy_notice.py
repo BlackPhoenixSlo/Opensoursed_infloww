@@ -7,7 +7,7 @@ from ipaddress import ip_address
 from starlette.requests import Request
 from starlette.responses import JSONResponse, Response
 
-PATH = "/admin/deploy-notice"
+PATH = "/_local/deploy-notice"
 KIND = "deploy_notice"
 LINGER_S = 600
 
@@ -26,8 +26,8 @@ def announce(in_s: float, now: float | None = None) -> dict:
     global _notice
     import events
     now = time.time() if now is None else now
-    _notice = {"deadline_ts": now + in_s, "set_at": now}
-    events.publish({KIND: dict(_notice)})
+    _notice = {"deadline_ts": now + in_s, "set_at": now, "linger_s": LINGER_S}
+    events.publish({KIND: dict(_notice), "__relay_notice": events.ed.RELAY_NOTICE})
     return _notice
 
 
@@ -45,7 +45,7 @@ async def deploy_notice_hook(request: Request, call_next) -> Response:
         return JSONResponse({"detail": "forbidden"}, status_code=403)
     try:
         in_s = float(json.loads(await request.body() or b"{}").get("in_s", 60))
-    except (ValueError, AttributeError, TypeError):
+    except (ValueError, AttributeError, TypeError, OverflowError):
         return JSONResponse({"detail": "in_s must be a number"}, status_code=422)
     if not 0 <= in_s <= 3600:
         return JSONResponse({"detail": "in_s must be 0..3600"}, status_code=422)

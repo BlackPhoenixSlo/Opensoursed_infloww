@@ -15,6 +15,7 @@ import { blurImageClass, useBlurMode } from "@/hooks/useBlurMode";
 import { useFanChatMedia, type FanChatMediaItem } from "@/hooks/useFanChatMedia";
 
 import { useInflowwPalette } from "./InflowwPalette";
+import { VoicePlayer, voiceUrl } from "./VoicePlayer";
 import { MediaTile } from "./MediaTile";
 
 const S = MP.sheet;
@@ -33,7 +34,7 @@ function toTiles(items: FanChatMediaItem[]): GalleryTile[] {
     item.media.flatMap((m) => {
       const f = m.files;
       const audio = m.type === "audio";
-      const url = audio ? f?.full?.url : (f?.thumb ?? f?.squarePreview ?? f?.preview ?? f?.full)?.url;
+      const url = audio ? voiceUrl(m) : (f?.thumb ?? f?.squarePreview ?? f?.preview ?? f?.full)?.url;
       return url ? [{ key: `${item.id}-${m.id}`, mediaId: m.id, url, price: item.price, audio }] : [];
     }),
   );
@@ -114,7 +115,7 @@ export function ChatGallery({ accountId, fanId, onClose }: {
                   {t.audio ? (
                     <div className="w-full h-full grid place-items-center content-center gap-2 p-2">
                       <span aria-hidden className="text-2xl">🎤</span>
-                      <audio src={proxyImage(t.url, accountId, t.mediaId)} controls preload="none" aria-label="Voice message" className="w-full" />
+                      <VoicePlayer url={t.url} accountId={accountId} mediaId={t.mediaId} className="w-full" />
                     </div>
                   ) : (
                     <MediaTile

@@ -10,7 +10,7 @@ import threading
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Callable
+from typing import AbstractSet, Any, Callable
 
 from brand import BRAND_NAME
 
@@ -569,7 +569,7 @@ def sync_pool(text: str | None, rng: random.Random | None = None) -> dict[str, A
             return result
         want = {e["label"]: e for e in wanted}
         before = json.dumps(data, sort_keys=True)
-        orphans: list[str] = []
+        orphans: list[tuple[str, dict[str, Any]]] = []
         kept: list[dict[str, Any]] = []
         seen: set[str] = set()
         for p in data["proxies"]:
@@ -595,11 +595,15 @@ def sync_pool(text: str | None, rng: random.Random | None = None) -> dict[str, A
                              "verified_ip": None, "verified_at": None, "verified_geo": None})
         pool = [p for p in kept if is_pool(p)]
         rebound = 0
-        if pool:
+        if pool and orphans:
             for aid, gone in orphans:
                 if any(aid in _ids_on(p) for p in kept):
                     continue
-                target = _pick_pool(_tiers(pool, _tier(gone))[0], {"proxies": kept}, aid, rng,
+                data_for_pick = {"proxies": kept}
+                key, used = _loads(data_for_pick, frozenset(), skip=aid)
+                tiers = _tiers(pool, _tier(gone))
+                idle = next((free for tier in tiers if (free := [p for p in tier if not used.get(key(p))])), None)
+                target = _pick_pool(idle or tiers[0], data_for_pick, aid, rng,
                                     like=gone, geo=lambda _: None, deactivated=frozenset())
                 target["assigned_account_ids"] = _ids_on(target) + [aid]
                 _sync_legacy_singular(target)
@@ -714,14 +718,15 @@ def _pool_entry_of(data: dict[str, Any], aid: str) -> dict[str, Any] | None:
 
 
 def assign_pool(account_id: str, *, bad: set[str], dead: set[str], due: set[str], geo: Geo, verify: Verify,
-                deactivated: frozenset[str],
+                deactivated: frozenset[str], held: AbstractSet[str] = frozenset(),
+                hold: Callable[[str], bool] = lambda _label: False, braked: frozenset[str] = frozenset(),
                 rng: random.Random | None = None) -> tuple[dict[str, Any], bool]:
     aid = str(account_id)
     rng = rng or random
     data = load()
     current = _pool_entry_of(data, aid)
     cur = current.get("label") if current else None
-    if current and cur not in due:
+    if current and (cur not in due or (cur not in dead and aid in braked)):
         return current, True
     pool = [p for p in data["proxies"] if is_pool(p)]
     if not pool:
@@ -736,12 +741,13 @@ def assign_pool(account_id: str, *, bad: set[str], dead: set[str], due: set[str]
             return current, True
         untried = [p for p in candidates if (p.get("label") or "") not in checked]
         alive = [p for p in pool if p.get("label") not in dead]
-        pick = _pick_pool(_tiers(untried or candidates or alive or pool)[0], data, aid, rng,
+        usable = [p for p in alive if p.get("label") not in held]
+        pick = _pick_pool(_tiers(untried or candidates or usable or alive or pool)[0], data, aid, rng,
                           like=None, geo=geo, deactivated=deactivated)
     with _lock:
         data = _load_for_write()
         now = _pool_entry_of(data, aid)
-        if now is not None and now.get("label") != cur:
+        if now is not None and (now.get("label") != cur or hold(cur)):
             return now, True
         target = _bind(data, pick["label"], aid)
         save(data)
@@ -749,18 +755,20 @@ def assign_pool(account_id: str, *, bad: set[str], dead: set[str], due: set[str]
 
 
 def failover_pool(label: str, *, bad: set[str], geo: Geo, verify: Verify,
-                  deactivated: frozenset[str],
+                  deactivated: frozenset[str], hold: Callable[[], bool] = lambda: False,
+                  braked: frozenset[str] = frozenset(),
                   rng: random.Random | None = None) -> list[str] | None:
     rng = rng or random
     data = load()
     source = _by_label(data, label)
-    if not is_pool(source) or not _ids_on(source):
+    movers = [aid for aid in _ids_on(source) if aid not in braked] if is_pool(source) else []
+    if not movers:
         return None
     skip = set(bad) | {label}
     healthy = [p for p in data["proxies"] if is_pool(p) and p.get("label") not in skip]
     checked: dict[str, bool] = {}
     plan: dict[str, str] = {}
-    for aid in _ids_on(source):
+    for aid in movers:
         target = _pick_answering(healthy, data, aid, rng, like=source, geo=geo, verify=verify, checked=checked,
                                  deactivated=deactivated, first_tier=_tier(source))
         if target is None:
@@ -773,7 +781,7 @@ def failover_pool(label: str, *, bad: set[str], geo: Geo, verify: Verify,
         data = _load_for_write()
         by_label = {p.get("label"): p for p in data["proxies"]}
         source = by_label.get(label)
-        if not is_pool(source):
+        if not is_pool(source) or hold():
             return None
         moved = [aid for aid in _ids_on(source)
                  if aid in plan and is_pool(by_label.get(plan[aid]))]
@@ -789,7 +797,7 @@ REBALANCE_PROBES = 2
 
 
 def rebalance_step(*, bad: set[str], due: set[str], geo: Geo, verify: Verify, deactivated: frozenset[str],
-                   tiers: tuple[int, ...] = (0,),
+                   tiers: tuple[int, ...] = (0,), braked: frozenset[str] = frozenset(),
                    rng: random.Random | None = None) -> tuple[str, str, str] | None:
     rng = rng or random
     data = load()
@@ -804,7 +812,7 @@ def rebalance_step(*, bad: set[str], due: set[str], geo: Geo, verify: Verify, de
         for source in sorted(stacked, key=lambda p: -used.get(key(p), 0)):
             want_geo = _country(source, geo)
             idle = [p for p in idle_peers if _near(p, want_geo, geo)]
-            mover = next((a for a in reversed(_ids_on(source)) if a not in deactivated), None)
+            mover = next((a for a in reversed(_ids_on(source)) if a not in deactivated and a not in braked), None)
             if idle and mover is not None:
                 break
         else:

@@ -239,8 +239,13 @@ class Fixtures:
             return {"unread": 7, "total": 7}
         if path == "/api/of/v2/users/notifications":
             return {"list": self._notifications(c["id"], one("type")), "hasMore": False}
+        if path == "/api/of/v2/users/notifications/money":
+            return {t: {"list": self._notifications(c["id"], t), "hasMore": False}
+                    for t in dict.fromkeys((one("types") or "").split(",")) if t}
         if path == "/api/of/v2/payouts/transactions":
             return {"list": [], "hasMore": False}
+        if path == "/api/of/v2/subscribers/online-ids":
+            return {"ids": [], "capped": False}
         return None
 
     def _notifications(self, account_id: str, kind: str | None) -> list[dict[str, Any]]:

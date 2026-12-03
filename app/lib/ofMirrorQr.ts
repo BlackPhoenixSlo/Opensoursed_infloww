@@ -4,6 +4,7 @@
 import { useEffect, type RefObject } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { useScope } from "@/contexts/ScopeContext";
+import { downloadBlob, noticeOnFailure } from "@/lib/saveFile";
 import { proxyImage } from "@/lib/mediaUrl";
 import { ofMeQuery } from "@/lib/ofMirrorIdentity";
 import { relay } from "@/lib/relay";
@@ -133,10 +134,10 @@ export function downloadQr(doc: Document, qr: Qr & { src: string }, username: st
     canvas.setAttribute("width", String(width));
     canvas.setAttribute("height", String(height));
     canvas.getContext("2d")?.drawImage(img, 0, 0, width, height);
-    const a = doc.createElement("a");
-    a.href = canvas.toDataURL();
-    a.download = `${username}.png`;
-    a.click();
+    canvas.toBlob((blob) => {
+      if (blob) downloadBlob(`${username}.png`, blob);
+      else noticeOnFailure(Promise.reject(new Error("Couldn't render the QR image")));
+    });
   };
   img.src = qr.src;
 }

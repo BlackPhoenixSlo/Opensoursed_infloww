@@ -153,3 +153,27 @@ export function mergeReportRevenue<R extends ReportRevRow>(parts: ReportRevResp<
   const gaps = parts.filter((p) => p.history_missing_days !== undefined);
   return gaps.length ? { rows: out, history_missing_days: gaps.reduce((n, p) => n + (p.history_missing_days ?? 0), 0) } : { rows: out };
 }
+
+type PerAccount = { name: string; per_account: Record<string, number> };
+export interface ScriptsOverviewParts<A extends { id: string }> { accounts: A[]; sequences: PerAccount[]; tags: PerAccount[] }
+
+function mergePerAccount(lists: PerAccount[][]): PerAccount[] {
+  const byName = new Map<string, Record<string, number>>();
+  for (const row of lists.flat()) byName.set(row.name, { ...byName.get(row.name), ...row.per_account });
+  return [...byName].sort(([a], [b]) => byCodePoint(a, b)).map(([name, per_account]) => ({ name, per_account }));
+}
+
+export function mergeScriptsOverview<A extends { id: string }>(parts: ScriptsOverviewParts<A>[]): ScriptsOverviewParts<A> {
+  const seen = new Set<string>();
+  return {
+    accounts: parts.flatMap((p) => p.accounts ?? []).filter((a) => !seen.has(a.id) && !!seen.add(a.id)),
+    sequences: mergePerAccount(parts.map((p) => p.sequences ?? [])),
+    tags: mergePerAccount(parts.map((p) => p.tags ?? [])),
+  };
+}
+
+export function mergeTopFans<F extends { total_cents?: number | null }>(limit: number) {
+  return (parts: { top_fans?: F[] }[]): { top_fans: F[] } => ({
+    top_fans: parts.flatMap((p) => p.top_fans ?? []).sort((a, b) => (b.total_cents ?? 0) - (a.total_cents ?? 0)).slice(0, limit),
+  });
+}

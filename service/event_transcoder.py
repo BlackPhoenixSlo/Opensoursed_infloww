@@ -5,7 +5,7 @@ import logging
 import time
 from collections import deque
 from datetime import datetime, timezone
-from typing import Any
+from typing import Any, Callable
 
 from sqlalchemy import case, func, insert, or_, select, update
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
@@ -14,6 +14,7 @@ from db import of_writer, write_telemetry
 from db.engine import get_session
 from db.models import Chat, Fan, Message, Transaction, is_paid_ratchet, raw_json_merge
 from automations._common import source_self_heal_set
+import chat_window
 import event_transcode_decide as td
 import unread_total_decide as utd
 from events_decide import InboxRowUnpatched, PriorInboxRow, can_stub_chat_view
@@ -26,6 +27,7 @@ _last_out_bust: dict[str, float] = {}
 # The badge window + roster fold cost an OF read per drop on every roster poll; our own replies patch it instead (read_flip.reply_landed).
 _WINDOW_BUST_DEBOUNCE_S = 120.0
 _last_window_bust: dict[str, float] = {}
+_pending_window_bust: dict[str, asyncio.TimerHandle] = {}
 
 # chat_queue_* frames are the only real-time signal for a HUMAN blast; in-process, keyed on receipt time (a replayed frame must not look fresh).
 _queue_finishes: dict[str, td.Ring] = {}
@@ -150,6 +152,36 @@ async def _touch_fans(conn, items: list) -> list:
 
 
 
+def _bust_due(last: dict[str, float], aid: str, now: float, interval: float) -> bool:
+    if now < last.get(aid, float("-inf")) + interval:
+        return False
+    last[aid] = now
+    return True
+
+
+def _drop_echo_window(aid: str) -> None:
+    if timer := _pending_window_bust.pop(aid, None):
+        timer.cancel()
+    _last_window_bust[aid] = time.monotonic()
+    chat_window.drop_chat_window(aid)
+    relay_cache.invalidate("roster_count", aid)
+
+
+def _bust_outbound_lists(aid: str) -> None:
+    now = time.monotonic()
+    if _bust_due(_last_out_bust, aid, now, _OUT_BUST_DEBOUNCE_S):
+        chat_window.drop_other_chat_lists(aid)
+    delay = _last_window_bust.get(aid, float("-inf")) + _WINDOW_BUST_DEBOUNCE_S - now
+    if delay <= 0:
+        _drop_echo_window(aid)
+    elif aid not in _pending_window_bust:
+        try:
+            loop = asyncio.get_running_loop()
+        except RuntimeError:
+            return
+        _pending_window_bust[aid] = loop.call_later(delay, _drop_echo_window, aid)
+
+
 async def _transcode_chat_message(account_id: str | None, m: dict, prior: PriorInboxRow = InboxRowUnpatched.VALUE) -> None:
     plan = td.dm_plan(account_id, m, datetime.utcnow())
     if isinstance(plan, td.Echo):
@@ -164,14 +196,7 @@ async def _transcode_chat_message(account_id: str | None, m: dict, prior: PriorI
         # The echo names no recipient and the send handler owns outbound persistence: only bust caches here.
         aid_out = str(account_id)
         relay_cache.invalidate("get_chat", aid_out)
-        now_mono = time.monotonic()
-        if now_mono - _last_out_bust.get(aid_out, 0.0) >= _OUT_BUST_DEBOUNCE_S:
-            _last_out_bust[aid_out] = now_mono
-            relay_cache.invalidate("list_chats", aid_out, match=lambda ex: ex != utd.WINDOW_KEY)
-        if now_mono - _last_window_bust.get(aid_out, 0.0) >= _WINDOW_BUST_DEBOUNCE_S:
-            _last_window_bust[aid_out] = now_mono
-            relay_cache.invalidate("list_chats", aid_out, match=lambda ex: ex == utd.WINDOW_KEY)
-            relay_cache.invalidate("roster_count", aid_out)
+        _bust_outbound_lists(aid_out)
         log.debug("skipping outbound chat_message %s — will be written at send time",
                   plan.message_id)
         return
@@ -371,6 +396,35 @@ async def _write_dms(conn, items: list) -> list:
                 conn, account_id=aid, fan_id=fan_id, message_id=p.msg["message_id"],
                 kind="tip", amount_cents=p.tip_cents, occurred_at=p.msg["created_at"])
     return new
+
+
+def reply_window_patcher(aid: str, fan_id: int, message: Any) -> Callable[[tuple, Any], Any] | None:
+    if not isinstance(message, dict) or (msg_id := _int_or_none(message.get("id"))) is None:
+        return None
+    sender = message.get("fromUser")
+    if sender is not None and not isinstance(sender, dict):
+        return None
+    me = _int_or_none((sender or {}).get("id")) or _int_or_none(aid)
+    if me is None:
+        return None
+    move = _inbox_patcher(fan_id, {**message, "fromUser": {"id": me}}, outbound=True)
+
+    def patch(extras: tuple, value: Any) -> Any:
+        if extras != utd.WINDOW_KEY or not isinstance(value, dict):
+            return None
+        updated = move(extras, value)
+        rows = utd.window_rows(updated)
+        if not isinstance(rows, list):
+            return None
+        for i, row in enumerate(rows):
+            if utd.window_fan_id(row) == fan_id:
+                if _int_or_none((row.get("lastMessage") or {}).get("id")) != msg_id:
+                    return updated
+                key = "list" if rows is updated.get("list") else "chats"
+                return {**updated, key: rows[:i] + [utd.unread_row(row, 0)] + rows[i + 1:]}
+        return None
+
+    return patch
 
 
 def _inbox_patcher(fan_id: int | str, m: dict, *, outbound: bool = False, created_at: datetime | None = None):

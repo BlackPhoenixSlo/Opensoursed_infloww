@@ -556,13 +556,13 @@ def platform_of(account_id: str) -> str:
 
 
 @asynccontextmanager
-async def removing_watches(account_id: str, agency_user_id: str | None = None):
+async def removing_watches(account_id: str, agency_user_id: str | None = None, *, tell_control: bool = True):
     scope = (account_id, agency_user_id)
     if scope in _removing_watches:
         raise HTTPException(status_code=409, detail="This Creator is already being removed")
     _removing_watches.add(scope)
     try:
-        if leak_cells.data_cell():
+        if tell_control and leak_cells.data_cell():
             await leak_cells.drop_on_control(account_id)
         await drop_watches(account_id=account_id, agency_user_id=agency_user_id)
         yield
@@ -708,7 +708,7 @@ async def live(account_id: str, platform: str) -> dict[str, str] | None:
 async def _deactivated(keys: set[tuple[str, str]]) -> tuple[set[tuple[str, str]], set[tuple[str, str]]]:
     if cells():
         return await leak_cells.deactivated(keys)
-    off = await account_health.deactivated_ids()
+    off = await account_health.unscannable_ids()
     return {k for k in keys if k[1] in off}, set()
 
 
@@ -919,7 +919,7 @@ async def save_watch(agency: str, key: str, account_id: str, ident: dict[str, An
 
 async def _is_deactivated(platform: str, account_id: str) -> bool | None:
     if not cells():
-        return await account_health.is_deactivated(account_id)
+        return account_id in await account_health.unscannable_ids()
     try:
         off, unknown = await leak_cells.deactivated({(platform, account_id)})
     except leak_cells.CellDown:

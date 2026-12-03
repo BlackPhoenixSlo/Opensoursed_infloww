@@ -26,9 +26,9 @@ CONFIRM_GAP_S = 30.0
 
 FLAP_PCT_ENV = "PROXY_FLAP_BAD_PCT"
 FLAP_WINDOW_ENV = "PROXY_FLAP_WINDOW_S"
-WINDOW_S = 600.0
-# 20% refused flags the two bad proxies and none of the clean ones in the prod replay.
-FLAP_PCT_DEFAULT = 20.0
+WINDOW_S = 300.0
+# AE 2026-12 (measured): clean proxies stay under 1 % failed attempts; a bad one ran 17-30 % in 2026-11.
+FLAP_PCT_DEFAULT = 10.0
 STALL_ENV = "PROXY_STALL_FAILOVER"
 _WINDOW_CAP = 50_000
 
@@ -37,6 +37,8 @@ _state: dict[str, dict[str, Any]] = {}
 # Taken after _lock, never around it.
 _tele_lock = threading.Lock()
 _tele: dict[str, dict[str, Any]] = {}
+_recent_stalls: collections.deque[tuple[float, str]] = collections.deque()
+BURST_CHECK_EVERY_S = 5.0
 # Claimed before the watcher thread starts, released in the lock section of its last step: one watcher per label.
 _watchers: set[str] = set()
 
@@ -79,6 +81,39 @@ def flap_bad_pct() -> float:
         return FLAP_PCT_DEFAULT
 
 
+MOVE_COOLDOWN_ENV = "PROXY_MOVE_COOLDOWN_S"
+MOVES_PER_HOUR_ENV = "PROXY_MOVES_PER_HOUR"
+MOVES_PER_DAY_ENV = "PROXY_MOVES_PER_DAY"
+_moves_lock = threading.Lock()
+_moves: dict[str, list[float]] = {}
+
+
+def _env_num(name: str, default: float) -> float:
+    raw = (os.environ.get(name) or "").strip()
+    try:
+        return max(float(raw), 0.0) if raw else default
+    except ValueError:
+        return default
+
+
+def note_moves(account_ids: list[str] | tuple[str, ...]) -> None:
+    now = _now()
+    with _moves_lock:
+        for aid in account_ids:
+            _moves[str(aid)] = [t for t in _moves.get(str(aid), []) if now - t < ph.DAY_S] + [now]
+
+
+def held_ids(dead: bool = False) -> frozenset[str]:
+    now = _now()
+    cooldown = _env_num(MOVE_COOLDOWN_ENV, ph.MOVE_COOLDOWN_S)
+    per_hour = int(_env_num(MOVES_PER_HOUR_ENV, ph.MOVES_PER_HOUR))
+    per_day = int(_env_num(MOVES_PER_DAY_ENV, ph.MOVES_PER_DAY))
+    with _moves_lock:
+        return frozenset(aid for aid, times in _moves.items()
+                         if ph.move_held(times, now, cooldown=cooldown, per_hour=per_hour, per_day=per_day,
+                                         dead=dead))
+
+
 def stall_on() -> bool:
     return (os.environ.get(STALL_ENV) or "").strip() != "0"
 
@@ -87,32 +122,43 @@ def _tele_entry(label: str) -> dict[str, Any]:
     e = _tele.get(label)
     if e is None:
         e = _tele[label] = {"q": collections.deque(), "refused": 0, "tenths": collections.Counter(),
-                            "stalled": 0, "stall_tenths": collections.Counter(), "inflight": 0, "inflight_peak": 0}
+                            "stalled": 0, "stall_tenths": collections.Counter(), "accts": collections.Counter(),
+                            "stall_accts": collections.Counter(), "inflight": 0, "inflight_peak": 0,
+                            "bursts": collections.deque(), "last_stall": None, "burst_checked": 0.0}
     return e
+
+
+def _dec(c: collections.Counter, key: Any) -> None:
+    c[key] -= 1
+    if not c[key]:
+        del c[key]
 
 
 def _drop(e: dict[str, Any], count: str, tenths: str, tenth: int) -> None:
     e[count] -= 1
-    e[tenths][tenth] -= 1
-    if not e[tenths][tenth]:
-        del e[tenths][tenth]
+    _dec(e[tenths], tenth)
 
 
 def _prune(e: dict[str, Any], now: float) -> None:
     q, edge = e["q"], now - window_s()
     while q and (q[0][0] < edge or len(q) > _WINDOW_CAP):
-        _, refused, stalled, tenth = q.popleft()
+        _, refused, stalled, tenth, account, _ = q.popleft()
         if refused:
             _drop(e, "refused", "tenths", tenth)
         if stalled:
             _drop(e, "stalled", "stall_tenths", tenth)
+        if account is not None:
+            _dec(e["accts"], account)
+            if stalled:
+                _dec(e["stall_accts"], account)
 
 
 def _stats(e: dict[str, Any] | None, now: float) -> ph.WindowStats:
     if not e:
         return ph.WindowStats(0, 0, 0)
     _prune(e, now)
-    return ph.WindowStats(len(e["q"]), e["refused"], len(e["tenths"]), e["stalled"], len(e["stall_tenths"]))
+    return ph.WindowStats(len(e["q"]), e["refused"], len(e["tenths"]), e["stalled"], len(e["stall_tenths"]),
+                          len(e["accts"]), len(e["stall_accts"]))
 
 
 def _window(label: str) -> ph.WindowStats:
@@ -129,35 +175,96 @@ def attempt_start(label: str | None) -> None:
         e["inflight_peak"] = max(e["inflight_peak"], e["inflight"])
 
 
-def attempt_end(label: str | None, refused: bool | None, stalled: bool = False) -> None:
+def attempt_end(label: str | None, refused: bool | None, stalled: bool = False, account: str | None = None) -> None:
     if not label:
         return
     with _tele_lock:
         _tele_entry(label)["inflight"] -= 1
     stalled = stalled and stall_on()
     if refused is not None or stalled:
-        _sample(label, bool(refused), stalled)
+        _sample(label, bool(refused), stalled, account)
 
 
-def _sample(label: str, refused: bool, stalled: bool = False) -> None:
-    herd = None
+def _sample(label: str, refused: bool, stalled: bool = False, account: str | None = None) -> None:
+    due = ph.stall_due(_state.get(label), _now())
     with _tele_lock:
         e, now = _tele_entry(label), _now()
         tenth = int(now // (window_s() / 10))
-        e["q"].append((now, refused, stalled, tenth))
+        e["q"].append((now, refused, stalled, tenth, account, False))
         if refused:
             e["refused"] += 1
             e["tenths"][tenth] += 1
+        bursts = 0
         if stalled:
             e["stalled"] += 1
             e["stall_tenths"][tenth] += 1
+        if account is not None:
+            e["accts"][account] += 1
+            if stalled:
+                e["stall_accts"][account] += 1
         w = _stats(e, now)
-        if stalled and ph.stall_trips(w):
+        herd = _herd(now) if stalled else 0
+        if stalled:
+            in_herd = herd >= ph.STALL_HERD
+            if in_herd:
+                e["q"][-1] = (now, refused, stalled, tenth, account, True)
+            _burst(e, label, now, account, in_herd)
+        sw = _since_herd(e, w) if due and ph.stall_trips(w) else None
+        free = _ripe_bursts(e, now, w) if due else None
+        if not stalled and (sw is not None or free):
             herd = _herd(now)
+        if stalled and herd >= ph.STALL_HERD:
+            for o in _tele.values():
+                if _stats(o, now).stalled >= ph.STALL_HERD_EACH:
+                    o["herd_at"] = now
+    trip = sw is not None and ph.stall_trips(sw, len(_bound(label)) if sw.stall_accounts < 2 else 0)
+    if not trip and free:
+        n = len({a for _, a in free})
+        if ph.burst_trips([t for t, _ in free], now, w.calls, n, max(w.accounts, len(_bound(label)) if n < 2 else 0)):
+            trip, bursts = True, len(free)
+    stall_n = sw.stalled if sw is not None and not bursts else (w.stalled or bursts)
     if refused and ph.flap_trips(w, flap_bad_pct()):
         _step(label, lambda: ph.FlapBad(_now(), label in _watchers, w.pct, w.calls))
-    elif herd is not None:
-        _step(label, lambda: ph.FlapBad(_now(), label in _watchers, w.pct, w.calls, w.stalled, herd))
+    elif trip and (stalled or herd < ph.STALL_HERD):
+        _step(label, lambda: ph.FlapBad(_now(), label in _watchers, w.pct, w.calls, stall_n, herd, bursts))
+
+
+def _burst(e: dict[str, Any], label: str, now: float, account: str | None, in_herd: bool) -> None:
+    rs = _recent_stalls
+    rs.append((now, label))
+    while rs and now - rs[0][0] >= ph.STALL_BURST_WINDOW_S + ph.STALL_BURST_GAP_S:
+        rs.popleft()
+    last, e["last_stall"] = e["last_stall"], now
+    if not in_herd and (last is None or now - last >= ph.STALL_BURST_GAP_S):
+        e["bursts"].append((now, account))
+
+
+# A burst is judged only once STALL_BURST_GAP_S old, so stalls other proxies log just after it can still make it a herd.
+def _ripe_bursts(e: dict[str, Any], now: float, w: ph.WindowStats) -> list[tuple[float, str | None]] | None:
+    b = e["bursts"]
+    cutoff = e.get("herd_at", float("-inf"))
+    while b and (b[0][0] <= cutoff or now - b[0][0] >= ph.STALL_BURST_WINDOW_S):
+        b.popleft()
+    if len(b) < ph.STALL_BURSTS or w.calls < ph.FLAP_MIN_CALLS or now - e["burst_checked"] < BURST_CHECK_EVERY_S:
+        return None
+    e["burst_checked"] = now
+    ripe = [(t, a) for t, a in b if now - t >= ph.STALL_BURST_GAP_S]
+    keep = set(ph.herd_free([t for t, _ in ripe], _recent_stalls))
+    free = [(t, a) for t, a in ripe if t in keep]
+    return free if len(free) >= ph.STALL_BURSTS else None
+
+
+def _since_herd(e: dict[str, Any], w: ph.WindowStats) -> ph.WindowStats:
+    at = e.get("herd_at", float("-inf"))
+    st = [x for x in e["q"] if x[2] and x[0] > at and not x[5]]
+    return ph.WindowStats(w.calls, w.refused, w.spread, len(st), len({x[3] for x in st}), w.accounts,
+                          len({x[4] for x in st if x[4] is not None}))
+
+
+def _bound(label: str) -> list[str]:
+    p = proxies.get_by_label(label)
+    off = account_health.write_gate_snapshot()
+    return [x for x in proxies._ids_on(p) if x not in off] if p else []
 
 
 def refusals(label: str) -> dict[str, Any]:
@@ -169,13 +276,17 @@ def _herd(now: float) -> int:
     return sum(_stats(o, now).stalled >= ph.STALL_HERD_EACH for o in _tele.values())
 
 
-def still_flapping(label: str) -> bool:
-    stall_trip = bool((_state.get(label) or {}).get("stall_trip")) and stall_on()
+def _held(label: str) -> tuple[bool, int]:
+    st = _state.get(label)
     with _tele_lock:
         now = _now()
         w = _stats(_tele.get(label), now)
-        held = stall_trip and ph.stall_holds(w, _herd(now))
-    return held or ph.flap_holds(w, flap_bad_pct())
+        herd = _herd(now)
+    return (stall_on() and ph.stall_holds(st, now, herd)) or ph.flap_holds(w, flap_bad_pct()), herd
+
+
+def still_flapping(label: str) -> bool:
+    return _held(label)[0]
 
 
 def herd_guarded(label: str) -> bool:
@@ -249,16 +360,51 @@ def _due_labels() -> set[str]:
         return {label for label, state in _state.items() if ph.failover_due(state)}
 
 
+def _herd_vetoed(label: str | None) -> bool:
+    st = _state.get(label) if label else None
+    if not (stall_on() and st and st.get("stall_trip")):
+        return False
+    with _tele_lock:
+        return _herd(_now()) >= ph.STALL_HERD
+
+
+def _failover_held(label: str) -> bool:
+    if not _herd_vetoed(label):
+        return False
+    log.warning("proxy %s: proxies started stalling together while picking targets (OnlyFans or our side); "
+                "not moving", label)
+    return True
+
+
+def _stall_held() -> set[str]:
+    with _lock:
+        tripped = {label: st for label, st in _state.items() if st.get("down") and st.get("stall_trip")}
+    if not (tripped and stall_on()):
+        return set()
+    with _tele_lock:
+        now = _now()
+        herd = _herd(now)
+    return {label for label, st in tripped.items() if ph.stall_holds(st, now, herd)}
+
+
 ATTACH_PROBE_TIMEOUT_S = 5
 
 
 def assign_pool(account_id: str, rng: random.Random | None = None) -> tuple[dict[str, Any], bool]:
     reasons = bad_reasons()
-    return proxies.assign_pool(account_id, bad=unusable_labels(reasons),
-                               dead={lb for lb, why in reasons.items() if why == "down"}, due=_due_labels(),
-                               geo=last_geo,
-                               verify=lambda p: verify_pick(p, timeout_s=ATTACH_PROBE_TIMEOUT_S, region=False),
-                               rng=rng, deactivated=account_health.write_gate_snapshot())
+    cur = proxies._pool_entry_of(proxies.load(), str(account_id))
+    cur_label = cur.get("label") if cur else None
+    target, kept = proxies.assign_pool(account_id, bad=unusable_labels(reasons),
+                                       dead={lb for lb, why in reasons.items() if why == "down"}, due=_due_labels(),
+                                       held=_stall_held(), hold=_herd_vetoed,
+                                       geo=last_geo,
+                                       verify=lambda p: verify_pick(p, timeout_s=ATTACH_PROBE_TIMEOUT_S, region=False),
+                                       rng=rng, deactivated=account_health.write_gate_snapshot(),
+                                       braked=held_ids())
+    if not kept and cur_label:
+        note_moves([str(account_id)])
+        log.info("proxy assign: moved %s %s -> %s", account_id, cur_label, target.get("label"))
+    return target, kept
 
 
 def record_probe(label: str, result: dict[str, Any]) -> None:
@@ -320,7 +466,7 @@ def _watch_inner(label: str) -> None:
             nxt = None if ok is None else _step(label, lambda: ph.ConfirmResult(_now(), ok, streak))
         elif isinstance(nxt, ph.Recheck):
             ok = _probe(label)
-            nxt = None if ok is None else _step(label, lambda: ph.RecheckResult(ok, still_flapping(label)))
+            nxt = None if ok is None else _step(label, lambda: ph.RecheckResult(ok, *_held(label)))
         elif isinstance(nxt, ph.ArmRecheck):
             nxt = _arm_recheck(label)
         else:
@@ -332,10 +478,22 @@ def _arm_recheck(label: str) -> ph.Next:
 
 
 def _failover(label: str) -> list[str]:
-    moved = proxies.failover_pool(label, bad=unusable_labels(bad_reasons()), geo=last_geo, verify=verify_pick,
-                                 deactivated=account_health.write_gate_snapshot())
+    reasons = bad_reasons()
+    held = held_ids(dead=reasons.get(label) == "down")
+    p = proxies.get_by_label(label)
+    deactivated = account_health.write_gate_snapshot()
+    stay = [aid for aid in (proxies._ids_on(p) if p else []) if aid in held and aid not in deactivated]
+    with _tele_lock:
+        if e := _tele.get(label):
+            e["bursts"].clear()
+    if stay:
+        log.warning("proxy %s: %d Creator(s) stay, moved too recently: %s", label, len(stay), stay)
+    moved = proxies.failover_pool(label, bad=unusable_labels(reasons), geo=last_geo, verify=verify_pick,
+                                 deactivated=deactivated, braked=held,
+                                 hold=lambda: _failover_held(label))
     if moved is None:
         return []
+    note_moves([aid for aid in moved if aid not in deactivated])
     _step(label, lambda: ph.FailedOver(_now(), tuple(moved)))
     return moved
 
@@ -430,8 +588,9 @@ def rebalance(since: float) -> tuple[str, str, str] | None:
         return None
     moved = proxies.rebalance_step(bad=unusable_labels(bad_reasons()), due=_due_labels(), geo=last_geo,
                                    verify=verify_pick, deactivated=account_health.write_gate_snapshot(),
-                                   tiers=rebalance_tiers())
+                                   tiers=rebalance_tiers(), braked=held_ids())
     if moved:
+        note_moves([moved[0]])
         log.info("proxy rebalance: moved %s %s -> %s", *moved)
     return moved
 

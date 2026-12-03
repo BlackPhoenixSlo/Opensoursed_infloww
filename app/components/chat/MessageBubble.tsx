@@ -26,7 +26,7 @@ export const Bubble = memo(function Bubble({
   onRetry, onDiscard, onCancelScheduled,
   onToggleLike, onQuoteReply, onTogglePin, onUnsend, onSaveAsScript, onJumpTo,
   highlighted, isRealOutgoing, seenByPeer,
-  eagerMediaIds, employeeLabel, threadTranslate, threadTranslation, translateAllowed, runFirst, runLast, avatarUrl, fanOnline = false,
+  eagerMediaIds, employeeLabel, unattributed, threadTranslate, threadTranslation, translateAllowed, runFirst, runLast, avatarUrl, fanOnline,
 }: {
   msg: OFMessage;
   replyTo: OFMessage["replyToMessage"] | null;
@@ -49,13 +49,14 @@ export const Bubble = memo(function Bubble({
   seenByPeer?: boolean;
   eagerMediaIds: Set<string>;
   employeeLabel?: string | null;
+  unattributed?: boolean;
   threadTranslate: boolean;
   threadTranslation?: BubbleTranslation | null;
   translateAllowed: boolean;
   runFirst: boolean;
   runLast: boolean;
   avatarUrl: string | null;
-  fanOnline?: boolean;
+  fanOnline: boolean;
 }) {
   const bubbleRef = useRef<HTMLDivElement | null>(null);
   const [ownTranslate, setOwnTranslate] = useState<boolean | null>(null);
@@ -107,7 +108,7 @@ export const Bubble = memo(function Bubble({
   const locked = unpaid && !ours;
 
   const timeRow = {
-    side, createdAt: msg.createdAt, scheduled, employeeLabel,
+    side, createdAt: msg.createdAt, scheduled, employeeLabel, unattributed,
     receipt: isRealOutgoing && !pending && !failed ? (seenByPeer ? "seen" : "delivered") : null,
   } as const;
   const timeRoom = runLast && timeRowShows(timeRow) ? MP.messageList.timeRoom : undefined;

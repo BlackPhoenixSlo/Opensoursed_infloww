@@ -322,6 +322,15 @@ async def pick_creator(page, name: str, timeout_ms: int = 60_000) -> None:
     await rows.and_(page.locator("[aria-current='true']")).filter(has=mine).first.wait_for(timeout=timeout_ms)
 
 
+async def pick_header_creator(page, name: str, timeout_ms: int = 60_000) -> None:
+    box = page.get_by_role("combobox", name="Creator")
+    mine = page.get_by_text(name, exact=True)
+    await box.click(timeout=timeout_ms)
+    await page.get_by_role("listbox", name="Creator").get_by_role("option").filter(has=mine).first.click(
+        timeout=timeout_ms)
+    await box.filter(has=mine).wait_for(timeout=timeout_ms)
+
+
 async def swipe(page, x0: float, y0: float, x1: float, y1: float, *, ms: int = 200, steps: int = 10,
                 cancel: bool = False, via: tuple[tuple[float, float], ...] = (),
                 legs: tuple[tuple[int, int], ...] = (), mid=None, hold_ms: int = 0) -> None:

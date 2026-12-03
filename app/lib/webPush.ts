@@ -3,7 +3,9 @@
 
 import { useSyncExternalStore } from "react";
 
-import { relay, RelayError } from "@/lib/relay";
+import { listenNativeTaps, nativeTransport } from "@/lib/nativePush";
+import { inNativeShell } from "@/lib/nativeShell";
+import { relay, RelayError, relayReason } from "@/lib/relay";
 import { openNotification } from "@/lib/notificationLink";
 import { hasShellNotify } from "@/lib/osNotify";
 import { swEnabled } from "@/lib/registerImageSW";
@@ -26,13 +28,43 @@ export interface PushState {
   failed: string | null;
 }
 
+export interface PushCore {
+  put(request: Promise<{ id: string }>, key: string, gen: number): Promise<string>;
+  queued<T>(run: (gen: number) => Promise<T>): Promise<T>;
+  live(gen: number): boolean;
+  still(gen: number): void;
+  wanted(): NotifSettings | null;
+  current(key: string): string | null;
+  id(): string | null;
+  lost(failed: string | null): void;
+  failed(e: unknown): void;
+}
+
+export interface PushTransport {
+  supported(): boolean;
+  permission(): NotificationPermission | null;
+  prime(): Promise<void>;
+  primed(): boolean;
+  subscribe(settings: NotifSettings): Promise<string>;
+  sync(settings: NotifSettings, gen: number, forced: boolean): Promise<void>;
+  show(title: string, options: NotificationOptions): Promise<void>;
+  unsubscribe(): Promise<void>;
+  cancel(reason: Error): void;
+  reset(): void;
+}
+
+export type PushKey = ({ key: string } | { key: null; reason: string }) & { native?: Partial<Record<"apns" | "fcm", boolean>> };
+
 export const SYNC_DEBOUNCE_MS = 1_000;
 const READY_MS = 5_000;
+const DRAIN_MS = 3_000;
 
 let state: PushState = { id: null, failed: null };
 // Bumped by logout: an in-flight PUT/DELETE must not revive the id.
 let generation = 0;
 let synced: string | null = null;
+let closed = false;
+let lastSettings: NotifSettings | null = null;
 const OFF = "off";
 const listeners = new Set<() => void>();
 
@@ -42,8 +74,11 @@ function set(next: Partial<PushState>): void {
 }
 
 export function pushSupported(): boolean {
-  return typeof window !== "undefined" && swEnabled() && "serviceWorker" in navigator &&
-    "PushManager" in window && typeof Notification !== "undefined" && !hasShellNotify();
+  return transport().supported();
+}
+
+export function pushPermission(): NotificationPermission | null {
+  return transport().permission();
 }
 
 export function isPushLive(): boolean {
@@ -54,18 +89,16 @@ export function pushId(): string | null {
   return state.id;
 }
 
+export function pushFailed(): string | null {
+  return state.failed;
+}
+
 export function usePushState(): PushState {
   return useSyncExternalStore(
     (fn) => { listeners.add(fn); return () => { listeners.delete(fn); }; },
     () => state,
     () => state,
   );
-}
-
-function relayReason(e: unknown): string | null {
-  const body = e instanceof RelayError ? (e.body as { reason?: unknown; detail?: { reason?: unknown } } | null) : null;
-  const r = body && typeof body === "object" ? body.reason ?? body.detail?.reason : undefined;
-  return typeof r === "string" && r ? r : null;
 }
 
 export function why(e: unknown): string {
@@ -91,6 +124,13 @@ function fromB64url(s: string): Uint8Array<ArrayBuffer> {
   return out;
 }
 
+class WebPushOff extends Error {}
+
+function keyOf(r: PushKey): Uint8Array<ArrayBuffer> {
+  if (r.key === null) throw new WebPushOff(r.reason);
+  return fromB64url(r.key);
+}
+
 function sameKey(have: ArrayBuffer | null | undefined, want: Uint8Array): boolean {
   if (!have) return false;
   const a = new Uint8Array(have);
@@ -100,7 +140,8 @@ function sameKey(have: ArrayBuffer | null | undefined, want: Uint8Array): boolea
 export const NOT_READY = "push is still starting, try again";
 export const KEY_CHANGED = "the relay's push key changed, tap again";
 const LOGGED_OUT = "signed out meanwhile";
-const dropped = (e: unknown) => e instanceof Error && e.message === LOGGED_OUT;
+const OPTED_OUT = "alerts were turned off meanwhile";
+const dropped = (e: unknown) => e instanceof Error && (e.message === LOGGED_OUT || e.message === OPTED_OUT);
 
 let key: Uint8Array<ArrayBuffer> | null = null;
 let reg: ServiceWorkerRegistration | null = null;
@@ -113,35 +154,30 @@ function staleOf(sub: PushSubscription | null, k: Uint8Array): PushSubscription 
 let priming: Promise<void> | null = null;
 let primeFailure: unknown = null;
 
+function readyNow(): { key: Uint8Array<ArrayBuffer>; reg: ServiceWorkerRegistration } {
+  if (!key || !reg) throw new Error(NOT_READY);
+  return { key, reg };
+}
+
 async function ready(): Promise<{ key: Uint8Array<ArrayBuffer>; reg: ServiceWorkerRegistration }> {
   if (!key || !reg) {
     priming ??= (async () => {
       const r = reg ?? await registration();
-      const k = key ?? fromB64url((await relay.get<{ key: string }>("/push/key")).key);
+      const k = key ?? keyOf(await relay.get<PushKey>("/push/key"));
       stale = staleOf(await r.pushManager.getSubscription(), k);
       reg = r;
       key = k;
     })().finally(() => { priming = null; });
     await priming;
   }
-  if (!key || !reg) throw new Error(NOT_READY);
-  return { key, reg };
+  return readyNow();
 }
 
-export function primePush(): Promise<void> {
-  if (!pushSupported()) return Promise.resolve();
-  return ready().then(() => { primeFailure = null; }, (e) => { primeFailure = e; set({ failed: why(e) }); });
-}
-
-async function put(sub: PushSubscription, settings: NotifSettings, gen: number): Promise<string> {
-  const keys = sub.toJSON().keys ?? {};
-  const prefs = pushBody(settings);
+async function put(request: Promise<{ id: string }>, key: string, gen: number): Promise<string> {
   try {
-    const { id } = await relay.put<{ id: string }>("/push/subscription", {
-      endpoint: sub.endpoint, keys: { p256dh: keys.p256dh, auth: keys.auth }, ...prefs,
-    });
+    const { id } = await request;
     if (gen !== generation) return id;
-    synced = JSON.stringify(prefs);
+    synced = key;
     set({ id, failed: null });
     return id;
   } catch (e) {
@@ -153,31 +189,22 @@ async function put(sub: PushSubscription, settings: NotifSettings, gen: number):
   }
 }
 
+function putSub(sub: PushSubscription, settings: NotifSettings, gen: number): Promise<string> {
+  if (gen !== generation) return Promise.reject(new Error(LOGGED_OUT));
+  const keys = sub.toJSON().keys ?? {};
+  const prefs = pushBody(settings);
+  return put(relay.put<{ id: string }>("/push/subscription", {
+    endpoint: sub.endpoint, keys: { p256dh: keys.p256dh, auth: keys.auth }, ...prefs,
+  }), JSON.stringify(prefs), gen);
+}
+
 const applicationServerKey = (k: Uint8Array<ArrayBuffer>) => ({ userVisibleOnly: true, applicationServerKey: k });
 
-export async function subscribePush(settings: NotifSettings): Promise<string> {
-  try {
-    if (!pushSupported()) throw new Error("not supported here");
-    if (!key || !reg) {
-      const failure = relayReason(primeFailure) ? primeFailure : new Error(NOT_READY);
-      void primePush();
-      throw failure;
-    }
-    const dropping = stale?.unsubscribe().catch(() => false);
-    let sub: PushSubscription;
-    try {
-      sub = await reg.pushManager.subscribe(applicationServerKey(key));
-    } catch (e) {
-      if (!dropping || !(await dropping)) throw e;
-      stale = null;
-      throw new Error(KEY_CHANGED);
-    }
-    stale = null;
-    return await queued((gen) => put(sub, settings, gen));
-  } catch (e) {
-    failed(e);
-    throw e;
-  }
+const current = (k: string) => (state.id && synced === k ? state.id : null);
+
+function lost(reason: string | null): void {
+  synced = null;
+  set({ id: null, failed: reason });
 }
 
 async function syncNow(settings: NotifSettings, gen: number): Promise<void> {
@@ -185,24 +212,57 @@ async function syncNow(settings: NotifSettings, gen: number): Promise<void> {
   let sub = await k.reg.pushManager.getSubscription();
   stale = staleOf(sub, k.key);
   if (stale) {
-    synced = null;
-    set({ id: null, failed: "the relay's push key changed" });
+    lost("the relay's push key changed");
     return;
   }
   sub ??= await k.reg.pushManager.subscribe(applicationServerKey(k.key));
-  await put(sub, settings, gen);
+  await putSub(sub, settings, gen);
 }
 
-async function unsubscribeNow(gen: number): Promise<void> {
-  synced = null;
-  set({ id: null });
-  const sub = await (reg ?? await registration().catch(() => null))?.pushManager.getSubscription();
-  if (sub) await relay.delete("/push/subscription", undefined, { endpoint: sub.endpoint });
-  if (gen === generation) synced = OFF;
-}
+const web: PushTransport = {
+  supported: () => typeof window !== "undefined" && swEnabled() && "serviceWorker" in navigator &&
+    "PushManager" in window && typeof Notification !== "undefined" && !hasShellNotify(),
+  permission: () => (typeof Notification === "undefined" ? null : Notification.permission),
+  prime: async () => { await ready(); },
+  primed: () => key !== null && reg !== null,
+  async subscribe(settings) {
+    const k = readyNow();
+    const dropping = stale?.unsubscribe().catch(() => false);
+    let sub: PushSubscription;
+    try {
+      sub = await k.reg.pushManager.subscribe(applicationServerKey(k.key));
+    } catch (e) {
+      if (!dropping || !(await dropping)) throw e;
+      stale = null;
+      throw new Error(KEY_CHANGED);
+    }
+    stale = null;
+    return await queued((gen) => putSub(sub, settings, gen));
+  },
+  async sync(settings, gen, forced) {
+    if (Notification.permission !== "granted") return;
+    if (!forced && current(JSON.stringify(pushBody(settings)))) return;
+    await syncNow(settings, gen);
+  },
+  async show(title, options) {
+    await (await registration()).showNotification(title, options);
+  },
+  async unsubscribe() {
+    const sub = await (reg ?? await registration().catch(() => null))?.pushManager.getSubscription();
+    if (sub) await relay.delete("/push/subscription", undefined, { endpoint: sub.endpoint });
+  },
+  cancel: () => {},
+  reset() {
+    key = null;
+    reg = null;
+    stale = null;
+    priming = null;
+  },
+};
 
 let chain: Promise<unknown> = Promise.resolve();
 function queued<T>(run: (gen: number) => Promise<T>): Promise<T> {
+  if (closed) return Promise.reject(new Error(LOGGED_OUT));
   const gen = generation;
   const next = chain.then(() => {
     if (gen !== generation) throw new Error(LOGGED_OUT);
@@ -213,7 +273,58 @@ function queued<T>(run: (gen: number) => Promise<T>): Promise<T> {
 }
 const failed = (e: unknown) => { if (!dropped(e)) set({ failed: why(e) }); };
 
+const native = nativeTransport({
+  put,
+  queued,
+  live: (gen) => gen === generation,
+  still(gen) {
+    if (gen !== generation) throw new Error(LOGGED_OUT);
+    if (!lastSettings || !pushWanted(lastSettings)) throw new Error(OPTED_OUT);
+  },
+  wanted: () => (lastSettings && pushWanted(lastSettings) ? lastSettings : null),
+  current,
+  id: () => state.id,
+  lost,
+  failed,
+});
+
+function transport(): PushTransport {
+  return inNativeShell() ? native : web;
+}
+
+export function primePush(): Promise<void> {
+  const t = transport();
+  if (!t.supported()) return Promise.resolve();
+  return t.prime().then(() => { primeFailure = null; set({}); }, (e) => { primeFailure = e; set({ failed: why(e) }); });
+}
+
+export async function subscribePush(settings: NotifSettings): Promise<string> {
+  try {
+    if (closed) throw new Error(LOGGED_OUT);
+    const t = transport();
+    if (!t.supported()) throw new Error("not supported here");
+    if (!t.primed()) {
+      const failure = relayReason(primeFailure) || primeFailure instanceof WebPushOff ? primeFailure : new Error(NOT_READY);
+      void primePush();
+      throw failure;
+    }
+    lastSettings = settings;
+    return await t.subscribe(settings);
+  } catch (e) {
+    failed(e);
+    throw e;
+  }
+}
+
+async function unsubscribeNow(gen: number): Promise<void> {
+  synced = null;
+  set({ id: null });
+  await transport().unsubscribe();
+  if (gen === generation) synced = OFF;
+}
+
 export function unsubscribePush(): Promise<void> {
+  lastSettings = null;
   return pushSupported() ? queued(unsubscribeNow).catch(failed) : Promise.resolve();
 }
 
@@ -221,7 +332,8 @@ let syncTimer: ReturnType<typeof setTimeout> | null = null;
 let syncForce = false;
 
 export function syncPush(settings: NotifSettings, { force = false }: { force?: boolean } = {}): void {
-  if (!pushSupported()) return;
+  if (closed || !pushSupported()) return;
+  lastSettings = settings;
   if (syncTimer) clearTimeout(syncTimer);
   syncForce ||= force;
   syncTimer = setTimeout(() => {
@@ -230,38 +342,44 @@ export function syncPush(settings: NotifSettings, { force = false }: { force?: b
     syncForce = false;
     void queued(async (gen) => {
       if (!pushWanted(settings)) return synced === OFF && !forced ? undefined : unsubscribeNow(gen);
-      if (Notification.permission !== "granted") return;
-      if (!forced && state.id && synced === JSON.stringify(pushBody(settings))) return;
-      await syncNow(settings, gen);
+      await transport().sync(settings, gen, forced);
     }).catch(failed);
   }, SYNC_DEBOUNCE_MS);
 }
 
-export function forgetPush(): void {
+export async function forgetPush(): Promise<void> {
   generation++;
+  closed = true;
+  transport().cancel(new Error(LOGGED_OUT));
   if (syncTimer) clearTimeout(syncTimer);
   syncTimer = null;
   syncForce = false;
   synced = null;
   set({ id: null });
+  let cap: ReturnType<typeof setTimeout> | undefined;
+  try {
+    await Promise.race([chain, new Promise<void>((r) => { cap = setTimeout(r, DRAIN_MS); })]);
+  } finally {
+    clearTimeout(cap);
+  }
 }
 
-export async function showViaWorker(title: string, options: NotificationOptions): Promise<void> {
-  await (await registration()).showNotification(title, options);
+export function showLocalNotification(title: string, options: NotificationOptions): Promise<void> {
+  return transport().show(title, options);
 }
 
 export interface TestPushResult {
-  status?: number;
-  reason?: string;
+  status: number | null;
+  reason: string;
 }
 
-export function testPush(delayS: number): Promise<TestPushResult | null> {
+export function testPush(delayS: number): Promise<TestPushResult> {
   if (!state.id) return Promise.reject(new Error("push is off"));
-  return relay.post<TestPushResult | null>("/push/test", { id: state.id, delay_s: delayS });
+  return relay.post<TestPushResult>("/push/test", { id: state.id, delay_s: delayS });
 }
 
 export function iosTab(): boolean {
-  if (typeof navigator === "undefined") return false;
+  if (typeof navigator === "undefined" || inNativeShell()) return false;
   const ios = /iPhone|iPad|iPod/.test(navigator.userAgent) ||
     (/Macintosh/.test(navigator.userAgent) && navigator.maxTouchPoints > 1);
   const installed = (navigator as { standalone?: boolean }).standalone === true ||
@@ -282,11 +400,16 @@ function onWorkerMessage(handle: (d: { type?: unknown; href?: unknown; payload?:
 }
 
 export function listenNotificationClicks(): () => void {
-  return onWorkerMessage((d) => {
+  const offWorker = onWorkerMessage((d) => {
     if (d.type === "open-notification" && typeof d.href === "string" && d.href.startsWith("/") && !d.href.startsWith("//")) {
       openNotification(d.href);
     }
   });
+  const offNative = listenNativeTaps(openNotification);
+  return () => {
+    offWorker();
+    offNative();
+  };
 }
 
 export function listenPushNotices(onNotice: (payload: unknown) => boolean): () => void {
@@ -307,10 +430,10 @@ export function resetPushForTests(): void {
   chain = Promise.resolve();
   syncForce = false;
   synced = null;
-  key = null;
-  reg = null;
-  stale = null;
-  priming = null;
+  closed = false;
+  lastSettings = null;
+  web.reset();
+  native.reset();
   primeFailure = null;
   state = { id: null, failed: null };
 }

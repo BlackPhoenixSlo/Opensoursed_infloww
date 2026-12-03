@@ -4,11 +4,11 @@ import { resetCellFlagForTests } from "@/lib/cellFlag";
 import type { CellMap } from "./cellInbox";
 import { forgetCellMap } from "./cellMap";
 import {
-  CELL_PAGE_LIMIT, type CellCursor, type CellPart, type CustomsResp, mergeByAccount, mergeCustoms, mergeNewestFirst,
-  mergeReportRevenue, mergeTopTippers, PAID_MESSAGES, type PagedRoute, pagedAcrossCells, type ReportRevResp, SALES_RECORDS,
+  CELL_PAGE_LIMIT, type CellCursor, type CellPart, type CustomsResp, mergeByAccount,
+  mergeCustoms, mergeNewestFirst, mergeReportRevenue, mergeScriptsOverview, mergeTopFans, mergeTopTippers, PAID_MESSAGES, type PagedRoute, pagedAcrossCells, type ReportRevResp, SALES_RECORDS,
   TIPS_LIST,
 } from "./cellReads";
-import { acrossCells } from "./cellStats";
+import { acrossCells, oneOrAcrossCellsPartial } from "./cellStats";
 import { relay } from "./relay";
 
 const MAP: CellMap = {
@@ -320,5 +320,45 @@ describe("acrossCells on the 143 routes", () => {
         : { rows: [{ account_id: "20", total: 3 }] });
     }) as typeof relay.get);
     expect((await acrossCells<Rows>("/admin/auto-follow/stats", mergeByAccount)).rows.map((x) => x.account_id)).toEqual(["10", "11", "20"]);
+  });
+});
+
+describe("mergeScriptsOverview (Scripts, all models)", () => {
+  it.each([
+    ["no Cells", [], { accounts: [], sequences: [], tags: [] }],
+    ["per-Creator counts union by name, names sorted, Creators kept once", [
+      { accounts: [{ id: "10" }, { id: "11" }], sequences: [{ name: "b", per_account: { "10": 2 } }], tags: [{ name: "vip", per_account: { "10": 1 } }] },
+      { accounts: [{ id: "20" }, { id: "10" }], sequences: [{ name: "a", per_account: { "20": 1 } }, { name: "b", per_account: { "20": 4 } }], tags: [] },
+    ], {
+      accounts: [{ id: "10" }, { id: "11" }, { id: "20" }],
+      sequences: [{ name: "a", per_account: { "20": 1 } }, { name: "b", per_account: { "10": 2, "20": 4 } }],
+      tags: [{ name: "vip", per_account: { "10": 1 } }],
+    }],
+  ])("%s", (_n, parts, want) => {
+    expect(mergeScriptsOverview(parts)).toEqual(want);
+  });
+});
+
+describe("mergeTopFans", () => {
+  it("re-ranks by total across Cells, cut to limit", () => {
+    const fan = (fan_id: number, total_cents: number) => ({ fan_id, total_cents });
+    expect(mergeTopFans<ReturnType<typeof fan>>(2)([{ top_fans: [fan(1, 5), fan(2, 1)] }, { top_fans: [fan(3, 9)] }, {}]).top_fans)
+      .toEqual([fan(3, 9), fan(1, 5)]);
+  });
+});
+
+describe("oneOrAcrossCellsPartial", () => {
+  const route = (path: string, _ctx?: unknown) => path === "/auth/cells" ? MAP : {};
+
+  it("keeps healthy Cells' rows and identifies the failed Cell", async () => {
+    cellsOn(true);
+    vi.spyOn(relay, "get").mockImplementation(((path: string, ctx?: { cellId?: string }) =>
+      path !== "/admin/x" ? Promise.resolve(route(path, ctx))
+        : ctx?.cellId === "s03" ? Promise.reject(new Error("down")) : Promise.resolve({ ids: [ctx?.cellId] })) as typeof relay.get);
+    const out = await oneOrAcrossCellsPartial<{ ids: string[] }>(
+      "/admin/x", null, (parts) => ({ ids: parts.flatMap((p) => p.ids) }));
+    expect(out.ids).not.toContain("s03");
+    expect(out.ids.length).toBeGreaterThan(0);
+    expect(out.failedCells).toEqual(["s03"]);
   });
 });

@@ -127,7 +127,7 @@ function DefaultFanName({ accountId, resp }: { accountId: string; resp: AccountC
   return (
     <div className="space-y-2">
       <label htmlFor={`${accountId}-default-fan-name`} className="block text-[14px]">Default fan name</label>
-      <p className="text-[12px] text-muted">Used by the AI and {"{name}"} when a fan has no name.</p>
+      <p className="text-[12px] text-muted">Used when a fan has no name in Get to know fans, Full AI, and Scripts with {"{name}"}.</p>
       <IfInput
         id={`${accountId}-default-fan-name`}
         data-testid="default-fan-name"

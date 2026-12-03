@@ -34,6 +34,7 @@ import {
 
 const IDENTITY_PRESERVE_KEYS = new Set<string>([
   "chatterly:theme",
+  "chatterly:push-native-endpoint",
   "chatterly:share_token",
   "chatterly:chunk-reload-attempted",
   "chatterly:chunk-reload-count",
@@ -221,7 +222,7 @@ export function UserProvider({ children }: { children: React.ReactNode }) {
   }, [queryClient, send]);
 
   const logout = useCallback(async () => {
-    forgetPush();
+    await forgetPush();
     try { await postAuthJSON<unknown>("/auth/logout", {}); } catch { }
     const wiped = wipeIdentityCaches(queryClient);
     send({ type: "logout" });

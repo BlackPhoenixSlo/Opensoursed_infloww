@@ -3,6 +3,12 @@ import { act, cleanup, render, screen } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 
 import { ChatterProvider, useChatter } from "@/contexts/ChatterContext";
+import { forgetPush } from "@/lib/webPush";
+
+vi.mock("@/lib/webPush", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/webPush")>()),
+  forgetPush: vi.fn(async () => {}),
+}));
 
 function Probe() {
   const { chatter, loading, reprobe } = useChatter();
@@ -50,5 +56,38 @@ describe("ChatterContext reprobe", () => {
 
     await act(async () => { release(); await answer; });
     expect(await screen.findByText("carol")).toBeInTheDocument();
+  });
+});
+
+describe("ChatterContext logout", () => {
+  it("waits for the push drain (forgetPush) before the logout request leaves", async () => {
+    const realLocation = window.location;
+    Object.defineProperty(window, "location", { configurable: true, value: { ...realLocation, replace: vi.fn() } });
+    try {
+      fetchMock.mockImplementation((url: string) => Promise.resolve(res(url === "/chatter/me" ? CAROL : [])));
+      function LogoutProbe() {
+        const { logout } = useChatter();
+        return <button onClick={() => void logout()}>Log out</button>;
+      }
+      render(
+        <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+          <ChatterProvider><LogoutProbe /></ChatterProvider>
+        </QueryClientProvider>,
+      );
+      await vi.waitFor(() => expect(fetchMock).toHaveBeenCalled());
+      let drained!: () => void;
+      vi.mocked(forgetPush).mockImplementationOnce(() => new Promise<void>((r) => { drained = r; }));
+      const loggedOut = () => fetchMock.mock.calls.some(([u]) => u === "/chatter/logout");
+
+      act(() => { screen.getByRole("button", { name: "Log out" }).click(); });
+      await act(async () => { await new Promise((r) => setTimeout(r, 20)); });
+      expect(forgetPush).toHaveBeenCalled();
+      expect(loggedOut()).toBe(false);
+
+      await act(async () => { drained(); });
+      await vi.waitFor(() => expect(loggedOut()).toBe(true));
+    } finally {
+      Object.defineProperty(window, "location", { configurable: true, value: realLocation });
+    }
   });
 });

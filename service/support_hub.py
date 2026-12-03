@@ -79,6 +79,7 @@ CREATE TABLE IF NOT EXISTS sessions (id TEXT PRIMARY KEY, exp INTEGER NOT NULL);
 """
 
 _NEWEST = "(SELECT MAX(id) FROM messages WHERE thread_id = t.id) DESC, t.id DESC"
+EVERYONE = "*"
 
 _ready: set[str] = set()
 _secrets: dict[str, bytes] = {}
@@ -258,17 +259,40 @@ def _clip(text: str, limit: int = MAX_FIELD) -> str:
     return (text or "").strip()[:limit]
 
 
-def _message_rows(db: sqlite3.Connection, thread_id: int) -> list[dict[str, Any]]:
+def _broadcast_ids(db: sqlite3.Connection, instance: str) -> list[int]:
+    return [r["id"] for r in db.execute("SELECT id FROM threads WHERE user_key = ? AND instance IN (?, ?)",
+                                        (EVERYONE, EVERYONE, instance))]
+
+
+def _user_view(db: sqlite3.Connection, instance: str, tid: int | None) -> list[int]:
+    return ([tid] if tid is not None else []) + _broadcast_ids(db, instance)
+
+
+def _thread_view(db: sqlite3.Connection, thread_id: int) -> list[int]:
+    row = db.execute("SELECT instance, user_key FROM threads WHERE id = ?", (thread_id,)).fetchone()
+    if row is None or row["user_key"] == EVERYONE:
+        return [thread_id]
+    return _user_view(db, row["instance"], thread_id)
+
+
+def _in(ids: Sequence[int]) -> str:
+    return "(" + ",".join("?" * len(ids)) + ")"
+
+
+def _message_rows(db: sqlite3.Connection, thread_ids: Sequence[int]) -> list[dict[str, Any]]:
+    if not thread_ids:
+        return []
     own = not db.in_transaction
     if own:
         db.execute("BEGIN")
     try:
         rows = [{**dict(r), "photos": []} for r in db.execute(
-            "SELECT id, sender, text, at FROM (SELECT id, sender, text, at FROM messages WHERE thread_id = ? "
-            "ORDER BY id DESC LIMIT 500) ORDER BY id", (thread_id,)).fetchall()]
+            "SELECT id, sender, text, at FROM (SELECT id, sender, text, at FROM messages WHERE thread_id IN "
+            + _in(thread_ids) + " ORDER BY id DESC LIMIT 500) ORDER BY id", tuple(thread_ids)).fetchall()]
         pics = db.execute("SELECT p.id, p.message_id, p.w, p.h FROM photos p JOIN messages m "
-                          "ON m.id = p.message_id WHERE m.thread_id = ? AND m.id BETWEEN ? AND ? ORDER BY p.id",
-                          (thread_id, rows[0]["id"], rows[-1]["id"])).fetchall() if rows else []
+                          "ON m.id = p.message_id WHERE m.thread_id IN " + _in(thread_ids)
+                          + " AND m.id BETWEEN ? AND ? ORDER BY p.id",
+                          (*thread_ids, rows[0]["id"], rows[-1]["id"])).fetchall() if rows else []
     finally:
         if own:
             db.execute("COMMIT")
@@ -438,7 +462,7 @@ def _ingest(who: dict[str, str], text: str, photos: Sequence[Photo] = ()) -> dic
         except BaseException:
             db.execute("ROLLBACK")
             raise
-        return SentMessages(messages=_message_rows(db, tid)).model_dump()
+        return SentMessages(messages=_message_rows(db, _user_view(db, _clip(who["instance"]), tid))).model_dump()
 
 
 WHO_FIELDS = ("instance", "user_key", "agency_id", "agency_name", "name", "role")
@@ -447,6 +471,8 @@ WHO_FIELDS = ("instance", "user_key", "agency_id", "agency_name", "name", "role"
 def _require_identity(who: dict[str, str]) -> None:
     if not who["instance"].strip() or not who["user_key"].strip():
         raise HTTPException(status_code=400, detail="instance and user_key required")
+    if who["user_key"].strip() == EVERYONE:
+        raise HTTPException(status_code=400, detail="reserved user_key")
 
 
 @router.post(f"{API}/instance/messages")
@@ -473,8 +499,9 @@ def instance_photo(request: Request, photo_id: int, instance: str = Query(..., m
     _instance(request)
     with contextlib.closing(_connect()) as db:
         row = db.execute("SELECT p.data FROM photos p JOIN messages m ON m.id = p.message_id "
-                         "JOIN threads t ON t.id = m.thread_id WHERE p.id = ? AND t.instance = ? "
-                         "AND t.user_key = ?", (photo_id, _clip(instance), _clip(user_key))).fetchone()
+                         "JOIN threads t ON t.id = m.thread_id WHERE p.id = ? AND ((t.instance = ? "
+                         "AND t.user_key = ?) OR (t.user_key = ? AND t.instance IN (?, ?)))",
+                         (photo_id, _clip(instance), _clip(user_key), EVERYONE, EVERYONE, _clip(instance))).fetchone()
     if row is None:
         raise HTTPException(status_code=404, detail="no such photo")
     return photo_response(row["data"])
@@ -486,7 +513,7 @@ def instance_thread(request: Request, instance: str = Query(..., max_length=MAX_
     _instance(request)
     with contextlib.closing(_connect()) as db:
         tid = _thread_id(db, _clip(instance), _clip(user_key))
-        return ThreadMessages(messages=_message_rows(db, tid) if tid is not None else []).model_dump()
+        return ThreadMessages(messages=_message_rows(db, _user_view(db, _clip(instance), tid))).model_dump()
 
 
 @router.get(f"{API}/instance/unread")
@@ -494,22 +521,40 @@ def instance_unread(request: Request, instance: str = Query(..., max_length=MAX_
                     user_key: str = Query(..., max_length=MAX_FIELD)) -> dict[str, Any]:
     _instance(request)
     with contextlib.closing(_connect()) as db:
-        row = db.execute(
-            "SELECT COUNT(m.id) AS n FROM threads t JOIN messages m ON m.thread_id = t.id "
-            "WHERE t.instance = ? AND t.user_key = ? AND m.sender = 'support' AND m.id > t.user_read_id",
-            (_clip(instance), _clip(user_key))).fetchone()
-        return UnreadCount(unread=int(row["n"]) if row else 0).model_dump()
+        own = db.execute("SELECT id, user_read_id FROM threads WHERE instance = ? AND user_key = ?",
+                         (_clip(instance), _clip(user_key))).fetchone()
+        ids = _user_view(db, _clip(instance), own["id"] if own else None)
+        if not ids:
+            return UnreadCount(unread=0).model_dump()
+        n = db.execute("SELECT COUNT(*) FROM messages WHERE thread_id IN " + _in(ids)
+                       + " AND sender = 'support' AND id > ?", (*ids, own["user_read_id"] if own else 0)).fetchone()[0]
+        return UnreadCount(unread=int(n)).model_dump()
 
 
 @router.post(f"{API}/instance/read")
 def instance_read(request: Request, body: InstanceRead = Body(...)) -> dict[str, Any]:
     _instance(request)
+    instance, user_key = _clip(body.instance), _clip(body.user_key)
+    if user_key == EVERYONE:
+        raise HTTPException(status_code=400, detail="reserved user_key")
     with contextlib.closing(_connect()) as db:
-        db.execute(
-            "UPDATE threads SET user_read_id = MAX(user_read_id, COALESCE("
-            "(SELECT MIN(COALESCE(?, MAX(id)), MAX(id)) FROM messages WHERE thread_id = threads.id), 0)) "
-            "WHERE instance = ? AND user_key = ?",
-            (body.up_to, _clip(body.instance), _clip(body.user_key)))
+        db.execute("BEGIN IMMEDIATE")
+        try:
+            tid = _thread_id(db, instance, user_key)
+            ids = _user_view(db, instance, tid)
+            if ids:
+                if tid is None:
+                    tid = db.execute("INSERT INTO threads (instance, user_key, last_at) VALUES (?, ?, ?)",
+                                     (instance, user_key, _now())).lastrowid
+                    ids = [tid, *ids]
+                db.execute(
+                    "UPDATE threads SET user_read_id = MAX(user_read_id, COALESCE("
+                    "(SELECT MIN(COALESCE(?, MAX(id)), MAX(id)) FROM messages WHERE thread_id IN " + _in(ids)
+                    + "), 0)) WHERE id = ?", (body.up_to, *ids, tid))
+            db.execute("COMMIT")
+        except BaseException:
+            db.execute("ROLLBACK")
+            raise
     return ReadAck(ok=True).model_dump()
 
 
@@ -544,18 +589,28 @@ def logout(request: Request) -> JSONResponse:
 def owner_threads(request: Request) -> dict[str, Any]:
     _owner(request)
     with contextlib.closing(_connect()) as db:
+        _ensure_broadcasts(db)
         rows = db.execute(
-            "SELECT t.id, t.instance, t.agency_id, t.agency_name, t.name, t.role, t.last_at, "
+            "SELECT t.id, t.instance, t.user_key, t.agency_id, t.agency_name, t.name, t.role, t.last_at, "
             "(SELECT text FROM messages WHERE thread_id = t.id ORDER BY id DESC LIMIT 1) AS last_text, "
             "(SELECT sender FROM messages WHERE thread_id = t.id ORDER BY id DESC LIMIT 1) AS last_sender, "
             "EXISTS (SELECT 1 FROM messages WHERE thread_id = t.id AND sender = 'user' "
             "AND id > t.owner_read_id) AS unread "
-            "FROM threads t ORDER BY " + _NEWEST).fetchall()
+            "FROM threads t WHERE t.user_key = ? OR EXISTS (SELECT 1 FROM messages WHERE thread_id = t.id) "
+            "ORDER BY t.user_key = ? DESC, t.instance = ? DESC, " + _NEWEST,
+            (EVERYONE, EVERYONE, EVERYONE)).fetchall()
     return {"threads": [{**dict(r), "unread": bool(r["unread"])} for r in rows]}
 
 
+def _ensure_broadcasts(db: sqlite3.Connection) -> None:
+    db.execute("INSERT OR IGNORE INTO threads (instance, user_key, name, role, last_at) "
+               "SELECT DISTINCT instance, ?, 'Everyone', 'broadcast', ? FROM threads WHERE user_key != ? "
+               "UNION SELECT ?, ?, 'Everyone', 'broadcast', ?",
+               (EVERYONE, _now(), EVERYONE, EVERYONE, EVERYONE, _now()))
+
+
 def _thread_row(db: sqlite3.Connection, thread_id: int) -> dict[str, Any]:
-    row = db.execute("SELECT id, instance, agency_id, agency_name, name, role, last_at FROM threads "
+    row = db.execute("SELECT id, instance, user_key, agency_id, agency_name, name, role, last_at FROM threads "
                      "WHERE id = ?", (thread_id,)).fetchone()
     if row is None:
         raise HTTPException(status_code=404, detail="no such thread")
@@ -563,7 +618,7 @@ def _thread_row(db: sqlite3.Connection, thread_id: int) -> dict[str, Any]:
 
 
 def _owner_thread(db: sqlite3.Connection, thread_id: int) -> dict[str, Any]:
-    return {"thread": _thread_row(db, thread_id), "messages": _message_rows(db, thread_id)}
+    return {"thread": _thread_row(db, thread_id), "messages": _message_rows(db, _thread_view(db, thread_id))}
 
 
 def _read_owner_thread(db: sqlite3.Connection, thread_id: int) -> dict[str, Any]:

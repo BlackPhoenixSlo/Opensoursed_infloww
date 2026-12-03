@@ -17,7 +17,6 @@ import { MP } from "@/lib/messagesPro";
 import { ofPlainText } from "@/lib/ofRichText";
 import { Skeleton } from "@/components/ui/Skeleton";
 import { Bubble } from "./MessageBubble";
-import { UNKNOWN_SENDER } from "./BubbleMeta";
 import {
   dateDividerLabel, DateSeparator, localDateKey, messageRuns, resolveSide, type RunLabel,
 } from "./messageListParts";
@@ -169,26 +168,16 @@ export function MessageList(props: MessageListProps) {
     // Optimistic and scheduled bubbles are not on OF yet: no seen tick.
     const seenByPeer =
       isRealOutgoing && lastReadByPeerId != null && numericId <= lastReadByPeerId;
-    let employeeLabel: string | null = null;
-    if (isOutgoing || isOptimisticOutgoing) {
-      const entry = attribution?.[String(m.id)];
-      const autoName = automationLabel(entry?.automation_kind);
-      if (entry?.sender_name) {
-        employeeLabel = entry.sender_name;
-      } else if (autoName) {
-        employeeLabel = autoName;
-      } else if (entry?.display_name) {
-        employeeLabel = entry.display_name;
-      } else if (isOptimisticOutgoing && currentEmployeeName) {
-        employeeLabel = currentEmployeeName;
-      } else if (entry && isRealOutgoing) {
-        employeeLabel = UNKNOWN_SENDER;
-      }
-    }
-    return { isOutgoing, isOptimisticOutgoing, isRealOutgoing, seenByPeer, employeeLabel };
+    const entry = isOutgoing || isOptimisticOutgoing ? attribution?.[String(m.id)] : undefined;
+    const kindLabel = automationLabel(entry?.automation_kind);
+    const employeeLabel = [entry?.display_name, kindLabel].filter(Boolean).join(" · ") || entry?.sender_name
+      || (isOptimisticOutgoing ? currentEmployeeName : null);
+    const unattributed = !!entry && isRealOutgoing && !employeeLabel;
+    return { isOutgoing, isOptimisticOutgoing, isRealOutgoing, seenByPeer, employeeLabel, unattributed };
   });
   const runs = messageRuns(messages, ownerUserId, rows.map((r) => ({
-    sentBy: r.employeeLabel,
+    sentBy: r.employeeLabel ?? null,
+    unattributed: r.unattributed,
     receipt: r.isRealOutgoing ? (r.seenByPeer ? "seen" : "delivered") : null,
   } satisfies RunLabel)));
   const withdrawn = withdrawnLines(messages, attribution);
@@ -270,7 +259,7 @@ export function MessageList(props: MessageListProps) {
         </div>
       ) : null}
       {messages.flatMap((m, i, all) => {
-        const { isOutgoing, isOptimisticOutgoing, isRealOutgoing, seenByPeer, employeeLabel } = rows[i];
+        const { isOutgoing, isOptimisticOutgoing, isRealOutgoing, seenByPeer, employeeLabel, unattributed } = rows[i];
         const lines = withdrawnAt(i, i > 0 ? all[i - 1].createdAt : null);
         const prevCreatedAt = lines.above;
         const showDateSep =
@@ -309,6 +298,7 @@ export function MessageList(props: MessageListProps) {
             seenByPeer={seenByPeer}
             eagerMediaIds={eagerFor(m)}
             employeeLabel={employeeLabel}
+            unattributed={unattributed}
             threadTranslate={translateOn}
             threadTranslation={threadTranslation}
             translateAllowed={translateAllowed}

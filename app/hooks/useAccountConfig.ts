@@ -63,6 +63,7 @@ export interface AccountConfigResp {
   languages: LanguageOption[];
   persona_fact_fields: PersonaFactField[];
   model_notes_template?: string;
+  fan_address?: string;
   fan_address_default?: string;
   ai_spend_today?: AiSpendToday;
 }

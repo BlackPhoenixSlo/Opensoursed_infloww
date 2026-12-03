@@ -17,7 +17,7 @@ import { useTheme } from "@/hooks/useTheme";
 import { useFlags } from "@/components/shell/useFlags";
 import { useDragPress } from "@/components/useDragPress";
 import { relay, relayFile, type AccountMeta } from "@/lib/relay";
-import { saveBlob } from "@/lib/csv";
+import { saveBlob } from "@/lib/saveFile";
 import { cn } from "@/lib/utils";
 import { lazyModule, useLazyModule } from "@/lib/lazyModule";
 import { fanDeepLinkHref, isPopoutRoute, sessionGrantedPages } from "@/lib/nav";
@@ -239,9 +239,9 @@ export function AssistantProvider({ children }: { children: ReactNode }) {
     const body = exportRunBody(slots);
     if (!slots || !body) { doDispatch({ type: "fail", msg: "Some names didn't match — fix them and ask again" }); return; }
     relayFile("/admin/reports/run", { employeeId }, body)
-      .then(({ blob, name }) => {
+      .then(async ({ blob, name }) => {
         const file = name || slots.filename;
-        saveBlob(file, blob);
+        await saveBlob(file, blob);
         doDispatch({ type: "downloaded", file });
       })
       .catch((e: unknown) => doDispatch({ type: "fail", msg: e instanceof Error && e.message ? e.message : "The report didn't build" }));

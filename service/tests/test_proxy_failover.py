@@ -11,20 +11,22 @@ import proxies  # noqa: E402
 import proxy_health  # noqa: E402
 import proxy_health_decide  # noqa: E402
 from _proxy_health_fixtures import (  # noqa: E402
-    _Events, _Watch, _advance, _bad, _fail, _on, _pool, _spread_refusals)
+    DOWN_PROBES, _Events, _Lines, _Watch, _advance, _bad, _fail, _herd_guard, _on, _pool, _spread_refusals)
+
+D = len(DOWN_PROBES)
 
 
-def case_failover_moves_pool_creators_after_two_failed_rechecks():
+def case_failover_moves_pool_creators_after_the_failed_rechecks():
     a, b, c = _pool()
     switched: list[list[str]] = []
     proxies._switch_listeners.append(switched.append)
     try:
-        with _Events() as ev, _Watch(False, False, False, True, True, True) as w:
+        with _Events() as ev, _Watch(*DOWN_PROBES, True, True, True) as w:
             _fail(a)
     finally:
         proxies._switch_listeners.remove(switched.append)
-    assert w.probed.count(a) == 4 and sorted(w.probed[3:5]) == sorted([b, c]), \
-        f"confirm, two rechecks, each destination probed once, the recheck that passes: {w.probed}"
+    assert w.probed.count(a) == D + 1 and sorted(w.probed[D:D + 2]) == sorted([b, c]), \
+        f"confirm, the rechecks, each destination probed once, the recheck that passes: {w.probed}"
     assert _on(a) == [], "its Creators left it"
     assert sorted(_on(b) + _on(c)) == ["1", "2", "3", "4", "5", "6"]
     assert len(_on(b)) == 3 and len(_on(c)) == 3, "least-used: one each, not both onto one"
@@ -44,7 +46,7 @@ def case_failover_prefers_the_same_country():
     proxy_health.note_trace(a, {"ok": True, "geo": "HU"})
     proxy_health.note_trace(c, {"ok": True, "geo": "HU"})
     proxy_health.note_trace(b, {"ok": True, "geo": "DE"})
-    with _Watch(False, False, False, True, True, True, geo={b: "DE"}):
+    with _Watch(*DOWN_PROBES, True, True, True, geo={b: "DE"}):
         _fail(a)
     assert _on(c) == ["1", "3", "4", "6"] and _on(b) == ["2", "5"], "both went to the HU standby"
 
@@ -56,7 +58,7 @@ def case_failover_spreads_over_idle_peers_of_unknown_country():
         proxies.assign_account(a, aid)
     proxy_health.note_trace(a, {"ok": True, "geo": "HU"})
     proxy_health.note_trace(known, {"ok": True, "geo": "HU"})
-    with _Watch(False, False, False):
+    with _Watch(*DOWN_PROBES):
         _fail(a)
     loads = sorted(len(_on(x)) for x in labels)
     assert _on(a) == [] and loads == [0, 1, 1, 1, 1, 2], f"spread, not stacked on the one known HU peer: {loads}"
@@ -69,7 +71,7 @@ def case_failover_skips_a_peer_whose_probe_shows_another_country():
         for aid in _on(x):
             proxies.unbind_account(x, aid)
     proxy_health.note_trace(a, {"ok": True, "geo": "HU"})
-    with _Watch(False, False, False, geo={b: "DE"}):
+    with _Watch(*DOWN_PROBES, geo={b: "DE"}):
         _fail(a)
     assert _on(c) == ["1", "4"] and _on(b) == [], f"b's trace said DE: {_on(b)} {_on(c)}"
     assert proxy_health.last_geo(proxies.get_by_label(b)) == "DE"
@@ -80,12 +82,12 @@ def case_failover_prefers_the_first_tier_then_falls_back():
     assert [proxies.get_by_label(x)["tier"] for x in (a, b, c)] == [0, 0, 1]
     for aid in ("3", "6"):
         proxies.unbind_account(c, aid)
-    with _Watch(False, False, False, True, True, True) as w:
+    with _Watch(*DOWN_PROBES, True, True, True) as w:
         _fail(a)
     assert _on(b) == ["1", "2", "4", "5"] and _on(c) == [], f"tier 0 first, though c is idle: {_on(b)} {_on(c)}"
     assert c not in w.probed, f"tier 1 not probed while tier 0 answers: {w.probed}"
     a, b, c = _pool(tier_break=2)
-    with _Watch(False, False, False, dead={b}) as w:
+    with _Watch(*DOWN_PROBES, dead={b}) as w:
         _fail(a)
     assert _on(c) == ["1", "3", "4", "6"] and _on(b) == ["2", "5"], "tier 0 dead: tier 1"
     assert w.probed.count(b) == 1, f"b probed once for the whole move: {w.probed}"
@@ -93,7 +95,7 @@ def case_failover_prefers_the_first_tier_then_falls_back():
 
 def case_failover_skips_a_destination_that_does_not_answer():
     a, b, c = _pool()
-    with _Watch(False, False, False, dead={b}) as w:
+    with _Watch(*DOWN_PROBES, dead={b}) as w:
         _fail(a)
     assert _on(c) == ["1", "3", "4", "6"] and _on(b) == ["2", "5"], "both went to c; nobody onto b"
     assert w.probed.count(b) == 1, f"b probed once for the whole move: {w.probed}"
@@ -106,7 +108,7 @@ def case_failover_retried_after_no_destination_answered():
     a, b, c = _pool()
     os.environ[proxy_health.FLAP_PCT_ENV] = "0"
     try:
-        with _Watch(False, False, False, False, False, False, True, True, True) as w:
+        with _Watch(*DOWN_PROBES, False, False, False, True, True) as w:
             _fail(a)
     finally:
         os.environ.pop(proxy_health.FLAP_PCT_ENV, None)
@@ -123,7 +125,7 @@ def case_failover_skips_a_still_flapping_destination_until_its_window_drains():
         assert proxy_health._failover(a) == [] and sorted(w.probed) == sorted([b, c]), w.probed
         assert not proxy_health.herd_guarded(b) and not proxy_health.herd_guarded(c), "one refusal: no rate"
         for other in (b, c):
-            _spread_refusals(other, 17, 3)
+            _herd_guard(other)
         assert proxy_health.herd_guarded(b) and proxy_health.herd_guarded(c), "flapping: over half"
         assert proxy_health._failover(a) == [], "answering now, but herd-guarded: skipped"
         assert _on(a) == ["1", "4"] and len(w.probed) == 2, w.probed
@@ -134,6 +136,75 @@ def case_failover_skips_a_still_flapping_destination_until_its_window_drains():
         assert not proxy_health.herd_guarded(b) and not proxy_health.herd_guarded(c), "window drained"
         moved = proxy_health._failover(a)
     assert sorted(moved) == ["1", "4"] and _on(a) == [], (moved, _on(a))
+
+
+def _flapping_due(label: str) -> None:
+    _bad(label, due=True)
+    proxy_health._state[label]["bad_reason"] = "flapping"
+
+
+def case_failover_keeps_a_creator_moved_within_the_cooldown_then_moves_it_once_it_passed():
+    a, b, c = _pool()
+    _flapping_due(a)
+    with _Lines() as lines, _Watch() as w:
+        proxy_health.note_moves(["1"])
+        _advance(proxy_health_decide.MOVE_COOLDOWN_S - 1)
+        assert proxy_health._failover(a) == ["4"] and _on(a) == ["1"], _on(a)
+        assert f"proxy {a}: 1 Creator(s) stay, moved too recently: ['1']" in lines, lines
+        assert proxy_health.snapshot(a)["failed_over"] == 1
+        _advance(proxy_health.window_s())
+        assert not proxy_health.still_flapping(a), "the refusal window drained"
+        assert proxy_health._failover(a) == ["1"] and _on(a) == [], (_on(a), w.probed)
+        assert not proxy_health.still_flapping(a), "nobody left on it: the window decides again"
+    assert proxy_health.snapshot(a)["failed_over"] == 2
+
+
+def case_failover_with_every_creator_held_stamps_nothing():
+    a, b, c = _pool()
+    _flapping_due(a)
+    with _Lines() as lines, _Watch() as w:
+        proxy_health.note_moves(["1", "4"])
+        assert proxy_health._failover(a) == [] and _on(a) == ["1", "4"]
+    assert w.probed == [], f"nobody to move: no destination probed ({w.probed})"
+    assert not any("nobody moved" in ln for ln in lines), lines
+    assert any("stay, moved too recently" in ln for ln in lines), lines
+    snap = proxy_health.snapshot(a)
+    assert not snap.get("failed_over_at") and not snap.get("failed_over"), snap
+
+
+def case_failover_off_a_dead_proxy_ignores_the_cooldown_not_the_hourly_cap():
+    a, b, c = _pool()
+    _flapping_due(a)
+    with _Watch():
+        proxy_health.note_moves(["1"])
+        proxy_health.note_moves(["4"] * proxy_health_decide.MOVES_PER_HOUR)
+        assert proxy_health._failover(a) == [], "flapping: the cooldown holds 1, the cap holds 4"
+        _bad(a, due=True)
+        assert proxy_health._failover(a) == ["1"], "dead: 1 moves despite the cooldown"
+    assert _on(a) == ["4"], "the hourly cap still holds 4"
+
+
+def case_rebalance_skips_a_held_mover():
+    a, b, c, d = _pool(4)
+    proxies.unbind_account(d, "4")
+    with _Watch():
+        proxy_health.note_moves(["5"])
+        assert proxy_health.rebalance(since=proxy_health._now() + 1) == ("1", a, d)
+    assert _on(a) == ["5"] and _on(d) == ["1"], (_on(a), _on(d))
+
+
+def case_assign_pool_keeps_a_held_creator_on_its_due_proxy():
+    a, b, c = _pool()
+    proxy_health.verify_pick = lambda p, **_: True
+    _flapping_due(a)
+    with _Watch():
+        proxy_health.note_moves(["1"])
+        p, kept = proxy_health.assign_pool("1", random.Random(0))
+        assert kept and p["label"] == a and "1" in _on(a), "held: stays on the due proxy"
+        _advance(proxy_health_decide.MOVE_COOLDOWN_S)
+        p, kept = proxy_health.assign_pool("1", random.Random(0))
+        assert not kept and p["label"] in (b, c) and "1" not in _on(a), "cooldown passed: re-picked"
+        assert "1" in proxy_health.held_ids(), "the re-pick counts as a move"
 
 
 def case_failover_of_an_empty_or_custom_proxy_probes_nothing():
@@ -152,7 +223,7 @@ def case_no_standby_nobody_moves_still_surfaced():
     a, b, c = _pool()
     for label in (b, c):
         proxy_health._state[label] = {**proxy_health_decide.blank(), "down": True, "bad_reason": "down"}
-    with _Events() as ev, _Watch(False, False, False, True):
+    with _Events() as ev, _Watch(*DOWN_PROBES, True):
         _fail(a)
     assert _on(a) == ["1", "4"], "nobody moved: no healthy pool proxy existed"
     snap = proxy_health.snapshot(a)
@@ -192,7 +263,7 @@ def case_assign_pool_prefers_the_first_tier_and_skips_a_flapping_proxy():
         _spread_refusals(a, 16, 4, buckets=1)
         assert proxy_health.still_flapping(a) and a not in proxy_health.unusable_labels(proxy_health.bad_reasons()), "a blip: still usable"
         _advance(proxy_health.window_s())
-        _spread_refusals(a, 17, 3)
+        _herd_guard(a)
         assert proxy_health.herd_guarded(a) and not proxy_health.snapshot(a)["down"]
         w.probed.clear()
         for seed in range(8):
@@ -200,7 +271,7 @@ def case_assign_pool_prefers_the_first_tier_and_skips_a_flapping_proxy():
             p, _ = proxy_health.assign_pool("7", random.Random(seed))
             assert p["label"] == b, f"never onto the flapping one: {p['label']}"
         assert a not in w.probed, w.probed
-        _spread_refusals(b, 17, 3)
+        _herd_guard(b)
         _bad(c)
         w.probed.clear()
         proxies.unbind_pool("7")
@@ -311,6 +382,44 @@ def case_assign_pool_loses_a_race_with_a_concurrent_failover():
     proxy_health.verify_pick = _verify_bind
     p, kept = proxy_health.assign_pool("7", random.Random(0))
     assert kept and p["label"] == b and proxies.get_for_account("7")["label"] == b
+
+
+def case_braked_creators_stay_on_recovered_proxy():
+    a, _, _ = _pool()
+    _flapping_due(a)
+    with _Events(), _Watch():
+        proxy_health.note_moves(_on(a))
+        assert proxy_health._failover(a) == []
+        proxy_health._watch(a)
+        assert _on(a) == ["1", "4"]
+        assert proxy_health.snapshot(a)["state"] == "healthy"
+
+
+def case_attach_can_move_off_confirmed_down_proxy_at_cap():
+    a, _, _ = _pool()
+    with _Watch():
+        with proxy_health._lock:
+            proxy_health._state[a] = {"down": True, "bad_reason": "down", "rechecks_failed": 1}
+        proxy_health.note_moves(["1"])
+        proxy_health.note_moves(["1"])
+        p, kept = proxy_health.assign_pool("1", random.Random(1))
+        assert not kept and p["label"] != a
+
+
+def case_offline_creators_do_not_count_as_stranded_or_stamp_moves():
+    import account_health
+
+    a, _, _ = _pool()
+    _flapping_due(a)
+    before = account_health._writes_off
+    account_health._writes_off = frozenset({"1", "4"})
+    try:
+        with _Events(), _Watch():
+            proxy_health.note_moves(["1"])
+            proxy_health._failover(a)
+            assert "4" not in proxy_health._moves
+    finally:
+        account_health._writes_off = before
 
 
 if __name__ == "__main__":

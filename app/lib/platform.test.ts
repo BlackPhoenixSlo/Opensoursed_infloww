@@ -17,9 +17,9 @@ describe("can", () => {
     expect(can(p, cap)).toBe(want);
   });
 
-  it("lists 19 Capabilities, OnlyFans lacking none and Fansly all but mass_history", () => {
-    expect(CAPABILITIES).toHaveLength(19);
-    expect(PLATFORMS.map((p) => [p.key, p.lacks.length])).toEqual([["onlyfans", 0], ["fansly", 18]]);
+  it("lists 20 Capabilities, OnlyFans lacking none and Fansly all but mass_history", () => {
+    expect(CAPABILITIES).toHaveLength(20);
+    expect(PLATFORMS.map((p) => [p.key, p.lacks.length])).toEqual([["onlyfans", 0], ["fansly", 19]]);
   });
 });
 

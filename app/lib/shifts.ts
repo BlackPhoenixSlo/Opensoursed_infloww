@@ -7,6 +7,7 @@ import { useCallback, useState } from "react";
 import { pushNotice } from "@/lib/notices";
 import { relay, RelayError } from "@/lib/relay";
 import { errText } from "@/lib/errText";
+import { addRecordSales, addTimesheetSales, cellShiftSales, type ShiftEventWire } from "@/lib/shiftCellSales";
 import {
   clockAction, clockRecordsPath, shiftWeekPath, timesheetPath,
   type ShiftWeekFilter, type TimesheetGroup,
@@ -72,7 +73,11 @@ export function useTimesheet(from: Date, to: Date, group: TimesheetGroup, enable
   const path = timesheetPath(from, to, group);
   return useQuery<{ rows: TimesheetRow[] }>({
     queryKey: ["shifts", "timesheet", path],
-    queryFn: () => relay.get<{ rows: TimesheetRow[] }>(path),
+    queryFn: async () => {
+      const res = await relay.get<{ rows: TimesheetRow[]; events?: ShiftEventWire[] }>(path);
+      const shares = await cellShiftSales(res.events ?? [], { from, to });
+      return { rows: addTimesheetSales(res.rows, shares, group) };
+    },
     enabled,
     staleTime: 30_000,
     // eslint-disable-next-line local/no-fixed-polling -- open-shift worked minutes grow with time, not on an event
@@ -365,7 +370,10 @@ export function useShiftRecords(from: Date, to: Date, enabled: boolean) {
   const path = `/admin/shifts/records?${new URLSearchParams({ from: from.toISOString(), to: to.toISOString() })}`;
   return useQuery<{ records: ShiftRecord[] }>({
     queryKey: ["shifts", "records", path],
-    queryFn: () => relay.get<{ records: ShiftRecord[] }>(path),
+    queryFn: async () => {
+      const res = await relay.get<{ records: ShiftRecord[] }>(path);
+      return { records: addRecordSales(res.records, await cellShiftSales(res.records)) };
+    },
     enabled,
     staleTime: 30_000,
     refetchOnWindowFocus: false,

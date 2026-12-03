@@ -17,6 +17,7 @@ from auth import assert_account_owned, get_request_user
 from chatters import get_request_chatter
 from automations._common import (
     DEFAULT_MODEL, MODEL_PURPOSES, PURPOSE_DEFAULT_MODELS, purpose_default)
+from automations.names import fan_address
 from automations._persona import (MODEL_NOTES_TEMPLATE, PERSONA_FACT_FIELDS,
                                   PERSONA_FACTS_OPERATOR_ONLY)
 from brain_defaults import brain_defaults
@@ -203,6 +204,7 @@ async def get_account_config(account_id: str = Query(...)) -> dict[str, Any]:
         "languages": list(LANGUAGES),
         "persona_fact_fields": canon[cfg["voice"]],
         "persona_fact_fields_by_voice": canon,
+        "fan_address": fan_address(cfg),
         "fan_address_default": blocks(cfg["voice"]).fan_address,
         "model_notes_template": MODEL_NOTES_TEMPLATE,
         "audience": audience,
@@ -290,16 +292,19 @@ async def put_account_config(body: _ConfigBody = Body(...)) -> dict[str, Any]:
     head, err = rules.clean_head(cfg, allowed)
     if err is not None:
         raise err
+    async with get_session() as s:
+        stored = (await s.execute(select(AccountAiConfig.daily_cost_cap_cents,
+                                         AccountAiConfig.default_fan_name).where(
+            AccountAiConfig.account_id == body.account_id))).one_or_none()
+    stored_cap, stored_name = stored if stored is not None else (None, None)
+    rules.default_fan_name_put(cfg, stored_name)
     # Checks above run first: the audience branch reads (and may create) the mirror list row, so a refused body touches nothing.
     aud = await _audience_put_branches(cfg, body.account_id)
-    async with get_session() as s:
-        stored_cap = await s.scalar(select(AccountAiConfig.daily_cost_cap_cents).where(
-            AccountAiConfig.account_id == body.account_id))
     # A Chatter may save the brain but never move the owner's daily AI spend cap.
     cap_locked = get_request_user() is None and get_request_chatter() is not None
     vals, err = rules.clean_config_put(
         cfg, rules.PutContext(body.account_id, allowed, datetime.utcnow(), head, aud,
-                              stored_cap, cap_locked))
+                              stored_cap, cap_locked, stored_name))
     if err is not None:
         raise err
     # An account is never on its own tagged-friend list: tagging itself is NULL (asks OF, so only after every check passed).
