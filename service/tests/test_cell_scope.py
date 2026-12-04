@@ -189,14 +189,20 @@ def case_regenerate_keeps_decided_fields():
     doc = json.loads(json.dumps(_DOC))
     doc["routes"]["GET /livez"] |= {"scope": "public", "why": "owner: Front door answers it"}
     handoff = "POST /api/cell/reservations/handoff"
+    shift_sales = "POST /admin/stats/shift-sales"
     doc["routes"][handoff]["why"] = "owner: Control-only reservation handoff"
+    doc["routes"][shift_sales]["why"] = "owner: use last-good Cell sales"
+    doc["tables"]["creator_links"]["why"] = "owner: preserve per-DB counters"
     out = _copy(doc)
     rc, log = _run("--out", str(out))
     assert rc == 0, log[-2000:]
-    routes = json.loads(out.read_text())["routes"]
+    regenerated = json.loads(out.read_text())
+    routes = regenerated["routes"]
     assert routes["GET /livez"]["why"] == "owner: Front door answers it"
     assert routes[handoff]["why"] == doc["routes"][handoff]["why"]
     assert routes[handoff]["auth"] == "bearer"
+    assert routes[shift_sales]["why"] == doc["routes"][shift_sales]["why"]
+    assert regenerated["tables"]["creator_links"]["why"] == doc["tables"]["creator_links"]["why"]
 
 
 def case_only_cell_mode_reads_cell_scope():

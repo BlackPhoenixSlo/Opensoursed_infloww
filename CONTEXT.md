@@ -103,7 +103,7 @@ _Avoid_: fan list (collides with Fan List), smart list (Infloww's Growth feature
 - **Edge marker** (the unread or owe dot; not a Row badge): `app/components/chat/FanRow.tsx`
 - **Fan List header**: `app/components/chat/FanListHeader.tsx`
 - **Fan List buttons** (Online Fans, Notifications; not Window header buttons): `app/components/chat/FanListButtons.tsx`
-- **Notifications panel** (ours; Infloww has none): `app/components/chat/FanListButtons.tsx`
+- **Notifications panel** (Infloww's pills Subscriptions/Tips/Purchases/OnlyFans and rows with a quick reply line): `app/components/chat/FanListButtons.tsx`, `app/components/NotificationProRow.tsx`
 - **Notifications badge** (Infloww's plain unread count): `docs/messages-pro-parity.md`
 - **Split Inbox**, **Split Inbox group** (avoid: lanes): ADR-0004, bound per chatter by ADR-0052
 

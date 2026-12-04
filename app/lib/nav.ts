@@ -90,6 +90,7 @@ import type { FanId } from "@/lib/fanId";
 import type { Platform } from "@/lib/platform";
 import { BRAND_NAME } from "@/lib/brand";
 import { NAV_LINK_SLOTS, POPOUT_MODE_ROUTES } from "@/lib/chatSlots";
+import { inNativeShell } from "@/lib/nativeShell";
 
 export interface NavLink {
   label: string;
@@ -475,28 +476,48 @@ export function isPopoutRoute(pathname: string): boolean {
   return allNavLinks().some((l) => l.popout && (pathname === l.href || pathname.startsWith(`${l.href}/`)));
 }
 
+export function rendersAlone(pathname: string, native: boolean): boolean {
+  return !native && isPopoutRoute(pathname);
+}
+
 export function hasCreatorColumn(pathname: string): boolean {
   return pathname === "/of-manager" || pathname.startsWith("/of-manager/");
 }
 
 export const POPOUT_WINDOW = "messages-pro";
 export const POPOUT_FEATURES = "popup,width=1470,height=915";
+const POPOUT_RAISE_MS = 300;
 
 // Same-origin so the opener keeps the handle (no noopener); the desktop app refuses a new blank window, so with none open the window opens on href itself
 export function openPopout(href: string): void {
   const w = window.open("", POPOUT_WINDOW, POPOUT_FEATURES);
-  if (!w) {
+  let showing: string | null = null;
+  let query = "";
+  try {
+    if (w) {
+      showing = w.location.pathname;
+      query = w.location.search;
+    }
+  } catch {}
+  if (!w || showing === null) {
     window.open(href, POPOUT_WINDOW, POPOUT_FEATURES);
     return;
   }
-  const showing = w.location.pathname;
-  const elsewhere = href === "/messages-pro" ? POPOUT_MODE_ROUTES.has(showing) : `${showing}${w.location.search}` !== href;
-  if (!isPopoutRoute(showing) || elsewhere) w.location.href = href;
+  const elsewhere = href === "/messages-pro" ? POPOUT_MODE_ROUTES.has(showing) : `${showing}${query}` !== href;
+  const wasOpen = isPopoutRoute(showing);
+  if (!wasOpen || elsewhere) w.location.href = href;
   w.focus();
+  if (wasOpen) window.setTimeout(() => {
+    try {
+      if (!w.closed && w.document.hasFocus()) return;
+    } catch {}
+    if (window.fasttShell?.isDesktop === true) window.open(elsewhere ? href : `${showing}${query}`, "_blank");
+    else window.open(href, "_blank", POPOUT_FEATURES);
+  }, POPOUT_RAISE_MS);
 }
 
 export function onPopoutClick(e: MouseEvent, href: string): void {
-  if (e.defaultPrevented || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+  if (inNativeShell() || e.defaultPrevented || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
   e.preventDefault();
   openPopout(href);
 }

@@ -527,8 +527,7 @@ async def sse_stream(
             return
         notice = deploy_notice.frame()
         yield ew.CONNECTED if notice is None else ew.CONNECTED + ew.sse_frame(notice)
-        if fresh_on:
-            yield _ping(sub, shared_refresher)
+        yield _ping(sub, shared_refresher) if fresh_on else ew.ping(time.time())
         for e in replay:
             if expired():
                 return

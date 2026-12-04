@@ -22,6 +22,8 @@ export type CreatorTabsStore = {
   reorder: (ids: string[]) => void;
   sort: CreatorSort;
   setSort: (sort: CreatorSort) => void;
+  twoRows: boolean;
+  setTwoRows: (on: boolean) => void;
 };
 
 export type CreatorSort = "custom" | "unread" | "az" | "za";
@@ -37,9 +39,19 @@ export function sortTabs(open: AccountMeta[], sort: CreatorSort, unreadOf: (id: 
   return out;
 }
 
+export const STREAM_REOPEN_GRACE_MS = 5_000;
+
 function useRelayReachable(): boolean {
   const [up, setUp] = useState(true);
-  useEffect(() => eventBus.onStateChange(setUp), []);
+  useEffect(() => {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const off = eventBus.onStateChange((next) => {
+      clearTimeout(timer);
+      if (next) setUp(true);
+      else timer = setTimeout(() => setUp(false), STREAM_REOPEN_GRACE_MS);
+    });
+    return () => { clearTimeout(timer); off(); };
+  }, []);
   return up;
 }
 
@@ -60,12 +72,14 @@ export function useShownCreatorTabs(store: CreatorTabsStore): {
   return { open: shown, circles, ambers, missing, known: ready && (sort !== "unread" || settled) };
 }
 
-type SavedTabs = { order: string[]; closed: string[]; sort?: CreatorSort };
+type SavedTabs = { order: string[]; closed: string[]; sort?: CreatorSort; oneRow?: true };
 
 const KEY_PREFIX = "chatterly:creator-tabs:v1:";
 const EVENT = "chatterly-creator-tabs-change";
 const DEFAULT_TABS: SavedTabs = { order: [], closed: [] };
 const subscribe = subscribeToStorage(EVENT);
+
+const rowsOf = (saved: SavedTabs): Pick<SavedTabs, "oneRow"> => (saved.oneRow ? { oneRow: true } : {});
 
 function isIdList(v: unknown): v is string[] {
   return Array.isArray(v) && v.every((id) => typeof id === "string");
@@ -73,8 +87,9 @@ function isIdList(v: unknown): v is string[] {
 
 function isSavedTabs(v: unknown): v is SavedTabs {
   if (typeof v !== "object" || v === null) return false;
-  const { order, closed, sort } = v as Record<string, unknown>;
-  return isIdList(order) && isIdList(closed) && (sort === undefined || SORTS.includes(sort as CreatorSort));
+  const { order, closed, sort, oneRow } = v as Record<string, unknown>;
+  return isIdList(order) && isIdList(closed) && (sort === undefined || SORTS.includes(sort as CreatorSort))
+    && (oneRow === undefined || oneRow === true);
 }
 
 function parseSavedTabs(raw: string | null): SavedTabs {
@@ -132,12 +147,19 @@ export function useCreatorTabs(): CreatorTabsStore {
     update((prev) => {
       const full = [...new Set([...prev.order, ...creators.map((a) => a.id)])];
       let next = 0;
-      return { order: full.map((id) => (moved.has(id) ? ids[next++] : id)), closed: prev.closed };
+      return { ...rowsOf(prev), order: full.map((id) => (moved.has(id) ? ids[next++] : id)), closed: prev.closed };
     });
   }, [update, creators]);
 
   const setSort = useCallback((sort: CreatorSort) => {
-    update(({ order, closed }) => (sort === "custom" ? { order, closed } : { order, closed, sort }));
+    update((prev) => {
+      const { order, closed } = prev;
+      return sort === "custom" ? { ...rowsOf(prev), order, closed } : { ...rowsOf(prev), order, closed, sort };
+    });
+  }, [update]);
+
+  const setTwoRows = useCallback((on: boolean) => {
+    update(({ oneRow: _dropped, ...rest }) => (on ? rest : { ...rest, oneRow: true }));
   }, [update]);
 
   const { open, closed } = useMemo(() => {
@@ -149,5 +171,8 @@ export function useCreatorTabs(): CreatorTabsStore {
       closed: ordered.filter((a) => closedIds.has(a.id)),
     };
   }, [storageKey, creators, saved]);
-  return { open, closed, ready, close, reopen, reorder, sort: saved.sort ?? "custom", setSort };
+  return {
+    open, closed, ready, close, reopen, reorder, sort: saved.sort ?? "custom", setSort,
+    twoRows: saved.oneRow !== true, setTwoRows,
+  };
 }

@@ -20,6 +20,7 @@ import { clearInline, takeInline } from "@/lib/inlineBoot";
 import { forgetScreenBundles } from "@/lib/screenBundle";
 import { forgetCreatorColsQueue } from "@/lib/creatorColsQueue";
 import { forgetAll as forgetStatsLastGood } from "@/lib/ofMirrorStatsLastGood";
+import { forgetShiftCellSales } from "@/lib/shiftCellSales";
 import { isResolvedInboxGroupKey } from "@/lib/inboxGroupPicks";
 import { keptStorage } from "@/lib/chatSlots";
 import { forgetScope } from "@/lib/screenEntry";
@@ -84,6 +85,7 @@ export function clearIdentityMemory(): void {
   clearRefusedOffers();
   stopBulkUnsends();
   forgetStatsLastGood();
+  forgetShiftCellSales();
   forgetCreatorColsQueue();
 }
 

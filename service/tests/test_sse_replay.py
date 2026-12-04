@@ -44,7 +44,12 @@ def _parse(raw: bytes) -> dict:
 
 
 async def _frames(gen, n: int) -> list[dict]:
-    return [_parse(await asyncio.wait_for(gen.__anext__(), 3)) for _ in range(n)]
+    out: list[dict] = []
+    while len(out) < n:
+        raw = await asyncio.wait_for(gen.__anext__(), 3)
+        if not raw.startswith(b": ping"):
+            out.append(_parse(raw))
+    return out
 
 
 def _stream(last: str | None = None, *, accounts=SEEN, scope="all"):
@@ -267,8 +272,7 @@ async def case_events_route_scopes_to_the_session():
             assert e.status_code == 403, e.status_code
         resp = await server.sse_events(_Req(), scope="all", last_event_id=None)
         gen = resp.body_iterator
-        await gen.__anext__()
-        await gen.__anext__()
+        await _frames(gen, 2)
         events.publish_state("session_dead", account_id=B, dead=True, reason="wrong_user")
         events.publish_state("session_dead", account_id=A, dead=True, reason="wrong_user")
         (f,) = await _frames(gen, 1)
@@ -471,8 +475,7 @@ async def case_revoking_a_sign_ins_sessions_ends_its_streams_only():
     tok = chatters._request_chatter.set(ident)
     try:
         gen = (await server.sse_events(_Req(), scope="all", last_event_id=None)).body_iterator
-        await gen.__anext__()
-        await gen.__anext__()
+        await _frames(gen, 2)
     finally:
         chatters._request_chatter.reset(tok)
     other = await events.subscribe("all", accounts=SEEN, agencies=frozenset(

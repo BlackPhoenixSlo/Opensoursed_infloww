@@ -19,8 +19,10 @@ import {
   isDivider,
   isGroup,
   isPlatformPage,
+  onPopoutClick,
   openPopout,
   platformOfPath,
+  rendersAlone,
   sessionGrantedPages,
   sidebarFor,
   sidebarHref,
@@ -515,12 +517,52 @@ describe("platform nav map (Infloww's fanslyMenu, index.9f50f370.js @10699639)",
 });
 
 describe("openPopout", () => {
-  function popoutOn(path: string) {
+  function popoutOn(path: string, raised = true) {
     const [pathname, search = ""] = path.split("?");
-    const win = { location: { pathname, search: search && `?${search}`, href: path }, focus: vi.fn() };
+    const win = {
+      location: { pathname, search: search && `?${search}`, href: path },
+      focus: vi.fn(),
+      closed: false,
+      document: { hasFocus: () => raised },
+    };
     const open = vi.spyOn(window, "open").mockReturnValue(win as unknown as Window);
-    return { win, done: () => open.mockRestore() };
+    return { win, open, done: () => open.mockRestore() };
   }
+
+  it.each([
+    [true, 0],
+    [false, 1],
+  ])("an open Messages Pro window that came forward=%s: %s more windows", (raised, extra) => {
+    vi.useFakeTimers();
+    const { open, done } = popoutOn("/messages-pro", raised);
+    openPopout("/messages-pro");
+    vi.runAllTimers();
+    expect(open.mock.calls.filter(([, target]) => target === "_blank")).toEqual(
+      extra ? [["/messages-pro", "_blank", "popup,width=1470,height=915"]] : [],
+    );
+    done();
+    vi.useRealTimers();
+  });
+
+  it("the desktop app hands a buried Messages Pro window its own page as a tab, so the app raises it", () => {
+    vi.useFakeTimers();
+    window.fasttShell = { isDesktop: true } as typeof window.fasttShell;
+    const { open, done } = popoutOn("/messages-pro/acc1/123?x=1", false);
+    openPopout("/messages-pro");
+    vi.runAllTimers();
+    expect(open.mock.calls.at(-1)).toEqual(["/messages-pro/acc1/123?x=1", "_blank"]);
+    done();
+    delete window.fasttShell;
+    vi.useRealTimers();
+  });
+
+  it("a window whose page it may not read is sent to the link", () => {
+    const win = { get location(): never { throw new Error("cross-origin"); }, focus: vi.fn() };
+    const open = vi.spyOn(window, "open").mockReturnValue(win as unknown as Window);
+    openPopout("/messages-pro");
+    expect(open.mock.calls[1]).toEqual(["/messages-pro", "messages-pro", "popup,width=1470,height=915"]);
+    open.mockRestore();
+  });
 
   it("Messages Pro leaves a window on the inbox or a Deep link where it is, and focuses it", () => {
     for (const path of ["/messages-pro", "/messages-pro/acc1/123"]) {
@@ -552,6 +594,33 @@ describe("openPopout", () => {
       ["/messages-pro/acc1/123", "messages-pro", "popup,width=1470,height=915"],
     ]);
     open.mockRestore();
+  });
+});
+
+describe("Messages Pro in the phone apps: a page in the app, never a window", () => {
+  it.each([
+    ["/messages-pro", false, true],
+    ["/messages-pro/acc1/123", false, true],
+    ["/messages-pro", true, false],
+    ["/messages-pro/acc1/123", true, false],
+    ["/notifications", false, false],
+    ["/notifications", true, false],
+  ])("rendersAlone(%s, native=%s) = %s", (path, native, want) => {
+    expect(rendersAlone(path, native)).toBe(want);
+  });
+
+  it.each([
+    [false, true, 1],
+    [true, false, 0],
+  ])("onPopoutClick with native=%s: default prevented %s, windows opened %s", (native, prevented, opens) => {
+    if (native) window.Capacitor = { isNativePlatform: () => true, getPlatform: () => "ios", Plugins: {} };
+    const open = vi.spyOn(window, "open").mockReturnValue(null);
+    const e = { defaultPrevented: false, button: 0, preventDefault: vi.fn() } as unknown as Parameters<typeof onPopoutClick>[0];
+    onPopoutClick(e, "/messages-pro");
+    expect((e.preventDefault as ReturnType<typeof vi.fn>).mock.calls.length > 0).toBe(prevented);
+    expect(open.mock.calls.filter(([url]) => url === "/messages-pro")).toHaveLength(opens);
+    open.mockRestore();
+    delete window.Capacitor;
   });
 });
 

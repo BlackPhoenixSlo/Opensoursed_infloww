@@ -8,6 +8,10 @@ export interface CellPartial {
   failedCells?: string[];
 }
 
+export function partialCellsLabel(cells: string[]): string {
+  return `Partial data · ${cells.join(", ")} unavailable`;
+}
+
 type CellOptions = RelayContext & { exclude?: boolean };
 
 export function acrossCells<T>(path: string, merge: (parts: T[]) => T,

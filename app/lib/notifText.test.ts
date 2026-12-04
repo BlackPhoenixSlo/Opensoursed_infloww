@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { MONEY_ROWS_CAP, MONEY_TYPES, fmtTime, isMoney, labelFor, moneyListKey, notifPath, parseList, renderText, stickerFor } from "@/lib/notifText";
+import { MONEY_ROWS_CAP, MONEY_TYPES, fmtNotifDate, fmtTime, isMoney, labelFor, moneyListKey, notifPath, notifTextParts, parseList, renderText, stickerFor } from "@/lib/notifText";
 
 describe("renderText", () => {
   const html = 'Hi <a href="x">{NAME}</a><b>sent</b>  you   a <i>$5</i> tip';
@@ -40,6 +40,34 @@ describe("fmtTime", () => {
     vi.setSystemTime(now);
     const iso = "2026-09-01T12:00:00Z";
     expect(fmtTime(iso)).toBe(new Date(iso).toLocaleDateString([], { month: "short", day: "numeric" }));
+  });
+});
+
+describe("fmtNotifDate", () => {
+  const local = (...p: [number, number, number, number, number]) => new Date(...p).toISOString();
+  it.each([
+    [undefined, ""],
+    ["not a date", ""],
+    [local(2026, 11, 3, 23, 56), "Dec. 3, 2026 at 11:56 PM"],
+    [local(2026, 0, 15, 0, 5), "Jan. 15, 2026 at 12:05 AM"],
+    [local(2025, 6, 4, 12, 0), "Jul. 4, 2025 at 12:00 PM"],
+  ])("%s → %j", (iso, want) => {
+    expect(fmtNotifDate(iso)).toBe(want);
+  });
+});
+
+describe("notifTextParts", () => {
+  it.each<[string, string, Record<string, string> | undefined, { text: string; link: boolean }[]]>([
+    ["plain", "subscribed to your profile", undefined, [{ text: "subscribed to your profile", link: false }]],
+    ["an anchor becomes a link part, its href dropped",
+      'has purchased your <a href="/my/chats/chat/1">message</a> for $7.00!', undefined,
+      [{ text: "has purchased your ", link: false }, { text: "message", link: true }, { text: " for $7.00!", link: false }]],
+    ["other tags are stripped, spaces collapsed", "  sent <b>you</b>\n a tip  ", undefined, [{ text: "sent you a tip", link: false }]],
+    ["replace pairs apply first", "tipped {AMOUNT}", { "{AMOUNT}": "$5" }, [{ text: "tipped $5", link: false }]],
+    ["an empty anchor leaves no part", 'hi <a href="x"></a>', undefined, [{ text: "hi", link: false }]],
+    ["nothing", "", undefined, []],
+  ])("%s", (_n, raw, pairs, want) => {
+    expect(notifTextParts(raw, pairs)).toEqual(want);
   });
 });
 

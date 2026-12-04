@@ -683,7 +683,8 @@ def _blocked(path: str) -> bool:
 
 
 def _app_paths() -> list[str]:
-    return sorted({route.path for route in server.app.routes})
+    from stats_employees import shift_sales_router
+    return sorted({route.path for route in [*server.app.routes, *shift_sales_router.routes]})
 
 
 def case_every_route_is_mapped_owner_only_or_unmapped():
@@ -2372,7 +2373,7 @@ def case_events_strip_reply_text_for_creators_whose_chats_the_role_does_not_gran
                 gen = (await server.sse_events(_Req(), scope="all", last_event_id=None)).body_iterator
             finally:
                 chatters._request_chatter.reset(tok)
-            await gen.__anext__(), await gen.__anext__()
+            await gen.__anext__(), await gen.__anext__(), await gen.__anext__()
             for aid in sorted(who.account_ids):
                 events.publish({"chat_responded": {"fan_id": 1, "by": "", "at": 1,
                                                    "message": {"id": 2, "text": "t", "price": 9.0}},

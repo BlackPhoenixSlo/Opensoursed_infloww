@@ -93,6 +93,9 @@ describe("leaveTarget", () => {
     ["javascript:", "javascript:alert(1)", OLD, null],
     ["credentials", "https://u:p@other.example/", OLD, null],
     ["unparseable here", "https://other.example/", "not a url", null],
+    ["target redirected to its own subdomain", "https://other.example/", "https://app.other.example/login", null],
+    ["subdomain, other port", "https://other.example:8443/", "https://app.other.example/", "https://other.example:8443/"],
+    ["lookalike host is not a subdomain", "https://other.example/", "https://evilother.example/", "https://other.example/"],
   ])("%s", (_l, raw, here, want) => {
     expect(leaveTarget(raw, here)).toBe(want);
   });

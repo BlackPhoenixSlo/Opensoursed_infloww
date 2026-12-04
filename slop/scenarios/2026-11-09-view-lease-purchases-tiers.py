@@ -22,8 +22,9 @@ rail alone):
            its saved scope (localStorage `chatterly:scope`) one unleased Creator of the first proxy: its heartbeat's
            `opened: true` post carries it `selected` (its Select refresh; the warm skips its feed and starts that proxy
            one GAP late) and warms every Creator's read set (lib/view_lease_rail_scope.py), WARM_SENDS sends go out
-           meanwhile; settled, the pass-through routes read it all back (httpx, as a tab); then, the scope back to
-           All, Messages Pro (a second document load inside APP_OPEN_WARM_REUSE_S: `reused`, no read); then two
+           meanwhile, each to a chat OF's list holds (`chats[uid]`, this leg: a reply to a chat the Relay's held
+           window lacks drops it); settled, the pass-through routes read it all back (httpx, as a tab); then, the scope
+           back to All, Messages Pro (a second document load inside APP_OPEN_WARM_REUSE_S: `reused`, no read); then two
            Creator-tab clicks (an OWNER and a CHATTER Creator, both leased in tiers anyway), each a selection post.
            Its strip's tabs, warmed within REUSE_S, get no lease-gain read (ticket 20); a selection post on a tab
            leased at the click joins no read in flight (`read_joined` false), one its scroll brought on screen may.
@@ -260,6 +261,29 @@ def _delta(a: dict | None, b: dict | None) -> dict | None:
     return {k: n - a.get(k, 0) for k, n in b.items() if n - a.get(k, 0)}
 
 
+def _seed_reply_chats(fake, w, targets: list[str]) -> dict[str, list[dict] | None]:
+    prior: dict[str, list[dict] | None] = {}
+    with fake.lock:
+        for i, aid in enumerate(targets):
+            f = w.data["fans"][aid][3]
+            prior[aid] = list(fake.chats[aid]) if aid in fake.chats else None
+            fake.chats.setdefault(aid, []).append({
+                "withUser": {"id": f["id"], "name": f["name"], "username": f["username"], "_view": "s"},
+                "unreadMessagesCount": 0, "isMutedNotifications": False,
+                "lastMessage": {"id": 7_200_000 + i, "text": "hey", "fromUser": {"id": int(aid)}, "isFree": True,
+                                "price": 0, "createdAt": "2026-11-01T10:00:00+00:00"}})
+    return prior
+
+
+def _unseed_reply_chats(fake, prior: dict[str, list[dict] | None]) -> None:
+    with fake.lock:
+        for aid, rows in prior.items():
+            if rows is None:
+                fake.chats.pop(aid, None)
+            else:
+                fake.chats[aid] = rows
+
+
 async def _warm(ctx, creators: list[str], wires: ExitStack) -> dict | None:
     """The App-open warm, from the browser (phase-01 1a): a non-Messages-Pro page opened first warms every Creator
     once (WARM_ONCE), per proxy GAP apart, leased first, proxies in parallel (WARM_STAGGER); a second open inside
@@ -303,9 +327,10 @@ async def _warm(ctx, creators: list[str], wires: ExitStack) -> dict | None:
     await asyncio.sleep(FAST_S + 1.0)
 
     sends: list[dict] = []
+    targets = roles["owner"] + roles["idle"]
+    seeded = _seed_reply_chats(fake, w, targets)
 
     async def send_during() -> None:
-        targets = roles["owner"] + roles["idle"]
         for i in range(WARM_SENDS):
             aid = targets[i % len(targets)]
             fan = w.data["fans"][aid][3]["id"]
@@ -388,6 +413,7 @@ async def _warm(ctx, creators: list[str], wires: ExitStack) -> dict | None:
             await asyncio.wait(reads, timeout=10)
     stop.set()
     await lt
+    _unseed_reply_chats(fake, seeded)
     (await ctx.owner.post("/admin/view-lease", json={"tab": "o-warm", "account_ids": [], "selected": None,
                                                      "opened": False})).raise_for_status()
 

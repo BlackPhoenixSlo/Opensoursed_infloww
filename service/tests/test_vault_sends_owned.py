@@ -13,7 +13,7 @@ from sqlalchemy import func, select  # noqa: E402
 
 import accounts as account_registry  # noqa: E402
 from db.engine import get_session  # noqa: E402
-from db.models import Account, User, UserAccount, VaultSend  # noqa: E402
+from db.models import Account, User, UserAccount, VaultSend, WallScanState  # noqa: E402
 
 _harness.make_client()
 import server  # noqa: E402
@@ -195,4 +195,47 @@ def case_an_of_or_network_failure_is_a_502_or_the_stored_wall_never_a_500() -> N
     assert r.json()["fully_backfilled"] is True, r.json()
 
 
-_harness.run()
+def case_incomplete_refresh_retries_the_gap() -> None:
+    from curl_cffi import requests as curl_requests
+
+    class PagedWall(_WallClient):
+        abort = True
+        cursors = []
+
+        def user_posts(self, uid, *, before_publish_time, **_kw):
+            self.cursors.append(before_publish_time)
+            if before_publish_time is None:
+                day, mid, more = 3, 5003, True
+            elif self.abort:
+                raise curl_requests.exceptions.ConnectionError("second page failed")
+            else:
+                day, mid, more = 2, 5002, False
+            return {"list": [{"id": mid, "postedAt": f"2026-11-0{day}T10:00:00Z", "media": [{"id": mid}]}],
+                    "hasMore": more, "tailMarker": "second-page"}
+
+    async def watermark():
+        async with get_session() as s:
+            state = await s.get(WallScanState, ACC_A)
+            return state.newest_post_published_at, state.last_scan_at, state.scanned_posts_total
+
+    c = _login("owner_a")
+    assert _wall(c, _WallClient("12345")).status_code == 200
+    before = asyncio.run(watermark())
+    fake = PagedWall("12345")
+    orig = server._load_client
+    server._load_client = lambda _aid: fake
+    try:
+        r = c.get("/admin/vault/wall-media", params={"account_id": ACC_A})
+        assert r.status_code == 200 and r.json()["incomplete"], r.text
+        assert asyncio.run(watermark()) == before
+        assert r.json()["last_scan_at"] == before[1].isoformat() + "Z"
+        fake.abort = False
+        r = c.get("/admin/vault/wall-media", params={"account_id": ACC_A})
+        assert r.status_code == 200 and 5002 in r.json()["media_ids"], r.text
+        assert fake.cursors == [None, "second-page", None, "second-page"]
+    finally:
+        server._load_client = orig
+
+
+if __name__ == "__main__":
+    _harness.run()

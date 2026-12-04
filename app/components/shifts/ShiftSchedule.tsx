@@ -1,6 +1,7 @@
 "use client";
 
 
+import { PartialCells } from "@/components/ui/PartialCells";
 import { useState } from "react";
 import { usePathname, useRouter } from "next/navigation";
 import { useQueryClient } from "@tanstack/react-query";
@@ -15,6 +16,7 @@ import { useRoster } from "@/hooks/useRoster";
 import { useTabParam } from "@/hooks/useTabParam";
 import { useAgencyTimeZone, useWeekStart } from "@/lib/appliedSettings";
 import { cellMode } from "@/lib/cellFlag";
+import { partialCellsLabel } from "@/lib/cellStats";
 import { PAY_SCOPE } from "@/lib/payFreshness";
 import { downloadCsv } from "@/lib/csv";
 import { fmtPrice } from "@/lib/format";
@@ -173,6 +175,7 @@ function WeekCalendar({ tz }: { tz: string }) {
 
   const historyRows = sheet.data?.rows ?? [];
   const recordRows = records.data?.records ?? [];
+  const failedCells = (byShift ? records.data : sheet.data)?.cellSales.failedCells;
   const recordNames: RecordNames = {
     employee: (id) => roster.rows.find((e) => e.id === id)?.display_name ?? (id == null ? "—" : `Employee #${id}`),
     creator: (id) => id == null ? "All creators" : accountById.get(id)?.nickname || id,
@@ -189,7 +192,7 @@ function WeekCalendar({ tz }: { tz: string }) {
           ? [recordHeads(tz), ...recordRows.map((r) => recordCells(r, tz, recordNames, fmtPrice))]
           : [historyHeads(group), ...historyRows.map((r) => historyCells(r, fmtPrice))];
         downloadCsv(`shift-${byShift ? "records" : "history"}-${days[0].date}.csv`,
-          cellMode() ? rows.map((row, i) => [...row, i === 0 ? "Sales scope" : PAY_SCOPE]) : rows);
+          cellMode() ? rows.map((row, i) => [...row, i === 0 ? "Sales scope" : failedCells?.length ? partialCellsLabel(failedCells) : PAY_SCOPE]) : rows);
       }}>
       Export
     </IfButton>
@@ -254,7 +257,7 @@ function WeekCalendar({ tz }: { tz: string }) {
         <div className="px-6 py-[15px]">
           <div className="flex flex-wrap items-center">{weekField}</div>
           <section aria-label="Shift history" className="space-y-4">
-            <PayFreshness />
+            {failedCells?.length ? <PartialCells cells={failedCells} /> : <PayFreshness />}
             <IfSegmented
               aria-label="Group by"
               value={byShift ? "shift" : group}

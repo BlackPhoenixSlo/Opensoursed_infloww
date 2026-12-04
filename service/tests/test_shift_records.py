@@ -7,13 +7,14 @@ import asyncio  # noqa: E402
 import json  # noqa: E402
 from datetime import datetime  # noqa: E402
 
-from sqlalchemy import select  # noqa: E402
+from sqlalchemy import delete, select  # noqa: E402
+from sqlalchemy.orm import make_transient  # noqa: E402
 
 import _agency_fixtures as fx  # noqa: E402
 import accounts as account_registry  # noqa: E402
 from _clock_fixtures import IDS, employee as _employee, event as _event, utc_now  # noqa: E402
 from db.engine import get_session  # noqa: E402
-from db.models import Account, Action, ClockEvent, Message, Transaction, UserAccount  # noqa: E402
+from db.models import Account, Action, ClockEvent, Message, SettingsVersion, Transaction, UserAccount  # noqa: E402
 
 DAY = "2026-05-04"
 RANGE = f"from={DAY}T00:00:00Z&to=2026-05-05T00:00:00Z"
@@ -105,11 +106,23 @@ def case_another_agencys_records_never_appear_and_a_chatter_is_refused():
     _records(ANON, status=401)
 
 
+def case_single_box_has_no_shift_sales_route():
+    assert OWNER_A.post("/admin/stats/shift-sales", json={"events": []}).status_code == 404
+
+
 def _shares(client=OWNER_A, body: dict | None = None, status: int = 200):
     if body is None:
         body = {"events": [{k: r[k] for k in ("clock_event_id", "employee_id", "account_id", "in_utc", "out_utc")}
                            for r in _records() if r["clock_event_id"] in (EV1, EV2)]}
-    r = client.post("/admin/stats/shift-sales", json=body)
+    from stats_employees import shift_sales_router
+
+    routes = client.app.router.routes
+    before = len(routes)
+    client.app.include_router(shift_sales_router)
+    try:
+        r = client.post("/admin/stats/shift-sales", json=body)
+    finally:
+        del routes[before:]
     assert r.status_code == status, f"{body}: {r.status_code} {r.text}"
     return sorted((x["clock_event_id"], x["employee_id"], x["account_id"], x["cents"], x["sales"])
                   for x in r.json()["shares"]) if status == 200 else None
@@ -124,6 +137,58 @@ def case_a_cell_answers_shift_sales_for_posted_events_inside_the_range():
     _shares(body={"events": "x"}, status=422)
     _shares(body={"events": [{"clock_event_id": "x", "employee_id": E1, "in_utc": DAY}]}, status=422)
     _shares(CHATTER_A, body=evs, status=403)
+
+
+def case_a_cell_credits_shift_sales_without_local_clock_events():
+    events = [{"clock_event_id": EV1, "employee_id": E1, "account_id": C,
+               "in_utc": f"{DAY}T09:00:00Z", "out_utc": f"{DAY}T10:00:00Z"}]
+
+    async def posted_only():
+        async with get_session() as s:
+            saved = (await s.scalars(select(ClockEvent))).all()
+
+            for event in saved:
+                make_transient(event)
+            await s.execute(delete(ClockEvent))
+            settings = SettingsVersion(user_id=IDS["agency_a_owner"], tab="time-tracking",
+                                       effective_from=_at("00:00"), config_json='{"enabled":true}')
+            s.add(settings)
+            await s.flush()
+            return saved, settings.id
+
+    saved, version_id = asyncio.run(posted_only())
+    try:
+        assert _shares(body={"events": events}) == [(EV1, E1, C, 1000, 1)]
+    finally:
+        async def restore():
+            async with get_session() as s:
+                await s.execute(delete(SettingsVersion).where(SettingsVersion.id == version_id))
+                s.add_all(saved)
+
+        asyncio.run(restore())
+
+
+def case_a_cell_does_not_credit_shared_creator_sales_to_the_nonbillable_agency():
+    owner_a, owner_b = "agency_a_owner", "agency_b_owner"
+    owner, client = (owner_b, OWNER_B) if IDS[owner_a] < IDS[owner_b] else (owner_a, OWNER_A)
+    employee_id = _employee("nonbillable", owner=owner)
+
+    async def share_creator():
+        async with get_session() as s:
+            s.add(UserAccount(user_id=IDS[owner_b], account_id=C))
+
+    async def remove_share(tx_id):
+        async with get_session() as s:
+            await s.execute(delete(Transaction).where(Transaction.id == tx_id))
+            await s.execute(delete(UserAccount).where(UserAccount.user_id == IDS[owner_b], UserAccount.account_id == C))
+
+    asyncio.run(share_creator())
+    tx_id = _sale(600, _at("09:30"), fan=60, manual=employee_id)
+    try:
+        assert _shares(client, {"events": [{"clock_event_id": 60, "employee_id": employee_id, "account_id": C,
+                                             "in_utc": f"{DAY}T09:00:00Z", "out_utc": f"{DAY}T10:00:00Z"}]}) == []
+    finally:
+        asyncio.run(remove_share(tx_id))
 
 
 def case_a_cell_counts_only_the_creators_it_owns():
@@ -182,4 +247,5 @@ def case_an_open_event_can_be_deleted():
     assert _audit(ev)[0]["before"]["out_utc"] is None, _audit(ev)
 
 
-_harness.run()
+if __name__ == "__main__":
+    _harness.run()

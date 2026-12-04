@@ -36,7 +36,9 @@ def _stream(last: str | None = None):
 
 
 async def _next(gen, timeout: float = 3.0) -> dict:
-    return _parse(await asyncio.wait_for(gen.__anext__(), timeout))
+    while (raw := await asyncio.wait_for(gen.__anext__(), timeout)).startswith(b": ping"):
+        pass
+    return _parse(raw)
 
 
 async def _open(last: str | None = None):

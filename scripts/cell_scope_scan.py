@@ -62,6 +62,9 @@ NAMED = {
     "POST /admin/vault-ai/standard-folders/sync": ("model", "body", "names its Creator in the body (account_id)"),
     "POST /admin/perflog/ingest": ("cell_local", "none", "this tab's perf beacons, stored on the Relay that takes them "
                                                           "(Control in cell mode); accountId is only a soft tag"),
+    "POST /admin/stats/shift-sales": (
+        "fanin", "none", "Data Cells credit posted Control clock events. Unavailable Cells leave earnings marked incomplete.",
+        "fail"),
 }
 CROSS_CUTTING = {
     "site": {(None, name) for name in (
@@ -92,6 +95,7 @@ LOCAL_TABLES = {"alembic_version", "data_migrations", "cell_meta"}
 
 JOBS = {
     "agency-copy-poll": ("cell_local", "none", "data Cell long-polls control for the Agency copy; writes only copied tables and cell_meta"),
+    "creator-leave-resend": ("cell_local", "db", "drains the legacy Creator leave outbox on data Cells"),
     "reservation-activation-retry": ("cell_local", "registry", "reasserts active reservations for connected Creators owned by this data Cell"),
     "bell-notices-to-control": ("cell_local", "none", "data Cell posts its agency_notifications rows to control's bell; reads only that table"),
     "s4s-sync": ("cell_local", "none", "data Cell sends its S4S profiles and slot outcomes to control and takes "
@@ -447,8 +451,8 @@ def draft_route(key: str, f: dict, agency_writes: dict, unauth: set[str]) -> dic
     if key in EXPLICIT_TARGET:
         return row("named", "cell_local", "none", EXPLICIT_TARGET[key]) | {"target": "explicit"}
     if key in NAMED:
-        scope, creator_key, why = NAMED[key]
-        route = row("named", scope, creator_key, why)
+        scope, creator_key, why, *partial = NAMED[key]
+        route = row("named", scope, creator_key, why, *partial)
         if scope == "model" and creator_key in {"header", "body"} and method not in {"GET", "HEAD", "OPTIONS"}:
             route["target"] = "creator"
         return route
@@ -492,6 +496,8 @@ def draft_table(name: str, f: dict, writers: list[dict], facts: dict) -> dict:
 
     if name == "s4s_requests":
         return row("pair", "pair", "two Creators per row; lives on control, poster Cells hold copies of their orders (ticket 137)")
+    if name == "creator_links":
+        return row("creator_links_install", "cell_local", "per-DB link counters created by creator_links.install")
     if name in LOCAL_TABLES or not f["models"]:
         return row("local", "cell_local", "per-DB bookkeeping owned by migrations")
     if cls in ("copied", "control"):

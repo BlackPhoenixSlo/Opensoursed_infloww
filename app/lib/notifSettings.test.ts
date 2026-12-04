@@ -1,6 +1,9 @@
 import { afterEach, describe, expect, it } from "vitest";
 
-import { DEFAULT_NOTIF_SETTINGS, readNotifSettings, writeNotifSettings } from "./notifSettings";
+import {
+  DEFAULT_NOTIF_SETTINGS, appendNotifHistory, markNotifHistoryResponded, readNotifHistory, readNotifResponded,
+  readNotifSettings, respondedAfter, writeNotifSettings,
+} from "./notifSettings";
 
 const KEY = "chatterly:notif-settings:v1";
 const OLD_SAVE = {
@@ -55,5 +58,32 @@ describe("sale sound", () => {
     if (stored) window.localStorage.setItem(KEY, JSON.stringify(stored));
     expect(readNotifSettings().sounds.sale.on).toBe(on);
     if (stored) expect(readNotifSettings().sounds.sale.sound).toBe("s4");
+  });
+});
+
+describe("markNotifHistoryResponded", () => {
+  const T = Date.now() - 60_000;
+  const row = (id: string, typeKey: "message" | "tip" | "subscribed", fan: number, at: number) => appendNotifHistory({
+    id, accountId: "a1", type: typeKey, typeKey, user: { id: fan, name: `Fan ${fan}` }, text: "x", createdAt: new Date(at).toISOString(),
+  });
+
+  it("marks every type of that Fan's rows up to the reply, not later ones or other Fans", () => {
+    row("m", "message", 7, T);
+    row("t", "tip", 7, T + 1);
+    row("late", "subscribed", 7, T + 10_000);
+    row("other", "tip", 8, T);
+    markNotifHistoryResponded("a1", 7, "Kim", T + 5_000);
+    const by = Object.fromEntries(readNotifHistory().a1.map((n) => [n.id, n.respondedBy]));
+    expect(by).toEqual({ m: "Kim", t: "Kim", late: undefined, other: undefined });
+  });
+
+  it("keeps the reply for feed rows: only rows that arrived before it count as responded", () => {
+    markNotifHistoryResponded("a1", 7, "Kim", T);
+    const map = readNotifResponded();
+    expect(respondedAfter(map, "a1", 7, T - 1)).toBe("Kim");
+    expect(respondedAfter(map, "a1", "7" as unknown as number, T)).toBe("Kim");
+    expect(respondedAfter(map, "a1", 7, T + 1)).toBeUndefined();
+    expect(respondedAfter(map, "a1", 8, T - 1)).toBeUndefined();
+    expect(respondedAfter(map, "a1", undefined, T - 1)).toBeUndefined();
   });
 });

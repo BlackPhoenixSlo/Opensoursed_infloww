@@ -16,7 +16,7 @@ import type { FanTab } from "./useFanTabs";
 const G = MP.fanList;
 const PANEL = MP.ours.FanListButtons.panel;
 
-const BELL = { button: G.button, icon: G.buttonIcon, badge: G.notifBadge, panel: PANEL };
+const BELL = { button: G.button, icon: G.buttonIcon, badge: G.notifBadge, panel: MP.ours.FanListButtons.notifPanel };
 
 export function FanListButtons({ rowAccountIds, onOpenFan, onOpenOnlineFan }: {
   rowAccountIds: readonly string[];

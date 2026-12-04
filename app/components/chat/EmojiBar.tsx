@@ -157,6 +157,7 @@ export function EmojiPickerButton({
       {open && coords && typeof document !== "undefined" && createPortal(
         <div
           ref={popRef}
+          data-emoji-popover
           style={{
             ...palette,
             position: "fixed",

@@ -3,6 +3,10 @@ import { cleanup, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 
 import { readHideOriginal, readTranslateMode, readTranslateTarget } from "@/hooks/useTranslateMode";
+import { APPLIED_SETTINGS_KEY } from "@/lib/appliedSettings";
+import { sendTranslatedKey } from "@/lib/fanLanguage";
+import { ANON_PRINCIPAL } from "@/lib/principalKey";
+import { makeTestQueryClient, renderWithProviders } from "@/test-utils";
 import { HeaderTranslate } from "./HeaderTranslate";
 
 afterEach(() => {
@@ -53,5 +57,27 @@ describe("HeaderTranslate", () => {
   it("an unknown stored target falls back to English", () => {
     localStorage.setItem("chatterly:translate-target", "xx");
     expect(readTranslateTarget()).toBe("en");
+  });
+
+  it.each([
+    [true, true],
+    [false, false],
+    [undefined, false],
+  ])("translate_on_send=%s shows the Auto-translate on send switch: %s", async (onSend, shown) => {
+    const user = userEvent.setup();
+    const qc = makeTestQueryClient();
+    qc.setQueryDefaults([...APPLIED_SETTINGS_KEY, ANON_PRINCIPAL, "acc1"], { initialData: { messaging: { ai_translation: true, translate_on_send: onSend } } });
+    renderWithProviders(<HeaderTranslate accountId="acc1" />, qc);
+    await user.click(screen.getByRole("button", { name: "Translation settings" }));
+    const pop = within(screen.getByRole("region", { name: "Translation settings" }));
+    const send = pop.queryByRole("switch", { name: /Auto-translate on send/ });
+    if (!shown) {
+      expect(send).toBeNull();
+      return;
+    }
+    expect(send).toHaveAttribute("aria-checked", "true");
+    await user.click(send!);
+    expect(send).toHaveAttribute("aria-checked", "false");
+    expect(localStorage.getItem(sendTranslatedKey(ANON_PRINCIPAL, "acc1"))).toBe("0");
   });
 });

@@ -7,12 +7,12 @@ import os
 import sqlite3
 from dataclasses import dataclass
 from datetime import datetime
-from typing import Annotated
+from typing import Annotated, Literal
 
 import httpx
 from fastapi import APIRouter, Header
 from fastapi.responses import JSONResponse
-from pydantic import BaseModel, StrictStr
+from pydantic import BaseModel, StrictStr, ValidationError
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 
 import cell_mode
@@ -21,6 +21,7 @@ import creator_links
 log = logging.getLogger(__name__)
 
 TABLE = "left_creators"
+READD_MESSAGE = "This Creator left the Agency. Only the Agency owner who removed it can add it back."
 CALL_TIMEOUT_S = 30.0
 RETRY_IDLE_S = 60.0
 RETRY_MAX_S = 1800.0
@@ -51,12 +52,46 @@ async def record(account_id: str, platform: str, by_user_id: str | None) -> None
 class Tombstone:
     left: bool
     link_gen: int | None = None
+    by_user_id: str | None = None
 
 
 def tombstone(db: sqlite3.Connection, account_id: str, platform: str) -> Tombstone:
-    row = db.execute(f"SELECT link_gen FROM {TABLE} WHERE account_id = ? AND platform = ?",
+    row = db.execute(f"SELECT link_gen, by_user_id FROM {TABLE} WHERE account_id = ? AND platform = ?",
                      (account_id, platform)).fetchone()
-    return Tombstone(left=row is not None, link_gen=row[0] if row else None)
+    return Tombstone(left=row is not None, link_gen=row[0] if row else None, by_user_id=row[1] if row else None)
+
+
+def _granted(db: sqlite3.Connection, account_id: str) -> bool:
+    return db.execute("SELECT 1 FROM user_accounts WHERE account_id = ? LIMIT 1", (account_id,)).fetchone() is not None
+
+
+def removed_by(tomb: Tombstone, user_id: str | None) -> bool:
+    return tomb.left and user_id is not None and user_id == tomb.by_user_id
+
+
+def blocks_claim(db: sqlite3.Connection, account_id: str, tomb: Tombstone,
+                 state: str, link_gen: int | None, readd_by: str | None) -> bool:
+    if not tomb.left:
+        return False
+    if state == "active" and not creator_links.newer_than(link_gen, tomb.link_gen):
+        return True
+    if _granted(db, account_id):
+        return False
+    return not (removed_by(tomb, readd_by)
+                and db.execute("SELECT 1 FROM users WHERE id = ?", (readd_by,)).fetchone() is not None)
+
+
+def readding(account_id: str, platform: str, user_id: str | None) -> bool:
+    with contextlib.closing(creator_links.connect()) as db:
+        return removed_by(tombstone(db, account_id, platform), user_id)
+
+
+def rejoin(db: sqlite3.Connection, account_id: str, platform: str, readd_by: str | None) -> None:
+    if readd_by is not None and not _granted(db, account_id):
+        db.execute("INSERT INTO accounts (id, is_active_default) SELECT ?, 0"
+                   " WHERE NOT EXISTS (SELECT 1 FROM accounts WHERE id = ?)", (account_id, account_id))
+        db.execute("INSERT OR IGNORE INTO user_accounts (user_id, account_id) VALUES (?, ?)", (readd_by, account_id))
+    forget(db, account_id, platform)
 
 
 def forget(db: sqlite3.Connection, account_id: str, platform: str) -> None:
@@ -112,31 +147,29 @@ async def leave_via_control(account_id: str, platform: str, by_user_id: str) -> 
     import accounts
     from db import account_purge
 
-    approved = await _ask_control(account_id, platform, by_user_id, await asyncio.to_thread(creator_links.get, account_id))
+    await _ask_control(account_id, platform, by_user_id, await asyncio.to_thread(creator_links.get, account_id))
     async with account_purge.write_guard(account_id, require_registered=False):
         here = accounts.get_account(account_id) is not None
-        if not await _marked_unless_relinked(account_id, approved, mark=here):
-            log.warning("Cells: Creator %s:%s was re-added while Control approved its leave (gen %s); kept here",
-                        platform, account_id, approved)
-            raise cell_mode.refusal(409, "relinked", account_id=account_id)
+        if here:
+            await account_purge.mark(account_id)
     return Leave(account_id=account_id, platform=platform, by_user_id=by_user_id, here=here, data_cell=True)
 
 
-async def _marked_unless_relinked(account_id: str, gen: object, *, mark: bool = True) -> bool:
+class _Relinked(Exception):
+    pass
+
+
+async def _marked_unless_relinked(account_id: str, gen: int | None) -> bool:
     from db import account_purge
 
-    if mark:
-        # Mark before reading the gen: a session save that already passed check_write stored its newer gen first.
-        await account_purge.mark(account_id)
     try:
-        relinked = creator_links.newer_than(await asyncio.to_thread(creator_links.get, account_id), gen)
-    except BaseException:
-        if mark:
-            await account_purge.clear_mark(account_id)
-        raise
-    if relinked and mark:
-        await account_purge.clear_mark(account_id)
-    return not relinked
+        async with account_purge.marking(account_id) as conn:
+            current = await creator_links.raise_and_get(conn, account_id, None)
+            if creator_links.newer_than(current, gen):
+                raise _Relinked
+    except _Relinked:
+        return False
+    return True
 
 
 def _refusal(r: httpx.Response) -> tuple[str | None, object]:
@@ -147,7 +180,12 @@ def _refusal(r: httpx.Response) -> tuple[str | None, object]:
         return None, None
 
 
-async def _ask_control(account_id: str, platform: str, by_user_id: str, gen: int | None) -> int | None:
+class _LeaveApproval(BaseModel):
+    left: Literal[True]
+    link_gen: creator_links.LinkGen | None
+
+
+async def _ask_control(account_id: str, platform: str, by_user_id: str | None, gen: int | None) -> None:
     url = os.environ.get("OI_CELL_CONTROL_URL", "").rstrip("/")
     if not url:
         raise cell_mode.refusal(503, "control_unreachable", account_id=account_id, why="OI_CELL_CONTROL_URL unset")
@@ -161,9 +199,10 @@ async def _ask_control(account_id: str, platform: str, by_user_id: str, gen: int
         raise cell_mode.refusal(503, "control_unreachable", account_id=account_id) from None
     if r.status_code == 200:
         try:
-            return creator_links.as_gen(r.json().get("link_gen"))
-        except (ValueError, AttributeError):
-            return None
+            _LeaveApproval.model_validate_json(r.content)
+        except ValidationError:
+            raise cell_mode.refusal(503, "control_unreachable", account_id=account_id) from None
+        return
     refusal, current = _refusal(r)
     if refusal == "stale":
         await asyncio.to_thread(creator_links.raise_to, account_id, current)
@@ -172,6 +211,67 @@ async def _ask_control(account_id: str, platform: str, by_user_id: str, gen: int
         raise cell_mode.refusal(409, refusal, account_id=account_id)
     log.error("Cells: Control answered %d to the leave of %s:%s: %s", r.status_code, platform, account_id, r.text[:200])
     raise cell_mode.refusal(503, "control_unreachable", account_id=account_id, status=r.status_code)
+
+
+def _legacy_pending(path: str) -> list[tuple[str, str, str | None, bool, bool]]:
+    from db import account_purge
+
+    with contextlib.closing(creator_links.connect(path)) as db:
+        if not db.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'left_pending'").fetchone():
+            return []
+        unmarked = account_purge.unmarked_sql()
+        return db.execute(f"SELECT account_id, platform, by_user_id, {unmarked},"
+                          " COALESCE(julianday(left_at) <= julianday('now', '-7 days'), 1)"
+                          " FROM left_pending WHERE failure IS NULL ORDER BY left_at").fetchall()
+
+
+def _ack_legacy(path: str, aid: str, platform: str) -> None:
+    with contextlib.closing(creator_links.connect(path)) as db:
+        db.execute("DELETE FROM left_pending WHERE account_id = ? AND platform = ?", (aid, platform))
+
+
+def _expire_legacy(path: str, aid: str, platform: str) -> None:
+    with contextlib.closing(creator_links.connect(path)) as db:
+        db.execute("UPDATE left_pending SET failure = 'needs-owner: retry window expired'"
+                   " WHERE account_id = ? AND platform = ?", (aid, platform))
+
+
+async def resend_legacy_once(path: str) -> bool:
+    import accounts
+
+    pending = False
+    for aid, platform, uid, ready, expired in await asyncio.to_thread(_legacy_pending, path):
+        try:
+            if not cell_mode.owned(platform, aid):
+                await asyncio.to_thread(_ack_legacy, path, aid, platform)
+                log.info("Cells: dropped legacy leave of %s:%s (moved to another Cell)", platform, aid)
+            elif expired:
+                await asyncio.to_thread(_expire_legacy, path, aid, platform)
+                log.warning("Cells: legacy leave of %s:%s needs-owner: retry window expired", platform, aid)
+            elif not ready:
+                pending = True
+            elif accounts.is_account(aid):
+                await asyncio.to_thread(_ack_legacy, path, aid, platform)
+                log.info("Cells: dropped legacy leave of %s:%s (registered again)", platform, aid)
+            else:
+                await _ask_control(aid, platform, uid, None)
+                await asyncio.to_thread(_ack_legacy, path, aid, platform)
+        except Exception:
+            pending = True
+            log.exception("Cells: could not drain legacy leave of %s:%s", platform, aid)
+    return pending
+
+
+async def resend_legacy_leaves(path: str) -> None:
+    wait = RETRY_IDLE_S
+    while True:
+        try:
+            if not await resend_legacy_once(path):
+                return
+        except Exception:
+            log.exception("Cells: could not drain legacy Creator leaves")
+        await asyncio.sleep(wait)
+        wait = min(wait * 2, RETRY_MAX_S)
 
 
 class _Left(BaseModel):
@@ -201,41 +301,41 @@ async def take_left(body: _Left, authorization: Annotated[str | None, Header()] 
     if assigned != cell:
         return JSONResponse({"detail": {"error": "not_owner"}}, status_code=403)
     import accounts
+    import leak_tracker
     import platforms
     from creator_reservations import drop_claim, live_claim
 
     aid = body.account_id
-    try:
-        async with account_purge.write_guard(aid, require_registered=False, resume=True):
-            if accounts.is_account(aid) and platforms.for_account(aid).key != platforms.get(body.platform).key:
-                return JSONResponse({"detail": {"error": "not_owner"}}, status_code=403)
-            if account_purge.pending(aid):
-                ok, gen = await asyncio.to_thread(_accepted, aid, body.platform, body.by_user_id, body.link_gen)
-                if not ok:
-                    return JSONResponse({"detail": {"error": "purge_running"}}, status_code=409)
-            else:
-                if any(owner != body.by_user_id for owner in await owners_of(aid)):
-                    return JSONResponse({"detail": {"error": "held_elsewhere"}}, status_code=409)
-                async with account_purge.marking(aid) as conn:
-                    current = await creator_links.raise_and_get(conn, aid, body.link_gen)
-                    if body.link_gen != current and await live_claim(conn, aid):
-                        raise _StaleLeave(current)
-                    gen = current if body.link_gen is None else body.link_gen
-                    await _record(conn, aid, body.platform, body.by_user_id, gen)
-                    await drop_claim(conn, aid, body.platform)
-    except _StaleLeave as e:
-        log.warning("Cells: refused stale leave of %s:%s: gen %s, current %s", body.platform, aid, body.link_gen, e.current)
-        return JSONResponse({"detail": {"error": "stale", "link_gen": e.current}}, status_code=409)
-    except account_purge.AccountWriteConflict:
-        return JSONResponse({"detail": {"error": "purge_running"}}, status_code=409)
+    with leak_tracker.block_watch_creation(aid):
+        try:
+            async with account_purge.write_guard(aid, require_registered=False, resume=True):
+                if accounts.is_account(aid) and platforms.for_account(aid).key != platforms.get(body.platform).key:
+                    return JSONResponse({"detail": {"error": "not_owner"}}, status_code=403)
+                if account_purge.pending(aid):
+                    ok, gen = await asyncio.to_thread(_accepted, aid, body.platform, body.by_user_id, body.link_gen)
+                    if not ok:
+                        return JSONResponse({"detail": {"error": "purge_running"}}, status_code=409)
+                else:
+                    if any(owner != body.by_user_id for owner in await owners_of(aid)):
+                        return JSONResponse({"detail": {"error": "held_elsewhere"}}, status_code=409)
+                    async with leak_tracker.dropping_watches(account_purge.marking(aid), account_id=aid) as conn:
+                        current = await creator_links.raise_and_get(conn, aid, body.link_gen)
+                        if body.link_gen != current and await live_claim(conn, aid):
+                            raise _StaleLeave(current)
+                        gen = current if body.link_gen is None else body.link_gen
+                        await _record(conn, aid, body.platform, body.by_user_id, gen)
+                        await drop_claim(conn, aid, body.platform)
+        except _StaleLeave as e:
+            log.warning("Cells: refused stale leave of %s:%s: gen %s, current %s", body.platform, aid, body.link_gen, e.current)
+            return JSONResponse({"detail": {"error": "stale", "link_gen": e.current}}, status_code=409)
+        except account_purge.AccountWriteConflict:
+            return JSONResponse({"detail": {"error": "purge_running"}}, status_code=409)
 
-    import leak_tracker
-    async with leak_tracker.removing_watches(aid, tell_control=False):
         if await account_purge.purge_account(aid, final_sweep_delay=0) is None:
             return JSONResponse({"detail": {"error": "purge_running"}}, status_code=409)
-    log.info("Cells: Creator %s:%s left the Agency (Cell %s, gen %s); purged on Control, tombstoned",
-             body.platform, body.account_id, cell, gen)
-    return {"left": True, "link_gen": gen}
+        log.info("Cells: Creator %s:%s left the Agency (Cell %s, gen %s); purged on Control, tombstoned",
+                 body.platform, body.account_id, cell, gen)
+        return {"left": True, "link_gen": gen}
 
 
 def _accepted(account_id: str, platform: str, user_id: str | None, gen: int | None) -> tuple[bool, int | None]:
@@ -268,17 +368,17 @@ async def sweep(path: str) -> list[str]:
     _sweep_retry.intersection_update(aid for aid, _, _ in candidates)
     for aid, platform, tomb_gen in candidates:
         try:
-            resuming = aid in _sweep_retry
+            resuming = aid in _sweep_retry and account_purge.pending(aid)
             async with account_purge.write_guard(aid, require_registered=False, resume=resuming):
                 if not resuming:
                     if platforms.for_account(aid).key != platforms.get(platform).key:
                         continue
                     if not await _marked_unless_relinked(aid, tomb_gen):
+                        _sweep_retry.discard(aid)
                         continue
+            await accounts.tear_down(aid, wait=True, tell_control=False, keep_mark=True)
         except account_purge.AccountWriteConflict:
             continue
-        try:
-            await accounts.tear_down(aid, wait=True, tell_control=False, keep_mark=True)
         except Exception:
             _sweep_retry.add(aid)
             log.exception("Cells: purge of %s (left the Agency) failed; retried at the next sweep", aid)

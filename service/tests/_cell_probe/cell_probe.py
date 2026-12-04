@@ -30,7 +30,7 @@ CONTROL = frozenset({
 })
 CONTROL_PREFIX = "bio_"
 CELL_MODE_ONLY_JOBS = frozenset({"agency-copy-poll", "bell-notices-to-control", "grant-age-watch", "public-link-backfill",
-                                 "reservation-activation-retry", "s4s-sync"})
+                                 "reservation-activation-retry", "s4s-sync", "creator-leave-resend"})
 LOCAL_BUT_REQUIRED = frozenset({"actions", "agency_notifications"})
 MODES = ("block", "record")
 OPS = ("INSERT", "UPDATE", "DELETE")

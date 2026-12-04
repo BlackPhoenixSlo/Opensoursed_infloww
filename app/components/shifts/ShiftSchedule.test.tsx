@@ -766,6 +766,54 @@ describe("ShiftSchedule", () => {
     }
   });
 
+  it("keeps history and labels the export when a data Cell misses the sales read", async () => {
+    const meta = document.createElement("meta");
+    meta.name = "oi-cells";
+    document.head.append(meta);
+    resetCellFlagForTests();
+    const responded: string[] = [];
+    const respond = fetchMock.getMockImplementation() as (url: string, init?: RequestInit) => Promise<Response>;
+    fetchMock.mockImplementation((url: string, init?: RequestInit) => {
+      const path = new URL(url, "http://relay.test").pathname;
+      if (path === "/auth/cells") {
+        return Promise.resolve(jsonRes({
+          actor: "user:owner-1", grant_gen: 1, placement_gen: 1, control: "s01", cells: ["s01", "s02", "s03"],
+          accounts: [
+            { platform: "onlyfans", account_id: "1000001", cell: "s02" },
+            { platform: "onlyfans", account_id: "1000002", cell: "s03" },
+          ],
+        }));
+      }
+      if (path === "/admin/shifts/timesheet") return Promise.resolve(jsonRes({ ...BY_EMPLOYEE, events: RECORDS.records }));
+      if (path === "/admin/stats/shift-sales") {
+        const cell = new Headers(init?.headers).get("X-Cell-Id") ?? "";
+        responded.push(cell);
+        return Promise.resolve(cell === "s02" ? jsonRes({
+          shares: [{ clock_event_id: 7, employee_id: 41, account_id: "1000001", cents: 1000, sales: 1 }],
+        }) : jsonRes({ detail: "unavailable" }, 503));
+      }
+      return respond(url, init);
+    });
+    try {
+      window.history.replaceState(null, "", "/employees/shifts?tab=history");
+      renderWithProviders(<ShiftSchedule />);
+      await waitFor(() => {
+        expect(screen.getByText("Partial data · s03 unavailable")).toHaveAttribute("role", "status");
+        expect(screen.getByText("$180")).toBeInTheDocument();
+        expect(screen.getByText("Blake")).toBeInTheDocument();
+      });
+      expect([...new Set(responded)].sort()).toEqual(["s02", "s03"]);
+      fireEvent.click(button("Export"));
+      expect(downloadCsv.mock.lastCall?.[1][1].slice(-2)).toEqual([
+        "$180", "Partial data · s03 unavailable",
+      ]);
+    } finally {
+      meta.remove();
+      resetCellFlagForTests();
+      forgetCellMap();
+    }
+  });
+
   it("the Shift history tab offers no Export to a role denied Export CSV", async () => {
     deniedActions = ["/employees/shifts#export"];
     window.history.replaceState(null, "", "/employees/shifts?tab=history");

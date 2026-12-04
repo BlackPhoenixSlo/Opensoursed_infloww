@@ -13,6 +13,7 @@ import { MP } from "@/lib/messagesPro";
 import { railVisibleOn, surfaceOf, withRailOn } from "@/lib/moneyRailStorage";
 import { cn } from "@/lib/utils";
 import { CreatorTabs } from "./CreatorTabs";
+import { useCreatorTabs } from "./useCreatorTabs";
 import { HeaderTranslate } from "./HeaderTranslate";
 import { AllModelsTab } from "./MessagesProExtras";
 
@@ -57,13 +58,33 @@ export function RailSwitch() {
   );
 }
 
-export function WindowHeader({ actions, tabs = true }: {
+function RowsSwitch() {
+  const { twoRows, setTwoRows } = useCreatorTabs();
+  return (
+    <button
+      type="button"
+      role="switch"
+      aria-checked={twoRows}
+      aria-label="Two rows of creator tabs"
+      data-testid="mp-rows-switch"
+      onClick={() => setTwoRows(!twoRows)}
+      title={twoRows ? "Creator tabs use two rows when names do not fit in one" : "Creator tabs stay in one row"}
+      className={cn(G.sfw, "flex flex-col items-center text-fg-dim hover:text-fg")}
+    >
+      <span className={G.sfwLabel}>Rows</span>
+      <SwitchTrack on={twoRows} />
+    </button>
+  );
+}
+
+export function WindowHeader({ actions, tabs = true, accountId = null }: {
   actions?: ReactNode;
   tabs?: boolean;
+  accountId?: string | null;
 } = {}) {
   const [sfw, toggleSfw] = useSfw();
   return (
-    <div role="region" aria-label="Window header" className={cn(G.bar, "flex items-end bg-[var(--inf-window,var(--color-bg))] border-[var(--inf-rule,var(--color-border))]")}>
+    <div role="region" aria-label="Window header" className={cn(G.bar, tabs && "h-auto", "flex items-end bg-[var(--inf-window,var(--color-bg))] border-[var(--inf-rule,var(--color-border))]")}>
       <Link href="/" onClick={goToDashboard} aria-label="Dashboard" title="Dashboard" className="self-center mr-3 rounded-md focus-visible:outline-2 focus-visible:outline-accent">
         <IfMark className="size-6" />
       </Link>
@@ -71,7 +92,8 @@ export function WindowHeader({ actions, tabs = true }: {
       {tabs && <CreatorTabs />}
       <div className={cn(G.right, "ml-auto self-center flex items-center")}>
         {actions}
-        <HeaderTranslate />
+        <HeaderTranslate accountId={accountId} />
+        {tabs && <RowsSwitch />}
         <RailSwitch />
         <button
           type="button"

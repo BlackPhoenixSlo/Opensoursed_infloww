@@ -206,7 +206,7 @@ export function pingNotification(settings: NotifSettings, n: Arrival): void {
   const toast = deliverDecision(settings, n);
   if (!toast) return;
 
-  dispatchNotifArrived();
+  dispatchNotifArrived(n.typeKey);
   pushToast(toast);
 
   // OS ping only while unfocused; with a live Web Push subscription the relay/service worker pings, so the page never does.

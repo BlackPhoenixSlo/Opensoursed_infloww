@@ -9,7 +9,7 @@ import re
 import time
 import uuid
 from collections import defaultdict
-from contextlib import asynccontextmanager, nullcontext
+from contextlib import asynccontextmanager, contextmanager, nullcontext
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from typing import Any, Callable, Iterable, Literal
@@ -544,7 +544,10 @@ def _creator_available(account: str, agency: str, platform: str) -> bool:
         return False
     if not cells():
         return accounts.account_dir(account).is_dir()
-    return not leak_cells.removal_pending(platform, account)
+    from db import account_purge
+
+    return not (account_purge.pending(account) or account_purge.running(account)
+                or leak_cells.removal_pending(platform, account))
 
 
 def platform_of(account_id: str) -> str:
@@ -555,24 +558,39 @@ def platform_of(account_id: str) -> str:
     return platform
 
 
-@asynccontextmanager
-async def removing_watches(account_id: str, agency_user_id: str | None = None, *, tell_control: bool = True):
+@contextmanager
+def block_watch_creation(account_id: str, agency_user_id: str | None = None):
     scope = (account_id, agency_user_id)
     if scope in _removing_watches:
         raise HTTPException(status_code=409, detail="This Creator is already being removed")
     _removing_watches.add(scope)
     try:
-        if tell_control and leak_cells.data_cell():
-            await leak_cells.drop_on_control(account_id)
-        await drop_watches(account_id=account_id, agency_user_id=agency_user_id)
         yield
     finally:
         _removing_watches.remove(scope)
 
 
+@asynccontextmanager
+async def removing_watches(account_id: str, agency_user_id: str | None = None, *, tell_control: bool = True):
+    with block_watch_creation(account_id, agency_user_id):
+        if tell_control and leak_cells.data_cell():
+            await leak_cells.drop_on_control(account_id)
+        await drop_watches(account_id=account_id, agency_user_id=agency_user_id)
+        yield
+
+
 async def drop_watches(*, account_id: str | None = None, agency_user_id: str | None = None) -> None:
     async with immediate_session() as s:
         hits = await bury_watches(s, account_id=account_id, agency_user_id=agency_user_id)
+    _buried(hits)
+
+
+@asynccontextmanager
+async def dropping_watches(transaction, *, account_id: str):
+    async with transaction as conn:
+        yield conn
+        async with AsyncSession(bind=conn) as session:
+            hits = await bury_watches(session, account_id=account_id, agency_user_id=None)
     _buried(hits)
 
 

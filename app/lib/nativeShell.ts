@@ -87,7 +87,10 @@ export function leaveTarget(raw: unknown, here: string): string | null {
   try {
     const to = new URL(raw);
     if ((to.protocol !== "https:" && to.protocol !== "http:") || to.username || to.password) return null;
-    return to.origin === new URL(here).origin ? null : `${to.origin}/`;
+    const at = new URL(here);
+    const arrived = to.protocol === at.protocol && to.port === at.port
+      && (at.hostname === to.hostname || at.hostname.endsWith(`.${to.hostname}`));
+    return arrived ? null : `${to.origin}/`;
   } catch {
     return null;
   }

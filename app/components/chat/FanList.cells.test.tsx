@@ -1,10 +1,10 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, renderHook, screen, waitFor, within } from "@testing-library/react";
 import { QueryClient } from "@tanstack/react-query";
 
 import { RelayError, type AccountMeta, type OFChatItem } from "@/lib/relay";
 import { resetCellFlagForTests } from "@/lib/cellFlag";
-import { forgetCellMap } from "@/lib/cellMap";
+import { forgetCellMap, useGreyAccounts } from "@/lib/cellMap";
 import { renderWithProviders } from "@/test-utils";
 import { observerStub, relayGet, resetComposerHarness, routeRelay } from "./composerTestHarness";
 import { FanList } from "./FanList";
@@ -98,5 +98,9 @@ it.each([
   renderWithProviders(<FanList selected={null} onSelect={vi.fn()} />, new QueryClient({ defaultOptions: { queries: { retry: false } } }));
   await screen.findByText("Fan On Up", undefined, { timeout: 4_000 });
   if (listed) expect(await screen.findByText(/Not loaded right now: Nova Down\./, undefined, { timeout: 4_000 })).toBeInTheDocument();
-  else await new Promise((r) => setTimeout(r, 300)).then(() => expect(screen.queryByText(/Not loaded right now/)).toBeNull());
+  else {
+    const grey = renderHook(useGreyAccounts);
+    await waitFor(() => expect(grey.result.current.has(DOWN.id)).toBe(true));
+    expect(screen.queryByText(/Not loaded right now/)).toBeNull();
+  }
 }, 15_000);

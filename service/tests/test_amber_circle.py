@@ -464,6 +464,29 @@ async def case_dm_moves_amber_to_red():
         assert wire.calls == [], wire.calls
 
 
+async def case_dm_then_read_elsewhere_moves_amber():
+    wire = _Wire(unread=[_row(K, unread=1)])
+    with _world(wire) as (clock, noted):
+        await _land_window([_row(F), _row(K, unread=1), _row(M)])
+        await _frame(1)
+        await _deliver(_dm(F, 99903), clock)
+        wire.unread = [_row(K, unread=1), _row(F, unread=1)]
+        await _frame(2)
+        await _tick_at(clock, clock.t + 1500)
+        assert _slot()["amber"] == 1, ("F lit red by its DM", _slot())
+        wire.unread = [_row(K, unread=1)]
+        clock.t += 5000
+        await _frame(1)
+        await _tick_at(clock, clock.t + 1500)
+        assert F not in badge_reads.unread_set(A).fans, badge_reads.unread_set(A)
+        assert _slot()["amber"] == 2, ("F read elsewhere after its DM: back to amber", _slot())
+        wire.unread = [_row(K, unread=1), _row(F, unread=1)]
+        clock.t += 5000
+        await _frame(2)
+        await _tick_at(clock, clock.t + 1500)
+        assert _slot()["amber"] == 1, ("F marked unread elsewhere: red again", _slot())
+
+
 def _late(wire: _Wire, event: dict, clock: _Clock) -> None:
     loop, answer = asyncio.get_running_loop(), wire._answer
 

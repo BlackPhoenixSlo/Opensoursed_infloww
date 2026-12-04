@@ -1,5 +1,5 @@
-# Slop tests — opt-in only (owner 2026-11-12)
-- Never run slop by default. Change touches volume/concurrency (mass sends, sweeps, queues, many users)? Ask the owner if a slop run is needed; no answer = no slop. If yes: follow `slop/README.md` (`--scale=small`, no per-task volume; nightly sweep unchanged). Never `service/chatterly.db` or prod; no test hooks in `service/`.
+# Slop tests — quick only (owner 2026-12-03)
+- Big slop runs banned for good: no `all`, `nightly` (paused), `--changed`, `--map`, medium/huge, >20 users, no load measuring. Quick bug-finding runs OK: one named scenario, small scale, ≤15 min. Never ask the owner for a big run. Never `service/chatterly.db` or prod; no test hooks in `service/`.
 
 # Feature flags — ship ON (owner 2026-11-30)
 - Every new feature switch / env flag / agency flag defaults ON (env unset = on, agency default true). Never ship a feature off and leave "turn it on" as an owner decision; never say "public = owner decision". Off by default only for: kill switches, debug/maintenance knobs, or a feature that cannot work without config the host lacks (external URL/key): then it turns itself on once that config exists. Risky? say so in the PR, still ship on. Exception (owner 2026-12-01): owner calls it an AE-only feature → default off, on for AE via AE env/agency setting; mark the env read with a trailing `##ae_only` comment and give it a reason in `scripts/proxy-health/flags_off.py` (`ENV_KNOBS`/`AGENCY_FLAGS`) so the sweep stops flagging it. `flags_off` in the sweep catches misses.

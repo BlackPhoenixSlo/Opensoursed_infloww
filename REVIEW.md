@@ -20,8 +20,8 @@ Root `REVIEW.md` is canonical. `.claude/REVIEW.md` is an identical backup mirror
 
 ## Verification
 
-- Select checks by changed behavior. Slop is opt-in: only when the owner asked for it; missing slop is never a finding.
-- When slop was requested, follow `slop/README.md`, including applicable fault checks; cite the concrete evidence folder.
+- Select checks by changed behavior. Slop is quick-only (one small scenario, ≤15 min; big runs banned 2026-12-03); missing slop is never a finding.
+- When a quick slop run was done, cite the concrete evidence folder.
 - Evidence must be from the PR head, or from a head whose later diff touches no mapped path.
 - For runtime changes, exercise the real local path. For a bug fix, show the check fails without the fix and passes with it. UI changes need a settled screenshot and a side-effect check.
 - Use local/dev data and stub external effects. Never validate against production or paid services; retain the repository's production approval guards.

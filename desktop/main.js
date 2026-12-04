@@ -99,6 +99,11 @@ function openRoute(route) {
   loadApp();
 }
 
+const childWindows = new Set();
+function closeChildWindows() {
+  for (const w of [...childWindows]) if (!w.isDestroyed()) w.close();
+}
+
 let messagesProWindow = null;
 function openInMessagesPro(route) {
   return openInMessagesProWindow(messagesProWindow, route, originOf(currentConfig().base), focusWindow);
@@ -276,6 +281,8 @@ function hardenContents(contents) {
     return { action: "deny" };
   });
   contents.on("did-create-window", (win, { frameName }) => {
+    childWindows.add(win);
+    win.on("closed", () => childWindows.delete(win));
     if (frameName !== MESSAGES_PRO_WINDOW) return;
     messagesProWindow = win;
     win.on("closed", () => {
@@ -415,6 +422,7 @@ function createMainWindow() {
   mainWindow.on("move", scheduleBoundsSave);
   mainWindow.on("close", (e) => {
     persistBounds();
+    closeChildWindows();
     // macOS: closing hides the window so SSE, notifications and sounds keep running
     if (process.platform !== "darwin" || isQuitting) return;
     e.preventDefault();
@@ -427,6 +435,7 @@ function createMainWindow() {
   });
   mainWindow.on("closed", () => {
     mainWindow = null;
+    closeChildWindows();
     syncChatLinkItem();
   });
   mainWindow.on("focus", () => {

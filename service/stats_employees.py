@@ -19,7 +19,7 @@ from db.engine import get_session
 from db.models import Account, ClockEvent, Employee, Message
 from route_wire import parse_utc
 from permissions import scoped_employee_ids
-from sales_attribution import credited_sales, event_sales
+from sales_attribution import billable_owner_of, credited_sales, event_sales
 from shift_time import creator_spans, minutes_up
 from shifts_common import agency_account_ids, agency_employee_ids, json_body, shift_owner_context
 from stats_window import parse_date as _parse_date, stats_guard
@@ -478,7 +478,10 @@ def _posted_event(raw: Any, agency_user_id: str) -> ClockEvent:
                       out_utc=None if out is None else parse_utc(out, "out_utc"))
 
 
-@router.post("/admin/stats/shift-sales")
+shift_sales_router = APIRouter()
+
+
+@shift_sales_router.post("/admin/stats/shift-sales")
 async def shift_sales(request: Request) -> dict[str, Any]:
     ctx = await shift_owner_context()
     body = await json_body(request)
@@ -495,8 +498,12 @@ async def shift_sales(request: Request) -> dict[str, Any]:
                                                                         if e.employee_id is not None}))
         events = [e for e in events if e.employee_id in known]
         mine = await agency_account_ids(s, ctx.agency_user_id)
-        spans = [sp for sp in await creator_spans(s, events, now) if sp[1] in mine]
-        sales = await event_sales(s, events, now, spans)
+        owned = cell_mode.owned_set()
+        spans = [(ev, aid, start, end) for ev, aid, start, end in await creator_spans(s, events, now)
+                 if aid in mine and (owned is None or aid in owned) and ev.employee_id is not None and start < end]
+        owner = await billable_owner_of(s, sorted({aid for _, aid, _, _ in spans}))
+        spans = [span for span in spans if owner.get(span[1]) == ctx.agency_user_id]
+        sales = await event_sales(s, events, now, spans, clock_agency=ctx.agency_user_id)
     shares: dict[tuple[int, int, str], tuple[int, set[str]]] = {}
     for ev_id, credited in sales.items():
         for c in credited:

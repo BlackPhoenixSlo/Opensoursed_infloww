@@ -87,12 +87,17 @@ def _require_playwright() -> None:
             "Browserbase login needs the playwright Python package on the relay"))
 
 
-def _require_account_grant(aid: str | None, *, in_cells: bool) -> None:
+def _require_account_grant(aid: str | None, *, in_cells: bool, platform: str = "") -> None:
     if not aid:
         return
     actor = auth.get_request_user() or chatters.get_request_chatter()
     if actor is None or aid in actor.account_ids:
         return
+    if in_cells:
+        import left_creators
+        user = auth.get_request_user()
+        if left_creators.readding(aid, platform, user.id if user is not None else None):
+            return
     if in_cells or accounts.is_account(aid):
         raise HTTPException(status_code=403, detail="not your account")
 
@@ -114,7 +119,7 @@ def remote_login_start(request: Request, body: _StartBody = Body(...)) -> dict[s
         expected = expected or named
         if not expected:
             raise cell_mode.refusal(400, "account_required", why="new Creators join a Cell through ticket 141")
-        _require_account_grant(expected, in_cells=True)
+        _require_account_grant(expected, in_cells=True, platform=platform)
         creator_reservations.admit(expected, platform)
     else:
         _require_account_grant(expected, in_cells=False)

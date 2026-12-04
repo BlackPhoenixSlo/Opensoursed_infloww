@@ -434,7 +434,7 @@ html, body {
  * full-height pages subtract: the chrome by default, 0 in a Pop-out window
  * (AppShell sets it), where the panes take the full window height, more
  * on OF Manager (OfManagerChrome).                                       */
-:root { --chrome-top: calc(52px + var(--trial-h, 0px) + var(--consent-h, 0px) + var(--live-h2-h, 0px) + var(--updating-h, 0px)); --shell-top: var(--chrome-top); }
+:root { --chrome-top: calc(52px + env(safe-area-inset-top, 0px) + var(--trial-h, 0px) + var(--consent-h, 0px) + var(--live-h2-h, 0px) + var(--updating-h, 0px)); --shell-top: var(--chrome-top); }
 html:has([data-trial-banner]) { --trial-h: 48px; }
 html:has([data-consent-banner]) { --consent-h: 48px; }
 html:has([data-live-h2]) { --live-h2-h: 48px; }

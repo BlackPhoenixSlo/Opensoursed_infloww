@@ -13,6 +13,7 @@ import { Share04Line } from "@/components/shell/inflowwIcons";
 import { useGrantedPages } from "@/components/shell/useGrantedPages";
 import { useFlags } from "@/components/shell/useFlags";
 import { useIsChatterOnly } from "@/components/shell/useIsChatterOnly";
+import { useNativeShellConfirmed } from "@/lib/nativeShell";
 import {
   POPOUT_FEATURES,
   SIDEBAR_FOOTER,
@@ -65,6 +66,7 @@ export default function Sidebar({
     chatterOnly: useIsChatterOnly(), grantedPages: useGrantedPages(), flags: useFlags(),
   };
   const platform = usePlatform();
+  const native = useNativeShellConfirmed();
   const unread = usePlatformUnread()[platform];
   const nodes = drawnSidebar(sidebarFor(platform), filter);
   const footer = visibleLinks(SIDEBAR_FOOTER, filter);
@@ -125,7 +127,7 @@ export default function Sidebar({
           >
             {rosterUnreadText(unread.count)}
           </span>
-          <button
+          {!native && <button
             type="button"
             onClick={() => {
               window.open(l.href, "_blank", POPOUT_FEATURES);
@@ -136,7 +138,7 @@ export default function Sidebar({
             className="pointer-events-auto w-7 h-7 rounded-md bg-nav-surface hover:bg-nav-hover grid place-items-center text-nav-fg-active"
           >
             <Share04Line aria-hidden className="w-4 h-4" />
-          </button>
+          </button>}
         </div>
       </div>
     );

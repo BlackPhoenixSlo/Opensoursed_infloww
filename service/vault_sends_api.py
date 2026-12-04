@@ -326,7 +326,13 @@ async def admin_vault_wall_media(
     if prev_oldest is not None and (new_oldest is None or prev_oldest < new_oldest):
         new_oldest = prev_oldest
 
-    new_total = prev_total + scanned
+    incomplete_refresh = mode == "refresh" and failed is not None
+    progress = {} if incomplete_refresh else {
+        "newest_post_published_at": new_newest,
+        "last_scan_at": now,
+        "scanned_posts_total": prev_total + scanned,
+    }
+    scan_state = {"oldest_post_published_at": new_oldest, "fully_backfilled": new_fully_backfilled, **progress}
 
     from db import account_purge
     from db.models import Account
@@ -347,27 +353,12 @@ async def admin_vault_wall_media(
                     set_={"price_cents": func.max(WallMedia.price_cents, ins.excluded.price_cents)},
                 )
             )
-        await s.execute(
+        last_scan_at, new_newest = (await s.execute(
             sqlite_insert(WallScanState)
-            .values(
-                account_id=account_id,
-                newest_post_published_at=new_newest,
-                oldest_post_published_at=new_oldest,
-                fully_backfilled=new_fully_backfilled,
-                last_scan_at=now,
-                scanned_posts_total=new_total,
-            )
-            .on_conflict_do_update(
-                index_elements=["account_id"],
-                set_={
-                    "newest_post_published_at": new_newest,
-                    "oldest_post_published_at": new_oldest,
-                    "fully_backfilled": new_fully_backfilled,
-                    "last_scan_at": now,
-                    "scanned_posts_total": new_total,
-                },
-            )
-        )
+            .values(account_id=account_id, **scan_state)
+            .on_conflict_do_update(index_elements=["account_id"], set_=scan_state)
+            .returning(WallScanState.last_scan_at, WallScanState.newest_post_published_at)
+        )).one()
         all_rows = (await s.execute(
             select(WallMedia.media_id, WallMedia.price_cents)
             .where(WallMedia.account_id == account_id)
@@ -387,7 +378,7 @@ async def admin_vault_wall_media(
         "fully_backfilled": new_fully_backfilled,
         "incomplete": failed is not None,
         "mode": mode,
-        "last_scan_at": now.isoformat() + "Z",
+        "last_scan_at": last_scan_at.isoformat() + "Z" if last_scan_at else None,
         "newest_post_published_at": new_newest.isoformat() + "Z" if new_newest else None,
         "oldest_post_published_at": new_oldest.isoformat() + "Z" if new_oldest else None,
     }

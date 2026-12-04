@@ -449,6 +449,8 @@ if _CELLS:
 if _LEGACY or (_CELLS and cell_mode.role() == "data"):
     import leak_cells  # noqa: E402
     import public_links  # noqa: E402
+    from stats_employees import shift_sales_router  # noqa: E402
+    app.include_router(shift_sales_router)
     app.include_router(leak_cells.cell_router)
     app.include_router(public_links.cell_router)
 if _CELLS and cell_mode.is_control():
@@ -1337,6 +1339,7 @@ async def _start_event_pumps() -> None:
             if os.environ.get("OI_CELL_CONTROL_URL"):
                 _spawn_bg(agency_copy.poll_forever(agency_copy.db_path(sync_database_url())), "agency-copy-poll")
                 _spawn_bg(creator_reservations.retry_activations(), "reservation-activation-retry")
+                _spawn_bg(left_creators.resend_legacy_leaves(agency_copy.db_path(sync_database_url())), "creator-leave-resend")
                 import cell_notices
                 _spawn_bg(cell_notices.forward_forever(), "bell-notices-to-control")
                 import s4s_cells

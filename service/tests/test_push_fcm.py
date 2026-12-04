@@ -219,9 +219,10 @@ def test_worst_case_message_fits_4k():
     href += "x" * (pn.HREF_MAX - len(href))
     assert len(href) == pn.HREF_MAX
     n = pn.Notice("9" * 20, "9" * 20, "purchases", huge, huge, href, "paided_message")
-    assert asyncio.run(_send(g, pn.payload(n))) == (200, None)
+    assert asyncio.run(_send(g, {**pn.payload(n), "sid": "f" * 32})) == (200, None)
     msg = _body(g.sends[0])["message"]
     assert msg["data"]["href"] == href and len(msg["notification"]["title"]) == pn.TITLE_MAX
+    assert msg["data"]["sid"] == "f" * 32
     del msg["token"]
     size = len(json.dumps(msg, separators=(",", ":"), ensure_ascii=False).encode())
     assert size <= 4096, size
@@ -805,6 +806,7 @@ def test_front_door_dm_one_request_replay_none_unsubscribed_none():
         assert msg["token"] == PHONE
         assert msg["data"]["href"] == f"/messages-pro/{A}/4242?fanTab=Tom", msg["data"]
         assert msg["data"]["tag"] == f"{A}:m801" and msg["data"]["type"] == "message"
+        assert msg["data"]["sid"] == sid, msg["data"]
         assert msg["android"]["priority"] == "HIGH" and msg["android"]["notification"]["channel_id"] == "activity"
         await events.handle_event(dm(801))
         await _settle()

@@ -94,11 +94,8 @@ def rules_for(sales: dict[str, Any], time_tracking_on: bool) -> Rules:
                  attribution.get("converters_window_seconds", tx_rollup.CONVERTERS_WINDOW_DEFAULT_S))
 
 
-async def _rules_by_account(
-    s, account_ids: list[str] | None, start: datetime | None, end: datetime | None,
-) -> tuple[dict[str, Timeline], dict[str, str]]:
+async def billable_owner_of(s, account_ids: list[str] | None) -> dict[str, str]:
     # A Creator linked to two non-Master Agencies takes the rules of the first by user id.
-    from settings_api import applied_versions
     from tenant_keys import billable_owners
 
     q = (select(UserAccount.account_id, UserAccount.user_id, User.is_admin)
@@ -109,16 +106,22 @@ async def _rules_by_account(
     links: dict[str, list[tuple[str, bool]]] = defaultdict(list)
     for aid, uid, is_admin in (await s.execute(q)).all():
         links[aid].append((uid, bool(is_admin)))
+    return {aid: billable_owners(owner_links)[0] for aid, owner_links in links.items()}
+
+
+async def _rules_by_account(
+    s, account_ids: list[str] | None, start: datetime | None, end: datetime | None,
+) -> tuple[dict[str, Timeline], dict[str, str]]:
+    from settings_api import applied_versions
+
     by_agency: dict[str, Timeline] = {}
     out: dict[str, Timeline] = {}
-    owner: dict[str, str] = {}
-    for aid, owner_links in links.items():
-        agency = billable_owners(owner_links)[0]
+    owner = await billable_owner_of(s, account_ids)
+    for aid, agency in owner.items():
         if agency not in by_agency:
             by_agency[agency] = _timeline(await applied_versions(s, agency, "sales"),
                                           await applied_versions(s, agency, "time-tracking"), start, end)
         out[aid] = by_agency[agency]
-        owner[aid] = agency
     return out, owner
 
 
@@ -284,7 +287,8 @@ async def credit_sales_rows(s, ctx: Context, account_ids: list[str] | None,
 
 
 async def event_sales(s, events: list[ClockEvent], now: datetime,
-                      spans: list[tuple[ClockEvent, str, datetime, datetime]] | None = None,
+                      spans: list[tuple[ClockEvent, str, datetime, datetime]] | None = None, *,
+                      clock_agency: str | None = None,
                       ) -> dict[int, list[CreditedSale]]:
     out: dict[int, list[CreditedSale]] = {ev.id: [] for ev in events}
     if spans is None:
@@ -297,8 +301,16 @@ async def event_sales(s, events: list[ClockEvent], now: datetime,
     held: dict[tuple[int, str], list[tuple[datetime, datetime, int]]] = {}
     for ev, acc, lo, hi in spans:
         held.setdefault((ev.employee_id, acc), []).append((lo, hi, ev.id))
-    credited, _ = await credited_sales(sorted({acc for _, acc, _, _ in spans}),
-                                       min(lo for _, _, lo, _ in spans), max(hi for _, _, _, hi in spans))
+    aids = sorted({acc for _, acc, _, _ in spans})
+    start, end = min(lo for _, _, lo, _ in spans), max(hi for _, _, _, hi in spans)
+    if clock_agency is None:
+        credited, _ = await credited_sales(aids, start, end)
+    else:
+        clock: ClockSpans = defaultdict(list)
+        for ev, acc, lo, hi in spans:
+            clock[acc].append((ev.employee_id, lo, hi))
+        ctx = await credit_context(s, aids, start, end, clock=(clock_agency, clock))
+        credited = await credit_sales_rows(s, ctx, aids, start, end)
     for c in credited:
         for lo, hi, ev_id in held.get((c.employee_id, c.account_id), ()):
             if lo <= c.occurred_at < hi:

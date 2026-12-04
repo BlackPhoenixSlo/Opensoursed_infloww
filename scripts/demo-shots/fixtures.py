@@ -253,13 +253,15 @@ class Fixtures:
         for t in self.sales.get(account_id, []):
             fan = self.fan_user(t["fan_id"])
             amount = f"${t['amount_cents'] / 100:,.2f}"
-            if kind == "tip" and t["kind"] in TIP_KINDS:
-                text = f"{fan['name']} sent you a {amount} tip"
-            elif kind == "purchases" and t["kind"] in PURCHASE_KINDS:
-                text = f"{fan['name']} purchased your {PURCHASE_KINDS[t['kind']]} for {amount}"
+            if kind in ("tip", None) and t["kind"] in TIP_KINDS:
+                typ, text = "tip", f"{fan['name']} sent you a {amount} tip"
+            elif kind in ("purchases", None) and t["kind"] in PURCHASE_KINDS:
+                typ, text = "purchases", f"{fan['name']} purchased your {PURCHASE_KINDS[t['kind']]} for {amount}"
+            elif kind in ("subscribed", None) and t["kind"] == "subscription":
+                typ, text = "subscribed", "subscribed to your profile"
             else:
                 continue
-            out.append({"id": 5_000_000 + t["id"], "type": kind, "createdAt": iso(t["occurred_at"]), "text": text,
+            out.append({"id": 5_000_000 + t["id"], "type": typ, "createdAt": iso(t["occurred_at"]), "text": text,
                         "user": fan, "isRead": True})
             if len(out) == 20:
                 break

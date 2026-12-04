@@ -1,4 +1,4 @@
-{"openapi_sha1": "2fc65948e929701e5c2767534e583071ea6bcccc",
+{"openapi_sha1": "d635d5d5180c9a423cd1949fd3616f110bc1d536",
  "routes": [
   ["GET,HEAD", "/openapi.json", "openapi"],
   ["GET,HEAD", "/docs", "swagger_ui_html"],
@@ -36,7 +36,6 @@
   ["GET", "/admin/stats/automation-runs", "automation_runs"],
   ["GET", "/admin/stats/per-employee", "per_employee"],
   ["GET", "/admin/stats/chatting-stats", "chatting_stats"],
-  ["POST", "/admin/stats/shift-sales", "shift_sales"],
   ["GET", "/admin/stats/attribution-coverage", "attribution_coverage"],
   ["GET", "/admin/stats/attribution-coverage/recent", "attribution_coverage_recent"],
   ["GET", "/admin/stats/per-model", "per_model"],

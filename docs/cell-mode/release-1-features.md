@@ -40,7 +40,7 @@ A copy reads the source replies from their Creator's Cell and writes them on eac
 Group edits save on each Creator's Cell; if a Cell is down, its Creators are listed as not saved. A new default is saved on Control and reaches every Cell with the next agency copy.
 
 **Payroll and shift records**
-Records, timesheets, and Recorded earnings add every Cell's sales; a Cell that does not answer fails the read. Shift history shows Cells with unavailable or delayed sales health.
+Records, timesheets, and Recorded earnings include available Cell sales and flag earnings when a Cell is delayed. Shift history shows Cells with unavailable or delayed sales health.
 
 **Feed posts and stories**
 Auto posts go out once with a send id. Stories and posts made by hand are refused in Cell mode until they have send ids.
@@ -110,7 +110,7 @@ Control finds the Clock event's time on each Creator; each Creator's Cell moves 
 
 Say "yes, Release 1 features signed" in the build chat.
 We record your name, the date and the table's fingerprint
-(short form: `4261656335593beb`).
+(short form: `1cb4b59f5354e032`).
 Any change to the table needs a new yes.
 
 ## What is in each part
@@ -323,7 +323,7 @@ Generated from `service/cell_features.json` by
 
 </details>
 
-<details><summary>Connect a Creator (sessions) (partial; 14 routes, 3 jobs)</summary>
+<details><summary>Connect a Creator (sessions) (partial; 14 routes, 4 jobs)</summary>
 
 - `DELETE /admin/accounts/{account_id}`
 - `DELETE /api/of/v2/sessions`
@@ -340,6 +340,7 @@ Generated from `service/cell_features.json` by
 - `POST /fleet/accounts/left`
 - `POST /fleet/reservations`
 - `account-purge-resume`
+- `creator-leave-resend`
 - `pump-supervisor`
 - `reservation-activation-retry`
 

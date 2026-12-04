@@ -11,7 +11,7 @@ import threading
 import time
 from typing import Annotated, Literal
 
-from fastapi import APIRouter, Header
+from fastapi import APIRouter, Header, HTTPException
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, StrictInt, StrictStr
 
@@ -53,7 +53,7 @@ def install(sync_url: str) -> None:
                    " state TEXT CHECK (state IN ('pending','active')), expires_at REAL)")
         db.execute("CREATE TABLE IF NOT EXISTS creator_handoff_ops (op TEXT PRIMARY KEY, batch TEXT NOT NULL)")
         have = {r[1] for r in db.execute("PRAGMA table_info(creator_reservations)")}
-        for col, kind in (("handoff_op", "TEXT"), ("handoff_batch", "TEXT")):
+        for col, kind in (("handoff_op", "TEXT"), ("handoff_batch", "TEXT"), ("readd_by", "TEXT")):
             if col not in have:
                 db.execute(f"ALTER TABLE creator_reservations ADD COLUMN {col} {kind}")
         db.execute("INSERT OR IGNORE INTO creator_handoff_ops (op, batch)"
@@ -71,20 +71,28 @@ async def drop_claim(conn, account_id: str, platform: str) -> None:
                        {"a": account_id, "p": platform})
 
 
+class CreatorLeft(HTTPException):
+    def __init__(self, account_id: str, message: str):
+        super().__init__(409, {"error": "left", "account_id": account_id, "message": message})
+
+
 def reserve(path: str, cell: str, platform: str, account_id: str, state: str,
-            now: float | None = None, *, link_gen: int | None = None) -> tuple[int, dict]:
+            now: float | None = None, *, link_gen: int | None = None,
+            by_user_id: str | None = None) -> tuple[int, dict]:
     from db import account_purge
     now = time.time() if now is None else now
     with _immediate(path) as db:
         if account_purge.running(account_id) or account_purge.pending(account_id) or account_purge.has_mark(db, account_id):
             return 409, {"error": "purge_running", "account_id": account_id}
         creator_links.raise_to(account_id, link_gen, db)
-        tomb = left_creators.tombstone(db, account_id, platform)
-        if state == "active" and tomb.left and not creator_links.newer_than(link_gen, tomb.link_gen):
-            return 409, {"error": "left", "account_id": account_id}
-        row = db.execute(f"SELECT platform, cell, state, {_LIVE} FROM creator_reservations WHERE account_id = :a",
-                         {"a": account_id, "now": now}).fetchone()
+        row = db.execute(f"SELECT platform, cell, state, {_LIVE}, readd_by FROM creator_reservations"
+                         " WHERE account_id = :a", {"a": account_id, "now": now}).fetchone()
         live = row is not None and bool(row[3])
+        held = row[4] if row is not None and row[1] == cell and (live or state == "active") else None
+        readd_by = (by_user_id if state == "pending" else None) or held
+        tomb = left_creators.tombstone(db, account_id, platform)
+        if left_creators.blocks_claim(db, account_id, tomb, state, link_gen, readd_by):
+            return 409, {"error": "left", "account_id": account_id, "message": left_creators.READD_MESSAGE}
         if live and row[1] != cell:
             return 409, {"error": "lives_in_cell", "cell": row[1], "platform": row[0]}
         if live and row[0] != platform:
@@ -94,14 +102,16 @@ def reserve(path: str, cell: str, platform: str, account_id: str, state: str,
         active = state == "active" or (live and row[2] == "active")
         got = "active" if active else "pending"
         expires = None if active else now + PENDING_TTL_S
-        db.execute("INSERT INTO creator_reservations (account_id, platform, cell, state, expires_at)"
-                   " VALUES (?, ?, ?, ?, ?) ON CONFLICT (account_id) DO UPDATE SET platform = excluded.platform,"
-                   " cell = excluded.cell, state = excluded.state, expires_at = excluded.expires_at",
-                   (account_id, platform, cell, got, expires))
+        readd_by = readd_by if tomb.left else None
+        db.execute("INSERT INTO creator_reservations (account_id, platform, cell, state, expires_at, readd_by)"
+                   " VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT (account_id) DO UPDATE SET platform = excluded.platform,"
+                   " cell = excluded.cell, state = excluded.state, expires_at = excluded.expires_at,"
+                   " readd_by = excluded.readd_by",
+                   (account_id, platform, cell, got, expires, readd_by))
         if state == "pending":
             creator_links.bump(db, account_id)
         elif tomb.left:
-            left_creators.forget(db, account_id, platform)
+            left_creators.rejoin(db, account_id, platform, readd_by)
         gen = creator_links.get(account_id, db)
         db.execute("COMMIT")
     return 200, {"account_id": account_id, "platform": platform, "cell": cell, "state": got, "expires_at": expires,
@@ -181,6 +191,7 @@ class _Claim(BaseModel):
     platform: StrictStr
     state: Literal["pending", "active"]
     link_gen: creator_links.LinkGen | None = None
+    by_user_id: StrictStr | None = None
 
 
 @router.post("/fleet/reservations")
@@ -201,7 +212,7 @@ def take(body: _Claim, authorization: Annotated[str | None, Header()] = None):
         return JSONResponse({"detail": {"error": "not_owner"}}, status_code=403)
     from db.engine import sync_database_url
     status, out = reserve(db_path(sync_database_url()), cell, body.platform, body.creator_id,
-                          body.state, link_gen=body.link_gen)
+                          body.state, link_gen=body.link_gen, by_user_id=body.by_user_id)
     if status != 200:
         log.warning("Cells: reservation %s:%s for %s refused: %s", body.platform, body.creator_id, cell, out)
     return JSONResponse(out if status == 200 else {"detail": out}, status_code=status)
@@ -211,10 +222,13 @@ def claim_on_control(platform: str, account_id: str, state: str) -> dict:
     import httpx
 
     import accounts
+    import auth
     url = os.environ.get("OI_CELL_CONTROL_URL", "").rstrip("/")
     if not url:
         raise refusal(503, "control_unreachable", account_id=account_id, why="OI_CELL_CONTROL_URL unset")
-    body = {"creator_id": account_id, "platform": platform, "state": state, "link_gen": creator_links.get(account_id)}
+    user = auth.get_request_user()
+    body = {"creator_id": account_id, "platform": platform, "state": state, "link_gen": creator_links.get(account_id),
+            "by_user_id": user.id if user is not None else None}
     try:
         r = httpx.post(f"{url}/fleet/reservations", timeout=CALL_TIMEOUT_S, json=body,
                        headers={"Authorization": f"Bearer {os.environ.get('OI_CELL_COPY_KEY', '')}"})
@@ -234,7 +248,9 @@ def claim_on_control(platform: str, account_id: str, state: str) -> dict:
         raise refusal(409, error, account_id=account_id)
     if r.status_code == 409 and error == "PlatformCollision":
         raise accounts.PlatformCollision(f"{detail.get('message')} (Cell {detail.get('cell')})")
-    if r.status_code == 409 and error in ("purge_running", "left"):
+    if r.status_code == 409 and error == "left":
+        raise CreatorLeft(account_id, str(detail.get("message") or left_creators.READD_MESSAGE))
+    if r.status_code == 409 and error == "purge_running":
         raise refusal(409, error, account_id=account_id)
     if r.status_code == 409 and error == "lives_in_cell":
         raise refusal(409, "lives_in_cell", cell=detail.get("cell"), account_id=account_id)
@@ -264,6 +280,9 @@ def _activate(platform: str, account_id: str) -> bool:
         _pending_activation.discard(key)
     try:
         claim_on_control(platform, account_id, "active")
+    except CreatorLeft:
+        log.warning("Cells: Creator %s:%s left the Agency; stopped reservation activation", platform, account_id)
+        return False
     except Exception as e:
         with _activation_lock:
             _pending_activation.add(key)

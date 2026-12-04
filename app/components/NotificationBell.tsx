@@ -4,7 +4,7 @@
 import { useCallback, useEffect, useMemo, useReducer, useRef, useState, type ReactNode } from "react";
 import { useQueries } from "@tanstack/react-query";
 import Link from "next/link";
-import { Bell, Settings2 } from "lucide-react";
+import { Bell, ChevronLeft, RefreshCw, Settings, Settings2 } from "lucide-react";
 
 import { useScope } from "@/contexts/ScopeContext";
 import { useAccounts, useActiveAccounts } from "@/hooks/useAccounts";
@@ -14,7 +14,6 @@ import { useOfReadGate } from "@/hooks/useOfReadGate";
 import { gateOptions, onScreenGate } from "@/lib/ofReadGate";
 import { MoneyRailRestoreButton } from "@/components/MoneyRail";
 import { relay } from "@/lib/relay";
-import { lazyModule, useLazyModule } from "@/lib/lazyModule";
 import { accountCan } from "@/lib/platform";
 import { proxyImage } from "@/lib/mediaUrl";
 import { cn } from "@/lib/utils";
@@ -22,8 +21,8 @@ import { EmptyState } from "@/components/ui/infloww";
 import { Bell01Line } from "@/components/shell/inflowwIcons";
 import { HEADER_TILE, HEADER_TILE_ICON } from "@/components/shell/headerTile";
 import { FanOnlineDot } from "@/components/chat/OnlineDot";
+import { ProRow, ProRowsSkeleton } from "./NotificationProRow";
 import { FAN_TABS_FULL_LABEL, type FanTab } from "@/components/chat/useFanTabs";
-import type { FanId } from "@/lib/fanId";
 import type { NotificationUser } from "@/lib/moneyRailStorage";
 import { notificationHref, onNotificationClick } from "@/lib/notificationLink";
 import { usePushState } from "@/lib/webPush";
@@ -36,13 +35,15 @@ import {
   mapOfTypeToKey,
   readNotifFilterId,
   readNotifHistory,
+  readNotifResponded,
+  respondedAfter,
   writeNotifFilterId,
   type CachedNotification,
   type NotifTypeKey,
 } from "@/lib/notifSettings";
 import { Skeleton } from "@/components/ui/Skeleton";
 import {
-  type BellPane, initialBellState, markAllControl, notificationBellReducer, ofListOnScreen, OPEN_AGENCY_EVENT,
+  type BellPane, arrivalTabs, initBell, markAllControl, notificationBellReducer, ofListOnScreen, OPEN_AGENCY_EVENT,
 } from "./notificationBellReducer";
 import { NOTIF_PAGE_SIZE, fmtTime, notifPath, parseList, renderText } from "@/lib/notifText";
 
@@ -61,6 +62,16 @@ export const FILTERS: Filter[] = [
   { id: "favorited",   label: "Likes",         type: "favorited"  },
   { id: "message",     label: "Messages",      type: "message"    },
 ];
+
+export const PRO_FILTERS: Filter[] = [
+  { id: "subscribed", label: "Subscriptions", type: "subscribed" },
+  { id: "tip",        label: "Tips",          type: "tip"        },
+  { id: "purchases",  label: "Purchases",     type: "purchases"  },
+  { id: "all",        label: "OnlyFans",      type: null         },
+];
+const PRO_IDS = PRO_FILTERS.map((f) => f.id);
+const PRO_ICON = "size-8 shrink-0 grid place-items-center rounded-md text-fg-dim hover:text-fg";
+const TOPBAR_IDS = FILTERS.map((f) => f.id);
 
 export interface NotificationItem {
   id?: number | string;
@@ -159,6 +170,7 @@ export function useNotificationFeed(
     loading: enabled && queries.some((q) => q.isLoading),
     error: queries.find((q) => q.error)?.error as Error | undefined,
     refetch: () => { for (const q of queries) if (q.error) void q.refetch(); },
+    refresh: () => { for (const q of queries) void q.refetch(); },
   };
 }
 
@@ -256,18 +268,17 @@ export function NotificationBell(props: NotificationBellProps = {}) {
   const proProps = props.variant === "messages-pro" ? props : null;
   const pro = proProps !== null;
   const agency = props.variant === "messages-pro" ? undefined : props.agency;
-  const [bell, dispatch] = useReducer(notificationBellReducer, initialBellState);
+  const filters = pro ? PRO_FILTERS : FILTERS;
+  // safe against hydration mismatch: the dropdown (only reader of `filter`) is closed at SSR time
+  const [bell, dispatch] = useReducer(notificationBellReducer, pro ? PRO_IDS : TOPBAR_IDS,
+    (ids) => initBell(readNotifFilterId(), ids));
   if (!agency && bell.pane === "agency") dispatch({ type: "pane", pane: "of" });
   const { open, pane, tabsFull } = bell;
   const { accountId } = useScope();
   const activeAccounts = useActiveAccounts();
-  // safe against hydration mismatch: the dropdown (only reader of `filter`) is closed at SSR time
-  const [filter, setFilter] = useState<Filter>(() => {
-    const id = readNotifFilterId();
-    return FILTERS.find((f) => f.id === id) ?? FILTERS[0];
-  });
+  const filter = filters.find((f) => f.id === bell.filter) ?? filters[0];
   const pickFilter = (f: Filter) => {
-    setFilter(f);
+    dispatch({ type: "filter", id: f.id });
     writeNotifFilterId(f.id);
   };
   const push = usePushState();
@@ -287,7 +298,8 @@ export function NotificationBell(props: NotificationBellProps = {}) {
   }, [hasAgency]);
 
   useEffect(() => {
-    const onArrived = () => dispatch({ type: "arrived" });
+    const onArrived = (e: Event) =>
+      dispatch({ type: "arrived", tabs: pro ? arrivalTabs((e as CustomEvent<string | null>).detail, PRO_IDS) : undefined });
     const onCleared = () => dispatch({ type: "cleared" });
     window.addEventListener(NOTIF_ARRIVED_EVENT, onArrived);
     window.addEventListener(NOTIF_CLEARED_EVENT, onCleared);
@@ -295,7 +307,7 @@ export function NotificationBell(props: NotificationBellProps = {}) {
       window.removeEventListener(NOTIF_ARRIVED_EVENT, onArrived);
       window.removeEventListener(NOTIF_CLEARED_EVENT, onCleared);
     };
-  }, []);
+  }, [pro]);
 
   const countAccountId = pro && !activeAccounts.some((a) => a.id === accountId && a.session_dead_at) ? accountId : null;
   const { count: scopedCount, refetch: refetchCount } = useOfNotifCount(countAccountId);
@@ -334,7 +346,8 @@ export function NotificationBell(props: NotificationBellProps = {}) {
   useEffect(() => {
     if (!open) return;
     const onClick = (e: MouseEvent) => {
-      if (!ref.current?.contains(e.target as Node)) closePanel();
+      const t = e.target as Element;
+      if (!ref.current?.contains(t) && !t.closest?.("[data-emoji-popover]")) closePanel();
     };
     const onKey = (e: KeyboardEvent) => { if (e.key === "Escape") closePanel(); };
     document.addEventListener("pointerdown", onClick);
@@ -365,6 +378,14 @@ export function NotificationBell(props: NotificationBellProps = {}) {
     const seenIds = new Set<string>();
     for (const m of acc) if (m.n.id != null) seenIds.add(`${m.accountId}:${m.n.id}`);
     const history = readNotifHistory();
+    if (pro) {
+      const responded = readNotifResponded();
+      for (const [i, m] of acc.entries()) {
+        if (m.n.respondedBy !== undefined) continue;
+        const by = respondedAfter(responded, m.accountId, (m.n.user || m.n.fromUser)?.id, m.ts);
+        if (by !== undefined) acc[i] = { ...m, n: { ...m.n, respondedBy: by } };
+      }
+    }
     const wantKey: NotifTypeKey | null = filter.id === "all"
       ? null
       : (filter.id as NotifTypeKey);
@@ -390,13 +411,45 @@ export function NotificationBell(props: NotificationBellProps = {}) {
     acc.sort((a, b) => b.ts - a.ts);
     return acc.slice(0, NOTIF_ALL_CAP);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [feed.rows, targetAccountIds, filter.id, historyTick]);
+  }, [feed.rows, targetAccountIds, filter.id, historyTick, pro]);
 
   const anyLoading = feed.loading;
   const firstError = feed.error;
   const showAccountTag = targetAccountIds.length > 1;
   const accountLabel = useAccountLabelMap(activeAccounts);
   const total = bell.arrivals + (agency?.unread ?? 0);
+  const refresh = () => {
+    feed.refresh();
+    if (countAccountId) void refetchCount();
+  };
+  const markAllButton = allModels && markShown && (
+    <button
+      type="button"
+      disabled={marking || markIds.length === 0}
+      aria-busy={marking}
+      onClick={() => void markAll(markIds)}
+      className="shrink-0 px-2 py-0.5 text-[12px] font-semibold text-accent hover:underline disabled:opacity-50 disabled:no-underline"
+    >
+      {marking ? "Marking…" : "Mark all read"}
+    </button>
+  );
+  const markStatusNote = allModels && markStatus && (
+    <span role="status" className="px-4 py-1 text-[11px] text-err">{markStatus}</span>
+  );
+  const pushHint = pushHintShown(settings, push) && (
+    <button
+      type="button"
+      onClick={() => dispatch({ type: "pane", pane: "settings" })}
+      className="w-full px-3 py-1.5 border-b border-border text-left text-[11px] text-warn hover:bg-bg-elev-1"
+    >
+      {PUSH_HINT}
+    </button>
+  );
+  const tabsFullNote = tabsFull && (
+    <div role="status" className="px-3 py-2 border-b border-border text-xs text-warn">
+      {FAN_TABS_FULL_LABEL}
+    </div>
+  );
 
   return (
     <div className={pro ? "flex flex-1" : "relative"} ref={ref}>
@@ -429,11 +482,104 @@ export function NotificationBell(props: NotificationBellProps = {}) {
         )}
       </button>
       )}
-      {open && (
+      {open && proProps && (
+        <div
+          role="dialog"
+          aria-label="Notifications"
+          className={cn(
+            proProps.classNames.panel,
+            "absolute z-50 flex flex-col overflow-hidden rounded-[12px] border border-border bg-[var(--inf-notif-panel,var(--color-panel))] shadow-xl",
+          )}
+        >
+          <div className="flex items-center gap-1 px-4 pt-3 pb-1">
+            {pane === "settings" && (
+              <button
+                type="button"
+                aria-label="Back to notifications"
+                onClick={() => dispatch({ type: "pane", pane: "of" })}
+                className={cn(PRO_ICON, "-ml-2")}
+              >
+                <ChevronLeft aria-hidden className="size-5" />
+              </button>
+            )}
+            <h2 className="min-w-0 flex-1 truncate text-[16px] font-semibold text-fg">Notifications</h2>
+            {pane === "of" && (
+              <>
+                {markAllButton}
+                <button type="button" aria-label="Refresh" title="Refresh" onClick={refresh} className={PRO_ICON}>
+                  <RefreshCw aria-hidden className="size-4.5" />
+                </button>
+                <button
+                  type="button"
+                  aria-label="Notification settings"
+                  title="Settings"
+                  onClick={() => dispatch({ type: "pane", pane: "settings" })}
+                  className={cn(PRO_ICON, "-mr-2")}
+                >
+                  <Settings aria-hidden className="size-4" />
+                </button>
+              </>
+            )}
+          </div>
+          {pane === "settings" ? (
+            <NotifSettingsPane />
+          ) : targetAccountIds.length === 0 ? (
+            <NoSessionsNote />
+          ) : (
+            <>
+              <div className="no-scrollbar flex shrink-0 gap-4 overflow-x-auto border-b border-[var(--inf-rule,var(--color-border))] px-4 pt-2.5 pb-3">
+                {PRO_FILTERS.map((f) => {
+                  const on = filter.id === f.id;
+                  const n = bell.tabArrivals[f.id] ?? 0;
+                  return (
+                    <button
+                      key={f.id}
+                      type="button"
+                      aria-pressed={on}
+                      onClick={() => pickFilter(f)}
+                      className={cn(
+                        "relative h-7 shrink-0 rounded-full px-4 text-[15px] font-medium",
+                        on ? "bg-accent text-white" : "bg-border text-fg hover:text-accent",
+                      )}
+                    >
+                      {f.label}
+                      {n > 0 && (
+                        <span
+                          aria-label={`${n} new`}
+                          className="absolute -top-2.5 -right-2.5 min-w-5.5 h-5.5 px-1 grid place-items-center rounded-full border border-white/70 bg-[var(--inf-online,var(--color-ok))] text-[12px] leading-none text-white tabular-nums"
+                        >
+                          {n > 99 ? "99+" : n}
+                        </span>
+                      )}
+                    </button>
+                  );
+                })}
+              </div>
+              {markStatusNote}
+              <MoneyRailRestoreButton />
+              {pushHint}
+              <div className="min-h-0 flex-1 overflow-y-auto">
+                {tabsFullNote}
+                {anyLoading
+                  ? <ProRowsSkeleton />
+                  : <FeedStatus loading={false} error={firstError} empty={merged.length === 0} />}
+                {merged.map((m, i) => (
+                  <ProRow
+                    key={`${m.accountId}:${m.n.id ?? i}`}
+                    n={m.n}
+                    accountId={m.accountId}
+                    accountLabel={showAccountTag ? (accountLabel.get(m.accountId) ?? null) : null}
+                    onOpenFan={openFan && ((tab) => dispatch({ type: "tabsFull", full: openFan(tab) === "full" }))}
+                  />
+                ))}
+              </div>
+            </>
+          )}
+        </div>
+      )}
+      {open && !proProps && (
         <div className={cn(
-          proProps
-            ? cn(proProps.classNames.panel, "absolute")
-            : "fixed inset-x-2 top-[var(--chrome-top)] w-auto max-h-[70vh] sm:absolute sm:inset-x-auto sm:right-0 sm:top-auto sm:mt-1 sm:w-[380px] sm:max-h-[480px]",
+          "fixed inset-x-2 top-[var(--chrome-top)] w-auto max-h-[70vh] sm:absolute sm:inset-x-auto sm:right-0 sm:top-auto sm:mt-1 sm:w-[380px] sm:max-h-[480px]",
           "bg-panel border border-border rounded-lg shadow-xl z-40 flex flex-col",
         )}>
           <div role="tablist" aria-label="Notification feeds" className="flex gap-1 border-b border-border p-2">
@@ -482,35 +628,11 @@ export function NotificationBell(props: NotificationBellProps = {}) {
                     </button>
                   ))}
                 </div>
-                {allModels && markShown && (
-                  <button
-                    type="button"
-                    disabled={marking || markIds.length === 0}
-                    aria-busy={marking}
-                    onClick={() => void markAll(markIds)}
-                    className="shrink-0 px-2 py-0.5 text-[11px] font-semibold text-accent hover:underline disabled:opacity-50 disabled:no-underline"
-                  >
-                    {marking ? "Marking…" : "Mark all read"}
-                  </button>
-                )}
-                {allModels && markStatus && <span role="status" className="shrink-0 text-[11px] text-err">{markStatus}</span>}
               </div>
               <MoneyRailRestoreButton />
-              {pushHintShown(settings, push) && (
-                <button
-                  type="button"
-                  onClick={() => dispatch({ type: "pane", pane: "settings" })}
-                  className="w-full px-3 py-1.5 border-b border-border text-left text-[11px] text-warn hover:bg-bg-elev-1"
-                >
-                  {PUSH_HINT}
-                </button>
-              )}
+              {pushHint}
               <div className="flex-1 overflow-y-auto">
-                {tabsFull && (
-                  <div role="status" className="px-3 py-2 border-b border-border text-xs text-warn">
-                    {FAN_TABS_FULL_LABEL}
-                  </div>
-                )}
+                {tabsFullNote}
                 <FeedStatus loading={anyLoading} error={firstError} empty={merged.length === 0} />
                 {merged.map((m, i) => (
                   <Row
@@ -518,14 +640,12 @@ export function NotificationBell(props: NotificationBellProps = {}) {
                     n={m.n}
                     accountId={m.accountId}
                     accountLabel={showAccountTag ? (accountLabel.get(m.accountId) ?? null) : null}
-                    reply={pro}
-                    onOpenFan={openFan && ((tab) => dispatch({ type: "tabsFull", full: openFan(tab) === "full" }))}
                   />
                 ))}
               </div>
             </>
           )}
-          {!pro && pane === "of" && (
+          {pane === "of" && (
             <Link
               href="/notifications"
               onClick={closePanel}
@@ -541,14 +661,12 @@ export function NotificationBell(props: NotificationBellProps = {}) {
 }
 
 export function Row({
-  n, accountId, accountLabel, reply, onOpenFan, size = "bell",
+  n, accountId, accountLabel, size = "bell",
 }: {
   n: NotificationItem;
   accountId: string;
   accountLabel: string | null;
   size?: NotifSize;
-  reply?: boolean;
-  onOpenFan?: (tab: FanTab) => void;
 }) {
   const user = n.user || n.fromUser || {};
   const avatar = proxyImage(user.avatar ?? null, accountId);
@@ -596,27 +714,13 @@ export function Row({
       </div>
     </>
   );
-  const fanId: FanId | undefined = user.id;
-  const name = user.name || user.username || `fan ${fanId}`;
-  const replyable = reply && fanId != null && mapOfTypeToKey(n.type) === "message";
   const responded = typeof n.respondedBy === "string" ? n.respondedBy : null;
-  const footed = replyable || responded != null;
+  const footed = responded != null;
   const divider = page ? "border-b border-border last:border-b-0" : "border-b border-border/60 last:border-b-0";
   const cls = page
     ? cn("min-h-[60px] px-4 py-3 flex items-start gap-3 hover:bg-bg-elev-2", !footed && divider)
     : cn("px-3 py-2 flex items-start gap-2.5 hover:bg-bg-elev-1/40", !footed && divider);
-  const row = onOpenFan && fanId != null ? (
-    <button
-      type="button"
-      className={cn(cls, "w-full text-left")}
-      onClick={() => {
-        dispatchNotifCleared();
-        onOpenFan({ accountId, fanId, name });
-      }}
-    >
-      {body}
-    </button>
-  ) : href ? (
+  const row = href ? (
     <a
       href={href}
       className={cls}
@@ -634,34 +738,9 @@ export function Row({
   return (
     <div className={divider}>
       {row}
-      {responded != null ? (
-        <div className="pr-3 pb-2 pl-12 text-xs text-fg-dim">
-          <span className="font-medium text-fg">{responded || "A teammate"}</span> has responded
-        </div>
-      ) : fanId != null && (
-        // keyed by Fan: an index-keyed row could hand this one another Fan's props and send a typed line to the wrong Fan
-        <QuickReply key={`${accountId}:${fanId}:${n.id ?? ""}`} accountId={accountId} fanId={fanId} name={name} />
-      )}
-    </div>
-  );
-}
-
-const quickReplyField = lazyModule(() => import("./NotificationQuickReply"));
-
-function QuickReply({ accountId, fanId, name }: { accountId: string; fanId: FanId; name: string }) {
-  const [open, setOpen] = useState(false);
-  const field = useLazyModule(quickReplyField);
-  return (
-    <div className="pr-3 pb-2 pl-12">
-      <button
-        type="button"
-        aria-expanded={open}
-        onClick={() => setOpen((v) => !v)}
-        className="text-xs font-semibold text-accent hover:underline"
-      >
-        Reply
-      </button>
-      {open && field && <field.QuickReplyField accountId={accountId} fanId={fanId} name={name} />}
+      <div className="pr-3 pb-2 pl-12 text-xs text-fg-dim">
+        <span className="font-medium text-fg">{responded || "A teammate"}</span> has responded
+      </div>
     </div>
   );
 }

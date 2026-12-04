@@ -143,7 +143,7 @@ export function ChatHeader({
           <div className={cn(MP.chatHeader.right, "col-start-4 row-start-1 md:row-end-3 justify-self-end flex flex-none items-center")}>
             <OpenInNewTabButton accountId={accountId} fanId={fanId} name={name} />
             <div className="lg:hidden">
-              <HeaderTranslate />
+              <HeaderTranslate accountId={accountId} />
             </div>
             <button
               type="button"

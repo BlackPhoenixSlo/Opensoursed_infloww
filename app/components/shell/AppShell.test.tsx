@@ -202,6 +202,36 @@ describe("AppShell on Messages Pro: a window of its own (ADR-0002)", () => {
     open.mockRestore();
   });
 
+  describe("in the phone apps (Capacitor)", () => {
+    beforeEach(() => {
+      window.Capacitor = { isNativePlatform: () => true, getPlatform: () => "ios", Plugins: {} };
+    });
+    afterEach(() => {
+      delete window.Capacitor;
+    });
+
+    it("Messages Pro is a page inside the shell: top bar and menu toggle stay, so the drawer is the way back", () => {
+      pathname = "/messages-pro";
+      render(<AppShell>page</AppShell>);
+      expect(screen.getByRole("banner")).toBeInTheDocument();
+      expect(toggle()).toBeInTheDocument();
+      expect(main()).toHaveTextContent("page");
+      expect(main().classList.contains("messages-pro-viewport")).toBe(false);
+    });
+
+    it("the Messages Pro row navigates in place and offers no extra window", () => {
+      const open = vi.spyOn(window, "open").mockReturnValue(null);
+      render(<AppShell>page</AppShell>);
+      fireEvent.click(toggle());
+      const drawer = document.getElementById("app-sidebar-drawer") as HTMLElement;
+      const row = [...drawer.querySelectorAll("a")].find((a) => a.textContent === "Messages Pro")!;
+      expect(fireEvent.click(row)).toBe(true);
+      expect(open).not.toHaveBeenCalled();
+      expect(screen.queryByRole("button", { name: "Open another Messages Pro window" })).toBeNull();
+      open.mockRestore();
+    });
+  });
+
   describe("in the desktop app's main window (no opener, not named messages-pro)", () => {
     const realLocation = window.location;
     const replace = vi.fn();

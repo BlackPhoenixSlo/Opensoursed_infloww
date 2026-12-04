@@ -1,6 +1,7 @@
 "use client";
 
 
+import { PartialCells } from "@/components/ui/PartialCells";
 import { useState, type ReactNode } from "react";
 
 import { useActionAllowed } from "@/components/shell/useGrantedPages";
@@ -115,6 +116,7 @@ function OwnerClockedHours({ from, to }: { from: string | null; to: string | nul
         <div>
           <h2 className="text-sm font-medium text-fg">Clocked hours</h2>
           <p className="text-xs text-fg-dim mt-0.5">{PLATFORM_NOTICE}</p>
+          <PartialCells cells={sheet.data?.cellSales.failedCells} className="text-xs" />
         </div>
         <div className="flex flex-wrap items-center gap-3">
           <div className="flex flex-wrap">

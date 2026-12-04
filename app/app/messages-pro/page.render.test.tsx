@@ -783,7 +783,7 @@ describe("the Messages Pro page", () => {
   };
   const markReads = () => relayPost.mock.calls.filter(([path]) => path === NOTIF_READ);
 
-  it("\"Notifications\" sits beside Online Fans, and its badge shows `all` from the count route for the scoped Creator, following a scope change; each Creator tab shows its own count in teal (page-parity 07 SH6)", async () => {
+  it("\"Notifications\" sits beside Online Fans, and its badge shows `all` from the count route for the scoped Creator, following a scope change; Creator tabs read and show no notification count", async () => {
     window.localStorage.setItem("chatterly:scope", `model:${ACCOUNT_ID}`);
     serveCounts({ [ACCOUNT_ID]: 7, [OTHER_ACCOUNT_ID]: 120 });
     renderPage("/messages-pro");
@@ -791,17 +791,15 @@ describe("the Messages Pro page", () => {
     await vi.waitFor(() => expect(notifications()).toHaveAccessibleName("Notifications 7"));
     expectDomOrder([onlineFans(), notifications(), screen.getByRole("group", { name: "Inbox, settings and sort" })]);
     expect(countReadsFor(ACCOUNT_ID)).toHaveLength(1);
-    const tabCounts = () => within(screen.getByRole("tablist", { name: "Creator tabs" }))
-      .queryAllByText("notifications").map((sr) => sr.parentElement!);
-    await vi.waitFor(() => expect(tabCounts().map((b) => b.textContent)).toEqual(["7 notifications", "99+ notifications"]));
-    for (const b of tabCounts()) expect(b).toHaveClass("bg-[var(--inf-online,var(--color-ok))]");
+    expect(countReadsFor(OTHER_ACCOUNT_ID)).toHaveLength(0);
+    expect(within(screen.getByRole("tablist", { name: "Creator tabs" })).queryByText("notifications")).toBeNull();
 
     await userEvent.click(screen.getByRole("button", { name: "Scope to Other Creator" }));
     await vi.waitFor(() => expect(notifications()).toHaveAccessibleName("Notifications 120"));
     expect(countReadsFor(OTHER_ACCOUNT_ID)).toHaveLength(1);
   });
 
-  it("\"Notifications\" hides its badge at zero and on a failed read; under All Models it sums the Creator tabs' cached counts", async () => {
+  it("\"Notifications\" hides its badge at zero and on a failed read; under All Models nothing reads a count", async () => {
     let reply: () => unknown = () => ({ all: 0, subscribed: 0, purchases: 0, tip: 0 });
     routeRelay(NOTIF_COUNT, () => reply());
     answerMarkRead(0);
@@ -829,8 +827,8 @@ describe("the Messages Pro page", () => {
     renderPage("/messages-pro");
     expect(await screen.findByRole("heading", { level: 2, name: "All Models" })).toBeInTheDocument();
     await vi.waitFor(() => expect(listedFans()).toContain("Fixture Fan Four"));
-    await vi.waitFor(() => expect(within(screen.getByRole("tablist", { name: "Creator tabs" })).getAllByText("notifications").length).toBeGreaterThan(0));
-    await vi.waitFor(() => expect(notifications()).toHaveAccessibleName("Notifications 14"));
+    expect(countReads()).toHaveLength(0);
+    expect(notifications()).toHaveAccessibleName("Notifications");
   });
 
   it("clicking \"Notifications\" opens the bell's panel and filters for the scoped Creator; closing it reads the count again", async () => {
@@ -848,10 +846,12 @@ describe("the Messages Pro page", () => {
     expect(await screen.findByText("subscribed to your profile")).toBeInTheDocument();
     expect(markReads().map(([, , ctx]) => ctx?.accountId)).toEqual([ACCOUNT_ID]);
     await vi.waitFor(() => expect(notifications()).toHaveAccessibleName("Notifications"));
-    for (const name of ["Subscriptions", "Purchases", "Tips", "Comments", "Likes"]) {
-      expect(screen.getByRole("button", { name })).toBeInTheDocument();
+    const panel = within(screen.getByRole("dialog", { name: "Notifications" }));
+    for (const name of ["Subscriptions", "Tips", "Purchases", "OnlyFans"]) {
+      expect(panel.getByRole("button", { name })).toBeInTheDocument();
     }
-    expect(screen.getByRole("tab", { name: "Settings" })).toBeInTheDocument();
+    expect(panel.queryByRole("button", { name: "Comments" })).toBeNull();
+    expect(panel.getByRole("button", { name: "Notification settings" })).toBeInTheDocument();
     const listReads = relayGet.mock.calls.filter(([path]) => path.includes("/api/of/v2/users/notifications?"));
     expect(listReads.map(([, ctx]) => ctx?.accountId)).toEqual([ACCOUNT_ID]);
 
@@ -890,7 +890,7 @@ describe("the Messages Pro page", () => {
     expect(storedSurfaces()).toEqual(["popup", "group"]);
 
     await userEvent.click(notifications());
-    await vi.waitFor(() => expect(screen.getByRole("tab", { name: "Settings" })).toBeInTheDocument());
+    await vi.waitFor(() => expect(screen.getByRole("button", { name: "Notification settings" })).toBeInTheDocument());
 
     await userEvent.click(railSwitch());
     expect(railSwitch()).toHaveAttribute("aria-checked", "true");
@@ -939,7 +939,7 @@ describe("the Messages Pro page", () => {
     ctx?.accountId === ACCOUNT_ID
       ? [{ id: 900000002, type: "tip", text: "sent you a tip", createdAt: ago(2), user: fanUser(FANS[1]) }]
       : []);
-  const notificationRow = async () => (await screen.findByText("sent you a tip")).closest("button")!;
+  const notificationRow = () => screen.findByRole("button", { name: "Open chat with Fixture Fan Two" });
 
   it("a notification row about a Fan opens that Fan in a Fan tab in this window, and opening it again reuses the tab", async () => {
     window.localStorage.setItem("chatterly:scope", `model:${ACCOUNT_ID}`);
@@ -1067,25 +1067,33 @@ describe("the Messages Pro page", () => {
     await vi.waitFor(() => expect(listedFans()).toContain("Fixture Fan Four"));
     await userEvent.click(notifications());
     await screen.findByText("sent you a message");
-    await userEvent.click(screen.getByRole("button", { name: "Reply" }));
+    expect(threadReads()).toEqual([]);
+    await armReply();
     const fanFourMessages = () =>
       queryClient.getQueryData<OFMessage[]>(["messages", OTHER_ACCOUNT_ID, FAN_FOUR.id]) ?? [];
-    return { field: await screen.findByRole("textbox", { name: "Reply to Fixture Fan Four" }), fanFourMessages };
+    return { field: replyField, fanFourMessages };
+  }
+  const threadReads = () => relayGet.mock.calls.filter(([path]) => path.startsWith(`${THREAD_OF_FAN_FOUR}?`))
+    .map(([, ctx]) => ctx?.accountId);
+  const replyField = () => screen.getByRole("textbox", { name: "Reply to Fixture Fan Four" });
+  async function armReply() {
+    const reads = threadReads().length;
+    await userEvent.click(replyField());
+    await vi.waitFor(() => expect(threadReads().length).toBeGreaterThan(reads));
   }
 
   it("a message notification's Reply posts the text to the Fan's chat messages route as the notification's Creator, then clears and reads \"Sent\"", async () => {
     const { field } = await openReply();
-    await vi.waitFor(() => expect(relayGet.mock.calls.filter(([path]) => path.startsWith(`${THREAD_OF_FAN_FOUR}?`))
-      .map(([, ctx]) => ctx?.accountId)).toEqual([OTHER_ACCOUNT_ID]));
+    expect(threadReads()).toEqual([OTHER_ACCOUNT_ID]);
     relayPost.mockImplementation((path: string) => Promise.resolve(path === THREAD_OF_FAN_FOUR
       ? { id: 810000001, text: "Fixture quick reply", fromUser: { id: 100000002 }, createdAt: ago(0) }
       : {}));
 
-    await userEvent.type(field, "Fixture quick reply");
-    await userEvent.click(screen.getByRole("button", { name: "Send" }));
+    await userEvent.type(field(), "Fixture quick reply");
+    await userEvent.click(screen.getByRole("button", { name: "Reply" }));
 
     await vi.waitFor(() => expect(screen.getByRole("status")).toHaveTextContent("Sent"));
-    expect(field).toHaveValue("");
+    expect(field()).toHaveValue("");
     const sends = relayPost.mock.calls.filter(([path]) => path === THREAD_OF_FAN_FOUR);
     expect(sends).toHaveLength(1);
     expect(sends[0]).toEqual([
@@ -1095,9 +1103,6 @@ describe("the Messages Pro page", () => {
     ]);
     expect(threadText()).toBeNull();
     expect(fanTabNames()).toEqual([]);
-
-    await userEvent.click(screen.getByRole("button", { name: "Reply" }));
-    expect(screen.queryByRole("textbox", { name: "Reply to Fixture Fan Four" })).toBeNull();
   });
 
   it("a rejected Reply keeps the text and shows the error, with no \"Sent\", and leaves its failed bubble in the Fan's messages", async () => {
@@ -1106,32 +1111,32 @@ describe("the Messages Pro page", () => {
       ? Promise.reject(new RelayError(400, { detail: { message: "Fixture relay refused the send" } }))
       : Promise.resolve({}));
 
-    await userEvent.type(field, "Fixture quick reply");
-    await userEvent.click(screen.getByRole("button", { name: "Send" }));
+    await userEvent.type(field(), "Fixture quick reply");
+    await userEvent.click(screen.getByRole("button", { name: "Reply" }));
 
     expect(await screen.findByRole("alert")).toHaveTextContent("Fixture relay refused the send");
-    expect(field).toHaveValue("Fixture quick reply");
+    expect(field()).toHaveValue("Fixture quick reply");
     expect(screen.queryByText("Sent")).toBeNull();
     expect(relayPost.mock.calls.filter(([path]) => path === THREAD_OF_FAN_FOUR)).toHaveLength(1);
     expect(fanFourMessages().filter((m) => m._failed).map((m) => m.text)).toEqual(["Fixture quick reply"]);
   });
 
-  it("replies from a reopened Reply field keep each reply in the Fan's messages", async () => {
+  it("replies from a reopened panel keep each reply in the Fan's messages", async () => {
     const { fanFourMessages } = await openReply();
     let serverId = 810000010;
     relayPost.mockImplementation((path: string, body?: unknown) => Promise.resolve(path === THREAD_OF_FAN_FOUR
       ? { id: ++serverId, text: (body as { text: string }).text, fromUser: { id: 100000002 }, createdAt: ago(0) }
       : {}));
-    const reply = screen.getByRole("button", { name: "Reply" });
-    const field = () => screen.getByRole("textbox", { name: "Reply to Fixture Fan Four" });
+    const field = replyField;
 
     await userEvent.type(field(), "Fixture first reply");
-    await userEvent.click(screen.getByRole("button", { name: "Send" }));
+    await userEvent.click(screen.getByRole("button", { name: "Reply" }));
     await vi.waitFor(() => expect(screen.getByRole("status")).toHaveTextContent("Sent"));
-    await userEvent.click(reply);
-    await userEvent.click(reply);
+    await userEvent.click(notifications());
+    await userEvent.click(notifications());
+    await screen.findByText("sent you a message");
     await userEvent.type(field(), "Fixture second reply");
-    await userEvent.click(screen.getByRole("button", { name: "Send" }));
+    await userEvent.click(screen.getByRole("button", { name: "Reply" }));
     await vi.waitFor(() => expect(screen.getByRole("status")).toHaveTextContent("Sent"));
 
     expect(fanFourMessages().map((m) => [m.id, m.text])).toEqual([

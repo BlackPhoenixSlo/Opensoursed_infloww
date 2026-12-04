@@ -6,7 +6,8 @@ import { ChevronDown, Languages } from "lucide-react";
 
 import { SwitchTrack } from "@/components/ui/SwitchTrack";
 import { useHideOriginal, useTranslateMode, useTranslateTarget } from "@/hooks/useTranslateMode";
-import { LANGUAGES, languageName } from "@/lib/fanLanguage";
+import { useTranslateOnSend } from "@/lib/appliedSettings";
+import { LANGUAGES, languageName, useSendTranslated } from "@/lib/fanLanguage";
 import { MP } from "@/lib/messagesPro";
 import { cn } from "@/lib/utils";
 import { MENU_PANEL } from "./MenuParts";
@@ -14,7 +15,7 @@ import { useMenuDismiss } from "./useMenuDismiss";
 
 const G = MP.ours.HeaderTranslate;
 
-export function HeaderTranslate() {
+export function HeaderTranslate({ accountId = null }: { accountId?: string | null } = {}) {
   const [on, setOn] = useTranslateMode();
   const [target, setTarget] = useTranslateTarget();
   const [hideOriginal, setHideOriginal] = useHideOriginal();
@@ -81,8 +82,32 @@ export function HeaderTranslate() {
             </span>
             <SwitchTrack on={hideOriginal} />
           </button>
+          {accountId && <SendRepliesSwitch accountId={accountId} />}
         </section>
       )}
     </div>
+  );
+}
+
+function SendRepliesSwitch({ accountId }: { accountId: string }) {
+  const allowed = useTranslateOnSend(accountId);
+  const [on, setOn] = useSendTranslated(accountId);
+  const labelId = `${useId()}-send`;
+  if (!allowed) return null;
+  return (
+    <button
+      type="button"
+      role="switch"
+      aria-checked={on}
+      aria-labelledby={labelId}
+      onClick={() => setOn(!on)}
+      className={cn(MP.menu.row, "flex w-full items-center text-left hover:bg-bg-elev-1")}
+    >
+      <span id={labelId} className="flex-1 min-w-0">
+        <span className="block">Auto-translate on send</span>
+        <span className={cn(G.hint, "block text-fg-dim")}>Send replies in the fan&apos;s language</span>
+      </span>
+      <SwitchTrack on={on} />
+    </button>
   );
 }

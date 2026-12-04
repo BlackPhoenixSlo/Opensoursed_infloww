@@ -6,7 +6,12 @@ export const OURS = {
     pickerPlace: "right-0 mt-1 z-30",
     liveMark: "absolute -bottom-px -right-px size-1.5 rounded-full ring-1",
     compactTab: "gap-0 px-1.5",
+    rowTab: "h-8.5 rounded-[7px] border-b",
+    twoRowStrip: "py-1 gap-y-0.5",
     compactPick: "gap-1",
+    shortTab: "px-1",
+    shortPick: "gap-1",
+    shortName: "text-[11px] leading-3.5",
     tightPlatform: "absolute bottom-0.5 left-0 flex",
     tightOwe: "absolute top-0.5 -right-1",
     compactClose: "-top-1 -right-1 size-3.5 ml-0 rounded-full text-[9px]",
@@ -19,6 +24,7 @@ export const OURS = {
   },
   FanListButtons: {
     panel: "inset-x-4 top-12.5 max-h-[min(30rem,calc(var(--vvh)-16rem))]",
+    notifPanel: "left-4 top-12.5 w-[min(560px,calc(100vw-2rem))] max-h-[min(72vh,calc(var(--vvh)-8rem))]",
   },
   FanListHeader: {
     menuPlace: "right-0 mt-1 z-30",

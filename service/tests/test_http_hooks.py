@@ -443,4 +443,26 @@ def case_a_request_the_browser_dropped_is_not_a_server_error():
         assert got is want, (req.gone, exc, got)
 
 
-_harness.run()
+def case_a_disconnected_request_leaves_no_app_error_row():
+    async def drop(_request):
+        raise RuntimeError("No response returned.")
+
+    async def receive():
+        return {"type": "http.disconnect"}
+
+    async def run():
+        request = Request({"type": "http", "path": "/__hooks_disconnected", "query_string": b"", "headers": []}, receive)
+        try:
+            await server._persist_unhandled_errors(request, drop)
+        except RuntimeError as e:
+            assert str(e) == "No response returned."
+        else:
+            raise AssertionError("disconnect did not propagate")
+
+    asyncio.run(run())
+    assert _count(select(func.count()).select_from(AppError)
+                  .where(AppError.url.endswith("/__hooks_disconnected"))) == 0
+
+
+if __name__ == "__main__":
+    _harness.run()

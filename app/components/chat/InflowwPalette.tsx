@@ -62,6 +62,8 @@ const PALETTE = {
   "--inf-fan-avatar": "#262626",
   "--inf-creator-avatar": "#666666",
   "--inf-list-avatar": "#666666",
+  "--inf-notif-panel": "#262626",
+  "--inf-notif-initial": "#448ef7",
   colorScheme: "dark",
   color: "var(--color-fg)",
 } as CSSProperties;
@@ -113,6 +115,7 @@ const LIGHT = {
   "--inf-fan-avatar": "#e6e6e6",
   "--inf-creator-avatar": "#d9d9d9",
   "--inf-list-avatar": "#d9d9d9",
+  "--inf-notif-panel": "#ffffff",
   colorScheme: "light",
 } as CSSProperties;
 

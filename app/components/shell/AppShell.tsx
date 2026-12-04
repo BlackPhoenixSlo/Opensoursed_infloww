@@ -25,7 +25,7 @@
  * link or an old bookmark lands in that same layout. Its `ClockHeartbeat`
  * stands in for the top bar's Clock button, so input there renews an open
  * Clock event. The desktop app's main window never stays on it
- * (`LeaveDesktopMainWindow`).
+ * (`LeaveDesktopMainWindow`); the phone apps keep it in the shell (`rendersAlone`).
  *
  * On OF Manager (`hasCreatorColumn`) the docked sidebar is that icon rail,
  * locked: the toggle is disabled from lg up, as Infloww's OfManagerWrap
@@ -65,7 +65,8 @@ import { ClockHeartbeat } from "@/components/shifts/ClockButton";
 import { useIsDesktop } from "@/hooks/useIsDesktop";
 import { useExitGhost } from "@/hooks/useExitGhost";
 import { OPEN_DIALOG, OS_EDGE_PX, useSwipe } from "@/hooks/useSwipe";
-import { hasCreatorColumn, isPopoutRoute, openPopout, POPOUT_WINDOW } from "@/lib/nav";
+import { hasCreatorColumn, openPopout, POPOUT_WINDOW, rendersAlone } from "@/lib/nav";
+import { useNativeShellConfirmed } from "@/lib/nativeShell";
 import { AllPlatformsContext } from "@/lib/platform";
 import { useUpdatingBanner } from "@/lib/deployNotice";
 
@@ -84,7 +85,7 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
   const drawerOpen = drawerIs === "open";
   const drawerRef = useRef<HTMLDivElement>(null);
   const backdropRef = useRef<HTMLDivElement>(null);
-  const popout = isPopoutRoute(pathname);
+  const popout = rendersAlone(pathname, useNativeShellConfirmed());
   const liveBlocked = useLiveBlocked();
   const updating = useUpdatingBanner();
   useSwipe(null, {
@@ -144,7 +145,7 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
             >
               <Dialog.Title className="sr-only">Menu</Dialog.Title>
               <Sidebar
-                className="flex h-dvh pb-[max(1rem,env(safe-area-inset-bottom))]"
+                className="flex h-dvh pt-[max(0.75rem,env(safe-area-inset-top))] pb-[max(1rem,env(safe-area-inset-bottom))]"
                 onNavigate={() => dispatchDrawer({ type: "close" })}
               />
             </Dialog.Content>

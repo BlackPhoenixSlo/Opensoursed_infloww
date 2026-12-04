@@ -61,8 +61,7 @@ async def _drive(on: bool, *, tab: bool = True, clamp=frozenset({A, B}), frames:
     other = await events.subscribe("all", accounts=other_tab, tab=True)
     gen = events.sse_stream(_Req(), "all", accounts=clamp, agencies=frozenset({OWNER}), tab=tab)
     assert await gen.__anext__() == ew.CONNECTED
-    if on:
-        assert _pings([await gen.__anext__()]), "Knob on: a ping right after connect"
+    assert _pings([await gen.__anext__()]), "a ping right after connect"
     assert (await gen.__anext__()).startswith(b"id: ")
     t0 = time.monotonic()
     got: list[tuple[float, bytes]] = []
@@ -127,6 +126,18 @@ async def case_on_first_frame_is_a_ping_with_fresh_and_badge():
         unread_total._v.update(old[1])
         unread_total._shown.clear()
         unread_total._shown.update(old[2])
+
+
+async def case_off_first_frame_is_a_plain_ping():
+    with _setup(False, {A: 111}):
+        gen = events.sse_stream(_Req(), "all", accounts=frozenset({A}), agencies=frozenset({OWNER}), tab=True)
+        t0 = time.monotonic()
+        assert await gen.__anext__() == ew.CONNECTED
+        first = await gen.__anext__()
+        assert time.monotonic() - t0 < HB / 4, "at connect, not after a heartbeat"
+        ping = _pings([first])
+        assert ping and set(ping[0]) == {"ts"} and first == ew.ping(ping[0]["ts"]), first
+        await gen.aclose()
 
 
 async def case_off_busy_stream_pings_as_today():

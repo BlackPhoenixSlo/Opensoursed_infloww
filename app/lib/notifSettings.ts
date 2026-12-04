@@ -231,18 +231,36 @@ export function patchNotifHistoryUser(
   }
 }
 
-export function markNotifHistoryResponded(accountId: string, fanId: FanId, by: string): void {
+export interface FanResponse { by: string; at: number }
+type RespondedMap = Record<string, Record<string, FanResponse>>;
+export const RESPONDED_KEY = "chatterly:notif-responded:v1";
+
+export function readNotifResponded(): RespondedMap {
+  const parsed = readJSON<RespondedMap>(RESPONDED_KEY);
+  return parsed && typeof parsed === "object" ? parsed : {};
+}
+
+export function respondedAfter(map: RespondedMap, accountId: string, fanId: FanId | undefined, ts: number): string | undefined {
+  if (fanId == null) return undefined;
+  const r = map[accountId]?.[String(fanId)];
+  return r && r.at >= ts ? r.by : undefined;
+}
+
+export function markNotifHistoryResponded(accountId: string, fanId: FanId, by: string, at = Date.now()): void {
   if (typeof window === "undefined") return;
+  const cutoff = Date.now() - HISTORY_TTL_MS;
+  const responded = readNotifResponded();
+  const fans = Object.fromEntries(Object.entries(responded[accountId] ?? {}).filter(([, r]) => r.at >= cutoff));
+  fans[String(fanId)] = { by, at };
+  persistJSON(RESPONDED_KEY, { ...responded, [accountId]: fans });
   const h = readNotifHistory();
   const list = h[accountId];
-  if (!list) return;
-  let dirty = false;
-  h[accountId] = list.map((n) => {
-    if (n.typeKey !== "message" || n.respondedBy !== undefined || String(n.user.id) !== String(fanId)) return n;
-    dirty = true;
-    return { ...n, respondedBy: by };
-  });
-  if (dirty) writeNotifHistory(h);
+  if (list) {
+    h[accountId] = list.map((n) =>
+      n.respondedBy !== undefined || String(n.user.id) !== String(fanId) || (Date.parse(n.createdAt) || 0) > at
+        ? n : { ...n, respondedBy: by });
+  }
+  writeNotifHistory(h);
 }
 
 
@@ -254,10 +272,10 @@ export function lastNotifArrival(): number {
   return lastArrivalAt;
 }
 
-export function dispatchNotifArrived(): void {
+export function dispatchNotifArrived(typeKey: NotifTypeKey | null = null): void {
   lastArrivalAt = Date.now();
   if (typeof window === "undefined") return;
-  try { window.dispatchEvent(new CustomEvent(NOTIF_ARRIVED_EVENT)); } catch { }
+  try { window.dispatchEvent(new CustomEvent<NotifTypeKey | null>(NOTIF_ARRIVED_EVENT, { detail: typeKey })); } catch { }
 }
 
 export function dispatchNotifCleared(): void {

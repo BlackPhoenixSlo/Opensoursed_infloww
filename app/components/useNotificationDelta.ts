@@ -157,9 +157,9 @@ export function useNotificationDelta(): void {
   }, [qc, settingsFor, ready, targetIds]);
 
   useEffect(() => eventBus.on("chat_responded", (env: EventEnvelope) => {
-    const r = env.chat_responded as { fan_id?: FanId; by?: string } | undefined;
+    const r = env.chat_responded as { fan_id?: FanId; by?: string; at?: number } | undefined;
     if (env.__account_id && isValidFanId(r?.fan_id)) {
-      markNotifHistoryResponded(env.__account_id, r.fan_id, r.by ?? "");
+      markNotifHistoryResponded(env.__account_id, r.fan_id, r.by ?? "", typeof r.at === "number" ? r.at : undefined);
     }
   }), []);
 

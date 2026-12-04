@@ -35,12 +35,15 @@ function openInMessagesProWindow(win, route, appOrigin, focus) {
   if (target.origin !== appOrigin || !isMessagesProRoute(target.pathname)) return false;
   const load = () => (win.isDestroyed() ? undefined : win.loadURL(target.href).catch(() => {}));
   let showing = "";
+  let at = "";
   try {
-    showing = new URL(win.webContents.getURL()).origin;
+    const u = new URL(win.webContents.getURL());
+    showing = u.origin;
+    at = u.pathname + u.search;
   } catch {
   }
   if (showing !== appOrigin) load();
-  else {
+  else if (at !== target.pathname + target.search) {
     const path = JSON.stringify(target.pathname + target.search);
     win.webContents
       .executeJavaScript(`typeof window.${IN_PLACE_KEY} === "function" && window.${IN_PLACE_KEY}(${path}) === true`)

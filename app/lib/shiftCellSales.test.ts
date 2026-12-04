@@ -1,6 +1,8 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
-import { addRecordSales, addTimesheetSales, type ShiftSalesShare } from "./shiftCellSales";
+import { clearIdentityMemory } from "@/contexts/UserContext";
+
+import { addRecordSales, addTimesheetSales, cellShiftSales, type ShiftSalesShare } from "./shiftCellSales";
 
 const share = (clock_event_id: number, employee_id: number, account_id: string, cents: number, sales = 1): ShiftSalesShare =>
   ({ clock_event_id, employee_id, account_id, cents, sales });
@@ -35,4 +37,64 @@ describe("addTimesheetSales", () => {
   ] as const)("%s", (_n, group, shares, cents) => {
     expect(addTimesheetSales(rows, [...shares], group).map((r) => r.recorded_earnings_cents)).toEqual(cents);
   });
+});
+
+const { readCell, scopeToken } = vi.hoisted(() => ({ readCell: vi.fn(), scopeToken: vi.fn() }));
+vi.mock("@/lib/cellFlag", () => ({ cellMode: () => true }));
+vi.mock("@/lib/cellMap", () => ({
+  controlCell: async () => "s01",
+  cellScopeToken: scopeToken,
+  eachCell: (read: (cell: string) => Promise<unknown>) => Promise.all(["s01", "s02", "s03"].map(read)),
+  eachCellSettled: async (read: (cell: string) => Promise<unknown>) => Promise.all(
+    ["s01", "s02", "s03"].map(async (cell) => {
+      try {
+        return { cell, ok: true, value: await read(cell) };
+      } catch {
+        return { cell, ok: false };
+      }
+    }),
+  ),
+}));
+vi.mock("@/lib/relay", () => ({ relay: { post: (_path: string, _body: unknown, opts: {cellId: string}) => readCell(opts.cellId) } }));
+
+it.each([
+  ["cold body", "cold", 600],
+  ["same scope", "owner-a", 650],
+  ["different scope", "owner-b", 600],
+])("uses last-good shares only for the same body and viewer (%s)", async (_case, scope, cents) => {
+  const events = [{ clock_event_id: 1, employee_id: 7, account_id: null, in_utc: "2026-01-02T09:00:00Z", out_utc: null }];
+  readCell.mockImplementation((cell) => Promise.resolve({ shares: cell === "s03" ? [share(1, 7, "b", 50)] : [] }));
+  scopeToken.mockReturnValue("owner-a");
+  await cellShiftSales(events);
+  scopeToken.mockReturnValue(scope === "cold" ? "owner-a" : scope);
+  readCell.mockImplementation((cell) => cell === "s03"
+    ? Promise.reject(new Error("down"))
+    : Promise.resolve({ shares: [share(1, 7, "a", 100)] }));
+  const result = await cellShiftSales(scope === "cold" ? [{ ...events[0], in_utc: "2026-01-03T09:00:00Z" }] : events);
+  expect(result.failedCells).toEqual(["s03"]);
+  const rows = addRecordSales([{ clock_event_id: 1, sales: 2, sales_cents: 500 }], result.shares);
+  expect(rows[0].sales_cents).toBe(cents);
+});
+
+it("an identity switch drops last-good shares", async () => {
+  const events = [{ clock_event_id: 1, employee_id: 7, account_id: null, in_utc: "2026-01-04T09:00:00Z", out_utc: null }];
+  scopeToken.mockReturnValue("owner-a");
+  readCell.mockImplementation((cell) => Promise.resolve({ shares: cell === "s03" ? [share(1, 7, "b", 50)] : [] }));
+  await cellShiftSales(events);
+  clearIdentityMemory();
+  readCell.mockImplementation((cell) => cell === "s03" ? Promise.reject(new Error("down")) : Promise.resolve({ shares: [] }));
+  expect(await cellShiftSales(events)).toEqual({ shares: [], failedCells: ["s03"] });
+});
+
+it("keys last-good shares by the scope read before the Cells answer", async () => {
+  const events = [{ clock_event_id: 1, employee_id: 7, account_id: null, in_utc: "2026-01-05T09:00:00Z", out_utc: null }];
+  scopeToken.mockReturnValue("owner-a");
+  readCell.mockImplementation((cell) => {
+    scopeToken.mockReturnValue("owner-b");
+    return Promise.resolve({ shares: cell === "s03" ? [share(1, 7, "b", 50)] : [] });
+  });
+  await cellShiftSales(events);
+  scopeToken.mockReturnValue("owner-b");
+  readCell.mockImplementation((cell) => cell === "s03" ? Promise.reject(new Error("down")) : Promise.resolve({ shares: [] }));
+  expect((await cellShiftSales(events)).shares).toEqual([]);
 });

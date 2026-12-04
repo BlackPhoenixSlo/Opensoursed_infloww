@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import {
-  BADGE_MAX, cachedCountSum, initialBellState, initialMarkAll, markAllControl, markAllReducer,
+  arrivalTabs, BADGE_MAX, cachedCountSum, initBell, initialBellState, initialMarkAll, markAllControl, markAllReducer,
   markAllTargets, markAllStatus, notificationBellReducer, ofListOnScreen, type BellAction, type BellState, type MarkAllAction, type MarkAllState,
 } from "./notificationBellReducer";
 
@@ -100,6 +100,50 @@ describe("notificationBellReducer", () => {
     const opened = run([OPEN_TOPBAR]);
     expect(notificationBellReducer(opened, OPEN_TOPBAR)).toBe(opened);
     expect(notificationBellReducer(initialBellState, { type: "close" })).toBe(initialBellState);
+  });
+});
+
+describe("per-pill arrival counts (Messages Pro)", () => {
+  const IDS = ["subscribed", "tip", "purchases", "all"];
+  const PRO = initBell("subscribed", IDS);
+  const tip: BellAction = { type: "arrived", tabs: arrivalTabs("tip", IDS) };
+  const sub: BellAction = { type: "arrived", tabs: arrivalTabs("subscribed", IDS) };
+
+  it.each<[string, string | null, string]>([
+    ["a stored pill is kept", "tip", "tip"],
+    ["one of the other filters falls back to the first pill", "commented", "subscribed"],
+    ["nothing stored: the first pill", null, "subscribed"],
+  ])("initBell — %s", (_n, stored, want) => {
+    expect(initBell(stored, IDS).filter).toBe(want);
+  });
+
+  it.each<[string, string | null, string[]]>([
+    ["a tip counts on Tips and OnlyFans", "tip", ["tip", "all"]],
+    ["a message only on OnlyFans", "message", ["all"]],
+    ["an unknown type only on OnlyFans", null, ["all"]],
+  ])("arrivalTabs — %s", (_n, key, want) => {
+    expect(arrivalTabs(key, IDS)).toEqual(want);
+  });
+
+  it.each<[string, BellAction[], Record<string, number>]>([
+    ["closed: every pill it belongs to counts", [tip, tip, sub], { tip: 2, all: 3, subscribed: 1 }],
+    ["open on Subscriptions: that pill stays clear", [OPEN_TOPBAR, tip, sub], { tip: 1, all: 2 }],
+    ["opening clears the shown pill only", [tip, sub, OPEN_TOPBAR], { tip: 1, all: 2 }],
+    ["picking a pill while open clears it", [OPEN_TOPBAR, tip, { type: "filter", id: "tip" }], { all: 1 }],
+    ["picking a pill while closed keeps it", [tip, { type: "filter", id: "tip" }], { tip: 1, all: 1 }],
+    ["on Settings the shown pill counts too", [OPEN_TOPBAR, { type: "pane", pane: "settings" }, sub], { subscribed: 1, all: 1 }],
+    ["…and back on the list it clears", [
+      OPEN_TOPBAR, { type: "pane", pane: "settings" }, sub, { type: "pane", pane: "of" }], { all: 1 }],
+    ["capped at BADGE_MAX", Array.from({ length: BADGE_MAX + 3 }, () => tip), { tip: BADGE_MAX, all: BADGE_MAX }],
+  ])("%s", (_n, actions, want) => {
+    expect(run(actions, PRO).tabArrivals).toEqual(want);
+  });
+
+  it("an arrival only for the shown pill is a no-op; the bell badge still counts while closed", () => {
+    const opened = run([OPEN_TOPBAR], PRO);
+    const only: BellAction = { type: "arrived", tabs: ["subscribed"] };
+    expect(notificationBellReducer(opened, only)).toBe(opened);
+    expect(run([only, only], PRO).arrivals).toBe(2);
   });
 });
 

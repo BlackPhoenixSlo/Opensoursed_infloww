@@ -442,7 +442,7 @@ def case_handoff_on_a_control_sqlite() -> None:
                 (e, "onlyfans", "s03", "active", None), (f, "onlyfans", "s02", "pending", now - 1)])
         _control_db(f"sqlite:///{db}")
         cr.install(f"sqlite:///{db}")
-        assert _all(db)[0] == (a, "onlyfans", "s02", "active", None, None, None), "existing rows keep their holder"
+        assert _all(db)[0] == (a, "onlyfans", "s02", "active", None, None, None, None), "existing rows keep their holder"
 
         def go(op, accounts, frm="s02", to="s04", expect=5, have=5):
             return cr.handoff(str(db), op, frm, to, [("onlyfans", x) if isinstance(x, str) else x for x in accounts],

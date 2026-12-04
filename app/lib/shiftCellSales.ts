@@ -1,5 +1,6 @@
+import type { CellPartial } from "@/lib/cellStats";
 import { cellMode } from "@/lib/cellFlag";
-import { controlCell, eachCell } from "@/lib/cellMap";
+import { cellScopeToken, controlCell, eachCellSettled } from "@/lib/cellMap";
 import { relay } from "@/lib/relay";
 import type { TimesheetGroup } from "@/lib/shiftsTime";
 
@@ -48,12 +49,40 @@ export function addTimesheetSales<R extends EarningsRow>(rows: R[], shares: Shif
 const wire = ({ clock_event_id, employee_id, account_id, in_utc, out_utc }: ShiftEventWire): ShiftEventWire =>
   ({ clock_event_id, employee_id, account_id, in_utc, out_utc });
 
-export async function cellShiftSales(events: ShiftEventWire[], range?: { from: Date; to: Date }): Promise<ShiftSalesShare[]> {
-  if (!cellMode() || !events.length) return [];
+export interface CellShiftSales extends CellPartial {
+  shares: ShiftSalesShare[];
+  failedCells: string[];
+}
+
+interface SalesRange { from: Date; to: Date }
+
+const lastGood = new Map<string, Map<string, ShiftSalesShare[]>>();
+const MAX_CACHED_REQUESTS = 32;
+
+export const forgetShiftCellSales = (): void => lastGood.clear();
+
+export async function cellShiftSales(events: ShiftEventWire[], range?: SalesRange): Promise<CellShiftSales> {
+  if (!cellMode() || !events.length) return { shares: [], failedCells: [] };
   const control = await controlCell();
+  const scope = cellScopeToken();
   const body = { events: events.map(wire), ...(range ? { from: range.from.toISOString(), to: range.to.toISOString() } : {}) };
-  const parts = await eachCell((cell) => cell === control
+  const settled = await eachCellSettled((cell, signal) => cell === control
     ? Promise.resolve({ shares: [] as ShiftSalesShare[] })
-    : relay.post<{ shares: ShiftSalesShare[] }>("/admin/stats/shift-sales", body, { cellId: cell }));
-  return parts.flatMap((p) => p.shares);
+    : relay.post<{ shares: ShiftSalesShare[] }>("/admin/stats/shift-sales", body, { cellId: cell }, signal), { exclude: true });
+  const key = scope !== null && scope === cellScopeToken() ? JSON.stringify([scope, body]) : null;
+  const cached = (key === null ? undefined : lastGood.get(key)) ?? new Map<string, ShiftSalesShare[]>();
+  const failedCells: string[] = [];
+  for (const cell of settled) {
+    if (cell.ok) {
+      cached.set(cell.cell, cell.value.shares);
+    } else {
+      failedCells.push(cell.cell);
+    }
+  }
+  if (key !== null) {
+    lastGood.delete(key);
+    lastGood.set(key, cached);
+    if (lastGood.size > MAX_CACHED_REQUESTS) lastGood.delete(lastGood.keys().next().value!);
+  }
+  return { shares: settled.flatMap((cell) => cached.get(cell.cell) ?? []), failedCells };
 }

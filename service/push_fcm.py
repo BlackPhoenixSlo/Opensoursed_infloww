@@ -33,7 +33,7 @@ TOKEN_EARLY_S = 300
 REFUSED_S = 60.0
 BLIP_S = 0.5
 RETRY_AFTER_429 = "60"
-DATA_KEYS = ("v", "tag", "href", "type", "account_id")
+DATA_KEYS = ("v", "tag", "href", "type", "account_id", "sid")
 OAUTH_ERRORS = frozenset({"invalid_grant", "invalid_client", "invalid_request", "invalid_scope",
                           "unauthorized_client", "unsupported_grant_type", "access_denied"})
 

@@ -65,7 +65,7 @@ async def _datas(gen, n: int) -> list[dict]:
     while len(out) < n:
         raw = (await asyncio.wait_for(gen.__anext__(), 3)).decode()
         data = next((ln[6:] for ln in raw.split("\n") if ln.startswith("data: ")), None)
-        if data is None or data == "{}":
+        if data is None or data == "{}" or raw.startswith(": ping"):
             continue
         got = json.loads(data)
         out.extend(m["data"] for m in got) if isinstance(got, list) else out.append(got)
@@ -140,7 +140,7 @@ async def _drain(gen, budget: float = 3.0) -> tuple[list[dict], bool]:
             await gen.aclose()
             return out, False
         for ln in raw.split("\n"):
-            if ln.startswith("data: ") and ln[6:] != "{}":
+            if ln.startswith("data: ") and ln[6:] != "{}" and not raw.startswith(": ping"):
                 got = json.loads(ln[6:])
                 out.extend(m["data"] for m in got) if isinstance(got, list) else out.append(got)
 

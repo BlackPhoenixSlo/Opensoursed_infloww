@@ -77,6 +77,15 @@ test("openInMessagesProWindow: a page that does not take it (not up yet, a usern
   assert.deepStrictEqual(blank.calls.loads, [`${APP}/messages-pro/a/1?fanTab=Ann`]);
 });
 
+test("openInMessagesProWindow: the page the window already shows is only brought forward", async () => {
+  const win = fakeWindow({ url: `${APP}/messages-pro/a/1?x=1`, taken: false });
+  const focused = [];
+  assert.strictEqual(openInMessagesProWindow(win, "/messages-pro/a/1?x=1", APP, (w) => focused.push(w)), true);
+  await settle();
+  assert.deepStrictEqual(focused, [win]);
+  assert.deepStrictEqual(win.calls, { loads: [], scripts: [] });
+});
+
 test("openInMessagesProWindow: nothing for no window, another route or another origin", () => {
   const focus = () => assert.fail("focused");
   assert.strictEqual(openInMessagesProWindow(null, "/messages-pro/a/1", APP, focus), false);

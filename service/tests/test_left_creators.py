@@ -178,19 +178,30 @@ def case_data_cell_hard_delete_waits_for_control_then_tears_down():
     assert _left(GONE) == [], "a data Cell never writes the copied tombstone itself"
 
 
-def case_data_cell_keeps_a_readd_that_raced_the_approval_and_says_so():
-    uid, aid = uuid.uuid4().hex, "2000052"
-    _creator(aid, uid)
+def case_data_cell_finishes_an_approved_leave_even_if_a_claim_raced():
+    uid, aid = "owner-1", "2000052"
+    _place(aid)
+    _creator(aid, uid, folder=False)
     _gen(aid, 3)
-    with _env({**DATA, "OI_ACCOUNTS": f"{DATA['OI_ACCOUNTS']},onlyfans:{aid}"}), \
-            _control_answers(_approve(3, lambda body: _gen(aid, 4))) as seen:
-        try:
-            asyncio.run(_remove(aid, uid))
-            raise AssertionError("a kept re-add answered ok")
-        except HTTPException as e:
-            assert (e.status_code, e.detail["error"]) == (409, "relinked"), e.detail
+
+    def answer(request):
+        with _env(CONTROL):
+            r = _take(KEYS["s02"], aid, link_gen=json.loads(request.content)["link_gen"])
+            assert r.status_code == 200 and r.json()["link_gen"] == 3, r.text
+            assert _q("SELECT user_id FROM user_accounts WHERE account_id = ?", (aid,)) == []
+            status, detail = creator_reservations.reserve(PATH, "s02", "onlyfans", aid, "pending")
+            assert status == 409 and detail["error"] == "left"
+            denied, _ = creator_reservations.reserve(PATH, "s02", "onlyfans", aid, "active", link_gen=4)
+            assert denied == 409 and _left(aid) == [("onlyfans", uid)]
+        _creator(aid)
+        return httpx.Response(200, json=r.json())
+
+    with _env({**DATA, "OI_ACCOUNTS": f"{DATA['OI_ACCOUNTS']},onlyfans:{aid}"}), _control_answers(answer) as seen:
+        spawned = asyncio.run(_remove(aid, uid))
+        asyncio.run(spawned[f"account-purge:{aid}"])
     assert len(seen) == 1
-    assert account_registry.is_account(aid) and not account_purge.pending(aid)
+    assert not account_registry.is_account(aid) and not account_purge.pending(aid)
+    assert _q("SELECT user_id FROM user_accounts WHERE account_id = ?", (aid,)) == []
 
 
 def case_data_cell_placeholder_delete_asks_control():
@@ -210,7 +221,10 @@ def case_data_cell_maps_control_refusals():
     for answer, status, error in (((409, {"error": "stale"}), 409, "stale"),
                                   ((403, {"error": "not_owner"}), 409, "not_owner"),
                                   ((409, {"error": "purge_running"}), 409, "purge_running"),
-                                  (422, 503, "control_unreachable"), (500, 503, "control_unreachable")):
+                                  (200, 503, "control_unreachable"), (422, 503, "control_unreachable"), (500, 503, "control_unreachable"),
+                                  *((lambda _r, b=bad: httpx.Response(200, json=b), 503, "control_unreachable")
+                                    for bad in ({"left": False, "link_gen": None}, {"left": "true", "link_gen": None},
+                                                {"left": True, "link_gen": -1}, {"left": True}))):
         with _env(env), _control_answers(answer):
             try:
                 asyncio.run(_remove(aid, uid))
@@ -329,6 +343,77 @@ def _place(aid: str) -> None:
 PATH = str(db_path(sync_database_url()))
 
 
+def _left_refusal(aid: str) -> dict:
+    return {"error": "left", "account_id": aid, "message": left_creators.READD_MESSAGE}
+
+
+def case_legacy_pending_leaves_survive_upgrade_and_retry_until_approved():
+    from importlib import import_module
+
+    from alembic.migration import MigrationContext
+    from alembic.operations import Operations
+    from sqlalchemy import create_engine
+
+    migration = import_module("db.migrations.versions.20261203_0400_left_link_gen")
+    path = _dir / "legacy-pending.db"
+    engine = create_engine(f"sqlite:///{path}")
+    with engine.begin() as conn:
+        with Operations.context(MigrationContext.configure(conn)):
+            conn.exec_driver_sql("CREATE TABLE left_creators (account_id TEXT PRIMARY KEY, link_gen INTEGER)")
+            migration.downgrade()
+            conn.exec_driver_sql("CREATE TABLE account_purges (account_id TEXT PRIMARY KEY)")
+            conn.exec_driver_sql("INSERT INTO left_pending (account_id, platform, left_at, by_user_id)"
+                                 " VALUES ('legacy-a', 'onlyfans', '2026-12-01', 'owner-1')")
+            migration.upgrade()
+        assert conn.exec_driver_sql("SELECT account_id FROM left_pending").all() == [("legacy-a",)]
+    _creator("legacy-back")
+    with engine.begin() as conn:
+        conn.exec_driver_sql("UPDATE left_pending SET left_at = CURRENT_TIMESTAMP")
+        conn.exec_driver_sql("INSERT INTO left_pending (account_id, platform, left_at) VALUES "
+                             "('legacy-back', 'onlyfans', CURRENT_TIMESTAMP), "
+                             "('legacy-old', 'onlyfans', '2000-01-01'), "
+                             "('legacy-moved', 'onlyfans', CURRENT_TIMESTAMP)")
+    with _env({**DATA, "OI_ACCOUNTS": f"{DATA['OI_ACCOUNTS']},onlyfans:legacy-a,onlyfans:legacy-back,onlyfans:legacy-old"}), \
+            _control_answers((500, "down"), _approve()) as seen:
+        assert asyncio.run(left_creators.resend_legacy_once(path)) is True
+        assert asyncio.run(left_creators.resend_legacy_once(path)) is False
+    assert [json.loads(r.content) for r in seen] == [
+        {"account_id": "legacy-a", "platform": "onlyfans", "by_user_id": "owner-1", "link_gen": None},
+    ] * 2
+    with engine.begin() as conn:
+        assert conn.exec_driver_sql("SELECT account_id FROM left_pending").all() == [("legacy-old",)]
+        with Operations.context(MigrationContext.configure(conn)):
+            migration.downgrade()
+        assert conn.exec_driver_sql("SELECT account_id FROM left_pending").all() == [("legacy-old",)]
+    engine.dispose()
+
+
+def case_legacy_leave_waits_for_its_unfinished_local_purge():
+    aid = "legacy-marked"
+    path = _dir / "legacy-marked.db"
+    with contextlib.closing(sqlite3.connect(path)) as db, db:
+        db.execute("CREATE TABLE left_pending (account_id TEXT PRIMARY KEY, platform TEXT NOT NULL,"
+                   " left_at TIMESTAMP NOT NULL, by_user_id TEXT, failure TEXT)")
+        db.execute("CREATE TABLE account_purges (account_id TEXT PRIMARY KEY)")
+        db.execute("INSERT INTO left_pending VALUES (?, 'onlyfans', CURRENT_TIMESTAMP, 'owner-1', NULL)", (aid,))
+        db.execute("INSERT INTO account_purges VALUES (?)", (aid,))
+    _creator(aid)
+    env = {**DATA, "OI_ACCOUNTS": f"{DATA['OI_ACCOUNTS']},onlyfans:{aid}"}
+    with _env(env), _control_answers(_approve()) as seen:
+        assert asyncio.run(left_creators.resend_legacy_once(str(path))) is True
+        assert seen == [], "a Creator whose purge is still marked is not a re-add"
+        with contextlib.closing(sqlite3.connect(path)) as db, db:
+            assert db.execute("SELECT account_id FROM left_pending").fetchall() == [(aid,)]
+            db.execute("DELETE FROM account_purges")
+        import shutil
+        shutil.rmtree(account_registry.ACCOUNTS_DIR / aid)
+        assert asyncio.run(left_creators.resend_legacy_once(str(path))) is False
+    assert [json.loads(r.content)["account_id"] for r in seen] == [aid]
+    with contextlib.closing(sqlite3.connect(path)) as db:
+        assert db.execute("SELECT account_id FROM left_pending").fetchall() == []
+    _x("DELETE FROM accounts WHERE id = ?", (aid,))
+
+
 def case_control_refuses_to_purge_another_agencys_grant():
     aid = "2000019"
     _place(aid)
@@ -360,14 +445,115 @@ def case_control_purges_drops_the_reservation_and_tombstones():
     assert _q("SELECT count(*) FROM creator_reservations WHERE account_id = ?", (aid,)) == [(0,)]
     assert _left(aid) == [("onlyfans", "owner-1")]
     assert creator_reservations.reserve(PATH, "s02", "onlyfans", aid, "active") == \
-        (409, {"error": "left", "account_id": aid}), "an activation without a newer gen never revives a Creator that left"
+        (409, _left_refusal(aid)), "an activation without a newer gen never revives a Creator that left"
     assert _left(aid) == [("onlyfans", "owner-1")]
-    status, out = creator_reservations.reserve(PATH, "s02", "onlyfans", aid, "pending")
+    outsider = uuid.uuid4().hex
+    _x("INSERT INTO users (id, username, password, is_admin) VALUES (?, ?, 'x', 0)", (outsider, outsider))
+    claim = FastAPI()
+    claim.include_router(creator_reservations.router)
+    with _env(CONTROL):
+        client = TestClient(claim)
+        headers = {"Authorization": f"Bearer {KEYS['s02']}"}
+        body = {"creator_id": aid, "platform": "onlyfans", "state": "pending"}
+        for by in (None, outsider, "chatter_a"):
+            refused = client.post("/fleet/reservations", headers=headers, json={**body, "by_user_id": by})
+            assert (refused.status_code, refused.json()) == (409, {"detail": _left_refusal(aid)}), (by, refused.text)
+    assert not _q("SELECT 1 FROM user_accounts WHERE account_id = ?", (aid,))
+    assert not _q("SELECT 1 FROM creator_reservations WHERE account_id = ?", (aid,))
+    with patch.object(creator_reservations, "claim_on_control",
+                      side_effect=creator_reservations.CreatorLeft(aid, left_creators.READD_MESSAGE)):
+        assert not creator_reservations._activate("onlyfans", aid)
+    assert ("onlyfans", aid) not in creator_reservations._pending_activation
+    status, out = creator_reservations.reserve(PATH, "s02", "onlyfans", aid, "pending", by_user_id=uid)
     assert status == 200 and _left(aid), "admission does not prove a session was persisted"
+    assert not _q("SELECT 1 FROM user_accounts WHERE account_id = ?", (aid,))
     assert creator_reservations.reserve(PATH, "s02", "onlyfans", aid, "active", link_gen=out["link_gen"])[0] == 200
     assert _left(aid) == [], "an activation newer than the leave clears the tombstone"
+    assert _q("SELECT user_id FROM user_accounts WHERE account_id = ?", (aid,)) == [(uid,)]
     with _env({**CONTROL, "OI_CELL_MAP": str(_dir / "missing.json")}):
         assert _take(KEYS["s02"], aid).status_code == 503
+
+
+def case_owner_readds_a_creator_after_a_completed_leave_through_the_cell():
+    import remote_login_api
+
+    owner, aid = "owner-1", "2000065"
+    outsider = uuid.uuid4().hex
+    _x("INSERT INTO users (id, username, password, is_admin) VALUES (?, ?, 'x', 0)", (outsider, outsider))
+    _place(aid)
+    _creator(aid, owner, folder=False)
+    _gen(aid, 2)
+    with _env(CONTROL):
+        assert _take(KEYS["s02"], aid, link_gen=2).status_code == 200
+    assert not _q("SELECT 1 FROM user_accounts WHERE account_id = ?", (aid,)) and _left(aid)
+    claim = FastAPI()
+    claim.include_router(creator_reservations.router)
+    control = TestClient(claim)
+
+    def to_control(request):
+        with _env(CONTROL):
+            r = control.post("/fleet/reservations", content=request.content,
+                             headers={"Authorization": request.headers["authorization"],
+                                      "Content-Type": "application/json"})
+        return httpx.Response(r.status_code, content=r.content, headers={"Content-Type": "application/json"})
+
+    def as_user(uid):
+        return auth._request_user.set(auth.AuthedUser(uid, uid, frozenset()))
+
+    with _env({**DATA, "OI_ACCOUNTS": f"{DATA['OI_ACCOUNTS']},onlyfans:{aid}"}), \
+            httpx.Client(transport=httpx.MockTransport(to_control)) as client, patch.object(httpx, "post", client.post):
+        token = as_user(outsider)
+        try:
+            try:
+                remote_login_api._require_account_grant(aid, in_cells=True, platform="onlyfans")
+                raise AssertionError("an outsider passed the Cell grant check")
+            except HTTPException as e:
+                assert e.status_code == 403
+            try:
+                creator_reservations.admit(aid, "onlyfans")
+                raise AssertionError("an outsider re-added a Creator that left")
+            except creator_reservations.CreatorLeft as e:
+                assert e.detail == _left_refusal(aid)
+        finally:
+            auth._request_user.reset(token)
+        token = as_user(owner)
+        try:
+            remote_login_api._require_account_grant(aid, in_cells=True, platform="onlyfans")
+            creator_reservations.admit(aid, "onlyfans")
+        finally:
+            auth._request_user.reset(token)
+        assert not _q("SELECT 1 FROM user_accounts WHERE account_id = ?", (aid,)), "no grant before a session lands"
+        creator_reservations.admit(aid, "onlyfans")
+        assert creator_reservations._activate("onlyfans", aid)
+    assert _q("SELECT user_id FROM user_accounts WHERE account_id = ?", (aid,)) == [(owner,)]
+    assert _left(aid) == []
+    assert _q("SELECT cell, state FROM creator_reservations WHERE account_id = ?", (aid,)) == [("s02", "active")]
+    assert _q("SELECT gen FROM creator_links WHERE account_id = ?", (aid,))[0][0] > 2
+
+
+def case_unbound_watch_refuses_the_leave_without_a_tombstone():
+    aid, uid = "2000063", uuid.uuid4().hex
+    _place(aid)
+    _creator(aid, "owner-1")
+    _x("INSERT INTO users (id, username, password, is_admin) VALUES (?, ?, 'x', 0)", (uid, uid))
+    _x("INSERT INTO leak_watch (agency_user_id, account_id, watch_id, platform, username, consent_at, consent_by)"
+       " VALUES (?, ?, 'unbound-watch', 'onlyfans', 'left2063', '2026-01-01', ?)", (uid, aid, uid))
+
+    def refused(request):
+        with _env(CONTROL):
+            r = _take(KEYS["s02"], aid)
+        assert r.status_code == 409, r.text
+        return httpx.Response(r.status_code, json=r.json())
+
+    with _env({**DATA, "OI_ACCOUNTS": f"{DATA['OI_ACCOUNTS']},onlyfans:{aid}"}), _control_answers(refused):
+        try:
+            asyncio.run(_remove(aid, "owner-1"))
+            raise AssertionError("an unbound watch allowed the leave")
+        except HTTPException as e:
+            assert e.status_code == 503
+    assert _left(aid) == [] and not account_purge.pending(aid)
+    assert account_registry.is_account(aid)
+    assert _q("SELECT user_id FROM user_accounts WHERE account_id = ?", (aid,)) == [("owner-1",)]
 
 
 def case_control_leave_queues_leak_watch_removal():
@@ -412,6 +598,7 @@ def case_control_accepts_only_the_current_gen_while_a_claim_lives():
     assert _q("SELECT count(*) FROM user_accounts WHERE account_id = ?", (aid,)) == [(0,)]
     assert _q("SELECT link_gen FROM left_creators WHERE account_id = ?", (aid,)) == [(first + 1,)]
     assert _q("SELECT gen FROM creator_links WHERE account_id = ?", (aid,)) == [(first + 1,)], "the counter outlives a purge"
+    _creator(aid, "owner-1", folder=False)
     assert creator_reservations.reserve(PATH, "s02", "onlyfans", aid, "pending")[1]["link_gen"] == first + 2
 
 
@@ -447,10 +634,13 @@ def case_control_refuses_a_claim_while_the_leave_purges():
         assert creator_reservations.reserve(PATH, "s02", "onlyfans", aid, "pending")[0] == 409
     finally:
         account_purge._running.discard(aid)
-    assert creator_reservations.reserve(PATH, "s02", "onlyfans", aid, "pending")[0] == 200
+    status, detail = creator_reservations.reserve(PATH, "s02", "onlyfans", aid, "pending")
+    assert status == 409 and detail["error"] == "left"
 
 
 def case_control_leave_is_durable_before_the_first_purge_chunk():
+    import leak_tracker
+
     aid = BACK
     _creator(aid, "owner-1", folder=False)
     with _env(CONTROL):
@@ -468,6 +658,7 @@ def case_control_leave_is_durable_before_the_first_purge_chunk():
                 raise AssertionError("failed cleanup was acknowledged")
         account_purge._pending.discard(aid)
         assert aid in asyncio.run(account_purge.load_pending())
+        assert not leak_tracker._creator_available(aid, "owner-1", "onlyfans")
         assert _take(KEYS["s02"], aid, link_gen=9).json() == {"detail": {"error": "purge_running"}}, \
             "a retry for another gen is not this leave"
         assert _take(KEYS["s02"], aid).status_code == 200
@@ -594,9 +785,10 @@ def case_x1_delayed_activation_of_the_departed_gen_never_revives_it():
     assert creator_reservations.reserve(PATH, "s02", "onlyfans", aid, "active", link_gen=gen)[0] == 200
     with _env(CONTROL):
         assert _take(KEYS["s02"], aid, link_gen=gen).status_code == 200
+    _creator(aid, "owner-1", folder=False)
     for late in (gen, gen - 1, None):
         assert creator_reservations.reserve(PATH, "s02", "onlyfans", aid, "active", link_gen=late) == \
-            (409, {"error": "left", "account_id": aid}), late
+            (409, _left_refusal(aid)), late
     assert _left(aid) and not _q("SELECT 1 FROM creator_reservations WHERE account_id = ?", (aid,))
     newer = creator_reservations.reserve(PATH, "s02", "onlyfans", aid, "pending")[1]["link_gen"]
     assert newer == gen + 1 and _left(aid)
@@ -650,25 +842,37 @@ def _x3_race(aid: str, save, *, save_first: bool, admit_gen: int | None) -> tupl
     return out, spawned
 
 
-def _x3_relinked(aid: str, ended: object) -> None:
-    assert isinstance(ended, HTTPException) and (ended.status_code, ended.detail["error"]) == (409, "relinked"), ended
-    assert not account_purge.pending(aid) and account_registry.is_account(aid)
-
-
-def case_x3_bootstrap_racing_a_leave_keeps_the_newer_login():
+def case_x3_bootstrap_racing_a_leave_must_be_redone():
     import session_bootstrap
 
     def save(aid):
         return lambda: session_bootstrap.persist_session(
             aid, profile_id="p", page_url="u", x_bc="b", x_of_rev="r", user_agent="ua", rules={}, samples=[],
             last_sign_seen="s", last_time_seen=0, chunk_url="c", chunk_code="x", cookies=[], make_active=False)
+
     for aid, save_first in (("2000054", True), ("2000060", False)):
         out, ended = _x3_race(aid, save(aid), save_first=save_first, admit_gen=4)
-        _x3_relinked(aid, ended)
+        assert not isinstance(ended, HTTPException)
+        assert not account_purge.pending(aid) and not account_registry.is_account(aid)
         if save_first:
-            assert "error" not in out and out["path"].exists(), out
+            assert "error" not in out and not out["path"].exists(), out
         else:
             assert isinstance(out.get("error"), account_purge.AccountWriteConflict), out
+
+
+def case_single_box_session_save_skips_cell_write_checks():
+    import fansly_backend
+    import session_bootstrap
+
+    with patch.object(account_registry, "ensure_platform"), \
+            patch.object(account_purge, "check_write") as check, \
+            patch.object(session_bootstrap, "SESSIONS_DIR", account_registry.ACCOUNTS_DIR):
+        of_path = session_bootstrap.persist_session(
+            "2000073", profile_id="p", page_url="u", x_bc="b", x_of_rev="r", user_agent="ua", rules={}, samples=[],
+            last_sign_seen="s", last_time_seen=0, chunk_url="c", chunk_code="x", cookies=[], make_active=False)
+        fansly_path = fansly_backend.save({"accountId": "2000074"}, {"name": "f"}, nickname=None, make_active=False)
+    assert of_path.exists() and fansly_path.exists()
+    check.assert_not_called()
 
 
 def case_x3_fansly_save_cannot_land_after_the_leave_marks():
@@ -725,34 +929,42 @@ def case_c3_a_stale_refusal_stores_controls_gen():
     assert account_registry.is_account(aid)
 
 
-def case_a_failed_gen_read_after_the_mark_leaves_no_mark():
-    uid, aid = uuid.uuid4().hex, "2000062"
-    _creator(aid, uid)
-    _gen(aid, 3)
-    real, reads = creator_links.get, []
-
-    def get(a, db=None):
-        reads.append(a)
-        if len(reads) > 1:
-            raise sqlite3.OperationalError("database is locked")
-        return real(a, db)
-    with _env({**DATA, "OI_ACCOUNTS": f"{DATA['OI_ACCOUNTS']},onlyfans:{aid}"}), _control_answers(_approve(3)), \
-            patch.object(creator_links, "get", get):
-        try:
-            asyncio.run(_remove(aid, uid))
-            raise AssertionError("a failed gen read answered ok")
-        except sqlite3.OperationalError:
-            pass
-    assert not account_purge.pending(aid) and _q("SELECT 1 FROM account_purges WHERE account_id = ?", (aid,)) == []
-    assert account_registry.is_account(aid)
+def case_sweep_leaves_relinked_creator_registered_without_a_purge_mark():
+    aid = "2000062"
+    _creator(aid)
+    _gen(aid, 4)
     _tomb(aid, 3)
-    with patch.object(creator_links, "get", lambda a, db=None: (_ for _ in ()).throw(sqlite3.OperationalError("x"))):
-        try:
-            _sweep()
-            raise AssertionError("a failed gen read swept")
-        except sqlite3.OperationalError:
-            pass
-    assert not account_purge.pending(aid) and account_registry.is_account(aid)
+    assert _sweep() == []
+    assert not _q("SELECT 1 FROM account_purges WHERE account_id = ?", (aid,))
+    assert account_registry.is_account(aid)
+    _x("DELETE FROM left_creators WHERE account_id = ?", (aid,))
+
+
+def case_sweep_retries_a_failed_gen_read_without_blocking_other_creators():
+    broken, other = "2000071", "2000072"
+    for aid in (broken, other):
+        _creator(aid)
+        _gen(aid, 3)
+        _tomb(aid, 3)
+
+    sync, async_ = creator_links.get, creator_links.raise_and_get
+
+    def get(aid, db=None):
+        if aid == broken:
+            raise sqlite3.OperationalError("locked")
+        return sync(aid, db)
+
+    async def get_async(conn, aid, gen):
+        if aid == broken:
+            raise sqlite3.OperationalError("locked")
+        return await async_(conn, aid, gen)
+
+    with patch.object(creator_links, "get", get), patch.object(creator_links, "raise_and_get", get_async):
+        assert _sweep() == [other]
+    assert not account_purge.pending(broken) and account_registry.is_account(broken)
+    _gen(broken, 4)
+    assert _sweep() == []
+    assert account_registry.is_account(broken) and broken not in left_creators._sweep_retry
 
 
 if __name__ == "__main__":

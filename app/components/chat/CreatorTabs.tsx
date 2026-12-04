@@ -10,10 +10,9 @@ import { AccountAvatarPicture } from "@/components/ui/AccountAvatarPicture";
 import { useScope } from "@/contexts/ScopeContext";
 import { useCreatorWarmUp } from "@/hooks/useCreatorWarmUp";
 import { useLiveMark } from "@/hooks/useDataAge";
-import { useOfNotifCount } from "@/hooks/useOfNotifCount";
 import { useReorder } from "@/hooks/useReorder";
 import { useOnScreenLease } from "@/hooks/useViewLease";
-import { CREATOR_TAB_BASIS_PX, MP } from "@/lib/messagesPro";
+import { MP } from "@/lib/messagesPro";
 import type { AccountMeta } from "@/lib/relay";
 import { cn } from "@/lib/utils";
 import type { LiveMark } from "./dataAge";
@@ -21,10 +20,10 @@ import { MENU, MENU_ITEM } from "./MenuParts";
 import { OpenInNewWindowMenu } from "./OpenInNewWindowMenu";
 import { amberTitle, type AmberCircle } from "./amberCircle";
 import { circleTitle, type RedCircle } from "./redCircle";
-import { GreyMiniBadge, NotifMiniBadge, OweMiniBadge, UnreadMiniBadge } from "./UnreadMiniBadge";
+import { GreyMiniBadge, OweMiniBadge, UnreadMiniBadge } from "./UnreadMiniBadge";
 import { useCreatorTabs, useShownCreatorTabs, type CreatorSort, type CreatorTabsStore } from "./useCreatorTabs";
 import { useFanListMenu } from "./useFanListMenu";
-import { useStripDensity, type Density } from "./useStripDensity";
+import { stripLayout, TAB_MAX_PX, useStripWidth, type Density } from "./stripLayout";
 
 const G = MP.creatorTabs;
 const O = MP.ours.CreatorTabs;
@@ -51,14 +50,14 @@ type FocusTarget = { tab: string } | "add" | null;
 
 export function CreatorTabs() {
   const store = useCreatorTabs();
-  const { ready, close, reopen, reorder, sort, setSort } = store;
+  const { ready, close, reopen, reorder, sort, setSort, twoRows } = store;
   const { open, circles, ambers, missing } = useShownCreatorTabs(store);
   const track = useOnScreenLease("strip");
   const { scope, setScope } = useScope();
   const { warm, hoverThen, clearHover } = useCreatorWarmUp();
   const activeId = scope.kind === "model" ? scope.accountId : null;
   const stripRef = useRef<HTMLDivElement | null>(null);
-  const density = useStripDensity(stripRef);
+  const { density, rows, columns } = stripLayout(useStripWidth(stripRef), open.length, twoRows);
 
   const tabRefs = useRef(new Map<string, HTMLButtonElement>());
   const addRef = useRef<HTMLButtonElement | null>(null);
@@ -100,9 +99,12 @@ export function CreatorTabs() {
   return (
     <>
       {missing?.length > 0 && <MissingCells cells={missing} />}
-      <div ref={stripRef} role="tablist" aria-label="Creator tabs" data-density={density}
-        style={density === "full" ? { flexBasis: open.length * CREATOR_TAB_BASIS_PX } : undefined}
-        className={cn(G.strip, "flex items-end min-w-0 overflow-x-auto no-scrollbar")}
+      <div ref={stripRef} role="tablist" aria-label="Creator tabs" data-density={density} data-rows={rows}
+        style={{
+          flexBasis: open.length * TAB_MAX_PX,
+          gridTemplateColumns: `repeat(${columns}, minmax(${density === "tight" ? "max-content" : 0}, ${TAB_MAX_PX}px))`,
+        }}
+        className={cn(G.strip, "grid items-end grow-0 shrink min-w-0 overflow-x-auto no-scrollbar", rows === 2 && O.twoRowStrip)}
       >
         {open.map((a, idx) => {
           const from = drag.draggingIndex;
@@ -117,6 +119,7 @@ export function CreatorTabs() {
               amber={ambers[a.id]}
               active={a.id === activeId}
               density={density}
+              twoRows={rows === 2}
               dragging={from === idx}
               dropMark={dropMark}
               dragProps={{
@@ -154,13 +157,14 @@ export function CreatorTabs() {
 }
 
 function CreatorTab({
-  account, circle, amber, active, density, dragging, dropMark, dragProps, onMove, tabRef, leaseRef, onPick, onClose, onHover, onHoverEnd,
+  account, circle, amber, active, density, twoRows, dragging, dropMark, dragProps, onMove, tabRef, leaseRef, onPick, onClose, onHover, onHoverEnd,
 }: {
   account: AccountMeta;
   circle: RedCircle;
   amber: AmberCircle;
   active: boolean;
   density: Density;
+  twoRows: boolean;
   dragging: boolean;
   dropMark: keyof typeof DROP_MARK | null;
   dragProps: Pick<HTMLAttributes<HTMLDivElement>,
@@ -174,20 +178,18 @@ function CreatorTab({
   onHoverEnd: () => void;
 }) {
   const name = account.nickname || account.id;
-  const { count: notifs } = useOfNotifCount(account.session_dead_at ? null : account.id);
   const mark = useLiveMark(account);
   const title = [name, circleTitle(circle), amberTitle(amber), mark?.title].filter(Boolean).join(" — ");
-  const compact = density !== "full";
   const tight = density === "tight";
-  const hasBadges = circle.kind === "count" || circle.kind === "grey" || amber.kind !== "none" || notifs > 0;
+  const short = density === "short";
+  const hasBadges = circle.kind === "count" || amber.kind === "count";
   const badges = (
     <>
       {circle.kind === "count" && <UnreadMiniBadge count={circle.text} className={tight ? "sr-only" : undefined} />}
-      {circle.kind === "grey" && <GreyMiniBadge className={tight ? "sr-only" : undefined} />}
+      {circle.kind === "grey" && <GreyMiniBadge />}
       {amber.kind !== "none" && (
         <OweMiniBadge count={amber.kind === "count" ? amber.text : null} className={tight ? O.tightOwe : undefined} />
       )}
-      {notifs > 0 && <NotifMiniBadge count={notifs} className={tight ? "sr-only" : undefined} />}
     </>
   );
   return (
@@ -197,8 +199,10 @@ function CreatorTab({
         ref={leaseRef}
         className={cn(
           G.tab,
-          "relative flex grow-0 shrink items-center",
-          compact && cn(O.compactTab, "group flex-none basis-auto min-w-0"),
+          "group relative flex min-w-0 items-center",
+          twoRows && O.rowTab,
+          tight && O.compactTab,
+          short && O.shortTab,
           active
             ? "bg-accent/15 border-accent/55 text-fg"
             : "border-transparent text-fg hover:bg-[var(--inf-tab,var(--color-panel))]",
@@ -223,29 +227,28 @@ function CreatorTab({
           onFocus={onHover}
           onBlur={onHoverEnd}
           title={title}
-          className={cn(O.tabPick, "flex flex-1 min-w-0 h-full items-center", compact && O.compactPick, tight && "relative")}
+          className={cn(O.tabPick, "flex flex-1 min-w-0 h-full items-center", tight && cn(O.compactPick, "relative"), short && O.shortPick)}
         >
           <span aria-hidden className="relative flex flex-none">
             <span className={cn(G.avatar, "overflow-hidden flex-none")}>
               <AccountAvatarPicture account={account} letters={2} initialClassName="" />
             </span>
             {mark && <MarkDot mark={mark} />}
+            {short && <span className={O.tightPlatform}><CreatorPlatformBadge account={account} always /></span>}
           </span>
-          {compact ? (
+          {tight ? (
             <>
               <span className="sr-only">{name}</span>
-              {tight
-                ? <>{" "}<span className={O.tightPlatform}><CreatorPlatformBadge account={account} always /></span></>
-                : <CreatorPlatformBadge account={account} always />}
+              {" "}<span className={O.tightPlatform}><CreatorPlatformBadge account={account} always /></span>
               {badges}
             </>
           ) : (
             <span className="flex min-w-0 flex-col items-start">
               <span className="flex min-w-0 max-w-full items-center gap-1">
-                <span className={cn(G.name, "min-w-0 truncate")}>{name}</span>
-                <CreatorPlatformBadge account={account} always />
+                <span className={cn(G.name, short && O.shortName, "min-w-0 truncate")}>{name}</span>
+                {!short && <CreatorPlatformBadge account={account} always />}
               </span>
-              {hasBadges && <>{" "}<span className="flex items-center gap-0.5">{badges}</span></>}
+              {hasBadges ? <>{" "}<span className="flex flex-none items-center gap-0.5">{badges}</span></> : badges}
             </span>
           )}
           <MarkWords mark={mark} />
@@ -259,7 +262,7 @@ function CreatorTab({
           className={cn(
             G.close,
             "flex-none grid place-items-center bg-fg-dim/30 text-fg hover:bg-fg-dim/60",
-            compact && cn(O.compactClose, "absolute z-10 hidden bg-bg-elev-1 group-hover:grid group-focus-within:grid"),
+            density !== "full" && cn(O.compactClose, "absolute z-10 hidden bg-bg-elev-1 group-hover:grid group-focus-within:grid"),
           )}
         >
           <span aria-hidden>✕</span>

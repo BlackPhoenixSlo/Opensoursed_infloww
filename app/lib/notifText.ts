@@ -38,6 +38,43 @@ export function renderText(raw: string, replacePairs?: Record<string, string>, t
   return s.replace(/<[^>]+>/g, tagSep).replace(/\s+/g, " ").trim();
 }
 
+export interface NotifTextPart { text: string; link: boolean }
+
+export function notifTextParts(raw: string, replacePairs?: Record<string, string>): NotifTextPart[] {
+  let s = raw;
+  if (replacePairs) {
+    for (const [k, v] of Object.entries(replacePairs)) s = s.split(k).join(v);
+  }
+  const parts: NotifTextPart[] = [];
+  const push = (html: string, link: boolean) => {
+    const text = html.replace(/<[^>]+>/g, "").replace(/\s+/g, " ");
+    if (text) parts.push({ text, link });
+  };
+  const anchor = /<a\b[^>]*>([\s\S]*?)<\/a>/gi;
+  let last = 0;
+  for (const m of s.matchAll(anchor)) {
+    push(s.slice(last, m.index), false);
+    push(m[1], true);
+    last = m.index + m[0].length;
+  }
+  push(s.slice(last), false);
+  if (parts.length) {
+    parts[0] = { ...parts[0], text: parts[0].text.trimStart() };
+    const end = parts.length - 1;
+    parts[end] = { ...parts[end], text: parts[end].text.trimEnd() };
+  }
+  return parts.filter((p) => p.text !== "");
+}
+
+export function fmtNotifDate(iso?: string): string {
+  if (!iso) return "";
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return "";
+  const month = d.toLocaleString("en-US", { month: "short" });
+  const time = d.toLocaleString("en-US", { hour: "numeric", minute: "2-digit", hour12: true });
+  return `${month}. ${d.getDate()}, ${d.getFullYear()} at ${time}`;
+}
+
 export function fmtTime(iso?: string): string {
   if (!iso) return "";
   const d = new Date(iso);

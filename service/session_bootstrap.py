@@ -312,6 +312,7 @@ def persist_session(user_id: str, *,
     `static_param_source` (paste-curl: override | curl | rev_lookup) tells
     sign_rules a typed-in static_param never lends its rules to others.
     """
+    import cell_mode
     from db import account_purge
 
     adir = account_registry.account_dir(user_id)
@@ -339,7 +340,8 @@ def persist_session(user_id: str, *,
         "local_storage": local_storage or {},
     }
     session_path = adir / f"session_{ts}.json"
-    account_purge.check_write(user_id, require_registered=False)
+    if cell_mode.cells_on():
+        account_purge.check_write(user_id, require_registered=False)
     adir.mkdir(parents=True, exist_ok=True)
     (adir / chunk_file).write_text(chunk_code)
     session_path.write_text(json.dumps(dump, indent=2))

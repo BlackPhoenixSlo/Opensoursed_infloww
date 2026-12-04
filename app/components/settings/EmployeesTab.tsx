@@ -1,6 +1,7 @@
 "use client";
 
 
+import { PartialCells } from "@/components/ui/PartialCells";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { CircleAlert, Plus } from "lucide-react";
 import { useEffect, useReducer, useState, type ReactNode } from "react";
@@ -219,7 +220,7 @@ export default function EmployeesTab() {
 
   const applied = useAppliedSettings();
   const [monthStart, monthEnd] = monthRange(applied.data?.preferences?.tz ?? null);
-  const sheet = useTimesheet(monthStart, monthEnd, "employee", !applied.isPending).data?.rows;
+  const sheet = useTimesheet(monthStart, monthEnd, "employee", !applied.isPending).data;
 
   const invalidate = () => qc.invalidateQueries({ queryKey: ["employees"] });
   const assignM = useMutation({
@@ -276,7 +277,7 @@ export default function EmployeesTab() {
   const employeeRow = (e: Employee) => {
     const own = isOwner(e);
     const editable = !own && e.is_active;
-    const month = monthCell(sheet, e.id);
+    const month = monthCell(sheet?.rows, e.id);
     return (
       <tr key={e.id} data-employee={e.display_name}
         className={cn(IF_TABLE.row, "hover:bg-bg-elev-1/60", !e.is_active && "opacity-60")}>
@@ -411,6 +412,7 @@ export default function EmployeesTab() {
           </div>
         </div>
 
+        <PartialCells cells={sheet?.cellSales.failedCells} className="mt-2 text-xs" />
         <label className={cn(FILTER_LABEL, "pt-5 md:hidden")}>
           Group:
           <IfSelect aria-label="Employee group" value={groupId === null ? ROOT : String(groupId)} options={groupOptions}

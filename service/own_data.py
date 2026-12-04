@@ -132,7 +132,7 @@ TABLES = {
     "creator_links": ("", "", "account_id gen"),
     "creator_reservations": ("",
         "",
-        "account_id platform cell state expires_at handoff_op handoff_batch"),
+        "account_id platform cell state expires_at handoff_op handoff_batch readd_by"),
     "content_offers": ("account_id",
         "id account_id fan_id item_id script_id mode price_cents tip_unlock_cents offer_message_id status "
         "resolved_by tips_accum_cents delivery_message_id offered_at resolved_at updated_at",

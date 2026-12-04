@@ -63,7 +63,7 @@ import { resetRosterCountsModuleState, type RosterCount } from "@/hooks/useRoste
 import { renderWithProviders } from "@/test-utils";
 import { expectDomOrder, relayGet, resetComposerHarness, routeRelay } from "./composerTestHarness";
 import { CreatorTabs } from "./CreatorTabs";
-import { useCreatorTabs, useShownCreatorTabs } from "./useCreatorTabs";
+import { STREAM_REOPEN_GRACE_MS, useCreatorTabs, useShownCreatorTabs } from "./useCreatorTabs";
 
 /* ── fixtures ───────────────────────────────────────────────────────────── */
 
@@ -843,11 +843,16 @@ describe("CreatorTabs: the Red circle", () => {
     expect(a).toHaveAttribute("title", "Amy Creator — 9+ unread");
   });
 
-  it("the Relay's stream unreachable: every tab grey, route counts or not", async () => {
+  it("the Relay's stream unreachable past the grace: every tab unknown and no circle drawn, route counts or not", async () => {
     bus.connected = false;
     relayAccounts = [withTotal(zed, total(3)), amy, nia, max];
+    vi.useFakeTimers({ shouldAdvanceTime: true });
     renderStrip();
-    await screen.findByRole("tab", { name: "Zed Creator unread count unknown awaiting reply unknown" });
+    const z = await screen.findByRole("tab", { name: "Zed Creator 3 unread" });
+    await act(() => vi.advanceTimersByTimeAsync(STREAM_REOPEN_GRACE_MS));
+    expect(z).toHaveAccessibleName("Zed Creator unread count unknown awaiting reply unknown");
+    expect(z.querySelector("[data-red-circle='grey']")).toHaveClass("sr-only");
+    expect(z.querySelector("[data-amber-circle='grey']")).toHaveClass("sr-only");
     expect(strip().getByRole("tab", { name: "Amy Creator unread count unknown awaiting reply unknown" })).toBeInTheDocument();
     expect(strip().getByRole("tab", { name: "Max Creator unread count unknown awaiting reply unknown" })).toBeInTheDocument();
   });
@@ -897,50 +902,65 @@ describe("CreatorTabs: the Amber circle", () => {
   });
 });
 
-describe("CreatorTabs: density", () => {
-  function stripWidths(scrollAt: Record<string, number>, client = 200) {
+describe("CreatorTabs: density and rows", () => {
+  function stripWidth(px: number) {
     const proto = HTMLElement.prototype;
-    const isStrip = (el: HTMLElement) => el.getAttribute("role") === "tablist";
-    Object.defineProperty(proto, "scrollWidth", {
-      configurable: true,
-      get(this: HTMLElement) { return isStrip(this) ? scrollAt[this.dataset.density ?? "full"] : 0; },
-    });
     Object.defineProperty(proto, "clientWidth", {
       configurable: true,
-      get(this: HTMLElement) { return isStrip(this) ? client : 0; },
+      get(this: HTMLElement) { return this.getAttribute("role") === "tablist" ? px : 0; },
     });
-    onTestFinished(() => {
-      Reflect.deleteProperty(proto, "scrollWidth");
-      Reflect.deleteProperty(proto, "clientWidth");
-    });
+    onTestFinished(() => { Reflect.deleteProperty(proto, "clientWidth"); });
   }
-  const density = () => screen.getByRole("tablist", { name: "Creator tabs" }).dataset.density;
+  const tablist = () => screen.getByRole("tablist", { name: "Creator tabs" });
+  const oneRow = () => window.localStorage.setItem(tabsKey(EMP_A.id), JSON.stringify({ order: [], closed: [], oneRow: true }));
 
-  it("full names fit: stays full", async () => {
-    stripWidths({ full: 150, icon: 100, tight: 50 });
+  it("names fit in one row: full, one row", async () => {
+    stripWidth(600);
     renderStrip();
     await screen.findByRole("tab", { name: "Zed Creator 3 unread" });
-    expect(density()).toBe("full");
+    expect(tablist().dataset).toMatchObject({ density: "full", rows: "1" });
   });
 
-  it("names overflow: icons only, names and unread kept for screen readers and the title", async () => {
-    stripWidths({ full: 500, icon: 180, tight: 50 });
+  it("names do not fit in one row: two rows keep the names", async () => {
+    stripWidth(300);
     renderStrip();
     const zed = await screen.findByRole("tab", { name: "Zed Creator 3 unread" });
-    expect(density()).toBe("icon");
-    expect(within(zed).getByText("Zed Creator")).toHaveClass("sr-only");
+    expect(tablist().dataset).toMatchObject({ density: "full", rows: "2" });
+    expect(tablist().style.gridTemplateColumns).toContain("repeat(2,");
+    expect(within(zed).getByText("Zed Creator")).not.toHaveClass("sr-only");
+  });
+
+  it("two rows off: one row, short names stay with the circles under them", async () => {
+    oneRow();
+    stripWidth(300);
+    renderStrip();
+    const zed = await screen.findByRole("tab", { name: "Zed Creator 3 unread" });
+    expect(tablist().dataset).toMatchObject({ density: "short", rows: "1" });
+    expect(within(zed).getByText("Zed Creator")).not.toHaveClass("sr-only");
     expect(within(zed).getByText("3")).toBeVisible();
     expect(zed).toHaveAttribute("title", expect.stringContaining("Zed Creator"));
   });
 
-  it("icons still overflow: tight drops the unread circle from view, the awaiting-reply circle stays", async () => {
+  it("too narrow even for circles: tight drops the unread circle from view, the awaiting-reply circle stays", async () => {
     COUNTS[ZED] = { unread: 3, owe_reply: 2 };
     onTestFinished(() => { COUNTS[ZED] = { unread: 3, owe_reply: 0 }; });
-    stripWidths({ full: 500, icon: 300, tight: 150 });
+    stripWidth(100);
     renderStrip();
     const zed = await screen.findByRole("tab", { name: "Zed Creator 3 unread 2 awaiting reply" });
-    expect(density()).toBe("tight");
+    expect(tablist().dataset).toMatchObject({ density: "tight", rows: "2" });
     expect(within(zed).getByText("3").closest(".sr-only")).not.toBeNull();
     expect(within(zed).getByText("2").closest(".sr-only")).toBeNull();
+  });
+
+  it("the saved one-row choice survives closing a tab, a sort and a reorder", async () => {
+    oneRow();
+    renderStrip();
+    await screen.findByRole("tab", { name: "Zed Creator 3 unread" });
+    await userEvent.click(screen.getByRole("button", { name: "Close Max Creator" }));
+    await userEvent.click(screen.getByRole("button", { name: "Sort creator tabs" }));
+    await userEvent.click(within(screen.getByRole("region", { name: "Sort creator tabs" })).getByRole("button", { name: "A – Z" }));
+    expect(JSON.parse(window.localStorage.getItem(tabsKey(EMP_A.id))!)).toMatchObject({ oneRow: true, sort: "az", closed: [MAX] });
+    fireEvent.keyDown(screen.getByRole("tab", { name: "Zed Creator 3 unread" }), { key: "ArrowLeft" });
+    expect(JSON.parse(window.localStorage.getItem(tabsKey(EMP_A.id))!)).toMatchObject({ oneRow: true });
   });
 });

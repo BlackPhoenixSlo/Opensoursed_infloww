@@ -1,8 +1,9 @@
 "use client";
 
-import { useReducer, type FormEvent } from "react";
+import { useReducer, useRef, type FormEvent, type ReactNode } from "react";
 import { useQuery } from "@tanstack/react-query";
 
+import { EmojiPickerButton } from "@/components/chat/EmojiBar";
 import {
   canSubmit, outcomeOf, planSubmit, QUICK_REPLY_EMPTY, quickReplyReducer, type SendEnded,
 } from "@/components/quickReply";
@@ -11,9 +12,20 @@ import { useSendMessage } from "@/hooks/useSendMessage";
 import type { FanId } from "@/lib/fanId";
 import { ofMeQuery } from "@/lib/ofMe";
 import { sendStash } from "@/lib/sendStash";
+import { ReplyBar } from "./NotificationReplyBar";
 
-export function QuickReplyField({ accountId, fanId, name }: { accountId: string; fanId: FanId; name: string }) {
-  const [state, dispatch] = useReducer(quickReplyReducer, QUICK_REPLY_EMPTY);
+export { EmojiPickerButton };
+
+export function QuickReplyField({ accountId, fanId, name, initialText = "", autoFocus, trailing }: {
+  accountId: string;
+  fanId: FanId;
+  name: string;
+  initialText?: string;
+  autoFocus?: boolean;
+  trailing?: ReactNode;
+}) {
+  const [state, dispatch] = useReducer(quickReplyReducer, initialText, (text) => ({ ...QUICK_REPLY_EMPTY, text }));
+  const inputRef = useRef<HTMLInputElement | null>(null);
   const handle = useChatMessages({ accountId, fanId });
   const meQ = useQuery(ofMeQuery(accountId));
   const sender = useSendMessage({
@@ -59,27 +71,30 @@ export function QuickReplyField({ accountId, fanId, name }: { accountId: string;
   };
 
   const { text, sending, outcome } = state;
+  const insert = (emoji: string) => {
+    const el = inputRef.current;
+    const start = el?.selectionStart ?? text.length;
+    const end = el?.selectionEnd ?? start;
+    dispatch({ type: "type", text: text.slice(0, start) + emoji + text.slice(end) });
+    const caret = start + emoji.length;
+    setTimeout(() => { el?.focus(); el?.setSelectionRange(caret, caret); }, 0);
+  };
   return (
-    <form onSubmit={submit} className="mt-1 flex flex-col gap-1">
-      <div className="flex gap-1.5">
-        <input
-          type="text"
-          aria-label={`Reply to ${name}`}
-          value={text}
-          onChange={(e) => dispatch({ type: "type", text: e.target.value })}
-          disabled={sending}
-          className="min-w-0 flex-1 h-8 px-2 rounded-md border border-border bg-bg-elev-1 text-xs text-fg"
-        />
-        <button
-          type="submit"
-          disabled={!canSubmit(state, uncertain)}
-          className="h-8 px-3 rounded-md bg-accent text-white text-xs font-semibold disabled:opacity-50"
-        >
-          Send
-        </button>
-      </div>
-      {outcome?.ok && <div role="status" className="text-xs text-ok">Sent</div>}
-      {outcome && !outcome.ok && <div role="alert" className="text-xs text-err">{outcome.reason}</div>}
-    </form>
+    <ReplyBar
+      name={name}
+      value={text}
+      onChange={(t) => dispatch({ type: "type", text: t })}
+      onSubmit={submit}
+      canSend={canSubmit(state, uncertain)}
+      disabled={sending}
+      inputRef={inputRef}
+      autoFocus={autoFocus}
+      emoji={<EmojiPickerButton messagesPro align="left" onInsert={insert} disabled={sending} triggerClassName="w-7 h-7" />}
+      trailing={trailing}
+      status={<>
+        {outcome?.ok && <div role="status" className="text-xs text-ok">Sent</div>}
+        {outcome && !outcome.ok && <div role="alert" className="text-xs text-err">{outcome.reason}</div>}
+      </>}
+    />
   );
 }

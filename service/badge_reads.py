@@ -637,6 +637,7 @@ async def _read(account_id: str, kind: str) -> int | None:
         if flips or mutes:
             patch_window_read_and_mute(aid, dict(flips), mutes)
         for fan, unread in flips:
+            note_arrival(aid, fan, utd.UNREAD if unread else utd.READ, asked_at)
             read_flip.publish(aid, fan, unread, asked_at)
         _amber_refresh(aid)
     except Exception:  # noqa: BLE001 — the read landed; a missed diff waits for the next frame

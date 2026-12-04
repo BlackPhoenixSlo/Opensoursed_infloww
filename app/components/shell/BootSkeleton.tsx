@@ -20,7 +20,7 @@ export default function BootSkeleton({ pathname }: { pathname: string }) {
   const rail = hasCreatorColumn(pathname) || pathname === "/settings" || pathname.startsWith("/settings/");
   return (
     <Frame route={pathname === "/" ? "dashboard" : "page"}>
-      <div className="sticky top-0 z-30 bg-chrome">
+      <div className="sticky top-0 z-30 bg-chrome pt-[env(safe-area-inset-top)]">
         <div className="h-[52px] flex items-center gap-2 sm:gap-4 px-3 in-data-[shell=mac]:pl-[84px]">
           <Skeleton className={cn("size-5", ON_CHROME)} />
           <Skeleton className={cn("hidden sm:block h-5 w-24", ON_CHROME)} />

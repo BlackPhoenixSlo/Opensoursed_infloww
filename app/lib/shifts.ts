@@ -7,7 +7,7 @@ import { useCallback, useState } from "react";
 import { pushNotice } from "@/lib/notices";
 import { relay, RelayError } from "@/lib/relay";
 import { errText } from "@/lib/errText";
-import { addRecordSales, addTimesheetSales, cellShiftSales, type ShiftEventWire } from "@/lib/shiftCellSales";
+import { addRecordSales, addTimesheetSales, cellShiftSales, type CellShiftSales, type ShiftEventWire } from "@/lib/shiftCellSales";
 import {
   clockAction, clockRecordsPath, shiftWeekPath, timesheetPath,
   type ShiftWeekFilter, type TimesheetGroup,
@@ -71,12 +71,12 @@ export function timesheetRefetchMs(from: Date, to: Date, now: number): number | 
 
 export function useTimesheet(from: Date, to: Date, group: TimesheetGroup, enabled: boolean) {
   const path = timesheetPath(from, to, group);
-  return useQuery<{ rows: TimesheetRow[] }>({
+  return useQuery<{ rows: TimesheetRow[]; cellSales: CellShiftSales }>({
     queryKey: ["shifts", "timesheet", path],
     queryFn: async () => {
       const res = await relay.get<{ rows: TimesheetRow[]; events?: ShiftEventWire[] }>(path);
-      const shares = await cellShiftSales(res.events ?? [], { from, to });
-      return { rows: addTimesheetSales(res.rows, shares, group) };
+      const cellSales = await cellShiftSales(res.events ?? [], { from, to });
+      return { rows: addTimesheetSales(res.rows, cellSales.shares, group), cellSales };
     },
     enabled,
     staleTime: 30_000,
@@ -368,11 +368,12 @@ export interface ShiftRecord extends ClockRecord {
 
 export function useShiftRecords(from: Date, to: Date, enabled: boolean) {
   const path = `/admin/shifts/records?${new URLSearchParams({ from: from.toISOString(), to: to.toISOString() })}`;
-  return useQuery<{ records: ShiftRecord[] }>({
+  return useQuery<{ records: ShiftRecord[]; cellSales: CellShiftSales }>({
     queryKey: ["shifts", "records", path],
     queryFn: async () => {
       const res = await relay.get<{ records: ShiftRecord[] }>(path);
-      return { records: addRecordSales(res.records, await cellShiftSales(res.records)) };
+      const cellSales = await cellShiftSales(res.records);
+      return { records: addRecordSales(res.records, cellSales.shares), cellSales };
     },
     enabled,
     staleTime: 30_000,

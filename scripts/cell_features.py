@@ -110,7 +110,7 @@ RULES: list[tuple[str, str | None, str, list[str], list[str], list[str]]] = [
      "not saved. A new default is saved on Control and reaches every Cell with the next agency copy.",
      ["/admin/split-inbox"], [], []),
     ("Payroll and shift records", "partial",
-     "Records, timesheets, and Recorded earnings add every Cell's sales; a Cell that does not answer fails the read. "
+     "Records, timesheets, and Recorded earnings include available Cell sales and flag earnings when a Cell is delayed. "
      "Shift history shows Cells with unavailable or delayed sales health.",
      ["/admin/shifts/records", "/admin/shifts/timesheet", "POST /admin/stats/shift-sales", "/admin/ingest/transactions/attribute",
       "/admin/ingest/transactions/{tx_id}/attribute"], [], []),
@@ -142,7 +142,7 @@ RULES: list[tuple[str, str | None, str, list[str], list[str], list[str]]] = [
      "(platform not admitted) are refused in Cell mode.",
      ["/admin/session", "/admin/reload-session", "/admin/accounts", "/api/of/v2/sessions", "/api/of/live-window",
       "POST /fleet/reservations", "POST /api/cell/reservations/handoff", "POST /fleet/accounts/left"],
-     ["pump-supervisor", "reservation-activation-retry", "account-purge-resume"], []),
+     ["pump-supervisor", "reservation-activation-retry", "account-purge-resume", "creator-leave-resend"], []),
     ("Chat with a fan", None, "Works per Creator, as today.",
      ["/api/of/v2/chats", "/api/of/v2/messages/{message_id}", "/admin/messages/{account_id}", "/admin/screens/chat",
       "/admin/fans", "/api/of/v2/giphy", "/api/of/v2/labels", "/api/of/v2/automation-restrict",
