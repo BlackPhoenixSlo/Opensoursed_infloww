@@ -8,11 +8,19 @@ const { tmpdir } = require("node:os");
 const fs = require("node:fs");
 const path = require("node:path");
 const vm = require("node:vm");
-const { artifacts, dmgPrefix, renderScript, renderPage } = require("../scripts/make-download-site");
+const { artifacts, dmgPrefix, renderScript, renderPage, renderUpdaters, setVars, publicSite } = require("../scripts/make-download-site");
 
 const PUBLIC = path.join(__dirname, "..", "..", "app", "public");
 const PAGE = fs.readFileSync(path.join(PUBLIC, "download.html"), "utf8");
 const SCRIPT = fs.readFileSync(path.join(PUBLIC, "download-files", "Open-Inflowwww.command"), "utf8");
+const PS1 = fs.readFileSync(path.join(PUBLIC, "download-files", "Update-Inflowwww.ps1"), "utf8");
+const SH = fs.readFileSync(path.join(PUBLIC, "download-files", "Update-Inflowwww.sh"), "utf8");
+const TEMPLATES = { darwin: SCRIPT, win32: PS1, linux: SH };
+const writeTemplates = (dir) => {
+  fs.writeFileSync(path.join(dir, "Open-Inflowwww.command"), SCRIPT);
+  fs.writeFileSync(path.join(dir, "Update-Inflowwww.ps1"), PS1);
+  fs.writeFileSync(path.join(dir, "Update-Inflowwww.sh"), SH);
+};
 
 function headConfig(html) {
   const src = html.match(/<script>([\s\S]*?const SITE = [\s\S]*?)<\/script>/)[1];
@@ -169,7 +177,7 @@ test("the generator stamps DMG checksums, only links same-version Drive files, a
   fs.copyFileSync(require.resolve("../scripts/make-download-site"), generator);
   fs.copyFileSync(require.resolve("../lib/brand"), path.join(desktop, "lib", "brand.js"));
   fs.writeFileSync(path.join(desktop, "package.json"), JSON.stringify(pkg));
-  fs.writeFileSync(path.join(publicDir, "download-files", "Open-Inflowwww.command"), SCRIPT);
+  writeTemplates(path.join(publicDir, "download-files"));
   const names = artifacts(pkg.build, pkg.version);
   for (const key of ["macArm", "macIntel", "windows"]) fs.writeFileSync(path.join(dist, names[key]), key);
   const { version: driveVersion, ...ids } = headConfig(PAGE).DRIVE_IDS;
@@ -189,6 +197,17 @@ test("the generator stamps DMG checksums, only links same-version Drive files, a
       assert.ok(script.includes(`DRIVE_${arch}="${matches ? ids[key] : ""}"`));
     }
   }
+  const winSha = createHash("sha256").update(fs.readFileSync(path.join(root, "matching", names.windows))).digest("hex");
+  assert.deepEqual(JSON.parse(fs.readFileSync(path.join(root, "matching", "version.json"), "utf8")), {
+    version: pkg.version,
+    scripts: { darwin: "/download/Open-Inflowwww.command", win32: "/download/Update-Inflowwww.ps1", linux: "/download/Update-Inflowwww.sh" },
+  });
+  assert.deepEqual(Object.keys(JSON.parse(fs.readFileSync(path.join(root, "mismatched", "version.json"), "utf8")).scripts), ["darwin", "win32"]);
+  const ps1 = fs.readFileSync(path.join(root, "matching", "Update-Inflowwww.ps1"), "utf8");
+  assert.ok(ps1.includes(`$Sha = '${winSha}'`));
+  assert.ok(ps1.includes(`$Setup = '${names.windows}'`));
+  assert.ok(ps1.includes("$Base = 'https://app.inflowwww.com/download'"));
+  assert.ok(!fs.existsSync(path.join(root, "mismatched", "Update-Inflowwww.sh")));
   const out = path.join(root, "reused");
   fs.mkdirSync(out);
   fs.writeFileSync(path.join(out, ".stale"), "other brand");
@@ -197,3 +216,95 @@ test("the generator stamps DMG checksums, only links same-version Drive files, a
   assert.ok(result.stderr.includes(`output directory is not empty: ${out}`), result.stderr);
   assert.deepEqual(fs.readdirSync(out), [".stale"]);
 });
+
+test("the public /download updaters match download.html: regenerate with `node desktop/scripts/make-download-site.js --public`", (t) => {
+  const out = fs.mkdtempSync(path.join(tmpdir(), "desktop-public-"));
+  t.after(() => fs.rmSync(out, { recursive: true, force: true }));
+  const scripts = publicSite(out);
+  const { SITE, DRIVE_IDS } = headConfig(PAGE);
+  const committed = path.join(PUBLIC, "download");
+  assert.deepEqual(fs.readdirSync(committed).sort(), fs.readdirSync(out).sort());
+  for (const name of fs.readdirSync(out)) assert.equal(fs.readFileSync(path.join(committed, name), "utf8"), fs.readFileSync(path.join(out, name), "utf8"), name);
+  const info = JSON.parse(fs.readFileSync(path.join(out, "version.json"), "utf8"));
+  assert.equal(info.version, SITE.version);
+  assert.deepEqual(info.scripts, scripts);
+  assert.deepEqual(Object.keys(scripts).sort(), ["darwin", "linux", "win32"]);
+  const sh = fs.readFileSync(path.join(out, "Update-Inflowwww.sh"), "utf8");
+  assert.match(sh, new RegExp(`^DRIVE_X86_64="${DRIVE_IDS.linux}"$`, "m"));
+  assert.match(fs.readFileSync(path.join(out, "Open-Inflowwww.command"), "utf8"), new RegExp(`^VERSION="${SITE.version}"$`, "m"));
+});
+
+test("updaters render per brand; a missing template line fails loudly", () => {
+  const names = { windows: "AcmeDesktop-Setup-0.2.10.exe" };
+  const out = renderUpdaters(TEMPLATES, {
+    app: "Acme Desktop", prefix: "AcmeDesktop", linuxPrefix: "Acme Desktop", base: "https://acme.example/download", version: "0.2.10", names,
+    sha: { windows: "c".repeat(64), linuxArm: "d".repeat(64) },
+  });
+  assert.deepEqual(Object.keys(out), ["Update-AcmeDesktop.ps1", "Update-AcmeDesktop.sh"]);
+  assert.match(out["Update-AcmeDesktop.ps1"], /^\$App = 'Acme Desktop'$/m);
+  assert.match(out["Update-AcmeDesktop.ps1"], /^\$Drive = ''$/m);
+  assert.match(out["Update-AcmeDesktop.sh"], /^PREFIX="Acme Desktop"$/m);
+  assert.match(out["Update-AcmeDesktop.sh"], /^SHA_ARM64="d{64}"$/m);
+  assert.ok(!Object.values(out).join("").includes("Inflowwww"));
+  assert.match(setVars("$App = 'x'\n", { App: "it's" }, true), /^\$App = 'it''s'$/m);
+  assert.throws(() => setVars("APP=x\n", { APP: "y" }, false), /APP line not found/);
+  assert.deepEqual(Object.keys(renderUpdaters(TEMPLATES, { app: "A", prefix: "A", linuxPrefix: "A", version: "1.0.0", names, drive: {}, sha: {} })), []);
+});
+
+const linuxCases = [
+  { name: "replaces the AppImage in place and opens it", downloads: 1 },
+  { name: "already up to date: only reopens", current: true, downloads: 0 },
+  { name: "download fails: old AppImage kept", offline: true, downloads: 2, error: /download failed/ },
+  { name: "not an AppImage: old kept", notElf: true, downloads: 1, error: /not an AppImage/ },
+  { name: "checksum mismatch: old kept", badHash: true, downloads: 1, error: /SHA-256 check/ },
+];
+
+for (const scenario of linuxCases) {
+  test(`Linux updater: ${scenario.name}`, (t) => {
+    const root = fs.mkdtempSync(path.join(tmpdir(), "linux-updater-"));
+    t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+    const bin = path.join(root, "bin");
+    const apps = path.join(root, "Apps");
+    const log = path.join(root, "log");
+    for (const dir of [bin, apps]) fs.mkdirSync(dir);
+    const target = path.join(apps, "Inflowwww-0.2.6-x86_64.AppImage");
+    fs.writeFileSync(target, "old", { mode: 0o755 });
+    fs.writeFileSync(log, "");
+    const stubs = {
+      uname: 'if [ "$1" = "-s" ]; then echo Linux; else echo x86_64; fi',
+      curl: 'echo "curl $*" >> "$LOG"; [ "$OFFLINE" = 0 ] || exit 1; if [ "$NOT_ELF" = 1 ]; then echo "<html>" > "$4"; else printf "\\177ELFnew" > "$4"; fi',
+      sha256sum: 'if [ "$(cat)" = old ] && [ "$CURRENT" = 0 ]; then echo "0  -"; else echo "$HASH  -"; fi',
+      setsid: 'echo "open $*" >> "$LOG"',
+    };
+    for (const [name, body] of Object.entries(stubs)) fs.writeFileSync(path.join(bin, name), `#!/bin/bash\n${body}\n`, { mode: 0o755 });
+    const script = renderUpdaters(TEMPLATES, {
+      app: "Inflowwww", prefix: "Inflowwww", linuxPrefix: "Inflowwww", base: "https://example.test/download", version: "0.2.10",
+      names: { windows: "x.exe" }, drive: { linux: "driveid" }, sha: { linux: "a".repeat(64) },
+    })["Update-Inflowwww.sh"];
+    const result = spawnSync("/bin/bash", [], {
+      input: script, encoding: "utf8",
+      env: {
+        PATH: `${bin}:/usr/bin:/bin`, HOME: root, TARGET: target, LOG: log,
+        OFFLINE: scenario.offline ? "1" : "0", NOT_ELF: scenario.notElf ? "1" : "0", CURRENT: scenario.current ? "1" : "0",
+        HASH: (scenario.badHash ? "b" : "a").repeat(64),
+      },
+    });
+    if (scenario.error) {
+      assert.notEqual(result.status, 0);
+      assert.match(result.stderr, scenario.error);
+    } else {
+      assert.equal(result.status, 0, result.stderr);
+    }
+    const opened = () => /^open /m.test(fs.readFileSync(log, "utf8"));
+    for (let i = 0; i < 60 && !scenario.error && !opened(); i++) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 50);
+    const events = fs.readFileSync(log, "utf8");
+    assert.equal((events.match(/^curl /gm) || []).length, scenario.downloads);
+    if (scenario.downloads) assert.match(events, /^curl .*https:\/\/example\.test\/download\/Inflowwww-0\.2\.10-x86_64\.AppImage$/m);
+    assert.deepEqual(fs.readdirSync(apps), [path.basename(target)]);
+    const replaced = !scenario.error && !scenario.current;
+    assert.equal(fs.readFileSync(target, "latin1"), replaced ? "\x7fELFnew" : "old");
+    assert.ok(fs.statSync(target).mode & 0o100);
+    assert.equal(opened(), !scenario.error);
+    if (!scenario.error) assert.match(events, new RegExp(`^open ${target}$`, "m"));
+  });
+}

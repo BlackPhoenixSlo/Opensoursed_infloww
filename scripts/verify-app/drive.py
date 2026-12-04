@@ -445,6 +445,8 @@ def daemon(rid: str):
                                     is_mobile=phone, has_touch=phone, service_workers="block",
                                     storage_state=storage_state, timezone_id="UTC", locale="en-US")
         c.add_init_script("try{localStorage.setItem('chatterly:theme','light')}catch(e){}")
+        if os.environ.get("VERIFY_APP_INIT_JS"):
+            c.add_init_script(os.environ["VERIFY_APP_INIT_JS"])
         c.route("**/*", handle_route)
         c.route_web_socket("**/*", router.ws)
         c.set_default_timeout(15_000)

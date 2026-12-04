@@ -1,0 +1,8 @@
+{
+  "version": "0.2.6",
+  "scripts": {
+    "darwin": "/download/Open-Inflowwww.command",
+    "win32": "/download/Update-Inflowwww.ps1",
+    "linux": "/download/Update-Inflowwww.sh"
+  }
+}

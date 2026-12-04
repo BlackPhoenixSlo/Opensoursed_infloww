@@ -292,6 +292,7 @@ export interface SendCtx {
 }
 
 export const FAILED_UPLOAD_NOTE = "Retry or remove the failed upload first";
+export const PAID_EMPTY_NOTE = "Add media or lock the text to set a price";
 
 export function scheduleWaitReason(ctx: Pick<SendCtx, "uploading" | "uploadFailed">): string | null {
   if (ctx.uploadFailed) return FAILED_UPLOAD_NOTE;
@@ -302,7 +303,11 @@ export function sendBlockedReason(d: ComposerDraft, ctx: SendCtx): string | null
   const uploadReason = isScheduling(d, ctx.now)
     ? scheduleWaitReason(ctx)
     : ctx.uploadFailed ? FAILED_UPLOAD_NOTE : null;
-  return uploadReason ?? priceNote(parsePrice(d.price));
+  return uploadReason ?? priceNote(parsePrice(d.price)) ?? paidEmptyNote(d, ctx);
+}
+
+function paidEmptyNote(d: ComposerDraft, ctx: SendCtx): string | null {
+  return paidPrice(d) != null && d.attached.length === 0 && !d.lockedText && !ctx.uploading ? PAID_EMPTY_NOTE : null;
 }
 
 export function canSend(d: ComposerDraft, ctx: SendCtx): boolean {

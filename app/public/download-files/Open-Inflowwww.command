@@ -1,5 +1,5 @@
 #!/bin/bash
-# Installs and opens the app on macOS: from the .dmg in ~/Downloads, or downloaded here when DMG_BASE is set. Paste in Terminal: curl -fsSL <this file's URL> | bash
+# Installs and opens the app on macOS: from the .dmg in ~/Downloads, or downloaded here when VERSION is set. Paste in Terminal: curl -fsSL <this file's URL> | bash
 main() {
   set -euo pipefail
 APP="Inflowwww"
@@ -41,7 +41,7 @@ SHA_X64=""
 
   [ "$(uname -s)" = "Darwin" ] || fail "this script is for macOS only."
 
-  if [ ! -d "$TARGET" ] || { [ -n "$DMG_BASE" ] && [ "$(version_of "$TARGET")" != "$VERSION" ]; }; then
+  if [ ! -d "$TARGET" ] || { [ -n "$VERSION" ] && [ "$(version_of "$TARGET")" != "$VERSION" ]; }; then
     if [ "$(uname -m)" = "arm64" ]; then
       ARCH=arm64
       DRIVE_ID="$DRIVE_ARM64"
@@ -51,7 +51,7 @@ SHA_X64=""
       DRIVE_ID="$DRIVE_X64"
       SHA="$SHA_X64"
     fi
-    if [ -n "$DMG_BASE" ]; then
+    if [ -n "$VERSION" ]; then
       NAME="$DMG_PREFIX-$VERSION-$ARCH.dmg"
       TMP="$(mktemp -d)"
       DMG="$TMP/$NAME"
@@ -59,7 +59,7 @@ SHA_X64=""
         cp "$HOME/Downloads/$NAME" "$DMG" || fail "could not stage $NAME."
       else
         say "Downloading $NAME..."
-        curl -fL --progress-bar -o "$DMG" "$DMG_BASE/$NAME" || {
+        { [ -n "$DMG_BASE" ] && curl -fL --progress-bar -o "$DMG" "$DMG_BASE/$NAME"; } || {
           [ -n "$DRIVE_ID" ] && say "Trying the Google Drive copy..." &&
             curl -fL --progress-bar -o "$DMG" "https://drive.usercontent.google.com/download?id=$DRIVE_ID&export=download&confirm=t"
         } || fail "the download failed. Check your internet connection and run the line again."
@@ -81,7 +81,7 @@ SHA_X64=""
       fail "could not open $(basename "$DMG"). The download may be incomplete: download it again."
     SOURCE="$MNT/$APP.app"
     [ -d "$SOURCE" ] || fail "$APP.app is not inside $(basename "$DMG")."
-    if [ -n "$DMG_BASE" ]; then
+    if [ -n "$VERSION" ]; then
       [ "$(version_of "$SOURCE")" = "$VERSION" ] || fail "expected $APP version $VERSION in $(basename "$DMG")."
     fi
     STAGE="$(mktemp -d "$APPS_DIR/.$APP.XXXXXXXX")" || fail "could not stage $APP in $APPS_DIR."

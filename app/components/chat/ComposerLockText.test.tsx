@@ -47,8 +47,7 @@ describe("Composer: lock text", () => {
     expect(lock()).not.toBeChecked();
     await user.type(price(), "6");
     await user.type(textbox(), "two{Enter}");
-    await waitFor(() => expect(onSend).toHaveBeenCalledTimes(2));
-    expect(onSend.mock.calls[1][0]).toEqual({ text: "two", price: 6, lockedText: false });
+    expect(onSend).toHaveBeenCalledTimes(1);
   });
 
   it("a refused schedule restores the lock with the price and text", async () => {

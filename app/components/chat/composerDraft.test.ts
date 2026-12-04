@@ -4,7 +4,7 @@ import type { VaultMedia } from "@/lib/relay";
 import { PRICE_NOTE } from "@/lib/sendGuards";
 
 import {
-  EMPTY_DRAFT, FAILED_UPLOAD_NOTE, afterRefusedSchedule, type LiveDraft, buildSendArgs, canSend, composerDraft, composerView,
+  EMPTY_DRAFT, FAILED_UPLOAD_NOTE, PAID_EMPTY_NOTE, afterRefusedSchedule, type LiveDraft, buildSendArgs, canSend, composerDraft, composerView,
   effectivePreviewCount, isEmptyDraft, isScheduling, quickScriptInsertReason, richText, sendBlockedReason, sentReplyId,
   type ComposerDraft, type DraftAction, type SendCtx, type ViewCtx,
 } from "./composerDraft";
@@ -179,6 +179,10 @@ describe("canSend / sendBlockedReason", () => {
     ["OF blocks the chat", {}, { chatCanSend: false }, false, null],
     ["price under $3", { price: "2" }, {}, false, PRICE_NOTE],
     ["price 0 is free", { price: "0", priceOpen: true }, {}, true, null],
+    ["price on text alone: nothing to unlock", { price: "18.76" }, {}, false, PAID_EMPTY_NOTE],
+    ["price on locked text", { price: "18.76", lockedText: true }, {}, true, null],
+    ["price on media", { price: "18.76", attached: [media(1)] }, { text: "" }, true, null],
+    ["price while the media uploads", { price: "18.76" }, { uploading: true }, true, null],
     ["failed upload", {}, { uploadFailed: true }, false, FAILED_UPLOAD_NOTE],
     ["uploading while scheduling", SCHED, { uploading: true }, false, "Wait for the upload to finish before scheduling"],
     ["failed upload while scheduling", SCHED, { uploading: true, uploadFailed: true }, false, FAILED_UPLOAD_NOTE],

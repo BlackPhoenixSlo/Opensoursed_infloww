@@ -34,9 +34,12 @@ describe("Composer: send guards", () => {
 
     await user.clear(price);
     await user.type(price, "3");
+    expect(sendButton().disabled).toBe(true);
+    expect(sendButton().title).toBe("Add media or lock the text to set a price");
+    await user.click(screen.getByRole("checkbox", { name: "lock text" }));
     expect(screen.queryByRole("alert")).toBeNull();
     await user.click(sendButton());
-    await waitFor(() => expect(onSend).toHaveBeenCalledWith({ text: "unlock me", price: 3, lockedText: false }));
+    await waitFor(() => expect(onSend).toHaveBeenCalledWith({ text: "unlock me", price: 3, lockedText: true }));
   });
 
   it("a send within 3 s of the last stays in the composer with OF's reason; after 3 s it goes", async () => {
