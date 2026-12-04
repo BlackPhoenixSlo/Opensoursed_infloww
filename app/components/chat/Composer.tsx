@@ -88,6 +88,8 @@ export interface ComposerProps {
   onHoldChange?: (held: boolean) => void;
   enterAdvances?: boolean;
   detectedLanguage?: string | null;
+  detecting?: boolean;
+  detectionFailed?: boolean;
   scriptName?: string | null;
 }
 
@@ -98,7 +100,7 @@ export function Composer({
   accountId, fanId, fanSpokeLastAt = null, fanName = null, onSend, disabled, inflight = 0, placeholder,
   canSend: chatCanSend = true, cannotSendReason,
   quoted, onClearQuoted,
-  composerApiRef, onAdvance, onHoldChange, enterAdvances, detectedLanguage = null, scriptName = null,
+  composerApiRef, onAdvance, onHoldChange, enterAdvances, detectedLanguage: detected = null, detecting = false, detectionFailed = false, scriptName = null,
 }: ComposerProps) {
   const [text, setText] = useChatDraft(accountId, fanId);
   const [slashClosedFor, setSlashClosedFor] = useState<string | null>(null);
@@ -139,16 +141,21 @@ export function Composer({
     text, disabled, chatCanSend, uploading: uploads.uploading, uploadFailed: !!uploads.failed, now: Date.now(),
   };
   const view = composerView(draft, { ...sendCtx, uploadChips: uploads.chips.length });
-  const outbound = useOutboundTranslation(accountId, fanId, text);
+  const outbound = useOutboundTranslation(accountId, fanId, text, detected);
   const qc = useQueryClient();
-  const [sendTranslated, setSendTranslated] = useSendTranslated(accountId);
+  const [sendTranslated] = useSendTranslated(accountId);
   const onSendAllowed = useTranslateOnSend(accountId);
-  const target = autoTarget({ on: sendTranslated, allowed: outbound.available && onSendAllowed, language: outbound.target ?? detectedLanguage });
+  const automatic = autoTarget({
+    on: sendTranslated, allowed: outbound.available && onSendAllowed, language: outbound.target ?? detected, detecting,
+    failed: detectionFailed,
+  });
+  const { target } = automatic;
   const [outSend, setOutSend] = useState<OutboundSendStatus>(IDLE);
+  if (outSend.kind === "detect-failed" && !automatic.failed) setOutSend(IDLE);
   const translating = outSend.kind === "translating";
   const intent = sendIntent(draft, {
     text, allowRich, accountId, fanId, quoteId: quoted?.messageId, target, sendTranslated,
-    language: outbound.target ?? detectedLanguage,
+    language: outbound.target ?? detected,
     uploadIds: uploads.chips.filter((chip) => chip.status === "uploading").map((chip) => chip.key),
   });
   const liveRef = useRef<{ intent: typeof intent; fullDraft: typeof fullDraft; sendCtx: typeof sendCtx } | null>(null);
@@ -206,7 +213,16 @@ export function Composer({
     }
     const now = Date.now();
     if (!canSend(draft, { ...sendCtx, text: body, now })) return false;
-    if (outSend.kind === "failed") setOutSend(IDLE);
+    const plan = sendPlan({
+      ...(preview ? { target: null, detecting: false, failed: false } : automatic),
+      text: body, opts,
+    });
+    if (plan.kind === "wait") {
+      showToast("Detecting the fan’s language. Try again shortly or pick a language in the translation strip.");
+      return;
+    }
+    if (plan.kind === "detect-failed") return setOutSend({ kind: "detect-failed", draft: body, opts: opts ?? {} });
+    if (outSend.kind === "failed" || outSend.kind === "detect-failed") setOutSend(IDLE);
     const args = buildSendArgs(draft, {
       text: body, delayMinutes: opts?.delayMinutes, now, plainOnly: !allowRich || !!preview,
     });
@@ -214,7 +230,6 @@ export function Composer({
       showToast(PLACEHOLDER_REASON);
       return;
     }
-    const plan = sendPlan({ target: preview ? null : target, text: body, opts });
     if (plan.kind === "blocked") return setOutSend({ kind: "too-long", draft: body, opts: opts ?? {} });
     if (plan.kind === "translate") {
       setOutSend({ kind: "translating" });
@@ -515,11 +530,13 @@ export function Composer({
               ⚠ {view.priceError}
             </div>
           )}
-          {(outSend.kind === "failed" || outSend.kind === "too-long") && outSend.draft === text.trim() && (
+          {(outSend.kind === "failed" || outSend.kind === "too-long" || outSend.kind === "detect-failed") && outSend.draft === text.trim() && (
             <div role="alert" className={cn(MP.ours.Composer.notice, "flex flex-wrap items-center bg-err/10 border-err/30 text-err")}>
               <span className="flex-1">
                 {outSend.kind === "failed"
                   ? "Translation failed — nothing sent."
+                  : outSend.kind === "detect-failed"
+                  ? "Couldn’t detect the fan’s language — nothing sent. Pick a language in the translation strip, or send as written."
                   : `Too long to translate (over ${TRANSLATE_MAX} characters) — nothing sent.`}
               </span>
               {outSend.kind === "failed" && (
@@ -528,15 +545,15 @@ export function Composer({
                 </button>
               )}
               <button type="button" onClick={() => submit({ ...outSend.opts, english: true })} className="underline hover:text-fg">
-                Send in English
+                {outSend.kind === "detect-failed" ? "Send as written" : "Send in English"}
               </button>
             </div>
           )}
           <SensitiveWordWarning hits={sensitiveHits} />
           <TimedReminderNotice accountId={accountId} fanId={fanId} />
           <OutboundTranslationStrip t={outbound} onUse={editText} onSend={sendTranslation} canSend={canSendNow}
-            formatted={richOn && richHtml != null} detected={detectedLanguage ?? null}
-            sendReplies={onSendAllowed ? { on: sendTranslated, onToggle: () => setSendTranslated(!sendTranslated) } : null} />
+            formatted={richOn && richHtml != null} detected={detected}
+            accountId={accountId} />
           {scripts.nextSteps.map((nextStep) => {
             const loadedStep = draft.script?.scriptId === nextStep.scriptId && draft.script.scriptStep === nextStep.step;
             return (

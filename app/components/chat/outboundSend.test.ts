@@ -4,28 +4,37 @@ import { autoTarget, sendPlan, translateDocRuns, TRANSLATE_MAX, type SendPlan, t
 
 describe("autoTarget", () => {
   it.each([
-    [{ on: true, allowed: true, language: "de" }, "de"],
-    [{ on: false, allowed: true, language: "de" }, null],
-    [{ on: true, allowed: false, language: "de" }, null],
-    [{ on: true, allowed: true, language: null }, null],
-    [{ on: true, allowed: true, language: "en" }, null],
-  ])("%o → %s", (input, want) => {
-    expect(autoTarget(input)).toBe(want);
+    [{ on: true, allowed: true, language: "de", detecting: false, failed: false }, { target: "de", detecting: false, failed: false }],
+    [{ on: false, allowed: true, language: "de", detecting: false, failed: false }, { target: null, detecting: false, failed: false }],
+    [{ on: true, allowed: false, language: "de", detecting: false, failed: false }, { target: null, detecting: false, failed: false }],
+    [{ on: true, allowed: true, language: null, detecting: false, failed: false }, { target: null, detecting: false, failed: false }],
+    [{ on: true, allowed: true, language: "en", detecting: false, failed: false }, { target: null, detecting: false, failed: false }],
+    [{ on: true, allowed: true, language: null, detecting: true, failed: false }, { target: null, detecting: true, failed: false }],
+    [{ on: true, allowed: true, language: "en", detecting: true, failed: false }, { target: null, detecting: false, failed: false }],
+    [{ on: true, allowed: true, language: null, detecting: false, failed: true }, { target: null, detecting: false, failed: true }],
+    [{ on: true, allowed: true, language: "de", detecting: false, failed: true }, { target: "de", detecting: false, failed: false }],
+    [{ on: false, allowed: true, language: null, detecting: false, failed: true }, { target: null, detecting: false, failed: false }],
+  ] as const)("%o → %o", (input, want) => {
+    expect(autoTarget(input)).toEqual(want);
   });
 });
 
 describe("sendPlan", () => {
   const original: SendPlan = { kind: "original" };
-  it.each<[string, string | null, string, SubmitOpts | undefined, SendPlan]>([
-    ["empty text (media / GIF only)", "de", "  ", undefined, original],
-    ["auto off", null, "hello", undefined, original],
-    ["Send in English", "de", "hello", { english: true }, original],
-    ["auto on with text", "de", "hello", undefined, { kind: "translate", target: "de" }],
-    ["auto on, scheduled", "de", "hello", { delayMinutes: 5, advance: true }, { kind: "translate", target: "de" }],
-    ["over the translate limit", "de", "x".repeat(TRANSLATE_MAX + 1), undefined, { kind: "blocked", why: "too-long" }],
-    ["at the translate limit", "de", ` ${"x".repeat(TRANSLATE_MAX)} `, undefined, { kind: "translate", target: "de" }],
-  ])("%s", (_name, target, text, opts, want) => {
-    expect(sendPlan({ target, text, opts })).toEqual(want);
+  const detected = { detecting: false, failed: false };
+  it.each<[string, { target: string | null; detecting: boolean; failed: boolean }, string, SubmitOpts | undefined, SendPlan]>([
+    ["empty text (media / GIF only)", { ...detected, target: "de" }, "  ", undefined, original],
+    ["waiting for detection", { ...detected, target: null, detecting: true }, "hello", undefined, { kind: "wait" }],
+    ["detection failed", { ...detected, target: null, failed: true }, "hello", undefined, { kind: "detect-failed" }],
+    ["Send in English after detection failed", { ...detected, target: null, failed: true }, "hello", { english: true }, original],
+    ["auto off", { ...detected, target: null }, "hello", undefined, original],
+    ["Send in English while detecting", { ...detected, target: null, detecting: true }, "hello", { english: true }, original],
+    ["auto on with text", { ...detected, target: "de" }, "hello", undefined, { kind: "translate", target: "de" }],
+    ["auto on, scheduled", { ...detected, target: "de" }, "hello", { delayMinutes: 5, advance: true }, { kind: "translate", target: "de" }],
+    ["over the translate limit", { ...detected, target: "de" }, "x".repeat(TRANSLATE_MAX + 1), undefined, { kind: "blocked", why: "too-long" }],
+    ["at the translate limit", { ...detected, target: "de" }, ` ${"x".repeat(TRANSLATE_MAX)} `, undefined, { kind: "translate", target: "de" }],
+  ])("%s", (_name, state, text, opts, want) => {
+    expect(sendPlan({ ...state, text, opts })).toEqual(want);
   });
 });
 

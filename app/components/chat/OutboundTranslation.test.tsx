@@ -8,7 +8,8 @@ vi.mock("./VaultPicker", async () =>
   (await import("./composerTestHarness")).vaultPickerStubModule);
 
 import { QueryClient } from "@tanstack/react-query";
-import { translateForSend, SEND_TRANSLATE_TIMEOUT_MS } from "./OutboundTranslation";
+import { translateForSend } from "./OutboundTranslation";
+import { SEND_TRANSLATE_TIMEOUT_MS } from "./outboundSend";
 import { fanLanguageKey } from "@/lib/fanLanguage";
 import { resetSendGapForTests } from "@/lib/sendGuards";
 import { relayPost, renderComposer, resetComposerHarness, translationReadyClient } from "./composerTestHarness";
@@ -103,6 +104,17 @@ describe("OutboundTranslation", () => {
     cleanup();
     await renderComposer({ fanId: FAN });
     await waitFor(() => expect(strip()).not.toBeNull());
+  });
+
+  it("previews the detected language without requiring a manual selection", async () => {
+    const user = userEvent.setup();
+    await renderComposer({ fanId: FAN, detectedLanguage: "de" });
+    await user.click(screen.getByRole("button", { name: "Translation" }));
+    expect(screen.getByRole("combobox", { name: "Translate into" })).toHaveDisplayValue("German (detected)");
+    await user.type(textbox(), "hello");
+    await waitFor(() => expect(screen.getByRole("button", { name: "Use translation" })).toBeEnabled(), SETTLE);
+    expect(translateCalls()).toEqual([["/admin/translate", { texts: ["hello"], target: "de", hint: "en" },
+      { accountId: "acct-1" }, expect.any(AbortSignal)]]);
   });
 
   it("Send translation and Ctrl+Enter send the translation in place of the draft", async () => {

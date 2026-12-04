@@ -206,7 +206,7 @@ export const OURS = {
     icon: "size-4",
     chevron: "h-7 w-4 rounded-md",
     chevronIcon: "size-3.5",
-    pop: "right-0 top-full mt-1 z-50 w-72",
+    pop: "right-0 top-full mt-1 z-50 w-72 max-w-[calc(100vw-1.5rem)] data-[pane-aligned=true]:right-3 data-[pane-aligned=true]:min-w-0 data-[pane-aligned=true]:max-w-[calc(100%-1.5rem)]",
     select: "px-2 py-1 rounded-md border",
     hint: "text-[11px]",
   },

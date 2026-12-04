@@ -391,7 +391,7 @@ export function ChatSurface({
   }, [handle.data, scheduledQ.data, ownerUserId]);
 
   const lastReal = handle.data?.[handle.data.length - 1];
-  const { detectedLanguage, translations } = useDetectedFanLanguage(mergedMessages, ownerUserId, accountId, fanId);
+  const { language: detectedLanguage, detecting, failed: detectionFailed, translations } = useDetectedFanLanguage(mergedMessages, ownerUserId, accountId, fanId);
   const fanSpokeLastAt = lastReal && ownerUserId != null && !sameUserId(lastReal.fromUser?.id, ownerUserId)
     ? lastReal.createdAt ?? null
     : null;
@@ -554,6 +554,8 @@ export function ChatSurface({
         onHoldChange={onHoldChange}
         enterAdvances={enterAdvances}
         detectedLanguage={detectedLanguage}
+        detecting={detecting}
+        detectionFailed={detectionFailed}
         onSend={async (args) => {
           // Before the OF call so the panel closes even if the send errors.
           setPinnedOpen(false);

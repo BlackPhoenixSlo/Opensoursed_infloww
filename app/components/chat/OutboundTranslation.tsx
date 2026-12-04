@@ -5,7 +5,6 @@ import { useEffect, useId, useState } from "react";
 import { useQuery, type QueryClient } from "@tanstack/react-query";
 import { Languages, X } from "lucide-react";
 
-import { SwitchTrack } from "@/components/ui/SwitchTrack";
 import { useTranslationAllowed } from "@/lib/appliedSettings";
 import type { FanId } from "@/lib/fanId";
 import { LANGUAGES, languageName, useFanLanguage } from "@/lib/fanLanguage";
@@ -13,8 +12,10 @@ import { MP } from "@/lib/messagesPro";
 import { relay } from "@/lib/relay";
 import { cn } from "@/lib/utils";
 
+import { SendRepliesSwitch } from "./HeaderTranslate";
+import { SEND_TRANSLATE_TIMEOUT_MS } from "./outboundSend";
+
 const DEBOUNCE_MS = 400;
-export const SEND_TRANSLATE_TIMEOUT_MS = 5_000;
 
 function translationQuery(accountId: string | null, target: string | null, texts: string[], kind: "preview" | "send" = "preview") {
   return {
@@ -68,7 +69,7 @@ export interface OutboundTranslation {
   retry: () => void;
 }
 
-export function useOutboundTranslation(accountId: string | null, fanId: FanId | null, text: string): OutboundTranslation {
+export function useOutboundTranslation(accountId: string | null, fanId: FanId | null, text: string, detected: string | null): OutboundTranslation {
   const allowed = useTranslationAllowed(accountId) === true;
   const available = fanId != null && allowed;
   const [target, setTarget] = useFanLanguage(accountId, fanId);
@@ -82,9 +83,10 @@ export function useOutboundTranslation(accountId: string | null, fanId: FanId | 
     return () => clearTimeout(t);
   }, [draft]);
 
-  const on = available && open && !!target;
+  const previewTarget = target ?? detected;
+  const on = available && open && !!previewTarget;
   const q = useQuery({
-    ...translationQuery(accountId, target, [settled]),
+    ...translationQuery(accountId, previewTarget, [settled]),
     enabled: on && !!settled,
     select: (out) => out[0],
   });
@@ -123,7 +125,7 @@ export function outboundTranslationKey(
 }
 
 export function OutboundTranslationStrip({
-  t, onUse, onSend, canSend, formatted = false, detected = null, sendReplies = null,
+  t, onUse, onSend, canSend, formatted = false, detected = null, accountId,
 }: {
   t: OutboundTranslation;
   onUse: (s: string) => void;
@@ -131,10 +133,9 @@ export function OutboundTranslationStrip({
   canSend: boolean;
   formatted?: boolean;
   detected?: string | null;
-  sendReplies?: { on: boolean; onToggle: () => void } | null;
+  accountId: string | null;
 }) {
   const selectId = useId();
-  const sendId = `${selectId}-send`;
   if (!t.open) return null;
   return (
     <section
@@ -183,14 +184,7 @@ export function OutboundTranslationStrip({
       <button type="button" onClick={t.toggle} aria-label="Close translation" title="Close (Alt+T)" className="shrink-0 text-fg-dim hover:text-fg">
         <X aria-hidden className="size-3.5" />
       </button>
-      {sendReplies && (
-        <span className="basis-full flex items-center gap-2">
-          <span id={sendId} className="flex-1 text-fg-dim">Send replies in the fan&apos;s language</span>
-          <button type="button" role="switch" aria-checked={sendReplies.on} aria-labelledby={sendId} onClick={sendReplies.onToggle}>
-            <SwitchTrack on={sendReplies.on} />
-          </button>
-        </span>
-      )}
+      {accountId && <SendRepliesSwitch accountId={accountId} compact />}
       {formatted && (
         <span data-translation-plain="" className="basis-full text-fg-dim">
           The translation is plain text: Use or Send translation drops the formatting.

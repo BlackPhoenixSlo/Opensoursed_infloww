@@ -1,14 +1,16 @@
 import { FanListSkeleton } from "@/components/chat/FanListStates";
 import { control, PERIOD_TABS, type DashboardControlKey } from "@/components/home/dashboardControls";
 import { Skeleton, TableSkeleton } from "@/components/ui/Skeleton";
-import { findNavLink, hasCreatorColumn, isPopoutRoute } from "@/lib/nav";
+import { findNavLink, hasCreatorColumn, rendersAlone } from "@/lib/nav";
+import { useNativeShellConfirmed } from "@/lib/nativeShell";
 import { cn } from "@/lib/utils";
 
 const label = (k: DashboardControlKey) => control(k).labels[0];
 const ON_CHROME = "bg-nav-surface";
 
 export default function BootSkeleton({ pathname }: { pathname: string }) {
-  if (isPopoutRoute(pathname)) {
+  const native = useNativeShellConfirmed();
+  if (rendersAlone(pathname, native)) {
     return (
       <Frame route="messages-pro">
         <main className="min-w-0" style={{ ["--shell-top" as string]: "0px" }}>

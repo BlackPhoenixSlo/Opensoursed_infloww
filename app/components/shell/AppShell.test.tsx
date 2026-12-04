@@ -24,7 +24,10 @@ vi.mock("@/components/shell/PlatformSwitcher", () => ({
 }));
 vi.mock("@/components/shell/PlatformGate", () => ({ default: () => null, PlatformSync: () => null }));
 
+import BootSkeleton from "@/components/shell/BootSkeleton";
 import AppShell from "@/components/shell/AppShell";
+import { useContext } from "react";
+import { AllPlatformsContext } from "@/lib/platform";
 import { settled } from "@/test-utils";
 
 beforeEach(() => {
@@ -217,6 +220,25 @@ describe("AppShell on Messages Pro: a window of its own (ADR-0002)", () => {
       expect(toggle()).toBeInTheDocument();
       expect(main()).toHaveTextContent("page");
       expect(main().classList.contains("messages-pro-viewport")).toBe(false);
+    });
+
+    it("changes all-platform scope without remounting shell content", () => {
+      pathname = "/messages-pro";
+      function PlatformScope() {
+        return <span data-testid="platform-scope">{String(useContext(AllPlatformsContext))}</span>;
+      }
+      const { rerender } = render(<AppShell><PlatformScope /></AppShell>);
+      const scope = screen.getByTestId("platform-scope");
+      expect(scope).toHaveTextContent("true");
+      pathname = "/creators";
+      rerender(<AppShell><PlatformScope /></AppShell>);
+      expect(screen.getByTestId("platform-scope")).toBe(scope);
+      expect(scope).toHaveTextContent("false");
+    });
+
+    it("boots Messages Pro inside the shell", () => {
+      const { container } = render(<BootSkeleton pathname="/messages-pro" />);
+      expect(container.querySelector("[data-boot-skeleton]")).toHaveAttribute("data-boot-skeleton", "page");
     });
 
     it("the Messages Pro row navigates in place and offers no extra window", () => {

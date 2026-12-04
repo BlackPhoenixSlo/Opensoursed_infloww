@@ -65,7 +65,7 @@ import { ClockHeartbeat } from "@/components/shifts/ClockButton";
 import { useIsDesktop } from "@/hooks/useIsDesktop";
 import { useExitGhost } from "@/hooks/useExitGhost";
 import { OPEN_DIALOG, OS_EDGE_PX, useSwipe } from "@/hooks/useSwipe";
-import { hasCreatorColumn, openPopout, POPOUT_WINDOW, rendersAlone } from "@/lib/nav";
+import { hasCreatorColumn, isPopoutRoute, openPopout, POPOUT_WINDOW, rendersAlone } from "@/lib/nav";
 import { useNativeShellConfirmed } from "@/lib/nativeShell";
 import { AllPlatformsContext } from "@/lib/platform";
 import { useUpdatingBanner } from "@/lib/deployNotice";
@@ -153,7 +153,9 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
         </Dialog.Root>
         {/* overflow-clip, not hidden: the window still scrolls, so sticky headers in the page hold. */}
         <main className="flex-1 min-w-0 bg-bg rounded-tl-xl overflow-clip">
-          <DeniedPageGate>{children}</DeniedPageGate>
+          <AllPlatformsContext value={isPopoutRoute(pathname)}>
+            <DeniedPageGate>{children}</DeniedPageGate>
+          </AllPlatformsContext>
         </main>
       </div>
       <FreeTrialExpiredModal />

@@ -7,8 +7,8 @@ import { describeLoadError, isRateLimited, type OFMessage } from "@/lib/relay";
 import { type FanId } from "@/lib/fanId";
 import type { RetryOpts } from "@/lib/sendStash";
 import { cn } from "@/lib/utils";
-import { useEffectiveTranslateMode, useTranslateTarget } from "@/hooks/useTranslateMode";
-import { useTranslations, type BubbleTranslation } from "@/hooks/useTranslations";
+import { useEffectiveTranslateMode, useHideOriginal, useTranslateTarget } from "@/hooks/useTranslateMode";
+import { type BubbleTranslation } from "@/hooks/useTranslations";
 import { useFanLanguage } from "@/lib/fanLanguage";
 import { pickEagerMediaIds } from "@/components/chat/MediaTile";
 import { automationLabel } from "@/components/messages/MessageRowGeneric";
@@ -21,6 +21,7 @@ import { Bubble } from "./MessageBubble";
 import {
   dateDividerLabel, DateSeparator, localDateKey, messageRuns, resolveSide, type RunLabel,
 } from "./messageListParts";
+import { useThreadTranslations, type ThreadTranslations } from "./useDetectedFanLanguage";
 import { useThreadPin } from "./useThreadPin";
 
 export { dateDividerLabel, messageRuns, type RunLabel } from "./messageListParts";
@@ -81,7 +82,7 @@ export interface MessageListProps {
   fanOnline?: boolean;
   creatorAvatar?: string | null;
   currentEmployeeName?: string | null;
-  translations?: Map<string, BubbleTranslation | null>;
+  translations?: ThreadTranslations;
 }
 
 export function MessageList(props: MessageListProps) {
@@ -94,13 +95,10 @@ export function MessageList(props: MessageListProps) {
   } = props;
 
   const { on: translateOn, allowed: translateAllowed } = useEffectiveTranslateMode(accountId);
-  const translatableTexts = useMemo(
-    () => (translateOn && !translations ? messages.filter((m) => m.text).map((m) => ofPlainText(m.text)) : []),
-    [messages, translateOn, translations],
-  );
   const [fanLanguage] = useFanLanguage(accountId, fanId ?? null);
   const [target] = useTranslateTarget();
-  const localTranslations = useTranslations(translatableTexts, translateOn && !translations, accountId, fanLanguage, fanId ?? null, target);
+  const [hideOriginal] = useHideOriginal();
+  const localTranslations = useThreadTranslations(messages, ownerUserId, translateOn && !translations, accountId, fanId ?? null, fanLanguage, target);
   const translationCache = translations ?? localTranslations;
 
   const { containerRef, topSentinelRef, showJumpLatest, autoPinActive, jumpToLatest, jumpToMessage } =
@@ -275,7 +273,7 @@ export function MessageList(props: MessageListProps) {
           if (found) replyTo = replyCard(found);
         }
         const threadTranslation: BubbleTranslation | null | undefined =
-          translateOn && m.text ? translationCache.get(ofPlainText(m.text)) : undefined;
+          translateOn && m.text ? translationCache[isOutgoing ? "right" : "left"].get(ofPlainText(m.text)) : undefined;
         const bubble = (
           <Bubble
             key={String(m.id)}
@@ -301,6 +299,9 @@ export function MessageList(props: MessageListProps) {
             eagerMediaIds={eagerFor(m)}
             employeeLabel={employeeLabel}
             unattributed={unattributed}
+            target={target}
+            hideOriginal={hideOriginal}
+            fanLanguage={fanLanguage}
             threadTranslate={translateOn}
             threadTranslation={threadTranslation}
             translateAllowed={translateAllowed}

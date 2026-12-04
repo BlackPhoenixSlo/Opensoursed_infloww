@@ -1,14 +1,36 @@
-import { useMemo } from "react";
+import { useEffect, useMemo, useState } from "react";
 
-import { useEffectiveTranslateMode, useTranslateTarget } from "@/hooks/useTranslateMode";
-import { useTranslations } from "@/hooks/useTranslations";
+import { DEFAULT_TRANSLATE_TARGET, useEffectiveTranslateMode, useTranslateTarget } from "@/hooks/useTranslateMode";
+import { useTranslations, type BubbleTranslation } from "@/hooks/useTranslations";
 import { useTranslateOnSend } from "@/lib/appliedSettings";
 import type { FanId } from "@/lib/fanId";
-import { DETECT_LAST, detectFanLanguage, useFanLanguage, useSendTranslated } from "@/lib/fanLanguage";
+import { DETECT_LAST, detectFanLanguage, detectionFailed, useFanLanguage, useSendTranslated } from "@/lib/fanLanguage";
 import { ofPlainText } from "@/lib/ofRichText";
 import type { OFMessage } from "@/lib/relay";
 
+import { translationHintForSide } from "./bubbleTranslationView";
 import { resolveSide } from "./messageListParts";
+import { SEND_TRANSLATE_TIMEOUT_MS } from "./outboundSend";
+
+export type ThreadTranslations = Record<"left" | "right", Map<string, BubbleTranslation | null>>;
+
+export function useThreadTranslations(
+  messages: OFMessage[], ownerUserId: number | null, enabled: boolean,
+  accountId: string | null, fanId: FanId | null, hint: string | null, target: string,
+): ThreadTranslations {
+  const texts = useMemo(() => {
+    const bySide: Record<"left" | "right", string[]> = { left: [], right: [] };
+    if (enabled) {
+      for (const message of messages) {
+        if (message.text) bySide[hint ? resolveSide(message, ownerUserId) : "left"].push(ofPlainText(message.text));
+      }
+    }
+    return bySide;
+  }, [enabled, hint, messages, ownerUserId]);
+  const left = useTranslations(texts.left, enabled, accountId, translationHintForSide("left", hint), fanId, target);
+  const right = useTranslations(texts.right, enabled && !!hint, accountId, translationHintForSide("right", hint), fanId, target);
+  return { left, right: hint ? right : left };
+}
 
 export function useDetectedFanLanguage(
   messages: OFMessage[], ownerUserId: number | null, accountId: string, fanId: FanId,
@@ -18,21 +40,29 @@ export function useDetectedFanLanguage(
   const sendAllowed = useTranslateOnSend(accountId);
   const [hint] = useFanLanguage(accountId, fanId);
   const [target] = useTranslateTarget();
-  const detect = sendAllowed && sendTranslated && !hint;
-  const texts = useMemo(() => {
-    if (!reading && !detect) return [];
-    const candidates = messages.filter((m) => m.text && (reading || resolveSide(m, ownerUserId) === "left"));
-    return (reading ? candidates : candidates.slice(-DETECT_LAST)).map((m) => ofPlainText(m.text));
-  }, [messages, ownerUserId, reading, detect]);
-  const translations = useTranslations(texts, reading || detect, accountId, hint, fanId, target);
-  const detectedLanguage = detectFanLanguage(messages.filter((m) => m.text).map((m) => {
-    const text = ofPlainText(m.text);
-    const translation = translations.get(text);
-    return {
-      inbound: resolveSide(m, ownerUserId) === "left",
-      text,
-      lang: translation === null ? null : translation?.lang,
+  const detect = !hint && (reading || (sendAllowed && sendTranslated));
+  const inbound = useMemo(() => messages
+    .filter((m) => m.text && resolveSide(m, ownerUserId) === "left")
+    .map((m) => ofPlainText(m.text)).slice(-DETECT_LAST), [messages, ownerUserId]);
+  const translations = useThreadTranslations(messages, ownerUserId, reading, accountId, fanId, hint, target);
+  const detection = useTranslations(inbound, detect, accountId, null, fanId, DEFAULT_TRANSLATE_TARGET);
+  const asked = inbound.filter((text) => text.trim());
+  const pending = detect && asked.some((text) => !detection.has(text));
+  const scope = JSON.stringify([accountId, String(fanId)]);
+  const [timedOutScope, setTimedOutScope] = useState<string | null>(null);
+  useEffect(() => {
+    if (!pending) return;
+    const timer = setTimeout(() => setTimedOutScope(scope), SEND_TRANSLATE_TIMEOUT_MS);
+    return () => {
+      clearTimeout(timer);
+      setTimedOutScope(null);
     };
-  }));
-  return { detectedLanguage, translations };
+  }, [pending, scope]);
+  const results = inbound.map((text) => {
+    const entry = detection.get(text);
+    return { inbound: true, text, lang: entry?.lang ?? null, failed: entry === null };
+  });
+  const failed = detect && (pending ? timedOutScope === scope : detectionFailed(results));
+  const language = !detect || pending || failed ? null : detectFanLanguage(results);
+  return { language, detecting: pending && !failed, failed, translations };
 }

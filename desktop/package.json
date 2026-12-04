@@ -1,7 +1,7 @@
 {
   "name": "openinflowwww-desktop",
   "productName": "Inflowwww",
-  "version": "0.2.9",
+  "version": "0.2.10",
   "private": true,
   "description": "Desktop shell for Inflowwww",
   "author": "Inflowwww contributors",

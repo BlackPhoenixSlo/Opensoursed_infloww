@@ -2,6 +2,7 @@ import { ofDocToHtml, parseOfHtml } from "@/lib/ofRichText";
 import type { SendIntent } from "./composerDraft";
 
 export const TRANSLATE_MAX = 3000;
+export const SEND_TRANSLATE_TIMEOUT_MS = 5_000;
 
 export interface SubmitOpts {
   delayMinutes?: number;
@@ -11,6 +12,8 @@ export interface SubmitOpts {
 
 export type SendPlan =
   | { kind: "original" }
+  | { kind: "wait" }
+  | { kind: "detect-failed" }
   | { kind: "translate"; target: string }
   | { kind: "blocked"; why: "too-long" };
 
@@ -18,17 +21,25 @@ export type OutboundSendStatus =
   | { kind: "idle" }
   | { kind: "translating" }
   | { kind: "failed"; draft: string; opts: SubmitOpts; intent: SendIntent }
+  | { kind: "detect-failed"; draft: string; opts: SubmitOpts }
   | { kind: "too-long"; draft: string; opts: SubmitOpts };
 
-export function autoTarget({ on, allowed, language }: {
-  on: boolean; allowed: boolean; language: string | null;
-}): string | null {
-  return on && allowed && language && language !== "en" ? language : null;
+export function autoTarget({ on, allowed, language, detecting, failed }: {
+  on: boolean; allowed: boolean; language: string | null; detecting: boolean; failed: boolean;
+}) {
+  const enabled = on && allowed;
+  const unknown = enabled && !language;
+  return { target: enabled && language !== "en" ? language : null, detecting: unknown && detecting, failed: unknown && failed };
 }
 
-export function sendPlan({ target, text, opts }: { target: string | null; text: string; opts?: SubmitOpts }): SendPlan {
+export function sendPlan({ target, detecting, failed, text, opts }: {
+  target: string | null; detecting: boolean; failed: boolean; text: string; opts?: SubmitOpts;
+}): SendPlan {
   const body = text.trim();
-  if (!target || !body || opts?.english) return { kind: "original" };
+  if (!body || opts?.english) return { kind: "original" };
+  if (detecting) return { kind: "wait" };
+  if (failed) return { kind: "detect-failed" };
+  if (!target) return { kind: "original" };
   if (body.length > TRANSLATE_MAX) return { kind: "blocked", why: "too-long" };
   return { kind: "translate", target };
 }

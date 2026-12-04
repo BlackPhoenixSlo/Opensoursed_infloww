@@ -87,6 +87,20 @@ export function detectFanLanguage(textsOldestFirst: ReadonlyArray<{ inbound: boo
   return null;
 }
 
+const UNSEEN_LANGUAGE = "\u0000";
+
+export function detectionFailed(
+  textsOldestFirst: ReadonlyArray<{ inbound: boolean; text: string; lang: string | null; failed: boolean }>,
+): boolean {
+  if (!textsOldestFirst.some((it) => it.inbound && it.failed)) return false;
+  const guesses = new Set<string | null>([null, "en", UNSEEN_LANGUAGE]);
+  for (const it of textsOldestFirst) if (it.inbound && it.lang) guesses.add(it.lang);
+  const outcomes = new Set([...guesses].map((guess) => detectFanLanguage(
+    textsOldestFirst.map((it) => (it.failed ? { ...it, lang: guess } : it)),
+  )));
+  return outcomes.size > 1;
+}
+
 const SEND_EVENT = "mp-send-translated-change";
 const subscribeSend = subscribeToStorage(SEND_EVENT);
 

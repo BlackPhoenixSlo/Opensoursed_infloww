@@ -9,6 +9,7 @@ import type { RunLabel } from "./MessageList";
 import { cn } from "@/lib/utils";
 import { MP } from "@/lib/messagesPro";
 import { MENU, MENU_ITEM, MENU_ROW } from "./MenuParts";
+import type { BubbleTranslationView } from "./bubbleTranslationView";
 import { useMenuDismiss } from "./useMenuDismiss";
 import { fmtPrice } from "@/lib/format";
 
@@ -18,7 +19,6 @@ const PRESSED = "text-[var(--inf-accent-text,var(--color-accent))]";
 const ICON = MP.messageList.actionIcon;
 const ITEM = cn(MENU_ITEM, MP.ours.BubbleActions.menuItem);
 
-export type TranslateState = "idle" | "failed";
 
 export interface MessageDetailsInfo {
   sentBy: string | null;
@@ -36,7 +36,7 @@ export function fmtSent(iso?: string): string {
 export function BubbleActions({
   msg, side, canPin, canReply, canLike, canUnsend,
   onTogglePin, onQuoteReply, onToggleLike, onUnsend, onSaveAsScript, details,
-  translated, onToggleTranslate, translateState, translateTo = "English", className,
+  translation, onToggleTranslate, translateTo, className,
 }: {
   msg: OFMessage;
   side: "left" | "right";
@@ -50,10 +50,9 @@ export function BubbleActions({
   onUnsend?: (msg: OFMessage) => void;
   onSaveAsScript?: (msg: OFMessage) => void;
   details?: MessageDetailsInfo;
-  translated: boolean;
-  onToggleTranslate?: () => void;
-  translateState: TranslateState;
-  translateTo?: string;
+  translation: BubbleTranslationView;
+  onToggleTranslate?: (next: boolean) => void;
+  translateTo: string;
   className?: string;
 }) {
   const [panel, setPanel] = useState<"menu" | "details" | null>(null);
@@ -79,14 +78,15 @@ export function BubbleActions({
       <Pin aria-hidden className={ICON} />
     </button>
   );
+  const translated = translation.kind === "shown";
   const translate = onToggleTranslate && (
     <button
       type="button"
-      onClick={onToggleTranslate}
+      onClick={() => onToggleTranslate(!translated)}
       className={cn(ACTION, translated ? PRESSED : GREY)}
       aria-label={translated ? "Show original" : "Translate"}
       aria-pressed={translated}
-      title={translated && translateState === "failed" ? "No translation available"
+      title={translation.kind === "failed" ? "Translation failed — click to retry"
         : translated ? "Show original" : `Translate to ${translateTo}`}
     >
       <Languages aria-hidden className={ICON} />

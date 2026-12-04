@@ -1,3 +1,4 @@
+import { ANON_PRINCIPAL } from "@/lib/principalKey";
 import { useState } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, waitFor, within } from "@testing-library/react";
@@ -25,6 +26,11 @@ beforeEach(() => {
 afterEach(() => {
   cleanup();
 });
+
+function actionsOf(container: HTMLElement, id: number | string): HTMLElement | null {
+  const line = bubbleBox(container, id).parentElement!.parentElement!;
+  return within(line).queryByRole("group", { name: "Message actions" });
+}
 
 describe("MessageList bubble alignment", () => {
   it("side-from-direction: a DB-seeded row aligns by `direction` even when ownerUserId is null", () => {
@@ -472,10 +478,6 @@ describe("MessageList Bubble action row", () => {
     onQuoteReply: vi.fn(), onToggleLike: vi.fn(), onTogglePin: vi.fn(), onUnsend: vi.fn(),
     onSaveAsScript: vi.fn(),
   });
-  function actionsOf(container: HTMLElement, id: number | string): HTMLElement | null {
-    const line = bubbleBox(container, id).parentElement!.parentElement!;
-    return within(line).queryByRole("group", { name: "Message actions" });
-  }
   const names = (el: HTMLElement, role: "button" | "menuitem") =>
     within(el).getAllByRole(role).map((b) => b.getAttribute("aria-label") ?? b.textContent);
   beforeEach(() => {
@@ -667,7 +669,7 @@ describe("MessageList Bubble action row", () => {
     expect(relayPost).toHaveBeenCalledTimes(1);
   });
 
-  it("a failed translation keeps the original, titled 'No translation available'; a media-only message has no Translate", async () => {
+  it("a failed translation keeps the original and a click retries it; a media-only message has no Translate", async () => {
     relayPost.mockImplementation(() => Promise.reject(new Error("translate down")));
     const { container } = renderWithProviders(
       <MessageList {...baseProps} ownerUserId={555} onQuoteReply={() => {}} messages={[
@@ -678,9 +680,25 @@ describe("MessageList Bubble action row", () => {
     );
     const row = actionsOf(container, 79)!;
     fireEvent.click(within(row).getByRole("button", { name: "Translate" }));
-    await waitFor(() => expect(within(row).getByTitle("No translation available")).toBeTruthy());
+    await waitFor(() => expect(within(row).getByTitle("Translation failed — click to retry")).toBeTruthy());
     expect(bubbleBox(container, 79).textContent).toContain("nicht übersetzbar");
+    relayPost.mockImplementation((path: string) => Promise.resolve(path === "/admin/translate"
+      ? { results: [{ text: "not translatable", lang: "de" }] } : {}));
+    fireEvent.click(within(row).getByRole("button", { name: "Translate" }));
+    await waitFor(() => expect(bubbleBox(container, 79).textContent).toContain("not translatable"));
+    expect(relayPost).toHaveBeenCalledTimes(2);
     expect(names(actionsOf(container, 80)!, "button")).toEqual(["Reply"]);
+  });
+
+  it("hides Translate once a message turns out to be in the reading language already", async () => {
+    relayPost.mockImplementation((path: string) => Promise.resolve(path === "/admin/translate"
+      ? { results: [{ text: "good morning", lang: "en" }] } : {}));
+    const { container } = renderWithProviders(
+      <MessageList {...baseProps} ownerUserId={555} messages={[msg({ id: 83, text: "good morning", fromUser: { id: 42 } })]} />,
+      translationReadyClient(),
+    );
+    fireEvent.click(within(actionsOf(container, 83)!).getByRole("button", { name: "Translate" }));
+    await waitFor(() => expect(within(container).queryByRole("button", { name: /^(Translate|Show original)$/ })).toBeNull());
   });
 
   it("with the thread-wide translate mode on, a bubble's toggle reads 'Show original', and turning it off shows that bubble's original", async () => {
@@ -746,12 +764,33 @@ describe("MessageList: Infloww translation layout", () => {
     }
   });
 
+  it("only sends the fan hint for inbound text, even when both sides use the same words", async () => {
+    localStorage.setItem("mp:fan-lang:acct1:42", "de");
+    relayPost.mockImplementation((_path, body) => {
+      const { hint } = body as { hint?: string };
+      return Promise.resolve({ results: [{ text: hint ? "Fan translation" : "Creator translation", lang: hint ?? "fr" }] });
+    });
+    const { container } = renderWithProviders(
+      <MessageList {...baseProps} fanId={42} ownerUserId={555} messages={[
+        msg({ id: 901, text: "Bonjour", fromUser: { id: 42 } }),
+        msg({ id: 902, text: "Bonjour", fromUser: { id: 555 } }),
+      ]} />,
+    );
+    await waitFor(() => {
+      expect(bubbleBox(container, 901)).toHaveTextContent("Fan translation");
+      expect(bubbleBox(container, 902)).toHaveTextContent("Creator translation");
+    });
+    expect(relayPost).toHaveBeenCalledWith("/admin/translate", { texts: ["Bonjour"], target: "en" }, { accountId: "acct1" });
+  });
+
   it("shows a three-dot loader in the inner box while the translation is pending, then the translation", async () => {
     let release!: (r: Reply) => void;
     relayPost.mockImplementation(() => new Promise<Reply>((r) => { release = r; }));
     const { container } = renderWithProviders(thread(93, "ich warte noch"));
     const bubble = bubbleBox(container, 93);
     const loader = await within(bubble).findByRole("status", { name: "Translating" });
+    fireEvent.click(within(actionsOf(container, 93)!).getByRole("button", { name: "Translate" }));
+    expect(loader).toBeVisible();
     expect(loader.querySelectorAll("span")).toHaveLength(3);
     loader.querySelectorAll("span").forEach((dot) => expect(dot).toHaveClass("motion-safe:animate-pulse"));
     expect(bubble.textContent).toContain("ich warte noch");
@@ -771,7 +810,7 @@ describe("MessageList: Infloww translation layout", () => {
   });
 
   it("hide original shows only the translation, with the original in its title", async () => {
-    store("chatterly:translate-hide-original", "1");
+    store(`mp:translate-hide-original:${ANON_PRINCIPAL}`, "1");
     relayPost.mockImplementation(() => Promise.resolve({ results: [{ text: "only this", lang: "de" }] }));
     const { container } = renderWithProviders(thread(95, "nur das hier"));
     const bubble = bubbleBox(container, 95);
@@ -781,7 +820,7 @@ describe("MessageList: Infloww translation layout", () => {
   });
 
   it("asks /admin/translate for the chosen target and skips the box when the message is already in it", async () => {
-    store("chatterly:translate-target", "es");
+    store(`mp:translate-target:${ANON_PRINCIPAL}`, "es");
     relayPost.mockImplementation((_p: string, body?: unknown) => Promise.resolve({
       results: (body as { texts: string[] }).texts.map((t) => (t.startsWith("hola") ? { text: t, lang: "es" } : { text: "buenas", lang: "de" })),
     }));
@@ -793,7 +832,9 @@ describe("MessageList: Infloww translation layout", () => {
     );
     await waitFor(() => expect(bubbleBox(container, 96).querySelector("[data-translation]")?.textContent).toBe("buenas"));
     expect(relayPost).toHaveBeenCalledWith("/admin/translate", { texts: ["guten Tag", "hola guapa"], target: "es" }, { accountId: "acct1" });
-    expect(bubbleBox(container, 97).querySelector("[data-translation]")).toBeNull();
+    const skipped = bubbleBox(container, 97);
+    expect(skipped.querySelector("[data-translation]")).toBeNull();
+    expect(within(container).getAllByRole("button", { name: /^(Translate|Show original)$/ })).toHaveLength(1);
   });
 });
 

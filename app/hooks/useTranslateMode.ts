@@ -1,6 +1,7 @@
 "use client";
 
 
+import { usePrincipalId } from "@/hooks/useEmployeeKey";
 import { useTranslationAllowed } from "@/lib/appliedSettings";
 import { LANGUAGES } from "@/lib/fanLanguage";
 import { createStoredFlag, createStoredValue } from "@/lib/storageSync";
@@ -12,17 +13,39 @@ export const { read: readTranslateMode, use: useTranslateMode } = createStoredFl
 
 export const DEFAULT_TRANSLATE_TARGET = "en";
 
-export const { read: readTranslateTarget, use: useTranslateTarget } = createStoredValue<string>(
-  "chatterly:translate-target",
-  "chatterly-translate-target-change",
-  DEFAULT_TRANSLATE_TARGET,
-  (raw) => (raw && LANGUAGES.some((l) => l.code === raw) ? raw : DEFAULT_TRANSLATE_TARGET),
-  (v) => (v === DEFAULT_TRANSLATE_TARGET ? null : v),
-);
+function makeReadingPrefs(principalId: string) {
+  return {
+    target: createStoredValue<string>(
+      `mp:translate-target:${principalId}`,
+      "chatterly-translate-target-change",
+      DEFAULT_TRANSLATE_TARGET,
+      (raw) => (raw && LANGUAGES.some((l) => l.code === raw) ? raw : DEFAULT_TRANSLATE_TARGET),
+      (value) => (value === DEFAULT_TRANSLATE_TARGET ? null : value),
+    ),
+    hideOriginal: createStoredFlag(
+      `mp:translate-hide-original:${principalId}`, "chatterly-translate-hide-original-change", false,
+    ),
+  };
+}
 
-export const { read: readHideOriginal, use: useHideOriginal } = createStoredFlag(
-  "chatterly:translate-hide-original", "chatterly-translate-hide-original-change", false,
-);
+const readingPrefs = new Map<string, ReturnType<typeof makeReadingPrefs>>();
+
+function useReadingPrefs() {
+  const principalId = usePrincipalId();
+  let prefs = readingPrefs.get(principalId);
+  if (!prefs) readingPrefs.set(principalId, (prefs = makeReadingPrefs(principalId)));
+  return prefs;
+}
+
+export function useTranslateTarget() {
+  const { target: { use: useStoredTarget } } = useReadingPrefs();
+  return useStoredTarget();
+}
+
+export function useHideOriginal() {
+  const { hideOriginal: { use: useStoredHideOriginal } } = useReadingPrefs();
+  return useStoredHideOriginal();
+}
 
 export function useEffectiveTranslateMode(accountId: string | null): {
   on: boolean;

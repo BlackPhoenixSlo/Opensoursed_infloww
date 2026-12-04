@@ -1,7 +1,7 @@
 "use client";
 
 
-import { useEffect, useState } from "react";
+import { useEffect, useSyncExternalStore } from "react";
 
 import type { FanId } from "@/lib/fanId";
 import { relay } from "@/lib/relay";
@@ -14,75 +14,98 @@ export interface BubbleTranslation {
 const CHUNK = 40;
 export const FAILED_RETRY_MS = 60_000;
 
-const caches = new Map<string, Map<string, BubbleTranslation | null>>();
-const failedAt = new Map<string, number>();
-const inFlight = new Set<string>();
+function makeScope() {
+  const cache = new Map<string, BubbleTranslation | null>();
+  const failedAt = new Map<string, number>();
+  const inFlight = new Set<string>();
+  const listeners = new Set<() => void>();
+  let version = 0;
+  return {
+    cache, failedAt, inFlight,
+    snapshot: () => version,
+    subscribe(listener: () => void) {
+      listeners.add(listener);
+      return () => { listeners.delete(listener); };
+    },
+    notify() {
+      version++;
+      listeners.forEach((listener) => listener());
+    },
+  };
+}
 
-function cacheFor(scope: string) {
-  let c = caches.get(scope);
-  if (!c) caches.set(scope, (c = new Map()));
-  return c;
+const subscribeDisabled = () => () => {};
+
+const scopes = new Map<string, ReturnType<typeof makeScope>>();
+
+function scopeFor(key: string) {
+  let scope = scopes.get(key);
+  if (!scope) scopes.set(key, (scope = makeScope()));
+  return scope;
+}
+
+function scopeKey(accountId: string | null, hint: string | null, fanId: FanId | null, target: string) {
+  return hint ? JSON.stringify([target, hint]) : JSON.stringify([target, accountId, fanId == null ? null : String(fanId)]);
+}
+
+export function retryTranslation(
+  text: string, accountId: string | null, hint: string | null, fanId: FanId | null, target: string,
+) {
+  const scope = scopes.get(scopeKey(accountId, hint, fanId, target));
+  if (!scope || scope.cache.get(text) !== null) return;
+  scope.cache.delete(text);
+  scope.failedAt.delete(text);
+  scope.notify();
 }
 
 export function resetTranslationsForTests() {
-  caches.clear();
-  failedAt.clear();
-  inFlight.clear();
+  scopes.clear();
 }
 
 export function useTranslations(
   texts: string[],
   enabled: boolean,
   accountId: string | null,
-  hint: string | null = null,
-  fanId: FanId | null = null,
-  target = "en",
+  hint: string | null,
+  fanId: FanId | null,
+  target: string,
 ): Map<string, BubbleTranslation | null> {
-  const [, bump] = useState(0);
-  const scope = hint ? JSON.stringify([target, hint]) : JSON.stringify([target, accountId, fanId == null ? null : String(fanId)]);
-  const cache = cacheFor(scope);
+  const scope = scopeFor(scopeKey(accountId, hint, fanId, target));
+  const { cache, failedAt, inFlight } = scope;
+  const version = useSyncExternalStore(enabled ? scope.subscribe : subscribeDisabled, scope.snapshot, scope.snapshot);
 
   useEffect(() => {
     if (!enabled) return;
-    const tag = (t: string) => `${scope}\u0000${t}`;
     const now = Date.now();
-    const missing = Array.from(new Set(texts)).filter(
-      (t) => t && !inFlight.has(tag(t))
-        && (!cache.has(t) || (cache.get(t) === null && now - (failedAt.get(tag(t)) ?? 0) >= FAILED_RETRY_MS)),
-    );
-    if (!missing.length) return;
-    let cancelled = false;
-    (async () => {
-      for (let i = 0; i < missing.length; i += CHUNK) {
-        const chunk = missing.slice(i, i + CHUNK);
-        // Acquire per chunk: acquiring all of `missing` upfront leaked unfetched chunks when cancelled mid-run, blocking the tail of long threads.
-        chunk.forEach((t) => inFlight.add(tag(t)));
-        let results: Array<BubbleTranslation | null> = [];
-        try {
-          const resp = await relay.post<{ results: Array<BubbleTranslation | null> }>(
-            "/admin/translate",
-            hint ? { texts: chunk, target, hint } : { texts: chunk, target },
-            { accountId },
-          );
-          results = resp.results ?? [];
-        } catch {
-          results = [];
-        } finally {
-          chunk.forEach((t) => inFlight.delete(tag(t)));
-        }
-        const at = Date.now();
-        chunk.forEach((t, j) => {
-          const r = results[j] ?? null;
-          cache.set(t, r);
-          if (r) failedAt.delete(tag(t));
-          else failedAt.set(tag(t), at);
-        });
-        if (cancelled) return;
-        bump((v) => v + 1);
+    const chunk = Array.from(new Set(texts)).filter(
+      (t) => t && !inFlight.has(t)
+        && (!cache.has(t) || (cache.get(t) === null && now - (failedAt.get(t) ?? 0) >= FAILED_RETRY_MS)),
+    ).slice(0, CHUNK);
+    if (!chunk.length) return;
+    chunk.forEach((t) => inFlight.add(t));
+    void (async () => {
+      let results: Array<BubbleTranslation | null> = [];
+      try {
+        const response = await relay.post<{ results: Array<BubbleTranslation | null> }>(
+          "/admin/translate",
+          hint ? { texts: chunk, target, hint } : { texts: chunk, target },
+          { accountId },
+        );
+        results = response?.results ?? [];
+      } catch {
+        results = [];
       }
+      const at = Date.now();
+      chunk.forEach((t, j) => {
+        inFlight.delete(t);
+        const result = results[j] ?? null;
+        cache.set(t, result);
+        if (result) failedAt.delete(t);
+        else failedAt.set(t, at);
+      });
+      scope.notify();
     })();
-    return () => { cancelled = true; };
-  }, [texts, enabled, accountId, hint, cache, scope, target]);
+  }, [texts, enabled, accountId, hint, cache, failedAt, inFlight, scope, target, version]);
 
   return cache;
 }

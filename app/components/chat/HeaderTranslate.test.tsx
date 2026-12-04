@@ -1,15 +1,23 @@
-import { afterEach, describe, expect, it } from "vitest";
-import { cleanup, render, screen, within } from "@testing-library/react";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { act, cleanup, renderHook, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 
-import { readHideOriginal, readTranslateMode, readTranslateTarget } from "@/hooks/useTranslateMode";
+import { wipeIdentityStorage } from "@/contexts/UserContext";
+import { readTranslateMode, useHideOriginal, useTranslateTarget } from "@/hooks/useTranslateMode";
 import { APPLIED_SETTINGS_KEY } from "@/lib/appliedSettings";
 import { sendTranslatedKey } from "@/lib/fanLanguage";
 import { ANON_PRINCIPAL } from "@/lib/principalKey";
 import { makeTestQueryClient, renderWithProviders } from "@/test-utils";
 import { HeaderTranslate } from "./HeaderTranslate";
 
+const { identity } = vi.hoisted(() => ({ identity: { principal: "anon" } }));
+vi.mock("@/hooks/useEmployeeKey", async (original) => ({
+  ...await original<typeof import("@/hooks/useEmployeeKey")>(),
+  usePrincipalId: () => identity.principal,
+}));
+
 afterEach(() => {
+  identity.principal = ANON_PRINCIPAL;
   cleanup();
   localStorage.clear();
   window.dispatchEvent(new Event("storage"));
@@ -18,7 +26,9 @@ afterEach(() => {
 describe("HeaderTranslate", () => {
   it("the icon toggles the stored reading mode and reads pressed while on", async () => {
     const user = userEvent.setup();
-    render(<HeaderTranslate />);
+    const qc = makeTestQueryClient();
+    qc.setQueryData([...APPLIED_SETTINGS_KEY, ANON_PRINCIPAL, null], { messaging: { ai_translation: true } });
+    renderWithProviders(<HeaderTranslate />, qc);
     const toggle = screen.getByRole("button", { name: "Translate messages" });
     expect(toggle).toHaveAttribute("aria-pressed", "false");
     await user.click(toggle);
@@ -30,9 +40,24 @@ describe("HeaderTranslate", () => {
     expect(readTranslateMode()).toBe(false);
   });
 
+  it("keeps the stored preference intact while the Creator policy locks translation", async () => {
+    localStorage.setItem("chatterly:translate-en", "1");
+    const qc = makeTestQueryClient();
+    qc.setQueryData([...APPLIED_SETTINGS_KEY, ANON_PRINCIPAL, "acc1"], { messaging: { ai_translation: false } });
+    renderWithProviders(<HeaderTranslate accountId="acc1" />, qc);
+    const toggle = screen.getByRole("button", { name: "Translate messages" });
+    expect(toggle).toBeDisabled();
+    expect(toggle).toHaveAttribute("aria-pressed", "false");
+    expect(toggle).toHaveAttribute("title", "Translation is off for this Creator");
+    await userEvent.click(toggle);
+    expect(readTranslateMode()).toBe(true);
+  });
+
   it("the chevron opens the settings: the target language (English by default) and Hide original text", async () => {
     const user = userEvent.setup();
-    render(<HeaderTranslate />);
+    const qc = makeTestQueryClient();
+    qc.setQueryData([...APPLIED_SETTINGS_KEY, ANON_PRINCIPAL, null], { messaging: { ai_translation: true } });
+    renderWithProviders(<HeaderTranslate />, qc);
     const chevron = screen.getByRole("button", { name: "Translation settings" });
     await user.click(chevron);
     expect(chevron).toHaveAttribute("aria-expanded", "true");
@@ -40,14 +65,14 @@ describe("HeaderTranslate", () => {
     const language = pop.getByRole("combobox", { name: "Translate messages from fans into" });
     expect(language).toHaveDisplayValue("English");
     await user.selectOptions(language, "es");
-    expect(readTranslateTarget()).toBe("es");
+    expect(localStorage.getItem(`mp:translate-target:${ANON_PRINCIPAL}`)).toBe("es");
     expect(screen.getByRole("button", { name: "Translate messages" })).toHaveAttribute("title", "Translate fan messages into Spanish");
 
     const hide = pop.getByRole("switch", { name: /Hide original text/ });
     expect(hide).toHaveAttribute("aria-checked", "false");
     await user.click(hide);
     expect(hide).toHaveAttribute("aria-checked", "true");
-    expect(readHideOriginal()).toBe(true);
+    expect(localStorage.getItem(`mp:translate-hide-original:${ANON_PRINCIPAL}`)).toBe("1");
     expect(readTranslateMode()).toBe(false);
 
     await user.click(document.body);
@@ -55,8 +80,39 @@ describe("HeaderTranslate", () => {
   });
 
   it("an unknown stored target falls back to English", () => {
-    localStorage.setItem("chatterly:translate-target", "xx");
-    expect(readTranslateTarget()).toBe("en");
+    localStorage.setItem(`mp:translate-target:${ANON_PRINCIPAL}`, "xx");
+    expect(renderHook(useTranslateTarget).result.current[0]).toBe("en");
+  });
+
+  it("keeps both reading preferences through a sign-out and back in", async () => {
+    identity.principal = "alice";
+    const { result, rerender } = renderHook(() => [useTranslateTarget(), useHideOriginal()] as const);
+    act(() => {
+      result.current[0][1]("fr");
+      result.current[1][1](true);
+    });
+    await act(() => wipeIdentityStorage());
+    identity.principal = ANON_PRINCIPAL;
+    rerender();
+    identity.principal = "alice";
+    rerender();
+    expect([result.current[0][0], result.current[1][0]]).toEqual(["fr", true]);
+  });
+
+  it("isolates both reading preferences across principals", () => {
+    localStorage.setItem("chatterly:translate-target", "es");
+    localStorage.setItem("chatterly:translate-hide-original", "1");
+    localStorage.setItem("mp:translate-target:alice", "de");
+    localStorage.setItem("mp:translate-hide-original:alice", "1");
+    identity.principal = "alice";
+    const { result, rerender } = renderHook(() => [useTranslateTarget()[0], useHideOriginal()[0]]);
+    expect(result.current).toEqual(["de", true]);
+    identity.principal = "bob";
+    rerender();
+    expect(result.current).toEqual(["en", false]);
+    identity.principal = "alice";
+    rerender();
+    expect(result.current).toEqual(["de", true]);
   });
 
   it.each([

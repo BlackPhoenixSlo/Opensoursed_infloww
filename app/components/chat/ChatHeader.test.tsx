@@ -5,7 +5,7 @@ vi.mock("@/hooks/useCan", async () => {
   const useCan = (_: unknown, cap: Parameters<typeof can>[1]) => can(platform.current, cap);
   return { useCan, useCanOrFallback: useCan };
 });
-import { act, cleanup, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 
 const { relayGet, relayPost, relayDelete } = vi.hoisted(() => ({
@@ -453,6 +453,14 @@ describe("ChatHeader", () => {
   describe("icon row (tickets 86, 87, 88)", () => {
     const MUTE_ROUTE = `/api/of/v2/chats/${FAN_ID}/mute`;
     const named = (label: string) => screen.queryAllByRole("button", { name: new RegExp(`^\\W*${label}$`, "u") });
+
+    it("anchors the phone translation settings to the header pane", () => {
+      renderHeader();
+      fireEvent.click(screen.getByRole("button", { name: "Translation settings" }));
+      const panel = screen.getByRole("region", { name: "Translation settings" });
+      expect(panel).toHaveAttribute("data-pane-aligned", "true");
+      expect(panel.parentElement).not.toHaveClass("relative");
+    });
 
     it('line 1 holds back, "Avatar menu", "Edit name", "Open in new tab", the phone-only translate pair, "Refresh", "Fan insights" and "More actions", line 2 Priority, mute, Notes, Pinned chat, "Gallery" and "Find", in DOM order, and no Persona, "Inflowwww extras", "Message statistics" or "pop out" button shows (tickets 140, 141, 142)', () => {
       const button = (name: string) => (name === "Avatar menu" ? screen.getByTitle(name) : screen.getByRole("button", { name }));

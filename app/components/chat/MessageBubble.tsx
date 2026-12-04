@@ -10,9 +10,8 @@ import type { RetryOpts } from "@/lib/sendStash";
 import { cn } from "@/lib/utils";
 import { giphyUrl } from "@/lib/ofMedia";
 import { useCompactMedia } from "@/hooks/useCompactMedia";
-import { useTranslations, type BubbleTranslation } from "@/hooks/useTranslations";
-import { useHideOriginal, useTranslateTarget } from "@/hooks/useTranslateMode";
-import { languageName, useFanLanguage } from "@/lib/fanLanguage";
+import { retryTranslation, useTranslations, type BubbleTranslation } from "@/hooks/useTranslations";
+import { languageName } from "@/lib/fanLanguage";
 import { scriptDraftHasContent } from "@/lib/messageScripts";
 import { BubbleStatusRow, BubbleTimeRow, timeRowShows } from "@/components/chat/BubbleMeta";
 import { BubbleActions } from "@/components/chat/BubbleActions";
@@ -21,6 +20,7 @@ import { MP } from "@/lib/messagesPro";
 import { ofPlainText } from "@/lib/ofRichText";
 import { MediaStrip } from "./MessageMedia";
 import { OnlineDot } from "./OnlineDot";
+import { bubbleTranslationView, translationHintForSide } from "./bubbleTranslationView";
 import { QuoteCard, TranslatableText } from "./messageListParts";
 
 export const Bubble = memo(function Bubble({
@@ -28,6 +28,7 @@ export const Bubble = memo(function Bubble({
   onRetry, onDiscard, onCancelScheduled,
   onToggleLike, onQuoteReply, onTogglePin, onUnsend, onSaveAsScript, onJumpTo,
   highlighted, isRealOutgoing, seenByPeer,
+  target, hideOriginal, fanLanguage,
   eagerMediaIds, employeeLabel, unattributed, threadTranslate, threadTranslation, translateAllowed, runFirst, runLast, avatarUrl, fanOnline,
 }: {
   msg: OFMessage;
@@ -52,6 +53,9 @@ export const Bubble = memo(function Bubble({
   eagerMediaIds: Set<string>;
   employeeLabel?: string | null;
   unattributed?: boolean;
+  target: string;
+  hideOriginal: boolean;
+  fanLanguage: string | null;
   threadTranslate: boolean;
   threadTranslation?: BubbleTranslation | null;
   translateAllowed: boolean;
@@ -60,22 +64,21 @@ export const Bubble = memo(function Bubble({
   avatarUrl: string | null;
   fanOnline: boolean;
 }) {
+  const side = isOutgoing || isOptimisticOutgoing ? "right" : "left";
   const bubbleRef = useRef<HTMLDivElement | null>(null);
   const [ownTranslate, setOwnTranslate] = useState<boolean | null>(null);
   const strippedText = msg.text ? ofPlainText(msg.text) : "";
   const own = translateAllowed ? ownTranslate : null;
   const ownTexts = useMemo(() => (own && strippedText ? [strippedText] : []), [own, strippedText]);
-  const [fanLanguage] = useFanLanguage(accountId, fanId);
-  const [target] = useTranslateTarget();
-  const [hideOriginal] = useHideOriginal();
-  const translationCache = useTranslations(ownTexts, own === true, accountId, fanLanguage, fanId, target);
-  const translated = (own ?? threadTranslate) && !!strippedText;
-  const entry = !translated ? undefined
-    : own === true ? (translationCache.has(strippedText) ? translationCache.get(strippedText) ?? null : undefined)
-    : threadTranslation;
-  const translation = entry ?? null;
-  const translateFailed = translated && entry === null;
-  const translatePending = translated && entry === undefined;
+  const hint = translationHintForSide(side, fanLanguage);
+  const translationCache = useTranslations(ownTexts, own === true, accountId, hint, fanId, target);
+  const requested = own ?? threadTranslate;
+  const entry = own === true ? translationCache.get(strippedText) : threadTranslation;
+  const translation = bubbleTranslationView(requested, strippedText, entry, target);
+  function toggleTranslate(next: boolean) {
+    if (next && translation.kind === "failed") retryTranslation(strippedText, accountId, hint, fanId, target);
+    setOwnTranslate(next);
+  }
   useEffect(() => {
     if (!highlighted) return;
     const id = setTimeout(() => {
@@ -85,7 +88,6 @@ export const Bubble = memo(function Bubble({
   }, [highlighted]);
 
   const [compactMedia] = useCompactMedia();
-  const side = isOutgoing || isOptimisticOutgoing ? "right" : "left";
   const failed = !!msg._failed;
   const pending = !!msg._pending && !failed;
   const scheduled = !!msg._isFutureScheduled;
@@ -126,9 +128,8 @@ export const Bubble = memo(function Bubble({
       onUnsend={onUnsend}
       onSaveAsScript={ours && scriptDraftHasContent(msg) ? onSaveAsScript : undefined}
       details={ours ? { sentBy: employeeLabel ?? null, receipt: timeRow.receipt, unlocked } : undefined}
-      translated={translated}
-      onToggleTranslate={strippedText && translateAllowed ? () => setOwnTranslate(!translated) : undefined}
-      translateState={translateFailed ? "failed" : "idle"}
+      translation={translation}
+      onToggleTranslate={strippedText && translateAllowed && translation.kind !== "same" ? toggleTranslate : undefined}
       translateTo={languageName(target)}
       className={timeRoom}
     />
@@ -199,8 +200,7 @@ export const Bubble = memo(function Bubble({
           )}
           {msg.text && (
             <TranslatableText
-              raw={msg.text} translation={translation} pending={translatePending}
-              target={target} hideOriginal={hideOriginal} side={side}
+              raw={msg.text} translation={translation} hideOriginal={hideOriginal} side={side}
               textClassName={isPPV ? MP.messageList.ppvTitle : undefined}
               lead={(isOutgoing || isOptimisticOutgoing) && isPPV && (
                 <span
