@@ -63,6 +63,8 @@ def case_send_message_posts_the_body():
         c.sent.clear()
         c.send_message("42", text, auto_tag=False, **kw)
         (path, body, plan), = c.sent
+        if want["mediaFiles"]:
+            want = {**want, "isConsentAccepted": True}
         assert path == f"{API_BASE}/chats/42/messages", path
         assert json.dumps(body) == json.dumps(want), (name, body)
         assert plan is None, name

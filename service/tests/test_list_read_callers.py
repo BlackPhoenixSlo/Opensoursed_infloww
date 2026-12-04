@@ -65,7 +65,7 @@ ROSTER_CALLERS = {
     "server:of_subscribers_online_ids._rows": Row("refuses", "the route refuses unsupported platforms before "
                                                              "the adapter; after a failed OF read, subsequent "
                                                              "reads without a recent roster return pending"),
-    "online_ids:_warm_page": Row("refuses", "`warm_one` skips a platform lacking online subscribers before the "
+    "online_ids:_warm_page.attempt": Row("refuses", "`warm_one` skips a platform lacking online subscribers before the "
                                             "read; a raised read stores nothing"),
     "automations.lifecycle_messages:_crawl_blocking": Row("refuses", "pages until hasMore is false; an empty page "
                                                                      "with hasMore marks it truncated and "

@@ -40,6 +40,7 @@ declare global {
       };
     };
     SHELL_LEAVE_TO?: unknown;
+    SHELL_SERVER_URL?: string;
   }
 }
 
@@ -82,15 +83,30 @@ export async function shareOrCopy(text: string): Promise<"shared" | "copied" | n
   return "copied";
 }
 
-export function leaveTarget(raw: unknown, here: string): string | null {
+const LEFT_SERVER = "native-shell:left-server";
+
+export function navigateToServer(to: string): void {
+  try {
+    window.sessionStorage.setItem(LEFT_SERVER, to);
+  } catch { }
+  window.location.replace(to);
+}
+
+export function leaveTarget(raw: unknown, here: string, loaded?: string): string | null {
   if (typeof raw !== "string") return null;
   try {
     const to = new URL(raw);
     if ((to.protocol !== "https:" && to.protocol !== "http:") || to.username || to.password) return null;
     const at = new URL(here);
-    const arrived = to.protocol === at.protocol && to.port === at.port
-      && (at.hostname === to.hostname || at.hostname.endsWith(`.${to.hostname}`));
-    return arrived ? null : `${to.origin}/`;
+    const old = loaded ? new URL(loaded) : null;
+    const underTarget = (url: URL) => to.protocol === url.protocol && to.port === url.port
+      && url.hostname.endsWith(`.${to.hostname}`);
+    if (to.origin === at.origin || (underTarget(at) && at.origin !== old?.origin)) return null;
+    const target = `${to.origin}/`;
+    try {
+      if (typeof window !== "undefined" && window.sessionStorage.getItem(LEFT_SERVER) === target) return null;
+    } catch { }
+    return target;
   } catch {
     return null;
   }

@@ -5,7 +5,8 @@ import heapq
 import itertools
 import logging
 import time
-from typing import Any, Awaitable, Callable, NamedTuple
+from contextlib import contextmanager
+from typing import Any, Awaitable, Callable, NamedTuple, Sequence
 
 import relay_coalesce
 
@@ -237,11 +238,28 @@ def last_failure_at(namespace: str, account_id: str, key_extras: tuple) -> float
     )
 
 
-def put(namespace: str, account_id: str, key_extras: tuple, value: Any, expires_at: float) -> None:
+@contextmanager
+def write_fence(namespace: str, account_id: str, key_extras: Sequence[Any]):
+    seq = next(_fetch_seq)
+    _active_fetches[seq] = (namespace, account_id, tuple(key_extras))
+    try:
+        yield seq
+    finally:
+        _active_fetches.pop(seq, None)
+
+
+def put(namespace: str, account_id: str, key_extras: Sequence[Any], value: Any, ttl_seconds: float,
+        *, fence: int | None = None, provisional: bool = False) -> bool:
     key = (namespace, account_id, tuple(key_extras))
-    _cache[key] = (value, expires_at)
-    _written[key] = next(_fetch_seq)
+    if fence is not None and (_active_fetches.get(fence) != key or fence <= _written.get(key, -1)):
+        return False
+    if provisional and peek_fresh(*key) is not None:
+        return False
+    _cache[key] = (value, time.monotonic() + (0 if provisional else ttl_seconds))
+    if not provisional:
+        _written[key] = next(_fetch_seq) if fence is None else fence
     _maintain(keep=key)
+    return True
 
 
 def retain(namespace: str, *, expired_for: float, failures_for: float) -> None:
@@ -333,6 +351,7 @@ def invalidate_money_feeds(account_id: str) -> int:
 def invalidate_account(account_id: str) -> int:
     to_drop = [key for key in list(_cache) if key[1] == account_id]
     namespaces = {key[0] for key in to_drop}
+    namespaces.update(ns for ns, aid, _ in list(_active_fetches.values()) if aid == account_id)
     namespaces.update(ns for (ns, aid, _), _ in _locks if aid == account_id)
     namespaces.update(ns for (ns, aid, _), _ in _failed if aid == account_id and ns in _failure_hold)
     for ns in namespaces:

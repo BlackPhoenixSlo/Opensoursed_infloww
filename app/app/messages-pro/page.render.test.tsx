@@ -65,6 +65,7 @@ import {
 import { SETTINGS_KEY as RAIL_SETTINGS_KEY } from "@/lib/moneyRailStorage";
 import { eventBus } from "@/lib/events";
 import { resetReadGate } from "@/lib/ofReadGate";
+import { getPlatform, setPlatform } from "@/lib/platform";
 import { holdLease } from "@/lib/viewLease";
 import { openNotification } from "@/lib/notificationLink";
 import { RelayError, type OFMessage } from "@/lib/relay";
@@ -104,9 +105,9 @@ const CHATS = FANS.map(chatOf);
 const OTHER_CHATS = [FANS[2], FAN_FOUR].map(chatOf);
 const PRESENCE = { online: new Set<number>(), lastSeen: new Map<number, string>() };
 
-function serveFixture() {
+function serveFixture(accounts = ACCOUNTS) {
   routeRelay("/admin/accounts/roster-counts", () => ({ counts: COUNTS }));
-  routeRelay("/admin/accounts", () => ({ accounts: ACCOUNTS, active_account_id: ACCOUNT_ID }));
+  routeRelay("/admin/accounts", () => ({ accounts, active_account_id: ACCOUNT_ID }));
   routeRelay("/api/of/v2/chats?", (path, ctx) => {
     const offset = new URLSearchParams(path.split("?")[1]).get("offset") ?? "0";
     const list = (ctx?.accountId === OTHER_ACCOUNT_ID ? OTHER_CHATS : CHATS)
@@ -654,8 +655,23 @@ describe("the Messages Pro page", () => {
   const serveOnline = (byAccount: Record<string, (typeof FANS)[number][]>) =>
     routeRelay(ONLINE_LIST, (_path, ctx) => {
       const fans = byAccount[ctx?.accountId ?? ""] ?? [];
-      return { ids: fans.map((f) => String(f.id)), fans: fans.map(onlineFan), capped: false };
+      return { ids: fans.map((f) => String(f.id)), fans: fans.map(onlineFan), capped: false, age_s: 0 };
     });
+
+  it("hides online controls for a scoped Fansly Creator", async () => {
+    window.localStorage.setItem("chatterly:scope", `model:${ACCOUNT_ID}`);
+    resetComposerHarness();
+    const previousPlatform = getPlatform();
+    setPlatform("fansly");
+    onTestFinished(() => setPlatform(previousPlatform));
+    serveFixture(ACCOUNTS.map((a) => a.id === ACCOUNT_ID ? { ...a, platform: "fansly" } : a));
+    renderPage("/messages-pro");
+    const tab = await screen.findByRole("tab", { name: /^Test Creator/ });
+    await userEvent.click(tab);
+    await vi.waitFor(() => expect(tab).toHaveAttribute("aria-selected", "true"));
+    expect(screen.queryByRole("button", { name: "Online Fans" })).toBeNull();
+    expect(onlineListReads()).toHaveLength(0);
+  });
 
   it("\"Online Fans\" sits between the Fan List header and its filters; the list and its dots read no online list until it opens a panel of the Creator's online Fans with their spend, read once; Escape closes it and the list keeps every row", async () => {
     window.localStorage.setItem("chatterly:scope", `model:${ACCOUNT_ID}`);
@@ -714,7 +730,7 @@ describe("the Messages Pro page", () => {
     window.localStorage.setItem("chatterly:scope", `model:${ACCOUNT_ID}`);
     let answer: "pending" | "none" | "fail" = "pending";
     routeRelay(ONLINE_LIST, () => answer === "pending" ? { ids: [], pending: true, retry_after_s: 1 }
-      : answer === "none" ? { ids: [], fans: [], capped: false }
+      : answer === "none" ? { ids: [], fans: [], capped: false, age_s: 0 }
       : Promise.reject(new Error("HTTP 502")));
     renderPage("/messages-pro");
     await vi.waitFor(() => expect(listedFans()).toHaveLength(3));
@@ -735,7 +751,7 @@ describe("the Messages Pro page", () => {
     window.localStorage.setItem("chatterly:scope", `model:${ACCOUNT_ID}`);
     let full = false;
     routeRelay(ONLINE_LIST, () => full
-      ? { ids: [FANS[0], FANS[2]].map((f) => String(f.id)), fans: [FANS[0], FANS[2]].map(onlineFan), capped: false }
+      ? { ids: [FANS[0], FANS[2]].map((f) => String(f.id)), fans: [FANS[0], FANS[2]].map(onlineFan), capped: false, age_s: 0 }
       : { ids: [String(FANS[0].id)], fans: [onlineFan(FANS[0])], capped: false, partial: true,
           stale: true, refreshing: true, age_s: 900, retry_after_s: 1 });
     renderPage("/messages-pro");
@@ -744,15 +760,28 @@ describe("the Messages Pro page", () => {
     await userEvent.click(onlineFans());
     expect(await popup().findByRole("button", { name: /^Fixture Fan One/ })).toBeInTheDocument();
     expect(popup().getByText("updated 15 min ago")).toBeInTheDocument();
+    expect(popup().getByTitle("Offline")).toBeInTheDocument();
     expect(popup().getByText("1+")).toBeInTheDocument();
     expect(popup().getByRole("status", { name: "Refreshing" })).toBeInTheDocument();
     expect(popup().queryByRole("status", { name: "Loading online fans" })).toBeNull();
     full = true;
     expect(await popup().findByRole("button", { name: /^Fixture Fan Three/ }, { timeout: 3000 })).toBeInTheDocument();
     expect(popup().getByText("2")).toBeInTheDocument();
-    expect(popup().queryByText(/^updated/)).toBeNull();
+    expect(popup().getByText("updated just now")).toBeInTheDocument();
     await vi.waitFor(() => expect(popup().queryByRole("status", { name: "Refreshing" })).toBeNull());
     expect(onlineListReads()).toHaveLength(2);
+  });
+
+  it("shows online status unavailable when one Creator fails and the other is empty", async () => {
+    window.localStorage.setItem("chatterly:scope", "all");
+    routeRelay(ONLINE_LIST, (_path, ctx) => ctx?.accountId === ACCOUNT_ID
+      ? Promise.reject(new Error("HTTP 502"))
+      : { ids: [], fans: [], age_s: 30 });
+    renderPage("/messages-pro");
+    await vi.waitFor(() => expect(listedFans()).toContain("Fixture Fan Four"));
+    await userEvent.click(onlineFans());
+    expect(await popup().findByText("Online status unavailable")).toBeInTheDocument();
+    expect(popup().queryByText("No fans online now")).toBeNull();
   });
 
   it("under All Models the Online fans panel reads each Creator with rows loaded once, names each Fan's Creator, and offers no \"Message all online fans\"", async () => {

@@ -553,22 +553,21 @@ export function FanList({
     return Array.from(set).sort().join(",");
   }, [sortedDisplayRows, singleAcctId]);
   const rowAccountIds = useMemo(() => (rowAccountSig ? rowAccountSig.split(",") : []), [rowAccountSig]);
-  const shownRows = sortedDisplayRows;
-  visibleRowsRef.current = shownRows.length;
+  visibleRowsRef.current = sortedDisplayRows.length;
   // Warm the top unread threads in the order on screen (sort mode). A spend sort re-orders as spend and activity land: warm the
   // order once both have landed, not each step on the way (a refetch does not
   // hold it again; new Fans' spend does).
   const sortLoaded = sortMode === "recent" || (spendLoaded && activityLoaded);
-  useUnreadMessagesPrefetch(shownRows, q.fetchedLive && sortLoaded);
+  useUnreadMessagesPrefetch(sortedDisplayRows, q.fetchedLive && sortLoaded);
   // The rows drawn: the first `renderCap` (ROW_RENDER_STEP).
-  const renderedRows = shownRows.length > paging.renderCap ? shownRows.slice(0, paging.renderCap) : shownRows;
-  const hiddenRows = shownRows.length - renderedRows.length;
+  const renderedRows = sortedDisplayRows.length > paging.renderCap ? sortedDisplayRows.slice(0, paging.renderCap) : sortedDisplayRows;
+  const hiddenRows = sortedDisplayRows.length - renderedRows.length;
   const hiddenRowsRef = useRef(hiddenRows);
   hiddenRowsRef.current = hiddenRows;
   // The picks still on screen: a pick that left the list is not acted on.
   const pickedRows = useMemo(
-    () => (picks ? shownRows.filter((c) => picks.has(chatRowKey(c))) : []),
-    [picks, shownRows],
+    () => (picks ? sortedDisplayRows.filter((c) => picks.has(chatRowKey(c))) : []),
+    [picks, sortedDisplayRows],
   );
 
   // "Mark all as read" acts on the chosen group's loaded chats, or on every
@@ -779,9 +778,9 @@ export function FanList({
         {picks && (
           <FanListBulkBar
             picked={pickedRows}
-            shownCount={shownRows.length}
+            shownCount={sortedDisplayRows.length}
             listsAccountId={scopePlatforms.some((p) => can(p, "filter_folders")) ? singleAcctId : null}
-            onSelectAll={() => setPicks(new Set(shownRows.map(chatRowKey)))}
+            onSelectAll={() => setPicks(new Set(sortedDisplayRows.map(chatRowKey)))}
             onPickOnly={(rows) => setPicks(new Set(rows.map(chatRowKey)))}
             onDone={() => setPicks(null)}
             markChatsRead={markChatsRead}

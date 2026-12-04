@@ -5,6 +5,7 @@ import { useLayoutEffect, useMemo, useRef, type ReactNode } from "react";
 
 import { describeLoadError, isRateLimited, type OFMessage } from "@/lib/relay";
 import { type FanId } from "@/lib/fanId";
+import type { RetryOpts } from "@/lib/sendStash";
 import { cn } from "@/lib/utils";
 import { useEffectiveTranslateMode, useTranslateTarget } from "@/hooks/useTranslateMode";
 import { useTranslations, type BubbleTranslation } from "@/hooks/useTranslations";
@@ -65,7 +66,7 @@ export interface MessageListProps {
   olderFailed?: boolean;
   headSettled?: boolean;
   onLoadOlder: () => void;
-  onRetry: (tempId: number) => void;
+  onRetry: (tempId: number, opts?: RetryOpts) => void;
   onDiscard?: (tempId: number) => void;
   onCancelScheduled?: (jobId: number) => void;
   onToggleLike?: (msg: OFMessage) => void;
@@ -108,7 +109,7 @@ export function MessageList(props: MessageListProps) {
   const handlersRef = useRef(props);
   useLayoutEffect(() => { handlersRef.current = props; });
   const stable = useMemo(() => ({
-    onRetry: (tempId: number) => handlersRef.current.onRetry(tempId),
+    onRetry: (tempId: number, opts?: RetryOpts) => handlersRef.current.onRetry(tempId, opts),
     onDiscard: (tempId: number) => handlersRef.current.onDiscard?.(tempId),
     onCancelScheduled: (jobId: number) => handlersRef.current.onCancelScheduled?.(jobId),
     onToggleLike: (m: OFMessage) => handlersRef.current.onToggleLike?.(m),

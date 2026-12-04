@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import base64
+from contextlib import asynccontextmanager
+from dataclasses import dataclass
 import hashlib
 import json
 import logging
@@ -28,6 +30,19 @@ COLLAPSE_MAX = 64
 _JSON_CHAR_MAX_BYTES = 6
 _DEFAULT_CONFIG = Path(__file__).resolve().parent / "secrets" / "apns.json"
 _APPLE_ID = re.compile(r"[A-Z0-9]{10}")
+_DEVICE_HOSTS = "|".join(map(re.escape, (PROD_HOST, SANDBOX_HOST)))
+_DEVICE_URL = re.compile(rf"(https://(?:{_DEVICE_HOSTS})/3/device/)[^\s?#/]+")
+
+
+def _redact_device_url(record: logging.LogRecord) -> bool:
+    msg = record.getMessage()
+    redacted = _DEVICE_URL.sub(r"\1[redacted]", msg)
+    if redacted != msg:
+        record.msg, record.args = redacted, ()
+    return True
+
+
+logging.getLogger("httpx").addFilter(_redact_device_url)
 
 
 class _Config(NamedTuple):
@@ -37,11 +52,17 @@ class _Config(NamedTuple):
     ident: tuple
 
 
+@dataclass
+class _Connection:
+    client: httpx.AsyncClient
+    ident: tuple
+    users: int = 0
+
+
 _lock = threading.Lock()
 _loaded: tuple[tuple, _Config | None] | None = None
 _jwt: tuple[tuple, float, str] | None = None
-_client: httpx.AsyncClient | None = None
-_client_ident: tuple | None = None
+_connection: _Connection | None = None
 _sandbox: dict[str, tuple] = {}
 _sandbox_ident: tuple | None = None
 
@@ -184,18 +205,25 @@ def _collapse_id(tag: str) -> bytes:
     return raw if len(raw) <= COLLAPSE_MAX else hashlib.sha1(raw).hexdigest().encode()
 
 
-async def _http(cfg: _Config) -> httpx.AsyncClient:
-    global _client, _client_ident
+@asynccontextmanager
+async def _http(cfg: _Config):
+    global _connection
     import httpx
-    c, old = _client, None
-    if c is not None and _client_ident != cfg.ident:
-        old, c = c, None
-    if c is None:
-        c = _client = httpx.AsyncClient(http2=True, timeout=10.0, limits=httpx.Limits(max_connections=4))
-        _client_ident = cfg.ident
-    if old is not None:
-        await old.aclose()
-    return c
+    old = None
+    if _connection is None or _connection.ident != cfg.ident:
+        old = _connection
+        _connection = _Connection(
+            httpx.AsyncClient(http2=True, timeout=10.0, limits=httpx.Limits(max_connections=4)), cfg.ident)
+    conn = _connection
+    conn.users += 1
+    try:
+        if old is not None and not old.users:
+            await old.client.aclose()
+        yield conn.client
+    finally:
+        conn.users -= 1
+        if conn is not _connection and not conn.users:
+            await conn.client.aclose()
 
 
 def _status(code: int, reason: str) -> int:
@@ -242,7 +270,7 @@ async def send(token: str, topic: str, payload: dict, urgency: str, client: http
     import push_native
     cfg = _config()
     if cfg is None:
-        return pd.Sent(None)
+        return pd.Sent(401, note="apns push is not configured on this relay")
     data = _fit(payload)
     if data is None:
         log.warning("APNs payload over %d bytes even with an empty body: not sent", PAYLOAD_MAX)
@@ -254,19 +282,19 @@ async def send(token: str, topic: str, payload: dict, urgency: str, client: http
                "content-type": "application/json"}
     sandbox = _sandbox.get(token) == cfg.ident
     try:
-        http = await _http(cfg)
-        if not push_native.fenced():
-            return pd.Sent(None)
-        r = await http.post(f"https://{SANDBOX_HOST if sandbox else PROD_HOST}/3/device/{token}",
-                            content=data, headers=headers)
-        reason = _reason(r)
-        if not sandbox and r.status_code == 400 and reason == "BadDeviceToken":
+        async with _http(cfg) as http:
             if not push_native.fenced():
                 return pd.Sent(None)
-            r = await http.post(f"https://{SANDBOX_HOST}/3/device/{token}", content=data, headers=headers)
+            r = await http.post(f"https://{SANDBOX_HOST if sandbox else PROD_HOST}/3/device/{token}",
+                                content=data, headers=headers)
             reason = _reason(r)
-            if 200 <= r.status_code < 300:
-                _sandbox[token] = cfg.ident
+            if not sandbox and r.status_code == 400 and reason == "BadDeviceToken":
+                if not push_native.fenced():
+                    return pd.Sent(None)
+                r = await http.post(f"https://{SANDBOX_HOST}/3/device/{token}", content=data, headers=headers)
+                reason = _reason(r)
+                if 200 <= r.status_code < 300:
+                    _sandbox[token] = cfg.ident
     except httpx.HTTPError:
         return pd.Sent(None)
     if r.status_code == 403 and reason == "ExpiredProviderToken":
@@ -277,7 +305,7 @@ async def send(token: str, topic: str, payload: dict, urgency: str, client: http
 
 
 async def aclose() -> None:
-    global _client, _client_ident
-    c, _client, _client_ident = _client, None, None
-    if c is not None:
-        await c.aclose()
+    global _connection
+    conn, _connection = _connection, None
+    if conn is not None and not conn.users:
+        await conn.client.aclose()

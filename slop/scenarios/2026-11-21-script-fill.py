@@ -118,10 +118,7 @@ async def _open(page, nickname: str, sequence: str, n_cards: int) -> None:
     await ui.pick_header_creator(page, nickname, timeout_ms=WAIT_MS)
     await page.get_by_role("tab", name="Sequence").click(timeout=WAIT_MS)
     side = page.locator('aside[aria-label="Sequences"]')
-    search = side.get_by_role("searchbox", name="Search sequences")
-    await search.or_(side.get_by_role("button", name="Search sequences")).first.wait_for(timeout=WAIT_MS)
-    if not await search.count():
-        await side.get_by_role("button", name="Search sequences").click(timeout=WAIT_MS)
+    search = await ui.open_search(side, "Search sequences", role="searchbox", timeout_ms=WAIT_MS)
     await search.fill(sequence)
     row = side.locator('li div[role="button"]').filter(
         has=page.locator("span.truncate", has_text=re.compile(f"^{re.escape(sequence)}$")))
@@ -259,10 +256,7 @@ async def _send(ctx, chat, aid: str, fan, row: dict) -> dict:
         await composer.wait_for(timeout=WAIT_MS)
         await chat.get_by_title("Insert saved template").first.click(timeout=30_000)
         pop = chat.get_by_role("dialog", name="Scripts")
-        search = pop.get_by_role("textbox", name=POPOVER_SEARCH)
-        await search.or_(pop.get_by_role("button", name=POPOVER_SEARCH)).first.wait_for(timeout=30_000)
-        if not await search.count():
-            await pop.get_by_role("button", name=POPOVER_SEARCH).click(timeout=30_000)
+        search = await ui.open_search(pop, POPOVER_SEARCH, role="textbox", timeout_ms=30_000)
         await search.fill(key)
         hit = pop.get_by_text(key).first
         await hit.wait_for(timeout=30_000)

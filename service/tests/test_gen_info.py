@@ -952,6 +952,25 @@ async def case_fansly_syncs_notes_never_nickname():
         assert fake.notes == [(fan, _EXPECTED_NOTE)], fake.notes
 
 
+async def case_unknown_platform_does_not_build_a_client():
+    from pathlib import Path
+    from tempfile import TemporaryDirectory
+    from unittest.mock import patch
+
+    import accounts
+
+    aid = "acc_gi_unknown"
+    _install_fake_llm()
+    with TemporaryDirectory() as registry, patch.object(accounts, "ACCOUNTS_DIR", Path(registry)):
+        accounts.save_meta(aid, {"platform": "future-platform"})
+        await _seed_account(aid)
+        await _seed_fan_with_msgs(aid, 8703, in_msgs=9)
+        with patch.object(ax, "_make_client", return_value=_FakeOF()) as make_client:
+            res = await gen_info.run(aid, _CLASSIC, run_id=0)
+        assert res["generated"] == 1, res
+        make_client.assert_not_called()
+
+
 _harness.run(
     case_gen_info_acceptance,
     case_of_nickname_resynced,
@@ -981,4 +1000,5 @@ _harness.run(
     case_lazy_gates_marked_force_only,
     case_spent_attempts_without_profile,
     case_fansly_syncs_notes_never_nickname,
+    case_unknown_platform_does_not_build_a_client,
 )

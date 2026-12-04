@@ -28,6 +28,10 @@ export function withInboxGroup(picks: InboxGroupPicks, scopeKey: string, group: 
   return picks[scopeKey] === group ? picks : { ...picks, [scopeKey]: group };
 }
 
+export function pickScopeKeys(scopeKey: string, accountIds: readonly string[]): readonly string[] {
+  return accountIds.length > 1 ? [scopeKey, ...accountIds] : [scopeKey];
+}
+
 export function withInboxGroups(picks: InboxGroupPicks, scopeKeys: readonly string[], group: number | null): InboxGroupPicks {
   return scopeKeys.reduce((cur, key) => withInboxGroup(cur, key, group), picks);
 }

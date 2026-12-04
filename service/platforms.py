@@ -45,6 +45,7 @@ class Platform:
     retry_unconfirmed_list_adds: bool = False
     mass_walk_flags_need_walk: bool = False
     manual_mass_fan_hold: bool = False
+    pushes_fan_nickname: bool = False
 
     @property
     def list_member_limit(self) -> int | None:
@@ -71,7 +72,8 @@ def unknown_reason(key: str) -> str:
     return f"{PLATFORM_UNKNOWN_PREFIX}{key}"
 
 
-ONLYFANS = Platform("onlyfans", "OF", "latest.json", None, frozenset(), login="remote_login_onlyfans")
+ONLYFANS = Platform("onlyfans", "OF", "latest.json", None, frozenset(), login="remote_login_onlyfans",
+                   pushes_fan_nickname=True)
 FANSLY = Platform("fansly", "Fansly", fansly_backend.SESSION_FILENAME, fansly_backend,
                   frozenset(Lack), login="remote_login_fansly", free_follow=True, bind_login_proxy=False,
                   list_page=fansly_backend.Shim.LIST_PAGE, confirms_empty_active_roster=True,

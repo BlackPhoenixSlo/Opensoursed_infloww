@@ -99,12 +99,36 @@ describe("leaveTarget", () => {
   ])("%s", (_l, raw, here, want) => {
     expect(leaveTarget(raw, here)).toBe(want);
   });
+
+  it.each([
+    ["https://app.target.example/", "https://app.target.example/messages", "https://target.example/"],
+    ["https://app.target.example/", "https://app.target.example:443/messages", "https://target.example/"],
+    ["https://app.target.example/", "https://new.target.example:443/login", null],
+    ["https://app.target.example/", "https://target.example/messages", null],
+    ["https://old.example/", "https://app.target.example/login", null],
+    ["https://app.target.example/", "https://new.target.example/login", null],
+    ["https://target.example/", "https://app.target.example/login", null],
+  ])("handles arrival from %s at %s", (loaded, here, want) => {
+    expect(leaveTarget("https://target.example/", here, loaded)).toBe(want);
+  });
+
+  it("allows the old page after leaving once and still accepts a different target", () => {
+    const old = "https://app.target.example/";
+    const to = "https://target.example/";
+    window.sessionStorage.setItem("native-shell:left-server", to);
+    try {
+      expect(leaveTarget(to, old + "messages", old)).toBeNull();
+      expect(leaveTarget("https://other.example/", old, old)).toBe("https://other.example/");
+    } finally {
+      window.sessionStorage.removeItem("native-shell:left-server");
+    }
+  });
 });
 
 describe("shellTopic", () => {
   it.each([
     ["marker last", "Mozilla/5.0 Mobile/15E148 InflowwwwApp/com.inflowwww.app", "com.inflowwww.app"],
-    ["marker mid-UA", "Mozilla/5.0 InflowwwwApp/com.example-x.App2 Safari/604.1", "com.example-x.App2"],
+    ["marker mid-UA", "Mozilla/5.0 InflowwwwApp/com.example.App2 Safari/604.1", "com.example.App2"],
     ["no marker", "Mozilla/5.0 Mobile/15E148", null],
     ["empty appId", "Mozilla/5.0 InflowwwwApp/", null],
     ["underscore in appId", "Mozilla/5.0 InflowwwwApp/com.inflowwww_app", null],

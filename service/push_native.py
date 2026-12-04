@@ -49,7 +49,11 @@ TOPICS = _parse_topics(os.environ.get("PUSH_NATIVE_TOPICS"))
 
 def _load(name: str) -> Transport | None:
     try:
-        return cast(Transport, importlib.import_module(f"push_{name}"))
+        mod = importlib.import_module(f"push_{name}")
+        if not all(callable(getattr(mod, method, None)) for method in ("enabled", "send")):
+            log.warning("push_%s lacks enabled() or send(): %s push is off", name, name)
+            return None
+        return cast(Transport, mod)
     except (Exception, SystemExit) as e:
         if isinstance(e, ModuleNotFoundError) and e.name == f"push_{name}":
             log.info("push_%s not installed: %s push is off", name, name)

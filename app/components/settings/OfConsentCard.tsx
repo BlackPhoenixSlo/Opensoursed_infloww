@@ -27,9 +27,8 @@ export function OfConsentCard({ accountId }: { accountId: string }) {
         Auto-accept OnlyFans consent
       </label>
       <p className="text-xs text-fg-dim">
-        Use this if OnlyFans rejects media sends with &quot;Consent not accepted&quot; under state
-        consent requirements, including North Carolina and Alabama.
-        If you aren&apos;t getting consent errors, this setting isn&apos;t needed—you can leave it on or off.
+        On by default. Without it OnlyFans can reject media sends with &quot;Consent not accepted&quot;
+        under state consent rules (e.g. North Carolina, Alabama).
       </p>
       <p className="text-xs text-fg-dim">
         Creator must have signed OF&apos;s consent form (onlyfans.com/my/consent-form). When on, we

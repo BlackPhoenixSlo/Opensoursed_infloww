@@ -1,9 +1,9 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-const relayGet = vi.hoisted(() => vi.fn(async (_path: string, _ctx?: { accountId?: string }): Promise<unknown> => ({})));
+const relayGet = vi.hoisted(() => vi.fn(async (_path: string, _ctx?: { accountId?: string }, _signal?: AbortSignal): Promise<unknown> => ({})));
 vi.mock("@/lib/relay", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/lib/relay")>()),
-  relay: { get: (path: string, ctx?: { accountId?: string }) => relayGet(path, ctx) },
+  relay: { get: (path: string, ctx?: { accountId?: string }, signal?: AbortSignal) => relayGet(path, ctx, signal) },
 }));
 
 import { Profiler } from "react";
@@ -12,7 +12,7 @@ import { act, cleanup, screen } from "@testing-library/react";
 import { findAccountRow } from "@/hooks/useAccountRow";
 import { canOrFallback } from "@/hooks/useCan";
 import {
-  cancelQueuedOnlineReads, ONLINE_DOT_FRESH_MS, onlineCountLabel, onlineSubscribersKey, useOnlineRosters, useOnlineSubscribers,
+  ONLINE_DOT_FRESH_MS, onlineCountLabel, onlineSubscribersKey, useOnlineRosters, useOnlineSubscribers,
 } from "@/hooks/useOnlineSubscribers";
 import { chatterAccountsQuery } from "@/lib/chatterAccounts";
 import { makeTestQueryClient, renderWithProviders } from "@/test-utils";
@@ -50,7 +50,7 @@ describe("OnlineDot", () => {
 
 describe("FanOnlineDot", () => {
   const seed = (client: ReturnType<typeof makeTestQueryClient>, accountId: string, ids: string[], updatedAt?: number) =>
-    client.setQueryData(onlineSubscribersKey(accountId), { ids: new Set(ids), fans: [], hasMore: false }, { updatedAt });
+    client.setQueryData(onlineSubscribersKey(accountId), { ids: new Set(ids), fans: [], hasMore: false, writtenAt: updatedAt ?? Date.now() });
 
   it("never reads the online list; each dot lights from its Creator's cached list, snowflake ids kept as text", async () => {
     const client = makeTestQueryClient();
@@ -135,8 +135,8 @@ describe("FanOnlineDot", () => {
   it("lights from a kept list only for what is left of its 5 minutes", async () => {
     vi.useFakeTimers();
     const client = makeTestQueryClient();
-    client.setQueryData(onlineSubscribersKey(A), { ids: new Set(["7"]), fans: [], hasMore: false, ageS: 290 });
-    client.setQueryData(onlineSubscribersKey(B), { ids: new Set(["7"]), fans: [], hasMore: false, ageS: 301 });
+    client.setQueryData(onlineSubscribersKey(A), { ids: new Set(["7"]), fans: [], hasMore: false, writtenAt: Date.now() - 290_000 });
+    client.setQueryData(onlineSubscribersKey(B), { ids: new Set(["7"]), fans: [], hasMore: false, writtenAt: Date.now() - 301_000 });
     renderWithProviders(
       <>
         <span data-testid="kept"><FanOnlineDot accountId={A} fanId={7} /></span>
@@ -166,15 +166,15 @@ describe("useOnlineSubscribers", () => {
   }
 
   it.each([
-    [{ ids: ["1", "2"], capped: false }, "2"],
-    [{ ids: ["1", "2", "3"], capped: true }, "3+"],
-    [{}, "0"],
+    [{ ids: ["1", "2"], capped: false, age_s: 0 }, "2"],
+    [{ ids: ["1", "2", "3"], capped: true, age_s: 0 }, "3+"],
+    [{ age_s: 0 }, "0"],
     [{ ids: ["1", "2"], partial: true, stale: true, age_s: 30, retry_after_s: 2 }, "2+"],
   ])("reads %j as %s", async (resp, label) => {
     relayGet.mockImplementation(async () => resp);
     renderWithProviders(<Count accountId={A} />);
     expect(await screen.findByText(label)).toBeInTheDocument();
-    expect(relayGet).toHaveBeenCalledWith(ONLINE_IDS, { accountId: A, priority: "background" });
+    expect(relayGet).toHaveBeenCalledWith(ONLINE_IDS, { accountId: A, priority: "background" }, expect.any(AbortSignal));
   });
 
   it.each([
@@ -191,8 +191,15 @@ describe("useOnlineSubscribers", () => {
     expect(canOrFallback(row, "onlyfans", "online_subscribers")).toBe(expected);
   });
 
+  it("reports unavailable when a completed reply omits its age", async () => {
+    relayGet.mockResolvedValue({ ids: ["7"] });
+    const { queryClient } = renderWithProviders(<Count accountId={A} />);
+    await vi.waitFor(() => expect(queryClient.getQueryState(onlineSubscribersKey(A))?.status).toBe("error"));
+    expect(screen.getByText("…")).toBeInTheDocument();
+  });
+
   it("hides the previous count after a failed refresh", async () => {
-    relayGet.mockResolvedValue({ ids: ["1"] });
+    relayGet.mockResolvedValue({ ids: ["1"], age_s: 0 });
     const { queryClient } = renderWithProviders(<Count accountId={A} />);
     expect(await screen.findByText("1")).toBeInTheDocument();
     relayGet.mockRejectedValue(new Error("HTTP 502"));
@@ -202,7 +209,7 @@ describe("useOnlineSubscribers", () => {
 
   it("marks the roster unknown on pending and retries at the assigned slot", async () => {
     vi.useFakeTimers();
-    relayGet.mockImplementation(async () => ({ ids: ["1", "2"], capped: false }));
+    relayGet.mockImplementation(async () => ({ ids: ["1", "2"], capped: false, age_s: 0 }));
     const { queryClient } = renderWithProviders(<Count accountId={A} />);
     await act(() => vi.advanceTimersByTimeAsync(1));
     expect(screen.getByText("2")).toBeInTheDocument();
@@ -212,7 +219,7 @@ describe("useOnlineSubscribers", () => {
     expect(queryClient.getQueryState(onlineSubscribersKey(A))?.status).toBe("success");
     expect(screen.getByText("…")).toBeInTheDocument();
     expect(relayGet.mock.calls.filter(([p]) => p === ONLINE_IDS)).toHaveLength(2);
-    relayGet.mockImplementation(async () => ({ ids: ["3"] }));
+    relayGet.mockImplementation(async () => ({ ids: ["3"], age_s: 0 }));
     await act(() => vi.advanceTimersByTimeAsync(6998));
     expect(relayGet.mock.calls.filter(([p]) => p === ONLINE_IDS)).toHaveLength(2);
     await act(() => vi.advanceTimersByTimeAsync(3));
@@ -221,7 +228,7 @@ describe("useOnlineSubscribers", () => {
 
   it("reads once with no fixed polling unless the caller asks for a rate", async () => {
     vi.useFakeTimers();
-    relayGet.mockImplementation(async () => ({ ids: ["1"], capped: false }));
+    relayGet.mockImplementation(async () => ({ ids: ["1"], capped: false, age_s: 0 }));
     renderWithProviders(<Count accountId={A} />);
     await act(() => vi.advanceTimersByTimeAsync(10 * 60_000));
     expect(relayGet.mock.calls.filter(([p]) => p === ONLINE_IDS)).toHaveLength(1);
@@ -245,18 +252,20 @@ describe("useOnlineRosters", () => {
       peak = Math.max(peak, inFlight);
       return new Promise((resolve) => held.set(ctx!.accountId!, () => {
         inFlight--;
-        resolve({ ids: ["1"], fans: [{ id: "1", name: `fan of ${ctx!.accountId}` }], capped: false });
+        resolve({ ids: ["1"], fans: [{ id: "1", name: `fan of ${ctx!.accountId}` }], capped: false, age_s: 0 });
       }));
     });
-    const { queryClient, unmount } = renderWithProviders(<Rosters ids={IDS} />);
+    const { rerender } = renderWithProviders(
+      <><FanOnlineDot accountId={IDS[5]} fanId={1} /><Rosters ids={IDS} /></>,
+    );
     await vi.waitFor(() => expect(held.size).toBe(4));
     act(() => held.get(IDS[0])!());
     expect(await screen.findByText(`${IDS[0]}:fan of ${IDS[0]}`)).toBeInTheDocument();
     await vi.waitFor(() => expect(held.size).toBe(5));
     expect(peak).toBe(4);
 
-    unmount();
-    cancelQueuedOnlineReads(queryClient);
+    rerender(<><FanOnlineDot accountId={IDS[5]} fanId={1} /></>);
+    await vi.waitFor(() => expect(relayGet.mock.calls.find(([, ctx]) => ctx?.accountId === IDS[4])?.[2]?.aborted).toBe(true));
     for (const aid of IDS.slice(1, 5)) await act(async () => held.get(aid)!());
     await act(() => new Promise((r) => setTimeout(r, 20)));
     expect(held.size).toBe(5);

@@ -3263,6 +3263,7 @@ class SendMessageBody(BaseModel):
     rf_guest: list[int] = Field(default_factory=list, description="Release-form guest ids (sent as `rfGuest`).")
     rf_partner: list[int] = Field(default_factory=list, description="Release-form link / document ids (sent as `rfPartner`).")
     saved_reply_id: Annotated[int | None, BeforeValidator(positive_reply_id)] = Field(None, description="The Script this send rode; stored as its Script link, never sent to OF.")
+    accept_consent: bool = Field(False, description="Send this one media message with isConsentAccepted; the Creator's switch is untouched.")
 
 
 # Re-sale guard: charging twice for one file is a refund + chargeback, which kills OF accounts (8 paid messages re-charged $456 for owned content). Rules live in ownership.resale_verdict.
@@ -3360,7 +3361,7 @@ async def send_message(
         if not isinstance(_proxy(_get_client), SendsMixin):
             return _proxy(lambda: _get_client().send_message(chat_id, **fields))
         prepared_chat_id, path, payload, retry_plan = _proxy(
-            lambda: _get_client().prepare_message(chat_id, **fields))
+            lambda: _get_client().prepare_message(chat_id, **fields, accept_consent=body.accept_consent))
         return _proxy(lambda: _get_client().post_message(prepared_chat_id, path, payload, retry_plan),
                       send=retry_plan is None, started=started)
 
@@ -3372,7 +3373,7 @@ async def send_message(
             result, replay = await asyncio.to_thread(
                 send_ops.dispatch, platform, account_id,
                 send_ops.op_id(platform, account_id, "composer", str(chat_id), anchor),
-                "composer", str(chat_id), send_ops.digest(body.model_dump(exclude={"saved_reply_id"})), send)
+                "composer", str(chat_id), send_ops.digest(body.model_dump(exclude={"saved_reply_id", "accept_consent"})), send)
             if replay:
                 return send_ops.manual_json(result, explicit_reconciliation=True)
         else:
@@ -3861,7 +3862,12 @@ async def of_subscribers_online_ids():
         with of_pacing.read_budget(online_ids.READ_BUDGET_S):
             return _proxy(lambda: _get_client().iter_online_subscribers(max_fans=online_ids.CAP + 1))
 
-    return await online_ids.read(aid, lambda: asyncio.to_thread(_rows))
+    roster = await online_ids.read(aid, lambda: asyncio.to_thread(_rows))
+    keep = await split_inbox.chatter_inbox_filter(aid)
+    if keep is None:
+        return roster
+    return {**roster, "ids": [fid for fid in roster["ids"] if keep(fid)],
+            "fans": [fan for fan in roster["fans"] if keep(fan["id"])]}
 
 
 @app.get("/api/of/v2/subscribers")

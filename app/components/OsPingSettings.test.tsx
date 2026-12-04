@@ -118,6 +118,15 @@ describe("OsPingSettings in the Native shell (no service worker, no Notification
     expect(sw).not.toHaveBeenCalled();
   });
 
+  it("Android Test confirms registration and offers a separate test push", async () => {
+    stubShell("granted", "android");
+    await tapTest();
+    expect(await screen.findByText("✓ Push registered. Send a test push to verify delivery.")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Send push in 8 s, lock your phone" })).toBeInTheDocument();
+    expect(calls.filter((c) => c.method === "PUT")).toHaveLength(1);
+    expect(calls.filter((c) => c.method === "POST")).toHaveLength(0);
+  });
+
   it("Send POSTs /push/test with the native id; a status null answer shows its reason", async () => {
     stubShell("granted");
     routes["POST /push/test"] = json({ status: null, reason: "subscription gone" });
@@ -145,6 +154,24 @@ describe("OsPingSettings in the Native shell (no service worker, no Notification
     expect(calls.filter((c) => c.method === "PUT")).toHaveLength(0);
   });
 
+  it.each([
+    json({ key: null, native: { apns: true, fcm: false }, reason: "web push off" }),
+    json({ detail: { reason: "push is off" } }, 503),
+  ])("Android Test rechecks availability after an earlier relay refusal", async (offKey) => {
+    stubShell("granted", "android");
+    routes["GET /push/key"] = offKey;
+    render(<OsPingSettings settings={on} update={vi.fn()} />);
+    await act(async () => { await primePush(); });
+    await primePush();
+    expect(calls.filter((c) => c.path === "/push/key")).toHaveLength(1);
+    routes["GET /push/key"] = json({ key: null, native: { fcm: true }, reason: "web push off" });
+    await userEvent.click(screen.getByRole("button", { name: "Test" }));
+    expect(await screen.findByText(/Push registered/)).toBeInTheDocument();
+    expect(calls.map((c) => `${c.method} ${c.path}`)).toEqual([
+      "GET /push/key", "GET /push/key", "PUT /push/native",
+    ]);
+  });
+
   it("permission denied on Android: points at Android Settings, not iOS", async () => {
     stubShell("denied", "android");
     await tapTest();
@@ -169,6 +196,26 @@ describe("OsPingSettings in the Native shell (no service worker, no Notification
     await act(async () => { answer(); await prime; });
     expect(await screen.findByText("✗ Push is not available in this app: apns push is not configured on this relay.")).toBeInTheDocument();
     expect(screen.queryByText(/still starting/)).toBeNull();
+  });
+
+  it("turning alerts off during native priming cancels Test registration", async () => {
+    const fp = stubShell("granted", "android");
+    let finish!: () => void;
+    fp.checkPermissions.mockImplementationOnce(async () => {
+      await new Promise<void>((resolve) => { finish = resolve; });
+      return { receive: "granted" };
+    });
+    const update = vi.fn();
+    const { rerender } = render(<OsPingSettings settings={on} update={update} />);
+    await userEvent.click(screen.getByRole("button", { name: "Test" }));
+    await vi.waitFor(() => expect(finish).toBeTypeOf("function"));
+    await userEvent.click(screen.getByRole("checkbox"));
+    expect(update).toHaveBeenCalledWith({ osPing: false });
+    rerender(<OsPingSettings settings={pushOff} update={update} />);
+    await act(async () => { finish(); });
+    expect(await screen.findByText(NATIVE_WANT_MSG)).toBeInTheDocument();
+    expect(fp.requestPermissions).not.toHaveBeenCalled();
+    expect(calls.filter((c) => c.method === "PUT")).toHaveLength(0);
   });
 
   it("native registration fails with permission granted: no browser Notification fallback", async () => {

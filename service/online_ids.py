@@ -5,14 +5,17 @@ import hashlib
 import logging
 import math
 import time
+from threading import Event
 from typing import Any, Awaitable, Callable
 
+import of_call_counter
 import of_pacing
 import platforms
 import relay_cache
 import relay_coalesce
 import relay_host
 import transaction_ingest
+from of_client import OFClient
 
 log = logging.getLogger("of-relay.online_ids")
 
@@ -24,13 +27,13 @@ STARTUP_SPREAD_S = 120
 READ_BUDGET_S = 3.0
 MAX_AGE_S = 1200.0
 REFRESH_RETRY_S = 2
+COOLING_RETRY_S = 30
 WARM_S = 900
 WARM_TICK_S = 30.0
 WARM_PAGE = 20
 
 _t0 = time.monotonic()
 relay_cache.retain(NS, expired_for=MAX_AGE_S, failures_for=FAIL_HOLD_S)
-_refreshing: dict[str, asyncio.Task] = {}
 _warmed_period: dict[str, int] = {}
 
 
@@ -52,30 +55,44 @@ def shape(rows: list[dict] | None, *, partial: bool = False) -> dict[str, Any]:
     return out
 
 
-def store(aid: str, rows: list[dict] | None, *, partial: bool = False) -> None:
-    now = time.monotonic()
-    relay_cache.put(NS, aid, (), shape(rows, partial=partial), now if partial else now + TTL_S)
+def write_fence(aid: str):
+    return relay_cache.write_fence(NS, aid, ())
 
 
-def _aged(aid: str) -> tuple[dict[str, Any], float] | None:
-    last = relay_cache.peek_with_expiry(NS, aid, ())
-    if last is None:
-        return None
-    value, expires_at = last
-    return value, time.monotonic() - expires_at + (0.0 if value.get("partial") else TTL_S)
+def store(aid: str, rows: list[dict] | None, *, has_more: bool, fence: int | None = None) -> bool:
+    value = {**shape(rows, partial=has_more), "written_at": time.monotonic()}
+    return relay_cache.put(NS, aid, (), value, ttl_seconds=TTL_S, fence=fence, provisional=has_more)
+
+
+def store_nudge_scan(aid: str, rows: list[dict] | None, *, limit: int, fence: int) -> bool:
+    return store(aid, rows, has_more=limit <= CAP and len(rows or ()) >= limit, fence=fence)
+
+
+def _age(value: dict[str, Any]) -> float:
+    return time.monotonic() - value["written_at"]
+
+
+def _with_age(value: dict[str, Any]) -> dict[str, Any]:
+    out = dict(value, age_s=_age(value))
+    del out["written_at"]
+    return out
+
+
+def _aged(aid: str) -> dict[str, Any] | None:
+    last = relay_cache.peek(NS, aid, ())
+    return None if last is None else _with_age(last)
 
 
 def written_age(aid: str) -> float | None:
-    last = _aged(aid)
-    return None if last is None else last[1]
+    value = relay_cache.peek(NS, aid, ())
+    return None if value is None else _age(value)
 
 
 def _kept(aid: str, retry_after: float | None = None) -> dict[str, Any]:
     last = _aged(aid)
-    if last is not None and last[1] < MAX_AGE_S:
-        value, age = last
-        return {**value, "stale": True, "age_s": age,
-                "retry_after_s": math.ceil(min(TTL_S, MAX_AGE_S - age))}
+    if last is not None and last["age_s"] < MAX_AGE_S:
+        return {**last, "stale": True,
+                "retry_after_s": math.ceil(min(TTL_S, MAX_AGE_S - last["age_s"]))}
     pending = {"ids": [], "fans": [], "capped": False, "pending": True}
     if retry_after is not None:
         pending["retry_after_s"] = math.ceil(retry_after)
@@ -84,30 +101,14 @@ def _kept(aid: str, retry_after: float | None = None) -> dict[str, Any]:
 
 def _fetcher(aid: str, fetch_rows: Callable[[], Awaitable[list[dict]]]) -> Callable[[], Awaitable[dict[str, Any]]]:
     async def _fetch() -> dict[str, Any]:
-        return shape(await relay_coalesce.coalesce((NS, aid), fetch_rows))
+        rows = await relay_coalesce.coalesce((NS, aid), fetch_rows)
+        return {**shape(rows), "written_at": time.monotonic()}
     return _fetch
-
-
-def _refresh(aid: str, fetch_rows: Callable[[], Awaitable[list[dict]]]) -> None:
-    task = _refreshing.get(aid)
-    if task is not None and not task.done():
-        return
-
-    async def _run() -> None:
-        try:
-            await relay_cache.get_or_fetch(NS, aid, (), ttl_seconds=TTL_S, fetcher=_fetcher(aid, fetch_rows))
-        except Exception as e:  # noqa: BLE001 — the kept list stays; the failure hold paces the next try
-            log.info("online_ids_failed account=%s hold_s=%.0f err=%s", aid, FAIL_HOLD_S, type(e).__name__)
-        finally:
-            if _refreshing.get(aid) is asyncio.current_task():
-                _refreshing.pop(aid, None)
-
-    _refreshing[aid] = asyncio.create_task(_run(), name=f"online-ids-refresh-{aid}")
 
 
 async def read(aid: str, fetch_rows: Callable[[], Awaitable[list[dict]]]) -> dict[str, Any]:
     if (hit := relay_cache.peek_fresh(NS, aid, ())) is not None:
-        return hit
+        return _with_age(hit)
     now = time.monotonic()
     if (startup_wait := _t0 + _startup_slot(aid) - now) > 0:
         return _kept(aid, startup_wait)
@@ -115,29 +116,39 @@ async def read(aid: str, fetch_rows: Callable[[], Awaitable[list[dict]]]) -> dic
     if failed_at is not None and (failure_wait := failed_at + FAIL_HOLD_S - now) > 0:
         return _kept(aid, failure_wait)
     if of_pacing.cooling(aid):
-        return _kept(aid)
+        return _kept(aid, COOLING_RETRY_S)
 
-    last = _aged(aid)
-    if last is not None and last[1] < MAX_AGE_S:
-        _refresh(aid, fetch_rows)
-        value, age = last
-        return {**value, "stale": True, "age_s": age, "refreshing": True, "retry_after_s": REFRESH_RETRY_S}
-
+    age = written_age(aid)
+    kept = age is not None and age < MAX_AGE_S
     try:
-        out = await relay_cache.get_or_fetch(NS, aid, (), ttl_seconds=TTL_S, fetcher=_fetcher(aid, fetch_rows))
+        out = await relay_cache.get_or_fetch(
+            NS, aid, (), ttl_seconds=TTL_S, fetcher=_fetcher(aid, fetch_rows),
+            stale_while_revalidate=MAX_AGE_S if kept else 0.0,
+        )
     except Exception as e:
         log.info("online_ids_failed account=%s hold_s=%.0f err=%s", aid, FAIL_HOLD_S, type(e).__name__)
-        kept = _kept(aid, FAIL_HOLD_S)
-        if not kept.get("pending"):
-            return kept
+        fallback = _kept(aid, FAIL_HOLD_S)
+        if not fallback.get("pending"):
+            return fallback
         raise
-    return out
+    reply = _with_age(out)
+    if kept:
+        return {**reply, "stale": True, "refreshing": True, "retry_after_s": REFRESH_RETRY_S}
+    return reply
 
 
-def _warm_page(aid: str) -> list[dict]:
-    client = relay_host.load_client(aid)
-    with relay_host.priority_lane_background(aid):
-        return client.iter_online_subscribers(max_fans=WARM_PAGE, page_size=WARM_PAGE)
+def _warm_page(aid: str, client: OFClient, stop: Event) -> tuple[list[dict], bool]:
+    def attempt():
+        if stop.is_set():
+            raise of_pacing.ReadPacingExpired()
+        with relay_host.priority_lane_background(aid):
+            if stop.is_set():
+                raise of_pacing.ReadPacingExpired()
+            return client.subscribers(limit=WARM_PAGE, offset=0, online=True)
+
+    with of_pacing.read_budget(READ_BUDGET_S), of_call_counter.caller("walk:online_warm"):
+        page = of_pacing.absorb_429(aid, attempt, prio=of_pacing.BACKGROUND)
+    return page["list"], bool(page.get("hasMore"))
 
 
 async def warm_one(aid: str) -> str:
@@ -150,28 +161,36 @@ async def warm_one(aid: str) -> str:
     failed_at = relay_cache.last_failure_at(NS, aid, ())
     if failed_at is not None and time.monotonic() - failed_at < FAIL_HOLD_S:
         return "held"
-    started = time.monotonic()
-    try:
-        rows = await of_pacing.walk(aid, "online_warm", lambda: asyncio.to_thread(_warm_page, aid))
-    except Exception as e:  # noqa: BLE001 — the next period tries again
-        log.info("online_ids_warm_failed account=%s err=%s", aid, type(e).__name__)
-        return "failed"
-    if (age := written_age(aid)) is not None and age < time.monotonic() - started:
-        return "overtaken"
-    store(aid, rows, partial=len(rows or ()) >= WARM_PAGE)
-    return "warmed"
+    stop = Event()
+    client = None
+    with write_fence(aid) as fence:
+        try:
+            client = await asyncio.to_thread(relay_host.load_client, aid)
+            rows, has_more = await asyncio.to_thread(_warm_page, aid, client, stop)
+            written = store(aid, rows, has_more=has_more, fence=fence)
+        except Exception as e:  # noqa: BLE001 — the next period tries again
+            await relay_host.flag_dead_session(aid, e, "online_warm", client)
+            log.info("online_ids_warm_failed account=%s err=%s", aid, type(e).__name__)
+            return "failed"
+        finally:
+            stop.set()
+    return "warmed" if written else "overtaken"
 
 
 async def warm_tick() -> None:
-    now = time.monotonic()
-    for aid in await transaction_ingest.live_account_ids():
-        period = math.floor((now - _t0 - _slot(aid, WARM_S)) / WARM_S)
-        if period < 0 or _warmed_period.get(aid, -1) >= period:
-            continue
-        _warmed_period[aid] = period
-        try:
-            result = await warm_one(aid)
-        except Exception:  # noqa: BLE001 — one Creator never stops the others
-            log.warning("online_ids_warm_failed account=%s", aid, exc_info=True)
-            continue
-        log.info("online_ids_warm account=%s result=%s", aid, result)
+    try:
+        async with asyncio.timeout(WARM_TICK_S):
+            now = time.monotonic()
+            for aid in await transaction_ingest.live_account_ids():
+                period = math.floor((now - _t0 - _slot(aid, WARM_S)) / WARM_S)
+                if period < 0 or _warmed_period.get(aid, -1) >= period:
+                    continue
+                _warmed_period[aid] = period
+                try:
+                    result = await warm_one(aid)
+                except Exception:  # noqa: BLE001 — one Creator never stops the others
+                    log.warning("online_ids_warm_failed account=%s", aid, exc_info=True)
+                    continue
+                log.info("online_ids_warm account=%s result=%s", aid, result)
+    except TimeoutError:
+        log.info("online_ids_warm_tick_timed_out budget_s=%.0f", WARM_TICK_S)

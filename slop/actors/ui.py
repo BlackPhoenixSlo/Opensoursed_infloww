@@ -261,6 +261,15 @@ async def owner_browser(ctx, viewport=(1600, 1000), through=(), send=False, scal
             await browser.close()
 
 
+async def open_search(panel, name: str, *, role: str, timeout_ms: int):
+    search = panel.get_by_role(role, name=name)
+    button = panel.get_by_role("button", name=name)
+    await search.or_(button).first.wait_for(timeout=timeout_ms)
+    if not await search.count():
+        await button.click(timeout=timeout_ms)
+    return search
+
+
 async def close_popup(opener, pop) -> None:
     held = opener.slop["held_of_reads"]
 

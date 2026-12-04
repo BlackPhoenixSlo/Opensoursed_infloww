@@ -28,14 +28,57 @@ fi
 mkdir -p "$ROOT/.scratch"
 exec 9>"$ROOT/.scratch/demo-shots$SLOT.lock"
 if ! "$PY" -c 'import fcntl; fcntl.flock(9, fcntl.LOCK_EX | fcntl.LOCK_NB)' 2>/dev/null; then
-  echo "demo-shots: another stack is running in this checkout" >&2
+  echo "demo-shots: another stack is running in this checkout for slot ${SLOT:-default}" >&2
   exit 3
 fi
 
 TMP=""
-NEXT_ENV_ABSENT=0
 PIDS=()
 PROBE=""
+CONFIG="$ROOT/.scratch/demo-shots.config"
+JOINED=0
+config_lock() { exec 8>"$CONFIG.lock"; "$PY" -c 'import fcntl; fcntl.flock(8, fcntl.LOCK_EX)'; }
+config_reap() {
+  local h
+  for h in "$CONFIG/holders"/*; do
+    [ -e "$h" ] || continue
+    if ! kill -0 "$(cat "$h")" 2>/dev/null; then rm -f "$h"; fi
+  done
+}
+config_restore() {
+  local f
+  for f in tsconfig.json next-env.d.ts; do
+    if [ -f "$CONFIG/$f.orig" ] && ! cmp -s "$CONFIG/$f.orig" "$ROOT/app/$f"; then
+      cp "$CONFIG/$f.orig" "$ROOT/app/$f"
+      echo "demo-shots: restored app/$f (next dev had rewritten it)" >&2
+    fi
+  done
+  if [ -f "$CONFIG/next-env.absent" ]; then rm -f "$ROOT/app/next-env.d.ts"; fi
+}
+config_join() {
+  config_lock
+  mkdir -p "$CONFIG/holders"
+  config_reap
+  if ! compgen -G "$CONFIG/holders/*" >/dev/null; then
+    config_restore
+    rm -f "$CONFIG"/*.orig "$CONFIG/next-env.absent"
+    cp "$ROOT/app/tsconfig.json" "$CONFIG/tsconfig.json.orig"
+    if [ -f "$ROOT/app/next-env.d.ts" ]; then cp "$ROOT/app/next-env.d.ts" "$CONFIG/next-env.d.ts.orig"; else : >"$CONFIG/next-env.absent"; fi
+  fi
+  echo $$ >"$CONFIG/holders/slot$SLOT"
+  JOINED=1
+  exec 8>&-
+}
+config_leave() {
+  config_lock
+  rm -f "$CONFIG/holders/slot$SLOT"
+  config_reap
+  if ! compgen -G "$CONFIG/holders/*" >/dev/null; then
+    config_restore
+    rm -rf "$CONFIG"
+  fi
+  exec 8>&-
+}
 cleanup() {
   local code=$?
   trap - EXIT INT TERM
@@ -51,16 +94,7 @@ cleanup() {
   if [ "$alive" != 0 ]; then
     for pid in "${PIDS[@]+"${PIDS[@]}"}"; do kill -KILL -- "-$pid" 2>/dev/null || true; done
   fi
-  local f
-  for f in tsconfig.json next-env.d.ts; do
-    if [ -n "$TMP" ] && [ -f "$TMP/$f.orig" ] && ! cmp -s "$TMP/$f.orig" "$ROOT/app/$f"; then
-      cp "$TMP/$f.orig" "$ROOT/app/$f"
-      echo "demo-shots: restored app/$f (next dev had rewritten it)" >&2
-    fi
-  done
-  if [ "$NEXT_ENV_ABSENT" = 1 ] && [ -f "$ROOT/app/next-env.d.ts" ]; then
-    rm -f "$ROOT/app/next-env.d.ts"
-  fi
+  if [ "$JOINED" = 1 ]; then config_leave; fi
   if [ "$alive" != 0 ]; then
     echo "demo-shots: child groups did not exit after TERM, retaining $TMP" >&2
     if [ "$code" = 0 ]; then code=1; fi
@@ -75,8 +109,7 @@ trap 'exit 143' TERM
 
 TMP="$(mktemp -d "${TMPDIR:-/tmp}/demo-shots.XXXXXX")"
 echo "demo-shots: temp $TMP"
-cp "$ROOT/app/tsconfig.json" "$TMP/tsconfig.json.orig"
-if [ -f "$ROOT/app/next-env.d.ts" ]; then cp "$ROOT/app/next-env.d.ts" "$TMP/next-env.d.ts.orig"; else NEXT_ENV_ABSENT=1; fi
+config_join
 
 read -r RELAY_PORT APP_PORT CLOSED_PORT < <("$PY" -c '
 import socket

@@ -496,14 +496,15 @@ async def sync_watches(now: datetime | None = None) -> None:
                 continue
             current = (LeakWatch.watch_id == w.watch_id, LeakWatch.updated_at == w.updated_at)
             async with watch_lock(w.watch_id):
-                async with get_session() as s:
-                    if await s.scalar(select(LeakWatch.id).where(*current)) is None:
-                        continue
                 body = watch_body(w.account_id, bit, platform=w.platform, username=w.username, verified=w.verified,
                                   display_name=w.display_name, aliases_json=w.aliases_json,
                                   instagram=w.instagram, x=w.x)
                 if not deployment_on():
                     return
+                async with get_session() as s:
+                    result = await s.execute(update(LeakWatch).where(*current).values(synced_paused=None))
+                    if not result.rowcount:
+                        continue
                 enrolling += w.synced_at is None
                 try:
                     r = await call(agency, key, "PUT", f"/v1/watches/{w.watch_id}", json=body)
@@ -937,7 +938,7 @@ async def save_watch(agency: str, key: str, account_id: str, ident: dict[str, An
 
 async def _is_deactivated(platform: str, account_id: str) -> bool | None:
     if not cells():
-        return account_id in await account_health.unscannable_ids()
+        return await account_health.is_unscannable(account_id)
     try:
         off, unknown = await leak_cells.deactivated({(platform, account_id)})
     except leak_cells.CellDown:

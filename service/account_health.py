@@ -137,22 +137,24 @@ async def is_deactivated(account_id: str) -> bool:
     return await deactivated_since(account_id) is not None
 
 
+_health_ids = select(AccountHealth.account_id)
+_deactivated = AccountHealth.deactivated_at.isnot(None)
+_unscannable_ids = _health_ids.where(_deactivated | AccountHealth.session_dead_at.isnot(None))
+
+
 async def deactivated_ids() -> set[str]:
     async with get_session() as s:
-        rows = (await s.execute(
-            select(AccountHealth.account_id)
-            .where(AccountHealth.deactivated_at.isnot(None))
-        )).all()
-    return {r[0] for r in rows}
+        return set(await s.scalars(_health_ids.where(_deactivated)))
 
 
 async def unscannable_ids() -> set[str]:
     async with get_session() as s:
-        rows = (await s.execute(
-            select(AccountHealth.account_id)
-            .where(AccountHealth.deactivated_at.isnot(None) | AccountHealth.session_dead_at.isnot(None))
-        )).all()
-    return {r[0] for r in rows}
+        return set(await s.scalars(_unscannable_ids))
+
+
+async def is_unscannable(account_id: str) -> bool:
+    async with get_session() as s:
+        return await s.scalar(_unscannable_ids.where(AccountHealth.account_id == account_id)) is not None
 
 
 async def deactivate(account_id: str) -> bool:

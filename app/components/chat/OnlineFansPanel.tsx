@@ -1,20 +1,20 @@
 "use client";
 
 
-import { useEffect, useMemo } from "react";
-import { useQueryClient } from "@tanstack/react-query";
+import { useMemo } from "react";
 import { Loader2, MessageCircle, RefreshCw } from "lucide-react";
 
 import { useAccountLabelMap } from "@/components/NotificationBell";
 import { useActiveAccounts } from "@/hooks/useAccounts";
 import { useFanSpend } from "@/hooks/useFanSpend";
-import { cancelQueuedOnlineReads, useOnlineRosters, type OnlineFan } from "@/hooks/useOnlineSubscribers";
+import { onlineDotFreshUntil, useOnlineRosters, useWakeAt, type OnlineFan } from "@/hooks/useOnlineSubscribers";
 import { fanIdFromParam, type FanId } from "@/lib/fanId";
 import { fmtPrice } from "@/lib/format";
 import { proxyImage } from "@/lib/mediaUrl";
 import type { OFChatItem } from "@/lib/relay";
 import { cn } from "@/lib/utils";
 import { OnlineDot } from "./OnlineDot";
+import { onlineFansPanelStatus } from "./onlineFansPanelStatus";
 import type { FanTab } from "./useFanTabs";
 
 interface PanelRow {
@@ -22,6 +22,7 @@ interface PanelRow {
   fan: OnlineFan;
   fanId: FanId;
   name: string;
+  onlineUntil: number;
 }
 
 export function OnlineFansPanel({ accountIds, showCreator, onOpenFan, onMessageAll, className }: {
@@ -31,31 +32,25 @@ export function OnlineFansPanel({ accountIds, showCreator, onOpenFan, onMessageA
   onMessageAll?: () => void;
   className?: string;
 }) {
-  const qc = useQueryClient();
-  const rosters = useOnlineRosters(accountIds);
-  useEffect(() => () => cancelQueuedOnlineReads(qc), [qc]);
+  const now = Date.now();
+  const rosters = useOnlineRosters(accountIds, now);
   const labels = useAccountLabelMap(useActiveAccounts());
 
-  const rows = useMemo<PanelRow[]>(() => rosters.flatMap(({ accountId, roster }) => (roster?.fans ?? []).map((fan) => ({
+  const rows = useMemo<PanelRow[]>(() => rosters.flatMap(({ accountId, roster }) => roster?.fans.map((fan) => ({
     accountId,
+    onlineUntil: onlineDotFreshUntil(roster.writtenAt),
     fan,
     fanId: fanIdFromParam(fan.id) ?? fan.id,
     name: fan.name || fan.username || `fan ${fan.id}`,
-  }))), [rosters]);
+  })) ?? []), [rosters]);
   const spendRows = useMemo(
     () => rows.map((r): OFChatItem => ({ withUser: { id: r.fanId }, __accountId: r.accountId, hasUnread: false })),
     [rows],
   );
   const { spend, loaded: spendLoaded } = useFanSpend(spendRows);
 
-  const fetching = rosters.some((r) => r.isFetching || r.roster?.refreshing);
-  const known = rosters.flatMap((r) => (r.roster ? [r.roster] : []));
-  const count = known.reduce((n, r) => n + r.ids.size, 0);
-  const more = known.some((r) => r.hasMore);
-  const oldest = Math.max(-1, ...known.map((r) => r.ageS ?? -1));
-  const updated = oldest < 0 ? null : oldest < 60 ? "updated just now" : `updated ${Math.floor(oldest / 60)} min ago`;
-  const waiting = rosters.some((r) => !r.roster && !r.isError) || (rows.length === 0 && known.some((r) => r.partial || r.refreshing));
-  const unavailable = rosters.length > 0 && rosters.every((r) => r.isError);
+  const { fetching, loading, message, updated, countLabel, nextChangeAt } = onlineFansPanelStatus(rosters, rows.length, now);
+  useWakeAt(nextChangeAt);
   const refresh = () => { for (const r of rosters) void r.refetch(); };
 
   return (
@@ -66,7 +61,7 @@ export function OnlineFansPanel({ accountIds, showCreator, onOpenFan, onMessageA
     >
       <div className="flex items-center gap-2 border-b border-border px-3 py-2">
         <h3 className="text-sm font-semibold text-fg">Online fans</h3>
-        {known.length > 0 && <span className="text-xs tabular-nums text-fg-dim">{count}{more ? "+" : ""}</span>}
+        {countLabel !== null && <span className="text-xs tabular-nums text-fg-dim">{countLabel}</span>}
         {updated && <span className="text-xs text-fg-dim">{updated}</span>}
         {fetching && rows.length > 0 && (
           <span role="status" aria-label="Refreshing" className="flex gap-0.5">
@@ -98,17 +93,12 @@ export function OnlineFansPanel({ accountIds, showCreator, onOpenFan, onMessageA
         </div>
       )}
       <div className="flex-1 min-h-0 overflow-y-auto">
-        {rows.length === 0 && (
-          waiting ? (
-            <div role="status" aria-label="Loading online fans" className="grid place-items-center py-10">
-              <Loader2 aria-hidden className="size-5 animate-spin text-accent" />
-            </div>
-          ) : (
-            <p className="px-3 py-6 text-center text-xs text-fg-dim">
-              {unavailable ? "Online status unavailable" : "No fans online now"}
-            </p>
-          )
+        {loading && (
+          <div role="status" aria-label="Loading online fans" className="grid place-items-center py-10">
+            <Loader2 aria-hidden className="size-5 animate-spin text-accent" />
+          </div>
         )}
+        {message && <p className="px-3 py-6 text-center text-xs text-fg-dim">{message}</p>}
         {rows.map((r) => {
           const tab = { accountId: r.accountId, fanId: r.fanId, name: r.name };
           const cents = spend.get(`${r.accountId}:${r.fanId}`)?.spend_cents ?? (spendLoaded ? 0 : null);
@@ -126,7 +116,7 @@ export function OnlineFansPanel({ accountIds, showCreator, onOpenFan, onMessageA
                       ? <img src={avatar} alt="" loading="lazy" decoding="async" className="w-full h-full object-cover" />
                       : r.name.trim().slice(0, 2).toUpperCase()}
                   </span>
-                  <OnlineDot online />
+                  <OnlineDot online={now < r.onlineUntil} />
                 </span>
                 <span className="min-w-0 flex-1">
                   <span className="block truncate text-sm text-fg">{r.name}</span>

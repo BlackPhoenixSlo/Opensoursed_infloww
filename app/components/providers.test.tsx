@@ -10,6 +10,7 @@ const { log, pass, shell } = vi.hoisted(() => ({
 
 vi.mock("@/lib/nativeShell", async (importOriginal) => ({
   leaveTarget: (await importOriginal<typeof import("@/lib/nativeShell")>()).leaveTarget,
+  navigateToServer: () => {},
   inNativeShell: () => shell.on,
   install: () => {
     log.push("install");

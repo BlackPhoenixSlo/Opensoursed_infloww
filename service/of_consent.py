@@ -11,7 +11,7 @@ if TYPE_CHECKING:
 
 log = logging.getLogger("of-relay.of_consent")
 
-# OF answers a media send without consent 400 "Consent not accepted" for some Creators; this adds the field only while the switch is on.
+# OF answers a media send without consent 400 "Consent not accepted" for some Creators; on unless the owner turned it off.
 FIELD = "isConsentAccepted"
 
 
@@ -26,15 +26,19 @@ def auto_accept(account_id: str | None) -> bool:
             row = conn.execute(text(
                 "SELECT enabled FROM of_consent_accepts WHERE account_id = :a "
                 "ORDER BY id DESC LIMIT 1"), {"a": str(account_id)}).first()
-        return bool(row and row[0])
+        return row is None or bool(row[0])
     except Exception:
         log.exception("of_consent: read failed (account=%s): sending without consent", account_id)
         return False
 
 
-def apply(body: dict, account_id: str | None) -> None:
-    if body.get("mediaFiles") and auto_accept(account_id):
+def apply(body: dict, account_id: str | None, *, force: bool = False) -> None:
+    if body.get("mediaFiles") and (force or auto_accept(account_id)):
         body[FIELD] = True
+
+
+def enabled(row: OfConsentAccept | None) -> bool:
+    return row is None or bool(row.enabled)
 
 
 async def current(s: AsyncSession, account_id: str) -> OfConsentAccept | None:

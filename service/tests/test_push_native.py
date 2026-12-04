@@ -20,6 +20,7 @@ from unittest import mock  # noqa: E402
 os.environ.setdefault("VAPID_SUBJECT", "mailto:push-test@example.com")
 
 import httpx  # noqa: E402
+import pytest  # noqa: E402
 from cryptography.hazmat.primitives import serialization  # noqa: E402
 from cryptography.hazmat.primitives.asymmetric import ec, rsa  # noqa: E402
 from sqlalchemy import delete, select  # noqa: E402
@@ -96,9 +97,17 @@ def _switchboard(name: str) -> types.ModuleType:
     return mod
 
 
-for _p in push_native.PROVIDERS:
-    sys.modules[f"push_{_p}"] = _switchboard(_p)
-    assert push_native.transport(_p) is sys.modules[f"push_{_p}"], "the registry caches per process: fakes go in first"
+@contextlib.contextmanager
+def _native_transports():
+    modules = {name: _switchboard(name) for name in push_native.PROVIDERS}
+    with mock.patch.dict(push_native._mods, modules):
+        yield
+
+
+@pytest.fixture(scope="module", autouse=True)
+def native_transports():
+    with _native_transports():
+        yield
 
 
 @contextlib.contextmanager
@@ -139,7 +148,7 @@ def test_token_rules():
     assert push_native.clean_token("gcm", FCM_TOKEN) is None
 
 
-def test_default_topics_are_both_brands():
+def test_default_topics():
     assert push_native.TOPICS == frozenset({"com.inflowwww.app"})
     service = str(Path(push_native.__file__).resolve().parent)
     for env, want in ((" ", push_native.TOPICS), ("brand:project", frozenset())):
@@ -171,7 +180,7 @@ sys.path[:0] = [{tmp!r}, {service!r}]
 os.environ["PUSH_NATIVE_TOPICS"] = "brand:project, ok.app"
 import gate, push_native
 assert push_native.TOPICS == frozenset({{"ok.app"}}), push_native.TOPICS
-push_native.PROVIDERS = ("zz", "yy", "ww", "vv")
+push_native.PROVIDERS = ("zz", "yy", "ww", "vv", "xx")
 records = []
 h = logging.Handler()
 h.emit = records.append
@@ -183,11 +192,11 @@ t.start()
 assert gate.started.wait(5)
 assert push_native.enabled("ww") is False, "a half-imported transport reported enabled"
 t.join()
-for name in ("zz", "yy", "ww", "vv"):
+for name in ("zz", "yy", "ww", "vv", "xx"):
     assert push_native.transport(name) is None and push_native.enabled(name) is False, name
-assert push_native.status() == {{"zz": False, "yy": False, "ww": False, "vv": False}}
+assert push_native.status() == {{"zz": False, "yy": False, "ww": False, "vv": False, "xx": False}}
 assert gate.tries == {{"yy": 1, "ww": 1}}, gate.tries
-for name in ("zz", "yy", "ww"):
+for name in ("zz", "yy", "ww", "xx"):
     lines = [r.getMessage() for r in records if f"push_{{name}}" in r.getMessage()]
     assert len(lines) == 1, (name, lines)
 got = asyncio.run(push_native.send("zz", "t", "x" * 40, {{}}, "normal", None, lambda: True))
@@ -202,6 +211,7 @@ def test_registry_missing_raising_or_half_imported_module_is_off_and_logged_once
             "gate.py": "import threading\nstarted = threading.Event()\ntries = {}\n",
             "push_yy.py": "import gate\ngate.tries['yy'] = gate.tries.get('yy', 0) + 1\n"
                           "raise SyntaxError('broken transport')\n",
+            "push_xx.py": "def enabled(): return True\nsend = None\n",
             "push_vv.py": "raise SystemExit(3)\n",
             "push_ww.py": "import time, gate\ngate.tries['ww'] = gate.tries.get('ww', 0) + 1\n"
                           "def enabled():\n    return True\n"
@@ -275,6 +285,7 @@ async def _sent(sub_id) -> list:
 
 async def _wipe(rows=()) -> None:
     push_api._puts.clear()
+    push_api._test_requests.clear()
     push_send._subs.clear()
     async with get_session() as s:
         await s.execute(delete(PushSent))
@@ -1022,12 +1033,13 @@ def test_old_owner_delete_during_rebind_put_keeps_the_device_subscribed():
 
 if __name__ == "__main__":
     fails = 0
-    for name, fn in list(globals().items()):
-        if name.startswith("test_") and callable(fn):
-            try:
-                fn()
-                print(f"ok   {name}")
-            except AssertionError as e:
-                fails += 1
-                print(f"FAIL {name}: {e}")
+    with _native_transports():
+        for name, fn in list(globals().items()):
+            if name.startswith("test_") and callable(fn):
+                try:
+                    fn()
+                    print(f"ok   {name}")
+                except AssertionError as e:
+                    fails += 1
+                    print(f"FAIL {name}: {e}")
     sys.exit(1 if fails else 0)

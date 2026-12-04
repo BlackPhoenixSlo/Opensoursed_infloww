@@ -10,7 +10,7 @@ import { pushWanted } from "@/lib/pushPrefs";
 import type { NotifSettings } from "@/lib/notifSettings";
 import {
   iosTab,
-  primePush,
+  OPTED_OUT,
   pushFailed,
   pushPermission,
   pushSupported,
@@ -50,8 +50,7 @@ export function pushFailMessage(reason: string, perm: NotificationPermission | n
   return `✗ push unavailable: ${reason}, alerts only while open`;
 }
 
-async function fallbackTest(): Promise<string> {
-  if (inNativeShell()) return pushSupported() ? NATIVE_WANT_MSG : nativeOffMessage(pushFailed());
+async function browserTest(): Promise<string> {
   if (typeof Notification === "undefined") return "✗ This browser has no Notification API.";
   let perm = Notification.permission;
   if (perm === "default") {
@@ -105,21 +104,32 @@ export function OsPingSettings({ settings, update }: {
       setTest({ msg: IOS_TAB_MSG });
       return;
     }
-    if (inNativeShell()) await primePush();
-    if (!pushSupported() || !pushWanted(settings)) {
-      setTest({ msg: await fallbackTest() });
+    const native = inNativeShell();
+    if (!native && (!pushSupported() || !pushWanted(settings))) {
+      setTest({ msg: await browserTest() });
       return;
     }
     setTest({ msg: "Turning push on…" });
     try {
       // first: inside the tap, so it can ask the permission
-      await subscribePush(settings);
+      await subscribePush(settings, { retryNative: native });
       await showLocalNotification(`${BRAND_NAME} test`, { body: TEST_BODY, tag: TEST_TAG });
-      setTest({ msg: "✓ Push on: lock screen alerts active", sendable: true });
+      setTest({
+        msg: nativePlatform() === "android"
+          ? "✓ Push registered. Send a test push to verify delivery."
+          : "✓ Push on: lock screen alerts active",
+        sendable: true,
+      });
     } catch (e) {
       const perm = pushPermission();
-      if (perm === "granted") await fallbackTest();
-      setTest({ msg: pushFailMessage(why(e), perm) });
+      if (native && !pushSupported()) {
+        setTest({ msg: nativeOffMessage(pushFailed()) });
+      } else if (native && why(e) === OPTED_OUT) {
+        setTest({ msg: NATIVE_WANT_MSG });
+      } else {
+        if (!native && perm === "granted") await browserTest();
+        setTest({ msg: pushFailMessage(why(e), perm) });
+      }
     }
   };
 

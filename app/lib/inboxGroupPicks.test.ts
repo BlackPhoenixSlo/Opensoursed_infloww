@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { inboxGroupStorageKey, parseInboxGroupPicks, withInboxGroup, withInboxGroups } from "./inboxGroupPicks";
+import { inboxGroupStorageKey, parseInboxGroupPicks, pickScopeKeys, withInboxGroup, withInboxGroups } from "./inboxGroupPicks";
 
 describe("parseInboxGroupPicks", () => {
   it.each([
@@ -29,6 +29,16 @@ describe("withInboxGroup", () => {
   it("returns the same object when nothing changes", () => {
     expect(withInboxGroup(picks, "a", 2)).toBe(picks);
     expect(withInboxGroup(picks, "b", null)).toBe(picks);
+  });
+});
+
+describe("pickScopeKeys", () => {
+  it.each([
+    ["", [], [""]],
+    ["a", ["a"], ["a"]],
+    ["a,b", ["a", "b"], ["a,b", "a", "b"]],
+  ] as const)("uses the saved scopes for %s", (key, accounts, want) => {
+    expect(pickScopeKeys(key, accounts)).toEqual(want);
   });
 });
 

@@ -252,7 +252,7 @@ async def _gather_candidates(
 
 async def _persist(
     account_id: str, c: gen_info_plan.Candidate, plan: gen_info_plan.PersistPlan,
-    now: datetime, *, client=None
+    now: datetime, *, client=None, push_nick: bool = False
 ) -> None:
     nickname = plan.profile_set["nickname"]
     fact_update: dict[str, Any] = {**plan.fan_set, **plan.facts, **plan.events}
@@ -296,12 +296,12 @@ async def _persist(
 
     if client is not None:
         await _sync_of_fan_info(client, account_id, c, fact_update,
-                                short_bio=plan.profile_set["short_bio"] or "")
+                                short_bio=plan.profile_set["short_bio"] or "", push_nick=push_nick)
 
 
 async def _sync_of_fan_info(
     client, account_id: str, c: gen_info_plan.Candidate, fact_update: dict[str, Any], *,
-    short_bio: str = "",
+    short_bio: str = "", push_nick: bool,
 ) -> None:
     def _val(col: str) -> str:
         v = fact_update.get(col)
@@ -323,11 +323,9 @@ async def _sync_of_fan_info(
         custom_nickname=str(c.known.get("custom_nickname") or "").strip(),
         of_display_name=str(c.known.get("of_display_name") or "").strip(),
     )
-    nick = build_structured_nickname(ftmp)
-    if (nick == ftmp.custom_nickname or ("/" not in nick and nick == ftmp.of_display_name)
-            or platforms.for_account(account_id).key != "onlyfans"):
+    nick = build_structured_nickname(ftmp) if push_nick else ""
+    if nick == ftmp.custom_nickname or ("/" not in nick and nick == ftmp.of_display_name):
         nick = ""
-    # 200 pinned explicitly: this PUTs to OnlyFans
     notes = build_facts_note(facts_from_fan(ftmp), max_len=200, short_bio=short_bio)
     current = str(c.known.get("notes") or "").strip()
     if notes and current and current != str(c.known.get("applied_notes") or "").strip():
@@ -550,7 +548,8 @@ async def run(account_id: str, payload: dict, *, run_id: int) -> dict:
     key_error = None
 
     of_client = None
-    if todo:
+    platform = platforms.for_account(account_id)
+    if todo and not isinstance(platform, platforms.UnknownPlatform):
         try:
             import automation_executor as ax
             of_client = await asyncio.to_thread(ax._make_client, account_id)
@@ -597,7 +596,8 @@ async def run(account_id: str, payload: dict, *, run_id: int) -> dict:
                 return
             try:
                 plan = gen_info_plan.plan_persist(c, data, call_id=result.call_id, now=now)
-                await _persist(account_id, c, plan, now, client=of_client)
+                await _persist(account_id, c, plan, now, client=of_client,
+                               push_nick=platform.pushes_fan_nickname)
                 generated += 1
             except Exception:
                 failed += 1

@@ -44,7 +44,7 @@ const EXPECTED = {
     tabActive: "inset-shadow-[0_2px_0]",
     avatar: "size-6.5 rounded-md text-[11px] font-extrabold",
     name: "text-[13px] font-bold leading-4",
-    badge: "min-w-4 h-4 px-1 rounded-full text-[10px] font-bold",
+    badge: "min-w-5.5 h-3.5 px-1 rounded-full text-[10px] leading-none font-bold",
     close: "size-4 ml-0.5 rounded-full text-[9px]",
     empty: "px-2.5 text-[12px]",
   },

@@ -11,7 +11,7 @@ import { bumpAfterSend, patchChatCaches, type SentMessage } from "@/lib/chatsCac
 import { parseSendFailure, UNCERTAIN, type SendFailure } from "@/lib/sendFailure";
 import { useEmployee } from "@/contexts/EmployeeContext";
 import { uploadErrorText, uploadToVault, type PendingUpload } from "@/hooks/useComposerUploads";
-import { sendStash, type SendInput, type StashEntry } from "@/lib/sendStash";
+import { sendStash, type RetryOpts, type SendInput, type StashEntry } from "@/lib/sendStash";
 import { newOpId, sendKey, withRetainedOp, type RetainedOps } from "@/lib/opId";
 import {
   classifySendError, markSendPosting, sendPerfDelivered, sendPerfFailed, startSendPerf, type SendPerf,
@@ -65,6 +65,7 @@ function buildBody(input: SendInput, attached: VaultMedia[]): SendMessageBody {
   }
   if (input.giphyId) body.giphy_id = input.giphyId;
   if (input.savedReplyId != null) body.saved_reply_id = input.savedReplyId;
+  if (input.acceptConsent) body.accept_consent = true;
   return body;
 }
 
@@ -189,6 +190,7 @@ export function useSendMessage(opts: UseSendMessageOpts) {
       replyToMessageId: input.replyToMessageId,
       replyToMessage: input.replyToMessage ?? null,
       giphyId: input.giphyId,
+      _acceptConsent: input.acceptConsent || undefined,
     }),
     [fromUserId, fromUserName],
   );
@@ -328,7 +330,7 @@ export function useSendMessage(opts: UseSendMessageOpts) {
   );
 
   const retry = useCallback(
-    async (tempId: number): Promise<SendSettled> => {
+    async (tempId: number, opts?: RetryOpts): Promise<SendSettled> => {
       onStart?.();
       const entry = sendStash.get(tempId);
       if (!accountId || fanId == null || !entry) {
@@ -339,6 +341,7 @@ export function useSendMessage(opts: UseSendMessageOpts) {
         onSettled?.("failed");
         return { sent: false, failure: UNCERTAIN };
       }
+      if (opts?.acceptConsent) entry.input = { ...entry.input, acceptConsent: true };
       const perf = startSendPerf(accountId, hasMedia(entry), true);
       const done = entry.files.map((f) => {
         if (f.media) return Promise.resolve(f.media);

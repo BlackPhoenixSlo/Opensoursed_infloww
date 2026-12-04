@@ -13,7 +13,10 @@ export interface SendInput {
   taggedUsers?: number[];
   giphyId?: string;
   savedReplyId?: number;
+  acceptConsent?: boolean;
 }
+
+export type RetryOpts = Pick<SendInput, "acceptConsent">;
 
 export interface StashedFile {
   file: File;

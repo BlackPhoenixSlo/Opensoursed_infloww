@@ -1,3 +1,4 @@
+import type {} from "vitest/jsdom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const { openNotification } = vi.hoisted(() => ({ openNotification: vi.fn() }));
@@ -492,7 +493,10 @@ function stubShell({ platform = "ios", ua = SHELL_UA }: { platform?: string; ua?
   vi.stubGlobal("Notification", undefined);
   delete (navigator as { serviceWorker?: unknown }).serviceWorker;
   routes["GET /push/key"] = json({ key: null, native: { apns: true, fcm: true }, reason: "push is off: set VAPID_SUBJECT" });
-  routes["PUT /push/native"] = json({ id: "nat-1" });
+  routes["PUT /push/native"] = () => json({
+    id: (calls.at(-1)?.body as { token: string }).token === NEW_TOKEN ? "nat-2" : "nat-1",
+  })();
+  routes["DELETE /push/subscription"] = json({ deleted: 1 });
 }
 
 const puts = () => calls.filter((c) => c.method === "PUT");
@@ -539,7 +543,7 @@ describe("in the Native shell", () => {
     expect(calls.filter((c) => c.method !== "GET")).toEqual([
       { method: "PUT", path: "/push/native", body: nativeBody(TOKEN_LC) },
       { method: "PUT", path: "/push/native", body: nativeBody(NEW_TOKEN) },
-      { method: "DELETE", path: "/push/subscription", body: { endpoint: `native:apns:${TOPIC}:${TOKEN_LC}` } },
+      { method: "DELETE", path: "/push/subscription", body: { id: "nat-1" } },
     ]);
     expect(fp.api.register).toHaveBeenCalledTimes(1);
   });
@@ -577,7 +581,7 @@ describe("in the Native shell", () => {
     expect(calls.filter((c) => c.method !== "GET")).toEqual([
       { method: "PUT", path: "/push/native", body: nativeBody(TOKEN_LC) },
       { method: "PUT", path: "/push/native", body: nativeBody(NEW_TOKEN) },
-      { method: "DELETE", path: "/push/subscription", body: { endpoint: `native:apns:${TOPIC}:${TOKEN_LC}` } },
+      { method: "DELETE", path: "/push/subscription", body: { id: "nat-1" } },
     ]);
   });
 
@@ -591,7 +595,7 @@ describe("in the Native shell", () => {
     expect(calls.filter((c) => c.method !== "GET")).toEqual([
       { method: "PUT", path: "/push/native", body: nativeBody(TOKEN_LC) },
       { method: "PUT", path: "/push/native", body: nativeBody(NEW_TOKEN) },
-      { method: "DELETE", path: "/push/subscription", body: { endpoint: `native:apns:${TOPIC}:${TOKEN_LC}` } },
+      { method: "DELETE", path: "/push/subscription", body: { id: "nat-1" } },
     ]);
   });
 
@@ -623,7 +627,7 @@ describe("in the Native shell", () => {
     expect(calls.filter((c) => c.method === "DELETE")).toEqual([]);
     await unsubscribePush();
     expect(calls.filter((c) => c.method === "DELETE")).toEqual([
-      { method: "DELETE", path: "/push/subscription", body: { endpoint: `native:apns:${TOPIC}:${TOKEN_LC}` } },
+      { method: "DELETE", path: "/push/subscription", body: { id: "nat-1" } },
     ]);
   });
 
@@ -716,7 +720,7 @@ describe("in the Native shell", () => {
     expect(fp.listening("registration")).toBe(1);
     await unsubscribePush();
     expect(calls.filter((c) => c.method === "DELETE")).toEqual([
-      { method: "DELETE", path: "/push/subscription", body: { endpoint: `native:apns:${TOPIC}:${TOKEN_LC}` } },
+      { method: "DELETE", path: "/push/subscription", body: { id: "nat-1" } },
     ]);
   });
 
@@ -836,8 +840,8 @@ describe("in the Native shell", () => {
     routes["DELETE /push/subscription"] = json({ deleted: 1 });
     calls = [];
     await unsubscribePush();
-    expect(calls.filter((c) => c.method === "DELETE").map((c) => (c.body as { endpoint: string }).endpoint)).toEqual([
-      `native:apns:${TOPIC}:${NEW_TOKEN}`, `native:apns:${TOPIC}:${TOKEN_LC}`,
+    expect(calls.filter((c) => c.method === "DELETE").map((c) => (c.body as { id: string }).id)).toEqual([
+      "nat-2", "nat-1",
     ]);
     calls = [];
     await unsubscribePush();
@@ -853,7 +857,37 @@ describe("in the Native shell", () => {
     calls = [];
     await sync(settings);
     expect(calls.filter((c) => c.method !== "GET")).toEqual([
-      { method: "DELETE", path: "/push/subscription", body: { endpoint: `native:apns:${TOPIC}:${TOKEN_LC}` } },
+      { method: "DELETE", path: "/push/subscription", body: { id: "nat-1" } },
+    ]);
+  });
+
+  it("drops a pruned older id even after the latest id was removed", async () => {
+    await sync(settings);
+    fp.token = NEW_TOKEN;
+    routes["DELETE /push/subscription"] = json({ detail: "busy" }, 500);
+    await sync(settings);
+    routes["DELETE /push/subscription"] = () =>
+      (calls.at(-1)?.body as { id: string }).id === "nat-2" ? json({ deleted: 1 })() : json({ detail: "busy" }, 500)();
+    await unsubscribePush();
+
+    routes["DELETE /push/subscription"] = json({ deleted: 0 });
+    calls = [];
+    await unsubscribePush();
+    expect(calls).toEqual([{ method: "DELETE", path: "/push/subscription", body: { id: "nat-1" } }]);
+    calls = [];
+    await unsubscribePush();
+    expect(calls).toEqual([]);
+  });
+
+  it("retries an id when the relay deletes zero rows", async () => {
+    await sync(settings);
+    routes["DELETE /push/subscription"] = json({ deleted: 0 });
+    await unsubscribePush();
+    calls = [];
+    routes["DELETE /push/subscription"] = json({ deleted: 1 });
+    await unsubscribePush();
+    expect(calls).toEqual([
+      { method: "DELETE", path: "/push/subscription", body: { id: "nat-1" } },
     ]);
   });
 
@@ -864,7 +898,7 @@ describe("in the Native shell", () => {
     calls = [];
     await unsubscribePush();
     expect(calls).toEqual([
-      { method: "DELETE", path: "/push/subscription", body: { endpoint: `native:apns:${TOPIC}:${TOKEN_LC}` } },
+      { method: "DELETE", path: "/push/subscription", body: { id: "nat-1" } },
     ]);
     expect(fp.api.register).not.toHaveBeenCalled();
   });
@@ -881,7 +915,7 @@ describe("in the Native shell", () => {
     await sync(settings);
     for (let i = 0; i < 2; i++) await sync(off);
     expect(calls.filter((c) => c.method === "DELETE")).toEqual([
-      { method: "DELETE", path: "/push/subscription", body: { endpoint: `native:apns:${TOPIC}:${TOKEN_LC}` } },
+      { method: "DELETE", path: "/push/subscription", body: { id: "nat-1" } },
     ]);
     expect(isPushLive()).toBe(false);
   });
@@ -895,7 +929,7 @@ describe("in the Native shell", () => {
     await expect(unsubscribePush()).resolves.toBeUndefined();
     expect(pushStateNow().failed).toBeNull();
     expect(calls.filter((c) => c.method === "DELETE")).toEqual([
-      { method: "DELETE", path: "/push/subscription", body: { endpoint: `native:apns:${TOPIC}:${TOKEN_LC}` } },
+      { method: "DELETE", path: "/push/subscription", body: { id: "nat-1" } },
     ]);
   });
 
@@ -904,7 +938,7 @@ describe("in the Native shell", () => {
     await sync(settings);
     await unsubscribePush();
     expect(calls.filter((c) => c.method === "DELETE")).toEqual([
-      { method: "DELETE", path: "/push/subscription", body: { endpoint: `native:apns:${TOPIC}:${TOKEN_LC}` } },
+      { method: "DELETE", path: "/push/subscription", body: { id: "nat-1" } },
     ]);
   });
 
@@ -967,6 +1001,22 @@ describe("in the Native shell", () => {
     }
   });
 
+  it("keeps the launch tap pending while leaving a subdomain for its parent", () => {
+    const original = window.location.href;
+    const loaded = "https://app.target.example/";
+    jsdom.reconfigure({ url: loaded });
+    window.SHELL_SERVER_URL = loaded;
+    window.SHELL_LEAVE_TO = "https://target.example/";
+    try {
+      listenNotificationClicks()();
+      expect(fp.api.addListener).not.toHaveBeenCalledWith(TAP, expect.any(Function));
+    } finally {
+      jsdom.reconfigure({ url: original });
+      delete window.SHELL_SERVER_URL;
+      delete window.SHELL_LEAVE_TO;
+    }
+  });
+
   it("cleanup before the plugin hands back its listener handle still removes the listener", async () => {
     listenNotificationClicks()();
     expect(fp.api.addListener).toHaveBeenCalledWith(TAP, expect.any(Function));
@@ -993,7 +1043,6 @@ describe("in the Native shell", () => {
 
 describe("in the Native shell, leaving for another Server", () => {
   const TO = "https://other.example/";
-  const ENDPOINT = `native:apns:${TOPIC}:${TOKEN_LC}`;
   beforeEach(() => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
     stubShell();
@@ -1009,12 +1058,30 @@ describe("in the Native shell, leaving for another Server", () => {
     const go = vi.fn();
     await leaveServer(TO, go);
     expect(calls.filter((c) => c.method === "DELETE")).toEqual([
-      { method: "DELETE", path: "/push/subscription", body: { endpoint: ENDPOINT } },
+      { method: "DELETE", path: "/push/subscription", body: { id: "nat-1" } },
     ]);
     expect(go.mock.calls).toEqual([[TO]]);
     const n = calls.length;
     await sync(settings, { force: true });
     expect(calls.length).toBe(n);
+  });
+
+  it("DELETEs the id of a registration that finishes while leave drains", async () => {
+    let finish!: () => void;
+    const fetch = globalThis.fetch;
+    vi.stubGlobal("fetch", async (input: string, init?: RequestInit) => {
+      if (init?.method === "PUT") await new Promise<void>((resolve) => { finish = resolve; });
+      return fetch(input, init);
+    });
+    syncPush(settings);
+    await vi.advanceTimersByTimeAsync(SYNC_DEBOUNCE_MS);
+    expect(finish).toBeTypeOf("function");
+    const go = vi.fn();
+    const leaving = leaveServer(TO, go);
+    finish();
+    await leaving;
+    expect(calls.at(-1)).toEqual({ method: "DELETE", path: "/push/subscription", body: { id: "nat-1" } });
+    expect(go).toHaveBeenCalledWith(TO);
   });
 
   it("nothing registered here: goes at once with no request", async () => {

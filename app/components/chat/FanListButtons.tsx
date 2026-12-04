@@ -1,13 +1,14 @@
 "use client";
 
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Users } from "lucide-react";
 
 import { NotificationBell, type OpenNotificationFan } from "@/components/NotificationBell";
 import { LazyMassMessageComposer } from "@/components/compose/LazyMassMessageComposer";
 import { useScope } from "@/contexts/ScopeContext";
 import { useCanOrFallback } from "@/hooks/useCan";
+import { useOnlineCapableIds } from "@/hooks/useOnlineSubscribers";
 import { MP } from "@/lib/messagesPro";
 import { cn } from "@/lib/utils";
 import { OnlineFansPanel } from "./OnlineFansPanel";
@@ -27,8 +28,11 @@ export function FanListButtons({ rowAccountIds, onOpenFan, onOpenOnlineFan }: {
   const ref = useRef<HTMLDivElement | null>(null);
   const { scope } = useScope();
   const creatorId = scope.kind === "model" ? scope.accountId : null;
-  const massOnline = useCanOrFallback(creatorId, "mass_message");
-  const open = shown === "online";
+  const canMassMessage = useCanOrFallback(creatorId, "mass_message");
+  const accountIds = useMemo(() => creatorId ? [creatorId] : rowAccountIds, [creatorId, rowAccountIds]);
+  const canReadOnline = useOnlineCapableIds(accountIds).length > 0;
+  const canMessageAll = creatorId && canReadOnline && canMassMessage;
+  const open = canReadOnline && shown === "online";
 
   useEffect(() => {
     if (!open) return;
@@ -47,7 +51,7 @@ export function FanListButtons({ rowAccountIds, onOpenFan, onOpenOnlineFan }: {
   return (
     <div className={cn(G.buttons, "relative flex")}>
       <div ref={ref} className="flex flex-1">
-        <button
+        {canReadOnline && <button
           type="button"
           aria-expanded={open}
           aria-haspopup="dialog"
@@ -60,19 +64,19 @@ export function FanListButtons({ rowAccountIds, onOpenFan, onOpenOnlineFan }: {
         >
           <Users aria-hidden className={G.buttonIcon} />
           Online Fans
-        </button>
+        </button>}
         {open && (
           <OnlineFansPanel
             className={PANEL}
-            accountIds={creatorId ? [creatorId] : rowAccountIds}
+            accountIds={accountIds}
             showCreator={!creatorId}
             onOpenFan={(tab) => { setShown(null); onOpenOnlineFan(tab); }}
-            onMessageAll={creatorId && massOnline ? () => setShown("compose") : undefined}
+            onMessageAll={canMessageAll ? () => setShown("compose") : undefined}
           />
         )}
       </div>
       <NotificationBell variant="messages-pro" onOpenFan={onOpenFan} classNames={BELL} />
-      {shown === "compose" && creatorId && (
+      {shown === "compose" && creatorId && canMessageAll && (
         <LazyMassMessageComposer mode="online" forcedAccountId={creatorId} onClose={() => setShown(null)} />
       )}
     </div>

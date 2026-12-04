@@ -844,6 +844,20 @@ def case_a_deactivated_creator_is_enrolled_paused():
         asyncio.run(account_health.load_write_gate())
 
 
+def case_a_disconnected_creator_is_enrolled_paused():
+    _connect()
+    asyncio.run(account_health.mark_session_dead(CREATOR, "wrong_user"))
+    try:
+        with _tracker() as t, _live({}):
+            t.answer = PUT_CREATED
+            assert _enrol().status_code == 200
+            assert _pushed(t)[0]["paused"] is True, _pushed(t)
+        (row,) = _watches()
+        assert row.on is True and row.synced_paused is True
+    finally:
+        asyncio.run(account_health.clear_session_dead(CREATOR))
+
+
 def case_a_disconnected_creator_is_paused_until_reconnected():
     _connect()
     try:
@@ -858,6 +872,25 @@ def case_a_disconnected_creator_is_paused_until_reconnected():
             asyncio.run(account_health.clear_session_dead(CREATOR))
             asyncio.run(leak_tracker.sync_watches())
             assert _pushed(t)[-1]["paused"] is False and _watches()[0].synced_paused is False
+    finally:
+        asyncio.run(account_health.clear_session_dead(CREATOR))
+
+
+def case_lost_pause_ack_is_corrected_after_reconnect():
+    _connect()
+    try:
+        with _tracker() as t, _live({}):
+            t.answer = PUT_CREATED
+            assert _enrol().status_code == 200
+            asyncio.run(account_health.mark_session_dead(CREATOR, "wrong_user"))
+            t.answer = httpx.ReadTimeout("pause acknowledgement lost")
+            asyncio.run(leak_tracker.sync_watches())
+            assert [body["paused"] for body in _pushed(t)] == [False, True]
+            asyncio.run(account_health.clear_session_dead(CREATOR))
+            t.answer = PUT_UPDATED
+            asyncio.run(leak_tracker.sync_watches())
+            assert [body["paused"] for body in _pushed(t)] == [False, True, False]
+            assert _watches()[0].synced_paused is False
     finally:
         asyncio.run(account_health.clear_session_dead(CREATOR))
 

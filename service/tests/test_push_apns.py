@@ -7,6 +7,7 @@ import atexit  # noqa: E402
 import base64  # noqa: E402
 import contextlib  # noqa: E402
 import json  # noqa: E402
+import logging  # noqa: E402
 import os  # noqa: E402
 import shutil  # noqa: E402
 import tempfile  # noqa: E402
@@ -72,7 +73,7 @@ def test_config_missing_valid_swapped_corrupt_and_no_h2():
     ids = {"key_id": "KEY1234567", "team_id": "TEAM123456"}
     p256 = _pem(ec.generate_private_key(ec.SECP256R1()))
     for raw in ("{not json", "[]", json.dumps(ids),
-                json.dumps({**ids, "key_p8": "-----BEGIN " "PRIVATE KEY-----\nnope\n"}),
+                json.dumps({**ids, "key_p8": p256.splitlines()[0] + "\nnope\n"}),
                 json.dumps({**ids, "key_id": "", "key_p8": p256}),
                 json.dumps({**ids, "key_p8": _pem(ec.generate_private_key(ec.SECP384R1()))}),
                 json.dumps({**ids, "key_p8": _pem(rsa.generate_private_key(public_exponent=65537, key_size=2048))}),
@@ -202,6 +203,37 @@ def send(n=DM, token=TOKEN, topic=TOPIC):
         finally:
             await push_apns.aclose()
     return asyncio.run(go())
+
+
+def test_unconfigured_key_is_permanent_failure_without_http():
+    drop_cfg()
+    with apple() as seen:
+        expected = push_apns.pd.Sent(401, note="apns push is not configured on this relay")
+        assert send() == expected
+        write_cfg(raw="{broken")
+        assert send() == expected
+        assert not seen.kwargs and not seen.reqs
+
+
+def test_device_token_is_redacted_from_httpx_logs():
+    write_cfg()
+    lines: list[str] = []
+    handler = logging.Handler()
+    handler.emit = lambda record: lines.append(record.getMessage())
+    log = logging.getLogger("httpx")
+    level = log.level
+    log.addHandler(handler)
+    log.setLevel(logging.INFO)
+    try:
+        with apple((400, "BadDeviceToken", {})):
+            assert send().status == 200
+    finally:
+        log.removeHandler(handler)
+        log.setLevel(level)
+    text = "\n".join(lines)
+    assert "api.push.apple.com/3/device/" in text
+    assert "api.sandbox.push.apple.com/3/device/" in text
+    assert TOKEN not in text
 
 
 def sends(*notices):
@@ -614,6 +646,42 @@ def test_overlapping_key_swaps_send_each_jwt_on_its_own_connection():
         results = asyncio.run(go())
     assert [r.status for r in results] == [200, 200], results
     assert per_client == [["ROTATEA001"], ["ROTATEB001"], ["ROTATEC001"]], per_client
+
+
+def test_key_rotation_keeps_in_flight_connection_open():
+    write_cfg(key_id="ROTATEA001")
+    real = httpx.AsyncClient
+    clients = []
+
+    async def go():
+        entered, release = asyncio.Event(), asyncio.Event()
+
+        def make(**kw):
+            async def handler(req):
+                if kid(req) == "ROTATEA001":
+                    entered.set()
+                    await release.wait()
+                    assert not client.is_closed
+                return httpx.Response(200)
+            client = real(transport=httpx.MockTransport(handler), **kw)
+            clients.append(client)
+            return client
+
+        with mock.patch.object(httpx, "AsyncClient", make):
+            old = asyncio.create_task(push_apns.send(TOKEN, TOPIC, pn.payload(DM), "normal", UNUSED))
+            try:
+                await asyncio.wait_for(entered.wait(), 1)
+                write_cfg(key_id="ROTATEB001")
+                assert (await push_apns.send(TOKEN, TOPIC, pn.payload(DM), "normal", UNUSED)).status == 200
+            finally:
+                release.set()
+                try:
+                    assert (await old).status == 200
+                finally:
+                    await push_apns.aclose()
+        assert len(clients) == 2 and all(c.is_closed for c in clients)
+
+    asyncio.run(go())
 
 
 def test_own_http2_client_closed_by_aclose_and_rebuilt_on_restart():

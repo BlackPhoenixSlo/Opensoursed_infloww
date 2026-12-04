@@ -118,9 +118,9 @@ export function MessagesPro({ deepLink }: { deepLink?: MessagesProDeepLink } = {
     if (handleOpenNotificationFan(tab) === "full") setTabsFull(true);
   }, [handleOpenNotificationFan]);
   useEffect(() => fanTabsEmployeeKey === null ? undefined : setFanTabOpener((tab, { refresh }) => {
-    if (handleOpenNotificationFan(tab) === "full") setTabsFull(true);
+    handleOpenOnlineFan(tab);
     if (refresh) refreshMoney(tab);
-  }), [fanTabsEmployeeKey, handleOpenNotificationFan, refreshMoney]);
+  }), [fanTabsEmployeeKey, handleOpenOnlineFan, refreshMoney]);
   const fanTabParamReadRef = useRef(false);
   useEffect(() => {
     if (!deepLink || fanTabsEmployeeKey === null || fanTabParamReadRef.current) return;

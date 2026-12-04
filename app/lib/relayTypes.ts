@@ -191,6 +191,7 @@ export interface OFMessage {
   _failedUncertain?: boolean;
   _failedPaused?: boolean;
   _failedUpdating?: boolean;
+  _acceptConsent?: boolean;
   _tempId?: number;
   _isFutureScheduled?: boolean;
   _fireAt?: string;
@@ -367,6 +368,7 @@ export interface SendMessageBody {
   tagged_users?: number[];
   giphy_id?: string;
   saved_reply_id?: number;
+  accept_consent?: boolean;
 }
 
 

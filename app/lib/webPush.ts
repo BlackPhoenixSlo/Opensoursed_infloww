@@ -41,7 +41,7 @@ export interface PushCore {
 }
 
 export interface PushTransport {
-  supported(): boolean;
+  supported(retryNative?: boolean): boolean;
   permission(): NotificationPermission | null;
   prime(): Promise<void>;
   primed(): boolean;
@@ -50,7 +50,6 @@ export interface PushTransport {
   show(title: string, options: NotificationOptions): Promise<void>;
   unsubscribe(): Promise<void>;
   owed(): boolean;
-  leave(): Promise<void>;
   cancel(reason: Error): void;
   reset(): void;
 }
@@ -67,6 +66,7 @@ let state: PushState = { id: null, failed: null };
 let generation = 0;
 let synced: string | null = null;
 let closed = false;
+let optOutGeneration = 0;
 let lastSettings: NotifSettings | null = null;
 const OFF = "off";
 const listeners = new Set<() => void>();
@@ -147,7 +147,7 @@ function sameKey(have: ArrayBuffer | null | undefined, want: Uint8Array): boolea
 export const NOT_READY = "push is still starting, try again";
 export const KEY_CHANGED = "the relay's push key changed, tap again";
 const LOGGED_OUT = "signed out meanwhile";
-const OPTED_OUT = "alerts were turned off meanwhile";
+export const OPTED_OUT = "alerts were turned off meanwhile";
 const dropped = (e: unknown) => e instanceof Error && (e.message === LOGGED_OUT || e.message === OPTED_OUT);
 
 let key: Uint8Array<ArrayBuffer> | null = null;
@@ -259,7 +259,6 @@ const web: PushTransport = {
     if (sub) await relay.delete("/push/subscription", undefined, { endpoint: sub.endpoint });
   },
   owed: () => false,
-  leave: async () => {},
   cancel: () => {},
   reset() {
     key = null;
@@ -301,17 +300,24 @@ function transport(): PushTransport {
   return inNativeShell() ? native : web;
 }
 
-export function primePush(): Promise<void> {
+export function primePush({ retryNative = false } = {}): Promise<void> {
   const t = transport();
-  if (!t.supported()) return Promise.resolve();
+  if (!t.supported(retryNative)) return Promise.resolve();
   return t.prime().then(() => { primeFailure = null; set({}); }, (e) => { primeFailure = e; set({ failed: why(e) }); });
 }
 
-export async function subscribePush(settings: NotifSettings): Promise<string> {
+export async function subscribePush(settings: NotifSettings, { retryNative = false } = {}): Promise<string> {
   try {
     if (closed) throw new Error(LOGGED_OUT);
     const t = transport();
-    if (!t.supported()) throw new Error("not supported here");
+    if (t === native && retryNative) {
+      const intent = optOutGeneration;
+      const session = generation;
+      await primePush({ retryNative: true });
+      if (closed || session !== generation) throw new Error(LOGGED_OUT);
+      if (intent !== optOutGeneration || !pushWanted(settings)) throw new Error(OPTED_OUT);
+    }
+    if (!t.supported()) throw (t === native && retryNative ? primeFailure : null) ?? new Error("not supported here");
     if (!t.primed()) {
       const failure = relayReason(primeFailure) || primeFailure instanceof WebPushOff ? primeFailure : new Error(NOT_READY);
       void primePush();
@@ -333,6 +339,7 @@ async function unsubscribeNow(gen: number): Promise<void> {
 }
 
 export function unsubscribePush(): Promise<void> {
+  optOutGeneration++;
   lastSettings = null;
   return canTurnOff() ? queued(unsubscribeNow).catch(failed) : Promise.resolve();
 }
@@ -341,7 +348,9 @@ let syncTimer: ReturnType<typeof setTimeout> | null = null;
 let syncForce = false;
 
 export function syncPush(settings: NotifSettings, { force = false }: { force?: boolean } = {}): void {
-  if (closed || !canTurnOff()) return;
+  if (closed) return;
+  if (inNativeShell() && !pushWanted(settings)) optOutGeneration++;
+  if (!canTurnOff()) return;
   lastSettings = settings;
   if (syncTimer) clearTimeout(syncTimer);
   syncForce ||= force;
@@ -378,7 +387,7 @@ export async function leaveServer(to: string, go: (url: string) => void = (u) =>
   let cap: ReturnType<typeof setTimeout> | undefined;
   const cleanup = (async () => {
     await forgetPush();
-    await transport().leave();
+    await transport().unsubscribe();
   })().catch(() => undefined);
   try {
     await Promise.race([cleanup, new Promise<void>((r) => { cap = setTimeout(r, LEAVE_MS); })]);

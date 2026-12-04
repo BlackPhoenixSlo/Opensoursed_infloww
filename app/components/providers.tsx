@@ -18,7 +18,7 @@ import { ErrorBoundary } from "@/components/ErrorBoundary";
 import { installGlobalErrorHandlers } from "@/lib/errorReporter";
 import { perfBoot } from "@/lib/perfLog";
 import { registerImageSW } from "@/lib/registerImageSW";
-import { inNativeShell, install as installNativeShell, leaveTarget } from "@/lib/nativeShell";
+import { inNativeShell, install as installNativeShell, leaveTarget, navigateToServer } from "@/lib/nativeShell";
 import { leaveServer, listenNotificationClicks } from "@/lib/webPush";
 import { createIdbPersister, LEGACY_LOCALSTORAGE_KEY, persistQueryClientLazily } from "@/lib/rqPersister";
 import { onScreenRefreshed } from "@/lib/screenBundle";
@@ -101,8 +101,8 @@ export default function Providers({ children }: { children: React.ReactNode }) {
     installGlobalErrorHandlers();
     registerImageSW();
     const uninstallShell = installNativeShell();
-    const leaveTo = inNativeShell() ? leaveTarget(window.SHELL_LEAVE_TO, window.location.href) : null;
-    if (leaveTo) void leaveServer(leaveTo);
+    const leaveTo = inNativeShell() ? leaveTarget(window.SHELL_LEAVE_TO, window.location.href, window.SHELL_SERVER_URL) : null;
+    if (leaveTo) void leaveServer(leaveTo, navigateToServer);
     const unlistenPush = listenNotificationClicks();
     perfBoot();
     return () => {

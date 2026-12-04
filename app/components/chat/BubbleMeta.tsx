@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 
 import type { OFMessage } from "@/lib/relay";
 import { clockTime } from "@/lib/format";
+import type { RetryOpts } from "@/lib/sendStash";
 import { MP } from "@/lib/messagesPro";
 import { useUpdatingBanner } from "@/lib/deployNotice";
 import { cn } from "@/lib/utils";
@@ -80,7 +81,7 @@ export function BubbleStatusRow({ msg, side, scheduled, pending, failed, onRetry
   scheduled: boolean;
   pending: boolean;
   failed: boolean;
-  onRetry: (tempId: number) => void;
+  onRetry: (tempId: number, opts?: RetryOpts) => void;
   onDiscard?: (tempId: number) => void;
   onCancelScheduled?: (tempId: number) => void;
 }) {
@@ -118,8 +119,9 @@ export function BubbleStatusRow({ msg, side, scheduled, pending, failed, onRetry
   );
 }
 
-function FailedStatus({ msg, onRetry }: { msg: OFMessage; onRetry: (tempId: number) => void }) {
+function FailedStatus({ msg, onRetry }: { msg: OFMessage; onRetry: (tempId: number, opts?: RetryOpts) => void }) {
   const updating = useUpdatingBanner() && !!msg._failedUpdating;
+  const consent = !msg._acceptConsent && !msg._failedUncertain && !!msg._failedReason?.includes("Consent not accepted");
   return (
     <>
       {msg._failedUncertain ? (
@@ -137,6 +139,15 @@ function FailedStatus({ msg, onRetry }: { msg: OFMessage; onRetry: (tempId: numb
         <span className="text-err/80" title={msg._failedReason}>
           · {truncate(msg._failedReason, 80)}
         </span>
+      )}
+      {consent && (
+        <button
+          type="button"
+          onClick={() => msg._tempId != null && onRetry(msg._tempId, { acceptConsent: true })}
+          className="text-err hover:underline"
+        >
+          · accept consent &amp; resend
+        </button>
       )}
     </>
   );

@@ -213,7 +213,7 @@ describe("FanRow", () => {
 
     cleanup();
     const client = makeTestQueryClient();
-    client.setQueryData(onlineSubscribersKey(ACCOUNT_ID), { ids: new Set([String(FAN.id)]), fans: [], hasMore: false });
+    client.setQueryData(onlineSubscribersKey(ACCOUNT_ID), { ids: new Set([String(FAN.id)]), fans: [], hasMore: false, writtenAt: Date.now() });
     renderRow({}, client);
     expect(within(row()).getByRole("img", { name: "Online" })).toBeInTheDocument();
     expect(relayGet.mock.calls.filter(([p]) => p === "/api/of/v2/subscribers/online-ids")).toHaveLength(0);

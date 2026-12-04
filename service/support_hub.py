@@ -113,6 +113,7 @@ def _connect() -> sqlite3.Connection:
     if path not in _ready:
         db.execute("PRAGMA journal_mode=WAL")
         db.executescript(_SCHEMA)
+        _ensure_broadcasts(db)
         _ready.add(path)
     return db
 
@@ -453,6 +454,7 @@ def _ingest(who: dict[str, str], text: str, photos: Sequence[Photo] = ()) -> dic
                 "name = excluded.name, role = excluded.role",
                 (_clip(who["instance"]), _clip(who["user_key"]), _clip(who["agency_id"]),
                  _clip(who["agency_name"]), _clip(who["name"]), _clip(who["role"]), _now()))
+            _ensure_instance_broadcast(db, _clip(who["instance"]))
             tid = _thread_id(db, _clip(who["instance"]), _clip(who["user_key"]))
             assert tid is not None
             if _over_send_limit(db, tid):
@@ -546,6 +548,7 @@ def instance_read(request: Request, body: InstanceRead = Body(...)) -> dict[str,
                 if tid is None:
                     tid = db.execute("INSERT INTO threads (instance, user_key, last_at) VALUES (?, ?, ?)",
                                      (instance, user_key, _now())).lastrowid
+                    _ensure_instance_broadcast(db, instance)
                     ids = [tid, *ids]
                 db.execute(
                     "UPDATE threads SET user_read_id = MAX(user_read_id, COALESCE("
@@ -589,7 +592,6 @@ def logout(request: Request) -> JSONResponse:
 def owner_threads(request: Request) -> dict[str, Any]:
     _owner(request)
     with contextlib.closing(_connect()) as db:
-        _ensure_broadcasts(db)
         rows = db.execute(
             "SELECT t.id, t.instance, t.user_key, t.agency_id, t.agency_name, t.name, t.role, t.last_at, "
             "(SELECT text FROM messages WHERE thread_id = t.id ORDER BY id DESC LIMIT 1) AS last_text, "
@@ -603,10 +605,14 @@ def owner_threads(request: Request) -> dict[str, Any]:
 
 
 def _ensure_broadcasts(db: sqlite3.Connection) -> None:
+    instances = [r[0] for r in db.execute("SELECT DISTINCT instance FROM threads WHERE user_key != ?", (EVERYONE,))]
+    for instance in (EVERYONE, *instances):
+        _ensure_instance_broadcast(db, instance)
+
+
+def _ensure_instance_broadcast(db: sqlite3.Connection, instance: str) -> None:
     db.execute("INSERT OR IGNORE INTO threads (instance, user_key, name, role, last_at) "
-               "SELECT DISTINCT instance, ?, 'Everyone', 'broadcast', ? FROM threads WHERE user_key != ? "
-               "UNION SELECT ?, ?, 'Everyone', 'broadcast', ?",
-               (EVERYONE, _now(), EVERYONE, EVERYONE, EVERYONE, _now()))
+               "VALUES (?, ?, 'Everyone', 'broadcast', ?)", (instance, EVERYONE, _now()))
 
 
 def _thread_row(db: sqlite3.Connection, thread_id: int) -> dict[str, Any]:

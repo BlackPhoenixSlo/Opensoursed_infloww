@@ -15,6 +15,7 @@ type Waiter = { token: (value: string) => void; error: (e: Error) => void };
 
 const STORE = "chatterly:push-native-endpoint";
 const IDS = "chatterly:push-native-ids";
+const LATEST_ID = "chatterly:push-native-latest-id";
 const KNOWN_MAX = 5;
 const TOKEN_MS = 15_000;
 const REFRESH_MS = 60_000;
@@ -35,10 +36,6 @@ function permissionOf(r: { receive: string }): Permission {
 
 function wireToken(token: string): string {
   return nativeProvider() === "apns" ? token.toLowerCase() : token;
-}
-
-function nativeEndpoint(token: string): string {
-  return `native:${nativeProvider()}:${shellTopic()}:${wireToken(token)}`;
 }
 
 const memo = new Map<string, string[]>();
@@ -69,7 +66,10 @@ function writeList(key: string, all: string[]): void {
 const knownEndpoints = () => readList(STORE);
 const setKnown = (all: string[]) => writeList(STORE, all);
 const knownIds = () => readList(IDS);
-const rememberId = (id: string) => writeList(IDS, [...knownIds().filter((x) => x !== id), id]);
+function rememberId(id: string): void {
+  writeList(LATEST_ID, [id]);
+  writeList(IDS, [...knownIds().filter((x) => x !== id), id]);
+}
 
 const relaySaysNotConfigured = (e: unknown) => e instanceof RelayError && e.status === 503
   && typeof (e.body as { detail?: { reason?: unknown } } | null)?.detail?.reason === "string";
@@ -96,11 +96,21 @@ export function nativeTransport(core: PushCore): PushTransport {
   }
 
   async function dropKnown(keep: string | null, gen?: number): Promise<void> {
-    for (const ep of knownEndpoints()) {
+    const ids = [...knownIds()].reverse();
+    const latest = readList(LATEST_ID)[0] ?? ids[0];
+    if (latest && !readList(LATEST_ID).length) writeList(LATEST_ID, [latest]);
+    for (const id of ids) {
       if (gen !== undefined && !core.live(gen)) return;
-      if (ep === keep) continue;
-      const ok = await relay.delete("/push/subscription", undefined, { endpoint: ep }).then(() => true, () => false);
-      if (ok) setKnown(knownEndpoints().filter((x) => x !== ep));
+      if (id === keep) continue;
+      const result = await relay.delete<{ deleted: number }>("/push/subscription", undefined, { id }).catch(() => null);
+      if (result?.deleted === 1 || (result?.deleted === 0 && id !== latest)) {
+        writeList(IDS, knownIds().filter((x) => x !== id));
+      }
+    }
+    for (const endpoint of knownEndpoints()) {
+      if (gen !== undefined && !core.live(gen)) return;
+      const result = await relay.delete<{ deleted: number }>("/push/subscription", undefined, { endpoint }).catch(() => null);
+      if (result?.deleted === 1) setKnown(knownEndpoints().filter((x) => x !== endpoint));
     }
   }
 
@@ -165,6 +175,7 @@ export function nativeTransport(core: PushCore): PushTransport {
         throw new Error("push is not set up in this app");
       }
       await permission();
+      off = false;
       ready = true;
     })().finally(() => { priming = null; });
     await priming;
@@ -174,22 +185,25 @@ export function nativeTransport(core: PushCore): PushTransport {
     core.still(gen);
     const t = fresh ?? await token();
     core.still(gen);
-    const endpoint = nativeEndpoint(t);
+    const provider = nativeProvider();
+    const topic = shellTopic();
+    const tokenValue = wireToken(t);
     const prefs = pushBody(core.wanted() ?? settings);
-    const key = JSON.stringify([endpoint, prefs]);
+    const key = JSON.stringify([provider, topic, tokenValue, prefs]);
     const have = always ? null : core.current(key);
     if (have) {
-      await dropKnown(endpoint, gen);
+      await dropKnown(have, gen);
       return have;
     }
     const id = await core.put(relay.put<{ id: string }>("/push/native", {
-      provider: nativeProvider(), topic: shellTopic(), token: wireToken(t), ...prefs,
+      provider, topic, token: tokenValue, ...prefs,
     }), key, gen);
-    if (!core.live(gen)) return id;
     rememberId(id);
+    if (!core.live(gen)) return id;
     putAt = Date.now();
-    setKnown([...knownEndpoints().filter((ep) => ep !== endpoint), endpoint]);
-    await dropKnown(endpoint, gen);
+    const old = knownEndpoints();
+    if (old.length) setKnown(old.filter((ep) => ep !== `native:${provider}:${topic}:${tokenValue}`));
+    await dropKnown(id, gen);
     return id;
   }
 
@@ -204,7 +218,7 @@ export function nativeTransport(core: PushCore): PushTransport {
   }
 
   return {
-    supported: () => inNativeShell() && !!plugin() && !!shellTopic() && nativeProvider() !== null && !off,
+    supported: (retryNative = false) => (retryNative || !off) && inNativeShell() && !!plugin() && !!shellTopic() && nativeProvider() !== null,
     permission: () => cachedPermission,
     prime,
     primed: () => ready,
@@ -215,16 +229,8 @@ export function nativeTransport(core: PushCore): PushTransport {
     },
     sync: (settings, gen, forced) => sync(settings, gen, forced && Date.now() - putAt >= REFRESH_MS),
     show: async () => {},
-    async unsubscribe() {
-      const ep = knownEndpoints().at(-1);
-      if (ep) {
-        await relay.delete("/push/subscription", undefined, { endpoint: ep });
-        setKnown(knownEndpoints().filter((x) => x !== ep));
-      }
-      await dropKnown(null);
-    },
-    owed: () => knownEndpoints().length > 0,
-    leave: () => dropKnown(null),
+    unsubscribe: () => dropKnown(null),
+    owed: () => knownIds().length > 0 || knownEndpoints().length > 0,
     cancel: (reason) => waiter?.error(reason),
     reset() {
       off = false;
@@ -253,7 +259,7 @@ export function tapPath(a: TapAction, mine: string[]): string | null {
 export function listenNativeTaps(onHref: (href: string) => void): () => void {
   const p = inNativeShell() ? plugin() : undefined;
   // the plugin retains an unconsumed launch tap, so the next server's page gets it
-  if (!p || leaveTarget(window.SHELL_LEAVE_TO, window.location.href)) return () => {};
+  if (!p || leaveTarget(window.SHELL_LEAVE_TO, window.location.href, window.SHELL_SERVER_URL)) return () => {};
   const handles = [
     p.addListener("pushNotificationActionPerformed", (a) => {
       const path = tapPath(a, knownIds());

@@ -6,6 +6,7 @@ import { User } from "lucide-react";
 
 import type { OFMessage } from "@/lib/relay";
 import { type FanId } from "@/lib/fanId";
+import type { RetryOpts } from "@/lib/sendStash";
 import { cn } from "@/lib/utils";
 import { giphyUrl } from "@/lib/ofMedia";
 import { useCompactMedia } from "@/hooks/useCompactMedia";
@@ -36,7 +37,7 @@ export const Bubble = memo(function Bubble({
   accountId: string | null;
   fanId: FanId | null;
   ownerUserId: number | null;
-  onRetry: (tempId: number) => void;
+  onRetry: (tempId: number, opts?: RetryOpts) => void;
   onDiscard?: (tempId: number) => void;
   onCancelScheduled?: (tempId: number) => void;
   onToggleLike?: (msg: OFMessage) => void;

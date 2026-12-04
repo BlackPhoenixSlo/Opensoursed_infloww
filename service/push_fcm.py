@@ -151,8 +151,10 @@ def _mint_lock() -> asyncio.Lock:
     return _lock
 
 
-def _gone() -> Answer:
-    return (401, None) if _cfg is None else (503, None)
+def _gone() -> pd.Sent:
+    if _cfg is None:
+        return pd.Sent(401, note="fcm push is not configured on this relay")
+    return pd.Sent(503)
 
 
 def _hold(cfg: _Config, answer: Answer, seconds: float) -> Answer:
@@ -179,7 +181,7 @@ def _retry_after_s(raw: str | None) -> float:
     return min(max(s, BLIP_S), REFUSED_S) if math.isfinite(s) else BLIP_S
 
 
-async def _bearer(cfg: _Config, client: httpx.AsyncClient) -> str | Answer:
+async def _bearer(cfg: _Config, client: httpx.AsyncClient) -> str | Answer | pd.Sent:
     global _token
     if tok := _cached(cfg):
         return tok
@@ -239,50 +241,61 @@ def _message(token: str, payload: dict) -> dict:
     }}
 
 
-def _error_codes(r: httpx.Response) -> set[str]:
+def _invalid_token(r: httpx.Response) -> bool:
+    if r.status_code not in (400, 404):
+        return False
     try:
-        details = r.json()["error"]["details"]
-        return {d["errorCode"] for d in details if isinstance(d, dict) and isinstance(d.get("errorCode"), str)}
-    except (ValueError, KeyError, TypeError, AttributeError):
-        return set()
+        error = r.json()["error"]
+        details = error["details"]
+    except (ValueError, KeyError, TypeError):
+        return False
+    if not isinstance(details, list):
+        return False
+    if r.status_code == 404:
+        return any(isinstance(d, dict) and d.get("errorCode") == "UNREGISTERED" for d in details)
+    return error.get("status") == "INVALID_ARGUMENT" and any(
+        isinstance(v, dict) and v.get("field") == "message.token"
+        for d in details if isinstance(d, dict) and isinstance(d.get("fieldViolations"), list)
+        for v in d["fieldViolations"]
+    )
+
+
+_AUTH_REFUSED = "fcm refused the relay's push credentials; check its key file"
 
 
 async def send(token: str, topic: str, payload: dict, urgency: str, client: httpx.AsyncClient) -> pd.Sent:
-    return pd.Sent(*await _send(token, payload, client))
-
-
-async def _send(token: str, payload: dict, client: httpx.AsyncClient) -> Answer:
     global _token
     cfg = _current()
     if cfg is None:
-        return 401, None
+        return _gone()
     bearer = await _bearer(cfg, client)
-    if not isinstance(bearer, str):
+    if isinstance(bearer, pd.Sent):
         return bearer
+    if not isinstance(bearer, str):
+        return pd.Sent(*bearer)
     if _current() is not cfg:
         return _gone()
     body = _compact_json(_message(token, payload))
     if not push_native.fenced():
-        return None, None
+        return pd.Sent(None)
     try:
         r = await client.post(SEND_URL.format(project_id=cfg.project_id), content=body,
                               headers={"Authorization": f"Bearer {bearer}", "Content-Type": "application/json"})
     except httpx.HTTPError:
-        return None, None
+        return pd.Sent(None)
     s = r.status_code
     if 200 <= s < 300:
-        return 200, None
-    # A raw 404 would make push_decide.outcome prune the row; only Google's UNREGISTERED means the token is gone.
-    if s == 404 and "UNREGISTERED" in _error_codes(r):
-        return 410, None
+        return pd.Sent(200)
+    if _invalid_token(r):
+        return pd.Sent(410)
     if _current() is not cfg:
         return _gone()
     if s == 401:
         if _token is not None and _token[1] == bearer:
             _token = None
-        return 503, None
+        return pd.Sent(503, note=_AUTH_REFUSED)
     if s == 429:
-        return 429, r.headers.get("retry-after") or RETRY_AFTER_429
+        return pd.Sent(429, r.headers.get("retry-after") or RETRY_AFTER_429)
     if s >= 500:
-        return 503, r.headers.get("retry-after")
-    return 400, None
+        return pd.Sent(503, r.headers.get("retry-after"))
+    return pd.Sent(400)

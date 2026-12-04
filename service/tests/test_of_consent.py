@@ -75,9 +75,25 @@ def case_on_media_adds_the_field_on_every_media_send():
 
 
 def case_off_never_adds_it():
-    for aid in (OFF_AGAIN, NEVER):
-        for kind, body in _media_sends(_client(aid)):
-            assert "isConsentAccepted" not in body, (aid, kind, body)
+    for kind, body in _media_sends(_client(OFF_AGAIN)):
+        assert "isConsentAccepted" not in body, (kind, body)
+
+
+def case_no_row_is_on():
+    assert of_consent.auto_accept(NEVER) is True
+    for kind, body in _media_sends(_client(NEVER)):
+        assert body.get("isConsentAccepted") is True, (kind, body)
+
+
+def case_accept_consent_forces_one_media_send_only():
+    c = _client(OFF_AGAIN)
+    _chat, _path, body, _retry = c.prepare_message(5, "hi", media_files=[111], auto_tag=False, accept_consent=True)
+    assert body.get("isConsentAccepted") is True, body
+    _chat, _path, body, _retry = c.prepare_message(5, "hi", auto_tag=False, accept_consent=True)
+    assert "isConsentAccepted" not in body, body
+    _chat, _path, body, _retry = c.prepare_message(5, "hi", media_files=[111], auto_tag=False)
+    assert "isConsentAccepted" not in body, body
+    assert of_consent.auto_accept(OFF_AGAIN) is False
 
 
 def case_on_text_only_never_adds_it():
@@ -85,10 +101,9 @@ def case_on_text_only_never_adds_it():
         assert "isConsentAccepted" not in body, (kind, body)
 
 
-def case_other_account_and_no_account_stay_off():
-    for c in (_client("771999"), _client(None)):
-        for kind, body in _media_sends(c):
-            assert "isConsentAccepted" not in body, (kind, body)
+def case_no_account_stays_off():
+    for kind, body in _media_sends(_client(None)):
+        assert "isConsentAccepted" not in body, (kind, body)
 
 
 def case_a_failed_read_is_off():

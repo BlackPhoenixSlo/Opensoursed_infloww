@@ -468,14 +468,15 @@ async def run(account_id: str, payload: dict, *, run_id: int) -> dict:
         await _set_pending(account_id, fid, job_id, now)
         return {"test_fan": fid, "enqueued": 1, "job_id": job_id}
 
-    client = await asyncio.to_thread(ax._make_client, account_id)
-    try:
-        online = await asyncio.to_thread(lambda: client.iter_online_subscribers(max_fans=limit))
-    except Exception as e:
-        if reason := lacks_reason(e):
-            return {"online": 0, "enqueued": 0, "reason": reason}
-        raise
-    online_cache.store(account_id, online, partial=limit <= online_cache.CAP and len(online or ()) >= limit)
+    with online_cache.write_fence(account_id) as fence:
+        client = await asyncio.to_thread(ax._make_client, account_id)
+        try:
+            online = await asyncio.to_thread(lambda: client.iter_online_subscribers(max_fans=limit))
+        except Exception as e:
+            if reason := lacks_reason(e):
+                return {"online": 0, "enqueued": 0, "reason": reason}
+            raise
+        online_cache.store_nudge_scan(account_id, online, limit=limit, fence=fence)
 
     online_objs: dict[int, dict] = {}
     for f in (online or []):

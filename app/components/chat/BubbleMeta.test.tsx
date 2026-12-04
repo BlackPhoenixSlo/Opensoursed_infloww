@@ -38,6 +38,29 @@ describe("BubbleStatusRow failed send", () => {
   });
 });
 
+describe("BubbleStatusRow consent refusal", () => {
+  const CONSENT = { detail: { message: "Consent not accepted" } };
+
+  it("offers accept consent & resend and passes the flag", () => {
+    const retry = vi.fn();
+    row(failed(CONSENT), retry);
+    fireEvent.click(screen.getByRole("button", { name: /accept consent & resend/ }));
+    expect(retry).toHaveBeenCalledWith(-1, { acceptConsent: true });
+    expect(screen.getByRole("button", { name: "failed — retry" })).toBeTruthy();
+  });
+
+  it("only on a consent refusal", () => {
+    row(failed({ detail: { message: "Cannot send message to this user" } }));
+    expect(screen.queryByRole("button", { name: /accept consent/ })).toBeNull();
+  });
+
+  it("gone once a consent resend failed too; plain retry stays", () => {
+    row({ ...failed(CONSENT), _acceptConsent: true });
+    expect(screen.queryByRole("button", { name: /accept consent/ })).toBeNull();
+    expect(screen.getByRole("button", { name: "failed — retry" })).toBeTruthy();
+  });
+});
+
 describe("BubbleStatusRow send failed while the app updates", () => {
   afterEach(() => { resetRelayUpdating(); vi.unstubAllGlobals(); });
 

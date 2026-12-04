@@ -52,8 +52,8 @@ class SendsMixin:
                              native_rf=retry_plan.native_rf)
             return self.post_json(path, json_body=retry)
 
-    def _consent(self, body: dict) -> None:
-        of_consent.apply(body, getattr(self, "account_id", None))
+    def _consent(self, body: dict, *, force: bool = False) -> None:
+        of_consent.apply(body, getattr(self, "account_id", None), force=force)
 
 
     def send_message(self, chat_id: str | int, text: str, **kwargs: Any) -> dict:
@@ -83,7 +83,8 @@ class SendsMixin:
                      giphy_id: str | None = None,
                      rf_guest: list[int] | None = None,
                      rf_partner: list[int] | None = None,
-                     auto_tag: bool = True) -> tuple[str | int, str, dict, _CoTagRetry | None]:
+                     auto_tag: bool = True,
+                     accept_consent: bool = False) -> tuple[str | int, str, dict, _CoTagRetry | None]:
         text = _guard_outbound(text, chat=True)
         body = self._message_body(
             text, locked_text=locked_text, price=price, media_files=media_files,
@@ -91,7 +92,7 @@ class SendsMixin:
             reply_to_message_id=reply_to_message_id, giphy_id=giphy_id,
             rf_guest=rf_guest, rf_partner=rf_partner)
         retry_plan = self._apply_cotags(body, media_files, tagged_users, auto_tag)
-        self._consent(body)
+        self._consent(body, force=accept_consent)
         log_of.info(
             "send_message chat=%s price=%s mediaFiles=%r previews=%r "
             "userTags=%r rfTag=%r giphyId=%r",

@@ -25,9 +25,13 @@ router = APIRouter(prefix="/push", tags=["push"])
 
 MAX_PER_PRINCIPAL = 10
 RATE_PUT = 20
+RATE_TEST = 5
+MAX_TESTS_IN_FLIGHT = 16
 SIGNED_OUT_S = 600
 TYPE_KEYS = frozenset({"message", "purchases", "tip", "subscribed", "commented", "mentioned", "favorited"})
 _puts: dict[tuple[str, str], deque] = {}
+_test_requests: dict[tuple[str, str], deque] = {}
+_tests_in_flight: set[tuple[str, str]] = set()
 _endpoint_locks: weakref.WeakValueDictionary[str, asyncio.Lock] = weakref.WeakValueDictionary()
 _signed_out: dict[tuple[str, str, int], float] = {}
 
@@ -59,16 +63,17 @@ def _principal(request: Request) -> tuple[str, str, int]:
     raise HTTPException(status_code=401, detail="sign in required")
 
 
-def _rate(kind: str, pid: str) -> None:
+def _rate(kind: str, pid: str, requests: dict[tuple[str, str], deque] = _puts,
+          limit: int = RATE_PUT, detail: str = "too many subscription updates") -> None:
     now = time.monotonic()
-    q = _puts.setdefault((kind, pid), deque())
+    q = requests.setdefault((kind, pid), deque())
     while q and now - q[0] > 60:
         q.popleft()
-    if len(q) >= RATE_PUT:
-        raise HTTPException(status_code=429, detail="too many subscription updates")
+    if len(q) >= limit:
+        raise HTTPException(status_code=429, detail=detail)
     q.append(now)
-    if len(_puts) > 10_000:
-        _puts.clear()
+    if len(requests) > 10_000:
+        requests.clear()
 
 
 def _live() -> None:
@@ -152,31 +157,51 @@ async def put_native(request: Request, body: _NativeBody = Body(...)) -> dict:
 async def _save(kind: str, pid: str, issued: int, endpoint: str, p256dh: str, auth: str, types: list[str],
                 platforms: dict[str, bool]) -> str:
     args = (kind, pid, issued, endpoint, p256dh, auth, types, platforms)
+    principal = (kind, pid, issued)
     native = push_native.parse(endpoint)
     lock = f"native:fcm::{native[2]}" if native is not None and native[0] == "fcm" else endpoint
     async with _endpoint_locks.setdefault(lock, asyncio.Lock()):
+        if native is not None and principal in _signed_out:
+            raise HTTPException(status_code=401, detail="signed out meanwhile")
         try:
-            sub, evicted = await _store(*args)
+            sub, evicted, previous = await _store(*args)
         except (IntegrityError, StaleDataError):
-            sub, evicted = await _store(*args)
+            sub, evicted, previous = await _store(*args)
         for sid in evicted:
             push_send.forget(sid)
-        if (kind, pid, issued) in _signed_out:
-            async with get_session() as s:
-                await s.execute(delete(PushSubscription).where(
-                    PushSubscription.id == sub.id, PushSubscription.principal_kind == kind,
-                    PushSubscription.principal_id == pid, PushSubscription.issued_ms == issued))
-            push_send.forget(sub.id)
+        if principal in _signed_out:
+            await _remove_binding(sub.id, principal, previous)
             raise HTTPException(status_code=401, detail="signed out meanwhile")
         push_send.upsert(sub)
     return sub.id
 
 
+async def _remove_binding(sid: str, principal: tuple[str, str, int],
+                          previous: PushSubscription | None = None) -> None:
+    kind, pid, issued = principal
+    prior = (previous.principal_kind, previous.principal_id, previous.issued_ms) if previous is not None else None
+    async with get_session() as s:
+        await s.execute(delete(PushSubscription).where(
+            PushSubscription.id == sid, PushSubscription.principal_kind == kind,
+            PushSubscription.principal_id == pid, PushSubscription.issued_ms == issued))
+        if previous is not None and prior not in _signed_out:
+            s.add(previous)
+    if previous is not None and prior is not None:
+        if prior in _signed_out:
+            await _remove_binding(sid, prior)
+        else:
+            push_send.upsert(push_send.sub_from_row(previous))
+    else:
+        push_send.forget(sid)
+
+
 async def _store(kind: str, pid: str, issued: int, endpoint: str, p256dh: str, auth: str, types: list[str],
-                 prefs: dict[str, bool]) -> tuple[push_send.Sub, list[str]]:
+                 prefs: dict[str, bool]) -> tuple[push_send.Sub, list[str], PushSubscription | None]:
     types_json = json.dumps(sorted(set(types) & TYPE_KEYS))
     prefs_json = json.dumps({k: bool(v) for k, v in prefs.items() if k in platforms.KEYS})
     now = datetime.utcnow()
+    native = push_native.parse(endpoint) is not None
+    previous = None
     async with get_session() as s:
         row = (await s.execute(select(PushSubscription).where(
             PushSubscription.endpoint == endpoint))).scalar_one_or_none()
@@ -186,6 +211,8 @@ async def _store(kind: str, pid: str, issued: int, endpoint: str, p256dh: str, a
         elif (row.principal_kind, row.principal_id) != (kind, pid):
             if (row.p256dh, row.auth) != (p256dh, auth):
                 raise HTTPException(status_code=409, detail="endpoint bound to another session")
+            if native:
+                previous = PushSubscription(**{c.key: getattr(row, c.key) for c in PushSubscription.__table__.columns})
             await s.execute(delete(PushSent).where(PushSent.sub_id == row.id))
         row.p256dh, row.auth = p256dh, auth
         row.principal_kind, row.principal_id, row.issued_ms = kind, pid, issued
@@ -201,7 +228,9 @@ async def _store(kind: str, pid: str, issued: int, endpoint: str, p256dh: str, a
         evicted = [r.id for r in mine[MAX_PER_PRINCIPAL:] if r.id != row.id]
         if evicted:
             await s.execute(delete(PushSubscription).where(PushSubscription.id.in_(evicted)))
-        return push_send.sub_from_row(row), moved + evicted
+        if native and (kind, pid, issued) in _signed_out:
+            raise HTTPException(status_code=401, detail="signed out meanwhile")
+        return push_send.sub_from_row(row), moved + evicted, previous
 
 
 async def _other_fcm_topics(s, endpoint: str, keep: str) -> list[str]:
@@ -216,15 +245,23 @@ async def _other_fcm_topics(s, endpoint: str, keep: str) -> list[str]:
 
 
 class _DelBody(BaseModel):
-    endpoint: str = Field(..., min_length=1, max_length=pd.ENDPOINT_MAX)
+    endpoint: str | None = Field(None, min_length=1, max_length=pd.ENDPOINT_MAX)
+    id: str | None = Field(None, min_length=1, max_length=64)
 
 
 @router.delete("/subscription")
 async def delete_subscription(request: Request, body: _DelBody = Body(...)) -> dict:
     kind, pid, _ = _principal(request)
+    if body.id is not None and body.endpoint is None:
+        match = PushSubscription.id == body.id
+        match &= PushSubscription.endpoint.startswith("native:")
+    elif body.endpoint is not None and body.id is None:
+        match = PushSubscription.endpoint == body.endpoint
+    else:
+        raise HTTPException(status_code=422, detail="provide exactly one of id or endpoint")
     async with get_session() as s:
         ids = (await s.execute(delete(PushSubscription).where(
-            PushSubscription.endpoint == body.endpoint, PushSubscription.principal_kind == kind,
+            match, PushSubscription.principal_kind == kind,
             PushSubscription.principal_id == pid).returning(PushSubscription.id))).scalars().all()
     for sid in ids:
         push_send.forget(sid)
@@ -254,7 +291,16 @@ async def post_test(request: Request, body: _TestBody = Body(...)) -> dict:
         raise HTTPException(status_code=404, detail="no such subscription")
     if sub.provider is None:
         _live()
-    return await push_send.send_test(body.id, body.delay_s, kind, pid)
+        return await push_send.send_test(body.id, body.delay_s, kind, pid)
+    principal = (kind, pid)
+    if principal in _tests_in_flight or len(_tests_in_flight) >= MAX_TESTS_IN_FLIGHT:
+        raise HTTPException(status_code=429, detail="too many test pushes in flight")
+    _rate(kind, pid, _test_requests, RATE_TEST, "too many test pushes")
+    _tests_in_flight.add(principal)
+    try:
+        return await push_send.send_test(body.id, body.delay_s, kind, pid)
+    finally:
+        _tests_in_flight.remove(principal)
 
 
 async def forget_cookies(request: Request) -> int:

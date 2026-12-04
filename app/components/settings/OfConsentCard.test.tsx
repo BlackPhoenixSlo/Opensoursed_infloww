@@ -40,10 +40,11 @@ function mount(state: OfConsent) {
 afterEach(() => { cleanup(); vi.clearAllMocks(); });
 
 describe("OfConsentCard", () => {
-  it("shows for a Creator OF never flagged, off, with no warning", async () => {
-    mount(view({ required: false }));
+  it("shows for a Creator OF never flagged, on by default, with no warning", async () => {
+    mount(view({ required: false, auto_accept: true }));
     const box = await screen.findByRole("checkbox", { name: "Auto-accept OnlyFans consent" });
-    expect(box).not.toBeChecked();
+    expect(box).toBeChecked();
+    expect(screen.getByText(/On by default/)).toBeTruthy();
     expect(screen.queryByTestId("consent-warn")).toBeNull();
     expect(screen.queryByTestId("consent-who")).toBeNull();
   });

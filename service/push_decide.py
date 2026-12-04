@@ -1,8 +1,10 @@
 from __future__ import annotations
 
 import ipaddress
+import time
 import zlib
 from collections import OrderedDict
+from email.utils import parsedate_to_datetime
 from typing import Any, Literal, NamedTuple, Optional
 from urllib.parse import urlsplit
 
@@ -52,13 +54,21 @@ def outcome(status: Optional[int]) -> Outcome:
     return "fail"
 
 
-def retry_delay(attempt: int, retry_after: Optional[str] = None) -> Optional[float]:
+def retry_delay(attempt: int, retry_after: Optional[str] = None, *, budget_s: float | None = None) -> Optional[float]:
     if attempt >= len(RETRY_DELAYS_S):
         return None
     try:
         ra = float(retry_after) if retry_after is not None else None
     except ValueError:
         ra = None
+        if budget_s is not None and retry_after is not None:
+            try:
+                ra = max(0.0, parsedate_to_datetime(retry_after).timestamp() - time.time())
+            except (ValueError, OverflowError, OSError):
+                pass
+    if budget_s is not None:
+        delay = ra if ra is not None and 0 <= ra else RETRY_DELAYS_S[attempt]
+        return delay if delay <= budget_s else None
     if ra is not None and 0 <= ra:
         return min(ra, RETRY_AFTER_MAX_S)
     return RETRY_DELAYS_S[attempt]

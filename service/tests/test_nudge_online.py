@@ -487,7 +487,9 @@ async def case_the_scan_fills_the_online_fans_list():
     await _seed_cfg(aid)
     _use_fake([_online(4001, "Gus", avatar="https://a/g.jpg"), {"name": "no id"}])
     await run_once(aid, "nudge_online", payload={})
-    assert relay_cache.peek_fresh(online_ids.NS, aid, ()) == {
+    roster = dict(relay_cache.peek_fresh(online_ids.NS, aid, ()))
+    assert roster.pop("written_at") <= online_ids.time.monotonic()
+    assert roster == {
         "ids": ["4001"], "capped": False,
         "fans": [{"id": "4001", "name": "Gus", "username": "Gus", "avatar": "https://a/g.jpg"}]}
 

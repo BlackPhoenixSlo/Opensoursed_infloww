@@ -242,8 +242,10 @@ async def _deliver(sub: Sub, job: _Job) -> None:
         _lat_ms.append((time.monotonic() - job.t0) * 1000)
         if job.durable:
             await _record_sent(sub.id, n.tag, job.bound)
-    elif verdict == "retry" and (delay := pd.retry_delay(job.attempt, sent.retry_after)) is not None \
-            and len(_retries) < RETRY_TASKS:
+    elif verdict == "retry" and len(_retries) < RETRY_TASKS and (delay := pd.retry_delay(
+            job.attempt, sent.retry_after,
+            budget_s=pd.TTL_S - (time.monotonic() - job.t0) if sub.provider == "fcm" else None,
+    )) is not None:
         _n["retries"] += 1
         _spawn(_retry_later(delay, job._replace(attempt=job.attempt + 1)), _retries)
     else:

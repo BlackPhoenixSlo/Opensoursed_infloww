@@ -21,7 +21,7 @@ from db.models import (  # noqa: E402
 )
 
 PW = "secretpw"
-A1, A_REQ, B1 = "772001", "772002", "772011"
+A1, A_REQ, A_OFF, B1 = "772001", "772002", "772003", "772011"
 U: dict[str, str] = {}
 
 
@@ -49,6 +49,7 @@ async def _seed() -> None:
     U["founder"] = await _user("consent_founder", is_admin=True)
     await _account(A1, U["owner"], U["founder"])
     await _account(A_REQ, U["owner"])
+    await _account(A_OFF, U["owner"])
     await _account(B1, U["other"])
     cid = uuid.uuid4().hex
     now = datetime.utcnow()
@@ -89,7 +90,7 @@ def _n(account_id: str) -> int:
 def case_owner_turns_it_on_and_off_each_change_one_row_with_who_and_when():
     c = _login("consent_owner")
     g = c.get(f"/admin/of-consent/{A1}").json()
-    assert (g["auto_accept"], g["changed"]) == (False, None), g
+    assert (g["auto_accept"], g["changed"]) == (True, None), g
     t0 = datetime.utcnow() - timedelta(seconds=1)
     r = c.put(f"/admin/of-consent/{A1}", json={"auto_accept": True})
     assert r.status_code == 200, r.text
@@ -125,15 +126,24 @@ def case_owner_turns_it_on_and_off_each_change_one_row_with_who_and_when():
     assert r.json()["changed"]["enabled"] is False and r.json()["auto_accept"] is False, r.json()
 
 
+def case_turning_the_default_off_records_a_row():
+    c = _login("consent_owner")
+    assert _n(A_OFF) == 0
+    r = c.put(f"/admin/of-consent/{A_OFF}", json={"auto_accept": False})
+    assert r.status_code == 200 and r.json()["auto_accept"] is False, r.text
+    assert [x.enabled for x in asyncio.run(_rows(A_OFF))] == [False]
+    assert c.get(f"/admin/of-consent/{A_OFF}").json()["auto_accept"] is False
+
+
 def case_required_follows_the_consent_notice():
     c = _login("consent_owner")
     g = c.get(f"/admin/of-consent/{A_REQ}").json()
-    assert (g["required"], g["auto_accept"]) == (True, False), g
+    assert (g["required"], g["auto_accept"]) == (True, True), g
     g = c.get(f"/admin/of-consent/{A1}").json()
     assert g["required"] is False and "show" not in g, g
     assert asyncio.run(consent_notices.clear(A_REQ)) == 1
     g = c.get(f"/admin/of-consent/{A_REQ}").json()
-    assert (g["required"], g["auto_accept"]) == (False, False), g
+    assert (g["required"], g["auto_accept"]) == (False, True), g
     assert asyncio.run(consent_notices.flag(A_REQ, "NC")) == 1
 
 

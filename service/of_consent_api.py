@@ -23,7 +23,7 @@ async def _view(s: Any, account_id: str) -> dict[str, Any]:
         select(AgencyNotification.id).where(AgencyNotification.kind == consent_notices.KIND,
                                             AgencyNotification.account_id == account_id).limit(1))
                 ).first() is not None
-    return {"account_id": account_id, "auto_accept": bool(row and row.enabled), "required": required,
+    return {"account_id": account_id, "auto_accept": of_consent.enabled(row), "required": required,
             "changed": None if row is None else {
                 "enabled": bool(row.enabled), "user_id": row.user_id, "username": row.username,
                 "employee_id": row.employee_id, "at": iso_z(row.at)}}
@@ -51,7 +51,7 @@ async def put_of_consent(account_id: str, body: dict = Body(...)) -> dict[str, A
     emp = await employees.get_owner_employee_id(user) if user is not None else None
     async with get_session() as s:
         row = await of_consent.current(s, account_id)
-        if bool(row and row.enabled) != want:
+        if row is None or of_consent.enabled(row) != want:
             await of_consent.record(s, account_id, want, user_id=user and user.id,
                                     username=user and user.username, employee_id=emp,
                                     at=datetime.utcnow())

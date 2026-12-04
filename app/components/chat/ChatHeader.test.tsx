@@ -402,7 +402,7 @@ describe("ChatHeader", () => {
     it('reads "Available now" for a Fan on the Creator\'s cached OnlyFans online list, though the row and the cached user say nothing, and never reads the list itself', async () => {
       serve();
       const client = makeTestQueryClient();
-      client.setQueryData(onlineSubscribersKey(ACCOUNT_ID), { ids: new Set([String(FAN_ID)]), fans: [], hasMore: false });
+      client.setQueryData(onlineSubscribersKey(ACCOUNT_ID), { ids: new Set([String(FAN_ID)]), fans: [], hasMore: false, writtenAt: Date.now() });
       renderHeader({}, client);
       expect(await screen.findByText("Available now")).toBeInTheDocument();
       expect(relayGet).not.toHaveBeenCalledWith("/api/of/v2/subscribers/online-ids", expect.anything());
