@@ -73,6 +73,7 @@ function renderDrawer(focusNotesRequest?: number) {
 
 beforeEach(() => {
   qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  qc.setQueryData(["chatter", "self", "accounts"], [{ account_id: "acct-a", platform: "onlyfans" }]);
   update.mutate.mockReset();
   queueOFUser({ id: 7, displayName: "from OF", notice: "note from OF" });
 });
@@ -87,6 +88,15 @@ describe("FanDrawer edit-freshness", () => {
     qc.setQueryData(["of-user", "acct-a", 7, "full"], { id: 7, displayName: "cached", notice: "" });
     renderDrawer();
     await waitFor(() => expect(nick().value).toBe("cached"));
+    await new Promise((r) => setTimeout(r, 20));
+    expect(ofReads()).toBe(0);
+  });
+
+  it("a privacy.com.br Creator: engaging a field reads nothing from OF", async () => {
+    const user = userEvent.setup();
+    qc.setQueryData(["chatter", "self", "accounts"], [{ account_id: "acct-a", platform: "privacy" }]);
+    renderDrawer();
+    await user.click(note());
     await new Promise((r) => setTimeout(r, 20));
     expect(ofReads()).toBe(0);
   });

@@ -57,8 +57,8 @@ export function referralsAsRevenue(r: ReferralsResp | undefined) {
   const days = new Map<string, number>();
   for (const c of r?.rows ?? []) for (const d of c.by_day) days.set(d.day, (days.get(d.day) ?? 0) + d.cents);
   return {
-    kind: { rows: r ? [{ day: null, ...row(referralsTotal(r)) }] : [] },
-    day: { rows: [...days].map(([day, cents]) => ({ day, ...row(cents), kind: null, by_kind: [row(cents)] })) },
+    kind: { rows: r ? [{ day: null, ...row(referralsTotal(r)) }] : [], currency: "USD" },
+    day: { rows: [...days].map(([day, cents]) => ({ day, ...row(cents), kind: null, by_kind: [row(cents)] })), currency: "USD" },
   };
 }
 

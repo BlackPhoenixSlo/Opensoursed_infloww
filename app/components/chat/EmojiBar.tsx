@@ -16,18 +16,19 @@ import { useInflowwPalette } from "./InflowwPalette";
 export { EMOJI_LIST, QUICK_EMOJIS };
 
 export function insertAtCursor(
-  textarea: HTMLTextAreaElement,
+  input: HTMLInputElement | HTMLTextAreaElement,
   current: string,
   inserted: string,
   setValue: (s: string) => void,
 ) {
-  const start = textarea.selectionStart;
-  const end = textarea.selectionEnd;
+  const start = input.selectionStart ?? current.length;
+  const end = input.selectionEnd ?? start;
   const next = current.slice(0, start) + inserted + current.slice(end);
   setValue(next);
+  const caret = start + inserted.length;
   setTimeout(() => {
-    textarea.focus();
-    textarea.selectionStart = textarea.selectionEnd = start + inserted.length;
+    input.focus();
+    input.setSelectionRange(caret, caret);
   }, 0);
 }
 

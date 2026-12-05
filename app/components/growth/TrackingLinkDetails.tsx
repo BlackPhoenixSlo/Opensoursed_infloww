@@ -8,7 +8,7 @@ import { HbButton, HbFilterLg } from "@/components/ui/infloww";
 import {
   ACT, LEAD, Pager, TD, TH, dateOnly, downloadCsv, useReportTz, DEFAULT_PAGE_SIZE, type PageSize,
 } from "@/components/growth/LinksListFrame";
-import { money } from "@/components/growth/linkMetrics";
+import { fmtCents, money } from "@/lib/format";
 import { usePagedFilters } from "@/hooks/pagedFilters";
 import { useOfTrackingFans, type OfTrackingFan, type OfTrackingLink } from "@/hooks/useGrowth";
 import { useActionAllowed } from "@/components/shell/useGrantedPages";
@@ -41,6 +41,7 @@ export function LinkDetails({ accountId, link, net, onBack }: {
   );
 
   const fans = q.data?.fans ?? [];
+  const cur = q.data?.currency === undefined ? "USD" : q.data.currency;
   const cols = FAN_COLS.filter((c) => c.key !== "other" || fans.some((f) => f.other_cents !== 0));
   const needle = search.trim().toLowerCase();
   const matched = fans.filter((f) => !needle
@@ -73,8 +74,8 @@ export function LinkDetails({ accountId, link, net, onBack }: {
         {exportAllowed && (
           <HbButton variant="secondary" icon={Upload} disabled={matched.length === 0} title={`${EXTRA_LABEL}: downloads a CSV`}
             onClick={() => downloadCsv(`tracking-link-fans-${link.id}`, [
-              ["Fan", "Username", ...cols.map((c) => c.title)],
-              ...matched.map((f) => [f.name, f.username, ...cols.map((c) => (fanCents(f, c.key, net) / 100).toFixed(2))]),
+              ["Fan", "Username", ...cols.map((c) => c.title), "Currency"],
+              ...matched.map((f) => [f.name, f.username, ...cols.map((c) => (fanCents(f, c.key, net) / 100).toFixed(2)), cur ?? ""]),
             ], reportTz)}>
             Export fans
           </HbButton>
@@ -116,7 +117,7 @@ export function LinkDetails({ accountId, link, net, onBack }: {
                       </div>
                     </td>
                     {cols.map((c) => (
-                      <td key={c.key} className={cn(TD, "tabular-nums")}>{money(fanCents(f, c.key, net))}</td>
+                      <td key={c.key} className={cn(TD, "tabular-nums")}>{money(fanCents(f, c.key, net), cur, fmtCents)}</td>
                     ))}
                   </tr>
                 ))}
@@ -124,7 +125,7 @@ export function LinkDetails({ accountId, link, net, onBack }: {
                   <td className={TD}>Total:</td>
                   {cols.map((c) => (
                     <td key={c.key} className={cn(TD, "tabular-nums")}>
-                      {money(shown.reduce((t, f) => t + fanCents(f, c.key, net), 0))}
+                      {money(shown.reduce((t, f) => t + fanCents(f, c.key, net), 0), cur, fmtCents)}
                     </td>
                   ))}
                 </tr>

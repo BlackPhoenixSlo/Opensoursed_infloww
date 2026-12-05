@@ -5,7 +5,7 @@ import { useCallback, useEffect, useMemo, useReducer } from "react";
 import { queryOptions, skipToken, useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
 
 import { useFallbackPlatform } from "@/lib/platform";
-import { findAccountRow, useAccountRows } from "@/hooks/useAccountRow";
+import { useAccountRows } from "@/hooks/useAccountRow";
 import { canOrFallback, useCanOrFallback } from "@/hooks/useCan";
 import { relay } from "@/lib/relay";
 
@@ -163,7 +163,7 @@ export function useOnlineCapableIds(accountIds: readonly string[]): string[] {
   const rows = useAccountRows();
   const fallback = useFallbackPlatform();
   return useMemo(() => accountIds.filter(
-    (aid) => canOrFallback(findAccountRow(rows, aid), fallback, "online_subscribers"),
+    (aid) => canOrFallback(rows(aid), fallback, "online_subscribers"),
   ), [accountIds, rows, fallback]);
 }
 

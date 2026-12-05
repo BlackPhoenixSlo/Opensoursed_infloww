@@ -3,7 +3,7 @@
 import { useReducer, useRef, type FormEvent, type ReactNode } from "react";
 import { useQuery } from "@tanstack/react-query";
 
-import { EmojiPickerButton } from "@/components/chat/EmojiBar";
+import { EmojiPickerButton, insertAtCursor } from "@/components/chat/EmojiBar";
 import {
   canSubmit, outcomeOf, planSubmit, QUICK_REPLY_EMPTY, quickReplyReducer, type SendEnded,
 } from "@/components/quickReply";
@@ -72,12 +72,8 @@ export function QuickReplyField({ accountId, fanId, name, initialText = "", auto
 
   const { text, sending, outcome } = state;
   const insert = (emoji: string) => {
-    const el = inputRef.current;
-    const start = el?.selectionStart ?? text.length;
-    const end = el?.selectionEnd ?? start;
-    dispatch({ type: "type", text: text.slice(0, start) + emoji + text.slice(end) });
-    const caret = start + emoji.length;
-    setTimeout(() => { el?.focus(); el?.setSelectionRange(caret, caret); }, 0);
+    const input = inputRef.current;
+    if (input) insertAtCursor(input, text, emoji, (text) => dispatch({ type: "type", text }));
   };
   return (
     <ReplyBar

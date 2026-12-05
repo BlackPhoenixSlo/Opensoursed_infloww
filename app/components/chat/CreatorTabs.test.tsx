@@ -15,12 +15,20 @@ import userEvent from "@testing-library/user-event";
 
 vi.mock("@/lib/relay", async (orig) =>
   (await import("./composerTestHarness")).mockRelayModule(await orig()));
-const bus = vi.hoisted(() => ({ connected: true }));
+const bus = vi.hoisted(() => ({ connected: true, listeners: new Set<(up: boolean) => void>() }));
+function streamConnected(up: boolean) {
+  bus.connected = up;
+  for (const listener of bus.listeners) listener(up);
+}
 vi.mock("@/lib/events", async (orig) => ({
   ...(await orig<typeof import("@/lib/events")>()),
   eventBus: {
-    setScope: vi.fn(), on: () => () => {},
-    onStateChange: (fn: (up: boolean) => void) => { fn(bus.connected); return () => {}; },
+    setScope: vi.fn(), isPaused: () => false, on: () => () => {},
+    onStateChange: (fn: (up: boolean) => void) => {
+      bus.listeners.add(fn);
+      fn(bus.connected);
+      return () => { bus.listeners.delete(fn); };
+    },
     onStreamState: () => () => {},
   },
 }));
@@ -60,9 +68,11 @@ vi.mock("@/contexts/EmployeeContext", async (orig) => ({
 
 import { ScopeProvider, useScope } from "@/contexts/ScopeContext";
 import { resetRosterCountsModuleState, type RosterCount } from "@/hooks/useRosterCounts";
+import { AllPlatformsContext } from "@/lib/platform";
 import { renderWithProviders } from "@/test-utils";
 import { expectDomOrder, relayGet, resetComposerHarness, routeRelay } from "./composerTestHarness";
 import { CreatorTabs } from "./CreatorTabs";
+import { WindowHeader } from "./WindowHeader";
 import { STREAM_REOPEN_GRACE_MS, useCreatorTabs, useShownCreatorTabs } from "./useCreatorTabs";
 
 /* ── fixtures ───────────────────────────────────────────────────────────── */
@@ -96,7 +106,7 @@ const COUNTS: Record<string, RosterCount> = {
 /** The roster counts' read waits on this when a case sets it. */
 let countsGate: Promise<void> | null = null;
 /** What the relay's accounts read answers; a case may change the roster. */
-let relayAccounts: Array<ReturnType<typeof account> & { freshness?: object }> = ACCOUNTS;
+let relayAccounts: Array<ReturnType<typeof account> & { freshness?: object; platform?: string }> = ACCOUNTS;
 
 // Two Employees; the first is at the keyboard unless a case says otherwise.
 const EMP_A: FixtureEmployee = { id: 300000001, display_name: "Fixture Employee A", color: null, is_active: true };
@@ -803,7 +813,7 @@ describe("CreatorTabs: the Red circle", () => {
   };
   const names = () => strip().getAllByRole("tab").map((t) => within(t).getByText(/ Creator$/).textContent);
 
-  it("draws \"9+\", the digit or a Grey circle from the slot, never the route's count; the title says the same", async () => {
+  it("draws \"9+\", the digit or unknown text from the slot, never the route's count; the title says the same", async () => {
     relayAccounts = [withTotal(zed, total(35)), withTotal(amy, total(3)), nia, withTotal(max, total(4, "socket_down"))];
     renderStrip();
     const z = await screen.findByRole("tab", { name: "Zed Creator 9+ unread" });
@@ -812,7 +822,7 @@ describe("CreatorTabs: the Red circle", () => {
     expect(a).toHaveAttribute("title", "Amy Creator — 3 unread");
     const m = strip().getByRole("tab", { name: "Max Creator unread count unknown awaiting reply unknown" });
     expect(m).toHaveAttribute("title", "Max Creator — unread count unknown — awaiting reply unknown");
-    expect(m.querySelector("[data-red-circle='grey']")).toBeInTheDocument();
+    expect(within(m).getByText("unread count unknown awaiting reply unknown")).toHaveClass("sr-only");
     expect(m.textContent).not.toMatch(/\d/);
   });
 
@@ -843,6 +853,19 @@ describe("CreatorTabs: the Red circle", () => {
     expect(a).toHaveAttribute("title", "Amy Creator — 9+ unread");
   });
 
+  it("keeps the count after the Relay reconnects within the grace", async () => {
+    relayAccounts = [withTotal(zed, total(3)), amy, nia, max];
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    renderStrip();
+    const zedTab = await screen.findByRole("tab", { name: "Zed Creator 3 unread" });
+
+    act(() => streamConnected(false));
+    await act(() => vi.advanceTimersByTimeAsync(STREAM_REOPEN_GRACE_MS / 2));
+    act(() => streamConnected(true));
+    await act(() => vi.advanceTimersByTimeAsync(STREAM_REOPEN_GRACE_MS));
+    expect(zedTab).toHaveAccessibleName("Zed Creator 3 unread");
+  });
+
   it("the Relay's stream unreachable past the grace: every tab unknown and no circle drawn, route counts or not", async () => {
     bus.connected = false;
     relayAccounts = [withTotal(zed, total(3)), amy, nia, max];
@@ -851,8 +874,7 @@ describe("CreatorTabs: the Red circle", () => {
     const z = await screen.findByRole("tab", { name: "Zed Creator 3 unread" });
     await act(() => vi.advanceTimersByTimeAsync(STREAM_REOPEN_GRACE_MS));
     expect(z).toHaveAccessibleName("Zed Creator unread count unknown awaiting reply unknown");
-    expect(z.querySelector("[data-red-circle='grey']")).toHaveClass("sr-only");
-    expect(z.querySelector("[data-amber-circle='grey']")).toHaveClass("sr-only");
+    expect(within(z).getByText("unread count unknown awaiting reply unknown")).toHaveClass("sr-only");
     expect(strip().getByRole("tab", { name: "Amy Creator unread count unknown awaiting reply unknown" })).toBeInTheDocument();
     expect(strip().getByRole("tab", { name: "Max Creator unread count unknown awaiting reply unknown" })).toBeInTheDocument();
   });
@@ -869,7 +891,7 @@ describe("CreatorTabs: the Amber circle", () => {
   const [zed, amy, nia, max] = ACCOUNTS;
   const owe = (tab: HTMLElement) => tab.querySelector<HTMLElement>("[data-badge='owe']");
 
-  it("draws \"3\", \"9+\" or a grey amber dot after the red one; the title and accessible name say \"awaiting reply\"", async () => {
+  it("draws \"3\", \"9+\" or an unknown count after the red one; the title and accessible name say \"awaiting reply\"", async () => {
     relayAccounts = [withTotal(zed, total(2, 3)), withTotal(amy, total(1, 40)), nia, withTotal(max, total(4, null))];
     renderStrip();
     const z = await screen.findByRole("tab", { name: "Zed Creator 2 unread 3 awaiting reply" });
@@ -881,11 +903,11 @@ describe("CreatorTabs: the Amber circle", () => {
     expect(owe(a)).toHaveTextContent("9+");
     const m = strip().getByRole("tab", { name: "Max Creator 4 unread awaiting reply unknown" });
     expect(m).toHaveAttribute("title", "Max Creator — 4 unread — awaiting reply unknown");
-    expect(owe(m)).toHaveAttribute("data-amber-circle", "grey");
-    expect(owe(m)!.textContent).not.toMatch(/\d/);
+    expect(owe(m)).toBeNull();
+    expect(within(m).getByText("awaiting reply unknown")).toHaveClass("sr-only");
   });
 
-  it("0 draws none; a whole-Creator grey draws two grey circles (unread + awaiting reply); a slot with no `amber` key draws the route's owe_reply", async () => {
+  it("0 draws none; a whole-Creator grey announces both counts as unknown; a slot with no `amber` key draws the route's owe_reply", async () => {
     relayAccounts = [withTotal(zed, total(2, 0)), withTotal(amy, total(5, 2, "socket_down")), nia,
                      withTotal(max, { n: 0, at: Date.now() - 1_000, v: 1, grey: null })];
     COUNTS[MAX] = { unread: 0, owe_reply: 4 };
@@ -895,7 +917,8 @@ describe("CreatorTabs: the Amber circle", () => {
     expect(owe(z)).toBeNull();
     expect(z).toHaveAttribute("title", "Zed Creator — 2 unread");
     const a = strip().getByRole("tab", { name: "Amy Creator unread count unknown awaiting reply unknown" });
-    expect(a.querySelectorAll("[data-red-circle='grey'], [data-badge='owe']")).toHaveLength(2);
+    expect(within(a).getByText("unread count unknown awaiting reply unknown")).toHaveClass("sr-only");
+    expect(owe(a)).toBeNull();
     expect(a).toHaveAttribute("title", "Amy Creator — unread count unknown — awaiting reply unknown");
     const m = strip().getByRole("tab", { name: "Max Creator 4 awaiting reply" });
     expect(owe(m)).toHaveTextContent("4");
@@ -913,6 +936,47 @@ describe("CreatorTabs: density and rows", () => {
   }
   const tablist = () => screen.getByRole("tablist", { name: "Creator tabs" });
   const oneRow = () => window.localStorage.setItem(tabsKey(EMP_A.id), JSON.stringify({ order: [], closed: [], oneRow: true }));
+
+  function renderHeader() {
+    renderWithProviders(<ScopeProvider><WindowHeader accountId={null} /></ScopeProvider>);
+    return screen.getByTestId("mp-rows-switch");
+  }
+
+  it("defaults Rows on and persists a click only for the current Employee", async () => {
+    const other = JSON.stringify({ order: [AMY], closed: [] });
+    localStorage.setItem(tabsKey(EMP_B.id), other);
+    const rows = renderHeader();
+    expect(rows).toHaveAttribute("aria-checked", "true");
+    await userEvent.click(rows);
+    expect(rows).toHaveAttribute("aria-checked", "false");
+    expect(JSON.parse(localStorage.getItem(tabsKey(EMP_A.id))!)).toMatchObject({ oneRow: true });
+    expect(localStorage.getItem(tabsKey(EMP_B.id))).toBe(other);
+    expect(Object.keys(localStorage).filter((key) => key.startsWith("chatterly:creator-tabs:")).sort())
+      .toEqual([tabsKey(EMP_A.id), tabsKey(EMP_B.id)]);
+  });
+
+  it("keeps the Rows choice for the session when storage refuses a write", async () => {
+    stripWidth(300);
+    const rows = renderHeader();
+    await screen.findByRole("tab", { name: "Zed Creator 3 unread" });
+    const setItem = Storage.prototype.setItem;
+    const write = vi.spyOn(Storage.prototype, "setItem").mockImplementation(function (this: Storage, key, value) {
+      if (key === tabsKey(EMP_A.id)) throw new DOMException("Quota exceeded", "QuotaExceededError");
+      setItem.call(this, key, value);
+    });
+    try {
+      await userEvent.click(rows);
+      expect(rows).toHaveAttribute("aria-checked", "false");
+      expect(tablist()).toHaveAttribute("data-rows", "1");
+      expect(localStorage.getItem(tabsKey(EMP_A.id))).toBeNull();
+      write.mockRestore();
+      await userEvent.click(rows);
+      expect(rows).toHaveAttribute("aria-checked", "true");
+      expect(JSON.parse(localStorage.getItem(tabsKey(EMP_A.id))!)).toEqual({ order: [], closed: [] });
+    } finally {
+      write.mockRestore();
+    }
+  });
 
   it("names fit in one row: full, one row", async () => {
     stripWidth(600);
@@ -939,6 +1003,20 @@ describe("CreatorTabs: density and rows", () => {
     expect(within(zed).getByText("Zed Creator")).not.toHaveClass("sr-only");
     expect(within(zed).getByText("3")).toBeVisible();
     expect(zed).toHaveAttribute("title", expect.stringContaining("Zed Creator"));
+  });
+
+  it("includes the platform in the short tab's accessible name", async () => {
+    oneRow();
+    stripWidth(300);
+    relayAccounts = [{ ...ACCOUNTS[0], platform: "fansly" }, ...ACCOUNTS.slice(1)];
+    renderWithProviders(
+      <AllPlatformsContext.Provider value>
+        <ScopeProvider><CreatorTabs /></ScopeProvider>
+      </AllPlatformsContext.Provider>,
+    );
+    const zed = await screen.findByRole("tab", { name: /Zed Creator/ });
+    expect(tablist()).toHaveAttribute("data-density", "short");
+    expect(zed).toHaveAccessibleName(/Fansly/);
   });
 
   it("too narrow even for circles: tight drops the unread circle from view, the awaiting-reply circle stays", async () => {

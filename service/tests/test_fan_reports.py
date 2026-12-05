@@ -78,7 +78,7 @@ def case_top_fans_split_spend_by_kind_and_rank_by_the_asked_metric():
     assert [f["fan_id"] for f in top] == [1, 2], top
     assert top[0] == {"account_id": C1, "fan_id": 1, "fan_name": "Whale", "username": "whale1",
                       "total_cents": 6500, "net_or_80_cents": 5200, "tips_cents": 500, "ppv_cents": 5000,
-                      "subs_cents": 1000, "subscribed_at": "2026-01-05T00:00:00"}, top[0]
+                      "subs_cents": 1000, "subscribed_at": "2026-01-05T00:00:00", "currency": "USD"}, top[0]
     assert (top[1]["total_cents"], top[1]["tips_cents"], top[1]["subscribed_at"]) == (3100, 3000, None), top[1]
 
     tips = _get(f"/admin/stats/fan-report?account_id={C1}&{MARCH}&sort=tips&limit=1").json()["top_fans"]
@@ -290,7 +290,8 @@ def case_signed_zero_net_and_cutoff_ties_preserve_membership_and_order():
         assert len(rows) == len(expected), rows
         assert {(r["account_id"], int(r["fan_id"])): tuple(int(r[f]) for f in fields) for r in rows} == expected
     empty = _get(f"/admin/stats/fan-report?account_id={a},{b}&from=2027-01-01&to=2027-01-02").json()
-    assert empty == {"top_fans": [], "traffic": [], "growth": []}, empty
+    assert empty == {"top_fans": [], "traffic": [], "growth": [], "currency": "USD",
+                     "subtotals": [{"currency": "USD", "cents": 0}]}, empty
 
 
 _harness.run()

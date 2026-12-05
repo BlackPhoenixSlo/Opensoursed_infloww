@@ -9,7 +9,7 @@ import { useUser } from "@/contexts/UserContext";
 import { useChatter } from "@/contexts/ChatterContext";
 import { chatterAccountsQuery, chatterSeedRows } from "@/lib/chatterAccounts";
 import { ownerAccountsQuery, type AccountsResp } from "@/lib/ownerAccounts";
-import { accountPlatform, AllPlatformsContext, usePlatform, type Platform } from "@/lib/platform";
+import { accountPlatform, AllPlatformsContext, platformRow, usePlatform, type Platform } from "@/lib/platform";
 import type { SeedRow } from "@/lib/creatorFreshness";
 import { dispatchCreatorFreshness } from "@/hooks/useCreatorFreshness";
 import { serverOffset, setRelayOffset } from "@/lib/ageClock";
@@ -142,7 +142,7 @@ export function useReportAccounts(): AccountMeta[] {
 export function usePlatformAccounts(on?: Platform, includePending = false): AccountMeta[] {
   const accounts = useActiveAccounts(includePending);
   const platform = usePlatform();
-  const all = useContext(AllPlatformsContext) && on === undefined;
+  const all = useContext(AllPlatformsContext) && on === undefined && platformRow(platform).combined;
   const selected = on ?? platform;
   return useMemo(
     () => (all ? accounts : accounts.filter((a) => accountPlatform(a) === selected)),

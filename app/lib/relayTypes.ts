@@ -191,7 +191,7 @@ export interface OFMessage {
   _failedUncertain?: boolean;
   _failedPaused?: boolean;
   _failedUpdating?: boolean;
-  _acceptConsent?: boolean;
+  _failedConsent?: boolean;
   _tempId?: number;
   _isFutureScheduled?: boolean;
   _fireAt?: string;

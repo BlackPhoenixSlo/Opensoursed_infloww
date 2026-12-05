@@ -3,6 +3,7 @@ import { useEffect } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { AppliedSettings } from "@/lib/appliedSettings";
+import { NO_FLAGS } from "@/lib/featureFlags";
 import { jsonRes, renderWithProviders } from "@/test-utils";
 
 let pathname = "/";
@@ -45,7 +46,7 @@ const enforced = (pages: string[] | null): { data: AppliedSettings } => ({
     preferences: { tz: null, report_tz: null, week_start: "monday" },
     messaging: { ai_translation: true },
     permissions: { enforced: true, pages, scope: "self" },
-    flags: { fansly_manager: false, leak_tracker: false },
+    flags: NO_FLAGS,
   },
 });
 

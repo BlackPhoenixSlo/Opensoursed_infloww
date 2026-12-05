@@ -298,6 +298,50 @@ describe("MassMessageComposer — only massSenders send", () => {
     expect(posted()).toEqual(["acct1", "acct2"]);
   });
 
+  it("mixed roster with the sidebar on privacy.com.br: the window follows the switch, so no OnlyFans Creator posts", async () => {
+    const PAULA: Fixture = { id: "10000001", nickname: "Paula", color: "#fff", platform: "privacy" };
+    setPlatform("privacy");
+    fixtures.accounts = [PAULA, BASE[0], NOVA, BASE[1]];
+    inWindow(<MassMessageComposer onClose={vi.fn()} />);
+    expect(options()).toEqual(["(no active sessions)"]);
+    typeText("hello all");
+    const btn = broadcast();
+    expect(btn).toHaveProperty("disabled", true);
+    fireEvent.click(btn);
+    expect(posted()).toEqual([]);
+  });
+
+  it.each([["the default sender", false, ["acct1"]], ["All models", true, ["acct1", "acct2"]]] as const)(
+    "live-checked Fansly and privacy.com.br Creators in the roster: %s POSTs only OnlyFans",
+    async (_n, all, ids) => {
+      const live: LiveCheckMethod[] = ["send_mass_message", "schedule_mass_message"];
+      const PAULA: Fixture = { id: "10000001", nickname: "Paula", color: "#fff", platform: "privacy", live_check: live };
+      vi.spyOn(window, "confirm").mockReturnValue(true);
+      const onClose = vi.fn();
+      fixtures.accounts = [PAULA, BASE[0], { ...NOVA, live_check: live }, BASE[1]];
+      inWindow(<MassMessageComposer onClose={onClose} />);
+      typeText("hello all");
+      if (all) allModels();
+      const btn = broadcast();
+      await waitFor(() => expect(btn).toHaveProperty("disabled", false));
+      fireEvent.click(btn);
+      await waitFor(() => expect(onClose).toHaveBeenCalledTimes(1));
+      expect(posted()).toEqual(ids);
+    },
+  );
+
+  it("a forced privacy.com.br Creator from the OnlyFans sidebar has no sender and POSTs nothing", async () => {
+    vi.spyOn(window, "confirm").mockReturnValue(true);
+    fixtures.accounts = [BASE[0], { id: "10000001", nickname: "Paula", color: "#fff", platform: "privacy" }];
+    inWindow(<MassMessageComposer forcedAccountId="10000001" onClose={() => {}} />);
+    expect(options()).toEqual(["(no active sessions)"]);
+    typeText("hello");
+    await waitFor(() => expect(broadcast().getAttribute("title")).toBe("Pick an account"));
+    fireEvent.click(broadcast());
+    await new Promise((r) => setTimeout(r, 20));
+    expect(postSpy).not.toHaveBeenCalled();
+  });
+
   it("aborts confirmation when an eligible Creator changes Platform", async () => {
     const onClose = vi.fn();
     const view = () => (

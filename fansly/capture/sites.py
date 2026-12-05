@@ -6,6 +6,8 @@ import urllib.parse
 from dataclasses import dataclass
 from pathlib import Path
 
+SKELETON_SELECTOR = '[class*="skeleton"], .el-skeleton, [class*="shimmer"]'
+
 
 @dataclass(frozen=True)
 class Site:
@@ -31,6 +33,8 @@ class Site:
     thread_prefix: tuple[str, ...]
     thread_verifiable: bool
     blocked_gets: frozenset[tuple[str, str]] = frozenset()
+    session_paths: tuple[str, ...] = ()
+    skeleton_selector: str = SKELETON_SELECTOR
 
     @property
     def root(self) -> Path:
@@ -295,7 +299,83 @@ MYM = Site(
     blocked_gets=frozenset({("/app/login", "logout")}),
 )
 
-SITES = {s.key: s for s in (FANSLY, FANVUE, MYM)}
+
+PRIVACY_ROUTES = (
+    "/", "/accountstatus", "/agendado", "/banco", "/becomecreator", "/chat", "/colecoes", "/creator-hub", "/follow",
+    "/live", "/lixeira", "/meeting", "/myprivacy", "/mywallet", "/notificacao", "/posts/{postId}",
+    "/postsarquivados", "/profile/{username}", "/referrals", "/settings/chat-settings", "/settings/creator",
+    "/settings/language", "/settings/my-profile", "/settings/personal", "/settings/privacy", "/settings/refer",
+    "/settings/security-menu", "/settings/subscription", "/settings/theme",
+    "/settings/partners", "/settings/restrictions", "/promotion", "/calendar", "/collabs", "/notes",
+    "/content-leak-report", "/documentos", "/bug-report",
+    "/subscriptions", "/topcreators", "/vault", "/verificacao-identidade", "/{username}/live", "/{username}/tips",
+)
+PRIVACY_STATES = (
+    "home/state-main-menu", "home/state-avatar-menu", "home/state-balance", "home/state-search",
+    "home/state-post-create", "home/state-composer-poll", "home/state-composer-quiz",
+    "home/state-composer-schedule", "home/state-composer-price", "home/state-composer-preview-media",
+    "home/state-composer-comments-toggle", "home/state-composer-vault-picker", "home/state-composer-upload",
+    "home/state-composer-audio", "home/state-post-menu", "home/state-post-edit", "home/state-post-delete-confirm",
+    "home/state-media-viewer", "home/state-em-alta-carousel", "home/state-notifications-menu",
+    "home/state-support-bubble", "home/state-cookie-banner", "home/state-loading", "home/state-phone-menu",
+    "home/state-dark", "profile/state-bio-menu", "profile/state-edit", "profile/state-post-menu",
+    "profile/state-plans", "profile/state-media-viewer", "post/state-menu", "post/state-comments",
+    "chat/state-filters", "chat/state-new-message", "chat/state-new-message-recipients",
+    "chat/state-new-message-price", "chat/state-schedule", "chat/state-schedule-day", "chat/state-settings",
+    "chat/state-welcome-editor", "chat/state-search", "chat/state-empty-filter", "chat/state-phone-floating-menu",
+    "chat/state-thread", "chat/state-thread-menu", "chat/state-thread-vault-picker", "chat/state-thread-paid-media",
+    "chat/state-thread-video-call", "chat/state-thread-media-request", "chat/state-thread-gif-picker",
+    "chat/state-thread-emoji-picker", "chat/state-thread-audio", "chat/state-thread-media-viewer",
+    "chat/state-thread-fan-panel", "myprivacy/state-extrato", "myprivacy/state-extrato-period",
+    "myprivacy/state-extrato-payment-method", "myprivacy/state-extrato-entry-type",
+    "myprivacy/state-extrato-status", "myprivacy/state-extrato-empty", "myprivacy/state-sale-detail",
+    "myprivacy/state-resumo", "myprivacy/state-resumo-international", "myprivacy/state-info-tooltip",
+    "myprivacy/state-subscribers", "myprivacy/state-superfans", "myprivacy/state-stats", "myprivacy/state-live",
+    "myprivacy/state-accesses", "banco/state-international", "banco/state-withdrawals", "banco/state-pix-key",
+    "banco/state-withdraw", "vault/state-filter", "vault/state-item-menu", "vault/state-select",
+    "vault/state-media-viewer", "vault/state-upload", "vault/state-empty", "colecoes/state-create",
+    "agendado/state-calendar-day", "agendado/state-post-menu", "follow/state-tab", "notificacao/state-mimo-filter",
+    "notificacao/state-type-tab", "notificacao/state-empty", "mywallet/state-recharge",
+    "settings/security/state-2fa", "settings/security/state-password", "settings/state-affiliates",
+    "settings/state-cards", "settings/state-delete-account",
+)
+
+PRIVACY = Site(
+    key="privacy", name="Privacy",
+    web_origin="https://privacy.com.br",
+    api_origin="https://service.privacy.com.br",
+    host_suffix="privacy.com.br",
+    body_hosts=("service.privacy.com.br", "privacy.com.br"),
+    telemetry=frozenset({
+        ("privacy.com.br", "/cdn-cgi/zaraz/t"),
+        ("privacy.com.br", "/api/log-exception"),
+        ("www.google.com", "/ccm/collect"),
+        ("ad.doubleclick.net", "/ccm/s/collect"),
+        ("privacy.com.br", "/api/track"),
+        ("service.privacy.com.br", "/event-logger-queue-receiver/queued-message/send"),
+    }),
+    profile=str(Path.home() / ".cache" / "capture-rig" / "privacy-chrome-profile"),
+    default_port=None,
+    capture_port=9265,
+    plan="mirror_plan.privacy.json",
+    required_routes=PRIVACY_ROUTES,
+    required_states=PRIVACY_STATES,
+    placeholders=frozenset({"username", "postId"}),
+    out_routes=("/auth", "/v2/auth", "/login", "/redefinesenha", "/cadastro", "/strangler", "/qr", "/tiktok",
+                "/age-verification", "/age-verification-callback", "/me/acquisitions", "/checkout", "/admin",
+                "/api", "/help", "/termos", "/privacidade", "/about", "/brand", "/contato", "/howitworks",
+                "/centroTransparencia", "/dmca", "/usc2257", "/sw.js", "/manifest.webmanifest"),
+    link_pages=("chat", "myprivacy", "settings", "settings/"),
+    user_media_labels=frozenset({"image", "video"}),
+    telemetry_prefixes=frozenset({("privacy.com.br", "/securemetric/")}),
+    thread_query=None,
+    thread_prefix=("chat",),
+    thread_verifiable=True,
+    session_paths=("/auth*", "/v2/auth", "/login", "/redefinesenha", "/cadastro", "/Strangler/Login",
+                   "/strangler/Signout", "/strangler/Authorize", "/qr", "/tiktok"),
+)
+
+SITES = {s.key: s for s in (FANSLY, FANVUE, MYM, PRIVACY)}
 
 RESERVED_PORTS = {port: site.key for site in SITES.values()
                   for port in (site.default_port, site.capture_port) if port is not None}

@@ -2,8 +2,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 
-const { relayGet, nav, who } = vi.hoisted(() => ({
+const { relayGet, relayPost, nav, who } = vi.hoisted(() => ({
   relayGet: vi.fn(),
+  relayPost: vi.fn(async (..._a: unknown[]) => ({})),
   nav: { pathname: "/", search: "" },
   who: { chatter: false },
 }));
@@ -31,7 +32,7 @@ vi.mock("@/lib/relay", async (importOriginal) => {
     ...actual,
     relay: {
       get: (...args: unknown[]) => relayGet(...args),
-      post: ok, patch: ok, put: ok, delete: ok, uploadFile: ok, uploadForm: ok,
+      post: (...args: unknown[]) => relayPost(...args), patch: ok, put: ok, delete: ok, uploadFile: ok, uploadForm: ok,
     },
   };
 });
@@ -81,6 +82,11 @@ const OF_ACCOUNT = {
   has_session: true, session_dead_at: null, created_at: ago(43_200), last_used_at: ago(5),
 };
 const FY_ACCOUNT = { ...OF_ACCOUNT, id: FY_ID, nickname: "Nova Fixture", name: "Nova Fixture", platform: "fansly" };
+const PV_ID = "10000001";
+const PV_ACCOUNT = { ...OF_ACCOUNT, id: PV_ID, nickname: "Paula Fixture", name: "Paula Fixture", platform: "privacy" };
+const PV_FAN = { id: "10000002", name: "Pia Fixture Fan", username: "piafixturefan" };
+const PV_TEXT = "privacy.com.br fixture opener";
+let roster: (typeof OF_ACCOUNT)[] = [OF_ACCOUNT, FY_ACCOUNT];
 
 const fanUser = (f: { id: number | string; name: string; username: string }) =>
   ({ ...f, avatar: null, customNickname: null, displayName: null });
@@ -103,7 +109,7 @@ const CHATTER_ROWS = [
 
 async function fixture(path: string, opts?: { accountId?: string }): Promise<unknown> {
   const [p, qs = ""] = String(path).split("?");
-  if (p === "/admin/accounts") return { accounts: [OF_ACCOUNT, FY_ACCOUNT], active_account_id: OF_ID };
+  if (p === "/admin/accounts") return { accounts: roster, active_account_id: OF_ID };
   if (p === "/admin/settings/applied") {
     return {
       preferences: { tz: null, report_tz: null, week_start: "monday" }, messaging: { ai_translation: true },
@@ -113,7 +119,7 @@ async function fixture(path: string, opts?: { accountId?: string }): Promise<unk
   if (p === "/api/of/v2/chats") {
     const q = new URLSearchParams(qs);
     const first = (q.get("offset") ?? "0") === "0" && !q.get("filter") && !q.get("query") && !q.get("list_id");
-    if (!first) return { list: [], hasMore: false };
+    if (!first || opts?.accountId === PV_ID) return { list: [], hasMore: false };
     return { list: [opts?.accountId === FY_ID ? chatOf(FY_FAN, "900000000000000101", FY_TEXT) : chatOf(OF_FAN, 800000001, OF_TEXT)], hasMore: false };
   }
   if (p === `/api/of/v2/chats/${OF_FAN.id}/messages`) {
@@ -122,6 +128,10 @@ async function fixture(path: string, opts?: { accountId?: string }): Promise<unk
   if (p === `/api/of/v2/chats/${FY_FAN.id}/messages`) {
     return { list: [messageOf("900000000000000101", FY_TEXT, FY_FAN, { id: FY_ID })], hasMore: false };
   }
+  if (p === `/api/of/v2/chats/${PV_FAN.id}/messages`) {
+    return { list: [messageOf("10000003", PV_TEXT, PV_FAN, { id: PV_ID })], hasMore: false };
+  }
+  if (p === `/api/of/v2/users/${PV_FAN.id}`) return fanUser(PV_FAN);
   if (p === `/api/of/v2/users/${OF_FAN.id}`) return fanUser(OF_FAN);
   if (p === `/api/of/v2/users/${FY_FAN.id}`) return fanUser(FY_FAN);
   return { list: [], items: [], rows: [], hasMore: false, next_cursor: null };
@@ -161,11 +171,13 @@ class FakeEventSource {
 Object.defineProperty(globalThis, "EventSource", { value: FakeEventSource, configurable: true, writable: true });
 
 beforeEach(() => {
+  roster = [OF_ACCOUNT, FY_ACCOUNT];
   who.chatter = false;
   nav.pathname = "/";
   nav.search = "";
   window.history.replaceState(null, "", "/");
   relayGet.mockReset();
+  relayPost.mockClear();
   relayGet.mockImplementation(fixture);
   window.localStorage.clear();
   resetPlatformForTests();
@@ -241,6 +253,58 @@ describe("Combined Messages Pro", () => {
     act(() => setPlatform("fansly"));
     renderRoute(`/messages-pro/${OF_ID}/${OF_FAN.id}`);
     expect(await screen.findByRole("button", { name: "Aa" })).toBeInTheDocument();
+  });
+
+  it("privacy.com.br: with the switch on OnlyFans its Creator is a tab, picker row and phone option, each with the privacy.com.br badge", async () => {
+    roster = [OF_ACCOUNT, FY_ACCOUNT, PV_ACCOUNT];
+    renderRoute("/messages-pro");
+    await vi.waitFor(() => expect(tabs().getAllByRole("tab")).toHaveLength(3));
+    expect(within(tabOf("Paula Fixture")).getByTestId("platform-logo-privacy")).toBeInTheDocument();
+    expect(tabOf("Paula Fixture")).toHaveTextContent("privacy.com.br");
+    expect(within(tabOf("Olive Fixture")).queryByTestId(/^platform-logo-/)).toBeNull();
+    await userEvent.click(screen.getByRole("button", { name: /Add a Creator/ }));
+    const rows = within(screen.getByRole("region", { name: "Creator picker" })).getAllByRole("button");
+    expect(within(rows.find((r) => r.textContent?.includes("Paula Fixture"))!).getByTestId("platform-logo-privacy")).toBeInTheDocument();
+    cleanup();
+
+    stubViewport(390);
+    renderRoute("/messages-pro");
+    await userEvent.click(await screen.findByRole("combobox", { name: "Creator" }));
+    const paula = (await screen.findAllByRole("option")).find((o) => o.textContent?.includes("Paula Fixture"))!;
+    expect(within(paula).getByTestId("platform-logo-privacy")).toBeInTheDocument();
+  });
+
+  it("privacy.com.br switch: the window lists only its Creators, badged, in tabs, picker and phone select", async () => {
+    roster = [OF_ACCOUNT, FY_ACCOUNT, PV_ACCOUNT];
+    act(() => setPlatform("privacy"));
+    renderRoute("/messages-pro");
+    await vi.waitFor(() => expect(tabs().getAllByRole("tab").map((t) => t.getAttribute("title")?.split(" — ")[0])).toEqual(["Paula Fixture"]));
+    expect(within(tabOf("Paula Fixture")).getByTestId("platform-logo-privacy")).toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: /Add a Creator/ }));
+    const rows = within(screen.getByRole("region", { name: "Creator picker" })).getAllByRole("button");
+    expect(rows.map((r) => r.textContent?.includes("Paula Fixture"))).toEqual([true]);
+    cleanup();
+
+    stubViewport(390);
+    renderRoute("/messages-pro");
+    await userEvent.click(await screen.findByRole("combobox", { name: "Creator" }));
+    const creators = (await screen.findAllByRole("option")).filter((o) => o.textContent?.includes("Fixture"));
+    expect(creators.map((o) => o.textContent?.includes("Paula Fixture"))).toEqual([true]);
+  });
+
+  it("privacy.com.br Thread: a send POSTs from 10000001 only", async () => {
+    roster = [OF_ACCOUNT, FY_ACCOUNT, PV_ACCOUNT];
+    renderRoute(`/messages-pro/${PV_ID}/${PV_FAN.id}`);
+    expect(await screen.findByText(PV_TEXT)).toBeInTheDocument();
+    expect(await screen.findByRole("toolbar", { name: "Composer toolbar" })).toBeInTheDocument();
+    await userEvent.type(screen.getByPlaceholderText(/search scripts/), "hi from paula");
+    await userEvent.click(screen.getByRole("button", { name: "Send" }));
+    await vi.waitFor(() => expect(relayPost.mock.calls.some(([path]) => path === `/api/of/v2/chats/${PV_FAN.id}/messages`)).toBe(true));
+    const sent = relayPost.mock.calls.find(([path]) => path === `/api/of/v2/chats/${PV_FAN.id}/messages`)!;
+    expect(sent[1]).toMatchObject({ text: "hi from paula" });
+    const target = ([path, , ctx]: unknown[]) =>
+      (ctx as { accountId?: string } | undefined)?.accountId ?? /^\/admin\/messages\/([^/]+)\//.exec(String(path))?.[1];
+    expect(relayPost.mock.calls.map(target)).toEqual(relayPost.mock.calls.map(() => PV_ID));
   });
 
   it("the Creator picker lists both, the Fansly row badged", async () => {

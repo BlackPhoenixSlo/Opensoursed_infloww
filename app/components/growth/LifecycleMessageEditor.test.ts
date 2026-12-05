@@ -1,3 +1,5 @@
+import { expiredNote } from "@/components/growth/LifecycleMessageEditor";
+import { copyPlatformName, type Platform } from "@/lib/platform";
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { createElement } from "react";
@@ -63,8 +65,8 @@ describe("LifecycleMessageEditor feeds the GET refusal into the switch", () => {
   const put = relay.put as unknown as Mock;
   const EXTRAS = { media_ids: [], price_cents: 0, starts_at: null, ends_at: null, unsend_minutes: 0, frequency: "once" };
   const config = (enabled: boolean) => ({ enabled, text: "hi", hours: 24, messages: [], ...EXTRAS });
-  const serve = (enabled: boolean, refusal: string | null) => get.mockImplementation((p: string) => {
-    if (p.startsWith("/admin/lifecycle-message-config/buyers")) return Promise.resolve({ window_days: 7, buyers: [] });
+  const serve = (enabled: boolean, refusal: string | null, buyers: object = { window_days: 7, buyers: [] }) => get.mockImplementation((p: string) => {
+    if (p.startsWith("/admin/lifecycle-message-config/buyers")) return Promise.resolve(buyers);
     if (p.startsWith("/admin/lifecycle-message-config")) {
       return Promise.resolve({ account_id: "acc", kind: "expiry_message", config: config(enabled), defaults: config(false), refusal });
     }
@@ -95,11 +97,28 @@ describe("LifecycleMessageEditor feeds the GET refusal into the switch", () => {
     expect(put.mock.calls[0][1]).toMatchObject({ kind: "expiry_message", config: { enabled: false } });
   });
 
+  it("Buyers: a EUR Creator's spend reads in EUR", async () => {
+    const buyer = { fan_id: 1, username: "f", name: "Fan", message: 1, sent_at: "2026-11-01T00:00:00",
+      spent_cents: 20011, purchases: 1, last_purchase_at: "2026-11-02T00:00:00" };
+    serve(false, null, { window_days: 7, buyers: [buyer], currency: "EUR" });
+    mount();
+    expect(await screen.findByText("€200.11")).toBeTruthy();
+  });
+
   it("OnlyFans control: no refusal, the switch turns on", async () => {
     serve(false, null);
     mount();
     const sw = await screen.findByRole("switch", { name: "On" }) as HTMLButtonElement;
     expect(sw.disabled).toBe(false);
     expect(screen.queryByText(/not on this platform/)).toBeNull();
+  });
+});
+
+describe("Lifecycle copy names the Creator's platform", () => {
+  it.each<[string, (p: string) => string, Platform, string]>([
+    ["expired note", expiredNote, "onlyfans", " The fan is followed first, unless his profile is paid. OnlyFans may still refuse a message to a fan whose subscription ended."],
+    ["expired note", expiredNote, "privacy", " The fan is followed first, unless his profile is paid. privacy.com.br may still refuse a message to a fan whose subscription ended."],
+  ])("%s on %s", (_name, text, p, want) => {
+    expect(text(copyPlatformName(p))).toBe(want);
   });
 });

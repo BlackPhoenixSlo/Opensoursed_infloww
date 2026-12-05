@@ -1,3 +1,5 @@
+import { ofSearchCopy } from "@/components/vault/VaultManagePanel";
+import { copyPlatformName, type Platform } from "@/lib/platform";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, screen, waitFor } from "@testing-library/react";
 
@@ -645,4 +647,17 @@ it("an unrestricted chatter's access loading → all keeps the hook order and sh
   h.access = { isLoading: false, isError: false };
   rerender(<VaultDownloadProvider><VaultBrowseMemory><VaultManagePanel /></VaultBrowseMemory></VaultDownloadProvider>);
   expect(screen.getByRole("button", { name: "standard:Photos Beach" })).toBeInTheDocument();
+});
+
+describe("Vault search copy names the Creator's platform", () => {
+  it.each<[string, (p: string) => string, Platform, string]>([
+    ["searching", (p) => ofSearchCopy(p).searching, "onlyfans", "Searching OnlyFans…"],
+    ["searching", (p) => ofSearchCopy(p).searching, "privacy", "Searching privacy.com.br…"],
+    ["failed", (p) => ofSearchCopy(p).failed, "onlyfans", "OnlyFans search failed"],
+    ["failed", (p) => ofSearchCopy(p).failed, "privacy", "privacy.com.br search failed"],
+    ["more", (p) => ofSearchCopy(p).more, "onlyfans", "Searching OnlyFans for more…"],
+    ["more", (p) => ofSearchCopy(p).more, "privacy", "Searching privacy.com.br for more…"],
+  ])("%s on %s", (_name, text, p, want) => {
+    expect(text(copyPlatformName(p))).toBe(want);
+  });
 });

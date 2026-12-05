@@ -3,7 +3,7 @@ import { act, renderHook } from "@testing-library/react";
 import { createElement } from "react";
 import { renderToString } from "react-dom/server";
 
-import { createStoredFlag, readStorage } from "@/lib/storageSync";
+import { createStoredFlag, readStorage, readStored, writeStored } from "@/lib/storageSync";
 import { readChatSortMode, useChatSortMode } from "@/hooks/useChatSortMode";
 
 const KEY = "test:flag";
@@ -30,6 +30,29 @@ describe("readStorage", () => {
     vi.stubGlobal("window", undefined);
     expect(readStorage("k")).toBeNull();
   });
+});
+
+it.each([
+  ["another key changes", "test:other", "external", "pending"],
+  ["another tab changes the key", "test:pending", "external", "before"],
+  ["a queued event reports the original value", "test:pending", "before", "pending"],
+  ["another tab clears storage", null, null, "before"],
+])("%s after a failed write", (_name, eventKey, newValue, want) => {
+  const key = "test:pending";
+  localStorage.setItem(key, "before");
+  const setItem = vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => {
+    throw new Error("QuotaExceededError");
+  });
+  writeStored(key, "pending", EVENT);
+  expect(readStored(key)).toBe("pending");
+  expect(readStored("test:other")).toBeNull();
+
+  setItem.mockRestore();
+  if (eventKey === null) localStorage.clear();
+  else if (newValue !== null) localStorage.setItem(eventKey, newValue);
+  window.dispatchEvent(new StorageEvent("storage", { key: eventKey, newValue }));
+  localStorage.setItem(key, "before");
+  expect(readStored(key)).toBe(want);
 });
 
 describe("createStoredFlag", () => {
@@ -109,7 +132,7 @@ describe("createStoredFlag", () => {
 
     setItem.mockRestore();
     localStorage.setItem(KEY, "x");
-    act(() => { window.dispatchEvent(new StorageEvent("storage", { key: KEY })); });
+    act(() => { window.dispatchEvent(new StorageEvent("storage", { key: KEY, newValue: "x" })); });
     expect(b.result.current[0]).toBe(false);
   });
 });

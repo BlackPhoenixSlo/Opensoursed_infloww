@@ -1,9 +1,9 @@
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { describe, expect, it } from "vitest";
 
-import { FANSLY_LIGHT_CLASS, FANSLY_CHROME_STYLE_ID, onFanslyFrameReady, prepareFanslyDoc } from "./fanslyMirrorDoc";
+import { FANSLY_LIGHT_CLASS, FANSLY_CHROME_STYLE_ID, prepareFanslyDoc } from "./fanslyMirrorDoc";
 
 const PAGE = `<!doctype html><html class="bright-theme"><head><title>x</title></head><body>
 <div class="left-side" data-oi-nav><a href="/fansly-manager/home">Home</a></div>
@@ -100,102 +100,5 @@ describe("prepareFanslyDoc", () => {
     expect($(doc, ".display-name").textContent).toBe("Bea Test");
     expect($(doc, "img[data-oi-avatar]").getAttribute("src")).toContain("account_id=fb");
     expect(doc.documentElement.outerHTML).not.toMatch(/ava_test|Ava Test|account_id=fa/);
-  });
-
-  it("an in-frame /fansly-manager/ link carries the creator; # and other links stay", () => {
-    const doc = fresh();
-    prepareFanslyDoc(doc, { me: null, accountId: "fb", dark: false });
-    expect($(doc, "a.go").getAttribute("href")).toBe("/fansly-manager/lists/list?tab=2&creator=fb#top");
-    expect($(doc, "[data-oi-nav] a").getAttribute("href")).toBe("/fansly-manager/home?creator=fb");
-    expect($(doc, "a.hash").getAttribute("href")).toBe("#");
-    expect($(doc, "a.out").getAttribute("href")).toBe("/fansly-mirror/static/x.css");
-    expect($(doc, "a.ext").getAttribute("href")).toBe("https://example.invalid/x");
-    prepareFanslyDoc(doc, { me: null, accountId: "fb", dark: false });
-    expect($(doc, "a.go").getAttribute("href")).toBe("/fansly-manager/lists/list?tab=2&creator=fb#top");
-  });
-});
-
-describe("onFanslyFrameReady", () => {
-  afterEach(() => vi.useRealTimers());
-
-  it("a click on the frame's next document lands on the handler once it shows, before its load event, and not after stop", () => {
-    vi.useFakeTimers({ toFake: ["requestAnimationFrame", "cancelAnimationFrame"] });
-    let shown = document.implementation.createHTMLDocument("");
-    const frame = new EventTarget() as HTMLIFrameElement;
-    Object.defineProperty(frame, "contentDocument", { get: () => shown });
-    const landed: Document[] = [];
-    const stop = onFanslyFrameReady(frame, (doc) => {
-      const on = () => landed.push(doc);
-      doc.addEventListener("click", on);
-      return () => doc.removeEventListener("click", on);
-    });
-    const next = new DOMParser().parseFromString('<a href="/fansly-manager/profile">x</a>', "text/html");
-    Object.defineProperty(next, "readyState", { value: "interactive" });
-    shown = next;
-    vi.advanceTimersToNextFrame();
-    const click = () => next.querySelector("a")!.dispatchEvent(new MouseEvent("click", { bubbles: true }));
-    click();
-    expect(landed).toEqual([next]);
-    stop();
-    click();
-    expect(landed).toEqual([next]);
-  });
-
-  it("binds a reloaded document in the same frame before load", () => {
-    vi.useFakeTimers({ toFake: ["requestAnimationFrame", "cancelAnimationFrame"] });
-    const frame = document.body.appendChild(document.createElement("iframe"));
-    const first = frame.contentDocument!;
-    Object.defineProperty(first, "URL", { value: "http://localhost/fansly-mirror/first" });
-    Object.defineProperty(first, "readyState", { value: "complete" });
-    let shown = first;
-    Object.defineProperty(frame, "contentDocument", { get: () => shown });
-    const ready = vi.fn();
-    const stop = onFanslyFrameReady(frame, ready);
-    frame.contentWindow!.dispatchEvent(new Event("pagehide"));
-    vi.advanceTimersToNextFrame();
-    shown = new DOMParser().parseFromString("<p>Reloaded</p>", "text/html");
-    Object.defineProperty(shown, "readyState", { value: "interactive" });
-    vi.advanceTimersToNextFrame();
-    expect(ready.mock.calls).toEqual([[first], [shown]]);
-    stop();
-    frame.remove();
-  });
-
-  it("stops polling when the frame loses its document after pagehide", () => {
-    vi.useFakeTimers({ toFake: ["requestAnimationFrame", "cancelAnimationFrame"] });
-    const frame = document.body.appendChild(document.createElement("iframe"));
-    const first = frame.contentDocument!;
-    Object.defineProperty(first, "URL", { value: "http://localhost/fansly-mirror/first" });
-    Object.defineProperty(first, "readyState", { value: "complete" });
-    let shown: Document | null = first;
-    Object.defineProperty(frame, "contentDocument", { get: () => shown });
-    const release = vi.fn();
-    const stop = onFanslyFrameReady(frame, () => release);
-    try {
-      frame.contentWindow!.dispatchEvent(new Event("pagehide"));
-      expect(vi.getTimerCount()).toBe(1);
-      shown = null;
-      vi.advanceTimersToNextFrame();
-      expect(vi.getTimerCount()).toBe(0);
-      expect(release).toHaveBeenCalledOnce();
-    } finally {
-      stop();
-      frame.remove();
-    }
-  });
-
-  it("a document first shown while loading gets the hook again once parsed, and never after stop", () => {
-    vi.useFakeTimers({ toFake: ["requestAnimationFrame", "cancelAnimationFrame"] });
-    const loading = document.implementation.createHTMLDocument("");
-    Object.defineProperty(loading, "readyState", { value: "loading" });
-    const frame = new EventTarget() as HTMLIFrameElement;
-    Object.defineProperty(frame, "contentDocument", { get: () => loading });
-    const calls: string[] = [];
-    const stopA = onFanslyFrameReady(frame, () => void calls.push("a"));
-    const stopB = onFanslyFrameReady(frame, () => void calls.push("b"));
-    stopB();
-    loading.dispatchEvent(new Event("DOMContentLoaded"));
-    expect(calls).toEqual(["a", "b", "a"]);
-    stopA();
   });
 });

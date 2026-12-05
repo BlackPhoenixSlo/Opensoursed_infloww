@@ -30,21 +30,22 @@ export function moneyListKey(aid: string, typeKey: NotifTypeKey | null) {
   return isMoney(typeKey) ? ["notif-list", aid, typeKey] as const : null;
 }
 
-export function renderText(raw: string, replacePairs?: Record<string, string>, tagSep = " "): string {
-  let s = raw;
+function replaceNotifPairs(raw: string, replacePairs?: Record<string, string>): string {
+  let text = raw;
   if (replacePairs) {
-    for (const [k, v] of Object.entries(replacePairs)) s = s.split(k).join(v);
+    for (const [key, value] of Object.entries(replacePairs)) text = text.split(key).join(value);
   }
-  return s.replace(/<[^>]+>/g, tagSep).replace(/\s+/g, " ").trim();
+  return text;
+}
+
+export function renderText(raw: string, replacePairs?: Record<string, string>, tagSep = " "): string {
+  return replaceNotifPairs(raw, replacePairs).replace(/<[^>]+>/g, tagSep).replace(/\s+/g, " ").trim();
 }
 
 export interface NotifTextPart { text: string; link: boolean }
 
 export function notifTextParts(raw: string, replacePairs?: Record<string, string>): NotifTextPart[] {
-  let s = raw;
-  if (replacePairs) {
-    for (const [k, v] of Object.entries(replacePairs)) s = s.split(k).join(v);
-  }
+  const s = replaceNotifPairs(raw, replacePairs);
   const parts: NotifTextPart[] = [];
   const push = (html: string, link: boolean) => {
     const text = html.replace(/<[^>]+>/g, "").replace(/\s+/g, " ");

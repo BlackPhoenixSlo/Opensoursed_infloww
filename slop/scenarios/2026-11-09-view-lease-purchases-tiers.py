@@ -102,6 +102,7 @@ import importlib
 import json
 import re
 import statistics
+import sys
 import time
 from contextlib import ExitStack
 from datetime import datetime, timedelta
@@ -262,16 +263,19 @@ def _delta(a: dict | None, b: dict | None) -> dict | None:
 
 
 def _seed_reply_chats(fake, w, targets: list[str]) -> dict[str, list[dict] | None]:
+    seeds = []
+    for i, aid in enumerate(targets):
+        f = w.data["fans"][aid][3]
+        seeds.append((aid, {
+            "withUser": {"id": f["id"], "name": f["name"], "username": f["username"], "_view": "s"},
+            "unreadMessagesCount": 0, "isMutedNotifications": False,
+            "lastMessage": {"id": 7_200_000 + i, "text": "hey", "fromUser": {"id": int(aid)}, "isFree": True,
+                            "price": 0, "createdAt": "2026-11-01T10:00:00+00:00"}}))
     prior: dict[str, list[dict] | None] = {}
     with fake.lock:
-        for i, aid in enumerate(targets):
-            f = w.data["fans"][aid][3]
+        for aid, chat in seeds:
             prior[aid] = list(fake.chats[aid]) if aid in fake.chats else None
-            fake.chats.setdefault(aid, []).append({
-                "withUser": {"id": f["id"], "name": f["name"], "username": f["username"], "_view": "s"},
-                "unreadMessagesCount": 0, "isMutedNotifications": False,
-                "lastMessage": {"id": 7_200_000 + i, "text": "hey", "fromUser": {"id": int(aid)}, "isFree": True,
-                                "price": 0, "createdAt": "2026-11-01T10:00:00+00:00"}})
+            fake.chats.setdefault(aid, []).append(chat)
     return prior
 
 
@@ -324,98 +328,116 @@ async def _warm(ctx, creators: list[str], wires: ExitStack) -> dict | None:
                 pass
 
     lt = asyncio.create_task(lease_loop())
-    await asyncio.sleep(FAST_S + 1.0)
+    seeded: dict[str, list[dict] | None] = {}
+    st: asyncio.Task | None = None
+    failed = False
+    try:
+        await asyncio.sleep(FAST_S + 1.0)
 
-    sends: list[dict] = []
-    targets = roles["owner"] + roles["idle"]
-    seeded = _seed_reply_chats(fake, w, targets)
+        sends: list[dict] = []
+        targets = roles["owner"] + roles["idle"]
+        seeded = _seed_reply_chats(fake, w, targets)
 
-    async def send_during() -> None:
-        for i in range(WARM_SENDS):
-            aid = targets[i % len(targets)]
-            fan = w.data["fans"][aid][3]["id"]
-            t0, t = time.monotonic(), time.time()
-            r = await ctx.owner.post(f"/api/of/v2/chats/{fan}/messages", headers={"X-Account-Id": aid},
-                                     json={"text": f"slop warm {i}"})
-            sends.append({"aid": aid, "fan": fan, "status": r.status_code, "t": t,
-                          "ms": round((time.monotonic() - t0) * 1000, 1)})
-            await asyncio.sleep(WARM_SEND_EVERY_S)
+        async def send_during() -> None:
+            for i in range(WARM_SENDS):
+                aid = targets[i % len(targets)]
+                fan = w.data["fans"][aid][3]["id"]
+                t0, t = time.monotonic(), time.time()
+                r = await ctx.owner.post(f"/api/of/v2/chats/{fan}/messages", headers={"X-Account-Id": aid},
+                                         json={"text": f"slop warm {i}"})
+                sends.append({"aid": aid, "fan": fan, "status": r.status_code, "t": t,
+                              "ms": round((time.monotonic() - t0) * 1000, 1)})
+                await asyncio.sleep(WARM_SEND_EVERY_S)
 
-    posts: list[dict] = []
-    selections: list[dict] = []
-    shots: list[str] = []
-    t = {}
-    # No /api/of/ read let through: the rail's own notifications reads would land on the purchases feed too, and
-    # this leg counts only the relay's (the warm's, the Select refresh's).
-    async with ui.owner_browser(ctx) as page:
-        def on_request(req) -> None:
-            if req.method == "POST" and urlsplit(req.url).path == "/admin/view-lease":
+        posts: list[dict] = []
+        selections: list[dict] = []
+        shots: list[str] = []
+        t = {}
+        # No /api/of/ read let through: the rail's own notifications reads would land on the purchases feed too, and
+        # this leg counts only the relay's (the warm's, the Select refresh's).
+        async with ui.owner_browser(ctx) as page:
+            def on_request(req) -> None:
+                if req.method == "POST" and urlsplit(req.url).path == "/admin/view-lease":
+                    try:
+                        body = json.loads(req.post_data or "{}")
+                    except ValueError:
+                        body = {}
+                    post = {"t": time.time(), "page": urlsplit(page.url).path, "body": body}
+                    posts.append(post)
+                    reads.append(asyncio.ensure_future(_answer(post, req)))
+
+            async def _answer(post: dict, req) -> None:
+                # Read at once: a navigation drops the body of a response the page left behind.
                 try:
-                    body = json.loads(req.post_data or "{}")
-                except ValueError:
-                    body = {}
-                post = {"t": time.time(), "page": urlsplit(page.url).path, "body": body}
-                posts.append(post)
-                reads.append(asyncio.ensure_future(_answer(post, req)))
+                    resp = await req.response()
+                    post["status"] = resp.status if resp else None
+                    post["answer"] = await resp.json() if resp and resp.status == 200 else None
+                except Exception as e:  # noqa: BLE001 — a post still in flight when the page closes
+                    post["status"], post["answer"] = None, {"error": type(e).__name__}
 
-        async def _answer(post: dict, req) -> None:
-            # Read at once: a navigation drops the body of a response the page left behind.
-            try:
-                resp = await req.response()
-                post["status"] = resp.status if resp else None
-                post["answer"] = await resp.json() if resp and resp.status == 200 else None
-            except Exception as e:  # noqa: BLE001 — a post still in flight when the page closes
-                post["status"], post["answer"] = None, {"error": type(e).__name__}
-
-        reads: list[asyncio.Future] = []
-        page.on("request", on_request)
-        # The first document load after this finds `sel` as the saved scope (ScopeContext's localStorage key).
-        await page.add_init_script(
-            "try { if (!sessionStorage.getItem('slop:warm-scope')) { sessionStorage.setItem('slop:warm-scope', '1');"
-            f" localStorage.setItem('chatterly:scope', 'model:{sel}'); }} }} catch (e) {{}}")
-        counts0 = _warm_counts(ctx)
-        t["open1"] = time.time()
-        await page.goto(f"{ctx.app}{WARM_PAGE}", wait_until="domcontentloaded")
-        await _until(lambda: any(p["body"].get("opened") for p in posts), 30)
-        shots.append(await ui.shot(ctx, page, "warm-trigger-settings"))
-        st = asyncio.create_task(send_during())
-        await _until(lambda: rail_scope.warmed_on_wire(fake, creators, t["open1"]), WARM_SETTLE_S, 0.25)
-        await of_call_stats.quiet(fake, 1.5, 20)
-        await st
-        shots.append(await ui.shot(ctx, page, "warm-settled-settings"))
-        passed = await rail_scope.pass_through(ctx, creators)   # a tab's reads of the warmed entries
-        counts1 = _warm_counts(ctx)
-        await page.evaluate("localStorage.setItem('chatterly:scope', 'all')")   # the second open: no selection
-        t["open2"] = time.time()
-        await page.goto(f"{ctx.app}/messages-pro", wait_until="domcontentloaded")
-        strip = page.get_by_role("tablist", name="Creator tabs")
-        await strip.wait_for(timeout=90_000)
-        await _until(lambda: any(p["body"].get("opened") and p["t"] >= t["open2"] for p in posts), 30)
-        await asyncio.sleep(2.0)                      # a read the second open would make has started by now
-        await of_call_stats.quiet(fake, 1.5, 20)      # and ended (the warm, if it ran here: its reads, not a click's)
-        counts2 = _warm_counts(ctx)
-        t["click"] = time.time()
-        for aid in (roles["owner"][0], roles["chatter"][0]):   # leased in the tiers leg anyway: no Idle one
-            tab = strip.get_by_role("tab").filter(has_text=nick[aid]).first
-            pre = [p for p in posts if p["t"] >= t["open2"]]
-            leased_at = bool(pre) and aid in (pre[-1]["body"].get("account_ids") or [])   # before its scroll
-            await tab.scroll_into_view_if_needed()
-            n0 = len(posts)
-            await tab.click()
-            await _until(lambda: any(p["body"].get("selected") == aid for p in posts[n0:]), 10)
-            post = next((p for p in posts[n0:] if p["body"].get("selected") == aid), None)
-            if post is not None:
-                await _until(lambda: _read_at(fake, aid, post["t"]) is not None, REFRESH_WITHIN_S + 1.0)
-            selections.append({"aid": aid, "post": post, "leased_at_click": leased_at})
-        await asyncio.sleep(0.5)
-        shots.append(await ui.shot(ctx, page, "warm-mp-selected"))
-        if reads:
-            await asyncio.wait(reads, timeout=10)
-    stop.set()
-    await lt
-    _unseed_reply_chats(fake, seeded)
-    (await ctx.owner.post("/admin/view-lease", json={"tab": "o-warm", "account_ids": [], "selected": None,
-                                                     "opened": False})).raise_for_status()
+            reads: list[asyncio.Future] = []
+            page.on("request", on_request)
+            # The first document load after this finds `sel` as the saved scope (ScopeContext's localStorage key).
+            await page.add_init_script(
+                "try { if (!sessionStorage.getItem('slop:warm-scope')) { sessionStorage.setItem('slop:warm-scope', '1');"
+                f" localStorage.setItem('chatterly:scope', 'model:{sel}'); }} }} catch (e) {{}}")
+            counts0 = _warm_counts(ctx)
+            t["open1"] = time.time()
+            await page.goto(f"{ctx.app}{WARM_PAGE}", wait_until="domcontentloaded")
+            await _until(lambda: any(p["body"].get("opened") for p in posts), 30)
+            shots.append(await ui.shot(ctx, page, "warm-trigger-settings"))
+            st = asyncio.create_task(send_during())
+            await _until(lambda: rail_scope.warmed_on_wire(fake, creators, t["open1"]), WARM_SETTLE_S, 0.25)
+            await of_call_stats.quiet(fake, 1.5, 20)
+            await st
+            shots.append(await ui.shot(ctx, page, "warm-settled-settings"))
+            passed = await rail_scope.pass_through(ctx, creators)   # a tab's reads of the warmed entries
+            counts1 = _warm_counts(ctx)
+            await page.evaluate("localStorage.setItem('chatterly:scope', 'all')")   # the second open: no selection
+            t["open2"] = time.time()
+            await page.goto(f"{ctx.app}/messages-pro", wait_until="domcontentloaded")
+            strip = page.get_by_role("tablist", name="Creator tabs")
+            await strip.wait_for(timeout=90_000)
+            await _until(lambda: any(p["body"].get("opened") and p["t"] >= t["open2"] for p in posts), 30)
+            await asyncio.sleep(2.0)                      # a read the second open would make has started by now
+            await of_call_stats.quiet(fake, 1.5, 20)      # and ended (the warm, if it ran here: its reads, not a click's)
+            counts2 = _warm_counts(ctx)
+            t["click"] = time.time()
+            for aid in (roles["owner"][0], roles["chatter"][0]):   # leased in the tiers leg anyway: no Idle one
+                tab = strip.get_by_role("tab").filter(has_text=nick[aid]).first
+                pre = [p for p in posts if p["t"] >= t["open2"]]
+                leased_at = bool(pre) and aid in (pre[-1]["body"].get("account_ids") or [])   # before its scroll
+                await tab.scroll_into_view_if_needed()
+                n0 = len(posts)
+                await tab.click()
+                await _until(lambda: any(p["body"].get("selected") == aid for p in posts[n0:]), 10)
+                post = next((p for p in posts[n0:] if p["body"].get("selected") == aid), None)
+                if post is not None:
+                    await _until(lambda: _read_at(fake, aid, post["t"]) is not None, REFRESH_WITHIN_S + 1.0)
+                selections.append({"aid": aid, "post": post, "leased_at_click": leased_at})
+            await asyncio.sleep(0.5)
+            shots.append(await ui.shot(ctx, page, "warm-mp-selected"))
+            if reads:
+                await asyncio.wait(reads, timeout=10)
+    except BaseException:
+        failed = True
+        raise
+    finally:
+        stop.set()
+        if st is not None:
+            st.cancel()
+            await asyncio.gather(st, return_exceptions=True)
+        _unseed_reply_chats(fake, seeded)
+        renewal_error, = await asyncio.gather(lt, return_exceptions=True)
+        try:
+            (await ctx.owner.post("/admin/view-lease", json={"tab": "o-warm", "account_ids": [], "selected": None,
+                                                            "opened": False})).raise_for_status()
+        except Exception as exc:
+            if not failed:
+                raise
+            print(f"Failed to release warm view lease: {exc}", file=sys.stderr)
+        if not failed and isinstance(renewal_error, Exception):
+            raise renewal_error
 
     # ── WARM_ONCE ────────────────────────────────────────────────────────────────
     reads1 = {a: v for a, v in _polls(fake, t["open1"]).items()}

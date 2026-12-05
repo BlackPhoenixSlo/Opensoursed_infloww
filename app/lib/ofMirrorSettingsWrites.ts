@@ -102,7 +102,7 @@ export const CLOSE_ALL_ASK: Ask = {
 };
 export const closeAllNote = (e: unknown): string => {
   const m = message(e);
-  if (/Wrong user/.test(m)) return describeDeadSession("wrong_user");
+  if (/Wrong user/.test(m)) return describeDeadSession("wrong_user", "OnlyFans");
   return `Could not close sessions: ${/refused_by_relay/.test(m) ? NOT_YET : m}`;
 };
 

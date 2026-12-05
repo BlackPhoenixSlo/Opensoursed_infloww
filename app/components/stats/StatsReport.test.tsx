@@ -288,7 +288,7 @@ describe("StatsReport Creator reports frame", () => {
   const creator = (id: string, name: string, cents: number) => ({
     account_id: id, display_name: name,
     revenue_by_kind: { ...ZERO_KIND, ppv: cents }, pending_by_kind: ZERO_KIND,
-    total_revenue_cents: cents, pending_revenue_cents: 0, pending_clears_by: null,
+    total_revenue_cents: cents, pending_revenue_cents: 0, pending_clears_by: null, currency: "USD",
     messages_sent: 0, ppv_conversions: 0, new_subs_count: 0, active_subs_count: null, ltv_cents: null, arpu_cents: null,
   });
   const revenue = () => fetchMock.mock.calls
@@ -488,7 +488,7 @@ describe("StatsReport Creator reports Overview", () => {
   const creator = (id: string, name: string, cents: number) => ({
     account_id: id, display_name: name,
     revenue_by_kind: { ...ZERO_KIND, ppv: cents }, pending_by_kind: ZERO_KIND,
-    total_revenue_cents: cents, pending_revenue_cents: 0, pending_clears_by: null,
+    total_revenue_cents: cents, pending_revenue_cents: 0, pending_clears_by: null, currency: "USD",
     messages_sent: 0, ppv_conversions: 0, new_subs_count: 0, active_subs_count: null, ltv_cents: null, arpu_cents: null,
   });
   const kindRow = (kind: string, cents: number) => ({ day: null, kind, total_cents: cents, count: 1 });
@@ -710,7 +710,7 @@ const perModelRow = (id: string, name: string, over: Record<string, unknown> = {
   account_id: id, display_name: name, revenue_by_kind: ZERO_KINDS, pending_by_kind: ZERO_KINDS,
   total_revenue_cents: 0, total_net_revenue_cents: 0, net_missing_count: 0, pending_revenue_cents: 0,
   pending_clears_by: null, messages_sent: 0, ppv_conversions: 0, new_subs_count: 0, active_subs_count: null,
-  ltv_cents: null, arpu_cents: null, ...over,
+  ltv_cents: null, arpu_cents: null, currency: "USD", ...over,
 });
 const CREATOR_A = perModelRow("acct-a", "Creator A", {
   revenue_by_kind: { ...ZERO_KINDS, subscription: 10000, rebill: 5000, tip: 3000, ppv: 6000, post: 1000 },

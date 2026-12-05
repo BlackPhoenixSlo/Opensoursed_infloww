@@ -49,6 +49,22 @@ own root `~/Downloads/mym-live-capture`; Sentry, RudderStack, GA4 and CookieFirs
 Live capture still needs On-open fakes, identity and unread readers, and plan coverage requirements.
 Thread navigation is refused until the gate can verify zero unread.
 
+## Third site (privacy.com.br)
+
+`CAPTURE_SITE=privacy` (`sites.PRIVACY`): creator rig :9265, fan rig :9266, no default port, root
+`~/Downloads/privacy-live-capture`, profile `~/.cache/capture-rig/privacy-chrome-profile` (fan:
+`PROFILE=~/.cache/capture-rig/privacy-fan-chrome-profile`). `api_origin` is
+`https://service.privacy.com.br` (pass A). Telemetry fakes (Zaraz, `/api/log-exception`, Google/DoubleClick
+`ccm` collect, `/api/track`) and the on-open `mediavideotoken/generate` fake are from pass A; every other write, `/api/theme` included, halts. Plan:
+`mirror_plan.privacy.json`; routes and labels: `docs/privacy-mirror-routes.md`. `gate.py plan --check`
+checks the active site's plan. Selectors pierce open shadow roots (Privacy's UI is web components).
+
+```bash
+export CAPTURE_SITE=privacy
+PORT=9265 ./start_chrome.sh            # owner signs in to privacy.com.br in THAT window
+../../venv/bin/python gate.py selftest --port 9265
+```
+
 `record.py` and `drive.py` run side by side — driving the page is itself
 recorded.
 
@@ -93,8 +109,11 @@ Drive verbs under the gate (`PORT=9231 drive.py <verb> --root $R`): on :9231 eve
 gate, and while any gate session is open only `nav`, `list`, `shot`, `links`, `text`, `probe` (each match: visible, tag, class, text) and the mirror verbs
 run (`eval`, `click`, `focus`, `type`, `insert` are refused). The mirror verbs: `tclick <sel>`
 (trusted click, opens CDK menus), `key <Escape|Tab|Arrow*>`, `wait [--gone] <sel> [--timeout s]`,
-`save <id> --state <page|name> --opener <sel> --settled <sel> [--reset-key K | --reset-click <sel>] [--reset-gone <sel>]`
-(a State needs one reset (Fansly dropdowns ignore Escape, so use `--reset-click` on the opener) plus `--reset-gone`; files are kept only once the State closed), `assets` (CSS, fonts, SVG
+`save <id> --state <page|name> --opener <sel> --settled <sel> [--reset-key K | --reset-click <sel>] [--reset-gone <sel>] [--settle-cap s] [--no-settle]`
+(a State needs one reset (Fansly dropdowns ignore Escape, so use `--reset-click` on the opener) plus `--reset-gone`; files are kept only once the State closed;
+after `--settled` the page must settle before the snapshot: no new resource entry over ~1 s, no visible element matching the site's `skeleton_selector`
+(open shadow roots included), composed text length + hash equal across two reads (digit runs folded, so countdowns and clocks settle); past `--settle-cap` (default 20 s) nothing is written, one
+`{id, session, reason, waited_s, at}` line goes to `unsettled.jsonl` and the save is refused; `--no-settle` is for tests and debugging only), `assets` (CSS, fonts, SVG
 from the resource tree into `static/`, never the site's user-media hosts), `skip <id> --reason <text> --tried <sel>...`
 (optional entries only). Every verb acts on the capture tab the gate recorded; `nav` goes to
 `https://fansly.com` only, and any `/messages/<id>` path is refused unless the gate's latest
@@ -105,7 +124,7 @@ tracer pages and a tracer State, every ticket 01 route and State except the defe
 
 Capture folder: `selftest.json`, `ports/<port>.json`, `sessions/<id>/` (gate log, heartbeats, markers,
 unread, identities, audit), `pages/<id>.{html,meta.json,png}`, `static/`, `assets.json`,
-`skipped.json`, `manifest.json`.
+`skipped.json`, `unsettled.jsonl`, `manifest.json`.
 
 **Refresh after a Fansly release:** no automation. Re-run the capture into a fresh root, tracer first
 (the bundle hash changes), then the remaining entries and `gate.py manifest`, then the generator, by hand.

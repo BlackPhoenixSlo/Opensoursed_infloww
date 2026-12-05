@@ -16,6 +16,7 @@ SHA_X64=""
   TMP=""
   MNT=""
   STAGE=""
+  OPENED=false
 
   say() { printf '%s\n' "$*"; }
   fail() { printf 'Stopped: %s\n' "$*" >&2; exit 1; }
@@ -28,11 +29,12 @@ SHA_X64=""
     fi
     if [ -n "$TMP" ]; then rm -rf "$TMP"; fi
     if [ -n "$STAGE" ]; then
-      if [ -d "$STAGE/previous.app" ] && [ ! -e "$TARGET" ]; then
-        mv "$STAGE/previous.app" "$TARGET" || {
+      if [ -d "$STAGE/previous.app" ] && ! "$OPENED"; then
+        if { [ -e "$TARGET" ] && ! mv "$TARGET" "$STAGE/failed.app"; } ||
+          ! mv "$STAGE/previous.app" "$TARGET"; then
           printf 'Previous app is at %s/previous.app\n' "$STAGE" >&2
           return
-        }
+        fi
       fi
       rm -rf "$STAGE"
     fi
@@ -93,6 +95,13 @@ SHA_X64=""
     fi
     if [ -d "$TARGET" ]; then
       osascript -e "quit app \"$APP\"" >/dev/null 2>&1 || true
+      for ((attempt = 0; attempt < 20; attempt++)); do
+        pgrep -x "$APP" >/dev/null || break
+        sleep 0.5
+      done
+      if pgrep -x "$APP" >/dev/null; then
+        fail "$APP is still running. Close it and run the line again."
+      fi
       mv "$TARGET" "$STAGE/previous.app" || fail "could not move the previous $APP."
     fi
     mv "$STAGED_APP" "$TARGET" || fail "could not install $APP in $APPS_DIR."
@@ -106,7 +115,8 @@ SHA_X64=""
   fi
 
   say "Opening $APP..."
-  open "$TARGET"
+  open "$TARGET" || fail "could not open $APP."
+  OPENED=true
 }
 
 main "$@"

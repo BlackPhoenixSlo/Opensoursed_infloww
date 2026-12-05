@@ -36,6 +36,8 @@ import { IfButton, IfModal, IfSegmented } from "@/components/ui/infloww";
 import { useIfConfirm } from "@/hooks/useIfConfirm";
 import { errText } from "@/lib/errText";
 import { cn } from "@/lib/utils";
+import { useAccountPlatform } from "@/hooks/useCan";
+import { copyPlatformName } from "@/lib/platform";
 
 // Below the relay's VAULT_STILL_CONCURRENCY (12): a cold pane fetching every /image at once exhausts fds and takes the DB and send lane down.
 const MAX_INFLIGHT_IMAGES = 4;
@@ -274,6 +276,13 @@ function Tile({
   );
 }
 
+export const packCopy = (p: string) => ({
+  create: (n: number) => `Create ${n} real folder(s) in the ${p} vault`,
+  nothingUntil: `Nothing is written until Save, and nothing reaches ${p} until Publish.`,
+  ask: (n: number) => `Create ${n} REAL folder(s) in the ${p} vault?`,
+  one: `Create this as a REAL folder in the ${p} vault`,
+});
+
 export default function VaultPackPickerModal({
   accountId,
   category = "feet",
@@ -284,6 +293,7 @@ export default function VaultPackPickerModal({
   onClose: () => void;
 }) {
   const qc = useQueryClient();
+  const copy = packCopy(copyPlatformName(useAccountPlatform(accountId)));
   const { data, isLoading, error } = usePackCandidates(accountId, category);
 
   const [pick, dispatch] = useReducer(pickerReducer, initialPickerState);
@@ -431,7 +441,7 @@ export default function VaultPackPickerModal({
     ? "Save your verdicts first — publish ships the saved shelf"
     : !stocked.length
       ? "Nothing filed yet"
-      : `Create ${stocked.length} real folder(s) in the OnlyFans vault`;
+      : copy.create(stocked.length);
 
   return (
     <IfModal
@@ -443,12 +453,12 @@ export default function VaultPackPickerModal({
       footer={
         <>
           <span className="mr-auto min-w-0 flex-1 basis-60 text-[12px] text-muted">
-            Nothing is written until Save, and nothing reaches OnlyFans until Publish.
+            {copy.nothingUntil}
           </span>
           <IfButton
             onClick={async () => {
               const yes = await confirm.ask(
-                `Create ${stocked.length} REAL folder(s) in the OnlyFans vault?`,
+                copy.ask(stocked.length),
                 <>
                   <ul>
                     {stocked.map((f) => <li key={f.name}>{f.name} — {f.count} items</li>)}
@@ -519,7 +529,7 @@ export default function VaultPackPickerModal({
               variant="link"
               onClick={() => f.folder_id && publish(f.folder_id, f.name)}
               disabled={!f.folder_id || !f.count || !!dirty || !!busy}
-              title={dirty ? publishTitle : "Create this as a REAL folder in the OnlyFans vault"}
+              title={dirty ? publishTitle : copy.one}
               className="h-auto px-1 text-[12px]"
             >
               {f.of_list_id ? "re-publish" : "publish to OF"}

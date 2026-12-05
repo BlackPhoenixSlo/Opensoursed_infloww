@@ -121,7 +121,7 @@ def case_default_chat_unchanged():
         got, fw = _turn(_body(pair), ["ok:mm here u go babe, $10 to unlock"], ASK)
     assert len(fw.requests) == 1 and _sells(fw, 0), fw.requests
     assert "caption" not in got and "caption" not in _reply(_rows(pair)[0]), got
-    assert not _sys(fw, 0).startswith(fc.HEAD)
+    assert not _sys(fw, 0).startswith(_OLD_HEAD)
 
 
 def case_caption_writes_the_ppv_line():
@@ -131,7 +131,7 @@ def case_caption_writes_the_ppv_line():
     assert got["status"] == "sent" and got["offer"]["ref"] == 101, got
     assert len(fw.requests) == 2, fw.requests
     # Request 0: the caption call, the old 1:1 prompt (exact equality in case_prompt_is_old_wording).
-    assert _sys(fw, 0).startswith(fc.HEAD) and _sys(fw, 0).endswith(fc.JSON_CONTRACT), _sys(fw, 0)
+    assert _sys(fw, 0).startswith(_OLD_HEAD) and _sys(fw, 0).endswith(fc.JSON_CONTRACT), _sys(fw, 0)
     assert _usr(fw, 0).endswith("\n\n" + w.PRICE_BLOCK.format(px="$10")), _usr(fw, 0)
     assert fw.requests[0]["body"]["temperature"] == fc.TEMPERATURE
     # Request 1: the chat Writer, no item, no price, no OFFER.
@@ -360,7 +360,7 @@ def case_differs_rule():
     near = Pick(**{**base.__dict__, "media": (7, 8, 9), "previews": (10,), "facts": {**base.facts, **NEAR_FACTS}})
     msgs = fc.messages(_tfacts("live", rows), near, None)
     priced = fc.differs_rule(True)
-    assert msgs[0]["content"] == fc.HEAD + priced + _OLD_TAIL, msgs[0]["content"]
+    assert msgs[0]["content"] == _OLD_HEAD + priced + _OLD_TAIL, msgs[0]["content"]
     assert "<= 220 chars" in priced and "how many he unlocks in plain words (\"1 photo\", \"2 videos\") and the price from THE PRICE" in priced, priced
     assert not any(fc.STYLE_RULES[st].format(tone=fc.TONE) in msgs[0]["content"] for st in fc.STYLES)
     user = msgs[1]["content"]
@@ -375,7 +375,7 @@ def case_differs_rule():
     assert full_ai_sell.caption_fails(good.replace("$45", "$40"), near, 4500, differs=True) == ["price"]
     free = Pick(**{**near.__dict__, "price_cents": 0})
     fs = fc.messages(_tfacts("live", rows), free, None)
-    assert fs[0]["content"] == fc.HEAD + fc.differs_rule(False) + _OLD_TAIL, fs[0]["content"]
+    assert fs[0]["content"] == _OLD_HEAD + fc.differs_rule(False) + _OLD_TAIL, fs[0]["content"]
     assert "price" not in fc.differs_rule(False) and "how many he gets in plain words (\"1 photo\", \"2 videos\");" in fc.differs_rule(False)
     assert fs[1]["content"].endswith("\n\n" + fc.FREE_PRICE_BLOCK), fs[1]["content"]
     exact = fc.messages(_tfacts("live", rows), base, None)[1]["content"]

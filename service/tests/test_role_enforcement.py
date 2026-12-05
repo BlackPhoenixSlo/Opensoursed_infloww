@@ -9,6 +9,7 @@ import os  # noqa: E402
 os.environ["OFM_NEW_WRITES_ENABLED"] = "1"
 
 import asyncio  # noqa: E402
+from _sse import next_non_ping  # noqa: E402
 import contextlib  # noqa: E402
 import importlib.util  # noqa: E402
 import re  # noqa: E402
@@ -35,8 +36,24 @@ NAV = Path(__file__).resolve().parents[2] / "app" / "lib" / "nav.ts"
 _PLUGIN_LINK = re.compile(r'\{\s*group:\s*"([^"]+)",(?:\s*first:\s*true,)?\s*link:\s*(\{[^}]*\})\s*\}')
 
 
+_SHARED_NAV = re.compile(r"^(?:export )?const (\w+): Nav(?:Link|Node|Group)(?:\[\])? = (\[.*?\];|\{.*?\};)\n", re.S | re.M)
+
+
+def _inline_shared(nav_ts: str) -> str:
+    while m := next((m for m in _SHARED_NAV.finditer(nav_ts) if not m[1].endswith("_NAV")), None):
+        lit = m[2][:-1]
+        nav_ts = nav_ts[:m.start()] + nav_ts[m.end():]
+        nav_ts = re.sub(rf"\.\.\.{m[1]}\b", lambda _: lit[1:-1].strip().rstrip(","), nav_ts)
+        nav_ts = re.sub(rf"\b{m[1]}\b", lambda _: lit, nav_ts)
+    return nav_ts
+
+
+def _onlyfans_nav(nav_ts: str) -> str:
+    return nav_ts.split("export const ONLYFANS_NAV:", 1)[1].split("export const FANSLY_NAV", 1)[0]
+
+
 def _nav_text() -> str:
-    nav_ts = NAV.read_text()
+    nav_ts = _inline_shared(NAV.read_text())
     for reg in sorted(NAV.parents[1].glob("plugins/*/register.ts")):
         for group, link in _PLUGIN_LINK.findall(reg.read_text()):
             head, tail = nav_ts.split(f'label: "{group}"', 1)
@@ -506,7 +523,7 @@ def case_a_two_agency_chatter_is_granted_an_opt_in_page_by_the_enforcing_agency_
 
 
 def case_the_opt_in_pages_are_the_navs_opt_in_groups():
-    nav_ts = _nav_text()
+    nav_ts = _onlyfans_nav(_nav_text())
     groups = [nav_ts.split(f'label: "{g}"', 1)[1].split("],", 1)[0] for g in ("My Automations", "My AI Chatter")]
     assert all("chatterOptIn: true" in g for g in groups)
     assert nav_ts.count("chatterOptIn: true") == 2
@@ -1376,8 +1393,7 @@ _LINK = re.compile(r'\{\s*label:\s*"([^"]+)",\s*href:\s*"([^"]+)"([^}]*)\}')
 
 
 def _nav_pages(nav_ts: str) -> dict[str, str]:
-    sidebar = nav_ts.split("export const ONLYFANS_NAV:", 1)[1].split("export const FANSLY_NAV", 1)[0]
-    return {href: label for label, href, rest in _LINK.findall(sidebar)
+    return {href: label for label, href, rest in _LINK.findall(_onlyfans_nav(nav_ts))
             if not re.search(r"\blegacy:\s*true\b|\bpermission:", rest)}
 
 
@@ -2373,14 +2389,14 @@ def case_events_strip_reply_text_for_creators_whose_chats_the_role_does_not_gran
                 gen = (await server.sse_events(_Req(), scope="all", last_event_id=None)).body_iterator
             finally:
                 chatters._request_chatter.reset(tok)
-            await gen.__anext__(), await gen.__anext__(), await gen.__anext__()
+            await next_non_ping(gen), await next_non_ping(gen)
             for aid in sorted(who.account_ids):
                 events.publish({"chat_responded": {"fan_id": 1, "by": "", "at": 1,
                                                    "message": {"id": 2, "text": "t", "price": 9.0}},
                                 "__account_id": aid})
             out = {}
             for _ in who.account_ids:
-                raw = (await asyncio.wait_for(gen.__anext__(), 3)).decode()
+                raw = (await next_non_ping(gen)).decode()
                 data = _json.loads(next(ln[6:] for ln in raw.split("\n") if ln.startswith("data: ")))
                 for d in (m["data"] for m in data) if isinstance(data, list) else (data,):
                     out[d["__account_id"]] = "message" in d["chat_responded"]

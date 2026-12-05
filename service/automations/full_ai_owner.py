@@ -47,7 +47,7 @@ class OwnerFacts:
     human: str | None
     human_at: datetime | None
     walk_advancing: bool
-    spend_cents: int
+    spend_cents: int | None
     top_spend_cents: int        # 0 = no limit
     fan_newest: dict | None = None   # the OF read's newest item HE sent after the anchor (None: none / not read)
 
@@ -84,7 +84,7 @@ def who_owns(f: OwnerFacts) -> Stop | None:
         return Stop(f.human)
     if f.walk_advancing:
         return Stop("funnel_walk")
-    if f.top_spend_cents > 0 and f.spend_cents >= f.top_spend_cents:
+    if f.top_spend_cents > 0 and f.spend_cents is not None and f.spend_cents >= f.top_spend_cents:
         return Stop("top_spend")
     return None
 

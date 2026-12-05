@@ -412,7 +412,7 @@ describe("useSendMessage carries the Script link", () => {
     expect(msgBodies().map((b) => b.saved_reply_id)).toEqual([9, 9]);
   });
 
-  it("accept-consent Retry adds accept_consent to that resend and every later one", async () => {
+  it("accept-consent Retry adds accept_consent only to the forced resend", async () => {
     const result = render();
     const consent = () => new RelayError(400, { detail: { message: "Consent not accepted" } });
     vi.mocked(relay.post).mockRejectedValueOnce(consent()).mockRejectedValueOnce(consent());
@@ -420,7 +420,7 @@ describe("useSendMessage carries the Script link", () => {
     await act(async () => { tempId = (await result.current.send({ text: "set", price: 20 }))!.tempId; });
     await act(async () => { await result.current.retry(tempId, { acceptConsent: true }); });
     await act(async () => { await result.current.retry(tempId); });
-    expect(msgBodies().map((b) => b.accept_consent)).toEqual([undefined, true, true]);
+    expect(msgBodies().map((b) => b.accept_consent)).toEqual([undefined, true, undefined]);
   });
 
   it("counts a Script once after a failed upload succeeds on bubble Retry", async () => {

@@ -14,7 +14,7 @@ import {
   creatorDir, dlAccess, downloadGate, downloadLabel, type DlGate, type DlMode,
 } from "@/components/vault/vaultDownloadReducer";
 import { useAccounts } from "@/hooks/useAccounts";
-import { useCan } from "@/hooks/useCan";
+import { useAccountPlatform, useCan } from "@/hooks/useCan";
 import VaultAiFoldersModal from "@/components/vault/VaultAiFoldersModal";
 import VaultFlagsReviewModal from "@/components/vault/VaultFlagsReviewModal";
 import VaultInternalFoldersModal from "@/components/vault/VaultInternalFoldersModal";
@@ -64,6 +64,7 @@ import { cn } from "@/lib/utils";
 import { Skeleton } from "@/components/ui/Skeleton";
 import { useVaultBrowse } from "@/components/vault/VaultBrowseMemory";
 import { hiddenByFilter } from "@/components/vault/vaultBrowseReducer";
+import { copyPlatformName } from "@/lib/platform";
 
 export const VAULT_PANES_CLASS =
   "flex flex-col md:flex-row items-stretch overflow-hidden h-[70vh] md:h-auto md:flex-1 md:min-h-0";
@@ -71,12 +72,19 @@ export const VAULT_GRID_CLASS = "px-3 md:px-6 flex-1 min-h-0 overflow-y-auto";
 export const FOLDER_LOADING = "The folder list is still loading";
 const scopeOff = (reason: string): DlGate => ({ reason, desktopOnly: false, queues: false });
 
+export const ofSearchCopy = (platform: string) => ({
+  searching: `Searching ${platform}…`,
+  failed: `${platform} search failed`,
+  more: `Searching ${platform} for more…`,
+});
+
 export default function VaultManagePanel({ extrasOpen = false, onCloseExtras = () => {} }: {
   extrasOpen?: boolean;
   onCloseExtras?: () => void;
 }) {
   const accountId = useVaultAccountId();
   const canRemove = useCan(accountId, "vault_remove");
+  const searchCopy = ofSearchCopy(copyPlatformName(useAccountPlatform(accountId)));
   const { account } = useVaultAccount();
   const qc = useQueryClient();
   const dl = useVaultDownloadContext();
@@ -396,11 +404,11 @@ export default function VaultManagePanel({ extrasOpen = false, onCloseExtras = (
             ) : items.length === 0 && searchingOf ? (
               <div role="status" className="flex flex-col items-center justify-center gap-2 py-16 text-[14px] text-muted">
                 <Loader2 className="h-6 w-6 animate-spin text-[#2d74ff]" />
-                Searching OnlyFans…
+                {searchCopy.searching}
               </div>
             ) : items.length === 0 && ofSearch.failed ? (
               <div role="alert" className="flex flex-col items-center justify-center gap-2 py-16 text-[14px] text-muted">
-                OnlyFans search failed
+                {searchCopy.failed}
                 <button type="button" onClick={ofSearch.retry} className="text-[#2d74ff] hover:underline">Retry</button>
               </div>
             ) : items.length === 0 && pageError ? (
@@ -422,7 +430,7 @@ export default function VaultManagePanel({ extrasOpen = false, onCloseExtras = (
                   <div role="status" title={EXTRA_LABEL}
                     className="flex items-center justify-center gap-1.5 pb-2 text-xs text-fg-dim">
                     <Loader2 className="h-3.5 w-3.5 animate-spin text-[#2d74ff]" />
-                    Searching OnlyFans for more…
+                    {searchCopy.more}
                   </div>
                 )}
                 <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-2.5">

@@ -9,7 +9,8 @@ import { EmptyState, IF_TABLE, IfCard, IfSelect, type IfOption } from "@/compone
 import { fanReportQuery, useFanReport, type FanGrowthRow, type FanReportSort } from "@/hooks/useStats";
 import { useWeekStart } from "@/lib/appliedSettings";
 import { addDayStr as addDays } from "@/lib/dateRange";
-import { fmtCentsBlankZero, fmtInt } from "@/lib/format";
+import { OtherCurrencies } from "@/components/ui/OtherCurrencies";
+import { fmtCentsBlankZero, fmtInt, money } from "@/lib/format";
 import { EXTRA_LABEL } from "@/lib/openinflowwwwExtras";
 import { utcOffsetLabel } from "@/lib/utcOffset";
 import { cn } from "@/lib/utils";
@@ -120,6 +121,8 @@ export default function FanReportsCard({ from, to, fromDay, toDay, accountId, ti
   const gran = granShown(picked, days);
   const top = q.data?.top_fans ?? [];
   const traffic = q.data?.traffic ?? [];
+  const cur = q.data?.currency ?? "USD";
+  const amount = (c: number) => (c ? money(c, cur, fmtCentsBlankZero) : fmtCentsBlankZero(c));
   const series = growthSeries(q.data?.growth ?? [], gran, weekStart, fromDay, toDay);
   const loading = q.isPending;
   const net = basis === "net";
@@ -196,7 +199,7 @@ export default function FanReportsCard({ from, to, fromDay, toDay, accountId, ti
                       </td>
                       <td className={cn(IF_TABLE.td, "text-right tabular-nums")}>{fmtInt(t.fans)}</td>
                       <td className={cn(IF_TABLE.td, "text-right tabular-nums")} title={net ? NO_NET : undefined}>
-                        {net ? "-" : fmtCentsBlankZero(t.total_cents)}
+                        {net ? "-" : amount(t.total_cents)}
                       </td>
                     </tr>
                   ))}
@@ -245,17 +248,18 @@ export default function FanReportsCard({ from, to, fromDay, toDay, accountId, ti
                         {f.username && <div className="text-xs text-fg-dim">@{f.username}</div>}
                       </td>
                       <td className={cn(IF_TABLE.td, "text-right tabular-nums font-medium")} data-testid="total-spend">
-                        {fmtCentsBlankZero(net ? f.net_or_80_cents : f.total_cents)}
+                        {amount(net ? f.net_or_80_cents : f.total_cents)}
                       </td>
-                      <td className={cn(IF_TABLE.td, "text-right tabular-nums")}>{fmtCentsBlankZero(f.tips_cents)}</td>
-                      <td className={cn(IF_TABLE.td, "text-right tabular-nums")}>{fmtCentsBlankZero(f.ppv_cents)}</td>
+                      <td className={cn(IF_TABLE.td, "text-right tabular-nums")}>{amount(f.tips_cents)}</td>
+                      <td className={cn(IF_TABLE.td, "text-right tabular-nums")}>{amount(f.ppv_cents)}</td>
                       <td className={cn(IF_TABLE.td, "text-right tabular-nums text-fg-dim")}>{subDays(f.subscribed_at)}</td>
-                      <td className={cn(IF_TABLE.td, "text-right tabular-nums")}>{fmtCentsBlankZero(f.subs_cents)}</td>
+                      <td className={cn(IF_TABLE.td, "text-right tabular-nums")}>{amount(f.subs_cents)}</td>
                     </tr>
                   ))}
                   {(loading || top.length === 0) && <TableNote span={6} loading={loading} />}
                 </tbody>
               </table>
+              <OtherCurrencies subs={q.data?.subtotals} own={cur} className="mt-2" />
             </div>
           </IfCard>
         </>

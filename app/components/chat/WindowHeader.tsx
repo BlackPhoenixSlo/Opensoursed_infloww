@@ -13,7 +13,7 @@ import { MP } from "@/lib/messagesPro";
 import { railVisibleOn, surfaceOf, withRailOn } from "@/lib/moneyRailStorage";
 import { cn } from "@/lib/utils";
 import { CreatorTabs } from "./CreatorTabs";
-import { useCreatorTabs } from "./useCreatorTabs";
+import { useTwoRows } from "./useCreatorTabs";
 import { HeaderTranslate } from "./HeaderTranslate";
 import { AllModelsTab } from "./MessagesProExtras";
 
@@ -59,7 +59,7 @@ export function RailSwitch() {
 }
 
 function RowsSwitch() {
-  const { twoRows, setTwoRows } = useCreatorTabs();
+  const { twoRows, setTwoRows } = useTwoRows();
   return (
     <button
       type="button"
@@ -77,11 +77,11 @@ function RowsSwitch() {
   );
 }
 
-export function WindowHeader({ actions, tabs = true, accountId = null }: {
+export function WindowHeader({ actions, tabs = true, accountId }: {
   actions?: ReactNode;
   tabs?: boolean;
-  accountId?: string | null;
-} = {}) {
+  accountId: string | null;
+}) {
   const [sfw, toggleSfw] = useSfw();
   return (
     <div role="region" aria-label="Window header" className={cn(G.bar, tabs && "h-auto", "flex items-end bg-[var(--inf-window,var(--color-bg))] border-[var(--inf-rule,var(--color-border))]")}>

@@ -14,6 +14,8 @@ VERDICTS = {
     "onlyfans": {
         "priority_mass": {"list": "same", "fans": "same", "following": "same"},
     },
+    "privacy": {"priority_mass": {"list": "gated:platform_lacks:priority_mass", "fans": "gated:platform_lacks:priority_mass",
+                                  "following": "gated:platform_lacks:following"}},
 }
 
 PAYLOADS = {"priority_mass": {"list": {}, "fans": {}, "following": {}}}

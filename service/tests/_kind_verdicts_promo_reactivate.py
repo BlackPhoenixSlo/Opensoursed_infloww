@@ -10,6 +10,8 @@ VERDICTS = {
     "fansly": {"promo_reactivate": {"run": "gated:platform_lacks:promotions",
                                     "recheck": "gated:platform_lacks:promotions"}},
     "onlyfans": {"promo_reactivate": {"run": "same", "recheck": "same"}},
+    "privacy": {"promo_reactivate": {"run": "gated:platform_lacks:promotions",
+                                     "recheck": "gated:platform_lacks:promotions"}},
 }
 
 PAYLOADS = {"promo_reactivate": {"run": {"dry_run": False}, "recheck": {"dry_run": False, "_recheck": "expiry"}}}

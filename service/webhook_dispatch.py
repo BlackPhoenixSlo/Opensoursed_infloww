@@ -22,6 +22,7 @@ import automation_executor as ax
 import platforms
 import relay_hooks
 import webhook_dispatch_decide as decide
+from side_effect_gate import burst_refusal
 from automation_registry import kind_family
 
 log = logging.getLogger("of-relay.webhook_dispatch")
@@ -336,6 +337,9 @@ async def _dispatch_inbound(account_id: str, fan_id: int, message_id: int) -> No
     if isinstance(act, decide.WakeOnly):
         log.debug("w7_skip_dedup account=%s kind=%s fan=%s", account_id, kind, fan_id)
         ax.wake_supervisor()
+        return
+    if refused := burst_refusal(account_id, fan_id):
+        log.info("w7_skip_refused account=%s fan=%s kind=%s reason=%s", account_id, fan_id, kind, refused)
         return
 
     await ax.enqueue_job(account_id, kind, payload=act.payload, run_at=act.run_at)

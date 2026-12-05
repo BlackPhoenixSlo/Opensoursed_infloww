@@ -29,6 +29,8 @@ import { IF_DATE_FIELD, IfDateInput } from "@/components/ui/ifDateInput";
 import {
   autoStoriesReducer, buildPayload, buildTrigger, DEFAULT_FORM, ruleToForm, sameForm, saveGap, type AutoStoriesAction, type FormState,
 } from "./autoStoriesForm";
+import { useAccountPlatform } from "@/hooks/useCan";
+import { copyPlatformName } from "@/lib/platform";
 
 const TITLE = "Auto Story";
 
@@ -42,8 +44,13 @@ const LEARN = (
   </IfLearn>
 );
 
+export const vaultDupeHint = (platform: string) =>
+  `Every story re-uploads its photo (${platform} requires it), leaving a duplicate in your vault. This hides that ` +
+  "duplicate automatically once it finishes processing — your live story is unaffected.";
+
 export default function AutoStoriesTab() {
   const { accountId, creators, loading } = useAutomationCreator();
+  const platform = copyPlatformName(useAccountPlatform(accountId));
 
   const rulesQ = useAutomationRules(accountId);
   // After a Creator switch the query shows the last Creator's rows as placeholder; a PATCH on that rule id would change the other Creator's Auto Story.
@@ -212,7 +219,7 @@ export default function AutoStoriesTab() {
           <div>
             <div className="mb-2 flex items-center gap-3">
               <IfLabel htmlFor="story-folder" className="mb-0">Vault folder</IfLabel>
-              <FolderRefreshButton refresh={foldersQ.refresh} fetching={foldersQ.isFetching || foldersQ.isRefreshing} failed={foldersQ.isError || foldersQ.refreshFailed} />
+              <FolderRefreshButton platform={platform} refresh={foldersQ.refresh} fetching={foldersQ.isFetching || foldersQ.isRefreshing} failed={foldersQ.isError || foldersQ.refreshFailed} />
             </div>
             {foldersQ.isLoading ? (
               <Skeleton className="h-9 w-full" />
@@ -305,7 +312,7 @@ export default function AutoStoriesTab() {
         <FormBlock title="Vault clean-up">
           <SwitchRow
             label="Remove the re-uploaded copy from the vault"
-            hint="Every story re-uploads its photo (OnlyFans requires it), leaving a duplicate in your vault. This hides that duplicate automatically once it finishes processing — your live story is unaffected."
+            hint={vaultDupeHint(platform)}
             checked={form.removeVaultDupe}
             onChange={(on) => set({ removeVaultDupe: on })}
           />

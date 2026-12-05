@@ -14,6 +14,7 @@ LANG_DISPLAY = {
     "pt": "Português", "fr": "Français", "de": "Deutsch", "it": "Italiano",
 }
 GUARD_LANGS = frozenset({"es"})
+_DIRECTIVE_NAME = {"pt": ("Brazilian Portuguese", "pt-BR")}
 
 
 def norm_lang(raw) -> str:
@@ -30,7 +31,12 @@ async def load_account_language(account_id: str) -> str:
         raw = (await s.execute(
             select(AccountAiConfig.language).where(AccountAiConfig.account_id == str(account_id))
         )).scalar_one_or_none()
-    return norm_lang(raw) or "en"
+    return norm_lang(raw) or platform_lang(account_id)
+
+
+def platform_lang(account_id: str) -> str:
+    import platforms
+    return platforms.for_account(str(account_id)).lang
 
 
 def resolve_language(account_lang=None, fan_lang=None) -> str:
@@ -41,7 +47,7 @@ def output_language_directive(lang: str) -> str:
     code = norm_lang(lang)
     if not code or code == "en":
         return ""
-    name = LANG_DISPLAY.get(code, code)
+    name, code = _DIRECTIVE_NAME.get(code, (LANG_DISPLAY.get(code, code), code))
     return (
         f"\n\nOUTPUT LANGUAGE: {name} ({code}) only, casual native texting — but "
         f"protocol markers like 'STICKER:' stay in English, verbatim."

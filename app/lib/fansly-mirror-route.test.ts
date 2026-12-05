@@ -5,9 +5,10 @@ import { describe, expect, it, vi } from "vitest";
 
 vi.mock("@/lib/plugins.generated.register", () => ({ PLUGINS: [] }));
 
+import { NO_FLAGS } from "@/lib/featureFlags";
 import { FANSLY_MIRROR_SECTIONS, type FanslyMirrorSection } from "@/lib/fansly-mirror-pages";
 import { deniedPage, FANSLY_NAV, isDivider, isGroup, PERMISSION_PAGES } from "@/lib/nav";
-import { fanslyRouteOf, firstFanslyPage, routableFanslyPages, withCreator } from "./fansly-mirror-route";
+import { fanslyRouteOf, firstFanslyPage, routableFanslyPages } from "./fansly-mirror-route";
 
 const TABLE: Record<string, FanslyMirrorSection> = {
   home: { index: "", pages: { "": "Home" } },
@@ -72,24 +73,11 @@ describe("the page a /fansly-manager URL shows", () => {
   });
 });
 
-describe("withCreator", () => {
-  it.each([
-    ["/fansly-manager/home", "B", "/fansly-manager/home?creator=B"],
-    ["/fansly-manager/home?creator=A", "B", "/fansly-manager/home?creator=A"],
-    ["/fansly-manager/lists/list?tab=2", "B", "/fansly-manager/lists/list?tab=2&creator=B"],
-    ["/fansly-manager/settings#privacy", "B", "/fansly-manager/settings?creator=B#privacy"],
-    ["/fansly-manager/settings?tab=2#privacy", "a b", "/fansly-manager/settings?tab=2&creator=a%20b#privacy"],
-    ["/fansly-manager/home?tab=2#x", null, "/fansly-manager/home?tab=2#x"],
-  ])("%s with %s is %s", (href, creator, out) => {
-    expect(withCreator(href, creator)).toBe(out);
-  });
-});
-
 describe("firstFanslyPage", () => {
-  const on = { fansly_manager: true, leak_tracker: false };
+  const on = { ...NO_FLAGS, fansly_manager: true };
   it("flag off: none", () => {
     expect(firstFanslyPage({ chatterOnly: false, grantedPages: null })).toBeNull();
-    expect(firstFanslyPage({ chatterOnly: false, grantedPages: null, flags: { fansly_manager: false, leak_tracker: false } })).toBeNull();
+    expect(firstFanslyPage({ chatterOnly: false, grantedPages: null, flags: NO_FLAGS })).toBeNull();
   });
 
   it("an owner lands on Homepage", () => {

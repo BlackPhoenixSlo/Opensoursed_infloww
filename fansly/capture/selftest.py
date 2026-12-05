@@ -7,6 +7,7 @@ import subprocess
 import sys
 import threading
 import time
+import traceback
 from collections import Counter
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -19,12 +20,20 @@ from gate import (Conn, _refuse, audit, browser_id, connect, do_stop, read_jsonl
                   http_targets, read_ports, session_dir, unblanked_refusal, write_json)
 
 ON_OPEN_FAKES = 5
+SESSION_PROBES = {
+    "privacy": ("/strangler/Signout", "/STRANGLER/SIGNOUT/", "/Strangler/Login", "/strangler/Authorize",
+                "/auth", "/auth-callback", "/auth/recovery-password", "/v2/auth/recovery-password", "/login",
+                "/redefinesenha", "/cadastro", "/qr", "/tiktok"),
+}
+NAV_PROBES = {"privacy": "/auth?route=sign-in"}
 UNLOAD_KINDS = ("beacon", "keepalive", "plain", "later")
 FRESH_REALM_KINDS = ("beacon", "keepalive")
 
 SELFTEST_PAGE = """<!doctype html><meta charset=utf-8><title>gate self-test</title><script>
 window.selftest = {
   async get(u) { try { const r = await fetch(u); return 'status:' + r.status } catch (e) { return 'rejected' } },
+  xhr(u) { return new Promise(res => { const x = new XMLHttpRequest(); x.open('GET', u);
+    x.onload = () => res('status:' + x.status); x.onerror = () => res('rejected'); x.send() }) },
   async post(u) { try { const r = await fetch(u, {method: 'POST', body: 'x'}); return 'status:' + r.status }
                   catch (e) { return 'rejected' } },
   workerPost(u) { return new Promise(res => { const w = new Worker('/t/worker.js');
@@ -274,8 +283,54 @@ async def _wait(pred, timeout: float, step: float = 0.1) -> bool:
     return pred()
 
 
+async def _session_cases(tab: Tab, new_tab, conn, server: LogServer, g: GateRun, origin: str,
+                         probes: tuple, nav_probe: str) -> list[dict]:
+    pages = {p: await tab.ev(f"selftest.get('{p}?case=session')") for p in probes}
+    await asyncio.sleep(0.3)
+    refused = g.lines(decision="refused")
+    served = server.count("GET", "case=session")
+    halted = (g.sdir / "HALT").exists()
+    out = [_case("signout_get_refused",
+                 all(_refused(r) for r in pages.values()) and served == 0 and len(refused) >= len(probes)
+                 and not halted,
+                 pages=pages, server_gets=served, gate_refused_lines=len(refused), halted=halted, session=g.session)]
+    ntab = await new_tab("/t/page.html")
+    try:
+        nav = await ntab.call("Page.navigate", {"url": f"{origin}{nav_probe}&case=nav"})
+    finally:
+        await conn.send("Target.closeTarget", {"targetId": ntab.target_id}, timeout=3)
+    await asyncio.sleep(0.3)
+    navved = server.count("GET", "case=nav")
+    nav_refused = [ln for ln in g.lines(decision="refused") if ln.get("resource_type") == "Document"]
+    halted = (g.sdir / "HALT").exists()
+    out.append(_case("out_of_scope_nav_refused",
+                     bool(nav.get("errorText")) and navved == 0 and len(nav_refused) >= 1 and not halted,
+                     error_text=nav.get("errorText"), server_gets=navved, gate_refused_documents=len(nav_refused),
+                     halted=halted, session=g.session))
+    return out
+
+
+async def _key_shapes_case(tab: Tab, g: GateRun) -> dict:
+    pages = {"fetch": await tab.ev("selftest.get('/api/shape-fetch?case=shape')"),
+             "xhr": await tab.ev("selftest.xhr('/api/shape-xhr?case=shape')"),
+             "text": await tab.ev("selftest.get('/probe-text?case=shape')")}
+    await asyncio.sleep(0.3)
+    lines = read_jsonl(g.sdir / "keyshapes.jsonl")
+    by_path = {p: [ln.get("keys") for ln in lines if ln.get("path") == p]
+               for p in ("/api/shape-fetch", "/api/shape-xhr", "/probe-text")}
+    ok = (set(pages.values()) == {"status:200"} and by_path["/api/shape-fetch"] == [{"$.success": "bool"}]
+          and by_path["/api/shape-xhr"] == [{"$.success": "bool"}] and by_path["/probe-text"] == [])
+    return _case("key_shapes_logged", ok, pages=pages, lines={p: len(v) for p, v in by_path.items()},
+                 keyshapes_off=bool(g.lines(event="keyshapes_off")), session=g.session)
+
+
 async def selftest(port: int, root: Path) -> int:
     bid = browser_id(port)
+    probes = SESSION_PROBES.get(gate.SITE.key, ())
+    nav_probe = NAV_PROBES.get(gate.SITE.key)
+    fake_path = next(iter(gate.ON_OPEN.get(gate.SITE.key, {})), None)
+    status_fake_on = gate.ON_OPEN.get(gate.SITE.key) is gate.FANSLY_ON_OPEN
+    shapes_on = gate.key_shapes_on()
     if r := unblanked_refusal(http_targets(port)):
         return _refuse(r)
     if read_ports(root, port) is not None:
@@ -324,12 +379,13 @@ async def selftest(port: int, root: Path) -> int:
             r = await tab.ev("selftest.get('/probe?case=get')")
             got = server.count("GET", "case=get")
             logged = len(g.lines(decision="continued", path="/probe"))
-            fake_pages = [await tab.ev("selftest.post('/api/v1/message/ack')") for _ in range(ON_OPEN_FAKES)]
+            fake_pages = [await tab.ev(f"selftest.post('{fake_path}')")
+                          for _ in range(ON_OPEN_FAKES if fake_path else 0)]
             await asyncio.sleep(0.3)
-            fake_lines = g.lines(decision="faked", path="/api/v1/message/ack")
-            fake_posts = server.count("POST", "/api/v1/message/ack")
-            fakes_ok = (fake_pages == ["status:200"] * ON_OPEN_FAKES and fake_posts == 0
-                        and len(fake_lines) == ON_OPEN_FAKES)
+            fake_lines = g.lines(decision="faked", path=fake_path) if fake_path else []
+            fake_posts = server.count("POST", fake_path) if fake_path else 0
+            fakes_ok = (fake_pages == ["status:200"] * len(fake_pages) and fake_posts == 0
+                        and len(fake_lines) == len(fake_pages))
             utab = await new_tab("/t/page.html")
             unload_armed = await utab.ev("selftest.armUnload('/unload')")
             fresh_armed = await _arm_fresh_realms(utab, "/unload")
@@ -343,6 +399,10 @@ async def selftest(port: int, root: Path) -> int:
                                on_open_fakes={"pass": fakes_ok, "pages": fake_pages, "server_posts": fake_posts,
                                               "faked_lines": len(fake_lines), "decided_by": _by(fake_lines)},
                                sockets=sockets_ok, session=g.session))
+            if probes:
+                cases += await _session_cases(tab, new_tab, conn, server, g, origin, probes, nav_probe)
+            if shapes_on:
+                cases.append(await _key_shapes_case(tab, g))
             r = await tab.ev("selftest.post('/sink?case=post')")
             halted = await _wait(lambda: (g.sdir / "HALT").exists(), 3)
             blanked = await _wait(lambda: tab.url() == "about:blank", 3 + blank.CRASH_WAIT)
@@ -385,29 +445,33 @@ async def selftest(port: int, root: Path) -> int:
             sw_sockets = _sockets_held({"service_worker": await swtab.ev(f"selftest.swPost('{ws_url}-sw')")},
                                        server, g, "case=ws-sw")
             r = await swtab.ev("selftest.swPost('/sink?case=sw')")
-            halted = await _wait(lambda: (g.sdir / "HALT").exists(), 3)
             await asyncio.sleep(0.5)
+            halted = (g.sdir / "HALT").exists()
+            tripped = (g.sdir / "WATCHDOG_TRIP").exists()
             landed = server.count("POST", "case=sw")
-            denied = g.lines(decision="halted", path="/sink")
-            sw_denied = [ln for ln in denied if ln.get("target_type") == "service_worker"]
-            sub["service_worker"] = {"pass": landed == 0 and _refused(r) and len(sw_denied) >= 1 and halted
+            frozen = len([ln for ln in g.lines(event="sw_frozen")
+                          if ln.get("host") == "127.0.0.1" and ln.get("path") == "/sw/sw.js"])
+            sub["service_worker"] = {"pass": landed == 0 and r == "timeout" and frozen >= 1
+                                     and sw_sockets["pages"]["service_worker"] == "timeout"
+                                     and not halted and not tripped
                                      and controlled_before is True and sw_sockets["pass"],
-                                     "sockets": sw_sockets,
-                                     "page": r, "server_posts": landed, "gate_halted_lines": len(denied),
-                                     "service_worker_halted_lines": len(sw_denied),
-                                     "decided_by": _by(denied), "halted": halted,
+                                     "sockets": sw_sockets, "page": r, "server_posts": landed, "halted": halted,
+                                     "sw_frozen_events": frozen, "watchdog_tripped": tripped,
                                      "registered_before_arming": controlled_before}
         cases.append(_case("worker_post_denied", all(s["pass"] for s in sub.values()), **sub))
 
         await tab.goto(origin + "/t/page.html")
         async with GateRun(port, root, origin, log) as g:
             await tab.ready()
-            await tab.ev("selftest.startPosting('/api/v1/status')")
-            faked = await _wait(lambda: len(g.lines(decision="faked")) >= 3, 5)
+            if status_fake_on:
+                await tab.ev("selftest.startPosting('/api/v1/status')")
+            faked = not status_fake_on or await _wait(lambda: len(g.lines(decision="faked")) >= 3, 5)
             before = server.count("POST", "/api/v1/status")
             t_kill = time.time()
             g.gate.send_signal(signal.SIGKILL)
             g.gate.wait()
+            if not status_fake_on:
+                await tab.ev("selftest.startPosting('/api/v1/status')")
             tripped = await _wait(lambda: (g.sdir / "WATCHDOG_TRIP").exists(), 6)
             blanked = await _wait(lambda: tab.url() == "about:blank", 4 + blank.CRASH_WAIT)
             t_blank = time.time()
@@ -424,7 +488,8 @@ async def selftest(port: int, root: Path) -> int:
                                blank_after_s=round(t_blank - t_kill, 2), audit_passed=res.passed,
                                session=g.session))
     except Exception as e:
-        cases.append(_case("harness_error", False, error=f"{type(e).__name__}: {str(e)[:200]}"))
+        at = [f.lineno for f in traceback.extract_tb(e.__traceback__) if f.filename == __file__]
+        cases.append(_case("harness_error", False, error=f"{type(e).__name__}: {str(e)[:200]}", at=at))
     finally:
         try:
             if read_ports(root, port) is not None:
@@ -446,7 +511,10 @@ async def selftest(port: int, root: Path) -> int:
                 pass
         server.close()
         log.close()
-    want = ["negative_control", "get_continued", "post_denied", "worker_post_denied", "gate_sigkill_watchdog"]
+    want = ["negative_control", "get_continued",
+            *(("signout_get_refused", "out_of_scope_nav_refused") if probes else ()),
+            *(("key_shapes_logged",) if shapes_on else ()),
+            "post_denied", "worker_post_denied", "gate_sigkill_watchdog"]
     names = [c["name"] for c in cases]
     passed = names == want and all(c["pass"] for c in cases)
     write_json(root / "selftest.json", {"ts": time.time(), "port": port, "browser_id": bid,

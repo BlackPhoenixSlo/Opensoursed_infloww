@@ -10,6 +10,7 @@ from pydantic import BaseModel
 from sqlalchemy import select
 
 import smart_message_extras as extras
+import tx_rollup
 from account_page import subscribe_price_cents
 from auth import assert_account_owned
 from automation_rule_read import primary_rule, rule_steps, rules_of_kind
@@ -211,6 +212,7 @@ async def get_lifecycle_message_buyers(
     C, T = LifecycleMessageClaim, Transaction
     window = timedelta(days=BUYERS_WINDOW_DAYS)
     async with get_session() as s:
+        out["currency"] = (await tx_rollup.ledger(s, [account_id])).of(account_id)
         claims = (await s.execute(
             select(C.fan_id, C.message_idx, C.created_at)
             .where(C.account_id == account_id, C.kind == kind, C.message_idx.is_not(None))

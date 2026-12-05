@@ -80,7 +80,7 @@ it("explicit paging uses the direct intent and retries a failed Creator's own of
   await act(async () => { await hook.result.current.loadMore("loadmore"); });
   offline = false;
   calls.length = 0;
-  await act(async () => { await spliceCellHeads(client, new Set(["20"]), new Set(["10", "20"])); });
+  await act(async () => { await spliceCellHeads(client, { kind: "chatter" }, new Set(["20"]), new Set(["10", "20"])); });
   expect(calls).toEqual([["20", "0", undefined], ["20", "50", "explicit"]]);
 });
 
@@ -106,7 +106,7 @@ it("refreshes every named Creator head and retries the missing tail on All-inbox
   offline = false;
   get.mockClear();
   const named = new Set(["10", "20"]);
-  await act(async () => { await spliceCellHeads(client, named, named); });
+  await act(async () => { await spliceCellHeads(client, { kind: "chatter" }, named, named); });
   const requests = get.mock.calls.map(([path, ctx]) => {
     const qs = new URLSearchParams(path.split("?")[1]);
     return [qs.get("accounts") ?? ctx?.accountId, Number(qs.get("cursor") ?? qs.get("offset"))];
@@ -237,7 +237,7 @@ it("All-inbox resync leaves a marked Creator out of the head read and the tail r
   markUnknown("20", seenNow());
   get.mockClear();
   const named = new Set(["10", "20"]);
-  await act(async () => { await spliceCellHeads(client, named, named); });
+  await act(async () => { await spliceCellHeads(client, { kind: "chatter" }, named, named); });
   const asked = get.mock.calls.map(([path, ctx]) => new URLSearchParams(path.split("?")[1]).get("accounts") ?? ctx?.accountId);
   expect(asked.some((ids) => ids?.split(",").includes("20"))).toBe(false);
 });

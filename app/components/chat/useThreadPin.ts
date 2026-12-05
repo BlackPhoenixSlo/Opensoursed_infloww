@@ -5,7 +5,7 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react
 
 import type { OFMessage } from "@/lib/relay";
 import {
-  afterRender, AUTO_PIN_BACKSTOP_MS, distanceFromBottom, mayLoadOlder, onScrollDecision,
+  afterRender, AUTO_PIN_BACKSTOP_MS, distanceFromBottom, mayLoadOlder, nothingToPin, onScrollDecision,
   PIN_POLL_MS, rowsPrepended, SENTINEL_MARGIN_PX, touchReleases, type Point, type Scroll,
 } from "./threadPin";
 
@@ -20,7 +20,11 @@ export function useThreadPin({
   onLoadOlder: () => void;
 }) {
   const onLoadOlderRef = useRef(onLoadOlder);
-  useLayoutEffect(() => { onLoadOlderRef.current = onLoadOlder; });
+  const headRef = useRef({ hasOlder, headSettled });
+  useLayoutEffect(() => {
+    onLoadOlderRef.current = onLoadOlder;
+    headRef.current = { hasOlder, headSettled };
+  });
   const containerRef = useRef<HTMLDivElement | null>(null);
   const topSentinelRef = useRef<HTMLDivElement | null>(null);
   const lastLenRef = useRef(0);
@@ -107,6 +111,14 @@ export function useThreadPin({
     const pollId = window.setInterval(() => {
       if (!firstLoadPendingRef.current) {
         window.clearInterval(pollId);
+        return;
+      }
+      const media = c.querySelectorAll<HTMLImageElement | HTMLVideoElement>("img, video");
+      if (nothingToPin({
+        ...headRef.current, scrollHeight: c.scrollHeight, clientHeight: c.clientHeight,
+        mediaPending: Array.from(media).some((m) => (m instanceof HTMLImageElement ? !m.complete : m.readyState < 1)),
+      })) {
+        releasePin();
         return;
       }
       programmaticScrollRef.current = true;

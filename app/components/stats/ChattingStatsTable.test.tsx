@@ -296,6 +296,13 @@ describe("ChattingStatsTable", () => {
       .toBeUndefined();
   });
 
+  it("Total sales stays the USD figure and names each other currency beside it", () => {
+    const eur = { ...ROW, employee_id: 2, sales_cents: 0, subtotals: [{ currency: "USD", cents: 0 }, { currency: "EUR", cents: 261 }] };
+    const total = (rows: ChattingStatsRow[]) => chattingKpis(rows).find((c) => c.label === "Total sales")!.value;
+    expect(total([ROW])).toBe("$1,500");
+    expect(total([{ ...ROW, subtotals: [{ currency: "USD", cents: 150000 }] }, eur])).toBe("$1,500 · €2.61");
+  });
+
   it("formats response times", () => {
     expect([fmtReplyTime(null), fmtReplyTime(45.4), fmtReplyTime(185), fmtReplyTime(7620)])
       .toEqual(["—", "45s", "3m 05s", "2h 07m"]);

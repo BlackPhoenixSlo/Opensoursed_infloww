@@ -9,6 +9,7 @@ from account_config_api import (  # noqa: E402
 from sqlalchemy import select  # noqa: E402
 
 import _agency_fixtures as fx  # noqa: E402
+import accounts  # noqa: E402
 import auth  # noqa: E402
 from db.engine import get_session  # noqa: E402
 from db.models import Account, AccountAiConfig, UserAccount  # noqa: E402
@@ -90,8 +91,29 @@ async def case_upsert_preserves_siblings():
         assert row.nudge_config_json == '{"slots":{"x":1}}', "sibling JSON preserved"
 
 
+async def case_privacy_defaults_pt_and_keeps_en_override():
+    aid = "acc_cfg_privacy"
+    await _seed(aid)
+    orig = accounts.get_platform
+    accounts.get_platform = lambda a: "privacy" if a == aid else orig(a)
+    try:
+        got = await get_account_config(account_id=aid)
+        assert got["config"]["language"] == "pt", got["config"]["language"]
+        await put_account_config(_ConfigBody(account_id=aid, config={"language": "en"}))
+        async with get_session() as s:
+            assert (await s.get(AccountAiConfig, aid)).language == "en"
+        assert (await get_account_config(account_id=aid))["config"]["language"] == "en"
+        await put_account_config(_ConfigBody(account_id=aid, config={"language": "pt"}))
+        async with get_session() as s:
+            assert (await s.get(AccountAiConfig, aid)).language is None
+        assert (await get_account_config(account_id=aid))["config"]["language"] == "pt"
+    finally:
+        accounts.get_platform = orig
+
+
 if __name__ == "__main__":
     _harness.run(
+        case_privacy_defaults_pt_and_keeps_en_override,
         case_language_roundtrips,
         case_default_is_en,
         case_en_stores_null,

@@ -274,6 +274,36 @@ describe("mergeTopTippers", () => {
   ])("%s", (_name, parts, limit, want) => {
     expect(mergeTopTippers(limit)(parts.map((rows) => ({ rows }))).rows).toEqual(want);
   });
+  it("sums per-currency subtotals across Cells", () => {
+    const sub = (currency: string, cents: number) => ({ currency, cents });
+    const out = mergeTopTippers(3)([{ rows: [], subtotals: [sub("USD", 5), sub("EUR", 261)] }, { rows: [], subtotals: [sub("EUR", 9)] }]);
+    expect(out.subtotals).toEqual([sub("USD", 5), sub("EUR", 270)]);
+    expect(mergeTopTippers(3)([{ rows: [] }]).subtotals).toBeUndefined();
+  });
+  it.each([
+    ["Cells disagree: only the USD Cell's fans rank", [{ rows: [t("10", 500, 1)], currency: "USD" }, { rows: [t("20", 26100, 1)], currency: "EUR" }],
+      { rows: [t("10", 500, 1)], currency: null }],
+    ["Cells agree: one ranking in that currency", [{ rows: [t("20", 900, 1)], currency: "EUR" }, { rows: [t("21", 26100, 1)], currency: "EUR" }],
+      { rows: [t("21", 26100, 1), t("20", 900, 2)], currency: "EUR" }],
+  ])("%s", (_name, parts, want) => {
+    expect(mergeTopTippers(3)(parts)).toEqual(want);
+  });
+});
+
+describe("mergeTopFans", () => {
+  const f = (fan_id: number, total_cents: number) => ({ fan_id, total_cents });
+  it.each([
+    ["Cells disagree: only the USD Cell's fans rank", [{ top_fans: [f(1, 500)], currency: "USD" }, { top_fans: [f(2, 26100)], currency: "EUR" }],
+      { top_fans: [f(1, 500)], currency: null }],
+    ["Cells agree: one ranking in that currency", [{ top_fans: [f(1, 900)], currency: "EUR" }, { top_fans: [f(2, 26100)], currency: "EUR" }],
+      { top_fans: [f(2, 26100), f(1, 900)], currency: "EUR" }],
+    ["no USD Cell: the commonest currency's fans rank alone", [{ top_fans: [f(1, 900)], currency: "BRL" }, { top_fans: [f(2, 26100)], currency: "EUR" },
+      { top_fans: [f(3, 400)], currency: "BRL" }], { top_fans: [f(1, 900), f(3, 400)], currency: null }],
+    ["no USD Cell, tie: code-point order picks one currency", [{ top_fans: [f(1, 900)], currency: "EUR" }, { top_fans: [f(2, 26100)], currency: "BRL" }],
+      { top_fans: [f(2, 26100)], currency: null }],
+  ])("%s", (_name, parts, want) => {
+    expect(mergeTopFans(3)(parts)).toEqual(want);
+  });
 });
 
 describe("mergeReportRevenue (Creator reports, every Creator)", () => {
@@ -295,6 +325,15 @@ describe("mergeReportRevenue (Creator reports, every Creator)", () => {
     ["history gap days add up; absent stays absent", [{ rows: [], history_missing_days: 2 }, { rows: [], history_missing_days: 3 }],
       { rows: [], history_missing_days: 5 }],
     ["no gap field anywhere", [{ rows: [] }, { rows: [] }], { rows: [] }],
+    ["Cells disagree on currency: USD rows only, currency null",
+      [{ rows: [{ day: "2026-11-01", kind: null, total_cents: 5, count: 1 }], currency: "USD" },
+        { rows: [{ day: "2026-11-01", kind: null, total_cents: 261, count: 1 }], currency: "EUR" }],
+      { rows: [{ day: "2026-11-01", kind: null, total_cents: 5, count: 1 }], currency: null }],
+    ["a $1 USD Cell and a €50 EUR-only Cell: the EUR subtotal survives the merge",
+      [{ rows: [{ day: null, ...k("tip", 100) }], currency: "USD", subtotals: [{ currency: "USD", cents: 100, net_cents: 80 }] },
+        { rows: [], currency: "USD", subtotals: [{ currency: "USD", cents: 0, net_cents: 0 }, { currency: "EUR", cents: 5000, net_cents: 4000 }] }],
+      { rows: [{ day: null, ...k("tip", 100) }], currency: "USD",
+        subtotals: [{ currency: "USD", cents: 100, net_cents: 80 }, { currency: "EUR", cents: 5000, net_cents: 4000 }] }],
   ])("%s", (_name, parts, want) => {
     expect(mergeReportRevenue(parts as ReportRevResp[])).toEqual(want);
   });

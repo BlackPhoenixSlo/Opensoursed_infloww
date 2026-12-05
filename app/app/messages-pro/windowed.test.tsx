@@ -446,6 +446,18 @@ describe("the Messages Pro route", () => {
     expect(screen.queryByText(`Hello from ${FANS[0].name}`)).toBeNull();
   });
 
+  it.each([["onlyfans", 1], ["privacy", 0]])("Deep link to a %s Creator, Fan List pending: the profile lookup reads users/list %s times", async (platform, reads) => {
+    relayGet.mockImplementation(async (path: string) => {
+      if (String(path).split("?")[0] === "/api/of/v2/chats") return new Promise(() => {});
+      return String(path) === "/admin/accounts" ? { accounts: [{ ...ACCOUNT, platform }], active_account_id: ACCOUNT_ID } : fixture(path);
+    });
+    renderRoute(`/messages-pro/${ACCOUNT_ID}/${FANS[0].id}`);
+    const lookups = () => relayGet.mock.calls.filter(([p]) => p === `/api/of/v2/users/list?ids=${FANS[0].id}&view=m`).length;
+
+    expect(await screen.findByText(THREAD_TEXT)).toBeInTheDocument();
+    await vi.waitFor(() => expect(lookups()).toBe(reads));
+  });
+
   it("Deep link scope: the Fan List is the link's Creator's and the Fan selected, while the saved scope stays the other Creator", async () => {
     relayGet.mockImplementation(twoCreatorFixture);
     window.localStorage.setItem(SCOPE_KEY, `model:${OTHER_ACCOUNT_ID}`);
@@ -547,6 +559,7 @@ describe("the Messages Pro route", () => {
       items: [], summary: { count: 0, max_cents: 0, avg_cents: 0, tips_cents: 0, messages_cents: 0, posts_cents: 0 },
     });
     client.setQueryData(["last-purchases", ACCOUNT_ID], []);
+    client.setQueryData(["accounts", "anon"], { accounts: [ACCOUNT], active_account_id: ACCOUNT_ID });
 
     const paths = () => relayGet.mock.calls.map(([path]) => String(path));
     const fetches = () => ({

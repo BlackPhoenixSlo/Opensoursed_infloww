@@ -16,6 +16,42 @@ export function readStorage(key: string | null): string | null {
   return window.localStorage.getItem(key);
 }
 
+const pendingWrites = new Map<string, { before: string | null; next: string | null }>();
+
+function clearPendingWrite(event: StorageEvent): void {
+  if (event.storageArea !== null && event.storageArea !== window.localStorage) return;
+  if (event.key === null) pendingWrites.clear();
+  else {
+    const pending = pendingWrites.get(event.key);
+    if (pending && event.newValue !== pending.before) pendingWrites.delete(event.key);
+  }
+}
+
+export function readStored(key: string | null): string | null {
+  if (key === null || typeof window === "undefined") return null;
+  const pending = pendingWrites.get(key);
+  try {
+    const raw = readStorage(key);
+    return pending && pending.before === raw ? pending.next : raw;
+  } catch {
+    return pending?.next ?? null;
+  }
+}
+
+export function writeStored(key: string, raw: string | null, event: string): void {
+  let before: string | null = null;
+  try {
+    before = readStorage(key);
+    if (raw === null) window.localStorage.removeItem(key);
+    else window.localStorage.setItem(key, raw);
+    pendingWrites.delete(key);
+  } catch {
+    window.addEventListener("storage", clearPendingWrite, { capture: true });
+    pendingWrites.set(key, { before, next: raw });
+  }
+  window.dispatchEvent(new Event(event));
+}
+
 export function createStoredValue<T>(
   key: string,
   event: string,
@@ -26,35 +62,12 @@ export function createStoredValue<T>(
   read: () => T;
   use: () => [T, (next: T) => void];
 } {
-  let unsaved: { value: T; raw: string | null } | null = null;
-
   function read(): T {
-    if (typeof window === "undefined") return def;
-    let raw: string | null;
-    try {
-      raw = readStorage(key);
-    } catch {
-      return unsaved ? unsaved.value : def;
-    }
-    if (unsaved) {
-      if (unsaved.raw === raw) return unsaved.value;
-      unsaved = null;
-    }
-    return decode(raw);
+    return typeof window === "undefined" ? def : decode(readStored(key));
   }
 
   function set(next: T): void {
-    let before: string | null = null;
-    try {
-      before = window.localStorage.getItem(key);
-      const raw = encode(next);
-      if (raw === null) window.localStorage.removeItem(key);
-      else window.localStorage.setItem(key, raw);
-      unsaved = null;
-    } catch {
-      unsaved = { value: next, raw: before };
-    }
-    window.dispatchEvent(new Event(event));
+    writeStored(key, encode(next), event);
   }
 
   const subscribe = subscribeToStorage(event);

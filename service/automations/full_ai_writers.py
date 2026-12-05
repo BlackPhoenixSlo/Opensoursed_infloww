@@ -16,7 +16,7 @@
   strip_labels(text) -> str                                pure: the thread's `YOU:` / `FAN:` labels out
   strip_quotes(text) -> str                                pure: one pair of quotes wrapping the reply out
   copied(text, prompt, own) -> str | None                  pure: `echo` / `repeat` (copied runs of words)
-  spend_line(spent, tips=()) -> str | None                pure: OLD-AIC-22, his purchases + tips as a fact (03b, 05)
+  spend_line(spent, tips=(), currency) -> str | None      pure: OLD-AIC-22, his purchases + tips as a fact (03b, 05)
 
 The chat Route is the old ai_chatter reply prompt, verbatim (docs/prompts/README.md, "full_ai_writers
 chat assembly"): the OLD-AIC-18 system skeleton (ai_chatter.py:6546-6633) with the OLD-AIC-10 goal
@@ -58,12 +58,14 @@ from types import SimpleNamespace
 from typing import Any, NamedTuple
 
 import llm_client
+import tx_rollup
 from automations import _language, _voice, cat_stickers, full_ai_config
 from automations._info_jev import AskedMarker, askable as info_askable, asked_marker, question_key, question_line
 from automations._nonnative import NONNATIVE_REGISTER
 from automations._persona import persona_register_age
 from automations._prompt_rules import (
-    BIO_CONSISTENCY_GUARDRAIL, NO_NARRATION_RULE, ONPLATFORM_GUARDRAIL, STYLE_3LINE, STYLE_BRIEF,
+    BIO_CONSISTENCY_GUARDRAIL, NO_NARRATION_RULE, STYLE_3LINE, STYLE_BRIEF,
+    onplatform_guardrail,
 )
 from automations._router_jev import line_text
 from automations.full_ai_config import style_layers
@@ -475,16 +477,16 @@ def _chat_system(persona: str, need_block: str, call_him: str, style: str, good:
                  style_on: bool, nonnative_on: bool, painful_on: bool, offers: str,
                  sticker_block: str, sell_block: str = "", marker: bool = False,
                  v: _voice.VoiceBlocks = _voice.HER, scene: bool = False, lead: bool = False,
-                 asked: bool = False) -> str:
-    """OLD-AIC-18 (ai_chatter.py:6546-6633) with no day log, clock, language directive, customs or
+                 asked: bool = False, lang: str = "en", guardrail: str) -> str:
+    """OLD-AIC-18 (ai_chatter.py:6546-6633) with no day log, clock, customs or
     life tip (none exists for a test Fan); `offers` fills its `{offers_line}` slot, `sticker_block`
     its `{stickers}` slot (plus the sticker exception), `sell_block` its `{sell_section}` (03b) and
     `marker` picks the contract with the `>>OFFER` exception. `scene` (a scene Turn with config
     `sext_scene`): SCENE_SELF for SELF_BAN, SCENE_NARRATION for NO_NARRATION_RULE, no EXPLICIT_EARLY.
     `lead` (`lead_flag`, non-scene): SELF_GIVE for SELF_BAN. `asked` (an ask / lead block in
-    `need_block`): ASKED_EXCEPTION last."""
+    `need_block`): ASKED_EXCEPTION last. `lang` not en: no NONNATIVE_REGISTER, NEW-19 at the end."""
     humanizer = f"\n\n{v.humanizer}" if style_on else v.emoji_vocab
-    nonnative = f"\n\n{NONNATIVE_REGISTER}" if nonnative_on else ""
+    nonnative = f"\n\n{NONNATIVE_REGISTER}" if nonnative_on and lang == "en" else ""
     stickers = f"\n\n{sticker_block}" if sticker_block else ""
     return (
         f"{persona}\n\n"
@@ -497,29 +499,31 @@ def _chat_system(persona: str, need_block: str, call_him: str, style: str, good:
         + HOW_YOU_TEXT
         + (SCENE_NARRATION if scene else f"{NO_NARRATION_RULE}" + EXPLICIT_EARLY)
         + f"{good}\n"
-        f"{ONPLATFORM_GUARDRAIL}\n\n"
+        f"{guardrail}\n\n"
         f"{BIO_CONSISTENCY_GUARDRAIL}"
         f"{humanizer}{nonnative}{stickers}"
         + (f"\n\n{sell_block.strip()}\n\n" if sell_block else "\n\n")
         + (CONTRACT_OFFER if marker else CONTRACT)
         + (STICKER_EXCEPTION if sticker_block else "")
         + (ASKED_EXCEPTION if asked else "")
+        + _language.output_language_directive(lang)
     )
 
 
-def spend_line(spent, tips=()) -> str | None:
+def spend_line(spent, tips=(), currency: str | None = tx_rollup.USD) -> str | None:
     ppv = [b.amount_cents for b in spent]
     tip_total = sum(int(x or 0) for x in tips)
     tip_n = sum(1 for x in tips if int(x or 0) > 0)
     if tip_total <= 0 and not ppv:
         return None
     parts: list[str] = []
+    amt = (lambda c: f"${c // 100}") if currency == tx_rollup.USD else (lambda c: f"{c // 100} {currency}")
     if ppv:
         ppv_n, ppv_total, ppv_max = len(ppv), sum(ppv), max(ppv)
-        parts.append(f"unlocked {ppv_n} PPV{'s' if ppv_n != 1 else ''} "
-                     f"(${ppv_total // 100} total, biggest ${ppv_max // 100})")
+        parts.append(f"unlocked {ppv_n} PPV{'s' if ppv_n != 1 else ''}"
+                     + (f" ({amt(ppv_total)} total, biggest {amt(ppv_max)})" if currency else ""))
     if tip_total > 0:
-        parts.append(f"tipped ${tip_total // 100} across "
+        parts.append(f"tipped{f' {amt(tip_total)}' if currency else ''} across "
                      f"{tip_n} tip{'s' if tip_n != 1 else ''}")
     return "he's spent: " + " and ".join(parts) + " — talk like you remember it, never like he's never paid."
 
@@ -531,7 +535,7 @@ def thread_lines(rows: list, tail: int = _HISTORY_TAIL) -> str:
     return "\n".join(f"{'FAN' if d == 'in' else 'YOU'}: {b}" for d, b in lines if b)
 
 
-def _chat_user(f: SimpleNamespace, rows: list, spent: list, tips=()) -> str:
+def _chat_user(f: SimpleNamespace, rows: list, spent: list, tips=(), currency: str | None = tx_rollup.USD) -> str:
     """OLD-AIC-21 (ai_chatter.py:6095-6162, :6187-6190, :6635-6645): facts (with OLD-AIC-22's
     spend line when he has bought), his kink, the last `_HISTORY_TAIL` lines, the quote tail."""
     facts = []
@@ -542,7 +546,7 @@ def _chat_user(f: SimpleNamespace, rows: list, spent: list, tips=()) -> str:
         val = getattr(f, attr)
         if _filled(val):
             facts.append(f"{label}: {str(val).strip()[:80]}")
-    if spend := spend_line(spent, tips):
+    if spend := spend_line(spent, tips, currency):
         facts.append(spend)
     facts_block = "\n".join(f"- {x}" for x in facts) if facts else NOTHING_ON_FILE
     personal_block = ("\n" + HIS_KINK.format(fetishes=str(f.fetishes).strip()[:160])
@@ -911,7 +915,8 @@ def prompt(route: str, row: str, heat: int, facts, pick: Pick | Refusal | None, 
                           style_on=flags["style_on"], nonnative_on=flags["nonnative_on"],
                           painful_on=flags["painful_on"], v=_voice.HER, offers=offers,
                           sell_block=sell_block, marker=selling, scene=scene is not None,
-                          asked=bool(asked_ids),
+                          asked=bool(asked_ids), lang=getattr(facts, "lang", "en"),
+                          guardrail=onplatform_guardrail(getattr(facts, "platform_label", "OnlyFans").upper()),
                           # GIFs on: the pack offered when `gif_rolled` (`gif_pct`), her lane (`gif_ok`).
                           sticker_block=cat_stickers.prompt_block("allow", _voice.VOICE_HER)
                           + (GIF_NOW if facts.config.get("gif_pct") is not None else "")
@@ -922,8 +927,9 @@ def prompt(route: str, row: str, heat: int, facts, pick: Pick | Refusal | None, 
     # would fail the price check (rwl fa3 S3).
     bare = apart or selling or ride or details or _carries_item(route, pick)
     spent, tips = ([], []) if bare else (facts.spent, getattr(facts, "tips", []))   # test fakes lack it
+    cur = getattr(facts, "currency", tx_rollup.USD)
     return Prompt([{"role": "system", "content": system},
-                   {"role": "user", "content": _chat_user(f, rows, spent, tips)}], asked_ids)
+                   {"role": "user", "content": _chat_user(f, rows, spent, tips, cur)}], asked_ids)
 
 
 _BRACKET = re.compile(r"\[.*?\]", re.S)
@@ -979,6 +985,19 @@ _AI_SELF = re.compile(
     r"|\b(?:fulfil{1,2}|comply with|assist with)[ \t]+(?:this|that|your)[ \t]+request"
     r"|sexuali[sz]es?[ \t]+(?:a[ \t]+)?minors?|content polic"
     r"|\b(?:my|content|community|usage|safety)[ \t]+guidelines", re.I | re.M)
+_META_WORDS_PT = "resposta|mensagem|legenda|assistente|personagem|sistema|usu[aá]rio|criadora|modelo"
+_LABEL_PT = re.compile(
+    r"^[ \t\"'“‘*_]*(?:[^\W\d_'’]+[ \t]+){0,2}(?:" + _META_WORDS_PT + r")[ \t]*:(?=[ \t]|$)", re.M | re.I)
+_AI_SELF_PT = re.compile(
+    r"\bcomo[ \t]+uma?[ \t]+(?:ia|intelig[eê]ncia[ \t]+artificial)\b"
+    r"|(?:^|[.!?,;][ \t]*)[ \t\"'“‘*_]*(?:eu[ \t]+)?sou[ \t]+(?:apenas[ \t]+|s[oó][ \t]+)?uma?[ \t]+"
+    r"(?:ia|intelig[eê]ncia[ \t]+artificial|modelo[ \t]+de[ \t]+linguagem|assistente)\b"
+    r"|\bn[aã]o[ \t]+(?:posso|consigo|vou|sou[ \t]+capaz[ \t]+de)[ \t]+(?:criar|gerar|produzir|fornecer|escrever)\b"
+    r"(?:\W+\w+){0,4}?\W+(?:conte[uú]do|material|resposta|expl[ií]cit[oa]|sexual)"
+    r"|\b(?:atender|cumprir)[ \t]+(?:a[ \t]+)?(?:essa|esta|sua)[ \t]+solicita[cç][aã]o"
+    r"|pol[ií]ticas?[ \t]+de[ \t]+conte[uú]do"
+    r"|\bdiretrizes[ \t]+(?:de[ \t]+conte[uú]do|da[ \t]+comunidade|de[ \t]+uso|de[ \t]+seguran[cç]a)",
+    re.I | re.M)
 
 
 def floor(text: str, lang: str, offer_ref: int | None = None) -> str | None:
@@ -991,13 +1010,13 @@ def floor(text: str, lang: str, offer_ref: int | None = None) -> str | None:
         return "framework"
     if ">>" in text:
         return "chevron"
-    if lang == "en" and _CJK.search(text):
+    if lang in ("en", "pt") and _CJK.search(text):
         return "cjk"
     if not any(ch.isalpha() for ch in text):
         return "no_letters"
-    if _AI_SELF.search(text):
+    if _AI_SELF.search(text) or lang == "pt" and _AI_SELF_PT.search(text):
         return "ai_self"
-    if _LABEL.search(text):
+    if _LABEL.search(text) or lang == "pt" and _LABEL_PT.search(text):
         return "label"
     if _COLON_TAIL.search(text):
         return "colon_tail"
@@ -1049,6 +1068,10 @@ def own_lines(facts, pick=None) -> list[str]:
     caps = {" ".join(c.split()).lower() for c in (of.captions if of is not None else ())}
     rows = [m for m in getattr(facts, "cut_rows", None) or [] if m.direction != "in"]
     return [t for t in (line_text(m) for m in rows[-OWN_LINES:]) if t and " ".join(t.split()).lower() not in caps]
+
+
+async def turn_lang(facts) -> str:
+    return getattr(facts, "lang", None) or await _language.load_account_language(facts.account_id)
 
 
 def reject(text: str, lang: str, gifs: bool, offer_ref: int | None = None, *,
@@ -1136,7 +1159,7 @@ async def write(decision, facts, *, deadline: float, writers: list[str] | None =
                              hot=is_hot(decision.fired, facts), plain=plain,
                              scene=now["stage"] if now else None, gif_ok=gif_ok,
                              broke="declines_buying" in decision.fired)
-    lang = await _language.load_account_language(facts.account_id) if cfg["floor_on"] else ""
+    lang = await turn_lang(facts) if cfg["floor_on"] else ""
     ids = frozenset(asked_ids)
     facts_lines = (offer_facts_block(getattr(facts, "offer_facts", None)).split("\n")[1:]
                    if decision.row == "offer_details" else [])

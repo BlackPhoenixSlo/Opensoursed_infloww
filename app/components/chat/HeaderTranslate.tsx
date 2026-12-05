@@ -15,7 +15,7 @@ import { useMenuDismiss } from "./useMenuDismiss";
 
 const G = MP.ours.HeaderTranslate;
 
-export function HeaderTranslate({ accountId = null, paneAligned = false }: { accountId?: string | null; paneAligned?: boolean } = {}) {
+export function HeaderTranslate({ accountId, paneAligned = false }: { accountId: string | null; paneAligned?: boolean }) {
   const { on, locked, setStored } = useEffectiveTranslateMode(accountId);
   const [target, setTarget] = useTranslateTarget();
   const [hideOriginal, setHideOriginal] = useHideOriginal();

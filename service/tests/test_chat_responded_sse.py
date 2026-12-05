@@ -5,6 +5,7 @@ import _harness  # noqa: E402  (first: temp DB)
 _harness.bootstrap()
 
 import asyncio  # noqa: E402
+from _sse import next_non_ping  # noqa: E402
 
 import events  # noqa: E402
 import server  # noqa: E402
@@ -63,9 +64,9 @@ async def _datas(gen, n: int) -> list[dict]:
     import json
     out: list[dict] = []
     while len(out) < n:
-        raw = (await asyncio.wait_for(gen.__anext__(), 3)).decode()
+        raw = (await next_non_ping(gen)).decode()
         data = next((ln[6:] for ln in raw.split("\n") if ln.startswith("data: ")), None)
-        if data is None or data == "{}" or raw.startswith(": ping"):
+        if data is None or data == "{}":
             continue
         got = json.loads(data)
         out.extend(m["data"] for m in got) if isinstance(got, list) else out.append(got)
@@ -82,7 +83,7 @@ def test_reply_text_reaches_only_sessions_whose_role_reads_that_creators_chats()
         live = events.sse_stream(_Req(), f"model:{AID}", accounts=clamp, readable=frozenset({AID}))
         whole = events.sse_stream(_Req(), "all", accounts=None)
         for g in (live, whole):
-            await g.__anext__(), await g.__anext__()
+            await next_non_ping(g), await next_non_ping(g)
         await events.broadcast(_reply(other))
         await events.broadcast(_reply(AID))
         got = await _datas(live, 2)
@@ -114,7 +115,7 @@ def test_a_permissions_change_ends_the_stream_so_the_reconnect_reads_the_new_gra
         events._ring = events.ed.Rings(events._EPOCH)
         gen = events.sse_stream(_Req(), "all", accounts=frozenset({AID}), agencies=frozenset({owner}),
                                 readable=frozenset({AID}))
-        await gen.__anext__(), await gen.__anext__()
+        await next_non_ping(gen), await next_non_ping(gen)
         events.publish_state("permissions_changed", agency=owner)
         assert await _datas(gen, 1) == [{"permissions_changed": {}, "__agency": owner}]
         await events.broadcast(_reply(AID))
@@ -133,14 +134,14 @@ async def _drain(gen, budget: float = 3.0) -> tuple[list[dict], bool]:
     out: list[dict] = []
     while True:
         try:
-            raw = (await asyncio.wait_for(gen.__anext__(), budget)).decode()
+            raw = (await next_non_ping(gen, budget)).decode()
         except StopAsyncIteration:
             return out, True
         except asyncio.TimeoutError:
             await gen.aclose()
             return out, False
         for ln in raw.split("\n"):
-            if ln.startswith("data: ") and ln[6:] != "{}" and not raw.startswith(": ping"):
+            if ln.startswith("data: ") and ln[6:] != "{}":
                 got = json.loads(ln[6:])
                 out.extend(m["data"] for m in got) if isinstance(got, list) else out.append(got)
 
@@ -159,7 +160,7 @@ def test_replies_flooding_the_queue_after_a_revocation_carry_no_text_and_the_str
         events._ring = events.ed.Rings(events._EPOCH)
         gen = events.sse_stream(_Req(), "all", accounts=frozenset({AID}), agencies=frozenset({owner}),
                                 readable=frozenset({AID}))
-        await gen.__anext__(), await gen.__anext__()
+        await next_non_ping(gen), await next_non_ping(gen)
         events.publish_state("permissions_changed", agency=owner)
         for _ in range(events._QUEUE_MAX + 50):
             await events.broadcast(_reply(AID))

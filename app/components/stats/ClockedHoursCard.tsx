@@ -7,9 +7,10 @@ import { useState, type ReactNode } from "react";
 import { useActionAllowed } from "@/components/shell/useGrantedPages";
 import ClockRecordsModal from "@/components/stats/ClockRecordsModal";
 import { Card } from "@/components/ui/primitives";
+import { OtherCurrencies } from "@/components/ui/OtherCurrencies";
 import { useUser } from "@/contexts/UserContext";
 import { downloadCsv } from "@/lib/csv";
-import { fmtCents } from "@/lib/format";
+import { fmtCents, mergeSubtotals, plainAmount } from "@/lib/format";
 import { RelayError } from "@/lib/relay";
 import { calcMinutes, RECORDED_EARNINGS_TIP, useClockedIn, useTimesheet, type TimesheetRow } from "@/lib/shifts";
 
@@ -27,11 +28,15 @@ const BUTTON = "text-xs px-3 py-1.5 border border-border first:rounded-l-lg last
 const CELL = "px-2 md:px-4 py-2";
 
 function downloadTimesheet(rows: TimesheetRow[]) {
+  const others = mergeSubtotals(rows.map((r) => r.subtotals)).map((t) => t.currency).filter((c) => c !== "USD");
+  const cents = (r: TimesheetRow, c: string) => r.subtotals?.find((t) => t.currency === c)?.cents ?? 0;
   downloadCsv("clocked-hours.csv", [
-    ["Employee", "Scheduled shifts", "Shifts worked", "Clocked hours", "Recorded earnings (USD)"],
+    ["Employee", "Scheduled shifts", "Shifts worked", "Clocked hours", "Recorded earnings (USD)",
+      ...others.map((c) => `Recorded earnings (${c})`)],
     ...rows.map((r) => [
       r.display_name, r.scheduled_shifts, r.shifts_worked,
       (r.worked_minutes / 60).toFixed(2), (r.recorded_earnings_cents / 100).toFixed(2),
+      ...others.map((c) => plainAmount(cents(r, c), c)),
     ]),
   ]);
 }
@@ -100,7 +105,9 @@ function OwnerClockedHours({ from, to }: { from: string | null; to: string | nul
                     {calcMinutes(r.worked_minutes)}
                   </button>
                 </td>
-                <td className={`${CELL} text-right tabular-nums`}>{fmtCents(r.recorded_earnings_cents)}</td>
+                <td className={`${CELL} text-right tabular-nums`}>
+                  {fmtCents(r.recorded_earnings_cents)}<OtherCurrencies subs={r.subtotals} />
+                </td>
               </tr>
             ))}
           </tbody>

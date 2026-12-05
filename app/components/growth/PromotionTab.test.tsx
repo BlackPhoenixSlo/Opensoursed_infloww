@@ -1,3 +1,8 @@
+import { readAgainTitle, realPromoLead, unconfirmedText } from "@/components/growth/PromotionTab";
+import { promoListDetail, promoListHelp } from "@/components/growth/PromoListRow";
+import { unreachableText } from "@/components/growth/LinksListFrame";
+import { EXTRA_LABEL } from "@/lib/openinflowwwwExtras";
+import { copyPlatformName, type Platform } from "@/lib/platform";
 import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from "vitest";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
@@ -629,5 +634,26 @@ describe("PromotionTab Revenue", () => {
     expect(a.textContent).toBe("$72from 1 fanSpend/Claim 50.00%AEPS $36");
     expect(b.textContent).toBe("—Spend/Claim —AEPS —");
     expect(document.querySelector("[data-metrics-updated]")?.textContent).toMatch(/Revenue updated 5 min ago/);
+  });
+});
+
+describe("Profile promotion copy names the Creator's platform", () => {
+  it.each<[string, (p: string) => string, Platform, string]>([
+    ["unconfirmed", (p) => unconfirmedText(p), "onlyfans", "Sent, but OnlyFans hasn't confirmed it. It shows here once OnlyFans lists it."],
+    ["unconfirmed", (p) => unconfirmedText(p), "privacy", "Sent, but privacy.com.br hasn't confirmed it. It shows here once privacy.com.br lists it."],
+    ["unconfirmed, refused", (p) => unconfirmedText(p, "the cap is full"), "onlyfans", "Sent, but OnlyFans hasn't confirmed it. the cap is full."],
+    ["unconfirmed, refused", (p) => unconfirmedText(p, "the cap is full"), "privacy", "Sent, but privacy.com.br hasn't confirmed it. the cap is full."],
+    ["unreachable", (p) => unreachableText(p, "showing saved campaigns only."), "onlyfans", "OnlyFans not reachable — showing saved campaigns only."],
+    ["unreachable", (p) => unreachableText(p, "showing saved campaigns only."), "privacy", "privacy.com.br not reachable — showing saved campaigns only."],
+    ["refresh title", readAgainTitle, "onlyfans", `${EXTRA_LABEL}: read OnlyFans again`],
+    ["refresh title", readAgainTitle, "privacy", `${EXTRA_LABEL}: read privacy.com.br again`],
+    ["create lead", realPromoLead, "onlyfans", "Creates a real OnlyFans promotion: "],
+    ["create lead", realPromoLead, "privacy", "Creates a real privacy.com.br promotion: "],
+    ["list help", promoListHelp, "onlyfans", "Adds every promotion's fans to this OnlyFans list, then new claimers about hourly."],
+    ["list help", promoListHelp, "privacy", "Adds every promotion's fans to this privacy.com.br list, then new claimers about hourly."],
+    ["list detail", promoListDetail, "onlyfans", "Adds every promotion's fans to this OnlyFans list now. Fans who claim later are added when the figures are next read from OnlyFans, about every hour. Fans already added stay in it."],
+    ["list detail", promoListDetail, "privacy", "Adds every promotion's fans to this privacy.com.br list now. Fans who claim later are added when the figures are next read from privacy.com.br, about every hour. Fans already added stay in it."],
+  ])("%s on %s", (_name, text, p, want) => {
+    expect(text(copyPlatformName(p))).toBe(want);
   });
 });

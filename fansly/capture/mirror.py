@@ -65,6 +65,23 @@ def check_plan(plan, required) -> list[str]:
             errors.append(f"{pid}: parent {e['parent']} is a State, not a page")
         elif not pid.startswith(f"{e['parent']}/state-"):
             errors.append(f"{pid}: a State's id is <parent>/state-<name>")
+        if "via" in e:
+            via = by_id.get(e["via"]) if isinstance(e["via"], str) else None
+            if via is None or via.get("kind") != "state" or via.get("parent") != e.get("parent"):
+                errors.append(f"{pid}: via {e['via']!r} is not a State under the same parent")
+            else:
+                seen, at = {pid}, e
+                while "via" in at and at["via"] in by_id:
+                    if at["via"] in seen:
+                        errors.append(f"{pid}: via chain loops")
+                        break
+                    seen.add(at["via"])
+                    at = by_id[at["via"]]
+    for pid, e in by_id.items():
+        if "via" in e and e.get("kind") != "state":
+            errors.append(f"{pid}: only a State has via")
+        if "nav" in e and not (isinstance(e["nav"], str) and e["nav"].startswith("/")):
+            errors.append(f"{pid}: nav {e['nav']!r} is not a path")
     tracer_pages = [p for p, e in by_id.items() if e.get("tracer") and e.get("kind") == "page"]
     if len(tracer_pages) > MAX_TRACER_PAGES:
         errors.append(f"{len(tracer_pages)} tracer pages; at most {MAX_TRACER_PAGES}")
@@ -151,7 +168,11 @@ def _identities(root: Path, passed: set) -> list[dict]:
     for sid in sorted(passed):
         for i in read_json(root / "sessions" / sid / "identities.json") or []:
             if isinstance(i, dict) and i.get("role") in ("creator", "fan"):
-                found[i["role"]] = {k: str(i.get(k) or "") for k in ("username", "displayName", "accountId")}
+                cur = found.setdefault(i["role"], {k: "" for k in ("username", "displayName", "accountId")})
+                if any(i.get(k) and cur[k] and str(i[k]).casefold() != cur[k].casefold()
+                       for k in ("accountId", "username")):
+                    cur = found[i["role"]] = {k: "" for k in cur}
+                cur.update({k: str(i[k]) for k in cur if i.get(k)})
     return [{"role": r, **found[r]} for r in ("creator", "fan") if r in found]
 
 
@@ -160,9 +181,13 @@ def _shared(values):
     return vals.pop() if len(vals) == 1 else None
 
 
+def passed_sessions(audits: dict) -> set:
+    return {sid for sid, a in audits.items() if a.get("passed") is True}
+
+
 def build_manifest(root: Path, plan: list, audits: dict) -> dict:
     by_id = {e["id"]: e for e in plan}
-    passed = {sid for sid, a in audits.items() if a.get("passed") is True}
+    passed = passed_sessions(audits)
     entries, unaudited, not_in_plan, savers = [], [], [], set()
     pages = root / "pages"
     audited_routes = set()
@@ -198,14 +223,22 @@ def build_manifest(root: Path, plan: list, audits: dict) -> dict:
             **{k: int(m.get(k) or 0) for k in ("canvases", "shadow_roots", "iframes")},
             **files, "sha256": digests})
     captured = {e["id"] for e in entries}
-    skipped = []
+    skipped, invalid_skips = [], []
     for s in read_json(root / "skipped.json") or []:
         if isinstance(s, dict) and s.get("id") not in captured and by_id.get(s.get("id"), {}).get("optional"):
-            skipped.append({"id": s["id"], "reason": str(s.get("reason") or ""),
-                            "tried": [str(t) for t in s.get("tried") or []]})
+            reason = s.get("reason").strip() if isinstance(s.get("reason"), str) else ""
+            tried = s.get("tried") if isinstance(s.get("tried"), list) else []
+            tried = [t for t in tried if isinstance(t, str) and t.strip()]
+            if not reason:
+                invalid_skips.append(f"{s['id']}: empty reason")
+            elif not tried:
+                invalid_skips.append(f"{s['id']}: no tried opener")
+            else:
+                skipped.append({"id": s["id"], "reason": reason, "tried": tried})
     skipped_ids = {s["id"] for s in skipped}
     assets = [{"url": a["url"], "file": a["file"]} for a in read_json(root / "assets.json") or []
-              if isinstance(a, dict) and a.get("url") and str(a.get("file", "")).startswith("static/")
+              if isinstance(a, dict) and a.get("url") and a.get("session") in passed
+              and str(a.get("file", "")).startswith("static/")
               and _inside(root, a["file"]) and (root / a["file"]).is_file()]
     identities = _identities(root, passed)
     creator = next((i for i in identities if i["role"] == "creator"), None)
@@ -218,13 +251,14 @@ def build_manifest(root: Path, plan: list, audits: dict) -> dict:
         for u in (e.get("url"), e.get("final_url")):
             if u:
                 covered_urls.add(urllib.parse.urlsplit(u).path.rstrip("/") or "/")
-    templates = [fill(e["url"], values) for e in plan if e.get("kind") == "page"]
+    templates = [fill(u, values) for e in plan if e.get("kind") == "page" for u in (e["url"], e.get("nav")) if u]
     uncovered = set()
     for path in audited_routes:
         if not (path in covered_urls or _out_route(path) or any(path_matches(t, path) for t in templates)):
             uncovered.add(path)
     roles = {i["role"] for i in identities if i["username"] and i["accountId"]}
-    complete = bool(entries) and not missing and not uncovered and roles == {"creator", "fan"}
+    complete = (bool(entries) and not missing and not uncovered and not invalid_skips
+                and roles == {"creator", "fan"})
     sessions = sorted(s for s in set(audits) | savers if s and not s.startswith(SELFTEST_SESSION_PREFIX))
     verdict = {s: "pass" if s in passed else "fail" if s in audits else "unaudited" for s in sessions}
     return {
@@ -236,6 +270,7 @@ def build_manifest(root: Path, plan: list, audits: dict) -> dict:
         "identities": identities,
         "entries": entries,
         "skipped": skipped,
+        "invalid_skips": invalid_skips,
         "unaudited": sorted(unaudited),
         "not_in_plan": sorted(not_in_plan),
         "assets": assets,
@@ -250,8 +285,8 @@ def cmd_plan(args) -> int:
     for e in errors:
         print(f"  plan: {e}")
     pages = sum(1 for e in plan if isinstance(e, dict) and e.get("kind") == "page")
-    print(f"plan {'OK' if not errors else 'BROKEN'}: {pages} pages, {len(plan) - pages} states, "
-          f"{len(errors)} error(s)")
+    print(f"plan {'OK' if not errors else 'BROKEN'}: {(args.plan or PLAN_PATH).name}, {pages} pages, "
+          f"{len(plan) - pages} states, {len(errors)} error(s)")
     return 0 if not errors else 1
 
 
@@ -260,6 +295,7 @@ def cmd_manifest(args, root: Path) -> int:
     write_json(root / "manifest.json", m)
     print(f"manifest: complete={str(m['complete']).lower()} audit.passed={str(m['audit']['passed']).lower()} "
           f"entries {len(m['entries'])} unaudited {len(m['unaudited'])} skipped {len(m['skipped'])} "
+          f"invalid skips {len(m['invalid_skips'])} "
           f"not in plan {len(m['not_in_plan'])} assets {len(m['assets'])} identities {len(m['identities'])} missing {len(m['missing'])} "
           f"uncovered links {len(m['uncovered_links'])}")
     return 0 if m["complete"] else 1

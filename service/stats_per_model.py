@@ -293,10 +293,13 @@ async def per_model(
     else:
         end = datetime.utcnow()
 
+    async with get_session() as ss:
+        book = await tx_rollup.ledger(ss, account_ids)
+
     async def _sums() -> list[Any]:
         async with get_session() as ss:
             return await tx_rollup.window_sums(ss, ("account_id", "kind", "status"), account_ids=account_ids,
-                                               start=start, end=end)
+                                               start=start, end=end, ledger=book, currency=tx_rollup.SPLIT)
 
     new_fans = new_subs_q(account_ids, start, end).subquery()
     new_subs_by_acct = (select(new_fans.c.account_id, func.count().label("new_subs"))
@@ -419,6 +422,9 @@ async def per_model(
     per_model_rows = pivot_models(acct_rows=acct_rows, r_sums=r_sums, top=top, r_new=r_new, r_act=r_act,
                                   r_msg=r_msg, r_reply=r_reply, r_pending=r_pending, r_spend=r_spend, r_of=r_of,
                                   active_subs_source=active_subs_source, engagement=engagement)
+    for row in per_model_rows:
+        row["currency"] = book.of(row["account_id"])
+    per_model_rows.sort(key=lambda r: (r["currency"] != tx_rollup.USD, r["currency"] is None, r["currency"] or ""))
 
     return {
         "from": start.strftime("%Y-%m-%d"),

@@ -1,4 +1,6 @@
 import { withCellRead } from "@/lib/cellMap";
+import { revenueSubtotals, type RevenueSubtotal } from "@/lib/cellStats";
+import { codeOf, currencyOf, sameCurrencyParts, subtotalsOf, type Subtotal } from "@/lib/format";
 import { relay, type RelayContext } from "@/lib/relay";
 
 const byCodePoint = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
@@ -103,9 +105,11 @@ export async function pagedAcrossCells<R>(
 }
 
 export function mergeTopTippers<R extends { rank: number; total_cents: number }>(limit: number) {
-  return (parts: { rows: R[] }[]): { rows: R[] } => ({
-    rows: parts.flatMap((p) => p.rows ?? []).sort((a, b) => b.total_cents - a.total_cents).slice(0, limit)
+  return (parts: { rows: R[]; subtotals?: Subtotal[]; currency?: string | null }[]): { rows: R[]; subtotals?: Subtotal[]; currency?: string | null } => ({
+    rows: sameCurrencyParts(parts).flatMap((p) => p.rows ?? []).sort((a, b) => b.total_cents - a.total_cents).slice(0, limit)
       .map((r, i) => ({ ...r, rank: i + 1 })),
+    ...subtotalsOf(parts),
+    ...currencyOf(parts),
   });
 }
 
@@ -115,7 +119,9 @@ export interface ReportRevRow extends RevSums {
   day?: string | null; kind: string | null; total_cents: number; count: number;
   weekday?: number; hour?: number; by_kind?: (RevSums & { kind: string | null; total_cents: number; count: number })[];
 }
-export interface ReportRevResp<R extends ReportRevRow = ReportRevRow> { rows: R[]; history_missing_days?: number }
+export interface ReportRevResp<R extends ReportRevRow = ReportRevRow> {
+  rows: R[]; history_missing_days?: number; currency?: string | null; subtotals?: RevenueSubtotal[];
+}
 
 function addSums<T extends RevSums>(into: T, from: RevSums): T {
   for (const f of REV_SUMS) if (from[f] !== undefined) into[f] = (into[f] ?? 0) + from[f];
@@ -127,7 +133,7 @@ const byTotalThenKind = (a: { total_cents: number; kind: string | null }, b: { t
 
 export function mergeReportRevenue<R extends ReportRevRow>(parts: ReportRevResp<R>[]): ReportRevResp<R> {
   const rows = new Map<string, R>();
-  for (const p of parts) {
+  for (const p of sameCurrencyParts(parts)) {
     for (const r of p.rows ?? []) {
       const key = `${r.day ?? ""}|${r.kind ?? ""}|${r.weekday ?? ""}|${r.hour ?? ""}`;
       const was = rows.get(key);
@@ -151,7 +157,8 @@ export function mergeReportRevenue<R extends ReportRevRow>(parts: ReportRevResp<
     ? byTotalThenKind(a, b)
     : byCodePoint(a.day ?? "", b.day ?? "") || (a.weekday ?? 0) - (b.weekday ?? 0) || (a.hour ?? 0) - (b.hour ?? 0) || byTotalThenKind(a, b)));
   const gaps = parts.filter((p) => p.history_missing_days !== undefined);
-  return gaps.length ? { rows: out, history_missing_days: gaps.reduce((n, p) => n + (p.history_missing_days ?? 0), 0) } : { rows: out };
+  return { rows: out, ...currencyOf(parts), ...revenueSubtotals(parts),
+    ...(gaps.length > 0 && { history_missing_days: gaps.reduce((n, p) => n + (p.history_missing_days ?? 0), 0) }) };
 }
 
 type PerAccount = { name: string; per_account: Record<string, number> };
@@ -172,8 +179,21 @@ export function mergeScriptsOverview<A extends { id: string }>(parts: ScriptsOve
   };
 }
 
+function commonestCurrencyParts<T extends { currency?: string | null }>(parts: readonly T[]): readonly T[] {
+  const n = new Map<string, number>();
+  for (const p of parts) { const c = codeOf(p); if (c !== null) n.set(c, (n.get(c) ?? 0) + 1); }
+  const [top] = [...n].sort(([a, x], [b, y]) => y - x || byCodePoint(a, b));
+  return top ? parts.filter((p) => codeOf(p) === top[0]) : [];
+}
+
 export function mergeTopFans<F extends { total_cents?: number | null }>(limit: number) {
-  return (parts: { top_fans?: F[] }[]): { top_fans: F[] } => ({
-    top_fans: parts.flatMap((p) => p.top_fans ?? []).sort((a, b) => (b.total_cents ?? 0) - (a.total_cents ?? 0)).slice(0, limit),
-  });
+  return (parts: { top_fans?: F[]; subtotals?: Subtotal[]; currency?: string | null }[]): { top_fans: F[]; subtotals?: Subtotal[]; currency?: string | null } => {
+    const same = sameCurrencyParts(parts);
+    return {
+      top_fans: (same.length ? same : commonestCurrencyParts(parts)).flatMap((p) => p.top_fans ?? [])
+        .sort((a, b) => (b.total_cents ?? 0) - (a.total_cents ?? 0)).slice(0, limit),
+      ...subtotalsOf(parts),
+      ...currencyOf(parts),
+    };
+  };
 }

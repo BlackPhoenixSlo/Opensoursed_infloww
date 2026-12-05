@@ -558,7 +558,7 @@ A tab's one `/events` connection to the Relay, over which Relay events (`creator
 _Avoid_: SSE sub (a View lease input), Stream (taken: a sender's word), websocket (that is the Live connection), subscription
 
 **Live connection**:
-The Relay's one OnlyFans websocket per Creator (`service/of_ws.py`), bringing DMs and counter frames at no OF call.
+The Relay's one OnlyFans websocket per Creator (`service/of_ws.py`), bringing DMs and counter frames at no OF call. A non-OnlyFans Creator's comes from its Backend module's `ws()`: Fansly's websocket, or a Live poller.
 _Avoid_: WS pump, socket, stream, Event stream (Relay to tab)
 
 **Shared refresher**:
@@ -1323,6 +1323,11 @@ _Avoid_: platform map, adapter registry, `is_fansly`
 The module a registry entry names to give the Relay its Platform's client, Live connection, revenue tick, send check and API error. OnlyFans has none: its empty slot is the default path, today's code.
 _Avoid_: adapter, driver, backend on its own (that is the Relay)
 
+**Live poller**:
+The Live connection of a Platform with no proven socket: a loop its Backend module's `ws()` returns that diffs chat snapshots into non-banking chat events for the pump and turns an auth 401 into a Dead session. It never banks; money comes only from the revenue tick (ADR-0055).
+_Avoid_: poller on its own (the Shared refresher's rejected word), websocket, webhook, Purchases poll, Shared refresher
+ASSUMPTION: "Live poller" over the plan's "poller" because the Shared refresher's _Avoid_ already rejects "poller" (rung 3); overturned if the owner keeps "poller".
+
 **Shim**:
 A Platform's client that answers the OnlyFans client's methods, in OnlyFans's response shape, from that Platform's own API (`fansly/fansly_shim.py`). One whole Shim per Platform, never split into shared parts.
 _Avoid_: adapter, translator, wrapper, client (OnlyFans's own)
@@ -1363,9 +1368,25 @@ _Avoid_: purchase set, Banking set
 A real purchase the owner makes on a Platform from his fan account to his creator account (chat PPV, paid sub, chat tip), recorded creator side before and after, so its code can join the Banking set.
 _Avoid_: test purchase, Live proof (the OF Manager's), Request capture
 
+**Money proof gate**:
+The rule that a Platform's money stays out of the Banking set and every spend rule (audience thresholds, agency totals) until Proof purchase receipts prove its unit, charge and settlement currency, gross or net, fees, reversals and hold. It is evidence, not a switch, so it has no flag (ADR-0080).
+_Avoid_: currency flag, banking flag, kill switch, FX gate
+
+**Native currency**:
+The currency a sale was charged in, as its proven money row states it: the row's amount is stored in that currency's minor units, never defaulted to USD or converted, and totals across Creators are one subtotal per Native currency (ADR-0080).
+_Avoid_: base currency, USD equivalent, FX, settlement currency (what a payout converts to)
+
 **Capture session**:
 One sitting in which the owner's creator and fan accounts on a Platform, in two Chrome profiles, take free actions in the owner's order while every request and frame is recorded into that Platform's recipes doc. It turns Blocked methods into built or Unsupported ones.
 _Avoid_: Request capture (one OnlyFans control's request), HAR, sniff, capture run
+
+**Credential set**:
+The smallest set of credentials (Bearer token, cookie jar, Strangler hand-off) that replays one Platform operation, recorded per operation in the auth table of that Platform's recipes doc. Each stays unproven until a Capture session replays it; no blanket default.
+_Avoid_: auth mode, session (the stored file), token, signer (per-call headers)
+
+**Strangler hand-off**:
+privacy.com.br's legacy session hand-off (`/Strangler/Login` with a token query) from its Next.js app to the older backend it is replacing; one possible member of a Credential set.
+_Avoid_: Strangler pattern (the general refactoring term), SSO, redirect login
 
 **Capability test**:
 The contract test that holds every registered Backend module's Shim against every client call in `service/` and fails on a reachable method that is missing and not marked Unsupported or Blocked. It runs from `scripts/run-tests.sh`.
@@ -1384,6 +1405,8 @@ _Avoid_: combined window, unified inbox, mixed inbox, all-platforms mode
 - **Seen-code counter** (per-tick count of unbanked codes actually seen, not a static list): `service/fansly_revenue.py`
 - **Platform recipe** (the 11 steps a new Platform takes, owner's action order, Trap list of fields whose names lie): the recipe doc beside `docs/platforms.md`
 - **Lacks flags for Fansly money and lifecycle** (`TIP_LEDGER`, `PURCHASE_LINKAGE`; `RENEWAL_STATE`, `LAPSE_DETECTION`, `RETURN_DETECTION`, kept separate so lifting one never opens another; avoid: Lack member, Capability): `service/platforms.py`, `.scratch/multi-platform-p2/issues/05`, `06`
+- **privacy.com.br** (Platform key `privacy`, Platform #3; in prose write the site name, never "Privacy" alone, which reads as data privacy; registered in `service/platforms.py`; money banks in its receipt-proven Native currency, EUR so far, ADR-0080): `docs/platform-triage-privacy.md`, `.scratch/privacy-build/plan.md`
+- **Privacy Manager** (privacy.com.br's Mirror area under `/privacy-manager/*`, the Fansly Manager's sibling; avoid: Privacy dashboard, privacy mirror on its own): `docs/platform-mirror-recipe.md`, `docs/privacy-mirror-routes.md`
 - **Fansly Manager** (the static copy of Fansly's creator UI, owned by the mirror thread on `feat/fansly-mirror`; avoid: OF Manager, mirror on its own): `~/oi-fansly-mirror/.scratch/fansly-manager-mirror/`
 
 ### Platform evidence and gates

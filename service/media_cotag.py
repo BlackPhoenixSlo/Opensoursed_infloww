@@ -5,6 +5,8 @@ import logging
 import time
 from typing import Any, Iterable
 
+from db.engine import read_only_sync_engine
+
 log = logging.getLogger("of-relay.media_cotag")
 
 
@@ -24,8 +26,6 @@ _verdicts: dict[tuple[str, int], tuple[float, tuple[bool, bool]]] = {}
 _ids: dict[str, tuple[float, int | None, str]] = {}
 _acct_cfg: dict[str, tuple[float, tuple[bool, str | None]]] = {}
 
-_engine = None
-
 
 
 def enabled() -> bool:
@@ -42,7 +42,7 @@ def _account_cfg(account_id: str) -> tuple[bool, str | None]:
     try:
         from sqlalchemy import text
 
-        with _sync_engine().connect() as conn:
+        with read_only_sync_engine().connect() as conn:
             row = conn.execute(text(
                 "SELECT cotag_tag_videos, cotag_username FROM account_ai_config "
                 "WHERE account_id = :a"), {"a": account_id}).first()
@@ -88,33 +88,6 @@ def _multi_person(ai_fields_json: str | None) -> bool:
     return not vault_scripts.is_solo(fields)
 
 
-def _sync_engine():
-    # Send path runs in asyncio.to_thread, so no async session; NullPool avoids fds held open (relay hit EMFILE before).
-    global _engine
-    if _engine is None:
-        from sqlalchemy import create_engine, event
-        from sqlalchemy.pool import NullPool
-
-        from db.engine import DATABASE_URL
-
-        url = DATABASE_URL.replace("+aiosqlite", "").replace("+asyncpg", "")
-        is_sqlite = url.startswith("sqlite")
-        eng = create_engine(
-            url,
-            poolclass=NullPool,
-            connect_args={"check_same_thread": False} if is_sqlite else {},
-        )
-        if is_sqlite:
-            @event.listens_for(eng, "connect")
-            def _read_only(dbapi_conn, _record):   # noqa: ANN001
-                cur = dbapi_conn.cursor()
-                cur.execute("PRAGMA query_only=1")
-                cur.execute("PRAGMA busy_timeout=5000")
-                cur.close()
-        _engine = eng
-    return _engine
-
-
 def _describe_rows(account_id: str,
                    media_ids: Iterable[int]) -> dict[int, tuple[str | None, str | None]]:
     from sqlalchemy import bindparam, text
@@ -123,7 +96,7 @@ def _describe_rows(account_id: str,
         "SELECT media_id, ai_fields_json, kind FROM vault_items "
         "WHERE account_id = :account_id AND media_id IN :ids"
     ).bindparams(bindparam("ids", expanding=True))
-    with _sync_engine().connect() as conn:
+    with read_only_sync_engine().connect() as conn:
         rows = conn.execute(stmt, {"account_id": str(account_id),
                                    "ids": list(media_ids)})
         return {int(r[0]): (r[1], r[2]) for r in rows}

@@ -17,9 +17,14 @@ import { useEmployee } from "@/contexts/EmployeeContext";
 import { useActiveAccounts } from "@/hooks/useAccounts";
 import type { FunnelSummary } from "@/hooks/useFunnels";
 import { ifConfirm } from "@/components/ui/ifConfirm";
+import { useAccountPlatform } from "@/hooks/useCan";
+import { copyPlatformName } from "@/lib/platform";
 
 const OPENER_INCLUDES = ["fans"];
 const DEFAULT_UNSEND_HOURS = "4";
+
+export const funnelStarted = (platform: string) =>
+  `Funnel started — opener queued to ${platform}. Follow-ups are on: replies walk the steps.`;
 
 export function FunnelLaunchPanel({
   funnel,
@@ -36,6 +41,7 @@ export function FunnelLaunchPanel({
   const { current: currentEmployee } = useEmployee();
   const qc = useQueryClient();
   const accounts = useActiveAccounts();
+  const platform = copyPlatformName(useAccountPlatform(accountId));
   const accountName = accounts.find((a) => a.id === accountId)?.nickname ?? accountId ?? "";
 
   const [aud, dispatch] = useReducer(audienceReducer, accountId, (id) => initAudience(id, OPENER_INCLUDES));
@@ -95,7 +101,7 @@ export function FunnelLaunchPanel({
     },
     onSuccess: (resp) => {
       const skipped = Number(resp?._skipped_already_answered) || 0;
-      const base = "Funnel started — opener queued to OnlyFans. Follow-ups are on: replies walk the steps.";
+      const base = funnelStarted(platform);
       setDone(skipped > 0
         ? `${base} (${skipped} already answered this funnel — skipped.)`
         : base);

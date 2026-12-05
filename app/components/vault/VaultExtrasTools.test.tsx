@@ -1,3 +1,6 @@
+import { foldersButtonTitle } from "@/components/vault/VaultExtrasTools";
+import { BRAND_NAME } from "@/lib/brand";
+import { copyPlatformName, type Platform } from "@/lib/platform";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, screen } from "@testing-library/react";
 
@@ -107,5 +110,16 @@ describe("Inflowwww folders", () => {
     expect(onOpen).toHaveBeenCalledWith("folders");
     rerender(<VaultExtrasTools {...props} foldersAllowed={false} />);
     expect(screen.getByRole("button", { name: "Inflowwww folders" })).toBeDisabled();
+  });
+});
+
+describe("Extras folders copy names the Creator's platform", () => {
+  it.each<[string, (p: string) => string, Platform, string]>([
+    ["allowed", (p) => foldersButtonTitle(true, p), "onlyfans", `Open and edit ${BRAND_NAME}'s own folders (AI, Feet pack, yours), on OnlyFans or not. Edits stay in ${BRAND_NAME}.`],
+    ["allowed", (p) => foldersButtonTitle(true, p), "privacy", `Open and edit ${BRAND_NAME}'s own folders (AI, Feet pack, yours), on privacy.com.br or not. Edits stay in ${BRAND_NAME}.`],
+    ["restricted", (p) => foldersButtonTitle(false, p), "onlyfans", "Your access is limited to assigned OnlyFans folders."],
+    ["restricted", (p) => foldersButtonTitle(false, p), "privacy", "Your access is limited to assigned privacy.com.br folders."],
+  ])("%s on %s", (_name, text, p, want) => {
+    expect(text(copyPlatformName(p))).toBe(want);
   });
 });

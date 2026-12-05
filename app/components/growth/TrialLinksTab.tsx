@@ -10,12 +10,14 @@ import { SelectInput, errMsg } from "@/components/growth/_bits";
 import { CopyButton } from "@/components/ui/CopyButton";
 import { useTrialLinks, useCreateTrialLink, useDeleteTrialLink, type TrialLink } from "@/hooks/useGrowth";
 import { useGrowthCreator } from "@/hooks/useAccounts";
+import { useAccountPlatform } from "@/hooks/useCan";
 import { useUser } from "@/contexts/UserContext";
 import LinkEditDialog, { LinkBatchEditDialog } from "@/components/growth/LinkEditDialog";
 import ShareLinksPanel from "@/components/growth/ShareLinksPanel";
 import LinkMetaFields, { FieldLabel, META_LOST, useLinkMetaFields } from "@/components/growth/LinkMetaFields";
 import LinksListFrame, {
-  FrameTabs, GrowthHbFrame, RowActions, Switch, Unreachable, dateOnly, downloadCsv, useFrameFilters, useSessionGone,
+  FrameTabs, GrowthHbFrame, RowActions, Switch, Unreachable, dateOnly, downloadCsv, unreachableText, useFrameFilters,
+  useSessionGone,
   type FrameCol,
 } from "@/components/growth/LinksListFrame";
 import { createdDay } from "@/components/growth/frameDates";
@@ -26,6 +28,7 @@ import { fmtPrice } from "@/lib/format";
 import { EXPIRATIONS, TRIAL_DEFAULTS, TRIAL_DURATIONS, TRIAL_LIMITS, trialBody, type TrialForm } from "@/lib/ofMirrorOffers";
 import { EXTRA_LABEL } from "@/lib/openinflowwwwExtras";
 import { ofErrorMessage } from "@/lib/ofMirrorWrites";
+import { copyPlatformName } from "@/lib/platform";
 import { cn } from "@/lib/utils";
 
 export function trialFigures(l: TrialLink | null, net: boolean): Array<{ title: string; tip?: string; value: string }> {
@@ -56,6 +59,14 @@ const META_COLS: Array<FrameCol<TrialLink> & { has: (l: TrialLink) => boolean }>
   },
 ];
 
+export const metricsTitle = (platform: string) =>
+  `Earnings and Fans who spent: the claimers ${platform} lists under each link, with their spend in our ledger since they claimed. Read again when over an hour old.`;
+
+export const refreshTitle = (platform: string) => `${EXTRA_LABEL}: read ${platform} again`;
+
+export const deleteBody = (platform: string) =>
+  `The link is deleted on ${platform} and can no longer be claimed. This action cannot be undone.`;
+
 const keyOf = (l: TrialLink, i = 0) => (l.id != null ? `m-${l.id}` : `of-${l.of_trial_id ?? i}`);
 
 function trialMeta(l: TrialLink): string {
@@ -78,6 +89,7 @@ export default function TrialLinksTab({ accountId, onAccountChange, accountsLoad
   const filters = useFrameFilters({});
   const { reportTz } = filters;
   const sessionGone = useSessionGone(accountId);
+  const platform = copyPlatformName(useAccountPlatform(accountId));
 
   const owner = !!useUser().user;
   const [tab, setTab] = useState<TabKey>("list");
@@ -145,19 +157,19 @@ export default function TrialLinksTab({ accountId, onAccountChange, accountsLoad
                   {linksQ.data.metrics_updated_at && (
                     <span data-metrics-updated>{updatedAgo(linksQ.data.metrics_updated_at)} ·</span>
                   )}
-                  <Unreachable text="OnlyFans not reachable — showing saved links only." />
+                  <Unreachable text={unreachableText(platform, "showing saved links only.")} />
                 </span>
               ) : (
                 <span className="flex items-center gap-2 text-sm text-fg-dim">
                   <span data-metrics-updated
-                    title="Earnings and Fans who spent: the claimers OnlyFans lists under each link, with their spend in our ledger since they claimed. Read again when over an hour old.">
+                    title={metricsTitle(platform)}>
                     {updatedAgo(linksQ.data.metrics_updated_at)}
                     {linksQ.data.metrics_refreshing && " · refreshing…"}
                   </span>
                   <ExtraTag />
                 </span>
               )}
-              <button type="button" aria-label="Refresh" title={`${EXTRA_LABEL}: read OnlyFans again`}
+              <button type="button" aria-label="Refresh" title={refreshTitle(platform)}
                 onClick={() => void linksQ.refetch()} disabled={linksQ.isFetching}
                 className={cn(HB_TABLE.iconButton, "disabled:opacity-50")}>
                 <RotateCw size={14} aria-hidden className={linksQ.isFetching ? "animate-spin" : undefined} />
@@ -191,7 +203,7 @@ export default function TrialLinksTab({ accountId, onAccountChange, accountsLoad
                 label: "Delete",
                 extra: true,
                 confirmTitle: `Delete free trial link, ${l.name}?`,
-                confirmBody: "The link is deleted on OnlyFans and can no longer be claimed. This action cannot be undone.",
+                confirmBody: deleteBody(platform),
                 failText: "Unable to delete free trial link. Try again later",
                 run: l.id != null ? () => deleteM.mutateAsync(l.id!) : undefined,
               }}

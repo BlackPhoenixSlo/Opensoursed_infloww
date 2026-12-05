@@ -13,10 +13,9 @@ export interface SendInput {
   taggedUsers?: number[];
   giphyId?: string;
   savedReplyId?: number;
-  acceptConsent?: boolean;
 }
 
-export type RetryOpts = Pick<SendInput, "acceptConsent">;
+export type RetryOpts = { acceptConsent?: boolean };
 
 export interface StashedFile {
   file: File;

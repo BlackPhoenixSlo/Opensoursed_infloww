@@ -1,3 +1,5 @@
+import { followBackNote } from "@/components/growth/AutoFollowList";
+import { copyPlatformName, type Platform } from "@/lib/platform";
 import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from "vitest";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
@@ -161,5 +163,14 @@ describe("AutoFollowList", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "Auto-Follow" }));
     expect(await screen.findByTestId("af-row-a1")).toBeTruthy();
+  });
+});
+
+describe("Auto-follow copy names the Creator's platform", () => {
+  it.each<[string, (p: string) => string, Platform, string]>([
+    ["follow back note", followBackNote, "onlyfans", "To also follow fans who just subscribed, turn on \"Auto follow back my fans\" in OnlyFans (Settings → Fans and following). Counts here are only the fans Auto-follow followed."],
+    ["follow back note", followBackNote, "privacy", "To also follow fans who just subscribed, turn on \"Auto follow back my fans\" in privacy.com.br (Settings → Fans and following). Counts here are only the fans Auto-follow followed."],
+  ])("%s on %s", (_name, text, p, want) => {
+    expect(text(copyPlatformName(p))).toBe(want);
   });
 });

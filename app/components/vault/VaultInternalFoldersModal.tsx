@@ -34,6 +34,8 @@ import {
   addedNote, ALL, barActions, buildAdd, buildRemove, buildReorder, countsText, errorNote, foldersReducer, INITIAL,
   kindNote, nameError, reorderTarget, sections, type Action, type FolderType, type OpenId, type ReorderDir,
 } from "./internalFoldersState";
+import { useAccountPlatform } from "@/hooks/useCan";
+import { copyPlatformName } from "@/lib/platform";
 
 export const FOLDERS_TITLE = `${BRAND_NAME} folders`;
 
@@ -48,10 +50,17 @@ const KIND_ICON = { own: Folder, ai: Sparkles, pack: Images } as const;
 const BAR_BTN =
   "h-8 px-2.5 rounded-md text-[13px] border border-border bg-bg-elev-1 text-fg hover:border-fg-dim disabled:opacity-40 disabled:pointer-events-none";
 
-function OfMark({ on }: { on: boolean }) {
+export const internalFoldersCopy = (platform: string) => ({
+  published: `Published to ${platform} as a list. Edits here stay in ${BRAND_NAME}.`,
+  keptOnly: `Kept in ${BRAND_NAME} only. Nothing is created on ${platform}.`,
+  listLeft: ` The ${platform} list it was published to is left as it is.`,
+  editsStay: `Edits stay in ${BRAND_NAME}. Nothing is written to ${platform}.`,
+});
+
+function OfMark({ on, platform }: { on: boolean; platform: string }) {
   return (
     <span
-      title={on ? "Published to OnlyFans as a list. Edits here stay in " + BRAND_NAME + "." : `Only in ${BRAND_NAME}`}
+      title={on ? internalFoldersCopy(platform).published : `Only in ${BRAND_NAME}`}
       className={cn(
         "shrink-0 rounded-full px-1.5 text-[11px] leading-[18px]",
         on ? "bg-ok/10 text-ok" : "bg-bg-elev-2 text-fg-dim",
@@ -73,8 +82,9 @@ function PriceMark({ cents }: { cents: number }) {
   );
 }
 
-function FolderRow({ folder, price, artwork, icons, open, onOpen }: {
+function FolderRow({ folder, price, artwork, icons, open, onOpen, platform }: {
   folder: InternalFolder; price: number | undefined; artwork?: string; icons: boolean; open: boolean; onOpen: () => void;
+  platform: string;
 }) {
   const category = icons ? folderIconCategory(folder.name) : undefined;
   const Icon = category === "customs" ? FolderPen : KIND_ICON[folder.kind];
@@ -102,14 +112,15 @@ function FolderRow({ folder, price, artwork, icons, open, onOpen }: {
         <span className="mt-1 flex flex-wrap items-center gap-1.5 text-xs text-fg-dim">
           <span>{countsText(folder)}</span>
           {price != null && <PriceMark cents={price} />}
-          <OfMark on={folder.of_list_id != null} />
+          <OfMark on={folder.of_list_id != null} platform={platform} />
         </span>
       </span>
     </button>
   );
 }
 
-function NameDialog({ folder, list, busy, error, onSave, onCancel }: {
+function NameDialog({ folder, list, busy, error, onSave, onCancel, platform }: {
+  platform: string;
   folder: InternalFolder | null;
   list: readonly InternalFolder[];
   busy: boolean;
@@ -154,7 +165,7 @@ function NameDialog({ folder, list, busy, error, onSave, onCancel }: {
           />
         </label>
         {trimmed && (problem || error) && <p className="text-sm text-err">{problem || error}</p>}
-        <p className="text-xs text-fg-dim">Kept in {BRAND_NAME} only. Nothing is created on OnlyFans.</p>
+        <p className="text-xs text-fg-dim">{internalFoldersCopy(platform).keptOnly}</p>
       </form>
     </IfModal>
   );
@@ -196,6 +207,8 @@ function TargetDialog({ title, folders, busy, error, onPick, onCancel }: {
 }
 
 export default function VaultInternalFoldersModal({ accountId, onClose }: { accountId: string; onClose: () => void }) {
+  const platform = copyPlatformName(useAccountPlatform(accountId));
+  const copy = internalFoldersCopy(platform);
   const qc = useQueryClient();
   const [state, dispatch] = useReducer(foldersReducer, INITIAL);
   const { openId, type, draft, query, selectMode, selected, dialog, busy, notice } = state;
@@ -281,7 +294,7 @@ export default function VaultInternalFoldersModal({ accountId, onClose }: { acco
   async function remove(f: InternalFolder) {
     const ok = await ifConfirm(
       `Delete the folder "${f.name}"? Its ${f.items === 1 ? "item stays" : `${f.items} items stay`} in the vault.` +
-        (f.of_list_id != null ? " The OnlyFans list it was published to is left as it is." : ""),
+        (f.of_list_id != null ? copy.listLeft : ""),
       { confirmLabel: "Delete folder", danger: true },
     );
     if (!ok) return;
@@ -347,7 +360,7 @@ export default function VaultInternalFoldersModal({ accountId, onClose }: { acco
             </h2>
             {openId !== null && <p className="md:hidden text-[15px] font-semibold text-fg truncate">{title}</p>}
           </div>
-          <p className="hidden md:block text-xs text-fg-dim">Edits stay in {BRAND_NAME}. Nothing is written to OnlyFans.</p>
+          <p className="hidden md:block text-xs text-fg-dim">{copy.editsStay}</p>
           <button
             type="button"
             aria-label="Close"
@@ -384,7 +397,7 @@ export default function VaultInternalFoldersModal({ accountId, onClose }: { acco
             )}
           >
             <div className="min-h-0 flex-1 overflow-y-auto p-2.5 space-y-4">
-              <p className="md:hidden px-2.5 text-xs text-fg-dim">Edits stay in {BRAND_NAME}. Nothing is written to OnlyFans.</p>
+              <p className="md:hidden px-2.5 text-xs text-fg-dim">{copy.editsStay}</p>
               <button
                 type="button"
                 onClick={() => open(ALL)}
@@ -420,7 +433,7 @@ export default function VaultInternalFoldersModal({ accountId, onClose }: { acco
                     </h3>
                     <div className="space-y-0.5">
                       {s.folders.map((f) => (
-                        <FolderRow key={f.id} folder={f} price={prices[`vf:${f.id}`]} artwork={categoryArtwork(f.name)} icons={!!icons} open={f.id === openId} onOpen={() => open(f.id)} />
+                        <FolderRow key={f.id} folder={f} price={prices[`vf:${f.id}`]} artwork={categoryArtwork(f.name)} icons={!!icons} open={f.id === openId} onOpen={() => open(f.id)} platform={platform} />
                       ))}
                     </div>
                   </section>
@@ -469,7 +482,7 @@ export default function VaultInternalFoldersModal({ accountId, onClose }: { acco
                         <p className="mt-1 flex flex-wrap items-center gap-1.5 text-xs text-fg-dim">
                           <span>{countsText(folder)}</span>
                           {prices[`vf:${folder.id}`] != null && <PriceMark cents={prices[`vf:${folder.id}`]} />}
-                          <OfMark on={folder.of_list_id != null} />
+                          <OfMark on={folder.of_list_id != null} platform={platform} />
                         </p>
                       )}
                     </div>
@@ -479,7 +492,7 @@ export default function VaultInternalFoldersModal({ accountId, onClose }: { acco
                       <p className="md:hidden mr-auto flex flex-wrap items-center gap-1.5 text-xs text-fg-dim">
                         <span>{countsText(folder)}</span>
                         {prices[`vf:${folder.id}`] != null && <PriceMark cents={prices[`vf:${folder.id}`]} />}
-                        <OfMark on={folder.of_list_id != null} />
+                        <OfMark on={folder.of_list_id != null} platform={platform} />
                       </p>
                       {folder.kind !== "pack" && (
                         <button type="button" disabled={!!busy} className={BAR_BTN}
@@ -676,10 +689,10 @@ export default function VaultInternalFoldersModal({ accountId, onClose }: { acco
         />
       )}
       {dialog?.kind === "create" && (
-        <NameDialog folder={null} list={list} busy={!!busy} error={refusal} onSave={create} onCancel={() => dispatch({ type: "dialog", dialog: null })} />
+        <NameDialog platform={platform} folder={null} list={list} busy={!!busy} error={refusal} onSave={create} onCancel={() => dispatch({ type: "dialog", dialog: null })} />
       )}
       {dialog?.kind === "rename" && folder && (
-        <NameDialog folder={folder} list={list} busy={!!busy} error={refusal} onSave={(name) => rename(folder, name)} onCancel={() => dispatch({ type: "dialog", dialog: null })} />
+        <NameDialog platform={platform} folder={folder} list={list} busy={!!busy} error={refusal} onSave={(name) => rename(folder, name)} onCancel={() => dispatch({ type: "dialog", dialog: null })} />
       )}
       {dialog?.kind === "price" && folder && (
         <FolderPriceModal

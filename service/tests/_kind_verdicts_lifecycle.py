@@ -21,6 +21,16 @@ VERDICTS = {
         "expiry_message": {"run": "same", "forced": "same", "dry": "same"},
         "resubscribe_message": {"run": "same", "forced": "same", "dry": "same"},
     },
+    "privacy": {"birthday_message": {"run": "gated:platform_lacks:send_message"},
+                "expired_message": {"run": "gated:platform_lacks:lapse_detection",
+                                    "forced": "gated:platform_lacks:lapse_detection",
+                                    "dry": "gated:platform_lacks:lapse_detection"},
+                "expiry_message": {"run": "gated:platform_lacks:renewal_state",
+                                   "forced": "gated:platform_lacks:renewal_state",
+                                   "dry": "gated:platform_lacks:renewal_state"},
+                "resubscribe_message": {"run": "gated:platform_lacks:return_detection",
+                                        "forced": "gated:platform_lacks:return_detection",
+                                        "dry": "gated:platform_lacks:return_detection"}},
 }
 
 

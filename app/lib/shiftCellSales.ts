@@ -1,6 +1,7 @@
 import type { CellPartial } from "@/lib/cellStats";
 import { cellMode } from "@/lib/cellFlag";
 import { cellScopeToken, controlCell, eachCellSettled } from "@/lib/cellMap";
+import { codeOf, mergeSubtotals, type Subtotal } from "@/lib/format";
 import { relay } from "@/lib/relay";
 import type { TimesheetGroup } from "@/lib/shiftsTime";
 
@@ -17,33 +18,50 @@ export interface ShiftSalesShare {
   employee_id: number;
   account_id: string;
   cents: number;
+  currency?: string | null;
   sales: number;
 }
 
-interface SalesRow { clock_event_id: number; sales: number; sales_cents: number }
-interface EarningsRow { key: string; recorded_earnings_cents: number }
+interface SalesRow { clock_event_id: number; sales: number; sales_cents: number; subtotals?: Subtotal[] }
+interface EarningsRow { key: string; recorded_earnings_cents: number; subtotals?: Subtotal[] }
+
+interface Tally { usd: number; subs: Subtotal[]; sales: number }
+
+function tally<K>(shares: ShiftSalesShare[], keyOf: (s: ShiftSalesShare) => K): Map<K, Tally> {
+  const by = new Map<K, Tally>();
+  for (const s of shares) {
+    const k = keyOf(s);
+    const t = by.get(k) ?? { usd: 0, subs: [], sales: 0 };
+    const cur = codeOf(s);
+    by.set(k, {
+      usd: t.usd + (cur === "USD" ? s.cents : 0),
+      subs: cur === null ? t.subs : mergeSubtotals([t.subs, [{ currency: cur, cents: s.cents }]]),
+      sales: t.sales + s.sales,
+    });
+  }
+  return by;
+}
 
 export function addRecordSales<R extends SalesRow>(records: R[], shares: ShiftSalesShare[]): R[] {
   if (!shares.length) return records;
-  const by = new Map<number, { cents: number; sales: number }>();
-  for (const s of shares) {
-    const t = by.get(s.clock_event_id) ?? { cents: 0, sales: 0 };
-    by.set(s.clock_event_id, { cents: t.cents + s.cents, sales: t.sales + s.sales });
-  }
+  const by = tally(shares, (s) => s.clock_event_id);
   return records.map((r) => {
     const t = by.get(r.clock_event_id);
-    return t ? { ...r, sales_cents: r.sales_cents + t.cents, sales: r.sales + t.sales } : r;
+    return t
+      ? { ...r, sales_cents: r.sales_cents + t.usd, sales: r.sales + t.sales, subtotals: mergeSubtotals([r.subtotals, t.subs]) }
+      : r;
   });
 }
 
 export function addTimesheetSales<R extends EarningsRow>(rows: R[], shares: ShiftSalesShare[], group: TimesheetGroup): R[] {
   if (!shares.length) return rows;
-  const by = new Map<string, number>();
-  for (const s of shares) {
-    const key = group === "employee" ? String(s.employee_id) : s.account_id;
-    by.set(key, (by.get(key) ?? 0) + s.cents);
-  }
-  return rows.map((r) => by.has(r.key) ? { ...r, recorded_earnings_cents: r.recorded_earnings_cents + by.get(r.key)! } : r);
+  const by = tally(shares, (s) => group === "employee" ? String(s.employee_id) : s.account_id);
+  return rows.map((r) => {
+    const t = by.get(r.key);
+    return t
+      ? { ...r, recorded_earnings_cents: r.recorded_earnings_cents + t.usd, subtotals: mergeSubtotals([r.subtotals, t.subs]) }
+      : r;
+  });
 }
 
 const wire = ({ clock_event_id, employee_id, account_id, in_utc, out_utc }: ShiftEventWire): ShiftEventWire =>

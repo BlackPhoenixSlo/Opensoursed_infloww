@@ -176,7 +176,7 @@ async def revenue(
     start = _parse_date(from_, field="from", zone=zone)
     end = _parse_date(to, field="to", zone=zone)
     statuses = REVERSED_STATUSES if status == "reversed" else TRACKED_STATUSES
-    scope = {"account_ids": account_ids, "start": start, "end": end, "where": {"status": statuses}}
+    scope: dict[str, Any] = {"account_ids": account_ids, "start": start, "end": end, "where": {"status": statuses}}
 
     of_cells: dict[tuple[str, str], list[dict[str, Any]]] = {}
     gaps = None
@@ -184,6 +184,8 @@ async def revenue(
         of_cells, gaps = await of_stats_daily.earnings_window(account_ids, start, end)
 
     async with get_session() as s:
+        scope["ledger"] = await tx_rollup.ledger(s, account_ids)
+        cur = scope["currency"] = scope["ledger"].scope(account_ids)
         if by_time:
             unit = "%Y-%m-%dT%H:00" if group_by == "hour" else "%Y-%m-%d"
             cells = await _day_sums(s, ("kind",), zone, fmt=unit, **scope)
@@ -193,6 +195,7 @@ async def revenue(
             cells = [{"day": None, **r._asdict()}
                      for r in await tx_rollup.window_sums(s, ("kind",), **scope)]
         top = await _of_top_ups(s, of_cells, ("day",) if by_time else ())
+        by_cur = await tx_rollup.window_sums(s, (), **{**scope, "currency": tx_rollup.SPLIT})
     if top:
         cells = _plus(cells, top if by_time else [{**c, "day": None} for c in top], ("day", "kind"))
 
@@ -243,7 +246,13 @@ async def revenue(
         for row in out:
             row["by_kind"] = children.get(row["day"], [])
 
-    resp: dict[str, Any] = {"rows": out}
+    resp: dict[str, Any] = {"rows": out, "currency": cur}
+    own = {"gross_cents": sum(r["total_cents"] for r in out), "net_cents": sum(r.net_cents or 0 for r in rows)}
+    money = {r.currency: r._asdict() for r in by_cur if r.currency != cur} | {cur: own}
+    resp["subtotals"] = tx_rollup.subtotals({c: int(m["gross_cents"] or 0) for c, m in money.items()})
+    if include_net:
+        for sub in resp["subtotals"]:
+            sub["net_cents"] = int(money.get(sub["currency"], {}).get("net_cents") or 0)
     if gaps is not None:
         resp["history_missing_days"] = gaps
     return resp

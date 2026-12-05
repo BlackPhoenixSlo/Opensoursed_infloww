@@ -32,10 +32,10 @@ async def _seed_profile(aid: str, fan_id: int, **cols) -> None:
 
 
 async def _seed_txn(aid: str, fan_id: int | None, cents: int, *,
-                    status: str = "cleared", kind: str = "tip") -> None:
+                    status: str = "cleared", kind: str = "tip", currency: str = "USD") -> None:
     async with get_session() as s:
         s.add(Transaction(
-            account_id=aid, fan_id=fan_id, kind=kind, amount_cents=cents,
+            account_id=aid, fan_id=fan_id, kind=kind, amount_cents=cents, currency=currency,
             status=status, occurred_at=datetime(2026, 6, 1, 12, 0, 0),
         ))
 
@@ -77,6 +77,19 @@ async def case_build_fan_data():
     assert r["message_count"] == 42, r
     assert r["last_updated"] == "2026-06-02T08:00:00", r
     assert r["note_on_of"] == "added", r
+
+
+async def case_a_fan_who_paid_in_two_currencies_has_no_total():
+    aid = "acc_fd_mixed"
+    await _seed_account(aid)
+    for fid in (8001, 8002):
+        await _seed_fan(aid, fid, name=f"F{fid}")
+        await _seed_profile(aid, fid, nickname=f"N{fid}")
+    await _seed_txn(aid, 8001, 1000)
+    await _seed_txn(aid, 8001, 2000, currency="EUR")
+    await _seed_txn(aid, 8002, 3000, currency="EUR")
+    rows = {r["fan_id"]: r["total_spend"] for r in await fan_data.build_fan_data(aid)}
+    assert rows == {8001: None, 8002: 30.0}, rows
 
 
 async def case_limit_caps_profiles():
@@ -123,6 +136,7 @@ def case_build_rows_fallbacks():
 
 _harness.run(
     case_build_fan_data,
+    case_a_fan_who_paid_in_two_currencies_has_no_total,
     case_limit_caps_profiles,
     case_build_rows_fallbacks,
 )

@@ -3,7 +3,7 @@ import { beforeEach, describe, expect, it } from "vitest";
 import { amountFrom } from "./MoneyRailRow";
 import { lastOutboundOf, replyStateOf } from "./useMoneyRailFeed";
 import { anchorFor, clampToViewport } from "./useRailDock";
-import { distinctPayers, mergeMoneyRows, payerIdOf, type MergedItem } from "./useMoneyRailFeed";
+import { distinctPayers, mergeMoneyRows, payerIdOf, railCandidates, type MergedItem } from "./useMoneyRailFeed";
 import { initialRailDock, railDockReducer, type RailDockState } from "./useRailDock";
 import type { CachedNotification } from "@/lib/notifSettings";
 import type { OFChatItem } from "@/lib/relay";
@@ -238,6 +238,11 @@ describe("amountFrom: the Buys & tips amount chip in the house price format", ()
     expect(amountFrom("Ann tipped $1,250.00")).toBe("$1,250");
     expect(amountFrom("no money here")).toBeNull();
   });
+
+  it("never reads another currency's $ sign as dollars", () => {
+    expect(amountFrom("Bia sent you a R$ 10,50 tip!")).toBeNull();
+    expect(amountFrom("Bia tipped R$10.50")).toBeNull();
+  });
 });
 
 describe("mergeMoneyRows", () => {
@@ -355,5 +360,15 @@ describe("railDockReducer", () => {
   it("a resize that changes nothing keeps the same state (no re-render)", () => {
     const s = placed();
     expect(railDockReducer(s, { type: "resize", viewportW: 1000, viewportH: 800, panelH: 68 })).toBe(s);
+  });
+});
+
+describe("railCandidates", () => {
+  it("polls live OnlyFans and Fansly Creators, never a privacy.com.br or dead one", () => {
+    const rows = [
+      { id: "of", platform: "onlyfans" }, { id: "fy", platform: "fansly" }, { id: "legacy" },
+      { id: "pv", platform: "privacy" }, { id: "dead", platform: "onlyfans", session_dead_at: "2026-12-01T00:00:00Z" },
+    ];
+    expect(railCandidates(rows).map((a) => a.id)).toEqual(["of", "fy", "legacy"]);
   });
 });

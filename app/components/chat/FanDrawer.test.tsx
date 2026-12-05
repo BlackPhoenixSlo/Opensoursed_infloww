@@ -6,7 +6,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import type { AccountMeta } from "@/lib/relay";
 import { useFanActivity } from "@/hooks/useLastPurchases";
 
-const { relayGet } = vi.hoisted(() => ({ relayGet: vi.fn() }));
+const { relayGet, ppv } = vi.hoisted(() => ({ relayGet: vi.fn(), ppv: { currency: undefined as string | undefined } }));
 vi.mock("@/lib/relay", async (orig) => ({
   SALARY_FREQUENCIES: (await orig<typeof import("@/lib/relay")>()).SALARY_FREQUENCIES,
   relay: { get: relayGet, post: vi.fn(), put: vi.fn(), patch: vi.fn(), del: vi.fn() },
@@ -32,7 +32,7 @@ vi.mock("@/hooks/useMassExclude", () => ({
   useMassExclude: () => ({ isOn: false, isLoading: false, toggle: vi.fn() }),
 }));
 vi.mock("@/hooks/useFanPpvHistory", () => ({
-  useFanPpvHistory: () => ({ data: { items: [], summary: { max_cents: 0, avg_cents: 0 } }, isLoading: false }),
+  useFanPpvHistory: () => ({ data: { items: [], summary: { max_cents: 0, avg_cents: 0 }, currency: ppv.currency }, isLoading: false }),
 }));
 vi.mock("@/hooks/useFanChatMedia", () => ({
   useFanChatMedia: () => ({ data: { pages: [] }, isLoading: false, fetchNextPage: vi.fn(), hasNextPage: false }),
@@ -62,7 +62,18 @@ beforeEach(() => {
     path.startsWith("/api/of/v2/payouts/transactions") ? { list: [], hasMore: false } : {},
   ));
 });
-afterEach(() => { cleanup(); qc.clear(); window.localStorage.clear(); });
+afterEach(() => { cleanup(); qc.clear(); window.localStorage.clear(); ppv.currency = undefined; });
+
+describe("FanDrawer example placeholders follow the Creator's currency", () => {
+  it.each([["EUR", "€"], ["USD", "$"]])("%s", async (currency, sign) => {
+    ppv.currency = currency;
+    const { container } = render(<FanDrawer open onClose={vi.fn()} accountId="of-1" fanId={7} chat={CHAT} />, { wrapper: Wrap });
+    await screen.findByText("Fan Seven");
+    const placeholders = [...container.querySelectorAll("[placeholder]")].map((e) => e.getAttribute("placeholder"));
+    expect(placeholders).toContain(`loves bondage, German, paid ${sign}500 last week…`);
+    expect(placeholders).toContain(`${sign}4k / month`);
+  });
+});
 
 describe("FanDrawer fan activity in a mixed OnlyFans + Fansly scope", () => {
   it.each([
@@ -84,6 +95,19 @@ describe("FanDrawer fan activity in a mixed OnlyFans + Fansly scope", () => {
     await screen.findByText("Fan Seven");
 
     expect(transactionReads()).toEqual([]);
+  });
+
+  it("asks the ledger for the last buy only when fan activity has loaded without one", async () => {
+    const spendReads = () => relayGet.mock.calls.map(([p]) => String(p)).filter((p) => p.includes("/spend-batch"));
+    relayGet.mockImplementation((path: string) => Promise.resolve(
+      path.startsWith("/api/of/v2/payouts/transactions")
+        ? { list: [{ user: { id: 7 }, createdAt: "2026-12-01T10:00:00Z", amount: 5 }], hasMore: false }
+        : path.includes("/spend-batch") ? { spend: {}, currency: "USD" } : {},
+    ));
+    render(<FanDrawer open onClose={vi.fn()} accountId="of-1" fanId={7} chat={CHAT} />, { wrapper: Wrap });
+    await waitFor(() => expect(transactionReads()).toEqual(["of-1"]));
+    render(<FanDrawer open onClose={vi.fn()} accountId="fl-1" fanId={7} chat={CHAT} />, { wrapper: Wrap });
+    await waitFor(() => expect(spendReads()).toEqual(["/admin/fans/fl-1/spend-batch?ids=7"]));
   });
 
   it("keeps fan activity unsettled when the roster fails without data", () => {

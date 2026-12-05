@@ -9,7 +9,7 @@ vi.mock("@/lib/relay", async (importOriginal) => ({
 import { Profiler } from "react";
 import { act, cleanup, screen } from "@testing-library/react";
 
-import { findAccountRow } from "@/hooks/useAccountRow";
+import { rowIn } from "@/hooks/useAccountRow";
 import { canOrFallback } from "@/hooks/useCan";
 import {
   ONLINE_DOT_FRESH_MS, onlineCountLabel, onlineSubscribersKey, useOnlineRosters, useOnlineSubscribers,
@@ -187,7 +187,7 @@ describe("useOnlineSubscribers", () => {
     ["account absent from loaded roster", { accounts: [], active_account_id: null }, false],
     ["roster loading", undefined, true],
   ])("applies the same fallback rule for %s", (_, owner, expected) => {
-    const row = findAccountRow({ owner, isOwner: true }, A);
+    const row = rowIn({ kind: "owner", userId: undefined }, owner, A);
     expect(canOrFallback(row, "onlyfans", "online_subscribers")).toBe(expected);
   });
 

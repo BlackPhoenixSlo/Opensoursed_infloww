@@ -1,25 +1,37 @@
 import type { ReactNode } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { cleanup, renderHook, waitFor } from "@testing-library/react";
+import { act, cleanup, renderHook, waitFor } from "@testing-library/react";
 import { QueryClient, QueryClientProvider, type InfiniteData } from "@tanstack/react-query";
 
 vi.mock("@/lib/relay", () => ({ relay: { post: vi.fn(async () => ({ cleared: true })) } }));
+const owner = vi.hoisted(() => ({ value: null as null | { user: { user_id: string } | null; loading?: boolean } }));
+vi.mock("@/contexts/UserContext", async (orig) => ({
+  ...(await orig<typeof import("@/contexts/UserContext")>()),
+  useOptionalUser: () => owner.value,
+}));
 
 import { relay, type OFChatItem } from "@/lib/relay";
 import { commitChatPages } from "@/lib/chatsCache";
 import { shareChatPages } from "@/hooks/useChatList";
 import { flipCachedReadState } from "@/hooks/useAccountStateEvents";
-import { useMarkChatRead } from "./useMarkChatRead";
+import { MARK_MAX_AGE_MS, useMarkChatRead } from "./useMarkChatRead";
 
 type Page = { rows: OFChatItem[]; hasMore: boolean };
 const KEY = ["chats", "model", "acct-a", null, null, null, 25];
 const unread = { __accountId: "acct-a", withUser: { id: 7 }, hasUnread: true, unreadMessagesCount: 2 } as unknown as OFChatItem;
 
-afterEach(cleanup);
+afterEach(() => { cleanup(); owner.value = null; });
+
+const ACCOUNTS = ["chatter", "self", "accounts"];
+const onlyFansClient = (...args: ConstructorParameters<typeof QueryClient>) => {
+  const c = new QueryClient(...args);
+  c.setQueryData(ACCOUNTS, [{ account_id: "acct-a", platform: "onlyfans" }]);
+  return c;
+};
 
 describe("useMarkChatRead", () => {
   it("a chat-list refetch in flight lands, and its older rows do not bring the blue dot back", async () => {
-    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const client = onlyFansClient({ defaultOptions: { queries: { retry: false } } });
     let answer: ((p: Page) => void) | null = null;
     const opts = {
       queryKey: KEY,
@@ -46,7 +58,7 @@ describe("useMarkChatRead", () => {
   });
 
   it.each([true, false, undefined])("OF refusal restores unread when hasUnread is %s", async (hasUnread) => {
-    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const client = onlyFansClient({ defaultOptions: { queries: { retry: false } } });
     client.setQueryData(KEY, { pages: [{ rows: [{ ...unread, hasUnread }], hasMore: false }], pageParams: [0] });
     (relay.post as unknown as ReturnType<typeof vi.fn>).mockImplementation(async (path: string) => {
       if (path.endsWith("/mark-as-read")) throw Object.assign(new Error("relay 502"), { status: 502 });
@@ -61,7 +73,7 @@ describe("useMarkChatRead", () => {
   });
 
   it("a later read flip supersedes a failed optimistic read", async () => {
-    const client = new QueryClient();
+    const client = onlyFansClient();
     client.setQueryData(KEY, { pages: [{ rows: [unread], hasMore: false }], pageParams: [0] });
     let refuse!: (err: Error) => void;
     (relay.post as unknown as ReturnType<typeof vi.fn>).mockImplementation((path: string) =>
@@ -71,17 +83,162 @@ describe("useMarkChatRead", () => {
     renderHook(() => useMarkChatRead({ accountId: "acct-a", fanId: 7, markRead: "onOpen" }), { wrapper });
     const row = () => client.getQueryData<InfiniteData<Page>>(KEY)!.pages[0].rows[0];
     expect(row().unreadMessagesCount).toBe(0);
+    await act(async () => {});
     flipCachedReadState(client, "acct-a", { fanId: 7, unread: false, at: null });
     refuse(new Error("relay 502"));
     await Promise.resolve();
     expect(row().unreadMessagesCount).toBe(0);
   });
 
+  it.each([["privacy", false], ["onlyfans", true]])("a %s Creator's open marks read on the platform: %s", async (platform, onPlatform) => {
+    const client = new QueryClient();
+    client.setQueryData(ACCOUNTS, [{ account_id: "acct-p", platform }]);
+    const post = relay.post as unknown as ReturnType<typeof vi.fn>;
+    post.mockReset();
+    post.mockResolvedValue({});
+    const wrapper = ({ children }: { children: ReactNode }) => <QueryClientProvider client={client}>{children}</QueryClientProvider>;
+    renderHook(() => useMarkChatRead({ accountId: "acct-p", fanId: 9, markRead: "onOpen" }), { wrapper });
+    await act(async () => {});
+    const paths = post.mock.calls.map(([p]) => p);
+    expect(paths).toContain("/admin/messages/acct-p/9/mark-read");
+    expect(paths.includes("/api/of/v2/chats/9/mark-as-read")).toBe(onPlatform);
+  });
+
+  it.each([["privacy", false], ["onlyfans", true]])("an open before the accounts list lands: %s reads on the platform once it lands: %s", async (platform, onPlatform) => {
+    const client = new QueryClient();
+    const post = relay.post as unknown as ReturnType<typeof vi.fn>;
+    post.mockReset();
+    post.mockResolvedValue({});
+    const wrapper = ({ children }: { children: ReactNode }) => <QueryClientProvider client={client}>{children}</QueryClientProvider>;
+    renderHook(() => useMarkChatRead({ accountId: "acct-p", fanId: 9, markRead: "onOpen" }), { wrapper });
+    const paths = () => post.mock.calls.map(([p]) => p);
+    expect(paths()).toEqual(["/admin/messages/acct-p/9/mark-read"]);
+    act(() => client.setQueryData(ACCOUNTS, [{ account_id: "acct-p", platform }]));
+    await waitFor(() => expect(paths().includes("/api/of/v2/chats/9/mark-as-read")).toBe(onPlatform));
+    expect(paths()).toHaveLength(onPlatform ? 2 : 1);
+  });
+
+  it.each([["onlyfans", ["9", "11"]], ["privacy", ["9"]]])("chat A then another Creator's chat B (%s) open before the accounts list lands: each platform mark fires once it lands", async (bPlatform, marked) => {
+    const client = new QueryClient();
+    const post = relay.post as unknown as ReturnType<typeof vi.fn>;
+    post.mockReset();
+    post.mockResolvedValue({});
+    const wrapper = ({ children }: { children: ReactNode }) => <QueryClientProvider client={client}>{children}</QueryClientProvider>;
+    const a = renderHook(() => useMarkChatRead({ accountId: "acct-p", fanId: 9, markRead: "onOpen" }), { wrapper });
+    a.unmount();
+    const b = renderHook(() => useMarkChatRead({ accountId: "acct-q", fanId: 11, markRead: "onOpen" }), { wrapper });
+    const ofReads = () => post.mock.calls.filter(([p]) => String(p).endsWith("/mark-as-read")).map(([p]) => String(p).split("/")[5]);
+    expect(ofReads()).toEqual([]);
+    act(() => client.setQueryData(ACCOUNTS, [{ account_id: "acct-p", platform: "onlyfans" }, { account_id: "acct-q", platform: bPlatform }]));
+    await waitFor(() => expect(ofReads()).toEqual(marked));
+    b.rerender();
+    await new Promise((r) => setTimeout(r, 20));
+    expect(ofReads()).toEqual(marked);
+  });
+
+  it.each([["onlyfans", 1], ["privacy", 0]])("an owner's roster lands without the Creator, a later refetch adds a %s row: OF mark-as-read fires %s times", async (platform, fired) => {
+    owner.value = { user: { user_id: "u1" } };
+    const OWNER = ["accounts", "u1"];
+    const client = new QueryClient();
+    const post = relay.post as unknown as ReturnType<typeof vi.fn>;
+    post.mockReset();
+    post.mockResolvedValue({});
+    const wrapper = ({ children }: { children: ReactNode }) => <QueryClientProvider client={client}>{children}</QueryClientProvider>;
+    const ofReads = () => post.mock.calls.filter(([p]) => String(p).endsWith("/mark-as-read"));
+    const other = { id: "acct-x", platform: "onlyfans" };
+    act(() => client.setQueryData(OWNER, { accounts: [other] }));
+    const { rerender } = renderHook(() => useMarkChatRead({ accountId: "acct-late", fanId: 5, markRead: "onOpen" }), { wrapper });
+    await new Promise((r) => setTimeout(r, 20));
+    expect(ofReads()).toEqual([]);
+    act(() => client.setQueryData(OWNER, { accounts: [other, { id: "acct-late", platform }] }));
+    await new Promise((r) => setTimeout(r, 20));
+    act(() => client.setQueryData(OWNER, { accounts: [other, { id: "acct-late", platform }], watchers: [] }));
+    rerender();
+    await new Promise((r) => setTimeout(r, 20));
+    expect(ofReads()).toHaveLength(fired);
+  });
+
+  it.each([["just inside", MARK_MAX_AGE_MS - 1, 1], ["past", MARK_MAX_AGE_MS + 1, 0]])("a Creator's row lands %s the queued mark's max age", async (_when, after, fired) => {
+    vi.useFakeTimers();
+    try {
+      const client = new QueryClient();
+      const post = relay.post as unknown as ReturnType<typeof vi.fn>;
+      post.mockReset();
+      post.mockResolvedValue({});
+      const wrapper = ({ children }: { children: ReactNode }) => <QueryClientProvider client={client}>{children}</QueryClientProvider>;
+      renderHook(() => useMarkChatRead({ accountId: "acct-old", fanId: 3, markRead: "onOpen" }), { wrapper });
+      await act(async () => { await vi.advanceTimersByTimeAsync(after); });
+      act(() => client.setQueryData(ACCOUNTS, [{ account_id: "acct-old", platform: "onlyfans" }]));
+      await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+      expect(post.mock.calls.filter(([p]) => String(p).endsWith("/mark-as-read"))).toHaveLength(fired);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("no roster row within the max age: warns, keeps the local read, skips the platform mark", async () => {
+    vi.useFakeTimers();
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      const client = new QueryClient();
+      const key = ["chats", "model", "acct-slow", null, null, null, 25];
+      client.setQueryData(key, { pages: [{ rows: [{ ...unread, __accountId: "acct-slow" }], hasMore: false }], pageParams: [0] });
+      const post = relay.post as unknown as ReturnType<typeof vi.fn>;
+      post.mockReset();
+      post.mockResolvedValue({});
+      const wrapper = ({ children }: { children: ReactNode }) => <QueryClientProvider client={client}>{children}</QueryClientProvider>;
+      renderHook(() => useMarkChatRead({ accountId: "acct-slow", fanId: 7, markRead: "onOpen" }), { wrapper });
+      const row = () => client.getQueryData<InfiniteData<Page>>(key)!.pages[0].rows[0];
+      expect(row().hasUnread).toBe(false);
+      await act(async () => { await vi.advanceTimersByTimeAsync(MARK_MAX_AGE_MS + 1); });
+      expect(row().hasUnread).toBe(false);
+      expect(warn).toHaveBeenCalledWith("[mark-as-read] no roster row in time; platform mark skipped", "acct-slow");
+      expect(post.mock.calls.filter(([p]) => String(p).endsWith("/mark-as-read"))).toHaveLength(0);
+    } finally {
+      warn.mockRestore();
+      vi.useRealTimers();
+    }
+  });
+
+  it.each([["after", false], ["before", true]])("an owner's open during boot probing: roster lands %s the user resolves, exactly 1 OF mark-as-read", async (_when, rosterFirst) => {
+    owner.value = { user: null, loading: true };
+    const OWNER = ["accounts", "u1"];
+    const client = new QueryClient();
+    const post = relay.post as unknown as ReturnType<typeof vi.fn>;
+    post.mockReset();
+    post.mockResolvedValue({});
+    const wrapper = ({ children }: { children: ReactNode }) => <QueryClientProvider client={client}>{children}</QueryClientProvider>;
+    const ofReads = () => post.mock.calls.filter(([p]) => String(p).endsWith("/mark-as-read"));
+    const { rerender } = renderHook(() => useMarkChatRead({ accountId: "acct-o", fanId: 6, markRead: "onOpen" }), { wrapper });
+    act(() => client.setQueryData(ACCOUNTS, [{ account_id: "acct-o", platform: "privacy" }]));
+    if (rosterFirst) act(() => client.setQueryData(OWNER, { accounts: [{ id: "acct-o", platform: "onlyfans" }] }));
+    await new Promise((r) => setTimeout(r, 20));
+    expect(ofReads()).toEqual([]);
+    owner.value = { user: { user_id: "u1" }, loading: false };
+    rerender();
+    if (!rosterFirst) act(() => client.setQueryData(OWNER, { accounts: [{ id: "acct-o", platform: "onlyfans" }] }));
+    await new Promise((r) => setTimeout(r, 20));
+    rerender();
+    await new Promise((r) => setTimeout(r, 20));
+    expect(ofReads()).toHaveLength(1);
+  });
+
+  it("a chatter roster row without a platform key reads as OnlyFans: OF mark-as-read fires", async () => {
+    const client = new QueryClient();
+    client.setQueryData(ACCOUNTS, [{ account_id: "acct-n" }]);
+    const post = relay.post as unknown as ReturnType<typeof vi.fn>;
+    post.mockReset();
+    post.mockResolvedValue({});
+    const wrapper = ({ children }: { children: ReactNode }) => <QueryClientProvider client={client}>{children}</QueryClientProvider>;
+    renderHook(() => useMarkChatRead({ accountId: "acct-n", fanId: 4, markRead: "onOpen" }), { wrapper });
+    await waitFor(() => expect(post.mock.calls.map(([p]) => p)).toContain("/api/of/v2/chats/4/mark-as-read"));
+  });
+
   it("an open marks the chat read on OF even when the row says read", async () => {
     const post = relay.post as unknown as ReturnType<typeof vi.fn>;
     post.mockReset();
     post.mockImplementation(async () => ({ cleared: false }));
-    const client = new QueryClient();
+    const client = onlyFansClient();
     const wrapper = ({ children }: { children: ReactNode }) => <QueryClientProvider client={client}>{children}</QueryClientProvider>;
     renderHook(() => useMarkChatRead({ accountId: "acct-a", fanId: 7, markRead: "onOpen" }), { wrapper });
     await waitFor(() => expect(post).toHaveBeenCalledWith("/api/of/v2/chats/7/mark-as-read", undefined, { accountId: "acct-a" }));
@@ -91,7 +248,7 @@ describe("useMarkChatRead", () => {
     const post = relay.post as unknown as ReturnType<typeof vi.fn>;
     post.mockReset();
     post.mockImplementation(async () => ({ cleared: true }));
-    const client = new QueryClient();
+    const client = onlyFansClient();
     const ROSTER = ["roster-counts", "anon"];
     const counts = { counts: { "acct-a": { unread: 3, owe_reply: 1 } } };
     client.setQueryData(ROSTER, counts);
@@ -108,7 +265,7 @@ describe("useMarkChatRead", () => {
   });
 
   it("a read row stays read when OF refuses the mark-as-read", async () => {
-    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const client = onlyFansClient({ defaultOptions: { queries: { retry: false } } });
     const read = { ...unread, hasUnread: false, unreadMessagesCount: 0 } as OFChatItem;
     client.setQueryData(KEY, { pages: [{ rows: [read], hasMore: false }], pageParams: [0] });
     const post = relay.post as unknown as ReturnType<typeof vi.fn>;
@@ -127,7 +284,7 @@ describe("useMarkChatRead", () => {
   });
 
   it("a click and a first send each read the chat on OF, whatever the row says; Focus marks nothing on open", async () => {
-    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const client = onlyFansClient({ defaultOptions: { queries: { retry: false } } });
     const post = relay.post as unknown as ReturnType<typeof vi.fn>;
     post.mockReset();
     post.mockImplementation(async () => ({ cleared: true }));

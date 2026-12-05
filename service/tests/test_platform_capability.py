@@ -31,6 +31,18 @@ UNREACHED: dict[str, dict[str, str]] = {
         "request": "httpx client (toolbox relay calls), not a Platform client",
         "unread_chat_fan_ids": "audiences.resolve_mass_audience only, whose callers are mass sends Fansly refuses first (02f)",
     },
+    "privacy_backend": {
+        "_proxy_ip": "of_ws.OFWebSocket only; privacy.com.br runs its own Live poller",
+        "close_signed_sessions": "client_pool holds OFClient only; a privacy.com.br Backend pools its own Shims",
+        "get": "httpx clients (translate, DoH), not a privacy.com.br client",
+        "post": "httpx client (llm_client), not a privacy.com.br client",
+        "get_json": "OnlyFans purchases poll; privacy.com.br money stays off until the paid sitting",
+        "session_path": "set on a fresh OFClient inside OFClient.from_account; privacy.com.br sessions load in "
+                        "its Backend",
+        "request": "httpx client (toolbox relay calls), not a privacy.com.br client",
+        "unread_chat_fan_ids": "audiences.resolve_mass_audience only, whose callers are mass sends privacy.com.br "
+                               "refuses first (send_mass_message Blocked)",
+    },
 }
 
 

@@ -9,9 +9,11 @@ import {
 } from "@/components/automations/sellFoldersForm";
 import type { FullAiConfig } from "@/components/automations/fullAiConfig";
 import { IfButton, IfModal } from "@/components/ui/infloww";
+import { useAccountPlatform } from "@/hooks/useCan";
 import type { FullAiConfigApi } from "@/hooks/useFullAiConfig";
 import { useFullAiPrepare, type PrepareStep } from "@/hooks/useFullAiPrepare";
 import { useSellFolders, type SellFolder } from "@/hooks/useSellFolders";
+import { copyPlatformName } from "@/lib/platform";
 
 export function ContentFoldersRow({ accountId, draft, off, cfg }: {
   accountId: string; draft: FullAiConfig | null; off: boolean; cfg: FullAiConfigApi;
@@ -88,15 +90,19 @@ function FolderGroup({ title, list, picked, onToggle }: {
 const STEP_LABEL: Record<PrepareStep["name"], string> = { harvest: "Harvest", describe: "Describe", folders: "Folders", feet: "Feet pack" };
 const countsLine = (c: Record<string, number>) => Object.entries(c).map(([k, v]) => `${k} ${v}`).join(" · ");
 
+export const prepareNote = (platform: string) =>
+  `Harvest, describe, AI folders, feet pack; skips what is done. Nothing goes to ${platform}.`;
+
 export function PrepareRow({ accountId }: { accountId: string }) {
   const { run, running, readError, start } = useFullAiPrepare(accountId);
   const busy = running || start.isPending;
+  const platform = copyPlatformName(useAccountPlatform(accountId));
   return (
     <div className={ROW}>
       <div className="flex min-h-14 flex-wrap items-center justify-between gap-2 py-2">
         <div className="min-w-0">
           <div className="text-sm text-fg">Prepare content</div>
-          <div className="mt-0.5 text-xs text-muted">Harvest, describe, AI folders, feet pack; skips what is done. Nothing goes to OnlyFans.</div>
+          <div className="mt-0.5 text-xs text-muted">{prepareNote(platform)}</div>
         </div>
         <IfButton disabled={busy} onClick={() => start.mutate()}>{busy ? "Preparing…" : "Prepare content"}</IfButton>
       </div>

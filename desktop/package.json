@@ -12,6 +12,7 @@
     "dev": "electron . --dev",
     "lint:syntax": "for f in *.js lib/*.js renderer/*.js capture/*.js brands/*/*.js scripts/*.js; do [ -e \"$f\" ] || continue; node --check \"$f\" || exit 1; done",
     "test": "node --test 'test/**/*.test.js' 'brands/*/*.test.js'",
+    "test:electron": "env -u ELECTRON_RUN_AS_NODE electron test/window-close-proof.js",
     "dist": "electron-builder",
     "dist:mac": "electron-builder --mac",
     "dist:win": "electron-builder --win",

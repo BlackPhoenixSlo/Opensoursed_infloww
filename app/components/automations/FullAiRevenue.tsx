@@ -22,7 +22,7 @@ export function FullAiRevenue({ accountId }: { accountId: string }) {
         <table className={IF_TABLE.table} aria-label="Revenue per arm">
           <thead>
             <tr>
-              {["Arm", "Enrolled", "Complete 14 d", "$ per Fan", "In window"].map((h) => (
+              {["Arm", "Enrolled", "Complete 14 d", "Per Fan", "In window"].map((h) => (
                 <th key={h} className={HEAD}>{h}</th>
               ))}
             </tr>
@@ -47,7 +47,7 @@ export function FullAiRevenue({ accountId }: { accountId: string }) {
           <table className={IF_TABLE.table} aria-label="Offers per route">
             <thead>
               <tr>
-                {["Route", "Offers", "Bought", "Buy rate", "$"].map((h) => <th key={h} className={HEAD}>{h}</th>)}
+                {["Route", "Offers", "Bought", "Buy rate", "Revenue"].map((h) => <th key={h} className={HEAD}>{h}</th>)}
               </tr>
             </thead>
             <tbody>

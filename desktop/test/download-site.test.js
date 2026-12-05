@@ -83,6 +83,8 @@ const updaterCases = [
   { name: "hosted mode skips a stale Downloads image", stale: true, downloads: 1 },
   { name: "checksum mismatch", badHash: true, downloads: 1, error: /SHA-256 check/ },
   { name: "staged quarantine removal fails", quarantineFailure: true, downloads: 1, error: /could not clear the macOS download block/ },
+  { name: "failed open restores the previous app", openFailure: true, downloads: 1, error: /could not open Inflowwww/ },
+  { name: "still running leaves the previous app in place", stillRunning: true, downloads: 1, error: /still running/ },
   { name: "successful update", downloads: 1 },
   { name: "hosted mode mounts a private copy of the Downloads image", localImage: true, downloads: 0 },
   { name: "truncated script", truncated: true, downloads: 0, error: /syntax error/ },
@@ -112,9 +114,11 @@ for (const scenario of updaterCases) {
       defaults: 'cat "${2%/Contents/Info}/version"',
       shasum: 'cat >/dev/null; echo "$HASH  -"',
       ditto: 'echo ditto >> "$LOG"; cp -R "$1" "$2"',
+      pgrep: '[ "$STILL_RUNNING" = 1 ]',
+      sleep: 'exit 0',
       osascript: 'echo quit >> "$LOG"',
       xattr: 'echo "xattr $*" >> "$LOG"; if [ "$QUARANTINE_FAILURE" = 1 ]; then [ "$1" = -p ]; else [ "$1" = -dr ]; fi',
-      open: 'echo open >> "$LOG"',
+      open: 'echo open >> "$LOG"; [ "$OPEN_FAILURE" = 0 ]',
     };
     for (const [name, body] of Object.entries(stubs)) {
       fs.writeFileSync(path.join(bin, name), `#!/bin/bash\n${body}\n`, { mode: 0o755 });
@@ -129,6 +133,8 @@ for (const scenario of updaterCases) {
       env: {
         PATH: `${bin}:/usr/bin:/bin`, HOME: home, APPS_DIR: apps, TMPDIR: temp, LOG: log,
         OFFLINE: scenario.offline ? "1" : "0", HASH: (scenario.badHash ? "b" : "a").repeat(64),
+        STILL_RUNNING: scenario.stillRunning ? "1" : "0",
+        OPEN_FAILURE: scenario.openFailure ? "1" : "0",
         QUARANTINE_FAILURE: scenario.quarantineFailure ? "1" : "0",
       },
     });
@@ -148,7 +154,10 @@ for (const scenario of updaterCases) {
       assert.ok(events.includes(`xattr -dr com.apple.quarantine ${path.join(apps, ".Inflowwww.")}`));
       assert.doesNotMatch(events, /^(quit|open)$/m);
       assert.match(events, /^hdiutil detach /m);
-    } else if (scenario.error) {
+    } else if (scenario.stillRunning) {
+      assert.match(events, /^quit$/m);
+      assert.doesNotMatch(events, /^open$/m);
+    } else if (scenario.error && !scenario.openFailure) {
       assert.doesNotMatch(events, /hdiutil|quit|ditto|open|xattr/);
     } else {
       assert.match(events, /ditto\nxattr -dr [^\n]+\nxattr -p [^\n]+\nquit\nopen\nhdiutil detach/);
@@ -234,18 +243,25 @@ test("the public /download updaters match download.html: regenerate with `node d
   assert.match(fs.readFileSync(path.join(out, "Open-Inflowwww.command"), "utf8"), new RegExp(`^VERSION="${SITE.version}"$`, "m"));
 });
 
+test("the macOS updater rejects a missing template variable", () => {
+  const template = SCRIPT.replace(/^VERSION=".*"$/m, "");
+  assert.throws(() => renderScript(template, { app: "Example", prefix: "Example" }), /VERSION line not found/);
+});
+
 test("updaters render per brand; a missing template line fails loudly", () => {
-  const names = { windows: "AcmeDesktop-Setup-0.2.10.exe" };
+  const names = { windows: "ExampleDesktop-Setup-0.2.10.exe" };
   const out = renderUpdaters(TEMPLATES, {
-    app: "Acme Desktop", prefix: "AcmeDesktop", linuxPrefix: "Acme Desktop", base: "https://acme.example/download", version: "0.2.10", names,
+    app: "Example Desktop", prefix: "ExampleDesktop", linuxPrefix: "Example Desktop", base: "https://example.test/download", version: "0.2.10", names,
     sha: { windows: "c".repeat(64), linuxArm: "d".repeat(64) },
   });
-  assert.deepEqual(Object.keys(out), ["Update-AcmeDesktop.ps1", "Update-AcmeDesktop.sh"]);
-  assert.match(out["Update-AcmeDesktop.ps1"], /^\$App = 'Acme Desktop'$/m);
-  assert.match(out["Update-AcmeDesktop.ps1"], /^\$Drive = ''$/m);
-  assert.match(out["Update-AcmeDesktop.sh"], /^PREFIX="Acme Desktop"$/m);
-  assert.match(out["Update-AcmeDesktop.sh"], /^SHA_ARM64="d{64}"$/m);
-  assert.ok(!Object.values(out).join("").includes("Inflowwww"));
+  assert.deepEqual(Object.keys(out), ["win32", "linux"]);
+  assert.equal(out.win32.name, "Update-ExampleDesktop.ps1");
+  assert.equal(out.linux.name, "Update-ExampleDesktop.sh");
+  assert.match(out.win32.body, /^\$App = 'Example Desktop'$/m);
+  assert.match(out.win32.body, /^\$Drive = ''$/m);
+  assert.match(out.linux.body, /^PREFIX="Example Desktop"$/m);
+  assert.match(out.linux.body, /^SHA_ARM64="d{64}"$/m);
+  assert.ok(!Object.values(out).map(({ body }) => body).join("").includes("Inflowwww"));
   assert.match(setVars("$App = 'x'\n", { App: "it's" }, true), /^\$App = 'it''s'$/m);
   assert.throws(() => setVars("APP=x\n", { APP: "y" }, false), /APP line not found/);
   assert.deepEqual(Object.keys(renderUpdaters(TEMPLATES, { app: "A", prefix: "A", linuxPrefix: "A", version: "1.0.0", names, drive: {}, sha: {} })), []);
@@ -253,6 +269,7 @@ test("updaters render per brand; a missing template line fails loudly", () => {
 
 const linuxCases = [
   { name: "replaces the AppImage in place and opens it", downloads: 1 },
+  { name: "reports a failed launch", launchFailure: true, downloads: 1, error: /could not open Inflowwww/ },
   { name: "already up to date: only reopens", current: true, downloads: 0 },
   { name: "download fails: old AppImage kept", offline: true, downloads: 2, error: /download failed/ },
   { name: "not an AppImage: old kept", notElf: true, downloads: 1, error: /not an AppImage/ },
@@ -274,18 +291,19 @@ for (const scenario of linuxCases) {
       uname: 'if [ "$1" = "-s" ]; then echo Linux; else echo x86_64; fi',
       curl: 'echo "curl $*" >> "$LOG"; [ "$OFFLINE" = 0 ] || exit 1; if [ "$NOT_ELF" = 1 ]; then echo "<html>" > "$4"; else printf "\\177ELFnew" > "$4"; fi',
       sha256sum: 'if [ "$(cat)" = old ] && [ "$CURRENT" = 0 ]; then echo "0  -"; else echo "$HASH  -"; fi',
-      setsid: 'echo "open $*" >> "$LOG"',
+      setsid: 'echo "open $*" >> "$LOG"; [ "$LAUNCH_FAILURE" = 0 ] || exit 1; exec /bin/sleep 3',
     };
     for (const [name, body] of Object.entries(stubs)) fs.writeFileSync(path.join(bin, name), `#!/bin/bash\n${body}\n`, { mode: 0o755 });
     const script = renderUpdaters(TEMPLATES, {
       app: "Inflowwww", prefix: "Inflowwww", linuxPrefix: "Inflowwww", base: "https://example.test/download", version: "0.2.10",
       names: { windows: "x.exe" }, drive: { linux: "driveid" }, sha: { linux: "a".repeat(64) },
-    })["Update-Inflowwww.sh"];
+    }).linux.body;
     const result = spawnSync("/bin/bash", [], {
       input: script, encoding: "utf8",
       env: {
         PATH: `${bin}:/usr/bin:/bin`, HOME: root, TARGET: target, LOG: log,
         OFFLINE: scenario.offline ? "1" : "0", NOT_ELF: scenario.notElf ? "1" : "0", CURRENT: scenario.current ? "1" : "0",
+        LAUNCH_FAILURE: scenario.launchFailure ? "1" : "0",
         HASH: (scenario.badHash ? "b" : "a").repeat(64),
       },
     });
@@ -301,10 +319,11 @@ for (const scenario of linuxCases) {
     assert.equal((events.match(/^curl /gm) || []).length, scenario.downloads);
     if (scenario.downloads) assert.match(events, /^curl .*https:\/\/example\.test\/download\/Inflowwww-0\.2\.10-x86_64\.AppImage$/m);
     assert.deepEqual(fs.readdirSync(apps), [path.basename(target)]);
-    const replaced = !scenario.error && !scenario.current;
+    const launched = !scenario.error || scenario.launchFailure === true;
+    const replaced = launched && !scenario.current;
     assert.equal(fs.readFileSync(target, "latin1"), replaced ? "\x7fELFnew" : "old");
     assert.ok(fs.statSync(target).mode & 0o100);
-    assert.equal(opened(), !scenario.error);
+    assert.equal(opened(), launched);
     if (!scenario.error) assert.match(events, new RegExp(`^open ${target}$`, "m"));
   });
 }

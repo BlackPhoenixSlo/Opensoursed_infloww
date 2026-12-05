@@ -32,7 +32,7 @@ class _Row:
     tease1: str
     tease2: str
     tease3: str
-    total_spend_cents: int
+    total_spend_cents: int | None
     message_count: int
     last_updated: str
     note_on_of: str
@@ -72,25 +72,26 @@ async def _load_fans(account_id: str, fan_ids: list[int]) -> dict[int, Fan]:
 
 
 # Cleared AND pending count (pending ~7 days, as on every earnings read); chargebacks/refunds out; fan_id NULL rows (sub rebills) dropped.
-async def _load_spend(account_id: str) -> dict[int, int]:
+async def _load_spend(account_id: str) -> dict[int, int | None]:
     async with get_session() as s:
         rows = (await s.execute(
             select(
                 Transaction.fan_id,
                 func.sum(Transaction.amount_cents),
+                func.count(Transaction.currency.distinct()),
             )
             .where(Transaction.account_id == account_id)
             .where(Transaction.status.in_(TRACKED_STATUSES))
             .where(Transaction.fan_id.is_not(None))
             .group_by(Transaction.fan_id)
         )).all()
-    return {int(fid): int(total or 0) for fid, total in rows}
+    return {int(fid): int(total or 0) if n == 1 else None for fid, total, n in rows}
 
 
 def _build_rows(
     profiles: list[FanProfile],
     fans: dict[int, Fan],
-    spend: dict[int, int],
+    spend: dict[int, int | None],
 ) -> list[_Row]:
     out: list[_Row] = []
     for p in profiles:
@@ -126,7 +127,7 @@ def _build_rows(
             bullet_points=bullets,
             q1=_s(p.q1), q2=_s(p.q2), q3=_s(p.q3),
             tease1=_s(p.tease1), tease2=_s(p.tease2), tease3=_s(p.tease3),
-            total_spend_cents=int(spend.get(fid, 0)),
+            total_spend_cents=spend.get(fid, 0),
             message_count=int(p.message_count_at_gen or 0),
             last_updated=last_updated,
             note_on_of=note_on_of,
@@ -148,7 +149,7 @@ async def build_fan_data(account_id: str, limit: int = _DEFAULT_LIMIT) -> list[d
             "bullet_points": r.bullet_points,
             "q1": r.q1, "q2": r.q2, "q3": r.q3,
             "tease1": r.tease1, "tease2": r.tease2, "tease3": r.tease3,
-            "total_spend": round(r.total_spend_cents / 100.0, 2),
+            "total_spend": None if r.total_spend_cents is None else round(r.total_spend_cents / 100.0, 2),
             "message_count": r.message_count,
             "last_updated": r.last_updated, "note_on_of": r.note_on_of,
             "language": (fan.language if fan is not None else None),

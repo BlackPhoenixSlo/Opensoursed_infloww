@@ -4,6 +4,7 @@ import type {
   CoverageResp, IngestHealthResp, IngestTier, SalesNeedingAttributionResp, UnattributedRecentResp,
 } from "@/hooks/useStats";
 import type { Gran } from "@/components/stats/chart";
+import { otherSubtotalList, subtotalsOf } from "@/lib/format";
 import type { LiveRev, ProxyHealth, ProxyMeta } from "@/lib/relayTypes";
 
 function pyRound1(x: number): number {
@@ -109,38 +110,41 @@ const CHAT_COUNTS = ["direct_messages_sent", "direct_ppvs_sent", "ppvs_unlocked"
   "sales_cents", "ppv_sales_cents", "tip_sales_cents", "direct_message_sales_cents", "mass_message_sales_cents",
   "priority_mass_message_sales_cents", "fans_who_spent", "replies"] as const;
 
-type RawChatRow = ChattingStatsRow & { chat_tip_cents?: number; reply_seconds?: number };
+type RawChatRow = ChattingStatsRow & { chat_tip_cents?: number; reply_seconds?: number; usd_fans_chatted?: number };
 
 const pct = (num: number, den: number) => (den ? pyRound2(num * 100 / den) : null);
 
 export function mergeChattingStats(parts: ChattingStatsResp[]): ChattingStatsResp {
-  const byEmployee = new Map<number, RawChatRow & { chat_tip_cents: number; reply_seconds: number }>();
+  const byEmployee = new Map<number, RawChatRow & { chat_tip_cents: number; reply_seconds: number; usd_fans_chatted: number }>();
   for (const r of parts.flatMap((p) => p.employees ?? []) as RawChatRow[]) {
     const was = byEmployee.get(r.employee_id);
     if (!was) {
       byEmployee.set(r.employee_id, { ...r, per_account: [...r.per_account], chat_tip_cents: r.chat_tip_cents ?? 0,
-        reply_seconds: r.reply_seconds ?? 0 });
+        reply_seconds: r.reply_seconds ?? 0, usd_fans_chatted: r.usd_fans_chatted ?? r.fans_chatted });
       continue;
     }
     was.display_name ??= r.display_name;
+    Object.assign(was, subtotalsOf([was, r]));
     for (const k of CHAT_COUNTS) was[k] += r[k];
     was.chat_tip_cents += r.chat_tip_cents ?? 0;
     was.reply_seconds += r.reply_seconds ?? 0;
+    was.usd_fans_chatted += r.usd_fans_chatted ?? r.fans_chatted;
     was.per_account.push(...r.per_account);
     if (r.clocked_minutes != null) was.clocked_minutes = Math.max(was.clocked_minutes ?? 0, r.clocked_minutes);
   }
-  const employees = [...byEmployee.values()].map(({ chat_tip_cents: tips, reply_seconds: seconds, ...row }) => {
+  const employees = [...byEmployee.values()].map(({ chat_tip_cents: tips, reply_seconds: seconds, usd_fans_chatted, ...row }) => {
     const spent = row.direct_message_sales_cents + tips;
     const minutes = row.clocked_minutes;
+    const mixed = otherSubtotalList(row.subtotals).length > 0;
     const hourly = (n: number) => (minutes ? pyRound2(n * 60 / minutes) : null);
     return {
       ...row,
       golden_ratio: pct(row.direct_ppvs_sent, row.direct_messages_sent),
       unlock_rate: pct(row.ppvs_unlocked, row.direct_ppvs_sent),
-      fan_cvr: pct(row.fans_who_spent, row.fans_chatted),
+      fan_cvr: pct(row.fans_who_spent, usd_fans_chatted),
       avg_spend_per_fan_cents: row.fans_who_spent ? floorDiv(spent, row.fans_who_spent) : null,
       avg_reply_seconds: row.replies ? pyRoundInt(seconds / row.replies) : null,
-      sales_per_clocked_hour_cents: minutes ? floorDiv(spent * 60, minutes) : null,
+      sales_per_clocked_hour_cents: minutes && !mixed ? floorDiv(spent * 60, minutes) : null,
       messages_per_clocked_hour: hourly(row.direct_messages_sent),
       fans_chatted_per_clocked_hour: hourly(row.fans_chatted),
     };
@@ -149,6 +153,7 @@ export function mergeChattingStats(parts: ChattingStatsResp[]): ChattingStatsRes
     employees,
     attribution_fallback: firstOf(parts.map((p) => p.attribution_fallback)),
     chatter_ids: firstOf(parts.map((p) => p.chatter_ids)),
+    ...subtotalsOf(parts),
   };
 }
 
@@ -202,5 +207,6 @@ export function mergeChattingSeries(parts: ChattingSeriesResp[], bucket: Gran): 
     series: keys.map((k) => points.get(k)!),
     by_employee,
     attribution_fallback: firstOf(parts.map((p) => p.attribution_fallback)),
+    ...subtotalsOf(parts),
   };
 }

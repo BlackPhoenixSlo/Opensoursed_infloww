@@ -79,6 +79,7 @@ export function useSaveLifecycleMessageConfig(accountId: string | null, kind: Li
 interface BuyersResponse {
   window_days: number;
   buyers: LifecycleBuyer[];
+  currency?: string | null;
 }
 
 export function useLifecycleMessageBuyers(accountId: string | null, kind: LifecycleKind) {

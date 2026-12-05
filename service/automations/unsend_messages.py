@@ -471,6 +471,8 @@ async def run(account_id: str, payload: dict, *, run_id: int) -> dict:
     refused = {}
     for kind, capabilities in (
         ("mass", ("unsend_mass_message", "mass_message_history")),
+        ("chat", ("unsend_message",)),
+        ("post", ("delete_post",)),
         ("story", ("delete_story",)),
         ("hide_upload", ("vault_media_lookup_hash", "hide_vault_media")),
     ):
@@ -490,7 +492,7 @@ async def run(account_id: str, payload: dict, *, run_id: int) -> dict:
             skipped.update(status="skipped", reason=next(iter(refused.values())))
 
     if plan is not None:
-        if plan.per_chat:
+        if plan.per_chat and "chat" in allowed:
             targets += await _sweep_targets(account_id, plan)
         if wants_mass:
             if not payload.get("dry_run"):

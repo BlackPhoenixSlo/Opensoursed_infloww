@@ -34,6 +34,19 @@ VERDICTS = {
                                        "exclude_lists": "same", "filters": "same", "media": "same",
                                        "funnel": "same", "extras": "same", "autofence": "same",
                                        "unsend": "same"}},
+    "privacy": {"send_mass_message": {"broadcast": "gated:platform_lacks:send_mass_message",
+                                      "ungranted": "gated:platform_lacks:send_mass_message",
+                                      "incomplete": "gated:platform_lacks:send_mass_message",
+                                      "guarded": "gated:platform_lacks:send_mass_message",
+                                      "cells": "gated:platform_lacks:send_mass_message",
+                                      "recipients": "gated:platform_lacks:send_mass_message",
+                                      "exclude_lists": "gated:platform_lacks:send_mass_message",
+                                      "filters": "gated:platform_lacks:send_mass_message",
+                                      "media": "gated:platform_lacks:send_mass_message",
+                                      "funnel": "gated:platform_lacks:send_mass_message",
+                                      "extras": "gated:platform_lacks:send_mass_message",
+                                      "autofence": "gated:platform_lacks:send_mass_message",
+                                      "unsend": "gated:platform_lacks:send_mass_message"}},
 }
 
 _UNEXCLUDED = {"exclude_replied_hours": 0, "exclude_inbound_hours": 0}

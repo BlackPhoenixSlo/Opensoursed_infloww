@@ -12,6 +12,8 @@ import { relayGet, relayPost, translationReadyClient } from "./composerTestHarne
 import { resetTranslationsForTests } from "@/hooks/useTranslations";
 import { baseProps, bubbleBox, msg, timeRow, type SeedMsg } from "./messageListTestHarness";
 import { dateDividerLabel, MessageList, messageRuns, newestReadPointer } from "@/components/chat/MessageList";
+import { releaseTagTitle } from "@/components/chat/MessageBubble";
+import { copyPlatformName, type Platform } from "@/lib/platform";
 import { withdrawnLines } from "@/lib/withdrawnLines";
 import { Composer } from "@/components/chat/Composer";
 import { quoteFromMessage, type QuotedReply } from "@/components/chat/ReplyStrip";
@@ -397,6 +399,13 @@ describe("MessageList release-form tags", () => {
       />,
     );
     expect(container.querySelector("[title^='Tagged on OnlyFans']")).toBeNull();
+  });
+
+  it.each<[Platform, string]>([
+    ["onlyfans", "Tagged on OnlyFans — Ava Rae (release form)"],
+    ["privacy", "Tagged on privacy.com.br — Ava Rae (release form)"],
+  ])("the tag's title names the Creator's platform: %s", (p, want) => {
+    expect(releaseTagTitle(copyPlatformName(p), "Ava Rae")).toBe(want);
   });
 });
 
@@ -968,6 +977,13 @@ describe("MessageList Date dividers, run avatars and the Jump chip", () => {
       expect(chip.className).toContain(c);
     }
     expect(chip.getAttribute("title")).toBeNull();
+  });
+
+  it("a settled thread that fits its pane drops '↓ Jumping to latest…' without waiting out the backstop", async () => {
+    const { queryByText } = renderWithProviders(
+      <MessageList {...baseProps} hasOlder={false} headSettled ownerUserId={555} messages={[msg({ id: 120, text: "hi" })]} />,
+    );
+    await waitFor(() => expect(queryByText("↓ Jumping to latest…")).toBeNull(), { timeout: 500 });
   });
 });
 

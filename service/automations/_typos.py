@@ -17,6 +17,7 @@ _TYPO_FIX_P_UGLY = 0.55
 _TYPO_FIX_MIN_WORD_LEN = 6
 _SENT_RE = re.compile(r"[.!?]+")
 _VOWELS = "aeiouAEIOU"
+_VOWELS_PT = _VOWELS + "áàâãéêíóôõúüÁÀÂÃÉÊÍÓÔÕÚÜ"
 
 
 def _typo_eligible(word: str, protect: set[str]) -> bool:
@@ -48,7 +49,8 @@ def _mutate_word(word: str, rng) -> str | None:
     return out
 
 
-def _slip_is_ugly(orig: str, slipped: str) -> bool:
+def _slip_is_ugly(orig: str, slipped: str, lang: str = "en") -> bool:
+    vowels = _VOWELS_PT if lang == "pt" else _VOWELS
     o, s = orig.lower(), slipped.lower()
     if o[:2] != s[:2]:
         return True
@@ -56,7 +58,7 @@ def _slip_is_ugly(orig: str, slipped: str) -> bool:
     def _max_cons_run(w: str) -> int:
         run = best = 0
         for ch in w:
-            run = run + 1 if (ch.isalpha() and ch not in _VOWELS) else 0
+            run = run + 1 if (ch.isalpha() and ch not in vowels) else 0
             best = max(best, run)
         return best
 
@@ -72,7 +74,7 @@ _TYPO_FIX_FORMS = (
 )
 
 
-def _correction_bubble(word: str, rng) -> str:
+def _correction_bubble(word: str, rng, lang: str = "en") -> str:
     w = word.lower()
     total = sum(wt for _, wt in _TYPO_FIX_FORMS)
     pick = rng.random() * total
@@ -83,6 +85,9 @@ def _correction_bubble(word: str, rng) -> str:
         if pick < acc:
             form = name
             break
+    if lang == "pt":
+        return {"star_pre": f"*{w}", "star_post": f"{w}*", "star_lol": f"*{w} kkk",
+                "omg_star": f"aff *{w}", "retype": w}[form]
     return {"star_pre": f"*{w}", "star_post": f"{w}*", "star_lol": f"*{w} lol",
             "omg_star": f"omg *{w}", "retype": w}[form]
 
@@ -90,7 +95,7 @@ def _correction_bubble(word: str, rng) -> str:
 def _humanize_typos_impl(parts: list[str], rng, *, protect=(),
                          max_bubbles: int = STYLE_MAX_BUBBLES,
                          allow_correction: bool = True,
-                         reply_rate: float | None = None) -> tuple[list[str], bool]:
+                         reply_rate: float | None = None, lang: str = "en") -> tuple[list[str], bool]:
     parts = [p for p in parts if p and p.strip()]
     if not parts:
         return parts, False
@@ -124,12 +129,12 @@ def _humanize_typos_impl(parts: list[str], rng, *, protect=(),
     out = list(parts)
     out[bi] = out[bi][:start] + slipped + out[bi][end:]
 
-    fix_p = _TYPO_FIX_P_UGLY if _slip_is_ugly(word, slipped) else _TYPO_FIX_P_BASE
+    fix_p = _TYPO_FIX_P_UGLY if _slip_is_ugly(word, slipped, lang) else _TYPO_FIX_P_BASE
     emitted = False
     # rng draw stays first so seeded callers keep their draw order; the guards only suppress the emit.
     if (allow_correction and len(out) < max_bubbles and rng.random() < fix_p
             and len(word) >= _TYPO_FIX_MIN_WORD_LEN):
-        out.append(_correction_bubble(word, rng))
+        out.append(_correction_bubble(word, rng, lang))
         emitted = True
     return out, emitted
 
@@ -158,10 +163,10 @@ def _typo_correction_allowed(state: dict, now: datetime) -> bool:
 
 
 def _throttled(state: dict, parts, rng, now: datetime, *, protect, max_bubbles,
-               reply_rate: float | None = None) -> tuple[list[str], dict]:
+               reply_rate: float | None = None, lang: str = "en") -> tuple[list[str], dict]:
     out, emitted = _humanize_typos_impl(
         parts, rng, protect=protect, max_bubbles=max_bubbles,
-        allow_correction=_typo_correction_allowed(state, now), reply_rate=reply_rate)
+        allow_correction=_typo_correction_allowed(state, now), reply_rate=reply_rate, lang=lang)
     return out[:max_bubbles], ({"at": now.isoformat(), "since": 0} if emitted else
                                {"at": state.get("at"),
                                 "since": int(state.get("since", 0) or 0) + 1})
@@ -170,12 +175,12 @@ def _throttled(state: dict, parts, rng, now: datetime, *, protect, max_bubbles,
 async def apply_typo_throttle(account_id, fan_id, parts, rng, *, protect=(),
                               max_bubbles: int = STYLE_MAX_BUBBLES,
                               state: dict | None = None,
-                              reply_rate: float | None = None) -> list[str]:
+                              reply_rate: float | None = None, lang: str = "en") -> list[str]:
     # The fan lease gives one sender per fan per tick, so this read-modify-write needs no lock.
     now = datetime.utcnow()
     if state is not None:
         out, nxt = _throttled(state, parts, rng, now, protect=protect, max_bubbles=max_bubbles,
-                              reply_rate=reply_rate)
+                              reply_rate=reply_rate, lang=lang)
         state.clear()
         state.update(nxt)
         return out
@@ -183,7 +188,7 @@ async def apply_typo_throttle(account_id, fan_id, parts, rng, *, protect=(),
         fan = await s.get(Fan, (str(account_id), int(fan_id)))
         cur = fan_state(fan, _TYPO_FIX_STATE_KEY)
         out, nxt = _throttled(cur, parts, rng, now, protect=protect, max_bubbles=max_bubbles,
-                              reply_rate=reply_rate)
+                              reply_rate=reply_rate, lang=lang)
         if fan is not None:
             put_fan_state(fan, _TYPO_FIX_STATE_KEY, nxt)
             await s.commit()

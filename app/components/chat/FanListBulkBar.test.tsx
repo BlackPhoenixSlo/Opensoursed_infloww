@@ -25,9 +25,12 @@ vi.mock("@/hooks/useChatFolders", () => ({
   }),
 }));
 
+vi.mock("@/hooks/useAccounts", () => ({ useAccounts: () => ({ data: { accounts: [{ id: "100000001", platform: "onlyfans" }] } }) }));
+
 import type { OFChatItem } from "@/lib/relay";
 import { renderWithProviders } from "@/test-utils";
-import { FanListBulkBar } from "./FanListBulkBar";
+import type { AccountPlatform } from "@/lib/platform";
+import { bulkDeleteAsk, FanListBulkBar } from "./FanListBulkBar";
 
 const ACCOUNT_ID = "100000001";
 const chat = (id: number, unread: boolean) => ({
@@ -174,5 +177,18 @@ describe("FanListBulkBar", () => {
     expect(await bar().findByText(/Deleted 1 of 2; 1 failed/)).toBeInTheDocument();
     expect(relayDelete).toHaveBeenCalledTimes(1);
     expect(cb.onPickOnly).toHaveBeenCalledWith([bare]);
+  });
+});
+
+describe("bulk Delete confirm names the picked Creators' platforms", () => {
+  it.each<[string, number, (AccountPlatform | null)[], string]>([
+    ["onlyfans", 2, ["onlyfans", "onlyfans"],
+      "Delete 2 selected conversations? This clears the messages on OnlyFans and cannot be undone."],
+    ["privacy", 1, ["privacy"], "Delete 1 selected conversation? This clears the messages on privacy.com.br and cannot be undone."],
+    ["mixed", 2, ["onlyfans", "privacy"],
+      "Delete 2 selected conversations? This clears the messages on OnlyFans and privacy.com.br and cannot be undone."],
+    ["roster not loaded", 1, [null], "Delete 1 selected conversation? This clears the messages on OnlyFans and cannot be undone."],
+  ])("%s", (_name, count, platforms, want) => {
+    expect(bulkDeleteAsk(count, platforms)).toBe(want);
   });
 });

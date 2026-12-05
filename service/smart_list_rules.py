@@ -258,6 +258,7 @@ _RULE_LACKS = {
     "resubscribed_at": Lack.RETURN_DETECTION,
     "status": Lack.LAPSE_DETECTION,
 }
+_SPEND_FIELDS = _LEDGER_MONEY | {"lifetime_spend", "recent_spend"}
 _CHAT_FIELDS = frozenset({"tag", "last_active_days", "last_message_sent_at"})
 PAID_START = f"{PLATFORM_LACKS_PREFIX}subscribers:paid_start"
 _ANY_LACK_REASONS = {"sub_start": PAID_START}
@@ -291,6 +292,8 @@ def _rule_refusal(lacks: frozenset[Lack], rule: dict) -> str | None:
 
 def rules_refusal(platform: Platform, rules_obj: dict | None) -> str | None:
     for rule in (rules_obj or {}).get("rules") or []:
+        if not platform.usd_ledger and rule.get("field") in _SPEND_FIELDS:
+            return lack_reason(Lack.TIP_LEDGER)
         if reason := _rule_refusal(platform.lacks, rule):
             return reason
     return None

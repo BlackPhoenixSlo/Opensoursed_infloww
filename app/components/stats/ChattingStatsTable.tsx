@@ -9,15 +9,16 @@ import ExportMenu from "@/components/stats/ExportMenu";
 import { employeeExport } from "@/components/stats/employeeExport";
 import { EmptyState, IF_TABLE } from "@/components/ui/infloww";
 import { type ChattingStatsRow, useChattingStats } from "@/hooks/useStats";
-import { fmtCents, fmtInt, fmtPrice, fmtReplyTime, growthOf } from "@/lib/format";
+import { fmtCents, fmtInt, fmtPrice, fmtReplyTime, growthOf, otherSubtotals } from "@/lib/format";
 import { useOptionalUser } from "@/contexts/UserContext";
 import { RelayError } from "@/lib/relay";
 import { calcMinutes, useTimesheet, type TimesheetRow } from "@/lib/shifts";
 import { cn } from "@/lib/utils";
 import { InfoTip } from "@/components/ui/InfoTip";
+import { OtherCurrencies } from "@/components/ui/OtherCurrencies";
 
 type NumKey = Exclude<
-  { [K in keyof ChattingStatsRow]: ChattingStatsRow[K] extends number | null ? K : never }[keyof ChattingStatsRow],
+  { [K in keyof ChattingStatsRow]-?: ChattingStatsRow[K] extends number | null ? K : never }[keyof ChattingStatsRow],
   "employee_id" | "replies"
 >;
 type Key = NumKey | "display_name";
@@ -109,9 +110,10 @@ export function chattingKpis(
   const waiting = chatterOnly && sheet != null && roster == null;
   const scheduled = waiting ? undefined : sheet?.filter((t) => !chatterOnly || (t.employee_id != null && ids.has(t.employee_id)))
     .reduce((s, t) => s + t.scheduled_minutes, 0);
+  const others = otherSubtotals(rows.flatMap((r) => r.subtotals ?? []));
   return [
     { label: "Total sales", tip: "Total sales generated, according to your sales settings",
-      value: fmtCents(sum((r) => r.sales_cents)), wired: true },
+      value: [fmtCents(sum((r) => r.sales_cents)), others].filter(Boolean).join(" · "), wired: true },
     { label: "Unlock rate", tip: "Percentage of direct PPVs sent that were unlocked by fans",
       value: pctOf(sum((r) => r.ppvs_unlocked), sum((r) => r.direct_ppvs_sent)), wired: true },
     { label: "Average response time (based on scheduled hours)",
@@ -253,6 +255,7 @@ export default function ChattingStatsTable({
                   {columns.map((c) => (
                     <td key={c.key} className={cn(IF_TABLE.td, CELL, "text-right tabular-nums")}>
                       {c.fmt(r)}
+                      {c.key === "sales_cents" && <OtherCurrencies subs={r.subtotals} />}
                       <Change cur={r[c.key]} prev={before.get(r.employee_id)?.[c.key]} lowerIsBetter={c.lowerIsBetter} />
                     </td>
                   ))}

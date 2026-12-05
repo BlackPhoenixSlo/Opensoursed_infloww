@@ -9,7 +9,7 @@ from fastapi import HTTPException
 
 import llm_client
 import media_cotag
-from automations._language import norm_lang
+from automations._language import norm_lang, platform_lang
 from automations._model_pick import model_fits
 from automations._persona import MODEL_NOTES_MAX, PERSONA_FACT_FIELDS
 from automations._voice import VOICE_HER, VOICE_HIM, parse_voice
@@ -162,7 +162,7 @@ def _clean(cfg: Any, existing: PutContext) -> dict[str, Any]:
         raise HTTPException(
             422, f"voice {voice_raw!r} is not supported (expected "
                  f"{VOICE_HER!r} or {VOICE_HIM!r})")
-    if language == "en":
+    if language == platform_lang(existing.account_id):
         language = None
 
     tz = clean_text(cfg.get("timezone"), "timezone")

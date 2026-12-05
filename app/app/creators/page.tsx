@@ -7,7 +7,7 @@ import { useSearchParams } from "next/navigation";
 import MirrorFreshnessBanner from "@/components/setup/MirrorFreshnessBanner";
 import AccountsTable from "@/components/setup/AccountsTable";
 import AddCreatorModal, {
-  AddCreatorButton, DESKTOP_ONLY_LINE, type SectionKey,
+  AddCreatorButton, DESKTOP_ONLY_LINE, relinkSection, type SectionKey,
 } from "@/components/setup/AddCreatorModal";
 import { useExtensionProbe } from "@/components/setup/useExtensionProbe";
 import { InflowwPageHeader } from "@/components/ui/infloww";
@@ -68,7 +68,8 @@ function RelinkParam({ open }: { open: (at: SectionKey) => void }) {
     const url = new URL(window.location.href);
     url.searchParams.delete("relink");
     window.history.replaceState(window.history.state, "", url.pathname + url.search + url.hash);
-    if (at === "browserbase") open(at);
+    const section = relinkSection(at);
+    if (section) open(section);
   }, [at, open]);
   return null;
 }

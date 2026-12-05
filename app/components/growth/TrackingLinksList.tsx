@@ -8,7 +8,7 @@ import { Badge, ExtraTag } from "@/components/ui/primitives";
 import { CopyButton } from "@/components/ui/CopyButton";
 import LinkEditDialog, { LinkBatchEditDialog } from "@/components/growth/LinkEditDialog";
 import LinksListFrame, {
-  RowActions, Switch, Unreachable, dateOnly, downloadCsv, readTime, useFrameFilters, useSessionGone,
+  RowActions, Switch, Unreachable, dateOnly, unreachableText, downloadCsv, readTime, useFrameFilters, useSessionGone,
 } from "@/components/growth/LinksListFrame";
 import { createdDay } from "@/components/growth/frameDates";
 import { PARTIAL, TIPS, costPer, count, cvr, money, per, profitCents, roi, share } from "@/components/growth/linkMetrics";
@@ -16,6 +16,8 @@ import { CreateLinkModal } from "@/components/growth/CreateLinkModal";
 import { LinkDetails } from "@/components/growth/TrackingLinkDetails";
 import { useOfTrackingLinks, useOfTrackingEarnings, useDeleteOfTrackingLink, type OfTrackingLink } from "@/hooks/useGrowth";
 import { EXTRA_LABEL } from "@/lib/openinflowwwwExtras";
+import { useAccountPlatform } from "@/hooks/useCan";
+import { copyPlatformName } from "@/lib/platform";
 import { fmtPrice } from "@/lib/format";
 
 type Col = {
@@ -29,7 +31,9 @@ type Col = {
   csv?: (l: OfTrackingLink, tz: string | null) => string;
 };
 
-const PARTIAL_HINT = "Partial: some transactions have no net figure from OnlyFans yet, so net is understated";
+export const partialHint = (platform: string) =>
+  `Partial: some transactions have no net figure from ${platform} yet, so net is understated`;
+export const lastReadText = (platform: string, at: string) => `Last read from ${platform} at ${at}`;
 
 export function useLinks(accountId: string | null, net: boolean) {
   const q = useOfTrackingLinks(accountId);
@@ -66,7 +70,6 @@ const METRIC_COLS: Col[] = [
   {
     title: "Earnings", width: 139, tip: TIPS.earnings, net: true,
     cell: (l) => (l.earnings_cents == null ? null : money(l.earnings_cents) + (l.earnings_partial ? PARTIAL : "")),
-    hint: (l) => (l.earnings_partial ? PARTIAL_HINT : undefined),
     csv: (l) => (l.earnings_cents == null ? "" : (l.earnings_cents / 100).toFixed(2)),
   },
   {
@@ -96,8 +99,9 @@ const METRIC_COLS: Col[] = [
   { title: "Last updated", width: 151 },
 ];
 
-function visibleCols(links: OfTrackingLink[], tz: string | null): Col[] {
-  return METRIC_COLS.filter((c) => c.cell && (c.core || links.some((l) => c.cell!(l, tz) !== null)));
+function visibleCols(links: OfTrackingLink[], tz: string | null, platform = copyPlatformName(null)): Col[] {
+  return METRIC_COLS.filter((c) => c.cell && (c.core || links.some((l) => c.cell!(l, tz) !== null))).map((c) =>
+    c.title === "Earnings" ? { ...c, hint: (l: OfTrackingLink) => (l.earnings_partial ? partialHint(platform) : undefined) } : c);
 }
 
 export function hasNetCols(links: OfTrackingLink[], tz: string | null): boolean {
@@ -130,10 +134,11 @@ export function LinksList({ accountId, onAccountChange, net, onNet, accountsLoad
   const [picked, setPicked] = useState<string[]>([]);
   const [batch, setBatch] = useState(false);
   const sessionGone = useSessionGone(accountId);
+  const platform = copyPlatformName(useAccountPlatform(accountId));
 
   const ofAvailable = q.data?.of_available ?? false;
   const matched = links.filter((l) => (!l.is_deleted || filters.showDeactivated) && filters.keep(l));
-  const cols = visibleCols(links, reportTz);
+  const cols = visibleCols(links, reportTz, platform);
   const rowKey = (l: OfTrackingLink) => String(l.id ?? l.code);
   const pickedRows = matched.filter((l) => l.id != null && picked.includes(rowKey(l)));
 
@@ -166,11 +171,11 @@ export function LinksList({ accountId, onAccountChange, net, onNet, accountsLoad
         update={q.dataUpdatedAt > 0 ? (
           <span className="flex items-center gap-2 text-sm text-fg-dim">
             <Info size={16} aria-hidden className="shrink-0" />
-            <span>Last read from OnlyFans at {readTime(q.dataUpdatedAt, reportTz)}</span>
+            <span>{lastReadText(platform, readTime(q.dataUpdatedAt, reportTz))}</span>
             <ExtraTag />
           </span>
         ) : null}
-        notice={!q.isLoading && !ofAvailable && !sessionGone ? <Unreachable /> : null}
+        notice={!q.isLoading && !ofAvailable && !sessionGone ? <Unreachable text={unreachableText(platform)} /> : null}
         loading={q.isLoading || (!accountId && accountsLoading)}
         columns={cols.map((c) => ({
           title: c.title, width: c.width, tip: c.tip, hint: c.hint, cell: (l: OfTrackingLink) => c.cell?.(l, reportTz) ?? "—",

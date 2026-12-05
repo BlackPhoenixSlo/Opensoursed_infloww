@@ -15,6 +15,8 @@ import VaultMediaToolbar from "@/components/vault/VaultMediaToolbar";
 import { VaultTour, useVaultTour, type VaultTourStep } from "@/components/vault/VaultTour";
 import { EXTRA_LABEL, EXTRAS_OVERFLOW_LABEL } from "@/lib/openinflowwwwExtras";
 import { Skeleton } from "@/components/ui/Skeleton";
+import { useAccountPlatform } from "@/hooks/useCan";
+import { copyPlatformName } from "@/lib/platform";
 
 const LEARN_HREF = "https://help.infloww.com/en/articles/9346888-vault-pro";
 
@@ -48,11 +50,16 @@ const UPLOAD_TOUR: VaultTourStep[] = [
   },
 ];
 
+export const sessionDroppedText = (name: string, platform: string) =>
+  `${name}'s ${platform} session has dropped — nothing on this page can load until it is re-captured. ` +
+  "Pick another model on the left to keep working.";
+
 function VaultHeader({ onAddMedia, onExtras }: {
   onAddMedia: () => void;
   onExtras?: () => void;
 }) {
   const { accountId, account, sessionLost, ready } = useVaultAccount();
+  const platform = copyPlatformName(useAccountPlatform(accountId));
   const noCreator = ready ? NO_CREATOR : LOADING_CREATORS;
   return (
     <div className="shrink-0">
@@ -92,9 +99,7 @@ function VaultHeader({ onAddMedia, onExtras }: {
       {sessionLost && (
         /* Don't re-adopt another account: it would remount the page and lose staged imports and selection. */
         <p className="border-b border-border px-3 py-2 text-xs text-warn sm:px-6" title={EXTRA_LABEL}>
-          {account?.nickname || account?.id || "This model"}&apos;s OnlyFans
-          session has dropped — nothing on this page can load until it is
-          re-captured. Pick another model on the left to keep working.
+          {sessionDroppedText(account?.nickname || account?.id || "This model", platform)}
         </p>
       )}
     </div>

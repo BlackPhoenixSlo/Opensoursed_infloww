@@ -19,7 +19,7 @@ const server = http.createServer((req, res) => {
 let stage = "starting the app";
 const timeout = setTimeout(() => {
   console.error(`Timed out while ${stage}`);
-  app.exit(1);
+  process.exit(1);
 }, 20000);
 
 async function verify() {
@@ -39,6 +39,21 @@ async function verify() {
     await once(child.webContents, "did-finish-load");
   }
 
+  stage = "vetoing the non-macOS close path";
+  await main.webContents.executeJavaScript("void (window.onbeforeunload = () => false)", true);
+  const vetoed = once(main.webContents, "will-prevent-unload");
+  const platform = Object.getOwnPropertyDescriptor(process, "platform");
+  Object.defineProperty(process, "platform", { ...platform, value: "linux" });
+  try {
+    main.close();
+  } finally {
+    Object.defineProperty(process, "platform", platform);
+  }
+  await vetoed;
+  await main.webContents.executeJavaScript("window.onbeforeunload = null");
+  assert.equal(main.isDestroyed(), false);
+  assert.equal(child.isDestroyed(), false, "A vetoed close must leave Messages Pro open");
+
   stage = "closing main";
   const mainHidden = once(main, "hide");
   const childClosed = once(child, "closed");
@@ -55,13 +70,12 @@ async function verify() {
   assert.equal(draft, "Unsent draft", "Messages Pro must keep its draft after main hides");
   if (screenshot) writeFileSync(screenshot, (await child.webContents.capturePage()).toPNG());
 
-  app.once("will-quit", async (event) => {
-    event.preventDefault();
-    await childClosed;
+  app.once("will-quit", () => {
+    assert.equal(child.isDestroyed(), true);
     assert.equal(main.isDestroyed(), true);
     console.log("Main hid, Messages Pro kept its draft, and quit closed both windows");
     clearTimeout(timeout);
-    app.exit(0);
+    process.exit(0);
   });
   stage = "quitting";
   app.quit();
@@ -69,5 +83,5 @@ async function verify() {
 
 verify().catch((error) => {
   console.error(error);
-  app.exit(1);
+  process.exit(1);
 });

@@ -1,6 +1,9 @@
 import { describe, expect, it } from "vitest";
 
-import { dollarsToCents, fmtAgo, fmtCents, fmtDuration, fmtPrice, parseUtc, rosterUnreadText } from "./format";
+import {
+  currencyOf, currencySign, dollarsToCents, fmtAgo, fmtSpend, fmtCents, fmtDuration, fmtMoney, fmtPrice, mergeSubtotals, money, otherSubtotals, parseUtc,
+  plainAmount, rosterUnreadText,
+} from "./format";
 
 describe("fmtDuration", () => {
   it("renders m:ss", () => {
@@ -122,5 +125,95 @@ describe("rosterUnreadText", () => {
     [250, "99+"],
   ])("%i → %s (exact, never \"N+\"; \"99+\" past 99)", (n, want) => {
     expect(rosterUnreadText(n)).toBe(want);
+  });
+});
+
+describe("fmtMoney", () => {
+  it.each([
+    [123456, "USD", "$1,234.56"],
+    [261, "EUR", "€2.61"],
+    [-80, "EUR", "-€0.80"],
+    [1050, "BRL", "R$10.50"],
+    [1234, "CLP", "CLP 1,234"],
+    [0, "CLP", "CLP 0"],
+    [500, "XYZ", "XYZ 5.00"],
+    [1234, "JPY", "¥1,234"],
+    [12345, "KWD", "KWD 12.345"],
+    [null, "EUR", "—"],
+  ] as const)("%s %s → %s", (cents, currency, want) => {
+    expect(fmtMoney(cents, currency).replace(/\u00a0/g, " ")).toBe(want);
+  });
+
+  it("never prints a bare $ for a non-USD code", () => {
+    for (const code of ["EUR", "BRL", "CLP", "XYZ"]) expect(fmtMoney(100, code)).not.toMatch(/(^|[^A-Z])\$/);
+  });
+
+  it("plainAmount takes the currency's own minor digits, an unlisted 2-digit code included", () => {
+    expect([plainAmount(12345, "USD"), plainAmount(500, "XYZ"), plainAmount(1234, "CLP"), plainAmount(12345, "KWD")])
+      .toEqual(["123.45", "5.00", "1234", "12.345"]);
+  });
+
+  it("money: USD through the legacy formatter, any other code through fmtMoney, no code is unknown", () => {
+    expect(money(123456, "USD")).toBe(fmtPrice(123456));
+    expect(money(123456, "USD", fmtCents)).toBe("$1,235");
+    expect(money(261, "EUR")).toBe("€2.61");
+    expect(money(261, null)).toBe("—");
+  });
+
+  it("leaves fmtCents the USD path", () => {
+    expect(fmtCents(123456)).toBe("$1,235");
+  });
+});
+
+describe("subtotals", () => {
+  it("merges per currency, never across, USD first", () => {
+    expect(mergeSubtotals([
+      [{ currency: "USD", cents: 100 }, { currency: "EUR", cents: 261 }],
+      undefined,
+      [{ currency: "BRL", cents: 50 }, { currency: "EUR", cents: 80 }, { currency: "USD", cents: 5 }],
+    ])).toEqual([{ currency: "USD", cents: 105 }, { currency: "BRL", cents: 50 }, { currency: "EUR", cents: 341 }]);
+  });
+
+  it("otherSubtotals lists the non-USD, non-zero ones in their own currency", () => {
+    expect(otherSubtotals([{ currency: "USD", cents: 100 }, { currency: "EUR", cents: 261 },
+      { currency: "CLP", cents: 0 }, { currency: "CLP", cents: 1234 }]).replace(/\u00a0/g, " ")).toBe("CLP 1,234 · €2.61");
+    expect(otherSubtotals([{ currency: "USD", cents: 100 }])).toBe("");
+    expect(otherSubtotals(undefined)).toBe("");
+  });
+});
+
+describe("currencyOf: one currency only when every part with money agrees", () => {
+  const usd = (cents: number) => ({ currency: "USD", cents });
+  const eur = (cents: number) => ({ currency: "EUR", cents });
+  it.each([
+    ["no part names a currency", [{ rows: [] }], {}],
+    ["all EUR", [{ currency: "EUR" }, { currency: "EUR" }], { currency: "EUR" }],
+    ["USD and EUR rows disagree", [{ currency: "USD", rows: [1] }, { currency: "EUR", rows: [1] }], { currency: null }],
+    ["a part without money doesn't vote", [{ currency: "USD", rows: [], subtotals: [usd(0)] }, { currency: "EUR", rows: [1] }],
+      { currency: "EUR" }],
+    ["subtotals count as money", [{ currency: "USD", subtotals: [usd(5)] }, { currency: "EUR", subtotals: [eur(9)] }], { currency: null }],
+    ["no part holds money: every part votes", [{ currency: "USD", rows: [] }, { currency: "EUR", rows: [] }], { currency: null }],
+    ["a mixed Creator (null) is not a vote", [{ currency: "EUR" }, { currency: null }], { currency: "EUR" }],
+    ["a part without currency is USD", [{ currency: "EUR" }, {}], { currency: null }],
+  ])("%s", (_name, parts, want) => {
+    expect(currencyOf(parts)).toEqual(want);
+  });
+});
+
+describe("currencySign", () => {
+  it.each([["USD", "$"], ["EUR", "€"], ["BRL", "R$"]])("%s -> %s", (cur, out) => {
+    expect(currencySign(cur)).toBe(out);
+  });
+});
+
+describe("fmtSpend", () => {
+  it.each([
+    [2400, undefined, "$24"],
+    [2400, "EUR", "€24"],
+    [1_234_500, "USD", "$12.3k"],
+    [1_234_500, "BRL", "R$12.3k"],
+    [2400, "JPY", "¥2,400"],
+  ])("%i %s -> %s", (cents, cur, out) => {
+    expect(fmtSpend(cents, cur)).toBe(out);
   });
 });

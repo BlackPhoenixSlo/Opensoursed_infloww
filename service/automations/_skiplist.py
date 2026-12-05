@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from datetime import datetime
 
+import platforms
 from db.engine import get_session
 from db.models import Fan, Message, SkipList
 from sqlalchemy import func, or_, select
@@ -52,6 +53,8 @@ _PROMO_MARKERS = ("m-editor-", "onlyfans.com", "<strong>", "<em>")
 
 # Conservative on purpose: missing a chatty creator-bot costs cents; ignoring a real fan costs the fan.
 async def load_promo_spam_ids(account_id) -> set[int]:
+    if not platforms.usd_ledger(str(account_id)):
+        return set()
     async with get_session() as s:
         rows = (await s.execute(
             select(Fan.fan_id)

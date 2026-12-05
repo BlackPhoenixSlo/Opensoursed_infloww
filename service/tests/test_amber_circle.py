@@ -487,6 +487,74 @@ async def case_dm_then_read_elsewhere_moves_amber():
         assert _slot()["amber"] == 1, ("F marked unread elsewhere: red again", _slot())
 
 
+async def case_dm_during_read_elsewhere_stays_red():
+    loop = asyncio.get_running_loop()
+
+    class Wire(_Wire):
+        def _answer(self, method, url):
+            asyncio.run_coroutine_threadsafe(_deliver(_dm(F, 99904), clock), loop).result(10)
+            return super()._answer(method, url)
+
+    with _world(Wire()) as (clock, _):
+        await _land_window([_row(F, unread=1), _row(M)])
+        clock.t += 5000
+        await badge_reads._read(A, "poll")
+        assert _slot()["amber"] == 1, _slot()
+        assert _held_window()["list"][0]["hasUnread"] is True
+
+
+async def case_off_window_flips_preserve_dm_ordering():
+    wire = _Wire()
+    with _world(wire) as (clock, _):
+        await _land_window([_row(M)])
+        await badge_reads._read(A, "poll")
+        dm = _dm(F, 99905)
+        dm_at = clock.t
+        dm["api2_chat_message"]["createdAt"] = _iso(dm_at)
+        await _deliver(dm, clock)
+        page = badge_reads.PAGE
+        for start in range(6000, 6000 + badge_reads.ARRIVALS_OUTSIDE_WINDOW, page):
+            wire.unread = [_row(i, unread=1) for i in range(start, start + page)]
+            clock.t += 1000
+            await badge_reads._read(A, "poll")
+
+        assert badge_reads.arrivals(A) == {F: {unread_total_decide.DM: dm_at + 1}}
+
+        echo = _echo(F, 99906)
+        echo["api2_chat_message"]["createdAt"] = _iso(dm_at - 1)
+        await _deliver(echo, clock)
+        assert set(badge_reads.arrivals(A).get(F, {})) == {unread_total_decide.DM}
+
+
+async def case_held_window_flips_preserve_dm_ordering():
+    wire = _Wire()
+    with _world(wire) as (clock, _):
+        await _land_window([_row(M)])
+        dm = _dm(F, 99907)
+        dm_at = clock.t
+        dm["api2_chat_message"]["createdAt"] = _iso(dm_at)
+        await _deliver(dm, clock)
+
+        page = badge_reads.PAGE
+        starts = range(6000, 6000 + badge_reads.ARRIVALS_OUTSIDE_WINDOW + page, page)
+        for start in starts:
+            fans = range(start, start + page)
+            clock.t += 1000
+            await _land_window([_row(fan) for fan in fans])
+            wire.unread = [_row(fan, unread=1) for fan in fans]
+            await badge_reads._read(A, "poll")
+            assert all(row["hasUnread"] for row in _held_window()["list"])
+
+        await _land_window([_row(F)])
+        assert _slot()["amber"] == 1
+        echo = _echo(F, 99908)
+        echo["api2_chat_message"]["createdAt"] = _iso(dm_at - 1)
+        await _deliver(echo, clock)
+        assert _slot()["amber"] == 1, _slot()
+        assert badge_reads.arrivals(A).get(F) == {unread_total_decide.DM: dm_at + 1}
+        assert wire.calls == [("GET", CHATS, "unread")] * len(starts)
+
+
 def _late(wire: _Wire, event: dict, clock: _Clock) -> None:
     loop, answer = asyncio.get_running_loop(), wire._answer
 

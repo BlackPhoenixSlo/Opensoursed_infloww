@@ -1,3 +1,5 @@
+import { sortTitle } from "@/components/vault/VaultFolderRail";
+import { copyPlatformName, type Platform } from "@/lib/platform";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, screen } from "@testing-library/react";
 import { QueryClient } from "@tanstack/react-query";
@@ -107,5 +109,14 @@ describe("VaultFolderRail sort", () => {
     qc.setQueryData<VaultListsResp>(vaultListsKey(AID), { list: FOLDERS });
     setup(qc);
     expect(qc.getQueryState(vaultListsKey(AID))?.isInvalidated).toBe(true);
+  });
+});
+
+describe("Folder rail copy names the Creator's platform", () => {
+  it.each<[string, (p: string) => string, Platform, string]>([
+    ["sort title", sortTitle, "onlyfans", "Sort — the name shown is saved in this browser, per Creator (OnlyFans' own sort is not read back)"],
+    ["sort title", sortTitle, "privacy", "Sort — the name shown is saved in this browser, per Creator (privacy.com.br's own sort is not read back)"],
+  ])("%s on %s", (_name, text, p, want) => {
+    expect(text(copyPlatformName(p))).toBe(want);
   });
 });

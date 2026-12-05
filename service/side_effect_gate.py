@@ -278,6 +278,15 @@ BROADCAST_CALLER_REFUSALS = frozenset({*(_lacks(f"{m}:{b}") for m in BROADCAST_M
                                        CANCEL_AUDIENCE_UNKNOWN, _lacks(f"{CANCEL_SCHEDULED_MASS}:cell_mode")})
 
 
+def write_refusal(account_id: str, method: str) -> str | None:
+    from platforms import for_account
+
+    backend = for_account(account_id).backend
+    if backend is None or classify(backend.Shim, method)[0] in ("built", "live_check"):
+        return None
+    return _lacks(method)
+
+
 def broadcast_gated(account_id: str) -> bool:
     from platforms import for_account
 
@@ -292,11 +301,7 @@ def broadcast_cell_refusal(method: str) -> str | None:
 
 def broadcast_refusal(account_id: str, args: Mapping[str, Any], audience_policy: AudiencePolicy | None, *,
                       method: str) -> str | None:
-    from platforms import for_account
-
-    if classify(for_account(account_id).backend.Shim, method)[0] in ("missing", "unsupported"):
-        return _lacks(method)
-    return broadcast_cell_refusal(method) or broadcast_branch_refusal(args, audience_policy, method=method)
+    return write_refusal(account_id, method) or broadcast_cell_refusal(method) or broadcast_branch_refusal(args, audience_policy, method=method)
 
 
 def broadcast_audience(client: Any, account_id: str, list_id: Any) -> ListAudience | None:
@@ -361,8 +366,8 @@ def burst_refusal(account_id: str, fan_id: int, parts: Iterable[Mapping[str, Any
     backend = platform.backend
     if backend is None:
         return None
-    if classify(backend.Shim, "send_message")[0] not in ("built", "live_check"):
-        return _lacks("send_message")
+    if reason := write_refusal(account_id, "send_message"):
+        return reason
     if reason := live_check_fan(account_id, "send_message", fan_id):
         return reason
     for part in parts:

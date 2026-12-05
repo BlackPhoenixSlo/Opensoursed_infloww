@@ -25,7 +25,7 @@ const ERR = { type: "submitErr" } as const;
 const LINKED = { type: "linked", accountId: "of-1", account: ACCOUNT, platform: "onlyfans" } as const;
 const IDLE = { login: false, extension: false, paste: false, proxy: false };
 const method = (value: "browser" | "extension") => ({ type: "setField", field: "method", value }) as const;
-const platform = (value: "onlyfans" | "fansly") => ({ type: "setField", field: "platform", value }) as const;
+const platform = (value: Platform) => ({ type: "setField", field: "platform", value }) as const;
 
 describe("initialWizard", () => {
   it("header Add creator starts with details", () => {
@@ -49,13 +49,15 @@ describe("initialWizard", () => {
     [[], PLATFORMS[0].key],
     [["onlyfans"], "fansly"],
     [["fansly"], "onlyfans"],
-    [["onlyfans", "fansly"], PLATFORMS[0].key],
+    [["onlyfans", "fansly"], "privacy"],
+    [["onlyfans", "fansly", "privacy"], PLATFORMS[0].key],
   ])("Link another with %j linked defaults to the first unlinked table key, %s", (linked, plat) => {
     expect(initialWizard({ linkAnother: { creator: BELLA, linked } }).platform).toBe(plat);
   });
   it.each<[Platform, "browser" | "extension"]>([
     ["onlyfans", "browser"],
     ["fansly", "extension"],
+    ["privacy", "extension"],
   ])("%s defaults to its row's loginDefault, %s, on entry and on pick", (key, expected) => {
     expect(platformRow(key)?.loginDefault).toBe(expected);
     expect(initialWizard({ recovery: key }).method).toBe(expected);

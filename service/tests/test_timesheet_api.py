@@ -143,7 +143,7 @@ def case_the_timesheet_per_employee_clips_at_the_week_edges_and_counts_only_earn
     assert _figures(e2) == (1, 1, 240, 60, 250, False), e2
     assert all(type(r["recorded_earnings_cents"]) is int for r in (e1, e2)), "Recorded earnings in integer cents"
     assert set(e1) == {"key", "display_name", "scheduled_shifts", "shifts_worked", "scheduled_minutes",
-                       "worked_minutes", "recorded_earnings_cents", "open_now", "employee_id",
+                       "worked_minutes", "recorded_earnings_cents", "subtotals", "open_now", "employee_id",
                        "group_name"}, f"payroll or other extra field: {e1}"
 
 

@@ -1,3 +1,5 @@
+import { landsOnLead } from "@/components/growth/GenInfoPage";
+import { copyPlatformName, type Platform } from "@/lib/platform";
 import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from "vitest";
 import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import type { QueryClient } from "@tanstack/react-query";
@@ -127,5 +129,14 @@ describe("Gen-Info page", () => {
       payload: { recent_limit: 100, recent_by: "subscribed", push_to_of: true },
     });
     expect(await screen.findByText(/job #42/)).toBeTruthy();
+  });
+});
+
+describe("Gen-Info copy names the Creator's platform", () => {
+  it.each<[string, (p: string) => string, Platform, string]>([
+    ["learn lead", landsOnLead, "onlyfans", "It lands on OnlyFans as "],
+    ["learn lead", landsOnLead, "privacy", "It lands on privacy.com.br as "],
+  ])("%s on %s", (_name, text, p, want) => {
+    expect(text(copyPlatformName(p))).toBe(want);
   });
 });

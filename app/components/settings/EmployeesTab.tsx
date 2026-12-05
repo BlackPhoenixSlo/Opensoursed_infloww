@@ -22,7 +22,7 @@ import { useAccounts } from "@/hooks/useAccounts";
 import { useSettingsBlob } from "@/lib/settingsBlob";
 import { useAppliedSettings } from "@/lib/appliedSettings";
 import { monthRange } from "@/lib/dateRange";
-import { fmtCents } from "@/lib/format";
+import { fmtCents, otherSubtotals } from "@/lib/format";
 import { RECORDED_EARNINGS_TIP, useTimesheet, type TimesheetRow } from "@/lib/shifts";
 import { assignedRole, unknownRoleLabel, withBuiltIns, type RolesBlob } from "@/lib/roles";
 import { cn } from "@/lib/utils";
@@ -97,7 +97,8 @@ const MONTH_TIP = `Recorded earnings, then shifts worked of shifts scheduled, th
 function monthCell(sheet: TimesheetRow[] | undefined, id: number): { earnings: string; shifts: string } {
   if (!sheet) return { earnings: "—", shifts: "" };
   const r = sheet.find((row) => row.key === String(id));
-  return { earnings: fmtCents(r?.recorded_earnings_cents ?? 0), shifts: `${r?.shifts_worked ?? 0}/${r?.scheduled_shifts ?? 0} shifts` };
+  const earnings = [fmtCents(r?.recorded_earnings_cents ?? 0), otherSubtotals(r?.subtotals)].filter(Boolean).join(" · ");
+  return { earnings, shifts: `${r?.shifts_worked ?? 0}/${r?.scheduled_shifts ?? 0} shifts` };
 }
 
 function roleLabel(role: HeldRole): string {

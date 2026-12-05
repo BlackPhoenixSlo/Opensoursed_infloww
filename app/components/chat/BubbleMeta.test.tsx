@@ -39,7 +39,9 @@ describe("BubbleStatusRow failed send", () => {
 });
 
 describe("BubbleStatusRow consent refusal", () => {
-  const CONSENT = { detail: { message: "Consent not accepted" } };
+  const CONSENT = { detail: {
+    error: "consent_required", message: "Consent not accepted", consent_retryable: true,
+  } };
 
   it("offers accept consent & resend and passes the flag", () => {
     const retry = vi.fn();
@@ -49,13 +51,17 @@ describe("BubbleStatusRow consent refusal", () => {
     expect(screen.getByRole("button", { name: "failed — retry" })).toBeTruthy();
   });
 
-  it("only on a consent refusal", () => {
-    row(failed({ detail: { message: "Cannot send message to this user" } }));
+  it.each([
+    { ...CONSENT.detail, consent_retryable: false },
+    { message: CONSENT.detail.message },
+    { message: "Cannot send message to this user" },
+  ])("has no consent retry for %j", (detail) => {
+    row(failed({ detail }));
     expect(screen.queryByRole("button", { name: /accept consent/ })).toBeNull();
   });
 
   it("gone once a consent resend failed too; plain retry stays", () => {
-    row({ ...failed(CONSENT), _acceptConsent: true });
+    row(failed({ detail: { ...CONSENT.detail, consent_retryable: false } }));
     expect(screen.queryByRole("button", { name: /accept consent/ })).toBeNull();
     expect(screen.getByRole("button", { name: "failed — retry" })).toBeTruthy();
   });

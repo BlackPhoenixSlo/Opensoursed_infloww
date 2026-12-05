@@ -59,6 +59,16 @@ export function rowsPrepended(
   return a != null && b != null && b < a;
 }
 
+export function nothingToPin({ hasOlder, headSettled, scrollHeight, clientHeight, mediaPending }: {
+  hasOlder: boolean;
+  headSettled: boolean;
+  scrollHeight: number;
+  clientHeight: number;
+  mediaPending: boolean;
+}): boolean {
+  return !hasOlder && headSettled && !mediaPending && scrollHeight <= clientHeight;
+}
+
 export interface Point { x: number; y: number }
 
 export function touchReleases(t0: Point | null, t: Point | null): boolean {

@@ -1,3 +1,5 @@
+import { asksWhoIsOnline } from "@/components/settings/NudgeOnlineTab";
+import { copyPlatformName, type Platform } from "@/lib/platform";
 import { describe, expect, it } from "vitest";
 
 import { effectiveConfig, type NudgeConfig } from "@/hooks/useNudgeConfig";
@@ -518,5 +520,14 @@ describe("day-bucket slot edits", () => {
     expect(s.slots.default).toEqual(SLOTS.default);
     const cleared = run([{ type: "slot", bucket: "friday", key: "night", entry: { text: [], image: [] } }], s);
     expect(cleared.slots.friday).toBeUndefined();
+  });
+});
+
+describe("Nudge online copy names the Creator's platform", () => {
+  it.each<[string, (p: string) => string, Platform, string]>([
+    ["learn lead", asksWhoIsOnline, "onlyfans", "Every ~60 seconds it asks OnlyFans who is online. "],
+    ["learn lead", asksWhoIsOnline, "privacy", "Every ~60 seconds it asks privacy.com.br who is online. "],
+  ])("%s on %s", (_name, text, p, want) => {
+    expect(text(copyPlatformName(p))).toBe(want);
   });
 });

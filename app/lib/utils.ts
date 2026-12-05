@@ -35,7 +35,7 @@ export function fmtRelTime(iso: string | null | undefined): string {
   return d.toLocaleDateString([], { month: "short", day: "numeric" });
 }
 
-export function describeDeadSession(reason: string | null | undefined): string {
+export function describeDeadSession(reason: string | null | undefined, platformName: string): string {
   if (reason === "wrong_user") {
     return "OnlyFans rejected this login — the creator logged in elsewhere or " +
       "unlinked it. Automations stay paused until it is re-linked in Manage creators.";
@@ -48,7 +48,7 @@ export function describeDeadSession(reason: string | null | undefined): string {
     return "No captured session for this account on this host. Automations stay " +
       "paused until the session is captured in Manage creators.";
   }
-  return "This account's OnlyFans session is not working. Automations stay " +
+  return `This account's ${platformName} session is not working. Automations stay ` +
     "paused until it is re-captured in Manage creators.";
 }
 

@@ -1,5 +1,6 @@
 import { FANSLY_MIRROR_BUILT, FANSLY_MIRROR_SECTIONS, type FanslyMirrorSection } from "@/lib/fansly-mirror-pages";
 import { FANSLY_NAV, findNavLink, isGroup, visibleLinks, type NavFilter } from "@/lib/nav";
+import { withCreator } from "@/lib/mirrorFrame";
 
 type Table = Record<string, FanslyMirrorSection>;
 
@@ -24,16 +25,6 @@ export function fanslyRouteOf(section: string, path: readonly string[], creator:
   if (!Object.hasOwn(s.pages, sub)) return null;
   const key = `${section}/${sub || "index"}`;
   return { kind: "mirror", key, label, title: `${label}: ${s.pages[sub]}`, src: `/fansly-mirror/pages/${key}.html` };
-}
-
-export function withCreator(href: string, creator: string | null): string {
-  if (!creator) return href;
-  const hashAt = href.indexOf("#");
-  const base = hashAt < 0 ? href : href.slice(0, hashAt);
-  const hash = hashAt < 0 ? "" : href.slice(hashAt);
-  const queryAt = base.indexOf("?");
-  if (queryAt >= 0 && new URLSearchParams(base.slice(queryAt + 1)).has("creator")) return href;
-  return `${base}${queryAt < 0 ? "?" : "&"}creator=${encodeURIComponent(creator)}${hash}`;
 }
 
 const MANAGER_LINKS = FANSLY_NAV.flatMap((n) => (isGroup(n) ? n.children : []))

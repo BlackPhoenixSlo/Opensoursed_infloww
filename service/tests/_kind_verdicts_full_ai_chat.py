@@ -16,6 +16,9 @@ VERDICTS = {
     "fansly": {"full_ai_chat": {"shadow": "same", "live": "same", "ppv": "gated:platform_lacks:tagged_users",
                                 "preview_ppv": "gated:platform_lacks:message_price"}},
     "onlyfans": {"full_ai_chat": {"shadow": "same", "live": "same", "ppv": "same", "preview_ppv": "same"}},
+    "privacy": {"full_ai_chat": {"shadow": "same", "live": "gated:platform_lacks:send_message",
+                                 "ppv": "gated:platform_lacks:send_message",
+                                 "preview_ppv": "gated:platform_lacks:send_message"}},
 }
 
 PAYLOADS = {"full_ai_chat": {"shadow": {}, "live": {}, "ppv": {}, "preview_ppv": {}}}
@@ -29,6 +32,7 @@ SAME_EFFECTS = {
                                          "table:fans", "table:messages")}},
     "onlyfans": {"full_ai_chat": {"shadow": ("table:ai_decisions",), "live": _OF_LIVE, "ppv": _OF_PPV,
                                   "preview_ppv": _OF_PPV}},
+    "privacy": {"full_ai_chat": {"shadow": ("table:ai_decisions",)}},
 }
 
 DECLARED_WRITES = {"fansly": {"full_ai_chat": {

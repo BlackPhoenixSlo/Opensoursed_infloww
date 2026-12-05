@@ -24,6 +24,7 @@ Mirror capture verbs (refused unless `gate.py run` holds a fresh armed gate on P
   drive.py key <Escape|Tab|ArrowUp|ArrowDown|ArrowLeft|ArrowRight>
   drive.py wait [--gone] <sel> [--timeout s]
   drive.py save <id> --state <page|name> --opener <sel> --settled <sel> [--reset-key K --reset-gone <sel>]
+                                              [--settle-cap s] [--no-settle]
   drive.py assets                             CSS, fonts, SVG of the tab into static/
   drive.py skip <id> --reason <text> --tried <sel> [<sel> ...]
 
@@ -40,7 +41,6 @@ import base64
 import hashlib
 import json
 import os
-import posixpath
 import re
 import sys
 import time
@@ -53,12 +53,17 @@ import websockets
 import gate
 import sites
 import store
+from secret_mask import mask_text
 from audit import read_jsonl
-from mirror import fill, load_plan, url_matches
+from mirror import WEB_ORIGIN, fill, load_plan, passed_sessions, read_audits, url_matches
 
 MIRROR_VERBS = frozenset({"tclick", "key", "wait", "save", "assets", "skip"})
 SESSION_VERBS = MIRROR_VERBS | {"nav", "list", "shot", "links", "text", "probe"}
 KEYS = {"Escape": 27, "Tab": 9, "ArrowLeft": 37, "ArrowUp": 38, "ArrowRight": 39, "ArrowDown": 40}
+
+
+def fail_closed() -> bool:
+    return gate.SITE.key == "privacy"
 
 
 def env_port():
@@ -79,7 +84,7 @@ def guard(port, verb: str, root: Path, now: float):
     if ports is None:
         if port == gate.SITE.capture_port:
             return f"no armed gate on :{port}, the creator capture port: every verb needs gate.py run", None
-        if verb in MIRROR_VERBS:
+        if fail_closed() or verb in MIRROR_VERBS:
             return f"no armed gate on :{port}: {verb} needs gate.py run", None
         return None, None
     if verb not in SESSION_VERBS:
@@ -105,31 +110,48 @@ def thread_allowed(group_id: str, unread_obs: list) -> bool:
     return (unread_obs[-1].get("groups") or {}).get(str(group_id)) == 0
 
 
+HIDDEN_PATH = ("an encoded slash, backslash or dot, a backslash or a dot segment can hide a thread from the rig; "
+               "a chat opens only by a plain path at zero unread")
+
+
+def fence_open(unread_obs: list) -> bool:
+    last = unread_obs[-1] if unread_obs else {}
+    groups = last.get("groups") or {}
+    return bool(groups) and last.get("complete") is True and last.get("dropped") == 0 and all(
+        thread_allowed(g, unread_obs) for g in groups)
+
+
+def thread_refused(group_id: str, unread_obs: list) -> bool:
+    return not thread_allowed(group_id, unread_obs) or (fail_closed() and not fence_open(unread_obs))
+
+
 def nav_refusal(url: str, unread_obs: list):
     s = urllib.parse.urlsplit((url or "").strip())
     site = gate.SITE
     if f"{s.scheme}://{s.netloc}".lower() != site.web_origin:
         return f"nav under the gate goes to {site.web_origin} only, not {s.scheme}://{s.netloc}"
-    path = posixpath.normpath("/" + urllib.parse.unquote(s.path).replace("\\", "/"))
-    segs = [x for x in path.split("/") if x]
+    if gate.hidden_path(s.path):
+        return f"nav refused: {HIDDEN_PATH}"
+    segs = gate.plain_path(s.path).split("/")[1:]
     prefix = site.thread_prefix
     if not prefix:
         return f"{site.name} navigation is refused until its thread route is configured"
     if tuple(x.lower() for x in segs[:len(prefix)]) != prefix:
         return None
+    root = "/".join(prefix)
     if site.thread_query and len(segs) == len(prefix):
         chats = urllib.parse.parse_qs(s.query).get(site.thread_query, [])
         if chats and not site.thread_verifiable:
             return f"{site.name} chat navigation is refused until zero unread can be verified"
-        if any(not thread_allowed(c, unread_obs) for c in chats):
+        if any(thread_refused(c, unread_obs) for c in chats):
             return ("that chat is not at zero unread in the gate's latest unread observation; "
-                    "nav /messages first")
+                    f"nav /{root} first")
     elif not site.thread_query and len(segs) > len(prefix):
         if not site.thread_verifiable:
             return f"{site.name} chat navigation is refused until zero unread can be verified"
-        if not thread_allowed(segs[len(prefix)], unread_obs):
-            return ("that thread is not at zero unread in the gate's latest /messaging/groups "
-                    "observation; nav /messages first")
+        if thread_refused(segs[len(prefix)], unread_obs):
+            return ("that thread is not at zero unread in the gate's latest unread observation; "
+                    f"nav /{root} first")
     return None
 
 
@@ -144,6 +166,38 @@ def plan_thread_query(entry):
     return query if query in urllib.parse.parse_qs(nav.query) else None
 
 
+def click_verb(cmd: str, a):
+    if not fail_closed():
+        return None
+    if cmd in ("tclick", "key"):
+        return cmd
+    if cmd == "save":
+        return "tclick" if a.reset_click else "key" if a.reset_key else None
+    return None
+
+
+def click_refusal(verb: str, tab_url, unread_obs: list):
+    if not isinstance(tab_url, str):
+        return f"{verb} refused: the tab url could not be read"
+    path = urllib.parse.urlsplit(tab_url).path
+    if gate.hidden_path(path):
+        return f"{verb} refused: {HIDDEN_PATH}"
+    prefix = gate.SITE.thread_prefix
+    if tuple(x.lower() for x in gate.plain_path(path).split("/")[1:1 + len(prefix)]) != prefix:
+        return None
+    if fence_open(unread_obs):
+        return None
+    return (f"{verb} under the thread root /{'/'.join(prefix)} needs every chat at zero unread in the gate's "
+            "latest unread observation")
+
+
+def _redirected(tab_url: str, last_nav) -> bool:
+    if not last_nav or last_nav.get("final_url") != strip_tokens(tab_url or ""):
+        return False
+    to, frm = urllib.parse.urlsplit(tab_url), urllib.parse.urlsplit(last_nav.get("url", ""))
+    return to.scheme == "https" and bool(to.hostname) and to.hostname == frm.hostname
+
+
 def save_allowed(entry, tab_url: str, last_nav):
     if entry is None:
         return "not a mirror plan entry"
@@ -153,9 +207,12 @@ def save_allowed(entry, tab_url: str, last_nav):
         return f"{entry['id']} needs a settled thread URL with ?{query}=<id>"
     if url_matches(entry["url"], tab_url):
         return None
-    if last_nav and last_nav.get("final_url") == tab_url and url_matches(entry["url"], last_nav.get("url", "")):
+    if _redirected(tab_url, last_nav) and url_matches(entry["url"], last_nav.get("url", "")):
         return None
-    return f"the tab is on {s.netloc}{s.path}, not {entry['id']}'s {entry['url']}"
+    where = f"{s.netloc}{s.path}"
+    if token_kinds(where.encode()):
+        where = "a path holding a token"
+    return f"the tab is on {where}, not {entry['id']}'s {entry['url']}"
 
 
 def theme_refusal(theme: str):
@@ -182,9 +239,9 @@ def asset_file(url: str) -> str:
     s = urllib.parse.urlsplit(url)
     segs = [re.sub(r"[^A-Za-z0-9._-]", "_", x) for x in s.path.split("/") if x not in ("", ".", "..")]
     segs = [x for x in segs if x.strip(".")] or ["index"]
-    if s.query:
-        segs[-1] += "__" + hashlib.sha1(s.query.encode()).hexdigest()[:8]
     host = re.sub(r"[^A-Za-z0-9.-]", "_", s.hostname or "host")
+    if url != f"https://{host}/{'/'.join(segs)}" or url != url.lower():
+        segs[-1] += "__" + hashlib.sha1(url.encode()).hexdigest()[:8]
     return "/".join(["static", host, *segs])
 
 
@@ -208,8 +265,7 @@ def save_args_refusal(entry, a):
 
 
 def save_meta(entry, a, tab_url: str, last_nav, snap: dict, session: str, now: float) -> dict:
-    redirected = bool(last_nav) and last_nav.get("final_url") == tab_url
-    return {"id": a.id, "kind": entry["kind"], "url": last_nav["url"] if redirected else tab_url,
+    return {"id": a.id, "kind": entry["kind"], "url": last_nav["url"] if _redirected(tab_url, last_nav) else tab_url,
             "final_url": tab_url, "state": a.state, "opener": a.opener, "settled_selector": a.settled,
             "reset": ({"click": a.reset_click} if a.reset_click else {"key": a.reset_key}) | {"gone": a.reset_gone}
             if a.reset_gone else None,
@@ -218,16 +274,86 @@ def save_meta(entry, a, tab_url: str, last_nav, snap: dict, session: str, now: f
             "saved_at": now}
 
 
+TOKEN_PLACEHOLDER = "capture-token-removed"
+_Q = r"""(?:\\*["'`]|\\*u0022|&quot;|&#34;)"""
+_NAME = r"(?:(?:access|auth|session|id|refresh)_?token|x-auth-token|data-token|token|authorization)"
+_KEY = rf"(?:(?<!\\){_Q}{_NAME}{_Q}\s*:|(?<![\w-]){_NAME}\s*=)\s*"
+_JS_KEY = rf"(?<![\w\\-]){_NAME}\s*:\s*"
+_QSECRET = r"(?:(?:bearer|basic)\s+[A-Za-z0-9_\-+/=~%.]{16,}|[A-Za-z0-9_-][A-Za-z0-9_\-+/=~%.]{15,})"
+_USECRET = r"(?:(?:bearer|basic)\s+[A-Za-z0-9_\-+/=~%]{16,}|[A-Za-z0-9_-][A-Za-z0-9_\-+/=~%]{15,})"
+_JWT = re.compile(r"eyJ[A-Za-z0-9_-]+\.eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]*")
+_LOOSE_JWT = re.compile(r"eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]*\.")
+_KEYED = re.compile(rf"(?P<k>{_KEY}|{_JS_KEY})(?P<q>{_Q})(?P<v>{_QSECRET})(?P=q)|(?P<uk>{_KEY})(?P<u>{_USECRET})", re.I)
+_KEY_ANY_QUOTES = re.compile(rf"(?:{_KEY}|{_JS_KEY})(?:{_Q})+(?P<v>{_QSECRET}){_Q}|{_KEY}(?P<u>{_USECRET})", re.I)
+_HEADER = re.compile(r"(?P<k>(?<![\w-])authorization\s*:\s*(?:bearer|basic)\s+)(?P<v>[A-Za-z0-9_\-+/=~%.]{16,})",
+                     re.I)
+_QUERY = re.compile(rf"(?P<k>(?:[?&]|&amp;|\\u0026){_NAME}=)(?P<v>[A-Za-z0-9_\-+/=~%.]{{16,}})", re.I)
+_DIGIT = re.compile(r"\d")
+_SCHEME = re.compile(r"^(?:bearer|basic)\s+", re.I)
+_FLIGHT = re.compile(r'self\.__next_f\.push\(\[\s*1\s*,\s*("(?:[^"\\]|\\.)*")\s*\]\)')
+
+
+class TokenLeft(Exception):
+    pass
+
+
+def _secret_shaped(m) -> bool:
+    return bool(_DIGIT.search(m.group("u"))) and m.string[m.end():m.end() + 1] not in (".", "(")
+
+
+def strip_tokens(text: str) -> str:
+    def keyed(m):
+        if m.group("uk") is not None:
+            return m.group("uk") + TOKEN_PLACEHOLDER if _secret_shaped(m) else m.group(0)
+        return m.group("k") + m.group("q") + TOKEN_PLACEHOLDER + m.group("q")
+    for pat in (_HEADER, _QUERY):
+        text = pat.sub(lambda m: m.group("k") + TOKEN_PLACEHOLDER, text)
+    return _JWT.sub(TOKEN_PLACEHOLDER, _KEYED.sub(keyed, text))
+
+
+def _flight_text(text: str) -> str:
+    parts = []
+    for m in _FLIGHT.finditer(text):
+        try:
+            parts.append(json.loads(m.group(1)))
+        except ValueError:
+            pass
+    return "".join(p for p in parts if isinstance(p, str))
+
+
+def _text_kinds(text: str) -> list[str]:
+    kinds = ["jwt"] if _LOOSE_JWT.search(text) else []
+    values = [m.group("v") or m.group("u") for m in _KEY_ANY_QUOTES.finditer(text)
+              if m.group("v") or _secret_shaped(m)]
+    values += [m.group("v") for pat in (_HEADER, _QUERY) for m in pat.finditer(text)]
+    if any(_SCHEME.sub("", v) != TOKEN_PLACEHOLDER for v in values):
+        kinds.append("token value")
+    return kinds
+
+
+def token_kinds(blob: bytes) -> list[str]:
+    text = blob.decode("latin-1")
+    kinds = _text_kinds(text)
+    if flight := _flight_text(text):
+        kinds += [k for k in _text_kinds(flight) if k not in kinds]
+    return kinds
+
+
 def stage_save(root: Path, entry_id: str, html: str, png: bytes, meta: dict) -> list:
     base = root / "pages" / entry_id
-    base.parent.mkdir(parents=True, exist_ok=True)
-    staged = []
-    html_bytes = html.encode()
+    html_bytes = strip_tokens(html).encode()
     saved = {**meta, "sha256": {"file": hashlib.sha256(html_bytes).hexdigest(),
                                "png": hashlib.sha256(png).hexdigest()}}
-    for ext, data in ((".html", html_bytes), (".png", png),
-                      (".meta.json", json.dumps(saved, ensure_ascii=False).encode())):
-        final = base.with_name(base.name + ext)
+    files = [(base.with_name(base.name + ext), label, data) for ext, label, data in (
+        (".html", "page html", html_bytes), (".png", "png", png),
+        (".meta.json", "meta", strip_tokens(json.dumps(saved, ensure_ascii=False)).encode()))]
+    for final, label, data in files:
+        for where, blob in (("file name", str(final.relative_to(root)).encode()), (label, data)):
+            if kinds := token_kinds(blob):
+                raise TokenLeft(f"{' and '.join(kinds)} left in the {where}")
+    base.parent.mkdir(parents=True, exist_ok=True)
+    staged = []
+    for final, _, data in files:
         tmp = final.with_name(f".{final.name}.{os.getpid()}.tmp")
         tmp.write_bytes(data)
         staged.append((tmp, final))
@@ -293,18 +419,61 @@ async def evaluate(ws, mid: int, expr: str):
     return res.get("result", {}).get("value")
 
 
+def bundle_hash(assets: list, web_origin: str = WEB_ORIGIN) -> str:
+    for src in assets:
+        if m := re.search(r"/main[.-]([0-9a-f]{6,})(?:[.-][^/]*)?$", urllib.parse.urlsplit(src).path):
+            return m.group(1)
+    host = urllib.parse.urlsplit(web_origin).hostname
+    builds = {v for src in assets if urllib.parse.urlsplit(src).hostname == host
+              for v in urllib.parse.parse_qs(urllib.parse.urlsplit(src).query).get("v", [])}
+    return builds.pop() if len(builds) == 1 else ""
+
+
 SNAPSHOT_JS = """(() => {
   const dt = document.doctype ? new XMLSerializer().serializeToString(document.doctype) + '\\n' : '';
   const rgb = el => { if (!el) return null; const m = getComputedStyle(el).backgroundColor.match(/[\\d.]+/g);
     return !m || (m.length > 3 && +m[3] === 0) ? null : m.slice(0, 3).map(Number) };
   const bg = rgb(document.body) || rgb(document.documentElement) || [255, 255, 255];
-  let shadow = 0; for (const e of document.querySelectorAll('*')) if (e.shadowRoot) shadow++;
-  const hash = [...document.scripts].map(s => (s.src.match(/\\/main[.-]([0-9a-f]{6,})/) || [])[1]).find(Boolean);
-  return {html: dt + document.documentElement.outerHTML,
+  const inert = document.implementation.createHTMLDocument('');
+  let shadow = 0;
+  const copy = node => {
+    const c = inert.importNode(node, false);
+    const root = node.nodeType === 1 && node.shadowRoot;
+    if (root) {
+      shadow++;
+      const t = inert.createElement('template');
+      t.setAttribute('shadowrootmode', 'open');
+      for (const sheet of root.adoptedStyleSheets || []) {
+        const st = inert.createElement('style');
+        st.textContent = [...sheet.cssRules].map(r => r.cssText).join('\\n');
+        t.content.appendChild(st);
+      }
+      for (const k of root.childNodes) t.content.appendChild(copy(k));
+      c.appendChild(t);
+    }
+    const tpl = node instanceof HTMLTemplateElement;
+    for (const k of (tpl ? node.content : node).childNodes) (tpl ? c.content : c).appendChild(copy(k));
+    return c;
+  };
+  const html = copy(document.documentElement).outerHTML;
+  const assets = [...document.scripts].map(s => s.src).concat(
+    [...document.querySelectorAll('link[rel=stylesheet]')].map(l => l.href)).filter(Boolean);
+  return {html: dt + html,
           theme: (0.2126 * bg[0] + 0.7152 * bg[1] + 0.0722 * bg[2]) / 255 >= 0.5 ? 'light' : 'dark',
-          bundle_hash: hash || '', canvases: document.querySelectorAll('canvas').length,
+          assets, canvases: document.querySelectorAll('canvas').length,
           shadow_roots: shadow, iframes: document.querySelectorAll('iframe').length};
 })()"""
+
+
+def closed_shadow_hosts(tree: dict) -> list[str]:
+    out, stack = [], [tree]
+    while stack:
+        n = stack.pop()
+        roots = n.get("shadowRoots") or []
+        out += [str(n.get("nodeName", "")).lower() for r in roots if r.get("shadowRootType") == "closed"]
+        doc = [n["contentDocument"]] if n.get("contentDocument") else []
+        stack += reversed([*roots, *(n.get("children") or []), *doc])
+    return out
 
 
 def _refuse(msg: str) -> int:
@@ -331,6 +500,8 @@ def _verb_args(cmd: str, rest: list):
         ap.add_argument("--reset-click")
         ap.add_argument("--reset-gone")
         ap.add_argument("--timeout", type=float, default=15.0)
+        ap.add_argument("--settle-cap", type=float, default=20.0)
+        ap.add_argument("--no-settle", action="store_true")
         a = ap.parse_args(rest)
         if a.reset_key and a.reset_click:
             ap.error("--reset-key and --reset-click are exclusive")
@@ -375,10 +546,107 @@ def cmd_skip(a, root: Path, session: str) -> int:
     return 0
 
 
+DEEP_JS = ("const vis=e=>e===document.body||e===document.documentElement||e.getClientRects().length>0;"
+           "const deep=(sel,all)=>{const out=[];const walk=r=>{for(const e of r.querySelectorAll(sel)){"
+           "out.push(e);if(!all)return true;}for(const h of r.querySelectorAll('*'))"
+           "if(h.shadowRoot&&walk(h.shadowRoot)&&!all)return true;return false;};walk(document);return out;};")
+
+
+def deep_js(selector: str, body: str) -> str:
+    return f"(()=>{{{DEEP_JS}const sel={json.dumps(selector)};{body}}})()"
+
+
+def wait_js(selector: str) -> str:
+    return deep_js(selector, "return deep(sel,true).some(vis);")
+
+
+def tclick_js(selector: str) -> str:
+    return deep_js(selector, "const sized=e=>{const r=e.getBoundingClientRect();return r.width>0&&r.height>0"
+                             "&&e.getClientRects().length>0;};const at=e=>{"
+                             "e.scrollIntoView({block:'center',inline:'center'});const r=e.getBoundingClientRect();"
+                             "const x=r.left+r.width/2,y=r.top+r.height/2;let h=document.elementFromPoint(x,y);"
+                             "while(h&&h.shadowRoot){const i=h.shadowRoot.elementFromPoint(x,y);if(!i||i===h)break;h=i;}"
+                             "let n=h;while(n&&n!==e)n=n.parentNode||n.host||null;"
+                             "return {x,y,hit:n===e,by:h?h.tagName:'',"
+                             "label:(e.innerText||e.getAttribute('aria-label')||e.tagName).slice(0,40)};};"
+                             "const all=deep(sel,true).filter(sized);if(!all.length)return null;"
+                             "for(const e of all){const p=at(e);if(p.hit)return p;}return at(all[0]);")
+
+
+def text_js(selector: str) -> str:
+    return deep_js(selector, "const e=deep(sel,false)[0];return e?e.innerText.slice(0,4000):'NOT FOUND';")
+
+
+def probe_js(selector: str) -> str:
+    return deep_js(selector, "return deep(sel,true).slice(0,15).map(e=>({v:vis(e),tag:e.tagName.toLowerCase(),"
+                             "c:(typeof e.className==='string'?e.className:'').slice(0,70),"
+                             "s:e.getRootNode()!==document,"
+                             "t:(e.innerText||e.getAttribute('aria-label')||'').trim().replace(/\\s+/g,' ')"
+                             ".slice(0,40)}));")
+
+
+LINKS_JS = deep_js('a,button,[role="button"],[role="tab"]',
+                   "const seen=new Set();const out=[];deep(sel,true).forEach(e=>{"
+                   "const r=e.getBoundingClientRect();if(r.width<2||r.height<2)return;"
+                   "const t=(e.innerText||e.getAttribute('aria-label')||'').trim().slice(0,50);"
+                   "const h=e.getAttribute('href')||'';const k=t+'|'+h;if(!t&&!h)return;if(seen.has(k))return;"
+                   "seen.add(k);out.push({t,h,tag:e.tagName.toLowerCase(),s:e.getRootNode()!==document});});"
+                   "return out;")
+
+
+SETTLE_WINDOW = 1.0
+SETTLE_KEYS = frozenset({"net", "skeletons", "text_len", "text_hash"})
+
+
+def settle_js(skeleton_selector: str) -> str:
+    return deep_js(skeleton_selector,
+                   "return new Promise(res=>{let net=0,o=null;try{o=new PerformanceObserver(l=>{"
+                   "net+=l.getEntries().length;});o.observe({type:'resource'});}catch(e){net=-1;}"
+                   f"setTimeout(()=>{{if(o){{net+=o.takeRecords().length;o.disconnect();}}"
+                   "const skip=new Set(['SCRIPT','STYLE','NOSCRIPT','TEMPLATE']);const parts=[];"
+                   "const walk=n=>{if(n.nodeType===3){parts.push(n.nodeValue);return;}"
+                   "if(n.nodeType===1&&skip.has(n.tagName))return;if(n.shadowRoot)walk(n.shadowRoot);"
+                   "for(const k of n.childNodes)walk(k);};walk(document.documentElement);"
+                   "const t=parts.join('').replace(/\\d+/g,'0');let h=0x811c9dc5;for(let i=0;i<t.length;i++){"
+                   "h=Math.imul(h^t.charCodeAt(i),0x01000193)>>>0;}"
+                   "res({net,skeletons:deep(sel,true).filter(vis).length,text_len:t.length,text_hash:h});"
+                   f"}},{int(SETTLE_WINDOW * 1000)});}});")
+
+
+def settle_reason(reads: list):
+    cur = reads[-1] if reads else None
+    if not isinstance(cur, dict) or not SETTLE_KEYS <= cur.keys():
+        return "read failed"
+    if cur["net"] != 0:
+        return "network"
+    if cur["skeletons"]:
+        return f"skeleton n={cur['skeletons']}"
+    prev = reads[-2] if len(reads) > 1 else None
+    if not isinstance(prev, dict) or (prev.get("text_len"), prev.get("text_hash")) != (cur["text_len"],
+                                                                                      cur["text_hash"]):
+        return "text changing"
+    return None
+
+
+def unsettled_row(entry_id: str, session: str, reason: str, waited: float, now: float) -> dict:
+    return {"id": strip_tokens(entry_id), "session": session, "reason": reason, "waited_s": round(waited, 1),
+            "at": now}
+
+
+async def settle(ws, skeleton_selector: str, cap: float):
+    start, reads = time.monotonic(), []
+    while True:
+        t0 = time.monotonic()
+        reads.append(await evaluate(ws, 55, settle_js(skeleton_selector)))
+        reason, waited = settle_reason(reads), time.monotonic() - start
+        if reason is None or waited >= cap:
+            return reason, waited
+        await asyncio.sleep(max(0.0, SETTLE_WINDOW - (time.monotonic() - t0)))
+
+
 async def wait_for(ws, selector: str, gone: bool, timeout: float) -> bool:
     end = time.time() + timeout
-    js = (f"[...document.querySelectorAll({json.dumps(selector)})]"
-          ".some(e=>e.getClientRects().length>0)")
+    js = wait_js(selector)
     while True:
         if (await evaluate(ws, 40, js)) is (not gone):
             return True
@@ -406,14 +674,20 @@ async def settled_href(ws, quiet: float = 2.0, cap: float = 10.0) -> str:
     return href
 
 
-async def tclick(ws, selector: str):
-    js = (f"(()=>{{const e=document.querySelector({json.dumps(selector)});if(!e)return null;"
-          "e.scrollIntoView({block:'center',inline:'center'});const r=e.getBoundingClientRect();"
-          "return {x:r.left+r.width/2,y:r.top+r.height/2,"
-          "label:(e.innerText||e.getAttribute('aria-label')||e.tagName).slice(0,40)};})()")
-    at = await evaluate(ws, 42, js)
+class ClickRefused(Exception):
+    pass
+
+
+async def tclick(ws, selector: str, recheck):
+    at = await evaluate(ws, 42, tclick_js(selector))
     if not isinstance(at, dict) or "x" not in at:
         return None
+    if at.get("hit") is not True:
+        raise ClickRefused(f"{at.get('label')!r} is covered or hidden at its centre; {at.get('by') or 'nothing'} would get the click")
+    if r := await recheck():
+        raise ClickRefused(r)
+    # Chrome drops synthetic clicks on a background tab; the rig keeps many tabs open.
+    await call(ws, 46, "Page.bringToFront")
     base = {"x": at["x"], "y": at["y"], "button": "left", "clickCount": 1}
     await call(ws, 43, "Input.dispatchMouseEvent", {"type": "mouseMoved", "x": at["x"], "y": at["y"]})
     await call(ws, 44, "Input.dispatchMouseEvent", {"type": "mousePressed", **base})
@@ -421,7 +695,28 @@ async def tclick(ws, selector: str):
     return at["label"]
 
 
+async def reset_state(ws, a, sdir: Path) -> bool:
+    verb = click_verb("save", a)
+
+    async def refusal():
+        return verb and click_refusal(verb, await evaluate(ws, 53, "location.href"), read_jsonl(sdir / "unread.jsonl"))
+    if r := await refusal():
+        print(f"refused: reset {r}", file=sys.stderr)
+        return False
+    if a.reset_click:
+        try:
+            if await tclick(ws, a.reset_click, refusal) is None:
+                return False
+        except ClickRefused as e:
+            print(f"refused: reset {e}", file=sys.stderr)
+            return False
+    else:
+        await press(ws, a.reset_key)
+    return await wait_for(ws, a.reset_gone, True, a.timeout)
+
+
 async def cmd_save(ws, a, root: Path, session: str) -> int:
+    sid = strip_tokens(a.id)
     entry = _plan_entry(a.id, root)
     if entry and "{username}" in entry["url"]:
         return _refuse("the creator username is not read yet; open a page so /account/me is seen")
@@ -429,33 +724,38 @@ async def cmd_save(ws, a, root: Path, session: str) -> int:
     tab_url = await evaluate(ws, 50, "location.href")
     last_nav = store.read_json(sdir / "last_nav.json")
     if r := save_allowed(entry, tab_url, last_nav):
-        return _refuse(f"save {a.id}: {r}")
+        return _refuse(f"save {sid}: {strip_tokens(r)}")
     if r := save_args_refusal(entry, a):
         return _refuse(r)
     if not await wait_for(ws, a.settled, False, a.timeout):
-        return _refuse(f"save {a.id}: {a.settled!r} never appeared")
+        return _refuse(f"save {sid}: {strip_tokens(repr(a.settled))} never appeared")
+    if not a.no_settle:
+        reason, waited = await settle(ws, gate.SITE.skeleton_selector, a.settle_cap)
+        if reason is not None:
+            with (root / "unsettled.jsonl").open("a") as f:
+                f.write(json.dumps(unsettled_row(a.id, session, reason, waited, time.time())) + "\n")
+            return _refuse(f"save {sid}: unsettled ({reason}) after {waited:.1f}s")
     tab_url = await evaluate(ws, 50, "location.href")
     if r := save_allowed(entry, tab_url, last_nav):
-        return _refuse(f"save {a.id}: {r}")
+        return _refuse(f"save {sid}: {strip_tokens(r)}")
     snap = await evaluate(ws, 51, SNAPSHOT_JS)
     if not isinstance(snap, dict) or "html" not in snap:
-        return _refuse(f"save {a.id}: snapshot failed {str(snap)[:200]}")
+        return _refuse(f"save {sid}: snapshot failed {strip_tokens(str(snap))[:200]}")
+    snap["bundle_hash"] = bundle_hash(snap.pop("assets"))
     if r := theme_refusal(snap["theme"]):
-        return _refuse(f"save {a.id}: {r}")
+        return _refuse(f"save {sid}: {r}")
+    closed = closed_shadow_hosts((await call(ws, 54, "DOM.getDocument", {"depth": -1, "pierce": True}))["root"])
     png = base64.b64decode((await call(ws, 52, "Page.captureScreenshot", {"format": "png"}))["data"])
     meta = save_meta(entry, a, tab_url, last_nav, snap, session, time.time())
 
-    async def close_state() -> bool:
-        if a.reset_click:
-            if await tclick(ws, a.reset_click) is None:
-                return False
-        else:
-            await press(ws, a.reset_key)
-        return await wait_for(ws, a.reset_gone, True, a.timeout)
-
-    if not await finish_save(root, a.id, snap["html"], png, meta, close_state):
-        return _refuse(f"save {a.id}: reset left {a.reset_gone!r} open; no entry written")
+    try:
+        kept = await finish_save(root, a.id, snap["html"], png, meta, lambda: reset_state(ws, a, sdir))
+    except TokenLeft as e:
+        return _refuse(f"save {sid}: {e}; nothing written")
+    if not kept:
+        return _refuse(f"save {sid}: reset left {strip_tokens(repr(a.reset_gone))} open; no entry written")
     print(f"saved {a.id}: canvases {snap['canvases']} shadow_roots {snap['shadow_roots']} "
+          f"closed_shadow_roots {len(closed)} [{', '.join(dict.fromkeys(closed))}] "
           f"iframes {snap['iframes']} theme {snap['theme']}")
     return 0
 
@@ -499,7 +799,8 @@ async def cmd_assets(ws, root: Path, session: str) -> int:
     tree = (await call(ws, 60, "Page.getResourceTree"))["frameTree"]
     path = root / "assets.json"
     rows = store.read_json(path) or []
-    have = {r.get("url") for r in rows}
+    kept = passed_sessions(read_audits(root)) | {session}
+    have = {r.get("url") for r in rows if r.get("session") in kept}
     start, failed = len(rows), 0
     for fr in _frames(tree):
         fid = fr["frame"]["id"]
@@ -515,7 +816,7 @@ async def cmd_assets(ws, root: Path, session: str) -> int:
                 continue
             data = base64.b64decode(c["content"]) if c.get("base64Encoded") else c["content"].encode()
             _keep(root, rows, have, url, data, session)
-    for row in list(rows):
+    for row in [r for r in rows if r.get("session") in kept]:
         url, css = row.get("url") or "", root / (row.get("file") or "")
         if not urllib.parse.urlsplit(url).path.lower().endswith(".css") or not css.is_file():
             continue
@@ -581,17 +882,30 @@ async def main() -> int:
         # Page domain on for every command: without it the beforeunload dialog event never arrives and the command times out.
         await call(ws, 900, "Page.enable")
 
+        verb = click_verb(cmd, a)
+
+        async def refusal():
+            return verb and click_refusal(verb, await evaluate(ws, 3, "location.href"),
+                                          read_jsonl(store.session_dir(root, session) / "unread.jsonl"))
+        if r := await refusal():
+            return _refuse(r)
+
         if cmd == "nav":
             await call(ws, 2, "Page.navigate", {"url": arg})
             await asyncio.sleep(3.0)
             final = await settled_href(ws)
+            nav = {"url": strip_tokens(arg), "final_url": strip_tokens(final), "ts": time.time()}
+            if kinds := token_kinds(json.dumps(nav).encode()):
+                return _refuse(f"nav: {' and '.join(kinds)} left in the url; last_nav.json not written")
             if ports:
-                store.write_json(store.session_dir(root, session) / "last_nav.json",
-                                {"url": arg, "final_url": final, "ts": time.time()})
-            print(final)
+                store.write_json(store.session_dir(root, session) / "last_nav.json", nav)
+            print(nav["final_url"])
 
         elif cmd == "tclick":
-            label = await tclick(ws, a.arg)
+            try:
+                label = await tclick(ws, a.arg, refusal)
+            except ClickRefused as e:
+                return _refuse(str(e))
             if label is None:
                 print("NOT FOUND")
                 return 1
@@ -669,29 +983,16 @@ async def main() -> int:
                 f"document.querySelector({json.dumps(sel)}).value"))
 
         elif cmd == "links":
-            js = """(()=>{const seen=new Set();const out=[];
-              document.querySelectorAll('a,button,[role="button"],[role="tab"]').forEach(e=>{
-                const r=e.getBoundingClientRect(); if(r.width<2||r.height<2) return;
-                const t=(e.innerText||e.getAttribute('aria-label')||'').trim().slice(0,50);
-                const h=e.getAttribute('href')||'';
-                const k=t+'|'+h; if(!t&&!h) return; if(seen.has(k))return; seen.add(k);
-                out.push({t,h,tag:e.tagName.toLowerCase()});});
-              return out;})()"""
-            for it in (await evaluate(ws, 1, js)) or []:
-                print(f"  {it['tag']:7s} {it['t'][:45]:45s} {it['h'][:60]}")
+            for it in (await evaluate(ws, 1, LINKS_JS)) or []:
+                print(f"  {it['tag'] + ('~' if it.get('s') else ''):8s} {it['t'][:45]:45s} {it['h'][:60]}")
 
         elif cmd == "text":
-            js = (f"(()=>{{const e=document.querySelector({json.dumps(arg)});"
-                  "return e?e.innerText.slice(0,4000):'NOT FOUND';})()")
-            print(await evaluate(ws, 1, js))
+            print(await evaluate(ws, 1, text_js(arg)))
 
         elif cmd == "probe":
-            js = (f"[...document.querySelectorAll({json.dumps(arg)})].slice(0,15).map(e=>({{"
-                  "v:e.getClientRects().length>0,tag:e.tagName.toLowerCase(),"
-                  "c:(typeof e.className==='string'?e.className:'').slice(0,70),"
-                  "t:(e.innerText||e.getAttribute('aria-label')||'').trim().replace(/\\s+/g,' ').slice(0,40)}))")
-            for i, it in enumerate((await evaluate(ws, 1, js)) or []):
-                print(f"  {i:2d} {'V' if it['v'] else '-'} {it['tag']:10s} {it['c']:70s} {it['t']}")
+            for i, it in enumerate((await evaluate(ws, 1, probe_js(arg))) or []):
+                print(f"  {i:2d} {'V' if it['v'] else '-'} {it['tag'] + ('~' if it.get('s') else ''):11s} "
+                      f"{it['c']:70s} {it['t']}")
 
         else:
             print(f"unknown command {cmd!r}")
@@ -699,5 +1000,17 @@ async def main() -> int:
     return 0
 
 
+class MaskedStream:
+    def __init__(self, inner):
+        self.inner = inner
+
+    def write(self, s: str) -> int:
+        return self.inner.write(mask_text(s))
+
+    def __getattr__(self, name):
+        return getattr(self.inner, name)
+
+
 if __name__ == "__main__":
+    sys.stdout, sys.stderr = MaskedStream(sys.stdout), MaskedStream(sys.stderr)
     sys.exit(asyncio.run(main()))

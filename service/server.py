@@ -22,7 +22,9 @@ from datetime import datetime, timedelta, timezone
 import httpx
 from fastapi import Body, Depends, FastAPI, HTTPException, Query, Request
 from fastapi import Path as PathParam
-from fastapi.exception_handlers import http_exception_handler
+from fastapi.exception_handlers import http_exception_handler, request_validation_exception_handler
+from fastapi.encoders import jsonable_encoder
+from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, JSONResponse, Response, StreamingResponse
 from starlette.middleware.gzip import DEFAULT_EXCLUDED_CONTENT_TYPES as _GZIP_SKIP
 from starlette.middleware.base import BaseHTTPMiddleware
@@ -90,6 +92,7 @@ from events import (  # noqa: E402
 )
 from events_persist import stop_persist_worker as _stop_persist_worker  # noqa: E402
 from employees import router as _employees_router, audit_middleware as _audit_middleware  # noqa: E402
+from audit_log import AUDIT_KEYS_ONLY as _AUDIT_KEYS_ONLY  # noqa: E402
 from audit_log import credential_write as _credential_write  # noqa: E402
 from permissions import role_enforcement_middleware  # noqa: E402
 from http_hooks import HookChain  # noqa: E402
@@ -111,6 +114,7 @@ import gdrive  # noqa: E402  # the Drive key's reader, for the import card's on/
 from events_decide import is_plain_chat_view  # noqa: E402
 import chat_window  # noqa: E402
 import relay_cache  # noqa: E402  # in-process TTL cache for hot-path OF endpoints (Stage C will wire call-sites)
+import of_consent  # noqa: E402
 import of_promos  # noqa: E402  # `to_cents`, OF's dollars to our cents
 import of_paging  # noqa: E402
 import of_pacing  # noqa: E402  # background walks: the per-Creator pacer, 429 retry, busy signal
@@ -325,7 +329,7 @@ import vault_sweep as _vault_sweep  # noqa: E402  (the sweep-stop handler below)
 # _proxy() maps only OFAPIError: a Backend's API error would otherwise be a generic 500 with its message lost.
 def _backend_api_error_handler(key: str):
     async def handle(request, exc):  # noqa: ANN001
-        return JSONResponse(status_code=getattr(exc, "status_code", 502),
+        return JSONResponse(status_code=getattr(exc, "status_code", None) or 502,
                             content={"ok": False, "error": key, "detail": str(exc)})
     return handle
 
@@ -360,6 +364,14 @@ app.add_exception_handler(_report_recipe.RecipeError, _report_recipe_api.refused
 @app.exception_handler(platforms.UnknownPlatformKey)
 async def _unknown_platform_key_handler(request, exc):  # noqa: ANN001
     return JSONResponse(status_code=501, content={"detail": exc.reason})
+
+
+@app.exception_handler(RequestValidationError)
+async def _credential_422_never_echoes_input(request, exc):  # noqa: ANN001
+    if not getattr(request.state, _AUDIT_KEYS_ONLY, False):
+        return await request_validation_exception_handler(request, exc)
+    return JSONResponse(status_code=422, content={"detail": jsonable_encoder(
+        [{k: v for k, v in e.items() if k not in ("input", "ctx")} for e in exc.errors()])})
 
 
 @app.exception_handler(account_purge.AccountWriteConflict)
@@ -3362,8 +3374,12 @@ async def send_message(
             return _proxy(lambda: _get_client().send_message(chat_id, **fields))
         prepared_chat_id, path, payload, retry_plan = _proxy(
             lambda: _get_client().prepare_message(chat_id, **fields, accept_consent=body.accept_consent))
-        return _proxy(lambda: _get_client().post_message(prepared_chat_id, path, payload, retry_plan),
-                      send=retry_plan is None, started=started)
+        try:
+            return _proxy(lambda: _get_client().post_message(prepared_chat_id, path, payload, retry_plan),
+                          send=retry_plan is None, started=started)
+        except HTTPException as exc:
+            of_consent.tag_refusal(exc.detail, payload)
+            raise
 
     import send_ops
     try:
@@ -5438,6 +5454,8 @@ async def _enqueue_scheduled(request: Request, account_id: str,
     from automation_executor import enqueue_job
     from send_ops import SendRefused, anchor, legacy_front
 
+    if reason := side_effect_gate.burst_refusal(account_id, fan_id):
+        raise HTTPException(status_code=501, detail=reason)
     if legacy_front():
         raise SendRefused(409, "no_anchor")
     employee_id = await resolve_outbound_employee_id(request, account_id)

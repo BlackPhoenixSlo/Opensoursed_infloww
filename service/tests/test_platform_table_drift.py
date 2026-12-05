@@ -28,12 +28,14 @@ CAP_METHODS: dict[str, tuple[str, ...]] = {
     "subscriber_chart": ("subscribers_chart",),
     "fan_activity": ("transactions",),
     "native_welcome": ("my_settings",),
+    "notifications": ("notifications",),
+    "mark_read": ("mark_chat_read",),
+    "fan_profile": ("get_user",),
 }
 APP_ONLY = frozenset({"rich_text", "filter_tips", "filter_priority", "filter_folders", "online_subscribers"})
-HELD_DARK = {
-    p.key: {cap: "UI Live check" for cap, methods in CAP_METHODS.items()
-            if UI_HELD_LIVE_CHECKS.intersection(methods)}
-    for p in platforms.ALL if p.backend is not None
+HELD_DARK: dict[str, dict[str, str]] = {
+    "fansly": {cap: "UI Live check" for cap, methods in CAP_METHODS.items()
+               if UI_HELD_LIVE_CHECKS.intersection(methods)},
 }
 assert not set(CAP_METHODS) & APP_ONLY
 
@@ -251,6 +253,29 @@ def case_held_capability_no_longer_fully_built_is_a_stale_hold():
 def case_hold_on_an_unmapped_capability_fails():
     got = failures(_ALL_CAPS, _rows(_ALL_CAPS), _registry(_AllRefused), {"fake": {"rich_text": "x"}})
     assert got == ["fake: rich_text held dark but not a mapped Capability"], got
+
+
+class _MassBuilt:
+    def send_mass_message(self):
+        return {}
+
+    def schedule_mass_message(self):
+        return {}
+
+    def mass_message_history(self):
+        return {}
+
+
+def case_holds_are_per_platform_so_a_second_backend_refusing_all_is_not_a_stale_hold():
+    registry = (_OF, *(SimpleNamespace(key=k, backend=SimpleNamespace(Shim=s), bind_login_proxy=False)
+                       for k, s in (("fansly", _MassBuilt), ("other", _AllRefused))))
+    rows = [Row("onlyfans", frozenset(), _fields(True)),
+            *(Row(k, frozenset(_ALL_CAPS), _fields(False)) for k in ("fansly", "other"))]
+    hold = {"mass_message": "UI Live check"}
+    assert failures(_ALL_CAPS, rows, registry, {"fansly": hold}) == []
+    got = failures(_ALL_CAPS, rows, registry, {"fansly": hold, "other": hold})
+    assert got == ["other: mass_message held dark but Shim has send_mass_message=refused, "
+                   "schedule_mass_message=refused, mass_message_history=refused (stale hold)"], got
 
 
 def case_unlisted_capability_fails():

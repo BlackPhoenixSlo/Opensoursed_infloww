@@ -461,6 +461,20 @@ def case_text_only_accept_refuses_either_unknown_poster():
     assert act(OWNER_A, req["id"], "cancel").status_code == 200
 
 
+def case_text_only_accept_refuses_either_privacy_poster_with_no_booking_or_job():
+    req = sent(OWNER_A, A, B, day(67, 9))
+    with_media(req["id"], from_media=False, to_media=False)
+    before = accept_state(req["id"])
+    real = accounts.get_platform
+    for aid in (A, B):
+        with patch.object(accounts, "get_platform", lambda key: "privacy" if key == aid else real(key)):
+            r = act(OWNER_B, req["id"], "accept")
+        assert (r.status_code, r.json().get("detail")) == (501, "platform_lacks:create_post"), (aid, r.text)
+        assert accept_state(req["id"]) == before, aid
+        assert not rows(S4SSlot, request_id=req["id"]), aid
+    assert act(OWNER_A, req["id"], "cancel").status_code == 200
+
+
 def case_accept_with_text_only_snapshots_or_only_the_fansly_posters_own_media_books_both_slots():
     for n, (label, from_id, to_id, media) in enumerate((
         ("Fansly to poster, text-only", A, FANSLY_B, {"from_media": False, "to_media": False}),

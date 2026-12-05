@@ -49,7 +49,7 @@ function placeholderMedia(file: File, previewUrl: string | null): VaultMedia {
   };
 }
 
-function buildBody(input: SendInput, attached: VaultMedia[]): SendMessageBody {
+function buildBody(input: SendInput, attached: VaultMedia[], acceptConsent = false): SendMessageBody {
   const body: SendMessageBody = {
     text: input.text,
     locked_text: input.lockedText ?? false,
@@ -65,7 +65,7 @@ function buildBody(input: SendInput, attached: VaultMedia[]): SendMessageBody {
   }
   if (input.giphyId) body.giphy_id = input.giphyId;
   if (input.savedReplyId != null) body.saved_reply_id = input.savedReplyId;
-  if (input.acceptConsent) body.accept_consent = true;
+  if (acceptConsent) body.accept_consent = true;
   return body;
 }
 
@@ -190,7 +190,6 @@ export function useSendMessage(opts: UseSendMessageOpts) {
       replyToMessageId: input.replyToMessageId,
       replyToMessage: input.replyToMessage ?? null,
       giphyId: input.giphyId,
-      _acceptConsent: input.acceptConsent || undefined,
     }),
     [fromUserId, fromUserName],
   );
@@ -198,8 +197,9 @@ export function useSendMessage(opts: UseSendMessageOpts) {
   const sendAfterUploads = useCallback(
     async (
       tempId: number, entry: StashEntry, done: Array<Promise<VaultMedia[]>>,
-      capturedAccountId: string, capturedFanId: FanId, perf: SendPerf,
+      capturedAccountId: string, capturedFanId: FanId, perf: SendPerf, acceptConsent = false,
     ): Promise<SendSettled> => {
+      const { input } = entry;
       const waited = entry.files.some((f) => !f.media);
       const settled = await Promise.allSettled(done);
       if (sendStash.get(tempId) !== entry) {
@@ -219,12 +219,12 @@ export function useSendMessage(opts: UseSendMessageOpts) {
         failLocal(tempId, failure);
         return { sent: false, failure };
       }
-      const attached = [...(entry.input.attached ?? []), ...entry.files.flatMap((f) => f.media ?? [])];
+      const attached = [...(input.attached ?? []), ...entry.files.flatMap((f) => f.media ?? [])];
       if (waited) {
         dropLocal(tempId);
-        appendLocal(optimisticMessage(tempId, entry.input, attached.map(vaultToOFMedia), false));
+        appendLocal(optimisticMessage(tempId, input, attached.map(vaultToOFMedia), false));
       }
-      const failure = await doSend(tempId, buildBody(entry.input, attached), entry.opId, capturedAccountId, capturedFanId, perf);
+      const failure = await doSend(tempId, buildBody(input, attached, acceptConsent), entry.opId, capturedAccountId, capturedFanId, perf);
       if (failure?.uncertain) entry.uncertain = true;
       return failure ? { sent: false, failure } : { sent: true };
     },
@@ -341,7 +341,7 @@ export function useSendMessage(opts: UseSendMessageOpts) {
         onSettled?.("failed");
         return { sent: false, failure: UNCERTAIN };
       }
-      if (opts?.acceptConsent) entry.input = { ...entry.input, acceptConsent: true };
+      const { input } = entry;
       const perf = startSendPerf(accountId, hasMedia(entry), true);
       const done = entry.files.map((f) => {
         if (f.media) return Promise.resolve(f.media);
@@ -354,8 +354,8 @@ export function useSendMessage(opts: UseSendMessageOpts) {
         ...entry.files.flatMap((f) => f.media ?? [placeholderMedia(f.file, f.previewUrl)]),
       ].map(vaultToOFMedia);
       dropLocal(tempId);
-      appendLocal(optimisticMessage(tempId, entry.input, media, entry.files.some((f) => !f.media)));
-      const sending = sendAfterUploads(tempId, entry, done, accountId, fanId, perf);
+      appendLocal(optimisticMessage(tempId, input, media, entry.files.some((f) => !f.media)));
+      const sending = sendAfterUploads(tempId, entry, done, accountId, fanId, perf, opts?.acceptConsent);
       report(sending);
       return await sending;
     },

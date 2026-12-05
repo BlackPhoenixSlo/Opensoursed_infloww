@@ -12,7 +12,7 @@ import { usePrincipalId } from "@/hooks/useEmployeeKey";
 import { zoneOffsetNow } from "@/lib/creatorClock";
 import { browserTimeZone, type WeekStart } from "@/lib/shifts";
 
-export type FeatureFlag = "fansly_manager" | "leak_tracker";
+export type FeatureFlag = "fansly_manager" | "leak_tracker" | "privacy_manager";
 export type FeatureFlags = Record<FeatureFlag, boolean>;
 
 export interface AppliedSettings {
@@ -64,7 +64,11 @@ export function useTranslationAllowed(accountId: string | null): boolean | undef
 }
 
 export function useTranslateOnSend(accountId: string | null): boolean {
-  return useQuery<AppliedSettings>(appliedQuery(usePrincipalId(), accountId)).data?.messaging?.translate_on_send === true;
+  return useQuery<AppliedSettings>({
+    ...appliedQuery(usePrincipalId(), accountId),
+    placeholderData: undefined,
+    refetchOnMount: false,
+  }).data?.messaging?.translate_on_send === true;
 }
 
 export function useVaultFreshFilter(accountId: string | null): boolean {

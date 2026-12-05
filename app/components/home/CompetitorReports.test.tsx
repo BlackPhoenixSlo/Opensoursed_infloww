@@ -25,7 +25,7 @@ import { onNotice, type Notice } from "@/lib/notices";
 const get = relay.get as unknown as Mock;
 const APPLIED = { preferences: { tz: null, report_tz: "UTC", week_start: "monday" } };
 const CREATOR = {
-  account_id: "acc-1", display_name: "Creator A",
+  account_id: "acc-1", display_name: "Creator A", currency: "USD",
   revenue_by_kind: { subscription: 15000, tip: 10000 }, pending_by_kind: {},
   total_revenue_cents: 25000, total_net_revenue_cents: 20000, net_missing_count: 0,
   pending_revenue_cents: 0, pending_clears_by: null, messages_sent: 0, ppv_conversions: 0,
@@ -365,6 +365,32 @@ describe("CompetitorReports tracking (#53)", () => {
   });
 });
 
+describe("CompetitorReports one currency per view (Cells)", () => {
+  const withReads = (fn: (path: string, q: URLSearchParams, out: Record<string, unknown>) => unknown) => {
+    relayWith([CREATOR]);
+    const base = get.getMockImplementation()!;
+    get.mockImplementation(async (path: string) => fn(path, new URLSearchParams(path.split("?")[1] ?? ""), await base(path)));
+  };
+  it("an EUR Cell's sales and an OnlyFans Cell's USD referrals: Total counts the USD only, the EUR beside it", async () => {
+    withReads((path, q, out) => (path.startsWith("/admin/stats/referrals")
+      ? { rows: [{ account_id: "acc-1", total_cents: 5000, by_day: [{ day: "2026-10-12", cents: 5000 }] }] }
+      : path.startsWith("/admin/stats/revenue") && !q.has("status") ? { ...out, currency: "EUR" } : out));
+    renderCard();
+    const [total] = await screen.findAllByRole("group", { name: "Total earnings" });
+    await waitFor(() => expect(total).toHaveTextContent("$50"));
+    expect(within(total).getByTitle(/Other currencies/)).toHaveTextContent("€200.00");
+    expect(total).not.toHaveTextContent("€250");
+  });
+  it("$ now against € the window before: no growth %", async () => {
+    withReads((path, q, out) => (path.startsWith("/admin/stats/revenue") && q.get("from")?.startsWith("2026-08-18")
+      ? { rows: KIND_ROWS.map((r) => ({ ...r, total_cents: r.total_cents / 2, net_cents: r.net_cents / 2 })), currency: "EUR" } : out));
+    renderCard();
+    const [total] = await screen.findAllByRole("group", { name: "Total earnings" });
+    await waitFor(() => expect(total).toHaveTextContent("$200"));
+    expect(total.children[2]).toHaveTextContent(/^-$/);
+  });
+});
+
 describe("CompetitorReports growth against a window with unknown days", () => {
   it("shows - when the window before holds days the relay has no figure for, else the change", async () => {
     relayWith([CREATOR]);
@@ -388,6 +414,45 @@ describe("CompetitorReports growth against a window with unknown days", () => {
     missing = 0;
     renderCard();
     await waitFor(async () => expect(await growthOfTotal()).toHaveTextContent("100.00%"));
+  });
+});
+
+describe("CompetitorReports Creator statistics across currencies", () => {
+  it("USD cards count USD Creators only, other currencies sit beside them, never added in", async () => {
+    const eur = { ...CREATOR, account_id: "acc-2", display_name: "Creator E", currency: "EUR",
+      revenue_by_kind: { tip: 261 }, total_revenue_cents: 261, total_net_revenue_cents: 209 };
+    relayWith([CREATOR, eur]);
+    renderCard();
+    const cards = await screen.findByRole("list", { name: "Creator statistics cards" });
+    const total = within(cards).getByRole("group", { name: "Total earnings" });
+    await waitFor(() => expect(total).toHaveTextContent("$200"));
+    expect(within(total).getByTitle(/Other currencies/)).toHaveTextContent("€2.09");
+  });
+
+  it("one non-USD Creator's revenue reads in its currency on the Overview tiles and the Performance chart", async () => {
+    const eur = { ...CREATOR, currency: "EUR" };
+    relayWith([eur]);
+    const base = get.getMockImplementation()!;
+    get.mockImplementation(async (path: string) => {
+      const out = await base(path);
+      return path.startsWith("/admin/stats/revenue") ? { ...out, currency: "EUR" } : out;
+    });
+    renderCard();
+    const [total] = await screen.findAllByRole("group", { name: "Total earnings" });
+    await waitFor(() => expect(total).toHaveTextContent("€200.00"));
+    expect(screen.getAllByRole("group", { name: "Tips" })[0]).toHaveTextContent("€80.00");
+    fireEvent.click(screen.getByRole("tab", { name: "Creator performance" }));
+    const section = screen.getByRole("heading", { name: "Earnings", level: 3 }).closest("section")!;
+    expect(await within(section).findByRole("img", { name: "Oct 12: €200.00" })).toBeTruthy();
+  });
+
+  it("one EUR Creator: the statistics cards total in EUR, nothing left under them", async () => {
+    relayWith([{ ...CREATOR, currency: "EUR" }]);
+    renderCard();
+    const cards = await screen.findByRole("list", { name: "Creator statistics cards" });
+    const total = within(cards).getByRole("group", { name: "Total earnings" });
+    await waitFor(() => expect(total).toHaveTextContent("€200.00"));
+    expect(within(total).queryByTitle(/Other currencies/)).toBeNull();
   });
 });
 
@@ -593,6 +658,20 @@ describe("CompetitorReports reversals (#101, #122, #170)", () => {
     await waitFor(() => expect(revenueReads().some((q) => q.get("status") === "reversed" && q.get("account_id") === "acc-1")).toBe(true));
     const chart = await screen.findByRole("img", { name: "Chargebacks chart" });
     expect(await within(chart).findByRole("img", { name: /^Oct 12: \$/ })).toBeInTheDocument();
+  });
+
+  it("an EUR-only reversal beside USD earnings: Chargebacks stays USD, the EUR beside it, never added", async () => {
+    relayWith([CREATOR]);
+    const base = get.getMockImplementation()!;
+    get.mockImplementation(async (path: string) => {
+      const out = await base(path);
+      return path.includes("status=reversed") ? { ...out, currency: "EUR" } : out;
+    });
+    renderCard();
+    const [cb] = await screen.findAllByRole("group", { name: "Chargebacks" });
+    await waitFor(() => expect(cb).toHaveTextContent("$0"));
+    expect(within(cb).getByTitle(/Other currencies/)).toHaveTextContent("€200.00");
+    expect(screen.getAllByRole("group", { name: "Total earnings" })[0]).toHaveTextContent("$200");
   });
 
   it("draws the Earnings heatmap from the weekday x hour read, its hottest slot #3467FF", async () => {

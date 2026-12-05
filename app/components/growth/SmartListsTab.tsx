@@ -14,16 +14,20 @@ import {
   type SmartScope, type SmartTimeframe,
 } from "@/hooks/useSmartLists";
 import {
-  ENUM_VALUES, FIELD_DEFS, buildRules, defOf, initEditor, opsFor, rulesReducer, rulesValid, saveRefusal, validateRule,
+  ENUM_VALUES, FIELD_DEFS, buildRules, defOf, fieldLabel, initEditor, opsFor, rulesReducer, rulesValid, saveRefusal, validateRule,
 } from "@/components/growth/smartListEditorState";
 import { cn } from "@/lib/utils";
 import { GrowthRailFrame } from "@/components/growth/GrowthFrame";
 import { useGrowthCreator } from "@/hooks/useAccounts";
 import { TableSkeleton } from "@/components/ui/Skeleton";
+import { useAccountPlatform } from "@/hooks/useCan";
+import { copyPlatformName, aOrAn } from "@/lib/platform";
 
-export const SMART_LISTS_ABOUT =
+export const smartListsAbout = (platform: string) =>
   "Saved dynamic fan lists: build the criteria once (spend / recency / subscription / tag) and reuse the list as a " +
-  "mass-message audience, or sync it to an OnlyFans list. Preview the exact count before you save.";
+  `mass-message audience, or sync it to ${aOrAn(platform)} list. Preview the exact count before you save.`;
+export const deleteOfListLabel = (platform: string) => `Also delete the ${platform} list`;
+export const syncingText = (active: number, max: number, platform: string) => `${active} / ${max} lists syncing to ${platform}`;
 
 const SELECT_CLS =
   "h-8 rounded-md border border-border bg-transparent px-2 text-[14px] text-fg focus:outline-none focus:border-accent";
@@ -43,22 +47,22 @@ const TIMEFRAME_LABEL: Record<SmartTimeframe, string> = {
   "7d": "last 7 days", "30d": "last 30 days", "90d": "last 90 days",
 };
 
-function describe(r: SmartRule): string {
+function describe(r: SmartRule, platform: string): string {
   const d = defOf(r.field);
   const fmt = (v: unknown) =>
     d.kind === "money" ? `$${(Number(v) / 100).toLocaleString()}` : String(v);
   const val = Array.isArray(r.value) ? `${fmt(r.value[0])}–${fmt(r.value[1])}` : fmt(r.value);
   const unit = d.kind === "date" ? (r.op === "more_than" || r.op === "between" ? " days ago" : " days") : "";
-  let s = `${d.label} ${OP_LABEL[r.op] ?? r.op} ${val}${unit}`;
+  let s = `${fieldLabel(d, platform)} ${OP_LABEL[r.op] ?? r.op} ${val}${unit}`;
   if (r.field === "recent_spend") s += ` (${r.days ?? 30}d)`;
   if (d.timeframe && r.timeframe && r.timeframe !== "all") s += ` (${TIMEFRAME_LABEL[r.timeframe]})`;
   if (d.scoped && r.scope === "org") s += " [agency]";
   return s;
 }
 
-function summarize(rules: SmartRules): string {
+function summarize(rules: SmartRules, platform: string): string {
   if (!rules.rules?.length) return "everyone (no filters)";
-  return rules.rules.map(describe).join(rules.match === "any" ? " OR " : " AND ");
+  return rules.rules.map((r) => describe(r, platform)).join(rules.match === "any" ? " OR " : " AND ");
 }
 
 const activeOnly = (r: SmartRule) =>
@@ -131,6 +135,7 @@ export default function SmartListsTab({ accountId, accountsLoading = false }: {
   accountId: string | null;
   accountsLoading?: boolean;
 }) {
+  const platform = copyPlatformName(useAccountPlatform(accountId));
   const pageQ = useSmartListsPage(accountId);
   const createM = useCreateSmartList(accountId);
   const updateM = useUpdateSmartList(accountId);
@@ -168,7 +173,7 @@ export default function SmartListsTab({ accountId, accountsLoading = false }: {
           <label className="flex items-center gap-2 text-[14px] text-fg">
             <input type="checkbox" className="h-4 w-4 accent-accent"
               onChange={(e) => { alsoOf.current = e.target.checked; }} />
-            Also delete the OnlyFans list
+            {deleteOfListLabel(platform)}
           </label>
         )}
       </div>
@@ -195,7 +200,7 @@ export default function SmartListsTab({ accountId, accountsLoading = false }: {
       <div className="flex flex-wrap items-center justify-end gap-4">
         {maxActive > 0 && lists.length > 0 && (
           <span className="mr-auto flex items-center gap-2 text-[12px] text-fg-dim">
-            {activeCount} / {maxActive} lists syncing to OnlyFans <ExtraTag />
+            {syncingText(activeCount, maxActive, platform)} <ExtraTag />
           </span>
         )}
         <IfInput search aria-label="Search list name" placeholder="Search list name" value={search}
@@ -257,7 +262,7 @@ export default function SmartListsTab({ accountId, accountsLoading = false }: {
                       <span className="block text-[12px] font-normal text-err">{l.sync_error}</span>
                     )}
                   </td>
-                  <td className={cn(IF_TABLE.td, "text-fg-dim")}>{summarize(l.rules)}</td>
+                  <td className={cn(IF_TABLE.td, "text-fg-dim")}>{summarize(l.rules, platform)}</td>
                   <td className={IF_TABLE.td}>{includesExpired(l.rules) ? "Yes" : "No"}</td>
                   <td className={IF_TABLE.td}>{l.is_active && l.member_count != null ? l.member_count : "-"}</td>
                   <td className={cn(IF_TABLE.td, IF_TABLE.fixedRight)}>
@@ -314,6 +319,7 @@ function SmartListEditor({
   onClose: () => void;
   onSave: (name: string, rules: SmartRules) => Promise<void>;
 }) {
+  const platform = copyPlatformName(useAccountPlatform(accountId));
   const previewM = usePreviewSmartList(accountId);
   const [st, dispatch] = useReducer(rulesReducer, null, () => initEditor(initialName, initialRules));
   const { name, nameErr, match, rows, err } = st;
@@ -392,7 +398,7 @@ function SmartListEditor({
                   {GROUPS.map((g) => (
                     <optgroup key={g} label={g}>
                       {FIELD_DEFS.filter((f) => f.group === g).map((f) => (
-                        <option key={f.field} value={f.field}>{f.label}</option>
+                        <option key={f.field} value={f.field}>{fieldLabel(f, platform)}</option>
                       ))}
                     </optgroup>
                   ))}
@@ -485,8 +491,9 @@ function SmartListEditor({
 
 export function SmartListsPage() {
   const creator = useGrowthCreator();
+  const platform = copyPlatformName(useAccountPlatform(creator.accountId));
   return (
-    <GrowthRailFrame title={<span title={SMART_LISTS_ABOUT}>Smart lists</span>} creator={creator}>
+    <GrowthRailFrame title={<span title={smartListsAbout(platform)}>Smart lists</span>} creator={creator}>
       <SmartListsTab accountId={creator.accountId} accountsLoading={creator.loading} />
     </GrowthRailFrame>
   );

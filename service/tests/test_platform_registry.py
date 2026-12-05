@@ -10,6 +10,7 @@ from pathlib import Path  # noqa: E402
 import accounts  # noqa: E402
 import fansly_backend  # noqa: E402
 import platforms  # noqa: E402
+import privacy_backend  # noqa: E402
 
 LACK_REASONS = {
     "REFERRALS": "platform_lacks:referrals",
@@ -26,6 +27,7 @@ LACK_REASONS = {
     "LAPSE_DETECTION": "platform_lacks:lapse_detection",
     "RETURN_DETECTION": "platform_lacks:return_detection",
     "PROMOTION_TYPE": "platform_lacks:promotion_type",
+    "THREAD_PEEK": "platform_lacks:thread_peek",
 }
 
 
@@ -33,6 +35,7 @@ def case_get_and_require_resolve_every_key():
     for key, want in [(None, platforms.ONLYFANS), ("", platforms.ONLYFANS), ("  ", platforms.ONLYFANS),
                       ("onlyfans", platforms.ONLYFANS), ("OnlyFans", platforms.ONLYFANS),
                       (" onlyfans ", platforms.ONLYFANS), ("fansly", platforms.FANSLY),
+                      ("privacy", platforms.PRIVACY), ("Privacy", platforms.PRIVACY),
                       (["onlyfans"], platforms.ONLYFANS), ({"key": "fansly"}, platforms.ONLYFANS),
                       (42, platforms.ONLYFANS)]:
         assert platforms.get(key) is want and platforms.require(key) is want, (key, platforms.get(key))
@@ -52,7 +55,8 @@ def case_for_account_reads_get_platform_at_call_time():
     orig = accounts.get_platform
     try:
         for key, want in [(None, platforms.ONLYFANS), ("onlyfans", platforms.ONLYFANS),
-                          ("fansly", platforms.FANSLY), ("myspace", platforms.UnknownPlatform("myspace"))]:
+                          ("fansly", platforms.FANSLY), ("privacy", platforms.PRIVACY),
+                          ("myspace", platforms.UnknownPlatform("myspace"))]:
             accounts.get_platform = lambda aid, k=key: k
             assert platforms.for_account("acc_1") == want, (key, platforms.for_account("acc_1"))
         for name in ("send_message", "get_chats", "no_such_method"):
@@ -62,15 +66,23 @@ def case_for_account_reads_get_platform_at_call_time():
 
 
 def case_keys_and_session_files():
-    assert platforms.ALL == (platforms.ONLYFANS, platforms.FANSLY), platforms.ALL
-    assert platforms.KEYS == ("onlyfans", "fansly"), platforms.KEYS
-    assert platforms.SESSION_FILES == ("latest.json", "fansly_session.json"), platforms.SESSION_FILES
-    assert platforms.ONLYFANS.label == "OF" and platforms.FANSLY.label == "Fansly"
+    assert platforms.ALL == (platforms.ONLYFANS, platforms.FANSLY, platforms.PRIVACY), platforms.ALL
+    assert platforms.KEYS == ("onlyfans", "fansly", "privacy"), platforms.KEYS
+    assert platforms.SESSION_FILES == ("latest.json", "fansly_session.json", "privacy_session.json"), \
+        platforms.SESSION_FILES
+    assert (platforms.ONLYFANS.label, platforms.FANSLY.label, platforms.PRIVACY.label) == (
+        "OF", "Fansly", "privacy.com.br")
 
 
-def case_backends_is_exactly_fansly():
+def case_privacy_entry_names_its_backend_login_and_proxy_choice():
+    p = platforms.PRIVACY
+    assert (p.backend, p.login, p.bind_login_proxy, p.free_follow) == (
+        privacy_backend, "remote_login_privacy", False, False), p
+
+
+def case_backends_are_fansly_and_privacy():
     assert platforms.ONLYFANS.backend is None
-    assert platforms.backends() == (fansly_backend,), platforms.backends()
+    assert platforms.backends() == (fansly_backend, privacy_backend), platforms.backends()
 
 
 CONTRACT = ("get_client", "drop", "ws", "revenue_tick", "check_sendable", "APIError", "Shim")
@@ -88,7 +100,8 @@ def case_lack_values_equal_names():
     for m in platforms.Lack:
         assert m.value == m.name and m == m.name, m
     assert platforms.ONLYFANS.lacks == frozenset()
-    assert platforms.FANSLY.lacks == frozenset(platforms.Lack), platforms.FANSLY.lacks
+    assert platforms.FANSLY.lacks == frozenset(platforms.Lack) - {platforms.Lack.THREAD_PEEK}, platforms.FANSLY.lacks
+    assert platforms.PRIVACY.lacks == frozenset(platforms.Lack), platforms.PRIVACY.lacks
 
 
 def case_lack_reason_is_lower_case_platform_lacks():
@@ -103,6 +116,7 @@ def case_free_follow_only_on_fansly():
 _SERVICE = Path(__file__).resolve().parents[1]
 ALLOWED = {
     "platforms.py", "accounts.py", "fansly_backend.py", "fansly_revenue.py", "remote_login_fansly.py",
+    "privacy_backend.py", "privacy_revenue.py", "remote_login_privacy.py",
     "accounts_admin_api.py",
     "automations/_outbound_guard.py",
 }

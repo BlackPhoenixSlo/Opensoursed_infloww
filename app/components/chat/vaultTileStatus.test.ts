@@ -47,3 +47,13 @@ describe("pillText", () => {
     ["free wall post", "on-wall", undefined, 0, "WALL"],
   ])("%s", (_n, status, e, wallCents, want) => expect(pillText(status, e, wallCents)).toBe(want));
 });
+
+describe("a EUR Creator's vault history reads in EUR", () => {
+  it("pill, tile and ask use the entry's currency; a mixed ledger reads —", () => {
+    const eur = entry({ was_purchased: true, last_price_cents: 1250, total_paid_cents: 20011, currency: "EUR" });
+    expect(pillText("unlocked", eur, 0)).toBe("BOUGHT €200.11");
+    expect(pillText("locked", { ...eur, was_purchased: false }, 0)).toBe("SENT €12.50");
+    expect(describeTile(m, eur, false)).toBe("video · 42 · UNLOCKED (fan paid) (€200.11)");
+    expect(pillText("unlocked", { ...eur, currency: null }, 0)).toBe("BOUGHT —");
+  });
+});

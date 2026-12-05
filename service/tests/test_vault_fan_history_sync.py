@@ -329,7 +329,7 @@ def case_gallery_429_walk_paces_retries_once_and_cools_down() -> None:
         with _Using(fake), patch.object(of_pacing, "PAGE_GAP_S", gap), patch.object(of_pacing, "JITTER_S", 0):
             for fan in (510, 511):
                 body = _sync(c, fan).json()
-                assert (body["synced"], body["cached"], body["history"]) == (False, False, {"by_media": {}}), body
+                assert (body["synced"], body["cached"], body["history"]) == (False, False, {"by_media": {}, "currency": "USD"}), body
                 synced_at, attempt, _, _ = _sync_row(fan)
                 assert synced_at is None and attempt is not None
             assert len(calls_at) == 4, calls_at
@@ -357,7 +357,7 @@ def case_sync_without_of_identity_returns_local_history() -> None:
     fake = _Gallery()
     fake.user_id = "fansly-id"
     with _Using(fake):
-        assert _sync(c, 513).json() == {"history": {"by_media": {}}, "synced": False, "cached": False}
+        assert _sync(c, 513).json() == {"history": {"by_media": {}, "currency": "USD"}, "synced": False, "cached": False}
     assert fake.calls == [] and _sync_row(513) is None
 
 
@@ -371,7 +371,7 @@ def case_sync_invalid_cursor_never_stamps_success() -> None:
         fake = _Gallery(pages)
         with _Using(fake):
             body = _sync(c, fan).json()
-        assert body["synced"] is False and body["history"] == {"by_media": {}}, body
+        assert body["synced"] is False and body["history"] == {"by_media": {}, "currency": "USD"}, body
         assert _sync_row(fan)[0] is None
         assert len(fake.calls) == len(pages)
 

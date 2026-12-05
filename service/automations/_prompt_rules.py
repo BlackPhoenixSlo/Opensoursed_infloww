@@ -19,11 +19,24 @@ STYLE_BRIEF = (
 PAINFUL_TEXTING = _voice.HER.painful_texting
 
 # OF auto-flags texts that arrange off-platform meetings or swap contact info; this forbids it outright, flirty fantasy still allowed.
-ONPLATFORM_GUARDRAIL = (
-    "STAY ON ONLYFANS (hard rule, even if HE asks): never swap numbers/emails/"
-    "socials, never plan to meet irl — flirty fantasy fine, actual invites never. "
-    "brush it off warmly and keep chatting here."
-)
+def onplatform_guardrail(name: str = "ONLYFANS") -> str:
+    return (
+        f"STAY ON {name} (hard rule, even if HE asks): never swap numbers/emails/"
+        "socials, never plan to meet irl — flirty fantasy fine, actual invites never. "
+        "brush it off warmly and keep chatting here."
+    )
+
+
+def account_guardrail(account_id: str) -> str:
+    import platforms
+    return onplatform_guardrail(platforms.prompt_label(str(account_id)).upper())
+
+
+def a_or_an(word: str) -> str:
+    return ("an " if word[:1].lower() in "aeiou" else "a ") + word
+
+
+ONPLATFORM_GUARDRAIL = onplatform_guardrail()
 
 LIVE_PROOF_GUARDRAIL = _voice.HER.live_proof
 

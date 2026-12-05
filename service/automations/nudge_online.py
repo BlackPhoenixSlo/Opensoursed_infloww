@@ -12,6 +12,7 @@ from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from audiences import lacks_reason
 import automation_executor as ax
 import online_ids as online_cache
+import platforms
 from automation_registry import kind_family, register
 from db.engine import get_session
 from db.models import (
@@ -179,12 +180,14 @@ async def _spend_gate_reason(
 ) -> str | None:
     life = int(getattr(fan, "lifetime_spend_cents", 0) or 0) if fan is not None else 0
     lo, hi = _spend_bound(cfg.get("min_lifetime_spend_cents")), _spend_bound(cfg.get("max_lifetime_spend_cents"))
+    rlo, rhi = _spend_bound(cfg.get("min_recent_spend_cents")), _spend_bound(cfg.get("max_recent_spend_cents"))
+    if (lo, hi, rlo, rhi) != (None,) * 4 and not platforms.usd_ledger(account_id):
+        return platforms.lack_reason(platforms.Lack.TIP_LEDGER)
     if lo is not None and life < lo:
         return "spend_below_min"
     if hi is not None and life > hi:
         return "spend_above_max"
 
-    rlo, rhi = _spend_bound(cfg.get("min_recent_spend_cents")), _spend_bound(cfg.get("max_recent_spend_cents"))
     if rlo is not None or rhi is not None:
         days = _spend_bound(cfg.get("recent_spend_days")) or 30
         since = now - timedelta(days=int(days))

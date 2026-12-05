@@ -299,15 +299,19 @@ export function scheduleWaitReason(ctx: Pick<SendCtx, "uploading" | "uploadFaile
   return ctx.uploading ? "Wait for the upload to finish before scheduling" : null;
 }
 
-export function sendBlockedReason(d: ComposerDraft, ctx: SendCtx): string | null {
-  const uploadReason = isScheduling(d, ctx.now)
-    ? scheduleWaitReason(ctx)
-    : ctx.uploadFailed ? FAILED_UPLOAD_NOTE : null;
+export function sendBlockedReason(d: ComposerDraft, ctx: SendCtx, { scheduling = isScheduling(d, ctx.now) } = {}): string | null {
+  const uploadReason = scheduling ? scheduleWaitReason(ctx) : ctx.uploadFailed ? FAILED_UPLOAD_NOTE : null;
   return uploadReason ?? priceNote(parsePrice(d.price)) ?? paidEmptyNote(d, ctx);
 }
 
+function freePreviewIds(d: ComposerDraft): number[] {
+  return d.attached.slice(0, effectivePreviewCount(d)).filter(canBeFreePreview).map((m) => m.id);
+}
+
 function paidEmptyNote(d: ComposerDraft, ctx: SendCtx): string | null {
-  return paidPrice(d) != null && d.attached.length === 0 && !d.lockedText && !ctx.uploading ? PAID_EMPTY_NOTE : null;
+  if (paidPrice(d) == null || (d.lockedText && ctx.text.trim()) || ctx.uploading) return null;
+  const previews = freePreviewIds(d);
+  return d.attached.every((m) => previews.includes(m.id)) ? PAID_EMPTY_NOTE : null;
 }
 
 export function canSend(d: ComposerDraft, ctx: SendCtx): boolean {
@@ -343,7 +347,7 @@ export function composerView(d: ComposerDraft, ctx: ViewCtx) {
     scheduling: isScheduling(d, ctx.now),
     canSend: canSend(d, ctx),
     sendBlockedReason: sendBlockedReason(d, ctx),
-    timedBlockedReason: scheduleWaitReason(ctx) ?? priceError,
+    timedBlockedReason: sendBlockedReason(d, ctx, { scheduling: true }),
   };
 }
 
@@ -404,7 +408,7 @@ export function buildSendArgs(
     args.price = price;
     args.lockedText = d.lockedText;
     const free = effectivePreviewCount(d);
-    if (free > 0) args.previews = d.attached.slice(0, free).filter(canBeFreePreview).map((m) => m.id);
+    if (free > 0) args.previews = freePreviewIds(d);
   }
   if (d.attached.length > 0) args.attached = d.attached;
   if (d.taggedCreators.length > 0) args.taggedUsers = d.taggedCreators.map((c) => c.id);

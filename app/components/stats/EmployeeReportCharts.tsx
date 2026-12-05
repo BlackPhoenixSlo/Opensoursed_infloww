@@ -12,6 +12,7 @@ import {
 import { fmtCents, fmtInt } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import { InfoTip } from "@/components/ui/InfoTip";
+import { OtherCurrencies } from "@/components/ui/OtherCurrencies";
 
 const COLORS = ["#3467FF", "#2AD4AC", "#FFA15F", "#ac72d2"];
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
@@ -96,6 +97,7 @@ export function EmployeeOverviewCharts({ data, error, bucket, rows, rowsPending,
     <>
       <Section title="Employee sales" tip="Sales of every employee, according to your sales settings">
         <EmployeeSalesBars labels={labels} values={data ? (data.series ?? []).map((p) => p.sales_cents) : null} />
+        <OtherCurrencies subs={data?.subtotals} />
       </Section>
       <div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_240px]">
         <Section title="Employee comparison" tip="Compare sales and performance of up to three employees">

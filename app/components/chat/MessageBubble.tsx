@@ -18,6 +18,8 @@ import { BubbleActions } from "@/components/chat/BubbleActions";
 import { PPV_BORDER, PPV_FILL, PpvStatusLine } from "@/components/chat/PpvStatus";
 import { MP } from "@/lib/messagesPro";
 import { ofPlainText } from "@/lib/ofRichText";
+import { useAccountPlatform } from "@/hooks/useCan";
+import { copyPlatformName } from "@/lib/platform";
 import { MediaStrip } from "./MessageMedia";
 import { OnlineDot } from "./OnlineDot";
 import { bubbleTranslationView, translationHintForSide } from "./bubbleTranslationView";
@@ -218,20 +220,7 @@ export const Bubble = memo(function Bubble({
           {msg.media?.length ? <MediaStrip msg={msg} locked={locked} accountId={accountId} fanId={fanId} isOutgoing={ours} eagerMediaIds={eagerMediaIds} /> : null}
           {isPPV && <PpvStatusLine price={msg.price!} paid={unlocked} />}
           {/* Render what OF STORED (releaseForms), never what we asked for: userTags silently disagreed. */}
-          {msg.releaseForms?.length ? (
-            <div className="mt-1 flex flex-wrap gap-1">
-              {msg.releaseForms.map((rf) => (
-                <span
-                  key={rf.id}
-                  className={cn(MP.ours.MessageList.releaseTag, "inline-flex items-center bg-black/15")}
-                  title={`Tagged on OnlyFans — ${rf.name || rf.id} (release form)`}
-                >
-                  <span aria-hidden>🏷</span>
-                  {rf.name || `#${rf.id}`}
-                </span>
-              ))}
-            </div>
-          ) : null}
+          {msg.releaseForms?.length ? <ReleaseFormTags forms={msg.releaseForms} accountId={accountId} /> : null}
           {msg.giphyId ? (
             <a
               href={giphyUrl(msg.giphyId)}
@@ -290,3 +279,25 @@ export const Bubble = memo(function Bubble({
     </div>
   );
 });
+
+export const releaseTagTitle = (platform: string, name: string) => `Tagged on ${platform} — ${name} (release form)`;
+
+function ReleaseFormTags({ forms, accountId }: {
+  forms: NonNullable<OFMessage["releaseForms"]>; accountId: string | null;
+}) {
+  const platform = copyPlatformName(useAccountPlatform(accountId));
+  return (
+    <div className="mt-1 flex flex-wrap gap-1">
+      {forms.map((rf) => (
+        <span
+          key={rf.id}
+          className={cn(MP.ours.MessageList.releaseTag, "inline-flex items-center bg-black/15")}
+          title={releaseTagTitle(platform, String(rf.name || rf.id))}
+        >
+          <span aria-hidden>🏷</span>
+          {rf.name || `#${rf.id}`}
+        </span>
+      ))}
+    </div>
+  );
+}

@@ -830,7 +830,8 @@ def _observed_ignore_state(state: Any) -> bool:
 
 class FanslyShimClient(VaultMixin, FanslyClient):
     SEND_REFUSALS = {"tagged_users": "platform_lacks:tagged_users",
-                     "locked_text": "platform_lacks:locked_text"}
+                     "locked_text": "platform_lacks:locked_text",
+                     "accept_consent": "platform_lacks:accept_consent"}
     LIST_PAGE = 50
 
     @classmethod

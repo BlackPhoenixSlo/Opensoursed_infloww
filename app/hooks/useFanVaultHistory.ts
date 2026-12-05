@@ -13,15 +13,20 @@ export interface FanVaultEntry {
   was_purchased: boolean;
   last_purchase_at: string | null;
   total_paid_cents: number;
+  currency?: string | null;
 }
 
 export interface FanVaultHistoryResp {
   by_media: Record<string, FanVaultEntry>;
+  currency?: string | null;
 }
 
 // by_media always set: a reply without it used to crash the whole Thread.
 export function normalizeVaultHistory(resp: Partial<FanVaultHistoryResp> | null | undefined): FanVaultHistoryResp {
-  return { ...resp, by_media: resp?.by_media ?? {} };
+  const byMedia = resp?.by_media ?? {};
+  if (resp?.currency === undefined) return { ...resp, by_media: byMedia };
+  const currency = resp.currency;
+  return { ...resp, by_media: Object.fromEntries(Object.entries(byMedia).map(([k, e]) => [k, { ...e, currency }])) };
 }
 
 export function vaultHistoryKey(accountId: string | null, fanId: FanId | null) {

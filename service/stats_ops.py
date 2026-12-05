@@ -174,7 +174,9 @@ async def per_automation(
                          AND mass), from `messages.automation_kind`
       • revenue_cents  — earnings attributed to this automation's messages,
                          the attribution view's answer, materialised as
-                         `transactions.credit_automation_kind` (rollups)
+                         `transactions.credit_automation_kind` (rollups),
+                         in `currency` (the one Creator's own, else USD
+                         only; `subtotals` keep every currency apart)
       • llm_calls / tokens_in / tokens_out / cost — LLM spend, from
                          `grok_calls.purpose`
 
@@ -203,6 +205,7 @@ async def per_automation(
                 "automation": kind,
                 "messages_sent": 0,
                 "revenue_cents": 0,
+                "by_cur": {},
                 "llm_calls": 0,
                 "tokens_in": 0,
                 "tokens_out": 0,
@@ -229,11 +232,16 @@ async def per_automation(
         for r in (await s.execute(mq)).all():
             _bucket(r.kind)["messages_sent"] = int(r.n or 0)
 
+        book = await tx_rollup.ledger(s, account_ids)
+        cur = book.scope(account_ids)
         for r in await tx_rollup.window_sums(
-                s, ("automation_kind",), account_ids=account_ids, start=start, end=end,
-                where={"status": TRACKED_STATUSES, "kind": REVENUE_KINDS}):
-            if r.automation_kind is not None:
-                _bucket(r.automation_kind)["revenue_cents"] = int(r.gross_cents or 0)
+                s, ("automation_kind",), account_ids=account_ids, start=start, end=end, ledger=book,
+                currency=tx_rollup.SPLIT, where={"status": TRACKED_STATUSES, "kind": REVENUE_KINDS}):
+            if r.automation_kind is not None and r.currency is not None:
+                b = _bucket(r.automation_kind)
+                tx_rollup.add(b["by_cur"], r.currency, int(r.gross_cents or 0))
+                if r.currency == cur:
+                    b["revenue_cents"] = int(r.gross_cents or 0)
 
         gq = (
             select(
@@ -260,16 +268,19 @@ async def per_automation(
             b["cost_millicents"] = int(r.mc or 0)
 
     rows = [
-        {**b, "cost_cents": round(b["cost_millicents"] / 100, 4)}
+        {**{k: v for k, v in b.items() if k != "by_cur"}, "subtotals": tx_rollup.subtotals(b["by_cur"]),
+         "cost_cents": round(b["cost_millicents"] / 100, 4)}
         for b in agg.values()
     ]
     rows.sort(key=lambda r: (r["revenue_cents"], r["messages_sent"]), reverse=True)
     total_mc = sum(r["cost_millicents"] for r in rows)
     return {
         "rows": rows,
+        "currency": cur,
         "totals": {
             "messages_sent": sum(r["messages_sent"] for r in rows),
             "revenue_cents": sum(r["revenue_cents"] for r in rows),
+            "subtotals": tx_rollup.merge(*(r["subtotals"] for r in rows)),
             "llm_calls": sum(r["llm_calls"] for r in rows),
             "cost_millicents": total_mc,
             "cost_cents": round(total_mc / 100, 4),

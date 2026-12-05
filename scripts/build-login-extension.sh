@@ -14,7 +14,7 @@ ZIP="infloww-rea-login-capture-${VERSION}.zip"
 
 FILES=(
   popup.js popup.html background.js bridge.js interceptor.js
-  fansly_bridge.js fansly_interceptor.js manifest.json
+  fansly_bridge.js fansly_interceptor.js privacy_bridge.js privacy_interceptor.js manifest.json
   icons/icon16.png icons/icon32.png icons/icon48.png icons/icon128.png
 )
 

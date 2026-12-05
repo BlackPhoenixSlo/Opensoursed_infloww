@@ -6,6 +6,11 @@ import time
 CRASH_WAIT = 5.0
 BLANK_PASSES = 3
 WORKER_TYPES = frozenset({"worker", "service_worker", "shared_worker"})
+CLOSABLE_WORKERS = WORKER_TYPES - {"service_worker"}
+SW_PATTERNS = [{"urlPattern": "*", "requestStage": "Request"}]
+SW_FREEZE = (("Fetch.enable", {"patterns": SW_PATTERNS}), ("Debugger.enable", {}),
+             ("Debugger.setInstrumentationBreakpoint", {"instrumentation": "beforeScriptExecution"}),
+             ("Debugger.pause", {}))
 TARGET_END = {"Target.targetCrashed": "crashed", "Target.targetDestroyed": "destroyed",
               "Target.detachedFromTarget": "detached"}
 
@@ -16,6 +21,29 @@ def _is_web(url: str) -> bool:
 
 def _ended(conn, tid: str, kind: str, mark: int) -> bool:
     return conn.ended[kind].get(tid, 0) > mark
+
+
+async def freeze_service_worker(conn, sid, tid: str) -> str:
+    # Measured: closeTarget unlists a service worker but it keeps running and leaks; a paused debugger holds it.
+    mark, frozen = conn.seq, True
+    for method, params in SW_FREEZE:
+        try:
+            await conn.send(method, params, sid, timeout=3)
+        except Exception:
+            frozen = False
+    if frozen:
+        return "frozen"
+    return "gone" if _ended(conn, tid, "destroyed", mark) or _ended(conn, sid, "detached", 0) else "failed"
+
+
+async def freeze_tracked(conn, sid, info: dict, pending: set, settled) -> str:
+    pending.add(sid)
+    try:
+        return settled(sid, info, await freeze_service_worker(conn, sid, info["targetId"]))
+    except Exception as e:
+        return type(e).__name__
+    finally:
+        pending.discard(sid)
 
 
 async def _attach(conn, sessions: dict, tid: str):
@@ -68,7 +96,7 @@ async def crash_confirmed(conn, tids: list, sessions: dict) -> set:
 
 
 async def blank_web_pages(conn, sessions: dict, close_others: bool = False) -> tuple[int, list]:
-    # Crash before navigating: pagehide beacons escape Fetch and offline; SWs stop first or their scope hangs.
+    # Crash before navigating: pagehide beacons escape Fetch and offline. No stopAllWorkers: it unfreezes SWs.
     mark = conn.seq
     seen, tried, unconfirmed = set(), set(), set()
     for _ in range(BLANK_PASSES):
@@ -76,19 +104,12 @@ async def blank_web_pages(conn, sessions: dict, close_others: bool = False) -> t
         web = [t for t in infos if _is_web(t.get("url", ""))]
         pages = [t["targetId"] for t in web if t["type"] == "page"]
         frames = [t["targetId"] for t in infos if t["type"] == "iframe" and t["targetId"] not in tried]
-        workers = [t["targetId"] for t in infos if close_others and t["type"] in WORKER_TYPES]
+        workers = [t["targetId"] for t in infos if close_others and t["type"] in CLOSABLE_WORKERS]
         if not pages and not frames and not workers:
             break
         seen |= set(pages)
         for tid in pages:
             await _attach(conn, sessions, tid)
-        sid = next((sessions[tid] for tid in pages if sessions.get(tid)), None)
-        if sid:
-            for method in ("ServiceWorker.enable", "ServiceWorker.stopAllWorkers"):
-                try:
-                    await conn.send(method, {}, sid, timeout=3)
-                except Exception:
-                    pass
         for tid in workers:
             try:
                 await conn.send("Target.closeTarget", {"targetId": tid}, timeout=3)
@@ -116,5 +137,5 @@ async def blank_web_pages(conn, sessions: dict, close_others: bool = False) -> t
         unconfirmed |= {t["targetId"] for t in infos
                         if (t["type"] == "page" and _is_web(t.get("url", "")))
                         or (t["type"] == "iframe" and t["targetId"] not in tried)
-                        or (close_others and t["type"] in WORKER_TYPES)}
+                        or (close_others and t["type"] in CLOSABLE_WORKERS)}
     return len(seen), sorted(unconfirmed)

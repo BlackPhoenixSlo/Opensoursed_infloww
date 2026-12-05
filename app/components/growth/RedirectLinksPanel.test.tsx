@@ -26,9 +26,11 @@ vi.mock("@/components/growth/LinksListFrame", () => ({
   GrowthHbFrame: ({ children }: { children: React.ReactNode }) => children,
   RowMenu: () => null,
 }));
+vi.mock("@/hooks/useCan", () => ({ useAccountPlatform: () => "onlyfans" }));
 vi.mock("@/components/growth/RedirectLinkStats", () => ({ LinkStats: () => null, ClickSparkline: () => null }));
 
-import { RedirectLinksPanel } from "./RedirectLinksPanel";
+import { copyPlatformName, type Platform } from "@/lib/platform";
+import { redirectIntro, RedirectLinksPanel } from "./RedirectLinksPanel";
 
 beforeEach(() => {
   growth.botAvailable = false;
@@ -61,5 +63,16 @@ describe("RedirectLinksPanel", () => {
     fireEvent.submit(form);
     fireEvent.submit(form);
     expect(growth.create).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("Custom redirect links intro names the Creator's platform", () => {
+  it.each<[Platform, string]>([
+    ["onlyfans", "For a target that isn’t your OnlyFans profile — a Linktree, a landing page, a link you want to swap later. "
+      + "We count clicks; subscriber attribution isn’t possible here, since the visitor never lands on OnlyFans."],
+    ["privacy", "For a target that isn’t your privacy.com.br profile — a Linktree, a landing page, a link you want to swap later. "
+      + "We count clicks; subscriber attribution isn’t possible here, since the visitor never lands on privacy.com.br."],
+  ])("%s", (p, want) => {
+    expect(redirectIntro(copyPlatformName(p))).toBe(want);
   });
 });

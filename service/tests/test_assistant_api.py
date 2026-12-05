@@ -16,6 +16,7 @@ os.environ["ALLOW_ANONYMOUS_ADMIN"] = "1"
 
 from fastapi import HTTPException  # noqa: E402
 
+import accounts  # noqa: E402
 import assistant_api  # noqa: E402
 import auth  # noqa: E402
 from automations import _common  # noqa: E402
@@ -1006,7 +1007,7 @@ async def case_the_renderer_runs_with_no_database_at_all():
         account_id="acc_pure", label="Rae", fan=fan, skip=None,
         banned=None, welcomed=None, drip=None,
         memberships=[], rows=[row], paid_ids=set(), runs={},
-        money=[("tip", 1, 4500)], missing=["send_followup"],
+        money=[("tip", 1, 4500, "USD"), ("tip", 1, 2203, "EUR")], missing=["send_followup"],
         is_payer=True, muted_creator=False,
         audiences=[], audiences_other=False)
 
@@ -1015,7 +1016,8 @@ async def case_the_renderer_runs_with_no_database_at_all():
         in out, out
     assert "- skip_list: no row." in out, out
     assert "turn ownership: the FAN spoke last" in out, out
-    assert "1 x tip $45.00" in out, out
+    assert "1 x tip $45.00; 1 x tip 22.03 EUR" in out, out
+    assert "Content money $45.00 + 22.03 EUR" in out, out
     assert ('scheduled fan-facing kinds: send_followup (its beats read "followup"). '
             "None of them reaches him FROM NOW ON") in out, out
     assert len(out) <= assistant_evidence.CAP_CHARS, len(out)
@@ -2235,6 +2237,21 @@ async def case_full_ai_over_top_spend_names_the_stop():
     assert "Lifetime $1,500.00 vs top spend $1,000.00" in out, out
 
 
+async def case_a_non_usd_creator_reads_lifetime_spend_as_unknown():
+    aid, fan_id = "acc_fa_privacy", 1187168190
+    saved = accounts.SESSIONS_DIR, accounts.ACCOUNTS_DIR
+    tmp = Path(tempfile.mkdtemp(prefix="fa_privacy_"))
+    accounts.SESSIONS_DIR, accounts.ACCOUNTS_DIR = tmp, tmp / "accounts"
+    try:
+        accounts.save_meta(aid, {"id": aid, "nickname": aid, "platform": "privacy"})
+        await _seed_full_ai(aid, fan_id, spend=150000)
+        out = await _fa_pack(aid, fan_id)
+    finally:
+        accounts.SESSIONS_DIR, accounts.ACCOUNTS_DIR = saved
+    assert "lifetime_spend_cents: unknown." in out and "Lifetime unknown vs top spend $1,000.00" in out, out
+    assert assistant_evidence_full_ai.FULL_AI_STOP["top_spend"] not in out, out
+
+
 async def case_full_ai_off_rule_says_off():
     aid, fan_id = "acc_fa_off", 1187168092
     await _seed_full_ai(aid, fan_id, enabled=False)
@@ -2560,6 +2577,7 @@ _harness.run(
     case_full_ai_a_queued_reply_is_named_with_its_due_time,
     case_full_ai_unanswered_with_nothing_queued_is_flagged,
     case_full_ai_over_top_spend_names_the_stop,
+    case_a_non_usd_creator_reads_lifetime_spend_as_unknown,
     case_full_ai_off_rule_says_off,
     case_no_full_ai_rule_adds_no_full_ai_line,
     case_a_failing_full_ai_read_degrades_to_one_line,

@@ -75,6 +75,8 @@ def _accounts(con, d: Dataset, sessions: Path, user_id: str) -> None:
             "last_used_at": iso(d.now - timedelta(minutes=3 + 11 * i))}))
         if c.get("platform") == "fansly":
             (a / "fansly_session.json").write_text(json.dumps(c["fansly_session"]))
+        elif c.get("platform") == "privacy":
+            (a / "privacy_session.json").write_text(json.dumps(c["privacy_session"]))
         else:
             (a / "session_demo.json").write_text("{}")
             (a / "latest.json").write_text(json.dumps({"session": "session_demo.json", "ts": iso(d.now)}))

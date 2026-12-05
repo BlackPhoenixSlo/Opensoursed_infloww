@@ -278,7 +278,8 @@ def case_window_sums_equal_the_ledger_for_any_window():
     async def go(account_ids, start, end):
         async with get_session() as s:
             rows = await tx_rollup.window_sums(s, ("kind", "employee_id"), account_ids=account_ids,
-                                               start=start, end=end)
+                                               start=start, end=end, ledger=await tx_rollup.ledger(s, account_ids),
+                                               currency=tx_rollup.USD)
         return {(r.kind, r.employee_id): (r.gross_cents, r.net_cents, r.net_missing, r.net_or_80_cents, r.sales,
                                           r.fee_cents, r.vat_cents)
                 for r in rows}
@@ -408,7 +409,8 @@ def case_an_unparseable_occurred_at_breaks_no_write():
 
     async def days():
         async with get_session() as s:
-            return await stats._day_sums(s, ("kind",), None, account_ids=[aid], start=None, end=None)
+            return await stats._day_sums(s, ("kind",), None, account_ids=[aid], start=None, end=None,
+                                         ledger=await tx_rollup.ledger(s, [aid]), currency=tx_rollup.USD)
     assert all(r["day"] for r in asyncio.run(days())), "the dirty row is in no day, and fails no read"
     _sql("UPDATE transactions SET occurred_at = :o WHERE id = :t", o=_ts(T0), t=tid)
     _assert_exact("after its occurred_at is fixed")

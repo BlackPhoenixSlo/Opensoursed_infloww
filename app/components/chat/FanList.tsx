@@ -844,9 +844,10 @@ export function FanList({
               // cache lag on the lifetime figure shows no phantom $0 next to
               // a populated last-buy time; null while spend is unknown.
               totalSpendCents={totalSpendOf(spend, recentSpendMap.get(key))}
+              spendCurrency={spend?.currency ?? null}
               subscriptionStatus={spend?.subscription_status ?? null}
               expiredAt={spend?.expired_at ?? null}
-              lastPurchase={lastPurchaseMap.get(key) ?? null}
+              lastPurchase={lastPurchaseMap.get(key) ?? spend?.last_purchase_at ?? null}
               lastPpvPurchase={activity.lastPpvPurchase.get(key) ?? null}
               selected={selected?.accountId === accountId && selected?.fanId === c.withUser.id}
               oweDot={showOweDots && lastMessageFromFan(c, accountId)}

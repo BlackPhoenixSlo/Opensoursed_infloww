@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { Users } from "lucide-react";
 
 vi.mock("@/lib/plugins.generated.register", () => ({ PLUGINS: [] }));
@@ -7,6 +7,9 @@ import {
   CHATTER_OPT_IN_PAGES,
   FANSLY_NAV,
   PERMISSION_PAGES,
+  PLATFORM_NAV,
+  PRIVACY_MANAGER_GROUP,
+  PRIVACY_NAV,
   SETTINGS_TABS,
   SIDEBAR,
   SIDEBAR_FOOTER,
@@ -30,7 +33,9 @@ import {
   visibleSidebar,
   type NavNode,
 } from "@/lib/nav";
+import { NO_FLAGS } from "@/lib/featureFlags";
 import { mirrorPageOfHref } from "@/lib/of-mirror-route";
+import { PRIVACY_MIRROR_SECTIONS } from "@/lib/privacy-mirror-pages";
 
 const OWNER = { chatterOnly: false, grantedPages: null };
 
@@ -260,6 +265,7 @@ describe("session sidebars (Owner, Team Leader, Chatter)", () => {
       "Scripts",
       "Message pro",
       "Vault pro",
+      "My Automations: Full AI Chat",
       "—",
       "Creators: Manage creators / Custom proxy",
       "Employees: Manage employees / Shift schedule",
@@ -300,7 +306,7 @@ describe("session sidebars (Owner, Team Leader, Chatter)", () => {
 });
 
 describe("Leak tracker item (leak-tracker phase-01, story 8)", () => {
-  const LEAKS = { leak_tracker: true, fansly_manager: false };
+  const LEAKS = { ...NO_FLAGS, leak_tracker: true };
   const employee = (pages: string[] | null, flags = LEAKS) =>
     ({ chatterOnly: true, grantedPages: sessionGrantedPages(true, { pages }), flags });
   const creators = (f: Parameters<typeof drawnSidebar>[1]) =>
@@ -371,11 +377,12 @@ describe("platform nav map (Infloww's fanslyMenu, index.9f50f370.js @10699639)",
     expect(sidebarFor("onlyfans")).toBe(SIDEBAR);
   });
 
-  it("Fansly mode with fansly_manager off: no Fansly Manager group; Scripts, Message pro, Vault pro, the divider, Creators and Employees", () => {
+  it("Fansly mode with fansly_manager off: no Fansly Manager group; Scripts, Message pro, Vault pro, Full AI, the divider, Creators and Employees", () => {
     expect(outline(visibleSidebar(sidebarFor("fansly"), OWNER))).toEqual([
       "Scripts",
       "Message pro",
       "Vault pro",
+      "My Automations: Full AI Chat",
       "—",
       "Creators: Manage creators / Custom proxy",
       "Employees: Manage employees / Shift schedule",
@@ -398,7 +405,7 @@ describe("platform nav map (Infloww's fanslyMenu, index.9f50f370.js @10699639)",
     ["Tracking Links", "/fansly-manager/tracking-links", "/of-manager/statistics"],
     ["Settings", "/fansly-manager/settings", "/of-manager/settings"],
   ];
-  const on = { fansly_manager: true, leak_tracker: false };
+  const on = { ...NO_FLAGS, fansly_manager: true };
   const managerLabels = (f: Parameters<typeof visibleSidebar>[1]) => {
     const group = visibleSidebar(sidebarFor("fansly"), f).find((n) => isGroup(n) && n.label === "Fansly Manager");
     return group && isGroup(group) ? group.children.map((c) => c.label) : [];
@@ -458,13 +465,15 @@ describe("platform nav map (Infloww's fanslyMenu, index.9f50f370.js @10699639)",
     expect(deniedPage("/fansly-manager/bookmarks", new Set(["/of-manager/collections/bookmarks/all"]))).toBeNull();
   });
 
-  it("Fansly's links are the 14 flagged Fansly Manager entries plus OnlyFans' Scripts, Message pro and Vault pro", () => {
+  it("Fansly's links are the 14 flagged Fansly Manager entries plus OnlyFans' Scripts, Message pro, Vault pro and Full AI pages", () => {
     const links = FANSLY_NAV.flatMap((n) => (isDivider(n) ? [] : isGroup(n) ? n.children : [n]));
     expect(links.map((l) => [l.href, l.flag])).toEqual([
       ...FANSLY_MANAGER.map(([, href]) => [href, "fansly_manager"]),
       ["/growth/scripts", undefined],
       ["/messages-pro", undefined],
       ["/growth/vault-pro", undefined],
+      ["/full-ai-chatter", undefined],
+      ["/ai-rules", undefined],
     ]);
     const onlyfans = new Set(SIDEBAR.flatMap((n) => (isDivider(n) ? [] : isGroup(n) ? n.children : [n])).map((l) => l.href));
     for (const l of links.filter((x) => !x.flag)) expect(onlyfans.has(l.href)).toBe(true);
@@ -490,6 +499,16 @@ describe("platform nav map (Infloww's fanslyMenu, index.9f50f370.js @10699639)",
     expect(platformOfPath("/settings/general")).toBeNull();
   });
 
+  it("every platform's sidebar page keeps that platform: the switch, the sidebar and the page agree", () => {
+    for (const p of Object.keys(PLATFORM_NAV) as (keyof typeof PLATFORM_NAV)[]) {
+      const hrefs = sidebarFor(p).flatMap((n) => (isDivider(n) ? [] : isGroup(n) ? n.children : [n])).map((l) => l.href);
+      for (const href of hrefs) expect([p, null], `${p} ${href}`).toContain(platformOfPath(href));
+    }
+    for (const href of ["/full-ai-chatter", "/ai-rules"]) {
+      for (const p of Object.keys(PLATFORM_NAV) as (keyof typeof PLATFORM_NAV)[]) expect(isPlatformPage(p, href)).toBe(true);
+    }
+  });
+
   it("isPlatformPage: Fansly's own and shared pages, not the common ones", () => {
     expect(isPlatformPage("fansly", "/fansly-manager/lists")).toBe(true);
     expect(isPlatformPage("fansly", "/growth/scripts")).toBe(true);
@@ -504,8 +523,8 @@ describe("platform nav map (Infloww's fanslyMenu, index.9f50f370.js @10699639)",
       { label: "Lit", href: "/lit" },
     ];
     expect(outline(visibleSidebar(nodes, OWNER))).toEqual(["Lit"]);
-    expect(outline(visibleSidebar(nodes, { ...OWNER, flags: { fansly_manager: false, leak_tracker: false } }))).toEqual(["Lit"]);
-    expect(outline(visibleSidebar(nodes, { ...OWNER, flags: { fansly_manager: true, leak_tracker: false } }))).toEqual([
+    expect(outline(visibleSidebar(nodes, { ...OWNER, flags: NO_FLAGS }))).toEqual(["Lit"]);
+    expect(outline(visibleSidebar(nodes, { ...OWNER, flags: { ...NO_FLAGS, fansly_manager: true } }))).toEqual([
       "Dark", "Group: Dark child", "Lit",
     ]);
   });
@@ -514,46 +533,188 @@ describe("platform nav map (Infloww's fanslyMenu, index.9f50f370.js @10699639)",
     expect(firstPage("onlyfans")).toBe("/");
     expect(firstPage("fansly")).toBe("/growth/scripts");
   });
+
+  it("privacy.com.br draws its Manager group, Fansly's built pages and Full AI Chat over the common nav; a switch lands on the first unflagged page", () => {
+    expect(outline(sidebarFor("privacy")).slice(1)).toEqual([
+      "Scripts", "Message pro", "Vault pro", "My Automations: Full AI Chat / AI rules",
+      "—", "Creators: Manage creators / Custom proxy / Leak tracker", "Employees: Manage employees / Shift schedule",
+    ]);
+    expect(sidebarFor("privacy")[0]).toBe(PRIVACY_NAV[0]);
+    expect(firstPage("privacy")).toBe("/growth/scripts");
+  });
+
+  it("a built page privacy.com.br shares with another Platform belongs to neither, so opening it keeps privacy.com.br", () => {
+    for (const href of ["/growth/scripts", "/messages-pro", "/growth/vault-pro", "/full-ai-chatter", "/ai-rules"]) {
+      expect(isPlatformPage("privacy", href)).toBe(true);
+      expect(platformOfPath(href)).toBeNull();
+    }
+    expect(platformOfPath("/growth/auto-mass")).toBe("onlyfans");
+  });
+});
+
+describe("Privacy Manager nav (PRIVACY_NAV)", () => {
+  const PRIVACY_MANAGER: [string, string, string][] = [
+    ["Homepage", "/privacy-manager/home", "/of-manager/home"],
+    ["Profile", "/privacy-manager/profile", "/of-manager/profile"],
+    ["Messages", "/privacy-manager/chat", "/of-manager/messages"],
+    ["Statements", "/privacy-manager/myprivacy", "/of-manager/statements"],
+    ["Bank", "/privacy-manager/banco", "/of-manager/bank"],
+    ["Media Vault", "/privacy-manager/vault", "/of-manager/vault"],
+    ["Collections", "/privacy-manager/colecoes", "/of-manager/collections"],
+    ["Scheduled Posts", "/privacy-manager/agendado", "/of-manager/queue"],
+    ["Notifications", "/privacy-manager/creator-hub", "/of-manager/notifications"],
+    ["Followers", "/privacy-manager/follow", "/of-manager/collections"],
+    ["Settings", "/privacy-manager/settings", "/of-manager/settings"],
+  ];
+  const on = { ...NO_FLAGS, privacy_manager: true };
+  const entries = (f: Parameters<typeof visibleSidebar>[1]) => {
+    const group = visibleSidebar(PRIVACY_NAV, f).find((n) => isGroup(n) && n.label === PRIVACY_MANAGER_GROUP.label);
+    return group && isGroup(group) ? group.children.map((c) => c.label) : [];
+  };
+
+  it("is one Privacy Manager group whose entries are the section table's sections, one each", () => {
+    expect(PRIVACY_NAV.filter((n) => isGroup(n) && n.label === PRIVACY_MANAGER_GROUP.label)).toHaveLength(1);
+    expect(outline(PRIVACY_NAV)[0]).toBe(`Privacy Manager: ${PRIVACY_MANAGER.map(([label]) => label).join(" / ")}`);
+    const sections = PRIVACY_MANAGER.map(([, href]) => href.slice("/privacy-manager/".length));
+    expect([...sections].sort()).toEqual(Object.keys(PRIVACY_MIRROR_SECTIONS).sort());
+  });
+
+  it("each entry is flagged privacy_manager and answers to its OnlyFans counterpart's Permission page, on its route and below it", () => {
+    for (const [label, href, permission] of PRIVACY_MANAGER) {
+      expect(findNavLink(href)).toMatchObject({ label, flag: "privacy_manager", permission });
+      expect(PERMISSION_PAGES.has(permission)).toBe(true);
+      const granted = new Set([...PERMISSION_PAGES].filter((p) => p !== permission));
+      expect(entries({ chatterOnly: true, grantedPages: granted, flags: on })).not.toContain(label);
+      for (const path of [href, `${href}/x`]) {
+        expect(deniedPage(path, granted)).toBe(permission);
+        expect(deniedPage(path, new Set([permission]))).toBeNull();
+        expect(deniedPage(path, null)).toBeNull();
+      }
+    }
+  });
+
+  it("flag off hides every entry; flag on with Role enforcement off shows all 11", () => {
+    expect(entries(OWNER)).toEqual([]);
+    expect(entries({ ...OWNER, flags: NO_FLAGS })).toEqual([]);
+    expect(entries({ ...OWNER, flags: on })).toEqual(PRIVACY_MANAGER.map(([label]) => label));
+  });
+
+  it("Collections and Followers both open on OnlyFans' Collections grant", () => {
+    expect(entries({ chatterOnly: true, grantedPages: new Set(["/of-manager/collections"]), flags: on })).toEqual(["Collections", "Followers"]);
+  });
+
+  it("Settings > Refer answers to Statements (referral earnings), not Settings, and is no nav entry", () => {
+    const settingsOnly = new Set(["/of-manager/settings"]);
+    expect(deniedPage("/privacy-manager/settings/refer", settingsOnly)).toBe("/of-manager/statements");
+    expect(deniedPage("/privacy-manager/settings/refer/", settingsOnly)).toBe("/of-manager/statements");
+    expect(deniedPage("/privacy-manager/settings/refer", new Set(["/of-manager/statements"]))).toBeNull();
+    expect(deniedPage("/privacy-manager/settings/language", settingsOnly)).toBeNull();
+    expect(findNavLink("/privacy-manager/settings/refer")).toBeUndefined();
+  });
+
+  it("an encoded path is decoded before the grant lookup; a section with no entry is denied to an enforced role", () => {
+    const noBank = new Set([...PERMISSION_PAGES].filter((p) => p !== "/of-manager/bank"));
+    for (const path of ["/privacy-manager/%62anco", "/privacy-manager/banco%2Fmywallet", "/privacy-manager/%62anco/mywallet"])
+      expect(deniedPage(path, noBank)).toBe("/of-manager/bank");
+    expect(deniedPage("/privacy-manager/settings%2Frefer", new Set(["/of-manager/settings"]))).toBe("/of-manager/statements");
+    for (const path of ["/privacy-manager/nope", "/privacy-manager/%2562anco", "/privacy-manager/%E0%A4%A", "/privacy-manager/__proto__"])
+      expect(deniedPage(path, new Set(PERMISSION_PAGES))).not.toBeNull();
+    expect(deniedPage("/privacy-manager/nope", null)).toBeNull();
+    expect(deniedPage("/privacy-manager", new Set())).toBeNull();
+    expect(deniedPage("/privacy-manager/banco", new Set(["/of-manager/bank"]))).toBeNull();
+  });
+
+  it("is privacy.com.br's PLATFORM_NAV, so that Platform owns its pages and draws the group", () => {
+    const hrefs = new Set(allNavLinks().map((l) => l.href));
+    for (const [, href] of PRIVACY_MANAGER) expect(hrefs.has(href)).toBe(true);
+    expect(PLATFORM_NAV.privacy).toBe(PRIVACY_NAV);
+    expect(PLATFORM_NAV.fansly).toBe(FANSLY_NAV);
+    for (const [, href] of PRIVACY_MANAGER) expect(platformOfPath(`${href}/x`)).toBe("privacy");
+    expect(isPlatformPage("privacy", "/creators")).toBe(false);
+    expect(entries({ ...OWNER, flags: on })).toEqual(PRIVACY_MANAGER.map(([label]) => label));
+    expect(outline(visibleSidebar(sidebarFor("privacy"), { ...OWNER, flags: on }))[0]).toBe(
+      `Privacy Manager: ${PRIVACY_MANAGER.map(([label]) => label).join(" / ")}`,
+    );
+  });
 });
 
 describe("openPopout", () => {
+  beforeEach(() => vi.useFakeTimers());
+  afterEach(() => {
+    vi.clearAllTimers();
+    vi.useRealTimers();
+    vi.restoreAllMocks();
+    delete window.fasttShell;
+  });
+
   function popoutOn(path: string, raised = true) {
     const [pathname, search = ""] = path.split("?");
     const win = {
       location: { pathname, search: search && `?${search}`, href: path },
       focus: vi.fn(),
       closed: false,
+      close() { this.closed = true; },
       document: { hasFocus: () => raised },
     };
     const open = vi.spyOn(window, "open").mockReturnValue(win as unknown as Window);
-    return { win, open, done: () => open.mockRestore() };
+    return { win, open };
   }
 
-  it.each([
-    [true, 0],
-    [false, 1],
-  ])("an open Messages Pro window that came forward=%s: %s more windows", (raised, extra) => {
-    vi.useFakeTimers();
-    const { open, done } = popoutOn("/messages-pro", raised);
-    openPopout("/messages-pro");
+  it.each([true, false])("keeps one named browser window when focused=%s", (raised) => {
+    const { win: original, open } = popoutOn("/messages-pro", raised);
+    const windows = [{ name: "messages-pro", win: original }];
+    open.mockImplementation((href, name) => {
+      const existing = windows.find((entry) => entry.name === name && !entry.win.closed);
+      if (existing) return existing.win as unknown as Window;
+      const win = { ...original, closed: false, location: { ...original.location, href: String(href ?? "") } };
+      windows.push({ name: name ?? "", win });
+      return win as unknown as Window;
+    });
+
+    openPopout("/messages-pro/acc1/123");
+    vi.advanceTimersByTime(100);
+    openPopout("/messages-pro/acc1/456");
     vi.runAllTimers();
-    expect(open.mock.calls.filter(([, target]) => target === "_blank")).toEqual(
-      extra ? [["/messages-pro", "_blank", "popup,width=1470,height=915"]] : [],
+
+    const live = windows.filter(({ win }) => !win.closed);
+    expect(live.map(({ name, win }) => [name, win.location.href])).toEqual([
+      ["messages-pro", "/messages-pro/acc1/456"],
+    ]);
+    expect(original.closed).toBe(!raised);
+    expect(windows.slice(1).map(({ win }) => win.location.href)).toEqual(
+      raised ? [] : ["/messages-pro/acc1/456"],
     );
-    done();
-    vi.useRealTimers();
+  });
+
+  it("leaves an unfocused browser window alone when it already shows the link, so its draft survives", () => {
+    const { win, open } = popoutOn("/messages-pro/acc1/123", false);
+    openPopout("/messages-pro/acc1/123");
+    vi.runAllTimers();
+    expect(win.closed).toBe(false);
+    expect(open).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([true, false])("raises only the latest deep link when the window stays open=%s", (staysOpen) => {
+    window.fasttShell = { isDesktop: true } as typeof window.fasttShell;
+    const { open, win } = popoutOn("/messages-pro", false);
+    openPopout("/messages-pro/acc1/123");
+    vi.advanceTimersByTime(100);
+    openPopout("/messages-pro/acc1/456");
+    win.closed = !staysOpen;
+    vi.runAllTimers();
+    expect(open.mock.calls.slice(2)).toEqual([
+      staysOpen
+        ? ["/messages-pro/acc1/456", "_blank"]
+        : ["/messages-pro/acc1/456", "messages-pro", "popup,width=1470,height=915"],
+    ]);
   });
 
   it("the desktop app hands a buried Messages Pro window its own page as a tab, so the app raises it", () => {
-    vi.useFakeTimers();
     window.fasttShell = { isDesktop: true } as typeof window.fasttShell;
-    const { open, done } = popoutOn("/messages-pro/acc1/123?x=1", false);
+    const { open } = popoutOn("/messages-pro/acc1/123?x=1", false);
     openPopout("/messages-pro");
     vi.runAllTimers();
     expect(open.mock.calls.at(-1)).toEqual(["/messages-pro/acc1/123?x=1", "_blank"]);
-    done();
-    delete window.fasttShell;
-    vi.useRealTimers();
   });
 
   it("a window whose page it may not read is sent to the link", () => {
@@ -566,11 +727,10 @@ describe("openPopout", () => {
 
   it("Messages Pro leaves a window on the inbox or a Deep link where it is, and focuses it", () => {
     for (const path of ["/messages-pro", "/messages-pro/acc1/123"]) {
-      const { win, done } = popoutOn(path);
+      const { win } = popoutOn(path);
       openPopout("/messages-pro");
       expect(win.location.href).toBe(path);
       expect(win.focus).toHaveBeenCalled();
-      done();
     }
   });
 
@@ -579,10 +739,9 @@ describe("openPopout", () => {
       ["/messages-pro", "/messages-pro/acc1/123", "/messages-pro/acc1/123"],
       ["/", "/messages-pro", "/messages-pro"],
     ]) {
-      const { win, done } = popoutOn(path);
+      const { win } = popoutOn(path);
       openPopout(href);
       expect(win.location.href).toBe(to);
-      done();
     }
   });
 

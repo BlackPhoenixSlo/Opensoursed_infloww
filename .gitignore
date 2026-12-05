@@ -72,6 +72,8 @@ chatterly.db.pre_*
 
 # HAR network captures — large + contain live session cookies/tokens/PII
 *.har
+# Raw capture roots (default ~/Downloads/<site>-live-capture); ignored here too in case --root points inside the tree
+*-live-capture/
 
 # Legacy reference dump (336MB, includes credentials.json) — local-only
 OF_AUTOMATIONV1/

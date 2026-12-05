@@ -6,6 +6,7 @@ from datetime import datetime
 from typing import Any
 
 import automation_executor as ax
+from local_thread import thread_reader
 from of_shapes import queue_id
 
 log = logging.getLogger(__name__)
@@ -17,10 +18,11 @@ def _media_of(m: dict) -> set[int]:
 
 
 async def sent_ppv(client: Any, fan_id: int, since: datetime, price_cents: int, *,
-                   media=None) -> dict:
+                   media=None, account_id: str) -> dict:
     # A timeout often still delivers: one chat read; with media, only the single non-mass-copy message carrying exactly those media.
     try:
-        data = await asyncio.to_thread(lambda: client.get_messages(fan_id, limit=10, peek=True))
+        src = thread_reader(account_id, client)
+        data = await asyncio.to_thread(lambda: src.get_messages(fan_id, limit=10, peek=True))
     except Exception:
         log.warning("could not read back a failed PPV fan=%s", fan_id,
                     exc_info=True)

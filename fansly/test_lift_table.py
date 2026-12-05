@@ -10,6 +10,7 @@ import _harness  # noqa: E402
 import platforms  # noqa: E402
 import test_platform_lift_table as lift  # noqa: E402
 
+PARITY = lift.PARITY_DOCS["fansly"]
 CAPTURE_TODO = ROOT / "fansly" / "capture" / "CAPTURE_TODO.md"
 COL = {name: i for i, name in enumerate(lift.COLUMNS)}
 
@@ -21,7 +22,7 @@ _FOLLOW_UP = re.compile(r"#\d+\b.*|https://github\.com/\S+/pull/\d+.*|pending \S
 
 
 def lift_rows() -> list[list[str]]:
-    return lift.table_rows(lift.PARITY.read_text())[2:]
+    return lift.table_rows(PARITY.read_text())[2:]
 
 
 def capture_rows() -> set[str]:
@@ -77,8 +78,8 @@ def _report(problems: list[str]) -> None:
 
 
 def case_a_each_reason_in_exactly_one_row_and_the_set_equals_every_refusal():
-    rows = lift.table_rows(lift.PARITY.read_text())
-    _report(lift.failures(rows, lift.expected_reasons(platforms.ALL, tuple(platforms.Lack), lift.kind_verdicts())))
+    rows = lift.table_rows(PARITY.read_text())
+    _report(lift.failures(rows, lift.expected_reasons(platforms.FANSLY, tuple(platforms.Lack), lift.kind_verdicts())))
 
 
 def case_b_every_lifted_by_parses_and_resolves_in_capture_todo():
@@ -91,7 +92,7 @@ def evidence_path_problems(rows: list[list[str]]) -> list[str]:
     for row in rows:
         for cited in re.findall(r"`([^`]+)`", row[COL["Grade + evidence"]]):
             path = re.split(r":\d+$", cited.split("#", 1)[0], maxsplit=1)[0]
-            if _PATH.fullmatch(path) and not any((base / path).exists() for base in (ROOT, lift.PARITY.parent)):
+            if _PATH.fullmatch(path) and not any((base / path).exists() for base in (ROOT, PARITY.parent)):
                 missing.append(f"{row[0]}: {cited} does not exist")
     return missing
 

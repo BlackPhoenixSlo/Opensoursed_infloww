@@ -14,6 +14,7 @@ import {
 import { PLATFORMS, PLATFORM_NAME, hasSession, platformRow, type Platform, type PlatformRow } from "@/lib/platform";
 import BrowserbaseLoginCard from "@/components/setup/BrowserbaseLoginCard";
 import FanslyPasteSessionCard, { FANSLY_T } from "@/components/setup/FanslyPasteSessionCard";
+import PrivacyPasteSessionCard from "@/components/setup/PrivacyPasteSessionCard";
 import {
   CreatorsDetailsForm, EditCreatorForm, HB_DIM, LinkedLine, T, creatorDetailsError,
   assignedIds, currentProxy, proxyText, toast, useProxyList, useRoster, useSaveAccountDetails,
@@ -37,14 +38,25 @@ const SECTIONS = {
   browserbase: { id: "add-creator-browserbase", name: "Browserbase login", platform: "onlyfans", method: "browser" },
   fansly: { id: "add-creator-fansly", name: "Fansly paste session", platform: "fansly", method: "extension" },
   fanslyBrowser: { id: "add-creator-fansly-browser", name: "Fansly browser login", platform: "fansly", method: "browser" },
+  privacy: { id: "add-creator-privacy", name: "privacy.com.br paste session", platform: "privacy", method: "extension" },
+  privacyBrowser: {
+    id: "add-creator-privacy-browser", name: "privacy.com.br browser login", platform: "privacy", method: "browser",
+  },
 } as const;
 export type SectionKey = keyof typeof SECTIONS;
 
+export const relinkSection = (platform: string | null): SectionKey | undefined =>
+  platform === "browserbase" ? platform
+    : (Object.keys(SECTIONS) as SectionKey[]).find((k) => SECTIONS[k].platform === platform && SECTIONS[k].method === "browser");
+
 type Relink = PlatformRow["relink"];
+
+const PASTE_LINKER = { pinsAccount: true, modalSubmit: true, recovery: false };
 
 export const LINKERS: Record<Relink, { pinsAccount: boolean; modalSubmit: boolean; recovery: boolean }> = {
   browserbase: { pinsAccount: false, modalSubmit: false, recovery: true },
-  fansly: { pinsAccount: true, modalSubmit: true, recovery: false },
+  fansly: PASTE_LINKER,
+  privacy: PASTE_LINKER,
 };
 
 export const profileLine = (row: PlatformRow | undefined, username: string | null | undefined): string | undefined =>
@@ -162,6 +174,28 @@ export default function AddCreatorModal({ extInstalled, onClose, at, draft, link
   const cancel = <IfButton onClick={close} disabled={!closable}>{T.cancel}</IfButton>;
 
   const pin = (r: PlatformRow) => (LINKERS[r.relink].pinsAccount ? accountId : undefined);
+  const sessionPasteLogin = (browserKey: SectionKey, pasteKey: SectionKey, PasteCard: typeof PrivacyPasteSessionCard) =>
+    (r: PlatformRow, on: boolean) => (
+      <>
+        <Section k={browserKey} hidden={!on || method !== "browser"}>
+          <BrowserbaseLoginCard
+            platform={r.key} onLinked={linked(r.key)} initialNickname={nickname} keepProxy={recovery}
+            active={on && method === "browser"} onBusy={reportBusy.login} expectedAccountId={pin(r)} cellAccountId={accountId}
+          />
+        </Section>
+        {on && (
+          <Section k={pasteKey} hidden={method !== "extension"}>
+            <p className="md:hidden text-sm text-muted">{mobileSessionLine(r.label)}</p>
+            <div className="hidden md:block">
+              <PasteCard
+                onLinked={linked(r.key)} initialNickname={nickname} formId={r.extensionFormId} expectedAccountId={pin(r)}
+                onBusy={reportBusy.paste}
+              />
+            </div>
+          </Section>
+        )}
+      </>
+    );
   // A Platform's sign-ins stay mounted (`hidden`, never conditionally rendered): unmounting BrowserbaseLoginCard cancels its running job.
   const loginCards: Record<Relink, (r: PlatformRow, on: boolean) => ReactNode> = {
     browserbase: (r, on) => (
@@ -189,27 +223,8 @@ export default function AddCreatorModal({ extInstalled, onClose, at, draft, link
         </Section>
       </>
     ),
-    fansly: (r, on) => (
-      <>
-        <Section k="fanslyBrowser" hidden={!on || method !== "browser"}>
-          <BrowserbaseLoginCard
-            platform={r.key} onLinked={linked(r.key)} initialNickname={nickname} keepProxy={recovery}
-            active={on && method === "browser"} onBusy={reportBusy.login} expectedAccountId={pin(r)} cellAccountId={accountId}
-          />
-        </Section>
-        {on && (
-          <Section k="fansly" hidden={method !== "extension"}>
-            <p className="md:hidden text-sm text-muted">{mobileSessionLine(r.label)}</p>
-            <div className="hidden md:block">
-              <FanslyPasteSessionCard
-                onLinked={linked(r.key)} initialNickname={nickname} formId={r.extensionFormId} expectedAccountId={pin(r)}
-                onBusy={reportBusy.paste}
-              />
-            </div>
-          </Section>
-        )}
-      </>
-    ),
+    fansly: sessionPasteLogin("fanslyBrowser", "fansly", FanslyPasteSessionCard),
+    privacy: sessionPasteLogin("privacyBrowser", "privacy", PrivacyPasteSessionCard),
   };
 
   let body: ReactNode;

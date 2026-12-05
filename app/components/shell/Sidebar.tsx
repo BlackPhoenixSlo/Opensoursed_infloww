@@ -74,6 +74,10 @@ export default function Sidebar({
   const where = `${platform} ${active}`;
   const [choice, setChoice] = useState<{ label: string | null; where: string } | null>(null);
   const openGroup = choice?.where === where ? choice.label : undefined;
+  const navRef = useRef<HTMLElement>(null);
+  useEffect(() => {
+    navRef.current?.querySelector<HTMLElement>('[aria-current="page"]')?.scrollIntoView?.({ block: "nearest" });
+  }, [where]);
 
   const link = (l: NavLink, sub = false, footer = false) => {
     const Icon = l.icon;
@@ -156,6 +160,7 @@ export default function Sidebar({
       <PlatformSwitcher collapsed={collapsed} />
 
       <nav
+        ref={navRef}
         aria-label="Main"
         className={cn("flex-1 min-h-0 overflow-y-auto no-scrollbar flex flex-col gap-2", collapsed && "items-center")}
       >

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
+import platforms
 from automations._markers import strip_narration
 from automations._outbound_guard import apply_word_restriction, scan_offplatform
 from automations._style_flags import load_strip_emojis
@@ -22,11 +23,12 @@ def _refuse(stage: str, detail: str) -> Verdict:
 
 
 # A plan's text is REFUSED, not rewritten: the owner approved the exact text and a silent rewrite would send words nobody saw.
-def chain(raw: str, words: list[str], strip_emoji: bool) -> Verdict:
+def chain(raw: str, words: list[str], strip_emoji: bool, *, restrict: bool = True,
+          rivals: bool = False) -> Verdict:
     text = (raw or "").strip()
     if not text:
         return _refuse("empty", "the text is empty")
-    final = apply_word_restriction(text)
+    final = apply_word_restriction(text, restrict=restrict)
     if strip_emoji:
         final = strip_emojis(final)
     final = final.strip()
@@ -36,7 +38,7 @@ def chain(raw: str, words: list[str], strip_emoji: bool) -> Verdict:
     forms = list(dict.fromkeys([text, final, seen]))
     if any(strip_narration(f).strip() != f.strip() for f in forms):
         return _refuse("narration", "the text has a *stage direction* (or *emphasis*); write it without stars")
-    leaks = list(dict.fromkeys(label for f in forms for label in scan_offplatform(f)))
+    leaks = list(dict.fromkeys(label for f in forms for label in scan_offplatform(f, rivals=rivals)))
     if leaks:
         return _refuse("offplatform", "off-platform content: " + ", ".join(leaks))
     kept, hits = filter_banned(forms, words, "block")
@@ -48,4 +50,6 @@ def chain(raw: str, words: list[str], strip_emoji: bool) -> Verdict:
 async def run(raw: str, account_id: str) -> Verdict:
     """`chain` with the Creator's Agency word list and emoji flag loaded."""
     words, _mode = await load_banned_words(account_id)
-    return chain(raw, words, await load_strip_emojis(account_id))
+    p = platforms.for_account(account_id)
+    return chain(raw, words, await load_strip_emojis(account_id),
+                 restrict=p.of_word_list, rivals=p.offplatform_rivals)

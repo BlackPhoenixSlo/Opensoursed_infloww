@@ -1,6 +1,5 @@
 "use client";
 
-import { usePathname } from "next/navigation";
 import { useQuery } from "@tanstack/react-query";
 
 import { NotAvailable } from "@/components/shell/NotAvailable";
@@ -9,23 +8,18 @@ import { useFlags } from "@/components/shell/useFlags";
 import { IfCreatorSelect, useSetCreatorParam } from "@/components/ui/infloww";
 import { TableSkeleton } from "@/components/ui/Skeleton";
 import { useAccountLabel } from "@/hooks/useAccounts";
-import { fanslyRouteOf } from "@/lib/fansly-mirror-route";
-import { useFanslyPick } from "@/lib/fanslyMirrorPick";
+import { useMirrorPick } from "@/lib/mirrorPick";
 import { ofMeQuery } from "@/lib/ofMe";
 
-export function FanslyMirrorChrome({ children }: { children: React.ReactNode }) {
-  const [section = "", ...path] = (usePathname() ?? "").split("/").filter(Boolean).slice(1);
+export function FanslyMirrorChrome({ label, children }: { label: string; children: React.ReactNode }) {
   const flags = useFlags();
-  const route = fanslyRouteOf(section, path, null);
-  if (route?.kind !== "mirror") return <>{children}</>;
-
   if (!flags) return <div className="p-4"><TableSkeleton rows={6} /></div>;
-  if (!flags.fansly_manager) return <NotAvailable label={route.label} />;
-  return <Chrome label={route.label}>{children}</Chrome>;
+  if (!flags.fansly_manager) return <NotAvailable label={label} />;
+  return <Chrome label={label}>{children}</Chrome>;
 }
 
 function Chrome({ label, children }: { label: string; children: React.ReactNode }) {
-  const { failed, live, pick, shown } = useFanslyPick();
+  const { failed, live, pick, shown } = useMirrorPick("fansly");
   const pickCreator = useSetCreatorParam();
 
   return (

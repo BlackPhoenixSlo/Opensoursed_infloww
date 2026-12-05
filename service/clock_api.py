@@ -11,6 +11,7 @@ from sqlalchemy.exc import IntegrityError
 
 import agency_copy
 import cell_mode
+import tx_rollup
 from cell_activity import cell_activity, latest_activity
 from auth import get_request_user
 from db.engine import get_session, sync_database_url
@@ -661,9 +662,15 @@ async def shift_records(
     async with get_session() as s:
         events = await _events_in_range(s, employee_id, from_, to, required=False)
         sales = await event_sales(s, events, datetime.utcnow())
+
+        def money(credits: list) -> dict[str, Any]:
+            by: dict[str | None, int] = {}
+            for c in credits:
+                tx_rollup.add(by, c.currency, c.amount_cents)
+            return {"sales_cents": by.get(tx_rollup.USD, 0), "subtotals": tx_rollup.subtotals(by)}
         return {"records": [{
             **rec,
-            "sales_cents": sum(c.amount_cents for c in sales[rec["clock_event_id"]]),
+            **money(sales[rec["clock_event_id"]]),
             "sales": len({c.tx_id for c in sales[rec["clock_event_id"]]}),
         } for rec in await _records(s, events)]}
 

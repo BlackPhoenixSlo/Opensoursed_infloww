@@ -8,6 +8,10 @@ vi.mock("@/hooks/useCan", async () => {
     useAccountPlatform: () => platform.current,
   };
 });
+vi.mock("@/hooks/useAccountRow", async (orig) => {
+  const { can } = await import("@/lib/platform");
+  return { ...(await orig<object>()), useAccountCan: (_: unknown, cap: Parameters<typeof can>[1]) => can(platform.current, cap) };
+});
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { ReactNode } from "react";
@@ -49,8 +53,7 @@ vi.mock("@/hooks/useLastPurchases", () => ({
 const { sales } = vi.hoisted(() => ({
   sales: {
     seeded: false, unsold: false, items: null as unknown[] | null,
-    summary: null as { max_cents: number; avg_cents: number } | null,
-    placeholder: false,
+    summary: null as Record<string, unknown> | null,
   },
 }));
 const SALE = {
@@ -71,9 +74,8 @@ const UNSOLD_MEDIA = {
 const { historyArgs } = vi.hoisted(() => ({ historyArgs: vi.fn() }));
 vi.mock("@/hooks/useFanPpvHistory", () => ({
   useFanPpvHistory: (...args: unknown[]) => (historyArgs(...args), {
-    data: { items: sales.items ?? (sales.seeded ? [SALE] : []), summary: sales.summary ?? { max_cents: sales.seeded ? 1000 : 0, avg_cents: 0 } },
+    data: { items: sales.items ?? (sales.seeded ? [SALE] : []), summary: sales.summary ?? { max_cents: sales.seeded ? 1000 : 0, avg_cents: 0 }, currency: "USD" },
     isLoading: false,
-    isPlaceholderData: sales.placeholder,
   }),
 }));
 vi.mock("@/hooks/useFanChatMedia", () => ({
@@ -154,7 +156,6 @@ beforeEach(() => {
   sales.unsold = false;
   sales.items = null;
   sales.summary = null;
-  sales.placeholder = false;
   insights.current = undefined;
   historyArgs.mockClear();
   qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
@@ -594,8 +595,8 @@ describe("Fan insights blocks", () => {
   it("with insights loaded, Spending power and Chargeback risk show their labels, and the risk's share is its tooltip", () => {
     insights.current = {
       spending_power: { label: "Top 5%", spend_30d_cents: 5000, population: 25 },
-      chargeback_risk: { label: "Medium", pct: 50, paid_cents: 10000, reversed_cents: 5000 },
-      ppv_recent: { count: 0, bought: 0, buy_rate_pct: null, highest_cents: null, lowest_cents: null },
+      chargeback_risk: { label: "Medium", pct: 50, paid_cents: 10000, reversed_cents: 5000, currency: "USD" },
+      ppv_recent: { count: 0, bought: 0, buy_rate_pct: null, highest_cents: null, lowest_cents: null, currency: "USD" },
     };
     showEveryBlock();
     renderInsights();
@@ -663,34 +664,32 @@ describe("Fan insights Spending behavior", () => {
     expect(within(ppv).getByText(/Avg$/).textContent).toBe("— Avg");
   });
 
-  it("with a part-filled page, Highest spend and PPV Avg show the page's highest and average price; with a full page, both read —", () => {
+  it("PPV Avg, Tip Avg, Highest spend and Last spend read the whole-ledger summary, with the spend's type", () => {
     sales.items = [purchase(1, 1250, "2026-03-04T12:00:00Z"), purchase(2, 500, "2026-03-01T12:00:00Z")];
-    sales.summary = { max_cents: 1250, avg_cents: 875 };
-    renderInsights();
-    let block = screen.getByRole("region", { name: "Spending behavior" });
-    expect(rowsOf(block)[4]).toEqual(["Highest spend", "$12.50"]);
-    expect(within(within(block).getAllByRole("definition")[2]).getByText(/Avg$/).textContent).toBe("$8.75 Avg");
-    expect(within(block).queryByText(/^(Max|Avg)$/)).toBeNull();
-    cleanup();
-    qc.clear();
-
-    sales.items = Array.from({ length: 12 }, (_, i) => purchase(i + 1, 100 * (i + 1), "2026-02-01T12:00:00Z"));
-    sales.summary = { max_cents: 1200, avg_cents: 650 };
-    renderInsights();
-    block = screen.getByRole("region", { name: "Spending behavior" });
-    expect(rowsOf(block)[4]).toEqual(["Highest spend", "—"]);
-    expect(within(within(block).getAllByRole("definition")[2]).getByText(/Avg$/).textContent).toBe("— Avg");
-  });
-
-  it("while the shown page is the previous query's placeholder (Load more or another Fan in flight), Highest spend and PPV Avg read —", () => {
-    sales.items = [purchase(1, 1250, "2026-03-04T12:00:00Z"), purchase(2, 500, "2026-03-01T12:00:00Z")];
-    sales.summary = { max_cents: 1250, avg_cents: 875 };
-    sales.placeholder = true;
+    sales.summary = {
+      count: 2, max_cents: 1250, avg_cents: 875, tips_cents: 51200, tips_count: 3,
+      highest: { kind: "tip", cents: 51200, at: "2026-03-04T12:00:00Z" },
+      last: { kind: "ppv_message", cents: 1250, at: "2026-03-04T12:00:00Z" },
+    };
     renderInsights();
     const block = screen.getByRole("region", { name: "Spending behavior" });
+    const rows = rowsOf(block);
 
-    expect(rowsOf(block)[4]).toEqual(["Highest spend", "—"]);
-    expect(within(within(block).getAllByRole("definition")[2]).getByText(/Avg$/).textContent).toBe("— Avg");
+    expect(rows[1][1]).toMatch(/^Mar 4PPV \| \$12\.50$/);
+    expect(rows[4]).toEqual(["Highest spend", "$512Tip | Mar 4, 2026"]);
+    const defs = within(block).getAllByRole("definition");
+    expect(within(defs[2]).getByText(/Avg$/).textContent).toBe("$8.75 Avg");
+    expect(within(defs[3]).getByText(/Avg$/).textContent).toBe("$170.67 Avg");
+  });
+
+  it("Last spend and Highest spend never read below a bought PPV the chart shows", () => {
+    sales.seeded = true;
+    sales.summary = { count: 1, max_cents: 500, avg_cents: 500, highest: { kind: "tip", cents: 500, at: "2025-12-01T00:00:00Z" } };
+    renderInsights();
+    const rows = rowsOf(screen.getByRole("region", { name: "Spending behavior" }));
+
+    expect(rows[1][1]).toMatch(/PPV \| \$10$/);
+    expect(rows[4]).toEqual(["Highest spend", "$10PPV | Jan 2, 2026"]);
   });
 });
 
@@ -698,48 +697,38 @@ function purchase(id: number, cents: number, at: string | null) {
   return { ...SALE, transaction_id: id, message_id: null, price_cents: cents, purchased_at: at };
 }
 
-function bucketsOf(chart: HTMLElement): string[] {
-  return within(chart).getAllByTitle(/: \$/).map((b) => b.getAttribute("title")!.split(": ").pop()!);
+function pillsOf(chart: HTMLElement): string[] {
+  return within(chart).getAllByTitle(/^(Bought|Locked) /).map((p) => p.getAttribute("title")!.split("\n")[0]);
 }
 
-describe("Fan insights Purchases over time", () => {
-  it("seeded purchases draw 12 gross buckets from the first purchase to now, and with no purchases the empty text shows", () => {
-    vi.useFakeTimers({ toFake: ["Date"] });
-    try {
-      vi.setSystemTime(new Date("2026-01-13T00:00:00Z"));
-      sales.items = [
-        purchase(1, 1000, "2026-01-01T00:00:00Z"),
-        purchase(2, 500, "2026-01-01T12:00:00Z"),
-        purchase(3, 2500, "2026-01-06T00:30:00"),
-        purchase(4, 700, "2026-01-12T23:00:00Z"),
-        purchase(5, 300, "2026-01-13T00:00:00Z"),
-        purchase(6, 900, null),
-      ];
-      renderInsights();
-      const block = screen.getByRole("region", { name: "Spending behavior" });
-      const chart = within(block).getByRole("img", { name: "Purchases over time" });
+describe("Fan insights PPV timeline", () => {
+  it("the Spending card charts every priced PPV sent, bought and locked, under its Max and Min; with nothing sent the empty text shows", () => {
+    sales.seeded = true;
+    sales.unsold = true;
+    renderInsights();
+    const block = screen.getByRole("region", { name: "Spending behavior" });
+    const chart = within(block).getByRole("group", { name: "PPV timeline" });
 
-      expect(bucketsOf(chart)).toEqual([
-        "$15", "$0", "$0", "$0", "$0", "$25",
-        "$0", "$0", "$0", "$0", "$0", "$10",
-      ]);
-      expect(within(block).getByText("peak $25")).toBeTruthy();
-      expect(within(block).getByText("now")).toBeTruthy();
-      cleanup();
-      qc.clear();
+    expect(pillsOf(chart)).toEqual(["Bought $10.00", "Locked $15.00"]);
+    expect(within(chart).getByText("Max:").textContent).toBe("Max: $15");
+    expect(within(chart).getByText("Min:").textContent).toBe("Min: $10");
+    expect(within(chart).getByText("Jan 2, 2026")).toBeTruthy();
+    expect(within(chart).getByText("Jan 5, 2026")).toBeTruthy();
+    expect(within(chart).getByText("Bought")).toBeTruthy();
+    expect(within(chart).getByText("Locked")).toBeTruthy();
+    expect(within(chart).queryByRole("button", { name: /^Preview/ })).toBeNull();
+    cleanup();
+    qc.clear();
 
-      sales.items = [];
-      renderInsights();
-      const empty = screen.getByRole("region", { name: "Spending behavior" });
-      expect(within(empty).getByText("Purchases over time")).toBeTruthy();
-      expect(within(empty).getByText("No PPV purchases yet.")).toBeTruthy();
-      expect(within(empty).queryByRole("img", { name: "Purchases over time" })).toBeNull();
-    } finally {
-      vi.useRealTimers();
-    }
+    sales.seeded = false;
+    sales.unsold = false;
+    renderInsights();
+    const empty = screen.getByRole("region", { name: "Spending behavior" });
+    expect(within(empty).getByText("No PPVs sent yet.")).toBeTruthy();
+    expect(within(empty).queryByRole("group", { name: "PPV timeline" })).toBeNull();
   });
 
-  it("Full history ↗ selects the Sales tab, whose first block is Purchases over time", async () => {
+  it("Full history ↗ selects the Sales tab, whose first block is the PPV timeline with thumbs", async () => {
     const user = userEvent.setup();
     sales.seeded = true;
     renderInsights();
@@ -750,45 +739,51 @@ describe("Fan insights Purchases over time", () => {
     expect(within(pane).getByRole("tab", { name: "Sales" }).getAttribute("aria-selected")).toBe("true");
     expect(within(pane).getByRole("heading", { name: "Sales" })).toBeTruthy();
     const first = within(within(pane).getByRole("tabpanel")).getAllByRole("region")[0];
-    expect(within(first).getByRole("heading", { level: 3 }).textContent).toBe("Purchases over time");
-    expect(bucketsOf(within(first).getByRole("img", { name: "Purchases over time" }))).toHaveLength(12);
+    expect(within(first).getByRole("heading", { level: 3 }).textContent).toBe("PPV timeline");
+    const chart = within(first).getByRole("group", { name: "PPV timeline" });
+    expect(within(chart).getByRole("button", { name: "Preview the $10.00 PPV" })).toBeTruthy();
   });
 });
 
 describe("Fan insights Sales tab", () => {
-  it("a seeded purchase shows its date, gross, net and sender in the Sales table, and Buy rate, Highest and Lowest price read —", async () => {
+  it("Buy rate, Highest and Lowest price come from the chart's PPVs, and one PPV list shows each with its sender", async () => {
     const user = userEvent.setup();
-    sales.items = [
-      { ...purchase(1, 1250, "2026-03-04T12:00:00Z"), net_cents: 1000, employee_name: "Fixture Chatter" },
-      purchase(2, 500, "2026-03-01T12:00:00Z"),
-    ];
+    sales.items = [{ ...SALE, net_cents: 800, employee_name: "Fixture Chatter" }];
+    sales.seeded = true;
+    sales.unsold = true;
     renderInsights();
     await user.click(screen.getByRole("tab", { name: "Sales" }));
     const block = screen.getByRole("region", { name: "Sales" });
 
-    expect(rowsOf(block)).toEqual([["Buy rate", "—"], ["Highest price", "—"], ["Lowest price", "—"]]);
-    const table = within(block).getByRole("table");
-    expect(within(table).getAllByRole("columnheader").map((h) => h.textContent))
-      .toEqual(["Date", "Gross", "Net", "Sent by"]);
-    const [, seeded, bare] = within(table).getAllByRole("row");
-    expect(within(seeded).getAllByRole("cell").map((c) => c.textContent))
-      .toEqual(["Mar 4", "$12.50", "$10", "Fixture Chatter"]);
-    expect(within(bare).getAllByRole("cell").map((c) => c.textContent))
-      .toEqual(["Mar 1", "$5", "—", "—"]);
+    expect(rowsOf(block)).toEqual([["Buy rate", "1/2 (50%)"], ["Highest price", "$15"], ["Lowest price", "$10"]]);
+    expect(within(block).getByTitle("1 of the last 2 PPVs bought")).toBeTruthy();
+    expect(within(block).queryByRole("table")).toBeNull();
+    expect(within(block).getByText("Fixture Chatter")).toBeTruthy();
+    expect(within(block).getByText("Locked")).toBeTruthy();
+    expect(within(block).queryByText(/loading media/i)).toBeNull();
   });
 
-  it("with insights loaded, Buy rate shows the share of recent PPVs bought, with Highest and Lowest price", async () => {
+  it("with nothing sent, Buy rate, Highest and Lowest price read —", async () => {
+    const user = userEvent.setup();
+    renderInsights();
+    await user.click(screen.getByRole("tab", { name: "Sales" }));
+    expect(rowsOf(screen.getByRole("region", { name: "Sales" })))
+      .toEqual([["Buy rate", "—"], ["Highest price", "—"], ["Lowest price", "—"]]);
+  });
+
+  it.each([["USD", "$34", "$5"], ["EUR", "€34.00", "€5.00"]])("without the chat gallery (%s), Buy rate, Highest and Lowest price fall back to recent PPV insights in the Creator's currency", async (currency, hi, lo) => {
+    platform.current = "fansly";
     const user = userEvent.setup();
     insights.current = {
       spending_power: { label: "Bottom", spend_30d_cents: 0, population: 25 },
-      chargeback_risk: { label: null, pct: null, paid_cents: 0, reversed_cents: 0 },
-      ppv_recent: { count: 30, bought: 10, buy_rate_pct: 33, highest_cents: 3400, lowest_cents: 500 },
+      chargeback_risk: { label: null, pct: null, paid_cents: 0, reversed_cents: 0, currency },
+      ppv_recent: { count: 30, bought: 10, buy_rate_pct: 33, highest_cents: 3400, lowest_cents: 500, currency },
     };
     renderInsights();
     await user.click(screen.getByRole("tab", { name: "Sales" }));
     const block = screen.getByRole("region", { name: "Sales" });
 
-    expect(rowsOf(block)).toEqual([["Buy rate", "33%"], ["Highest price", "$34"], ["Lowest price", "$5"]]);
+    expect(rowsOf(block)).toEqual([["Buy rate", "10/30 (33%)"], ["Highest price", hi], ["Lowest price", lo]]);
     expect(within(block).getByTitle("10 of the last 30 PPVs bought")).toBeTruthy();
   });
 
@@ -810,19 +805,19 @@ describe("Fan insights Sales tab", () => {
     ]);
   });
 
-  it("Load more asks the purchase history for 32 items", async () => {
+  it("the purchase history starts at the 50-PPV window and Load more asks for 50 more", async () => {
     const user = userEvent.setup();
-    sales.items = Array.from({ length: 12 }, (_, i) =>
-      purchase(i + 1, 100 * (i + 1), `2026-02-${String(i + 1).padStart(2, "0")}T12:00:00Z`));
+    sales.items = Array.from({ length: 50 }, (_, i) =>
+      purchase(i + 1, 100 * (i + 1), `2026-02-01T${String(i % 24).padStart(2, "0")}:00:00Z`));
     renderInsights();
     await user.click(screen.getByRole("tab", { name: "Sales" }));
-    expect(historyArgs).toHaveBeenLastCalledWith("acct-a", 7, 12);
+    expect(historyArgs).toHaveBeenLastCalledWith("acct-a", 7, 50);
     const block = screen.getByRole("region", { name: "Sales" });
 
-    await user.click(within(block).getByRole("button", { name: "Show 9 more" }));
+    await user.click(within(block).getByRole("button", { name: "Show 47 more" }));
     await user.click(within(block).getByRole("button", { name: "Load more from server" }));
 
-    expect(historyArgs).toHaveBeenLastCalledWith("acct-a", 7, 32);
+    expect(historyArgs).toHaveBeenLastCalledWith("acct-a", 7, 100);
   });
 });
 
@@ -1036,14 +1031,14 @@ describe("Fan insights on a Fansly Creator", () => {
     expect(within(menu).getAllByRole("menuitem").map((m) => m.textContent)).toEqual(["Organization metrics"]);
   });
 
-  it("the Sales tab keeps the Sales table and drops the purchased-media rows", async () => {
+  it("the Sales tab lists ledger sales without the gallery refresh", async () => {
     platform.current = "fansly";
     sales.seeded = true;
     const user = userEvent.setup();
     renderInsights();
     await user.click(screen.getByRole("tab", { name: "Sales" }));
     const block = screen.getByRole("region", { name: "Sales" });
-    expect(within(block).getByRole("table")).toBeTruthy();
+    expect(within(block).getByText(/Jan 2, 2026/)).toBeTruthy();
     expect(within(block).queryByRole("button", { name: "Refresh gallery" })).toBeNull();
   });
 });

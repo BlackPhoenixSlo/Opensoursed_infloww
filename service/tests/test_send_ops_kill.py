@@ -254,7 +254,8 @@ async def case_scheduled_resubmit_uses_one_wire_op():
             if fallback:
                 platform = SimpleNamespace(
                     lacks={server.platforms.Lack.SERVER_SCHEDULE},
-                    backend=SimpleNamespace(check_sendable=lambda **_: None, Shim=SimpleNamespace(send_refusal=lambda _: None)))
+                    backend=SimpleNamespace(check_sendable=lambda **_: None,
+                                            Shim=SimpleNamespace(send_refusal=lambda _: None, send_message=lambda **_: None)))
                 with patch.object(server.platforms, "for_account", return_value=platform):
                     for _ in range(2):
                         await server.of_schedule_message(fan, req, server._ScheduleMessageBody(text="once", scheduled_date=at))
@@ -289,7 +290,8 @@ async def case_cancelled_schedule_resubmit_cannot_deliver():
             if fallback:
                 platform = SimpleNamespace(
                     lacks={server.platforms.Lack.SERVER_SCHEDULE},
-                    backend=SimpleNamespace(check_sendable=lambda **_: None, Shim=SimpleNamespace(send_refusal=lambda _: None)))
+                    backend=SimpleNamespace(check_sendable=lambda **_: None,
+                                            Shim=SimpleNamespace(send_refusal=lambda _: None, send_message=lambda **_: None)))
                 with patch.object(server.platforms, "for_account", return_value=platform):
                     first, second = await asyncio.gather(*(server.of_schedule_message(
                         fan, req, server._ScheduleMessageBody(text="once", scheduled_date=at)) for _ in range(2)))

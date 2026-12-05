@@ -8,14 +8,16 @@ from typing import Any
 from sqlalchemy import case, func, or_, select
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 
+import platforms
 from automation_registry import register
 from automation_rule_read import primary_rule, rule_steps, rules_of_kind
 from db.engine import get_session
 from job_queue import current_rule_id
 from db.models import AccountAiConfig, Fan, FanProfile, GrokCall, Message, ScrapeHistory, Transaction
 import llm_client
-import platforms
+import tx_rollup
 from llm_client import LLMCapExceeded, LLMError
+from ._prompt_rules import a_or_an
 from ._fan_notes import build_facts_note, facts_from_fan, push_nick_and_notes
 from ._knobs import bool_knob, coerce_ids
 from ._model_pick import resolve_model
@@ -38,7 +40,7 @@ _SCRAPE_REFRESH_AGE = timedelta(days=7)
 _AUTOSCRAPE_BATCH_MAX = 25
 
 _SYSTEM_PROMPT = (
-    "You build a concise CRM profile of an OnlyFans fan from their chat history "
+    "You build a concise CRM profile of {fan} fan from their chat history "
     "with the creator. You may be given KNOWN INFO already confirmed about him — "
     "treat it as ground truth and BUILD ON it (confirm/refine from the chat, never "
     "drop a known fact). Respond with a SINGLE JSON object and nothing else. Use an "
@@ -127,7 +129,8 @@ async def fan_cadence_knobs(s, account_id: str, fan_id: int, now: datetime,
                Transaction.status == "cleared",
                Transaction.occurred_at >= now - gen_info_plan.RECENT_SPEND_WINDOW)
     )).scalar() or 0
-    return gen_info_plan.tier_knobs(int(lifetime_spend_cents), int(recent), subscribed_at, now)
+    currency = (await tx_rollup.ledger(s, [str(account_id)])).of(str(account_id))
+    return gen_info_plan.tier_knobs(int(lifetime_spend_cents), int(recent), subscribed_at, now, currency)
 
 
 async def _gather_candidates(
@@ -135,6 +138,7 @@ async def _gather_candidates(
 ) -> list[gen_info_plan.Candidate]:
     counts: dict[int, gen_info_plan.Candidate] = {}
     async with get_session() as s:
+        currency = (await tx_rollup.ledger(s, [account_id])).of(account_id)
         rows = (
             await s.execute(
                 select(
@@ -155,6 +159,7 @@ async def _gather_candidates(
             c = counts.get(fan_id)
             if c is None:
                 c = counts[fan_id] = gen_info_plan.Candidate(int(fan_id))
+                c.currency = currency
             c.total_msg_n += 1
             text = gen_info_plan.strip_html(body)[:gen_info_plan.MSG_CLIP]
             # WCFI can count media descriptions. Gen Info applies the same predicate to message text alone.
@@ -164,7 +169,7 @@ async def _gather_candidates(
                     c.first_in_at = created_at
                 c.last_in_at = created_at
                 c.recent_in_at.append(created_at)
-            if direction == "out" and is_paid and (price_cents or 0) > 0:
+            if currency == tx_rollup.USD and direction == "out" and is_paid and (price_cents or 0) > 0:
                 c.spend_cents += int(price_cents or 0)
             c.messages.append((direction, text))
 
@@ -228,7 +233,9 @@ async def _gather_candidates(
             for fid, total in txrows:
                 c = counts.get(int(fid))
                 if c is not None:
-                    c.spend_cents = max(c.spend_cents, int(total or 0))
+                    c.lifetime_cents = int(total or 0)
+                    if currency == tx_rollup.USD:
+                        c.spend_cents = max(c.spend_cents, c.lifetime_cents)
 
         if counts:
             txrecent = (await s.execute(
@@ -500,6 +507,7 @@ async def run(account_id: str, payload: dict, *, run_id: int) -> dict:
       model:      str          override the resolved model for this run.
     """
     payload = payload or {}
+    system_prompt = _SYSTEM_PROMPT.replace("{fan}", a_or_an(platforms.prompt_label(account_id)))
     force_ids = coerce_ids(payload.get("force_ids"))
     refill_ids = coerce_ids(payload.get("refill_ids"))
     limit = int(payload.get("limit") or _DEFAULT_FAN_LIMIT)
@@ -566,7 +574,7 @@ async def run(account_id: str, payload: dict, *, run_id: int) -> dict:
                 result = await llm_client.chat(
                     model=model,
                     messages=[
-                        {"role": "system", "content": _SYSTEM_PROMPT},
+                        {"role": "system", "content": system_prompt},
                         {"role": "user", "content": gen_info_plan.build_user_prompt(c)},
                     ],
                     purpose=_PURPOSE,

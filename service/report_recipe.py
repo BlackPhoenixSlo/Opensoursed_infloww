@@ -7,7 +7,7 @@ from datetime import date, datetime
 from typing import Any, AsyncIterator, Awaitable, Callable
 from zoneinfo import ZoneInfo
 
-from sqlalchemy import and_, select
+from sqlalchemy import and_, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 import csv_export
@@ -49,6 +49,8 @@ class Table:
     tz: str
     dataset: str
     notes: list[str]
+    currency: str = tx_rollup.USD
+    subtotals: list[dict[str, Any]] | None = None
 
 
 @dataclass(frozen=True)
@@ -69,6 +71,8 @@ class _Scope:
     zone: ZoneInfo | None
     week_start: str
     employees: dict[int, str]
+    book: tx_rollup.Ledger
+    currency: str
 
 
 def _zone(name: Any) -> ZoneInfo | None:
@@ -98,7 +102,7 @@ async def agency_scope(s: AsyncSession, user_id: str, now: datetime) -> AgencySc
                        week_start=prefs.get("week_start") or "monday", today=rd.today_in(zone, now))
 
 
-Cells = tuple[list[dict[str, Any]], dict[str, dict[Any, str]], list[str]]
+Cells = tuple[list[dict[str, Any]], dict[str, dict[Any, str]], list[str], list[dict[str, Any]] | None]
 
 
 def history_note(gaps: int) -> str:
@@ -106,15 +110,38 @@ def history_note(gaps: int) -> str:
             "stored: totals there are our ledger's only and may be low")
 
 
+def _money_notes(sc: _Scope, subtotals: list[dict[str, Any]] | None) -> list[str]:
+    notes = [f"{s['currency']} {s['cents'] / 100:.2f} is left out: report money is {sc.currency} only"
+             for s in subtotals or [] if s["currency"] != sc.currency]
+    if any(sc.book.of(a) is None for a in sc.ids):
+        notes.append("Creators banking more than one currency are left out")
+    return notes
+
+
+def _money_source(r: rd.Recipe) -> str:
+    return next(m.source[0] for m in rd.CATALOGUE[r.dataset].metrics.values() if m.unit == "money")
+
+
+def _subtotals(r: rd.Recipe, sc: _Scope, cells: list[dict[str, Any]]) -> list[dict[str, Any]] | None:
+    if len(sc.ids) == 1:
+        return None
+    by: dict[str | None, int] = {}
+    for c in cells:
+        tx_rollup.add(by, c["currency"], int(c.get(_money_source(r)) or 0))
+    return tx_rollup.subtotals(by)
+
+
 async def _sales(r: rd.Recipe, sc: _Scope) -> Cells:
     import stats
     of_cells, gaps = await of_stats_daily.earnings_window(sc.ids, sc.start, sc.end)
     async with get_session() as s:
-        cells = await stats._day_sums(s, ("account_id", "kind"), sc.zone, account_ids=sc.ids, start=sc.start,
-                                      end=sc.end, where={"status": TRACKED_STATUSES})
+        cells = await stats._day_sums(s, ("account_id", "kind", "currency"), sc.zone, account_ids=sc.ids, start=sc.start,
+                                      end=sc.end, ledger=sc.book, currency=tx_rollup.SPLIT,
+                                      where={"status": TRACKED_STATUSES})
         top = await stats._of_top_ups(s, of_cells, ("account_id", "day"))
     if top:
-        cells = stats._plus(cells, top, ("day", "account_id", "kind"))
+        cells = stats._plus(cells, [{**t, "currency": tx_rollup.USD} for t in top],
+                            ("day", "account_id", "kind", "currency"))
     unit = rd.time_unit(r.group_by)
     out = []
     for c in cells:
@@ -125,7 +152,7 @@ async def _sales(r: rd.Recipe, sc: _Scope) -> Cells:
         if unit:
             cell[unit] = rd.period_label(c["day"], unit, sc.week_start)
         out.append(cell)
-    return out, {}, [history_note(gaps)] if gaps else []
+    return out, {}, [history_note(gaps)] if gaps else [], _subtotals(r, sc, out)
 
 
 async def _employee_sales(r: rd.Recipe, sc: _Scope) -> Cells:
@@ -145,13 +172,13 @@ async def _employee_sales(r: rd.Recipe, sc: _Scope) -> Cells:
         if r.kinds and kind not in r.kinds:
             continue
         cell = {"employee": eid, "creator": c.account_id, "kind": kind, "amount_cents": c.amount_cents,
-                "sales": c.sales}
+                "sales": c.sales, "currency": c.currency}
         if unit:
             if c.occurred_at is None:
                 continue
             cell[unit] = rd.edge_label(edges[bucket_of(edges, c.occurred_at)], sc.zone, unit)
         out.append(cell)
-    return out, {}, [fallback] if fallback else []
+    return out, {}, [fallback] if fallback else [], _subtotals(r, sc, out)
 
 
 async def _chat_activity(r: rd.Recipe, sc: _Scope) -> Cells:
@@ -168,14 +195,14 @@ async def _chat_activity(r: rd.Recipe, sc: _Scope) -> Cells:
         if unit:
             cell[unit] = rd.edge_label(edges[int(row.bucket)], sc.zone, unit)
         out.append(cell)
-    return out, {}, []
+    return out, {}, [], None
 
 
 async def _fan_spend(r: rd.Recipe, sc: _Scope) -> Cells:
     from stats_fans import fan_spend_q
     ds = rd.CATALOGUE["fan_spend"]
-    spend = fan_spend_q(sc.ids, sc.start, sc.end,
-                        kinds=rd.ledger_kinds(r.kinds) if r.kinds else None).subquery()
+    kinds = rd.ledger_kinds(r.kinds) if r.kinds else None
+    spend = fan_spend_q(sc.ids, sc.start, sc.end, book=sc.book, currency=sc.currency, kinds=kinds).subquery()
     by = rd.sort_key(r)
     q = (select(spend, Fan.of_display_name, Fan.of_username)
          .outerjoin(Fan, and_(Fan.account_id == spend.c.account_id, Fan.fan_id == spend.c.fan_id))
@@ -183,14 +210,18 @@ async def _fan_spend(r: rd.Recipe, sc: _Scope) -> Cells:
          .limit(min(r.limit or rd.MAX_LIMIT + 1, rd.MAX_LIMIT + 1)))
     async with get_session() as s:
         rows = (await s.execute(q)).all()
+        totals = [] if len(sc.ids) == 1 else [
+            {"currency": code, "total_cents": (await s.execute(select(func.sum(t.c.total_cents)))).scalar() or 0}
+            for code in sorted({tx_rollup.USD, *filter(None, sc.book.codes.values())})
+            for t in [fan_spend_q(sc.ids, sc.start, sc.end, book=sc.book, currency=code, kinds=kinds).subquery()]]
     out, fans = [], {}
     for row in rows:
         key = (row.account_id, int(row.fan_id))
         fans[key] = row.of_display_name or (f"@{row.of_username}" if row.of_username else f"fan {row.fan_id}")
-        out.append({"creator": row.account_id, "fan": key,
+        out.append({"creator": row.account_id, "fan": key, "currency": sc.currency,
                     **{k: int(getattr(row, k) or 0) for k in
                        ("total_cents", "net_or_80_cents", "tips_cents", "ppv_cents", "subs_cents")}})
-    return out, {"fan": fans}, []
+    return out, {"fan": fans}, [], _subtotals(r, sc, totals)
 
 
 ENGINES: dict[str, Callable[[rd.Recipe, _Scope], Awaitable[Cells]]] = {
@@ -215,17 +246,25 @@ async def table(ctx: AgencyContext, raw: Any, *, now: datetime | None = None) ->
         raise RecipeError({"employees": f"not one of your Employees: {foreign[0]}"})
     frm, to = days
     zone = ag.zone
+    async with get_session() as s:
+        book = await tx_rollup.ledger(s, ids) if ids else tx_rollup.Ledger({})
     sc = _Scope(ids=ids, start=parse_bound(frm.isoformat(), "from", zone), end=parse_bound(to.isoformat(), "to", zone),
-                zone=zone, week_start=ag.week_start, employees=ag.employees)
+                zone=zone, week_start=ag.week_start, employees=ag.employees, book=book, currency=book.scope(ids))
     names: dict[str, dict[Any, str]] = {"creator": dict(ag.nicknames), "employee": dict(ag.employees)}
     cells: list[dict[str, Any]] = []
     notes: list[str] = []
+    subtotals = None
     if ids:
-        cells, more, notes = await ENGINES[recipe.dataset](recipe, sc)
+        cells, more, notes, subtotals = await ENGINES[recipe.dataset](recipe, sc)
         names.update(more)
+    if any(m.unit == "money" for m in rd.CATALOGUE[recipe.dataset].metrics.values()):
+        cells = [c for c in cells if c["currency"] == sc.currency]
+        notes = _money_notes(sc, subtotals) + notes
     cols, rows = rd.shape(recipe, cells, names)
+    if sc.currency != tx_rollup.USD:
+        cols = [c.replace("($)", f"({sc.currency})") for c in cols]
     return Table(columns=cols, rows=rows, frm=frm, to=to, tz=zone.key if zone else "UTC",
-                 dataset=recipe.dataset, notes=notes)
+                 dataset=recipe.dataset, notes=notes, currency=sc.currency, subtotals=subtotals)
 
 
 async def _aiter(rows: list[list[Any]]) -> AsyncIterator[list[Any]]:
@@ -296,4 +335,5 @@ async def run(ctx: AgencyContext, recipe: Any, *, now: datetime | None = None) -
     t = await _guarded_table(ctx, recipe, now)
     return {"columns": t.columns, "rows": t.rows[:rd.JSON_MAX_ROWS], "row_count": len(t.rows),
             "truncated": len(t.rows) > rd.JSON_MAX_ROWS,
-            "window": {"from": t.frm.isoformat(), "to": t.to.isoformat(), "tz": t.tz}, "notes": t.notes}
+            "window": {"from": t.frm.isoformat(), "to": t.to.isoformat(), "tz": t.tz}, "notes": t.notes,
+            "currency": t.currency, **({"subtotals": t.subtotals} if t.subtotals is not None else {})}

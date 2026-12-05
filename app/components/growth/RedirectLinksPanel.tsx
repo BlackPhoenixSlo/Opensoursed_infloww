@@ -14,6 +14,8 @@ import {
   useTrackingLinks, useCreateTrackingLink, useDeleteTrackingLink, useTrackingSummary, useUpdateTrackingLink,
 } from "@/hooks/useGrowth";
 import { useGrowthCreator } from "@/hooks/useAccounts";
+import { useAccountPlatform } from "@/hooks/useCan";
+import { copyPlatformName } from "@/lib/platform";
 import { DASH } from "@/components/growth/linkMetrics";
 import { buildPayload, formError, INITIAL_FORM, redirectFormReducer } from "@/components/growth/customRedirectForm";
 import { INITIAL_VIEW, statsRequest, statsViewReducer, summaryCards, verifiedSummary } from "@/components/growth/redirectStats";
@@ -21,6 +23,10 @@ import { LinkStats, ClickSparkline } from "@/components/growth/RedirectLinkStats
 
 const BOT_CHECK_HINT = "Fans pass a Cloudflare bot check (Turnstile) before the redirect; only passed checks count as clicks.";
 const BOT_CHECK_OFF = "Unavailable: the server has no Turnstile keys (TURNSTILE_SITE_KEY / TURNSTILE_SECRET_KEY).";
+
+export const redirectIntro = (platform: string) =>
+  `For a target that isn’t your ${platform} profile — a Linktree, a landing page, a link you want to swap later. `
+  + `We count clicks; subscriber attribution isn’t possible here, since the visitor never lands on ${platform}.`;
 
 function publicUrl(path: string): string {
   if (typeof window === "undefined") return path;
@@ -45,6 +51,7 @@ export function RedirectLinksPanel({ accountId, onAccountChange }: {
   const updateM = useUpdateTrackingLink(accountId);
   const summaryQ = useTrackingSummary(accountId);
   const clicksId = useId();
+  const platform = copyPlatformName(useAccountPlatform(accountId));
 
   const [creating, setCreating] = useState(false);
   const [view, viewDispatch] = useReducer(statsViewReducer, INITIAL_VIEW);
@@ -82,11 +89,7 @@ export function RedirectLinksPanel({ accountId, onAccountChange }: {
             <Badge color="muted">/t/&lt;slug&gt;</Badge>
             {links.length > 0 && <span className="text-fg-dim text-xs">· {links.length}</span>}
           </div>
-          <p className="text-sm text-fg-dim">
-            For a target that isn&rsquo;t your OnlyFans profile — a Linktree, a
-            landing page, a link you want to swap later. We count clicks; subscriber
-            attribution isn&rsquo;t possible here, since the visitor never lands on OnlyFans.
-          </p>
+          <p className="text-sm text-fg-dim">{redirectIntro(platform)}</p>
         </header>
 
         {!linksQ.isLoading && links.length === 0 && (

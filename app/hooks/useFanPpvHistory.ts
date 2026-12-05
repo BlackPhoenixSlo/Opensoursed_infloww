@@ -20,18 +20,29 @@ export interface PpvHistoryItem {
   employee_color: string | null;
 }
 
+export interface SpendEvent {
+  kind: string;
+  cents: number | null;
+  at: string | null;
+}
+
 export interface PpvHistorySummary {
   count: number;
   max_cents: number;
   avg_cents: number;
   tips_cents: number;
+  tips_count?: number;
   messages_cents: number;
   posts_cents: number;
+  total_cents: number;
+  last?: SpendEvent | null;
+  highest?: SpendEvent | null;
 }
 
 export interface PpvHistoryResp {
   items: PpvHistoryItem[];
   summary: PpvHistorySummary;
+  currency: string | null;
 }
 
 export function useFanPpvHistory(
@@ -46,7 +57,8 @@ export function useFanPpvHistory(
       relay.get<PpvHistoryResp>(
         `/admin/fans/${accountId}/${fanId}/ppv-history?limit=${limit}`,
       ),
-    placeholderData: (prev) => prev,
+    placeholderData: (prev, prevQuery) =>
+      prevQuery?.queryKey[1] === accountId && prevQuery?.queryKey[2] === fanId ? prev : undefined,
     staleTime: 60 * 1000,
     refetchOnWindowFocus: true,
   });

@@ -18,6 +18,7 @@ from automation_registry import canonical_kind, kind_family
 import events
 import run_decide
 import send_ops
+from side_effect_gate import write_refusal
 
 log = logging.getLogger("of-relay.automation")
 
@@ -86,6 +87,8 @@ async def enqueue_job(
     op_anchor: str | None = None,
 ) -> int:
     kind = canonical_kind(kind)
+    if (method := run_decide.write_method(kind)) and (why := write_refusal(account_id, method)):
+        raise send_ops.SendRefused(501, "capability", reason=why)
     anchored = send_ops.cells() and kind in run_decide.ANCHORED_KINDS
     if anchored:
         payload = {**(payload or {}), "send_anchor": op_anchor or uuid.uuid4().hex}

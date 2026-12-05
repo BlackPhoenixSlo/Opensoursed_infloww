@@ -495,5 +495,55 @@ async function initFansly() {
   });
 }
 
+
+let privacyCapture = null;
+
+function renderPrivacy() {
+  const line = $("privacy-status-line");
+  const meta = $("privacy-meta");
+  const copy = $("privacy-copy-btn");
+  if (!privacyCapture || !privacyCapture.token || !privacyCapture.accountId) {
+    line.innerHTML = '<span class="warn">Waiting for a logged-in privacy.com.br tab…</span>';
+    meta.textContent = "";
+    copy.disabled = true;
+    return;
+  }
+  line.innerHTML = '<span class="ok">✓ privacy.com.br session captured</span>';
+  meta.innerHTML =
+    `<div>account-id: ${escapeHtml(privacyCapture.accountId)}</div>` +
+    `<div>captured: ${escapeHtml(fmtWhen(privacyCapture.capturedAt) || "?")}</div>`;
+  copy.disabled = false;
+}
+
+function privacySessionJson(cap) {
+  return JSON.stringify({
+    platform: "privacy",
+    accountId: cap.accountId,
+    user_agent: cap.user_agent,
+    token: cap.token,
+  }, null, 2);
+}
+
+async function initPrivacy() {
+  const { lastPrivacyCapture } = await chrome.storage.local.get(["lastPrivacyCapture"]);
+  privacyCapture = lastPrivacyCapture || null;
+  renderPrivacy();
+
+  chrome.storage.onChanged.addListener((changes, area) => {
+    if (area !== "local" || !changes.lastPrivacyCapture) return;
+    privacyCapture = changes.lastPrivacyCapture.newValue || null;
+    renderPrivacy();
+  });
+
+  $("privacy-copy-btn").addEventListener("click", async () => {
+    if (!privacyCapture) return;
+    await copyToClipboard(
+      privacySessionJson(privacyCapture),
+      "privacy.com.br session copied — paste into Add Creator (privacy.com.br)"
+    );
+  });
+}
+
 init();
 initFansly();
+initPrivacy();

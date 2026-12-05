@@ -1,3 +1,9 @@
+import { lastReadText, partialHint } from "@/components/growth/TrackingLinksList";
+import { partialTitle } from "@/components/growth/TrackingDashboard";
+import { listHelp, promoCostNote } from "@/components/growth/LinkMetaFields";
+import { shareFiguresNote } from "@/components/growth/ShareLinksPanel";
+import { unreachableText } from "@/components/growth/LinksListFrame";
+import { copyPlatformName, type Platform } from "@/lib/platform";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 
@@ -1211,6 +1217,18 @@ describe("earnings: claimers x the ledger", () => {
     expect(screen.getByRole("table", { name: "Links list" })).toBeTruthy();
   });
 
+  it("Details of a EUR Creator read in EUR", async () => {
+    const row: Record<string, unknown> = { fan_id: 11, name: "Alice", username: "u11", net_missing_count: 0, also_claimed_by: [] };
+    for (const k of ["subs", "posts", "messages", "streams", "tips", "other"]) { row[`${k}_cents`] = 0; row[`${k}_net_cents`] = 0; }
+    fansResult = { fans: [{ ...row, tips_cents: 2203, tips_net_cents: 2203, total_cents: 2203, total_net_cents: 2203 }], counted_from: null, currency: "EUR" };
+    await mountWithEarnings();
+    fireEvent.click(within(actions("Link one")).getByRole("button", { name: "Details" }));
+    const t = within(await screen.findByRole("region", { name: "Details" })).getByRole("table", { name: "Link fans" });
+    await waitFor(() => expect(within(t).getByText("Alice")).toBeTruthy());
+    const cells = within(within(t).getByText("Alice").closest("tr") as HTMLElement).getAllByRole("cell").map((c) => c.textContent);
+    expect([cells[1], cells[6]]).toEqual(["€22.03", "€22.03"]);
+  });
+
   it("says the bundle's \"Unable to load page\" when the Details read fails", async () => {
     relayGet.mockImplementation((path: string) => {
       const p = String(path);
@@ -1427,5 +1445,28 @@ describe("the HB frame (page-parity ticket 11)", () => {
     expect(await screen.findByText("Creator's OnlyFans account is disconnected from Infloww")).toBeTruthy();
     expect(screen.getByRole("link", { name: "Relink OnlyFans account" }).getAttribute("href")).toBe("/creators");
     expect(screen.queryByText(/OnlyFans not reachable/)).toBeNull();
+  });
+});
+
+describe("Tracking links copy names the Creator's platform", () => {
+  it.each<[string, (p: string) => string, Platform, string]>([
+    ["partial hint", partialHint, "onlyfans", "Partial: some transactions have no net figure from OnlyFans yet, so net is understated"],
+    ["partial hint", partialHint, "privacy", "Partial: some transactions have no net figure from privacy.com.br yet, so net is understated"],
+    ["last read", (p) => lastReadText(p, "10:51 PM"), "onlyfans", "Last read from OnlyFans at 10:51 PM"],
+    ["last read", (p) => lastReadText(p, "10:51 PM"), "privacy", "Last read from privacy.com.br at 10:51 PM"],
+    ["default unreachable", (p) => unreachableText(p), "onlyfans", "OnlyFans not reachable — showing nothing."],
+    ["default unreachable", (p) => unreachableText(p), "privacy", "privacy.com.br not reachable — showing nothing."],
+    ["total earnings partial", (p) => partialTitle(p)["Total earnings"], "onlyfans", "Partial: some links have no earnings figure, or net leaves out transactions OnlyFans has no net for yet"],
+    ["total earnings partial", (p) => partialTitle(p)["Total earnings"], "privacy", "Partial: some links have no earnings figure, or net leaves out transactions privacy.com.br has no net for yet"],
+    ["avg ROI partial", (p) => partialTitle(p)["Avg ROI"], "onlyfans", "Partial: some links with a Promo cost have no earnings figure, or net leaves out transactions OnlyFans has no net for yet"],
+    ["avg ROI partial", (p) => partialTitle(p)["Avg ROI"], "privacy", "Partial: some links with a Promo cost have no earnings figure, or net leaves out transactions privacy.com.br has no net for yet"],
+    ["promo cost note", promoCostNote, "onlyfans", "Kept here for Profit, CPC, CPS and ROI; not sent to OnlyFans."],
+    ["promo cost note", promoCostNote, "privacy", "Kept here for Profit, CPC, CPS and ROI; not sent to privacy.com.br."],
+    ["list help", listHelp, "onlyfans", "Adds the link's fans to this OnlyFans list now. Fans who claim later are added when its figures are next read from OnlyFans, about every hour. Changing it leaves fans already added in the old list."],
+    ["list help", listHelp, "privacy", "Adds the link's fans to this privacy.com.br list now. Fans who claim later are added when its figures are next read from privacy.com.br, about every hour. Changing it leaves fans already added in the old list."],
+    ["share note", shareFiguresNote, "onlyfans", "Once ready, the link can be viewed for the next 7 days. Its figures update each time this page reads the links from OnlyFans; while OnlyFans is not reachable they stay as last read."],
+    ["share note", shareFiguresNote, "privacy", "Once ready, the link can be viewed for the next 7 days. Its figures update each time this page reads the links from privacy.com.br; while privacy.com.br is not reachable they stay as last read."],
+  ])("%s on %s", (_name, text, p, want) => {
+    expect(text(copyPlatformName(p))).toBe(want);
   });
 });

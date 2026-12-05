@@ -36,6 +36,8 @@ import { type FanId } from "@/lib/fanId";
 import { type VaultList, type VaultListsResp, type VaultTypeCounts } from "@/lib/relay";
 import { cn } from "@/lib/utils";
 import { Skeleton } from "@/components/ui/Skeleton";
+import { useAccountPlatform } from "@/hooks/useCan";
+import { copyPlatformName } from "@/lib/platform";
 
 /** The rail column (#16): 208px with a 1px L1 right rule on the page colour (B-nav); on a phone a bar over the grid
  *  (the folder select, `VaultFolderRail`). Exported so the page's no-Creator frame draws the same column. */
@@ -55,7 +57,8 @@ export const RAIL_ROW_INNER = "py-[14px] pl-[10px] pr-1 border-b border-border f
 export const RAIL_ICON_BOX =
   "w-[30px] min-w-[30px] h-[30px] grid place-items-center rounded-[20px] text-fg-dim hover:text-accent hover:bg-accent/10 disabled:opacity-50 disabled:cursor-not-allowed disabled:hover:bg-transparent disabled:hover:text-fg-dim";
 
-const SORT_TITLE = "Sort — the name shown is saved in this browser, per Creator (OnlyFans' own sort is not read back)";
+export const sortTitle = (platform: string) =>
+  `Sort — the name shown is saved in this browser, per Creator (${platform}${platform.endsWith("s") ? "'" : "'s"} own sort is not read back)`;
 
 export function FolderCounts({ f }: { f: VaultTypeCounts }) {
   const parts: [string, ReactNode, number][] = [
@@ -290,6 +293,7 @@ export default function VaultFolderRail({
   standardSelected?: boolean;
 }) {
   const accountId = useVaultAccountId();
+  const platform = copyPlatformName(useAccountPlatform(accountId));
   const qc = useQueryClient();
   const [customize, dispatchCustomize] = useReducer(customizeReducer, null);
   const customizeOrder = customize !== null;
@@ -456,7 +460,7 @@ export default function VaultFolderRail({
               <div ref={sortRef} className="relative flex-1 flex items-center">
                 <button
                   type="button"
-                  title={SORT_TITLE}
+                  title={sortTitle(platform)}
                   aria-haspopup="menu"
                   aria-expanded={sortOpen}
                   onClick={() => setSortOpen((o) => !o)}

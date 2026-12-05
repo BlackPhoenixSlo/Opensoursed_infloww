@@ -43,6 +43,10 @@
     "class": "feature", "feature": "Connect a Creator (sessions)",
     "why": "a new Creator has no Cell yet (tickets 131, 141)"
   },
+  "components/setup/PrivacyPasteSessionCard.tsx post /admin/session/privacy": {
+    "class": "feature", "feature": "Connect a Creator (sessions)",
+    "why": "a new Creator has no Cell yet (tickets 131, 141)"
+  },
   "components/setup/LoginQueueCard.tsx get /admin/login/remote/queue": {
     "class": "feature", "feature": "Bulk login queue",
     "why": "a pasted login list names new Creators, who have no Cell yet (ticket 141)"

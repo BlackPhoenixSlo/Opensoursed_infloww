@@ -4,6 +4,7 @@ import _harness  # noqa: F401 — MUST be first (binds temp DB before engine imp
 _harness.bootstrap()
 
 import asyncio  # noqa: E402
+from _sse import next_non_ping  # noqa: E402
 import json  # noqa: E402
 import time  # noqa: E402
 from contextlib import contextmanager  # noqa: E402
@@ -36,9 +37,7 @@ def _stream(last: str | None = None):
 
 
 async def _next(gen, timeout: float = 3.0) -> dict:
-    while (raw := await asyncio.wait_for(gen.__anext__(), timeout)).startswith(b": ping"):
-        pass
-    return _parse(raw)
+    return _parse(await next_non_ping(gen, timeout))
 
 
 async def _open(last: str | None = None):

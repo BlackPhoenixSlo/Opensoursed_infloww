@@ -1,0 +1,766 @@
+{
+ "source": "record.py creator/fan sessions 2026-12-02; scrubbed",
+ "recipes": {
+  "join": "Token location (socket connect/join)",
+  "joined": "Token location (socket connect/join)",
+  "message": "Actions: 3.dm_send / 3.dm_receive / 3.mass_send",
+  "message-lock-status": "Trap: Purchase visibility",
+  "message-notifier-read": "Actions: 3.read",
+  "message-read": "Actions: 3.read",
+  "read-messages-confirmed": "Actions: 3.read",
+  "status-notification": "none: presence frames, no RECIPES row",
+  "subscribe-presence": "none: presence frames, no RECIPES row",
+  "typing": "Actions: 3.typing",
+  "user-state": "none: presence frames, no RECIPES row"
+ },
+ "frames": [
+  {
+   "session": "creator",
+   "dir": "out",
+   "event": "join",
+   "data": {
+    "visibleRoomIds": [
+     "6b0de05800000000a0000001"
+    ]
+   }
+  },
+  {
+   "session": "creator",
+   "dir": "in",
+   "event": "joined",
+   "data": {
+    "userId": 10000001,
+    "name": "Synthetic User",
+    "profileName": "Synthetic User",
+    "isVerified": false,
+    "avatar": "https://image.privacy.com.br/synthetic/681.jpg",
+    "currencyCode": "EUR",
+    "currencySymbol": "€"
+   }
+  },
+  {
+   "session": "creator",
+   "dir": "out",
+   "event": "subscribe-presence",
+   "data": {
+    "roomIds": [
+     "6b0de05800000000a0000001"
+    ]
+   }
+  },
+  {
+   "session": "creator",
+   "dir": "out",
+   "event": "message-read",
+   "data": {
+    "roomId": "6b0de05800000000a0000001",
+    "user": {
+     "_id": 10000001,
+     "name": "Synthetic User",
+     "profileName": "Synthetic User",
+     "currencyCode": "EUR",
+     "currencySymbol": "€",
+     "avatar": true
+    },
+    "messagesId": []
+   }
+  },
+  {
+   "session": "creator",
+   "dir": "in",
+   "event": "message-notifier-read",
+   "data": {
+    "roomId": "6b0de05800000000a0000001",
+    "userId": 10000001
+   }
+  },
+  {
+   "session": "creator",
+   "dir": "out",
+   "event": "message-read",
+   "data": {
+    "roomId": "6b0de05800000000a0000001",
+    "user": {
+     "_id": 10000001,
+     "name": "Synthetic User",
+     "profileName": "Synthetic User",
+     "currencyCode": "EUR",
+     "currencySymbol": "€",
+     "avatar": true
+    },
+    "messagesId": []
+   }
+  },
+  {
+   "session": "creator",
+   "dir": "in",
+   "event": "message-notifier-read",
+   "data": {
+    "roomId": "6b0de05800000000a0000001",
+    "userId": 10000001
+   }
+  },
+  {
+   "session": "creator",
+   "dir": "out",
+   "event": "typing",
+   "data": {
+    "roomId": "6b0de05800000000a0000001",
+    "userId": 10000001,
+    "usersId": [
+     10000001,
+     10000002
+    ],
+    "value": true
+   }
+  },
+  {
+   "session": "creator",
+   "dir": "out",
+   "event": "message",
+   "data": {
+    "roomId": "6b0de05800000000a0000001",
+    "usersId": [
+     10000001,
+     10000002
+    ],
+    "currencyCode": "EUR",
+    "message": {
+     "_id": "6b0fe60e00000000a0000002",
+     "price": 2.61,
+     "content": "Mensagem sintetica 1",
+     "senderId": 10000001,
+     "replyMessage": null,
+     "files": [
+      {
+       "mediaId": "6b0fe5cd00000000a0000003",
+       "type": "image",
+       "totalTime": "",
+       "drmMediaId": null,
+       "blurHash": "LKO2?U%2Tw=w"
+      }
+     ],
+     "targetLanguage": "en-US",
+     "sourceLanguage": "en-US"
+    }
+   }
+  },
+  {
+   "session": "creator",
+   "dir": "out",
+   "event": "message-read",
+   "data": {
+    "roomId": "6b0de05800000000a0000001",
+    "user": {
+     "_id": 10000001,
+     "name": "Synthetic User",
+     "profileName": "Synthetic User",
+     "currencyCode": "EUR",
+     "currencySymbol": "€",
+     "avatar": true
+    },
+    "messagesId": []
+   }
+  },
+  {
+   "session": "creator",
+   "dir": "out",
+   "event": "typing",
+   "data": {
+    "roomId": "6b0de05800000000a0000001",
+    "userId": 10000001,
+    "usersId": [
+     10000001,
+     10000002
+    ],
+    "value": false
+   }
+  },
+  {
+   "session": "creator",
+   "dir": "out",
+   "event": "typing",
+   "data": {
+    "roomId": "6b0de05800000000a0000001",
+    "userId": 10000001,
+    "usersId": [
+     10000001,
+     10000002
+    ],
+    "value": false
+   }
+  },
+  {
+   "session": "creator",
+   "dir": "out",
+   "event": "typing",
+   "data": {
+    "roomId": "6b0de05800000000a0000001",
+    "userId": 10000001,
+    "usersId": [
+     10000001,
+     10000002
+    ],
+    "value": false
+   }
+  },
+  {
+   "session": "creator",
+   "dir": "in",
+   "event": "message-notifier-read",
+   "data": {
+    "roomId": "6b0de05800000000a0000001",
+    "userId": 10000001
+   }
+  },
+  {
+   "session": "creator",
+   "dir": "in",
+   "event": "message",
+   "data": {
+    "usersId": [
+     10000001,
+     10000002
+    ],
+    "roomId": "6b0de05800000000a0000001",
+    "unread": false,
+    "message": {
+     "saved": true,
+     "type": "default",
+     "_id": "6b0fe60e00000000a0000002",
+     "content": "Mensagem sintetica 2",
+     "roomId": "6b0de05800000000a0000001",
+     "senderId": 10000001,
+     "sentAt": "2026-12-02T09:34:07.023Z",
+     "price": 2.61,
+     "currencyCode": "EUR",
+     "isLocked": false,
+     "files": [
+      {
+       "mediaId": "6b0fe5cd00000000a0000003",
+       "type": "image",
+       "time": "",
+       "drmMediaId": null,
+       "blurHash": "LKO2?U%2Tw=w",
+       "status": "ready",
+       "uploadedBy": 10000001
+      }
+     ],
+     "seen": false,
+     "new": true
+    }
+   }
+  },
+  {
+   "session": "creator",
+   "dir": "out",
+   "event": "message-read",
+   "data": {
+    "roomId": "6b0de05800000000a0000001",
+    "user": {
+     "_id": 10000001,
+     "name": "Synthetic User",
+     "profileName": "Synthetic User",
+     "currencyCode": "EUR",
+     "currencySymbol": "€",
+     "avatar": true
+    },
+    "messagesId": []
+   }
+  },
+  {
+   "session": "creator",
+   "dir": "in",
+   "event": "message-notifier-read",
+   "data": {
+    "roomId": "6b0de05800000000a0000001",
+    "userId": 10000001
+   }
+  },
+  {
+   "session": "creator",
+   "dir": "in",
+   "event": "user-state",
+   "data": {
+    "userId": 10000002,
+    "status": {
+     "state": "online"
+    }
+   }
+  },
+  {
+   "session": "creator",
+   "dir": "in",
+   "event": "read-messages-confirmed",
+   "data": {
+    "roomId": "6b0de05800000000a0000001",
+    "userId": 10000002,
+    "seenAt": "2026-12-02T09:34:27.804Z"
+   }
+  },
+  {
+   "session": "creator",
+   "dir": "in",
+   "event": "message-lock-status",
+   "data": {
+    "lockStatus": "unlocked",
+    "usersId": [
+     10000002,
+     10000001
+    ],
+    "roomId": "6b0de05800000000a0000001",
+    "message": {
+     "saved": true,
+     "type": "default",
+     "_id": "6b0fe60e00000000a0000002",
+     "content": "Mensagem sintetica 3",
+     "roomId": "6b0de05800000000a0000001",
+     "senderId": 10000001,
+     "sentAt": "2026-12-02T09:34:07.023Z",
+     "price": 2.61,
+     "currencyCode": "EUR",
+     "isLocked": false,
+     "unlockedDate": "2026-12-02T09:35:44.757Z",
+     "files": [
+      {
+       "mediaId": "6b0fe5cd00000000a0000003",
+       "type": "image",
+       "time": "",
+       "drmMediaId": "synthetic",
+       "blurHash": "LKO2?U%2Tw=w",
+       "status": "ready",
+       "uploadedBy": 10000001
+      }
+     ],
+     "sellerBaseAmount": null,
+     "seen": false
+    },
+    "new": true
+   }
+  },
+  {
+   "session": "creator",
+   "dir": "out",
+   "event": "message-read",
+   "data": {
+    "roomId": "6b0de05800000000a0000001",
+    "user": {
+     "_id": 10000001,
+     "name": "Synthetic User",
+     "profileName": "Synthetic User",
+     "currencyCode": "EUR",
+     "currencySymbol": "€",
+     "avatar": true
+    },
+    "messagesId": []
+   }
+  },
+  {
+   "session": "creator",
+   "dir": "in",
+   "event": "message",
+   "data": {
+    "usersId": [
+     10000002,
+     10000001
+    ],
+    "roomId": "6b0de05800000000a0000001",
+    "unread": true,
+    "message": {
+     "saved": true,
+     "type": "saleNotice",
+     "_id": "6b0fe67100000000a0000004",
+     "content": "Mensagem sintetica 4",
+     "roomId": "6b0de05800000000a0000001",
+     "senderId": 10000002,
+     "sentAt": "2026-12-02T09:35:45.108Z",
+     "isLocked": false,
+     "files": [],
+     "replyMessageId": "6b0fe60e00000000a0000002",
+     "seen": false,
+     "replyMessage": {
+      "saved": true,
+      "type": "default",
+      "_id": "6b0fe60e00000000a0000002",
+      "content": "Mensagem sintetica 5",
+      "roomId": "6b0de05800000000a0000001",
+      "senderId": 10000001,
+      "sentAt": "2026-12-02T09:34:07.023Z",
+      "price": 2.61,
+      "currencyCode": "EUR",
+      "isLocked": false,
+      "unlockedDate": "2026-12-02T09:35:44.757Z",
+      "files": [
+       {
+        "mediaId": "6b0fe5cd00000000a0000003",
+        "type": "image",
+        "time": "",
+        "drmMediaId": "synthetic",
+        "blurHash": "LKO2?U%2Tw=w",
+        "status": "ready",
+        "uploadedBy": 10000001
+       }
+      ],
+      "sellerBaseAmount": null,
+      "seen": false
+     },
+     "new": true
+    }
+   }
+  },
+  {
+   "session": "creator",
+   "dir": "out",
+   "event": "message-read",
+   "data": {
+    "roomId": "6b0de05800000000a0000001",
+    "user": {
+     "_id": 10000001,
+     "name": "Synthetic User",
+     "profileName": "Synthetic User",
+     "currencyCode": "EUR",
+     "currencySymbol": "€",
+     "avatar": true
+    },
+    "messagesId": [
+     "6b0fe67100000000a0000004"
+    ]
+   }
+  },
+  {
+   "session": "creator",
+   "dir": "in",
+   "event": "message-notifier-read",
+   "data": {
+    "roomId": "6b0de05800000000a0000001",
+    "userId": 10000001
+   }
+  },
+  {
+   "session": "creator",
+   "dir": "in",
+   "event": "read-messages-confirmed",
+   "data": {
+    "roomId": "6b0de05800000000a0000001",
+    "userId": 10000002,
+    "seenAt": "2026-12-02T09:35:45.226Z"
+   }
+  },
+  {
+   "session": "creator",
+   "dir": "in",
+   "event": "message-notifier-read",
+   "data": {
+    "roomId": "6b0de05800000000a0000001",
+    "userId": 10000001
+   }
+  },
+  {
+   "session": "fan",
+   "dir": "in",
+   "event": "status-notification",
+   "data": {
+    "cobrancaId": "00000000-0000-4000-8000-000000000001",
+    "status": "AUTHORIZED"
+   }
+  },
+  {
+   "session": "fan",
+   "dir": "out",
+   "event": "join",
+   "data": {
+    "visibleRoomIds": [
+     "6b0de05800000000a0000001"
+    ]
+   }
+  },
+  {
+   "session": "fan",
+   "dir": "out",
+   "event": "subscribe-presence",
+   "data": {
+    "roomIds": [
+     "6b0de05800000000a0000001"
+    ]
+   }
+  },
+  {
+   "session": "fan",
+   "dir": "in",
+   "event": "joined",
+   "data": {
+    "userId": 10000002,
+    "name": "Synthetic User",
+    "profileName": "00000000-0000-4000-8000-000000000002",
+    "isVerified": false,
+    "avatar": null,
+    "currencyCode": "EUR",
+    "currencySymbol": "€"
+   }
+  },
+  {
+   "session": "fan",
+   "dir": "out",
+   "event": "message-read",
+   "data": {
+    "roomId": "6b0de05800000000a0000001",
+    "user": {
+     "_id": 10000002,
+     "name": "Synthetic User",
+     "profileName": "00000000-0000-4000-8000-000000000002",
+     "currencyCode": "EUR",
+     "currencySymbol": "€",
+     "avatar": true
+    },
+    "messagesId": []
+   }
+  },
+  {
+   "session": "fan",
+   "dir": "in",
+   "event": "message-notifier-read",
+   "data": {
+    "roomId": "6b0de05800000000a0000001",
+    "userId": 10000002
+   }
+  },
+  {
+   "session": "fan",
+   "dir": "in",
+   "event": "message-lock-status",
+   "data": {
+    "lockStatus": "unlocked",
+    "usersId": [
+     10000002,
+     10000001
+    ],
+    "roomId": "6b0de05800000000a0000001",
+    "message": {
+     "saved": true,
+     "type": "default",
+     "_id": "6b0fe60e00000000a0000002",
+     "content": "Mensagem sintetica 6",
+     "roomId": "6b0de05800000000a0000001",
+     "senderId": 10000001,
+     "sentAt": "2026-12-02T09:34:07.023Z",
+     "price": 2.64,
+     "currencyCode": "EUR",
+     "isLocked": false,
+     "unlockedDate": "2026-12-02T09:35:44.757Z",
+     "files": [
+      {
+       "mediaId": "6b0fe5cd00000000a0000003",
+       "type": "image",
+       "time": "",
+       "drmMediaId": "synthetic",
+       "blurHash": "LKO2?U%2Tw=w",
+       "status": "ready",
+       "uploadedBy": 10000001
+      }
+     ],
+     "sellerBaseAmount": null,
+     "seen": false,
+     "currencySymbol": "€",
+     "decimalPlaces": 2,
+     "spreadFee": 1
+    },
+    "new": true
+   }
+  },
+  {
+   "session": "fan",
+   "dir": "out",
+   "event": "message-read",
+   "data": {
+    "roomId": "6b0de05800000000a0000001",
+    "user": {
+     "_id": 10000002,
+     "name": "Synthetic User",
+     "profileName": "00000000-0000-4000-8000-000000000002",
+     "currencyCode": "EUR",
+     "currencySymbol": "€",
+     "avatar": true
+    },
+    "messagesId": [
+     "6b0fe60e00000000a0000002"
+    ]
+   }
+  },
+  {
+   "session": "fan",
+   "dir": "in",
+   "event": "message-notifier-read",
+   "data": {
+    "roomId": "6b0de05800000000a0000001",
+    "userId": 10000002
+   }
+  },
+  {
+   "session": "fan",
+   "dir": "in",
+   "event": "read-messages-confirmed",
+   "data": {
+    "roomId": "6b0de05800000000a0000001",
+    "userId": 10000001,
+    "seenAt": "2026-12-02T09:35:45.226Z"
+   }
+  },
+  {
+   "session": "fan",
+   "dir": "in",
+   "event": "read-messages-confirmed",
+   "data": {
+    "roomId": "6b0de05800000000a0000001",
+    "userId": 10000001,
+    "seenAt": "2026-12-02T09:35:45.241Z"
+   }
+  },
+  {
+   "session": "fan",
+   "dir": "in",
+   "event": "status-notification",
+   "data": {
+    "cobrancaId": "00000000-0000-4000-8000-000000000003",
+    "status": "AUTHORIZED"
+   }
+  },
+  {
+   "session": "fan",
+   "dir": "in",
+   "event": "user-state",
+   "data": {
+    "userId": 10000001,
+    "status": {
+     "state": "offline",
+     "lastChanged": "2026-12-02T09:36:04.395Z"
+    }
+   }
+  },
+  {
+   "session": "fan",
+   "dir": "in",
+   "event": "user-state",
+   "data": {
+    "userId": 10000001,
+    "status": {
+     "state": "online"
+    }
+   }
+  },
+  {
+   "session": "fan",
+   "dir": "in",
+   "event": "user-state",
+   "data": {
+    "userId": 10000001,
+    "status": {
+     "state": "offline",
+     "lastChanged": "2026-12-02T09:37:37.885Z"
+    }
+   }
+  },
+  {
+   "session": "fan",
+   "dir": "in",
+   "event": "user-state",
+   "data": {
+    "userId": 10000001,
+    "status": {
+     "state": "online"
+    }
+   }
+  },
+  {
+   "session": "fan",
+   "dir": "in",
+   "event": "user-state",
+   "data": {
+    "userId": 10000001,
+    "status": {
+     "state": "offline",
+     "lastChanged": "2026-12-02T09:37:47.134Z"
+    }
+   }
+  },
+  {
+   "session": "fan",
+   "dir": "in",
+   "event": "user-state",
+   "data": {
+    "userId": 10000001,
+    "status": {
+     "state": "online"
+    }
+   }
+  },
+  {
+   "session": "fan",
+   "dir": "in",
+   "event": "user-state",
+   "data": {
+    "userId": 10000001,
+    "status": {
+     "state": "offline",
+     "lastChanged": "2026-12-02T09:37:56.105Z"
+    }
+   }
+  },
+  {
+   "session": "fan",
+   "dir": "in",
+   "event": "user-state",
+   "data": {
+    "userId": 10000001,
+    "status": {
+     "state": "online"
+    }
+   }
+  },
+  {
+   "session": "fan",
+   "dir": "in",
+   "event": "user-state",
+   "data": {
+    "userId": 10000001,
+    "status": {
+     "state": "offline",
+     "lastChanged": "2026-12-02T09:38:05.324Z"
+    }
+   }
+  },
+  {
+   "session": "fan",
+   "dir": "in",
+   "event": "user-state",
+   "data": {
+    "userId": 10000001,
+    "status": {
+     "state": "online"
+    }
+   }
+  },
+  {
+   "session": "fan",
+   "dir": "in",
+   "event": "user-state",
+   "data": {
+    "userId": 10000001,
+    "status": {
+     "state": "offline",
+     "lastChanged": "2026-12-02T09:38:33.485Z"
+    }
+   }
+  },
+  {
+   "session": "fan",
+   "dir": "in",
+   "event": "user-state",
+   "data": {
+    "userId": 10000001,
+    "status": {
+     "state": "online"
+    }
+   }
+  }
+ ]
+}

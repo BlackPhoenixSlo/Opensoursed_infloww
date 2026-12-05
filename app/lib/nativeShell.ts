@@ -99,9 +99,10 @@ export function leaveTarget(raw: unknown, here: string, loaded?: string): string
     if ((to.protocol !== "https:" && to.protocol !== "http:") || to.username || to.password) return null;
     const at = new URL(here);
     const old = loaded ? new URL(loaded) : null;
-    const underTarget = (url: URL) => to.protocol === url.protocol && to.port === url.port
-      && url.hostname.endsWith(`.${to.hostname}`);
-    if (to.origin === at.origin || (underTarget(at) && at.origin !== old?.origin)) return null;
+    const isSubdomainOf = (server: URL) => at.protocol === server.protocol && at.port === server.port
+      && at.hostname.endsWith(`.${server.hostname}`);
+    const stillOnOld = old && old.origin !== to.origin && (at.origin === old.origin || isSubdomainOf(old));
+    if (to.origin === at.origin || (isSubdomainOf(to) && !stillOnOld)) return null;
     const target = `${to.origin}/`;
     try {
       if (typeof window !== "undefined" && window.sessionStorage.getItem(LEFT_SERVER) === target) return null;

@@ -55,6 +55,40 @@ describe("mergeReportRevenue", () => {
       .toBe(3);
     expect(mergeReportRevenue([{ rows: [] }])).not.toHaveProperty("history_missing_days");
   });
+
+  it("a Creator's own currency survives the merge; empty Cells don't vote; disagreeing Cells say null", () => {
+    expect(mergeReportRevenue([{ rows: [kind("tip", 261, 209)], currency: "EUR" }, { rows: [], currency: "USD" }]).currency).toBe("EUR");
+    expect(mergeReportRevenue([{ rows: [], currency: "EUR" }, { rows: [], currency: "CLP" }]).currency).toBeNull();
+    expect(mergeReportRevenue([{ rows: [] }])).not.toHaveProperty("currency");
+  });
+
+  const usd = (cents: number, net_cents = 0) => ({ currency: "USD", cents, net_cents });
+  const eur = (cents: number, net_cents = 0) => ({ currency: "EUR", cents, net_cents });
+  it.each([
+    ["Cells disagree: rows keep the USD Cell's, the EUR Cell's money is a subtotal",
+      [{ rows: [kind("tip", 100, 80)], currency: "USD", subtotals: [usd(100, 80)] },
+        { rows: [kind("tip", 261, 209)], currency: "EUR", subtotals: [usd(0), eur(261, 209)] }],
+      { rows: [kind("tip", 100, 80)], currency: null, subtotals: [usd(100, 80), eur(261, 209)] }],
+    ["only the EUR Cell holds money: rows and currency are EUR",
+      [{ rows: [], currency: "USD", subtotals: [usd(0)] },
+        { rows: [kind("tip", 261, 209)], currency: "EUR", subtotals: [usd(0), eur(261, 209)] }],
+      { rows: [kind("tip", 261, 209)], currency: "EUR", subtotals: [usd(0), eur(261, 209)] }],
+    ["two non-USD Cells disagree: no rows, both subtotals",
+      [{ rows: [kind("tip", 261, 209)], currency: "EUR", subtotals: [eur(261, 209)] },
+        { rows: [kind("tip", 5000, 4000)], currency: "CLP", subtotals: [{ currency: "CLP", cents: 5000, net_cents: 4000 }] }],
+      { rows: [], currency: null, subtotals: [{ currency: "CLP", cents: 5000, net_cents: 4000 }, eur(261, 209)] }],
+  ])("%s", (_name, parts, want) => {
+    expect(mergeReportRevenue(parts)).toEqual(want);
+  });
+
+  it("subtotals sum per currency, gross and net, never across currencies; absent stays absent", () => {
+    const sub = (currency: string, cents: number, net_cents: number) => ({ currency, cents, net_cents });
+    expect(mergeReportRevenue([
+      { rows: [], subtotals: [sub("USD", 100, 80), sub("EUR", 261, 209)] },
+      { rows: [], subtotals: [sub("USD", 50, 40), sub("CLP", 1234, 987)] },
+    ]).subtotals).toEqual([sub("USD", 150, 120), sub("CLP", 1234, 987), sub("EUR", 261, 209)]);
+    expect(mergeReportRevenue([{ rows: [] }])).not.toHaveProperty("subtotals");
+  });
 });
 
 describe("mergeReferrals", () => {
@@ -87,6 +121,17 @@ describe("mergePerEmployee", () => {
     expect(mergePerEmployee(parts)).toEqual(want);
   });
 
+  it("row and report subtotals sum per currency", () => {
+    const usd = (c: number) => ({ currency: "USD", cents: c });
+    const eur = (c: number) => ({ currency: "EUR", cents: c });
+    const out = mergePerEmployee([
+      { employees: [{ ...emp(1, 5, 1, 5), subtotals: [usd(5), eur(261)] }], attribution_fallback: null, subtotals: [usd(5), eur(341)] },
+      { employees: [{ ...emp(1, 7, 1, 7), subtotals: [usd(7)] }], attribution_fallback: null, subtotals: [usd(7)] },
+    ]);
+    expect(out.employees[0].subtotals).toEqual([usd(12), eur(261)]);
+    expect(out.subtotals).toEqual([usd(12), eur(341)]);
+  });
+
   it("does not mutate the Cell answers", () => {
     const a = { employees: [emp(1, 5, 1, 5)], attribution_fallback: null };
     mergePerEmployee([a, { employees: [emp(1, 5, 1, 5)], attribution_fallback: null }]);
@@ -106,6 +151,14 @@ describe("mergePerModel", () => {
       { from: "2026-11-01", to: "2026-11-30", active_subs_source: sources[1], per_model: [model("20", 9)] },
     ]);
     expect(got).toEqual({ from: "2026-11-01", to: "2026-11-30", active_subs_source: want, per_model: [model("20", 9), model("10", 5)] });
+  });
+
+  it("USD rows first, then each currency, a mixed ledger last; by total within a currency", () => {
+    const priced = (id: string, total: number, currency: string | null) => ({ ...model(id, total), currency });
+    const cell = (rows: PerModelRow[]) => ({ from: null, to: null, active_subs_source: "unavailable", per_model: rows });
+    const got = mergePerModel([cell([priced("e1", 90_000, "EUR"), priced("u1", 5, "USD")]),
+      cell([priced("m", 99_999, null), priced("b", 70_000, "BRL"), priced("u2", 9, "USD"), priced("e2", 100, "EUR")])]);
+    expect(got.per_model.map((r) => r.account_id)).toEqual(["u2", "u1", "b", "e1", "e2", "m"]);
   });
 });
 

@@ -19,8 +19,11 @@ def _strip_dash(s: str) -> str:
 
 _REACTIONS = (r"oo+f|lo+l|lma+o|omg|ha+ha+|hah|mm+|mhm+|ugh|hmm+|aw+|damn|stop|oh|yo|"
               r"wait|bet|nice|fair|true|lowkey|ok|okay|yeah|yep|nah")
-_LEAD_REACT_RE = re.compile(rf"^({_REACTIONS})\b[,!.]*\s+", re.I)
-_REACT_WORD_RE = re.compile(rf"^({_REACTIONS})\b", re.I)
+_REACTIONS_PT = _REACTIONS + r"|k{2,}|(?:rs){1,}|nossa|af+|eita|vish|oxe|opa|uau|ai+|ah+"
+_LEAD_REACT_RE = {lang: re.compile(rf"^({r})\b[,!.]*\s+", re.I)
+                  for lang, r in (("en", _REACTIONS), ("pt", _REACTIONS_PT))}
+_REACT_WORD_RE = {lang: re.compile(rf"^({r})\b", re.I)
+                  for lang, r in (("en", _REACTIONS), ("pt", _REACTIONS_PT))}
 _SENT_SPLIT_RE = re.compile(r"(?<=[.?!])\s+|\s*,\s*|\s*[—–]\s*|\s*--\s*|\s+-\s+")
 
 
@@ -153,25 +156,25 @@ def _cap_one_question(parts: list[str]) -> list[str]:
             for i, p in enumerate(parts)]
 
 
-def _react_token(s: str) -> str | None:
-    m = _REACT_WORD_RE.match((s or "").strip())
+def _react_token(s: str, lang: str = "en") -> str | None:
+    m = _REACT_WORD_RE.get(lang, _REACT_WORD_RE["en"]).match((s or "").strip())
     if not m:
         return None
     return re.sub(r"(.)\1+", r"\1", m.group(1).lower())
 
 
-def _dedupe_lead_reaction(parts: list[str], recent_out: list[str]) -> list[str]:
+def _dedupe_lead_reaction(parts: list[str], recent_out: list[str], lang: str = "en") -> list[str]:
     if not parts:
         return parts
-    recent = {t for b in recent_out[-3:] if (t := _react_token(b))}
+    recent = {t for b in recent_out[-3:] if (t := _react_token(b, lang))}
     if not recent:
         return parts
-    tok = _react_token(parts[0])
+    tok = _react_token(parts[0], lang)
     if not tok or tok not in recent:
         return parts
     if len(parts) > 1:
         return parts[1:]                              # drop the standalone "oof"
-    m = _LEAD_REACT_RE.match(parts[0].strip())        # fused → strip just the opener
+    m = _LEAD_REACT_RE.get(lang, _LEAD_REACT_RE["en"]).match(parts[0].strip())        # fused → strip just the opener
     rest = parts[0].strip()[m.end():].strip() if m else ""
     return [rest] if rest else parts
 

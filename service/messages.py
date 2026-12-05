@@ -11,6 +11,7 @@ from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 import csv_export
+import platforms
 from db.engine import get_session
 from db.models import Account, Chat, Employee, MassRun, Message, MessageMedia, Transaction
 from events import js_safe_id
@@ -21,6 +22,7 @@ from agency_context import read_agency_user_id
 from stats_window import report_scope_ids
 from of_coerce import json_list
 from of_shapes import DIM_KEYS, media_urls
+from side_effect_gate import raise_if_refused
 from messages_query import (  # noqa: F401 — some re-exported (tests: messages._collapsed_mass_rows)
     _CSV_HEADER, _apply_dashboard_filters, _build_messages_query, _collapsed_mass_rows,
     _csv_row, _keyset_where, _page, _paid_row,
@@ -759,6 +761,8 @@ async def rescrape_chat_now(account_id: str, fan_id: int) -> dict[str, Any]:
     is filled, `partial` when the pull stops early, or `pending` while it is
     still running. Only `complete` returns ok=true."""
     assert_account_owned(account_id)
+    if platforms.unknown_refusal(account_id) is None:
+        raise_if_refused(platforms.lack_refusal(account_id, platforms.Lack.THREAD_PEEK), "Chat history refresh")
     key = (str(account_id), int(fan_id))
     task = _full_pulls.get(key)
     if task is None:

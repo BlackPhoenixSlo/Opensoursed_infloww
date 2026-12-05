@@ -30,7 +30,7 @@ const WINDOW = "from=2026-03-01T00%3A00%3A00Z&to=2026-03-07T23%3A59%3A59Z";
 const BODY = {
   top_fans: [{
     account_id: "7", fan_id: 1, fan_name: "Whale", username: "whale1", total_cents: 650000, net_or_80_cents: 520000,
-    tips_cents: 50000, ppv_cents: 500000, subs_cents: 100000, subscribed_at: null,
+    tips_cents: 50000, ppv_cents: 500000, subs_cents: 100000, subscribed_at: null, currency: "USD",
   }],
   traffic: [
     { account_id: "7", kind: "trial", of_id: 71, name: "Reddit trial", source: "Reddit", fans: 1, total_cents: 1500 },
@@ -39,9 +39,9 @@ const BODY = {
   growth: [{ day: "2026-03-05", new_fans: 2, renewed_fans: 1 }],
 };
 
-function renderCard(accountId: string) {
+function renderCard(accountId: string, body: unknown = BODY) {
   const get = relay.get as unknown as Mock;
-  get.mockResolvedValue(BODY);
+  get.mockResolvedValue(body);
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   render(
     <QueryClientProvider client={client}>
@@ -69,6 +69,17 @@ describe("FanReportsCard", () => {
     expect(screen.getByText("$6,500")).toBeTruthy();
     expect(screen.getByText("Reddit trial")).toBeTruthy();
     expect(screen.getByText("No link")).toBeTruthy();
+  });
+
+  it("one non-USD Creator's spend reads in its currency; other currencies sit under Top fans, never added in", async () => {
+    renderCard("7", { ...BODY, currency: "EUR", top_fans: BODY.top_fans.map((f) => ({ ...f, currency: "EUR" })) });
+    expect(await screen.findByText("€6,500.00")).toBeTruthy();
+    expect(screen.getByText("€15.00")).toBeTruthy();
+    cleanup();
+    renderCard("7", { ...BODY, subtotals: [{ currency: "USD", cents: 652400 }, { currency: "EUR", cents: 261 }] });
+    const top = await screen.findByRole("region", { name: "Top fans" });
+    await within(top).findByText("$6,500");
+    expect(within(top).getByTitle(/Other currencies/)).toHaveTextContent("€2.61");
   });
 
   it("ranks and downloads with the same query", async () => {

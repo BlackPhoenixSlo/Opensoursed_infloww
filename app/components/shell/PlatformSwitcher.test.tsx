@@ -27,7 +27,7 @@ vi.mock("@/contexts/ChatterContext", () => ({
 }));
 let counts: Record<string, { unread: number; owe_reply: number }> = {};
 vi.mock("@/hooks/useRosterCounts", () => ({ useRosterCounts: () => counts }));
-const resolvedSettings = { data: { flags: { fansly_manager: true, leak_tracker: false } } };
+const resolvedSettings = { data: { flags: { fansly_manager: true, leak_tracker: false, privacy_manager: false } } };
 let settings: { data?: typeof resolvedSettings.data; isPlaceholderData?: boolean; isError?: boolean };
 vi.mock("@/lib/appliedSettings", () => ({ useAppliedSettings: () => settings }));
 // ScopeProvider pushes its scope to the SSE bus.
@@ -43,7 +43,7 @@ import { relay } from "@/lib/relay";
 
 const relayGet = relay.get as unknown as Mock;
 
-type Acct = { id: string; nickname?: string; platform?: "onlyfans" | "fansly" | null; has_session?: boolean; session_dead_at?: string };
+type Acct = { id: string; nickname?: string; platform?: "onlyfans" | "fansly" | "privacy" | null; has_session?: boolean; session_dead_at?: string };
 let accounts: Acct[];
 let client: QueryClient;
 
@@ -110,9 +110,28 @@ describe("PlatformSwitcher", () => {
     expect(trigger()).toHaveTextContent("OnlyFans");
     fireEvent.click(trigger());
     const menu = screen.getByRole("menu", { name: "Platform" });
-    expect(within(menu).getAllByRole("menuitemradio").map((r) => r.textContent)).toEqual(["OnlyFans5", "Fansly99+"]);
+    expect(within(menu).getAllByRole("menuitemradio").map((r) => r.textContent)).toEqual(["OnlyFans5", "Fansly99+", "privacy.com.br"]);
     expect(row("OnlyFans")).toHaveAttribute("aria-checked", "true");
     expect(row("Fansly")).toHaveAttribute("aria-checked", "false");
+  });
+
+  it("lists privacy.com.br with its logo and unread count; picking it draws the Privacy Manager group", async () => {
+    accounts = [...accounts, { id: "pv-1", nickname: "Paula", platform: "privacy", has_session: true }, { id: "pv-2", platform: "privacy", has_session: false }];
+    counts = { "pv-1": { unread: 4, owe_reply: 0 }, "pv-2": { unread: 7, owe_reply: 0 } };
+    settings = { data: { flags: { ...resolvedSettings.data.flags, privacy_manager: true } } };
+    render(<Providers><Sidebar /></Providers>);
+    await waitFor(() => expect(screen.getByTestId("platform-unread-dot")).toBeInTheDocument());
+    fireEvent.click(trigger());
+    const privacy = row("privacy.com.br");
+    expect(privacy.textContent).toBe("privacy.com.br4");
+    expect(within(privacy).getByLabelText("4 unread")).toBeInTheDocument();
+    expect(within(privacy).getByTestId("platform-logo-privacy").querySelector("path")).toHaveAttribute("fill", "#F2683C");
+    fireEvent.click(privacy);
+    expect(window.localStorage.getItem(PLATFORM_KEY)).toBe("privacy");
+    expect(screen.getByRole("button", { name: "privacy.com.br" })).toHaveAttribute("aria-haspopup", "menu");
+    const nav = screen.getByRole("navigation", { name: "Main" });
+    expect(within(nav).getByRole("button", { name: "Privacy Manager" })).toBeInTheDocument();
+    expect(within(nav).queryByRole("link", { name: "Dashboard" })).toBeNull();
   });
 
   it("lists mym and Fanvue after them as disabled Coming soon rows that pick nothing", async () => {
@@ -152,7 +171,7 @@ describe("PlatformSwitcher", () => {
 
   it("counts an account with an unregistered platform (mym) on no platform", () => {
     const out = platformUnread([{ id: "x-1", platform: "mym", has_session: true }], { "x-1": { unread: 4, owe_reply: 0 } });
-    expect(out).toEqual({ onlyfans: { count: 0 }, fansly: { count: 0 } });
+    expect(out).toEqual({ onlyfans: { count: 0 }, fansly: { count: 0 }, privacy: { count: 0 } });
   });
 
   it.each<[string, string, string | null, string]>([
@@ -379,6 +398,31 @@ describe("Sidebar per platform", () => {
       expect(within(nav).getAllByRole("link").map((l) => l.textContent)).toEqual(["Scripts", "Message pro", "Vault pro"]);
     } finally {
       vi.unstubAllEnvs();
+    }
+  });
+
+  it("privacy.com.br draws the built pages and Full AI Chat; opening one keeps privacy.com.br", async () => {
+    window.localStorage.setItem(PLATFORM_KEY, "privacy");
+    pathname = "/full-ai-chatter";
+    render(<Providers><PlatformSync /><Sidebar /><Probe /></Providers>);
+    const nav = screen.getByRole("navigation", { name: "Main" });
+    expect(within(nav).getAllByRole("link").map((l) => l.textContent)).toEqual(expect.arrayContaining(["Scripts", "Message pro", "Vault pro", "Full AI Chat"]));
+    expect(within(nav).getByRole("link", { name: "Full AI Chat" })).toHaveAttribute("aria-current", "page");
+    await waitFor(() => expect(relayGet).toHaveBeenCalledWith("/admin/accounts"));
+    expect(probe()).toBe("privacy all");
+  });
+
+  it("scrolls the active entry into view, so one at the bottom of a long list is not cut off", () => {
+    const scroll = vi.fn();
+    const orig = Element.prototype.scrollIntoView;
+    Element.prototype.scrollIntoView = scroll;
+    try {
+      pathname = "/employees/shifts";
+      render(<Providers><Sidebar /></Providers>);
+      expect(scroll).toHaveBeenCalledWith({ block: "nearest" });
+      expect(scroll.mock.contexts.at(-1)).toBe(screen.getByRole("link", { name: "Shift schedule" }));
+    } finally {
+      Element.prototype.scrollIntoView = orig;
     }
   });
 

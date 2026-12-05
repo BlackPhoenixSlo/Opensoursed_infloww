@@ -150,14 +150,14 @@ def case_api_shape_owned_account():
     client = fx.login_owner("agency_a_owner")
     r = client.get(f"/admin/full-ai/revenue?account_id={aid}")
     assert r.status_code == 200 and r.json() == {"live_since": None, "note": rev.NO_HOLDOUT, "arms": {},
-                                                  "routes": []}, (r.status_code, r.text)
+                                                  "routes": [], "currency": "USD"}, (r.status_code, r.text)
     _seed_api(aid, now)
     r = client.get(f"/admin/full-ai/revenue?account_id={aid}")
     assert r.status_code == 200, r.text
     got = r.json()
     assert got == {"live_since": (now - 30 * D).isoformat() + "Z", "note": "no holdout: not a comparison",
                    "arms": {"all": _arm(3, 1, 2, 1750, 875)},
-                   "routes": [{"route": "sell_now", "offers": 2, "bought": 1, "cents": 1500}]}, got
+                   "routes": [{"route": "sell_now", "offers": 2, "bought": 1, "cents": 1500}], "currency": "USD"}, got
     asyncio.run(_add(_dec(aid, 1, now - 60 * D, mode="shadow", route="sell_now", price=999, msg=9100,
                           outcome="bought"),
                      _dec(aid, -5, now - 50 * D, mode="test", route="sell_now", price=500, msg=9101,

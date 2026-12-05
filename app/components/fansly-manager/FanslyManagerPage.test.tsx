@@ -6,6 +6,7 @@ import { BODIES, FanslyManagerPage } from "@/components/fansly-manager/FanslyMan
 import { FANSLY_NAV, findNavLink, isDivider, isGroup } from "@/lib/nav";
 import { fanslyRouteOf } from "@/lib/fansly-mirror-route";
 import type { FeatureFlags } from "@/lib/appliedSettings";
+import { NO_FLAGS } from "@/lib/featureFlags";
 
 let flags: FeatureFlags | undefined;
 vi.mock("@/components/shell/useFlags", () => ({ useFlags: () => flags }));
@@ -21,7 +22,7 @@ vi.mock("@/hooks/useAccounts", () => ({
 
 let fetchMock: ReturnType<typeof vi.fn>;
 beforeEach(() => {
-  flags = { fansly_manager: true, leak_tracker: false };
+  flags = { ...NO_FLAGS, fansly_manager: true };
   fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
     const method = init?.method ?? "GET";
     if (url === "/api/of/v2/users/notifications/count") return jsonRes({ all: 3, tips: 1 });
@@ -57,7 +58,7 @@ describe("FanslyManagerPage", () => {
   });
 
   it("with the flag off a direct visit is not available and reads nothing", () => {
-    flags = { fansly_manager: false, leak_tracker: false };
+    flags = NO_FLAGS;
     renderWithProviders(<FanslyManagerPage link={findNavLink("/fansly-manager/notifications")!} />);
     expect(screen.getByText("Notifications is not available.")).toBeInTheDocument();
     expect(fetchMock).not.toHaveBeenCalled();

@@ -1,7 +1,7 @@
-# Inflowwww Login Capture (OF + Fansly)
+# Inflowwww Login Capture (OF + Fansly + privacy.com.br)
 
-Dual-platform login capture for the Inflowwww relay. The OnlyFans path is the
-proven 1.2.0 extension verbatim; the Fansly path is added alongside it.
+Login capture for the Inflowwww relay. The OnlyFans path is the proven 1.2.0
+extension verbatim; the Fansly and privacy.com.br paths are added alongside it.
 
 ## Load it
 Chrome → `chrome://extensions` → Developer mode → **Load unpacked** → pick this
@@ -63,7 +63,8 @@ what lets the list refresh itself reactively without a switch ever racing it.
 | ---- | ----- | ---- |
 | `interceptor.js` / `bridge.js` | MAIN / ISOLATED | OF capture (headers + signing rules) |
 | `fansly_interceptor.js` / `fansly_bridge.js` | MAIN / ISOLATED | Fansly capture (localStorage session + live headers) |
-| `popup.{html,js}` | — | both panels: OF curl + Fansly session |
+| `privacy_interceptor.js` / `privacy_bridge.js` | MAIN / ISOLATED | privacy.com.br capture (Bearer token from the page's own `service.privacy.com.br` requests; account id = JWT `uid`); copy-only, no account switching |
+| `popup.{html,js}` | — | three panels: OF curl, Fansly session, privacy.com.br Copy session |
 | `background.js` | worker | the `PLATFORMS` descriptor + one generic set of account flows (snapshot / save / switch / forget) shared by both sites |
 
 The Fansly capture never needs `fansly-client-check` — that's derived, and the

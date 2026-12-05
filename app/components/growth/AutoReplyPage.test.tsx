@@ -14,7 +14,8 @@ vi.mock("@/hooks/useAccounts", () => ({
   useAccounts: () => ({ isLoading: false }),
 }));
 
-import AutoReplyPage from "@/components/growth/AutoReplyPage";
+import AutoReplyPage, { noFoldersText } from "@/components/growth/AutoReplyPage";
+import { copyPlatformName, type Platform } from "@/lib/platform";
 import { relay } from "@/lib/relay";
 import { renderWithProviders } from "@/test-utils";
 
@@ -516,5 +517,14 @@ describe("AutoReplyPage", () => {
       expect(screen.queryByRole("combobox", { name: "Model" })).toBeNull();
       expect(screen.queryByRole("textbox", { name: "Model info" })).toBeNull();
     });
+  });
+});
+
+describe("Auto-reply empty folders line names the Creator's platform", () => {
+  it.each<[Platform, string]>([
+    ["onlyfans", "No folders on this account yet. Create a list on OnlyFans first."],
+    ["privacy", "No folders on this account yet. Create a list on privacy.com.br first."],
+  ])("%s", (p, want) => {
+    expect(noFoldersText(copyPlatformName(p))).toBe(want);
   });
 });

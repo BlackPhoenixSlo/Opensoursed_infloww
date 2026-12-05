@@ -11,10 +11,12 @@ import { useAccounts, useActiveAccounts } from "@/hooks/useAccounts";
 import { useOptionalChatter } from "@/contexts/ChatterContext";
 import { useOptionalUser } from "@/contexts/UserContext";
 import { isChatterOnly } from "@/lib/session";
+import type { AccountMeta } from "@/lib/relay";
 import { cn } from "@/lib/utils";
 
-export function useAutomationCreator() {
-  const accounts = useActiveAccounts();
+export function useAutomationCreator(scoped?: AccountMeta[]) {
+  const active = useActiveAccounts();
+  const accounts = scoped ?? active;
   const loading = useAccounts().isLoading;
   const [accountId, setAccountId] = useCreatorParam(accounts);
   const creators: CreatorPick = { accounts, value: accountId, onChange: setAccountId };

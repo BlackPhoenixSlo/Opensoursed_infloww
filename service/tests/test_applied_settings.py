@@ -51,8 +51,9 @@ PROMPT = "Fixture translator prompt, never shown to a chatter"
 ALL_OPT_IN = ["/growth/auto-funnel", "/growth/auto-mass", "/growth/auto-post", "/growth/auto-reply",
               "/growth/auto-story", "/growth/gen-info"]
 
-FLAGS_DEFAULT = {"fansly_manager": True, "leak_tracker": False}
+FLAGS_DEFAULT = {"fansly_manager": True, "leak_tracker": False, "privacy_manager": True}
 FANSLY_OFF = {**FLAGS_DEFAULT, "fansly_manager": False}
+PRIVACY_OFF = {**FLAGS_DEFAULT, "privacy_manager": False}
 NO_LAYOUT = {"creator_cols": None}
 
 DEFAULTS = {
@@ -310,8 +311,23 @@ def case_fansly_manager_is_on_unless_the_agency_stored_it_false():
         _put(OWNER_B, "flags", {})
 
 
+def case_privacy_manager_is_on_unless_the_agency_stored_it_false():
+    _put(OWNER_A, "flags", {"privacy_manager": False})
+    try:
+        assert _applied(OWNER_A)["flags"] == PRIVACY_OFF
+        assert _applied(CHATTER_A)["flags"] == PRIVACY_OFF
+        assert _applied(OWNER_B)["flags"] == FLAGS_DEFAULT
+        assert _applied(CHATTER_AB, "creator_b")["flags"] == FLAGS_DEFAULT
+        assert _applied(CHATTER_AB)["flags"] == PRIVACY_OFF
+        _put(OWNER_A, "flags", {"privacy_manager": True})
+        assert _applied(OWNER_A)["flags"] == FLAGS_DEFAULT
+        assert _applied(CHATTER_AB)["flags"] == FLAGS_DEFAULT
+    finally:
+        _put(OWNER_A, "flags", {})
+
+
 def case_a_stored_invalid_flag_reads_as_missing():
-    fx.store_blob(IDS["agency_a_owner"], "flags", {"fansly_manager": "yes", "leak_tracker": "no"})
+    fx.store_blob(IDS["agency_a_owner"], "flags", {"fansly_manager": "yes", "leak_tracker": "no", "privacy_manager": "no"})
     try:
         assert _applied(OWNER_A)["flags"] == FLAGS_DEFAULT
     finally:

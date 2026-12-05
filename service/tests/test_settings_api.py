@@ -265,6 +265,7 @@ def case_each_tab_refuses_a_bad_value_naming_its_dotted_path_and_stores_nothing(
         ("roles", {"roles": [_role("role-a", "Closer", permissions={"/messages-pro#unsend": "no"})]},
          "roles.roles.0.permissions", "a Function permission not true or false"),
         ("flags", {"fansly_manager": "on"}, "flags.fansly_manager", "a flag not a switch"),
+        ("flags", {"privacy_manager": 1}, "flags.privacy_manager", "the privacy flag not a switch"),
     ]
     for tab, body, path, label in bad:
         _refused(client, tab, body, path, label)
@@ -287,6 +288,7 @@ def case_each_tab_refuses_a_bad_value_naming_its_dotted_path_and_stores_nothing(
                                    "subscriptions_chatter_opt_in": True}}),
         ("messaging", {"ai_translation": False, "prompt": "p" * 2000}),
         ("flags", {"fansly_manager": True}),
+        ("flags", {"privacy_manager": False}),
         ("roles", {"enforce": False, "roles": [_role(f"role-{i}", f"Role {i}") for i in range(99)]
                    + [_role("role-x", "n" * 64, description="d" * 256, scope="all", disabled=True,
                             permissions={"/messages-pro": True, "/messages-pro#unsend": False})]}),

@@ -300,6 +300,16 @@ def case_fansly_id_mismatch_or_empty_is_400_nothing_on_disk():
         assert _tree() == before, got
 
 
+def case_fansly_422_never_echoes_the_token():
+    _wipe()
+    for blob in ({"token": TOKEN, "user_agent": "UA/F"}, {**_blob("5300002"), "make_active": "maybe"}):
+        with _patched(fansly_backend, identify=_no_identify):
+            r = _owner().post("/admin/session/fansly", json=blob)
+        assert r.status_code == 422 and r.json()["detail"], (r.status_code, r.text)
+        assert TOKEN not in r.text, r.text
+    assert _tree() == {}, _tree()
+
+
 def case_fansly_bad_id_is_400():
     _wipe()
     with _patched(fansly_backend, identify=_no_identify):
@@ -401,7 +411,7 @@ def case_stored_unknown_key_relinked_as_fansly_with_cells_on_is_409_untouched():
         assert "myspace" in r.json()["detail"], r.text
         try:
             fansly_backend.save(_blob(aid), {"id": aid, "name": "Fan"}, nickname=None, make_active=True)
-        except platforms.UnknownPlatformKey:
+        except account_registry.PlatformCollision:
             pass
         else:
             raise AssertionError("a Fansly credential was saved over an unknown key")

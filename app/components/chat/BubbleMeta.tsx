@@ -121,7 +121,7 @@ export function BubbleStatusRow({ msg, side, scheduled, pending, failed, onRetry
 
 function FailedStatus({ msg, onRetry }: { msg: OFMessage; onRetry: (tempId: number, opts?: RetryOpts) => void }) {
   const updating = useUpdatingBanner() && !!msg._failedUpdating;
-  const consent = !msg._acceptConsent && !msg._failedUncertain && !!msg._failedReason?.includes("Consent not accepted");
+  const consent = msg._failedConsent;
   return (
     <>
       {msg._failedUncertain ? (

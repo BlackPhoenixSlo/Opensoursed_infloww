@@ -25,6 +25,7 @@ vi.mock("@/hooks/useRenderCap", async (importOriginal) => {
 vi.mock("@/components/chat/VaultPicker", () => ({ VaultPicker: () => null }));
 const roster = vi.hoisted(() => ({ list: [] as Array<{ id: string; nickname: string; has_session: boolean }> }));
 vi.mock("@/hooks/useAccounts", () => ({
+  usePlatformAccounts: () => roster.list,
   useActiveAccounts: () => roster.list,
   ownerAccountsQuery: (u?: string) => ({ queryKey: ["accounts", u ?? "anon"], queryFn: async () => ({ accounts: [] }) }),
 }));

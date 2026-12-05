@@ -112,7 +112,8 @@ if os.environ.get("DEMO_SHOTS_CURL_GUARD") == "1":
             host = parts.hostname
         except ValueError:
             host = None
-        if (not host or not _loopback(host) or "\\" in url or any(ord(c) <= 32 for c in url)
+        allowed = bool(host) and (_loopback(host) or (not proxy and _allowed_name(host)))
+        if (not allowed or "\\" in url or any(ord(c) <= 32 for c in url)
                 or (not proxy and parts.scheme not in ("http", "https", "ws", "wss"))):
             raise ConnectionRefusedError(_refused("curl_cffi.proxy" if proxy else "curl_cffi", host))
 

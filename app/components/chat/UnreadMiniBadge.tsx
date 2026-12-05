@@ -15,18 +15,11 @@ export function UnreadMiniBadge({ count, className }: { count: number | string |
   );
 }
 
-export function GreyMiniBadge() {
-  return <>{" "}<span data-red-circle="grey" className="sr-only">unread count unknown</span></>;
-}
-
-export function OweMiniBadge({ count, className }: { count: string | null; className?: string }) {
-  if (count === null) {
-    return <>{" "}<span data-badge="owe" data-amber-circle="grey" className="sr-only">awaiting reply unknown</span></>;
-  }
+export function OweMiniBadge({ count, className }: { count: string; className?: string }) {
   return (
     <>
       {" "}
-      <span data-badge="owe" className={cn(PILL, "bg-warn text-white", className)}>
+      <span data-badge="owe" className={cn(PILL, "bg-warn text-neutral-950", className)}>
         {count}{" "}
         <span className="sr-only">awaiting reply</span>
       </span>

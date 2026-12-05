@@ -9,7 +9,7 @@ import { useEmployeeKey } from "@/hooks/useEmployeeKey";
 import { useRosterCountsRead } from "@/hooks/useRosterCounts";
 import { eventBus } from "@/lib/events";
 import type { AccountMeta } from "@/lib/relay";
-import { readStorage, subscribeToStorage } from "@/lib/storageSync";
+import { readStored, subscribeToStorage, writeStored } from "@/lib/storageSync";
 import { amberCircle, type AmberCircle } from "./amberCircle";
 import { redCircle, shownUnread, type RedCircle } from "./redCircle";
 
@@ -22,8 +22,6 @@ export type CreatorTabsStore = {
   reorder: (ids: string[]) => void;
   sort: CreatorSort;
   setSort: (sort: CreatorSort) => void;
-  twoRows: boolean;
-  setTwoRows: (on: boolean) => void;
 };
 
 export type CreatorSort = "custom" | "unread" | "az" | "za";
@@ -79,7 +77,6 @@ const EVENT = "chatterly-creator-tabs-change";
 const DEFAULT_TABS: SavedTabs = { order: [], closed: [] };
 const subscribe = subscribeToStorage(EVENT);
 
-const rowsOf = (saved: SavedTabs): Pick<SavedTabs, "oneRow"> => (saved.oneRow ? { oneRow: true } : {});
 
 function isIdList(v: unknown): v is string[] {
   return Array.isArray(v) && v.every((id) => typeof id === "string");
@@ -116,24 +113,37 @@ function inSavedOrder(creators: AccountMeta[], order: string[]): AccountMeta[] {
   return out;
 }
 
-export function useCreatorTabs(): CreatorTabsStore {
-  const accountsSettled = !useAccounts().isPending;
-  const creators = usePlatformAccounts();
+function useSavedTabs() {
   const employeeKey = useEmployeeKey();
   const storageKey = employeeKey === null ? null : `${KEY_PREFIX}${employeeKey}`;
 
-  // Read from query status, not data: a chatter session has data while still pending.
-  const ready = accountsSettled && storageKey !== null;
-
-  const raw = useSyncExternalStore(subscribe, () => readStorage(storageKey), () => null);
+  const raw = useSyncExternalStore(subscribe, () => readStored(storageKey), () => null);
   const saved = useMemo(() => parseSavedTabs(raw), [raw]);
 
   const update = useCallback((change: (prev: SavedTabs) => SavedTabs) => {
     if (storageKey === null) return;
-    const next = change(parseSavedTabs(readStorage(storageKey)));
-    window.localStorage.setItem(storageKey, JSON.stringify(next));
-    window.dispatchEvent(new Event(EVENT));
+    const next = JSON.stringify(change(parseSavedTabs(readStored(storageKey))));
+    writeStored(storageKey, next, EVENT);
   }, [storageKey]);
+
+  return { saved, update, storageKey };
+}
+
+export function useTwoRows() {
+  const { saved, update } = useSavedTabs();
+  const setTwoRows = useCallback((on: boolean) => {
+    update(({ oneRow: _dropped, ...rest }) => (on ? rest : { ...rest, oneRow: true }));
+  }, [update]);
+  return { twoRows: saved.oneRow !== true, setTwoRows };
+}
+
+export function useCreatorTabs(): CreatorTabsStore {
+  const accountsSettled = !useAccounts().isPending;
+  const creators = usePlatformAccounts();
+  const { saved, update, storageKey } = useSavedTabs();
+
+  // Read from query status, not data: a chatter session has data while still pending.
+  const ready = accountsSettled && storageKey !== null;
 
   const close = useCallback((id: string) => {
     update((prev) => ({ ...prev, closed: [...prev.closed.filter((c) => c !== id), id] }));
@@ -144,22 +154,15 @@ export function useCreatorTabs(): CreatorTabsStore {
 
   const reorder = useCallback((ids: string[]) => {
     const moved = new Set(ids);
-    update((prev) => {
-      const full = [...new Set([...prev.order, ...creators.map((a) => a.id)])];
+    update(({ sort: _sort, ...rest }) => {
+      const full = [...new Set([...rest.order, ...creators.map((a) => a.id)])];
       let next = 0;
-      return { ...rowsOf(prev), order: full.map((id) => (moved.has(id) ? ids[next++] : id)), closed: prev.closed };
+      return { ...rest, order: full.map((id) => (moved.has(id) ? ids[next++] : id)) };
     });
   }, [update, creators]);
 
   const setSort = useCallback((sort: CreatorSort) => {
-    update((prev) => {
-      const { order, closed } = prev;
-      return sort === "custom" ? { ...rowsOf(prev), order, closed } : { ...rowsOf(prev), order, closed, sort };
-    });
-  }, [update]);
-
-  const setTwoRows = useCallback((on: boolean) => {
-    update(({ oneRow: _dropped, ...rest }) => (on ? rest : { ...rest, oneRow: true }));
+    update(({ sort: _sort, ...rest }) => (sort === "custom" ? rest : { ...rest, sort }));
   }, [update]);
 
   const { open, closed } = useMemo(() => {
@@ -173,6 +176,5 @@ export function useCreatorTabs(): CreatorTabsStore {
   }, [storageKey, creators, saved]);
   return {
     open, closed, ready, close, reopen, reorder, sort: saved.sort ?? "custom", setSort,
-    twoRows: saved.oneRow !== true, setTwoRows,
   };
 }

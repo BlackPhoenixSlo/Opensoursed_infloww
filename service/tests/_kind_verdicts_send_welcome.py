@@ -22,6 +22,12 @@ VERDICTS = {
                                 "paid": "gated:platform_lacks:tagged_users"}},
     "onlyfans": {"send_welcome": {"run": "same", "follow": "same", "both": "same", "partial": "same",
                                   "toggle": "same", "paid": "same"}},
+    "privacy": {"send_welcome": {"run": "gated:platform_lacks:send_message",
+                                 "follow": "gated:platform_lacks:send_message",
+                                 "both": "gated:platform_lacks:send_message",
+                                 "partial": "gated:platform_lacks:send_message",
+                                 "toggle": "gated:platform_lacks:send_message",
+                                 "paid": "gated:platform_lacks:send_message"}},
 }
 
 _WELCOME = {"message": ["welcome babe"], "with_image": False}

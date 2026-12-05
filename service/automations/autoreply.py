@@ -33,7 +33,7 @@ from llm_client import LLMCapExceeded, LLMConfigError
 from ._prompt_rules import (
     BIO_CONSISTENCY_GUARDRAIL,
     NO_NARRATION_RULE, ONPLATFORM_GUARDRAIL,
-    STYLE_3LINE, STYLE_MAX_BUBBLES,
+    STYLE_3LINE, STYLE_MAX_BUBBLES, account_guardrail,
 )
 from ._nonnative import NONNATIVE_OUTPUTS, NONNATIVE_REGISTER
 from ._typing_hold import (
@@ -247,7 +247,7 @@ def _build_messages(persona: str, f: Fan, history: list[tuple[str, str]],
                     lang: str = "en",
                     clock: str = "",
                     v: "_voice.VoiceBlocks" = _voice.HER,
-                    photo: str = "") -> list[dict]:
+                    photo: str = "", guardrail: str = ONPLATFORM_GUARDRAIL) -> list[dict]:
     facts_block = _fan_facts(f, v)
     convo = "\n".join(f"{'FAN' if d == 'in' else 'YOU'}: {b}" for d, b in history if b)
 
@@ -276,11 +276,11 @@ def _build_messages(persona: str, f: Fan, history: list[tuple[str, str]],
         f"{photo_block}"
         f"{directive}\n\n"
         f"{hard_rules}\n"
-        f"{ONPLATFORM_GUARDRAIL}\n\n"
+        f"{guardrail}\n\n"
         f"{v.live_proof}\n\n"
         f"{BIO_CONSISTENCY_GUARDRAIL}\n\n"
         f"{v.humanizer + chr(10) + chr(10) if style_on else v.emoji_vocab}"
-        f"{NONNATIVE_REGISTER + chr(10) + chr(10) if nonnative_on else ''}"
+        f"{NONNATIVE_REGISTER + chr(10) + chr(10) if nonnative_on and lang == 'en' else ''}"
         "Your reply is ONLY the message text — no JSON, quotes, or metadata."
         f"{_language.output_language_directive(lang)}"
     )
@@ -369,7 +369,19 @@ async def _audience(account_id: str, cfg: dict, cands: list, now: datetime):
     refused: str | None = None
     if not cands:
         return cands, stats, client, refused
-    spend = {int(f.fan_id): int(f.lifetime_spend_cents or 0) for f, _ in cands}
+    known = platforms.usd_ledger(account_id)
+    spend = {int(f.fan_id): int(f.lifetime_spend_cents or 0) if known else None for f, _ in cands}
+
+    blind = False
+
+    def under(fid: int, cap) -> bool:
+        nonlocal blind
+        if cap is None:
+            return True
+        if spend.get(fid) is None:
+            blind = True
+            return False
+        return spend[fid] < int(cap)
     keep: set[int] = set()
 
     if cfg.get("new_fans_enabled"):
@@ -377,12 +389,12 @@ async def _audience(account_id: str, cfg: dict, cands: list, now: datetime):
         cap = int(cfg.get("new_fan_max_spend_cents") or 0)
         firsts = await _first_seen(account_id, [f for f, _ in cands])
         keep |= {fid for fid, at in firsts.items()
-                 if at >= cut and spend.get(fid, 0) < cap}
+                 if at >= cut and under(fid, cap)}
 
     if cfg.get("folders_enabled"):
         cap = cfg.get("folder_max_spend_cents")
         pool = {fid for fid in spend
-                if fid not in keep and (cap is None or spend[fid] < int(cap))}
+                if fid not in keep and under(fid, cap)}
         folders = _folder_ids(cfg)
         if pool and folders:
             members = None
@@ -403,6 +415,7 @@ async def _audience(account_id: str, cfg: dict, cands: list, now: datetime):
 
     kept = [(f, t) for (f, t) in cands if int(f.fan_id) in keep]
     stats["skipped_audience"] = len(cands) - len(kept)
+    refused = refused or ("platform_lacks:tip_ledger" if blind and not kept else None)
     return kept, stats, client, refused
 
 
@@ -541,6 +554,8 @@ async def run(account_id: str, payload: dict, *, run_id: int) -> dict:
     style_on = (await load_style_flags(account_id))[_PURPOSE]
     account_lang = await _language.load_account_language(account_id)
     voice_blocks = await load_voice_blocks(account_id)
+    guardrail = account_guardrail(account_id)
+    restrict_lang = "en" if platforms.of_word_list(account_id) else None
     typo_on = (await load_typo_flags(account_id))[_PURPOSE]
     nonnative_on = (await load_nonnative_flags(account_id))[_PURPOSE]
     spacing_on = (await load_spacing_flags(account_id))[_PURPOSE]
@@ -672,7 +687,7 @@ async def run(account_id: str, payload: dict, *, run_id: int) -> dict:
             msgs = _build_messages(persona, f, history, style, style_on=style_on,
                                    nonnative_on=nonnative_on, lang=fan_lang,
                                    painful_on=painful_on, clock=clock_line(clock_tz),
-                                   v=voice_blocks, photo=photo)
+                                   v=voice_blocks, photo=photo, guardrail=guardrail)
             try:
                 res = await freed_chat(
                     budget_s=INLINE_MAX_S, model=model, messages=msgs, purpose=_PURPOSE,
@@ -694,12 +709,12 @@ async def run(account_id: str, payload: dict, *, run_id: int) -> dict:
             raw = (res.content or "").strip()
             raw, _leak = await finalize_draft(
                 raw, account_id=account_id, fan_id=fid, purpose=_PURPOSE,
-                strip_emoji=strip_emoji_on, v=voice_blocks)
+                strip_emoji=strip_emoji_on, v=_voice.in_lang(voice_blocks, fan_lang))
             name_protect = [n for n in (f.real_name, f.generated_nickname,
                                         f.of_display_name) if n]
             shaped = _reply_shape.shape_parts(raw, _reply_shape.ShapeCtx(
                 seed_id=f.fan_id, max_bubbles=max_bubbles, max_chars=_REPLY_MAX_CHARS,
-                lang=None, echo_of=None, style_on=style_on,
+                lang=fan_lang, restrict_lang=restrict_lang, echo_of=None, style_on=style_on,
                 recent_out=[b for d, b in history if d == "out"], allow_empty=False,
                 banned_words=banned_words, banned_mode=banned_mode,
                 nonnative_on=nonnative_on, spacing_on=spacing_on, name_protect=name_protect))
@@ -719,7 +734,7 @@ async def run(account_id: str, payload: dict, *, run_id: int) -> dict:
                 protect = name_protect + (list(NONNATIVE_OUTPUTS) if nonnative_on else [])
                 parts = await apply_typo_throttle(
                     account_id, f.fan_id, parts, random.Random(f"{f.fan_id}:{raw}"),
-                    protect=protect, max_bubbles=max_bubbles)
+                    protect=protect, max_bubbles=max_bubbles, lang=fan_lang)
             if dry_run:
                 sent += 1
                 continue
@@ -795,5 +810,5 @@ async def _load_persona(account_id: str) -> str:
     async with get_session() as s:
         cfg = await s.get(AccountAiConfig, str(account_id))
     return compose_persona(cfg, fallback=(
-        "You are a warm, flirty OnlyFans creator texting a fan you've been "
+        f"You are a warm, flirty {platforms.prompt_label(account_id)} creator texting a fan you've been "
         "chatting with."))

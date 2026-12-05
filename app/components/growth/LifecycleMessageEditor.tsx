@@ -11,7 +11,7 @@ import {
   type LifecycleKind, type LifecycleMessageConfig,
 } from "@/hooks/useLifecycleMessageConfig";
 import { useFreePageRefusal } from "@/hooks/usePaidPage";
-import { fmtCents } from "@/lib/format";
+import { fmtCents, money } from "@/lib/format";
 import { cn } from "@/lib/utils";
 
 import {
@@ -19,6 +19,8 @@ import {
   type FollowUpDraft, type LifecycleAction, type MessageDraft,
 } from "./lifecycleForm";
 import { SmartMessageFields } from "./SmartMessageFields";
+import { useAccountPlatform } from "@/hooks/useCan";
+import { copyPlatformName } from "@/lib/platform";
 
 const MAX_MESSAGES = 10;
 const MAX_FOLLOW_UPS = 5;
@@ -59,6 +61,10 @@ export const LIFECYCLE_COPY: Record<LifecycleKind, Copy> = {
     example: "It's your special day, {name}! Have a fantastic birthday!",
   },
 };
+
+export const expiredNote = (platform: string) =>
+  ` The fan is followed first, unless his profile is paid. ${platform} may still refuse a message to a fan`
+  + " whose subscription ended.";
 
 export default function LifecycleMessageEditor({ accountId, kind, onTouched }: {
   accountId: string | null; kind: LifecycleKind;
@@ -122,6 +128,7 @@ function Form({ accountId, kind, initial, platformRefusal, onTouched }: {
 }) {
   const formId = useId();
   const copy = LIFECYCLE_COPY[kind];
+  const platform = copyPlatformName(useAccountPlatform(accountId));
   const save = useSaveLifecycleMessageConfig(accountId, kind);
   const freeRefusal = useFreePageRefusal(accountId);
   const refusal = lifecycleRefusal(copy.title, platformRefusal, PAID_ONLY_KINDS.has(kind) ? freeRefusal : null);
@@ -149,10 +156,7 @@ function Form({ accountId, kind, initial, platformRefusal, onTouched }: {
           <IfLearn tip={<>
             {copy.blurb} Fans whose moment came before you turned this on are not chased. Skip-listed, paused and
             blacklisted fans are left out. Use {"{name}"} for the fan&apos;s name. Only the owner can turn it on.
-            {kind === "expired_message" && (
-              " The fan is followed first, unless his profile is paid. OnlyFans may still refuse a message to a fan"
-              + " whose subscription ended."
-            )}
+            {kind === "expired_message" && expiredNote(platform)}
           </>} />
         </div>
         {/* Refused (free page or a Platform that lacks it): it can be switched off, never on. */}
@@ -253,6 +257,7 @@ function Form({ accountId, kind, initial, platformRefusal, onTouched }: {
 
 function Buyers({ accountId, kind }: { accountId: string; kind: LifecycleKind }) {
   const q = useLifecycleMessageBuyers(accountId, kind);
+  const cur = q.data?.currency === undefined ? "USD" : q.data.currency;
   return (
     <section>
       <h4 className="font-medium">Buyers</h4>
@@ -279,7 +284,7 @@ function Buyers({ accountId, kind }: { accountId: string; kind: LifecycleKind })
                     <tr key={`${b.fan_id}-${b.sent_at}`} className={IF_TABLE.row}>
                       <td className={IF_TABLE.td}>{b.name || (b.username ? `@${b.username}` : b.fan_id)}</td>
                       <td className={IF_TABLE.td}>{b.message}</td>
-                      <td className={IF_TABLE.td}>{fmtCents(b.spent_cents)}</td>
+                      <td className={IF_TABLE.td}>{money(b.spent_cents, cur, fmtCents)}</td>
                       <td className={IF_TABLE.td}>{b.purchases}</td>
                       <td className={IF_TABLE.td}>{new Date(b.last_purchase_at).toLocaleDateString()}</td>
                     </tr>

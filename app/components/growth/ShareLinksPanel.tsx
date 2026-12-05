@@ -15,6 +15,8 @@ import {
 } from "@/hooks/useGrowth";
 import { EXTRA_LABEL } from "@/lib/openinflowwwwExtras";
 import { cn } from "@/lib/utils";
+import { useAccountPlatform } from "@/hooks/useCan";
+import { copyPlatformName } from "@/lib/platform";
 
 const NOUN: Record<EditableKind, string> = { trial: "free trial links", campaign: "tracking links" };
 const MAX_LINKS = 100;
@@ -22,6 +24,10 @@ const MAX_LINKS = 100;
 function shareUrl(path: string): string {
   return typeof window === "undefined" ? path : `${window.location.origin}${path}`;
 }
+
+export const shareFiguresNote = (platform: string) =>
+  "Once ready, the link can be viewed for the next 7 days. Its figures update each time this page reads the " +
+  `links from ${platform}; while ${platform} is not reachable they stay as last read.`;
 
 export default function ShareLinksPanel({ accountId, onAccountChange, kind, links }: {
   accountId: string | null;
@@ -110,6 +116,7 @@ function CreateShareModal({ accountId, kind, links, onClose }: {
   links: Array<{ ofId: number; name: string }>;
   onClose: () => void;
 }) {
+  const platform = copyPlatformName(useAccountPlatform(accountId));
   const create = useCreateLinkShare(accountId);
   const [name, setName] = useState("");
   const [picked, setPicked] = useState<number[]>([]);
@@ -174,8 +181,7 @@ function CreateShareModal({ accountId, kind, links, onClose }: {
           </div>
         </div>
         <div className="text-xs text-fg-dim">
-          Once ready, the link can be viewed for the next 7 days. Its figures update each time this page reads the
-          links from OnlyFans; while OnlyFans is not reachable they stay as last read. <span title={EXTRA_LABEL}><ExtraTag /></span>
+          {shareFiguresNote(platform)} <span title={EXTRA_LABEL}><ExtraTag /></span>
         </div>
         {err && <div className="text-err text-xs" role="alert">{err}</div>}
       </form>

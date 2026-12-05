@@ -1,8 +1,9 @@
+import type { NotifTypeKey } from "@/lib/notifSettings";
 import { describe, expect, it } from "vitest";
 
 import {
-  arrivalTabs, BADGE_MAX, cachedCountSum, initBell, initialBellState, initialMarkAll, markAllControl, markAllReducer,
-  markAllTargets, markAllStatus, notificationBellReducer, ofListOnScreen, type BellAction, type BellState, type MarkAllAction, type MarkAllState,
+  arrivalTabs, BADGE_MAX, initBell, initialBellState, initialMarkAll, markAllControl, markAllReducer,
+  markAllStatus, notificationBellReducer, ofListOnScreen, type BellAction, type BellState, type MarkAllAction, type MarkAllState,
 } from "./notificationBellReducer";
 
 const run = (actions: BellAction[], from: BellState = initialBellState): BellState =>
@@ -104,7 +105,7 @@ describe("notificationBellReducer", () => {
 });
 
 describe("per-pill arrival counts (Messages Pro)", () => {
-  const IDS = ["subscribed", "tip", "purchases", "all"];
+  const IDS = ["subscribed", "tip", "purchases", "all"] as const;
   const PRO = initBell("subscribed", IDS);
   const tip: BellAction = { type: "arrived", tabs: arrivalTabs("tip", IDS) };
   const sub: BellAction = { type: "arrived", tabs: arrivalTabs("subscribed", IDS) };
@@ -117,7 +118,7 @@ describe("per-pill arrival counts (Messages Pro)", () => {
     expect(initBell(stored, IDS).filter).toBe(want);
   });
 
-  it.each<[string, string | null, string[]]>([
+  it.each<[string, NotifTypeKey | null, string[]]>([
     ["a tip counts on Tips and OnlyFans", "tip", ["tip", "all"]],
     ["a message only on OnlyFans", "message", ["all"]],
     ["an unknown type only on OnlyFans", null, ["all"]],
@@ -128,6 +129,7 @@ describe("per-pill arrival counts (Messages Pro)", () => {
   it.each<[string, BellAction[], Record<string, number>]>([
     ["closed: every pill it belongs to counts", [tip, tip, sub], { tip: 2, all: 3, subscribed: 1 }],
     ["open on Subscriptions: that pill stays clear", [OPEN_TOPBAR, tip, sub], { tip: 1, all: 2 }],
+    ["changing Creator clears all pills", [tip, sub, { type: "scopeChanged" }], {}],
     ["opening clears the shown pill only", [tip, sub, OPEN_TOPBAR], { tip: 1, all: 2 }],
     ["picking a pill while open clears it", [OPEN_TOPBAR, tip, { type: "filter", id: "tip" }], { all: 1 }],
     ["picking a pill while closed keeps it", [tip, { type: "filter", id: "tip" }], { tip: 1, all: 1 }],
@@ -139,6 +141,10 @@ describe("per-pill arrival counts (Messages Pro)", () => {
     expect(run(actions, PRO).tabArrivals).toEqual(want);
   });
 
+  it("retains state when changing Creator with no pill arrivals", () => {
+    expect(notificationBellReducer(PRO, { type: "scopeChanged" })).toBe(PRO);
+  });
+
   it("an arrival only for the shown pill is a no-op; the bell badge still counts while closed", () => {
     const opened = run([OPEN_TOPBAR], PRO);
     const only: BellAction = { type: "arrived", tabs: ["subscribed"] };
@@ -147,27 +153,7 @@ describe("per-pill arrival counts (Messages Pro)", () => {
   });
 });
 
-describe("All Models counts", () => {
-  const counts: Record<string, number> = { a: 3, b: 0, c: 4 };
-  const countOf = (id: string) => counts[id];
-  it.each<[string, string[], number, string[]]>([
-    ["none", [], 0, []],
-    ["known and unknown", ["a", "b", "c", "u"], 7, ["a", "c", "u"]],
-    ["only zeros", ["b"], 0, []],
-    ["only unknown", ["u", "v"], 0, ["u", "v"]],
-  ])("%s", (_n, ids, sum, targets) => {
-    expect(cachedCountSum(ids, countOf)).toBe(sum);
-    expect(markAllTargets(ids, countOf, () => 2_000, 1_000)).toEqual(targets);
-  });
-
-  it.each<[string, number, number, string[]]>([
-    ["a 0 read after the last arrival is skipped", 2_000, 1_000, ["a", "c"]],
-    ["a 0 read before the last arrival is written (it may be stale)", 500, 1_000, ["a", "b", "c"]],
-    ["a 0 read at the arrival's ms is written", 1_000, 1_000, ["a", "b", "c"]],
-  ])("%s", (_n, readAt, since, targets) => {
-    expect(markAllTargets(["a", "b", "c"], countOf, () => readAt, since)).toEqual(targets);
-  });
-
+describe("Mark all read", () => {
   it.each<[number, number, string | null]>([
     [0, 3, null], [1, 3, "1 of 3 Creators failed"], [1, 1, "1 of 1 Creator failed"],
   ])("status: %i of %i failed → %s", (failed, of, want) => {

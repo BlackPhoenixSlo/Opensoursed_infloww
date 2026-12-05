@@ -4,10 +4,12 @@ import { useId } from "react";
 import { GitMerge, Tag } from "lucide-react";
 
 import { SectionTitle, StatCard } from "@/components/home/ReportsCharts";
-import { CreatorFilter, FilterSelect, Switch, Unreachable, useMetaFilter, useReportTz } from "@/components/growth/LinksListFrame";
+import { CreatorFilter, FilterSelect, Switch, Unreachable, unreachableText, useMetaFilter, useReportTz } from "@/components/growth/LinksListFrame";
 import { DASH, PARTIAL, TIPS, count, cvr, linkAverages, money } from "@/components/growth/linkMetrics";
 import { hasNetCols, useLinks, type TabProps } from "@/components/growth/TrackingLinksList";
 import { EXTRA_LABEL } from "@/lib/openinflowwwwExtras";
+import { useAccountPlatform } from "@/hooks/useCan";
+import { copyPlatformName } from "@/lib/platform";
 
 function readStamp(at: number, tz: string | null): string {
   return new Date(at).toLocaleString(undefined, {
@@ -35,13 +37,14 @@ const COST: Kpi[] = [
   { title: "Avg ROI", tip: TIPS.roi, value: (_t, a) => (a.roi === DASH ? null : a.roi + (a.roiPartial ? PARTIAL : "")) },
 ];
 
-const PARTIAL_TITLE: Record<string, string> = {
-  "Total earnings": "Partial: some links have no earnings figure, or net leaves out transactions OnlyFans has no net for yet",
-  "Avg ROI": "Partial: some links with a Promo cost have no earnings figure, or net leaves out transactions OnlyFans has no net for yet",
-};
+export const partialTitle = (platform: string): Record<string, string> => ({
+  "Total earnings": `Partial: some links have no earnings figure, or net leaves out transactions ${platform} has no net for yet`,
+  "Avg ROI": `Partial: some links with a Promo cost have no earnings figure, or net leaves out transactions ${platform} has no net for yet`,
+});
 
 export function Dashboard({ accountId, onAccountChange, net, onNet }: TabProps) {
   const { q, links: all } = useLinks(accountId, net);
+  const platform = copyPlatformName(useAccountPlatform(accountId));
   const mf = useMetaFilter();
   const links = all.filter(mf.keep);
   const { reportTz } = useReportTz();
@@ -69,7 +72,7 @@ export function Dashboard({ accountId, onAccountChange, net, onNet }: TabProps) 
         const partial = k.title === "Total earnings" ? !!totals?.partial : k.title === "Avg ROI" && averages.roiPartial;
         return (
           <StatCard key={k.title} label={k.title} tip={k.tip} value={v ?? DASH}
-            valueTitle={v != null && partial ? PARTIAL_TITLE[k.title] : undefined} />
+            valueTitle={v != null && partial ? partialTitle(platform)[k.title] : undefined} />
         );
       })}
     </ul>
@@ -83,7 +86,7 @@ export function Dashboard({ accountId, onAccountChange, net, onNet }: TabProps) 
         <FilterSelect label="Tag" icon={Tag} options={q.data?.tags ?? []} value={mf.tag} onChange={mf.setTag} />
         {hasNetCols(all, reportTz) && <Switch label="Show net earnings" on={net} onChange={onNet} />}
       </div>
-      {!q.isLoading && !ofAvailable && <Unreachable className="mb-4" />}
+      {!q.isLoading && !ofAvailable && <Unreachable className="mb-4" text={unreachableText(platform)} />}
       <div className="flex flex-col gap-8">
         <section aria-labelledby={ids.perf}>
           <SectionTitle id={ids.perf} label="Performance"

@@ -4,12 +4,13 @@
 import { ArrowDownLeft, ArrowUpRight, type LucideIcon } from "lucide-react";
 
 import { BlankChart, ChartAxes, ChartMessage, fmtUsd, niceMax, plotFrame, useChartWidth } from "@/components/stats/chart";
-import { growthOf, type Growth } from "@/lib/format";
+import { growthOf, type Growth, type Subtotal } from "@/lib/format";
 import { EXTRA_LABEL } from "@/lib/openinflowwwwExtras";
 import { cn } from "@/lib/utils";
 
 import type { Point } from "./reportsMath";
 import { InfoTip } from "@/components/ui/InfoTip";
+import { OtherCurrencies } from "@/components/ui/OtherCurrencies";
 
 
 export function NotWired({ label }: { label: string }) {
@@ -52,11 +53,12 @@ export function PartialMark({ reason, className }: { reason: string; className?:
   return <span data-partial role="note" aria-label={reason} title={reason} className={cn("text-warn", className)}>*</span>;
 }
 
-export function SummaryTile({ label, Icon, rgb, total, value, growth, growthTitle, negative = false, title, partial }: {
+export function SummaryTile({ label, Icon, rgb, total, value, growth, growthTitle, negative = false, title, partial, others }: {
   label: string; Icon: LucideIcon; total: boolean; value: string | null; growth: Growth; negative?: boolean; title?: string;
   partial?: string;
   growthTitle?: string;
   rgb?: string;
+  others?: Subtotal[];
 }) {
   const color = growth.dir === "up" ? "var(--color-ok)" : growth.dir === "down" ? "var(--color-pink)" : "var(--color-fg)";
   const Arrow = growth.dir === "up" ? ArrowUpRight : ArrowDownLeft;
@@ -76,6 +78,7 @@ export function SummaryTile({ label, Icon, rgb, total, value, growth, growthTitl
       >
         {value === null ? <NotWired label={label} /> : value}
         {partial && <PartialMark reason={partial} className="ml-1 align-top text-[0.6em]" />}
+        <OtherCurrencies subs={others} own={null} />
       </dd>
       <dd
         className={cn("inline-flex items-center font-medium", total ? "text-xl leading-6 tracking-[0.034px] -translate-y-1" : "text-base leading-5 tracking-[0.032px]")}
@@ -91,16 +94,16 @@ export function SummaryTile({ label, Icon, rgb, total, value, growth, growthTitl
   );
 }
 
-export function StatCard({ label, tip, value, valueTitle, stat }: {
+export function StatCard({ label, tip, value, valueTitle, stat, others }: {
   label: string; tip?: string; value: string | null; valueTitle?: string;
-  stat?: string;
+  stat?: string; others?: Subtotal[];
 }) {
   return (
     <li data-stat={stat} className="flex-1 min-w-0 md:mr-4 md:last:mr-0">
       <div
         role="group"
         aria-label={label}
-        className="h-[104px] rounded-xl p-4 flex flex-col gap-3"
+        className="min-h-[104px] rounded-xl p-4 flex flex-col gap-3"
         style={{ background: "var(--color-bg-elev-1)", color: "var(--color-fg)" }}
       >
         <span className="flex items-center gap-1 text-base leading-5 tracking-[0.032px] font-medium">
@@ -110,6 +113,7 @@ export function StatCard({ label, tip, value, valueTitle, stat }: {
         <span data-value={stat ? "" : undefined} title={valueTitle} className="text-[32px] leading-9 tracking-[0.128px] font-medium tabular-nums truncate">
           {value === null ? <NotWired label={label} /> : value}
         </span>
+        <OtherCurrencies subs={others} className="-mt-2" />
       </div>
     </li>
   );
@@ -142,8 +146,8 @@ export function Sparkline({ values, color }: { values: number[]; color: string }
 
 
 
-export function TrendBars({ points, message, height = 220, perf = false }: {
-  points: Point[] | null; message: string; height?: number; perf?: boolean;
+export function TrendBars({ points, message, height = 220, perf = false, fmt = fmtUsd }: {
+  points: Point[] | null; message: string; height?: number; perf?: boolean; fmt?: (cents: number) => string;
 }) {
   const [ref, W] = useChartWidth();
   const H = height;
@@ -160,7 +164,7 @@ export function TrendBars({ points, message, height = 220, perf = false }: {
       <svg width="100%" height={H} viewBox={`0 0 ${W} ${H}`} className="block">
         {!points ? <BlankChart W={W} H={H} /> : (
           <>
-            <ChartAxes W={W} H={H} max={max} labels={points.map((p) => p.label)} xAt={xAt} labelGap={perf ? 16 : undefined} />
+            <ChartAxes W={W} H={H} max={max} labels={points.map((p) => p.label)} xAt={xAt} labelGap={perf ? 16 : undefined} fmt={fmt} />
             {points.map((p, i) => {
               const h = (p.value / max) * (f.B - f.T);
               const growth = growthOf(p.value, i > 0 ? points[i - 1].value : null);
@@ -169,7 +173,7 @@ export function TrendBars({ points, message, height = 220, perf = false }: {
                 <rect
                   key={i}
                   role="img"
-                  aria-label={`${p.label}: ${fmtUsd(p.value)}`}
+                  aria-label={`${p.label}: ${fmt(p.value)}`}
                   x={xAt(i) - bw / 2}
                   y={f.B - h}
                   width={bw}
@@ -178,7 +182,7 @@ export function TrendBars({ points, message, height = 220, perf = false }: {
                   opacity={p.partial ? 0.5 : undefined}
                   data-partial={p.partial ? "" : undefined}
                 >
-                  <title>{`${p.label}${p.partial ? ` (${p.partial})` : ""}\nEarnings ${fmtUsd(p.value)}\nGrowth ${g}`}</title>
+                  <title>{`${p.label}${p.partial ? ` (${p.partial})` : ""}\nEarnings ${fmt(p.value)}\nGrowth ${g}`}</title>
                 </rect>
               );
             })}

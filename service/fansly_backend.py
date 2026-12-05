@@ -117,6 +117,7 @@ def save(session: dict, me: dict, *, nickname: str | None, make_active: bool) ->
     from db import account_purge
 
     account_id = str(session["accountId"])
+    account_registry.ensure_platform(account_id, platforms.FANSLY.key)
     platforms.require_account(account_id)
     name = me.get("name") or me.get("username")
     adir = account_registry.account_dir(account_id)

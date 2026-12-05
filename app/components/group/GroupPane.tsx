@@ -6,16 +6,21 @@ import { useQuery } from "@tanstack/react-query";
 
 import { FanOnlineDot } from "@/components/chat/OnlineDot";
 import { useAccountLabel } from "@/hooks/useAccounts";
+import { useAccountPlatform } from "@/hooks/useCan";
 import { useChatMessages } from "@/hooks/useChatMessages";
+import { useAccountCan } from "@/hooks/useAccountRow";
 import { ofUserNameQuery } from "@/hooks/useOFUser";
 import { useSendMessage } from "@/hooks/useSendMessage";
 import { describeLoadError, relay, type OFChatItem, type OFMessage } from "@/lib/relay";
 import { stripHtmlPreview } from "@/lib/htmlPreview";
 import { proxyImage } from "@/lib/mediaUrl";
 import { type FanId } from "@/lib/fanId";
+import { copyPlatformName } from "@/lib/platform";
 import { cn, decodeHtmlEntities, fmtRelTime } from "@/lib/utils";
 
 const MESSAGE_DISPLAY_CAP = 20;
+
+export const goneText = (platform: string) => `This conversation no longer exists on ${platform}.`;
 
 interface MeResp {
   id: number;
@@ -32,9 +37,10 @@ export function GroupPane({
   fanId: FanId;
   onClose: () => void;
 }) {
+  const profiles = useAccountCan(accountId, "fan_profile") === true;
   const userQ = useQuery({
     ...ofUserNameQuery(accountId, fanId),
-    enabled: Number.isFinite(fanId),
+    enabled: Number.isFinite(fanId) && profiles,
     refetchOnWindowFocus: false,
   });
 
@@ -108,6 +114,7 @@ export function GroupPane({
   );
   const headerAvatar = proxyImage(userQ.data?.avatar ?? null, accountId);
   const accountLabel = useAccountLabel(accountId);
+  const platformName = copyPlatformName(useAccountPlatform(accountId));
 
   const [text, setText] = useState("");
   const [sending, setSending] = useState(false);
@@ -189,7 +196,7 @@ export function GroupPane({
         )}
         {handle.isError && (
           <div className="text-[11px] text-err text-center py-4">
-            {describeLoadError(handle.error as Error, "This conversation no longer exists on OnlyFans.")}
+            {describeLoadError(handle.error as Error, goneText(platformName))}
           </div>
         )}
         {!handle.isLoading && !handle.isError && messages.length === 0 && (

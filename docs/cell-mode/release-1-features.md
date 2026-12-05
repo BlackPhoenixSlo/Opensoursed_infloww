@@ -56,7 +56,7 @@ The list reads every Cell; a down Cell's Creators show as "Cell down". Add proxi
 **Connect a Creator (sessions)**
 Re-linking a Creator already in the roster works. A new Creator (ticket 141) and Fansly session import (platform not admitted) are refused in Cell mode.
 
-1 app call site waits on this.
+2 app call sites wait on this.
 
 **Clock-event sales reassignment**
 Control finds the Clock event's time on each Creator; each Creator's Cell moves its own sales and the result shows per Cell. A Cell that does not answer keeps its sales until you try again.
@@ -110,7 +110,7 @@ Control finds the Clock event's time on each Creator; each Creator's Cell moves 
 
 Say "yes, Release 1 features signed" in the build chat.
 We record your name, the date and the table's fingerprint
-(short form: `1cb4b59f5354e032`).
+(short form: `43cbd42f941aa73f`).
 Any change to the table needs a new yes.
 
 ## What is in each part
@@ -323,7 +323,7 @@ Generated from `service/cell_features.json` by
 
 </details>
 
-<details><summary>Connect a Creator (sessions) (partial; 14 routes, 4 jobs)</summary>
+<details><summary>Connect a Creator (sessions) (partial; 15 routes, 4 jobs)</summary>
 
 - `DELETE /admin/accounts/{account_id}`
 - `DELETE /api/of/v2/sessions`
@@ -335,6 +335,7 @@ Generated from `service/cell_features.json` by
 - `POST /admin/reload-session`
 - `POST /admin/session/bootstrap`
 - `POST /admin/session/fansly`
+- `POST /admin/session/privacy`
 - `POST /api/cell/reservations/handoff`
 - `POST /api/of/live-window/session`
 - `POST /fleet/accounts/left`

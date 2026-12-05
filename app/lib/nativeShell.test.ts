@@ -112,6 +112,13 @@ describe("leaveTarget", () => {
     expect(leaveTarget("https://target.example/", here, loaded)).toBe(want);
   });
 
+  it.each([
+    ["https://app.old.example.test/login", "https://example.test/"],
+    ["https://app.example.test/login", null],
+  ])("checks parent-server arrival at %s", (here, want) => {
+    expect(leaveTarget("https://example.test/", here, "https://old.example.test/")).toBe(want);
+  });
+
   it("allows the old page after leaving once and still accepts a different target", () => {
     const old = "https://app.target.example/";
     const to = "https://target.example/";

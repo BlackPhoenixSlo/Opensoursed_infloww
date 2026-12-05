@@ -840,9 +840,9 @@ describe("FanList", () => {
     expect(relayGet.mock.calls.filter(([path]) => path.startsWith("/api/of/v2/chats/folders"))).toEqual([]);
   });
 
-  it("a Fansly Creator keeps All, Owe reply and Unread, never reads its folders, and its New menu offers only Post", async () => {
+  it.each(["fansly", "privacy"])("a %s Creator keeps All, Owe reply and Unread, never reads its folders, and its New menu offers only Post", async (platform) => {
     const user = userEvent.setup();
-    ACCOUNTS = [{ ...CREATOR_ACCOUNT, platform: "fansly" }];
+    ACCOUNTS = [{ ...CREATOR_ACCOUNT, platform }];
     serveFolders([{ id: 700000001, name: "Fixture Folder", pinned: true }]);
     serveChats(CHATS);
     renderFanList();

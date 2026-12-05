@@ -152,7 +152,7 @@ async def _land(client, *, row_id, account_id, fan_id, text, cents, media, since
     if outcome == UNCONFIRMED and exc is not None and not ax._may_have_sent(exc):
         outcome, dropped = CLEAR, "send"
     if outcome == UNCONFIRMED and cents > 0:   # price 0 would match any free message of ours
-        found = await sent_ppv(client, fan_id, since, cents, media=media)
+        found = await sent_ppv(client, fan_id, since, cents, media=media, account_id=account_id)
         outcome, dropped = send_outcome(msg_id, exc, found.get("id"))
         if found:
             result, msg_id = found, found["id"]

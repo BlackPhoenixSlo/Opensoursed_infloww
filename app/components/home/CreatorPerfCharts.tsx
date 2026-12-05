@@ -34,7 +34,7 @@ function heatColor(t: number): string {
   return `rgb(${a.map((v, i) => Math.round(v + (b[i] - v) * t)).join(",")})`;
 }
 
-export function EarningsHeatmap({ cells, message }: { cells: HeatCell[] | null; message: string }) {
+export function EarningsHeatmap({ cells, message, fmt = fmtUsd }: { cells: HeatCell[] | null; message: string; fmt?: (cents: number) => string }) {
   const [ref, W] = useChartWidth();
   const weekStart = useWeekStart();
   const scaleId = `heat-${useId().replace(/[^\w-]/g, "")}`;
@@ -63,8 +63,8 @@ export function EarningsHeatmap({ cells, message }: { cells: HeatCell[] | null; 
           const box = { x: L + i * cw + 1, y: T + row * ch + 1, width: Math.max(0, cw - 2), height: Math.max(0, ch - 2) };
           if (!cells) return <rect key={name} {...box} fill={PALE} />;
           return (
-            <rect key={name} {...box} fill={heatColor(max ? v / max : 0)} role="img" aria-label={`${name}: ${fmtUsd(v)}`}>
-              <title>{`${name}\nTotal sales ${fmtUsd(v)}`}</title>
+            <rect key={name} {...box} fill={heatColor(max ? v / max : 0)} role="img" aria-label={`${name}: ${fmt(v)}`}>
+              <title>{`${name}\nTotal sales ${fmt(v)}`}</title>
             </rect>
           );
         }))}
@@ -77,9 +77,9 @@ export function EarningsHeatmap({ cells, message }: { cells: HeatCell[] | null; 
               </linearGradient>
             </defs>
             <g fontSize={12} style={{ fill: "var(--color-fg-dim)" }}>
-              <text x={(L + R) / 2 - 108} y={H - 12} textAnchor="end">{fmtUsd(0)}</text>
+              <text x={(L + R) / 2 - 108} y={H - 12} textAnchor="end">{fmt(0)}</text>
               <rect x={(L + R) / 2 - 100} y={H - 24} width={200} height={14} rx={2} fill={`url(#${scaleId})`} />
-              <text x={(L + R) / 2 + 108} y={H - 12}>{fmtUsd(max)}</text>
+              <text x={(L + R) / 2 + 108} y={H - 12}>{fmt(max)}</text>
             </g>
           </>
         )}
@@ -88,7 +88,7 @@ export function EarningsHeatmap({ cells, message }: { cells: HeatCell[] | null; 
   );
 }
 
-export function ChargebacksChart({ points, message }: { points: ChartPoint[] | null; message: string }) {
+export function ChargebacksChart({ points, message, fmt = fmtUsd }: { points: ChartPoint[] | null; message: string; fmt?: (cents: number) => string }) {
   const [ref, W] = useChartWidth();
   const H = 350;
   const f = plotFrame(W, H);
@@ -104,12 +104,12 @@ export function ChargebacksChart({ points, message }: { points: ChartPoint[] | n
       <svg width="100%" height={H} viewBox={`0 0 ${W} ${H}`} className="block" role="img" aria-label="Chargebacks chart">
         {!points ? <BlankChart W={W} H={H} /> : (
           <>
-            <ChartAxes W={W} H={H} max={max} labels={points.map((p) => p.label)} xAt={xAt} />
+            <ChartAxes W={W} H={H} max={max} labels={points.map((p) => p.label)} xAt={xAt} fmt={fmt} />
             {n > 0 && <path d={`${line} L${xy[n - 1][0].toFixed(2)},${f.B} L${xy[0][0].toFixed(2)},${f.B} Z`} fill={PALE} />}
             {n > 0 && <path d={line} fill="none" stroke={BLUE} strokeWidth={5} strokeLinejoin="round" strokeLinecap="round" />}
             {points.map((p, i) => (
-              <circle key={i} cx={xAt(i)} cy={yAt(p.value)} r={6} fill="transparent" role="img" aria-label={`${p.label}: ${fmtUsd(p.value)}`}>
-                <title>{`${p.label}\nChargebacks ${fmtUsd(p.value)}`}</title>
+              <circle key={i} cx={xAt(i)} cy={yAt(p.value)} r={6} fill="transparent" role="img" aria-label={`${p.label}: ${fmt(p.value)}`}>
+                <title>{`${p.label}\nChargebacks ${fmt(p.value)}`}</title>
               </circle>
             ))}
           </>

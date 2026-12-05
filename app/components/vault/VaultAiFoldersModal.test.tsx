@@ -1,3 +1,6 @@
+import { aiFoldersCopy } from "@/components/vault/VaultAiFoldersModal";
+import { confirmLabel as aiConfirmLabel } from "@/components/vault/vaultAiFoldersForm";
+import { copyPlatformName, type Platform } from "@/lib/platform";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, screen, waitFor } from "@testing-library/react";
 
@@ -219,5 +222,34 @@ describe("VaultAiFoldersModal", () => {
     expect(runFlags).toHaveBeenCalledTimes(1);
     finish();
     await waitFor(() => expect(button).toBeEnabled());
+  });
+});
+
+describe("AI folders copy names the Creator's platform", () => {
+  it.each<[string, (p: string) => string, Platform, string]>([
+    ["real folders", (p) => aiFoldersCopy(p).realFolders, "onlyfans", "Creates real folders on this OnlyFans account. Nothing is sent."],
+    ["real folders", (p) => aiFoldersCopy(p).realFolders, "privacy", "Creates real folders on this privacy.com.br account. Nothing is sent."],
+    ["mirror title", (p) => aiFoldersCopy(p).mirrorTitle, "onlyfans", "Also create these as real folders on OnlyFans, so they show in the OF app and the chat picker"],
+    ["mirror title", (p) => aiFoldersCopy(p).mirrorTitle, "privacy", "Also create these as real folders on privacy.com.br, so they show in the privacy.com.br app and the chat picker"],
+    ["mirror label", (p) => aiFoldersCopy(p).mirrorLabel, "onlyfans", "Also create on OnlyFans"],
+    ["mirror label", (p) => aiFoldersCopy(p).mirrorLabel, "privacy", "Also create on privacy.com.br"],
+    ["retire one", (p) => aiFoldersCopy(p).retireOnOf(1), "onlyfans", "1 of them is linked to an OnlyFans list. The list stays on OnlyFans; it is just no longer linked here."],
+    ["retire one", (p) => aiFoldersCopy(p).retireOnOf(1), "privacy", "1 of them is linked to a privacy.com.br list. The list stays on privacy.com.br; it is just no longer linked here."],
+    ["retire many", (p) => aiFoldersCopy(p).retireOnOf(2), "onlyfans", "2 of them are linked to an OnlyFans list. The list stays on OnlyFans; it is just no longer linked here."],
+    ["retire many", (p) => aiFoldersCopy(p).retireOnOf(2), "privacy", "2 of them are linked to a privacy.com.br list. The list stays on privacy.com.br; it is just no longer linked here."],
+    ["mirrored", (p) => aiFoldersCopy(p).mirrored(3), "onlyfans", "3 mirrored to OnlyFans as real vault folders (adds only: nothing is removed from an OnlyFans list)."],
+    ["mirrored", (p) => aiFoldersCopy(p).mirrored(3), "privacy", "3 mirrored to privacy.com.br as real vault folders (adds only: nothing is removed from a privacy.com.br list)."],
+    ["stale one", (p) => aiFoldersCopy(p).stale(1), "onlyfans", "1 item stays in an OnlyFans list this build no longer puts it in — remove on OnlyFans if needed."],
+    ["stale one", (p) => aiFoldersCopy(p).stale(1), "privacy", "1 item stays in a privacy.com.br list this build no longer puts it in — remove on privacy.com.br if needed."],
+    ["stale many", (p) => aiFoldersCopy(p).stale(2), "onlyfans", "2 items stay in an OnlyFans list this build no longer puts them in — remove on OnlyFans if needed."],
+    ["stale many", (p) => aiFoldersCopy(p).stale(2), "privacy", "2 items stay in a privacy.com.br list this build no longer puts them in — remove on privacy.com.br if needed."],
+    ["failed", (p) => aiFoldersCopy(p).failed(1), "onlyfans", "1 could not be created on OnlyFans — the folder still exists here, press Rebuild to retry."],
+    ["failed", (p) => aiFoldersCopy(p).failed(1), "privacy", "1 could not be created on privacy.com.br — the folder still exists here, press Rebuild to retry."],
+    ["internal only", (p) => aiFoldersCopy(p).internalOnly, "onlyfans", "Internal folders only — nothing was written to OnlyFans."],
+    ["internal only", (p) => aiFoldersCopy(p).internalOnly, "privacy", "Internal folders only — nothing was written to privacy.com.br."],
+    ["confirm label", (p) => aiConfirmLabel({ busy: false, built: true, folders: 3, changes: { create: 0, keep: 0, retire: 2, retire_on_of: 2, retired: [] } as never, platform: p }), "onlyfans", "Rebuild · retire 2 linked to OnlyFans"],
+    ["confirm label", (p) => aiConfirmLabel({ busy: false, built: true, folders: 3, changes: { create: 0, keep: 0, retire: 2, retire_on_of: 2, retired: [] } as never, platform: p }), "privacy", "Rebuild · retire 2 linked to privacy.com.br"],
+  ])("%s on %s", (_name, text, p, want) => {
+    expect(text(copyPlatformName(p))).toBe(want);
   });
 });

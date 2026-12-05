@@ -29,17 +29,28 @@ SHA_ARM64=""
   lower() { printf '%s' "$1" | tr '[:upper:]' '[:lower:]'; }
   ours() { case "$(lower "$(basename "$1")")" in "$(lower "$PREFIX")"*.appimage) return 0 ;; esac; return 1; }
 
-  PIDS=()
+  appimage_at() { tr '\0' '\n' 2>/dev/null < "$1" | sed -n 's/^APPIMAGE=//p'; }
+
+  appimage_pids() {
+    local env pid image
+    for env in /proc/[0-9]*/environ; do
+      pid="${env#/proc/}"
+      pid="${pid%/environ}"
+      [ "$pid" != "$$" ] || continue
+      image="$(appimage_at "$env")" || continue
+      [ -n "$image" ] || continue
+      printf '%s\0%s\0' "$pid" "$image"
+    done
+  }
+
   TARGET="${TARGET:-}"
-  for env in /proc/[0-9]*/environ; do
-    image="$(tr '\0' '\n' < "$env" 2>/dev/null | sed -n 's/^APPIMAGE=//p' | head -n 1)" || continue
-    [ -n "$image" ] && ours "$image" || continue
-    pid="${env#/proc/}"
-    pid="${pid%/environ}"
-    [ "$pid" != "$$" ] || continue
-    PIDS+=("$pid")
-    [ -n "$TARGET" ] || TARGET="$image"
-  done
+  if [ -z "$TARGET" ]; then
+    while IFS= read -r -d '' pid && IFS= read -r -d '' image; do
+      ours "$image" || continue
+      TARGET="$image"
+      break
+    done < <(appimage_pids)
+  fi
   if [ -z "$TARGET" ]; then
     TARGET="$(ls -t "$HOME/Applications/$PREFIX"-*.AppImage "$HOME/Desktop/$PREFIX"-*.AppImage "$HOME/$PREFIX"-*.AppImage "$HOME/Downloads/$PREFIX"-*.AppImage 2>/dev/null | head -n 1 || true)"
   fi
@@ -66,15 +77,26 @@ SHA_ARM64=""
     say "Installed $APP $VERSION at $TARGET"
   fi
 
+  PIDS=()
+  is_target() { [ "$(appimage_at "/proc/$1/environ")" = "$TARGET" ]; }
+  while IFS= read -r -d '' pid && IFS= read -r -d '' image; do
+    [ "$image" = "$TARGET" ] || continue
+    PIDS+=("$pid")
+  done < <(appimage_pids)
   if [ "${#PIDS[@]}" -gt 0 ]; then
     say "Closing $APP..."
-    kill "${PIDS[@]}" 2>/dev/null || true
-    alive() { for p in "${PIDS[@]}"; do kill -0 "$p" 2>/dev/null && return 0; done; return 1; }
+    signal_target() {
+      for p in "${PIDS[@]}"; do
+        if is_target "$p"; then kill "$1" "$p" 2>/dev/null || true; fi
+      done
+    }
+    signal_target -TERM
+    alive() { for p in "${PIDS[@]}"; do is_target "$p" && return 0; done; return 1; }
     for _ in $(seq 1 20); do
       alive || break
       sleep 0.5
     done
-    kill -9 "${PIDS[@]}" 2>/dev/null || true
+    signal_target -KILL
   fi
 
   say "Opening $APP..."
@@ -83,6 +105,9 @@ SHA_ARM64=""
   else
     nohup "$TARGET" >/dev/null 2>&1 < /dev/null &
   fi
+  launcher=$!
+  sleep 2
+  kill -0 "$launcher" 2>/dev/null || fail "could not open $APP."
 }
 
 main "$@"

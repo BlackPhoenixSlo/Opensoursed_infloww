@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import {
   DEFAULT_NOTIF_SETTINGS, appendNotifHistory, markNotifHistoryResponded, readNotifHistory, readNotifResponded,
@@ -75,6 +75,25 @@ describe("markNotifHistoryResponded", () => {
     markNotifHistoryResponded("a1", 7, "Kim", T + 5_000);
     const by = Object.fromEntries(readNotifHistory().a1.map((n) => [n.id, n.respondedBy]));
     expect(by).toEqual({ m: "Kim", t: "Kim", late: undefined, other: undefined });
+  });
+
+  it("notifies listeners without rewriting unchanged history", async () => {
+    row("m", "message", 7, T);
+    markNotifHistoryResponded("a1", 7, "First", T + 1);
+    await Promise.resolve();
+    const changed = vi.fn();
+    const writes = vi.spyOn(Storage.prototype, "setItem");
+    window.addEventListener("chatterly:notif-history", changed);
+    try {
+      markNotifHistoryResponded("a1", 7, "Latest", T + 2);
+      await Promise.resolve();
+      expect(writes.mock.calls.map(([key]) => key)).not.toContain("chatterly:notif-history:v1");
+      expect(changed).toHaveBeenCalledOnce();
+      expect(respondedAfter(readNotifResponded(), "a1", 7, T)).toBe("Latest");
+    } finally {
+      writes.mockRestore();
+      window.removeEventListener("chatterly:notif-history", changed);
+    }
   });
 
   it("keeps the reply for feed rows: only rows that arrived before it count as responded", () => {

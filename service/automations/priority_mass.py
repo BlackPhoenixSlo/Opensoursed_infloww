@@ -26,7 +26,7 @@ from db.engine import get_session
 from db.models import Blacklist, Fan, PriorityMassRecipient, PriorityMassRun, ScheduledJob
 from of_client import OFSessionRetired
 from side_effect_gate import (
-    is_live_check_name, live_check, live_check_ungranted, numeric_list_id, send_refusal,
+    is_live_check_name, live_check, live_check_ungranted, numeric_list_id, send_refusal, write_refusal,
 )
 
 log = logging.getLogger("of-relay.automation.priority_mass")
@@ -163,7 +163,8 @@ def _custom_lists_only(run: PriorityMassRun) -> bool:
 
 
 def _gated(platform: platforms.Platform, run: PriorityMassRun) -> bool:
-    return is_live_check_name(platform, KIND) and not _custom_lists_only(run)
+    exempt = _custom_lists_only(run) and not write_refusal(run.account_id, "send_message")
+    return is_live_check_name(platform, KIND) and not exempt
 
 
 def _platform_refusal(platform: platforms.Platform, run: PriorityMassRun) -> str | None:

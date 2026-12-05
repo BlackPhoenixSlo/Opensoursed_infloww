@@ -8,7 +8,8 @@ import { DeniedPagePanel } from "@/components/shell/DeniedPage";
 import { useFlags } from "@/components/shell/useFlags";
 import { useGrantedPages } from "@/components/shell/useGrantedPages";
 import { useIsChatterOnly } from "@/components/shell/useIsChatterOnly";
-import { firstFanslyPage, withCreator } from "@/lib/fansly-mirror-route";
+import { firstFanslyPage } from "@/lib/fansly-mirror-route";
+import { withCreator } from "@/lib/mirrorFrame";
 
 export default function Page() {
   return (

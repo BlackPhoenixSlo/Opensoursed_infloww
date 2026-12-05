@@ -19,6 +19,7 @@ import { UNREAD_WARM_REUSE_MS } from "@/hooks/useUnreadMessagesPrefetch";
 import { ofUserFullKey, ofUserNameKey, ofUserNameQuery, ofUserQuery, type OFUserName } from "@/hooks/useOFUser";
 import { fetchAllVaultLists } from "@/hooks/useVaultMedia";
 import { usePlatformAccounts } from "@/hooks/useAccounts";
+import { rowCan, useAccountRows } from "@/hooks/useAccountRow";
 import { usePickAllModels } from "@/hooks/usePickAllModels";
 import { useSfw } from "@/hooks/useBlurMode";
 import { useHotkeys } from "@/hooks/useHotkeys";
@@ -54,6 +55,7 @@ export function MessagesPro({ deepLink }: { deepLink?: MessagesProDeepLink } = {
   const desktop = useIsDesktop();
   const qc = useQueryClient();
   const accounts = usePlatformAccounts();
+  const accountRows = useAccountRows();
   const { pickAll } = usePickAllModels();
   const { scope, setScope } = useScope();
   usePageCreator(scope.kind === "model" ? scope.accountId : null);
@@ -65,7 +67,7 @@ export function MessagesPro({ deepLink }: { deepLink?: MessagesProDeepLink } = {
 
   const profileQ = useQuery({
     ...ofUserNameQuery(deepLink?.accountId ?? "", deepLink?.fanId ?? ""),
-    enabled: !!deepLink,
+    enabled: !!deepLink && rowCan(accountRows(deepLink.accountId), "fan_profile") === true,
     refetchOnWindowFocus: false,
   });
   const arrivalChat = useMemo(
@@ -105,9 +107,9 @@ export function MessagesPro({ deepLink }: { deepLink?: MessagesProDeepLink } = {
     void qc.invalidateQueries({ queryKey: ["fan-ppv-history", accountId, fanId], exact: false });
     void qc.invalidateQueries({ queryKey: ["last-purchases", accountId] });
     void qc.invalidateQueries({ queryKey: ofUserFullKey(accountId, fanId), exact: true });
-    void qc.prefetchQuery({ ...ofUserQuery(accountId, fanId), staleTime: 0 });
+    if (rowCan(accountRows(accountId), "fan_profile")) void qc.prefetchQuery({ ...ofUserQuery(accountId, fanId), staleTime: 0 });
     void qc.invalidateQueries({ queryKey: ["fan", accountId, fanId] });
-  }, [qc]);
+  }, [qc, accountRows]);
   const [tabsFull, setTabsFull] = useState(false);
   useEffect(() => {
     if (!tabsFull) return;

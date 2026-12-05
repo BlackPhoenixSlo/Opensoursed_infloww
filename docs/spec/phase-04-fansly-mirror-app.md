@@ -82,9 +82,9 @@ The Fansly Manager group lists the 14 entries of Infloww's Fansly menu. Ten open
     - It sets the theme marker both ways: on for dark, off for light.
     - It replaces the placeholders `yourmodel` and `Your Model` in text nodes and in `title`/`alt`/`aria-label`/`placeholder` attributes.
     - It sets `src` (or `style` `background-image`) on `[data-oi-avatar]` and `[data-oi-banner]` through `proxyImage(url, accountId)`. With no `me`, which includes a failed `/users/me` (for example a relay 403 for a Creator outside the chatter's Agency), it leaves the placeholders as they are and never fills in another Creator.
-    - It rewrites every in-frame `a[href^="/fansly-manager/"]` to `withCreator(href, accountId)`, so a modified click or a new tab keeps the pick.
+    - The frame's shared `routeFrameLinks` (`app/lib/mirrorFrame.ts`) rewrites every in-frame `a[href^="/fansly-manager/"]` to `withCreator(href, accountId)`, so a modified click or a new tab keeps the pick.
     - `useFanslyDoc(ref, src, accountId)` runs `prepareFanslyDoc` on load, and again when the theme or `me` changes. A `me` that arrives after load fills the still-present placeholders in the same document. A changed `me` for the same account is not re-swapped, because the switch remounts. Its React Query key is `ofMeQuery(accountId)`.
-  - `FanslyMirrorChrome` (client). The layout uses it for `mirror` routes only and passes `built` routes through.
+  - `FanslyMirrorChrome` (client). The `[section]/[[...path]]` page wraps `mirror` routes in it with the server-resolved label; `built` routes skip it.
     - It renders: the title from `findNavLink('/fansly-manager/<section>')`, an `IfCreatorSelect` over live Fansly Creators that writes `?creator=` with `router.replace`, and the stand-in hint.
     - It shows the flag-off empty state while `useFlags().fansly_manager` is not true, a skeleton while flags load, and NoCreators for `none`.
     - It reads accounts with `usePlatformAccounts('fansly')` and `useAccounts`, never `useOfManagerAccounts`, `useWatcherAccounts` or `WatcherScope`.
@@ -151,7 +151,7 @@ Seams, by public interface; no test reads `app/public/fansly-mirror` at module l
   - The theme marker toggles on, then off.
   - With no `me` the placeholders stay. A run with no `me` and then one with `me` on the same document fills them in.
   - Running A and then B on a fresh document gives B's values.
-  - An in-frame `/fansly-manager/` href comes out carrying `?creator=<id>`; `#` and other hrefs are left alone.
+  - (`mirrorFrame.test.ts`) An in-frame `/fansly-manager/` href comes out carrying `?creator=<id>`; `#` and other hrefs are left alone.
 - **Route page** (the `[section]/[[...path]]` test, which replaces `[page]/page.test.tsx`, with `next/navigation` mocked):
   - Built paths render `FanslyManagerPage` with flag `fansly_manager`.
   - A redirect throws to the target with `?creator=`.
@@ -199,7 +199,7 @@ test -d app/public/fansly-mirror/pages
 node scripts/fansly-mirror.mjs --check
 (cd app && pnpm exec vitest related --run lib/fansly-mirror-route.ts lib/fanslyMirrorPick.ts lib/fanslyMirrorDoc.ts \
   components/fansly-manager/FanslyMirrorChrome.tsx components/fansly-manager/FanslyMirrorFrame.tsx \
-  components/fansly-manager/FanslyManagerPage.tsx 'app/fansly-manager/layout.tsx' 'app/fansly-manager/page.tsx' \
+  components/fansly-manager/FanslyManagerPage.tsx 'app/fansly-manager/page.tsx' \
   'app/fansly-manager/[section]/[[...path]]/page.tsx' lib/nav.ts)
 (cd app && pnpm exec tsc --noEmit)
 test ! -e 'app/app/fansly-manager/[page]'

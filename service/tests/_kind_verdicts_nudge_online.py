@@ -19,6 +19,10 @@ VERDICTS = {
                "nudge_online_fire": {"run": "same", "granted": "same"}},
     "onlyfans": {"nudge_online": {"run": "same", "incomplete": "same"},
                  "nudge_online_fire": {"run": "same", "granted": "same"}},
+    "privacy": {"nudge_online": {"run": "gated:platform_lacks:send_message",
+                                 "incomplete": "gated:platform_lacks:send_message"},
+                "nudge_online_fire": {"run": "gated:platform_lacks:send_message",
+                                      "granted": "gated:platform_lacks:send_message"}},
 }
 
 _FIRE = {"fan_id": FAN, "with_image": False}

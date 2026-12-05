@@ -14,8 +14,18 @@ _POOL: dict[str, OFClient] = {}
 _LOCK = threading.Lock()
 
 
+class NotOnlyFans(ValueError):
+    pass
+
+
+def _require_onlyfans(account_id: str) -> None:
+    p = platforms.require_account(account_id)
+    if p.backend is not None:
+        raise NotOnlyFans(f"{p.label} account {account_id} has no OnlyFans client")
+
+
 def get(account_id: str) -> OFClient:
-    platforms.require_account(account_id)
+    _require_onlyfans(account_id)
     c = _POOL.get(account_id)
     if c is not None:
         return c
@@ -23,7 +33,7 @@ def get(account_id: str) -> OFClient:
         # Re-check: another thread may have built it while we waited. A failed build is not cached.
         c = _POOL.get(account_id)
         if c is None:
-            platforms.require_account(account_id)
+            _require_onlyfans(account_id)
             c = _POOL[account_id] = OFClient.from_account(account_id)
             log.info("OFClient ready (account=%s user_id=%s rev=%s)",
                      account_id, c.user_id, c.x_of_rev)

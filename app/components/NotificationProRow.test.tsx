@@ -37,24 +37,29 @@ describe("ProRow", () => {
     expect(screen.getByText("Dec. 3, 2026 at 11:56 PM")).toBeInTheDocument();
   });
 
-  it("the reply line reads no chat until it is focused", async () => {
+  it("the reply line reads no chat until the first keystroke", async () => {
     renderWithProviders(<ProRow n={tip} accountId="a1" accountLabel={null} />);
     await screen.findByRole("button", { name: "Emoji picker" });
     expect(chatReads).not.toHaveBeenCalled();
     expect(relayGet).not.toHaveBeenCalled();
 
-    fireEvent.focus(screen.getByLabelText("Reply to Ann"));
+    const line = screen.getByLabelText("Reply to Ann");
+    fireEvent.focus(line);
+    expect(chatReads).not.toHaveBeenCalled();
+    expect(relayGet).not.toHaveBeenCalled();
+
+    fireEvent.change(line, { target: { value: "h" } });
     await waitFor(() => expect(chatReads).toHaveBeenCalledWith({ accountId: "a1", fanId: 7 }));
     expect(screen.getByLabelText("Reply to Ann")).toHaveFocus();
   });
 
   it("typing before the field loads keeps the text; Reply lights up", async () => {
     renderWithProviders(<ProRow n={tip} accountId="a1" accountLabel={null} />);
-    expect(screen.getByRole("button", { name: "Reply" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Send reply to Ann" })).toBeDisabled();
     fireEvent.change(screen.getByLabelText("Reply to Ann"), { target: { value: "hey" } });
     await waitFor(() => expect(chatReads).toHaveBeenCalled());
     expect(screen.getByLabelText("Reply to Ann")).toHaveValue("hey");
-    expect(screen.getByRole("button", { name: "Reply" })).toBeEnabled();
+    expect(screen.getByRole("button", { name: "Send reply to Ann" })).toBeEnabled();
   });
 
   it("a responded row: who answered, no reply line, the open-chat button", () => {

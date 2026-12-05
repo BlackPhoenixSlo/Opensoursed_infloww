@@ -4,6 +4,7 @@
 import { useCallback, useEffect, useRef } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 
+import { useRosterRef } from "@/hooks/useAccountRow";
 import { prefetchModelChatList, refreshChatHead } from "@/hooks/useChatList";
 import { usePlatformAccounts } from "@/hooks/useAccounts";
 import { useRosterCountActions } from "@/hooks/useRosterCounts";
@@ -23,16 +24,17 @@ export function coalesceWarmUp(id: string, run: () => Promise<void>): Promise<vo
 export function useCreatorWarmUp() {
   const { refreshOne } = useRosterCountActions();
   const qc = useQueryClient();
+  const roster = useRosterRef();
   const accounts = usePlatformAccounts();
 
   const warm = useCallback(
     (accountId: string) => {
       const account = accounts.find((a) => a.id === accountId);
-      void prefetchModelChatList(qc, accountId);
+      void prefetchModelChatList(qc, roster, accountId);
       void coalesceWarmUp(`model:${accountId}`, () =>
-        refreshOne(accountId).then(() => account && refreshChatHead(qc, { kind: "model", accountId }, [account])));
+        refreshOne(accountId).then(() => account && refreshChatHead(qc, roster, { kind: "model", accountId }, [account])));
     },
-    [refreshOne, qc, accounts],
+    [refreshOne, qc, roster, accounts],
   );
 
   const hoverTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);

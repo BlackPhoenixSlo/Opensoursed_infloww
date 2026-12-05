@@ -40,7 +40,7 @@ describe("hover and All Models rewarm through the shared Hover cooldown", () => 
     await act(async () => {});
     expect(refreshChatHead).not.toHaveBeenCalled();
     await act(async () => lands.forEach((land) => land()));
-    expect(refreshChatHead.mock.calls.map((c) => (c as unknown[]).slice(1))).toEqual([[{ kind: "model", accountId: "acct-a" }, [accounts[0]]]]);
+    expect(refreshChatHead.mock.calls.map((c) => (c as unknown[]).slice(2))).toEqual([[{ kind: "model", accountId: "acct-a" }, [accounts[0]]]]);
     expect(invalidated).not.toHaveBeenCalled();
   });
 
@@ -79,7 +79,7 @@ describe("hover and All Models rewarm through the shared Hover cooldown", () => 
     await act(async () => lands.forEach((land) => land()));
     await vi.waitFor(() => expect(refreshChatHead).toHaveBeenCalled());
     expect(refreshOne.mock.calls).toEqual([["acct-a"], ["acct-b"], ["acct-c"]]);
-    expect(refreshChatHead.mock.calls.map((c) => (c as unknown[]).slice(1))).toEqual([[{ kind: "all" }, accounts]]);
+    expect(refreshChatHead.mock.calls.map((c) => (c as unknown[]).slice(2))).toEqual([[{ kind: "all" }, accounts]]);
     expect(invalidated).not.toHaveBeenCalled();
   });
 });

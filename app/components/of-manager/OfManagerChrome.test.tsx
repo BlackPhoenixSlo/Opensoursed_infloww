@@ -40,7 +40,13 @@ vi.mock("@/hooks/useAccounts", () => ({
   ofManagerWatcher: (w: { has_session?: boolean; is_active?: boolean }) => !!w.has_session && w.is_active !== false,
 }));
 
-import { renderWithProviders } from "@/test-utils";
+import { makeTestQueryClient, renderWithProviders as renderBare } from "@/test-utils";
+
+function renderWithProviders(ui: Parameters<typeof renderBare>[0]) {
+  const client = makeTestQueryClient();
+  client.setQueryData(["accounts", "owner-1"], { accounts, watchers });
+  return renderBare(ui, client);
+}
 import { ScopeProvider, useScope } from "@/contexts/ScopeContext";
 import { chatDraftKey } from "@/lib/ofMirrorChat";
 import { getPlatform, resetPlatformForTests, setPlatform } from "@/lib/platform";

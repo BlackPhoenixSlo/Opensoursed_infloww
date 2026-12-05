@@ -23,6 +23,7 @@ import automations.send_mass_message  # noqa: E402,F401
 import automations.smart_list_sync as sls  # noqa: E402
 import automations.unsend_messages  # noqa: E402,F401
 import platforms  # noqa: E402
+import send_ops  # noqa: E402
 from automation_executor import run_once  # noqa: E402
 from automations import send_welcome  # noqa: E402
 from automations.auto_follow import gated_follow  # noqa: E402
@@ -743,28 +744,23 @@ async def case_fansly_short_roster_keeps_the_old_snapshot():
     assert not [c for c in fake.calls if c[0] == "send"], fake.calls
 
 
-async def _assert_terminal_refusal(aid, kind, payload, reason):
-    job_id = await ax.enqueue_job(aid, kind, payload=payload)
-    result = await run_once(aid, kind)
-    assert (result["status"], result.get("reason")) == ("skipped", reason), result
-    async with get_session() as s:
-        run = await s.get(AutomationRun, result["run_id"])
-        job = await s.get(ScheduledJob, job_id)
-        assert run.status == "skipped"
-        assert (job.status, job.attempts) == ("done", 1), (job.status, job.attempts)
-        return json.loads(run.stats_json)
-
-
 async def case_fansly_story_job_skips_before_media_lookup():
     assert getattr(FanslyShimClient.post_story_from_url, "platform_unsupported", None)
     aid = "8803802"
     await _account(aid)
     account_registry.save_meta(aid, {"platform": "fansly"})
+    try:
+        await ax.enqueue_job(aid, "auto_stories", payload={"media_files": [901]})
+        raise AssertionError("story job queued")
+    except send_ops.SendRefused as e:
+        assert (e.status_code, e.detail["reason"]) == (501, "platform_lacks:post_story_from_url"), e.detail
+    async with get_session() as s:
+        s.add(ScheduledJob(account_id=aid, kind="auto_stories", payload_json=json.dumps({"media_files": [901]}),
+                           run_at=datetime.utcnow(), status="pending"))
     with patch.object(ax, "_make_client", side_effect=AssertionError("client loaded")) as load:
-        stats = await _assert_terminal_refusal(aid, "auto_stories", {"media_files": [901]},
-                                               "platform_lacks:post_story_from_url")
+        result = await run_once(aid, "auto_stories")
         load.assert_not_called()
-    assert stats["reason"] == "platform_lacks:post_story_from_url", stats
+    assert (result["status"], result.get("reason")) == ("skipped", "platform_lacks:post_story_from_url"), result
 
 
 async def case_of_word_guard_skip_keeps_plugin_return_precedence():

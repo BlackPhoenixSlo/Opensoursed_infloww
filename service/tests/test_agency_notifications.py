@@ -284,9 +284,24 @@ def case_an_otp_episode_points_the_owner_at_browserbase_login():
         [r.text for r in rows]
     body = OWNER_A.get("/admin/agency-notifications").json()
     got = [n for n in body["notifications"] if n["kind"] == "session_dead"]
-    assert [n["data"] for n in got] == [{"reason": "otp_required", "href": "/creators?relink=browserbase"}], got
+    assert [n["data"] for n in got] == [{"reason": "otp_required", "href": "/creators?relink=onlyfans"}], got
     assert _rows(B) == []
     asyncio.run(account_health.clear_session_dead(acc))
+
+
+def case_the_dead_session_notice_names_the_creators_platform():
+    from unittest.mock import patch
+
+    import accounts
+    at = datetime(2026, 1, 1)
+    for key, label in (("onlyfans", "OnlyFans"), ("fansly", "Fansly"), ("privacy", "privacy.com.br")):
+        with patch.object(accounts, "get_platform", lambda _aid, k=key: k):
+            dead = notifications_api._session_dead_notice("acc_1", "creator_x", "wrong_user", at).text
+            otp = notifications_api._session_dead_notice("acc_1", "creator_x", "otp_required", at)
+        assert dead == f"creator_x was logged out of {label}: relink the creator to resume", dead
+        assert otp.text == (f"creator_x needs a 2FA code on {label}: sign in to creator_x's {label} account again "
+                            "with Browserbase login to resume"), otp.text
+        assert otp.data["href"] == f"/creators?relink={key}", otp.data
 
 
 def case_a_ui_read_that_hits_otp_state_flags_the_creator_and_notifies():

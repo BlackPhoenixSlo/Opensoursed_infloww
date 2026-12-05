@@ -461,7 +461,7 @@ def case_api_offer_ride_stored():
 def _audit_facts():
     return SimpleNamespace(account_id="acct_audit", fan_id=7, mode="test", anchor_key="test:a:1",
                            config={**DEFAULTS, "style": {**DEFAULTS["style"], "typos": False}},
-                           typo_state={}, fan_info={}, cut_rows=[], pick=None)
+                           typo_state={}, fan_info={}, cut_rows=[], pick=None, lang="en")
 
 
 async def _audit(pick, parts, banned=()):

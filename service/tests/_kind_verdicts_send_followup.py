@@ -9,6 +9,8 @@ from _kind_verdict_seeds import OFStandIn, _fan, _out, _rows, threadless
 VERDICTS = {
     "fansly": {"send_followup": {"run": "same", "no_group": "same"}},
     "onlyfans": {"send_followup": {"run": "same", "no_group": "same"}},
+    "privacy": {"send_followup": {"run": "gated:platform_lacks:send_message",
+                                  "no_group": "gated:platform_lacks:send_message"}},
 }
 
 PAYLOADS = {"send_followup": {"run": {"with_image": False}, "no_group": {"with_image": False}}}

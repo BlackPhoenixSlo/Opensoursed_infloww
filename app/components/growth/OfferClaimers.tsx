@@ -9,6 +9,8 @@ import { offerDate } from "@/components/growth/offerFormat";
 import { useActionAllowed } from "@/components/shell/useGrantedPages";
 import { useLinkFans, type LinkFan } from "@/hooks/useGrowth";
 import { cn } from "@/lib/utils";
+import { useAccountPlatform } from "@/hooks/useCan";
+import { copyPlatformName } from "@/lib/platform";
 
 const COLS = ["total", "subs", "posts", "messages", "streams", "tips"] as const;
 type ColKey = (typeof COLS)[number] | "other";
@@ -19,6 +21,19 @@ const TD = "px-2 py-1 text-right tabular-nums whitespace-nowrap";
 
 // since = our ledger from the claim on, net (refunds/chargebacks out); lifetime = OnlyFans' net totals.
 type Mode = "since" | "lifetime";
+
+const possessive = (p: string) => (p.endsWith("s") ? `${p}'` : `${p}'s`);
+
+export const claimsCopy = (p: string) => ({
+  notLinked: `Not linked to ${p}, so its claims can't be read.`,
+  unreachable: `${p} not reachable — claims can't be read.`,
+  reading: `Reading ${p} for this link's claims…`,
+  refreshing: `Refreshing from ${p}…`,
+  claimDate: `The claim date is ${possessive(p)} subscription start as first read, so a fan who had already left and ` +
+    "re-subscribed by then counts from the re-subscription.",
+  lifetime: `${possessive(p)} lifetime totals (net) per fan with this creator, through any link`,
+  noDate: `${p} sent no claim date: the first time we read the fan under this link`,
+});
 
 function cell(f: LinkFan, mode: Mode, k: ColKey): number | null {
   if (mode === "since") return f.since ? f.since[`${k}_net_cents`] : null;
@@ -35,15 +50,16 @@ export default function OfferClaimers({ accountId, kind, ofId, campaignId, count
   const [mode, setMode] = useState<Mode>("since");
   const q = useLinkFans(accountId, kind, ofId, { campaignId, count });
   const exportAllowed = useActionAllowed("export");
-  if (ofId == null) return <div className="text-[11px] text-fg-dim">Not linked to OnlyFans, so its claims can&apos;t be read.</div>;
+  const t = claimsCopy(copyPlatformName(useAccountPlatform(accountId)));
+  if (ofId == null) return <div className="text-[11px] text-fg-dim">{t.notLinked}</div>;
   if (q.isLoading) return <div className="text-[11px] text-fg-dim">Loading claims…</div>;
-  if (q.isError) return <div className="text-[11px] text-warn">OnlyFans not reachable — claims can&apos;t be read.</div>;
+  if (q.isError) return <div className="text-[11px] text-warn">{t.unreachable}</div>;
   const d = q.data!;
   const fans = d.fans;
   if (!fans.length) {
     return (
       <div className="text-[11px] text-fg-dim">
-        {d.refreshing ? "Reading OnlyFans for this link's claims…" : "No claims yet."}
+        {d.refreshing ? t.reading : "No claims yet."}
       </div>
     );
   }
@@ -92,18 +108,17 @@ export default function OfferClaimers({ accountId, kind, ofId, campaignId, count
             Export fans
           </button>
         )}
-        {d.refreshing && <span>Refreshing from OnlyFans…</span>}
+        {d.refreshing && <span>{t.refreshing}</span>}
       </div>
       <div data-caveat>
         {mode === "since" ? (
           <>
             Net spend in our ledger since each fan claimed{since && <>, which starts {since}</>}; refunds and chargebacks
-            left out. The claim date is OnlyFans&apos; subscription start as first read, so a fan who had already left
-            and re-subscribed by then counts from the re-subscription.
+            left out. {t.claimDate}
           </>
         ) : (
           <>
-            OnlyFans&apos; lifetime totals (net) per fan with this creator, through any link{read && <>, as read {read}</>}.
+            {t.lifetime}{read && <>, as read {read}</>}.
           </>
         )}
       </div>
@@ -125,7 +140,7 @@ export default function OfferClaimers({ accountId, kind, ofId, campaignId, count
                 <td className="px-2 py-1 whitespace-nowrap">
                   {f.subscribe_at
                     ? offerDate(f.subscribe_at)
-                    : <span title="OnlyFans sent no claim date: the first time we read the fan under this link">
+                    : <span title={t.noDate}>
                       {offerDate(f.first_seen_at)} (first seen)
                     </span>}
                 </td>

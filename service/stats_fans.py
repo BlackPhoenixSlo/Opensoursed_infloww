@@ -27,14 +27,19 @@ async def per_fan_data(
 ) -> dict[str, Any]:
     """Per-fan profile data (Fan reports → User data), read from our DB. One
     account at a time (the UI picks one); with no account_id, every account the
-    principal owns, live ones only (`report_scope_ids`)."""
+    principal owns, live ones only (`report_scope_ids`). `total_spend` is in
+    the row's `currency`; USD rows rank first, then each other currency apart."""
     from fan_data import _HEADER, build_fan_data
 
     account_ids, _ = await report_scope_ids(account_id)
+    async with get_session() as s:
+        book = await tx_rollup.ledger(s, account_ids)
     rows: list[dict] = []
     for aid in account_ids:
-        rows.extend(await build_fan_data(aid, limit))
-    rows.sort(key=lambda r: r.get("total_spend") or 0, reverse=True)
+        cur = book.of(aid)
+        rows.extend({**r, "currency": cur, **({} if cur else {"total_spend": None})}
+                    for r in await build_fan_data(aid, limit))
+    rows.sort(key=lambda r: (r["currency"] != tx_rollup.USD, str(r["currency"]), -(r.get("total_spend") or 0)))
     return {"rows": rows, "count": len(rows), "columns": list(_HEADER)}
 
 
@@ -46,14 +51,14 @@ def fan_spend_scope(account_ids: list[str] | None, start: datetime, end: datetim
     return scope
 
 
-def fan_spend_q(account_ids: list[str] | None, start: datetime, end: datetime,
-                kinds: tuple[str, ...] | None = None) -> Any:
+def fan_spend_q(account_ids: list[str] | None, start: datetime, end: datetime, *, book: tx_rollup.Ledger,
+                currency: str = tx_rollup.USD, kinds: tuple[str, ...] | None = None) -> Any:
     T = Transaction
 
     def _sum_if(cond: Any) -> Any:
         return func.coalesce(func.sum(case((cond, T.amount_cents), else_=0)), 0)
 
-    where = fan_spend_scope(account_ids, start, end)
+    where = [*fan_spend_scope(account_ids, start, end), book.column(T.account_id) == currency]
     if kinds is not None:
         where.append(T.kind.in_(kinds))
     return (
@@ -87,7 +92,7 @@ def new_subs_q(account_ids: list[str] | None, start: datetime, end: datetime) ->
 
 
 FAN_REPORT_FIELDS = ("account_id", "fan_id", "fan_name", "username", "total_cents", "net_or_80_cents",
-                     "tips_cents", "ppv_cents", "subs_cents", "subscribed_at")
+                     "tips_cents", "ppv_cents", "subs_cents", "subscribed_at", "currency")
 _FAN_SORTS = {"total": "total_cents", "tips": "tips_cents", "ppv": "ppv_cents", "subs": "subs_cents"}
 
 
@@ -128,6 +133,9 @@ async def fan_report(
                 (`of_stats_daily` new_subs / renewals, UTC days; a Creator
                 with OF days in the window has its own rows on UTC days).
 
+    Money is in `currency`: the one Creator's own, else USD-ledger Creators
+    only; `subtotals` sum every fan's spend per currency, never mixed.
+
     `format=csv` streams the whole top_fans ranking instead, `limit` aside,
     under the shared CSV cap (csv_export.CSV_MAX_ROWS).
 
@@ -143,7 +151,13 @@ async def fan_report(
 
     T = Transaction
     scope = fan_spend_scope(account_ids, start, end)
-    spend_q = fan_spend_q(account_ids, start, end)
+    async with get_session() as s:
+        book = await tx_rollup.ledger(s, account_ids)
+        cur = book.scope(account_ids)
+        by_cur = {} if format == "csv" else dict((await s.execute(
+            select(book.column(T.account_id), func.sum(T.amount_cents)).where(*scope)
+            .group_by(book.column(T.account_id)))).all())
+    spend_q = fan_spend_q(account_ids, start, end, book=book, currency=cur)
     # JSON consumes the aggregate twice in one statement; CSV keeps its original query.
     spend = (spend_q.subquery() if format == "csv" else
              spend_q.cte("fan_spend").prefix_with("MATERIALIZED", dialect="sqlite"))
@@ -163,6 +177,7 @@ async def fan_report(
             "tips_cents": int(r.tips_cents or 0), "ppv_cents": int(r.ppv_cents or 0),
             "subs_cents": int(r.subs_cents or 0),
             "subscribed_at": r.subscribe_at.isoformat() if r.subscribe_at else None,
+            "currency": cur,
         }
 
     if format == "csv":
@@ -263,7 +278,8 @@ async def fan_report(
         g["new_fans"] += c["new_fans"]
         g["renewed_fans"] += c["renewed_fans"]
 
-    return {"top_fans": top, "traffic": traffic, "growth": sorted(growth.values(), key=lambda g: g["day"])}
+    return {"top_fans": top, "traffic": traffic, "growth": sorted(growth.values(), key=lambda g: g["day"]),
+            "currency": cur, "subtotals": tx_rollup.subtotals({c: int(v or 0) for c, v in by_cur.items()})}
 
 
 async def _of_growth(account_ids: list[str] | None, start: datetime, end: datetime) -> list[Any]:

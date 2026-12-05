@@ -44,6 +44,7 @@ function renderRow(props: Partial<Parameters<typeof FanRow>[0]> = {}, client?: Q
       accountId={ACCOUNT_ID}
       profile={undefined}
       totalSpendCents={null}
+      spendCurrency="USD"
       subscriptionStatus={null}
       expiredAt={null}
       lastPurchase={null}

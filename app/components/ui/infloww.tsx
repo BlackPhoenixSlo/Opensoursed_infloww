@@ -133,7 +133,7 @@ export function ifButtonClass(variant: IfButtonVariant = "default", size: "md" |
   return cn(
     "inline-flex shrink-0 items-center justify-center gap-2 whitespace-nowrap rounded-md text-[14px] transition-colors",
     "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/40",
-    "disabled:cursor-not-allowed disabled:opacity-50",
+    "disabled:cursor-not-allowed disabled:opacity-50 aria-pressed:disabled:cursor-default aria-pressed:disabled:opacity-100",
     size === "lg" ? "h-9" : "h-8",
     variant === "primary" && "bg-accent px-[15px] text-white hover:bg-accent-hover",
     variant === "default" && "border border-border bg-transparent px-[15px] text-fg hover:border-accent hover:text-accent",

@@ -218,19 +218,30 @@ async def per_employee_rollup(from_: str | None, to: str | None, by_account: boo
             sub = _acct_sub(emp_row, aid)
             sub["messages_sent"] += int(r.messages_sent or 0)
 
+    by_cur: dict[tuple, dict[str | None, int]] = {}
     for c in credited:
+        targets = [_bucket(c.employee_id)]
+        keys = [(c.employee_id,)]
+        if by_account:
+            targets.append(_acct_sub(targets[0], c.account_id))
+            keys.append((c.employee_id, c.account_id))
+        for key in keys:
+            tx_rollup.add(by_cur.setdefault(key, {}), c.currency, c.amount_cents)
+        if c.currency != tx_rollup.USD:
+            continue
         is_ppv = c.kind in PPV_KINDS
         ppv_c = c.amount_cents if is_ppv else 0
         tip_c = c.amount_cents if c.kind in TIP_KINDS else 0
-        targets = [_bucket(c.employee_id)]
-        if by_account:
-            targets.append(_acct_sub(targets[0], c.account_id))
         for row in targets:
             row["revenue_cents"] += c.amount_cents
             row["ppv_conversions"] += c.sales if is_ppv else 0
             row["revenue_by_kind"]["ppv"] += ppv_c
             row["revenue_by_kind"]["tip"] += tip_c
 
+    for eid, emp_row in by_emp.items():
+        emp_row["subtotals"] = tx_rollup.subtotals(by_cur.get((eid,), {}))
+        for aid, sub in emp_row.get("per_account", {}).items():
+            sub["subtotals"] = tx_rollup.subtotals(by_cur.get((eid, aid), {}))
     if by_account:
         for emp_row in by_emp.values():
             sub_map: dict[str | None, dict[str, Any]] = emp_row["per_account"]
@@ -242,13 +253,15 @@ async def per_employee_rollup(from_: str | None, to: str | None, by_account: boo
 
     rows = [r for r in by_emp.values() if own is None or r["employee_id"] in own]
     out = sorted(rows, key=lambda x: x["revenue_cents"], reverse=True)
-    result = {"employees": out, "attribution_fallback": fallback}
+    result = {"employees": out, "attribution_fallback": fallback,
+              "subtotals": tx_rollup.merge(*(r["subtotals"] for r in out))}
     if include_series:
         edges = stats_window.bucket_edges("day", start, end, zone, "monday")
         points = [{"start": edge.replace(tzinfo=timezone.utc).astimezone(zone or timezone.utc).strftime("%Y-%m-%d"),
                    "revenue_cents": 0, "messages_cents": 0, "tips_cents": 0} for edge in edges]
         for sale in credited:
-            if sale.occurred_at is None or (own is not None and sale.employee_id not in own):
+            if sale.occurred_at is None or (own is not None and sale.employee_id not in own) \
+                    or sale.currency != tx_rollup.USD:
                 continue
             point = points[bucket_of(edges, sale.occurred_at)]
             point["revenue_cents"] += sale.amount_cents
@@ -307,7 +320,7 @@ async def chatting_stats(
       • direct_message_sales_cents, mass_message_sales_cents,
         priority_mass_message_sales_cents — the sales of the messages
         credited to the Employee, direct, in a mass message or in a Priority
-        mass message (`msg_stats.channel_sales`)
+        mass message (`msg_stats.channel_sales`), USD-ledger Creators only
       • direct_messages_sent, direct_ppvs_sent, ppvs_unlocked,
         character_count, fans_chatted — its own sends (`msg_stats.send_stats`);
         fans chatted add up each Creator's distinct fans
@@ -344,9 +357,14 @@ async def chatting_stats(
         async with get_session() as ss:
             return await fn(ss, account_ids=account_ids, start=start, end=end)
 
-    sends, replies, channels, (credited, fallback), auto = await asyncio.gather(
+    async def _ledger() -> tx_rollup.Ledger:
+        async with get_session() as ss:
+            return await tx_rollup.ledger(ss, account_ids)
+
+    sends, replies, channels, (credited, fallback), auto, book = await asyncio.gather(
         _read(msg_stats.send_stats), _read(msg_stats.reply_stats), _read(msg_stats.channel_sales),
-        credited_sales(account_ids, start, end, grouped=True), msg_stats.automation_id())
+        credited_sales(account_ids, start, end, grouped=True), msg_stats.automation_id(),
+        _ledger())
 
     cells: dict[tuple[int, str], dict[str, Any]] = {}
 
@@ -354,23 +372,28 @@ async def chatting_stats(
         if not _shown(eid, auto, own):
             return None
         return cells.setdefault((int(eid), aid), {**dict.fromkeys(_CHAT_COUNTS, 0), "chat_tip_cents": 0,
-                                                  "reply_seconds": 0.0})
+                                                  "reply_seconds": 0.0, "usd_fans_chatted": 0})
 
     for r in sends:
         if (c := _cell(r.employee_id, r.account_id)) is not None:
             c.update(direct_messages_sent=int(r.messages), direct_ppvs_sent=int(r.ppvs or 0),
                      ppvs_unlocked=int(r.unlocked or 0), character_count=int(r.chars or 0),
-                     fans_chatted=int(r.fans))
+                     fans_chatted=int(r.fans),
+                     usd_fans_chatted=int(r.fans) if book.of(r.account_id) == tx_rollup.USD else 0)
     for r in replies:
         if (c := _cell(r.employee_id, r.account_id)) is not None:
             c.update(replies=int(r.replies), reply_seconds=float(r.reply_seconds or 0))
     for r in channels:
-        if (c := _cell(r.employee_id, r.account_id)) is not None:
+        if book.of(r.account_id) == tx_rollup.USD and (c := _cell(r.employee_id, r.account_id)) is not None:
             c.update(direct_message_sales_cents=r.direct_cents, mass_message_sales_cents=r.mass_cents,
                      priority_mass_message_sales_cents=r.priority_cents, chat_tip_cents=r.tip_cents,
                      fans_who_spent=r.spenders)
+    by_cur: dict[int, dict[str | None, int]] = {}
     for cs in credited:
         if (c := _cell(cs.employee_id, cs.account_id)) is not None:
+            tx_rollup.add(by_cur.setdefault(int(cs.employee_id), {}), cs.currency, cs.amount_cents)
+            if cs.currency != tx_rollup.USD:
+                continue
             c["sales_cents"] += cs.amount_cents
             c["ppv_sales_cents"] += cs.amount_cents if cs.kind in PPV_KINDS else 0
             c["tip_sales_cents"] += cs.amount_cents if cs.kind in TIP_KINDS else 0
@@ -395,26 +418,31 @@ async def chatting_stats(
     take = dict.get if cell_mode.cells_on() else dict.pop
     for eid, row in by_emp.items():
         tips, seconds = take(row, "chat_tip_cents"), take(row, "reply_seconds")
+        usd_chatted = take(row, "usd_fans_chatted")
         spent = row["direct_message_sales_cents"] + tips
         minutes = None if clock_unavailable else clocked.get(eid, 0)
+        subs = tx_rollup.subtotals(by_cur.get(eid, {}))
+        mixed = any(x["currency"] != tx_rollup.USD and x["cents"] for x in subs)
 
         def hourly(n: float, minutes: int | None = minutes) -> float | None:
             return round(n * 60 / minutes, 2) if minutes else None
         out.append({
             **row,
+            "subtotals": subs,
             "golden_ratio": _pct(row["direct_ppvs_sent"], row["direct_messages_sent"]),
             "unlock_rate": _pct(row["ppvs_unlocked"], row["direct_ppvs_sent"]),
-            "fan_cvr": _pct(row["fans_who_spent"], row["fans_chatted"]),
+            "fan_cvr": _pct(row["fans_who_spent"], usd_chatted),
             "avg_spend_per_fan_cents": spent // row["fans_who_spent"] if row["fans_who_spent"] else None,
             "avg_reply_seconds": round(seconds / row["replies"]) if row["replies"] else None,
             "clocked_minutes": minutes,
-            "sales_per_clocked_hour_cents": int(spent * 60 // minutes) if minutes else None,
+            "sales_per_clocked_hour_cents": int(spent * 60 // minutes) if minutes and not mixed else None,
             "messages_per_clocked_hour": hourly(row["direct_messages_sent"]),
             "fans_chatted_per_clocked_hour": hourly(row["fans_chatted"]),
         })
     out.sort(key=lambda x: x["sales_cents"], reverse=True)
     roster = sorted(own) if chatter_only and own is not None and not is_chatter else None
-    return {"employees": out, "attribution_fallback": fallback, "chatter_ids": roster}
+    return {"employees": out, "attribution_fallback": fallback, "chatter_ids": roster,
+            "subtotals": tx_rollup.merge(*(r["subtotals"] for r in out))}
 
 
 _SERIES = ("sales_cents", "direct_messages_sent", "direct_ppvs_sent", "ppvs_unlocked", "fans_chatted")
@@ -435,8 +463,16 @@ async def _chatting_series(bucket: str, *, start: datetime, end: datetime, zone:
     sends, (credited, fallback), auto = await asyncio.gather(
         _sends(), credited_sales(account_ids, start, end, grouped=True, bucket=by), msg_stats.automation_id())
     tz = zone or timezone.utc
-    points, by_employee = fold_series(edges, sends, credited, auto, own, tz)
-    return {"bucket": bucket, "series": points, "by_employee": by_employee, "attribution_fallback": fallback}
+    by_cur: dict[str | None, int] = {}
+    usd = []
+    for cs in credited:
+        if _shown(cs.employee_id, auto, own) and cs.occurred_at is not None:
+            tx_rollup.add(by_cur, cs.currency, cs.amount_cents)
+            if cs.currency == tx_rollup.USD:
+                usd.append(cs)
+    points, by_employee = fold_series(edges, sends, usd, auto, own, tz)
+    return {"bucket": bucket, "series": points, "by_employee": by_employee, "attribution_fallback": fallback,
+            "subtotals": tx_rollup.subtotals(by_cur)}
 
 
 def fold_series(edges: list[datetime], sends: list[Any], credited: list[Any], auto: int | None,
@@ -504,13 +540,14 @@ async def shift_sales(request: Request) -> dict[str, Any]:
         owner = await billable_owner_of(s, sorted({aid for _, aid, _, _ in spans}))
         spans = [span for span in spans if owner.get(span[1]) == ctx.agency_user_id]
         sales = await event_sales(s, events, now, spans, clock_agency=ctx.agency_user_id)
-    shares: dict[tuple[int, int, str], tuple[int, set[str]]] = {}
+    shares: dict[tuple[int, int, str, str | None], tuple[int, set[str]]] = {}
     for ev_id, credited in sales.items():
         for c in credited:
             if (lo is not None and c.occurred_at < lo) or (stop is not None and c.occurred_at >= stop):
                 continue
-            cents, txs = shares.get((ev_id, c.employee_id, c.account_id), (0, set()))
-            shares[(ev_id, c.employee_id, c.account_id)] = (cents + c.amount_cents, txs | {c.tx_id})
+            key = (ev_id, c.employee_id, c.account_id, c.currency)
+            cents, txs = shares.get(key, (0, set()))
+            shares[key] = (cents + c.amount_cents, txs | {c.tx_id})
     return {"shares": [{"clock_event_id": ev_id, "employee_id": emp, "account_id": acc,
-                        "cents": int(cents), "sales": len(txs)}
-                       for (ev_id, emp, acc), (cents, txs) in shares.items()]}
+                        "cents": int(cents), "currency": cur, "sales": len(txs)}
+                       for (ev_id, emp, acc, cur), (cents, txs) in shares.items()]}

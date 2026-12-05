@@ -15,7 +15,10 @@ vi.mock("@/contexts/ChatterContext", async (importOriginal) => ({
   useChatter: () => ({ chatter: null }),
 }));
 
-import TrialLinksTab from "@/components/growth/TrialLinksTab";
+import TrialLinksTab, { deleteBody, metricsTitle, refreshTitle } from "@/components/growth/TrialLinksTab";
+import { unreachableText } from "@/components/growth/LinksListFrame";
+import { EXTRA_LABEL } from "@/lib/openinflowwwwExtras";
+import { copyPlatformName, type Platform } from "@/lib/platform";
 import { relay } from "@/lib/relay";
 import { renderWithProviders } from "@/test-utils";
 
@@ -319,5 +322,25 @@ describe("TrialLinksTab figures, filters, Edit, Details and Delete", () => {
     await waitFor(() => expect(post).toHaveBeenCalledWith("/admin/link-shares", {
       account_id: "a1", kind: "trial", name: "For Bob", of_ids: [9002], include_earnings: true,
     }, { cellAccountId: "a1" }));
+  });
+});
+
+describe("TrialLinksTab copy names the Creator's platform", () => {
+  const unreachable = (p: string) => unreachableText(p, "showing saved links only.");
+  it.each<[string, (p: string) => string, Platform, string]>([
+    ["unreachable", unreachable, "onlyfans", "OnlyFans not reachable — showing saved links only."],
+    ["unreachable", unreachable, "privacy", "privacy.com.br not reachable — showing saved links only."],
+    ["metrics title", metricsTitle, "onlyfans",
+      "Earnings and Fans who spent: the claimers OnlyFans lists under each link, with their spend in our ledger since they claimed. Read again when over an hour old."],
+    ["metrics title", metricsTitle, "privacy",
+      "Earnings and Fans who spent: the claimers privacy.com.br lists under each link, with their spend in our ledger since they claimed. Read again when over an hour old."],
+    ["refresh title", refreshTitle, "onlyfans", `${EXTRA_LABEL}: read OnlyFans again`],
+    ["refresh title", refreshTitle, "privacy", `${EXTRA_LABEL}: read privacy.com.br again`],
+    ["delete confirm", deleteBody, "onlyfans",
+      "The link is deleted on OnlyFans and can no longer be claimed. This action cannot be undone."],
+    ["delete confirm", deleteBody, "privacy",
+      "The link is deleted on privacy.com.br and can no longer be claimed. This action cannot be undone."],
+  ])("%s on %s", (_name, text, p, want) => {
+    expect(text(copyPlatformName(p))).toBe(want);
   });
 });

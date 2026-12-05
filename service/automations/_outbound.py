@@ -4,6 +4,7 @@ import logging
 import random
 from dataclasses import dataclass
 
+import platforms
 from db.models import Fan
 
 from . import _voice
@@ -54,7 +55,8 @@ async def finalize_draft(
 def _guard(text: str, *, account_id: str, fan_id: int, purpose: str,
            v: "_voice.VoiceBlocks" = _voice.HER) -> tuple[str, list[str]]:
     text = strip_asides(strip_narration(text))
-    text, leak = guard_offplatform(text, random.Random(f"{fan_id}:{text}"), v)
+    text, leak = guard_offplatform(text, random.Random(f"{fan_id}:{text}"), v,
+                                   rivals=platforms.for_account(account_id).offplatform_rivals)
     if leak:
         log.info("%s off-platform leak guarded account=%s fan=%s reasons=%s",
                  purpose, account_id, fan_id, leak)

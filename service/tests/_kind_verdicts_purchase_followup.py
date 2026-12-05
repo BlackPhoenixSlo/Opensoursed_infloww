@@ -11,6 +11,8 @@ VERDICTS = {
         "fold": "gated:platform_lacks:purchase_linkage",
     }},
     "onlyfans": {"purchase_followup": {"run": "same", "fold": "same"}},
+    "privacy": {"purchase_followup": {"run": "gated:platform_lacks:purchase_linkage",
+                                      "fold": "gated:platform_lacks:purchase_linkage"}},
 }
 
 PAYLOADS = {"purchase_followup": {"run": {}, "fold": {}}}

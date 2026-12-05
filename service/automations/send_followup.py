@@ -15,12 +15,14 @@ import dm_rate
 from isotime import parse_iso
 import llm_client
 import of_write
+import platforms
 import run_slot
 import send_ops
 from ._markers import strip_asides
 from ._send_failure import revive_outcome
 from ._model_wait import freed_chat
 from . import rhythm
+from . import _language
 from . import _voice
 from . import send_marker_decide as smd
 from . import send_marker_store as smst
@@ -140,10 +142,11 @@ def _slot_image_id(cfg: dict, hour: int) -> int | None:
 
 
 def _compose_system(cfg: dict, tod: str, activity: str, clock: str,
-                    fan_name: str, fan_bio: str) -> str:
+                    fan_name: str, fan_bio: str, lang: str = "en",
+                    platform_label: str = "OnlyFans") -> str:
     v = cfg.get("_voice") or _voice.HER
     persona = (cfg.get("persona")
-               or "You are a warm, flirty OnlyFans creator re-engaging a fan "
+               or f"You are a warm, flirty {platform_label} creator re-engaging a fan "
                   "who has gone quiet.").strip()
     parts = [persona]
     location = (cfg.get("location") or "").strip()
@@ -170,7 +173,7 @@ def _compose_system(cfg: dict, tod: str, activity: str, clock: str,
         "surrounding quotes, no preamble."
     )
     parts.append(v.live_proof)
-    return "\n\n".join(parts) + v.emoji_vocab
+    return "\n\n".join(parts) + v.emoji_vocab + _language.output_language_directive(lang)
 
 
 def _compose_user(step: int, fan_name: str, silence_hours: float,
@@ -231,11 +234,13 @@ async def _load_skip_list(account_id: str) -> set[int]:
 
 
 async def _load_eligible_fans(account_id: str, limit: int) -> list[dict]:
+    if not platforms.usd_ledger(account_id):
+        return []
     async with get_session() as s:
         rows = (await s.execute(
             select(Fan.fan_id, Fan.of_display_name, Fan.real_name,
                    Fan.generated_nickname, Fan.custom_nickname, Fan.nickname_for_bot,
-                   Fan.home_country, Fan.home_city)
+                   Fan.home_country, Fan.home_city, Fan.language)
             .where(
                 Fan.account_id == account_id,
                 Fan.lifetime_spend_cents >= _ELIGIBLE_MIN_SPEND_CENTS,
@@ -245,7 +250,7 @@ async def _load_eligible_fans(account_id: str, limit: int) -> list[dict]:
             .limit(limit)
         )).all()
     return [
-        {"fan_id": int(r.fan_id), "name": resolve_fan_name(r)}
+        {"fan_id": int(r.fan_id), "name": resolve_fan_name(r), "lang": r.language}
         for r in rows
     ]
 
@@ -476,17 +481,19 @@ async def preview_compose(
 
     name = (test_name or "").strip()
     bio = ""
+    fan_lang = None
     if fan_id is not None:
         async with get_session() as s:
             row = (await s.execute(
                 select(Fan.of_display_name, Fan.real_name, Fan.generated_nickname, Fan.custom_nickname,
-                       Fan.nickname_for_bot, Fan.home_country, Fan.home_city).where(
+                       Fan.nickname_for_bot, Fan.home_country, Fan.home_city, Fan.language).where(
                     Fan.account_id == str(account_id),
                     Fan.fan_id == int(fan_id),
                 )
             )).first()
         if row and not name:
             name = resolve_fan_name(row)
+        fan_lang = row.language if row else None
         bio = (await _load_bios(account_id, [int(fan_id)])).get(int(fan_id), "")
 
     silence_hours = float(_STEP_THRESHOLDS_H[step])
@@ -495,7 +502,9 @@ async def preview_compose(
         model=model,
         messages=[
             {"role": "system", "content": _compose_system(
-                cfg, tod, activity, clock, name, bio)},
+                cfg, tod, activity, clock, name, bio, _language.resolve_language(
+                    await _language.load_account_language(account_id), fan_lang),
+                platforms.prompt_label(account_id))},
             {"role": "user", "content": _compose_user(
                 step, name, silence_hours,
                 fan_address(cfg))},
@@ -505,7 +514,8 @@ async def preview_compose(
         fan_id=int(fan_id) if fan_id is not None else 0,
         temperature=_TEMPERATURE,
     )
-    text = apply_word_restriction(strip_asides(getattr(res, "content", "") or ""))
+    text = apply_word_restriction(strip_asides(getattr(res, "content", "") or ""),
+                                  restrict=platforms.of_word_list(account_id))
     if strip_emoji_on:
         text = strip_emojis(text)
     return {"text": text, "image": _slot_image_id(cfg, hour),
@@ -522,6 +532,8 @@ async def run(account_id: str, payload: dict, *, run_id: int) -> dict:
 
     cfg = await _load_ai_config(account_id)
     strip_emoji_on = await load_strip_emojis(account_id)
+    account_lang = await _language.load_account_language(account_id)
+    restrict, label = platforms.of_word_list(account_id), platforms.prompt_label(account_id)
     model = await resolve_model(account_id, _PURPOSE, payload.get("model"))
     thresholds = _resolve_step_thresholds(payload)
     hour = _model_hour(cfg.get("tz_hours"))
@@ -618,7 +630,8 @@ async def run(account_id: str, payload: dict, *, run_id: int) -> dict:
                     messages=[
                         {"role": "system", "content": _compose_system(
                             cfg, tod, activity, clock,
-                            fan["name"], bios.get(fid, ""))},
+                            fan["name"], bios.get(fid, ""),
+                            _language.resolve_language(account_lang, fan.get("lang")), label)},
                         {"role": "user", "content": _compose_user(
                             due.step, fan["name"], due.silence_hours,
                             fan_address(cfg))},
@@ -644,7 +657,8 @@ async def run(account_id: str, payload: dict, *, run_id: int) -> dict:
                             account_id, fid, exc_info=True)
                 continue
 
-            text = apply_word_restriction(strip_asides(getattr(res, "content", "") or ""))
+            text = apply_word_restriction(strip_asides(getattr(res, "content", "") or ""),
+                                          restrict=restrict)
             if strip_emoji_on:
                 text = strip_emojis(text)
             if not text:
@@ -750,6 +764,7 @@ async def run(account_id: str, payload: dict, *, run_id: int) -> dict:
 
     return {
         "eligible": len(eligible),
+        **({} if platforms.usd_ledger(account_id) else {"reason": "platform_lacks:tip_ledger"}),
         **audience_stats,
         "transitioned": fx[Resume()],
         "followups_sent": sent,

@@ -3,6 +3,7 @@ import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-libra
 
 import { jsonRes, renderWithProviders, settled } from "@/test-utils";
 import type { FeatureFlags } from "@/lib/appliedSettings";
+import { NO_FLAGS } from "@/lib/featureFlags";
 
 const nav = vi.hoisted(() => ({ path: "/fansly-manager/home", search: "", push: vi.fn(), replace: vi.fn() }));
 vi.mock("next/navigation", () => ({
@@ -14,13 +15,6 @@ let flags: FeatureFlags | undefined;
 vi.mock("@/components/shell/useFlags", () => ({ useFlags: () => flags }));
 let granted: Set<string> | null = null;
 vi.mock("@/components/shell/useGrantedPages", () => ({ useGrantedPages: () => granted }));
-vi.mock("@/lib/fansly-mirror-pages", async (importOriginal) => ({
-  ...await importOriginal<typeof import("@/lib/fansly-mirror-pages")>(),
-  FANSLY_MIRROR_SECTIONS: {
-    home: { index: "", pages: { "": "Home" } },
-    lists: { index: "", pages: { "": "Lists", list: "List" } },
-  },
-}));
 type Acct = { id: string; nickname: string; platform: string; is_active: boolean; has_session: boolean; session_dead_at?: string | null };
 const acct = (id: string, nickname: string, platform = "fansly", dead = false): Acct =>
   ({ id, nickname, platform, is_active: true, has_session: true, session_dead_at: dead ? "2026-11-20T00:00:00Z" : null });
@@ -43,7 +37,7 @@ const meFor = (init?: RequestInit) => new Headers(init?.headers).get("X-Account-
 let meStatus: Record<string, number> = {};
 let fetchMock: ReturnType<typeof vi.fn>;
 beforeEach(() => {
-  flags = { fansly_manager: true, leak_tracker: false };
+  flags = { ...NO_FLAGS, fansly_manager: true };
   granted = null;
   status = "ok";
   accounts = [acct("of1", "Olive OF", "onlyfans"), acct("fa", "Ava nick"), acct("fb", "Bea nick")];
@@ -72,7 +66,7 @@ const SRC = "/fansly-mirror/pages/home/index.html";
 const PAGE = `<head></head><body><div data-oi-nav>rail</div><h1 class="who">Your Model @yourmodel</h1><img data-oi-avatar src="data:,"></body>`;
 const chrome = () =>
   renderWithProviders(
-    <FanslyMirrorChrome>
+    <FanslyMirrorChrome label="Homepage">
       <FanslyMirrorFrame src={SRC} title="Homepage: Home" />
     </FanslyMirrorChrome>,
   );
@@ -96,7 +90,7 @@ describe("FanslyMirrorChrome", () => {
   });
 
   it("with the flag off a mirror URL is not available, has no frame and reads nothing", () => {
-    flags = { fansly_manager: false, leak_tracker: false };
+    flags = NO_FLAGS;
     const { container } = chrome();
     expect(screen.getByText("Homepage is not available.")).toBeInTheDocument();
     expect(container.querySelector("iframe")).toBeNull();
@@ -121,24 +115,10 @@ describe("FanslyMirrorChrome", () => {
 
   it("a failed accounts load shows the page with its placeholders, not a skeleton or no creator", () => {
     status = "error";
-    renderWithProviders(<FanslyMirrorChrome><p>Mirror body</p></FanslyMirrorChrome>);
+    renderWithProviders(<FanslyMirrorChrome label="Homepage"><p>Mirror body</p></FanslyMirrorChrome>);
     expect(screen.getByText("Mirror body")).toBeInTheDocument();
     expect(screen.queryByText(/tied a creator/)).toBeNull();
     expect(screen.queryByTestId("fansly-standin-hint")).toBeNull();
-  });
-
-  it.each(["/fansly-manager/lists", "/fansly-manager", "/fansly-manager/nope"])("passes %s through as it is, flag or not", (path) => {
-    nav.path = path;
-    flags = { fansly_manager: false, leak_tracker: false };
-    renderWithProviders(<FanslyMirrorChrome><p>Built body</p></FanslyMirrorChrome>);
-    expect(screen.getByText("Built body")).toBeInTheDocument();
-    expect(screen.queryByRole("heading")).toBeNull();
-  });
-
-  it("a mirror subpage under a Built section is chromed", () => {
-    nav.path = "/fansly-manager/lists/list";
-    renderWithProviders(<FanslyMirrorChrome><p>Mirror body</p></FanslyMirrorChrome>);
-    expect(screen.getByRole("heading", { name: "Lists" })).toBeInTheDocument();
   });
 
   it("a live Fansly pick shows that creator with no hint", async () => {

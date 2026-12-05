@@ -1,3 +1,5 @@
+import { funnelStarted } from "@/components/automations/FunnelLaunchPanel";
+import { copyPlatformName, type Platform } from "@/lib/platform";
 import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from "vitest";
 import { cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 
@@ -307,5 +309,14 @@ describe("Auto Funnel (MassFunnelsTab)", () => {
     fireEvent.click(within(row).getByRole("button", { name: "Media" }));
     expect(await screen.findByText("Step 2 · PPV")).toBeTruthy();
     expect(screen.queryByText("Step 7 · PPV")).toBeNull();
+  });
+});
+
+describe("Funnel launch copy names the Creator's platform", () => {
+  it.each<[string, (p: string) => string, Platform, string]>([
+    ["started", funnelStarted, "onlyfans", "Funnel started — opener queued to OnlyFans. Follow-ups are on: replies walk the steps."],
+    ["started", funnelStarted, "privacy", "Funnel started — opener queued to privacy.com.br. Follow-ups are on: replies walk the steps."],
+  ])("%s on %s", (_name, text, p, want) => {
+    expect(text(copyPlatformName(p))).toBe(want);
   });
 });

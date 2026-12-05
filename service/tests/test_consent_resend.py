@@ -7,6 +7,7 @@ _harness.bootstrap()
 
 import asyncio  # noqa: E402
 from datetime import datetime  # noqa: E402
+from unittest.mock import patch  # noqa: E402
 
 from fastapi import HTTPException  # noqa: E402
 
@@ -16,8 +17,8 @@ import of_consent  # noqa: E402
 import platforms  # noqa: E402
 import send_ops  # noqa: E402
 import server  # noqa: E402
+import side_effect_gate  # noqa: E402
 from db.engine import get_session  # noqa: E402
-from side_effect_gate import send_refusal  # noqa: E402
 
 AID = kc.AID
 accounts.get_account = lambda aid: {"id": aid, "nickname": aid}
@@ -75,6 +76,19 @@ async def case_consent_400_is_refused_and_the_accept_retry_on_the_same_op_sends_
     assert of_consent.auto_accept(AID) is False
 
 
+async def case_consent_refusal_reports_whether_retry_can_help():
+    for fields, retryable in (
+        ({"media_files": [11]}, True),
+        ({"media_files": [11], "accept_consent": True}, False),
+        ({}, False),
+    ):
+        http = kc.FakeHttp(_consent_400)
+        with kc.cells(on=False):
+            st, detail = await _post(kc.client(http), next(_fans), **fields)
+        assert st == 502 and detail["error"] == "consent_required", (st, detail)
+        assert detail["consent_retryable"] is retryable, detail
+
+
 async def case_accept_consent_is_left_out_of_the_op_digest():
     fan, http = next(_fans), kc.FakeHttp()
     with kc.cells():
@@ -90,14 +104,25 @@ async def case_accept_consent_on_text_only_adds_nothing():
     assert st == 200 and "isConsentAccepted" not in _posts(http)[0], _posts(http)
 
 
-async def case_accept_consent_never_reaches_the_fallback_client():
+async def case_onlyfans_fallback_does_not_receive_accept_consent():
     fan, shim = next(_fans), _Fallback()
     with kc.cells(on=False):
         st, _ = await _post(shim, fan, media_files=[11], accept_consent=True)
     assert st == 200 and len(shim.sent) == 1 and "accept_consent" not in shim.sent[0], shim.sent
-    payload = server.SendMessageBody(text="hi", accept_consent=True).model_dump()
-    for platform in (platforms.ONLYFANS, platforms.FANSLY):
-        assert send_refusal(platform, payload) is None, platform
+
+def case_non_of_send_gate_refuses_only_a_true_consent_override():
+    for platform in (platforms.FANSLY, platforms.PRIVACY):
+        assert side_effect_gate.send_refusal(platform, {"accept_consent": True}) == "platform_lacks:accept_consent"
+        assert side_effect_gate.send_refusal(platform, {"accept_consent": False}) is None
+
+
+async def case_non_of_platform_refuses_forced_consent_before_sending():
+    for platform in (platforms.FANSLY, platforms.PRIVACY):
+        fan, shim = next(_fans), _Fallback()
+        with kc.cells(), patch.object(platforms, "for_account", return_value=platform):
+            st, detail = await _post(shim, fan, op="unsupported", accept_consent=True)
+        assert (st, detail) == (501, "platform_lacks:accept_consent"), (st, detail)
+        assert not shim.sent and kc.row(fan, "unsupported") is None
 
 
 if __name__ == "__main__":

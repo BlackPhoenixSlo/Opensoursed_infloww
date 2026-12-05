@@ -17,9 +17,13 @@ vi.mock("@/lib/relay", async (importOriginal) => {
     },
   };
 });
-const accounts = vi.hoisted(() => ({ list: [{ id: "acc-a", nickname: "Creator A", has_session: true }] }));
+const accounts = vi.hoisted(() => ({
+  list: [{ id: "acc-a", nickname: "Creator A", has_session: true }],
+  platform: null as { id: string; nickname: string; has_session: boolean }[] | null,
+}));
 vi.mock("@/hooks/useAccounts", () => ({
   useActiveAccounts: () => accounts.list,
+  usePlatformAccounts: () => accounts.platform ?? accounts.list,
   useAccounts: () => ({ isLoading: false }),
 }));
 vi.mock("@/contexts/EmployeeContext", () => ({ useEmployee: () => ({ current: null }) }));
@@ -31,7 +35,11 @@ vi.mock("@/lib/appliedSettings", async (importOriginal) => ({
   useAppliedSettings: () => ({ isPending: role.pending }),
 }));
 
-import FullAiChatterPage from "@/components/automations/FullAiChatterPage";
+import FullAiChatterPage, { testChatNote } from "@/components/automations/FullAiChatterPage";
+import { liveConfirm } from "@/components/automations/FullAiModeControl";
+import { prepareNote } from "@/components/automations/FullAiSellSettings";
+import { modeLine } from "@/components/automations/FullAiSettings";
+import { copyPlatformName, type Platform } from "@/lib/platform";
 import { STALE_TEXT } from "@/components/automations/fullAiTestChat";
 import { fullAiConfigKey } from "@/hooks/useFullAiConfig";
 import { relay, RelayError } from "@/lib/relay";
@@ -98,6 +106,7 @@ let client: QueryClient;
 beforeEach(() => {
   client = makeTestQueryClient();
   accounts.list = [{ id: "acc-a", nickname: "Creator A", has_session: true }];
+  accounts.platform = null;
   relayGet.mockReset();
   relayPost.mockReset();
   relayPost.mockResolvedValue({ action: "created" });
@@ -230,6 +239,14 @@ describe("Full AI Chat page", () => {
     expect(second.slice(1)).toEqual(["Fan 78", "Chat", "1", "jev_failed", "Jev failed"]);
     const third = within(rows[2]).getAllByRole("cell").map((td) => td.textContent);
     expect(third.slice(1)).toEqual(["Test chat", "Sext", "2", "sexual_now", "300 ms"]);
+  });
+
+  it("lists the selected platform's Creators only, not every platform's", async () => {
+    accounts.list = [{ id: "acc-a", nickname: "Creator A", has_session: true }, { id: "pv-1", nickname: "Privacy B", has_session: true }];
+    accounts.platform = [{ id: "pv-1", nickname: "Privacy B", has_session: true }];
+    mount([rule(true)]);
+    await waitFor(() => expect(relayGet.mock.calls.some((c) => String(c[0]) === "/admin/full-ai/today?account_id=pv-1")).toBe(true));
+    expect(relayGet.mock.calls.some((c) => String(c[0]).includes("acc-a"))).toBe(false);
   });
 
   it("shows the house no-Creator state and reads nothing with no live Creator", async () => {
@@ -1330,5 +1347,24 @@ describe("Full AI Chat page › PPV bubble", () => {
     await act(async () => { fireEvent.click(win("Live settings").getByRole("button", { name: "Decline" })); });
     expect(await win("Live settings").findByText("relay 503")).toBeTruthy();
     expect((win("Live settings").getByRole("button", { name: "Buy" }) as HTMLButtonElement).disabled).toBe(false);
+  });
+});
+
+describe("Full AI copy names the Creator's platform", () => {
+  it.each<[string, (p: string) => string, Platform, string]>([
+    ["Go Live confirm", liveConfirm, "onlyfans", "Replies will be sent to fans on OnlyFans."],
+    ["Go Live confirm", liveConfirm, "privacy", "Replies will be sent to fans on privacy.com.br."],
+    ["Mode line", modeLine, "onlyfans", "Live: replies to the fans on its Fans list on OnlyFans. Off: sends nothing."],
+    ["Mode line", modeLine, "privacy", "Live: replies to the fans on its Fans list on privacy.com.br. Off: sends nothing."],
+    ["Test chat note", testChatNote, "onlyfans",
+      "Type as a fan. Left answers with the Live settings (what fans get), right with your Draft. Nothing is sent on OnlyFans."],
+    ["Test chat note", testChatNote, "privacy",
+      "Type as a fan. Left answers with the Live settings (what fans get), right with your Draft. Nothing is sent on privacy.com.br."],
+    ["Prepare content", prepareNote, "onlyfans",
+      "Harvest, describe, AI folders, feet pack; skips what is done. Nothing goes to OnlyFans."],
+    ["Prepare content", prepareNote, "privacy",
+      "Harvest, describe, AI folders, feet pack; skips what is done. Nothing goes to privacy.com.br."],
+  ])("%s on %s", (_name, text, p, want) => {
+    expect(text(copyPlatformName(p))).toBe(want);
   });
 });

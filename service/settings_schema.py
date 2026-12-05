@@ -241,8 +241,8 @@ def _roles(raw: dict[str, Any], errors: list[Error]) -> dict[str, Any]:
     return out
 
 
-FLAGS = ("fansly_manager", "leak_tracker")
-DEFAULT_ON_FLAGS = frozenset({"fansly_manager"})
+FLAGS = ("fansly_manager", "leak_tracker", "privacy_manager")
+DEFAULT_ON_FLAGS = frozenset({"fansly_manager", "privacy_manager"})
 
 
 def _flags(raw: dict[str, Any], errors: list[Error]) -> dict[str, Any]:

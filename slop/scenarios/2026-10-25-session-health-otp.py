@@ -21,7 +21,7 @@ UI = True
 OF_WIRE = True
 FAULT = "otp-state-not-session-dead"
 OTP_IDX = (3, 5, 9)
-RELINK = "/creators?relink=browserbase"
+RELINK = "/creators?relink=onlyfans"
 READS = 12
 RACE_IDX = 1
 SIGNED_SLOTS = 8

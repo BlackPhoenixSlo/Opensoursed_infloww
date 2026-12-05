@@ -23,7 +23,7 @@ function mount() {
 const field = () => screen.getByLabelText("Reply to Bob") as HTMLInputElement;
 const reply = (text: string) => {
   fireEvent.change(field(), { target: { value: text } });
-  fireEvent.click(screen.getByRole("button", { name: "Reply" }));
+  fireEvent.click(screen.getByRole("button", { name: "Send reply to Bob" }));
 };
 
 afterEach(() => {
@@ -64,7 +64,7 @@ describe("QuickReplyField", () => {
     mount();
     reply("hi");
     expect(await screen.findByRole("alert")).toHaveTextContent("May have sent");
-    expect(screen.getByRole("button", { name: "Reply" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Send reply to Bob" })).toBeDisabled();
     reply(" hi ");
     expect(send).toHaveBeenCalledTimes(1);
     expect(retry).not.toHaveBeenCalled();
@@ -88,7 +88,7 @@ describe("QuickReplyField", () => {
     mount();
     reply("hi");
     await waitFor(() => expect(screen.getByRole("alert")).toBeInTheDocument());
-    fireEvent.click(screen.getByRole("button", { name: "Reply" }));
+    fireEvent.click(screen.getByRole("button", { name: "Send reply to Bob" }));
     await waitFor(() => expect(screen.getByRole("status")).toHaveTextContent("Sent"));
     expect(send).toHaveBeenCalledTimes(1);
     expect(retry).toHaveBeenCalledWith(-1);
@@ -115,7 +115,7 @@ describe("QuickReplyField", () => {
     reply("hi");
     await waitFor(() => expect(screen.getByRole("alert")).toHaveTextContent("Fan blocked you"));
     thread.data = [{ id: -1, _tempId: -1, _pending: true }];
-    fireEvent.click(screen.getByRole("button", { name: "Reply" }));
+    fireEvent.click(screen.getByRole("button", { name: "Send reply to Bob" }));
     await waitFor(() => expect(screen.getByRole("alert")).toHaveTextContent("Already sending from the chat."));
     expect(send).toHaveBeenCalledTimes(1);
     expect(retry).not.toHaveBeenCalled();
@@ -129,7 +129,7 @@ describe("QuickReplyField", () => {
     await waitFor(() => expect(screen.getByRole("alert")).toBeInTheDocument());
     sendStash.sent(-1);
     thread.data = [{ id: 901, _tempId: -1 }];
-    fireEvent.click(screen.getByRole("button", { name: "Reply" }));
+    fireEvent.click(screen.getByRole("button", { name: "Send reply to Bob" }));
     await waitFor(() => expect(field().value).toBe(""));
     expect(send).toHaveBeenCalledTimes(1);
     expect(retry).not.toHaveBeenCalled();
@@ -145,7 +145,7 @@ describe("QuickReplyField", () => {
     await waitFor(() => expect(screen.getByRole("alert")).toBeInTheDocument());
     sendStash.discard(-1);
     thread.data = [];
-    fireEvent.click(screen.getByRole("button", { name: "Reply" }));
+    fireEvent.click(screen.getByRole("button", { name: "Send reply to Bob" }));
     await waitFor(() => expect(screen.getByRole("status")).toHaveTextContent("Sent"));
     expect(send).toHaveBeenCalledTimes(2);
     expect(send).toHaveBeenLastCalledWith({ text: "hi" });
@@ -174,7 +174,7 @@ describe("QuickReplyField", () => {
     expect(field().value).toBe("he");
     expect(field()).toHaveFocus();
     expect(field().selectionStart).toBe(2);
-    expect(screen.getByRole("button", { name: "Reply" })).toBeEnabled();
+    expect(screen.getByRole("button", { name: "Send reply to Bob" })).toBeEnabled();
   });
 
   it("an emoji goes in at the caret", async () => {

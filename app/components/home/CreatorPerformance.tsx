@@ -14,7 +14,7 @@ import { EXTRA_LABEL } from "@/lib/openinflowwwwExtras";
 import { REFERRALS_FAILED } from "./netMissingNote";
 import { Donut, PerfTitle, Sparkline, TrendBars } from "./ReportsCharts";
 import {
-  type Bucket, type Chan, type Point, type View, CHANNELS, NO_CREATORS, SUMMARY_TEXT, creatorName, dailyOf,
+  type Bucket, type Chan, type Point, type View, CHANNELS, NO_CREATORS, SUMMARY_TEXT, creatorName, dailyOf, fmtIn,
 } from "./reportsMath";
 
 const PERF_CHANNELS: readonly { key: Chan | "all"; label: string }[] = [
@@ -39,7 +39,7 @@ const PERF_TIPS = {
 export default function CreatorPerformance({
   ids, perModel, hideZero, setHideZero, perfAll, perfList, picked, setPickedId, exportAllowed, exportPerf,
   perfChan, setPerfChan, perfView, perfRetry, perfPoints, perfBuckets, perfPrior, perfDaily, perfHeat, perfChargebacks,
-  perfChargebacksCents, perfRefsShown, perfRefsGap,
+  perfChargebacksCents, perfRefsShown, perfRefsGap, cur,
 }: {
   ids: { perfEarnings: string; perfBreakdown: string; perfHeatmap: string; perfChargebacks: string };
   perModel: { isPending: boolean; isError: boolean };
@@ -53,7 +53,9 @@ export default function CreatorPerformance({
   perfChargebacksCents: number;
   // No Referrals figure: its figures are "-", never $0.00.
   perfRefsShown: boolean; perfRefsGap: ReferralsGap;
+  cur: string;
 }) {
+  const fmtRev = fmtIn(cur);
   const perfReady = perfView === "ready";
   const perfFailed = (minHeight: number) => (
     <div className="flex items-center justify-center" style={{ minHeight }}>
@@ -151,6 +153,7 @@ export default function CreatorPerformance({
           {perfView === "error" ? perfFailed(336) : (
             <TrendBars
               height={336}
+              fmt={perfChan === "referrals" ? fmtDollars : fmtRev}
               perf
               points={perfReady && !refsChartHidden ? perfPoints : null}
               message={perfView === "loading" ? SUMMARY_TEXT.loading
@@ -175,7 +178,7 @@ export default function CreatorPerformance({
                         {c.label}
                       </span>
                       <span className="text-lg font-bold leading-[22px] px-2" style={{ color: figureColor(c.cents) }}>
-                        {c.shown ? fmtDollars(c.cents) : "-"}
+                        {!c.shown ? "-" : c.key === "referrals" ? fmtDollars(c.cents) : fmtRev(c.cents)}
                       </span>
                       <span className="text-sm font-semibold leading-5 px-2" style={{ color: "var(--color-fg-dim)" }}>
                         {c.shown && c.chan
@@ -197,7 +200,7 @@ export default function CreatorPerformance({
                       <span className="flex flex-col min-w-0">
                         <span className="inline-flex items-center">
                           <span className="text-base font-semibold leading-5 mr-1 tabular-nums" style={{ color: figureColor(c.cents) }}>
-                            {c.shown ? fmtDollars(c.cents) : "-"}
+                            {!c.shown ? "-" : c.key === "referrals" ? fmtDollars(c.cents) : fmtRev(c.cents)}
                           </span>
                           <span
                             className="inline-flex items-center text-xs font-bold leading-4"
@@ -229,7 +232,7 @@ export default function CreatorPerformance({
             <PerfTitle id={ids.perfHeatmap} label="Earnings heatmap" tip={PERF_TIPS.heatmap} />
           </div>
           {perfView === "error" ? perfFailed(300) : (
-            <EarningsHeatmap cells={perfReady ? perfHeat : null} message={perfView === "loading" ? SUMMARY_TEXT.loading : ""} />
+            <EarningsHeatmap cells={perfReady ? perfHeat : null} message={perfView === "loading" ? SUMMARY_TEXT.loading : ""} fmt={fmtRev} />
           )}
         </section>
 
@@ -240,6 +243,7 @@ export default function CreatorPerformance({
           {perfView === "error" ? perfFailed(250) : (
             <ChargebacksChart
               points={perfReady ? perfChargebacks : null}
+              fmt={fmtRev}
               message={perfView === "loading" ? SUMMARY_TEXT.loading : ""}
             />
           )}

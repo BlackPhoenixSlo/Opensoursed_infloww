@@ -5,7 +5,7 @@ export type StripLayout = { density: Density; rows: 1 | 2; columns: number };
 
 export const TAB_MAX_PX = 260;
 export const ONE_ROW_MIN_PX = 132;
-export const SHORT_NAME_MIN_PX = 60;
+export const SHORT_NAME_MIN_PX = 96;
 
 export function stripLayout(width: number, count: number, twoRows: boolean): StripLayout {
   if (width <= 0 || count === 0) return { density: "full", rows: 1, columns: Math.max(count, 1) };

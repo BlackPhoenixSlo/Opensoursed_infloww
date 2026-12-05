@@ -59,7 +59,9 @@ _STAR_SPAN_RE = re.compile(r"\*\s*([^*\n]+?)\s*\*([ \t]*[,;:]?[ \t]*)")
 _EMOTE_WORDS = frozenset(
     "wink winks giggle giggles blush blushes smirk smirks grin grins laugh "
     "laughs sigh sighs shrug shrugs moan moans pout pouts smile smiles "
-    "nod nods stretch stretches yawn yawns snap snaps squeeze squeezes".split())
+    "nod nods stretch stretches yawn yawns snap snaps squeeze squeezes "
+    "risos risada rindo sorri sorrindo sorriso pisca piscando piscadinha cora corando "
+    "suspira suspiro geme gemendo gemido".split())
 
 
 def bare_star_span(text: str) -> str | None:

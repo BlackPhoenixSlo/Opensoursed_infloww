@@ -5,6 +5,8 @@ import { useCallback, useEffect, useRef } from "react";
 
 import type { SendStatus } from "@/hooks/useSendMessage";
 import { flipCachedReadState, optimisticRead } from "@/hooks/useAccountStateEvents";
+import { rosterHasRow, useRosterRef, waitAccountRow } from "@/hooks/useAccountRow";
+import { canAccount } from "@/lib/platform";
 import { relayNow } from "@/lib/ageClock";
 import {
   patchChatCaches, patchFanRows,
@@ -18,22 +20,40 @@ export function patchCachedChat(
   patchChatCaches(qc, accountId, (data) => patchFanRows(data, accountId, fanId, patch));
 }
 
-function markChatRead(
-  qc: ReturnType<typeof useQueryClient>, accountId: string, fanId: FanId,
-): void {
+type Optimistic = ReturnType<typeof optimisticRead>;
+type Mark = { accountId: string; fanId: FanId; optimistic: Optimistic };
+type QC = ReturnType<typeof useQueryClient>;
+
+function markLocal(qc: QC, accountId: string, fanId: FanId): Mark {
   const optimistic = optimisticRead(qc, accountId, fanId);
   relay
     .post(`/admin/messages/${accountId}/${fanId}/mark-read`, undefined)
     .catch((err) => console.warn("[mark-read local] failed", err));
+  return { accountId, fanId, optimistic };
+}
+
+function putBackDot(qc: QC, { accountId, fanId, optimistic }: Mark): void {
+  if (optimistic.current() && optimistic.wasUnread) {
+    flipCachedReadState(qc, accountId, { fanId, unread: true, at: relayNow() }, { own: true });
+  }
+}
+
+function markPlatform(qc: QC, m: Mark): void {
   relay
-    .post(`/api/of/v2/chats/${fanId}/mark-as-read`, undefined, { accountId })
+    .post(`/api/of/v2/chats/${m.fanId}/mark-as-read`, undefined, { accountId: m.accountId })
     .catch((err) => {
       // OF refused the write (relay 502): put back the dot, unless the row was already read.
       console.warn("[mark-as-read] failed", err);
-      if (optimistic.current() && optimistic.wasUnread) {
-        flipCachedReadState(qc, accountId, { fanId, unread: true, at: relayNow() }, { own: true });
-      }
+      putBackDot(qc, m);
     });
+}
+
+export const MARK_MAX_AGE_MS = 60_000;
+const marksAwaitingRoster = new WeakMap<QC, Map<string, Mark>>();
+function queueOf(qc: QC): Map<string, Mark> {
+  let q = marksAwaitingRoster.get(qc);
+  if (!q) marksAwaitingRoster.set(qc, (q = new Map()));
+  return q;
 }
 
 export function useMarkChatRead({ accountId, fanId, markRead }: {
@@ -42,6 +62,22 @@ export function useMarkChatRead({ accountId, fanId, markRead }: {
   markRead: "onOpen" | "afterFirstSend";
 }) {
   const qc = useQueryClient();
+  const roster = useRosterRef();
+
+  const mark = useCallback(() => {
+    const queue = queueOf(qc);
+    const key = `${accountId}:${fanId}`;
+    const waiting = queue.has(key);
+    queue.set(key, markLocal(qc, accountId, fanId));
+    if (waiting) return;
+    void waitAccountRow(qc, roster, accountId, rosterHasRow, MARK_MAX_AGE_MS).then((row) => {
+      const m = queue.get(key);
+      queue.delete(key);
+      if (!m) return;
+      if (!row) console.warn("[mark-as-read] no roster row in time; platform mark skipped", accountId);
+      else if (canAccount(row, "mark_read")) markPlatform(qc, m);
+    });
+  }, [qc, roster, accountId, fanId]);
 
   const openKey = useRef<string | null>(null);
   useEffect(() => {
@@ -51,14 +87,13 @@ export function useMarkChatRead({ accountId, fanId, markRead }: {
     if (openKey.current === key) return;
     openKey.current = key;
     // Local marker fires even when OF thinks it read (not gated on hasUnread); the OF marker fires on every open, a warm page can be stale.
-    markChatRead(qc, accountId, fanId);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [accountId, fanId]);
+    mark();
+  }, [markRead, accountId, fanId, mark]);
 
   const markedRef = useRef(markRead === "onOpen");
   return useCallback((status: SendStatus) => {
     if (status !== "sent" || markedRef.current) return;
     markedRef.current = true;
-    markChatRead(qc, accountId, fanId);
-  }, [qc, accountId, fanId]);
+    mark();
+  }, [mark]);
 }

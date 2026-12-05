@@ -448,12 +448,16 @@ def case_w2h_helpers():
     assert S(10, now - _td(days=3), 20, now) is True
     assert S(10, now - _td(days=3), 13, now) is False
     assert S(10, now, 20, now) is False
-    assert gen_info._tier_knobs(0, 500, None, now) == gen_info._CADENCE_PAYING
-    assert gen_info._tier_knobs(50000, 0, None, now) == gen_info._CADENCE_PAYING
-    assert gen_info._tier_knobs(0, 0, now - _td(days=3), now) == gen_info._CADENCE_MIDDLE
-    assert gen_info._tier_knobs(100, 0, None, now) == gen_info._CADENCE_MIDDLE
-    assert gen_info._tier_knobs(0, 0, now - _td(days=30), now) == gen_info._CADENCE_COLD
-    assert gen_info._tier_knobs(0, 0, None, now) == gen_info._CADENCE_COLD
+    assert gen_info._tier_knobs(0, 500, None, now, "USD") == gen_info._CADENCE_PAYING
+    assert gen_info._tier_knobs(50000, 0, None, now, "USD") == gen_info._CADENCE_PAYING
+    assert gen_info._tier_knobs(0, 0, now - _td(days=3), now, "USD") == gen_info._CADENCE_MIDDLE
+    assert gen_info._tier_knobs(100, 0, None, now, "USD") == gen_info._CADENCE_MIDDLE
+    assert gen_info._tier_knobs(0, 0, now - _td(days=30), now, "USD") == gen_info._CADENCE_COLD
+    assert gen_info._tier_knobs(0, 0, None, now, "USD") == gen_info._CADENCE_COLD
+    assert gen_info._tier_knobs(60000, 0, None, now, "EUR") == gen_info._CADENCE_MIDDLE
+    assert gen_info._tier_knobs(60000, 0, None, now, None) == gen_info._CADENCE_MIDDLE
+    assert gen_info._tier_knobs(60000, 0, None, now, "USD") == gen_info._CADENCE_PAYING
+    assert gen_info._tier_knobs(0, 0, None, now, "EUR") == gen_info._CADENCE_COLD
     pay_fresh, pay_cap = gen_info._CADENCE_PAYING
     assert S(10, now, 65, now, fresh_after=pay_fresh, volume_cap=pay_cap) is True
     assert S(10, now, 64, now, fresh_after=pay_fresh, volume_cap=pay_cap) is False

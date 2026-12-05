@@ -40,6 +40,15 @@ describe("revenueView", () => {
     expect(v.arms).toEqual([{ arm: "all", label: "Enrolled Fans", fans: 3, complete: 2, inWindow: 1, perFan: "$12.34" }]);
   });
 
+  it("a EUR Creator reads in EUR; a mixed ledger reads —", () => {
+    const eur = revenueView(api({ currency: "EUR", routes: [{ route: "sell_now", offers: 2, bought: 1, cents: 2001 }] }));
+    if (!eur.live) throw new Error("expected live");
+    expect([eur.arms[0].perFan, eur.routes[0].money]).toEqual(["€12.34", "€20.01"]);
+    const mixed = revenueView(api({ currency: null }));
+    if (!mixed.live) throw new Error("expected live");
+    expect(mixed.arms[0].perFan).toBe("—");
+  });
+
   it("routes: 0 offers hidden, rate and cents → $", () => {
     const v = revenueView(api({ routes: [
       { route: "sell_now", offers: 4, bought: 1, cents: 1234 },

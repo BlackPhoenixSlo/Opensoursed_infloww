@@ -7,11 +7,14 @@ import logging
 import time
 from collections.abc import Iterable, Iterator, Sequence
 from contextlib import contextmanager
+from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from typing import Any
 from zoneinfo import ZoneInfo
 
-from sqlalchemy import text
+from sqlalchemy import case, literal, null, text
+
+import platforms
 
 log = logging.getLogger("of-relay.tx_rollup")
 
@@ -297,19 +300,92 @@ def _floor_hour(dt: datetime) -> datetime:
     return dt.replace(minute=0, second=0, microsecond=0)
 
 
-async def window_sums(s, dims: Sequence[str], *, account_ids: list[str] | None, start: datetime | None,
-                      end: datetime | None, where: dict[str, Sequence[Any]] | None = None,
-                      bucket: str | None = None) -> list[Any]:
+USD = "USD"
+SPLIT = "*"
+
+
+# Rollup rows carry no currency, so a bucket takes its Creator's; mixed (None) or unledgered accounts drop out of every sum.
+@dataclass(frozen=True)
+class Ledger:
+    codes: dict[str, str | None]
+    usd: frozenset[str] = frozenset()
+
+    def of(self, aid: str) -> str | None:
+        return self.codes[aid] if aid in self.codes else USD if aid in self.usd else None
+
+    def expr(self, binds: Binds, col: str = "account_id") -> str:
+        whens = " ".join(f"WHEN {col} = {binds.bind(a)} THEN {binds.bind(c) if c else 'NULL'}" for a, c in self.codes.items())
+        return f"CASE {whens} WHEN {binds.in_(col, sorted(self.usd))} THEN '{USD}' ELSE NULL END"
+
+    def column(self, col: Any) -> Any:
+        return case(*[(col == a, literal(c) if c else null()) for a, c in self.codes.items()],
+                    (col.in_(sorted(self.usd)), literal(USD)), else_=null())
+
+    def scope(self, account_ids: Sequence[str] | None) -> str:
+        one = account_ids is not None and len(set(account_ids)) == 1
+        return (self.of(account_ids[0]) if one else None) or USD
+
+
+async def ledger(s, account_ids: Iterable[str] | None) -> Ledger:
+    if account_ids is None:
+        account_ids = (await s.execute(text("SELECT id FROM accounts"))).scalars().all()
+    ids = sorted(a for a in set(account_ids) if not platforms.usd_ledger(a))
+    usd = {a for a in set(account_ids) if platforms.usd_ledger(a)}
+    if not ids:
+        return Ledger({}, frozenset(usd))
     params = Binds()
+    rows = (await s.execute(text(
+        f"SELECT account_id, MIN(currency), COUNT(DISTINCT currency) FROM transactions"
+        f" WHERE {params.in_('account_id', ids)} GROUP BY account_id"), params)).all()
+    codes: dict[str, str | None] = {}
+    for aid, code, n in rows:
+        if n > 1:
+            log.warning("account %s banks %d currencies; left out of every money sum", aid, n)
+            codes[aid] = None
+        elif code != USD:
+            codes[aid] = code
+        else:
+            usd.add(aid)
+    return Ledger(codes, frozenset(usd))
+
+
+def add(by: dict[str | None, int], currency: str | None, cents: int) -> None:
+    by[currency] = by.get(currency, 0) + cents
+
+
+def subtotals(by: dict[str | None, int]) -> list[dict[str, Any]]:
+    return [{"currency": c, "cents": int(by.get(c, 0))}
+            for c in sorted({USD, *(c for c, v in by.items() if v and c)}, key=lambda c: (c != USD, c))]
+
+
+def merge(*row_lists: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    by: dict[str | None, int] = {}
+    for rows in row_lists:
+        for sub in rows:
+            add(by, sub["currency"], sub["cents"])
+    return subtotals(by)
+
+
+async def window_sums(s, dims: Sequence[str], *, account_ids: list[str] | None, start: datetime | None,
+                      end: datetime | None, ledger: Ledger, currency: str,
+                      where: dict[str, Sequence[Any]] | None = None, bucket: str | None = None) -> list[Any]:
+    params = Binds()
+    cur = ledger.expr(params)
+    dim_sql = {**_DIMS, "currency": (cur, cur)}
+    where = dict(where or {})
+    if currency == SPLIT:
+        dims = tuple(dict.fromkeys((*dims, "currency")))
+    else:
+        where["currency"] = [currency]
     scope: list[list[str]] = [[], []]
     for side in (0, 1):
         if account_ids is not None:
             scope[side].append(params.in_("account_id", account_ids))
-        scope[side] += [params.in_(_DIMS[d][side], values) for d, values in (where or {}).items()]
+        scope[side] += [params.in_(dim_sql[d][side], values) for d, values in where.items()]
 
     def _select(table: str, extra: list[str]) -> str:
         side = int(table == "transactions")
-        cols = [f"{_DIMS[d][side]} AS {d}" for d in dims]
+        cols = [f"{dim_sql[d][side]} AS {d}" for d in dims]
         if bucket == "hour":
             cols.append("hour AS bucket" if side == 0 else "strftime('%Y-%m-%d %H:00:00', occurred_at) AS bucket")
         elif bucket == "minute":

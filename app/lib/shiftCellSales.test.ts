@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 
 import { clearIdentityMemory } from "@/contexts/UserContext";
+import type { Subtotal } from "@/lib/format";
 
 import { addRecordSales, addTimesheetSales, cellShiftSales, type ShiftSalesShare } from "./shiftCellSales";
 
@@ -21,6 +22,22 @@ describe("addRecordSales", () => {
     const out = addRecordSales(recs, shares);
     expect(out.map((r) => r.sales_cents)).toEqual(cents);
     expect(out.map((r) => r.sales)).toEqual(sales);
+  });
+});
+
+describe("Cell shares in another currency", () => {
+  const eur = (s: ShiftSalesShare, currency: string | null = "EUR"): ShiftSalesShare => ({ ...s, currency });
+  it("a mixed USD+EUR shift keeps USD cents and subtotals EUR", () => {
+    const recs = [{ clock_event_id: 1, sales: 1, sales_cents: 500, subtotals: [{ currency: "USD", cents: 500 }] }];
+    const [r] = addRecordSales(recs, [share(1, 7, "a", 300), eur(share(1, 7, "p", 900, 2))]);
+    expect([r.sales_cents, r.sales]).toEqual([800, 4]);
+    expect(r.subtotals).toEqual([{ currency: "USD", cents: 800 }, { currency: "EUR", cents: 900 }]);
+  });
+  it("timesheet earnings stay USD; a mixed-currency Creator (null) adds no money", () => {
+    const rows: { key: string; recorded_earnings_cents: number; subtotals?: Subtotal[] }[] = [{ key: "7", recorded_earnings_cents: 100 }];
+    const [r] = addTimesheetSales(rows, [eur(share(1, 7, "p", 900)), eur(share(1, 7, "m", 50), null), share(1, 7, "a", 25)], "employee");
+    expect(r.recorded_earnings_cents).toBe(125);
+    expect(r.subtotals).toEqual([{ currency: "USD", cents: 25 }, { currency: "EUR", cents: 900 }]);
   });
 });
 

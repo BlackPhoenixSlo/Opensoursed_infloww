@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import { notFound, redirect } from "next/navigation";
 
 import { FanslyManagerPage } from "@/components/fansly-manager/FanslyManagerPage";
+import { FanslyMirrorChrome } from "@/components/fansly-manager/FanslyMirrorChrome";
 import { FanslyMirrorFrame } from "@/components/fansly-manager/FanslyMirrorFrame";
 import { fanslyRouteOf } from "@/lib/fansly-mirror-route";
 
@@ -23,5 +24,9 @@ export default async function Page({ params, searchParams }: Props) {
   if (!route) notFound();
   if (route.kind === "redirect") redirect(route.to);
   if (route.kind === "built") return <FanslyManagerPage link={{ href: route.href, label: route.label, flag: "fansly_manager" }} />;
-  return <FanslyMirrorFrame src={route.src} title={route.title} />;
+  return (
+    <FanslyMirrorChrome label={route.label}>
+      <FanslyMirrorFrame src={route.src} title={route.title} />
+    </FanslyMirrorChrome>
+  );
 }

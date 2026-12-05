@@ -18,6 +18,7 @@ vi.mock("@/contexts/ChatterContext", async (orig) => ({
 
 import { renderWithProviders } from "@/test-utils";
 import { APPLIED_SETTINGS_KEY, type AppliedSettings } from "@/lib/appliedSettings";
+import { NO_FLAGS } from "@/lib/featureFlags";
 import { readTranslateMode } from "@/hooks/useTranslateMode";
 import { fanLanguageKey } from "@/lib/fanLanguage";
 import { MessageList } from "@/components/chat/MessageList";
@@ -34,7 +35,7 @@ const applied = (): AppliedSettings => ({
   preferences: { tz: null, report_tz: null, week_start: "monday" },
   messaging: { ai_translation: aiTranslation },
   permissions: { enforced: false, pages: null, scope: "all" },
-  flags: { fansly_manager: false, leak_tracker: false },
+  flags: NO_FLAGS,
 });
 let heldApplied: Promise<AppliedSettings> | null = null;
 

@@ -41,8 +41,8 @@ export function fanNameOf(c: OFChatItem, profile: OFUserMini | undefined): strin
 }
 
 export const FanRow = memo(function FanRow({
-  chat: c, accountId, profile, totalSpendCents, subscriptionStatus, expiredAt, lastPurchase, lastPpvPurchase,
-  subscribedAt,
+  chat: c, accountId, profile, totalSpendCents, spendCurrency, subscriptionStatus, expiredAt, lastPurchase,
+  lastPpvPurchase, subscribedAt,
   selected: isSelected, oweDot, account, now,
   onSelect, schedulePrefetch, cancelPrefetch, prefetchNow, selectedRowRef, picked, onTogglePick, stale,
 }: {
@@ -50,6 +50,7 @@ export const FanRow = memo(function FanRow({
   accountId: string;
   profile: (OFUserMini & Seen) | undefined;
   totalSpendCents: number | null;
+  spendCurrency: string | null;
   subscriptionStatus: FanSpend["subscription_status"];
   expiredAt: FanSpend["expired_at"];
   lastPurchase: string | null;
@@ -80,7 +81,7 @@ export const FanRow = memo(function FanRow({
     now,
   );
   const expired = badges.includes("❌");
-  const pill = totalSpendCents === null ? null : fmtSpend(totalSpendCents);
+  const pill = totalSpendCents === null || spendCurrency === null ? null : fmtSpend(totalSpendCents, spendCurrency);
   const verified = !!(c.withUser.isVerified || profile?.isVerified);
   const draft = useChatDraftText(accountId, c.withUser.id);
   const typing = useFanTyping(accountId, c.withUser.id);
@@ -94,7 +95,7 @@ export const FanRow = memo(function FanRow({
         aria-current={isSelected ? "true" : undefined}
         aria-pressed={onTogglePick ? !!picked : undefined}
         ref={isSelected ? selectedRowRef : undefined}
-        title={rowTooltip(totalSpendCents, lastPurchase, subscriptionStatus, expiredAt, now)}
+        title={rowTooltip(totalSpendCents ? pill : null, lastPurchase, subscriptionStatus, expiredAt, now)}
         onClick={() => {
           if (onTogglePick) {
             onTogglePick(c);
@@ -291,7 +292,7 @@ function GlyphBadge({ glyph }: { glyph: Extract<RowBadge, "🔥" | "❄️"> }) 
 }
 
 function rowTooltip(
-  totalSpendCents: number | null,
+  pill: string | null,
   lastPurchase: string | null,
   subscriptionStatus: FanSpend["subscription_status"],
   expiredAt: FanSpend["expired_at"],
@@ -299,7 +300,7 @@ function rowTooltip(
 ): string | undefined {
   const status = interpretSubStatus(subscriptionStatus, expiredAt, now);
   const parts: string[] = [];
-  if (totalSpendCents !== null && totalSpendCents > 0) parts.push(fmtSpend(totalSpendCents));
+  if (pill) parts.push(pill);
   if (lastPurchase) parts.push(`last buy ${fmtRelTime(lastPurchase)}`);
   if (status.short !== "—") {
     parts.push(

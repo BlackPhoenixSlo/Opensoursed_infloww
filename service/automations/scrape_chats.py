@@ -305,31 +305,32 @@ async def _upsert_chat_and_history(
     deferred: bool = False,
     new_unread: bool = False,
     gap: tuple[int, int] | None = None,
+    head: bool = False,
 ) -> bool | None:
     if newest_id and newest_id != snapshot[0]:
-        chat_stmt = (
-            sqlite_insert(Chat)
-            .values(
-                account_id=str(account_id),
-                fan_id=int(fan_id),
-                last_message_id=newest_id,
-                last_message_at=newest_at,
-                last_message_preview=newest_text,
-                **({"unread_count": 1} if new_unread else {}),
-            )
-            .on_conflict_do_update(
+        insert = sqlite_insert(Chat).values(
+            account_id=str(account_id),
+            fan_id=int(fan_id),
+            last_message_id=newest_id,
+            last_message_at=newest_at,
+            last_message_preview=newest_text,
+            **({"unread_count": 1} if new_unread else {}),
+        )
+        if head and newest_at is None:
+            chat_stmt = insert.on_conflict_do_nothing(index_elements=["account_id", "fan_id"])
+        else:
+            chat_stmt = insert.on_conflict_do_update(
                 index_elements=["account_id", "fan_id"],
                 set_={
                     "last_message_id": newest_id,
                     "last_message_at": newest_at,
                     "last_message_preview": newest_text,
                 },
-                where=(
+                where=((Chat.last_message_at.is_(None)) | (Chat.last_message_at <= newest_at)) if head else (
                     (Chat.last_message_id.is_(None))
                     | (Chat.last_message_id < newest_id)
                 ),
             )
-        )
         await s.execute(chat_stmt)
 
     now = datetime.utcnow()
@@ -519,9 +520,14 @@ async def _scrape_one_chat(
     mode: Literal["sweep", "peek", "pull"] = "sweep",
     after_click_at: datetime | None = None,
     deadline: float | None = None,
+    last_message: dict | None = None,
 ) -> ScrapeChunk:
     fan_id = int(chat_id)
-    unread_gate = mode == "sweep" and platforms.Lack.HISTORY_UNREAD_GATE not in platforms.for_account(account_id).lacks
+    lacks = platforms.for_account(account_id).lacks
+    no_thread = platforms.Lack.THREAD_PEEK in lacks
+    unread_gate = mode == "sweep" and platforms.Lack.HISTORY_UNREAD_GATE not in lacks and not no_thread
+    may_defer = may_defer and not no_thread
+    head = [last_message] if no_thread and (last_message or {}).get("id") is not None else []
 
     async with get_session() as s:
         hist = await s.get(ScrapeHistory, (account_id, fan_id))
@@ -554,12 +560,16 @@ async def _scrape_one_chat(
             defer_if = lambda rows: _silent_mass_page(rows, own_user_id)  # noqa: E731
     if plan == "page1":
         defer_if = lambda rows: True  # noqa: E731
-    walk = await _fetch_recent_end(
-        client, chat_id,
-        last_seen_id=last_seen_id, page_size=page_size,
-        cap=recent_cap, max_pages=max_pages, defer_if=defer_if,
-        stop_on_429=mode == "pull", deadline=deadline,
-    )
+    if no_thread:
+        walk = _RecentEnd(head, deferred=False, reached=True, rate_limited=False)
+        gap = None
+    else:
+        walk = await _fetch_recent_end(
+            client, chat_id,
+            last_seen_id=last_seen_id, page_size=page_size,
+            cap=recent_cap, max_pages=max_pages, defer_if=defer_if,
+            stop_on_429=mode == "pull", deadline=deadline,
+        )
     collected, deferred = walk.rows, walk.deferred
     rate_limited = walk.rate_limited
 
@@ -623,7 +633,7 @@ async def _scrape_one_chat(
         return _scrape_chunk_result(0, 0, rate_limited, saved_gap_left)
 
     ids = [int(m["id"]) for m in collected if m.get("id") is not None]
-    newest_id = last_seen_id or 0
+    newest_id = 0 if no_thread else last_seen_id or 0
     newest_at: datetime | None = None
     newest_text: str | None = None
     last_in_at: datetime | None = None
@@ -662,14 +672,15 @@ async def _scrape_one_chat(
             is_muted=is_muted,
         )
         for m in collected:
-            await _upsert_message(s, account_id, fan_id, own_user_id, m)
+            if not (no_thread and int(m["id"]) in existing):
+                await _upsert_message(s, account_id, fan_id, own_user_id, m)
         from attribution import adopt_thread_placeholders
         await adopt_thread_placeholders(s, account_id=str(account_id),
                                         fan_id=int(fan_id))
         saved_gap_left = await _upsert_chat_and_history(
             s, account_id, fan_id,
             snapshot=snapshot, newest_id=newest_id, newest_text=newest_text, newest_at=newest_at,
-            deferred=deferred, gap=gap,
+            deferred=deferred, gap=gap, head=no_thread,
             new_unread=new_unread_marker(deferred=deferred, unread_gate=unread_gate,
                                          local_unread=n_now, of_unread=of_unread),
         )
@@ -678,6 +689,14 @@ async def _scrape_one_chat(
 
 
 DEFERRED_HISTORY_CALLER = "auto:scrape_chats:deferred_history"
+
+
+class _Target(NamedTuple):
+    chat_id: int
+    with_user: dict | None
+    is_muted: bool | None
+    of_unread: bool | None
+    last_message: dict | None
 
 
 @register("scrape_chats")
@@ -699,9 +718,9 @@ async def _automation_scrape_chats(
     after_click_at = _parse_iso(payload.get("after_click_at")) if explicit else None
     if "after_click_at" in payload and after_click_at is None:
         raise ValueError("after_click_at requires an explicit scrape and an ISO timestamp")
-    targets: list[tuple[int, dict | None, bool | None, bool | None]] = []
+    targets: list[_Target] = []
     if explicit:
-        targets = [(int(c), None, None, None) for c in explicit]
+        targets = [_Target(int(c), None, None, None, None) for c in explicit]
     else:
         # OF /chats returns ~10 per page regardless of limit: paginate by offset until limit or hasMore is false.
         limit = int(payload.get("limit") or _SCRAPE_CHAT_LIMIT)
@@ -726,9 +745,10 @@ async def _automation_scrape_chats(
                     continue
                 seen_chat_ids.add(int(cid))
                 # isMutedNotifications is on the top-level chat object, not withUser.
-                targets.append((int(cid), wu, bool(ch.get("isMutedNotifications")),
-                                bool(ch.get("hasUnread"))
-                                or int(ch.get("unreadMessagesCount") or 0) > 0))
+                targets.append(_Target(int(cid), wu, bool(ch.get("isMutedNotifications")),
+                                       bool(ch.get("hasUnread"))
+                                       or int(ch.get("unreadMessagesCount") or 0) > 0,
+                                       ch.get("lastMessage")))
             offset += len(rows)
             if page.get("hasMore") is False:
                 break
@@ -752,21 +772,22 @@ async def _automation_scrape_chats(
         async with get_session() as s:
             last = dict((await s.execute(select(ScrapeHistory.fan_id, ScrapeHistory.last_scrape_at).where(
                 ScrapeHistory.account_id == account_id,
-                ScrapeHistory.fan_id.in_([c for c, *_ in targets]),
+                ScrapeHistory.fan_id.in_([t.chat_id for t in targets]),
             ))).all())
-        for c, *_ in targets:
-            tried = _attempted_at.get((account_id, c))
-            if tried is not None and (last.get(c) is None or tried > last[c]):
-                last[c] = tried
-        targets.sort(key=lambda t: (t[0] in last, last.get(t[0]) or datetime.min))
+        for t in targets:
+            tried = _attempted_at.get((account_id, t.chat_id))
+            if tried is not None and (last.get(t.chat_id) is None or tried > last[t.chat_id]):
+                last[t.chat_id] = tried
+        targets.sort(key=lambda t: (t.chat_id in last, last.get(t.chat_id) or datetime.min))
     if explicit and targets:
         async with get_session() as s:
             deferred_ids = set((await s.execute(select(ScrapeHistory.fan_id).where(
                 ScrapeHistory.account_id == account_id,
-                ScrapeHistory.fan_id.in_([c for c, *_ in targets]),
+                ScrapeHistory.fan_id.in_([t.chat_id for t in targets]),
                 ScrapeHistory.history_deferred_at.is_not(None),
             ))).scalars().all())
-    for n, (chat_id, with_user, is_muted, of_unread) in enumerate(targets):
+    for n, target in enumerate(targets):
+        chat_id = target.chat_id
         if budget_s > 0 and n and _clock() - started >= budget_s:
             chats_left = len(targets) - n
             log.info("scrape_sweep_budget account=%s stopped after %ds: %d of %d chats left",
@@ -776,11 +797,11 @@ async def _automation_scrape_chats(
             with (of_call_counter.caller(DEFERRED_HISTORY_CALLER) if chat_id in deferred_ids
                   else contextlib.nullcontext()):
                 chunk = await _scrape_one_chat(
-                    account_id, own_user_id, client, chat_id, with_user,
+                    account_id, own_user_id, client, chat_id, target.with_user,
                     page_size=page_size, max_pages=max_pages,
                     recent_cap=recent_cap, oldest_cap=oldest_cap,
-                    is_muted=is_muted, may_defer=may_defer, of_unread=of_unread,
-                    mode=mode, after_click_at=after_click_at,
+                    is_muted=target.is_muted, may_defer=may_defer, of_unread=target.of_unread,
+                    mode=mode, after_click_at=after_click_at, last_message=target.last_message,
                 )
             ins, seen = chunk[:2]
             messages_inserted += ins

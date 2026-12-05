@@ -71,6 +71,7 @@ _polled: dict[str, int] = {}
 _queued: set[str] = set()
 _seeded: set[str] = set()
 _arrivals: dict[str, dict[int, dict[str, int]]] = {}
+_observed_flips: dict[str, dict[int, dict[str, int]]] = {}
 _latest_message_at: dict[tuple[str, int], int] = {}
 _task: asyncio.Task | None = None
 
@@ -390,25 +391,34 @@ def _amber_refresh(aid: str) -> None:
     accounts_admin_api.amber_refresh(aid)
 
 
-def note_arrival(account_id: str, fan_id: int, kind: str, at: int, *, message_at: int | None = None) -> None:
+def note_arrival(account_id: str, fan_id: int, kind: str, at: int, *,
+                 message_at: int | None = None, observed_flip: bool = False) -> None:
     aid, fan = str(account_id), int(fan_id)
     window = {f for row in unread_total._window_rows(aid) or () if (f := window_fan_id(row)) is not None}
     with _lock:
         if message_at is not None:
             previous = _latest_message_at.get((aid, fan), message_at)
             _latest_message_at[(aid, fan)] = max(message_at, previous)
-        held = _arrivals.setdefault(aid, {})
+        journal = _observed_flips if observed_flip else _arrivals
+        held = journal.setdefault(aid, {})
         kinds = held.pop(fan, {})
         held[fan] = {**kinds, kind: max(at, kinds.get(kind, at))}
         others = [f for f in held if f not in window]
         for f in others[:max(0, len(others) - ARRIVALS_OUTSIDE_WINDOW)]:
             del held[f]
-            _latest_message_at.pop((aid, f), None)
+            if not observed_flip:
+                _latest_message_at.pop((aid, f), None)
 
 
 def arrivals(account_id: str) -> dict[int, dict[str, int]]:
+    aid = str(account_id)
     with _lock:
-        return {f: dict(k) for f, k in _arrivals.get(str(account_id), {}).items()}
+        combined = {fan: dict(kinds) for fan, kinds in _arrivals.get(aid, {}).items()}
+        for fan, flips in _observed_flips.get(aid, {}).items():
+            kinds = combined.setdefault(fan, {})
+            for kind, at in flips.items():
+                kinds[kind] = max(at, kinds.get(kind, at))
+        return combined
 
 
 async def tick() -> None:
@@ -636,8 +646,10 @@ async def _read(account_id: str, kind: str) -> int | None:
             unread_total.observe_poll(aid, sum(1 for row in got.rows if utd.of_counts(row)), asked_at)
         if flips or mutes:
             patch_window_read_and_mute(aid, dict(flips), mutes)
+        held_fans = {window_fan_id(row) for row in window or ()}
         for fan, unread in flips:
-            note_arrival(aid, fan, utd.UNREAD if unread else utd.READ, asked_at)
+            if fan in held_fans:
+                note_arrival(aid, fan, read_flip.arrival_kind(unread), asked_at, observed_flip=True)
             read_flip.publish(aid, fan, unread, asked_at)
         _amber_refresh(aid)
     except Exception:  # noqa: BLE001 — the read landed; a missed diff waits for the next frame

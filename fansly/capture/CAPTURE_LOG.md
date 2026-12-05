@@ -755,3 +755,42 @@ Self-test on :9231: 5/5 passed (an orphaned `record.py` attachment had to be sto
   search icon navigates to the Explore discovery feed, not a popup.
 - Manifest: complete, 70 entries, 22 optional skips, 26 assets, 0 missing, 0 uncovered links.
 - Theme left light after stop (second toggle click took); client-side only.
+
+## 2026-12-02 — privacy.com.br sign-in + fill (creator :9265, no gate session)
+
+- Sign-in: coordinator, both rigs (creator :9265, fan :9266), recorder on (login flow captured).
+- Identity compare (Manager, ticket 09): signed-in handle vs `identities.json` creator username → match
+  (header avatar, chat settings profile, float menu); zero network, no value logged. `9265.lock` held
+  for the compare and removed after.
+- Fill (coordinator seed): posts, 1 vault album + 1 upload, 2 fan chats (1 at zero unread, 1 unread),
+  1 mass message, paid sub + tip + PPV. Deferred: welcome message (write not capturable from the rig;
+  UI read-only). Creator verification still pending (`creator_verified` false) → pass B and the sitting
+  wait; floor "one fan chat at zero unread" holds.
+
+## 2026-12-03 — privacy.com.br full sitting (creator :9265, gate + watchdog, ticket 15)
+
+- Sessions A, A2, B1–B13 under `9265.lock`; every saving session audited PASS with 0 writes, 0 WAF. Halts
+  (B4 POST /profiletracking/profile-tracking-data) became read-only ON_OPEN fakes; halted sessions' saves
+  were redone.
+- Manifest: complete, audit passed; 72 entries (all required rows), 64 optional rows skipped with
+  reason + tried opener, 0 uncovered links, 31 assets, identities creator + fan (fan from the creator's
+  `/chat/rooms` via `--fan-account-id`; :9266 untouched).
+- Plan URL moves from observation: search → /search, post composer rows → /publisher, chat schedule →
+  /calendar, withdrawals → /myprivacy Statement.
+- Thread rows skipped as synthetic (ticket 17); no socket opened.
+
+## 2026-12-03/04 — privacy.com.br settled recapture (creator :9265, ticket 25)
+
+- Settle rule on every save (no skeleton nodes, text stable over 1 s, 20 s cap); refusals go to `unsettled.jsonl`.
+- Site shipped two bundles mid-run (20261203200558, then 20261204000203); every entry re-saved on the last:
+  70 entries, one bundle, 66 optional rows skipped, 0 invalid skips, 34 assets. Saving sessions audited PASS,
+  0 writes; two sessions failed audit (one chat visit, under the two-observation rule) and their saves were redone.
+- Gate-limited: chat rooms arrive over the stubbed WebSocket, so `chat` and its States hold skeletons
+  (saved `--no-settle`, flagged). Skipped as optional: `agendado/state-post-menu` (no scheduled post),
+  `myprivacy/state-accesses` (tab stays inactive under the gate); old files moved out of the capture.
+- Composer moved into `.publisher-screen` (post-create settles on it, back via `.page-header__back-button`);
+  notificacao needs the onboarding tour skipped first.
+- 2026-12-04: snapshot now saves a shadow root's `adoptedStyleSheets` as `<style>`; `settings/my-profile`
+  re-saved on bundle 20261204000203 (audit PASS, 0 writes). Its profile styles arrive by `@import` of
+  `privacy.components.css` (already in assets), not adopted sheets. Rig sign-in had expired: re-signed via the
+  creator login, nothing else touched.

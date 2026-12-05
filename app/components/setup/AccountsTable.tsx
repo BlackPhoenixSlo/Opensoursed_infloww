@@ -442,7 +442,7 @@ function ConnectivityCell({ account, conn }: { account: AccountMeta; conn: RowCo
       </span>
       {conn.dead && (
         <>
-          <Badge color="err" title={describeDeadSession(account.session_dead_reason)}>
+          <Badge color="err" title={describeDeadSession(account.session_dead_reason, PLATFORM_NAME[accountPlatform(account)])}>
             automations paused
           </Badge>
           <span className="text-[11px] text-fg-dim whitespace-nowrap">

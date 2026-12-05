@@ -53,10 +53,11 @@ def _double_first_vowel(m: "re.Match") -> str:
     return word[0] + word[0].lower() + word[1:] if word else word
 
 
-def apply_word_restriction(text: str) -> str:
+def apply_word_restriction(text: str, *, restrict: bool = True) -> str:
     if not text:
         return text
-    return _RESTRICTED_RE.sub(_double_first_vowel, strip_inverted_punct(text))
+    text = strip_inverted_punct(text)
+    return _RESTRICTED_RE.sub(_double_first_vowel, text) if restrict else text
 
 
 
@@ -64,7 +65,12 @@ _OFF_PHONE_RE = re.compile(r"(?:\+?\d[\s().\-]?){7,}\d")
 _OFF_EMAIL_RE = re.compile(r"\b[\w.+\-]+@[\w\-]+\.[a-z]{2,}\b", re.IGNORECASE)
 _OFF_CHANNEL_RE = re.compile(
     r"\b(snap\s?chat|telegram|whats\s?app|kik|wickr|signal|discord|"
-    r"insta(\s?gram)?|tiktok|cash\s?app|venmo|pay\s?pal|zelle|gmail|e-?mail)\b",
+    r"insta(\s?gram)?|tiktok|cash\s?app|venmo|pay\s?pal|zelle|gmail|e-?mail|"
+    r"zap\s?zap|wpp|picpay|nubank|mercado\s?pago|chave\s+pix|"
+    r"(?:meu|seu|teu|por|fa[zç]o?|fazer|manda|mande)\s+(?:um\s+)?pix|"
+    r"(?:paga|pagar|pago|passo|passa|manda|mande|faz|fazer)\s+(?:o|no|via|pelo)\s+pix|pelo\s+(?:zap|pix)|pra\s+zap|"
+    r"(?:chama|chamo|chamar|fala|falo|falar|conversa|conversar|vamos|vamo|bora|vem|vai)\s+(?:no|pro|pra)\s+zap|"
+    r"(?:no|pelo|meu|seu|teu)\s+whats)\b",
     re.IGNORECASE,
 )
 _OFF_CONTACT_RE = re.compile(
@@ -73,7 +79,11 @@ _OFF_CONTACT_RE = re.compile(
     r"(text|call|message|msg|dm|hit|add|reach|find|ping)\s+me\s+(on|at|up\s+on|via|through)|"
     r"(give|send|drop|share|swap|exchange)\s+(me\s+)?(?:(?:ur|your|my)\s+)?(number|digits|contact|snap|insta|socials?)|"
     r"what'?s?\s+(ur|your)\s+(number|snap|insta|@)|"
-    r"add\s+me\s+on"
+    r"add\s+me\s+on|"
+    r"(?:me\s+)?(?:chama|add|adiciona|liga|manda\s+msg|segue)\s+(?:no|na|pelo|pela)\s+(?:zap|whats|wpp|insta|telegram|tele|face|celular|cel|n[uú]mero)|"
+    r"(?:meu|seu|teu)\s+(?:n[uú]mero|celular|cel|telefone|contato|zap|insta|arroba)|"
+    r"(?:me\s+)?(?:passa|manda|d[aá]|mande|passe)\s+(?:o\s+)?(?:seu|teu|meu)\s+(?:n[uú]mero|zap|whats|contato|insta|cel|celular|telefone)|"
+    r"qual\s+(?:[eé]\s+)?(?:o\s+)?(?:seu|teu)\s+(?:n[uú]mero|zap|insta|whats|celular|cel)"
     r")\b",
     re.IGNORECASE,
 )
@@ -83,7 +93,13 @@ _OFF_MEETUP_RE = re.compile(
     r"in\s+person|irl|see\s+(you|u)\s+(there|then|soon|tonight|tomorrow)|"
     r"come\s+(see|over|visit)\s+me|come\s+(to|to\s+my)|"
     r"grab\s+(a\s+)?(drink|coffee|dinner|bite)\s+(with|together|sometime)|"
-    r"link\s+up\s+(irl|in\s+person)|hook\s?up\s+in\s+person"
+    r"link\s+up\s+(irl|in\s+person)|hook\s?up\s+in\s+person|"
+    r"te\s+encontr(?:ar|o|a)|me\s+encontr(?:ar|a)|nos\s+encontr(?:ar|amos)|encontr(?:ar|o)\s+(?:com\s+)?voc[eê]|"
+    r"encontr(?:ar|o)\s+pessoalmente|a\s+gente\s+se\s+(?:v[eê]|encontra)|"
+    r"(?:te\s+ver|me\s+ver|nos\s+ver|ver\s+voc[eê])\s+pessoalmente|ao\s+vivo\s+e\s+a\s+cores|"
+    r"vem\s+(?:me\s+ver|aqui\s+em\s+casa|pra\s+(?:c[aá]|minha\s+casa))|"
+    r"(?:sair|tomar\s+(?:um|uma)\s+(?:caf[eé]|cerveja|cerva|drink|chopp?|vinho|a[cç]a[ií]))\s+(?:comigo|juntos?)|"
+    r"marcar\s+(?:um|uns)\s+(?:encontro|date|rol[eê])"
     r")\b",
     re.IGNORECASE,
 )
@@ -92,6 +108,10 @@ _OFF_RENDEZVOUS_RE = re.compile(
     r"mon(day)?|tue(s|sday)?|wed(nesday)?|thu(r|rs|rsday)?|fri(day)?|sat(urday)?|sun(day)?|"
     r"tomorrow|tonight|this\s+(week|weekend)|next\s+week|noon|"
     r"\d{1,2}\s?(am|pm)|morning|afternoon|evening"
+    r")\b"
+    r"|\bvou\s+(?:estar|t[aá])\s+(?:em|no|na|perto|por|pelo|pela)\b.{0,40}\b("
+    r"segunda|ter[cç]a|quarta|quinta|sexta|s[aá]bado|domingo|amanh[aã]|hoje\s+[aà]\s+noite|"
+    r"essa\s+semana|fim\s+de\s+semana|\d{1,2}\s?h"
     r")\b",
     re.IGNORECASE,
 )
@@ -105,19 +125,40 @@ _OFF_PATTERNS = (
     ("rendezvous", _OFF_RENDEZVOUS_RE),
 )
 
+_OFF_RIVAL_RE = re.compile(
+    r"\b(only\s?fans|of\.com|fansly|fanvue|fancentro|fansonly|loyal\s?fans|many\s?vids|justfor\.?fans)\b",
+    re.IGNORECASE,
+)
+
 _OFF_DEFLECTIONS = _voice.HER.off_deflections
 
 
-def scan_offplatform(text: str) -> list[str]:
+_PT_REFUSAL_RE = re.compile(
+    r"\bn(?:[aã]o|em)\s+(?:(?:te|lhe|vou|posso|consigo|uso|passo|dou|mando|tenho|falo|passar|dar|mandar|usar|ter|"
+    r"o|a|um|uma|meu|minha|no|na|pelo|pela)\s+){0,3}$",
+    re.IGNORECASE,
+)
+_REFUSABLE = frozenset({"channel", "contact", "rival"})
+
+
+def _trips(label: str, rx: re.Pattern, text: str) -> bool:
+    if label not in _REFUSABLE:
+        return bool(rx.search(text))
+    return any(not _PT_REFUSAL_RE.search(text[:m.start()]) for m in rx.finditer(text))
+
+
+def scan_offplatform(text: str, *, rivals: bool = False) -> list[str]:
     if not text:
         return []
-    return [label for label, rx in _OFF_PATTERNS if rx.search(text)]
+    patterns = (*_OFF_PATTERNS, ("rival", _OFF_RIVAL_RE)) if rivals else _OFF_PATTERNS
+    return [label for label, rx in patterns if _trips(label, rx, text)]
 
 
 # Scan before apply_word_restriction, which mangles "meet" and would hide it from these patterns; swap the whole message, never edit it out.
 def guard_offplatform(text: str, rng,
-                      v: "_voice.VoiceBlocks" = _voice.HER) -> tuple[str, list[str]]:
-    reasons = scan_offplatform(text)
+                      v: "_voice.VoiceBlocks" = _voice.HER, *,
+                      rivals: bool = False) -> tuple[str, list[str]]:
+    reasons = scan_offplatform(text, rivals=rivals)
     if not reasons:
         return text, reasons
     return rng.choice(v.off_deflections), reasons

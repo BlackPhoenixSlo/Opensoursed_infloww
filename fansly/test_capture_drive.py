@@ -1,10 +1,13 @@
 from __future__ import annotations
 
 import asyncio
+import base64
 import contextlib
+import hashlib
 import io
 import json
 import os
+import subprocess
 import sys
 import tempfile
 from dataclasses import replace
@@ -19,6 +22,7 @@ import drive  # noqa: E402
 import mirror  # noqa: E402
 import record  # noqa: E402
 import sites  # noqa: E402
+from test_capture_gate import GOOD_PLAN, USERNAME  # noqa: E402
 
 NOW = 1000.0
 PORT = 9241
@@ -101,6 +105,22 @@ def guard_table(fails):
             ok = got is None if want is None else got is not None and want in got
             check(ok, f"fanvue guard {name}: {got!r} vs {want!r}", fails)
     print("guard: under CAPTURE_SITE=fanvue every verb on :9261 needs the gate")
+    verbs = ("list", "nav", "shot", "links", "text", "probe", "eval", "click", "focus", "type", "insert",
+             "tclick", "key", "wait", "save", "assets", "skip", "submit")
+    with patch.object(drive.gate, "SITE", sites.PRIVACY):
+        for verb in verbs:
+            for name, port, kw, want in (
+                    ("other port, no session file", PORT, {"ports": False}, "no armed gate"),
+                    ("9265, no session file", 9265, {"ports": False, "port": 9265}, "no armed gate"),
+                    ("other port, not armed", PORT, {"armed": False}, "refused" if verb not in
+                     drive.SESSION_VERBS else "not armed")):
+                got, _ = drive.guard(port, verb, make_root(**kw), NOW)
+                check(got is not None and want in got, f"privacy guard {verb} {name}: {got!r} lacks {want!r}", fails)
+        for name, port, verb, kw in (("nav, armed and fresh", PORT, "nav", {}),
+                                     ("tclick, armed and fresh", 9265, "tclick", {"port": 9265})):
+            got, _ = drive.guard(port, verb, make_root(**kw), NOW)
+            check(got is None, f"privacy guard {name}: refused {got!r}", fails)
+    print("guard: under CAPTURE_SITE=privacy every drive command on any port needs an armed gate")
 
 
 def recorder_port_table(fails):
@@ -129,6 +149,12 @@ def nav_table(fails):
         ("inbox", "https://fansly.com/messages", None),
         ("inbox, trailing slash", "https://fansly.com/messages/", None),
         ("other page", "https://fansly.com/creator/stats/overview", None),
+        ("encoded dot-dot-slash after an unread thread", "https://fansly.com/messages/222/%2e%2e%2f%2e%2e",
+         "plain path"),
+        ("double-encoded dot-dot-slash after an unread thread",
+         "https://fansly.com/messages/222/%252e%252e%252f%252e%252e", "plain path"),
+        ("encoded backslash", "https://fansly.com/messages%5C222", "plain path"),
+        ("dot segment off the thread root", "https://fansly.com/x/../creator", "plain path"),
         ("http scheme", "http://fansly.com/messages/222", "https://fansly.com only"),
         ("www host", "https://www.fansly.com/messages/222", "https://fansly.com only"),
         ("explicit port", "https://fansly.com:443/home", "https://fansly.com only"),
@@ -189,6 +215,172 @@ def nav_table(fails):
     print("nav_refusal: MYM creator web origin only under CAPTURE_SITE=mym")
 
 
+def privacy_nav_table(fails):
+    obs = [{"ts": 1, "groups": {"111": 0, "222": 3}}]
+    rows = [
+        ("privacy page", "https://privacy.com.br/myprivacy", obs, None),
+        ("privacy inbox", "https://privacy.com.br/chat", obs, None),
+        ("privacy inbox, trailing slash", "https://privacy.com.br/chat/", obs, None),
+        ("privacy /chat/<id> at zero (nav redirects to /chat, measured; rule stays conservative)",
+         "https://privacy.com.br/chat/111", [{"ts": 1, "groups": {"111": 0}, "dropped": 0, "complete": True}], None),
+        ("privacy /chat/<id> unread (nav redirects to /chat, measured; rule stays conservative)",
+         "https://privacy.com.br/chat/222", obs, "zero unread"),
+        ("privacy chat thread unknown", "https://privacy.com.br/chat/333", obs, "zero unread"),
+        ("privacy chat thread, no observation yet", "https://privacy.com.br/chat/111", [], "zero unread"),
+        ("privacy chat thread, empty observation", "https://privacy.com.br/chat/111", [{"ts": 1}], "zero unread"),
+        ("privacy case folded", "https://privacy.com.br/Chat/222", obs, "zero unread"),
+        ("privacy upper case", "https://privacy.com.br/CHAT/222", obs, "zero unread"),
+        ("privacy percent-encoded root", "https://privacy.com.br/%63hat/222", obs, "zero unread"),
+        ("privacy percent-encoded slash", "https://privacy.com.br/chat%2F222", obs, "zero unread"),
+        ("privacy trailing slash", "https://privacy.com.br/chat/222/", obs, "zero unread"),
+        ("privacy trailing slash and query", "https://privacy.com.br/chat/222/?x=1", obs, "zero unread"),
+        ("privacy dot-dot segment", "https://privacy.com.br/x/../chat/222", obs, "zero unread"),
+        ("privacy encoded dot-dot", "https://privacy.com.br/x/%2E%2E/chat/222", obs, "zero unread"),
+        ("privacy double slash", "https://privacy.com.br//chat/222", obs, "zero unread"),
+        ("privacy backslash", "https://privacy.com.br/chat\\222", obs, "zero unread"),
+        ("privacy deeper path under an unread chat", "https://privacy.com.br/chat/222/media", obs, "zero unread"),
+        ("privacy encoded dot-dot-slash after an unread chat", "https://privacy.com.br/chat/222/%2e%2e%2f%2e%2e",
+         obs, "plain path"),
+        ("privacy encoded dot-dot-slash after a chat at zero", "https://privacy.com.br/chat/111/%2E%2E%2F%2E%2E",
+         obs, "plain path"),
+        ("privacy double-encoded dot-dot-slash", "https://privacy.com.br/chat/222/%252e%252e%252f%252e%252e", obs,
+         "plain path"),
+        ("privacy triple-encoded slash", "https://privacy.com.br/chat%25252f222", obs, "plain path"),
+        ("privacy encoded backslash", "https://privacy.com.br/chat%5c222", obs, "plain path"),
+        ("privacy dot segment off the thread root", "https://privacy.com.br/x/../myprivacy", obs, "plain path"),
+        ("privacy single dot segment", "https://privacy.com.br/./myprivacy", obs, "plain path"),
+        ("privacy /messages is not its thread root", "https://privacy.com.br/messages/222", obs, None),
+        ("privacy www host", "https://www.privacy.com.br/chat", obs, "https://privacy.com.br only"),
+        ("privacy service host", "https://service.privacy.com.br/ping", obs, "https://privacy.com.br only"),
+        ("privacy.com lookalike", "https://privacy.com/chat", obs, "https://privacy.com.br only"),
+        ("fansly under privacy", "https://fansly.com/home", obs, "https://privacy.com.br only"),
+    ]
+    with patch.object(drive.gate, "SITE", sites.PRIVACY):
+        for name, url, o, want in rows:
+            got = drive.nav_refusal(url, o)
+            ok = got is None if want is None else got is not None and want in got
+            check(ok, f"nav_refusal {name}: {got!r} vs {want!r}", fails)
+    print("nav_refusal: Privacy web origin only under CAPTURE_SITE=privacy; /chat/<id> needs zero unread")
+    shut = [{"ts": 1, "groups": {"111": 0}, "dropped": 0, "complete": False}]
+    clean = [{"ts": 1, "groups": {"111": 0}, "dropped": 0, "complete": True}]
+    with patch.object(drive.gate, "SITE", sites.PRIVACY):
+        for name, o, ok in (("fence shut", shut, False), ("fence open", clean, True),
+                            ("fence open but dropped", [{**clean[0], "dropped": 1}], False)):
+            got = drive.nav_refusal("https://privacy.com.br/chat/111", o)
+            check((got is None) == ok, f"nav_refusal privacy chat at zero, {name}: {got!r}", fails)
+    print("nav_refusal: under the fail-closed site a chat at zero opens only while the click fence is open")
+
+    reset_click = save_args("--reset-click", "button.close", "--reset-gone", ".cdk-overlay-pane")
+    reset_key = save_args("--reset-key", "Escape", "--reset-gone", ".cdk-overlay-pane")
+    rows = [
+        ("tclick", "tclick", None, "tclick"),
+        ("key", "key", None, "key"),
+        ("save with --reset-click", "save", reset_click, "tclick"),
+        ("save with --reset-key", "save", reset_key, "key"),
+        ("save of a page, no reset", "save", save_args(), None),
+        ("wait", "wait", None, None),
+        ("nav", "nav", None, None),
+    ]
+    with patch.object(drive.gate, "SITE", sites.PRIVACY):
+        for name, cmd, a, want in rows:
+            got = drive.click_verb(cmd, a)
+            check(got == want, f"click_verb privacy {name}: {got!r} != {want!r}", fails)
+    for name, cmd, a in (("fansly tclick", "tclick", None), ("fansly save with --reset-click", "save", reset_click)):
+        got = drive.click_verb(cmd, a)
+        check(got is None, f"click_verb {name}: {got!r}, Fansly pays no click check", fails)
+    print("click_verb: under CAPTURE_SITE=privacy tclick, key and save's reset click or key share one check")
+    clear = [{"ts": 1, "groups": {"111": 2}, "dropped": 0},
+             {"ts": 2, "groups": {"111": 0, "222": 0}, "dropped": 0, "complete": True}]
+    rows = [
+        ("tclick on the chat inbox, every chat at zero", "tclick", "https://privacy.com.br/chat", clear, None),
+        ("key in a chat, every chat at zero", "key", "https://privacy.com.br/chat/111", clear, None),
+        ("tclick on the chat inbox, one chat unread", "tclick", "https://privacy.com.br/chat", obs, "unread"),
+        ("key on the chat inbox, one chat unread", "key", "https://privacy.com.br/chat/", obs, "unread"),
+        ("tclick in a chat at zero, another unread", "tclick", "https://privacy.com.br/chat/111", obs, "unread"),
+        ("tclick on the chat inbox, no observation", "tclick", "https://privacy.com.br/chat", [], "unread"),
+        ("tclick on the chat inbox, empty observation", "tclick", "https://privacy.com.br/chat", [{"ts": 1}],
+         "unread"),
+        ("tclick, older observation clear, latest unread", "tclick", "https://privacy.com.br/chat",
+         clear + obs, "unread"),
+        ("tclick, case folded", "tclick", "https://privacy.com.br/Chat/111", obs, "unread"),
+        ("tclick, percent-encoded root", "tclick", "https://privacy.com.br/%63hat?x=1", obs, "unread"),
+        ("tclick, double-encoded root", "tclick", "https://privacy.com.br/%2563hat", obs, "unread"),
+        ("tclick, dot-dot into the root", "tclick", "https://privacy.com.br/x/../chat/111", obs, "unread"),
+        ("tclick, backslash", "tclick", "https://privacy.com.br/chat\\111", obs, "unread"),
+        ("tclick, every kept chat at zero but a row dropped", "tclick", "https://privacy.com.br/chat",
+         [{"ts": 1, "groups": {"111": 0}, "dropped": 1}], "unread"),
+        ("tclick, every chat at zero but no dropped count", "tclick", "https://privacy.com.br/chat",
+         [{"ts": 1, "groups": {"111": 0}, "complete": True}], "unread"),
+        ("tclick, latest page at zero but not the whole list, an earlier chat unread", "tclick",
+         "https://privacy.com.br/chat", [{"ts": 1, "groups": {"222": 3}, "dropped": 0},
+                                         {"ts": 2, "groups": {"111": 0}, "dropped": 0}], "unread"),
+        ("key, every chat at zero but complete false", "key", "https://privacy.com.br/chat",
+         [{"ts": 1, "groups": {"111": 0}, "dropped": 0, "complete": False}], "unread"),
+        ("tclick, complete as a truthy string", "tclick", "https://privacy.com.br/chat",
+         [{"ts": 1, "groups": {"111": 0}, "dropped": 0, "complete": "yes"}], "unread"),
+        ("tclick, tab on encoded dot-dot-slash after an unread chat", "tclick",
+         "https://privacy.com.br/chat/222/%2e%2e%2f%2e%2e", obs, "plain path"),
+        ("tclick, tab on encoded dot-dot-slash, every chat at zero", "tclick",
+         "https://privacy.com.br/chat/222/%2e%2e%2f%2e%2e", clear, "plain path"),
+        ("key, tab on encoded slash off the root", "key", "https://privacy.com.br/myprivacy%2Fx", obs, "plain path"),
+        ("tclick, tab url unread", "tclick", None, clear, "tab url"),
+        ("tclick, tab url an eval error", "tclick", {"error": "x"}, clear, "tab url"),
+        ("tclick on another page, one chat unread", "tclick", "https://privacy.com.br/myprivacy", obs, None),
+        ("key on another page, no observation", "key", "https://privacy.com.br/settings", [], None),
+        ("tclick on /messages", "tclick", "https://privacy.com.br/messages/111", obs, None),
+        ("tclick on a page named like the root", "tclick", "https://privacy.com.br/chatter", obs, None),
+    ]
+    with patch.object(drive.gate, "SITE", sites.PRIVACY):
+        for name, verb, url, o, want in rows:
+            got = drive.click_refusal(verb, url, o)
+            ok = got is None if want is None else got is not None and want in got
+            check(ok, f"click_refusal privacy {name}: {got!r} vs {want!r}", fails)
+    print("click_refusal: under the thread root a click or key needs every chat at zero unread")
+    reset_table(fails, obs, clear)
+
+
+def reset_table(fails, obs, clear):
+    rows = [
+        ("reset key, tab moved under the root, one chat unread", ("--reset-key", "Escape"),
+         "https://privacy.com.br/chat/111", obs, False),
+        ("reset click, tab under the root, unread log turned nonzero", ("--reset-click", "button.close"),
+         "https://privacy.com.br/chat", clear + obs, False),
+        ("reset key, tab under the root, no observation", ("--reset-key", "Escape"),
+         "https://privacy.com.br/chat", [], False),
+        ("reset key, tab on encoded dot-dot-slash", ("--reset-key", "Escape"),
+         "https://privacy.com.br/chat/222/%2e%2e%2f%2e%2e", clear, False),
+        ("reset key, tab under the root, every chat at zero", ("--reset-key", "Escape"),
+         "https://privacy.com.br/chat/111", clear, True),
+        ("reset click, tab under the root, every chat at zero", ("--reset-click", "button.close"),
+         "https://privacy.com.br/chat", clear, True),
+        ("reset key, tab off the root, one chat unread", ("--reset-key", "Escape"),
+         "https://privacy.com.br/myprivacy", obs, True),
+    ]
+    for name, reset, href, o, want in rows:
+        sdir = Path(tempfile.mkdtemp(dir=TMP.name))
+        (sdir / "unread.jsonl").write_text("".join(json.dumps(x) + "\n" for x in o))
+
+        def routes(method, p, href=href):
+            if method == "Runtime.evaluate":
+                e = p["expression"]
+                value = href if e == "location.href" else False if e == drive.wait_js(".cdk-overlay-pane") else \
+                    {"x": 1, "y": 2, "hit": True, "label": "close"}
+                return {"result": {"value": value}}
+            return {}
+
+        ws = FakeCDP(routes)
+        a = save_args(*reset, "--reset-gone", ".cdk-overlay-pane", "--timeout", "0")
+        err = io.StringIO()
+        with patch.object(drive.gate, "SITE", sites.PRIVACY), \
+                contextlib.redirect_stderr(err), contextlib.redirect_stdout(io.StringIO()):
+            got = asyncio.run(drive.reset_state(ws, a, sdir))
+        sent = [m["method"] for m in ws.sent if m["method"].startswith("Input.")]
+        check(got is want and bool(sent) is want, f"reset_state {name}: {got!r}, input sent {sent}", fails)
+        if not want:
+            check("refused" in err.getvalue(), f"reset_state {name}: no refusal printed {err.getvalue()!r}", fails)
+    print("reset_state: a save's reset click or key rechecks the tab and the latest unread log right before input")
+
+
 def thread_table(fails):
     obs = [{"ts": 1, "groups": {"g1": 2, "g2": 0}}, {"ts": 2, "groups": {"g1": 0, "g2": 1}}]
     check(drive.thread_allowed("g1", obs) is True, "thread zero in latest allowed", fails)
@@ -196,6 +388,36 @@ def thread_table(fails):
     check(drive.thread_allowed("g3", obs) is False, "thread missing from latest refused", fails)
     check(drive.thread_allowed("g1", []) is False, "no observation refused", fails)
     print("thread_allowed: latest observation at zero unread")
+
+
+def bundle_hash_table(fails):
+    pv = "https://privacy.com.br"
+    rows = [
+        (["https://fansly.com/main.3f9a2c1d.js", "https://fansly.com/a.js?v=9"], "https://fansly.com", "3f9a2c1d"),
+        (["https://privacy.com.br/_next/static/chunks/a.js?v=1764000000",
+          "https://privacy.com.br/b.css?v=1764000000", "https://privacy.com.br/c.js"], pv, "1764000000"),
+        (["https://modules.privacy.com.br/w.umd.js?v=55", "https://privacy.com.br/c.js"], pv, ""),
+        (["https://example.org/a.js?next=/main-abcdef12", "https://privacy.com.br/a.js?v=7"], pv, "7"),
+        (["https://privacy.com.br/main-abcdefzz.js?v=7"], pv, "7"),
+        (["https://fansly.com/static/main-3f9a2c1d.chunk.js"], "https://fansly.com", "3f9a2c1d"),
+        (["https://privacy.com.br/a.js?v=1", "https://privacy.com.br/b.js?v=2"], pv, ""),
+        (["https://evil.example/privacy.com.br/a.js?v=1"], pv, ""),
+        (["https://privacy.com.br/a.js?z=1"], pv, ""),
+        ([], pv, ""),
+    ]
+    for assets, origin, want in rows:
+        got = drive.bundle_hash(assets, origin)
+        check(got == want, f"bundle_hash {assets}: {got!r} != {want!r}", fails)
+    snap = SNAP | {"bundle_hash": drive.bundle_hash(rows[1][0], pv)}
+    m = drive.save_meta({"id": "home", "kind": "page", "url": "/"}, save_args(), pv + "/", None, snap, "s1", 5.0)
+    check(m["bundle_hash"] == "1764000000", "a ?v= build reaches the save meta", fails)
+    pages = ("home", "home/state-menu", "creator", "settings/account")
+    r = ManifestRoot(drop=pages)
+    for pid in pages:
+        r.save(pid, "page" if "/state-" not in pid else "menu", "https://fansly.com/" + pid, "<html></html>", "s1",
+               bundle=snap["bundle_hash"])
+    check(r.build()["bundle_hash"] == "1764000000", "a ?v= build is the manifest's bundle_hash", fails)
+    print("bundle_hash: main-<hash> first, else one ?v= build on the web host, never a guess")
 
 
 def save_table(fails):
@@ -214,6 +436,11 @@ def save_table(fails):
           "final_url": "https://fansly.com/creator/earnings-new"}, None),
         ("redirect from another nav", entry, "https://fansly.com/creator/earnings-new",
          {"url": "https://fansly.com/home", "final_url": "https://fansly.com/creator/earnings-new"}, "earnings-new"),
+        ("nav landed on a chrome error page", entry, "chrome-error://chromewebdata/",
+         {"url": "https://fansly.com/creator/stats/overview", "final_url": "chrome-error://chromewebdata/"},
+         "chromewebdata"),
+        ("redirect to another host", entry, "https://evil.example/x",
+         {"url": "https://fansly.com/creator/stats/overview", "final_url": "https://evil.example/x"}, "evil.example"),
     ]
     for name, e, tab, last, want in rows:
         got = drive.save_allowed(e, tab, last)
@@ -264,6 +491,14 @@ def asset_table(fails):
         check(drive.asset_wanted(url, rtype, mime) is want, f"asset_wanted {url}: != {want}", fails)
     f = drive.asset_file("https://assets.fansly.com/a/../../b/c.css?v=1")
     check(f.startswith("static/assets.fansly.com/") and ".." not in f, f"asset_file stays in static/: {f}", fails)
+    names = [drive.asset_file(u) for u in (
+        "https://assets.fansly.com/a_b.css", "https://assets.fansly.com/a+b.css", "https://assets.fansly.com/a b.css",
+        "https://assets.fansly.com/A_b.css", "https://assets.fansly.com:8443/a_b.css", "http://assets.fansly.com/a_b.css",
+        "https://assets.fansly.com/a_b.css?v=1", "https://assets.fansly.com/a_b.css/", "https://ASSETS.fansly.com/a_b.css")]
+    check(len(set(names)) == len(names) and len({n.lower() for n in names}) == len(names),
+          f"distinct asset urls never share a file, even on a case-blind disk: {names}", fails)
+    check(drive.asset_file("https://assets.fansly.com/x/a.css") == "static/assets.fansly.com/x/a.css",
+          "a plain lowercase asset path keeps its name", fails)
     print("assets: CSS, fonts, SVG; never cdn3/mediav2")
     rows = [
         ("https://www.fanvue.com/_next/static/css/1c25595fd942d01b.css", "Stylesheet", "text/css", True),
@@ -433,7 +668,7 @@ def save_after_navigation(fails):
     ws = FakeCDP(routes)
     err = io.StringIO()
     with patch.object(drive, "load_plan", return_value=[entry]), contextlib.redirect_stderr(err):
-        result = asyncio.run(drive.cmd_save(ws, save_args("--reset-key", "Escape", "--reset-gone", ".menu"),
+        result = asyncio.run(drive.cmd_save(ws, save_args("--reset-key", "Escape", "--reset-gone", ".menu", "--no-settle"),
                                             make_root(), "s1"))
     check(result == 2 and "the tab is on fansly.com/home" in err.getvalue(),
           f"save refuses navigation while settling: {err.getvalue()}", fails)
@@ -447,9 +682,15 @@ def assets_roundtrip(fails):
     (root / old_rel).parent.mkdir(parents=True)
     (root / old_rel).write_text("@font-face{src:url(fonts/old.woff2)}@font-face{src:url(fonts/have.woff2)}")
     have = "https://assets.fansly.com/old/fonts/have.woff2"
+    for sid, passed in (("s0", True), ("sx", False)):
+        (root / "sessions" / sid).mkdir(parents=True)
+        (root / "sessions" / sid / "audit.json").write_text(json.dumps({"session": sid, "passed": passed}))
+    (root / drive.asset_file(FA_CSS)).parent.mkdir(parents=True, exist_ok=True)
+    (root / drive.asset_file(FA_CSS)).write_text("failed-session bytes")
     (root / "assets.json").write_text(json.dumps([
         {"url": old_css, "file": old_rel, "session": "s0"},
         {"url": have, "file": drive.asset_file(have), "session": "s0"},
+        {"url": FA_CSS, "file": drive.asset_file(FA_CSS), "session": "sx"},
     ]))
     fa = ("@font-face{src:url(../webfonts/fa-solid-900.woff2) format('woff2'),url(../webfonts/fa-solid-900.ttf)}"
           "@font-face{src:url('../webfonts/fa-gone.woff2')}@font-face{src:url(../webfonts/fa-404.woff2)}"
@@ -487,13 +728,15 @@ def assets_roundtrip(fails):
     with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
         rc = asyncio.run(drive.cmd_assets(ws, root, "s1"))
     check(rc == 0, f"assets returns 0: {rc}", fails)
-    check(out.getvalue().strip() == "assets: 3 new, 5 total, 3 failed", f"assets summary: {out.getvalue()!r}", fails)
+    check(out.getvalue().strip() == "assets: 3 new, 6 total, 3 failed", f"assets summary: {out.getvalue()!r}", fails)
     rows = json.loads((root / "assets.json").read_text())
     urls = [r["url"] for r in rows]
-    check(urls == [old_css, have, FA_CSS, "https://assets.fansly.com/old/fonts/old.woff2",
+    check(urls == [old_css, have, FA_CSS, FA_CSS, "https://assets.fansly.com/old/fonts/old.woff2",
                    FA_FONTS + "fa-solid-900.woff2"], f"assets rows: {urls}", fails)
-    check(all(r["session"] == "s1" and r["file"] == drive.asset_file(r["url"]) for r in rows[2:]),
-          f"new rows carry session and file: {rows[2:]}", fails)
+    check(all(r["session"] == "s1" and r["file"] == drive.asset_file(r["url"]) for r in rows[3:]),
+          f"new rows carry session and file: {rows[3:]}", fails)
+    check((root / drive.asset_file(FA_CSS)).read_text() == fa,
+          "a stylesheet first seen in a failed session is re-recorded and its bytes replaced", fails)
     check((root / drive.asset_file(FA_FONTS + "fa-solid-900.woff2")).read_bytes() == b"wOF2xyz",
           "font stream read to eof, base64 and text chunks", fails)
     check((root / drive.asset_file("https://assets.fansly.com/old/fonts/old.woff2")).read_bytes() == b"OLD",
@@ -513,13 +756,338 @@ def assets_roundtrip(fails):
     print("assets: stylesheet fonts fetched over the network, failures counted")
 
 
+CREATOR_HTML = ('<html><body><a href="/home">h</a><a href="https://fansly.com/settings/account">s</a>'
+                '<a href="/explore/x">e</a><a href="https://other.example/x">o</a>'
+                '<a href="/creator/coperformers/123">c</a><a href="/creator/old-alias">a</a>{extra}</body></html>')
+
+
+class ManifestRoot:
+    def __init__(self, sessions=None, idents=None, skipped=True, extra_link="", settings_html="<html></html>",
+                 drop=()):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.root = Path(self.tmp.name)
+        sessions = sessions or {"s1": True}
+        for sid, passed in sessions.items():
+            d = self.root / "sessions" / sid
+            d.mkdir(parents=True)
+            if passed is not None:
+                (d / "audit.json").write_text(json.dumps({"session": sid, "passed": passed}))
+        ids = idents if idents is not None else [
+            {"role": "creator", "username": USERNAME, "displayName": "Planted Creator", "accountId": 900000000000000001},
+            {"role": "fan", "username": "plantedfan", "displayName": "Fan", "accountId": "123456789012345678"}]
+        (self.root / "sessions" / "s1" / "identities.json").write_text(json.dumps(ids))
+        saves = [("home", "page", "https://fansly.com/home", "<html><a href='/nowhere'>x</a></html>"),
+                 ("home/state-menu", "menu", "https://fansly.com/home", "<html></html>"),
+                 ("creator", "page", "https://fansly.com/creator/old-alias", CREATOR_HTML.format(extra=extra_link)),
+                 ("settings/account", "page", "https://fansly.com/settings/account", settings_html)]
+        for pid, st, url, html in saves:
+            if pid not in drop:
+                self.save(pid, st, url, html, "s1")
+        if skipped:
+            (self.root / "skipped.json").write_text(json.dumps([
+                {"id": "creator/coperformers/detail", "reason": "none on the account", "tried": ["a.coperf"]},
+                {"id": "home", "reason": "not optional", "tried": ["x"]}]))
+        (self.root / "static" / "assets.fansly.com").mkdir(parents=True)
+        (self.root / "static" / "assets.fansly.com" / "a.css").write_text("body{}")
+        (self.root / "assets.json").write_text(json.dumps([
+            {"url": "https://assets.fansly.com/a.css", "file": "static/assets.fansly.com/a.css", "session": "s1"},
+            {"url": "https://assets.fansly.com/b.css", "file": "static/../../outside.css", "session": "s1"}]))
+
+    def save(self, pid, st, url, html, sid, bundle="abc"):
+        final = "https://fansly.com/creator" if pid == "creator" else url
+        meta = {"id": pid, "url": url, "final_url": final, "state": st, "opener": "button" if st != "page" else None,
+                "settled_selector": "body", "reset": None, "bundle_hash": bundle, "theme": "light",
+                "session": sid, "canvases": 1, "shadow_roots": 0, "iframes": 0}
+        drive.commit_save(drive.stage_save(self.root, pid, html, b"png", meta), keep=True)
+
+    def build(self):
+        return mirror.build_manifest(self.root, GOOD_PLAN, mirror.read_audits(self.root))
+
+
+def manifest_table(fails):
+    r = ManifestRoot()
+    m = r.build()
+    check(m["complete"] is True and m["audit"]["passed"] is True,
+          f"complete fixture: complete={m['complete']} missing={m['missing']} links={m['uncovered_links']}", fails)
+    check(sorted(e["id"] for e in m["entries"]) == ["creator", "home", "home/state-menu", "settings/account"],
+          f"entries: {[e['id'] for e in m['entries']]}", fails)
+    check([s["id"] for s in m["skipped"]] == ["creator/coperformers/detail"],
+          f"skipped[] holds only optional, uncaptured ids: {m['skipped']}", fails)
+    check(not set(s["id"] for s in m["skipped"]) & set(e["id"] for e in m["entries"]), "skipped apart", fails)
+    check(m["assets"] == [{"url": "https://assets.fansly.com/a.css", "file": "static/assets.fansly.com/a.css"}],
+          f"assets[] inside the root only: {m['assets']}", fails)
+    for e in m["entries"]:
+        check(e["file"] == f"pages/{e['id']}.html" and (r.root / e["file"]).is_file(), f"entry file {e['file']}", fails)
+        check(set(e) >= {"kind", "url", "final_url", "state", "opener", "settled_selector", "reset", "bundle_hash",
+                         "theme", "session", "canvases", "shadow_roots", "iframes", "meta", "png"},
+              f"entry fields {sorted(e)}", fails)
+    check(all(isinstance(i["accountId"], str) for i in m["identities"]) and
+          {i["role"] for i in m["identities"]} == {"creator", "fan"}, f"identities: {m['identities']}", fails)
+    check(m["identities"][0]["accountId"] == "900000000000000001", "account id kept exactly as a string", fails)
+    check(m["bundle_hash"] == "abc" and m["theme"] == "light", "shared bundle hash and theme", fails)
+    check(next(e for e in m["entries"] if e["id"] == "home/state-menu")["kind"] == "state", "state kind", fails)
+
+    r = ManifestRoot(sessions={"s1": True, "s2": False, "s3": None})
+    r.save("creator/coperformers/detail", "page", "https://fansly.com/creator/coperformers/5", "<html></html>", "s2")
+    r.save("profile-extra", "page", "https://fansly.com/x", "<html></html>", "s3")
+    m = r.build()
+    check(m["unaudited"] == ["creator/coperformers/detail", "profile-extra"]
+          and "creator/coperformers/detail" not in {e["id"] for e in m["entries"]},
+          f"unpassed and unaudited sessions' saves listed unaudited, not entries: {m['unaudited']}", fails)
+    check({s["id"]: s["verdict"] for s in m["audit"]["sessions"]} == {"s1": "pass", "s2": "fail", "s3": "unaudited"},
+          f"audit.sessions verdicts: {m['audit']['sessions']}", fails)
+
+    r = ManifestRoot(sessions={"s1": True, "s2": False, "s3": None})
+    rows = json.loads((r.root / "assets.json").read_text())
+    for sid in ("s2", "s3"):
+        (r.root / "static" / "assets.fansly.com" / f"{sid}.css").write_text("body{}")
+        rows.append({"url": f"https://assets.fansly.com/{sid}.css", "file": f"static/assets.fansly.com/{sid}.css",
+                     "session": sid})
+    rows.append({"url": "https://assets.fansly.com/nosession.css", "file": "static/assets.fansly.com/a.css"})
+    (r.root / "assets.json").write_text(json.dumps(rows))
+    m = r.build()
+    check([a["url"] for a in m["assets"]] == ["https://assets.fansly.com/a.css"],
+          f"a stylesheet seen only in a failed, unaudited or unnamed session is not an asset: {m['assets']}", fails)
+
+    good_skip = {"id": "creator/coperformers/detail", "reason": "none on the account", "tried": ["a.coperf"]}
+    for name, bad, error in (("empty reason", {"reason": ""}, "empty reason"),
+                             ("blank reason", {"reason": "  "}, "empty reason"),
+                             ("no reason key", {"reason": None}, "empty reason"),
+                             ("no tried opener", {"tried": []}, "no tried opener"),
+                             ("blank tried opener", {"tried": [" "]}, "no tried opener"),
+                             ("tried not a list", {"tried": "a.coperf"}, "no tried opener"),
+                             ("reason not a string", {"reason": True}, "empty reason"),
+                             ("tried only null", {"tried": [None]}, "no tried opener"),
+                             ("tried only non-strings", {"tried": [True, 1]}, "no tried opener"),
+                             ("tried true", {"tried": True}, "no tried opener")):
+        r = ManifestRoot()
+        (r.root / "skipped.json").write_text(json.dumps([{**good_skip, **bad}]))
+        m = r.build()
+        check(m["complete"] is False and m["audit"]["passed"] is False
+              and "creator/coperformers/detail" in m["missing"] and m["skipped"] == []
+              and m["invalid_skips"] == [f"creator/coperformers/detail: {error}"],
+              f"skip with {name} leaves the manifest incomplete with a named error: complete={m['complete']} "
+              f"invalid_skips={m.get('invalid_skips')} missing={m['missing']}", fails)
+    m = ManifestRoot().build()
+    check(m["invalid_skips"] == [], f"a reasoned skip with a tried opener is not an error: {m['invalid_skips']}", fails)
+
+    r = ManifestRoot()
+    r.save("not-a-plan-id", "page", "https://fansly.com/x", "<html></html>", "s1")
+    (r.root / "pages" / "home.meta.json").write_text(json.dumps(
+        {**json.loads((r.root / "pages" / "home.meta.json").read_text()), "state": "menu"}))
+    m = r.build()
+    check("not-a-plan-id" not in {e["id"] for e in m["entries"]} and m["not_in_plan"] == ["not-a-plan-id"],
+          f"a passed save whose id is not in the plan is left out and listed: {m.get('not_in_plan')}", fails)
+    check(next(e for e in m["entries"] if e["id"] == "home")["kind"] == "page",
+          "kind comes from the plan, never guessed from the meta", fails)
+    check(m["complete"] is True, "a stray non-plan save does not change complete", fails)
+
+    r = ManifestRoot(sessions={"s1": True, "s2": False})
+    r.save("home", "page", "https://fansly.com/home", "<html>old</html>", "s2")
+    r.save("home", "page", "https://fansly.com/home", "<html>new</html>", "s1")
+    m = r.build()
+    homes = [e for e in m["entries"] if e["id"] == "home"]
+    check(len(homes) == 1 and homes[0]["session"] == "s1" and "home" not in m["unaudited"]
+          and homes[0].get("sha256", {}).get("file") == hashlib.sha256(b"<html>new</html>").hexdigest(),
+          f"a re-saved entry keeps only the latest: {homes} unaudited={m['unaudited']}", fails)
+
+    for ext, changed in (("html", b"<html>new</html>"), ("png", b"new screenshot")):
+        r = ManifestRoot()
+        (r.root / "pages" / f"home.{ext}").write_bytes(changed)
+        m = r.build()
+        check(not m["complete"] and "home" in m["missing"],
+              f"interrupted {ext} replacement cannot inherit a passing audit", fails)
+
+    variants = [
+        ("missing non-optional entry", dict(drop=("settings/account",))),
+        ("optional neither captured nor skipped", dict(skipped=False)),
+        ("missing fan identity", dict(idents=[{"role": "creator", "username": USERNAME, "displayName": "P",
+                                               "accountId": "1"}])),
+        ("uncovered Creator Hub link", dict(extra_link='<a href="/creator/brand-new">n</a>')),
+        ("uncovered settings link", dict(settings_html='<html><a href="/settings/brand-new">n</a></html>')),
+    ]
+    for name, kw in variants:
+        m = ManifestRoot(**kw).build()
+        check(m["complete"] is False and m["audit"]["passed"] is False, f"{name} leaves complete false", fails)
+    m = ManifestRoot(extra_link='<a href="/creator/brand-new">n</a>').build()
+    check(m["uncovered_links"] == ["/creator/brand-new"], f"uncovered links named: {m['uncovered_links']}", fails)
+    r = ManifestRoot(settings_html='<html><a href="/settings/alias">n</a></html>')
+    aliased = [dict(e, nav="/settings/alias") if e["id"] == "settings/account" else e for e in GOOD_PLAN]
+    m = mirror.build_manifest(r.root, aliased, mirror.read_audits(r.root))
+    check(m["uncovered_links"] == [] and m["complete"] is True, f"a page's nav alias covers its link: {m['uncovered_links']}", fails)
+    r = ManifestRoot(sessions={"s1": True, "s2": False})
+    (r.root / "sessions" / "s1" / "identities.json").write_text("[]")
+    (r.root / "sessions" / "s2" / "identities.json").write_text(json.dumps([
+        {"role": "creator", "username": "c", "displayName": "C", "accountId": "1"},
+        {"role": "fan", "username": "f", "displayName": "F", "accountId": "2"}]))
+    check(r.build()["complete"] is False, "identities from an unpassed session do not count", fails)
+    r = ManifestRoot(sessions={"s1": True, "s2": True})
+    (r.root / "sessions" / "s2" / "identities.json").write_text(json.dumps([
+        {"role": "creator", "username": USERNAME, "displayName": "Planted Creator", "accountId": ""}]))
+    m = r.build()
+    check(m["complete"] is True and m["identities"][0]["accountId"] == "900000000000000001",
+          f"a later session missing a field keeps the earlier value: {m['identities']}", fails)
+    r = ManifestRoot(sessions={"s1": True, "s2": True})
+    (r.root / "sessions" / "s2" / "identities.json").write_text(json.dumps([
+        {"role": "creator", "username": "", "displayName": "", "accountId": "777"}]))
+    m = r.build()
+    check(m["complete"] is False and m["identities"][0] == {"role": "creator", "username": "", "displayName": "",
+                                                             "accountId": "777"},
+          f"a different account id replaces the identity instead of mixing fields: {m['identities']}", fails)
+    r = ManifestRoot(sessions={"s1": True, "s2": True})
+    (r.root / "sessions" / "s2" / "identities.json").write_text(json.dumps([
+        {"role": "creator", "username": "othercreator", "displayName": "", "accountId": ""}]))
+    m = r.build()
+    check(m["complete"] is False and m["identities"][0]["accountId"] == "",
+          f"a different username replaces the identity instead of keeping the old id: {m['identities']}", fails)
+    r = ManifestRoot()
+    r.save("settings/account", "page", "https://fansly.com/settings/account", "<html></html>", "s1", bundle="def")
+    check(r.build()["bundle_hash"] is None, "mixed bundle hashes leave bundle_hash null", fails)
+
+    r = ManifestRoot()
+    (r.root / "plan.json").write_text(json.dumps(GOOD_PLAN))
+    p = subprocess.run([sys.executable, str(HERE / "capture" / "gate.py"), "manifest", "--root", str(r.root),
+                        "--plan", str(r.root / "plan.json")], capture_output=True, text=True, timeout=30)
+    out = json.loads((r.root / "manifest.json").read_text()) if (r.root / "manifest.json").exists() else {}
+    check(p.returncode == 0 and out.get("complete") is True and USERNAME not in p.stdout + p.stderr,
+          f"gate.py manifest writes a complete manifest, prints no identity: {p.returncode} {p.stdout[-300:]}", fails)
+    print("build_manifest: audited saves only, completeness rule, shape")
+
+
+def tclick_recheck(fails):
+    sent = []
+
+    at = {"x": 1, "y": 2, "hit": True, "label": "Row", "by": "DIV"}
+    rechecked = []
+
+    async def fake_eval(ws, i, js):
+        return at
+
+    async def fake_call(ws, i, method, params=None):
+        sent.append((params or {}).get("type", method))
+
+    async def refuse():
+        return "positive poll"
+
+    async def allow():
+        rechecked.append(1)
+        return None
+    with patch.object(drive, "evaluate", fake_eval), patch.object(drive, "call", fake_call):
+        for hit in (False, None):
+            at["hit"] = hit
+            try:
+                asyncio.run(drive.tclick(None, "#row", allow))
+                covered = False
+            except drive.ClickRefused as e:
+                covered = "covered" in str(e) and "DIV would get the click" in str(e)
+            check(covered and sent == [] and not rechecked,
+                  f"tclick refuses a target another element covers at its centre (hit={hit}): {covered} {sent}", fails)
+        at["hit"] = True
+        try:
+            asyncio.run(drive.tclick(None, "#row", refuse))
+            raised = False
+        except drive.ClickRefused as e:
+            raised = "positive poll" in str(e)
+        check(raised and sent == [], f"tclick re-checks the fence after the selector lookup: {raised} {sent}", fails)
+        got = asyncio.run(drive.tclick(None, "#row", allow))
+        check(got == "Row" and "mousePressed" in sent, f"tclick clicks when the re-check allows: {got} {sent}", fails)
+        check("Page.bringToFront" in sent and sent.index("Page.bringToFront") < sent.index("mousePressed"),
+              f"tclick brings the capture tab to front before pressing: {sent}", fails)
+    print("tclick: a covered target or a refusal between the drive's check and input dispatch sends no mouse press")
+
+
+def settle_table(fails):
+    def r(net=0, skel=0, n=10, h=7):
+        return {"net": net, "skeletons": skel, "text_len": n, "text_hash": h}
+    rows = [
+        ("no reads", [], "read failed"),
+        ("read error", [{"error": "x"}], "read failed"),
+        ("read missing a key", [r(), {"net": 0, "skeletons": 0, "text_len": 10}], "read failed"),
+        ("one quiet read", [r()], "text changing"),
+        ("network busy", [r(), r(net=3)], "network"),
+        ("observer missing", [r(), r(net=-1)], "network"),
+        ("skeletons left", [r(), r(skel=4)], "skeleton n=4"),
+        ("text grew", [r(), r(n=11)], "text changing"),
+        ("same length, text changed", [r(), r(h=8)], "text changing"),
+        ("after a failed read", [{"error": "x"}, r()], "text changing"),
+        ("quiet, no skeleton, same text", [r(net=5, skel=2, n=1), r(), r()], None),
+        ("busy earlier, idle across the last two", [r(net=5), r()], None),
+    ]
+    for name, reads, want in rows:
+        got = drive.settle_reason(reads)
+        check(got == want, f"settle_reason {name}: {got!r} != {want!r}", fails)
+    row = drive.unsettled_row("home?access_token=eyJabc.eyJdef.ghi", "s1", "network", 20.04, 5.0)
+    check(set(row) == {"id", "session", "reason", "waited_s", "at"} and row["waited_s"] == 20.0
+          and "eyJ" not in json.dumps(row), f"unsettled_row shape, no token: {row}", fails)
+    js = drive.settle_js(sites.PRIVACY.skeleton_selector)
+    check(all(sites.SITES[k].skeleton_selector == sites.SKELETON_SELECTOR for k in sites.SITES)
+          and '.el-skeleton' in js and "PerformanceObserver" in js and "shadowRoot" in js,
+          "every site has the generic skeleton selector and the settle read pierces open shadow roots", fails)
+    check("replace(/\\d+/g,'0')" in js, "settle text folds digit runs, so a countdown or clock does not keep a page unsettled", fails)
+    for bad in ("click(", "scroll", "dispatchEvent", "fetch(", "location", "setAttribute", "remove("):
+        check(bad not in js, f"settle read is read-only: {bad} in settle_js", fails)
+    print("settle_reason: network idle, no skeleton, text equal across two reads")
+
+
+def settle_save(fails):
+    entry = {"id": "home", "kind": "page", "url": "/home"}
+    png = base64.b64encode(b"png").decode()
+
+    def run(reads, *extra):
+        root = make_root()
+        seq = list(reads)
+
+        def routes(method, p):
+            if method == "Runtime.evaluate":
+                e = p["expression"]
+                value = ("https://fansly.com/home" if e == "location.href" else True if e == drive.wait_js("main") else seq.pop(0) if e == drive.settle_js(sites.FANSLY.skeleton_selector) else
+                         SNAP | {"assets": []} if e == drive.SNAPSHOT_JS else None)
+                return {"result": {"value": value}}
+            if method == "DOM.getDocument":
+                return {"root": {}}
+            if method == "Page.captureScreenshot":
+                return {"data": png}
+            return {}
+
+        ws = FakeCDP(routes)
+        a = drive._verb_args("save", ["home", "--state", "page", "--opener", "-", "--settled", "main", *extra])
+        err = io.StringIO()
+        with patch.object(drive, "_plan_entry", lambda i, r: entry), patch.object(drive, "SETTLE_WINDOW", 0), \
+                contextlib.redirect_stderr(err), contextlib.redirect_stdout(io.StringIO()):
+            rc = asyncio.run(drive.cmd_save(ws, a, root, "s1"))
+            settle = drive.settle_js(sites.FANSLY.skeleton_selector)
+        exprs = [m["params"]["expression"] for m in ws.sent if m["method"] == "Runtime.evaluate"]
+        return rc, root, err.getvalue(), exprs.count(settle), drive.SNAPSHOT_JS in exprs
+
+    quiet = {"net": 0, "skeletons": 0, "text_len": 4, "text_hash": 1}
+    busy = {"net": 2, "skeletons": 0, "text_len": 4, "text_hash": 1}
+    rc, root, err, n, snapped = run([busy] * 50, "--settle-cap", "0")
+    log = root / "unsettled.jsonl"
+    rows = [json.loads(x) for x in log.read_text().splitlines()] if log.exists() else []
+    check(rc == 2 and "save home: unsettled (network) after 0.0s" in err and n == 1 and not snapped
+          and not (root / "pages").exists(), f"past the cap nothing is written: {rc} {err!r} {n}", fails)
+    check(len(rows) == 1 and rows[0]["id"] == "home" and rows[0]["session"] == "s1"
+          and rows[0]["reason"] == "network" and set(rows[0]) == {"id", "session", "reason", "waited_s", "at"},
+          f"one unsettled.jsonl row: {rows}", fails)
+    rc, root, err, n, snapped = run([busy, quiet | {"skeletons": 3, "text_len": 2}, quiet, quiet])
+    check(rc == 0 and n == 4 and snapped and (root / "pages" / "home.html").exists()
+          and not (root / "unsettled.jsonl").exists(), f"settled after four reads then saved: {rc} {n} {err!r}", fails)
+    rc, root, err, n, snapped = run([], "--no-settle")
+    check(rc == 0 and n == 0 and snapped and (root / "pages" / "home.html").exists(),
+          f"--no-settle skips the settle reads: {rc} {n} {err!r}", fails)
+    print("save settle: snapshot only once settled; past the cap one unsettled.jsonl row and no files")
+
+
 def main(argv) -> int:
     fails: list[str] = []
     guard_table(fails)
     recorder_port_table(fails)
     thread_table(fails)
     nav_table(fails)
+    privacy_nav_table(fails)
+    tclick_recheck(fails)
     meta_table(fails)
+    bundle_hash_table(fails)
     save_table(fails)
     key_table(fails)
     asset_table(fails)
@@ -527,6 +1095,9 @@ def main(argv) -> int:
     save_after_navigation(fails)
     font_url_table(fails)
     assets_roundtrip(fails)
+    manifest_table(fails)
+    settle_table(fails)
+    settle_save(fails)
     for f in fails:
         print(f"  FAIL {f}", file=sys.stderr)
     if fails:

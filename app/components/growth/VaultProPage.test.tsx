@@ -1,3 +1,5 @@
+import { sessionDroppedText } from "@/components/growth/VaultProPage";
+import { copyPlatformName, type Platform } from "@/lib/platform";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 
@@ -5,7 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from "vite
 const platform = vi.hoisted(() => ({ current: "onlyfans" as "onlyfans" | "fansly" }));
 vi.mock("@/hooks/useCan", async () => {
   const { can } = await import("@/lib/platform");
-  return { useCan: (_: unknown, cap: Parameters<typeof can>[1]) => can(platform.current, cap) };
+  return { useCan: (_: unknown, cap: Parameters<typeof can>[1]) => can(platform.current, cap), useAccountPlatform: () => platform.current };
 });
 import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 
@@ -1022,4 +1024,13 @@ describe("Vault pro on a Fansly Creator", () => {
       expect(!!within(overflow()).queryByRole("button", { name: "Duplicates" })).toBe(shown);
     },
   );
+});
+
+describe("Vault Pro copy names the Creator's platform", () => {
+  it.each<[string, (p: string) => string, Platform, string]>([
+    ["session dropped", (p) => sessionDroppedText("Ava", p), "onlyfans", "Ava's OnlyFans session has dropped — nothing on this page can load until it is re-captured. Pick another model on the left to keep working."],
+    ["session dropped", (p) => sessionDroppedText("Ava", p), "privacy", "Ava's privacy.com.br session has dropped — nothing on this page can load until it is re-captured. Pick another model on the left to keep working."],
+  ])("%s on %s", (_name, text, p, want) => {
+    expect(text(copyPlatformName(p))).toBe(want);
+  });
 });

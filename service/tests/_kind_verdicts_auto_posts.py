@@ -3,6 +3,7 @@ from __future__ import annotations
 VERDICTS = {
     "fansly": {"auto_posts": {"run": "same", "media": "gated:platform_lacks:create_post:media"}},
     "onlyfans": {"auto_posts": {"run": "same", "media": "same"}},
+    "privacy": {"auto_posts": {"run": "gated:platform_lacks:create_post", "media": "gated:platform_lacks:create_post"}},
 }
 
 PAYLOADS = {"auto_posts": {"run": {"posts": [{"text": "new post", "hours_to_live": 24}]},

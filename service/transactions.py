@@ -10,6 +10,7 @@ from fastapi.responses import StreamingResponse
 from sqlalchemy import and_, func, select
 
 import csv_export
+import tx_rollup
 from attribution_backfill import TRACKED_STATUSES
 from db.engine import get_session
 from db.models import Employee, Fan, Message, Transaction
@@ -27,7 +28,7 @@ _TIPS_CSV_HEADER = (
     "attribution_source",
 )
 _TOP_TIPPERS_CSV_HEADER = (
-    "rank", "account_id", "fan_id", "fan_username", "fan_display_name", "total_cents", "tip_count",
+    "rank", "account_id", "fan_id", "fan_username", "fan_display_name", "total_cents", "currency", "tip_count",
     "last_tip_at",
 )
 
@@ -238,33 +239,37 @@ async def top_tippers(
         # Same cross-employee leak guard as /admin/tips-list.
         await assert_employee_filter_owned(emp_filter)
 
-    q = (
-        select(
-            Transaction.fan_id.label("fan_id"),
-            Transaction.account_id.label("account_id"),
-            func.sum(Transaction.amount_cents).label("total_cents"),
-            func.count().label("tip_count"),
-            func.max(Transaction.occurred_at).label("last_tip_at"),
-        )
-        .where(Transaction.kind.in_(("tip", "tip_post", "tip_stream")))
-        .where(Transaction.status.in_(TRACKED_STATUSES))
-        .where(Transaction.fan_id.is_not(None))
-    )
-    if start:
-        q = q.where(Transaction.occurred_at >= start)
-    if end:
-        q = q.where(Transaction.occurred_at <= end)
-    if account_ids is not None:
-        q = q.where(Transaction.account_id.in_(account_ids))
+    def scoped(*cols: Any):
+        q = (select(*cols)
+             .where(Transaction.kind.in_(("tip", "tip_post", "tip_stream")))
+             .where(Transaction.status.in_(TRACKED_STATUSES))
+             .where(Transaction.fan_id.is_not(None)))
+        if start:
+            q = q.where(Transaction.occurred_at >= start)
+        if end:
+            q = q.where(Transaction.occurred_at <= end)
+        if account_ids is not None:
+            q = q.where(Transaction.account_id.in_(account_ids))
+        if emp_filter is not None:
+            q = q.join(
+                Message,
+                and_(
+                    Message.account_id == Transaction.account_id,
+                    Message.message_id == Transaction.message_id,
+                ),
+            ).where(Message.sent_by_employee_id == emp_filter)
+        return q
 
-    if emp_filter is not None:
-        q = q.join(
-            Message,
-            and_(
-                Message.account_id == Transaction.account_id,
-                Message.message_id == Transaction.message_id,
-            ),
-        ).where(Message.sent_by_employee_id == emp_filter)
+    async with get_session() as s:
+        book = await tx_rollup.ledger(s, account_ids)
+    cur = book.scope(account_ids)
+    q = scoped(
+        Transaction.fan_id.label("fan_id"),
+        Transaction.account_id.label("account_id"),
+        func.sum(Transaction.amount_cents).label("total_cents"),
+        func.count().label("tip_count"),
+        func.max(Transaction.occurred_at).label("last_tip_at"),
+    ).where(book.column(Transaction.account_id) == cur)
 
     q = (
         q.outerjoin(Fan, and_(Fan.account_id == Transaction.account_id, Fan.fan_id == Transaction.fan_id))
@@ -283,12 +288,14 @@ async def top_tippers(
             _csv_filename("top-tippers", from_, to), lambda s: csv_export.query_rows(s, q),
             _TOP_TIPPERS_CSV_HEADER, lambda r: [
                 next(rank), r.account_id, r.fan_id, r.fan_username or "", r.fan_display_name or "",
-                r.total_cents or 0, r.tip_count, r.last_tip_at.isoformat() if r.last_tip_at else "",
+                r.total_cents or 0, cur, r.tip_count, r.last_tip_at.isoformat() if r.last_tip_at else "",
             ],
         )
 
     async with get_session() as s:
         agg_rows = (await s.execute(q.limit(limit))).all()
+        by_cur = dict((await s.execute(scoped(book.column(Transaction.account_id), func.sum(Transaction.amount_cents))
+                                       .group_by(book.column(Transaction.account_id)))).all())
 
     out_rows: list[dict[str, Any]] = []
     for rank, r in enumerate(agg_rows, start=1):
@@ -303,10 +310,11 @@ async def top_tippers(
                     "avatar_url": r.fan_avatar_url,
                 },
                 "total_cents": int(r.total_cents or 0),
+                "currency": cur,
                 "tip_count": int(r.tip_count or 0),
                 "last_tip_at": r.last_tip_at.isoformat() if r.last_tip_at else None,
             }
         )
 
-    return {"rows": out_rows}
+    return {"rows": out_rows, "currency": cur, "subtotals": tx_rollup.subtotals(by_cur)}
 

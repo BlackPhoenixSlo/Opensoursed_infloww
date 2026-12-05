@@ -1,4 +1,4 @@
-{"openapi_sha1": "d9c086042dd6adcb148a7048e6d0e7909d853336",
+{"openapi_sha1": "e7b9cd41036505536ce4989792fa652a4fb48be1",
  "routes": [
   ["GET,HEAD", "/openapi.json", "openapi"],
   ["GET,HEAD", "/docs", "swagger_ui_html"],
@@ -686,6 +686,7 @@
   ["GET", "/admin/rev/live", "admin_rev_live"],
   ["POST", "/admin/session/bootstrap", "bootstrap_session"],
   ["POST", "/admin/session/fansly", "bootstrap_fansly_session"],
+  ["POST", "/admin/session/privacy", "bootstrap_privacy_session"],
   ["GET", "/admin/accounts", "admin_accounts_list"],
   ["GET", "/admin/accounts/roster-counts", "admin_accounts_roster_counts"],
   ["POST", "/admin/view-lease", "admin_view_lease"],

@@ -175,20 +175,54 @@ def bootstrap_fansly_session(body: _FanslySessionBody = Body(...)) -> dict[str, 
         token=body.token, session_id=body.id, account_id=account_id, device_id=body.device_id,
         user_agent=body.user_agent, accept_language=body.accept_language, check_key=body.check_key,
     )
+    return _link_pasted("fansly", fansly_backend, session, account_id,
+                        nickname=body.nickname, make_active=body.make_active)
+
+
+def _link_pasted(platform_key: str, backend, session: dict, account_id: str, *, nickname: str | None,
+                 make_active: bool) -> dict[str, Any]:
+    import remote_login
+
     try:
-        me, session = fansly_backend.prove(session)
-        fansly_backend.save(session, me, nickname=body.nickname, make_active=body.make_active)
+        me, session = backend.prove(session)
+        with remote_login.hold_proven(account_id):
+            backend.save(session, me, nickname=nickname, make_active=make_active)
     except account_registry.NotAnAccountId as e:
         raise HTTPException(status_code=400, detail=str(e))
-    except account_registry.AccountConflict as e:
+    except (account_registry.AccountConflict, remote_login.RemoteLoginConflict) as e:
         raise HTTPException(status_code=409, detail=str(e))
-    except fansly_backend.SessionRefused as e:
+    except backend.SessionRefused as e:
         raise HTTPException(status_code=400, detail=str(e))
-    name = me.get("name") or me.get("username")
 
     post_bootstrap_hooks(account_id)
 
-    return {"ok": True, "account_id": account_id, "platform": "fansly", "name": name}
+    return {"ok": True, "account_id": account_id, "platform": platform_key,
+            "name": me.get("name") or me.get("username")}
+
+
+class _PrivacySessionBody(BaseModel):
+    token: str = Field(..., description="privacy.com.br session JWT")
+    accountId: str = Field(..., description="the creator account id (ours)")
+    user_agent: str = Field(..., description="the capturing browser's user agent")
+    nickname: str | None = Field(None, description="friendly label for the switcher")
+    make_active: bool = Field(True)
+
+
+@router.post("/admin/session/privacy", dependencies=[Depends(credential_write)])
+def bootstrap_privacy_session(body: _PrivacySessionBody = Body(...)) -> dict[str, Any]:
+    import privacy_backend
+
+    account_id = str(body.accountId)
+    session = privacy_backend.session_blob(token=body.token)
+    try:
+        token_id = privacy_backend.creator_id(session)
+    except privacy_backend.SessionRefused as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    if token_id != account_id:
+        raise HTTPException(status_code=400,
+                            detail=f"this session belongs to privacy.com.br account {token_id}, not {account_id}")
+    return _link_pasted(privacy_backend.KEY, privacy_backend, session, account_id,
+                        nickname=body.nickname, make_active=body.make_active)
 
 
 

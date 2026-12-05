@@ -7,7 +7,7 @@ from pathlib import Path
 from typing import AsyncIterator
 
 from dotenv import load_dotenv
-from sqlalchemy import event
+from sqlalchemy import create_engine, event
 from sqlalchemy import exc as sqla_exc
 from sqlalchemy.ext.asyncio import (
     AsyncEngine,
@@ -15,7 +15,7 @@ from sqlalchemy.ext.asyncio import (
     async_sessionmaker,
     create_async_engine,
 )
-from sqlalchemy.pool import AsyncAdaptedQueuePool
+from sqlalchemy.pool import AsyncAdaptedQueuePool, NullPool
 from sqlalchemy.util import queue as sqla_queue
 
 HERE = Path(__file__).resolve().parent
@@ -29,6 +29,29 @@ DATABASE_URL = os.environ.get(
 
 def sync_database_url(url: str | None = None) -> str:
     return (DATABASE_URL if url is None else url).replace("+aiosqlite", "").replace("+asyncpg", "")
+
+
+_read_only_engine = None
+
+
+def read_only_sync_engine():
+    global _read_only_engine
+    if _read_only_engine is None:
+        url = sync_database_url()
+        sqlite = url.startswith("sqlite")
+        # NullPool: callers run in asyncio.to_thread; pooled fds hit EMFILE in the relay.
+        eng = create_engine(url, poolclass=NullPool, hide_parameters=True,
+                            connect_args={"check_same_thread": False} if sqlite else {})
+        if sqlite:
+            @event.listens_for(eng, "connect")
+            def _read_only(dbapi_conn, _record):   # noqa: ANN001
+                cur = dbapi_conn.cursor()
+                cur.execute("PRAGMA query_only=1")
+                cur.execute("PRAGMA busy_timeout=5000")
+                cur.close()
+        _read_only_engine = eng
+    return _read_only_engine
+
 
 _is_sqlite = DATABASE_URL.startswith("sqlite")
 

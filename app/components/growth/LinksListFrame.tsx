@@ -15,11 +15,13 @@ import { AccountAvatarPicture } from "@/components/ui/AccountAvatarPicture";
 import { Menu } from "@/components/ui/Menu";
 import { useActionAllowed } from "@/components/shell/useGrantedPages";
 import { useActiveAccounts } from "@/hooks/useAccounts";
+import { useAccountPlatform } from "@/hooks/useCan";
 import type { AccountMeta } from "@/lib/relay";
 import { useAppliedSettings } from "@/lib/appliedSettings";
 import { downloadCsv as saveCsv } from "@/lib/csv";
 import { parseUtc } from "@/lib/format";
 import { EXTRA_LABEL } from "@/lib/openinflowwwwExtras";
+import { copyPlatformName } from "@/lib/platform";
 import { utcOffsetLabel } from "@/lib/utcOffset";
 import { cn } from "@/lib/utils";
 import { Skeleton, SkeletonRows } from "@/components/ui/Skeleton";
@@ -335,17 +337,26 @@ export function useSessionGone(accountId: string | null): boolean {
   return !!a && (!a.has_session || !!a.session_dead_at);
 }
 
-export function Reconnect() {
+export const reconnectText = (platform: string) => ({
+  text: `Creator's ${platform} account is disconnected from Infloww`, relink: `Relink ${platform} account`,
+});
+
+export const unreachableText = (platform: string, rest = "showing nothing.") => `${platform} not reachable — ${rest}`;
+
+export const notOnPlatformTitle = (platform: string) => `Not on ${platform}`;
+
+export function Reconnect({ platform }: { platform: string }) {
+  const t = reconnectText(platform);
   return (
     <EmptyState
       kind="creator"
-      text="Creator's OnlyFans account is disconnected from Infloww"
-      action={<Link href="/creators" className="text-sm text-cta hover:opacity-90">Relink OnlyFans account</Link>}
+      text={t.text}
+      action={<Link href="/creators" className="text-sm text-cta hover:opacity-90">{t.relink}</Link>}
     />
   );
 }
 
-export function Unreachable({ className, text = "OnlyFans not reachable — showing nothing." }: {
+export function Unreachable({ className, text = unreachableText(copyPlatformName(null)) }: {
   className?: string; text?: string;
 }) {
   return (
@@ -548,6 +559,7 @@ export default function LinksListFrame<T>({
 }) {
   const text = VARIANT_TEXT[variant];
   const sessionGone = useSessionGone(accountId);
+  const platform = copyPlatformName(useAccountPlatform(accountId));
   const exportAllowed = useActionAllowed("export");
   const f = filters;
   const pages = Math.max(1, Math.ceil(rows.length / f.pageSize));
@@ -565,7 +577,7 @@ export default function LinksListFrame<T>({
     <input type="checkbox" aria-label={`Select ${rowName(r)}`} checked={sel.selected.includes(rowKey(r))}
       onChange={(e) => pick(rowKey(r), e.target.checked)} />
   ) : (
-    <input type="checkbox" disabled title={sel ? "Not on OnlyFans" : NOT_WIRED} aria-label={`Select ${rowName(r)}`} />
+    <input type="checkbox" disabled title={sel ? notOnPlatformTitle(platform) : NOT_WIRED} aria-label={`Select ${rowName(r)}`} />
   ));
 
   return (
@@ -621,7 +633,7 @@ export default function LinksListFrame<T>({
 
         {phone ? (
           <PhoneCards
-            rows={shown} loading={loading} sessionGone={sessionGone} rowKey={rowKey} nameCell={nameCell} actions={actions}
+            rows={shown} loading={loading} sessionGone={sessionGone} platform={platform} rowKey={rowKey} nameCell={nameCell} actions={actions}
             expanded={expanded} rowBox={rowBox}
             metrics={phoneMetrics.map((t) => columns.find((c) => c.title === t)).filter((c): c is FrameCol<T> => !!c).slice(0, 3)}
           />
@@ -649,7 +661,7 @@ export default function LinksListFrame<T>({
               {loading ? (
                 <SkeletonRows cols={span} rows={5} cellClassName={TD} />
               ) : sessionGone && shown.length === 0 ? (
-                <tr><td colSpan={span} className="py-16"><Reconnect /></td></tr>
+                <tr><td colSpan={span} className="py-16"><Reconnect platform={platform} /></td></tr>
               ) : shown.length === 0 ? (
                 <tr><td colSpan={span} className="h-[250px]"><EmptyState kind="search" text="No data" /></td></tr>
               ) : shown.map((r) => (
@@ -680,8 +692,9 @@ export default function LinksListFrame<T>({
 
 const PHONE = "(max-width: 767px)";
 
-function PhoneCards<T>({ rows, loading, sessionGone, rowKey, nameCell, actions, expanded, rowBox, metrics }: {
+function PhoneCards<T>({ rows, loading, sessionGone, platform, rowKey, nameCell, actions, expanded, rowBox, metrics }: {
   rows: T[];
+  platform: string;
   loading: boolean;
   sessionGone: boolean;
   rowKey: (row: T) => string;
@@ -695,7 +708,7 @@ function PhoneCards<T>({ rows, loading, sessionGone, rowKey, nameCell, actions, 
     return <div className="space-y-2" data-loading>{[0, 1, 2].map((i) => <Skeleton key={i} className="h-28 rounded-lg" />)}</div>;
   }
   if (rows.length === 0) {
-    return <div className="py-12">{sessionGone ? <Reconnect /> : <EmptyState kind="search" text="No data" />}</div>;
+    return <div className="py-12">{sessionGone ? <Reconnect platform={platform} /> : <EmptyState kind="search" text="No data" />}</div>;
   }
   return (
     <ul aria-label="Links list" className="space-y-2">

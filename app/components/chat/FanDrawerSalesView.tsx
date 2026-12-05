@@ -4,12 +4,10 @@
 import { useEffect, useState } from "react";
 
 import { type FanChatMediaItem } from "@/hooks/useFanChatMedia";
-import { type PpvHistoryItem } from "@/hooks/useFanPpvHistory";
 import { blurGroupClass, blurImageClass, useBlurMode } from "@/hooks/useBlurMode";
 import { HOVER_DELAY_MS, scrubCountdownSec, SCRUB_FRAMES, useHoverPreview } from "@/hooks/useHoverPreview";
-import { fmtPrice } from "@/lib/format";
+import { minorDigits, money } from "@/lib/format";
 import { proxyImage, proxyScrubFrame } from "@/lib/mediaUrl";
-import { fmtCents } from "@/lib/messageFormat";
 import { MP } from "@/lib/messagesPro";
 import { stripOFHtml } from "@/lib/ofHtml";
 import { extraTitle } from "@/lib/openinflowwwwExtras";
@@ -17,109 +15,39 @@ import { type VaultMedia } from "@/lib/relay";
 import { cn, fmtRelTime } from "@/lib/utils";
 import { vaultFilesFromChat } from "@/lib/vaultFiles";
 import {
-  buildSaleRows, fmtFullDateTime, formatAccounting, parseUtcMs, pickThumbs, salesBars,
-  type LightboxMedia, type PpvSaleRowData, type PpvSaleThumb,
+  fmtFullDateTime, formatAccounting, pickThumbs,
+  type LightboxMedia, type PpvPoint, type PpvSaleThumb,
 } from "./fanDrawerSales";
 import { type PickedTemplate } from "./TemplatePicker";
 
-export function SalesTable({ items }: { items: PpvHistoryItem[] }) {
-  if (items.length === 0) return null;
-  const th = cn(MP.insights.salesHead, "border-border text-fg-dim");
-  const td = cn(MP.insights.salesCell, "border-border whitespace-nowrap");
-  return (
-    <table className={cn(MP.insights.salesTable, "w-full border-collapse")}>
-      <thead>
-        <tr>
-          <th className={cn(th, "text-left")}>Date</th>
-          <th className={cn(th, "text-right")}>Gross</th>
-          <th className={cn(th, "text-right")}>Net</th>
-          <th className={cn(th, "text-left")}>Sent by</th>
-        </tr>
-      </thead>
-      <tbody>
-        {items.map((i) => {
-          const t = parseUtcMs(i.purchased_at);
-          return (
-            <tr key={i.transaction_id}>
-              <td className={td}>
-                {t == null ? "—" : new Date(t).toLocaleDateString([], { month: "short", day: "numeric" })}
-              </td>
-              <td className={cn(td, "text-right")}>{fmtPrice(i.price_cents)}</td>
-              <td className={cn(td, "text-right text-fg-dim")}>{i.net_cents == null ? "—" : fmtPrice(i.net_cents)}</td>
-              <td className={td}>{i.employee_name ?? "—"}</td>
-            </tr>
-          );
-        })}
-      </tbody>
-    </table>
-  );
+function PricePill({ cents, currency }: { cents: number; currency: string | null }) {
+  const text = money(cents, currency);
+  return text.startsWith("$") ? <><span className="opacity-90">$</span>{text.slice(1)}</> : <>{text}</>;
 }
 
 const INITIAL_SALE_ROWS = 3;
 
-export function PurchasesOverTime({ items, loading }: { items: PpvHistoryItem[]; loading: boolean }) {
-  if (loading && items.length === 0) {
-    return <div className={cn(MP.ours.FanDrawer.status, "text-fg-dim")}>Loading purchase history…</div>;
-  }
-  if (items.length === 0) {
-    return <div className={cn(MP.ours.FanDrawer.status, "text-fg-dim")}>No PPV purchases yet.</div>;
-  }
-  const { buckets, max, first, step } = salesBars(items);
-  const day = (ms: number) => new Date(ms).toLocaleDateString();
-  return (
-    <>
-      <div role="img" aria-label="Purchases over time" className={cn(MP.insights.chart, "flex items-end")}>
-        {buckets.map((v, i) => (
-          <span
-            key={i}
-            title={`${day(first + i * step)} – ${day(first + (i + 1) * step)}: ${fmtCents(v)}`}
-            style={{ height: `${max > 0 ? Math.max(2, Math.round((v * 100) / max)) : 2}%` }}
-            className={cn(MP.insights.bar, "flex-1 block", v ? "bg-accent" : "bg-bg-elev-2")}
-          />
-        ))}
-      </div>
-      <div className={cn(MP.insights.axis, "flex justify-between text-fg-dim")}>
-        <span>{new Date(first).toLocaleDateString([], { month: "short", day: "numeric", year: "2-digit" })}</span>
-        <span>peak {fmtCents(max)}</span>
-        <span>now</span>
-      </div>
-    </>
-  );
-}
-
 export function PpvSalesSection({
-  items, loading,
-  chatMedia, chatMediaLoading, chatMediaFetching, chatMediaUpdatedAt,
-  accountId,
-  salesLimit, onLoadMore, onRefresh, onOpenMedia, serverFetching,
+  points, loading, failed, onRetry, currency, accountId,
+  fetching, updatedAt, canLoadMore, loadingMore, onLoadMore, onRefresh, onOpenMedia,
 }: {
-  items: PpvHistoryItem[];
+  points: PpvPoint[];
   loading: boolean;
-  chatMedia: FanChatMediaItem[];
-  chatMediaLoading: boolean;
-  chatMediaFetching: boolean;
-  chatMediaUpdatedAt: number;
+  failed: boolean;
+  onRetry: () => void;
+  currency: string | null;
   accountId: string;
-  salesLimit: number;
+  fetching: boolean;
+  updatedAt: number;
+  canLoadMore: boolean;
+  loadingMore: boolean;
   onLoadMore: () => void;
-  onRefresh: () => void;
+  onRefresh?: () => void;
   onOpenMedia: (m: LightboxMedia) => void;
-  serverFetching: boolean;
 }) {
-  const detailRows = buildSaleRows(chatMedia, items);
-
+  const rows = [...points].reverse();
   const [showAll, setShowAll] = useState(false);
   const [expandedKeys, setExpandedKeys] = useState<Set<string>>(() => new Set());
-
-  const [showLoading, setShowLoading] = useState(false);
-  useEffect(() => {
-    if (!(chatMediaLoading && chatMedia.length === 0)) {
-      setShowLoading(false);
-      return;
-    }
-    const t = window.setTimeout(() => setShowLoading(true), 300);
-    return () => window.clearTimeout(t);
-  }, [chatMediaLoading, chatMedia.length]);
 
   const toggleExpanded = (key: string) => {
     setExpandedKeys((prev) => {
@@ -129,45 +57,51 @@ export function PpvSalesSection({
     });
   };
 
-  const visibleRows = showAll ? detailRows : detailRows.slice(0, INITIAL_SALE_ROWS);
-  const hiddenCount = detailRows.length - visibleRows.length;
+  const visibleRows = showAll ? rows : rows.slice(0, INITIAL_SALE_ROWS);
+  const hiddenCount = rows.length - visibleRows.length;
+  const status = cn(MP.ours.FanDrawer.status, "text-fg-dim");
 
   return (
     <div className="space-y-2 mt-3">
       <div className="flex items-center justify-end gap-2">
-        {showLoading && (
-          <span className={cn(MP.ours.FanDrawer.mediaStamp, "text-fg-dim")}>loading media…</span>
-        )}
-        {!chatMediaLoading && chatMediaUpdatedAt > 0 && (
-          <span className={cn(MP.ours.FanDrawer.mediaStamp, "text-fg-dim")} title={new Date(chatMediaUpdatedAt).toLocaleString()}>
-            {fmtRelTime(new Date(chatMediaUpdatedAt).toISOString())}
+        {updatedAt > 0 && (
+          <span className={cn(MP.ours.FanDrawer.mediaStamp, "text-fg-dim")} title={new Date(updatedAt).toLocaleString()}>
+            {fmtRelTime(new Date(updatedAt).toISOString())}
           </span>
         )}
-        <button
-          type="button"
-          onClick={onRefresh}
-          disabled={chatMediaFetching}
-          title="Refresh OnlyFans gallery now (otherwise auto-refreshes after 30 min)"
-          aria-label="Refresh gallery"
-          className={cn(
-            MP.ours.FanDrawer.mediaRefresh,
-            "grid md:block place-items-center text-fg-dim hover:text-fg disabled:opacity-50",
-            chatMediaFetching && "animate-spin",
-          )}
-        >
-          ↻
-        </button>
+        {onRefresh && (
+          <button
+            type="button"
+            onClick={onRefresh}
+            disabled={fetching}
+            title="Refresh OnlyFans gallery now (otherwise auto-refreshes after 30 min)"
+            aria-label="Refresh gallery"
+            className={cn(
+              MP.ours.FanDrawer.mediaRefresh,
+              "grid md:block place-items-center text-fg-dim hover:text-fg disabled:opacity-50",
+              fetching && "animate-spin",
+            )}
+          >
+            ↻
+          </button>
+        )}
       </div>
-      {loading && items.length === 0 ? (
-        <div className={cn(MP.ours.FanDrawer.status, "text-fg-dim")}>Loading purchase history…</div>
-      ) : items.length === 0 ? (
-        <div className={cn(MP.ours.FanDrawer.status, "text-fg-dim")}>No PPV purchases yet.</div>
+      {rows.length === 0 ? (
+        loading ? <div className={status}>Loading PPVs…</div>
+        : failed ? (
+          <div className={status}>
+            Couldn&apos;t load PPVs.{" "}
+            <button type="button" onClick={onRetry} className="underline hover:text-fg">Retry</button>
+          </div>
+        )
+        : <div className={status}>No PPVs sent yet.</div>
       ) : (
         <div className="space-y-2">
           {visibleRows.map((row) => (
             <PpvSaleRow
               key={row.key}
               row={row}
+              currency={currency}
               accountId={accountId}
               expanded={expandedKeys.has(row.key)}
               onToggle={() => toggleExpanded(row.key)}
@@ -183,7 +117,7 @@ export function PpvSalesSection({
               Show {hiddenCount} more
             </button>
           )}
-          {showAll && detailRows.length > INITIAL_SALE_ROWS && (
+          {showAll && rows.length > INITIAL_SALE_ROWS && (
             <button
               type="button"
               onClick={() => setShowAll(false)}
@@ -192,16 +126,14 @@ export function PpvSalesSection({
               Show less
             </button>
           )}
-          {showAll
-            && items.length >= salesLimit
-            && salesLimit < 200 && (
+          {showAll && canLoadMore && (
             <button
               type="button"
               onClick={onLoadMore}
-              disabled={serverFetching}
+              disabled={loadingMore}
               className={cn(MP.ours.FanDrawer.loadMore, "w-full text-[var(--inf-accent-text,var(--color-accent))] border-dashed border-accent/50 disabled:opacity-50 disabled:cursor-progress")}
             >
-              {serverFetching ? "Loading…" : "Load more from server"}
+              {loadingMore ? "Loading…" : "Load more from server"}
             </button>
           )}
         </div>
@@ -211,9 +143,10 @@ export function PpvSalesSection({
 }
 
 export function UnsoldPpvsSection({
-  items, loading, failed, onRetry, accountId, onComposeWith,
+  items, loading, failed, onRetry, accountId, currency, onComposeWith,
 }: {
   items: FanChatMediaItem[];
+  currency: string | null;
   loading: boolean;
   failed: boolean;
   onRetry: () => void;
@@ -228,6 +161,7 @@ export function UnsoldPpvsSection({
           key={m.id}
           item={m}
           accountId={accountId}
+          currency={currency}
           onComposeWith={onComposeWith}
         />
       )) : loading ? (
@@ -245,14 +179,15 @@ export function UnsoldPpvsSection({
 }
 
 function UnsoldPpvRow({
-  item, accountId, onComposeWith,
+  item, accountId, currency, onComposeWith,
 }: {
   item: FanChatMediaItem;
+  currency: string | null;
   accountId: string;
   onComposeWith?: (t: PickedTemplate) => void;
 }) {
   const text = stripOFHtml(item.text);
-  const priceCents = Math.round((item.price ?? 0) * 100);
+  const priceCents = Math.round((item.price ?? 0) * 10 ** (currency ? minorDigits(currency) : 2));
   const thumbs = pickThumbs(item.media);
   const [blurMode] = useBlurMode();
   const handleSend = () => {
@@ -281,7 +216,7 @@ function UnsoldPpvRow({
     <div className="rounded-md bg-[var(--inf-card,var(--color-bg-elev-1))] border border-[var(--inf-card-border,var(--color-border))] overflow-hidden">
       <div className="flex items-center gap-2 px-2 py-1.5">
         <span className={cn(MP.ours.FanDrawer.pricePill, "inline-flex items-center bg-warn text-white")}>
-          <span className="opacity-90">$</span>{fmtPrice(priceCents).slice(1)}
+          <PricePill cents={priceCents} currency={currency} />
         </span>
         <span className={cn(MP.ours.FanDrawer.rowDate, "text-fg-dim flex-1 min-w-0 truncate")}>
           {fmtFullDateTime(item.createdAt)}
@@ -334,15 +269,16 @@ function UnsoldPpvRow({
 }
 
 function PpvSaleRow({
-  row, accountId, expanded, onToggle, onOpenMedia,
+  row, currency, accountId, expanded, onToggle, onOpenMedia,
 }: {
-  row: PpvSaleRowData;
+  row: PpvPoint;
+  currency: string | null;
   accountId: string;
   expanded: boolean;
   onToggle: () => void;
   onOpenMedia: (m: LightboxMedia) => void;
 }) {
-  const accounting = formatAccounting(row);
+  const accounting = formatAccounting(row, currency);
   const [blurMode] = useBlurMode();
   return (
     <div className="rounded-md bg-[var(--inf-card,var(--color-bg-elev-1))] border border-[var(--inf-card-border,var(--color-border))] overflow-hidden">
@@ -352,12 +288,24 @@ function PpvSaleRow({
         aria-expanded={expanded}
         className="w-full flex items-center gap-2 px-2 py-1.5 text-left hover:bg-bg-elev-2/40"
       >
-        <span className={cn(MP.ours.FanDrawer.pricePill, "inline-flex items-center bg-ok text-white")}>
-          <span className="opacity-90">$</span>{fmtPrice(row.priceCents).slice(1)}
+        <span className={cn(
+          MP.ours.FanDrawer.pricePill, "inline-flex items-center text-white",
+          row.bought ? "bg-[var(--inf-ppv-bought,var(--color-ok))]" : "bg-[var(--inf-ppv-locked,var(--color-err))]",
+        )}>
+          <PricePill cents={row.priceCents} currency={currency} />
         </span>
         <span className={cn(MP.ours.FanDrawer.rowDate, "text-fg-dim flex-1 min-w-0 truncate")}>
-          {fmtFullDateTime(row.purchasedAt)}
+          {fmtFullDateTime(row.purchasedAt ?? row.at)}
         </span>
+        {row.bought ? (
+          <span className={cn(MP.ours.FanDrawer.rowDate, "shrink-0 text-fg-dim truncate")}>
+            {row.netCents != null && `net ${money(row.netCents, currency)}`}
+            {row.netCents != null && row.employeeName && " · "}
+            {row.employeeName && <span style={row.employeeColor ? { color: row.employeeColor } : undefined}>{row.employeeName}</span>}
+          </span>
+        ) : (
+          <span className={cn(MP.ours.FanDrawer.rowDate, "shrink-0 text-fg-dim")}>Locked</span>
+        )}
         <span className={cn(MP.ours.FanDrawer.rowChevron, "text-fg-dim transition-transform", expanded && "rotate-180")}>
           ▾
         </span>

@@ -199,7 +199,7 @@ describe("/creators — the filter bar narrows the table", () => {
     expect(search()).toHaveAttribute("maxLength", "50");
     const opts = (name: string) => within(filter(name)).getAllByRole("option").map((o) => o.textContent);
     const searchable = (name: string) => [...(listOf(filter(name))?.querySelectorAll("option") ?? [])].map((o) => o.value);
-    expect(opts("Platform")).toEqual(["Platform", "OnlyFans", "Fansly"]);
+    expect(opts("Platform")).toEqual(["Platform", "OnlyFans", "Fansly", "privacy.com.br"]);
     expect(opts("Connectivity status")).toEqual([
       "Connectivity status", "Connected", "Disconnected", "Not connected", "Pending connection", "2FA required",
     ]);
@@ -1102,6 +1102,23 @@ describe("/creators — the row's ⋮ menu", () => {
       renderWithProviders(<Page />);
       const d = await screen.findByRole("dialog", { name: "Link creator account" });
       await waitFor(() => expect(within(d).getByRole("region", { name: "Browserbase login" })).toHaveFocus());
+      expect(window.location.search).toBe("");
+    } finally {
+      window.history.replaceState(null, "", "/");
+    }
+  });
+
+  it.each([
+    ["onlyfans", "Browserbase login"],
+    ["fansly", "Fansly browser login"],
+    ["privacy", "privacy.com.br browser login"],
+  ])("opens a ?relink=%s 2FA notification at that platform's browser login (%s)", async (platform, region) => {
+    fleet();
+    window.history.replaceState(null, "", `/creators?relink=${platform}`);
+    try {
+      renderWithProviders(<Page />);
+      const d = await screen.findByRole("dialog", { name: "Link creator account" });
+      await waitFor(() => expect(within(d).getByRole("region", { name: region })).toHaveFocus());
       expect(window.location.search).toBe("");
     } finally {
       window.history.replaceState(null, "", "/");

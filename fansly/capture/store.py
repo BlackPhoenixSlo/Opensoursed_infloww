@@ -44,7 +44,7 @@ def read_beat(path: Path):
 
 def known_identities(root: Path) -> list:
     out = []
-    for f in (root / "sessions").glob("*/identities.json"):
+    for f in [root / "identities.json", *(root / "sessions").glob("*/identities.json")]:
         data = read_json(f)
         if isinstance(data, list):
             out.extend(i for i in data if isinstance(i, dict))

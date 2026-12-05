@@ -109,6 +109,19 @@ PROXY_RETRIES = 3
 PROXY_RETRY_MINUTES = 5
 PROXY_DEFER_KINDS: frozenset[str] = frozenset({"mass_premade", "send_mass_message"})
 
+KIND_WRITE_METHOD: dict[str, str] = {
+    **dict.fromkeys(("autoreply", "birthday_message", "nudge_online", "nudge_online_fire", "scheduled_send",
+                     "send_followup", "send_welcome"), "send_message"),
+    **dict.fromkeys(("auto_posts", "s4s_post"), "create_post"),
+    **dict.fromkeys(("mass_premade", "send_mass_message"), "send_mass_message"),
+    "auto_follow": "follow_user",
+    "auto_stories": "post_story_from_url",
+}
+
+
+def write_method(kind: str) -> str | None:
+    return KIND_WRITE_METHOD.get(canonical_kind(kind))
+
 
 def defers_refusal(kind: str, refused: bool, wrote: WriteState) -> bool:
     return refused and wrote == "none" and canonical_kind(kind) in PROXY_DEFER_KINDS

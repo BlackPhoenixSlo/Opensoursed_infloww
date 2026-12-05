@@ -331,6 +331,8 @@ async def threshold_fan_ids(
 ) -> set[int]:
     # Fail closed: a fan with no data for a threshold fails it, so a threshold can only shrink the audience.
     from automations.lifecycle_messages import _sub_data
+    if (min_spent_cents is not None or min_tips_cents is not None) and not platforms.usd_ledger(account_id):
+        return set()
     now = now or datetime.utcnow()
     roster_since: dict[int, datetime] = {}
     for u in roster or []:
@@ -424,7 +426,9 @@ async def resolve_mass_audience(
         )
         included = list(dict.fromkeys([*included, *unread_ids]))
 
-    if min_spent_cents or min_tips_cents or subscribed_over_days or expired_over_days:
+    if (min_spent_cents is not None or min_tips_cents is not None) and not platforms.usd_ledger(account_id):
+        included = []
+    elif min_spent_cents or min_tips_cents or subscribed_over_days or expired_over_days:
         c = client
         if c is None and (online_now or user_lists or excluded_user_lists):
             import automation_executor as ax

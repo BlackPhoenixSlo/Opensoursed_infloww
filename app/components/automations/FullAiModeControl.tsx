@@ -5,10 +5,12 @@ import { useState } from "react";
 
 import { ROW } from "@/components/automations/automationPage";
 import { IfButton, IfModal } from "@/components/ui/infloww";
+import { useAccountPlatform } from "@/hooks/useCan";
 import { useFullAiMode, useSetFullAiMode, type FullAiMode } from "@/hooks/useFullAiMode";
+import { copyPlatformName } from "@/lib/platform";
 import { cn } from "@/lib/utils";
 
-export const LIVE_CONFIRM = "Replies will be sent to fans on OnlyFans.";
+export const liveConfirm = (platform: string) => `Replies will be sent to fans on ${platform}.`;
 
 const MODE_LABEL: Record<FullAiMode, string> = { off: "Off", live: "Live", shadow: "Shadow (records only)" };
 
@@ -16,6 +18,7 @@ export function FullAiModeControl({ accountId }: { accountId: string }) {
   const modeQ = useFullAiMode(accountId);
   const setMode = useSetFullAiMode(accountId);
   const [confirming, setConfirming] = useState(false);
+  const platform = copyPlatformName(useAccountPlatform(accountId));
   const m = modeQ.data;
   const blocked = (m?.blockers.length ?? 0) > 0;
 
@@ -59,7 +62,7 @@ export function FullAiModeControl({ accountId }: { accountId: string }) {
               </IfButton>
             </>
           )}>
-          <p className="text-fg-dim">{LIVE_CONFIRM}</p>
+          <p className="text-fg-dim">{liveConfirm(platform)}</p>
         </IfModal>
       )}
     </div>

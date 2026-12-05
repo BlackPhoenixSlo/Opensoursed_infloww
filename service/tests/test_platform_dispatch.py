@@ -24,6 +24,7 @@ import fansly_backend  # noqa: E402
 from fansly_revenue import TickResult  # noqa: E402
 import of_ws  # noqa: E402
 import platforms  # noqa: E402
+import privacy_backend  # noqa: E402
 import purchase_poll  # noqa: E402
 import transaction_ingest  # noqa: E402
 from db.engine import get_session  # noqa: E402
@@ -386,6 +387,15 @@ def case_backend_api_error_with_status_code_answers_it():
     assert r.json() == {"ok": False, "error": "fansly", "detail": "Fansly has no unsend"}, r.json()
 
 
+def case_backend_api_error_with_status_code_none_answers_502():
+    class _NoUpstream(fansly_backend.APIError):
+        status_code = None
+
+    r = _unsend(_NoUpstream("no upstream response"))
+    assert r.status_code == 502, (r.status_code, r.text)
+    assert r.json() == {"ok": False, "error": "fansly", "detail": "no upstream response"}, r.json()
+
+
 from sqlalchemy import func, select, text  # noqa: E402
 
 import account_health  # noqa: E402
@@ -543,8 +553,18 @@ async def _history_unread_gate_on(client: _ProbeClient) -> bool:
         AID, client.user_id, client, next(_history_fan_ids), None,
         page_size=1, max_pages=1, of_unread=True,
     )
-    assert client.calls in (["desc"], ["desc", "asc"]), client.calls
-    return client.calls == ["desc"]
+    return {(): None, ("desc",): True, ("desc", "asc"): False}[tuple(client.calls)]
+
+
+async def _thread_peek_on(client: _ProbeClient) -> bool:
+    client.calls.clear()
+    fan = next(_history_fan_ids)
+    await scrape_chats._scrape_one_chat(
+        AID, client.user_id, client, fan, None,
+        page_size=1, max_pages=1, last_message={"id": fan * 10, "fromUser": {"id": fan}},
+    )
+    assert client.calls in ([], ["desc"], ["desc", "asc"]), client.calls
+    return client.calls != []
 
 
 PROBES = {
@@ -556,7 +576,10 @@ PROBES = {
     Lack.SHARED_REFRESH: _shared_refresh_on,
     Lack.NEAR_SCHEDULE_MEDIA: _near_schedule_media_on,
     Lack.SERVER_SCHEDULE: _server_schedule_on,
+    Lack.THREAD_PEEK: _thread_peek_on,
 }
+FANSLY_KEEPS = frozenset({Lack.THREAD_PEEK})
+MASKED = {Lack.THREAD_PEEK: {Lack.HISTORY_UNREAD_GATE: None}}
 UNCONSUMED = frozenset({Lack.TIP_LEDGER, Lack.PURCHASE_LINKAGE, Lack.RENEWAL_STATE,
                         Lack.LAPSE_DETECTION, Lack.RETURN_DETECTION, Lack.PROMOTION_TYPE})
 
@@ -565,7 +588,7 @@ async def _probe_all(client: _ProbeClient) -> dict:
     return {flag: await probe(client) for flag, probe in PROBES.items()}
 
 
-async def case_onlyfans_keeps_every_policy_and_fansly_lacks_every_one():
+async def case_onlyfans_keeps_every_policy_and_fansly_keeps_only_thread_peek():
     assert set(PROBES) == set(Lack) - UNCONSUMED
     client = _ProbeClient()
     with _patched(client_pool, get=lambda aid: client), \
@@ -576,7 +599,7 @@ async def case_onlyfans_keeps_every_policy_and_fansly_lacks_every_one():
             assert got == {f: True for f in PROBES}, (meta, got)
         with _fansly():
             got = await _probe_all(client)
-        assert got == {f: False for f in PROBES}, got
+        assert got == {f: f in FANSLY_KEEPS for f in PROBES}, got
 
 
 async def case_each_lacks_flag_turns_off_only_its_policy():
@@ -585,7 +608,7 @@ async def case_each_lacks_flag_turns_off_only_its_policy():
         plat = _one_flag_platform("third", {flag}, client)
         with _patched(platforms, for_account=lambda aid, p=plat: p):
             got = await _probe_all(client)
-        assert got == {f: f is not flag for f in PROBES}, (flag, got)
+        assert got == {f: MASKED.get(flag, {}).get(f, f is not flag) for f in PROBES}, (flag, got)
 
 
 def case_free_follow_skips_the_price_check_only_when_opted_in():
@@ -702,6 +725,96 @@ def case_a_creator_holding_only_its_fansly_session_file_has_a_session():
         assert accounts.get_active_account_id() == "of1"
         accounts.set_active_account_id("none1")
         assert accounts.get_active_account_id() == "fy1"
+
+
+def _privacy():
+    return _patched(accounts, get_platform=lambda aid: "privacy")
+
+
+def case_privacy_client_loads_come_from_the_backend_module():
+    shim = object()
+    asked: list[str] = []
+
+    def no_pool(aid):
+        raise AssertionError("client_pool asked on a privacy.com.br path")
+
+    with _privacy(), _patched(client_pool, get=no_pool), \
+            _patched(privacy_backend, get_client=lambda aid: asked.append(aid) or shim), \
+            _patched(fansly_backend, get_client=_no_backend_client):
+        assert server._load_client(AID) is shim
+        assert automation_executor._make_client(AID) is shim
+    assert asked == [AID, AID], asked
+
+
+async def case_privacy_pump_builds_the_backend_live_connection():
+    shim = object()
+    made: list[object] = []
+
+    def no_of_socket(*a, **k):
+        raise AssertionError("OFWebSocket built on a privacy.com.br path")
+
+    lines: list[str] = []
+    with _privacy(), _patched(of_ws, OFWebSocket=no_of_socket), \
+            _patched(privacy_backend, ws=lambda client: made.append(client) or _FakeSocket(),
+                     get_client=lambda aid: shim):
+        await _pump_once(lines)
+    assert made == [shim], made
+    assert f"ws-pump[{AID}]: connecting to privacy.com.br" in lines, lines
+
+
+async def case_privacy_revenue_lanes_reach_the_backend_tick_under_the_tick_lock():
+    held: list[bool] = []
+
+    async def revenue_tick(aid):
+        held.append(transaction_ingest._tick_locks[aid].locked())
+        return TickResult(rows_inserted=2, error="feed_partial")
+
+    def no_ledger_client(aid):
+        raise AssertionError("ledger client asked on a privacy.com.br path")
+
+    with _privacy(), _patched(transaction_ingest, _client_for=no_ledger_client), \
+            _patched(privacy_backend, revenue_tick=revenue_tick), _patched(fansly_backend, revenue_tick=_no_revenue_tick):
+        tick, fast = await asyncio.gather(transaction_ingest.run_one_tick(AID), purchase_poll.run_fast_tick(AID))
+    assert held == [True, True], held
+    assert isinstance(tick.pop("duration_ms"), int), tick
+    assert tick == {"rows_inserted": 2, "rows_patched": 0, "pages": 0, "error": "feed_partial"}, tick
+    assert fast == {"rows_inserted": 2, "rows_patched": 0, "error": "feed_partial"}, fast
+
+
+def case_privacy_api_errors_answer_502_or_the_upstream_status():
+    _login()
+    for exc, status in ((privacy_backend.APIError("rooms refused"), 502),
+                        (privacy_backend.APIError("GET /profile/Users: HTTP 401", status_code=401), 401),
+                        (privacy_backend.APIError("no upstream response", status_code=None), 502)):
+        shim = privacy_backend.Shim.__new__(privacy_backend.Shim)
+        shim._request = lambda *_a, _e=exc, **_k: (_ for _ in ()).throw(_e)
+        with _privacy(), _patched(privacy_backend, get_client=lambda aid, _s=shim: _s):
+            r = http.get("/api/of/v2/users/me", headers={"X-Account-Id": AID})
+        assert r.status_code == status, (status, r.status_code, r.text)
+        assert r.json() == {"ok": False, "error": "privacy", "detail": str(exc)}, r.json()
+
+
+def case_a_creator_holding_only_its_privacy_session_file_has_a_session():
+    with _sessions_tree() as adir:
+        _creator(adir, "pv1", "privacy", privacy_backend.SESSION_FILENAME, "2026-01-02")
+        _creator(adir, "pv0", "privacy", None, "2026-01-03")
+        assert {m["id"]: m["has_session"] for m in accounts.list_accounts()} == {"pv1": True, "pv0": False}
+        assert accounts.get_active_account_id() == "pv1"
+
+
+async def case_direct_pool_callers_build_no_onlyfans_client_for_a_privacy_creator():
+    import app_open_warm
+    import assistant_draft
+
+    with _sessions_tree() as adir:
+        _creator(adir, "pv2", "privacy", privacy_backend.SESSION_FILENAME, "2026-01-02")
+        (adir / "pv2" / "latest.json").write_text(json.dumps({"session": privacy_backend.SESSION_FILENAME}))
+        with patch.object(OFClient, "from_account", side_effect=AssertionError("OnlyFans client built")) as build:
+            assert app_open_warm._egress("pv2") == (app_open_warm.DIRECT, app_open_warm.DIRECT)
+            assert transaction_ingest._client_for("pv2") is None
+            assert await assistant_draft._read_lists("pv2") is None
+        build.assert_not_called()
+        assert "pv2" not in client_pool._POOL
 
 
 def case_session_probes_read_every_registered_session_file():

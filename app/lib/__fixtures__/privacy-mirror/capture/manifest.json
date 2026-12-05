@@ -1,0 +1,177 @@
+{
+ "audit": {
+  "passed": true,
+  "sessions": [
+   {
+    "id": "fixture-session-01",
+    "verdict": "pass"
+   }
+  ]
+ },
+ "bundle_hash": "fixturebuild01",
+ "theme": "light",
+ "complete": true,
+ "identities": [
+  {
+   "role": "creator",
+   "username": "brisaluar",
+   "displayName": "Brisa Luar",
+   "accountId": "40000001"
+  },
+  {
+   "role": "fan",
+   "username": "caiofan",
+   "displayName": "Caio Fan",
+   "accountId": "40000002"
+  }
+ ],
+ "entries": [
+  {
+   "id": "home",
+   "kind": "page",
+   "url": "https://privacy.com.br/",
+   "final_url": "https://privacy.com.br/",
+   "state": "default",
+   "settled_selector": "body",
+   "reset": null,
+   "bundle_hash": "fixturebuild01",
+   "theme": "light",
+   "session": "fixture-session-01",
+   "canvases": 0,
+   "shadow_roots": 0,
+   "iframes": 0,
+   "file": "pages/home.html",
+   "sha256": {
+    "file": "fb8de2382b98fc0bbacb25b09badcd1c110ee3d5b67fff85e08da18848880fd6"
+   }
+  },
+  {
+   "id": "home/state-avatar-menu",
+   "kind": "state",
+   "url": "https://privacy.com.br/",
+   "final_url": "https://privacy.com.br/",
+   "state": "avatar-menu",
+   "settled_selector": "body",
+   "reset": null,
+   "bundle_hash": "fixturebuild01",
+   "theme": "light",
+   "session": "fixture-session-01",
+   "canvases": 0,
+   "shadow_roots": 0,
+   "iframes": 0,
+   "file": "pages/home/state-avatar-menu.html",
+   "sha256": {
+    "file": "d3de5138575801d18f4b18f75b2dbd53399aa82a4623f9ea8bf6934de169dec2"
+   },
+   "opener": "header.privacy-header button.avatar-trigger"
+  },
+  {
+   "id": "home/state-post-create",
+   "kind": "state",
+   "url": "https://privacy.com.br/",
+   "final_url": "https://privacy.com.br/",
+   "state": "post-create",
+   "settled_selector": "body",
+   "reset": null,
+   "bundle_hash": "fixturebuild01",
+   "theme": "light",
+   "session": "fixture-session-01",
+   "canvases": 0,
+   "shadow_roots": 0,
+   "iframes": 0,
+   "file": "pages/home/state-post-create.html",
+   "sha256": {
+    "file": "a1e2ac1d1b78561326f0fb98a2cbc0e05617092ee9d6f9af92b3961a6a99198e"
+   },
+   "opener": "header.privacy-header button.new-post"
+  },
+  {
+   "id": "profile",
+   "kind": "page",
+   "url": "https://privacy.com.br/profile/brisaluar",
+   "final_url": "https://privacy.com.br/profile/brisaluar",
+   "state": "default",
+   "settled_selector": "body",
+   "reset": null,
+   "bundle_hash": "fixturebuild01",
+   "theme": "light",
+   "session": "fixture-session-01",
+   "canvases": 0,
+   "shadow_roots": 0,
+   "iframes": 0,
+   "file": "pages/profile.html",
+   "sha256": {
+    "file": "d254dbfcd3eee978d0016baa8b418a6691cb5245a8767acc6e7698fbe424fb7c"
+   }
+  },
+  {
+   "id": "chat",
+   "kind": "page",
+   "url": "https://privacy.com.br/chat",
+   "final_url": "https://privacy.com.br/chat",
+   "state": "default",
+   "settled_selector": "body",
+   "reset": null,
+   "bundle_hash": "fixturebuild01",
+   "theme": "light",
+   "session": "fixture-session-01",
+   "canvases": 0,
+   "shadow_roots": 0,
+   "iframes": 0,
+   "file": "pages/chat.html",
+   "sha256": {
+    "file": "d1c7c57fdd1fd7c44680d3854d720c23cee07333692d40b3f03f0393120d774b"
+   }
+  },
+  {
+   "id": "chat/state-thread",
+   "kind": "state",
+   "url": "https://privacy.com.br/chat",
+   "final_url": "https://privacy.com.br/chat",
+   "state": "thread",
+   "settled_selector": "body",
+   "reset": null,
+   "bundle_hash": "fixturebuild01",
+   "theme": "light",
+   "session": "fixture-session-01",
+   "canvases": 0,
+   "shadow_roots": 0,
+   "iframes": 0,
+   "file": "pages/chat/state-thread.html",
+   "sha256": {
+    "file": "36b4527f76a0195bb6a62da0031bc6fe0029e81e3b5f9ffcc40bff6a960955d9"
+   },
+   "opener": "main.chat-list a.chat-row"
+  }
+ ],
+ "skipped": [
+  {
+   "id": "post",
+   "reason": "no post on the synthetic account",
+   "tried": [
+    "/posts/{postId}"
+   ]
+  },
+  {
+   "id": "myprivacy",
+   "reason": "not in the synthetic capture",
+   "tried": [
+    "/myprivacy"
+   ]
+  }
+ ],
+ "unaudited": [],
+ "not_in_plan": [],
+ "assets": [
+  {
+   "url": "https://privacy.com.br/_next/static/css/app.css",
+   "file": "static/app.css"
+  },
+  {
+   "url": "https://fonts.gstatic.com/s/poppins/v1/poppins-fake-400-latin.woff2",
+   "file": "static/poppins-fake-400-latin.woff2"
+  }
+ ],
+ "missing": [],
+ "uncovered_links": []
+}

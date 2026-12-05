@@ -8,18 +8,22 @@ import { IfHelp, IfSelect, IfSwitch, type IfOption } from "@/components/ui/inflo
 import { errMsg, useIfConfirm } from "@/components/growth/_bits";
 import { LIST_NAME_MAX } from "@/components/growth/LinkMetaFields";
 import { usePromoList, useSavePromoList, type PromoListSetting } from "@/hooks/useGrowth";
+import { useAccountPlatform } from "@/hooks/useCan";
+import { copyPlatformName } from "@/lib/platform";
 
 export const MODIFY_LIST = "Modify list?\n\nEditing the list will not affect already-added fans";
 export const DELETE_LIST = "Delete the list?\n\nOnce deleted, new subscribers will not be added to the list";
 
-export const PROMO_LIST_HELP = "Adds every promotion's fans to this OnlyFans list, then new claimers about hourly.";
-const PROMO_LIST_DETAIL =
-  "Adds every promotion's fans to this OnlyFans list now. Fans who claim later are added when the figures are next " +
-  "read from OnlyFans, about every hour. Fans already added stay in it.";
+export const promoListHelp = (platform: string) =>
+  `Adds every promotion's fans to this ${platform} list, then new claimers about hourly.`;
+export const promoListDetail = (platform: string) =>
+  `Adds every promotion's fans to this ${platform} list now. Fans who claim later are added when the figures are next ` +
+  `read from ${platform}, about every hour. Fans already added stay in it.`;
 
 const OFF: PromoListSetting = { enabled: false, list_id: null, list_name: null };
 
 export default function PromoListRow({ accountId }: { accountId: string | null }) {
+  const platform = copyPlatformName(useAccountPlatform(accountId));
   const q = usePromoList(accountId);
   const saveM = useSavePromoList(accountId);
   const { customLists, isLoading } = useFanLists(accountId);
@@ -94,7 +98,7 @@ export default function PromoListRow({ accountId }: { accountId: string | null }
           </span>
         </div>
       </div>
-      <IfHelp title={PROMO_LIST_DETAIL}>{PROMO_LIST_HELP}</IfHelp>
+      <IfHelp title={promoListDetail(platform)}>{promoListHelp(platform)}</IfHelp>
       {q.isError && (
         <div role="alert" className="text-err text-xs">Couldn&apos;t read this setting. Reload to try again.</div>
       )}

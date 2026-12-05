@@ -2,7 +2,7 @@ import { type Gran, fmtDollars } from "@/components/stats/chart";
 import { referralsGap, type ReferralsResp } from "@/hooks/useReferrals";
 import type { PerModelRow } from "@/hooks/useStats";
 import { presetRange, todayISO } from "@/lib/dateRange";
-import { fmtPrice, fmtReplyTime } from "@/lib/format";
+import { codeOf, fmtPrice, fmtReplyTime, mergeSubtotals, money, plainAmount, type Subtotal } from "@/lib/format";
 import { type Cell, mapLimit, usd } from "@/lib/reportExport";
 
 export interface RevKindRow {
@@ -14,7 +14,9 @@ interface RevRow extends RevKindRow {
   weekday?: number; hour?: number;
 }
 // Creator-days before a Creator was added have no OnlyFans figure: the window sum is not its earnings.
-export interface RevResp { rows: RevRow[]; history_missing_days?: number }
+export interface RevResp {
+  rows: RevRow[]; history_missing_days?: number; currency?: string | null; subtotals?: (Subtotal & { net_cents?: number })[];
+}
 export const wholeHistory = (qs: readonly { isSuccess: boolean; data?: RevResp }[]) =>
   qs.length > 0 && qs.every((q) => q.isSuccess && !(q.data?.history_missing_days ?? 0));
 export type Money = (r: RevKindRow) => number;
@@ -73,6 +75,11 @@ export function forGrowth(sums: GrowthSums, mode: TotalGrowth): GrowthSums {
 }
 
 export const creatorName = (m: PerModelRow): string => m.display_name || m.account_id;
+export const revCurrency = (qs: readonly { data?: RevResp }[]): string => qs[0]?.data?.currency ?? "USD";
+export const fmtIn = (cur: string | null) => (c: number): string => money(c, cur, (x) => fmtDollars(x ?? 0));
+const isUsd = (m: PerModelRow) => m.currency === "USD";
+export const agencyCentsOf = (rows: readonly PerModelRow[], net: boolean): number =>
+  rows.filter(isUsd).reduce((a, m) => a + (net ? m.total_net_revenue_cents : m.total_revenue_cents), 0);
 
 
 export interface ColCtx { hours: number; agencyCents: number; net: boolean }
@@ -125,8 +132,8 @@ export const STAT_COLS: readonly StatCol[] = [
     netV: (m, c) => (c.hours > 0 ? m.total_net_revenue_cents / c.hours : null) },
   { key: "refunds", title: "Refunds", width: 132, show: false, fmt: "usd", v: (m) => m.refunded_cents ?? 0,
     netV: (m) => m.refunded_net_cents ?? 0 },
-  { key: "contributionPercent", title: "Contribution %", width: 190, show: true, fmt: "pct", v: (m, c) => (c.agencyCents > 0 ? (100 * m.total_revenue_cents) / c.agencyCents : null),
-    netV: (m, c) => (c.agencyCents > 0 ? (100 * m.total_net_revenue_cents) / c.agencyCents : null) },
+  { key: "contributionPercent", title: "Contribution %", width: 190, show: true, fmt: "pct", v: (m, c) => (isUsd(m) && c.agencyCents > 0 ? (100 * m.total_revenue_cents) / c.agencyCents : null),
+    netV: (m, c) => (isUsd(m) && c.agencyCents > 0 ? (100 * m.total_net_revenue_cents) / c.agencyCents : null) },
   { key: "ofRanking", title: "OF ranking", width: 230, show: true, utc: true },
   { key: "following", title: "Following", width: 210, show: false, utc: true },
   { key: "fansWithRenewOn", title: "Fans with renew on", width: 285, show: true, utc: true, fmt: "int", v: (m) => m.of_renew_on },
@@ -165,22 +172,29 @@ export function statCol(key: string): StatCol {
   if (!c) throw new Error(`no stat column ${key}`);
   return c;
 }
-export function colTotal(col: StatCol, rows: readonly PerModelRow[], ctx: ColCtx): number {
+export function colTotal(col: StatCol, rows: readonly PerModelRow[], ctx: ColCtx, cur = "USD"): number {
   const read = readOf(col, ctx);
-  return rows.reduce((a, m) => a + (read?.(m, ctx) ?? 0), 0);
+  return rows.filter((m) => m.currency === cur).reduce((a, m) => a + (read?.(m, ctx) ?? 0), 0);
+}
+export function colSubtotals(col: StatCol, rows: readonly PerModelRow[], ctx: ColCtx, cur = "USD"): Subtotal[] {
+  const read = readOf(col, ctx);
+  return mergeSubtotals(rows.filter((m) => m.currency != null && m.currency !== cur)
+    .map((m) => [{ currency: m.currency!, cents: read?.(m, ctx) ?? 0 }]));
 }
 export function cellText(col: StatCol, m: PerModelRow, ctx: ColCtx): string {
   const n = readOf(col, ctx)?.(m, ctx) ?? null;
   if (n === null) return "-";
-  if (col.fmt === "usd") return col.avg ? fmtPrice(n) : fmtDollars(n);
+  if (col.fmt === "usd") return money(n, m.currency, (c) => (col.avg ? fmtPrice(c) : fmtDollars(c ?? 0)));
   if (col.fmt === "pct") return `${n.toFixed(2)}%`;
   if (col.fmt === "dur") return fmtReplyTime(n);
   return n.toLocaleString("en-US");
 }
+const csvMoney = (n: number, cur: string | null | undefined): Cell =>
+  cur === "USD" ? usd(n) : cur == null ? "" : `${plainAmount(Math.round(n), cur)} ${cur}`;
 export function cellCsv(col: StatCol, m: PerModelRow, ctx: ColCtx): Cell {
   const n = readOf(col, ctx)?.(m, ctx) ?? null;
   if (n === null) return "";
-  if (col.fmt === "usd") return usd(n);
+  if (col.fmt === "usd") return csvMoney(n, m.currency);
   if (col.fmt === "pct") return Math.round(n * 100) / 100;
   if (col.fmt === "dur") return fmtReplyTime(n);
   return n;
@@ -261,6 +275,38 @@ export const totalOf = (b: Record<Bucket, number>): number => Object.values(b).r
 // Earnings already leave reversals out, so no total counts chargebacks.
 export const chargebacksCents = (qs: readonly { data?: RevResp }[], money: Money): number =>
   qs.reduce((a, q) => (q.data?.rows ?? []).reduce((b, r) => b - money(r), a), 0);
+type Priced = Pick<RevResp, "currency" | "subtotals"> & { rows: readonly { total_cents: number; net_cents?: number }[] };
+type Read<T extends Priced = Priced> = { data?: T };
+const rowsIn = (d: Priced) => (Array.isArray(d.rows) ? d.rows : []);
+const priced = (d: Priced) =>
+  rowsIn(d).some((r) => r.total_cents !== 0 || (r.net_cents ?? 0) !== 0) || !!d.subtotals?.some((s) => s.cents !== 0);
+function codeOfReads(qs: readonly Read[]): string | null | undefined {
+  const codes = new Set(qs.flatMap((q) => (q.data && priced(q.data) ? [codeOf(q.data)] : [])));
+  return codes.size === 0 ? undefined : codes.size === 1 ? [...codes][0] : null;
+}
+export interface OneCurrency {
+  cur: string;
+  growth: boolean;
+  reads: <T extends Priced>(qs: readonly Read<T>[]) => Read<T>[];
+  others: (qs: readonly Read[], net: boolean, sign?: 1 | -1) => Subtotal[];
+}
+export function oneCurrency(now: readonly Read[], prior: readonly Read[], fallback: string): OneCurrency {
+  const all = codeOfReads([...now, ...prior]);
+  const cur = all === undefined ? fallback : all ?? "USD";
+  const keeps = (d: Priced) => codeOf(d) === cur || (codeOf(d) === null && cur === "USD");
+  const amount = (net: boolean) => (s: { cents: number; net_cents?: number }) => (net ? s.net_cents ?? s.cents : s.cents);
+  return {
+    cur,
+    growth: [codeOfReads(now), codeOfReads(prior)].every((c) => c === undefined || (c ?? "USD") === cur),
+    reads: (qs) => qs.map((q) => ({ data: q.data && !keeps(q.data) ? { ...q.data, rows: [] } : q.data })),
+    others: (qs, net, sign = 1) => mergeSubtotals(qs.map(({ data: d }) => {
+      if (!d) return [];
+      const subs = d.subtotals?.map((s) => ({ currency: s.currency, cents: sign * amount(net)(s) }));
+      if (keeps(d)) return subs ?? [];
+      return subs ?? [{ currency: codeOf(d)!, cents: sign * rowsIn(d).reduce((a, r) => a + (net ? r.net_cents ?? 0 : r.total_cents), 0) }];
+    })).filter((s) => s.currency !== cur && s.cents !== 0),
+  };
+}
 export function sumKinds(qs: readonly { data?: RevResp }[], money: Money): Record<Bucket, number> {
   const out = noBuckets();
   for (const q of qs) for (const r of q.data?.rows ?? []) out[bucketOf(r.kind)] += money(r);
@@ -326,7 +372,9 @@ export async function creatorDayRows(creators: PerModelRow[], days: string[], ne
     const d = dailyOf([{ data: reads[i].earned }], days, money);
     const byChan = chans.map((c) => d.byChan(c.key));
     const cb = dailyOf([{ data: reads[i].reversed }], days, money).total.map((v) => 0 - v);
-    days.forEach((day, j) => rows.push([creatorName(m), day, usd(d.total[j]), ...byChan.map((v) => usd(v[j])), usd(cb[j])]));
+    const [cur, cbCur] = [codeOf(reads[i].earned), codeOf(reads[i].reversed)];
+    days.forEach((day, j) => rows.push([creatorName(m), day, csvMoney(d.total[j], cur), ...byChan.map((v) => csvMoney(v[j], cur)),
+      csvMoney(cb[j], cbCur)]));
   });
   return rows;
 }

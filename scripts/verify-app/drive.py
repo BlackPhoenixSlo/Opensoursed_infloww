@@ -1,9 +1,12 @@
 #!/usr/bin/env python3
 """Drive the real app (relay + Next) for verification. Usage: see .claude/skills/verify-app/SKILL.md.
 
-    drive.py up [--fansly]           start a throwaway stack (scripts/demo-shots/run.sh serve), seed
+    drive.py up [--fansly] [--privacy]  start a throwaway stack (scripts/demo-shots/run.sh serve), seed
                                      Northstar Studio, start the browser daemon; prints the run id
                                      --fansly: a 21st Creator, Nova Reyes on Fansly (demo-shots/fansly_nova.py)
+                                     --privacy: refuse without app/public/privacy-mirror/pages, print the
+                                     Privacy Manager URLs; seed one privacy.com.br Creator answered by the
+                                     real Shim over privacy/fixtures (demo-shots/privacy_creator.py)
     drive.py doctor                  read-only health check of the run
     drive.py login --as owner|manager|chatter|anon
     drive.py goto /growth/scripts
@@ -13,7 +16,9 @@
     drive.py press Enter
     drive.py wait --text "Saved"
     drive.py snapshot [--path name.yml]                 ARIA tree of the page, written to the evidence dir
-    drive.py screenshot --path name.png [--phone]       --phone: same URL, same session, 390x844
+    drive.py screenshot --path name.png [--phone [--tap BUTTON]...] [--theme light|dark]
+                                                        --phone: same URL, same session, 390x844; JSON carries
+                                                        frame_theme (the Privacy Manager frame's, else null)
     drive.py db "select ..."                            read-only SQL on the run's temp DB
     drive.py api /admin/...                             GET as the active session (status + body or redirect Location)
     drive.py of-writes                                  POST/PUT/DELETE the app sent to /api/of/* (never left the box)
@@ -51,15 +56,24 @@ ROOT = Path(__file__).resolve().parents[2]
 SHOTS = ROOT / "scripts/demo-shots"
 RUNS = ROOT / ".scratch/verify-app"
 PY = ROOT / "venv/bin/python"
+sys.path.insert(0, str(ROOT / "privacy"))
+from secret_mask import mask_data, mask_text  # noqa: E402
 ROLES = {"owner": 0, "manager": 1, "chatter": 4}
+PRIVACY_TREE = ROOT / "app/public/privacy-mirror/pages"
+PRIVACY_PAGES = ROOT / "app/lib/privacy-mirror-pages.ts"
+PRIVACY_FRAME = "/privacy-mirror/pages/"
+FRAME_THEME_JS = """() => { const h = document.documentElement;
+    const t = h.getAttribute('data-theme');
+    if (t === 'dark' || t === 'light') return t;
+    return h.classList.contains('dark-mode') ? 'dark' : h.classList.contains('light-mode') ? 'light' : null; }"""
 
 
 def out(obj: dict, run: Path | None = None, code: int = 0):
-    print(json.dumps(obj, indent=1, default=str))
+    print(json.dumps(mask_data(obj), indent=1, default=str))
     if run is not None:
         with (run / "log.jsonl").open("a") as f:
-            f.write(json.dumps({"t": datetime.now(timezone.utc).isoformat(timespec="seconds"),
-                                "argv": sys.argv[1:], **obj}, default=str) + "\n")
+            f.write(json.dumps(mask_data({"t": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+                                          "argv": sys.argv[1:], **obj}), default=str) + "\n")
     sys.exit(code)
 
 
@@ -115,7 +129,18 @@ def http_get(url: str, timeout: float = 10) -> int:
         return 0
 
 
+def privacy_urls(app: str) -> list[str]:
+    table = PRIVACY_PAGES.read_text().split("PRIVACY_MIRROR_SECTIONS", 1)[1].split("PRIVACY_MIRROR_ENTRIES", 1)[0]
+    return [f"{app}/privacy-manager"] + [f"{app}/privacy-manager/{k}"
+                                         for k in re.findall(r'^  "([^"]+)": \{', table, re.MULTILINE)]
+
+
 def cmd_up(a):
+    if a.privacy and not (PRIVACY_TREE.is_dir() and any(PRIVACY_TREE.rglob("*.html"))):
+        fail(f"--privacy needs the generated tree app/public/privacy-mirror/pages ({PRIVACY_TREE} has no pages); "
+             "regenerate it with scripts/privacy-mirror.mjs")
+    if a.privacy and a.fansly:
+        fail("--privacy and --fansly each seed their own fixtures; start one per run")
     rid = a.run or datetime.now().strftime("%Y%m%d-%H%M%S") + f"-{os.getpid()}"
     if not re.fullmatch(r"[A-Za-z0-9_-]+", rid):
         fail("run id must contain only letters, digits, underscores or hyphens")
@@ -129,6 +154,10 @@ def cmd_up(a):
         env["VERIFY_APP_FANSLY_NOW"] = datetime.now(timezone.utc).replace(second=0, microsecond=0).isoformat()
     else:
         env.pop("VERIFY_APP_FANSLY_NOW", None)
+    if a.privacy:
+        env["VERIFY_APP_PRIVACY"] = "1"
+    else:
+        env.pop("VERIFY_APP_PRIVACY", None)
     save_state(run, run_id=rid, started=time.time())
     children = {}
     interrupted = False
@@ -185,6 +214,8 @@ def cmd_up(a):
     out({"ok": True, "run": rid, "evidence": str(run), "app": s["app"], "relay": s["relay"], "db": s["db"],
          "logins": s["logins"], "thread": s["thread"],
          **({"fansly_thread": s["fansly_thread"]} if "fansly_thread" in s else {}),
+         **({"privacy_thread": s["privacy_thread"]} if "privacy_thread" in s else {}),
+         **({"privacy": privacy_urls(s["app"])} if a.privacy else {}),
          "next": f"export VERIFY_APP_RUN={rid}; scripts/verify-app/drive.py doctor"}, run)
 
 
@@ -308,14 +339,17 @@ def cmd_doctor(a):
         daemon = _call(run, {"cmd": "_doctor"}, exit_on_error=False)
     checks["owner_session"] = daemon.get("owner_me") == 200
     checks["offhost_aborted"] = daemon.get("offhost", "?")
-    checks["unmatched_of_reads"] = daemon.get("unmatched", "?")
+    unmatched = daemon.get("unmatched")
+    checks["unmatched_of_reads"] = len(unmatched) if isinstance(unmatched, list) else "?"
+    writes = daemon.get("unmatched_writes")
+    checks["unmatched_writes"] = len(writes) if isinstance(writes, list) else "?"
     ok = all(checks[k] for k in ("stack_pid", "daemon_pid", "relay_livez", "app_http", "db_exists",
                                  "owner_session")) and checks.get("seeded_creators") == s.get("creators") \
         and daemon.get("offhost") == 0
     hint = None if ok else (f"run looks broken: read {run}/stack.log and {run}/daemon.log, then "
                             f"`drive.py down --run {run.name}` and `drive.py up`")
     out({"ok": ok, "run": run.name, "app": s.get("app"), "checks": checks, "active": daemon.get("active"),
-         "url": daemon.get("url"), "fix": hint}, run, 0 if ok else 1)
+         "url": daemon.get("url"), "unmatched": unmatched or [], "unmatched_writes": writes or [], "fix": hint}, run, 0 if ok else 1)
 
 
 def _call(run: Path, payload: dict, exit_on_error: bool = True) -> dict:
@@ -386,6 +420,11 @@ def daemon(rid: str):
         fansly_nova.add(d)
         router = Router(fansly_nova.FanslyFixtures(d))
         save_state(run, fansly_thread=fansly_nova.THREAD)
+    elif os.environ.get("VERIFY_APP_PRIVACY"):
+        import privacy_creator
+        privacy_creator.add(d)
+        router = Router(privacy_creator.PrivacyFixtures(d))
+        save_state(run, privacy_thread=privacy_creator.THREAD)
     else:
         router = Router(Fixtures(d))
     of_writes: list[dict] = []
@@ -424,6 +463,9 @@ def daemon(rid: str):
     if os.environ.get("VERIFY_APP_FANSLY_NOW"):
         fansly_nova.seed_db(Path(s["tmp"]) / "relay.db", d, r.json()["user_id"],
                             d.employees[ROLES["chatter"]]["username"])
+    if os.environ.get("VERIFY_APP_PRIVACY"):
+        privacy_creator.seed_db(Path(s["tmp"]) / "relay.db", d, r.json()["user_id"],
+                                d.employees[ROLES["chatter"]]["username"])
     states = {"owner": boot.storage_state(), "anon": None}
     boot.close()
     logins = {"owner": {"username": dataset.OWNER_USERNAME, "password": PASSWORD, "form": "/login"}}
@@ -492,6 +534,29 @@ def daemon(rid: str):
         except PwError:
             pass
 
+    def frame_theme(p):
+        f = next((f for f in p.frames if f is not p.main_frame
+                  and urlsplit(f.url).path.startswith(PRIVACY_FRAME)), None)
+        return f.evaluate(FRAME_THEME_JS) if f else None
+
+    def wait_mirror(p):
+        if p.locator(f'iframe[src*="{PRIVACY_FRAME}"]').count():
+            p.get_by_test_id("privacy-mirror-ready").wait_for(state="visible")
+
+    def apply_theme(p, theme: str | None):
+        wait_mirror(p)
+        if not theme:
+            return frame_theme(p)
+        p.evaluate("""t => { document.documentElement.setAttribute('data-theme', t);
+            try { localStorage.setItem('chatterly:theme', t) } catch (e) {} }""", theme)
+        end = time.monotonic() + 5
+        while (got := frame_theme(p)) != theme and time.monotonic() < end:
+            p.wait_for_timeout(100)
+        p.evaluate("""() => Promise.race([new Promise(r => setTimeout(r, 3000)), Promise.all(document.getAnimations()
+            .filter(a => a.effect && a.effect.getComputedTiming().iterations !== Infinity)
+            .map(a => a.finished.catch(() => {})))])""")
+        return got
+
     def handle(q: dict) -> dict:
         cmd = q["cmd"]
         p = page()
@@ -499,7 +564,8 @@ def daemon(rid: str):
             c = ctx_for("owner")[0]
             me = c.request.get(f"{app}/auth/me")
             return {"ok": True, "owner_me": me.status, "offhost": len(router.offhost),
-                    "unmatched": len(set(router.unmatched)), "active": cur["role"], "url": p.url}
+                    "unmatched": sorted(set(router.unmatched)),
+                    "unmatched_writes": sorted(set(router.unmatched_writes)), "active": cur["role"], "url": p.url}
         if cmd == "login":
             if q["as_"] == "anon":
                 if "anon" in ctxs:
@@ -535,14 +601,16 @@ def daemon(rid: str):
             return {"ok": True, "url": p.url}
         if cmd == "snapshot":
             path = Path(q.get("path") or run / f"aria-{int(time.time())}.yml")
-            text = p.locator("body").aria_snapshot()
+            text = mask_text(p.locator("body").aria_snapshot())
             path.write_text(text)
             return {"ok": True, "url": p.url, "path": str(path), "lines": text.count("\n") + 1}
         if cmd == "screenshot":
             path = Path(q["path"])
             if not q.get("phone"):
+                theme = apply_theme(p, q.get("theme"))
                 p.screenshot(path=str(path), full_page=bool(q.get("full")))
-                return {"ok": True, "url": p.url, "path": str(path), "viewport": p.viewport_size}
+                return {"ok": True, "url": p.url, "path": str(path), "viewport": p.viewport_size,
+                        "frame_theme": theme}
             desktop_url = p.url
             phone = new_context(p.context.storage_state(), phone=True)
             try:
@@ -553,12 +621,17 @@ def daemon(rid: str):
                 settle(target)
                 if q.get("text"):
                     locate(target, {"text": q["text"], "nth": 0}).wait_for(state="visible")
+                for name in q.get("tap") or []:
+                    locate(target, {"role": "button", "name": name, "exact": True}).click()
+                    settle(target)
                 target.wait_for_timeout(800)
                 if urlsplit(target.url).path != urlsplit(desktop_url).path:
                     return {"ok": False, "error": "phone navigated away from the desktop path",
                             "url": target.url, "desktop_url": desktop_url}
+                theme = apply_theme(target, q.get("theme"))
                 target.screenshot(path=str(path), full_page=bool(q.get("full")))
-                return {"ok": True, "url": target.url, "path": str(path), "viewport": target.viewport_size}
+                return {"ok": True, "url": target.url, "path": str(path), "viewport": target.viewport_size,
+                        "frame_theme": theme}
             finally:
                 phone.close()
         if cmd == "sse":
@@ -670,6 +743,8 @@ def main():
     p = sp("up", cmd_up, "start stack + seed + browser daemon")
     p.add_argument("--timeout", type=int, default=600)
     p.add_argument("--fansly", action="store_true", help="seed a 21st Creator on Fansly (Nova Reyes)")
+    p.add_argument("--privacy", action="store_true",
+                   help="refuse without the generated privacy.com.br tree; print the Privacy Manager URLs")
     sp("down", cmd_down, "stop this run's processes; evidence stays")
     sp("doctor", cmd_doctor, "read-only health check")
     p = sp("db", cmd_db, "read-only SQL on the temp DB")
@@ -693,6 +768,8 @@ def main():
     p.add_argument("--phone", action="store_true", default=None)
     p.add_argument("--full", action="store_true", default=None)
     p.add_argument("--text", help="with --phone: wait for this text first")
+    p.add_argument("--tap", action="append", help="with --phone: click this button (exact name) first; repeatable")
+    p.add_argument("--theme", choices=["light", "dark"], help="switch the app theme first (frame follows)")
     sp("api", cmd_browser, "GET a relay route as the active session").add_argument("route")
     p = sp("sse", cmd_browser, "queue one event for the page's next /events connect (the Relay stream, mocked)")
     p.add_argument("--type", default="api2_chat_message")

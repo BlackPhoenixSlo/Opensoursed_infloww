@@ -51,18 +51,36 @@ $Sha = ''
       throw "$Setup failed its SHA-256 check. Run the line again."
     }
 
+    $previousExe = Find-App
     $procs = @(Get-Process -Name $App -ErrorAction SilentlyContinue)
     if ($procs.Count) {
       Write-Host "Closing $App..."
       $procs | ForEach-Object { [void]$_.CloseMainWindow() }
       $procs | Wait-Process -Timeout 5 -ErrorAction SilentlyContinue
-      Get-Process -Name $App -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
-      $procs | Wait-Process -Timeout 15 -ErrorAction SilentlyContinue
+      $remaining = @(Get-Process -Name $App -ErrorAction SilentlyContinue)
+      $remaining | Stop-Process -Force -ErrorAction SilentlyContinue
+      $remaining | Wait-Process -Timeout 15 -ErrorAction SilentlyContinue
+    }
+    if (Get-Process -Name $App -ErrorAction SilentlyContinue) {
+      throw "$App is still running. Close it and run the line again."
     }
 
     Write-Host "Installing $App $Version..."
-    $run = Start-Process -FilePath $file -ArgumentList '/S' -Wait -PassThru
-    if ($run.ExitCode -ne 0) { throw "the installer stopped with code $($run.ExitCode). Run the line again." }
+    try {
+      $run = Start-Process -FilePath $file -ArgumentList '/S' -Wait -PassThru
+      if ($run.ExitCode -ne 0) { throw "the installer exited with code $($run.ExitCode)." }
+    } catch {
+      $failure = $_.Exception.Message
+      if (-not $previousExe -or -not (Test-Path -LiteralPath $previousExe -PathType Leaf)) {
+        $previousExe = Find-App
+      }
+      if ($previousExe) {
+        try { Start-Process -FilePath $previousExe } catch {
+          Write-Host "Could not reopen $App. Open it from the Start menu."
+        }
+      }
+      throw "installation failed: $failure Run the line again."
+    }
 
     $exe = Find-App
     if (-not $exe) { throw "$App $Version is installed, but $App.exe was not found. Open $App from the Start menu." }
@@ -70,6 +88,8 @@ $Sha = ''
     Start-Process -FilePath $exe
   } catch {
     Write-Host "Stopped: $($_.Exception.Message)" -ForegroundColor Red
+    $global:LASTEXITCODE = 1
+    return
   } finally {
     if ($tmp) { Remove-Item -LiteralPath $tmp -Recurse -Force -ErrorAction SilentlyContinue }
   }

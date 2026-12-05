@@ -5,15 +5,16 @@ import { createContext, useContext, useState, type ReactNode } from "react";
 import { useQuery, type UseQueryResult } from "@tanstack/react-query";
 import { Loader2 } from "lucide-react";
 
-import { dayIn, referralsGap, referralsTotal, useReferrals, type ReferralsQuery } from "@/hooks/useReferrals";
+import { dayIn, referralsAsRevenue, referralsGap, referralsTotal, useReferrals, type ReferralsQuery } from "@/hooks/useReferrals";
 import type { EmployeeSalesResp } from "@/hooks/useStats";
 import { useAppliedSettings } from "@/lib/appliedSettings";
 import { usePrincipalId } from "@/hooks/useEmployeeKey";
 import { periodWindow, todayISO, type Period } from "@/lib/dateRange";
-import { fmtCents, isLoss } from "@/lib/format";
+import { fmtCents, isLoss, money } from "@/lib/format";
 import { EXTRA_LABEL } from "@/lib/openinflowwwwExtras";
 import { EmployeeSalesChart } from "./EmployeeSalesChart";
 import { PartialMark } from "./ReportsCharts";
+import { oneCurrency, type OneCurrency } from "./reportsMath";
 import { type Channel, TILE_ICON } from "./tileIcons";
 import { acrossCells, mergePerEmployee } from "@/lib/cellStats";
 import { mergeReportRevenue, type ReportRevResp, type ReportRevRow } from "@/lib/cellReads";
@@ -30,6 +31,7 @@ import {
   CHARGEBACKS_UNAVAILABLE, netMissingNote, REFERRALS_FAILED, REFERRALS_UNAVAILABLE, TOTAL_PARTIAL,
 } from "@/components/home/netMissingNote";
 import { InfoTip } from "@/components/ui/InfoTip";
+import { OtherCurrencies } from "@/components/ui/OtherCurrencies";
 
 
 export const WHITE = "text-white [html[data-theme=light]_&]:text-fg";
@@ -104,21 +106,23 @@ function Figure({ text, refreshing = false, partial }: { text: string; refreshin
 
 interface Tiles {
   revenue: UseQueryResult<ReportRevResp>; referrals: ReferralsQuery; reversed: UseQueryResult<ReportRevResp>;
-  ready: boolean; basis: Basis;
+  ready: boolean; basis: Basis; one: OneCurrency;
 }
 
 // Whole-dollar figures are the house choice, deliberately unlike the bundle's two decimals.
 function ChannelTile({ k, tiles }: { k: Channel; tiles: Tiles }) {
   const kinds = CHANNEL_KINDS[k];
-  const { revenue, referrals, reversed, ready, basis } = tiles;
+  const { revenue, referrals, reversed, ready, basis, one } = tiles;
   const chargebacks = k === "chargebacks";
+  const [earned, back] = one.reads([{ data: revenue.data }, { data: reversed.data }]);
   // Chargebacks: reversals below zero; Total already leaves them out.
-  const sum = chargebacks ? -rowsOf(reversed.data).reduce((s, r) => s + cents(r, basis), 0)
-    : kinds ? rowsOf(revenue.data)
+  const sum = chargebacks ? -rowsOf(back.data).reduce((s, r) => s + cents(r, basis), 0)
+    : kinds ? rowsOf(earned.data)
       .filter((r) => r.kind !== null && kinds.includes(r.kind))
       .reduce((s, r) => s + cents(r, basis), 0) : referralsTotal(referrals.data);
   const gap = k === "referrals" ? referralsGap(referrals) : "none";
   const read = chargebacks ? reversed : kinds ? revenue : referrals;
+  const cur = kinds || chargebacks ? one.cur : "USD";
   const dash = (chargebacks && reversed.isError) || gap === "all";
   return (
     <div
@@ -134,9 +138,11 @@ function ChannelTile({ k, tiles }: { k: Channel; tiles: Tiles }) {
           <span data-figure className={cn("text-[21px] leading-[28px] font-bold", WHITE)}>-</span>
         ) : (
           <span data-figure className={cn("text-[21px] leading-[28px] font-bold tabular-nums", isLoss(sum) ? "text-err" : WHITE)}>
-            {fmtCents(sum)}
+            {money(sum, cur, fmtCents)}
           </span>
         )}
+        {chargebacks && ready && !reversed.isPending && !dash
+          && <OtherCurrencies subs={one.others([{ data: reversed.data }], basis === "Net", -1)} own={null} />}
         <span className="flex items-center gap-1 text-[12px] leading-[17px] text-[#808080]">
           {label(k)}<InfoTip text={TILE_TIP[k]} iconClassName="h-3 w-3" />
         </span>
@@ -301,12 +307,17 @@ export default function DashboardHeader() {
 
   const referrals = useReferrals(dayIn(from, reportTz), dayIn(to, reportTz), null, ready);
   // Total shows without waiting on referrals (an OF read per Creator) and takes them in when they land.
-  const totalCents = rowsOf(revenue.data).reduce((sum, r) => sum + cents(r, basis), 0) + referralsTotal(referrals.data);
+  const refRead: { data?: ReportRevResp } = { data: referrals.data && referralsAsRevenue(referrals.data).kind };
+  const one = oneCurrency([{ data: revenue.data }, { data: reversed.data }, refRead], [], revenue.data?.currency ?? "USD");
+  const cur = one.cur;
+  const totalCents = one.reads([{ data: revenue.data }, refRead]).flatMap((q) => rowsOf(q.data))
+    .reduce((sum, r) => sum + cents(r, basis), 0);
   const netMissing = basis === "Net" && revenue.isSuccess
     ? [...rowsOf(revenue.data), ...(reversed.isSuccess ? rowsOf(reversed.data) : [])]
       .reduce((n, r) => n + (r.net_missing_count ?? 0), 0)
     : 0;
-  const tiles: Tiles = { revenue, referrals, reversed, ready, basis };
+  const tiles: Tiles = { revenue, referrals, reversed, ready, basis, one };
+  const others = one.others([{ data: revenue.data }, refRead], basis === "Net");
 
   return (
     <IfCard aria-labelledby="dash-earnings-title">
@@ -351,9 +362,10 @@ export default function DashboardHeader() {
             {!ready || revenue.isPending ? (
               <span className="h-[45px] flex items-center"><Shimmer what={label("total")} className="h-[34px] w-32" /></span>
             ) : (
-              <Figure text={fmtCents(totalCents)} refreshing={revenue.isFetching}
+              <Figure text={money(totalCents, cur, fmtCents)} refreshing={revenue.isFetching}
                 partial={referralsGap(referrals) === "none" ? undefined : TOTAL_PARTIAL} />
             )}
+            <OtherCurrencies subs={others} own={null} className="mt-1" />
           </div>
           <div className="flex flex-col md:flex-row xl:flex-[3] min-w-0">
             <ChannelColumn top="subscriptions" bottom="tips" tiles={tiles} first />

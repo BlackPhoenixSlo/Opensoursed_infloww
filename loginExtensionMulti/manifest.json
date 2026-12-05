@@ -1,8 +1,8 @@
 {
   "manifest_version": 3,
-  "name": "Inflowwww Login Capture (OF + Fansly)",
-  "version": "2.1.4",
-  "description": "One-click login capture for OnlyFans (curl) and Fansly (session), for the Inflowwww relay.",
+  "name": "Inflowwww Login Capture (OF + Fansly + privacy.com.br)",
+  "version": "2.2.0",
+  "description": "One-click login capture for OnlyFans (curl), Fansly and privacy.com.br (session), for the Inflowwww relay.",
   "icons": {
     "16": "icons/icon16.png",
     "32": "icons/icon32.png",
@@ -49,6 +49,18 @@
     {
       "matches": ["https://fansly.com/*"],
       "js": ["fansly_bridge.js"],
+      "run_at": "document_start",
+      "world": "ISOLATED"
+    },
+    {
+      "matches": ["https://privacy.com.br/*", "https://*.privacy.com.br/*"],
+      "js": ["privacy_interceptor.js"],
+      "run_at": "document_start",
+      "world": "MAIN"
+    },
+    {
+      "matches": ["https://privacy.com.br/*", "https://*.privacy.com.br/*"],
+      "js": ["privacy_bridge.js"],
       "run_at": "document_start",
       "world": "ISOLATED"
     }

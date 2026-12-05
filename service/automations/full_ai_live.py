@@ -149,6 +149,9 @@ async def enqueue(account_id: str, fan_id: int, message_id: int, rule_id: int, *
                   not_before: datetime | None = None) -> bool:
     from webhook_dispatch import _FULL_AI_PENDING_S, _imminent_pending_job
     aid, fan, mid = str(account_id), int(fan_id), int(message_id)
+    if refused := burst_refusal(aid, fan):
+        log.info("full_ai_live_enqueue_refused account=%s fan=%s msg=%s reason=%s", aid, fan, mid, refused)
+        return False
     if await _imminent_pending_job(aid, KIND, fan, _FULL_AI_PENDING_S) is not None:
         return False
     cfg = (await full_ai_turn.stored_config(aid))["checkpoint"]
@@ -247,7 +250,7 @@ async def load(account_id: str, fan_id: int, client) -> full_ai_turn.TurnFacts |
         cut_rows=[*thread_rows, *turn], bought=k["bought"], offer=k["offer"], fan_info=info,
         asked=dict(fold.get("asked") or {}), typo_state=dict(fold.get("typo_state") or {}),
         config=side, side="checkpoint", config_rev=cfg["rev"], owned=k["owned"], spent=k["spent"],
-        tips=k["tips"], sent=k["sent"], tease=k["tease"], offer_piece=k["offer_piece"], scene=k["scene"],
+        tips=k["tips"], currency=sold.currency, sent=k["sent"], tease=k["tease"], offer_piece=k["offer_piece"], scene=k["scene"],
         purchases=full_ai_test.purchases_of(rows) if side.get("chat_tease") else [], photo=photo,
         dared=dared, dare_due=due, fan_address=await load_fan_address(aid),
         offer_ask=full_ai_offer_details.live_ask(rows, anchor.created_at, k["tease"], turn))
@@ -282,7 +285,7 @@ def _folds(rows, sold: full_ai_owned.Sold, now: datetime, newest_out: tuple | No
         tease = None
     pending = (" ".join(p["text"] for p in full_ai_test._loads(tease.reply_json).get("parts") or [] if p.get("text"))
                if tease is not None else router.pending_offer(offer))
-    bought = full_ai_owned.purchases_live(sold.paid_msgs, sold.txs)
+    bought = full_ai_owned.purchases_live(sold.paid_msgs, sold.txs, sold.currency)
     return {"offer": offer, "pending": pending, "offer_piece": full_ai_test.teased_of(open_offer),
             "tease": full_ai_test.teased_of(tease), "bought": bought[-1] if bought else None,
             "spent": [p for p in bought if p.kind == "ppv_message"],

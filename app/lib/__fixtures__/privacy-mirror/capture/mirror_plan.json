@@ -1,0 +1,10 @@
+[
+  {"id": "home", "kind": "page", "url": "/", "tracer": true},
+  {"id": "home/state-avatar-menu", "kind": "state", "url": "/", "parent": "home", "opener": "Avatar menu"},
+  {"id": "home/state-post-create", "kind": "state", "url": "/", "parent": "home", "opener": "Criar publicação"},
+  {"id": "profile", "kind": "page", "url": "/profile/{username}", "tracer": true},
+  {"id": "post", "kind": "page", "url": "/posts/{postId}", "optional": true},
+  {"id": "chat", "kind": "page", "url": "/chat", "tracer": true},
+  {"id": "chat/state-thread", "kind": "state", "url": "/chat", "parent": "chat", "opener": "a thread row; the thread opens in-pane and the URL stays /chat"},
+  {"id": "myprivacy", "kind": "page", "url": "/myprivacy", "optional": true}
+]

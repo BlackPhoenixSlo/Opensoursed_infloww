@@ -18,8 +18,8 @@ import { forgetScreenBundles, resetScreenBundles } from "@/lib/screenBundle";
 import { jsonRes, renderWithProviders } from "@/test-utils";
 
 const kinds = (tip: number) => ({ ppv: 0, post: 0, tip, subscription: 0, rebill: 0, custom: 0 });
-const row = (id: string, cents: number) => ({
-  account_id: id, display_name: `Creator ${id}`, total_revenue_cents: cents, pending_revenue_cents: 0,
+const row = (id: string, cents: number, currency: string | null = "USD") => ({
+  account_id: id, display_name: `Creator ${id}`, currency, total_revenue_cents: cents, pending_revenue_cents: 0,
   pending_clears_by: null, revenue_by_kind: kinds(cents), pending_by_kind: kinds(0), new_subs_count: 0,
   messages_sent: 3, ppv_conversions: 1,
 });
@@ -37,7 +37,7 @@ beforeEach(() => {
   fetchMock = vi.fn(async (url: string) => {
     const u = new URL(String(url), "http://localhost");
     if (u.pathname === "/admin/stats/per-model") {
-      return jsonRes({ per_model: [row("live", 1200), row("nosession", 3400), row("dead", 5600), row("gone", 780)] });
+      return jsonRes({ per_model: [row("live", 1200), row("nosession", 3400), row("dead", 5600), row("gone", 780, "EUR")] });
     }
     if (u.pathname === "/admin/accounts") return accounts();
     if (u.pathname === "/api/of/v2/users/me") return jsonRes({ id: "live", name: "Live One", username: "liveone", subscribePrice: 0,
@@ -83,6 +83,14 @@ describe("PerModelKpiGrid on a Creator with no live OnlyFans session", () => {
     expect(within(card("dead")).getByText("Disconnected")).toBeInTheDocument();
     expect(within(card("gone")).getByText("Not connected")).toBeInTheDocument();
     expect(within(card("live")).queryByText(/connected/i)).toBeNull();
+  });
+
+  it("a non-USD Creator's card reads in its own currency", async () => {
+    renderWithProviders(<PerModelKpiGrid from="2026-10-26T07:00:00.000Z" to="2026-11-02T07:59:59.999Z" />);
+    await screen.findByText("Live One");
+    const gone = within(card("gone"));
+    expect(gone.getAllByText("€7.80")).toHaveLength(2);
+    expect(gone.queryByText(/\$/)).toBeNull();
   });
 
   it("keeps OnlyFans KPIs when a roster refetch fails", async () => {

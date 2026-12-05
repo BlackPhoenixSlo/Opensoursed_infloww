@@ -1,0 +1,406 @@
+{
+ "source": "record.py sign-in session 2026-12-02; scrubbed",
+ "recipes": {
+  "GET /chat/rooms/unread-count": "Trap: Unread source",
+  "GET /chat/rooms?page=1&filter=all&sort=newest&online=false": "Auth: list_chats",
+  "GET /chat/rooms/amount-spent?roomIds=6b0de05800000000a0000001": "Trap: Purchase visibility",
+  "GET /chat/rooms?page=2&filter=all&sort=newest&online=false": "Auth: list_chats",
+  "GET /chat/messages?roomId=6b0de05800000000a0000001&usersId%5B%5D=10000001&usersId%5B%5D=10000002": "Auth: get_messages (+ Trap: Purchase visibility for priced / files rows)",
+  "GET /chat/messages?roomId=6b0de05800000000a0000001&usersId%5B%5D=10000001&usersId%5B%5D=10000002&minorSentAt=2026-11-30T20%3A45%3A12.601Z": "Auth: get_messages (+ Trap: Purchase visibility for priced / files rows)",
+  "GET /profile/users/me/context": "Auth: me",
+  "GET /profile/Users": "Auth: me"
+ },
+ "responses": {
+  "GET /chat/rooms/unread-count": [
+   {
+    "summaryList": [
+     "6b0de05800000000a0000001"
+    ],
+    "total": 1
+   },
+   {
+    "summaryList": [],
+    "total": 0
+   },
+   {
+    "summaryList": [],
+    "total": 0
+   },
+   {
+    "summaryList": [],
+    "total": 0
+   },
+   {
+    "summaryList": [],
+    "total": 0
+   },
+   {
+    "summaryList": [],
+    "total": 0
+   },
+   {
+    "summaryList": [],
+    "total": 0
+   },
+   {
+    "summaryList": [],
+    "total": 0
+   },
+   {
+    "summaryList": [],
+    "total": 0
+   },
+   {
+    "summaryList": [],
+    "total": 0
+   },
+   {
+    "summaryList": [],
+    "total": 0
+   },
+   {
+    "summaryList": [],
+    "total": 0
+   },
+   {
+    "summaryList": [],
+    "total": 0
+   },
+   {
+    "summaryList": [],
+    "total": 0
+   }
+  ],
+  "GET /chat/rooms?page=1&filter=all&sort=newest&online=false": [
+   {
+    "rooms": [
+     {
+      "roomId": "6b0de05800000000a0000001",
+      "lastMessage": {
+       "saved": true,
+       "type": "default",
+       "_id": "6b0fe53500000000a0000002",
+       "content": "Mensagem sintetica 3",
+       "roomId": "6b0de05800000000a0000001",
+       "senderId": 10000002,
+       "sentAt": "2026-12-02T09:30:29.021Z",
+       "isLocked": false,
+       "files": [],
+       "isTip": true,
+       "tipValue": 0.8,
+       "sellerBaseAmount": 0.8,
+       "seen": false
+      },
+      "recipient": {
+       "name": "Synthetic User",
+       "profileName": "00000000-0000-4000-8000-000000000001",
+       "id": 10000002,
+       "isVerified": false,
+       "avatar": null,
+       "isCreator": false,
+       "isMyFollower": true,
+       "iAmFollowing": false,
+       "subscriptionExpired": false,
+       "guid": "00000000-0000-4000-8000-000000000002",
+       "spreadFee": 1,
+       "locale": "en-US",
+       "country": "BR",
+       "status": {
+        "state": "online",
+        "customStatus": null,
+        "lastChanged": "2026-12-02T09:30:29.016Z"
+       }
+      },
+      "isPinned": false,
+      "pinnedAt": null,
+      "isSystemPinned": false,
+      "unreadCount": 2,
+      "isSilenced": false,
+      "translationEnabled": true,
+      "translationEnabledInRoom": true,
+      "canSendMsg": true
+     }
+    ]
+   }
+  ],
+  "GET /chat/rooms/amount-spent?roomIds=6b0de05800000000a0000001": [
+   {
+    "summaryList": [
+     {
+      "roomId": "6b0de05800000000a0000001",
+      "userId": 10000002,
+      "amountSpent": 0.8,
+      "amountSpentFormatted": "€ 0.80"
+     }
+    ]
+   }
+  ],
+  "GET /chat/rooms?page=2&filter=all&sort=newest&online=false": [
+   {
+    "rooms": []
+   }
+  ],
+  "GET /chat/messages?roomId=6b0de05800000000a0000001&usersId%5B%5D=10000001&usersId%5B%5D=10000002": [
+   [
+    {
+     "saved": true,
+     "type": "default",
+     "_id": "6b0de06200000000a0000003",
+     "content": "Mensagem sintetica 2",
+     "roomId": "6b0de05800000000a0000001",
+     "senderId": 10000002,
+     "sentAt": "2026-11-30T20:45:12.601Z",
+     "price": null,
+     "currencyCode": null,
+     "isLocked": false,
+     "files": [],
+     "sellerBaseAmount": null,
+     "seen": true
+    },
+    {
+     "saved": true,
+     "type": "default",
+     "_id": "6b0fe53500000000a0000002",
+     "content": "Mensagem sintetica 3",
+     "roomId": "6b0de05800000000a0000001",
+     "senderId": 10000002,
+     "sentAt": "2026-12-02T09:30:29.021Z",
+     "price": null,
+     "currencyCode": null,
+     "isLocked": false,
+     "files": [],
+     "isTip": true,
+     "tipValue": 0.8,
+     "tipCurrencyCode": "EUR",
+     "tipOrigin": "profile",
+     "sellerBaseAmount": 0.8,
+     "seen": true
+    }
+   ]
+  ],
+  "GET /chat/messages?roomId=6b0de05800000000a0000001&usersId%5B%5D=10000001&usersId%5B%5D=10000002&minorSentAt=2026-11-30T20%3A45%3A12.601Z": [
+   []
+  ],
+  "GET /profile/users/me/context": [
+   {
+    "profileName": "Synthetic User",
+    "nickname": "Synthetic User",
+    "userType": 2,
+    "avatarUrl": "https://image.privacy.com.br/synthetic/361.jpg",
+    "followers": 1,
+    "following": 4,
+    "verified": false,
+    "locale": "en",
+    "currencyCode": "EUR",
+    "currencySymbol": "€",
+    "currencyDecimal": 2,
+    "followsAnyCreator": true,
+    "isFree": false,
+    "viewedFlows": [
+     "flow",
+     "flow",
+     "flow"
+    ],
+    "profileAccounts": [],
+    "registrationUpdate": {
+     "pending": false,
+     "kind": "PF",
+     "reason": null,
+     "requestedAt": null
+    }
+   },
+   {
+    "profileName": "Synthetic User",
+    "nickname": "Synthetic User",
+    "userType": 2,
+    "avatarUrl": "https://image.privacy.com.br/synthetic/361.jpg",
+    "followers": 1,
+    "following": 4,
+    "verified": false,
+    "locale": "en",
+    "currencyCode": "EUR",
+    "currencySymbol": "€",
+    "currencyDecimal": 2,
+    "followsAnyCreator": true,
+    "isFree": false,
+    "viewedFlows": [
+     "flow",
+     "flow",
+     "flow"
+    ],
+    "profileAccounts": [],
+    "registrationUpdate": {
+     "pending": false,
+     "kind": "PF",
+     "reason": null,
+     "requestedAt": null
+    }
+   },
+   {
+    "profileName": "Synthetic User",
+    "nickname": "Synthetic User",
+    "userType": 2,
+    "avatarUrl": "https://image.privacy.com.br/synthetic/361.jpg",
+    "followers": 1,
+    "following": 4,
+    "verified": false,
+    "locale": "en",
+    "currencyCode": "EUR",
+    "currencySymbol": "€",
+    "currencyDecimal": 2,
+    "followsAnyCreator": true,
+    "isFree": false,
+    "viewedFlows": [
+     "flow",
+     "flow",
+     "flow"
+    ],
+    "profileAccounts": [],
+    "registrationUpdate": {
+     "pending": false,
+     "kind": "PF",
+     "reason": null,
+     "requestedAt": null
+    }
+   },
+   {
+    "profileName": "Synthetic User",
+    "nickname": "Synthetic User",
+    "userType": 2,
+    "avatarUrl": "https://image.privacy.com.br/synthetic/361.jpg",
+    "followers": 1,
+    "following": 4,
+    "verified": false,
+    "locale": "en",
+    "currencyCode": "EUR",
+    "currencySymbol": "€",
+    "currencyDecimal": 2,
+    "followsAnyCreator": true,
+    "isFree": false,
+    "viewedFlows": [
+     "flow",
+     "flow",
+     "flow"
+    ],
+    "profileAccounts": [],
+    "registrationUpdate": {
+     "pending": false,
+     "kind": "PF",
+     "reason": null,
+     "requestedAt": null
+    }
+   },
+   {
+    "profileName": "Synthetic User",
+    "nickname": "Synthetic User",
+    "userType": 2,
+    "avatarUrl": "https://image.privacy.com.br/synthetic/361.jpg",
+    "followers": 1,
+    "following": 4,
+    "verified": false,
+    "locale": "en",
+    "currencyCode": "EUR",
+    "currencySymbol": "€",
+    "currencyDecimal": 2,
+    "followsAnyCreator": true,
+    "isFree": false,
+    "viewedFlows": [
+     "flow",
+     "flow",
+     "flow"
+    ],
+    "profileAccounts": [],
+    "registrationUpdate": {
+     "pending": false,
+     "kind": "PF",
+     "reason": null,
+     "requestedAt": null
+    }
+   },
+   {
+    "profileName": "Synthetic User",
+    "nickname": "Synthetic User",
+    "userType": 2,
+    "avatarUrl": "https://image.privacy.com.br/synthetic/361.jpg",
+    "followers": 1,
+    "following": 4,
+    "verified": false,
+    "locale": "en",
+    "currencyCode": "EUR",
+    "currencySymbol": "€",
+    "currencyDecimal": 2,
+    "followsAnyCreator": true,
+    "isFree": false,
+    "viewedFlows": [
+     "flow",
+     "flow",
+     "flow"
+    ],
+    "profileAccounts": [],
+    "registrationUpdate": {
+     "pending": false,
+     "kind": "PF",
+     "reason": null,
+     "requestedAt": null
+    }
+   },
+   {
+    "profileName": "Synthetic User",
+    "nickname": "Synthetic User",
+    "userType": 2,
+    "avatarUrl": "https://image.privacy.com.br/synthetic/361.jpg",
+    "followers": 1,
+    "following": 4,
+    "verified": false,
+    "locale": "en",
+    "currencyCode": "EUR",
+    "currencySymbol": "€",
+    "currencyDecimal": 2,
+    "followsAnyCreator": true,
+    "isFree": false,
+    "viewedFlows": [
+     "flow",
+     "flow",
+     "flow"
+    ],
+    "profileAccounts": [],
+    "registrationUpdate": {
+     "pending": false,
+     "kind": "PF",
+     "reason": null,
+     "requestedAt": null
+    }
+   }
+  ],
+  "GET /profile/Users": [
+   {
+    "id": 10000001,
+    "nickName": "Synthetic User",
+    "profileName": "Synthetic User",
+    "name": "Synthetic User",
+    "ignorePhoneNumber": null,
+    "createDate": "2026-11-30T20:18:14.561116Z",
+    "locale": null,
+    "theme": null,
+    "country": null,
+    "canUpdateNickName": false,
+    "canUpdatePhoneNumber": true,
+    "daysLeft": 12
+   },
+   {
+    "id": 10000001,
+    "nickName": "Synthetic User",
+    "profileName": "Synthetic User",
+    "name": "Synthetic User",
+    "ignorePhoneNumber": null,
+    "createDate": "2026-11-30T20:18:14.561116Z",
+    "locale": null,
+    "theme": null,
+    "country": null,
+    "canUpdateNickName": false,
+    "canUpdatePhoneNumber": true,
+    "daysLeft": 12
+   }
+  ]
+ }
+}

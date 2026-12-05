@@ -11,7 +11,7 @@ import { fmtTime, renderText } from "@/lib/notifText";
 import type { MergedItem, ReplyState } from "./useMoneyRailFeed";
 
 export function amountFrom(text: string): string | null {
-  const m = text.match(/\$\s?([\d,]+(?:\.\d{1,2})?)/);
+  const m = text.match(/(?<![A-Za-z])\$\s?([\d,]+(?:\.\d{1,2})?)/);
   if (!m) return null;
   const dollars = Number(m[1].replace(/,/g, ""));
   return Number.isFinite(dollars) ? fmtPrice(Math.round(dollars * 100)) : `$${m[1]}`;

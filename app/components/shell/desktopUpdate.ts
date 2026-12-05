@@ -52,7 +52,7 @@ export function parseUpdateInfo(raw: unknown): UpdateInfo | null {
   if (scripts && typeof scripts === "object") {
     for (const p of PLATFORMS) {
       const s = (scripts as Record<string, unknown>)[p];
-      if (typeof s === "string" && /^\/[\w./-]+$/.test(s)) out[p] = s;
+      if (typeof s === "string" && /^\/download\/(?![\w.-]*\.\.)\w[\w.-]*$/.test(s)) out[p] = s;
     }
   }
   return { version, scripts: out };
@@ -61,6 +61,12 @@ export function parseUpdateInfo(raw: unknown): UpdateInfo | null {
 export function updateCommand(info: UpdateInfo, platform: Platform | null, origin: string): string | null {
   const script = platform && info.scripts[platform];
   if (!script) return null;
+  try {
+    const url = new URL(origin);
+    if (url.protocol !== "https:" || url.origin !== origin) return null;
+  } catch {
+    return null;
+  }
   return platform === "win32" ? `irm ${origin}${script} | iex` : `curl -fsSL ${origin}${script} | bash`;
 }
 

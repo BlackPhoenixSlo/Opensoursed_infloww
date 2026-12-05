@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import {
-  afterRender, AT_BOTTOM_PX, atBottom, AUTO_PIN_BACKSTOP_MS, distanceFromBottom, MAX_FILL_PAGES, mayLoadOlder,
+  afterRender, AT_BOTTOM_PX, atBottom, AUTO_PIN_BACKSTOP_MS, distanceFromBottom, MAX_FILL_PAGES, mayLoadOlder, nothingToPin,
   onScrollDecision, rowsPrepended, SENTINEL_MARGIN_PX, touchReleases, type AfterRender, type Point, type Scroll,
 } from "./threadPin";
 
@@ -135,5 +135,19 @@ describe("mayLoadOlder", () => {
     ["pinned, settled, but the last page failed", { pending: true, headSettled: true, failed: true }, false],
   ])("%s", (_, over, out) => {
     expect(mayLoadOlder({ ...go, ...over })).toBe(out);
+  });
+});
+
+describe("nothingToPin: a settled thread that fits its pane drops the pin (and its pill) at once", () => {
+  const fits = { hasOlder: false, headSettled: true, scrollHeight: 400, clientHeight: 600, mediaPending: false };
+  it.each([
+    ["fits, settled, no older page, media loaded", fits, true],
+    ["exactly fills the pane", { ...fits, scrollHeight: 600 }, true],
+    ["overflows the pane", { ...fits, scrollHeight: 601 }, false],
+    ["an older page may still fill above", { ...fits, hasOlder: true }, false],
+    ["the head page is still loading", { ...fits, headSettled: false }, false],
+    ["an image or video is still loading and may grow it", { ...fits, mediaPending: true }, false],
+  ])("%s -> %s", (_, input, out) => {
+    expect(nothingToPin(input)).toBe(out);
   });
 });

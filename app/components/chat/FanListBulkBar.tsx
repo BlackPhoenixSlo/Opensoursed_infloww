@@ -5,9 +5,11 @@ import { useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 
 import { useActionAllowed } from "@/components/shell/useGrantedPages";
+import { useAccounts } from "@/hooks/useAccounts";
 import { useAllChatFolders } from "@/hooks/useChatFolders";
 import { isUnreadChat } from "@/lib/chatUnread";
-import { relay, type OFChatItem } from "@/lib/relay";
+import { accountPlatform, copyPlatformName, type AccountPlatform } from "@/lib/platform";
+import { relay, type AccountMeta, type OFChatItem } from "@/lib/relay";
 import { MP } from "@/lib/messagesPro";
 import { cn } from "@/lib/utils";
 import { MENU, MENU_ITEM, MENU_ROW, MenuStatusLine, useMenuStatus } from "./MenuParts";
@@ -18,6 +20,15 @@ const O = MP.ours.FanListBulkBar;
 const BUTTON = cn(O.button, "border-border text-fg hover:bg-bg-elev-1 disabled:opacity-50");
 
 const plural = (n: number, one: string) => `${n} ${one}${n === 1 ? "" : "s"}`;
+
+const platformOf = (accounts: readonly AccountMeta[] | undefined, id: string | undefined): AccountPlatform | null => {
+  const a = id ? accounts?.find((x) => x.id === id) : undefined;
+  return a ? accountPlatform(a) : null;
+};
+
+export const bulkDeleteAsk = (count: number, platforms: readonly (AccountPlatform | null)[]) =>
+  `Delete ${plural(count, "selected conversation")}? This clears the messages on ${
+    [...new Set(platforms.map(copyPlatformName))].join(" and ") || copyPlatformName(null)} and cannot be undone.`;
 
 export function FanListBulkBar({
   picked, shownCount, listsAccountId, onSelectAll, onPickOnly, onDone, markChatsRead,
@@ -37,6 +48,7 @@ export function FanListBulkBar({
   const [busy, setBusy] = useState(false);
   const canDelete = useActionAllowed("delete-chat");
   const count = picked.length;
+  const accounts = useAccounts().data?.accounts;
 
   async function eachPick(call: (c: OFChatItem, accountId: string) => Promise<unknown>, of: OFChatItem[]) {
     const failed: OFChatItem[] = [];
@@ -84,7 +96,7 @@ export function FanListBulkBar({
 
   const remove = () => run(async () => {
     if (!(await ifConfirm(
-      `Delete ${plural(count, "selected conversation")}? This clears the messages on OnlyFans and cannot be undone.`,
+      bulkDeleteAsk(count, picked.map((c) => platformOf(accounts, c.__accountId))),
       { danger: true },
     ))) return;
     const failed = await eachPick(async (c, accountId) => {

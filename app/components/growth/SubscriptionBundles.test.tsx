@@ -1,3 +1,5 @@
+import { bundlesUnreachable } from "@/components/growth/SubscriptionBundles";
+import { copyPlatformName, type Platform } from "@/lib/platform";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from "vitest";
@@ -103,5 +105,14 @@ describe("SubscriptionBundles", () => {
     await waitFor(() => expect(rows()).toHaveLength(3));
     await waitFor(() => expect(addButton().getAttribute("title")).toBe("Every bundle length already has a bundle"));
     expect((addButton() as HTMLButtonElement).disabled).toBe(true);
+  });
+});
+
+describe("Bundles copy names the Creator's platform", () => {
+  it.each<[string, (p: string) => string, Platform, string]>([
+    ["unreachable", bundlesUnreachable, "onlyfans", "OnlyFans not reachable — bundles can't be read."],
+    ["unreachable", bundlesUnreachable, "privacy", "privacy.com.br not reachable — bundles can't be read."],
+  ])("%s on %s", (_name, text, p, want) => {
+    expect(text(copyPlatformName(p))).toBe(want);
   });
 });

@@ -1,20 +1,27 @@
+import type { Density } from "@/components/chat/stripLayout";
+
+const HOVER_CLOSE = "absolute z-10 hidden bg-bg-elev-1 group-hover:grid group-focus-within:grid -top-1 -right-1 size-3.5 ml-0 rounded-full text-[9px]";
+
+export const CREATOR_TAB_DENSITY = {
+  full: { track: "0", tab: "", pick: "gap-2", label: "", name: "", platform: "contents", unread: "", owe: "", close: "" },
+  short: {
+    track: "0", tab: "px-1", pick: "relative gap-1", label: "", name: "text-[11px] leading-3.5",
+    platform: "absolute bottom-[calc(50%_-_11px)] left-0 flex", unread: "", owe: "", close: HOVER_CLOSE,
+  },
+  tight: {
+    track: "max-content", tab: "gap-0 px-1.5", pick: "relative gap-1", label: "contents", name: "sr-only",
+    platform: "absolute bottom-0.5 left-0 flex", unread: "sr-only", owe: "absolute top-0.5 -right-1", close: HOVER_CLOSE,
+  },
+} satisfies Record<Density, Record<"track" | "tab" | "pick" | "label" | "name" | "platform" | "unread" | "owe" | "close", string>>;
+
 export const OURS = {
   CreatorTabs: {
-    tabPick: "gap-2",
     dropMarkBefore: "inset-shadow-[2px_0_0]",
     dropMarkAfter: "inset-shadow-[-2px_0_0]",
     pickerPlace: "right-0 mt-1 z-30",
     liveMark: "absolute -bottom-px -right-px size-1.5 rounded-full ring-1",
-    compactTab: "gap-0 px-1.5",
     rowTab: "h-8.5 rounded-[7px] border-b",
     twoRowStrip: "py-1 gap-y-0.5",
-    compactPick: "gap-1",
-    shortTab: "px-1",
-    shortPick: "gap-1",
-    shortName: "text-[11px] leading-3.5",
-    tightPlatform: "absolute bottom-0.5 left-0 flex",
-    tightOwe: "absolute top-0.5 -right-1",
-    compactClose: "-top-1 -right-1 size-3.5 ml-0 rounded-full text-[9px]",
   },
   FanTabs: {
     tabPick: "gap-2",
@@ -37,7 +44,7 @@ export const OURS = {
     gear: "border min-w-9 min-h-9 md:min-w-0 md:min-h-0",
     sortButton: "rounded-md min-w-9 min-h-9 md:min-w-0 md:min-h-0",
     rowPull: "-mt-2",
-    chipScroller: "gap-2.5 pt-2",
+    chipScroller: "gap-2.5 pt-2 pr-2",
     chip: "leading-[1.4]",
     chipBadge: "leading-none",
     menuSubLine: "text-[10px] leading-tight",
@@ -252,6 +259,20 @@ export const OURS = {
     profileText: "text-[11px]",
     profileNote: "text-[11px] leading-relaxed",
     timelineLabel: "mb-1 text-[10px] tracking-wide",
+    ppvChartHead: "gap-x-3 mb-1.5 text-[11.5px]",
+    ppvChartYAxis: "w-9 pr-1 text-[10px]",
+    ppvChartTick: "right-1 -translate-y-1/2",
+    ppvChartPlot: "h-60",
+    ppvChartPlotCompact: "h-28",
+    ppvChartGrid: "inset-x-0 border-t border-dashed",
+    ppvChartPoint: "size-2 -translate-x-1/2 -translate-y-1/2 rounded-full border",
+    ppvChartLabel: "bottom-full left-1/2 -translate-x-1/2 mb-1 gap-0.5",
+    ppvChartThumb: "size-9 rounded-sm text-[9px]",
+    ppvChartPill: "px-1 rounded-sm text-[10px] leading-4 font-semibold",
+    ppvChartXAxis: "h-7 pt-1 text-[10px] leading-tight",
+    ppvChartXLabel: "top-0 -translate-x-1/2 px-0.5",
+    ppvChartLegend: "gap-3 mt-1.5 text-[11px]",
+    ppvChartSwatch: "size-2 rounded-full",
   },
   FullAiTestChatWindows: {
     bubbleWidth: "max-w-[85%]",

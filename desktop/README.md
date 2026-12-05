@@ -174,6 +174,8 @@ fail in the packaged bundle, so testing the obvious way gives a false pass.
 It was parked on 2026-08-21 as not blocking, and picked up again by row 3.3
 (above).
 
+On macOS, run the window-close proof with `npm run test:electron -- --user-data-dir="$(mktemp -d)"`.
+
 ## Build installers
 
 ```bash

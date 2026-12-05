@@ -1,3 +1,6 @@
+import { internalFoldersCopy } from "@/components/vault/VaultInternalFoldersModal";
+import { BRAND_NAME } from "@/lib/brand";
+import { copyPlatformName, type Platform } from "@/lib/platform";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 
@@ -234,5 +237,20 @@ describe("VaultInternalFoldersModal", () => {
     expect(screen.getByTestId("viewer")).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Change price" }));
     expect(screen.getByTestId("price").textContent).toBe("vf:2");
+  });
+});
+
+describe("Internal folders copy names the Creator's platform", () => {
+  it.each<[string, (p: string) => string, Platform, string]>([
+    ["published mark", (p) => internalFoldersCopy(p).published, "onlyfans", `Published to OnlyFans as a list. Edits here stay in ${BRAND_NAME}.`],
+    ["published mark", (p) => internalFoldersCopy(p).published, "privacy", `Published to privacy.com.br as a list. Edits here stay in ${BRAND_NAME}.`],
+    ["kept only", (p) => internalFoldersCopy(p).keptOnly, "onlyfans", `Kept in ${BRAND_NAME} only. Nothing is created on OnlyFans.`],
+    ["kept only", (p) => internalFoldersCopy(p).keptOnly, "privacy", `Kept in ${BRAND_NAME} only. Nothing is created on privacy.com.br.`],
+    ["list left", (p) => internalFoldersCopy(p).listLeft, "onlyfans", " The OnlyFans list it was published to is left as it is."],
+    ["list left", (p) => internalFoldersCopy(p).listLeft, "privacy", " The privacy.com.br list it was published to is left as it is."],
+    ["edits stay", (p) => internalFoldersCopy(p).editsStay, "onlyfans", `Edits stay in ${BRAND_NAME}. Nothing is written to OnlyFans.`],
+    ["edits stay", (p) => internalFoldersCopy(p).editsStay, "privacy", `Edits stay in ${BRAND_NAME}. Nothing is written to privacy.com.br.`],
+  ])("%s on %s", (_name, text, p, want) => {
+    expect(text(copyPlatformName(p))).toBe(want);
   });
 });

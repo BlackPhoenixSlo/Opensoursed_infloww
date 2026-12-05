@@ -301,6 +301,17 @@ describe("usePlatformAccounts (the Platform switch's Creators; every Platform's 
     expect(ids(win.result.current)).toEqual(["of1", "fy1", "legacy"]);
   });
 
+  it("the privacy.com.br switch keeps the window to its own Creators", async () => {
+    relayGet.mockResolvedValue({
+      accounts: [{ id: "of1", has_session: true, platform: "onlyfans" }, { id: "pv1", has_session: true, platform: "privacy" }],
+      active_account_id: "of1",
+    });
+    mockUser = { user_id: "owner-A", username: "owner-a" };
+    setPlatform("privacy");
+    const win = renderHook(() => usePlatformAccounts(), { wrapper: allPlatforms });
+    await waitFor(() => expect(ids(win.result.current)).toEqual(["pv1"]));
+  });
+
   it("chatter rows: a granted Fansly Creator and a legacy OnlyFans row follow the same rule; a watcher is in neither", async () => {
     mockChatter = { id: "ch1" };
     const row = (id: string, extra: Record<string, unknown> = {}) => ({

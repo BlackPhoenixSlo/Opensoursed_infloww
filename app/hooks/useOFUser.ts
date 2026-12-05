@@ -4,6 +4,7 @@
 import { useSyncExternalStore } from "react";
 import { useQuery, useQueryClient, type Query, type QueryClient } from "@tanstack/react-query";
 
+import { useAccountCan } from "@/hooks/useAccountRow";
 import { relay, type OFUserMini } from "@/lib/relay";
 import { type FanId } from "@/lib/fanId";
 import type { DiscountFan } from "@/lib/fanDiscount";
@@ -216,9 +217,11 @@ export function useCachedOFUser<T = OFUserName | null>(accountId: string, fanId:
 }
 
 export function useOFUser(accountId: string, fanId: FanId) {
+  const profile = useAccountCan(accountId, "fan_profile");
   return useQuery<OFUser>({
     ...ofUserQuery<OFUser>(accountId, fanId),
     enabled: !!accountId && !!fanId,
+    subscribed: profile === true,
     refetchOnWindowFocus: true,
     // Don't restore refetchOnMount: it puts a live OF /users/{id} on the user lane at every open. No send path reads this; a stale copy is only late.
     refetchOnMount: (q) => q.state.isInvalidated,

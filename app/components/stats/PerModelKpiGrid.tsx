@@ -3,7 +3,7 @@
 
 import { Badge, Card } from "@/components/ui/primitives";
 import { cn } from "@/lib/utils";
-import { fmtCents, fmtDateShort, fmtInt, fmtPrice } from "@/lib/format";
+import { fmtCents, fmtDateShort, fmtInt, fmtPrice, money } from "@/lib/format";
 import { AccountAvatarPicture, type AvatarHealth } from "@/components/ui/AccountAvatarPicture";
 import { useAccounts } from "@/hooks/useAccounts";
 import { useScreen } from "@/lib/screenBundle";
@@ -237,11 +237,11 @@ function ModelCard({ m, activeUnavail, from, to, of, color, platform }: {
 
       <div>
         <div className="text-2xl font-semibold tabular-nums text-fg">
-          {fmtCents(m.total_revenue_cents)}
+          {money(m.total_revenue_cents, m.currency, fmtCents)}
         </div>
         {m.pending_revenue_cents > 0 && (
           <div className="text-xs text-fg-dim mt-0.5 tabular-nums">
-            incl. <span className="text-warn">{fmtCents(m.pending_revenue_cents)} pending</span>
+            incl. <span className="text-warn">{money(m.pending_revenue_cents, m.currency, fmtCents)} pending</span>
             {m.pending_clears_by && ` · clears by ${fmtDateShort(m.pending_clears_by)}`}
           </div>
         )}
@@ -249,12 +249,12 @@ function ModelCard({ m, activeUnavail, from, to, of, color, platform }: {
       </div>
 
       <div className="flex flex-wrap gap-1.5">
-        <KindChip label="PPV"    cents={kinds.ppv}          pending={pending.ppv} />
-        <KindChip label="Post"   cents={kinds.post}         pending={pending.post} />
-        <KindChip label="Tip"    cents={kinds.tip}          pending={pending.tip} />
-        <KindChip label="Sub"    cents={kinds.subscription} pending={pending.subscription} />
-        <KindChip label="Rebill" cents={kinds.rebill}       pending={pending.rebill} />
-        <KindChip label="Other"  cents={kinds.custom}       pending={pending.custom} />
+        <KindChip label="PPV"    cents={kinds.ppv}          pending={pending.ppv} currency={m.currency} />
+        <KindChip label="Post"   cents={kinds.post}         pending={pending.post} currency={m.currency} />
+        <KindChip label="Tip"    cents={kinds.tip}          pending={pending.tip} currency={m.currency} />
+        <KindChip label="Sub"    cents={kinds.subscription} pending={pending.subscription} currency={m.currency} />
+        <KindChip label="Rebill" cents={kinds.rebill}       pending={pending.rebill} currency={m.currency} />
+        <KindChip label="Other"  cents={kinds.custom}       pending={pending.custom} currency={m.currency} />
       </div>
 
       <dl className="grid grid-cols-2 gap-x-4 gap-y-2 pt-2 border-t border-border text-sm">
@@ -280,7 +280,7 @@ function ModelCard({ m, activeUnavail, from, to, of, color, platform }: {
         )}
         <Kpi
           label="LTV"
-          value={fmtPrice(ltvCents)}
+          value={money(ltvCents, m.currency)}
           muted={ltvCents == null}
           title={
             paid === true
@@ -290,7 +290,7 @@ function ModelCard({ m, activeUnavail, from, to, of, color, platform }: {
         />
         <Kpi
           label="ARPU"
-          value={fmtPrice(arpuCents)}
+          value={money(arpuCents, m.currency)}
           muted={arpuCents == null}
           title="Revenue in the selected window ÷ total fans (average revenue per current fan)."
         />
@@ -311,18 +311,19 @@ function ModelAvatar({ account, health }: { account: Pick<AccountMeta, "id" | "n
   );
 }
 
-function KindChip({ label, cents, pending }: { label: string; cents: number; pending: number }) {
+function KindChip({ label, cents, pending, currency }: { label: string; cents: number; pending: number; currency: string | null }) {
   if (!cents && !pending) return null;
   const cleared = cents - pending;
+  const fmt = (c: number) => money(c, currency, fmtCents);
   return (
     <span
       className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] border border-border bg-bg-elev-1 text-fg-dim"
-      title={pending > 0 ? `${fmtCents(cents)} total — ${fmtCents(cleared)} cleared, ${fmtCents(pending)} pending` : undefined}
+      title={pending > 0 ? `${fmt(cents)} total — ${fmt(cleared)} cleared, ${fmt(pending)} pending` : undefined}
     >
       <span className="text-fg-dim">{label}</span>
-      <span className="tabular-nums text-fg">{fmtCents(cents)}</span>
+      <span className="tabular-nums text-fg">{fmt(cents)}</span>
       {pending > 0 && (
-        <span className="tabular-nums text-warn" title={`${fmtCents(pending)} still pending`}>·{fmtCents(pending)}p</span>
+        <span className="tabular-nums text-warn" title={`${fmt(pending)} still pending`}>·{fmt(pending)}p</span>
       )}
     </span>
   );

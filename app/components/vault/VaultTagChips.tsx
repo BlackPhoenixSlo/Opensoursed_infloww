@@ -8,7 +8,7 @@ import { FolderPlus, Upload, X } from "lucide-react";
 
 import { IfButton, IfModal } from "@/components/ui/infloww";
 import {
-  INITIAL_TAG_FOLDER_FORM, buildPayload, canSubmit, capText, folderName, publishedText, publishQuestion, savedText,
+  INITIAL_TAG_FOLDER_FORM, buildPayload, canSubmit, capText, folderName, publishTitle, publishedText, publishQuestion, savedText,
   tagFolderFormReducer,
 } from "@/components/vault/tagFolderForm";
 import { invalidateVaultGrid, publishFolderToOf, saveTagFolder, useTagFacets } from "@/hooks/useVaultCache";
@@ -16,6 +16,8 @@ import { errText } from "@/lib/errText";
 import type { FanId } from "@/lib/fanId";
 import { EXTRA_LABEL } from "@/lib/openinflowwwwExtras";
 import { cn } from "@/lib/utils";
+import { useAccountPlatform } from "@/hooks/useCan";
+import { copyPlatformName } from "@/lib/platform";
 
 const CHIP = "shrink-0 inline-flex items-center gap-1.5 h-8 px-3 rounded-full border text-[13px] leading-none transition-colors";
 
@@ -30,6 +32,7 @@ export default function VaultTagChips({ accountId, enabled, type, query, ofFolde
   onClear: () => void;
 }) {
   const qc = useQueryClient();
+  const platform = copyPlatformName(useAccountPlatform(accountId));
   const facets = useTagFacets({ accountId, type, query, ofFolderId, tags, enabled });
   const [form, dispatch] = useReducer(tagFolderFormReducer, INITIAL_TAG_FOLDER_FORM);
 
@@ -58,7 +61,7 @@ export default function VaultTagChips({ accountId, enabled, type, query, ofFolde
     dispatch({ type: "publishStart" });
     try {
       const res = await publishFolderToOf(accountId, saved.folderId);
-      dispatch({ type: "publishDone", text: publishedText(res) });
+      dispatch({ type: "publishDone", text: publishedText(res, platform) });
     } catch (e) {
       dispatch({ type: "publishFailed", text: `Publish failed: ${errText(e)}` });
     }
@@ -144,7 +147,7 @@ export default function VaultTagChips({ accountId, enabled, type, query, ofFolde
 
       {saved && publish.step === "confirm" && (
         <IfModal
-          title="Publish to OnlyFans?"
+          title={publishTitle(platform)}
           onClose={() => dispatch({ type: "publishCancel" })}
           footer={<>
             <IfButton onClick={() => dispatch({ type: "publishCancel" })}>Cancel</IfButton>
@@ -153,7 +156,7 @@ export default function VaultTagChips({ accountId, enabled, type, query, ofFolde
             </IfButton>
           </>}
         >
-          {publishQuestion(saved)}
+          {publishQuestion(saved, platform)}
         </IfModal>
       )}
     </div>

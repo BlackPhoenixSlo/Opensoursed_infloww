@@ -82,8 +82,8 @@ MAIN_CHATTING_KEYS = {
     "character_count", "fans_chatted", "sales_cents", "ppv_sales_cents", "tip_sales_cents",
     "direct_message_sales_cents", "mass_message_sales_cents", "priority_mass_message_sales_cents", "fans_who_spent",
     "replies", "golden_ratio", "unlock_rate", "fan_cvr", "avg_spend_per_fan_cents", "avg_reply_seconds",
-    "clocked_minutes", "sales_per_clocked_hour_cents", "messages_per_clocked_hour", "fans_chatted_per_clocked_hour"}
-RAW_CHATTING_KEYS = {"chat_tip_cents", "reply_seconds"}
+    "clocked_minutes", "sales_per_clocked_hour_cents", "messages_per_clocked_hour", "fans_chatted_per_clocked_hour", "subtotals"}
+RAW_CHATTING_KEYS = {"chat_tip_cents", "reply_seconds", "usd_fans_chatted"}
 
 
 @contextlib.contextmanager

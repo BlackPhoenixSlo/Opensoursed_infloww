@@ -24,12 +24,42 @@ const paths = () => relayGet.mock.calls.map(([p]) => p as string);
 beforeEach(() => {
   client = makeTestQueryClient();
   client.setDefaultOptions({ queries: { ...client.getDefaultOptions().queries, gcTime: Infinity } });
+  client.setQueryData(["chatter", "self", "accounts"], [{ account_id: "a", platform: "onlyfans" }]);
   relayGet.mockReset();
   relayPatch.mockReset();
 });
 afterEach(() => { cleanup(); });
 
 describe("useOFUser", () => {
+  it.each([["privacy", false], ["onlyfans", true]])("a %s Creator's Fan profile read runs: %s", async (platform, reads) => {
+    client.setQueryData(["chatter", "self", "accounts"], [{ account_id: "a", platform }]);
+    relayGet.mockResolvedValue({ id: 1 });
+    renderHook(() => useOFUser("a", 1), { wrapper });
+    await new Promise((r) => setTimeout(r, 20));
+    expect(paths().includes("/api/of/v2/users/1")).toBe(reads);
+  });
+
+  it.each([["privacy", false], ["onlyfans", true]])("before the accounts list lands no profile read; a %s Creator's then runs: %s", async (platform, reads) => {
+    client.removeQueries({ queryKey: ["chatter", "self", "accounts"] });
+    relayGet.mockResolvedValue({ id: 1 });
+    renderHook(() => useOFUser("a", 1), { wrapper });
+    await new Promise((r) => setTimeout(r, 20));
+    expect(paths()).toEqual([]);
+    act(() => client.setQueryData(["chatter", "self", "accounts"], [{ account_id: "a", platform }]));
+    await new Promise((r) => setTimeout(r, 20));
+    expect(paths().includes("/api/of/v2/users/1")).toBe(reads);
+  });
+
+  it("a cached profile older than the stale window (restored from disk) is not re-read when the accounts list lands after the open", async () => {
+    client.removeQueries({ queryKey: ["chatter", "self", "accounts"] });
+    client.setQueryData(FULL(1), { id: 1 }, { updatedAt: Date.now() - OF_USER_STALE_MS - 1 });
+    relayGet.mockResolvedValue({ id: 1 });
+    renderHook(() => useOFUser("a", 1), { wrapper });
+    act(() => client.setQueryData(["chatter", "self", "accounts"], [{ account_id: "a", platform: "onlyfans" }]));
+    await new Promise((r) => setTimeout(r, 20));
+    expect(paths()).toEqual([]);
+  });
+
   it("a Fan with only a name is read in full, and the read reaches the name key", async () => {
     client.setQueryData(NAME(1), { id: 1, name: "Named", customNickname: "Team nick" });
     relayGet.mockResolvedValue({ id: 1, name: "Named", lastSeen: "2026-10-20T10:00:00Z", subscribedOnData: { totalSumm: 9 } });

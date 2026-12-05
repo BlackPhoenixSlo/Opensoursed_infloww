@@ -106,17 +106,21 @@ const nextConfig: NextConfig = {
   images: { unoptimized: true },
 };
 
+export function mirrorEnv(exists: (dir: string) => boolean, appRoot: string): Record<string, string> {
+  const absent = (tree: string) => (exists(path.join(appRoot, "public", tree, "pages")) ? "" : "1");
+  return { NEXT_PUBLIC_FANSLY_MIRROR_ABSENT: absent("fansly-mirror"), NEXT_PUBLIC_PRIVACY_MIRROR_ABSENT: absent("privacy-mirror") };
+}
+
 export default function config(phase: string): NextConfig {
   // Dev/build only: `next start` (Docker runner has no lib/) loads this file too.
   if (phase === PHASE_DEVELOPMENT_SERVER || phase === PHASE_PRODUCTION_BUILD) {
     // eslint-disable-next-line @typescript-eslint/no-require-imports
     const { writePluginBarrel } = require("./lib/pluginBarrel.js") as { writePluginBarrel: (appRoot: string) => string[] };
     writePluginBarrel(__dirname);
-    const mirror = existsSync(path.join(__dirname, "public/fansly-mirror/pages"));
     return {
       ...nextConfig,
       // Via process.env so build workers that reload this file inherit one id.
-      env: { NEXT_PUBLIC_FANSLY_MIRROR_ABSENT: mirror ? "" : "1", NEXT_PUBLIC_BUILD_ID: (process.env.NEXT_PUBLIC_BUILD_ID ||= Date.now().toString(36)) },
+      env: { ...mirrorEnv(existsSync, __dirname), NEXT_PUBLIC_BUILD_ID: (process.env.NEXT_PUBLIC_BUILD_ID ||= Date.now().toString(36)) },
     };
   }
   return nextConfig;

@@ -8,7 +8,8 @@ import { useEmployee } from "@/contexts/EmployeeContext";
 import { useUser } from "@/contexts/UserContext";
 import { useAccounts } from "@/hooks/useAccounts";
 import { cn } from "@/lib/utils";
-import { fmtCents, fmtDateTime, fmtPrice } from "@/lib/format";
+import { OtherCurrencies } from "@/components/ui/OtherCurrencies";
+import { fmtCents, fmtDateTime, money } from "@/lib/format";
 import {
   useAttributeTip,
   useSalesNeedingAttribution,
@@ -19,6 +20,10 @@ interface Props {
   from: string | null;
   to: string | null;
 }
+
+const usdTotal = (rows: SaleNeedingAttribution[]) =>
+  rows.filter((r) => r.currency === "USD").reduce((s, r) => s + r.amount_cents, 0);
+const subsOf = (rows: SaleNeedingAttribution[]) => rows.map((r) => ({ currency: r.currency, cents: r.amount_cents }));
 
 function kindLabel(kind: string): string {
   if (kind.startsWith("ppv")) return "PPV";
@@ -55,8 +60,8 @@ function OwnerSalesNeedingAttribution({ from, to }: Props) {
     () => rows.filter((r) => r.attributed_employee_id != null),
     [rows],
   );
-  const openTotal = openRows.reduce((s, r) => s + r.amount_cents, 0);
-  const assignedTotal = assignedRows.reduce((s, r) => s + r.amount_cents, 0);
+  const openTotal = usdTotal(openRows);
+  const assignedTotal = usdTotal(assignedRows);
 
   return (
     <Card className="p-4 space-y-3">
@@ -65,7 +70,7 @@ function OwnerSalesNeedingAttribution({ from, to }: Props) {
           <h2 className="text-sm font-medium text-fg">
             Sales needing attribution
             {openRows.length > 0 && (
-              <> · <span className="tabular-nums">{fmtCents(openTotal)}</span></>
+              <> · <span className="tabular-nums">{fmtCents(openTotal)}</span><OtherCurrencies inline subs={subsOf(openRows)} /></>
             )}
           </h2>
           <p className="text-xs text-fg-dim">
@@ -78,7 +83,7 @@ function OwnerSalesNeedingAttribution({ from, to }: Props) {
           <span className="tabular-nums">
             {openRows.length} open
             {showAssigned && assignedRows.length > 0 && (
-              <> · {assignedRows.length} assigned ({fmtCents(assignedTotal)})</>
+              <> · {assignedRows.length} assigned ({fmtCents(assignedTotal)}<OtherCurrencies inline subs={subsOf(assignedRows)} />)</>
             )}
           </span>
           <label className="flex items-center gap-1.5 cursor-pointer select-none">
@@ -161,7 +166,7 @@ function SaleRow({ row }: { row: SaleNeedingAttribution }) {
     <li className="py-2.5 flex flex-col gap-2 md:flex-row md:flex-wrap md:items-center md:gap-x-3">
       <div className="flex items-center gap-2 md:contents">
         <span className="text-sm font-semibold tabular-nums text-fg w-auto md:w-20">
-          {fmtPrice(row.amount_cents)}
+          {money(row.amount_cents, row.currency)}
         </span>
         <span className="text-[10px] uppercase tracking-wide text-fg-dim w-auto md:w-8">
           {kindLabel(row.kind)}

@@ -14,6 +14,7 @@ import { acrossCells, mergePerEmployee, mergePerModel, oneOrAcrossCells } from "
 import { loadCellMap } from "@/lib/cellMap";
 import { mergeCellAnswers, windowPosts, type CellOutcome, type SalesWindow } from "@/lib/clockReassign";
 import { relay, type RelayContext } from "@/lib/relay";
+import type { Subtotal } from "@/lib/format";
 import { REFRESH_KEYS } from "@/lib/screenBundle";
 import { type FanId } from "@/lib/fanId";
 import { can, type AccountPlatform } from "@/lib/platform";
@@ -90,6 +91,7 @@ export interface PerEmployeeAccountRow {
   ppv_conversions: number;
   revenue_cents: number;
   revenue_by_kind: PerEmployeeRevenueByKind;
+  subtotals?: Subtotal[];
 }
 
 export interface PerEmployeeRow {
@@ -100,6 +102,7 @@ export interface PerEmployeeRow {
   revenue_cents: number;
   revenue_by_kind: PerEmployeeRevenueByKind;
   per_account?: PerEmployeeAccountRow[];
+  subtotals?: Subtotal[];
 }
 
 export interface EmployeeSalesPoint {
@@ -109,6 +112,7 @@ export interface EmployeeSalesPoint {
 export interface PerEmployeeResp {
   employees: PerEmployeeRow[];
   attribution_fallback: string | null;
+  subtotals?: Subtotal[];
 }
 
 export interface EmployeeSalesResp extends PerEmployeeResp {
@@ -157,6 +161,7 @@ export interface ChattingStatsRow {
   employee_id: number;
   display_name: string | null;
   per_account: { account_id: string; account_nickname: string | null }[];
+  subtotals?: Subtotal[];
   sales_cents: number;
   ppv_sales_cents: number;
   tip_sales_cents: number;
@@ -185,6 +190,7 @@ export interface ChattingStatsResp {
   employees: ChattingStatsRow[];
   attribution_fallback: string | null;
   chatter_ids: number[] | null;
+  subtotals?: Subtotal[];
 }
 
 export function useChattingStats(from: string | null, to: string | null, chatterOnly: boolean = false,
@@ -218,6 +224,7 @@ export interface ChattingSeriesResp {
   series: ChattingSeriesPoint[];
   by_employee: Record<string, ChattingSeriesFigures[]>;
   attribution_fallback: string | null;
+  subtotals?: Subtotal[];
 }
 
 export function useChattingSeries(from: string | null, to: string | null, bucket: Gran, chatterOnly: boolean = false) {
@@ -245,6 +252,7 @@ export interface PerModelRevenueByKind {
 export interface PerModelRow {
   account_id: string;
   display_name: string | null;
+  currency: string | null;
   revenue_by_kind: PerModelRevenueByKind;
   // Same buckets over rows not yet 'cleared' (OF still settling); pending sales stay in totals.
   pending_by_kind: PerModelRevenueByKind;
@@ -546,6 +554,7 @@ export interface SaleNeedingAttribution {
   kind: string;
   status: string;
   amount_cents: number;
+  currency: string;
   occurred_at: string | null;
   description: string | null;
   attributed_employee_id: number | null;
@@ -690,11 +699,12 @@ export interface FanDataRow {
   bullet_points: string;
   q1: string; q2: string; q3: string;
   tease1: string; tease2: string; tease3: string;
-  total_spend: number;
+  total_spend: number | null;
   message_count: number;
   last_updated: string;
   note_on_of: string;
   language?: string | null;
+  currency: string | null;
 }
 export interface FanDataResp {
   rows: FanDataRow[];
@@ -729,6 +739,7 @@ export interface TopFanRow {
   ppv_cents: number;
   subs_cents: number;
   subscribed_at: string | null;
+  currency: string | null;
 }
 export interface TrafficRow {
   account_id: string;
@@ -748,6 +759,8 @@ export interface FanReportResp {
   top_fans: TopFanRow[];
   traffic: TrafficRow[];
   growth: FanGrowthRow[];
+  currency?: string;
+  subtotals?: Subtotal[];
 }
 
 export function fanReportQuery(

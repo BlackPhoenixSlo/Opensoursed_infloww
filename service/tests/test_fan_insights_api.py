@@ -67,7 +67,7 @@ async def case_no_history():
     await _seed_accounts()
     resp = await _as_org(lambda: fan_insights(_A, _FAN + 999))()
     assert resp["spending_power"]["label"] == "No Spending History", resp
-    assert resp["chargeback_risk"] == {"label": None, "pct": None, "paid_cents": 0,
+    assert resp["chargeback_risk"] == {"label": None, "pct": None, "currency": "USD", "paid_cents": 0,
                                        "reversed_cents": 0}, resp
     assert resp["ppv_recent"]["count"] == 0 and resp["ppv_recent"]["buy_rate_pct"] is None, resp
 
@@ -95,7 +95,8 @@ async def case_chargeback_risk_org_lifetime():
     await _tx(_A, _FAN, 7777, status="failed")
     await _tx(_OTHER, _FAN, 50_000, status="chargedback")
     cb = (await _as_org(lambda: fan_insights(_A, _FAN))())["chargeback_risk"]
-    assert cb == {"label": "Medium", "pct": 50.0, "paid_cents": 10000, "reversed_cents": 5000}, cb
+    assert cb == {"label": "Medium", "pct": 50.0, "currency": "USD", "paid_cents": 10000,
+                  "reversed_cents": 5000}, cb
 
 
 async def case_chatter_sees_only_its_accounts():
@@ -115,7 +116,7 @@ async def case_chatter_sees_only_its_accounts():
         chatters._request_chatter.reset(tok)
     assert resp["spending_power"] == {"label": "Insufficient Data", "spend_30d_cents": 3000,
                                       "population": 13}, resp
-    assert resp["chargeback_risk"] == {"label": "Low", "pct": 25.0, "paid_cents": 4000,
+    assert resp["chargeback_risk"] == {"label": "Low", "pct": 25.0, "currency": "USD", "paid_cents": 4000,
                                        "reversed_cents": 1000}, resp
 
 
@@ -129,7 +130,7 @@ async def case_ppv_recent_last_30():
     await _ppv(_FAN, 92, 0, paid=None)
     pt = (await _as_org(lambda: fan_insights(_A, _FAN))())["ppv_recent"]
     assert pt == {"count": 30, "bought": 10, "buy_rate_pct": 33,
-                  "highest_cents": 3400, "lowest_cents": 500}, pt
+                  "highest_cents": 3400, "lowest_cents": 500, "currency": "USD"}, pt
 
 
 async def case_local_timezone():

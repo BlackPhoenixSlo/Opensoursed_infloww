@@ -44,11 +44,15 @@ import {
   RESTORED_NOTE,
   type FormKey,
 } from "@/components/settings/nudgeOnlineReducer";
+import { useAccountPlatform } from "@/hooks/useCan";
+import { copyPlatformName } from "@/lib/platform";
 
 const TIME_PRESETS: [string, number][] = [
   ["Morning", 8], ["Midday", 13], ["Afternoon", 16], ["Evening", 19], ["Night", 23],
 ];
 const PREVIEW_DAYS = ["monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday"];
+
+export const asksWhoIsOnline = (platform: string) => `Every ~60 seconds it asks ${platform} who is online. `;
 
 export default function NudgeOnlineTab({
   initialAccountId = null,
@@ -60,6 +64,7 @@ export default function NudgeOnlineTab({
     nudgeOnlineReducer, { ...initialNudgeOnlineState, accountId: initialAccountId },
   );
   const { accountId } = state;
+  const platform = copyPlatformName(useAccountPlatform(accountId));
   useEffect(() => {
     if (!accountId && accounts.length > 0) dispatch({ type: "account", accountId: accounts[0].id });
   }, [accounts, accountId]);
@@ -191,7 +196,7 @@ export default function NudgeOnlineTab({
       <header className="flex items-center gap-4">
         <h2 className="font-medium">Nudge online</h2>
         <IfLearn tip={<>
-          Every ~60 seconds it asks OnlyFans who is online. A fan who just came online (offline at least the online
+          {asksWhoIsOnline(platform)}A fan who just came online (offline at least the online
           gap) gets a nudge delay + jitter minutes later, if he is still online recently, has no live conversation,
           was not nudged within the min hours and it is outside quiet hours. It sends one time-of-day greeting; of a
           slot&apos;s images one is sent, rotated. It only messages fans you have welcomed who are not mid-thread,

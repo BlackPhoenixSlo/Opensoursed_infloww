@@ -52,7 +52,7 @@ def is_substantive_msg(text: str | None) -> bool:
     return bool(text) and any(ch.isalnum() for ch in _EMOJI_STRIP_RE.sub("", text))
 
 
-_WORD_RE = re.compile(r"[A-Za-z]+")
+_WORD_RE = re.compile(r"[^\W\d_]+")
 _TYPO_EDGE_PUNCT = ".,!?;:\"'()*"
 
 

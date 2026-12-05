@@ -5,6 +5,7 @@ from typing import TYPE_CHECKING, Any
 
 from db.models import ClockEvent, Shift
 from shift_time import shift_occurrences
+from tx_rollup import USD, add, subtotals
 
 if TYPE_CHECKING:
     from sales_attribution import CreditedSale
@@ -20,18 +21,19 @@ def timesheet_rows(
     *, lo: datetime, hi: datetime, now: datetime, by_employee: bool,
 ) -> dict[int | str, dict[str, Any]]:
     stop = min(hi, now)
-    earnings: dict[int | str, int] = {}
+    earnings: dict[int | str, dict[str | None, int]] = {}
     for shares in sales.values():
         for c in shares:
             if lo <= c.occurred_at < stop:
-                key = c.employee_id if by_employee else c.account_id
-                earnings[key] = earnings.get(key, 0) + c.amount_cents
+                add(earnings.setdefault(c.employee_id if by_employee else c.account_id, {}), c.currency,
+                    c.amount_cents)
 
     rows: dict[int | str, dict[str, Any]] = {}
 
     def _row(key: int | str) -> dict[str, Any]:
         return rows.setdefault(key, {"scheduled_shifts": 0, "shifts_worked": 0, "scheduled_s": 0.0,
-                                     "worked_s": 0.0, "recorded_earnings_cents": 0, "open_now": False})
+                                     "worked_s": 0.0, "recorded_earnings_cents": 0, "open_now": False,
+                                     "subtotals": subtotals({})})
 
     for sh in shifts:
         for o_start, o_end in shift_occurrences(sh, lo, hi):
@@ -53,6 +55,6 @@ def timesheet_rows(
         tally = _row(key)
         tally["worked_s"] += worked_s
         tally["open_now"] = tally["open_now"] or is_open
-    for key, cents in earnings.items():
-        _row(key)["recorded_earnings_cents"] = int(cents)
+    for key, by in earnings.items():
+        _row(key).update(recorded_earnings_cents=int(by.get(USD, 0)), subtotals=subtotals(by))
     return rows

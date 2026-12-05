@@ -26,13 +26,14 @@ import re
 import llm_client
 import vault_ai_brief
 from automations import _language
+from automations._prompt_rules import a_or_an
 from automations._markers import strip_asked
 from automations._router_jev import line_text
 from automations.full_ai_mode import full
 from automations.full_ai_sell import Pick
 from automations.full_ai_writers import (
     FREE_TERMS, WriteResult, _fan, copied, nearest_line, own_lines, priced_block, prompt_pieces,
-    reject, reoffers, strip_labels, strip_quotes, thread_lines, walk,
+    reject, reoffers, strip_labels, strip_quotes, thread_lines, turn_lang, walk,
 )
 from automations.names import resolve_fan_name
 
@@ -71,7 +72,7 @@ DIFFERS_RULE = ("ONE {tone} caption <= 220 chars, the only message on the card, 
                 "naming its kind and how many he {gets} in plain words (\"1 photo\", \"2 videos\")"
                 "{price}; then the tease. Never claim it shows what he asked for. At most ONE emoji.\n")
 TONE = "sultry"
-HEAD = ("You write first-person sales copy for an OnlyFans creator's PPV "
+HEAD = ("You write first-person sales copy for {creator} creator's PPV "
         "send, from the recorded facts about one piece of vault media.\n"
         "  caption - ")
 JSON_CONTRACT = 'Respond with STRICT JSON only: {"caption": "..."}.'
@@ -161,11 +162,11 @@ def differs_rule(priced: bool) -> str:
                                price=" and the price from THE PRICE" if priced else "")
 
 
-def system(style: str, rule: str | None = None) -> str:
+def system(style: str, rule: str | None = None, platform_label: str = "OnlyFans") -> str:
     """Old `caption_style_prompt(style, "her", audience="1to1")`: no mass-audience clause. `rule`
     (`differs_rule`) takes the style rule's place."""
     rule = rule or (STYLE_RULES.get(style) or STYLE_RULES["detail"]).format(tone=TONE)
-    return HEAD + rule + GROUND_TRUTH + EXAMPLES + JSON_CONTRACT
+    return HEAD.format(creator=a_or_an(platform_label)) + rule + GROUND_TRUTH + EXAMPLES + JSON_CONTRACT
 
 
 def him_lines(fan_info: dict) -> list[str]:
@@ -233,7 +234,9 @@ def messages(facts, pick: Pick, was_cents: int | None) -> list[dict] | None:
     rule = None
     if note := nearest_line(facts, pick):
         user, rule = f"{user}\n\n{note}", differs_rule(bool(pick.price_cents))
-    return [{"role": "system", "content": system(style_for(facts.account_id, facts.fan_id, hero["media_id"]), rule)},
+    return [{"role": "system", "content": system(style_for(facts.account_id, facts.fan_id, hero["media_id"]), rule,
+                                              getattr(facts, "platform_label", "OnlyFans"))
+             + _language.output_language_directive(getattr(facts, "lang", "en"))},
             {"role": "user", "content": user + body_suffix(him_lines(facts.fan_info), price_block(pick, was_cents)
                                                           + (NAME_PRICE if note and pick.price_cents else ""))}]
 
@@ -270,7 +273,7 @@ async def write(facts, msgs: list[dict], *, deadline: float,
     caption is `empty`, as the old lane kept its canned line. Overturned if the chain's providers
     all accept json_object."""
     cfg = facts.config
-    lang = await _language.load_account_language(facts.account_id) if cfg["floor_on"] else ""
+    lang = await turn_lang(facts) if cfg["floor_on"] else ""
     shown = _shown(facts)
     thread = (thread_lines(shown, CHAT_TAIL),)
     prompt = [p for m in msgs for p in prompt_pieces(str(m.get("content") or ""), drop=thread)]

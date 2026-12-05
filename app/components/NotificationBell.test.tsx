@@ -53,10 +53,16 @@ vi.mock("@/lib/webPush", () => ({
 }));
 
 import { makeTestQueryClient, renderWithProviders } from "@/test-utils";
+import { chatterAccountsQuery } from "@/lib/chatterAccounts";
 import type { TestPushResult } from "@/lib/webPush";
 import {
   NOTIF_CLEARED_EVENT, appendNotifHistory, dispatchNotifArrived, markNotifHistoryResponded, writeNotifFilterId,
 } from "@/lib/notifSettings";
+
+function renderBell(ui: Parameters<typeof renderWithProviders>[0], client = makeTestQueryClient()) {
+  client.setQueryData(chatterAccountsQuery.queryKey, scope.accounts.map((a) => ({ account_id: a.id, platform: "onlyfans" })));
+  return renderWithProviders(ui, client);
+}
 import { armRead, resetReadGate } from "@/lib/ofReadGate";
 import { NotificationBell } from "./NotificationBell";
 import { ProRow } from "./NotificationProRow";
@@ -83,7 +89,7 @@ afterEach(() => {
 describe("NotificationBell (top bar)", () => {
   it("opens its panel on click, and the panel's \"See all\" links to /notifications", async () => {
     relayGet.mockResolvedValue({ list: [] });
-    renderWithProviders(<NotificationBell />);
+    renderBell(<NotificationBell />);
     expect(screen.queryByRole("link", { name: "See all" })).toBeNull();
 
     await userEvent.click(screen.getByRole("button", { name: "Notifications" }));
@@ -96,7 +102,7 @@ describe("NotificationBell (top bar)", () => {
     resetReadGate();
     relayGet.mockResolvedValue({ list: [] });
     const user = userEvent.setup();
-    renderWithProviders(<NotificationBell />);
+    renderBell(<NotificationBell />);
     expect(relayGet).not.toHaveBeenCalled();
     const bell = screen.getByRole("button", { name: "Notifications" });
 
@@ -117,7 +123,7 @@ describe("NotificationBell (top bar)", () => {
     window.addEventListener(NOTIF_CLEARED_EVENT, cleared);
     try {
       const user = userEvent.setup();
-      const { rerender } = renderWithProviders(<NotificationBell />);
+      const { rerender } = renderBell(<NotificationBell />);
       act(() => { dispatchNotifArrived(); dispatchNotifArrived(); });
       expect(screen.getByTestId("bell-count")).toHaveTextContent("2");
 
@@ -146,7 +152,7 @@ describe("NotificationBell (top bar)", () => {
     });
     const open = vi.spyOn(window, "open").mockReturnValue(null);
     try {
-      renderWithProviders(<NotificationBell />);
+      renderBell(<NotificationBell />);
       await userEvent.click(screen.getByRole("button", { name: "Notifications" }));
       const row = (await screen.findByText("hi there")).closest("a")!;
       expect(row).toHaveAttribute("href", "/messages-pro/acc-1/9?fanTab=Ann+Lee");
@@ -167,7 +173,7 @@ describe("NotificationBell (Messages Pro)", () => {
 
   it("opens its signed-off panel with no \"See all\"", async () => {
     relayGet.mockResolvedValue({ list: [] });
-    renderWithProviders(<NotificationBell variant="messages-pro" classNames={PRO} />);
+    renderBell(<NotificationBell variant="messages-pro" classNames={PRO} />);
 
     await userEvent.click(screen.getByRole("button", { name: "Notifications" }));
 
@@ -178,7 +184,7 @@ describe("NotificationBell (Messages Pro)", () => {
 
   it("four pills, Subscriptions first and on; OnlyFans reads every type", async () => {
     relayGet.mockResolvedValue({ list: [] });
-    renderWithProviders(<NotificationBell variant="messages-pro" classNames={PRO} />);
+    renderBell(<NotificationBell variant="messages-pro" classNames={PRO} />);
     await userEvent.click(screen.getByRole("button", { name: "Notifications" }));
     await screen.findByText("No notifications.");
 
@@ -190,20 +196,50 @@ describe("NotificationBell (Messages Pro)", () => {
 
     await userEvent.click(pill("OnlyFans"));
     await waitFor(() => expect(listReads().at(-1)).not.toContain("type="));
-    expect(localStorage.getItem("chatterly:notif-filter:v1")).toBe("all");
+    expect(localStorage.getItem("chatterly:notif-filter-pro:v1")).toBe("all");
   });
 
   it("a stored filter that is not one of the four falls back to Subscriptions", async () => {
-    writeNotifFilterId("commented");
+    writeNotifFilterId("commented", "pro");
     relayGet.mockResolvedValue({ list: [] });
-    renderWithProviders(<NotificationBell variant="messages-pro" classNames={PRO} />);
+    renderBell(<NotificationBell variant="messages-pro" classNames={PRO} />);
     await userEvent.click(screen.getByRole("button", { name: "Notifications" }));
     expect(pill("Subscriptions")).toHaveAttribute("aria-pressed", "true");
   });
 
+  it("keeps the top bar filter when changing a Messages Pro pill", async () => {
+    writeNotifFilterId("commented", "topbar");
+    relayGet.mockResolvedValue({ list: [] });
+    const panel = renderBell(<NotificationBell variant="messages-pro" classNames={PRO} />);
+    await userEvent.click(screen.getByRole("button", { name: "Notifications" }));
+    await userEvent.click(pill("Tips"));
+    panel.unmount();
+
+    renderBell(<NotificationBell />);
+    await userEvent.click(screen.getByRole("button", { name: "Notifications" }));
+    await screen.findByText("No notifications.");
+    expect(listReads().at(-1)).toContain("type=commented");
+  });
+
+  it("clears pill arrivals when switching Creator", async () => {
+    relayGet.mockResolvedValue({ list: [] });
+    const panel = <NotificationBell variant="messages-pro" classNames={PRO} />;
+    const { rerender } = renderBell(panel);
+    await userEvent.click(screen.getByRole("button", { name: "Notifications" }));
+    act(() => dispatchNotifArrived("tip"));
+    expect(pill("Tips")).toHaveTextContent("Tips1");
+
+    scope.accountId = "acc-2";
+    scope.accounts = [...ONE, { id: "acc-2", nickname: "Creator Two" }];
+    armRead("acc-2");
+    rerender(<NotificationBell variant="messages-pro" classNames={PRO} />);
+    expect(pill("Tips")).toHaveTextContent(/^Tips$/);
+    expect(pill("OnlyFans")).toHaveTextContent(/^OnlyFans$/);
+  });
+
   it("arrivals count on the pills not shown; showing a pill clears its count", async () => {
     relayGet.mockResolvedValue({ list: [] });
-    renderWithProviders(<NotificationBell variant="messages-pro" classNames={PRO} />);
+    renderBell(<NotificationBell variant="messages-pro" classNames={PRO} />);
     await userEvent.click(screen.getByRole("button", { name: "Notifications" }));
     await screen.findByText("No notifications.");
 
@@ -217,9 +253,36 @@ describe("NotificationBell (Messages Pro)", () => {
     expect(pill("OnlyFans")).toHaveTextContent("OnlyFans3");
   });
 
+  it.each(["success", "error"])("Refresh bypasses the relay cache and ignores clicks during a read (%s)", async (outcome) => {
+    relayGet.mockResolvedValue({ list: [] });
+    renderBell(<NotificationBell variant="messages-pro" classNames={PRO} />);
+    await userEvent.click(screen.getByRole("button", { name: "Notifications" }));
+    await screen.findByText("No notifications.");
+    expect(listReads()).toHaveLength(1);
+    expect(listReads()[0]).not.toContain("refresh=");
+
+    let finish!: () => void;
+    relayGet.mockImplementation((path: string) => String(path).includes("/notifications?")
+      ? new Promise((resolve, reject) => {
+        finish = () => outcome === "error" ? reject(new Error("Refresh failed")) : resolve({ list: [] });
+      })
+      : Promise.resolve({ all: 0 }));
+    const refresh = screen.getByRole("button", { name: "Refresh" });
+    await userEvent.click(refresh);
+    await waitFor(() => expect(listReads()).toHaveLength(2));
+    expect(listReads()[1]).toContain("refresh=1");
+    expect(refresh).toBeDisabled();
+    expect(refresh).toHaveAttribute("aria-busy", "true");
+    await userEvent.click(refresh);
+    expect(listReads()).toHaveLength(2);
+
+    await act(async () => finish());
+    await waitFor(() => expect(refresh).toBeEnabled());
+  });
+
   it("Refresh re-reads the shown list; the gear opens Settings and Back returns", async () => {
     relayGet.mockResolvedValue({ list: [] });
-    renderWithProviders(<NotificationBell variant="messages-pro" classNames={PRO} />);
+    renderBell(<NotificationBell variant="messages-pro" classNames={PRO} />);
     await userEvent.click(screen.getByRole("button", { name: "Notifications" }));
     await screen.findByText("No notifications.");
     const before = listReads().length;
@@ -238,16 +301,16 @@ describe("NotificationBell (Messages Pro)", () => {
     relayGet.mockImplementation(async (path: string) => String(path).includes("type=tip")
       ? { list: [{ id: 1, type: "tip", createdAt: at, text: "sent you a tip", user: { id: 7, name: "Ann", username: "ann" } }] }
       : { list: [] });
-    writeNotifFilterId("tip");
+    writeNotifFilterId("tip", "pro");
     const onOpenFan = vi.fn(() => "opened" as const);
-    renderWithProviders(<NotificationBell variant="messages-pro" classNames={PRO} onOpenFan={onOpenFan} />);
+    renderBell(<NotificationBell variant="messages-pro" classNames={PRO} onOpenFan={onOpenFan} />);
     await userEvent.click(screen.getByRole("button", { name: "Notifications" }));
     const line = await screen.findByLabelText("Reply to Ann");
 
     expect(fieldMounts).toEqual([]);
     expect(line).not.toHaveAttribute("data-armed");
     expect(relayGet.mock.calls.every(([p]) => String(p).startsWith("/api/of/v2/users/notifications"))).toBe(true);
-    expect(screen.getByRole("button", { name: "Reply" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Send reply to Ann" })).toBeDisabled();
 
     fireEvent.change(line, { target: { value: "h" } });
     await waitFor(() => expect(fieldMounts).toEqual([{ name: "Ann", initialText: "h" }]));
@@ -257,18 +320,24 @@ describe("NotificationBell (Messages Pro)", () => {
     expect(onOpenFan).toHaveBeenCalledWith({ accountId: "acc-1", fanId: 7, name: "Ann" });
   });
 
-  it("a feed row answered after it arrived shows who responded instead of the reply line", async () => {
+  it("reopening a fresh feed shows a reply made while closed", async () => {
     const at = Date.now() - 60_000;
     relayGet.mockImplementation(async (path: string) => String(path).includes("type=tip")
       ? { list: [{ id: 1, type: "tip", createdAt: new Date(at).toISOString(), text: "tipped", user: { id: 7, name: "Ann" } }] }
       : { list: [] });
-    writeNotifFilterId("tip");
-    markNotifHistoryResponded("acc-1", 7, "Kingsley", at + 1_000);
-    renderWithProviders(<NotificationBell variant="messages-pro" classNames={PRO} />);
+    writeNotifFilterId("tip", "pro");
+    renderBell(<NotificationBell variant="messages-pro" classNames={PRO} />);
+    await userEvent.click(screen.getByRole("button", { name: "Notifications" }));
+
+    expect(await screen.findByLabelText("Reply to Ann")).toBeInTheDocument();
+    await userEvent.keyboard("{Escape}");
+    await act(async () => markNotifHistoryResponded("acc-1", 7, "Kingsley", at + 1_000));
+    const before = listReads().length;
     await userEvent.click(screen.getByRole("button", { name: "Notifications" }));
 
     expect(await screen.findByText("Kingsley responded to the notification")).toBeInTheDocument();
     expect(screen.queryByLabelText("Reply to Ann")).toBeNull();
+    expect(listReads()).toHaveLength(before);
   });
 });
 
@@ -280,26 +349,33 @@ describe("NotificationBell (OF mark-read)", () => {
   const posts = () => relayPost.mock.calls.filter(([p]) => p === READ);
   const button = () => screen.getByRole("button", { name: /^Notifications/ });
 
-  it("open sends exactly one mark-read for the scoped Creator; the badge drops to OF's counters", async () => {
+  it("only the unfiltered pill sends one mark-read for the scoped Creator; the badge drops to OF's counters", async () => {
     countSeven();
     relayPost.mockResolvedValueOnce({ counters: { all: 2, tip: 2 } });
-    renderWithProviders(<NotificationBell variant="messages-pro" classNames={PRO} />);
+    renderBell(<NotificationBell variant="messages-pro" classNames={PRO} />);
     expect(await screen.findByText("7")).toBeInTheDocument();
 
     await userEvent.click(button());
     await screen.findByText("No notifications.");
     await userEvent.click(screen.getByRole("button", { name: "Tips" }));
+    await screen.findByText("No notifications.");
+    expect(posts()).toHaveLength(0);
+    await userEvent.click(screen.getByRole("button", { name: "OnlyFans" }));
+    await screen.findByText("No notifications.");
 
     expect(posts()).toEqual([[READ, undefined, { accountId: "acc-1" }]]);
     expect(await screen.findByText("2")).toBeInTheDocument();
     expect(screen.queryByText("7")).toBeNull();
+    await userEvent.click(screen.getByRole("button", { name: "Tips" }));
+    await userEvent.click(screen.getByRole("button", { name: "OnlyFans" }));
+    expect(posts()).toHaveLength(1);
   });
 
   it("marks a scoped OnlyFans list read with a cached roster after a failed refetch", async () => {
     scope.rosterSuccess = false;
     try {
       countSeven();
-      renderWithProviders(<NotificationBell variant="messages-pro" classNames={PRO} />);
+      renderBell(<NotificationBell />);
       await userEvent.click(button());
       await screen.findByText("No notifications.");
       expect(posts()).toEqual([[READ, undefined, { accountId: "acc-1" }]]);
@@ -310,7 +386,7 @@ describe("NotificationBell (OF mark-read)", () => {
 
   it("each open sends one more; none while closed", async () => {
     countSeven();
-    renderWithProviders(<NotificationBell variant="messages-pro" classNames={PRO} />);
+    renderBell(<NotificationBell />);
     await userEvent.click(button());
     await userEvent.keyboard("{Escape}");
     expect(posts()).toHaveLength(1);
@@ -320,8 +396,9 @@ describe("NotificationBell (OF mark-read)", () => {
 
   it("a failed mark-read leaves the badge", async () => {
     countSeven();
+    writeNotifFilterId("all", "pro");
     relayPost.mockRejectedValueOnce(new Error("502"));
-    renderWithProviders(<NotificationBell variant="messages-pro" classNames={PRO} />);
+    renderBell(<NotificationBell variant="messages-pro" classNames={PRO} />);
     expect(await screen.findByText("7")).toBeInTheDocument();
     await userEvent.click(button());
     await screen.findByText("No notifications.");
@@ -334,7 +411,7 @@ describe("NotificationBell (OF mark-read)", () => {
       if (String(path).startsWith("/api/of/v2/users/notifications/count")) return { all: 7 };
       throw new Error("OF 502");
     });
-    renderWithProviders(<NotificationBell variant="messages-pro" classNames={PRO} />);
+    renderBell(<NotificationBell variant="messages-pro" classNames={PRO} />);
     expect(await screen.findByText("7")).toBeInTheDocument();
     await userEvent.click(button());
     await screen.findByText(/OF 502/);
@@ -347,7 +424,7 @@ describe("NotificationBell (OF mark-read)", () => {
       if (String(path).startsWith("/api/of/v2/users/notifications/count")) return { all: 7 };
       return new Promise((r) => { answer = r; });
     });
-    renderWithProviders(<NotificationBell variant="messages-pro" classNames={PRO} />);
+    renderBell(<NotificationBell variant="messages-pro" classNames={PRO} />);
     expect(await screen.findByText("7")).toBeInTheDocument();
     await userEvent.click(button());
     await waitFor(() => expect(answer).toBeTypeOf("function"));
@@ -359,7 +436,7 @@ describe("NotificationBell (OF mark-read)", () => {
 
   it("the top bar opening on Agency sends nothing until the OnlyFans tab shows", async () => {
     relayGet.mockResolvedValue({ list: [] });
-    renderWithProviders(<NotificationBell agency={{ unread: 2, settings: null, panel: <p>Agency feed</p> }} />);
+    renderBell(<NotificationBell agency={{ unread: 2, settings: null, panel: <p>Agency feed</p> }} />);
     await userEvent.click(screen.getByRole("button", { name: "Notifications" }));
     await screen.findByText("Agency feed");
     expect(posts()).toHaveLength(0);
@@ -388,14 +465,18 @@ describe("NotificationBell (Messages Pro, All Models)", () => {
     relayGet.mockResolvedValue({ list: [] });
     const client = makeTestQueryClient();
     for (const [id, n] of counts) client.setQueryData(["of-notif-count", id], n);
-    return renderWithProviders(<NotificationBell variant="messages-pro" classNames={PRO} />, client);
+    return renderBell(<NotificationBell variant="messages-pro" classNames={PRO} />, client);
   }
 
-  it("badge = the live Creators' cached counts; follows the cache; opening sends no write", async () => {
-    const { queryClient } = setup();
-    expect(badge()).toBe("7");
-    act(() => { queryClient.setQueryData(["of-notif-count", "acc-4"], 5); });
-    await waitFor(() => expect(badge()).toBe("12"));
+  it("drops the scoped count when switching to All Models; opening sends no write", async () => {
+    const { rerender } = setup();
+    scope.accountId = "acc-1";
+    const bell = <NotificationBell variant="messages-pro" classNames={PRO} />;
+    rerender(bell);
+    expect(badge()).toBe("3");
+    scope.accountId = null;
+    rerender(<NotificationBell variant="messages-pro" classNames={PRO} />);
+    expect(badge()).toBeNull();
 
     await userEvent.click(button());
     await screen.findByText("No notifications.");
@@ -403,7 +484,7 @@ describe("NotificationBell (Messages Pro, All Models)", () => {
     expect(relayGet.mock.calls.some(([p]) => String(p).includes("/notifications/count"))).toBe(false);
   });
 
-  it("Mark all read: one write per live Creator not at 0, serially; busy meanwhile; the badge drops per write", async () => {
+  it("Mark all read: writes serially to every live Creator, including cached zero", async () => {
     setup();
     const pending: (() => void)[] = [];
     relayPost.mockImplementation(() => new Promise((res) => pending.push(() => res({ counters: { all: 0 } }))));
@@ -416,18 +497,19 @@ describe("NotificationBell (Messages Pro, All Models)", () => {
     expect(posted()).toEqual(["acc-1"]);
 
     await act(async () => { pending.shift()!(); });
-    expect(posted()).toEqual(["acc-1", "acc-3"]);
-    await waitFor(() => expect(badge()).toBe("4"));
+    expect(posted()).toEqual(["acc-1", "acc-2"]);
     await act(async () => { pending.shift()!(); });
-    expect(posted()).toEqual(["acc-1", "acc-3", "acc-4"]);
+    expect(posted()).toEqual(["acc-1", "acc-2", "acc-3"]);
+    await act(async () => { pending.shift()!(); });
+    expect(posted()).toEqual(["acc-1", "acc-2", "acc-3", "acc-4"]);
     await act(async () => { pending.shift()!(); });
 
     await waitFor(() => expect(badge()).toBeNull());
-    expect(posted()).toEqual(["acc-1", "acc-3", "acc-4"]);
+    expect(posted()).toEqual(["acc-1", "acc-2", "acc-3", "acc-4"]);
     expect(await screen.findByRole("button", { name: "Mark all read" })).toBeEnabled();
   });
 
-  it("a failed write leaves that Creator's count and the run goes on", async () => {
+  it("reports a failed write and continues", async () => {
     setup();
     relayPost.mockImplementation(async (_p, _b, ctx) => {
       if ((ctx as { accountId: string }).accountId === "acc-3") throw new Error("502");
@@ -437,24 +519,8 @@ describe("NotificationBell (Messages Pro, All Models)", () => {
     await userEvent.click(await screen.findByRole("button", { name: "Mark all read" }));
 
     expect(await screen.findByRole("button", { name: "Mark all read" })).toBeEnabled();
-    expect(posted()).toEqual(["acc-1", "acc-3", "acc-4"]);
-    await waitFor(() => expect(badge()).toBe("4"));
-    expect(screen.getByRole("status")).toHaveTextContent("1 of 3 Creators failed");
-  });
-
-  it("a cached 0 read before the last arrival is written too (it may be stale)", async () => {
-    vi.useFakeTimers({ shouldAdvanceTime: true });
-    try {
-      vi.setSystemTime(Date.now() + 60_000);
-      setup();
-      act(() => { vi.setSystemTime(Date.now() + 1_000); dispatchNotifArrived(); });
-      relayPost.mockResolvedValue({ counters: { all: 0 } });
-      await userEvent.click(button());
-      await userEvent.click(await screen.findByRole("button", { name: "Mark all read" }));
-      await waitFor(() => expect(posted()).toEqual(["acc-1", "acc-2", "acc-3", "acc-4"]));
-    } finally {
-      vi.useRealTimers();
-    }
+    expect(posted()).toEqual(["acc-1", "acc-2", "acc-3", "acc-4"]);
+    expect(screen.getByRole("status")).toHaveTextContent("1 of 4 Creators failed");
   });
 
   it("a Fansly Creator: opening sends no mark-read", async () => {
@@ -462,7 +528,7 @@ describe("NotificationBell (Messages Pro, All Models)", () => {
     scope.accounts = [{ id: "acc-f", nickname: "Fansly One", platform: "fansly" }];
     armRead("acc-f");
     relayGet.mockResolvedValue({ list: [] });
-    renderWithProviders(<NotificationBell variant="messages-pro" classNames={PRO} />);
+    renderBell(<NotificationBell variant="messages-pro" classNames={PRO} />);
     await userEvent.click(button());
     await screen.findByText("No notifications.");
     await act(async () => { await new Promise((r) => setTimeout(r, 20)); });
@@ -475,12 +541,10 @@ describe("NotificationBell (Messages Pro, All Models)", () => {
       [["acc-1", 3], ["acc-f", 5]],
     );
     relayPost.mockResolvedValue({ counters: { all: 0 } });
-    expect(badge()).toBe("8");
     await userEvent.click(button());
     await userEvent.click(await screen.findByRole("button", { name: "Mark all read" }));
     expect(await screen.findByRole("button", { name: "Mark all read" })).toBeEnabled();
     expect(posted()).toEqual(["acc-1"]);
-    await waitFor(() => expect(badge()).toBe("5"));
     expect(screen.queryByRole("status")).toBeNull();
   });
 
@@ -497,6 +561,40 @@ describe("NotificationBell (Messages Pro, All Models)", () => {
 });
 
 describe("NotificationBell (has responded)", () => {
+  it("shows the latest responder on both relay and history rows for the same Fan", async () => {
+    const at = Date.now() - 60_000;
+    const createdAt = new Date(at).toISOString();
+    const user = { id: 7, name: "Ann" };
+    appendNotifHistory({
+      id: "history", accountId: "acc-1", type: "subscribed", typeKey: "subscribed",
+      user, text: "cached subscription", createdAt,
+    });
+    markNotifHistoryResponded("acc-1", 7, "First", at + 100);
+    markNotifHistoryResponded("acc-1", 7, "Latest", at + 200);
+    relayGet.mockResolvedValue({ list: [{ id: "feed", type: "subscribed", user, text: "relay subscription", createdAt }] });
+    renderBell(<NotificationBell variant="messages-pro" classNames={{ button: "", icon: "", badge: "", panel: "" }} />);
+    await userEvent.click(screen.getByRole("button", { name: "Notifications" }));
+
+    expect(await screen.findAllByText("Latest responded to the notification")).toHaveLength(2);
+    expect(screen.queryByText("First responded to the notification")).toBeNull();
+  });
+
+  it("only shows responded on message rows in the top bar", async () => {
+    const createdAt = new Date().toISOString();
+    for (const [typeKey, respondedBy] of [["message", "Kim"], ["tip", "Pat"]] as const) {
+      appendNotifHistory({
+        id: typeKey, accountId: "acc-1", type: typeKey, typeKey,
+        user: { id: 7, name: "Ann" }, text: typeKey + " history", createdAt, respondedBy,
+      });
+    }
+    relayGet.mockResolvedValue({ list: [] });
+    renderBell(<NotificationBell />);
+    await userEvent.click(screen.getByRole("button", { name: "Notifications" }));
+    expect(await screen.findByText("Kim")).toBeInTheDocument();
+    expect(screen.getByText("tip history")).toBeInTheDocument();
+    expect(screen.queryByText("Pat")).toBeNull();
+  });
+
   it("swaps the reply line for \"<who> responded\" on the answered fan's rows only", async () => {
     relayGet.mockResolvedValue({ list: [] });
     const at = new Date().toISOString();
@@ -507,15 +605,15 @@ describe("NotificationBell (has responded)", () => {
       });
     }
     markNotifHistoryResponded("acc-1", 7, "Kingsley");
-    writeNotifFilterId("all");
-    renderWithProviders(
+    writeNotifFilterId("all", "pro");
+    renderBell(
       <NotificationBell variant="messages-pro" classNames={{ button: "", icon: "", badge: "", panel: "" }} />,
     );
 
     await userEvent.click(screen.getByRole("button", { name: "Notifications" }));
 
     expect(await screen.findByText("Kingsley responded to the notification")).toBeInTheDocument();
-    expect(screen.getAllByRole("button", { name: "Reply" })).toHaveLength(1);
+    expect(screen.getAllByRole("button", { name: "Send reply to Fan 8" })).toHaveLength(1);
     expect(screen.getByLabelText("Reply to Fan 8")).toBeInTheDocument();
   });
 });
@@ -523,10 +621,9 @@ describe("NotificationBell (has responded)", () => {
 describe("NotificationBell (quick reply)", () => {
   it("a row whose props move to another Fan (an id-less row arrived above) never carries the typed line over", async () => {
     const msg = (fan: number) => ({ type: "tip", user: { id: fan, name: `Fan ${fan}` }, text: "hi" });
-    const { rerender } = renderWithProviders(<ProRow n={msg(7)} accountId="acc-1" accountLabel={null} />);
-    await userEvent.click(screen.getByLabelText("Reply to Fan 7"));
-    await waitFor(() => expect(screen.getByLabelText("Reply to Fan 7")).toHaveAttribute("data-armed"));
+    const { rerender } = renderBell(<ProRow n={msg(7)} accountId="acc-1" accountLabel={null} />);
     await userEvent.type(screen.getByLabelText("Reply to Fan 7"), "for seven");
+    await waitFor(() => expect(screen.getByLabelText("Reply to Fan 7")).toHaveAttribute("data-armed"));
     rerender(<ProRow n={msg(8)} accountId="acc-1" accountLabel={null} />);
     const other = screen.queryByLabelText("Reply to Fan 8") as HTMLInputElement | null;
     expect(other?.value ?? "").toBe("");
@@ -536,7 +633,7 @@ describe("NotificationBell (quick reply)", () => {
 describe("NotificationBell (Agency pane)", () => {
   it("closes when an Agency row's in-app link is followed", async () => {
     relayGet.mockResolvedValue({ list: [] });
-    renderWithProviders(
+    renderBell(
       <NotificationBell agency={{ unread: 1, settings: null, panel: <a href="/creators?relink=browserbase" onClick={(e) => e.preventDefault()}>Zoe needs a 2FA code</a> }} />,
     );
 
@@ -549,7 +646,7 @@ describe("NotificationBell (Agency pane)", () => {
   it("OnlyFans arrivals while the panel shows the Agency tab badge the bell once it closes; on the OnlyFans tab they don't", async () => {
     relayGet.mockResolvedValue({ list: [] });
     const user = userEvent.setup();
-    renderWithProviders(<NotificationBell agency={{ unread: 2, settings: null, panel: <p>Agency feed</p> }} />);
+    renderBell(<NotificationBell agency={{ unread: 2, settings: null, panel: <p>Agency feed</p> }} />);
     expect(await screen.findByTestId("bell-count")).toHaveTextContent("2");
 
     await user.click(screen.getByRole("button", { name: "Notifications" }));
@@ -569,7 +666,7 @@ describe("NotificationBell (Agency pane)", () => {
   it("the Agency tab going away while it is shown puts the OnlyFans list on screen", async () => {
     relayGet.mockResolvedValue({ list: [] });
     const user = userEvent.setup();
-    const { rerender } = renderWithProviders(<NotificationBell agency={{ unread: 2, settings: null, panel: <p>Agency feed</p> }} />);
+    const { rerender } = renderBell(<NotificationBell agency={{ unread: 2, settings: null, panel: <p>Agency feed</p> }} />);
     await user.click(screen.getByRole("button", { name: "Notifications" }));
     expect(await screen.findByText("Agency feed")).toBeInTheDocument();
 
@@ -583,7 +680,7 @@ describe("NotificationBell (OS notifications: Web Push)", () => {
   async function openSettings() {
     relayGet.mockResolvedValue({ list: [] });
     const user = userEvent.setup();
-    renderWithProviders(<NotificationBell />);
+    renderBell(<NotificationBell />);
     await user.click(screen.getByRole("button", { name: "Notifications" }));
     await user.click(await screen.findByRole("tab", { name: "Settings" }));
     return user;
@@ -689,7 +786,7 @@ describe("NotificationBell (OS notifications: Web Push)", () => {
     vi.stubGlobal("Notification", Object.assign(vi.fn(), { permission: "default" }));
     try {
       relayGet.mockResolvedValue({ list: [] });
-      renderWithProviders(<NotificationBell />);
+      renderBell(<NotificationBell />);
       await userEvent.click(screen.getByRole("button", { name: "Notifications" }));
       expect(await screen.findByRole("button", { name: "Tap Test to enable lock-screen alerts" })).toBeInTheDocument();
     } finally {
@@ -702,7 +799,7 @@ describe("NotificationBell (OS notifications: Web Push)", () => {
     wp.state.id = "sub-1";
     try {
       relayGet.mockResolvedValue({ list: [] });
-      renderWithProviders(<NotificationBell />);
+      renderBell(<NotificationBell />);
       await userEvent.click(screen.getByRole("button", { name: "Notifications" }));
       await screen.findByText("No notifications.");
       expect(screen.queryByRole("button", { name: "Tap Test to enable lock-screen alerts" })).toBeNull();
@@ -714,7 +811,7 @@ describe("NotificationBell (OS notifications: Web Push)", () => {
   it("a lazy subscribe that failed: the panel says to tap Test", async () => {
     wp.state.failed = "Registration failed - permission denied";
     relayGet.mockResolvedValue({ list: [] });
-    renderWithProviders(<NotificationBell />);
+    renderBell(<NotificationBell />);
     await userEvent.click(screen.getByRole("button", { name: "Notifications" }));
     await userEvent.click(await screen.findByRole("button", { name: "Tap Test to enable lock-screen alerts" }));
     expect(screen.getByRole("button", { name: "Test" })).toBeInTheDocument();

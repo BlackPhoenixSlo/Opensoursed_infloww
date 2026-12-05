@@ -1,0 +1,295 @@
+#!/usr/bin/env python3
+from __future__ import annotations
+
+import _harness  # noqa: F401 — MUST be first (binds temp DB)
+
+_harness.bootstrap()
+
+import contextlib  # noqa: E402
+from datetime import datetime  # noqa: E402
+
+from fastapi import HTTPException  # noqa: E402
+from sqlalchemy import select, update  # noqa: E402
+
+import automation_executor as ax  # noqa: E402
+import messages as msg_routes  # noqa: E402
+import platforms  # noqa: E402
+from automations import scrape_chats  # noqa: E402
+from db.engine import get_session  # noqa: E402
+from db.models import Account, Chat, Fan, Message, ScrapeHistory  # noqa: E402
+
+OWN_ID = "900001"
+FAN_IN, FAN_OUT, FAN_UNLISTED, FAN_NO_ID = 70001, 70002, 70003, 70004
+NO_THREAD = platforms.Platform("nothread", "NoThread", "nothread_session.json", None,
+                               frozenset({platforms.Lack.THREAD_PEEK}), "remote_login_nothread")
+
+
+def _last(mid: int, sender: int | str, text: str) -> dict:
+    return {"id": mid, "text": text, "fromUser": {"id": sender}, "createdAt": "2026-11-30T10:00:00.000Z"}
+
+
+ROOMS = [
+    {"withUser": {"id": FAN_IN, "username": "fan_in", "name": "Fan In"},
+     "lastMessage": _last(5001, FAN_IN, "hello there")},
+    {"withUser": {"id": FAN_OUT, "username": "fan_out", "name": "Fan Out"},
+     "lastMessage": _last(5002, int(OWN_ID), "thanks babe")},
+]
+
+
+class _RoomsOnlyClient:
+    user_id = OWN_ID
+
+    def __init__(self, rooms: list[dict], *, thread_reads: bool = False):
+        self.rooms = rooms
+        self.thread_reads = thread_reads
+        self.calls: list[str] = []
+
+    def list_chats(self, **kw) -> dict:
+        self.calls.append("list_chats")
+        return {"list": self.rooms, "hasMore": False}
+
+    def get_messages(self, chat_id, **kw) -> dict:
+        self.calls.append("get_messages")
+        if not self.thread_reads:
+            raise AssertionError("thread read on a platform lacking THREAD_PEEK")
+        return {"list": [], "hasMore": False}
+
+
+@contextlib.contextmanager
+def _on(platform: platforms.Platform, client: _RoomsOnlyClient):
+    saved = platforms.for_account, ax._make_client, scrape_chats._PAGE_SLEEP_S
+    platforms.for_account = lambda aid: platform
+    ax._make_client = lambda aid: client
+    scrape_chats._PAGE_SLEEP_S = 0
+    try:
+        yield
+    finally:
+        platforms.for_account, ax._make_client, scrape_chats._PAGE_SLEEP_S = saved
+
+
+async def _seed(aid: str) -> None:
+    async with get_session() as s:
+        if await s.get(Account, aid) is None:
+            s.add(Account(id=aid))
+
+
+async def _messages(aid: str) -> list[tuple[int, int, str, str]]:
+    async with get_session() as s:
+        return sorted((await s.execute(select(Message.fan_id, Message.message_id, Message.direction, Message.body)
+                                       .where(Message.account_id == aid))).all())
+
+
+async def _history(aid: str, fan: int) -> ScrapeHistory | None:
+    async with get_session() as s:
+        return await s.get(ScrapeHistory, (aid, fan))
+
+
+async def case_sweep_saves_each_rooms_last_message_without_a_thread_read():
+    aid = "acc_nothread_sweep"
+    await _seed(aid)
+    client = _RoomsOnlyClient(ROOMS)
+    with _on(NO_THREAD, client):
+        first = await scrape_chats._automation_scrape_chats(aid, {}, run_id=1)
+        assert client.calls == ["list_chats"], client.calls
+        assert (first["chats_scanned"], first["chats_failed"], first["messages_inserted"]) == (2, 0, 2), first
+        assert await _messages(aid) == [(FAN_IN, 5001, "in", "hello there"),
+                                        (FAN_OUT, 5002, "out", "thanks babe")]
+        for fan, mid in ((FAN_IN, 5001), (FAN_OUT, 5002)):
+            hist = await _history(aid, fan)
+            assert hist is not None and hist.last_message_id == mid, (fan, hist and hist.last_message_id)
+            assert (hist.gap_after_id, hist.gap_before_id, hist.history_deferred_at) == (None, None, None)
+        async with get_session() as s:
+            fan_row = await s.get(Fan, (aid, FAN_IN))
+        assert fan_row is not None and fan_row.of_username == "fan_in", fan_row
+
+        client.calls.clear()
+        again = await scrape_chats._automation_scrape_chats(aid, {}, run_id=2)
+        peek = await scrape_chats._automation_scrape_chats(aid, {"peek_only": True}, run_id=3)
+    assert client.calls == ["list_chats", "list_chats"], client.calls
+    for out in (again, peek):
+        assert (out["chats_scanned"], out["chats_failed"], out["messages_inserted"]) == (2, 0, 0), out
+    assert len(await _messages(aid)) == 2
+
+
+async def case_explicit_and_pull_scrapes_make_no_client_call_and_stamp_history():
+    aid = "acc_nothread_explicit"
+    await _seed(aid)
+    client = _RoomsOnlyClient(ROOMS)
+    with _on(NO_THREAD, client):
+        out = await scrape_chats._automation_scrape_chats(aid, {"chat_ids": [FAN_UNLISTED]}, run_id=1)
+        assert (out["chats_scanned"], out["chats_failed"], out["messages_inserted"]) == (1, 0, 0), out
+        hist = await _history(aid, FAN_UNLISTED)
+        assert hist is not None and hist.last_scrape_at is not None and hist.last_message_id is None, hist
+        await scrape_chats._scrape_one_chat(aid, OWN_ID, client, FAN_IN, None,
+                                            page_size=10, max_pages=1, mode="pull")
+    assert client.calls == [], client.calls
+    assert await _messages(aid) == []
+
+
+async def case_unchanged_rooms_leave_stored_rows_alone_and_idless_never_stamp_zero():
+    aid = "acc_nothread_unchanged"
+    await _seed(aid)
+    rooms = ROOMS + [{"withUser": {"id": FAN_NO_ID, "username": "fan_noid"},
+                      "lastMessage": {"text": "no id", "fromUser": {"id": FAN_NO_ID}}}]
+    client = _RoomsOnlyClient(rooms)
+    with _on(NO_THREAD, client):
+        await scrape_chats._automation_scrape_chats(aid, {}, run_id=1)
+        async with get_session() as s:
+            await s.execute(update(Message).where(Message.account_id == aid, Message.message_id == 5001)
+                            .values(body="marker", raw_json="{}"))
+        again = await scrape_chats._automation_scrape_chats(aid, {}, run_id=2)
+    assert client.calls == ["list_chats", "list_chats"], client.calls
+    assert (again["chats_failed"], again["messages_inserted"], again["messages_seen"]) == (0, 0, 2), again
+    async with get_session() as s:
+        row = (await s.execute(select(Message.body, Message.raw_json).where(
+            Message.account_id == aid, Message.message_id == 5001))).one()
+    assert tuple(row) == ("marker", "{}"), row
+    hist = await _history(aid, FAN_NO_ID)
+    assert hist is not None and hist.last_message_id is None, hist and hist.last_message_id
+
+
+async def _seed_history(aid: str, fan: int, last_id: int) -> None:
+    async with get_session() as s:
+        s.add(ScrapeHistory(account_id=aid, fan_id=fan, last_message_id=last_id, gap_after_id=10,
+                            gap_before_id=4000, last_scrape_at=datetime(2026, 11, 1),
+                            history_deferred_at=datetime(2026, 11, 1)))
+
+
+async def case_stored_gap_and_deferral_clear_without_a_thread_read():
+    aid = "acc_nothread_gap"
+    await _seed(aid)
+    await _seed_history(aid, FAN_IN, 5001)
+    await _seed_history(aid, FAN_OUT, 4500)
+    await _seed_history(aid, FAN_UNLISTED, 4500)
+    async with get_session() as s:
+        s.add(Message(account_id=aid, fan_id=FAN_IN, message_id=5001, direction="in", body="stored",
+                      created_at=datetime(2026, 11, 1)))
+    client = _RoomsOnlyClient(ROOMS)
+    with _on(NO_THREAD, client):
+        out = await scrape_chats._automation_scrape_chats(aid, {}, run_id=1)
+        await scrape_chats._scrape_one_chat(aid, OWN_ID, client, FAN_UNLISTED, None,
+                                            page_size=10, max_pages=1, mode="pull")
+    assert client.calls == ["list_chats"], client.calls
+    assert (out["chats_failed"], out["messages_inserted"]) == (0, 1), out
+    for fan, want_last in ((FAN_IN, 5001), (FAN_OUT, 5002), (FAN_UNLISTED, 4500)):
+        hist = await _history(aid, fan)
+        got = (hist.last_message_id, hist.gap_after_id, hist.gap_before_id, hist.history_deferred_at)
+        assert got == (want_last, None, None, None), (fan, got)
+
+
+async def case_room_head_below_the_stored_cursor_still_lands_once():
+    aid = "acc_nothread_unordered"
+    await _seed(aid)
+    async with get_session() as s:
+        s.add(ScrapeHistory(account_id=aid, fan_id=FAN_IN, last_message_id=9000, last_scrape_at=datetime(2026, 11, 1)))
+        s.add(Chat(account_id=aid, fan_id=FAN_IN, last_message_id=9000, last_message_preview="older"))
+    client = _RoomsOnlyClient(ROOMS[:1])
+    with _on(NO_THREAD, client):
+        first = await scrape_chats._automation_scrape_chats(aid, {}, run_id=1)
+        async with get_session() as s:
+            await s.execute(update(Message).where(Message.account_id == aid, Message.message_id == 5001)
+                            .values(body="marker"))
+        again = await scrape_chats._automation_scrape_chats(aid, {}, run_id=2)
+    assert client.calls == ["list_chats", "list_chats"], client.calls
+    assert (first["messages_inserted"], again["messages_inserted"], again["messages_seen"]) == (1, 0, 1), (first, again)
+    assert await _messages(aid) == [(FAN_IN, 5001, "in", "marker")]
+    async with get_session() as s:
+        chat = await s.get(Chat, (aid, FAN_IN))
+    assert (chat.last_message_id, chat.last_message_preview) == (5001, "hello there"), chat
+    assert (await _history(aid, FAN_IN)).last_message_id == 5001
+
+
+async def case_stored_head_refreshes_an_older_preview_but_never_a_newer_one():
+    aid = "acc_nothread_stored_head"
+    await _seed(aid)
+    async with get_session() as s:
+        for fan, mid, at, preview in ((FAN_IN, 5001, datetime(2026, 11, 29), "older"),
+                                      (FAN_OUT, 5002, datetime(2026, 12, 1), "newer")):
+            s.add(ScrapeHistory(account_id=aid, fan_id=fan, last_message_id=9000,
+                                last_scrape_at=datetime(2026, 11, 1)))
+            s.add(Message(account_id=aid, fan_id=fan, message_id=mid, direction="in", body="pump",
+                          created_at=datetime(2026, 11, 30, 10)))
+            s.add(Chat(account_id=aid, fan_id=fan, last_message_id=9000, last_message_at=at,
+                       last_message_preview=preview))
+    client = _RoomsOnlyClient(ROOMS)
+    with _on(NO_THREAD, client):
+        out = await scrape_chats._automation_scrape_chats(aid, {}, run_id=1)
+    assert (out["chats_failed"], out["messages_inserted"]) == (0, 0), out
+    assert [m[3] for m in await _messages(aid)] == ["pump", "pump"]
+    async with get_session() as s:
+        got = [(c.last_message_id, c.last_message_preview)
+               for c in (await s.get(Chat, (aid, FAN_IN)), await s.get(Chat, (aid, FAN_OUT)))]
+    assert got == [(5001, "hello there"), (9000, "newer")], got
+
+
+
+async def case_undated_head_never_overwrites_a_stored_chat_row():
+    aid = "acc_nothread_undated_head"
+    await _seed(aid)
+    async with get_session() as s:
+        s.add(Chat(account_id=aid, fan_id=FAN_IN, last_message_id=9000,
+                   last_message_at=datetime(2026, 12, 1), last_message_preview="kept"))
+    async with get_session() as s:
+        await scrape_chats._upsert_chat_and_history(
+            s, aid, FAN_IN, snapshot=(None, None), newest_id=5001, newest_text="undated",
+            newest_at=None, head=True)
+    async with get_session() as s:
+        c = await s.get(Chat, (aid, FAN_IN))
+        got = (c.last_message_id, c.last_message_preview)
+    assert got == (9000, "kept"), got
+
+
+async def case_undated_head_with_no_stored_row_still_inserts_the_chat():
+    aid = "acc_nothread_undated_new"
+    await _seed(aid)
+    async with get_session() as s:
+        await scrape_chats._upsert_chat_and_history(
+            s, aid, FAN_IN, snapshot=(None, None), newest_id=5001, newest_text="undated",
+            newest_at=None, head=True)
+    async with get_session() as s:
+        c = await s.get(Chat, (aid, FAN_IN))
+        got = (c.last_message_id, c.last_message_at, c.last_message_preview) if c else None
+    assert got == (5001, None, "undated"), got
+
+
+async def case_rescrape_now_keeps_the_unknown_platform_reason():
+    saved = platforms.for_account, msg_routes.assert_account_owned
+    platforms.for_account = lambda aid: platforms.UnknownPlatform("myspace")
+    msg_routes.assert_account_owned = lambda aid: None
+    try:
+        out = await msg_routes.rescrape_chat_now("acc_unknown_rescrape", FAN_IN)
+    finally:
+        platforms.for_account, msg_routes.assert_account_owned = saved
+    assert (out["ok"], out["status"], out["error"]) == (False, "partial", "platform_unknown:myspace"), out
+
+
+async def case_rescrape_now_refuses_before_building_a_client():
+    def no_client(aid):
+        raise AssertionError("client built for a refused rescrape")
+
+    saved = platforms.for_account, ax._make_client, msg_routes.assert_account_owned
+    platforms.for_account = lambda aid: NO_THREAD
+    ax._make_client = no_client
+    msg_routes.assert_account_owned = lambda aid: None
+    try:
+        await msg_routes.rescrape_chat_now("acc_nothread_rescrape", FAN_IN)
+    except HTTPException as e:
+        assert e.status_code == 501, e.status_code
+    else:
+        raise AssertionError("rescrape-now ran on a platform lacking THREAD_PEEK")
+    finally:
+        platforms.for_account, ax._make_client, msg_routes.assert_account_owned = saved
+    assert not msg_routes._full_pulls, msg_routes._full_pulls
+
+
+async def case_onlyfans_sweep_still_reads_threads():
+    aid = "acc_of_control"
+    await _seed(aid)
+    client = _RoomsOnlyClient(ROOMS, thread_reads=True)
+    with _on(platforms.ONLYFANS, client):
+        out = await scrape_chats._automation_scrape_chats(aid, {}, run_id=1)
+    assert client.calls.count("get_messages") >= 2, client.calls
+    assert out["chats_failed"] == 0, out
+
+
+_harness.run()

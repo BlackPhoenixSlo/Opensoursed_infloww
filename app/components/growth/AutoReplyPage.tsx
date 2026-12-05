@@ -23,6 +23,8 @@ import {
   type AutoreplyConfig,
   type AutoreplyKeyState,
 } from "@/hooks/useAutoreplyConfig";
+import { useAccountPlatform } from "@/hooks/useCan";
+import { copyPlatformName } from "@/lib/platform";
 
 import {
   answersWith, autoReplyReducer, brainPayload, buildPayload, canSubmit, effortChoices, initState, LIMITS, numberText,
@@ -31,6 +33,8 @@ import {
 
 const TITLE = "Auto-reply";
 const NUMBER = "w-20";
+
+export const noFoldersText = (platform: string) => `No folders on this account yet. Create a list on ${platform} first.`;
 
 const LEARN = (
   <IfLearn tip={<>When a fan messages and nobody has answered him in time, the AI sends him one casual reply in the
@@ -105,6 +109,7 @@ function AutoReplyFields({
   });
   const style = useHumanStyle("autoreply", accountId);
   const { customLists, isLoading: listsLoading } = useFanLists(accountId);
+  const platform = copyPlatformName(useAccountPlatform(accountId));
   const { draft } = state;
   const verdict = usePageSave(saveM, style, unsaved(state), dispatch);
 
@@ -172,7 +177,7 @@ function AutoReplyFields({
                   loading={listsLoading}
                   selected={draft.folders}
                   onToggle={(id) => verdict.edit({ type: "toggleFolder", id })}
-                  emptyLabel="No folders on this account yet. Create a list on OnlyFans first."
+                  emptyLabel={noFoldersText(platform)}
                 />
                 {draft.folders.size === 0 && (
                   <div className="text-[12px] text-muted">No folder ticked = every fan.</div>

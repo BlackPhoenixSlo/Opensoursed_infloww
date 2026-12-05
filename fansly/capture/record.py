@@ -13,6 +13,7 @@ from pathlib import Path
 import websockets
 
 import sites
+from store import ports_path
 
 HERE = Path(__file__).resolve().parent
 
@@ -65,7 +66,7 @@ def browser_ws_url(port: int) -> str:
 
 
 class Recorder:
-    def __init__(self, outdir: Path, verbose: bool):
+    def __init__(self, outdir: Path, verbose: bool, gate_ports: Path):
         self.out = outdir
         self.verbose = verbose
         self.f_ws = (outdir / "ws.jsonl").open("a", buffering=1)
@@ -74,11 +75,66 @@ class Recorder:
         self.reqs: dict[str, dict] = {}
         self.sockets: dict[str, dict] = {}
         self.n_ws = self.n_http = self.n_ev = 0
+        self.last_prune = time.time()
+        self.gate_ports = gate_ports
+
+    def state(self, key: str) -> dict:
+        st = self.reqs.get(key)
+        if st is None:
+            st = self.reqs[key] = {"hops": [], "flags": [], "req_x": [], "resp_x": [],
+                                   "t": time.time(), "done": None}
+        return st
+
+    def complete(self, key: str, force: bool = False) -> None:
+        st = self.reqs.get(key)
+        if st is None or st["done"] is None:
+            return
+        hops = st["hops"]
+        want = [i for i, f in enumerate(st["flags"]) if f is not False]
+        if not force and (len(st["req_x"]) < len(want) or len(st["resp_x"]) < len(want)):
+            return
+        del self.reqs[key]
+        unpaired_req = st["req_x"]
+        if len(st["req_x"]) == len(want):
+            for i, headers in zip(want, st["req_x"]):
+                hops[i]["headers"] = with_extra(hops[i].get("headers"), headers)
+            unpaired_req = []
+        exact = len(st["resp_x"]) == len(want)
+        unpaired_resp, at = [], 0
+        for x in st["resp_x"]:
+            fits = [k for k in range(at, len(want)) if status_fits(x["status"], hops[want[k]].get("status"))]
+            if not fits or (not exact and len(fits) > 1):
+                unpaired_resp.append(x)
+                continue
+            j = fits[0]
+            hop = hops[want[j]]
+            hop["respHeaders"] = with_extra(hop.get("respHeaders"), x["headers"])
+            at = j + 1
+        if unpaired_req or unpaired_resp:
+            hops[-1]["extraUnpaired"] = {"request": unpaired_req, "response": unpaired_resp}
+        for hop in hops:
+            self.write(self.f_http, hop)
+        self.n_http += len(hops)
+
+    def prune(self, now: float | None = None, wait_s: float = 30.0) -> None:
+        now = time.time() if now is None else now
+        self.last_prune = now
+        for key, st in list(self.reqs.items()):
+            if st["done"] is not None and now - st["done"] > wait_s:
+                self.complete(key, force=True)
+            elif not st["hops"] and now - st["t"] > 2 * wait_s:
+                del self.reqs[key]
 
     def write(self, fh, obj) -> None:
         fh.write(json.dumps(obj, ensure_ascii=False) + "\n")
 
     def close(self) -> None:
+        for key, st in list(self.reqs.items()):
+            if st["done"] is None and len(st["hops"]) > 1:
+                st["hops"].pop()
+                st["flags"].pop()
+                st["done"] = time.time()
+            self.complete(key, force=True)
         for fh in (self.f_ws, self.f_http, self.f_ev):
             try:
                 fh.close()
@@ -86,7 +142,7 @@ class Recorder:
                 pass
 
 
-async def enable_session(cdp: CDP, sid: str, ttype: str) -> None:
+async def enable_session(cdp: CDP, sid: str, ttype: str, gate_ports: Path) -> None:
     async def try_(method, params=None):
         try:
             await cdp.send(method, params, session_id=sid, timeout=5)
@@ -100,7 +156,8 @@ async def enable_session(cdp: CDP, sid: str, ttype: str) -> None:
         await try_("Page.enable")
     await try_("Target.setAutoAttach",
                {"autoAttach": True, "waitForDebuggerOnStart": True, "flatten": True})
-    await try_("Runtime.runIfWaitingForDebugger")
+    if not (ttype == "service_worker" and gate_ports.exists()):
+        await try_("Runtime.runIfWaitingForDebugger")
 
 
 async def main() -> int:
@@ -108,6 +165,7 @@ async def main() -> int:
     ap.add_argument("--port", type=int, default=SITE.default_port, required=SITE.default_port is None)
     ap.add_argument("--name", default=time.strftime("cap-%Y%m%d-%H%M%S"))
     ap.add_argument("--verbose", action="store_true")
+    ap.add_argument("--gate-root", type=Path, default=SITE.root)
     args = ap.parse_args()
     if refusal := sites.port_refusal(SITE, args.port):
         print(f"REFUSED: {refusal}", file=sys.stderr)
@@ -125,10 +183,19 @@ async def main() -> int:
               file=sys.stderr)
         return 2
 
-    rec = Recorder(outdir, args.verbose)
+    rec = Recorder(outdir, args.verbose, ports_path(args.gate_root, args.port))
     print(f"recording -> {outdir}")
     print(f"stop with: touch {stop_file}")
 
+    try:
+        await record(url, stop_file, rec)
+    finally:
+        rec.close()
+    summarize(outdir)
+    return 0
+
+
+async def record(url: str, stop_file: Path, rec: Recorder) -> None:
     async with websockets.connect(url, max_size=200 * 1024 * 1024) as ws:
         cdp = CDP(ws)
         events: asyncio.Queue = asyncio.Queue()
@@ -171,9 +238,13 @@ async def main() -> int:
 
         reader_task.cancel()
 
-    rec.close()
-    summarize(outdir)
-    return 0
+
+def status_fits(extra: int | None, hop: int | None) -> bool:
+    return extra is None or hop is None or extra == hop or (extra, hop) == (304, 200)
+
+
+def with_extra(headers: dict | None, extra: dict | None) -> dict | None:
+    return {**(headers or {}), **extra} if extra else headers
 
 
 async def handle(cdp: CDP, rec: Recorder, method: str, params: dict, sid: str) -> None:
@@ -202,7 +273,7 @@ async def handle(cdp: CDP, rec: Recorder, method: str, params: dict, sid: str) -
                              "type": ti.get("type"), "url": ti.get("url")})
         rec.n_ev += 1
         if new_sid:
-            await enable_session(cdp, new_sid, ti.get("type", ""))
+            await enable_session(cdp, new_sid, ti.get("type", ""), rec.gate_ports)
             if rec.verbose:
                 print(f"  +target {ti.get('type')} {str(ti.get('url'))[:80]}")
         return
@@ -231,29 +302,51 @@ async def handle(cdp: CDP, rec: Recorder, method: str, params: dict, sid: str) -
 
     if method == "Network.requestWillBeSent":
         req = params.get("request", {})
-        rec.reqs[key] = {"url": req.get("url"), "method": req.get("method"),
-                         "headers": req.get("headers"), "postData": req.get("postData"),
-                         "type": params.get("type"), "t": time.time()}
+        st = rec.state(key)
+        if st["hops"] and "redirectResponse" in params:
+            hop, prev = params["redirectResponse"] or {}, st["hops"][-1]
+            prev["status"] = hop.get("status")
+            prev["respHeaders"] = hop.get("headers")
+            prev["mimeType"] = hop.get("mimeType")
+            st["flags"][-1] = params.get("redirectHasExtraInfo")
+        st["hops"].append({"url": req.get("url"), "method": req.get("method"),
+                           "headers": req.get("headers"), "postData": req.get("postData"),
+                           "type": params.get("type"), "t": time.time()})
+        st["flags"].append(None)
+        return
+
+    if method in ("Network.requestWillBeSentExtraInfo", "Network.responseReceivedExtraInfo"):
+        st = rec.state(key)
+        if method.startswith("Network.request"):
+            st["req_x"].append(params.get("headers") or {})
+        else:
+            st["resp_x"].append({"status": params.get("statusCode"),
+                                 "headers": params.get("headers") or {}})
+        rec.complete(key)
         return
 
     if method == "Network.responseReceived":
-        r = rec.reqs.get(key)
-        if r is not None:
+        st = rec.reqs.get(key)
+        if st and st["hops"]:
+            r = st["hops"][-1]
             resp = params.get("response", {})
             r["status"] = resp.get("status")
             r["respHeaders"] = resp.get("headers")
             r["mimeType"] = resp.get("mimeType")
             r["type"] = params.get("type") or r.get("type")
+            st["flags"][-1] = params.get("hasExtraInfo")
         return
 
-    if method == "Network.loadingFinished":
-        r = rec.reqs.pop(key, None)
-        if r is None:
+    if method in ("Network.loadingFinished", "Network.loadingFailed"):
+        st = rec.reqs.get(key)
+        if not st or not st["hops"]:
+            rec.reqs.pop(key, None)
             return
+        r = st["hops"][-1]
         url = r.get("url") or ""
-        want_body = (any(h in url for h in BODY_HOSTS)
-                     and r.get("type") not in SKIP_BODY_TYPES)
-        if want_body:
+        if method == "Network.loadingFailed":
+            r["failed"] = params.get("errorText")
+        elif any(h in url for h in BODY_HOSTS) and r.get("type") not in SKIP_BODY_TYPES:
             try:
                 res = await cdp.send("Network.getResponseBody",
                                      {"requestId": params.get("requestId")},
@@ -262,18 +355,12 @@ async def handle(cdp: CDP, rec: Recorder, method: str, params: dict, sid: str) -
                 r["bodyBase64"] = res.get("base64Encoded")
             except Exception as e:
                 r["bodyError"] = str(e)[:200]
-        rec.write(rec.f_http, r)
-        rec.n_http += 1
-        if rec.verbose and API_HOST in url:
+        st["done"] = time.time()
+        rec.complete(key)
+        if rec.verbose and method == "Network.loadingFinished" and API_HOST in url:
             print(f"  {r.get('status')} {r.get('method')} {url[:110]}")
-        return
-
-    if method in ("Network.loadingFailed",):
-        r = rec.reqs.pop(key, None)
-        if r:
-            r["failed"] = params.get("errorText")
-            rec.write(rec.f_http, r)
-            rec.n_http += 1
+        if st["done"] - rec.last_prune > 5:
+            rec.prune(st["done"])
 
 
 def summarize(outdir: Path) -> None:

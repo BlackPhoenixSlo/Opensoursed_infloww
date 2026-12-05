@@ -1,4 +1,5 @@
 import { accountCan } from "@/lib/platform";
+import { ALL_FILTER, type FilterId, type NotifTypeKey } from "@/lib/notifSettings";
 import type { AccountMeta } from "@/lib/relay";
 
 export const BADGE_MAX = 999;
@@ -13,7 +14,7 @@ export interface BellState {
   arrivals: number;
   tabsFull: boolean;
   markRead: MarkRead;
-  filter: string;
+  filter: FilterId;
   tabArrivals: Readonly<Record<string, number>>;
 }
 
@@ -25,22 +26,21 @@ export type BellAction =
   | { type: "close" }
   | { type: "pane"; pane: BellPane }
   | { type: "tabsFull"; full: boolean }
-  | { type: "arrived"; tabs?: readonly string[] }
+  | { type: "arrived"; tabs?: readonly FilterId[] }
   | { type: "cleared" }
+  | { type: "scopeChanged" }
   | { type: "markReadSent" }
-  | { type: "filter"; id: string };
+  | { type: "filter"; id: FilterId };
 
 export const initialBellState: BellState = {
-  open: false, pane: "of", arrivals: 0, tabsFull: false, markRead: "none", filter: "all", tabArrivals: {},
+  open: false, pane: "of", arrivals: 0, tabsFull: false, markRead: "none", filter: ALL_FILTER, tabArrivals: {},
 };
 
-export function initBell(stored: string | null, ids: readonly string[]): BellState {
-  return { ...initialBellState, filter: stored && ids.includes(stored) ? stored : (ids[0] ?? "all") };
+export function initBell(stored: string | null, ids: readonly FilterId[]): BellState {
+  return { ...initialBellState, filter: ids.find((id) => id === stored) ?? ids[0] ?? ALL_FILTER };
 }
 
-export const ALL_FILTER = "all";
-
-export function arrivalTabs(typeKey: string | null | undefined, ids: readonly string[]): string[] {
+export function arrivalTabs(typeKey: NotifTypeKey | null | undefined, ids: readonly FilterId[]): FilterId[] {
   return ids.filter((id) => id === ALL_FILTER || id === typeKey);
 }
 
@@ -92,6 +92,8 @@ export function notificationBellReducer(state: BellState, action: BellAction): B
         arrivals: shown ? state.arrivals : Math.min(BADGE_MAX, state.arrivals + 1),
       };
     }
+    case "scopeChanged":
+      return Object.keys(state.tabArrivals).length === 0 ? state : { ...state, tabArrivals: {} };
     case "cleared":
       return state.arrivals === 0 ? state : { ...state, arrivals: 0 };
     case "markReadSent":
@@ -102,18 +104,6 @@ export function notificationBellReducer(state: BellState, action: BellAction): B
         tabArrivals: ofListOnScreen(state) ? seenTab(state.tabArrivals, action.id) : state.tabArrivals,
       };
   }
-}
-
-export type CachedCount = (accountId: string) => number | undefined;
-
-export function cachedCountSum(ids: readonly string[], countOf: CachedCount): number {
-  return ids.reduce((sum, id) => sum + (countOf(id) ?? 0), 0);
-}
-
-export function markAllTargets(
-  ids: readonly string[], countOf: CachedCount, readAt: (accountId: string) => number, since: number,
-): string[] {
-  return ids.filter((id) => !(countOf(id) === 0 && readAt(id) > since));
 }
 
 type PlatformAccount = Pick<AccountMeta, "id" | "platform">;

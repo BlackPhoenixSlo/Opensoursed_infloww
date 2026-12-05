@@ -91,12 +91,16 @@ def case_owner_turns_it_on_and_off_each_change_one_row_with_who_and_when():
     c = _login("consent_owner")
     g = c.get(f"/admin/of-consent/{A1}").json()
     assert (g["auto_accept"], g["changed"]) == (True, None), g
-    t0 = datetime.utcnow() - timedelta(seconds=1)
     r = c.put(f"/admin/of-consent/{A1}", json={"auto_accept": True})
+    assert r.status_code == 200 and r.json() == g, r.text
+    assert _n(A1) == 0
+
+    t0 = datetime.utcnow() - timedelta(seconds=1)
+    r = c.put(f"/admin/of-consent/{A1}", json={"auto_accept": False})
     assert r.status_code == 200, r.text
     body = r.json()
     rows = asyncio.run(_rows(A1))
-    assert len(rows) == 1 and rows[0].enabled is True, rows
+    assert len(rows) == 1 and rows[0].enabled is False, rows
     row = rows[0]
 
     async def _emp():
@@ -105,8 +109,8 @@ def case_owner_turns_it_on_and_off_each_change_one_row_with_who_and_when():
     emp = asyncio.run(_emp())
     assert (row.user_id, row.username, emp.user_id) == (U["owner"], "consent_owner", U["owner"]), row
     assert t0 <= row.at <= datetime.utcnow(), row.at
-    assert body["auto_accept"] is True and "show" not in body, body
-    assert body["changed"] == {"enabled": True, "user_id": U["owner"], "username": "consent_owner",
+    assert body["auto_accept"] is False and "show" not in body, body
+    assert body["changed"] == {"enabled": False, "user_id": U["owner"], "username": "consent_owner",
                                "employee_id": row.employee_id, "at": row.at.isoformat() + "Z"}, body
     assert c.get(f"/admin/of-consent/{A1}").json() == body
 
@@ -117,13 +121,13 @@ def case_owner_turns_it_on_and_off_each_change_one_row_with_who_and_when():
     acts = asyncio.run(_actions())
     assert acts and acts[-1].employee_id == row.employee_id, [(a.employee_id, a.payload_json) for a in acts]
 
-    assert c.put(f"/admin/of-consent/{A1}", json={"auto_accept": True}).status_code == 200
+    assert c.put(f"/admin/of-consent/{A1}", json={"auto_accept": False}).status_code == 200
     assert _n(A1) == 1, "the same value again wrote a row"
-    r = c.put(f"/admin/of-consent/{A1}", json={"auto_accept": False})
-    assert r.status_code == 200 and r.json()["auto_accept"] is False, r.text
+    r = c.put(f"/admin/of-consent/{A1}", json={"auto_accept": True})
+    assert r.status_code == 200 and r.json()["auto_accept"] is True, r.text
     rows = asyncio.run(_rows(A1))
-    assert [x.enabled for x in rows] == [True, False], rows
-    assert r.json()["changed"]["enabled"] is False and r.json()["auto_accept"] is False, r.json()
+    assert [x.enabled for x in rows] == [False, True], rows
+    assert r.json()["changed"]["enabled"] is True and r.json()["auto_accept"] is True, r.json()
 
 
 def case_turning_the_default_off_records_a_row():

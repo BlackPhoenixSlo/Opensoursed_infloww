@@ -22,6 +22,7 @@ import { creatorFreshnessKey, dispatchCreatorFreshness } from "@/hooks/useCreato
 import { badgeBehind, type CreatorFreshnessState } from "@/lib/creatorFreshness";
 import { isUnreadChat } from "@/lib/chatUnread";
 import { usePrincipalId } from "@/hooks/useEmployeeKey";
+import { useRosterRef } from "@/hooks/useAccountRow";
 
 type Body = Record<string, unknown>;
 
@@ -162,6 +163,7 @@ const SSE_POLLED: QueryKey[] = [
 export function useAccountStateEvents(): void {
   const qc = useQueryClient();
   const principalId = usePrincipalId();
+  const roster = useRosterRef();
   useEffect(() => {
     const offs = [
       eventBus.on("creator_refreshed", (e: EventEnvelope) => {
@@ -280,7 +282,7 @@ export function useAccountStateEvents(): void {
         || (accounts.size > 0 && !(q.queryKey[0] === "chats" && q.queryKey[1] === "all")
           && resyncAction(q.queryKey, accounts, placed) === "invalidate");
       void invalidateVaultQueries(qc, { predicate: hit });
-      if (accounts.size) void spliceCellHeads(qc, accounts, placed);
+      if (accounts.size) void spliceCellHeads(qc, roster, accounts, placed);
     }, RESYNC_MIN_MS);
     offs.push(eventBus.on("resync", (e: EventEnvelope) => {
       if (!Array.isArray(e.accounts)) return resync.call();
@@ -328,5 +330,5 @@ export function useAccountStateEvents(): void {
       if (flushTimer) clearTimeout(flushTimer);
       if (warmTimer) clearTimeout(warmTimer);
     };
-  }, [qc]);
+  }, [qc, roster]);
 }

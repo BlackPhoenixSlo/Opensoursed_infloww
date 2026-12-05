@@ -4,7 +4,8 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { focusManager, useQueries, useQueryClient } from "@tanstack/react-query";
 
-import { relay, type OFChatItem } from "@/lib/relay";
+import { canAccount } from "@/lib/platform";
+import { relay, type AccountMeta, type OFChatItem } from "@/lib/relay";
 import { compareFanIds, type FanId, sameUserId } from "@/lib/fanId";
 import { stripHtmlPreview } from "@/lib/htmlPreview";
 import type { AttributionEntry, AttributionResponse } from "@/hooks/useChatAttribution";
@@ -196,13 +197,18 @@ interface StoredFeed {
   hydrated: boolean;
 }
 
+type RailCandidate = Pick<AccountMeta, "id" | "platform" | "live_check"> & { session_dead_at?: string | null };
+
+export const railCandidates = <T extends RailCandidate>(accounts: readonly T[]): T[] =>
+  accounts.filter((a) => !a.session_dead_at && canAccount(a, "notifications"));
+
 export function useMoneyRailFeed({
   settings,
   activeAccounts,
   open,
 }: {
   settings: RailSettings;
-  activeAccounts: readonly { id: string; session_dead_at?: string | null }[];
+  activeAccounts: readonly RailCandidate[];
   open: boolean;
 }) {
   const [stored, setStored] = useState<StoredFeed>({ snapshot: {}, seenTs: 0, hydrated: false });
@@ -218,7 +224,7 @@ export function useMoneyRailFeed({
   }, []);
   
   const targetAccountIds = useMemo<string[]>(
-    () => resolveRailAccounts(settings, activeAccounts.filter((a) => !a.session_dead_at)),
+    () => resolveRailAccounts(settings, railCandidates(activeAccounts)),
     [settings, activeAccounts],
   );
   const gateOf = useOfReadGate(targetAccountIds, LIST_ROOTS);

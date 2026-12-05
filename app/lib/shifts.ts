@@ -7,6 +7,7 @@ import { useCallback, useState } from "react";
 import { pushNotice } from "@/lib/notices";
 import { relay, RelayError } from "@/lib/relay";
 import { errText } from "@/lib/errText";
+import type { Subtotal } from "@/lib/format";
 import { addRecordSales, addTimesheetSales, cellShiftSales, type CellShiftSales, type ShiftEventWire } from "@/lib/shiftCellSales";
 import {
   clockAction, clockRecordsPath, shiftWeekPath, timesheetPath,
@@ -57,6 +58,7 @@ export interface TimesheetRow {
   scheduled_minutes: number;
   worked_minutes: number;
   recorded_earnings_cents: number;
+  subtotals?: Subtotal[];
   open_now: boolean;
   employee_id: number | null;
   group_name: string | null;
@@ -364,6 +366,7 @@ export const deleteClockEvent = (id: number) => relay.delete<{ deleted: number }
 export interface ShiftRecord extends ClockRecord {
   sales: number;
   sales_cents: number;
+  subtotals?: Subtotal[];
 }
 
 export function useShiftRecords(from: Date, to: Date, enabled: boolean) {

@@ -16,14 +16,21 @@ import { clearRefusedOffers } from "./refusedOffers";
 type Route = (path: string, ctx?: RelayContext) => unknown;
 
 const routes: Array<{ match: string; reply: Route }> = [];
+const exactRoutes = new Map<string, Route>();
 
 export function routeRelay(match: string, reply: Route) {
   routes.push({ match, reply });
 }
 
+export function routeRelayExact(path: string, reply: Route) {
+  exactRoutes.set(path, reply);
+}
+
 export const relayGet = vi.fn((
   path: string, _ctx?: RelayContext, _signal?: AbortSignal, _opts?: { refresh?: boolean },
 ): Promise<any> => {
+  const exact = exactRoutes.get(path);
+  if (exact) return Promise.resolve(exact(path, _ctx));
   const hit = routes.find((r) => path.includes(r.match));
   if (hit) return Promise.resolve(hit.reply(path, _ctx));
   if (path.includes("/admin/settings/applied")) return Promise.resolve({ messaging: { ai_translation: true, translate_on_send: true } });
@@ -128,6 +135,7 @@ export const vaultPickerStubModule = { VaultPicker: VaultPickerStub };
 
 export function resetComposerHarness() {
   routes.length = 0;
+  exactRoutes.clear();
   eventHandlers.clear();
   relayGet.mockClear();
   relayPost.mockClear();

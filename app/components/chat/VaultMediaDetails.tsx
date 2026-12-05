@@ -4,8 +4,9 @@
 import { useEffect, useId, useRef, type KeyboardEvent } from "react";
 
 import VaultPreviewMedia from "@/components/vault/VaultPreviewMedia";
+import { askText, paidText } from "@/components/chat/vaultTileStatus";
 import { type FanVaultEntry } from "@/hooks/useFanVaultHistory";
-import { fmtCents, fmtDateTime, fmtDuration, fmtPrice } from "@/lib/format";
+import { fmtDateTime, fmtDuration, fmtPrice } from "@/lib/format";
 import { type VaultMedia } from "@/lib/relay";
 
 export function cardAction(open: () => void) {
@@ -59,13 +60,13 @@ export function VaultMediaDetails({
     ["Purchased", entry === undefined
       ? "—"
       : entry?.was_purchased
-      ? `Yes · ${fmtDateTime(entry.last_purchase_at)} · ${fmtCents(entry.total_paid_cents)}`
+      ? `Yes · ${fmtDateTime(entry.last_purchase_at)} · ${paidText(entry)}`
       : "No"],
     ["Sent (free or paid)", entry === undefined
       ? "—"
       : entry === null
       ? "0"
-      : `${entry.send_count}× · ${fmtDateTime(entry.last_sent_at)} · ${entry.last_price_cents > 0 ? fmtPrice(entry.last_price_cents) : "Free"}`],
+      : `${entry.send_count}× · ${fmtDateTime(entry.last_sent_at)} · ${entry.last_price_cents > 0 ? askText(entry) : "Free"}`],
     // fan-history returns no message id, so nothing can be unsent.
     ["Unsent (free or paid)", "—"],
     ["Posted in feed", onWall ? `Yes · ${wallCents > 0 ? fmtPrice(wallCents) : "Free"}` : "No"],

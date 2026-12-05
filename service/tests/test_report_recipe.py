@@ -259,8 +259,8 @@ def case_engine_notes_reach_json_and_files():
     real = report_recipe.ENGINES["sales"]
 
     async def noted(r, sc):
-        cells, more, _ = await real(r, sc)
-        return cells, more, [sales_attribution.FALLBACK_LINE]
+        cells, more, _, subtotals = await real(r, sc)
+        return cells, more, [sales_attribution.FALLBACK_LINE], subtotals
     report_recipe.ENGINES["sales"] = noted
     try:
         recipe = {"dataset": "sales", "window": WEEK, "metrics": ["gross"]}

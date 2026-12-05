@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, render, screen } from "@testing-library/react";
 
 import type { FeatureFlags } from "@/lib/appliedSettings";
+import { NO_FLAGS } from "@/lib/featureFlags";
 
 vi.mock("@/lib/plugins.generated.register", () => ({ PLUGINS: [] }));
 const nav = vi.hoisted(() => ({ search: "", replace: vi.fn() }));
@@ -19,7 +20,7 @@ vi.mock("@/components/shell/useIsChatterOnly", () => ({ useIsChatterOnly: () => 
 import Page from "./page";
 
 beforeEach(() => {
-  flags = { fansly_manager: true, leak_tracker: false };
+  flags = { ...NO_FLAGS, fansly_manager: true };
   granted = null;
   chatterOnly = false;
   nav.search = "";
@@ -57,7 +58,7 @@ describe("/fansly-manager", () => {
   });
 
   it("with the flag off nothing is visible: not available, no landing", () => {
-    flags = { fansly_manager: false, leak_tracker: false };
+    flags = NO_FLAGS;
     render(<Page />);
     expect(screen.getByText("Fansly Manager is not available.")).toBeInTheDocument();
     expect(nav.replace).not.toHaveBeenCalled();

@@ -24,6 +24,10 @@ def text_for(name: str, state: str | None) -> str:
             f"until the creator signs at {FORM}.")
 
 
+def is_refusal(status: object, body: object) -> bool:
+    return status == 400 and isinstance(body, str) and MARK in body
+
+
 def verdict(method: str, url: str, json_body: dict | None, r: Any) -> tuple[bool | None, str | None]:
     # OF refuses a flagged Creator's media sends with 400 "Consent not accepted" until she signs the consent form.
     status = int(getattr(r, "status_code", 0) or 0)
@@ -36,7 +40,7 @@ def verdict(method: str, url: str, json_body: dict | None, r: Any) -> tuple[bool
             return None, None
         need = bool(me.get("needConsent")) and me.get("consentStatus") != "approved"
         return need, (me.get("needConsentState") if need else None)
-    if status == 400 and MARK in (getattr(r, "text", "") or "")[:500]:
+    if status == 400 and is_refusal(status, (getattr(r, "text", "") or "")[:500]):
         return True, None
     if (method == "POST" and 200 <= status < 300 and isinstance(json_body, dict) and json_body.get("mediaFiles")
             and _MEDIA_SEND.fullmatch(path)):

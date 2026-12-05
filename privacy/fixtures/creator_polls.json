@@ -1,0 +1,1236 @@
+{
+ "source": "record.py creator-seed, creator-money, creator-actions sessions 2026-12-02, in recorded order; scrubbed (creator 10000001, fan 10000002)",
+ "recipes": {
+  "GET /chat/rooms/unread-count": "Trap: Unread source",
+  "GET /chat/rooms?page=1&filter=all&sort=newest&online=false": "Auth: list_chats",
+  "GET /chat/rooms?page=2&filter=all&sort=newest&online=false": "Auth: list_chats",
+  "GET /chat/messages?roomId=6b0de05800000000a0000001&usersId%5B%5D=10000001&usersId%5B%5D=10000002": "Auth: get_messages (+ Trap: Purchase visibility for priced / files rows)",
+  "GET /chat/messages?roomId=6b0de05800000000a0000001&usersId%5B%5D=10000001&usersId%5B%5D=10000002&minorSentAt=2026-11-30T20%3A45%3A12.601Z": "Auth: get_messages (+ Trap: Purchase visibility for priced / files rows)"
+ },
+ "responses": {
+  "GET /chat/rooms/unread-count": [
+   {
+    "summaryList": [],
+    "total": 0
+   },
+   {
+    "summaryList": [],
+    "total": 0
+   },
+   {
+    "summaryList": [],
+    "total": 0
+   },
+   {
+    "summaryList": [],
+    "total": 0
+   },
+   {
+    "summaryList": [],
+    "total": 0
+   },
+   {
+    "summaryList": [
+     "6b0de05800000000a0000001"
+    ],
+    "total": 1
+   },
+   {
+    "summaryList": [],
+    "total": 0
+   },
+   {
+    "summaryList": [],
+    "total": 0
+   },
+   {
+    "summaryList": [],
+    "total": 0
+   },
+   {
+    "summaryList": [],
+    "total": 0
+   },
+   {
+    "summaryList": [
+     "6b0de05800000000a0000001"
+    ],
+    "total": 1
+   },
+   {
+    "summaryList": [],
+    "total": 0
+   },
+   {
+    "summaryList": [],
+    "total": 0
+   },
+   {
+    "summaryList": [],
+    "total": 0
+   },
+   {
+    "summaryList": [],
+    "total": 0
+   },
+   {
+    "summaryList": [],
+    "total": 0
+   },
+   {
+    "summaryList": [],
+    "total": 0
+   },
+   {
+    "summaryList": [],
+    "total": 0
+   },
+   {
+    "summaryList": [],
+    "total": 0
+   },
+   {
+    "summaryList": [],
+    "total": 0
+   },
+   {
+    "summaryList": [],
+    "total": 0
+   },
+   {
+    "summaryList": [],
+    "total": 0
+   }
+  ],
+  "GET /chat/rooms?page=1&filter=all&sort=newest&online=false": [
+   {
+    "rooms": [
+     {
+      "roomId": "6b0de05800000000a0000001",
+      "lastMessage": {
+       "saved": true,
+       "type": "default",
+       "_id": "6b0fec6f00000000a0000002",
+       "content": "Mensagem sintetica 1",
+       "roomId": "6b0de05800000000a0000001",
+       "senderId": 10000002,
+       "sentAt": "2026-12-02T10:01:19.467Z",
+       "isLocked": false,
+       "files": [],
+       "seen": false
+      },
+      "recipient": {
+       "name": "Synthetic User",
+       "profileName": "00000000-0000-4000-8000-000000000001",
+       "id": 10000002,
+       "isVerified": false,
+       "avatar": null,
+       "isCreator": false,
+       "isMyFollower": true,
+       "iAmFollowing": false,
+       "subscriptionExpired": false,
+       "guid": "00000000-0000-4000-8000-000000000002",
+       "spreadFee": 1,
+       "locale": "en-US",
+       "country": "BR",
+       "status": {
+        "state": "offline",
+        "customStatus": null,
+        "lastChanged": "2026-12-02T10:01:39.639Z"
+       }
+      },
+      "isPinned": false,
+      "pinnedAt": null,
+      "isSystemPinned": false,
+      "unreadCount": 3,
+      "isSilenced": false,
+      "translationEnabled": true,
+      "translationEnabledInRoom": true,
+      "canSendMsg": true
+     }
+    ]
+   },
+   {
+    "rooms": [
+     {
+      "roomId": "6b0de05800000000a0000001",
+      "lastMessage": {
+       "saved": true,
+       "type": "default",
+       "_id": "6b0feca000000000a000000a",
+       "content": "Mensagem sintetica 10",
+       "roomId": "6b0de05800000000a0000001",
+       "senderId": 10000001,
+       "sentAt": "2026-12-02T10:02:08.370Z",
+       "isLocked": false,
+       "files": [],
+       "seen": false
+      },
+      "recipient": {
+       "name": "Synthetic User",
+       "profileName": "00000000-0000-4000-8000-000000000001",
+       "id": 10000002,
+       "isVerified": false,
+       "avatar": null,
+       "isCreator": false,
+       "isMyFollower": true,
+       "iAmFollowing": false,
+       "subscriptionExpired": false,
+       "guid": "00000000-0000-4000-8000-000000000002",
+       "spreadFee": 1,
+       "locale": "en-US",
+       "country": "BR",
+       "status": {
+        "state": "online",
+        "customStatus": null,
+        "lastChanged": "2026-12-02T10:01:45.417Z"
+       }
+      },
+      "isPinned": false,
+      "pinnedAt": null,
+      "isSystemPinned": false,
+      "unreadCount": 0,
+      "isSilenced": false,
+      "translationEnabled": true,
+      "translationEnabledInRoom": true,
+      "canSendMsg": true
+     }
+    ]
+   },
+   {
+    "rooms": [
+     {
+      "roomId": "6b0de05800000000a0000001",
+      "lastMessage": {
+       "saved": true,
+       "type": "default",
+       "_id": "6b0feca000000000a000000a",
+       "content": "Mensagem sintetica 20",
+       "roomId": "6b0de05800000000a0000001",
+       "senderId": 10000001,
+       "sentAt": "2026-12-02T10:02:08.370Z",
+       "isLocked": false,
+       "files": [],
+       "seen": false
+      },
+      "recipient": {
+       "name": "Synthetic User",
+       "profileName": "00000000-0000-4000-8000-000000000001",
+       "id": 10000002,
+       "isVerified": false,
+       "avatar": null,
+       "isCreator": false,
+       "isMyFollower": true,
+       "iAmFollowing": false,
+       "subscriptionExpired": false,
+       "guid": "00000000-0000-4000-8000-000000000002",
+       "spreadFee": 1,
+       "locale": "en-US",
+       "country": "BR",
+       "status": {
+        "state": "online",
+        "customStatus": null,
+        "lastChanged": "2026-12-02T10:01:45.417Z"
+       }
+      },
+      "isPinned": false,
+      "pinnedAt": null,
+      "isSystemPinned": false,
+      "unreadCount": 0,
+      "isSilenced": false,
+      "translationEnabled": true,
+      "translationEnabledInRoom": true,
+      "canSendMsg": true
+     }
+    ]
+   },
+   {
+    "rooms": [
+     {
+      "roomId": "6b0de05800000000a0000001",
+      "lastMessage": {
+       "saved": true,
+       "type": "default",
+       "_id": "6b0fe53500000000a0000004",
+       "content": "Mensagem sintetica 30",
+       "roomId": "6b0de05800000000a0000001",
+       "senderId": 10000002,
+       "sentAt": "2026-12-02T09:30:29.021Z",
+       "isLocked": false,
+       "files": [],
+       "isTip": true,
+       "tipValue": 0.8,
+       "sellerBaseAmount": 0.8,
+       "seen": false
+      },
+      "recipient": {
+       "name": "Synthetic User",
+       "profileName": "00000000-0000-4000-8000-000000000001",
+       "id": 10000002,
+       "isVerified": false,
+       "avatar": null,
+       "isCreator": false,
+       "isMyFollower": true,
+       "iAmFollowing": false,
+       "subscriptionExpired": false,
+       "guid": "00000000-0000-4000-8000-000000000002",
+       "spreadFee": 1,
+       "locale": "en-US",
+       "country": "BR",
+       "status": {
+        "state": "online",
+        "customStatus": null,
+        "lastChanged": "2026-12-02T09:30:29.016Z"
+       }
+      },
+      "isPinned": false,
+      "pinnedAt": null,
+      "isSystemPinned": false,
+      "unreadCount": 2,
+      "isSilenced": false,
+      "translationEnabled": true,
+      "translationEnabledInRoom": true,
+      "canSendMsg": true
+     }
+    ]
+   },
+   {
+    "rooms": [
+     {
+      "roomId": "6b0de05800000000a0000001",
+      "lastMessage": {
+       "saved": true,
+       "type": "default",
+       "_id": "6b0ff92000000000a000000f",
+       "content": "Mensagem sintetica 44",
+       "roomId": "6b0de05800000000a0000001",
+       "senderId": 10000002,
+       "sentAt": "2026-12-02T10:55:29.312Z",
+       "isLocked": false,
+       "files": [],
+       "seen": true
+      },
+      "recipient": {
+       "name": "Synthetic User",
+       "profileName": "00000000-0000-4000-8000-000000000001",
+       "id": 10000002,
+       "isVerified": false,
+       "avatar": null,
+       "isCreator": false,
+       "isMyFollower": true,
+       "iAmFollowing": false,
+       "subscriptionExpired": false,
+       "guid": "00000000-0000-4000-8000-000000000002",
+       "spreadFee": 1,
+       "locale": "en-US",
+       "country": "BR",
+       "status": {
+        "state": "online",
+        "customStatus": null,
+        "lastChanged": "2026-12-02T10:55:29.310Z"
+       }
+      },
+      "isPinned": false,
+      "pinnedAt": null,
+      "isSystemPinned": false,
+      "unreadCount": 0,
+      "isSilenced": false,
+      "translationEnabled": true,
+      "translationEnabledInRoom": true,
+      "canSendMsg": true
+     }
+    ]
+   }
+  ],
+  "GET /chat/rooms?page=2&filter=all&sort=newest&online=false": [
+   {
+    "rooms": []
+   },
+   {
+    "rooms": []
+   },
+   {
+    "rooms": []
+   },
+   {
+    "rooms": []
+   }
+  ],
+  "GET /chat/messages?roomId=6b0de05800000000a0000001&usersId%5B%5D=10000001&usersId%5B%5D=10000002": [
+   [
+    {
+     "saved": true,
+     "type": "default",
+     "_id": "6b0de06200000000a0000003",
+     "content": "Mensagem sintetica 2",
+     "roomId": "6b0de05800000000a0000001",
+     "senderId": 10000002,
+     "sentAt": "2026-11-30T20:45:12.601Z",
+     "price": null,
+     "currencyCode": null,
+     "isLocked": false,
+     "files": [],
+     "sellerBaseAmount": null,
+     "seen": true
+    },
+    {
+     "saved": true,
+     "type": "default",
+     "_id": "6b0fe53500000000a0000004",
+     "content": "Mensagem sintetica 3",
+     "roomId": "6b0de05800000000a0000001",
+     "senderId": 10000002,
+     "sentAt": "2026-12-02T09:30:29.021Z",
+     "price": null,
+     "currencyCode": null,
+     "isLocked": false,
+     "files": [],
+     "isTip": true,
+     "tipValue": 0.8,
+     "tipCurrencyCode": "EUR",
+     "tipOrigin": "profile",
+     "sellerBaseAmount": 0.8,
+     "seen": true
+    },
+    {
+     "saved": true,
+     "type": "default",
+     "_id": "6b0fe60e00000000a0000005",
+     "content": "Mensagem sintetica 4",
+     "roomId": "6b0de05800000000a0000001",
+     "senderId": 10000001,
+     "sentAt": "2026-12-02T09:34:07.023Z",
+     "price": 2.61,
+     "currencyCode": "EUR",
+     "isLocked": false,
+     "unlockedDate": "2026-12-02T09:35:44.757Z",
+     "files": [
+      {
+       "mediaId": "6b0fe5cd00000000a0000006",
+       "type": "image",
+       "time": "",
+       "drmMediaId": "synthetic",
+       "blurHash": "LKO2?U%2Tw=w",
+       "status": "ready",
+       "uploadedBy": 10000001
+      }
+     ],
+     "sellerBaseAmount": null,
+     "seen": true
+    },
+    {
+     "saved": true,
+     "type": "saleNotice",
+     "_id": "6b0fe67100000000a0000007",
+     "content": "Mensagem sintetica 5",
+     "roomId": "6b0de05800000000a0000001",
+     "senderId": 10000002,
+     "sentAt": "2026-12-02T09:35:45.108Z",
+     "price": null,
+     "currencyCode": null,
+     "isLocked": false,
+     "files": [],
+     "replyMessageId": "6b0fe60e00000000a0000005",
+     "sellerBaseAmount": null,
+     "seen": true,
+     "replyMessage": {
+      "saved": true,
+      "type": "default",
+      "_id": "6b0fe60e00000000a0000005",
+      "content": "Mensagem sintetica 6",
+      "roomId": "6b0de05800000000a0000001",
+      "senderId": 10000001,
+      "sentAt": "2026-12-02T09:34:07.023Z",
+      "price": 2.61,
+      "currencyCode": "EUR",
+      "isLocked": false,
+      "unlockedDate": "2026-12-02T09:35:44.757Z",
+      "files": [
+       {
+        "mediaId": "6b0fe5cd00000000a0000006",
+        "type": "image",
+        "time": "",
+        "drmMediaId": "synthetic",
+        "blurHash": "LKO2?U%2Tw=w",
+        "status": "ready",
+        "uploadedBy": 10000001
+       }
+      ],
+      "sellerBaseAmount": null,
+      "seen": false
+     }
+    },
+    {
+     "saved": true,
+     "type": "default",
+     "_id": "6b0fec6800000000a0000008",
+     "content": "Mensagem sintetica 7",
+     "roomId": "6b0de05800000000a0000001",
+     "senderId": 10000002,
+     "sentAt": "2026-12-02T10:01:12.568Z",
+     "price": null,
+     "currencyCode": null,
+     "isLocked": false,
+     "files": [],
+     "sellerBaseAmount": null,
+     "seen": true
+    },
+    {
+     "saved": true,
+     "type": "default",
+     "_id": "6b0fec6b00000000a0000009",
+     "content": "Mensagem sintetica 8",
+     "roomId": "6b0de05800000000a0000001",
+     "senderId": 10000002,
+     "sentAt": "2026-12-02T10:01:15.997Z",
+     "price": null,
+     "currencyCode": null,
+     "isLocked": false,
+     "files": [],
+     "sellerBaseAmount": null,
+     "seen": true
+    },
+    {
+     "saved": true,
+     "type": "default",
+     "_id": "6b0fec6f00000000a0000002",
+     "content": "Mensagem sintetica 9",
+     "roomId": "6b0de05800000000a0000001",
+     "senderId": 10000002,
+     "sentAt": "2026-12-02T10:01:19.467Z",
+     "price": null,
+     "currencyCode": null,
+     "isLocked": false,
+     "files": [],
+     "sellerBaseAmount": null,
+     "seen": true
+    }
+   ],
+   [
+    {
+     "saved": true,
+     "type": "default",
+     "_id": "6b0de06200000000a0000003",
+     "content": "Mensagem sintetica 11",
+     "roomId": "6b0de05800000000a0000001",
+     "senderId": 10000002,
+     "sentAt": "2026-11-30T20:45:12.601Z",
+     "price": null,
+     "currencyCode": null,
+     "isLocked": false,
+     "files": [],
+     "sellerBaseAmount": null,
+     "seen": true
+    },
+    {
+     "saved": true,
+     "type": "default",
+     "_id": "6b0fe53500000000a0000004",
+     "content": "Mensagem sintetica 12",
+     "roomId": "6b0de05800000000a0000001",
+     "senderId": 10000002,
+     "sentAt": "2026-12-02T09:30:29.021Z",
+     "price": null,
+     "currencyCode": null,
+     "isLocked": false,
+     "files": [],
+     "isTip": true,
+     "tipValue": 0.8,
+     "tipCurrencyCode": "EUR",
+     "tipOrigin": "profile",
+     "sellerBaseAmount": 0.8,
+     "seen": true
+    },
+    {
+     "saved": true,
+     "type": "default",
+     "_id": "6b0fe60e00000000a0000005",
+     "content": "Mensagem sintetica 13",
+     "roomId": "6b0de05800000000a0000001",
+     "senderId": 10000001,
+     "sentAt": "2026-12-02T09:34:07.023Z",
+     "price": 2.61,
+     "currencyCode": "EUR",
+     "isLocked": false,
+     "unlockedDate": "2026-12-02T09:35:44.757Z",
+     "files": [
+      {
+       "mediaId": "6b0fe5cd00000000a0000006",
+       "type": "image",
+       "time": "",
+       "drmMediaId": "synthetic",
+       "blurHash": "LKO2?U%2Tw=w",
+       "status": "ready",
+       "uploadedBy": 10000001
+      }
+     ],
+     "sellerBaseAmount": null,
+     "seen": true
+    },
+    {
+     "saved": true,
+     "type": "saleNotice",
+     "_id": "6b0fe67100000000a0000007",
+     "content": "Mensagem sintetica 14",
+     "roomId": "6b0de05800000000a0000001",
+     "senderId": 10000002,
+     "sentAt": "2026-12-02T09:35:45.108Z",
+     "price": null,
+     "currencyCode": null,
+     "isLocked": false,
+     "files": [],
+     "replyMessageId": "6b0fe60e00000000a0000005",
+     "sellerBaseAmount": null,
+     "seen": true,
+     "replyMessage": {
+      "saved": true,
+      "type": "default",
+      "_id": "6b0fe60e00000000a0000005",
+      "content": "Mensagem sintetica 15",
+      "roomId": "6b0de05800000000a0000001",
+      "senderId": 10000001,
+      "sentAt": "2026-12-02T09:34:07.023Z",
+      "price": 2.61,
+      "currencyCode": "EUR",
+      "isLocked": false,
+      "unlockedDate": "2026-12-02T09:35:44.757Z",
+      "files": [
+       {
+        "mediaId": "6b0fe5cd00000000a0000006",
+        "type": "image",
+        "time": "",
+        "drmMediaId": "synthetic",
+        "blurHash": "LKO2?U%2Tw=w",
+        "status": "ready",
+        "uploadedBy": 10000001
+       }
+      ],
+      "sellerBaseAmount": null,
+      "seen": false
+     }
+    },
+    {
+     "saved": true,
+     "type": "default",
+     "_id": "6b0fec6800000000a0000008",
+     "content": "Mensagem sintetica 16",
+     "roomId": "6b0de05800000000a0000001",
+     "senderId": 10000002,
+     "sentAt": "2026-12-02T10:01:12.568Z",
+     "price": null,
+     "currencyCode": null,
+     "isLocked": false,
+     "files": [],
+     "sellerBaseAmount": null,
+     "seen": true
+    },
+    {
+     "saved": true,
+     "type": "default",
+     "_id": "6b0fec6b00000000a0000009",
+     "content": "Mensagem sintetica 17",
+     "roomId": "6b0de05800000000a0000001",
+     "senderId": 10000002,
+     "sentAt": "2026-12-02T10:01:15.997Z",
+     "price": null,
+     "currencyCode": null,
+     "isLocked": false,
+     "files": [],
+     "sellerBaseAmount": null,
+     "seen": true
+    },
+    {
+     "saved": true,
+     "type": "default",
+     "_id": "6b0fec6f00000000a0000002",
+     "content": "Mensagem sintetica 18",
+     "roomId": "6b0de05800000000a0000001",
+     "senderId": 10000002,
+     "sentAt": "2026-12-02T10:01:19.467Z",
+     "price": null,
+     "currencyCode": null,
+     "isLocked": false,
+     "files": [],
+     "sellerBaseAmount": null,
+     "seen": true
+    },
+    {
+     "saved": true,
+     "type": "default",
+     "_id": "6b0feca000000000a000000a",
+     "content": "Mensagem sintetica 19",
+     "roomId": "6b0de05800000000a0000001",
+     "senderId": 10000001,
+     "sentAt": "2026-12-02T10:02:08.370Z",
+     "price": null,
+     "currencyCode": null,
+     "isLocked": false,
+     "files": [],
+     "sellerBaseAmount": null,
+     "seen": false
+    }
+   ],
+   [
+    {
+     "saved": true,
+     "type": "default",
+     "_id": "6b0de06200000000a0000003",
+     "content": "Mensagem sintetica 21",
+     "roomId": "6b0de05800000000a0000001",
+     "senderId": 10000002,
+     "sentAt": "2026-11-30T20:45:12.601Z",
+     "price": null,
+     "currencyCode": null,
+     "isLocked": false,
+     "files": [],
+     "sellerBaseAmount": null,
+     "seen": true
+    },
+    {
+     "saved": true,
+     "type": "default",
+     "_id": "6b0fe53500000000a0000004",
+     "content": "Mensagem sintetica 22",
+     "roomId": "6b0de05800000000a0000001",
+     "senderId": 10000002,
+     "sentAt": "2026-12-02T09:30:29.021Z",
+     "price": null,
+     "currencyCode": null,
+     "isLocked": false,
+     "files": [],
+     "isTip": true,
+     "tipValue": 0.8,
+     "tipCurrencyCode": "EUR",
+     "tipOrigin": "profile",
+     "sellerBaseAmount": 0.8,
+     "seen": true
+    },
+    {
+     "saved": true,
+     "type": "default",
+     "_id": "6b0fe60e00000000a0000005",
+     "content": "Mensagem sintetica 23",
+     "roomId": "6b0de05800000000a0000001",
+     "senderId": 10000001,
+     "sentAt": "2026-12-02T09:34:07.023Z",
+     "price": 2.61,
+     "currencyCode": "EUR",
+     "isLocked": false,
+     "unlockedDate": "2026-12-02T09:35:44.757Z",
+     "files": [
+      {
+       "mediaId": "6b0fe5cd00000000a0000006",
+       "type": "image",
+       "time": "",
+       "drmMediaId": "synthetic",
+       "blurHash": "LKO2?U%2Tw=w",
+       "status": "ready",
+       "uploadedBy": 10000001
+      }
+     ],
+     "sellerBaseAmount": null,
+     "seen": true
+    },
+    {
+     "saved": true,
+     "type": "saleNotice",
+     "_id": "6b0fe67100000000a0000007",
+     "content": "Mensagem sintetica 24",
+     "roomId": "6b0de05800000000a0000001",
+     "senderId": 10000002,
+     "sentAt": "2026-12-02T09:35:45.108Z",
+     "price": null,
+     "currencyCode": null,
+     "isLocked": false,
+     "files": [],
+     "replyMessageId": "6b0fe60e00000000a0000005",
+     "sellerBaseAmount": null,
+     "seen": true,
+     "replyMessage": {
+      "saved": true,
+      "type": "default",
+      "_id": "6b0fe60e00000000a0000005",
+      "content": "Mensagem sintetica 25",
+      "roomId": "6b0de05800000000a0000001",
+      "senderId": 10000001,
+      "sentAt": "2026-12-02T09:34:07.023Z",
+      "price": 2.61,
+      "currencyCode": "EUR",
+      "isLocked": false,
+      "unlockedDate": "2026-12-02T09:35:44.757Z",
+      "files": [
+       {
+        "mediaId": "6b0fe5cd00000000a0000006",
+        "type": "image",
+        "time": "",
+        "drmMediaId": "synthetic",
+        "blurHash": "LKO2?U%2Tw=w",
+        "status": "ready",
+        "uploadedBy": 10000001
+       }
+      ],
+      "sellerBaseAmount": null,
+      "seen": false
+     }
+    },
+    {
+     "saved": true,
+     "type": "default",
+     "_id": "6b0fec6800000000a0000008",
+     "content": "Mensagem sintetica 26",
+     "roomId": "6b0de05800000000a0000001",
+     "senderId": 10000002,
+     "sentAt": "2026-12-02T10:01:12.568Z",
+     "price": null,
+     "currencyCode": null,
+     "isLocked": false,
+     "files": [],
+     "sellerBaseAmount": null,
+     "seen": true
+    },
+    {
+     "saved": true,
+     "type": "default",
+     "_id": "6b0fec6b00000000a0000009",
+     "content": "Mensagem sintetica 27",
+     "roomId": "6b0de05800000000a0000001",
+     "senderId": 10000002,
+     "sentAt": "2026-12-02T10:01:15.997Z",
+     "price": null,
+     "currencyCode": null,
+     "isLocked": false,
+     "files": [],
+     "sellerBaseAmount": null,
+     "seen": true
+    },
+    {
+     "saved": true,
+     "type": "default",
+     "_id": "6b0fec6f00000000a0000002",
+     "content": "Mensagem sintetica 28",
+     "roomId": "6b0de05800000000a0000001",
+     "senderId": 10000002,
+     "sentAt": "2026-12-02T10:01:19.467Z",
+     "price": null,
+     "currencyCode": null,
+     "isLocked": false,
+     "files": [],
+     "sellerBaseAmount": null,
+     "seen": true
+    },
+    {
+     "saved": true,
+     "type": "default",
+     "_id": "6b0feca000000000a000000a",
+     "content": "Mensagem sintetica 29",
+     "roomId": "6b0de05800000000a0000001",
+     "senderId": 10000001,
+     "sentAt": "2026-12-02T10:02:08.370Z",
+     "price": null,
+     "currencyCode": null,
+     "isLocked": false,
+     "files": [],
+     "sellerBaseAmount": null,
+     "seen": false
+    }
+   ],
+   [
+    {
+     "saved": true,
+     "type": "default",
+     "_id": "6b0de06200000000a0000003",
+     "content": "Mensagem sintetica 31",
+     "roomId": "6b0de05800000000a0000001",
+     "senderId": 10000002,
+     "sentAt": "2026-11-30T20:45:12.601Z",
+     "price": null,
+     "currencyCode": null,
+     "isLocked": false,
+     "files": [],
+     "sellerBaseAmount": null,
+     "seen": true
+    },
+    {
+     "saved": true,
+     "type": "default",
+     "_id": "6b0fe53500000000a0000004",
+     "content": "Mensagem sintetica 32",
+     "roomId": "6b0de05800000000a0000001",
+     "senderId": 10000002,
+     "sentAt": "2026-12-02T09:30:29.021Z",
+     "price": null,
+     "currencyCode": null,
+     "isLocked": false,
+     "files": [],
+     "isTip": true,
+     "tipValue": 0.8,
+     "tipCurrencyCode": "EUR",
+     "tipOrigin": "profile",
+     "sellerBaseAmount": 0.8,
+     "seen": true
+    }
+   ],
+   [
+    {
+     "saved": true,
+     "type": "saleNotice",
+     "_id": "6b0fe67100000000a0000007",
+     "content": "Mensagem sintetica 33",
+     "roomId": "6b0de05800000000a0000001",
+     "senderId": 10000002,
+     "sentAt": "2026-12-02T09:35:45.108Z",
+     "price": null,
+     "currencyCode": null,
+     "isLocked": false,
+     "files": [],
+     "replyMessageId": "6b0fe60e00000000a0000005",
+     "sellerBaseAmount": null,
+     "seen": true,
+     "replyMessage": {
+      "saved": true,
+      "type": "default",
+      "_id": "6b0fe60e00000000a0000005",
+      "content": "Mensagem sintetica 34",
+      "roomId": "6b0de05800000000a0000001",
+      "senderId": 10000001,
+      "sentAt": "2026-12-02T09:34:07.023Z",
+      "price": 2.61,
+      "currencyCode": "EUR",
+      "isLocked": false,
+      "unlockedDate": "2026-12-02T09:35:44.757Z",
+      "files": [
+       {
+        "mediaId": "6b0fe5cd00000000a0000006",
+        "type": "image",
+        "time": "",
+        "drmMediaId": "synthetic",
+        "blurHash": "LKO2?U%2Tw=w",
+        "status": "ready",
+        "uploadedBy": 10000001
+       }
+      ],
+      "sellerBaseAmount": null,
+      "seen": false
+     }
+    },
+    {
+     "saved": true,
+     "type": "default",
+     "_id": "6b0fec6800000000a0000008",
+     "content": "Mensagem sintetica 35",
+     "roomId": "6b0de05800000000a0000001",
+     "senderId": 10000002,
+     "sentAt": "2026-12-02T10:01:12.568Z",
+     "price": null,
+     "currencyCode": null,
+     "isLocked": false,
+     "files": [],
+     "sellerBaseAmount": null,
+     "seen": true
+    },
+    {
+     "saved": true,
+     "type": "default",
+     "_id": "6b0fec6b00000000a0000009",
+     "content": "Mensagem sintetica 36",
+     "roomId": "6b0de05800000000a0000001",
+     "senderId": 10000002,
+     "sentAt": "2026-12-02T10:01:15.997Z",
+     "price": null,
+     "currencyCode": null,
+     "isLocked": false,
+     "files": [],
+     "sellerBaseAmount": null,
+     "seen": true
+    },
+    {
+     "saved": true,
+     "type": "default",
+     "_id": "6b0fec6f00000000a0000002",
+     "content": "Mensagem sintetica 37",
+     "roomId": "6b0de05800000000a0000001",
+     "senderId": 10000002,
+     "sentAt": "2026-12-02T10:01:19.467Z",
+     "price": null,
+     "currencyCode": null,
+     "isLocked": false,
+     "files": [],
+     "sellerBaseAmount": null,
+     "seen": true
+    },
+    {
+     "saved": true,
+     "type": "default",
+     "_id": "6b0feca000000000a000000a",
+     "content": "Mensagem sintetica 38",
+     "roomId": "6b0de05800000000a0000001",
+     "senderId": 10000001,
+     "sentAt": "2026-12-02T10:02:08.370Z",
+     "price": null,
+     "currencyCode": null,
+     "isLocked": false,
+     "files": [],
+     "sellerBaseAmount": null,
+     "seen": true
+    },
+    {
+     "saved": true,
+     "type": "default",
+     "_id": "6b0feeee00000000a000000b",
+     "content": "Mensagem sintetica 39",
+     "roomId": "6b0de05800000000a0000001",
+     "senderId": 10000001,
+     "sentAt": "2026-12-02T10:11:58.292Z",
+     "price": null,
+     "currencyCode": null,
+     "isLocked": false,
+     "files": [],
+     "sellerBaseAmount": null,
+     "seen": true
+    },
+    {
+     "saved": true,
+     "type": "default",
+     "_id": "6b0ff88800000000a000000c",
+     "content": "Mensagem sintetica 40",
+     "roomId": "6b0de05800000000a0000001",
+     "senderId": 10000002,
+     "sentAt": "2026-12-02T10:52:57.415Z",
+     "price": null,
+     "currencyCode": null,
+     "isLocked": false,
+     "files": [],
+     "sellerBaseAmount": null,
+     "seen": true
+    },
+    {
+     "saved": true,
+     "type": "default",
+     "_id": "6b0ff8be00000000a000000d",
+     "content": "Mensagem sintetica 41",
+     "roomId": "6b0de05800000000a0000001",
+     "senderId": 10000002,
+     "sentAt": "2026-12-02T10:53:50.871Z",
+     "price": null,
+     "currencyCode": null,
+     "isLocked": false,
+     "files": [],
+     "sellerBaseAmount": null,
+     "seen": true
+    },
+    {
+     "saved": true,
+     "type": "default",
+     "_id": "6b0ff8e900000000a000000e",
+     "content": "Mensagem sintetica 42",
+     "roomId": "6b0de05800000000a0000001",
+     "senderId": 10000002,
+     "sentAt": "2026-12-02T10:54:33.705Z",
+     "price": null,
+     "currencyCode": null,
+     "isLocked": false,
+     "files": [],
+     "sellerBaseAmount": null,
+     "seen": true
+    },
+    {
+     "saved": true,
+     "type": "default",
+     "_id": "6b0ff92000000000a000000f",
+     "content": "Mensagem sintetica 43",
+     "roomId": "6b0de05800000000a0000001",
+     "senderId": 10000002,
+     "sentAt": "2026-12-02T10:55:29.312Z",
+     "price": null,
+     "currencyCode": null,
+     "isLocked": false,
+     "files": [],
+     "sellerBaseAmount": null,
+     "seen": true
+    }
+   ],
+   [
+    {
+     "saved": true,
+     "type": "saleNotice",
+     "_id": "6b0fe67100000000a0000007",
+     "content": "Mensagem sintetica 45",
+     "roomId": "6b0de05800000000a0000001",
+     "senderId": 10000002,
+     "sentAt": "2026-12-02T09:35:45.108Z",
+     "price": null,
+     "currencyCode": null,
+     "isLocked": false,
+     "files": [],
+     "replyMessageId": "6b0fe60e00000000a0000005",
+     "sellerBaseAmount": null,
+     "seen": true,
+     "replyMessage": {
+      "saved": true,
+      "type": "default",
+      "_id": "6b0fe60e00000000a0000005",
+      "content": "Mensagem sintetica 46",
+      "roomId": "6b0de05800000000a0000001",
+      "senderId": 10000001,
+      "sentAt": "2026-12-02T09:34:07.023Z",
+      "price": 2.61,
+      "currencyCode": "EUR",
+      "isLocked": false,
+      "unlockedDate": "2026-12-02T09:35:44.757Z",
+      "files": [
+       {
+        "mediaId": "6b0fe5cd00000000a0000006",
+        "type": "image",
+        "time": "",
+        "drmMediaId": "synthetic",
+        "blurHash": "LKO2?U%2Tw=w",
+        "status": "ready",
+        "uploadedBy": 10000001
+       }
+      ],
+      "sellerBaseAmount": null,
+      "seen": false
+     }
+    },
+    {
+     "saved": true,
+     "type": "default",
+     "_id": "6b0fec6800000000a0000008",
+     "content": "Mensagem sintetica 47",
+     "roomId": "6b0de05800000000a0000001",
+     "senderId": 10000002,
+     "sentAt": "2026-12-02T10:01:12.568Z",
+     "price": null,
+     "currencyCode": null,
+     "isLocked": false,
+     "files": [],
+     "sellerBaseAmount": null,
+     "seen": true
+    },
+    {
+     "saved": true,
+     "type": "default",
+     "_id": "6b0fec6b00000000a0000009",
+     "content": "Mensagem sintetica 48",
+     "roomId": "6b0de05800000000a0000001",
+     "senderId": 10000002,
+     "sentAt": "2026-12-02T10:01:15.997Z",
+     "price": null,
+     "currencyCode": null,
+     "isLocked": false,
+     "files": [],
+     "sellerBaseAmount": null,
+     "seen": true
+    },
+    {
+     "saved": true,
+     "type": "default",
+     "_id": "6b0fec6f00000000a0000002",
+     "content": "Mensagem sintetica 49",
+     "roomId": "6b0de05800000000a0000001",
+     "senderId": 10000002,
+     "sentAt": "2026-12-02T10:01:19.467Z",
+     "price": null,
+     "currencyCode": null,
+     "isLocked": false,
+     "files": [],
+     "sellerBaseAmount": null,
+     "seen": true
+    },
+    {
+     "saved": true,
+     "type": "default",
+     "_id": "6b0feca000000000a000000a",
+     "content": "Mensagem sintetica 50",
+     "roomId": "6b0de05800000000a0000001",
+     "senderId": 10000001,
+     "sentAt": "2026-12-02T10:02:08.370Z",
+     "price": null,
+     "currencyCode": null,
+     "isLocked": false,
+     "files": [],
+     "sellerBaseAmount": null,
+     "seen": true
+    },
+    {
+     "saved": true,
+     "type": "default",
+     "_id": "6b0feeee00000000a000000b",
+     "content": "Mensagem sintetica 51",
+     "roomId": "6b0de05800000000a0000001",
+     "senderId": 10000001,
+     "sentAt": "2026-12-02T10:11:58.292Z",
+     "price": null,
+     "currencyCode": null,
+     "isLocked": false,
+     "files": [],
+     "sellerBaseAmount": null,
+     "seen": true
+    },
+    {
+     "saved": true,
+     "type": "default",
+     "_id": "6b0ff88800000000a000000c",
+     "content": "Mensagem sintetica 52",
+     "roomId": "6b0de05800000000a0000001",
+     "senderId": 10000002,
+     "sentAt": "2026-12-02T10:52:57.415Z",
+     "price": null,
+     "currencyCode": null,
+     "isLocked": false,
+     "files": [],
+     "sellerBaseAmount": null,
+     "seen": true
+    },
+    {
+     "saved": true,
+     "type": "default",
+     "_id": "6b0ff8be00000000a000000d",
+     "content": "Mensagem sintetica 53",
+     "roomId": "6b0de05800000000a0000001",
+     "senderId": 10000002,
+     "sentAt": "2026-12-02T10:53:50.871Z",
+     "price": null,
+     "currencyCode": null,
+     "isLocked": false,
+     "files": [],
+     "sellerBaseAmount": null,
+     "seen": true
+    },
+    {
+     "saved": true,
+     "type": "default",
+     "_id": "6b0ff8e900000000a000000e",
+     "content": "Mensagem sintetica 54",
+     "roomId": "6b0de05800000000a0000001",
+     "senderId": 10000002,
+     "sentAt": "2026-12-02T10:54:33.705Z",
+     "price": null,
+     "currencyCode": null,
+     "isLocked": false,
+     "files": [],
+     "sellerBaseAmount": null,
+     "seen": true
+    },
+    {
+     "saved": true,
+     "type": "default",
+     "_id": "6b0ff92000000000a000000f",
+     "content": "Mensagem sintetica 55",
+     "roomId": "6b0de05800000000a0000001",
+     "senderId": 10000002,
+     "sentAt": "2026-12-02T10:55:29.312Z",
+     "price": null,
+     "currencyCode": null,
+     "isLocked": false,
+     "files": [],
+     "sellerBaseAmount": null,
+     "seen": true
+    }
+   ]
+  ],
+  "GET /chat/messages?roomId=6b0de05800000000a0000001&usersId%5B%5D=10000001&usersId%5B%5D=10000002&minorSentAt=2026-11-30T20%3A45%3A12.601Z": [
+   []
+  ]
+ }
+}

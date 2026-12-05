@@ -7,6 +7,7 @@ import { reportQuery, type ReportQueryParams } from "@/hooks/reportQuery";
 import { mergeTopTippers } from "@/lib/cellReads";
 import { oneOrAcrossCells } from "@/lib/cellStats";
 import { type FanId } from "@/lib/fanId";
+import { type Subtotal } from "@/lib/format";
 
 export interface TopTipperFan {
   username: string | null;
@@ -22,10 +23,13 @@ export interface TopTipperRow {
   total_cents: number;
   tip_count: number;
   last_tip_at: string | null;
+  currency?: string | null;
 }
 
 export interface TopTippersResp {
   rows: TopTipperRow[];
+  subtotals?: Subtotal[];
+  currency?: string | null;
 }
 
 export interface UseTopTippersParams extends ReportQueryParams {

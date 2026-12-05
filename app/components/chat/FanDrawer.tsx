@@ -10,12 +10,12 @@ import { useSwipe } from "@/hooks/useSwipe";
 import { useAccountLabel } from "@/hooks/useAccounts";
 import { OF_USER_STALE_MS, ofUserNameKey, useOFUser } from "@/hooks/useOFUser";
 import { useFanActivity } from "@/hooks/useLastPurchases";
+import { useFanSpendBatch } from "@/hooks/useFanSpend";
 import { useFanPpvHistory } from "@/hooks/useFanPpvHistory";
 import { useFanChatMedia } from "@/hooks/useFanChatMedia";
 import { useAccountPlatform, useCan } from "@/hooks/useCan";
 import { useFanInsights } from "@/hooks/useFanInsights";
-import { fmtCents } from "@/lib/messageFormat";
-import { fmtPrice } from "@/lib/format";
+import { currencySign, fmtPrice, minorDigits, money } from "@/lib/format";
 import { relay, SALARY_FREQUENCIES, type OFChatItem } from "@/lib/relay";
 import { proxyImage } from "@/lib/mediaUrl";
 import { type FanId } from "@/lib/fanId";
@@ -32,8 +32,12 @@ import { type PickedTemplate } from "./TemplatePicker";
 import {
   botPatch, effectiveFields, fanDrawerFormReducer, INITIAL_FORM, nickPatch, notesPatch, ofNickToPush, tagsPatch,
 } from "./fanDrawerForm";
-import { fmtSummDollars, pageFigure, unsoldOf, type LightboxMedia } from "./fanDrawerSales";
-import { MediaLightbox, PpvSalesSection, PurchasesOverTime, SalesTable, UnsoldPpvsSection } from "./FanDrawerSalesView";
+import {
+  fmtSummDollars, highestSpendOf, lastSpendOf, PPV_WINDOW, ppvStats, ppvTimeline, spendDetail, timelineWantsMore,
+  tipAvgCents, totalSpendText, unsoldOf, type LightboxMedia,
+} from "./fanDrawerSales";
+import { MediaLightbox, PpvSalesSection, UnsoldPpvsSection } from "./FanDrawerSalesView";
+import { PpvTimelineChart } from "./PpvTimelineChart";
 import {
   autoRenewal, Badge, BLOCK_TITLE, BlurEdit, InfoIcon, INLINE_EDIT, INSIGHTS_TABS, InsightsBlock, InsightsRow, LANGUAGE_OPTIONS,
   languageHint, LocalTime,
@@ -63,9 +67,13 @@ export function FanDrawer({
   const ofUserQ = useOFUser(accountId, fanId);
   const lastPurchaseAccountIds = useMemo(() => [accountId], [accountId]);
   const activity = useFanActivity(lastPurchaseAccountIds);
-  const lastPurchase = activity.lastPurchase.get(`${accountId}:${fanId}`) ?? null;
+  const activityLastPurchase = activity.lastPurchase.get(`${accountId}:${fanId}`);
+  const needLedger = activity.loaded && activityLastPurchase === undefined;
+  const spendRows = useMemo(() => (needLedger ? [{ ...chat, __accountId: accountId }] : []), [needLedger, chat, accountId]);
+  const ledgerSpend = useFanSpendBatch(spendRows, { staleTime: 60_000, persist: false }).spend;
+  const lastPurchase = activityLastPurchase ?? ledgerSpend.get(`${accountId}:${fanId}`)?.last_purchase_at ?? null;
   const recentSpend = activity.recentSpend.get(`${accountId}:${fanId}`) ?? 0;
-  const [salesLimit, setSalesLimit] = useState(12);
+  const [salesLimit, setSalesLimit] = useState(PPV_WINDOW);
   const ppvHistoryQ = useFanPpvHistory(accountId, fanId, salesLimit);
   const insights = useFanInsights(accountId, fanId, open).data;
   const chatMediaQ = useFanChatMedia(accountId, fanId, {
@@ -73,24 +81,32 @@ export function FanDrawer({
     limit: 20,
     enabled: open && (ppvHistoryQ.data?.items.length ?? 0) > 0,
   });
-  const chatMediaFlat = useMemo(
-    () => chatMediaQ.data?.pages.flatMap((p) => p.list) ?? [],
-    [chatMediaQ.data],
-  );
+  const purchasedPages = chatMediaQ.isPlaceholderData ? undefined : chatMediaQ.data?.pages;
 
   // from_user=<accountId>: creator-sent items only
-  const unsoldChatMediaQ = useFanChatMedia(accountId, fanId, {
+  const allMediaQ = useFanChatMedia(accountId, fanId, {
     purchased: false,
     limit: 20,
     enabled: open,
   });
-  const unsoldPages = unsoldChatMediaQ.isPlaceholderData ? undefined : unsoldChatMediaQ.data?.pages;
-  const { items: unsoldPpvs, wantMore: unsoldWantMore } = useMemo(() => unsoldOf(unsoldPages), [unsoldPages]);
-  const { hasNextPage: unsoldHasMore, isFetching: unsoldFetching, fetchNextPage: unsoldNextPage } = unsoldChatMediaQ;
+  const allPages = allMediaQ.isPlaceholderData ? undefined : allMediaQ.data?.pages;
+  const { items: unsoldPpvs, wantMore: unsoldWantMore } = useMemo(() => unsoldOf(allPages), [allPages]);
+  const timelineWantMore = useMemo(() => timelineWantsMore(allPages), [allPages]);
+  const { hasNextPage: allHasMore, isFetching: allFetching, fetchNextPage: allNextPage } = allMediaQ;
   useEffect(() => {
-    if (!open || !unsoldWantMore || !unsoldHasMore || unsoldFetching) return;
-    void unsoldNextPage();
-  }, [open, unsoldWantMore, unsoldHasMore, unsoldFetching, unsoldNextPage]);
+    if (!open || !(unsoldWantMore || timelineWantMore) || !allHasMore || allFetching) return;
+    void allNextPage();
+  }, [open, unsoldWantMore, timelineWantMore, allHasMore, allFetching, allNextPage]);
+
+  const ledgerItems = ppvHistoryQ.data?.items;
+  const digits = minorDigits(ppvHistoryQ.data?.currency ?? "USD");
+  const points = useMemo(
+    () => ppvTimeline(
+      allPages?.flatMap((p) => p.list) ?? [], purchasedPages?.flatMap((p) => p.list) ?? [], ledgerItems ?? [], digits,
+    ),
+    [allPages, purchasedPages, ledgerItems, digits],
+  );
+  const stats = useMemo(() => ppvStats(points), [points]);
 
   const qc = useQueryClient();
   const refreshChatMedia = () => {
@@ -120,13 +136,14 @@ export function FanDrawer({
   const uid = useId();
   // of-user is cached 5 min and not refetched on open: re-read OF when an edit starts, else a stale prefill gets typed over and a save reverts the other change
   const ofRefetch = ofUserQ.refetch;
+  const canReadProfile = useCan(accountId, "fan_profile");
   const editRefreshAtRef = useRef(0);
   useEffect(() => { editRefreshAtRef.current = 0; }, [open, accountId, fanId]);
   const refreshBeforeEdit = useCallback(() => {
-    if (Date.now() - editRefreshAtRef.current < OF_USER_STALE_MS) return;
+    if (!canReadProfile || Date.now() - editRefreshAtRef.current < OF_USER_STALE_MS) return;
     editRefreshAtRef.current = Date.now();
     void ofRefetch();
-  }, [ofRefetch]);
+  }, [ofRefetch, canReadProfile]);
 
   const showInsights = () => setTab("insights");
   const notesShown = blocks.shown.includes("notes");
@@ -190,6 +207,41 @@ export function FanDrawer({
     recentSpend,
     storedSpendCents(fan),
   );
+  const currency = ppvHistoryQ.data?.currency ?? "USD";
+  const summ = ppvHistoryQ.data?.summary;
+  const spendText = totalSpendText(spendCents, ppvHistoryQ.data);
+  const lastSpend = lastSpendOf(lastPurchase, summ?.last, points);
+  const highestSpend = highestSpendOf(summ?.highest, points);
+  const tipAvg = tipAvgCents(summ);
+  const mediaFailed = allMediaQ.isError && !allPages;
+  const mediaStats = canMedia && !mediaFailed;
+  const statsSettled = !mediaStats || (!!allPages && !(timelineWantMore && allHasMore));
+  const recent = insights?.ppv_recent;
+  const buyRate = mediaStats
+    ? (statsSettled && stats.pct != null ? { bought: stats.bought, all: stats.all, pct: stats.pct } : null)
+    : (recent?.buy_rate_pct != null ? { bought: recent.bought, all: recent.count, pct: recent.buy_rate_pct } : null);
+  const priceRange = mediaStats
+    ? (statsSettled ? { max: stats.maxCents, min: stats.minCents, currency } : null)
+    : { max: recent?.highest_cents ?? null, min: recent?.lowest_cents ?? null, currency: recent?.currency ?? currency };
+  const chartLoading = (canMedia && allMediaQ.isLoading) || ppvHistoryQ.isLoading;
+  const olderPage = () => {
+    if (allMediaQ.hasNextPage && !allMediaQ.isFetchingNextPage) void allMediaQ.fetchNextPage();
+  };
+  const chart = (compact: boolean) => (
+    <PpvTimelineChart
+      points={points}
+      stats={stats}
+      currency={currency}
+      accountId={accountId}
+      compact={compact}
+      loading={chartLoading}
+      failed={mediaFailed}
+      onRetry={() => void allMediaQ.refetch()}
+      hasOlder={!!allMediaQ.hasNextPage}
+      onOlder={olderPage}
+      onOpenMedia={setLightbox}
+    />
+  );
 
   const card = (id: InsightsBlockId): BlockCard => {
     const i = blocks.shown.indexOf(id);
@@ -215,7 +267,7 @@ export function FanDrawer({
           <>
             <hr className={RULE} />
             <div className={cn(MP.insights.metric, MP.ours.FanDrawer.sparkRow, "flex items-start justify-between")}>
-              <span className={cn(MP.insights.metricKey, "text-fg-dim")}>Purchases over time</span>
+              <span className={cn(MP.insights.metricKey, "text-fg-dim")}>PPV timeline</span>
               <button
                 type="button"
                 title="Open the full sales history"
@@ -225,7 +277,7 @@ export function FanDrawer({
                 Full history ↗
               </button>
             </div>
-            <PurchasesOverTime items={ppvHistoryQ.data?.items ?? []} loading={ppvHistoryQ.isLoading} />
+            {chart(true)}
           </>
         }
         lead={
@@ -233,11 +285,16 @@ export function FanDrawer({
             <dl className={cn(MP.insights.spendTop, "grid grid-cols-2")}>
               <div>
                 <dt className={cn(MP.insights.spendLabel, "text-fg-dim")}>Total spend</dt>
-                <dd className={MP.insights.spendBig}>{spendCents ? fmtCents(spendCents) : "$0"}</dd>
+                <dd className={MP.insights.spendBig}>{spendText}</dd>
               </div>
-              <div className={cn(MP.insights.spendSplit, "border-border")}>
+              <div className={cn(MP.insights.spendSplit, "border-border min-w-0")}>
                 <dt className={cn(MP.insights.spendLabel, "text-fg-dim")}>Last spend</dt>
-                <dd className={MP.insights.spendSub}>{fmtRelTime(lastPurchase)}</dd>
+                <dd>
+                  <span className={cn(MP.insights.spendSub, "block")}>{fmtRelTime(lastSpend?.at)}</span>
+                  {spendDetail(lastSpend, currency, "amount") && (
+                    <span className={cn(MP.insights.metricAvg, "block text-fg-dim truncate")}>{spendDetail(lastSpend, currency, "amount")}</span>
+                  )}
+                </dd>
               </div>
             </dl>
             <hr className={RULE} />
@@ -248,9 +305,9 @@ export function FanDrawer({
           term="PPV"
           value={
             <>
-              <span className={MP.insights.metricValue}>{fmtSummDollars(sub?.messagesSumm, ppvHistoryQ.data?.summary.messages_cents)}</span> Total
+              <span className={MP.insights.metricValue}>{fmtSummDollars(sub?.messagesSumm, summ?.messages_cents, currency)}</span> Total
               <br />
-              <span className={cn(MP.insights.metricAvg, "text-fg-dim")}>{pageFigure(ppvHistoryQ, salesLimit, "avg_cents")} Avg</span>
+              <span className={cn(MP.insights.metricAvg, "text-fg-dim")}>{summ?.count ? money(summ.avg_cents, currency) : "—"} Avg</span>
             </>
           }
         />
@@ -258,13 +315,24 @@ export function FanDrawer({
           term="Tip"
           value={
             <>
-              <span className={MP.insights.metricValue}>{fmtSummDollars(sub?.tipsSumm, ppvHistoryQ.data?.summary.tips_cents)}</span> Total
+              <span className={MP.insights.metricValue}>{fmtSummDollars(sub?.tipsSumm, summ?.tips_cents, currency)}</span> Total
               <br />
-              <span className={cn(MP.insights.metricAvg, "text-fg-dim")}>— Avg</span>
+              <span className={cn(MP.insights.metricAvg, "text-fg-dim")}>{tipAvg != null ? money(tipAvg, currency) : "—"} Avg</span>
             </>
           }
         />
-        <InsightsRow term="Highest spend" value={pageFigure(ppvHistoryQ, salesLimit, "max_cents")} />
+        <InsightsRow
+          term="Highest spend"
+          value={
+            highestSpend?.cents != null ? (
+              <>
+                <span className={MP.insights.metricValue}>{money(highestSpend.cents, currency)}</span>
+                <br />
+                <span className={cn(MP.insights.metricAvg, "text-fg-dim")}>{spendDetail(highestSpend, currency, "date")}</span>
+              </>
+            ) : "—"
+          }
+        />
       </InsightsBlock>
     ),
     org: (
@@ -455,7 +523,7 @@ export function FanDrawer({
               key={fan.salary ?? ""}
               id={`${uid}-salary`}
               saved={fan.salary ?? null}
-              placeholder="$4k / month"
+              placeholder={`${currencySign(currency)}4k / month`}
               onSave={(salary) => update.mutate({ salary })}
             />
           }
@@ -537,7 +605,7 @@ export function FanDrawer({
                 dispatch({ type: "ofWriteFailed", field: "notes" });
               });
             }}
-            placeholder="loves bondage, German, paid $500 last week…"
+            placeholder={`loves bondage, German, paid ${currencySign(currency)}500 last week…`}
             className={cn(MP.insights.note, "block w-full bg-bg border-border focus:outline-none focus:border-accent resize-y")}
           />
         }
@@ -597,10 +665,11 @@ export function FanDrawer({
         trail={
           <UnsoldPpvsSection
             items={unsoldPpvs}
-            loading={unsoldChatMediaQ.isLoading || unsoldChatMediaQ.isPlaceholderData}
-            failed={unsoldChatMediaQ.isError && !unsoldPages}
-            onRetry={() => void unsoldChatMediaQ.refetch()}
+            loading={allMediaQ.isLoading || allMediaQ.isPlaceholderData}
+            failed={allMediaQ.isError && !allPages}
+            onRetry={() => void allMediaQ.refetch()}
             accountId={accountId}
+            currency={currency}
             onComposeWith={onComposeWith}
           />
         }
@@ -637,50 +706,43 @@ export function FanDrawer({
 
           {fan && tab === "sales" && (
             <>
-              <InsightsBlock
-                title="Purchases over time"
-                trail={<PurchasesOverTime items={ppvHistoryQ.data?.items ?? []} loading={ppvHistoryQ.isLoading} />}
-              />
+              <InsightsBlock title="PPV timeline" trail={chart(false)} />
               <InsightsBlock
                 title="Sales"
                 plainTitle
-                trail={<>
-                  <SalesTable items={ppvHistoryQ.data?.items ?? []} />
-                  {canMedia && <PpvSalesSection
-                    items={ppvHistoryQ.data?.items ?? []}
-                    loading={ppvHistoryQ.isLoading}
-                    chatMedia={chatMediaFlat}
-                    chatMediaLoading={chatMediaQ.isLoading}
-                    chatMediaFetching={chatMediaQ.isFetching}
-                    chatMediaUpdatedAt={chatMediaQ.dataUpdatedAt}
+                trail={
+                  <PpvSalesSection
+                    points={points}
+                    loading={chartLoading}
+                    failed={mediaFailed}
+                    onRetry={() => void allMediaQ.refetch()}
+                    currency={currency}
                     accountId={accountId}
-                    salesLimit={salesLimit}
+                    fetching={allMediaQ.isFetching || chatMediaQ.isFetching}
+                    updatedAt={allMediaQ.dataUpdatedAt}
+                    canLoadMore={!!allMediaQ.hasNextPage || ((ledgerItems?.length ?? 0) >= salesLimit && salesLimit < 200)}
+                    loadingMore={allMediaQ.isFetchingNextPage || ppvHistoryQ.isFetching}
                     onLoadMore={() => {
-                      setSalesLimit((n) => Math.min(n + 20, 200));
-                      if (chatMediaQ.hasNextPage && !chatMediaQ.isFetchingNextPage) {
-                        void chatMediaQ.fetchNextPage();
-                      }
+                      if ((ledgerItems?.length ?? 0) >= salesLimit) setSalesLimit((n) => Math.min(n + PPV_WINDOW, 200));
+                      olderPage();
                     }}
-                    onRefresh={refreshChatMedia}
+                    onRefresh={canMedia ? refreshChatMedia : undefined}
                     onOpenMedia={setLightbox}
-                    serverFetching={
-                      ppvHistoryQ.isFetching || chatMediaQ.isFetchingNextPage
-                    }
-                  />}
-                </>}
+                  />
+                }
               >
                 <InsightsRow
-                  term="Buy rate"
+                  term={<>Buy rate<InfoIcon title="% of recent PPV messages purchased" /></>}
                   value={
-                    insights?.ppv_recent?.buy_rate_pct != null ? (
-                      <span title={`${insights.ppv_recent.bought} of the last ${insights.ppv_recent.count} PPVs bought`}>
-                        {insights.ppv_recent.buy_rate_pct}%
+                    buyRate ? (
+                      <span title={`${buyRate.bought} of the last ${buyRate.all} PPVs bought`}>
+                        {buyRate.bought}/{buyRate.all} ({buyRate.pct}%)
                       </span>
                     ) : "—"
                   }
                 />
-                <InsightsRow term="Highest price" value={insights?.ppv_recent?.highest_cents != null ? fmtPrice(insights.ppv_recent.highest_cents) : "—"} />
-                <InsightsRow term="Lowest price" value={insights?.ppv_recent?.lowest_cents != null ? fmtPrice(insights.ppv_recent.lowest_cents) : "—"} />
+                <InsightsRow term="Highest price" value={priceRange?.max != null ? money(priceRange.max, priceRange.currency) : "—"} />
+                <InsightsRow term="Lowest price" value={priceRange?.min != null ? money(priceRange.min, priceRange.currency) : "—"} />
               </InsightsBlock>
             </>
           )}

@@ -88,7 +88,8 @@ def case_each_clock_event_is_a_record_with_the_sales_credited_inside_it():
     row = next(r for r in _records() if r["clock_event_id"] == EV1)
     assert row == {"clock_event_id": EV1, "employee_id": E1, "account_id": C, "shift_id": None,
                    "in_utc": f"{DAY}T09:00:00Z", "out_utc": f"{DAY}T11:00:00Z", "close_reason": "manual",
-                   "minutes": 120, "edited": False, "sales_cents": 1200, "sales": 2}, row
+                   "minutes": 120, "edited": False, "sales_cents": 1200,
+                   "subtotals": [{"currency": "USD", "cents": 1200}], "sales": 2}, row
 
 
 def case_employee_id_and_the_range_narrow_the_records():

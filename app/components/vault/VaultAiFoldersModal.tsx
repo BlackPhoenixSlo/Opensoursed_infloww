@@ -29,6 +29,8 @@ import {
   keepLabel,
   topicsUsable,
 } from "@/components/vault/vaultAiFoldersForm";
+import { useAccountPlatform } from "@/hooks/useCan";
+import { copyPlatformName, aOrAn } from "@/lib/platform";
 
 const TIER_STYLE: Record<string, string> = {
   sfw: "border-muted/50 bg-muted/10 text-fg-dim",
@@ -133,6 +135,17 @@ function FolderCard({
   );
 }
 
+export const aiFoldersCopy = (p: string) => ({
+  realFolders: `Creates real folders on this ${p} account. Nothing is sent.`,
+  mirrorTitle: `Also create these as real folders on ${p}, so they show in the ${p === "OnlyFans" ? "OF" : p} app and the chat picker`,
+  mirrorLabel: `Also create on ${p}`,
+  retireOnOf: (n: number) => `${n} of them ${n === 1 ? "is" : "are"} linked to ${aOrAn(p)} list. The list stays on ${p}; it is just no longer linked here.`,
+  mirrored: (n: number) => `${n} mirrored to ${p} as real vault folders (adds only: nothing is removed from ${aOrAn(p)} list).`,
+  stale: (n: number) => `${n} ${n === 1 ? "item stays" : "items stay"} in ${aOrAn(p)} list this build no longer puts ${n === 1 ? "it" : "them"} in — remove on ${p} if needed.`,
+  failed: (n: number) => `${n} could not be created on ${p} — the folder still exists here, press Rebuild to retry.`,
+  internalOnly: `Internal folders only — nothing was written to ${p}.`,
+});
+
 export default function VaultAiFoldersModal({
   accountId,
   onClose,
@@ -140,6 +153,8 @@ export default function VaultAiFoldersModal({
   accountId: string;
   onClose: () => void;
 }) {
+  const platform = copyPlatformName(useAccountPlatform(accountId));
+  const copy = aiFoldersCopy(platform);
   const qc = useQueryClient();
   const [form, dispatch] = useReducer(aiFoldersFormReducer, INITIAL_FORM);
   const { keep, solo, mirrorToOf, topics, split } = form;
@@ -234,7 +249,7 @@ export default function VaultAiFoldersModal({
             {result
               ? "Re-running refreshes these folders rather than making duplicates."
               : mirrorToOf
-                ? "Creates real folders on this OnlyFans account. Nothing is sent."
+                ? copy.realFolders
                 : "Nothing has been created yet. Your own folders are never touched."}
           </span>
           <IfButton onClick={onClose}>{result ? "Done" : "Cancel"}</IfButton>
@@ -243,7 +258,7 @@ export default function VaultAiFoldersModal({
             onClick={onCreate}
             disabled={!submittable}
           >
-            {confirmLabel({ busy, built: !!result, folders: s?.folders ?? 0, changes })}
+            {confirmLabel({ busy, built: !!result, folders: s?.folders ?? 0, changes, platform })}
           </IfButton>
         </>
       }
@@ -352,7 +367,7 @@ export default function VaultAiFoldersModal({
             ))}
           </IfNativeSelect>
         </div>
-        <span className="flex h-8 items-center" title="Also create these as real folders on OnlyFans, so they show in the OF app and the chat picker">
+        <span className="flex h-8 items-center" title={copy.mirrorTitle}>
           <IfSwitch
             checked={mirrorToOf}
             onChange={(on) => {
@@ -360,7 +375,7 @@ export default function VaultAiFoldersModal({
               optionChanged();
             }}
             disabled={busy}
-            label="Also create on OnlyFans"
+            label={copy.mirrorLabel}
           />
         </span>
         <span className="flex h-8 items-center" title="Also cut each lane down to the items nobody else is in — AI-tease 10-solo is AI-tease 10 with every partner clip and photo taken out. The lanes themselves are unchanged.">
@@ -401,8 +416,7 @@ export default function VaultAiFoldersModal({
           )}
           {changes.retire_on_of > 0 && (
             <p className="mt-0.5 text-[12px] text-warn">
-              {changes.retire_on_of} of them {changes.retire_on_of === 1 ? "is" : "are"} linked to an OnlyFans list. The list stays on
-              OnlyFans; it is just no longer linked here.
+              {copy.retireOnOf(changes.retire_on_of)}
             </p>
           )}
         </div>
@@ -427,20 +441,17 @@ export default function VaultAiFoldersModal({
           {result.folders === 1 ? "folder" : "folders"} with {result.items} placements.
           {result.of_mirrored != null && (
             <span className="block text-ok/80">
-              {result.of_mirrored} mirrored to OnlyFans as real vault folders (adds only: nothing is removed from
-              an OnlyFans list).
+              {copy.mirrored(result.of_mirrored)}
             </span>
           )}
           {!!result.of_stale && (
             <span className="block text-warn">
-              {result.of_stale} {result.of_stale === 1 ? "item stays" : "items stay"} in an OnlyFans list this
-              build no longer puts {result.of_stale === 1 ? "it" : "them"} in — remove on OnlyFans if needed.
+              {copy.stale(result.of_stale)}
             </span>
           )}
           {!!result.of_failed && (
             <span className="block text-warn">
-              {result.of_failed} could not be created on OnlyFans — the folder still
-              exists here, press Rebuild to retry.
+              {copy.failed(result.of_failed)}
             </span>
           )}
           {!!result.skipped_retire?.length && (
@@ -458,7 +469,7 @@ export default function VaultAiFoldersModal({
           )}
           {result.of_mirrored == null && (
             <span className="block text-ok/80">
-              Internal folders only — nothing was written to OnlyFans.
+              {copy.internalOnly}
             </span>
           )}
         </Notice>

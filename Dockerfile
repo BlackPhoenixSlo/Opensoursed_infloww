@@ -73,6 +73,8 @@ COPY service/ service/
 # sessions/session.json (a live auth token) — see .dockerignore.
 COPY fansly/fansly_client.py fansly/fansly_shim.py fansly/fansly_signer.py \
      fansly/fansly_vault.py fansly/fansly_ws.py fansly/
+COPY privacy/privacy_client.py privacy/privacy_shim.py privacy/privacy_ws.py \
+     privacy/fixture_guard.py privacy/secret_mask.py privacy/
 
 # Persistent state lives outside the image so a rebuild never wipes your
 # auth or your event history. Volume targets:

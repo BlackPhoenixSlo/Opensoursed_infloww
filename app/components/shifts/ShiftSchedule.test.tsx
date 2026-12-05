@@ -13,6 +13,9 @@ const downloadCsv = vi.fn();
 vi.mock("@/lib/csv", () => ({ downloadCsv: (...args: unknown[]) => downloadCsv(...args) }));
 
 import ShiftSchedule from "@/components/shifts/ShiftSchedule";
+import { historyCells } from "@/components/shifts/ShiftHistory";
+import { recordCells } from "@/components/shifts/ShiftRecords";
+import type { ShiftRecord } from "@/lib/shifts";
 import SalesSettingsTab from "@/components/settings/SalesSettingsTab";
 
 const NOW = "2026-10-14T16:00:00.000Z";
@@ -843,6 +846,21 @@ describe("ShiftSchedule", () => {
     }));
     fireEvent.click(within(history).getByRole("radio", { name: "By employee" }));
     await waitFor(() => expect(lastTimesheetQuery()?.group).toBe("employee"));
+  });
+
+  it("Shift history: a non-USD Creator's earnings sit beside the USD figure, never added in", () => {
+    const row = { ...BY_EMPLOYEE.rows[1], employee_id: 42, group_name: null,
+      subtotals: [{ currency: "USD", cents: 250 }, { currency: "CLP", cents: 1234 }] };
+    expect(historyCells(row).at(-1)!.toString().replace(/\u00a0/g, " ")).toBe("$3 · CLP 1,234");
+    expect(historyCells({ ...row, subtotals: undefined }).at(-1)).toBe("$3");
+  });
+
+  it("Shift records: a clock event's non-USD sales sit beside the USD figure, never added in", () => {
+    const names = { employee: () => "Bo", creator: () => "Ann" };
+    const rec: ShiftRecord = { ...RECORDS.records[0], close_reason: "manual", sales_cents: 1000,
+      subtotals: [{ currency: "USD", cents: 1000 }, { currency: "EUR", cents: 2000 }] };
+    expect(recordCells(rec, "UTC", names).at(-1)).toBe("$10 · €20.00");
+    expect(recordCells({ ...rec, subtotals: undefined }, "UTC", names).at(-1)).toBe("$10");
   });
 
   it("Shift history: Recorded earnings with its not-payroll tooltip, hours, counts and who is clocked in now", async () => {

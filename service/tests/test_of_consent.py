@@ -107,17 +107,16 @@ def case_no_account_stays_off():
 
 
 def case_a_failed_read_is_off():
-    import media_cotag
-    real = media_cotag._sync_engine
+    real = of_consent.read_only_sync_engine
 
     def boom():
         raise RuntimeError("db gone")
-    media_cotag._sync_engine = boom
+    of_consent.read_only_sync_engine = boom
     try:
         for kind, body in _media_sends(_client(ON)):
             assert "isConsentAccepted" not in body, (kind, body)
     finally:
-        media_cotag._sync_engine = real
+        of_consent.read_only_sync_engine = real
     assert of_consent.auto_accept(ON) is True
 
 

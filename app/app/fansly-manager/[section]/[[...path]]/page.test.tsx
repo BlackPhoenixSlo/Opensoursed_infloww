@@ -1,5 +1,9 @@
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { cleanup, screen } from "@testing-library/react";
 import type { ReactElement } from "react";
+
+import { renderWithProviders } from "@/test-utils";
+import { NO_FLAGS } from "@/lib/featureFlags";
 
 vi.mock("@/lib/plugins.generated.register", () => ({ PLUGINS: [] }));
 vi.mock("next/navigation", () => ({
@@ -11,7 +15,8 @@ vi.mock("next/navigation", () => ({
   },
 }));
 vi.mock("@/components/fansly-manager/FanslyManagerPage", () => ({ FanslyManagerPage: () => null }));
-vi.mock("@/components/fansly-manager/FanslyMirrorFrame", () => ({ FanslyMirrorFrame: () => null }));
+vi.mock("@/components/fansly-manager/FanslyMirrorFrame", () => ({ FanslyMirrorFrame: ({ title }: { title: string }) => <iframe title={title} /> }));
+vi.mock("@/components/shell/useFlags", () => ({ useFlags: () => NO_FLAGS }));
 vi.mock("@/lib/fansly-mirror-route", async (importOriginal) => {
   const real = await importOriginal<typeof import("@/lib/fansly-mirror-route")>();
   const table = {
@@ -22,6 +27,7 @@ vi.mock("@/lib/fansly-mirror-route", async (importOriginal) => {
 });
 
 import { FanslyManagerPage } from "@/components/fansly-manager/FanslyManagerPage";
+import { FanslyMirrorChrome } from "@/components/fansly-manager/FanslyMirrorChrome";
 import { FanslyMirrorFrame } from "@/components/fansly-manager/FanslyMirrorFrame";
 import Page, { generateMetadata } from "./page";
 
@@ -30,6 +36,8 @@ const props = (section: string, path?: string[], creator?: string) => ({
   searchParams: Promise.resolve(creator ? { creator } : {}),
 });
 const open = (section: string, path?: string[], creator?: string) => Page(props(section, path, creator));
+
+afterEach(cleanup);
 
 describe("/fansly-manager/[section]/[[...path]]", () => {
   it.each([
@@ -43,12 +51,20 @@ describe("/fansly-manager/[section]/[[...path]]", () => {
     expect(el.props.link).toEqual({ href: `/fansly-manager/${section}`, label, flag: "fansly_manager" });
   });
 
-  it("a mirror path renders the frame on its page, titled '<nav label>: <page title>'", async () => {
-    const el = (await open("lists", ["list"], "B")) as ReactElement<{ src: string; title: string }>;
-    expect(el.type).toBe(FanslyMirrorFrame);
-    expect(el.props).toEqual({ src: "/fansly-mirror/pages/lists/list.html", title: "Lists: List" });
-    expect((await open("home")) as ReactElement).toMatchObject({ props: { src: "/fansly-mirror/pages/home/index.html" } });
+  it("a mirror path renders the frame under its nav label's chrome, titled '<nav label>: <page title>'", async () => {
+    const el = (await open("lists", ["list"], "B")) as ReactElement<{ label: string; children: ReactElement<{ src: string; title: string }> }>;
+    expect(el.type).toBe(FanslyMirrorChrome);
+    expect(el.props.label).toBe("Lists");
+    expect(el.props.children.type).toBe(FanslyMirrorFrame);
+    expect(el.props.children.props).toEqual({ src: "/fansly-mirror/pages/lists/list.html", title: "Lists: List" });
+    expect((await open("home")) as ReactElement).toMatchObject({ props: { label: "Homepage", children: { props: { src: "/fansly-mirror/pages/home/index.html" } } } });
     expect(await generateMetadata(props("home"))).toEqual({ title: "Homepage: Home" });
+  });
+
+  it("with the flag off it is not available and has no frame", async () => {
+    const { container } = renderWithProviders((await open("home")) as ReactElement);
+    expect(screen.getByText("Homepage is not available.")).toBeInTheDocument();
+    expect(container.querySelector("iframe")).toBeNull();
   });
 
   it("the mirror's earnings link redirects to Built Earning Statistics, keeping ?creator=", async () => {

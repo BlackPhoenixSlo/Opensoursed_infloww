@@ -1,3 +1,4 @@
+import { aOrAn } from "@/lib/platform";
 import type { FanId } from "@/lib/fanId";
 
 // Mirrors vault_tags.FOLDER_MAX_ITEMS.
@@ -130,10 +131,12 @@ export function savedText(f: SavedTagFolder): string {
   return `Saved locally · ${f.name} · ${items(f.items)}`;
 }
 
-export function publishQuestion(f: SavedTagFolder): string {
-  return `Publish "${f.name}" to OnlyFans? This creates an OnlyFans vault folder and adds all ${items(f.items)} to it. Removing items later does not remove them on OnlyFans.`;
+export const publishTitle = (platform: string) => `Publish to ${platform}?`;
+
+export function publishQuestion(f: SavedTagFolder, platform: string): string {
+  return `Publish "${f.name}" to ${platform}? This creates ${aOrAn(platform)} vault folder and adds all ${items(f.items)} to it. Removing items later does not remove them on ${platform}.`;
 }
 
-export function publishedText(r: { pushed: number }): string {
-  return `Published to OnlyFans · ${items(r.pushed)}`;
+export function publishedText(r: { pushed: number }, platform: string): string {
+  return `Published to ${platform} · ${items(r.pushed)}`;
 }

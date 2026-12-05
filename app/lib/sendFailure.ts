@@ -4,6 +4,7 @@ export interface SendFailure {
   uncertain?: true;
   paused?: true;
   updating?: true;
+  consent?: true;
 }
 
 export const UNCERTAIN_REASON = "May have sent — check the chat before sending again";
@@ -14,12 +15,15 @@ export const PAUSED: SendFailure = { reason: PAUSED_REASON, paused: true };
 // A refused item is not a duration ceiling near 5:00: videos over 300s were delivered (measured); OF's vault API exposes no cause.
 export function parseSendFailure(body: unknown): SendFailure {
   const detail = (body as {
-    detail?: { message?: unknown; owned_media?: unknown; upstream_body?: unknown; upstream_status?: unknown; op_state?: unknown; error?: unknown };
+    detail?: { message?: unknown; owned_media?: unknown; upstream_body?: unknown; upstream_status?: unknown; op_state?: unknown; error?: unknown; consent_retryable?: unknown };
   })?.detail;
   if (detail?.op_state === "uncertain" || detail?.error === "op_uncertain" || detail?.error === "op_pending") {
     return { ...UNCERTAIN };
   }
   if (detail?.error === "writes_paused") return { ...PAUSED };
+  if (detail?.error === "consent_required" && detail.consent_retryable === true) {
+    return { consent: true, reason: typeof detail.message === "string" ? detail.message : undefined };
+  }
   // `_proxy` truncates upstream_body at 2000 chars, so a very long OF error parses to nothing.
   const own = detail?.message;
   if (typeof own === "string" && own) {

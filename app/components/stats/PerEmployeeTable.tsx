@@ -5,7 +5,8 @@ import { Fragment, useMemo, useState } from "react";
 
 import { Card } from "@/components/ui/primitives";
 import { cn } from "@/lib/utils";
-import { fmtCentsBlankZero } from "@/lib/format";
+import { fmtCentsBlankZero, mergeSubtotals, otherSubtotals } from "@/lib/format";
+import { OtherCurrencies } from "@/components/ui/OtherCurrencies";
 import { usePerEmployee, type PerEmployeeRow, type PerEmployeeAccountRow } from "@/hooks/useStats";
 
 type SortKey = "display_name" | "messages_sent" | "ppv_conversions" | "revenue_cents";
@@ -48,7 +49,7 @@ export default function PerEmployeeTable({ from, to, chatterOnly = false }: Prop
   }, [q.data, sortKey, sortDir]);
 
   const visible = useMemo<PerEmployeeRow[]>(
-    () => (hideZeroRev ? sorted.filter((r) => r.revenue_cents > 0) : sorted),
+    () => (hideZeroRev ? sorted.filter((r) => r.revenue_cents > 0 || otherSubtotals(r.subtotals)) : sorted),
     [sorted, hideZeroRev],
   );
   const hiddenCount = sorted.length - visible.length;
@@ -210,6 +211,7 @@ export default function PerEmployeeTable({ from, to, chatterOnly = false }: Prop
                       </td>
                       <td className="px-2 md:px-4 py-2.5 text-right tabular-nums font-medium">
                         {fmtCentsBlankZero(r.revenue_cents)}
+                        <OtherCurrencies subs={r.subtotals} />
                       </td>
                     </tr>
                     {isOpen && sub.map((s, i) => (
@@ -239,6 +241,7 @@ export default function PerEmployeeTable({ from, to, chatterOnly = false }: Prop
                   </td>
                   <td className="px-2 md:px-4 py-2.5 text-right tabular-nums font-semibold">
                     {fmtCentsBlankZero(visible.reduce((s, r) => s + r.revenue_cents, 0))}
+                    <OtherCurrencies subs={mergeSubtotals(visible.map((r) => r.subtotals))} />
                   </td>
                 </tr>
               </tfoot>
@@ -303,6 +306,7 @@ function SubRow({ sub, orphanParent }: { sub: PerEmployeeAccountRow; orphanParen
       </td>
       <td className="px-2 md:px-4 py-1.5 text-right tabular-nums text-xs text-fg-dim">
         {fmtCentsBlankZero(sub.revenue_cents)}
+        <OtherCurrencies subs={sub.subtotals} />
       </td>
     </tr>
   );

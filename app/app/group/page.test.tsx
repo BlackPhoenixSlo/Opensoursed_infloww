@@ -19,6 +19,7 @@ vi.mock("@/components/group/GroupPane", () => ({
 }));
 vi.mock("@/hooks/useIsDesktop", () => ({ useIsDesktop: () => renders.desktop }));
 
+import { copyPlatformName, type Platform } from "@/lib/platform";
 import GroupChatPage from "./page";
 
 const ACCOUNT = "100000001";
@@ -235,5 +236,15 @@ describe("/group", () => {
     expect(JSON.parse(sessionStorage.getItem("chatterly:group-slots") ?? "[]")).toEqual([
       { accountId: ACCOUNT, fanId: FAN }, { accountId: ACCOUNT, fanId: snow },
     ]);
+  });
+});
+
+describe("GroupPane load error names the Creator's platform", () => {
+  it.each<[Platform, string]>([
+    ["onlyfans", "This conversation no longer exists on OnlyFans."],
+    ["privacy", "This conversation no longer exists on privacy.com.br."],
+  ])("%s", async (p, want) => {
+    const { goneText } = await vi.importActual<typeof import("@/components/group/GroupPane")>("@/components/group/GroupPane");
+    expect(goneText(copyPlatformName(p))).toBe(want);
   });
 });

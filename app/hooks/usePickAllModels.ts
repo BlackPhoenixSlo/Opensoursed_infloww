@@ -6,6 +6,7 @@ import { useQueryClient } from "@tanstack/react-query";
 
 import { useScope } from "@/contexts/ScopeContext";
 import { usePlatformAccounts } from "@/hooks/useAccounts";
+import { useRosterRef } from "@/hooks/useAccountRow";
 import { refreshChatHead } from "@/hooks/useChatList";
 import { coalesceWarmUp } from "@/hooks/useCreatorWarmUp";
 import { useRosterCountActions } from "@/hooks/useRosterCounts";
@@ -16,12 +17,13 @@ export function usePickAllModels() {
   const { refreshOne } = useRosterCountActions();
   const { setScope } = useScope();
   const qc = useQueryClient();
+  const roster = useRosterRef();
 
   const warmAll = useCallback(() => {
     const ids = accounts.map((a) => a.id);
     void coalesceWarmUp(`all:${[...ids].sort().join(",")}`, () =>
-      settlePool(accounts, CREATOR_POOL, (a) => refreshOne(a.id)).then(() => refreshChatHead(qc, { kind: "all" }, accounts)));
-  }, [accounts, refreshOne, qc]);
+      settlePool(accounts, CREATOR_POOL, (a) => refreshOne(a.id)).then(() => refreshChatHead(qc, roster, { kind: "all" }, accounts)));
+  }, [accounts, refreshOne, qc, roster]);
 
   const pickAll = useCallback(() => {
     setScope({ kind: "all" });

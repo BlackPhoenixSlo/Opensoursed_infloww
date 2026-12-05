@@ -41,6 +41,11 @@ export const ENUM_VALUES: Partial<Record<SmartField, string[]>> = {
 
 const NUMERIC_OPS: SmartOp[] = [">=", "<=", ">", "<", "==", "!=", "between"];
 
+export const lifetimeSpendLabel = (platform: string) => `Lifetime spend (${platform} total)`;
+
+export const fieldLabel = (d: FieldDef, platform: string) =>
+  d.field === "lifetime_spend" ? lifetimeSpendLabel(platform) : d.label;
+
 export function defOf(field: SmartField): FieldDef {
   return FIELD_DEFS.find((f) => f.field === field) ?? FIELD_DEFS[0];
 }

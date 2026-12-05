@@ -1041,6 +1041,18 @@ def case_spend_line_tips_table():
         assert [x for x in [wr.spend_line(_ppv(*cents), tips)] if x] == old, (cents, tips, old)
 
 
+def case_spend_line_names_a_non_usd_creators_currency():
+    assert wr.spend_line(_ppv(20011), [2203], "EUR") == (
+        "he's spent: unlocked 1 PPV (200 EUR total, biggest 200 EUR) and tipped 22 EUR across 1 tip" + TAIL)
+    assert wr.spend_line(_ppv(20011), [2203], None) == "he's spent: unlocked 1 PPV and tipped across 1 tip" + TAIL
+    from automations import full_ai_turn as ft
+    facts = ft.TurnFacts(account_id="acct_msgs", fan_id=1, mode="live", anchor_key="42", state={},
+                         cut_rows=[_msg_row("out", "hii", 1), _msg_row("in", "hey you", 2)], bought=None,
+                         offer=None, fan_info={}, asked={}, config={**DEFAULTS, "sell_on": True},
+                         side=None, tips=[500], currency="EUR")
+    assert "- he's spent: tipped 5 EUR across 1 tip" + TAIL in wr.messages_for("chat", "otherwise", 2, facts, None)[1]["content"]
+
+
 def case_tips_reach_the_prompt_not_the_selling():
     import asyncio
     from automations import full_ai_turn as ft

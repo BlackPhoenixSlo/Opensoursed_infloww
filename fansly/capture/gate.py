@@ -5,7 +5,7 @@ Every process here runs at nice 10 (each subcommand lowers its own priority to 1
 if started higher, and children inherit it).
 
   gate.py blank    --port P            crash then empty every web tab of that Chrome
-  gate.py selftest --port P [--root R] five-case proof on localhost; writes R/selftest.json
+  gate.py selftest --port P [--root R] proof on localhost; writes R/selftest.json
   gate.py run      --port P [--root R] [--fan-account-id ID]
   gate.py watch    --port P [--root R] the watchdog; run beside `run`
   gate.py stop     --port P [--root R] blank, then close the session with `stopped`
@@ -24,6 +24,7 @@ import base64
 import fcntl
 import json
 import os
+import posixpath
 import re
 import secrets
 import sys
@@ -37,10 +38,15 @@ from pathlib import Path
 import websockets
 
 from audit import audit, read_jsonl
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "privacy"))
+from secret_mask import mask_data, mask_text  # noqa: E402
 from policy import SAFE_METHODS, waf_allowed
 from store import (gate_alive, is_stale, known_identities, log_event, ports_path, read_beat,
                    read_json, read_ports, session_dir, write_json)
-from blank import TARGET_END, WORKER_TYPES, _is_web, blank_web_pages
+from blank import SW_PATTERNS, TARGET_END, WORKER_TYPES, _is_web, blank_web_pages, freeze_tracked
+from readers import (FENCE_READERS, FRAME_READERS, POLL_READER, RoomsLedger, reader_for, response_patterns, value_shape,
+                     write_unread)
 from record import CDP, browser_ws_url
 import sites
 
@@ -66,12 +72,23 @@ def _status_body() -> str:
         separators=(",", ":"))
 
 
-ON_OPEN = {
+FANSLY_ON_OPEN = {
     "/api/v1/message/ack": (lambda: OK, "recorded"),
     "/api/v1/status": (_status_body, "recorded"),
     "/api/v1/it/pis": (lambda: OK, "unverified"),
     "/api/v1/notifications/ack": (lambda: OK, "unverified"),
     "/api/v1/mediastory/view": (lambda: OK, "unverified"),
+}
+ON_OPEN = {
+    "fansly": FANSLY_ON_OPEN,
+    "fanvue": FANSLY_ON_OPEN,
+    "privacy": {
+        "/mediavideotoken/generate": (lambda: '{"content":""}', "unverified"),
+        "/omnisearch/search": (
+            lambda: '{"items":{"searchSessionId":"","results":[],"page":1,"total":0,"cursor":null}}', "unverified"),
+        "/profiletracking/profile-tracking-data": (
+            lambda: '{"totalAccesses":0,"lastDayTotalAccesses":0}', "unverified"),
+    },
 }
 
 
@@ -134,6 +151,9 @@ class Verdict:
     status: int = 200
 
 
+SW_FROZEN = Verdict("fail", "service worker frozen", decision="denied")
+
+
 def _origin(url: str) -> str:
     s = urllib.parse.urlsplit(url)
     return f"{s.scheme}://{s.netloc}".lower()
@@ -142,11 +162,50 @@ def _origin(url: str) -> str:
 def on_open_reply(method: str, url: str, api_origin: str):
     if method.upper() != "POST" or _origin(url) != api_origin.rstrip("/").lower():
         return None
-    hit = ON_OPEN.get(urllib.parse.urlsplit(url).path)
+    hit = ON_OPEN.get(SITE.key, {}).get(urllib.parse.urlsplit(url).path)
     if hit is None:
         return None
     make, provenance = hit
     return make(), provenance
+
+
+def plain_path(path: str) -> str:
+    prev = None
+    while prev != path:
+        prev, path = path, urllib.parse.unquote(path).replace("\\", "/")
+    return posixpath.normpath(re.sub(r"/+", "/", "/" + path)).rstrip("/") or "/"
+
+
+def hidden_path(path: str) -> bool:
+    prev = None
+    while prev != path:
+        prev, path = path, path.replace("%25", "%")
+    low = path.lower()
+    return any(h in low for h in ("%2f", "%5c", "%2e", "\\")) or any(x in (".", "..") for x in path.split("/"))
+
+
+def key_shapes_on() -> bool:
+    return SITE.key == "privacy"
+
+
+def session_refusal(url: str, api_origin: str) -> str | None:
+    if not SITE.session_paths:
+        return None
+    s, a = urllib.parse.urlsplit(url), urllib.parse.urlsplit(api_origin)
+    host = (s.hostname or "").rstrip(".")
+    try:
+        port = s.port
+    except ValueError:
+        return None
+    if not (SITE.owns(f"https://{host}/") or (s.scheme, host, port) == (a.scheme, a.hostname, a.port)):
+        return None
+    if hidden_path(s.path):
+        return "hidden path"
+    p = plain_path(s.path).casefold()
+    if any(p.startswith(r[:-1]) if r.endswith("*") else p == r or p.startswith(r + "/")
+           for r in map(str.casefold, SITE.session_paths)):
+        return "session route"
+    return None
 
 
 def decide(method: str, url: str, resource_type: str, halted: bool, api_origin: str) -> Verdict:
@@ -159,6 +218,9 @@ def decide(method: str, url: str, resource_type: str, halted: bool, api_origin: 
         query = urllib.parse.parse_qs(s.query, keep_blank_values=True)
         if any(path == p and key in query for p, key in SITE.blocked_gets):
             return Verdict("fail", "blocked read", halt=True, decision="halted")
+    refusal = session_refusal(url, api_origin) if m in SAFE_METHODS else None
+    if refusal:
+        return Verdict("fail", refusal, decision="refused")
     if m in SAFE_METHODS:
         return Verdict("continue", "read", decision="continued")
     if m == "POST":
@@ -183,6 +245,21 @@ def _usernames(identities) -> set[str]:
         if name:
             out.add(str(name).casefold())
     return out
+
+
+def redact_embedded(text: str, identities) -> str:
+    for _ in range(4):
+        text = urllib.parse.unquote(text)
+    text = re.sub(r"\d{8,}", "{id}", text.casefold())
+    if names := _names(identities):
+        text = re.sub("|".join(map(re.escape, sorted(names, key=len, reverse=True))),
+                      lambda m: "{id}" if m[0].isdigit() else "{username}", text)
+    return text
+
+
+def sw_where(url: str, identities) -> dict:
+    s = urllib.parse.urlsplit(url)
+    return {"host": redact_embedded(s.hostname or "", identities), "path": redact_embedded(s.path, identities)}
 
 
 def redact_path(path: str, identities) -> str:
@@ -210,7 +287,7 @@ def selftest_binds(selftest, browser_id: str):
 
 
 def unblanked_refusal(targets):
-    if any(SITE.owns(t.get("url", "")) for t in targets):
+    if any(SITE.owns(t.get("url", "")) for t in targets if t.get("type") != "service_worker"):
         return f"a {SITE.name} tab is open in this Chrome: run gate.py blank first"
     return None
 
@@ -235,50 +312,108 @@ def request_line(ts: float, session: str, target_type: str, request: dict,
     return line
 
 
-def unread_from_groups(body: dict):
-    if not isinstance(body, dict) or not body.get("success"):
-        return None
-    resp = body.get("response") or {}
-    data = resp.get("data") if isinstance(resp, dict) else None
-    if not isinstance(data, list):
-        return None
-    counts = {}
-    for group in data:
-        if not isinstance(group, dict) or not group.get("groupId"):
-            continue
-        count = group.get("unreadCount")
-        if type(count) is int and count >= 0 or isinstance(count, str) and re.fullmatch(r"[0-9]{1,15}", count):
-            counts[str(group["groupId"])] = int(count)
-    return counts
+UUID_RE = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}", re.I)
 
 
-def _identity(role: str, acct: dict) -> dict:
-    return {"role": role, "username": str(acct.get("username") or ""),
-            "displayName": str(acct.get("displayName") or ""), "accountId": str(acct.get("id") or "")}
+KEY_WORD = re.compile(r"[A-Za-z]{1,32}(?:[_-][A-Za-z]{1,32}){0,4}")
+ROUTE_WORD = re.compile(r"[a-z]{1,24}(?:-[a-z]{1,24}){0,3}|v[0-9]{1,2}")
 
 
-def identity_from_me(body: dict):
-    acct = ((body or {}).get("response") or {}).get("account") if isinstance(body, dict) else None
-    return _identity("creator", acct) if isinstance(acct, dict) and acct.get("id") else None
+def str_kind(s: str) -> str:
+    if re.fullmatch(r"[0-9]+", s):
+        return "digits"
+    if UUID_RE.fullmatch(s):
+        return "uuid"
+    if len(s) >= 8 and re.fullmatch(r"[0-9a-fA-F]+", s):
+        return "hex"
+    if re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", s):
+        return "email"
+    if len(s) >= 16 and re.fullmatch(r"[A-Za-z0-9._~+/=-]+", s) and re.search(r"[0-9]", s) \
+            and re.search(r"[A-Za-z]", s):
+        return "token"
+    return "other"
 
 
-def identity_from_accounts(body: dict, fan_id):
-    if not fan_id or not isinstance(body, dict):
-        return None
-    for acct in body.get("response") or []:
-        if isinstance(acct, dict) and str(acct.get("id")) == str(fan_id):
-            return _identity("fan", acct)
-    return None
+def str_class(s: str) -> str:
+    return f"{str_kind(s)}:{len(s)}"
 
 
-def value_shape(v):
-    if isinstance(v, dict):
-        return {k: value_shape(x) for k, x in v.items()}
-    if isinstance(v, list):
-        return [value_shape(v[0])] if v else []
-    if v is None:
-        return "null"
-    return {bool: "bool", int: "int", float: "float", str: "str"}.get(type(v), type(v).__name__)
+def _names(identities) -> set:
+    return {str(i.get(f) or "").casefold() for i in identities or () if isinstance(i, dict)
+            for f in ("username", "displayName", "accountId")} - {""}
+
+
+def _key_name(k: str, names: set) -> str:
+    if k.casefold() in names:
+        return "{username}"
+    return k if KEY_WORD.fullmatch(k) else "{" + str_class(k) + "}"
+
+
+def shape_path(path: str, names: set) -> str:
+    segs = []
+    for seg in path.split("/"):
+        plain = urllib.parse.unquote(seg)
+        if not plain or ROUTE_WORD.fullmatch(plain) and plain.casefold() not in names:
+            segs.append(plain)
+        elif plain.casefold() in names:
+            segs.append("{username}")
+        else:
+            segs.append("{" + str_class(plain) + "}")
+    return "/".join(segs)
+
+
+def key_shapes(body, identities) -> dict:
+    names = _names(identities)
+    out: dict[str, str] = {}
+
+    def walk(v, path):
+        if isinstance(v, dict):
+            if not v:
+                out[path] = "{}"
+            elif not any(KEY_WORD.fullmatch(str(k)) and str(k).casefold() not in names for k in v):
+                k, x = next(iter(v.items()))
+                walk(x, f"{path}.{{key:{str_kind(str(k))}}}")
+                return
+            for k, x in v.items():
+                walk(x, f"{path}.{_key_name(str(k), names)}")
+        elif isinstance(v, list):
+            if v:
+                walk(v[0], path + "[]")
+            else:
+                out[path] = "[]"
+        elif isinstance(v, str):
+            out[path] = "str:" + str_class(v)
+        else:
+            out[path] = value_shape(v)
+
+    walk(body, "$")
+    return out
+
+
+def _query_key(part: str, names: set) -> str:
+    k = urllib.parse.unquote_plus(part.split("=", 1)[0])
+    return _key_name(k, names) if "=" in part else "{" + str_class(k) + "}"
+
+
+def key_shape_line(ts: float, session: str, url: str, body, identities) -> dict:
+    s = urllib.parse.urlsplit(url)
+    names = _names(identities)
+    return {"ts": round(ts, 3), "session": session, "host": s.hostname or "",
+            "path": shape_path(s.path, names),
+            "query_keys": sorted({_query_key(part, names) for part in s.query.split("&") if part}),
+            "keys": key_shapes(body, identities)}
+
+
+def _not_json(name: str):
+    raise ValueError(name)
+
+
+def _is_json(headers) -> bool:
+    for h in headers or ():
+        if str(h.get("name", "")).lower() == "content-type":
+            mime = str(h.get("value", "")).split(";")[0].strip().lower()
+            return mime == "application/json" or mime.startswith("application/") and mime.endswith("+json")
+    return False
 
 
 def _is_loopback(origin: str) -> bool:
@@ -319,7 +454,10 @@ class Conn:
                 kind = TARGET_END.get(msg.get("method", ""))
                 if kind:
                     self.seq += 1
-                    self.ended[kind][(msg.get("params") or {}).get("targetId")] = self.seq
+                    p = msg.get("params") or {}
+                    self.ended[kind][p.get("targetId")] = self.seq
+                    if kind == "detached" and p.get("sessionId"):
+                        self.ended[kind][p["sessionId"]] = self.seq
                 if not self.cdp.resolve(msg) and self.on_event:
                     self.on_event(msg)
         except Exception:
@@ -347,6 +485,8 @@ async def arm_stub(send, sid, ttype: str) -> None:
     if ttype in ("page", "iframe"):
         await send("Page.enable", {}, sid)
         await send("Page.addScriptToEvaluateOnNewDocument", {"source": STUBS, "runImmediately": True}, sid)
+        await send("Emulation.setEmulatedMedia",
+                   {"features": [{"name": "prefers-color-scheme", "value": "light"}]}, sid)
     elif ttype in WORKER_TYPES:
         await send("Runtime.evaluate", {"expression": STUBS}, sid, timeout=3)
 
@@ -380,7 +520,7 @@ async def apply_verdict(conn: Conn, sid, rid: str, req: dict, v: Verdict) -> Non
 
 
 def _refuse(msg: str, code: int = 2) -> int:
-    print(f"refused: {msg}", file=sys.stderr)
+    print(f"refused: {mask_text(msg)}", file=sys.stderr)
     return code
 
 
@@ -394,9 +534,17 @@ class Gate:
         self.browser_id = bid
         self.api_origin = api_origin.rstrip("/")
         self.fan_id = args.fan_account_id
+        self.creator_id: str | None = None
+        self.rooms = RoomsLedger()
+        self.arrivals, self.drained, self.ready, self.claims = 0, 0, {}, {}
+        self.poll_starts: dict[str, int] = {}
         self.sessions: dict[str, dict] = {}
         self.by_target: dict[str, str] = {}
         self.by_tid: dict[str, str] = {}
+        self.sw_sessions: set[str] = set()
+        self.sw_pending: set[str] = set()
+        self.sw_gone: set[str] = set()
+        self.sw_seen_at = 0.0
         self.halted = False
         self.blank_done = asyncio.Event()
         self.armed_at: float | None = None
@@ -405,14 +553,19 @@ class Gate:
         self.found: dict[str, dict] = {}
         self.identities = known_identities(root)
         self.log_f = (self.sdir / "gate.jsonl").open("a", buffering=1)
+        self.shapes_on = key_shapes_on() and any(i.get("username") for i in self.identities)
+        if key_shapes_on() and not self.shapes_on:
+            self.event("keyshapes_off", reason="no identities")
         self.conn: Conn | None = None
         api = self.api_origin
-        self.patterns = [{"urlPattern": "*", "requestStage": "Request"}] + [
-            {"urlPattern": f"{api}{p}", "requestStage": "Response"}
-            for p in ("/api/v1/account/me*", "/api/v1/account?ids=*", "/api/v1/messaging/groups*")]
+        self.patterns = SW_PATTERNS + [
+            {"urlPattern": f"{api}{pattern}", "requestStage": "Response"} for pattern in response_patterns(SITE.key)]
+        if self.shapes_on:
+            self.patterns += [{"urlPattern": f"{api}/*", "resourceType": rt, "requestStage": "Response"}
+                              for rt in ("XHR", "Fetch")]
 
     def log(self, obj: dict) -> None:
-        self.log_f.write(json.dumps(obj, ensure_ascii=False) + "\n")
+        self.log_f.write(json.dumps(mask_data(obj), ensure_ascii=False) + "\n")
 
     def event(self, name: str, **kw) -> None:
         self.log({"ts": round(time.time(), 3), "session": self.session, "event": name, **kw})
@@ -427,6 +580,18 @@ class Gate:
             "Network.webSocketHandshakeResponseReceived": self.ws_handshake,
             "Network.webSocketFrameSent": self.ws_frame,
         }.get(method)
+        p = msg.get("params") or {}
+        if method == "Network.webSocketFrameReceived" and (read := FRAME_READERS.get(SITE.key)):
+            self.ready[self.claim(read)] = (read, None, "", -1)
+            self.drain()
+        if method == "Fetch.requestPaused":
+            req, rid = p.get("request") or {}, p.get("requestId")
+            reader = self.reader_at(req.get("url", ""), req.get("method", ""))
+            if "responseStatusCode" not in p and "responseErrorReason" not in p:
+                if reader is POLL_READER and _origin(req.get("url", "")) == self.api_origin.lower():
+                    self.poll_starts[rid] = self.rooms.gen
+            elif (seq := self.claim(reader)) is not None:
+                self.claims[rid] = seq
         if handler:
             t = asyncio.create_task(handler(msg.get("sessionId"), msg.get("params") or {}))
             self.tasks.add(t)
@@ -437,6 +602,13 @@ class Gate:
         info = p["targetInfo"]
         ttype = info.get("type", "")
         send = self.conn.send
+        if ttype == "service_worker":
+            self.sw_seen_at = time.time()
+            self.sw_sessions.add(sid)
+            state = await freeze_tracked(self.conn, sid, info, self.sw_pending, self.sw_settled)
+            if state not in ("frozen", "gone"):
+                await self.halt(f"a service worker could not be frozen ({state})")
+            return
         try:
             try:
                 await send("Fetch.enable", {"patterns": self.patterns}, sid)
@@ -468,8 +640,22 @@ class Gate:
         except Exception:
             pass
 
+    def sw_settled(self, sid: str, info: dict, state: str) -> str:
+        if state == "frozen" and sid not in self.sw_sessions:
+            state = "gone"
+        self.event(f"sw_{state}", **sw_where(info.get("url", ""), self.identities + list(self.found.values())))
+        if state == "frozen":
+            self.sessions[sid] = {"type": "service_worker", "target_id": info["targetId"], "url": info.get("url", "")}
+        elif state == "gone":
+            self.sw_gone.add(info["targetId"])
+        return state
+
     async def detached(self, _parent, p: dict) -> None:
+        self.sw_sessions.discard(p.get("sessionId", ""))
         s = self.sessions.pop(p.get("sessionId", ""), None)
+        if s and s["type"] == "service_worker":
+            self.sw_gone.add(s["target_id"])
+            self.event("sw_gone", **sw_where(s["url"], self.identities + list(self.found.values())))
         for m in (self.by_target, self.by_tid):
             if s and m.get(s["target_id"]) == p.get("sessionId"):
                 m.pop(s["target_id"], None)
@@ -479,53 +665,85 @@ class Gate:
         req = p.get("request") or {}
         if "responseStatusCode" in p or "responseErrorReason" in p:
             try:
-                await self.read_response(sid, rid, req.get("url", ""))
+                await self.read_response(sid, rid, req.get("url", ""), req.get("method", ""),
+                                         p.get("responseHeaders"), p.get("responseStatusCode"))
             finally:
                 try:
                     await self.conn.send("Fetch.continueRequest", {"requestId": rid}, sid)
                 except Exception:
                     pass
             return
-        ttype = self.sessions.get(sid, {}).get("type", "?")
-        v = decide(req.get("method", ""), req.get("url", ""), p.get("resourceType", ""),
-                   self.halted, self.api_origin)
+        sw = sid in self.sw_sessions
+        ttype = "service_worker" if sw else self.sessions.get(sid, {}).get("type", "?")
+        v = SW_FROZEN if sw else decide(req.get("method", ""), req.get("url", ""), p.get("resourceType", ""),
+                                        self.halted, self.api_origin)
         self.counts[v.decision] += 1
-        self.log(request_line(time.time(), self.session, ttype, req, p.get("resourceType", ""),
-                              v, self.identities + list(self.found.values())))
+        ids = self.identities + list(self.found.values())
+        line = request_line(time.time(), self.session, ttype, req, p.get("resourceType", ""), v, ids)
+        self.log({**line, **sw_where(req.get("url", ""), ids), "query_keys": []} if sw else line)
+        if v.action != "continue":
+            self.poll_starts.pop(rid, None)
         await apply_verdict(self.conn, sid, rid, req, v)
         if v.halt:
             s = urllib.parse.urlsplit(req.get("url", ""))
             path = redact_path(s.path, self.identities + list(self.found.values()))
             await self.halt(f"{v.reason} {s.hostname or s.scheme}{path}")
 
-    async def read_response(self, sid, rid: str, url: str) -> None:
+    @staticmethod
+    def reader_at(url: str, method: str):
+        return reader_for(SITE.key, urllib.parse.urlsplit(url).path) if method.upper() == "GET" else None
+
+    def claim(self, reader):
+        if reader is None:
+            return None
+        self.arrivals += 1
+        if reader in FENCE_READERS:
+            self.rooms.pending += 1
+            if self.rooms.polled:
+                write_unread(self, self.rooms.obs())
+        return self.arrivals
+
+    def drain(self) -> None:
+        while self.drained + 1 in self.ready:
+            self.drained += 1
+            read, b, u, started = self.ready.pop(self.drained)
+            if read in FENCE_READERS:
+                self.rooms.pending -= 1
+            try:
+                read(self, b, u, started) if read is POLL_READER else read(self, b, u)
+            except Exception as e:
+                self.event("reader_failed", error=type(e).__name__)
+                if read in FENCE_READERS:
+                    self.rooms.dropped += 1
+                    write_unread(self, self.rooms.stale())
+
+    async def read_response(self, sid, rid: str, url: str, method: str, headers, status) -> None:
+        reader = self.reader_at(url, method)
+        shapes = (self.shapes_on and method.upper() == "GET" and _origin(url) == self.api_origin.lower()
+                  and _is_json(headers))
+        if reader is None and not shapes:
+            return
+        seq = self.claims.pop(rid) if rid in self.claims else self.claim(reader)
+        started = self.poll_starts.pop(rid, -1)
+        ok = False
         try:
             r = await self.conn.send("Fetch.getResponseBody", {"requestId": rid}, sid)
             raw = r.get("body", "")
             if r.get("base64Encoded"):
                 raw = base64.b64decode(raw).decode("utf-8", "replace")
-            body = json.loads(raw)
+            body, ok = json.loads(raw, parse_constant=_not_json), True
         except Exception:
-            return
-        path = urllib.parse.urlsplit(url).path
-        if path == "/api/v1/messaging/groups":
-            groups = unread_from_groups(body)
-            if groups is not None:
-                with (self.sdir / "unread.jsonl").open("a") as f:
-                    f.write(json.dumps({"ts": round(time.time(), 3), "groups": groups}) + "\n")
-                self.counts["groups_observations"] += 1
-        elif path == "/api/v1/account/me":
-            ident = identity_from_me(body)
-            if ident:
-                self.found["creator"] = ident
-                write_json(self.sdir / "account-me.shape.json",
-                           value_shape((body.get("response") or {}).get("account")))
-                self._write_identities()
-        elif path == "/api/v1/account":
-            ident = identity_from_accounts(body, self.fan_id)
-            if ident:
-                self.found["fan"] = ident
-                self._write_identities()
+            body = None
+        if not (isinstance(status, int) and 200 <= status < 300):
+            body, ok = None, False
+        if reader:
+            self.ready[seq] = (reader, body, url, started)
+            self.drain()
+        if ok and shapes:
+            with (self.sdir / "keyshapes.jsonl").open("a") as f:
+                f.write(json.dumps(key_shape_line(time.time(), self.session, url, body,
+                                                  self.identities + list(self.found.values()))) + "\n")
+            self.counts["key_shapes"] += 1
 
     def _write_identities(self) -> None:
         write_json(self.sdir / "identities.json", list(self.found.values()))
@@ -548,6 +766,7 @@ class Gate:
     async def halt(self, reason: str) -> None:
         if self.halted:
             return
+        reason = mask_text(reason)
         self.halted = True
         (self.sdir / "HALT").write_text(reason + "\n")
         self.event("halt", reason=reason)
@@ -579,11 +798,36 @@ class Gate:
     async def wait_armed(self, expect: set, timeout: float) -> bool:
         end = time.time() + timeout
         while time.time() < end:
-            armed = {s["target_id"] for s in self.sessions.values()}
-            if expect <= armed:
+            armed = {s["target_id"] for s in self.sessions.values()} | self.sw_gone
+            if expect <= armed and not self.sw_pending:
                 return True
             await asyncio.sleep(0.05)
         return False
+
+    def startup_ready(self, wd_path: Path) -> bool:
+        ts, wd = read_beat(wd_path)
+        return (not is_stale(ts, time.time(), STALE_AFTER) and ts > self.sw_seen_at and wd.get("ready") is True
+                and not self.sw_pending)
+
+    async def publish_armed(self, wd_path: Path) -> None:
+        end = time.time() + WATCHDOG_WAIT
+        while not self.halted:
+            if self.startup_ready(wd_path):
+                pages = [t for t in (await self.conn.send("Target.getTargets"))["targetInfos"] if t["type"] == "page"]
+                if not self.halted and self.startup_ready(wd_path):
+                    cap = next((t for t in pages if _is_web(t.get("url", ""))), pages[0] if pages else None)
+                    write_json(ports_path(self.root, self.args.port), {
+                        "session": self.session, "armed": True,
+                        "capture_target_id": cap["targetId"] if cap else None,
+                        "browser_id": self.browser_id, "api_origin": self.api_origin,
+                        "gate_pid": os.getpid()})
+                    print(f"armed session {self.session}: {self.counts['armed_targets']} targets", flush=True)
+                    return
+            if time.time() > end:
+                self.event("watchdog_stale")
+                await self.halt("watchdog heartbeat never ready, or a service worker freeze still pending")
+                return
+            await asyncio.sleep(0.1)
 
     async def run(self) -> int:
         port = self.args.port
@@ -616,22 +860,7 @@ class Gate:
                     reloaded += 1
             self.event("reloaded", count=reloaded)
         wd_path = self.sdir / "watchdog.heartbeat"
-        end = time.time() + WATCHDOG_WAIT
-        while not self.halted and is_stale(read_beat(wd_path)[0], time.time(), STALE_AFTER):
-            if time.time() > end:
-                self.event("watchdog_stale")
-                await self.halt("watchdog heartbeat never seen")
-                break
-            await asyncio.sleep(0.1)
-        if not self.halted:
-            pages = [t for t in (await send("Target.getTargets"))["targetInfos"] if t["type"] == "page"]
-            cap = next((t for t in pages if _is_web(t.get("url", ""))), pages[0] if pages else None)
-            write_json(ports_path(self.root, port), {
-                "session": self.session, "armed": True,
-                "capture_target_id": cap["targetId"] if cap else None,
-                "browser_id": self.browser_id, "api_origin": self.api_origin,
-                "gate_pid": os.getpid()})
-            print(f"armed session {self.session}: {self.counts['armed_targets']} targets", flush=True)
+        await self.publish_armed(wd_path)
         code = 0
         while True:
             if (self.sdir / "STOP").exists():

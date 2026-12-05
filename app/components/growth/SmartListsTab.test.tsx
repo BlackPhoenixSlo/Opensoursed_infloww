@@ -1,3 +1,6 @@
+import { deleteOfListLabel, smartListsAbout, syncingText } from "@/components/growth/SmartListsTab";
+import { FIELD_DEFS, fieldLabel, lifetimeSpendLabel } from "@/components/growth/smartListEditorState";
+import { copyPlatformName, type Platform } from "@/lib/platform";
 import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from "vitest";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
@@ -161,5 +164,22 @@ describe("SmartListsTab", () => {
     expect(includesExpired({ match: "all", rules: [spend, active] })).toBe(false);
     expect(includesExpired({ match: "any", rules: [spend, active] })).toBe(true);
     expect(includesExpired({ match: "any", rules: [active] })).toBe(false);
+  });
+});
+
+describe("Smart lists copy names the Creator's platform", () => {
+  it.each<[string, (p: string) => string, Platform, string]>([
+    ["about", smartListsAbout, "onlyfans", "Saved dynamic fan lists: build the criteria once (spend / recency / subscription / tag) and reuse the list as a mass-message audience, or sync it to an OnlyFans list. Preview the exact count before you save."],
+    ["about", smartListsAbout, "privacy", "Saved dynamic fan lists: build the criteria once (spend / recency / subscription / tag) and reuse the list as a mass-message audience, or sync it to a privacy.com.br list. Preview the exact count before you save."],
+    ["delete tick", deleteOfListLabel, "onlyfans", "Also delete the OnlyFans list"],
+    ["delete tick", deleteOfListLabel, "privacy", "Also delete the privacy.com.br list"],
+    ["syncing", (p) => syncingText(2, 5, p), "onlyfans", "2 / 5 lists syncing to OnlyFans"],
+    ["syncing", (p) => syncingText(2, 5, p), "privacy", "2 / 5 lists syncing to privacy.com.br"],
+    ["lifetime spend", lifetimeSpendLabel, "onlyfans", "Lifetime spend (OnlyFans total)"],
+    ["lifetime spend", lifetimeSpendLabel, "privacy", "Lifetime spend (privacy.com.br total)"],
+    ["field label", (p) => fieldLabel(FIELD_DEFS.find((f) => f.field === "lifetime_spend")!, p), "onlyfans", "Lifetime spend (OnlyFans total)"],
+    ["field label", (p) => fieldLabel(FIELD_DEFS.find((f) => f.field === "lifetime_spend")!, p), "privacy", "Lifetime spend (privacy.com.br total)"],
+  ])("%s on %s", (_name, text, p, want) => {
+    expect(text(copyPlatformName(p))).toBe(want);
   });
 });

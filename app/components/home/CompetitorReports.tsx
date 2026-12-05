@@ -40,8 +40,8 @@ import { useCreatorCols } from "./useCreatorCols";
 import { DateRangePill, ReportFilters, ShownBySelect } from "./ReportsControls";
 import {
   type Chan, type ColCtx, type Money, type RevResp, type Tab, CHANNELS,
-  LEDGER_ROWS, STAT_COLS, TABS, creatorDayRows, creatorName, creatorRows, dailyOf, datePresets, daysFrom, grossOf, hoursOf,
-  chargebacksCents, forGrowth, isTab, netOf, readOf, referralsUnavailableNote, rollUp, sumKinds, totalGrowthOf, totalOf,
+  LEDGER_ROWS, STAT_COLS, TABS, agencyCentsOf, creatorDayRows, creatorName, creatorRows, dailyOf, datePresets, daysFrom, grossOf, hoursOf,
+  chargebacksCents, forGrowth, isTab, oneCurrency, netOf, readOf, referralsUnavailableNote, revCurrency, rollUp, sumKinds, totalGrowthOf, totalOf,
   viewOf, wholeHistory,
 } from "./reportsMath";
 import { InfoTip } from "@/components/ui/InfoTip";
@@ -194,43 +194,50 @@ function CreatorReportsCard({ range, frame }: { range: CreatorRange; frame: Fram
   const refGap = referralsGap(refs);
   const refsShown = referralsShown(refs);
 
-  const daily = useMemo(
-    () => dailyOf([...revByDayQueries, { data: refRev.day }], dayDates, money),
-    [revByDayQueries, refRev, dayDates, money],
-  );
-
   const period = granShown(gran, dayDates.length);
   const hourSlots = useMemo(() => hoursOf(dayDates), [dayDates]);
   const revByHourQueries = useQueries({
     queries: period === "hour"
       ? effectiveIds.map((id) => revenueQuery("hour", id, fromIso, toIso, net)) : [],
   });
-  const hourly = useMemo(() => dailyOf(revByHourQueries, hourSlots, money), [revByHourQueries, hourSlots, money]);
+  const one = useMemo(() => oneCurrency(
+    [...revByDayQueries, ...revByKindQueries, ...revReversedQueries, ...revByHourQueries, { data: refRev.kind }],
+    [...revPriorQueries, { data: refPriorRev.kind }], revCurrency(revByKindQueries),
+  ), [revByDayQueries, revByKindQueries, revReversedQueries, revByHourQueries, refRev, revPriorQueries, refPriorRev]);
+  const daily = useMemo(
+    () => dailyOf(one.reads([...revByDayQueries, { data: refRev.day }]), dayDates, money),
+    [one, revByDayQueries, refRev, dayDates, money],
+  );
+  const hourly = useMemo(() => dailyOf(one.reads(revByHourQueries), hourSlots, money), [one, revByHourQueries, hourSlots, money]);
   const trendSrc = useMemo(() => (period === "hour" ? { slots: hourSlots, d: hourly } : { slots: dayDates, d: daily }),
     [period, hourSlots, hourly, dayDates, daily]);
 
   const buckets = useMemo(
-    () => sumKinds([...revByKindQueries, { data: refRev.kind }], money),
-    [revByKindQueries, refRev, money],
+    () => sumKinds(one.reads([...revByKindQueries, { data: refRev.kind }]), money),
+    [one, revByKindQueries, refRev, money],
   );
-  const cbCents = useMemo(() => chargebacksCents(revReversedQueries, money), [revReversedQueries, money]);
+  const cbCents = useMemo(() => chargebacksCents(one.reads(revReversedQueries), money), [one, revReversedQueries, money]);
+  const others = useMemo(() => ({
+    total: one.others([...revByKindQueries, { data: refRev.kind }], net),
+    chargebacks: one.others(revReversedQueries, net, -1),
+  }), [one, revByKindQueries, refRev, revReversedQueries, net]);
   const totalCents = useMemo(() => totalOf(buckets), [buckets]);
   // The ledger's Gross earnings stays gross with net on: a net read still carries each row's total_cents.
   const grossCents = useMemo(
-    () => totalOf(sumKinds([...revByKindQueries, { data: refRev.kind }], grossOf)),
-    [revByKindQueries, refRev],
+    () => totalOf(sumKinds(one.reads([...revByKindQueries, { data: refRev.kind }]), grossOf)),
+    [one, revByKindQueries, refRev],
   );
   const netLedger: Partial<Record<(typeof LEDGER_ROWS)[number], number>> = useMemo(() => {
-    const sum = (money: Money) => totalOf(sumKinds(revByKindQueries, money));
+    const sum = (money: Money) => totalOf(sumKinds(one.reads(revByKindQueries), money));
     return { "Platform fee": sum((r) => r.fee_cents ?? 0), "VAT collected": sum((r) => r.vat_cents ?? 0), "Net earnings": totalCents };
-  }, [revByKindQueries, totalCents]);
+  }, [one, revByKindQueries, totalCents]);
   const totalGrowth = totalGrowthOf(refs, refsPrior);
   const growthNow = useMemo(() => forGrowth({ ...buckets, total: totalCents }, totalGrowth), [buckets, totalCents, totalGrowth]);
   const prior = useMemo(() => {
-    if (!wholeHistory(revPriorQueries)) return null;
-    const b = sumKinds([...revPriorQueries, { data: refPriorRev.kind }], money);
+    if (!wholeHistory(revPriorQueries) || !one.growth) return null;
+    const b = sumKinds(one.reads([...revPriorQueries, { data: refPriorRev.kind }]), money);
     return forGrowth({ ...b, total: totalOf(b) }, totalGrowth);
-  }, [revPriorQueries, refPriorRev, money, totalGrowth]);
+  }, [one, revPriorQueries, refPriorRev, money, totalGrowth]);
 
   const visibleCreators = useMemo(() => {
     if (isAll) return allModels;
@@ -251,7 +258,7 @@ function CreatorReportsCard({ range, frame }: { range: CreatorRange; frame: Fram
 
   const ctxFor = (n: boolean): ColCtx => ({
     hours: dayDates.length * 24,
-    agencyCents: allModels.reduce((a, m) => a + (n ? m.total_net_revenue_cents : m.total_revenue_cents), 0),
+    agencyCents: agencyCentsOf(allModels, n),
     net: n,
   });
   const colCtx = ctxFor(net);
@@ -285,34 +292,39 @@ function CreatorReportsCard({ range, frame }: { range: CreatorRange; frame: Fram
     if (perModel.isError) perModel.refetch();
     for (const q of [...perfReads, ...perfPriorQueries, perfRefs, perfRefsPrior]) q.refetch();
   };
+  const perfOne = useMemo(() => oneCurrency(
+    [...perfTimeQueries, ...perfKindQueries, ...perfReversedQueries, ...perfHeatQueries, { data: perfRefRev.kind }],
+    [...perfPriorQueries, { data: perfRefPriorRev.kind }], revCurrency(perfKindQueries),
+  ), [perfTimeQueries, perfKindQueries, perfReversedQueries, perfHeatQueries, perfRefRev, perfPriorQueries, perfRefPriorRev]);
   const perfSlots = perfHour ? hourSlots : dayDates;
   const perfDaily = useMemo(
-    () => dailyOf([...perfTimeQueries, { data: perfRefRev.day }], perfSlots, money),
-    [perfTimeQueries, perfRefRev, perfSlots, money],
+    () => dailyOf(perfOne.reads([...perfTimeQueries, { data: perfRefRev.day }]), perfSlots, money),
+    [perfOne, perfTimeQueries, perfRefRev, perfSlots, money],
   );
   const perfPoints = useMemo(
     () => rollUp(perfSlots, perfChan === "all" ? perfDaily.total : perfDaily.byChan(perfChan), period),
     [perfSlots, perfDaily, perfChan, period],
   );
   const perfHeat = useMemo(
-    () => perfHeatQueries.flatMap((q) => q.data?.rows ?? [])
+    () => perfOne.reads(perfHeatQueries).flatMap((q) => q.data?.rows ?? [])
       .map((r) => ({ weekday: r.weekday ?? 0, hour: r.hour ?? 0, value: money(r) })),
-    [perfHeatQueries, money],
+    [perfOne, perfHeatQueries, money],
   );
   const perfChargebacks = useMemo(
-    () => rollUp(perfSlots, dailyOf(perfReversedQueries, perfSlots, money).total, period),
-    [perfReversedQueries, perfSlots, money, period],
+    () => rollUp(perfSlots, dailyOf(perfOne.reads(perfReversedQueries), perfSlots, money).total, period),
+    [perfOne, perfReversedQueries, perfSlots, money, period],
   );
   const perfBuckets = useMemo(
-    () => sumKinds([...perfKindQueries, { data: perfRefRev.kind }], money),
-    [perfKindQueries, perfRefRev, money],
+    () => sumKinds(perfOne.reads([...perfKindQueries, { data: perfRefRev.kind }]), money),
+    [perfOne, perfKindQueries, perfRefRev, money],
   );
-  const perfChargebacksCents = useMemo(() => chargebacksCents(perfReversedQueries, money), [perfReversedQueries, money]);
+  const perfChargebacksCents = useMemo(
+    () => chargebacksCents(perfOne.reads(perfReversedQueries), money), [perfOne, perfReversedQueries, money]);
   const perfGrowth = totalGrowthOf(perfRefs, perfRefsPrior);
   const perfPrior = useMemo(
-    () => (wholeHistory(perfPriorQueries)
-      ? forGrowth(sumKinds([...perfPriorQueries, { data: perfRefPriorRev.kind }], money), perfGrowth) : null),
-    [perfPriorQueries, perfRefPriorRev, money, perfGrowth],
+    () => (wholeHistory(perfPriorQueries) && perfOne.growth
+      ? forGrowth(sumKinds(perfOne.reads([...perfPriorQueries, { data: perfRefPriorRev.kind }]), money), perfGrowth) : null),
+    [perfOne, perfPriorQueries, perfRefPriorRev, money, perfGrowth],
   );
   const exportPerf = () => noticeOnFailure(exportSections(`creator-performance_${from ?? ""}_${to ?? ""}`, "Creator performance",
     [{ title: "Total", rows: creatorRows(orderedCols, perfList, colCtx) }], "csv"));
@@ -472,7 +484,7 @@ function CreatorReportsCard({ range, frame }: { range: CreatorRange; frame: Fram
           perfChan={perfChan} setPerfChan={setPerfChan} perfView={perfView} perfRetry={perfRetry} perfPoints={perfPoints}
           perfBuckets={perfBuckets} perfPrior={perfPrior} perfDaily={perfDaily} perfHeat={perfHeat}
           perfChargebacks={perfChargebacks} perfChargebacksCents={perfChargebacksCents}
-          perfRefsShown={referralsShown(perfRefs)} perfRefsGap={referralsGap(perfRefs)}
+          perfRefsShown={referralsShown(perfRefs)} perfRefsGap={referralsGap(perfRefs)} cur={perfOne.cur}
         />
       )}
 
@@ -485,7 +497,7 @@ function CreatorReportsCard({ range, frame }: { range: CreatorRange; frame: Fram
           colKeys={colKeys} setColKeys={setColKeys} retryCols={retryCols} orderedCols={orderedCols} colCtx={colCtx}
           grossCents={grossCents} netLedger={netLedger} chargebacksCents={cbCents}
           chargebacksView={chargebacksView} referralsGap={refGap}
-          referralsShown={refsShown}
+          referralsShown={refsShown} cur={one.cur} others={others}
         />
       )}
     </div>

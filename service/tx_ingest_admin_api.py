@@ -285,7 +285,7 @@ async def admin_ingest_tx_orphan_tips(
     from db.engine import get_session
     from sqlalchemy import text as sql_text
     sql = """
-      SELECT t.id, t.account_id, t.fan_id, t.amount_cents, t.occurred_at,
+      SELECT t.id, t.account_id, t.fan_id, t.amount_cents, t.currency, t.occurred_at,
              t.description, t.kind, t.attributed_employee_id,
              e.display_name AS attributed_employee_name
         FROM transactions t
@@ -330,6 +330,7 @@ async def admin_ingest_tx_orphan_tips(
                 "fan_id": int(r.fan_id) if r.fan_id is not None else None,
                 "kind": r.kind,
                 "amount_cents": int(r.amount_cents or 0),
+                "currency": r.currency,
                 "occurred_at": r.occurred_at if isinstance(r.occurred_at, str)
                                 else (r.occurred_at.isoformat() if r.occurred_at else None),
                 "description": r.description,
@@ -375,7 +376,7 @@ async def admin_sales_needing_attribution(
 
     orphan_cte = """
       WITH orphans AS (
-        SELECT t.id, t.account_id, t.fan_id, t.amount_cents, t.occurred_at,
+        SELECT t.id, t.account_id, t.fan_id, t.amount_cents, t.currency, t.occurred_at,
                t.description, t.kind, t.status, t.attributed_employee_id
           FROM transactions t
           JOIN messages m ON m.account_id = t.account_id AND m.fan_id = t.fan_id
@@ -386,7 +387,7 @@ async def admin_sales_needing_attribution(
            AND t.status IN ('cleared','pending')
            AND m.sent_by_employee_id IS NULL
         UNION ALL
-        SELECT t.id, t.account_id, t.fan_id, t.amount_cents, t.occurred_at,
+        SELECT t.id, t.account_id, t.fan_id, t.amount_cents, t.currency, t.occurred_at,
                t.description, t.kind, t.status, t.attributed_employee_id
           FROM transactions t
          WHERE t.kind IN ('tip','tip_post','tip_stream')
@@ -400,7 +401,7 @@ async def admin_sales_needing_attribution(
                 AND m.created_at <= t.occurred_at
                 AND m.created_at > datetime(t.occurred_at, '-7 days'))
         UNION ALL
-        SELECT t.id, t.account_id, t.fan_id, t.amount_cents, t.occurred_at,
+        SELECT t.id, t.account_id, t.fan_id, t.amount_cents, t.currency, t.occurred_at,
                t.description, t.kind, t.status, t.attributed_employee_id
           FROM transactions t
          WHERE t.kind IN ('ppv','ppv_message','ppv_post','ppv_stream','custom')
@@ -408,7 +409,7 @@ async def admin_sales_needing_attribution(
            AND t.status IN ('cleared','pending')
            AND t.fan_id IS NOT NULL
       )
-      SELECT o.id, o.account_id, o.fan_id, o.amount_cents, o.occurred_at,
+      SELECT o.id, o.account_id, o.fan_id, o.amount_cents, o.currency, o.occurred_at,
              o.description, o.kind, o.status, o.attributed_employee_id,
              e.display_name AS attributed_employee_name
         FROM orphans o
@@ -474,6 +475,7 @@ async def admin_sales_needing_attribution(
                 "kind": r.kind,
                 "status": r.status,
                 "amount_cents": int(r.amount_cents or 0),
+                "currency": r.currency,
                 "occurred_at": occ,
                 "description": r.description,
                 "attributed_employee_id": (

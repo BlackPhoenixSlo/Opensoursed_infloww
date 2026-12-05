@@ -2,6 +2,7 @@ import type { ReferralsResp } from "@/hooks/useReferrals";
 import type { EmployeeSalesPoint, PerEmployeeResp, PerEmployeeRow, PerModelResp } from "@/hooks/useStats";
 import { cellMode } from "@/lib/cellFlag";
 import { eachCell, eachCellSettled } from "@/lib/cellMap";
+import { mergeSubtotals, subtotalsOf, type Subtotal } from "@/lib/format";
 import { relay, type RelayContext } from "@/lib/relay";
 
 export interface CellPartial {
@@ -22,6 +23,8 @@ export function acrossCells<T>(path: string, merge: (parts: T[]) => T,
     (cellId, signal) => relay.get<T>(path, { ...ctx, cellId }, signal), { exclude },
   ).then(merge);
 }
+
+export type RevenueSubtotal = Subtotal & { net_cents?: number };
 
 export function acrossCellsPartial<T extends object>(path: string, merge: (parts: T[]) => T,
   options?: CellOptions): Promise<T & CellPartial> {
@@ -50,6 +53,13 @@ export function oneOrAcrossCellsPartial<T extends object>(
   return account ? relay.get<T>(path, ctx) : acrossCellsPartial(path, merge, ctx);
 }
 
+export function revenueSubtotals(parts: { subtotals?: RevenueSubtotal[] }[]): { subtotals?: RevenueSubtotal[] } {
+  if (!parts.some((p) => p.subtotals)) return {};
+  const net = new Map(mergeSubtotals(parts.map((p) => p.subtotals?.map((s) => ({ currency: s.currency, cents: s.net_cents ?? 0 }))))
+    .map((s) => [s.currency, s.cents]));
+  return { subtotals: mergeSubtotals(parts.map((p) => p.subtotals)).map((s) => ({ ...s, net_cents: net.get(s.currency) ?? 0 })) };
+}
+
 export function mergeReferrals(parts: ReferralsResp[]): ReferralsResp {
   return { rows: parts.flatMap((p) => p.rows ?? []), unavailable: parts.flatMap((p) => p.unavailable ?? []) };
 }
@@ -65,6 +75,7 @@ export function mergePerEmployee<T extends EmployeeParts>(parts: T[]): T {
         byEmployee.set(e.employee_id, { ...e, revenue_by_kind: { ...e.revenue_by_kind } });
         continue;
       }
+      Object.assign(was, subtotalsOf([was, e]));
       was.display_name ??= e.display_name;
       was.messages_sent += e.messages_sent;
       was.ppv_conversions += e.ppv_conversions;
@@ -79,6 +90,7 @@ export function mergePerEmployee<T extends EmployeeParts>(parts: T[]): T {
     ...parts[0],
     employees: [...byEmployee.values()].sort((a, b) => b.revenue_cents - a.revenue_cents),
     attribution_fallback: parts.find((p) => p.attribution_fallback)?.attribution_fallback ?? null,
+    ...subtotalsOf(parts),
   } as T;
   if (!parts.length || parts.some((p) => p.series)) {
     const days = new Map<string, EmployeeSalesPoint>();
@@ -96,12 +108,15 @@ export function mergePerEmployee<T extends EmployeeParts>(parts: T[]): T {
 
 const ACTIVE_SUBS_RANK = ["subscription_expires_at", "transactions_31d"];
 
+const currencyRank = (c: string | null | undefined) => (c === undefined || c === "USD" ? "0" : c === null ? "2" : `1${c}`);
+
 export function mergePerModel(parts: PerModelResp[]): PerModelResp {
   const sources = parts.map((p) => p.active_subs_source);
   return {
     from: parts[0]?.from ?? null,
     to: parts[0]?.to ?? null,
     active_subs_source: ACTIVE_SUBS_RANK.find((s) => sources.includes(s)) ?? "unavailable",
-    per_model: parts.flatMap((p) => p.per_model ?? []).sort((a, b) => b.total_revenue_cents - a.total_revenue_cents),
+    per_model: parts.flatMap((p) => p.per_model ?? []).sort((a, b) =>
+      currencyRank(a.currency).localeCompare(currencyRank(b.currency)) || b.total_revenue_cents - a.total_revenue_cents),
   };
 }

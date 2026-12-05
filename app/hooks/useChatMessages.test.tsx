@@ -435,6 +435,36 @@ describe("useChatMessages headSettled (the cursor is fetch-derived)", () => {
     await waitFor(() => expect(result.current.headSettled).toBe(true));
   });
 
+  it("an empty last head page (OF has nothing, relay rows only) settles it", async () => {
+    client.setQueryData(KEY, [msg(1), msg(2)], { updatedAt: 0 });
+    relayGet.mockResolvedValueOnce(resp([], false));
+    const { result } = renderHook(() => useChatMessages({ accountId: ACCT, fanId: FAN }), { wrapper });
+    await waitFor(() => expect(result.current.headSettled).toBe(true));
+    expect(result.current.hasOlder).toBe(false);
+  });
+
+  it("an empty last peek prefetch is OF's own answer (relay forwards peek=1 to OF): a mount riding it is settled", async () => {
+    client.setQueryData(KEY, [msg(1), msg(2)], { updatedAt: 0 });
+    relayGet.mockResolvedValueOnce(resp([], false));
+    await prefetchChatMessages(client, ACCT, FAN, { staleTime: 60_000 });
+    expect(relayGet.mock.calls[0][0]).toContain("peek=1");
+    const { result } = renderHook(
+      () => useChatMessages({ accountId: ACCT, fanId: FAN, prefetchWindowMs: 60_000 }), { wrapper },
+    );
+    expect(result.current.headSettled).toBe(true);
+    expect(relayGet).toHaveBeenCalledTimes(1);
+  });
+
+  it("an empty peek prefetch with more history does not settle it", async () => {
+    client.setQueryData(KEY, [msg(1), msg(2)], { updatedAt: 0 });
+    relayGet.mockResolvedValueOnce({ list: [], hasMore: true });
+    await prefetchChatMessages(client, ACCT, FAN, { staleTime: 60_000 });
+    const { result } = renderHook(
+      () => useChatMessages({ accountId: ACCT, fanId: FAN, prefetchWindowMs: 60_000 }), { wrapper },
+    );
+    expect(result.current.headSettled).toBe(false);
+  });
+
   it("a mount riding a prefetched head page in the cache is settled without a read of its own", async () => {
     relayGet.mockResolvedValue(resp([msg(101), msg(100)], true));
     await prefetchChatMessages(client, ACCT, FAN, { staleTime: 60_000 });

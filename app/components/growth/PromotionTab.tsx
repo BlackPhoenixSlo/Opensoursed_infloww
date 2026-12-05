@@ -14,7 +14,7 @@ import {
   usePromotions, useCreatePromotion, useDeletePromotion, useFinishPromotion, useOfMe, useSetPromoAutoReactivate,
   type PromoCampaign, type PromoCreated,
 } from "@/hooks/useGrowth";
-import { NOT_WIRED, Unreachable } from "@/components/growth/LinksListFrame";
+import { NOT_WIRED, Unreachable, unreachableText } from "@/components/growth/LinksListFrame";
 import { usePagedFilters } from "@/hooks/pagedFilters";
 import PromoListRow from "@/components/growth/PromoListRow";
 import PromoReactivateCard from "@/components/growth/PromoReactivateCard";
@@ -31,6 +31,8 @@ import {
   preemptUsable, takeoverNotice, type TakenFrom,
 } from "@/components/growth/createPromotionForm";
 import { EXTRA_LABEL } from "@/lib/openinflowwwwExtras";
+import { useAccountPlatform } from "@/hooks/useCan";
+import { copyPlatformName } from "@/lib/platform";
 import { ofErrorMessage, unresolvedId } from "@/lib/ofMirrorWrites";
 import { RelayError } from "@/lib/relay";
 import { cn } from "@/lib/utils";
@@ -88,7 +90,13 @@ function Tips() {
   );
 }
 
+export const unconfirmedText = (platform: string, refused?: string | null) =>
+  `Sent, but ${platform} hasn't confirmed it. ${refused || `It shows here once ${platform} lists it`}.`;
+export const readAgainTitle = (platform: string) => `${EXTRA_LABEL}: read ${platform} again`;
+export const realPromoLead = (platform: string) => `Creates a real ${platform} promotion: `;
+
 export default function PromotionTab({ accountId, creatorsLoading = false }: { accountId: string | null; creatorsLoading?: boolean }) {
+  const platform = copyPlatformName(useAccountPlatform(accountId));
   const promosQ = usePromotions(accountId);
   const deleteM = useDeletePromotion(accountId);
   const finishM = useFinishPromotion(accountId);
@@ -134,7 +142,7 @@ export default function PromotionTab({ accountId, creatorsLoading = false }: { a
         {/* OF answered without the new promo: nothing proves it exists yet, so never "Created". */}
         {made?.create === "unknown" && (
           <div role="status" className="break-words text-[14px] text-warn">
-            Sent, but OnlyFans hasn&apos;t confirmed it. {made.auto_reactivate_refused || "It shows here once OnlyFans lists it"}.
+            {unconfirmedText(platform, made.auto_reactivate_refused)}
           </div>
         )}
         {made && made.create !== "unknown" && made.auto_reactivate_refused && (
@@ -146,7 +154,7 @@ export default function PromotionTab({ accountId, creatorsLoading = false }: { a
           </div>
         )}
         {!ofAvailable && !promosQ.isLoading && accountId && (
-          <Unreachable text="OnlyFans not reachable — showing saved campaigns only." />
+          <Unreachable text={unreachableText(platform, "showing saved campaigns only.")} />
         )}
       </section>
 
@@ -156,7 +164,7 @@ export default function PromotionTab({ accountId, creatorsLoading = false }: { a
           <div className="flex items-center gap-4">
             <IfSwitch aria-label="Show expired" label="Show expired" checked={showExpired}
               onChange={(on) => set({ showExpired: on })} />
-            <button type="button" aria-label="Refresh" title={`${EXTRA_LABEL}: read OnlyFans again`}
+            <button type="button" aria-label="Refresh" title={readAgainTitle(platform)}
               onClick={() => void promosQ.refetch()} disabled={promosQ.isFetching}
               className="grid h-7 w-7 place-items-center rounded-md border border-border text-fg-dim hover:text-accent disabled:opacity-50">
               <RotateCw size={14} aria-hidden className={promosQ.isFetching ? "animate-spin" : undefined} />
@@ -370,6 +378,7 @@ function TrialRetickModal({ accountId, campaign, onClose }: {
 function CreatePromotionModal({ accountId, kept, onClose, onCreated }: {
   accountId: string | null; kept: TakenFrom | null; onClose: () => void; onCreated: (out: CreateNotice | null) => void;
 }) {
+  const platform = copyPlatformName(useAccountPlatform(accountId));
   const meQ = useOfMe(accountId);
   const createM = useCreatePromotion(accountId);
   const [state, dispatch] = useReducer(createPromotionReducer, INITIAL_CREATE);
@@ -486,7 +495,7 @@ function CreatePromotionModal({ accountId, kept, onClose, onCreated }: {
         )}
         {takeover && <p data-takeover className="break-words text-[14px] text-warn">{takeover}</p>}
         <p className="text-[12px] text-fg-dim">
-          Creates a real OnlyFans promotion: {offer}, {promoAudience(body.type.join(",")).toLowerCase()}, {cap}, {ends}.
+          {realPromoLead(platform)}{offer}, {promoAudience(body.type.join(",")).toLowerCase()}, {cap}, {ends}.
         </p>
         {err && <div className="text-err text-[12px]" role="alert">{err}</div>}
         {unresolved !== null && (

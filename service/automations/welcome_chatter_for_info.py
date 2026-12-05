@@ -18,6 +18,7 @@ import read_flip
 import run_slot
 import send_ops
 import llm_client
+import platforms
 from . import _daylog
 from . import _language
 from . import _voice
@@ -34,7 +35,7 @@ from llm_client import LLMCapExceeded
 from ._prompt_rules import (
     BIO_CONSISTENCY_GUARDRAIL,
     NO_NARRATION_RULE, ONPLATFORM_GUARDRAIL,
-    STYLE_3LINE, STYLE_BRIEF, STYLE_MAX_BUBBLES,
+    STYLE_3LINE, STYLE_BRIEF, STYLE_MAX_BUBBLES, account_guardrail,
 )
 from ._textutil import is_substantive_msg, nonempty
 from ._style_flags import (
@@ -129,7 +130,7 @@ async def _load_persona(account_id: str) -> str:
     async with get_session() as s:
         cfg = await s.get(AccountAiConfig, account_id)
     return compose_persona(cfg, fallback=(
-        "You are a warm, flirty OnlyFans creator chatting with one of your fans."))
+        f"You are a warm, flirty {platforms.prompt_label(account_id)} creator chatting with one of your fans."))
 
 
 
@@ -387,6 +388,7 @@ def _build_messages(persona: str, f: Fan, c: _Candidate,
                     opener: "_openers.Opener | None" = None,
                     v: "_voice.VoiceBlocks" = _voice.HER,
                     day: "_daylog.Day" = _daylog.NO_DAY,
+                    guardrail: str = ONPLATFORM_GUARDRAIL,
                     address: str | None = None,
                     ) -> tuple[list[dict], list[str]]:
     questions = _questions_still_needed(f, asked)
@@ -484,7 +486,7 @@ def _build_messages(persona: str, f: Fan, c: _Candidate,
                  "the STICKER line, no text. text only if truly none fits. "
                  "Never write this instruction out as the message.")
     humanizer = f"\n\n{v.humanizer}" if style_on else v.emoji_vocab
-    nonnative = f"\n\n{NONNATIVE_REGISTER}" if nonnative_on else ""
+    nonnative = f"\n\n{NONNATIVE_REGISTER}" if nonnative_on and lang == "en" else ""
     _sticker_block = cat_stickers.prompt_block(sticker_mode, v.voice)
     stickers = f"\n\n{_sticker_block}" if _sticker_block else ""
 
@@ -517,7 +519,7 @@ def _build_messages(persona: str, f: Fan, c: _Candidate,
         f"{NO_NARRATION_RULE}"
         f"{nudes_rule}"
         f"{_good_examples(f, asked, have_durable_name)}\n"
-        f"{ONPLATFORM_GUARDRAIL}\n\n"
+        f"{guardrail}\n\n"
         f"{v.live_proof}\n\n"
         f"{BIO_CONSISTENCY_GUARDRAIL}"
         f"{humanizer}{nonnative}{stickers}\n\n"
@@ -1048,6 +1050,8 @@ class _RunConfig(_PayloadKnobs):
     closing: _ClosingPPV | None
     mid_funnel_fans: set[int]
     promo_spam: set[int]
+    guardrail: str
+    of_word_list: bool
 
 
 async def _load_run_config(account_id: str, payload: dict, knobs: _PayloadKnobs, *,
@@ -1087,7 +1091,8 @@ async def _load_run_config(account_id: str, payload: dict, knobs: _PayloadKnobs,
         strip_emoji_on=strip_emoji_on, max_bubbles=max_bubbles, persona=persona,
         clock_tz=clock_tz, day=day, banned_words=banned_words, banned_mode=banned_mode,
         blacklist=blacklist, skip_list=skip_list, max_fan_messages=max_fan_messages,
-        closing=closing, mid_funnel_fans=mid_funnel_fans, promo_spam=promo_spam)
+        closing=closing, mid_funnel_fans=mid_funnel_fans, promo_spam=promo_spam,
+        guardrail=account_guardrail(account_id), of_word_list=platforms.of_word_list(account_id))
 
 
 TurnKind = Literal["sent", "dry_run", "cooldown", "locked", "closing_cut", "closing_preview",
@@ -1252,7 +1257,7 @@ async def _turn_generate(t: _Turn, asked: set, opener, fan_lang: str,
         clock=clock_line(cfg.clock_tz),
         sticker_mode=sticker_mode,
         day=cfg.day,
-        opener=opener, v=cfg.voice_blocks, address=cfg.fan_address)
+        opener=opener, v=cfg.voice_blocks, guardrail=cfg.guardrail, address=cfg.fan_address)
     try:
         res = await freed_chat(
             budget_s=INLINE_MAX_S,
@@ -1279,7 +1284,7 @@ async def _turn_generate(t: _Turn, asked: set, opener, fan_lang: str,
     return (res.content or "").strip(), presented
 
 
-async def _turn_tag_and_finalize(t: _Turn, raw: str, sticker_mode: str):
+async def _turn_tag_and_finalize(t: _Turn, raw: str, sticker_mode: str, fan_lang: str = "en"):
     cfg, account_id, fan_id = t.cfg, t.cfg.account_id, t.c.fan_id
     raw, sticker_tag = cat_stickers.parse_marker(raw)
     if sticker_mode == "skip":
@@ -1296,7 +1301,7 @@ async def _turn_tag_and_finalize(t: _Turn, raw: str, sticker_mode: str):
         consistency=ConsistencyCtx(
             fan=t.f, persona=cfg.persona, model=cfg.model,
             last_inbound=t.c.last_body or "") if cfg.consistency_on else None,
-        strip_emoji=strip_emoji_on, v=cfg.voice_blocks)
+        strip_emoji=strip_emoji_on, v=_voice.in_lang(cfg.voice_blocks, fan_lang))
     return raw, sticker_tag
 
 
@@ -1307,7 +1312,8 @@ async def _turn_shape(t: _Turn, raw: str, fan_lang: str, sticker_tag) -> list[st
                                 f.of_display_name) if n]
     shaped = _reply_shape.shape_parts(raw, _reply_shape.ShapeCtx(
         seed_id=fan_id, max_bubbles=cfg.max_bubbles, max_chars=_REPLY_MAX_CHARS,
-        lang=fan_lang, echo_of=c.last_body, style_on=cfg.style_on,
+        lang=fan_lang, restrict_lang=fan_lang if cfg.of_word_list else None,
+        echo_of=c.last_body, style_on=cfg.style_on,
         recent_out=[b for d, b in c.messages if d == "out"],
         allow_empty=sticker_tag is not None,
         banned_words=cfg.banned_words, banned_mode=cfg.banned_mode,
@@ -1331,7 +1337,7 @@ async def _turn_shape(t: _Turn, raw: str, fan_lang: str, sticker_tag) -> list[st
         protect = name_protect + (list(NONNATIVE_OUTPUTS) if cfg.nonnative_on else [])
         parts = await apply_typo_throttle(
             account_id, fan_id, parts, random.Random(f"{fan_id}:{raw}"),
-            protect=protect, max_bubbles=cfg.max_bubbles)
+            protect=protect, max_bubbles=cfg.max_bubbles, lang=fan_lang)
     return parts
 
 
@@ -1522,7 +1528,7 @@ async def _turn(cfg: _RunConfig, c: _Candidate, fan_row: Fan | None,
         if gen is None:
             return t.out
         raw, presented = gen
-        raw, sticker_tag = await _turn_tag_and_finalize(t, raw, sticker_mode)
+        raw, sticker_tag = await _turn_tag_and_finalize(t, raw, sticker_mode, fan_lang)
         if not cfg.dry_run:
             # Before the send on purpose: _MAX_TURNS counts attempts, so an undeliverable fan still graduates.
             await _bump_attempt(account_id, fan_id, now)

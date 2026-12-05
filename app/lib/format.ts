@@ -14,6 +14,67 @@ export function fmtPrice(cents: number | null | undefined): string {
   return `${c < 0 ? "-" : ""}$${s}`;
 }
 
+const currencyFormat = (currency: string) => new Intl.NumberFormat("en-US", { style: "currency", currency });
+
+export const minorDigits = (currency: string): number => currencyFormat(currency).resolvedOptions().maximumFractionDigits!;
+
+export function fmtMoney(cents: number | null | undefined, currency: string): string {
+  if (cents == null || Number.isNaN(cents)) return "—";
+  return currencyFormat(currency).format(Math.round(cents) / 10 ** minorDigits(currency));
+}
+
+export function plainAmount(cents: number, currency: string): string {
+  const digits = minorDigits(currency);
+  return (cents / 10 ** digits).toFixed(digits);
+}
+
+export function money(
+  cents: number | null | undefined, currency: string | null, usd: (c: number | null | undefined) => string = fmtPrice,
+): string {
+  if (currency == null) return "—";
+  return currency === "USD" ? usd(cents) : fmtMoney(cents, currency);
+}
+
+export interface Subtotal { currency: string; cents: number }
+
+export function mergeSubtotals(lists: (Subtotal[] | null | undefined)[]): Subtotal[] {
+  const by = new Map<string, number>();
+  for (const s of lists.flatMap((l) => l ?? [])) by.set(s.currency, (by.get(s.currency) ?? 0) + s.cents);
+  return [...by].map(([currency, cents]) => ({ currency, cents }))
+    .sort((a, b) => Number(b.currency === "USD") - Number(a.currency === "USD") || a.currency.localeCompare(b.currency));
+}
+
+export function subtotalsOf(parts: ({ subtotals?: Subtotal[] } | null | undefined)[]): { subtotals?: Subtotal[] } {
+  return parts.some((p) => p?.subtotals) ? { subtotals: mergeSubtotals(parts.map((p) => p?.subtotals)) } : {};
+}
+
+type Priced = { currency?: string | null; rows?: readonly unknown[]; subtotals?: readonly Subtotal[] | null };
+export const codeOf = (p: { currency?: string | null }): string | null => (p.currency === undefined ? "USD" : p.currency);
+const holdsMoney = (p: Priced) =>
+  (p.rows === undefined && p.subtotals == null) || !!p.rows?.length || !!p.subtotals?.some((s) => s.cents !== 0);
+
+export function currencyOf(parts: readonly Priced[]): { currency?: string | null } {
+  if (!parts.some((p) => p.currency !== undefined)) return {};
+  const priced = parts.filter(holdsMoney);
+  const codes = new Set((priced.length ? priced : parts).map(codeOf)
+    .filter((c): c is string => c !== null));
+  return { currency: codes.size === 1 ? [...codes][0] : null };
+}
+
+export function sameCurrencyParts<T extends Priced>(parts: readonly T[]): readonly T[] {
+  return currencyOf(parts).currency === null ? parts.filter((p) => (p.currency ?? "USD") === "USD") : parts;
+}
+
+export const OTHER_CURRENCIES = "Other currencies, each in its own currency, never converted or added to the USD figure";
+
+export function otherSubtotalList(subs: Subtotal[] | null | undefined, own: string | null = "USD"): Subtotal[] {
+  return mergeSubtotals([subs]).filter((s) => s.currency !== own && s.cents !== 0);
+}
+
+export function otherSubtotals(subs: Subtotal[] | null | undefined, own: string | null = "USD"): string {
+  return otherSubtotalList(subs, own).map((s) => fmtMoney(s.cents, s.currency)).join(" · ");
+}
+
 export function fmtCentsBlankZero(c: number | null | undefined): string {
   if (c == null || c === 0 || Number.isNaN(c)) return "—";
   return fmtCents(c);
@@ -24,9 +85,13 @@ export function dollarsToCents(raw: string): number | null {
   return raw.trim() === "" || !Number.isFinite(n) || n < 0 ? null : Math.round(n * 100);
 }
 
-export function fmtSpend(cents: number): string {
-  const dollars = Math.round(cents / 100);
-  return dollars > 9_999 ? `$${Math.round(dollars / 100) / 10}k` : `$${dollars.toLocaleString("en-US")}`;
+export const currencySign = (currency: string): string =>
+  currency === "USD" ? "$" : currencyFormat(currency).formatToParts(0).find((p) => p.type === "currency")!.value;
+
+export function fmtSpend(cents: number, currency = "USD"): string {
+  const whole = Math.round(cents / 10 ** minorDigits(currency));
+  const sign = currencySign(currency);
+  return whole > 9_999 ? `${sign}${Math.round(whole / 100) / 10}k` : `${sign}${whole.toLocaleString("en-US")}`;
 }
 
 export function fmtInt(n: number | null | undefined): string {

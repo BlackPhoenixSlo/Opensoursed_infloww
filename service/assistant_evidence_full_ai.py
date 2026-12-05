@@ -45,7 +45,7 @@ class FullAi(NamedTuple):
     by_webhook: bool
     fans: Any
     fans_ok: bool
-    spend_cents: int
+    spend_cents: int | None
     top_spend_cents: int
     stop: str | None
     audience_why: str | None
@@ -194,7 +194,7 @@ def _full_ai_state(fa: FullAi) -> list[str]:
     out.append("- Full AI's own check on local rows: "
                + (_stop_words(fa) + " — it will not answer him"
                   if fa.stop else "nothing stops him")
-               + f". Lifetime {usd(fa.spend_cents)} vs top spend "
+               + f". Lifetime {'unknown' if fa.spend_cents is None else usd(fa.spend_cents)} vs top spend "
                + (usd(fa.top_spend_cents) if fa.top_spend_cents else "off") + "."
                + (f" Audience: {fa.audience_why}." if fa.audience_why else ""))
     return out

@@ -185,6 +185,13 @@ describe("buttons", () => {
     expect(screen.getByRole("button")).toHaveClass("h-9");
   });
 
+  it("a pressed IfButton keeps full strength while it cannot be pressed again; a plain disabled one fades", () => {
+    const { rerender } = render(<IfButton variant="primary" aria-pressed disabled>Live</IfButton>);
+    expect(screen.getByRole("button")).toHaveClass("aria-pressed:disabled:opacity-100", "disabled:opacity-50");
+    rerender(<IfButton disabled>Make draft live</IfButton>);
+    expect(screen.getByRole("button")).not.toHaveAttribute("aria-pressed");
+  });
+
   it("IfLearn links out in a new tab", () => {
     render(<IfLearn href="https://help.example/x" />);
     const a = screen.getByRole("link", { name: "Learn" });

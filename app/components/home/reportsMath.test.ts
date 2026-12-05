@@ -3,8 +3,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { PerModelRow } from "@/hooks/useStats";
 
 import {
-  type ColCtx, type RevResp, DEFAULT_RANGE, STAT_COLS, cellCsv, chargebacksCents, colTotal, creatorDayRows, creatorRows, datePresets,
-  dailyOf, daysFrom, forGrowth, grossOf, netOf, rollUp, sumKinds, totalGrowthOf, totalOf, viewOf,
+  type ColCtx, type RevResp, DEFAULT_RANGE, STAT_COLS, agencyCentsOf, cellCsv, cellText, chargebacksCents, colSubtotals, colTotal,
+  creatorDayRows, creatorRows, datePresets,
+  dailyOf, daysFrom, forGrowth, grossOf, netOf, oneCurrency, rollUp, sumKinds, totalGrowthOf, totalOf, viewOf,
 } from "./reportsMath";
 import { referralsGap } from "@/hooks/useReferrals";
 import { netMissingNote } from "./netMissingNote";
@@ -94,7 +95,7 @@ describe("dailyOf", () => {
 
 describe("cellCsv", () => {
   const m = {
-    account_id: "a1", display_name: 'Ann, "the" Best', total_revenue_cents: 123_456, total_net_revenue_cents: 98_765,
+    account_id: "a1", display_name: 'Ann, "the" Best', currency: "USD", total_revenue_cents: 123_456, total_net_revenue_cents: 98_765,
     revenue_by_kind: { tip: 1999, subscription: 1000, ppv: 500 }, avg_reply_seconds: 185, messages_sent: 1234,
   } as unknown as PerModelRow;
   it.each([
@@ -133,6 +134,42 @@ describe("cellCsv", () => {
   });
 });
 
+describe("per-model money in each Creator's currency", () => {
+  const usd = { account_id: "a1", currency: "USD", total_revenue_cents: 10_000, total_net_revenue_cents: 8000,
+    revenue_by_kind: { tip: 10_000 } } as unknown as PerModelRow;
+  const eur = { ...usd, account_id: "a2", currency: "EUR", total_revenue_cents: 261, total_net_revenue_cents: 209,
+    revenue_by_kind: { tip: 261 } } as unknown as PerModelRow;
+  const mixed = { ...eur, account_id: "a3", currency: null } as unknown as PerModelRow;
+  const rows = [usd, eur, mixed];
+  it("USD totals count USD Creators only", () => {
+    expect(colTotal(col("totalEarnings"), rows, gross)).toBe(10_000);
+    expect(agencyCentsOf(rows, false)).toBe(10_000);
+    expect(agencyCentsOf(rows, true)).toBe(8000);
+  });
+  it("other currencies sum per currency, a mixed-currency Creator left out", () => {
+    expect(colSubtotals(col("totalEarnings"), rows, gross)).toEqual([{ currency: "EUR", cents: 261 }]);
+    expect(colSubtotals(col("totalEarnings"), [usd], gross)).toEqual([]);
+  });
+  it("one EUR Creator: the total is in EUR and nothing is left for subtotals", () => {
+    expect(colTotal(col("totalEarnings"), [eur], gross, "EUR")).toBe(261);
+    expect(colSubtotals(col("totalEarnings"), [eur], gross, "EUR")).toEqual([]);
+    expect(colTotal(col("totalEarnings"), [eur], gross)).toBe(0);
+  });
+  it("each Creator's cell reads in its own currency", () => {
+    expect(cellText(col("totalEarnings"), usd, gross)).toBe("$100");
+    expect(cellText(col("totalEarnings"), eur, gross)).toBe("€2.61");
+    expect(cellText(col("totalEarnings"), mixed, gross)).toBe("—");
+    expect(cellText(col("avgHourlyEarnings"), eur, gross)).toBe("€0.11");
+    expect(cellCsv(col("totalEarnings"), eur, gross)).toBe("2.61 EUR");
+    expect(cellCsv(col("totalEarnings"), mixed, gross)).toBe("");
+  });
+  it("Contribution % is a USD share: a non-USD Creator has none", () => {
+    const ctx = { ...gross, agencyCents: agencyCentsOf(rows, false) };
+    expect(cellText(col("contributionPercent"), usd, ctx)).toBe("100.00%");
+    expect(cellText(col("contributionPercent"), eur, ctx)).toBe("-");
+  });
+});
+
 describe("netMissingNote", () => {
   it.each([
     [1, "Net", "1 sale in this period has no net figure from OnlyFans yet, so Net leaves it out."],
@@ -141,6 +178,31 @@ describe("netMissingNote", () => {
     [3, "net earnings", "3 sales in this period have no net figure from OnlyFans yet, so net earnings leave them out."],
   ] as const)("%i %s", (n, noun, want) => {
     expect(netMissingNote(n, noun)).toBe(want);
+  });
+});
+
+describe("oneCurrency: every read a view combines resolves one currency", () => {
+  const read = (currency: string | null | undefined, cents: number, subtotals?: { currency: string; cents: number }[]) =>
+    ({ data: { rows: cents ? [{ day: null, kind: "tip", total_cents: cents, count: 1, net_cents: cents }] : [], currency, subtotals } });
+  const refs = read("USD", 5000);
+  it.each([
+    ["EUR sales + USD referrals: USD rows only, the EUR beside", [read("EUR", 10000), refs], [], "USD", true, 5000,
+      [{ currency: "EUR", cents: 10000 }]],
+    ["USD now vs EUR before: no growth", [read("USD", 20000)], [read("EUR", 10000)], "USD", false, 20000, []],
+    ["EUR both windows, empty referrals: EUR, growth", [read("EUR", 10000), read("USD", 0)], [read("EUR", 5000)], "EUR", true, 10000, []],
+    ["a mixed Cell merge keeps its USD rows, its EUR subtotal beside", [read(null, 100, [{ currency: "USD", cents: 100 },
+      { currency: "EUR", cents: 8000 }])], [], "USD", true, 100, [{ currency: "EUR", cents: 8000 }]],
+    ["older relay (no currency) counts as USD", [read(undefined, 300)], [read("USD", 100)], "USD", true, 300, []],
+    ["no money anywhere: the fallback", [read("EUR", 0)], [], "GBP", true, 0, []],
+  ] as const)("%s", (_n, now, prior, cur, growth, kept, others) => {
+    const one = oneCurrency(now, prior, "GBP");
+    expect([one.cur, one.growth]).toEqual([cur, growth]);
+    expect(totalOf(sumKinds(one.reads(now), grossOf))).toBe(kept);
+    expect(one.others(now, false)).toEqual(others);
+  });
+  it("reversals' other currencies carry the chargeback sign", () => {
+    const now = [read("USD", 100), read("EUR", 2000)];
+    expect(oneCurrency(now, [], "USD").others(now.slice(1), true, -1)).toEqual([{ currency: "EUR", cents: -2000 }]);
   });
 });
 
@@ -184,6 +246,13 @@ describe("creatorDayRows", () => {
       const cols = r.slice(3, -1) as number[];
       expect(Math.round(cols.reduce((a, c) => a + c, 0) * 100)).toBe(Math.round((r[2] as number) * 100));
     }
+  });
+  it("an EUR Creator's day amounts carry EUR like the Total export", async () => {
+    const eur = (id: string) => Promise.resolve({ earned: { ...earned[id], currency: "EUR" }, reversed: { ...reversed[id], currency: "EUR" } });
+    expect((await creatorDayRows([ann], ["2026-01-01", "2026-01-02"], false, eur)).slice(1)).toEqual([
+      ["Ann", "2026-01-01", "18.00 EUR", "10.00 EUR", "0.00 EUR", "0.00 EUR", "5.00 EUR", "3.00 EUR", "0.00 EUR"],
+      ["Ann", "2026-01-02", "0.00 EUR", "0.00 EUR", "0.00 EUR", "0.00 EUR", "0.00 EUR", "0.00 EUR", "-28.88 EUR"],
+    ]);
   });
 });
 

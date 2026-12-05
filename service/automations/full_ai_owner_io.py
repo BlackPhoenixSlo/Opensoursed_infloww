@@ -9,6 +9,7 @@ from typing import NamedTuple
 from sqlalchemy import select
 
 import job_queue
+import platforms
 import runtime_switches
 from audience_include import audience_allows_fan
 from automations import _funnel_walkers
@@ -18,6 +19,7 @@ from automations._skiplist import HARD_SKIP_REASONS, should_skip_muted_creator
 from automations.full_ai_owner import OwnerFacts, claims, fan_after, in_fans, of_app_human, yield_left_s
 from db.engine import get_session
 from db.models import AccountAiConfig, Blacklist, Fan, FunnelState, MassRun, Message, SkipList
+from local_thread import thread_reader
 
 log = logging.getLogger(__name__)
 
@@ -188,7 +190,8 @@ async def _human(account_id: str, fan_id: int, anchor_at: datetime, client,
     if not live_read or client is None:
         return None, None, None
     try:
-        data = await asyncio.to_thread(lambda: client.get_messages(fan_id, limit=10, peek=True))
+        src = thread_reader(account_id, client)
+        data = await asyncio.to_thread(lambda: src.get_messages(fan_id, limit=10, peek=True))
         items = data.get("list") if isinstance(data, dict) else data
         items = [m for m in items or [] if isinstance(m, dict)]
         ids = {int(m["id"]) for m in items if isinstance(m.get("id"), (int, str)) and str(m["id"]).isdigit()}
@@ -221,6 +224,10 @@ async def start_human_yield(account_id: str, fan_id: int, sent_at: datetime) -> 
     await fan_lease.start_fan_cooldown(account_id, fan_id, cooldown_s=left)
 
 
+def spend_of(account_id: str, fan) -> int | None:
+    return int(getattr(fan, "lifetime_spend_cents", 0) or 0) if platforms.usd_ledger(account_id) else None
+
+
 async def load(account_id: str, fan_id: int, anchor_at: datetime, *, client=None,
                live_read: bool = False, ours: frozenset[int] | set[int] = frozenset(),
                cached: bool = False) -> OwnerFacts:
@@ -241,7 +248,7 @@ async def load(account_id: str, fan_id: int, anchor_at: datetime, *, client=None
     audience_ok, _why = await audience_allows_fan(account_id, fan_id, kind=AUDIENCE_KIND)
     return OwnerFacts(
         off=off, listed=listed, hard_skip=hard, audience_ok=bool(audience_ok), human=human, human_at=human_at,
-        walk_advancing=walk, spend_cents=int(getattr(fan, "lifetime_spend_cents", 0) or 0),
+        walk_advancing=walk, spend_cents=spend_of(account_id, fan),
         top_spend_cents=_top_spend_cents(cfg), fan_newest=his)
 
 

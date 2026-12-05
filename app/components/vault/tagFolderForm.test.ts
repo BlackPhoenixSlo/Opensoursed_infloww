@@ -1,3 +1,5 @@
+import { publishTitle as publishTitleText, publishQuestion as publishQuestionText, publishedText as publishedLine } from "@/components/vault/tagFolderForm";
+import { copyPlatformName, type Platform } from "@/lib/platform";
 import { describe, expect, it } from "vitest";
 
 import {
@@ -106,7 +108,20 @@ describe("texts", () => {
     expect(savedText({ folderId: 1, name: "f", items })).toBe(want);
   });
   it("the confirm states the count; published says what was sent", () => {
-    expect(publishQuestion(F)).toContain("adds all 12 items");
-    expect(publishedText({ pushed: 12 })).toBe("Published to OnlyFans · 12 items");
+    expect(publishQuestion(F, "OnlyFans")).toContain("adds all 12 items");
+    expect(publishedText({ pushed: 12 }, "OnlyFans")).toBe("Published to OnlyFans · 12 items");
+  });
+});
+
+describe("Tag folder publish copy names the Creator's platform", () => {
+  it.each<[string, (p: string) => string, Platform, string]>([
+    ["publish title", publishTitleText, "onlyfans", "Publish to OnlyFans?"],
+    ["publish title", publishTitleText, "privacy", "Publish to privacy.com.br?"],
+    ["publish question", (p) => publishQuestionText({ name: "Beach", items: 12, folderId: 1 } as Parameters<typeof publishQuestionText>[0], p), "onlyfans", "Publish \"Beach\" to OnlyFans? This creates an OnlyFans vault folder and adds all 12 items to it. Removing items later does not remove them on OnlyFans."],
+    ["publish question", (p) => publishQuestionText({ name: "Beach", items: 12, folderId: 1 } as Parameters<typeof publishQuestionText>[0], p), "privacy", "Publish \"Beach\" to privacy.com.br? This creates a privacy.com.br vault folder and adds all 12 items to it. Removing items later does not remove them on privacy.com.br."],
+    ["published", (p) => publishedLine({ pushed: 12 }, p), "onlyfans", "Published to OnlyFans · 12 items"],
+    ["published", (p) => publishedLine({ pushed: 12 }, p), "privacy", "Published to privacy.com.br · 12 items"],
+  ])("%s on %s", (_name, text, p, want) => {
+    expect(text(copyPlatformName(p))).toBe(want);
   });
 });

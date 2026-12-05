@@ -6,10 +6,10 @@ import { useMemo, useState } from "react";
 import { Card, Input } from "@/components/ui/primitives";
 import { usePerFanData, type FanDataRow } from "@/hooks/useStats";
 import { EXTRA_LABEL } from "@/lib/openinflowwwwExtras";
-import { fmtCents } from "@/lib/format";
+import { fmtCents, money } from "@/lib/format";
 
-function fmtSpend(n: number): string {
-  return n > 0 ? fmtCents(Math.round(n * 100)) : "—";
+function fmtSpend(n: number | null, currency: string | null): string {
+  return n != null && n > 0 ? money(Math.round(n * 100), currency, fmtCents) : "—";
 }
 function fmtDate(iso: string): string {
   if (!iso) return "—";
@@ -123,7 +123,7 @@ function Row({ r }: { r: FanDataRow }) {
       <td className="px-3 py-2 whitespace-nowrap uppercase font-mono text-[10px]">
         {r.language ? r.language : <span className="text-fg-dim">—</span>}
       </td>
-      <td className="px-3 py-2 text-right whitespace-nowrap font-medium">{fmtSpend(r.total_spend)}</td>
+      <td className="px-3 py-2 text-right whitespace-nowrap font-medium">{fmtSpend(r.total_spend, r.currency)}</td>
       <td className="px-3 py-2 text-right whitespace-nowrap">{r.message_count || "—"}</td>
       <td className="px-3 py-2 max-w-[260px]"><span className="text-fg-dim">{r.short_bio || "—"}</span></td>
       <td className="px-3 py-2 max-w-[300px]">

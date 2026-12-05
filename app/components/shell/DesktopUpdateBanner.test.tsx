@@ -1,3 +1,4 @@
+// @vitest-environment-options {"url":"https://example.test/"}
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 
@@ -5,7 +6,7 @@ import { LATEST_DESKTOP_VERSION } from "@/lib/desktopVersion";
 import { DesktopUpdateBanner } from "./DesktopUpdateBanner";
 
 const setShell = (version: string, platform = "darwin") => { window.fasttShell = { isDesktop: true, platform, version }; };
-const AE = { version: "0.2.10", scripts: { darwin: "/download/Open-AcmeDesktop.command", win32: "/download/Update-AcmeDesktop.ps1" } };
+const UPDATE = { version: "0.2.10", scripts: { darwin: "/download/Open-Example.command", win32: "/download/Update-Example.ps1" } };
 
 function serve(body: unknown, ok = true) {
   const fetchMock = vi.fn().mockResolvedValue({ ok, json: async () => body });
@@ -18,7 +19,7 @@ afterEach(() => { cleanup(); delete window.fasttShell; vi.unstubAllGlobals(); })
 
 describe("DesktopUpdateBanner", () => {
   it("reads the host's version.json and gives a Mac the Terminal line to copy", async () => {
-    const fetchMock = serve(AE);
+    const fetchMock = serve(UPDATE);
     const writeText = vi.fn().mockResolvedValue(undefined);
     Object.defineProperty(navigator, "clipboard", { value: { writeText }, configurable: true });
     setShell("0.2.9");
@@ -26,7 +27,7 @@ describe("DesktopUpdateBanner", () => {
     expect(await screen.findByRole("status")).toHaveTextContent("Desktop update available (v0.2.10)");
     expect(fetchMock).toHaveBeenCalledWith("/download/version.json", { cache: "no-store" });
     fireEvent.click(screen.getByRole("button", { name: "Update to v0.2.10" }));
-    const line = `curl -fsSL ${location.origin}/download/Open-AcmeDesktop.command | bash`;
+    const line = `curl -fsSL ${location.origin}/download/Open-Example.command | bash`;
     expect(screen.getByText(line)).toBeInTheDocument();
     expect(screen.getByRole("status")).toHaveTextContent("paste it in Terminal");
     await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Copy" })); });
@@ -36,16 +37,16 @@ describe("DesktopUpdateBanner", () => {
   });
 
   it("gives Windows the PowerShell line", async () => {
-    serve(AE);
+    serve(UPDATE);
     setShell("0.2.6", "win32");
     render(<DesktopUpdateBanner />);
     fireEvent.click(await screen.findByRole("button", { name: "Update to v0.2.10" }));
-    expect(screen.getByText(`irm ${location.origin}/download/Update-AcmeDesktop.ps1 | iex`)).toBeInTheDocument();
+    expect(screen.getByText(`irm ${location.origin}/download/Update-Example.ps1 | iex`)).toBeInTheDocument();
     expect(screen.getByRole("status")).toHaveTextContent("paste it in PowerShell");
   });
 
   it("falls back to the Download link when the host has no script for this OS", async () => {
-    serve(AE);
+    serve(UPDATE);
     setShell("0.2.6", "linux");
     render(<DesktopUpdateBanner />);
     expect(await screen.findByRole("link", { name: "Download" })).toHaveAttribute("href", "/download");
@@ -67,7 +68,7 @@ describe("DesktopUpdateBanner", () => {
   });
 
   it("shows again when closed for an earlier version", async () => {
-    serve(AE);
+    serve(UPDATE);
     localStorage.setItem("chatterly:desktop-update-closed", "0.2.9");
     setShell("0.2.9");
     render(<DesktopUpdateBanner />);
@@ -75,7 +76,7 @@ describe("DesktopUpdateBanner", () => {
   });
 
   it("stays hidden and never fetches on the web or with an unknown shell version; hidden when up to date", async () => {
-    const fetchMock = serve(AE);
+    const fetchMock = serve(UPDATE);
     render(<DesktopUpdateBanner />);
     cleanup();
     setShell("unknown");

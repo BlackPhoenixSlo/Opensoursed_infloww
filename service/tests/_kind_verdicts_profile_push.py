@@ -14,6 +14,9 @@ VERDICTS = {
     "onlyfans": {"apply_profiles": {"local": "same", "push": "same"},
                  "gen_info": {"local": "same", "push": "same"},
                  "process_old_fans": {"local": "same", "push": "same"}},
+    "privacy": {"apply_profiles": {"local": "same", "push": "same"},
+                "gen_info": {"local": "same", "push": "same"},
+                "process_old_fans": {"local": "same", "push": "same"}},
 }
 
 PAYLOADS = {
@@ -41,6 +44,12 @@ SAME_EFFECTS = {
                              "push": ("set_fan_custom_name", "set_fan_note", "table:fan_profiles", "table:fans",
                                       "table:skip_list")},
     },
+    "privacy": {"apply_profiles": {"local": ("table:fan_profiles", "table:fans"),
+                                   "push": ("table:fan_profiles", "table:fans")},
+                "gen_info": {"local": ("table:fan_profiles", "table:fans"),
+                             "push": ("table:fan_profiles", "table:fans")},
+                "process_old_fans": {"local": ("table:skip_list",),
+                                     "push": ("table:fan_profiles", "table:fans", "table:skip_list")}},
 }
 
 SEEDS = {

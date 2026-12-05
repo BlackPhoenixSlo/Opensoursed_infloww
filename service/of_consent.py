@@ -4,6 +4,8 @@ import logging
 from datetime import datetime
 from typing import TYPE_CHECKING
 
+from db.engine import read_only_sync_engine
+
 if TYPE_CHECKING:
     from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -21,24 +23,35 @@ def auto_accept(account_id: str | None) -> bool:
     try:
         from sqlalchemy import text
 
-        import media_cotag
-        with media_cotag._sync_engine().connect() as conn:
-            row = conn.execute(text(
+        with read_only_sync_engine().connect() as conn:
+            value = conn.execute(text(
                 "SELECT enabled FROM of_consent_accepts WHERE account_id = :a "
-                "ORDER BY id DESC LIMIT 1"), {"a": str(account_id)}).first()
-        return row is None or bool(row[0])
+                "ORDER BY id DESC LIMIT 1"), {"a": str(account_id)}).scalar()
+        return enabled(value)
     except Exception:
         log.exception("of_consent: read failed (account=%s): sending without consent", account_id)
         return False
 
 
+def _has_media(body: dict) -> bool:
+    return bool(body.get("mediaFiles"))
+
+
+def tag_refusal(detail: object, payload: dict) -> None:
+    from consent_notices import MARK, is_refusal
+
+    if isinstance(detail, dict) and is_refusal(detail.get("upstream_status"), detail.get("upstream_body")):
+        detail.update(error="consent_required", message=MARK,
+                      consent_retryable=_has_media(payload) and FIELD not in payload)
+
+
 def apply(body: dict, account_id: str | None, *, force: bool = False) -> None:
-    if body.get("mediaFiles") and (force or auto_accept(account_id)):
+    if _has_media(body) and (force or auto_accept(account_id)):
         body[FIELD] = True
 
 
-def enabled(row: OfConsentAccept | None) -> bool:
-    return row is None or bool(row.enabled)
+def enabled(value: bool | int | None) -> bool:
+    return value is None or bool(value)
 
 
 async def current(s: AsyncSession, account_id: str) -> OfConsentAccept | None:

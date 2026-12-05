@@ -24,6 +24,8 @@ import { onPopoutClick } from "@/lib/nav";
 import { fmtAgo, fmtCents } from "@/lib/format";
 import { SkeletonRows } from "@/components/ui/Skeleton";
 import { usePagedFilters } from "@/hooks/pagedFilters";
+import { useAccountPlatform } from "@/hooks/useCan";
+import { copyPlatformName } from "@/lib/platform";
 
 const MONTHS = ["January", "February", "March", "April", "May", "June", "July",
   "August", "September", "October", "November", "December"];
@@ -62,6 +64,10 @@ const NO_FILTERS: { creator: string; onFilter: OnFilter } = { creator: "all", on
 const RESET = "border-accent text-accent";
 const W = { total: "max-md:whitespace-normal max-md:leading-tight md:w-[120px]", last: "w-[200px]", action: "w-[80px]" };
 
+export const followBackNote = (platform: string) =>
+  `To also follow fans who just subscribed, turn on "Auto follow back my fans" in ${platform} ` +
+  "(Settings → Fans and following). Counts here are only the fans Auto-follow followed.";
+
 export default function AutoFollowList({ accounts, accountsLoading = false }: {
   accounts: AccountMeta[];
   accountsLoading?: boolean;
@@ -71,6 +77,7 @@ export default function AutoFollowList({ accounts, accountsLoading = false }: {
   const sw = useAutoFollowSwitch();
   const [creator, setCreator] = useState<string>("all");
   const [onFilter, setOnFilter] = useState<OnFilter>("all");
+  const platform = copyPlatformName(useAccountPlatform(creator === "all" ? null : creator));
   const [details, setDetails] = useState<string | null>(null);
 
   const byId = useMemo(() => {
@@ -100,8 +107,7 @@ export default function AutoFollowList({ accounts, accountsLoading = false }: {
       <div className="flex flex-wrap items-center gap-1 rounded-lg bg-[#b8981a15] px-3 py-2 text-[12px] text-[#b8991a]">
         <StickyNote aria-hidden className="h-4 w-4 shrink-0" />
         <span>
-          To also follow fans who just subscribed, turn on &quot;Auto follow back my fans&quot; in OnlyFans
-          (Settings → Fans and following). Counts here are only the fans Auto-follow followed.
+          {followBackNote(platform)}
         </span>
         <ExtraTag />
         <a href="https://help.infloww.com/en/articles/262109-auto-follow" target="_blank" rel="noreferrer"

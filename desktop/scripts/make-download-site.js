@@ -40,31 +40,34 @@ function setVars(src, vars, ps) {
 function renderUpdaters(templates, { app, prefix, linuxPrefix, base = "", version, names, drive = {}, sha = {} }) {
   const out = {};
   if (base || drive.windows) {
-    out[UPDATERS.win32(prefix)] = setVars(templates.win32, { App: app, Setup: names.windows, Base: base, Version: version, Drive: drive.windows || "", Sha: sha.windows || "" }, true);
+    out.win32 = {
+      name: UPDATERS.win32(prefix),
+      body: setVars(templates.win32, { App: app, Setup: names.windows, Base: base, Version: version, Drive: drive.windows || "", Sha: sha.windows || "" }, true),
+    };
   }
   if ((base && (sha.linux || sha.linuxArm)) || drive.linux || drive.linuxArm) {
-    out[UPDATERS.linux(prefix)] = setVars(templates.linux, {
-      APP: app, PREFIX: linuxPrefix, BASE: base, VERSION: version,
-      DRIVE_X86_64: drive.linux || "", DRIVE_ARM64: drive.linuxArm || "", SHA_X86_64: sha.linux || "", SHA_ARM64: sha.linuxArm || "",
-    }, false);
+    out.linux = {
+      name: UPDATERS.linux(prefix),
+      body: setVars(templates.linux, {
+        APP: app, PREFIX: linuxPrefix, BASE: base, VERSION: version,
+        DRIVE_X86_64: drive.linux || "", DRIVE_ARM64: drive.linuxArm || "", SHA_X86_64: sha.linux || "", SHA_ARM64: sha.linuxArm || "",
+      }, false),
+    };
   }
   return out;
 }
 
 function renderScript(src, { app, prefix, dmgBase = "", version = "", drive = {}, sha = {} }) {
-  const out = src
-    .replace(/^SHA_ARM64=".*"$/m, `SHA_ARM64="${sha.macArm || ""}"`)
-    .replace(/^SHA_X64=".*"$/m, `SHA_X64="${sha.macIntel || ""}"`)
-    .replace(/^DRIVE_ARM64=".*"$/m, `DRIVE_ARM64="${drive.macArm || ""}"`)
-    .replace(/^DRIVE_X64=".*"$/m, `DRIVE_X64="${drive.macIntel || ""}"`)
-    .replace(/^DMG_BASE=".*"$/m, `DMG_BASE="${dmgBase}"`)
-    .replace(/^VERSION=".*"$/m, `VERSION="${dmgBase || drive.macArm || drive.macIntel ? version : ""}"`)
-    .replace(/^APP=".*"$/m, `APP="${app}"`)
-    .replace(/^DMG_PREFIX=".*"$/m, `DMG_PREFIX="${prefix}"`)
-    .split(scriptName(DEFAULT_NAME))
-    .join(scriptName(prefix));
-  if (!out.includes(`APP="${app}"`) || !out.includes(`DMG_PREFIX="${prefix}"`)) throw new Error("script template changed: APP= / DMG_PREFIX= lines not found");
-  return out;
+  return setVars(src, {
+    SHA_ARM64: sha.macArm || "",
+    SHA_X64: sha.macIntel || "",
+    DRIVE_ARM64: drive.macArm || "",
+    DRIVE_X64: drive.macIntel || "",
+    DMG_BASE: dmgBase,
+    VERSION: dmgBase || drive.macArm || drive.macIntel ? version : "",
+    APP: app,
+    DMG_PREFIX: prefix,
+  }, false).split(scriptName(DEFAULT_NAME)).join(scriptName(prefix));
 }
 
 function driveIds(html, version) {
@@ -120,9 +123,9 @@ function writeScripts(out, templates, opts) {
     fs.writeFileSync(path.join(out, scriptName(prefix)), mac, { mode: 0o755 });
     scripts.darwin = `${BASE}/${scriptName(prefix)}`;
   }
-  for (const [name, body] of Object.entries(renderUpdaters(templates, opts))) {
+  for (const [platform, { name, body }] of Object.entries(renderUpdaters(templates, opts))) {
     fs.writeFileSync(path.join(out, name), body, { mode: 0o755 });
-    scripts[name.endsWith(".ps1") ? "win32" : "linux"] = `${BASE}/${name}`;
+    scripts[platform] = `${BASE}/${name}`;
   }
   fs.writeFileSync(path.join(out, "version.json"), `${JSON.stringify({ version, scripts }, null, 2)}\n`);
   return scripts;

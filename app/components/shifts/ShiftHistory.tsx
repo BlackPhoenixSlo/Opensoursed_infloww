@@ -4,7 +4,7 @@
 import type { UseQueryResult } from "@tanstack/react-query";
 
 import { EmptyState, IF_TABLE } from "@/components/ui/infloww";
-import { fmtCents } from "@/lib/format";
+import { fmtCents, otherSubtotals } from "@/lib/format";
 import { fmtHours, RECORDED_EARNINGS_TIP, type TimesheetGroup, type TimesheetRow } from "@/lib/shifts";
 import { cn } from "@/lib/utils";
 
@@ -15,7 +15,7 @@ export const historyHeads = (group: TimesheetGroup) => [
 
 export const historyCells = (r: TimesheetRow, money: (cents: number) => string = fmtCents) => [
   r.display_name, r.scheduled_shifts, r.shifts_worked, fmtHours(r.scheduled_minutes), fmtHours(r.worked_minutes),
-  money(r.recorded_earnings_cents),
+  [money(r.recorded_earnings_cents), otherSubtotals(r.subtotals)].filter(Boolean).join(" · "),
 ];
 
 export default function ShiftHistory({ sheet, group }: {

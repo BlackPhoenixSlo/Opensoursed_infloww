@@ -59,8 +59,10 @@ from dataclasses import dataclass, field, replace
 from typing import Any, Awaitable, Callable
 
 import llm_client
+import platforms
 import run_slot
-from automations import _heat_jev, _info_jev, _price_jev, _reply_shape, _voice, cat_stickers
+import tx_rollup
+from automations import _heat_jev, _info_jev, _language, _price_jev, _reply_shape, _voice, cat_stickers
 from automations import _router_jev as router
 from automations import full_ai_caption, full_ai_sell, full_ai_test
 from automations._nonnative import NONNATIVE_OUTPUTS
@@ -114,6 +116,7 @@ class TurnFacts:
     owned: set[int] = field(default_factory=set)
     spent: list = field(default_factory=list)
     tips: list[int] = field(default_factory=list)
+    currency: str | None = tx_rollup.USD
     sent: set[int] = field(default_factory=set)
     tease: Teased | None = None
     offer_piece: Teased | None = None
@@ -126,6 +129,8 @@ class TurnFacts:
     purchases: list = field(default_factory=list)
     offer_ask: OfferAsk = field(default_factory=OfferAsk)
     offer_facts: OfferFacts | None = None
+    lang: str | None = None
+    platform_label: str = "OnlyFans"
     fan_address: str = ""
 
 
@@ -282,8 +287,9 @@ async def _chain(raw: str, facts: TurnFacts, reply: dict, *, single: bool = Fals
     (`force_single`). `typos` False: no typo pass (the disclosing fallback caption)."""
     aid, fid = facts.account_id, facts.fan_id
     strip_emoji_on = bool(facts.config.get("strip_emojis")) or await load_strip_emojis(aid)
+    lang = facts.lang or "en"
     text, leak = await finalize_draft(raw, account_id=aid, fan_id=fid, purpose=PURPOSE,
-                                      strip_emoji=strip_emoji_on, v=_voice.HER)
+                                      strip_emoji=strip_emoji_on, v=_voice.in_lang(_voice.HER, lang))
     reply["leak"] = leak
     if not text:
         reply["dropped_reason"] = "empty"
@@ -297,8 +303,8 @@ async def _chain(raw: str, facts: TurnFacts, reply: dict, *, single: bool = Fals
     # No echo pass (owner 2026-11-14): `_looks_like_echo` dropped natural answers that repeat his
     # words ("happy halloween" -> "happy halloween to u too"), so he got no reply. wcfi keeps its own.
     shaped = _reply_shape.shape_parts(text, _reply_shape.ShapeCtx(
-        seed_id=fid, max_bubbles=max_bubbles, max_chars=_REPLY_MAX_CHARS, lang=None,
-        echo_of=None, style_on=flags["style_on"],
+        seed_id=fid, max_bubbles=max_bubbles, max_chars=_REPLY_MAX_CHARS, lang=lang,
+        restrict_lang="en" if platforms.of_word_list(aid) else None, echo_of=None, style_on=flags["style_on"],
         recent_out=[router.line_text(m) for m in rows if m.direction == "out"], allow_empty=False,
         banned_words=words, banned_mode=mode, nonnative_on=flags["nonnative_on"],
         spacing_on=flags["spacing_on"], name_protect=name_protect, force_single=single))
@@ -313,7 +319,8 @@ async def _chain(raw: str, facts: TurnFacts, reply: dict, *, single: bool = Fals
         cap = len(parts) if isinstance(facts.pick, Pick) else max_bubbles
         parts = await apply_typo_throttle(aid, fid, parts, random.Random(f"{fid}:{text}"),
                                           protect=protect, max_bubbles=cap,
-                                          state=reply["typo_state"], reply_rate=typo_rate(facts.config))
+                                          state=reply["typo_state"], reply_rate=typo_rate(facts.config),
+                                          lang=lang)
     return parts
 
 
@@ -769,6 +776,8 @@ def _gif_part(raw: str, facts: TurnFacts, offered: bool = True) -> tuple[str, di
 async def run_turn(facts: TurnFacts, io: TurnIO | None = None) -> TurnResult:
     io = io or full_ai_test.IO
     t0 = time.perf_counter()
+    facts.lang = await _language.load_account_language(facts.account_id)
+    facts.platform_label = platforms.prompt_label(facts.account_id)
     deadline = time.monotonic() + turn_bound_s(facts.config)
     d, jev_json, model, ms, error = await _route(facts, deadline)
     reply: dict[str, Any] = {

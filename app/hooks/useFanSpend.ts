@@ -11,6 +11,8 @@ export interface FanSpend {
   spend_cents: number;
   expired_at: string | null;
   subscription_status: string | null;
+  last_purchase_at: string | null;
+  currency: string | null;
 }
 
 export interface SpendBatchResp {
@@ -20,6 +22,7 @@ export interface SpendBatchResp {
     subscription_status: string | null;
     expired_at: string | null;
   }>;
+  currency?: string | null;
 }
 
 const CHUNK = 200;
@@ -82,6 +85,8 @@ function selectSpendFor(accountId: string) {
           spend_cents: entry.spend_cents,
           expired_at: entry.expired_at,
           subscription_status: entry.subscription_status,
+          last_purchase_at: entry.last_purchase_at,
+          currency: resp.currency === undefined ? "USD" : resp.currency,
         });
       }
       return m;

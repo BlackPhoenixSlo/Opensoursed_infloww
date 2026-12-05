@@ -5,6 +5,7 @@ from typing import Any, Iterable, get_args
 
 from sqlalchemy import func, select
 
+import tx_rollup
 from automations.full_ai_decide import Route, arm_of
 from automations.full_ai_owned import TX_STATUSES
 from db.engine import get_session
@@ -84,4 +85,6 @@ async def load(account_id: str) -> tuple[datetime | None, list, list, list]:
 
 async def revenue(account_id: str, now: datetime | None = None) -> dict[str, Any]:
     live_at, cohort, txs, offers = await load(account_id)
-    return readout(live_at, cohort, txs, offers, now or datetime.utcnow(), holdout=False)
+    async with get_session() as s:
+        currency = (await tx_rollup.ledger(s, [account_id])).of(account_id)
+    return {**readout(live_at, cohort, txs, offers, now or datetime.utcnow(), holdout=False), "currency": currency}

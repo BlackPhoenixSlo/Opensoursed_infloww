@@ -14,6 +14,7 @@ from sqlalchemy import ColumnElement, delete, func, or_, select, update
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 
 import events
+import platforms
 from auth import get_request_user, require_user
 from db.engine import get_session
 from db.models import (
@@ -273,15 +274,20 @@ async def notify_session_dead(account_id: str, reason: str, since: datetime) -> 
         log.exception("session_dead notification failed (account=%s)", account_id)
 
 
+_NOTICE_PLATFORM = {"onlyfans": "OnlyFans"}
+
+
 def _session_dead_notice(account_id: str, name: str, reason: str, since: datetime) -> Notice:
     data: dict[str, Any] = {"reason": reason}
+    p = platforms.for_account(account_id)
+    label = _NOTICE_PLATFORM.get(p.key, p.label)
     if reason == "otp_required":
         # Browserbase login isn't tied to this Creator (signs in whichever account the owner enters), so the text names whose account.
-        text = (f"{name} needs a 2FA code on OnlyFans: sign in to {name}'s OnlyFans account again "
+        text = (f"{name} needs a 2FA code on {label}: sign in to {name}'s {label} account again "
                 f"with Browserbase login to resume")
-        data["href"] = "/creators?relink=browserbase"
+        data["href"] = f"/creators?relink={p.key}"
     else:
-        why = "has no captured session" if reason == "no_session" else "was logged out of OnlyFans"
+        why = "has no captured session" if reason == "no_session" else f"was logged out of {label}"
         text = f"{name} {why}: relink the creator to resume"
     return Notice("session_dead", text, account_id=account_id,
                   data=data, dedupe=f"session_dead:{account_id}:{since.isoformat()}")

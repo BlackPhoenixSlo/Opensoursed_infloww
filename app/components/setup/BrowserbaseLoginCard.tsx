@@ -22,6 +22,7 @@ const BB_FORM_ID = "browser-login-form";
 const LOGIN_ID: Record<Platform, { label: string; type: "email" | "text" }> = {
   onlyfans: { label: "email", type: "email" },
   fansly: { label: "username or email", type: "text" },
+  privacy: { label: "email or CPF", type: "text" },
 };
 
 const LOST = "the relay lost this login (it restarted, or the login expired). Try again.";

@@ -395,6 +395,21 @@ describe("the channel tiles and the Net / Gross switch (ticket 25)", () => {
     expect(channelFigures()).toEqual(ALL_GROSS.channels);
   });
 
+  it.each([
+    ["no referrals: Total and tiles in EUR, nothing beside", { rows: [], unavailable: [] }, "€16.09", "€16.09", null],
+    ["€ sales + $ referrals: Total counts the USD only, the EUR beside it", { rows: [{ account_id: "a1", total_cents: 250, by_day: [] }],
+      unavailable: [] }, "$3", "$0", "€16.09"],
+  ])("one non-USD Creator, %s", async (_n, refs, total, tips, beside) => {
+    const eur = (rows: unknown[]) => ({ rows, currency: "EUR", subtotals: [{ currency: "EUR", cents: 2011, net_cents: 1609 }] });
+    revenue = [byBasis(eur([{ day: null, kind: "tip", total_cents: 2011, count: 1 }]),
+      eur([{ day: null, kind: "tip", total_cents: 2011, count: 1, net_cents: 1609, net_missing_count: 0 }]))];
+    referrals = async () => jsonRes(refs);
+    await mountHome();
+    await waitFor(() => expect(figure()).toBe(total));
+    expect(channelFigure("tips")).toBe(tips);
+    expect(totalTile().closest("[data-control=total]")!.querySelector("[data-subtotals]")?.textContent ?? null).toBe(beside);
+  });
+
   it("an unknown sale counts in Total earnings and in no channel tile", async () => {
     revenue = [byBasis(
       { rows: [
@@ -437,6 +452,16 @@ describe("the channel tiles and the Net / Gross switch (ticket 25)", () => {
     await waitFor(() => expect(channelFigure("chargebacks")).toBe("-$29"));
     expect(reversedReads().map(({ url }) => [url.searchParams.get("group_by"), url.searchParams.get("include_net")]))
       .toEqual([["kind", "true"]]);
+  });
+
+  it("$20 OnlyFans + €30 Privacy reversals across Cells: Chargebacks -$20, the -€30.00 beside it", async () => {
+    revenue = [byBasis(ALL_KINDS, ALL_KINDS_NET)];
+    const back = { rows: [{ day: null, kind: "tip", total_cents: 2000, count: 1, net_cents: 2000, net_missing_count: 0 }], currency: null,
+      subtotals: [{ currency: "USD", cents: 2000, net_cents: 2000 }, { currency: "EUR", cents: 3000, net_cents: 3000 }] };
+    reversed = byBasis(back, back);
+    await mountHome();
+    await waitFor(() => expect(channelFigure("chargebacks")).toBe("-$20"));
+    expect(tile("chargebacks").querySelector("[data-subtotals]")?.textContent).toBe("-€30.00");
   });
 
   it("a failed Chargebacks read shows '-', titled, never $0, and leaves the other tiles", async () => {

@@ -4,6 +4,7 @@ import _harness  # noqa: F401 — MUST be first (binds temp DB before engine imp
 _harness.bootstrap()
 
 import asyncio  # noqa: E402
+from _sse import next_non_ping  # noqa: E402
 import json  # noqa: E402
 import sqlite3  # noqa: E402
 import tempfile  # noqa: E402
@@ -44,12 +45,7 @@ def _parse(raw: bytes) -> dict:
 
 
 async def _frames(gen, n: int) -> list[dict]:
-    out: list[dict] = []
-    while len(out) < n:
-        raw = await asyncio.wait_for(gen.__anext__(), 3)
-        if not raw.startswith(b": ping"):
-            out.append(_parse(raw))
-    return out
+    return [_parse(await next_non_ping(gen)) for _ in range(n)]
 
 
 def _stream(last: str | None = None, *, accounts=SEEN, scope="all"):

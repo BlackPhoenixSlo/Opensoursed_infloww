@@ -131,6 +131,14 @@ describe("EmployeeReportCharts", () => {
     expect(screen.getByRole("region", { name: "Employee sales" })).toBeInTheDocument();
   });
 
+  it("Employee sales shows the other currencies' subtotals beside the USD bars", () => {
+    const data = { bucket: "day", series: [{ start: "2026-09-15T00:00", ...fig(10000, 2) }], by_employee: {}, attribution_fallback: null,
+      subtotals: [{ currency: "USD", cents: 10000 }, { currency: "EUR", cents: 8000 }] } as ChattingSeriesResp;
+    renderWithProviders(<EmployeeOverviewCharts data={data} error={false} bucket="day" rows={ROWS} rowsPending={false} />);
+    const sales = screen.getByRole("region", { name: "Employee sales" });
+    expect(within(sales).getByTitle(/Other currencies/)).toHaveTextContent(/^€80\.00$/);
+  });
+
   it("renders both tabs from props alone: a by_employee-less answer charts zeros, a failed read offers Retry", () => {
     const data = { bucket: "day", series: [{ start: "2026-09-15T00:00", ...fig(700, 2) }],
       attribution_fallback: null } as unknown as ChattingSeriesResp;

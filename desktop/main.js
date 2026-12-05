@@ -423,10 +423,7 @@ function createMainWindow() {
   mainWindow.on("close", (e) => {
     persistBounds();
     // macOS: closing hides the window so SSE, notifications and sounds keep running
-    if (process.platform !== "darwin" || isQuitting) {
-      closeChildWindows();
-      return;
-    }
+    if (process.platform !== "darwin" || isQuitting) return;
     e.preventDefault();
     if (mainWindow.isFullScreen()) {
       mainWindow.once("leave-full-screen", () => mainWindow.hide());

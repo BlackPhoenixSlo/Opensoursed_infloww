@@ -31,7 +31,7 @@ def _event(eid, emp, acc, in_utc, out_utc=None, last_seen=None, agency="a") -> C
 
 
 def _share(emp, acc, at, cents):
-    return SimpleNamespace(employee_id=emp, account_id=acc, occurred_at=at, amount_cents=cents)
+    return SimpleNamespace(employee_id=emp, account_id=acc, occurred_at=at, amount_cents=cents, currency="USD")
 
 
 SH1 = _shift(1, datetime(2026, 11, 1, 22), datetime(2026, 11, 2, 6))
@@ -52,7 +52,8 @@ SALES = {
 
 def _tally(shifts, worked, sched_s, worked_s, cents, open_now):
     return {"scheduled_shifts": shifts, "shifts_worked": worked, "scheduled_s": float(sched_s),
-            "worked_s": float(worked_s), "recorded_earnings_cents": cents, "open_now": open_now}
+            "worked_s": float(worked_s), "recorded_earnings_cents": cents, "open_now": open_now,
+            "subtotals": [{"currency": "USD", "cents": cents}]}
 
 
 def case_timesheet_by_employee():

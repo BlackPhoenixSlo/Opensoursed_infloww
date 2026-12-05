@@ -2,6 +2,8 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 
 import { type FanChatMediaItem } from "@/hooks/useFanChatMedia";
+import { ppvStats, ppvTimeline } from "./fanDrawerSales";
+import { PpvTimelineChart } from "./PpvTimelineChart";
 import { PpvSalesSection, UnsoldPpvsSection } from "./FanDrawerSalesView";
 
 const item: FanChatMediaItem = {
@@ -10,8 +12,17 @@ const item: FanChatMediaItem = {
   media: [{ id: 7, type: "photo", files: { thumb: { url: "https://cdn/x.jpg" } } }],
 };
 
-const renderUnsold = () =>
-  render(<UnsoldPpvsSection items={[item]} loading={false} failed={false} onRetry={() => {}} accountId="a1" />);
+const renderUnsold = (currency: string | null = "USD") =>
+  render(<UnsoldPpvsSection items={[item]} loading={false} failed={false} onRetry={() => {}} accountId="a1" currency={currency} />);
+
+describe("unsold PPV price pill uses the Creator's currency", () => {
+  afterEach(cleanup);
+
+  it.each([["USD", "$10"], ["EUR", "€10.00"], ["CLP", "CLP\u00a010"]])("%s", (currency, text) => {
+    const pill = renderUnsold(currency).container.querySelector("span")!;
+    expect(pill.textContent).toBe(text);
+  });
+});
 
 describe("unsold PPV thumbs follow blur mode", () => {
   afterEach(() => window.localStorage.clear());
@@ -24,6 +35,23 @@ describe("unsold PPV thumbs follow blur mode", () => {
     if (mode !== "off") window.localStorage.setItem("chatterly:blur-mode", mode);
     const img = renderUnsold().container.querySelector("img")!;
     expect(img.className.includes(cls)).toBe(has);
+  });
+});
+
+describe("PPV chart thumbs follow blur mode", () => {
+  afterEach(() => { cleanup(); window.localStorage.clear(); });
+
+  it.each([
+    ["constant", "blur-md", true],
+    ["hover", "hover:blur-none", true],
+    ["off", "blur-md", false],
+  ] as const)("%s", (mode, cls, has) => {
+    if (mode !== "off") window.localStorage.setItem("chatterly:blur-mode", mode);
+    const points = ppvTimeline([item], [], []);
+    const { container } = render(
+      <PpvTimelineChart points={points} stats={ppvStats(points)} currency="USD" accountId="a1" loading={false} />,
+    );
+    expect(container.querySelector("img")!.className.includes(cls)).toBe(has);
   });
 });
 
@@ -47,29 +75,30 @@ describe("sold PPV transitions follow blur mode", () => {
 
     const { container } = render(
       <PpvSalesSection
-        items={[{
-          transaction_id: 1, message_id: item.id, price_cents: 1000,
-          net_cents: null, fee_cents: null, vat_cents: null,
-          purchased_at: item.createdAt, sent_at: null, sent_by_employee_id: null,
-          employee_name: null, employee_color: null,
-        }]}
-        chatMedia={[{
+        points={ppvTimeline([{
           ...item, isOpened: true, mediaCount: 2,
           media: [
             ...item.media!,
             { id: 8, type: "video", duration: 34, files: { full: { url: "https://cdn/video.mp4" } } },
           ],
-        }]}
+        }], [], [{
+          transaction_id: 1, message_id: item.id, price_cents: 1000,
+          net_cents: null, fee_cents: null, vat_cents: null,
+          purchased_at: item.createdAt, sent_at: null, sent_by_employee_id: null,
+          employee_name: null, employee_color: null,
+        }])}
         loading={false}
-        chatMediaLoading={false}
-        chatMediaFetching={false}
-        chatMediaUpdatedAt={0}
+        failed={false}
+        onRetry={() => {}}
+        currency="USD"
         accountId="a1"
-        salesLimit={20}
+        fetching={false}
+        updatedAt={0}
+        canLoadMore={false}
+        loadingMore={false}
         onLoadMore={() => {}}
         onRefresh={() => {}}
         onOpenMedia={() => {}}
-        serverFetching={false}
       />,
     );
     fireEvent.mouseEnter(screen.getByTitle("Hover to scrub, click to play"));

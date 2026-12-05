@@ -41,7 +41,7 @@ import run_slot
 import dispatch_plan
 import run_decide
 import send_ops
-from side_effect_gate import broadcast_gated
+from side_effect_gate import broadcast_gated, write_refusal
 from of_coerce import cents_or_zero as _to_cents, strip_tags as _strip_html  # noqa: F401 — ax._to_cents / ax._strip_html importers
 from fan_lease import (  # noqa: F401 — re-exports
     _FAN_COOLDOWN_S,
@@ -419,6 +419,8 @@ async def _materialize_due_rules(notes: _HoldNotes | None = None) -> int:
             trig = _rule_trigger(rule)
             if trig is None:
                 continue
+            if (method := run_decide.write_method(rule.kind)) and write_refusal(str(rule.account_id), method):
+                continue
 
             pair = (str(rule.account_id), canonical_kind(rule.kind))
             pending = await _pair_busy(s, rule, now)
@@ -653,8 +655,9 @@ async def run_once(
         payload = payload or {}
 
         run_id = await _open_run(account_id, kind)
-        if unknown := platforms.unknown_refusal(account_id):
-            status, job_status, reason = run_decide.outcome("ok", None, plugin_reason=unknown)
+        if gated := platforms.unknown_refusal(account_id) or (
+                (method := run_decide.write_method(kind)) and write_refusal(account_id, method)):
+            status, job_status, reason = run_decide.outcome("ok", None, plugin_reason=gated)
             stats = {"status": status, "reason": reason}
             await _finalize_run(run_id, status, stats, None, job_id=job_id, job_status=job_status)
             log.info("automation_run_skipped account=%s kind=%s run_id=%s job=%s reason=%s",

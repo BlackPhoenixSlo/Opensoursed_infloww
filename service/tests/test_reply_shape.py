@@ -17,7 +17,8 @@ LONG = "so " + "really " * 120 + "long"
 def _ctx(*, lang, echo_of, allow_empty, style_on=False, banned_words=(),
          banned_mode="block", nonnative_on=False, spacing_on=False) -> rs.ShapeCtx:
     return rs.ShapeCtx(seed_id=FAN, max_bubbles=3 if style_on else 2, max_chars=600,
-                       lang=lang, echo_of=echo_of, style_on=style_on,
+                       lang=lang or "en", restrict_lang=lang or "en", echo_of=echo_of,
+                       style_on=style_on,
                        recent_out=[b for d, b in HIST if d == "out"], allow_empty=allow_empty,
                        banned_words=banned_words, banned_mode=banned_mode,
                        nonnative_on=nonnative_on, spacing_on=spacing_on, name_protect=["Jack"])
@@ -103,6 +104,21 @@ def case_golden_wcfi_vs_autoreply() -> None:
         got_a = _got(rs.shape_parts(raw, _ar_ctx(**k)))
         assert got_w == want_w, (name, "wcfi", got_w, want_w)
         assert got_a == want_a, (name, "autoreply", got_a, want_a)
+
+
+def case_privacy_no_of_list_pt_openers() -> None:
+    def ctx(restrict_lang, lang="pt", recent=("kkkk que isso",)):
+        return rs.ShapeCtx(seed_id=FAN, max_bubbles=6, max_chars=600, lang=lang,
+                           restrict_lang=restrict_lang, echo_of=None, style_on=True,
+                           recent_out=list(recent), allow_empty=False, banned_words=(),
+                           banned_mode="block", nonnative_on=False, spacing_on=False,
+                           name_protect=[])
+    raw = "¿me coma, animal? meet me"
+    assert _got(rs.shape_parts(raw, ctx(None))) == (["me coma", "animal? meet me"], None, [])
+    assert _got(rs.shape_parts(raw, ctx("en"))) == (["me cooma", "aanimal? meeet me"], None, [])
+    assert _got(rs.shape_parts("kkk\nvc é demais", ctx(None))) == (["vc é demais"], None, [])
+    assert _got(rs.shape_parts("kkk\nvc é demais", ctx(None, lang="en"))) == \
+        (["kkk", "vc é demais"], None, [])
 
 
 def case_echo_predicate_patchable() -> None:

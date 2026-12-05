@@ -48,16 +48,20 @@ import { canEdit, canRollback, canSave, keepMineSave, STALE_TEXT, type TestChatS
 import { RawJsonActions, RawJsonEditor } from "@/components/automations/RawJsonModal";
 import { IF_TABLE, IfButton, IfHelp, IfInput, IfModal, IfSegmented, IfSwitch } from "@/components/ui/infloww";
 import { Badge } from "@/components/ui/primitives";
+import { useAccountPlatform } from "@/hooks/useCan";
 import { type FullAiConfigApi } from "@/hooks/useFullAiConfig";
 import { errText } from "@/lib/errText";
+import { copyPlatformName } from "@/lib/platform";
 import { parseJsonObject } from "@/lib/rawJsonReducer";
 import { cn } from "@/lib/utils";
 
+export const modeLine = (platform: string) => `Live: replies to the fans on its Fans list on ${platform}. Off: sends nothing.`;
 
 export function FullAiSettings({ state, cfg, accountId }: {
   state: TestChatState; cfg: FullAiConfigApi; accountId: string;
 }) {
   const [jsonOpen, setJsonOpen] = useState(false);
+  const platform = copyPlatformName(useAccountPlatform(accountId));
   const draft = state.draft;
   const editable = canEdit(state);
   const off = !editable;
@@ -68,7 +72,7 @@ export function FullAiSettings({ state, cfg, accountId }: {
       {state.conflict && <ConflictBar cfg={cfg} canKeep={keepMineSave(state) !== null} />}
       {/* On top, so it is seen without scrolling the list (owner 2026-11-15). */}
       <div className="flex flex-wrap items-center gap-2">
-        <IfButton variant="primary" disabled={!canSave(state)} onClick={cfg.save}>Make draft live</IfButton>
+        <IfButton variant={canSave(state) ? "primary" : "default"} disabled={!canSave(state)} onClick={cfg.save}>Make draft live</IfButton>
         <IfButton disabled={!canRollback(state)} onClick={cfg.rollback}>Roll back</IfButton>
         <IfButton disabled={off} onClick={() => setJsonOpen(true)}>JSON (Live + Draft)</IfButton>
         {state.savingDraft && <span role="status" className="text-[12px] text-muted">Saving draft…</span>}
@@ -93,9 +97,7 @@ export function FullAiSettings({ state, cfg, accountId }: {
       </p>
 
       {/* Live or not: apart from the bot config below (its Make draft live / Roll back never move it). */}
-      <p className="text-[14px] text-fg">
-        Live: replies to the fans on its Fans list on OnlyFans. Off: sends nothing.
-      </p>
+      <p className="text-[14px] text-fg">{modeLine(platform)}</p>
       <FullAiModeControl accountId={accountId} />
       <ul aria-label="Settings" className="space-y-2">
         <li><KeysRow state={state} cfg={cfg} /></li>

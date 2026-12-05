@@ -22,7 +22,7 @@ import {
 } from "@/components/growth/ScriptsParts";
 import { EmptyState, IfCreatorSelect, InflowwPageHeader, useCreatorParam } from "@/components/ui/infloww";
 import { usePageCreator } from "@/contexts/PageCreatorContext";
-import { useActiveAccounts } from "@/hooks/useAccounts";
+import { usePlatformAccounts } from "@/hooks/useAccounts";
 import { useRenderCap } from "@/hooks/useRenderCap";
 import {
   stalePlan, useDeleteSavedReplies, useDeleteSavedReply, useFillApply, useFillUndo, useRelabelSavedReplies,
@@ -52,7 +52,7 @@ const HEADER_BOX =
   "min-w-[75px] h-6 px-2 flex items-center justify-center text-sm font-medium text-fg disabled:cursor-not-allowed";
 
 export default function ScriptsPage() {
-  const accounts = useActiveAccounts();
+  const accounts = usePlatformAccounts();
   const [accountId, setAccountId] = useCreatorParam(accounts);
   const {
     draft, setDraft, saveErr, saving,

@@ -29,6 +29,7 @@ class CreditedSale(NamedTuple):
     kind: str
     amount_cents: int
     occurred_at: datetime | None
+    currency: str | None
     sales: int = 1
     tx_id: int | None = None
     split: bool = False
@@ -244,29 +245,33 @@ async def credited_sales(account_ids: list[str] | None, start: datetime | None,
     out: list[CreditedSale] = []
     async with get_session() as s:
         ctx = await credit_context(s, account_ids, start, end)
+        book = await tx_rollup.ledger(s, account_ids)
         if grouped:
             sums = await tx_rollup.window_sums(
                 s, ("account_id", "kind", "linked", "employee_id", "rule", "automation_kind"),
-                account_ids=account_ids, start=start, end=end,
+                account_ids=account_ids, start=start, end=end, ledger=book, currency=tx_rollup.SPLIT,
                 where={"status": TRACKED_STATUSES, "kind": CREDITED_KINDS}, bucket=bucket)
             for r in sums:
                 if r.account_id in ctx.per_row:
                     continue
                 at = (datetime.fromisoformat(r.bucket) if r.bucket else None) if bucket else None
-                out.extend(CreditedSale(eid, r.account_id, r.kind, cents, at, r.sales)
+                out.extend(CreditedSale(eid, r.account_id, r.kind, cents, at, sales=r.sales, currency=r.currency)
                            for eid, cents, _ in credit(ctx, r.account_id, r.kind, bool(r.linked), r.employee_id,
                                                        r.rule, r.automation_kind, r.gross_cents,
                                                        r.net_or_80_cents, None))
         per_row = ctx.per_row if grouped else account_ids
-        out.extend(await credit_sales_rows(s, ctx, per_row, start, end))
+        out.extend(await credit_sales_rows(s, ctx, per_row, start, end, book=book))
     return out, ctx.fallback
 
 
 async def credit_sales_rows(s, ctx: Context, account_ids: list[str] | None,
-                            start: datetime | None, end: datetime | None) -> list[CreditedSale]:
+                            start: datetime | None, end: datetime | None, *,
+                            book: tx_rollup.Ledger | None = None) -> list[CreditedSale]:
     t = Transaction
     out: list[CreditedSale] = []
     if account_ids is None or account_ids:
+        if book is None:
+            book = await tx_rollup.ledger(s, account_ids)
         q = (select(t.id, t.account_id, t.kind, t.message_id, t.credit_employee_id, t.credit_rule,
                     t.credit_automation_kind, t.credit_sender_id, t.credit_converter_id,
                     t.credit_converter_at, t.amount_cents, t.net_cents, t.occurred_at)
@@ -281,7 +286,7 @@ async def credit_sales_rows(s, ctx: Context, account_ids: list[str] | None,
         for r in (await s.execute(q)).all():
             shares = credit_row(ctx, r)
             out.extend(CreditedSale(eid, r.account_id, r.kind, cents, r.occurred_at, tx_id=r.id,
-                                    split=len(shares) > 1)
+                                    split=len(shares) > 1, currency=book.of(r.account_id))
                        for eid, cents, _ in shares)
     return out
 

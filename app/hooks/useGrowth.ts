@@ -265,6 +265,7 @@ export interface OfTrackingFan {
 export interface OfTrackingFans {
   fans: OfTrackingFan[];
   counted_from: string | null;
+  currency?: string | null;
 }
 
 export interface OfTrackingResult {

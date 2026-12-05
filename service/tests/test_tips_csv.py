@@ -82,12 +82,12 @@ async def case_tips_csv_is_every_filtered_tip_newest_first():
 async def case_top_tippers_csv_ranks_every_tipper():
     lines = await _tippers()
     assert lines[0] == list(_TOP_TIPPERS_CSV_HEADER), lines[0]
-    assert [r[:7] for r in lines[1:]] == [
-        ["1", AID, "1", "whale", "Big, Spender", "7500", "2"],
-        ["2", AID, "2", "minnow", "Small", "500", "1"],
-        ["3", AID, "3", "", "", "100", "1"],
+    assert [r[:8] for r in lines[1:]] == [
+        ["1", AID, "1", "whale", "Big, Spender", "7500", "USD", "2"],
+        ["2", AID, "2", "minnow", "Small", "500", "USD", "1"],
+        ["3", AID, "3", "", "", "100", "USD", "1"],
     ], lines
-    assert lines[1][7] == (_NOW - timedelta(days=1)).isoformat()
+    assert lines[1][8] == (_NOW - timedelta(days=1)).isoformat()
     page = await top_tippers(from_=_FROM, to=_TO, account_id=AID, employee_id=None, limit=2, format="json")
     assert [(r["rank"], r["fan"]["username"], r["total_cents"]) for r in page["rows"]] == [
         (1, "whale", 7500), (2, "minnow", 500),

@@ -66,6 +66,9 @@ import { setRelayOffset } from "@/lib/ageClock";
 import { RelayError, chatListRetry, relay, type OFChatItem } from "@/lib/relay";
 import { PLATFORM_KEY, resetPlatformForTests, setPlatform } from "@/lib/platform";
 import { noteRoster, resetUnknownAccounts } from "@/lib/unknownAccounts";
+import type { RosterSource } from "@/hooks/useAccountRow";
+
+const CHATTER: RosterSource = { kind: "chatter" };
 const relayGet = relay.get as unknown as Mock;
 
 const POLL_MS = 90_000;
@@ -922,10 +925,10 @@ describe("unenriched", () => {
     const chats = [{ ...row(1, "2026-08-25T10:00:00Z"), __accountId: "seed-acct" }];
     const byIds = () => relayGet.mock.calls.filter((c) => String(c[0]).startsWith("/admin/fans/seed-acct/by-ids")).length;
     seedName(qc, "seed-acct", 1, { name: "From a toast" });
-    await enrichWithUsers(chats, "seed-acct", qc);
+    await enrichWithUsers(chats, "seed-acct", qc, CHATTER);
     expect(byIds()).toBe(1);
     seedName(qc, "seed-acct", 1, { name: "From a toast" });
-    await enrichWithUsers(chats, "seed-acct", qc);
+    await enrichWithUsers(chats, "seed-acct", qc, CHATTER);
     expect(byIds()).toBe(1);
   });
 
@@ -934,13 +937,103 @@ describe("unenriched", () => {
     const qc = new QueryClient();
     const chats = [{ ...row(1, "2026-08-25T10:00:00Z"), __accountId: "switch-acct" }];
     const byIds = () => relayGet.mock.calls.filter((c) => String(c[0]).startsWith("/admin/fans/switch-acct/by-ids")).length;
-    await enrichWithUsers(chats, "switch-acct", qc);
-    await enrichWithUsers(chats, "switch-acct", qc);
+    await enrichWithUsers(chats, "switch-acct", qc, CHATTER);
+    await enrichWithUsers(chats, "switch-acct", qc, CHATTER);
     expect(byIds()).toBe(1);
     qc.clear();
-    const out = await enrichWithUsers(chats, "switch-acct", qc);
+    const out = await enrichWithUsers(chats, "switch-acct", qc, CHATTER);
     expect(byIds()).toBe(2);
     expect(out[0].withUser.name).toBe("fan-1");
+  });
+});
+
+describe("enrichWithUsers: the OF users/list fallback is fan_profile-gated", () => {
+  const unknownLocally = () => relayGet.mockImplementation(async (path: string) => {
+    if (path.startsWith("/admin/fans/")) return { fans: {} };
+    if (path.startsWith("/api/of/v2/users/list")) return { 1: { id: 1, name: "OF name", username: "of1" } };
+    throw new Error(`unexpected relay.get ${path}`);
+  });
+  const lists = () => relayGet.mock.calls.filter((c) => String(c[0]).startsWith("/api/of/v2/users/list")).length;
+  const roster = (platform: string) => [{ account_id: "gate-acct", platform }];
+
+  it.each([["onlyfans", 1], ["privacy", 0]])("a %s Creator's fans unknown locally: users/list asked %s times", async (platform, asks) => {
+    const { enrichWithUsers } = await import("./useChatList");
+    unknownLocally();
+    const qc = new QueryClient();
+    qc.setQueryData(["chatter", "self", "accounts"], roster(platform));
+    await enrichWithUsers([{ ...row(1, "2026-08-25T10:00:00Z"), __accountId: "gate-acct" }], "gate-acct", qc, CHATTER);
+    expect(lists()).toBe(asks);
+  });
+
+  it.each([["onlyfans", 1], ["privacy", 0]])("the page lands before the roster, then a %s row: users/list asked %s times", async (platform, asks) => {
+    const { enrichWithUsers } = await import("./useChatList");
+    unknownLocally();
+    const qc = new QueryClient();
+    const done = enrichWithUsers([{ ...row(1, "2026-08-25T10:00:00Z"), __accountId: "gate-acct" }], "gate-acct", qc, CHATTER);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(lists()).toBe(0);
+    qc.setQueryData(["chatter", "self", "accounts"], roster(platform));
+    await vi.advanceTimersByTimeAsync(0);
+    await done;
+    expect(lists()).toBe(asks);
+  });
+
+  it.each<[string, RosterSource, number]>([
+    ["owner u1 reads its own roster, not a stale anon one", { kind: "owner", userId: "u1" }, 0],
+    ["a chatter reads the chatter roster, not an owner one", { kind: "chatter" }, 0],
+    ["owner u2 sees only the anon/u1 rosters: waits, asks nothing", { kind: "owner", userId: "u2" }, 0],
+  ])("session-keyed roster: %s", async (_name, src, asks) => {
+    const { enrichWithUsers, NAMES_ROSTER_WAIT_MS } = await import("./useChatList");
+    unknownLocally();
+    const qc = new QueryClient();
+    const ofRow = { id: "gate-acct", platform: "onlyfans" };
+    qc.setQueryData(["accounts", "anon"], { accounts: [ofRow], watchers: [] });
+    qc.setQueryData(["accounts", "u1"], { accounts: [{ ...ofRow, platform: "privacy" }], watchers: [] });
+    qc.setQueryData(["chatter", "self", "accounts"], roster("privacy"));
+    const done = enrichWithUsers([{ ...row(1, "2026-08-25T10:00:00Z"), __accountId: "gate-acct" }], "gate-acct", qc, src);
+    await vi.advanceTimersByTimeAsync(NAMES_ROSTER_WAIT_MS);
+    await done;
+    expect(lists()).toBe(asks);
+  });
+
+  it("a fetch during owner boot probing: the live source flips to owner u1 and its roster lands: users/list asked once", async () => {
+    const { enrichWithUsers } = await import("./useChatList");
+    unknownLocally();
+    const qc = new QueryClient();
+    qc.setQueryData(["chatter", "self", "accounts"], roster("privacy"));
+    let src: RosterSource = { kind: "pending" };
+    const done = enrichWithUsers([{ ...row(1, "2026-08-25T10:00:00Z"), __accountId: "gate-acct" }], "gate-acct", qc, () => src);
+    await vi.advanceTimersByTimeAsync(10);
+    expect(lists()).toBe(0);
+    src = { kind: "owner", userId: "u1" };
+    qc.setQueryData(["accounts", "u1"], { accounts: [{ id: "gate-acct", platform: "onlyfans" }], watchers: [] });
+    await done;
+    expect(lists()).toBe(1);
+  });
+
+  it("a chatter row without a platform key reads as OnlyFans: users/list asked", async () => {
+    const { enrichWithUsers } = await import("./useChatList");
+    unknownLocally();
+    const qc = new QueryClient();
+    qc.setQueryData(["chatter", "self", "accounts"], [{ account_id: "gate-acct" }]);
+    await enrichWithUsers([{ ...row(1, "2026-08-25T10:00:00Z"), __accountId: "gate-acct" }], "gate-acct", qc, CHATTER);
+    expect(lists()).toBe(1);
+  });
+
+  it("the roster read fails and never lands: names skipped after the wait, asked on the next poll once it lands", async () => {
+    const { enrichWithUsers, NAMES_ROSTER_WAIT_MS } = await import("./useChatList");
+    unknownLocally();
+    const qc = new QueryClient();
+    await qc.fetchQuery({ queryKey: ["chatter", "self", "accounts"], queryFn: () => Promise.reject(new Error("503")), retry: false })
+      .catch(() => {});
+    const chats = [{ ...row(1, "2026-08-25T10:00:00Z"), __accountId: "gate-acct" }];
+    const first = enrichWithUsers(chats, "gate-acct", qc, CHATTER);
+    await vi.advanceTimersByTimeAsync(NAMES_ROSTER_WAIT_MS);
+    await first;
+    expect(lists()).toBe(0);
+    qc.setQueryData(["chatter", "self", "accounts"], roster("onlyfans"));
+    await enrichWithUsers(chats, "gate-acct", qc, CHATTER);
+    expect(lists()).toBe(1);
   });
 });
 
@@ -1266,7 +1359,7 @@ describe("chat-list paging budget, replay cap and caller tags (chatlist-429 01-0
   it("the hover prefetch of the same stale 6-page list re-reads only offsets 0-75, tagged prefetch", async () => {
     cache(SIX);
     serve = (_a, offset) => at(offset, [offset + 100]);
-    await act(async () => { await prefetchModelChatList(client, "acct-a"); });
+    await act(async () => { await prefetchModelChatList(client, CHATTER, "acct-a"); });
     expect(tagged()).toEqual([0, 25, 50, 75].map((offset) => ({ offset, caller: "prefetch", intent: undefined })));
     expect((client.getQueryData(MODEL_KEY) as { pages: unknown[] }).pages).toHaveLength(6);
   });
@@ -1378,7 +1471,7 @@ describe("chat-list paging budget, replay cap and caller tags (chatlist-429 01-0
     for (const key of inactive) client.setQueryData(key, client.getQueryData(MODEL_KEY));
     renderHook(() => useChatList(), { wrapper });
     renderHook(() => useChatList({ filter: "unread", limit: 20, order: "old" }), { wrapper });
-    await refreshChatHead(client, { kind: "model", accountId: "acct-a" }, [{ id: "acct-a" }]);
+    await refreshChatHead(client, CHATTER, { kind: "model", accountId: "acct-a" }, [{ id: "acct-a" }]);
     expect(chatCalls()).toEqual([
       expect.objectContaining({ offset: 0, filter: null }),
       expect.objectContaining({ offset: 0, filter: "unread" }),
@@ -1395,7 +1488,7 @@ describe("chat-list paging budget, replay cap and caller tags (chatlist-429 01-0
     const h = renderHook(() => useChatList(), { wrapper });
     await until("walk out", () => tagged().length === 1);
     let done = false;
-    void refreshChatHead(client, { kind: "model", accountId: "acct-a" }, [{ id: "acct-a" }]).then(() => { done = true; });
+    void refreshChatHead(client, CHATTER, { kind: "model", accountId: "acct-a" }, [{ id: "acct-a" }]).then(() => { done = true; });
     await act(async () => gates.shift()!());
     await until("read 25", () => gates.length > 0);
     expect(tagged().filter((c) => c.caller === "warmup")).toEqual([]);

@@ -1,0 +1,43 @@
+import { createRequire } from "node:module";
+
+const require = createRequire(new URL("../../app/package.json", import.meta.url));
+let jsdom;
+let decoder;
+
+export function parse(raw, opts = {}) {
+  jsdom ??= require("jsdom");
+  const { JSDOM, VirtualConsole } = jsdom;
+  const dom = new JSDOM(raw, { virtualConsole: new VirtualConsole(), ...opts });
+  if (!opts.contentType) unfoldTemplates(dom.window.document);
+  return dom;
+}
+
+// jsdom keeps <template shadowrootmode> content in a fragment no tree walk reaches; htmlOf moves it back, so serialise last.
+function unfoldTemplates(doc) {
+  let held;
+  while ((held = [...doc.getElementsByTagName("template")].filter((t) => t.content.firstChild)).length) for (const t of held) t.append(t.content);
+}
+
+export function htmlOf(dom) {
+  const doc = dom.window.document;
+  for (const t of [...doc.getElementsByTagName("template")].reverse()) t.content.append(...t.childNodes);
+  return dom.serialize();
+}
+
+export function decodedViews(value) {
+  const decode = (v) => {
+    const url = v.replace(/(?:%[\da-f]{2})+/gi, (run) => {
+      try {
+        return decodeURIComponent(run);
+      } catch {
+        return run.replace(/%([0-7][\da-f])/gi, (_, hex) => String.fromCharCode(parseInt(hex, 16)));
+      }
+    });
+    if (!/&(?:#|[a-z])/i.test(url)) return url;
+    decoder ??= parse("").window.document.createElement("textarea");
+    decoder.innerHTML = url.replaceAll("<", "&lt;");
+    return decoder.textContent;
+  };
+  const once = decode(value);
+  return [...new Set([value, once, decode(once)])];
+}

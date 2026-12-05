@@ -5,6 +5,7 @@ import _harness
 
 _harness.bootstrap()
 
+import base64  # noqa: E402
 import collections  # noqa: E402
 import contextlib  # noqa: E402
 import importlib  # noqa: E402
@@ -15,6 +16,7 @@ os.environ.pop("OI_CELL_MAP", None)
 import sqlite3  # noqa: E402
 import sys  # noqa: E402
 import tempfile  # noqa: E402
+from collections.abc import Callable  # noqa: E402
 from datetime import datetime, timedelta  # noqa: E402
 from itertools import count  # noqa: E402
 from pathlib import Path  # noqa: E402
@@ -31,6 +33,7 @@ import automation_registry  # noqa: E402
 import fansly_shim  # noqa: E402
 import llm_client  # noqa: E402
 import platforms  # noqa: E402
+import privacy_backend  # noqa: E402
 import promo_create_guard  # noqa: E402
 import run_decide  # noqa: E402
 import send_ops  # noqa: E402
@@ -61,6 +64,7 @@ from db.models import (  # noqa: E402
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "fansly"))
 from stateful_fake import StatefulFansly  # noqa: E402
+from privacy_client import API_BASE as PRIVACY_API, PrivacySession  # noqa: E402
 
 _TMP = tempfile.TemporaryDirectory(prefix="platform_kind_verdicts_")
 account_registry.SESSIONS_DIR = Path(_TMP.name)
@@ -87,6 +91,16 @@ KIND_VERDICTS = {
         "unsend_messages": {"mass": "same", "chat": "same"},
         "welcome_chatter_for_info": {"run": "same", "spanish": "same"},
     },
+    "privacy": {"auto_stories": {"story": "gated:platform_lacks:post_story_from_url"},
+                "scheduled_send": {"text": "gated:platform_lacks:send_message",
+                                   "tags": "gated:platform_lacks:send_message",
+                                   "locked": "gated:platform_lacks:send_message"},
+                "scrape_chats": {"sweep": "same"},
+                "scrape_fan": {"run": "same"},
+                "unsend_messages": {"mass": "gated:platform_lacks:unsend_mass_message",
+                                    "chat": "gated:platform_lacks:unsend_message"},
+                "welcome_chatter_for_info": {"run": "gated:platform_lacks:send_message",
+                                             "spanish": "gated:platform_lacks:send_message"}},
 }
 
 PAYLOADS = {
@@ -125,6 +139,8 @@ SAME_EFFECTS = {
         "welcome_chatter_for_info": dict.fromkeys(("run", "spanish"), (
             "mark_chat_read", "send_message", "table:chats", "table:fans", "table:messages")),
     },
+    "privacy": {"scrape_chats": {"sweep": ("table:chats", "table:fans", "table:messages", "table:scrape_history")},
+                "scrape_fan": {"run": ("table:scrape_history",)}},
 }
 
 OWNER_RUNS: dict[str, dict] = {}
@@ -293,6 +309,77 @@ async def _account(platform: str, seed=None) -> str:
     return aid
 
 
+def _fansly_fake(_aid: str, kind: str, branch: str) -> StatefulFansly:
+    fake = StatefulFansly()
+    if shape := FAKE_STATE.get((kind, branch)):
+        shape(fake)
+    return fake
+
+
+def _fansly_effects(fake: StatefulFansly) -> tuple[set[str], str, list[str]]:
+    recipients = [str(fake.groups.get(body["groupId"], {}).get("partnerAccountId"))
+                  for method, path, body, _query in fake.calls if (method, path) == ("POST", "/message")]
+    return {f"{m} {p}" for m, p, _b, _q in fake.calls if m != "GET"}, "POST /message", recipients
+
+
+_PRIVACY_LINE = {"_id": "6b0de05800000000a0000001", "type": "default", "content": "hey", "senderId": int(FAN),
+                 "sentAt": "2026-12-01T10:00:00.000Z"}
+
+
+class PrivacyStandIn:
+    READS = {"/chat/rooms": {"rooms": [{"roomId": "6b0de05800000000a0000002", "unreadCount": 1, "canSendMsg": True,
+                                        "recipient": {"id": int(FAN), "name": "Fan", "profileName": "fan"},
+                                        "lastMessage": _PRIVACY_LINE}]},
+             "/chat/messages": [_PRIVACY_LINE]}
+
+    def __init__(self, aid: str) -> None:
+        self.account_id = aid
+        self.calls: list[tuple[str, str]] = []
+        self.unmodelled: list[str] = []
+
+    def client(self) -> privacy_backend.Shim:
+        claims = base64.urlsafe_b64encode(json.dumps({"uid": int(self.account_id)}).encode()).decode().rstrip("=")
+        return privacy_backend.Shim(PrivacySession({"token": f"e30.{claims}.synthetic"}), http=self)
+
+    def request(self, method, url, headers=None, timeout=None, **_kw):
+        path, _, query = url.removeprefix(PRIVACY_API).partition("?")
+        self.calls.append((method, path))
+        if method == "GET" and path in self.READS:
+            return _PrivacyAnswer({"rooms": []} if "page=1&" not in query and path == "/chat/rooms"
+                                  else self.READS[path])
+        self.unmodelled.append(f"{method} {path}{UNCITED}")
+        return _PrivacyAnswer(None, 404)
+
+
+class _PrivacyAnswer(NamedTuple):
+    body: object
+    status_code: int = 200
+
+    def json(self):
+        return self.body
+
+
+def _privacy_effects(fake: PrivacyStandIn) -> tuple[set[str], str, list[str]]:
+    return {f"{m} {p}" for m, p in fake.calls if m != "GET"}, "POST /chat/messages", []
+
+
+def _of_effects(fake: OFStandIn) -> tuple[set[str], str, list[str]]:
+    return {c for c in fake.calls if c in OFStandIn.WRITES}, "send_message", fake.send_recipients
+
+
+class Fake(NamedTuple):
+    build: Callable[[str, str, str], object]
+    client: Callable[[object], object]
+    effects: Callable[[object], tuple[set[str], str, list[str]]]
+
+
+FAKES: dict[str, Fake] = {
+    "onlyfans": Fake(lambda aid, _kind, _branch: OFStandIn(aid), lambda fake: fake, _of_effects),
+    "fansly": Fake(_fansly_fake, lambda fake: fake.client(), _fansly_effects),
+    "privacy": Fake(lambda aid, _kind, _branch: PrivacyStandIn(aid), lambda fake: fake.client(), _privacy_effects),
+}
+
+
 async def _drive(platform: str, kind: str, branch: str, *, job_kind: str | None = None, aid: str | None = None,
                  fake=None, world=None, extra: dict | None = None, job_id: int | None = None,
                  recipients_ok: frozenset[str] | None = None,
@@ -301,17 +388,14 @@ async def _drive(platform: str, kind: str, branch: str, *, job_kind: str | None 
         aid = await _account(platform)
         if seed := SEEDS.get((kind, branch)):
             extra = await seed(aid, platform)
-    if platform == "fansly":
-        account_registry.save_meta(aid, {"id": aid, "nickname": aid, "platform": "fansly"})
-        if fake is None:
-            fake = StatefulFansly()
-            if shape := FAKE_STATE.get((kind, branch)):
-                shape(fake)
-    elif fake is None:
-        fake = OFStandIn(aid)
+    kit = FAKES[platform]
+    if platforms.get(platform) is not platforms.ONLYFANS:
+        account_registry.save_meta(aid, {"id": aid, "nickname": aid, "platform": platform})
+    if fake is None:
+        fake = kit.build(aid, kind, branch)
 
     def factory(_aid):
-        return fake.client() if platform == "fansly" else fake
+        return kit.client(fake)
     if job_id is None:
         async with get_session() as s:
             job = ScheduledJob(account_id=aid, kind=job_kind or kind,
@@ -346,15 +430,7 @@ async def _drive(platform: str, kind: str, branch: str, *, job_kind: str | None 
                                .order_by(AutomationRun.id.desc()).limit(1))).scalar_one()
         claimed = await s.get(ScheduledJob, job_id)
     assert claimed.status == job_status or run.status == ERROR_STATUS, f"{where}: job {claimed.status} ({result})"
-    if platform == "fansly":
-        writes = {f"{m} {p}" for m, p, _b, _q in fake.calls if m != "GET"}
-        send_effect = "POST /message"
-        recipients = [str(fake.groups.get(body["groupId"], {}).get("partnerAccountId"))
-                      for method, path, body, _query in fake.calls if (method, path) == ("POST", "/message")]
-    else:
-        writes = {c for c in fake.calls if c in OFStandIn.WRITES}
-        send_effect = "send_message"
-        recipients = fake.send_recipients
+    writes, send_effect, recipients = kit.effects(fake)
     allowed = recipients_ok or {str(LAPSED) if kind == "expired_message" else FAN}
     assert all(recipient in allowed for recipient in recipients), (where, allowed, recipients)
     if len(recipients) > 1:
@@ -384,6 +460,7 @@ def case_every_registered_kind_has_a_verdict_on_every_platform():
     kinds = automation_registry.registered_kinds()
     assert inventory_drift(KIND_VERDICTS, kinds) == [], inventory_drift(KIND_VERDICTS, kinds)
     assert set(KIND_VERDICTS) == {p.key for p in platforms.ALL}, set(KIND_VERDICTS)
+    assert set(FAKES) == set(KIND_VERDICTS), set(FAKES) ^ set(KIND_VERDICTS)
 
 
 def case_inventory_drift_names_a_kind_without_a_row_and_a_row_without_a_kind():
@@ -456,9 +533,9 @@ def case_reads_and_error_rows_are_not_effects():
     assert effect_tables(base, {**base, "ai_decisions": {(1, "planned", None)}}, shapes) == {"table:ai_decisions"}
 
 
-def case_every_observed_fansly_branch_has_an_onlyfans_control():
+def case_every_observed_platform_branch_has_an_onlyfans_control():
     for platform, kind, branch, _ in _observed_rows():
-        if platform == "fansly":
+        if platform != platforms.ONLYFANS.key:
             assert expected_run("onlyfans", kind, branch) is not None, f"{kind}/{branch} has no OnlyFans control"
 
 
@@ -499,7 +576,7 @@ async def case_a_send_swapped_for_reads_and_an_error_row_turns_the_harness_red()
             s.add(MassRun(account_id=aid, automation_kind="scheduled_send", status=ERROR_STATUS))
         return {}
 
-    for platform in KIND_VERDICTS:
+    for platform in (p for p, kinds in KIND_VERDICTS.items() if kinds["scheduled_send"]["text"] == "same"):
         with patch.dict(automation_registry._REGISTRY, {"scheduled_send": reads_only}):
             got = await observe(platform, "scheduled_send", "text")
         assert got == ("ok", None, (), None), (platform, got)

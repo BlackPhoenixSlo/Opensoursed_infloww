@@ -49,7 +49,7 @@ describe("AnswerText markers", () => {
   it("past 2 markers the rest are dropped", async () => {
     serve({
       "/admin/stats/revenue": { rows: [{ total_cents: 500 }] },
-      "/admin/top-tippers": { rows: [{ fan_id: 9, fan: { display_name: "Big Tim", username: "tim" }, total_cents: 2500 }] },
+      "/admin/top-tippers": { rows: [{ fan_id: 9, fan: { display_name: "Big Tim", username: "tim" }, total_cents: 2500, currency: "USD" }] },
       "/admin/stats/per-model": { per_model: [] },
     });
     renderWithProviders(
@@ -65,7 +65,7 @@ describe("AnswerText markers", () => {
   });
 
   it("strips the model's digits beside a marker; the card shows the live figure", async () => {
-    serve({ "/admin/stats/fan-report": { top_fans: [{ fan_id: 1, fan_name: null, username: "lena", total_cents: 12300 }] } });
+    serve({ "/admin/stats/fan-report": { top_fans: [{ fan_id: 1, fan_name: null, username: "lena", total_cents: 12300, currency: "USD" }] } });
     const { container } = renderWithProviders(
       <AnswerText pages={ALL} text="Your 3 best fans spent $4,000 [[data:top_spenders|this_month|all]]. Settings has 3 tabs." />,
     );
@@ -120,12 +120,32 @@ describe("AnswerText markers", () => {
   });
 
   it("revenue by model shows the top 5 and says how many more", async () => {
-    const rows = Array.from({ length: 7 }, (_, i) => ({ account_id: `m${i}`, display_name: `Model ${i}`, total_revenue_cents: (7 - i) * 100 }));
+    const rows = Array.from({ length: 7 }, (_, i) => ({ account_id: `m${i}`, display_name: `Model ${i}`, total_revenue_cents: (7 - i) * 100, currency: "USD" }));
     serve({ "/admin/stats/per-model": { per_model: rows } });
     renderWithProviders(<AnswerText pages={ALL} text="By model: [[data:per_model|7d|all]]" focus="1001" />);
     expect(await screen.findByText("Model 4")).toBeTruthy();
     expect(screen.queryByText("Model 5")).toBeNull();
     expect(screen.getByText("Top 5 models · 2 more")).toBeTruthy();
+  });
+
+  it("money in other currencies reads in its own currency, never as dollars", async () => {
+    serve({
+      "/admin/stats/revenue": { rows: [{ total_cents: 500 }], subtotals: [{ currency: "USD", cents: 500 }, { currency: "BRL", cents: 1050 }] },
+      "/admin/stats/per-model": { per_model: [{ account_id: "e", display_name: "Euro", total_revenue_cents: 261, currency: "EUR" }] },
+    });
+    renderWithProviders(<AnswerText pages={ALL} text="[[data:revenue|7d|this]] [[data:per_model|7d|all]]" focus="1001" />);
+    expect(await screen.findByText("$5 · R$10.50")).toBeTruthy();
+    expect(await screen.findByText("€2.61")).toBeTruthy();
+  });
+
+  it("one non-USD Creator's revenue and top spenders read in its currency, once", async () => {
+    serve({
+      "/admin/stats/revenue": { rows: [{ total_cents: 261 }], currency: "EUR", subtotals: [{ currency: "USD", cents: 0 }, { currency: "EUR", cents: 261 }] },
+      "/admin/stats/fan-report": { top_fans: [{ fan_id: 1, fan_name: "Ana", username: null, total_cents: 80, currency: "EUR" }], currency: "EUR" },
+    });
+    renderWithProviders(<AnswerText pages={ALL} text="[[data:revenue|7d|this]] [[data:top_spenders|7d|this]]" focus="1001" />);
+    expect(await screen.findByText("€2.61")).toBeTruthy();
+    expect(await screen.findByText("€0.80")).toBeTruthy();
   });
 
   it("cuts the window in the card's own model's report zone, not the app's", async () => {

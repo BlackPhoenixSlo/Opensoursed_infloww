@@ -6,6 +6,7 @@ from types import ModuleType
 
 import accounts
 import fansly_backend
+import privacy_backend
 from side_effect_gate import PLATFORM_LACKS_PREFIX, PLATFORM_UNKNOWN_PREFIX, refusal
 
 
@@ -24,6 +25,7 @@ class Lack(str, Enum):
     LAPSE_DETECTION = "LAPSE_DETECTION"
     RETURN_DETECTION = "RETURN_DETECTION"
     PROMOTION_TYPE = "PROMOTION_TYPE"
+    THREAD_PEEK = "THREAD_PEEK"
 
 
 def lack_reason(lack: Lack) -> str:
@@ -46,6 +48,11 @@ class Platform:
     mass_walk_flags_need_walk: bool = False
     manual_mass_fan_hold: bool = False
     pushes_fan_nickname: bool = False
+    usd_ledger: bool = True
+    lang: str = "en"
+    of_word_list: bool = True
+    prompt_label: str = "OnlyFans"
+    offplatform_rivals: bool = False
 
     @property
     def list_member_limit(self) -> int | None:
@@ -59,6 +66,7 @@ class UnknownPlatform(Platform):
     backend: ModuleType | None = None
     lacks: frozenset[Lack] = frozenset(Lack)
     login: str = ""
+    usd_ledger: bool = False
 
 
 class UnknownPlatformKey(ValueError):
@@ -75,12 +83,16 @@ def unknown_reason(key: str) -> str:
 ONLYFANS = Platform("onlyfans", "OF", "latest.json", None, frozenset(), login="remote_login_onlyfans",
                    pushes_fan_nickname=True)
 FANSLY = Platform("fansly", "Fansly", fansly_backend.SESSION_FILENAME, fansly_backend,
-                  frozenset(Lack), login="remote_login_fansly", free_follow=True, bind_login_proxy=False,
+                  frozenset(Lack) - {Lack.THREAD_PEEK}, login="remote_login_fansly", free_follow=True, bind_login_proxy=False,
                   list_page=fansly_backend.Shim.LIST_PAGE, confirms_empty_active_roster=True,
                   retry_unconfirmed_list_adds=True, mass_walk_flags_need_walk=True,
                   manual_mass_fan_hold=True)
+PRIVACY = Platform("privacy", "privacy.com.br", privacy_backend.SESSION_FILENAME, privacy_backend,
+                   frozenset(Lack), login="remote_login_privacy", bind_login_proxy=False,
+                   usd_ledger=False, lang="pt", of_word_list=False, prompt_label="privacy.com.br",
+                   offplatform_rivals=True)
 
-ALL: tuple[Platform, ...] = (ONLYFANS, FANSLY)
+ALL: tuple[Platform, ...] = (ONLYFANS, FANSLY, PRIVACY)
 KEYS: tuple[str, ...] = tuple(p.key for p in ALL)
 SESSION_FILES: tuple[str, ...] = tuple(p.session_file for p in ALL)
 
@@ -118,6 +130,18 @@ def lack_refusal(aid: str, lack: Lack) -> str | None:
 def unknown_refusal(aid: str) -> str | None:
     p = for_account(aid)
     return unknown_reason(p.key) if isinstance(p, UnknownPlatform) else None
+
+
+def usd_ledger(aid: str) -> bool:
+    return for_account(aid).usd_ledger
+
+
+def of_word_list(aid: str) -> bool:
+    return for_account(aid).of_word_list
+
+
+def prompt_label(aid: str) -> str:
+    return for_account(aid).prompt_label
 
 
 def lacks_for_account(aid: str, lack: Lack) -> bool:

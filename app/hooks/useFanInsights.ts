@@ -17,6 +17,7 @@ export interface FanInsights {
     pct: number | null;
     paid_cents: number;
     reversed_cents: number;
+    currency: string | null;
   };
   ppv_recent: {
     count: number;
@@ -24,6 +25,7 @@ export interface FanInsights {
     buy_rate_pct: number | null;
     highest_cents: number | null;
     lowest_cents: number | null;
+    currency: string | null;
   };
 }
 

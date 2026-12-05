@@ -105,7 +105,7 @@ const putBody = {
   endpoint: "https://fcm.googleapis.com/fcm/send/abc",
   keys: { p256dh: "P256", auth: "AUTH" },
   types: ["purchases", "tip"],
-  platforms: { onlyfans: true, fansly: true },
+  platforms: { onlyfans: true, fansly: true, privacy: true },
 };
 
 describe("subscribePush (a tap)", () => {
@@ -449,7 +449,7 @@ const TOKEN = "A1B2C3D4E5F60718293A4B5C6D7E8F90A1B2C3D4E5F60718293A4B5C6D7E8F90"
 const TOKEN_LC = "a1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c6d7e8f90";
 const NEW_TOKEN = "ffeeddccbbaa99887766554433221100ffeeddccbbaa99887766554433221100";
 const nativeBody = (token: string) => ({
-  provider: "apns", topic: TOPIC, token, types: ["purchases", "tip"], platforms: { onlyfans: true, fansly: true },
+  provider: "apns", topic: TOPIC, token, types: ["purchases", "tip"], platforms: { onlyfans: true, fansly: true, privacy: true },
 });
 type Perm = "granted" | "denied" | "prompt";
 type Cb = (d: never) => void;
@@ -754,7 +754,7 @@ describe("in the Native shell", () => {
     fp.api.requestPermissions.mockImplementationOnce(async () => { await gate; fp.permission = "granted"; return { receive: "granted" }; });
     const tap = subscribePush(settings).catch((e) => e);
     await settle();
-    const newer: NotifSettings = { ...settings, platforms: { onlyfans: true, fansly: false } };
+    const newer: NotifSettings = { ...settings, platforms: { onlyfans: true, fansly: false, privacy: true } };
     syncPush(newer);
     answer();
     await tap;
@@ -1303,7 +1303,7 @@ describe("in an Android shell", () => {
   const FCM_TOKEN = "dQw4w9WgXcQ:APA91bHun4MxP5egoKMwt2KZFBaFUH-1RYqx";
   const fcmPut = {
     method: "PUT", path: "/push/native",
-    body: { provider: "fcm", topic: ANDROID_TOPIC, token: FCM_TOKEN, types: ["purchases", "tip"], platforms: { onlyfans: true, fansly: true } },
+    body: { provider: "fcm", topic: ANDROID_TOPIC, token: FCM_TOKEN, types: ["purchases", "tip"], platforms: { onlyfans: true, fansly: true, privacy: true } },
   };
   const custom: NotifSettings = {
     ...settings,

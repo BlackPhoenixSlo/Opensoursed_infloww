@@ -316,7 +316,7 @@ async def case_once_emptied_bubble0_marks_before_bubble1():
     async def _counting(*a):
         marks.append(a)
         return await real_mark(*a)
-    a11.apply_word_restriction = lambda t: "" if t == "gone" else real(t)
+    a11.apply_word_restriction = lambda t, **k: "" if t == "gone" else real(t, **k)
     a11.smst.mark = _counting
     try:
         res = await _tick(aid)

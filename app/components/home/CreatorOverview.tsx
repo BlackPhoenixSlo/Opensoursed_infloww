@@ -4,11 +4,12 @@
 import type { LucideIcon } from "lucide-react";
 
 import { OnlyfansLine } from "@/components/shell/inflowwIcons";
-import { LineChart, fmtDollars, fmtUsd } from "@/components/stats/chart";
+import { OtherCurrencies } from "@/components/ui/OtherCurrencies";
+import { LineChart, fmtDollars } from "@/components/stats/chart";
 import ExportMenu, { type ExportChoice } from "@/components/stats/ExportMenu";
 import type { ReferralsGap } from "@/hooks/useReferrals";
 import type { PerModelRow } from "@/hooks/useStats";
-import { growthOf, isLoss } from "@/lib/format";
+import { currencyOf, growthOf, isLoss, type Subtotal } from "@/lib/format";
 import { EXTRA_LABEL } from "@/lib/openinflowwwwExtras";
 import type { Section } from "@/lib/reportExport";
 
@@ -23,7 +24,7 @@ import {
   type Bucket, type Chan, type ColCtx, type GrowthSums, type Point, type StatCol, type TotalGrowth, type View, CHANNEL_TEXT, CHANNELS, CHARGEBACKS_COLOR,
   LEDGER_ROWS,
   SUMMARY_TEXT,
-  TREND_TEXT, colTotal, isWait, statCol, viewOf,
+  TREND_TEXT, colSubtotals, colTotal, fmtIn, isWait, statCol, viewOf,
 } from "./reportsMath";
 
 const TILES: readonly { key: Chan | "total"; label: string; Icon: LucideIcon; rgb?: string }[] = [
@@ -48,7 +49,7 @@ export default function CreatorOverview({
   ids, view, totalCents, buckets, prior, growthNow, totalGrowth, trendPoints, chanPick, setChanPick,
   channelLines, from, to, net, buildExport, perModel, visibleCreators, colKeys,
   setColKeys, retryCols, orderedCols, colCtx, grossCents, netLedger, chargebacksCents, chargebacksView, referralsGap,
-  referralsShown,
+  referralsShown, cur, others,
 }: {
   ids: { summary: string; trends: string; channel: string; breakdown: string; stats: string; ledger: string };
   view: View; totalCents: number; buckets: Record<Bucket, number>;
@@ -65,15 +66,21 @@ export default function CreatorOverview({
   chargebacksCents: number; chargebacksView: View;
   referralsGap: ReferralsGap;
   referralsShown: boolean;
+  cur: string;
+  others: { total: Subtotal[]; chargebacks: Subtotal[] };
 }) {
+  const fmtRev = fmtIn(cur);
   const ready = view === "ready";
   const cbShown = ready && !isWait(chargebacksView);
   const statsView = viewOf([perModel], visibleCreators.length > 0);
   const netByKind = visibleCreators.every((m) => m.net_revenue_by_kind);
-  const messageEarnings = colTotal(MESSAGE_COL, visibleCreators, colCtx);
-  const totalEarningsAcrossCreators = colTotal(TOTAL_EARNINGS_COL, visibleCreators, colCtx);
-  const refundedGross = colTotal(REFUNDS_COL, visibleCreators, { ...colCtx, net: false });
-  const refundedAcrossCreators = colTotal(REFUNDS_COL, visibleCreators, colCtx);
+  const own = currencyOf(visibleCreators).currency ?? "USD";
+  const fmtOwn = fmtIn(own);
+  const messageEarnings = colTotal(MESSAGE_COL, visibleCreators, colCtx, own);
+  const totalEarningsAcrossCreators = colTotal(TOTAL_EARNINGS_COL, visibleCreators, colCtx, own);
+  const refundedGross = colTotal(REFUNDS_COL, visibleCreators, { ...colCtx, net: false }, own);
+  const refundedAcrossCreators = colTotal(REFUNDS_COL, visibleCreators, colCtx, own);
+  const othersOf = (col: StatCol, ctx = colCtx) => (statsView === "ready" ? colSubtotals(col, visibleCreators, ctx, own) : undefined);
   const chanSum = CHANNELS.reduce((a, c) => a + buckets[c.key], 0);
   const refsFailed = referralsGap === "all";
   const NO_GROWTH = { text: "-", dir: null };
@@ -91,6 +98,7 @@ export default function CreatorOverview({
         growth,
         title: !isWait(view) && failed ? REFERRALS_FAILED : undefined,
         partial: total && !isWait(view) && referralsGap !== "none" ? TOTAL_PARTIAL : undefined,
+        others: total ? others.total : undefined,
         growthTitle: total && totalGrowth === "exclReferrals" && growth.text !== "-" ? TOTAL_GROWTH_EXCL : undefined,
       };
     }),
@@ -102,6 +110,7 @@ export default function CreatorOverview({
       title: !isWait(view) && chargebacksView === "error" ? CHARGEBACKS_UNAVAILABLE : undefined,
       partial: undefined,
       growthTitle: undefined,
+      others: others.chargebacks,
     },
   ];
   const legend = [
@@ -128,7 +137,8 @@ export default function CreatorOverview({
               negative={!t.blank && isLoss(t.cents)}
               title={t.title}
               partial={t.partial}
-              value={t.blank ? "-" : fmtDollars(t.cents)}
+              value={t.blank ? "-" : t.key === "referrals" ? fmtDollars(t.cents) : fmtRev(t.cents)}
+              others={t.blank ? undefined : t.others}
               growth={t.growth}
               growthTitle={t.growthTitle}
             />
@@ -148,7 +158,7 @@ export default function CreatorOverview({
           tip="Sales growth and trends of all earnings from your managed creators"
         />
         <div className="mt-2">
-          <TrendBars points={ready ? trendPoints : null} message={isWait(view) ? TREND_TEXT[view] : ""} />
+          <TrendBars points={ready ? trendPoints : null} message={isWait(view) ? TREND_TEXT[view] : ""} fmt={fmtRev} />
         </div>
       </ReportCard>
     </section>
@@ -176,7 +186,8 @@ export default function CreatorOverview({
                 message={isWait(view) ? CHANNEL_TEXT[view]
                   : channelLines.length > 0 ? "" : refsFailed ? REFERRALS_FAILED : SUMMARY_TEXT.loading}
                 messageTitle={EXTRA_LABEL}
-                valueFmt={fmtUsd}
+                valueFmt={fmtRev}
+                fmt={fmtRev}
                 legend={false}
               />
             </div>
@@ -202,7 +213,7 @@ export default function CreatorOverview({
                     {ready && c.share ? `${(chanSum > 0 ? (100 * c.cents) / chanSum : 0).toFixed(2)}%` : "-"}
                   </span>
                   <span className="text-right" style={{ color: c.shown && isLoss(c.cents) ? "var(--color-err)" : "var(--color-fg)" }}>
-                    {c.shown ? fmtDollars(c.cents) : "-"}
+                    {!c.shown ? "-" : c.key === "referrals" ? fmtDollars(c.cents) : fmtRev(c.cents)}
                   </span>
                 </li>
               ))}
@@ -226,11 +237,12 @@ export default function CreatorOverview({
         <StatCard label="Creators" tip={STAT_TIPS.creators}
           value={statsView === "ready" ? visibleCreators.length.toLocaleString("en-US") : "-"} />
         <StatCard label="Message earnings" tip={STAT_TIPS.message}
-          value={net && !netByKind ? null : statsView === "ready" ? fmtDollars(messageEarnings) : "-"} />
+          value={net && !netByKind ? null : statsView === "ready" ? fmtOwn(messageEarnings) : "-"}
+          others={net && !netByKind ? undefined : othersOf(MESSAGE_COL)} />
         <StatCard label="Total earnings" tip={STAT_TIPS.total}
-          value={statsView === "ready" ? fmtDollars(totalEarningsAcrossCreators) : "-"} />
+          value={statsView === "ready" ? fmtOwn(totalEarningsAcrossCreators) : "-"} others={othersOf(TOTAL_EARNINGS_COL)} />
         <StatCard label="Refunded" tip={STAT_TIPS.refunded}
-          value={statsView === "ready" ? fmtDollars(refundedAcrossCreators) : "-"} />
+          value={statsView === "ready" ? fmtOwn(refundedAcrossCreators) : "-"} others={othersOf(REFUNDS_COL)} />
       </ul>
 
       <CreatorTable creators={visibleCreators} cols={orderedCols} ctx={colCtx} view={statsView} />
@@ -264,10 +276,11 @@ export default function CreatorOverview({
           >
             <span style={{ color: "var(--color-fg-dim)" }}>{name}</span>
             <span style={{ color: "var(--color-fg)" }}>
-              {name === "Gross earnings" ? (ready ? fmtDollars(grossCents) : "-")
-                : name === "Refunds" ? (statsView === "ready" ? fmtDollars(refundedGross) : "-")
+              {name === "Gross earnings" ? (ready ? fmtRev(grossCents) : "-")
+                : name === "Refunds" ? (statsView === "ready"
+                  ? <>{fmtOwn(refundedGross)}<OtherCurrencies subs={othersOf(REFUNDS_COL, { ...colCtx, net: false })} /></> : "-")
                 : !(name in netLedger) ? <NotWired label={name} />
-                : net ? (ready ? fmtDollars(netLedger[name] ?? 0) : "-")
+                : net ? (ready ? fmtRev(netLedger[name] ?? 0) : "-")
                 : (
                   <button type="button" disabled title="Turn on Show net earnings" aria-label={name} className="cursor-not-allowed opacity-50">
                     -

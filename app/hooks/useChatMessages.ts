@@ -168,7 +168,7 @@ export function useChatMessages({
         const { list, hasMore: more, cursor } = await fetchHeadPage(accountId, fanId, { signal, peek });
         if (chatRef.current === `${accountId}:${fanId}`) {
           lowerCursor(cursor);
-          dispatchPager({ type: "head", hasMore: more, settled: oldestCursorRef.current != null });
+          dispatchPager({ type: "head", hasMore: more, settled: oldestCursorRef.current != null || !more });
         }
         perfDelivered(opId, "chat.messages", {
           count: list.length, hasMore: more, phase: "initial",
@@ -306,7 +306,7 @@ export function useChatMessages({
     hasOlder: pagerHasOlder(pager),
     isLoadingOlder: pagerLoading(pager),
     olderFailed: pagerFailed(pager),
-    headSettled: pager.headSettled || headCursor(prefetchHead, query.data) != null,
+    headSettled: pager.headSettled || prefetchHead?.hasMore === false || headCursor(prefetchHead, query.data) != null,
     refresh,
     appendLocal,
     reconcileLocal,

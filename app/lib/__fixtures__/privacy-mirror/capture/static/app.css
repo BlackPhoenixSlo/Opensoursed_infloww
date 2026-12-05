@@ -1,0 +1,14 @@
+@font-face{font-family:"Font Awesome 6 Free";font-style:normal;font-weight:900;src:url(../media/fa-solid-900.woff2) format("woff2")}
+body.light-mode{background:#fff;color:#111}
+:root[data-theme=dark] body{background:#111;color:#eee}
+.fa-solid{font-family:"Font Awesome 6 Free";font-weight:900}
+.sidebar a{display:block;padding:8px}
+@font-face{font-family:"Poppins";font-style:normal;font-weight:400;src:url(https://fonts.gstatic.com/s/poppins/v1/poppins-fake-400-latin.woff2) format("woff2");unicode-range:U+0000-00FF,U+0131}
+@font-face{font-family:"Inter";font-style:normal;font-weight:400;src:url(https://fonts.gstatic.com/s/inter/v1/inter-fake-400-latin.woff2) format("woff2")}
+@font-face{font-family:VideoJS;src:url(data:application/font-woff;charset=utf-8;base64,d09GRgABAAA=) format("woff");font-weight:400;font-style:normal}
+body{font-family:Poppins,sans-serif}
+.btn{font-family:Roboto,sans-serif}
+.vjs-icon-placeholder:before{font-family:VideoJS}
+@font-face{font-family:element-icons;src:url(data:application/octet-stream;base64,d09GRgABAAA=) format("woff")}
+@font-face{font-family:"Roboto";src:local("Roboto"),url(https://fonts.gstatic.com/s/roboto/v1/roboto-fake-400-latin.woff2) format("woff2")}
+@font-face{font-family:"Acme Sans";src:url(https://fonts.gstatic.com/s/acmesans/v1/acmesans-fake-400-latin.woff2) format("woff2")}

@@ -18,6 +18,7 @@ from db.engine import get_session
 from db.models import LinkClaimer, LinkMeta, PromoCampaign, PromoListSetting, Transaction
 from isotime import iso_z
 import of_pacing
+import tx_rollup
 from of_promos import safe_int, to_cents
 from of_tracking_api import _BUCKET, _MetaFields, _blank, _parse_of_time, walk_lock
 
@@ -226,10 +227,11 @@ def links_of_promos(fetched: list[dict], mirrors: Iterable[PromoCampaign],
 
 class _Book:
 
-    def __init__(self, claimers, spend, ledger_since):
+    def __init__(self, claimers, spend, ledger_since, priced=True):
         self.claimers: dict[tuple[str, int], list[LinkClaimer]] = claimers
         self.spend: dict[tuple[str, int, int], dict] = spend
         self.ledger_since: datetime | None = ledger_since
+        self.priced: bool = priced
 
 
 # Each ledger row goes to the claim with the latest subscribe_at at or before it (Infloww: spend belongs to the last link/promotion claimed).
@@ -247,6 +249,8 @@ async def _book(account_id: str) -> _Book:
             if c.subscribe_at is not None:
                 claims.setdefault(c.fan_id, []).append((c.subscribe_at, c.first_seen_at, c.kind, c.of_id))
         spend: dict[tuple[str, int, int], dict] = {}
+        if (await tx_rollup.ledger(s, [account_id])).of(account_id) != tx_rollup.USD:
+            return _Book(claimers, spend, since, priced=False)
         if not claims:
             return _Book(claimers, spend, since)
         for lst in claims.values():
@@ -284,7 +288,7 @@ def _group_fans(book: _Book, kind: str, of_ids: Iterable[int]) -> dict[int, dict
             f = out.setdefault(c.fan_id, {"claimer": c, "spend": None})
             if (c.subscribe_at or c.first_seen_at) < (f["claimer"].subscribe_at or f["claimer"].first_seen_at):
                 f["claimer"] = c
-            if c.subscribe_at is None:
+            if c.subscribe_at is None or not book.priced:
                 continue
             got = book.spend.get((kind, of_id, c.fan_id)) or _blank()
             if f["spend"] is None:

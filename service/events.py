@@ -520,6 +520,9 @@ async def sse_stream(
     def expired() -> bool:
         return expires_at is not None and time.time() >= expires_at
 
+    def beat() -> bytes:
+        return _ping(sub, shared_refresher) if fresh_on else ew.ping(time.time())
+
     try:
         if expired():
             return
@@ -527,7 +530,7 @@ async def sse_stream(
             return
         notice = deploy_notice.frame()
         yield ew.CONNECTED if notice is None else ew.CONNECTED + ew.sse_frame(notice)
-        yield _ping(sub, shared_refresher) if fresh_on else ew.ping(time.time())
+        yield beat()
         for e in replay:
             if expired():
                 return
@@ -545,13 +548,13 @@ async def sse_stream(
                 sub.lost = False
                 yield _resync(sub)
             if fresh_on and time.monotonic() - last_beat >= _HEARTBEAT_S:
-                yield _ping(sub, shared_refresher)
+                yield beat()
                 last_beat = time.monotonic()
             try:
                 event = await asyncio.wait_for(q.get(), timeout=1.0)
             except asyncio.TimeoutError:
                 if not fresh_on and time.monotonic() - last_beat >= _HEARTBEAT_S:
-                    yield ew.ping(time.time())
+                    yield beat()
                     last_beat = time.monotonic()
                 continue
 

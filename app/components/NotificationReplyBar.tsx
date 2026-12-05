@@ -5,12 +5,11 @@ import { useLayoutEffect, type FormEvent, type ReactNode, type RefObject } from 
 import { cn } from "@/lib/utils";
 
 export function ReplyBar({
-  name, value, onChange, onFocus, onSubmit, canSend, disabled, emoji, trailing, status, inputRef, autoFocus,
+  name, value, onChange, onSubmit, canSend, disabled, emoji, trailing, status, inputRef, autoFocus,
 }: {
   name: string;
   value: string;
   onChange: (text: string) => void;
-  onFocus?: () => void;
   onSubmit: (e: FormEvent) => void;
   canSend: boolean;
   disabled?: boolean;
@@ -38,7 +37,6 @@ export function ReplyBar({
             placeholder="Quick reply"
             value={value}
             onChange={(e) => onChange(e.target.value)}
-            onFocus={onFocus}
             disabled={disabled}
             className={cn(
               "min-w-0 flex-1 h-full bg-transparent pr-2 text-[14px] text-fg placeholder:text-fg-dim outline-none",
@@ -48,6 +46,7 @@ export function ReplyBar({
         </div>
         <button
           type="submit"
+          aria-label={`Send reply to ${name}`}
           disabled={!canSend}
           className="ml-2.5 h-8 px-4 shrink-0 rounded-md bg-accent text-[14px] font-medium text-white disabled:bg-[var(--inf-send-idle,var(--color-bg-elev-2))] disabled:text-[var(--inf-send-idle-text,var(--color-fg-dim))]"
         >

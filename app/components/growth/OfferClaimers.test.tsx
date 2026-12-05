@@ -1,3 +1,5 @@
+import { claimsCopy } from "@/components/growth/OfferClaimers";
+import { copyPlatformName, type Platform } from "@/lib/platform";
 import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from "vitest";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
@@ -137,5 +139,26 @@ describe("OfferClaimers", () => {
     mount("trial", null);
     expect(screen.getByText(/Not linked to OnlyFans/)).toBeTruthy();
     expect(get).not.toHaveBeenCalled();
+  });
+});
+
+describe("Claimers copy names the Creator's platform", () => {
+  it.each<[string, (p: string) => string, Platform, string]>([
+    ["not linked", (p) => claimsCopy(p).notLinked, "onlyfans", "Not linked to OnlyFans, so its claims can't be read."],
+    ["not linked", (p) => claimsCopy(p).notLinked, "privacy", "Not linked to privacy.com.br, so its claims can't be read."],
+    ["unreachable", (p) => claimsCopy(p).unreachable, "onlyfans", "OnlyFans not reachable — claims can't be read."],
+    ["unreachable", (p) => claimsCopy(p).unreachable, "privacy", "privacy.com.br not reachable — claims can't be read."],
+    ["reading", (p) => claimsCopy(p).reading, "onlyfans", "Reading OnlyFans for this link's claims…"],
+    ["reading", (p) => claimsCopy(p).reading, "privacy", "Reading privacy.com.br for this link's claims…"],
+    ["refreshing", (p) => claimsCopy(p).refreshing, "onlyfans", "Refreshing from OnlyFans…"],
+    ["refreshing", (p) => claimsCopy(p).refreshing, "privacy", "Refreshing from privacy.com.br…"],
+    ["claim date", (p) => claimsCopy(p).claimDate, "onlyfans", "The claim date is OnlyFans' subscription start as first read, so a fan who had already left and re-subscribed by then counts from the re-subscription."],
+    ["claim date", (p) => claimsCopy(p).claimDate, "privacy", "The claim date is privacy.com.br's subscription start as first read, so a fan who had already left and re-subscribed by then counts from the re-subscription."],
+    ["lifetime", (p) => claimsCopy(p).lifetime, "onlyfans", "OnlyFans' lifetime totals (net) per fan with this creator, through any link"],
+    ["lifetime", (p) => claimsCopy(p).lifetime, "privacy", "privacy.com.br's lifetime totals (net) per fan with this creator, through any link"],
+    ["no date", (p) => claimsCopy(p).noDate, "onlyfans", "OnlyFans sent no claim date: the first time we read the fan under this link"],
+    ["no date", (p) => claimsCopy(p).noDate, "privacy", "privacy.com.br sent no claim date: the first time we read the fan under this link"],
+  ])("%s on %s", (_name, text, p, want) => {
+    expect(text(copyPlatformName(p))).toBe(want);
   });
 });

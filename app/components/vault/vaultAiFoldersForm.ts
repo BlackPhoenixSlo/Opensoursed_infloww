@@ -85,9 +85,10 @@ export function confirmLabel(opts: {
   built: boolean;
   folders: number;
   changes: PlanChanges | null | undefined;
+  platform?: string;
 }): string {
   if (opts.busy) return "Creating…";
   const base = opts.built ? "Rebuild" : `Create ${opts.folders} folders`;
   const onOf = opts.changes?.retire_on_of ?? 0;
-  return onOf > 0 ? `${base} · retire ${onOf} linked to OnlyFans` : base;
+  return onOf > 0 ? `${base} · retire ${onOf} linked to ${opts.platform ?? "OnlyFans"}` : base;
 }

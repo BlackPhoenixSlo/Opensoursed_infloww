@@ -9,13 +9,17 @@ import type { CreatorPick } from "@/components/shell/CreatorRail";
 import { PageFrame } from "@/components/shell/PageFrame";
 import { IfHelp, IfLearn } from "@/components/ui/infloww";
 import { useAutomationRules, useSwitchKind, useUpdateRule } from "@/hooks/useAutomations";
+import { useAccountPlatform } from "@/hooks/useCan";
+import { copyPlatformName } from "@/lib/platform";
 
 const TITLE = "Gen-Info";
 const KIND = "gen_info";
 
-const LEARN = (
+export const landsOnLead = (platform: string) => `It lands on ${platform} as `;
+
+const learn = (platform: string) => (
   <IfLearn tip={<>
-    It lands on OnlyFans as <b>Name/City,Country/Age/Job</b>, for example <code>Garrett/Delta,Canada/30/Paramedic</code>.
+    {landsOnLead(platform)}<b>Name/City,Country/Age/Job</b>, for example <code>Garrett/Delta,Canada/30/Paramedic</code>.
     Only what he actually said is used; unknown parts are left out. A fan is (re)profiled once he has sent at least 8
     new messages, so a quiet fan costs nothing; Lazy profiling checks fans even less often. It uses the AI (it spends credits); fans never see the nickname.
   </>}>
@@ -25,14 +29,16 @@ const LEARN = (
 
 export default function GenInfoPage() {
   const { accountId, creators, loading } = useAutomationCreator();
+  const platform = copyPlatformName(useAccountPlatform(accountId));
   if (!accountId) {
-    return <PageFrame title={TITLE} creators={creators} actions={LEARN}><NoCreator loading={loading} /></PageFrame>;
+    return <PageFrame title={TITLE} creators={creators} actions={learn(platform)}><NoCreator loading={loading} /></PageFrame>;
   }
   // Keyed, so a switch in flight can never land on the next creator.
   return <GenInfo key={accountId} accountId={accountId} creators={creators} />;
 }
 
 function GenInfo({ accountId, creators }: { accountId: string; creators: CreatorPick }) {
+  const platform = copyPlatformName(useAccountPlatform(accountId));
   const rulesQ = useAutomationRules(accountId);
   const switchKind = useSwitchKind(accountId);
   const updateRule = useUpdateRule(accountId);
@@ -46,7 +52,7 @@ function GenInfo({ accountId, creators }: { accountId: string; creators: Creator
 
   const actions = (
     <>
-      {LEARN}
+      {learn(platform)}
       <HeaderSwitch label={TITLE} checked={on} disabled={!rulesQ.isSuccess} loading={switchKind.isPending}
         onChange={(enable) => switchKind.mutate({ kind: KIND, enable })} />
     </>

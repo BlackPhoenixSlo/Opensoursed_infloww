@@ -22,6 +22,15 @@ VERDICTS = {
         "smart_list_sync": {"sync": "same", "stale": "same", "chat": "same", "money": "same", "renewal": "same",
                             "sub_start": "same", "mixed": "same", "money_tombstone": "same", "tombstone": "same"},
     },
+    "privacy": {"smart_list_sync": {"sync": "gated:platform_lacks:list_users_in",
+                                    "stale": "gated:platform_lacks:list_users_in",
+                                    "chat": "gated:platform_lacks:list_users_in",
+                                    "money": "gated:platform_lacks:list_users_in",
+                                    "renewal": "gated:platform_lacks:list_users_in",
+                                    "sub_start": "gated:platform_lacks:list_users_in",
+                                    "mixed": "gated:platform_lacks:list_users_in",
+                                    "money_tombstone": "gated:platform_lacks:list_users_in",
+                                    "tombstone": "gated:platform_lacks:list_users_in"}},
 }
 
 PAYLOADS = {"smart_list_sync": dict.fromkeys(VERDICTS["onlyfans"]["smart_list_sync"], {})}

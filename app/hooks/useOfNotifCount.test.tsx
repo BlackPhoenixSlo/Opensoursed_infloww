@@ -9,14 +9,26 @@ vi.mock("@/lib/relay", () => ({
   relay: { get: (path: string, opts?: unknown) => get(path, opts), post: (...a: unknown[]) => post(...a) },
 }));
 
+const owner = vi.hoisted(() => ({ value: null as null | { user: { user_id: string } } }));
+vi.mock("@/contexts/UserContext", async (orig) => ({
+  ...(await orig<typeof import("@/contexts/UserContext")>()),
+  useOptionalUser: () => owner.value,
+}));
+
 import { makeTestQueryClient } from "@/test-utils";
+import { chatterAccountsQuery } from "@/lib/chatterAccounts";
 import { armRead, resetReadGate } from "@/lib/ofReadGate";
 import { holdLease } from "@/lib/viewLease";
 import { dispatchNotifArrived } from "@/lib/notifSettings";
 import { useMarkAllOfNotifsRead, useOfNotifCount } from "./useOfNotifCount";
 
-function mount(accountId: string | null) {
+function rosterClient(platform: string | null = "onlyfans") {
   const qc = makeTestQueryClient();
+  if (platform) qc.setQueryData(chatterAccountsQuery.queryKey, [{ account_id: "7", platform }]);
+  return qc;
+}
+
+function mount(accountId: string | null, qc = rosterClient()) {
   return renderHook(() => useOfNotifCount(accountId), {
     wrapper: ({ children }: { children: ReactNode }) => <QueryClientProvider client={qc}>{children}</QueryClientProvider>,
   });
@@ -51,6 +63,45 @@ describe("useOfNotifCount lease gate", () => {
     await turn();
     expect(get).not.toHaveBeenCalled();
   });
+
+  it("a privacy.com.br Creator never reads a count: the shim has none", async () => {
+    const off = holdLease("strip", ["7"]);
+    mount("7", rosterClient("privacy"));
+    await turn();
+    await turn();
+    expect(get).not.toHaveBeenCalled();
+    off();
+  });
+
+  it("reads nothing while the roster loads, then reads once it lands with an OnlyFans row", async () => {
+    const off = holdLease("strip", ["7"]);
+    const qc = rosterClient(null);
+    const { result } = mount("7", qc);
+    await turn();
+    expect(get).not.toHaveBeenCalled();
+    act(() => { qc.setQueryData(chatterAccountsQuery.queryKey, [{ account_id: "7", platform: "onlyfans" }]); });
+    await waitFor(() => expect(result.current.count).toBe(4));
+    expect(get).toHaveBeenCalledTimes(1);
+    off();
+  });
+
+  it("an owner reads the count once its own roster lands with an OnlyFans row, not off a chatter or stale anon roster", async () => {
+    owner.value = { user: { user_id: "u1" } };
+    const off = holdLease("strip", ["7"]);
+    const qc = rosterClient("onlyfans");
+    qc.setQueryData(["accounts", "anon"], { accounts: [{ id: "7", platform: "onlyfans" }], watchers: [] });
+    try {
+      const { result } = mount("7", qc);
+      await turn();
+      expect(get).not.toHaveBeenCalled();
+      act(() => { qc.setQueryData(["accounts", "u1"], { accounts: [{ id: "7", platform: "onlyfans" }], watchers: [] }); });
+      await waitFor(() => expect(result.current.count).toBe(4));
+      expect(get).toHaveBeenCalledTimes(1);
+    } finally {
+      off();
+      owner.value = null;
+    }
+  });
 });
 
 describe("useMarkAllOfNotifsRead: a cached 0 by its ask time (W30-mu #49)", () => {
@@ -62,7 +113,7 @@ describe("useMarkAllOfNotifsRead: a cached 0 by its ask time (W30-mu #49)", () =
     const off = holdLease("strip", ["7"]);
     let answer!: (v: unknown) => void;
     get.mockImplementationOnce(() => new Promise((r) => { answer = r; }));
-    const qc = makeTestQueryClient();
+    const qc = rosterClient();
     const { result } = renderHook(() => ({ count: useOfNotifCount("7"), mark: useMarkAllOfNotifsRead() }), {
       wrapper: ({ children }: { children: ReactNode }) => <QueryClientProvider client={qc}>{children}</QueryClientProvider>,
     });

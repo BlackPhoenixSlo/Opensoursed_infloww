@@ -2,14 +2,14 @@
 
 
 import { useCallback, useEffect, useMemo, useReducer, useRef, useState, type ReactNode } from "react";
-import { useQueries } from "@tanstack/react-query";
+import { useQueries, useQueryClient } from "@tanstack/react-query";
 import Link from "next/link";
 import { Bell, ChevronLeft, RefreshCw, Settings, Settings2 } from "lucide-react";
 
 import { useScope } from "@/contexts/ScopeContext";
 import { useAccounts, useActiveAccounts } from "@/hooks/useAccounts";
 import { useNotificationSettings } from "@/hooks/useNotificationSettings";
-import { useCachedOfNotifSum, useMarkAllOfNotifsRead, useMarkOfNotifsRead, useOfNotifCount } from "@/hooks/useOfNotifCount";
+import { useMarkAllOfNotifsRead, useMarkOfNotifsRead, useOfNotifCount } from "@/hooks/useOfNotifCount";
 import { useOfReadGate } from "@/hooks/useOfReadGate";
 import { gateOptions, onScreenGate } from "@/lib/ofReadGate";
 import { MoneyRailRestoreButton } from "@/components/MoneyRail";
@@ -29,6 +29,9 @@ import { usePushState } from "@/lib/webPush";
 import { PUSH_HINT, pushHintShown } from "./OsPingSettings";
 import { NotifSettingsPane } from "./NotifSettingsPane";
 import {
+  ALL_FILTER,
+  HISTORY_KEY,
+  RESPONDED_KEY,
   NOTIF_ARRIVED_EVENT,
   NOTIF_CLEARED_EVENT,
   dispatchNotifCleared,
@@ -39,6 +42,7 @@ import {
   respondedAfter,
   writeNotifFilterId,
   type CachedNotification,
+  type FilterId,
   type NotifTypeKey,
 } from "@/lib/notifSettings";
 import { Skeleton } from "@/components/ui/Skeleton";
@@ -48,12 +52,12 @@ import {
 import { NOTIF_PAGE_SIZE, fmtTime, notifPath, parseList, renderText } from "@/lib/notifText";
 
 export type Filter = {
-  id: string;
+  id: FilterId;
   label: string;
   type: string | null;
 };
 export const FILTERS: Filter[] = [
-  { id: "all",         label: "All",           type: null         },
+  { id: ALL_FILTER,    label: "All",           type: null         },
   { id: "subscribed",  label: "Subscriptions", type: "subscribed" },
   { id: "purchases",   label: "Purchases",     type: "purchases"  },
   { id: "tip",         label: "Tips",          type: "tip"        },
@@ -67,7 +71,7 @@ export const PRO_FILTERS: Filter[] = [
   { id: "subscribed", label: "Subscriptions", type: "subscribed" },
   { id: "tip",        label: "Tips",          type: "tip"        },
   { id: "purchases",  label: "Purchases",     type: "purchases"  },
-  { id: "all",        label: "OnlyFans",      type: null         },
+  { id: ALL_FILTER,   label: "OnlyFans",      type: null         },
 ];
 const PRO_IDS = PRO_FILTERS.map((f) => f.id);
 const PRO_ICON = "size-8 shrink-0 grid place-items-center rounded-md text-fg-dim hover:text-fg";
@@ -119,14 +123,24 @@ export function useNotificationFeed(
     const dead = new Set(activeAccounts.filter((a) => a.session_dead_at).map((a) => a.id));
     return ids.filter((id) => !dead.has(id));
   }, [accountId, activeAccounts, gated]);
+  const queryClient = useQueryClient();
   const gateOf = useOfReadGate(gated ? accountIds : NO_IDS, LIST_ROOTS);
   const targets = accountIds.flatMap((aid) =>
-    Array.from({ length: Math.max(1, pages?.[aid] ?? 1) }, (_, i) => ({ aid, offset: i * NOTIF_PAGE_SIZE })));
+    Array.from({ length: Math.max(1, pages?.[aid] ?? 1) }, (_, i) => {
+      const offset = i * NOTIF_PAGE_SIZE;
+      const queryKey = offset === 0 ? ["notif-list", aid, type] : ["notif-list", aid, type, offset];
+      return { aid, offset, queryKey };
+    }));
+
+  const load = async (aid: string, offset: number, bypass: boolean) => {
+    const path = notifPath(type, offset);
+    return parseList(await relay.get(bypass ? path + "&refresh=1" : path, { accountId: aid }));
+  };
 
   const queries = useQueries({
-    queries: targets.map(({ aid, offset }) => ({
-      queryKey: (offset === 0 ? ["notif-list", aid, type] : ["notif-list", aid, type, offset]) as readonly unknown[],
-      queryFn: async () => parseList(await relay.get(notifPath(type, offset), { accountId: aid })),
+    queries: targets.map(({ aid, offset, queryKey }) => ({
+      queryKey,
+      queryFn: () => load(aid, offset, false),
       enabled,
       staleTime: 30_000,
       refetchOnWindowFocus: false,
@@ -163,14 +177,27 @@ export function useNotificationFeed(
     count: queries[i]?.data?.length,
   }));
 
+  const fetching = queries.some((q) => q.isFetching);
   return {
     accountIds,
+    fetching,
     rows,
     reads,
     loading: enabled && queries.some((q) => q.isLoading),
     error: queries.find((q) => q.error)?.error as Error | undefined,
     refetch: () => { for (const q of queries) if (q.error) void q.refetch(); },
-    refresh: () => { for (const q of queries) void q.refetch(); },
+    refresh: () => {
+      if (targets.length === 0 || targets.some(({ queryKey }) => queryClient.getQueryState(queryKey)?.fetchStatus === "fetching")) return false;
+      for (const { aid, offset, queryKey } of targets) {
+        void queryClient.fetchQuery({
+          queryKey,
+          queryFn: () => load(aid, offset, true),
+          staleTime: 0,
+          retry: false,
+        }).catch(() => undefined);
+      }
+      return true;
+    },
   };
 }
 
@@ -267,19 +294,21 @@ function paneTabs(agency: BellAgencyTab | undefined): (readonly [BellPane, strin
 export function NotificationBell(props: NotificationBellProps = {}) {
   const proProps = props.variant === "messages-pro" ? props : null;
   const pro = proProps !== null;
+  const filterVariant = pro ? "pro" : "topbar";
   const agency = props.variant === "messages-pro" ? undefined : props.agency;
   const filters = pro ? PRO_FILTERS : FILTERS;
   // safe against hydration mismatch: the dropdown (only reader of `filter`) is closed at SSR time
   const [bell, dispatch] = useReducer(notificationBellReducer, pro ? PRO_IDS : TOPBAR_IDS,
-    (ids) => initBell(readNotifFilterId(), ids));
+    (ids) => initBell(readNotifFilterId(filterVariant), ids));
   if (!agency && bell.pane === "agency") dispatch({ type: "pane", pane: "of" });
   const { open, pane, tabsFull } = bell;
   const { accountId } = useScope();
+  useEffect(() => { dispatch({ type: "scopeChanged" }); }, [accountId]);
   const activeAccounts = useActiveAccounts();
   const filter = filters.find((f) => f.id === bell.filter) ?? filters[0];
   const pickFilter = (f: Filter) => {
     dispatch({ type: "filter", id: f.id });
-    writeNotifFilterId(f.id);
+    writeNotifFilterId(f.id, filterVariant);
   };
   const push = usePushState();
   const openFan = proProps?.onOpenFan;
@@ -299,7 +328,7 @@ export function NotificationBell(props: NotificationBellProps = {}) {
 
   useEffect(() => {
     const onArrived = (e: Event) =>
-      dispatch({ type: "arrived", tabs: pro ? arrivalTabs((e as CustomEvent<string | null>).detail, PRO_IDS) : undefined });
+      dispatch({ type: "arrived", tabs: pro ? arrivalTabs((e as CustomEvent<NotifTypeKey | null>).detail, PRO_IDS) : undefined });
     const onCleared = () => dispatch({ type: "cleared" });
     window.addEventListener(NOTIF_ARRIVED_EVENT, onArrived);
     window.addEventListener(NOTIF_CLEARED_EVENT, onCleared);
@@ -314,8 +343,7 @@ export function NotificationBell(props: NotificationBellProps = {}) {
   const allModels = pro && !accountId;
   const liveIds = useMemo(
     () => activeAccounts.filter((a) => !a.session_dead_at).map((a) => a.id), [activeAccounts]);
-  const allModelsCount = useCachedOfNotifSum(allModels ? liveIds : NO_IDS);
-  const proCount = allModels ? allModelsCount : scopedCount;
+  const proCount = allModels ? 0 : scopedCount;
   const { marking, markAll, status: markStatus } = useMarkAllOfNotifsRead();
   const rosterReady = useAccounts().data != null;
   const { ids: markIds, shown: markShown } = useMemo(
@@ -328,10 +356,10 @@ export function NotificationBell(props: NotificationBellProps = {}) {
   const listShown = ofListOnScreen(bell) && !feed.loading && !feed.error && feed.reads.some((r) => r.count !== undefined);
   useEffect(() => {
     // OF mark-read once per open, only after the list it acks is answered and on screen
-    if (bell.markRead !== "due" || !listShown || !rosterReady) return;
+    if (bell.markRead !== "due" || filter.id !== ALL_FILTER || !listShown || !rosterReady) return;
     dispatch({ type: "markReadSent" });
     if (markAccountId) void markOfNotifsRead(markAccountId);
-  }, [bell.markRead, listShown, rosterReady, markAccountId, markOfNotifsRead]);
+  }, [bell.markRead, filter.id, listShown, rosterReady, markAccountId, markOfNotifsRead]);
 
   const openPanel = () => {
     dispatch({ type: "open", agencyUnread: agency?.unread ?? 0 });
@@ -363,7 +391,7 @@ export function NotificationBell(props: NotificationBellProps = {}) {
     if (!open) return;
     const bump = () => bumpHistory((n) => n + 1);
     const onStorage = (e: StorageEvent) => {
-      if (e.key === "chatterly:notif-history:v1") bump();
+      if (e.key === HISTORY_KEY || e.key === RESPONDED_KEY) bump();
     };
     window.addEventListener("chatterly:notif-history", bump);
     window.addEventListener("storage", onStorage);
@@ -374,21 +402,12 @@ export function NotificationBell(props: NotificationBellProps = {}) {
   }, [open]);
 
   const merged = useMemo<MergedItem[]>(() => {
+    if (!open) return [];
     const acc: MergedItem[] = [...feed.rows];
     const seenIds = new Set<string>();
     for (const m of acc) if (m.n.id != null) seenIds.add(`${m.accountId}:${m.n.id}`);
     const history = readNotifHistory();
-    if (pro) {
-      const responded = readNotifResponded();
-      for (const [i, m] of acc.entries()) {
-        if (m.n.respondedBy !== undefined) continue;
-        const by = respondedAfter(responded, m.accountId, (m.n.user || m.n.fromUser)?.id, m.ts);
-        if (by !== undefined) acc[i] = { ...m, n: { ...m.n, respondedBy: by } };
-      }
-    }
-    const wantKey: NotifTypeKey | null = filter.id === "all"
-      ? null
-      : (filter.id as NotifTypeKey);
+    const wantKey = filter.id === ALL_FILTER ? null : filter.id;
     for (const aid of targetAccountIds) {
       const items: CachedNotification[] = history[aid] ?? [];
       for (const c of items) {
@@ -409,9 +428,15 @@ export function NotificationBell(props: NotificationBellProps = {}) {
       }
     }
     acc.sort((a, b) => b.ts - a.ts);
-    return acc.slice(0, NOTIF_ALL_CAP);
+    const visible = acc.slice(0, NOTIF_ALL_CAP);
+    if (!pro) return visible;
+    const responded = readNotifResponded();
+    return visible.map((m) => ({
+      ...m,
+      n: { ...m.n, respondedBy: respondedAfter(responded, m.accountId, (m.n.user || m.n.fromUser)?.id, m.ts) },
+    }));
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [feed.rows, targetAccountIds, filter.id, historyTick, pro]);
+  }, [feed.rows, targetAccountIds, filter.id, historyTick, open, pro]);
 
   const anyLoading = feed.loading;
   const firstError = feed.error;
@@ -419,8 +444,7 @@ export function NotificationBell(props: NotificationBellProps = {}) {
   const accountLabel = useAccountLabelMap(activeAccounts);
   const total = bell.arrivals + (agency?.unread ?? 0);
   const refresh = () => {
-    feed.refresh();
-    if (countAccountId) void refetchCount();
+    if (feed.refresh() && countAccountId) void refetchCount();
   };
   const markAllButton = allModels && markShown && (
     <button
@@ -506,7 +530,7 @@ export function NotificationBell(props: NotificationBellProps = {}) {
             {pane === "of" && (
               <>
                 {markAllButton}
-                <button type="button" aria-label="Refresh" title="Refresh" onClick={refresh} className={PRO_ICON}>
+                <button type="button" aria-label="Refresh" title="Refresh" disabled={feed.fetching} aria-busy={feed.fetching} onClick={refresh} className={PRO_ICON}>
                   <RefreshCw aria-hidden className="size-4.5" />
                 </button>
                 <button
@@ -632,7 +656,6 @@ export function NotificationBell(props: NotificationBellProps = {}) {
               <MoneyRailRestoreButton />
               {pushHint}
               <div className="flex-1 overflow-y-auto">
-                {tabsFullNote}
                 <FeedStatus loading={anyLoading} error={firstError} empty={merged.length === 0} />
                 {merged.map((m, i) => (
                   <Row
@@ -714,7 +737,7 @@ export function Row({
       </div>
     </>
   );
-  const responded = typeof n.respondedBy === "string" ? n.respondedBy : null;
+  const responded = mapOfTypeToKey(n.type) === "message" && typeof n.respondedBy === "string" ? n.respondedBy : null;
   const footed = responded != null;
   const divider = page ? "border-b border-border last:border-b-0" : "border-b border-border/60 last:border-b-0";
   const cls = page

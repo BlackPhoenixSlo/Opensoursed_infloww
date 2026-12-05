@@ -3,6 +3,8 @@
 
 import CsvExportButton from "@/components/messages/CsvExportButton";
 import { Card } from "@/components/ui/primitives";
+import { OtherCurrencies } from "@/components/ui/OtherCurrencies";
+import { money } from "@/lib/format";
 import { fmtCents } from "@/lib/messageFormat";
 import { fmtRelTime } from "@/lib/utils";
 import {
@@ -23,6 +25,7 @@ export default function TopTippersCard({
 }: Props) {
   const q = useTopTippers(params);
   const rows = q.data?.rows ?? [];
+  const cur = q.data?.currency ?? "USD";
 
   return (
     <Card className="p-0 overflow-hidden">
@@ -32,6 +35,7 @@ export default function TopTippersCard({
           {windowLabel && (
             <p className="text-[11px] text-fg-dim mt-0.5">{windowLabel}</p>
           )}
+          <OtherCurrencies subs={q.data?.subtotals} own={cur} className="mt-0.5" />
         </div>
         <div className="hidden md:block shrink-0">
           <CsvExportButton
@@ -87,7 +91,7 @@ export default function TopTippersCard({
                     </span>
                   </span>
                   <span className="tabular-nums font-medium text-fg shrink-0">
-                    {fmtCents(r.total_cents)}
+                    {money(r.total_cents, r.currency ?? cur, fmtCents)}
                   </span>
                   <span className="hidden md:inline text-fg-dim whitespace-nowrap">
                     ({r.tip_count} tip{r.tip_count === 1 ? "" : "s"} ·{" "}

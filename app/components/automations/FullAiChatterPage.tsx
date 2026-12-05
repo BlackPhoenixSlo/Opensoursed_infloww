@@ -37,20 +37,25 @@ import { PageFrame } from "@/components/shell/PageFrame";
 import { useGrantedPages } from "@/components/shell/useGrantedPages";
 import { IF_BTN } from "@/components/settings/ifButton";
 import { IF_TABLE, IfModal } from "@/components/ui/infloww";
+import { usePlatformAccounts } from "@/hooks/useAccounts";
+import { useAccountPlatform } from "@/hooks/useCan";
 import { useFullAiTestChat } from "@/hooks/useFullAiTestChat";
 import { ROUTE_LABEL, ROUTES, useFullAiToday } from "@/hooks/useFullAiToday";
 import { useAppliedSettings } from "@/lib/appliedSettings";
 import { deniedPage } from "@/lib/nav";
+import { copyPlatformName } from "@/lib/platform";
 import { cn } from "@/lib/utils";
 
 const TITLE = "Full AI Chat";
+export const testChatNote = (platform: string) =>
+  `Type as a fan. Left answers with the Live settings (what fans get), right with your Draft. Nothing is sent on ${platform}.`;
 const PERSONA_NOTE = "Saves for every live chat on this Creator now (not part of the Live settings / Draft)";
 
 const CELL = cn(IF_TABLE.td, "whitespace-nowrap py-2");
 const HEAD = cn(IF_TABLE.th, IF_TABLE.thDivider);
 
 export default function FullAiChatterPage() {
-  const { accountId, creators, loading } = useAutomationCreator();
+  const { accountId, creators, loading } = useAutomationCreator(usePlatformAccounts());
   if (!accountId) {
     return <PageFrame title={TITLE} creators={creators} actions={<AiRulesButton />}><NoCreator loading={loading} /></PageFrame>;
   }
@@ -80,6 +85,7 @@ function FullAiChatter({ accountId, creators }: { accountId: string; creators: C
   const todayQ = useFullAiToday(accountId);
   const chat = useFullAiTestChat(accountId);
   const today = todayQ.data;
+  const platform = copyPlatformName(useAccountPlatform(accountId));
 
   return (
     <PageFrame title={TITLE} creators={creators} actions={<AiRulesButton />}>
@@ -106,9 +112,7 @@ function FullAiChatter({ accountId, creators }: { accountId: string; creators: C
             </div>
           </div>
           <FormBlock title="Test chat">
-            <p className="text-[12px] text-muted">
-              Type as a fan. Left answers with the Live settings (what fans get), right with your Draft. Nothing is sent on OnlyFans.
-            </p>
+            <p className="text-[12px] text-muted">{testChatNote(platform)}</p>
             <FullAiTestChat chat={chat} accountId={accountId} />
           </FormBlock>
 

@@ -23,6 +23,8 @@ import remote_login_decide as decide
 from relay_host import live_server
 from remote_login_decide import OTP_VERIFY_S, STATE_OTP, STATE_TYPING
 
+from secret_mask import mask_text
+
 log = logging.getLogger("of-relay.remote-login")
 
 BACKEND_LOCAL = "local"
@@ -100,7 +102,7 @@ def scrub(text: Any, *secrets: str | None) -> str:
     s = "" if text is None else str(text)
     for secret in sorted({x for x in secrets if x}, key=len, reverse=True):
         s = s.replace(secret, "***")
-    return s
+    return mask_text(s)
 
 
 
@@ -119,6 +121,7 @@ class RemoteLoginJob:
     nickname: str | None = None
     make_active: bool = True
     expected_account_id: str | None = None
+    proven_id: str | None = None
     state: str = STATE_STARTING
     message: str = ""
     error: str | None = None
@@ -221,6 +224,7 @@ class RemoteLoginJob:
 
 _jobs: dict[str, RemoteLoginJob] = {}
 _jobs_lock = threading.Lock()
+_held: set[str] = set()
 
 
 def _gc_locked() -> None:
@@ -257,6 +261,33 @@ def _register(job: RemoteLoginJob) -> None:
                     f"a login is already running for this {job.login.SITE} email — cancel it first")
         _jobs[job.id] = job
 
+
+def _linking_locked(account_id: str, job: RemoteLoginJob | None = None) -> bool:
+    return account_id in _held or any(
+        j is not job and not j.is_terminal() and j.proven_id == account_id for j in _jobs.values())
+
+
+def reserve_proven(account_id: str, job: RemoteLoginJob) -> None:
+    account_id = str(account_id)
+    with _jobs_lock:
+        if _linking_locked(account_id, job):
+            raise RemoteLoginConflict(
+                f"another {job.login.SITE} login is already linking this account — cancel it first")
+        job.proven_id = account_id
+
+
+@contextmanager
+def hold_proven(account_id: str):
+    account_id = str(account_id)
+    with _jobs_lock:
+        if _linking_locked(account_id):
+            raise RemoteLoginConflict("another login is already linking this account — cancel it first")
+        _held.add(account_id)
+    try:
+        yield
+    finally:
+        with _jobs_lock:
+            _held.discard(account_id)
 
 
 def start_login(*, email: str, password: str, principal: str | None,
@@ -473,9 +504,9 @@ def _bb_release(session_id: str | None) -> None:
 
 
 
-def goto(page, url: str, wait_until: str = "domcontentloaded") -> None:
+def goto(page, url: str, wait_until: str = "domcontentloaded", *, timeout_ms: float = NAV_TIMEOUT_MS) -> None:
     try:
-        page.goto(url, wait_until=wait_until, timeout=NAV_TIMEOUT_MS)
+        page.goto(url, wait_until=wait_until, timeout=timeout_ms)
     except Exception as e:  # noqa: BLE001 — a slow load; inspect the page anyway
         log.info("navigation to %s did not settle: %s", url, type(e).__name__)
 
@@ -702,6 +733,7 @@ def _capture_and_persist(job: RemoteLoginJob, page, context) -> None:
     if job.expected_account_id is not None and uid != job.expected_account_id:
         raise LoginFormError(f"{login.SITE} signed in as account {uid}; expected account {job.expected_account_id}")
     claimed = login.claim(captured)
+    reserve_proven(uid, job)
     check(job)
     if job.proxy_defaulted or job.proxy != PROXY_NONE:
         try:

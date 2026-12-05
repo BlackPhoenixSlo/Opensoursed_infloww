@@ -12,6 +12,8 @@ import { harvestSweepLabel, type VaultSweep } from "@/hooks/useVaultSweep";
 import { BRAND_NAME } from "@/lib/brand";
 import { EXTRA_LABEL, EXTRAS_OVERFLOW_LABEL } from "@/lib/openinflowwwwExtras";
 import { cn } from "@/lib/utils";
+import { useAccountPlatform } from "@/hooks/useCan";
+import { copyPlatformName } from "@/lib/platform";
 
 import { cappedCount, DESCRIBE_LIMIT_DEFAULT, DESCRIBE_LIMIT_KEY, parseDescribeLimit } from "./vaultManageActions";
 
@@ -53,6 +55,10 @@ function ExtrasDrawer({ onClose, children }: { onClose: () => void; children: Re
     </aside>
   );
 }
+
+export const foldersButtonTitle = (allowed: boolean, platform: string) => allowed
+  ? `Open and edit ${BRAND_NAME}'s own folders (AI, Feet pack, yours), on ${platform} or not. Edits stay in ${BRAND_NAME}.`
+  : `Your access is limited to assigned ${platform} folders.`;
 
 export default function VaultExtrasTools({
   accountId,
@@ -109,6 +115,7 @@ export default function VaultExtrasTools({
    *  as its title (`downloadGate`, the folder still loading). `onStart` starts the page's one download. */
   download: { label: string; reason: string; onStart: () => void };
 }) {
+  const platform = copyPlatformName(useAccountPlatform(accountId));
   // The describe sweep's cap: one value per browser; empty / 0 = all.
   const [limitText, setLimitText] = useState(readLimitText);
   const limit = parseDescribeLimit(limitText);
@@ -260,9 +267,7 @@ export default function VaultExtrasTools({
           onClick={() => onOpen("folders")}
           disabled={!foldersAllowed}
           className="px-3 py-1.5 rounded-lg text-sm border border-accent bg-accent/10 text-accent hover:bg-accent/20 disabled:opacity-50"
-          title={foldersAllowed
-            ? `Open and edit ${BRAND_NAME}'s own folders (AI, Feet pack, yours), on OnlyFans or not. Edits stay in ${BRAND_NAME}.`
-            : "Your access is limited to assigned OnlyFans folders."}
+          title={foldersButtonTitle(foldersAllowed, platform)}
         >
           {BRAND_NAME} folders
         </button>

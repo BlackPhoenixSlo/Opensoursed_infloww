@@ -141,6 +141,12 @@ def _move_unread_total(aid: str, fan_id: int | None, unread: int, at: int | None
     unread_total.on_read_flip(aid, fan_id, unread, at)
 
 
+def arrival_kind(unread: int) -> str:
+    import unread_total_decide as utd
+
+    return utd.UNREAD if unread else utd.READ
+
+
 def _move_amber(aid: str, fan_id: int | None, unread: int, at: int | None) -> None:
     import unread_total  # noqa: PLC0415 — deferred: keeps this module's import light for the automations
     if not unread_total.ENABLED or fan_id is None:
@@ -148,8 +154,7 @@ def _move_amber(aid: str, fan_id: int | None, unread: int, at: int | None) -> No
     import unread_total_decide as utd
 
     flip_at = at if at is not None else unread_total._clock()
-    kind = utd.UNREAD if unread else utd.READ
-    _apply_amber_arrival(aid, fan_id, kind, flip_at, lambda row: utd.unread_row(row, unread))
+    _apply_amber_arrival(aid, fan_id, arrival_kind(unread), flip_at, lambda row: utd.unread_row(row, unread))
 
 
 async def after_write(aid: str, fan_id: int | None, unread: int, result: Any, *, at: int | None = None) -> bool:

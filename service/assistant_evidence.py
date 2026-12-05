@@ -5,6 +5,7 @@ from collections.abc import Iterable
 from datetime import datetime, timedelta
 from typing import TYPE_CHECKING, Any, NamedTuple
 
+import platforms
 from db.models import (
     Blacklist, Fan, FollowupState, MassRun, SkipList, WelcomeSent, parse_ts,
 )
@@ -95,7 +96,7 @@ class Evidence(NamedTuple):
     rows: list
     paid_ids: set[int]
     runs: dict[int, MassRun]
-    money: list[tuple[str, int, int]]
+    money: list[tuple[str, int, int, str | None]]
     missing: list[str]
     is_payer: bool
     muted_creator: bool
@@ -121,6 +122,17 @@ def clean_label(value: str | None) -> str:
 
 def usd(cents: Any) -> str:
     return f"${int(cents or 0) / 100:,.2f}"
+
+
+def amount(cents: Any, currency: str | None) -> str:
+    return usd(cents) if currency in (None, "USD") else f"{int(cents or 0) / 100:,.2f} {currency}"
+
+
+def _per_currency(rows: list[tuple[str, int, int, str | None]]) -> str:
+    by: dict[str | None, int] = {}
+    for _k, _n, c, cur in rows:
+        by[cur] = by.get(cur, 0) + int(c or 0)
+    return " + ".join(amount(c, cur) for cur, c in by.items()) or usd(0)
 
 
 def at(ts: datetime | None) -> str:
@@ -339,17 +351,17 @@ def proven_lines(ev: Evidence) -> list[str]:
 
 def _money_lines(ev: Evidence) -> list[str]:
     # The payer gate is a UNION of ledger and messages table (40% of content buyers exist in only one), so $0 can sit beside payer YES.
-    content = sum(int(c or 0) for k, _n, c in ev.money if k in CONTENT_TX_KINDS)
-    other = sum(int(c or 0) for k, _n, c in ev.money if k not in CONTENT_TX_KINDS)
+    content_rows = [r for r in ev.money if r[0] in CONTENT_TX_KINDS]
+    content = any(int(r[2] or 0) for r in content_rows)
     if not ev.money:
         out = ["- transactions ledger: no rows at all."]
     else:
         out = ["- transactions ledger (a priced send is PURCHASED only if it "
                "has a row here — messages.is_paid carries it on ~1.4% of "
                "them): "
-               + "; ".join(f"{n} x {k} {usd(c)}" for k, n, c in ev.money)
-               + f". Content money {usd(content)}, subscription/other "
-                 f"{usd(other)}."]
+               + "; ".join(f"{n} x {k} {amount(c, cur)}" for k, n, c, cur in ev.money)
+               + f". Content money {_per_currency(content_rows)}, subscription/other "
+                 f"{_per_currency([r for r in ev.money if r[0] not in CONTENT_TX_KINDS])}."]
     if ev.is_payer and not content:
         out.append(
             "  …and the ledger is not the whole story: he clears the payer "
@@ -410,8 +422,9 @@ def thread_lines(ev: Evidence) -> Thread:
 
 def current_lines(ev: Evidence) -> Current:
     essential = [_turn_line(ev)]
+    spend = usd(ev.fan.lifetime_spend_cents) if platforms.usd_ledger(ev.account_id) else "unknown"
     essential.append(
-        f"- lifetime_spend_cents: {usd(ev.fan.lifetime_spend_cents)}. CONTENT "
+        f"- lifetime_spend_cents: {spend}. CONTENT "
         "payer: " + ("YES — he has bought a tip or a PPV unlock, so the "
                      "info-gather lane is finished with him."
                      if ev.is_payer else

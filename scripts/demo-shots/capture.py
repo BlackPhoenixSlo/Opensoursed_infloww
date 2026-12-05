@@ -68,6 +68,7 @@ class Router:
         self.fx = fx
         self.origins = origins
         self.unmatched: list[str] = []
+        self.unmatched_writes: list[str] = []
         self.offhost: list[str] = []
 
     def _file(self, route, f: Path | None):
@@ -113,7 +114,8 @@ class Router:
         if body is not None:
             return route.fulfill(status=200, content_type="application/json", body=json.dumps(body))
         if p.startswith("/api/"):
-            self.unmatched.append(f"{request.method} {p}{'?' + u.query if u.query else ''}")
+            (self.unmatched if request.method == "GET" else self.unmatched_writes).append(
+                f"{request.method} {p}{'?' + u.query if u.query else ''}")
             return route.fulfill(status=200, content_type="application/json", body="{}")
         return route.continue_()
 
@@ -459,6 +461,7 @@ def main() -> int:
             report["screens"][slug] = {"ok": ok, "problems": notes, "files": files}
         browser.close()
     report["unmatched"] = sorted(set(router.unmatched))
+    report["unmatched_writes"] = sorted(set(router.unmatched_writes))
     report["offhost"] = sorted(set(router.offhost))
     (TMP / "report.json").write_text(json.dumps(report, indent=2))
     if args.keep_png:
@@ -467,9 +470,10 @@ def main() -> int:
         for f in PNG.glob("*.png"):
             if f.stem.endswith(("-desktop", "-phone")):
                 shutil.copy(f, keep / f.name)
-    print(f"demo-shots: unmatched OF reads: {len(report['unmatched'])}; off-host requests aborted: "
+    print(f"demo-shots: unmatched OF reads: {len(report['unmatched'])}; unmatched writes: "
+          f"{len(report['unmatched_writes'])}; off-host requests aborted: "
           f"{len(report['offhost'])}")
-    for u in report["unmatched"][:40]:
+    for u in (report["unmatched"] + report["unmatched_writes"])[:40]:
         print(f"    unmatched {u}")
     print(f"demo-shots: done in {time.time() - t0:.0f}s, {'with failures' if failed else 'all screens OK'}")
     return 1 if failed else 0

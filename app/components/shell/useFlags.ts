@@ -1,13 +1,21 @@
 "use client";
 
-import { useAppliedSettings, type FeatureFlags } from "@/lib/appliedSettings";
+import { useAppliedSettings, type FeatureFlag, type FeatureFlags } from "@/lib/appliedSettings";
+import { NO_FLAGS } from "@/lib/featureFlags";
 
-const NO_FLAGS: FeatureFlags = { fansly_manager: false, leak_tracker: false };
+const mirrorAbsent = (): Record<MirrorFlag, boolean> => ({
+  fansly_manager: process.env.NEXT_PUBLIC_FANSLY_MIRROR_ABSENT === "1",
+  privacy_manager: process.env.NEXT_PUBLIC_PRIVACY_MIRROR_ABSENT === "1",
+});
+const MIRROR_FLAGS = ["fansly_manager", "privacy_manager"] as const satisfies readonly FeatureFlag[];
+type MirrorFlag = (typeof MIRROR_FLAGS)[number];
 
 export function useFlags(): FeatureFlags | undefined {
   const q = useAppliedSettings();
   if (q.isPending || q.isPlaceholderData) return undefined;
   const flags = q.data?.flags ?? NO_FLAGS;
-  if (flags.fansly_manager && (q.isError || process.env.NEXT_PUBLIC_FANSLY_MIRROR_ABSENT === "1")) return { ...flags, fansly_manager: false };
-  return flags;
+  const absent = mirrorAbsent();
+  const off = MIRROR_FLAGS.filter((f) => flags[f] && (q.isError || absent[f]));
+  if (off.length === 0) return flags;
+  return { ...flags, ...Object.fromEntries(off.map((f) => [f, false])) };
 }

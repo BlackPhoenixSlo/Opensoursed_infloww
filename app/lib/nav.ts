@@ -124,6 +124,15 @@ export type NavNode = NavLink | NavGroup | NavDivider;
 export const isGroup = (n: NavNode): n is NavGroup => "children" in n;
 export const isDivider = (n: NavNode): n is NavDivider => "divider" in n;
 
+export const FULL_AI_LINKS: NavLink[] = [
+  // Owner-only, so outside the opt-in set (service/permissions.py OPT_IN_PAGES).
+  { label: "Full AI Chat", href: "/full-ai-chatter", chatterHidden: true, notOptIn: true },
+  // The Full AI Turn as a read-only zoomable diagram, a popup on Full AI Chat (owner 11-15).
+  { label: "AI rules", href: "/ai-rules", chatterHidden: true, notOptIn: true, tabOf: "/full-ai-chatter" },
+];
+
+const FULL_AI_GROUP: NavGroup = { label: "My Automations", icon: CalendarClock, chatterOptIn: true, children: FULL_AI_LINKS };
+
 export const ONLYFANS_NAV: NavNode[] = withSlotLinks([
   { label: "Dashboard", href: "/", icon: Grid01Line },
   {
@@ -197,10 +206,7 @@ export const ONLYFANS_NAV: NavNode[] = withSlotLinks([
       { label: "Auto Story", href: "/growth/auto-story" },
       { label: "Auto Funnel", href: "/growth/auto-funnel" },
       { label: "Gen-Info", href: "/growth/gen-info" },
-      // Owner-only, so outside the opt-in set (service/permissions.py OPT_IN_PAGES).
-      { label: "Full AI Chat", href: "/full-ai-chatter", chatterHidden: true, notOptIn: true },
-      // The Full AI Turn as a read-only zoomable diagram, a popup on Full AI Chat (owner 11-15).
-      { label: "AI rules", href: "/ai-rules", chatterHidden: true, notOptIn: true, tabOf: "/full-ai-chatter" },
+      ...FULL_AI_LINKS,
     ],
   },
   // Ours: the AI chat lanes, opt-in for a chatter like My Automations. Out of the sidebar (owner 11-15),
@@ -246,6 +252,13 @@ const COMMON_NAV: NavNode[] = [
   },
 ];
 
+/** OnlyFans' built pages a non-OnlyFans platform serves through its relay shim (Infloww: /fansly/scripts, /fansly/message-pro as a window, /fansly/vault-pro). */
+const BUILT_PAGES: NavNode[] = [
+  { label: "Scripts", href: "/growth/scripts", icon: ScrollText },
+  { label: "Message pro", href: "/messages-pro", icon: MessagesSquare, popout: true },
+  { label: "Vault pro", href: "/growth/vault-pro", icon: Images, chatterHidden: true },
+];
+
 /**
  * Fansly mode's own pages: Infloww's `fanslyMenu` (index.9f50f370.js
  * @10699639), in the order its Fansly rail draws them (Fansly Manager,
@@ -254,7 +267,8 @@ const COMMON_NAV: NavNode[] = [
  * shim (they read the platform-scoped account list). Infloww embeds
  * fansly.com for the Fansly Manager pages; we show the Fansly mirror, bar the
  * four Built pages, each entry flagged and gated by its OnlyFans counterpart's
- * permission so existing grants cover both platforms.
+ * permission so existing grants cover both platforms. Ours: My Automations'
+ * Full AI pages too (owner: every platform keeps all AI automations).
  */
 export const FANSLY_NAV: NavNode[] = [
   {
@@ -277,12 +291,31 @@ export const FANSLY_NAV: NavNode[] = [
       { label: "Settings", href: "/fansly-manager/settings", flag: "fansly_manager", permission: "/of-manager/settings" },
     ],
   },
-  { label: "Scripts", href: "/growth/scripts", icon: ScrollText }, // Infloww: /fansly/scripts
-  { label: "Message pro", href: "/messages-pro", icon: MessagesSquare, popout: true }, // Infloww: /fansly/message-pro, a window
-  { label: "Vault pro", href: "/growth/vault-pro", icon: Images, chatterHidden: true }, // Infloww: /fansly/vault-pro
+  ...BUILT_PAGES,
+  FULL_AI_GROUP,
 ];
 
-export const PLATFORM_NAV: Record<Platform, NavNode[]> = { onlyfans: ONLYFANS_NAV, fansly: FANSLY_NAV };
+export const PRIVACY_MANAGER_GROUP: NavGroup = {
+  label: "Privacy Manager",
+  icon: ShieldCheck,
+  children: [
+    { label: "Homepage", href: "/privacy-manager/home", flag: "privacy_manager", permission: "/of-manager/home" },
+    { label: "Profile", href: "/privacy-manager/profile", flag: "privacy_manager", permission: "/of-manager/profile" },
+    { label: "Messages", href: "/privacy-manager/chat", flag: "privacy_manager", permission: "/of-manager/messages" },
+    { label: "Statements", href: "/privacy-manager/myprivacy", flag: "privacy_manager", permission: "/of-manager/statements" },
+    { label: "Bank", href: "/privacy-manager/banco", flag: "privacy_manager", permission: "/of-manager/bank" },
+    { label: "Media Vault", href: "/privacy-manager/vault", flag: "privacy_manager", permission: "/of-manager/vault" },
+    { label: "Collections", href: "/privacy-manager/colecoes", flag: "privacy_manager", permission: "/of-manager/collections" },
+    { label: "Scheduled Posts", href: "/privacy-manager/agendado", flag: "privacy_manager", permission: "/of-manager/queue" },
+    { label: "Notifications", href: "/privacy-manager/creator-hub", flag: "privacy_manager", permission: "/of-manager/notifications" },
+    { label: "Followers", href: "/privacy-manager/follow", flag: "privacy_manager", permission: "/of-manager/collections" },
+    { label: "Settings", href: "/privacy-manager/settings", flag: "privacy_manager", permission: "/of-manager/settings" },
+  ],
+};
+
+export const PRIVACY_NAV: NavNode[] = [PRIVACY_MANAGER_GROUP, ...BUILT_PAGES, FULL_AI_GROUP];
+
+export const PLATFORM_NAV: Record<Platform, NavNode[]> = { onlyfans: ONLYFANS_NAV, fansly: FANSLY_NAV, privacy: PRIVACY_NAV };
 
 export const SIDEBAR: NavNode[] = [...ONLYFANS_NAV, { divider: true }, ...COMMON_NAV];
 
@@ -312,7 +345,7 @@ export function platformOfPath(pathname: string): Platform | null {
  * first Fansly page is the embedded fansly.com Homepage).
  */
 export function firstPage(platform: Platform): string {
-  const links = PLATFORM_NAV[platform].flatMap((n) => (isDivider(n) ? [] : isGroup(n) ? n.children : [n]));
+  const links = sidebarFor(platform).flatMap((n) => (isDivider(n) ? [] : isGroup(n) ? n.children : [n]));
   return (links.find((l) => !l.popout && !l.flag) ?? links[0]).href;
 }
 
@@ -361,10 +394,19 @@ export const PERMISSION_PAGES: ReadonlySet<string> = new Set(
   ),
 );
 
-const PERMISSION_OF: ReadonlyMap<string, string> = new Map(
-  [...SIDEBAR, ...FANSLY_NAV].flatMap((n) => (isDivider(n) ? [] : isGroup(n) ? n.children : [n]))
+const PERMISSION_OF: ReadonlyMap<string, string> = new Map([
+  ...[...SIDEBAR, ...FANSLY_NAV, ...PRIVACY_NAV].flatMap((n) => (isDivider(n) ? [] : isGroup(n) ? n.children : [n]))
     .flatMap((l) => (l.permission ? [[l.href, l.permission] as const] : [])),
-);
+  ["/privacy-manager/settings/refer", "/of-manager/statements"],
+]);
+
+const decodedPath = (pathname: string): string => {
+  try {
+    return decodeURIComponent(pathname);
+  } catch {
+    return pathname;
+  }
+};
 
 const FLAG_PAGES: ReadonlySet<string> = new Set(
   SIDEBAR.flatMap((n) => (isDivider(n) ? [] : isGroup(n) ? n.children : [n]))
@@ -402,11 +444,13 @@ function keep(
   return true;
 }
 
-export function deniedPage(pathname: string, grantedPages: Set<string> | null): string | null {
+export function deniedPage(rawPathname: string, grantedPages: Set<string> | null): string | null {
   if (!grantedPages) return null;
+  const pathname = decodedPath(rawPathname);
   const alias = PERMISSION_OF.get(pathname)
-    ?? [...PERMISSION_OF].find(([href]) => pathname.startsWith(`${href}/`))?.[1];
+    ?? [...PERMISSION_OF].filter(([href]) => pathname.startsWith(`${href}/`)).sort(([a], [b]) => b.length - a.length)[0]?.[1];
   if (alias) return grantedPages.has(alias) ? null : alias;
+  if (pathname.startsWith("/privacy-manager/")) return "/privacy-manager";
   let page: string | null = null;
   for (const href of PERMISSION_PAGES) {
     const hit = href === "/" ? pathname === "/" : pathname === href || pathname.startsWith(`${href}/`);
@@ -454,7 +498,7 @@ export function drawnSidebar(nodes: NavNode[], f: NavFilter): NavNode[] {
 export function allNavLinks(): NavLink[] {
   const links: NavLink[] = [];
   const seen = new Set<string>();
-  for (const n of [...SIDEBAR, ...FANSLY_NAV]) {
+  for (const n of [...SIDEBAR, ...FANSLY_NAV, ...PRIVACY_NAV]) {
     for (const l of isDivider(n) ? [] : isGroup(n) ? n.children : [n]) {
       if (seen.has(l.href)) continue;
       seen.add(l.href);
@@ -487,9 +531,11 @@ export function hasCreatorColumn(pathname: string): boolean {
 export const POPOUT_WINDOW = "messages-pro";
 export const POPOUT_FEATURES = "popup,width=1470,height=915";
 const POPOUT_RAISE_MS = 300;
+let popoutRaiseTimer: number | undefined;
 
 // Same-origin so the opener keeps the handle (no noopener); the desktop app refuses a new blank window, so with none open the window opens on href itself
 export function openPopout(href: string): void {
+  window.clearTimeout(popoutRaiseTimer);
   const w = window.open("", POPOUT_WINDOW, POPOUT_FEATURES);
   let showing: string | null = null;
   let query = "";
@@ -507,12 +553,20 @@ export function openPopout(href: string): void {
   const wasOpen = isPopoutRoute(showing);
   if (!wasOpen || elsewhere) w.location.href = href;
   w.focus();
-  if (wasOpen) window.setTimeout(() => {
+  if (wasOpen) popoutRaiseTimer = window.setTimeout(() => {
+    popoutRaiseTimer = undefined;
+    if (w.closed) {
+      window.open(href, POPOUT_WINDOW, POPOUT_FEATURES);
+      return;
+    }
     try {
-      if (!w.closed && w.document.hasFocus()) return;
+      if (w.document.hasFocus()) return;
     } catch {}
     if (window.fasttShell?.isDesktop === true) window.open(elsewhere ? href : `${showing}${query}`, "_blank");
-    else window.open(href, "_blank", POPOUT_FEATURES);
+    else if (elsewhere) {
+      w.close();
+      window.open(href, POPOUT_WINDOW, POPOUT_FEATURES);
+    }
   }, POPOUT_RAISE_MS);
 }
 

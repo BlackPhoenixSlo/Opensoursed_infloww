@@ -14,6 +14,8 @@ import { customIncludes, hasMoreAudience, lastChatChips, priceLabel, type Row, t
 import { GUARD_DEFAULT_H, ppvPrice, type Kind } from "./payloadRules";
 import { VariantsField } from "./VariantsField";
 import { cn } from "@/lib/utils";
+import { useAccountPlatform } from "@/hooks/useCan";
+import { copyPlatformName } from "@/lib/platform";
 
 export function PremadeFields({
   kind,
@@ -34,6 +36,7 @@ export function PremadeFields({
   const { customLists, isLoading: listsLoading } = useFanLists(posts ? null : accountId);
 
   const foldersQ = useVaultListsRevalidated(accountId);
+  const platform = copyPlatformName(useAccountPlatform(accountId));
   const photoFolders = useMemo(
     () => (foldersQ.data?.list ?? []).filter((f) => (f.photosCount ?? 0) > 0),
     [foldersQ.data],
@@ -74,7 +77,7 @@ export function PremadeFields({
       <MediaPool
         idPrefix={`pm-${kind}`}
         folderSelect={(id) => folderSelect(id, r.folderId, (v) => patchRow({ folderId: v }))}
-        folderRefresh={<FolderRefreshButton refresh={foldersQ.refresh} fetching={foldersQ.isFetching || foldersQ.isRefreshing} failed={foldersQ.isError || foldersQ.refreshFailed} />}
+        folderRefresh={<FolderRefreshButton platform={platform} refresh={foldersQ.refresh} fetching={foldersQ.isFetching || foldersQ.isRefreshing} failed={foldersQ.isError || foldersQ.refreshFailed} />}
         picked={r.media.length}
         pickLabel="Pick image pool"
         pickedLabel={`${r.media.length} in pool`}

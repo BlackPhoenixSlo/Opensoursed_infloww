@@ -259,11 +259,12 @@ async def _pack(subject: Subject) -> str:
         )).all()
         money = (await s.execute(
             select(Transaction.kind, func.count(Transaction.id),
-                   func.sum(Transaction.amount_cents))
+                   func.sum(Transaction.amount_cents), Transaction.currency)
             .where(Transaction.account_id == account_id,
                    Transaction.fan_id == fan_id,
                    Transaction.status.notin_(_DEAD_TX_STATUSES))
-            .group_by(Transaction.kind).order_by(Transaction.kind)
+            .group_by(Transaction.kind, Transaction.currency)
+            .order_by(Transaction.kind, Transaction.currency)
         )).all()
         priced = [r.message_id for r in rows
                   if (r.price_cents or 0) > 0 and r.message_id]
@@ -405,7 +406,7 @@ async def _full_ai(account_id: str, fan, rows, fa_rules) -> fa_ev.FullAi:
     fans = cfg.get("fans")
     fans_ok = full_ai_config._fans_error(fans) is None
     top = io._top_spend_cents(cfg)
-    spend = int(fan.lifetime_spend_cents or 0)
+    spend = io.spend_of(account_id, fan)
     # Never `_listed` (opens an OnlyFans client); `cached_listed` only peeks at the in-process cache.
     # Fans list membership is an OnlyFans read: only its in-process cache is
     # read here (no OF call). A FRESH verdict is what Full AI acts on now and

@@ -7,7 +7,7 @@ import { useQuery } from "@tanstack/react-query";
 
 import { usePrincipalId } from "@/hooks/useEmployeeKey";
 import { appliedQuery, type AppliedSettings } from "@/lib/appliedSettings";
-import { fmtCents } from "@/lib/format";
+import { fmtCents, money, otherSubtotals } from "@/lib/format";
 import { fanDeepLinkHref } from "@/lib/nav";
 import { mergeReportRevenue, mergeTopFans, mergeTopTippers, type ReportRevResp } from "@/lib/cellReads";
 import { mergePerModel, oneOrAcrossCellsPartial, type CellPartial } from "@/lib/cellStats";
@@ -22,7 +22,7 @@ import {
 
 type Reading = CellPartial & ({ total: string } | { rows: Array<{ name: string; value: string }>; more?: number });
 
-interface FanReportResp { top_fans?: Array<{ fan_name?: string | null; username?: string | null; fan_id: number | string; total_cents?: number | null }> }
+interface FanReportResp { top_fans?: Array<{ fan_name?: string | null; username?: string | null; fan_id: number | string; total_cents?: number | null; currency: string }> }
 
 const BG = { priority: "background" as const };
 const fan = (name: string | null | undefined, user: string | null | undefined, id: number | string) =>
@@ -43,24 +43,26 @@ async function read(m: DataMarker, account: string | null, accounts: string[], t
   switch (m.metric) {
     case "revenue": {
       const r = await oneOrAcrossCellsPartial<ReportRevResp>(path, account, mergeReportRevenue, BG);
-      return { failedCells: r.failedCells, total: fmtCents(r.rows.reduce((a, x) => a + x.total_cents, 0)) };
+      const own = r.currency ?? "USD";
+      const sum = r.rows.reduce((a, x) => a + x.total_cents, 0);
+      return { failedCells: r.failedCells, total: [money(sum, own, fmtCents), otherSubtotals(r.subtotals, own)].filter(Boolean).join(" · ") };
     }
     case "per_model": {
       const r = await oneOrAcrossCellsPartial<PerModelResp>(path, account, mergePerModel, BG);
       const all = r.per_model ?? [];
       return {
         failedCells: r.failedCells,
-        rows: all.slice(0, SHOWN).map((x) => ({ name: x.display_name || x.account_id, value: fmtCents(x.total_revenue_cents ?? 0) })),
+        rows: all.slice(0, SHOWN).map((x) => ({ name: x.display_name || x.account_id, value: money(x.total_revenue_cents ?? 0, x.currency, fmtCents) })),
         more: Math.max(0, all.length - SHOWN),
       };
     }
     case "top_spenders": {
       const r = await oneOrAcrossCellsPartial<FanReportResp>(path, account, mergeTopFans(5), BG);
-      return { failedCells: r.failedCells, rows: (r.top_fans ?? []).slice(0, 5).map((x) => ({ name: fan(x.fan_name, x.username, x.fan_id), value: fmtCents(x.total_cents ?? 0) })) };
+      return { failedCells: r.failedCells, rows: (r.top_fans ?? []).slice(0, 5).map((x) => ({ name: fan(x.fan_name, x.username, x.fan_id), value: money(x.total_cents ?? 0, x.currency, fmtCents) })) };
     }
     case "top_tippers": {
       const r = await oneOrAcrossCellsPartial<TopTippersResp>(path, account, mergeTopTippers(5), BG);
-      return { failedCells: r.failedCells, rows: r.rows.slice(0, 5).map((x) => ({ name: fan(x.fan?.display_name, x.fan?.username, x.fan_id), value: fmtCents(x.total_cents ?? 0) })) };
+      return { failedCells: r.failedCells, rows: r.rows.slice(0, 5).map((x) => ({ name: fan(x.fan?.display_name, x.fan?.username, x.fan_id), value: money(x.total_cents ?? 0, x.currency === undefined ? "USD" : x.currency, fmtCents) })) };
     }
   }
 }

@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 
 VOICE_HER = "her"
@@ -95,6 +95,18 @@ OFF_DEFLECTIONS = {
         "im right here. talk to me",
         "only on here. go on",
         "not happening. what else",
+    ),
+}
+OFF_DEFLECTIONS_PT = {
+    VOICE_HER: (
+        "tô todinha aqui pra vc amor 😏",
+        "só aqui 😉 me conta mais",
+        "vc já me tem aqui",
+    ),
+    VOICE_HIM: (
+        "tô aqui. fala comigo",
+        "só por aqui. continua",
+        "não rola. e aí, o que mais",
     ),
 }
 
@@ -344,3 +356,9 @@ def blocks(voice: object) -> VoiceBlocks:
 
 
 HER = blocks(VOICE_HER)
+
+
+def in_lang(v: VoiceBlocks, lang: str | None) -> VoiceBlocks:
+    if lang == "pt":
+        return replace(v, off_deflections=OFF_DEFLECTIONS_PT[v.voice])
+    return v

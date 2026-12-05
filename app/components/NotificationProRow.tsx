@@ -1,6 +1,6 @@
 "use client";
 
-import { Fragment, useReducer, type ReactNode } from "react";
+import { Fragment, useState, type ReactNode } from "react";
 import { Bell, DollarSign, MessageSquareText, Smile, Star, Tag, UserPlus, type LucideIcon } from "lucide-react";
 
 import { Skeleton } from "@/components/ui/Skeleton";
@@ -12,7 +12,6 @@ import { dispatchNotifCleared, mapOfTypeToKey, type NotifTypeKey } from "@/lib/n
 import { fmtNotifDate, notifTextParts } from "@/lib/notifText";
 import type { NotificationItem } from "./NotificationBell";
 import { ReplyBar } from "./NotificationReplyBar";
-import { REPLY_IDLE, replyArmReducer } from "./notifReplyArm";
 
 const BADGE: Partial<Record<NotifTypeKey, LucideIcon>> = { subscribed: UserPlus, tip: DollarSign, purchases: Tag };
 
@@ -107,29 +106,28 @@ export function ProRow({ n, accountId, accountLabel, onOpenFan }: {
 
 const quickReplyField = lazyModule(() => import("./NotificationQuickReply"));
 
-// The real field reads the chat (an OF first-page read marks it read), so it mounts only once the line is touched.
+// The real field reads the chat (an OF first-page read marks it read), so it mounts only after the user enters a draft.
 function ArmedQuickReply({ accountId, fanId, name, trailing }: {
   accountId: string;
   fanId: FanId;
   name: string;
   trailing: ReactNode;
 }) {
-  const [arm, dispatch] = useReducer(replyArmReducer, REPLY_IDLE);
+  const [draft, setDraft] = useState<string | null>(null);
   const field = useLazyModule(quickReplyField);
-  if (arm.armed && field) {
-    return <field.QuickReplyField accountId={accountId} fanId={fanId} name={name} initialText={arm.draft} autoFocus trailing={trailing} />;
+  if (draft !== null && field) {
+    return <field.QuickReplyField accountId={accountId} fanId={fanId} name={name} initialText={draft} autoFocus trailing={trailing} />;
   }
   return (
     <ReplyBar
       name={name}
-      value={arm.draft}
-      onChange={(text) => dispatch({ type: "type", text })}
-      onFocus={() => dispatch({ type: "focus" })}
+      value={draft ?? ""}
+      onChange={setDraft}
       onSubmit={(e) => e.preventDefault()}
       canSend={false}
       emoji={field
         ? <field.EmojiPickerButton messagesPro align="left" triggerClassName="w-7 h-7"
-            onInsert={(e) => dispatch({ type: "type", text: arm.draft + e })} />
+            onInsert={(e) => setDraft((text) => (text ?? "") + e)} />
         : <span className="w-7 h-7 grid place-items-center text-fg-dim"><Smile aria-hidden size={20} strokeWidth={1.6} /></span>}
       trailing={trailing}
     />

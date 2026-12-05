@@ -300,7 +300,7 @@ def day_ask_block(day_log: dict, hour: int | None, last_inbound: str) -> str:
 
 
 _SYSTEM = (
-    "Write a DIFFERENT believable day in this OnlyFans creator's life, as SHE "
+    "Write a DIFFERENT believable day in this {platform} creator's life, as SHE "
     "would text it — same person/city/habits as the sample, never contradict "
     "her facts.\n"
     "Respond with a SINGLE JSON object and nothing else:\n"
@@ -318,6 +318,11 @@ _SYSTEM = (
     "- 3 `covers`: sorry-was-away lines that look BACK at the beats "
     "(`kind`: busy, asleep, long) — never a new activity."
 )
+
+
+def _system(account_id: str) -> str:
+    import platforms
+    return _SYSTEM.replace("{platform}", platforms.prompt_label(account_id))
 
 
 def _user_prompt(persona: str, seed_acts: dict, weekday: str, date: str) -> str:
@@ -355,7 +360,7 @@ async def generate_day_log(account_id: str, persona: str, seed_acts: dict,
     try:
         res = await llm_client.chat(
             model=model,
-            messages=[{"role": "system", "content": _SYSTEM},
+            messages=[{"role": "system", "content": _system(account_id)},
                       {"role": "user", "content": _user_prompt(
                           persona, seed_acts or {}, weekday, date)}],
             purpose=purpose, account_id=account_id,

@@ -7,6 +7,7 @@ import {
 import VECTORS from "./cellMerges.vectors.json";
 import type { RosterCountsResp } from "@/hooks/useRosterCounts";
 import type { ChattingSeriesResp, ChattingStatsResp, SaleNeedingAttribution, UnattributedRecentRow } from "@/hooks/useStats";
+import type { Subtotal } from "@/lib/format";
 import type { ProxyHealth, ProxyMeta } from "@/lib/relayTypes";
 
 const ROUND2: [number, number][] = [[8.345, 8.35], [1.005, 1.0], [2.675, 2.67], [0.125, 0.12], [0.375, 0.38], [0.625, 0.62],
@@ -41,6 +42,33 @@ describe("mergeChattingStats equals the single-relay answer (vectors from servic
     expect(mergeChattingStats([part]).employees[0]).toEqual(shown);
   });
 
+  it("row and report subtotals sum per currency; absent stays absent", () => {
+    const part = VECTORS.chatting.owner.parts[0] as unknown as ChattingStatsResp;
+    const row = part.employees[0];
+    const usd = (c: number) => ({ currency: "USD", cents: c });
+    const out = mergeChattingStats([
+      { ...part, employees: [{ ...row, subtotals: [usd(1), { currency: "BRL", cents: 1050 }] }], subtotals: [usd(1)] },
+      { ...part, employees: [{ ...row, subtotals: [usd(2)] }], subtotals: [usd(2), { currency: "CLP", cents: 1234 }] },
+    ]);
+    expect(out.employees[0].subtotals).toEqual([usd(3), { currency: "BRL", cents: 1050 }]);
+    expect(out.subtotals).toEqual([usd(3), { currency: "CLP", cents: 1234 }]);
+    expect(mergeChattingStats([part])).not.toHaveProperty("subtotals");
+  });
+
+  it.each([
+    ["USD Cell + EUR Cell: CVR over the USD Creators' fans, no $/hour against mixed time", 6, [{ currency: "EUR", cents: 5000 }], 50, null],
+    ["two USD Cells: CVR and $/hour over everything", 6, [], 20, 1000],
+    ["older relays without usd_fans_chatted: fans_chatted stands in", undefined, [], 20, 1000],
+  ] as const)("%s", (_n, eurUsdFans, eurSubs, cvr, perHour) => {
+    const part = VECTORS.chatting.owner.parts[0] as unknown as ChattingStatsResp;
+    const row = { ...part.employees[0], fans_chatted: 4, fans_who_spent: 2, direct_message_sales_cents: 1000, chat_tip_cents: 0,
+      clocked_minutes: 60, usd_fans_chatted: 4, subtotals: [{ currency: "USD", cents: 1000 }] };
+    const other = { ...row, fans_chatted: 6, fans_who_spent: 0, direct_message_sales_cents: 0, usd_fans_chatted: eurSubs.length ? 0 : eurUsdFans,
+      subtotals: [{ currency: "USD", cents: 0 }, ...eurSubs] };
+    const [out] = mergeChattingStats([{ ...part, employees: [row] }, { ...part, employees: [other] }]).employees;
+    expect([out.fan_cvr, out.sales_per_clocked_hour_cents, "usd_fans_chatted" in out]).toEqual([cvr, perHour, false]);
+  });
+
   it("chatter_ids and attribution_fallback come from any Cell", () => {
     const empty = { employees: [], attribution_fallback: null, chatter_ids: null };
     expect(mergeChattingStats([empty, { ...empty, attribution_fallback: "fb", chatter_ids: [3, 4] }]))
@@ -52,6 +80,17 @@ describe("mergeChattingSeries", () => {
   it("equals the single-relay series, DST repeat hour kept apart", () => {
     const { parts, single } = VECTORS.series as unknown as { parts: ChattingSeriesResp[]; single: ChattingSeriesResp };
     expect(mergeChattingSeries(parts, "hour")).toEqual(single);
+  });
+  it.each<[string, (Subtotal[] | undefined)[], Subtotal[] | undefined]>([
+    ["$100 + €80 across Cells: both subtotals kept", [[{ currency: "USD", cents: 10000 }], [{ currency: "EUR", cents: 8000 }]],
+      [{ currency: "USD", cents: 10000 }, { currency: "EUR", cents: 8000 }]],
+    ["same currency adds", [[{ currency: "EUR", cents: 1 }], [{ currency: "EUR", cents: 2 }]], [{ currency: "EUR", cents: 3 }]],
+    ["older Cells without subtotals: none", [undefined, undefined], undefined],
+  ])("%s", (_n, subs, want) => {
+    const part = (s?: Subtotal[]) => ({ bucket: "day", series: [{ start: "2026-09-15T00:00", sales_cents: s?.[0]?.currency === "USD" ? 10000 : 0,
+      direct_messages_sent: 0, direct_ppvs_sent: 0, ppvs_unlocked: 0, fans_chatted: 0 }], by_employee: {}, attribution_fallback: null,
+      ...(s && { subtotals: s }) }) as ChattingSeriesResp;
+    expect(mergeChattingSeries(subs.map(part), "day").subtotals).toEqual(want);
   });
   it("no Cells: empty series of the asked bucket", () => {
     expect(mergeChattingSeries([], "day")).toEqual({ bucket: "day", series: [], by_employee: {}, attribution_fallback: null });
@@ -104,7 +143,7 @@ describe("mergeCoverage / mergeIngestHealth", () => {
 
 describe("mergeSalesAttr", () => {
   const row = (id: number, occurred_at: string | null): SaleNeedingAttribution => ({
-    id, account_id: String(id), fan_id: null, kind: "ppv", status: "cleared", amount_cents: 100, occurred_at,
+    id, account_id: String(id), fan_id: null, kind: "ppv", status: "cleared", amount_cents: 100, currency: "USD", occurred_at,
     description: null, attributed_employee_id: null, attributed_employee_name: null, candidate_chatters: [] });
   it("newest first across Cells, cut to the limit, undated last", () => {
     const out = mergeSalesAttr([{ rows: [row(1, "2026-11-03T10:00:00"), row(2, null)] },

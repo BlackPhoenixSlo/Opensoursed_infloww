@@ -5,10 +5,11 @@ import { useCallback, useId, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 
 import { useActionAllowed } from "@/components/shell/useGrantedPages";
-import { useCan } from "@/hooks/useCan";
+import { useAccountPlatform, useCan } from "@/hooks/useCan";
 import { cn } from "@/lib/utils";
 import { MP } from "@/lib/messagesPro";
 import { EXTRAS_OVERFLOW_LABEL } from "@/lib/openinflowwwwExtras";
+import { copyPlatformName } from "@/lib/platform";
 import { relay, type OFChatItem } from "@/lib/relay";
 import type { FanId } from "@/lib/fanId";
 import { ofUserFullKey, useOFUser, type OFUser } from "@/hooks/useOFUser";
@@ -17,6 +18,9 @@ import { MENU_BOX, MENU_ITEM, MenuStatusLine, NotWiredMenuRow, useMenuStatus } f
 import { MessageStatsRows } from "./MessageStatsLink";
 import { useMenuDismiss } from "./useMenuDismiss";
 import { ifConfirm } from "@/components/ui/ifConfirm";
+
+export const deleteChatAsk = (platform: string) =>
+  `Delete conversation? This clears the messages on ${platform} and cannot be undone.`;
 
 interface Props {
   accountId: string;
@@ -36,6 +40,8 @@ export function ChatActionsMenu({
   const canBlock = useActionAllowed("block-fan");
   const platformRestrict = useCan(accountId, "restrict");
   const platformBlock = useCan(accountId, "block");
+  const massHistory = useCan(accountId, "mass_history");
+  const platformName = copyPlatformName(useAccountPlatform(accountId));
   const { status, flash } = useMenuStatus();
   const ref = useRef<HTMLDivElement | null>(null);
   const [extrasOpen, setExtrasOpen] = useState(false);
@@ -189,7 +195,7 @@ export function ChatActionsMenu({
             label="Delete conversation"
             disabled={deleteChat.isPending}
             onClick={async () => {
-              if (await ifConfirm("Delete conversation? This clears the messages on OnlyFans and cannot be undone.", { danger: true })) {
+              if (await ifConfirm(deleteChatAsk(platformName), { danger: true })) {
                 deleteChat.mutate();
               }
             }}
@@ -229,8 +235,12 @@ export function ChatActionsMenu({
           onClick={() => void copy(username, "username")}
           icon="@"
         />
-        <div role="separator" className={cn(MP.menu.divider, "bg-border")} />
-        <MessageStatsRows />
+        {massHistory && (
+          <>
+            <div role="separator" className={cn(MP.menu.divider, "bg-border")} />
+            <MessageStatsRows />
+          </>
+        )}
         <div role="separator" className={cn(MP.menu.divider, "bg-border")} />
         <button
           type="button"

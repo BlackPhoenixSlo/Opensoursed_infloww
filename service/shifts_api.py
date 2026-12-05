@@ -755,6 +755,7 @@ async def timesheet(
         "scheduled_minutes": int(t["scheduled_s"] // 60),
         "worked_minutes": minutes_up(t["worked_s"]),
         "recorded_earnings_cents": t["recorded_earnings_cents"],
+        "subtotals": t["subtotals"],
         "open_now": t["open_now"],
         "employee_id": key if by_employee else None,
         "group_name": groups.get(key),

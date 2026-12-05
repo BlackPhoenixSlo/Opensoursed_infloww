@@ -7,15 +7,17 @@ from fastapi import APIRouter, Body, HTTPException
 from pydantic import BaseModel, Field
 
 import llm_client
+import platforms
 from auth import assert_account_owned
 from automations import _language, _voice
 from automations._clock import clock_block, clock_line, load_clock_tz
 from automations._common import (
-    BIO_CONSISTENCY_GUARDRAIL, NO_NARRATION_RULE, ONPLATFORM_GUARDRAIL,
+    BIO_CONSISTENCY_GUARDRAIL, NO_NARRATION_RULE,
     apply_word_restriction, load_painful_texting_flag, load_strip_emojis,
     load_voice_blocks, resolve_model,
 )
 from automations._outbound import finalize_draft
+from automations._prompt_rules import account_guardrail
 from automations._wordfilter import filter_banned, load_banned_words
 from automations.autoreply import (
     _fan_facts, _history, _load_persona, _transcript,
@@ -67,7 +69,8 @@ class SuggestBody(BaseModel):
 def build_messages(persona: str, f: Fan, history: list[tuple[str, str]], mode: str,
                    *, avoid: list[str] = (), painful_on: bool = True,
                    lang: str = "en", clock: str = "",
-                   v: "_voice.VoiceBlocks" = _voice.HER) -> list[dict]:
+                   v: "_voice.VoiceBlocks" = _voice.HER,
+                   guardrail: str) -> list[dict]:
     convo = "\n".join(f"{'FAN' if d == 'in' else 'YOU'}: {b}" for d, b in history if b)
     last = next((d for d, b in reversed(history) if b), None)
     turn = ("He spoke last: answer him." if last == "in"
@@ -90,7 +93,7 @@ def build_messages(persona: str, f: Fan, history: list[tuple[str, str]], mode: s
         "- SHORT: lowercase, u/ur, 0-1 emoji, never reuse a line or emoji from "
         "this chat, no paragraphs.\n"
         f"{NO_NARRATION_RULE}"
-        f"{ONPLATFORM_GUARDRAIL}\n\n"
+        f"{guardrail}\n\n"
         f"{v.live_proof}\n\n"
         f"{BIO_CONSISTENCY_GUARDRAIL}\n\n"
         f"{v.emoji_vocab}"
@@ -128,14 +131,15 @@ async def suggest(account_id: str, fan_id: int,
     if f is None:
         raise HTTPException(status_code=404, detail="fan not found")
 
-    v = await load_voice_blocks(account_id)
     lang = _language.resolve_language(await _language.load_account_language(account_id),
                                       getattr(f, "language", None))
+    v = _voice.in_lang(await load_voice_blocks(account_id), lang)
     history = _transcript(await _history(account_id, int(fan_id), _HISTORY_TAIL))
     msgs = build_messages(
         await _load_persona(account_id), f, history, body.mode, avoid=body.avoid,
         painful_on=await load_painful_texting_flag(account_id), lang=lang,
-        clock=clock_line(await load_clock_tz(account_id)), v=v)
+        clock=clock_line(await load_clock_tz(account_id)), v=v,
+        guardrail=account_guardrail(account_id))
     model = await resolve_model(account_id, PURPOSE)
     try:
         res = await llm_client.chat(model=model, messages=msgs, purpose=PURPOSE,
@@ -156,12 +160,13 @@ async def suggest(account_id: str, fan_id: int,
 
     strip_emoji = await load_strip_emojis(account_id)
     banned, banned_mode = await load_banned_words(account_id)
+    restrict = platforms.of_word_list(account_id)
     out: list[str] = []
     for opt in _options(res)[:N_SUGGESTIONS]:
         text, _leak = await finalize_draft(opt, account_id=account_id,
                                            fan_id=int(fan_id), purpose=PURPOSE,
                                            strip_emoji=strip_emoji, v=v)
-        text = apply_word_restriction(text)[:_MAX_CHARS].strip()
+        text = apply_word_restriction(text, restrict=restrict)[:_MAX_CHARS].strip()
         kept, _hits = filter_banned([text], banned, banned_mode)
         if kept and kept[0].strip():
             out.append(kept[0])

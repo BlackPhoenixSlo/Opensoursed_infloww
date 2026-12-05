@@ -86,6 +86,13 @@ describe("ClockedHoursCard", () => {
     );
   });
 
+  it("shows a non-USD Creator's earnings beside the USD figure, never added in", async () => {
+    rows = [{ ...ROWS[1], subtotals: [{ currency: "USD", cents: 0 }, { currency: "EUR", cents: 261 }] }] as unknown as typeof ROWS;
+    render();
+    const row = within(await screen.findByRole("table")).getAllByRole("row")[1];
+    expect(within(row).getAllByRole("cell").at(-1)!.textContent).toBe("$0€2.61");
+  });
+
   it("puts Infloww's rounding tooltip on the Clocked hours header (w4-a)", async () => {
     render();
     const table = await screen.findByRole("table");
@@ -150,6 +157,25 @@ describe("ClockedHoursCard", () => {
       "Employee,Scheduled shifts,Shifts worked,Clocked hours,Recorded earnings (USD)\n" +
       "Alpha One,4,3,7.50,123.45\n" +
       "\"Beta, Night\",2,1,1.02,0.00",
+    );
+  });
+
+  it("exports one earnings column per other currency", async () => {
+    let blob: Blob | null = null;
+    const saved = { create: URL.createObjectURL, revoke: URL.revokeObjectURL };
+    URL.createObjectURL = vi.fn((b: Blob) => { blob = b; return "blob:clocked-hours"; });
+    URL.revokeObjectURL = vi.fn();
+    onTestFinished(() => { URL.createObjectURL = saved.create; URL.revokeObjectURL = saved.revoke; });
+    vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
+    rows = [{ ...ROWS[0], subtotals: [{ currency: "USD", cents: 12345 }, { currency: "CLP", cents: 5000 }] },
+      { ...ROWS[1], subtotals: [{ currency: "EUR", cents: 261 }] }] as unknown as typeof ROWS;
+    render();
+    await screen.findByRole("table");
+    fireEvent.click(screen.getByRole("button", { name: "Export" }));
+    expect(await blob!.text()).toBe(
+      "Employee,Scheduled shifts,Shifts worked,Clocked hours,Recorded earnings (USD),Recorded earnings (CLP),Recorded earnings (EUR)\n" +
+      "Alpha One,4,3,7.50,123.45,5000,0.00\n" +
+      "\"Beta, Night\",2,1,1.02,0.00,0,2.61",
     );
   });
 

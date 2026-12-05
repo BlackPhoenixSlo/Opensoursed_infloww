@@ -14,6 +14,11 @@ VERDICTS = {
         "cells": "gated:platform_lacks:send_mass_message:cell_mode"}},
     "onlyfans": {"mass_premade": {"drip": "same", "folder": "same", "ungranted": "same", "guarded": "same",
                                   "cells": "same"}},
+    "privacy": {"mass_premade": {"drip": "gated:platform_lacks:send_mass_message",
+                                 "folder": "gated:platform_lacks:send_mass_message",
+                                 "ungranted": "gated:platform_lacks:send_mass_message",
+                                 "guarded": "gated:platform_lacks:send_mass_message",
+                                 "cells": "gated:platform_lacks:send_mass_message"}},
 }
 
 _UNEXCLUDED = {"exclude_replied_hours": 0, "exclude_inbound_hours": 0}

@@ -5,10 +5,11 @@ import userEvent from "@testing-library/user-event";
 import { wipeIdentityStorage } from "@/contexts/UserContext";
 import { readTranslateMode, useHideOriginal, useTranslateTarget } from "@/hooks/useTranslateMode";
 import { APPLIED_SETTINGS_KEY } from "@/lib/appliedSettings";
+import { relay } from "@/lib/relay";
 import { sendTranslatedKey } from "@/lib/fanLanguage";
 import { ANON_PRINCIPAL } from "@/lib/principalKey";
 import { makeTestQueryClient, renderWithProviders } from "@/test-utils";
-import { HeaderTranslate } from "./HeaderTranslate";
+import { HeaderTranslate, SendRepliesSwitch } from "./HeaderTranslate";
 
 const { identity } = vi.hoisted(() => ({ identity: { principal: "anon" } }));
 vi.mock("@/hooks/useEmployeeKey", async (original) => ({
@@ -28,7 +29,7 @@ describe("HeaderTranslate", () => {
     const user = userEvent.setup();
     const qc = makeTestQueryClient();
     qc.setQueryData([...APPLIED_SETTINGS_KEY, ANON_PRINCIPAL, null], { messaging: { ai_translation: true } });
-    renderWithProviders(<HeaderTranslate />, qc);
+    renderWithProviders(<HeaderTranslate accountId={null} />, qc);
     const toggle = screen.getByRole("button", { name: "Translate messages" });
     expect(toggle).toHaveAttribute("aria-pressed", "false");
     await user.click(toggle);
@@ -57,7 +58,7 @@ describe("HeaderTranslate", () => {
     const user = userEvent.setup();
     const qc = makeTestQueryClient();
     qc.setQueryData([...APPLIED_SETTINGS_KEY, ANON_PRINCIPAL, null], { messaging: { ai_translation: true } });
-    renderWithProviders(<HeaderTranslate />, qc);
+    renderWithProviders(<HeaderTranslate accountId={null} />, qc);
     const chevron = screen.getByRole("button", { name: "Translation settings" });
     await user.click(chevron);
     expect(chevron).toHaveAttribute("aria-expanded", "true");
@@ -113,6 +114,49 @@ describe("HeaderTranslate", () => {
     identity.principal = "alice";
     rerender();
     expect(result.current).toEqual(["de", true]);
+  });
+
+  it("loads the current Creator's applied setting when the cache is empty", async () => {
+    const get = vi.spyOn(relay, "get").mockResolvedValue({ messaging: { translate_on_send: true } });
+    try {
+      renderWithProviders(<SendRepliesSwitch accountId="acc1" />);
+      expect(await screen.findByRole("switch", { name: /Auto-translate on send/ })).toBeVisible();
+      expect(get).toHaveBeenCalledExactlyOnceWith("/admin/settings/applied", { accountId: "acc1" });
+    } finally {
+      get.mockRestore();
+    }
+  });
+
+  it("hides the switch while the next Creator's settings are unresolved", async () => {
+    const get = vi.spyOn(relay, "get").mockImplementation(() => new Promise(() => {}));
+    try {
+      const qc = makeTestQueryClient();
+      qc.setQueryData([...APPLIED_SETTINGS_KEY, ANON_PRINCIPAL, "acc1"],
+        { messaging: { ai_translation: true, translate_on_send: true } });
+      const { rerender } = renderWithProviders(<HeaderTranslate accountId="acc1" />, qc);
+      await userEvent.click(screen.getByRole("button", { name: "Translation settings" }));
+      expect(screen.getByRole("switch", { name: /Auto-translate on send/ })).toBeVisible();
+      rerender(<HeaderTranslate accountId="acc2" />);
+      expect(screen.queryByRole("switch", { name: /Auto-translate on send/ })).toBeNull();
+    } finally {
+      get.mockRestore();
+    }
+  });
+
+  it("opening public translation settings does not refetch stale applied settings", async () => {
+    const get = vi.spyOn(relay, "get").mockResolvedValue({ messaging: { ai_translation: true } });
+    try {
+      const qc = makeTestQueryClient();
+      const queryKey = [...APPLIED_SETTINGS_KEY, ANON_PRINCIPAL, "acc1"];
+      qc.setQueryData(queryKey, { messaging: { ai_translation: true } });
+      renderWithProviders(<HeaderTranslate accountId="acc1" />, qc);
+      await qc.invalidateQueries({ queryKey, refetchType: "none" });
+      await userEvent.click(screen.getByRole("button", { name: "Translation settings" }));
+      expect(screen.queryByRole("switch", { name: /Auto-translate on send/ })).toBeNull();
+      expect(get).not.toHaveBeenCalled();
+    } finally {
+      get.mockRestore();
+    }
   });
 
   it.each([

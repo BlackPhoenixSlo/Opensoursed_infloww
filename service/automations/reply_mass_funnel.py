@@ -146,6 +146,7 @@ from ._wordfilter import (  # compliance word filter
     banned_hit_summary, filter_banned, load_banned_words,
 )
 from ._funnel_routing import step_number_index, strip_html
+from . import _language
 from . import funnel_decide as fd  # the per-fan status machine (pure)
 from . import funnel_run_decide as frd  # run()'s tick tally + stats dict (pure)
 from . import send_marker_decide as smd  # the send-once marker's rules (pure)
@@ -156,7 +157,7 @@ from ._funnel_signals import (
 )
 from db.engine import get_session
 from db.models import (
-    MASS_RUN_OK, MASS_RUN_RUNNING, AccountAiConfig, FunnelAccountMedia, FunnelResponder, FunnelState,
+    MASS_RUN_OK, MASS_RUN_RUNNING, AccountAiConfig, Fan, FunnelAccountMedia, FunnelResponder, FunnelState,
     MassMessageFunnel, MassRun, Message,
 )
 from llm_client import LLMCapExceeded
@@ -217,7 +218,7 @@ async def _load_persona(account_id: str) -> str:
     async with get_session() as s:
         cfg = await s.get(AccountAiConfig, account_id)
     return (cfg.persona if cfg and cfg.persona else "").strip() or (
-        "You are a warm, flirty OnlyFans creator chatting with one of your fans."
+        f"You are a warm, flirty {platforms.prompt_label(account_id)} creator chatting with one of your fans."
     )
 
 
@@ -762,6 +763,10 @@ async def _step_texts(
     # This engine carries no humanizer, so `v.emoji_vocab` is the only thing
     # naming an emoji set on a male account — "" for her, so hers is unchanged.
     v = await load_voice_blocks(account_id)
+    async with get_session() as s:
+        fan = await s.get(Fan, (str(account_id), int(fan_id)))
+    lang = _language.resolve_language(await _language.load_account_language(account_id),
+                                      getattr(fan, "language", None))
     system = (
         f"{persona}\n\n"
         f"Funnel goal for this message: {prompt}\n\n"
@@ -769,6 +774,7 @@ async def _step_texts(
         "creator. Output ONLY the message text — no quotes, no name prefix, no "
         "preamble.\n\n"
         f"{v.live_proof}{v.emoji_vocab}"
+        f"{_language.output_language_directive(lang)}"
     )
     user = (
         f"Recent conversation (oldest→newest):\n{convo}\n\n"
@@ -828,7 +834,7 @@ async def _send_step(
         # Last-mile OF-restricted word substitution — covers both the LLM step
         # replies and any verbatim funnel copy (V1 filtered every send). Done
         # before the typing hold so the delay matches the text actually sent.
-        text = apply_word_restriction(text)
+        text = apply_word_restriction(text, restrict=platforms.of_word_list(account_id))
         if strip_emoji_on:  # account-wide emoji strip (opt-in)
             text = strip_emojis(text)
         if not text.strip():

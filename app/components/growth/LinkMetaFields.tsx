@@ -9,6 +9,8 @@ import { IfSelect } from "@/components/ui/infloww";
 import { useFanLists } from "@/components/audience/fanLists";
 import { PROMO_COST_MAX_LENGTH, formatPromoCost, parsePromoCost, promoCostText } from "@/components/growth/linkMetrics";
 import { cn } from "@/lib/utils";
+import { useAccountPlatform } from "@/hooks/useCan";
+import { copyPlatformName } from "@/lib/platform";
 
 const FIELD = "h-9 w-full bg-bg border border-border rounded-lg px-3 text-sm disabled:opacity-50 disabled:cursor-not-allowed";
 const TEXT_MAX = 100;
@@ -90,6 +92,7 @@ export default function LinkMetaFields({ f, id, accountId, sources, tags: tagOpt
   tags: string[];
   noList?: boolean;
 }) {
+  const platform = copyPlatformName(useAccountPlatform(accountId));
   const { customLists, isLoading } = useFanLists(noList ? null : accountId);
   // OnlyFans' add-to-list takes a custom list's number; the built-ins (named ids) are not offered.
   const lists = customLists
@@ -129,7 +132,7 @@ export default function LinkMetaFields({ f, id, accountId, sources, tags: tagOpt
           />
         </div>
         {f.costBad && <div className="text-err text-xs">Enter an amount up to 99,999,999.99</div>}
-        <div className="text-xs text-fg-dim">Kept here for Profit, CPC, CPS and ROI; not sent to OnlyFans.</div>
+        <div className="text-xs text-fg-dim">{promoCostNote(platform)}</div>
       </div>
       <div className="flex flex-col gap-2">
         <FieldLabel htmlFor={`${id}-tag`} text="Tag" optional />
@@ -175,17 +178,19 @@ export default function LinkMetaFields({ f, id, accountId, sources, tags: tagOpt
           options={[{ value: "", label: isLoading ? "Loading lists…" : "None" }, ...lists.map((l) => ({ value: l.id, label: l.name }))]}
           onChange={(v) => f.setList(v ? { id: v, name: lists.find((l) => l.id === v)?.name ?? "" } : null)}
         />
-        <ListNote stored={f.storedListId} picked={f.list?.id ?? null} />
+        <ListNote stored={f.storedListId} picked={f.list?.id ?? null} platform={platform} />
       </div>}
     </>
   );
 }
 
-export const LIST_HELP =
-  "Adds the link's fans to this OnlyFans list now. Fans who claim later are added when its figures are next read " +
-  "from OnlyFans, about every hour. Changing it leaves fans already added in the old list.";
+export const promoCostNote = (platform: string) => `Kept here for Profit, CPC, CPS and ROI; not sent to ${platform}.`;
 
-function ListNote({ stored, picked }: { stored: string | null; picked: string | null }) {
+export const listHelp = (platform: string) =>
+  `Adds the link's fans to this ${platform} list now. Fans who claim later are added when its figures are next read ` +
+  `from ${platform}, about every hour. Changing it leaves fans already added in the old list.`;
+
+function ListNote({ stored, picked, platform }: { stored: string | null; picked: string | null; platform: string }) {
   if (stored && picked && picked !== stored) {
     return <div role="status" className="text-xs text-warn">Editing the list will not affect already-added fans.</div>;
   }
@@ -198,7 +203,7 @@ function ListNote({ stored, picked }: { stored: string | null; picked: string | 
   }
   return (
     <div className="text-xs text-fg-dim">
-      {LIST_HELP}
+      {listHelp(platform)}
     </div>
   );
 }

@@ -13,6 +13,7 @@ from pydantic import BaseModel, Field
 
 import of_pacing
 import platforms
+import tx_rollup
 from auth import assert_account_owned
 from of_coerce import cents_or_zero
 from of_client import OFAPIError
@@ -409,6 +410,7 @@ async def _fan_history(account_id: str, fan_id: int) -> dict[str, Any]:
     from db.models import Transaction, VaultSend
     from sqlalchemy import select
     async with get_session() as s:
+        currency = (await tx_rollup.ledger(s, [account_id])).of(account_id)
         sends_res = await s.execute(
             select(VaultSend)
             .where(VaultSend.account_id == account_id, VaultSend.fan_id == fan_id)
@@ -416,7 +418,7 @@ async def _fan_history(account_id: str, fan_id: int) -> dict[str, Any]:
         )
         sends = sends_res.scalars().all()
         if not sends:
-            return {"by_media": {}}
+            return {"by_media": {}, "currency": currency}
 
         msg_ids = {s.message_id for s in sends if s.message_id is not None}
         tx_by_msg: dict[int, list[Transaction]] = {}
@@ -469,7 +471,7 @@ async def _fan_history(account_id: str, fan_id: int) -> dict[str, Any]:
                 iso = t.occurred_at.isoformat() if t.occurred_at else None
                 if iso and (entry["last_purchase_at"] is None or iso > entry["last_purchase_at"]):
                     entry["last_purchase_at"] = iso
-        return {"by_media": by_media}
+        return {"by_media": by_media, "currency": currency}
 
 
 

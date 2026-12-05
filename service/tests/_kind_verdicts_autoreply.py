@@ -18,6 +18,10 @@ VERDICTS = {
     "fansly": {"autoreply": {"run": "same", "folder": "gated:platform_lacks:list_users_in:incomplete",
                              "gone_folder": "gated:platform_lacks:list_users_in:unknown_list", "leak": "same"}},
     "onlyfans": {"autoreply": {"run": "same", "folder": "same", "gone_folder": "same", "leak": "same"}},
+    "privacy": {"autoreply": {"run": "gated:platform_lacks:send_message",
+                              "folder": "gated:platform_lacks:send_message",
+                              "gone_folder": "gated:platform_lacks:send_message",
+                              "leak": "gated:platform_lacks:send_message"}},
 }
 
 PAYLOADS = {"autoreply": {"run": {}, "folder": {}, "gone_folder": {}, "leak": {}}}

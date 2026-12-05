@@ -1,4 +1,4 @@
-import { fmtPrice } from "@/lib/format";
+import { fmtPrice, money } from "@/lib/format";
 import { ROUTE_LABEL, type Route } from "@/hooks/useFullAiToday";
 
 export const ARM_FLOOR = 480;
@@ -25,6 +25,7 @@ export interface FullAiRevenueApi {
   note: string;
   arms: Record<string, RevenueArmApi>;
   routes: RevenueRouteApi[];
+  currency?: string | null;
 }
 
 export interface ArmView {
@@ -56,17 +57,19 @@ const armRank = (a: string) => (ARM_ORDER.includes(a) ? ARM_ORDER.indexOf(a) : A
 
 export function revenueView(api: FullAiRevenueApi): RevenueView {
   if (!api.live_since) return { live: false };
+  const cur = api.currency === undefined ? "USD" : api.currency;
+  const fmt = (c: number | null) => money(c, cur, fmtPrice);
   const keys = Object.keys(api.arms).sort((a, b) => armRank(a) - armRank(b) || a.localeCompare(b));
   const arms: ArmView[] = keys.map((arm) => {
     const g = api.arms[arm];
     return {
       arm, label: ARM_LABEL[arm] ?? arm, fans: g.fans, complete: g.complete, inWindow: g.in_window,
-      perFan: g.complete > 0 ? fmtPrice(g.cents_per_fan) : "—",
+      perFan: g.complete > 0 ? fmt(g.cents_per_fan) : "—",
     };
   });
   const routes: RouteView[] = api.routes.filter((r) => r.offers > 0).map((r) => ({
     route: r.route, label: ROUTE_LABEL[r.route as Route] ?? r.route, offers: r.offers, bought: r.bought,
-    rate: `${Math.round((100 * r.bought) / r.offers)}%`, money: fmtPrice(r.cents),
+    rate: `${Math.round((100 * r.bought) / r.offers)}%`, money: fmt(r.cents),
   }));
   let honesty: string | null = null;
   let delta: string | null = null;
@@ -77,7 +80,7 @@ export function revenueView(api: FullAiRevenueApi): RevenueView {
   } else {
     const [a, b] = keys.map((k) => api.arms[k].cents_per_fan ?? 0);
     const d = a - b;
-    delta = `${arms[0].label} − ${arms[1].label}: ${d < 0 ? "-" : "+"}${fmtPrice(Math.abs(d))} per Fan (14 days)`;
+    delta = `${arms[0].label} − ${arms[1].label}: ${d < 0 ? "-" : "+"}${fmt(Math.abs(d))} per Fan (14 days)`;
   }
   return { live: true, since: api.live_since.slice(0, 10), arms, routes, honesty, delta };
 }

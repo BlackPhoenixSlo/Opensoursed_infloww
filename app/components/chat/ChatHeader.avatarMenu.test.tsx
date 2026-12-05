@@ -3,7 +3,7 @@ const platform = vi.hoisted(() => ({ current: "onlyfans" as "onlyfans" | "fansly
 vi.mock("@/hooks/useCan", async () => {
   const { can } = await import("@/lib/platform");
   const useCan = (_: unknown, cap: Parameters<typeof can>[1]) => can(platform.current, cap);
-  return { useCan, useCanOrFallback: useCan };
+  return { useCan, useCanOrFallback: useCan, useAccountPlatform: () => platform.current };
 });
 import { cleanup, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
@@ -83,7 +83,7 @@ function renderHeader(over: Partial<Props> = {}, client?: QueryClient) {
 
 const serve = (routes: Record<string, unknown> = {}) =>
   relayGet.mockImplementation(async (path: string) => {
-    if (path === "/admin/accounts") return { accounts: [] };
+    if (path === "/admin/accounts") return { accounts: [{ id: ACCOUNT_ID, platform: "onlyfans" }] };
     return path in routes ? routes[path] : {};
   });
 

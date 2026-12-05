@@ -12,10 +12,15 @@ import { bundleAmount, bundleBlock, bundleHelp, bundleOptions, type BundleForm }
 import { ASKS, bundleLabel, type Bundle } from "@/lib/ofMirrorSubscription";
 import { ofErrorMessage } from "@/lib/ofMirrorWrites";
 import { cn } from "@/lib/utils";
+import { useAccountPlatform } from "@/hooks/useCan";
+import { copyPlatformName } from "@/lib/platform";
 
 type Editing = { id?: Bundle["id"] } & BundleForm;
 
+export const bundlesUnreachable = (platform: string) => `${platform} not reachable — bundles can't be read.`;
+
 export default function SubscriptionBundles({ accountId }: { accountId: string | null }) {
+  const platform = copyPlatformName(useAccountPlatform(accountId));
   const meQ = useOfMe(accountId);
   const settingsQ = useBundleSettings(accountId);
   const saveM = useSaveBundle(accountId);
@@ -76,7 +81,7 @@ export default function SubscriptionBundles({ accountId }: { accountId: string |
       </div>
 
       {meQ.isLoading && <Skeleton className="h-3 w-48" />}
-      {meQ.isError && <div className="text-sm text-warn">OnlyFans not reachable — bundles can&apos;t be read.</div>}
+      {meQ.isError && <div className="text-sm text-warn">{bundlesUnreachable(platform)}</div>}
       {me && !bundles.length && !editing && <div className="text-sm text-fg-dim">No subscription bundles yet.</div>}
 
       {editing && opts && (

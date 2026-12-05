@@ -17,8 +17,8 @@ What stays in each caller, in its own order, because it is not pure: the sticker
 `await _bump_attempt`, and `await apply_typo_throttle` after this.
 
 Engine differences are ShapeCtx fields, all required (no defaults: a forgotten field is a
-TypeError, never a silently-off stage): autoreply passes `lang=None` (language-blind word
-restriction), `echo_of=None` (this engine has no echo pass; Full AI Chat the same), `allow_empty=False`.
+TypeError, never a silently-off stage): `restrict_lang` None = no OF list (privacy.com.br), "en" =
+English list (autoreply, Full AI), else the language's (wcfi); autoreply `echo_of=None`, `allow_empty=False`.
 
 `_looks_like_echo` is read as this module's attribute at call time (a slop fault patches
 `_reply_shape._looks_like_echo`).
@@ -42,7 +42,8 @@ class ShapeCtx:
     seed_id: int
     max_bubbles: int
     max_chars: int
-    lang: str | None
+    lang: str
+    restrict_lang: str | None
     echo_of: str | None
     style_on: bool
     recent_out: Sequence[str]
@@ -63,11 +64,12 @@ class Shaped:
 
 
 def shape_parts(raw: str, ctx: ShapeCtx) -> Shaped:
-    if ctx.lang is None:
-        restrict = apply_word_restriction
+    if ctx.restrict_lang is None:
+        def restrict(p: str) -> str:
+            return apply_word_restriction(p, restrict=False)
     else:
         def restrict(p: str) -> str:
-            return _language.apply_word_restriction(p, ctx.lang)
+            return _language.apply_word_restriction(p, ctx.restrict_lang)
     parts = [restrict(p)[:ctx.max_chars]
              for p in split_for_bubbles(raw, ctx.max_bubbles,
                                         rng=random.Random(f"split:{ctx.seed_id}:{raw}"),
@@ -80,7 +82,7 @@ def shape_parts(raw: str, ctx: ShapeCtx) -> Shaped:
             reason = "echo"
         parts = kept
     if ctx.style_on and parts:
-        parts = _dedupe_lead_reaction(parts, ctx.recent_out)
+        parts = _dedupe_lead_reaction(parts, ctx.recent_out, ctx.lang)
     if not parts and not ctx.allow_empty:
         return Shaped(parts=[], dropped_reason=reason, banned_hits=[])
     parts, hits = filter_banned(parts, ctx.banned_words, ctx.banned_mode)

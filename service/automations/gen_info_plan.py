@@ -120,7 +120,9 @@ def name_hint(c: "Candidate") -> str:
 
 
 def tier_knobs(lifetime_cents: int, recent_cents: int,
-                subscribed_at: "datetime | None", now: datetime) -> tuple:
+                subscribed_at: "datetime | None", now: datetime, currency: str | None) -> tuple:
+    if currency != "USD":
+        lifetime_cents = min(lifetime_cents, PAYING_LIFETIME_FLOOR_CENTS - 1)
     if recent_cents > 0 or lifetime_cents >= PAYING_LIFETIME_FLOOR_CENTS:
         return CADENCE_PAYING
     new_sub = subscribed_at is not None and (now - subscribed_at) < NEW_SUB_WINDOW
@@ -149,8 +151,8 @@ def profile_is_stale(prev_count: int | None, last_gen_at: datetime | None,
 
 def classic_is_due(c: "Candidate", prev_count: int | None, last_gen_at: datetime | None,
                    now: datetime) -> bool:
-    fresh_after, volume_cap = tier_knobs(c.spend_cents, c.recent_spend_cents,
-                                         c.subscribed_at, now)
+    fresh_after, volume_cap = tier_knobs(max(c.spend_cents, c.lifetime_cents), c.recent_spend_cents,
+                                         c.subscribed_at, now, c.currency)
     return profile_is_stale(prev_count, last_gen_at, c.fan_msg_n, now,
                             fresh_after=fresh_after, volume_cap=volume_cap)
 
@@ -160,7 +162,7 @@ def lazy_is_due(c: "Candidate", prev_count: int | None, last_gen_at: datetime | 
     new_msgs = c.fan_msg_n - (int(prev_count) if prev_count is not None else 0)
     if new_msgs < MIN_NEW_MSGS:
         return False
-    if c.spend_cents <= 0 and c.recent_spend_cents <= 0:
+    if max(c.spend_cents, c.lifetime_cents) <= 0 and c.recent_spend_cents <= 0:
         if prev_count is not None or c.first_in_at is None or c.last_in_at is None:
             return False
         return (c.last_in_at.date() - c.first_in_at.date()).days + 1 >= LAZY_FREE_MIN_DAYS
@@ -207,8 +209,8 @@ def known_block(c: "Candidate") -> str:
 
 
 class Candidate:
-    __slots__ = ("fan_id", "fan_msg_n", "total_msg_n", "spend_cents",
-                 "recent_spend_cents", "subscribed_at", "first_in_at", "last_in_at", "recent_in_at",
+    __slots__ = ("fan_id", "fan_msg_n", "total_msg_n", "spend_cents", "lifetime_cents",
+                 "recent_spend_cents", "subscribed_at", "currency", "first_in_at", "last_in_at", "recent_in_at",
                  "source", "is_muted", "of_name", "of_username", "known", "messages")
 
     def __init__(self, fan_id: int):
@@ -216,8 +218,10 @@ class Candidate:
         self.fan_msg_n = 0
         self.total_msg_n = 0
         self.spend_cents = 0
+        self.lifetime_cents = 0
         self.recent_spend_cents = 0
         self.subscribed_at = None
+        self.currency: str | None = "USD"
         self.first_in_at: datetime | None = None
         self.last_in_at: datetime | None = None
         self.recent_in_at: deque[datetime] = deque(maxlen=LAZY_NAMED_MIN_NEW_MSGS)
@@ -276,10 +280,11 @@ def build_user_prompt(c: Candidate) -> str:
     name_line = f"Fan OF display name: {disp or '(unknown)'}"
     if uname and uname.lower() != disp.lower():
         name_line += f"  (username/handle: {uname} — a handle, NOT a real name)"
+    spend = f"${c.spend_cents / 100:.2f}" if c.currency == "USD" else "unknown"
     return (
         f"{name_line}\n"
         f"Fan message count: {c.fan_msg_n}\n"
-        f"Lifetime spend: ${c.spend_cents / 100:.2f}\n\n"
+        f"Lifetime spend: {spend}\n\n"
         f"{known_block(c)}"
         f"Chat history (oldest→newest):\n{history}\n"
     )

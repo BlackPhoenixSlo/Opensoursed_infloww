@@ -12,6 +12,7 @@ from sqlalchemy import func, select
 
 import automation_executor as ax
 import link_share_api
+import tx_rollup
 from attribution_backfill import TRACKED_STATUSES
 from auth import assert_account_owned
 from db.engine import get_session
@@ -216,12 +217,13 @@ def _claimers_cached(client, account_id: str, c: dict) -> list[dict]:
 
 class _Computed:
 
-    def __init__(self, campaigns, fans_by, unknown, spend, ledger_since):
+    def __init__(self, campaigns, fans_by, unknown, spend, ledger_since, currency):
         self.campaigns: list[dict] = campaigns
         self.fans_by: dict[int, list[dict]] = fans_by
         self.unknown: set[int] = unknown
         self.spend: dict[tuple[int, int], dict] = spend
         self.ledger_since: datetime | None = ledger_since
+        self.currency: str | None = currency
         self.claimed_by: dict[int, list[int]] = {}
         for cid, fans in fans_by.items():
             for f in fans:
@@ -264,10 +266,11 @@ async def _spend(account_id: str, campaigns: list[dict], fans_by: dict[int, list
 
     out: dict[tuple[int, int], dict] = {}
     async with get_session() as s:
+        currency = (await tx_rollup.ledger(s, [account_id])).of(account_id)
         since = (await s.execute(select(func.min(Transaction.occurred_at))
                                  .where(Transaction.account_id == account_id))).scalar()
         if not claims:
-            return out, since
+            return out, since, currency
         floor = min(st for lst in claims.values() for st, _c, _e in lst)
         rows = (await s.execute(
             select(Transaction.fan_id, Transaction.kind, Transaction.occurred_at,
@@ -293,7 +296,7 @@ async def _spend(account_id: str, campaigns: list[dict], fans_by: dict[int, list
         else:
             row[f"{b}_net_cents"] += int(net)
             row["total_net_cents"] += int(net)
-    return out, since
+    return out, since, currency
 
 
 def _is_spender(row: dict | None) -> bool:
@@ -312,8 +315,8 @@ async def _compute(account_id: str) -> _Computed | None:
             return None
         fans_by, unknown = await asyncio.to_thread(_gather, client, account_id, campaigns)
         await _sync_lists(account_id, client, campaigns)
-        spend, since = await _spend(account_id, campaigns, fans_by)
-        got = _Computed(campaigns, fans_by, unknown, spend, since)
+        spend, since, currency = await _spend(account_id, campaigns, fans_by)
+        got = _Computed(campaigns, fans_by, unknown, spend, since, currency)
         _COMPUTED[account_id] = (time.monotonic(), got)
         return got
 
@@ -392,7 +395,7 @@ async def of_tracking_links_earnings(account_id: str = Query(...)) -> dict[str, 
     links = link_figures(got)
     await link_share_api.refresh_shares(account_id, "campaign", {
         r["id"]: {**_serialize(c, None), **r} for c, r in zip(_dated(got), links)})
-    return {"available": True, "links": links}
+    return {"available": True, "links": links, "currency": got.currency}
 
 
 def _dated(got: _Computed) -> list[dict]:
@@ -409,10 +412,11 @@ def link_figures(got: _Computed) -> list[dict[str, Any]]:
             continue
         fans = got.fans_by.get(cid, [])
         rows = [got.spend.get((cid, f["fan_id"])) for f in fans]
+        priced = got.currency == tx_rollup.USD
         links.append({
             "id": cid,
-            "earnings_cents": sum(r["total_cents"] for r in rows if r),
-            "earnings_net_cents": sum(r["total_net_cents"] for r in rows if r),
+            "earnings_cents": sum(r["total_cents"] for r in rows if r) if priced else None,
+            "earnings_net_cents": sum(r["total_net_cents"] for r in rows if r) if priced else None,
             "fans_who_spent": sum(1 for r in rows if _is_spender(r)),
             "fans_counted": len(fans),
             "net_missing_count": sum(r["net_missing_count"] for r in rows if r),
@@ -450,7 +454,7 @@ async def of_tracking_link_fans(campaign_id: int, account_id: str = Query(...)) 
     fans.sort(key=lambda r: (-r["total_cents"], r["fan_id"]))
     created = _parse_of_time(link.get("createdAt"))
     since = max(created, got.ledger_since) if created and got.ledger_since else created
-    return {"fans": fans, "counted_from": since.isoformat() + "Z" if since else None}
+    return {"fans": fans, "counted_from": since.isoformat() + "Z" if since else None, "currency": got.currency}
 
 
 class _MetaFields(BaseModel):

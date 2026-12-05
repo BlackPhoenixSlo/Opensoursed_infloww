@@ -1,3 +1,5 @@
+import { vaultDupeHint } from "@/components/settings/AutoStoriesTab";
+import { copyPlatformName, type Platform } from "@/lib/platform";
 import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from "vitest";
 import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 
@@ -255,5 +257,14 @@ describe("Auto Story on the help bot's agent bridge (D13)", () => {
     await act(async () => { res = await editor.save(); });
     expect(res).toMatchObject({ ok: false, reason: expect.stringContaining("already set up") });
     expect(post).not.toHaveBeenCalled();
+  });
+});
+
+describe("Auto story copy names the Creator's platform", () => {
+  it.each<[string, (p: string) => string, Platform, string]>([
+    ["vault dupe hint", vaultDupeHint, "onlyfans", "Every story re-uploads its photo (OnlyFans requires it), leaving a duplicate in your vault. This hides that duplicate automatically once it finishes processing — your live story is unaffected."],
+    ["vault dupe hint", vaultDupeHint, "privacy", "Every story re-uploads its photo (privacy.com.br requires it), leaving a duplicate in your vault. This hides that duplicate automatically once it finishes processing — your live story is unaffected."],
+  ])("%s on %s", (_name, text, p, want) => {
+    expect(text(copyPlatformName(p))).toBe(want);
   });
 });

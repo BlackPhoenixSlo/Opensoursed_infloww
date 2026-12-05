@@ -1,3 +1,5 @@
+import { packCopy } from "@/components/vault/VaultPackPickerModal";
+import { copyPlatformName, type Platform } from "@/lib/platform";
 import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from "vitest";
 import { cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 
@@ -273,5 +275,20 @@ describe("VaultPackPickerModal preselect", () => {
   it("no preselect in the queue: no File button", () => {
     mount();
     expect(screen.queryByRole("button", { name: /preselected/ })).toBeNull();
+  });
+});
+
+describe("Pack picker copy names the Creator's platform", () => {
+  it.each<[string, (p: string) => string, Platform, string]>([
+    ["publish title", (p) => packCopy(p).create(2), "onlyfans", "Create 2 real folder(s) in the OnlyFans vault"],
+    ["publish title", (p) => packCopy(p).create(2), "privacy", "Create 2 real folder(s) in the privacy.com.br vault"],
+    ["footer", (p) => packCopy(p).nothingUntil, "onlyfans", "Nothing is written until Save, and nothing reaches OnlyFans until Publish."],
+    ["footer", (p) => packCopy(p).nothingUntil, "privacy", "Nothing is written until Save, and nothing reaches privacy.com.br until Publish."],
+    ["confirm", (p) => packCopy(p).ask(2), "onlyfans", "Create 2 REAL folder(s) in the OnlyFans vault?"],
+    ["confirm", (p) => packCopy(p).ask(2), "privacy", "Create 2 REAL folder(s) in the privacy.com.br vault?"],
+    ["row title", (p) => packCopy(p).one, "onlyfans", "Create this as a REAL folder in the OnlyFans vault"],
+    ["row title", (p) => packCopy(p).one, "privacy", "Create this as a REAL folder in the privacy.com.br vault"],
+  ])("%s on %s", (_name, text, p, want) => {
+    expect(text(copyPlatformName(p))).toBe(want);
   });
 });

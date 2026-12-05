@@ -7,7 +7,7 @@ from contextlib import asynccontextmanager
 from datetime import datetime
 from typing import Any
 
-from fastapi import APIRouter, Body, HTTPException, Query
+from fastapi import APIRouter, Body, Query
 from pydantic import BaseModel, Field, field_validator
 from sqlalchemy import func, select, update
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
@@ -22,6 +22,7 @@ from automations.names import fan_address, resolve_fan_name
 from auth import assert_account_owned
 from geo_timezones import resolve_timezone_for_place
 import relay_hooks
+import tx_rollup
 from of_coerce import json_list
 
 # Gross-paid, not settled-only: OF holds new PPV pending ~7 days, so settled-only hides a fresh purchase
@@ -321,9 +322,9 @@ async def fans_spend_batch(
 ) -> dict[str, Any]:
     """Bulk spend lookup for ChatList row chips.
 
-    Returns lifetime_spend_cents + last_purchase_at per fan, keyed by
-    fan_id (string). Missing fans are omitted (frontend treats absence
-    as $0 / no purchase). Caps at 200 ids per call so the index scan
+    Returns spend (lifetime_spend_cents, or a non-USD Creator's ledger sum in `currency`) + last_purchase_at
+    per fan, keyed by fan_id (string). Missing fans are omitted (the chips treat absence as $0 / no purchase).
+    Caps at 200 ids per call so the index scan
     on (account_id, fan_id) stays cheap."""
     assert_account_owned(account_id)
     parsed: list[int] = []
@@ -335,12 +336,13 @@ async def fans_spend_batch(
             parsed.append(int(chunk))
         except ValueError:
             continue
-    if not parsed:
-        return {"spend": {}}
     parsed = parsed[:200]
 
     out: dict[str, dict[str, Any]] = {}
     async with get_session() as s:
+        currency = (await tx_rollup.ledger(s, [account_id])).of(account_id)
+        if not parsed:
+            return {"spend": {}, "currency": currency}
         rows = (await s.execute(
             select(
                 Fan.fan_id,
@@ -358,8 +360,9 @@ async def fans_spend_batch(
                 "expired_at": sub_expires.isoformat() if sub_expires else None,
             }
 
-        tx_rows = (await s.execute(
-            select(Transaction.fan_id, func.max(Transaction.occurred_at))
+        ledger_spend = currency not in (None, tx_rollup.USD)
+        for fid, ts, cents in (await s.execute(
+            select(Transaction.fan_id, func.max(Transaction.occurred_at), func.sum(Transaction.amount_cents))
             .where(
                 Transaction.account_id == account_id,
                 Transaction.fan_id.in_(parsed),
@@ -367,8 +370,7 @@ async def fans_spend_batch(
                 Transaction.status.notin_(_NON_REVENUE_STATUSES),
             )
             .group_by(Transaction.fan_id)
-        )).all()
-        for fid, ts in tx_rows:
+        )).all():
             if fid is None:
                 continue
             entry = out.setdefault(str(fid), {
@@ -378,8 +380,10 @@ async def fans_spend_batch(
                 "expired_at": None,
             })
             entry["last_purchase_at"] = ts.isoformat() if ts else None
+            if ledger_spend:
+                entry["spend_cents"] = int(cents or 0)
 
-    return {"spend": out}
+    return {"spend": out, "currency": currency}
 
 
 
@@ -502,47 +506,67 @@ async def fan_ppv_history(
         }
         for r in reversed(rows)
     ]
+    revenue = (
+        Transaction.account_id == account_id,
+        Transaction.fan_id == fan_id,
+        Transaction.amount_cents > 0,
+        Transaction.status.notin_(_NON_REVENUE_STATUSES),
+    )
     async with get_session() as s2:
         breakdown_rows = (await s2.execute(
-            select(Transaction.kind, func.sum(Transaction.amount_cents))
-            .where(
-                Transaction.account_id == account_id,
-                Transaction.fan_id == fan_id,
-                Transaction.amount_cents > 0,
-                Transaction.status.notin_(_NON_REVENUE_STATUSES),
-            )
+            select(Transaction.kind, func.sum(Transaction.amount_cents), func.count(),
+                   func.max(Transaction.amount_cents))
+            .where(*revenue)
             .group_by(Transaction.kind)
         )).all()
-    tips_cents = 0
-    messages_cents = 0
-    posts_cents = 0
-    for kind, total in breakdown_rows:
+        last_row = (await s2.execute(
+            select(Transaction.kind, Transaction.amount_cents, Transaction.occurred_at)
+            .where(*revenue)
+            .order_by(Transaction.occurred_at.desc(), Transaction.id.desc())
+            .limit(1)
+        )).first()
+        highest_row = (await s2.execute(
+            select(Transaction.kind, Transaction.amount_cents, Transaction.occurred_at)
+            .where(*revenue)
+            .order_by(Transaction.amount_cents.desc(), Transaction.occurred_at.desc())
+            .limit(1)
+        )).first()
+    tips_cents = tips_count = messages_cents = ppv_count = ppv_max = posts_cents = 0
+    total_cents = 0
+    for kind, total, n, top in breakdown_rows:
         cents = int(total or 0)
+        total_cents += cents
         if kind in ("tip", "tip_post", "tip_stream"):
             tips_cents += cents
+            tips_count += int(n)
         elif kind == "ppv_message":
-            messages_cents += cents
+            messages_cents = cents
+            ppv_count = int(n)
+            ppv_max = int(top or 0)
         elif kind == "ppv_post":
             posts_cents += cents
 
-    if items:
-        prices = [it["price_cents"] for it in items]
-        summary = {
-            "count": len(prices),
-            "max_cents": max(prices),
-            "avg_cents": sum(prices) // len(prices),
-            "tips_cents": tips_cents,
-            "messages_cents": messages_cents,
-            "posts_cents": posts_cents,
-        }
-    else:
-        summary = {
-            "count": 0, "max_cents": 0, "avg_cents": 0,
-            "tips_cents": tips_cents,
-            "messages_cents": messages_cents,
-            "posts_cents": posts_cents,
-        }
-    return {"items": items, "summary": summary}
+    def _spend(r: Any) -> dict[str, Any] | None:
+        if r is None:
+            return None
+        return {"kind": r.kind, "cents": int(r.amount_cents),
+                "at": r.occurred_at.isoformat() if r.occurred_at else None}
+
+    summary = {
+        "count": ppv_count,
+        "max_cents": ppv_max,
+        "avg_cents": messages_cents // ppv_count if ppv_count else 0,
+        "tips_cents": tips_cents,
+        "tips_count": tips_count,
+        "messages_cents": messages_cents,
+        "posts_cents": posts_cents,
+        "total_cents": total_cents,
+        "last": _spend(last_row),
+        "highest": _spend(highest_row),
+    }
+    async with get_session() as s3:
+        currency = (await tx_rollup.ledger(s3, [account_id])).of(account_id)
+    return {"items": items, "summary": summary, "currency": currency}
 
 
 @router.patch("/admin/fans/{account_id}/{fan_id}")

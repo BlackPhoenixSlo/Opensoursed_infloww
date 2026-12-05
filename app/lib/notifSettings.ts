@@ -67,7 +67,7 @@ export const DEFAULT_NOTIF_SETTINGS: NotifSettings = {
     favorited: false,
   },
   osPing: true,
-  platforms: { onlyfans: true, fansly: true },
+  platforms: { onlyfans: true, fansly: true, privacy: true },
   sounds: {
     sale: { on: true, sound: "s1" },
     reminder: { on: true, sound: "s1" },
@@ -121,15 +121,22 @@ export function writeNotifSettings(s: NotifSettings): void {
 }
 
 
-const FILTER_KEY = "chatterly:notif-filter:v1";
+export const ALL_FILTER = "all";
+export type FilterId = NotifTypeKey | typeof ALL_FILTER;
 
-export function readNotifFilterId(): string | null {
+const FILTER_KEYS = {
+  topbar: "chatterly:notif-filter:v1",
+  pro: "chatterly:notif-filter-pro:v1",
+};
+type FilterVariant = keyof typeof FILTER_KEYS;
+
+export function readNotifFilterId(variant: FilterVariant): string | null {
   if (typeof window === "undefined") return null;
-  try { return window.localStorage.getItem(FILTER_KEY); } catch { return null; }
+  try { return window.localStorage.getItem(FILTER_KEYS[variant]); } catch { return null; }
 }
 
-export function writeNotifFilterId(id: string): void {
-  try { window.localStorage.setItem(FILTER_KEY, id); } catch { }
+export function writeNotifFilterId(id: FilterId, variant: FilterVariant): void {
+  try { window.localStorage.setItem(FILTER_KEYS[variant], id); } catch { }
 }
 
 export function mapOfTypeToKey(rawType: string | undefined | null): NotifTypeKey | null {
@@ -164,7 +171,7 @@ export interface CachedNotification {
 }
 
 // OF's /users/notifications omits likes (measured: [] with favorited=51); SSE toasts carry them, so recent ones are kept here.
-const HISTORY_KEY = "chatterly:notif-history:v1";
+export const HISTORY_KEY = "chatterly:notif-history:v1";
 const HISTORY_MAX_PER_ACCOUNT = 100;
 const HISTORY_TTL_MS = 7 * 24 * 60 * 60 * 1000;
 
@@ -193,6 +200,10 @@ export function readNotifHistory(): HistoryMap {
 
 function writeNotifHistory(h: HistoryMap): void {
   persistJSON(HISTORY_KEY, h);
+  notifyNotifHistoryChanged();
+}
+
+function notifyNotifHistoryChanged(): void {
   try {
     queueMicrotask(() => {
       try { window.dispatchEvent(new CustomEvent("chatterly:notif-history")); } catch { }
@@ -255,25 +266,23 @@ export function markNotifHistoryResponded(accountId: string, fanId: FanId, by: s
   persistJSON(RESPONDED_KEY, { ...responded, [accountId]: fans });
   const h = readNotifHistory();
   const list = h[accountId];
+  let dirty = false;
   if (list) {
-    h[accountId] = list.map((n) =>
-      n.respondedBy !== undefined || String(n.user.id) !== String(fanId) || (Date.parse(n.createdAt) || 0) > at
-        ? n : { ...n, respondedBy: by });
+    h[accountId] = list.map((n) => {
+      if (n.respondedBy !== undefined || String(n.user.id) !== String(fanId) || (Date.parse(n.createdAt) || 0) > at) return n;
+      dirty = true;
+      return { ...n, respondedBy: by };
+    });
   }
-  writeNotifHistory(h);
+  if (dirty) writeNotifHistory(h);
+  else notifyNotifHistoryChanged();
 }
 
 
 export const NOTIF_ARRIVED_EVENT = "chatterly:notif-arrived";
 export const NOTIF_CLEARED_EVENT = "chatterly:notif-cleared";
 
-let lastArrivalAt = Date.now();
-export function lastNotifArrival(): number {
-  return lastArrivalAt;
-}
-
 export function dispatchNotifArrived(typeKey: NotifTypeKey | null = null): void {
-  lastArrivalAt = Date.now();
   if (typeof window === "undefined") return;
   try { window.dispatchEvent(new CustomEvent<NotifTypeKey | null>(NOTIF_ARRIVED_EVENT, { detail: typeKey })); } catch { }
 }

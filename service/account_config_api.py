@@ -32,7 +32,7 @@ router = APIRouter()
 
 from account_config_rules import TIME_SLOTS, clean_text  # noqa: E402
 import account_config_rules as rules  # noqa: E402
-from automations._language import KNOWN_LANGS, LANG_DISPLAY, norm_lang  # noqa: E402
+from automations._language import KNOWN_LANGS, LANG_DISPLAY, norm_lang, platform_lang  # noqa: E402
 from automations._voice import (  # noqa: E402
     VOICE_HER, VOICE_HIM, blocks, fact_labels, fact_placeholders, norm_voice)
 LANGUAGES: tuple[dict, ...] = tuple(
@@ -78,13 +78,13 @@ def _effective_effort(row: AccountAiConfig | None) -> str:
     return mdl.reasoning_effort if mdl else ""
 
 
-def _serialize(row: AccountAiConfig | None) -> dict[str, Any]:
+def _serialize(row: AccountAiConfig | None, account_id: str) -> dict[str, Any]:
     return {
         "persona": row.persona if row else None,
         "location": row.location if row else None,
         "persona_facts": (_parse_obj(row.persona_facts_json) if row else {}),
         "model_notes": getattr(row, "model_notes", None) if row else None,
-        "language": (norm_lang(row.language) or "en") if row else "en",
+        "language": (norm_lang(row.language) if row else "") or platform_lang(account_id),
         "voice": (norm_voice(row.voice) if row else VOICE_HER),
         "default_fan_name": getattr(row, "default_fan_name", None) if row else None,
         "timezone": row.timezone if row else None,
@@ -161,7 +161,7 @@ async def get_account_config(account_id: str = Query(...)) -> dict[str, Any]:
     assert_account_owned(account_id)
     async with get_session() as s:
         row = await s.get(AccountAiConfig, account_id)
-    cfg = _serialize(row)
+    cfg = _serialize(row, account_id)
     audience = await _audience_status(account_id, cfg)
     cfg["audience_of_list_id"] = audience.get("of_list_id")
     brains = {v: brain_defaults(v) for v in (VOICE_HER, VOICE_HIM)}
@@ -328,7 +328,7 @@ async def put_account_config(body: _ConfigBody = Body(...)) -> dict[str, Any]:
              body.account_id, vals["model"],
              len(json.loads(vals["time_activities_json"] or "{}")),
              len(json.loads(vals["time_images_json"] or "{}")))
-    out_cfg = _serialize(row)
+    out_cfg = _serialize(row, body.account_id)
     audience = await _audience_status(body.account_id, out_cfg)
     out_cfg["audience_of_list_id"] = audience.get("of_list_id")
     return {"account_id": body.account_id, "config": out_cfg,

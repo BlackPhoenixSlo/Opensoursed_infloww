@@ -7,6 +7,7 @@ from typing import NamedTuple
 from sqlalchemy import select
 
 import ownership
+import tx_rollup
 from automations import send_marker_decide
 from automations.full_ai_settle import attempted
 from automations.full_ai_test import _media, _offers, open_offer_of, owned_of, sent_media_of
@@ -24,6 +25,7 @@ class Sold(NamedTuple):
     vault_media: set[int]
     paid_msgs: list
     txs: list
+    currency: str | None = tx_rollup.USD
 
 
 def owned_live(rows, cross: set[int]) -> set[int]:
@@ -40,11 +42,12 @@ def sent_live(rows, vault_media: set[int]) -> set[int]:
 
 
 # Ledger `ppv_message` rows are skipped (TX_KINDS): the paid message already counts it and is fresher by seconds.
-def purchases_live(paid_msgs, txs) -> list[SimpleNamespace]:
+def purchases_live(paid_msgs, txs, currency: str | None = tx_rollup.USD) -> list[SimpleNamespace]:
     out = [SimpleNamespace(kind="ppv_message", amount_cents=int(m.price_cents),
-                           occurred_at=m.purchased_at or m.created_at)
+                           occurred_at=m.purchased_at or m.created_at, currency=currency)
            for m in paid_msgs if m.is_paid and (m.price_cents or 0) > 0]
-    out += [SimpleNamespace(kind=t.kind, amount_cents=int(t.amount_cents), occurred_at=t.occurred_at)
+    out += [SimpleNamespace(kind=t.kind, amount_cents=int(t.amount_cents), occurred_at=t.occurred_at,
+                            currency=currency)
             for t in txs if t.kind in TX_KINDS and t.status in TX_STATUSES]
     return sorted(out, key=lambda p: p.occurred_at)
 
@@ -95,4 +98,5 @@ async def load_sold(account_id: str, fan_id: int) -> Sold:
             Transaction.status).where(
             Transaction.account_id == a, Transaction.fan_id == f,
             Transaction.kind.in_(TX_KINDS), Transaction.status.in_(TX_STATUSES)))).all()
-    return Sold(set(cross), {int(x) for x in vault}, list(paid), list(txs))
+        currency = (await tx_rollup.ledger(s, [a])).of(a)
+    return Sold(set(cross), {int(x) for x in vault}, list(paid), list(txs), currency)

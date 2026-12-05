@@ -11,7 +11,7 @@ import { useBatchAttribute } from "@/hooks/useStats";
 import { cellMode } from "@/lib/cellFlag";
 import type { CellOutcome } from "@/lib/clockReassign";
 import { canReassignSales, INITIAL_RECORD, recordReducer } from "./shiftRecordRow";
-import { fmtCents } from "@/lib/format";
+import { fmtCents, otherSubtotals } from "@/lib/format";
 import { deleteClockEvent, fmtHours, RECORDED_EARNINGS_TIP, type ShiftRecord } from "@/lib/shifts";
 import { cn } from "@/lib/utils";
 import { ifConfirm } from "@/components/ui/ifConfirm";
@@ -32,7 +32,7 @@ export const recordHeads = (tz: string) => [
 export const recordCells = (r: ShiftRecord, tz: string, names: RecordNames, money: (cents: number) => string = fmtCents) => [
   names.employee(r.employee_id), names.creator(r.account_id), clockStamp(r.in_utc, tz),
   r.out_utc ? clockStamp(r.out_utc, tz) : "Clocked in", r.minutes == null ? "-" : fmtHours(r.minutes), r.sales,
-  money(r.sales_cents),
+  [money(r.sales_cents), otherSubtotals(r.subtotals)].filter(Boolean).join(" · "),
 ];
 
 export default function ShiftRecords({ records, tz, names, employees }: {

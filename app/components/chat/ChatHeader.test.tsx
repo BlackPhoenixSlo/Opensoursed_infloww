@@ -1,9 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it, vi, type MockInstance } from "vitest";
-const platform = vi.hoisted(() => ({ current: "onlyfans" as "onlyfans" | "fansly" }));
+const platform = vi.hoisted(() => ({ current: "onlyfans" as "onlyfans" | "fansly" | "privacy" }));
 vi.mock("@/hooks/useCan", async () => {
   const { can } = await import("@/lib/platform");
   const useCan = (_: unknown, cap: Parameters<typeof can>[1]) => can(platform.current, cap);
-  return { useCan, useCanOrFallback: useCan };
+  return { useCan, useCanOrFallback: useCan, useAccountPlatform: () => platform.current };
 });
 import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
@@ -89,7 +89,7 @@ function renderHeader(over: Partial<Props> = {}, client?: QueryClient) {
 
 const serve = (routes: Record<string, unknown> = {}) =>
   relayGet.mockImplementation(async (path: string) => {
-    if (path === "/admin/accounts") return { accounts: [] };
+    if (path === "/admin/accounts") return { accounts: [{ id: ACCOUNT_ID, platform: "onlyfans" }] };
     return path in routes ? routes[path] : {};
   });
 
@@ -128,9 +128,9 @@ afterEach(() => {
   for (const fn of windowListeners.splice(0)) window.removeEventListener("keydown", fn);
 });
 
-describe("ChatHeader on a Fansly Creator", () => {
-  it("renders no Gallery, Find, Restrict, Block, Mark as unread, Special offers or Add to lists", async () => {
-    platform.current = "fansly";
+describe("ChatHeader on a Creator whose Platform lacks the Capabilities", () => {
+  it.each(["fansly", "privacy"] as const)("%s renders no Gallery, Find, Restrict, Block, Mark as unread, Special offers or Add to lists", async (p) => {
+    platform.current = p;
     const user = userEvent.setup();
     renderHeader();
     expect(screen.queryByRole("button", { name: /Gallery/ })).toBeNull();
@@ -305,7 +305,7 @@ describe("ChatHeader", () => {
       let answer: (v: { list: [] }) => void = () => {};
       const queue = new Promise<{ list: [] }>((resolve) => { answer = resolve; });
       relayGet.mockImplementation(async (path: string) => {
-        if (path === "/admin/accounts") return { accounts: [] };
+        if (path === "/admin/accounts") return { accounts: [{ id: ACCOUNT_ID, platform: "onlyfans" }] };
         if (path.startsWith("/api/of/v2/schedules?")) return queue;
         return {};
       });
@@ -329,7 +329,7 @@ describe("ChatHeader", () => {
 
       cleanup();
       relayGet.mockImplementation(async (path: string) => {
-        if (path === "/admin/accounts") return { accounts: [] };
+        if (path === "/admin/accounts") return { accounts: [{ id: ACCOUNT_ID, platform: "onlyfans" }] };
         if (path.startsWith("/api/of/v2/schedules?")) throw new Error("upstream 502: fixture queue down");
         return {};
       });
@@ -520,7 +520,7 @@ describe("ChatHeader", () => {
         hasMore: false,
       };
       relayGet.mockImplementation(async (path: string) => {
-        if (path === "/admin/accounts") return { accounts: [] };
+        if (path === "/admin/accounts") return { accounts: [{ id: ACCOUNT_ID, platform: "onlyfans" }] };
         if (path.startsWith(`/api/of/v2/chats/${FAN_ID}/media?`)) return page;
         return {};
       });
@@ -585,7 +585,7 @@ describe("ChatHeader", () => {
 
     it('Chat gallery: "Load more" requests the next page by last_id and appends its tiles (ticket 89)', async () => {
       relayGet.mockImplementation(async (path: string) => {
-        if (path === "/admin/accounts") return { accounts: [] };
+        if (path === "/admin/accounts") return { accounts: [{ id: ACCOUNT_ID, platform: "onlyfans" }] };
         if (!path.startsWith(`/api/of/v2/chats/${FAN_ID}/media?`)) return {};
         return new URLSearchParams(path.split("?")[1]).get("last_id") === "21"
           ? { list: [galleryItem(20, 120)], hasMore: false }
@@ -606,7 +606,7 @@ describe("ChatHeader", () => {
 
     it('Chat gallery: a failed "Load more" keeps the loaded tiles and shows the relay\'s error under them (ticket 89)', async () => {
       relayGet.mockImplementation(async (path: string) => {
-        if (path === "/admin/accounts") return { accounts: [] };
+        if (path === "/admin/accounts") return { accounts: [{ id: ACCOUNT_ID, platform: "onlyfans" }] };
         if (!path.startsWith(`/api/of/v2/chats/${FAN_ID}/media?`)) return {};
         if (new URLSearchParams(path.split("?")[1]).has("last_id")) throw new Error("upstream 502: fixture page two down");
         return { list: [galleryItem(42, 142), galleryItem(41, 141)], hasMore: true, nextLastId: "41" };
@@ -625,7 +625,7 @@ describe("ChatHeader", () => {
 
     it('Chat gallery: an empty media list reads "No media in this chat" (ticket 89)', async () => {
       relayGet.mockImplementation(async (path: string) => {
-        if (path === "/admin/accounts") return { accounts: [] };
+        if (path === "/admin/accounts") return { accounts: [{ id: ACCOUNT_ID, platform: "onlyfans" }] };
         if (path.startsWith(`/api/of/v2/chats/${FAN_ID}/media?`)) return { list: [], hasMore: false };
         return {};
       });
@@ -639,7 +639,7 @@ describe("ChatHeader", () => {
     it('Chat gallery: a failed request shows the relay\'s error and "↻ Refresh", which requests the first page again (ticket 89)', async () => {
       let fail = true;
       relayGet.mockImplementation(async (path: string) => {
-        if (path === "/admin/accounts") return { accounts: [] };
+        if (path === "/admin/accounts") return { accounts: [{ id: ACCOUNT_ID, platform: "onlyfans" }] };
         if (!path.startsWith(`/api/of/v2/chats/${FAN_ID}/media?`)) return {};
         if (fail) throw new Error("upstream 502: fixture gateway down");
         return { list: [galleryItem(30, 130)], hasMore: false };
@@ -801,7 +801,7 @@ describe("ChatHeader", () => {
       const user = userEvent.setup();
       let isBlocked = false;
       relayGet.mockImplementation(async (path: string) =>
-        path === `/api/of/v2/users/${FAN_ID}` ? { id: FAN_ID, isBlocked } : path === "/admin/accounts" ? { accounts: [] } : {});
+        path === `/api/of/v2/users/${FAN_ID}` ? { id: FAN_ID, isBlocked } : path === "/admin/accounts" ? { accounts: [{ id: ACCOUNT_ID, platform: "onlyfans" }] } : {});
       relayPost.mockImplementation(async (path: string) => { if (path === BLOCK) isBlocked = true; return {}; });
       renderHeader();
       const menu = await openKebab(user);
@@ -837,7 +837,7 @@ describe("ChatHeader", () => {
       const user = userEvent.setup();
       let isBlocked = true;
       relayGet.mockImplementation(async (path: string) =>
-        path === `/api/of/v2/users/${FAN_ID}` ? { id: FAN_ID, isBlocked } : path === "/admin/accounts" ? { accounts: [] } : {});
+        path === `/api/of/v2/users/${FAN_ID}` ? { id: FAN_ID, isBlocked } : path === "/admin/accounts" ? { accounts: [{ id: ACCOUNT_ID, platform: "onlyfans" }] } : {});
       relayDelete.mockImplementation(async (path: string) => { if (path === BLOCK) isBlocked = false; return {}; });
       confirm.mockReturnValue(true);
       renderHeader();
