@@ -110,7 +110,7 @@ Control finds the Clock event's time on each Creator; each Creator's Cell moves 
 
 Say "yes, Release 1 features signed" in the build chat.
 We record your name, the date and the table's fingerprint
-(short form: `7eba1c71199a6874`).
+(short form: `778df38ed3696d8f`).
 Any change to the table needs a new yes.
 
 ## What is in each part
@@ -1214,7 +1214,7 @@ Generated from `service/cell_features.json` by
 
 </details>
 
-<details><summary>Relay health and housekeeping (works; 30 routes, 7 jobs)</summary>
+<details><summary>Relay health and housekeeping (works; 33 routes, 7 jobs)</summary>
 
 - `DELETE /admin/errors`
 - `GET /`
@@ -1232,6 +1232,7 @@ Generated from `service/cell_features.json` by
 - `GET /admin/streams`
 - `GET /admin/system/switches`
 - `GET /api/cell/hold`
+- `GET /database`
 - `GET /health`
 - `GET /img/by-hash/{h}`
 - `GET /img/scrub`
@@ -1241,6 +1242,8 @@ Generated from `service/cell_features.json` by
 - `GET /livez`
 - `POST /admin/errors`
 - `POST /admin/perflog/ingest`
+- `POST /database/login`
+- `POST /database/logout`
 - `POST /img/scrub/cancel`
 - `POST /lanes-panel/config`
 - `POST /lanes-panel/restart`

@@ -107,6 +107,8 @@ services:
       SUPPORT_INSTANCE: "${SUPPORT_INSTANCE:-}"
       SUPPORT_HUB_PASSWORD: "${SUPPORT_HUB_PASSWORD:-}"
       SUPPORT_HUB_DEEPSEEK_KEY: "${SUPPORT_HUB_DEEPSEEK_KEY:-}"
+      # DB_OVERVIEW_PASSWORD set = this relay serves the read-only DB overview at /database; blank = 404.
+      DB_OVERVIEW_PASSWORD: "${DB_OVERVIEW_PASSWORD:-}"
       # The SQLite DB, in the bind-mounted directory below. Literal values, not
       # ${...}: a compose .env cannot move the DB, and service/.env loses to
       # them (db/engine.py loads it with override=False). DATABASE_URL is what

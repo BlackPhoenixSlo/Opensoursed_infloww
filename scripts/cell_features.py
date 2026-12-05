@@ -203,7 +203,7 @@ RULES: list[tuple[str, str | None, str, list[str], list[str], list[str]]] = [
      ["/events"], ["badge-reads", "chat-sweep-cadence", "shared-refresher", "persist-worker"], []),
     ("Relay health and housekeeping", None,
      "Per-Relay tools. Perf beacons are stored on the Control Cell in cell mode.",
-     ["/lanes-panel", "/admin/perflog", "/admin/errors", "/admin/coalesce",
+     ["/lanes-panel", "/database", "/admin/perflog", "/admin/errors", "/admin/coalesce",
       "/admin/events", "/admin/_debug", "/admin/priority-lanes", "/admin/storyboard", "/admin/img-cache",
       "/admin/streams", "/admin/system", "/admin/secrets", "/admin/automation-kinds", "/img", "GET /api/cell/hold",
       *ROOT_PATHS],

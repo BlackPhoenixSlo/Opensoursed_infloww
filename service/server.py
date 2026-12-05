@@ -153,6 +153,7 @@ from of_live_window import router as _of_live_window_router  # noqa: E402
 from assistant_api import router as _assistant_router  # noqa: E402
 import support_api as _support_api  # noqa: E402
 import support_hub as _support_hub  # noqa: E402
+import db_overview as _db_overview  # noqa: E402
 from assistant_draft import router as _assistant_draft_router  # noqa: E402
 from report_recipe_api import router as _report_recipe_router  # noqa: E402
 import report_recipe as _report_recipe  # noqa: E402
@@ -416,6 +417,7 @@ app.include_router(_of_live_window_router)
 app.include_router(_assistant_router)
 app.include_router(_support_api.router)
 app.include_router(_support_hub.router)
+app.include_router(_db_overview.router)
 app.include_router(_assistant_draft_router)
 app.include_router(_report_recipe_router)
 app.include_router(_copilot_router)
@@ -678,8 +680,8 @@ async def _share_token_gate(request: Request, call_next):
         return await call_next(request)
     if request.url.path == "/health" or request.url.path == "/livez":
         return await call_next(request)
-    # The hub checks its own owner cookie / instance token on every route.
-    if _support_hub.owns(request.url.path):
+    # The hub and /database check their own cookie / token on every route.
+    if _support_hub.owns(request.url.path) or _db_overview.owns(request.url.path):
         return await call_next(request)
     if request.url.path.startswith(_PUBLIC_PREFIXES):
         return await call_next(request)

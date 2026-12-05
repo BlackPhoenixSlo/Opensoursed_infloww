@@ -366,6 +366,7 @@ UNMAPPED: dict[str, str] = {
     "/admin/assistant": "the shell's assistant widget",
     "/admin/support": "the help widget's Support tab (support_api): the session's own thread, no Creator data",
     "/support": "the central support hub (support_hub): its own owner password and instance token, no Creator data",
+    "/database": "the read-only DB overview (db_overview): its own password cookie, never a session",
     "/admin/mcp": "the hosted MCP endpoint (mcp_api): owner token or no credential, never a session;"
                   " each tool's inner read is checked as its own route",
     "/admin/ai-key-status": "the AI-key notice on every automation page (key presence only)",
