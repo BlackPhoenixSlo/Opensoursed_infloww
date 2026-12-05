@@ -92,6 +92,7 @@ type BranchAllow = Record<string, { hits: number; reason: string }>;
 const PLATFORM_BRANCH_ALLOW: BranchAllow = {
   "lib/nav.ts": { hits: 1, reason: "OnlyFans uses the default sidebar layout" },
   "chat/fanDrawerForm.ts": { hits: 1, reason: "single-platform gate: only OnlyFans has a custom-name write; Fansly keeps the bot name local" },
+  "stats/ChatExport.tsx": { hits: 1, reason: "single-platform gate: chat export lists OnlyFans Creators only (owner D4)" },
   "fansly-manager/FanslyManagerPage.tsx": { hits: 1, reason: "mirror-owned single-platform gate" },
   "growth/PromotionTab.tsx": { hits: 1, reason: "promo `source` field (made on OnlyFans vs here), not a Creator's Platform" },
   "setup/privacyLogin.ts": { hits: 1, reason: "the pasted extension blob's own `platform` field, not a Creator's Platform" },

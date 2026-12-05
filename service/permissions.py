@@ -255,6 +255,7 @@ PAGE_MAP: dict[str, tuple[str, tuple[str, ...]]] = {
         "/admin/stats/attribution-coverage")),
     "/analytics/fan-reports": ("Fan reports", (
         "/admin/stats/per-fan-data", "/admin/stats/fan-report", "/admin/reports")),
+    "/analytics/chat-export": ("Chat export", ("/admin/stats/chat-export",)),
     "/analytics/message-dashboard": ("Message dashboard", (
         "/admin/customs", "/admin/tips-list", "/admin/top-tippers", "/admin/paid-messages",
         "/admin/messages", "/admin/fans", "/admin/saved-replies", *_PICKER, "/api/of/v2/posts",

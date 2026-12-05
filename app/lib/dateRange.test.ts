@@ -37,6 +37,17 @@ describe("presetRange", () => {
       expect((Date.parse(to) - Date.parse(from)) / 86_400_000 + 1).toBe(PRESET_DAYS[p]);
     }
   });
+
+  it.each([
+    ["2026-12-05T12:00:00Z", "UTC", ["2026-12-01", "2026-12-05"], ["2026-11-01", "2026-11-30"]],
+    ["2026-01-01T03:00:00Z", "UTC", ["2026-01-01", "2026-01-01"], ["2025-12-01", "2025-12-31"]],
+    ["2026-03-01T03:00:00Z", "America/New_York", ["2026-02-01", "2026-02-28"], ["2026-01-01", "2026-01-31"]],
+    ["2028-03-10T12:00:00Z", "UTC", ["2028-03-01", "2028-03-10"], ["2028-02-01", "2028-02-29"]],
+  ])("this/last month at %s %s", (now, tz, thisMonth, lastMonth) => {
+    vi.useFakeTimers({ now: new Date(now) });
+    expect(presetRange("thisMonth", tz)).toEqual(thisMonth);
+    expect(presetRange("lastMonth", tz)).toEqual(lastMonth);
+  });
 });
 
 describe("dateBounds", () => {

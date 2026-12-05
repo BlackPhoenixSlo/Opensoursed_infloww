@@ -163,6 +163,7 @@ export const ONLYFANS_NAV: NavNode[] = withSlotLinks([
       { label: "Creator reports", href: "/analytics/creator-reports" },
       { label: "Employee reports", href: "/analytics/employee-reports" },
       { label: "Fan reports", href: "/analytics/fan-reports" },
+      { label: "Chat export", href: "/analytics/chat-export" },
       { label: "Message dashboard", href: "/analytics/message-dashboard" },
       { label: "Sales records", href: "/analytics/sales-records", tabOf: "/analytics/employee-reports" },
     ],

@@ -5,6 +5,7 @@ _harness.bootstrap()
 
 import asyncio  # noqa: E402
 import os  # noqa: E402
+import re  # noqa: E402
 from contextlib import asynccontextmanager  # noqa: E402
 from datetime import datetime, timedelta  # noqa: E402
 
@@ -598,6 +599,64 @@ def case_the_audit_log_hides_the_apps_background_writes_unless_asked():
         "POST /admin/perflog/ingest", "DELETE /admin/employees/1", "POST /admin/perflog/ingest",
         "POST /admin/errors", "PUT /admin/settings/sales", "POST /admin/perflog/ingest",
     ]
+
+
+def _like(pattern: str, value: str) -> bool:
+    rx = "".join(".*" if c == "%" else "." if c == "_" else re.escape(c.lstrip("\\"))
+                 for c in re.findall(r"\\.|.", pattern))
+    return re.fullmatch(rx, value, re.S) is not None
+
+
+def case_every_audit_kind_matches_exactly_the_labelled_actions_of_that_kind():
+    samples = [(f"{m} " if m else "") + re.sub(r"\{[a-z_]+\}", "7", p) for m, p, _, _ in audit_labels._ACTION_LABELS]
+    samples += ["POST /admin/zzz", "DELETE /admin/employees/7/extra", "POST /api/of/v2/chats/7/messages/x",
+                "POST /api/of/v2/chats/7/mark-as-read", "POST /admin/perflog/ingest"]
+    first_kind = {a: next((k for m, p, _, k in audit_labels._ACTION_LABELS
+                           if audit_labels._pattern(m, p).match(a)), None) for a in samples}
+    for kind in audit_labels.AUDIT_KINDS:
+        likes, pattern = audit_labels.kind_match(kind)
+        like_hit = {a for a in samples if any(_like(p, a) for p in likes)}
+        regex_hit = {a for a in samples if re.match(pattern, a)}
+        assert regex_hit <= like_hit, (kind, regex_hit - like_hit)
+        got = like_hit & regex_hit
+        want = {a for a, k in first_kind.items() if k is not None and kind in ("named", k)}
+        assert got == want, (kind, got ^ want)
+    assert all(first_kind[a] is None for a in samples[-5:])
+
+
+def case_the_audit_log_filters_by_kind_in_sql():
+    emp = _employee("Kinded")
+    seeded = ("POST /api/of/v2/chats/5/mark-as-read", "POST /api/of/v2/chats/5/messages", "POST /api/of/v2/posts",
+              "POST /api/of/v2/vault/sync", "POST /api/of/v2/messages/queue", "clock.in", "PUT /admin/settings/sales",
+              "POST /api/of/v2/chats/5/mark-as-read", "DELETE /api/of/v2/messages/9", "s4s.request_send",
+              "PUT /api/of/v2/subscriptions/3/note", "POST /admin/perflog/ingest")
+
+    async def _seed():
+        async with get_session() as s:
+            for minute, action in enumerate(seeded):
+                s.add(Action(employee_id=emp, account_id="kind-acc", action=action,
+                             at=datetime(2026, 5, 1, 12, minute)))
+    asyncio.run(_seed())
+
+    def got(client=OWNER_A, **params):
+        r = client.get("/admin/audit", params={"employee_id": emp, **params})
+        assert r.status_code == 200, r.text
+        return [a["action"] for a in r.json()["actions"]]
+    sends = ["DELETE /api/of/v2/messages/9", "POST /api/of/v2/messages/queue", "POST /api/of/v2/chats/5/messages"]
+    assert got(kind="sends") == sends
+    assert got(kind="posts") == ["POST /api/of/v2/posts"]
+    assert got(kind="team") == ["clock.in"]
+    assert got(kind="setup") == ["PUT /admin/settings/sales"]
+    assert got(kind="fans") == ["PUT /api/of/v2/subscriptions/3/note"]
+    assert got(kind="s4s") == ["s4s.request_send"]
+    assert got(kind="named") == [a for a in reversed(seeded) if audit_labels.action_label(a)]
+    assert got(kind="sends", include_background="true") == sends
+    assert got(kind="sends", limit=1, offset=1) == sends[1:2], "paged after the kind filter"
+    assert got(kind="sends", limit=2, offset=2) == sends[2:]
+    assert len(got()) == len(seeded) - 1, "no kind = every row, as before"
+    assert OWNER_A.get("/admin/audit", params={"kind": "vault"}).status_code == 422
+    assert got(OWNER_B, kind="sends") == [], "kind never widens a non-admin's scope"
+    assert OWNER_B.get("/admin/audit", params={"kind": "sends", "account_id": "kind-acc"}).json()["actions"] == []
 
 
 _harness.run()

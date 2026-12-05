@@ -204,6 +204,10 @@ function presetLabel(p: RangePreset): string {
       return "last 90 days";
     case "365d":
       return "last 365 days";
+    case "thisMonth":
+      return "this month";
+    case "lastMonth":
+      return "last month";
     case "custom":
       return "custom";
   }

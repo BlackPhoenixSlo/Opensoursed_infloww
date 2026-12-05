@@ -380,6 +380,7 @@ NOT_MONEY = {
     "tx_rollup.py": "the rollup engine and its currency seam (Ledger, window_sums, merge)",
     "of_top_up.py": "OnlyFans' own Statistics figures: OnlyFans Creators only, always USD",
     "of_stats_daily.py": "OnlyFans' own Statistics figures and counts: OnlyFans Creators only",
+    "stats_chat_export.py": "one Creator's fans; refuses every non-OnlyFans Creator (501)",
     "assistant_fan_pack.py": "one fan of one Creator, fed to the assistant",
     "convo_review_fetch.py": "one fan of one Creator, fed to the review",
     "smart_lists_api.py": "one Creator's fans; spend rules refuse non-USD Creators (rules_refusal)",
@@ -398,8 +399,8 @@ SUM_COUNTS = {
     "automations/nudge_online.py": 1, "bio_pages/admin.py": 3, "convo_check_fetch.py": 2,
     "convo_review_fetch.py": 8, "db_retention.py": 3, "fan_data.py": 1, "fan_insights_api.py": 4, "fans.py": 2,
     "msg_stats.py": 6, "of_stats_daily.py": 2, "of_top_up.py": 7, "report_recipe.py": 1, "smart_lists_api.py": 2,
-    "stats_employees.py": 1, "stats_fans.py": 5, "stats_ops.py": 12, "stats_per_model.py": 1, "tracking_stats.py": 2,
-    "transactions.py": 4, "tx_rollup.py": 21, "vault_internal_folders.py": 1,
+    "stats_chat_export.py": 5, "stats_employees.py": 1, "stats_fans.py": 5, "stats_ops.py": 12, "stats_per_model.py": 1,
+    "tracking_stats.py": 2, "transactions.py": 4, "tx_rollup.py": 21, "vault_internal_folders.py": 1,
 }
 PY_SUM_COUNTS = {
     "automations/full_ai_owned.py": 1, "automations/gen_info.py": 1,

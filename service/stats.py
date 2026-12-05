@@ -12,6 +12,7 @@ import csv_export
 import of_stats_daily
 from db.engine import get_session
 import of_top_up
+import stats_chat_export
 import stats_employees
 import stats_fans
 import stats_ops
@@ -262,6 +263,9 @@ router.include_router(stats_ops.router)
 
 
 router.include_router(stats_fans.router)
+
+
+router.include_router(stats_chat_export.router)
 
 
 router.include_router(stats_ops.runs_router)

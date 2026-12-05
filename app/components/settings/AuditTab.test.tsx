@@ -61,6 +61,18 @@ describe("AuditTab", () => {
     await waitFor(() => expect(qs().get("include_background")).toBe("true"));
   });
 
+  it("asks the relay for one action type when picked, and every type by default", async () => {
+    get.mockResolvedValue({ limit: 50, offset: 0, actions: [] });
+    renderWithProviders(<AuditTab />);
+    const qs = () => new URLSearchParams(String(get.mock.lastCall?.[0]).split("?")[1]);
+    await waitFor(() => expect(get).toHaveBeenCalled());
+    expect(qs().get("kind")).toBeNull();
+    fireEvent.click(screen.getByRole("combobox", { name: "Action type" }));
+    fireEvent.click(await screen.findByRole("option", { name: "Messages sent" }));
+    await waitFor(() => expect(qs().get("kind")).toBe("sends"));
+    expect(await screen.findByText("No audit entries for this filter.")).toBeInTheDocument();
+  });
+
   it("names the creator instead of the raw account id", async () => {
     get.mockResolvedValue({ limit: 50, offset: 0, actions: [
       { id: 1, employee_id: null, account_id: "acc1", action: "POST /admin/x", label: "Did x",

@@ -50,7 +50,7 @@ describe("sidebar (docs/infloww-screens.md §1.1)", () => {
     expect(outline(drawnSidebar(SIDEBAR, OWNER))).toEqual([
       "Dashboard",
       "OF Manager: Home / Go live / New post / Notifications / Messages Basic / Vault / Queue / Collections / Bookmarks / Statements / Statistics / Bank / My profile / Release forms / OF settings",
-      "Analytics: Creator reports / Employee reports / Fan reports / Message dashboard",
+      "Analytics: Creator reports / Employee reports / Fan reports / Chat export / Message dashboard",
       "Messages Pro",
       "Vault Pro",
       "Growth: Smart Messages / Smart lists / Auto-follow / Scripts / Profile promotion / Free trial links / Tracking links / Redirect links / Bio pages / Sensitive words",

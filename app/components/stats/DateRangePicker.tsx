@@ -12,9 +12,10 @@ import { cn } from "@/lib/utils";
 
 export type RangePreset = FixedRangePreset | "custom";
 
-const DEFAULT_PRESETS: readonly FixedRangePreset[] = ["7d", "30d", "90d", "365d"];
+const DEFAULT_PRESETS: readonly FixedRangePreset[] = ["7d", "30d", "90d", "365d", "thisMonth", "lastMonth"];
 const DEFAULT_LABELS: Record<FixedRangePreset, string> = {
   day: "Day", "7d": "Last 7 days", "30d": "Last 30 days", "90d": "Last 90 days", "365d": "Last 365 days",
+  thisMonth: "This month", lastMonth: "Last month",
 };
 export const SPAN_LIMIT = "Selected time frame cannot be more than a year";
 export const REVERSED = "The start must not be after the end";

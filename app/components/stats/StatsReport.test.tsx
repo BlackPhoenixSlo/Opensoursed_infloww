@@ -215,7 +215,7 @@ describe("StatsReport date range", () => {
     openRange();
     const presets = screen.getByRole("group", { name: "Date presets" });
     expect(within(presets).getAllByRole("button").map((b) => b.textContent))
-      .toEqual(["Custom", "Last 7 days", "Last 30 days", "Last 90 days", "Last 365 days"]);
+      .toEqual(["Custom", "Last 7 days", "Last 30 days", "Last 90 days", "Last 365 days", "This month", "Last month"]);
     expect(screen.queryByRole("button", { name: /this week/i })).toBeNull();
   });
 });

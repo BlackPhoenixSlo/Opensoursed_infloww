@@ -5,11 +5,11 @@ import logging
 import os
 import re
 from datetime import datetime, timedelta, timezone
-from typing import Any, NamedTuple
+from typing import Any, Literal, NamedTuple
 
 from fastapi import APIRouter, Body, HTTPException, Query, Request
 from pydantic import BaseModel, Field
-from sqlalchemy import delete, desc, func, select, text
+from sqlalchemy import delete, desc, func, or_, select, text
 
 import events
 from account_security import clear_two_factor_values, link_login, revoke_if_unlinked, revoke_sessions
@@ -718,6 +718,7 @@ async def list_audit(
     from_: str | None = Query(None, alias="from"),
     to: str | None = Query(None),
     include_background: bool = Query(False),
+    kind: Literal[audit_labels.AUDIT_KINDS] | None = Query(None),
 ) -> dict[str, Any]:
     """Paginated `actions` rows, filterable by employee + account and by
     time: `from` (inclusive) and `to` (exclusive), each an ISO datetime (a
@@ -727,7 +728,9 @@ async def list_audit(
 
     The app's own background writes (`BACKGROUND_WRITES`: perf-log flushes,
     error reports) are left out unless `include_background=true`; they are
-    still recorded. Filtered in SQL, so a page is a page of what is shown.
+    still recorded. `kind` keeps only actions of that group of
+    audit_labels rows (`named`: any labelled action). Filtered in SQL, so a
+    page is a page of what is shown.
 
     Scoped to the signed-in friend: only actions whose `account_id` is in
     their `user_accounts` set OR whose `employee_id` is one they own.
@@ -741,6 +744,10 @@ async def list_audit(
         stmt = select(Action).order_by(desc(Action.at)).limit(limit).offset(offset)
         if not include_background:
             stmt = stmt.where(*(Action.action.not_like(f"{audit_action(m, p)}%") for m, p in BACKGROUND_WRITES))
+        if kind is not None:
+            likes, pattern = audit_labels.kind_match(kind)
+            stmt = stmt.where(or_(*(Action.action.like(p, escape="\\") for p in likes)),
+                              Action.action.regexp_match(pattern))
         if from_ is not None:
             stmt = stmt.where(Action.at >= _audit_bound(from_, "from"))
         if to is not None:
@@ -757,7 +764,6 @@ async def list_audit(
                 conditions.append(Action.employee_id.in_(list(owned_emp_set)))
             if not conditions:
                 return {"actions": [], "limit": limit, "offset": offset}
-            from sqlalchemy import or_
             stmt = stmt.where(or_(*conditions))
             if employee_id is not None:
                 if employee_id not in owned_emp_set:

@@ -16,13 +16,20 @@ export function todayISO(timeZone?: string | null): string {
   return daysAgoISO(0, timeZone);
 }
 
-export type FixedRangePreset = "day" | "7d" | "30d" | "90d" | "365d";
+export type DayPreset = "day" | "7d" | "30d" | "90d" | "365d";
+export type FixedRangePreset = DayPreset | "thisMonth" | "lastMonth";
 
-export const PRESET_DAYS: Record<FixedRangePreset, number> = { day: 1, "7d": 7, "30d": 30, "90d": 90, "365d": 365 };
+export const PRESET_DAYS: Record<DayPreset, number> = { day: 1, "7d": 7, "30d": 30, "90d": 90, "365d": 365 };
 
 // Keeps today (unlike Infloww's, which stops at yesterday) so today's pending sales show.
 export function presetRange(p: FixedRangePreset, timeZone?: string | null): [string, string] {
-  return [daysAgoISO(PRESET_DAYS[p] - 1, timeZone), todayISO(timeZone)];
+  const today = todayISO(timeZone);
+  if (p === "thisMonth") return [`${today.slice(0, 8)}01`, today];
+  if (p === "lastMonth") {
+    const first = `${today.slice(0, 8)}01`;
+    return [`${addDayStr(first, -1).slice(0, 8)}01`, addDayStr(first, -1)];
+  }
+  return [daysAgoISO(PRESET_DAYS[p] - 1, timeZone), today];
 }
 
 export function addDayStr(day: string, n: number): string {

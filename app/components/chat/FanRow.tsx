@@ -1,7 +1,7 @@
 "use client";
 
 
-import { memo } from "react";
+import { memo, type ReactNode } from "react";
 import { BadgeCheck, Ban, BellOff, Check, Hand, X } from "lucide-react";
 import type { OFChatItem, OFUserMini } from "@/lib/relay";
 import type { FanSpend } from "@/hooks/useFanSpend";
@@ -44,7 +44,7 @@ export const FanRow = memo(function FanRow({
   chat: c, accountId, profile, totalSpendCents, spendCurrency, subscriptionStatus, expiredAt, lastPurchase,
   lastPpvPurchase, subscribedAt,
   selected: isSelected, oweDot, account, now,
-  onSelect, schedulePrefetch, cancelPrefetch, prefetchNow, selectedRowRef, picked, onTogglePick, stale,
+  onSelect, schedulePrefetch, cancelPrefetch, prefetchNow, selectedRowRef, picked, onTogglePick, stale, avatarRing,
 }: {
   chat: OFChatItem;
   accountId: string;
@@ -68,6 +68,7 @@ export const FanRow = memo(function FanRow({
   picked?: boolean;
   onTogglePick?: (chat: OFChatItem) => void;
   stale?: boolean;
+  avatarRing?: ReactNode;
 }) {
   const fanName = fanNameOf(c, profile);
   const avatarUrl = proxyImage(c.withUser.avatar || profile?.avatar || null, accountId);
@@ -154,6 +155,7 @@ export const FanRow = memo(function FanRow({
               )}
             </div>
           )}
+          {avatarRing}
           {onTogglePick && (
             <span
               aria-hidden

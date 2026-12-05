@@ -3,7 +3,7 @@
 
 import { useState } from "react";
 
-import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { keepPreviousData, useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 
 import type { Gran } from "@/components/stats/chart";
 import { ssePoll } from "@/lib/events";
@@ -796,4 +796,100 @@ export function useStatsRefresh(extra?: string) {
       .finally(() => setBusy(false));
   };
   return { refresh, busy };
+}
+
+
+export interface ChatExportRow {
+  fan_id: FanId;
+  name: string | null;
+  username: string | null;
+  first_at: string | null;
+  last_at: string | null;
+  chat_cents: number;
+  unverified_cents: number;
+  lifetime_cents: number;
+  cut_at: string | null;
+  made_cents: number;
+  msgs: number;
+  history_complete: boolean;
+  ai_sold: boolean;
+  currency: string;
+}
+export interface ChatExportResp {
+  account_id: string;
+  rows: ChatExportRow[];
+  total: number;
+  offset: number;
+  has_more: boolean;
+  currency: string;
+}
+export interface ChatThreadMsg {
+  id: number;
+  dir: "in" | "out";
+  body: string;
+  at: string;
+  price_cents: number;
+  bought: boolean;
+  tip: boolean;
+  unsent: boolean;
+  mass: boolean;
+  ai: string | null;
+  n_media: number;
+}
+export interface ChatThreadPage {
+  messages: ChatThreadMsg[];
+  next: string | null;
+  history_complete: boolean;
+  currency: string;
+}
+export interface RescrapeResp { ok: boolean; status: "complete" | "partial" | "pending"; inserted?: number; error?: string }
+
+export function useChatExport(accountId: string, minCents: number, maxCents: number, offset: number, limit = 50) {
+  return useQuery<ChatExportResp>({
+    queryKey: ["stats", "chat-export", accountId, minCents, maxCents, offset, limit] as const,
+    queryFn: () => {
+      const qs = new URLSearchParams({
+        account_id: accountId, min_cents: String(minCents), max_cents: String(maxCents),
+        offset: String(offset), limit: String(limit),
+      });
+      return relay.get<ChatExportResp>(`/admin/stats/chat-export?${qs}`, { ...BG_CTX, cellAccountId: accountId });
+    },
+    ...CACHE,
+    enabled: !!accountId,
+  });
+}
+
+export function fetchChatThread(
+  accountId: string, fanId: FanId, until: string | null, after: string | null, limit = 200,
+): Promise<ChatThreadPage> {
+  const qs = new URLSearchParams({ account_id: accountId, fan_id: String(fanId), limit: String(limit) });
+  if (until) qs.set("until", until);
+  if (after) qs.set("after", after);
+  return relay.get<ChatThreadPage>(`/admin/stats/chat-export/thread?${qs}`, { ...BG_CTX, cellAccountId: accountId });
+}
+
+export function useChatThread(accountId: string, fanId: FanId, until: string | null, enabled: boolean) {
+  return useInfiniteQuery<ChatThreadPage>({
+    queryKey: ["stats", "chat-export-thread", accountId, fanId, until] as const,
+    queryFn: ({ pageParam }) => fetchChatThread(accountId, fanId, until, pageParam as string | null),
+    initialPageParam: null,
+    getNextPageParam: (last) => last.next,
+    enabled,
+    staleTime: 30_000,
+  });
+}
+
+export function rescrapeNow(accountId: string, fanId: FanId): Promise<RescrapeResp> {
+  const qs = new URLSearchParams({ account_id: accountId, fan_id: String(fanId) });
+  return relay.post<RescrapeResp>(`/admin/stats/chat-export/rescrape?${qs}`, undefined, { cellAccountId: accountId });
+}
+
+export async function fetchChatExportRow(
+  accountId: string, fanId: FanId, minCents: number, maxCents: number,
+): Promise<ChatExportRow | null> {
+  const qs = new URLSearchParams({
+    account_id: accountId, fan_id: String(fanId), min_cents: String(minCents), max_cents: String(maxCents),
+  });
+  const r = await relay.get<ChatExportResp>(`/admin/stats/chat-export?${qs}`, { ...BG_CTX, cellAccountId: accountId });
+  return r.rows[0] ?? null;
 }

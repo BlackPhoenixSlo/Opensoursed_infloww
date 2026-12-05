@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import asyncio
+import atexit
 import os
 import sys
 import tempfile
@@ -14,6 +15,7 @@ from pathlib import Path
 _TMP_DB = Path(tempfile.gettempdir()) / f"chatterly_test_{uuid.uuid4().hex}.db"
 os.environ["DATABASE_URL"] = f"sqlite+aiosqlite:///{_TMP_DB}"
 os.environ["CHATTERLY_DB_URL"] = f"sqlite:///{_TMP_DB}"
+atexit.register(lambda: [Path(f"{_TMP_DB}{x}").unlink(missing_ok=True) for x in ("", "-wal", "-shm", "-journal")])
 os.environ["SHARE_TOKEN"] = ""
 os.environ.setdefault("SESSION_SECRET", "test-session-secret-do-not-use-in-prod")
 os.environ.setdefault("CHATTER_SESSION_SECRET", "test-chatter-secret-do-not-use-in-prod")

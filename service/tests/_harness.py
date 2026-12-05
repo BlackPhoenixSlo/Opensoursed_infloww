@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import asyncio
+import atexit
 import contextlib
 import os
 import sys
@@ -19,6 +20,7 @@ for _p in (_REPO_ROOT, _SERVICE):
 DB_PATH = Path(tempfile.gettempdir()) / f"chatterly_test_{uuid.uuid4().hex}.db"
 os.environ["DATABASE_URL"] = f"sqlite+aiosqlite:///{DB_PATH}"
 os.environ["CHATTERLY_DB_URL"] = f"sqlite:///{DB_PATH}"
+atexit.register(lambda: [Path(f"{DB_PATH}{x}").unlink(missing_ok=True) for x in ("", "-wal", "-shm", "-journal")])
 os.environ["SHARE_TOKEN"] = ""
 # Server startup early-returns in test mode instead of spawning WS pump / ingest supervisors.
 os.environ["CHATTERLY_TEST_MODE"] = "1"

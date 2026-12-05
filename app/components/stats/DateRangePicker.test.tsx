@@ -39,7 +39,7 @@ describe("DateRangePicker", () => {
     const { unmount } = render(<DateRangePicker from={null} to={null} preset="30d" onChange={() => {}} />);
     const presets = within(open()).getByRole("group", { name: "Date presets" });
     expect(within(presets).getAllByRole("button").map((b) => b.textContent))
-      .toEqual(["Custom", "Last 7 days", "Last 30 days", "Last 90 days", "Last 365 days"]);
+      .toEqual(["Custom", "Last 7 days", "Last 30 days", "Last 90 days", "Last 365 days", "This month", "Last month"]);
     expect(within(presets).getByRole("button", { name: "Last 30 days" })).toHaveAttribute("aria-pressed", "true");
     unmount();
 
@@ -56,6 +56,10 @@ describe("DateRangePicker", () => {
     expect(presetRange("90d")).toEqual(["2026-07-17", "2026-10-14"]);
     fireEvent.click(screen.getByRole("button", { name: "Last 365 days" }));
     expect(onChange).toHaveBeenLastCalledWith("2025-10-15", "2026-10-14", "365d");
+    fireEvent.click(screen.getByRole("button", { name: "This month" }));
+    expect(onChange).toHaveBeenLastCalledWith("2026-10-01", "2026-10-14", "thisMonth");
+    fireEvent.click(screen.getByRole("button", { name: "Last month" }));
+    expect(onChange).toHaveBeenLastCalledWith("2026-09-01", "2026-09-30", "lastMonth");
   });
 
   it("a typed date is Custom, keeping the side's hour, inside a year back to two days ahead", () => {

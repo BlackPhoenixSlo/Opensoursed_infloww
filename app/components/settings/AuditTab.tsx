@@ -16,7 +16,7 @@ import { IfCreatorSelect, IfSelect } from "@/components/ui/infloww";
 import { IF_DATE_FIELD, IfDateInput } from "@/components/ui/ifDateInput";
 import { IF_BTN, SettingsPanel, SettingsTable, TABLE_CELL, TABLE_ROW } from "@/components/settings/SettingsPanel";
 import {
-  AUDIT_PAGE, INITIAL_AUDIT_FILTERS, auditFiltersReducer, buildAuditQuery, isFiltered,
+  AUDIT_KINDS, AUDIT_PAGE, INITIAL_AUDIT_FILTERS, auditFiltersReducer, buildAuditQuery, isFiltered,
 } from "@/components/settings/auditFilters";
 import { cn } from "@/lib/utils";
 
@@ -68,6 +68,13 @@ export default function AuditTab() {
           options={[{ value: ALL_EMPLOYEES, label: "All employees" },
             ...roster.map((e) => ({ value: String(e.id), label: e.display_name }))]}
           onChange={(v) => dispatch({ type: "employee", id: v ? Number(v) : null })}
+        />
+        <IfSelect
+          aria-label="Action type"
+          className="w-full sm:w-44"
+          value={f.kind}
+          options={AUDIT_KINDS}
+          onChange={(kind) => dispatch({ type: "kind", kind })}
         />
         <IfCreatorSelect
           className="w-full sm:w-48"

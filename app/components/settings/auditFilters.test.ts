@@ -14,6 +14,7 @@ describe("auditFiltersReducer", () => {
     ["from resets the page", { type: "from", day: "2026-10-01" }, { offset: 0, fromDay: "2026-10-01" }],
     ["to resets the page", { type: "to", day: "2026-10-03" }, { offset: 0, toDay: "2026-10-03" }],
     ["system resets the page", { type: "system", on: true }, { offset: 0, system: true }],
+    ["kind resets the page", { type: "kind", kind: "sends" }, { offset: 0, kind: "sends" }],
     ["older moves one page on", { type: "page", dir: "older" }, { offset: 3 * AUDIT_PAGE }],
     ["newer moves one page back", { type: "page", dir: "newer" }, { offset: AUDIT_PAGE }],
   ])("%s", (_, action, want) => {
@@ -27,7 +28,8 @@ describe("auditFiltersReducer", () => {
 
 describe("buildAuditQuery", () => {
   it.each<[string, Partial<AuditFilters>, Record<string, string | null>]>([
-    ["defaults hide system writes", {}, { limit: "50", offset: "0", include_background: null, account_id: null }],
+    ["defaults hide system writes", {}, { limit: "50", offset: "0", include_background: null, account_id: null, kind: null }],
+    ["kind asks for one action type", { kind: "posts" }, { kind: "posts" }],
     ["system box asks for everything", { system: true }, { include_background: "true" }],
     ["employee + account", { employeeId: 7, accountId: "acc" }, { employee_id: "7", account_id: "acc" }],
     ["days become UTC bounds, to inclusive", { fromDay: "2026-10-01", toDay: "2026-10-03" },
@@ -46,6 +48,7 @@ describe("isFiltered", () => {
     [{ employeeId: 1 }, true],
     [{ accountId: "a" }, true],
     [{ toDay: "2026-10-03" }, true],
+    [{ kind: "sends" }, true],
   ])("%j → %s", (patch, want) => {
     expect(isFiltered({ ...INITIAL_AUDIT_FILTERS, ...patch })).toBe(want);
   });
