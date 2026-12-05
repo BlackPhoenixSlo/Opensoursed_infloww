@@ -197,19 +197,188 @@ def case_thread_pages_oldest_first_stops_at_the_cut_and_skips_placeholders():
     _get(base + "&after=nonsense", status=400)
 
 
+C4 = _creator("5700004")
+C5 = _creator("5700005")
+
+
+class _R:
+    def __init__(self, status: int, text: str = ""):
+        self.status_code, self.text, self.headers = status, text, {}
+
+
+class _FakeOF:
+    user_id = "999"
+
+    def __init__(self, fan: int, n: int = 0, *, fail: Exception | None = None, ok_pages: int | None = None):
+        self.fan, self.fail, self.ok_pages = fan, fail, ok_pages
+        self.ids = list(range(n, 0, -1))
+        self.calls = 0
+
+    def get_messages(self, chat_id, *, limit=10, order="desc", before_id=None, offset=None, peek=False, **kw):
+        assert peek or before_id is not None, "first page must peek"
+        self.calls += 1
+        if self.fail is not None:
+            raise self.fail
+        if self.ok_pages is not None and self.calls > self.ok_pages:
+            from of_client import OFAPIError
+            raise OFAPIError("429", response=_R(429))
+        pool = [i for i in self.ids if before_id is None or i < int(before_id)]
+        rows = [{"id": i, "text": f"m{i}", "createdAt": (T0 + timedelta(minutes=i)).isoformat() + "Z",
+                 "fromUser": {"id": self.fan}} for i in pool[:13]]
+        return {"list": rows, "hasMore": len(pool) > 13}
+
+
+def _with_client(fake, coro_fn):
+    import automation_executor as ax
+    from automations import scrape_chats as sc
+    real = (ax._make_client, sc._PAGE_SLEEP_S)
+    ax._make_client, sc._PAGE_SLEEP_S = (lambda _aid: fake), 0
+    try:
+        return asyncio.run(coro_fn())
+    finally:
+        ax._make_client, sc._PAGE_SLEEP_S = real
+
+
+def _of_err(status: int, msg: str):
+    from of_client import OFAPIError
+    body = '{"error":{"code":0,"message":"%s"}}' % msg
+    return OFAPIError(f"{status} for https://onlyfans.com/api2/v2/chats/1/messages?id=9223372036854775807\n{body}",
+                      response=_R(status, body))
+
+
+def case_a_deleted_account_is_marked_gone_and_leaves_the_list():
+    import messages as msg_routes
+    no_row, with_row, forbidden, other_404 = 31, 32, 33, 34
+    _add(Fan(account_id=C4, fan_id=with_row, of_display_name="Gone"))
+    for fan in (no_row, with_row, forbidden, other_404):
+        _ppv(C4, fan, 2000, T0)
+    for fan in (no_row, with_row):
+        r = _with_client(_FakeOF(fan, fail=_of_err(404, "User not found")),
+                         lambda: msg_routes._pull_whole_history(C4, fan))
+        assert r.gone and not r.complete and not r.rate_limited, r
+    for fan, err in ((forbidden, _of_err(403, "Unable to add user to user list")),
+                     (other_404, _of_err(404, "Not found"))):
+        try:
+            _with_client(_FakeOF(fan, fail=err), lambda: msg_routes._pull_whole_history(C4, fan))
+        except Exception as e:
+            assert e is err, e
+        else:
+            raise AssertionError(f"{fan}: expected the OF error to raise")
+
+    async def _gone():
+        async with get_session() as s:
+            return {r.fan_id: r.of_gone_at is not None for r in (await s.execute(
+                Fan.__table__.select().where(Fan.account_id == C4))).all()}
+    gone = asyncio.run(_gone())
+    assert gone == {no_row: True, with_row: True}, gone
+    assert set(_rows(C4)) == {forbidden, other_404}
+    body = _get(f"/admin/stats/chat-export?account_id={C4}&fan_id={no_row}&fan_id={forbidden}").json()
+    assert [r["fan_id"] for r in body["rows"]] == [forbidden] and body["gone"] == [no_row], body
+    assert body["rows"][0]["pull"] is None and body["rows"][0]["pull_result"] is None, body
+
+
+def case_rate_limited_pull_stops_without_walking_again():
+    import stats_chat_export as sce
+    fan, fresh = 41, 42
+    fake = _FakeOF(fan, 300, ok_pages=2)
+    assert _with_client(fake, lambda: sce._pull_chat(C5, fan)) == "rate_limited"
+    assert fake.calls == 3, fake.calls
+    first = _FakeOF(fresh, 300, ok_pages=0)
+    assert _with_client(first, lambda: sce._pull_chat(C5, fresh)) == "rate_limited"
+    assert first.calls == 1, first.calls
+
+
+def _scripted(script: dict[int, list], log: list):
+    from messages import PullResult
+    active = [0]
+
+    async def fake(aid, fan, **kw):
+        active[0] += 1
+        assert active[0] == 1, "two chats pulled at once"
+        log.append((fan, kw))
+        await asyncio.sleep(0)
+        active[0] -= 1
+        step = script[fan].pop(0)
+        if isinstance(step, Exception):
+            raise step
+        return PullResult(*step)
+    return fake
+
+
+def _drained(fan_ids: list[int], script: dict[int, list], log: list, aid: str = C5):
+    import messages as msg_routes
+    import stats_chat_export as sce
+    real = (msg_routes._pull_whole_history, sce._one_creator)
+
+    async def _ok(_aid):
+        return "USD"
+
+    async def go():
+        sce._pulls.pop(aid, None)
+        out = await sce.chat_export_pull(sce.PullBody(fan_ids=fan_ids), account_id=aid)
+        p = sce._pulls[aid]
+        seen = (sce._pull_state(aid, fan_ids[0]), sce._pull_state(aid, fan_ids[-1]))
+        await p.task
+        return out, p, seen
+    msg_routes._pull_whole_history, sce._one_creator = _scripted(script, log), _ok
+    try:
+        return asyncio.run(go())
+    finally:
+        msg_routes._pull_whole_history, sce._one_creator = real
+
+
+def case_pull_queue_runs_one_chat_at_a_time_and_stops_on_two_idle_runs():
+    import stats_chat_export as sce
+    a, b, c, d = 51, 52, 53, 54
+    log: list = []
+    script = {a: [(5, 5, False), (0, 0, False), (3, 3, False), (0, 9, False), (0, 9, False), (9, 9, True)],
+              b: [(0, 0, True)], c: [RuntimeError("boom")], d: [(0, 0, False, False, True)]}
+    out, p, seen = _drained([a, b, a, c, d], script, log)
+    assert out["queued"] == 4, out
+    assert seen == (("queued", None), ("queued", None)), seen
+    assert [f for f, _ in log] == [a] * 5 + [b, c, d], log
+    assert all(kw == {"budget_s": sce.PULL_RUN_BUDGET_S, "max_chunks": sce.PULL_RUN_MAX_CHUNKS} for _, kw in log)
+    assert p.last == {a: "stalled", b: "complete", c: "error", d: "gone"}, p.last
+    assert p.task is None and p.running is None and not p.queue
+    assert sce._pull_state(C5, a) == (None, "stalled")
+
+
+def case_a_rate_limit_drops_the_rest_of_the_queue():
+    a, b, c = 61, 62, 63
+    log: list = []
+    _, p, _ = _drained([a, b, c], {a: [(4, 4, False, True)], b: [], c: []}, log)
+    assert [f for f, _ in log] == [a], log
+    assert p.last == {a: "rate_limited", b: "rate_limited", c: "rate_limited"}, p.last
+
+
+def case_the_list_reports_a_queued_and_a_running_pull():
+    import stats_chat_export as sce
+    running, queued = 71, 72
+    for fan in (running, queued):
+        _ppv(C5, fan, 2000, T0)
+    sce._pulls[C5] = sce._Pulls(queue=[queued], running=running)
+    try:
+        rows = _rows(C5)
+        assert (rows[running]["pull"], rows[queued]["pull"]) == ("running", "queued"), rows
+    finally:
+        sce._pulls.pop(C5, None)
+    assert OWNER_A.post(f"/admin/stats/chat-export/pull?account_id={C5}", json={"fan_ids": []}).status_code == 422
+
+
 def case_other_agency_and_non_onlyfans_creators_are_refused():
     _get(f"/admin/stats/chat-export?account_id={IDS['creator_b']}", status=403)
     _get(f"/admin/stats/chat-export/thread?account_id={IDS['creator_b']}&fan_id=1", status=403)
     r = _get(f"/admin/stats/chat-export?account_id={CF}", status=501)
     assert r.json()["detail"] == "Chat export: not available for Fansly", r.text
     _get(f"/admin/stats/chat-export/thread?account_id={CF}&fan_id=1", status=501)
-    assert OWNER_A.post(f"/admin/stats/chat-export/rescrape?account_id={CF}&fan_id=1").status_code == 501
-    assert OWNER_A.post(f"/admin/stats/chat-export/rescrape?account_id={IDS['creator_b']}&fan_id=1").status_code == 403
+    pull = {"fan_ids": [1]}
+    assert OWNER_A.post(f"/admin/stats/chat-export/pull?account_id={CF}", json=pull).status_code == 501
+    assert OWNER_A.post(f"/admin/stats/chat-export/pull?account_id={IDS['creator_b']}", json=pull).status_code == 403
 
 
-def case_the_page_grants_its_own_rescrape_and_nothing_under_admin_messages():
+def case_the_page_grants_its_own_pull_and_nothing_under_admin_messages():
     page = "/analytics/chat-export"
-    assert page in permissions.route_pages("/admin/stats/chat-export/rescrape", "POST"), "rescrape"
+    assert page in permissions.route_pages("/admin/stats/chat-export/pull", "POST"), "pull"
     for path, method in (("/admin/messages/1/2/rescrape-now", "POST"), ("/admin/messages/1/2/mark-read", "POST"),
                          ("/admin/messages/detect-mass", "POST")):
         assert page not in (permissions.route_pages(path, method) or ()), path

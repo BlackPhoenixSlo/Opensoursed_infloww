@@ -2,12 +2,13 @@
 
 import { useMemo, useReducer } from "react";
 
+import { useQueryClient } from "@tanstack/react-query";
 import { ChevronDown } from "lucide-react";
 
 import { CreatorColumn } from "@/components/of-manager/CreatorColumn";
 import ChatExportThread from "@/components/stats/ChatExportThread";
 import { exportFileName, fanLabel, toJson, toTxt } from "@/components/stats/chatExportFormat";
-import { gatherThreads, pullFullHistory } from "@/components/stats/chatExportPull";
+import { gatherThreads } from "@/components/stats/chatExportPull";
 import {
   canExport, chatExportReducer, INITIAL_STATE, isPicked, MAX_PICKS, openFan, PAGE_SIZE, runText, type RankedRow,
 } from "@/components/stats/chatExportState";
@@ -18,7 +19,9 @@ import {
 } from "@/components/ui/infloww";
 import { TableSkeleton } from "@/components/ui/Skeleton";
 import { useAccounts, useReportAccounts } from "@/hooks/useAccounts";
-import { fetchChatExportRow, fetchChatThread, rescrapeNow, useChatExport } from "@/hooks/useStats";
+import {
+  CHAT_PULL_POLL_MS, fetchChatExportRows, fetchChatThread, startChatPull, useChatExport,
+} from "@/hooks/useStats";
 import { fmtDateShort, money } from "@/lib/format";
 import { accountPlatform } from "@/lib/platform";
 import { downloadBlob } from "@/lib/saveFile";
@@ -53,7 +56,11 @@ function Row({ row, accountId, open, picked, full, stale, onOpen, onPick }: {
                 <span className="rounded-full bg-warn/15 px-1.5 text-warn">{money(row.unverified_cents, c)} unverified</span>
               )}
               {row.ai_sold && <span className="rounded-full bg-bg-elev-2 px-1.5 text-fg-dim">AI sold</span>}
-              {!row.history_complete && <span className="rounded-full bg-bg-elev-2 px-1.5 text-fg-dim">partial history</span>}
+              {row.pull === "queued" && <span className="rounded-full bg-accent/15 px-1.5 text-accent">queued</span>}
+              {row.pull === "running" && <span className="rounded-full bg-accent/15 px-1.5 text-accent">pulling…</span>}
+              {!row.pull && !row.history_complete && (
+                <span className="rounded-full bg-bg-elev-2 px-1.5 text-fg-dim">partial history</span>
+              )}
             </span>
           </span>
           <ChevronDown aria-hidden className={cn("mt-1 h-4 w-4 shrink-0 text-muted transition-transform", open && "rotate-180")} />
@@ -65,6 +72,7 @@ function Row({ row, accountId, open, picked, full, stale, onOpen, onPick }: {
 }
 
 export default function ChatExport() {
+  const qc = useQueryClient();
   const accountsQ = useAccounts();
   const reportAccounts = useReportAccounts();
   const accounts = useMemo(() => reportAccounts.filter((a) => accountPlatform(a) === "onlyfans"), [reportAccounts]);
@@ -85,22 +93,27 @@ export default function ChatExport() {
   const runExport = async () => {
     if (!canExport(s, accountId)) return;
     const ordered = [...picks].sort((a, b) => a.rank - b.rank);
-    dispatch({ type: "runStart", total: ordered.length });
-    const { threads, stopped } = await gatherThreads(ordered.map((row) => ({ rank: row.rank, row })), {
-      pull: (row) => pullFullHistory(() => rescrapeNow(accountId, row.fan_id)),
-      refresh: (row) => fetchChatExportRow(accountId, row.fan_id, range.min, range.max),
+    dispatch({ type: "runStart", total: ordered.length, need: ordered.filter((r) => !r.history_complete).length });
+    const { threads, skipped } = await gatherThreads(ordered.map((row) => ({ rank: row.rank, row })), {
+      start: (ids) => startChatPull(accountId, ids).finally(() => qc.invalidateQueries({ queryKey: ["stats", "chat-export", accountId] })),
+      rows: (ids) => fetchChatExportRows(accountId, ids, range.min, range.max),
       page: (row, after) => fetchChatThread(accountId, row.fan_id, row.cut_at, after, 1000),
+      wait: () => new Promise((r) => setTimeout(r, CHAT_PULL_POLL_MS)),
+      pulling: (settled, current) => dispatch({ type: "runPulling", settled, current }),
       step: (done, row) => dispatch({ type: "runStep", done, current: fanLabel(row) }),
     });
+    void qc.invalidateQueries({ queryKey: ["stats", "chat-export", accountId] });
     if (threads.length) {
       const name = account?.nickname || accountId;
       const now = new Date();
-      downloadBlob(exportFileName(name, "txt", now), new Blob([toTxt(threads)], { type: "text/plain;charset=utf-8" }));
+      downloadBlob(exportFileName(name, "txt", now), new Blob([toTxt(threads, skipped)], { type: "text/plain;charset=utf-8" }));
       downloadBlob(exportFileName(name, "json", now),
-        new Blob([toJson(accountId, range, threads)], { type: "application/json" }));
+        new Blob([toJson(accountId, range, threads, skipped)], { type: "application/json" }));
     }
-    if (stopped) dispatch({ type: "runStopped", done: threads.length, reason: stopped });
-    else dispatch({ type: "runDone", partial: threads.filter((t) => !t.complete).length });
+    dispatch({
+      type: "runDone", exported: threads.length, partial: threads.filter((t) => !t.complete).length,
+      skipped: skipped.map((x) => `${fanLabel(x.row)} (${x.reason})`),
+    });
   };
 
   const phoneOptions: IfOption[] = accounts.map((a) => ({
@@ -115,7 +128,7 @@ export default function ChatExport() {
       </span>
     ),
   }));
-  const running = s.run.phase === "running";
+  const running = s.run.phase === "pulling" || s.run.phase === "running";
   const status = runText(s.run);
   const apply = () => dispatch({ type: "apply" });
   const onKey = (e: React.KeyboardEvent) => { if (e.key === "Enter") apply(); };
@@ -168,7 +181,7 @@ export default function ChatExport() {
             )}
             {status && (
               <p role="status" className={cn("flex items-center gap-2 text-[13px]",
-                s.run.phase === "stopped" ? "text-warn" : running ? "text-accent" : "text-ok")}>
+                running ? "text-accent" : s.run.phase === "done" && s.run.skipped.length ? "text-warn" : "text-ok")}>
                 {status}
                 {!running && <IfButton variant="link" className="h-auto text-[13px]" onClick={() => dispatch({ type: "runDismiss" })}>
                   OK</IfButton>}

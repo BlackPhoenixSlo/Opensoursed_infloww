@@ -187,7 +187,7 @@ TABLES = {
         "account_id fan_id of_username of_display_name avatar_url profile_last_synced_at lifetime_spend_cents "
         "total_likes last_message_received_at last_message_sent_at last_online_at subscribed_at "
         "subscription_expires_at subscription_status is_followed "
-        "is_muted joined_date source raw_json created_at updated_at"),
+        "is_muted joined_date of_gone_at source raw_json created_at updated_at"),
     "follow_log": ("account_id",
         "id account_id fan_id followed_at",
         ""),

@@ -10,7 +10,7 @@ const run = (actions: Action[], from: ChatExportState = INITIAL_STATE) => action
 const row = (fan: number): RankedRow => ({
   fan_id: fan, name: `F${fan}`, username: null, first_at: null, last_at: null, chat_cents: 1000, unverified_cents: 0,
   lifetime_cents: 1000, cut_at: null, made_cents: 1000, msgs: 3, history_complete: true, ai_sold: false,
-  currency: "USD", rank: fan,
+  currency: "USD", pull: null, pull_result: null, rank: fan,
 });
 const A = "111";
 const B = "222";
@@ -60,7 +60,7 @@ describe("chatExportReducer", () => {
   });
 
   it("a running export ignores rows from another creator", () => {
-    const busy = run([{ type: "togglePick", row: row(1), creator: A }, { type: "runStart", total: 1 }]);
+    const busy = run([{ type: "togglePick", row: row(1), creator: A }, { type: "runStart", total: 1, need: 0 }]);
     for (const a of [{ type: "toggleOpen", fanId: 2, creator: B }, { type: "pickAll", rows: [row(2)], creator: B }] as Action[]) {
       expect(chatExportReducer(busy, a)).toBe(busy);
     }
@@ -86,20 +86,42 @@ describe("chatExportReducer", () => {
     expect(chatExportReducer(s, { type: "togglePick", row: row(99), creator: A })).toBe(s);
   });
 
-  it("a running export freezes picks and the creator, then reports", () => {
+  it("a running export freezes picks and the creator", () => {
     const picked = run([{ type: "togglePick", row: row(1), creator: A }, { type: "togglePick", row: row(2), creator: A }]);
     expect(canExport(picked, A)).toBe(true);
-    const busy = run([{ type: "runStart", total: 2 }], picked);
-    expect(canExport(busy, A)).toBe(false);
-    for (const a of [{ type: "togglePick", row: row(3), creator: A }, { type: "clearPicks" }, { type: "creator", id: B }, { type: "runDismiss" }] as Action[]) {
-      expect(chatExportReducer(busy, a)).toBe(busy);
+    for (const need of [0, 1]) {
+      const busy = run([{ type: "runStart", total: 2, need }], picked);
+      expect(canExport(busy, A)).toBe(false);
+      for (const a of [{ type: "togglePick", row: row(3), creator: A }, { type: "clearPicks" }, { type: "creator", id: B },
+        { type: "runDismiss" }, { type: "runStart", total: 1, need: 0 }] as Action[]) {
+        expect(chatExportReducer(busy, a)).toBe(busy);
+      }
     }
-    const step = run([{ type: "runStep", done: 1, current: "F2" }], busy);
-    expect(runText(step.run)).toBe("Exporting 2 of 2 · F2…");
-    expect(runText(run([{ type: "runDone", partial: 1 }], step).run)).toBe("Exported 2 chats · 1 with partial history");
-    const stopped = run([{ type: "runStopped", done: 1, reason: "rate limited, try again later" }], step);
-    expect(runText(stopped.run)).toBe("Stopped after 1 of 2: rate limited, try again later · saved the first 1");
-    expect(run([{ type: "runDismiss" }], stopped).run).toEqual({ phase: "idle" });
+  });
+
+  it.each<[string, Action[], string | null]>([
+    ["idle", [], null],
+    ["nothing to pull goes straight to exporting", [{ type: "runStart", total: 2, need: 0 }], "Exporting 1 of 2…"],
+    ["pulls first when chats are incomplete", [{ type: "runStart", total: 3, need: 2 }], "Pulling full chats 0 of 2…"],
+    ["names the chat being pulled",
+      [{ type: "runStart", total: 3, need: 2 }, { type: "runPulling", settled: 1, current: "Mia" }], "Pulling full chats 1 of 2 · Mia…"],
+    ["then exports", [{ type: "runStart", total: 3, need: 2 }, { type: "runStep", done: 1, current: "F2" }], "Exporting 2 of 3 · F2…"],
+    ["runPulling after the pull phase is ignored",
+      [{ type: "runStart", total: 2, need: 0 }, { type: "runPulling", settled: 1, current: "x" }], "Exporting 1 of 2…"],
+    ["done with partial history",
+      [{ type: "runStart", total: 2, need: 0 }, { type: "runDone", exported: 2, partial: 1, skipped: [] }],
+      "Exported 2 chats · 1 with partial history"],
+    ["done names skipped chats",
+      [{ type: "runStart", total: 3, need: 1 }, { type: "runDone", exported: 1, partial: 0, skipped: ["Mia (deleted OnlyFans account)", "Kay (OnlyFans is busy, try again later)"] }],
+      "Exported 1 chat · skipped 2: Mia (deleted OnlyFans account), Kay (OnlyFans is busy, try again later)"],
+    ["nothing exported",
+      [{ type: "runStart", total: 1, need: 1 }, { type: "runDone", exported: 0, partial: 0, skipped: ["Mia (deleted OnlyFans account)"] }],
+      "No chats exported · skipped 1: Mia (deleted OnlyFans account)"],
+    ["dismiss after done", [{ type: "runStart", total: 1, need: 0 }, { type: "runDone", exported: 1, partial: 0, skipped: [] },
+      { type: "runDismiss" }], null],
+    ["runDone while idle is ignored", [{ type: "runDone", exported: 1, partial: 0, skipped: [] }], null],
+  ])("run: %s", (_name, actions, want) => {
+    expect(runText(run(actions).run)).toBe(want);
   });
 
   it("cannot export with nothing picked", () => {

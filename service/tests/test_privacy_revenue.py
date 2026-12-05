@@ -243,6 +243,23 @@ async def case_a_still_pending_sale_older_than_the_lookback_stays_in_the_window(
     assert datetime.fromisoformat(start) <= old - timedelta(days=1, hours=3), (start, old)
 
 
+async def case_an_old_refund_pending_sale_stays_in_the_window_until_refunded():
+    old = datetime.utcnow() - timedelta(days=45)
+    tip = dict(_TIP, chargeDate=(old - timedelta(hours=3)).isoformat(), situation="TO_REFUND")
+    aid, first = await _new(Upstream([tip]))
+    with _linked(aid, first):
+        await privacy_revenue.run_one_tick(aid)
+    assert [t.status for t in await _rows(aid)] == ["refund_pending"]
+
+    second = Upstream([dict(tip, situation="REVERSED")])
+    with _linked(aid, second):
+        result = await privacy_revenue.run_one_tick(aid)
+    start = parse_qs(urlsplit(next(c for c in second.calls if c.startswith(STATEMENT))).query)["startDate"][0]
+    assert datetime.fromisoformat(start) <= old - timedelta(days=1, hours=3), (start, old)
+    assert result.rows_inserted == 0
+    assert [t.status for t in await _rows(aid)] == ["refunded"]
+
+
 async def case_a_pending_sale_past_the_anchor_bound_is_stranded_and_does_not_widen_the_window():
     aid, up = await _new()
     now = datetime.utcnow()
@@ -250,12 +267,15 @@ async def case_a_pending_sale_past_the_anchor_bound_is_stranded_and_does_not_wid
         s.add(Transaction(account_id=aid, fan_id=FAN_ID, kind="tip", amount_cents=80, currency="EUR",
                           occurred_at=now - timedelta(days=120), provider_transaction_id="pv:stranded",
                           status="pending", source="ledger"))
+        s.add(Transaction(account_id=aid, fan_id=FAN_ID, kind="tip", amount_cents=80, currency="EUR",
+                          occurred_at=now - timedelta(days=120), provider_transaction_id="pv:stranded_refund",
+                          status="refund_pending", source="ledger"))
         s.add(TransactionScanHistory(account_id=aid, last_scan_at=now - timedelta(hours=1)))
     with _linked(aid, up), _seen_log() as lines:
         await privacy_revenue.run_one_tick(aid)
     start = parse_qs(urlsplit(next(c for c in up.calls if c.startswith(STATEMENT))).query)["startDate"][0]
     assert start == privacy_revenue.window(now, now - timedelta(hours=1), None)[0], start
-    assert lines[0][0] == logging.WARNING and _seen(lines) == [{"stranded_pending": 1}], lines
+    assert lines[0][0] == logging.WARNING and _seen(lines) == [{"stranded_pending": 2}], lines
 
 
 async def case_retick_and_fresh_process_reread_bank_nothing_new():
@@ -401,10 +421,12 @@ async def case_refunds_and_chargebacks_leave_earnings_before_or_after_bank():
             sent.append(kw)
 
         with patch.object(events, "announce_transaction", capture):
-            for items in (first, then, then):
+            for tick, items in enumerate((first, then, then)):
                 with _linked(aid, Upstream([ITEMS[0], *items])), _seen_log() as lines:
                     await privacy_revenue.run_one_tick(aid)
-                assert not [m for lvl, m in lines if lvl >= logging.WARNING], (name, lines)
+                warnings = [line for line in lines if line[0] >= logging.WARNING]
+                expected = [{"reversal_reverted": 1}] if name == "refunded_stays_refunded" and tick == 1 else []
+                assert _seen(warnings) == expected, (name, tick, lines)
         rows = await _rows(aid)
         assert [t.status for t in rows] == [status, "pending"], (name, [t.status for t in rows])
         assert rows[0].amount_cents == 80 and rows[0].currency == "EUR", name
@@ -412,6 +434,20 @@ async def case_refunds_and_chargebacks_leave_earnings_before_or_after_bank():
         flips = [e["status"] for e in sent if e["reason"] == "status_flip"]
         assert flips == want_flips, (name, sent)
         assert await _spend(aid) == SPEND, name
+
+
+def case_sale_status_moves_follow_the_ledger_order():
+    statuses = ("pending", "cleared", "refund_pending", "refunded", "chargedback")
+    allowed = {
+        "pending": {"cleared", "refund_pending", "refunded", "chargedback"},
+        "cleared": {"refund_pending", "refunded", "chargedback"},
+        "refund_pending": {"refunded", "chargedback"},
+        "refunded": set(),
+        "chargedback": set(),
+    }
+    for held in statuses:
+        for seen in statuses:
+            assert privacy_revenue._moves(held, seen) == (seen in allowed[held]), (held, seen)
 
 
 async def case_pending_sales_still_count_toward_earnings():
@@ -533,6 +569,20 @@ async def case_same_ms_type_and_price_collapse_and_a_renamed_buyer_banks_no_seco
                                                    ("ppv_message", FAN_ID)], rows
 
 
+async def case_reversals_apply_only_to_the_matching_statement_key():
+    for changes, expected in (
+        ({}, ({}, {"EUR": 80})),
+        ({"chargeDate": "2026-12-02T06:30:29"}, ({"EUR": 80}, {"EUR": 80})),
+        ({"saleValue": 0.4, "commissionValue": 0.32}, ({"EUR": 80}, {"EUR": 40})),
+    ):
+        aid, first = await _new(Upstream([_TIP, dict(_TIP, buyerName="Fan Beta")]))
+        with _linked(aid, first):
+            assert (await privacy_revenue.run_one_tick(aid)).rows_inserted == 1
+        with _linked(aid, Upstream([dict(_TIP, situation="REVERSED", **changes)])):
+            assert (await privacy_revenue.run_one_tick(aid)).rows_inserted == bool(changes)
+        assert await _totals(aid) == expected, changes
+
+
 async def case_a_null_fan_is_filled_once_the_buyer_name_maps_uniquely():
     aid, up = await _new(Upstream(ITEMS, rooms=[]))
     with _linked(aid, up):
@@ -555,6 +605,18 @@ async def case_a_failed_room_walk_still_banks_with_a_null_fan():
         res = await privacy_revenue.run_one_tick(aid)
     assert res.rows_inserted == 3 and [t.fan_id for t in await _rows(aid)] == [None] * 3, res
     assert up.reads("/chat/rooms") >= 1 and lines and lines[0][0] == logging.WARNING, lines
+
+
+async def case_an_unattributed_reversal_updates_the_ledger_without_an_event():
+    aid, first = await _new(Upstream([_TIP], rooms=[]))
+    with _linked(aid, first):
+        await privacy_revenue.run_one_tick(aid)
+    assert [(t.fan_id, t.status) for t in await _rows(aid)] == [(None, "pending")]
+    seq = events.ring_seq()
+    with _linked(aid, Upstream([dict(_TIP, situation="REVERSED")], rooms=[])):
+        await privacy_revenue.run_one_tick(aid)
+    assert [(t.fan_id, t.status) for t in await _rows(aid)] == [(None, "refunded")]
+    assert events.ring_seq() == seq
 
 
 async def case_a_release_flips_pending_to_cleared_without_a_second_row_and_announces_it():

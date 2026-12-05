@@ -3,7 +3,7 @@ from __future__ import annotations
 import re
 
 from . import _voice
-from ._textutil import strip_inverted_punct
+from ._textutil import EMOJI_CLASS, strip_inverted_punct
 
 
 _RESTRICTED_WORDS = {
@@ -125,8 +125,10 @@ _OFF_PATTERNS = (
     ("rendezvous", _OFF_RENDEZVOUS_RE),
 )
 
+_RIVAL_GAP = rf"[\s\ufe00-\ufe0f\u200d]|{EMOJI_CLASS}"
 _OFF_RIVAL_RE = re.compile(
-    r"\b(only\s?fans|of\.com|fansly|fanvue|fancentro|fansonly|loyal\s?fans|many\s?vids|justfor\.?fans)\b",
+    rf"\b(?:only(?:{_RIVAL_GAP}|[_-])*fans|of\.com|(?-i:OF)|"
+    r"fansly|fanvue|fancentro|fansonly|loyalfans|many\s?vids|justfor\.?fans)\b",
     re.IGNORECASE,
 )
 
@@ -141,10 +143,19 @@ _PT_REFUSAL_RE = re.compile(
 _REFUSABLE = frozenset({"channel", "contact", "rival"})
 
 
+_RIVAL_PROFILE_SUFFIX_RE = re.compile(rf"(?:{_RIVAL_GAP})*(?:\.com\b|/|@[\w.-]+)", re.IGNORECASE)
+
+
 def _trips(label: str, rx: re.Pattern, text: str) -> bool:
     if label not in _REFUSABLE:
         return bool(rx.search(text))
-    return any(not _PT_REFUSAL_RE.search(text[:m.start()]) for m in rx.finditer(text))
+    for match in rx.finditer(text):
+        before = text[:match.start()]
+        if not _PT_REFUSAL_RE.search(before):
+            return True
+        if label == "rival" and ("." in match[0] or _RIVAL_PROFILE_SUFFIX_RE.match(text, match.end())):
+            return True
+    return False
 
 
 def scan_offplatform(text: str, *, rivals: bool = False) -> list[str]:

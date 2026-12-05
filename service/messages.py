@@ -3,7 +3,7 @@ from __future__ import annotations
 import asyncio
 import logging
 from datetime import datetime, timedelta
-from typing import Any
+from typing import Any, NamedTuple
 
 from fastapi import APIRouter, HTTPException, Query, Request
 from sqlalchemy import and_, false, func, or_, select, update
@@ -13,7 +13,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 import csv_export
 import platforms
 from db.engine import get_session
-from db.models import Account, Chat, Employee, MassRun, Message, MessageMedia, Transaction
+from db.models import Account, Chat, Employee, Fan, MassRun, Message, MessageMedia, Transaction
 from events import js_safe_id
 from attribution_backfill import TRACKED_STATUSES
 from stats import _parse_date
@@ -714,35 +714,68 @@ _PULL_MAX_CHUNKS = 20
 _PULL_BUDGET_S = 60.0
 
 
-async def _pull_whole_history(account_id: str, fan_id: int) -> tuple[int, int, bool]:
+class PullResult(NamedTuple):
+    inserted: int
+    seen: int
+    complete: bool
+    rate_limited: bool = False
+    gone: bool = False
+
+
+def _of_user_gone(e: BaseException) -> bool:
+    import of_pacing  # noqa: PLC0415
+    from of_paging import UNLISTABLE  # noqa: PLC0415
+
+    status, body, _ = of_pacing.upstream(e)
+    return status == 404 and UNLISTABLE[404] in f"{body} {e}"
+
+
+async def mark_fan_gone(account_id: str, fan_id: int) -> None:
+    now = datetime.utcnow()
+    async with get_session() as s:
+        await s.execute(sqlite_insert(Fan).values(account_id=str(account_id), fan_id=int(fan_id), of_gone_at=now)
+                        .on_conflict_do_update(index_elements=["account_id", "fan_id"], set_={"of_gone_at": now}))
+
+
+async def _pull_whole_history(account_id: str, fan_id: int, *, budget_s: float | None = None,
+                              max_chunks: int | None = None) -> PullResult:
     from automation_executor import _make_client, _scrape_one_chat, _SCRAPE_MAX_PAGES, _SCRAPE_PAGE_SIZE  # noqa: PLC0415
     import of_pacing  # noqa: PLC0415
 
     loop = asyncio.get_running_loop()
-    deadline = loop.time() + _PULL_BUDGET_S
+    deadline = loop.time() + (_PULL_BUDGET_S if budget_s is None else budget_s)
+    chunks = _PULL_MAX_CHUNKS if max_chunks is None else max_chunks
     client = await asyncio.to_thread(_make_client, account_id)
 
-    async def pull():
+    async def pull() -> PullResult:
         inserted = seen = 0
-        for _ in range(_PULL_MAX_CHUNKS):
+        for _ in range(chunks):
             if loop.time() >= deadline:
                 break
-            chunk = await _scrape_one_chat(
-                account_id, client.user_id, client, fan_id, None,
-                page_size=_SCRAPE_PAGE_SIZE, max_pages=_SCRAPE_MAX_PAGES,
-                mode="pull", deadline=deadline,
-            )
+            try:
+                chunk = await _scrape_one_chat(
+                    account_id, client.user_id, client, fan_id, None,
+                    page_size=_SCRAPE_PAGE_SIZE, max_pages=_SCRAPE_MAX_PAGES,
+                    mode="pull", deadline=deadline,
+                )
+            except Exception as e:
+                if _of_user_gone(e):
+                    await mark_fan_gone(account_id, fan_id)
+                    return PullResult(inserted, seen, False, gone=True)
+                if of_pacing.upstream(e)[0] == 429:
+                    return PullResult(inserted, seen, False, rate_limited=True)
+                raise
             inserted += chunk.inserted
             seen += chunk.seen
             if chunk.rate_limited:
-                break
+                return PullResult(inserted, seen, False, rate_limited=True)
             if not chunk.history_saved:
                 continue
             if loop.time() < deadline and not chunk.gap_left:
-                return inserted, seen, True
+                return PullResult(inserted, seen, True)
             if not chunk.seen:
                 break
-        return inserted, seen, False
+        return PullResult(inserted, seen, False)
 
     return await of_pacing.walk(account_id, "chat_refresh", pull)
 
@@ -758,8 +791,9 @@ async def rescrape_chat_now(account_id: str, fan_id: int) -> dict[str, Any]:
     """Re-scrape ONE fan's chat from OF into the local DB — the chat ↻ refresh.
 
     Commits bounded chunks of history. Returns `complete` when the tracked gap
-    is filled, `partial` when the pull stops early, or `pending` while it is
-    still running. Only `complete` returns ok=true."""
+    is filled, `partial` when the pull stops early, `gone` when OF says the fan's
+    account is deleted, or `pending` while it is still running. Only `complete`
+    returns ok=true."""
     assert_account_owned(account_id)
     if platforms.unknown_refusal(account_id) is None:
         raise_if_refused(platforms.lack_refusal(account_id, platforms.Lack.THREAD_PEEK), "Chat history refresh")
@@ -775,9 +809,10 @@ async def rescrape_chat_now(account_id: str, fan_id: int) -> dict[str, Any]:
     exc = task.exception()
     if exc is not None:
         return {"account_id": account_id, "fan_id": fan_id, "ok": False, "status": "partial", "error": str(exc)}
-    inserted, seen, complete = task.result()
-    return {"account_id": account_id, "fan_id": fan_id, "ok": complete,
-            "status": "complete" if complete else "partial", "inserted": inserted, "seen": seen}
+    r = task.result()
+    status = "gone" if r.gone else "complete" if r.complete else "partial"
+    return {"account_id": account_id, "fan_id": fan_id, "ok": r.complete,
+            "status": status, "inserted": r.inserted, "seen": r.seen}
 
 
 @router.post("/admin/messages/detect-mass")

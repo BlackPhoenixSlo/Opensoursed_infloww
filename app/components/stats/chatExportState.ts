@@ -7,9 +7,9 @@ export type RankedRow = ChatExportRow & { rank: number };
 
 export type ExportRun =
   | { phase: "idle" }
+  | { phase: "pulling"; settled: number; need: number; total: number; current: string }
   | { phase: "running"; done: number; total: number; current: string }
-  | { phase: "done"; total: number; partial: number }
-  | { phase: "stopped"; done: number; total: number; reason: string };
+  | { phase: "done"; exported: number; partial: number; skipped: string[] };
 
 export interface ChatExportState {
   scope: string;
@@ -32,10 +32,10 @@ export type Action =
   | { type: "togglePick"; row: RankedRow; creator: string }
   | { type: "pickAll"; rows: RankedRow[]; creator: string }
   | { type: "clearPicks" }
-  | { type: "runStart"; total: number }
+  | { type: "runStart"; total: number; need: number }
+  | { type: "runPulling"; settled: number; current: string }
   | { type: "runStep"; done: number; current: string }
-  | { type: "runDone"; partial: number }
-  | { type: "runStopped"; done: number; reason: string }
+  | { type: "runDone"; exported: number; partial: number; skipped: string[] }
   | { type: "runDismiss" };
 
 export const INITIAL_STATE: ChatExportState = {
@@ -60,7 +60,7 @@ const same = (a: FanId, b: FanId) => String(a) === String(b);
 const picked = (s: ChatExportState, fanId: FanId) => s.picks.some((r) => same(r.fan_id, fanId));
 export const isPicked = (s: ChatExportState, creator: string, fanId: FanId) => s.scope === creator && picked(s, fanId);
 export const openFan = (s: ChatExportState, creator: string) => (s.scope === creator ? s.open : null);
-const running = (s: ChatExportState) => s.run.phase === "running";
+const running = (s: ChatExportState) => s.run.phase === "pulling" || s.run.phase === "running";
 
 function adopt(s: ChatExportState, creator: string): ChatExportState {
   return s.scope === creator ? s : { ...s, scope: creator, open: null, picks: [] };
@@ -108,15 +108,23 @@ export function chatExportReducer(state: ChatExportState, action: Action): ChatE
     case "clearPicks":
       return running(state) || !state.picks.length ? state : { ...state, picks: [] };
     case "runStart":
-      return running(state) ? state : { ...state, run: { phase: "running", done: 0, total: action.total, current: "" } };
+      if (running(state)) return state;
+      return {
+        ...state,
+        run: action.need > 0
+          ? { phase: "pulling", settled: 0, need: action.need, total: action.total, current: "" }
+          : { phase: "running", done: 0, total: action.total, current: "" },
+      };
+    case "runPulling":
+      return state.run.phase === "pulling"
+        ? { ...state, run: { ...state.run, settled: action.settled, current: action.current } } : state;
     case "runStep":
-      return state.run.phase === "running" ? { ...state, run: { ...state.run, done: action.done, current: action.current } } : state;
+      return state.run.phase === "pulling" || state.run.phase === "running"
+        ? { ...state, run: { phase: "running", done: action.done, total: state.run.total, current: action.current } } : state;
     case "runDone":
-      return state.run.phase === "running"
-        ? { ...state, run: { phase: "done", total: state.run.total, partial: action.partial } } : state;
-    case "runStopped":
-      return state.run.phase === "running"
-        ? { ...state, run: { phase: "stopped", done: action.done, total: state.run.total, reason: action.reason } } : state;
+      return running(state)
+        ? { ...state, run: { phase: "done", exported: action.exported, partial: action.partial, skipped: action.skipped } }
+        : state;
     case "runDismiss":
       return running(state) ? state : { ...state, run: { phase: "idle" } };
   }
@@ -130,11 +138,15 @@ export function runText(run: ExportRun): string | null {
   switch (run.phase) {
     case "idle":
       return null;
+    case "pulling":
+      return `Pulling full chats ${run.settled} of ${run.need}${run.current ? ` · ${run.current}` : ""}…`;
     case "running":
       return `Exporting ${run.done + 1} of ${run.total}${run.current ? ` · ${run.current}` : ""}…`;
-    case "done":
-      return `Exported ${run.total} chat${run.total === 1 ? "" : "s"}${run.partial ? ` · ${run.partial} with partial history` : ""}`;
-    case "stopped":
-      return `Stopped after ${run.done} of ${run.total}: ${run.reason}${run.done ? ` · saved the first ${run.done}` : ""}`;
+    case "done": {
+      const head = run.exported
+        ? `Exported ${run.exported} chat${run.exported === 1 ? "" : "s"}${run.partial ? ` · ${run.partial} with partial history` : ""}`
+        : "No chats exported";
+      return run.skipped.length ? `${head} · skipped ${run.skipped.length}: ${run.skipped.join(", ")}` : head;
+    }
   }
 }

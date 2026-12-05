@@ -13,7 +13,7 @@ from typing import Any, NamedTuple
 from sqlalchemy import func, select, update
 
 import privacy_backend
-from attribution_backfill import SETTLED_REVERSALS
+from attribution_backfill import REVERSED_STATUSES
 from db.engine import get_session
 from db.models import Transaction, TransactionScanHistory
 from fansly_revenue import TickResult, _mark_scanned
@@ -36,6 +36,7 @@ MIN_SCAN_S = 300
 WALK_GAP_S = 3600
 REVERSALS = {"REVERSED": "refunded", "TO_REFUND": "refund_pending"}
 CHARGEBACK = "chargedback"
+_STATUS_RANK = {"pending": 0, "cleared": 1, "refund_pending": 2, "refunded": 3, CHARGEBACK: 3}
 _QUIET = ("_unbanked", "_not_banked")
 _ISO = re.compile(r"[A-Z]{3}")
 _STAMP = re.compile(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(\.\d{1,7})?")
@@ -147,11 +148,7 @@ def parse_sale(row: Any, currency: tuple[str | None, str | None]) -> Sale | str:
 
 
 def _moves(held: str, seen: str) -> bool:
-    if held == seen or held in SETTLED_REVERSALS:
-        return False
-    if held == "refund_pending":
-        return seen in SETTLED_REVERSALS
-    return not (held == "cleared" and seen == "pending")
+    return _STATUS_RANK[seen] > _STATUS_RANK.get(held, -1)
 
 
 def _statement(client: Any, start: str, end: str) -> tuple[list, Any, int]:
@@ -192,7 +189,7 @@ async def _last_scan(account_id: str) -> datetime | None:
 
 
 async def _pending_marks(account_id: str, now: datetime) -> tuple[datetime | None, int]:
-    pending = (Transaction.account_id == account_id, Transaction.status == "pending",
+    pending = (Transaction.account_id == account_id, Transaction.status.in_(("pending", "refund_pending")),
                Transaction.provider_transaction_id.like("pv:%"))
     bound = now - PENDING_ANCHOR
     async with get_session() as s:
@@ -275,8 +272,8 @@ async def run_one_tick(account_id: str) -> TickResult:
         codes.add(sale.currency)
         kept.append(sale)
     sales = kept
-    _log_seen(account_id, seen)
     if not sales:
+        _log_seen(account_id, seen)
         await _mark_scanned(account_id, inserted=0)
         return TickResult(rows_inserted=0)
 
@@ -304,6 +301,8 @@ async def run_one_tick(account_id: str) -> TickResult:
                     values["status"] = sale.status
                     if sale.status == "cleared":
                         values["cleared_at"] = sale.cleared_at
+                elif status in REVERSED_STATUSES and sale.status not in REVERSED_STATUSES:
+                    seen["reversal_reverted"] = seen.get("reversal_reverted", 0) + 1
                 if fan_id is None and sale.buyer in buyers:
                     fan_id = values["fan_id"] = buyers[sale.buyer]
                 if values:
@@ -342,6 +341,7 @@ async def run_one_tick(account_id: str) -> TickResult:
             log.info("privacy_revenue_banked account=%s fan=%s kind=%s cents=%d currency=%s status=%s id=%s",
                      account_id, fan_id, sale.kind, sale.amount_cents, sale.currency, sale.status, sale.provider_id)
 
+    _log_seen(account_id, seen)
     await _mark_scanned(account_id, inserted=inserted)
     await _announce(account_id, banked, reason="insert", capped=True)
     await _announce(account_id, flipped, reason="status_flip", capped=False)

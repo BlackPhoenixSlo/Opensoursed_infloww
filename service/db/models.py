@@ -301,6 +301,7 @@ class Fan(Base):
     # OF chat-level mute; automations skip a muted creator we follow.
     is_muted: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=text("0"), default=False)
     joined_date: Mapped[str | None] = mapped_column(String)
+    of_gone_at: Mapped[datetime | None] = mapped_column(DateTime)
 
     # Dead columns of the removed deep_convo engine: dropping a SQLite column rewrites the table, which can corrupt the live WAL DB; drop only in its own deploy with a backup.
     deep_convo_state: Mapped[str] = mapped_column(String, nullable=False, default="missing")

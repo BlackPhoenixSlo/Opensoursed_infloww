@@ -1,55 +1,88 @@
-import type { ChatExportRow, ChatThreadMsg, ChatThreadPage, RescrapeResp } from "@/hooks/useStats";
-import { fanLabel, type ExportThread } from "@/components/stats/chatExportFormat";
-import { RelayError } from "@/lib/relay";
+import type { ChatExportRow, ChatPullResult, ChatThreadMsg, ChatThreadPage } from "@/hooks/useStats";
+import { fanLabel, type ExportThread, type SkippedChat } from "@/components/stats/chatExportFormat";
+import type { FanId } from "@/lib/fanId";
 
-export const MAX_PULLS = 6;
+export const MAX_POLL_ERRORS = 5;
 
-export type PullOutcome = { kind: "complete" } | { kind: "stalled" } | { kind: "error"; reason: string };
+export const SKIP_REASON = {
+  gone: "deleted OnlyFans account",
+  error: "could not pull the full chat",
+  rate_limited: "OnlyFans is busy, try again later",
+  read: "could not read the stored chat",
+} as const;
 
-function reasonOf(e: unknown): string {
-  if (e instanceof RelayError && e.status === 429) return "rate limited, try again later";
-  if (e instanceof Error) return e.message || "request failed";
-  return String(e);
-}
-
-// Re-join a pending pull at once: the relay forgets a finished pull, so after a pause the next call starts a new OF walk.
-export async function pullFullHistory(
-  post: () => Promise<RescrapeResp>, alive: () => boolean = () => true,
-): Promise<PullOutcome> {
-  for (let n = 0; n < MAX_PULLS && alive(); n++) {
-    let r: RescrapeResp;
-    try {
-      r = await post();
-    } catch (e) {
-      return { kind: "error", reason: reasonOf(e) };
-    }
-    if (r.status === "complete") return { kind: "complete" };
-    if (r.error) return { kind: "error", reason: /429|rate/i.test(r.error) ? "rate limited, try again later" : r.error };
-    if (r.status === "partial" && !r.inserted) return { kind: "stalled" };
-  }
-  return { kind: "stalled" };
-}
+export const PULL_NOTE: Record<Exclude<ChatPullResult, "complete" | "gone">, string> = {
+  stalled: "OnlyFans gave no older messages; showing what we have.",
+  rate_limited: "OnlyFans is busy, try again later. Showing what we have.",
+  error: "Could not pull the full chat. Showing what we have.",
+};
 
 export interface ExportDeps {
-  pull: (row: ChatExportRow) => Promise<PullOutcome>;
-  refresh: (row: ChatExportRow) => Promise<ChatExportRow | null>;
+  start: (fanIds: FanId[]) => Promise<unknown>;
+  rows: (fanIds: FanId[]) => Promise<{ rows: ChatExportRow[]; gone: FanId[] }>;
   page: (row: ChatExportRow, after: string | null) => Promise<ChatThreadPage>;
+  wait: () => Promise<void>;
+  pulling: (settled: number, current: string) => void;
   step: (done: number, row: ChatExportRow) => void;
 }
 
-export type ExportResult = { threads: ExportThread[]; stopped: string | null };
+export type ExportResult = { threads: ExportThread[]; skipped: SkippedChat[] };
 
-export async function gatherThreads(rows: { rank: number; row: ChatExportRow }[], deps: ExportDeps): Promise<ExportResult> {
-  const threads: ExportThread[] = [];
-  for (const { rank, row: picked } of rows) {
-    let row = picked;
-    deps.step(threads.length, row);
+const key = (id: FanId) => String(id);
+
+function skipReason(row: ChatExportRow, pulled: boolean, startFailed: boolean): string | null {
+  if (!pulled) return null;
+  if (startFailed) return SKIP_REASON.error;
+  switch (row.pull_result) {
+    case "gone": return SKIP_REASON.gone;
+    case "rate_limited": return SKIP_REASON.rate_limited;
+    case "complete": case "stalled": return null;
+    default: return SKIP_REASON.error;
+  }
+}
+
+export async function gatherThreads(picks: { rank: number; row: ChatExportRow }[], deps: ExportDeps): Promise<ExportResult> {
+  const ids = picks.map((p) => p.row.fan_id);
+  const need = new Set(picks.filter((p) => !p.row.history_complete).map((p) => key(p.row.fan_id)));
+  const fresh = new Map<string, ChatExportRow>();
+  const gone = new Set<string>();
+  let startFailed = false;
+  if (need.size) {
     try {
-      if (!row.history_complete) {
-        const out = await deps.pull(row);
-        if (out.kind === "error") return { threads, stopped: `pulling ${fanLabel(row)}'s chat failed (${out.reason})` };
-        row = (await deps.refresh(row)) ?? row;
+      await deps.start(picks.filter((p) => need.has(key(p.row.fan_id))).map((p) => p.row.fan_id));
+    } catch {
+      startFailed = true;
+    }
+    for (let errors = 0, polled = false; !startFailed && errors < MAX_POLL_ERRORS;) {
+      try {
+        const r = await deps.rows(ids);
+        errors = 0;
+        polled = true;
+        for (const row of r.rows) fresh.set(key(row.fan_id), row);
+        for (const id of r.gone) gone.add(key(id));
+      } catch {
+        errors++;
       }
+      const waiting = [...need].filter((id) => !gone.has(id) && !!fresh.get(id)?.pull);
+      const busy = waiting.map((id) => fresh.get(id)!).find((r) => r.pull === "running");
+      deps.pulling(need.size - waiting.length, busy ? fanLabel(busy) : "");
+      if (polled && !waiting.length) break;
+      await deps.wait();
+    }
+  }
+
+  const threads: ExportThread[] = [];
+  const skipped: SkippedChat[] = [];
+  for (const { rank, row: picked } of picks) {
+    const id = key(picked.fan_id);
+    const row = fresh.get(id) ?? picked;
+    const reason = gone.has(id) ? SKIP_REASON.gone : skipReason(row, need.has(id), startFailed);
+    if (reason) {
+      skipped.push({ rank, row, reason });
+      continue;
+    }
+    deps.step(threads.length + skipped.length, row);
+    try {
       const messages: ChatThreadMsg[] = [];
       let after: string | null = null;
       let complete = false;
@@ -60,9 +93,9 @@ export async function gatherThreads(rows: { rank: number; row: ChatExportRow }[]
         after = p.next;
       } while (after);
       threads.push({ rank, row, messages, complete });
-    } catch (e) {
-      return { threads, stopped: reasonOf(e) };
+    } catch {
+      skipped.push({ rank, row, reason: SKIP_REASON.read });
     }
   }
-  return { threads, stopped: null };
+  return { threads, skipped };
 }

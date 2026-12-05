@@ -814,13 +814,17 @@ export interface ChatExportRow {
   history_complete: boolean;
   ai_sold: boolean;
   currency: string;
+  pull: "queued" | "running" | null;
+  pull_result: ChatPullResult | null;
 }
+export type ChatPullResult = "complete" | "stalled" | "rate_limited" | "error" | "gone";
 export interface ChatExportResp {
   account_id: string;
   rows: ChatExportRow[];
   total: number;
   offset: number;
   has_more: boolean;
+  gone: FanId[];
   currency: string;
 }
 export interface ChatThreadMsg {
@@ -842,7 +846,7 @@ export interface ChatThreadPage {
   history_complete: boolean;
   currency: string;
 }
-export interface RescrapeResp { ok: boolean; status: "complete" | "partial" | "pending"; inserted?: number; error?: string }
+export const CHAT_PULL_POLL_MS = 3000;
 
 export function useChatExport(accountId: string, minCents: number, maxCents: number, offset: number, limit = 50) {
   return useQuery<ChatExportResp>({
@@ -856,6 +860,8 @@ export function useChatExport(accountId: string, minCents: number, maxCents: num
     },
     ...CACHE,
     enabled: !!accountId,
+    // eslint-disable-next-line local/no-fixed-polling -- no SSE event for pull progress; polls only while a pull is queued or running
+    refetchInterval: (q) => (q.state.data?.rows.some((r) => r.pull) ? CHAT_PULL_POLL_MS : false),
   });
 }
 
@@ -879,17 +885,17 @@ export function useChatThread(accountId: string, fanId: FanId, until: string | n
   });
 }
 
-export function rescrapeNow(accountId: string, fanId: FanId): Promise<RescrapeResp> {
-  const qs = new URLSearchParams({ account_id: accountId, fan_id: String(fanId) });
-  return relay.post<RescrapeResp>(`/admin/stats/chat-export/rescrape?${qs}`, undefined, { cellAccountId: accountId });
+export function startChatPull(accountId: string, fanIds: FanId[]): Promise<unknown> {
+  const qs = new URLSearchParams({ account_id: accountId });
+  return relay.post(`/admin/stats/chat-export/pull?${qs}`, { fan_ids: fanIds.map(Number) }, { cellAccountId: accountId });
 }
 
-export async function fetchChatExportRow(
-  accountId: string, fanId: FanId, minCents: number, maxCents: number,
-): Promise<ChatExportRow | null> {
+export function fetchChatExportRows(
+  accountId: string, fanIds: FanId[], minCents: number, maxCents: number,
+): Promise<ChatExportResp> {
   const qs = new URLSearchParams({
-    account_id: accountId, fan_id: String(fanId), min_cents: String(minCents), max_cents: String(maxCents),
+    account_id: accountId, min_cents: String(minCents), max_cents: String(maxCents), limit: "200",
   });
-  const r = await relay.get<ChatExportResp>(`/admin/stats/chat-export?${qs}`, { ...BG_CTX, cellAccountId: accountId });
-  return r.rows[0] ?? null;
+  for (const id of fanIds) qs.append("fan_id", String(id));
+  return relay.get<ChatExportResp>(`/admin/stats/chat-export?${qs}`, { ...BG_CTX, cellAccountId: accountId });
 }

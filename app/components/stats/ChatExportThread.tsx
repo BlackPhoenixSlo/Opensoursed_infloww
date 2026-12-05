@@ -1,22 +1,16 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 
 import { useQueryClient } from "@tanstack/react-query";
 
-import { pullFullHistory, type PullOutcome } from "@/components/stats/chatExportPull";
+import { foldMass, massHidden } from "@/components/stats/chatExportFormat";
+import { PULL_NOTE } from "@/components/stats/chatExportPull";
 import { IfButton } from "@/components/ui/infloww";
 import { Skeleton } from "@/components/ui/Skeleton";
-import { rescrapeNow, useChatThread, type ChatExportRow, type ChatThreadMsg } from "@/hooks/useStats";
+import { startChatPull, useChatThread, type ChatExportRow, type ChatThreadMsg } from "@/hooks/useStats";
 import { cn } from "@/lib/utils";
 import { fmtDateTime, money } from "@/lib/format";
-
-type PullState = { phase: "idle" | "pulling" } | PullOutcome;
-
-const PULL_NOTE: Record<"stalled" | "error", string> = {
-  stalled: "OnlyFans gave no older messages; showing what we have.",
-  error: "Could not pull the full chat",
-};
 
 function Chip({ className, children }: { className?: string; children: React.ReactNode }) {
   return <span className={cn("rounded-full px-1.5 py-px text-[11px] leading-4", className)}>{children}</span>;
@@ -44,7 +38,6 @@ function Bubble({ m, currency }: { m: ChatThreadMsg; currency: string }) {
           </Chip>
         )}
         {m.tip && <Chip className="bg-warn/15 text-warn">tip</Chip>}
-        {m.mass && <Chip className="bg-bg-elev-2 text-fg-dim">mass</Chip>}
         {m.ai && <Chip className="bg-info/15 text-info">AI</Chip>}
       </div>
     </li>
@@ -54,34 +47,50 @@ function Bubble({ m, currency }: { m: ChatThreadMsg; currency: string }) {
 export default function ChatExportThread({ accountId, row }: { accountId: string; row: ChatExportRow }) {
   const qc = useQueryClient();
   const q = useChatThread(accountId, row.fan_id, row.cut_at, true);
-  const [pull, setPull] = useState<PullState>({ phase: "idle" });
+  const [failed, setFailed] = useState(false);
   const started = useRef(false);
+  const seen = useRef(`${row.msgs}|${row.pull}`);
+
+  const start = useCallback(() => {
+    setFailed(false);
+    startChatPull(accountId, [row.fan_id])
+      .catch(() => setFailed(true))
+      .finally(() => void qc.invalidateQueries({ queryKey: ["stats", "chat-export", accountId] }));
+  }, [accountId, row.fan_id, qc]);
 
   useEffect(() => {
-    if (row.history_complete || started.current) return;
+    if (row.history_complete || row.pull || row.pull_result || started.current) return;
     started.current = true;
-    let alive = true;
-    setPull({ phase: "pulling" });
-    void pullFullHistory(() => rescrapeNow(accountId, row.fan_id), () => alive).then((out) => {
-      if (!alive) return;
-      setPull(out);
-      void qc.invalidateQueries({ queryKey: ["stats", "chat-export-thread", accountId, row.fan_id] });
-      void qc.invalidateQueries({ queryKey: ["stats", "chat-export", accountId] });
-    });
-    return () => { alive = false; started.current = false; };
-  }, [accountId, row.fan_id, row.history_complete, qc]);
+    start();
+  }, [row.history_complete, row.pull, row.pull_result, start]);
+
+  useEffect(() => {
+    const now = `${row.msgs}|${row.pull}`;
+    if (seen.current === now) return;
+    seen.current = now;
+    void qc.invalidateQueries({ queryKey: ["stats", "chat-export-thread", accountId, row.fan_id] });
+  }, [row.msgs, row.pull, accountId, row.fan_id, qc]);
 
   const messages = q.data?.pages.flatMap((p) => p.messages) ?? [];
   const currency = q.data?.pages[0]?.currency ?? row.currency;
+  const result = row.pull_result;
+  const note = row.pull || row.history_complete ? null
+    : failed ? PULL_NOTE.error
+    : result === "stalled" || result === "rate_limited" || result === "error" ? PULL_NOTE[result] : null;
 
   return (
     <div className="space-y-3 rounded-b-[10px] border-t border-border bg-bg px-3 py-3 md:px-4">
-      {"phase" in pull && pull.phase === "pulling" && (
-        <p role="status" className="text-[13px] text-accent">Pulling full chat…</p>
+      {row.pull && (
+        <p role="status" className="text-[13px] text-accent">
+          {row.pull === "running" ? "Pulling full chat…" : "Waiting to pull the full chat…"}
+        </p>
       )}
-      {"kind" in pull && pull.kind !== "complete" && (
-        <p role="status" className="text-[13px] text-warn">
-          {pull.kind === "error" ? `${PULL_NOTE.error}: ${pull.reason}` : PULL_NOTE.stalled}
+      {note && (
+        <p role="status" className="flex flex-wrap items-center gap-2 text-[13px] text-warn">
+          {note}
+          {(failed || result !== "stalled") && (
+            <IfButton variant="link" className="h-auto text-[13px]" onClick={start}>Try again</IfButton>
+          )}
         </p>
       )}
       {q.isPending ? (
@@ -92,7 +101,9 @@ export default function ChatExportThread({ accountId, row }: { accountId: string
         <p className="text-[13px] text-muted">No messages stored for this fan yet.</p>
       ) : (
         <ol aria-label="Chat" className="space-y-2">
-          {messages.map((m) => <Bubble key={m.id} m={m} currency={currency} />)}
+          {foldMass(messages).map((it, i) => it.kind === "msg" ? <Bubble key={it.m.id} m={it.m} currency={currency} /> : (
+            <li key={`mass-${i}`} className="text-center text-[12px] text-muted">{fmtDateTime(it.at)} · {massHidden(it.n)}</li>
+          ))}
         </ol>
       )}
       {q.hasNextPage && (

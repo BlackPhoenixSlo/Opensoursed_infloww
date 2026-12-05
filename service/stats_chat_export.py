@@ -1,9 +1,14 @@
 from __future__ import annotations
 
+import asyncio
+import json
+import logging
+from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, Query
+from pydantic import BaseModel, Field
 from sqlalchemy import text
 
 import platforms
@@ -14,6 +19,7 @@ from db.engine import get_session
 from of_rich_text import of_plain
 from stats_window import report_scope_ids, stats_guard
 
+log = logging.getLogger("of-relay.chat_export")
 router = APIRouter(dependencies=[Depends(stats_guard)])
 
 # Owner: drop templated/fan-out sends only; 1:1 AI and chatter kinds (full_ai_chat, autoreply, ai_chatter...) stay in.
@@ -27,6 +33,10 @@ MASS_LIKE_KINDS: tuple[str, ...] = (
 DM_KINDS: tuple[str, ...] = ("tip", "ppv_message")
 BURST_GAP_S = 180
 BURST_MIN_FANS = 5
+PULL_RUN_BUDGET_S = 300.0
+PULL_RUN_MAX_CHUNKS = 200
+PULL_IDLE_RUNS = 2
+MAX_PULL_FANS = 200
 
 _TS = "%Y-%m-%d %H:%M:%S.%f"
 _KINDS_SQL = ", ".join(f"'{k}'" for k in MASS_LIKE_KINDS)
@@ -64,7 +74,9 @@ WITH s AS (
   FROM transactions t
   LEFT JOIN messages m ON m.account_id = t.account_id AND m.fan_id = t.fan_id AND m.message_id = t.message_id
   WHERE t.account_id = :aid AND t.fan_id IS NOT NULL AND t.kind IN ({_DM_SQL}) AND t.status IN ({_TRACKED_SQL})
-    AND (:fid IS NULL OR t.fan_id = :fid) AND {_mass_like('m')} = 0
+    AND (:fids IS NULL OR t.fan_id IN (SELECT value FROM json_each(:fids))) AND {_mass_like('m')} = 0
+    AND NOT EXISTS (SELECT 1 FROM fans g WHERE g.account_id = t.account_id AND g.fan_id = t.fan_id
+      AND g.of_gone_at IS NOT NULL)
 ), r AS (
   SELECT fan_id, id, occurred_at, ai,
     SUM(cents) OVER (PARTITION BY fan_id ORDER BY occurred_at, id ROWS UNBOUNDED PRECEDING) AS run,
@@ -152,6 +164,68 @@ def _parse_until(raw: str | None, field: str) -> str | None:
     return dt.strftime(_TS)
 
 
+@dataclass
+class _Pulls:
+    queue: list[int] = field(default_factory=list)
+    running: int | None = None
+    last: dict[int, str] = field(default_factory=dict)
+    task: asyncio.Task | None = None
+
+
+_pulls: dict[str, _Pulls] = {}
+
+
+def _pull_state(account_id: str, fan_id: int) -> tuple[str | None, str | None]:
+    p = _pulls.get(account_id)
+    if p is None:
+        return None, None
+    if p.running == fan_id:
+        return "running", None
+    if fan_id in p.queue:
+        return "queued", None
+    return None, p.last.get(fan_id)
+
+
+async def _pull_chat(account_id: str, fan_id: int) -> str:
+    from messages import _pull_whole_history
+
+    idle = 0
+    while True:
+        r = await _pull_whole_history(account_id, fan_id, budget_s=PULL_RUN_BUDGET_S, max_chunks=PULL_RUN_MAX_CHUNKS)
+        if r.gone:
+            return "gone"
+        if r.complete:
+            return "complete"
+        if r.rate_limited:
+            return "rate_limited"
+        idle = 0 if r.inserted else idle + 1
+        if idle >= PULL_IDLE_RUNS:
+            return "stalled"
+
+
+async def _drain(account_id: str, p: _Pulls) -> None:
+    try:
+        while p.queue:
+            fan_id = p.running = p.queue.pop(0)
+            try:
+                out = await _pull_chat(account_id, fan_id)
+            except Exception:
+                log.warning("chat_export_pull_failed account=%s chat=%s", account_id, fan_id, exc_info=True)
+                out = "error"
+            p.running = None
+            p.last[fan_id] = out
+            if out == "rate_limited":
+                p.last.update({f: "rate_limited" for f in p.queue})
+                p.queue.clear()
+    finally:
+        p.running = None
+        p.task = None
+
+
+class PullBody(BaseModel):
+    fan_ids: list[int] = Field(..., min_length=1, max_length=MAX_PULL_FANS)
+
+
 @router.get("/admin/stats/chat-export")
 async def chat_export(
     account_id: str = Query(...),
@@ -159,49 +233,68 @@ async def chat_export(
     max_cents: int = Query(50000, ge=0),
     limit: int = Query(50, ge=1, le=200),
     offset: int = Query(0, ge=0),
-    fan_id: int | None = Query(None, description="Only this fan's row, e.g. to re-read it after a pull"),
+    fan_id: list[int] | None = Query(None, description="Only these fans' rows, e.g. to watch a pull"),
 ) -> dict[str, Any]:
     """Fans whose 1:1 chat spend (chat tips + DM PPV, cleared and pending) falls in [min, max], then the
     fans above max cut at the sale that crossed max. Sales on mass-like sends are left out; a DM PPV the
-    ledger never linked to a message still counts, reported apart as `unverified_cents`."""
+    ledger never linked to a message still counts, reported apart as `unverified_cents`. Fans OF reported
+    deleted are left out; with `fan_id`, `gone` lists the asked ones that are."""
     if max_cents < min_cents:
         raise HTTPException(status_code=400, detail="max_cents below min_cents")
     currency = await _one_creator(account_id)
+    fids = json.dumps(fan_id) if fan_id else None
     async with get_session() as s:
         rows = (await s.execute(text(EXPORT_SQL), {
             "aid": account_id, "min": min_cents, "max": max_cents, "limit": limit, "offset": offset,
-            "fid": fan_id,
+            "fids": fids,
         })).all()
-    out = [{
-        "fan_id": int(r.fan_id),
-        "name": r.of_display_name,
-        "username": r.of_username,
-        "first_at": _iso(r.first_at),
-        "last_at": _iso(r.last_at),
-        "chat_cents": int(r.chat_cents),
-        "unverified_cents": int(r.unverified_cents or 0),
-        "lifetime_cents": int(r.lifetime_cents or 0),
-        "cut_at": _iso(r.cut_at),
-        "made_cents": int(r.made_cents),
-        "msgs": int(r.msgs or 0),
-        "history_complete": bool(r.complete),
-        "ai_sold": bool(r.ai_sold),
-        "currency": currency,
-    } for r in rows]
+        gone = [] if fids is None else [int(f) for f in (await s.execute(text(
+            "SELECT fan_id FROM fans WHERE account_id = :aid AND of_gone_at IS NOT NULL "
+            "AND fan_id IN (SELECT value FROM json_each(:fids))"), {"aid": account_id, "fids": fids})).scalars()]
+    out = []
+    for r in rows:
+        pull, result = _pull_state(account_id, int(r.fan_id))
+        out.append({
+            "fan_id": int(r.fan_id),
+            "name": r.of_display_name,
+            "username": r.of_username,
+            "first_at": _iso(r.first_at),
+            "last_at": _iso(r.last_at),
+            "chat_cents": int(r.chat_cents),
+            "unverified_cents": int(r.unverified_cents or 0),
+            "lifetime_cents": int(r.lifetime_cents or 0),
+            "cut_at": _iso(r.cut_at),
+            "made_cents": int(r.made_cents),
+            "msgs": int(r.msgs or 0),
+            "history_complete": bool(r.complete),
+            "ai_sold": bool(r.ai_sold),
+            "currency": currency,
+            "pull": pull,
+            "pull_result": result,
+        })
     total = int(rows[0].n_rows) if rows else 0
     return {"account_id": account_id, "rows": out, "total": total, "offset": offset,
-            "has_more": offset + len(out) < total,
+            "has_more": offset + len(out) < total, "gone": gone,
             "currency": currency}
 
 
-@router.post("/admin/stats/chat-export/rescrape")
-async def chat_export_rescrape(account_id: str = Query(...), fan_id: int = Query(...)) -> dict[str, Any]:
-    """The chat refresh (`rescrape-now`) under the Chat export page's own grant, so the page needs no
-    /admin/messages access."""
+@router.post("/admin/stats/chat-export/pull")
+async def chat_export_pull(body: PullBody, account_id: str = Query(...)) -> dict[str, Any]:
+    """Queues full-history pulls for these fans; the Creator's queue pulls one chat at a time in the
+    background, each until its start is reached, OF reports the account deleted, OF rate-limits, or two
+    runs in a row add nothing. Rate-limited drops the rest of the queue. Watch it on the list's `pull`."""
     await _one_creator(account_id)
-    from messages import rescrape_chat_now
-
-    return await rescrape_chat_now(account_id, fan_id)
+    p = _pulls.setdefault(account_id, _Pulls())
+    queued = 0
+    for fan_id in dict.fromkeys(body.fan_ids):
+        if fan_id == p.running or fan_id in p.queue:
+            continue
+        p.last.pop(fan_id, None)
+        p.queue.append(fan_id)
+        queued += 1
+    if p.queue and p.task is None:
+        p.task = asyncio.create_task(_drain(account_id, p), name=f"chat-export-pull-{account_id}")
+    return {"account_id": account_id, "queued": queued, "waiting": len(p.queue)}
 
 
 @router.get("/admin/stats/chat-export/thread")

@@ -209,6 +209,64 @@ def case_rival_sites_flagged_on_privacy_only() -> None:
     assert send_chain.chain("me acha no onlyfans", [], False).text == "me acha no onlyfans"
 
 
+_EMOJI_RIVAL_PROFILES = (
+    "não uso onlyfans💋.com/lari",
+    "não uso onlyfans 💋\ufe0f\u200d /lari",
+    "não tenho onlyfans💋 @lari",
+)
+_EMOJI_RIVAL_REFUSAL = "não tenho onlyfans 💋, só privacy"
+
+
+def case_negated_rival_profiles_still_trip_the_guard() -> None:
+    for text in (
+        "Não uso onlyfans.com/lari pra conversar, assina por lá",
+        "não uso fansly/lari",
+        "não uso of.com",
+        "não uso justfor.fans",
+        "não tenho onlyfans @lari",
+        "não uso @onlyfans",
+        "não tenho @lari onlyfans",
+        *_EMOJI_RIVAL_PROFILES,
+    ):
+        assert og.scan_offplatform(text, rivals=True) == ["rival"], text
+        assert og.scan_offplatform(text) == [], text
+    assert og.scan_offplatform("não tenho onlyfans, só privacy", rivals=True) == []
+    assert og.scan_offplatform(_EMOJI_RIVAL_REFUSAL, rivals=True) == []
+
+
+def case_rival_aliases_require_the_privacy_guard() -> None:
+    for text in ("only  fans", "only-fans", "only_fans", "only💋fans", "loyalfans", "meu OF", "tenho OF"):
+        assert og.scan_offplatform(text, rivals=True) == ["rival"], text
+        assert og.scan_offplatform(text) == [], text
+    for text in ("my loyal fans", "one of the best", "Fanny", "privacy"):
+        assert og.scan_offplatform(text, rivals=True) == [], text
+
+
+async def case_finalize_draft_guards_emoji_split_onlyfans_before_stripping() -> None:
+    from automations._outbound import finalize_draft
+
+    with _platforms({PRIV: "privacy"}):
+        priv = await finalize_draft("only💋fans", account_id=PRIV, fan_id=1, purpose="t", strip_emoji=True)
+        of = await finalize_draft("only💋fans", account_id=OF, fan_id=1, purpose="t", strip_emoji=True)
+    assert priv[1] == ["rival"] and priv[0] != "onlyfans", priv
+    assert of == ("onlyfans", []), of
+
+
+async def case_finalize_draft_guards_negated_rival_profiles_before_stripping() -> None:
+    from automations._outbound import finalize_draft
+    from automations._textutil import strip_emojis
+
+    deflections = {strip_emojis(text) for text in _voice.HER.off_deflections}
+    with _platforms({PRIV: "privacy"}):
+        for text in _EMOJI_RIVAL_PROFILES:
+            out, reasons = await finalize_draft(text, account_id=PRIV, fan_id=1, purpose="t", strip_emoji=True)
+            assert reasons == ["rival"] and out in deflections, (text, out, reasons)
+        out, reasons = await finalize_draft(
+            _EMOJI_RIVAL_REFUSAL, account_id=PRIV, fan_id=1, purpose="t", strip_emoji=True,
+        )
+    assert (out, reasons) == ("não tenho onlyfans , só privacy", [])
+
+
 async def case_finalize_draft_rivals_keyed_on_platform() -> None:
     from automations._outbound import finalize_draft
     text = "me acha no onlyfans amor"
