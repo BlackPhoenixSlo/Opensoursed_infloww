@@ -52,8 +52,8 @@ vi.mock("@/hooks/useLastPurchases", () => ({
 }));
 const { sales } = vi.hoisted(() => ({
   sales: {
-    seeded: false, unsold: false, items: null as unknown[] | null,
-    summary: null as Record<string, unknown> | null,
+    historyLoaded: true, seeded: false, unsold: false, items: null as unknown[] | null,
+    summary: null as Record<string, unknown> | null, currency: "USD" as string | null,
   },
 }));
 const SALE = {
@@ -71,23 +71,35 @@ const UNSOLD_MEDIA = {
   createdAt: "2026-01-05T03:04:05Z",
   media: [{ id: 12, type: "photo", files: { full: { url: "https://cdn.test/u-full.jpg" }, thumb: { url: "https://cdn.test/u-thumb.jpg" } } }],
 };
-const { historyArgs } = vi.hoisted(() => ({ historyArgs: vi.fn() }));
-vi.mock("@/hooks/useFanPpvHistory", () => ({
-  useFanPpvHistory: (...args: unknown[]) => (historyArgs(...args), {
-    data: { items: sales.items ?? (sales.seeded ? [SALE] : []), summary: sales.summary ?? { max_cents: sales.seeded ? 1000 : 0, avg_cents: 0 }, currency: "USD" },
-    isLoading: false,
-  }),
-}));
-vi.mock("@/hooks/useFanChatMedia", () => ({
-  useFanChatMedia: (_a: string, _f: number, opts: { purchased: boolean }) => ({
-    data: {
-      pages: opts.purchased
-        ? (sales.seeded ? [{ list: [SALE_MEDIA] }] : [])
-        : (sales.unsold ? [{ list: [UNSOLD_MEDIA] }] : []),
+const { historyArgs, historyWire } = vi.hoisted(() => ({ historyArgs: vi.fn(), historyWire: { enabled: false } }));
+vi.mock("@/hooks/useFanPpvHistory", async (orig) => {
+  const actual = await orig<typeof import("@/hooks/useFanPpvHistory")>();
+  return {
+    useFanPpvHistory: (...args: Parameters<typeof actual.useFanPpvHistory>) => {
+      historyArgs(...args);
+      return historyWire.enabled ? actual.useFanPpvHistory(...args) : {
+        data: sales.historyLoaded ? { items: sales.items ?? (sales.seeded ? [SALE] : []), summary: sales.summary ?? { max_cents: sales.seeded ? 1000 : 0, avg_cents: 0 }, currency: sales.currency } : undefined,
+        isLoading: false,
+      };
     },
-    isLoading: false, fetchNextPage: vi.fn(), hasNextPage: false,
-  }),
-}));
+  };
+});
+const { mediaWire } = vi.hoisted(() => ({ mediaWire: { enabled: false } }));
+vi.mock("@/hooks/useFanChatMedia", async (orig) => {
+  const actual = await orig<typeof import("@/hooks/useFanChatMedia")>();
+  return {
+    useFanChatMedia: (...args: Parameters<typeof actual.useFanChatMedia>) => mediaWire.enabled
+      ? actual.useFanChatMedia(...args)
+      : {
+        data: {
+          pages: args[2]?.purchased
+            ? (sales.seeded ? [{ list: [SALE_MEDIA] }] : [])
+            : (sales.unsold ? [{ list: [UNSOLD_MEDIA] }] : []),
+        },
+        isLoading: false, fetchNextPage: vi.fn(), hasNextPage: false,
+      },
+  };
+});
 const { insights } = vi.hoisted(() => ({ insights: { current: undefined as unknown } }));
 vi.mock("@/hooks/useFanInsights", () => ({
   useFanInsights: () => ({ data: insights.current }),
@@ -152,10 +164,14 @@ function renderInsights({
 
 beforeEach(() => {
   viewport.wide = false;
+  mediaWire.enabled = false;
+  historyWire.enabled = false;
+  sales.historyLoaded = true;
   sales.seeded = false;
   sales.unsold = false;
   sales.items = null;
   sales.summary = null;
+  sales.currency = "USD";
   insights.current = undefined;
   historyArgs.mockClear();
   qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
@@ -682,14 +698,16 @@ describe("Fan insights Spending behavior", () => {
     expect(within(defs[3]).getByText(/Avg$/).textContent).toBe("$170.67 Avg");
   });
 
-  it("Last spend and Highest spend never read below a bought PPV the chart shows", () => {
+  it("an opened PPV without a ledger sale cannot override Last or Highest spend", () => {
     sales.seeded = true;
-    sales.summary = { count: 1, max_cents: 500, avg_cents: 500, highest: { kind: "tip", cents: 500, at: "2025-12-01T00:00:00Z" } };
+    sales.items = [];
+    const tip = { kind: "tip", cents: 500, at: "2025-12-01T00:00:00Z" };
+    sales.summary = { last: tip, highest: tip };
     renderInsights();
     const rows = rowsOf(screen.getByRole("region", { name: "Spending behavior" }));
 
-    expect(rows[1][1]).toMatch(/PPV \| \$10$/);
-    expect(rows[4]).toEqual(["Highest spend", "$10PPV | Jan 2, 2026"]);
+    expect(rows[1][1]).toMatch(/Tip \| \$5$/);
+    expect(rows[4]).toEqual(["Highest spend", "$5Tip | Dec 1, 2025"]);
   });
 });
 
@@ -701,7 +719,88 @@ function pillsOf(chart: HTMLElement): string[] {
   return within(chart).getAllByTitle(/^(Bought|Locked) /).map((p) => p.getAttribute("title")!.split("\n")[0]);
 }
 
+describe("Fan drawer media paging", () => {
+  function mockGallery(list: unknown[], hasMore: boolean, failNext = false) {
+    mediaWire.enabled = true;
+    const fetches = vi.fn(async (path: string) => {
+      const next = new URL(path, "http://local.test").searchParams.has("last_id");
+      if (next && failNext) throw new Error("429");
+      return next ? { list: [], hasMore: false } : { list, hasMore, nextLastId: "older" };
+    });
+    relayGet.mockImplementation((path: string) => path.includes("/media?") ? fetches(path) : Promise.resolve({}));
+    return fetches;
+  }
+
+  it.each([
+    ["two unsold with a cursor", [UNSOLD_MEDIA, { ...UNSOLD_MEDIA, id: 602 }], true, true],
+    ["one unsold without a cursor", [UNSOLD_MEDIA], false, false],
+  ] as const)("opening with %s fetches only the first page", async (_name, list, hasMore, expectOlder) => {
+    const fetches = mockGallery([...list], hasMore);
+    renderInsights();
+    await screen.findByText("Max:");
+    expect(fetches).toHaveBeenCalledTimes(1);
+    expect(screen.queryAllByRole("button", { name: "Older" })).toHaveLength(Number(expectOlder));
+  });
+
+  it("fetches the next cursor when Older is clicked", async () => {
+    const fetches = mockGallery([UNSOLD_MEDIA, { ...UNSOLD_MEDIA, id: 602 }], true);
+    renderInsights();
+    await screen.findByText("Max:");
+    await userEvent.click(screen.getByRole("button", { name: "Older" }));
+    expect(fetches).toHaveBeenCalledTimes(2);
+    expect(fetches.mock.calls[1][0]).toContain("last_id=older");
+  });
+
+  it("stops automatic paging on a failed cursor and shows Retry with partial points and fallback stats", async () => {
+    const fetches = mockGallery([UNSOLD_MEDIA], true, true);
+    sales.currency = null;
+    insights.current = { ppv_recent: { count: 4, bought: 1, buy_rate_pct: 25, highest_cents: 30, lowest_cents: 5, currency: "CLP" } };
+    renderInsights();
+    await screen.findByText(/Couldn't load PPVs/);
+    expect(fetches).toHaveBeenCalledTimes(2);
+    await userEvent.click(screen.getByRole("tab", { name: "Sales" }));
+    const chart = screen.getByRole("group", { name: "PPV timeline" });
+    expect(within(chart).getByText("Max:").textContent).toBe("Max: CLP\u00a030");
+    expect(pillsOf(chart)).toEqual(["Locked —"]);
+    expect(rowsOf(screen.getByRole("region", { name: "Sales" }))).toEqual([
+      ["Buy rate", "1/4 (25%)"], ["Highest price", "CLP\u00a030"], ["Lowest price", "CLP\u00a05"],
+    ]);
+    await userEvent.click(within(chart).getByRole("button", { name: "Retry" }));
+    await within(chart).findByText(/Couldn't load PPVs/);
+    expect(fetches).toHaveBeenCalledTimes(3);
+  });
+
+  it("keeps server paging reachable after five free-only pages", async () => {
+    mediaWire.enabled = true;
+    const fetches = vi.fn(async (path: string) => {
+      const cursor = Number(new URL(path, "http://local.test").searchParams.get("last_id"));
+      return { list: [{ ...UNSOLD_MEDIA, id: cursor, price: 0 }], hasMore: cursor < 5, nextLastId: String(cursor + 1) };
+    });
+    relayGet.mockImplementation((path: string) => path.includes("/media?") ? fetches(path) : Promise.resolve({}));
+    renderInsights();
+    await waitFor(() => expect(fetches).toHaveBeenCalledTimes(5));
+    await userEvent.click(screen.getByRole("tab", { name: "Sales" }));
+    await userEvent.click(screen.getByRole("button", { name: "Load more from server" }));
+    expect(fetches).toHaveBeenCalledTimes(6);
+  });
+});
+
 describe("Fan insights PPV timeline", () => {
+  it.each([
+    { historyLoaded: true, recentCurrency: null, pill: "Locked —", max: "Max: —" },
+    { historyLoaded: true, recentCurrency: "USD", pill: "Locked —", max: "Max: —" },
+    { historyLoaded: false, recentCurrency: "CLP", pill: "Locked CLP\u00a015", max: "Max: CLP\u00a015" },
+  ])("formats the chart with history loaded=$historyLoaded and insights currency=$recentCurrency", ({ historyLoaded, recentCurrency, pill, max }) => {
+    sales.unsold = true;
+    sales.historyLoaded = historyLoaded;
+    sales.currency = null;
+    insights.current = { ppv_recent: { count: 1, bought: 0, buy_rate_pct: 0, highest_cents: 15, lowest_cents: 15, currency: recentCurrency } };
+    renderInsights();
+    const chart = screen.getByRole("group", { name: "PPV timeline" });
+    expect(pillsOf(chart)).toEqual([pill]);
+    expect(within(chart).getByText("Max:").textContent).toBe(max);
+  });
+
   it("the Spending card charts every priced PPV sent, bought and locked, under its Max and Min; with nothing sent the empty text shows", () => {
     sales.seeded = true;
     sales.unsold = true;
@@ -720,12 +819,14 @@ describe("Fan insights PPV timeline", () => {
     cleanup();
     qc.clear();
 
-    sales.seeded = false;
+    sales.historyLoaded = true;
+  sales.seeded = false;
     sales.unsold = false;
     renderInsights();
     const empty = screen.getByRole("region", { name: "Spending behavior" });
-    expect(within(empty).getByText("No PPVs sent yet.")).toBeTruthy();
-    expect(within(empty).queryByRole("group", { name: "PPV timeline" })).toBeNull();
+    const emptyChart = within(empty).getByRole("group", { name: "PPV timeline" });
+    expect(within(emptyChart).getByText("No PPVs sent yet.")).toBeTruthy();
+    expect(within(emptyChart).queryByTestId("ppv-chart-scroll")).toBeNull();
   });
 
   it("Full history ↗ selects the Sales tab, whose first block is the PPV timeline with thumbs", async () => {
@@ -773,6 +874,7 @@ describe("Fan insights Sales tab", () => {
 
   it.each([["USD", "$34", "$5"], ["EUR", "€34.00", "€5.00"]])("without the chat gallery (%s), Buy rate, Highest and Lowest price fall back to recent PPV insights in the Creator's currency", async (currency, hi, lo) => {
     platform.current = "fansly";
+    sales.currency = null;
     const user = userEvent.setup();
     insights.current = {
       spending_power: { label: "Bottom", spend_30d_cents: 0, population: 25 },
@@ -802,6 +904,36 @@ describe("Fan insights Sales tab", () => {
       { queryKey: ["last-purchases", "acct-a"] },
       { queryKey: ["of-user", "acct-a", 7] },
       { queryKey: ["fan", "acct-a", 7] },
+    ]);
+  });
+
+  it("keeps ledger rows during failed pagination and retries the same limit", async () => {
+    historyWire.enabled = true;
+    platform.current = "fansly";
+    const items = Array.from({ length: 50 }, (_, i) =>
+      purchase(i + 1, 100 * (i + 1), `2026-02-01T${String(i % 24).padStart(2, "0")}:00:00Z`));
+    const history = { items, summary: { max_cents: 5000, avg_cents: 2550 }, currency: "USD" };
+    const loadMore = vi.fn()
+      .mockRejectedValueOnce(new Error("ledger unavailable"))
+      .mockResolvedValueOnce({ ...history, items: [...items, purchase(51, 5100, "2026-02-02T00:00:00Z")] });
+    relayGet.mockImplementation((path: string) => {
+      if (path.endsWith("/ppv-history?limit=50")) return Promise.resolve(history);
+      if (path.endsWith("/ppv-history?limit=100")) return loadMore(path);
+      return Promise.resolve({});
+    });
+
+    renderInsights();
+    await userEvent.click(screen.getByRole("tab", { name: "Sales" }));
+    const block = within(screen.getByRole("region", { name: "Sales" }));
+    await userEvent.click(await block.findByRole("button", { name: "Load more from server" }));
+    await waitFor(() => expect(qc.getQueryState(["fan-ppv-history", "acct-a", 7, 100])?.status).toBe("error"));
+    expect(block.getByRole("button", { name: "Show 47 more" })).toBeVisible();
+
+    await userEvent.click(block.getByRole("button", { name: "Retry" }));
+    expect(await block.findByRole("button", { name: "Show 48 more" })).toBeVisible();
+    expect(loadMore.mock.calls).toEqual([
+      ["/admin/fans/acct-a/7/ppv-history?limit=100"],
+      ["/admin/fans/acct-a/7/ppv-history?limit=100"],
     ]);
   });
 

@@ -453,6 +453,16 @@ async def fan_ppv_history(
     chronological (oldest → newest) — the chart reads left to right."""
     assert_account_owned(account_id)
     async with get_session() as s:
+        currency = (await tx_rollup.ledger(s, [account_id])).of(account_id)
+        if currency is None:
+            return {
+                "items": [],
+                "summary": dict.fromkeys((
+                    "count", "max_cents", "avg_cents", "tips_cents", "tips_count",
+                    "messages_cents", "posts_cents", "total_cents",
+                ), 0) | {"last": None, "highest": None},
+                "currency": None,
+            }
         rows = (await s.execute(
             select(
                 Transaction.id,
@@ -479,6 +489,7 @@ async def fan_ppv_history(
                 Transaction.account_id == account_id,
                 Transaction.fan_id == fan_id,
                 Transaction.kind == "ppv_message",
+                Transaction.currency == currency,
                 Transaction.amount_cents > 0,
                 Transaction.status.notin_(_NON_REVENUE_STATUSES),
             )
@@ -509,6 +520,7 @@ async def fan_ppv_history(
     revenue = (
         Transaction.account_id == account_id,
         Transaction.fan_id == fan_id,
+        Transaction.currency == currency,
         Transaction.amount_cents > 0,
         Transaction.status.notin_(_NON_REVENUE_STATUSES),
     )
@@ -564,8 +576,6 @@ async def fan_ppv_history(
         "last": _spend(last_row),
         "highest": _spend(highest_row),
     }
-    async with get_session() as s3:
-        currency = (await tx_rollup.ledger(s3, [account_id])).of(account_id)
     return {"items": items, "summary": summary, "currency": currency}
 
 

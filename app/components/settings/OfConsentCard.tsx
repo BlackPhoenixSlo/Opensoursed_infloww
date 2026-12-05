@@ -2,10 +2,16 @@
 
 import { TriangleAlert } from "lucide-react";
 
+import { useAccountCan } from "@/hooks/useAccountRow";
 import { useOfConsent, useSetOfConsent } from "@/hooks/useOfConsent";
 import { localWhen } from "@/lib/format";
 
 export function OfConsentCard({ accountId }: { accountId: string }) {
+  if (useAccountCan(accountId, "accept_consent") !== true) return null;
+  return <ConsentControls accountId={accountId} />;
+}
+
+function ConsentControls({ accountId }: { accountId: string }) {
   const q = useOfConsent(accountId);
   const setM = useSetOfConsent();
   const d = q.data;

@@ -7,7 +7,7 @@ import {
   getPlatform, liveCheck, platformRow, resetPlatformForTests, type AccountPlatform, type Capability, type LiveCheckMethod, type Platform,
 } from "@/lib/platform";
 
-const FANSLY_CAN: Capability[] = ["mass_history", "notifications", "mark_read", "fan_profile"];
+const FANSLY_CAN: Capability[] = ["mass_history", "notifications", "mark_read", "fan_profile", "send"];
 
 describe("can", () => {
   const rows: [Platform | null, Capability, boolean][] = [
@@ -20,9 +20,9 @@ describe("can", () => {
     expect(can(p, cap)).toBe(want);
   });
 
-  it("lists 23 Capabilities, OnlyFans lacking none, Fansly all but four and privacy.com.br all", () => {
-    expect(CAPABILITIES).toHaveLength(23);
-    expect(PLATFORMS.map((p) => [p.key, p.lacks.length])).toEqual([["onlyfans", 0], ["fansly", 19], ["privacy", 23]]);
+  it("lists the expected capability and refusal totals", () => {
+    expect(CAPABILITIES).toHaveLength(25);
+    expect(PLATFORMS.map((p) => [p.key, p.lacks.length])).toEqual([["onlyfans", 0], ["fansly", 20], ["privacy", 25]]);
   });
 });
 

@@ -1,10 +1,11 @@
 import { afterEach, describe, expect, it, vi, type Mock } from "vitest";
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 
 vi.mock("@/contexts/UserContext", () => ({
-  useUser: () => ({ user: { user_id: 1 } }),
+  useUser: () => ({ user: { user_id: "1" } }),
+  useOptionalUser: () => ({ user: { user_id: "1" } }),
 }));
 vi.mock("@/lib/relay", async (importOriginal) => {
   const mod = await importOriginal<typeof import("@/lib/relay")>();
@@ -13,6 +14,7 @@ vi.mock("@/lib/relay", async (importOriginal) => {
 
 import { OfConsentCard } from "@/components/settings/OfConsentCard";
 import type { OfConsent } from "@/hooks/useOfConsent";
+import { ownerAccountsQuery } from "@/lib/ownerAccounts";
 import { relay } from "@/lib/relay";
 
 const relayGet = relay.get as unknown as Mock;
@@ -22,7 +24,7 @@ const view = (over: Partial<OfConsent>): OfConsent => ({
   account_id: "9", auto_accept: false, required: true, changed: null, ...over,
 });
 
-function mount(state: OfConsent) {
+function mount(state: OfConsent, platform: string | null = "onlyfans") {
   let cur = state;
   relayGet.mockImplementation(async () => cur);
   relayPut.mockImplementation(async (_p: string, body: { auto_accept: boolean }) => {
@@ -32,14 +34,27 @@ function mount(state: OfConsent) {
     return cur;
   });
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  if (platform) qc.setQueryData(ownerAccountsQuery("1").queryKey, { accounts: [{ id: "9", platform }] });
   const wrap = ({ children }: { children: ReactNode }) => (
     <QueryClientProvider client={qc}>{children}</QueryClientProvider>);
-  return render(<OfConsentCard accountId="9" />, { wrapper: wrap });
+  render(<OfConsentCard accountId="9" />, { wrapper: wrap });
+  return qc;
 }
 
 afterEach(() => { cleanup(); vi.clearAllMocks(); });
 
 describe("OfConsentCard", () => {
+  it.each(["privacy", "fansly"])("skips the consent read before and after the roster identifies %s", async (platform) => {
+    const qc = mount(view({}), null);
+    await act(async () => {});
+    expect(relayGet).not.toHaveBeenCalled();
+    await act(async () => {
+      qc.setQueryData(ownerAccountsQuery("1").queryKey, { accounts: [{ id: "9", platform }] });
+    });
+    expect(relayGet).not.toHaveBeenCalled();
+    expect(screen.queryByTestId("consent-card")).toBeNull();
+  });
+
   it("shows for a Creator OF never flagged, on by default, with no warning", async () => {
     mount(view({ required: false, auto_accept: true }));
     const box = await screen.findByRole("checkbox", { name: "Auto-accept OnlyFans consent" });

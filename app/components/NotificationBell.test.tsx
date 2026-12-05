@@ -60,7 +60,7 @@ import {
 } from "@/lib/notifSettings";
 
 function renderBell(ui: Parameters<typeof renderWithProviders>[0], client = makeTestQueryClient()) {
-  client.setQueryData(chatterAccountsQuery.queryKey, scope.accounts.map((a) => ({ account_id: a.id, platform: "onlyfans" })));
+  client.setQueryData(chatterAccountsQuery.queryKey, scope.accounts.map((a) => ({ account_id: a.id, platform: a.platform ?? "onlyfans" })));
   return renderWithProviders(ui, client);
 }
 import { armRead, resetReadGate } from "@/lib/ofReadGate";
@@ -87,6 +87,17 @@ afterEach(() => {
 });
 
 describe("NotificationBell (top bar)", () => {
+  it.each(["topbar", "messages-pro"])("shows why the scoped Creator has no feed in %s", async (variant) => {
+    scope.accounts = [{ ...ONE[0], platform: "privacy" }];
+    renderBell(variant === "messages-pro"
+      ? <NotificationBell variant="messages-pro" classNames={{ button: "", icon: "", badge: "", panel: "" }} />
+      : <NotificationBell />);
+    await userEvent.click(screen.getByRole("button", { name: "Notifications" }));
+
+    expect(screen.getByText("privacy.com.br has no notifications feed.")).toBeInTheDocument();
+    expect(relayGet).not.toHaveBeenCalled();
+  });
+
   it("opens its panel on click, and the panel's \"See all\" links to /notifications", async () => {
     relayGet.mockResolvedValue({ list: [] });
     renderBell(<NotificationBell />);
@@ -535,10 +546,34 @@ describe("NotificationBell (Messages Pro, All Models)", () => {
     expect(posted()).toEqual([]);
   });
 
+  it("mixed scope: Refresh reads OnlyFans and Fansly without requesting Privacy", async () => {
+    setup([
+      { id: "acc-1", nickname: "One" },
+      { id: "acc-f", nickname: "Fan", platform: "fansly" },
+      { id: "acc-p", nickname: "Privacy", platform: "privacy" },
+    ], []);
+    const reads = () => relayGet.mock.calls.filter(([path]) => String(path).includes("/notifications?"))
+      .map(([, ctx]) => (ctx as { accountId: string }).accountId);
+    relayGet.mockImplementation(async (_path, ctx) => {
+      if ((ctx as { accountId: string }).accountId === "acc-p") throw new Error("501");
+      return { list: [] };
+    });
+    await userEvent.click(button());
+    await screen.findByText("No notifications.");
+    expect(reads().sort()).toEqual(["acc-1", "acc-f"]);
+    await userEvent.click(screen.getByRole("button", { name: "Refresh" }));
+    await waitFor(() => expect(reads().sort()).toEqual(["acc-1", "acc-1", "acc-f", "acc-f"]));
+    expect(screen.queryByText(/501/)).toBeNull();
+  });
+
   it("mixed scope: Mark all read writes only the OnlyFans Creators and reports no failure", async () => {
     setup(
-      [{ id: "acc-1", nickname: "One", platform: "onlyfans" }, { id: "acc-f", nickname: "Fan", platform: "fansly" }],
-      [["acc-1", 3], ["acc-f", 5]],
+      [
+        { id: "acc-1", nickname: "One" },
+        { id: "acc-f", nickname: "Fan", platform: "fansly" },
+        { id: "acc-p", nickname: "Privacy", platform: "privacy" },
+      ],
+      [["acc-1", 3], ["acc-f", 5], ["acc-p", 7]],
     );
     relayPost.mockResolvedValue({ counters: { all: 0 } });
     await userEvent.click(button());
@@ -561,6 +596,30 @@ describe("NotificationBell (Messages Pro, All Models)", () => {
 });
 
 describe("NotificationBell (has responded)", () => {
+  it.each(["topbar", "messages-pro"])("keeps a mirrored DM with chat access in %s", async (variant) => {
+    scope.accounts = [{ ...ONE[0], platform: "privacy" }];
+    appendNotifHistory({
+      id: "dm", accountId: "acc-1", type: "message", typeKey: "message",
+      user: { id: 7, name: "Ann" }, text: "Mirrored message", createdAt: new Date().toISOString(),
+    });
+    const onOpenFan = vi.fn();
+    renderBell(variant === "messages-pro"
+      ? <NotificationBell variant="messages-pro" classNames={{ button: "", icon: "", badge: "", panel: "" }} onOpenFan={onOpenFan} />
+      : <NotificationBell />);
+    await userEvent.click(screen.getByRole("button", { name: "Notifications" }));
+
+    if (variant === "messages-pro") await userEvent.click(screen.getByRole("button", { name: "OnlyFans" }));
+    expect(await screen.findByText("Mirrored message")).toBeInTheDocument();
+    if (variant === "messages-pro") {
+      await userEvent.click(screen.getByRole("button", { name: "Open chat with Ann" }));
+      expect(onOpenFan).toHaveBeenCalledWith({ accountId: "acc-1", fanId: 7, name: "Ann" });
+    } else {
+      expect(screen.getByRole("link", { name: /Mirrored message/ })).toHaveAttribute("href", expect.stringContaining("7"));
+    }
+    expect(screen.queryByRole("textbox", { name: "Reply to Ann" })).toBeNull();
+    expect(relayGet.mock.calls.filter(([path]) => String(path).startsWith("/api/of/v2/users/notifications?"))).toEqual([]);
+  });
+
   it("shows the latest responder on both relay and history rows for the same Fan", async () => {
     const at = Date.now() - 60_000;
     const createdAt = new Date(at).toISOString();

@@ -1,21 +1,22 @@
 import { fmtCents, money } from "@/lib/format";
 import { stripOFHtml } from "@/lib/ofHtml";
 import { type FanChatMediaItem } from "@/hooks/useFanChatMedia";
+import { type FanInsights } from "@/hooks/useFanInsights";
 import { type PpvHistoryItem, type PpvHistoryResp, type SpendEvent } from "@/hooks/useFanPpvHistory";
 
 const UNSOLD_SHOWN = 2;
-export const UNSOLD_MAX_PAGES = 5;
+const UNSOLD_MAX_PAGES = 5;
 
-export function unsoldOf(pages: { list: FanChatMediaItem[] }[] | undefined): {
-  items: FanChatMediaItem[]; wantMore: boolean;
-} {
-  const all = pages?.flatMap((p) => p.list) ?? [];
-  const items = all
-    .filter((m) => (m.price ?? 0) > 0 && m.isOpened === false)
-    .sort((a, b) => +new Date(b.createdAt) - +new Date(a.createdAt))
-    .slice(0, UNSOLD_SHOWN);
-  const pageCount = pages?.length ?? 0;
-  return { items, wantMore: pageCount > 0 && items.length < UNSOLD_SHOWN && pageCount < UNSOLD_MAX_PAGES };
+export function unsoldOf(points: PpvPoint[], media: FanChatMediaItem[]): FanChatMediaItem[] {
+  const byId = new Map(media.map((item) => [item.id, item]));
+  return points.filter((p) => !p.bought).flatMap((p) => {
+    const item = p.mediaId == null ? undefined : byId.get(p.mediaId);
+    return item ? [item] : [];
+  }).slice(-UNSOLD_SHOWN).reverse();
+}
+
+export function shouldPageUnsold(pageCount: number, unsoldCount: number): boolean {
+  return pageCount > 0 && pageCount < UNSOLD_MAX_PAGES && unsoldCount < UNSOLD_SHOWN;
 }
 
 export interface PpvSaleThumb {
@@ -80,12 +81,16 @@ export function fmtFullDateTime(iso: string | null): string {
   return `${datePart} at ${timePart}`;
 }
 
-export function totalSpendText(storedCents: number, data: PpvHistoryResp | undefined): string {
-  if (!data || data.currency === "USD") return storedCents ? fmtCents(storedCents) : "$0";
-  return money(data.summary.total_cents, data.currency);
+export function totalSpendText(
+  storedCents: number, summary: PpvHistoryResp["summary"] | undefined, currency: string | null,
+): string {
+  if (!summary) return "—";
+  if (currency === "USD") return storedCents ? fmtCents(storedCents) : "$0";
+  return money(summary.total_cents, currency);
 }
 
 export function formatAccounting(row: PpvSaleRowData, currency: string | null): string | null {
+  if (!currency) return null;
   const parts: string[] = [];
   if (row.netCents != null) parts.push(`net ${money(row.netCents, currency)}`);
   if (row.feeCents != null) parts.push(`fee ${money(row.feeCents, currency)}`);
@@ -131,10 +136,14 @@ export function priceMatchScore(ofCents: number, it: PpvHistoryItem): "strict" |
   return null;
 }
 
+export const ofPriceMinor = (price: number | null | undefined, digits: number): number =>
+  Math.round((price ?? 0) * 10 ** digits);
+
 // Ledger is the spine; each OF item is consumed at most once so same-priced rows cannot share one.
 export function buildSaleRows(
   media: FanChatMediaItem[],
   ledger: PpvHistoryItem[],
+  digits: number,
 ): PpvSaleRowData[] {
   const sortedLedger = [...ledger].sort(
     (a, b) =>
@@ -144,11 +153,16 @@ export function buildSaleRows(
   const mediaById = new Map(media.map((m) => [m.id, m] as const));
   const usedMediaIds = new Set<number>();
 
+  const directMatches = new Map<number, FanChatMediaItem>();
+  for (const it of sortedLedger) {
+    const direct = it.message_id == null ? undefined : mediaById.get(it.message_id);
+    if (!direct || usedMediaIds.has(direct.id)) continue;
+    directMatches.set(it.transaction_id, direct);
+    usedMediaIds.add(direct.id);
+  }
+
   function chooseMedia(it: PpvHistoryItem): FanChatMediaItem | null {
-    if (it.message_id != null) {
-      const direct = mediaById.get(it.message_id);
-      if (direct && !usedMediaIds.has(direct.id)) return direct;
-    }
+    if (it.message_id != null) return directMatches.get(it.transaction_id) ?? null;
     const ts = +new Date(it.purchased_at ?? it.sent_at ?? 0);
     let bestStrict: FanChatMediaItem | null = null;
     let bestStrictDelta = Number.POSITIVE_INFINITY;
@@ -156,7 +170,7 @@ export function buildSaleRows(
     let bestLooseDelta = Number.POSITIVE_INFINITY;
     for (const m of media) {
       if (usedMediaIds.has(m.id)) continue;
-      const ofCents = Math.round((m.price ?? 0) * 100);
+      const ofCents = ofPriceMinor(m.price, digits);
       const score = priceMatchScore(ofCents, it);
       if (!score) continue;
       const mTs = +new Date(m.createdAt);
@@ -191,6 +205,11 @@ export function buildSaleRows(
 }
 
 export const PPV_WINDOW = 50;
+export const PPV_LEDGER_MAX = 200;
+
+export function ledgerHasMore(items: PpvHistoryItem[] | undefined, limit: number): boolean {
+  return limit < PPV_LEDGER_MAX && (items?.length ?? 0) >= limit;
+}
 export const PPV_PER_PAGE = 7;
 
 export interface MediaCounts { photo: number; video: number; audio: number; gif: number }
@@ -216,7 +235,7 @@ const NO_COUNTS: MediaCounts = { photo: 0, video: 0, audio: 0, gif: 0 };
 const timeOf = (p: { at: string | null }) => parseUtcMs(p.at) ?? 0;
 
 export function ppvTimeline(
-  allMedia: FanChatMediaItem[], purchasedMedia: FanChatMediaItem[], ledger: PpvHistoryItem[], digits = 2,
+  allMedia: FanChatMediaItem[], purchasedMedia: FanChatMediaItem[], ledger: PpvHistoryItem[], digits: number,
 ): PpvPoint[] {
   const byId = new Map<number, FanChatMediaItem>();
   for (const m of [...purchasedMedia, ...allMedia]) {
@@ -225,7 +244,7 @@ export function ppvTimeline(
   const purchasedIds = new Set(purchasedMedia.map((m) => m.id));
   const ledgerIds = new Set(ledger.map((t) => t.message_id));
   const isBought = (m: FanChatMediaItem) => m.isOpened === true || purchasedIds.has(m.id) || ledgerIds.has(m.id);
-  const sales = buildSaleRows([...byId.values()].filter(isBought), ledger);
+  const sales = buildSaleRows([...byId.values()].filter(isBought), ledger, digits);
   const saleByMedia = new Map(sales.flatMap((r) => (r.mediaId == null ? [] : [[r.mediaId, r] as const])));
 
   const points: PpvPoint[] = [...byId.values()].map((m) => {
@@ -235,7 +254,7 @@ export function ppvTimeline(
       ofMessageId: m.id,
       mediaId: m.id,
       text: stripOFHtml(m.text),
-      priceCents: Math.round((m.price ?? 0) * 10 ** digits),
+      priceCents: sale?.priceCents ?? ofPriceMinor(m.price, digits),
       at: m.createdAt,
       purchasedAt: sale?.purchasedAt ?? null,
       bought: isBought(m),
@@ -248,8 +267,9 @@ export function ppvTimeline(
       employeeColor: sale?.employeeColor ?? null,
     };
   });
+  const sentBySale = new Map(ledger.map((item) => [`tx-${item.transaction_id}`, item.sent_at]));
   for (const r of sales) {
-    if (r.mediaId == null) points.push({ ...r, at: r.purchasedAt, bought: true, counts: NO_COUNTS });
+    if (r.mediaId == null) points.push({ ...r, at: sentBySale.get(r.key) ?? r.purchasedAt, bought: true, counts: NO_COUNTS });
   }
   return points.sort((a, b) => timeOf(a) - timeOf(b));
 }
@@ -269,10 +289,46 @@ export function ppvStats(points: PpvPoint[], window = PPV_WINDOW): PpvStats {
   };
 }
 
-export function timelineWantsMore(pages: { list: FanChatMediaItem[] }[] | undefined, window = PPV_WINDOW): boolean {
-  const n = pages?.length ?? 0;
-  if (n === 0 || n >= UNSOLD_MAX_PAGES) return false;
-  return pages!.flatMap((p) => p.list).filter((m) => (m.price ?? 0) > 0).length < window;
+export function timelineWindow(points: PpvPoint[], allMedia: FanChatMediaItem[], hasOlder: boolean): PpvPoint[] {
+  if (!hasOlder) return points;
+  const oldest = allMedia.reduce((at, item) => Math.min(at, parseUtcMs(item.createdAt) ?? Infinity), Infinity);
+  return points.filter((p) => timeOf(p) >= oldest);
+}
+
+export interface PriceRange { max: number; min: number }
+
+export function salesSummary({ canMedia, mediaFailed, settled, stats, recent }: {
+  canMedia: boolean;
+  mediaFailed: boolean;
+  settled: boolean;
+  stats: PpvStats;
+  recent: FanInsights["ppv_recent"] | undefined;
+}): { buyRate: { bought: number; all: number; pct: number } | null; priceRange: PriceRange | null } {
+  if (!canMedia || mediaFailed) {
+    return {
+      buyRate: recent?.buy_rate_pct != null ? { bought: recent.bought, all: recent.count, pct: recent.buy_rate_pct } : null,
+      priceRange: recent?.highest_cents != null && recent.lowest_cents != null
+        ? { max: recent.highest_cents, min: recent.lowest_cents }
+        : null,
+    };
+  }
+  if (!settled) return { buyRate: null, priceRange: null };
+  return {
+    buyRate: stats.pct == null ? null : { bought: stats.bought, all: stats.all, pct: stats.pct },
+    priceRange: stats.maxCents == null || stats.minCents == null ? null : { max: stats.maxCents, min: stats.minCents },
+  };
+}
+
+export function chartStatus({ empty, loading, failed, hasOlder }: {
+  empty: boolean;
+  loading: boolean;
+  failed: boolean;
+  hasOlder: boolean;
+}): "failed" | "loading" | "olderOnly" | "none" | null {
+  if (failed) return "failed";
+  if (!empty) return null;
+  if (loading) return "loading";
+  return hasOlder ? "olderOnly" : "none";
 }
 
 export function fmtChartDate(iso: string | null): string {
@@ -350,36 +406,9 @@ const KIND_LABEL: Record<string, string> = {
 export const spendKindLabel = (kind: string): string =>
   KIND_LABEL[kind] ?? (kind ? kind[0].toUpperCase() + kind.slice(1).replace(/_/g, " ") : "—");
 
-const SAME_SPEND_MS = 5 * 60_000;
-
-export function lastSpendOf(
-  activityAt: string | null, ledgerLast: SpendEvent | null | undefined, points: PpvPoint[],
-): SpendEvent | null {
-  const fromChart = points.findLast((p) => p.bought);
-  const detailed = [
-    ledgerLast,
-    fromChart ? { kind: "ppv_message", cents: fromChart.priceCents, at: fromChart.purchasedAt ?? fromChart.at } : null,
-  ].filter((e): e is SpendEvent => !!e && parseUtcMs(e.at) != null)
-    .sort((a, b) => parseUtcMs(b.at)! - parseUtcMs(a.at)!)[0] ?? null;
-  const actMs = parseUtcMs(activityAt);
-  if (actMs == null) return detailed;
-  if (detailed && parseUtcMs(detailed.at)! >= actMs - SAME_SPEND_MS) return detailed;
-  return { kind: "", cents: null, at: activityAt };
-}
-
-export function highestSpendOf(ledgerHighest: SpendEvent | null | undefined, points: PpvPoint[]): SpendEvent | null {
-  let best: SpendEvent | null = ledgerHighest ?? null;
-  for (const p of points) {
-    if (p.bought && p.priceCents > (best?.cents ?? 0)) {
-      best = { kind: "ppv_message", cents: p.priceCents, at: p.purchasedAt ?? p.at };
-    }
-  }
-  return best;
-}
-
 export function spendDetail(e: SpendEvent | null, currency: string | null, tail: "amount" | "date"): string | null {
   if (!e?.kind) return null;
-  const end = tail === "amount" ? (e.cents == null ? null : money(e.cents, currency)) : (e.at ? fmtChartDate(e.at) : null);
+  const end = tail === "amount" ? (e.cents == null || currency == null ? null : money(e.cents, currency)) : (e.at ? fmtChartDate(e.at) : null);
   return end ? `${spendKindLabel(e.kind)} | ${end}` : spendKindLabel(e.kind);
 }
 

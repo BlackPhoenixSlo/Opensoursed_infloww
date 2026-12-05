@@ -41,6 +41,7 @@ vi.mock("@/contexts/EmployeeContext", async (importOriginal) => {
   return { ...actual, useEmployee: () => value };
 });
 
+import { ownerAccountsQuery } from "@/lib/ownerAccounts";
 import { chatsQueryKey } from "@/hooks/useChatList";
 import { CHATS } from "./ofMirrorData.fixtures";
 import { useOfData } from "./ofMirrorData";
@@ -55,8 +56,14 @@ const writes = () => relayPost.mock.calls.filter(([p]) => p === NOTIF_READ_PATH)
 const countReads = () => relayGet.mock.calls.filter(([p]) => p === NOTIFICATION_COUNTS);
 const flush = () => new Promise((r) => setTimeout(r, 30));
 
+function makeClient() {
+  const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  qc.setQueryData(ownerAccountsQuery("u-owner").queryKey, { accounts: [{ id: "1" }, { id: "2" }] });
+  return qc;
+}
+
 beforeEach(() => {
-  client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  client = makeClient();
   scope.accountId = "1";
   relayGet.mockReset().mockImplementation(async (path: string) =>
     path === NOTIFICATION_COUNTS ? { all: 4 } : path.startsWith("/api/of/v2/users/notifications?") ? { list: [] } : {});
@@ -95,7 +102,7 @@ describe("OF Manager notifications page: OF's mark-read", () => {
     cleanup();
 
     relayPost.mockRejectedValue(new Error("upstream 502"));
-    renderHook(() => useOfData(frame, PAGE("notifications/index")), { wrapper: ({ children }) => <QueryClientProvider client={(client = new QueryClient())}>{children}</QueryClientProvider> });
+    renderHook(() => useOfData(frame, PAGE("notifications/index")), { wrapper: ({ children }) => <QueryClientProvider client={(client = makeClient())}>{children}</QueryClientProvider> });
     await waitFor(() => expect(writes()).toHaveLength(1));
     await flush();
     expect(countReads()).toHaveLength(2);
@@ -104,7 +111,7 @@ describe("OF Manager notifications page: OF's mark-read", () => {
     relayPost.mockClear();
     relayGet.mockImplementation((path: string) =>
       path.startsWith("/api/of/v2/users/notifications?") ? new Promise(() => {}) : Promise.resolve({}));
-    renderHook(() => useOfData(frame, PAGE("notifications/index")), { wrapper: ({ children }) => <QueryClientProvider client={(client = new QueryClient())}>{children}</QueryClientProvider> });
+    renderHook(() => useOfData(frame, PAGE("notifications/index")), { wrapper: ({ children }) => <QueryClientProvider client={(client = makeClient())}>{children}</QueryClientProvider> });
     await flush();
     expect(writes()).toHaveLength(0);
   });

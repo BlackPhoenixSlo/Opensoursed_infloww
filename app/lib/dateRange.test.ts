@@ -84,6 +84,12 @@ describe("toLocalIso at hour precision", () => {
 });
 
 describe("priorRange", () => {
+  it("compares month presets on calendar boundaries", () => {
+    expect(priorRange("2026-11-01", "2026-11-30", "lastMonth")).toEqual(["2026-10-01", "2026-10-31"]);
+    expect(priorRange("2026-03-01", "2026-03-31", "thisMonth")).toEqual(["2026-02-01", "2026-02-28"]);
+    expect(priorRange("2026-01-01", "2026-01-05", "thisMonth")).toEqual(["2025-12-01", "2025-12-05"]);
+  });
+
   it("gives whole days for whole days, placed per day across a daylight-saving end", () => {
     expect(priorRange("2026-10-08", "2026-10-14")).toEqual(["2026-10-01", "2026-10-07"]);
     const [f, t] = priorRange("2026-11-01", "2026-11-07")!;

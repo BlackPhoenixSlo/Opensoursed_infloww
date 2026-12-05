@@ -26,8 +26,8 @@ export function presetRange(p: FixedRangePreset, timeZone?: string | null): [str
   const today = todayISO(timeZone);
   if (p === "thisMonth") return [`${today.slice(0, 8)}01`, today];
   if (p === "lastMonth") {
-    const first = `${today.slice(0, 8)}01`;
-    return [`${addDayStr(first, -1).slice(0, 8)}01`, addDayStr(first, -1)];
+    const end = addDayStr(`${today.slice(0, 8)}01`, -1);
+    return [`${end.slice(0, 8)}01`, end];
   }
   return [daysAgoISO(PRESET_DAYS[p] - 1, timeZone), today];
 }
@@ -89,7 +89,13 @@ export function toLocalIso(date: string | null, end: boolean, timeZone?: string 
 
 const HOUR_MS = 3_600_000;
 
-export function priorRange(from: string | null, to: string | null): [string, string] | null {
+export function priorRange(from: string | null, to: string | null, preset?: FixedRangePreset): [string, string] | null {
+  if (from && to && (preset === "lastMonth" || preset === "thisMonth")) {
+    const end = addDayStr(from, -1);
+    const start = `${end.slice(0, 8)}01`;
+    const matchingDay = Math.min(Number(to.slice(8, 10)), Number(end.slice(8, 10)));
+    return [start, preset === "lastMonth" ? end : addDayStr(start, matchingDay - 1)];
+  }
   const wall = (v: string, end: boolean) => Date.parse(`${v.length > 10 ? v : `${v}T${end ? "23" : "00"}:00`}:00Z`);
   const back = (at: number, end: boolean) => {
     const iso = new Date(at).toISOString();

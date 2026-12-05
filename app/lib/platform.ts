@@ -9,7 +9,7 @@ export const CAPABILITIES = [
   "pin_message", "mark_unread", "restrict", "block", "chat_search", "chat_media", "vault_remove", "mass_message",
   "mass_history", "discount", "native_templates", "filter_tips", "filter_priority", "filter_folders", "rich_text",
   "notifications_read", "subscriber_chart", "fan_activity", "native_welcome", "online_subscribers", "notifications",
-  "mark_read", "fan_profile",
+  "mark_read", "fan_profile", "send", "accept_consent",
 ] as const;
 export type Capability = (typeof CAPABILITIES)[number];
 
@@ -24,7 +24,7 @@ export const PLATFORMS = [
   { key: "fansly", label: "Fansly", lacks: [
     "pin_message", "mark_unread", "restrict", "block", "chat_search", "chat_media", "vault_remove", "mass_message",
     "discount", "native_templates", "filter_tips", "filter_priority", "filter_folders", "rich_text", "notifications_read",
-    "subscriber_chart", "fan_activity", "native_welcome", "online_subscribers",
+    "subscriber_chart", "fan_activity", "native_welcome", "online_subscribers", "accept_consent",
   ],
     combined: true, relink: "fansly", loginDefault: "extension", extensionFormId: "fansly-session-form", sessionPrompt: "Please login Fansly",
     bindsProxy: false, profileHost: "fansly.com",
@@ -35,7 +35,7 @@ export const PLATFORMS = [
     "pin_message", "mark_unread", "restrict", "block", "chat_search", "chat_media", "vault_remove", "mass_message",
     "mass_history", "discount", "native_templates", "filter_tips", "filter_priority", "filter_folders", "rich_text",
     "notifications_read", "subscriber_chart", "fan_activity", "native_welcome", "online_subscribers", "notifications",
-    "mark_read", "fan_profile",
+    "mark_read", "fan_profile", "send", "accept_consent",
   ],
     combined: false, relink: "privacy", loginDefault: "extension", extensionFormId: "privacy-session-form",
     sessionPrompt: "Please login privacy.com.br", bindsProxy: false, profileHost: "privacy.com.br",

@@ -1,6 +1,7 @@
 "use client";
 
 
+import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 
 import { relay } from "@/lib/relay";
@@ -50,7 +51,8 @@ export function useFanPpvHistory(
   fanId: FanId | null,
   limit = 12,
 ) {
-  return useQuery<PpvHistoryResp>({
+  const [lastSuccess, setLastSuccess] = useState<{ accountId: string | null; fanId: FanId | null; limit: number; data: PpvHistoryResp } | null>(null);
+  const query = useQuery<PpvHistoryResp>({
     queryKey: ["fan-ppv-history", accountId, fanId, limit] as const,
     enabled: !!accountId && fanId != null,
     queryFn: () =>
@@ -62,4 +64,13 @@ export function useFanPpvHistory(
     staleTime: 60 * 1000,
     refetchOnWindowFocus: true,
   });
+  const { data, isPlaceholderData } = query;
+  const previous = lastSuccess?.accountId === accountId && lastSuccess.fanId === fanId ? lastSuccess : null;
+  if (data && !isPlaceholderData && (data !== previous?.data || limit !== previous.limit)) {
+    setLastSuccess({ accountId, fanId, limit, data });
+  }
+  if (query.isError && !data && previous && previous.limit < limit) {
+    return { ...query, data: previous.data };
+  }
+  return query;
 }

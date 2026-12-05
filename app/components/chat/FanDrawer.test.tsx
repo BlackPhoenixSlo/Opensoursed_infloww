@@ -97,17 +97,10 @@ describe("FanDrawer fan activity in a mixed OnlyFans + Fansly scope", () => {
     expect(transactionReads()).toEqual([]);
   });
 
-  it("asks the ledger for the last buy only when fan activity has loaded without one", async () => {
-    const spendReads = () => relayGet.mock.calls.map(([p]) => String(p)).filter((p) => p.includes("/spend-batch"));
-    relayGet.mockImplementation((path: string) => Promise.resolve(
-      path.startsWith("/api/of/v2/payouts/transactions")
-        ? { list: [{ user: { id: 7 }, createdAt: "2026-12-01T10:00:00Z", amount: 5 }], hasMore: false }
-        : path.includes("/spend-batch") ? { spend: {}, currency: "USD" } : {},
-    ));
-    render(<FanDrawer open onClose={vi.fn()} accountId="of-1" fanId={7} chat={CHAT} />, { wrapper: Wrap });
-    await waitFor(() => expect(transactionReads()).toEqual(["of-1"]));
+  it("avoids a second spend lookup when the fan activity feed has no purchase", async () => {
     render(<FanDrawer open onClose={vi.fn()} accountId="fl-1" fanId={7} chat={CHAT} />, { wrapper: Wrap });
-    await waitFor(() => expect(spendReads()).toEqual(["/admin/fans/fl-1/spend-batch?ids=7"]));
+    await screen.findByText("Fan Seven");
+    expect(relayGet.mock.calls.map(([path]) => path)).not.toContain("/admin/fans/fl-1/spend-batch?ids=7");
   });
 
   it("keeps fan activity unsettled when the roster fails without data", () => {

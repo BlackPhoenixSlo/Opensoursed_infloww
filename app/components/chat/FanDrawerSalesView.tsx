@@ -6,7 +6,7 @@ import { useEffect, useState } from "react";
 import { type FanChatMediaItem } from "@/hooks/useFanChatMedia";
 import { blurGroupClass, blurImageClass, useBlurMode } from "@/hooks/useBlurMode";
 import { HOVER_DELAY_MS, scrubCountdownSec, SCRUB_FRAMES, useHoverPreview } from "@/hooks/useHoverPreview";
-import { minorDigits, money } from "@/lib/format";
+import { money } from "@/lib/format";
 import { proxyImage, proxyScrubFrame } from "@/lib/mediaUrl";
 import { MP } from "@/lib/messagesPro";
 import { stripOFHtml } from "@/lib/ofHtml";
@@ -15,7 +15,7 @@ import { type VaultMedia } from "@/lib/relay";
 import { cn, fmtRelTime } from "@/lib/utils";
 import { vaultFilesFromChat } from "@/lib/vaultFiles";
 import {
-  fmtFullDateTime, formatAccounting, pickThumbs,
+  fmtFullDateTime, formatAccounting, ofPriceMinor, pickThumbs,
   type LightboxMedia, type PpvPoint, type PpvSaleThumb,
 } from "./fanDrawerSales";
 import { type PickedTemplate } from "./TemplatePicker";
@@ -28,18 +28,16 @@ function PricePill({ cents, currency }: { cents: number; currency: string | null
 const INITIAL_SALE_ROWS = 3;
 
 export function PpvSalesSection({
-  points, loading, failed, onRetry, currency, accountId,
-  fetching, updatedAt, canLoadMore, loadingMore, onLoadMore, onRefresh, onOpenMedia,
+  points, currency, accountId,
+  fetching, updatedAt, canLoadMore, loadMoreFailed, loadingMore, onLoadMore, onRefresh, onOpenMedia,
 }: {
   points: PpvPoint[];
-  loading: boolean;
-  failed: boolean;
-  onRetry: () => void;
   currency: string | null;
   accountId: string;
   fetching: boolean;
   updatedAt: number;
   canLoadMore: boolean;
+  loadMoreFailed?: boolean;
   loadingMore: boolean;
   onLoadMore: () => void;
   onRefresh?: () => void;
@@ -59,11 +57,11 @@ export function PpvSalesSection({
 
   const visibleRows = showAll ? rows : rows.slice(0, INITIAL_SALE_ROWS);
   const hiddenCount = rows.length - visibleRows.length;
-  const status = cn(MP.ours.FanDrawer.status, "text-fg-dim");
+  if (!rows.length && !canLoadMore) return null;
 
   return (
     <div className="space-y-2 mt-3">
-      <div className="flex items-center justify-end gap-2">
+      {rows.length > 0 && (updatedAt > 0 || onRefresh) && <div className="flex items-center justify-end gap-2">
         {updatedAt > 0 && (
           <span className={cn(MP.ours.FanDrawer.mediaStamp, "text-fg-dim")} title={new Date(updatedAt).toLocaleString()}>
             {fmtRelTime(new Date(updatedAt).toISOString())}
@@ -85,17 +83,8 @@ export function PpvSalesSection({
             ↻
           </button>
         )}
-      </div>
-      {rows.length === 0 ? (
-        loading ? <div className={status}>Loading PPVs…</div>
-        : failed ? (
-          <div className={status}>
-            Couldn&apos;t load PPVs.{" "}
-            <button type="button" onClick={onRetry} className="underline hover:text-fg">Retry</button>
-          </div>
-        )
-        : <div className={status}>No PPVs sent yet.</div>
-      ) : (
+      </div>}
+      {rows.length > 0 && (
         <div className="space-y-2">
           {visibleRows.map((row) => (
             <PpvSaleRow
@@ -126,27 +115,28 @@ export function PpvSalesSection({
               Show less
             </button>
           )}
-          {showAll && canLoadMore && (
-            <button
-              type="button"
-              onClick={onLoadMore}
-              disabled={loadingMore}
-              className={cn(MP.ours.FanDrawer.loadMore, "w-full text-[var(--inf-accent-text,var(--color-accent))] border-dashed border-accent/50 disabled:opacity-50 disabled:cursor-progress")}
-            >
-              {loadingMore ? "Loading…" : "Load more from server"}
-            </button>
-          )}
         </div>
+      )}
+      {canLoadMore && (
+        <button
+          type="button"
+          onClick={onLoadMore}
+          disabled={loadingMore}
+          className={cn(MP.ours.FanDrawer.loadMore, "w-full text-[var(--inf-accent-text,var(--color-accent))] border-dashed border-accent/50 disabled:opacity-50 disabled:cursor-progress")}
+        >
+          {loadingMore ? "Loading…" : loadMoreFailed ? "Retry" : "Load more from server"}
+        </button>
       )}
     </div>
   );
 }
 
 export function UnsoldPpvsSection({
-  items, loading, failed, onRetry, accountId, currency, onComposeWith,
+  items, loading, failed, onRetry, accountId, currency, digits, onComposeWith,
 }: {
   items: FanChatMediaItem[];
   currency: string | null;
+  digits: number;
   loading: boolean;
   failed: boolean;
   onRetry: () => void;
@@ -162,6 +152,7 @@ export function UnsoldPpvsSection({
           item={m}
           accountId={accountId}
           currency={currency}
+          digits={digits}
           onComposeWith={onComposeWith}
         />
       )) : loading ? (
@@ -179,15 +170,16 @@ export function UnsoldPpvsSection({
 }
 
 function UnsoldPpvRow({
-  item, accountId, currency, onComposeWith,
+  item, accountId, currency, digits, onComposeWith,
 }: {
   item: FanChatMediaItem;
   currency: string | null;
+  digits: number;
   accountId: string;
   onComposeWith?: (t: PickedTemplate) => void;
 }) {
   const text = stripOFHtml(item.text);
-  const priceCents = Math.round((item.price ?? 0) * 10 ** (currency ? minorDigits(currency) : 2));
+  const priceCents = ofPriceMinor(item.price, digits);
   const thumbs = pickThumbs(item.media);
   const [blurMode] = useBlurMode();
   const handleSend = () => {
@@ -483,6 +475,8 @@ export function VideoScrubThumb({
 }
 
 export function MediaLightbox({ media, onClose }: { media: LightboxMedia; onClose: () => void }) {
+  const [blurMode] = useBlurMode();
+  const mediaClass = cn("max-w-full max-h-full rounded-md", blurImageClass(blurMode === "constant" ? blurMode : "off"));
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => { if (e.key === "Escape") onClose(); };
     window.addEventListener("keydown", onKey);
@@ -502,14 +496,14 @@ export function MediaLightbox({ media, onClose }: { media: LightboxMedia; onClos
           controls
           autoPlay
           playsInline
-          className="max-w-full max-h-full rounded-md"
+          className={mediaClass}
           onClick={(e) => e.stopPropagation()}
         />
       ) : (
         <img
           src={media.proxiedUrl}
           alt=""
-          className="max-w-full max-h-full rounded-md"
+          className={mediaClass}
           onClick={(e) => e.stopPropagation()}
         />
       )}

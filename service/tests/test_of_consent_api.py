@@ -22,6 +22,7 @@ from db.models import (  # noqa: E402
 
 PW = "secretpw"
 A1, A_REQ, A_OFF, B1 = "772001", "772002", "772003", "772011"
+UNSUPPORTED = {"privacy": "772004", "fansly": "772005"}
 U: dict[str, str] = {}
 
 
@@ -51,6 +52,9 @@ async def _seed() -> None:
     await _account(A_REQ, U["owner"])
     await _account(A_OFF, U["owner"])
     await _account(B1, U["other"])
+    for platform, aid in UNSUPPORTED.items():
+        await _account(aid, U["owner"])
+        account_registry.save_meta(aid, {"platform": platform})
     cid = uuid.uuid4().hex
     now = datetime.utcnow()
     async with get_session() as s:
@@ -165,6 +169,18 @@ def case_who_may_save():
         assert r.status_code == want, (who, r.status_code, r.text)
     assert _n(A_REQ) == before, "a refused save wrote a row"
     assert _login("consent_other").get(f"/admin/of-consent/{A_REQ}").status_code == 403
+
+
+def case_unsupported_platforms_refuse_consent_without_writing():
+    c = _login("consent_owner")
+    expected = {"detail": "platform_lacks:accept_consent"}
+    for aid in UNSUPPORTED.values():
+        path = f"/admin/of-consent/{aid}"
+        put = c.put(path, json={"auto_accept": False})
+        get = c.get(path)
+        assert (put.status_code, put.json(), get.status_code, get.json(), _n(aid)) == (
+            501, expected, 501, expected, 0,
+        )
 
 
 def case_a_bad_body_is_422():

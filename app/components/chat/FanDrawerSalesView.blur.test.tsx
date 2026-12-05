@@ -2,9 +2,10 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 
 import { type FanChatMediaItem } from "@/hooks/useFanChatMedia";
-import { ppvStats, ppvTimeline } from "./fanDrawerSales";
+import { minorDigits } from "@/lib/format";
+import { ppvTimeline } from "./fanDrawerSales";
 import { PpvTimelineChart } from "./PpvTimelineChart";
-import { PpvSalesSection, UnsoldPpvsSection } from "./FanDrawerSalesView";
+import { MediaLightbox, PpvSalesSection, UnsoldPpvsSection } from "./FanDrawerSalesView";
 
 const item: FanChatMediaItem = {
   id: 1, text: "hi", price: 10, isFree: false, isOpened: false, isFromQueue: false,
@@ -13,7 +14,7 @@ const item: FanChatMediaItem = {
 };
 
 const renderUnsold = (currency: string | null = "USD") =>
-  render(<UnsoldPpvsSection items={[item]} loading={false} failed={false} onRetry={() => {}} accountId="a1" currency={currency} />);
+  render(<UnsoldPpvsSection items={[item]} loading={false} failed={false} onRetry={() => {}} accountId="a1" currency={currency} digits={currency ? minorDigits(currency) : 2} />);
 
 describe("unsold PPV price pill uses the Creator's currency", () => {
   afterEach(cleanup);
@@ -47,12 +48,22 @@ describe("PPV chart thumbs follow blur mode", () => {
     ["off", "blur-md", false],
   ] as const)("%s", (mode, cls, has) => {
     if (mode !== "off") window.localStorage.setItem("chatterly:blur-mode", mode);
-    const points = ppvTimeline([item], [], []);
+    const points = ppvTimeline([item], [], [], 2);
     const { container } = render(
-      <PpvTimelineChart points={points} stats={ppvStats(points)} currency="USD" accountId="a1" loading={false} />,
+      <PpvTimelineChart points={points} priceRange={null} currency="USD" accountId="a1"
+        loading={false} failed={false} hasOlder={false} fetching={false}
+        onRetry={() => {}} onOlder={() => {}} onOpenMedia={() => {}} />,
     );
     expect(container.querySelector("img")!.className.includes(cls)).toBe(has);
   });
+});
+
+it.each([false, true])("constant blur remains in the lightbox (video=%s)", (isVideo) => {
+  window.localStorage.setItem("chatterly:blur-mode", "constant");
+  const { container, unmount } = render(<MediaLightbox media={{ proxiedUrl: "/preview", isVideo }} onClose={() => {}} />);
+  expect(container.querySelector(isVideo ? "video" : "img")).toHaveClass("blur-md");
+  unmount();
+  window.localStorage.clear();
 });
 
 describe("sold PPV transitions follow blur mode", () => {
@@ -86,10 +97,7 @@ describe("sold PPV transitions follow blur mode", () => {
           net_cents: null, fee_cents: null, vat_cents: null,
           purchased_at: item.createdAt, sent_at: null, sent_by_employee_id: null,
           employee_name: null, employee_color: null,
-        }])}
-        loading={false}
-        failed={false}
-        onRetry={() => {}}
+        }], 2)}
         currency="USD"
         accountId="a1"
         fetching={false}

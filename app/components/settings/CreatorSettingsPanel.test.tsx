@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { cleanup, render, screen } from "@testing-library/react";
 import type { ReactNode } from "react";
 
-const state = vi.hoisted(() => ({ scoped: null as string | null, accounts: [] as { id: string }[], loading: false }));
+const state = vi.hoisted(() => ({ scoped: null as string | null, accounts: [] as { id: string; platform?: string }[], loading: false }));
 vi.mock("@/contexts/ScopeContext", () => ({ useScope: () => ({ accountId: state.scoped }) }));
 vi.mock("@/hooks/useAccounts", () => ({
   useActiveAccounts: () => state.accounts,
@@ -20,8 +20,8 @@ import { CreatorSettingsPanel } from "@/components/settings/CreatorSettingsPanel
 
 afterEach(() => { cleanup(); Object.assign(state, { scoped: null, accounts: [], loading: false }); });
 
-const show = (linked?: string | null) => render(
-  <CreatorSettingsPanel title="T" emptyText="Pick one" linked={linked} card={(id) => <p data-testid="card">{id}</p>} />);
+const show = (linked?: string | null, capability?: "accept_consent") => render(
+  <CreatorSettingsPanel title="T" emptyText="Pick one" linked={linked} capability={capability} card={(id) => <p data-testid="card">{id}</p>} />);
 
 describe("CreatorSettingsPanel", () => {
   it.each([
@@ -32,6 +32,13 @@ describe("CreatorSettingsPanel", () => {
     Object.assign(state, s);
     show(linked);
     expect(screen.getByTestId("card").textContent).toBe(want);
+  });
+
+  it("consent skips unsupported links and scope and defaults to an eligible Creator", () => {
+    state.accounts = [{ id: "p", platform: "privacy" }, { id: "f", platform: "fansly" }, { id: "of" }];
+    state.scoped = "f";
+    show("p", "accept_consent");
+    expect(screen.getByTestId("card")).toHaveTextContent("of");
   });
 
   it("no Creator: the empty text (none while accounts load)", () => {

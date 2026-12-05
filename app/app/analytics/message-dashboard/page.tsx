@@ -4,7 +4,7 @@
 import { Suspense, useCallback, useEffect, useMemo, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 
-import DateRangePicker, { type RangePreset } from "@/components/stats/DateRangePicker";
+import DateRangePicker, { DEFAULT_LABELS, type RangePreset } from "@/components/stats/DateRangePicker";
 import { IfBody, IfLearn, IfTabs, InflowwPageHeader, type IfOption } from "@/components/ui/infloww";
 import { ExtraTag } from "@/components/ui/primitives";
 import { TableSkeleton } from "@/components/ui/Skeleton";
@@ -193,22 +193,6 @@ function MessagesPageInner() {
 }
 
 function presetLabel(p: RangePreset): string {
-  switch (p) {
-    case "day":
-      return "today";
-    case "7d":
-      return "last 7 days";
-    case "30d":
-      return "last 30 days";
-    case "90d":
-      return "last 90 days";
-    case "365d":
-      return "last 365 days";
-    case "thisMonth":
-      return "this month";
-    case "lastMonth":
-      return "last month";
-    case "custom":
-      return "custom";
-  }
+  if (p === "day") return "today";
+  return p === "custom" ? p : DEFAULT_LABELS[p].toLowerCase();
 }

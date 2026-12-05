@@ -15,7 +15,7 @@ import {
   FeedStatus,
   NOTIF_ALL_CAP,
   NOTIF_PAGE_SIZE,
-  NoSessionsNote,
+  NoFeedNote,
   Row as NotificationRow,
   useAccountLabelMap,
   useNotificationFeed,
@@ -108,7 +108,7 @@ export default function NotificationsPage() {
           {targetAccountIds.length === 0 && accountsLoading ? (
             <FeedStatus loading error={undefined} empty={false} size="page" />
           ) : targetAccountIds.length === 0 ? (
-            <NoSessionsNote size="page" />
+            <NoFeedNote size="page" />
           ) : (
             <>
               {merged.length > 0 && (

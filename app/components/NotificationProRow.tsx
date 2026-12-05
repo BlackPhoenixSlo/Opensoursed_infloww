@@ -5,6 +5,7 @@ import { Bell, DollarSign, MessageSquareText, Smile, Star, Tag, UserPlus, type L
 
 import { Skeleton } from "@/components/ui/Skeleton";
 import type { FanTab } from "@/components/chat/useFanTabs";
+import { useAccountCan } from "@/hooks/useAccountRow";
 import type { FanId } from "@/lib/fanId";
 import { lazyModule, useLazyModule } from "@/lib/lazyModule";
 import { proxyImage } from "@/lib/mediaUrl";
@@ -30,6 +31,7 @@ export function ProRow({ n, accountId, accountLabel, onOpenFan }: {
   accountLabel: string | null;
   onOpenFan?: (tab: FanTab) => void;
 }) {
+  const canSend = useAccountCan(accountId, "send");
   const user = n.user || n.fromUser || {};
   const avatar = proxyImage(user.avatar ?? null, accountId);
   const fanId: FanId | undefined = user.id;
@@ -93,10 +95,10 @@ export function ProRow({ n, accountId, accountLabel, onOpenFan }: {
               <span className="min-w-0 flex-1 text-[14px] text-fg">{responded || "A teammate"} responded to the notification</span>
               {openChat}
             </div>
-          ) : fanId != null ? (
+          ) : fanId != null && canSend ? (
             // keyed by Fan: an index-keyed row could hand this one another Fan's props and send a typed line to the wrong Fan
             <ArmedQuickReply key={`${accountId}:${fanId}:${n.id ?? ""}`} accountId={accountId} fanId={fanId} name={name} trailing={openChat} />
-          ) : null}
+          ) : openChat}
         </div>
       </div>
       <div aria-hidden className="absolute bottom-0 left-16 right-6 border-b border-[var(--inf-rule,var(--color-border))] group-last/row:hidden" />

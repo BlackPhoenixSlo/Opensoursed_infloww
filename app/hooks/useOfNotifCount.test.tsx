@@ -20,7 +20,7 @@ import { chatterAccountsQuery } from "@/lib/chatterAccounts";
 import { armRead, resetReadGate } from "@/lib/ofReadGate";
 import { holdLease } from "@/lib/viewLease";
 import { dispatchNotifArrived } from "@/lib/notifSettings";
-import { useMarkAllOfNotifsRead, useOfNotifCount } from "./useOfNotifCount";
+import { useMarkAllOfNotifsRead, useMarkNotifsReadOnce, useMarkOfNotifsRead, useOfNotifCount } from "./useOfNotifCount";
 
 function rosterClient(platform: string | null = "onlyfans") {
   const qc = makeTestQueryClient();
@@ -108,6 +108,28 @@ describe("useMarkAllOfNotifsRead: a cached 0 by its ask time (W30-mu #49)", () =
   beforeEach(() => { resetReadGate(); get.mockClear(); post.mockClear(); });
   afterEach(() => { resetReadGate(); });
   const sleep = (ms: number) => act(async () => { await new Promise((r) => setTimeout(r, ms)); });
+
+  it("skips unsupported and unknown Creators in the single, once and batch mark-read hooks", async () => {
+    const qc = rosterClient();
+    qc.setQueryData(chatterAccountsQuery.queryKey, [
+      { account_id: "7", platform: "onlyfans" },
+      { account_id: "p", platform: "privacy" },
+      { account_id: "f", platform: "fansly" },
+    ]);
+    const { result } = renderHook(() => {
+      useMarkNotifsReadOnce("p", true, ["notif-list", "p"]);
+      return { mark: useMarkOfNotifsRead(), batch: useMarkAllOfNotifsRead() };
+    }, {
+      wrapper: ({ children }: { children: ReactNode }) => <QueryClientProvider client={qc}>{children}</QueryClientProvider>,
+    });
+    await act(async () => {
+      expect(await result.current.mark("f")).toBe(false);
+      expect(await result.current.batch.markAll(["p", "f", "missing"])).toBe(false);
+      expect(await result.current.batch.markAll(["p", "7", "f", "missing"])).toBe(true);
+    });
+    expect(post).toHaveBeenCalledExactlyOnceWith("/api/of/v2/users/notifications/read", undefined, { accountId: "7" });
+    expect(result.current.batch.status).toBeNull();
+  });
 
   it("a 0 asked before an arrival and answered after it is written too: it may predate the arrival", async () => {
     const off = holdLease("strip", ["7"]);

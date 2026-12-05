@@ -8,7 +8,7 @@ from typing import NamedTuple
 
 import platforms
 from of_client import OFClient
-from side_effect_gate import UI_HELD_LIVE_CHECKS, refusal
+from side_effect_gate import UI_HELD_LIVE_CHECKS, refusal, send_refusal
 
 TABLE = Path(__file__).resolve().parents[2] / "app" / "lib" / "platform.ts"
 
@@ -31,13 +31,16 @@ CAP_METHODS: dict[str, tuple[str, ...]] = {
     "notifications": ("notifications",),
     "mark_read": ("mark_chat_read",),
     "fan_profile": ("get_user",),
+    "send": ("send_message",),
 }
+SEND_FIELD_CAPS = {"accept_consent": {"accept_consent": True}}
+MAPPED_CAPS = CAP_METHODS.keys() | SEND_FIELD_CAPS.keys()
 APP_ONLY = frozenset({"rich_text", "filter_tips", "filter_priority", "filter_folders", "online_subscribers"})
 HELD_DARK: dict[str, dict[str, str]] = {
     "fansly": {cap: "UI Live check" for cap, methods in CAP_METHODS.items()
                if UI_HELD_LIVE_CHECKS.intersection(methods)},
 }
-assert not set(CAP_METHODS) & APP_ONLY
+assert not MAPPED_CAPS & APP_ONLY
 
 _CAPS = re.compile(r"export const CAPABILITIES = \[(.*?)\] as const", re.S)
 _PLATFORMS = re.compile(r"export const PLATFORMS = \[(.*?)\] as const", re.S)
@@ -111,9 +114,9 @@ def failures(caps: list[str], rows: list[Row], registry, held: dict[str, dict[st
         out.append("no Capabilities parsed from the Platform table")
     if not rows:
         out.append("no Platform rows parsed from the Platform table")
-    if unlisted := set(caps) - set(CAP_METHODS) - APP_ONLY:
+    if unlisted := set(caps) - MAPPED_CAPS - APP_ONLY:
         out.append(f"Capabilities neither mapped nor app-only: {sorted(unlisted)}")
-    if stale := (set(CAP_METHODS) | APP_ONLY) - set(caps):
+    if stale := (MAPPED_CAPS | APP_ONLY) - set(caps):
         out.append(f"mapped or app-only but not a Capability: {sorted(stale)}")
     for cap, names in CAP_METHODS.items():
         out += [f"{cap}: {n} is not an OFClient method" for n in names if not hasattr(OFClient, n)]
@@ -144,6 +147,11 @@ def failures(caps: list[str], rows: list[Row], registry, held: dict[str, dict[st
                     out.append(f"{p.key}: {cap} held dark but Shim has {verdicts} (stale hold)")
             elif (cap in lacks[p.key]) != any(verdict.values()):
                 out.append(f"{p.key}: {cap} {'in' if cap in lacks[p.key] else 'not in'} lacks but Shim has {verdicts}")
+        for cap, payload in SEND_FIELD_CAPS.items():
+            refused = send_refusal(p, payload) is not None
+            if (cap in lacks[p.key]) != refused:
+                out.append(f"{p.key}: {cap} {'in' if cap in lacks[p.key] else 'not in'} lacks "
+                           f"but send field is {'refused' if refused else 'built'}")
     return out
 
 
@@ -178,11 +186,17 @@ _HELD_PIN = {"fake": {"pin_message": "its UI Live check not run"}}
 
 
 _OF = SimpleNamespace(key="onlyfans", backend=None, bind_login_proxy=True)
-_ALL_CAPS = [*CAP_METHODS, *APP_ONLY]
+_ALL_CAPS = [*CAP_METHODS, *SEND_FIELD_CAPS, *APP_ONLY]
+
+
+def _fake_platform(key, shim):
+    methods = {name: method for name, method in vars(shim).items() if not name.startswith("_")}
+    backend = SimpleNamespace(Shim=SimpleNamespace(send_refusal=lambda _: "platform_lacks:accept_consent", **methods))
+    return SimpleNamespace(key=key, backend=backend, bind_login_proxy=False)
 
 
 def _registry(shim) -> tuple:
-    return (_OF, SimpleNamespace(key="fake", backend=SimpleNamespace(Shim=shim), bind_login_proxy=False))
+    return (_OF, _fake_platform("fake", shim))
 
 
 def _fields(binds_proxy: bool, **over) -> dict:
@@ -267,7 +281,7 @@ class _MassBuilt:
 
 
 def case_holds_are_per_platform_so_a_second_backend_refusing_all_is_not_a_stale_hold():
-    registry = (_OF, *(SimpleNamespace(key=k, backend=SimpleNamespace(Shim=s), bind_login_proxy=False)
+    registry = (_OF, *(_fake_platform(k, s)
                        for k, s in (("fansly", _MassBuilt), ("other", _AllRefused))))
     rows = [Row("onlyfans", frozenset(), _fields(True)),
             *(Row(k, frozenset(_ALL_CAPS), _fields(False)) for k in ("fansly", "other"))]

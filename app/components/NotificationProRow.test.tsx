@@ -9,7 +9,8 @@ vi.mock("@/hooks/useSendMessage", () => ({
 const relayGet = vi.hoisted(() => vi.fn(async () => ({ id: 77, name: "Ava" })));
 vi.mock("@/lib/relay", () => ({ relay: { get: relayGet } }));
 
-import { renderWithProviders } from "@/test-utils";
+import { chatterAccountsQuery } from "@/lib/chatterAccounts";
+import { makeTestQueryClient, renderWithProviders } from "@/test-utils";
 import { ProRow } from "./NotificationProRow";
 
 afterEach(() => {
@@ -25,9 +26,15 @@ const tip = {
   ] },
 };
 
+function renderRow(ui: Parameters<typeof renderWithProviders>[0], platform = "onlyfans") {
+  const client = makeTestQueryClient();
+  client.setQueryData(chatterAccountsQuery.queryKey, [{ account_id: "a1", platform }]);
+  return renderWithProviders(ui, client);
+}
+
 describe("ProRow", () => {
   it("lays out name, @handle, lists, text with the link as plain text, and the dated line", () => {
-    renderWithProviders(<ProRow n={tip} accountId="a1" accountLabel={null} />);
+    renderRow(<ProRow n={tip} accountId="a1" accountLabel={null} />);
     expect(screen.getByText("Ann")).toBeInTheDocument();
     expect(screen.getByText("@ann")).toBeInTheDocument();
     expect(screen.getByText("Recent (last 24 hours)")).toBeInTheDocument();
@@ -38,7 +45,7 @@ describe("ProRow", () => {
   });
 
   it("the reply line reads no chat until the first keystroke", async () => {
-    renderWithProviders(<ProRow n={tip} accountId="a1" accountLabel={null} />);
+    renderRow(<ProRow n={tip} accountId="a1" accountLabel={null} />);
     await screen.findByRole("button", { name: "Emoji picker" });
     expect(chatReads).not.toHaveBeenCalled();
     expect(relayGet).not.toHaveBeenCalled();
@@ -54,7 +61,7 @@ describe("ProRow", () => {
   });
 
   it("typing before the field loads keeps the text; Reply lights up", async () => {
-    renderWithProviders(<ProRow n={tip} accountId="a1" accountLabel={null} />);
+    renderRow(<ProRow n={tip} accountId="a1" accountLabel={null} />);
     expect(screen.getByRole("button", { name: "Send reply to Ann" })).toBeDisabled();
     fireEvent.change(screen.getByLabelText("Reply to Ann"), { target: { value: "hey" } });
     await waitFor(() => expect(chatReads).toHaveBeenCalled());
@@ -62,9 +69,18 @@ describe("ProRow", () => {
     expect(screen.getByRole("button", { name: "Send reply to Ann" })).toBeEnabled();
   });
 
+  it("a Privacy DM offers Open Chat without loading Quick Reply", () => {
+    const onOpenFan = vi.fn();
+    renderRow(<ProRow n={{ ...tip, type: "message" }} accountId="a1" accountLabel={null} onOpenFan={onOpenFan} />, "privacy");
+    expect(screen.queryByLabelText("Reply to Ann")).toBeNull();
+    expect(chatReads).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "Open chat with Ann" }));
+    expect(onOpenFan).toHaveBeenCalledWith({ accountId: "a1", fanId: 7, name: "Ann" });
+  });
+
   it("a responded row: who answered, no reply line, the open-chat button", () => {
     const onOpenFan = vi.fn();
-    renderWithProviders(<ProRow n={{ ...tip, respondedBy: "" }} accountId="a1" accountLabel="Creator One" onOpenFan={onOpenFan} />);
+    renderRow(<ProRow n={{ ...tip, respondedBy: "" }} accountId="a1" accountLabel="Creator One" onOpenFan={onOpenFan} />);
     expect(screen.getByText("A teammate responded to the notification")).toBeInTheDocument();
     expect(screen.queryByLabelText("Reply to Ann")).toBeNull();
     expect(screen.getByText("Creator One")).toBeInTheDocument();

@@ -18,7 +18,7 @@ export function useReportRange(fallbackTz: string | null = null) {
     setPreset(p);
   };
 
-  const prior = priorRange(from, to);
+  const prior = priorRange(from, to, preset === "custom" ? undefined : preset);
 
   return {
     preset,

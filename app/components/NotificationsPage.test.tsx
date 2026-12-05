@@ -26,11 +26,18 @@ vi.mock("next/navigation", () => ({
   useParams: () => ({}),
 }));
 
-import { renderWithProviders } from "@/test-utils";
+import { chatterAccountsQuery } from "@/lib/chatterAccounts";
+import { makeTestQueryClient, renderWithProviders } from "@/test-utils";
 import { holdLease } from "@/lib/viewLease";
 import { NOTIF_CLEARED_EVENT } from "@/lib/notifSettings";
 import { NotificationBell } from "./NotificationBell";
 import NotificationsPage from "./NotificationsPage";
+
+function renderNotifications(ui: Parameters<typeof renderWithProviders>[0]) {
+  const client = makeTestQueryClient();
+  client.setQueryData(chatterAccountsQuery.queryKey, accounts.map((a) => ({ account_id: a.id, platform: a.platform })));
+  return renderWithProviders(ui, client);
+}
 
 const FEED = "/api/of/v2/users/notifications?";
 
@@ -59,7 +66,7 @@ const WIRED = ["All", "Subscriptions", "Purchases", "Comments", "Mentions", "Lik
 
 async function bellReads(): Promise<string[][]> {
   const release = holdLease("test", accounts.map((a) => a.id));
-  renderWithProviders(<NotificationBell />);
+  renderNotifications(<NotificationBell />);
   await userEvent.click(screen.getByRole("button", { name: "Notifications" }));
   for (const label of WIRED) await userEvent.click(screen.getByRole("button", { name: label }));
   await screen.findByText("No notifications.");
@@ -71,16 +78,37 @@ async function bellReads(): Promise<string[][]> {
 }
 
 async function pageReads(): Promise<string[][]> {
-  renderWithProviders(<NotificationsPage />);
+  renderNotifications(<NotificationsPage />);
   for (const label of WIRED) await userEvent.click(screen.getByRole("tab", { name: label }));
   await screen.findByText("No notifications");
   return feedReads() as string[][];
 }
 
 describe("NotificationsPage", () => {
+  it.each([true, false])("reads the scoped feed outside the active roster (loading: %s)", async (loading) => {
+    scope.accountId = "acc-inactive";
+    accountsQ.isLoading = loading;
+    relayGet.mockResolvedValue({ list: rows(1) });
+    try {
+      const client = makeTestQueryClient();
+      if (!loading) {
+        client.setQueryData(chatterAccountsQuery.queryKey, [{ account_id: scope.accountId, platform: "onlyfans" }]);
+      }
+      const { rerender } = renderWithProviders(<NotificationsPage />, client);
+      await act(async () => {});
+      expect(feedReads()).toEqual([[expect.stringContaining(FEED), "acc-inactive"]]);
+      expect(screen.queryByText(/No active sessions/)).toBeNull();
+      accountsQ.isLoading = false;
+      rerender(<NotificationsPage />);
+      expect(await screen.findByText("subscribed to you")).toBeInTheDocument();
+    } finally {
+      accountsQ.isLoading = false;
+    }
+  });
+
   it("shows Back, the title, the OnlyFans notifications section and the eight tabs in Infloww's order", () => {
     relayGet.mockResolvedValue({ list: [] });
-    renderWithProviders(<NotificationsPage />);
+    renderNotifications(<NotificationsPage />);
 
     expect(screen.getByLabelText("Back")).toHaveAttribute("aria-label", "Back");
     expect(screen.getByRole("heading", { level: 1, name: "Notifications" })).toBeInTheDocument();
@@ -93,7 +121,7 @@ describe("NotificationsPage", () => {
 
   it("Tips and the gear are Not wired: disabled, titled \"not wired\", and Tips reads nothing", async () => {
     relayGet.mockResolvedValue({ list: [] });
-    renderWithProviders(<NotificationsPage />);
+    renderNotifications(<NotificationsPage />);
     await screen.findByText("No notifications");
 
     for (const el of [
@@ -116,7 +144,7 @@ describe("NotificationsPage", () => {
     scope.accountId = scoped;
     relayGet.mockResolvedValue({ list: [] });
     relayPost.mockClear();
-    renderWithProviders(<NotificationsPage />);
+    renderNotifications(<NotificationsPage />);
     await screen.findByText("No notifications");
     await userEvent.click(screen.getByRole("button", { name: "Mark all read" }));
     expect(relayPost.mock.calls.map(([p, , ctx]) => [p, (ctx as { accountId: string }).accountId]))
@@ -139,7 +167,7 @@ describe("NotificationsPage", () => {
     }));
     window.addEventListener(NOTIF_CLEARED_EVENT, cleared);
     try {
-      renderWithProviders(<NotificationsPage />);
+      renderNotifications(<NotificationsPage />);
       await screen.findByText("No notifications");
       await userEvent.click(screen.getByRole("button", { name: "Mark all read" }));
       await vi.waitFor(() => expect(relayPost).toHaveBeenCalledTimes(2));
@@ -166,7 +194,7 @@ describe("NotificationsPage", () => {
       const cleared = vi.fn();
       window.addEventListener(NOTIF_CLEARED_EVENT, cleared);
       try {
-        renderWithProviders(<NotificationsPage />);
+        renderNotifications(<NotificationsPage />);
         await screen.findByText("No notifications");
         await userEvent.click(screen.getByRole("button", { name: "Mark all read" }));
         await vi.waitFor(() => expect(cleared).toHaveBeenCalledTimes(1));
@@ -184,7 +212,7 @@ describe("NotificationsPage", () => {
         scope.accountId = scoped;
         relayGet.mockResolvedValue({ list: [] });
         relayPost.mockClear();
-        renderWithProviders(<NotificationsPage />);
+        renderNotifications(<NotificationsPage />);
         await screen.findByText("No notifications");
         expect(screen.queryByRole("button", { name: "Mark all read" })).toBeNull();
         expect(relayPost).not.toHaveBeenCalled();
@@ -216,7 +244,7 @@ describe("NotificationsPage", () => {
       path.includes("type=subscribed")
         ? { list: path.includes("offset=20") ? rows(5, 20) : rows(20) }
         : { list: [] });
-    renderWithProviders(<NotificationsPage />);
+    renderNotifications(<NotificationsPage />);
     await screen.findByText("No notifications");
     expect(screen.queryByRole("button", { name: "Load more" })).toBeNull();
 
@@ -238,7 +266,7 @@ describe("NotificationsPage", () => {
       if (ctx?.accountId === "acc-2") return { list: path.includes("offset=0") ? rows(3, 100) : [] };
       return { list: path.includes("offset=20") ? rows(5, 20) : rows(20) };
     });
-    renderWithProviders(<NotificationsPage />);
+    renderNotifications(<NotificationsPage />);
     await userEvent.click(screen.getByRole("tab", { name: "Subscriptions" }));
     expect(await screen.findByText("Fan 101")).toBeInTheDocument();
     expect(await screen.findByText("Fan 20")).toBeInTheDocument();
@@ -254,7 +282,7 @@ describe("NotificationsPage", () => {
 
   it("shows the error state when the feed fails, and Retry reads the feed again", async () => {
     relayGet.mockRejectedValue(new Error("Relay unreachable"));
-    renderWithProviders(<NotificationsPage />);
+    renderNotifications(<NotificationsPage />);
     expect(await screen.findByText("Relay unreachable")).toBeInTheDocument();
 
     relayGet.mockResolvedValue({ list: rows(1) });
@@ -262,11 +290,24 @@ describe("NotificationsPage", () => {
     expect(await screen.findByText("Fan 1")).toBeInTheDocument();
   });
 
+  it.each(["acc-1", null])("shows the capability note for Privacy-only scope %s", (accountId) => {
+    scope.accountId = accountId;
+    accounts.forEach((a) => { a.platform = "privacy"; });
+    try {
+      renderNotifications(<NotificationsPage />);
+      expect(screen.getByText("privacy.com.br has no notifications feed.")).toBeInTheDocument();
+      expect(screen.queryByRole("link", { name: "Manage creators" })).toBeNull();
+      expect(feedReads()).toEqual([]);
+    } finally {
+      accounts.forEach((a) => { delete a.platform; });
+    }
+  });
+
   it("shows the no-session state, with a link to Manage creators, when no Creator has a session", () => {
     scope.accountId = null;
     accounts.splice(0, accounts.length);
     try {
-      renderWithProviders(<NotificationsPage />);
+      renderNotifications(<NotificationsPage />);
       expect(screen.getByText("No active sessions. Capture one in Manage creators to see notifications.")).toBeInTheDocument();
       expect(screen.getByRole("link", { name: "Manage creators" })).toHaveAttribute("href", "/creators");
       expect(relayGet).not.toHaveBeenCalled();
@@ -280,7 +321,7 @@ describe("NotificationsPage", () => {
     accounts.splice(0, accounts.length);
     accountsQ.isLoading = true;
     try {
-      renderWithProviders(<NotificationsPage />);
+      renderNotifications(<NotificationsPage />);
       expect(screen.queryByText(/No active sessions/)).toBeNull();
       expect(screen.getByRole("status", { name: "Loading notifications" }).querySelectorAll("[data-loading]").length).toBe(3);
     } finally {
@@ -294,7 +335,7 @@ describe("NotificationsPage", () => {
     const historyLength = (n: number) =>
       Object.defineProperty(window.history, "length", { configurable: true, get: () => n });
     try {
-      renderWithProviders(<NotificationsPage />);
+      renderNotifications(<NotificationsPage />);
       historyLength(3);
       await userEvent.click(screen.getByLabelText("Back"));
       expect(router.back).toHaveBeenCalledTimes(1);

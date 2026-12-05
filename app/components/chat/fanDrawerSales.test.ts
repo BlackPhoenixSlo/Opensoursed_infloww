@@ -3,9 +3,9 @@ import { describe, expect, it } from "vitest";
 import { type FanChatMediaItem } from "@/hooks/useFanChatMedia";
 import { type PpvHistoryItem } from "@/hooks/useFanPpvHistory";
 import {
-  buildSaleRows, chartGeometry, fmtChartDate, fmtSummDollars, formatAccounting, highestSpendOf, lastSpendOf, ppvStats,
-  ppvTimeline, priceMatchScore, smoothPath, spendDetail, spendKindLabel, timelineWantsMore, tipAvgCents, totalSpendText,
-  UNSOLD_MAX_PAGES, unsoldOf, yTicks, type PpvPoint,
+  buildSaleRows, chartGeometry, chartStatus, fmtChartDate, fmtSummDollars, formatAccounting, ppvStats,
+  ppvTimeline, priceMatchScore, salesSummary, shouldPageUnsold, smoothPath, spendDetail, spendKindLabel, timelineWindow, tipAvgCents, totalSpendText,
+  unsoldOf, yTicks, type PpvPoint,
 } from "./fanDrawerSales";
 
 const tx = (id: number, cents: number, at: string, extra: Partial<PpvHistoryItem> = {}): PpvHistoryItem => ({
@@ -19,7 +19,7 @@ const media = (id: number, dollars: number, at: string, extra: Partial<FanChatMe
   mediaCount: 1, createdAt: at, media: [{ id, type: "photo", files: { thumb: { url: `t${id}` } } }], ...extra,
 });
 const matched = (m: FanChatMediaItem[], l: PpvHistoryItem[]) =>
-  buildSaleRows(m, l).map((r) => [r.key, r.thumbs.length ? r.ofMessageId : null]);
+  buildSaleRows(m, l, 2).map((r) => [r.key, r.thumbs.length ? r.ofMessageId : null]);
 
 describe("priceMatchScore", () => {
   it.each<[string, number, PpvHistoryItem, "strict" | "loose" | null]>([
@@ -43,6 +43,14 @@ describe("buildSaleRows", () => {
       [media(10, 18, "2026-05-01T10:00:00Z"), media(11, 25, "2026-04-01T10:00:00Z")],
       [tx(1, 1800, "2026-05-01T10:00:00Z", { message_id: 11 })],
       [["tx-1", 11]]],
+    ["explicit sale missing from the gallery stays unmatched",
+      [media(22, 18, "2026-05-01T10:00:00Z")],
+      [tx(1, 1800, "2026-05-01T10:00:00Z", { message_id: 21 })],
+      [["tx-1", null]]],
+    ["an older explicit sale claims media before a newer fuzzy sale",
+      [media(22, 18, "2026-05-01T10:00:00Z")],
+      [tx(1, 1800, "2026-05-01T11:00:00Z"), tx(2, 1800, "2026-05-01T10:00:00Z", { message_id: 22 })],
+      [["tx-1", null], ["tx-2", 22]]],
     ["strict beats loose even when loose is nearer in time",
       [media(10, 17, "2026-05-01T10:00:00Z"), media(11, 18, "2026-04-01T10:00:00Z")],
       [tx(1, 1800, "2026-05-01T10:00:00Z")],
@@ -70,7 +78,7 @@ describe("buildSaleRows", () => {
   it("ledger-only rows when the gallery is empty keep the accounting", () => {
     const [row] = buildSaleRows([], [tx(7, 1800, "2026-05-01T10:00:00Z", {
       message_id: 99, net_cents: 1440, fee_cents: 360, employee_name: "Kay", employee_color: "#f00",
-    })]);
+    })], 2);
     expect(row).toEqual({
       key: "tx-7", ofMessageId: 99, text: "", priceCents: 1800, purchasedAt: "2026-05-01T10:00:00Z",
       thumbs: [], netCents: 1440, feeCents: 360, vatCents: null, employeeName: "Kay", employeeColor: "#f00", mediaId: null,
@@ -79,23 +87,18 @@ describe("buildSaleRows", () => {
 });
 
 describe("unsoldOf", () => {
-  const unsold = (id: number, at: string) => media(id, 10, at, { isOpened: false });
-  const page = (...list: FanChatMediaItem[]) => ({ list });
-  it.each<[string, { list: FanChatMediaItem[] }[] | undefined, number[], boolean]>([
-    ["no pages yet: nothing, no paging", undefined, [], false],
-    ["paid + unopened only, newest first, latest 2",
-      [page(unsold(1, "2026-01-01T00:00:00Z"), media(2, 0, "2026-04-01T00:00:00Z", { isOpened: false }),
-        media(3, 10, "2026-04-02T00:00:00Z"), unsold(4, "2026-03-01T00:00:00Z")),
-       page(unsold(5, "2026-02-01T00:00:00Z"))],
-      [4, 5], false],
-    ["fewer than 2 found: page on", [page(unsold(1, "2026-01-01T00:00:00Z"))], [1], true],
-    ["empty first page: page on", [page()], [], true],
-    ["stops at UNSOLD_MAX_PAGES", Array.from({ length: UNSOLD_MAX_PAGES }, () => page()), [], false],
-  ])("%s", (_name, pages, ids, wantMore) => {
-    const r = unsoldOf(pages);
-    expect(r.items.map((m) => m.id)).toEqual(ids);
-    expect(r.wantMore).toBe(wantMore);
+  it("uses the same purchase evidence as the chart", () => {
+    const all = [1, 2, 3, 4, 5].map((id) =>
+      media(id, 10, `2026-01-0${id}T00:00:00Z`, { isOpened: false }));
+    const points = ppvTimeline(all, [all[4]], [tx(1, 1000, all[3].createdAt, { message_id: 4 })], 2);
+    expect(unsoldOf(points, all).map((item) => item.id)).toEqual([3, 2]);
   });
+
+  it.each([[0, 0, false], [1, 0, true], [1, 1, true], [1, 2, false], [5, 0, false]])(
+    "after %i pages and %i unsold PPVs, page automatically: %s", (pages, count, more) => {
+      expect(shouldPageUnsold(pages, count)).toBe(more);
+    },
+  );
 });
 
 describe("Creator money reads in its native currency, USD path unchanged", () => {
@@ -113,13 +116,11 @@ describe("Creator money reads in its native currency, USD path unchanged", () =>
   });
 
   it("native Total spend is the whole summary total, subscriptions included; USD keeps the stored figure", () => {
-    const resp = (currency: string | null, total_cents: number) => ({
-      items: [], summary: { ...summary, messages_cents: 0, total_cents }, currency,
-    });
-    expect(totalSpendText(0, resp("EUR", 1000))).toBe("€10.00");
-    expect(totalSpendText(0, resp(null, 1000))).toBe("—");
-    expect(totalSpendText(4000, resp("USD", 1))).toBe("$40");
-    expect(totalSpendText(0, undefined)).toBe("$0");
+    const withTotal = (total_cents: number) => ({ ...summary, messages_cents: 0, total_cents });
+    expect(totalSpendText(0, withTotal(1000), "EUR")).toBe("€10.00");
+    expect(totalSpendText(0, withTotal(1000), null)).toBe("—");
+    expect(totalSpendText(4000, withTotal(1), "USD")).toBe("$40");
+    expect(totalSpendText(0, undefined, "EUR")).toBe("—");
   });
 
   it("sale accounting never prints a bare $ for a non-USD Creator", () => {
@@ -146,10 +147,10 @@ describe("ppvTimeline", () => {
     ["purchased list counts once",
       [media(1, 10, "2026-05-01T00:00:00Z", { isOpened: false })], [media(1, 10, "2026-05-01T00:00:00Z")], [],
       [["m-1", 1000, true, null]]],
-    ["ledger message_id marks bought and lends the net",
+    ["ledger message_id marks bought and supplies gross and net",
       [media(1, 10, "2026-05-01T00:00:00Z", { isOpened: false })], [],
-      [tx(5, 1000, "2026-05-01T01:00:00Z", { message_id: 1, net_cents: 800 })],
-      [["m-1", 1000, true, 800]]],
+      [tx(5, 1120, "2026-05-01T01:00:00Z", { message_id: 1, net_cents: 896 })],
+      [["m-1", 1120, true, 896]]],
     ["a locked item never takes a sale by price",
       [media(1, 10, "2026-05-01T00:00:00Z", { isOpened: false })], [],
       [tx(9, 1000, "2026-05-02T00:00:00Z")],
@@ -159,14 +160,15 @@ describe("ppvTimeline", () => {
       [tx(8, 2500, "2026-04-01T00:00:00Z", { net_cents: 2000 })],
       [["tx-8", 2500, true, 2000], ["m-1", 1000, true, null]]],
   ])("%s", (_name, all, purchased, ledger, want) => {
-    expect(view(ppvTimeline(all, purchased, ledger))).toEqual(want);
+    expect(view(ppvTimeline(all, purchased, ledger, 2))).toEqual(want);
   });
 
   it("counts media types and scales by the currency's minor digits", () => {
     const m = media(1, 1234, "2026-05-01T00:00:00Z", {
       media: [{ id: 1, type: "photo" }, { id: 2, type: "video" }, { id: 3, type: "video" }] as FanChatMediaItem["media"],
     });
-    const [p] = ppvTimeline([m], [], [], 0);
+    const [p, duplicate] = ppvTimeline([m], [], [tx(1, 1234, m.createdAt)], 0);
+    expect(duplicate).toBeUndefined();
     expect(p.priceCents).toBe(1234);
     expect(p.counts).toEqual({ photo: 1, video: 2, audio: 0, gif: 0 });
   });
@@ -186,16 +188,52 @@ describe("ppvStats", () => {
   });
 });
 
-describe("timelineWantsMore", () => {
-  const page = (n: number, price = 10) => ({ list: Array.from({ length: n }, (_, i) => media(i, price, "x")) });
-  it.each<[string, { list: FanChatMediaItem[] }[] | undefined, number, boolean]>([
-    ["no pages yet", undefined, 50, false],
-    ["short of the window", [page(20)], 50, true],
-    ["free items don't count", [page(20, 0), page(20)], 30, true],
-    ["window filled", [page(20), page(20)], 40, false],
-    ["page cap", Array.from({ length: UNSOLD_MAX_PAGES }, () => page(1)), 50, false],
-  ])("%s", (_name, pages, window, want) => {
-    expect(timelineWantsMore(pages, window)).toBe(want);
+it("keeps older ledger-only sales out of the chart stats until the media window covers them", () => {
+  const all = [media(1, 10, "2026-05-01T00:00:00Z", { isOpened: false })];
+  const points = ppvTimeline(all, [], [tx(1, 9000, "2026-04-01T00:00:00Z", { message_id: 9 })], 2);
+  expect(ppvStats(timelineWindow(points, all, true))).toMatchObject({ pct: 0, maxCents: 1000 });
+  expect(ppvStats(timelineWindow(points, all, false))).toMatchObject({ pct: 50, maxCents: 9000 });
+});
+
+it("cuts off older sends from both purchase sources while creator media has more pages", () => {
+  const cutoff = "2026-05-01T00:00:00Z";
+  const sent = "2026-04-01T00:00:00Z";
+  const purchased = "2026-05-02T00:00:00Z";
+  const all = [media(1, 10, cutoff, { isOpened: false })];
+  const points = ppvTimeline(all, [media(2, 20, sent)], [
+    tx(1, 6000, purchased, { message_id: 3, sent_at: sent }),
+  ], 2);
+  expect(ppvStats(timelineWindow(points, all, true))).toMatchObject({ pct: 0, maxCents: 1000 });
+  expect(ppvStats(timelineWindow(points, all, false))).toMatchObject({ pct: 67, maxCents: 6000 });
+  expect(points.find((point) => point.ofMessageId === 3)).toMatchObject({ at: sent, purchasedAt: purchased });
+});
+
+describe("salesSummary", () => {
+  const recent = { count: 10, bought: 2, buy_rate_pct: 20, highest_cents: 2500, lowest_cents: 750, currency: null };
+  const stats = ppvStats([pt("a", 900, null)]);
+  it.each([
+    [true, false, false, null, null],
+    [true, false, true, 100, { max: 900, min: 900 }],
+    [false, false, false, 20, { max: 2500, min: 750 }],
+    [true, true, true, 20, { max: 2500, min: 750 }],
+  ] as const)("media=%s failed=%s settled=%s", (canMedia, mediaFailed, settled, pct, range) => {
+    const summary = salesSummary({ canMedia, mediaFailed, settled, stats, recent });
+    expect(summary.buyRate?.pct ?? null).toBe(pct);
+    expect(summary.priceRange).toEqual(range);
+  });
+});
+
+describe("chartStatus", () => {
+  it.each([
+    [false, false, false, false, null],
+    [false, true, false, true, null],
+    [false, true, true, true, "failed"],
+    [true, true, true, false, "failed"],
+    [true, true, false, true, "loading"],
+    [true, false, false, true, "olderOnly"],
+    [true, false, false, false, "none"],
+  ] as const)("empty=%s loading=%s failed=%s hasOlder=%s", (empty, loading, failed, hasOlder, status) => {
+    expect(chartStatus({ empty, loading, failed, hasOlder })).toBe(status);
   });
 });
 
@@ -238,43 +276,21 @@ describe("chartGeometry", () => {
 });
 
 describe("smoothPath", () => {
-  it.each<[string, { x: number; y: number }[], string]>([
-    ["empty", [], ""],
-    ["single point", [{ x: 10, y: 20 }], "M10,20"],
-    ["flat line", [{ x: 0, y: 50 }, { x: 30, y: 50 }], "M0,50 C10,50 20,50 30,50"],
-    ["peak never overshoots", [{ x: 0, y: 90 }, { x: 30, y: 10 }, { x: 60, y: 90 }],
-      "M0,90 C10,63.33 20,10 30,10 C40,10 50,63.33 60,90"],
-  ])("%s", (_name, pts, want) => {
-    expect(smoothPath(pts)).toBe(want);
-  });
-});
-
-describe("lastSpendOf", () => {
-  const ledger = { kind: "tip", cents: 500, at: "2026-05-01T10:00:00Z" };
-  it.each<[string, string | null, typeof ledger | null, PpvPoint[], object | null]>([
-    ["nothing", null, null, [], null],
-    ["ledger only", null, ledger, [], ledger],
-    ["newer bought pill beats the ledger", null, ledger,
-      [pt("a", 1500, "2026-05-01T09:00:00Z", true, "2026-05-02T00:00:00Z")],
-      { kind: "ppv_message", cents: 1500, at: "2026-05-02T00:00:00Z" }],
-    ["activity within minutes lends the ledger detail", "2026-05-01T10:03:00Z", ledger, [], ledger],
-    ["newer activity without detail keeps the time", "2026-05-03T00:00:00Z", ledger, [],
-      { kind: "", cents: null, at: "2026-05-03T00:00:00Z" }],
-  ])("%s", (_name, activity, l, pts, want) => {
-    expect(lastSpendOf(activity, l, pts)).toEqual(want);
-  });
-});
-
-describe("highestSpendOf", () => {
-  const ledger = { kind: "tip", cents: 5000, at: "2026-05-01T10:00:00Z" };
-  it.each<[string, typeof ledger | null, PpvPoint[], object | null]>([
-    ["nothing", null, [], null],
-    ["ledger wins over smaller pills", ledger, [pt("a", 1000, "x")], ledger],
-    ["a bigger bought pill wins; locked never counts", ledger,
-      [pt("a", 9000, "2026-04-01T00:00:00Z"), pt("b", 20000, "x", false)],
-      { kind: "ppv_message", cents: 9000, at: "2026-04-01T00:00:00Z" }],
-  ])("%s", (_name, l, pts, want) => {
-    expect(highestSpendOf(l, pts)).toEqual(want);
+  it("passes through every point without overshooting its neighbors", () => {
+    const points = [{ x: 0, y: 90 }, { x: 30, y: 10 }, { x: 60, y: 90 }, { x: 90, y: 90 }];
+    const [start, ...segments] = smoothPath(points).slice(1).split(" C");
+    expect(start).toBe("0,90");
+    expect(segments).toHaveLength(points.length - 1);
+    segments.forEach((segment, i) => {
+      const [a, b, end] = segment.split(" ").map((pair) => pair.split(",").map(Number));
+      const { x, y } = points[i + 1];
+      expect(end).toEqual([x, y]);
+      for (const [, controlY] of [a, b]) {
+        expect(controlY).toBeGreaterThanOrEqual(Math.min(points[i].y, y));
+        expect(controlY).toBeLessThanOrEqual(Math.max(points[i].y, y));
+      }
+    });
+    expect(smoothPath([])).toBe("");
   });
 });
 

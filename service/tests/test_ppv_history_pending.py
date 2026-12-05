@@ -8,7 +8,11 @@ import os  # noqa: E402
 os.environ["ALLOW_ANONYMOUS_ADMIN"] = "1"
 
 from datetime import datetime, timedelta  # noqa: E402
+from pathlib import Path  # noqa: E402
+from tempfile import TemporaryDirectory  # noqa: E402
+from unittest.mock import patch  # noqa: E402
 
+import accounts  # noqa: E402
 from db.engine import get_session  # noqa: E402
 from db.models import Account, Transaction  # noqa: E402
 from fans import fan_ppv_history  # noqa: E402
@@ -105,8 +109,31 @@ async def case_empty_ledger_has_no_last_or_highest():
     assert summary["last"] is None and summary["highest"] is None, summary
 
 
+async def case_mixed_currency_has_no_aggregate_or_extrema():
+    aid = "991"
+    async with get_session() as s:
+        if await s.get(Account, aid) is None:
+            s.add(Account(id=aid))
+        for currency, cents in (("EUR", 1500), ("USD", 2000)):
+            s.add(Transaction(
+                account_id=aid, fan_id=_FID, kind="ppv_message", currency=currency,
+                amount_cents=cents, status="cleared", occurred_at=datetime.utcnow(),
+                provider_transaction_id=f"mixed-{currency}", source="ledger",
+            ))
+    with TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        with patch.multiple(accounts, SESSIONS_DIR=root, ACCOUNTS_DIR=root / "accounts"):
+            accounts.upsert_account(aid, platform="privacy")
+            resp = await fan_ppv_history(aid, _FID, limit=12)
+    assert resp["currency"] is None, resp
+    assert resp["items"] == [], resp
+    assert resp["summary"]["total_cents"] == 0, resp
+    assert resp["summary"]["last"] is None and resp["summary"]["highest"] is None, resp
+
+
 _harness.run(
     case_pending_ppv_shows_and_refunds_excluded,
     case_summary_covers_whole_ledger_not_page,
     case_empty_ledger_has_no_last_or_highest,
+    case_mixed_currency_has_no_aggregate_or_extrema,
 )

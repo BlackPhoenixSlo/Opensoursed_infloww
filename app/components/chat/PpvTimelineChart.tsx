@@ -9,11 +9,17 @@ import { proxyImage } from "@/lib/mediaUrl";
 import { MP } from "@/lib/messagesPro";
 import { cn } from "@/lib/utils";
 import {
-  chartGeometry, fmtChartDate, PPV_PER_PAGE, type LightboxMedia, type MediaCounts, type PpvPoint, type PpvStats,
+  chartGeometry, chartStatus, fmtChartDate, PPV_PER_PAGE, type LightboxMedia, type MediaCounts, type PpvPoint, type PriceRange,
 } from "./fanDrawerSales";
 
 const pct = (n: number) => `${n}%`;
 const LABEL_ROOM = { full: 32, compact: 22 };
+const STATUS_TEXT = {
+  failed: "Couldn't load PPVs.",
+  loading: "Loading PPVs…",
+  olderOnly: "No PPVs loaded yet.",
+  none: "No PPVs sent yet.",
+};
 const OLDEST_EDGE_PX = 24;
 const MIN_SLOT_PX = 60;
 const MIN_PER_PAGE = 3;
@@ -24,24 +30,27 @@ function countsText(c: MediaCounts): string {
 }
 
 export function PpvTimelineChart({
-  points, stats, currency, accountId, compact = false, loading, failed, onRetry, hasOlder, onOlder, onOpenMedia,
+  points, priceRange, currency, priceRangeCurrency = currency, accountId, compact = false, loading, failed, onRetry, hasOlder, fetching, onOlder, onOpenMedia,
 }: {
   points: PpvPoint[];
-  stats: PpvStats;
+  priceRange: PriceRange | null;
+  priceRangeCurrency?: string | null;
   currency: string | null;
   accountId: string;
   compact?: boolean;
   loading: boolean;
-  failed?: boolean;
-  onRetry?: () => void;
-  hasOlder?: boolean;
-  onOlder?: () => void;
-  onOpenMedia?: (m: LightboxMedia) => void;
+  failed: boolean;
+  onRetry: () => void;
+  hasOlder: boolean;
+  fetching: boolean;
+  onOlder: () => void;
+  onOpenMedia: (m: LightboxMedia) => void;
 }) {
   const [blurMode] = useBlurMode();
   const scroller = useRef<HTMLDivElement>(null);
   const fromRight = useRef(0);
   const drag = useRef<{ x: number; left: number } | null>(null);
+  const moved = useRef(false);
   const [perPage, setPerPage] = useState(PPV_PER_PAGE);
   const empty = points.length === 0;
   useLayoutEffect(() => {
@@ -60,36 +69,38 @@ export function PpvTimelineChart({
     if (el) el.scrollLeft = el.scrollWidth - el.clientWidth - fromRight.current;
   }, [points.length, perPage]);
 
-  const status = cn(MP.ours.FanDrawer.status, "text-fg-dim");
-  if (empty) {
-    if (loading) return <div className={status}>Loading PPVs…</div>;
-    if (failed) {
-      return (
-        <div className={status}>
-          Couldn&apos;t load PPVs.{" "}
-          {onRetry && <button type="button" onClick={onRetry} className="underline hover:text-fg">Retry</button>}
-        </div>
-      );
-    }
-    return <div className={status}>No PPVs sent yet.</div>;
-  }
-
+  const status = chartStatus({ empty, loading, failed, hasOlder });
+  const showRange = !empty || !!priceRange;
   const geo = chartGeometry(points, { perPage, padTop: compact ? LABEL_ROOM.compact : LABEL_ROOM.full });
-  const windowHint = `Over the last ${stats.all} PPVs sent`;
   const plot = cn(compact ? MP.ours.FanDrawer.ppvChartPlotCompact : MP.ours.FanDrawer.ppvChartPlot, "relative");
   const onScroll = () => {
     const el = scroller.current;
     if (!el) return;
     fromRight.current = el.scrollWidth - el.clientWidth - el.scrollLeft;
-    if (el.scrollLeft < OLDEST_EDGE_PX && hasOlder && !loading) onOlder?.();
   };
 
   return (
     <figure role="group" aria-label="PPV timeline" className="min-w-0">
-      <figcaption className={cn(MP.ours.FanDrawer.ppvChartHead, "flex flex-wrap justify-end text-fg-dim")} title={windowHint}>
-        <span>Max: <b className="text-fg">{money(stats.maxCents, currency)}</b></span>
-        <span>Min: <b className="text-fg">{money(stats.minCents, currency)}</b></span>
-      </figcaption>
+      {(showRange || hasOlder) && (
+        <figcaption className={cn(MP.ours.FanDrawer.ppvChartHead, "flex flex-wrap justify-end text-fg-dim")}>
+          {showRange && <>
+            <span>Max: <b className="text-fg">{money(priceRange?.max, priceRangeCurrency)}</b></span>
+            <span>Min: <b className="text-fg">{money(priceRange?.min, priceRangeCurrency)}</b></span>
+          </>}
+          {hasOlder && (
+            <button type="button" onClick={onOlder} disabled={fetching} className="underline disabled:opacity-50">Older</button>
+          )}
+        </figcaption>
+      )}
+      {status && (
+        <div className={cn(MP.ours.FanDrawer.status, "text-fg-dim")}>
+          {STATUS_TEXT[status]}
+          {status === "failed" && <>{" "}
+            <button type="button" onClick={onRetry} disabled={fetching} className="underline hover:text-fg">Retry</button>
+          </>}
+        </div>
+      )}
+      {!empty && <>
       <div className="flex">
         <div aria-hidden className={cn(MP.ours.FanDrawer.ppvChartYAxis, "shrink-0 text-fg-dim")}>
           <div className={plot}>
@@ -104,14 +115,28 @@ export function PpvTimelineChart({
           ref={scroller}
           data-testid="ppv-chart-scroll"
           onScroll={onScroll}
+          tabIndex={0}
+          aria-label="Scroll PPV timeline"
           onPointerDown={(e) => {
-            if (e.pointerType !== "mouse" || !scroller.current) return;
+            moved.current = false;
+            if (e.pointerType !== "mouse" || e.button !== 0 || !scroller.current) return;
             drag.current = { x: e.clientX, left: scroller.current.scrollLeft };
           }}
           onPointerMove={(e) => {
-            if (drag.current && scroller.current) scroller.current.scrollLeft = drag.current.left - (e.clientX - drag.current.x);
+            if (!drag.current || !scroller.current) return;
+            const delta = e.clientX - drag.current.x;
+            if (Math.abs(delta) >= 5) moved.current = true;
+            if (moved.current) scroller.current.scrollLeft = drag.current.left - delta;
           }}
-          onPointerUp={() => { drag.current = null; }}
+          onPointerUp={(e) => {
+            if (!drag.current) return;
+            const delta = e.clientX - drag.current.x;
+            drag.current = null;
+            if (Math.abs(delta) >= 5) moved.current = true;
+            if (delta >= 5 && (scroller.current?.scrollLeft ?? Infinity) < OLDEST_EDGE_PX
+                && hasOlder && !fetching && !failed) onOlder();
+          }}
+          onPointerCancel={() => { drag.current = null; }}
           onPointerLeave={() => { drag.current = null; }}
           className="min-w-0 flex-1 overflow-x-auto overscroll-x-contain cursor-grab active:cursor-grabbing select-none scrollbar-thin"
         >
@@ -128,7 +153,7 @@ export function PpvTimelineChart({
               {points.map((p, i) => {
                 const at = geo.points[i];
                 const thumb = p.thumbs[0];
-                const price = fmtMoney(p.priceCents, currency ?? "USD");
+                const price = currency ? fmtMoney(p.priceCents, currency) : "—";
                 const tip = [`${p.bought ? "Bought" : "Locked"} ${price}`, countsText(p.counts), p.text].filter(Boolean).join("\n");
                 return (
                   <div key={p.key} style={{ left: pct(at.xPct), top: pct(at.yPct) }} className="absolute" title={tip}>
@@ -137,8 +162,8 @@ export function PpvTimelineChart({
                       {!compact && (
                         <button
                           type="button"
-                          disabled={!thumb || !onOpenMedia}
-                          onClick={() => thumb && onOpenMedia?.({
+                          disabled={!thumb}
+                          onClick={(e) => thumb && (!moved.current || e.detail === 0) && onOpenMedia({
                             proxiedUrl: proxyImage(thumb.isVideo ? (thumb.rawVideoUrl || thumb.rawFullUrl) : (thumb.rawFullUrl || thumb.rawUrl), accountId),
                             isVideo: thumb.isVideo,
                           })}
@@ -156,7 +181,7 @@ export function PpvTimelineChart({
                         MP.ours.FanDrawer.ppvChartPill, "whitespace-nowrap text-white",
                         p.bought ? "bg-[var(--inf-ppv-bought,var(--color-ok))]" : "bg-[var(--inf-ppv-locked,var(--color-err))]",
                       )}>
-                        {price}
+                        <span className="sr-only">{p.bought ? "Bought" : "Locked"}, {fmtChartDate(p.at)}, </span>{price}
                       </span>
                     </span>
                   </div>
@@ -182,6 +207,7 @@ export function PpvTimelineChart({
           <span className={cn(MP.ours.FanDrawer.ppvChartSwatch, "inline-block bg-[var(--inf-ppv-locked,var(--color-err))]")} />Locked
         </span>
       </div>
+      </>}
     </figure>
   );
 }

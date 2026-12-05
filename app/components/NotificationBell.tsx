@@ -7,6 +7,7 @@ import Link from "next/link";
 import { Bell, ChevronLeft, RefreshCw, Settings, Settings2 } from "lucide-react";
 
 import { useScope } from "@/contexts/ScopeContext";
+import { rowCan, useAccountRows } from "@/hooks/useAccountRow";
 import { useAccounts, useActiveAccounts } from "@/hooks/useAccounts";
 import { useNotificationSettings } from "@/hooks/useNotificationSettings";
 import { useMarkAllOfNotifsRead, useMarkOfNotifsRead, useOfNotifCount } from "@/hooks/useOfNotifCount";
@@ -14,7 +15,7 @@ import { useOfReadGate } from "@/hooks/useOfReadGate";
 import { gateOptions, onScreenGate } from "@/lib/ofReadGate";
 import { MoneyRailRestoreButton } from "@/components/MoneyRail";
 import { relay } from "@/lib/relay";
-import { accountCan } from "@/lib/platform";
+import { accountCan, accountPlatform, canAccount, PLATFORM_NAME } from "@/lib/platform";
 import { proxyImage } from "@/lib/mediaUrl";
 import { cn } from "@/lib/utils";
 import { EmptyState } from "@/components/ui/infloww";
@@ -117,12 +118,17 @@ export function useNotificationFeed(
 ) {
   const { accountId } = useScope();
   const activeAccounts = useActiveAccounts();
-  const accountIds = useMemo<string[]>(() => {
+  const historyAccountIds = useMemo<string[]>(() => {
     const ids = accountId ? [accountId] : activeAccounts.map((a) => a.id);
     if (!gated) return ids;
     const dead = new Set(activeAccounts.filter((a) => a.session_dead_at).map((a) => a.id));
     return ids.filter((id) => !dead.has(id));
   }, [accountId, activeAccounts, gated]);
+  const accountRow = useAccountRows();
+  const accountIds = useMemo(() => historyAccountIds.filter((id) => {
+    const row = accountRow(id) ?? activeAccounts.find((a) => a.id === id);
+    return !row || rowCan(row, "notifications") !== false;
+  }), [accountRow, activeAccounts, historyAccountIds]);
   const queryClient = useQueryClient();
   const gateOf = useOfReadGate(gated ? accountIds : NO_IDS, LIST_ROOTS);
   const targets = accountIds.flatMap((aid) =>
@@ -180,6 +186,7 @@ export function useNotificationFeed(
   const fetching = queries.some((q) => q.isFetching);
   return {
     accountIds,
+    historyAccountIds,
     fetching,
     rows,
     reads,
@@ -205,17 +212,28 @@ export type NotifSize = "bell" | "page";
 
 const NO_SESSIONS = "No active sessions. Capture one in Manage creators to see notifications.";
 
-export function NoSessionsNote({ size = "bell" }: { size?: NotifSize }) {
+export function NoFeedNote({ size = "bell" }: { size?: NotifSize }) {
+  const { accountId } = useScope();
+  const liveCreators = useActiveAccounts().filter((account) => !account.session_dead_at && (!accountId || account.id === accountId));
+  const accountsLoading = useAccounts().isLoading;
+  const unsupported = liveCreators.length > 0 && liveCreators.every((creator) => !canAccount(creator, "notifications"));
+  let text = NO_SESSIONS;
+  if (unsupported) {
+    const platforms = new Set(liveCreators.map(accountPlatform));
+    const platform = accountPlatform(liveCreators[0]);
+    text = platforms.size === 1 ? `${PLATFORM_NAME[platform]} has no notifications feed.` : "These Creators have no notifications feed.";
+  }
+  if (accountsLoading) return <FeedStatus loading error={undefined} empty={false} size={size} />;
   if (size === "page") {
     return (
       <EmptyState
         className="py-16"
-        text={NO_SESSIONS}
-        action={<Link href="/creators" className="text-[14px] text-accent hover:text-accent-hover">Manage creators</Link>}
+        text={text}
+        action={unsupported ? undefined : <Link href="/creators" className="text-[14px] text-accent hover:text-accent-hover">Manage creators</Link>}
       />
     );
   }
-  return <div className="p-4 text-xs text-fg-dim">{NO_SESSIONS}</div>;
+  return <div className="p-4 text-xs text-fg-dim">{text}</div>;
 }
 
 export function FeedStatus({ loading, error, empty, size = "bell", onRetry }: {
@@ -316,7 +334,7 @@ export function NotificationBell(props: NotificationBellProps = {}) {
   const { settings } = useNotificationSettings();
 
   const feed = useNotificationFeed(filter.type, ofListOnScreen(bell), undefined, true);
-  const targetAccountIds = feed.accountIds;
+  const { accountIds, historyAccountIds } = feed;
 
   const hasAgency = !!agency;
   useEffect(() => {
@@ -401,15 +419,17 @@ export function NotificationBell(props: NotificationBellProps = {}) {
     };
   }, [open]);
 
-  const merged = useMemo<MergedItem[]>(() => {
-    if (!open) return [];
+  const { merged, hasHistory } = useMemo(() => {
+    if (!open) return { merged: [], hasHistory: false };
     const acc: MergedItem[] = [...feed.rows];
     const seenIds = new Set<string>();
     for (const m of acc) if (m.n.id != null) seenIds.add(`${m.accountId}:${m.n.id}`);
     const history = readNotifHistory();
     const wantKey = filter.id === ALL_FILTER ? null : filter.id;
-    for (const aid of targetAccountIds) {
+    let hasHistory = false;
+    for (const aid of historyAccountIds) {
       const items: CachedNotification[] = history[aid] ?? [];
+      hasHistory ||= items.length > 0;
       for (const c of items) {
         if (seenIds.has(`${aid}:${c.id}`)) continue;
         const key = c.typeKey ?? mapOfTypeToKey(c.type);
@@ -429,18 +449,19 @@ export function NotificationBell(props: NotificationBellProps = {}) {
     }
     acc.sort((a, b) => b.ts - a.ts);
     const visible = acc.slice(0, NOTIF_ALL_CAP);
-    if (!pro) return visible;
+    if (!pro) return { merged: visible, hasHistory };
     const responded = readNotifResponded();
-    return visible.map((m) => ({
+    const merged = visible.map((m) => ({
       ...m,
       n: { ...m.n, respondedBy: respondedAfter(responded, m.accountId, (m.n.user || m.n.fromUser)?.id, m.ts) },
     }));
+    return { merged, hasHistory };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [feed.rows, targetAccountIds, filter.id, historyTick, open, pro]);
+  }, [feed.rows, historyAccountIds, filter.id, historyTick, open, pro]);
 
   const anyLoading = feed.loading;
   const firstError = feed.error;
-  const showAccountTag = targetAccountIds.length > 1;
+  const showAccountTag = historyAccountIds.length > 1;
   const accountLabel = useAccountLabelMap(activeAccounts);
   const total = bell.arrivals + (agency?.unread ?? 0);
   const refresh = () => {
@@ -547,8 +568,8 @@ export function NotificationBell(props: NotificationBellProps = {}) {
           </div>
           {pane === "settings" ? (
             <NotifSettingsPane />
-          ) : targetAccountIds.length === 0 ? (
-            <NoSessionsNote />
+          ) : accountIds.length === 0 && !hasHistory ? (
+            <NoFeedNote />
           ) : (
             <>
               <div className="no-scrollbar flex shrink-0 gap-4 overflow-x-auto border-b border-[var(--inf-rule,var(--color-border))] px-4 pt-2.5 pb-3">
@@ -630,8 +651,8 @@ export function NotificationBell(props: NotificationBellProps = {}) {
           ) : pane === "agency" ? (
             <div className="flex-1 overflow-y-auto"
               onClick={(e) => { if ((e.target as Element).closest("a[href]")) closePanel(); }}>{agency?.panel}</div>
-          ) : targetAccountIds.length === 0 ? (
-            <NoSessionsNote />
+          ) : accountIds.length === 0 && !hasHistory ? (
+            <NoFeedNote />
           ) : (
             <>
               <div className="border-b border-border p-2 flex items-start gap-1">

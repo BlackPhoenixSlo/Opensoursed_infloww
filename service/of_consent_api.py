@@ -8,13 +8,20 @@ from sqlalchemy import select
 
 import consent_notices
 import of_consent
+import platforms
 from auth import assert_account_owned, get_request_user
 from chatters import get_request_chatter
 from db.engine import get_session
 from db.models import AgencyNotification, OfConsentAccept
 from isotime import iso_z
+from side_effect_gate import send_refusal
 
 router = APIRouter()
+
+
+def _require_consent(account_id: str) -> None:
+    if reason := send_refusal(platforms.for_account(account_id), {"accept_consent": True}):
+        raise HTTPException(501, reason)
 
 
 def _enabled(row: OfConsentAccept | None) -> bool:
@@ -37,6 +44,7 @@ async def _view(s: Any, account_id: str) -> dict[str, Any]:
 async def get_of_consent(account_id: str) -> dict[str, Any]:
     """The Creator's switch, whether OF wants the consent form, and who changed it last."""
     assert_account_owned(account_id)
+    _require_consent(account_id)
     async with get_session() as s:
         return await _view(s, account_id)
 
@@ -50,6 +58,7 @@ async def put_of_consent(account_id: str, body: dict = Body(...)) -> dict[str, A
     want = body.get("auto_accept") if isinstance(body, dict) else None
     if not isinstance(want, bool):
         raise HTTPException(422, "auto_accept must be true or false")
+    _require_consent(account_id)
     import employees
     user = get_request_user()
     emp = await employees.get_owner_employee_id(user) if user is not None else None
