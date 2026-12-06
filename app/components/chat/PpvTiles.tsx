@@ -1,7 +1,8 @@
 "use client";
 
 
-import { Fragment } from "react";
+import { Fragment, useState } from "react";
+import { createPortal } from "react-dom";
 
 import { cn } from "@/lib/utils";
 import { MP } from "@/lib/messagesPro";
@@ -11,9 +12,11 @@ import { blurGroupClass, useBlurMode } from "@/hooks/useBlurMode";
 import { uploadErrorText, type useComposerUploads } from "@/hooks/useComposerUploads";
 import type { FanVaultEntry } from "@/hooks/useFanVaultHistory";
 import type { UseReorderResult } from "@/hooks/useReorder";
+import ImageLightbox from "@/components/vault/ImageLightbox";
 
 import { canBeFreePreview, type composerView } from "./composerDraft";
 import type { PickedGif } from "./GifPicker";
+import { VaultVideoPreview } from "./VaultVideoPreview";
 
 export interface PpvTilesProps {
   attached: VaultMedia[];
@@ -34,6 +37,7 @@ export function PpvTiles({
   const { previews, paid, priceLabel, showDivider } = view;
   const [blurMode] = useBlurMode();
   const blurCls = blurGroupClass(blurMode);
+  const [enlarged, setEnlarged] = useState<VaultMedia | null>(null);
   return (
     <>
       {attached.map((m, idx) => {
@@ -71,8 +75,15 @@ export function PpvTiles({
               onDrop={(e) => reorder.onDrop(e, idx)}
               onDragEnd={reorder.onDragEnd}
               tabIndex={0}
+              role="button"
+              aria-label={`Preview attachment ${idx + 1}`}
+              title="Click to enlarge"
+              onClick={() => { if (canEnlarge(m)) setEnlarged(m); }}
               onKeyDown={(e) => {
-                if (e.key === "ArrowLeft") {
+                if (e.key === "Enter" || e.key === " ") {
+                  e.preventDefault();
+                  if (canEnlarge(m)) setEnlarged(m);
+                } else if (e.key === "ArrowLeft") {
                   e.preventDefault();
                   reorder.onKeyboardMove(idx, -1);
                 } else if (e.key === "ArrowRight") {
@@ -82,6 +93,7 @@ export function PpvTiles({
               }}
               className={cn(
                 MP.ppvRow.attachment,
+                MP.ours.Composer.tile,
                 "relative overflow-hidden bg-bg-elev-1 group select-none",
                 "motion-safe:transition-transform motion-safe:duration-150",
                 "cursor-grab active:cursor-grabbing",
@@ -119,7 +131,7 @@ export function PpvTiles({
               )}
               <button
                 type="button"
-                onClick={() => onRemove(m.id)}
+                onClick={(e) => { e.stopPropagation(); onRemove(m.id); }}
                 className={cn(MP.ppvRow.attachmentRemove, MP.ours.Composer.tileRemove, "absolute bg-black/75 text-white")}
                 aria-label="Remove attachment"
                 title="Remove attachment"
@@ -138,6 +150,7 @@ export function PpvTiles({
           title={u.status === "failed" ? `${u.file.name}: ${u.error ?? ""}` : `Uploading ${u.file.name}…`}
           className={cn(
             MP.ppvRow.attachment,
+            MP.ours.Composer.tile,
             "relative overflow-hidden bg-bg-elev-1 group",
             u.status === "failed" ? cn(MP.ours.Composer.uploadFailed, "w-auto flex items-center border-err/50 text-err") : "border-border",
           )}
@@ -179,7 +192,7 @@ export function PpvTiles({
         <div
           key={g.id}
           title={gifs.length > 1 ? `${gifs.length} GIFs — sent as separate messages` : "1 GIF attached"}
-          className={cn(MP.ppvRow.attachment, "relative overflow-hidden border-border bg-bg-elev-1")}
+          className={cn(MP.ppvRow.attachment, MP.ours.Composer.tile, "relative overflow-hidden border-border bg-bg-elev-1")}
         >
           {/* eslint-disable-next-line @next/next/no-img-element */}
           <img src={g.thumbUrl} alt={g.title || "GIF"} className="w-full h-full object-cover" />
@@ -194,6 +207,28 @@ export function PpvTiles({
           </button>
         </div>
       ))}
+      {enlarged && createPortal(enlarged.type === "video" ? (
+        <VaultVideoPreview media={enlarged} accountId={accountId} onClose={() => setEnlarged(null)} />
+      ) : (
+        <ImageLightbox
+          accountId={accountId ?? ""}
+          mediaId={enlarged.id}
+          fallbacks={enlargeFallbacks(enlarged, accountId)}
+          onClose={() => setEnlarged(null)}
+        />
+      ), document.body)}
     </>
   );
+}
+
+function canEnlarge(m: VaultMedia): boolean {
+  return m.type !== "audio";
+}
+
+function enlargeFallbacks(m: VaultMedia, accountId: string | null): string[] {
+  const f = m.files;
+  return [
+    m._localPreview,
+    ...[f?.full?.url, f?.preview?.url, f?.thumb?.url].map((u) => proxyImage(u, accountId, m.id)),
+  ].filter((u): u is string => !!u);
 }

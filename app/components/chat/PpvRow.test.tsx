@@ -55,7 +55,7 @@ describe("PPV row: the pill and the row", () => {
     ]);
   });
 
-  it("applyTemplate with a price and two media opens the row with two 42px tiles", async () => {
+  it("applyTemplate with a price and two media opens the row with two 64px (80px desktop) tiles", async () => {
     const { api } = await renderComposer();
 
     act(() => api.current!.applyTemplate({
@@ -68,7 +68,28 @@ describe("PPV row: the pill and the row", () => {
     expect(priceInputs()[0].value).toBe("18");
     const tiles = rowTiles();
     expect(tiles).toHaveLength(2);
-    for (const tile of tiles) expect(tile).toHaveClass("size-10.5");
+    for (const tile of tiles) expect(tile).toHaveClass("size-16", "md:size-20");
+  });
+
+  it("clicking a photo tile opens the image lightbox, a video tile the video player, and ✕ removes without opening", async () => {
+    const user = userEvent.setup();
+    await renderComposer();
+    await user.click(screen.getByRole("button", { name: /vault/i }));
+    await user.click(await screen.findByRole("button", { name: "Confirm fixture media" }));
+
+    await user.click(screen.getByRole("button", { name: "Preview attachment 1" }));
+    expect(screen.getByRole("dialog", { name: "Image" })).toBeInTheDocument();
+    await user.keyboard("{Escape}");
+    expect(screen.queryByRole("dialog", { name: "Image" })).not.toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "Preview attachment 2" }));
+    expect(screen.getByRole("dialog", { name: "Video preview" })).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Close (Esc)" }));
+    expect(screen.queryByRole("dialog", { name: "Video preview" })).not.toBeInTheDocument();
+
+    await user.click(rowTiles()[0].querySelector("button")!);
+    expect(rowTiles()).toHaveLength(1);
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
   });
 
   it('while the row holds media the "PPV" pill is aria-disabled, says Clear closes it, and a click keeps the row', async () => {
