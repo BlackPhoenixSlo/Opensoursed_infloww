@@ -45,4 +45,10 @@ def case_reload_attributes():
     assert cookie_from_row(dict(row,expires=0),now=1000) is None
     assert cookie_from_row(dict(row,expires=-1),now=1000).expires is None
 
+
+def case_of_auth_cookies_outlive_browser_expiry():
+    for name in ('sess','auth_id'):
+        c=cookie_from_row(dict(name=name,value='v',domain='.onlyfans.com',path='/',secure=True,expires=1060),now=5000)
+        assert c is not None and c.expires is None and c.value=='v'
+
 _harness.run()

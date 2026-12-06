@@ -204,7 +204,7 @@ def case_in_scope_session_without_cloudflare_no_store():
             assert CF not in r.text
             by = {c["name"]: c for c in body["cookies"]}
             assert by["sess"] == {"name": "sess", "value": SESS, "domain": ".onlyfans.com", "path": "/",
-                                  "secure": True, "httpOnly": True, "expires": FAR}
+                                  "secure": True, "httpOnly": True, "expires": None}
             assert by["fp"]["domain"] == "onlyfans.com"
             assert by["auth_id"]["expires"] is None
 
