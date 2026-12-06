@@ -5,11 +5,13 @@ _harness.bootstrap()
 
 import os  # noqa: E402
 import random  # noqa: E402
+import threading  # noqa: E402
 
 
 import proxies  # noqa: E402
 import proxy_health  # noqa: E402
 import proxy_health_decide  # noqa: E402
+import proxy_probe  # noqa: E402
 from _proxy_health_fixtures import (  # noqa: E402
     DOWN_PROBES, _Events, _Lines, _Watch, _advance, _bad, _fail, _herd_guard, _on, _pool, _spread_refusals)
 
@@ -38,7 +40,15 @@ def case_failover_moves_pool_creators_after_the_failed_rechecks():
     assert sorted(x["account_id"] for x in moved_events) == ["1", "4"], ev.seen
     with _Watch():
         p, kept = proxy_health.assign_pool("7", random.Random(1))
-    assert p["label"] == a and not kept
+    assert p["label"] != a and not kept, "recently bad: a new attach goes to a peer that answers"
+    os.environ[proxy_health.AVOID_RECENT_BAD_ENV] = "0"
+    try:
+        with _Watch():
+            proxies.unbind_pool("7")
+            p, kept = proxy_health.assign_pool("7", random.Random(1))
+    finally:
+        os.environ.pop(proxy_health.AVOID_RECENT_BAD_ENV, None)
+    assert p["label"] == a and not kept, "avoid off: the least-used recovered proxy"
 
 
 def case_failover_prefers_the_same_country():
@@ -420,6 +430,185 @@ def case_offline_creators_do_not_count_as_stranded_or_stamp_moves():
             assert "4" not in proxy_health._moves
     finally:
         account_health._writes_off = before
+
+
+class _OneThreadAtATimeOnFakeClock:
+    def __init__(self):
+        self.due: list[tuple[float, int, threading.Event]] = []
+        self.back = threading.Semaphore(0)
+        self.seq = 0
+
+    def _park(self, at: float) -> threading.Event:
+        go, self.seq = threading.Event(), self.seq + 1
+        self.due.append((at, self.seq, go))
+        return go
+
+    def spawn(self, fn, name):
+        go = self._park(proxy_health._now())
+
+        def run():
+            go.wait()
+            try:
+                fn()
+            finally:
+                self.back.release()
+        threading.Thread(target=run, name=name, daemon=True).start()
+
+    def sleep(self, s):
+        go = self._park(proxy_health._now() + s)
+        self.back.release()
+        go.wait()
+
+    def run_due(self):
+        while ready := sorted(x for x in self.due if x[0] <= proxy_health._now()):
+            self.due.remove(ready[0])
+            ready[0][2].set()
+            self.back.acquire()
+
+
+def _replay_turns(window: float = 1800.0, hours: float = 6.0, tick: float = 20.0) -> tuple[float, list[str]]:
+    a, b, c, d = _pool(4)
+    for p in (a, b, c, d):
+        for aid in _on(p):
+            proxies.unbind_account(p, aid)
+    proxies.assign_account(a, "1")
+    for aid in ("2", "3"):
+        proxies.assign_account(d, aid)
+    turns = {a: 0, b: 1, c: 2}
+    clocked = _OneThreadAtATimeOnFakeClock()
+    with _Watch():
+        start = proxy_health._now()
+        proxy_health._spawn, proxy_health._sleep = clocked.spawn, clocked.sleep
+
+        def refusing(label):
+            return label in turns and ((proxy_health._now() - start) % (3 * window)) // window == turns[label]
+
+        def probe_of(p, timeout_s=15):
+            if refusing(p["label"]):
+                return {"ok": False, "ttfb_ms": None, "refused": True,
+                        "error": "proxy_probe_failed: CONNECT tunnel failed, response 403"}
+            return {"ok": True, "ttfb_ms": 80, "error": None}
+        proxy_probe.probe_of = probe_of
+        sat = longest = 0.0
+        path = [a]
+        while proxy_health._now() - start < hours * 3600:
+            for p in proxies.pool_entries():
+                bad = refusing(p["label"])
+                for aid in proxies._ids_on(p):
+                    proxy_health.attempt_start(p["label"])
+                    proxy_health.attempt_end(p["label"], bad, False, aid)
+                    proxy_health.record(p["label"], not bad, "CONNECT tunnel failed, response 403" if bad else None)
+            clocked.run_due()
+            cur = proxies.get_for_account("1")["label"]
+            if cur != path[-1]:
+                path.append(cur)
+            sat = sat + tick if refusing(cur) else 0.0
+            longest = max(longest, sat)
+            _advance(tick)
+    return longest, path
+
+
+def _recently_bad(label: str, ago: float = 60.0) -> None:
+    proxy_health._state[label] = {**proxy_health_decide.blank(), "bad_since": proxy_health._now() - ago}
+
+
+def _refusing_due(label: str) -> None:
+    _flapping_due(label)
+    proxy_health._state[label]["probe"] = {"ok": False, "ttfb_ms": None, "error": "CONNECT tunnel failed, response 403"}
+
+
+def case_failover_skips_a_sibling_that_recovered_from_its_own_refusals():
+    a, b, c = _pool()
+    for p in (a, b, c):
+        for aid in _on(p):
+            proxies.unbind_account(p, aid)
+    proxies.assign_account(a, "1")
+    proxies.assign_account(c, "2")
+    with _Watch(*DOWN_PROBES, True, True):
+        _fail(a)
+        assert _on(b) == ["1"] and not proxy_health.snapshot(a)["down"], "A -> B (least used); A back up"
+        assert proxy_health.recently_bad_labels() == {a}
+        _advance(proxy_health.window_s() + 1)
+        _bad(b, due=True)
+        assert proxy_health._failover(b) == ["1"]
+    assert _on(c) == ["1", "2"] and _on(a) == [], "B refuses: onto C, not back onto the idle but recently bad A"
+
+
+def case_failover_with_every_sibling_recently_bad_still_moves():
+    a, b, c = _pool()
+    _recently_bad(b)
+    _recently_bad(c)
+    _bad(a, due=True)
+    with _Watch():
+        assert sorted(proxy_health._failover(a)) == ["1", "4"] and _on(a) == []
+
+
+def case_recently_bad_window_expires_and_turns_off():
+    a, b, c = _pool()
+    with _Watch():
+        _recently_bad(b, proxy_health.AVOID_RECENT_BAD_S - 1)
+        _recently_bad(c, proxy_health.AVOID_RECENT_BAD_S)
+        _bad(a)
+        assert proxy_health.recently_bad_labels() == {b}, "a still-down label is bad, not avoided; c aged out"
+        os.environ[proxy_health.AVOID_RECENT_BAD_ENV] = "0"
+        try:
+            assert proxy_health.recently_bad_labels() == frozenset()
+        finally:
+            os.environ.pop(proxy_health.AVOID_RECENT_BAD_ENV, None)
+
+
+def case_capped_creator_escapes_a_refusing_source_once_an_hour():
+    a, b, c = _pool()
+    _refusing_due(a)
+    proxy_health._state[a]["stall_trip"] = True
+    with _Watch():
+        proxy_health.note_moves(["1"] * proxy_health_decide.MOVES_PER_HOUR)
+        assert proxy_health._failover(a) == ["4"], "a stall trip is not a refusal: the hourly cap holds 1"
+        proxy_health._state[a]["stall_trip"] = False
+        assert proxy_health._failover(a) == ["1"] and _on(a) == [], "refusing: 1 escapes past the cap"
+        dest = proxies.get_for_account("1")["label"]
+        _refusing_due(dest)
+        proxy_health._failover(dest)
+        assert "1" in _on(dest), "one escape per rolling hour: held on the next refusal"
+        _flapping_due(dest)
+        proxy_health._state[dest]["probe"] = {"ok": True, "ttfb_ms": 80, "error": None}
+        assert "1" in proxy_health.held_ids(refusing=proxy_health._refusing(dest)), "no fresh refusal: caps hold"
+
+
+def case_total_outage_moves_nobody_and_consumes_no_cap():
+    a, b, c = _pool()
+    _refusing_due(a)
+    with _Watch(dead={b, c}):
+        proxy_health.note_moves(["1"] * proxy_health_decide.MOVES_PER_HOUR)
+        assert "1" not in proxy_health.held_ids(refusing=True)
+        assert proxy_health._failover(a) == [] and _on(a) == ["1", "4"]
+    assert len(proxy_health._moves["1"]) == proxy_health_decide.MOVES_PER_HOUR and "4" not in proxy_health._moves
+
+
+def case_rebalance_runs_but_never_targets_a_recently_bad_label():
+    a, b, c, d = _pool(4)
+    proxies.unbind_account(c, "3")
+    proxies.unbind_account(d, "4")
+    _recently_bad(d)
+    with _Watch():
+        for seed in range(6):
+            random.seed(seed)
+            moved = proxy_health.rebalance(since=proxy_health._now() + 1)
+            assert moved and moved[2] == c, f"the idle, not recently bad peer: {moved}"
+            proxies.assign_account(moved[1], moved[0])
+            proxies.unbind_account(c, moved[0])
+            proxy_health._moves.clear()
+        _recently_bad(c)
+        assert proxy_health.rebalance(since=proxy_health._now() + 1) is None
+    assert _on(c) == [] and _on(d) == []
+
+
+def case_creator_does_not_sit_on_siblings_that_take_turns_refusing():
+    for seed in range(3):
+        random.seed(seed)
+        longest, path = _replay_turns()
+        assert longest <= 25 * 60, f"sat {longest / 60:.0f} min on a refusing proxy; path {path}"
+        assert len(path) - 1 <= 4, f"{len(path) - 1} moves in 6 h: {path}"
 
 
 if __name__ == "__main__":

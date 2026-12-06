@@ -336,7 +336,13 @@ A Creator moved less than `PROXY_MOVE_COOLDOWN_S` ago (default 1200), or already
 24 h (default 6), stays where it is: the failover moves the others and retries it at a later failed
 recheck (log `proxy <label>: <n> Creator(s) stay, moved too recently`), the rebalance picks another
 mover, a binding keeps it. On a proxy confirmed dead (`bad_reason` `"down"`) only the two caps apply.
-`0` turns each off. Measured on AE 2026-11-12..12-02 (hourly assignment snapshots + `session_dead`
+`0` turns each off. Off a source that is refusing now (down, latest probe failed or its refusal window
+still flaps; not a stall trip) the cooldown is waived and the caps give one extra move per rolling hour,
+up to twice the daily cap, so a bad pick is corrected instead of pinned until a restart.
+
+Recently bad avoid, ON by default (`PROXY_AVOID_RECENT_BAD_S`, default 21600, `0` off): a proxy that is
+up again but went bad within that window is tried last by failover and attach picks (only when no other
+answers) and never targeted by the rebalance. It never freezes the rebalance and never blocks a move. Measured on AE 2026-11-12..12-02 (hourly assignment snapshots + `session_dead`
 notifications): 18 moves over 15 Creators, at most 1 per hour and 2 in 14 h for one Creator, and no
 logout within 72 h of any move; the caps sit just past that envelope, so the line where swaps start
 costing sessions is not measured (guess: OnlyFans does not tie a session to its IP within that rate).

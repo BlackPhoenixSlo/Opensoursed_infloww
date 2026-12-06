@@ -28,11 +28,16 @@ State = Optional[dict[str, Any]]
 
 
 def move_held(times: Sequence[float], now: float, *, cooldown: float, per_hour: int, per_day: int,
-              dead: bool) -> bool:
+              dead: bool, refusing: bool = False) -> bool:
     recent = [t for t in times if now - t < DAY_S]
+    hour = sum(now - t < 3600.0 for t in recent)
+    # The caps never pin a Creator on a refusing source: one move past them per rolling hour, up to twice the daily cap.
+    if refusing:
+        return bool(per_day and (len(recent) >= 2 * per_day or (len(recent) >= per_day and hour >= 1))
+                    or per_hour and hour > per_hour)
     if per_day and len(recent) >= per_day:
         return True
-    if per_hour and sum(now - t < 3600.0 for t in recent) >= per_hour:
+    if per_hour and hour >= per_hour:
         return True
     # A confirmed-dead proxy serves nothing, so only the caps hold its Creators there.
     return not dead and cooldown > 0 and bool(recent) and now - max(recent) < cooldown

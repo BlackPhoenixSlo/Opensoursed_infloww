@@ -84,6 +84,8 @@ def flap_bad_pct() -> float:
 MOVE_COOLDOWN_ENV = "PROXY_MOVE_COOLDOWN_S"
 MOVES_PER_HOUR_ENV = "PROXY_MOVES_PER_HOUR"
 MOVES_PER_DAY_ENV = "PROXY_MOVES_PER_DAY"
+AVOID_RECENT_BAD_ENV = "PROXY_AVOID_RECENT_BAD_S"
+AVOID_RECENT_BAD_S = 21600.0
 _moves_lock = threading.Lock()
 _moves: dict[str, list[float]] = {}
 
@@ -103,7 +105,7 @@ def note_moves(account_ids: list[str] | tuple[str, ...]) -> None:
             _moves[str(aid)] = [t for t in _moves.get(str(aid), []) if now - t < ph.DAY_S] + [now]
 
 
-def held_ids(dead: bool = False) -> frozenset[str]:
+def held_ids(dead: bool = False, refusing: bool = False) -> frozenset[str]:
     now = _now()
     cooldown = _env_num(MOVE_COOLDOWN_ENV, ph.MOVE_COOLDOWN_S)
     per_hour = int(_env_num(MOVES_PER_HOUR_ENV, ph.MOVES_PER_HOUR))
@@ -111,7 +113,24 @@ def held_ids(dead: bool = False) -> frozenset[str]:
     with _moves_lock:
         return frozenset(aid for aid, times in _moves.items()
                          if ph.move_held(times, now, cooldown=cooldown, per_hour=per_hour, per_day=per_day,
-                                         dead=dead))
+                                         dead=dead, refusing=refusing))
+
+
+def _refusing(label: str | None) -> bool:
+    with _lock:
+        st = dict(_state.get(label) or {}) if label else {}
+    if not st.get("down") or st.get("stall_trip"):
+        return False
+    return (st.get("probe") or {}).get("ok") is False or ph.flap_holds(_window(label), flap_bad_pct())
+
+
+def recently_bad_labels() -> frozenset[str]:
+    q, now = _env_num(AVOID_RECENT_BAD_ENV, AVOID_RECENT_BAD_S), _now()
+    if not q:
+        return frozenset()
+    with _lock:
+        return frozenset(label for label, st in _state.items()
+                         if not st["down"] and st.get("bad_since") is not None and now - st["bad_since"] < q)
 
 
 def stall_on() -> bool:
@@ -400,7 +419,7 @@ def assign_pool(account_id: str, rng: random.Random | None = None) -> tuple[dict
                                        geo=last_geo,
                                        verify=lambda p: verify_pick(p, timeout_s=ATTACH_PROBE_TIMEOUT_S, region=False),
                                        rng=rng, deactivated=account_health.write_gate_snapshot(),
-                                       braked=held_ids())
+                                       braked=held_ids(refusing=_refusing(cur_label)), avoid=recently_bad_labels())
     if not kept and cur_label:
         note_moves([str(account_id)])
         log.info("proxy assign: moved %s %s -> %s", account_id, cur_label, target.get("label"))
@@ -479,7 +498,7 @@ def _arm_recheck(label: str) -> ph.Next:
 
 def _failover(label: str) -> list[str]:
     reasons = bad_reasons()
-    held = held_ids(dead=reasons.get(label) == "down")
+    held = held_ids(dead=reasons.get(label) == "down", refusing=_refusing(label))
     p = proxies.get_by_label(label)
     deactivated = account_health.write_gate_snapshot()
     stay = [aid for aid in (proxies._ids_on(p) if p else []) if aid in held and aid not in deactivated]
@@ -489,7 +508,7 @@ def _failover(label: str) -> list[str]:
     if stay:
         log.warning("proxy %s: %d Creator(s) stay, moved too recently: %s", label, len(stay), stay)
     moved = proxies.failover_pool(label, bad=unusable_labels(reasons), geo=last_geo, verify=verify_pick,
-                                 deactivated=deactivated, braked=held,
+                                 deactivated=deactivated, braked=held, avoid=recently_bad_labels(),
                                  hold=lambda: _failover_held(label))
     if moved is None:
         return []
@@ -588,7 +607,7 @@ def rebalance(since: float) -> tuple[str, str, str] | None:
         return None
     moved = proxies.rebalance_step(bad=unusable_labels(bad_reasons()), due=_due_labels(), geo=last_geo,
                                    verify=verify_pick, deactivated=account_health.write_gate_snapshot(),
-                                   tiers=rebalance_tiers(), braked=held_ids())
+                                   tiers=rebalance_tiers(), braked=held_ids(), avoid=recently_bad_labels())
     if moved:
         note_moves([moved[0]])
         log.info("proxy rebalance: moved %s %s -> %s", *moved)

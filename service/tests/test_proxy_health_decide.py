@@ -518,6 +518,22 @@ def test_move_held(times, dead, cooldown, per_hour, per_day, held):
     assert ph.move_held(times, NOW, cooldown=cooldown, per_hour=per_hour, per_day=per_day, dead=dead) is held
 
 
+@table("times, refusing, held", [
+    ([NOW - 1], False, True),
+    ([NOW - 1], True, False),
+    (_IN_HOUR, False, True),
+    (_IN_HOUR, True, False),
+    ([NOW - 1, *_IN_HOUR], True, True),
+    (_IN_DAY, False, True),
+    (_IN_DAY, True, False),
+    ([NOW - 1, *_IN_DAY], True, True),
+    ([NOW - 3600.0 - i for i in range(2 * D - 1)], True, False),
+    ([NOW - 3600.0 - i for i in range(2 * D)], True, True),
+])
+def test_move_held_off_a_refusing_source_gets_one_move_past_the_caps_per_hour(times, refusing, held):
+    assert ph.move_held(times, NOW, cooldown=C, per_hour=H, per_day=D, dead=False, refusing=refusing) is held
+
+
 _D = {**AT_100, "down": True, "bad_reason": "down", "bad_since": 105.0, "rechecks_failed": 0,
       "rechecking": False, "next_recheck_at": 130.0}
 _R = {**_D, "rechecking": True, "next_recheck_at": None, "rechecks_failed": FAILOVER_AFTER_RECHECKS - 1}
