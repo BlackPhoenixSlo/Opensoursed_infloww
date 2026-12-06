@@ -19,3 +19,10 @@ export function videoSrc(m: VideoSourced, q: VideoQuality): string | null {
 export function isVideoQuality(v: unknown): v is VideoQuality {
   return v === "low" || v === "hd";
 }
+
+export const LIGHTBOX_VIDEO = "h-[88dvh] w-auto max-w-[95vw] object-contain rounded-md bg-black";
+
+export function lightboxBox(aspect: number | null): { width: string; height: "auto"; aspectRatio: number } | undefined {
+  if (!aspect || !Number.isFinite(aspect) || aspect <= 0) return undefined;
+  return { width: `min(95vw, calc(88dvh * ${aspect}))`, height: "auto", aspectRatio: aspect };
+}

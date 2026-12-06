@@ -1,9 +1,9 @@
 "use client";
 
-import { useRef, useSyncExternalStore } from "react";
+import { useRef, useState, useSyncExternalStore } from "react";
 
 import { subscribeToStorage } from "@/lib/storageSync";
-import { isVideoQuality, type VideoQuality } from "@/lib/videoQuality";
+import { isVideoQuality, lightboxBox, type VideoQuality } from "@/lib/videoQuality";
 import { cn } from "@/lib/utils";
 
 const STORAGE_KEY = "chatterly:video-quality";
@@ -41,15 +41,17 @@ export function useQualityVideo(low: string | null, hd: string | null) {
     if (el && el.currentTime > 0) resume.current = { t: el.currentTime, play: !el.paused };
     setVideoQuality(quality === "low" ? "hd" : "low");
   };
+  const [aspect, setAspect] = useState<number | null>(null);
   const onLoadedMetadata = () => {
     const el = ref.current;
     const r = resume.current;
     resume.current = null;
+    if (el && el.videoWidth > 0 && el.videoHeight > 0) setAspect(el.videoWidth / el.videoHeight);
     if (!el || !r) return;
     el.currentTime = r.t;
     if (r.play) el.play().catch(() => { });
   };
-  return { src, quality, canSwitch, ref, toggle, onLoadedMetadata };
+  return { src, quality, canSwitch, ref, toggle, onLoadedMetadata, box: lightboxBox(aspect) };
 }
 
 export function VideoQualityButton({ quality, onToggle, className }: {

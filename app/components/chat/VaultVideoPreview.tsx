@@ -7,7 +7,8 @@ import { useModalFocus } from "@/components/ui/ifModal";
 import { type VaultMedia } from "@/lib/relay";
 import { useQualityVideo, VideoQualityButton } from "@/hooks/useVideoQuality";
 import { proxyImage } from "@/lib/mediaUrl";
-import { videoSrc } from "@/lib/videoQuality";
+import { cn } from "@/lib/utils";
+import { LIGHTBOX_VIDEO, videoSrc } from "@/lib/videoQuality";
 
 
 // Never falls back to files.preview.url: it is a poster JPEG, which <video> and /img/scrub cannot play.
@@ -81,7 +82,7 @@ export function VaultVideoPreview({
       });
     }
   }, [rawSrc, media]);
-  const { ref, src, quality, canSwitch, toggle, onLoadedMetadata } = useQualityVideo(
+  const { ref, src, quality, canSwitch, toggle, onLoadedMetadata, box } = useQualityVideo(
     proxyImage(rawSrc, accountId, media.id) || null,
     proxyImage(hdVideoSrc(media), accountId, media.id) || null,
   );
@@ -158,7 +159,8 @@ export function VaultVideoPreview({
                   id: media.id, rawSrc, src,
                 });
               }}
-              className="vault-video max-w-[92vw] max-h-[88vh] min-h-[60vh] object-contain rounded-md shadow-2xl bg-black"
+              className={cn("vault-video shadow-2xl", LIGHTBOX_VIDEO)}
+              style={box}
             />
             {canSwitch && <VideoQualityButton quality={quality} onToggle={toggle} />}
           </div>
@@ -180,14 +182,16 @@ export function VaultVideoPreview({
             </div>
           </div>
         )}
-        <button
-          type="button"
-          onClick={onClose}
-          className="text-xs text-white/80 hover:text-white px-3 py-1 rounded-md bg-black/40 border border-white/15"
-        >
-          Close (Esc)
-        </button>
       </div>
+      <button
+        type="button"
+        onClick={onClose}
+        aria-label="Close (Esc)"
+        title="Close (Esc)"
+        className="absolute top-4 right-4 w-10 h-10 rounded-full bg-black/60 hover:bg-black/85 text-white grid place-items-center text-lg"
+      >
+        ✕
+      </button>
     </div>
   );
 }

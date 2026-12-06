@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { videoSrc } from "./videoQuality";
+import { lightboxBox, videoSrc } from "./videoQuality";
 
 const L = "https://cdn/240.mp4", M = "https://cdn/720.mp4", F = "https://cdn/full.mp4";
 
@@ -16,5 +16,17 @@ describe("videoSrc", () => {
     ["nothing", {}, "low", null],
   ] as const)("%s", (_n, m, q, want) => {
     expect(videoSrc(m, q)).toBe(want);
+  });
+});
+
+describe("lightboxBox", () => {
+  it.each([
+    [9 / 16, "min(95vw, calc(88dvh * 0.5625))"],
+    [16 / 9, `min(95vw, calc(88dvh * ${16 / 9}))`],
+  ])("sizes the box to the video's own aspect %s", (a, width) => {
+    expect(lightboxBox(a)).toEqual({ width, height: "auto", aspectRatio: a });
+  });
+  it.each([null, 0, -1, Infinity, NaN])("no metadata yet (%s) keeps the default size", (a) => {
+    expect(lightboxBox(a)).toBeUndefined();
   });
 });

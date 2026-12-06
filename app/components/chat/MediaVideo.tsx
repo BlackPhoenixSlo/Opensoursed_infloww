@@ -10,7 +10,7 @@ import { proxyImage } from "@/lib/mediaUrl";
 import { stillUrl } from "@/lib/ofMedia";
 import { MP } from "@/lib/messagesPro";
 import { cn } from "@/lib/utils";
-import { videoSrc, type VideoQuality } from "@/lib/videoQuality";
+import { LIGHTBOX_VIDEO, videoSrc, type VideoQuality } from "@/lib/videoQuality";
 
 export function isVideoMedia(m: OFMedia): boolean {
   return m.type === "video";
@@ -59,7 +59,7 @@ export function VideoTileMarks({ media, glyph, duration }: { media: OFMedia; gly
 }
 
 export function ViewerVideo({ media, accountId }: { media: OFMedia; accountId: string | null }) {
-  const { ref, src, quality, canSwitch, toggle, onLoadedMetadata } = useQualityVideo(
+  const { ref, src, quality, canSwitch, toggle, onLoadedMetadata, box } = useQualityVideo(
     playableSrc(media, "low", accountId),
     playableSrc(media, "hd", accountId),
   );
@@ -87,7 +87,8 @@ export function ViewerVideo({ media, accountId }: { media: OFMedia; accountId: s
         poster={poster || undefined}
         src={src}
         onLoadedMetadata={onLoadedMetadata}
-        className={cn(MP.ours.MessageList.zoomImage, "bg-black")}
+        className={LIGHTBOX_VIDEO}
+        style={box}
       />
       {canSwitch && <VideoQualityButton quality={quality} onToggle={toggle} />}
     </div>
