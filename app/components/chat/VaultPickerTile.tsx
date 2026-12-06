@@ -1,7 +1,7 @@
 "use client";
 
 
-import { type MouseEvent } from "react";
+import { type MouseEvent, useEffect } from "react";
 
 import { type FanVaultEntry } from "@/hooks/useFanVaultHistory";
 import { SCRUB_FRAMES, type useHoverPreview } from "@/hooks/useHoverPreview";
@@ -13,6 +13,8 @@ import { mirrorPosterSrc, proxyImage, proxyScrubFrame } from "@/lib/mediaUrl";
 import { type VaultMedia } from "@/lib/relay";
 import { cn } from "@/lib/utils";
 import { notWiredTitle } from "./NotWired";
+import { ScrubChip, TileScrubVideo } from "./TileScrubVideo";
+import { dispatchScrub, hoverAllowed, useTileScrub } from "./tileScrub";
 import { aiCaptionFor, VaultAiCaptionOverlay } from "./vaultAiCaption";
 import { VaultGifLoop } from "./VaultGifLoop";
 import { cardAction } from "./VaultMediaDetails";
@@ -76,6 +78,9 @@ export function VaultPickerTile({
   onTileClick, onAttach, onPreview, onDetails, thumbs,
 }: VaultPickerTileProps) {
   const closePhoto = photoHover.close;
+  const scrub = useTileScrub();
+  const live = scrub.liveId === m.id;
+  useEffect(() => () => dispatchScrub({ type: "close", id: m.id }), [m.id]);
   const thumb = thumbs.tile(m);
   // No fallback to files.preview.url: a static poster JPEG in <video> or /img/scrub made DRM items fail.
   const rawVideoSrc = progressiveVideoSrc(m);
@@ -109,7 +114,7 @@ export function VaultPickerTile({
       title={fanEntry ? `${describeTile(m, fanEntry, onWall)} · ${TILE_HINT}` : TILE_HINT}
       // Pointer events, not touch: a tap fires mouseenter with no mouseleave, committing a cold build per tap.
       onPointerEnter={(e) => {
-        if (e.pointerType === "touch") return;
+        if (e.pointerType === "touch" || !hoverAllowed(scrub, m.id)) return;
         if (m.type === "video") {
           startHoverIntent(hover, m.id, m.duration ?? 0, rawVideoSrc,
             drmOnly ? posterFrames.map((u, idx) => posterSrcFor(u, idx)).slice(pv.posterStart) : undefined);
@@ -117,7 +122,7 @@ export function VaultPickerTile({
       }}
       onPointerLeave={m.type === "video" ? hover.stop : m.type === "photo" ? closePhoto : undefined}
       className={cn(
-        "relative aspect-square rounded-md overflow-hidden bg-bg-elev-1",
+        "group/tile relative aspect-square rounded-md overflow-hidden bg-bg-elev-1",
         sheetTile,
         "border-2 transition-colors",
         "focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent",
@@ -228,6 +233,11 @@ export function VaultPickerTile({
         </div>
       )}
       {gifSrc && <VaultGifLoop src={gifSrc} className={blurCls} />}
+      {m.type === "video" && rawVideoSrc && accountId && !drmOnly && (live ? (
+        <TileScrubVideo id={m.id} src={proxyImage(rawVideoSrc, accountId, m.id)} still={thumb.src || null} scrub={scrub} blurCls={blurCls} />
+      ) : (
+        <ScrubChip className="bottom-6 [@media(hover:none)]:bottom-[48px]" onOpen={() => { hover.stop(); dispatchScrub({ type: "open", id: m.id }); }} />
+      ))}
       {greyed && <span data-testid="vault-card-greyed" aria-hidden className={VAULT_CARD_GREYED} />}
       {captionOn && cap && <VaultAiCaptionOverlay caption={cap} />}
       {m.type === "video" && (

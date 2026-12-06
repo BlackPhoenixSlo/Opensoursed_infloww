@@ -108,17 +108,17 @@ def _url(route: str, account: str | None = A) -> str:
     return f"/admin/saved-replies/fill/{route}" + ("" if account is None else f"?account_id={account}")
 
 
-def _plan(c=OWNER_A, script: str = SEQ, account: str = A):
-    return c.post(_url("plan", account), json={"sequence": script})
+def _plan(c=OWNER_A, script: str = SEQ, account: str = A, **extra):
+    return c.post(_url("plan", account), json={"sequence": script, **extra})
 
 
-def _apply(c=OWNER_A, script: str = SEQ, account: str = A, fingerprint: str | None = None):
-    body = {"sequence": script, **({"fingerprint": fingerprint} if fingerprint else {})}
+def _apply(c=OWNER_A, script: str = SEQ, account: str = A, fingerprint: str | None = None, **extra):
+    body = {"sequence": script, **({"fingerprint": fingerprint} if fingerprint else {}), **extra}
     return c.post(_url("apply", account), json=body)
 
 
-def _undo(entries: list[dict], c=OWNER_A, script: str = SEQ, account: str = A):
-    return c.post(_url("undo", account), json={"sequence": script, "undo": entries})
+def _undo(entries: list[dict], c=OWNER_A, script: str = SEQ, account: str = A, **extra):
+    return c.post(_url("undo", account), json={"sequence": script, "undo": entries, **extra})
 
 
 def _ok(r) -> dict:
@@ -198,12 +198,11 @@ def case_apply_writes_and_reads_back():
     assert r["status"] == "ok" and r["plan"]["fingerprint"] == p["fingerprint"], r
     after = _rows()
     assert (_ids(after[1]["media"]), after[1]["previews"], after[1]["price"]) == ([101], [], 0), after[1]
-    assert (_ids(after[3]["media"]), after[3]["previews"], after[3]["price"]) == ([102, 104, 108], [102], 5000), \
-        after[3]
-    assert (_ids(after[5]["media"]), after[5]["previews"], after[5]["price"]) == ([131, 141, 142, 138], [131], 5000)
+    assert (_ids(after[3]["media"]), after[3]["previews"], after[3]["price"]) == ([104, 108], [], 5000), after[3]
+    assert (_ids(after[5]["media"]), after[5]["previews"], after[5]["price"]) == ([141, 142, 138], [], 5000)
     assert (_ids(after[7]["media"]), after[7]["previews"], after[7]["price"]) == ([143], [], 9900), after[7]
-    assert after[3]["media"][0] == {"id": 102, "type": "photo",
-                                    "files": {"thumb": {"url": f"https://cdn.example/{A}/102_t.jpg"}}}
+    assert after[3]["media"][0] == {"id": 104, "type": "photo",
+                                    "files": {"thumb": {"url": f"https://cdn.example/{A}/104_t.jpg"}}}
     assert after[7]["media"][0]["type"] == "video" and after[3]["media"][-1]["type"] == "video", "clip last"
     for step in (1, 3, 5, 7):
         assert after[step]["updated_at"] != before[step]["updated_at"], step
@@ -215,12 +214,46 @@ def case_apply_writes_and_reads_back():
     assert not set(DUPE) <= set(every), "one dupe set used at most once"
     undo = {u["id"]: u for u in r["undo"]}
     assert set(undo) == {after[s]["id"] for s in (1, 3, 5, 7)}, r["undo"]
-    assert undo[after[3]["id"]] == {"id": after[3]["id"], "media_ids": [102, 104, 108], "previews": [102],
+    assert undo[after[3]["id"]] == {"id": after[3]["id"], "media_ids": [104, 108], "previews": [],
                                     "price_cents": 5000, "price_set": True}
     assert undo[after[5]["id"]]["price_set"] is False and undo[after[5]["id"]]["price_cents"] == 5000
     assert undo[after[1]["id"]]["price_set"] is False and undo[after[1]["id"]]["price_cents"] == 0
     assert {o["id"] for o in r["applied"]} == set(undo), r["applied"]
     assert all(o["media"] for o in r["applied"])
+
+
+def case_free_previews_opt_in():
+    _new_seq(SEQ, S_FIXED)
+    off, on = _ok(_plan()), _ok(_plan(free_previews=True))
+    assert off["fingerprint"] != on["fingerprint"]
+    r = _apply(fingerprint=off["fingerprint"], free_previews=True)
+    assert r.status_code == 409 and r.json()["detail"]["error"] == "stale", "apply re-derives with the flag"
+    r = _ok(_apply(fingerprint=on["fingerprint"], free_previews=True))
+    after = _rows()
+    assert (_ids(after[3]["media"]), after[3]["previews"]) == ([102, 104, 108], [102]), after[3]
+    assert (_ids(after[5]["media"]), after[5]["previews"]) == ([131, 141, 142, 138], [131]), after[5]
+    assert {u["id"]: u["previews"] for u in r["undo"]}[after[3]["id"]] == [102]
+    _new_seq(SEQ, S_FIXED)
+    _ok(_apply())
+    assert all(s["previews"] == [] for s in _rows().values()), "default writes no previews"
+
+
+def case_undo_teasers_only():
+    _new_seq(SEQ, S_FIXED)
+    r = _ok(_apply(free_previews=True))
+    e = {x["id"]: x for x in r["undo"]}
+    rows = _rows()
+    s1, s3, s5 = (rows[s]["id"] for s in (1, 3, 5))
+    _sql("UPDATE saved_replies SET price_cents = 6000 WHERE id = ?", s5)
+    got = _ok(_undo([e[s1], e[s3], e[s5]], teasers_only=True))
+    assert got == {"undone": [s3], "kept": [{"id": s1, "reason": "no_teaser"}, {"id": s5, "reason": "edited"}]}, got
+    after = _rows()
+    assert after[3]["media"] == rows[3]["media"] and rows[3]["previews"] == [m["id"] for m in rows[3]["media"][:1]] \
+        and after[3]["previews"] == [], after[3]
+    assert after[3]["price"] == 5000 and after[3]["updated_at"] != rows[3]["updated_at"], "price untouched"
+    assert after[1] == rows[1] and (after[5]["previews"], after[5]["price"]) == ([131], 6000)
+    _undo([e[s3]], teasers_only=True)
+    assert _rows()[3] == after[3], "a stripped row no longer matches its entry"
 
 
 def case_reapply_already_filled():

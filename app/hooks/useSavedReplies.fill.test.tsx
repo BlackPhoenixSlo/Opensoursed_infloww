@@ -29,6 +29,26 @@ afterEach(() => {
   post.mockReset();
 });
 
+describe("free previews", () => {
+  it("off by default; the flag is part of the plan key and of both bodies", async () => {
+    post.mockResolvedValue(plan);
+    const { client, wrapper } = setup();
+    renderHook(() => useFillPlan("c1", "Seq"), { wrapper });
+    renderHook(() => useFillPlan("c1", "Seq", true), { wrapper });
+    await waitFor(() => expect(client.getQueryData(fillPlanKey("c1", "Seq", true))).toEqual(plan));
+    expect(fillPlanKey("c1", "Seq")).toEqual(fillPlanKey("c1", "Seq", false));
+    expect(post.mock.calls.map((c) => c[1])).toEqual(expect.arrayContaining([
+      { sequence: "Seq", free_previews: false }, { sequence: "Seq", free_previews: true }]));
+    post.mockReset();
+    post.mockResolvedValue({ status: "no_fit", plan });
+    const { result } = renderHook(() => useFillApply(), { wrapper });
+    await result.current.mutateAsync({ account: "c1", sequence: "Seq" });
+    await result.current.mutateAsync({ account: "c1", sequence: "Seq", freePreviews: true });
+    expect(post.mock.calls.filter((c) => String(c[0]).includes("/fill/apply")).map((c) => c[1])).toEqual([
+      { sequence: "Seq", free_previews: false }, { sequence: "Seq", free_previews: true }]);
+  });
+});
+
 describe("a Fill plan is never persisted", () => {
   it("the dialog's read", async () => {
     post.mockResolvedValue(plan);

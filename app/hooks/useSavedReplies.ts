@@ -292,24 +292,24 @@ export function useCopySavedReplies() {
 const fillUrl = (route: "plan" | "apply" | "undo", accountId: string | null) =>
   `/admin/saved-replies/fill/${route}?account_id=${encodeURIComponent(accountId ?? "")}`;
 
-export function fillPlanKey(accountId: string | null, sequence: string | null) {
-  return [KEY, accountId, "fill-plan", sequence] as const;
+export function fillPlanKey(accountId: string | null, sequence: string | null, freePreviews = false) {
+  return [KEY, accountId, "fill-plan", sequence, freePreviews] as const;
 }
 
 // Never persisted: a reload's restored "Ready to fill" would be a stale verdict.
 const FILL_PLAN_META = { persist: false } as const;
 
-function seedFillPlan(qc: QueryClient, account: string, sequence: string, plan: FillPlan) {
-  const queryKey = fillPlanKey(account, sequence);
+function seedFillPlan(qc: QueryClient, account: string, sequence: string, freePreviews: boolean, plan: FillPlan) {
+  const queryKey = fillPlanKey(account, sequence, freePreviews);
   qc.getQueryCache().build(qc, { queryKey, meta: FILL_PLAN_META });
   qc.setQueryData(queryKey, plan);
 }
 
-export function useFillPlan(accountId: string | null, sequence: string | null) {
+export function useFillPlan(accountId: string | null, sequence: string | null, freePreviews = false) {
   return useQuery<FillPlan>({
-    queryKey: fillPlanKey(accountId, sequence),
+    queryKey: fillPlanKey(accountId, sequence, freePreviews),
     enabled: !!accountId && !!sequence,
-    queryFn: () => relay.post<FillPlan>(fillUrl("plan", accountId), { sequence }),
+    queryFn: () => relay.post<FillPlan>(fillUrl("plan", accountId), { sequence, free_previews: freePreviews }),
     staleTime: 0,
     refetchOnWindowFocus: false,
     meta: FILL_PLAN_META,
@@ -324,15 +324,17 @@ export function stalePlan(err: unknown): FillPlan | null {
 
 export function useFillApply() {
   const qc = useQueryClient();
-  return useMutation<FillApplyResult, Error, { account: string; sequence: string }>({
-    mutationFn: async ({ account, sequence }) => {
+  return useMutation<FillApplyResult, Error, { account: string; sequence: string; freePreviews?: boolean }>({
+    mutationFn: async ({ account, sequence, freePreviews = false }) => {
       try {
-        const r = await relay.post<FillApplyResult>(fillUrl("apply", account), { sequence });
-        if (r.status !== "ok" && r.plan) seedFillPlan(qc, account, sequence, r.plan);
+        const r = await relay.post<FillApplyResult>(fillUrl("apply", account), {
+          sequence, free_previews: freePreviews,
+        });
+        if (r.status !== "ok" && r.plan) seedFillPlan(qc, account, sequence, freePreviews, r.plan);
         return r;
       } catch (e) {
         const fresh = stalePlan(e);
-        if (fresh) seedFillPlan(qc, account, sequence, fresh);
+        if (fresh) seedFillPlan(qc, account, sequence, freePreviews, fresh);
         throw e;
       } finally {
         await refreshScripts(qc, [KEY, account]);

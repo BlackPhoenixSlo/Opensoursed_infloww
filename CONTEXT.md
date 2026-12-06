@@ -1113,7 +1113,7 @@ A Fill plan's one-word outcome: `ok`, `already_filled` (nothing to write), or a 
 _Avoid_: error, partial
 
 **Slice**:
-The media a Fill puts on one Option: on a paid Option one to four photos of the same Rung and Shoot plus one clip (clip last; photos only, flag `no_video`, when no clip is left), or one clip alone when the text asks for a clip; a free Option one free-safe photo. A paid Slice holding photos gets at most one free preview, preferring the photos' Shoot (ADR-0048).
+The media a Fill puts on one Option: on a paid Option one to four photos of the same Rung and Shoot plus one clip (clip last; photos only, flag `no_video`, when no clip is left), or one clip alone when the text asks for a clip; a free Option one free-safe photo. A paid Slice holding photos gets at most one free preview, preferring the photos' Shoot (ADR-0048), only when the Fill asks for it (`free_previews`, default off).
 _Avoid_: Pick (the Sell executor's), Bundle (Full AI Chat's two-to-five-photo Offer), pack, set
 ASSUMPTION: "Slice" (the media-pick answer's word) is chosen over "pack" and "bundle" because both are taken or avoided elsewhere in this glossary; overturned if the specs need the Full AI word.
 

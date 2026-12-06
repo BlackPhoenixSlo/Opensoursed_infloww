@@ -10,17 +10,18 @@ import { useVaultSweep } from "@/hooks/useVaultSweep";
 import { EXTRA_LABEL } from "@/lib/openinflowwwwExtras";
 import { cn } from "@/lib/utils";
 
-export function ScriptFillDialog({ accountId, dialog, busy, onFill, onDescribeRefused, onClose }: {
+export function ScriptFillDialog({ accountId, dialog, busy, onFill, onFreePreviews, onDescribeRefused, onClose }: {
   accountId: string | null;
   dialog: FillDialogState;
   busy: boolean;
-  onFill: (sequence: string) => void;
+  onFill: (sequence: string, freePreviews: boolean) => void;
+  onFreePreviews: (on: boolean) => void;
   onDescribeRefused: (pin: Pick<FillDialogState, "sequence" | "req">, message: string) => void;
   onClose: () => void;
 }) {
   const qc = useQueryClient();
-  const planKey = fillPlanKey(accountId, dialog.sequence);
-  const planQ = useFillPlan(accountId, dialog.sequence);
+  const planKey = fillPlanKey(accountId, dialog.sequence).slice(0, -1);
+  const planQ = useFillPlan(accountId, dialog.sequence, dialog.freePreviews);
   const sweep = useVaultSweep({
     kind: "describe-all",
     accountId,
@@ -49,7 +50,9 @@ export function ScriptFillDialog({ accountId, dialog, busy, onFill, onDescribeRe
         <IfButton variant="primary" disabled={sweep.busy} onClick={() => void describe()}>Describe content</IfButton>
       )}
       {copy.button === "fill" && (
-        <IfButton variant="primary" disabled={busy} onClick={() => onFill(dialog.sequence)}>Fill with content</IfButton>
+        <IfButton variant="primary" disabled={busy} onClick={() => onFill(dialog.sequence, dialog.freePreviews)}>
+          Fill with content
+        </IfButton>
       )}
     </>
   );
@@ -66,6 +69,16 @@ export function ScriptFillDialog({ accountId, dialog, busy, onFill, onDescribeRe
         {copy.lines.map((line, i) => (
           <p key={i} className={i === 0 ? "text-fg" : "text-fg-dim"}>{line}</p>
         ))}
+        {copy.button === "fill" && (
+          <div>
+            <label className="flex cursor-pointer select-none items-center gap-2 text-sm text-fg">
+              <input type="checkbox" disabled={busy} checked={dialog.freePreviews} onChange={(e) => onFreePreviews(e.target.checked)}
+                className="h-4 w-4 accent-accent" />
+              Add a free preview photo to each paid step
+            </label>
+            <div className="pl-6 text-xs text-fg-dim">Fans see it unlocked; off = every photo stays locked</div>
+          </div>
+        )}
       </div>
     </IfModal>
   );

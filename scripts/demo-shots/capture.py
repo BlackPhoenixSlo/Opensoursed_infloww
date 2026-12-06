@@ -3,6 +3,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -74,8 +75,16 @@ class Router:
     def _file(self, route, f: Path | None):
         if f is None:
             return route.fulfill(status=404, body="")
-        return route.fulfill(status=200, body=f.read_bytes(), content_type="video/mp4" if f.suffix == ".mp4" else "image/jpeg",
-                             headers={"cache-control": "max-age=3600"})
+        body = f.read_bytes()
+        ctype = "video/mp4" if f.suffix == ".mp4" else "image/jpeg"
+        headers = {"cache-control": "max-age=3600", "accept-ranges": "bytes"}
+        m = re.fullmatch(r"bytes=(\d*)-(\d*)", route.request.headers.get("range") or "")
+        if m and body and (m[1] or m[2]):
+            start, end = (int(m[1]), int(m[2] or len(body) - 1)) if m[1] else (len(body) - int(m[2]), len(body) - 1)
+            start, end = max(0, start), min(end, len(body) - 1)
+            headers["content-range"] = f"bytes {start}-{end}/{len(body)}"
+            return route.fulfill(status=206, body=body[start:end + 1], content_type=ctype, headers=headers)
+        return route.fulfill(status=200, body=body, content_type=ctype, headers=headers)
 
     def handle(self, route, request):
         u = urlsplit(request.url)

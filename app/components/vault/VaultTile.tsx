@@ -1,6 +1,10 @@
 "use client";
 
 
+import { useEffect } from "react";
+
+import { ScrubChip, TileScrubVideo } from "@/components/chat/TileScrubVideo";
+import { dispatchScrub, hoverAllowed, useTileScrub } from "@/components/chat/tileScrub";
 import {
   progressiveVideoSrc,
   videoPosterFrames,
@@ -58,6 +62,9 @@ export default function VaultTile({
   const captionOn = aiCaption ?? managerCaptionOn;
   const caption = captionOn ? aiCaptionFor(m) : null;
   const hover = useHoverPreview(HOVER_DELAY_MS);
+  const scrub = useTileScrub();
+  const live = scrub.liveId === m.id;
+  useEffect(() => () => dispatchScrub({ type: "close", id: m.id }), [m.id]);
 
   const thumb = thumbs.tile(m);
   const dur = fmtDuration(m.duration);
@@ -84,7 +91,7 @@ export default function VaultTile({
   return (
     <div
       onPointerEnter={(e) => {
-        if (e.pointerType === "mouse" && (canScrub || posterCount > 0)) {
+        if (e.pointerType === "mouse" && hoverAllowed(scrub, m.id) && (canScrub || posterCount > 0)) {
           hover.start(m.id, m.duration ?? 0, canScrub ? rawVideoSrc : null);
         }
       }}
@@ -93,7 +100,7 @@ export default function VaultTile({
       }}
       onClick={handleClick}
       title={`#${m.id} · ${m.type}${dur ? ` · ${dur}` : ""}`}
-      className={`relative aspect-square rounded-lg overflow-hidden bg-bg-elev-1 border cursor-pointer transition-colors ${
+      className={`group/tile relative aspect-square rounded-lg overflow-hidden bg-bg-elev-1 border cursor-pointer transition-colors ${
         selected || checked ? "border-accent ring-2 ring-accent/40" : "border-border hover:border-fg-dim/50"
       }`}
     >
@@ -143,6 +150,12 @@ export default function VaultTile({
         ))}
 
       {caption && <VaultAiCaptionOverlay caption={caption} />}
+
+      {canScrub && !drmOnly && !selectMode && (live ? (
+        <TileScrubVideo id={m.id} src={proxyImage(rawVideoSrc, accountId, m.id)} still={thumb.src || null} scrub={scrub} />
+      ) : (
+        <ScrubChip className="bottom-6 [@media(hover:none)]:bottom-[48px]" onOpen={() => { hover.stop(); dispatchScrub({ type: "open", id: m.id }); }} />
+      ))}
 
       {selectMode && (
         <div

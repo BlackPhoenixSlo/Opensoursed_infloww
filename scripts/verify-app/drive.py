@@ -12,6 +12,12 @@
     drive.py goto /growth/scripts
     drive.py click --role button --name "Add"          (or --text / --label / --placeholder / --testid;
                                                          --dialog "Confirm" scopes to that open dialog)
+    drive.py login --as owner --touch                   phone touch context ((hover:none), tap, touch-drag)
+    drive.py tap --role button --name "Scrub video"     touch-tap
+    drive.py touch-drag --testid tile-scrub --from 0.1 --to 0.8 [--axis y]   finger drag, then lift
+    drive.py eval "document.querySelector('video')?.currentTime"   read page state (JSON)
+    drive.py hover --testid tile                        mouse over an element
+    drive.py drag --testid tile-scrub --from 0.1 --to 0.8   press, drag across it (width fractions), release
     drive.py fill --role textbox --name "Title" --value "x"
     drive.py press Enter
     drive.py wait --text "Saved"
@@ -496,7 +502,7 @@ def daemon(rid: str):
 
     def ctx_for(role: str):
         if role not in ctxs:
-            c = new_context(states[role])
+            c = new_context(states[role.removesuffix(":touch")], phone=role.endswith(":touch"))
             ctxs[role] = (c, c.new_page())
         return ctxs[role]
 
@@ -570,14 +576,14 @@ def daemon(rid: str):
             if q["as_"] == "anon":
                 if "anon" in ctxs:
                     ctxs.pop("anon")[0].close()
-            cur["role"] = q["as_"]
+            cur["role"] = q["as_"] + (":touch" if q.get("touch") and q["as_"] != "anon" else "")
             p = page()
             response = p.goto(app + q.get("goto", "/login" if q["as_"] == "anon" else "/"),
                               wait_until="domcontentloaded")
             if error := navigation_error(p, response):
                 return error
             settle(p)
-            return {"ok": True, "as": q["as_"], "login": logins.get(q["as_"]), "url": p.url}
+            return {"ok": True, "as": cur["role"], "login": logins.get(q["as_"]), "url": p.url}
         if cmd == "goto":
             response = p.goto(app + q["route"], wait_until="domcontentloaded", timeout=180_000)
             if error := navigation_error(p, response):
@@ -589,6 +595,46 @@ def daemon(rid: str):
             el.dblclick() if q.get("double") else el.click()
             settle(p)
             return {"ok": True, "url": p.url}
+        if cmd == "tap":
+            locate(p, q).tap()
+            settle(p)
+            return {"ok": True, "url": p.url}
+        if cmd == "touch-drag":
+            box = locate(p, q).bounding_box()
+            if not box:
+                return {"ok": False, "error": "target has no box (hidden?)"}
+            horizontal = q.get("axis", "x") == "x"
+            mid = (box["y"] + box["height"] / 2) if horizontal else (box["x"] + box["width"] / 2)
+            span = box["width"] if horizontal else box["height"]
+            start = box["x"] if horizontal else box["y"]
+            pt = lambda f: ({"x": start + span * f, "y": mid} if horizontal else {"x": mid, "y": start + span * f})
+            cdp = p.context.new_cdp_session(p)
+            cdp.send("Input.dispatchTouchEvent", {"type": "touchStart", "touchPoints": [pt(q["from_"])]})
+            for i in range(1, 13):
+                f = q["from_"] + (q["to"] - q["from_"]) * i / 12
+                cdp.send("Input.dispatchTouchEvent", {"type": "touchMove", "touchPoints": [pt(f)]})
+                p.wait_for_timeout(16)
+            cdp.send("Input.dispatchTouchEvent", {"type": "touchEnd", "touchPoints": []})
+            cdp.detach()
+            p.wait_for_timeout(400)
+            return {"ok": True, "url": p.url, "axis": q.get("axis", "x"), "from": q["from_"], "to": q["to"]}
+        if cmd == "eval":
+            return {"ok": True, "url": p.url, "value": p.evaluate(q["js"])}
+        if cmd == "hover":
+            locate(p, q).hover()
+            return {"ok": True, "url": p.url}
+        if cmd == "drag":
+            box = locate(p, q).bounding_box()
+            if not box:
+                return {"ok": False, "error": "target has no box (hidden?)"}
+            y = box["y"] + box["height"] / 2
+            x = lambda f: box["x"] + box["width"] * f
+            p.mouse.move(x(q["from_"]), y)
+            p.mouse.down()
+            p.mouse.move(x(q["to"]), y, steps=12)
+            p.mouse.up()
+            p.wait_for_timeout(400)
+            return {"ok": True, "url": p.url, "from": q["from_"], "to": q["to"]}
         if cmd == "fill":
             locate(p, q).fill(q["value"])
             return {"ok": True, "url": p.url}
@@ -753,10 +799,24 @@ def main():
     p = sp("login", cmd_browser, "switch session (seeded logins)")
     p.add_argument("--as", dest="as_", required=True, choices=["owner", "manager", "chatter", "anon"])
     p.add_argument("--goto", help="route to open (default / ; anon: /login)")
+    p.add_argument("--touch", action="store_true", default=None,
+                   help="phone-sized touch context (is_mobile, has_touch: (hover:none) matches)")
     sp("goto", cmd_browser, "open a route").add_argument("route")
     p = sp("click", cmd_browser, "click an element")
     target(p)
     p.add_argument("--double", action="store_true", default=None, help="double-click")
+    target(sp("tap", cmd_browser, "touch-tap an element (needs login --touch)"))
+    p = sp("touch-drag", cmd_browser, "finger drag across an element (width/height fractions), lift")
+    target(p)
+    p.add_argument("--from", dest="from_", type=float, default=0.1)
+    p.add_argument("--to", type=float, default=0.9)
+    p.add_argument("--axis", choices=["x", "y"], default="x")
+    sp("eval", cmd_browser, "evaluate a read-only JS expression in the page; prints its JSON value").add_argument("js")
+    target(sp("hover", cmd_browser, "move the mouse over an element"))
+    p = sp("drag", cmd_browser, "press, drag horizontally across an element (fractions of its width), release")
+    target(p)
+    p.add_argument("--from", dest="from_", type=float, default=0.1)
+    p.add_argument("--to", type=float, default=0.9)
     p = sp("fill", cmd_browser, "fill an input")
     target(p)
     p.add_argument("--value", required=True)

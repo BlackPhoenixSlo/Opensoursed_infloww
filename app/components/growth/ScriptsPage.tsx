@@ -190,10 +190,10 @@ export default function ScriptsPage() {
     }
   }
 
-  function fillPress(sequence: string) {
+  function fillPress(sequence: string, freePreviews = false) {
     return runFill(accountId, sequence, "press", async (pin): Promise<FillAction> => {
       try {
-        const r = await fillApplyM.mutateAsync({ account: pin.account, sequence });
+        const r = await fillApplyM.mutateAsync({ account: pin.account, sequence, freePreviews });
         return r.status !== "ok" ? { type: "answered", ...pin, status: r.status } : { type: "applied", ...pin, result: r };
       } catch (e) {
         // 409 stale carries the fresh plan: show and ask again, never apply silently.
@@ -694,7 +694,8 @@ export default function ScriptsPage() {
           accountId={accountId}
           dialog={fill.dialog}
           busy={fill.inflight[fillKey(accountId, fill.dialog.sequence)] != null || fillBlocked != null}
-          onFill={(sequence) => void fillPress(sequence)}
+          onFill={(sequence, freePreviews) => void fillPress(sequence, freePreviews)}
+          onFreePreviews={(on) => fillDispatch({ type: "freePreviews", on })}
           onDescribeRefused={({ sequence, req }, message) => fillDispatch({
             type: "describeRefused", account: accountId, sequence, req, message,
           })}

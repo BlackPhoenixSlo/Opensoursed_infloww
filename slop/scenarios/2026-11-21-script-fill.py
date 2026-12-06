@@ -297,9 +297,9 @@ def _check_send(ctx, d: dict, written: dict, sends: list[dict]) -> None:
             bad[s["step"]] = {"sent": [sent_m, sent_p, price], "written": [want_m, want_p, r["price_cents"]],
                               "decoys": sorted(set(sent_m) & decoys)}
     steps = {s["step"] for s in sends if s.get("body")}
-    paid_with_preview = any(_ids(written[s["id"]]["previews_json"]) for s in sends if s["id"] in written
-                            and written[s["id"]]["price_cents"] > 0)
-    ctx.check(FILL_SEND, steps == set(SENT_STEPS) and not bad and paid_with_preview, bad=bad,
+    paid_sent = any(written[s["id"]]["price_cents"] > 0 for s in sends if s["id"] in written)
+    no_preview = not any(_ids(r["previews_json"]) for r in written.values())
+    ctx.check(FILL_SEND, steps == set(SENT_STEPS) and not bad and paid_sent and no_preview, bad=bad,
               sends=[{k: s.get(k) for k in ("step", "status", "error", "body")} for s in sends])
 
 

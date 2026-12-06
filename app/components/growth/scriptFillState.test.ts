@@ -63,14 +63,27 @@ describe("scriptFillReducer", () => {
     "a non-ok answer (%s) opens the dialog on it", (_n, status) => {
       const s = run([...on(), { type: "press", account: A, sequence: SEQ, req: 1 },
         { type: "answered", account: A, sequence: SEQ, req: 1, status }]);
-      expect(s.dialog).toEqual({ sequence: SEQ, req: 1, status, refusal: null });
+      expect(s.dialog).toEqual({ sequence: SEQ, req: 1, status, refusal: null, freePreviews: false });
       expect(s.inflight).toEqual({});
     });
 
   it("an HTTP error opens the dialog on its sentence", () => {
     const s = run([...on(), { type: "press", account: A, sequence: SEQ, req: 1 },
       { type: "failed", account: A, sequence: SEQ, req: 1, message: "Could not reach the relay." }]);
-    expect(s.dialog).toEqual({ sequence: SEQ, req: 1, status: null, refusal: "Could not reach the relay." });
+    expect(s.dialog).toEqual({ sequence: SEQ, req: 1, status: null, refusal: "Could not reach the relay.", freePreviews: false });
+  });
+
+  it("free previews: off by default, toggled on the open dialog, kept across the dialog's own re-press", () => {
+    const opened = run([...on(), { type: "press", account: A, sequence: SEQ, req: 1 },
+      { type: "answered", account: A, sequence: SEQ, req: 1, status: "ok" }]);
+    expect(opened.dialog?.freePreviews).toBe(false);
+    const ticked = scriptFillReducer(opened, { type: "freePreviews", on: true });
+    expect(ticked.dialog?.freePreviews).toBe(true);
+    expect(scriptFillReducer(ticked, { type: "freePreviews", on: true })).toBe(ticked);
+    const again = [{ type: "press", account: A, sequence: SEQ, req: 2 },
+      { type: "answered", account: A, sequence: SEQ, req: 2, status: "ok" }] as const;
+    expect(again.reduce(scriptFillReducer, ticked).dialog?.freePreviews).toBe(true);
+    expect(scriptFillReducer(INITIAL_FILL, { type: "freePreviews", on: true })).toBe(INITIAL_FILL);
   });
 
   const locked = (s: ScriptFillState, account: string | null, seq: string) => isLocked(s, account, seq, false);

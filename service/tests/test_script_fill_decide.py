@@ -209,7 +209,7 @@ def case_fillable_reasons():
 
 def case_ae_sequence_worked():
     rows = _seq(S1)
-    p = _plan(rows, WHITE)
+    p = _plan(rows, WHITE, teasers=True)
     assert p["status"] == "ok", p
     o = _opts(p)
     assert (o[1]["media"], o[1]["previews"], o[1]["price_cents"]) == ([1], [], 0)
@@ -348,16 +348,34 @@ def case_ask_preference():
 
 
 def case_clip_only_and_previews():
-    o = _opts(_plan(_seq({1: ("1/1, ppv", "a pic for you", 0, ())}), WHITE[:8]))
+    o = _opts(_plan(_seq({1: ("1/1, ppv", "a pic for you", 0, ())}), WHITE[:8], teasers=True))
     assert (o[1]["media"], o[1]["previews"], o[1]["price_cents"]) == ([1, 7, 8], [1], 5000), \
         ("the top $10 photo + the $50 clip: priced by the clip", o[1])
-    o = _opts(_plan(_seq({1: ("1/2, ppv", "2 pics", 0, ()), 3: ("2/2, ppv", "my new video 🎥", 0, ())}), WHITE))
+    o = _opts(_plan(_seq({1: ("1/2, ppv", "2 pics", 0, ()), 3: ("2/2, ppv", "my new video 🎥", 0, ())}), WHITE,
+                    teasers=True))
     assert (o[1]["previews"], _locked(o[1])) == ([1], [11, 12, 8]), o[1]
     assert (o[3]["media"], o[3]["previews"]) == ([13], []), o[3]
     no_clip = [r for r in WHITE if r["kind"] == "photo"]
     p = _plan(_seq({1: ("1/2, ppv", "", 0, ()), 3: ("2/2, ppv", "", 0, ())}), no_clip)
     o = _opts(p)
     assert p["status"] == "ok" and all(o[s]["flags"] == ["no_video"] for s in (1, 3)), "no clip: never refused"
+
+
+def case_teasers_opt_in():
+    seqs = [(_seq(S1), WHITE), (_seq({1: ("1/1, ppv", "a pic for you", 0, ())}), WHITE[:8]),
+            (_seq({1: ("1/2, ppv", "2 pics", 0, ()), 3: ("2/2, ppv", "my new video 🎥", 0, ())}), WHITE)]
+    for rows, items in seqs:
+        off, on, default = _plan(rows, items, teasers=False), _plan(rows, items, teasers=True), _plan(rows, items)
+        assert off == default and off["status"] == on["status"] == "ok", "off is the default"
+        assert all(o["previews"] == [] for o in off["options"]), "off: no previews"
+        assert any(o["previews"] for o in on["options"]), "on: the old teaser"
+        for a, b in zip(off["options"], on["options"]):
+            assert a["media"] == _locked(b) and a["price_cents"] == b["price_cents"], \
+                ("off: no extra media, same locked picks and price", a, b)
+        assert off["fingerprint"] != on["fingerprint"]
+    raw = [_raw(r) for r in WHITE]
+    assert all(not o["previews"] for o in d.plan_from_vault(_seq(S1), raw, {}, account_id=ACCT)["options"])
+    assert any(o["previews"] for o in d.plan_from_vault(_seq(S1), raw, {}, account_id=ACCT, teasers=True)["options"])
 
 
 def case_coherence():
@@ -545,7 +563,7 @@ def case_no_dupe_set_repeat_in_a_slice():
 
 def case_used_items_last():
     def picks(**kw):
-        p = _plan(_seq(S1), WHITE + RED, **kw)
+        p = _plan(_seq(S1), WHITE + RED, teasers=True, **kw)
         assert p["status"] == "ok", p["status"]
         return {m for o in p["options"] for m in o["media"]}
     base = picks()

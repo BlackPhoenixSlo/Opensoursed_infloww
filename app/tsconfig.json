@@ -54,7 +54,9 @@
     ".next/demo/types/**/*.ts",
     ".next/demo/dev/types/**/*.ts",
     ".next/fa-owner-test/types/**/*.ts",
-    ".next/fa-owner-test/dev/types/**/*.ts"
+    ".next/fa-owner-test/dev/types/**/*.ts",
+    ".next/demo-shots/types/**/*.ts",
+    ".next/demo-shots/dev/types/**/*.ts"
   ],
   "exclude": [
     "node_modules",

@@ -410,6 +410,29 @@ def reconstruct_undo(plan: Mapping[str, Any], before_rows: Any,
              "price_set": _paid_unpriced(o, before.get(int(o["id"])))} for o, r in zip(ws, rows)], False
 
 
+def stripped(journal_lines: Iterable[Mapping[str, Any]]) -> dict[str, set[int]]:
+    out: dict[str, set[int]] = {}
+    for ln in journal_lines:
+        if ln.get("kind") == "strip":
+            out.setdefault(str(ln.get("op")), set()).update(ids(ln.get("stripped")))
+    return out
+
+
+def after_strip(entries: Iterable[Mapping[str, Any]], done: set[int]) -> list[dict[str, Any]]:
+    return [{**e, "previews": []} if int(e["id"]) in done else dict(e) for e in entries]
+
+
+def undo_check(row: Mapping[str, Any] | None, entry: Mapping[str, Any], sequence: str) -> str:
+    if row is None:
+        return "missing"
+    if row.get("script_id") != sequence:
+        return "moved"
+    if fill_fields(row) != (ids(entry.get("media_ids")), ids(entry.get("previews")),
+                            int(entry.get("price_cents") or 0)):
+        return "edited"
+    return "ok"
+
+
 def backup_mismatch(expected: Iterable[Mapping[str, Any]], got: Mapping[int, Mapping[str, Any]]) -> str | None:
     for x in expected:
         row = x["row"]
