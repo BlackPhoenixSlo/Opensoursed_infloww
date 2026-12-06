@@ -20,7 +20,7 @@ from of_rich_text import of_text, plain_length
 import permissions
 from infloww_dump import parse_step, sequence_dates
 from saved_replies_api import CONDITIONAL_MAX, IDS_MAX, NOTES_MAX, TAG_MAX, sync_sequences, text_reason
-from script_links import IN_CHUNK, delete_replies
+from script_links import IN_CHUNK, delete_replies, remap_script_links, step_moves
 from xlsx_io import read_xlsx, write_xlsx
 
 router = APIRouter(prefix="/admin/saved-replies", tags=["scripts"])
@@ -512,8 +512,12 @@ async def _bulk_import(account_id: str, body: _BulkBody) -> dict[str, Any]:
                 seq["skipped"] += 1
                 skipped_names.append(name)
                 continue
+            replaced = None
             if name in have:
-                steps["deleted"] += await delete_replies(s, account_id, SavedReply.script_id == name)
+                replaced = (await s.execute(select(
+                    SavedReply.id, SavedReply.script_step, SavedReply.title, SavedReply.text).where(
+                    SavedReply.account_id == account_id, SavedReply.script_id == name)
+                    .order_by(SavedReply.id))).all()
                 seq["replaced"] += 1
             else:
                 seq["created"] += 1
@@ -525,8 +529,9 @@ async def _bulk_import(account_id: str, body: _BulkBody) -> dict[str, Any]:
             meta.position, meta.created_by = q.order, (q.created_by or "").strip() or None
             meta.description = (q.description or "").strip() or None
             meta.created_at, meta.updated_at = created, modified
+            fresh: list[SavedReply] = []
             for n, st, text in parsed:
-                s.add(SavedReply(
+                fresh.append(SavedReply(
                     account_id=account_id, title=(st.name or "").strip() or None, text=text,
                     price_cents=int(round((st.price or 0) * 100)), script_id=name, script_step=n,
                     tags_json=json.dumps(list(dict.fromkeys(t.strip() for t in st.tags if t.strip()))),
@@ -535,6 +540,14 @@ async def _bulk_import(account_id: str, body: _BulkBody) -> dict[str, Any]:
                     created_at=created, updated_at=modified,
                 ))
                 steps["created"] += 1
+            s.add_all(fresh)
+            if replaced is not None:
+                # Insert before delete so SQLite cannot hand a new step an old id; sends keep their step's history.
+                await s.flush()
+                await remap_script_links(s, account_id, step_moves(
+                    [tuple(r) for r in replaced], [(r.id, r.script_step, r.title, r.text) for r in fresh]))
+                steps["deleted"] += await delete_replies(s, account_id, SavedReply.script_id == name,
+                                                         SavedReply.id.not_in([r.id for r in fresh]))
             have.add(name)
         await s.flush()
         index: dict[tuple[str, str], SavedReply] = {}

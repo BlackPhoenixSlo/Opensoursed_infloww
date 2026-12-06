@@ -1,10 +1,11 @@
 import { describe, expect, it } from "vitest";
 
 import { ALL, UNCATEGORIZED } from "@/components/growth/scriptsPageState";
-import type { SavedReply, SavedReplySequenceMeta } from "@/lib/relay";
+import type { FanSentScript, SavedReply, SavedReplySequenceMeta } from "@/lib/relay";
 import {
-  cardName, INITIAL, paneEntry, paneRows, paneView, runningSequence, scriptsPopoverReducer, slashRows, slashSheet, sourceVisible,
-  type Action, type PopoverItem, type PopoverState, type SlashTab,
+  cardName, fanSentView, INITIAL, markSentSequences, NO_FAN_SENT, paneEntry, paneRows, paneView, runningSequence,
+  scriptsPopoverReducer, sentBadge, slashRows, slashSheet, sourceVisible,
+  type Action, type PopoverEntries, type PopoverItem, type PopoverState, type SlashTab,
 } from "./scriptsPopoverState";
 import { fromLocal, type PickedTemplate } from "./TemplatePicker";
 
@@ -83,8 +84,32 @@ describe("scriptsPopoverReducer", () => {
       { surface: "manage", tab: "tag", sel: { tag: ALL, sequence: null } }],
     ["running null keeps waiting", [{ type: "open", runningSequence: null }, { type: "running", name: null }],
       { tab: "tag", awaitingRunning: true }],
+    ["a provisional open lands on the stale Sequence and keeps waiting", [
+      { type: "open", runningSequence: "Other", settled: false },
+    ], { tab: "sequence", sel: { tag: ALL, sequence: "Other" }, awaitingRunning: true }],
+    ["fresh history moves a provisional open to the new last Sequence", [
+      { type: "open", runningSequence: "Other", settled: false }, { type: "running", name: "Other", settled: false },
+      { type: "running", name: "Seq", settled: true },
+    ], { tab: "sequence", sel: { tag: ALL, sequence: "Seq" }, awaitingRunning: false }],
+    ["fresh history confirming a provisional open stops waiting", [
+      { type: "open", runningSequence: "Other", settled: false }, { type: "running", name: "Other", settled: true },
+      { type: "running", name: "Seq", settled: true },
+    ], { tab: "sequence", sel: { tag: ALL, sequence: "Other" }, awaitingRunning: false }],
+    ["a manual pick during a provisional open wins over fresh history", [
+      { type: "open", runningSequence: "Other", settled: false }, { type: "select", kind: "sequence", id: "Seq" },
+      { type: "running", name: "Other", settled: true },
+    ], { tab: "sequence", sel: { tag: ALL, sequence: "Seq" }, awaitingRunning: false }],
+    ["a manual tab during a provisional open wins over fresh history", [
+      { type: "open", runningSequence: "Other", settled: false }, { type: "tab", tab: "tag" },
+      { type: "running", name: "Seq", settled: true },
+    ], { tab: "tag", sel: { tag: ALL, sequence: "Other" } }],
   ])("%s", (_name, actions, want) => {
     expect(run(actions)).toMatchObject(want);
+  });
+
+  it("a running that changes nothing keeps the same state object", () => {
+    const waiting = run([{ type: "open", runningSequence: "Other", settled: false }]);
+    expect(scriptsPopoverReducer(waiting, { type: "running", name: "Other", settled: false })).toBe(waiting);
   });
 
   it("a close with nothing to clear keeps the same state object", () => {
@@ -93,14 +118,72 @@ describe("scriptsPopoverReducer", () => {
 });
 
 describe("runningSequence", () => {
-  it.each<[string, string | null, string | null, string | null]>([
-    ["pinned before active", "Seq", "Other", "Seq"],
-    ["active when nothing is pinned", null, "Other", "Other"],
-    ["active when the pinned one is not listed", "Gone", "Other", "Other"],
-    ["none when neither is listed", "Gone", "Lost", null],
-    ["none when both are null", null, null, null],
-  ])("%s", (_name, pinned, active, want) => {
-    expect(runningSequence(ITEMS, pinned, active)).toBe(want);
+  it.each<[string, string | null, string | null, string | null, string | null]>([
+    ["pinned before active", "Seq", "Other", null, "Seq"],
+    ["active when nothing is pinned", null, "Other", null, "Other"],
+    ["active when the pinned one is not listed", "Gone", "Other", null, "Other"],
+    ["none when neither is listed", "Gone", "Lost", null, null],
+    ["none when both are null", null, null, null, null],
+    ["the local cursor beats the fan's last sent Sequence", null, "Other", "Seq", "Other"],
+    ["the fan's last sent Sequence when there is no cursor", null, null, "Seq", "Seq"],
+    ["the fan's last sent Sequence when the cursor is not listed", "Gone", "Lost", "Other", "Other"],
+    ["none when the last sent Sequence is gone", null, null, "Gone", null],
+  ])("%s", (_name, pinned, active, lastSent, want) => {
+    expect(runningSequence(ITEMS, pinned, active, lastSent)).toBe(want);
+  });
+});
+
+const sentRow = (over: Partial<FanSentScript>): FanSentScript => ({
+  id: 1, script_id: "Seq", script_step: 1, title: null, last_sent_at: "2026-12-04T12:00:00Z", sends: 1,
+  price_cents: 0, bought: null, bought_cents: null, match: "link", ...over,
+});
+const NOW = Date.parse("2026-12-06T12:00:00Z");
+
+describe("fanSentView", () => {
+  it("is the shared empty view for no rows", () => {
+    expect(fanSentView(undefined)).toBe(NO_FAN_SENT);
+    expect(fanSentView([])).toBe(NO_FAN_SENT);
+  });
+  it("indexes by script id, collects Sequences, takes the newest Sequence as last", () => {
+    const v = fanSentView([sentRow({ id: 9, script_id: null }), sentRow({ id: 4, script_id: "Other" }), sentRow({ id: 3 })]);
+    expect([...v.byId.keys()]).toEqual([9, 4, 3]);
+    expect([...v.sequences]).toEqual(["Other", "Seq"]);
+    expect(v.last).toBe("Other");
+  });
+});
+
+describe("sentBadge", () => {
+  it.each<[string, Partial<FanSentScript>, string, "ok" | "dim"]>([
+    ["bought shows the price", { bought: true, price_cents: 1500 }, "Bought $15", "ok"],
+    ["bought keeps cents", { bought: true, price_cents: 1999 }, "Bought $19.99", "ok"],
+    ["bought shows the bought send's price, not a later free resend's", { bought: true, price_cents: 0, bought_cents: 1500 },
+      "Bought $15", "ok"],
+    ["not bought never says so", { bought: false, price_cents: 1500 }, "Sent 2d ago", "dim"],
+    ["free step", { bought: null }, "Sent 2d ago", "dim"],
+    ["hours", { last_sent_at: "2026-12-06T09:00:00Z" }, "Sent 3h ago", "dim"],
+    ["minutes", { last_sent_at: "2026-12-06T11:55:00Z" }, "Sent 5m ago", "dim"],
+    ["just now", { last_sent_at: "2026-12-06T11:59:40Z" }, "Sent just now", "dim"],
+    ["a clock ahead reads just now", { last_sent_at: "2026-12-06T12:05:00Z" }, "Sent just now", "dim"],
+  ])("%s", (_name, over, text, tone) => {
+    expect(sentBadge(sentRow(over), NOW)).toMatchObject({ text, tone });
+  });
+  it.each<[number, string]>([[1, "once"], [3, "3 times"]])("title counts %i sends", (sends, times) => {
+    expect(sentBadge(sentRow({ sends }), NOW).title).toMatch(new RegExp(`^Sent to this fan ${times}, last \\S`));
+  });
+});
+
+describe("markSentSequences", () => {
+  const entries: PopoverEntries = {
+    tag: [{ id: "VIP", name: "VIP", count: 1 }],
+    sequence: [{ id: "Seq", name: "Seq", count: 2 }, { id: "Other", name: "Other", count: 1 }],
+  };
+  it("prefixes only Sequences sent to this fan", () => {
+    const got = markSentSequences(entries, new Set(["Seq", "VIP"]));
+    expect(got.sequence.map((e) => e.name)).toEqual(["✓ Seq", "Other"]);
+    expect(got.tag).toBe(entries.tag);
+  });
+  it("keeps the same object when nothing was sent", () => {
+    expect(markSentSequences(entries, new Set())).toBe(entries);
   });
 });
 

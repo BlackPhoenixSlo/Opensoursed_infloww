@@ -110,7 +110,7 @@ Control finds the Clock event's time on each Creator; each Creator's Cell moves 
 
 Say "yes, Release 1 features signed" in the build chat.
 We record your name, the date and the table's fingerprint
-(short form: `78416292a1faec47`).
+(short form: `2682bc4a4b70b10a`).
 Any change to the table needs a new yes.
 
 ## What is in each part
@@ -838,10 +838,11 @@ Generated from `service/cell_features.json` by
 
 </details>
 
-<details><summary>Saved replies (works; 15 routes)</summary>
+<details><summary>Saved replies (works; 16 routes)</summary>
 
 - `DELETE /admin/saved-replies/{reply_id}`
 - `GET /admin/saved-replies`
+- `GET /admin/saved-replies/fan-sent`
 - `GET /admin/saved-replies/overview`
 - `GET /admin/saved-replies/sequences`
 - `GET /admin/saved-replies/stats`

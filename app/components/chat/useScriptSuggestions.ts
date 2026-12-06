@@ -2,10 +2,12 @@
 
 
 import { useMemo, useRef } from "react";
+import { useQueryClient } from "@tanstack/react-query";
 
 import type { FanId } from "@/lib/fanId";
 import { SCRIPT_SOURCE, type ScriptSourceSlot, type SourceStep } from "@/lib/chatSlots";
-import { useSavedReplies } from "@/hooks/useSavedReplies";
+import { fanSentKey, useSavedReplies } from "@/hooks/useSavedReplies";
+import type { SendSettled } from "@/hooks/useSendMessage";
 import { useScriptCursor } from "@/hooks/useScriptCursor";
 import { sequenceSteps } from "@/components/growth/scriptsPageState";
 
@@ -45,12 +47,17 @@ export function useScriptSuggestions(accountId: string | null, fanId: FanId | nu
   }, [scriptCursor, replyQ.data, source.next]);
 
   const progress = useRef(EMPTY_SCRIPT_PROGRESS);
+  const qc = useQueryClient();
 
   function afterSend(picked: ComposerDraft["script"]) {
     if (!picked) return;
     const { scriptId, scriptStep } = picked;
     const token = epochOf(progress.current, scriptId);
-    return (failed: boolean) => {
+    const sentKey = fanSentKey(accountId, fanId);
+    return (failed: boolean, settled?: Promise<SendSettled>) => {
+      void settled?.then((ended) => {
+        if (ended.sent) void qc.invalidateQueries({ queryKey: sentKey });
+      });
       if (epochOf(progress.current, scriptId) !== token) return;
       if (SCRIPT_SOURCE?.owns(scriptId)) {
         if (!failed) source.markSent(scriptId, scriptStep);

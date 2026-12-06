@@ -1,4 +1,4 @@
-{"openapi_sha1": "957a8068f1d069a4d1e9f375029c2dd27a4edf9d",
+{"openapi_sha1": "e2bbcb9a888a4d43d89794a0ea5eb22b05f27d76",
  "routes": [
   ["GET,HEAD", "/openapi.json", "openapi"],
   ["GET,HEAD", "/docs", "swagger_ui_html"],
@@ -722,6 +722,7 @@
   ["POST", "/admin/saved-replies/sent", "admin_saved_replies_sent"],
   ["GET", "/admin/saved-replies/sequences", "admin_saved_reply_sequences"],
   ["GET", "/admin/saved-replies/stats", "admin_saved_reply_stats"],
+  ["GET", "/admin/saved-replies/fan-sent", "admin_saved_reply_fan_sent"],
   ["POST", "/admin/saved-replies/relabel", "admin_saved_replies_relabel"],
   ["POST", "/admin/vault/sends", "admin_vault_sends_create"],
   ["POST", "/admin/vault/sends/backfill", "admin_vault_sends_backfill"],

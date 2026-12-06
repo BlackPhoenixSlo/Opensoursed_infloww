@@ -18,8 +18,8 @@ import { deniedPage } from "@/lib/nav";
 import type { SavedReplySequenceMeta } from "@/lib/relay";
 import { cn } from "@/lib/utils";
 import {
-  cardName, INITIAL, paneView, scriptsPopoverReducer, sourceVisible,
-  type Action, type PaneRow, type PopoverEntries, type PopoverItem, type PopoverState, type PopoverTab, type SlashTab,
+  cardName, INITIAL, NO_FAN_SENT, paneView, scriptsPopoverReducer, sentBadge, sourceVisible,
+  type Action, type FanSentView, type SentBadge, type PaneRow, type PopoverEntries, type PopoverItem, type PopoverState, type PopoverTab, type SlashTab,
 } from "./scriptsPopoverState";
 import type { PickedTemplate } from "./TemplatePicker";
 
@@ -68,10 +68,16 @@ function MediaSummary({ media }: { media: PickedTemplate["media"] }) {
   return <>{count(photos, "photo", ImageIcon)}{count(videos, "video", Video)}</>;
 }
 
-function CardChips({ t }: { t: PickedTemplate }) {
-  if (!t.isWelcome && !t.gifId && t.previews.length === 0 && t.taggedUsers.length === 0) return null;
+function CardChips({ t, sent }: { t: PickedTemplate; sent: SentBadge | null }) {
+  if (!sent && !t.isWelcome && !t.gifId && t.previews.length === 0 && t.taggedUsers.length === 0) return null;
   return (
     <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-fg-dim">
+      {sent && (
+        <span data-fan-sent={sent.tone} title={sent.title}
+          className={cn("px-1.5 py-0.5 rounded", sent.tone === "ok" ? "bg-ok/15 text-ok" : "bg-bg-elev-1 text-fg-dim")}>
+          {sent.text}
+        </span>
+      )}
       {t.isWelcome && (
         <span className="px-1.5 py-0.5 rounded bg-accent/15 text-[var(--inf-accent-text,var(--color-accent))]">👋 welcome</span>
       )}
@@ -86,10 +92,12 @@ function CardChips({ t }: { t: PickedTemplate }) {
   );
 }
 
-function Cards({ rows, accountId, expanded, onItemClick, onItemDoubleClick }: {
+function Cards({ rows, accountId, expanded, sent = NO_FAN_SENT, now = 0, onItemClick, onItemDoubleClick }: {
   rows: readonly PaneRow[];
   accountId: string | null;
   expanded: boolean;
+  sent?: FanSentView;
+  now?: number;
   onItemClick?: (t: PickedTemplate) => void;
   onItemDoubleClick?: (t: PickedTemplate) => void;
 }) {
@@ -97,6 +105,7 @@ function Cards({ rows, accountId, expanded, onItemClick, onItemDoubleClick }: {
     <ul aria-label="Script cards">
       {rows.map(({ pick: t, reply: r, label, sequence }, i) => {
         const name = label == null ? undefined : cardName(t);
+        const fanSent = r ? sent.byId.get(r.id) : undefined;
         const body = (
           <ScriptCard
             lead={label == null
@@ -110,7 +119,7 @@ function Cards({ rows, accountId, expanded, onItemClick, onItemDoubleClick }: {
             clampText
             showMedia={expanded}
             mediaSummary={<MediaSummary media={t.media} />}
-            chips={<CardChips t={t} />}
+            chips={<CardChips t={t} sent={fanSent ? sentBadge(fanSent, now) : null} />}
           />
         );
         return (
@@ -201,8 +210,8 @@ function EntryPicker({ phone, tab, entries, entry, expanded, onSelect, beside }:
 }
 
 export function ScriptsPopover({
-  state, dispatch, entries, entry, rows, phone, accountId, pinnedScriptId, slash, canSend, loading, error, onItemClick,
-  onItemDoubleClick, onPick, onPaneChange, onManage,
+  state, dispatch, entries, entry, rows, phone, accountId, pinnedScriptId, slash, canSend, loading, error, sent,
+  onItemClick, onItemDoubleClick, onPick, onPaneChange, onManage,
 }: {
   state: PopoverState;
   dispatch: Dispatch<Action>;
@@ -216,6 +225,7 @@ export function ScriptsPopover({
   canSend: boolean;
   loading: boolean;
   error: Error | null;
+  sent: FanSentView;
   onItemClick: (t: PickedTemplate) => void;
   onItemDoubleClick: (t: PickedTemplate) => void;
   onPick: (t: PickedTemplate) => void;
@@ -229,6 +239,7 @@ export function ScriptsPopover({
   const paneChanged = useEffectEvent(onPaneChange);
   useEffect(() => paneChanged(), [rows]);
   const [searching, setSearching] = useState(false);
+  const [now] = useState(() => Date.now());
   const showSearch = slashMode || phone || state.tab === "tag" || searching || state.q !== "";
   const rootRef = useRef<HTMLDivElement>(null);
   const searchRef = useRef<HTMLInputElement>(null);
@@ -326,7 +337,7 @@ export function ScriptsPopover({
           )}
           <Pane rows={rows} cap={cap} hasMore={hasMore} more={more} sentinel={sentinel} loading={loading} error={error}>
             {(shown) => (
-              <Cards rows={shown} accountId={accountId} expanded={state.expanded}
+              <Cards rows={shown} accountId={accountId} expanded={state.expanded} sent={sent} now={now}
                 onItemClick={onItemClick} onItemDoubleClick={onItemDoubleClick} />
             )}
           </Pane>

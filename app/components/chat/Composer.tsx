@@ -300,7 +300,7 @@ export function Composer({
       return;
     }
     if (args.scheduledAt) showToast(scheduledToast(args.scheduledAt, Date.now(), EXECUTOR_MAX_MINUTES));
-    advanceScript?.(!!sent?.failure);
+    advanceScript?.(!!sent?.failure, sent?.settled);
     const sendGifs = async () => {
       for (const g of trailingGifs) await onSend({ text: "", giphyId: g.id });
     };
@@ -665,6 +665,7 @@ export function Composer({
               onPickSend={(t) => void onPickScript(t, true)}
               activeScriptId={scripts.activeScriptId}
               pinnedScriptId={scripts.pinnedScriptId}
+              fanId={fanId}
               messagesPro
               slashQuery={slashQuery}
               onSlashClose={() => setSlashClosedFor(text)}

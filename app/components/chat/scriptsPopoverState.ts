@@ -3,7 +3,8 @@ import {
 } from "@/components/growth/scriptsPageState";
 import type { ScriptSourceSlot } from "@/lib/chatSlots";
 import { filterByQuery as filterBy, lowerFieldsCache, needleOf, rankByQuery as rankBy, scriptName } from "@/lib/scriptSearch";
-import type { SavedReply, SavedReplySequenceMeta } from "@/lib/relay";
+import { fmtDateTime, fmtPrice } from "@/lib/format";
+import type { FanSentScript, SavedReply, SavedReplySequenceMeta } from "@/lib/relay";
 import type { PickedTemplate } from "./TemplatePicker";
 
 export type PopoverTab = EntryKind;
@@ -24,8 +25,8 @@ export const INITIAL: PopoverState = {
 };
 
 export type Action =
-  | { type: "open"; runningSequence: string | null }
-  | { type: "running"; name: string | null }
+  | { type: "open"; runningSequence: string | null; settled?: boolean }
+  | { type: "running"; name: string | null; settled?: boolean }
   | { type: "manage" }
   | { type: "slash"; active: boolean }
   | { type: "tab"; tab: PopoverTab }
@@ -39,13 +40,15 @@ export function scriptsPopoverReducer(s: PopoverState, a: Action): PopoverState 
   switch (a.type) {
     case "open":
       return {
-        ...s, surface: "pill", awaitingRunning: !a.runningSequence,
+        ...s, surface: "pill", awaitingRunning: !a.runningSequence || a.settled === false,
         ...(a.runningSequence && { tab: "sequence", sel: { ...s.sel, sequence: a.runningSequence } }),
       };
-    case "running":
-      return s.surface === "pill" && s.awaitingRunning && a.name
-        ? { ...s, awaitingRunning: false, tab: "sequence", sel: { ...s.sel, sequence: a.name } }
-        : s;
+    case "running": {
+      if (s.surface !== "pill" || !s.awaitingRunning || !a.name) return s;
+      const awaitingRunning = a.settled === false;
+      return s.tab === "sequence" && s.sel.sequence === a.name && s.awaitingRunning === awaitingRunning
+        ? s : { ...s, awaitingRunning, tab: "sequence", sel: { ...s.sel, sequence: a.name } };
+    }
     case "manage":
       return { ...s, surface: "manage", awaitingRunning: false, q: "", slashTab: INITIAL.slashTab };
     case "slash":
@@ -109,9 +112,50 @@ export function sourceVisible(
 }
 
 export function runningSequence(
-  items: readonly PopoverItem[], pinned: string | null, active: string | null,
+  items: readonly PopoverItem[], pinned: string | null, active: string | null, lastSent: string | null = null,
 ): string | null {
-  return [pinned, active].find((id) => id && items.some((i) => i.pick.scriptId === id)) ?? null;
+  return [pinned, active, lastSent].find((id) => id && items.some((i) => i.pick.scriptId === id)) ?? null;
+}
+
+export interface FanSentView {
+  byId: ReadonlyMap<number, FanSentScript>;
+  sequences: ReadonlySet<string>;
+  last: string | null;
+}
+
+export const NO_FAN_SENT: FanSentView = { byId: new Map(), sequences: new Set(), last: null };
+
+export function fanSentView(rows: readonly FanSentScript[] | undefined): FanSentView {
+  if (!rows?.length) return NO_FAN_SENT;
+  const seqs = rows.flatMap((r) => (r.script_id ? [r.script_id] : []));
+  return { byId: new Map(rows.map((r) => [r.id, r])), sequences: new Set(seqs), last: seqs[0] ?? null };
+}
+
+export interface SentBadge {
+  text: string;
+  tone: "ok" | "dim";
+  title: string;
+}
+
+function ago(ms: number): string {
+  const mins = Math.floor(Math.max(0, ms) / 60_000);
+  if (mins < 1) return "just now";
+  if (mins < 60) return `${mins}m ago`;
+  const hrs = Math.floor(mins / 60);
+  return hrs < 24 ? `${hrs}h ago` : `${Math.floor(hrs / 24)}d ago`;
+}
+
+export function sentBadge(row: FanSentScript, now: number): SentBadge {
+  const times = row.sends === 1 ? "once" : `${row.sends} times`;
+  const title = `Sent to this fan ${times}, last ${fmtDateTime(row.last_sent_at)}`;
+  return row.bought
+    ? { text: `Bought ${fmtPrice(row.bought_cents ?? row.price_cents)}`, tone: "ok", title }
+    : { text: `Sent ${ago(now - Date.parse(row.last_sent_at))}`, tone: "dim", title };
+}
+
+export function markSentSequences(entries: PopoverEntries, sent: ReadonlySet<string>): PopoverEntries {
+  if (sent.size === 0) return entries;
+  return { ...entries, sequence: entries.sequence.map((e) => (sent.has(e.id) ? { ...e, name: `✓ ${e.name}` } : e)) };
 }
 
 export function paneEntry(

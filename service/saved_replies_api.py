@@ -9,7 +9,7 @@ from pydantic import BaseModel, Field
 
 import relay_coalesce
 from auth import assert_account_owned
-from script_links import IN_CHUNK, delete_replies, script_stats
+from script_links import IN_CHUNK, delete_replies, fan_sent, script_stats
 from of_rich_text import MARKUP_MAX, PLAIN_MAX, drops_all_text, of_text, plain_length
 
 router = APIRouter()
@@ -335,6 +335,12 @@ async def admin_saved_reply_sequences(account_id: str = Query(...)) -> dict[str,
 async def admin_saved_reply_stats(account_id: str = Query(...)) -> dict[str, Any]:
     assert_account_owned(account_id)
     return {"stats": await script_stats(account_id)}
+
+
+@router.get("/admin/saved-replies/fan-sent")
+async def admin_saved_reply_fan_sent(account_id: str = Query(...), fan_id: int = Query(...)) -> dict[str, Any]:
+    assert_account_owned(account_id)
+    return {"list": await fan_sent(account_id, fan_id)}
 
 
 class _SavedReplyRelabelBody(BaseModel):

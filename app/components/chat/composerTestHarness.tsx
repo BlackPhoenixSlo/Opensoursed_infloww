@@ -27,12 +27,14 @@ export function routeRelayExact(path: string, reply: Route) {
   exactRoutes.set(path, reply);
 }
 
+const FAN_SENT = "/admin/saved-replies/fan-sent";
+
 export const relayGet = vi.fn((
   path: string, _ctx?: RelayContext, _signal?: AbortSignal, _opts?: { refresh?: boolean },
 ): Promise<any> => {
   const exact = exactRoutes.get(path);
   if (exact) return Promise.resolve(exact(path, _ctx));
-  const hit = routes.find((r) => path.includes(r.match));
+  const hit = routes.find((r) => path.includes(r.match) && (r.match.includes(FAN_SENT) || !path.includes(FAN_SENT)));
   if (hit) return Promise.resolve(hit.reply(path, _ctx));
   if (path.includes("/admin/settings/applied")) return Promise.resolve({ messaging: { ai_translation: true, translate_on_send: true } });
   if (path.includes("/admin/vault/fan-history")) return Promise.resolve({ by_media: {} });

@@ -8,11 +8,14 @@ import { MessageCircle } from "lucide-react";
 
 import { useRenderCap } from "@/hooks/useRenderCap";
 import { useMediaQuery } from "@/hooks/useMediaQuery";
-import { NO_SEQUENCE_METAS, useSavedReplies, useSavedReplySequences, useScriptStats } from "@/hooks/useSavedReplies";
+import {
+  NO_SEQUENCE_METAS, useFanSentScripts, useSavedReplies, useSavedReplySequences, useScriptStats,
+} from "@/hooks/useSavedReplies";
 import { useTemplates } from "@/hooks/useTemplates";
 import { SCRIPT_SOURCE } from "@/lib/chatSlots";
 import { isImeComposing } from "@/lib/ime";
 import { anchorPanel, type PopoverCoords } from "@/lib/anchorPanel";
+import type { FanId } from "@/lib/fanId";
 import { cn } from "@/lib/utils";
 import type { OFMessageTemplate, SavedReply, VaultMedia } from "@/lib/relay";
 import { useInflowwPalette } from "./InflowwPalette";
@@ -23,7 +26,8 @@ import { OfRichText } from "./OfRichText";
 import { entriesWithStats } from "@/components/growth/scriptStats";
 import { ManageScripts, ScriptsPopover } from "./ScriptsPopover";
 import {
-  INITIAL, paneView, rankByQuery, runningSequence, scriptsPopoverReducer, slashSheet, sourceVisible, type PopoverItem,
+  fanSentView, INITIAL, markSentSequences, paneView, rankByQuery, runningSequence, scriptsPopoverReducer, slashSheet,
+  sourceVisible, type PopoverItem,
 } from "./scriptsPopoverState";
 
 export interface PickedTemplate {
@@ -101,6 +105,7 @@ export interface TemplatePickerProps {
   onSlashClose?: () => void;
   activeScriptId?: string | null;
   pinnedScriptId?: string | null;
+  fanId?: FanId | null;
 }
 
 function templateHasNoImageMedia(t: PickedTemplate): boolean {
@@ -128,7 +133,7 @@ function layerAbove(panel: HTMLElement | null, host: HTMLElement | null, target:
 
 export function TemplatePicker({
   accountId, onPick, onPickSend, hideImageTemplates, messagesPro, slashQuery = null, onSlashClose,
-  activeScriptId = null, pinnedScriptId = null,
+  activeScriptId = null, pinnedScriptId = null, fanId = null,
 }: TemplatePickerProps) {
   const palette = useInflowwPalette();
   const [state, dispatch] = useReducer(scriptsPopoverReducer, INITIAL);
@@ -181,6 +186,8 @@ export function TemplatePicker({
   const metas = useSavedReplySequences(live && wide ? accountId : null).data ?? NO_SEQUENCE_METAS;
   const panel = wide && open;
   const statMap = useScriptStats(accountId, panel && !sheet);
+  const fanSentQ = useFanSentScripts(live && wide ? accountId : null, fanId);
+  const sent = useMemo(() => fanSentView(fanSentQ.rows), [fanSentQ.rows]);
   const refetchReplies = replyQ.refetch;
   // Re-read on every open: a cached list can be a restored snapshot predating a script just saved.
   useEffect(() => {
@@ -261,22 +268,25 @@ export function TemplatePicker({
   );
   const items = useMemo(() => rankByQuery(pool, q), [q, pool]);
   const { cap, hasMore, more, sentinel } = useRenderCap(items.length, `${open}|${q}`);
-  const running = useMemo(
-    () => runningSequence(sourceVisible(visibleByImageFilter, "", pinnedScriptId, SCRIPT_SOURCE), pinnedScriptId, activeScriptId),
-    [visibleByImageFilter, pinnedScriptId, activeScriptId],
-  );
+  const { running, local, settled } = useMemo(() => {
+    const listed = sourceVisible(visibleByImageFilter, "", pinnedScriptId, SCRIPT_SOURCE);
+    const cursor = runningSequence(listed, pinnedScriptId, activeScriptId);
+    return cursor
+      ? { running: cursor, local: true, settled: true }
+      : { running: runningSequence(listed, null, null, sent.last), local: false, settled: !fanSentQ.fetching };
+  }, [visibleByImageFilter, pinnedScriptId, activeScriptId, sent.last, fanSentQ.fetching]);
   useLayoutEffect(() => {
     dispatch({ type: "slash", active: slash });
-    dispatch({ type: "running", name: running });
-  }, [slash, running]);
+    dispatch({ type: "running", name: running, settled });
+  }, [slash, running, settled, pillOpen]);
   const { entries, entry, rows } = useMemo(
     () => paneView(panel ? pool : [], metas, state, slashQuery),
     [panel, pool, metas, state, slashQuery],
   );
   const shownEntries = useMemo(() => {
     const replies = panel && !sheet ? pool.flatMap((i) => (i.reply ? [i.reply] : [])) : [];
-    return entriesWithStats(entries, replies, statMap);
-  }, [panel, sheet, pool, entries, statMap]);
+    return markSentSequences(entriesWithStats(entries, replies, statMap), sent.sequences);
+  }, [panel, sheet, pool, entries, statMap, sent.sequences]);
 
   // Escape stops at document so it never reaches the window Escape of Find or Fan insights.
   const onSlashKey = useEffectEvent((e: KeyboardEvent) => {
@@ -321,7 +331,7 @@ export function TemplatePicker({
       <button
         ref={buttonRef}
         type="button"
-        onClick={() => (open ? close() : dispatch({ type: "open", runningSequence: running }))}
+        onClick={() => (open ? close() : dispatch({ type: "open", runningSequence: running, settled: local }))}
         disabled={!accountId}
         title="Insert saved template"
         className={messagesPro ? cn(PILL, "bg-[var(--inf-scripts-pill,var(--color-bg-elev-2))] text-[var(--inf-accent-text,var(--color-accent))]") : cn(
@@ -374,6 +384,7 @@ export function TemplatePicker({
               canSend={!!onPickSend}
               loading={loading}
               error={err}
+              sent={sent}
               onItemClick={onItemClick}
               onItemDoubleClick={onItemDoubleClick}
               onPick={pick}

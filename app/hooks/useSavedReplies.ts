@@ -11,9 +11,10 @@ import { mergeScriptsOverview } from "@/lib/cellReads";
 import { acrossCellsPartial, type CellPartial } from "@/lib/cellStats";
 import { mergeCopies, writeByCell, type CopyCell, type CopyCounts } from "@/lib/cellWrites";
 import type { ScriptStats } from "@/components/growth/scriptStats";
+import type { FanId } from "@/lib/fanId";
 import {
-  relay, RelayError, type FillApplyResult, type FillPlan, type FillUndoEntry, type FillUndoResult, type SavedReply,
-  type SavedReplySequenceMeta, type ScriptStatRow,
+  relay, RelayError, type FanSentScript, type FillApplyResult, type FillPlan, type FillUndoEntry, type FillUndoResult,
+  type SavedReply, type SavedReplySequenceMeta, type ScriptStatRow,
 } from "@/lib/relay";
 
 const KEY = "saved-replies";
@@ -71,6 +72,25 @@ export function useScriptStats(accountId: string | null, enabled = true): Script
     refetchOnWindowFocus: false,
   });
   return q.isError ? undefined : q.data;
+}
+
+export const fanSentKey = (accountId: string | null, fanId: FanId | null): QueryKey =>
+  [KEY, accountId, "fan-sent", fanId == null ? null : String(fanId)];
+
+export function useFanSentScripts(
+  accountId: string | null, fanId: FanId | null,
+): { rows: FanSentScript[] | undefined; fetching: boolean } {
+  const q = useQuery<FanSentScript[]>({
+    queryKey: fanSentKey(accountId, fanId),
+    enabled: !!accountId && fanId != null,
+    queryFn: async () =>
+      (await relay.get<{ list: FanSentScript[] }>(
+        `/admin/saved-replies/fan-sent?account_id=${encodeURIComponent(accountId!)}&fan_id=${encodeURIComponent(String(fanId))}`,
+      )).list ?? [],
+    staleTime: 15_000,
+    refetchOnWindowFocus: false,
+  });
+  return { rows: q.isError ? undefined : q.data, fetching: q.isFetching };
 }
 
 export function useDeleteSavedReplies(accountId: string | null) {

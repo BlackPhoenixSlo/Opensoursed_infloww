@@ -499,6 +499,19 @@ export interface ScriptStatRow {
   revenue_cents: number;
 }
 
+export interface FanSentScript {
+  id: number;
+  script_id: string | null;
+  script_step: number | null;
+  title: string | null;
+  last_sent_at: string;
+  sends: number;
+  price_cents: number;
+  bought: boolean | null;
+  bought_cents: number | null;
+  match: "link" | "text";
+}
+
 export type FillStatus =
   | "ok" | "already_filled" | "no_paid_steps" | "not_enough_content" | "no_fit" | "price_conflict"
   | "price_out_of_range" | "reserved";
