@@ -17,9 +17,9 @@ import { SEND_TRANSLATE_TIMEOUT_MS } from "./outboundSend";
 
 const DEBOUNCE_MS = 1200;
 
-function translationQuery(accountId: string | null, target: string | null, texts: string[], kind: "preview" | "send" = "preview") {
+function translationQuery(accountId: string | null, target: string | null, texts: string[]) {
   return {
-    queryKey: ["translate-out", accountId, target, texts, kind],
+    queryKey: ["translate-out", accountId, target, texts],
     queryFn: async ({ signal }: { signal: AbortSignal }) => {
       const out: string[] = [];
       for (let offset = 0; offset < texts.length; offset += 100) {
@@ -40,17 +40,19 @@ function translationQuery(accountId: string | null, target: string | null, texts
   };
 }
 
+function abortUnlessPreviewWaits(qc: QueryClient, queryKey: readonly unknown[]) {
+  if (qc.getQueryCache().find({ queryKey, exact: true })?.getObserversCount()) return;
+  void qc.cancelQueries({ queryKey, exact: true });
+}
+
 export async function translateForSend(qc: QueryClient, accountId: string | null, target: string, texts: string[]): Promise<string[]> {
-  const preview = translationQuery(accountId, target, texts);
-  const cached = qc.getQueryData<string[]>(preview.queryKey);
-  if (cached) return cached;
-  const query = translationQuery(accountId, target, texts, "send");
+  const query = translationQuery(accountId, target, texts);
   const fetched = qc.fetchQuery(query);
   let timer: ReturnType<typeof setTimeout> | undefined;
   const timeout = new Promise<never>((_, reject) => {
     timer = setTimeout(() => {
       reject(new Error("translation timed out"));
-      void qc.cancelQueries({ queryKey: query.queryKey, exact: true });
+      abortUnlessPreviewWaits(qc, query.queryKey);
     }, SEND_TRANSLATE_TIMEOUT_MS);
   });
   return Promise.race([fetched, timeout])
