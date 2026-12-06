@@ -44,7 +44,7 @@ class FakeOF:
         self.reads += 1
         page = list(self.store.values())[offset:offset + limit]
                 # OF pages this endpoint and hasMore is always true: callers stop on a short page.
-        return {"hasMore": True, "items": page}
+        return {"hasMore": True, "items": [_harness.of_promo_view(p) for p in page]}
 
     def create_promo(self, *, discount, subscribe_counts, subscribe_days=30, message="", type="all",
                      finish_days=None):
@@ -56,7 +56,7 @@ class FakeOF:
         self.store[self._id] = item
         self.created.append(int(discount))
                 # OF returns a LIST containing the created promo.
-        return [item]
+        return [_harness.of_promo_view(item)]
 
     def finish_promo(self, pid):
         self.finished.append(int(pid))

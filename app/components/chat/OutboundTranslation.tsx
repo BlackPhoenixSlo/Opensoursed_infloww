@@ -15,7 +15,7 @@ import { cn } from "@/lib/utils";
 import { SendRepliesSwitch } from "./HeaderTranslate";
 import { SEND_TRANSLATE_TIMEOUT_MS } from "./outboundSend";
 
-const DEBOUNCE_MS = 400;
+const DEBOUNCE_MS = 1200;
 
 function translationQuery(accountId: string | null, target: string | null, texts: string[], kind: "preview" | "send" = "preview") {
   return {

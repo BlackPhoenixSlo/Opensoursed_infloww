@@ -11,6 +11,7 @@ import { resetSendGapForTests } from "@/lib/sendGuards";
 import { makeTestQueryClient, renderWithProviders } from "@/test-utils";
 import type { ComposerApi, ComposerProps, SendArgs } from "./Composer";
 import { clearRefusedOffers } from "./refusedOffers";
+import { resetChatOpenDedupe } from "./chatOpenDedupe";
 
 
 type Route = (path: string, ctx?: RelayContext) => unknown;
@@ -143,6 +144,7 @@ export function resetComposerHarness() {
   sessionStorage.clear();
   resetSendGapForTests();
   clearRefusedOffers();
+  resetChatOpenDedupe();
 }
 
 export const HARNESS_FAN = 500;

@@ -500,6 +500,12 @@ export interface OfSearch {
   retry: () => void;
 }
 
+export const OF_SEARCH_MIN_CHARS = 3;
+
+export function ofSearchEnabled(accountId: string | null, query: string, enabled: boolean): boolean {
+  return enabled && !!accountId && query.trim().length >= OF_SEARCH_MIN_CHARS;
+}
+
 export function useOfSearch(accountId: string | null, query: string, enabled: boolean): OfSearch {
   const qc = useQueryClient();
   const q = useQuery({
@@ -511,7 +517,7 @@ export function useOfSearch(accountId: string | null, query: string, enabled: bo
                      () => qc.invalidateQueries({ queryKey: mirrorItemsKey(accountId) })).catch(() => {});
       return r;
     },
-    enabled: enabled && !!accountId && !!query,
+    enabled: ofSearchEnabled(accountId, query, enabled),
     staleTime: (query) => (query.state.data?.source === "of_partial" ? 0 : 10 * 60 * 1000),
     gcTime: 10 * 60 * 1000,
     retry: false,

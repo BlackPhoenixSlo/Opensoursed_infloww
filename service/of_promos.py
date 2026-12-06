@@ -46,9 +46,11 @@ to_cents = cents_or_zero
 def normalise_of_promo(item: dict) -> dict:
     finished = bool(of_field(item, "isFinished", default=False))
     can_claim = item.get("canClaim")
-    cap = safe_int(of_field(item, "subscribeCounts", "subscribe_counts", default=0))
+    left = safe_int(of_field(item, "subscribeCounts", "subscribe_counts", default=0))
     raw_claims = of_field(item, "claimsCount", "countSubscribers", "subscribersCount")
     claims = safe_int(raw_claims, default=0)
+    # OF's subscribeCounts is claims LEFT, not the cap (claimsCount + subscribeCounts = created cap); a full promo reads 0 left, canClaim false, not finished.
+    cap = claims + left if left > 0 else (claims if can_claim is False and not finished else 0)
     # A missing or junk count reads as 0 but is never trusted.
     claims_present = raw_claims is not None and safe_int(raw_claims, default=-1) >= 0
     capped = cap > 0 and claims >= cap

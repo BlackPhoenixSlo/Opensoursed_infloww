@@ -65,7 +65,7 @@ class FakeOF:
                 if p["id"] in self._lag:
                     p["claimsCount"] = self._lag.pop(p["id"])
         items.sort(key=lambda p: -p["id"])
-        return {"hasMore": True, "items": items[offset:offset + limit]}
+        return {"hasMore": True, "items": [_harness.of_promo_view(p) for p in items[offset:offset + limit]]}
 
     def _end_live(self):
         for p in self.store.values():
@@ -92,7 +92,7 @@ class FakeOF:
         if self.claims_lag and old:
             self._lag[self._id] = int(old[0]["claimsCount"] or 0)
         self.created.append({"discount": discount, "counts": subscribe_counts})
-        return [dict(item)]
+        return [_harness.of_promo_view(item)]
 
 
 def _use_fake() -> FakeOF:

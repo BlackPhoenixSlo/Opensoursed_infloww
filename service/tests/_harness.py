@@ -150,6 +150,17 @@ async def slot_parked(run, chat, *, keep_s: float = 0.0, wait_s: float = 5.0):
     return res
 
 
+def of_promo_view(p: dict) -> dict:
+    v, cap, n = dict(p), int(p.get("subscribeCounts") or 0), int(p.get("claimsCount") or 0)
+    if cap > 0:
+        v["subscribeCounts"] = max(cap - n, 0)
+    if p.get("isFinished") or cap > 0 and n >= cap:
+        v["canClaim"] = False
+    else:
+        v.setdefault("canClaim", True)
+    return v
+
+
 def xfail(reason: str, strict: bool = True):
     def deco(fn):
         fn._xfail_reason = reason

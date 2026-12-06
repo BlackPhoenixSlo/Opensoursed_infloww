@@ -66,7 +66,7 @@ class FakeOF:
                  if pid not in self._shown_after
                  or (self._shown_after[pid] is not None and self.reads > self._shown_after[pid])]
         # OF's hasMore is always true: callers must stop on a short page
-        return {"hasMore": True, "items": shown[offset:offset + limit]}
+        return {"hasMore": True, "items": [_harness.of_promo_view(p) for p in shown[offset:offset + limit]]}
 
     finished_at = None
 
@@ -88,7 +88,7 @@ class FakeOF:
                              "days": subscribe_days, "message": message, **kw})
         if self.raise_after_post is not None:
             raise self.raise_after_post
-        return [item] if self.create_shape is None else self.create_shape
+        return [_harness.of_promo_view(item)] if self.create_shape is None else self.create_shape
 
 
 def _use_fake() -> FakeOF:
@@ -340,7 +340,6 @@ async def case_cap_reached_is_rearmed():
     aid = "pr_capfull"
     await _seed_campaign(aid, of_id=1201, subscribe_counts=10)
     f = _use_fake(); f.seed(1201, finished=False, counts=10, claims=0)
-    f.store[1201]["canClaim"] = True
     res = await run_once(aid, "promo_reactivate", payload=GO)
     assert res["skipped"] == "promo_already_live", res
     f.store[1201]["claimsCount"] = 10
@@ -353,14 +352,13 @@ async def case_cap_reached_is_rearmed():
     assert res["skipped"] == "promo_already_live" and f.created == [], res
 
 
-async def case_mn01_inferred_cap_without_history_waits():
+async def case_mn01_full_read_rearms_without_history():
     aid = "pr_mn01_full"
     cid = await _seed_campaign(aid, of_id=1211, subscribe_counts=10)
     f = _use_fake(); f.seed(1211, finished=False, counts=10, claims=10)
-    for _ in range(2):
-        res = await run_once(aid, "promo_reactivate", payload=GO)
-        assert res["skipped"] == "inferred_cap_untrusted" and f.created == [], res
-        assert res["live_of_promo_id"] == 1211, res
+    res = await run_once(aid, "promo_reactivate", payload=GO)
+    assert res["reactivated"] == 1 and len(f.created) == 1, res
+    assert (await _campaign(cid)).of_promo_id not in (None, 1211)
     aid = "pr_mn01_down"
     await _seed_campaign(aid, of_id=1213, subscribe_counts=10)
     g = _use_fake(); g.seed(1213, finished=False, counts=10, claims=0)
@@ -371,12 +369,7 @@ async def case_mn01_inferred_cap_without_history_waits():
     await run_once(aid, "promo_reactivate", payload=GO)
     g.store[1213]["claimsCount"] = 10
     res = await run_once(aid, "promo_reactivate", payload=GO)
-    assert res["skipped"] == "inferred_cap_untrusted" and g.created == [], res
-    ax._make_client = lambda account_id: f  # type: ignore[attr-defined]
-    f.store[1211]["isFinished"] = True
-    res = await run_once("pr_mn01_full", "promo_reactivate", payload=GO)
-    assert res["reactivated"] == 1 and len(f.created) == 1, res
-    assert (await _campaign(cid)).of_promo_id not in (None, 1211)
+    assert res["reactivated"] == 1 and len(g.created) == 1, res
 
 
 async def case_mn01_missing_count_untrusted():
@@ -387,7 +380,22 @@ async def case_mn01_missing_count_untrusted():
     assert res["skipped"] == "promo_already_live", res
     f.store[1212]["claimsCount"] = 10
     res = await run_once(aid, "promo_reactivate", payload=GO)
-    assert res["skipped"] == "inferred_cap_untrusted" and f.created == [], res
+    assert res["reactivated"] == 1 and len(f.created) == 1, res
+
+
+async def case_half_claimed_kept_promo_stays_live():
+    aid = "pr_half_claimed"
+    cid = await _seed_campaign(aid, of_id=1221, subscribe_counts=10)
+    f = _use_fake(); f.seed(1221, finished=False, counts=10, claims=0)
+    res = await run_once(aid, "promo_reactivate", payload=GO)
+    assert res["skipped"] == "promo_already_live", res
+    f.store[1221]["claimsCount"] = 5
+    shown = _harness.of_promo_view(f.store[1221])
+    assert (shown["claimsCount"], shown["subscribeCounts"], shown["canClaim"], shown["isFinished"]) == \
+        (5, 5, True, False), shown
+    res = await run_once(aid, "promo_reactivate", payload=GO)
+    assert res["skipped"] == "promo_already_live" and f.created == [], res
+    assert (await _campaign(cid)).of_promo_id == 1221
 
 
 async def case_near_cap_queues_one_recheck():
@@ -838,7 +846,7 @@ async def case_owned_earlier_promo_full_never_blocks():
     f.seed(3701, finished=False, counts=10, claims=10)
     f.seed(3702, finished=True)
     res = await run_once(aid, "promo_reactivate", payload=GO)
-    assert res["skipped"] == "inferred_cap_untrusted" and f.created == [], res
+    assert res["reactivated"] == 1, res
 
 
 class _Resp:
@@ -1210,8 +1218,9 @@ _harness.run(
     case_spent_promo_with_stale_isfinished_is_rearmed,
     case_finds_promo_beyond_page_one,
     case_cap_reached_is_rearmed,
-    case_mn01_inferred_cap_without_history_waits,
+    case_mn01_full_read_rearms_without_history,
     case_mn01_missing_count_untrusted,
+    case_half_claimed_kept_promo_stays_live,
     case_near_cap_queues_one_recheck,
     case_expiring_soon_queues_an_expiry_recheck,
     case_expiry_past_but_of_live_retries_bounded,

@@ -15,7 +15,8 @@ vi.mock("@/lib/rqPersister", async (orig) => {
 
 import { loadFolderSort, saveFolderSort } from "@/components/vault/vaultFolderSort";
 import {
-  OF_SEARCH_MS, describeAllBody, hideDuplicates, invalidateVaultGrid, mirrorItemsKey, sortOfFolders, useOfSearch,
+  OF_SEARCH_MS, describeAllBody, hideDuplicates, invalidateVaultGrid, mirrorItemsKey, ofSearchEnabled, sortOfFolders,
+  useOfSearch,
 } from "@/hooks/useVaultCache";
 
 
@@ -182,12 +183,30 @@ describe("useOfSearch", () => {
     expect(h.post).toHaveBeenCalledTimes(calls);
   });
 
-  it.each([["no query", "", true], ["the grid not on the mirror", "leggings", false]] as const)(
+  it.each([
+    ["no query", "", true], ["two letters", "le", true], ["two letters padded", "  le  ", true],
+    ["the grid not on the mirror", "leggings", false],
+  ] as const)(
     "%s: no OF call, not searching", (_, query, enabled) => {
       const { result } = setup(query, enabled);
       expect(result.current).toMatchObject({ searching: false, failed: false });
       expect(h.post).not.toHaveBeenCalled();
     });
+});
+
+describe("ofSearchEnabled", () => {
+  it.each([
+    ["empty", AID, "", true, false],
+    ["one letter", AID, "l", true, false],
+    ["two letters", AID, "le", true, false],
+    ["two letters padded to three", AID, " le", true, false],
+    ["three letters", AID, "leg", true, true],
+    ["three letters padded", AID, " leg ", true, true],
+    ["no account", null, "leggings", true, false],
+    ["caller off", AID, "leggings", false, false],
+  ] as const)("%s", (_, accountId, query, enabled, want) => {
+    expect(ofSearchEnabled(accountId, query, enabled)).toBe(want);
+  });
 });
 
 describe("describeAllBody", () => {

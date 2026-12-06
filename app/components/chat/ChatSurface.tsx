@@ -51,6 +51,7 @@ import { quoteFromMessage, type QuotedReply } from "./ReplyStrip";
 import { useUnsendChoice } from "./UnsendChoice";
 import { chatDrawerReducer, initialChatDrawer } from "./chatDrawer";
 import { newBackfillKeys } from "./jumpAnchor";
+import { backfillSeen, backfilledByChat, chatKey, fanSyncAt, recordSync, shouldSync } from "./chatOpenDedupe";
 import { attributionAsks, noteAsks, type Asked } from "./attributionRefresh";
 import { useJumpToMessage } from "./useJumpToMessage";
 import { useMarkChatRead } from "./useMarkChatRead";
@@ -270,6 +271,10 @@ export function ChatSurface({
   useEffect(() => {
     if (!accountId || fanId == null) return;
     const t = setTimeout(() => {
+      const key = chatKey(accountId, fanId);
+      const now = Date.now();
+      if (!shouldSync(fanSyncAt, key, now)) return;
+      recordSync(fanSyncAt, key, now);
       relay
         .post<{ history?: Partial<FanVaultHistoryResp> | null } | undefined>(
           "/admin/vault/fan-history/sync",
@@ -277,12 +282,13 @@ export function ChatSurface({
           { accountId, priority: "background" },
         )
         .then((resp) => setVaultHistory(qc, accountId, fanId, resp?.history))
-        .catch(() => {});
+        .catch(() => {
+          if (fanSyncAt.get(key) === now) fanSyncAt.delete(key);
+        });
     }, 500);
     return () => clearTimeout(t);
   }, [accountId, fanId, qc]);
 
-  const backfilledKeysRef = useRef<Set<string>>(new Set());
   useEffect(() => {
     if (!accountId || fanId == null) return;
     const messages = handle.data ?? [];
@@ -318,10 +324,11 @@ export function ChatSurface({
     const keyOf = (c: (typeof candidates)[number]) => `${c.message_id}:${c.was_purchased ? 1 : 0}`;
     const firstByKey = new Map<string, (typeof candidates)[number]>();
     for (const c of candidates) if (!firstByKey.has(keyOf(c))) firstByKey.set(keyOf(c), c);
-    const keys = newBackfillKeys(backfilledKeysRef.current, candidates.map(keyOf));
+    const seen = backfillSeen(backfilledByChat, chatKey(accountId, fanId));
+    const keys = newBackfillKeys(seen, candidates.map(keyOf));
     const items = keys.map((k) => firstByKey.get(k)!);
     if (items.length === 0) return;
-    for (const k of keys) backfilledKeysRef.current.add(k);
+    for (const k of keys) seen.add(k);
 
     relay
       .post<{ inserted?: number; updated?: number; history?: Partial<FanVaultHistoryResp> | null } | undefined>(
@@ -337,7 +344,7 @@ export function ChatSurface({
         }
       })
       .catch((err) => {
-        for (const k of keys) backfilledKeysRef.current.delete(k);
+        for (const k of keys) seen.delete(k);
         console.warn("[vault backfill] failed", err);
       });
   }, [accountId, fanId, handle.data, meQ.data?.id, qc]);

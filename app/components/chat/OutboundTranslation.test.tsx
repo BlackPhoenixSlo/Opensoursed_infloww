@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { act, cleanup, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 
 vi.mock("@/lib/relay", async (orig) =>
@@ -62,7 +62,7 @@ describe("OutboundTranslation", () => {
     relayPost.mockImplementationOnce(() => new Promise((resolve) => { finishPreview = resolve; }));
     await renderComposer({ fanId: FAN }, client);
     await user.type(textbox(), "hello");
-    await waitFor(() => expect(translateCalls()).toHaveLength(1));
+    await waitFor(() => expect(translateCalls()).toHaveLength(1), SETTLE);
 
     vi.useFakeTimers();
     try {
@@ -78,6 +78,36 @@ describe("OutboundTranslation", () => {
       expect(strip()).toHaveTextContent("hola");
       await expect(translateForSend(client, "acct-1", "es", ["hello"])).resolves.toEqual(["hola"]);
       expect(translateCalls()).toHaveLength(2);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("typing in bursts asks once per pause; Enter inside the pause still sends the translation", async () => {
+    localStorage.setItem(fanLanguageKey("acct-1", FAN), "es");
+    vi.useFakeTimers();
+    try {
+      const { onSend } = await renderComposer({ fanId: FAN }, translationReadyClient());
+      const type = (value: string) => fireEvent.change(textbox(), { target: { value } });
+      const partials = ["cos i want to be t", "cos i want to be the", "cos i want to be the reasin",
+        "cos i want to be the reasi", "cos i want to be the reason", "cos i want to be the reason you"];
+      for (const partial of partials) {
+        type(partial);
+        await act(async () => vi.advanceTimersByTimeAsync(1_100));
+      }
+      expect(translateCalls()).toEqual([]);
+      await act(async () => vi.advanceTimersByTimeAsync(100));
+      expect(translateCalls().map(([, body]) => body)).toEqual([{ texts: [partials.at(-1)], target: "es", hint: "en" }]);
+
+      type("see you soon");
+      fireEvent.keyDown(textbox(), { key: "Enter" });
+      await act(async () => vi.advanceTimersByTimeAsync(0));
+      expect(onSend).toHaveBeenCalledOnce();
+      expect(onSend.mock.calls[0][0]).toEqual({ text: "[es] see you soon" });
+      expect(translateCalls().map(([, body]) => body)).toEqual([
+        { texts: [partials.at(-1)], target: "es", hint: "en" },
+        { texts: ["see you soon"], target: "es", hint: "en" },
+      ]);
     } finally {
       vi.useRealTimers();
     }
