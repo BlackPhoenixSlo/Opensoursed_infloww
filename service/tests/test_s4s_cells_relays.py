@@ -10,7 +10,7 @@ import time  # noqa: E402
 from datetime import datetime, timedelta  # noqa: E402
 from pathlib import Path  # noqa: E402
 
-from s4s_cells import TICK_S  # noqa: E402
+from s4s_cells import IDLE_TICK_S, TICK_S, next_sleep  # noqa: E402
 from test_cell_notices_relays import KEYS, NOVA_A, NOVA_B, Fleet, _ask, _cookie, _log, _q, _save, _wait  # noqa: E402
 
 NOVA_C = "900539700124344322"
@@ -390,6 +390,15 @@ def case_env_unset_has_no_s4s_channel() -> None:
         assert _ask(f.port["s01"], "POST", "/fleet/s4s/claim", body={})[0] == 404
         assert "S4S sync" not in _log(f, "s01")
         print("env unset: no /fleet/s4s routes, no S4S sync loop")
+
+
+
+def case_sync_backs_off_when_idle() -> None:
+    for got, want in (({"added": 1}, TICK_S), ({"canceled": 2}, TICK_S), ({"error": 1, "kept": 3}, TICK_S),
+                      ({}, IDLE_TICK_S), ({"kept": 4}, IDLE_TICK_S), ({"skipped": 1}, IDLE_TICK_S),
+                      ({"added": 0}, IDLE_TICK_S)):
+        assert next_sleep(got) == want, (got, want)
+    assert (TICK_S, IDLE_TICK_S) == (3.0, 30.0)
 
 
 if __name__ == "__main__":

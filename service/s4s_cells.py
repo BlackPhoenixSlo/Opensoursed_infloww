@@ -23,6 +23,7 @@ router = APIRouter()
 SYNC = "/fleet/s4s/sync"
 CLAIM = "/fleet/s4s/claim"
 TICK_S = 3.0
+IDLE_TICK_S = 30.0
 CALL_TIMEOUT_S = 10.0
 CLAIM_TIMEOUT_S = 5.0
 RETRY_S = 60
@@ -203,13 +204,18 @@ async def sync_once(client) -> dict[str, int]:
     return out
 
 
+def next_sleep(result: dict[str, int]) -> float:
+    return TICK_S if any(result.get(k) for k in ("added", "canceled", "error")) else IDLE_TICK_S
+
+
 async def sync_forever() -> None:
     import httpx
     down_since: float | None = None
     async with httpx.AsyncClient(timeout=CALL_TIMEOUT_S, headers=_headers()) as client:
         while True:
+            pause = TICK_S
             try:
-                await sync_once(client)
+                pause = next_sleep(await sync_once(client))
                 if down_since is not None:
                     log.warning("Cells: S4S sync reaches Control again after %.0f s", time.monotonic() - down_since)
                     down_since = None
@@ -220,7 +226,7 @@ async def sync_forever() -> None:
                     down_since = time.monotonic()
                     log.error("Cells: S4S sync with Control failed (%s: %s); retrying every %.0f s",
                               type(e).__name__, e, TICK_S)
-            await asyncio.sleep(TICK_S)
+            await asyncio.sleep(pause)
 
 
 class ControlDown(Exception):
