@@ -2,6 +2,8 @@ from __future__ import annotations
 
 import re
 
+import of_learned_words
+
 from . import _voice
 from ._textutil import EMOJI_CLASS, strip_inverted_punct
 
@@ -38,14 +40,13 @@ _RESTRICTED_WORDS = {
 }
 # OF flags a fixed word set; doubling the first vowel keeps the text readable but slips the filter.
 _VOWELS = "aeiouAEIOU"
-_RESTRICTED_RE = re.compile(
-    r"\b(" + "|".join(re.escape(w) for w in sorted(_RESTRICTED_WORDS, key=len, reverse=True)) + r")\b",
-    re.IGNORECASE,
-)
 
 
 def _double_first_vowel(m: "re.Match") -> str:
-    word = m.group(0)
+    return _double_vowel(m.group(0))
+
+
+def _double_vowel(word: str) -> str:
     for i, ch in enumerate(word):
         if ch in _VOWELS:
             dup = ch.lower() if i == 0 and ch.isupper() else ch
@@ -53,11 +54,45 @@ def _double_first_vowel(m: "re.Match") -> str:
     return word[0] + word[0].lower() + word[1:] if word else word
 
 
+def _word_re(words) -> "re.Pattern | None":
+    if not words:
+        return None
+    return re.compile(
+        r"\b(" + "|".join(re.escape(w) for w in sorted(words, key=len, reverse=True)) + r")\b", re.IGNORECASE)
+
+
+_RESTRICTED_RE = _word_re(_RESTRICTED_WORDS)
+_learned_re: tuple[object, "re.Pattern | None"] = (None, None)
+
+
+def _learned() -> "re.Pattern | None":
+    global _learned_re
+    version, words = of_learned_words.snapshot()
+    if _learned_re[0] != (version, bool(words)):
+        _learned_re = ((version, bool(words)), _word_re(words))
+    return _learned_re[1]
+
+
+def apply_learned_restriction(text: str) -> str:
+    rx = _learned() if text else None
+    return rx.sub(_double_first_vowel, text) if rx else text
+
+
+_STATIC_REWRITES = frozenset(_double_vowel(w) for w in _RESTRICTED_WORDS)
+
+
+# A learned word that is our own rewrite means doubling did not slip OF's filter; learning it would loop.
+def is_restriction_rewrite(word: str) -> bool:
+    w = word.casefold()
+    return w in _STATIC_REWRITES or any(
+        _double_vowel(k) == w for k in of_learned_words.snapshot()[1])
+
+
 def apply_word_restriction(text: str, *, restrict: bool = True) -> str:
     if not text:
         return text
     text = strip_inverted_punct(text)
-    return _RESTRICTED_RE.sub(_double_first_vowel, text) if restrict else text
+    return apply_learned_restriction(_RESTRICTED_RE.sub(_double_first_vowel, text)) if restrict else text
 
 
 

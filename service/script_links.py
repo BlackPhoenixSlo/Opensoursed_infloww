@@ -1,17 +1,21 @@
 from __future__ import annotations
 
-import html
+from collections import OrderedDict
 from collections.abc import Iterable
-from typing import Any
+from datetime import datetime
+from hashlib import blake2b
+from json import dumps
+from typing import Any, NamedTuple
 
-from sqlalchemy import Integer, and_, case, cast, delete, func, select, update
+from sqlalchemy import and_, delete, func, select, update
 
 import platforms
 from attribution_backfill import TRACKED_STATUSES
 from db.engine import get_session
 from db.models import Message, SavedReply, Transaction as T
+from db.of_writer import snapshot_session
 from isotime import iso_z
-from of_rich_text import has_html, of_plain
+from of_rich_text import of_plain
 
 IN_CHUNK = 500
 MATCH_WINDOW_S = 300
@@ -40,34 +44,6 @@ async def unlink_script_links(s: Any, account_id: str, ids: Iterable[int]) -> No
         await s.execute(update(Message).where(Message.account_id == account_id,
                                               Message.saved_reply_id.in_(ids[at:at + IN_CHUNK]))
                         .values(saved_reply_id=None))
-
-
-Variant = tuple[int, int | None, str | None, str]
-
-
-def step_moves(old: list[Variant], new: list[Variant]) -> dict[int, int]:
-    moves: dict[int, int] = {}
-    for step in {o[1] for o in old}:
-        olds = [o for o in old if o[1] == step]
-        news = [n for n in new if n[1] == step]
-        for field in (3, 2):
-            for o in list(olds):
-                hits = [n for n in news if o[field] is not None and n[field] == o[field]]
-                if len(hits) == 1 and sum(x[field] == o[field] for x in olds) == 1:
-                    moves[o[0]] = hits[0][0]
-                    olds.remove(o)
-                    news.remove(hits[0])
-        if len(olds) == 1 and len(news) == 1:
-            moves[olds[0][0]] = news[0][0]
-    return moves
-
-
-async def remap_script_links(s: Any, account_id: str, moves: dict[int, int]) -> None:
-    olds = sorted(moves)
-    for at in range(0, len(olds), IN_CHUNK):
-        chunk = olds[at:at + IN_CHUNK]
-        await s.execute(update(Message).where(Message.account_id == account_id, Message.saved_reply_id.in_(chunk))
-                        .values(saved_reply_id=case({o: moves[o] for o in chunk}, value=Message.saved_reply_id)))
 
 
 async def delete_replies(s: Any, account_id: str, *where, ids: list[int] | None = None) -> int:
@@ -170,108 +146,119 @@ async def script_stats(account_id: str) -> list[dict[str, int]]:
     return out
 
 
-TEXT_SCAN = 2000
-_REV_MOD = 1_000_000_007
 TEXT_KEY_MIN = 15
-_text_indexes: dict[str, tuple[tuple, dict[str, list[int]]]] = {}
+SEND_COLUMNS = (
+    Message.created_at, Message.message_id, Message.price_cents, Message.is_paid, Message.purchased_at,
+    T.id, T.kind, T.amount_cents, T.status,
+)
+STEP_COLUMNS = (SavedReply.id, SavedReply.script_id, SavedReply.script_step, SavedReply.title)
+
+
+class _Send(NamedTuple):
+    at: datetime
+    message_id: int
+    price: int
+    is_paid: bool
+    purchased_at: datetime | None
+    tx_id: int | None
+    kind: str | None
+    amount: int | None
+    status: str | None
+
+
+class _Step(NamedTuple):
+    id: int
+    script_id: str | None
+    number: int | None
+    title: str | None
+
+
+class _Match(NamedTuple):
+    send: _Send
+    step: _Step
+    how: str
 
 
 def text_key(text: str | None) -> str:
-    plain = of_plain(text) if has_html(text) else html.unescape(text or "")
-    return " ".join(plain.split()).lower()
+    return " ".join(of_plain(text).split()).lower()
 
 
-async def _text_index(s: Any, account_id: str) -> dict[str, list[int]]:
-    scope = SavedReply.account_id == account_id
-    secs = cast(func.strftime("%s", SavedReply.updated_at), Integer)
-    size = func.length(SavedReply.text)
-    stamp = tuple((await s.execute(select(
-        func.count(), func.max(SavedReply.id), func.sum(size), func.sum(SavedReply.id * secs % _REV_MOD),
-        func.sum(SavedReply.id * size % _REV_MOD)).where(scope))).one())
-    held = _text_indexes.get(account_id)
-    if held is not None and held[0] == stamp:
-        return held[1]
-    index: dict[str, list[int]] = {}
-    for rid, text in (await s.execute(select(SavedReply.id, SavedReply.text).where(scope)
-                                      .order_by(SavedReply.id))).all():
-        key = text_key(text)
-        if len(key) >= TEXT_KEY_MIN:
-            index.setdefault(key, []).append(rid)
-    _text_indexes[account_id] = (stamp, index)
+_TEXT_INDEX_CACHE: OrderedDict[bytes, dict[tuple[str, int], _Step | None]] = OrderedDict()
+
+
+async def _text_index(s: Any, account_id: str) -> dict[tuple[str, int], _Step | None]:
+    result = await s.execute(select(SavedReply.text, SavedReply.price_cents, *STEP_COLUMNS)
+                             .where(SavedReply.account_id == account_id).order_by(SavedReply.id))
+    rows = tuple(tuple(row) for row in result)
+    key = blake2b(dumps(rows).encode(), digest_size=32).digest()
+    index = _TEXT_INDEX_CACHE.get(key)
+    if index is None:
+        index = _build_text_index(rows)
+        _TEXT_INDEX_CACHE[key] = index
+        if len(_TEXT_INDEX_CACHE) > 8:
+            _TEXT_INDEX_CACHE.popitem(last=False)
+    else:
+        _TEXT_INDEX_CACHE.move_to_end(key)
     return index
 
 
-async def _text_sends(s: Any, account_id: str, fan_id: int, seq_last: dict[str, Any]) -> list[tuple]:
-    from automations import _reserved_scripts as reserved
-    loose = (await s.execute(select(
-        Message.body, Message.created_at, Message.message_id, Message.price_cents, Message.is_paid,
-        Message.purchased_at, T.id, T.kind, T.amount_cents, T.status,
-    ).select_from(_linked()).where(
-        Message.account_id == account_id, Message.fan_id == fan_id, Message.saved_reply_id.is_(None),
-        Message.direction == "out", Message.is_unsent.is_(False),
-    ).order_by(Message.created_at.desc(), Message.message_id.desc()).limit(TEXT_SCAN))).all()
+def _build_text_index(rows: tuple) -> dict[tuple[str, int], _Step | None]:
+    index: dict[tuple[str, int], _Step | None] = {}
+    for text, price, *step in rows:
+        normalized = text_key(text)
+        if len(normalized) >= TEXT_KEY_MIN:
+            key = (normalized, price)
+            index[key] = None if key in index else _Step(*step)
+    return index
+
+
+async def _text_sends(s: Any, account_id: str, *scope: Any) -> list[_Match]:
+    from automations._reserved_scripts import is_reserved_name
+    loose = (await s.execute(select(Message.body, *SEND_COLUMNS).select_from(_linked()).where(
+        *scope, Message.saved_reply_id.is_(None), Message.body != "",
+    ))).all()
     if not loose:
         return []
     index = await _text_index(s, account_id)
-    keyed = [(index[k], r) for r in loose if len(k := text_key(r.body)) >= TEXT_KEY_MIN and k in index]
-    wanted = sorted({rid for ids, _ in keyed for rid in ids})
-    meta: dict[int, tuple] = {}
-    for at in range(0, len(wanted), IN_CHUNK):
-        meta.update((r[0], tuple(r[1:])) for r in (await s.execute(select(
-            SavedReply.id, SavedReply.script_id, SavedReply.script_step, SavedReply.title,
-        ).where(SavedReply.account_id == account_id, SavedReply.id.in_(wanted[at:at + IN_CHUNK]),
-                SavedReply.script_id.is_not(None), ~reserved.is_reserved(SavedReply.script_id)))).all())
-    found = [([i for i in ids if i in meta], r) for ids, r in keyed]
-    found = [(ids, r) for ids, r in found if ids]
-    for ids, r in found:
-        if len({meta[i][0] for i in ids}) == 1:
-            seq_last[meta[ids[0]][0]] = max(seq_last.get(meta[ids[0]][0], r.created_at), r.created_at)
-
-    def pick(ids: list[int]) -> int:
-        return min(ids, key=lambda i: (meta[i][0] not in seq_last,
-                                       -(seq_last[meta[i][0]].timestamp() if meta[i][0] in seq_last else 0), i))
-    out = []
-    for ids, r in found:
-        rid = pick(ids)
-        out.append((rid, r.created_at, r.message_id, r.price_cents, r.is_paid, r.purchased_at, r[6], r.kind,
-                    r.amount_cents, r.status, *meta[rid], "text"))
-    return out
+    matches = []
+    for body, *columns in loose:
+        send = _Send(*columns)
+        step = index.get((text_key(body), send.price))
+        if step is not None and step.script_id is not None and not is_reserved_name(step.script_id):
+            matches.append(_Match(send, step, "text"))
+    return matches
 
 
 async def fan_sent(account_id: str, fan_id: int) -> list[dict[str, Any]]:
     linked = _linked().join(SavedReply.__table__, and_(
         SavedReply.id == Message.saved_reply_id, SavedReply.account_id == Message.account_id))
-    async with get_session() as s:
-        stamped = [(*r, "link") for r in (await s.execute(select(
-            Message.saved_reply_id, Message.created_at, Message.message_id, Message.price_cents, Message.is_paid,
-            Message.purchased_at, T.id, T.kind, T.amount_cents, T.status,
-            SavedReply.script_id, SavedReply.script_step, SavedReply.title,
-        ).select_from(linked).where(
-            Message.account_id == account_id, Message.fan_id == fan_id, Message.saved_reply_id.is_not(None),
-            Message.direction == "out", Message.is_unsent.is_(False),
-        ))).all()]
-        seq_last: dict[str, Any] = {}
-        for r in stamped:
-            if r[10] is not None:
-                seq_last[r[10]] = max(seq_last.get(r[10], r[1]), r[1])
-        sends = sorted(stamped + await _text_sends(s, account_id, fan_id, seq_last),
-                       key=lambda r: (r[1], r[2]), reverse=True)
+    scope = (Message.account_id == account_id, Message.fan_id == fan_id,
+             Message.direction == "out", Message.is_unsent.is_(False))
+    async with snapshot_session() as s:
+        rows = await s.execute(select(*SEND_COLUMNS, *STEP_COLUMNS).select_from(linked).where(
+            *scope, SavedReply.script_id.is_not(None),
+        ))
+        stamped = [_Match(_Send(*r[:len(SEND_COLUMNS)]), _Step(*r[len(SEND_COLUMNS):]), "link") for r in rows]
+        sends = sorted(stamped + await _text_sends(s, account_id, *scope),
+                       key=lambda match: (match.send.at, match.send.message_id), reverse=True)
         linkage = not platforms.lacks_for_account(account_id, platforms.Lack.PURCHASE_LINKAGE)
-        priced = linkage and any(r[3] > 0 for r in sends)
+        priced = linkage and any(match.send.price > 0 for match in sends)
         ledger_status, paired = await _receipt_pairs(s, account_id, fan_id) if priced else ({}, set())
     out: dict[int, dict[str, Any]] = {}
-    for rid, at, _mid, price, is_paid, purchased_at, tx_id, kind, amount, status, script_id, step, title, how in sends:
-        row = out.get(rid)
+    for send, script, how in sends:
+        row = out.get(script.id)
         if row is None:
-            row = out[rid] = {"id": int(rid), "script_id": script_id, "script_step": step, "title": title,
-                              "last_sent_at": iso_z(at), "sends": 0, "price_cents": int(price), "bought": None,
-                              "bought_cents": None, "match": how}
+            row = out[script.id] = {
+                "id": script.id, "script_id": script.script_id, "script_step": script.number, "title": script.title,
+                "last_sent_at": iso_z(send.at), "sends": 0, "price_cents": send.price, "bought": None,
+                "bought_cents": None, "match": how,
+            }
         row["sends"] += 1
         if how == "link":
             row["match"] = "link"
-        if linkage and price > 0 and row["bought"] is not True:
-            row["bought"] = _bought(price, bool(is_paid) or purchased_at is not None, tx_id, kind, amount, status,
-                                    ledger_status, paired)
+        if linkage and send.price > 0 and row["bought"] is not True:
+            row["bought"] = _bought(send.price, bool(send.is_paid) or send.purchased_at is not None, send.tx_id,
+                                    send.kind, send.amount, send.status, ledger_status, paired)
             if row["bought"]:
-                row["bought_cents"] = int(price)
+                row["bought_cents"] = send.price
     return list(out.values())

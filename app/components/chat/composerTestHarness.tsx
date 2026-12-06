@@ -27,14 +27,15 @@ export function routeRelayExact(path: string, reply: Route) {
   exactRoutes.set(path, reply);
 }
 
-const FAN_SENT = "/admin/saved-replies/fan-sent";
+export const HARNESS_FAN = 500;
+export const HARNESS_FAN_SENT = `/admin/saved-replies/fan-sent?account_id=acct-1&fan_id=${HARNESS_FAN}`;
 
 export const relayGet = vi.fn((
   path: string, _ctx?: RelayContext, _signal?: AbortSignal, _opts?: { refresh?: boolean },
 ): Promise<any> => {
   const exact = exactRoutes.get(path);
   if (exact) return Promise.resolve(exact(path, _ctx));
-  const hit = routes.find((r) => path.includes(r.match) && (r.match.includes(FAN_SENT) || !path.includes(FAN_SENT)));
+  const hit = routes.find((r) => path.includes(r.match === "/admin/saved-replies" ? "/admin/saved-replies?" : r.match));
   if (hit) return Promise.resolve(hit.reply(path, _ctx));
   if (path.includes("/admin/settings/applied")) return Promise.resolve({ messaging: { ai_translation: true, translate_on_send: true } });
   if (path.includes("/admin/vault/fan-history")) return Promise.resolve({ by_media: {} });
@@ -139,6 +140,7 @@ export const vaultPickerStubModule = { VaultPicker: VaultPickerStub };
 export function resetComposerHarness() {
   routes.length = 0;
   exactRoutes.clear();
+  routeRelayExact(HARNESS_FAN_SENT, () => ({ list: [] }));
   eventHandlers.clear();
   relayGet.mockClear();
   relayPost.mockClear();
@@ -148,8 +150,6 @@ export function resetComposerHarness() {
   clearRefusedOffers();
   resetChatOpenDedupe();
 }
-
-export const HARNESS_FAN = 500;
 
 export async function renderComposer(props: Partial<ComposerProps> = {}, client?: QueryClient) {
   const { Composer } = await import("./Composer");

@@ -77,20 +77,25 @@ export function useScriptStats(accountId: string | null, enabled = true): Script
 export const fanSentKey = (accountId: string | null, fanId: FanId | null): QueryKey =>
   [KEY, accountId, "fan-sent", fanId == null ? null : String(fanId)];
 
+export function refreshFanSent(qc: QueryClient, accountId: string, fanId: FanId) {
+  return supersede(qc, { queryKey: fanSentKey(accountId, fanId), exact: true });
+}
+
 export function useFanSentScripts(
   accountId: string | null, fanId: FanId | null,
-): { rows: FanSentScript[] | undefined; fetching: boolean } {
+): FanSentScript[] | undefined {
   const q = useQuery<FanSentScript[]>({
     queryKey: fanSentKey(accountId, fanId),
     enabled: !!accountId && fanId != null,
-    queryFn: async () =>
+    queryFn: async ({ signal }) =>
       (await relay.get<{ list: FanSentScript[] }>(
         `/admin/saved-replies/fan-sent?account_id=${encodeURIComponent(accountId!)}&fan_id=${encodeURIComponent(String(fanId))}`,
+        undefined, signal,
       )).list ?? [],
     staleTime: 15_000,
     refetchOnWindowFocus: false,
   });
-  return { rows: q.isError ? undefined : q.data, fetching: q.isFetching };
+  return q.isError ? undefined : q.data;
 }
 
 export function useDeleteSavedReplies(accountId: string | null) {

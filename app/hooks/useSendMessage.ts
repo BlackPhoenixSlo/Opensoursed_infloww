@@ -17,7 +17,7 @@ import {
   classifySendError, markSendPosting, sendPerfDelivered, sendPerfFailed, startSendPerf, type SendPerf,
 } from "@/lib/sendPerf";
 
-import { markScriptSent } from "./useSavedReplies";
+import { markScriptSent, refreshFanSent } from "./useSavedReplies";
 import { useChatMessages } from "./useChatMessages";
 import { scheduledSendsKey } from "./useServerScheduledSends";
 
@@ -149,6 +149,7 @@ export function useSendMessage(opts: UseSendMessageOpts) {
         if (firstReceipt && body.saved_reply_id != null) {
           void markScriptSent(body.saved_reply_id, capturedAccountId);
         }
+        if (firstReceipt) void refreshFanSent(qc, capturedAccountId, capturedFanId);
         sendPerfDelivered(perf);
         return null;
       } catch (err) {

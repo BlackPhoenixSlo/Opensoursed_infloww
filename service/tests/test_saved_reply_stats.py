@@ -33,6 +33,7 @@ import employees  # noqa: E402
 import event_transcode_decide as td  # noqa: E402
 import permissions  # noqa: E402
 import purchase_notifications  # noqa: E402
+import script_links  # noqa: E402
 import transaction_ingest  # noqa: E402
 from db.engine import get_session  # noqa: E402
 from db.models import Message, SavedReply, Transaction  # noqa: E402
@@ -412,39 +413,6 @@ def case_batch_delete_unlinks_every_deleted_script():
     assert _run(_links(kept)) == [keep, keep]
 
 
-def case_bulk_import_sequence_replace_moves_links_to_the_same_step_and_unlinks_the_rest():
-    _run(_wipe())
-
-    def seq(text: str) -> dict:
-        return {"sequences": [{"name": "Stats R", "order": 1, "steps": [
-            {"step": "1", "name": "s1", "text": f"{text} 1"}, {"step": "2", "name": "s2", "text": f"{text} 2"}]}]}
-    assert OWNER_A.post(f"/admin/saved-replies/bulk?account_id={A}", json=seq("old")).status_code == 200
-
-    async def seq_ids() -> list[int]:
-        async with get_session() as s:
-            return list((await s.execute(select(SavedReply.id).where(
-                SavedReply.account_id == A, SavedReply.script_id == "Stats R").order_by(SavedReply.id))).scalars())
-    old = _run(seq_ids())
-    mids = [m for rid in old for m in _bought(rid)]
-    assert {rid for rid in old} <= set(_stats())
-    r = OWNER_A.post(f"/admin/saved-replies/bulk?account_id={A}", json={**seq("new"), "mode": "replace"})
-    assert r.status_code == 200, r.text
-    assert r.json()["steps"]["deleted"] == 2 and r.json()["sequences"]["replaced"] == 1, r.json()
-    new = _run(seq_ids())
-    assert len(new) == 2 and not set(new) & set(old), (old, new)
-    assert _run(_links(mids)) == [new[0], new[0], new[1], new[1]], (new, _run(_links(mids)))
-    assert not set(old) & set(_stats())
-    assert _one(new[0])[1:] == (2, 2, 2000)
-
-    gone = {"sequences": [{"name": "Stats R", "order": 1, "steps": [
-        {"step": "2", "name": "s2", "text": "two"}, {"step": "2.1", "name": "s2b", "text": "two b"}]}],
-        "mode": "replace"}
-    assert OWNER_A.post(f"/admin/saved-replies/bulk?account_id={A}", json=gone).status_code == 200
-    last = _run(seq_ids())
-    assert len(last) == 2
-    assert _run(_links(mids)) == [None, None, last[0], last[0]], (last, _run(_links(mids)))
-
-
 async def _step(name: str, step: int, title: str, price: int = 0, acc: str = A) -> int:
     async with get_session() as s:
         r = SavedReply(account_id=acc, text=title, title=title, script_id=name, script_step=step, price_cents=price)
@@ -472,14 +440,13 @@ def case_fan_sent_collapses_per_script_newest_first_with_bought_state():
     _run(_send(unsold, 2000, created_at=SENT + timedelta(hours=4)))
     _run(_send(loose, 0, created_at=SENT + timedelta(hours=5)))
     got = _fan_sent()
-    assert [x["id"] for x in got] == [loose, unsold, ppv, opener], got
+    assert [x["id"] for x in got] == [unsold, ppv, opener], got
     by = {x["id"]: x for x in got}
     assert by[opener] == {"id": opener, "script_id": "Seq F", "script_step": 1, "title": "opener",
                           "last_sent_at": "2026-11-20T13:00:00Z", "sends": 2, "price_cents": 0, "bought": None, "bought_cents": None,
                           "match": "link"}
     assert (by[ppv]["sends"], by[ppv]["price_cents"], by[ppv]["bought"]) == (2, 1500, True)
     assert by[unsold]["bought"] is False
-    assert by[loose]["script_id"] is None and by[loose]["bought"] is None
 
 
 def case_fan_sent_is_scoped_to_the_fan_and_skips_unsent_inbound_and_foreign_links():
@@ -491,6 +458,8 @@ def case_fan_sent_is_scoped_to_the_fan_and_skips_unsent_inbound_and_foreign_link
     _run(_send(rid, 1000, direction="in"))
     _run(_send(b_rid, 1000))
     _run(_send(rid + 10_000, 1000))
+    standalone = _run(_step_text(None, None, "a standalone saved reply"))
+    _run(_send(standalone, 0))
     assert _fan_sent() == []
     assert [x["id"] for x in _fan_sent(fan=8)] == [rid]
 
@@ -518,9 +487,9 @@ def case_fan_sent_on_a_platform_without_purchase_linkage_answers_null_bought():
         PLATFORM.pop(A)
 
 
-async def _step_text(name: str | None, step: int | None, text: str) -> int:
+async def _step_text(name: str | None, step: int | None, text: str, price: int = 1500) -> int:
     async with get_session() as s:
-        r = SavedReply(account_id=A, text=text, title=text[:10], script_id=name, script_step=step, price_cents=1500)
+        r = SavedReply(account_id=A, text=text, title=text[:10], script_id=name, script_step=step, price_cents=price)
         s.add(r)
         await s.commit()
         return r.id
@@ -553,58 +522,98 @@ def case_fan_sent_stamp_wins_and_short_text_is_ignored():
     got = _fan_sent()
     assert [(x["id"], x["match"]) for x in got] == [(rid, "link")], got
     assert other not in {x["id"] for x in got} and short not in {x["id"] for x in got}
-    _plain_send("this is the opener of seq s", 0, hours=2)
+    _plain_send("this is the opener of seq s", hours=2)
     got = _fan_sent()
     assert [(x["id"], x["match"], x["sends"]) for x in got] == [(rid, "link", 2)], got
 
 
-def case_fan_sent_same_text_in_two_sequences_prefers_the_fans_latest_sequence_then_lowest_id():
+def case_fan_sent_ignores_shared_text_even_with_a_recent_sequence_send():
     _run(_wipe())
-    shared = "same words in two sequences here"
-    a = _run(_step_text("Seq A", 1, shared))
-    b = _run(_step_text("Seq B", 1, shared))
+    shared = "same words in two scripts here"
+    _run(_step_text("Seq A", 1, shared))
+    _run(_step_text("Seq B", 1, shared))
     b2 = _run(_step_text("Seq B", 2, "only sequence b says this"))
-    _plain_send(shared, 0)
-    assert [x["id"] for x in _fan_sent()] == [a]
-    _plain_send("only sequence b says this", 0, hours=1)
-    got = _fan_sent()
-    assert [x["id"] for x in got] == [b2, b], got
-
-    async def edit() -> None:
-        async with get_session() as s:
-            await s.execute(update(SavedReply).where(SavedReply.id == b2).values(
-                text="edited text of sequence b", updated_at=SENT + timedelta(days=1)))
-            await s.commit()
-    _run(edit())
-    assert [x["id"] for x in _fan_sent()] == [a]
+    _plain_send(shared, is_paid=True)
+    assert _fan_sent() == []
+    _run(_send(b2, 0, created_at=SENT + timedelta(hours=1)))
+    assert [x["id"] for x in _fan_sent()] == [b2]
 
 
-def case_step_moves_keeps_variants_and_unlinks_the_ambiguous():
-    from script_links import step_moves
-    old = [(1, 1, "a", "one"), (2, 2, "b", "two"), (3, 2, "b2", "two b")]
-    assert step_moves(old, [(11, 1, "a", "one"), (12, 2, "b", "two"), (13, 2, "b2", "two b")]) == {1: 11, 2: 12, 3: 13}
-    assert step_moves(old, [(13, 2, "b2", "two b"), (12, 2, "b", "two")]) == {2: 12, 3: 13}
-    assert step_moves(old, [(12, 2, "b", "edited"), (13, 2, "b2", "edited b")]) == {2: 12, 3: 13}
-    assert step_moves(old, [(12, 2, "x", "edited"), (13, 2, "y", "edited b")]) == {}
-    assert step_moves(old, [(11, 1, "z", "edited one"), (12, 2, None, "two b")]) == {1: 11, 3: 12}
-    assert step_moves([(1, 1, "t", "same"), (2, 1, "t", "same")], [(11, 1, "t", "same"), (12, 1, "t", "same")]) == {}
-
-
-def case_identical_reimport_keeps_each_variants_sends():
+def case_fan_sent_ignores_shared_text_within_a_sequence_and_plain_entity_spellings():
     _run(_wipe())
-    body = {"sequences": [{"name": "Stats V", "order": 1, "steps": [
-        {"step": "2", "name": "v", "text": "variant main"}, {"step": "2.1", "name": "v1", "text": "variant one"}]}]}
-    assert OWNER_A.post(f"/admin/saved-replies/bulk?account_id={A}", json=body).status_code == 200
+    shared = "same words in two steps here"
+    _run(_step_text("Seq A", 1, shared))
+    _run(_step_text("Seq A", 2, shared))
+    copyright = _run(_step_text("Seq A", 3, "<p>Example copyright &copy; 2026</p>"))
+    literal = _run(_step_text("Seq A", 4, "Example copyright &copy 2026"))
+    _plain_send(shared)
+    _plain_send("Example copyright &copy 2026")
+    assert [x["id"] for x in _fan_sent()] == [literal]
+    _plain_send("Example copyright © 2026", hours=1)
+    assert [x["id"] for x in _fan_sent()] == [copyright, literal]
 
-    async def seq_ids() -> list[int]:
+
+def case_replace_unlinks_sends_and_only_unchanged_text_is_rediscovered():
+    _run(_wipe())
+    unchanged = "the main variant stays the same"
+    original = "the other variant will change"
+
+    def body(second: str) -> dict:
+        return {"sequences": [{"name": "Stats V", "order": 1, "steps": [
+            {"step": "2", "name": "v", "text": unchanged, "price": 15}, {"step": "2.1", "name": "v1", "text": second}]}]}
+
+    async def ids() -> dict[str, int]:
         async with get_session() as s:
-            return list((await s.execute(select(SavedReply.id).where(
-                SavedReply.account_id == A, SavedReply.script_id == "Stats V").order_by(SavedReply.id))).scalars())
-    main, one = _run(seq_ids())
-    mids = [_run(_send(main, 1000, is_paid=True)), _run(_send(one, 1500, is_paid=True))]
-    assert OWNER_A.post(f"/admin/saved-replies/bulk?account_id={A}", json={**body, "mode": "replace"}).status_code == 200
-    new_main, new_one = _run(seq_ids())
-    assert _run(_links(mids)) == [new_main, new_one], (new_main, new_one, _run(_links(mids)))
+            return dict((await s.execute(select(SavedReply.text, SavedReply.id).where(
+                SavedReply.account_id == A, SavedReply.script_id == "Stats V"))).all())
+
+    url = f"/admin/saved-replies/bulk?account_id={A}"
+    assert OWNER_A.post(url, json=body(original)).status_code == 200
+    old = _run(ids())
+    _run(_step_text("Other sequence", 1, original, 4500))
+    mids = [_run(_send(old[caption], 1500, body=caption, is_paid=True)) for caption in (unchanged, original)]
+    r = OWNER_A.post(url, json={**body("the other variant has new text"), "mode": "replace"})
+    assert r.status_code == 200 and r.json()["steps"]["deleted"] == 2, r.text
+    assert _run(_links(mids)) == [None, None]
+    assert _stats() == {}
+    assert [(x["id"], x["match"], x["bought"]) for x in _fan_sent()] == [
+        (_run(ids())[unchanged], "text", True)]
+
+
+def case_fan_sent_uses_price_to_disambiguate_shared_text():
+    _run(_wipe())
+    caption = "same caption at two different prices"
+    rid = _run(_step_text("Seq A", 1, caption))
+    _run(_step_text("Seq B", 1, caption, 4500))
+    _plain_send(caption, is_paid=True)
+    assert [(x["id"], x["bought_cents"]) for x in _fan_sent()] == [(rid, 1500)]
+
+
+def case_fan_sent_reads_one_snapshot_across_replace():
+    _run(_wipe())
+    caption = "same caption before and after replace"
+    rid = _run(_step_text("Seq A", 1, caption))
+    mid = _run(_send(rid, 1500, body=caption))
+    text_sends = script_links._text_sends
+
+    async def replace_before_fallback(s, account_id, *scope):
+        async with get_session() as writer:
+            await script_links.delete_replies(writer, A, ids=[rid])
+            writer.add(SavedReply(id=rid + 1, account_id=A, text=caption, script_id="Seq A",
+                                  script_step=1, price_cents=1500))
+            writer.add(Transaction(account_id=A, fan_id=7, kind="ppv", message_id=mid, amount_cents=1500,
+                                   occurred_at=SENT, status="cleared"))
+            await writer.commit()
+        return await text_sends(s, account_id, *scope)
+
+    script_links._text_sends = replace_before_fallback
+    try:
+        assert [(x["id"], x["match"], x["sends"], x["bought"]) for x in _fan_sent()] == [
+            (rid, "link", 1, False)]
+    finally:
+        script_links._text_sends = text_sends
+    assert [(x["id"], x["match"], x["sends"], x["bought"]) for x in _fan_sent()] == [
+        (rid + 1, "text", 1, True)]
 
 
 def case_fan_sent_bought_shows_the_bought_sends_price_not_a_later_free_resend():
@@ -626,7 +635,7 @@ def case_fan_sent_text_index_sees_every_edit_even_behind_a_future_dated_import()
     _plain_send("original sentence long enough")
     assert [x["id"] for x in _fan_sent()] == [rid]
     r = OWNER_A.put(f"/admin/saved-replies/{rid}",
-                    json={"text": "edited sentence long enough", "script_id": "Edited", "script_step": 1})
+                    json={"text": "edited sentence long enough", "price": 15, "script_id": "Edited", "script_step": 1})
     assert r.status_code == 200, r.text
     assert _fan_sent() == []
     _plain_send("edited sentence long enough", hours=1)
@@ -634,10 +643,10 @@ def case_fan_sent_text_index_sees_every_edit_even_behind_a_future_dated_import()
 
     async def silent_edit() -> None:
         async with get_session() as s:
-            await s.execute(update(SavedReply).where(SavedReply.id == rid).values(text="a silent longer edit here"))
+            await s.execute(update(SavedReply).where(SavedReply.id == rid).values(text="quiet sentence long enough"))
             await s.commit()
     _run(silent_edit())
-    _plain_send("a silent longer edit here", hours=2)
+    _plain_send("quiet sentence long enough", hours=2)
     assert [(x["id"], x["sends"]) for x in _fan_sent()] == [(rid, 1)], _fan_sent()
 
 
@@ -652,13 +661,13 @@ def case_fan_sent_counts_every_stamped_send_and_a_long_unlinked_history():
     _run(_wipe())
     old = _run(_step("Seq O", 1, "old step", 1000))
     busy = _run(_step("Seq O", 2, "busy step"))
-    texted = _run(_step_text("Seq O", 3, "an old text matched step"))
+    texted = _run(_step_text("Seq O", 3, "an old text matched step", price=0))
     _run(_bulk_sends([{"saved_reply_id": old, "price_cents": 1000, "is_paid": True, "created_at": SENT}]))
     _run(_bulk_sends([{"body": "an old text matched step", "price_cents": 0, "created_at": SENT}]))
     _run(_bulk_sends([{"saved_reply_id": busy, "price_cents": 0, "created_at": SENT + timedelta(minutes=i + 1)}
                       for i in range(250)]))
     _run(_bulk_sends([{"body": f"chatter line {i}", "price_cents": 0, "created_at": SENT + timedelta(minutes=i + 1)}
-                      for i in range(600)]))
+                      for i in range(2100)]))
     got = {x["id"]: x for x in _fan_sent()}
     assert got[busy]["sends"] == 250 and got[old]["bought"] is True, got
     assert texted in got, got
@@ -820,4 +829,5 @@ if CELL_CHILD:
     print("[ok] cell fence")
     sys.exit(0)
 
-_harness.run()
+if __name__ == "__main__":
+    _harness.run()

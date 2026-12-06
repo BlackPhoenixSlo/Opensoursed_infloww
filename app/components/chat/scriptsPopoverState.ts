@@ -3,7 +3,7 @@ import {
 } from "@/components/growth/scriptsPageState";
 import type { ScriptSourceSlot } from "@/lib/chatSlots";
 import { filterByQuery as filterBy, lowerFieldsCache, needleOf, rankByQuery as rankBy, scriptName } from "@/lib/scriptSearch";
-import { fmtDateTime, fmtPrice } from "@/lib/format";
+import { fmtAgo, fmtDateTime, fmtPrice } from "@/lib/format";
 import type { FanSentScript, SavedReply, SavedReplySequenceMeta } from "@/lib/relay";
 import type { PickedTemplate } from "./TemplatePicker";
 
@@ -12,7 +12,7 @@ export type SlashTab = "all" | "script" | "sequence";
 
 export interface PopoverState {
   surface: "closed" | "pill" | "manage";
-  awaitingRunning: boolean;
+  autoLand: "any" | "cursor" | "done";
   tab: PopoverTab;
   sel: { tag: string; sequence: string | null };
   q: string;
@@ -21,12 +21,12 @@ export interface PopoverState {
 }
 
 export const INITIAL: PopoverState = {
-  surface: "closed", awaitingRunning: false, tab: "tag", sel: { tag: ALL, sequence: null }, q: "", expanded: true, slashTab: "all",
+  surface: "closed", autoLand: "done", tab: "tag", sel: { tag: ALL, sequence: null }, q: "", expanded: true, slashTab: "all",
 };
 
 export type Action =
-  | { type: "open"; runningSequence: string | null; settled?: boolean }
-  | { type: "running"; name: string | null; settled?: boolean }
+  | { type: "open"; runningSequence: string | null; fromHistory?: boolean }
+  | { type: "running"; name: string | null; fromHistory?: boolean }
   | { type: "manage" }
   | { type: "slash"; active: boolean }
   | { type: "tab"; tab: PopoverTab }
@@ -40,26 +40,24 @@ export function scriptsPopoverReducer(s: PopoverState, a: Action): PopoverState 
   switch (a.type) {
     case "open":
       return {
-        ...s, surface: "pill", awaitingRunning: !a.runningSequence || a.settled === false,
+        ...s, surface: "pill", autoLand: a.fromHistory ? "cursor" : a.runningSequence ? "done" : "any",
         ...(a.runningSequence && { tab: "sequence", sel: { ...s.sel, sequence: a.runningSequence } }),
       };
-    case "running": {
-      if (s.surface !== "pill" || !s.awaitingRunning || !a.name) return s;
-      const awaitingRunning = a.settled === false;
-      return s.tab === "sequence" && s.sel.sequence === a.name && s.awaitingRunning === awaitingRunning
-        ? s : { ...s, awaitingRunning, tab: "sequence", sel: { ...s.sel, sequence: a.name } };
-    }
+    case "running":
+      return s.surface === "pill" && a.name && (s.autoLand === "any" || (s.autoLand === "cursor" && !a.fromHistory))
+        ? { ...s, autoLand: a.fromHistory ? "cursor" : "done", tab: "sequence", sel: { ...s.sel, sequence: a.name } }
+        : s;
     case "manage":
-      return { ...s, surface: "manage", awaitingRunning: false, q: "", slashTab: INITIAL.slashTab };
+      return { ...s, surface: "manage", autoLand: "done", q: "", slashTab: INITIAL.slashTab };
     case "slash":
       if (a.active) return s.surface === "pill" ? scriptsPopoverReducer(s, { type: "close" }) : s;
       return s.slashTab === INITIAL.slashTab ? s : { ...s, slashTab: INITIAL.slashTab };
     case "tab":
-      return { ...s, tab: a.tab, awaitingRunning: false };
+      return { ...s, tab: a.tab, autoLand: "done" };
     case "select":
-      return { ...s, awaitingRunning: false, sel: { ...s.sel, [a.kind]: a.id } };
+      return { ...s, autoLand: "done", sel: { ...s.sel, [a.kind]: a.id } };
     case "q":
-      return { ...s, q: a.q };
+      return { ...s, q: a.q, autoLand: "done" };
     case "expanded":
       return { ...s, expanded: !s.expanded };
     case "slashTab":
@@ -113,22 +111,24 @@ export function sourceVisible(
 
 export function runningSequence(
   items: readonly PopoverItem[], pinned: string | null, active: string | null, lastSent: string | null = null,
-): string | null {
-  return [pinned, active, lastSent].find((id) => id && items.some((i) => i.pick.scriptId === id)) ?? null;
+): { name: string | null; fromHistory?: boolean } {
+  const has = (id: string | null): id is string => !!id && items.some((i) => i.pick.scriptId === id);
+  const cursor = [pinned, active].find(has);
+  if (cursor) return { name: cursor };
+  return has(lastSent) ? { name: lastSent, fromHistory: true } : { name: null };
 }
 
 export interface FanSentView {
   byId: ReadonlyMap<number, FanSentScript>;
   sequences: ReadonlySet<string>;
-  last: string | null;
 }
 
-export const NO_FAN_SENT: FanSentView = { byId: new Map(), sequences: new Set(), last: null };
+export const NO_FAN_SENT: FanSentView = { byId: new Map(), sequences: new Set() };
 
 export function fanSentView(rows: readonly FanSentScript[] | undefined): FanSentView {
   if (!rows?.length) return NO_FAN_SENT;
   const seqs = rows.flatMap((r) => (r.script_id ? [r.script_id] : []));
-  return { byId: new Map(rows.map((r) => [r.id, r])), sequences: new Set(seqs), last: seqs[0] ?? null };
+  return { byId: new Map(rows.map((r) => [r.id, r])), sequences: new Set(seqs) };
 }
 
 export interface SentBadge {
@@ -137,20 +137,13 @@ export interface SentBadge {
   title: string;
 }
 
-function ago(ms: number): string {
-  const mins = Math.floor(Math.max(0, ms) / 60_000);
-  if (mins < 1) return "just now";
-  if (mins < 60) return `${mins}m ago`;
-  const hrs = Math.floor(mins / 60);
-  return hrs < 24 ? `${hrs}h ago` : `${Math.floor(hrs / 24)}d ago`;
-}
-
 export function sentBadge(row: FanSentScript, now: number): SentBadge {
   const times = row.sends === 1 ? "once" : `${row.sends} times`;
   const title = `Sent to this fan ${times}, last ${fmtDateTime(row.last_sent_at)}`;
+  const age = fmtAgo(row.last_sent_at, Math.max(now, Date.parse(row.last_sent_at)));
   return row.bought
     ? { text: `Bought ${fmtPrice(row.bought_cents ?? row.price_cents)}`, tone: "ok", title }
-    : { text: `Sent ${ago(now - Date.parse(row.last_sent_at))}`, tone: "dim", title };
+    : { text: `Sent ${age ?? "at an unknown time"}`, tone: "dim", title };
 }
 
 export function markSentSequences(entries: PopoverEntries, sent: ReadonlySet<string>): PopoverEntries {

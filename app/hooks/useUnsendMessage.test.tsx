@@ -3,6 +3,7 @@ import { act, renderHook } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 
+import { fanSentKey } from "@/hooks/useSavedReplies";
 import { seedKey } from "@/hooks/useChatMessagesLocal";
 import { NOT_CONFIRMED, useUnsendMessage } from "@/hooks/useUnsendMessage";
 import type { OFMessage } from "@/lib/relay";
@@ -46,6 +47,23 @@ const seedIds = () =>
     .map((r) => r.message_id);
 
 describe("useUnsendMessage", () => {
+  it("invalidates only this fan's sent history after confirmation", async () => {
+    const key = fanSentKey(ACCT, FAN);
+    const other = fanSentKey(ACCT, FAN + 1);
+    client.setQueryData(key, [{ id: 1 }]);
+    client.setQueryData(other, [{ id: 2 }]);
+    relayDelete.mockResolvedValueOnce({ success: false }).mockResolvedValueOnce({ success: true });
+
+    const { result } = renderHook(() => useUnsendMessage(ACCT, FAN), { wrapper });
+    await act(async () => {
+      await expect(result.current.unsendOne(msg(MID))).rejects.toThrow(NOT_CONFIRMED);
+    });
+    expect(client.getQueryState(key)?.isInvalidated).toBe(false);
+    await act(async () => { await result.current.unsendOne(msg(MID)); });
+    expect(client.getQueryState(key)?.isInvalidated).toBe(true);
+    expect(client.getQueryState(other)?.isInvalidated).toBe(false);
+  });
+
   it("drops the row from the DB-seed cache too", async () => {
     client.setQueryData(["messages", ACCT, FAN], [msg(MID - 1), msg(MID)]);
     client.setQueryData(SEED_KEY, seedRows());

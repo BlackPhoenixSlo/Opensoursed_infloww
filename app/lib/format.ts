@@ -125,11 +125,11 @@ export function growthOf(cur: number, prev: number | null | undefined): Growth {
   return { text, dir: g > 0 ? "up" : "down" };
 }
 
-export function fmtAgo(iso: string | null | undefined): string | null {
+export function fmtAgo(iso: string | null | undefined, now = Date.now()): string | null {
   if (!iso) return null;
   const then = new Date(iso).getTime();
   if (!Number.isFinite(then)) return null;
-  const secs = Math.round((Date.now() - then) / 1000);
+  const secs = Math.round((now - then) / 1000);
   if (secs < 0) return "soon";
   if (secs < 60) return `${secs}s ago`;
   const mins = Math.round(secs / 60);

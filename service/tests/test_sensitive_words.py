@@ -10,6 +10,7 @@ import zipfile  # noqa: E402
 from sqlalchemy import delete, func, select  # noqa: E402
 
 import _agency_fixtures as fx  # noqa: E402
+import of_learned_words  # noqa: E402
 from automations._wordfilter import sensitive_hits  # noqa: E402
 from db.engine import get_session  # noqa: E402
 from db.models import SensitiveWord  # noqa: E402
@@ -85,6 +86,17 @@ def case_a_chatter_reads_its_agencys_list_but_every_write_is_403():
         for label, r in _writes(fx.login_chatter(name)):
             assert r.status_code == 403, f"{label} as {name}: {r.status_code} {r.text}"
     assert _count() == 2
+
+
+def case_a_creator_read_adds_words_of_refused_on_its_cell():
+    _reset()
+    _add(OWNER_B, ["fixture beta"])
+    of_learned_words._replace({"geheimnis"})
+    try:
+        assert _words(OWNER_B, account_id=IDS["creator_b"]) == ["fixture beta", "geheimnis"]
+        assert _words(OWNER_B) == ["fixture beta"], "the Agency's own list page stays the Agency's"
+    finally:
+        of_learned_words._replace(())
 
 
 def case_another_agencys_list_is_invisible_and_untouched():

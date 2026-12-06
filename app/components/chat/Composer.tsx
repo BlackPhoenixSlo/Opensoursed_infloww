@@ -300,7 +300,7 @@ export function Composer({
       return;
     }
     if (args.scheduledAt) showToast(scheduledToast(args.scheduledAt, Date.now(), EXECUTOR_MAX_MINUTES));
-    advanceScript?.(!!sent?.failure, sent?.settled);
+    advanceScript?.(!!sent?.failure);
     const sendGifs = async () => {
       for (const g of trailingGifs) await onSend({ text: "", giphyId: g.id });
     };

@@ -1,4 +1,5 @@
 import { sendKey, withRetainedOp } from "@/lib/opId";
+import { fanSentKey } from "@/hooks/useSavedReplies";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, renderHook } from "@testing-library/react";
 import type { ReactNode } from "react";
@@ -403,13 +404,20 @@ describe("useSendMessage carries the Script link", () => {
     expect(body).not.toHaveProperty("saved_reply_id");
   });
 
-  it("Retry resubmits the same saved_reply_id", async () => {
+  it("Retry keeps the Script link and refreshes only that fan after delivery", async () => {
+    const key = fanSentKey(ACCT, FAN);
+    const other = fanSentKey(ACCT, OTHER);
+    client.setQueryData(key, []);
+    client.setQueryData(other, []);
     const result = render();
     vi.mocked(relay.post).mockRejectedValueOnce(new RelayError(400, { detail: { message: "no" } }));
     let tempId = 0;
     await act(async () => { tempId = (await result.current.send({ text: "again", savedReplyId: 9 }))!.tempId; });
+    expect(client.getQueryState(key)?.isInvalidated).toBe(false);
     await act(async () => { await result.current.retry(tempId); });
     expect(msgBodies().map((b) => b.saved_reply_id)).toEqual([9, 9]);
+    expect(client.getQueryState(key)?.isInvalidated).toBe(true);
+    expect(client.getQueryState(other)?.isInvalidated).toBe(false);
   });
 
   it("accept-consent Retry adds accept_consent only to the forced resend", async () => {

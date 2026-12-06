@@ -50,7 +50,7 @@ describe("scriptsPopoverReducer", () => {
       { surface: "manage", q: "" }],
     ["slash replaces the pill and resets it like close", [
       { type: "open", runningSequence: null }, { type: "tab", tab: "sequence" }, { type: "q", q: "promo" }, { type: "slash", active: true },
-    ], { surface: "closed", tab: "tag", q: "", awaitingRunning: false }],
+    ], { surface: "closed", tab: "tag", q: "" }],
     ["ending slash resets its tab to All", [{ type: "slashTab", tab: "sequence" }, { type: "slash", active: false }],
       { slashTab: "all" }],
     ["open with a running Sequence lands on it", [{ type: "open", runningSequence: "Seq" }],
@@ -69,47 +69,23 @@ describe("scriptsPopoverReducer", () => {
       { type: "q", q: "promo" }, { type: "slashTab", tab: "sequence" }, { type: "close" },
     ], { tab: "tag", sel: { tag: ALL, sequence: null }, q: "", expanded: false, slashTab: "all" }],
     ["expanded toggles", [{ type: "expanded" }, { type: "expanded" }], { expanded: true }],
-    ["running arriving after an empty open lands on it", [
-      { type: "open", runningSequence: null }, { type: "running", name: "Seq" },
-    ], { tab: "sequence", sel: { tag: ALL, sequence: "Seq" }, awaitingRunning: false }],
-    ["running after the user picks a tab is ignored", [
-      { type: "open", runningSequence: null }, { type: "tab", tab: "tag" }, { type: "running", name: "Seq" },
-    ], { tab: "tag", sel: { tag: ALL, sequence: null } }],
-    ["running after the user selects is ignored", [
-      { type: "open", runningSequence: null }, { type: "select", kind: "tag", id: "VIP" }, { type: "running", name: "Seq" },
-    ], { tab: "tag", sel: { tag: "VIP", sequence: null } }],
-    ["running while closed is ignored", [{ type: "running", name: "Seq" }],
-      { surface: "closed", tab: "tag", sel: { tag: ALL, sequence: null } }],
-    ["running while managing is ignored", [{ type: "open", runningSequence: null }, { type: "manage" }, { type: "running", name: "Seq" }],
-      { surface: "manage", tab: "tag", sel: { tag: ALL, sequence: null } }],
-    ["running null keeps waiting", [{ type: "open", runningSequence: null }, { type: "running", name: null }],
-      { tab: "tag", awaitingRunning: true }],
-    ["a provisional open lands on the stale Sequence and keeps waiting", [
-      { type: "open", runningSequence: "Other", settled: false },
-    ], { tab: "sequence", sel: { tag: ALL, sequence: "Other" }, awaitingRunning: true }],
-    ["fresh history moves a provisional open to the new last Sequence", [
-      { type: "open", runningSequence: "Other", settled: false }, { type: "running", name: "Other", settled: false },
-      { type: "running", name: "Seq", settled: true },
-    ], { tab: "sequence", sel: { tag: ALL, sequence: "Seq" }, awaitingRunning: false }],
-    ["fresh history confirming a provisional open stops waiting", [
-      { type: "open", runningSequence: "Other", settled: false }, { type: "running", name: "Other", settled: true },
-      { type: "running", name: "Seq", settled: true },
-    ], { tab: "sequence", sel: { tag: ALL, sequence: "Other" }, awaitingRunning: false }],
-    ["a manual pick during a provisional open wins over fresh history", [
-      { type: "open", runningSequence: "Other", settled: false }, { type: "select", kind: "sequence", id: "Seq" },
-      { type: "running", name: "Other", settled: true },
-    ], { tab: "sequence", sel: { tag: ALL, sequence: "Seq" }, awaitingRunning: false }],
-    ["a manual tab during a provisional open wins over fresh history", [
-      { type: "open", runningSequence: "Other", settled: false }, { type: "tab", tab: "tag" },
-      { type: "running", name: "Seq", settled: true },
-    ], { tab: "tag", sel: { tag: ALL, sequence: "Other" } }],
   ])("%s", (_name, actions, want) => {
     expect(run(actions)).toMatchObject(want);
   });
 
-  it("a running that changes nothing keeps the same state object", () => {
-    const waiting = run([{ type: "open", runningSequence: "Other", settled: false }]);
-    expect(scriptsPopoverReducer(waiting, { type: "running", name: "Other", settled: false })).toBe(waiting);
+  const history: Action = { type: "running", name: "History", fromHistory: true };
+  const cursor: Action = { type: "running", name: "Cursor" };
+
+  it.each<[string, Action[], string]>([
+    ["upgrades history available at open", [{ type: "open", runningSequence: "History", fromHistory: true }, cursor], "Cursor"],
+    ["upgrades late history", [{ type: "open", runningSequence: null }, history, cursor], "Cursor"],
+    ["ignores subsequent history", [{ type: "open", runningSequence: null }, history, { ...history, name: "Other" }], "History"],
+    ["lands on a cursor once", [{ type: "open", runningSequence: null }, history, cursor, { ...cursor, name: "Other" }], "Cursor"],
+    ["respects a tab click", [{ type: "open", runningSequence: null }, history, { type: "tab", tab: "tag" }, cursor], "History"],
+    ["respects a selection", [{ type: "open", runningSequence: null }, history, { type: "select", kind: "sequence", id: "Manual" }, cursor], "Manual"],
+    ["respects a search", [{ type: "open", runningSequence: null }, history, { type: "q", q: "manual" }, cursor], "History"],
+  ])("%s", (_name, actions, want) => {
+    expect(run(actions).sel.sequence).toBe(want);
   });
 
   it("a close with nothing to clear keeps the same state object", () => {
@@ -129,7 +105,7 @@ describe("runningSequence", () => {
     ["the fan's last sent Sequence when the cursor is not listed", "Gone", "Lost", "Other", "Other"],
     ["none when the last sent Sequence is gone", null, null, "Gone", null],
   ])("%s", (_name, pinned, active, lastSent, want) => {
-    expect(runningSequence(ITEMS, pinned, active, lastSent)).toBe(want);
+    expect(runningSequence(ITEMS, pinned, active, lastSent).name).toBe(want);
   });
 });
 
@@ -144,11 +120,10 @@ describe("fanSentView", () => {
     expect(fanSentView(undefined)).toBe(NO_FAN_SENT);
     expect(fanSentView([])).toBe(NO_FAN_SENT);
   });
-  it("indexes by script id, collects Sequences, takes the newest Sequence as last", () => {
+  it("indexes by script id, collects Sequences", () => {
     const v = fanSentView([sentRow({ id: 9, script_id: null }), sentRow({ id: 4, script_id: "Other" }), sentRow({ id: 3 })]);
     expect([...v.byId.keys()]).toEqual([9, 4, 3]);
     expect([...v.sequences]).toEqual(["Other", "Seq"]);
-    expect(v.last).toBe("Other");
   });
 });
 
@@ -158,12 +133,12 @@ describe("sentBadge", () => {
     ["bought keeps cents", { bought: true, price_cents: 1999 }, "Bought $19.99", "ok"],
     ["bought shows the bought send's price, not a later free resend's", { bought: true, price_cents: 0, bought_cents: 1500 },
       "Bought $15", "ok"],
-    ["not bought never says so", { bought: false, price_cents: 1500 }, "Sent 2d ago", "dim"],
-    ["free step", { bought: null }, "Sent 2d ago", "dim"],
-    ["hours", { last_sent_at: "2026-12-06T09:00:00Z" }, "Sent 3h ago", "dim"],
-    ["minutes", { last_sent_at: "2026-12-06T11:55:00Z" }, "Sent 5m ago", "dim"],
-    ["just now", { last_sent_at: "2026-12-06T11:59:40Z" }, "Sent just now", "dim"],
-    ["a clock ahead reads just now", { last_sent_at: "2026-12-06T12:05:00Z" }, "Sent just now", "dim"],
+    ["not bought never says so", { bought: false, price_cents: 1500 }, "Sent 2 d ago", "dim"],
+    ["free step", { bought: null }, "Sent 2 d ago", "dim"],
+    ["hours", { last_sent_at: "2026-12-06T09:00:00Z" }, "Sent 3 h ago", "dim"],
+    ["minutes", { last_sent_at: "2026-12-06T11:55:00Z" }, "Sent 5 min ago", "dim"],
+    ["seconds", { last_sent_at: "2026-12-06T11:59:40Z" }, "Sent 20s ago", "dim"],
+    ["a clock ahead reads 0s ago", { last_sent_at: "2026-12-06T12:05:00Z" }, "Sent 0s ago", "dim"],
   ])("%s", (_name, over, text, tone) => {
     expect(sentBadge(sentRow(over), NOW)).toMatchObject({ text, tone });
   });

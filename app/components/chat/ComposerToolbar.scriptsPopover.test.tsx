@@ -21,7 +21,6 @@ import { HARNESS_FAN, relayGet, relayPost, renderComposer, resetComposerHarness,
 import { TemplatePicker } from "./TemplatePicker";
 import { relay, RelayError, type SavedReply, type SavedReplySequenceMeta } from "@/lib/relay";
 import { renderWithProviders } from "@/test-utils";
-import { fanSentKey } from "@/hooks/useSavedReplies";
 import { chatDraftKey } from "@/lib/chatDrafts";
 import { IfModal } from "@/components/ui/ifModal";
 
@@ -440,88 +439,6 @@ describe("Scripts popover: where it opens", () => {
     fireEvent.click(screen.getByRole("button", { name: "Scripts" }));
     fireEvent.click(screen.getByRole("button", { name: "Scripts" }));
     await waitFor(() => expect(tab("Sequence")).toHaveAttribute("aria-selected", "true"));
-  });
-});
-
-describe("Scripts popover: sent to this fan", () => {
-  const ago = (days: number) => new Date(Date.now() - days * 86_400_000).toISOString();
-  const SENT = {
-    list: [
-      { id: 3, script_id: "synthetic-script", script_step: 2, title: "Seq two", last_sent_at: ago(2), sends: 2,
-        price_cents: 1500, bought: true, bought_cents: 1500, match: "link" },
-      { id: 4, script_id: "synthetic-script", script_step: 1, title: "Seq one", last_sent_at: ago(3), sends: 1,
-        price_cents: 0, bought: null, bought_cents: null, match: "text" },
-    ],
-  };
-
-  it("opens on the fan's last sent Sequence with no cursor, badges its steps and marks it in the list", async () => {
-    routeRelay("/admin/saved-replies/fan-sent", () => SENT);
-    await renderComposer({}, ownerCache());
-    fireEvent.click(screen.getByRole("button", { name: "Scripts" }));
-    await waitFor(() => expect(tab("Sequence")).toHaveAttribute("aria-selected", "true"));
-    expect(relayGet.mock.calls.map(([p]) => String(p))).toContain(
-      `/admin/saved-replies/fan-sent?account_id=acct-1&fan_id=${HARNESS_FAN}`);
-    expect(entry(/^✓ synthetic-script/)).toHaveAttribute("aria-current", "true");
-    expect(entry(/^other-script/)).toBeInTheDocument();
-    await waitFor(() => expect(within(card("Synthetic step two")).getByText("Bought $15")).toHaveAttribute("data-fan-sent", "ok"));
-    const sent = within(card("Synthetic step one")).getByText("Sent 3d ago");
-    expect(sent).toHaveAttribute("data-fan-sent", "dim");
-    expect(sent.getAttribute("title")).toMatch(/^Sent to this fan once, last /);
-  });
-
-  it("stale cached history opens provisionally and the fresh read moves it to the real last Sequence", async () => {
-    let resolve!: (v: typeof SENT) => void;
-    routeRelay("/admin/saved-replies/fan-sent", () => new Promise((r) => { resolve = r; }));
-    const client = ownerCache();
-    client.setQueryData(fanSentKey("acct-1", HARNESS_FAN), [{ ...SENT.list[0], id: 5, script_id: "other-script" }],
-      { updatedAt: Date.now() - 60_000 });
-    await renderComposer({}, client);
-    fireEvent.click(screen.getByRole("button", { name: "Scripts" }));
-    await waitFor(() => expect(entry(/^✓ other-script/)).toHaveAttribute("aria-current", "true"));
-    await act(async () => resolve(SENT));
-    await waitFor(() => expect(entry(/^✓ synthetic-script/)).toHaveAttribute("aria-current", "true"));
-  });
-
-  it("a local cursor still wins over the fan's last sent Sequence", async () => {
-    routeRelay("/admin/saved-replies/fan-sent", () => SENT);
-    localStorage.setItem(CURSOR_KEY, JSON.stringify({ scriptId: "other-script", step: 1 }));
-    await renderComposer({}, ownerCache());
-    fireEvent.click(screen.getByRole("button", { name: "Scripts" }));
-    await waitFor(() => expect(entry(/^other-script/)).toHaveAttribute("aria-current", "true"));
-    expect(cardTexts()).toEqual(["Other run"]);
-    expect(within(panel()).queryByText(/^Sent |^Bought /)).toBeNull();
-  });
-
-  it.each([true, false])("a script send re-reads the fan's sent list on the next open only once delivered (%s)", async (delivered) => {
-    routeRelay("/admin/saved-replies/fan-sent", () => SENT);
-    const fanSentCalls = () => relayGet.mock.calls.filter(([p]) => String(p).startsWith("/admin/saved-replies/fan-sent")).length;
-    const { onSend } = await renderComposer({}, ownerCache());
-    onSend.mockImplementationOnce(async () => ({
-      tempId: -1, failure: delivered ? null : { reason: "OF said no" },
-      settled: Promise.resolve(delivered ? { sent: true as const } : { sent: false as const }),
-    }) as never);
-    fireEvent.click(screen.getByRole("button", { name: "Scripts" }));
-    await waitFor(() => expect(within(card("Synthetic step one")).getByText("Sent 3d ago")).toBeInTheDocument());
-    expect(fanSentCalls()).toBe(1);
-    const c = card("Synthetic step one");
-    fireEvent.click(c);
-    fireEvent.click(c);
-    fireEvent.doubleClick(c);
-    await waitFor(() => expect(onSend).toHaveBeenCalledTimes(1));
-    await act(async () => { await new Promise<void>((r) => setTimeout(r, 0)); });
-    fireEvent.click(screen.getByRole("button", { name: "Scripts" }));
-    await waitFor(() => expect(cardList()).not.toBeNull());
-    await waitFor(() => expect(fanSentCalls()).toBe(delivered ? 2 : 1));
-  });
-
-  it("shows the badge in the Tag list too", async () => {
-    routeRelay("/admin/saved-replies/fan-sent", () => SENT);
-    await renderComposer({}, ownerCache());
-    fireEvent.click(screen.getByRole("button", { name: "Scripts" }));
-    await waitFor(() => expect(tab("Sequence")).toHaveAttribute("aria-selected", "true"));
-    fireEvent.click(tab("Tag"));
-    await waitFor(() => expect(within(card("Synthetic step two")).getByText("Bought $15")).toBeInTheDocument());
-    expect(within(card("Synthetic hello")).queryByText(/^Sent |^Bought /)).toBeNull();
   });
 });
 

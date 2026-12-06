@@ -174,6 +174,17 @@ def _guard_outbound(text, *, chat=False):
     return text
 
 
+def _learn_refusal(account_id, path_or_url: str, json_body, r) -> list[str] | None:
+    try:
+        import of_learned_words
+        from automations._outbound_guard import is_restriction_rewrite
+        return of_learned_words.note_refusal(account_id, _short_path(path_or_url), json_body, r.status_code,
+                                             r.text, rewrites_known=is_restriction_rewrite)
+    except Exception:
+        log_of.warning("learned-words hook failed", exc_info=True)
+        return None
+
+
 def _short_path(url: str) -> str:
     try:
         s = urlsplit(url)
@@ -259,6 +270,7 @@ class OFAPIError(Exception):
         super().__init__(message)
         self.response = response
         self.of_client = None
+        self.blocked_words: list[str] | None = None
 
 
 # Every later file would be refused the same way (creator and fan account not subscribed), so a vault import stops on the first.
@@ -747,7 +759,9 @@ class _Transport:
     def request_json(self, method: str, path_or_url: str, **kw) -> Any:
         r = self.request(method, path_or_url, **kw)
         if not r.ok:
-            raise OFAPIError(f"{r.status_code} for {r.url}\n{r.text[:500]}", response=r)
+            err = OFAPIError(f"{r.status_code} for {r.url}\n{r.text[:500]}", response=r)
+            err.blocked_words = _learn_refusal(self.account_id, path_or_url, kw.get("json_body"), r)
+            raise err
         if method.upper() != "GET":
             _invalidate_after_write(self.account_id, path_or_url)
         if r.status_code == 204 or not r.text:

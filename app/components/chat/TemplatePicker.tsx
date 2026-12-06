@@ -186,8 +186,8 @@ export function TemplatePicker({
   const metas = useSavedReplySequences(live && wide ? accountId : null).data ?? NO_SEQUENCE_METAS;
   const panel = wide && open;
   const statMap = useScriptStats(accountId, panel && !sheet);
-  const fanSentQ = useFanSentScripts(live && wide ? accountId : null, fanId);
-  const sent = useMemo(() => fanSentView(fanSentQ.rows), [fanSentQ.rows]);
+  const fanSentRows = useFanSentScripts(live && wide ? accountId : null, fanId);
+  const sent = useMemo(() => fanSentView(fanSentRows), [fanSentRows]);
   const refetchReplies = replyQ.refetch;
   // Re-read on every open: a cached list can be a restored snapshot predating a script just saved.
   useEffect(() => {
@@ -268,17 +268,15 @@ export function TemplatePicker({
   );
   const items = useMemo(() => rankByQuery(pool, q), [q, pool]);
   const { cap, hasMore, more, sentinel } = useRenderCap(items.length, `${open}|${q}`);
-  const { running, local, settled } = useMemo(() => {
-    const listed = sourceVisible(visibleByImageFilter, "", pinnedScriptId, SCRIPT_SOURCE);
-    const cursor = runningSequence(listed, pinnedScriptId, activeScriptId);
-    return cursor
-      ? { running: cursor, local: true, settled: true }
-      : { running: runningSequence(listed, null, null, sent.last), local: false, settled: !fanSentQ.fetching };
-  }, [visibleByImageFilter, pinnedScriptId, activeScriptId, sent.last, fanSentQ.fetching]);
+  const lastSent = fanSentRows?.find((row) => row.script_id)?.script_id ?? null;
+  const running = useMemo(
+    () => runningSequence(sourceVisible(visibleByImageFilter, "", pinnedScriptId, SCRIPT_SOURCE), pinnedScriptId, activeScriptId, lastSent),
+    [visibleByImageFilter, pinnedScriptId, activeScriptId, lastSent],
+  );
   useLayoutEffect(() => {
     dispatch({ type: "slash", active: slash });
-    dispatch({ type: "running", name: running, settled });
-  }, [slash, running, settled, pillOpen]);
+    dispatch({ type: "running", ...running });
+  }, [slash, running]);
   const { entries, entry, rows } = useMemo(
     () => paneView(panel ? pool : [], metas, state, slashQuery),
     [panel, pool, metas, state, slashQuery],
@@ -331,7 +329,7 @@ export function TemplatePicker({
       <button
         ref={buttonRef}
         type="button"
-        onClick={() => (open ? close() : dispatch({ type: "open", runningSequence: running, settled: local }))}
+        onClick={() => (open ? close() : dispatch({ type: "open", runningSequence: running.name, fromHistory: running.fromHistory }))}
         disabled={!accountId}
         title="Insert saved template"
         className={messagesPro ? cn(PILL, "bg-[var(--inf-scripts-pill,var(--color-bg-elev-2))] text-[var(--inf-accent-text,var(--color-accent))]") : cn(

@@ -5,7 +5,7 @@ import { useEffect, useMemo, useRef } from "react";
 import { hashKey, useQueryClient, type QueryClient } from "@tanstack/react-query";
 
 import { vaultHistoryKey } from "@/hooks/useFanVaultHistory";
-import { fanSentKey } from "@/hooks/useSavedReplies";
+import { refreshFanSent } from "@/hooks/useSavedReplies";
 import { eventBus, type EventEnvelope } from "@/lib/events";
 import { useActiveAccounts } from "@/hooks/useAccounts";
 import { ofUserFullKey } from "@/hooks/useOFUser";
@@ -90,7 +90,7 @@ function invalidateFanRevenue(qc: QueryClient, accountId: string, fanId: FanId) 
   void qc.invalidateQueries({ queryKey: ["fan", accountId, fanId] });
   void qc.invalidateQueries({ queryKey: ["last-purchases", accountId] });
   void qc.invalidateQueries({ queryKey: vaultHistoryKey(accountId, fanId) });
-  void qc.invalidateQueries({ queryKey: fanSentKey(accountId, fanId) });
+  void refreshFanSent(qc, accountId, fanId);
   void qc.invalidateQueries({
     queryKey: ["fan-spend", accountId],
     predicate: (q) => String(q.queryKey[2] ?? "").split(",").includes(String(fanId)),
@@ -214,11 +214,13 @@ export function useInboxRealtime() {
 
     const offReply = eventBus.on("chat_responded", (env: EventEnvelope) => {
       const accountId = env.__account_id ?? null;
-      const reply = parseReply(env.chat_responded);
-      if (!accountId || !reply) return;
+      const fanId = (env.chat_responded as { fan_id?: FanId } | undefined)?.fan_id ?? null;
+      if (!accountId || !isValidFanId(fanId)) return;
       const allowed = allowedRef.current;
       if (allowed.size > 0 && !allowed.has(accountId)) return;
-      applyCachedReply(qc, accountId, reply);
+      void refreshFanSent(qc, accountId, fanId);
+      const reply = parseReply(env.chat_responded);
+      if (reply) applyCachedReply(qc, accountId, reply);
     });
 
     const offTx = eventBus.on("transaction_recorded", (env: EventEnvelope) => {

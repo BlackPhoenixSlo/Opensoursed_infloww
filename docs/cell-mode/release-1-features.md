@@ -110,7 +110,7 @@ Control finds the Clock event's time on each Creator; each Creator's Cell moves 
 
 Say "yes, Release 1 features signed" in the build chat.
 We record your name, the date and the table's fingerprint
-(short form: `2682bc4a4b70b10a`).
+(short form: `cc4abf27030b9872`).
 Any change to the table needs a new yes.
 
 ## What is in each part
@@ -1215,7 +1215,7 @@ Generated from `service/cell_features.json` by
 
 </details>
 
-<details><summary>Relay health and housekeeping (works; 33 routes, 7 jobs)</summary>
+<details><summary>Relay health and housekeeping (works; 33 routes, 8 jobs)</summary>
 
 - `DELETE /admin/errors`
 - `GET /`
@@ -1252,6 +1252,7 @@ Generated from `service/cell_features.json` by
 - `PUT /admin/system/switches/{name}`
 - `audit-retention-evictor`
 - `img-cache-evictor`
+- `of-learned-words`
 - `payload-size-cap`
 - `perflog-evictor`
 - `runtime-switches-load`

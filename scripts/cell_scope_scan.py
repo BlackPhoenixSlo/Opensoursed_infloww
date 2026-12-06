@@ -131,6 +131,7 @@ JOBS = {
     "storyboard-evictor": ("cell_local", "none", "file cache eviction"),
     "img-cache-evictor": ("cell_local", "none", "file cache eviction"),
     "perflog-evictor": ("cell_local", "none", "perflog eviction"),
+    "of-learned-words": ("cell_local", "db", "reloads this DB's words OF refused into this process"),
     "payload-size-cap": ("cell_local", "none", "row retention on this DB"),
     "audit-retention-evictor": ("cell_local", "none", "row retention on this DB"),
     "sqlite-optimize": ("cell_local", "none", "PRAGMA optimize on this DB"),
@@ -498,6 +499,8 @@ def draft_table(name: str, f: dict, writers: list[dict], facts: dict) -> dict:
         return row("pair", "pair", "two Creators per row; lives on control, poster Cells hold copies of their orders (ticket 137)")
     if name == "creator_links":
         return row("creator_links_install", "cell_local", "per-DB link counters created by creator_links.install")
+    if name == "of_learned_words":
+        return row("of_learned_words", "cell_local", "words OF refused on this Cell's sends; account_id is provenance only")
     if name in LOCAL_TABLES or not f["models"]:
         return row("local", "cell_local", "per-DB bookkeeping owned by migrations")
     if cls in ("copied", "control"):

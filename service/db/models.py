@@ -2240,6 +2240,14 @@ class EmployeeGroup(Base):
 
 
 
+class OFLearnedWord(Base):
+    __tablename__ = "of_learned_words"
+
+    word: Mapped[str] = mapped_column(String(32), primary_key=True)
+    account_id: Mapped[str] = mapped_column(String, nullable=False, default="")
+    created_at: Mapped[datetime] = _ts_now()
+
+
 class SensitiveWord(Base):
     __tablename__ = "sensitive_words"
 

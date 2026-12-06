@@ -4,7 +4,7 @@ import re
 
 from sqlalchemy import select
 
-from . import _common
+from . import _common, _outbound_guard
 from db.engine import get_session
 from db.models import AccountAiConfig
 
@@ -158,7 +158,7 @@ def apply_word_restriction(text, lang="en") -> str:
         return text
     text = _common.strip_inverted_punct(text)
     if _es(lang):
-        return _ES_RESTRICTED_RE.sub(lambda m: _common._double_first_vowel(m), text)
+        return _outbound_guard.apply_learned_restriction(_ES_RESTRICTED_RE.sub(lambda m: _common._double_first_vowel(m), text))
     return _common.apply_word_restriction(text)
 
 
