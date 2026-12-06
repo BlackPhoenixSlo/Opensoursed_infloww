@@ -120,6 +120,7 @@ export interface OFMedia {
   type?: string;
   url?: string | null;
   files?: OFMediaFiles | null;
+  videoSources?: Record<string, string | null> | null;
   duration?: number | null;
   hasError?: boolean;
   canView?: boolean | null;

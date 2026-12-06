@@ -22,6 +22,7 @@ export interface FanChatMediaItem {
     id: number;
     type: "photo" | "video" | "gif" | "audio" | string;
     duration?: number;
+    videoSources?: Record<string, string | null> | null;
     files?: {
       full?: { url?: string | null } | null;
       thumb?: { url?: string | null } | null;

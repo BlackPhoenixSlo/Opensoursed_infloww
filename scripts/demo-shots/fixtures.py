@@ -59,9 +59,13 @@ class Fixtures:
     def media(self, file: str, mid: int, kind: str = "photo") -> dict[str, Any]:
         url = asset(file)
         v = {"url": url}
-        return {"id": mid, "type": kind, "canView": True, "url": url, "width": 360, "height": 450,
-                "files": {"thumb": v, "squarePreview": v, "preview": v, "full": v, "source": v},
-                **({"duration": 95} if kind == "video" else {})}
+        files = {"thumb": v, "squarePreview": v, "preview": v, "full": v, "source": v}
+        extra: dict[str, Any] = {}
+        if kind == "video":
+            clip = {"url": asset("media/clip-full.mp4")}
+            files.update(full=clip, source=clip)
+            extra = {"duration": 95, "videoSources": {"240": asset("media/clip-240.mp4"), "720": asset("media/clip-720.mp4")}}
+        return {"id": mid, "type": kind, "canView": True, "url": url, "width": 360, "height": 450, "files": files, **extra}
 
     def _build_thread(self) -> list[dict[str, Any]]:
         th = self.d.thread
@@ -73,8 +77,8 @@ class Fixtures:
                    "toUser": me if m["from_fan"] else fan, "createdAt": iso(self.d.now - timedelta(minutes=m["minutes"])),
                    "isFree": True, "isOpened": True, "isTip": False, "price": 0, "media": [], "mediaCount": 0,
                    "isLiked": bool(m.get("liked")), "isPinned": False, "lockedText": False}
-            if "image" in m:
-                msg["media"] = [self.media(m["image"], 9_200_000 + i)]
+            if "image" in m or "video" in m:
+                msg["media"] = [self.media(m.get("image") or m["video"], 9_200_000 + i, "video" if "video" in m else "photo")]
                 msg["mediaCount"] = 1
             if "ppv" in m:
                 msg.update(isFree=False, price=m["ppv"] / 100, isOpened=True, isPaid=True,

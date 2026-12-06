@@ -24,7 +24,7 @@
     drive.py of-writes                                  POST/PUT/DELETE the app sent to /api/of/* (never left the box)
     drive.py sse [--type TYPE] [--json ENVELOPE]         queue a mocked Relay event for the next /events connection
     drive.py inbox-msg --account <id> --text "x"        a live message lands in the Relay's chats window
-    drive.py reads [--match vault/lists]                chat and inbox bundle GETs sent (--match filters recorded URLs)
+    drive.py reads [--match vault/lists]                chat, inbox bundle and /img media GETs (--match filters recorded URLs)
     drive.py visibility hidden|visible                  emulated tab hide/return
     drive.py viewport phone|desktop                     resize the live page, state kept (screenshot --phone reloads)
     drive.py down                                       stop what `up` started; evidence stays
@@ -444,7 +444,7 @@ def daemon(rid: str):
             of_writes.append({"t": datetime.now(timezone.utc).isoformat(timespec="seconds"), "method": request.method,
                               "path": "/" + path, "url": request.url.split("/", 3)[-1],
                               "account": request.headers.get("x-account-id"), "body": (request.post_data or "")[:4000]})
-        elif request.method == "GET" and (path.startswith("api/") or path == "admin/screens/inbox"):
+        elif request.method == "GET" and (path.startswith("api/") or path in ("admin/screens/inbox", "img")):
             bundle = ({"cursor": parse_qs(urlsplit(request.url).query).get("cursor", ["0"])[0]}
                       if path == "admin/screens/inbox" else {})
             reads.append({"t": datetime.now(timezone.utc).isoformat(timespec="seconds"), "path": path,
@@ -780,7 +780,7 @@ def main():
     p.add_argument("--account", required=True)
     p.add_argument("--text", required=True)
     p.add_argument("--nth", type=int, default=None)
-    p = sp("reads", cmd_browser, "chat and inbox bundle GETs with times; --match filters recorded URLs")
+    p = sp("reads", cmd_browser, "chat, inbox bundle and /img media GETs with times; --match filters recorded URLs")
     p.add_argument("--last", type=int, default=50)
     p.add_argument("--match")
     sp("visibility", cmd_browser, "emulate tab hide/return (visibilitychange; focus on visible)"

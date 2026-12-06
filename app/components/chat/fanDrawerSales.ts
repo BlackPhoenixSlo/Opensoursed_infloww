@@ -107,7 +107,7 @@ export function pickThumbs(media: FanChatMediaItem["media"]): PpvSaleThumb[] {
     const fullUrl =
       f.full?.url ?? f.preview?.url ?? f.squarePreview?.url ?? f.thumb?.url ?? "";
     const isVideo = m.type === "video";
-    const videoUrl = isVideo ? (f.full?.url ?? f.preview?.url ?? "") : "";
+    const videoUrl = isVideo ? (m.videoSources?.["240"] || m.videoSources?.["720"] || f.full?.url || f.preview?.url || "") : "";
     return {
       rawUrl: thumbUrl ?? "",
       rawFullUrl: fullUrl ?? "",

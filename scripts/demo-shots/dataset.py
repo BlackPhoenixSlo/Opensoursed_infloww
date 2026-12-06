@@ -399,6 +399,7 @@ def _thread(d: Dataset, rng: random.Random) -> dict[str, Any]:
         (13.9, True, "The second one 🔥🔥", {}),
         (13.8, True, "", {"tip": 5000}),
         (6, False, "Stop it 🙈 a little thank-you from the beach", {"image": "media/media-14.jpg"}),
+        (5.95, False, "", {"video": "media/media-14.jpg"}),
         (5.9, False, "You just made my whole day, thank you so much!", {}),
         (3, True, "Can't wait for the next set 👀", {}),
         (2.9, True, "Same time tomorrow? 😏", {}),

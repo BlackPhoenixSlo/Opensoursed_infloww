@@ -195,6 +195,35 @@ describe("MessageList viewer on a video", () => {
     expect(dialog.querySelector("img")).toBeNull();
   });
 
+  it("plays OF's 240p rendition by default; the quality button swaps to the original and keeps the playhead", () => {
+    const LOW = "https://cdn/clip-240.mp4";
+    const { container } = renderWithProviders(
+      <MessageList {...baseProps} ownerUserId={555}
+                   messages={incoming([video({ videoSources: { "240": LOW, "720": "https://cdn/clip-720.mp4" } })])} />,
+    );
+    const dialog = openViewer(container);
+    const el = dialog.querySelector("video")!;
+    expect(el.getAttribute("src")).toContain(encodeURIComponent(LOW));
+    const btn = dialog.querySelector<HTMLButtonElement>("[data-testid=video-quality]")!;
+    expect(btn.textContent).toBe("240p");
+    Object.defineProperty(el, "currentTime", { value: 12, writable: true, configurable: true });
+    fireEvent.click(btn);
+    expect(dialog.querySelector("video")).toBe(el);
+    expect(el.getAttribute("src")).toContain(encodeURIComponent(CLIP));
+    expect(btn.textContent).toBe("HD");
+    expect(window.localStorage.getItem("chatterly:video-quality")).toBe("hd");
+    el.currentTime = 0;
+    fireEvent(el, new Event("loadedmetadata"));
+    expect(el.currentTime).toBe(12);
+  });
+
+  it("no quality button when OF ships a single rendition", () => {
+    const { container } = renderWithProviders(
+      <MessageList {...baseProps} messages={incoming([video()])} ownerUserId={555} />,
+    );
+    expect(openViewer(container).querySelector("[data-testid=video-quality]")).toBeNull();
+  });
+
   it("on an image renders an img and no video", () => {
     const { container } = renderWithProviders(
       <MessageList {...baseProps} messages={incoming([photo(601)])} ownerUserId={555} />,

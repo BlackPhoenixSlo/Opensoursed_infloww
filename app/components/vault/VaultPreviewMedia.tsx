@@ -4,10 +4,11 @@
 import { type ReactNode, useEffect, useRef, useState } from "react";
 import { Loader2 } from "lucide-react";
 
-import { gifClipSrc, isDrmOnlyVideo, progressiveVideoSrc } from "@/components/chat/VaultPicker";
+import { gifClipSrc, hdVideoSrc, isDrmOnlyVideo, progressiveVideoSrc } from "@/components/chat/VaultPicker";
 import { releaseVideo } from "@/components/chat/VaultGifLoop";
 import ImageLightbox from "@/components/vault/ImageLightbox";
 import { useStillLadder } from "@/hooks/useStillLadder";
+import { useQualityVideo, VideoQualityButton } from "@/hooks/useVideoQuality";
 import { mirrorFullSrc, proxyImage } from "@/lib/mediaUrl";
 import { type VaultMedia } from "@/lib/relay";
 
@@ -16,7 +17,8 @@ const VIDEO_LOAD_TIMEOUT_MS = 15_000;
 type VideoLoad = "loading" | "ready" | "error";
 const toReady = (s: VideoLoad): VideoLoad => (s === "loading" ? "ready" : s);
 
-function VaultInlineVideo({ src, poster, h }: { src: string; poster?: string; h: string }) {
+function VaultInlineVideo({ low, hd, poster, h }: { low: string; hd: string | null; poster?: string; h: string }) {
+  const { ref, src: qSrc, quality, canSwitch, toggle, onLoadedMetadata } = useQualityVideo(low, hd);
   const [state, setState] = useState<VideoLoad>("loading");
   const revealTimer = useRef<number | undefined>(undefined);
 
@@ -42,17 +44,20 @@ function VaultInlineVideo({ src, poster, h }: { src: string; poster?: string; h:
   return (
     <>
       <video
-        src={src}
+        ref={ref}
+        src={qSrc ?? undefined}
         poster={poster}
         controls
         loop
         playsInline
         preload="auto"
+        onLoadedMetadata={onLoadedMetadata}
         onLoadedData={onPlayable}
         onCanPlay={onPlayable}
         onError={() => setState("error")}
         className={`vault-video w-full ${h} object-contain bg-black${state === "loading" ? " invisible min-h-[160px]" : ""}`}
       />
+      {canSwitch && state === "ready" && <VideoQualityButton quality={quality} onToggle={toggle} />}
       {state === "loading" && (
         <div role="status" aria-label="Loading video" className="absolute inset-0 grid place-items-center bg-black text-fg-dim">
           <Loader2 size={24} className="animate-spin" aria-hidden />
@@ -172,7 +177,8 @@ export default function VaultPreviewMedia({
       ) : playable ? (
         <VaultInlineVideo
           key={rawSrc}
-          src={proxyImage(rawSrc, accountId, m.id)}
+          low={proxyImage(rawSrc, accountId, m.id)}
+          hd={proxyImage(hdVideoSrc(m), accountId, m.id) || null}
           poster={still.src || undefined}
           h={h}
         />

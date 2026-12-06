@@ -74,7 +74,7 @@ class Router:
     def _file(self, route, f: Path | None):
         if f is None:
             return route.fulfill(status=404, body="")
-        return route.fulfill(status=200, body=f.read_bytes(), content_type="image/jpeg",
+        return route.fulfill(status=200, body=f.read_bytes(), content_type="video/mp4" if f.suffix == ".mp4" else "image/jpeg",
                              headers={"cache-control": "max-age=3600"})
 
     def handle(self, route, request):

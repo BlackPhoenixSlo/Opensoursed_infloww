@@ -5,20 +5,22 @@ import { useEffect, useRef, useState } from "react";
 import { useModalFocus } from "@/components/ui/ifModal";
 
 import { type VaultMedia } from "@/lib/relay";
+import { useQualityVideo, VideoQualityButton } from "@/hooks/useVideoQuality";
 import { proxyImage } from "@/lib/mediaUrl";
+import { videoSrc } from "@/lib/videoQuality";
 
 
 // Never falls back to files.preview.url: it is a poster JPEG, which <video> and /img/scrub cannot play.
 export function progressiveVideoSrc(m: VaultMedia): string | null {
-  return m.type === "video" ? clipUrl(m) : null;
+  return m.type === "video" ? videoSrc(m, "low") : null;
+}
+
+export function hdVideoSrc(m: VaultMedia): string | null {
+  return m.type === "video" ? videoSrc(m, "hd") : null;
 }
 
 export function gifClipSrc(m: VaultMedia): string | null {
-  return m.type === "gif" ? clipUrl(m) : null;
-}
-
-function clipUrl(m: VaultMedia): string | null {
-  return m.videoSources?.["240"] || m.videoSources?.["720"] || m.files?.full?.url || null;
+  return m.type === "gif" ? videoSrc(m, "low") : null;
 }
 
 // DRM-only videos are SAMPLE-AES encrypted: these OF poster frames are their only renderable form.
@@ -79,7 +81,10 @@ export function VaultVideoPreview({
       });
     }
   }, [rawSrc, media]);
-  const src = proxyImage(rawSrc, accountId, media.id);
+  const { ref, src, quality, canSwitch, toggle, onLoadedMetadata } = useQualityVideo(
+    proxyImage(rawSrc, accountId, media.id) || null,
+    proxyImage(hdVideoSrc(media), accountId, media.id) || null,
+  );
   const poster = proxyImage(
     media.files?.preview?.url || media.files?.thumb?.url || null,
     accountId,
@@ -137,21 +142,26 @@ export function VaultVideoPreview({
             </div>
           </>
         ) : !showError ? (
-          <video
-            src={src}
-            poster={poster || undefined}
-            autoPlay
-            controls
-            loop
-            playsInline
-            onError={() => {
-              setLoadError(true);
-              console.warn("[vault-preview] video element error", {
-                id: media.id, rawSrc, src,
-              });
-            }}
-            className="vault-video max-w-[92vw] max-h-[88vh] rounded-md shadow-2xl bg-black"
-          />
+          <div className="relative">
+            <video
+              ref={ref}
+              src={src ?? undefined}
+              poster={poster || undefined}
+              autoPlay
+              controls
+              loop
+              playsInline
+              onLoadedMetadata={onLoadedMetadata}
+              onError={() => {
+                setLoadError(true);
+                console.warn("[vault-preview] video element error", {
+                  id: media.id, rawSrc, src,
+                });
+              }}
+              className="vault-video max-w-[92vw] max-h-[88vh] min-h-[60vh] object-contain rounded-md shadow-2xl bg-black"
+            />
+            {canSwitch && <VideoQualityButton quality={quality} onToggle={toggle} />}
+          </div>
         ) : (
           <div className="px-6 py-12 bg-panel rounded-md text-sm text-fg-dim border border-border max-w-md text-center space-y-2">
             <div>
