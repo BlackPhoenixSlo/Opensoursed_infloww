@@ -331,7 +331,7 @@ describe("the overlay and the search", () => {
   });
 
   const PRESSED = { ...INITIAL_FILL, account: "a", open: "New Sub", inflight: { [fillKey("a", "New Sub")]: 1 } };
-  const FILL_OPEN = { ...INITIAL_FILL, account: "a", open: "New Sub", dialog: { sequence: "New Sub", req: 1, status: "no_fit" as const, refusal: null, freePreviews: false } };
+  const FILL_OPEN = { ...INITIAL_FILL, account: "a", open: "New Sub", dialog: { sequence: "New Sub", req: 1, status: "no_fit" as const, refusal: null } };
   const answer: Action = { type: "fill", action: { type: "answered", account: "a", sequence: "New Sub", req: 1, status: "no_fit" } };
   it.each<[string, Partial<ScriptsPageState>, Action, { modal: Modal | null; dialog: boolean }]>([
     ["a Fill answer that opens the dialog replaces an open Share", { account: "a", modal: { kind: "share" }, fill: PRESSED },

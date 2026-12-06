@@ -45,7 +45,6 @@ export interface FillDialogState {
   req: number;
   status: FillStatus | null;
   refusal: string | null;
-  freePreviews: boolean;
 }
 
 export interface ScriptFillState {
@@ -72,7 +71,6 @@ export type Action =
   | ({ type: "describeRefused"; message: string } & Pin)
   | ({ type: "undoPress" } & Pin)
   | ({ type: "undone"; result: FillUndoResult } & Pin)
-  | { type: "freePreviews"; on: boolean }
   | { type: "dismiss"; account: string | null; sequence: string }
   | { type: "close" }
   | { type: "reset"; account: string | null };
@@ -135,10 +133,9 @@ export function scriptFillReducer(s: ScriptFillState, a: Action): ScriptFillStat
       const e = ended(s, a);
       if (!e) return s;
       if (!shown(s, a)) return e;
-      const freePreviews = s.dialog?.sequence === a.sequence && s.dialog.freePreviews;
       const dialog: FillDialogState = a.type === "answered"
-        ? { sequence: a.sequence, req: a.req, status: a.status, refusal: null, freePreviews }
-        : { sequence: a.sequence, req: a.req, status: null, refusal: a.message, freePreviews };
+        ? { sequence: a.sequence, req: a.req, status: a.status, refusal: null }
+        : { sequence: a.sequence, req: a.req, status: null, refusal: a.message };
       return { ...e, dialog };
     }
     case "describeRefused": {
@@ -157,8 +154,6 @@ export function scriptFillReducer(s: ScriptFillState, a: Action): ScriptFillStat
         left: leftTotal(counts) > 0 ? { ...e.left, [key]: counts } : without(e.left, key),
       };
     }
-    case "freePreviews":
-      return s.dialog && s.dialog.freePreviews !== a.on ? { ...s, dialog: { ...s.dialog, freePreviews: a.on } } : s;
     case "dismiss": {
       const key = fillKey(a.account, a.sequence);
       return { ...s, notices: without(s.notices, key), left: without(s.left, key) };

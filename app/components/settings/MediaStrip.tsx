@@ -15,13 +15,18 @@ export function MediaStrip({
   return (
     <div className="flex items-center gap-1.5 mt-2 flex-wrap">
       {media.slice(0, 6).map((m) => {
-        const thumb = thumbSrc ? thumbSrc(m) : proxyImage(
-          m.files?.thumb?.url || m.files?.squarePreview?.url || m.files?.preview?.url || null, accountId);
+        const signed = proxyImage(
+          m.files?.thumb?.url || m.files?.squarePreview?.url || m.files?.preview?.url || null, accountId, m.id);
+        const thumb = thumbSrc ? thumbSrc(m) : signed;
         return (
           <div key={m.id} data-media-id={m.id} data-media-type={m.type ?? undefined}
                className="relative w-10 h-10 rounded border border-border overflow-hidden bg-bg-elev-1">
             {thumb ? (
-              <img src={thumb} alt="" loading="lazy" decoding="async" className="w-full h-full object-cover" />
+              <img src={thumb} alt="" loading="lazy" decoding="async" className="w-full h-full object-cover"
+                 onError={(e) => {
+                   const img = e.currentTarget;
+                   if (signed && !img.dataset.fallback) { img.dataset.fallback = "1"; img.src = signed; }
+                 }} />
             ) : (
               <div className="w-full h-full grid place-items-center text-[9px] text-fg-dim">
                 {m.type ?? "?"}

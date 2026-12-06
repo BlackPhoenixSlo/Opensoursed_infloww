@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from "vitest";
-import { cleanup, render } from "@testing-library/react";
+import { cleanup, fireEvent, render } from "@testing-library/react";
 
 import { MediaStrip } from "@/components/settings/MediaStrip";
 import { proxyImage } from "@/lib/mediaUrl";
@@ -15,13 +15,22 @@ const srcs = (c: HTMLElement) => [...c.querySelectorAll("img")].map((i) => i.get
 describe("MediaStrip", () => {
   it("without thumbSrc: the OF thumb through proxyImage, the type when there is none (callers unchanged)", () => {
     const { container, getByText } = render(<MediaStrip media={media} accountId="acc-a" />);
-    expect(srcs(container)).toEqual([proxyImage("https://cdn.example/t1.jpg", "acc-a")]);
+    expect(srcs(container)).toEqual([proxyImage("https://cdn.example/t1.jpg", "acc-a", 1)]);
     expect(getByText("video")).toBeTruthy();
   });
 
   it("with thumbSrc: every tile from it, files ignored", () => {
     const { container } = render(<MediaStrip media={media} accountId="acc-a" thumbSrc={(m) => `/local/${m.id}`} />);
     expect(srcs(container)).toEqual(["/local/1", "/local/2"]);
+  });
+
+  it("a thumbSrc tile that fails to load falls back once to the re-signable OF thumb", () => {
+    const { container } = render(<MediaStrip media={media} accountId="acc-a" thumbSrc={(m) => `/local/${m.id}`} />);
+    const [one, two] = [...container.querySelectorAll("img")];
+    fireEvent.error(one);
+    fireEvent.error(one);
+    fireEvent.error(two);
+    expect(srcs(container)).toEqual([proxyImage("https://cdn.example/t1.jpg", "acc-a", 1), "/local/2"]);
   });
 
   it("each tile carries its media id (data-media-id), a stable hook for UI tests", () => {

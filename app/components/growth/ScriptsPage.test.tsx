@@ -254,7 +254,7 @@ describe("the saved replies are the scripts", () => {
     const [first, second] = rows();
     expect(within(first).getByText("Greeting")).toBeInTheDocument();
     expect(within(first).getByText("Hey there")).toBeInTheDocument();
-    expect(within(first).getByText("photo")).toBeInTheDocument();
+    expect(within(first).getByRole("presentation").getAttribute("src")).toContain("/admin/vault-ai/thumb?");
     expect(within(first).getByLabelText("Tagged Creators: 2")).toBeInTheDocument();
     expect(within(first).queryByText(/^\$\d/)).toBeNull();
     expect(within(second).getByText("Unlock this one")).toBeInTheDocument();
@@ -1317,7 +1317,7 @@ describe("Fill with content", () => {
     fireEvent.click(btn);
     await waitFor(() => expect(fillButton()).toBeDisabled());
     fireEvent.click(fillButton());
-    expect(applyCalls()).toEqual([[APPLY_A, { sequence: "New Sub", free_previews: false }]]);
+    expect(applyCalls()).toEqual([[APPLY_A, { sequence: "New Sub" }]]);
     const reads = listReads();
     answer.resolve(OK);
     const notice = await screen.findByRole("status", { name: "Fill notice" });
@@ -1346,7 +1346,7 @@ describe("Fill with content", () => {
     });
     await waitFor(() => expect(applyCalls()).not.toHaveLength(0));
     await act(async () => { await new Promise((r) => setTimeout(r, 20)); });
-    expect(applyCalls()).toEqual([[APPLY_A, { sequence: "New Sub", free_previews: false }]]);
+    expect(applyCalls()).toEqual([[APPLY_A, { sequence: "New Sub" }]]);
     answer.resolve(OK);
     await screen.findByRole("status", { name: "Fill notice" });
     expect(applyCalls()).toHaveLength(1);
@@ -1480,18 +1480,11 @@ describe("Fill with content", () => {
     const ready = await screen.findByRole("dialog", { name: "Fill with content" });
     await within(ready).findByText("Ready to fill.");
     expect(applyCalls()).toHaveLength(2);
-    const preview = within(ready).getByRole("checkbox", { name: "Add a free preview photo to each paid step" });
-    expect(preview).not.toBeChecked();
-    fireEvent.click(preview);
-    expect(preview).toBeChecked();
-    await waitFor(() => expect(post.mock.calls).toContainEqual([PLAN_A, { sequence: "New Sub", free_previews: true }]));
-    await within(ready).findByText("Ready to fill.");
     answer = OK;
     fireEvent.click(within(ready).getByRole("button", { name: "Fill with content" }));
     expect(await screen.findByRole("status", { name: "Fill notice" })).toHaveTextContent("Added 3 items to 2 steps");
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
-    const off = { sequence: "New Sub", free_previews: false };
-    expect(applyCalls()).toEqual([[APPLY_A, off], [APPLY_A, off], [APPLY_A, { ...off, free_previews: true }]]);
+    expect(applyCalls()).toEqual([[APPLY_A, { sequence: "New Sub" }], [APPLY_A, { sequence: "New Sub" }], [APPLY_A, { sequence: "New Sub" }]]);
   });
 
   it("not_enough_content offers to describe; Describe content starts describe-all with target 1000", async () => {

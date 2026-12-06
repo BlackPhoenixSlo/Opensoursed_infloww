@@ -6,6 +6,7 @@ import {
 import { Image as ImageIcon, Info, LayoutGrid, List, Search, Video, Workflow, type LucideIcon } from "lucide-react";
 
 import { MediaStrip } from "@/components/settings/MediaStrip";
+import { mirrorThumbSrc } from "@/lib/mediaUrl";
 import { EntryList, ScriptCard, ShowMore, StepBadge, StepConnector } from "@/components/growth/ScriptsParts";
 import { useGrantedPages } from "@/components/shell/useGrantedPages";
 import { EmptyState, IfButton, IfNativeSelect } from "@/components/ui/infloww";
@@ -113,7 +114,10 @@ function Cards({ rows, accountId, expanded, sent = NO_FAN_SENT, now = 0, onItemC
               : <StepBadge label={label} />}
             connector={label != null && i < rows.length - 1 && rows[i + 1].sequence === sequence && <StepConnector />}
             raw={t.displayText}
-            media={t.media.length > 0 && <MediaStrip media={t.media} accountId={accountId} />}
+            media={t.media.length > 0 && (
+              <MediaStrip media={t.media} accountId={accountId}
+                          thumbSrc={accountId ? (m) => mirrorThumbSrc(accountId, m.id) : undefined} />
+            )}
             price={t.price}
             notes={r?.notes}
             clampText

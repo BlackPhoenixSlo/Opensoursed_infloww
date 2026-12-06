@@ -312,8 +312,9 @@ describe("Scripts popover: Expanded view", () => {
   it("on: thumbnails (6 and +N), price and Entry list counts; off: a photo / video summary, the price, no counts", async () => {
     await openPill();
     const gallery = () => within(card("Synthetic gallery"));
-    expect(gallery().getAllByText("photo")).toHaveLength(5);
-    expect(gallery().getByRole("presentation").getAttribute("src")).toContain("/img?");
+    const tiles = gallery().getAllByRole("presentation");
+    expect(tiles).toHaveLength(6);
+    expect(tiles.every((t) => t.getAttribute("src")?.startsWith("/admin/vault-ai/thumb?"))).toBe(true);
     expect(gallery().getByText("+2")).toBeInTheDocument();
     expect(gallery().getByLabelText("Price")).toHaveTextContent("$15");
     expect(within(panel()).getByText("5 scripts")).toBeInTheDocument();

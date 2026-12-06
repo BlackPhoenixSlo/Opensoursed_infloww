@@ -47,7 +47,7 @@ export function PpvTiles({
           m.files?.preview?.url ||
           null;
         // A just-uploaded file has no CDN thumb yet: show its blob preview.
-        const thumb = m._localPreview || proxyImage(rawThumb, accountId);
+        const thumb = m._localPreview || proxyImage(rawThumb, accountId, m.id > 0 ? m.id : null);
         // A still-uploading `_claim` can't be named in `previews`, so OF locks it: render PPV, not FREE.
         const isFreeTile = idx < previews && canBeFreePreview(m);
         const isDragging = reorder.draggingIndex === idx;
