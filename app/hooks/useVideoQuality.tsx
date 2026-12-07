@@ -1,9 +1,9 @@
 "use client";
 
-import { useRef, useState, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 
 import { subscribeToStorage } from "@/lib/storageSync";
-import { isVideoQuality, lightboxBox, type VideoQuality } from "@/lib/videoQuality";
+import { isVideoQuality, lightboxBox, type VideoQuality, type VideoRendition } from "@/lib/videoQuality";
 import { cn } from "@/lib/utils";
 
 const STORAGE_KEY = "chatterly:video-quality";
@@ -30,47 +30,76 @@ export function useVideoQuality(): VideoQuality {
   return useSyncExternalStore(subscribe, readVideoQuality, () => DEFAULT);
 }
 
-export function useQualityVideo(low: string | null, hd: string | null) {
-  const quality = useVideoQuality();
-  const ref = useRef<HTMLVideoElement | null>(null);
+export function useQualityVideo(renditions: readonly VideoRendition[]) {
+  const preferred = useVideoQuality();
+  const [failures, setFailures] = useState<string[]>([]);
+  const available = renditions.filter(({ src }) => !failures.includes(src));
+  const low = available[0];
+  const high = available.at(-1);
+  const current = preferred === "low" ? low : high;
+  const src = current?.src;
+  const canSwitch = available.length > 1;
+
+  const video = useRef<HTMLVideoElement | null>(null);
   const resume = useRef<{ t: number; play: boolean } | null>(null);
-  const src = quality === "low" ? low || hd : hd || low;
-  const canSwitch = !!low && !!hd && low !== hd;
-  const toggle = () => {
-    const el = ref.current;
-    if (el && el.currentTime > 0) resume.current = { t: el.currentTime, play: !el.paused };
-    setVideoQuality(quality === "low" ? "hd" : "low");
-  };
+  const ref = useCallback((el: HTMLVideoElement | null) => {
+    video.current = el;
+    if (!el || !src) return;
+    // Ref cleanup runs before React swaps the source, while the old playhead is still readable.
+    return () => {
+      const t = el.currentTime;
+      const play = !el.paused;
+      if (el.readyState >= 1) resume.current = { t, play };
+      else if (t > 0 || play) resume.current ??= { t, play };
+      video.current = null;
+    };
+  }, [src]);
+  useEffect(() => {
+    const el = video.current;
+    return () => el?.pause();
+  }, []);
   const [aspect, setAspect] = useState<number | null>(null);
   const onLoadedMetadata = () => {
-    const el = ref.current;
-    const r = resume.current;
+    const el = video.current;
+    const saved = resume.current;
     resume.current = null;
-    if (el && el.videoWidth > 0 && el.videoHeight > 0) setAspect(el.videoWidth / el.videoHeight);
-    if (!el || !r) return;
-    el.currentTime = r.t;
-    if (r.play) el.play().catch(() => { });
+    if (!el) return;
+    if (el.videoWidth > 0 && el.videoHeight > 0) setAspect(el.videoWidth / el.videoHeight);
+    if (!saved) return;
+    el.currentTime = Number.isFinite(el.duration) ? Math.min(saved.t, el.duration) : saved.t;
+    if (saved.play) el.play().catch(() => {});
+    else el.pause();
   };
-  return { src, quality, canSwitch, ref, toggle, onLoadedMetadata, box: lightboxBox(aspect) };
+  const onError = () => {
+    if (src) setFailures((urls) => [...urls, src]);
+  };
+  return {
+    videoProps: { ref, src, onLoadedMetadata, onError },
+    failed: !src && renditions.length > 0,
+    label: current?.label ?? "",
+    alternateLabel: (preferred === "low" ? high : low)?.label ?? "",
+    canSwitch,
+    toggle: () => setVideoQuality(preferred === "low" ? "hd" : "low"),
+    box: lightboxBox(aspect),
+  };
 }
 
-export function VideoQualityButton({ quality, onToggle, className }: {
-  quality: VideoQuality; onToggle: () => void; className?: string;
+export function VideoQualityButton({ label, alternateLabel, onToggle, className }: {
+  label: string; alternateLabel: string; onToggle: () => void; className?: string;
 }) {
-  const low = quality === "low";
   return (
     <button
       type="button"
       data-testid="video-quality"
-      aria-label={low ? "Switch to HD quality" : "Switch to low quality"}
-      title={low ? "Playing 240p (fast). Click for HD" : "Playing HD. Click for 240p (loads faster)"}
+      aria-label={`Switch to ${alternateLabel} quality`}
+      title={`Playing ${label}. Click for ${alternateLabel}`}
       onClick={(e) => { e.stopPropagation(); onToggle(); }}
       className={cn(
         "absolute top-2 left-2 z-20 rounded-full border border-white/30 bg-black/65 hover:bg-black/85 px-2 py-0.5 text-[11px] font-semibold text-white",
         className,
       )}
     >
-      {low ? "240p" : "HD"}
+      {label}
     </button>
   );
 }

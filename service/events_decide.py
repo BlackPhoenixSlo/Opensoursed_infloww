@@ -300,10 +300,10 @@ def wants(scope: str, accounts: Optional[frozenset], agencies: frozenset, event:
     return sees(scope, accounts, account_id, any_scope(event))
 
 
-def strips_message(readable: Optional[frozenset], event: Mapping) -> bool:
+def strips_message(scope: str, readable: Optional[frozenset], event: Mapping) -> bool:
     body = event.get("chat_responded")
-    return (readable is not None and isinstance(body, dict) and "message" in body
-            and str(event.get("__account_id")) not in readable)
+    return (isinstance(body, dict) and "message" in body
+            and (scope == "badges" or (readable is not None and str(event.get("__account_id")) not in readable)))
 
 
 def _missed(st: Rings, last_id: Optional[str], sees: Callable[[str], bool],

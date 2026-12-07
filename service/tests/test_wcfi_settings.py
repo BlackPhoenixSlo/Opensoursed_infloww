@@ -8,6 +8,7 @@ _harness.bootstrap()
 import random  # noqa: E402
 from types import SimpleNamespace  # noqa: E402
 
+from automations import _welcome_pace as wp  # noqa: E402
 from automations import full_ai_writers, wcfi_settings as ws  # noqa: E402
 from automations import welcome_chatter_for_info as wc  # noqa: E402
 from automations.wcfi_settings import DEFAULTS, Settings  # noqa: E402
@@ -145,6 +146,29 @@ def case_validate_on_save():
     detail = ws.error_detail({"max_turns": "must be 1 to 60"})
     assert detail["error"] == "invalid_tuning" and "max_turns" in detail["message"], detail
 
+
+
+def case_pace_knobs():
+    assert (DEFAULTS.pace_on, DEFAULTS.read_wpm) == (True, 200)
+    assert DEFAULTS.think == {"simple": (0.2, 1.0), "standard": (1.0, 3.0), "complex": (3.0, 10.0),
+                              "sensitive": (10.0, 30.0)}
+    s = Settings.from_steps({"tuning": {"pace_on": False, "read_wpm": 5000,
+                                        "think_s": {"simple": [2, 1], "complex": [0, 99], "sensitive": "x"}}})
+    assert (s.pace_on, s.read_wpm) == (False, 1000), s
+    assert s.think == {**DEFAULTS.think, "simple": (1.0, 2.0), "complex": (0.0, 60.0)}, s.think
+    assert Settings.from_steps({"tuning": {"pace_on": "no", "read_wpm": 2.5}}).pace_on is True
+    assert Settings.from_steps({"tuning": DEFAULTS.to_json()}) == DEFAULTS
+    got = ws.validate({"pace_on": "on", "read_wpm": 10, "think_s": {"simple": [3, 1], "zzz": [1, 2],
+                                                                     "complex": [1, 61], "standard": [1]}})
+    assert got == {"pace_on": "must be true or false", "read_wpm": "must be 60 to 1000",
+                   "think_s.simple": "needs [low, high] seconds, 0 to 60, low first",
+                   "think_s.zzz": "unknown reply kind",
+                   "think_s.complex": "needs [low, high] seconds, 0 to 60, low first",
+                   "think_s.standard": "needs [low, high] seconds, 0 to 60, low first"}, got
+    assert ws.validate({"think_s": []}) == {"think_s": "must be an object"}
+    assert ws.validate({"pace_on": False, "read_wpm": 250, "think_s": {"sensitive": [5, 12.5]}}) == {}
+    lim = ws.limits_json()
+    assert lim["read_wpm"] == [60, 1000] and lim["think_max"] == 60 and lim["kinds"] == list(wp.KINDS), lim
 
 if __name__ == "__main__":
     _harness.run()

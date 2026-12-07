@@ -4,6 +4,7 @@ import asyncio
 import json
 import logging
 import random
+import time
 from collections import Counter
 from dataclasses import dataclass
 from datetime import datetime, timedelta
@@ -50,7 +51,7 @@ from ._inbound import (
 )
 from ._fan_notes import build_facts_note, facts_from_fan, push_nick_and_notes
 from .names import build_structured_nickname, durable_fan_name, resolve_fan_name
-from ._knobs import coerce_ids
+from ._knobs import coerce_ids, test_mode
 from ._intent import content_payer_fans
 from ._typing_hold import (
     hold_with_typing, load_typing_indicator, load_typing_wpm, typing_delay_seconds,
@@ -64,6 +65,7 @@ from . import wcfi_decide
 from .wcfi_settings import DEFAULTS, Settings
 from . import wcfi_settings
 from . import _reply_shape
+from . import _welcome_pace
 from ._wordfilter import (
     banned_hit_summary, load_banned_words,
 )
@@ -374,6 +376,7 @@ def _build_messages(persona: str, f: Fan, c: _Candidate,
                     address: str | None = None,
                     settings: Settings = DEFAULTS,
                     rng: Any = None,
+                    pick: str | None = None,
                     ) -> tuple[list[dict], list[str]]:
     rng = rng or random
     questions = _questions_still_needed(f, asked, settings)
@@ -437,6 +440,9 @@ def _build_messages(persona: str, f: Fan, c: _Candidate,
             ask = rng.random() >= 0.6
         else:
             ask = rng.random() >= breather_p
+    if ask and pick in presented:
+        question_lines = dict(questions)[pick]
+        presented = [pick]
     if not ask:
         presented = []
 
@@ -585,6 +591,38 @@ def _extract_worthwhile(f: Fan, c: _Candidate) -> bool:
         return True
     return any(mentions_self_claim(b)
                for d, b in c.messages[-_EXTRACT_HISTORY_TAIL:] if d == "out")
+
+
+def _fan_turn(messages: list[tuple[str, str]]) -> tuple[int, str, list[str]]:
+    i = len(messages)
+    while i > 0 and messages[i - 1][0] == "in":
+        i -= 1
+    her = next((b for d, b in reversed(messages[:i]) if d == "out" and b), "")
+    return i, her, [b for _, b in messages[i:] if b]
+
+
+# Below Jev's 0.5: a missed fact costs more than one cheap extract call, and bare answers ("24", "Tbay") score ~0.4.
+_GATE_MIN = 0.2
+
+
+def _her_run(messages: list[tuple[str, str]], i: int) -> list[str]:
+    j = i
+    while j > 0 and messages[j - 1][0] == "out":
+        j -= 1
+    return [b for _, b in messages[j:i] if b]
+
+
+def _extract_gate(f: Fan, c: _Candidate, info) -> tuple[_Candidate, int] | None:
+    if info is None:
+        return c, _EXTRACT_HISTORY_TAIL
+    i, _, run = _fan_turn(c.messages)
+    hers = _her_run(c.messages, i)
+    if (not any(p >= _GATE_MIN and not nonempty(getattr(f, k, None)) for k, p in info.stated.items())
+            and not any(mentions_self_claim(b) for b in hers)):
+        return None
+    sub = _Candidate(c.fan_id)
+    sub.messages = [("out", b) for b in hers] + [("in", b) for b in run]
+    return sub, max(1, len(sub.messages))
 
 
 def _claim_updates(f: Fan, claims) -> dict:
@@ -1081,7 +1119,7 @@ async def _load_run_config(account_id: str, payload: dict, knobs: _PayloadKnobs,
 
 TurnKind = Literal["sent", "dry_run", "cooldown", "locked", "closing_cut", "closing_preview",
                    "graduated", "generate_failed", "empty", "echo", "banned", "send_failed",
-                   "no_id", "sticker_failed", "no_anchor", "refused"]
+                   "no_id", "sticker_failed", "no_anchor", "refused", "double_text"]
 
 
 @dataclass
@@ -1134,6 +1172,12 @@ class _Turn:
     out: TurnOutcome
     f: Fan
     sent_ok: bool = False
+    t0: float = 0.0
+    info: Any = None
+    extract_ran: bool = False
+    bumped: bool = False
+    requeue: bool = False
+    pace: _welcome_pace.Plan | None = None
 
 
 def _gather_lane(t: _Turn, asked: set[str]) -> tuple[bool, _openers.Opener | None]:
@@ -1167,12 +1211,49 @@ async def _close_with_ppv(t: _Turn) -> bool:
     return False
 
 
+_JEV_THREAD = 12
+
+
+def _recent_open(f: Fan, settings: Settings) -> bool:
+    return "recent_events" in settings.ask_order and not nonempty(getattr(f, "recent_events", None))
+
+
+async def _ask_jev(cfg: _RunConfig, c: _Candidate, f: Fan, asked: set[str]):
+    from . import _info_jev as ij
+    i, her, run = _fan_turn(c.messages)
+    if not run:
+        return None
+    offered = ij.fields_of_keys([k for k, _ in _questions_still_needed(f, asked, cfg.settings)])
+    thread = [{"from": "fan" if d == "in" else "her", "text": b} for d, b in c.messages[:i][-_JEV_THREAD:] if b]
+    st = ij.state({"fan_new_messages": run, "thread": thread, "her_last_line": her or "none"},
+                  ij.asked_counts(asked, offered), offered)
+    try:
+        return await run_slot.freed(ij.ask(st, cfg.account_id, offered, timeout_s=ij.TIMEOUT_S,
+                                           kind=cfg.settings.pace_on, recent=_recent_open(f, cfg.settings)),
+                                    budget_s=INLINE_MAX_S)
+    except ij.GateError as e:
+        log.info("welcome_chatter_for_info jev skipped account=%s fan=%s: %s", cfg.account_id, c.fan_id, e)
+        return None
+
+
+def _pick_key(t: _Turn, asked: set[str]) -> str | None:
+    if t.info is None or t.info.pick is None:
+        return None
+    from . import _info_jev as ij
+    return ij.key_of_field(t.info.pick, [k for k, _ in _questions_still_needed(t.f, asked, t.cfg.settings)])
+
+
 async def _turn_fill_facts(t: _Turn) -> str | None:
     account_id, fan_id = t.cfg.account_id, t.c.fan_id
     prior = {}
+    gate = _extract_gate(t.f, t.c, t.info)
+    if gate is None:
+        return None
+    cand, tail = gate
+    t.extract_ran = _extract_worthwhile(t.f, cand)
     try:
-        updates = await _extract_facts(account_id, fan_id, t.f, t.c, t.cfg.model,
-                                      _EXTRACT_HISTORY_TAIL, persona=t.cfg.persona)
+        updates = await _extract_facts(account_id, fan_id, t.f, cand, t.cfg.model,
+                                      tail, persona=t.cfg.persona)
         if updates:
             prior = {key: getattr(t.f, key) for key in updates}
             for key, value in updates.items():
@@ -1233,6 +1314,7 @@ def _turn_sticker_roll(t: _Turn) -> str:
 async def _turn_generate(t: _Turn, asked: set, opener, fan_lang: str,
                          sticker_mode: str, purpose: str = _PURPOSE) -> tuple[str, list[str]] | None:
     cfg, c = t.cfg, t.c
+    pick = _pick_key(t, asked)
     msgs, presented = _build_messages(
         cfg.persona, t.f, c, asked, cfg.history_tail,
         style_on=cfg.style_on, nonnative_on=cfg.nonnative_on,
@@ -1242,7 +1324,7 @@ async def _turn_generate(t: _Turn, asked: set, opener, fan_lang: str,
         sticker_mode=sticker_mode,
         day=cfg.day,
         opener=opener, v=cfg.voice_blocks, guardrail=cfg.guardrail, address=cfg.fan_address,
-        settings=cfg.settings)
+        settings=cfg.settings, pick=pick)
     try:
         res = await freed_chat(
             budget_s=INLINE_MAX_S,
@@ -1333,15 +1415,65 @@ def _turn_keys(t: _Turn) -> tuple[str, str, str]:
     return "welcome_chatter", anchor, f"{anchor}:sticker"
 
 
+def _pace_live(cfg: _RunConfig) -> bool:
+    return cfg.settings.pace_on and not test_mode()
+
+
+def _turn_pace(t: _Turn, typing: list[float]) -> _welcome_pace.Plan:
+    s = t.cfg.settings
+    _, _, run = _fan_turn(t.c.messages)
+    return _welcome_pace.plan(
+        " ".join(run), t.info.kind if t.info is not None else None, typing, time.monotonic() - t.t0,
+        wpm=s.read_wpm, think=s.think, rng=random.Random(f"pace:{t.c.fan_id}:{t.c.last_in_id}"))
+
+
+async def _newest_inbound_id(account_id: str, fan_id: int) -> str | None:
+    async with get_session() as s:
+        mid = (await s.execute(
+            select(Message.message_id)
+            .where(Message.account_id == str(account_id), Message.fan_id == int(fan_id),
+                   Message.direction == "in", Message.is_unsent.is_(False))
+            .order_by(Message.created_at.desc(), Message.message_id.desc()).limit(1)
+        )).scalar_one_or_none()
+    return None if mid is None else str(mid)
+
+
+async def _double_texted(t: _Turn) -> bool:
+    if t.c.last_in_id is None:
+        return False
+    newest = await _newest_inbound_id(t.cfg.account_id, t.c.fan_id)
+    if newest is None or newest == t.c.last_in_id:
+        return False
+    t.out.kind = "double_text"
+    t.requeue = True
+    log.info("welcome_chatter_for_info fan wrote again mid-reply account=%s fan=%s — stopped",
+             t.cfg.account_id, t.c.fan_id)
+    return True
+
+
+async def _turn_bump(t: _Turn) -> None:
+    if t.bumped or t.cfg.dry_run:
+        return
+    t.bumped = True
+    # Before the send on purpose: _MAX_TURNS counts attempts, so an undeliverable fan still graduates.
+    await _bump_attempt(t.cfg.account_id, t.c.fan_id, t.now)
+
+
 async def _turn_send_bubbles(t: _Turn, parts: list[str]) -> bool:
     cfg, out = t.cfg, t.out
     account_id, fan_id = cfg.account_id, t.c.fan_id
     kind, anchor, _ = _turn_keys(t)
+    typing = [typing_delay_seconds(p, cfg.typing_wpm) for p in parts]
+    if parts and _pace_live(cfg):
+        t.pace = _turn_pace(t, typing)
     for idx, part in enumerate(parts):
-        await hold_with_typing(account_id, fan_id,
-                               typing_delay_seconds(part, cfg.typing_wpm),
-                               typing_indicator=cfg.typing_indicator)
+        quiet = t.pace.hold_s if idx == 0 and t.pace is not None else 0.0
+        await hold_with_typing(account_id, fan_id, quiet + typing[idx],
+                               typing_indicator=cfg.typing_indicator, quiet_s=quiet)
         await dm_rate.turn(account_id, release_budget_s=INLINE_MAX_S)
+        if await _double_texted(t):
+            return True
+        await _turn_bump(t)
         try:
             result = await asyncio.to_thread(lambda p=part, i=idx: send_ops.automated_sync(
                 account_id, kind, fan_id, anchor,
@@ -1386,10 +1518,16 @@ async def _turn_send_sticker(t: _Turn, sticker_tag, parts: list[str]) -> bool:
     if gid is None:
         return False
     srng = random.Random(f"sdelay:{fan_id}:{gid}")
-    await hold_with_typing(account_id, fan_id,
-                           2.0 + 4.0 * srng.random(),
-                           typing_indicator=t.cfg.typing_indicator)
+    delay = 2.0 + 4.0 * srng.random()
+    if not parts and _pace_live(t.cfg):
+        t.pace = _turn_pace(t, [delay])
+    quiet = t.pace.hold_s if not parts and t.pace is not None else 0.0
+    await hold_with_typing(account_id, fan_id, quiet + delay,
+                           typing_indicator=t.cfg.typing_indicator, quiet_s=quiet)
     await dm_rate.turn(account_id, release_budget_s=INLINE_MAX_S)
+    if await _double_texted(t):
+        return False
+    await _turn_bump(t)
     kind, _, sticker = _turn_keys(t)
     try:
         result = await asyncio.to_thread(lambda g=gid: send_ops.automated_sync(
@@ -1428,7 +1566,8 @@ async def _turn_bookkeep(t: _Turn, parts: list[str], presented, asked: set,
         await _openers.record_used(account_id, fan_id, t.f,
                                    t.profile, opener.slot)
     await _maybe_refresh_profile(account_id, fan_id, t.c.fan_msg_n, t.now)
-    t.out.kind = "sent"
+    if t.out.kind != "double_text":
+        t.out.kind = "sent"
     t.out.replies_sent += 1
 
 
@@ -1491,6 +1630,8 @@ async def _turn(cfg: _RunConfig, c: _Candidate, fan_row: Fan | None,
             return t.out
         if str(fan_id) in held:
             raise send_ops.SendRefused(409, "fan_held", target=str(fan_id))
+        t.t0 = time.monotonic()
+        t.info = await _ask_jev(cfg, c, t.f, wcfi_decide.asked_topics(t.f))
         if reason := await _turn_fill_facts(t):
             t.out.kind, t.out.refused = "refused", reason
             return t.out
@@ -1508,6 +1649,8 @@ async def _turn(cfg: _RunConfig, c: _Candidate, fan_row: Fan | None,
             if started:
                 t.out.kind, t.out.refused = "refused", "turn_started"
                 return t.out
+        if not cfg.dry_run:
+            await _turn_mark_read(t)
         await _turn_push_nickname(t)
         fan_lang = _language.resolve_language(cfg.account_lang, getattr(t.f, "language", None))
         sticker_mode = _turn_sticker_roll(t)
@@ -1516,32 +1659,45 @@ async def _turn(cfg: _RunConfig, c: _Candidate, fan_row: Fan | None,
             return t.out
         raw, presented = gen
         raw, sticker_tag = await _turn_tag_and_finalize(t, raw, sticker_mode, fan_lang)
-        if not cfg.dry_run:
-            # Before the send on purpose: _MAX_TURNS counts attempts, so an undeliverable fan still graduates.
-            await _bump_attempt(account_id, fan_id, now)
         parts = await _turn_shape(t, raw, fan_lang, sticker_tag)
         if parts is None:
+            await _turn_bump(t)
             return t.out
         if cfg.dry_run:
             t.out.kind, t.out.replies_sent = "dry_run", 1
             return t.out
         try:
-            if await _turn_send_bubbles(t, parts):
-                return t.out
-            sticker_sent = await _turn_send_sticker(t, sticker_tag, parts)
+            stop = await _turn_send_bubbles(t, parts)
+            sticker_sent = False if stop else await _turn_send_sticker(t, sticker_tag, parts)
         except run_slot.SlotLost:
             if t.sent_ok:
                 await _turn_bookkeep(t, parts, presented, asked, opener)
             raise
+        if t.out.kind == "double_text":
+            if t.sent_ok:
+                await _turn_bookkeep(t, parts, presented, asked, opener)
+            return t.out
+        if stop:
+            return t.out
         if not parts and not sticker_sent:
             t.out.kind = "sticker_failed"
             t.out.errors += 1
             return t.out
         await _turn_bookkeep(t, parts, presented, asked, opener)
-        await _turn_mark_read(t)
         return t.out
     finally:
         await _turn_release(t)
+        if t.requeue:
+            await _requeue(account_id, fan_id)
+
+
+async def _requeue(account_id: str, fan_id: int) -> None:
+    try:
+        await ax.enqueue_job(account_id, _PURPOSE, payload={"only_fan_ids": [int(fan_id)]})
+        ax.wake_supervisor()
+    except Exception:
+        log.warning("welcome_chatter_for_info requeue after double text failed account=%s fan=%s",
+                    account_id, fan_id, exc_info=True)
 
 
 @register("welcome_chatter_for_info")

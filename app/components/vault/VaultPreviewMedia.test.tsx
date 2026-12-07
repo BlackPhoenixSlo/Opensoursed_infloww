@@ -33,6 +33,17 @@ describe("the inline video's loading circle", () => {
     expect(player(container).className).not.toContain("invisible");
   });
 
+  it("offers a quality switch once the player is visible", () => {
+    vi.useFakeTimers();
+    const media = { ...video(1, "https://cdn.example/a.mp4"), videoSources: { "240": "https://cdn.example/240.mp4" } };
+    const { container } = mount(media);
+
+    expect(screen.queryByRole("button", { name: "Switch to HD quality" })).toBeNull();
+    fireEvent.loadedData(player(container));
+    act(() => vi.advanceTimersByTime(500));
+    expect(screen.getByRole("button", { name: "Switch to HD quality" })).toBeVisible();
+  });
+
   it("starts over when the selection changes", () => {
     vi.useFakeTimers();
     const { container, rerender } = mount(video(1, "https://cdn.example/a.mp4"));

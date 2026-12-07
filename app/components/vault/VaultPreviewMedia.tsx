@@ -4,26 +4,25 @@
 import { type ReactNode, useEffect, useRef, useState } from "react";
 import { Loader2 } from "lucide-react";
 
-import { gifClipSrc, hdVideoSrc, isDrmOnlyVideo, progressiveVideoSrc } from "@/components/chat/VaultPicker";
+import { gifClipSrc, isDrmOnlyVideo, progressiveVideoSrc } from "@/components/chat/VaultPicker";
 import { releaseVideo } from "@/components/chat/VaultGifLoop";
 import ImageLightbox from "@/components/vault/ImageLightbox";
 import { useStillLadder } from "@/hooks/useStillLadder";
 import { useQualityVideo, VideoQualityButton } from "@/hooks/useVideoQuality";
 import { mirrorFullSrc, proxyImage } from "@/lib/mediaUrl";
 import { type VaultMedia } from "@/lib/relay";
+import { playbackRenditions } from "@/lib/videoQuality";
 
 const VIDEO_REVEAL_DELAY_MS = 500;
 const VIDEO_LOAD_TIMEOUT_MS = 15_000;
-type VideoLoad = "loading" | "ready" | "error";
-const toReady = (s: VideoLoad): VideoLoad => (s === "loading" ? "ready" : s);
 
-function VaultInlineVideo({ low, hd, poster, h }: { low: string; hd: string | null; poster?: string; h: string }) {
-  const { ref, src: qSrc, quality, canSwitch, toggle, onLoadedMetadata } = useQualityVideo(low, hd);
-  const [state, setState] = useState<VideoLoad>("loading");
+function VaultInlineVideo({ media, accountId, poster, h }: { media: VaultMedia; accountId: string; poster?: string; h: string }) {
+  const { videoProps, failed, label, alternateLabel, canSwitch, toggle } = useQualityVideo(playbackRenditions(media, (src, id) => proxyImage(src, accountId, id), media.id));
+  const [ready, setReady] = useState(false);
   const revealTimer = useRef<number | undefined>(undefined);
 
   useEffect(() => {
-    const t = window.setTimeout(() => setState(toReady), VIDEO_LOAD_TIMEOUT_MS);
+    const t = window.setTimeout(() => setReady(true), VIDEO_LOAD_TIMEOUT_MS);
     return () => {
       window.clearTimeout(t);
       window.clearTimeout(revealTimer.current);
@@ -31,10 +30,10 @@ function VaultInlineVideo({ low, hd, poster, h }: { low: string; hd: string | nu
   }, []);
 
   function onPlayable() {
-    if (revealTimer.current === undefined) revealTimer.current = window.setTimeout(() => setState(toReady), VIDEO_REVEAL_DELAY_MS);
+    if (revealTimer.current === undefined) revealTimer.current = window.setTimeout(() => setReady(true), VIDEO_REVEAL_DELAY_MS);
   }
 
-  if (state === "error") {
+  if (failed) {
     return (
       <div role="alert" className="w-full py-10 text-center text-xs text-err">
         Couldn&apos;t load this video — try ⤢ for the full player.
@@ -44,21 +43,18 @@ function VaultInlineVideo({ low, hd, poster, h }: { low: string; hd: string | nu
   return (
     <>
       <video
-        ref={ref}
-        src={qSrc ?? undefined}
+        {...videoProps}
         poster={poster}
         controls
         loop
         playsInline
         preload="auto"
-        onLoadedMetadata={onLoadedMetadata}
         onLoadedData={onPlayable}
         onCanPlay={onPlayable}
-        onError={() => setState("error")}
-        className={`vault-video w-full ${h} object-contain bg-black${state === "loading" ? " invisible min-h-[160px]" : ""}`}
+        className={`vault-video w-full ${h} object-contain bg-black${!ready ? " invisible min-h-[160px]" : ""}`}
       />
-      {canSwitch && state === "ready" && <VideoQualityButton quality={quality} onToggle={toggle} />}
-      {state === "loading" && (
+      {canSwitch && ready && <VideoQualityButton label={label} alternateLabel={alternateLabel} onToggle={toggle} />}
+      {!ready && (
         <div role="status" aria-label="Loading video" className="absolute inset-0 grid place-items-center bg-black text-fg-dim">
           <Loader2 size={24} className="animate-spin" aria-hidden />
         </div>
@@ -176,9 +172,9 @@ export default function VaultPreviewMedia({
           fallback={stillView} h={h} />
       ) : playable ? (
         <VaultInlineVideo
-          key={rawSrc}
-          low={proxyImage(rawSrc, accountId, m.id)}
-          hd={proxyImage(hdVideoSrc(m), accountId, m.id) || null}
+          key={`${accountId}:${m.id}`}
+          media={m}
+          accountId={accountId}
           poster={still.src || undefined}
           h={h}
         />

@@ -8,16 +8,12 @@ import { type VaultMedia } from "@/lib/relay";
 import { useQualityVideo, VideoQualityButton } from "@/hooks/useVideoQuality";
 import { proxyImage } from "@/lib/mediaUrl";
 import { cn } from "@/lib/utils";
-import { LIGHTBOX_VIDEO, videoSrc } from "@/lib/videoQuality";
+import { LIGHTBOX_VIDEO, playbackRenditions, videoSrc } from "@/lib/videoQuality";
 
 
 // Never falls back to files.preview.url: it is a poster JPEG, which <video> and /img/scrub cannot play.
 export function progressiveVideoSrc(m: VaultMedia): string | null {
-  return m.type === "video" ? videoSrc(m, "low") : null;
-}
-
-export function hdVideoSrc(m: VaultMedia): string | null {
-  return m.type === "video" ? videoSrc(m, "hd") : null;
+  return m.type === "video" ? videoSrc(m, "low", true) : null;
 }
 
 export function gifClipSrc(m: VaultMedia): string | null {
@@ -43,15 +39,17 @@ export function isDrmOnlyVideo(m: VaultMedia): boolean {
   return isDrmVideo(m) && !progressiveVideoSrc(m);
 }
 
-export function VaultVideoPreview({
-  media, accountId, onClose,
-}: { media: VaultMedia; accountId: string | null; onClose: () => void }) {
+type VaultVideoPreviewProps = { media: VaultMedia; accountId: string | null; onClose: () => void };
+
+export function VaultVideoPreview(props: VaultVideoPreviewProps) {
+  return <VaultVideoPreviewPlayer key={`${props.accountId}:${props.media.id}`} {...props} />;
+}
+
+function VaultVideoPreviewPlayer({ media, accountId, onClose }: VaultVideoPreviewProps) {
   const rawSrc = progressiveVideoSrc(media);
   const drmOnly = isDrmOnlyVideo(media);
   const drmFrames = videoPosterFrames(media);
   const drm = drmOnly && drmFrames.length > 0;
-  const [loadError, setLoadError] = useState(false);
-  useEffect(() => { setLoadError(false); }, [media.id]);
   const boxRef = useRef<HTMLDivElement | null>(null);
   useModalFocus(boxRef, onClose);
   useEffect(() => {
@@ -60,7 +58,6 @@ export function VaultVideoPreview({
     return () => { document.body.style.overflow = prev; };
   }, []);
   const [frameIdx, setFrameIdx] = useState(0);
-  useEffect(() => { setFrameIdx(0); }, [media.id]);
   useEffect(() => {
     if (!drm || drmFrames.length < 2) return;
     const id = window.setInterval(
@@ -82,16 +79,13 @@ export function VaultVideoPreview({
       });
     }
   }, [rawSrc, media]);
-  const { ref, src, quality, canSwitch, toggle, onLoadedMetadata, box } = useQualityVideo(
-    proxyImage(rawSrc, accountId, media.id) || null,
-    proxyImage(hdVideoSrc(media), accountId, media.id) || null,
-  );
+  const { videoProps, label, alternateLabel, canSwitch, toggle, box } = useQualityVideo(playbackRenditions(media, (src, id) => proxyImage(src, accountId, id), media.id));
   const poster = proxyImage(
     media.files?.preview?.url || media.files?.thumb?.url || null,
     accountId,
     media.id,
   );
-  const showError = !src || loadError;
+  const showError = !videoProps.src;
   return (
     // `fixed`, not `absolute`: reused outside the picker's portal (/vault), where absolute sizes to the wrong ancestor.
     <div ref={boxRef} tabIndex={-1} role="dialog" aria-modal="true" aria-label="Video preview" className="fixed inset-0 z-50 flex items-center justify-center">
@@ -145,24 +139,16 @@ export function VaultVideoPreview({
         ) : !showError ? (
           <div className="relative">
             <video
-              ref={ref}
-              src={src ?? undefined}
+              {...videoProps}
               poster={poster || undefined}
               autoPlay
               controls
               loop
               playsInline
-              onLoadedMetadata={onLoadedMetadata}
-              onError={() => {
-                setLoadError(true);
-                console.warn("[vault-preview] video element error", {
-                  id: media.id, rawSrc, src,
-                });
-              }}
               className={cn("vault-video shadow-2xl", LIGHTBOX_VIDEO)}
               style={box}
             />
-            {canSwitch && <VideoQualityButton quality={quality} onToggle={toggle} />}
+            {canSwitch && <VideoQualityButton label={label} alternateLabel={alternateLabel} onToggle={toggle} />}
           </div>
         ) : (
           <div className="px-6 py-12 bg-panel rounded-md text-sm text-fg-dim border border-border max-w-md text-center space-y-2">

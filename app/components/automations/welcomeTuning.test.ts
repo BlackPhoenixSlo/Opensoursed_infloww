@@ -13,10 +13,13 @@ const DEFAULTS: TuningJson = {
     { key: "job", on: true, wording: ["ask job"] },
   ],
   style_variants: ["s1", "s2"], breather_variants: ["b1"],
+  pace_on: true, read_wpm: 200,
+  think_s: { simple: [0.2, 1], standard: [1, 3], complex: [3, 10], sensitive: [10, 30] },
 };
 const META = tuningMetaOf({ default: DEFAULTS, limits: {
   max_turns: [1, 60], reply_temperature: [0, 1.5], reply_max_chars: [100, 1000], history_tail: [1, 40],
-  variants_max: 3, text_max: 20 } })!;
+  read_wpm: [60, 1000], variants_max: 3, text_max: 20, think_max: 60,
+  kinds: ["simple", "standard", "complex", "sensitive"] } })!;
 const D0 = defaultDraft(META);
 const run = (...as: TuningAction[]) => as.reduce(tuningReducer, D0);
 const keys = (d: TuningDraft) => d.questions.map((q) => `${q.key}${q.on ? "" : "-"}`).join(",");
@@ -31,6 +34,12 @@ describe("draftOf: stored tuning → form, anything off → default", () => {
     ["order kept, unknown + dupes dropped, missing appended on",
       { questions: [{ key: "job", on: false }, { key: "zzz" }, { key: "job" }] }, undefined, { order: "job-,name,location" }],
     ["empty variant list → default", { style_variants: [] }, undefined, { style_variants: ["s1", "s2"] }],
+    ["pace defaults", undefined, undefined,
+      { pace_on: true, read_wpm: "200", think_s: { simple: ["0.2", "1"], standard: ["1", "3"], complex: ["3", "10"], sensitive: ["10", "30"] } }],
+    ["pace stored", { pace_on: false, read_wpm: 150, think_s: { simple: [0, 0.5] } }, undefined,
+      { pace_on: false, read_wpm: "150", think_s: { simple: ["0", "0.5"], standard: ["1", "3"], complex: ["3", "10"], sensitive: ["10", "30"] } }],
+    ["bad pace → default", { pace_on: "no", think_s: { simple: [1], zzz: [1, 2] } }, undefined,
+      { pace_on: true, think_s: { simple: ["0.2", "1"], standard: ["1", "3"], complex: ["3", "10"], sensitive: ["10", "30"] } }],
   ])("%s", (_n, stored, legacy, want) => {
     const d = draftOf(stored, legacy, META);
     const { order, ...rest } = want;
@@ -59,6 +68,12 @@ describe("tuningReducer", () => {
     ["never removes the last line", [{ type: "line_remove", list: "breather_variants", i: 0 }], (d) => d.breather_variants, ["b1"]],
     ["reset questions", [{ type: "q_move", key: "job", dir: -1 }, { type: "q_on", key: "name", on: false },
       { type: "reset", field: "questions", defaults: D0 }], keys, "name,location,job"],
+    ["pace off", [{ type: "pace_on", on: false }], (d) => d.pace_on, false],
+    ["think low", [{ type: "think", kind: "complex", i: 0, v: "4" }], (d) => d.think_s.complex, ["4", "10"]],
+    ["think high", [{ type: "think", kind: "complex", i: 1, v: "12" }], (d) => d.think_s.complex, ["3", "12"]],
+    ["think unknown kind: no-op", [{ type: "think", kind: "zzz", i: 0, v: "4" }], (d) => Object.keys(d.think_s).length, 4],
+    ["reset think", [{ type: "think", kind: "simple", i: 1, v: "9" }, { type: "reset", field: "think_s", defaults: D0 }],
+      (d) => d.think_s.simple, ["0.2", "1"]],
     ["reset number", [{ type: "num", k: "history_tail", v: "5" }, { type: "reset", field: "history_tail", defaults: D0 }],
       (d) => d.history_tail, "20"],
   ])("%s", (_n, actions, pick, want) => {
@@ -87,6 +102,11 @@ describe("tuningErrors", () => {
       { type: "line", list: "breather_variants", i: 3, v: "w" }], "Breather lines: 1 to 3 lines, each 1 to 20 characters."],
     ["all questions off", [{ type: "q_on", key: "name", on: false }, { type: "q_on", key: "location", on: false },
       { type: "q_on", key: "job", on: false }], "Questions: turn at least one on."],
+    ["read speed under", [{ type: "num", k: "read_wpm", v: "10" }], "Read speed: 60 to 1000."],
+    ["think low above high", [{ type: "think", kind: "simple", i: 0, v: "2" }], "Think time: 0 to 60 seconds, low first."],
+    ["think over max", [{ type: "think", kind: "sensitive", i: 1, v: "61" }], "Think time: 0 to 60 seconds, low first."],
+    ["think blank", [{ type: "think", kind: "standard", i: 0, v: "" }], "Think time: 0 to 60 seconds, low first."],
+    ["think equal ok", [{ type: "think", kind: "standard", i: 0, v: "3" }], null],
     ["blank wording", [{ type: "q_wording", key: "job", i: 0, v: " " }], "Questions: each line 1 to 20 characters."],
   ])("%s", (_n, actions, want) => {
     expect(firstTuningError(run(...actions), META)).toBe(want);
@@ -106,11 +126,17 @@ describe("buildTuning: only the changes", () => {
       [{ type: "q_move", key: "job", dir: -1 }, { type: "q_wording", key: "name", i: 0, v: "who?" }],
       { questions: [{ key: "name", on: true, wording: ["who?"] }, { key: "job", on: true }, { key: "location", on: true }] }],
     ["a list", [{ type: "line_remove", list: "style_variants", i: 1 }], { style_variants: ["s1"] }],
+    ["pace off", [{ type: "pace_on", on: false }], { pace_on: false }],
+    ["read speed", [{ type: "num", k: "read_wpm", v: "250" }], { read_wpm: 250 }],
+    ["think: every kind, as numbers", [{ type: "think", kind: "simple", i: 1, v: "2" }],
+      { think_s: { simple: [0.2, 2], standard: [1, 3], complex: [3, 10], sensitive: [10, 30] } }],
+    ["think typed differently → nothing", [{ type: "think", kind: "simple", i: 1, v: "1.0" }], {}],
   ])("%s", (_n, actions, want) => {
     expect(buildTuning(run(...actions), META)).toEqual(want);
   });
   it("round trips through draftOf", () => {
-    const d = run({ type: "q_on", key: "location", on: false }, { type: "num", k: "history_tail", v: "8" });
+    const d = run({ type: "q_on", key: "location", on: false }, { type: "num", k: "history_tail", v: "8" },
+      { type: "pace_on", on: false }, { type: "think", kind: "complex", i: 1, v: "20" });
     const back = draftOf(buildTuning(d, META), undefined, META);
     expect(sameTuning(back, d, META)).toBe(true);
     expect(isDefault(back, D0, "questions")).toBe(false);

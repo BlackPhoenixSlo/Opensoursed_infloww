@@ -189,7 +189,7 @@ async def case_lost_slot_at_sticker():
     assert calls[0] == 2 and of.sent == [(fid, "omg ur funny")], (calls, of.sent)
     f = await _fan(aid, fid)
     assert f.last_message_sent_at is not None, "the landed bubble was not recorded"
-    assert of.read == 0, "mark-read ran after the slot was lost"
+    assert of.read == 1, "chat is marked read once, when the turn starts"
     assert await _lease(aid, fid) is None
 
 

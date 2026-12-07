@@ -7,6 +7,7 @@ _harness.bootstrap()
 
 import asyncio  # noqa: E402
 import json  # noqa: E402
+import time  # noqa: E402
 from types import SimpleNamespace  # noqa: E402
 
 from sqlalchemy import delete, func, select, text  # noqa: E402
@@ -16,6 +17,7 @@ import automation_executor as ax  # noqa: E402
 import llm_client  # noqa: E402
 import permissions  # noqa: E402
 import welcome_chat_test_api as api  # noqa: E402
+from automations import _info_jev as ij  # noqa: E402
 from automations import cat_stickers  # noqa: E402
 from automations import welcome_chatter_for_info as wc  # noqa: E402
 from db.engine import get_session  # noqa: E402
@@ -122,6 +124,65 @@ def case_turn_extracts_facts_and_records_the_ask():
     assert r2.status_code == 200, r2.text
     st2 = r2.json()["fan_state"]
     assert (st2["real_name"], st2["his_age"], st2["turn_counter"]) == ("Mike", "31", 2), st2
+
+
+def _jev(info):
+    async def ask(st, account_id, offered, *, timeout_s, lead=False, wide=False, kind=False, recent=False):
+        if info is None:
+            raise ij.GateError("no TypeSafe key")
+        return info
+    return ask
+
+
+def case_turn_returns_the_timing_split():
+    _rule(PPV)
+    info = ij.Info({f: 0.9 if f == "his_age" else 0.1 for f in wc._EXTRACT_FIELDS}, "occupation", ["his_age"],
+                   "sensitive")
+    msgs = [("out", "heyy"), ("in", " ".join(["word"] * 20) + " im 31")]
+    real, ij.ask = ij.ask, _jev(info)
+    try:
+        t0 = time.monotonic()
+        r, llm = _post(_body(msgs), FakeLLM(extract={"his_age": "31"}))
+        took = time.monotonic() - t0
+    finally:
+        ij.ask = real
+    assert r.status_code == 200, r.text
+    turn = r.json()["turn"]
+    pace = turn["pace"]
+    assert pace["on"] is True and pace["kind"] == "sensitive" and 10 <= pace["think_s"] <= 30, pace
+    assert pace["read_s"] == round(22 / 200 * 60, 2) and pace["target_s"] >= 16, pace
+    assert abs(pace["hold_s"] - max(0.0, pace["target_s"] - pace["spent_s"])) <= 0.02, pace
+    assert len(pace["typing_s"]) == len(r.json()["parts"]), pace
+    assert took < 10, f"the test route slept the hold ({took:.1f} s)"
+    assert turn["jev"] == {"kind": "sensitive", "pick": "occupation", "fired": ["his_age"]}, turn
+    assert turn["extract_ran"] is True and r.json()["facts"]["his_age"] == "31", turn
+    assert turn["asked"] in (None, "job"), turn
+
+
+def case_turn_without_jev_extracts_every_turn():
+    _rule(PPV)
+    real, ij.ask = ij.ask, _jev(None)
+    try:
+        r, llm = _post(_body([("out", "heyy"), ("in", "hey whats up")]))
+    finally:
+        ij.ask = real
+    assert r.status_code == 200, r.text
+    turn = r.json()["turn"]
+    assert turn["jev"] is None and turn["extract_ran"] is True and turn["pace"]["kind"] == "standard", turn
+    assert [c for c in llm.calls if c.get("response_format")], "Jev down: the extract must still run"
+
+
+def case_turn_skips_extract_when_jev_sees_nothing_new():
+    _rule(PPV)
+    info = ij.Info({f: 0.1 for f in wc._EXTRACT_FIELDS}, None, [], "simple")
+    real, ij.ask = ij.ask, _jev(info)
+    try:
+        r, llm = _post(_body([("out", "heyy"), ("in", "lol")]))
+    finally:
+        ij.ask = real
+    assert r.status_code == 200, r.text
+    assert r.json()["turn"]["extract_ran"] is False, r.json()["turn"]
+    assert not [c for c in llm.calls if c.get("response_format")], llm.calls
 
 
 def case_cutoff_closes_with_the_ppv():
@@ -309,9 +370,14 @@ def case_rules_route_renders_effective_settings():
     assert llm.calls == [], llm.calls
     got = r.json()
     nodes = {n["id"]: n for n in got["nodes"]}
-    assert list(nodes) == ["fan_msg", "extract", "needed", "done", "closing", "goal", "reply", "chain", "send"]
+    assert list(nodes) == ["fan_msg", "jev", "extract", "needed", "done", "closing", "goal", "reply", "chain",
+                           "pace", "send"]
     edges = {(e["from"], e["to"]) for e in got["edges"]}
-    assert {("done", "goal"), ("goal", "reply"), ("done", "closing"), ("reply", "chain")} <= edges, edges
+    assert {("done", "goal"), ("goal", "reply"), ("done", "closing"), ("reply", "chain"), ("fan_msg", "jev"),
+            ("jev", "extract"), ("chain", "pace"), ("pace", "send")} <= edges, edges
+    jev = str(nodes["jev"]["blocks"])
+    assert ij.REPLY_KIND["instructions"] in jev and ij.STATED["stated_his_age"]["instructions"] in jev, jev
+    assert {f["key"] for f in nodes["pace"]["flags"]} == {"pace_on", "read_wpm", "think_s"}
     assert not any(e["from"] == "reply" and e["to"] == "done" for e in got["edges"])
     ask = nodes["needed"]["blocks"][0]["items"]
     assert [i.split(":")[0] for i in ask][:2] == ["hobbies", "name"], ask

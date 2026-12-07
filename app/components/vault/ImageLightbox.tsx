@@ -20,7 +20,7 @@ export default function ImageLightbox({
   onClose: () => void;
 }) {
   // Always the aspect-preserving full frame, never the 300x300 crop: the crop hides waistbands/genitalia at the edge of a portrait.
-  const still = useStillLadder([mirrorFullSrc(accountId, mediaId), ...fallbacks]);
+  const still = useStillLadder([accountId && mediaId > 0 ? mirrorFullSrc(accountId, mediaId) : null, ...fallbacks]);
   const boxRef = useRef<HTMLDivElement>(null);
   useModalFocus(boxRef, onClose);
 

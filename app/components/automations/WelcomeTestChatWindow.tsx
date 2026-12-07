@@ -3,7 +3,8 @@
 import { useEffect, useReducer, useRef, type KeyboardEvent } from "react";
 
 import {
-  buildTurnPayload, canSend, endLine, factsLine, FAN_TEXT_MAX, initWelcomeTest, progressLine, settingsLine, welcomeTestReducer,
+  buildTurnPayload, canSend, endLine, factsLine, FAN_TEXT_MAX, initWelcomeTest, paceLine, progressLine, settingsLine,
+  welcomeTestReducer,
   type Bubble, type ClosingPpv, type TurnResponse,
 } from "@/components/automations/welcomeTestChat";
 import { PPV_BORDER, PPV_FILL, ppvPriceLabel } from "@/components/chat/PpvStatus";
@@ -71,7 +72,14 @@ export function WelcomeTestChat({ accountId, media, tuning = null, unsaved = fal
       )}
       <div className={cn(G.window, "border-border")}>
         {!started && <p className={cn(G.empty, "m-auto text-muted")}>Press Start: the AI opens the chat.</p>}
-        {state.messages.map((b, i) => <ChatBubble key={i} bubble={b} />)}
+        {state.messages.map((b, i) => (
+          <div key={i}>
+            <ChatBubble bubble={b} />
+            {state.turns[i] && (
+              <p data-testid="pace" className={cn(G.meta, "text-right text-muted")}>{paceLine(state.turns[i])}</p>
+            )}
+          </div>
+        ))}
         {state.inFlight && <Dots />}
         {state.ended?.ppv && <ClosingBubble ppv={state.ended.ppv} accountId={accountId} media={media} />}
         {end && <p role="status" className={cn(G.endLine, "text-muted")}>{end}</p>}

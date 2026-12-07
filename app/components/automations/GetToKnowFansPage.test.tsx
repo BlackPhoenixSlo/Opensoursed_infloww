@@ -32,9 +32,10 @@ const STYLE_ON = { [KIND]: true, [`typos_${KIND}`]: true, [`nonnative_${KIND}`]:
 const TUNING_KNOB = { key: "tuning", type: "json", hint: "",
   default: { max_turns: 30, reply_temperature: 0.85, reply_max_chars: 600, history_tail: 20,
     questions: [{ key: "name", on: true, wording: ["ask name"] }, { key: "job", on: true, wording: ["ask job"] }],
-    style_variants: ["s1"], breather_variants: ["b1"] },
+    style_variants: ["s1"], breather_variants: ["b1"], pace_on: true, read_wpm: 200,
+    think_s: { simple: [0.2, 1], standard: [1, 3], complex: [3, 10], sensitive: [10, 30] } },
   limits: { max_turns: [1, 60], reply_temperature: [0, 1.5], reply_max_chars: [100, 1000], history_tail: [1, 40],
-    variants_max: 8, text_max: 300 } };
+    read_wpm: [60, 1000], variants_max: 8, text_max: 300, think_max: 60, kinds: ["simple", "standard", "complex", "sensitive"] } };
 const RULES_GRAPH = { mode: "welcome", versions: {}, edges: [],
   nodes: [{ id: "goal", title: "Pick the goal", group: "reply", summary: "", blocks: [],
     flags: [{ key: "questions", label: "Questions", default: null }] }] };
@@ -235,6 +236,30 @@ describe("Welcome chat", () => {
       reply_temperature: 0.5, questions: [{ key: "job", on: true }, { key: "name", on: false }] });
     expect(relayGet).toHaveBeenCalledWith(`/admin/welcome-chatter/rules?account_id=${ACC}`,
       expect.objectContaining({ accountId: ACC }));
+  });
+
+  it("settings: reply timing off + a think range save as tuning", async () => {
+    serve("Name: Mia", true, true);
+    renderWithProviders(<GetToKnowFansPage />, makeTestQueryClient());
+    fireEvent.click(await screen.findByRole("checkbox", { name: "Human timing" }));
+    fireEvent.change(screen.getByRole("spinbutton", { name: "Complex (needs thought) think to" }), { target: { value: "20" } });
+    fireEvent.change(screen.getByRole("spinbutton", { name: "Read speed" }), { target: { value: "300" } });
+    fireEvent.click(screen.getAllByRole("button", { name: "Save" })[0]);
+    await waitFor(() => expect(relayPatch).toHaveBeenCalledTimes(1));
+    expect(relayPatch.mock.calls[0][1].payload.tuning).toEqual({ pace_on: false, read_wpm: 300,
+      think_s: { simple: [0.2, 1], standard: [1, 3], complex: [3, 20], sensitive: [10, 30] } });
+  });
+
+  it("Test chat shows each reply's timing split under it", async () => {
+    serve("Name: Mia", true);
+    relayPost.mockResolvedValue({ done: false, parts: ["hey", "whats ur name?"], fan_state: {}, facts: {}, fan_msg_n: 0,
+      cutoff: 10, turn: { pace: { on: true, kind: "simple", read_s: 0.3, think_s: 0.5, target_s: 0.8, spent_s: 2.1,
+        hold_s: 0, typing_s: [1.2, 2.4] }, jev: { kind: "simple", pick: "name", fired: [] }, extract_ran: false,
+        asked: "name" } });
+    renderWithProviders(<GetToKnowFansPage />, makeTestQueryClient());
+    fireEvent.click(await screen.findByRole("button", { name: "Start" }));
+    expect(await screen.findByTestId("pace")).toHaveTextContent(
+      "simple · read 0.3s + think 0.5s = 0.8s · AI took 2.1s · wait 0s · typing 1.2s + 2.4s · facts skipped · asked name");
   });
 
   it("settings: an out-of-range value blocks Save with the reason", async () => {

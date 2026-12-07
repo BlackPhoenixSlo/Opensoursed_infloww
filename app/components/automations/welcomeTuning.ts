@@ -1,6 +1,6 @@
-export type NumKey = "max_turns" | "reply_temperature" | "reply_max_chars" | "history_tail";
+export type NumKey = "max_turns" | "reply_temperature" | "reply_max_chars" | "history_tail" | "read_wpm";
 export type ListKey = "style_variants" | "breather_variants";
-export type TuningField = NumKey | ListKey | "questions";
+export type TuningField = NumKey | ListKey | "questions" | "pace_on" | "think_s";
 
 export interface QuestionJson { key: string; on?: boolean; wording?: string[] }
 export interface TuningJson {
@@ -11,10 +11,13 @@ export interface TuningJson {
   reply_temperature: number;
   reply_max_chars: number;
   history_tail: number;
+  pace_on: boolean;
+  read_wpm: number;
+  think_s: Record<string, [number, number]>;
 }
 export interface TuningMeta {
   defaults: TuningJson;
-  limits: Record<NumKey, [number, number]> & { variants_max: number; text_max: number };
+  limits: Record<NumKey, [number, number]> & { variants_max: number; text_max: number; think_max: number; kinds: string[] };
 }
 
 export interface QuestionDraft { key: string; on: boolean; wording: string[] }
@@ -23,6 +26,9 @@ export interface TuningDraft {
   reply_temperature: string;
   reply_max_chars: string;
   history_tail: string;
+  read_wpm: string;
+  pace_on: boolean;
+  think_s: Record<string, [string, string]>;
   questions: QuestionDraft[];
   style_variants: string[];
   breather_variants: string[];
@@ -30,6 +36,8 @@ export interface TuningDraft {
 
 export type TuningAction =
   | { type: "num"; k: NumKey; v: string }
+  | { type: "pace_on"; on: boolean }
+  | { type: "think"; kind: string; i: 0 | 1; v: string }
   | { type: "q_on"; key: string; on: boolean }
   | { type: "q_move"; key: string; dir: -1 | 1 }
   | { type: "q_wording"; key: string; i: number; v: string }
@@ -39,12 +47,16 @@ export type TuningAction =
   | { type: "reset"; field: TuningField; defaults: TuningDraft }
   | { type: "q_reset_wording"; key: string; defaults: TuningDraft };
 
-export const NUM_KEYS: NumKey[] = ["max_turns", "reply_temperature", "reply_max_chars", "history_tail"];
+export const NUM_KEYS: NumKey[] = ["max_turns", "reply_temperature", "reply_max_chars", "history_tail", "read_wpm"];
 export const LIST_KEYS: ListKey[] = ["style_variants", "breather_variants"];
 
 export const QUESTION_LABELS: Record<string, string> = {
   name: "Name", age: "Age", location: "Where he lives", job: "Job", hobbies: "Hobbies",
   recent_events: "What's new in his life", boobs_ass: "Boobs or ass",
+};
+export const KIND_LABELS: Record<string, string> = {
+  simple: "Simple (hi, thanks, yes/no)", standard: "Standard", complex: "Complex (needs thought)",
+  sensitive: "Sensitive (emotional)",
 };
 export const LOCATION_LINES = ["Nothing known yet", "Only his city known ({city})", "Only his country known ({country})"];
 
@@ -59,6 +71,19 @@ export function tuningMetaOf(knob: { default?: unknown; limits?: unknown } | und
 const strings = (v: unknown): string[] | null =>
   Array.isArray(v) && v.length > 0 && v.every((s) => typeof s === "string") ? (v as string[]) : null;
 const num = (v: unknown, fallback: number) => (typeof v === "number" && Number.isFinite(v) ? v : fallback);
+const pair = (v: unknown): [number, number] | null =>
+  Array.isArray(v) && v.length === 2 && v.every((x) => typeof x === "number" && Number.isFinite(x))
+    ? [v[0] as number, v[1] as number] : null;
+
+function thinkDraft(stored: unknown, meta: TuningMeta): Record<string, [string, string]> {
+  const t = (stored && typeof stored === "object" ? stored : {}) as Record<string, unknown>;
+  const out: Record<string, [string, string]> = {};
+  for (const k of meta.limits.kinds) {
+    const p = pair(t[k]) ?? pair(meta.defaults.think_s[k]) ?? [0, 0];
+    out[k] = [String(p[0]), String(p[1])];
+  }
+  return out;
+}
 
 export function draftOf(stored: unknown, legacyHistoryTail: unknown, meta: TuningMeta): TuningDraft {
   const t = (stored && typeof stored === "object" ? stored : {}) as Partial<Record<keyof TuningJson, unknown>>;
@@ -79,6 +104,9 @@ export function draftOf(stored: unknown, legacyHistoryTail: unknown, meta: Tunin
     reply_temperature: String(num(t.reply_temperature, d.reply_temperature)),
     reply_max_chars: String(num(t.reply_max_chars, d.reply_max_chars)),
     history_tail: String(num(t.history_tail, num(legacyHistoryTail, d.history_tail))),
+    read_wpm: String(num(t.read_wpm, d.read_wpm)),
+    pace_on: typeof t.pace_on === "boolean" ? t.pace_on : d.pace_on,
+    think_s: thinkDraft(t.think_s, meta),
     questions: picked,
     style_variants: [...(strings(t.style_variants) ?? d.style_variants)],
     breather_variants: [...(strings(t.breather_variants) ?? d.breather_variants)],
@@ -99,6 +127,14 @@ export function tuningReducer(d: TuningDraft, a: TuningAction): TuningDraft {
   switch (a.type) {
     case "num":
       return { ...d, [a.k]: a.v };
+    case "pace_on":
+      return { ...d, pace_on: a.on };
+    case "think": {
+      const cur = d.think_s[a.kind];
+      if (!cur) return d;
+      const next: [string, string] = a.i === 0 ? [a.v, cur[1]] : [cur[0], a.v];
+      return { ...d, think_s: { ...d.think_s, [a.kind]: next } };
+    }
     case "q_on":
       return setQ(d, a.key, (q) => ({ ...q, on: a.on }));
     case "q_move": {
@@ -126,9 +162,12 @@ export function tuningReducer(d: TuningDraft, a: TuningAction): TuningDraft {
 }
 
 const sameJson = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
+const thinkNums = (t: TuningDraft["think_s"]) =>
+  Object.fromEntries(Object.entries(t).map(([k, [lo, hi]]) => [k, [Number(lo), Number(hi)]]));
 
 export function isDefault(d: TuningDraft, defaults: TuningDraft, field: TuningField): boolean {
   if (NUM_KEYS.includes(field as NumKey)) return Number(d[field as NumKey]) === Number(defaults[field as NumKey]);
+  if (field === "think_s") return sameJson(thinkNums(d.think_s), thinkNums(defaults.think_s));
   return sameJson(d[field], defaults[field]);
 }
 
@@ -142,7 +181,8 @@ const ranged = (v: string, [lo, hi]: [number, number], whole: boolean): boolean 
 
 const LABELS: Record<TuningField, string> = {
   max_turns: "Max replies", reply_temperature: "Temperature", reply_max_chars: "Max characters",
-  history_tail: "History", style_variants: "Style lines", breather_variants: "Breather lines", questions: "Questions",
+  history_tail: "History", read_wpm: "Read speed", pace_on: "Human timing", think_s: "Think time",
+  style_variants: "Style lines", breather_variants: "Breather lines", questions: "Questions",
 };
 
 export function tuningErrors(d: TuningDraft, meta: TuningMeta): Partial<Record<TuningField, string>> {
@@ -159,6 +199,11 @@ export function tuningErrors(d: TuningDraft, meta: TuningMeta): Partial<Record<T
       out[k] = `${LABELS[k]}: 1 to ${limits.variants_max} lines, each 1 to ${limits.text_max} characters.`;
     }
   }
+  const thinkMax: [number, number] = [0, limits.think_max];
+  if (!Object.values(d.think_s).every(([lo, hi]) => ranged(lo, thinkMax, false) && ranged(hi, thinkMax, false)
+    && Number(lo) <= Number(hi))) {
+    out.think_s = `${LABELS.think_s}: 0 to ${limits.think_max} seconds, low first.`;
+  }
   if (!d.questions.some((q) => q.on)) out.questions = "Questions: turn at least one on.";
   else if (!d.questions.every((q) => q.wording.every(lineOk))) {
     out.questions = `Questions: each line 1 to ${limits.text_max} characters.`;
@@ -174,6 +219,8 @@ export function buildTuning(d: TuningDraft, meta: TuningMeta): Partial<TuningJso
   const out: Partial<TuningJson> = {};
   for (const k of NUM_KEYS) if (!isDefault(d, def, k)) out[k] = Number(d[k]);
   for (const k of LIST_KEYS) if (!isDefault(d, def, k)) out[k] = [...d[k]];
+  if (d.pace_on !== def.pace_on) out.pace_on = d.pace_on;
+  if (!isDefault(d, def, "think_s")) out.think_s = thinkNums(d.think_s) as TuningJson["think_s"];
   if (!isDefault(d, def, "questions")) {
     out.questions = d.questions.map((q) => {
       const dq = def.questions.find((x) => x.key === q.key);

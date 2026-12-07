@@ -73,9 +73,13 @@ describe("PPV row: the pill and the row", () => {
 
   it("clicking a photo tile opens the image lightbox, a video tile the video player, and ✕ removes without opening", async () => {
     const user = userEvent.setup();
-    await renderComposer();
-    await user.click(screen.getByRole("button", { name: /vault/i }));
-    await user.click(await screen.findByRole("button", { name: "Confirm fixture media" }));
+    const { api } = await renderComposer();
+    act(() => api.current!.applyTemplate({
+      source: "local", text: "Synthetic set", displayText: "Synthetic set", mediaCount: 2,
+      price: 18, lockedText: false, isWelcome: false,
+      media: [FIXTURE_MEDIA[0], { ...FIXTURE_MEDIA[1], files: { full: { url: "https://cdn/clip.mp4" } } }],
+      previews: [], taggedUsers: [],
+    }));
 
     await user.click(screen.getByRole("button", { name: "Preview attachment 1" }));
     expect(screen.getByRole("dialog", { name: "Image" })).toBeInTheDocument();
@@ -90,6 +94,21 @@ describe("PPV row: the pill and the row", () => {
     await user.click(rowTiles()[0].querySelector("button")!);
     expect(rowTiles()).toHaveLength(1);
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+  });
+
+  it("opens a fresh photo claim directly from its local blob", async () => {
+    const user = userEvent.setup();
+    const { api } = await renderComposer();
+    act(() => api.current!.applyTemplate({
+      source: "local", text: "", displayText: "", mediaCount: 1,
+      price: 18, lockedText: false, isWelcome: false,
+      media: [{ id: -1, type: "photo", _localPreview: "blob:fresh-photo" }],
+      previews: [], taggedUsers: [],
+    }));
+
+    await user.click(screen.getByRole("button", { name: "Preview attachment 1" }));
+    const dialog = screen.getByRole("dialog", { name: "Image" });
+    expect(dialog.querySelector("img")).toHaveAttribute("src", "blob:fresh-photo");
   });
 
   it('while the row holds media the "PPV" pill is aria-disabled, says Clear closes it, and a click keeps the row', async () => {
@@ -178,6 +197,22 @@ describe("PPV row: vault media and free previews", () => {
     await user.click(screen.getByRole("button", { name: /vault/i }));
     await user.click(await screen.findByRole("button", { name: "Confirm fixture media" }));
   }
+
+  it("Enter previews the tile and activates the remove button independently", async () => {
+    const user = userEvent.setup();
+    await renderComposer();
+    await pickFixtureMedia(user);
+
+    screen.getByRole("button", { name: "Preview attachment 1" }).focus();
+    await user.keyboard("{Enter}");
+    expect(screen.getByRole("dialog")).toBeInTheDocument();
+    await user.keyboard("{Escape}");
+
+    screen.getAllByRole("button", { name: "Remove attachment" })[0].focus();
+    await user.keyboard("{Enter}");
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    expect(rowTiles()).toHaveLength(1);
+  });
 
   it("two picked media at $10 and $25 price the send at 25 and carry both in pick order", async () => {
     const user = userEvent.setup();

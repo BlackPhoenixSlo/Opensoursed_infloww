@@ -48,6 +48,9 @@ beforeEach(() => {
   map = MAP;
   load.mockReset().mockResolvedValue(MAP);
   vi.stubGlobal("EventSource", FakeEventSource);
+  vi.stubGlobal("performance", {
+    getEntriesByType: (type: string) => type === "navigation" ? [{ nextHopProtocol: "h2" }] : [],
+  });
 });
 afterEach(() => { vi.unstubAllGlobals(); vi.useRealTimers(); });
 

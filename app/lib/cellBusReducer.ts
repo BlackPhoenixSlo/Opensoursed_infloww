@@ -13,7 +13,8 @@ export function protoOf(nextHop: string | null | undefined): Proto {
 
 export interface Planned { cell: string; scope: Scope; accounts: readonly string[] }
 
-export function planStreams(m: CellMap, scope: Scope): Planned[] {
+export function planStreams(m: CellMap, scope: Scope, proto: Proto): Planned[] {
+  if (proto === "h1") return [];
   const out: Planned[] = m.control ? [{ cell: m.control, scope: "all", accounts: m.accounts.filter((a) => a.cell === m.control).map((a) => a.account_id) }] : [];
   const one = scope.startsWith("model:") ? scope.slice("model:".length) : null;
   for (const cell of [...m.cells].sort()) {
@@ -21,7 +22,7 @@ export function planStreams(m: CellMap, scope: Scope): Planned[] {
     const accounts = m.accounts.filter((a) => a.cell === cell).map((a) => a.account_id);
     if (one === null) out.push({ cell, scope: "all", accounts });
     else if (accounts.includes(one)) out.push({ cell, scope, accounts: [one] });
-    else if (accounts.length) out.push({ cell, scope: "badges", accounts });
+    else if (proto === "ok" && accounts.length) out.push({ cell, scope: "badges", accounts });
   }
   return out;
 }
@@ -38,7 +39,7 @@ export function cellBusReducer(s: CellBusState, a: CellBusAction): CellBusState 
     if (!s.planned.some((p) => p.cell === a.cell) || s.live[a.cell] === a.live) return s;
     return { ...s, live: { ...s.live, [a.cell]: a.live } };
   }
-  const planned = a.proto === "h1" ? [] : planStreams(a.map, a.scope);
+  const planned = planStreams(a.map, a.scope, a.proto);
   const live: Record<string, boolean> = {};
   for (const p of planned) if (p.cell in s.live) live[p.cell] = s.live[p.cell];
   return { proto: a.proto, planned, live };

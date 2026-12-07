@@ -1,41 +1,57 @@
 "use client";
 
-import { type PointerEvent, useEffect, useRef } from "react";
+import { type PointerEvent, useEffect, useReducer, useRef } from "react";
 
 import { fmtDuration } from "@/lib/format";
 import { cn } from "@/lib/utils";
-import { dispatchScrub, scrubFraction, type ScrubState } from "./tileScrub";
+import { proxyImage } from "@/lib/mediaUrl";
+import { releaseVideo } from "./VaultGifLoop";
+import { IDLE, scrubFraction, scrubReducer, useScrubOwner } from "./tileScrub";
 
 const TAP_SLOP_PX = 8;
 const HOVER_BLUR = "blur-md group-hover/scrub:blur-none transition-[filter] duration-200";
 
-export function TileScrubVideo({ id, src, still, scrub, blurCls }: {
-  id: number; src: string; still: string | null; scrub: ScrubState; blurCls?: string;
+export function useTileScrubSlot({ id, rawSrc, accountId, still, blurCls, disabled, stopHover }: {
+  id: number; rawSrc: string | null; accountId: string | null; still: string | null;
+  blurCls?: string; disabled?: boolean; stopHover: () => void;
+}) {
+  const { live, open, close } = useScrubOwner();
+  const canBuild = !!rawSrc && !!accountId;
+  const src = canBuild && !disabled ? proxyImage(rawSrc, accountId, id) : "";
+  useEffect(() => close, [close, src]);
+  const slot = !src ? null : live ? (
+    <TileScrubVideo key={src} src={src} still={still} close={close} blurCls={blurCls} />
+  ) : (
+    <ScrubChip onOpen={() => { stopHover(); open(); }} />
+  );
+  return { live: live && !!src, canBuild, slot };
+}
+
+export function TileScrubVideo({ src, still, close, blurCls }: {
+  src: string; still: string | null; close: () => void; blurCls?: string;
 }) {
   const ref = useRef<HTMLVideoElement | null>(null);
   const pending = useRef<number | null>(null);
   const press = useRef<{ x: number; moved: boolean; type: string } | null>(null);
-  const close = () => dispatchScrub({ type: "close", id });
+  const [scrub, dispatch] = useReducer(scrubReducer, IDLE);
   const blur = blurCls?.includes("hover:blur-none") ? HOVER_BLUR : blurCls;
 
   useEffect(() => {
     const el = ref.current;
     if (el && !el.getAttribute("src")) el.setAttribute("src", src);
     const onKey = (e: KeyboardEvent) => {
-      if (e.key !== "Escape") return;
+      if (e.key !== "Escape" || e.defaultPrevented) return;
+      const dialog = e.target instanceof Element ? e.target.closest('[role="dialog"]') : null;
+      if (dialog && dialog !== el?.closest('[role="dialog"]')) return;
       e.stopPropagation();
-      dispatchScrub({ type: "close", id });
+      close();
     };
     window.addEventListener("keydown", onKey, true);
     return () => {
       window.removeEventListener("keydown", onKey, true);
-      if (el) {
-        el.pause();
-        el.removeAttribute("src");
-        el.load();
-      }
+      if (el) releaseVideo(el);
     };
-  }, [id, src]);
+  }, [close, src]);
 
   const seekTo = (t: number) => {
     const el = ref.current;
@@ -48,7 +64,7 @@ export function TileScrubVideo({ id, src, still, scrub, blurCls }: {
     if (!el || !(el.duration > 0)) return;
     const r = e.currentTarget.getBoundingClientRect();
     const t = scrubFraction(e.clientX, r.left, r.width) * el.duration;
-    dispatchScrub({ type: "seek", id, at: t });
+    dispatch({ type: "seek", at: t });
     seekTo(t);
   };
 
@@ -63,6 +79,8 @@ export function TileScrubVideo({ id, src, still, scrub, blurCls }: {
         if (p && p.type !== "mouse" && !p.moved) close();
       }}
       onDoubleClick={(e) => e.stopPropagation()}
+      onKeyDown={(e) => e.stopPropagation()}
+      onKeyUp={(e) => e.stopPropagation()}
       onPointerDown={(e) => {
         e.stopPropagation();
         press.current = { x: e.clientX, moved: false, type: e.pointerType };
@@ -85,12 +103,12 @@ export function TileScrubVideo({ id, src, still, scrub, blurCls }: {
         playsInline
         preload="metadata"
         onLoadedMetadata={(e) => {
-          dispatchScrub({ type: "meta", id, duration: e.currentTarget.duration });
+          dispatch({ type: "meta", duration: e.currentTarget.duration });
           if (e.currentTarget.currentTime === 0) e.currentTarget.currentTime = 0.01;
         }}
-        onLoadedData={() => dispatchScrub({ type: "frame", id })}
+        onLoadedData={() => dispatch({ type: "frame" })}
         onSeeked={() => {
-          dispatchScrub({ type: "frame", id });
+          dispatch({ type: "frame" });
           const t = pending.current;
           pending.current = null;
           if (t != null) seekTo(t);
@@ -106,9 +124,8 @@ export function TileScrubVideo({ id, src, still, scrub, blurCls }: {
       <span className="absolute top-1 left-1 bg-black/60 text-white text-[10px] px-1 py-0.5 rounded tabular-nums pointer-events-none">
         {fmtDuration(scrub.at) || "0:00"} / {fmtDuration(scrub.duration) || "…"}
       </span>
-      <span
-        role="button"
-        tabIndex={-1}
+      <button
+        type="button"
         aria-label="Close scrub"
         title="Close (Esc)"
         onPointerDown={(e) => e.stopPropagation()}
@@ -116,7 +133,7 @@ export function TileScrubVideo({ id, src, still, scrub, blurCls }: {
         className="absolute top-1 right-1 grid place-items-center w-6 h-6 [@media(hover:none)]:w-9 [@media(hover:none)]:h-9 rounded-full bg-black/60 hover:bg-black/85 text-white text-xs cursor-pointer select-none"
       >
         ✕
-      </span>
+      </button>
       <div aria-hidden className="absolute bottom-0 inset-x-0 h-1 bg-white/25 pointer-events-none">
         <div className="h-full bg-accent" style={{ width: scrub.duration > 0 ? `${(scrub.at / scrub.duration) * 100}%` : 0 }} />
       </div>
@@ -124,22 +141,23 @@ export function TileScrubVideo({ id, src, still, scrub, blurCls }: {
   );
 }
 
-export function ScrubChip({ onOpen, className }: { onOpen: () => void; className?: string }) {
+function ScrubChip({ onOpen }: { onOpen: () => void }) {
   return (
-    <span
-      role="button"
-      tabIndex={-1}
+    <button
+      type="button"
       aria-label="Scrub video"
-      title="Load the 240p video here, then drag across it"
+      title="Load the video here, then drag across it"
       onPointerDown={(e) => e.stopPropagation()}
       onClick={(e) => { e.stopPropagation(); onOpen(); }}
       onDoubleClick={(e) => e.stopPropagation()}
+      onKeyDown={(e) => { if (e.key !== "Escape") e.stopPropagation(); }}
+      onKeyUp={(e) => e.stopPropagation()}
       className={cn(
-        "absolute right-1 z-10 hidden group-hover/tile:grid [@media(hover:none)]:grid place-items-center rounded bg-black/60 hover:bg-black/85 text-white text-[10px] px-1.5 py-0.5 [@media(hover:none)]:min-h-[40px] [@media(hover:none)]:px-3 [@media(hover:none)]:text-[12px] cursor-pointer select-none whitespace-nowrap",
-        className,
+        "absolute right-1 z-10 grid opacity-0 pointer-events-none group-hover/tile:opacity-100 group-hover/tile:pointer-events-auto group-focus-within/tile:opacity-100 group-focus-within/tile:pointer-events-auto [@media(hover:none)]:opacity-100 [@media(hover:none)]:pointer-events-auto place-items-center rounded bg-black/60 hover:bg-black/85 text-white text-[10px] px-1.5 py-0.5 [@media(hover:none)]:min-h-[40px] [@media(hover:none)]:px-3 [@media(hover:none)]:text-[12px] cursor-pointer select-none whitespace-nowrap",
+        "bottom-6 [@media(hover:none)]:bottom-[48px]",
       )}
     >
       ⇆ Scrub
-    </span>
+    </button>
   );
 }

@@ -1,8 +1,8 @@
 import { describe, expect, it } from "vitest";
 
 import {
-  buildTurnPayload, canSend, endLine, factsLine, FAN_TEXT_MAX, initWelcomeTest, progressLine, settingsLine, welcomeTestReducer,
-  type TurnResponse, type WelcomeTestAction, type WelcomeTestState,
+  buildTurnPayload, canSend, endLine, factsLine, FAN_TEXT_MAX, initWelcomeTest, paceLine, progressLine, settingsLine,
+  welcomeTestReducer, type TurnMeta, type TurnResponse, type WelcomeTestAction, type WelcomeTestState,
 } from "./welcomeTestChat";
 
 const run = (s: WelcomeTestState, ...actions: WelcomeTestAction[]) => actions.reduce(welcomeTestReducer, s);
@@ -121,5 +121,35 @@ describe("draft settings", () => {
     [null, true, "Uses the saved settings (fix the errors above to test your changes)"],
   ])("label %#", (tuning, unsaved, want) => {
     expect(settingsLine(tuning, unsaved)).toBe(want);
+  });
+});
+
+const META: TurnMeta = {
+  pace: { on: true, kind: "complex", read_s: 1.5, think_s: 6.04, target_s: 7.54, spent_s: 3.2, hold_s: 4.34, typing_s: [2, 3.15] },
+  jev: { kind: "complex", pick: "job", fired: ["occupation"] }, extract_ran: true, asked: "job",
+};
+
+describe("turn timing", () => {
+  it("is kept under the last bubble of that reply, and a new chat clears it", () => {
+    const s0 = run(initWelcomeTest(), start);
+    const s1 = run(s0, result(s0, reply(["a", "b"], { turn: META } as Partial<TurnResponse>)));
+    expect(s1.turns).toEqual({ 1: META });
+    const s2 = run(s1, typed("hi"), { type: "send" });
+    const s3 = run(s2, result(s2, reply(["c"], { turn: META } as Partial<TurnResponse>)));
+    expect(Object.keys(s3.turns)).toEqual(["1", "3"]);
+    expect(run(s3, start).turns).toEqual({});
+  });
+  it("a reply without timing (old backend) keeps none", () => {
+    const s0 = run(initWelcomeTest(), start);
+    expect(run(s0, result(s0, reply(["a"]))).turns).toEqual({});
+  });
+  it.each<[string, TurnMeta, string]>([
+    ["paced", META,
+      "complex · read 1.5s + think 6s = 7.5s · AI took 3.2s · wait 4.3s · typing 2s + 3.2s · facts checked · asked job"],
+    ["no Jev, timing off", { ...META, jev: null, extract_ran: false, asked: null,
+      pace: { ...META.pace, on: false, kind: "standard", typing_s: [] } },
+      "standard (no Jev) · read 1.5s + think 6s = 7.5s · AI took 3.2s · timing off, would wait 4.3s · typing 0s · facts skipped · asked nothing"],
+  ])("paceLine: %s", (_n, meta, want) => {
+    expect(paceLine(meta)).toBe(want);
   });
 });

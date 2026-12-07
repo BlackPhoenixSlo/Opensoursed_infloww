@@ -11,9 +11,10 @@ const TUNING_DEFAULTS: TuningJson = {
   max_turns: 30, reply_temperature: 0.85, reply_max_chars: 600, history_tail: 20,
   questions: [{ key: "name", on: true, wording: ["ask name"] }, { key: "age", on: true, wording: ["ask age"] }],
   style_variants: ["short"], breather_variants: ["breathe"],
+  pace_on: true, read_wpm: 200, think_s: { simple: [0.2, 1], standard: [1, 3], complex: [3, 10], sensitive: [10, 30] },
 };
 const LIMITS = { max_turns: [1, 60], reply_temperature: [0, 1.5], reply_max_chars: [100, 1000], history_tail: [1, 40],
-  variants_max: 8, text_max: 300 };
+  read_wpm: [60, 1000], variants_max: 8, text_max: 300, think_max: 60, kinds: ["simple", "standard", "complex", "sensitive"] };
 
 const META: AutomationKind = {
   kind: "welcome_chatter_for_info", label: "Get to know fans", recurring: true, summary: "", cadence_default_s: 60,

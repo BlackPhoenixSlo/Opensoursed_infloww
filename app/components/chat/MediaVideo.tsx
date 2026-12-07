@@ -1,8 +1,6 @@
 "use client";
 
 
-import { useEffect } from "react";
-
 import { useQualityVideo, VideoQualityButton } from "@/hooks/useVideoQuality";
 import type { OFMedia } from "@/lib/relay";
 import { fmtDuration } from "@/lib/format";
@@ -10,7 +8,7 @@ import { proxyImage } from "@/lib/mediaUrl";
 import { stillUrl } from "@/lib/ofMedia";
 import { MP } from "@/lib/messagesPro";
 import { cn } from "@/lib/utils";
-import { LIGHTBOX_VIDEO, videoSrc, type VideoQuality } from "@/lib/videoQuality";
+import { fullQualityVideoSrc, LIGHTBOX_VIDEO, playbackRenditions } from "@/lib/videoQuality";
 
 export function isVideoMedia(m: OFMedia): boolean {
   return m.type === "video";
@@ -18,11 +16,7 @@ export function isVideoMedia(m: OFMedia): boolean {
 
 export function clipUrl(m: OFMedia): string | null {
   if (m.canView === false) return null;
-  return m.files?.full?.url || m.files?.source?.url || m.url || null;
-}
-
-function playableSrc(m: OFMedia, q: VideoQuality, accountId: string | null): string | null {
-  return m.canView === false ? null : proxyImage(videoSrc(m, q), accountId) || null;
+  return fullQualityVideoSrc(m);
 }
 
 export function mediaCountLabel(items: OFMedia[]): string {
@@ -58,39 +52,36 @@ export function VideoTileMarks({ media, glyph, duration }: { media: OFMedia; gly
   );
 }
 
-export function ViewerVideo({ media, accountId }: { media: OFMedia; accountId: string | null }) {
-  const { ref, src, quality, canSwitch, toggle, onLoadedMetadata, box } = useQualityVideo(
-    playableSrc(media, "low", accountId),
-    playableSrc(media, "hd", accountId),
-  );
-  useEffect(() => {
-    const el = ref.current;
-    return () => el?.pause();
-  }, [ref]);
+type ViewerVideoProps = { media: OFMedia; accountId: string | null };
+
+export function ViewerVideo(props: ViewerVideoProps) {
+  return <ViewerVideoPlayer key={`${props.accountId}:${props.media.id}`} {...props} />;
+}
+
+function ViewerVideoPlayer({ media, accountId }: ViewerVideoProps) {
+  const { videoProps, failed, label, alternateLabel, canSwitch, toggle, box } = useQualityVideo(playbackRenditions(media, (src) => proxyImage(src, accountId)));
   const poster = proxyImage(stillUrl(media), accountId);
-  if (!src) {
+  if (!videoProps.src) {
     return (
       <div className="flex flex-col items-center">
         {/* eslint-disable-next-line @next/next/no-img-element */}
         {poster && <img src={poster} alt="" className={cn(MP.ours.MessageList.zoomImage, "object-contain")} />}
-        <div className={cn(MP.ours.MessageList.zoomNotice, "bg-black/60 text-white")}>Video not available</div>
+        <div className={cn(MP.ours.MessageList.zoomNotice, "bg-black/60 text-white")}>{failed ? "Couldn't load this video." : "Video not available"}</div>
       </div>
     );
   }
   return (
     <div className="relative">
       <video
-        ref={ref}
+        {...videoProps}
         controls
         playsInline
         preload="metadata"
         poster={poster || undefined}
-        src={src}
-        onLoadedMetadata={onLoadedMetadata}
         className={LIGHTBOX_VIDEO}
         style={box}
       />
-      {canSwitch && <VideoQualityButton quality={quality} onToggle={toggle} />}
+      {canSwitch && <VideoQualityButton label={label} alternateLabel={alternateLabel} onToggle={toggle} />}
     </div>
   );
 }

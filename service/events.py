@@ -204,7 +204,7 @@ def _for(sub: _Sub, frame: ew.Frame) -> ew.Frame | None:
     narrowed = split_inbox.narrow(sub.chatter, frame)
     if narrowed is None:
         return None
-    strip = ed.strips_message(sub.readable, frame)
+    strip = ed.strips_message(sub.scope, sub.readable, frame)
     if narrowed is frame and not strip:
         return frame
     out = ew.Frame(narrowed)

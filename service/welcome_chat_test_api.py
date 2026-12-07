@@ -2,6 +2,8 @@ from __future__ import annotations
 
 import json
 import logging
+import random
+import time
 from datetime import datetime
 from typing import Annotated, Any, Literal
 
@@ -12,11 +14,12 @@ from sqlalchemy import select
 import llm_client
 from auth import assert_account_owned
 from automation_registry import kind_family
-from automations import _language, wcfi_decide
+from automations import _language, _welcome_pace, wcfi_decide
 from automations import wcfi_rules, wcfi_settings
 from automations import welcome_chatter_for_info as wc
 from automations._model_pick import resolve_model
 from automations._textutil import is_substantive_msg, nonempty
+from automations._typing_hold import typing_delay_seconds
 from automations.full_ai_test import test_fan_id
 from db.engine import get_session
 from db.models import AutomationRule, Fan
@@ -178,17 +181,22 @@ async def _run(body: TestTurn) -> dict[str, Any]:
     if wcfi_decide.past_cutoff(wc._gather_done(f, wcfi_decide.asked_topics(f), cfg.settings), c.fan_msg_n,
                                cfg.max_fan_messages):
         return done("cutoff")
+    t.t0 = time.monotonic()
     if any(d == "in" for d, _ in c.messages):
-        try:
-            updates = await wc._extract_facts(aid, fan_id, f, c, cfg.model, wc._EXTRACT_HISTORY_TAIL,
-                                              purpose=PURPOSE, persona=cfg.persona)
-        except (LLMCapExceeded, LLMKeyError):
-            raise
-        except Exception:
-            log.warning("welcome_chat_test fact-extract failed account=%s", aid, exc_info=True)
-            updates = {}
-        for k, v in updates.items():
-            setattr(f, k, v)
+        t.info = await wc._ask_jev(cfg, c, f, wcfi_decide.asked_topics(f))
+        if (gate := wc._extract_gate(f, c, t.info)) is not None:
+            cand, tail = gate
+            t.extract_ran = wc._extract_worthwhile(f, cand)
+            try:
+                updates = await wc._extract_facts(aid, fan_id, f, cand, cfg.model, tail,
+                                                  purpose=PURPOSE, persona=cfg.persona)
+            except (LLMCapExceeded, LLMKeyError):
+                raise
+            except Exception:
+                log.warning("welcome_chat_test fact-extract failed account=%s", aid, exc_info=True)
+                updates = {}
+            for k, v in updates.items():
+                setattr(f, k, v)
     asked = wcfi_decide.asked_topics(f)
     finished, opener = wc._gather_lane(t, asked)
     if finished:
@@ -205,7 +213,20 @@ async def _run(body: TestTurn) -> dict[str, Any]:
         raise HTTPException(status_code=502, detail=f"The reply was dropped ({t.out.kind}). Retry.")
     if target := wc._primary_ask_target(presented, cfg.settings):
         f.questions_asked = json.dumps(wc._asked_after(target, asked))
-    return {"done": False, "parts": parts, "fan_state": _state_of(f, typo), "facts": _facts_of(f), **common}
+    return {"done": False, "parts": parts, "fan_state": _state_of(f, typo), "facts": _facts_of(f),
+            "turn": _turn_view(t, parts, target), **common}
+
+
+def _turn_view(t, parts: list[str], asked_key: str | None) -> dict[str, Any]:
+    s, info = t.cfg.settings, t.info
+    typing = [typing_delay_seconds(p, t.cfg.typing_wpm) for p in parts]
+    _, _, run = wc._fan_turn(t.c.messages)
+    plan = _welcome_pace.plan(" ".join(run), info.kind if info is not None else None, typing,
+                              time.monotonic() - t.t0, wpm=s.read_wpm, think=s.think,
+                              rng=random.Random(f"pace:{t.c.fan_id}:{len(t.c.messages)}"))
+    return {"pace": {**plan.to_json(), "on": s.pace_on},
+            "jev": None if info is None else {"kind": info.kind, "pick": info.pick, "fired": list(info.fired)},
+            "extract_ran": t.extract_ran, "asked": asked_key}
 
 
 _running: set[tuple[str, str]] = set()

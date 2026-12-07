@@ -16,7 +16,7 @@ import ImageLightbox from "@/components/vault/ImageLightbox";
 
 import { canBeFreePreview, type composerView } from "./composerDraft";
 import type { PickedGif } from "./GifPicker";
-import { VaultVideoPreview } from "./VaultVideoPreview";
+import { isDrmOnlyVideo, progressiveVideoSrc, videoPosterFrames, VaultVideoPreview } from "./VaultVideoPreview";
 
 export interface PpvTilesProps {
   attached: VaultMedia[];
@@ -49,6 +49,7 @@ export function PpvTiles({
         const isDragOver = reorder.dragOverIndex === idx && !isDragging;
         // BOUGHT wins over the PPV split: warn before re-sending an item this fan already paid for.
         const fanEntry = byMedia?.[String(m.id)];
+        const enlargeable = canEnlarge(m, accountId);
         const wasBought = fanEntry?.was_purchased === true;
         return (
           <Fragment key={m.id}>
@@ -70,14 +71,15 @@ export function PpvTiles({
               onDrop={(e) => reorder.onDrop(e, idx)}
               onDragEnd={reorder.onDragEnd}
               tabIndex={0}
-              role="button"
-              aria-label={`Preview attachment ${idx + 1}`}
-              title="Click to enlarge"
-              onClick={() => { if (canEnlarge(m)) setEnlarged(m); }}
+              role={enlargeable ? "button" : "group"}
+              aria-label={enlargeable ? `Preview attachment ${idx + 1}` : `Attachment ${idx + 1}`}
+              title={enlargeable ? "Click to enlarge" : undefined}
+              onClick={enlargeable ? () => setEnlarged(m) : undefined}
               onKeyDown={(e) => {
-                if (e.key === "Enter" || e.key === " ") {
+                if (e.target !== e.currentTarget) return;
+                if (enlargeable && (e.key === "Enter" || e.key === " ")) {
                   e.preventDefault();
-                  if (canEnlarge(m)) setEnlarged(m);
+                  setEnlarged(m);
                 } else if (e.key === "ArrowLeft") {
                   e.preventDefault();
                   reorder.onKeyboardMove(idx, -1);
@@ -216,8 +218,9 @@ export function PpvTiles({
   );
 }
 
-function canEnlarge(m: VaultMedia): boolean {
-  return m.type !== "audio";
+function canEnlarge(m: VaultMedia, accountId: string | null): boolean {
+  if (m.type === "video") return !!progressiveVideoSrc(m) || (isDrmOnlyVideo(m) && videoPosterFrames(m).length > 0);
+  return m.type !== "audio" && (!!m._localPreview || (m.id > 0 && !!accountId));
 }
 
 function enlargeFallbacks(m: VaultMedia, accountId: string | null): string[] {

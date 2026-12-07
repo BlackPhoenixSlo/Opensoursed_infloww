@@ -601,6 +601,20 @@ describe("chat_bumped: the tab's +1 the moment a fan writes", () => {
     expect(held(qc)).toBe(0);
   });
 
+  it.each([
+    [["10"], [0, 1]],
+    [[], [1, 1]],
+    [null, [0, 0]],
+  ] as const)("resets pending bumps on a disconnect for accounts %j", (accounts, expected) => {
+    const qc = makeTestQueryClient();
+    mount(qc);
+    bumped("1", "m1");
+    emit("chat_bumped", { chat_bumped: { fan_id: "2", message_id: "m2" }, __account_id: "20" });
+    act(() => { for (const fn of streamListeners) fn({ connected: false, accounts }); });
+    const bumps = qc.getQueryData<RosterBumps>(ROSTER_BUMPS_KEY);
+    expect([pendingCount(bumps, "10"), pendingCount(bumps, "20")]).toEqual(expected);
+  });
+
   it("a badges stream's resync resets that Cell's +1s and refetches only roster-counts", () => {
     cells = true;
     badgesCells.add("s03");

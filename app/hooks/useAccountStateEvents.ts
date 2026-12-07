@@ -335,7 +335,7 @@ export function useAccountStateEvents(): void {
 
     const was = new Map<string, boolean>();
     offs.push(eventBus.onStreamState(({ connected, accounts }) => {
-      if (!connected) dispatchRosterBumps(qc, { type: "reset" });
+      if (!connected) dispatchRosterBumps(qc, { type: "reset", accountIds: accounts });
       if (accounts === null) return;
       const id = accounts.join(",");
       const placed = placedAccounts();

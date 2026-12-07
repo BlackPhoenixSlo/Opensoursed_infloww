@@ -17,7 +17,7 @@ import { FormSkeleton, ModelInfoBlock } from "@/components/automations/ModelInfo
 import { unsaved } from "@/components/automations/sentDraft";
 import { WelcomeTestChat } from "@/components/automations/WelcomeTestChatWindow";
 import {
-  FlowLimitFields, focusKnob, QuestionsBlock, ReplyBlock, StyleBlocks,
+  FlowLimitFields, focusKnob, PaceBlock, QuestionsBlock, ReplyBlock, StyleBlocks,
 } from "@/components/automations/WelcomeTuningForm";
 import { useOptionalChatter } from "@/contexts/ChatterContext";
 import { useOptionalUser } from "@/contexts/UserContext";
@@ -202,6 +202,7 @@ function RuleSettings({ accountId, rule, meta }: {
           <QuestionsBlock {...tuningProps} />
           <StyleBlocks {...tuningProps} />
           <ReplyBlock {...tuningProps} />
+          <PaceBlock {...tuningProps} />
         </>
       )}
 

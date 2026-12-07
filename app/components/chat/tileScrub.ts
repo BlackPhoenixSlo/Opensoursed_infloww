@@ -1,27 +1,20 @@
-import { useSyncExternalStore } from "react";
+import { useCallback, useId, useSyncExternalStore } from "react";
 
 export interface ScrubState {
-  liveId: number | null;
   duration: number;
   at: number;
   frame: boolean;
 }
 
 export type ScrubAction =
-  | { type: "open"; id: number }
-  | { type: "close"; id: number }
-  | { type: "meta"; id: number; duration: number }
-  | { type: "frame"; id: number }
-  | { type: "seek"; id: number; at: number };
+  | { type: "meta"; duration: number }
+  | { type: "frame" }
+  | { type: "seek"; at: number };
 
-export const IDLE: ScrubState = { liveId: null, duration: 0, at: 0, frame: false };
+export const IDLE: ScrubState = { duration: 0, at: 0, frame: false };
 
 export function scrubReducer(s: ScrubState, a: ScrubAction): ScrubState {
-  if (a.type === "open") return s.liveId === a.id ? s : { ...IDLE, liveId: a.id };
-  if (s.liveId !== a.id) return s;
   switch (a.type) {
-    case "close":
-      return IDLE;
     case "meta":
       return { ...s, duration: Number.isFinite(a.duration) && a.duration > 0 ? a.duration : 0 };
     case "frame":
@@ -31,30 +24,30 @@ export function scrubReducer(s: ScrubState, a: ScrubAction): ScrubState {
   }
 }
 
-export function hoverAllowed(s: ScrubState, id: number): boolean {
-  return s.liveId !== id;
-}
-
 export function scrubFraction(clientX: number, left: number, width: number): number {
   if (!(width > 0)) return 0;
   return Math.min(1, Math.max(0, (clientX - left) / width));
 }
 
-let state = IDLE;
+let owner: string | null = null;
 const listeners = new Set<() => void>();
 
-export function dispatchScrub(a: ScrubAction): void {
-  const next = scrubReducer(state, a);
-  if (next === state) return;
-  state = next;
-  for (const l of listeners) l();
+function setOwner(next: string | null): void {
+  if (next === owner) return;
+  owner = next;
+  for (const listener of listeners) listener();
 }
 
-function subscribe(l: () => void): () => void {
-  listeners.add(l);
-  return () => { listeners.delete(l); };
+function subscribe(listener: () => void): () => void {
+  listeners.add(listener);
+  return () => { listeners.delete(listener); };
 }
 
-export function useTileScrub(): ScrubState {
-  return useSyncExternalStore(subscribe, () => state, () => IDLE);
+export function useScrubOwner() {
+  const id = useId();
+  return {
+    live: useSyncExternalStore(subscribe, () => owner === id, () => false),
+    open: () => setOwner(id),
+    close: useCallback(() => { if (owner === id) setOwner(null); }, [id]),
+  };
 }

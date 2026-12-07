@@ -7,6 +7,7 @@ from typing import Any, NamedTuple
 
 import llm_client
 from automations import _jev
+from automations._welcome_pace import KINDS
 from automations._markers import strip_asked
 from automations._router_jev import GateError, line_text
 from automations._textutil import nonempty
@@ -84,6 +85,31 @@ NEXT_QUESTION_LEAD: dict[str, Any] = {
 }
 NEVER_LED = ("fetishes",)
 
+REPLY_KIND: dict[str, Any] = {
+    "instructions": (
+        "She is texting him back. How much does she have to think before she starts typing her reply "
+        "to `fan_new_messages`? Read his lines with `her_last_line` and `thread`. Go by what his "
+        "message asks of her, not by how long it is."),
+    "criteria": {
+        "simple": "A quick habitual answer: a greeting, thanks, an emoji, a yes or no, small talk she "
+                  "answers without thinking",
+        "standard": "A normal reply of one to three sentences to something he shared or asked",
+        "complex": "He asks something she has to think through, explain, plan or choose, or says several "
+                   "things she must answer",
+        "sensitive": "He shares something emotional, painful or high-stakes (grief, loneliness, a fight, "
+                     "feeling hurt by her, money or health trouble), so she has to answer with care",
+    },
+}
+assert tuple(REPLY_KIND["criteria"]) == KINDS
+
+STATED_RECENT = _q(
+    "Does `fan_new_messages` tell her about something real going on in his life: something that "
+    "happened to him lately, what he is doing today, or something he plans to do soon?",
+    "He tells her about a real event: something that happened to him, what he is busy with today, "
+    "or a plan, trip or date coming up",
+    "Only small talk, a greeting, flirting, a bare answer to her question, or nothing about what is "
+    "happening in his life")
+
 LIKES_EXTRACT = (
     "For \"fetishes\" in this chat, the rule above is wider: write what turns him on as a short comma "
     "list (body parts, acts, outfits, places or scenarios), taken from what he praises, asks to see "
@@ -130,6 +156,7 @@ class Info(NamedTuple):
     stated: dict[str, float]
     pick: str | None
     fired: list[str]
+    kind: str | None = None
 
 
 def missing(config: dict, fan_info: dict) -> list[str]:
@@ -153,7 +180,8 @@ def _client(key: str) -> Any:
     return _jev.client(key, MODEL, TIMEOUT_S, MAX_RETRIES)
 
 
-def _questions(offered: list[str], lead: bool = False, wide: bool = False) -> dict[str, Any]:
+def _questions(offered: list[str], lead: bool = False, wide: bool = False,
+               kind: bool = False, recent: bool = False) -> dict[str, Any]:
     from typesafe_sdk import Choice, Noul
     stated = {**STATED, **STATED_WIDE} if wide else STATED
     q: dict[str, Any] = {qid: Noul(instructions=v["instructions"], criteria=v["criteria"])
@@ -163,27 +191,36 @@ def _questions(offered: list[str], lead: bool = False, wide: bool = False) -> di
         crit = nq["criteria"]
         q["next_question"] = Choice(instructions=nq["instructions"],
                                     criteria={k: crit[k] for k in [*offered, "none"]})
+    if kind:
+        q["reply_kind"] = Choice(instructions=REPLY_KIND["instructions"], criteria=REPLY_KIND["criteria"])
+    if recent:
+        q["stated_recent_events"] = Noul(instructions=STATED_RECENT["instructions"],
+                                         criteria=STATED_RECENT["criteria"])
     return q
 
 
 async def ask(st: dict[str, Any], account_id: str, offered: list[str], *, timeout_s: float,
-              lead: bool = False, wide: bool = False) -> Info:
+              lead: bool = False, wide: bool = False, kind: bool = False, recent: bool = False) -> Info:
     try:
-        res, _ = await _jev.ask_one(_client, account_id, st, _questions(offered, lead, wide), MODEL,
-                                    min(TIMEOUT_S, timeout_s), GateError)
-        stated = {qid.removeprefix("stated_"): float(res.nouls[qid].noul) for qid in STATED}
+        res, _ = await _jev.ask_one(_client, account_id, st, _questions(offered, lead, wide, kind, recent),
+                                    MODEL, min(TIMEOUT_S, timeout_s), GateError)
+        stated = {qid.removeprefix("stated_"): float(res.nouls[qid].noul)
+                  for qid in (*STATED, *(("stated_recent_events",) if recent else ()))}
         bad = [f for f, p in stated.items() if not 0.0 <= p <= 1.0]
         if bad:
             raise GateError(f"answer out of range: {bad}")
         choice = res.choices["next_question"].choice if offered else "none"
         if choice not in (*offered, "none"):
             raise GateError(f"choice not offered: {choice!r}")
+        reply_kind = res.choices["reply_kind"].choice if kind else None
+        if kind and reply_kind not in KINDS:
+            raise GateError(f"reply kind not offered: {reply_kind!r}")
     except GateError:
         raise
     except Exception as e:
         raise GateError(f"{type(e).__name__}: {e}"[:300]) from e
     return Info(stated, None if choice == "none" else choice,
-                [f for f in _EXTRACT_FIELDS if stated[f] >= THRESHOLD])
+                [f for f in _EXTRACT_FIELDS if stated[f] >= THRESHOLD], reply_kind)
 
 
 async def extract(facts, fields: list[str], *, timeout_s: float, likes: bool = False,
@@ -237,6 +274,20 @@ for _f, _ks in _LINE_KEYS.items():
     for _k in _ks:
         _KEY_FIELDS[_k] = _KEY_FIELDS.get(_k, ()) + (_f,)
 NEVER_LED_KEYS = frozenset(k for f in NEVER_LED for k in _LINE_KEYS[f])
+
+
+def fields_of_keys(keys: list[str]) -> list[str]:
+    return list(dict.fromkeys(f for k in keys for f in _KEY_FIELDS.get(k, ())))
+
+
+def key_of_field(field: str | None, keys: list[str]) -> str | None:
+    return next((k for k in _LINE_KEYS.get(field or "", ()) if k in keys), None)
+
+
+def asked_counts(marks: set[str], fields: list[str]) -> dict[str, int]:
+    def n(k: str) -> int:
+        return 2 if f"{k}:2" in marks else 1 if k in marks else 0
+    return {f: max(n(k) for k in _LINE_KEYS[f]) for f in fields}
 
 
 class AskList(NamedTuple):

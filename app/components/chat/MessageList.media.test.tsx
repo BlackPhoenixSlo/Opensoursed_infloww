@@ -45,6 +45,7 @@ beforeEach(() => {
 });
 afterEach(() => {
   cleanup();
+  window.localStorage.clear();
   resetImgBlobs();
   vi.unstubAllGlobals();
   vi.restoreAllMocks();

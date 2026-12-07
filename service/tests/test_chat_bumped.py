@@ -3,8 +3,11 @@ import _harness  # noqa: F401 — MUST be first (binds temp DB before engine imp
 
 _harness.bootstrap()
 
+import asyncio  # noqa: E402
 import json  # noqa: E402
-from contextlib import contextmanager  # noqa: E402
+from contextlib import aclosing, contextmanager  # noqa: E402
+
+from starlette.requests import Request  # noqa: E402
 
 import accounts  # noqa: E402
 import server  # noqa: E402,F401 — loads accounts_admin_api
@@ -157,6 +160,32 @@ async def case_handle_event_sends_the_bump_before_the_dm():
         await events.handle_event(dm(A, 5, mid=41))
         kinds = [ed.first_key(f) for f in _got(sub)]
         assert kinds[:2] == ["chat_bumped", "api2_chat_message"], kinds
+
+
+async def case_reply_body_is_omitted_from_live_and_replayed_badges():
+    with _clean():
+        ids = frozenset({A})
+        body = {"fan_id": 7, "by": "staff", "at": 1, "message": {"text": "private reply"}}
+        reply = {"chat_responded": body, "__account_id": A}
+        async def receive():
+            return {"type": "http.request"}
+
+        req = Request({"type": "http"}, receive)
+        for scope in ("badges", f"model:{A}", "all"):
+            expected = {k: v for k, v in body.items() if scope != "badges" or k != "message"}
+            async with aclosing(events.sse_stream(req, scope, accounts=ids, readable=ids)) as stream:
+                for _ in range(3):
+                    await anext(stream)
+                cursor = ed.head_id(events._ring)
+                events.publish(reply)
+                live = await asyncio.wait_for(anext(stream), 1)
+            async with aclosing(events.sse_stream(req, scope, accounts=ids, readable=ids,
+                                                  last_event_id=cursor)) as stream:
+                await anext(stream)
+                await anext(stream)
+                replayed = await anext(stream)
+            for frame in (live, replayed):
+                assert json.loads(frame.split(b"data: ", 1)[1])["chat_responded"] == expected
 
 
 def case_batch_with_a_bump_last_keeps_the_last_ring_id():

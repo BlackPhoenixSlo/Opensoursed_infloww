@@ -1,12 +1,16 @@
-import { StrictMode } from "react";
+import { StrictMode, useState } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 
 import VaultTile from "@/components/vault/VaultTile";
+import { blurImageClass } from "@/hooks/useBlurMode";
+import { useHoverPreview } from "@/hooks/useHoverPreview";
 import type { ThumbRetry } from "@/hooks/useThumbAutoRefresh";
 import type { VaultMedia } from "@/lib/relay";
 import { TileScrubVideo } from "./TileScrubVideo";
-import { IDLE } from "./tileScrub";
+import { VaultPickerTile } from "./VaultPickerTile";
+import { VaultVideoPreview } from "./VaultVideoPreview";
+import { usePhotoHover } from "./vaultPickerSelection";
 
 afterEach(cleanup);
 
@@ -54,7 +58,7 @@ describe("VaultTile scrub", () => {
 
   it("StrictMode's effect re-run puts the src back after the teardown strips it", () => {
     const { container } = render(
-      <StrictMode><TileScrubVideo id={9} src="/v.mp4" still={null} scrub={{ ...IDLE, liveId: 9 }} /></StrictMode>,
+      <StrictMode><TileScrubVideo src="/v.mp4" still={null} close={() => {}} /></StrictMode>,
     );
     expect(container.querySelector("video")!.getAttribute("src")).toBe("/v.mp4");
   });
@@ -100,6 +104,35 @@ describe("VaultTile scrub", () => {
     expect(tile(77).querySelector("video")).toBeNull();
   });
 
+  it("Escape in a video popup closes it and leaves the background scrub open", () => {
+    function Popup() {
+      const [shown, setShown] = useState(true);
+      return shown && <VaultVideoPreview media={video(78)} accountId={ACCT} onClose={() => setShown(false)} />;
+    }
+
+    const { tile } = mount();
+    const { v } = open(tile(77));
+    render(<Popup />);
+    const dialog = screen.getByRole("dialog", { name: "Video preview" });
+    expect(dialog).toHaveFocus();
+    fireEvent.keyDown(dialog, { key: "Escape" });
+    expect(dialog).not.toBeInTheDocument();
+    expect(v).toBeInTheDocument();
+  });
+
+  it("two tile instances of the same media share one player slot", () => {
+    const { container } = render(<>
+      <VaultTile media={video(77)} accountId={ACCT} thumbs={THUMBS} />
+      <VaultTile media={video(77)} accountId={ACCT} thumbs={THUMBS} />
+    </>);
+    fireEvent.click(screen.getAllByRole("button", { name: "Scrub video" })[0]);
+    expect(container.querySelectorAll("video")).toHaveLength(1);
+    const first = container.querySelector("video")!;
+    fireEvent.click(screen.getByRole("button", { name: "Scrub video" }));
+    expect(container.querySelectorAll("video")).toHaveLength(1);
+    expect(first).not.toBeInTheDocument();
+  });
+
   it("only one tile scrubs at a time", () => {
     const { tile } = mount(vi.fn(), [77, 78]);
     open(tile(77));
@@ -108,11 +141,13 @@ describe("VaultTile scrub", () => {
     expect(tile(78).querySelector("video")).not.toBeNull();
   });
 
-  it("the scrub surface lets vertical swipes scroll the sheet", () => {
+  it("touch cancellation stops tracking the interrupted swipe", () => {
     const { tile } = mount();
-    const { s } = open(tile(77));
-    expect(s.className).toContain("touch-pan-y");
-    expect(s.className).not.toContain("touch-none");
+    const { v, s } = open(tile(77));
+    fireEvent.pointerDown(s, { clientX: 20, pointerType: "touch" });
+    fireEvent.pointerCancel(s, { pointerType: "touch" });
+    fireEvent.pointerMove(s, { clientX: 150, pointerType: "touch" });
+    expect(v.currentTime).toBe(10);
   });
 
   it("a DRM-only video and select mode offer no scrub", () => {
@@ -123,22 +158,23 @@ describe("VaultTile scrub", () => {
   });
 });
 
-describe("TileScrubVideo", () => {
-  it("SFW hover blur lifts while the pointer is on the scrub, not only on the pointer-less video", () => {
-    const { container } = render(
-      <TileScrubVideo id={6} src="/v.mp4" still={null} scrub={{ ...IDLE, liveId: 6 }} blurCls="blur-md hover:blur-none transition-[filter] duration-200" />,
-    );
-    const cls = container.querySelector("video")!.className;
-    expect(cls).toContain("group-hover/scrub:blur-none");
-    expect(cls).not.toMatch(/(^| )hover:blur-none/);
-    expect(screen.getByTestId("tile-scrub").className).toContain("group/scrub");
-  });
+it("keeps the picker still and live video blurred while scrubbing in SFW mode", () => {
+  function BlurredPickerTile() {
+    const hover = useHoverPreview(100);
+    const photoHover = usePhotoHover();
+    return <VaultPickerTile
+      m={video(82)} selected={false} accountId={ACCT} fanId={null} sheetTile={undefined}
+      useLocalVault={false} blurCls={blurImageClass("constant")} captionOn={false}
+      fanEntry={undefined} stat={undefined} onWall={false} wallCents={0}
+      hover={hover} photoHover={photoHover} thumbs={THUMBS}
+      onTileClick={vi.fn()} onAttach={vi.fn()} onPreview={vi.fn()} onDetails={vi.fn()}
+    />;
+  }
 
-  it("SFW blur covers the live video and the still", () => {
-    const { container } = render(
-      <TileScrubVideo id={5} src="/v.mp4" still="/s.jpg" scrub={{ ...IDLE, liveId: 5 }} blurCls="blur-md" />,
-    );
-    expect(container.querySelector("video")!.className).toContain("blur-md");
-    expect(container.querySelector("img")!.className).toContain("blur-md");
-  });
+  const { container } = render(<BlurredPickerTile />);
+  const { s, v } = open(container);
+  expect(s.querySelector("img")).toHaveClass("blur-md");
+  fireEvent.seeked(v);
+  expect(s.querySelector("img")).toBeNull();
+  expect(v).toHaveClass("blur-md");
 });

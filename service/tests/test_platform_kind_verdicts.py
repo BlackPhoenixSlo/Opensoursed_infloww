@@ -1059,11 +1059,11 @@ async def case_a_leaking_autoreply_sends_one_canned_deflection_on_both_platforms
 async def case_the_spanish_welcome_sends_the_same_restricted_spanish_text_on_both_platforms():
     text = "estás doormida? cuéntame más"
     ack = ("/message/ack", {"messageIds": ["900000000000000304"], "type": 2})
-    want_wire = {"fansly": [("/message/typing", {"groupId": _FAN_GROUP}), _fansly_send(text), ack],
+    want_wire = {"fansly": [ack, ("/message/typing", {"groupId": _FAN_GROUP}), _fansly_send(text)],
                  "onlyfans": [_of_send(text)]}
-    want_calls = {"fansly": [_GROUPS_READ, _TYPING_POST, _GROUPS_READ, ("POST", "/message", text),
-                             ("GET", "/message", None), ("POST", *ack)],
-                  "onlyfans": ["send_message", "mark_chat_read"]}
+    want_calls = {"fansly": [_GROUPS_READ, ("GET", "/message", None), ("POST", *ack), _GROUPS_READ, _TYPING_POST,
+                             ("POST", "/message", text)],
+                  "onlyfans": ["mark_chat_read", "send_message"]}
     for platform in ("fansly", "onlyfans"):
         t = await _turn(platform, "welcome_chatter_for_info", "spanish")
         assert t.got == _typed(platform, expected_run(platform, "welcome_chatter_for_info", "spanish")), (platform, t.got)

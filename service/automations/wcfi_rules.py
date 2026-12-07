@@ -7,17 +7,24 @@ from db.models import Fan
 
 from . import _daylog, _language
 from . import welcome_chatter_for_info as wc
+from . import _info_jev as ij
+from . import _welcome_pace as wp
 from ._clock import clock_line
 from .wcfi_settings import DEFAULTS
 
 _WC = "service/automations/welcome_chatter_for_info.py"
 _WS = "service/automations/wcfi_settings.py"
+_IJ = "service/automations/_info_jev.py"
+_WP = "service/automations/_welcome_pace.py"
 SAMPLE_CHAT = (("out", "heyy thanks for subbing 🙈"), ("in", "hey gorgeous, just got off work, long day"))
 SAMPLE_NOTE = ("Sample: a new fan with nothing on file, this two-line chat, no profile, no day log, "
                "no stickers. A real turn fills in his facts and the real chat.")
-ORDER_NOTE = ("Order is a priority hint, not a script: the reply model gets every still-needed line "
-              "and picks the one that flows naturally from what he just said. The first offered "
-              "question in this order is the one marked as asked; asked twice and dodged, it is dropped.")
+ORDER_NOTE = ("Jev picks the one question that flows from what he just said; on an ask turn the reply "
+              "model gets only that line and it is the one marked as asked. With no pick (Jev said none "
+              "or failed) the model gets every still-needed line and the first one in this order is "
+              "marked. Asked twice and dodged, a question is dropped.")
+JEV_NOTE = ("One Jev call per fan turn. No Jev key or a Jev error: the fact extract runs every turn on the "
+            "last 8 messages, no question is picked and the think time uses the standard bucket.")
 
 
 def _b(label: str, kind: str, source: str, doc: str | None = None, **body: Any) -> dict[str, Any]:
@@ -63,6 +70,10 @@ def _flags(cfg) -> dict[str, dict[str, Any]]:
         "closing_ppv": {"key": "closing_ppv", "label": "Closing PPV " + (
             f"${closing.price_cents / 100:g}, {len(closing.media_ids)} media" if closing else "off (no media)"),
             "default": "off"},
+        "pace_on": {"key": "pace_on", "label": f"Reply timing {'on' if s.pace_on else 'off'}", "default": "on"},
+        "read_wpm": {"key": "read_wpm", "label": f"Reads {s.read_wpm} wpm", "default": d.read_wpm},
+        "think_s": {"key": "think_s", "label": "Think " + " / ".join(f"{lo:g}-{hi:g}" for lo, hi in s.think_s) + " s",
+                    "default": " / ".join(f"{lo:g}-{hi:g}" for lo, hi in d.think_s) + " s"},
     }
 
 
@@ -110,14 +121,38 @@ def nodes(cfg) -> list[dict[str, Any]]:
                _list("Sample chat used for the prompts below",
                      [f"{'FAN' if d == 'in' else 'YOU'}: {b}" for d, b in SAMPLE_CHAT], "wcfi_rules.SAMPLE_CHAT"),
                _text("Sample", SAMPLE_NOTE, "wcfi_rules.SAMPLE_NOTE", kind="note")]),
+        _node("jev", "Jev: new info, next question, reply kind", "decide",
+              "One Jev call per fan turn: did he state a fact, which question to ask next, how hard the reply is.",
+              [_list("Stated (one yes/no per fact)", [v["instructions"] for v in ij.STATED.values()],
+                     f"{_IJ}:STATED", doc="NEW-115"),
+               _list("Next question (pick one or none)",
+                     [ij.NEXT_QUESTION["instructions"], *(f"{k}: {v}" for k, v in ij.NEXT_QUESTION["criteria"].items())],
+                     f"{_IJ}:NEXT_QUESTION", doc="NEW-115"),
+               _list("Reply kind (pick one)",
+                     [ij.REPLY_KIND["instructions"], *(f"{k}: {v}" for k, v in ij.REPLY_KIND["criteria"].items())],
+                     f"{_IJ}:REPLY_KIND", doc="NEW-177"),
+               _list("Recent event (yes/no)",
+                     [ij.STATED_RECENT["instructions"], *(f"{k}: {v}" for k, v in ij.STATED_RECENT["criteria"].items())],
+                     f"{_IJ}:STATED_RECENT", doc="NEW-177"),
+               _table("Call", [["setting", "value"], ["model", ij.MODEL], ["timeout", f"{ij.TIMEOUT_S:g} s"],
+                               ["extract gate", f"a stated score of {wc._GATE_MIN:g}+ on a fact we don't have"],
+                               ["reads", "his new messages, her line before them, the 12 lines before"],
+                               ["reply kind", "asked only with reply timing on"],
+                               ["recent event", "asked only while that question is on and nothing is known yet"]],
+                      f"{_WC}:_ask_jev"),
+               _text("Fallback", JEV_NOTE, f"{_WC}:_ask_jev", kind="note")],
+              [fl["pace_on"]]),
         _node("extract", "Fact extract (LLM)", "llm",
-              "Reads the last few messages and pulls out what he actually said about himself.",
+              "Runs only when Jev says he stated a fact we don't have yet, on his new messages and her line before.",
               [_text("System", ext_sys["content"], f"{_WC}:_EXTRACT_SYSTEM", doc="OLD-CORE-44 · NEW-45"),
                _text("User (sample fan)", ext_user["content"], f"{_WC}:_extract_messages",
                      doc="OLD-CORE-45 · NEW-46"),
                _table("Call", [["setting", "value"], ["model", cfg.model], ["temperature", 0.2],
-                               ["output", "JSON object"], ["reads", f"last {wc._EXTRACT_HISTORY_TAIL} messages"],
-                               ["skipped", "every fact known and she claimed nothing new about herself"]],
+                               ["output", "JSON object"],
+                               ["reads", "his new messages + her line before them (Jev down: last "
+                                         f"{wc._EXTRACT_HISTORY_TAIL} messages)"],
+                               ["skipped", "Jev saw no new fact and her last line claims nothing about herself; "
+                                           "or every fact is known"]],
                       f"{_WC}:_extract_facts")]),
         _node("needed", "Questions still needed", "decide",
               "The questions that are on and not answered yet, in your order.",
@@ -185,21 +220,39 @@ def nodes(cfg) -> list[dict[str, Any]]:
                _text("Docs", "Stages, order and gaps: docs/prompts/post-processing.md.", f"{_WC}:_turn_shape",
                      kind="note")],
               [fl["reply_max_chars"]]),
+        _node("pace", "Reply timing", "send",
+              "Seen at once, then a quiet read + think wait before the first bubble, then typing per bubble.",
+              [_table("Before the first bubble", [["step", "time"],
+                                                  ["read", f"his new words at {s.read_wpm} wpm, up to "
+                                                           f"{wp.READ_MAX_S:g} s"],
+                                                  *([f"think: {k}", f"{lo:g} to {hi:g} s"] for k, (lo, hi)
+                                                    in s.think.items()),
+                                                  ["minus", "time already spent on Jev, the extract and the reply"],
+                                                  ["cap", f"wait + first bubble's typing under {wp.CEIL_S:g} s"]],
+                      f"{_WP}:plan"),
+               _list("Each bubble", ["typing indicator for its words at the account's typing speed",
+                                     "he wrote again before a bubble: the rest is not sent and his new "
+                                     "message gets a fresh turn"], f"{_WC}:_turn_send_bubbles")],
+              [fl["pace_on"], fl["read_wpm"], fl["think_s"]]),
         _node("send", "Send + bookkeeping", "send",
               "Sends the bubbles and records what was asked.",
-              [_list("After the send", ["the first offered question (your order) is marked asked",
-                                        "reply count +1 (max replies)", "profile refresh queued when stale",
-                                        "chat marked read"], f"{_WC}:_turn_bookkeep")],
+              [_list("After the send", ["the offered question is marked asked (Jev's pick, else the first in "
+                                        "your order)",
+                                        "reply count +1 (max replies), counted when the first bubble goes",
+                                        "profile refresh queued when stale",
+                                        "chat marked read when the turn starts, before the reply is written"],
+                     f"{_WC}:_turn_bookkeep")],
               [fl["max_turns"]]),
     ]
 
 
 def edges() -> list[dict[str, str]]:
-    e = [("fan_msg", "extract", "his turn"), ("fan_msg", "closing", "cutoff"),
+    e = [("fan_msg", "jev", "his turn"), ("fan_msg", "closing", "cutoff"),
+         ("jev", "extract", "new fact"), ("jev", "goal", "next question"), ("jev", "pace", "reply kind"),
          ("extract", "needed", "facts"), ("needed", "done", "still needed"),
          ("done", "closing", "gathered · max replies"), ("done", "goal", "keep chatting"),
-         ("goal", "reply", "goal line"), ("reply", "chain", "text"), ("chain", "send", "bubbles"),
-         ("send", "fan_msg", "his next message")]
+         ("goal", "reply", "goal line"), ("reply", "chain", "text"), ("chain", "pace", "bubbles"),
+         ("pace", "send", "after the wait"), ("send", "fan_msg", "his next message")]
     return [{"from": a, "to": b, "label": lbl} for a, b, lbl in e]
 
 

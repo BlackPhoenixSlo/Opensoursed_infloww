@@ -4,6 +4,8 @@ import math
 from dataclasses import dataclass, field
 from typing import Any
 
+from . import _welcome_pace as wp
+
 STYLE_VARIANTS = (
     "one short line, one emoji that fits.",
     "one short line, NO emoji this time.",
@@ -41,13 +43,16 @@ HISTORY_TAIL = 20
 
 LIMITS: dict[str, tuple[float, float]] = {
     "max_turns": (1, 60), "reply_temperature": (0.0, 1.5), "reply_max_chars": (100, 1000),
-    "history_tail": (1, 40),
+    "history_tail": (1, 40), "read_wpm": (60, 1000),
 }
 VARIANTS_MAX = 8
 TEXT_MAX = 300
-_INTS = ("max_turns", "reply_max_chars", "history_tail")
+THINK_MAX_S = 60.0
+_INTS = ("max_turns", "reply_max_chars", "history_tail", "read_wpm")
 _LISTS = ("style_variants", "breather_variants")
-KEYS = ("max_turns", "questions", *_LISTS, "reply_temperature", "reply_max_chars", "history_tail")
+KEYS = ("max_turns", "questions", *_LISTS, "reply_temperature", "reply_max_chars", "history_tail",
+        "pace_on", "read_wpm", "think_s")
+DEFAULT_THINK = tuple(wp.THINK_S[k] for k in wp.KINDS)
 
 
 @dataclass(frozen=True)
@@ -69,6 +74,9 @@ class Settings:
     reply_temperature: float = REPLY_TEMPERATURE
     reply_max_chars: int = REPLY_MAX_CHARS
     history_tail: int = HISTORY_TAIL
+    pace_on: bool = True
+    read_wpm: int = wp.READ_WPM
+    think_s: tuple[tuple[float, float], ...] = DEFAULT_THINK
     ask_order: tuple[str, ...] = field(init=False, repr=False, compare=False)
     _lines: dict[str, str] = field(init=False, repr=False, compare=False)
 
@@ -86,6 +94,10 @@ class Settings:
 
     def line(self, part: str, *, city: str = "", country: str = "") -> str:
         return "- " + self._lines[part].replace("{city}", city).replace("{country}", country)
+
+    @property
+    def think(self) -> dict[str, tuple[float, float]]:
+        return dict(zip(wp.KINDS, self.think_s))
 
     @classmethod
     def from_steps(cls, steps: Any) -> Settings:
@@ -108,6 +120,11 @@ class Settings:
         qs = _questions(raw.get("questions"))
         if qs is not None and any(q.on for q in qs):
             kw["questions"] = qs
+        if isinstance(raw.get("pace_on"), bool):
+            kw["pace_on"] = raw["pace_on"]
+        think = raw.get("think_s")
+        if isinstance(think, dict):
+            kw["think_s"] = tuple(_think_pair(think.get(k), d) for k, d in zip(wp.KINDS, DEFAULT_THINK))
         return cls(**kw)
 
     def to_json(self) -> dict[str, Any]:
@@ -115,7 +132,8 @@ class Settings:
                 "questions": [{"key": q.key, "on": q.on, "wording": list(q.wording)} for q in self.questions],
                 "style_variants": list(self.style_variants), "breather_variants": list(self.breather_variants),
                 "reply_temperature": self.reply_temperature, "reply_max_chars": self.reply_max_chars,
-                "history_tail": self.history_tail}
+                "history_tail": self.history_tail, "pace_on": self.pace_on, "read_wpm": self.read_wpm,
+                "think_s": {k: list(v) for k, v in self.think.items()}}
 
 
 DEFAULTS = Settings()
@@ -125,6 +143,18 @@ def _number(v: Any, *, integer: bool) -> bool:
     if isinstance(v, bool) or not isinstance(v, (int, float)) or not math.isfinite(v):
         return False
     return not integer or float(v).is_integer()
+
+
+def _pair_ok(v: Any) -> bool:
+    return (isinstance(v, list) and len(v) == 2 and all(_number(x, integer=False) for x in v)
+            and 0 <= v[0] <= v[1] <= THINK_MAX_S)
+
+
+def _think_pair(v: Any, default: tuple[float, float]) -> tuple[float, float]:
+    if not isinstance(v, list) or len(v) != 2 or not all(_number(x, integer=False) for x in v):
+        return default
+    lo, hi = (min(max(float(x), 0.0), THINK_MAX_S) for x in v)
+    return (lo, hi) if lo <= hi else (hi, lo)
 
 
 def _text_ok(v: Any) -> bool:
@@ -180,6 +210,22 @@ def validate(tuning: Any) -> dict[str, str]:
                 errors[f"{k}.{i}"] = f"1 to {TEXT_MAX} characters"
     if "questions" in tuning:
         errors.update(_question_errors(tuning["questions"]))
+    if "pace_on" in tuning and not isinstance(tuning["pace_on"], bool):
+        errors["pace_on"] = "must be true or false"
+    if "think_s" in tuning:
+        errors.update(_think_errors(tuning["think_s"]))
+    return errors
+
+
+def _think_errors(v: Any) -> dict[str, str]:
+    if not isinstance(v, dict):
+        return {"think_s": "must be an object"}
+    errors: dict[str, str] = {}
+    for k, pair in v.items():
+        if k not in wp.KINDS:
+            errors[f"think_s.{k}"] = "unknown reply kind"
+        elif not _pair_ok(pair):
+            errors[f"think_s.{k}"] = f"needs [low, high] seconds, 0 to {THINK_MAX_S:g}, low first"
     return errors
 
 
@@ -220,4 +266,5 @@ def error_detail(errors: dict[str, str]) -> dict[str, Any]:
 
 
 def limits_json() -> dict[str, Any]:
-    return {**{k: list(v) for k, v in LIMITS.items()}, "variants_max": VARIANTS_MAX, "text_max": TEXT_MAX}
+    return {**{k: list(v) for k, v in LIMITS.items()}, "variants_max": VARIANTS_MAX, "text_max": TEXT_MAX,
+            "think_max": THINK_MAX_S, "kinds": list(wp.KINDS)}

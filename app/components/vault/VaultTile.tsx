@@ -1,10 +1,8 @@
 "use client";
 
 
-import { useEffect } from "react";
 
-import { ScrubChip, TileScrubVideo } from "@/components/chat/TileScrubVideo";
-import { dispatchScrub, hoverAllowed, useTileScrub } from "@/components/chat/tileScrub";
+import { useTileScrubSlot } from "@/components/chat/TileScrubVideo";
 import {
   progressiveVideoSrc,
   videoPosterFrames,
@@ -62,25 +60,24 @@ export default function VaultTile({
   const captionOn = aiCaption ?? managerCaptionOn;
   const caption = captionOn ? aiCaptionFor(m) : null;
   const hover = useHoverPreview(HOVER_DELAY_MS);
-  const scrub = useTileScrub();
-  const live = scrub.liveId === m.id;
-  useEffect(() => () => dispatchScrub({ type: "close", id: m.id }), [m.id]);
-
   const thumb = thumbs.tile(m);
   const dur = fmtDuration(m.duration);
   const isVideo = m.type === "video";
   const rawVideoSrc = isVideo ? progressiveVideoSrc(m) : null;
   const posterFrames = isVideo ? videoPosterFrames(m) : [];
   const drmOnly = isVideo && isDrmOnlyVideo(m);
-  const canScrub = isVideo && !!rawVideoSrc && !!accountId;
   const posterCount = accountId ? posterFrames.length : 0;
   const described = m._ai?.describe_status === "described";
 
+  const { live, canBuild, slot } = useTileScrubSlot({
+    id: m.id, rawSrc: rawVideoSrc, accountId, still: thumb.src || null, stopHover: hover.stop,
+    disabled: selectMode,
+  });
   const pv = tilePreview(hover.state, {
     id: m.id,
     posterCount,
     drmOnly,
-    canBuild: canScrub,
+    canBuild,
   });
 
   function handleClick() {
@@ -91,8 +88,8 @@ export default function VaultTile({
   return (
     <div
       onPointerEnter={(e) => {
-        if (e.pointerType === "mouse" && hoverAllowed(scrub, m.id) && (canScrub || posterCount > 0)) {
-          hover.start(m.id, m.duration ?? 0, canScrub ? rawVideoSrc : null);
+        if (e.pointerType === "mouse" && !live && (canBuild || posterCount > 0)) {
+          hover.start(m.id, m.duration ?? 0, canBuild ? rawVideoSrc : null);
         }
       }}
       onPointerLeave={(e) => {
@@ -151,11 +148,7 @@ export default function VaultTile({
 
       {caption && <VaultAiCaptionOverlay caption={caption} />}
 
-      {canScrub && !drmOnly && !selectMode && (live ? (
-        <TileScrubVideo id={m.id} src={proxyImage(rawVideoSrc, accountId, m.id)} still={thumb.src || null} scrub={scrub} />
-      ) : (
-        <ScrubChip className="bottom-6 [@media(hover:none)]:bottom-[48px]" onOpen={() => { hover.stop(); dispatchScrub({ type: "open", id: m.id }); }} />
-      ))}
+      {slot}
 
       {selectMode && (
         <div

@@ -3,20 +3,22 @@ from __future__ import annotations
 import argparse
 import json
 import os
-import re
 import shutil
 import subprocess
 import sys
 import time
+from functools import lru_cache
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
 from playwright.sync_api import sync_playwright
 
 HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE.parent.parent))
 sys.path.insert(0, str(HERE))
 
 import dataset  # noqa: E402
+from demo.media import serve_range  # noqa: E402
 from fixtures import AssetRef, Fixtures  # noqa: E402
 from screens import SCREENS  # noqa: E402
 from seed import Api, seed  # noqa: E402
@@ -29,6 +31,8 @@ OUT = ROOT / "web/public/img"
 PNG = TMP / "png"
 ASSETS = HERE / "assets"
 MAGICK, CWEBP = shutil.which("magick"), shutil.which("cwebp")
+FIXTURE_CLIP_SECONDS = 4
+STORYBOARD_FRAMES = 12
 
 DESKTOP = {"width": 1280, "height": 800}
 PHONE = {"width": 390, "height": 844}
@@ -64,6 +68,16 @@ def asset_file(url: str) -> Path | None:
     return f if f.is_file() and ASSETS in f.parents else None
 
 
+@lru_cache(maxsize=STORYBOARD_FRAMES * 3)
+def scrub_frame(path: Path, index: int) -> bytes:
+    seek = (index + 0.5) * FIXTURE_CLIP_SECONDS / STORYBOARD_FRAMES
+    return subprocess.check_output(
+        ["ffmpeg", "-v", "error", "-ss", str(seek), "-i", str(path),
+         "-frames:v", "1", "-f", "image2pipe", "-vcodec", "mjpeg", "-"],
+        timeout=10,
+    )
+
+
 class Router:
     def __init__(self, fx: Fixtures, origins: tuple[str, ...] = (APP, RELAY)):
         self.fx = fx
@@ -75,16 +89,8 @@ class Router:
     def _file(self, route, f: Path | None):
         if f is None:
             return route.fulfill(status=404, body="")
-        body = f.read_bytes()
-        ctype = "video/mp4" if f.suffix == ".mp4" else "image/jpeg"
-        headers = {"cache-control": "max-age=3600", "accept-ranges": "bytes"}
-        m = re.fullmatch(r"bytes=(\d*)-(\d*)", route.request.headers.get("range") or "")
-        if m and body and (m[1] or m[2]):
-            start, end = (int(m[1]), int(m[2] or len(body) - 1)) if m[1] else (len(body) - int(m[2]), len(body) - 1)
-            start, end = max(0, start), min(end, len(body) - 1)
-            headers["content-range"] = f"bytes {start}-{end}/{len(body)}"
-            return route.fulfill(status=206, body=body[start:end + 1], content_type=ctype, headers=headers)
-        return route.fulfill(status=200, body=body, content_type=ctype, headers=headers)
+        status, headers, body = serve_range(f, route.request.headers.get("range"))
+        return route.fulfill(status=status, body=body, headers={**headers, "Cache-Control": "max-age=3600"})
 
     def handle(self, route, request):
         u = urlsplit(request.url)
@@ -102,7 +108,18 @@ class Router:
             return route.continue_()
         q = parse_qs(u.query)
         if p == "/img" or p.startswith("/img/"):
-            return self._file(route, asset_file((q.get("u") or [""])[0]))
+            asset = asset_file((q.get("u") or [""])[0])
+            if p == "/img/scrub":
+                try:
+                    index = int(q.get("i", [""])[0])
+                    if asset and asset.suffix == ".mp4" and 0 <= index < STORYBOARD_FRAMES:
+                        frame = scrub_frame(asset, index)
+                        if frame:
+                            return route.fulfill(status=200, body=frame, content_type="image/jpeg")
+                except (ValueError, FileNotFoundError):
+                    pass
+                return route.fulfill(status=404, body="")
+            return self._file(route, asset)
         if p in ("/auth/me", "/chatter/me"):
             res = route.fetch()
             body = res.json() if res.ok else None

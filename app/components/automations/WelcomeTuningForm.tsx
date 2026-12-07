@@ -6,7 +6,7 @@ import { FormBlock } from "@/components/automations/automationPage";
 import { IfButton, IfInput, IfTextArea } from "@/components/ui/infloww";
 
 import {
-  isDefault, knobFieldId, wordingEdited, LOCATION_LINES, QUESTION_LABELS,
+  isDefault, knobFieldId, wordingEdited, KIND_LABELS, LOCATION_LINES, QUESTION_LABELS,
   type ListKey, type NumKey, type TuningAction, type TuningDraft, type TuningField, type TuningMeta,
 } from "./welcomeTuning";
 
@@ -62,8 +62,9 @@ export function QuestionsBlock(p: Props) {
     <FormBlock title="Questions">
       <div id={knobFieldId("questions")} className="space-y-3">
         <p className={HINT}>
-          The order is a priority hint, not a script: the AI gets every question that is on and still open, and picks
-          the one that flows naturally from what he just said. Higher ones win ties and are the ones marked as asked.
+          The order is a priority hint, not a script: Jev picks the open question that flows best from what he just
+          said, and only that one goes to the AI and is marked as asked. Without Jev the AI gets every open question
+          and the highest one is marked as asked.
         </p>
         <ol className="space-y-2">
           {d.questions.map((q, i) => {
@@ -153,6 +154,46 @@ export function ReplyBlock(p: Props) {
       <NumField {...p} k="reply_temperature" label="Temperature" step={0.05} hint="higher = more varied" />
       <NumField {...p} k="reply_max_chars" label="Max characters" hint="longest reply before it is cut" />
       <NumField {...p} k="history_tail" label="History" hint="recent messages the AI reads; more costs more" />
+    </FormBlock>
+  );
+}
+
+export function PaceBlock(p: Props) {
+  const { d, edit } = p;
+  const max = p.meta.limits.think_max;
+  return (
+    <FormBlock title="Reply timing">
+      <label className="flex items-center gap-2 text-[14px] text-fg">
+        <input id={knobFieldId("pace_on")} type="checkbox" checked={d.pace_on} aria-label="Human timing"
+          onChange={(e) => edit({ type: "pace_on", on: e.target.checked })} />
+        <span>Human timing</span>
+        <Reset {...p} field="pace_on" label="human timing" />
+      </label>
+      <p className={HINT}>
+        The chat is marked seen right away. Before the first bubble it waits as long as reading his message plus
+        thinking takes, minus the time the AI already spent, then types each bubble. If he texts again before a
+        bubble goes out, it stops and answers everything together.
+      </p>
+      <NumField {...p} k="read_wpm" label="Read speed" hint="how fast his message is read, words per minute" />
+      <div id={knobFieldId("think_s")} className="space-y-1">
+        <div className="text-[14px] text-fg">Think time, seconds (Jev rates each message)</div>
+        {Object.entries(d.think_s).map(([kind, [lo, hi]]) => {
+          const label = KIND_LABELS[kind] ?? kind;
+          const def = p.defaults.think_s[kind];
+          return (
+            <div key={kind} className="flex flex-wrap items-center gap-2 text-[14px] text-fg">
+              <span className="w-52">{label}</span>
+              <IfInput type="number" aria-label={`${label} think from`} className={NUMBER} min={0} max={max} step={0.1}
+                value={lo} onChange={(e) => edit({ type: "think", kind, i: 0, v: e.target.value })} />
+              <span>to</span>
+              <IfInput type="number" aria-label={`${label} think to`} className={NUMBER} min={0} max={max} step={0.1}
+                value={hi} onChange={(e) => edit({ type: "think", kind, i: 1, v: e.target.value })} />
+              {def && <span className={HINT}>default {def[0]} to {def[1]}</span>}
+            </div>
+          );
+        })}
+        <Reset {...p} field="think_s" label="think time" />
+      </div>
     </FormBlock>
   );
 }

@@ -26,7 +26,7 @@ describe("protoOf", () => {
 
 describe("planStreams", () => {
   it("all: control first, then each data Cell with its Creators", () => {
-    expect(planStreams(MAP, "all")).toEqual([
+    expect(planStreams(MAP, "all", "ok")).toEqual([
       { cell: "c0", scope: "all", accounts: [] },
       { cell: "s01", scope: "all", accounts: ["10", "11"] },
       { cell: "s02", scope: "all", accounts: ["20"] },
@@ -54,16 +54,16 @@ describe("planStreams", () => {
       { cell: "s02", scope: "badges", accounts: ["20"] },
     ]],
   ] as const)("%s: the Creator's Cell streams it, every other data Cell streams its badges", (scope, want) => {
-    expect(planStreams(MAP, scope)).toEqual(want);
+    expect(planStreams(MAP, scope, "ok")).toEqual(want);
   });
   it("model scope: a data Cell with no Creators gets no stream", () => {
-    expect(planStreams({ ...MAP, cells: ["s01", "s02", "s03"] }, "model:20").map((p) => p.cell)).toEqual(["c0", "s01", "s02"]);
+    expect(planStreams({ ...MAP, cells: ["s01", "s02", "s03"] }, "model:20", "ok").map((p) => p.cell)).toEqual(["c0", "s01", "s02"]);
   });
   it("restricted chatter: only the Cells the map names", () => {
-    expect(planStreams({ ...MAP, cells: ["s02"] }, "all").map((p) => p.cell)).toEqual(["c0", "s02"]);
+    expect(planStreams({ ...MAP, cells: ["s02"] }, "all", "ok").map((p) => p.cell)).toEqual(["c0", "s02"]);
   });
   it("no control in the map → data Cells only", () => {
-    expect(planStreams({ ...MAP, control: null }, "all").map((p) => p.cell)).toEqual(["s01", "s02"]);
+    expect(planStreams({ ...MAP, control: null }, "all", "ok").map((p) => p.cell)).toEqual(["s01", "s02"]);
   });
 });
 
@@ -96,6 +96,13 @@ describe("cellBusReducer", () => {
     const s = run([plan("unknown")]);
     expect(s.planned.length).toBe(3);
     expect(blocked(s)).toBe(false);
+  });
+  it.each([
+    ["unknown", ["all", "model:20"]],
+    ["ok", ["all", "badges", "model:20"]],
+    ["h1", []],
+  ] as const)("model scope with %s protocol plans %j", (proto, scopes) => {
+    expect(run([plan(proto, "model:20")]).planned.map((p) => p.scope)).toEqual(scopes);
   });
   it("Live for an unplanned Cell is ignored", () => {
     const s = run([plan()]);
@@ -151,9 +158,9 @@ describe("badges streams carry no DMs", () => {
 });
 
 describe("streamDiff", () => {
-  const all = planStreams(MAP, "all");
+  const all = planStreams(MAP, "all", "ok");
   it("scope all → model:20 rescopes s01 to badges and s02 to the Creator", () => {
-    const d = streamDiff(all, planStreams(MAP, "model:20"));
+    const d = streamDiff(all, planStreams(MAP, "model:20", "ok"));
     expect(d.open).toEqual([]);
     expect(d.close).toEqual([]);
     expect(d.rescope).toEqual([
@@ -162,14 +169,14 @@ describe("streamDiff", () => {
     ]);
   });
   it("model:20 → model:10 rescopes only the two Cells involved", () => {
-    const d = streamDiff(planStreams(MAP, "model:20"), planStreams(MAP, "model:10"));
+    const d = streamDiff(planStreams(MAP, "model:20", "ok"), planStreams(MAP, "model:10", "ok"));
     expect(d).toEqual({ open: [], close: [], rescope: [
       { cell: "s01", scope: "model:10", accounts: ["10"] },
       { cell: "s02", scope: "badges", accounts: ["20"] },
     ] });
   });
   it("model:10 → model:11 rescopes only their shared Cell; the badges Cell is untouched", () => {
-    const d = streamDiff(planStreams(MAP, "model:10"), planStreams(MAP, "model:11"));
+    const d = streamDiff(planStreams(MAP, "model:10", "ok"), planStreams(MAP, "model:11", "ok"));
     expect(d).toEqual({ open: [], close: [], rescope: [{ cell: "s01", scope: "model:11", accounts: ["11"] }] });
   });
   it("same plan → nothing", () => expect(streamDiff(all, all)).toEqual({ open: [], close: [], rescope: [] }));
