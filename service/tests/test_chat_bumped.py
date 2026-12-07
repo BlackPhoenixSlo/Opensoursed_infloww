@@ -43,6 +43,7 @@ def _clean(watchers=frozenset(), restricted: dict | None = None):
         accounts_admin_api._amber_ctx[aid] = ("me", frozenset(ids))
     events._subs.clear()
     events._ring = ed.Rings(events._EPOCH)
+    events._bumped.clear()
     try:
         yield
     finally:

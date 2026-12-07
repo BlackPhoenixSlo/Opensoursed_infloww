@@ -599,11 +599,12 @@ def _iso(v: Any) -> datetime | None:
         return None
 
 
-async def reconcile_chats_from_of(account_id: str, of_chats: list[dict]) -> int:
+async def reconcile_chats_from_of(account_id: str, of_chats: list[dict], *, keep_newer_unread: bool = False) -> int:
     # OF's unreadMessagesCount is the read-state truth, set unconditionally; the last message only advances forward so a concurrent WS write isn't clobbered.
+    # keep_newer_unread: a DM stored after OF built this snapshot is not in its count; that chat keeps ours.
     from db import of_writer  # noqa: PLC0415
     try:
-        return await of_writer.write(_reconcile_chats, (str(account_id), of_chats))
+        return await of_writer.write(_reconcile_chats, (str(account_id), of_chats, keep_newer_unread))
     except Exception:
         log.warning("reconcile_chats_from_of(%s) failed — best-effort", account_id,
                     exc_info=True)
@@ -611,11 +612,11 @@ async def reconcile_chats_from_of(account_id: str, of_chats: list[dict]) -> int:
 
 
 async def _reconcile_chats(conn, items: list) -> list:
-    from attribution import adopt_thread_placeholders
+    from attribution import adopt_thread_placeholders, synthetic_msg_id_clause
 
     out = []
-    for own, of_chats in items:
-        msgs, unread, last, outbound = [], [], [], []
+    for own, of_chats, keep_newer in items:
+        msgs, unread, guarded, last, outbound = [], [], [], [], []
         for c in of_chats:
             fan_id = (c.get("withUser") or {}).get("id")
             if fan_id is None:
@@ -633,13 +634,16 @@ async def _reconcile_chats(conn, items: list) -> list:
                 # Fastest place we see OF's real id for an un-echoed optimistic send (scrape is hours behind).
                 if direction == "out":
                     outbound.append(fan_id)
-            # unread_count is OF truth, set unconditionally.
-            unread.append(dict(account_id=own, fan_id=fan_id,
-                               unread_count=int(c.get("unreadMessagesCount") or 0)))
+            n = int(c.get("unreadMessagesCount") or 0)
             if lm_id is not None:
-                last.append(dict(account_id=own, fan_id=fan_id, last_message_id=int(lm_id),
-                                 last_message_at=_iso(lm.get("createdAt")),
-                                 last_message_preview=(lm.get("text") or "")[:120]))
+                head = dict(account_id=own, fan_id=fan_id, last_message_id=int(lm_id),
+                            last_message_at=_iso(lm.get("createdAt")),
+                            last_message_preview=(lm.get("text") or "")[:120])
+                last.append(head)
+                if keep_newer:
+                    guarded.append({**head, "unread_count": n})
+                    continue
+            unread.append(dict(account_id=own, fan_id=fan_id, unread_count=n))
         if msgs:
             await conn.execute(sqlite_insert(Message).on_conflict_do_nothing(
                 index_elements=["account_id", "fan_id", "message_id"]), msgs)
@@ -656,6 +660,17 @@ async def _reconcile_chats(conn, items: list) -> list:
             await conn.execute(ins.on_conflict_do_update(
                 index_elements=["account_id", "fan_id"],
                 set_={"unread_count": ins.excluded.unread_count}), unread)
+        if guarded:
+            ins = sqlite_insert(Chat)
+            ex = ins.excluded
+            synthetic = synthetic_msg_id_clause(Chat.last_message_id)
+            await conn.execute(ins.on_conflict_do_update(
+                index_elements=["account_id", "fan_id"],
+                set_={"unread_count": ex.unread_count},
+                where=or_(Chat.last_message_id.is_(None),
+                          ~synthetic & (Chat.last_message_id <= ex.last_message_id),
+                          synthetic & or_(Chat.last_message_at.is_(None),
+                                          Chat.last_message_at <= ex.last_message_at))), guarded)
         if last:
             ins = sqlite_insert(Chat)
             ex = ins.excluded
@@ -664,7 +679,7 @@ async def _reconcile_chats(conn, items: list) -> list:
                 set_={"last_message_id": ex.last_message_id, "last_message_at": ex.last_message_at,
                       "last_message_preview": ex.last_message_preview},
                 where=(Chat.last_message_id.is_(None)) | (Chat.last_message_id < ex.last_message_id)), last)
-        out.append(len(unread))
+        out.append(len(unread) + len(guarded))
     return out
 
 

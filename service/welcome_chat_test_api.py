@@ -15,7 +15,7 @@ import llm_client
 from auth import assert_account_owned
 from automation_registry import kind_family
 from automations import _language, _welcome_pace, wcfi_decide
-from automations import wcfi_rules, wcfi_settings
+from automations import wcfi_offers, wcfi_rules, wcfi_settings
 from automations import welcome_chatter_for_info as wc
 from automations._model_pick import resolve_model
 from automations._textutil import is_substantive_msg, nonempty
@@ -140,11 +140,11 @@ async def _rule_steps(account_id: str) -> dict[str, Any]:
     return steps if isinstance(steps, dict) else {}
 
 
-def _closing_view(cfg) -> dict[str, Any] | None:
-    ppv = cfg.closing
+def _closing_view(ppv) -> dict[str, Any] | None:
     if ppv is None:
         return None
-    return {"text": ppv.text, "price_cents": ppv.price_cents, "media_ids": list(ppv.media_ids)}
+    return {"text": ppv.text, "price_cents": ppv.price_cents, "media_ids": list(ppv.media_ids),
+            "offer": ppv.offer, "why": ppv.why}
 
 
 async def _model_of(aid: str, steps: dict[str, Any]) -> str:
@@ -174,13 +174,14 @@ async def _run(body: TestTurn) -> dict[str, Any]:
     t = wc._Turn(cfg, c, None, None, datetime.utcnow(), wc.TurnOutcome(), f)
     common = {"fan_msg_n": c.fan_msg_n, "cutoff": cfg.max_fan_messages}
 
-    def done(reason: str) -> dict[str, Any]:
-        return {"done": True, "reason": reason, "closing_ppv": _closing_view(cfg),
+    async def done(reason: str) -> dict[str, Any]:
+        ppv = await wc._closing_for(t) if wc._closing_set(cfg) else None
+        return {"done": True, "reason": reason, "closing_ppv": _closing_view(ppv),
                 "fan_state": _state_of(f, typo), "facts": _facts_of(f), **common}
 
     if wcfi_decide.past_cutoff(wc._gather_done(f, wcfi_decide.asked_topics(f), cfg.settings), c.fan_msg_n,
                                cfg.max_fan_messages):
-        return done("cutoff")
+        return await done("cutoff")
     t.t0 = time.monotonic()
     if any(d == "in" for d, _ in c.messages):
         t.info = await wc._ask_jev(cfg, c, f, wcfi_decide.asked_topics(f))
@@ -200,7 +201,7 @@ async def _run(body: TestTurn) -> dict[str, Any]:
     asked = wcfi_decide.asked_topics(f)
     finished, opener = wc._gather_lane(t, asked)
     if finished:
-        return done("gathered")
+        return await done("gathered")
     lang = _language.resolve_language(cfg.account_lang, None)
     gen = await wc._turn_generate(t, asked, opener, lang, "skip", purpose=PURPOSE)
     if gen is None:
@@ -258,3 +259,9 @@ async def welcome_chatter_rules(account_id: str = Query(...)) -> dict[str, Any]:
     steps = await _rule_steps(account_id)
     cfg = await _config(account_id, steps, await _model_of(account_id, steps), llm_capped=True)
     return wcfi_rules.rules(cfg)
+
+
+@router.get("/admin/welcome-chatter/results")
+async def welcome_chatter_results(account_id: str = Query(...)) -> dict[str, Any]:
+    assert_account_owned(account_id)
+    return await wcfi_offers.results(account_id)

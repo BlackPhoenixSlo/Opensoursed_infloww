@@ -245,6 +245,22 @@ async def handle_event(event: dict) -> None:
     await broadcast(event)
 
 
+_BUMPED_MAX = 4096
+_bumped: dict[tuple[str, str, str], None] = {}
+
+
+# The WS frame and the socket-open catch-up can both deliver one DM, in either order: it bumps once.
+def _first_bump(account_id: Any, frame: dict) -> bool:
+    b = frame["chat_bumped"]
+    key = (str(account_id), b["fan_id"], b["message_id"])
+    if key in _bumped:
+        return False
+    _bumped[key] = None
+    if len(_bumped) > _BUMPED_MAX:
+        del _bumped[next(iter(_bumped))]
+    return True
+
+
 def _bump(account_id: Any, event: dict, prior: Any) -> None:
     try:
         import accounts
@@ -253,7 +269,7 @@ def _bump(account_id: Any, event: dict, prior: Any) -> None:
         # Not imported here: accounts_admin_api must be loaded by server.py first.
         ctx = getattr(sys.modules.get("accounts_admin_api"), "_amber_ctx", {}).get(str(account_id))
         frame = ed.bump_frame(account_id, event, prior, ctx[1] if ctx is not None else frozenset())
-        if frame is not None:
+        if frame is not None and _first_bump(account_id, frame):
             log.info("chat_bumped account=%s subs=%d", account_id, _fanout(frame))
     except Exception:  # noqa: BLE001 — the +1 is a hint; the roster poll catches up
         log.warning("chat_bumped failed account=%s", account_id, exc_info=True)

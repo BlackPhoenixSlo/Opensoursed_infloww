@@ -1,6 +1,8 @@
 export type Dir = "in" | "out";
 export interface Bubble { dir: Dir; text: string }
-export interface ClosingPpv { text: string; price_cents: number; media_ids: number[] }
+export interface ClosingPpv {
+  text: string; price_cents: number; media_ids: number[]; offer?: string | null; why?: string;
+}
 export type FanState = Record<string, unknown>;
 export type Facts = Record<string, string | boolean>;
 export type EndReason = "gathered" | "cutoff";
@@ -105,6 +107,11 @@ export const settingsLine = (tuning: unknown, unsaved: boolean): string =>
 export function endLine(s: WelcomeTestState): string | null {
   if (!s.ended) return null;
   return s.ended.ppv ? "Chat ended — your team takes over" : "Chat ended (no closing PPV set)";
+}
+
+export function pickLine(ppv: ClosingPpv): string {
+  const what = ppv.offer ? `Offer: ${ppv.offer}` : "Standard";
+  return [what, `$${ppv.price_cents / 100}`, `${ppv.media_ids.length} media`, ppv.why].filter(Boolean).join(" · ");
 }
 
 const FACT_LABELS: [string, string][] = [

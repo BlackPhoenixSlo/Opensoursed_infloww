@@ -250,6 +250,48 @@ describe("Welcome chat", () => {
       think_s: { simple: [0.2, 1], standard: [1, 3], complex: [3, 20], sensitive: [10, 30] } });
   });
 
+  it("offers: a row with a folder + price arms save on the rule; the results card shows per arm and offer", async () => {
+    serve("Name: Mia", true);
+    const base = relayGet.getMockImplementation()!;
+    relayGet.mockImplementation(async (path: string) => {
+      if (path.startsWith("/admin/vault-ai/internal-folders")) return { list: [{ id: 7, name: "Feet", items: 12 }] };
+      if (path.startsWith("/admin/vault-ai/of-folders")) return { list: [{ id: 88, name: "Ass", mediaCount: 4 }] };
+      if (path.startsWith("/admin/welcome-chatter/results")) {
+        return { sent: 3, bought: 1, offers: [{ key: "feet", sent: 2, bought: 1, buy_rate: 0.5, usd_per_fan: 47.5 },
+          { key: null, sent: 1, bought: 0, buy_rate: 0, usd_per_fan: 0 }],
+        price_arms: [{ key: 9500, sent: 3, bought: 1, buy_rate: 0.3333, usd_per_fan: 31.67 }] };
+      }
+      return base(path);
+    });
+    renderWithProviders(<GetToKnowFansPage />, makeTestQueryClient());
+    fireEvent.click(await screen.findByRole("button", { name: "Add offer" }));
+    fireEvent.change(screen.getByRole("textbox", { name: "Offer 1 label" }), { target: { value: "feet" } });
+    const folder = screen.getByRole("combobox", { name: "Offer 1 folder" });
+    await within(folder).findByRole("option", { name: "Feet (12)" });
+    expect(within(folder).getByRole("option", { name: "Ass (4)" })).toBeTruthy();
+    fireEvent.change(folder, { target: { value: "vf:7" } });
+    fireEvent.change(screen.getByRole("textbox", { name: "Closing PPV price arms" }), { target: { value: "95, 145" } });
+    fireEvent.click(screen.getAllByRole("button", { name: "Save" })[0]);
+    await waitFor(() => expect(relayPatch).toHaveBeenCalledTimes(1));
+    expect(relayPatch.mock.calls[0][1].payload).toMatchObject({
+      closing_offers: [{ label: "feet", ref: "vf:7", caption: "" }], closing_prices: [95, 145] });
+
+    const byOffer = await screen.findByRole("table", { name: "Results by offer" });
+    expect(within(byOffer).getAllByRole("row").map((r) => r.textContent)).toEqual([
+      "OfferFans sent (n)BoughtBuy rate$ per fan", "feet2150%$47.50", "Standard100%$0.00"]);
+    expect(within(screen.getByRole("table", { name: "Results by price" })).getAllByRole("row")[1].textContent)
+      .toBe("$953133.3%$31.67");
+  });
+
+  it("offers: a row without a folder blocks Save with the reason", async () => {
+    serve("Name: Mia", true);
+    renderWithProviders(<GetToKnowFansPage />, makeTestQueryClient());
+    fireEvent.click(await screen.findByRole("button", { name: "Add offer" }));
+    fireEvent.change(screen.getByRole("textbox", { name: "Offer 1 label" }), { target: { value: "feet" } });
+    expect(await screen.findByText("Offer 1: pick a folder.")).toBeTruthy();
+    expect(screen.getAllByRole("button", { name: "Save" })[0]).toBeDisabled();
+  });
+
   it("Test chat shows each reply's timing split under it", async () => {
     serve("Name: Mia", true);
     relayPost.mockResolvedValue({ done: false, parts: ["hey", "whats ur name?"], fan_state: {}, facts: {}, fan_msg_n: 0,

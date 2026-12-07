@@ -1,0 +1,266 @@
+from __future__ import annotations
+
+import json
+import logging
+import math
+import random
+import re
+from datetime import datetime, timedelta
+from typing import Any, NamedTuple
+
+from sqlalchemy import select
+
+from db.engine import get_session
+from db.models import Fan, Message, VaultFolder, VaultFolderItem, VaultItem, VaultSend
+from jsonsafe import load_dict
+
+
+log = logging.getLogger("of-relay.automation.wcfi_offers")
+
+STATE_KEY = "_welcome_close"
+PENDING_KEY = "_welcome_close_pending"
+OFFERS_MAX = 6
+PICK_MAX = 3
+PRICES_MAX = 4
+LABEL_MAX = 40
+CAPTION_MAX = 500
+PRICE_MIN_USD, PRICE_MAX_USD = 3, 200
+_REF = re.compile(r"^(vf|of):[1-9][0-9]{0,17}$")
+_CHUNK = 500
+
+
+class Offer(NamedTuple):
+    label: str
+    ref: str
+    caption: str
+
+
+def _offer_errors(i: int, row: Any) -> dict[str, str]:
+    at = f"closing_offers[{i}]"
+    if not isinstance(row, dict):
+        return {at: "must be an object"}
+    errors: dict[str, str] = {}
+    label, ref, caption = row.get("label"), row.get("ref"), row.get("caption", "")
+    if not isinstance(label, str) or not label.strip() or len(label.strip()) > LABEL_MAX:
+        errors[f"{at}.label"] = f"1 to {LABEL_MAX} characters"
+    if not isinstance(ref, str) or not _REF.match(ref):
+        errors[f"{at}.ref"] = "a vault folder (vf:<id>) or OF list (of:<id>)"
+    if caption is not None and (not isinstance(caption, str) or len(caption) > CAPTION_MAX):
+        errors[f"{at}.caption"] = f"text, at most {CAPTION_MAX} characters"
+    return errors
+
+
+def validate_offers(raw: Any) -> dict[str, str]:
+    if not isinstance(raw, list):
+        return {"closing_offers": "must be a list"}
+    if len(raw) > OFFERS_MAX:
+        return {"closing_offers": f"at most {OFFERS_MAX} offers"}
+    errors: dict[str, str] = {}
+    for i, row in enumerate(raw):
+        errors.update(_offer_errors(i, row))
+    labels = [r["label"].strip().lower() for r in raw if isinstance(r, dict) and isinstance(r.get("label"), str)]
+    if len(set(labels)) != len(labels):
+        errors["closing_offers"] = "labels must be different"
+    return errors
+
+
+def offers_of(raw: Any) -> list[Offer]:
+    if not isinstance(raw, list):
+        return []
+    out: list[Offer] = []
+    seen: set[str] = set()
+    for i, row in enumerate(raw):
+        if _offer_errors(i, row):
+            continue
+        label = row["label"].strip()
+        if label.lower() in seen:
+            continue
+        seen.add(label.lower())
+        out.append(Offer(label, row["ref"], (row.get("caption") or "").strip()))
+        if len(out) == OFFERS_MAX:
+            break
+    return out
+
+
+def _whole_usd(v: Any) -> bool:
+    if isinstance(v, bool) or not isinstance(v, (int, float)):
+        return False
+    if isinstance(v, float) and not math.isfinite(v):
+        return False
+    return PRICE_MIN_USD <= v <= PRICE_MAX_USD and v == int(v)
+
+
+def validate_prices(raw: Any) -> dict[str, str]:
+    if not isinstance(raw, list):
+        return {"closing_prices": "must be a list of dollar prices"}
+    if len(raw) > PRICES_MAX:
+        return {"closing_prices": f"at most {PRICES_MAX} prices"}
+    if not all(_whole_usd(v) for v in raw):
+        return {"closing_prices": f"whole dollars, ${PRICE_MIN_USD} to ${PRICE_MAX_USD}"}
+    if len({int(v) for v in raw}) != len(raw):
+        return {"closing_prices": "prices must be different"}
+    return {}
+
+
+def prices_of(raw: Any) -> list[int]:
+    if not isinstance(raw, list):
+        return []
+    return list(dict.fromkeys(int(v) * 100 for v in raw if _whole_usd(v)))[:PRICES_MAX]
+
+
+def price_arm(prices_cents: list[int], fan_id: int) -> int | None:
+    if not prices_cents:
+        return None
+    return random.Random(f"close-price:{int(fan_id)}").choice(sorted(prices_cents))
+
+
+def choose_media(ids: list[int], groups: list[list[int]], gone: set[int], seed: str) -> list[int]:
+    from .full_ai_sell import expand_owned
+    out_of = expand_owned(gone, groups)
+    group_of = {int(m): i for i, g in enumerate(groups) for m in g}
+    left, seen = [], set()
+    for mid in sorted(set(ids)):
+        g = group_of.get(mid, ("solo", mid))
+        if mid in out_of or g in seen:
+            continue
+        seen.add(g)
+        left.append(mid)
+    return sorted(random.Random(seed).sample(left, min(PICK_MAX, len(left))))
+
+
+async def folder_media(account_id: str, ref: str) -> list[int]:
+    kind, _, raw_id = ref.partition(":")
+    fid = int(raw_id)
+    live = (VaultItem.account_id == str(account_id), VaultItem.removed_at.is_(None),
+            VaultItem.kind.in_(("photo", "video")))
+    async with get_session() as s:
+        if kind == "vf":
+            return [int(m) for m in (await s.execute(
+                select(VaultItem.media_id)
+                .join(VaultFolderItem, (VaultFolderItem.account_id == VaultItem.account_id)
+                      & (VaultFolderItem.media_id == VaultItem.media_id))
+                .join(VaultFolder, VaultFolder.id == VaultFolderItem.folder_id)
+                .where(*live, VaultFolderItem.folder_id == fid, VaultFolder.account_id == str(account_id),
+                       VaultFolder.deleted_at.is_(None)))).scalars()]
+        rows = (await s.execute(select(VaultItem.media_id, VaultItem.of_folder_ids).where(
+            *live, VaultItem.of_folder_ids.like(f"%{fid}%")))).all()
+    out = []
+    for mid, raw in rows:
+        try:
+            ids = json.loads(raw or "[]")
+        except ValueError:
+            continue
+        if isinstance(ids, list) and any(str(x) == str(fid) for x in ids):
+            out.append(int(mid))
+    return out
+
+
+async def _dupe_groups(account_id: str) -> list[list[int]]:
+    import vault_dupes
+    res = await vault_dupes.find_duplicates(account_id, rehash=False)
+    return [[int(m["media_id"]) for m in (c["original"], *c["dupes"])] for c in res["clusters"]]
+
+
+async def sent_media(account_id: str, fan_id: int) -> set[int]:
+    async with get_session() as s:
+        rows = (await s.execute(
+            select(Message.media_ids).where(
+                Message.account_id == str(account_id), Message.fan_id == int(fan_id),
+                Message.direction == "out", Message.media_ids != "[]"))).scalars().all()
+        out = {int(m) for m in (await s.execute(select(VaultSend.media_id).where(
+            VaultSend.account_id == str(account_id), VaultSend.fan_id == int(fan_id)))).scalars()}
+    for raw in rows:
+        try:
+            out |= {int(x) for x in json.loads(raw or "[]")}
+        except (TypeError, ValueError):
+            continue
+    return out
+
+
+async def offer_media(account_id: str, fan_id: int, ref: str) -> list[int]:
+    import ownership
+    try:
+        ids = await folder_media(account_id, ref)
+        groups = await _dupe_groups(account_id) if ids else []
+    except Exception:  # noqa: BLE001 — unreadable folder or dupes: standard media, never an unchecked pick
+        log.exception("offer folder unreadable account=%s ref=%s", account_id, ref)
+        return []
+    if not ids:
+        return []
+    gone = await ownership.owned_or_seen_media(account_id, int(fan_id)) | await sent_media(account_id, fan_id)
+    return choose_media(ids, groups, gone, f"offer:{account_id}:{int(fan_id)}:{ref}")
+
+
+def close_record(*, offer: str | None, price_cents: int, msg_id: int | None, at: datetime) -> dict[str, Any]:
+    return {"offer": offer, "price_cents": int(price_cents), "msg_id": None if msg_id is None else int(msg_id),
+            "sent_at": at.isoformat(timespec="seconds")}
+
+
+def _record(fan_id: int, v: Any) -> dict[str, Any] | None:
+    if not isinstance(v, dict):
+        return None
+    try:
+        msg = v.get("msg_id")
+        return {"fan_id": int(fan_id), "offer": v.get("offer") or None, "price_cents": int(v["price_cents"]),
+                "msg_id": None if msg is None else int(msg), "sent_at": v.get("sent_at")}
+    except (KeyError, TypeError, ValueError, OverflowError):
+        return None
+
+
+def _key(r: dict[str, Any]) -> tuple[int, int | None]:
+    return r["fan_id"], r["msg_id"]
+
+
+def _groups(recs: list[dict[str, Any]], paid: set[tuple[int, int]], key: str) -> list[dict[str, Any]]:
+    out: dict[Any, dict[str, Any]] = {}
+    for r in recs:
+        g = out.setdefault(r[key], {"key": r[key], "sent": 0, "bought": 0, "cents": 0})
+        g["sent"] += 1
+        if _key(r) in paid:
+            g["bought"] += 1
+            g["cents"] += r["price_cents"]
+    for g in out.values():
+        g["buy_rate"] = round(g["bought"] / g["sent"], 4)
+        g["usd_per_fan"] = round(g["cents"] / 100 / g["sent"], 2)
+    return sorted(out.values(), key=lambda g: (-g["sent"], str(g["key"])))
+
+
+def tally(recs: list[dict[str, Any]], paid: set[tuple[int, int]]) -> dict[str, Any]:
+    return {"sent": len(recs), "bought": sum(1 for r in recs if _key(r) in paid),
+            "price_arms": _groups(recs, paid, "price_cents"), "offers": _groups(recs, paid, "offer")}
+
+
+_RECOVER_SLACK = timedelta(minutes=10)
+
+
+async def _recover_msg(s, account_id: str, r: dict[str, Any]) -> None:
+    try:
+        at = datetime.fromisoformat(str(r["sent_at"]))
+    except (TypeError, ValueError):
+        return
+    mid = (await s.execute(select(Message.message_id).where(
+        Message.account_id == str(account_id), Message.fan_id == r["fan_id"], Message.direction == "out",
+        Message.price_cents == r["price_cents"], Message.created_at >= at - _RECOVER_SLACK,
+        Message.created_at <= at + _RECOVER_SLACK).order_by(Message.created_at).limit(1))).scalar()
+    if mid is not None:
+        r["msg_id"] = int(mid)
+
+
+async def results(account_id: str) -> dict[str, Any]:
+    async with get_session() as s:
+        raw = (await s.execute(
+            select(Fan.fan_id, Fan.custom_fields).where(
+                Fan.account_id == str(account_id),
+                Fan.custom_fields.like(f'%"{STATE_KEY}"%')))).all()
+        recs = [r for fid, cf in raw if (r := _record(fid, load_dict(cf).get(STATE_KEY)))]
+        for r in recs:
+            if r["msg_id"] is None:
+                await _recover_msg(s, account_id, r)
+        ids = sorted({r["msg_id"] for r in recs if r["msg_id"] is not None})
+        paid: set[tuple[int, int]] = set()
+        for i in range(0, len(ids), _CHUNK):
+            paid |= {(int(f), int(m)) for f, m in (await s.execute(
+                select(Message.fan_id, Message.message_id).where(
+                    Message.account_id == str(account_id), Message.message_id.in_(ids[i:i + _CHUNK]),
+                    Message.is_paid.is_(True)))).all()}
+    return tally(recs, paid)

@@ -1,7 +1,8 @@
 import { describe, expect, it } from "vitest";
 
 import {
-  buildTurnPayload, canSend, endLine, factsLine, FAN_TEXT_MAX, initWelcomeTest, paceLine, progressLine, settingsLine,
+  buildTurnPayload, canSend, endLine, factsLine, FAN_TEXT_MAX, initWelcomeTest, paceLine, pickLine, progressLine,
+  settingsLine,
   welcomeTestReducer, type TurnMeta, type TurnResponse, type WelcomeTestAction, type WelcomeTestState,
 } from "./welcomeTestChat";
 
@@ -151,5 +152,17 @@ describe("turn timing", () => {
       "standard (no Jev) · read 1.5s + think 6s = 7.5s · AI took 3.2s · timing off, would wait 4.3s · typing 0s · facts skipped · asked nothing"],
   ])("paceLine: %s", (_n, meta, want) => {
     expect(paceLine(meta)).toBe(want);
+  });
+});
+
+describe("pickLine: which offer and price the close would send", () => {
+  it.each<[string, Parameters<typeof pickLine>[0], string]>([
+    ["older backend: standard, no why", { text: "t", price_cents: 1500, media_ids: [1, 2] }, "Standard · $15 · 2 media"],
+    ["Jev picked an offer", { text: "t", price_cents: 9500, media_ids: [1, 2, 3], offer: "feet", why: "Jev feet (0.80)" },
+      "Offer: feet · $95 · 3 media · Jev feet (0.80)"],
+    ["fell back", { text: "t", price_cents: 14500, media_ids: [1], offer: null, why: "Jev failed: standard" },
+      "Standard · $145 · 1 media · Jev failed: standard"],
+  ])("%s", (_name, ppv, want) => {
+    expect(pickLine(ppv)).toBe(want);
   });
 });

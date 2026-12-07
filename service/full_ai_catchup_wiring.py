@@ -12,8 +12,10 @@ def _start() -> None:
 
 
 def _reconnected(account_id: str) -> None:
+    import open_catchup
     from automations import full_ai_catchup
-    full_ai_catchup.reconnected(account_id)
+    if not open_catchup.ENABLED:
+        full_ai_catchup.reconnected(account_id)
 
 
 relay_hooks.background_loops.append(_start)

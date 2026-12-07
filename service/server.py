@@ -228,6 +228,7 @@ from chatters import (  # noqa: E402
     COOKIE_NAME as _CHATTER_COOKIE_NAME,
 )
 import split_inbox  # noqa: E402
+import open_catchup  # noqa: E402
 import unread_total  # noqa: E402  # registers `values.unread_total` with the Shared refresher (UNREAD_TOTAL); on_reply
 from unread_total_decide import WINDOW, WINDOW_KEY  # noqa: E402
 
@@ -1037,7 +1038,7 @@ async def _ws_pump_for_account(account_id: str) -> bool:
                                  session_dead=account_health.is_session_dead_error,
                                  account_id=account_id,
                                  on_reconnect=lambda: relay_hooks.fire_socket_reconnected(account_id),
-                                 on_open=unread_total.socket_opened)
+                                 on_open=functools.partial(_socket_opened, asyncio.get_running_loop(), account_id))
             register_pump(account_id, ws)
             log.info("ws-pump[%s]: connecting to %s", nickname, platform.label)
             try:
@@ -1068,6 +1069,11 @@ async def _ws_pump_for_account(account_id: str) -> bool:
         except Exception as e:
             log.exception("ws-pump[%s] unexpected: %s — retry in 10s", account_id, e)
             await asyncio.sleep(10)
+
+
+def _socket_opened(loop: asyncio.AbstractEventLoop, account_id: str, client: OFClient) -> None:
+    open_catchup.socket_opened(loop, account_id, client)
+    unread_total.socket_opened(client)
 
 
 def _start_account_pump(account_id: str) -> None:

@@ -72,18 +72,14 @@ def waiting(rows: list[dict], account_id: str, now: datetime) -> list[dict]:
     return out
 
 
-async def run_pass(account_id: str) -> dict | None:
+async def run_pass(account_id: str, given=None) -> dict | None:
     import account_health
     import chats_page
-    import messages
     import of_pacing
+    import open_catchup
     import runtime_switches
-    import webhook_dispatch
-    from sqlalchemy import select
 
     from automations import full_ai_live, full_ai_owner_io
-    from db.engine import get_session
-    from db.models import Message
     aid, now = str(account_id), datetime.utcnow()
     if await full_ai_live.live_rule(aid) is None:
         return None
@@ -95,51 +91,50 @@ async def run_pass(account_id: str) -> dict | None:
     if await account_health.is_session_dead(aid):
         return {"skipped": "session_dead"}
     client = await full_ai_live.catchup_client(aid)
-    page = await of_pacing.walk(aid, SOURCE, lambda: asyncio.to_thread(
-        chats_page.assemble_chats_page, client, limit=CHATS, offset=0, order="recent"))
-    picks = waiting(page.rows, aid, now)
+    if given is None:
+        rows = (await of_pacing.walk(aid, SOURCE, lambda: asyncio.to_thread(
+            chats_page.assemble_chats_page, client, limit=CHATS, offset=0, order="recent"))).rows
+    else:
+        rows = given.rows
+    picks = waiting(rows, aid, now)
     claimed = await full_ai_owner_io.claimed_ids(aid, [c["withUser"]["id"] for c in picks], client=client)
     picks = [c for c in picks if int(c["withUser"]["id"]) in claimed]
     missing: set[int] = set()
-    if picks:
-        mids = {int(c["lastMessage"]["id"]): int(c["withUser"]["id"]) for c in picks}
-        async with get_session() as s:
-            have = {(int(f), int(m)) for f, m in (await s.execute(select(Message.fan_id, Message.message_id).where(
-                Message.account_id == aid, Message.message_id.in_(list(mids))))).all()}
-        missing = {f for m, f in mids.items() if (f, m) not in have}
-        await messages.reconcile_chats_from_of(aid, picks)
-        for fan in sorted(missing):
-            await webhook_dispatch.enqueue_fan_scrape(aid, fan, SOURCE)
+    if picks and given is None:
+        missing = await open_catchup.sync(aid, picks, SOURCE)
+    elif picks:
+        missing = {int(c["withUser"]["id"]) for c in picks} & given.missing
     res = await full_ai_live.catchup_queue(
         aid, sorted(int(c["withUser"]["id"]) for c in picks), max_age_s=MAX_AGE_S, cap=CHATS,
         late=missing, not_before=datetime.utcnow() + timedelta(seconds=SCRAPE_GRACE_S))
-    out = {"chats": len(page.rows), "waiting": len(picks), "claimed": len(claimed), "saved": len(missing), **res}
+    out = {"chats": len(rows), "waiting": len(picks), "claimed": len(claimed), "saved": len(missing), **res}
     log.info("full_ai_catchup account=%s %s", aid, " ".join(f"{k}={v}" for k, v in out.items()))
     return out
 
 
-async def _loop(account_id: str, delay_s: float = 0) -> None:
+async def _loop(account_id: str, delay_s: float = 0, given=None) -> None:
     if delay_s:
         await _sleep(delay_s)
-    if first := offset_s(0, await _schedule(account_id)):
+    if given is None and (first := offset_s(0, await _schedule(account_id))):
         await _sleep(first)
     step = 0
     while True:
         try:
-            if await run_pass(account_id) is None:
+            if await run_pass(account_id, given) is None:
                 return
         except asyncio.CancelledError:
             raise
         except Exception:  # noqa: BLE001 — a failed pass never ends the schedule
             log.warning("full_ai_catchup_failed account=%s step=%d", account_id, step, exc_info=True)
+        given = None
         await _sleep(gap_s(step, await _schedule(account_id)))
         step += 1
 
 
-def start(account_id: str, delay_s: float = 0) -> asyncio.Task:
+def start(account_id: str, delay_s: float = 0, given=None) -> asyncio.Task:
     aid = str(account_id)
     stop(aid)
-    task = asyncio.get_running_loop().create_task(_loop(aid, delay_s), name=f"full-ai-catchup:{aid}")
+    task = asyncio.get_running_loop().create_task(_loop(aid, delay_s, given), name=f"full-ai-catchup:{aid}")
     _tasks[aid] = task
     task.add_done_callback(lambda t: _tasks.pop(aid, None) if _tasks.get(aid) is t else None)
     return task
@@ -149,6 +144,15 @@ def start(account_id: str, delay_s: float = 0) -> asyncio.Task:
 def reconnected(account_id: str) -> None:
     if str(account_id) in _tasks:
         start(account_id, RECONNECT_DELAY_S)
+
+
+def consume(account_id: str, page) -> None:
+    if str(account_id) not in _tasks:
+        return
+    if page is None:
+        start(account_id, RECONNECT_DELAY_S)
+    else:
+        start(account_id, given=page)
 
 
 def stop(account_id: str) -> None:

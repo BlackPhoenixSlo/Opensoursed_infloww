@@ -193,8 +193,42 @@ def case_cutoff_closes_with_the_ppv():
     assert r.status_code == 200, r.text
     got = r.json()
     assert got["done"] is True and got["reason"] == "cutoff", got
-    assert got["closing_ppv"] == {"text": "a lil gift 😘", "price_cents": 1500, "media_ids": [11, 12]}, got
+    assert got["closing_ppv"] == {"text": "a lil gift 😘", "price_cents": 1500, "media_ids": [11, 12],
+                                  "offer": None, "why": ""}, got
     assert llm.calls == [], llm.calls
+
+
+def case_cutoff_shows_the_offer_and_price_the_close_would_pick():
+    from unittest.mock import patch
+    from automations import wcfi_offers as wo
+    _rule({**PPV, "closing_offers": [{"label": "feet", "ref": "vf:7", "caption": "feet for u"}],
+           "closing_prices": [95, 145]})
+
+    async def folder(_aid, ref):
+        return [31, 32] if ref == "vf:7" else []
+
+    async def no_dupes(_aid):
+        return []
+
+    async def pick(thread, facts, labels, aid, *, timeout_s):
+        assert labels == ["feet"] and thread[-1] == {"from": "fan", "text": "pretty good thanks"}, (labels, thread)
+        return 0, "offer_1", 0.8
+    msgs = [("in", "hey there"), ("out", "hii"), ("in", "how are you doing"), ("out", "good u?"),
+            ("in", "pretty good thanks")]
+    with patch.object(wo, "folder_media", folder), patch.object(wo, "_dupe_groups", no_dupes), \
+            patch.object(ij, "pick_offer", pick):
+        r, _ = _post(_body(msgs))
+    assert r.status_code == 200, r.text
+    ppv = r.json()["closing_ppv"]
+    fan_id = api.test_fan_id("welcome:c1")
+    assert ppv == {"text": "feet for u", "media_ids": [31, 32], "offer": "feet", "why": "Jev feet (0.80)",
+                   "price_cents": wo.price_arm([9500, 14500], fan_id)}, ppv
+
+
+def case_results_route_is_owner_scoped():
+    r = OWNER_A.get(f"/admin/welcome-chatter/results?account_id={A}")
+    assert r.status_code == 200 and r.json() == {"sent": 0, "bought": 0, "price_arms": [], "offers": []}, r.text
+    assert OWNER_A.get(f"/admin/welcome-chatter/results?account_id={B}").status_code == 403
 
 
 def case_cutoff_without_ppv_ends_plainly():
@@ -370,10 +404,11 @@ def case_rules_route_renders_effective_settings():
     assert llm.calls == [], llm.calls
     got = r.json()
     nodes = {n["id"]: n for n in got["nodes"]}
-    assert list(nodes) == ["fan_msg", "jev", "extract", "needed", "done", "closing", "goal", "reply", "chain",
-                           "pace", "send"]
+    assert list(nodes) == ["fan_msg", "jev", "extract", "needed", "done", "offer_pick", "closing", "goal", "reply",
+                           "chain", "pace", "send"]
     edges = {(e["from"], e["to"]) for e in got["edges"]}
-    assert {("done", "goal"), ("goal", "reply"), ("done", "closing"), ("reply", "chain"), ("fan_msg", "jev"),
+    assert {("done", "goal"), ("goal", "reply"), ("done", "offer_pick"), ("offer_pick", "closing"),
+            ("fan_msg", "offer_pick"), ("reply", "chain"), ("fan_msg", "jev"),
             ("jev", "extract"), ("chain", "pace"), ("pace", "send")} <= edges, edges
     jev = str(nodes["jev"]["blocks"])
     assert ij.REPLY_KIND["instructions"] in jev and ij.STATED["stated_his_age"]["instructions"] in jev, jev

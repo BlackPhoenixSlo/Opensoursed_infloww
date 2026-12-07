@@ -1,0 +1,62 @@
+from __future__ import annotations
+
+from datetime import datetime
+from typing import AbstractSet, Any
+
+from isotime import parse_iso
+
+ROWS = 10
+
+
+def skip(*, enabled: bool, deactivated: bool, session_dead: bool) -> str | None:
+    if not enabled:
+        return "off"
+    if deactivated:
+        return "account_deactivated"
+    if session_dead:
+        return "session_dead"
+    return None
+
+
+def _last(ch: Any) -> tuple[int, int, dict] | None:
+    if not isinstance(ch, dict):
+        return None
+    fan = (ch.get("withUser") or {}).get("id")
+    lm = ch.get("lastMessage") or {}
+    try:
+        return (int(fan), int(lm["id"]), lm) if fan is not None and lm.get("id") is not None else None
+    except (TypeError, ValueError):
+        return None
+
+
+def last_ids(rows: list) -> dict[int, int]:
+    return {mid: fan for fan, mid, _ in filter(None, map(_last, rows))}
+
+
+def missing(rows: list, have: AbstractSet[tuple[int, int]]) -> list[int]:
+    out: list[int] = []
+    for fan, mid, _ in filter(None, map(_last, rows)):
+        if (fan, mid) not in have and fan not in out:
+            out.append(fan)
+    return out
+
+
+def bumps(account_id: Any, rows: list, have: AbstractSet[tuple[int, int]], anchor: datetime | None,
+          *, watcher: bool) -> list[dict]:
+    if watcher or anchor is None:
+        return []
+    out, seen = [], set()
+    for ch in rows:
+        got = _last(ch)
+        if got is None:
+            continue
+        fan, mid, lm = got
+        sender = (lm.get("fromUser") or {}).get("id")
+        at = parse_iso(lm.get("createdAt"))
+        if (fan, mid) in have or fan in seen or sender is None or str(sender) != str(fan) \
+                or str(sender) == str(account_id) or at is None or at <= anchor \
+                or int(ch.get("unreadMessagesCount") or 0) <= 0:
+            continue
+        seen.add(fan)
+        out.append(lm)
+    return out

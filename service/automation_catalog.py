@@ -36,6 +36,12 @@ _CATALOG: dict[str, dict[str, Any]] = {
             {"key": "closing_ppv_price_cents", "type": "int", "min": 300, "max": 20_000,
              "default": 1000, "prefill": True,
              "hint": "Closing PPV price in cents, $3-$200 (1000 = $10)"},
+            {"key": "closing_offers", "type": "json",
+             "hint": "Up to 6 closing offers [{label, ref: vf:<id>|of:<id>, caption}]: at the close Jev picks the one "
+                     "he is most into and sends up to 3 unsent items from its folder; else the media above"},
+            {"key": "closing_prices", "type": "json",
+             "hint": "Closing PPV price arms in whole dollars, e.g. [95, 145]: each fan gets one at random "
+                     "(empty = the price above)"},
             {"key": "tuning", "type": "json", "default": wcfi_settings.DEFAULTS.to_json(),
              "limits": wcfi_settings.limits_json(),
              "hint": "Welcome chat settings: questions, style and breather lines, reply limits"},

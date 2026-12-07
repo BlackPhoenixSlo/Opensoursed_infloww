@@ -3,7 +3,7 @@
 import { useEffect, useReducer, useRef, type KeyboardEvent } from "react";
 
 import {
-  buildTurnPayload, canSend, endLine, factsLine, FAN_TEXT_MAX, initWelcomeTest, paceLine, progressLine, settingsLine,
+  buildTurnPayload, canSend, endLine, factsLine, FAN_TEXT_MAX, initWelcomeTest, paceLine, pickLine, progressLine, settingsLine,
   welcomeTestReducer,
   type Bubble, type ClosingPpv, type TurnResponse,
 } from "@/components/automations/welcomeTestChat";
@@ -82,6 +82,9 @@ export function WelcomeTestChat({ accountId, media, tuning = null, unsaved = fal
         ))}
         {state.inFlight && <Dots />}
         {state.ended?.ppv && <ClosingBubble ppv={state.ended.ppv} accountId={accountId} media={media} />}
+        {state.ended?.ppv && (
+          <p data-testid="close-pick" className={cn(G.meta, "text-right text-muted")}>{pickLine(state.ended.ppv)}</p>
+        )}
         {end && <p role="status" className={cn(G.endLine, "text-muted")}>{end}</p>}
         {state.error && (
           <div className="flex items-center gap-2 text-xs text-err">

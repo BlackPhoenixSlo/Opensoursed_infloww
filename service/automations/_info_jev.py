@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import math
 from types import SimpleNamespace
 from typing import Any, NamedTuple
 
@@ -135,6 +136,16 @@ HOBBIES_EXTRACT = (
     "YOU: lines.")
 
 
+OFFER_PICK: dict[str, Any] = {
+    "instructions": (
+        "She is ending the chat with one paid set. Read `thread` and `fan_facts`: which ONE of these "
+        "sets is he most into, going by what he said turns him on, asked to see or reacted to? Pick "
+        "none_clear when nothing he said points to one of them."),
+    "none_clear": "Nothing he said points to one of these sets",
+}
+OFFER_MIN = 0.5
+
+
 def info_version(lead: bool = False, likes: bool = False, wide: bool = False) -> str:
     return hashlib.sha256(json.dumps(
         {"model": MODEL, "stated": STATED, "next_question": NEXT_QUESTION_LEAD if lead else NEXT_QUESTION,
@@ -221,6 +232,35 @@ async def ask(st: dict[str, Any], account_id: str, offered: list[str], *, timeou
         raise GateError(f"{type(e).__name__}: {e}"[:300]) from e
     return Info(stated, None if choice == "none" else choice,
                 [f for f in _EXTRACT_FIELDS if stated[f] >= THRESHOLD], reply_kind)
+
+
+def offer_keys(labels: list[str]) -> list[str]:
+    return [f"offer_{i + 1}" for i in range(len(labels))]
+
+
+async def pick_offer(thread: list[dict[str, str]], fan_facts: dict[str, str], labels: list[str],
+                     account_id: str, *, timeout_s: float) -> tuple[int | None, str, float]:
+    keys = offer_keys(labels)
+    try:
+        from typesafe_sdk import Choice
+        q = {"offer": Choice(instructions=OFFER_PICK["instructions"],
+                             criteria={**dict(zip(keys, labels)), "none_clear": OFFER_PICK["none_clear"]})}
+        res, _ = await _jev.ask_one(_client, account_id, {"thread": thread, "fan_facts": fan_facts}, q,
+                                    MODEL, min(TIMEOUT_S, timeout_s), GateError)
+        got = res.choices["offer"]
+        choice = got.choice
+        if choice not in (*keys, "none_clear"):
+            raise GateError(f"choice not offered: {choice!r}")
+        p = float({str(k): v for k, v in (got.probabilities or {}).items()}.get(choice, 0.0))
+        if not (math.isfinite(p) and 0.0 <= p <= 1.0):
+            raise GateError(f"probability out of range: {p!r}")
+    except GateError:
+        raise
+    except Exception as e:
+        raise GateError(f"{type(e).__name__}: {e}"[:300]) from e
+    if choice == "none_clear" or p < OFFER_MIN:
+        return None, choice, p
+    return keys.index(choice), choice, p
 
 
 async def extract(facts, fields: list[str], *, timeout_s: float, likes: bool = False,

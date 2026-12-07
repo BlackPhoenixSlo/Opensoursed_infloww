@@ -8,6 +8,7 @@ from db.models import Fan
 from . import _daylog, _language
 from . import welcome_chatter_for_info as wc
 from . import _info_jev as ij
+from . import wcfi_offers
 from . import _welcome_pace as wp
 from ._clock import clock_line
 from .wcfi_settings import DEFAULTS
@@ -23,6 +24,9 @@ ORDER_NOTE = ("Jev picks the one question that flows from what he just said; on 
               "model gets only that line and it is the one marked as asked. With no pick (Jev said none "
               "or failed) the model gets every still-needed line and the first one in this order is "
               "marked. Asked twice and dodged, a question is dropped.")
+OFFER_NOTE = ("No offers: the standard media. Jev fails, says none_clear or is under the bar, or the picked "
+              "folder has no photo or video he does not own and was not sent: the standard media; no standard "
+              "media: the first offer whose folder has items, else no PPV.")
 JEV_NOTE = ("One Jev call per fan turn. No Jev key or a Jev error: the fact extract runs every turn on the "
             "last 8 messages, no question is picked and the think time uses the standard bucket.")
 
@@ -70,6 +74,10 @@ def _flags(cfg) -> dict[str, dict[str, Any]]:
         "closing_ppv": {"key": "closing_ppv", "label": "Closing PPV " + (
             f"${closing.price_cents / 100:g}, {len(closing.media_ids)} media" if closing else "off (no media)"),
             "default": "off"},
+        "closing_offers": {"key": "closing_offers", "label": f"Offers {len(cfg.offers)}", "default": "none"},
+        "closing_prices": {"key": "closing_prices", "label": "Prices " + (
+            " / ".join(f"${c / 100:g}" for c in cfg.closing_prices) if cfg.closing_prices else "single"),
+            "default": "single"},
         "pace_on": {"key": "pace_on", "label": f"Reply timing {'on' if s.pace_on else 'off'}", "default": "on"},
         "read_wpm": {"key": "read_wpm", "label": f"Reads {s.read_wpm} wpm", "default": d.read_wpm},
         "think_s": {"key": "think_s", "label": "Think " + " / ".join(f"{lo:g}-{hi:g}" for lo, hi in s.think_s) + " s",
@@ -170,6 +178,22 @@ def nodes(cfg) -> list[dict[str, Any]]:
                                  ["max replies", f"we replied {s.max_turns}+ times", "closing PPV, then graduate"]],
                       f"{_WC}:_gather_done")],
               [fl["max_fan_messages"], fl["max_turns"]]),
+        _node("offer_pick", "Jev: which offer", "decide",
+              "At the close, one Jev call picks the offer he is most into; up to 3 items from its folder.",
+              [_list("Offer (pick one or none_clear)",
+                     [ij.OFFER_PICK["instructions"], *(f"{k}: {o.label} ({o.ref})" for k, o in
+                                                       zip(ij.offer_keys([o.label for o in cfg.offers]), cfg.offers)),
+                      f"none_clear: {ij.OFFER_PICK['none_clear']}"],
+                     f"{_IJ}:OFFER_PICK", doc="NEW-178"),
+               _table("Call", [["setting", "value"], ["model", ij.MODEL], ["timeout", f"{ij.TIMEOUT_S:g} s"],
+                               ["bar", f"picked choice probability {ij.OFFER_MIN:g}+"],
+                               ["reads", f"last {wc._OFFER_THREAD} chat lines, his fetishes, boobs / ass"],
+                               ["items", f"up to {wcfi_offers.PICK_MAX}: photos / videos in the folder, not owned, "
+                                         "never sent to him (no price or description needed)"],
+                               ["price", "one of the price arms per fan (seeded by fan id), else the single price"]],
+                      f"{_WC}:_closing_for"),
+               _text("Fallback", OFFER_NOTE, f"{_WC}:_closing_for", kind="note")],
+              [fl["closing_offers"], fl["closing_prices"]]),
         _node("closing", "Closing PPV + graduate", "send",
               "One closing PPV, sent once, then your team takes over.",
               [_table("Closing PPV", [["setting", "value"],
@@ -247,10 +271,11 @@ def nodes(cfg) -> list[dict[str, Any]]:
 
 
 def edges() -> list[dict[str, str]]:
-    e = [("fan_msg", "jev", "his turn"), ("fan_msg", "closing", "cutoff"),
+    e = [("fan_msg", "jev", "his turn"), ("fan_msg", "offer_pick", "cutoff"),
          ("jev", "extract", "new fact"), ("jev", "goal", "next question"), ("jev", "pace", "reply kind"),
          ("extract", "needed", "facts"), ("needed", "done", "still needed"),
-         ("done", "closing", "gathered · max replies"), ("done", "goal", "keep chatting"),
+         ("done", "offer_pick", "gathered · max replies"), ("offer_pick", "closing", "offer or standard"),
+         ("done", "goal", "keep chatting"),
          ("goal", "reply", "goal line"), ("reply", "chain", "text"), ("chain", "pace", "bubbles"),
          ("pace", "send", "after the wait"), ("send", "fan_msg", "his next message")]
     return [{"from": a, "to": b, "label": lbl} for a, b, lbl in e]

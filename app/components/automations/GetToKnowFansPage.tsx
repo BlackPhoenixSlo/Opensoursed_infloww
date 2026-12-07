@@ -15,6 +15,7 @@ import { HeaderSwitch } from "@/components/automations/HeaderSwitch";
 import { HumanStyleBlock, useHumanStyle, usePageSave } from "@/components/automations/HumanStyleBlock";
 import { FormSkeleton, ModelInfoBlock } from "@/components/automations/ModelInfoBlock";
 import { unsaved } from "@/components/automations/sentDraft";
+import { ClosingResults, OfferRows } from "@/components/automations/WelcomeOffers";
 import { WelcomeTestChat } from "@/components/automations/WelcomeTestChatWindow";
 import {
   FlowLimitFields, focusKnob, PaceBlock, QuestionsBlock, ReplyBlock, StyleBlocks,
@@ -112,7 +113,7 @@ function RuleSettings({ accountId, rule, meta }: {
   const user = useOptionalUser()?.user;
   const chatter = useOptionalChatter()?.chatter;
   const chatterOnly = !user && !!chatter;
-  const { cutoff, media, caption, price } = state.draft;
+  const { cutoff, media, caption, price, offers, prices } = state.draft;
   const lim = limitsOf(meta);
   const { cutMin, cutMax, priceMin, priceMax } = lim;
   const tuningMeta = useMemo(() => limitsOf(meta).tuning, [meta]);
@@ -195,6 +196,8 @@ function RuleSettings({ accountId, rule, meta }: {
             <span className="text-[12px] text-muted">${priceMin} to ${priceMax}</span>
           </label>
         </div>
+        <OfferRows accountId={accountId} offers={offers} prices={prices} priceMin={priceMin} priceMax={priceMax}
+          edit={verdict.edit} />
       </FormBlock>
 
       {tuningProps && (
@@ -209,6 +212,8 @@ function RuleSettings({ accountId, rule, meta }: {
       <HumanStyleBlock style={style} />
 
       <SaveRow save={verdict} onSave={save} disabled={!!invalid} warn={invalid} />
+
+      <ClosingResults accountId={accountId} />
 
       <FormBlock title="AI graph">
         <p className="text-[12px] text-muted">

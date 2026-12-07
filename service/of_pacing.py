@@ -501,7 +501,7 @@ def absorb_429(account_id: Any, call: Callable[[], Any], *,
                 with _gates_lock:
                     now = clock()
                     wait = max(g.cool_until - now, 0.0)
-                log.info("request_429_retry account=%s wait_s=%.1f waited_s=%.1f", aid, wait, now - t0)
+                log.info("request_429_retry account=%s wait_s=%.1f waited_s=%.1f send=%d", aid, wait, now - t0, send)
         log.info("request_429_gave_up account=%s waited_s=%.1f send=%d", aid, now - t0, send)
         with _gates_lock:
             last = g.last_429 if g.closed else None

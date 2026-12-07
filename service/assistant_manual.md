@@ -831,6 +831,18 @@ default 10), whichever comes first. Never to a fan who already bought content,
 and never to a fan who already owns any of the picked media. If the send fails
 he still leaves the lane. Leave the media empty to just stop when the chat ends.
 
+**Offers by what he wants (`closing_offers`, up to 6):** each row is a label
+(what he wants, e.g. "feet"), a vault folder or OF list, and an optional caption.
+At the close Jev reads the chat and his facts and picks the offer he is most
+into; the PPV is then up to 3 photos or videos from that folder he does not
+own and was never sent (they need no price or description: the PPV price is the
+closing price). No clear pick, Jev down, or nothing left in the folder: the
+standard closing PPV above; with no standard media, the first offer whose folder
+still has items. **Price arms (`closing_prices`):** whole
+dollars, e.g. 95, 145; each fan gets one at random (same fan, same price), empty
+= the single price. The "Closing PPV results" card shows fans sent, bought, buy
+rate and $ per fan per price and per offer.
+
 **Key knobs (rule payload):** run every 60s · `limit` 200 chats scanned per run ·
 `max_replies` 25 per run · `history_tail` how many recent messages the AI reads
 (engine default 20) · `dry_run` · `only_fan_ids` scope with gates on ·

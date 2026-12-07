@@ -3,7 +3,8 @@ import { describe, expect, it } from "vitest";
 import { unsaved } from "@/components/automations/sentDraft";
 import type { AutomationKind, AutomationRule } from "@/hooks/useAutomations";
 import {
-  buildPayload, gtkfReducer, initState, invalidReason, limitsOf, ruleSave, type GtkfAction, type GtkfDraft, type RuleSave,
+  buildPayload, gtkfReducer, initState, invalidReason, limitsOf, OFFERS_MAX, parsePrices, ruleSave,
+  type GtkfAction, type GtkfDraft, type OfferDraft, type RuleSave,
 } from "./getToKnowFansForm";
 import { defaultDraft, tuningMetaOf, type TuningJson } from "./welcomeTuning";
 
@@ -32,13 +33,13 @@ const T0 = defaultDraft(TM);
 describe("initState", () => {
   it.each<[string, Record<string, unknown> | undefined, GtkfDraft]>([
     ["no rule yet: the catalog defaults", undefined,
-      { cutoff: "10", media: [], caption: "one more for you", price: "10", tuning: T0 }],
+      { cutoff: "10", media: [], caption: "one more for you", price: "10", offers: [], prices: "", tuning: T0 }],
     ["empty payload: the catalog defaults", {},
-      { cutoff: "10", media: [], caption: "one more for you", price: "10", tuning: T0 }],
+      { cutoff: "10", media: [], caption: "one more for you", price: "10", offers: [], prices: "", tuning: T0 }],
     ["stored payload", { max_fan_messages: 7, closing_ppv_media_ids: [5, "6"], closing_ppv_text: "hi",
       closing_ppv_price_cents: 1250 },
     { cutoff: "7", media: [{ id: 5, type: "photo" }, { id: 6, type: "photo" }] as GtkfDraft["media"], caption: "hi",
-      price: "12.5", tuning: T0 }],
+      price: "12.5", offers: [], prices: "", tuning: T0 }],
   ])("%s", (_name, p, want) => {
     expect(initState(p, META)).toEqual({ draft: want, sent: null });
   });
@@ -51,7 +52,7 @@ describe("buildPayload: the rule's payload with only the page's fields set", () 
     expect(buildPayload(initState(p, META).draft, p, TM)).toEqual(p);
   });
   it("sends the typed values (cents)", () => {
-    const d: GtkfDraft = { cutoff: "12", media: [], caption: "c", price: "4.99", tuning: T0 };
+    const d: GtkfDraft = { cutoff: "12", media: [], caption: "c", price: "4.99", offers: [], prices: "", tuning: T0 };
     expect(buildPayload(d, { keep: 1 }, TM)).toEqual({
       keep: 1, max_fan_messages: 12, closing_ppv_media_ids: [], closing_ppv_text: "c", closing_ppv_price_cents: 499,
     });
@@ -59,7 +60,7 @@ describe("buildPayload: the rule's payload with only the page's fields set", () 
 });
 
 describe("invalidReason", () => {
-  const ok: GtkfDraft = { cutoff: "10", media: [], caption: "", price: "10", tuning: T0 };
+  const ok: GtkfDraft = { cutoff: "10", media: [], caption: "", price: "10", offers: [], prices: "", tuning: T0 };
   it.each<[string, Partial<GtkfDraft>, string | null]>([
     ["valid", {}, null],
     ["cutoff under min", { cutoff: "2" }, "Message cutoff: 3 to 100."],
@@ -95,7 +96,7 @@ describe("unsaved: 'Saved' only while nothing changed since the last Save sent",
 
 describe("ruleSave: PATCH the rule, or with none yet a create that stays OFF", () => {
   const d: GtkfDraft = { cutoff: "9", media: [{ id: 4, type: "photo" }] as GtkfDraft["media"], caption: "c", price: "7",
-    tuning: T0 };
+    offers: [], prices: "", tuning: T0 };
   const fields = { max_fan_messages: 9, closing_ppv_media_ids: [4], closing_ppv_text: "c", closing_ppv_price_cents: 700 };
   const rule = (on: boolean) => ({ id: 3, is_enabled: on, payload: { limit: 5 } }) as unknown as AutomationRule;
   it.each<[string, AutomationRule | null, RuleSave]>([
@@ -138,5 +139,72 @@ describe("no tuning knob (older backend): page fields only, payload untouched", 
   it("stored tuning + history_tail pass through", () => {
     const out = buildPayload(initState({}, OLD).draft, { history_tail: 33, tuning: { max_turns: 9 } }, null);
     expect(out).toMatchObject({ history_tail: 33, tuning: { max_turns: 9 } });
+  });
+});
+
+describe("closing offers + price arms", () => {
+  const FEET: OfferDraft = { label: "feet", ref: "vf:7", caption: "for u" };
+  const base = initState({}, META);
+  const run = (actions: GtkfAction[]) => actions.reduce(gtkfReducer, base).draft;
+  const add: GtkfAction = { type: "offer_add" };
+  const set = (i: number, k: keyof OfferDraft, v: string): GtkfAction => ({ type: "offer_set", i, k, v });
+
+  it.each<[string, GtkfAction[], OfferDraft[]]>([
+    ["add makes a blank row", [add], [{ label: "", ref: "", caption: "" }]],
+    ["set edits only that row's field", [add, add, set(1, "label", "ass"), set(1, "ref", "of:9")],
+      [{ label: "", ref: "", caption: "" }, { label: "ass", ref: "of:9", caption: "" }]],
+    ["delete drops the row", [add, set(0, "label", "a"), add, set(1, "label", "b"), { type: "offer_del", i: 0 }],
+      [{ label: "b", ref: "", caption: "" }]],
+    ["add stops at the cap", Array(OFFERS_MAX + 2).fill(add), Array(OFFERS_MAX).fill({ label: "", ref: "", caption: "" })],
+  ])("reducer: %s", (_name, actions, want) => {
+    expect(run(actions).offers).toEqual(want);
+  });
+
+  it("an offer edit marks the page unsaved", () => {
+    expect(unsaved([{ type: "saved" } as GtkfAction, add].reduce(gtkfReducer, base))).toBe(true);
+  });
+
+  it.each<[string, string, number[] | null]>([
+    ["blank = single price", "", []],
+    ["comma list", "95, 145", [95, 145]],
+    ["spaces", " 95 145 ", [95, 145]],
+    ["under min", "2", null],
+    ["over max", "201", null],
+    ["cents", "9.5", null],
+    ["duplicate", "95, 95", null],
+    ["too many", "10 20 30 40 50", null],
+    ["text", "abc", null],
+  ])("parsePrices: %s", (_name, text, want) => {
+    expect(parsePrices(text, LIM)).toEqual(want);
+  });
+
+  const ok: GtkfDraft = { ...base.draft, offers: [FEET], prices: "95, 145" };
+  it.each<[string, Partial<GtkfDraft>, string | null]>([
+    ["valid", {}, null],
+    ["bad prices", { prices: "95, 2" }, "Price arms: up to 4 different whole-dollar prices, $3 to $200."],
+    ["blank label", { offers: [{ ...FEET, label: " " }] }, "Offer 1: a label, 1 to 40 characters."],
+    ["no folder", { offers: [{ ...FEET, ref: "" }] }, "Offer 1: pick a folder."],
+    ["long caption", { offers: [{ ...FEET, caption: "x".repeat(501) }] }, "Offer 1: caption at most 500 characters."],
+    ["same label", { offers: [FEET, { ...FEET, label: "Feet ", ref: "of:2" }] }, "Offers: labels must be different."],
+  ])("invalidReason: %s", (_name, patch, want) => {
+    expect(invalidReason({ ...ok, ...patch }, LIM)).toBe(want);
+  });
+
+  it("payload carries offers + prices, drops them when cleared", () => {
+    const stored = { keep: 1, closing_offers: [{ label: "old", ref: "vf:1", caption: "" }], closing_prices: [50] };
+    expect(buildPayload({ ...ok, offers: [{ ...FEET, label: " feet " }] }, stored, TM)).toMatchObject({
+      keep: 1, closing_offers: [FEET], closing_prices: [95, 145] });
+    const cleared = buildPayload({ ...ok, offers: [], prices: "" }, stored, TM);
+    expect(cleared).not.toHaveProperty("closing_offers");
+    expect(cleared).not.toHaveProperty("closing_prices");
+  });
+
+  it("stored offers + prices round trip", () => {
+    const p = { closing_offers: [FEET], closing_prices: [95, 145], max_fan_messages: 10, closing_ppv_media_ids: [],
+      closing_ppv_text: "one more for you", closing_ppv_price_cents: 1000 };
+    const s0 = initState(p, META);
+    expect(s0.draft.offers).toEqual([FEET]);
+    expect(s0.draft.prices).toBe("95, 145");
+    expect(buildPayload(s0.draft, p, TM)).toEqual(p);
   });
 });

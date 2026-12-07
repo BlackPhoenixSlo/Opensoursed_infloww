@@ -62,6 +62,8 @@ from ._model_pick import resolve_model
 from ._skiplist import load_promo_spam_ids, should_skip_muted_creator
 from ._bubbles import _TRAIL_EMOJI_RE, _history_text, _strip_html
 from . import wcfi_decide
+from . import wcfi_offers
+from .fan_state import fan_state, put_fan_state
 from .wcfi_settings import DEFAULTS, Settings
 from . import wcfi_settings
 from . import _reply_shape
@@ -725,14 +727,17 @@ _CLOSING_PPV_DEFAULT_PRICE_CENTS = 1000
 _CLOSING_KIND = "welcome_closing_ppv"
 _FAN_MESSAGES_MIN, _FAN_MESSAGES_MAX = 3, 100
 _RULE_SETTING_KEYS = ("max_fan_messages", "closing_ppv_text",
-                      "closing_ppv_media_ids", "closing_ppv_price_cents", "tuning", "history_tail")
+                      "closing_ppv_media_ids", "closing_ppv_price_cents", "tuning", "history_tail",
+                      "closing_offers", "closing_prices")
 
 
 class _ClosingPPV:
-    __slots__ = ("text", "media_ids", "price_cents")
+    __slots__ = ("text", "media_ids", "price_cents", "offer", "why")
 
-    def __init__(self, text: str, media_ids: list[int], price_cents: int):
+    def __init__(self, text: str, media_ids: list[int], price_cents: int,
+                 offer: str | None = None, why: str = ""):
         self.text, self.media_ids, self.price_cents = text, media_ids, price_cents
+        self.offer, self.why = offer, why
 
 
 def _closing_ppv_of(payload: dict) -> _ClosingPPV | None:
@@ -774,7 +779,11 @@ async def _load_rule_settings(account_id: str, payload: dict) -> dict:
     return {**{k: steps[k] for k in _RULE_SETTING_KEYS if k in steps}, **own}
 
 
-async def _set_close_anchor(account_id: str, fan_id: int, at: datetime | None) -> None:
+async def _set_close_anchor(account_id: str, fan_id: int, at: datetime | None,
+                            ppv: _ClosingPPV | None = None) -> None:
+    held = None if at is None or ppv is None else {
+        "anchor": at.isoformat(), "text": ppv.text, "media_ids": [int(m) for m in ppv.media_ids],
+        "price_cents": int(ppv.price_cents), "offer": ppv.offer, "why": ppv.why}
     async with get_session() as s:
         await s.execute(
             sqlite_insert(Fan)
@@ -782,6 +791,22 @@ async def _set_close_anchor(account_id: str, fan_id: int, at: datetime | None) -
             .on_conflict_do_update(index_elements=["account_id", "fan_id"],
                                    set_={"gather_close_sending_at": at})
         )
+        if (fan := await s.get(Fan, (str(account_id), int(fan_id)), populate_existing=True)) is not None:
+            put_fan_state(fan, wcfi_offers.PENDING_KEY, held)
+
+
+def _pending_ppv(f: Fan) -> _ClosingPPV | None:
+    if f.gather_close_sending_at is None:
+        return None
+    held = fan_state(f, wcfi_offers.PENDING_KEY)
+    try:
+        if held.get("anchor") != f.gather_close_sending_at.isoformat():
+            return None
+        media = [int(m) for m in held["media_ids"]]
+        return _ClosingPPV(str(held["text"]), media, int(held["price_cents"]),
+                           held.get("offer") or None, str(held.get("why") or ""))
+    except (KeyError, TypeError, ValueError, OverflowError):
+        return None
 
 
 async def _dispatch_closing_ppv(account_id: str, fan_id: int, ppv: _ClosingPPV,
@@ -801,8 +826,9 @@ async def _send_closing_ppv(client, account_id: str, fan_id: int,
     """Send the closing PPV to one fan. The caller holds the fan lease. Returns
     "sent", "dry_run" (would send), "already" (he had it — once per fan, stamped
     on `fans.gather_close_at`), "owned" (he owns some of the media), "uncertain"
-    (an earlier attempt may have gone out: never resent) or "failed".
-    Cell send refusals propagate so held fans can stay in the lane."""
+    (an earlier attempt may have gone out: never resent), "unsent" (surely never left:
+    retry) or "failed". Cell send refusals propagate so held fans can stay in the lane."""
+    unsent = False
     try:
         async with get_session() as s:
             stamped, anchor = (await s.execute(
@@ -827,7 +853,7 @@ async def _send_closing_ppv(client, account_id: str, fan_id: int,
         await dm_rate.turn(account_id)
         if anchor is None:
             anchor = datetime.utcnow()
-            await _set_close_anchor(account_id, fan_id, anchor)
+            await _set_close_anchor(account_id, fan_id, anchor, ppv)
 
         def send():
             return client.send_message(fan_id, ppv.text, media_files=list(ppv.media_ids),
@@ -838,16 +864,21 @@ async def _send_closing_ppv(client, account_id: str, fan_id: int,
             else:
                 result = await asyncio.to_thread(send)
         except Exception as e:
-            if not cells and send_ops.surely_unsent(e):
-                await _set_close_anchor(account_id, fan_id, None)
+            if send_ops.surely_unsent(e):
+                unsent = True
+                if not cells:
+                    await _set_close_anchor(account_id, fan_id, None)
             raise
         msg_id = result.get("id") if isinstance(result, dict) else None
         if not msg_id and not send_ops.is_reconciled(result):
             log.warning("welcome_chatter_for_info closing PPV returned no id "
                         "account=%s fan=%s", account_id, fan_id)
             return "failed"
-        # Stamp first: the send is on the wire, and a second closing PPV to the same fan must never happen.
+        # Stamp and arm record in one commit: the send is on the wire, never a second closing PPV.
         now = datetime.utcnow()
+        reconciled = send_ops.is_reconciled(result)
+        rec = wcfi_offers.close_record(offer=ppv.offer, price_cents=ppv.price_cents,
+                                       msg_id=None if reconciled else int(msg_id), at=now)
         async with get_session() as s:
             await s.execute(
                 sqlite_insert(Fan)
@@ -858,7 +889,10 @@ async def _send_closing_ppv(client, account_id: str, fan_id: int,
                     set_={"gather_close_at": now, "gather_close_sending_at": None, "updated_at": now},
                 )
             )
-        if send_ops.is_reconciled(result):
+            fan = await s.get(Fan, (str(account_id), int(fan_id)), populate_existing=True)
+            put_fan_state(fan, wcfi_offers.STATE_KEY, rec)
+            put_fan_state(fan, wcfi_offers.PENDING_KEY, None)
+        if reconciled:
             return "already"
         await write_outbound_attribution(
             account_id=account_id,
@@ -880,7 +914,7 @@ async def _send_closing_ppv(client, account_id: str, fan_id: int,
             raise
         log.warning("welcome_chatter_for_info closing PPV failed account=%s fan=%s",
                     account_id, fan_id, exc_info=True)
-        return "failed"
+        return "unsent" if unsent else "failed"
 
 
 async def _maybe_push_nickname(client, account_id: str, fan_id: int, f: Fan) -> None:
@@ -1067,6 +1101,8 @@ class _RunConfig(_PayloadKnobs):
     skip_list: set[int]
     max_fan_messages: int
     closing: _ClosingPPV | None
+    offers: list[wcfi_offers.Offer]
+    closing_prices: list[int]
     mid_funnel_fans: set[int]
     promo_spam: set[int]
     guardrail: str
@@ -1112,7 +1148,9 @@ async def _load_run_config(account_id: str, payload: dict, knobs: _PayloadKnobs,
         strip_emoji_on=strip_emoji_on, max_bubbles=max_bubbles, persona=persona,
         clock_tz=clock_tz, day=day, banned_words=banned_words, banned_mode=banned_mode,
         blacklist=blacklist, skip_list=skip_list, max_fan_messages=max_fan_messages,
-        closing=closing, mid_funnel_fans=mid_funnel_fans, promo_spam=promo_spam,
+        closing=closing, offers=wcfi_offers.offers_of(rule_settings.get("closing_offers")),
+        closing_prices=wcfi_offers.prices_of(rule_settings.get("closing_prices")),
+        mid_funnel_fans=mid_funnel_fans, promo_spam=promo_spam,
         guardrail=account_guardrail(account_id), of_word_list=platforms.of_word_list(account_id),
         settings=settings)
 
@@ -1187,28 +1225,84 @@ def _gather_lane(t: _Turn, asked: set[str]) -> tuple[bool, _openers.Opener | Non
     return opener is None, opener
 
 
+def _closing_set(cfg: _RunConfig) -> bool:
+    return cfg.closing is not None or bool(cfg.offers)
+
+
+def _ppv_parts(ppv: _ClosingPPV | None) -> list[dict]:
+    return [] if ppv is None else [{"media_files": ppv.media_ids, "price": ppv.price_cents / 100}]
+
+
 def _closing_parts(t: _Turn) -> list[dict]:
-    ppv = t.cfg.closing
-    if ppv is None or t.f.gather_close_at is not None:
+    if t.f.gather_close_at is not None or t.cfg.offers or t.cfg.closing_prices:
         return []
-    return [{"media_files": ppv.media_ids, "price": ppv.price_cents / 100}]
+    return _ppv_parts(t.cfg.closing)
 
 
-async def _close_with_ppv(t: _Turn) -> bool:
-    if t.cfg.closing is None:
-        return False
-    outcome = await _send_closing_ppv(t.client, t.cfg.account_id, t.c.fan_id, t.cfg.closing,
+_OFFER_THREAD = 30
+
+
+async def _ask_offer(cfg: _RunConfig, c: _Candidate, f: Fan) -> tuple[int | None, str]:
+    from . import _info_jev as ij
+    thread = [{"from": "fan" if d == "in" else "her", "text": b} for d, b in c.messages[-_OFFER_THREAD:] if b]
+    likes = " and ".join(k for k, on in (("boobs", f.likes_boobs), ("ass", f.likes_ass)) if on)
+    facts = {"fetishes": str(f.fetishes or "").strip()[:200], "likes": likes}
+    try:
+        idx, choice, p = await run_slot.freed(
+            ij.pick_offer(thread, facts, [o.label for o in cfg.offers], cfg.account_id, timeout_s=ij.TIMEOUT_S),
+            budget_s=INLINE_MAX_S)
+    except run_slot.SlotLost:
+        raise
+    except Exception as e:
+        log.info("welcome_chatter_for_info offer jev skipped account=%s fan=%s: %s", cfg.account_id, c.fan_id, e)
+        return None, "Jev failed"
+    if idx is None:
+        return None, f"Jev {choice} ({p:.2f})"
+    return idx, f"Jev {cfg.offers[idx].label} ({p:.2f})"
+
+
+async def _closing_for(t: _Turn) -> _ClosingPPV | None:
+    if (held := _pending_ppv(t.f)) is not None:
+        return held
+    cfg, std = t.cfg, t.cfg.closing
+    price = (wcfi_offers.price_arm(cfg.closing_prices, t.c.fan_id)
+             or (std.price_cents if std else _CLOSING_PPV_DEFAULT_PRICE_CENTS))
+    why, tried = "", None
+    if cfg.offers:
+        idx, why = await _ask_offer(cfg, t.c, t.f)
+        if idx is not None:
+            if ppv := await _offer_ppv(t, idx, price, why):
+                return ppv
+            tried, why = idx, why + ", nothing in it left to send him"
+        if std is None:
+            for i in range(len(cfg.offers)):
+                if i != tried and (ppv := await _offer_ppv(t, i, price, why + ", no standard: first offer with items")):
+                    return ppv
+            return None
+        why += ": standard"
+    return None if std is None else _ClosingPPV(std.text, std.media_ids, price, None, why)
+
+
+async def _offer_ppv(t: _Turn, idx: int, price: int, why: str) -> _ClosingPPV | None:
+    o, std = t.cfg.offers[idx], t.cfg.closing
+    media = await wcfi_offers.offer_media(t.cfg.account_id, t.c.fan_id, o.ref)
+    if not media:
+        return None
+    return _ClosingPPV(o.caption or (std.text if std else _CLOSING_PPV_DEFAULT_TEXT), media, price, o.label, why)
+
+
+async def _close_with_ppv(t: _Turn, ppv: _ClosingPPV | None) -> str | None:
+    if ppv is None:
+        return None
+    outcome = await _send_closing_ppv(t.client, t.cfg.account_id, t.c.fan_id, ppv,
                                       dry_run=t.cfg.dry_run)
-    if outcome == "dry_run":
+    if outcome in ("dry_run", "sent"):
         t.out.closing_ppvs_sent += 1
         t.out.replies_sent += 1
-        return True
     if outcome == "sent":
-        t.out.closing_ppvs_sent += 1
-        t.out.replies_sent += 1
         t.sent_ok = True
         await _mark_reply_sent(t.cfg.account_id, t.c.fan_id, t.now)
-    return False
+    return outcome
 
 
 _JEV_THREAD = 12
@@ -1291,8 +1385,12 @@ async def _turn_finish_lane(t: _Turn) -> None:
     if (parts := _closing_parts(t)) and (reason := burst_refusal(t.cfg.account_id, t.c.fan_id, parts)):
         t.out.kind, t.out.refused = "refused", reason
         return
+    ppv = await _closing_for(t) if t.f.gather_close_at is None and _closing_set(t.cfg) else None
+    if ppv is not None and (reason := burst_refusal(t.cfg.account_id, t.c.fan_id, _ppv_parts(ppv))):
+        t.out.kind, t.out.refused = "refused", reason
+        return
     await _turn_push_nickname(t)
-    if await _close_with_ppv(t):
+    if await _close_with_ppv(t, ppv) == "dry_run":
         t.out.kind = "closing_preview"
         return  # dry-run preview: he stays in the lane
     await _graduate(t.client, t.cfg.account_id, t.c.fan_id, t.f)
@@ -1621,7 +1719,11 @@ async def _turn(cfg: _RunConfig, c: _Candidate, fan_row: Fan | None,
     try:
         if c.closing_cut:
             t.out.kind = "closing_cut"
-            if not await _close_with_ppv(t):
+            ppv = await _closing_for(t)
+            if ppv is not None and (reason := burst_refusal(account_id, fan_id, _ppv_parts(ppv))):
+                t.out.kind, t.out.refused = "refused", reason
+                return t.out
+            if await _close_with_ppv(t, ppv) not in ("dry_run", "unsent"):
                 await _skip_and_collect(account_id, fan_id, "too_long")
                 t.out.newly_skiplisted += 1
             return t.out
@@ -1754,7 +1856,7 @@ async def run(account_id: str, payload: dict, *, run_id: int) -> dict:
             listed=fan_id in cfg.blacklist or fan_id in cfg.skip_list,
             mid_funnel=fan_id in cfg.mid_funnel_fans, forced=fan_id in cfg.force_ids,
             promo_spam=fan_id in cfg.promo_spam, content_payer=fan_id in content_payers,
-            max_fan_messages=cfg.max_fan_messages, closing_set=cfg.closing is not None,
+            max_fan_messages=cfg.max_fan_messages, closing_set=_closing_set(cfg),
             settings=cfg.settings))
         if v.handoff_admitted:
             c.last_dir, c.last_body = "in", his_words
