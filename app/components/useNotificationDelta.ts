@@ -1,7 +1,7 @@
 "use client";
 
 
-import { useEffect, useMemo } from "react";
+import { useEffect, useMemo, useRef } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import type { QueryClient } from "@tanstack/react-query";
 
@@ -9,7 +9,7 @@ import { useScope } from "@/contexts/ScopeContext";
 import { useActiveAccounts } from "@/hooks/useAccounts";
 import { accountPlatform, isPlatform } from "@/lib/platform";
 import { useDeferredMount } from "@/hooks/useDeferredMount";
-import { useInboxPickGate } from "@/hooks/useInboxPickGate";
+import { allowsDisplayedInbox } from "@/hooks/useInboxPickGate";
 import { useNotificationSettings } from "@/hooks/useNotificationSettings";
 import { eventBus, type EventEnvelope } from "@/lib/events";
 import { resolveChatTarget } from "@/hooks/useInboxRealtime";
@@ -17,7 +17,7 @@ import { isValidFanId, type FanId } from "@/lib/fanId";
 import { notificationHref } from "@/lib/notificationLink";
 import { listenPushNotices, primePush, pushSupported, syncPush } from "@/lib/webPush";
 import { playAlertOnce } from "@/lib/alertSounds";
-import { msgNotifOwnsScreen } from "@/hooks/useMsgNotif";
+import { arbitrateMsgNotif } from "@/components/chat/msgNotif";
 import type { NotificationItem, NotificationUser } from "@/lib/moneyRailStorage";
 import { ofUserNameKey } from "@/hooks/useOFUser";
 import { MONEY_ROWS_CAP, isMoney, moneyListKey } from "@/lib/notifText";
@@ -32,7 +32,6 @@ import {
   deliverPushNotice,
   dmArrival,
   mirrorNotification,
-  patchToastHref,
   pingNotification,
   purchaseArrival,
   resolveUsernameId,
@@ -83,12 +82,13 @@ export function useNotificationDelta(): void {
   const { settings } = useNotificationSettings();
   const ready = useDeferredMount(1_500);
   const qc = useQueryClient();
-  const picked = useInboxPickGate();
 
   const targetIds = useMemo<string[]>(
     () => (accountId ? [accountId] : active.map((a) => a.id)),
     [accountId, active],
   );
+  const currentTargets = useRef(targetIds);
+  useEffect(() => { currentTargets.current = targetIds; }, [targetIds]);
   const activeIds = useMemo(() => new Set(active.map((a) => a.id)), [active]);
   const settingsFor = useMemo(() => {
     const platformOf = new Map(active.map((a) => [a.id, accountPlatform(a)]));
@@ -118,24 +118,29 @@ export function useNotificationDelta(): void {
 
         // No notif-list refetch: arrivals are mirrored locally; re-reading OF would cost 2 calls per model per event.
         mirrorNotification(arrival);
-        const ping = inScope && (user.id == null || picked(aid, user.id));
-        if (ping && claimUnseen(aid, id)) pingNotification(settingsFor(aid), arrival);
-        if (ping) playSaleSound(settingsFor(aid), arrival);
         seedMoneyList(qc, arrival);
 
-        if (inScope && !user.id && user.username) {
-          const uname = user.username;
-          resolveUsernameId(aid, uname, qc).then((resolvedId) => {
+        const ping = (resolvedId: FanId | null | undefined) => {
+          if (!currentTargets.current.includes(aid) || (resolvedId != null && !allowsDisplayedInbox(aid, resolvedId))) return;
+          const resolved = resolvedId == null ? arrival : { ...arrival, user: { ...user, id: resolvedId },
+            href: notificationHref(aid, { ...user, id: resolvedId }, { refresh: isMoney(typeKey) }) };
+          if (claimUnseen(aid, id)) pingNotification(settingsFor(aid), resolved);
+          playSaleSound(settingsFor(aid), resolved);
+        };
+        if (inScope && user.id == null && user.username) {
+          resolveUsernameId(aid, user.username, qc).then((resolvedId) => {
+            ping(resolvedId);
             if (resolvedId == null) return;
-            patchToastHref(aid, id, notificationHref(aid, { ...user, id: resolvedId }, { refresh: isMoney(typeKey) })!);
             patchNotifHistoryUser(aid, id, { id: resolvedId });
             patchMoneyListUser(qc, aid, typeKey, id, { id: resolvedId });
-          }).catch(() => { });
+          });
+        } else if (inScope) {
+          ping(user.id);
         }
       }
     });
     return off;
-  }, [qc, settingsFor, ready, targetIds, activeIds, picked]);
+  }, [qc, settingsFor, ready, targetIds, activeIds]);
 
   useEffect(() => {
     if (!ready) return;
@@ -155,11 +160,12 @@ export function useNotificationDelta(): void {
 
       const s = settingsFor(aid);
       mirrorNotification(arrival);
-      const muted = msgNotifOwnsScreen() ? { ...s, toast: { ...s.toast, message: false, tip: false } } : s;
-      if (picked(aid, target.fanId) && claimUnseen(aid, id)) pingNotification(muted, arrival);
+      if (allowsDisplayedInbox(aid, target.fanId) && claimUnseen(aid, id)) {
+        arbitrateMsgNotif({ kind: "stream", settings: s, arrival });
+      }
     });
     return off;
-  }, [qc, settingsFor, ready, targetIds, picked]);
+  }, [qc, settingsFor, ready, targetIds]);
 
   useEffect(() => eventBus.on("chat_responded", (env: EventEnvelope) => {
     const r = env.chat_responded as { fan_id?: FanId; by?: string; at?: number } | undefined;
@@ -183,18 +189,19 @@ export function useNotificationDelta(): void {
       const cached = qc.getQueryData<NotificationUser | null>(ofUserNameKey(aid, fanId));
       const arrival = purchaseArrival(aid, { ...p, notif_id: p.notif_id, fan_id: fanId }, cached);
       mirrorNotification(arrival);
-      const ping = inScope && picked(aid, fanId);
+      const ping = inScope && allowsDisplayedInbox(aid, fanId);
       if (ping && claimUnseen(aid, arrival.id)) pingNotification(settingsFor(aid), arrival);
       if (ping) playSaleSound(settingsFor(aid), arrival);
       seedMoneyList(qc, arrival);
     });
     return off;
-  }, [qc, settingsFor, ready, targetIds, activeIds, picked]);
+  }, [qc, settingsFor, ready, targetIds, activeIds]);
 
   useEffect(() => {
     if (!ready) return;
     return listenPushNotices((raw) =>
-      deliverPushNotice(raw, (aid) => (targetIds.includes(aid) ? settingsFor(aid) : null)));
+      deliverPushNotice(raw, (aid) => (targetIds.includes(aid) ? settingsFor(aid) : null),
+        (a) => (a.user.id == null || allowsDisplayedInbox(a.accountId, a.user.id)) && arbitrateMsgNotif({ kind: "push", arrival: a })));
   }, [settingsFor, ready, targetIds]);
 
   useEffect(() => { void primePush(); }, []);

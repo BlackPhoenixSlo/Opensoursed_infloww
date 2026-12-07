@@ -17,6 +17,7 @@ import { openPostStats, postStatsProbe } from "@/lib/ofMirrorStatsPostStat";
 import { MEDIA, mediaOf } from "@/lib/ofMirrorPostCard";
 import { openViewer } from "@/lib/ofMirrorVault";
 import { useGrantedPages } from "@/components/shell/useGrantedPages";
+import { copyText } from "@/lib/clipboard";
 
 export interface PostHandlers {
   me: string | null;
@@ -369,12 +370,8 @@ export function bindPostActions(doc: Document, h: PostHandlers): () => void {
     }
     if (action === "copy") {
       closeMenus(doc);
-      const clipboard = doc.defaultView?.navigator.clipboard;
-      if (!clipboard) return note(doc, anchor, "Could not copy the link", true);
-      clipboard.writeText(`https://onlyfans.com/${id}/${row.dataset.oiUsername}`).then(
-        () => note(doc, anchor, "Link copied"),
-        () => note(doc, anchor, "Could not copy the link", true),
-      );
+      void copyText(`https://onlyfans.com/${id}/${row.dataset.oiUsername}`, doc).then((ok) =>
+        ok ? note(doc, anchor, "Link copied") : note(doc, anchor, "Could not copy the link", true));
       return;
     }
     if (action === "delete" && !("oiArmed" in item.dataset)) {

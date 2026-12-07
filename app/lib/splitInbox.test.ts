@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import {
-  groupOf, inboxGate, inboxScope, lockedGroup, pickedFans, splitInboxKey, type InboxSplit, type SplitRead,
+  groupOf, inboxGate, inboxScope, lockedGroup, effectiveInboxScope, splitInboxKey, type InboxSplit, type SplitRead,
 } from "./splitInbox";
 
 const config = { group_count: 2, assignments: { f1: 1, f2: 2, f3: 1 } };
@@ -155,22 +155,17 @@ describe("inboxScope", () => {
   });
 });
 
-describe("pickedFans", () => {
-  const split = (group_count: number, myGroup: number | null = null): SplitRead =>
-    ({ status: "success", config: { group_count, assignments: { f1: 1, f2: 2 } }, myGroup });
-  it.each<[string, Record<string, number>, [string, SplitRead][], string[]]>([
-    ["no pick: every Fan", {}, [["a", split(2)]], ["a:f1", "a:f2", "b:f1", "b:f2"]],
-    ["picked group only, other Creator untouched", { a: 1 }, [["a", split(2)]], ["a:f1", "b:f1", "b:f2"]],
-    ["split still loading: every Fan", { a: 1 }, [["a", { status: "pending", myGroup: null }]],
-      ["a:f1", "a:f2", "b:f1", "b:f2"]],
-    ["split read failed: every Fan", { a: 1 }, [["a", { status: "error", myGroup: null }]],
-      ["a:f1", "a:f2", "b:f1", "b:f2"]],
-    ["pick above the count: ignored", { a: 3 }, [["a", split(2)]], ["a:f1", "a:f2", "b:f1", "b:f2"]],
-    ["split back to one group: ignored", { a: 2 }, [["a", split(1)]], ["a:f1", "a:f2", "b:f1", "b:f2"]],
-    ["bound group beats a stale pick", { a: 1 }, [["a", split(2, 2)]], ["a:f2", "b:f1", "b:f2"]],
-  ])("%s", (_name, stored, splits, want) => {
-    const allows = pickedFans(stored, new Map(splits));
-    const fans = ["a", "b"].flatMap((a) => ["f1", "f2"].map((f) => [a, f] as const));
-    expect(fans.filter(([a, f]) => allows(a, f)).map(([a, f]) => `${a}:${f}`)).toEqual(want);
+describe("effectiveInboxScope", () => {
+  const split: SplitRead = { status: "success", config: { group_count: 2, assignments: { f1: 1, f2: 2 } }, myGroup: null };
+  it.each([
+    [{ a: 1 }, "a,b", null],
+    [{ a: 1, "a,b": 2 }, "a,b", 2],
+    [{ a: 1 }, "a", 1],
+    [{ "a,b": 3 }, "a,b", null],
+  ] as const)("resolves picks %j for scope %s", (picks, key, group) => {
+    const splits = new Map(key.split(",").map((id) => [id, split]));
+    const out = effectiveInboxScope(splits, picks, key);
+    expect(out.group).toBe(group);
+    expect(out.of?.("a", "f2") ?? true).toBe(group !== 1);
   });
 });

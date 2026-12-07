@@ -17,6 +17,7 @@ from starlette.requests import Request as StarletteRequest
 import accounts_admin_api
 import auth
 import chatters
+import cell_mode
 import permissions
 import platforms
 import relay_cache
@@ -39,6 +40,8 @@ STALE_READS = ("profile", "subscriberCounts", "newFans")
 STALE_MAX_S = 30 * 60.0
 STALE_ENTRIES = 4096
 HELD_S = 0.25
+EXPIRED_SESSION_S = 35.0
+_EXPIRED_INBOX: OrderedDict[str, tuple[float, int, int]] = OrderedDict()
 _SHARED: dict[tuple, asyncio.Future] = {}
 _INFLIGHT: set[asyncio.Task] = set()
 _LAST: OrderedDict[tuple, tuple[float, Any]] = OrderedDict()
@@ -105,6 +108,16 @@ async def _gate(inner: StarletteRequest) -> tuple[int, Any] | None:
             relay_host.live_server()._resolve_account_id(inner)
         except HTTPException as e:
             return e.status_code, e.detail
+    return None
+
+
+def _expired_inbox(aid: str | None) -> tuple[int, int] | None:
+    if aid is None or (entry := _EXPIRED_INBOX.get(aid)) is None:
+        return None
+    expires, status, upstream = entry
+    if expires > time.monotonic():
+        return status, upstream
+    _EXPIRED_INBOX.pop(aid, None)
     return None
 
 
@@ -256,13 +269,14 @@ def _late(r: Read) -> dict:
     return _error(r.aid, r.name, 504, {"upstream_status": "bundle_deadline"})
 
 
-async def _held(outer: Request, reads: list[Read], focus: str | None) -> list[_Done]:
+async def _held(outer: Request, reads: list[Read], focus: str | None, until: float) -> list[_Done]:
     reads = [r for r in reads if r.held is not None]
-    if not reads:
+    timeout = min(HELD_S, until - time.monotonic())
+    if not reads or timeout <= 0:
         return []
     sem = asyncio.Semaphore(BUNDLE_READS)
     tasks = [asyncio.create_task(_serve(outer, r, sem, focus, held=True)) for r in reads]
-    done, pending = await asyncio.wait(tasks, timeout=HELD_S)
+    done, pending = await asyncio.wait(tasks, timeout=timeout)
     for t in pending:
         t.cancel()
     return [d for t in done if (d := t.result()).status is None]
@@ -275,10 +289,11 @@ def deadline_at(deadline_ms: int) -> float:
 async def run_screen(request: Request, response: Response, reads: list[Read], until: float, focus: str | None,
                      head: Sequence[dict] = ()) -> dict[str, Any]:
     response.headers["Cache-Control"] = "no-store"
-    done, late = await _run(request, reads, until, focus)
+    reserve = HELD_S if any(r.held is not None for r in reads) else 0
+    done, late = await _run(request, reads, until - reserve, focus)
     by = {id(d.read): _answer(d) for d in done}
     by.update({id(r): _late(r) for r in late})
-    by.update({id(d.read): _answer(d) for d in await _held(request, late, focus)})
+    by.update({id(d.read): _answer(d) for d in await _held(request, late, focus, until)})
     return {"answers": [*head, *(by[id(r)] for r in reads)], "asOf": int(time.time() * 1000)}
 
 
@@ -320,6 +335,21 @@ async def dashboard_screen(
     return await run_screen(request, response, reads, until, focus, head)
 
 
+async def _cell_inbox_chats(aid: str, call: Callable[[], Awaitable[Any]]) -> Any:
+    if (expired := _expired_inbox(aid)) is not None:
+        raise HTTPException(expired[0], {"upstream_status": expired[1]})
+    try:
+        return await call()
+    except HTTPException as e:
+        upstream = e.detail.get("upstream_status") if isinstance(e.detail, dict) else None
+        if upstream in (401, 403) or e.status_code == 401:
+            _EXPIRED_INBOX[aid] = (time.monotonic() + EXPIRED_SESSION_S, e.status_code, upstream if upstream in (401, 403) else e.status_code)
+            _EXPIRED_INBOX.move_to_end(aid)
+            while len(_EXPIRED_INBOX) > STALE_ENTRIES:
+                _EXPIRED_INBOX.popitem(last=False)
+        raise
+
+
 @router.get("/admin/screens/inbox")
 async def inbox_screen(
     request: Request,
@@ -335,12 +365,29 @@ async def inbox_screen(
     srv = relay_host.live_server()
     acc, head = await _accounts()
     ids, refused = _narrow(_inbox_ids(acc), accounts)
+    cells = cell_mode.cells_on()
+    dead = {a["id"] for a in _rows(acc) if a.get("session_dead_at")} if cells else set()
     reads: list[Read] = []
+    def chats():
+        return srv.list_chats(limit=CHATS_PAGE, offset=cursor, order="recent", filter=None,
+                              list_id=None, query=None, search=None, refresh=False)
+
     for aid in ids:
+        expired = (401, 401) if aid in dead else _expired_inbox(aid) if cells else None
+        if expired is not None:
+            refused.append(_error(aid, "chats", expired[0], {"upstream_status": expired[1]}))
+            continue
         reads.append(Read("notificationCounts", aid, "/api/of/v2/users/notifications/count", {},
                           lambda: srv.of_notifications_count(refresh=False)))
         reads.append(Read("chats", aid, "/api/of/v2/chats", {"limit": CHATS_PAGE, "offset": cursor, "order": "recent"},
-                          lambda: srv.list_chats(limit=CHATS_PAGE, offset=cursor, order="recent", filter=None,
-                                                 list_id=None, query=None, search=None, refresh=False),
-                          held=lambda: srv.held_chats(CHATS_PAGE, cursor, "recent")))
-    return await run_screen(request, response, reads, until, focus, [*head, *refused])
+                          (lambda aid=aid: _cell_inbox_chats(aid, chats)) if cells else chats,
+                          held=(lambda: srv.held_chats(CHATS_PAGE, cursor, "recent")) if cells else None))
+    result = await run_screen(request, response, reads, until, focus, [*head, *refused])
+    if cells:
+        for i, answer in enumerate(result["answers"]):
+            if answer["read"] != "chats" or not (answer.get("refreshing") or answer.get("detail") == {"upstream_status": "bundle_deadline"}):
+                continue
+            aid = answer["accountId"]
+            if (expired := _expired_inbox(aid)) is not None:
+                result["answers"][i] = _error(aid, "chats", expired[0], {"upstream_status": expired[1]})
+    return result

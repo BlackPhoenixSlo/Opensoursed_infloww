@@ -127,12 +127,18 @@ def _row_to_dict(f: Fan) -> dict[str, Any]:
 
 
 def _pic_rating(raw: str | None) -> dict[str, str] | None:
-    if not raw or '"_welcome_rate"' not in raw:
+    if not raw or ('"_welcome_rate"' not in raw and '"_welcome_opener"' not in raw):
         return None
-    st = _safe_load_obj(raw).get("_welcome_rate")
-    r = st.get("rating") if isinstance(st, dict) else None
-    if not isinstance(r, dict) or not r.get("bucket"):
+    cf = _safe_load_obj(raw)
+    found = []
+    for key in ("_welcome_rate", "_welcome_opener"):
+        st = cf.get(key)
+        r = st.get("rating") if isinstance(st, dict) else None
+        if isinstance(r, dict) and r.get("bucket"):
+            found.append(r)
+    if not found:
         return None
+    r = max(found, key=lambda x: str(x.get("at") or ""))
     return {"bucket": str(r["bucket"]), "desc": str(r.get("desc") or "")[:200]}
 
 

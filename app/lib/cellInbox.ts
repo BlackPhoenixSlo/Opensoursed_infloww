@@ -1,4 +1,4 @@
-import { isUnknownDetail } from "@/lib/relay";
+import { isExpiredSession, isUnknownDetail } from "@/lib/relay";
 import type { OFChatItem } from "@/lib/relayTypes";
 import { compareFanIds } from "@/lib/fanId";
 
@@ -36,106 +36,123 @@ export function groupByCell(accounts: readonly string[], m: CellMap): [string, s
 }
 
 export type Outcome = "none" | "ok" | "slow" | "down";
-export interface CellFetch {
-  accounts: readonly string[]; asking: boolean; outcome: Outcome; partial: readonly string[];
-  misses: Readonly<Record<string, number>>; late: boolean; failed: readonly string[];
+interface CellFetch {
+  offset: number;
+  accounts: readonly string[];
+  asking: readonly string[];
+  outcome: Outcome;
+  late: boolean;
+  failed: readonly string[];
+  misses: Readonly<Record<string, { count: number; retryable: boolean }>>;
 }
-export interface CellsState { scope: string; cells: Readonly<Record<string, CellFetch>> }
+export interface CellsState { scope: string; cells: Readonly<Record<string, Readonly<Record<number, CellFetch>>>> }
 export const INITIAL_CELLS: CellsState = { scope: "", cells: {} };
 
-export type Action =
-  | { type: "ask"; scope: string; cell: string; accounts: readonly string[]; retry?: boolean }
-  | { type: "answered"; scope: string; cell: string; partial: readonly string[]; refreshing?: readonly string[];
-    failed?: readonly string[] }
-  | { type: "late"; scope: string; cell: string }
-  | { type: "timedOut"; scope: string; cell: string }
-  | { type: "failed"; scope: string; cell: string }
-  | { type: "followedUp"; scope: string; cell: string; asked: readonly string[]; partial: readonly string[];
-    refreshing?: readonly string[]; failed?: readonly string[] }
-  | { type: "followUpFailed"; scope: string; cell: string };
+type CellPage = { scope: string; cell: string; offset: number };
+type CellAnswer = {
+  asked: readonly string[];
+  failed: readonly string[];
+  refreshing?: readonly string[];
+  retryable: readonly string[];
+};
+
+export type Action = CellPage & (
+  | { type: "ask"; accounts: readonly string[]; retry?: boolean }
+  | ({ type: "answered" } & CellAnswer)
+  | ({ type: "followedUp" } & CellAnswer)
+  | { type: "late" | "timedOut" | "failed" }
+  | { type: "followUpFailed"; asked: readonly string[] });
 
 const union = (...lists: (readonly string[])[]) => [...new Set(lists.flat())];
-const spent = (c: CellFetch, id: string) => (c.misses[id] ?? 0) > FOLLOW_UP_MS.length;
-const missedAgain = (was: CellFetch, ids: readonly string[]) => Object.fromEntries(ids.map((id) => [id, (was.misses[id] ?? 0) + 1]));
+const spent = (misses: number) => misses > FOLLOW_UP_MS.length;
+const unavailable = (page: CellFetch) => page.outcome === "slow" || page.outcome === "down";
 
-function patch(s: CellsState, cell: string, p: Partial<CellFetch>): CellsState {
-  const was = s.cells[cell];
-  if (!was) return s;
-  return { ...s, cells: { ...s.cells, [cell]: { ...was, ...p } } };
-}
-
-function followedUp(s: CellsState, a: Extract<Action, { type: "followedUp" }>): CellsState {
-  const was = s.cells[a.cell];
-  if (!was || was.outcome !== "ok") return s;
-  const mine = new Set(was.accounts);
-  const asked = new Set(a.asked.filter((id) => mine.has(id)));
-  const others = (list: readonly string[]) => list.filter((id) => !asked.has(id));
-  const now = (list: readonly string[] = []) => list.filter((id) => asked.has(id));
-  return patch(s, a.cell, {
-    partial: union(others(was.partial), now(a.partial)),
-    misses: { ...Object.fromEntries(Object.entries(was.misses).filter(([id]) => !asked.has(id))),
-      ...missedAgain(was, union(now(a.partial), now(a.refreshing))) },
-    failed: union(others(was.failed), now(a.failed)),
-  });
+function withPage(s: CellsState, cell: string, page: CellFetch): CellsState {
+  return { ...s, cells: { ...s.cells, [cell]: { ...s.cells[cell], [page.offset]: page } } };
 }
 
 export function cellsReducer(s: CellsState, a: Action): CellsState {
   if (a.type === "ask") {
-    const base = a.scope === s.scope ? s.cells : {};
-    const was = base[a.cell];
-    return { scope: a.scope, cells: { ...base, [a.cell]: {
-      accounts: a.accounts, asking: true, outcome: was?.outcome ?? "none", partial: was?.partial ?? [],
-      misses: a.retry ? {} : was?.misses ?? {}, late: false, failed: a.retry ? [] : was?.failed ?? [],
-    } } };
+    const base = a.scope === s.scope ? s : { scope: a.scope, cells: {} };
+    const was = base.cells[a.cell]?.[a.offset];
+    const retry = new Set(a.retry ? a.accounts : []);
+    return withPage(base, a.cell, {
+      offset: a.offset, accounts: union(was?.accounts ?? [], a.accounts), asking: a.accounts,
+      outcome: was?.outcome ?? "none", late: false,
+      failed: (was?.failed ?? []).filter((id) => !retry.has(id)),
+      misses: Object.fromEntries(Object.entries(was?.misses ?? {}).map(([id, miss]) => [id, retry.has(id) ? { ...miss, count: 0 } : miss])),
+    });
   }
   if (a.scope !== s.scope) return s;
-  const was = s.cells[a.cell];
-  if (a.type === "answered") {
-    return was ? patch(s, a.cell, {
-      asking: false, late: false, outcome: "ok", partial: a.partial,
-      misses: missedAgain(was, union(a.partial, a.refreshing ?? [])), failed: a.failed ?? [],
-    }) : s;
+  const was = s.cells[a.cell]?.[a.offset];
+  if (!was) return s;
+  if (a.type === "late") return was.asking.length && !was.late ? withPage(s, a.cell, { ...was, late: true }) : s;
+  if (a.type === "answered" || a.type === "followedUp") {
+    if (a.type === "followedUp" && was.outcome !== "ok") return s;
+    const asked = new Set(a.asked.filter((id) => was.accounts.includes(id)));
+    const misses = { ...was.misses };
+    for (const id of asked) delete misses[id];
+    const retryable = new Set(union(a.retryable, a.refreshing ?? []));
+    for (const id of union(a.failed, [...retryable])) {
+      if (asked.has(id)) misses[id] = {
+        count: Math.min((was.misses[id]?.count ?? 0) + 1, FOLLOW_UP_MS.length + 1),
+        retryable: retryable.has(id),
+      };
+    }
+    const previousFailures = unavailable(was) ? was.accounts : was.failed;
+    return withPage(s, a.cell, {
+      ...was,
+      asking: a.type === "answered" ? [] : was.asking,
+      late: a.type === "followedUp" && was.late,
+      outcome: "ok", misses,
+      failed: union(previousFailures.filter((id) => !asked.has(id)), a.failed.filter((id) => asked.has(id))),
+    });
   }
-  if (a.type === "late") return was?.asking && !was.late ? patch(s, a.cell, { late: true }) : s;
-  if (a.type === "followedUp") return followedUp(s, a);
   if (a.type === "followUpFailed") {
-    return was?.outcome === "ok"
-      ? patch(s, a.cell, { misses: { ...was.misses, ...missedAgain(was, Object.keys(was.misses).filter((id) => !spent(was, id))) } })
-      : s;
+    const asking = was.asking.filter((id) => !a.asked.includes(id));
+    const misses = { ...was.misses };
+    for (const id of a.asked) {
+      const miss = misses[id];
+      if (miss?.retryable && !spent(miss.count)) misses[id] = { ...miss, count: miss.count + 1 };
+    }
+    return withPage(s, a.cell, { ...was, asking, late: was.late && asking.length > 0, misses });
   }
-  return patch(s, a.cell, { asking: false, late: false, outcome: a.type === "timedOut" ? "slow" : "down" });
+  return withPage(s, a.cell, { ...was, asking: [], late: false, outcome: a.type === "timedOut" ? "slow" : "down" });
 }
 
-export interface FollowUp { cell: string; accounts: readonly string[]; tries: number; delayMs: number }
+export interface FollowUp { cell: string; offset: number; accounts: readonly string[]; tries: number; delayMs: number }
 
 export function followUps(s: CellsState): FollowUp[] {
-  return Object.entries(s.cells).flatMap(([cell, c]) => {
-    const live = c.outcome === "ok" && !c.asking ? Object.keys(c.misses).filter((id) => !spent(c, id)) : [];
-    if (!live.length) return [];
-    const tries = Math.min(...live.map((id) => c.misses[id])) - 1;
-    return [{ cell, accounts: live, tries, delayMs: FOLLOW_UP_MS[tries] }];
-  });
+  return Object.entries(s.cells).flatMap(([cell, pages]) => Object.values(pages).flatMap((page) => {
+    if (page.outcome !== "ok" || page.asking.length) return [];
+    return FOLLOW_UP_MS.flatMap((delayMs, tries) => {
+      const accounts = Object.keys(page.misses).filter((id) => page.misses[id].retryable && page.misses[id].count === tries + 1);
+      return accounts.length ? [{ cell, offset: page.offset, accounts, tries, delayMs }] : [];
+    });
+  }));
 }
 
-function loadingIn(c: CellFetch): readonly string[] {
-  if (c.outcome === "slow" || c.outcome === "down") return [];
-  const pending = Object.keys(c.misses);
-  const ids = c.late ? c.accounts : c.outcome !== "ok" ? [] : c.asking ? union(c.partial, pending) : pending;
-  const failed = new Set(c.failed);
-  return ids.filter((id) => !failed.has(id) && !spent(c, id));
-}
-
-export function loadingAccounts(s: CellsState): ReadonlySet<string> {
-  return new Set(Object.values(s.cells).flatMap(loadingIn));
+export function loadingAccounts(s: CellsState, offset?: number): ReadonlySet<string> {
+  const out = new Set<string>();
+  for (const pages of Object.values(s.cells)) {
+    const selected = offset === undefined ? Object.values(pages) : [pages[offset]];
+    for (const page of selected) {
+      if (!page || unavailable(page)) continue;
+      const pending = union(Object.keys(page.misses), page.late ? page.asking : []);
+      for (const id of pending) {
+        if (!page.failed.includes(id) && !spent(page.misses[id]?.count ?? 0)) out.add(id);
+      }
+    }
+  }
+  return out;
 }
 
 export function greyAccounts(s: CellsState): ReadonlySet<string> {
   const out = new Set<string>();
-  for (const c of Object.values(s.cells)) {
-    const loading = new Set(loadingIn(c));
-    const ids = c.outcome === "slow" || c.outcome === "down" ? c.accounts
-      : union(c.failed, Object.keys(c.misses).filter((id) => spent(c, id)));
-    for (const id of ids) if (!loading.has(id)) out.add(id);
+  for (const page of Object.values(s.cells).flatMap(Object.values)) {
+    const ids = unavailable(page) ? page.accounts
+      : union(page.failed, Object.keys(page.misses).filter((id) => spent(page.misses[id].count)));
+    for (const id of ids) out.add(id);
   }
   return out;
 }
@@ -168,36 +185,35 @@ export function mergeCellRows(lists: readonly (readonly OFChatItem[])[], sort = 
 export interface BundleChats { accountId: string; body: unknown }
 
 export interface BundleRead {
-  chats: BundleChats[]; failed: string[]; late: string[]; partial: string[]; refreshing: string[]; gone: string[];
-  unsupported: string[];
+  chats: BundleChats[]; retryable: string[]; expired: string[]; failed: string[]; partial: string[]; refreshing: string[]; gone: string[]; unsupported: string[];
 }
 
 export function bundleChats(body: unknown): BundleRead {
   const b = (body ?? {}) as { answers?: unknown; partial?: unknown };
   const chats: BundleChats[] = [];
   const failed: string[] = [];
-  const late: string[] = [];
+  const retryable: string[] = [];
+  const expired: string[] = [];
   const refreshing: string[] = [];
   const gone: string[] = [];
   const unsupported: string[] = [];
   for (const a of Array.isArray(b.answers) ? b.answers : []) {
     const ans = a as { accountId?: unknown; read?: unknown; body?: unknown; status?: unknown; detail?: unknown; refreshing?: unknown };
     if (typeof ans.accountId !== "string" || (ans.read !== "chats" && ans.read !== "*")) continue;
-    if (ans.status != null || ans.read === "*") {
-      failed.push(ans.accountId);
-      if (ans.status === 504 && (ans.detail as { upstream_status?: unknown } | null)?.upstream_status === "bundle_deadline") {
-        late.push(ans.accountId);
-      }
-    } else {
+    if (ans.status != null || ans.read === "*") failed.push(ans.accountId);
+    else {
       chats.push({ accountId: ans.accountId, body: ans.body });
       if (ans.refreshing === true) refreshing.push(ans.accountId);
     }
+    const status = (ans.detail as { upstream_status?: unknown } | null)?.upstream_status;
+    if (ans.status === 504 && status === "bundle_deadline") retryable.push(ans.accountId);
+    if (isExpiredSession(ans.status, status)) expired.push(ans.accountId);
     if (ans.status === 404 && isUnknownDetail(ans.detail)) gone.push(ans.accountId);
     else if (ans.status === 404 && ans.read === "*") unsupported.push(ans.accountId);
   }
   // The Cell's `partial` names a Creator for any failed read; only a missing chats page leaves its rows out of date.
   const loaded = new Set(chats.map((c) => c.accountId));
-  return { chats, failed, late, partial: partialIds(b.partial).filter((id) => !loaded.has(id)), refreshing, gone, unsupported };
+  return { chats, failed, retryable, expired, partial: partialIds(b.partial).filter((id) => !loaded.has(id)), refreshing, gone, unsupported };
 }
 
 export interface HeadPage {
@@ -210,17 +226,18 @@ export function nextCellCursors(page: HeadPage, cursor: number, limit: number, c
   return Object.fromEntries(page.moreAccounts.map((id) => [id, (cursors?.[id] ?? cursor) + (missing.has(id) ? 0 : limit)]));
 }
 
-function splicePage<P extends HeadPage>(
-  page0: P, head: HeadPage, ids: ReadonlySet<string>, sort: typeof compareCellChats, keepRows: boolean,
+export function spliceHead<P extends HeadPage>(
+  page0: P, head: HeadPage, ids: ReadonlySet<string>, sort = compareCellChats,
 ): P {
   const others = (list: readonly string[] | undefined) => (list ?? []).filter((id) => !ids.has(id));
-  const moreAccounts = [...new Set([...others(page0.moreAccounts), ...head.moreAccounts,
-    ...page0.moreAccounts.filter((id) => head.missing?.includes(id))])];
-  const missing = [...others(page0.missing), ...(head.missing ?? [])];
   const failed = new Set(head.missing);
+  const keepCursor = (id: string) => failed.has(id) && (head.cellCursors === undefined || head.cellCursors[id] !== undefined);
+  const moreAccounts = [...new Set([...others(page0.moreAccounts), ...head.moreAccounts,
+    ...page0.moreAccounts.filter(keepCursor)])];
+  const missing = [...others(page0.missing), ...(head.missing ?? [])];
   const { partial: _p, missing: _m, ...rest } = page0;
   const cursors = page0.cellCursors || head.cellCursors ? {
-    ...Object.fromEntries(Object.entries(page0.cellCursors ?? {}).filter(([id]) => !ids.has(id) || failed.has(id))),
+    ...Object.fromEntries(Object.entries(page0.cellCursors ?? {}).filter(([id]) => !ids.has(id) || keepCursor(id))),
     ...Object.fromEntries(Object.entries(head.cellCursors ?? {}).filter(([id]) => !failed.has(id) || page0.cellCursors?.[id] === undefined)),
   } : undefined;
   return {
@@ -228,21 +245,9 @@ function splicePage<P extends HeadPage>(
     ...(cursors ? { cellCursors: cursors } : {}),
     rows: mergeCellRows([head.rows, page0.rows.filter((r) => {
       const id = r.__accountId ?? "";
-      return keepRows || !ids.has(id) || failed.has(id);
+      return !ids.has(id) || failed.has(id);
     })], sort),
     hasMore: moreAccounts.length > 0, moreAccounts,
     ...(missing.length ? { partial: true, missing } : {}),
   } as P;
-}
-
-export function spliceHead<P extends HeadPage>(
-  page: P, head: HeadPage, ids: ReadonlySet<string>, sort = compareCellChats,
-): P {
-  return splicePage(page, head, ids, sort, false);
-}
-
-export function retryTail<P extends HeadPage>(
-  page: P, retry: HeadPage, ids: ReadonlySet<string>, sort = compareCellChats,
-): P {
-  return splicePage(page, retry, ids, sort, true);
 }

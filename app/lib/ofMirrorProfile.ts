@@ -18,6 +18,7 @@ import { fitBio, foldBio, formatCount, ofMeQuery } from "@/lib/ofMirrorIdentity"
 import { showMenu } from "@/lib/ofMirrorMenu";
 import { message, note, SELECT_MODEL } from "@/lib/ofMirrorWrites";
 import { toast } from "@/lib/ofMirrorPost";
+import { copyText } from "@/lib/clipboard";
 
 const PROFILE_SRC = /^\/of-mirror\/pages\/profile\//;
 const STAND_IN_SRC = /^\/of-mirror\/pages\/(?:profile\/|release-forms\/|messages\/|queue\/|new-post\/|statistics\/|vault\/|settings\/|home\/state-avatar-menu\.html|statements\/(?:index|earnings)\.html$)/;
@@ -336,12 +337,8 @@ export function bindProfile(doc: Document, h: ProfileHandlers): () => void {
     if (copy) {
       ev.preventDefault();
       if (!h.username) return note(doc, copy, "Select a model to copy its link");
-      const clipboard = doc.defaultView?.navigator.clipboard;
-      if (!clipboard) return note(doc, copy, "Could not copy the link", true);
-      clipboard.writeText(`https://onlyfans.com/${h.username}`).then(
-        () => void toast(doc, "Link copied"),
-        () => note(doc, copy, "Could not copy the link", true),
-      );
+      void copyText(`https://onlyfans.com/${h.username}`, doc).then((ok) =>
+        ok ? void toast(doc, "Link copied") : note(doc, copy, "Could not copy the link", true));
       return;
     }
     const bio = t.closest<HTMLElement>("[data-oi-bio-toggle]");

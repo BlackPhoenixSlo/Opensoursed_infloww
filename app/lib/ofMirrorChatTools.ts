@@ -20,6 +20,7 @@ import { proxyImage } from "@/lib/mediaUrl";
 import {
   DISCOUNT_PERIODS, discountPercents, discountShown, discountSummary, MIN_DISCOUNT, months, offListDiscount, putFanDiscount, wasSubscriber,
 } from "@/lib/fanDiscount";
+import { copyTextOrThrow } from "@/lib/clipboard";
 
 export interface ListState {
   id: string | number;
@@ -543,7 +544,7 @@ export function useOfChatTools(frameRef: RefObject<HTMLIFrameElement | null>, sr
         writes,
         back,
         navigate: frameNavigate(frameRef, (href) => router.push(href)),
-        copy: (text) => frame.contentWindow?.navigator.clipboard?.writeText(text) ?? Promise.reject(new Error("no clipboard")),
+        copy: (text) => copyTextOrThrow(text, frame.contentDocument),
         img: (u) => proxyImage(u, accountId),
       });
     };

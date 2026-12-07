@@ -5,10 +5,13 @@ import { useEffect, useReducer, useRef, useState, type ChangeEvent, type Keyboar
 
 import { PHOTO_TYPES, readPhoto } from "@/components/automations/FullAiTestChatWindows";
 import {
-  buildTurnPayload, canAttach, canSend, endLine, factsLine, FAN_TEXT_MAX, gifLine, initWelcomeTest, paceLine, pickLine,
-  progressLine, rateLine, settingsLine, welcomeTestReducer,
+  botLine, botWaiting, buildTurnPayload, canAttach, canBuy, endLine, factsLine, FAN_TEXT_MAX, gifLine, paceLine, pickLine,
+  progressLine, rateLine, settingsLine,
   type Bubble, type ClosingPpv, type TurnResponse,
 } from "@/components/automations/welcomeTestChat";
+import {
+  canSendNow, initPlayback, playbackReducer, playing, seenShown, typingShown, waitMs,
+} from "@/components/automations/welcomePlayback";
 import { PPV_BORDER, PPV_FILL, ppvPriceLabel } from "@/components/chat/PpvStatus";
 import { MediaStrip } from "@/components/settings/MediaStrip";
 import { IfButton, IfTextArea } from "@/components/ui/infloww";
@@ -25,7 +28,7 @@ const G = MP.ours.WelcomeTestChatWindow;
 export function WelcomeTestChat({ accountId, media, tuning = null, unsaved = false }: {
   accountId: string; media: VaultMedia[]; tuning?: Record<string, unknown> | null; unsaved?: boolean;
 }) {
-  const [state, dispatch] = useReducer(welcomeTestReducer, undefined, initWelcomeTest);
+  const [state, dispatch] = useReducer(playbackReducer, undefined, initPlayback);
   const fired = useRef(0);
   const endRef = useRef<HTMLDivElement>(null);
   const tuningRef = useRef(tuning);
@@ -43,9 +46,16 @@ export function WelcomeTestChat({ accountId, media, tuning = null, unsaved = fal
       .catch((e) => dispatch({ type: "failed", chatId, seq, error: message(e) }));
   }, [state, accountId]);
 
+  const wait = waitMs(state);
+  useEffect(() => {
+    if (wait === null) return;
+    const id = setTimeout(() => dispatch({ type: "next" }), wait);
+    return () => clearTimeout(id);
+  }, [wait, state.beats, state.phase]);
+
   useEffect(() => {
     endRef.current?.scrollIntoView?.({ block: "nearest" });
-  }, [state.messages.length, state.inFlight, state.ended]);
+  }, [state.shown, state.phase, state.inFlight, state.ended]);
 
   const onKey = (e: KeyboardEvent<HTMLTextAreaElement>) => {
     if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
@@ -67,6 +77,10 @@ export function WelcomeTestChat({ accountId, media, tuning = null, unsaved = fal
   const end = endLine(state);
   const rate = rateLine(state);
   const attachable = canAttach(state);
+  const busy = playing(state);
+  const ended = busy ? null : state.ended;
+  const bot = botLine(state);
+  const photoStep = !!state.rate || botWaiting(state);
 
   return (
     <section aria-label="Test chat" className="space-y-3">
@@ -74,20 +88,28 @@ export function WelcomeTestChat({ accountId, media, tuning = null, unsaved = fal
         <p className={cn(G.meta, unsaved && tuning ? "text-warn" : "text-muted")}>
           You are the fan. {settingsLine(tuning, unsaved)}; nothing is sent to OnlyFans.
         </p>
-        <IfButton variant={started ? undefined : "primary"} onClick={() => dispatch({ type: "start", chatId: newChatId() })}>
-          {started ? "New chat" : "Start"}
-        </IfButton>
+        <div className="flex items-center gap-3">
+          <label className="flex items-center gap-2 text-fg-dim">
+            <input type="checkbox" checked={state.botOpener}
+              onChange={(e) => dispatch({ type: "bot_opener", on: e.target.checked })} />
+            <span className={G.meta}>Force the bot opener</span>
+          </label>
+          <IfButton variant={started ? undefined : "primary"} onClick={() => dispatch({ type: "start", chatId: newChatId() })}>
+            {started ? "New chat" : "Start"}
+          </IfButton>
+        </div>
       </div>
       {started && (
         <div className={cn(G.meta, "text-fg-dim")}>
           <span data-testid="facts">{factsLine(state.facts)}</span>
           {progress && <span className="text-muted"> · {progress}</span>}
           {rate && <p data-testid="rate-step" className="text-muted">{rate}</p>}
+          {bot && <p data-testid="bot-step" className="text-muted">{bot}</p>}
         </div>
       )}
       <div className={cn(G.window, "border-border")}>
         {!started && <p className={cn(G.empty, "m-auto text-muted")}>Press Start: the AI opens the chat.</p>}
-        {state.messages.map((b, i) => (
+        {state.messages.slice(0, state.shown).map((b, i) => (
           <div key={i}>
             {b.ppv ? <ClosingBubble ppv={b.ppv} accountId={accountId} media={media} /> : <ChatBubble bubble={b} />}
             {b.ppv && !("pct" in b.ppv) && (
@@ -101,12 +123,18 @@ export function WelcomeTestChat({ accountId, media, tuning = null, unsaved = fal
             )}
           </div>
         ))}
-        {state.inFlight && <Dots />}
-        {state.ended?.ppv && <ClosingBubble ppv={state.ended.ppv} accountId={accountId} media={media} />}
-        {state.ended?.ppv && (
-          <p data-testid="close-pick" className={cn(G.meta, "text-right text-muted")}>{pickLine(state.ended.ppv)}</p>
+        {seenShown(state) && <p data-testid="seen" className={cn(G.meta, "text-muted")}>Seen</p>}
+        {typingShown(state) && <Dots />}
+        {busy && (
+          <div className="flex justify-end">
+            <IfButton onClick={() => dispatch({ type: "skip" })}>Skip wait</IfButton>
+          </div>
         )}
-        {end && <p role="status" className={cn(G.endLine, "text-muted")}>{end}</p>}
+        {ended?.ppv && <ClosingBubble ppv={ended.ppv} accountId={accountId} media={media} />}
+        {ended?.ppv && (
+          <p data-testid="close-pick" className={cn(G.meta, "text-right text-muted")}>{pickLine(ended.ppv)}</p>
+        )}
+        {end && !busy && <p role="status" className={cn(G.endLine, "text-muted")}>{end}</p>}
         {state.error && (
           <div className="flex items-center gap-2 text-xs text-err">
             <span role="alert">{state.error}</span>
@@ -115,7 +143,7 @@ export function WelcomeTestChat({ accountId, media, tuning = null, unsaved = fal
         )}
         <div ref={endRef} />
       </div>
-      {started && !state.ended && (state.rate || state.photo || pickError) && (
+      {started && !state.ended && (photoStep || state.photo || pickError) && (
         <div className="flex flex-wrap items-center gap-2">
           {state.photo && (
             <>
@@ -125,14 +153,14 @@ export function WelcomeTestChat({ accountId, media, tuning = null, unsaved = fal
             </>
           )}
           {state.rate && (
-            <IfButton disabled={!attachable} onClick={() => dispatch({ type: "bought" })}>He bought the PPV</IfButton>
+            <IfButton disabled={!canBuy(state)} onClick={() => dispatch({ type: "bought" })}>He bought the PPV</IfButton>
           )}
           {pickError && <span role="alert" className="text-xs text-err">{pickError}</span>}
         </div>
       )}
       {started && !state.ended && (
         <div className="flex items-end gap-2">
-          {state.rate && (
+          {photoStep && (
             <>
               <input ref={fileRef} type="file" accept={PHOTO_TYPES} className="hidden" onChange={onPick}
                 data-testid="photo-input" />
@@ -143,7 +171,7 @@ export function WelcomeTestChat({ accountId, media, tuning = null, unsaved = fal
           <IfTextArea aria-label="Fan message" rows={2} placeholder="Type as the fan…" value={state.text}
             onChange={(e) => dispatch({ type: "edit", text: e.target.value })} onKeyDown={onKey} className="min-h-10"
             maxLength={FAN_TEXT_MAX} />
-          <IfButton variant="primary" size="lg" disabled={!canSend(state)} onClick={() => dispatch({ type: "send" })}>Send</IfButton>
+          <IfButton variant="primary" size="lg" disabled={!canSendNow(state)} onClick={() => dispatch({ type: "send" })}>Send</IfButton>
         </div>
       )}
     </section>

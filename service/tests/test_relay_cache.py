@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import asyncio
 import sys
+from unittest.mock import patch
 from pathlib import Path
 
 _REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -148,6 +149,24 @@ async def main() -> None:
     from service import relay_cache as _rc
     assert ("ns12", "acc1", ()) not in _rc._failed, "case12: a success left the failure behind"
 
+    with patch.dict("os.environ", {"OI_CELL_MAP": "", "OI_LEGACY_CELL": ""}):
+        _rc.put("list_chats", "single-box", (), "rows", 60)
+        invalidate("list_chats", "single-box", keep_held=True)
+        single_box_held = _rc.peek_held("list_chats", "single-box", ())
+    with patch.dict("os.environ", {"OI_CELL_MAP": "test"}), patch.object(_rc, "_MAX_ENTRIES", 10):
+        for i in range(25):
+            _rc.put("list_chats", "held-cap", (i,), i, 60)
+            invalidate("list_chats", "held-cap", keep_held=True)
+        entries = len(_rc._cache) + len(_rc._held)
+        assert _rc.peek_held("list_chats", "held-cap", (24,)) == 24
+    assert (single_box_held, entries <= 10) == (None, True), (single_box_held, entries)
+
+    with patch.dict("os.environ", {"OI_CELL_MAP": "test"}):
+        await held_cases(_rc)
+    print("[relay_cache] all cases passed")
+
+
+async def held_cases(_rc) -> None:
     import time as _t
     _rc.retain("ns13", expired_for=60, failures_for=0)
     await get_or_fetch("ns13", "acc1", ("w",), 60, lambda: {"rows": [1]})
@@ -163,8 +182,6 @@ async def main() -> None:
     assert _rc.peek_held("ns13", "acc1", ("w",)) is None, "case13: a hard bust kept the held copy"
     _rc._held[("ns13", "acc1", ("old",))] = ({"rows": []}, _t.monotonic() - 61)
     assert _rc.peek_held("ns13", "acc1", ("old",)) is None, "case13: held past TTL + grace"
-
-    print("[relay_cache] all cases passed")
 
 
 if __name__ == "__main__":

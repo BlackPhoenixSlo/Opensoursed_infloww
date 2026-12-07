@@ -24,7 +24,7 @@ import { prefetchChatMessages } from "@/hooks/useChatMessages";
 import { fetchAllVaultLists } from "@/hooks/useVaultMedia";
 import { ofUserNameKey, useOFUserNameMap, type OFUserName } from "@/hooks/useOFUser";
 import { useRecentChatsLocal } from "@/hooks/useRecentChatsLocal";
-import { downKey, useDownAccounts, useGreyAccounts, useLoadingAccounts } from "@/lib/cellMap";
+import { downKey, useDownAccounts } from "@/lib/cellMap";
 import CellDownNote from "@/components/cells/CellDownNote";
 import { perfPaintOnce } from "@/lib/perfLog";
 import { fromThisPage, useAccountLabel, useAccounts, usePlatformAccounts } from "@/hooks/useAccounts";
@@ -71,13 +71,15 @@ import { FolderPicker } from "./FolderPicker";
 import { SplitInbox } from "./SplitInbox";
 import { totalSpendOf } from "./totalSpend";
 import { useFanListMarkRead } from "./useFanListMarkRead";
+import { useInboxCreators } from "@/hooks/useInboxPickGate";
 import { useInboxGroup } from "./useInboxGroup";
 import { badgeReady, badgeUnread, todaysUnread, totalsOn, unreadBadgeSources, type AccountsAnswer } from "./unreadBadge";
 import { BRAND_NAME } from "@/lib/brand";
 
+const NO_TOTALS: CreatorFreshnessState = {};
+
 /** Owe reply auto-paginates until OWE_REPLY_TARGET rows are filled or
  *  OWE_REPLY_SCAN_CAP rows have been scanned (whichever comes first). */
-const NO_TOTALS: CreatorFreshnessState = {};
 const OWE_REPLY_TARGET = 8;       // stop early once we have this many on screen
 const OWE_REPLY_SCAN_CAP = 100;   // and never scan more than this many chats deep
 
@@ -144,12 +146,10 @@ export function FanList({
   // Pinned chat-folders (per single account). Unified mode hides them
   // because pinning is per-account on OF's side.
   const singleAcctId = scope.kind === "model" ? scope.accountId : null;
-  const shownCreators = useMemo(
-    () => (scope.kind === "model" ? [scope.accountId] : accounts.map((a) => a.id)),
-    [scope, accounts],
-  );
-  // The Split Inbox group chosen in "All inboxes"; session state per Creator set.
+  const shownCreators = useInboxCreators();
   const inbox = useInboxGroup(shownCreators);
+  const scopeRows = useCallback((rows: OFChatItem[]) =>
+    inbox.inGroup ? rows.filter(inbox.inGroup) : rows, [inbox.inGroup]);
   const pinnedFolders = useChatFolders(foldersReady ? singleAcctId : null).data ?? [];
   // The pencil ("Pin lists as chips") shows once the Creator has any OF list (mj:3067); same fetch.
   const hasLists = !!useAllChatFolders(foldersReady ? singleAcctId : null).data?.length;
@@ -355,8 +355,8 @@ export function FanList({
   }, [allRows, oweReplyActive, isUnresponded]);
   // The Split Inbox group ANDs with the chip or folder and the search.
   const rows = useMemo(
-    () => (inbox.inGroup ? chipRows.filter(inbox.inGroup) : chipRows),
-    [chipRows, inbox.inGroup],
+    () => scopeRows(chipRows),
+    [chipRows, scopeRows],
   );
   // Owe reply and a group narrow the loaded rows client-side, so each pages
   // on until OWE_REPLY_TARGET rows match, OWE_REPLY_SCAN_CAP rows are
@@ -380,8 +380,8 @@ export function FanList({
   const displayRows: OFChatItem[] = useMemo(() => {
     if (!isFromSeed) return rows;
     const seed = oweReplyActive ? seedRows.filter(isUnresponded) : seedRows;
-    return inbox.inGroup ? seed.filter(inbox.inGroup) : seed;
-  }, [isFromSeed, rows, oweReplyActive, seedRows, isUnresponded, inbox.inGroup]);
+    return scopeRows(seed);
+  }, [isFromSeed, rows, oweReplyActive, seedRows, isUnresponded, scopeRows]);
 
   // The rail on screen. Paint attribution is keyed by it.
   const listKey = listPaintKey(scope, serverFilter, serverListId, query || null);
@@ -454,12 +454,12 @@ export function FanList({
     return () => clearTimeout(t);
   }, [unreadView, onUnreadChip]);
   const groupChipBase = useMemo(
-    () => (inbox.inGroup ? allChipBase.filter(inbox.inGroup) : allChipBase),
-    [allChipBase, inbox.inGroup],
+    () => scopeRows(allChipBase),
+    [allChipBase, scopeRows],
   );
   const groupUnreadView = useMemo(
-    () => (inbox.inGroup && unreadView ? { ...unreadView, rows: unreadView.rows.filter(inbox.inGroup) } : unreadView),
-    [unreadView, inbox.inGroup],
+    () => (inbox.inGroup && unreadView ? { ...unreadView, rows: scopeRows(unreadView.rows) } : unreadView),
+    [unreadView, inbox.inGroup, scopeRows],
   );
   const { allCount, oweReplyCount } = useMemo(
     () => chipCountsWithUnreadView(groupChipBase, groupUnreadView, { isOwed: isUnresponded }),
@@ -583,7 +583,7 @@ export function FanList({
 
   // "Mark all as read" acts on the chosen group's loaded chats, or on every
   // loaded chat in "All inboxes" (rung 4; NEEDS HUMAN in ticket 103).
-  const markable = inbox.inGroup ? allRows.filter(inbox.inGroup) : allRows;
+  const markable = scopeRows(allRows);
 
   function refreshInbox() {
     const targets =
@@ -720,12 +720,11 @@ export function FanList({
     for (const [id, acc] of accountById) m.set(id, { color: acc.color || "#666", name: acc.nickname || id });
     return m;
   }, [accountById]);
-  const grey = useGreyAccounts();
-  const loadingIds = useLoadingAccounts();
+  const { grey, loading } = q;
   const down = useDownAccounts();
-  const [greyCreators, loadingCreators] = useMemo(() => [grey, loadingIds].map((ids) => [...ids]
+  const [greyCreators, loadingCreators] = useMemo(() => [grey, loading].map((ids) => [...ids]
     .filter((id) => !down.has(downKey(accountById.get(id)?.platform, id)) && !accountById.get(id)?.session_dead_at)
-    .map((id) => accountChips.get(id)?.name ?? id).sort()), [grey, loadingIds, down, accountById, accountChips]);
+    .map((id) => accountChips.get(id)?.name ?? id).sort()), [grey, loading, down, accountById, accountChips]);
   const togglePick = useCallback((c: OFChatItem) => setPicks((prev) => {
     const next = new Set(prev);
     if (!next.delete(chatRowKey(c))) next.add(chatRowKey(c));
@@ -879,7 +878,7 @@ export function FanList({
               selectedRowRef={revealSelectedRow}
               picked={picks?.has(chatRowKey(c))}
               onTogglePick={picks ? togglePick : undefined}
-              stale={grey.has(accountId)}
+              stale={grey.has(accountId) || loading.has(accountId)}
             />
           );
         })}

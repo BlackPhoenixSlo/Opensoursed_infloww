@@ -4,10 +4,12 @@ import asyncio
 import heapq
 import itertools
 import logging
+import os
 import time
 from contextlib import contextmanager
 from typing import Any, Awaitable, Callable, NamedTuple, Sequence
 
+import cell_mode
 import relay_coalesce
 
 log = logging.getLogger("of-relay.relay_cache")
@@ -79,8 +81,15 @@ _sweeps = 0
 _ns_grace: dict[str, float] = {}
 
 
+_held_for: dict[tuple[str, tuple], float] = {}
+
+
 def _dead(key: tuple[str, str, tuple], expires_at: float, now: float) -> bool:
     return expires_at + _ns_grace.get(key[0], 0.0) <= now
+
+
+def _held_dead(key: tuple[str, str, tuple], expires_at: float, now: float) -> bool:
+    return _dead(key, expires_at, now) and expires_at + _held_for.get((key[0], key[2]), 0.0) <= now
 
 
 def _idle_lock(key: _LockKey) -> bool:
@@ -91,7 +100,7 @@ def _idle_lock(key: _LockKey) -> bool:
 def _maintain(keep: tuple[str, str, tuple]) -> None:
     global _next_sweep_at, _sweeps
     now = time.monotonic()
-    over_cap = len(_cache) > _MAX_ENTRIES
+    over_cap = len(_cache) + len(_held) > _MAX_ENTRIES
     if not over_cap and now < _next_sweep_at:
         return
     _next_sweep_at = now + _SWEEP_INTERVAL_S
@@ -99,8 +108,10 @@ def _maintain(keep: tuple[str, str, tuple]) -> None:
     for k, entry in list(_cache.items()):
         if k != keep and _dead(k, entry[1], now):
             _cache.pop(k, None)
+            if not _held_dead(k, entry[1], now):
+                _held[k] = entry
     for k, entry in list(_held.items()):
-        if k in _cache or _dead(k, entry[1], now):
+        if k in _cache or _held_dead(k, entry[1], now):
             _held.pop(k, None)
     for k in list(_locks):
         if k.key != keep and k.key not in _cache and _idle_lock(k):
@@ -112,19 +123,29 @@ def _maintain(keep: tuple[str, str, tuple]) -> None:
         if k not in _cache:
             _written.pop(k, None)
     low_water = int(_MAX_ENTRIES * _LOW_WATER_RATIO)
-    if not over_cap or len(_cache) <= low_water:
+    excess = len(_cache) + len(_held) - low_water
+    if not over_cap or excess <= 0:
         return
-    victims = heapq.nsmallest(len(_cache) - low_water,
-                              (e for e in list(_cache.items()) if e[0] != keep),
+    held_victims = heapq.nsmallest(excess, (e for e in _held.items() if (e[0][0], e[0][2]) not in _held_for),
+                                   key=lambda e: e[1][1])
+    for key, _entry in held_victims:
+        _held.pop(key, None)
+    victims = heapq.nsmallest(excess - len(held_victims),
+                              (e for e in _cache.items() if e[0] != keep),
                               key=lambda e: e[1][1])
-    for k, _entry in victims:
+    for k, entry in victims:
         _cache.pop(k, None)
+        if (k[0], k[2]) in _held_for:
+            _held[k] = entry
         for priority in ("user", "background"):
             lock_key = _LockKey(k, priority)
             if _idle_lock(lock_key):
                 _locks.pop(lock_key, None)
+    if len(_held) > _MAX_ENTRIES:
+        for k, _entry in heapq.nsmallest(len(_held) - _MAX_ENTRIES, list(_held.items()), key=lambda e: e[1][1]):
+            _held.pop(k, None)
     log.info("relay_cache.evicted count=%d cap=%d low_water=%d",
-             len(victims), _MAX_ENTRIES, low_water)
+             len(victims) + len(held_victims), _MAX_ENTRIES, low_water)
 
 
 async def _get_or_make_lock(key: _LockKey) -> asyncio.Lock:
@@ -272,6 +293,10 @@ def retain(namespace: str, *, expired_for: float, failures_for: float) -> None:
     _failure_hold[namespace] = max(failures_for, _failure_hold.get(namespace, 0.0))
 
 
+def hold_for(namespace: str, key_extras: Sequence[Any], seconds: float) -> None:
+    _held_for[(namespace, tuple(key_extras))] = float(seconds)
+
+
 def peek_with_expiry(namespace: str, account_id: str, key_extras: tuple) -> tuple[Any, float] | None:
     return _cache.get((namespace, account_id, tuple(key_extras)))
 
@@ -289,7 +314,7 @@ def peek_fresh(namespace: str, account_id: str, key_extras: tuple) -> Any | None
 def peek_held(namespace: str, account_id: str, key_extras: tuple) -> Any | None:
     key = (namespace, account_id, tuple(key_extras))
     entry = _cache.get(key) or _held.get(key)
-    return entry[0] if entry is not None and not _dead(key, entry[1], time.monotonic()) else None
+    return entry[0] if entry is not None and not _held_dead(key, entry[1], time.monotonic()) else None
 
 
 # Call only after the DB commit (same for patch): before it, a concurrent miss can re-cache pre-commit state.
@@ -301,6 +326,7 @@ def invalidate(
     keep_held: bool = False,
 ) -> int:
     # Keep the locks so invalidating during a fetch preserves single-flight.
+    keep_held = keep_held and (cell_mode.cells_on() or bool(os.environ.get("OI_LEGACY_CELL")))
     _fence_fetches(namespace, account_id, match)
     removed = 0
     hit = lambda key: key[0] == namespace and key[1] == account_id and (match is None or match(key[2]))  # noqa: E731

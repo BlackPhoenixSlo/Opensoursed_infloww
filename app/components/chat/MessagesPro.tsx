@@ -17,6 +17,7 @@ import { WindowHeader } from "@/components/chat/WindowHeader";
 import { useCreatorTabs } from "@/components/chat/useCreatorTabs";
 import { ScopeSelect } from "@/components/shell/ScopeSelect";
 import { UNREAD_WARM_REUSE_MS } from "@/hooks/useUnreadMessagesPrefetch";
+import { useInboxNotificationPick } from "@/hooks/useInboxPickGate";
 import { useMsgNotif } from "@/hooks/useMsgNotif";
 import { ofUserFullKey, ofUserNameKey, ofUserNameQuery, ofUserQuery, type OFUserName } from "@/hooks/useOFUser";
 import { fetchAllVaultLists } from "@/hooks/useVaultMedia";
@@ -61,7 +62,7 @@ export function MessagesPro({ deepLink }: { deepLink?: MessagesProDeepLink } = {
   const { pickAll } = usePickAllModels();
   const { scope, setScope } = useScope();
   usePageCreator(scope.kind === "model" ? scope.accountId : null);
-  useMsgNotif();
+  useMsgNotif(useInboxNotificationPick());
   const scopeCreatorId = scope.kind === "model" ? scope.accountId : null;
   const focusAccountId = selected?.accountId ?? (scope.kind === "model" ? scope.accountId : null);
   useEffect(() => {

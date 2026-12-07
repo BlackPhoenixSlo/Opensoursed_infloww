@@ -17,11 +17,11 @@ const DEFAULTS: TuningJson = {
   think_s: { simple: [0.2, 1], standard: [1, 3], complex: [3, 10], sensitive: [10, 30] },
   gifs_on: true, gif_pct: null, emojis_on: true, emoji_pct: null,
   rate_pic: true, rate_after_exchanges: 2, rate_discount_pct: 60, rate_ask_line: "send a pic",
-  rate_discount_caption: "{pct}% off",
+  rate_discount_caption: "{pct}% off", bot_opener_pct: 50, bot_opener_lines: ["im a bot", "rate it"],
 };
 const META = tuningMetaOf({ default: DEFAULTS, limits: {
   max_turns: [1, 60], reply_temperature: [0, 1.5], reply_max_chars: [100, 1000], history_tail: [1, 40],
-  read_wpm: [60, 1000], rate_after_exchanges: [1, 10], rate_discount_pct: [10, 90], variants_max: 3, text_max: 20,
+  read_wpm: [60, 1000], rate_after_exchanges: [1, 10], rate_discount_pct: [10, 90], bot_opener_pct: [0, 100], variants_max: 3, text_max: 20,
   think_max: 60,
   kinds: ["simple", "standard", "complex", "sensitive"] } })!;
 const D0 = defaultDraft(META);
@@ -50,6 +50,8 @@ describe("draftOf: stored tuning → form, anything off → default", () => {
       { rate_pic: true, rate_after_exchanges: "2", rate_discount_pct: "60", rate_ask_line: "send a pic" }],
     ["rate stored", { rate_pic: false, rate_discount_pct: 40, rate_ask_line: "pic?" },
       { rate_pic: false, rate_discount_pct: "40", rate_ask_line: "pic?", rate_discount_caption: "{pct}% off" }],
+    ["bot opener defaults", undefined, { bot_opener_pct: "50", bot_opener_lines: ["im a bot", "rate it"] }],
+    ["bot opener stored", { bot_opener_pct: 0, bot_opener_lines: ["yo"] }, { bot_opener_pct: "0", bot_opener_lines: ["yo"] }],
     ["blank rate line → default", { rate_ask_line: "  ", rate_pic: "yes" },
       { rate_ask_line: "send a pic", rate_pic: true }],
     ["bad pace → default", { pace_on: "no", think_s: { simple: [1], zzz: [1, 2] } },

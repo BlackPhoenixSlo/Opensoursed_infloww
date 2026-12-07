@@ -29,7 +29,10 @@ export interface TurnMeta {
   asked: string | null;
 }
 
-interface TurnCommon { fan_state: FanState; facts: Facts; fan_msg_n: number; cutoff: number; rate?: RateView | null }
+export interface BotView { step: "opener" | "rate" | "rated" | "blocked" | "no_keys"; bucket: string | null; desc: string | null }
+interface TurnCommon {
+  fan_state: FanState; facts: Facts; fan_msg_n: number; cutoff: number; rate?: RateView | null; bot?: BotView | null;
+}
 export type TurnResponse =
   | (TurnCommon & { done: false; parts: Part[]; turn?: TurnMeta; closing_ppv?: ClosingPpv | null })
   | (TurnCommon & { done: true; reason: EndReason; closing_ppv: ClosingPpv | null; parts?: Part[] });
@@ -42,6 +45,7 @@ export interface TurnPayload {
   tuning?: Record<string, unknown>;
   photo?: string;
   bought?: true;
+  bot_opener?: true;
 }
 
 export interface WelcomeTestState {
@@ -61,6 +65,8 @@ export interface WelcomeTestState {
   photo: string | null;
   turnPhoto: string | null;
   buying: boolean;
+  botOpener: boolean;
+  bot: BotView | null;
 }
 
 export type WelcomeTestAction =
@@ -70,6 +76,7 @@ export type WelcomeTestAction =
   | { type: "attach"; photo: string }
   | { type: "detach" }
   | { type: "bought" }
+  | { type: "bot_opener"; on: boolean }
   | { type: "retry" }
   | { type: "result"; chatId: string; seq: number; result: TurnResponse }
   | { type: "failed"; chatId: string; seq: number; error: string };
@@ -79,16 +86,24 @@ export const FAN_TEXT_MAX = 2000;
 export const initWelcomeTest = (): WelcomeTestState => ({
   chatId: null, seq: 0, messages: [], fanState: {}, facts: {}, turns: {}, fanMsgN: 0, cutoff: null, text: "",
   inFlight: false, error: null, ended: null, rate: null, photo: null, turnPhoto: null, buying: false,
+  botOpener: false, bot: null,
 });
 
 export const inRateStep = (s: WelcomeTestState): boolean => s.fanState.rate != null;
+
+export const botWaiting = (s: WelcomeTestState): boolean => {
+  const b = s.fanState.bot as { rated?: boolean } | null | undefined;
+  return !!b && !b.rated && !inRateStep(s);
+};
 
 const idle = (s: WelcomeTestState) => s.chatId !== null && !s.inFlight && !s.error && !s.ended;
 
 export const canSend = (s: WelcomeTestState): boolean =>
   idle(s) && (s.text.trim() !== "" || s.photo !== null) && s.text.length <= FAN_TEXT_MAX;
 
-export const canAttach = (s: WelcomeTestState): boolean => idle(s) && inRateStep(s);
+export const canAttach = (s: WelcomeTestState): boolean => idle(s) && (inRateStep(s) || botWaiting(s));
+
+export const canBuy = (s: WelcomeTestState): boolean => idle(s) && inRateStep(s);
 
 const isCurrent = (s: WelcomeTestState, a: { chatId: string; seq: number }) =>
   s.inFlight && a.chatId === s.chatId && a.seq === s.seq;
@@ -99,7 +114,9 @@ const bubbleOf = (p: Part): Bubble =>
 export function welcomeTestReducer(s: WelcomeTestState, a: WelcomeTestAction): WelcomeTestState {
   switch (a.type) {
     case "start":
-      return { ...initWelcomeTest(), chatId: a.chatId, seq: s.seq + 1, inFlight: true };
+      return { ...initWelcomeTest(), botOpener: s.botOpener, chatId: a.chatId, seq: s.seq + 1, inFlight: true };
+    case "bot_opener":
+      return { ...s, botOpener: a.on };
     case "edit":
       return { ...s, text: a.text };
     case "send": {
@@ -112,7 +129,7 @@ export function welcomeTestReducer(s: WelcomeTestState, a: WelcomeTestAction): W
     case "detach":
       return { ...s, photo: null };
     case "bought":
-      return canAttach(s) ? { ...s, buying: true, seq: s.seq + 1, inFlight: true } : s;
+      return canBuy(s) ? { ...s, buying: true, seq: s.seq + 1, inFlight: true } : s;
     case "retry":
       if (s.inFlight || !s.error || s.chatId === null) return s;
       return { ...s, error: null, seq: s.seq + 1, inFlight: true };
@@ -121,7 +138,7 @@ export function welcomeTestReducer(s: WelcomeTestState, a: WelcomeTestAction): W
       const r = a.result;
       const base = {
         ...s, inFlight: false, turnPhoto: null, buying: false, fanState: r.fan_state, facts: r.facts, fanMsgN: r.fan_msg_n,
-        cutoff: r.cutoff, rate: r.rate ?? s.rate,
+        cutoff: r.cutoff, rate: r.rate ?? s.rate, bot: r.bot ?? null,
       };
       const out = (r.parts ?? []).map(bubbleOf);
       if (r.done) {
@@ -146,7 +163,7 @@ export const buildTurnPayload = (
   s.chatId === null ? null : {
     account_id: accountId, chat_id: s.chatId, messages: s.messages.map(({ dir, text }) => ({ dir, text })),
     fan_state: s.fanState, ...(tuning ? { tuning } : {}), ...(s.turnPhoto ? { photo: s.turnPhoto } : {}),
-    ...(s.buying ? { bought: true as const } : {}),
+    ...(s.buying ? { bought: true as const } : {}), ...(s.botOpener ? { bot_opener: true as const } : {}),
   };
 
 export const settingsLine = (tuning: unknown, unsaved: boolean): string =>
@@ -164,6 +181,21 @@ const RATE_ENDS: Partial<Record<EndReason, string>> = {
 export function endLine(s: WelcomeTestState): string | null {
   if (!s.ended) return null;
   return RATE_ENDS[s.ended.reason] ?? (s.ended.ppv ? "Chat ended — your team takes over" : "Chat ended (no closing PPV set)");
+}
+
+const BOT_STEP: Record<BotView["step"], string> = {
+  opener: "sent the bot lines, waiting for a pic", rate: "his pic, not rated", rated: "rated his pic",
+  blocked: "skipped: the persona forbids admitting AI", no_keys: "skipped: no Qwen/Jev key",
+};
+
+export function botLine(s: WelcomeTestState): string | null {
+  const b = s.bot;
+  if (!b) return botWaiting(s) ? "Bot opener: waiting for a pic" : null;
+  const parts = [`Bot opener: ${BOT_STEP[b.step]}`];
+  if (b.bucket) parts.push(`Jev: ${b.bucket}`);
+  else if (b.step === "rate") parts.push("Jev: no answer");
+  if (b.desc) parts.push(`saw: ${b.desc}`);
+  return parts.join(" · ");
 }
 
 const STEP_LABEL: Record<RateStep, string> = {

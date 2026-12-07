@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import {
-  buildTurnPayload, canAttach, canSend, endLine, factsLine, FAN_TEXT_MAX, gifLine, initWelcomeTest, paceLine, pickLine,
+  botLine, buildTurnPayload, canAttach, canBuy, canSend, endLine, factsLine, FAN_TEXT_MAX, gifLine, initWelcomeTest, paceLine, pickLine,
   progressLine, rateLine, settingsLine, welcomeTestReducer,
   type Part, type RateView, type TurnMeta, type TurnResponse, type WelcomeTestAction, type WelcomeTestState,
 } from "./welcomeTestChat";
@@ -272,5 +272,55 @@ describe("rate step", () => {
     const s3 = run(s2, typed("y"), { type: "send" });
     const s4 = run(s3, result(s3, reply(["hehe"], { rate: { ...RATE, asked: true, turns: 1 } })));
     expect(rateLine(s4)).toBe("Rate step: asked, waiting for a pic · his turns 1/2 since the ask");
+  });
+});
+
+describe("bot opener", () => {
+  const LINES = ["hahahah im a bot", "send me a dic pic and im gonna rate it", "bet bots cant do that lololo"];
+  const forced = () => run(initWelcomeTest(), { type: "bot_opener", on: true }, start);
+  const botSent = () => {
+    const s0 = forced();
+    const s1 = run(s0, result(s0, reply(["heyy"])), typed("hi"), { type: "send" });
+    return run(s1, result(s1, reply(LINES, {
+      fan_state: { turn_counter: 2, bot: { asked_n: 3, rated: false } },
+      bot: { step: "opener", bucket: null, desc: null },
+    })));
+  };
+
+  it("the toggle survives New chat and rides every turn payload", () => {
+    const s = forced();
+    expect(s.botOpener).toBe(true);
+    expect(buildTurnPayload(s, "acc")?.bot_opener).toBe(true);
+    expect(run(s, start).botOpener).toBe(true);
+    expect(buildTurnPayload(run(initWelcomeTest(), start), "acc")).not.toHaveProperty("bot_opener");
+  });
+
+  it("the bot lines land as three verbatim bubbles and open the photo button (no buy button)", () => {
+    const s = botSent();
+    expect(s.messages.slice(-3)).toEqual(LINES.map((text) => ({ dir: "out", text })));
+    expect(botLine(s)).toBe("Bot opener: sent the bot lines, waiting for a pic");
+    expect(canAttach(s)).toBe(true);
+    expect(canBuy(s)).toBe(false);
+  });
+
+  it("once rated the photo button closes and the line shows the Jev bucket", () => {
+    const s1 = run(botSent(), { type: "attach", photo: PIC }, { type: "send" });
+    const s2 = run(s1, result(s1, reply(["wow\n9/10"], {
+      fan_state: { turn_counter: 3, bot: { asked_n: 3, rated: true } },
+      bot: { step: "rated", bucket: "big", desc: "a penis" },
+    })));
+    expect(botLine(s2)).toBe("Bot opener: rated his pic · Jev: big · saw: a penis");
+    expect(canAttach(s2)).toBe(false);
+  });
+
+  it.each<["blocked" | "no_keys", string]>([
+    ["blocked", "Bot opener: skipped: the persona forbids admitting AI"],
+    ["no_keys", "Bot opener: skipped: no Qwen/Jev key"],
+  ])("skip %s", (step, want) => {
+    const s0 = forced();
+    const s1 = run(s0, result(s0, reply(["heyy"])), typed("hi"), { type: "send" });
+    const s2 = run(s1, result(s1, reply(["hey u"], { bot: { step, bucket: null, desc: null } })));
+    expect(botLine(s2)).toBe(want);
+    expect(canAttach(s2)).toBe(false);
   });
 });

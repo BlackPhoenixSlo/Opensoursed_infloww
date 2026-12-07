@@ -129,7 +129,7 @@ export function useFanTabsCloseRule({ activeKey, creatorId = null, onClosed, onC
     if (!enabled) return;
     if (tabs.length === 0) {
       if (local) onClosedHere?.(null);
-      onClosed(null);
+      if (activeKey !== null && removed.includes(activeKey)) onClosed(null);
       return;
     }
     const next = tabs.find((t) => fanTabKey(t.accountId, t.fanId) === activeKey) ?? tabs[tabs.length - 1];

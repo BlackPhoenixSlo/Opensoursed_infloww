@@ -87,6 +87,33 @@ def case_looks_like_echo_table() -> None:
         assert b._looks_like_echo(part, his) is want, (part, his)
 
 
+def case_every_clause_table() -> None:
+    rows = [
+        ("omg hiii, how old are u btw?", 6, ["omg hiii", "how old are u btw?"]),
+        ("long day. wbu", 6, ["long day", "wbu"]),
+        ("hey!! u up?", 6, ["hey!!", "u up?"]),
+        ("haha 😂, what do u do for work", 6, ["haha 😂", "what do u do for work"]),
+        ("nice. 😂 so what u up to", 6, ["nice 😂", "so what u up to"]),
+        ("its $9.99. 1,000 fans lol... crazy right?", 6, ["its $9.99", "1,000 fans lol... crazy right?"]),
+        ("i live in the u.s. now, wbu?", 6, ["i live in the u.s. now", "wbu?"]),
+        ("mr. smith said hi", 6, ["mr. smith said hi"]),
+        ("lol...", 6, ["lol..."]),
+        ("check site.com/x.y. its cool!", 6, ["check site.com/x.y", "its cool!"]),
+        ("oof — long day. how old r u? where u from?", 6, ["oof", "long day", "how old r u", "where u from?"]),
+        ("hey\nhow r u.", 6, ["hey", "how r u"]),
+        ("a, b, c, d, e, f, g, h", 6, ["a", "b", "c", "d", "e", "f, g, h"]),
+        ("a, b, c", 2, ["a", "b, c"]),
+        ("ok.", 6, ["ok"]),
+        ("", 6, [""]),
+    ]
+    for text, cap, want in rows:
+        for seed in range(3):
+            got = b.split_for_bubbles(text, cap, rng=random.Random(seed), every_clause=True)
+            assert got == want, (text, cap, seed, got)
+    assert b.split_for_bubbles("a, b. c", 6, force_single=True, every_clause=True) == ["a, b, c"]
+    assert b.split_for_bubbles("a, b", 2, rng=random.Random(1)) == ["a, b"]
+
+
 def case_strip_html_and_history_text() -> None:
     from automations._inbound import MSG_CLIP
     assert b._MSG_CLIP == MSG_CLIP, (b._MSG_CLIP, MSG_CLIP)

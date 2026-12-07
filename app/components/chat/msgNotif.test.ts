@@ -25,7 +25,7 @@ describe("msgNotifReducer", () => {
     ["same creator after the toast expired shows again", [dm("a", "1", 0), dm("a", "2", TTL)], ["show", "show"]],
     ["other creators each get a toast", [dm("a", "1", 0), dm("b", "2", 1), dm("c", "3", 2)], ["show", "show", "show"]],
     ["global rate limit drops past RATE_MAX in the window",
-      [dm("a", "1", 0), dm("b", "2", 1), dm("c", "3", 2), dm("d", "4", 3)], ["show", "show", "show", "none"]],
+      [dm("a", "1", 0), dm("b", "2", 1), dm("c", "3", 2), dm("d", "4", 3)], ["show", "show", "show", "limited"]],
     ["rate window slides", [dm("a", "1", 0), dm("b", "2", 1), dm("c", "3", 2), dm("d", "4", RATE_WINDOW_MS)],
       ["show", "show", "show", "show"]],
     ["dismissed toast: next DM of that creator shows fresh",
@@ -60,12 +60,10 @@ describe("msgNotifReducer", () => {
 });
 
 describe("canPop", () => {
-  const base = { on: true, visible: true, known: true, chatOpen: false };
+  const base = { visible: true, chatOpen: false };
   it.each<[string, Partial<typeof base>, boolean]>([
     ["all clear", {}, true],
-    ["switch off", { on: false }, false],
     ["window in background", { visible: false }, false],
-    ["creator not on this login", { known: false }, false],
     ["chat already open", { chatOpen: true }, false],
   ])("%s", (_name, patch, want) => {
     expect(canPop({ ...base, ...patch })).toBe(want);

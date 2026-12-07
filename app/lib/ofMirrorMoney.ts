@@ -16,6 +16,7 @@ import { useAppliedSettings } from "@/lib/appliedSettings";
 import { openDatepicker, tabDate, type Day } from "@/lib/ofMirrorDatepicker";
 import { mirrorQuery } from "@/lib/ofMirrorDataQueries";
 import { pickerDays, startOf, statementsRange } from "@/lib/ofMirrorStatsPeriod";
+import { copyText } from "@/lib/clipboard";
 
 export type MoneyPart = "balances" | "earningStats" | "referralBalance";
 
@@ -594,12 +595,8 @@ function bindStatements(doc: Document) {
     copy.addEventListener("click", () => {
       const url = links.get(doc);
       if (!url) return note(doc, copy, "Select a model to copy its referral link");
-      const clipboard = doc.defaultView?.navigator.clipboard;
-      if (!clipboard) return note(doc, copy, "Could not copy the link", true);
-      clipboard.writeText(url).then(
-        () => note(doc, copy, "Link copied"),
-        () => note(doc, copy, "Could not copy the link", true),
-      );
+      void copyText(url, doc).then((ok) =>
+        ok ? note(doc, copy, "Link copied") : note(doc, copy, "Could not copy the link", true));
     });
   }
 }

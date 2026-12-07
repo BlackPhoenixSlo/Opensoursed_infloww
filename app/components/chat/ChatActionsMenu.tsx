@@ -10,6 +10,7 @@ import { cn } from "@/lib/utils";
 import { MP } from "@/lib/messagesPro";
 import { EXTRAS_OVERFLOW_LABEL } from "@/lib/openinflowwwwExtras";
 import { copyPlatformName } from "@/lib/platform";
+import { copyText } from "@/lib/clipboard";
 import { relay, type OFChatItem } from "@/lib/relay";
 import type { FanId } from "@/lib/fanId";
 import { ofUserFullKey, useOFUser, type OFUser } from "@/hooks/useOFUser";
@@ -139,8 +140,7 @@ export function ChatActionsMenu({
 
   async function copy(text: string, what: string) {
     try {
-      if (!navigator.clipboard?.writeText) throw new Error("no clipboard");
-      await navigator.clipboard.writeText(text);
+      if (!(await copyText(text))) throw new Error("no clipboard");
       flash(true, `${what[0].toUpperCase()}${what.slice(1)} copied`);
     } catch {
       flash(false, `Could not copy the ${what}`);

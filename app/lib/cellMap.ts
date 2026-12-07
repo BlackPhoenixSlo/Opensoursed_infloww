@@ -1,5 +1,6 @@
 "use client";
 
+import type { Query } from "@tanstack/react-query";
 import { useEffect, useMemo, useSyncExternalStore } from "react";
 
 import { cellMode } from "@/lib/cellFlag";
@@ -8,8 +9,7 @@ import type { ListCaller } from "@/hooks/chatListLoadMore";
 import { relay, RelayError, STALE_CELL_GEN_EVENT } from "@/lib/relay";
 import { relaysOf, type RelayPart } from "@/lib/relayParts";
 import {
-  CELL_DEADLINE_MS, CELL_PAINT_MS, cellsReducer, cellToken, followUps, greyAccounts, groupByCell, INITIAL_CELLS,
-  loadingAccounts,
+  CELL_DEADLINE_MS, CELL_PAINT_MS, cellsReducer, cellToken, followUps, greyAccounts, groupByCell, INITIAL_CELLS, loadingAccounts,
   type Action, type CellMap, type CellsState, type PlacedAccount,
 } from "@/lib/cellInbox";
 
@@ -23,6 +23,7 @@ let staleBypassUsed = false;
 type Source = "inbox" | "roster" | "seed";
 const initialSources: Record<Source, CellsState> = { inbox: INITIAL_CELLS, roster: INITIAL_CELLS, seed: INITIAL_CELLS };
 let sources = { ...initialSources };
+const inboxQueries = new Map<Query, CellsState>();
 
 function refreshOnStale(event: Event) {
   const reason = (event as CustomEvent).detail?.reason;
@@ -30,6 +31,8 @@ function refreshOnStale(event: Event) {
 }
 let grey: ReadonlySet<string> = new Set();
 let loading: ReadonlySet<string> = new Set();
+let sharedLoading: ReadonlySet<string> = new Set();
+let sharedGrey: ReadonlySet<string> = new Set();
 let lastDown = new Map<string, boolean>();
 let downCells: readonly DownCell[] = [];
 let mapGrey: readonly string[] = [];
@@ -66,8 +69,10 @@ export function refreshCellMap(stale = false): Promise<CellMap> {
     if (!Array.isArray(m.accounts) || !Array.isArray(m.cells)) throw new Error("Invalid Cell map");
     if (!map || cellToken(map) !== cellToken(m)) {
       sources = { ...initialSources };
+      inboxQueries.clear();
       lastDown = new Map();
       map = m;
+      armFollowUps();
     }
     mapGrey = [];
     mapFreshUntil = Date.now() + REFRESH_INTERVAL_MS;
@@ -98,12 +103,15 @@ export function forgetCellMap(): void {
   staleBypassUsed = false;
   if (typeof window !== "undefined") window.removeEventListener(STALE_CELL_GEN_EVENT, refreshOnStale);
   sources = { ...initialSources };
+  inboxQueries.clear();
   lastDown = new Map();
   for (const t of probes.values()) clearTimeout(t);
   probes.clear();
   downCells = [];
   grey = new Set();
+  sharedGrey = new Set();
   loading = new Set();
+  sharedLoading = new Set();
   streamGrey = new Set();
   mapGrey = [];
   bundleFlights.clear();
@@ -125,23 +133,33 @@ export function cellScopeToken(): string | null {
 
 export interface DownCell { cell: string; accounts: readonly PlacedAccount[] }
 
-const sameSet = (a: ReadonlySet<string>, b: ReadonlySet<string>) => a.size === b.size && [...a].every((id) => b.has(id));
+function sameAccounts(a: ReadonlySet<string>, b: ReadonlySet<string>): boolean {
+  return a.size === b.size && [...a].every((id) => b.has(id));
+}
 
 function regrey(): boolean {
-  const answered = new Set(Object.values(sources.inbox.cells).flatMap((cell) => cell.outcome === "ok" ? cell.accounts : []));
-  const fallback = (of: (s: CellsState) => ReadonlySet<string>) =>
-    [...of(sources.roster), ...of(sources.seed)].filter((id) => !answered.has(id));
+  const inbox = [sources.inbox, ...inboxQueries.values()];
+  const answered = new Set(inbox.flatMap((s) => Object.values(s.cells)).flatMap(Object.values).flatMap((cell) => cell.outcome === "ok" ? cell.accounts : []));
+  const fallback = (select: (s: CellsState) => ReadonlySet<string>) =>
+    [...select(sources.roster), ...select(sources.seed)].filter((id) => !answered.has(id));
   const down = [...lastDown].filter(([, d]) => d).map(([cell]) => cell).sort((a, b) => a.localeCompare(b))
     .map((cell) => ({ cell, accounts: (map?.accounts ?? []).filter((a) => a.cell === cell) }));
-  const g = new Set([...greyAccounts(sources.inbox), ...fallback(greyAccounts), ...streamGrey, ...mapGrey]);
-  const l = new Set([...loadingAccounts(sources.inbox), ...fallback(loadingAccounts)].filter((id) => !g.has(id)));
+  const shared = new Set([...greyAccounts(sources.inbox), ...fallback(greyAccounts), ...streamGrey, ...mapGrey]);
+  const sharedChanged = !sameAccounts(shared, sharedGrey);
+  if (sharedChanged) sharedGrey = shared;
+  const g = new Set([...shared, ...[...inboxQueries.values()].flatMap((s) => [...greyAccounts(s)])]);
   const downSame = down.length === downCells.length && down.every((d, i) => d.cell === downCells[i].cell);
   if (!downSame) downCells = down;
-  const greySame = sameSet(g, grey);
-  const loadingSame = sameSet(l, loading);
-  if (!greySame) grey = g;
-  if (!loadingSame) loading = l;
-  return !(downSame && greySame && loadingSame);
+  const sharedPending = new Set([...loadingAccounts(sources.inbox), ...fallback(loadingAccounts)].filter((id) => !shared.has(id)));
+  const pending = new Set([...sharedPending, ...[...inboxQueries.values()].flatMap((s) => [...loadingAccounts(s)])]
+    .filter((id) => !g.has(id)));
+  const sharedLoadingChanged = !sameAccounts(sharedPending, sharedLoading);
+  const loadingChanged = !sameAccounts(pending, loading);
+  const greyChanged = !sameAccounts(g, grey);
+  if (sharedLoadingChanged) sharedLoading = sharedPending;
+  if (loadingChanged) loading = pending;
+  if (greyChanged) grey = g;
+  return !downSame || sharedChanged || greyChanged || sharedLoadingChanged || loadingChanged;
 }
 
 const upListeners = new Set<() => void>();
@@ -192,43 +210,59 @@ export function retryDownCells(): void {
   for (const [cell, down] of lastDown) if (down) void probe(cell, PROBE_FIRST_MS);
 }
 
-function dispatch(a: Action, source: Source): void {
+function dispatch(a: Action, source: Source, query?: Query): void {
   if (map && a.scope !== cellToken(map)) return;
-  const prev = sources[source];
+  const prev = query ? inboxQueries.get(query) ?? INITIAL_CELLS : sources[source];
   const next = cellsReducer(prev, a);
   if (next === prev) return;
-  sources[source] = next;
+  if (query) inboxQueries.set(query, next);
+  else sources[source] = next;
   if (source === "inbox") armFollowUps();
-  if (regrey()) emit();
+  if (regrey() || query) emit();
 }
 
-const followTimers = new Map<string, { at: string; timer: ReturnType<typeof setTimeout> }>();
-const followListeners = new Set<(accounts: ReadonlySet<string>) => void>();
+export function forgetCellInbox(query: Query): void {
+  if (!inboxQueries.delete(query)) return;
+  armFollowUps();
+  regrey();
+  emit();
+}
 
-export function onFollowUp(fn: (accounts: ReadonlySet<string>) => void): () => void {
+type FollowListener = (accounts: ReadonlySet<string>, offset: number, query?: Query) => Promise<void>;
+type FollowTimer = { scope: string; timer: ReturnType<typeof setTimeout> };
+const followTimers = new Map<Query | undefined, Map<string, FollowTimer>>();
+const followListeners = new Set<FollowListener>();
+
+export function onFollowUp(fn: FollowListener): () => void {
   followListeners.add(fn);
   return () => { followListeners.delete(fn); };
 }
 
 function armFollowUps(): void {
   if (typeof window === "undefined") return;
-  const scope = sources.inbox.scope;
-  const due = new Map(followUps(sources.inbox).map((f) => [f.cell, f]));
-  for (const [cell, t] of followTimers) {
-    const f = due.get(cell);
-    if (f && t.at === `${scope}|${f.tries}`) continue;
-    clearTimeout(t.timer);
-    followTimers.delete(cell);
-  }
-  for (const [cell, f] of due) {
-    if (followTimers.has(cell)) continue;
-    const at = `${scope}|${f.tries}`;
-    followTimers.set(cell, { at, timer: setTimeout(() => {
-      if (followTimers.get(cell)?.at !== at) return;
-      const accounts = new Set(f.accounts);
-      if (!followListeners.size) dispatch({ type: "followUpFailed", scope, cell }, "inbox");
-      for (const fn of followListeners) fn(accounts);
-    }, f.delayMs) });
+  const queries = new Set<Query | undefined>([undefined, ...inboxQueries.keys(), ...followTimers.keys()]);
+  for (const query of queries) {
+    const state = query ? inboxQueries.get(query) ?? INITIAL_CELLS : sources.inbox;
+    const { scope } = state;
+    const due = new Map(followUps(state).map((f) => [JSON.stringify([f.cell, f.offset, f.tries, f.accounts]), f]));
+    const timers = followTimers.get(query) ?? new Map<string, FollowTimer>();
+    for (const [key, entry] of timers) {
+      if (entry.scope === scope && due.has(key)) continue;
+      clearTimeout(entry.timer);
+      timers.delete(key);
+    }
+    for (const [key, { cell, offset, accounts, delayMs }] of due) {
+      if (timers.has(key)) continue;
+      const entry = { scope, timer: setTimeout(async () => {
+        if (timers.get(key) !== entry) return;
+        const ids = new Set(accounts);
+        await Promise.allSettled([...followListeners].map(async (fn) => fn(ids, offset, query)));
+        if (timers.get(key) === entry) dispatch({ type: "followUpFailed", scope, cell, offset, asked: accounts }, "inbox", query);
+      }, delayMs) };
+      timers.set(key, entry);
+    }
+    if (timers.size) followTimers.set(query, timers);
+    else followTimers.delete(query);
   }
 }
 
@@ -243,6 +277,21 @@ export function useGreyAccounts(): ReadonlySet<string> {
 
 export function useLoadingAccounts(): ReadonlySet<string> {
   return useSyncExternalStore(subscribe, () => loading, () => loading);
+}
+
+export function useInboxCellStatus(query: Query | undefined): {
+  grey: ReadonlySet<string>; loading: ReadonlySet<string>; inbox?: CellsState;
+} {
+  const snapshot = () => query ? sharedGrey : grey;
+  const pendingSnapshot = () => query ? sharedLoading : loading;
+  const shared = useSyncExternalStore(subscribe, snapshot, snapshot);
+  const pending = useSyncExternalStore(subscribe, pendingSnapshot, pendingSnapshot);
+  const inbox = useSyncExternalStore(subscribe, () => query && inboxQueries.get(query), () => undefined);
+  return useMemo(() => ({
+    grey: inbox ? new Set([...shared, ...greyAccounts(inbox)]) : shared,
+    loading: inbox ? new Set([...pending, ...loadingAccounts(inbox)]) : pending,
+    inbox,
+  }), [shared, pending, inbox]);
 }
 
 export function useDownCells(): readonly DownCell[] {
@@ -281,30 +330,46 @@ export type CellResult<T> =
 
 export async function askCells<T>(
   m: CellMap, accounts: readonly string[], outer: AbortSignal | undefined,
-  run: (job: CellJob) => Promise<{ value: T; partial: string[]; refreshing?: string[]; failed?: string[] }>,
-  { source = "inbox", greyAfterMs, onLate, followUp = false, retry = false }: {
-    source?: Source; greyAfterMs?: number; onLate?: (results: CellResult<T>[]) => void; followUp?: boolean; retry?: boolean;
+  run: (job: CellJob) => Promise<{ value: T; partial: string[]; refreshing?: string[]; retryable?: string[]; failed?: string[] }>,
+  { source = "inbox", greyAfterMs, onLate, offset = 0, followUp = false, retry = false, deferAnswer, query }: {
+    source?: Source; greyAfterMs?: number; onLate?: (results: CellResult<T>[]) => void; offset?: number; followUp?: boolean; retry?: boolean; deferAnswer?: (settle: (merged: boolean) => void) => void; query?: Query;
   } = {},
 ): Promise<CellResult<T>[]> {
   const scope = cellToken(m);
   const groups = groupByCell(accounts, m);
   const settled = new Map<string, CellResult<T>>();
   const all = Promise.all(groups.map(async ([cell, ids]) => {
-    if (!followUp) dispatch({ type: "ask", scope, cell, accounts: ids, retry }, source);
+    if (!followUp) dispatch({ type: "ask", scope, cell, offset, accounts: ids, retry }, source, query);
+    const release = () => {
+      const state = query ? inboxQueries.get(query) : sources[source];
+      if (state?.cells[cell]?.[offset]?.asking === ids) {
+        dispatch({ type: "followUpFailed", scope, cell, offset, asked: ids }, source, query);
+      }
+    };
     const timer = AbortSignal.timeout(CELL_PAINT_MS);
     const signal = outer ? AbortSignal.any([outer, timer]) : timer;
     let result: CellResult<T>;
     try {
-      const { value, partial, refreshing, failed } = await run({ cell, accounts: ids, signal });
-      dispatch(followUp ? { type: "followedUp", scope, cell, asked: ids, partial, refreshing, failed }
-        : { type: "answered", scope, cell, partial, refreshing, failed }, source);
+      const { value, partial, refreshing, retryable = [], failed = partial.filter((id) => !retryable.includes(id)) } =
+        await run({ cell, accounts: ids, signal });
+      outer?.throwIfAborted();
+      const commit = () => dispatch(followUp ? { type: "followedUp", scope, cell, offset, asked: ids, failed, refreshing, retryable }
+        : { type: "answered", scope, cell, offset, asked: ids, failed, refreshing, retryable }, source, query);
+      if (deferAnswer) deferAnswer((merged) => {
+        if (merged) commit();
+        else if (!followUp) release();
+      });
+      else commit();
       noteOutcome(cell, false, scope);
-      result = { cell, accounts: ids, ok: true, value, partial };
+      result = { cell, accounts: ids, ok: true, value, partial: [...new Set([...partial, ...(refreshing ?? [])])] };
     } catch (e) {
-      if (outer?.aborted) throw e;
+      if (outer?.aborted) {
+        if (!followUp) release();
+        throw e;
+      }
       const late = timer.aborted || (e as Error)?.name === "TimeoutError";
-      dispatch(followUp ? { type: "followUpFailed", scope, cell } : { type: late ? "timedOut" : "failed", scope, cell }, source);
-      if (followUp ? !late && cellIsDown(e) : late || cellIsDown(e)) noteOutcome(cell, true, scope);
+      dispatch(followUp ? { type: "followUpFailed", scope, cell, offset, asked: ids } : { type: late ? "timedOut" : "failed", scope, cell, offset }, source, query);
+      if ((!followUp && late) || (!late && cellIsDown(e))) noteOutcome(cell, true, scope);
       result = { cell, accounts: ids, ok: false };
     }
     settled.set(cell, result);
@@ -317,7 +382,7 @@ export async function askCells<T>(
       timer = setTimeout(() => {
         for (const [cell] of groups) {
           if (settled.has(cell)) continue;
-          dispatch({ type: "late", scope, cell }, source);
+          dispatch({ type: "late", scope, cell, offset }, source, query);
         }
         void all.then(onLate, () => {});
         resolve(groups.flatMap(([cell]) => settled.get(cell) ?? []));

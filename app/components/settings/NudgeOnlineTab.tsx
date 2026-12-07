@@ -11,6 +11,7 @@ import { Field, NumInput } from "@/components/ui/fields";
 import { EditorFooter } from "@/components/ui/ifModal";
 import { EditRawJsonButton } from "@/components/settings/JsonConfigModal";
 import { MediaThumb, NudgeSlotPools } from "@/components/settings/NudgeSlotPools";
+import { copyText } from "@/lib/clipboard";
 import { type VaultMedia } from "@/lib/relay";
 import { clearDraft, readDraft, usePendingDraft } from "@/lib/pendingDraft";
 import { useActiveAccounts } from "@/hooks/useAccounts";
@@ -399,7 +400,7 @@ export default function NudgeOnlineTab({
               <div className="flex items-center gap-4">
                 <IfButton onClick={() => dispatch({ type: "applyJson" })}>Apply JSON</IfButton>
                 <IfButton variant="link"
-                  onClick={() => navigator.clipboard?.writeText(jsonDraft)}>Copy</IfButton>
+                  onClick={() => void copyText(jsonDraft)}>Copy</IfButton>
                 {jsonErr && <span className="text-err">{jsonErr}</span>}
               </div>
               <IfHelp>

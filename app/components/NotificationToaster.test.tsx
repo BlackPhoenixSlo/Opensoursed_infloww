@@ -18,6 +18,7 @@ let mockSession: { user: object | null; chatter: object | null };
 let mockRelayGet: ReturnType<typeof vi.fn>;
 let mockRelayPost: ReturnType<typeof vi.fn> = vi.fn();
 let mockPushLive = false;
+let mockGroup: number | null = null;
 let mockPicked: (accountId: string, fanId: string | number) => boolean = () => true;
 let pushNotice: ((raw: unknown) => boolean) | null = null;
 const mockPlayAlertOnce = vi.fn();
@@ -57,7 +58,11 @@ async function loadComponent(
   }));
 
   vi.doMock("@/hooks/useInboxPickGate", () => ({
-    useInboxPickGate: () => (aid: string, fanId: string | number) => mockPicked(aid, fanId),
+    allowsDisplayedInbox: (aid: string, fanId: string | number) => mockPicked(aid, fanId),
+    useInboxNotificationPick: () => ({
+      allows: (aid: string, fanId: string | number) => mockPicked(aid, fanId),
+      scopeKey: "100", group: mockGroup,
+    }),
   }));
 
   vi.doMock("@/hooks/useDeferredMount", () => ({
@@ -146,6 +151,7 @@ beforeEach(() => {
   mockActive = [];
   mockSession = { user: null, chatter: null };
   mockPushLive = false;
+  mockPicked = () => true;
   pushNotice = null;
   mockRelayGet = vi.fn(async (path: string) => {
     throw new Error(`unmocked GET ${path}`);
@@ -256,6 +262,18 @@ describe("NotificationToaster — inbound api2_chat_message bubble", () => {
     } finally {
       mockPicked = () => true;
     }
+  });
+
+  it("resolves username-only tips before pinging a picked group", async () => {
+    mockAccountId = "104";
+    mockSettings = { ...DEFAULT_NOTIF_SETTINGS, enabled: true, toast: { ...DEFAULT_NOTIF_SETTINGS.toast, tip: true } };
+    mockPicked = (_aid, fanId) => String(fanId) !== "781";
+    const { container } = renderToaster(await loadComponent());
+    mockRelayGet.mockResolvedValue({ id: 781, username: "outgroup" });
+    fire("toasts", { __account_id: "104", toasts: [{ id: 1007, type: "tip", text: "off-group tip", user: { username: "outgroup" } }] });
+    await waitFor(() => expect(readNotifHistory()["104"]?.find((row) => row.id === "1007")?.user.id).toBe(781));
+    expect(findToastByText(container, "off-group tip")).toBeNull();
+    mockPicked = () => true;
   });
 
   it("chat_responded marks that fan's message history as answered, by whom", async () => {
@@ -1003,9 +1021,10 @@ describe("Msg notif on Messages Pro / Focus", () => {
   async function loadScreen(): Promise<() => ReactElement> {
     const Toaster = await loadComponent();
     const { useMsgNotif } = await import("@/hooks/useMsgNotif");
+    const { useInboxNotificationPick } = await import("@/hooks/useInboxPickGate");
     const { useQuery } = await import("@tanstack/react-query");
     function Screen({ openFan }: { openFan?: number }) {
-      useMsgNotif();
+      useMsgNotif(useInboxNotificationPick());
       useQuery({ queryKey: ["messages", "100", openFan ?? 0], queryFn: () => new Promise<never>(() => {}), enabled: openFan != null });
       return null;
     }
@@ -1022,6 +1041,7 @@ describe("Msg notif on Messages Pro / Focus", () => {
 
   beforeEach(() => {
     openChat = undefined;
+    mockGroup = null;
     mockActive = [{ id: "100", has_session: true }];
     mockSettings = settingsWith({ toastMessage: false, bubbleMessage: false });
     vi.spyOn(document, "visibilityState", "get").mockReturnValue("visible");
@@ -1047,6 +1067,69 @@ describe("Msg notif on Messages Pro / Focus", () => {
     msg(5002, "only once");
     expect(container.querySelectorAll("div.bg-panel")).toHaveLength(1);
     expect(cards(container)).toHaveLength(1);
+  });
+
+  it("preserves the OS ping when Msg notif owns an unfocused window", async () => {
+    mockSettings = { ...settingsWith({ toastMessage: true, bubbleMessage: false }), osPing: true };
+    vi.spyOn(document, "hasFocus").mockReturnValue(false);
+    const { container } = renderToaster(await loadScreen());
+    msg(5012, "background message");
+    expect(cards(container)).toHaveLength(1);
+    expect(mockOsNotify).toHaveBeenCalledTimes(1);
+  });
+
+  it("upgrades a push-first message to the red toast", async () => {
+    mockSettings = settingsWith({ toastMessage: true, bubbleMessage: true });
+    const { container } = renderToaster(await loadScreen());
+    act(() => pushNotice?.({ tag: "100:m5013", account_id: "100", type: "message", body: "push first" }));
+    expect(findToastByText(container, "push first")).not.toBeNull();
+    msg(5013, "full message");
+    expect(container.querySelectorAll("div.bg-panel")).toHaveLength(1);
+    expect(cards(container)[0]?.textContent).toContain("full message");
+  });
+
+  it.each([true, false])("applies the Msg notif rate cap with Push first: %s", async (pushFirst) => {
+    mockSettings = settingsWith({ toastMessage: true, bubbleMessage: true });
+    const { container } = renderToaster(await loadScreen());
+    const { dismissToast } = await import("./toastStore");
+    for (const id of [5020, 5021, 5022]) {
+      bump(String(id));
+      expect(cards(container)).toHaveLength(1);
+      act(() => dismissToast("100", `m${id}`));
+    }
+    const push = () => act(() => pushNotice?.({
+      tag: "100:m5023", account_id: "100", type: "message", body: "capped message",
+    }));
+    if (pushFirst) push();
+    msg(5023, "capped message");
+    if (!pushFirst) push();
+    expect(findToastByText(container, "capped message")).toBeNull();
+  });
+
+  it("keeps a red toast when the same group gets a new gate", async () => {
+    const Comp = await loadScreen();
+    const { container, rerender, qc } = renderToaster(Comp);
+    bump("5016");
+    expect(cards(container)).toHaveLength(1);
+    rerender(<QueryClientProvider client={qc}><Comp /></QueryClientProvider>);
+    expect(cards(container)).toHaveLength(1);
+    bump("5017", "778");
+    expect(cards(container)[0].textContent).toContain("+1 more");
+  });
+
+  it("clears the old red toast when the effective group changes", async () => {
+    const Comp = await loadScreen();
+    const { container, rerender, qc } = renderToaster(Comp);
+    bump("5014", "777");
+    expect(cards(container)).toHaveLength(1);
+    mockGroup = 1;
+    mockPicked = (_aid, fanId) => String(fanId) === "778";
+    rerender(<QueryClientProvider client={qc}><Comp /></QueryClientProvider>);
+    bump("5015", "778");
+    expect(cards(container)).toHaveLength(1);
+    expect(cards(container)[0].textContent).not.toContain("+1 more");
+    expect(cards(container)[0].closest("a")?.getAttribute("href")).toContain("778");
+    mockPicked = () => true;
   });
 
   it("busy creator collapses into +N more", async () => {

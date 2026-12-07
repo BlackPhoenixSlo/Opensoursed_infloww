@@ -17,6 +17,7 @@ import { bundleOptions, current, NO_BUNDLES_LEFT, shareStatsDialog, trialsRoute,
 import { toast } from "@/lib/ofMirrorPost";
 import { message, note, NOT_YET, ofConfirm, ofErrorMessage, SELECT_MODEL, type Ask } from "@/lib/ofMirrorWrites";
 import { SUB_ROUTES, type SubPart } from "@/lib/ofSubRoutes";
+import { copyTextOrThrow } from "@/lib/clipboard";
 
 export interface SubPromotion extends Promotion {
   createdAt?: string | null;
@@ -733,7 +734,7 @@ export function useOfSubscription(frameRef: RefObject<HTMLIFrameElement | null>,
         relay.delete(path, { accountId }).then(() =>
           Promise.all([qc.invalidateQueries({ queryKey: ["of-settings", "subscription"] }), qc.invalidateQueries({ queryKey: ["of-me", accountId] })]),
         ),
-      copy: (t) => frame.contentWindow?.navigator.clipboard?.writeText(t) ?? Promise.reject(new Error("no clipboard")),
+      copy: (t) => copyTextOrThrow(t, frame.contentDocument),
       confirm: (ask) => (frame.contentDocument ? ofConfirm(frame.contentDocument, ask) : Promise.resolve(false)),
       retry: () => void qc.invalidateQueries({ queryKey: ["of-settings", "subscription"] }),
     };

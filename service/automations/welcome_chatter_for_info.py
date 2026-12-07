@@ -71,6 +71,7 @@ from .fan_state import fan_state, put_fan_state
 from .wcfi_settings import DEFAULTS, Settings
 from . import wcfi_settings
 from . import wcfi_rate
+from . import wcfi_bot
 from . import _reply_shape
 from . import _welcome_pace
 from ._wordfilter import (
@@ -404,6 +405,7 @@ def _build_messages(persona: str, f: Fan, c: _Candidate,
                     settings: Settings = DEFAULTS,
                     rng: Any = None,
                     pick: str | None = None,
+                    bot_joke: bool = False,
                     ) -> tuple[list[dict], list[str]]:
     rng = rng or random
     questions = _questions_still_needed(f, asked, settings)
@@ -530,6 +532,7 @@ def _build_messages(persona: str, f: Fan, c: _Candidate,
         "quick follow-up). no paragraphs.\n"
         f"{NO_NARRATION_RULE}"
         f"{nudes_rule}"
+        f"{wcfi_bot.JOKE_LINE if bot_joke else ''}"
         f"{_good_examples(f, asked, have_durable_name, settings)}\n"
         f"{guardrail}\n\n"
         f"{v.live_proof}\n\n"
@@ -1238,6 +1241,9 @@ class _RunConfig(_PayloadKnobs):
     settings: Settings
     rate_on: bool
     rule_id: int | None
+    rate_keys: bool = False
+    bot_on: bool = False
+    bot_blocked: bool = False
 
 
 async def _load_run_config(account_id: str, payload: dict, knobs: _PayloadKnobs, *,
@@ -1257,7 +1263,7 @@ async def _load_run_config(account_id: str, payload: dict, knobs: _PayloadKnobs,
     account_lang = await _language.load_account_language(account_id)
     voice_blocks = await load_voice_blocks(account_id)
     strip_emoji_on = await load_strip_emojis(account_id)
-    max_bubbles = STYLE_MAX_BUBBLES if style_on else 2
+    max_bubbles = STYLE_MAX_BUBBLES
     persona = await _load_persona(account_id)
     clock_tz = await load_clock_tz(account_id)
     day = _daylog.NO_DAY
@@ -1274,7 +1280,9 @@ async def _load_run_config(account_id: str, payload: dict, knobs: _PayloadKnobs,
     mid_funnel_fans = await _load_mid_funnel_fans(account_id)
     promo_spam = await load_promo_spam_ids(account_id)
     closing_on = closing is not None or bool(wcfi_offers.offers_of(rule_settings.get("closing_offers")))
-    rate_on = settings.rate_pic and closing_on and await wcfi_rate.keys_ready(account_id)
+    want_keys = (settings.rate_pic and closing_on) or settings.bot_opener_pct > 0
+    rate_keys = want_keys and await wcfi_rate.keys_ready(account_id)
+    guardrail = account_guardrail(account_id)
     return _RunConfig(
         **vars(knobs), account_id=account_id, model=model, llm_capped=llm_capped,
         typing_wpm=typing_wpm, typing_indicator=typing_indicator, style_on=style_on,
@@ -1289,8 +1297,10 @@ async def _load_run_config(account_id: str, payload: dict, knobs: _PayloadKnobs,
         closing_prices=wcfi_offers.prices_of(rule_settings.get("closing_prices", wcfi_offers.DEFAULT_PRICES)),
         bundle_counts=wcfi_bundle.counts_of(rule_settings),
         mid_funnel_fans=mid_funnel_fans, promo_spam=promo_spam,
-        guardrail=account_guardrail(account_id), of_word_list=platforms.of_word_list(account_id),
-        settings=settings, rate_on=rate_on, rule_id=rule_id)
+        guardrail=guardrail, of_word_list=platforms.of_word_list(account_id),
+        settings=settings, rate_on=settings.rate_pic and closing_on and rate_keys, rule_id=rule_id,
+        rate_keys=rate_keys, bot_on=rate_keys and settings.bot_opener_pct > 0,
+        bot_blocked=wcfi_bot.forbids_ai(persona, guardrail))
 
 
 _TurnLoss = Literal["double_text", "operator_replied", "rule_disabled"]
@@ -1299,7 +1309,7 @@ _TurnLoss = Literal["double_text", "operator_replied", "rule_disabled"]
 TurnKind = Literal["sent", "dry_run", "cooldown", "locked", "closing_cut", "closing_preview",
                    "graduated", "generate_failed", "empty", "echo", "banned", "send_failed",
                    "no_id", "sticker_failed", "no_anchor", "refused", "rate_wait", "rate_asked", "rated",
-                   "rate_flagged", _TurnLoss]
+                   "rate_flagged", "bot_opener", _TurnLoss]
 
 
 @dataclass
@@ -1357,6 +1367,7 @@ class _Turn:
     extract_ran: bool = False
     sent_ids: set[int | str] = field(default_factory=set)
     close_outcome: str | None = None
+    arm: str | None = None
 
 
 def _gather_lane(t: _Turn, asked: set[str]) -> tuple[bool, _openers.Opener | None]:
@@ -1648,7 +1659,7 @@ async def _turn_generate(t: _Turn, asked: set, opener, fan_lang: str,
             sticker_mode=mode,
             day=cfg.day,
             opener=opener, v=cfg.voice_blocks, guardrail=cfg.guardrail, address=cfg.fan_address,
-            settings=cfg.settings, rng=random.Random(same_ask_seed), pick=pick)
+            settings=cfg.settings, rng=random.Random(same_ask_seed), pick=pick, bot_joke=wcfi_bot.joked(t.f))
 
     async def write(msgs) -> str:
         res = await freed_chat(
@@ -1722,7 +1733,7 @@ def _shape_ctx(t: _Turn, fan_lang: str, sticker_tag, *, force_single: bool = Fal
         banned_words=cfg.banned_words, banned_mode=cfg.banned_mode,
         nonnative_on=cfg.nonnative_on, spacing_on=cfg.spacing_on,
         name_protect=[n for n in (f.real_name, f.generated_nickname, f.of_display_name) if n],
-        force_single=force_single)
+        every_clause=True, force_single=force_single)
 
 
 async def _turn_shape(t: _Turn, raw: str, fan_lang: str, sticker_tag,
@@ -1957,6 +1968,8 @@ async def _turn_bookkeep(t: _Turn, landed: list[int], presented, asked: set,
     if opener is not None and landed:
         await _openers.record_used(account_id, fan_id, t.f,
                                    t.profile, opener.slot)
+    if landed and wcfi_bot.state_of(t.f).get("arm") == wcfi_bot.NORMAL and wcfi_bot.pending(t.f):
+        await wcfi_bot.delivered(t)
     await _maybe_refresh_profile(account_id, fan_id, t.c.fan_msg_n, t.now)
     t.out.replies_sent += 1
 
@@ -1991,6 +2004,20 @@ async def _turn_release(t: _Turn) -> datetime | None:
     return expiry
 
 
+# Owner's exact words: verbatim bubbles, no rewrite / consistency / typo / emoji strip; still paced + op-keyed.
+async def _turn_bot_opener(t: _Turn, parts: list[str], landed: list[int], asked: set, anchor: str) -> TurnOutcome:
+    if t.cfg.dry_run:
+        t.out.kind, t.out.replies_sent = "dry_run", 1
+        return t.out
+    failed = await _turn_send_bubbles(t, parts, landed, anchor=anchor)
+    if landed:
+        await _turn_bookkeep(t, landed, [], asked, None, planned=parts)
+    if not failed and len(landed) == len(parts):
+        await wcfi_bot.delivered(t)
+        t.out.kind = "bot_opener"
+    return t.out
+
+
 async def _turn(cfg: _RunConfig, c: _Candidate, fan_row: Fan | None,
                 profile: FanProfile | None, client, now: datetime, held: set[str]) -> TurnOutcome:
     account_id, fan_id = cfg.account_id, c.fan_id
@@ -2011,6 +2038,7 @@ async def _turn(cfg: _RunConfig, c: _Candidate, fan_row: Fan | None,
         t.out.kind, t.out.skipped_locked = "locked", 1
         return t.out
     landed: list[int] = []
+    presented: list[str] = []
     requeue = False
     try:
         if c.closing_cut:
@@ -2032,6 +2060,8 @@ async def _turn(cfg: _RunConfig, c: _Candidate, fan_row: Fan | None,
         t.t0 = time.monotonic()
         if c.rate is not None and await wcfi_rate.step(t, c.rate):
             return t.out
+        if await wcfi_bot.rate_step(t):
+            return t.out
         if reason := await _turn_fill_facts(t):
             t.out.kind, t.out.refused = "refused", reason
             return t.out
@@ -2052,6 +2082,12 @@ async def _turn(cfg: _RunConfig, c: _Candidate, fan_row: Fan | None,
         if not cfg.dry_run:
             await _turn_mark_read(t)
         await _turn_push_nickname(t)
+        t.arm = await wcfi_bot.arm_of(t)
+        if t.arm is not None:
+            bot_anchor = await wcfi_bot.assign(t, f"wcfi_bot:{fan_id}:{c.last_in_id}")
+        if t.arm == wcfi_bot.BOT:
+            opener, parts = None, list(cfg.settings.bot_opener_lines)
+            return await _turn_bot_opener(t, parts, landed, asked, bot_anchor)
         fan_lang = _language.resolve_language(cfg.account_lang, getattr(t.f, "language", None))
         sticker_mode, _ = _turn_gif_mode(t, opener)
         gen = await _turn_generate(t, asked, opener, fan_lang, sticker_mode)

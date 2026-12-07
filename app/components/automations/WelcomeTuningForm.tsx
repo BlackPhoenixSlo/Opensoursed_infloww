@@ -113,18 +113,21 @@ export function QuestionsBlock(p: Props) {
   );
 }
 
-function LinesBlock({ list, title, hint, ...p }: Props & { list: ListKey; title: string; hint: string }) {
+function LinesBlock({ list, title, hint, item = title, children, ...p }: Props & {
+  list: ListKey; title: string; hint: ReactNode; item?: string; children?: ReactNode;
+}) {
   const xs = p.d[list];
   const { variants_max: max, text_max: textMax } = p.meta.limits;
   return (
     <FormBlock title={title}>
+      {children}
       <div id={knobFieldId(list)} className="space-y-2">
         <p className={HINT}>{hint}</p>
         {xs.map((s, i) => (
           <div key={i} className="flex items-start gap-2">
-            <IfTextArea rows={2} aria-label={`${title} ${i + 1}`} value={s} maxLength={textMax}
+            <IfTextArea rows={2} aria-label={`${item} ${i + 1}`} value={s} maxLength={textMax}
               onChange={(e) => p.edit({ type: "line", list, i, v: e.target.value })} />
-            <IfButton aria-label={`Remove ${title} ${i + 1}`} disabled={xs.length <= 1}
+            <IfButton aria-label={`Remove ${item} ${i + 1}`} disabled={xs.length <= 1}
               onClick={() => p.edit({ type: "line_remove", list, i })}>✕</IfButton>
           </div>
         ))}
@@ -271,5 +274,19 @@ export function RatePicBlock(p: Props) {
       <TextField {...p} k="rate_ask_line" label="Ask line" hint="sent as written" />
       <TextField {...p} k="rate_discount_caption" label="Discount caption" hint="{pct} becomes the real % off" />
     </FormBlock>
+  );
+}
+
+export function BotOpenerBlock(p: Props) {
+  return (
+    <LinesBlock {...p} list="bot_opener_lines" title="Bot opener" item="Bot opener line"
+      hint="Sent as written, one bubble each, no rewrite, typos or emoji changes. A photo he sends after them is rated like in Rate his pic (no discount PPV); then the normal chat goes on.">
+      <NumField {...p} k="bot_opener_pct" label="Bot opener %"
+        hint="share of new fans whose first reply is these lines; the rest get the normal reply; 0 = off" />
+      <p className={HINT}>
+        Off for everyone when the persona says never to admit being AI, or without the creator&apos;s Qwen and Jev
+        keys. The results card compares the two openers.
+      </p>
+    </LinesBlock>
   );
 }

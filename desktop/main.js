@@ -320,7 +320,7 @@ function hardenContents(contents) {
 
 function lockDownSession() {
   const ses = session.fromPartition(PARTITION);
-  const allow = new Set(["notifications"]);
+  const allow = new Set(["notifications", "clipboard-sanitized-write"]);
 
   ses.setPermissionRequestHandler((wc, permission, cb) => {
     if (!allow.has(permission)) return cb(false);

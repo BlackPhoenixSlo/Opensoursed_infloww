@@ -43,23 +43,26 @@ REPLY_MAX_CHARS = 600
 HISTORY_TAIL = 20
 RATE_ASK_LINE = "send me a pic of ur dick and ill rate it 😏"
 RATE_DISCOUNT_CAPTION = "ok u get {pct}% off cause i like ur dick 😈"
+BOT_OPENER_LINES = ("hahahah im a bot", "send me a dic pic and im gonna rate it", "bet bots cant do that lololo")
+BOT_OPENER_PCT = 50
 
 LIMITS: dict[str, tuple[float, float]] = {
     "max_turns": (1, 60), "reply_temperature": (0.0, 1.5), "reply_max_chars": (100, 1000),
     "history_tail": (1, 40), "read_wpm": (60, 1000),
-    "rate_after_exchanges": (1, 10), "rate_discount_pct": (10, 90),
+    "rate_after_exchanges": (1, 10), "rate_discount_pct": (10, 90), "bot_opener_pct": (0, 100),
 }
 VARIANTS_MAX = 8
 TEXT_MAX = 300
 THINK_MAX_S = 60.0
 _INTS = ("max_turns", "reply_max_chars", "history_tail", "read_wpm", "rate_after_exchanges",
-         "rate_discount_pct")
-_LISTS = ("style_variants", "breather_variants")
+         "rate_discount_pct", "bot_opener_pct")
+_LISTS = ("style_variants", "breather_variants", "bot_opener_lines")
 _LINES = ("rate_ask_line", "rate_discount_caption")
 _SWITCHES = ("pace_on", "gifs_on", "emojis_on", "rate_pic")
 _PCTS = ("gif_pct", "emoji_pct")
 KEYS = ("max_turns", "questions", *_LISTS, "reply_temperature", "reply_max_chars", "history_tail",
-        "read_wpm", "think_s", *_SWITCHES, *_PCTS, "rate_after_exchanges", "rate_discount_pct", *_LINES)
+        "read_wpm", "think_s", *_SWITCHES, *_PCTS, "rate_after_exchanges", "rate_discount_pct", *_LINES,
+        "bot_opener_pct")
 DEFAULT_THINK = tuple(wp.THINK_S[k] for k in wp.KINDS)
 
 
@@ -94,6 +97,8 @@ class Settings:
     rate_discount_pct: int = 60
     rate_ask_line: str = RATE_ASK_LINE
     rate_discount_caption: str = RATE_DISCOUNT_CAPTION
+    bot_opener_pct: int = BOT_OPENER_PCT
+    bot_opener_lines: tuple[str, ...] = BOT_OPENER_LINES
     ask_order: tuple[str, ...] = field(init=False, repr=False, compare=False)
     _lines: dict[str, str] = field(init=False, repr=False, compare=False)
 
@@ -161,7 +166,8 @@ class Settings:
                 "gifs_on": self.gifs_on, "gif_pct": self.gif_pct,
                 "emojis_on": self.emojis_on, "emoji_pct": self.emoji_pct, "rate_pic": self.rate_pic,
                 "rate_after_exchanges": self.rate_after_exchanges, "rate_discount_pct": self.rate_discount_pct,
-                "rate_ask_line": self.rate_ask_line, "rate_discount_caption": self.rate_discount_caption}
+                "rate_ask_line": self.rate_ask_line, "rate_discount_caption": self.rate_discount_caption,
+                "bot_opener_pct": self.bot_opener_pct, "bot_opener_lines": list(self.bot_opener_lines)}
 
 
 def canonical_steps(steps: dict) -> dict:

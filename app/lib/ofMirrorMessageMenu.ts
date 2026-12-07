@@ -19,6 +19,7 @@ import { fanIdFromParam } from "@/lib/fanId";
 import { useUnsendMessage } from "@/hooks/useUnsendMessage";
 import { useOfmNewWrites } from "@/lib/ofMirrorNewWrites";
 import { useChatPinned } from "@/hooks/useChatPinned";
+import { copyTextOrThrow } from "@/lib/clipboard";
 
 export type MessageAction = "copy" | "like" | "reply" | "bookmark" | "collection" | "pin" | "hide" | "report" | "forward" | "tag" | "unsend";
 export interface MessageItem {
@@ -431,7 +432,7 @@ export function useOfMessageMenu(frameRef: RefObject<HTMLIFrameElement | null>, 
         writes,
         storage: window.sessionStorage,
         accountId,
-        copy: (text) => frame.contentWindow?.navigator.clipboard?.writeText(text) ?? Promise.reject(new Error("no clipboard")),
+        copy: (text) => copyTextOrThrow(text, frame.contentDocument),
         newWrites,
       });
     };

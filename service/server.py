@@ -2763,6 +2763,8 @@ app.include_router(storyboard.stats_router)
 
 _LIST_CHATS_TTL = 600.0
 _LIST_CHATS_SWR = 600.0
+_HELD_WINDOW_MAX_AGE_S = 6 * 3600.0
+relay_cache.hold_for("list_chats", WINDOW_KEY, _HELD_WINDOW_MAX_AGE_S - _LIST_CHATS_TTL)
 
 # Stamped by both fetch sites; past _ROSTER_WINDOW_MAX_AGE_S the badge fold re-reads live, else counts from a near-expiry window could serve ~900s-old state on a WS-dead account.
 _ROSTER_WINDOW_MAX_AGE_S = 300.0
@@ -2896,7 +2898,7 @@ async def _chat_rows_out(aid: str, resp: dict[str, Any]) -> dict[str, Any]:
 
 async def held_chats(limit: int, offset: int, order: str) -> dict[str, Any] | None:
     aid = _current_aid()
-    key = WINDOW_KEY if (limit, offset, order) == (WINDOW, 0, "recent") else (limit, offset, order, None, None, None)
+    key = (limit, offset, order, None, None, None)
     held = relay_cache.peek_held("list_chats", aid, key)
     return await _chat_rows_out(aid, held) if isinstance(held, dict) else None
 
@@ -4677,7 +4679,6 @@ def of_unpin_message(message_id: int, user_id: int):
 
 def _bust_chat_list_and_badges(aid: str, chat_id: int | None = None) -> None:
     read_flip.bust_chat_list_and_badges(aid, chat_id)
-    relay_cache.invalidate("list_chats", aid)
 
 
 def _read_not_landed(result: Any) -> HTTPException:

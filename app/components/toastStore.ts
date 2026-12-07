@@ -89,7 +89,7 @@ export function hasToast(accountId: string, id: string): boolean {
   return currentToasts.some((x) => x.accountId === accountId && x.id === id);
 }
 
-export function patchToast(accountId: string, id: string, patch: Partial<Pick<Toast, "text" | "user" | "msgNotif">>): void {
+export function patchToast(accountId: string, id: string, patch: Partial<Omit<Toast, "accountId" | "id" | "expiresAt">>): void {
   const idx = currentToasts.findIndex((x) => x.accountId === accountId && x.id === id);
   if (idx < 0) return;
   currentToasts = currentToasts.map((t, i) => (i === idx ? { ...t, ...patch } : t));
@@ -220,7 +220,10 @@ export function pingNotification(settings: NotifSettings, n: Arrival): void {
 
   dispatchNotifArrived(n.typeKey);
   pushToast(toast);
+  pingOsNotification(settings, n);
+}
 
+export function pingOsNotification(settings: NotifSettings, n: Arrival): void {
   // OS ping only while unfocused; with a live Web Push subscription the relay/service worker pings, so the page never does.
   const focused = typeof document !== "undefined" ? document.hasFocus() : true;
   if (settings.osPing && !focused && !isPushLive()) void osNotify(noticeOf(n));
@@ -408,10 +411,11 @@ export function pushArrival(raw: unknown, now = Date.now()): Arrival | null {
 
 export function deliverPushNotice(
   raw: unknown, settingsFor: (aid: string) => NotifSettings | null,
+  allows: (arrival: Arrival) => boolean = () => true,
 ): boolean {
   const a = pushArrival(raw);
   const settings = a && settingsFor(a.accountId);
   if (!a || !settings) return false;
-  if (claimUnseen(a.accountId, a.id)) pingNotification(settings, a);
+  if (allows(a) && claimUnseen(a.accountId, a.id)) pingNotification(settings, a);
   return true;
 }

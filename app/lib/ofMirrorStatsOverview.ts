@@ -15,6 +15,7 @@ import { avatarOf, type Fan } from "@/lib/ofMirrorAvatar";
 import { usd } from "@/lib/ofMirrorMoney";
 import { toast } from "@/lib/ofMirrorPost";
 import { fullStat, openPostStats } from "@/lib/ofMirrorStatsPostStat";
+import { copyText } from "@/lib/clipboard";
 
 
 export interface OverviewCtx {
@@ -86,10 +87,7 @@ const COMPOSE: MoreItem[] = ["Add to a new post", "Send to post in a new tab", "
 const DETAILED: MoreItem[] = [{ label: "View detailed statistics" }];
 
 function copy(doc: Document, text: string, done: string) {
-  const clipboard = doc.defaultView?.navigator.clipboard;
-  const failed = () => toast(doc, "Failed to copy to clipboard");
-  if (!clipboard) return failed();
-  clipboard.writeText(text).then(() => toast(doc, done), failed);
+  void copyText(text, doc).then((ok) => toast(doc, ok ? done : "Failed to copy to clipboard"));
 }
 
 export function postMenu(doc: Document, post: Record<string, unknown>, x: Pick<OverviewCtx, "v3" | "username" | "sub">, tz: string | null): MoreItem[][] {

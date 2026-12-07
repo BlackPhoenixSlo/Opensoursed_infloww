@@ -36,6 +36,7 @@ from .rhythm import INLINE_MAX_S
 log = logging.getLogger("of-relay.automation.welcome_chatter_for_info.rate")
 
 STATE_KEY = "_welcome_rate"
+OPENER_KEY = "_welcome_opener"
 TTL = timedelta(hours=48)
 FLAG_PAUSE = timedelta(days=30)
 FLAG_TAG = "check pic"
@@ -97,6 +98,10 @@ RATE_USER = ("WHAT YOU SEE (from his photo): {desc}\n"
 
 def state_of(f) -> dict:
     return fan_state(f, STATE_KEY)
+
+
+def opener_rated(f) -> bool:
+    return bool(fan_state(f, OPENER_KEY).get("rated_at"))
 
 
 def active(st: dict) -> bool:
@@ -258,26 +263,27 @@ def snap_of(f: Fan | None, read: Read | None, *, now: datetime, content_payer: b
     moved = max(x for x in (_anchor_at(st), read.last_in_at) if x is not None)
     return wcfi_decide.RateSnap(
         bought=read.paid or content_payer, expired=not on or now - moved > TTL,
-        rated=bool(st.get("rated_at")), asked=bool(st.get("rate_asked_at")), pic=read.pic_id is not None,
+        rated=bool(st.get("rated_at")), asked=bool(st.get("rate_asked_at") or opener_rated(f)),
+        pic=read.pic_id is not None and not opener_rated(f),
         turns=read.turns, after=after)
 
 
-async def _merge(account_id: str, fan_id: int, patch: dict) -> dict:
+async def _merge(account_id: str, fan_id: int, patch: dict, key: str = STATE_KEY) -> dict:
     async with get_session() as s:
         fan = (await s.execute(select(Fan).where(
             Fan.account_id == str(account_id), Fan.fan_id == int(fan_id)))).scalar_one_or_none()
         if fan is None:
             return {}
-        st = {**fan_state(fan, STATE_KEY), **patch}
-        put_fan_state(fan, STATE_KEY, st)
+        st = {**fan_state(fan, key), **patch}
+        put_fan_state(fan, key, st)
         await s.commit()
     return st
 
 
-async def _save(t, patch: dict) -> dict:
-    st = await _merge(t.cfg.account_id, t.c.fan_id, patch)
-    put_fan_state(t.f, STATE_KEY, st or {**state_of(t.f), **patch})
-    return state_of(t.f)
+async def save(t, patch: dict, key: str = STATE_KEY) -> dict:
+    st = await _merge(t.cfg.account_id, t.c.fan_id, patch, key)
+    put_fan_state(t.f, key, st or {**fan_state(t.f, key), **patch})
+    return fan_state(t.f, key)
 
 
 def close_state(cfg, reason: str) -> dict | None:
@@ -370,7 +376,7 @@ async def step(t, action: str) -> bool:
 async def _end(t, kind: str) -> None:
     st = state_of(t.f)
     await wc._skip_and_collect(t.cfg.account_id, t.c.fan_id, st.get("close_reason") or "info")
-    await _save(t, {"done_at": _now_iso(), "done_reason": kind})
+    await save(t, {"done_at": _now_iso(), "done_reason": kind})
     t.out.kind = kind
     t.out.newly_skiplisted += 1
 
@@ -385,7 +391,7 @@ async def _ask(t) -> bool:
                                     anchor=f"wcfi_rate_ask:{t.c.fan_id}:{state_of(t.f).get('close_at')}")
     finally:
         if t.sent_ok:
-            await _save(t, {"rate_asked_at": _now_iso()})
+            await save(t, {"rate_asked_at": _now_iso()})
             await wc._mark_reply_sent(t.cfg.account_id, t.c.fan_id, t.now)
             t.out.replies_sent += 1
     if t.sent_ok:
@@ -393,14 +399,14 @@ async def _ask(t) -> bool:
     return True
 
 
-async def _seen(t, pic_id: int, why: str) -> None:
-    st = state_of(t.f)
-    await _save(t, {"seen": [*(st.get("seen") or []), str(pic_id)][-20:]})
+async def _seen(t, pic_id: int, why: str, key: str) -> None:
+    st = fan_state(t.f, key)
+    await save(t, {"seen": [*(st.get("seen") or []), str(pic_id)][-20:]}, key)
     log.info("welcome rate pic not rated (%s) account=%s fan=%s msg=%s", why, t.cfg.account_id,
              t.c.fan_id, pic_id)
 
 
-async def _flag(t) -> None:
+async def _flag(t, key: str) -> None:
     aid, fid = t.cfg.account_id, t.c.fan_id
     await wc._pause_fan(aid, fid, t.now + FLAG_PAUSE)
     async with get_session() as s:
@@ -410,8 +416,8 @@ async def _flag(t) -> None:
             if FLAG_TAG not in tags:
                 fan.tags = json.dumps([*tags, FLAG_TAG])
             await s.commit()
-    await wc._add_to_skip_list(aid, fid, state_of(t.f).get("close_reason") or "info")
-    await _save(t, {"done_at": _now_iso(), "done_reason": "flagged"})
+    await wc._add_to_skip_list(aid, fid, fan_state(t.f, key).get("close_reason") or "info")
+    await save(t, {"done_at": _now_iso(), "done_reason": "flagged"}, key)
     log.warning("welcome rate pic flagged for a human (paused, nothing stored) account=%s fan=%s", aid, fid)
     t.out.kind = "rate_flagged"
     t.out.newly_skiplisted += 1
@@ -442,45 +448,48 @@ async def judge(account_id: str, image: str, *, fan_id: int | None, words: str, 
 
 
 async def _rate(t) -> bool:
-    aid, fid = t.cfg.account_id, t.c.fan_id
     read = t.c.rate_read or Read()
     if read.pic_id is None:
         return False
-    row = await _pic_row(aid, fid, read.pic_id)
+    done = await rate_pic(t, read.pic_id, read.his_words)
+    if done == "rated" and await _discount(t):
+        await _end(t, "rated")
+    return done != "skipped"
+
+
+async def rate_pic(t, pic_id: int, words: str, key: str = STATE_KEY) -> str:
+    aid, fid = t.cfg.account_id, t.c.fan_id
+    row = await _pic_row(aid, fid, pic_id)
     url = photo_url(row.raw_json) if row is not None else None
     frames = await download_frames(t.client, [url]) if url and t.client is not None else []
     if not frames:
-        await _seen(t, read.pic_id, "no_image")
-        return False
+        await _seen(t, pic_id, "no_image", key)
+        return "skipped"
     image = shrink_data_url(frames[0], inbound_describe._IMG_MAX_EDGE)
-    desc, bucket = await judge(aid, image, fan_id=fid, words=read.his_words, desc=row.image_desc)
+    desc, bucket = await judge(aid, image, fan_id=fid, words=words, desc=row.image_desc)
     if flags(bucket):
-        await _flag(t)
-        return True
+        await _flag(t, key)
+        return "flagged"
     if bucket not in FLATTERING:
-        await _seen(t, read.pic_id, bucket)
-        return False
-    parts = await write_rating(t, bucket, desc, read.his_words)
+        await _seen(t, pic_id, bucket, key)
+        return "skipped"
+    parts = await write_rating(t, bucket, desc, words)
     if parts is None:
-        await _seen(t, read.pic_id, "write_failed")
-        return False
+        await _seen(t, pic_id, "write_failed", key)
+        return "skipped"
     if t.cfg.dry_run:
         t.out.kind, t.out.replies_sent = "dry_run", 1
-        return True
+        return "dry_run"
     await wc._turn_mark_read(t)
     try:
-        await wc._turn_send_bubbles(t, parts, [], anchor=f"wcfi_rate:{fid}:{read.pic_id}")
+        await wc._turn_send_bubbles(t, parts, [], anchor=f"wcfi_rate:{fid}:{pic_id}")
     finally:
         if t.sent_ok:
             now = _now_iso()
-            await _save(t, {"rated_at": now, "rating": {"bucket": bucket, "desc": desc[:DESC_KEEP], "at": now}})
+            await save(t, {"rated_at": now, "rating": {"bucket": bucket, "desc": desc[:DESC_KEEP], "at": now}}, key)
             await wc._mark_reply_sent(aid, fid, t.now)
             t.out.replies_sent += 1
-    if not t.sent_ok:
-        return True
-    if await _discount(t):
-        await _end(t, "rated")
-    return True
+    return "rated" if t.sent_ok else "unsent"
 
 
 async def write_rating(t, bucket: str, desc: str, words: str, *, purpose: str | None = None,
@@ -547,14 +556,14 @@ class _DiscountStamps:
         return bool(st.get("discount_at")), _iso(st.get("discount_sending_at"))
 
     async def start(self, at: datetime | None, _ppv: Any = None, *, tries: int = 0) -> None:
-        await _save(self.t, {"discount_sending_at": at.isoformat() if at else None, "discount_tries": tries})
+        await save(self.t, {"discount_sending_at": at.isoformat() if at else None, "discount_tries": tries})
 
     async def still_due(self) -> bool:
         return not await _paid(self.t.cfg.account_id, state_of(self.t.f))
 
     async def done(self, now: datetime, msg_id, _ppv: Any) -> None:
         self.msg_id = None if msg_id is None else str(msg_id)
-        await _save(self.t, {"discount_at": now.isoformat(timespec="seconds"), "discount_msg_id": self.msg_id,
+        await save(self.t, {"discount_at": now.isoformat(timespec="seconds"), "discount_msg_id": self.msg_id,
                              "discount_sending_at": None})
 
     def anchor(self, at: datetime) -> str:

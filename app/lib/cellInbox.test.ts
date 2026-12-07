@@ -2,15 +2,15 @@ import { describe, expect, it } from "vitest";
 
 import type { OFChatItem } from "@/lib/relayTypes";
 import {
-  bundleChats, cellsReducer, cellToken, compareCellChats, FOLLOW_UP_MS, followUps, greyAccounts, groupByCell, INITIAL_CELLS,
-  loadingAccounts, mergeCellRows, spliceHead, tokenOf, type Action, type CellMap, type CellsState,
+  bundleChats, cellsReducer, cellToken, compareCellChats, FOLLOW_UP_MS, followUps, greyAccounts, groupByCell, INITIAL_CELLS, loadingAccounts,
+  mergeCellRows, spliceHead, tokenOf, type Action, type CellMap, type CellsState,
 } from "./cellInbox";
 
 const row = (account: string, fan: string, at?: string): OFChatItem =>
   ({ __accountId: account, withUser: { id: fan }, lastMessage: at ? { createdAt: at } : undefined }) as unknown as OFChatItem;
 const keys = (rows: OFChatItem[]) => rows.map((c) => `${c.__accountId}:${c.withUser.id}`);
 const run = (actions: Action[], from: CellsState = INITIAL_CELLS) => actions.reduce(cellsReducer, from);
-const ask = (cell: string, accounts: string[], scope = "@u:1:1"): Action => ({ type: "ask", scope, cell, accounts });
+const ask = (cell: string, accounts: string[], scope = "@u:1:1"): Extract<Action, { type: "ask" }> => ({ type: "ask", offset: 0, scope, cell, accounts });
 
 const MAP: CellMap = {
   actor: "chatter:c1", grant_gen: 7, placement_gen: 3, cells: ["s03"],
@@ -50,49 +50,51 @@ describe("mergeCellRows", () => {
 });
 
 describe("cellsReducer", () => {
-  const late = (cell: string): Action => ({ type: "late", scope: "@u:1:1", cell });
+  const late = (cell: string): Action => ({ type: "late", offset: 0, scope: "@u:1:1", cell });
   it.each<[string, Action[], string[], string[]?]>([
     ["asking greys nothing", [ask("s02", ["10", "11"]), ask("s03", ["20"])], []],
-    ["answered ok greys nothing", [ask("s02", ["10"]), { type: "answered", scope: "@u:1:1", cell: "s02", partial: [] }], []],
+    ["answered ok greys nothing", [ask("s02", ["10"]), { type: "answered", offset: 0, scope: "@u:1:1", cell: "s02", asked: ["10", "11", "12", "20"], failed: [], retryable: [] }], []],
     ["timed out greys only that Cell", [ask("s02", ["10", "11"]), ask("s03", ["20"]),
-      { type: "timedOut", scope: "@u:1:1", cell: "s02" }, { type: "answered", scope: "@u:1:1", cell: "s03", partial: [] }],
+      { type: "timedOut", offset: 0, scope: "@u:1:1", cell: "s02" }, { type: "answered", offset: 0, scope: "@u:1:1", cell: "s03", asked: ["10", "11", "12", "20"], failed: [], retryable: [] }],
       ["10", "11"]],
-    ["failed greys that Cell", [ask("s03", ["20"]), { type: "failed", scope: "@u:1:1", cell: "s03" }], ["20"]],
+    ["failed greys that Cell", [ask("s03", ["20"]), { type: "failed", offset: 0, scope: "@u:1:1", cell: "s03" }], ["20"]],
     ["partial is loading, not grey, while its follow-up is due", [ask("s02", ["10", "11"]),
-      { type: "answered", scope: "@u:1:1", cell: "s02", partial: ["11"] }], [], ["11"]],
+      { type: "answered", offset: 0, scope: "@u:1:1", cell: "s02", asked: ["11"], failed: [], retryable: ["11"] }], [], ["11"]],
     ["a failed read greys at once; a late one is loading", [ask("s02", ["10", "11", "12"]),
-      { type: "answered", scope: "@u:1:1", cell: "s02", partial: ["11", "12"], failed: ["12"] }], ["12"], ["11"]],
+      { type: "answered", offset: 0, scope: "@u:1:1", cell: "s02", asked: ["11", "12"], retryable: ["11"], failed: ["12"] }], ["12"], ["11"]],
+    ["terminal partial greys only named accounts", [ask("s02", ["10", "11"]),
+      { type: "answered", offset: 0, scope: "@u:1:1", cell: "s02", asked: ["10", "11"], retryable: [], failed: ["11"] }], ["11"]],
     ["past the wait while still asking is loading, not grey", [ask("s02", ["10", "11"]), late("s02")], [], ["10", "11"]],
     ["late then answered clears loading", [ask("s02", ["10"]), late("s02"),
-      { type: "answered", scope: "@u:1:1", cell: "s02", partial: [] }], []],
-    ["late then timed out greys", [ask("s02", ["10"]), late("s02"), { type: "timedOut", scope: "@u:1:1", cell: "s02" }],
+      { type: "answered", offset: 0, scope: "@u:1:1", cell: "s02", asked: ["10", "11", "12", "20"], failed: [], retryable: [] }], []],
+    ["late then timed out greys", [ask("s02", ["10"]), late("s02"), { type: "timedOut", offset: 0, scope: "@u:1:1", cell: "s02" }],
       ["10"]],
     ["late after the answer is ignored", [ask("s02", ["10"]),
-      { type: "answered", scope: "@u:1:1", cell: "s02", partial: [] }, late("s02")], []],
-    ["re-ask keeps grey until it answers", [ask("s02", ["10"]), { type: "timedOut", scope: "@u:1:1", cell: "s02" },
+      { type: "answered", offset: 0, scope: "@u:1:1", cell: "s02", asked: ["10", "11", "12", "20"], failed: [], retryable: [] }, late("s02")], []],
+    ["re-ask keeps grey until it answers", [ask("s02", ["10"]), { type: "timedOut", offset: 0, scope: "@u:1:1", cell: "s02" },
       ask("s02", ["10"])], ["10"]],
-    ["re-ask past the wait of a down Cell stays grey", [ask("s02", ["10"]), { type: "failed", scope: "@u:1:1", cell: "s02" },
+    ["re-ask past the wait of a down Cell stays grey", [ask("s02", ["10"]), { type: "failed", offset: 0, scope: "@u:1:1", cell: "s02" },
       ask("s02", ["10"]), late("s02")], ["10"]],
-    ["recovery clears grey", [ask("s02", ["10"]), { type: "failed", scope: "@u:1:1", cell: "s02" }, ask("s02", ["10"]),
-      { type: "answered", scope: "@u:1:1", cell: "s02", partial: [] }], []],
-    ["a new scope drops old Cells", [ask("s02", ["10"]), { type: "failed", scope: "@u:1:1", cell: "s02" },
+    ["recovery clears grey", [ask("s02", ["10"]), { type: "failed", offset: 0, scope: "@u:1:1", cell: "s02" }, ask("s02", ["10"]),
+      { type: "answered", offset: 0, scope: "@u:1:1", cell: "s02", asked: ["10", "11", "12", "20"], failed: [], retryable: [] }], []],
+    ["a new scope drops old Cells", [ask("s02", ["10"]), { type: "failed", offset: 0, scope: "@u:1:1", cell: "s02" },
       ask("s03", ["20"], "@u:2:1")], []],
     ["a stale scope's answer is ignored", [ask("s02", ["10"], "@u:2:1"),
-      { type: "failed", scope: "@u:1:1", cell: "s02" }], []],
-    ["an answer for a Cell never asked is ignored", [{ type: "failed", scope: "", cell: "s09" }], []],
+      { type: "failed", offset: 0, scope: "@u:1:1", cell: "s02" }], []],
+    ["an answer for a Cell never asked is ignored", [{ type: "failed", offset: 0, scope: "", cell: "s09" }], []],
   ])("%s", (_n, actions, want, loading = []) => {
     const s = run(actions);
     expect([[...greyAccounts(s)].sort(), [...loadingAccounts(s)].sort()]).toEqual([want, loading]);
   });
 
   const S = "@u:1:1";
-  const answered = (partial: string[], refreshing: string[] = [], failed: string[] = []): Action =>
-    ({ type: "answered", scope: S, cell: "s02", partial, refreshing, failed });
+  const answered = (partial: string[], refreshing: string[] = [], failed: string[] = []): Extract<Action, { type: "answered" }> =>
+    ({ type: "answered", offset: 0, scope: S, cell: "s02", asked: ["10", "11", "12"], retryable: partial, refreshing, failed });
   const followed = (asked: string[], partial: string[], refreshing: string[] = [], failed: string[] = []): Action =>
-    ({ type: "followedUp", scope: S, cell: "s02", asked, partial, refreshing, failed });
-  const failed: Action = { type: "followUpFailed", scope: S, cell: "s02" };
+    ({ type: "followedUp", offset: 0, scope: S, cell: "s02", asked, retryable: partial, refreshing, failed });
+  const failed: Action = { type: "followUpFailed", asked: ["10", "11", "12"], offset: 0, scope: S, cell: "s02" };
   const view = (s: CellsState) => ({
-    grey: [...greyAccounts(s)].sort(), loading: [...loadingAccounts(s)].sort(), accounts: s.cells.s02?.accounts,
+    grey: [...greyAccounts(s)].sort(), loading: [...loadingAccounts(s)].sort(), accounts: s.cells.s02?.[0]?.accounts,
     due: followUps(s).map((f) => `${f.cell}:${[...f.accounts].sort()}@${f.delayMs}`),
   });
   it.each<[string, Action[], ReturnType<typeof view>]>([
@@ -129,6 +131,10 @@ describe("cellsReducer", () => {
       [ask("s02", ["10", "11"]), answered(["11"]), followed(["11"], ["11"]), followed(["11"], ["11"]), followed(["11"], ["11"]),
         ask("s02", ["10", "11"]), answered(["11"])],
       { grey: ["11"], loading: [], accounts: ["10", "11"], due: [] }],
+    ["a terminal answer cannot reset a spent budget",
+      [ask("s02", ["10", "11"]), answered(["11"]), failed, failed, failed, ask("s02", ["10", "11"]),
+        answered([], [], ["11"]), ask("s02", ["10", "11"]), answered(["11"])],
+      { grey: ["11"], loading: [], accounts: ["10", "11"], due: [] }],
     ["follow-ups run out, then it loads → cleared", [ask("s02", ["10", "11"]), answered(["11"]), failed, failed, failed,
       ask("s02", ["10", "11"]), answered([])],
       { grey: [], loading: [], accounts: ["10", "11"], due: [] }],
@@ -136,8 +142,14 @@ describe("cellsReducer", () => {
       failed, ask("s02", ["10", "11"]), answered(["11"]), followed(["11"], [])],
       { grey: [], loading: [], accounts: ["10", "11"], due: [] }],
     ["follow-ups run out, then an explicit Retry → loading again", [ask("s02", ["10", "11"]), answered(["11"]), failed, failed,
-      failed, { type: "ask", scope: S, cell: "s02", accounts: ["10", "11"], retry: true }],
+      failed, { type: "ask", offset: 0, scope: S, cell: "s02", accounts: ["10", "11"], retry: true }],
       { grey: [], loading: ["11"], accounts: ["10", "11"], due: [] }],
+    ["a subset ask cannot clear another Creator's retry",
+      [ask("s02", ["10", "11"]), answered(["11"]), ask("s02", ["10"]), { ...answered([]), asked: ["10"] }],
+      { grey: [], loading: ["11"], accounts: ["10", "11"], due: [`s02:11@${FOLLOW_UP_MS[0]}`] }],
+    ["an explicit full retry resets the follow-ups", [ask("s02", ["10", "11"]), answered(["11"]), failed, failed, failed,
+      { ...ask("s02", ["10", "11"]), retry: true }, answered(["11"])],
+      { grey: [], loading: ["11"], accounts: ["10", "11"], due: [`s02:11@${FOLLOW_UP_MS[0]}`] }],
     ["a re-ask still late spends a follow-up", [ask("s02", ["10", "11"]), answered(["11"]), ask("s02", ["10", "11"]),
       answered(["11"])],
       { grey: [], loading: ["11"], accounts: ["10", "11"], due: [`s02:11@${FOLLOW_UP_MS[1]}`] }],
@@ -146,7 +158,7 @@ describe("cellsReducer", () => {
       ask("s02", ["10", "11"]), answered(["11"])],
       { grey: ["11"], loading: [], accounts: ["10", "11"], due: [] }],
     ["a failed read stays grey past the wait of a re-ask", [ask("s02", ["10", "11"]), answered(["11"], [], ["11"]),
-      ask("s02", ["10", "11"]), { type: "late", scope: S, cell: "s02" }],
+      ask("s02", ["10", "11"]), { type: "late", offset: 0, scope: S, cell: "s02" }],
       { grey: ["11"], loading: ["10"], accounts: ["10", "11"], due: [] }],
     ["a failed read then a late answer with tries left → loading", [ask("s02", ["10", "11"]), answered(["11"], [], ["11"]),
       ask("s02", ["10", "11"]), answered(["11"])],
@@ -168,23 +180,34 @@ describe("cellsReducer", () => {
       [ask("s02", ["10", "11"]), answered(["11"], [], ["11"]), ask("s02", ["10", "11"])],
       { grey: ["11"], loading: [], accounts: ["10", "11"], due: [] }],
     ["a timed-out Cell has no follow-up (the probe owns it)", [ask("s02", ["10", "11"]), answered(["11"]),
-      { type: "timedOut", scope: S, cell: "s02" }], { grey: ["10", "11"], loading: [], accounts: ["10", "11"], due: [] }],
+      { type: "timedOut", offset: 0, scope: S, cell: "s02" }], { grey: ["10", "11"], loading: [], accounts: ["10", "11"], due: [] }],
     ["a follow-up after the Cell timed out is ignored", [ask("s02", ["10", "11"]),
-      { type: "timedOut", scope: S, cell: "s02" }, followed(["10", "11"], [])],
+      { type: "timedOut", offset: 0, scope: S, cell: "s02" }, followed(["10", "11"], [])],
       { grey: ["10", "11"], loading: [], accounts: ["10", "11"], due: [] }],
   ])("follow-up: %s", (_n, actions, want) => {
     expect(view(run(actions))).toEqual(want);
   });
 
+  it("keeps each page's warning and retry budget separate", () => {
+    const s = run([ask("s02", ["10", "11"]), answered(["11"]), failed, failed,
+      { ...ask("s02", ["10", "11"]), offset: 25 }, { ...answered([], ["11"]), offset: 25 }]);
+    expect(followUps(s).map(({ offset, accounts, delayMs }) => [offset, accounts, delayMs])).toEqual([
+      [0, ["11"], FOLLOW_UP_MS[2]], [25, ["11"], FOLLOW_UP_MS[0]],
+    ]);
+    const next = cellsReducer(s, { ...answered([]), offset: 25 });
+    expect([...loadingAccounts(next, 0)]).toEqual(["11"]);
+    expect([...loadingAccounts(next, 25)]).toEqual([]);
+  });
+
   it("a follow-up for another scope keeps the same state object", () => {
     const s = run([ask("s02", ["10", "11"]), answered(["11"])]);
-    expect(cellsReducer(s, { type: "followedUp", scope: "@other", cell: "s02", asked: ["11"], partial: [] })).toBe(s);
-    expect(cellsReducer(s, { type: "followUpFailed", scope: "@other", cell: "s02" })).toBe(s);
+    expect(cellsReducer(s, { type: "followedUp", offset: 0, scope: "@other", cell: "s02", asked: ["11"], failed: [], retryable: [] })).toBe(s);
+    expect(cellsReducer(s, { type: "followUpFailed", asked: ["10", "11", "12"], offset: 0, scope: "@other", cell: "s02" })).toBe(s);
   });
 
   it("an ignored action keeps the same state object", () => {
     const s = run([ask("s02", ["10"])]);
-    expect(cellsReducer(s, { type: "answered", scope: "@other", cell: "s02", partial: [] })).toBe(s);
+    expect(cellsReducer(s, { type: "answered", offset: 0, scope: "@other", cell: "s02", asked: ["10", "11", "12", "20"], failed: [], retryable: [] })).toBe(s);
   });
 });
 
@@ -217,7 +240,7 @@ describe("bundleChats", () => {
       partial: ["onlyfans:11", "onlyfans:12"],
     });
     expect(got).toEqual({ chats: [{ accountId: "10", body: { list: [], hasMore: false } }], failed: ["11", "12", "13", "14"],
-      late: ["11"], partial: ["11", "12"], refreshing: [], gone: ["13"], unsupported: ["12"] });
+      retryable: ["11"], expired: [], partial: ["11", "12"], refreshing: [], gone: ["13"], unsupported: ["12"] });
   });
 
   it.each<[string, unknown[], string[], string[], string[]]>([
@@ -235,8 +258,19 @@ describe("bundleChats", () => {
     expect([got.partial, got.failed, got.refreshing]).toEqual([partial, failed, refreshing]);
   });
 
+  it("retries deadlines and held pages but skips an expired session", () => {
+    const got = bundleChats({ answers: [
+      { accountId: "10", read: "chats", status: 502, detail: { upstream_status: 401 } },
+      { accountId: "11", read: "chats", status: 504, detail: { upstream_status: "bundle_deadline" } },
+      { accountId: "12", read: "chats", body: { list: [] }, refreshing: true },
+    ] });
+    expect(got.retryable).toEqual(["11"]);
+    expect(got.expired).toEqual(["10"]);
+    expect(got.refreshing).toEqual(["12"]);
+  });
+
   it("a junk body is no rows, nothing failed", () => {
-    expect(bundleChats(null)).toEqual({ chats: [], failed: [], late: [], partial: [], refreshing: [], gone: [], unsupported: [] });
+    expect(bundleChats(null)).toEqual({ chats: [], failed: [], retryable: [], expired: [], partial: [], refreshing: [], gone: [], unsupported: [] });
   });
 });
 
@@ -261,6 +295,15 @@ describe("spliceHead", () => {
     expect(keys(out.rows)).toEqual(["10:1", "20:2", "20:3"]);
     expect(out.missing).toEqual(["20"]);
   });
+  it("does not keep paging a Creator whose retry has no next cursor", () => {
+    const tail = { ...page0, moreAccounts: ["20"], cellCursors: { "20": 25 } };
+    const expired = { rows: [], hasMore: false, moreAccounts: [], scanned: 0, missing: ["20"], cellCursors: {} };
+    const out = spliceHead(tail, expired, new Set(["20"]));
+    expect(out.missing).toEqual(["20"]);
+    expect(out.hasMore).toBe(false);
+    expect(out.cellCursors).toEqual({});
+  });
+
 });
 
 it("keeps a missing Creator at its cursor while healthy Creators advance", async () => {

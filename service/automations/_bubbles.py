@@ -180,7 +180,7 @@ def _dedupe_lead_reaction(parts: list[str], recent_out: list[str], lang: str = "
 
 
 def split_for_bubbles(text: str, max_bubbles: int = 2, rng=None,
-                      force_single: bool = False) -> list[str]:
+                      force_single: bool = False, every_clause: bool = False) -> list[str]:
     """Make one generated reply read like real texting, and NO em-dash ever survives
     (every return path runs _strip_dash). Non-style mode caps the number of lines:
 
@@ -202,6 +202,8 @@ def split_for_bubbles(text: str, max_bubbles: int = 2, rng=None,
     if force_single and text:
         units = _break_units(text)
         return [_strip_dash(_casual_join(units) if units else text)]
+    if every_clause:
+        return _split_clauses(text, max_bubbles)
     if max_bubbles >= 3:                         # STYLE MODE
         parts = _break_units(text)
         parts = _group_to_target(parts, _strategy_target(parts, max_bubbles, _rng))
@@ -230,6 +232,41 @@ def split_for_bubbles(text: str, max_bubbles: int = 2, rng=None,
         if stripped and stripped != text:
             return [_strip_dash(stripped)]
     return [_strip_dash(text)]
+
+
+_CLAUSE_END_RE = re.compile(r"(?:\.{2,}|…|[?!]+|[,.])(?=\s|$)")
+_ABBREV_TAIL_RE = re.compile(r"(?:^|\s)(?:(?:[a-z]\.)+[a-z]|mr|mrs|ms|dr|st|jr|sr|vs)$", re.I)
+_LEAD_EMOJI_RE = re.compile(rf"^(?:{_EMOJI}\s*)+")
+
+
+def _clause_units(line: str) -> list[str]:
+    line = _DASH_RE.sub(", ", line)
+    out, start = [], 0
+    for m in _CLAUSE_END_RE.finditer(line):
+        p = m.group()
+        if p.startswith("..") or p == "…":
+            continue
+        if p == "." and _ABBREV_TAIL_RE.search(line[start:m.start()]):
+            continue
+        out.append(line[start:m.start() if p in ",." else m.end()].strip())
+        start = m.end()
+    out.append(line[start:].strip())
+    return [u for u in out if u]
+
+
+def _split_clauses(text: str, max_bubbles: int) -> list[str]:
+    units: list[str] = []
+    for line in text.split("\n"):
+        for u in _clause_units(line):
+            if units and (m := _LEAD_EMOJI_RE.match(u)):
+                units[-1] = f"{units[-1]} {m.group().strip()}"
+                u = u[m.end():].strip()
+            if u:
+                units.append(u)
+    parts = _cap_one_question(_merge_orphans(units))
+    if len(parts) > max_bubbles:
+        parts = parts[:max_bubbles - 1] + [_casual_join(parts[max_bubbles - 1:])]
+    return [_strip_dash(p) for p in parts] or [_strip_dash(text)]
 
 
 _ECHO_NORM_RE = re.compile(r"[^a-z0-9]+")

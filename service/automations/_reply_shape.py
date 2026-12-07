@@ -3,7 +3,7 @@ welcome_chatter_for_info (wcfi) and autoreply: one generated reply (already thro
 `finalize_draft`) -> the bubbles to send, or why the turn is dropped.
 
 Stages:
-  1. Split and strip inverted punctuation from at most `max_bubbles` (force_single joins every unit into one bubble).
+  1. Split and strip inverted punctuation from at most `max_bubbles` (force_single: one bubble; every_clause: per clause).
   2. Drop echoed bubbles (wcfi only).
   3. Cap the surviving bubbles and apply the Agency word filter.
   4. Apply OF word restriction.
@@ -51,6 +51,7 @@ class ShapeCtx:
     nonnative_on: bool
     spacing_on: bool
     name_protect: Sequence[str]  # names the non-native pass must not touch
+    every_clause: bool
     force_single: bool = False   # one bubble, every unit joined (Full AI caption); the one default
 
 
@@ -64,7 +65,7 @@ class Shaped:
 def shape_parts(raw: str, ctx: ShapeCtx) -> Shaped:
     bubbles = split_for_bubbles(raw, ctx.max_bubbles,
                                 rng=random.Random(f"split:{ctx.seed_id}:{raw}"),
-                                force_single=ctx.force_single)
+                                force_single=ctx.force_single, every_clause=ctx.every_clause)
     parts = [clean for p in bubbles if (clean := strip_inverted_punct(p)).strip()][:ctx.max_bubbles]
     reason: Literal["empty", "echo"] = "empty"
     if ctx.echo_of is not None:

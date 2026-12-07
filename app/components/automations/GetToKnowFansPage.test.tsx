@@ -35,9 +35,9 @@ const TUNING_KNOB = { key: "tuning", type: "json", hint: "",
     style_variants: ["s1"], breather_variants: ["b1"], pace_on: true, read_wpm: 200,
     think_s: { simple: [0.2, 1], standard: [1, 3], complex: [3, 10], sensitive: [10, 30] },
     rate_pic: true, rate_after_exchanges: 2, rate_discount_pct: 60, rate_ask_line: "send a pic",
-    rate_discount_caption: "{pct}% off" },
+    rate_discount_caption: "{pct}% off", bot_opener_pct: 50, bot_opener_lines: ["im a bot", "rate it"] },
   limits: { max_turns: [1, 60], reply_temperature: [0, 1.5], reply_max_chars: [100, 1000], history_tail: [1, 40],
-    read_wpm: [60, 1000], rate_after_exchanges: [1, 10], rate_discount_pct: [10, 90], variants_max: 8, text_max: 300, think_max: 60, kinds: ["simple", "standard", "complex", "sensitive"] } };
+    read_wpm: [60, 1000], rate_after_exchanges: [1, 10], rate_discount_pct: [10, 90], bot_opener_pct: [0, 100], variants_max: 8, text_max: 300, think_max: 60, kinds: ["simple", "standard", "complex", "sensitive"] } };
 const RULES_GRAPH = { mode: "welcome", versions: {}, edges: [],
   nodes: [{ id: "goal", title: "Pick the goal", group: "reply", summary: "", blocks: [],
     flags: [{ key: "questions", label: "Questions", default: null }] }] };
@@ -312,6 +312,28 @@ describe("Welcome chat", () => {
       .toEqual(["BundleFans sent (n)BoughtBuy rate$ per fan", "25 pics + 7 vids2150%$47.50", "No bundle100%$0.00"]);
   });
 
+  it("settings: bot opener % + an edited line save as tuning; the results card splits by opener", async () => {
+    serve("Name: Mia", true, true);
+    const base = relayGet.getMockImplementation()!;
+    relayGet.mockImplementation(async (path: string) => {
+      if (path.startsWith("/admin/welcome-chatter/results")) {
+        return { sent: 0, bought: 0, offers: [], price_arms: [], opener_arms: [
+          { key: "bot_rate", fans: 4, pics: 3, bought: 1, cents: 2000, buy_rate: 0.25, usd_per_fan: 5 },
+          { key: "normal", fans: 2, pics: 0, bought: 0, cents: 0, buy_rate: 0, usd_per_fan: 0 }] };
+      }
+      return base(path);
+    });
+    renderWithProviders(<GetToKnowFansPage />, makeTestQueryClient());
+    fireEvent.change(await screen.findByRole("spinbutton", { name: "Bot opener %" }), { target: { value: "30" } });
+    fireEvent.change(screen.getByRole("textbox", { name: "Bot opener line 2" }), { target: { value: "rate it pls" } });
+    fireEvent.click(screen.getAllByRole("button", { name: "Save" })[0]);
+    await waitFor(() => expect(relayPatch).toHaveBeenCalledTimes(1));
+    expect(relayPatch.mock.calls[0][1].payload.tuning).toEqual({ bot_opener_pct: 30, bot_opener_lines: ["im a bot", "rate it pls"] });
+    const t = await screen.findByRole("table", { name: "Results by opener" });
+    expect(within(t).getAllByRole("row").map((r) => r.textContent)).toEqual([
+      "OpenerFans (n)Pics sentClosing boughtBuy rate$ per fan", "\"im a bot\" + rate43125%$5.00", "Normal reply2000%$0.00"]);
+  });
+
   it("offers: a row without a folder blocks Save with the reason", async () => {
     serve("Name: Mia", true);
     renderWithProviders(<GetToKnowFansPage />, makeTestQueryClient());
@@ -329,8 +351,29 @@ describe("Welcome chat", () => {
         asked: "name" } });
     renderWithProviders(<GetToKnowFansPage />, makeTestQueryClient());
     fireEvent.click(await screen.findByRole("button", { name: "Start" }));
+    expect(await screen.findByRole("status", { name: "typing" })).toBeInTheDocument();
+    expect(screen.queryByText("hey")).toBeNull();
+    expect(screen.getByRole("textbox", { name: "Fan message" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Send" })).toBeDisabled();
+    fireEvent.click(screen.getByRole("button", { name: "Skip wait" }));
+    expect(screen.getByText("whats ur name?")).toBeInTheDocument();
+    expect(screen.queryByRole("status", { name: "typing" })).toBeNull();
     expect(await screen.findByTestId("pace")).toHaveTextContent(
       "simple · read 0.3s + think 0.5s = 0.8s · AI took 2.1s · wait 0s · typing 1.2s + 2.4s · facts skipped · asked name");
+  });
+
+  it("Test chat plays each bubble after its typing time", async () => {
+    serve("Name: Mia", true);
+    relayPost.mockResolvedValue({ done: false, parts: ["hey", "whats ur name?"], fan_state: {}, facts: {}, fan_msg_n: 0,
+      cutoff: 10, turn: { pace: { on: true, kind: "simple", read_s: 0, think_s: 0, target_s: 0, spent_s: 0,
+        hold_s: 0, typing_s: [0.05, 0.3] }, jev: null, extract_ran: false, asked: null } });
+    renderWithProviders(<GetToKnowFansPage />, makeTestQueryClient());
+    fireEvent.click(await screen.findByRole("button", { name: "Start" }));
+    expect(await screen.findByText("hey")).toBeInTheDocument();
+    expect(screen.queryByText("whats ur name?")).toBeNull();
+    expect(screen.getByRole("status", { name: "typing" })).toBeInTheDocument();
+    expect(await screen.findByText("whats ur name?")).toBeInTheDocument();
+    expect(screen.queryByRole("status", { name: "typing" })).toBeNull();
   });
 
   it("settings: an out-of-range value blocks Save with the reason", async () => {

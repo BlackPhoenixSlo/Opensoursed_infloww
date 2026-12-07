@@ -22,7 +22,7 @@ import server  # noqa: E402
 from db.engine import get_session  # noqa: E402
 from db.models import Account, UserAccount  # noqa: E402
 from of_client import OFAPIError  # noqa: E402
-from unittest.mock import patch  # noqa: E402
+from unittest.mock import Mock, patch  # noqa: E402
 
 IDS = fx.seed_two_agencies()
 A1, B1, A2 = IDS["creator_a"], IDS["creator_b"], "1000003"
@@ -117,6 +117,7 @@ def _use(**fakes: FakeOF) -> None:
     relay_cache._held.clear()
     screens_api._SHARED.clear()
     screens_api._LAST.clear()
+    screens_api._EXPIRED_INBOX.clear()
 
 
 server._load_client = lambda aid: FAKES[aid]
@@ -493,15 +494,16 @@ def _ids(page: dict) -> list[int]:
 
 
 def case_a_late_chats_read_answers_the_held_window_and_the_late_read_fills_the_cache():
-    import read_flip
     import screens_api
     _use(a1=FakeOF(A1), a2=FakeOF(A2))
     warm = _inbox(OWNER_A)
-    read_flip.bust_chat_list_and_badges(A1)
+    with patch.dict(os.environ, {"OI_CELL_MAP": "test"}):
+        server.relay_cache.invalidate("list_chats", A1, keep_held=True)
     screens_api._SHARED.clear()
     FAKES[A1].slow_s, FAKES[A1].slow_on = 1.0, {"chats"}
     t0 = time.monotonic()
-    got = _inbox(OWNER_A, deadline_ms=300)
+    with patch.object(screens_api, "cell_mode", Mock(cells_on=lambda: True)):
+        got = _inbox(OWNER_A, deadline_ms=600)
     assert time.monotonic() - t0 < 0.9
     assert not _late(got) and _ids(got["chats"][A1]) == _ids(warm["chats"][A1]), got
     assert {"accountId": A1, "read": "chats"} in got["refreshing"], got["refreshing"]
@@ -509,6 +511,46 @@ def case_a_late_chats_read_answers_the_held_window_and_the_late_read_fills_the_c
     follow = _inbox(OWNER_A, accounts=A1)
     assert follow["refreshing"] == [] and _ids(follow["chats"][A1]) == _ids(warm["chats"][A1]), follow
     assert CALLS.count((A1, "chats")) == 2, CALLS
+
+
+def case_single_box_does_not_answer_with_a_held_page():
+    import screens_api
+    _use(a1=FakeOF(A1), a2=FakeOF(A2))
+    _inbox(OWNER_A)
+    with patch.dict(os.environ, {"OI_CELL_MAP": "test"}):
+        server.relay_cache.invalidate("list_chats", A1, keep_held=True)
+    screens_api._SHARED.clear()
+    FAKES[A1].slow_s, FAKES[A1].slow_on = 1.0, {"chats"}
+    got = _inbox(OWNER_A, deadline_ms=300)
+    assert _late(got) == {(A1, "chats")} and A1 not in got["chats"], got
+    time.sleep(1.0)
+
+
+def case_held_lookup_shares_the_inbox_deadline():
+    import screens_api
+    _use(a1=FakeOF(A1), a2=FakeOF(A2))
+    FAKES[A1].slow_s, FAKES[A1].slow_on = 1.0, {"chats"}
+
+    async def slow_held(*_args):
+        await asyncio.sleep(1.0)
+
+    with patch.object(screens_api, "cell_mode", Mock(cells_on=lambda: True)), patch.object(server, "held_chats", slow_held):
+        t0 = time.monotonic()
+        got = _inbox(OWNER_A, deadline_ms=450)
+        elapsed = time.monotonic() - t0
+    assert elapsed < 0.62, elapsed
+    assert _late(got) == {(A1, "chats")}, got
+    time.sleep(1.0)
+
+
+def case_a_chat_write_discards_the_held_window():
+    import read_flip
+    from unread_total_decide import WINDOW_KEY
+    _use(a1=FakeOF(A1), a2=FakeOF(A2))
+    _inbox(OWNER_A)
+    assert server.relay_cache.peek_held("list_chats", A1, WINDOW_KEY) is not None
+    read_flip.bust_chat_list_and_badges(A1)
+    assert server.relay_cache.peek_held("list_chats", A1, WINDOW_KEY) is None
 
 
 def case_a_late_chats_read_with_nothing_held_stays_late():
@@ -522,6 +564,113 @@ def case_a_late_chats_read_with_nothing_held_stays_late():
     got = _inbox(OWNER_A, deadline_ms=300)
     assert _late(got) == {(A1, "chats")} and A1 not in got["chats"], got
     time.sleep(1.0)
+
+
+def case_a_late_unauthorized_chats_read_is_terminal_on_follow_up():
+    import screens_api
+
+    class LateUnauthorized(FakeOF):
+        def _call(self, name, body):
+            if name == "chats":
+                super()._call(name, body)
+                raise OFAPIError("unauthorized", response=_Resp(401, "{}"))
+            return super()._call(name, body)
+
+    _use(a1=LateUnauthorized(A1, slow_s=0.45, slow_on={"chats"}), a2=FakeOF(A2))
+    with patch.object(screens_api, "cell_mode", Mock(cells_on=lambda: True)):
+        got = _inbox(OWNER_A, accounts=A1, deadline_ms=300)
+        assert _late(got) == {(A1, "chats")}, got
+        time.sleep(0.55)
+        response = OWNER_A.get("/admin/screens/inbox", params={"accounts": A1, "cursor": 25})
+    answer = next(a for a in response.json()["answers"] if a["read"] == "chats")
+    assert answer["status"] in (401, 502) and answer["detail"]["upstream_status"] == 401, answer
+    assert CALLS.count((A1, "chats")) == 1, CALLS
+
+
+def case_cell_inbox_skips_a_creator_with_a_known_dead_session():
+    import screens_api
+    from datetime import datetime
+    from db.models import AccountHealth
+
+    async def set_dead(dead):
+        async with get_session() as s:
+            row = await s.get(AccountHealth, A1)
+            if row is None:
+                row = AccountHealth(account_id=A1)
+                s.add(row)
+            row.session_dead_at = datetime.utcnow() if dead else None
+
+    _use(a1=FakeOF(A1))
+    PORTAL.call(set_dead, True)
+    try:
+        with patch.object(screens_api, "cell_mode", Mock(cells_on=lambda: True)):
+            got = _inbox(OWNER_A, accounts=A1)
+        assert any(e["read"] == "chats" and e["status"] == 401 for e in got["errors"]), got
+        assert CALLS == [], CALLS
+    finally:
+        PORTAL.call(set_dead, False)
+
+
+def _age_window(aid: str, age_s: float) -> None:
+    import relay_cache
+    from unread_total_decide import WINDOW_KEY
+    k = ("list_chats", aid, WINDOW_KEY)
+    v, _ = relay_cache._cache.get(k) or relay_cache._held[k]
+    relay_cache._cache.pop(k, None)
+    relay_cache._held[k] = (v, time.monotonic() - age_s + server._LIST_CHATS_TTL)
+
+
+def case_a_late_chats_read_answers_an_hour_old_window_flagged_refreshing():
+    import screens_api
+    _use(a1=FakeOF(A1), a2=FakeOF(A2))
+    warm = _inbox(OWNER_A)
+    _age_window(A1, 3600.0)
+    screens_api._SHARED.clear()
+    FAKES[A1].slow_s, FAKES[A1].slow_on = 1.0, {"chats"}
+    with patch.object(screens_api, "cell_mode", Mock(cells_on=lambda: True)):
+        got = _inbox(OWNER_A, deadline_ms=600)
+    assert not _late(got) and _ids(got["chats"][A1]) == _ids(warm["chats"][A1]), got
+    assert {"accountId": A1, "read": "chats"} in got["refreshing"], got["refreshing"]
+    time.sleep(1.0)
+
+
+def case_a_late_chats_read_past_six_hours_stays_late():
+    import screens_api
+    _use(a1=FakeOF(A1), a2=FakeOF(A2))
+    _inbox(OWNER_A)
+    _age_window(A1, server._HELD_WINDOW_MAX_AGE_S + 60.0)
+    screens_api._SHARED.clear()
+    FAKES[A1].slow_s, FAKES[A1].slow_on = 1.0, {"chats"}
+    with patch.object(screens_api, "cell_mode", Mock(cells_on=lambda: True)):
+        got = _inbox(OWNER_A, deadline_ms=600)
+    assert _late(got) == {(A1, "chats")} and A1 not in got["chats"], got
+    time.sleep(1.0)
+
+
+def case_a_429_never_answers_the_long_held_window():
+    import relay_cache
+    from fastapi import HTTPException
+    from unread_total_decide import WINDOW_KEY
+    _use(a1=FakeOF(A1))
+    k = ("list_chats", A1, WINDOW_KEY)
+
+    async def _throttled():
+        raise HTTPException(429, {"upstream_status": 429, "upstream_body": "Please allow 5 seconds"})
+
+    async def _ask(bypass: bool):
+        return await server._cached_or_held_on_429("list_chats", A1, WINDOW_KEY, ttl_seconds=server._LIST_CHATS_TTL,
+                                                   fetcher=_throttled, bypass=bypass,
+                                                   stale_while_revalidate=server._LIST_CHATS_SWR)
+
+    relay_cache._held[k] = ({"list": [{"id": 1}]}, time.monotonic() - 3000.0)
+    with contextlib.suppress(HTTPException):
+        asyncio.run(_ask(False))
+        raise AssertionError("a 429 answered the 1 h-old held window")
+    assert relay_cache.peek_held(*k) == {"list": [{"id": 1}]}, "the held path still has it"
+    relay_cache._held.clear()
+    relay_cache._cache[k] = ({"list": [{"id": 2}]}, time.monotonic() + 100.0)
+    assert asyncio.run(_ask(True)) == ({"list": [{"id": 2}]}, True), "a 429 still answers the cached window"
+    relay_cache._cache.clear()
 
 
 def case_a_late_counts_read_leaves_the_chats_on_time():

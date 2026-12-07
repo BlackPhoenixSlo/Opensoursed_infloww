@@ -212,7 +212,7 @@ it.each([
   expect(get.mock.calls.filter(([, ctx]) => ctx?.accountId === "20")).toHaveLength(unknown ? 0 : 1);
   await act(async () => { await client.refetchQueries({ queryKey: ["chats"] }); });
   expect(bundleAsks()).toEqual(["10,20", "10"]);
-  expect(hook.result.current.hasMore).toBe(false);
+  await waitFor(() => expect(hook.result.current.hasMore).toBe(false));
   expect(get.mock.calls.filter(([, ctx]) => ctx?.accountId === "20")).toHaveLength(unknown ? 0 : 2);
   if (!unknown) {
     await act(async () => {
@@ -258,7 +258,7 @@ it("keeps bundle rows when a direct Creator read outlasts the cell deadline", as
     if (path.startsWith("/admin/fans/") || path.startsWith("/api/of/v2/users/list")) return {} as never;
     throw new Error(path);
   });
-  const hook = renderHook(() => ({ inbox: useChatList(), grey: useGreyAccounts(), loading: useLoadingAccounts() }), { wrapper });
+  const hook = renderHook(() => useChatList(), { wrapper });
   await waitFor(() => {
     expect([[...hook.result.current.grey], [...hook.result.current.loading]]).toEqual([[], ["20"]]);
     expect(client.getQueryCache().findAll({ queryKey: ["chats"] }).map((q) => q.state.data))

@@ -10,6 +10,7 @@ import {
   useInfiniteQuery,
   useQueryClient,
   type InfiniteData,
+  type Query,
   type QueryClient,
   type QueryKey,
 } from "@tanstack/react-query";
@@ -17,9 +18,9 @@ import {
 import { useScope, type Scope } from "@/contexts/ScopeContext";
 import { eventBus } from "@/lib/events";
 import { cellMode } from "@/lib/cellFlag";
-import { isDeepRefused, isRateLimited, isUnknownAccount, relay, relayFocus, type OFChatItem, type OFChatsResp, type OFUserMini, type AccountMeta } from "@/lib/relay";
-import { askCells, cellBundle, cellScopeToken, currentCellMap, useCellMap } from "@/lib/cellMap";
-import { bundleChats, cellSort, mergeCellRows, nextCellCursors, retryTail, spliceHead, tokenOf, type CellMap } from "@/lib/cellInbox";
+import { isDeepRefused, isExpiredSession, isRateLimited, isUnknownAccount, relay, relayFocus, RelayError, type OFChatItem, type OFChatsResp, type OFUserMini, type AccountMeta } from "@/lib/relay";
+import { askCells, cellBundle, cellScopeToken, currentCellMap, forgetCellInbox, useCellMap, useInboxCellStatus } from "@/lib/cellMap";
+import { bundleChats, cellSort, loadingAccounts, mergeCellRows, nextCellCursors, spliceHead, tokenOf, type CellMap } from "@/lib/cellInbox";
 import { resyncAction } from "@/lib/cellBusReducer";
 import { invalidateVaultQueries } from "@/lib/vaultInvalidation";
 import { fanIdFromParam, type FanId } from "@/lib/fanId";
@@ -294,16 +295,18 @@ async function fetchPage(
   limit: number,
   qc: QueryClient,
   // `priority` is explicit, never ambient: untagged calls default to 'user' relay-side and eat a reserved per-account user slot.
-  { roster, refresh = false, priority = "user", order = "recent", signal, caller = "auto", intent, cellCursors, followUp }: {
+  { roster, refresh = false, retryCells = refresh, priority = "user", order = "recent", signal, caller = "auto", intent, cellCursors, deferAnswer, queryKey }: {
     roster: RosterSourceLike;
     refresh?: boolean;
+    retryCells?: boolean;
     priority?: "user" | "background";
     order?: ChatListOrder;
     signal?: AbortSignal;
     caller?: ListCaller;
     intent?: "explicit";
     cellCursors?: Record<string, number>;
-    followUp?: boolean;
+    deferAnswer?: (settle: (merged: boolean) => void) => void;
+    queryKey?: QueryKey;
   },
 ): Promise<StampedPage> {
   const qs = new URLSearchParams();
@@ -354,8 +357,9 @@ async function fetchPage(
   if (cells) {
     const bundle = !filter && !listId && !query && order === "recent" && limit === PAGE_SIZE && !refresh && intent !== "explicit";
     const ids = cellCursors ? readFrom.filter((id) => cellCursors[id] !== undefined) : readFrom;
+    const cellQuery = queryKey ? qc.getQueryCache().find({ queryKey, exact: true }) : undefined;
     const page = await fetchCellsPage(cells, ids, offset, qs, qc, roster,
-      { bundle, refresh, priority, order, signal, tag, cellCursors, limit, seen, followUp });
+      { bundle, refresh, retryCells, priority, order, signal, tag, cellCursors, limit, seen, deferAnswer, cellQuery });
     perfDelivered(opId, "chat.list", {
       count: page.rows.length, hasMore: page.hasMore, accountCount: readFrom.length, failed: page.missing?.length ?? 0,
     });
@@ -412,16 +416,25 @@ function markIfUnknown(accountId: string, err: unknown, seen: Seen): void {
   if (isUnknownAccount(err)) markUnknown(accountId, seen);
 }
 
+const trackedCellCaches = new WeakSet<ReturnType<QueryClient["getQueryCache"]>>();
+
 async function fetchCellsPage(
   m: CellMap, readFrom: readonly string[], offset: number, qs: URLSearchParams, qc: QueryClient, roster: RosterSourceLike,
-  { bundle, refresh, priority, order, signal, tag, cellCursors, limit, seen, followUp }: {
-    bundle: boolean; refresh: boolean; priority: "user" | "background"; order: ChatListOrder; signal?: AbortSignal;
+  { bundle, refresh, retryCells, priority, order, signal, tag, cellCursors, limit, seen, deferAnswer, cellQuery }: {
+    bundle: boolean; refresh: boolean; retryCells: boolean; priority: "user" | "background"; order: ChatListOrder; signal?: AbortSignal;
     tag: { caller: ListCaller; intent?: "explicit" }; cellCursors?: Record<string, number>; limit: number; seen: Seen;
-    followUp?: boolean;
+    deferAnswer?: (settle: (merged: boolean) => void) => void;
+    cellQuery?: Query;
   },
 ): Promise<Omit<StampedPage, "session" | "askedAt" | "askedSeq">> {
+  const cache = qc.getQueryCache();
+  if (cellQuery && !trackedCellCaches.has(cache)) {
+    trackedCellCaches.add(cache);
+    cache.subscribe((event) => { if (event.type === "removed") forgetCellInbox(event.query); });
+  }
   const focus = relayFocus();
   let refused: unknown = null;
+  const expired = new Set<string>();
   const excluded = bundle ? directIds() : null;
   const results = await askCells<CellPart[]>(m, readFrom, signal, async ({ cell, accounts, signal: s }) => {
     const cursorOf = (id: string) => cellCursors?.[id] ?? offset;
@@ -431,7 +444,7 @@ async function fetchCellsPage(
     const parts: CellPart[] = [];
     let partial: string[] = [];
     let refreshing: string[] = [];
-    const failed: string[] = [];
+    let retryable: string[] = [];
     const direct = new Map<string, Promise<void>>();
     const settled = new Map<string, PromiseSettledResult<ScannedChatsResponse>>();
     const readDirect = (id: string) => {
@@ -456,9 +469,11 @@ async function fetchCellsPage(
         if (bundled.includes(id)) readDirect(id);
       }
       for (const c of b.chats) parts.push({ accountId: c.accountId, ...readChatPage(c.body as ScannedChatsResponse, c.accountId, qc, roster) });
-      partial = [...new Set([...b.partial, ...b.failed])].filter((id) => !direct.has(id));
-      failed.push(...b.failed.filter((id) => !direct.has(id) && !b.late.includes(id)));
+      const loaded = new Set(b.chats.map((c) => c.accountId));
+      partial = bundled.filter((id) => !loaded.has(id) && !direct.has(id));
       refreshing = b.refreshing;
+      retryable = b.retryable.filter((id) => !direct.has(id));
+      for (const id of b.expired) expired.add(id);
     }
     if (direct.size && !s.aborted) {
       let stop: () => void;
@@ -479,20 +494,23 @@ async function fetchCellsPage(
         continue;
       }
       partial.push(id);
+      if (!r && s.aborted) retryable.push(id);
       if (r?.status === "rejected") {
-        failed.push(id);
+        if (r.reason instanceof RelayError && isExpiredSession(r.reason.status, r.reason.upstreamStatus)) {
+          expired.add(id);
+        }
         markIfUnknown(id, r.reason, seen);
         if (isDeepRefused(r.reason) || (cursorOf(id) > 0 && isRateLimited(r.reason))) refused ??= r.reason;
       }
     }
-    return { value: parts, partial, refreshing, failed };
-  }, { followUp, retry: refresh });
+    return { value: parts, partial, refreshing, retryable };
+  }, { offset, followUp: deferAnswer !== undefined && tag.intent !== "explicit", deferAnswer, retry: retryCells, query: cellQuery });
   signal?.throwIfAborted();
   if (refused) throw refused;
   const parts = results.flatMap((r) => r.ok ? r.value : []);
   const missing = [...new Set(results.flatMap((r) => r.ok ? r.partial : r.accounts))];
   const sort = cellSort(order);
-  const moreAccounts = [...new Set([...parts.filter((p) => p.hasMore).map((p) => p.accountId), ...missing])];
+  const moreAccounts = [...new Set([...parts.filter((p) => p.hasMore).map((p) => p.accountId), ...missing.filter((id) => !expired.has(id))])];
   const page = {
     rows: mergeCellRows(parts.map((p) => p.rows), sort), hasMore: moreAccounts.length > 0, moreAccounts,
     scanned: parts.reduce((n, p) => n + p.scanned, 0), ...(missing.length ? { partial: true, missing } : {}),
@@ -545,6 +563,8 @@ function untilIdle(qc: QueryClient, hash: string): Promise<void> {
   });
 }
 
+type CellPageParam = number | { offset: number; cellCursors: Record<string, number> };
+
 type ChatAccount = Pick<AccountMeta, "id" | "platform">;
 
 function readFromIds(
@@ -573,7 +593,7 @@ export async function refreshChatHead(
     if (!ids.length) return;
     const head = await fetchPage(
       scope, ids, 0, filter, listId, search, limit, qc,
-      { roster, priority: "user", order, caller: "warmup" },
+      { roster, priority: "user", order, caller: "warmup", queryKey: key },
     );
     qc.setQueryData<InfiniteData<StampedPage>>(key, (prev) => withHead(prev, head));
   }));
@@ -588,18 +608,47 @@ function spliceInto(ids: readonly string[], head: StampedPage, order: ChatListOr
     : prev;
 }
 
-export async function followUpCellHeads(
-  qc: QueryClient, roster: RosterSourceLike, accounts: ReadonlySet<string>,
+async function repairPage(
+  qc: QueryClient, roster: RosterSourceLike, query: Query, index: number, accounts: ReadonlySet<string>, intent?: "explicit",
 ): Promise<void> {
-  await Promise.allSettled(qc.getQueryCache().findAll({ queryKey: ["chats", "all"] }).map(async (query) => {
+  const { limit, order, accountKey, filter, listId, query: search } = decodeChatsKey(query.queryKey);
+  const data = query.state.data as InfiniteData<StampedPage, CellPageParam> | undefined;
+  const page = data?.pages[index];
+  const param = data?.pageParams[index];
+  const unknown = unknownIds();
+  const ids = page?.missing?.filter((id) => accounts.has(id) && !unknown.has(id) && page.cellCursors?.[id] !== undefined) ?? [];
+  if (!page || !ids.length || !query.getObserversCount() || tokenOf(accountKey) !== cellScopeToken()) return;
+  const cursor = typeof param === "object" ? param.offset : param ?? index * limit;
+  const settlements: ((merged: boolean) => void)[] = [];
+  let merged = false;
+  try {
+    const retry = await fetchPage({ kind: "all" }, ids, cursor, filter, listId, search, limit, qc,
+      { roster, priority: "background", order, caller: "warmup", intent, queryKey: query.queryKey, deferAnswer: (settle) => settlements.push(settle),
+        cellCursors: typeof param === "object" ? param.cellCursors : undefined });
+    if (tokenOf(accountKey) !== cellScopeToken() || qc.getQueryCache().get(query.queryHash) !== query) return;
+    const sort = cellSort(order);
+    qc.setQueryData<InfiniteData<StampedPage, CellPageParam>>(query.queryKey, (prev) => {
+      const current = prev?.pages[index];
+      if (!prev || !current || current.askedSeq !== page.askedSeq
+        || replaceEqualDeep(param, prev.pageParams[index]) !== param) return prev;
+      const pages = prev.pages.map((prior, i) => i === index ? spliceHead(prior, retry, new Set(ids), sort) : prior);
+      merged = true;
+      return { ...prev, pages };
+    });
+  } finally {
+    for (const settle of settlements) settle(merged);
+  }
+}
+
+export async function followUpCellPage(
+  qc: QueryClient, roster: RosterSourceLike, accounts: ReadonlySet<string>, offset: number, pendingQuery?: Query,
+): Promise<void> {
+  const queries = pendingQuery ? [pendingQuery] : qc.getQueryCache().findAll({ queryKey: ["chats", "all"] });
+  await Promise.allSettled(queries.map(async (query) => {
     const k = decodeChatsKey(query.queryKey);
-    const ids = k.accountKey.split(",").filter((id) => accounts.has(id));
-    if (!ids.length || !k.unfiltered || !query.getObserversCount()) return;
+    if ((!pendingQuery && !k.unfiltered) || !query.getObserversCount() || tokenOf(k.accountKey) !== cellScopeToken()) return;
     await untilIdle(qc, query.queryHash);
-    if (!(query.state.data as InfiniteData<StampedPage> | undefined)?.pages?.length) return;
-    const head = await fetchPage({ kind: "all" }, ids, 0, null, null, null, k.limit, qc,
-      { roster, priority: "background", order: k.order, caller: "warmup", followUp: true });
-    qc.setQueryData<InfiniteData<StampedPage>>(query.queryKey, spliceInto(ids, head, k.order));
+    await repairPage(qc, roster, query, offset / k.limit, accounts);
   }));
 }
 
@@ -620,16 +669,10 @@ export async function spliceCellHeads(
       return invalidateVaultQueries(qc, { queryKey: query.queryKey, exact: true });
     }
     const head = fetchPage({ kind: "all" }, ids, 0, null, null, null, k.limit, qc,
-      { roster, priority: "background", order: k.order, caller: "warmup" }).then((page) =>
+      { roster, priority: "background", order: k.order, caller: "warmup", queryKey: query.queryKey }).then((page) =>
       qc.setQueryData<InfiniteData<StampedPage>>(query.queryKey, spliceInto(ids, page, k.order)));
     if (action === "retryTail" && tail) {
-      const repair = fetchPage(
-        { kind: "all" }, missing, 0, null, null, null, k.limit, qc,
-        { roster, priority: "background", order: k.order, caller: "warmup", intent: "explicit", cellCursors: tail.cellCursors },
-      ).then((retry) => qc.setQueryData<InfiniteData<StampedPage>>(query.queryKey, (prev) => prev?.pages.at(-1) === tail
-        ? { ...prev, pages: [...prev.pages.slice(0, -1), retryTail(tail, retry, new Set(missing), cellSort(k.order))] }
-        : prev));
-      await Promise.allSettled([head, repair]);
+      await Promise.allSettled([head, repairPage(qc, roster, query, data.pages.length - 1, accounts, "explicit")]);
     } else {
       await head;
     }
@@ -804,7 +847,7 @@ export function useChatList(params: ChatListParams = {}) {
       return lastPage.cellCursors ? { offset, cellCursors: lastPage.cellCursors } : offset;
     },
     queryFn: (ctx) => {
-      const param = ctx.pageParam as number | { offset: number; cellCursors: Record<string, number> };
+      const param = ctx.pageParam as CellPageParam;
       const offset = typeof param === "object" ? param.offset : param ?? 0;
       const state = qc.getQueryState<InfiniteData<StampedPage>>(ctx.queryKey);
       const fetchMore = !!state?.fetchMeta?.fetchMore;
@@ -821,8 +864,8 @@ export function useChatList(params: ChatListParams = {}) {
       return fetchPage(
         scope, readFrom, offset, filter, listId, query, limit, qc,
         // Only a search may read ctx.signal: React Query cancels a fetch whose signal was read once its key loses its last observer, dropping a next page in flight.
-        { roster, refresh: bypass, order, signal: query ? ctx.signal : undefined, caller, intent: pending?.explicit ? "explicit" : undefined,
-          cellCursors: typeof param === "object" ? param.cellCursors : undefined },
+        { roster, refresh: bypass, retryCells: refreshOnceRef.current && !fetchMore, order, signal: query ? ctx.signal : undefined, caller, intent: pending?.explicit ? "explicit" : undefined,
+          cellCursors: typeof param === "object" ? param.cellCursors : undefined, queryKey: ctx.queryKey },
       );
     },
     staleTime: 30_000,
@@ -848,7 +891,7 @@ export function useChatList(params: ChatListParams = {}) {
 
   const headOf = (ids: readonly string[]) => fetchPage(
     scope, ids, 0, filter, listId, query, limit, qc,
-    { roster, priority: "background", order, caller: "poll" },
+    { roster, priority: "background", order, caller: "poll", queryKey },
   );
   const fetchHead = async (): Promise<HeadUpdate> => {
     const down = cellMap ? readFrom.filter((id) => !eventBus.isConnected(id)) : [];
@@ -877,6 +920,21 @@ export function useChatList(params: ChatListParams = {}) {
     return out;
   }, [q.data, placed]);
 
+  const cellQuery = cellMap && scope.kind === "all" ? qc.getQueryCache().get(keyHash) : undefined;
+  const cellStatus = useInboxCellStatus(cellQuery);
+  const { grey, loading } = useMemo(() => {
+    const grey = new Set(cellStatus.grey);
+    if (cellQuery && q.data) {
+      q.data.pages.forEach((page, index) => {
+        if (!page.missing?.length) return;
+        const param = q.data!.pageParams[index] as CellPageParam | undefined;
+        const offset = typeof param === "object" ? param.offset : param ?? index * limit;
+        const pending = !q.isPlaceholderData && cellStatus.inbox ? loadingAccounts(cellStatus.inbox, offset) : undefined;
+        for (const id of page.missing) if (!pending?.has(id)) grey.add(id);
+      });
+    }
+    return { grey, loading: new Set([...cellStatus.loading].filter((id) => !grey.has(id))) };
+  }, [cellQuery, cellStatus, limit, q.data, q.isPlaceholderData]);
   const fetchedLive = enabled && !q.isPlaceholderData && q.data?.pages[0]?.session === SESSION;
 
   const nextPage = (p: Pending) =>
@@ -912,6 +970,8 @@ export function useChatList(params: ChatListParams = {}) {
   return {
     ...q,
     data: rows,
+    grey,
+    loading,
     pages: q.data?.pages.map((p) => p.rows),
     hasMore: !!q.hasNextPage,
     scanned: q.data?.pages.reduce((sum, p) => sum + (p.scanned ?? p.rows.length), 0) ?? 0,

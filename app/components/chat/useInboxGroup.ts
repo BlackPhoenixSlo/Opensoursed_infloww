@@ -1,54 +1,36 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useState } from "react";
 
-import { useEmployeeKey } from "@/hooks/useEmployeeKey";
-import { useSplitInboxes } from "@/hooks/useSplitInbox";
+import { readInboxPicks, registerInboxPickGate, useEffectiveInbox } from "@/hooks/useInboxPickGate";
 import { chatAccountOf } from "@/lib/chatsCache";
-import { INBOX_GROUP_EVENT, inboxGroupStorageKey, parseInboxGroupPicks, pickScopeKeys, withInboxGroup, withInboxGroups, type InboxGroupPicks } from "@/lib/inboxGroupPicks";
+import { INBOX_GROUP_EVENT, pickScopeKeys, withInboxGroup, withInboxGroups, type InboxGroupPicks } from "@/lib/inboxGroupPicks";
+import { writeStored } from "@/lib/storageSync";
 import type { OFChatItem } from "@/lib/relay";
-import { inboxScope } from "@/lib/splitInbox";
-import { readStorage } from "@/lib/storageSync";
 
-function readPicks(storageKey: string | null) {
-  try { return parseInboxGroupPicks(readStorage(storageKey)); } catch { return {}; }
-}
-
-function savePick(storageKey: string | null, update: (cur: InboxGroupPicks) => InboxGroupPicks) {
-  if (storageKey === null) return;
-  try {
-    const cur = readPicks(storageKey);
-    const next = update(cur);
-    if (next === cur) return;
-    if (Object.keys(next).length === 0) window.localStorage.removeItem(storageKey);
-    else window.localStorage.setItem(storageKey, JSON.stringify(next));
-    window.dispatchEvent(new Event(INBOX_GROUP_EVENT));
-  } catch { }
+function savePick(storageKey: string, update: (cur: InboxGroupPicks) => InboxGroupPicks) {
+  const cur = readInboxPicks(storageKey);
+  const next = update(cur);
+  if (next === cur) return;
+  writeStored(storageKey, Object.keys(next).length ? JSON.stringify(next) : null, INBOX_GROUP_EVENT);
 }
 
 export function useInboxGroup(accountIds: readonly string[]) {
-  const { splits } = useSplitInboxes(accountIds);
-  const employeeKey = useEmployeeKey();
-  const storageKey = employeeKey === null ? null : inboxGroupStorageKey(employeeKey);
-  const scopeKey = accountIds.join(",");
-  const selectionKey = `${storageKey ?? ""}|${scopeKey}`;
-  const [selection, setSelection] = useState<{ selectionKey: string; group: number | null; invalidated?: number }>(
-    () => ({ selectionKey, group: readPicks(storageKey)[scopeKey] ?? null }));
-  const picked = selection.selectionKey === selectionKey ? selection.group : null;
-  const scope = useMemo(() => inboxScope(splits, picked), [splits, picked]);
-  const invalid = scope.allLoaded && picked != null && picked > scope.groupCount;
-  if (selection.selectionKey !== selectionKey) {
-    setSelection({ selectionKey, group: readPicks(storageKey)[scopeKey] ?? null });
-  } else if (invalid) {
-    setSelection({ selectionKey, group: null, invalidated: picked });
-  }
-  const invalidated = selection.selectionKey === selectionKey ? selection.invalidated : undefined;
+  const key = accountIds.join(",");
+  const [selection, setSelection] = useState<{ key: string; picks: InboxGroupPicks }>({ key, picks: {} });
+  const { scope, scopeKey, storageKey } = useEffectiveInbox(accountIds, selection.key === key ? selection.picks : undefined);
+  useLayoutEffect(() => registerInboxPickGate(accountIds, scope.of), [accountIds, scope.of]);
+  if (selection.key !== key) setSelection({ key, picks: {} });
+  const writePick = useCallback((update: (cur: InboxGroupPicks) => InboxGroupPicks) => {
+    if (storageKey === null) setSelection((prev) => ({ ...prev, picks: update(prev.picks) }));
+    else savePick(storageKey, update);
+  }, [storageKey]);
   useEffect(() => {
-    if (invalidated !== undefined) {
-      savePick(storageKey, (cur) => cur[scopeKey] === invalidated ? withInboxGroup(cur, scopeKey, null) : cur);
-    }
-  }, [invalidated, storageKey, scopeKey]);
-  const group = scope.locked ?? picked;
+    const { invalid } = scope;
+    if (invalid == null) return;
+    const clear = (cur: InboxGroupPicks) => cur[scopeKey] === invalid ? withInboxGroup(cur, scopeKey, null) : cur;
+    writePick(clear);
+  }, [scope.invalid, scopeKey, writePick]);
   const single = accountIds.length === 1 ? accountIds[0] : null;
   const inGroup = useMemo(() => {
     const of = scope.of;
@@ -60,10 +42,9 @@ export function useInboxGroup(accountIds: readonly string[]) {
   }, [scope, single]);
   return {
     groupCount: scope.groupCount,
-    group: inGroup ? group : null,
+    group: inGroup ? scope.group : null,
     setGroup: (group: number | null) => {
-      setSelection({ selectionKey, group });
-      savePick(storageKey, (cur) => withInboxGroups(cur, pickScopeKeys(scopeKey, accountIds), group));
+      writePick((cur) => withInboxGroups(cur, pickScopeKeys(scopeKey, accountIds), group));
     },
     inGroup,
     locked: scope.locked != null,

@@ -717,7 +717,8 @@ async def run(account_id: str, payload: dict, *, run_id: int) -> dict:
                 lang=fan_lang, restrict_lang=restrict_lang, echo_of=None, style_on=style_on,
                 recent_out=[b for d, b in history if d == "out"], allow_empty=False,
                 banned_words=banned_words, banned_mode=banned_mode,
-                nonnative_on=nonnative_on, spacing_on=spacing_on, name_protect=name_protect))
+                nonnative_on=nonnative_on, spacing_on=spacing_on, name_protect=name_protect,
+                every_clause=False))
             if shaped.dropped_reason == "banned":
                 skipped_banned += 1
                 log.warning("autoreply BLOCKED reply — banned word(s) %r account=%s fan=%s",

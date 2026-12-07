@@ -64,6 +64,69 @@ async def case_an_entry_inside_its_stale_window_is_not_dead():
     assert k not in rc._cache
 
 
+async def case_a_held_for_key_outlives_its_stale_window_for_peek_held_only():
+    _reset()
+    rc._held.clear()
+    rc.hold_for("list_chats", ("win",), 3600)
+    try:
+        await _put("list_chats", "A", ("win",), 600, swr=600)
+        await _put("list_chats", "A", ("page2",), 600, swr=600)
+        win, page2 = ("list_chats", "A", ("win",)), ("list_chats", "A", ("page2",))
+        now = rc.time.monotonic()
+        for k in (win, page2):
+            rc._cache[k] = (rc._cache[k][0], now - 1800)
+        _sweep_due()
+        await _put("me_stats", "A", ("x",), 60)
+        assert win not in rc._cache and page2 not in rc._cache, "past its stale window: never a hit"
+        assert rc.peek("list_chats", "A", ("win",)) is None, "raw peek (the 429 path) sees no held copy"
+        assert rc.peek_held("list_chats", "A", ("win",)) == {"k": ("win",)}, "held for the deadline path"
+        assert rc.peek_held("list_chats", "A", ("page2",)) is None and page2 not in rc._held
+        rc._held[win] = (rc._held[win][0], now - 3600 - 1)
+        assert rc.peek_held("list_chats", "A", ("win",)) is None, "past hold_for: gone"
+        _sweep_due()
+        await _put("me_stats", "A", ("y",), 60)
+        assert win not in rc._held
+    finally:
+        rc._held_for.pop(("list_chats", ("win",)), None)
+        rc._held.clear()
+
+
+async def case_a_held_for_key_survives_cap_eviction_for_peek_held():
+    _reset(cap=100)
+    rc._held.clear()
+    rc.hold_for("list_chats", ("win",), 3600)
+    try:
+        await _put("list_chats", "A", ("win",), 600, swr=600)
+        for i in range(101):
+            await _put("me_stats", f"live{i}", ("x",), 6000 + i)
+        assert ("list_chats", "A", ("win",)) not in rc._cache, "evicted first: soonest to expire"
+        assert rc.peek_held("list_chats", "A", ("win",)) == {"k": ("win",)}, "cap eviction dropped a held_for key"
+        assert len(rc._held) == 1, "only held_for keys move to _held on eviction"
+        for i in range(101, 400):
+            await _put("me_stats", f"live{i}", ("x",), 6000 + i)
+        assert rc.peek_held("list_chats", "A", ("win",)) == {"k": ("win",)}, "later cap sweeps dropped it"
+    finally:
+        rc._held_for.pop(("list_chats", ("win",)), None)
+        rc._held.clear()
+
+
+async def case_held_for_values_are_capped_and_outlast_other_held_values():
+    _reset(cap=10)
+    rc._held.clear()
+    rc.hold_for("list_chats", ("win",), 3600)
+    try:
+        now = rc.time.monotonic()
+        for i in range(25):
+            rc._held[("list_chats", f"a{i}", ("win",))] = ({}, now + i)
+        rc._held[("list_chats", "A", ("page2",))] = ({}, now + 100)
+        await _put("me_stats", "A", ("x",), 60)
+        assert ("list_chats", "A", ("page2",)) not in rc._held, "other held values go first"
+        assert sorted(int(k[1][1:]) for k in rc._held) == list(range(15, 25)), "held_for values capped, oldest first"
+    finally:
+        rc._held_for.pop(("list_chats", ("win",)), None)
+        rc._held.clear()
+
+
 async def case_crossing_the_cap_evicts_to_low_water_and_the_next_100_misses_sweep_at_most_once():
     cap, low = 1000, 800
     _reset(cap=cap)

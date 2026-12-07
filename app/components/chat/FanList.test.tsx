@@ -6,9 +6,11 @@ import { QueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 
 import { RelayError, relay, type AccountMeta, type OFChatItem } from "@/lib/relay";
+import { relayNow } from "@/lib/ageClock";
 import { UNREAD_VIEW_MAX_AGE_MS } from "@/lib/chatsCache";
 import { AllPlatformsContext, PLATFORM_KEY, resetPlatformForTests, setPlatform } from "@/lib/platform";
 import { renderWithProviders, settled } from "@/test-utils";
+import { cachedUnreadView } from "@/hooks/useChatList";
 import { useChatMessages } from "@/hooks/useChatMessages";
 import { useInboxRealtime } from "@/hooks/useInboxRealtime";
 import { PREFETCH_IDLE_TIMEOUT_MS, PREFETCH_QUIET_MS } from "@/hooks/useUnreadMessagesPrefetch";
@@ -382,7 +384,10 @@ describe("FanList", () => {
             ? { ...c, isMutedNotifications: !c.isMutedNotifications } : c) })),
         }));
       });
-      act(() => { vi.advanceTimersByTime(UNREAD_VIEW_MAX_AGE_MS - 1_000); });
+      const unreadKey = ["chats", "model", ACCOUNT_ID, "unread", null, null, 25];
+      const unreadView = cachedUnreadView(qc, unreadKey)!;
+      const remaining = unreadView.asOf + UNREAD_VIEW_MAX_AGE_MS - relayNow();
+      act(() => { vi.advanceTimersByTime(remaining - 1_000); });
       expect(screen.getByRole("button", { name: "Unread 1" })).toBeInTheDocument();
       act(() => { vi.advanceTimersByTime(1_000); });
       expect(screen.getByRole("button", { name: "Unread 2" })).toBeInTheDocument();
@@ -1809,7 +1814,7 @@ describe("FanList", () => {
       }
     });
 
-    it("keeps a newer saved pick when the displayed inbox group disappears", async () => {
+    it("uses a newer saved pick when the displayed inbox group disappears", async () => {
       employeeHydrated = true;
       serveChats(CHATS);
       const key = "chatterly:inboxGroup:anon";
@@ -1822,7 +1827,7 @@ describe("FanList", () => {
       renderFanList();
 
       await rowOf("Fixture Fan Three");
-      expect(await within(filterRow()).findByRole("button", { name: "All inboxes" })).toBeInTheDocument();
+      expect(await within(filterRow()).findByRole("button", { name: "Inbox 2" })).toBeInTheDocument();
       expect(JSON.parse(localStorage.getItem(key)!)).toEqual({ [ACCOUNT_ID]: 2 });
     });
 

@@ -12,6 +12,7 @@ import { mirrorKey } from "@/lib/ofMirrorKeys";
 import { showMenu, ORDER_GROUP, type MenuOption } from "@/lib/ofMirrorMenu";
 import { toast } from "@/lib/ofMirrorPost";
 import { message, note, SELECT_MODEL } from "@/lib/ofMirrorWrites";
+import { copyTextOrThrow } from "@/lib/clipboard";
 
 
 export type Audience = "new" | "expired" | "both";
@@ -664,7 +665,7 @@ export function useOfOffers(frameRef: RefObject<HTMLIFrameElement | null>, src: 
               qc.invalidateQueries({ queryKey: ["of-me", accountId] });
               return r;
             }),
-          copy: (t) => frame.contentWindow?.navigator.clipboard?.writeText(t) ?? Promise.reject(new Error("no clipboard")),
+          copy: (t) => copyTextOrThrow(t, frame.contentDocument),
           confirm: (t) => frame.contentWindow?.confirm(t) ?? false,
           searchPerformers: (q) =>
             relay.get<Performer[] | { list?: Performer[] }>(`/api/of/v2/users/performers-search?query=${encodeURIComponent(q)}&limit=10`, { accountId }).then((r) => (Array.isArray(r) ? r : (r?.list ?? []))),

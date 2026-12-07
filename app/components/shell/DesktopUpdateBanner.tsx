@@ -4,6 +4,7 @@ import { useEffect, useReducer, useSyncExternalStore } from "react";
 import { Check, Copy, X } from "lucide-react";
 
 import { DESKTOP_URL } from "@/lib/brand";
+import { copyText } from "@/lib/clipboard";
 import { parseVersion } from "@/lib/desktopVersion";
 import { subscribeToStorage } from "@/lib/storageSync";
 import {
@@ -62,7 +63,7 @@ export function DesktopUpdateBanner() {
   };
   const copy = () => {
     if (!command) return;
-    navigator.clipboard?.writeText(command).then(() => dispatch({ type: "copied" }), () => {});
+    void copyText(command).then((ok) => ok && dispatch({ type: "copied" }));
   };
 
   return (

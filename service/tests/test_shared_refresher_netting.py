@@ -19,6 +19,7 @@ import shared_refresher  # noqa: E402
 import shared_refresher_decide as decide  # noqa: E402
 import transaction_ingest  # noqa: E402
 import view_lease  # noqa: E402
+from unread_total_decide import WINDOW_KEY  # noqa: E402
 
 ME = {"id": 4242, "username": "creator", "notificationsCount": 3}
 PRIOR = 100.0
@@ -169,12 +170,16 @@ def _start_world(aids, *, enabled: bool, last: dict, ws: dict):
         setattr(m, k, v)
     for d in (aow._warmed_at, aow._failed_at, aow._pending, aow._exits, view_lease._holders):
         d.clear()
+    for aid in aids:
+        relay_cache.put("list_chats", aid, WINDOW_KEY, {"list": []}, 600.0)
     try:
         yield steps
     finally:
         for m, k, v in old:
             setattr(m, k, v)
         view_lease._holders.clear()
+        for aid in aids:
+            relay_cache.invalidate("list_chats", aid)
 
 
 async def _drain():

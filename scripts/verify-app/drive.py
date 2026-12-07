@@ -16,6 +16,7 @@
     drive.py tap --role button --name "Scrub video"     touch-tap
     drive.py touch-drag --testid tile-scrub --from 0.1 --to 0.8 [--axis y]   finger drag, then lift
     drive.py eval "document.querySelector('video')?.currentTime"   read page state (JSON)
+    drive.py upload --testid photo-input --file x.jpg   pick a file on a (hidden) file input
     drive.py hover --testid tile                        mouse over an element
     drive.py drag --testid tile-scrub --from 0.1 --to 0.8   press, drag across it (width fractions), release
     drive.py fill --role textbox --name "Title" --value "x"
@@ -620,6 +621,10 @@ def daemon(rid: str):
             return {"ok": True, "url": p.url, "axis": q.get("axis", "x"), "from": q["from_"], "to": q["to"]}
         if cmd == "eval":
             return {"ok": True, "url": p.url, "value": p.evaluate(q["js"])}
+        if cmd == "upload":
+            p.get_by_test_id(q["testid"]).set_input_files(q["file"])
+            settle(p)
+            return {"ok": True, "url": p.url, "file": q["file"]}
         if cmd == "hover":
             locate(p, q).hover()
             return {"ok": True, "url": p.url}
@@ -812,6 +817,9 @@ def main():
     p.add_argument("--to", type=float, default=0.9)
     p.add_argument("--axis", choices=["x", "y"], default="x")
     sp("eval", cmd_browser, "evaluate a read-only JS expression in the page; prints its JSON value").add_argument("js")
+    p = sp("upload", cmd_browser, "pick a file on a (hidden) file input, by test id")
+    p.add_argument("--testid", required=True)
+    p.add_argument("--file", required=True, type=lambda f: str(Path(f).resolve()))
     target(sp("hover", cmd_browser, "move the mouse over an element"))
     p = sp("drag", cmd_browser, "press, drag horizontally across an element (fractions of its width), release")
     target(p)

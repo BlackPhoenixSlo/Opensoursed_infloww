@@ -5,20 +5,15 @@ import { useEffect, useMemo } from "react";
 import { useQueryClient, type QueryClient } from "@tanstack/react-query";
 
 import {
-  INITIAL_MSG_NOTIF, canPop, msgNotifReducer, type Action, type MsgNotifState,
+  arbitrateMsgNotif, canPop, clearMsgNotif, msgNotifVisible, ownMsgNotifScreen, type MsgNotifArrival,
 } from "@/components/chat/msgNotif";
-import {
-  TOAST_TTL_MS, dmArrival, hasToast, patchToast, pushToast,
-} from "@/components/toastStore";
+import { dmArrival } from "@/components/toastStore";
 import { useActiveAccounts } from "@/hooks/useAccounts";
-import { useInboxPickGate } from "@/hooks/useInboxPickGate";
 import { resolveChatTarget, findFanChatRow, type ChatMessageEvent } from "@/hooks/useInboxRealtime";
 import { ofUserNameKey } from "@/hooks/useOFUser";
 import { eventBus, type EventEnvelope } from "@/lib/events";
 import { fanIdFromParam, sameUserId, type FanId } from "@/lib/fanId";
 import type { NotificationUser } from "@/lib/moneyRailStorage";
-import { notificationHref } from "@/lib/notificationLink";
-import type { NotifTypeKey } from "@/lib/notifSettings";
 import { createStoredValue } from "@/lib/storageSync";
 
 const STALE_MS = 5 * 60_000;
@@ -31,79 +26,35 @@ export const { read: readMsgNotifOn, use: useMsgNotifOn } = createStoredValue<bo
   (on) => (on ? "1" : "0"),
 );
 
-let owners = 0;
-let state: MsgNotifState = INITIAL_MSG_NOTIF;
-
-function dispatch(a: Action): MsgNotifState {
-  state = msgNotifReducer(state, a);
-  return state;
-}
-
-const visible = () => typeof document === "undefined" || document.visibilityState === "visible";
-
-// While Msg notif is on and its screen is in front, it alone toasts inbound DMs; the global message/tip toast stays out.
-export function msgNotifOwnsScreen(): boolean {
-  return owners > 0 && visible();
-}
-
 function chatOpen(qc: QueryClient, aid: string, fanId: FanId): boolean {
   return qc.getQueryCache().findAll({ queryKey: ["messages", aid] })
     .some((q) => sameUserId(q.queryKey[2] as FanId, fanId) && q.isActive());
 }
 
-interface Arrived {
-  aid: string;
-  messageId: string;
-  fanId: FanId;
-  user: NotificationUser;
-  text: string;
-  typeKey: NotifTypeKey;
-  hasText: boolean;
-}
+const allowAll = () => true;
 
-export function useMsgNotif(): void {
+export function useMsgNotif({
+  allows: picked = allowAll, scopeKey, group,
+}: { allows?: (aid: string, fanId: FanId) => boolean; scopeKey?: string; group?: number | null } = {}): void {
   const [on] = useMsgNotifOn();
   const qc = useQueryClient();
   const active = useActiveAccounts();
-  const picked = useInboxPickGate();
   const creatorOf = useMemo(
     () => new Map(active.map((a) => [a.id, a.nickname || a.name || a.id])),
     [active],
   );
 
+  useEffect(() => clearMsgNotif, [scopeKey, group]);
+
   useEffect(() => {
     if (!on) return;
-    owners += 1;
+    const release = ownMsgNotifScreen();
 
-    const pop = (n: Arrived) => {
+    const pop = (n: MsgNotifArrival) => {
       const creator = creatorOf.get(n.aid);
-      if (!picked(n.aid, n.fanId)) return;
-      if (!canPop({ on, visible: visible(), known: creator != null, chatOpen: chatOpen(qc, n.aid, n.fanId) })) return;
-      const now = Date.now();
-      const prev = state.live[n.aid];
-      if (prev && !hasToast(n.aid, prev.toastId)) dispatch({ type: "gone", accountId: n.aid });
-      const { out } = dispatch({
-        type: "arrived", accountId: n.aid, messageId: n.messageId, hasText: n.hasText, at: now, ttlMs: TOAST_TTL_MS,
-      });
-      if (out.kind === "show") {
-        pushToast({
-          id: out.toastId,
-          accountId: n.aid,
-          typeKey: n.typeKey,
-          rawType: n.typeKey,
-          user: n.user,
-          text: n.text,
-          createdAt: now,
-          bubble: false,
-          href: notificationHref(n.aid, { ...n.user, id: n.fanId }),
-          expiresAt: now + TOAST_TTL_MS,
-          msgNotif: { creator: creator!, more: 0 },
-        });
-      } else if (out.kind === "more") {
-        patchToast(n.aid, out.toastId, { msgNotif: { creator: creator!, more: out.more } });
-      } else if (out.kind === "text") {
-        patchToast(n.aid, out.toastId, { text: n.text, user: n.user });
-      }
+      if (creator == null || !picked(n.aid, n.fanId)) return;
+      if (!canPop({ visible: msgNotifVisible(), chatOpen: chatOpen(qc, n.aid, n.fanId) })) return;
+      arbitrateMsgNotif({ kind: "red", arrival: n, creator });
     };
 
     const offs = [
@@ -137,7 +88,7 @@ export function useMsgNotif(): void {
       }),
     ];
     return () => {
-      owners -= 1;
+      release();
       offs.forEach((off) => off());
     };
   }, [on, qc, creatorOf, picked]);

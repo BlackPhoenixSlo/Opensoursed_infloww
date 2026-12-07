@@ -6,6 +6,7 @@ import Link from "next/link";
 
 import { acrossCells } from "@/lib/cellStats";
 import { type CustomsResp, mergeCustoms } from "@/lib/cellReads";
+import { copyText } from "@/lib/clipboard";
 import { relay } from "@/lib/relay";
 import { fmtCents as money, fmtPrice } from "@/lib/format";
 
@@ -137,7 +138,7 @@ function Section({
   const copyHandoff = useCallback(async (r: CustomRow, p: Pane) => {
     const n = ++copySeq.current;
     try {
-      await navigator.clipboard.writeText(handoffText(r, p));
+      if (!(await copyText(handoffText(r, p)))) throw new Error("no clipboard");
       dispatch({ type: "copyDone", seq: p.seq, n, ok: true });
       setTimeout(() => dispatch({ type: "copyExpired", n }), 2000);
     } catch {

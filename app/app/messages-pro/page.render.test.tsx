@@ -555,7 +555,7 @@ describe("the Messages Pro page", () => {
     expect(sfw).toHaveAttribute("aria-checked", "false");
   });
 
-  it("✕ on the last Fan tab, active or not, leaves the Thread on \"Select any conversation to start\"", async () => {
+  it("closing the last pin clears the thread only when its fan is open", async () => {
     window.localStorage.setItem("chatterly:scope", `model:${ACCOUNT_ID}`);
     renderPage("/messages-pro");
     await userEvent.click(await screen.findByText("Fixture Fan One"));
@@ -570,8 +570,7 @@ describe("the Messages Pro page", () => {
     await userEvent.click(row(FANS[1]));
     expect(threadText()).toBe(`Creator ${ACCOUNT_ID}, Fan 200000002`);
     await userEvent.click(fanTabsStrip().getByRole("button", { name: "Close Fixture Fan One" }));
-    expect(threadText()).toBeNull();
-    expect(screen.getByText("Select any conversation to start")).toBeInTheDocument();
+    expect(threadText()).toBe(`Creator ${ACCOUNT_ID}, Fan 200000002`);
     const fanTabsRow = screen.getByRole("region", { name: "Fan tabs" });
     expect(fanTabsRow.childElementCount).toBe(2);
     expect(within(fanTabsRow).getByRole("tablist", { name: "Fan tabs strip" })).toBeEmptyDOMElement();

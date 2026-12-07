@@ -211,6 +211,30 @@ def case_reuse_decision_table():
         assert got == want, (name, got, want)
 
 
+async def case_shared_refresher_reuses_only_a_fresh_chats_window():
+    import relay_cache
+    import shared_refresher as sr
+    saved = (sr.ENABLED, sr.last_refresh, sr.cycle_for)
+    sr.ENABLED, sr.cycle_for = True, (lambda _a: 600.0)
+    sr.last_refresh = lambda _a: CLOCK[0] - 10.0
+    try:
+        with _patched():
+            relay_cache.invalidate("list_chats", P1A)
+            relay_cache.put("list_chats", P1A, WINDOW_KEY, {"list": []}, 600.0)
+            relay_cache.invalidate("list_chats", P1B)
+            relay_cache.put("list_chats", P1B, WINDOW_KEY, {"list": []}, 600.0)
+            relay_cache._cache[("list_chats", P1B, WINDOW_KEY)] = ({"list": []}, time.monotonic() - 1.0)
+            relay_cache.invalidate("list_chats", P2A)
+            got = await aow.start(("user", "u1"), [P1A, P1B, P2A], leased_first=())
+            assert got == {P1A: "reused", P1B: "started", P2A: "started"}, \
+                f"a refresher cycle that skipped the window read is no warm of the inbox: {got}"
+            await _drain()
+    finally:
+        sr.ENABLED, sr.last_refresh, sr.cycle_for = saved
+        for a in (P1A, P1B, P2A):
+            relay_cache.invalidate("list_chats", a)
+
+
 async def case_ws_kept_reuse():
     import server  # noqa: F401 — first: accounts_admin_api is imported by server.py, never first
     import accounts_admin_api
@@ -634,6 +658,46 @@ async def case_read_set_on_the_real_routes():
             for m, k, v in old:
                 setattr(m, k, v)
             for ns in ("notifications", "notifications_count", "roster_count", "list_chats"):
+                relay_cache.invalidate(ns, P1A)
+
+
+async def case_shared_warm_without_a_window_reader_fills_the_window():
+    import server
+    import relay_cache
+    import relay_coalesce
+    import shared_refresher as sr
+
+    class _MeOF(_OF):
+        def me(self):
+            self.calls.append(("me",))
+            return {"id": 4242, "username": "c"}
+
+    of = _MeOF()
+    saved = [(server, "_load_client", lambda _aid: of), (server, "_resolve_account_id", lambda _req=None: P1A),
+             (aow, "_server", aow._server), (sr, "ENABLED", True), (sr, "_window_reader", None),
+             (sr, "cycle_for", lambda _a: 600.0)]
+    with _patched():
+        old = [(m, k, getattr(m, k)) for m, k, _ in saved]
+        for m, k, v in saved:
+            setattr(m, k, v)
+        try:
+            for ns in ("notifications", "notifications_count", "roster_count", "list_chats", "users_me"):
+                relay_cache.invalidate(ns, P1A)
+            relay_coalesce.reset_for_tests()
+            assert await aow.start(("user", "u1"), [P1A], leased_first=()) == {P1A: "started"}
+            await _drain()
+            assert ("me",) in of.calls and ("chats", 25, 0) in of.calls, f"the shared warm read the window: {of.calls}"
+            assert relay_cache.peek_fresh("list_chats", P1A, WINDOW_KEY) is not None
+            n = len(of.calls)
+            aow._warmed_at.clear()
+            CLOCK[0] += aow.REUSE_S + 1
+            assert await aow.start(("user", "u2"), [P1A], leased_first=()) == {P1A: "reused"}
+            await _drain()
+            assert len(of.calls) == n, of.calls[n:]
+        finally:
+            for m, k, v in old:
+                setattr(m, k, v)
+            for ns in ("notifications", "notifications_count", "roster_count", "list_chats", "users_me"):
                 relay_cache.invalidate(ns, P1A)
 
 

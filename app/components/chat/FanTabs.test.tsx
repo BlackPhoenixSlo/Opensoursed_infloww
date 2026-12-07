@@ -230,7 +230,7 @@ describe("FanTabs with OpenInNewTabButton", () => {
     expect(document.activeElement).toBe(strip().getByRole("tab", { name: "Fixture Fan Four" }));
   });
 
-  it("closing the only tab while another Fan is open calls onClosed(null), and focus lands on the strip", async () => {
+  it("closing the only pin keeps another open Fan and focuses the strip", async () => {
     const user = userEvent.setup();
     const onClosed = vi.fn();
     const { rerender } = renderWithProviders(
@@ -241,8 +241,7 @@ describe("FanTabs with OpenInNewTabButton", () => {
 
     await user.click(strip().getByRole("button", { name: "Close Fixture Fan One" }));
     expect(strip().queryAllByRole("tab")).toHaveLength(0);
-    expect(onClosed).toHaveBeenCalledTimes(1);
-    expect(onClosed).toHaveBeenLastCalledWith(null);
+    expect(onClosed).not.toHaveBeenCalled();
     expect(document.activeElement).toBe(screen.getByRole("tablist", { name: "Fan tabs strip" }));
   });
 
@@ -414,7 +413,7 @@ describe("FanTabs with OpenInNewTabButton", () => {
     expect(onClosed).not.toHaveBeenCalled();
   });
 
-  it("with the active tab hidden, closing the last shown tab empties the strip and calls onClosed(null)", async () => {
+  it("closing the last shown tab keeps the hidden active Fan open", async () => {
     const user = userEvent.setup();
     const onClosed = vi.fn();
     const gone: StoredTab = { accountId: "100000029", fanId: "700", name: "Fixture Fan Gone" };
@@ -428,8 +427,7 @@ describe("FanTabs with OpenInNewTabButton", () => {
 
     await user.click(strip().getByRole("button", { name: "Close Fixture Fan One" }));
     expect(tabNames()).toEqual([]);
-    expect(onClosed).toHaveBeenCalledTimes(1);
-    expect(onClosed).toHaveBeenLastCalledWith(null);
+    expect(onClosed).not.toHaveBeenCalled();
     expect(stored(fanTabsKey(EMP_A.id))).toEqual([gone]);
   });
 
@@ -447,6 +445,17 @@ describe("FanTabs with OpenInNewTabButton", () => {
     rerender(<FanTabs activeKey={null} creatorId={null} onActivate={vi.fn()} onClosed={vi.fn()} />);
     expect(tabNames()).toEqual(["Fixture Fan One", "Fixture Fan Two", "Fixture Fan Three"]);
     expect(stored(fanTabsKey(EMP_A.id))).toEqual([one, two, three]);
+  });
+
+  it("keeps the open chat when another window removes another Creator's last pin", async () => {
+    const onClosed = vi.fn();
+    const key = fanTabsKey(EMP_A.id);
+    window.localStorage.setItem(key, JSON.stringify([{ accountId: AMY, fanId: SNOWFLAKE, name: "Other pin" }]));
+    renderWithProviders(
+      <FanTabs activeKey={fanTabKey(ZED, 501)} creatorId={ZED} onActivate={vi.fn()} onClosed={onClosed} />,
+    );
+    await otherWindowWrites(key, []);
+    expect(onClosed).not.toHaveBeenCalled();
   });
 
   it("closing a picked Creator's last Fan tab calls onClosed(null), never jumping to another Creator's tab", async () => {

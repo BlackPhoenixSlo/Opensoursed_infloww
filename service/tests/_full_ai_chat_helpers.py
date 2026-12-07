@@ -163,7 +163,7 @@ def _direct(raw: str, fid: int, his: str, *, girl: bool, typos: bool | None = No
             seed_id=fid, max_bubbles=mb, max_chars=600, lang="en", restrict_lang="en", echo_of=None,
             style_on=girl,
             recent_out=[], allow_empty=False, banned_words=[], banned_mode="mask",
-            nonnative_on=girl, spacing_on=girl, name_protect=[]))
+            nonnative_on=girl, spacing_on=girl, name_protect=[], every_clause=False))
         parts = shaped.parts
         if typos:
             parts = await _typos.apply_typo_throttle(A, fid, parts, random.Random(f"{fid}:{t}"),

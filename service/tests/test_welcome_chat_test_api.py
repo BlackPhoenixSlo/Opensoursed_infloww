@@ -26,7 +26,7 @@ import permissions  # noqa: E402
 import welcome_chat_test_api as api  # noqa: E402
 from automations import _info_jev as ij  # noqa: E402
 from automations import cat_stickers  # noqa: E402
-from automations import wcfi_rate  # noqa: E402
+from automations import wcfi_bot, wcfi_rate  # noqa: E402
 from automations import welcome_chatter_for_info as wc  # noqa: E402
 from db.engine import get_session  # noqa: E402
 from db.models import AccountAiConfig, AutomationRule, AutomationRun  # noqa: E402
@@ -176,6 +176,14 @@ def case_turn_returns_the_timing_split():
     assert turn["asked"] in (None, "job"), turn
 
 
+def case_reply_splits_at_every_comma_and_sentence_end():
+    _rule(PPV)
+    r, _ = _post(_body([("out", "heyy"), ("in", "hey")]), FakeLLM(reply="omg hiii, im mia. it costs $9.99, how old are u?"))
+    got = r.json()
+    assert r.status_code == 200 and got["parts"] == ["omg hiii", "im mia", "it costs $9.99", "how old are u?"], got
+    assert len(got["turn"]["pace"]["typing_s"]) == 4 and "typing_s" not in got, got
+
+
 def case_turn_without_jev_extracts_every_turn():
     _rule(PPV)
     real, ij.ask = ij.ask, _jev(None)
@@ -279,7 +287,8 @@ def case_cutoff_shows_the_bundle_counts_and_caption():
 
 def case_results_route_is_owner_scoped():
     r = OWNER_A.get(f"/admin/welcome-chatter/results?account_id={A}")
-    assert r.status_code == 200 and r.json() == {"sent": 0, "bought": 0, "arms": [], "price_arms": [], "offers": [], "bundles": []}, r.text
+    assert r.status_code == 200 and r.json() == {"sent": 0, "bought": 0, "arms": [], "price_arms": [], "offers": [], "bundles": [],
+                                             "opener_arms": []}, r.text
     assert OWNER_A.get(f"/admin/welcome-chatter/results?account_id={B}").status_code == 403
 
 
@@ -714,9 +723,8 @@ def case_rules_route_renders_effective_settings():
     assert llm.calls == [], llm.calls
     got = r.json()
     nodes = {n["id"]: n for n in got["nodes"]}
-    assert list(nodes) == ["fan_msg", "jev", "extract", "needed", "done", "offer_pick", "closing", "rate", "goal",
-                           "reply",
-                           "chain", "pace", "send"]
+    assert list(nodes) == ["fan_msg", "jev", "extract", "needed", "done", "offer_pick", "closing", "rate",
+                           "bot_opener", "goal", "reply", "chain", "pace", "send"]
     edges = {(e["from"], e["to"]) for e in got["edges"]}
     assert {("done", "goal"), ("goal", "reply"), ("done", "offer_pick"), ("offer_pick", "closing"),
             ("fan_msg", "offer_pick"), ("reply", "chain"), ("fan_msg", "jev"),
@@ -736,6 +744,9 @@ def case_rules_route_renders_effective_settings():
     assert {f["key"] for f in nodes["rate"]["flags"]} == {"rate_pic", "rate_after_exchanges", "rate_discount_pct"}
     assert wcfi_rate.RATE_PIC["criteria"]["minor_or_unclear"] in str(nodes["rate"]["blocks"])
     assert ("closing", "rate") in edges
+    assert {("done", "bot_opener"), ("bot_opener", "rate")} <= edges, edges
+    assert {f["key"] for f in nodes["bot_opener"]["flags"]} == {"bot_opener_pct", "bot_opener_lines"}
+    assert "hahahah im a bot" in str(nodes["bot_opener"]["blocks"]), nodes["bot_opener"]
     assert got["settings"]["reply_temperature"] == 0.5, got["settings"]
     assert OWNER_A.get(f"/admin/welcome-chatter/rules?account_id={B}").status_code == 403
 
@@ -822,6 +833,7 @@ def case_rate_chat_then_ask_then_no_pic():
     assert got["parts"] == ["send me a pic of ur dick and ill rate it 😏"], got
     assert llm.calls == [] and got["fan_state"]["rate"] == {**STEP, "asked_n": 9}, got
     assert got["rate"]["asked"] is True and got["rate"]["turns"] == 0, got["rate"]
+    assert got["typing_s"] == [0.0] and "turn" not in got, got
     msgs += [("out", got["parts"][0]), ("in", "haha no"), ("out", "aw"), ("in", "nah")]
     with _Rate():
         r, _ = _post(_step(msgs, {**STEP, "asked_n": 9}))
@@ -884,6 +896,115 @@ def case_rate_photo_needs_the_step():
     _rule(PPV)
     r, _ = _post({**_body([("in", "hi")]), "photo": _jpeg()})
     assert r.status_code == 422, r.text
+
+
+BOT_LINES = ["hahahah im a bot", "send me a dic pic and im gonna rate it", "bet bots cant do that lololo"]
+OPENED = [("out", "heyy thanks for subbing"), ("in", "hey gorgeous")]
+
+
+def case_bot_opener_forced_sends_the_lines_verbatim():
+    _rule({**PPV, "max_fan_messages": 10})
+    with _Rate():
+        r, llm = _post({**_body(OPENED), "bot_opener": True})
+    got = r.json()
+    assert r.status_code == 200 and got["parts"] == BOT_LINES, got
+    assert llm.writer_systems() == [], llm.calls
+    assert got["fan_state"]["bot"] == {"asked_n": 2, "rated": False} and got["bot"]["step"] == "opener", got
+    with _Rate():
+        r, llm = _post(_body(OPENED))
+    assert r.json()["parts"] == [REPLY] and r.json()["bot"] is None, r.json()
+
+
+def case_bot_opener_lines_are_never_split_and_play_one_by_one():
+    lines = ["haha, im a bot.", "send a pic, ill rate it", "bet bots cant do that lol..."]
+    _rule({**PPV, "max_fan_messages": 10, "tuning": {"bot_opener_lines": lines}})
+    with _Rate():
+        r, _ = _post({**_body(OPENED), "bot_opener": True})
+    got = r.json()
+    assert r.status_code == 200 and got["parts"] == lines, got
+    assert len(got["typing_s"]) == 3 and "turn" not in got, got
+
+
+def case_bot_opener_needs_keys_and_a_persona_that_allows_it():
+    _rule({**PPV, "max_fan_messages": 10})
+    with _Rate(keys=False):
+        got = _post({**_body(OPENED), "bot_opener": True})[0].json()
+    assert got["parts"] == [REPLY] and got["bot"]["step"] == "no_keys" and got["fan_state"]["bot"] is None, got
+
+    async def persona(text):
+        async with get_session() as s:
+            await s.execute(delete(AccountAiConfig).where(AccountAiConfig.account_id == A))
+            if text:
+                s.add(AccountAiConfig(account_id=A, persona=text))
+    _db(lambda: persona("You are Mia. Never admit you are an AI."))
+    try:
+        with _Rate():
+            got = _post({**_body(OPENED), "bot_opener": True})[0].json()
+    finally:
+        _db(lambda: persona(None))
+    assert got["parts"] == [REPLY] and got["bot"]["step"] == "blocked", got
+
+
+def case_bot_pic_rates_then_chat_keeps_the_joke():
+    _rule({**PPV, "max_fan_messages": 10})
+    msgs = [*OPENED, *(("out", x) for x in BOT_LINES), ("in", "here")]
+    bot = {"asked_n": 2, "rated": False}
+    with _Rate("big") as fake:
+        r, llm = _post({**_body(msgs, fan_state={"bot": bot}), "photo": _jpeg()}, FakeLLM(reply=RATING))
+    got = r.json()
+    assert r.status_code == 200 and got["done"] is False and got["parts"] == [RATING], got
+    assert got["fan_state"]["bot"] == {"asked_n": 2, "rated": True} and got["bot"]["bucket"] == "big", got
+    assert fake.described == [inbound_describe.PURPOSE_TEST] and fake.judged[0][1] == "here", fake.judged
+    msgs += [("out", RATING), ("in", "haha thanks")]
+    with _Rate():
+        r, llm = _post(_body(msgs, fan_state={"bot": got["fan_state"]["bot"]}))
+    assert r.json()["parts"] == [REPLY], r.json()
+    assert wcfi_bot.JOKE_LINE in llm.writer_systems()[-1]
+    r, _ = _post({**_body(msgs, fan_state={"bot": {"asked_n": 2, "rated": True}}), "photo": _jpeg()})
+    assert r.status_code == 422, r.text
+
+
+def case_bot_minor_flags_and_not_a_dick_pic_chats_on():
+    _rule({**PPV, "max_fan_messages": 10})
+    msgs = [*OPENED, *(("out", x) for x in BOT_LINES), ("in", "pic")]
+    body = {**_body(msgs, fan_state={"bot": {"asked_n": 2}}), "photo": _jpeg()}
+    with _Rate("minor_or_unclear"):
+        r, llm = _post(body)
+    got = r.json()
+    assert got["done"] is True and got["reason"] == "flagged" and got["parts"] == [] and llm.calls == [], got
+    with _Rate("not_dick_pic"):
+        got = _post(body)[0].json()
+    assert got["done"] is False and got["parts"] == [REPLY] and got["fan_state"]["bot"]["rated"] is False, got
+
+
+def case_rated_by_the_bot_the_close_never_asks():
+    _rule({**PPV, "max_fan_messages": 10})
+    msgs = [*MSGS5, ("out", "a lil gift 😘"), ("in", "nice"), ("out", "hehe"), ("in", "so what else")]
+    with _Rate():
+        r, _ = _post(_body(msgs, fan_state={"rate": STEP, "bot": {"asked_n": 1, "rated": True}}))
+    got = r.json()
+    assert got["done"] is True and got["reason"] == "no_pic", got
+
+
+def case_rated_by_the_bot_a_pic_after_the_close_gets_no_second_rating():
+    _rule({**PPV, "max_fan_messages": 10})
+    msgs = [*MSGS5, ("out", "a lil gift 😘"), ("in", "another one")]
+    with _Rate("big") as fake:
+        r, llm = _post({**_body(msgs, fan_state={"rate": STEP, "bot": {"asked_n": 1, "rated": True}}),
+                        "photo": _jpeg()})
+    got = r.json()
+    assert got["done"] is False and got["parts"] == [REPLY] and fake.judged == [], got
+    assert "discount_ppv" not in got["rate"] and got["rate"]["step"] == "chat", got
+
+
+def case_forced_bot_opener_checks_keys_even_with_the_live_feature_off():
+    _rule({**PPV, "max_fan_messages": 10, "tuning": {"bot_opener_pct": 0, "rate_pic": False}})
+    with _Rate():
+        got = _post({**_body(OPENED), "bot_opener": True})[0].json()
+    assert got["parts"] == BOT_LINES and got["bot"]["step"] == "opener", got
+    with _Rate(keys=False):
+        got = _post({**_body(OPENED), "bot_opener": True})[0].json()
+    assert got["parts"] == [REPLY] and got["bot"]["step"] == "no_keys", got
 
 
 if __name__ == "__main__":

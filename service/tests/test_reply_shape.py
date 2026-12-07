@@ -16,13 +16,14 @@ CAP_PREFIX = "a" * 593 + " "
 
 
 def _ctx(*, lang, echo_of, allow_empty, style_on=False, banned_words=(),
-         banned_mode="block", nonnative_on=False, spacing_on=False) -> rs.ShapeCtx:
+         banned_mode="block", nonnative_on=False, spacing_on=False, every_clause=False) -> rs.ShapeCtx:
     return rs.ShapeCtx(seed_id=FAN, max_bubbles=3 if style_on else 2, max_chars=600,
                        lang=lang or "en", restrict_lang=lang or "en", echo_of=echo_of,
                        style_on=style_on,
                        recent_out=[b for d, b in HIST if d == "out"], allow_empty=allow_empty,
                        banned_words=banned_words, banned_mode=banned_mode,
-                       nonnative_on=nonnative_on, spacing_on=spacing_on, name_protect=["Jack"])
+                       nonnative_on=nonnative_on, spacing_on=spacing_on, name_protect=["Jack"],
+                       every_clause=every_clause)
 
 
 def _wcfi_ctx(lang="en", sticker=False, **k) -> rs.ShapeCtx:
@@ -127,7 +128,7 @@ def case_privacy_no_of_list_pt_openers() -> None:
                            restrict_lang=restrict_lang, echo_of=None, style_on=True,
                            recent_out=list(recent), allow_empty=False, banned_words=(),
                            banned_mode="block", nonnative_on=False, spacing_on=False,
-                           name_protect=[])
+                           name_protect=[], every_clause=False)
     raw = "¿me coma, animal? meet me"
     assert _got(rs.shape_parts(raw, ctx(None))) == (["me coma", "animal? meet me"], None, [])
     assert _got(rs.shape_parts(raw, ctx("en"))) == (["me cooma", "aanimal? meeet me"], None, [])

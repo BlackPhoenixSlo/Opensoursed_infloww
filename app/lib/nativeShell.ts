@@ -1,6 +1,7 @@
 "use client";
 
 import { useSyncExternalStore } from "react";
+import { copyText } from "@/lib/clipboard";
 
 type ListenerHandle = { remove: () => Promise<void> };
 type PermissionState = { receive: "granted" | "denied" | "prompt" | "prompt-with-rationale" };
@@ -78,9 +79,7 @@ export async function shareOrCopy(text: string): Promise<"shared" | "copied" | n
       if (await nativeShare(text)) return "shared";
     } catch { }
   }
-  if (!navigator.clipboard?.writeText) return null;
-  await navigator.clipboard.writeText(text);
-  return "copied";
+  return (await copyText(text)) ? "copied" : null;
 }
 
 const LEFT_SERVER = "native-shell:left-server";

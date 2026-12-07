@@ -8,6 +8,7 @@ import type { PagedBody, Picks, StatsData } from "@/lib/ofMirrorStatsSources";
 import { add, at, cell, dateOf, dayText, display, elOf, enable, iconOf, isObj, level, moreAt, num, ofCount, pickTabs, setAttr, setClass, setText, swapIn, track } from "@/lib/ofMirrorStatsDom";
 import { drawPair, intoRows, seriesOf, usersLink } from "@/lib/ofMirrorStatsKit";
 import { toast } from "@/lib/ofMirrorPost";
+import { copyText } from "@/lib/clipboard";
 
 export interface ProfileStats {
   topCountries?: { hasMore?: boolean; totals?: Record<string, unknown>; rows?: { rank?: number; countryName?: string; countryCode?: string; viewsCount?: Record<string, unknown> }[] };
@@ -284,10 +285,8 @@ function bindCopy(doc: Document) {
   doc.addEventListener("click", (ev) => {
     const icon = (ev.target as Element | null)?.closest?.("[data-oi-copy]");
     if (!icon) return;
-    const clipboard = doc.defaultView?.navigator.clipboard;
-    const failed = () => toast(doc, "Failed to copy to clipboard");
-    if (!clipboard) return failed();
-    clipboard.writeText(icon.getAttribute("data-oi-copy")!).then(() => toast(doc, "Tracking link copied!"), failed);
+    void copyText(icon.getAttribute("data-oi-copy")!, doc).then((ok) =>
+      toast(doc, ok ? "Tracking link copied!" : "Failed to copy to clipboard"));
   });
 }
 

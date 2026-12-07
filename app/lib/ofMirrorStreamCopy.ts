@@ -6,6 +6,7 @@ import { mirrorPageOfPath } from "@/lib/of-mirror-route";
 import { note, NOT_YET, SELECT_MODEL } from "@/lib/ofMirrorWrites";
 import { closeMenu, showMenu } from "@/lib/ofMirrorMenu";
 import { drawObsServer, fieldByLabel, OBS_SERVERS, obsPair, obsSelect, shownObsServer, type ObsServer } from "@/lib/ofMirrorObsServer";
+import { copyText } from "@/lib/clipboard";
 
 export type StreamCopy = "server" | "key" | "chat" | "widgets";
 export type StreamCopyResult = { text: string; toast: string } | { note: string; error: boolean };
@@ -96,12 +97,7 @@ export function bindStreamCopy(doc: Document, settings: () => unknown, selected:
     const r = streamCopy(control, settings(), link, selected, shownObsServer(doc));
     if ("note" in r) return note(doc, b, r.note, r.error);
     const fail = control === "key" ? NO_KEY : NO_LINK;
-    const clipboard = doc.defaultView?.navigator.clipboard;
-    if (!clipboard) return note(doc, b, fail, true);
-    clipboard.writeText(r.text).then(
-      () => void toast(doc, r.toast),
-      () => note(doc, b, fail, true),
-    );
+    void copyText(r.text, doc).then((ok) => (ok ? void toast(doc, r.toast) : note(doc, b, fail, true)));
   };
   doc.addEventListener("click", onClick);
   return () => {

@@ -125,7 +125,7 @@ SAME_EFFECTS = {
         "scrape_fan": {"run": ("table:chats", "table:fans", "table:messages", "table:scrape_history")},
         "unsend_messages": {"chat": ("POST /message/delete", "table:actions", "table:messages")},
         "welcome_chatter_for_info": dict.fromkeys(("run", "spanish"), (
-            "POST /message", "POST /message/ack", "table:chats", "table:fans", "table:messages")),
+            "POST /message/ack", "POST /message×2", "table:chats", "table:fans", "table:messages")),
     },
     "onlyfans": {
         "auto_stories": {"story": ("post_story_from_url",)},
@@ -137,7 +137,7 @@ SAME_EFFECTS = {
         "unsend_messages": {"mass": ("cancel_scheduled", "table:actions", "table:mass_broadcast_cache"),
                             "chat": ("table:actions", "table:messages", "unsend_message")},
         "welcome_chatter_for_info": dict.fromkeys(("run", "spanish"), (
-            "mark_chat_read", "send_message", "table:chats", "table:fans", "table:messages")),
+            "mark_chat_read", "send_message×2", "table:chats", "table:fans", "table:messages")),
     },
     "privacy": {"scrape_chats": {"sweep": ("table:chats", "table:fans", "table:messages", "table:scrape_history")},
                 "scrape_fan": {"run": ("table:scrape_history",)}},
@@ -1057,18 +1057,18 @@ async def case_a_leaking_autoreply_sends_one_canned_deflection_on_both_platforms
 
 
 async def case_the_spanish_welcome_sends_the_same_restricted_spanish_text_on_both_platforms():
-    text = "estás doormida? cuéntame más"
+    texts = ["estás doormida?", "cuéntame más"]
     ack = ("/message/ack", {"messageIds": ["900000000000000304"], "type": 2})
-    want_wire = {"fansly": [ack, ("/message/typing", {"groupId": _FAN_GROUP}), _fansly_send(text)],
-                 "onlyfans": [_of_send(text)]}
+    want_wire = {"fansly": [ack, ("/message/typing", {"groupId": _FAN_GROUP}), *map(_fansly_send, texts)],
+                 "onlyfans": [*map(_of_send, texts)]}
     want_calls = {"fansly": [_GROUPS_READ, ("GET", "/message", None), ("POST", *ack), _GROUPS_READ, _TYPING_POST,
-                             ("POST", "/message", text)],
-                  "onlyfans": ["mark_chat_read", "send_message"]}
+                             *(("POST", "/message", t) for t in texts)],
+                  "onlyfans": ["mark_chat_read", "send_message", "send_message"]}
     for platform in ("fansly", "onlyfans"):
         t = await _turn(platform, "welcome_chatter_for_info", "spanish")
         assert t.got == _typed(platform, expected_run(platform, "welcome_chatter_for_info", "spanish")), (platform, t.got)
-        assert (_visible(platform, t.wire), _unstamped(t.wire)) == ([text], want_wire[platform]), (platform, t.wire)
-        assert (t.calls, t.frames) == (want_calls[platform], [] if platform == "fansly" else [_FRAME]), (platform, t)
+        assert (_visible(platform, t.wire), _unstamped(t.wire)) == (texts, want_wire[platform]), (platform, t.wire)
+        assert (t.calls, t.frames) == (want_calls[platform], [] if platform == "fansly" else [_FRAME] * len(texts)), (platform, t)
         assert (t.again[:2], t.later) == (("ok", None), []), (platform, t.again, t.later)
         assert await _runs_and_jobs(t.aid) == ([("ok", None)] * 2, [("welcome_chatter_for_info", "done")] * 2), platform
 

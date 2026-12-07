@@ -394,9 +394,8 @@ describe("referral earnings and chargeback ratio", () => {
     applyMoney(doc, "statements/referrals", { meId: 80000112 });
     expect(texts(doc, ".b-referrals__copy-description")).toEqual(["https://onlyfans.com?ref=80000112"]);
     copy.click();
-    await Promise.resolve();
     expect(writeText).toHaveBeenCalledWith("https://onlyfans.com?ref=80000112");
-    expect(doc.getElementById("oi-note")?.textContent).toBe("Link copied");
+    await vi.waitFor(() => expect(doc.getElementById("oi-note")?.textContent).toBe("Link copied"));
     doc.getElementById("oi-note")!.remove();
     applyMoney(doc, "statements/referrals", {});
     expect(doc.documentElement.innerHTML).toBe(html);

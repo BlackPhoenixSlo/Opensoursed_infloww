@@ -36,7 +36,3 @@ export function pickScopeKeys(scopeKey: string, accountIds: readonly string[]): 
 export function withInboxGroups(picks: InboxGroupPicks, scopeKeys: readonly string[], group: number | null): InboxGroupPicks {
   return scopeKeys.reduce((cur, key) => withInboxGroup(cur, key, group), picks);
 }
-
-export function accountPicks(picks: InboxGroupPicks): InboxGroupPicks {
-  return Object.fromEntries(Object.entries(picks).filter(([key]) => !key.includes(",")));
-}

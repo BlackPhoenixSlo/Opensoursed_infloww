@@ -8,7 +8,7 @@ from db.models import Fan
 from . import _daylog, _language
 from . import welcome_chatter_for_info as wc
 from . import _info_jev as ij
-from . import wcfi_bundle, wcfi_offers
+from . import wcfi_bot, wcfi_bundle, wcfi_offers
 from . import _welcome_pace as wp
 from . import wcfi_rate as wr
 from ._clock import clock_line
@@ -20,6 +20,7 @@ _IJ = "service/automations/_info_jev.py"
 _WB = "service/automations/wcfi_bundle.py"
 _WP = "service/automations/_welcome_pace.py"
 _WR = "service/automations/wcfi_rate.py"
+_WT = "service/automations/wcfi_bot.py"
 SAMPLE_CHAT = (("out", "heyy thanks for subbing 🙈"), ("in", "hey gorgeous, just got off work, long day"))
 SAMPLE_NOTE = ("Sample: a new fan with nothing on file, this two-line chat, no profile, no day log, "
                "no stickers. A real turn fills in his facts and the real chat.")
@@ -102,6 +103,12 @@ def _flags(cfg) -> dict[str, dict[str, Any]]:
                                  "default": d.rate_after_exchanges},
         "rate_discount_pct": {"key": "rate_discount_pct", "label": f"Discount {s.rate_discount_pct}%",
                               "default": f"{d.rate_discount_pct}%"},
+        "bot_opener_pct": {"key": "bot_opener_pct", "label": "Bot opener " + (
+            f"{s.bot_opener_pct}% of new fans" if cfg.bot_on and not cfg.bot_blocked
+            else "off" if not s.bot_opener_pct else "off (persona or guardrail forbids admitting AI)" if cfg.bot_blocked
+            else "off (no Qwen/Jev key)"), "default": f"{d.bot_opener_pct}%"},
+        "bot_opener_lines": {"key": "bot_opener_lines", "label": f"Bot lines {len(s.bot_opener_lines)}",
+                             "default": f"{len(d.bot_opener_lines)} lines"},
     }
 
 
@@ -276,6 +283,30 @@ def nodes(cfg) -> list[dict[str, Any]]:
                _list("Saved", ["rating bucket + a short description in our fan facts (never OnlyFans notes)"],
                      f"{_WR}:_rate")],
               [fl["rate_pic"], fl["rate_after_exchanges"], fl["rate_discount_pct"]]),
+        _node("bot_opener", "Bot opener (\"im a bot\" + rate)", "send",
+              "His first message gets either these lines as written, or the normal reply; split per fan to see which "
+              "sells better.",
+              [_table("Arm", [["when", "then"],
+                              ["the lane's first reply to him, his first message, after our recorded welcome for "
+                               "this subscription", f"{s.bot_opener_pct}% of fans "
+                               "(seeded by fan id): the lines below; the rest: the normal reply"],
+                              ["the persona or guardrail says never reveal being AI / automated, or no Qwen/Jev key",
+                               "normal reply for all (blocked fans logged)"],
+                              ["the lines did not all land", "next turn sends them again under the same send-op keys"],
+                              ["a photo from him after the last line landed", "the Rate his pic read + Jev call, then the "
+                               "rating; not a dick pic: normal reply; maybe a minor: paused + flagged"],
+                              ["no photo, or after the rating", "normal welcome chat, then the closing PPV"],
+                              ["rated here", "the rate step after the closing PPV never asks or rates again, "
+                               "no discount PPV"]],
+                      f"{_WT}:arm_of"),
+               _list("Lines (one bubble each, sent as written: no rewrite, typos or emoji strip)",
+                     s.bot_opener_lines, f"{_WS}:BOT_OPENER_LINES", doc="NEW-184"),
+               _text("Reply writer line on later turns (bot arm)", wcfi_bot.JOKE_LINE, f"{_WT}:JOKE_LINE",
+                     doc="NEW-184"),
+               _list("Saved", ["arm + time in fan_state `_welcome_opener` before the send, delivery time + message "
+                               "ids once it lands (both arms), the rating there too; results card compares delivered "
+                               "arms, pics = a photo from him after the opener landed"], f"{_WT}:assign")],
+              [fl["bot_opener_pct"], fl["bot_opener_lines"]]),
         _node("goal", "Goal slot", "decide",
               "Picks this message's goal: ask one question, take a breather, answer him, or just chat.",
               [_table("Pick", [["when", "goal"],
@@ -343,6 +374,8 @@ def nodes(cfg) -> list[dict[str, Any]]:
 
 def edges() -> list[dict[str, str]]:
     e = [("fan_msg", "jev", "his turn"), ("fan_msg", "offer_pick", "cutoff"),
+         ("done", "bot_opener", "first reply"), ("bot_opener", "pace", "bot lines"),
+         ("bot_opener", "rate", "his pic"),
          ("jev", "extract", "new fact"), ("jev", "goal", "next question"), ("jev", "pace", "reply kind"),
          ("extract", "needed", "facts"), ("needed", "done", "still needed"),
          ("done", "offer_pick", "gathered · max replies"), ("offer_pick", "closing", "offer or standard"),

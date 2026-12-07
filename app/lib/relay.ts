@@ -178,6 +178,10 @@ export function isRateLimited(error: unknown): boolean {
   return error instanceof RelayError && (error.status === 429 || error.upstreamStatus === 429);
 }
 
+export function isExpiredSession(status: unknown, upstreamStatus: unknown): boolean {
+  return status === 401 || status === 403 || upstreamStatus === 401 || upstreamStatus === 403;
+}
+
 const GATEWAY_STATUSES = new Set([502, 503, 504]);
 
 // The relay normally returns structured errors; a bare 502–504 can come from the proxy.

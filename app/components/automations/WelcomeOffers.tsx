@@ -111,13 +111,16 @@ function FolderOptions({ label, list }: { label: string; list: SellFolder[] }) {
 }
 
 interface ResultRow { key: string | number | null; sent: number; bought: number; buy_rate: number; usd_per_fan: number }
+interface OpenerRow { key: string; fans: number; pics: number; bought: number; buy_rate: number; usd_per_fan: number }
 export interface WelcomeResults {
   sent: number; bought: number; arms?: ResultRow[]; price_arms: ResultRow[]; offers: ResultRow[]; bundles?: ResultRow[];
+  opener_arms?: OpenerRow[];
 }
 
 const ARM_NAMES: Record<string, string> = {
   bundle: "Tease bundle", offer: "Offer folder pick", standard: "Standard closing PPV",
 };
+const OPENER_NAMES: Record<string, string> = { bot_rate: "\"im a bot\" + rate", normal: "Normal reply" };
 
 const pct = (r: number) => `${Math.round(r * 1000) / 10}%`;
 const usd = (n: number) => `$${n.toFixed(2)}`;
@@ -136,6 +139,7 @@ export function ClosingResults({ accountId }: { accountId: string }) {
         they take the price arms). Bought = he unlocked that message. $ per fan = what it made divided by fans sent.
         Small n means it is too early to call.
       </p>
+      {!!q.data?.opener_arms?.length && <OpenerTable rows={q.data.opener_arms} />}
       {q.isPending ? <p className={HINT}>Loading…</p>
         : q.isError ? <p className="text-[12px] text-err">{(q.error as Error)?.message || "Couldn't load results."}</p>
           : !q.data?.sent ? <p className={HINT}>No closing PPV sent yet.</p>
@@ -181,6 +185,40 @@ function ResultTable({ title, rows, name }: { title: string; rows: ResultRow[]; 
           ))}
         </tbody>
       </table>
+    </div>
+  );
+}
+
+function OpenerTable({ rows }: { rows: OpenerRow[] }) {
+  return (
+    <div className="space-y-1">
+      <p className={HINT}>
+        First reply, per fan: the bot lines or the normal reply. Pics = fans who sent a photo after either; bought =
+        he unlocked the closing PPV; $ per fan = closing + discount PPV money divided by every fan in that arm.
+      </p>
+      <div className="overflow-x-auto">
+        <table aria-label="Results by opener" className={IF_TABLE.table}>
+          <thead>
+            <tr>
+              {["Opener", "Fans (n)", "Pics sent", "Closing bought", "Buy rate", "$ per fan"].map((h) => (
+                <th key={h} className={cn(IF_TABLE.th, "h-9")}>{h}</th>
+              ))}
+            </tr>
+          </thead>
+          <tbody>
+            {rows.map((r) => (
+              <tr key={r.key} className={IF_TABLE.row}>
+                <td className={cn(IF_TABLE.td, "py-2")}>{OPENER_NAMES[r.key] ?? r.key}</td>
+                <td className={cn(IF_TABLE.td, "py-2 tabular-nums")}>{r.fans}</td>
+                <td className={cn(IF_TABLE.td, "py-2 tabular-nums")}>{r.pics}</td>
+                <td className={cn(IF_TABLE.td, "py-2 tabular-nums")}>{r.bought}</td>
+                <td className={cn(IF_TABLE.td, "py-2 tabular-nums")}>{pct(r.buy_rate)}</td>
+                <td className={cn(IF_TABLE.td, "py-2 tabular-nums")}>{usd(r.usd_per_fan)}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
     </div>
   );
 }
