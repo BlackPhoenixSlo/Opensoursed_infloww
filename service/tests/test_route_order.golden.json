@@ -1,4 +1,4 @@
-{"openapi_sha1": "a01dab4912a468c3b9dab2fb83d84e74c682b433",
+{"openapi_sha1": "076e8282a344a6e3a384a48325c2219296f19a0b",
  "routes": [
   ["GET,HEAD", "/openapi.json", "openapi"],
   ["GET,HEAD", "/docs", "swagger_ui_html"],
@@ -35,6 +35,7 @@
   ["GET", "/admin/stats/fan-report", "fan_report"],
   ["GET", "/admin/stats/chat-export", "chat_export"],
   ["POST", "/admin/stats/chat-export/pull", "chat_export_pull"],
+  ["GET", "/admin/stats/chat-export/pull", "chat_export_pull_status"],
   ["GET", "/admin/stats/chat-export/thread", "chat_export_thread"],
   ["GET", "/admin/stats/automation-runs", "automation_runs"],
   ["GET", "/admin/stats/per-employee", "per_employee"],

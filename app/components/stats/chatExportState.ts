@@ -60,7 +60,7 @@ const same = (a: FanId, b: FanId) => String(a) === String(b);
 const picked = (s: ChatExportState, fanId: FanId) => s.picks.some((r) => same(r.fan_id, fanId));
 export const isPicked = (s: ChatExportState, creator: string, fanId: FanId) => s.scope === creator && picked(s, fanId);
 export const openFan = (s: ChatExportState, creator: string) => (s.scope === creator ? s.open : null);
-const running = (s: ChatExportState) => s.run.phase === "pulling" || s.run.phase === "running";
+export const isRunning = (s: ChatExportState) => s.run.phase === "pulling" || s.run.phase === "running";
 
 function adopt(s: ChatExportState, creator: string): ChatExportState {
   return s.scope === creator ? s : { ...s, scope: creator, open: null, picks: [] };
@@ -73,23 +73,23 @@ export function chatExportReducer(state: ChatExportState, action: Action): ChatE
     case "apply": {
       const min = dollarsToCents(state.minText);
       const max = dollarsToCents(state.maxText);
-      if (min === null || max === null) return { ...state, rangeError: "Enter dollar amounts, like 10 or 500" };
+      if (min === null || max === null) return { ...state, rangeError: "Enter amounts, like 10 or 500" };
       if (max < min) return { ...state, rangeError: "Max must be at least min" };
       if (min === state.range.min && max === state.range.max) return state.rangeError ? { ...state, rangeError: null } : state;
-      return { ...state, range: { min, max }, rangeError: null, offset: 0, open: null, picks: running(state) ? state.picks : [] };
+      return { ...state, range: { min, max }, rangeError: null, offset: 0, open: null, picks: isRunning(state) ? state.picks : [] };
     }
     case "page":
       return { ...state, offset: Math.max(0, action.offset), open: null };
     case "creator":
-      return running(state) ? state
+      return isRunning(state) ? state
         : { ...INITIAL_STATE, scope: action.id, minText: state.minText, maxText: state.maxText, range: state.range };
     case "toggleOpen": {
-      if (running(state) && state.scope !== action.creator) return state;
+      if (isRunning(state) && state.scope !== action.creator) return state;
       const base = adopt(state, action.creator);
       return { ...base, open: base.open !== null && same(base.open, action.fanId) ? null : action.fanId };
     }
     case "togglePick": {
-      if (running(state)) return state;
+      if (isRunning(state)) return state;
       const base = adopt(state, action.creator);
       if (picked(base, action.row.fan_id)) {
         return { ...base, picks: base.picks.filter((r) => !same(r.fan_id, action.row.fan_id)) };
@@ -98,7 +98,7 @@ export function chatExportReducer(state: ChatExportState, action: Action): ChatE
       return { ...base, picks: [...base.picks, action.row] };
     }
     case "pickAll": {
-      if (running(state)) return state;
+      if (isRunning(state)) return state;
       const base = adopt(state, action.creator);
       const fresh = action.rows.filter((r) => !picked(base, r.fan_id));
       const room = MAX_PICKS - base.picks.length;
@@ -106,9 +106,9 @@ export function chatExportReducer(state: ChatExportState, action: Action): ChatE
       return { ...base, picks: [...base.picks, ...fresh.slice(0, room)] };
     }
     case "clearPicks":
-      return running(state) || !state.picks.length ? state : { ...state, picks: [] };
+      return isRunning(state) || !state.picks.length ? state : { ...state, picks: [] };
     case "runStart":
-      if (running(state)) return state;
+      if (isRunning(state)) return state;
       return {
         ...state,
         run: action.need > 0
@@ -122,16 +122,16 @@ export function chatExportReducer(state: ChatExportState, action: Action): ChatE
       return state.run.phase === "pulling" || state.run.phase === "running"
         ? { ...state, run: { phase: "running", done: action.done, total: state.run.total, current: action.current } } : state;
     case "runDone":
-      return running(state)
+      return isRunning(state)
         ? { ...state, run: { phase: "done", exported: action.exported, partial: action.partial, skipped: action.skipped } }
         : state;
     case "runDismiss":
-      return running(state) ? state : { ...state, run: { phase: "idle" } };
+      return isRunning(state) ? state : { ...state, run: { phase: "idle" } };
   }
 }
 
 export function canExport(s: ChatExportState, creator: string): boolean {
-  return !running(s) && s.scope === creator && s.picks.length > 0 && s.picks.length <= MAX_PICKS;
+  return !isRunning(s) && s.scope === creator && s.picks.length > 0 && s.picks.length <= MAX_PICKS;
 }
 
 export function runText(run: ExportRun): string | null {

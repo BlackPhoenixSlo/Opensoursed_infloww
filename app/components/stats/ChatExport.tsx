@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useReducer } from "react";
+import { useEffect, useMemo, useReducer, useRef } from "react";
 
 import { useQueryClient } from "@tanstack/react-query";
 import { ChevronDown } from "lucide-react";
@@ -8,9 +8,9 @@ import { ChevronDown } from "lucide-react";
 import { CreatorColumn } from "@/components/of-manager/CreatorColumn";
 import ChatExportThread from "@/components/stats/ChatExportThread";
 import { exportFileName, fanLabel, toJson, toTxt } from "@/components/stats/chatExportFormat";
-import { gatherThreads } from "@/components/stats/chatExportPull";
+import { fansNeedingPull, gatherThreads } from "@/components/stats/chatExportPull";
 import {
-  canExport, chatExportReducer, INITIAL_STATE, isPicked, MAX_PICKS, openFan, PAGE_SIZE, runText, type RankedRow,
+  canExport, chatExportReducer, INITIAL_STATE, isPicked, isRunning, MAX_PICKS, openFan, PAGE_SIZE, runText, type RankedRow,
 } from "@/components/stats/chatExportState";
 import StatsRefreshButton from "@/components/stats/StatsRefreshButton";
 import { AccountAvatarPicture } from "@/components/ui/AccountAvatarPicture";
@@ -20,9 +20,9 @@ import {
 import { TableSkeleton } from "@/components/ui/Skeleton";
 import { useAccounts, useReportAccounts } from "@/hooks/useAccounts";
 import {
-  CHAT_PULL_POLL_MS, fetchChatExportRows, fetchChatThread, startChatPull, useChatExport,
+  CHAT_PULL_POLL_MS, fetchChatPullStatuses, fetchChatThread, startChatPull, useChatExport,
 } from "@/hooks/useStats";
-import { fmtDateShort, money } from "@/lib/format";
+import { currencySign, fmtDateShort, money } from "@/lib/format";
 import { accountPlatform } from "@/lib/platform";
 import { downloadBlob } from "@/lib/saveFile";
 import { cn } from "@/lib/utils";
@@ -90,30 +90,45 @@ export default function ChatExport() {
   const open = openFan(s, accountId);
   const range = s.range;
 
+  const activeRun = useRef<AbortController | null>(null);
+  useEffect(() => () => activeRun.current?.abort(), []);
+
   const runExport = async () => {
-    if (!canExport(s, accountId)) return;
+    if (activeRun.current || !canExport(s, accountId)) return;
+    const controller = new AbortController();
+    activeRun.current = controller;
     const ordered = [...picks].sort((a, b) => a.rank - b.rank);
-    dispatch({ type: "runStart", total: ordered.length, need: ordered.filter((r) => !r.history_complete).length });
-    const { threads, skipped } = await gatherThreads(ordered.map((row) => ({ rank: row.rank, row })), {
-      start: (ids) => startChatPull(accountId, ids).finally(() => qc.invalidateQueries({ queryKey: ["stats", "chat-export", accountId] })),
-      rows: (ids) => fetchChatExportRows(accountId, ids, range.min, range.max),
-      page: (row, after) => fetchChatThread(accountId, row.fan_id, row.cut_at, after, 1000),
-      wait: () => new Promise((r) => setTimeout(r, CHAT_PULL_POLL_MS)),
-      pulling: (settled, current) => dispatch({ type: "runPulling", settled, current }),
-      step: (done, row) => dispatch({ type: "runStep", done, current: fanLabel(row) }),
-    });
-    void qc.invalidateQueries({ queryKey: ["stats", "chat-export", accountId] });
-    if (threads.length) {
-      const name = account?.nickname || accountId;
-      const now = new Date();
-      downloadBlob(exportFileName(name, "txt", now), new Blob([toTxt(threads, skipped)], { type: "text/plain;charset=utf-8" }));
-      downloadBlob(exportFileName(name, "json", now),
-        new Blob([toJson(accountId, range, threads, skipped)], { type: "application/json" }));
+    const need = fansNeedingPull(ordered);
+    try {
+      dispatch({ type: "runStart", total: ordered.length, need: need.length });
+      const { threads, skipped } = await gatherThreads(ordered.map((row) => ({ rank: row.rank, row })), {
+        start: (ids, signal) => startChatPull(accountId, ids, signal).finally(() => {
+          if (!signal.aborted) void qc.invalidateQueries({ queryKey: ["stats", "chat-export", accountId] });
+        }),
+        statuses: (ids, signal) => fetchChatPullStatuses(accountId, ids, signal),
+        page: (row, after, signal) => fetchChatThread(accountId, row.fan_id, row.cut_at, after, 1000, signal),
+        wait: () => new Promise((r) => setTimeout(r, CHAT_PULL_POLL_MS)),
+        pulling: (settled, current) => dispatch({ type: "runPulling", settled, current }),
+        step: (done, row) => dispatch({ type: "runStep", done, current: fanLabel(row) }),
+      }, { need, signal: controller.signal });
+      if (controller.signal.aborted) return;
+      void qc.invalidateQueries({ queryKey: ["stats", "chat-export", accountId] });
+      if (threads.length) {
+        const name = account?.nickname || accountId;
+        const now = new Date();
+        downloadBlob(exportFileName(name, "txt", now), new Blob([toTxt(threads, skipped)], { type: "text/plain;charset=utf-8" }));
+        downloadBlob(exportFileName(name, "json", now),
+          new Blob([toJson(accountId, range, threads, skipped)], { type: "application/json" }));
+      }
+      dispatch({
+        type: "runDone", exported: threads.length, partial: threads.filter((t) => !t.complete).length,
+        skipped: skipped.map((x) => `${fanLabel(x.row)} (${x.reason})`),
+      });
+    } catch (error) {
+      if (!controller.signal.aborted) throw error;
+    } finally {
+      activeRun.current = null;
     }
-    dispatch({
-      type: "runDone", exported: threads.length, partial: threads.filter((t) => !t.complete).length,
-      skipped: skipped.map((x) => `${fanLabel(x.row)} (${x.reason})`),
-    });
   };
 
   const phoneOptions: IfOption[] = accounts.map((a) => ({
@@ -128,7 +143,9 @@ export default function ChatExport() {
       </span>
     ),
   }));
-  const running = s.run.phase === "pulling" || s.run.phase === "running";
+  const running = isRunning(s);
+  const currency = foreign || stale ? null : q.data?.currency;
+  const unit = currency ? currencySign(currency) : undefined;
   const status = runText(s.run);
   const apply = () => dispatch({ type: "apply" });
   const onKey = (e: React.KeyboardEvent) => { if (e.key === "Enter") apply(); };
@@ -146,13 +163,13 @@ export default function ChatExport() {
           <div className="space-y-1">
             <div className="flex flex-wrap items-end gap-2">
               <label className="flex flex-col gap-1 text-[12px] text-muted">
-                Chat spend from $
+                Chat spend from {unit}
                 <IfInput inputMode="decimal" aria-label="Min spend" className="w-24" value={s.minText}
                   onChange={(e) => dispatch({ type: "edit", field: "minText", value: e.target.value })}
                   onBlur={apply} onKeyDown={onKey} />
               </label>
               <label className="flex flex-col gap-1 text-[12px] text-muted">
-                to $
+                to {unit}
                 <IfInput inputMode="decimal" aria-label="Max spend" className="w-24" value={s.maxText}
                   onChange={(e) => dispatch({ type: "edit", field: "maxText", value: e.target.value })}
                   onBlur={apply} onKeyDown={onKey} />

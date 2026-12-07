@@ -266,11 +266,16 @@ describe("CustomsTab pane", () => {
     expect(briefs.map((x) => x.body.at)).toEqual(["2026-10-01T00:00:00Z", "2026-10-01T00:00:00Z"]);
   });
 
-  it.each(["partial", "pending"])("%s pull does not reopen the custom", async (status) => {
+  it.each([
+    ["partial", "History incomplete"],
+    ["pending", "Pull still running"],
+    ["session_expired", "Session expired — reconnect the Creator"],
+    ["gone", "Fan deleted their account"],
+  ])("%s pull shows a notice without reopening the custom", async (status, notice) => {
     render(<CustomsTab />);
     await click(pullBtn(await rowOf("Alice")));
     await settle("rescrape:1", { ok: false, status });
-    expect(screen.getByText(status === "partial" ? "History incomplete" : "Pull still running")).toBeInTheDocument();
+    expect(screen.getByText(notice)).toBeInTheDocument();
     expect(pending.has("ctx:1")).toBe(false);
     expect(pending.has("brief:1")).toBe(false);
   });

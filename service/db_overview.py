@@ -6,6 +6,7 @@ import hmac
 import html
 import logging
 import os
+import secrets
 import sqlite3
 import threading
 import time
@@ -22,6 +23,7 @@ from starlette.concurrency import run_in_threadpool
 
 import client_addr
 import signed_cookie
+from tx_rollup import net_or_80_sql
 from attribution_backfill import TRACKED_STATUSES
 from db.engine import sync_database_url
 
@@ -51,6 +53,7 @@ _STATUSES = ", ".join(f"'{s}'" for s in TRACKED_STATUSES)
 _fails: dict[str, deque[float]] = {}
 _all_fails: deque[float] = deque()
 _fail_lock = threading.Lock()
+_cookie_secret = secrets.token_bytes(32)
 
 
 def _password() -> str:
@@ -71,7 +74,7 @@ def _require_enabled() -> None:
 
 
 def _key() -> bytes:
-    return hmac.new(hashlib.sha256(_password().encode()).digest(), b"db-overview", hashlib.sha256).digest()
+    return hmac.new(_cookie_secret, _password().encode(), hashlib.sha256).digest()
 
 
 def _new_cookie(now: float) -> str:
@@ -147,10 +150,16 @@ def _msg_counts(db: sqlite3.Connection, since_7d: str, since_24h: str) -> dict[s
 
 
 def _revenue(db: sqlite3.Connection, since_30d: str, since_7d: str) -> dict[str, Any]:
-    return _map(db, "SELECT account_id, SUM(COALESCE(net_cents, amount_cents)), "
-                    "SUM(CASE WHEN occurred_at >= ? THEN COALESCE(net_cents, amount_cents) ELSE 0 END) "
-                    f"FROM transactions WHERE occurred_at >= ? AND currency = 'USD' AND status IN ({_STATUSES}) GROUP BY account_id",
-                since_7d, since_30d)
+    net = net_or_80_sql()
+    rows = db.execute(
+        f"SELECT account_id, currency, SUM({net}), SUM(CASE WHEN occurred_at >= ? THEN {net} ELSE 0 END) "
+        f"FROM transactions WHERE occurred_at >= ? AND status IN ({_STATUSES}) GROUP BY account_id, currency",
+        (since_7d, since_30d),
+    )
+    by_account: dict[str, dict[str, tuple[int, int]]] = {}
+    for aid, currency, month, week in rows:
+        by_account.setdefault(aid, {})[currency or "Unknown currency"] = (month, week)
+    return by_account
 
 
 def _week(ts: str | None) -> date | None:
@@ -227,6 +236,25 @@ def _usd(cents: Any) -> str:
     return f"${v:,.2f}" if abs(v) < 100 else f"${v:,.0f}"
 
 
+def _currency_order(code: str) -> tuple[bool, str]:
+    return code != "USD", code
+
+
+def _amounts(by_currency: dict[str, tuple[int, int]] | None, window: int = 0) -> str:
+    if by_currency is None:
+        return "n/a"
+    return " · ".join(
+        f"{_e({'USD': '$', 'EUR': '€', 'GBP': '£'}.get(code, code + ' '))}{by_currency[code][window] / 100:,.2f}"
+        for code in sorted(by_currency, key=_currency_order)
+    ) or "—"
+
+
+def _revenue_order(row: dict[str, Any]) -> tuple:
+    amounts = row["rev_30d"] or {}
+    code = min(amounts, key=_currency_order) if amounts else ""
+    return not amounts, _currency_order(code), -amounts.get(code, (0, 0))[0], str(row["nickname"] or row["id"]).lower()
+
+
 def _ts(v: Any) -> str:
     return _e(str(v)[:16]) if v else "—"
 
@@ -262,7 +290,7 @@ def _model_rows(d: dict[str, Any]) -> list[dict[str, Any]]:
             "status": _status(d["health"], aid),
             "fans": pick("fans_by"),
             "msgs_7d": pick("msgs_by", 0, (0, 0)),
-            "rev_30d": pick("rev_by", 0, (0, 0)),
+            "rev_30d": pick("rev_by", default={}),
         })
     return out
 
@@ -275,7 +303,13 @@ def _card(label: str, value: str, sub: str = "") -> str:
 def _cards(d: dict[str, Any]) -> str:
     m, o, c, ai = d["models"], d["owners"], d["chatters"], d["ai"]
     msgs = None if d["msgs_by"] is None else [sum(v[i] for v in d["msgs_by"].values()) for i in (0, 1)]
-    rev = None if d["rev_by"] is None else [sum(v[i] or 0 for v in d["rev_by"].values()) for i in (0, 1)]
+    rev = None
+    if d["rev_by"] is not None:
+        rev = {}
+        for by_currency in d["rev_by"].values():
+            for code, (month, week) in by_currency.items():
+                m30, w7 = rev.get(code, (0, 0))
+                rev[code] = (m30 + month, w7 + week)
     live = d["live"][0] if d["live"] else None
     dead = None if live is None or m is None else m[0] - live
     cards = [
@@ -288,7 +322,7 @@ def _cards(d: dict[str, Any]) -> str:
         _card("Fans", _n(d["fans"] and d["fans"][0])),
         _card("Messages", _n(d["messages"] and d["messages"][0]),
               "n/a" if msgs is None else f"{_n(msgs[1])} 24h · {_n(msgs[0])} 7d"),
-        _card("Net revenue 30d", _usd(rev and rev[0]), f"{_usd(rev and rev[1])} last 7d"),
+        _card("Net revenue 30d", _amounts(rev), f"{_amounts(rev, 1)} last 7d"),
         _card("AI spend 30d", _usd(ai and ai[0]), "n/a" if ai is None else
               f"{_usd(ai[2])} 7d · {_n(ai[1])} calls 30d · {_n(ai[3])} 7d"),
     ]
@@ -307,7 +341,7 @@ def _models_table(rows: list[dict[str, Any]] | None) -> str:
         f'<td>{_ts(r["created_at"])}</td><td>{"n/a" if r["owners"] is None else _e(r["owners"])}</td>'
         f'<td><span class="st {_e(r["status"].split(":")[0])}">{_e(r["status"])}</span></td>'
         f'<td>{_ts(r["last_used_at"])}</td><td class="r">{_n(r["fans"])}</td>'
-        f'<td class="r">{_n(r["msgs_7d"])}</td><td class="r">{_usd(r["rev_30d"])}</td></tr>'
+        f'<td class="r">{_n(r["msgs_7d"])}</td><td class="r">{_amounts(r["rev_30d"])}</td></tr>'
         for r in rows)
     return f'<div class="tw"><table>{head}{body}</table></div>'
 
@@ -404,10 +438,9 @@ def render(path: str | None, now: datetime | None = None) -> str:
         rows = None if d["rows"] is None else _model_rows(d)
         newest = None if rows is None else sorted(rows, key=lambda r: str(r["created_at"] or ""),
                                                   reverse=True)[:NEW_ROWS]
-        by_rev = None if rows is None else sorted(rows, key=lambda r: (-(r["rev_30d"] or 0), str(
-            r["nickname"] or r["id"]).lower()))[:MAX_ROWS]
+        by_rev = None if rows is None else sorted(rows, key=_revenue_order)[:MAX_ROWS]
         main = (_cards(d) + "<h2>New models</h2>" + _models_table(newest)
-                + "<h2>All models · by net revenue 30d</h2>" + _models_table(by_rev)
+                + "<h2>All models · net revenue 30d by currency</h2>" + _models_table(by_rev)
                 + f"<h2>Signups by week · last {WEEKS}</h2>" + _weeks_chart(d)
                 + "<h2>Newest owners</h2>" + _owners_table(d["new_owners"], d["models_by_owner"]))
     size_s = "n/a" if size is None else f"{size / 1024 / 1024:,.1f} MB"

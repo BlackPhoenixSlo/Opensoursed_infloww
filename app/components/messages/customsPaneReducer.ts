@@ -71,7 +71,7 @@ export interface Pane {
   copied: { n: number; ok: boolean } | null;
 }
 
-export type PullNotice = "partial" | "pending";
+export type PullNotice = "partial" | "pending" | "session_expired" | "gone";
 
 export interface CustomsPaneState {
   pane: Pane | null;

@@ -394,16 +394,12 @@ async def _fetch_recent_end(
     while pages < max_pages and len(collected) < cap:
         if deadline is not None and asyncio.get_running_loop().time() >= deadline:
             break
-        timer = asyncio.timeout_at(deadline)
         try:
-            async with timer:
-                resp = await asyncio.to_thread(
-                    client.get_messages, chat_id,
-                    limit=page_size, order="desc", before_id=cursor, peek=True,
-                )
+            resp = await asyncio.to_thread(
+                client.get_messages, chat_id,
+                limit=page_size, order="desc", before_id=cursor, peek=True,
+            )
         except Exception as e:
-            if timer.expired():
-                break
             if not stop_on_429 or (not collected and before_id is None) or of_pacing.upstream(e)[0] != 429:
                 raise
             return _RecentEnd(collected, deferred, False, True)

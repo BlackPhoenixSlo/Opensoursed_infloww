@@ -160,6 +160,18 @@ def case_forged_expired_and_rotated_cookies_refused():
         assert not db_overview._cookie_ok(good, now)
 
 
+def case_password_only_key_is_refused():
+    import hashlib
+    import hmac
+    import signed_cookie
+
+    legacy_key = hmac.new(hashlib.sha256(PASSWORD.encode()).digest(), b"db-overview", hashlib.sha256).digest()
+    cookie = signed_cookie.make(legacy_key, str(int(time.time()) + 600))
+    c = _client()
+    c.cookies.set(db_overview.COOKIE, cookie)
+    assert 'action="/database/login"' in c.get("/database").text
+
+
 def case_overview_shows_seeded_counts_and_escapes():
     c = _signed_in(_client())
     with patch.object(db_overview, "_db_path", lambda: str(FULL)):
@@ -171,7 +183,7 @@ def case_overview_shows_seeded_counts_and_escapes():
     assert "1 admin · +1 7d · +1 30d · 1 active 7d" in t
     assert "1 enabled · 1 seen 7d" in t
     assert "5 24h · 5 7d" in t
-    assert "$58.00</div>" in t and "$8.00 last 7d" in t
+    assert "$48.00 · €70.00</div>" in t and "$8.00 · €70.00 last 7d" in t
     assert "$4.00</div>" in t and "$2.50 7d · 10 calls 30d · 7 7d" in t
     assert "<script>" not in t and "&lt;script&gt;x&lt;/script&gt;" in t
     assert "dead: expired" in t and "owner_one" in t and "owner_two" in t

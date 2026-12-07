@@ -273,9 +273,9 @@ function Section({
                     >
                       {p ? "Hide" : "Read"}
                     </button>
-                    {(pullState === "partial" || pullState === "pending") && (
+                    {(typeof pullState === "string" && !isPulling) && (
                       <span className="mr-2 text-xs">
-                        {pullState === "partial" ? "History incomplete" : "Pull still running"}
+                        {PULL_NOTICE[pullState]}
                       </span>
                     )}
                     {isFailed(pullState) && (
@@ -329,6 +329,13 @@ function Section({
 }
 
 // Deliberately cross-account and outside the page's date range: a debt stays owed whatever the window.
+const PULL_NOTICE: Record<PullNotice, string> = {
+  partial: "History incomplete",
+  pending: "Pull still running",
+  session_expired: "Session expired — reconnect the Creator",
+  gone: "Fan deleted their account",
+};
+
 export default function CustomsTab() {
   const [rows, setRows] = useState<CustomRow[] | null>(null);
   const [untracked, setUntracked] = useState<UntrackedRow[]>([]);

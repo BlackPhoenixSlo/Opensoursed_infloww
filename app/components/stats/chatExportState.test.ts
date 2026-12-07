@@ -33,7 +33,7 @@ describe("chatExportReducer", () => {
         { type: "apply" }],
       { range: { min: 2000, max: 10000 }, offset: 0, picks: [], rangeError: null }],
     ["bad number keeps the old range", [edit("minText", "x"), { type: "apply" }],
-      { range: { min: 1000, max: 50000 }, rangeError: "Enter dollar amounts, like 10 or 500" }],
+      { range: { min: 1000, max: 50000 }, rangeError: "Enter amounts, like 10 or 500" }],
     ["max under min keeps the old range", [edit("minText", "600"), { type: "apply" }],
       { range: { min: 1000, max: 50000 }, rangeError: "Max must be at least min" }],
     ["fixing the input clears the error", [edit("minText", "x"), { type: "apply" }, edit("minText", "10"), { type: "apply" }],

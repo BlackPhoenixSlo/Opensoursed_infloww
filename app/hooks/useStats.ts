@@ -817,14 +817,14 @@ export interface ChatExportRow {
   pull: "queued" | "running" | null;
   pull_result: ChatPullResult | null;
 }
-export type ChatPullResult = "complete" | "stalled" | "rate_limited" | "error" | "gone";
+export type ChatPullResult = "complete" | "stalled" | "rate_limited" | "error" | "gone" | "session_expired" | "empty";
+export type ChatPullStatus = Pick<ChatExportRow, "fan_id" | "pull" | "pull_result">;
 export interface ChatExportResp {
   account_id: string;
   rows: ChatExportRow[];
   total: number;
   offset: number;
   has_more: boolean;
-  gone: FanId[];
   currency: string;
 }
 export interface ChatThreadMsg {
@@ -851,27 +851,27 @@ export const CHAT_PULL_POLL_MS = 3000;
 export function useChatExport(accountId: string, minCents: number, maxCents: number, offset: number, limit = 50) {
   return useQuery<ChatExportResp>({
     queryKey: ["stats", "chat-export", accountId, minCents, maxCents, offset, limit] as const,
-    queryFn: () => {
+    queryFn: ({ signal }) => {
       const qs = new URLSearchParams({
         account_id: accountId, min_cents: String(minCents), max_cents: String(maxCents),
         offset: String(offset), limit: String(limit),
       });
-      return relay.get<ChatExportResp>(`/admin/stats/chat-export?${qs}`, { ...BG_CTX, cellAccountId: accountId });
+      return relay.get<ChatExportResp>(`/admin/stats/chat-export?${qs}`, { ...BG_CTX, cellAccountId: accountId }, signal);
     },
     ...CACHE,
     enabled: !!accountId,
     // eslint-disable-next-line local/no-fixed-polling -- no SSE event for pull progress; polls only while a pull is queued or running
-    refetchInterval: (q) => (q.state.data?.rows.some((r) => r.pull) ? CHAT_PULL_POLL_MS : false),
+    refetchInterval: (q) => (q.state.status !== "error" && q.state.data?.rows.some((r) => r.pull) ? CHAT_PULL_POLL_MS : false),
   });
 }
 
 export function fetchChatThread(
-  accountId: string, fanId: FanId, until: string | null, after: string | null, limit = 200,
+  accountId: string, fanId: FanId, until: string | null, after: string | null, limit = 200, signal?: AbortSignal,
 ): Promise<ChatThreadPage> {
   const qs = new URLSearchParams({ account_id: accountId, fan_id: String(fanId), limit: String(limit) });
   if (until) qs.set("until", until);
   if (after) qs.set("after", after);
-  return relay.get<ChatThreadPage>(`/admin/stats/chat-export/thread?${qs}`, { ...BG_CTX, cellAccountId: accountId });
+  return relay.get<ChatThreadPage>(`/admin/stats/chat-export/thread?${qs}`, { ...BG_CTX, cellAccountId: accountId }, signal);
 }
 
 export function useChatThread(accountId: string, fanId: FanId, until: string | null, enabled: boolean) {
@@ -885,17 +885,15 @@ export function useChatThread(accountId: string, fanId: FanId, until: string | n
   });
 }
 
-export function startChatPull(accountId: string, fanIds: FanId[]): Promise<unknown> {
+export function startChatPull(accountId: string, fanIds: FanId[], signal?: AbortSignal): Promise<unknown> {
   const qs = new URLSearchParams({ account_id: accountId });
-  return relay.post(`/admin/stats/chat-export/pull?${qs}`, { fan_ids: fanIds.map(Number) }, { cellAccountId: accountId });
+  return relay.post(`/admin/stats/chat-export/pull?${qs}`, { fan_ids: fanIds.map(String) }, { cellAccountId: accountId }, signal);
 }
 
-export function fetchChatExportRows(
-  accountId: string, fanIds: FanId[], minCents: number, maxCents: number,
-): Promise<ChatExportResp> {
-  const qs = new URLSearchParams({
-    account_id: accountId, min_cents: String(minCents), max_cents: String(maxCents), limit: "200",
-  });
+export function fetchChatPullStatuses(accountId: string, fanIds: FanId[], signal?: AbortSignal) {
+  const qs = new URLSearchParams({ account_id: accountId });
   for (const id of fanIds) qs.append("fan_id", String(id));
-  return relay.get<ChatExportResp>(`/admin/stats/chat-export?${qs}`, { ...BG_CTX, cellAccountId: accountId });
+  return relay.get<{ statuses: ChatPullStatus[] }>(
+    `/admin/stats/chat-export/pull?${qs}`, { ...BG_CTX, cellAccountId: accountId }, signal,
+  );
 }

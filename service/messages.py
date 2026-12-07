@@ -6,7 +6,7 @@ from datetime import datetime, timedelta
 from typing import Any, NamedTuple
 
 from fastapi import APIRouter, HTTPException, Query, Request
-from sqlalchemy import and_, false, func, or_, select, update
+from sqlalchemy import and_, false, func, literal, or_, select, update
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -720,6 +720,7 @@ class PullResult(NamedTuple):
     complete: bool
     rate_limited: bool = False
     gone: bool = False
+    session_expired: bool = False
 
 
 def _of_user_gone(e: BaseException) -> bool:
@@ -732,49 +733,62 @@ def _of_user_gone(e: BaseException) -> bool:
 
 async def mark_fan_gone(account_id: str, fan_id: int) -> None:
     now = datetime.utcnow()
+    account_id, fan_id = str(account_id), int(fan_id)
+    known = or_(
+        select(Fan.fan_id).where(Fan.account_id == account_id, Fan.fan_id == fan_id).exists(),
+        select(Message.fan_id).where(Message.account_id == account_id, Message.fan_id == fan_id).exists(),
+    )
     async with get_session() as s:
-        await s.execute(sqlite_insert(Fan).values(account_id=str(account_id), fan_id=int(fan_id), of_gone_at=now)
-                        .on_conflict_do_update(index_elements=["account_id", "fan_id"], set_={"of_gone_at": now}))
+        await s.execute(
+            sqlite_insert(Fan)
+            .from_select(["account_id", "fan_id", "of_gone_at"],
+                         select(literal(account_id), literal(fan_id), literal(now)).where(known))
+            .on_conflict_do_update(index_elements=["account_id", "fan_id"], set_={"of_gone_at": now})
+        )
 
 
-async def _pull_whole_history(account_id: str, fan_id: int, *, budget_s: float | None = None,
-                              max_chunks: int | None = None) -> PullResult:
+async def _pull_whole_history(account_id: str, fan_id: int, *, budget_s: float = _PULL_BUDGET_S,
+                              max_chunks: int = _PULL_MAX_CHUNKS) -> PullResult:
     from automation_executor import _make_client, _scrape_one_chat, _SCRAPE_MAX_PAGES, _SCRAPE_PAGE_SIZE  # noqa: PLC0415
     import of_pacing  # noqa: PLC0415
 
+    from account_health import is_session_dead_error  # noqa: PLC0415
+
     loop = asyncio.get_running_loop()
-    deadline = loop.time() + (_PULL_BUDGET_S if budget_s is None else budget_s)
-    chunks = _PULL_MAX_CHUNKS if max_chunks is None else max_chunks
-    client = await asyncio.to_thread(_make_client, account_id)
+    deadline = loop.time() + budget_s
 
     async def pull() -> PullResult:
         inserted = seen = 0
-        for _ in range(chunks):
-            if loop.time() >= deadline:
-                break
-            try:
+        try:
+            client = await asyncio.to_thread(_make_client, account_id)
+            for _ in range(max_chunks):
+                if loop.time() >= deadline:
+                    break
                 chunk = await _scrape_one_chat(
                     account_id, client.user_id, client, fan_id, None,
                     page_size=_SCRAPE_PAGE_SIZE, max_pages=_SCRAPE_MAX_PAGES,
                     mode="pull", deadline=deadline,
                 )
-            except Exception as e:
-                if _of_user_gone(e):
-                    await mark_fan_gone(account_id, fan_id)
-                    return PullResult(inserted, seen, False, gone=True)
-                if of_pacing.upstream(e)[0] == 429:
+                inserted += chunk.inserted
+                seen += chunk.seen
+                if chunk.rate_limited:
                     return PullResult(inserted, seen, False, rate_limited=True)
-                raise
-            inserted += chunk.inserted
-            seen += chunk.seen
-            if chunk.rate_limited:
+                if not chunk.history_saved:
+                    continue
+                if loop.time() < deadline and not chunk.gap_left:
+                    return PullResult(inserted, seen, True)
+                if not chunk.seen:
+                    break
+        except Exception as exc:
+            if _of_user_gone(exc):
+                await mark_fan_gone(account_id, fan_id)
+                return PullResult(inserted, seen, False, gone=True)
+            status = of_pacing.upstream(exc)[0]
+            if status == 429:
                 return PullResult(inserted, seen, False, rate_limited=True)
-            if not chunk.history_saved:
-                continue
-            if loop.time() < deadline and not chunk.gap_left:
-                return PullResult(inserted, seen, True)
-            if not chunk.seen:
-                break
+            if status in (401, "session_retired") or is_session_dead_error(exc):
+                return PullResult(inserted, seen, False, session_expired=True)
+            raise
         return PullResult(inserted, seen, False)
 
     return await of_pacing.walk(account_id, "chat_refresh", pull)
@@ -784,6 +798,24 @@ def _pull_done(key: tuple[str, int], task: asyncio.Task) -> None:
     _full_pulls.pop(key, None)
     if not task.cancelled() and task.exception() is not None:
         log.warning("chat_history_pull_failed account=%s chat=%s", *key, exc_info=task.exception())
+
+
+def _get_or_start_chat_pull(account_id: str, fan_id: int, *, new_budget_s: float = _PULL_BUDGET_S,
+                            new_max_chunks: int = _PULL_MAX_CHUNKS) -> asyncio.Task[PullResult]:
+    key = (str(account_id), int(fan_id))
+    task = _full_pulls.get(key)
+    if task is None:
+        task = asyncio.create_task(_pull_whole_history(*key, budget_s=new_budget_s, max_chunks=new_max_chunks),
+                                   name=f"chat-pull-{account_id}-{fan_id}")
+        _full_pulls[key] = task
+        task.add_done_callback(lambda t: _pull_done(key, t))
+    return task
+
+
+async def pull_chat(account_id: str, fan_id: int, *, budget_s: float = _PULL_BUDGET_S,
+                    max_chunks: int = _PULL_MAX_CHUNKS) -> PullResult:
+    task = _get_or_start_chat_pull(account_id, fan_id, new_budget_s=budget_s, new_max_chunks=max_chunks)
+    return await asyncio.shield(task)
 
 
 @router.post("/admin/messages/{account_id}/{fan_id}/rescrape-now")
@@ -797,12 +829,7 @@ async def rescrape_chat_now(account_id: str, fan_id: int) -> dict[str, Any]:
     assert_account_owned(account_id)
     if platforms.unknown_refusal(account_id) is None:
         raise_if_refused(platforms.lack_refusal(account_id, platforms.Lack.THREAD_PEEK), "Chat history refresh")
-    key = (str(account_id), int(fan_id))
-    task = _full_pulls.get(key)
-    if task is None:
-        task = asyncio.create_task(_pull_whole_history(*key), name=f"chat-pull-{account_id}-{fan_id}")
-        _full_pulls[key] = task
-        task.add_done_callback(lambda t: _pull_done(key, t))
+    task = _get_or_start_chat_pull(account_id, fan_id, new_max_chunks=_PULL_MAX_CHUNKS)
     done, _ = await asyncio.wait({task}, timeout=_PULL_WAIT_S)
     if not done:
         return {"account_id": account_id, "fan_id": fan_id, "ok": False, "status": "pending"}
@@ -810,7 +837,7 @@ async def rescrape_chat_now(account_id: str, fan_id: int) -> dict[str, Any]:
     if exc is not None:
         return {"account_id": account_id, "fan_id": fan_id, "ok": False, "status": "partial", "error": str(exc)}
     r = task.result()
-    status = "gone" if r.gone else "complete" if r.complete else "partial"
+    status = "gone" if r.gone else "session_expired" if r.session_expired else "complete" if r.complete else "partial"
     return {"account_id": account_id, "fan_id": fan_id, "ok": r.complete,
             "status": status, "inserted": r.inserted, "seen": r.seen}
 

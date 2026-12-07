@@ -629,7 +629,8 @@ def case_the_audit_log_filters_by_kind_in_sql():
     seeded = ("POST /api/of/v2/chats/5/mark-as-read", "POST /api/of/v2/chats/5/messages", "POST /api/of/v2/posts",
               "POST /api/of/v2/vault/sync", "POST /api/of/v2/messages/queue", "clock.in", "PUT /admin/settings/sales",
               "POST /api/of/v2/chats/5/mark-as-read", "DELETE /api/of/v2/messages/9", "s4s.request_send",
-              "PUT /api/of/v2/subscriptions/3/note", "POST /admin/perflog/ingest")
+              "PUT /api/of/v2/subscriptions/3/note", "POST /admin/perflog/ingest", "PUT /api/of/v2/posts/4", "PUT /api/of/v2/queue/posts/6",
+              "POST /api/of/v2/scheduled-sends")
 
     async def _seed():
         async with get_session() as s:
@@ -642,9 +643,9 @@ def case_the_audit_log_filters_by_kind_in_sql():
         r = client.get("/admin/audit", params={"employee_id": emp, **params})
         assert r.status_code == 200, r.text
         return [a["action"] for a in r.json()["actions"]]
-    sends = ["DELETE /api/of/v2/messages/9", "POST /api/of/v2/messages/queue", "POST /api/of/v2/chats/5/messages"]
+    sends = ["POST /api/of/v2/messages/queue", "POST /api/of/v2/chats/5/messages"]
     assert got(kind="sends") == sends
-    assert got(kind="posts") == ["POST /api/of/v2/posts"]
+    assert got(kind="posts") == ["PUT /api/of/v2/queue/posts/6", "PUT /api/of/v2/posts/4", "POST /api/of/v2/posts"]
     assert got(kind="team") == ["clock.in"]
     assert got(kind="setup") == ["PUT /admin/settings/sales"]
     assert got(kind="fans") == ["PUT /api/of/v2/subscriptions/3/note"]

@@ -92,11 +92,8 @@ export function toJson(
     skipped: skipped.map((s) => ({
       rank: s.rank, fan_id: s.row.fan_id, name: s.row.name, username: s.row.username, reason: s.reason,
     })),
-    threads: threads.map((t) => ({
-      rank: t.rank,
-      ...t.row,
-      history_complete: t.complete,
-      messages: t.messages,
+    threads: threads.map(({ rank, row: { pull: _pull, pull_result: _pull_result, ...row }, complete, messages }) => ({
+      rank, ...row, history_complete: complete, messages,
     })),
   }, null, 2) + "\n";
 }

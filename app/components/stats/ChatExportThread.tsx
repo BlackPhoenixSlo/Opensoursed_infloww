@@ -5,7 +5,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 
 import { foldMass, massHidden } from "@/components/stats/chatExportFormat";
-import { PULL_NOTE } from "@/components/stats/chatExportPull";
+import { PULL_NOTE, RETRYABLE } from "@/components/stats/chatExportPull";
 import { IfButton } from "@/components/ui/infloww";
 import { Skeleton } from "@/components/ui/Skeleton";
 import { startChatPull, useChatThread, type ChatExportRow, type ChatThreadMsg } from "@/hooks/useStats";
@@ -73,10 +73,9 @@ export default function ChatExportThread({ accountId, row }: { accountId: string
 
   const messages = q.data?.pages.flatMap((p) => p.messages) ?? [];
   const currency = q.data?.pages[0]?.currency ?? row.currency;
-  const result = row.pull_result;
+  const result = failed && row.pull_result !== "session_expired" ? "error" : row.pull_result;
   const note = row.pull || row.history_complete ? null
-    : failed ? PULL_NOTE.error
-    : result === "stalled" || result === "rate_limited" || result === "error" ? PULL_NOTE[result] : null;
+    : result && result !== "complete" && result !== "gone" ? PULL_NOTE[result] : null;
 
   return (
     <div className="space-y-3 rounded-b-[10px] border-t border-border bg-bg px-3 py-3 md:px-4">
@@ -88,7 +87,7 @@ export default function ChatExportThread({ accountId, row }: { accountId: string
       {note && (
         <p role="status" className="flex flex-wrap items-center gap-2 text-[13px] text-warn">
           {note}
-          {(failed || result !== "stalled") && (
+          {RETRYABLE.has(result) && (
             <IfButton variant="link" className="h-auto text-[13px]" onClick={start}>Try again</IfButton>
           )}
         </p>

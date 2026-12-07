@@ -74,6 +74,8 @@ describe("chat export file", () => {
     expect(out).toMatchObject({ account_id: "acc1", min_cents: 1000, max_cents: 50000, times: "UTC" });
     expect(out.threads.map((t: { rank: number; fan_id: number; history_complete: boolean }) =>
       [t.rank, t.fan_id, t.history_complete])).toEqual([[1, 42, true], [7, 9, false]]);
+    expect(out.threads[0]).not.toHaveProperty("pull");
+    expect(out.threads[0]).not.toHaveProperty("pull_result");
     expect(out.threads[0].messages[2]).toEqual(threads[0].messages[2]);
   });
 
