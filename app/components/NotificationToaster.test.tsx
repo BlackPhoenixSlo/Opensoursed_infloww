@@ -1061,6 +1061,21 @@ describe("Msg notif on Messages Pro / Focus", () => {
     expect(mockPlayAlertOnce).not.toHaveBeenCalled();
   });
 
+  it.each([["message frame", false], ["badge frame first", true]])(
+    "%s: names the fan as the chat list does (his nickname), not his OF name", async (_label, badgeFirst) => {
+      const { container, qc } = renderToaster(await loadScreen());
+      qc.setQueryData(["of-user", "100", 777], { id: 777, name: "Easton", customNickname: "Patrick" });
+      if (badgeFirst) bump("5010");
+      fire("api2_chat_message", {
+        __account_id: "100", api2_chat_message: { id: 5010, text: "yo", fromUser: { id: 777, name: "Easton" } },
+      });
+      expect(cards(container)).toHaveLength(1);
+      expect(cards(container)[0].textContent).toContain("Patrick");
+      expect(cards(container)[0].textContent).not.toContain("Easton");
+      const entry = (readNotifHistory()["100"] ?? []).find((e) => e.id === "m5010");
+      expect(entry?.user?.name).toBe("Patrick");
+    });
+
   it("global message toasts on: still one toast, the red one", async () => {
     mockSettings = settingsWith({ toastMessage: true, bubbleMessage: true });
     const { container } = renderToaster(await loadScreen());

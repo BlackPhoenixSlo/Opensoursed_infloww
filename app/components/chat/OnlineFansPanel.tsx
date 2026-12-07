@@ -7,8 +7,10 @@ import { Loader2, MessageCircle, RefreshCw } from "lucide-react";
 import { useAccountLabelMap } from "@/components/NotificationBell";
 import { useActiveAccounts } from "@/hooks/useAccounts";
 import { useFanSpend } from "@/hooks/useFanSpend";
+import { useOFUserNameMap } from "@/hooks/useOFUser";
 import { onlineDotFreshUntil, useOnlineRosters, useWakeAt, type OnlineFan } from "@/hooks/useOnlineSubscribers";
 import { fanIdFromParam, type FanId } from "@/lib/fanId";
+import { fanName } from "@/lib/fanName";
 import { fmtPrice } from "@/lib/format";
 import { proxyImage } from "@/lib/mediaUrl";
 import type { OFChatItem } from "@/lib/relay";
@@ -34,6 +36,7 @@ export function OnlineFansPanel({ accountIds, showCreator, onOpenFan, onMessageA
 }) {
   const now = Date.now();
   const rosters = useOnlineRosters(accountIds, now);
+  const names = useOFUserNameMap();
   const labels = useAccountLabelMap(useActiveAccounts());
 
   const rows = useMemo<PanelRow[]>(() => rosters.flatMap(({ accountId, roster }) => roster?.fans.map((fan) => ({
@@ -41,8 +44,8 @@ export function OnlineFansPanel({ accountIds, showCreator, onOpenFan, onMessageA
     onlineUntil: onlineDotFreshUntil(roster.writtenAt),
     fan,
     fanId: fanIdFromParam(fan.id) ?? fan.id,
-    name: fan.name || fan.username || `fan ${fan.id}`,
-  })) ?? []), [rosters]);
+    name: fanName([names.get(`${accountId}:${fanIdFromParam(fan.id) ?? fan.id}`), fan], fan.id),
+  })) ?? []), [rosters, names]);
   const spendRows = useMemo(
     () => rows.map((r): OFChatItem => ({ withUser: { id: r.fanId }, __accountId: r.accountId, hasUnread: false })),
     [rows],

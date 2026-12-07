@@ -4,9 +4,10 @@ import type { QueryClient } from "@tanstack/react-query";
 import { relay } from "@/lib/relay";
 import { isValidFanId, type FanId } from "@/lib/fanId";
 import type { NotificationUser } from "@/lib/moneyRailStorage";
-import { mergeOFUserName } from "@/hooks/useOFUser";
-import { toUtcIso, type ChatTarget } from "@/hooks/useInboxRealtime";
-import { fanTabOf, notificationHref } from "@/lib/notificationLink";
+import { mergeOFUserName, ofUserNameKey, type OFUserName } from "@/hooks/useOFUser";
+import { findFanChatRow, toUtcIso, type ChatTarget } from "@/hooks/useInboxRealtime";
+import { pickFanName } from "@/lib/fanName";
+import { FAN_TAB_PARAM, fanTabOf, notificationHref } from "@/lib/notificationLink";
 import { osNotify, type OsNotifyPayload } from "@/lib/osNotify";
 import { isPushLive, type PushPayload } from "@/lib/webPush";
 import { fmtPrice } from "@/lib/format";
@@ -111,11 +112,31 @@ export function seedName(
 ): void {
   mergeOFUserName(qc, accountId, id, (prev) => ({
     id,
-    name: u.name,
-    username: u.username,
-    avatar: u.avatar ?? null,
+    name: u.name || prev?.name,
+    username: u.username || prev?.username,
+    avatar: u.avatar || prev?.avatar || null,
     customNickname: prev?.customNickname ?? null,
   }));
+}
+
+export function knownFanUser(qc: QueryClient, accountId: string, fanId: FanId, user: NotificationUser): NotificationUser {
+  const cached = qc.getQueryData<OFUserName | null>(ofUserNameKey(accountId, fanId));
+  const row = findFanChatRow(qc, accountId, fanId)?.withUser;
+  return {
+    ...user,
+    name: pickFanName([cached, row, user]),
+    username: user.username || cached?.username || row?.username,
+    avatar: user.avatar || cached?.avatar || row?.avatar || undefined,
+  };
+}
+
+export function namedArrival(qc: QueryClient, a: Arrival): Arrival {
+  if (a.user.id == null) return a;
+  const user = knownFanUser(qc, a.accountId, a.user.id, a.user);
+  if (!a.href || !user.name || user.name === a.user.name) return { ...a, user };
+  const u = new URL(a.href, "http://link.invalid");
+  u.searchParams.set(FAN_TAB_PARAM, user.name);
+  return { ...a, user, href: u.pathname + u.search };
 }
 
 const resolvedIdByUsername = new Map<string, FanId>();

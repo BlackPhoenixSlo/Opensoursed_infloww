@@ -576,6 +576,30 @@ describe("useChatList Unread chip x useInboxRealtime", () => {
   });
 });
 
+describe("useInboxRealtime: a new fan's DM names his inserted row", () => {
+  it("an id-only fromUser (OF's plain DM frame) still gets a name, not `fan <id>`", async () => {
+    const { fanNameOf } = await import("@/components/chat/FanRow");
+    const { ofUserNameKey } = await import("@/hooks/useOFUser");
+    serve = () => ({ list: [{ ...row(10, "2026-08-25T10:00:00Z"), hasUnread: true, unreadMessagesCount: 1 }], hasMore: false });
+    const h = renderHook(() => useChatList({ filter: "unread" }), { wrapper });
+    await until("page 0", () => h.result.current.data.length === 1);
+    renderHook(() => useInboxRealtime(), { wrapper });
+    relayGet.mockClear();
+    act(() => {
+      sseHandlers.get("api2_chat_message")?.forEach((fn) => fn({
+        __account_id: "acct-a",
+        api2_chat_message: { id: 8000, text: "hi", fromUser: { id: 8 }, createdAt: "2026-08-25T11:00:00Z" },
+      }));
+    });
+    await until("sse add", () => h.result.current.data.length === 2);
+    await until("named", () => client.getQueryData(ofUserNameKey("acct-a", 8)) !== undefined);
+    const inserted = h.result.current.data[0];
+    expect(inserted.withUser.id).toBe(8);
+    expect(fanNameOf(inserted, client.getQueryData(ofUserNameKey("acct-a", 8)))).toBe("fan-8");
+    expect(relayGet.mock.calls.filter((c) => String(c[0]).startsWith("/admin/fans/acct-a/by-ids?ids=8")).length).toBe(1);
+  });
+});
+
 describe("useChatList OF params: order, OF's own filters, enabled (the OF mirror's chat list)", () => {
   it("order=old is sent, lists the oldest chat first and gets its own key (the default key is unchanged)", async () => {
     serve = () => ({ list: [row(1, "2026-08-25T10:00:00Z"), row(2, "2026-08-20T10:00:00Z"), row(3, "2026-08-22T10:00:00Z")], hasMore: false });

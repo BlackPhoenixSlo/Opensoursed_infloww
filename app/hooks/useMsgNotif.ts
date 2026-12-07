@@ -7,13 +7,11 @@ import { useQueryClient, type QueryClient } from "@tanstack/react-query";
 import {
   arbitrateMsgNotif, canPop, clearMsgNotif, msgNotifVisible, ownMsgNotifScreen, type MsgNotifArrival,
 } from "@/components/chat/msgNotif";
-import { dmArrival } from "@/components/toastStore";
+import { dmArrival, knownFanUser, namedArrival } from "@/components/toastStore";
 import { useActiveAccounts } from "@/hooks/useAccounts";
-import { resolveChatTarget, findFanChatRow, type ChatMessageEvent } from "@/hooks/useInboxRealtime";
-import { ofUserNameKey } from "@/hooks/useOFUser";
+import { resolveChatTarget, type ChatMessageEvent } from "@/hooks/useInboxRealtime";
 import { eventBus, type EventEnvelope } from "@/lib/events";
 import { fanIdFromParam, sameUserId, type FanId } from "@/lib/fanId";
-import type { NotificationUser } from "@/lib/moneyRailStorage";
 import { createStoredValue } from "@/lib/storageSync";
 
 const STALE_MS = 5 * 60_000;
@@ -61,7 +59,7 @@ export function useMsgNotif({
       eventBus.on("api2_chat_message", (env: EventEnvelope) => {
         const target = resolveChatTarget(env as unknown as ChatMessageEvent);
         if (!target || target.isOutbound || target.msg.id == null) return;
-        const a = dmArrival(target);
+        const a = namedArrival(qc, dmArrival(target));
         if (Math.abs(Date.now() - a.createdMs) > STALE_MS) return;
         pop({
           aid: target.accountId, messageId: String(target.msg.id), fanId: target.fanId,
@@ -73,16 +71,9 @@ export function useMsgNotif({
         const aid = env.__account_id;
         const fanId = typeof b?.fan_id === "string" ? fanIdFromParam(b.fan_id) : null;
         if (!aid || fanId == null || typeof b?.message_id !== "string" || !b.message_id) return;
-        const cached = qc.getQueryData<NotificationUser | null>(ofUserNameKey(aid, fanId))
-          ?? findFanChatRow(qc, aid, fanId)?.withUser;
         pop({
           aid, messageId: b.message_id, fanId,
-          user: {
-            id: fanId,
-            name: cached?.name || cached?.username || undefined,
-            username: cached?.username ?? undefined,
-            avatar: cached?.avatar ?? undefined,
-          },
+          user: knownFanUser(qc, aid, fanId, { id: fanId }),
           text: "New message", typeKey: "message", hasText: false,
         });
       }),

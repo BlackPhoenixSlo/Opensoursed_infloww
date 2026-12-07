@@ -165,12 +165,29 @@ def _in_group(sub: Sub, n: pn.Notice) -> bool:
         sub.principal_id, n.account_id, n.fan_id)
 
 
+async def _fan_names(frame: dict) -> dict[str, str]:
+    if ed.first_key(frame) not in ("api2_chat_message", "purchase_notified"):
+        return {}
+    aid, fan = frame.get("__account_id"), ed.frame_fan_id(frame)
+    if not aid or not pn.is_fan_id(fan) or str(fan) == str(aid):
+        return {}
+    from db.engine import get_session
+    from db.models import Fan
+    try:
+        async with get_session() as s:
+            label = pn.fan_label(await s.get(Fan, (str(aid), int(fan))))
+    except Exception:
+        log.debug("push fan name read failed", exc_info=True)
+        return {}
+    return {str(fan): label} if label else {}
+
+
 async def _dispatch() -> None:
     assert _inbox is not None
     while True:
         t0, frame = await _inbox.get()
         try:
-            notices = pn.notices_for(frame)
+            notices = pn.notices_for(frame, await _fan_names(frame))
             if not notices:
                 continue
             durable = "purchase_notified" in frame

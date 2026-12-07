@@ -11,6 +11,7 @@ import { useDocumentTitle } from "@/hooks/useDocumentTitle";
 import { useIsDesktop } from "@/hooks/useIsDesktop";
 import { cachedOFUserQuery } from "@/hooks/useOFUser";
 import { cn } from "@/lib/utils";
+import { fanName } from "@/lib/fanName";
 import { proxyImage } from "@/lib/mediaUrl";
 import { onPopoutClick } from "@/lib/nav";
 import {
@@ -187,8 +188,7 @@ export default function GroupChatPage() {
   const tabLabel = (i: number): string => {
     const s = slots[i];
     if (!s) return "";
-    const p = slotProfiles[i]?.data;
-    return p?.customNickname || p?.name || p?.username || `fan ${s.fanId}`;
+    return fanName([slotProfiles[i]?.data], s.fanId);
   };
 
   return (

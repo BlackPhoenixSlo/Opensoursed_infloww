@@ -4,7 +4,7 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from "react";
 
-import { decodeHtmlEntities } from "@/lib/utils";
+import { fanName } from "@/lib/fanName";
 import { proxyImage } from "@/lib/mediaUrl";
 
 import { messagesPaintKey, useChatMessages } from "@/hooks/useChatMessages";
@@ -449,18 +449,7 @@ export function ChatSurface({
   }, [accountId, fanId, ownerUserId, mergedMessages, attributionMap, attributionAt, qc, attributionRecheck]);
 
   const fanUsername = chat.withUser.username || profile?.username || fanQ.data?.of_username;
-  const headerName = decodeHtmlEntities(
-    profile?.displayName ||
-    chat.withUser.displayName ||
-    fanQ.data?.custom_nickname ||
-    profile?.customNickname ||
-    chat.withUser.customNickname ||
-    profile?.name ||
-    chat.withUser.name ||
-    profile?.username ||
-    chat.withUser.username ||
-    `fan ${chat.withUser.id}`,
-  );
+  const headerName = fanName([{ customNickname: fanQ.data?.custom_nickname }, profile, chat.withUser], chat.withUser.id);
 
   return (
     <div className="relative flex flex-1 h-full min-h-0 min-w-0 bg-bg overflow-hidden">

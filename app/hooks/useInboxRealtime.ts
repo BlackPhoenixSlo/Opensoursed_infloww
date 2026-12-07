@@ -8,7 +8,10 @@ import { vaultHistoryKey } from "@/hooks/useFanVaultHistory";
 import { refreshFanSent } from "@/hooks/useSavedReplies";
 import { eventBus, type EventEnvelope } from "@/lib/events";
 import { useActiveAccounts } from "@/hooks/useAccounts";
-import { ofUserFullKey } from "@/hooks/useOFUser";
+import { ofUserFullKey, ofUserNameKey, type OFUserName } from "@/hooks/useOFUser";
+import { useRosterRef, type RosterSourceLike } from "@/hooks/useAccountRow";
+import { enrichWithUsers } from "@/hooks/useChatList";
+import { pickFanName, type FanNameSource } from "@/lib/fanName";
 import { patchQueryData } from "@/lib/cacheWrite";
 import { scheduledSendsKey } from "@/hooks/useServerScheduledSends";
 import type { OFChatItem, OFMessage } from "@/lib/relay";
@@ -103,8 +106,23 @@ export function applyCachedReply(qc: QueryClient, accountId: string, reply: Repl
 
 export { insertByCreatedAt, toUtcIso };
 
+const naming = new Set<string>();
+
+// OF's plain DM frame carries only fromUser:{id} and /chats rows only withUser:{id}: a row the DM inserts has no name until asked.
+export function nameUnknownFan(
+  qc: QueryClient, roster: RosterSourceLike, accountId: string, fanId: FanId, seen: readonly (FanNameSource | null | undefined)[],
+): void {
+  const key = `${accountId}:${fanId}`;
+  if (naming.has(key) || pickFanName([qc.getQueryData<OFUserName | null>(ofUserNameKey(accountId, fanId)), ...seen])) return;
+  naming.add(key);
+  void enrichWithUsers([{ __accountId: accountId, withUser: { id: fanId } } as OFChatItem], accountId, qc, roster)
+    .catch(() => {})
+    .finally(() => naming.delete(key));
+}
+
 export function useInboxRealtime() {
   const qc = useQueryClient();
+  const roster = useRosterRef();
 
   const accounts = useActiveAccounts();
   const allowedAccountIds = useMemo(
@@ -127,6 +145,7 @@ export function useInboxRealtime() {
 
       const owned = allowedRef.current.has(accountId);
       const priorRow = owned ? findFanChatRow(qc, accountId, fanId) : null;
+      if (owned && !isOutbound) nameUnknownFan(qc, roster, accountId, fanId, [priorRow?.withUser, fromUser]);
       const eventAt = toUtcIso(msg.createdAt);
       const evtMs = Date.parse(eventAt);
       // An event older than the cached last message is a replay: it must not reorder, bump unread or become `prior`.
@@ -267,5 +286,5 @@ export function useInboxRealtime() {
     });
 
     return () => { offMsg(); offReply(); offTx(); offVault(); offDeleted(); };
-  }, [qc]);
+  }, [qc, roster]);
 }

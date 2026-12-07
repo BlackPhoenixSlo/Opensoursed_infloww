@@ -2,14 +2,14 @@
 
 Question (owner): gen_info builds the fan CRM profile with DeepSeek. Can Jev (TypeSafe) first point to only the messages that hold info about the fan, so DeepSeek reads less and the profile stays as good or better?
 
-**Answer so far:** Jev can cut DeepSeek input by 65–80%. A run over a whole chat only gets cheaper than today when Jev picks lines from blocks (one state, a few Choice questions per block), not when it asks one question per line. The cheapest design found costs 24% less than today and is slightly better on hard facts (name, age, place, job). It is much worse on hobbies, kinks and life events, because those lines are never picked. Today's gen_info still wins overall. Nothing has shipped; `service/automations/gen_info.py` is unchanged.
+**Answer so far:** Yes, for a whole-chat run. The winner is round 3 **V2**: a free code filter, then one Jev Choice per 40-line block ("Which line tells her the most about him?", options L1–L40 + none), keeping lines with p ≥ 0.02. DeepSeek then reads only his picked lines. It costs **$0.00277 vs $0.00351 per fan (−21%)** and matches today's quality in blind Codex grading. Asking one question per line costs as much as just sending the line to DeepSeek. Nothing has shipped; `service/automations/gen_info.py` is unchanged.
 
 ## Setup
 - Data: 24 fans from the old fastt prod snapshot `~/oi-ai-chatter-data/fastt-snap.db`, opened read-only, picked by sha256(account:fan): 12 long (>500 fan msgs), 8 medium (80–500), 4 short (20–80). 12,675 fan messages in total.
 - **A (today):** `gen_info._SYSTEM_PROMPT` + `gen_info_plan.build_user_prompt`. It sends fan lines only (no creator lines): the first 250 and last 250 fan msgs, or 500+500 if spend ≥ $50. Model deepseek-v4-flash (gen_info default), temp 0, json_object. Every run is a fresh profile (KNOWN INFO empty).
 - Jev `jev-1.14.0` at $0.042/Mtok input. DeepSeek is priced at the `llm_models` peak rates.
 - Judges: blind, profiles shuffled into P1–P3, the full chat is ground truth, graded field by field as correct / wrong / missed. Codex graded all 24 fans; Fable graded 6 in round 1. "Core" fields = name, age, country, city, job, relationship, employer, partner, kids, pets. "Soft" fields = hobbies, kinks, recent events, bullet points, bio.
-- Total paid spend for the whole study: about $0.95.
+- Total paid spend for the whole study: about $1.05.
 - Every number below is measured unless marked *inferred*.
 
 ## Round 1 — wide per-line question, excerpts with context
@@ -51,12 +51,20 @@ Question: "Does he state his name, age, where he lives, his job, relationship, k
 3. **Update gate.** Each chat is split at 80%: KNOWN INFO comes from the first 80%, and the last 20% are the new messages. One Jev yes/no per 40 new lines: "does a line give a basic fact KNOWN INFO lacks?", 34.8 tok/msg. With threshold p < 0.3 it skips 66% of chunks and skips DeepSeek fully on 14 of 24 fans. It missed about 1–2 real new facts (a job change; *inferred*). At p < 0.5 it skips 86% but also misses bigger facts.
 4. **DeepSeek on the block-picked lines (fan lines only) vs A:** 1,674 vs 7,658 DS tok/fan; total **$0.00268 vs $0.00351 (−24%)**, cheaper in every size group. Codex, 24 fans: core 103/13/6 vs A 102/16/8; soft 49/39/27 vs A 68/40/5; average rank 1.62 vs A 1.38; best profile on 9 of 24 fans vs 15. Kinks were filled for 8 fans vs 23 with A.
 
+## Round 3 — "any info", one request per 40 lines
+The owner asked Jev whether each line holds any info about him, with all lines of a block in one request. The SDK has no multi-label type (only Noul, Choice, Score, Box), so two shapes were tested, both on the round 2 filter output.
+- **V1: 40 tiny Nouls per request.** The lines sit in the shared state; each question is "Does `lines.L7` tell her something about him?" with one short criteria pair. It costs 99.8 tok/msg and is not selective: 42% of lines kept at p ≥ 0.5. Projected total ≥ $0.0046/fan (*inferred*, 2-fan probe), so it was dropped. The criteria are over half the cost (~56 tok per question, *inferred*), but without them Jev says yes to 85% of lines. Pointing to a line by id in the state matched quoting the line inside the question on recall, at 10% less cost.
+- **V2: one Choice per 40-line block**, "Which line tells her the most about him?", options L1..L40 + none, keeping lines with p ≥ 0.02. It costs **38.9 tok/msg = $0.00086/fan** and keeps 20.7% of fan msgs. DeepSeek on his picked lines: 4,018 tok/fan, $0.00191. **Total $0.00277/fan vs A $0.00351 (−21%).** 20-line blocks cost more (46.4 tok/msg) for the same picks. "none" was the top answer in 6 of 304 blocks.
+- Soft fields come back, filled vs A: hobbies 20/19, kinks 24/23, events 19/20. A few core fields are filled less often: age 10 vs 12, city 7 vs 10.
+- Codex blind, 24 fans, correct/wrong/missed: core V2 100/15/8 vs A 102/15/7; soft V2 69/42/4 vs A 64/46/5. Average rank V2 1.46 vs A 1.54; best profile on 13 vs 11 fans. **Equal quality, 21% cheaper.**
+- Round 3 paid spend: $0.100.
+
 ## What this means / next tests
-- One question per line is too costly. Blocks + Choice questions are the cheap way to ask Jev about many lines.
+- One question per line is too costly. One Choice per 40-line block is the cheap way to ask Jev about many lines; round 3 V2 is the candidate to build into gen_info.
+- To check before building: the lower age/city fill in V2 (could add a narrow age/city Choice to the same block, ~370 tok per 40 lines); then pair V2 with a delta regen for updates.
 - Hard facts: the block pick is cheaper and slightly more accurate than today.
-- Soft fields need their own picking: add hobby / kink / life-event Choice questions to the same block request (each adds ~370 tok per 40 lines), or keep today's run for the soft fields. Untested.
 - Updates: a delta regen (new lines + KNOWN INFO), optionally behind the Jev gate, is where the big saving is (*inferred*). Main risk: KNOWN INFO becomes the only memory and keeps old errors. Fable's suggested fix is a code-side merge plus a one-time seed run with context.
 - Untested cheap win: add her lines (context) to today's A without Jev. That fixes A's main error type.
 
 ## Files
-Scripts, briefs and per-round result tables: `.scratch/gen-info-jev-select/` (`replay.py` round 1, `narrow.py` round 1b, `round2.py prefilter|select|ds|gate|judge` round 2 (`ONLY=1,2` limits fans), `score.py`, `results.md`). Raw per-fan data and the judge packs hold chat text and stay local only (not committed).
+Scripts, briefs and per-round result tables: `.scratch/gen-info-jev-select/` (`replay.py` round 1, `narrow.py` round 1b, `round2.py prefilter|select|ds|gate|judge` round 2 (`ONLY=1,2` limits fans), `round3.py` round 3, `score.py`, `results.md`). Raw per-fan data and the judge packs hold chat text and stay local only (not committed).

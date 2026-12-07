@@ -23,6 +23,7 @@ import { extraTitle } from "@/lib/openinflowwwwExtras";
 import { useReorder } from "@/hooks/useReorder";
 import { useOutsideClose } from "@/components/ui/Menu";
 import { cn, fmtRelTime, interpretSubStatus } from "@/lib/utils";
+import { fanName } from "@/lib/fanName";
 import { FanOnlineDot } from "./OnlineDot";
 import { PersonaClaims } from "./PersonaClaims";
 import { storedSpendCents } from "./totalSpend";
@@ -182,12 +183,7 @@ export function FanDrawer({
 
   if (!open) return null;
 
-  const displayName =
-    effectiveNickname ||
-    chat.withUser.name ||
-    fan?.of_display_name ||
-    chat.withUser.username ||
-    `fan ${fanId}`;
+  const displayName = fanName([{ displayName: effectiveNickname }, chat.withUser, { name: fan?.of_display_name }], fanId);
 
   // OF signs CDN URLs for the account's egress IP: go through the relay's /img
   const avatar = proxyImage(chat.withUser.avatar || fan?.avatar_url, accountId) || null;

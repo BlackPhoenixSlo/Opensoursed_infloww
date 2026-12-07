@@ -30,7 +30,9 @@ import {
   pushArrival,
   pushToast,
   MISS_TTL_MS,
+  namedArrival,
   resolveUsernameId,
+  seedName,
   toastArrival,
   useToastStack,
   type Arrival,
@@ -326,6 +328,33 @@ describe("dmArrival: a tip", () => {
     const a = dmArrival(target(msg), 9_000);
     expect(a).toMatchObject({ id: "m100", typeKey: "tip", rawType: "tip", text, historyText: text });
     expect(a.href).toBe(notificationHref("acc", { id: 5, name: "Jim" }, { refresh: true }));
+  });
+});
+
+describe("namedArrival: the name the chat list shows", () => {
+  const target: ChatTarget = {
+    accountId: "acc", fanId: 5, isOutbound: false, fromId: 5,
+    msg: { id: 100, text: "yo", fromUser: { id: 5, name: "Easton" } },
+  };
+  it.each([
+    ["cached nickname wins over the frame's OF name", { id: 5, name: "Easton", customNickname: "Patrick" }, "Patrick"],
+    ["cached OF displayName wins", { id: 5, name: "Easton", displayName: "Pat" }, "Pat"],
+    ["nothing cached: the frame's", undefined, "Easton"],
+  ] as const)("%s", (_l, cached, want) => {
+    const qc = new QueryClient();
+    if (cached) qc.setQueryData(ofUserNameKey("acc", 5), cached);
+    const a = namedArrival(qc, dmArrival(target, 9_000));
+    expect(a.user.name).toBe(want);
+    expect(a.href).toBe(notificationHref("acc", { id: 5, name: want }));
+  });
+
+  it("a frame with only the fan's id never blanks the cached name", () => {
+    const qc = new QueryClient();
+    qc.setQueryData(ofUserNameKey("acc", 5), { id: 5, name: "Danny", username: "u5", avatar: "a.jpg" });
+    seedName(qc, "acc", 5, {});
+    expect(qc.getQueryData(ofUserNameKey("acc", 5))).toMatchObject({ name: "Danny", username: "u5", avatar: "a.jpg" });
+    seedName(qc, "acc", 5, { name: "Dan" });
+    expect(qc.getQueryData(ofUserNameKey("acc", 5))).toMatchObject({ name: "Dan", username: "u5" });
   });
 });
 

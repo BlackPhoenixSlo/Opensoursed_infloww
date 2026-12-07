@@ -5,7 +5,8 @@ import { memo, type ReactNode } from "react";
 import { BadgeCheck, Ban, BellOff, Check, Hand, X } from "lucide-react";
 import type { OFChatItem, OFUserMini } from "@/lib/relay";
 import type { FanSpend } from "@/hooks/useFanSpend";
-import { cn, decodeHtmlEntities, fmtRelTime, interpretSubStatus } from "@/lib/utils";
+import { cn, fmtRelTime, interpretSubStatus } from "@/lib/utils";
+import { fanName } from "@/lib/fanName";
 import { clockTime, fmtSpend } from "@/lib/format";
 import { proxyImage } from "@/lib/mediaUrl";
 import type { FanId } from "@/lib/fanId";
@@ -27,17 +28,7 @@ const O = MP.ours.FanRow;
 
 // Profile cache first: a chats refetch can drop back to slim withUser and revert the name.
 export function fanNameOf(c: OFChatItem, profile: OFUserMini | undefined): string {
-  return decodeHtmlEntities(
-    profile?.displayName ||
-    c.withUser.displayName ||
-    profile?.customNickname ||
-    c.withUser.customNickname ||
-    profile?.name ||
-    c.withUser.name ||
-    profile?.username ||
-    c.withUser.username ||
-    `fan ${c.withUser.id}`,
-  );
+  return fanName([profile, c.withUser], c.withUser.id);
 }
 
 export const FanRow = memo(function FanRow({

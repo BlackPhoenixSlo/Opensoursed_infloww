@@ -257,7 +257,7 @@ def test_send_time_recheck():
         await events.broadcast(dm(1))
         await events.broadcast(dm(2))
         await events.broadcast(purchase(9500))
-        await _settle(lambda: svc.n == 1)
+        await _settle(lambda: svc.n == 1 and sum(q.qsize() for q in push_send._workers) == 2)
         cur = push_send._subs[b.id]
         push_send.upsert(push_send.Sub(cur.id, cur.endpoint, cur.p256dh, cur.auth, cur.kind, cur.principal_id,
                                        cur.issued_ms, frozenset({"purchases"}), {}))
@@ -519,6 +519,32 @@ def test_vapid_raw_env_key_and_jwt_refresh():
     finally:
         push_send._vapid = saved
         push_send._jwt.clear()
+
+
+def test_title_is_the_chat_list_name():
+    from db.models import Fan
+
+    async def go():
+        b = Browser(OWNER_A)
+        await _boot([b], PushService([b]))
+        async with get_session() as s:
+            await s.execute(delete(Fan).where(Fan.account_id == A, Fan.fan_id.in_([5151, 5252])))
+            s.add(Fan(account_id=A, fan_id=5151, of_display_name="Easton", custom_nickname="Patrick"))
+            s.add(Fan(account_id=A, fan_id=5252, of_display_name="Danny", of_username="u5252"))
+        await events.broadcast(dm(801, fan=5151))
+        await events.broadcast(purchase(9101, fan=5151))
+        bare = dm(802, fan=5252)
+        bare["api2_chat_message"]["fromUser"] = {"id": 5252}
+        await events.broadcast(bare)
+        await events.broadcast(dm(803, fan=6363))
+        await _settle(lambda: len(b.got) >= 4)
+        got = {p["tag"]: p for p in b.got}
+        assert got[f"{A}:m801"]["title"] == "Patrick" and "fanTab=Patrick" in got[f"{A}:m801"]["href"], got
+        assert got[f"{A}:9101"]["title"] == "Patrick", got
+        assert got[f"{A}:m802"]["title"] == "Danny", got
+        assert got[f"{A}:m803"]["title"] == "Tom", got
+        await push_send.stop()
+    asyncio.run(go())
 
 
 def test_worst_case_payload_fits_4k():

@@ -16,7 +16,8 @@ import { stripHtmlPreview } from "@/lib/htmlPreview";
 import { proxyImage } from "@/lib/mediaUrl";
 import { type FanId } from "@/lib/fanId";
 import { copyPlatformName } from "@/lib/platform";
-import { cn, decodeHtmlEntities, fmtRelTime } from "@/lib/utils";
+import { cn, fmtRelTime } from "@/lib/utils";
+import { fanName } from "@/lib/fanName";
 
 const MESSAGE_DISPLAY_CAP = 20;
 
@@ -105,13 +106,7 @@ export function GroupPane({
 
   const ownerId = meQ.data?.id ?? null;
 
-  const headerName = decodeHtmlEntities(
-    userQ.data?.displayName ||
-    userQ.data?.customNickname ||
-    userQ.data?.name ||
-    userQ.data?.username ||
-    `fan ${fanId}`,
-  );
+  const headerName = fanName([userQ.data], fanId);
   const headerAvatar = proxyImage(userQ.data?.avatar ?? null, accountId);
   const accountLabel = useAccountLabel(accountId);
   const platformName = copyPlatformName(useAccountPlatform(accountId));

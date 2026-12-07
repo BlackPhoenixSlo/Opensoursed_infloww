@@ -32,6 +32,7 @@ import {
   deliverPushNotice,
   dmArrival,
   mirrorNotification,
+  namedArrival,
   pingNotification,
   purchaseArrival,
   resolveUsernameId,
@@ -110,11 +111,12 @@ export function useNotificationDelta(): void {
       if (!Array.isArray(arr)) return;
 
       for (const raw of arr) {
-        const arrival = toastArrival(aid, raw);
-        if (!arrival) continue;
+        const frame = toastArrival(aid, raw);
+        if (!frame) continue;
+        if (!inScope && !isMoney(frame.typeKey)) continue;
+        if (frame.user.id != null) seedName(qc, aid, frame.user.id, frame.user);
+        const arrival = namedArrival(qc, frame);
         const { id, typeKey, user } = arrival;
-        if (!inScope && !isMoney(typeKey)) continue;
-        if (user.id != null) seedName(qc, aid, user.id, user);
 
         // No notif-list refetch: arrivals are mirrored locally; re-reading OF would cost 2 calls per model per event.
         mirrorNotification(arrival);
@@ -154,9 +156,10 @@ export function useNotificationDelta(): void {
       if (isOutbound) return;
       if (!targetIds.includes(aid)) return;
 
-      const arrival = dmArrival(target);
-      const { id, user } = arrival;
-      if (user.id != null) seedName(qc, aid, user.id, user);
+      const frame = dmArrival(target);
+      if (frame.user.id != null) seedName(qc, aid, frame.user.id, frame.user);
+      const arrival = namedArrival(qc, frame);
+      const { id } = arrival;
 
       const s = settingsFor(aid);
       mirrorNotification(arrival);
@@ -187,7 +190,7 @@ export function useNotificationDelta(): void {
 
       // notif_id is OF's real id: the rail and bell dedupe on it, so this ping and the feed row collapse into one.
       const cached = qc.getQueryData<NotificationUser | null>(ofUserNameKey(aid, fanId));
-      const arrival = purchaseArrival(aid, { ...p, notif_id: p.notif_id, fan_id: fanId }, cached);
+      const arrival = namedArrival(qc, purchaseArrival(aid, { ...p, notif_id: p.notif_id, fan_id: fanId }, cached));
       mirrorNotification(arrival);
       const ping = inScope && allowsDisplayedInbox(aid, fanId);
       if (ping && claimUnseen(aid, arrival.id)) pingNotification(settingsFor(aid), arrival);
