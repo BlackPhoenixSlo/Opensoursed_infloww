@@ -46,7 +46,7 @@ async def set_local_unread(account_id: str, *, fan_id: int | None, value: int, a
 def bust_chat_list_and_badges(aid: str, chat_id: int | None = None) -> None:
     # A WS-driven bust may lag or never come: bust here so TTL'd caches do not serve the pre-write snapshot.
     try:
-        relay_cache.invalidate("list_chats", aid)
+        relay_cache.invalidate("list_chats", aid, keep_held=True)
         relay_cache.invalidate("roster_count", aid)
         match = None if chat_id is None else (lambda ex, c=int(chat_id): ex == (c,))
         relay_cache.invalidate("get_chat", aid, match=match)

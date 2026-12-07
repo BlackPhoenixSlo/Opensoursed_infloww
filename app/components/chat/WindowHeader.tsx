@@ -15,6 +15,7 @@ import { cn } from "@/lib/utils";
 import { CreatorTabs } from "./CreatorTabs";
 import { useTwoRows } from "./useCreatorTabs";
 import { HeaderTranslate } from "./HeaderTranslate";
+import { MsgNotifSwitch } from "./MsgNotifSwitch";
 import { AllModelsTab } from "./MessagesProExtras";
 
 const G = MP.windowHeader;
@@ -107,6 +108,7 @@ export function WindowHeader({ actions, tabs = true, accountId }: {
           <span className={G.sfwLabel}>SFW</span>
           <SwitchTrack on={sfw} />
         </button>
+        <MsgNotifSwitch />
       </div>
     </div>
   );

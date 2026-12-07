@@ -13,6 +13,8 @@ import relay_coalesce
 log = logging.getLogger("of-relay.relay_cache")
 
 _cache: dict[tuple[str, str, tuple], tuple[Any, float]] = {}
+# A busted entry's last value: never a hit, only peek_held's answer for a caller past its deadline.
+_held: dict[tuple[str, str, tuple], tuple[Any, float]] = {}
 
 _active_fetches: dict[int, tuple[str, str, tuple]] = {}
 
@@ -97,6 +99,9 @@ def _maintain(keep: tuple[str, str, tuple]) -> None:
     for k, entry in list(_cache.items()):
         if k != keep and _dead(k, entry[1], now):
             _cache.pop(k, None)
+    for k, entry in list(_held.items()):
+        if k in _cache or _dead(k, entry[1], now):
+            _held.pop(k, None)
     for k in list(_locks):
         if k.key != keep and k.key not in _cache and _idle_lock(k):
             _locks.pop(k, None)
@@ -281,26 +286,31 @@ def peek_fresh(namespace: str, account_id: str, key_extras: tuple) -> Any | None
     return entry[0] if entry is not None and entry[1] > time.monotonic() else None
 
 
+def peek_held(namespace: str, account_id: str, key_extras: tuple) -> Any | None:
+    key = (namespace, account_id, tuple(key_extras))
+    entry = _cache.get(key) or _held.get(key)
+    return entry[0] if entry is not None and not _dead(key, entry[1], time.monotonic()) else None
+
+
 # Call only after the DB commit (same for patch): before it, a concurrent miss can re-cache pre-commit state.
 def invalidate(
     namespace: str,
     account_id: str,
     *,
     match: Callable[[tuple], bool] | None = None,
+    keep_held: bool = False,
 ) -> int:
     # Keep the locks so invalidating during a fetch preserves single-flight.
     _fence_fetches(namespace, account_id, match)
     removed = 0
-    to_drop: list[tuple[str, str, tuple]] = []
-    for key in list(_cache):
-        ns, aid, extras = key
-        if ns != namespace or aid != account_id:
-            continue
-        if match is not None and not match(extras):
-            continue
-        to_drop.append(key)
-    for key in to_drop:
-        _cache.pop(key, None)
+    hit = lambda key: key[0] == namespace and key[1] == account_id and (match is None or match(key[2]))  # noqa: E731
+    if not keep_held:
+        for key in [k for k in list(_held) if hit(k)]:
+            _held.pop(key, None)
+    for key in [k for k in list(_cache) if hit(k)]:
+        entry = _cache.pop(key, None)
+        if keep_held and entry is not None:
+            _held[key] = entry
         removed += 1
     if removed:
         log.debug(
@@ -320,22 +330,23 @@ def patch(
     fn: Callable[[tuple, Any], Any],
 ) -> None:
     _fence_fetches(namespace, account_id)
-    for key in [k for k in list(_cache) if k[0] == namespace and k[1] == account_id]:
-        entry = _cache.get(key)
-        if entry is None:
-            continue
-        value, expires_at = entry
-        try:
-            new_value = fn(key[2], value)
-        except Exception:
-            log.warning("relay_cache.patch fn failed ns=%s account=%s", namespace, account_id, exc_info=True)
-            new_value = None
-        if new_value is None:
-            _cache.pop(key, None)
-        elif isinstance(new_value, Expired):
-            _cache[key] = (new_value.value, min(expires_at, time.monotonic()))
-        else:
-            _cache[key] = (new_value, expires_at)
+    for store in (_cache, _held):
+        for key in [k for k in list(store) if k[0] == namespace and k[1] == account_id]:
+            entry = store.get(key)
+            if entry is None:
+                continue
+            value, expires_at = entry
+            try:
+                new_value = fn(key[2], value)
+            except Exception:
+                log.warning("relay_cache.patch fn failed ns=%s account=%s", namespace, account_id, exc_info=True)
+                new_value = None
+            if new_value is None:
+                store.pop(key, None)
+            elif isinstance(new_value, Expired):
+                store[key] = (new_value.value, min(expires_at, time.monotonic()))
+            else:
+                store[key] = (new_value, expires_at)
 
 
 _MONEY_FEED_NAMESPACES = ("notifications", "notifications_count", "chat_pinned", "payouts")
@@ -358,6 +369,8 @@ def invalidate_account(account_id: str) -> int:
         _fence_fetches(ns, account_id)
     for key in to_drop:
         _cache.pop(key, None)
+    for key in [k for k in list(_held) if k[1] == account_id]:
+        _held.pop(key, None)
     if to_drop:
         log.debug(
             "relay_cache.invalidate_account account=%s removed=%d",

@@ -8,8 +8,8 @@ import type { ListCaller } from "@/hooks/chatListLoadMore";
 import { relay, RelayError, STALE_CELL_GEN_EVENT } from "@/lib/relay";
 import { relaysOf, type RelayPart } from "@/lib/relayParts";
 import {
-  CELL_DEADLINE_MS, CELL_PAINT_MS, cellsReducer, cellToken, greyAccounts, groupByCell, INITIAL_CELLS, type Action,
-  type CellMap, type CellsState, type PlacedAccount,
+  CELL_DEADLINE_MS, CELL_PAINT_MS, cellsReducer, cellToken, followUps, greyAccounts, groupByCell, INITIAL_CELLS,
+  type Action, type CellMap, type CellsState, type PlacedAccount,
 } from "@/lib/cellInbox";
 
 // Never persisted: a revoke bumps grant_gen, and a stale copy would key the inbox to the pre-revoke cache.
@@ -104,6 +104,7 @@ export function forgetCellMap(): void {
   streamGrey = new Set();
   mapGrey = [];
   bundleFlights.clear();
+  armFollowUps();
   emit();
 }
 
@@ -188,7 +189,38 @@ function dispatch(a: Action, source: Source): void {
   const next = cellsReducer(prev, a);
   if (next === prev) return;
   sources[source] = next;
+  if (source === "inbox") armFollowUps();
   if (regrey()) emit();
+}
+
+const followTimers = new Map<string, { at: string; timer: ReturnType<typeof setTimeout> }>();
+const followListeners = new Set<(accounts: ReadonlySet<string>) => void>();
+
+export function onFollowUp(fn: (accounts: ReadonlySet<string>) => void): () => void {
+  followListeners.add(fn);
+  return () => { followListeners.delete(fn); };
+}
+
+function armFollowUps(): void {
+  if (typeof window === "undefined") return;
+  const scope = sources.inbox.scope;
+  const due = new Map(followUps(sources.inbox).map((f) => [f.cell, f]));
+  for (const [cell, t] of followTimers) {
+    const f = due.get(cell);
+    if (f && t.at === `${scope}|${f.tries}`) continue;
+    clearTimeout(t.timer);
+    followTimers.delete(cell);
+  }
+  for (const [cell, f] of due) {
+    if (followTimers.has(cell)) continue;
+    const at = `${scope}|${f.tries}`;
+    followTimers.set(cell, { at, timer: setTimeout(() => {
+      if (followTimers.get(cell)?.at !== at) return;
+      const accounts = new Set(f.accounts);
+      if (!followListeners.size) dispatch({ type: "followUpFailed", scope, cell }, "inbox");
+      for (const fn of followListeners) fn(accounts);
+    }, f.delayMs) });
+  }
 }
 
 export function setStreamGrey(ids: ReadonlySet<string>): void {
@@ -236,29 +268,30 @@ export type CellResult<T> =
 
 export async function askCells<T>(
   m: CellMap, accounts: readonly string[], outer: AbortSignal | undefined,
-  run: (job: CellJob) => Promise<{ value: T; partial: string[] }>,
-  { source = "inbox", greyAfterMs, onLate }: {
-    source?: Source; greyAfterMs?: number; onLate?: (results: CellResult<T>[]) => void;
+  run: (job: CellJob) => Promise<{ value: T; partial: string[]; refreshing?: string[] }>,
+  { source = "inbox", greyAfterMs, onLate, followUp = false }: {
+    source?: Source; greyAfterMs?: number; onLate?: (results: CellResult<T>[]) => void; followUp?: boolean;
   } = {},
 ): Promise<CellResult<T>[]> {
   const scope = cellToken(m);
   const groups = groupByCell(accounts, m);
   const settled = new Map<string, CellResult<T>>();
   const all = Promise.all(groups.map(async ([cell, ids]) => {
-    dispatch({ type: "ask", scope, cell, accounts: ids }, source);
+    if (!followUp) dispatch({ type: "ask", scope, cell, accounts: ids }, source);
     const timer = AbortSignal.timeout(CELL_PAINT_MS);
     const signal = outer ? AbortSignal.any([outer, timer]) : timer;
     let result: CellResult<T>;
     try {
-      const { value, partial } = await run({ cell, accounts: ids, signal });
-      dispatch({ type: "answered", scope, cell, partial }, source);
+      const { value, partial, refreshing } = await run({ cell, accounts: ids, signal });
+      dispatch(followUp ? { type: "followedUp", scope, cell, asked: ids, partial, refreshing }
+        : { type: "answered", scope, cell, partial, refreshing }, source);
       noteOutcome(cell, false, scope);
       result = { cell, accounts: ids, ok: true, value, partial };
     } catch (e) {
       if (outer?.aborted) throw e;
       const late = timer.aborted || (e as Error)?.name === "TimeoutError";
-      dispatch({ type: late ? "timedOut" : "failed", scope, cell }, source);
-      if (late || cellIsDown(e)) noteOutcome(cell, true, scope);
+      dispatch(followUp ? { type: "followUpFailed", scope, cell } : { type: late ? "timedOut" : "failed", scope, cell }, source);
+      if (followUp ? !late && cellIsDown(e) : late || cellIsDown(e)) noteOutcome(cell, true, scope);
       result = { cell, accounts: ids, ok: false };
     }
     settled.set(cell, result);

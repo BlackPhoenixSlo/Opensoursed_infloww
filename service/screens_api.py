@@ -38,6 +38,7 @@ PER_MODEL_CARD = "/#card-per-model"
 STALE_READS = ("profile", "subscriberCounts", "newFans")
 STALE_MAX_S = 30 * 60.0
 STALE_ENTRIES = 4096
+HELD_S = 0.25
 _SHARED: dict[tuple, asyncio.Future] = {}
 _INFLIGHT: set[asyncio.Task] = set()
 _LAST: OrderedDict[tuple, tuple[float, Any]] = OrderedDict()
@@ -54,6 +55,7 @@ class Read:
     reuse: bool = False
     needs: tuple[str, str] | None = None
     record_errors: bool = False
+    held: Callable[[], Awaitable[Any]] | None = None
 
 
 @dataclass
@@ -106,7 +108,8 @@ async def _gate(inner: StarletteRequest) -> tuple[int, Any] | None:
     return None
 
 
-async def _serve(outer: Request, read: Read, sem: asyncio.Semaphore, focus: str | None) -> _Done:
+async def _serve(outer: Request, read: Read, sem: asyncio.Semaphore, focus: str | None,
+                 held: bool = False) -> _Done:
     async with sem:
         srv = relay_host.live_server()
         inner = _inner_request(outer, read.path, read.query, read.aid, focus)
@@ -117,6 +120,9 @@ async def _serve(outer: Request, read: Read, sem: asyncio.Semaphore, focus: str 
                 return _Done(read, status=refused[0], detail=refused[1])
             if read.needs and read.aid:
                 side_effect_gate.refuse_if_platform_lacks(read.aid, *read.needs)
+            if held and read.held is not None:
+                value = await read.held()
+                return _Done(read, value=value, refreshing=True) if value is not None else _Done(read, status=504)
             last = _LAST.get(_read_key(read)) if read.reuse else None
             if last is not None and time.time() - last[0] <= STALE_MAX_S:
                 _keep(asyncio.ensure_future(_shared(read, inner)))
@@ -250,6 +256,18 @@ def _late(r: Read) -> dict:
     return _error(r.aid, r.name, 504, {"upstream_status": "bundle_deadline"})
 
 
+async def _held(outer: Request, reads: list[Read], focus: str | None) -> list[_Done]:
+    reads = [r for r in reads if r.held is not None]
+    if not reads:
+        return []
+    sem = asyncio.Semaphore(BUNDLE_READS)
+    tasks = [asyncio.create_task(_serve(outer, r, sem, focus, held=True)) for r in reads]
+    done, pending = await asyncio.wait(tasks, timeout=HELD_S)
+    for t in pending:
+        t.cancel()
+    return [d for t in done if (d := t.result()).status is None]
+
+
 def deadline_at(deadline_ms: int) -> float:
     return time.monotonic() + min(max(deadline_ms, 0), DEADLINE_MAX_MS) / 1000
 
@@ -260,6 +278,7 @@ async def run_screen(request: Request, response: Response, reads: list[Read], un
     done, late = await _run(request, reads, until, focus)
     by = {id(d.read): _answer(d) for d in done}
     by.update({id(r): _late(r) for r in late})
+    by.update({id(d.read): _answer(d) for d in await _held(request, late, focus)})
     return {"answers": [*head, *(by[id(r)] for r in reads)], "asOf": int(time.time() * 1000)}
 
 
@@ -322,5 +341,6 @@ async def inbox_screen(
                           lambda: srv.of_notifications_count(refresh=False)))
         reads.append(Read("chats", aid, "/api/of/v2/chats", {"limit": CHATS_PAGE, "offset": cursor, "order": "recent"},
                           lambda: srv.list_chats(limit=CHATS_PAGE, offset=cursor, order="recent", filter=None,
-                                                 list_id=None, query=None, search=None, refresh=False)))
+                                                 list_id=None, query=None, search=None, refresh=False),
+                          held=lambda: srv.held_chats(CHATS_PAGE, cursor, "recent")))
     return await run_screen(request, response, reads, until, focus, [*head, *refused])

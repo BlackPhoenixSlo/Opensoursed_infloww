@@ -16,6 +16,7 @@ import { isValidFanId, type FanId } from "@/lib/fanId";
 import { notificationHref } from "@/lib/notificationLink";
 import { listenPushNotices, primePush, pushSupported, syncPush } from "@/lib/webPush";
 import { playAlertOnce } from "@/lib/alertSounds";
+import { msgNotifOwnsScreen } from "@/hooks/useMsgNotif";
 import type { NotificationItem, NotificationUser } from "@/lib/moneyRailStorage";
 import { ofUserNameKey } from "@/hooks/useOFUser";
 import { MONEY_ROWS_CAP, isMoney, moneyListKey } from "@/lib/notifText";
@@ -151,7 +152,8 @@ export function useNotificationDelta(): void {
 
       const s = settingsFor(aid);
       mirrorNotification(arrival);
-      if (claimUnseen(aid, id)) pingNotification(s, arrival);
+      const muted = msgNotifOwnsScreen() ? { ...s, toast: { ...s.toast, message: false, tip: false } } : s;
+      if (claimUnseen(aid, id)) pingNotification(muted, arrival);
     });
     return off;
   }, [qc, settingsFor, ready, targetIds]);

@@ -10,11 +10,11 @@ def held_window(aid: str) -> dict | None:
 
 
 def drop_chat_window(aid: str) -> None:
-    relay_cache.invalidate("list_chats", aid, match=lambda key: key == unread_total_decide.WINDOW_KEY)
+    relay_cache.invalidate("list_chats", aid, match=lambda key: key == unread_total_decide.WINDOW_KEY, keep_held=True)
 
 
 def drop_other_chat_lists(aid: str) -> None:
-    relay_cache.invalidate("list_chats", aid, match=lambda key: key != unread_total_decide.WINDOW_KEY)
+    relay_cache.invalidate("list_chats", aid, match=lambda key: key != unread_total_decide.WINDOW_KEY, keep_held=True)
 
 
 def patch_window(aid: str, changes: dict[int, Callable[[dict], dict]]) -> None:

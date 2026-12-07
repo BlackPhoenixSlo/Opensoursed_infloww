@@ -12,10 +12,12 @@ import { InflowwPalette } from "@/components/chat/InflowwPalette";
 import { initialMessagesProSelection, messagesProSelectionReducer } from "@/components/chat/messagesProSelection";
 import { FAN_TABS_FULL_LABEL, fanTabKey, useFanTabs, useFanTabsCloseRule, type FanTab } from "@/components/chat/useFanTabs";
 import { ThreadEmptyState } from "@/components/chat/ThreadEmptyState";
+import { MsgNotifSwitch } from "@/components/chat/MsgNotifSwitch";
 import { WindowHeader } from "@/components/chat/WindowHeader";
 import { useCreatorTabs } from "@/components/chat/useCreatorTabs";
 import { ScopeSelect } from "@/components/shell/ScopeSelect";
 import { UNREAD_WARM_REUSE_MS } from "@/hooks/useUnreadMessagesPrefetch";
+import { useMsgNotif } from "@/hooks/useMsgNotif";
 import { ofUserFullKey, ofUserNameKey, ofUserNameQuery, ofUserQuery, type OFUserName } from "@/hooks/useOFUser";
 import { fetchAllVaultLists } from "@/hooks/useVaultMedia";
 import { usePlatformAccounts } from "@/hooks/useAccounts";
@@ -59,6 +61,7 @@ export function MessagesPro({ deepLink }: { deepLink?: MessagesProDeepLink } = {
   const { pickAll } = usePickAllModels();
   const { scope, setScope } = useScope();
   usePageCreator(scope.kind === "model" ? scope.accountId : null);
+  useMsgNotif();
   const focusAccountId = selected?.accountId ?? (scope.kind === "model" ? scope.accountId : null);
   useEffect(() => {
     setRelayFocus(focusAccountId);
@@ -292,8 +295,9 @@ export function MessagesPro({ deepLink }: { deepLink?: MessagesProDeepLink } = {
         <div role="status" className="shrink-0 px-3 py-1 border-b border-border text-xs text-warn">{FAN_TABS_FULL_LABEL}</div>
       )}
       {!desktop && !selected && (
-        <div className="shrink-0 px-2 py-1.5 border-b border-[var(--inf-rule,var(--color-border))]">
-          <ScopeSelect accounts={accounts} pickAll={pickAll} />
+        <div className="shrink-0 px-2 py-1.5 border-b border-[var(--inf-rule,var(--color-border))] flex items-center gap-2">
+          <div className="min-w-0 flex-1"><ScopeSelect accounts={accounts} pickAll={pickAll} /></div>
+          <MsgNotifSwitch />
         </div>
       )}
       <div className="flex-1 min-h-0 lg:flex">

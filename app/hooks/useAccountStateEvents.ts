@@ -15,8 +15,8 @@ import { APPLIED_SETTINGS_KEY } from "@/lib/appliedSettings";
 import { invalidateVaultQueries } from "@/lib/vaultInvalidation";
 import { resyncAction } from "@/lib/cellBusReducer";
 import { cellMode } from "@/lib/cellFlag";
-import { cellScopeToken, refreshCellMap, currentCellMap, onCellMap } from "@/lib/cellMap";
-import { spliceCellHeads } from "@/hooks/useChatList";
+import { cellScopeToken, refreshCellMap, currentCellMap, onCellMap, onFollowUp } from "@/lib/cellMap";
+import { followUpCellHeads, spliceCellHeads } from "@/hooks/useChatList";
 import { armRead } from "@/lib/ofReadGate";
 import { creatorFreshnessKey, dispatchCreatorFreshness } from "@/hooks/useCreatorFreshness";
 import { badgeBehind, type CreatorFreshnessState } from "@/lib/creatorFreshness";
@@ -235,6 +235,7 @@ export function useAccountStateEvents(): void {
         token = next;
         invalidate([["accounts"], ["chatter", "self", "accounts"]]);
       }));
+      offs.push(onFollowUp((accounts) => void followUpCellHeads(qc, roster, accounts)));
     }
 
     const cache = qc.getQueryCache();

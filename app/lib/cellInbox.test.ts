@@ -2,8 +2,8 @@ import { describe, expect, it } from "vitest";
 
 import type { OFChatItem } from "@/lib/relayTypes";
 import {
-  bundleChats, cellsReducer, cellToken, compareCellChats, greyAccounts, groupByCell, INITIAL_CELLS, mergeCellRows, spliceHead,
-  tokenOf, type Action, type CellMap, type CellsState,
+  bundleChats, cellsReducer, cellToken, compareCellChats, FOLLOW_UP_MS, followUps, greyAccounts, groupByCell, INITIAL_CELLS,
+  mergeCellRows, spliceHead, tokenOf, type Action, type CellMap, type CellsState,
 } from "./cellInbox";
 
 const row = (account: string, fan: string, at?: string): OFChatItem =>
@@ -72,6 +72,55 @@ describe("cellsReducer", () => {
     expect([...greyAccounts(run(actions))].sort()).toEqual(want);
   });
 
+  const S = "@u:1:1";
+  const answered = (partial: string[], refreshing: string[] = []): Action =>
+    ({ type: "answered", scope: S, cell: "s02", partial, refreshing });
+  const followed = (asked: string[], partial: string[], refreshing: string[] = []): Action =>
+    ({ type: "followedUp", scope: S, cell: "s02", asked, partial, refreshing });
+  const failed: Action = { type: "followUpFailed", scope: S, cell: "s02" };
+  const view = (s: CellsState) => ({
+    grey: [...greyAccounts(s)].sort(), accounts: s.cells.s02?.accounts,
+    due: followUps(s).map((f) => `${f.cell}:${[...f.accounts].sort()}@${f.delayMs}`),
+  });
+  it.each<[string, Action[], ReturnType<typeof view>]>([
+    ["a partial answer is due at the first follow-up", [ask("s02", ["10", "11", "12"]), answered(["11"])],
+      { grey: ["11"], accounts: ["10", "11", "12"], due: [`s02:11@${FOLLOW_UP_MS[0]}`] }],
+    ["a held (refreshing) answer is due but never grey", [ask("s02", ["10", "11"]), answered([], ["10"])],
+      { grey: [], accounts: ["10", "11"], due: [`s02:10@${FOLLOW_UP_MS[0]}`] }],
+    ["a follow-up that loads clears grey and keeps the Cell's accounts",
+      [ask("s02", ["10", "11", "12"]), answered(["11", "12"]), followed(["11", "12"], [])],
+      { grey: [], accounts: ["10", "11", "12"], due: [] }],
+    ["a follow-up answering one of two keeps the other grey and due next",
+      [ask("s02", ["10", "11", "12"]), answered(["11", "12"]), followed(["11", "12"], ["12"])],
+      { grey: ["12"], accounts: ["10", "11", "12"], due: [`s02:12@${FOLLOW_UP_MS[1]}`] }],
+    ["a follow-up never greys an account it did not ask",
+      [ask("s02", ["10", "11"]), answered(["11"]), followed(["11"], ["10", "11"])],
+      { grey: ["11"], accounts: ["10", "11"], due: [`s02:11@${FOLLOW_UP_MS[1]}`] }],
+    ["a failed follow-up keeps grey and backs off", [ask("s02", ["10", "11"]), answered(["11"]), failed],
+      { grey: ["11"], accounts: ["10", "11"], due: [`s02:11@${FOLLOW_UP_MS[1]}`] }],
+    ["a truly down Creator stays grey after the last follow-up",
+      [ask("s02", ["10", "11"]), answered(["11"]), followed(["11"], ["11"]), failed, followed(["11"], ["11"])],
+      { grey: ["11"], accounts: ["10", "11"], due: [] }],
+    ["a full ask resets the follow-ups", [ask("s02", ["10", "11"]), answered(["11"]), failed, failed, failed,
+      ask("s02", ["10", "11"]), answered(["11"])],
+      { grey: ["11"], accounts: ["10", "11"], due: [`s02:11@${FOLLOW_UP_MS[0]}`] }],
+    ["nothing is due while a full ask is in flight", [ask("s02", ["10", "11"]), answered(["11"]), ask("s02", ["10", "11"])],
+      { grey: ["11"], accounts: ["10", "11"], due: [] }],
+    ["a timed-out Cell has no follow-up (the probe owns it)", [ask("s02", ["10", "11"]), answered(["11"]),
+      { type: "timedOut", scope: S, cell: "s02" }], { grey: ["10", "11"], accounts: ["10", "11"], due: [] }],
+    ["a follow-up after the Cell timed out is ignored", [ask("s02", ["10", "11"]),
+      { type: "timedOut", scope: S, cell: "s02" }, followed(["10", "11"], [])],
+      { grey: ["10", "11"], accounts: ["10", "11"], due: [] }],
+  ])("follow-up: %s", (_n, actions, want) => {
+    expect(view(run(actions))).toEqual(want);
+  });
+
+  it("a follow-up for another scope keeps the same state object", () => {
+    const s = run([ask("s02", ["10", "11"]), answered(["11"])]);
+    expect(cellsReducer(s, { type: "followedUp", scope: "@other", cell: "s02", asked: ["11"], partial: [] })).toBe(s);
+    expect(cellsReducer(s, { type: "followUpFailed", scope: "@other", cell: "s02" })).toBe(s);
+  });
+
   it("an ignored action keeps the same state object", () => {
     const s = run([ask("s02", ["10"])]);
     expect(cellsReducer(s, { type: "answered", scope: "@other", cell: "s02", partial: [] })).toBe(s);
@@ -107,11 +156,26 @@ describe("bundleChats", () => {
       partial: ["onlyfans:11", "onlyfans:12"],
     });
     expect(got).toEqual({ chats: [{ accountId: "10", body: { list: [], hasMore: false } }], failed: ["11", "12", "13", "14"],
-      partial: ["11", "12"], gone: ["13"], unsupported: ["12"] });
+      partial: ["11", "12"], refreshing: [], gone: ["13"], unsupported: ["12"] });
+  });
+
+  it.each<[string, unknown[], string[], string[], string[]]>([
+    ["counts late, chats on time → not partial",
+      [{ accountId: "10", read: "notificationCounts", status: 504, detail: { upstream_status: "bundle_deadline" } },
+        { accountId: "10", read: "chats", body: { list: [] } }], [], [], []],
+    ["chats late → partial", [{ accountId: "10", read: "notificationCounts", body: {} },
+      { accountId: "10", read: "chats", status: 504, detail: { upstream_status: "bundle_deadline" } }], ["10"], ["10"], []],
+    ["chats held while OF is late → rows, refreshing, not partial",
+      [{ accountId: "10", read: "chats", body: { list: [] }, refreshing: true }], [], [], ["10"]],
+    ["both late → partial", [{ accountId: "10", read: "notificationCounts", status: 504, detail: {} },
+      { accountId: "10", read: "chats", status: 504, detail: {} }], ["10"], ["10"], []],
+  ])("%s", (_n, answers, partial, failed, refreshing) => {
+    const got = bundleChats({ answers, partial: ["onlyfans:10"] });
+    expect([got.partial, got.failed, got.refreshing]).toEqual([partial, failed, refreshing]);
   });
 
   it("a junk body is no rows, nothing failed", () => {
-    expect(bundleChats(null)).toEqual({ chats: [], failed: [], partial: [], gone: [], unsupported: [] });
+    expect(bundleChats(null)).toEqual({ chats: [], failed: [], partial: [], refreshing: [], gone: [], unsupported: [] });
   });
 });
 

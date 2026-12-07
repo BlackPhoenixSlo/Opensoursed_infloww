@@ -2879,9 +2879,20 @@ async def list_chats(
                     await accounts_admin_api.fold_held_roster_window(aid, str(me))
             except Exception:
                 log.warning("list_chats: fresh page-0 window not folded for %s", aid, exc_info=True)
-        scanned = len(resp.get("list") or resp.get("chats") or [])
-        resp = split_inbox.filter_rows({**resp, "scanned": scanned}, await split_inbox.chatter_inbox_filter(aid))
-        return await _annotate_chat_rows(aid, resp)
+        return await _chat_rows_out(aid, resp)
+
+
+async def _chat_rows_out(aid: str, resp: dict[str, Any]) -> dict[str, Any]:
+    scanned = len(resp.get("list") or resp.get("chats") or [])
+    resp = split_inbox.filter_rows({**resp, "scanned": scanned}, await split_inbox.chatter_inbox_filter(aid))
+    return await _annotate_chat_rows(aid, resp)
+
+
+async def held_chats(limit: int, offset: int, order: str) -> dict[str, Any] | None:
+    aid = _current_aid()
+    key = WINDOW_KEY if (limit, offset, order) == (WINDOW, 0, "recent") else (limit, offset, order, None, None, None)
+    held = relay_cache.peek_held("list_chats", aid, key)
+    return await _chat_rows_out(aid, held) if isinstance(held, dict) else None
 
 
 async def _annotate_chat_rows(aid: str, resp: dict[str, Any]) -> dict[str, Any]:
@@ -4660,6 +4671,7 @@ def of_unpin_message(message_id: int, user_id: int):
 
 def _bust_chat_list_and_badges(aid: str, chat_id: int | None = None) -> None:
     read_flip.bust_chat_list_and_badges(aid, chat_id)
+    relay_cache.invalidate("list_chats", aid)
 
 
 def _read_not_landed(result: Any) -> HTTPException:

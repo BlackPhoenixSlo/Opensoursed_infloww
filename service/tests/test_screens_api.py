@@ -62,14 +62,15 @@ WINDOW = {"from": "2026-10-01T00:00:00Z", "to": "2026-10-31T00:00:00Z"}
 
 class FakeOF:
 
-    def __init__(self, aid: str, slow_s: float = 0.0, fail: set[str] | None = None) -> None:
-        self.aid, self.slow_s, self.fail = aid, slow_s, fail or set()
+    def __init__(self, aid: str, slow_s: float = 0.0, fail: set[str] | None = None,
+                 slow_on: set[str] | None = None) -> None:
+        self.aid, self.slow_s, self.fail, self.slow_on = aid, slow_s, fail or set(), slow_on
         self.more_fans = 0
 
     def _call(self, name: str, body):
         with LOCK:
             CALLS.append((self.aid, name))
-        if self.slow_s:
+        if self.slow_s and (self.slow_on is None or name in self.slow_on):
             time.sleep(self.slow_s)
         if name in self.fail:
             raise OFAPIError("boom", response=_Resp(500, '{"error":"slop"}'))
@@ -113,6 +114,7 @@ def _use(**fakes: FakeOF) -> None:
     import relay_cache
     import screens_api
     relay_cache._cache.clear()
+    relay_cache._held.clear()
     screens_api._SHARED.clear()
     screens_api._LAST.clear()
 
@@ -484,6 +486,50 @@ def case_a_warm_cache_never_reaches_a_caller_without_that_creator():
     assert CALLS[n:] == [], CALLS[n:]
 
 
+
+
+def _ids(page: dict) -> list[int]:
+    return [r["withUser"]["id"] for r in page["list"]]
+
+
+def case_a_late_chats_read_answers_the_held_window_and_the_late_read_fills_the_cache():
+    import read_flip
+    import screens_api
+    _use(a1=FakeOF(A1), a2=FakeOF(A2))
+    warm = _inbox(OWNER_A)
+    read_flip.bust_chat_list_and_badges(A1)
+    screens_api._SHARED.clear()
+    FAKES[A1].slow_s, FAKES[A1].slow_on = 1.0, {"chats"}
+    t0 = time.monotonic()
+    got = _inbox(OWNER_A, deadline_ms=300)
+    assert time.monotonic() - t0 < 0.9
+    assert not _late(got) and _ids(got["chats"][A1]) == _ids(warm["chats"][A1]), got
+    assert {"accountId": A1, "read": "chats"} in got["refreshing"], got["refreshing"]
+    time.sleep(1.0)
+    follow = _inbox(OWNER_A, accounts=A1)
+    assert follow["refreshing"] == [] and _ids(follow["chats"][A1]) == _ids(warm["chats"][A1]), follow
+    assert CALLS.count((A1, "chats")) == 2, CALLS
+
+
+def case_a_late_chats_read_with_nothing_held_stays_late():
+    import relay_cache
+    import screens_api
+    _use(a1=FakeOF(A1), a2=FakeOF(A2))
+    _inbox(OWNER_A)
+    relay_cache.invalidate("list_chats", A1)
+    screens_api._SHARED.clear()
+    FAKES[A1].slow_s, FAKES[A1].slow_on = 1.0, {"chats"}
+    got = _inbox(OWNER_A, deadline_ms=300)
+    assert _late(got) == {(A1, "chats")} and A1 not in got["chats"], got
+    time.sleep(1.0)
+
+
+def case_a_late_counts_read_leaves_the_chats_on_time():
+    _use(a1=FakeOF(A1, slow_s=1.0, slow_on={"notif"}), a2=FakeOF(A2))
+    got = _inbox(OWNER_A, deadline_ms=300)
+    assert _late(got) == {(A1, "notificationCounts")} and got["chats"][A1]["list"], got
+    assert got["refreshing"] == [], got["refreshing"]
+    time.sleep(1.0)
 
 
 def _active(v: dict, aid: str) -> int:

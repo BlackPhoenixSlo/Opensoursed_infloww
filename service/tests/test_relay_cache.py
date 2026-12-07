@@ -148,6 +148,22 @@ async def main() -> None:
     from service import relay_cache as _rc
     assert ("ns12", "acc1", ()) not in _rc._failed, "case12: a success left the failure behind"
 
+    import time as _t
+    _rc.retain("ns13", expired_for=60, failures_for=0)
+    await get_or_fetch("ns13", "acc1", ("w",), 60, lambda: {"rows": [1]})
+    assert invalidate("ns13", "acc1", keep_held=True) == 1
+    assert _rc.peek("ns13", "acc1", ("w",)) is None, "case13: a soft bust still answers peek"
+    assert _rc.peek_held("ns13", "acc1", ("w",)) == {"rows": [1]}, "case13: soft bust lost the held copy"
+    _rc.patch("ns13", "acc1", lambda _k, v: {"rows": v["rows"] + [2]})
+    assert _rc.peek_held("ns13", "acc1", ("w",)) == {"rows": [1, 2]}, "case13: socket patch skipped the held copy"
+    assert await get_or_fetch("ns13", "acc1", ("w",), 60, lambda: {"rows": [9]}) == {"rows": [9]}, \
+        "case13: a held copy answered a normal read"
+    invalidate("ns13", "acc1", keep_held=True)
+    invalidate("ns13", "acc1")
+    assert _rc.peek_held("ns13", "acc1", ("w",)) is None, "case13: a hard bust kept the held copy"
+    _rc._held[("ns13", "acc1", ("old",))] = ({"rows": []}, _t.monotonic() - 61)
+    assert _rc.peek_held("ns13", "acc1", ("old",)) is None, "case13: held past TTL + grace"
+
     print("[relay_cache] all cases passed")
 
 

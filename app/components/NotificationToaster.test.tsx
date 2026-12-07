@@ -969,3 +969,95 @@ describe("NotificationToaster — Web Push", () => {
     expect(count(container, "elsewhere")).toBe(0);
   });
 });
+
+describe("Msg notif on Messages Pro / Focus", () => {
+  let openChat: number | undefined;
+  async function loadScreen(): Promise<() => ReactElement> {
+    const Toaster = await loadComponent();
+    const { useMsgNotif } = await import("@/hooks/useMsgNotif");
+    const { useQuery } = await import("@tanstack/react-query");
+    function Screen({ openFan }: { openFan?: number }) {
+      useMsgNotif();
+      useQuery({ queryKey: ["messages", "100", openFan ?? 0], queryFn: () => new Promise<never>(() => {}), enabled: openFan != null });
+      return null;
+    }
+    return function ScreenWithToaster() {
+      return <><Toaster /><Screen openFan={openChat} /></>;
+    };
+  }
+  const bump = (mid: string, fan = "777") =>
+    fire("chat_bumped", { __account_id: "100", chat_bumped: { fan_id: fan, message_id: mid, was_unread: false } });
+  const msg = (mid: number, text: string, fan = 777) => fire("api2_chat_message", {
+    __account_id: "100", api2_chat_message: { id: mid, text, fromUser: { id: fan, name: "Flinty" } },
+  });
+  const cards = (c: HTMLElement) => Array.from(c.querySelectorAll<HTMLElement>('[data-testid="msg-notif-toast"]'));
+
+  beforeEach(() => {
+    openChat = undefined;
+    mockActive = [{ id: "100", has_session: true }];
+    mockSettings = settingsWith({ toastMessage: false, bubbleMessage: false });
+    vi.spyOn(document, "visibilityState", "get").mockReturnValue("visible");
+  });
+
+  it("badge frame then message frame → one red toast, text filled, no OS ping or sound", async () => {
+    const { container } = renderToaster(await loadScreen());
+    bump("5001");
+    expect(cards(container)).toHaveLength(1);
+    expect(cards(container)[0].textContent).toContain("New message");
+    msg(5001, "hi from fan");
+    expect(cards(container)).toHaveLength(1);
+    expect(cards(container)[0].className).toContain("ring-red-500");
+    expect(cards(container)[0].textContent).toContain("hi from fan");
+    expect(container.querySelectorAll("div.bg-panel")).toHaveLength(1);
+    expect(mockOsNotify).not.toHaveBeenCalled();
+    expect(mockPlayAlertOnce).not.toHaveBeenCalled();
+  });
+
+  it("global message toasts on: still one toast, the red one", async () => {
+    mockSettings = settingsWith({ toastMessage: true, bubbleMessage: true });
+    const { container } = renderToaster(await loadScreen());
+    msg(5002, "only once");
+    expect(container.querySelectorAll("div.bg-panel")).toHaveLength(1);
+    expect(cards(container)).toHaveLength(1);
+  });
+
+  it("busy creator collapses into +N more", async () => {
+    const { container } = renderToaster(await loadScreen());
+    bump("5003");
+    bump("5004", "778");
+    bump("5005", "779");
+    expect(cards(container)).toHaveLength(1);
+    expect(cards(container)[0].textContent).toContain("+2 more");
+  });
+
+  it("switch off → no red toast; the global setting decides", async () => {
+    window.localStorage.setItem("chatterly:msg-notif:v1", "0");
+    mockSettings = settingsWith({ toastMessage: true, bubbleMessage: false });
+    const { container } = renderToaster(await loadScreen());
+    expect(handlers.get("chat_bumped")?.size ?? 0).toBe(0);
+    msg(5007, "plain one");
+    expect(cards(container)).toHaveLength(0);
+    expect(findToastByText(container, "plain one")).not.toBeNull();
+  });
+
+  it("chat already open → no toast", async () => {
+    openChat = 777;
+    const { container } = renderToaster(await loadScreen());
+    bump("5008");
+    msg(5008, "seen already");
+    expect(container.querySelectorAll("div.bg-panel")).toHaveLength(0);
+  });
+
+  it("window in background → no red toast", async () => {
+    vi.spyOn(document, "visibilityState", "get").mockReturnValue("hidden");
+    const { container } = renderToaster(await loadScreen());
+    bump("5009");
+    expect(cards(container)).toHaveLength(0);
+  });
+
+  it("other page (screen not mounted) → nothing listens for badge frames", async () => {
+    const { container } = renderToaster(await loadComponent());
+    expect(handlers.get("chat_bumped")?.size ?? 0).toBe(0);
+    expect(cards(container)).toHaveLength(0);
+  });
+});

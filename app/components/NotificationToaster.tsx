@@ -3,6 +3,7 @@
 
 import { useEffect } from "react";
 
+import { moreLabel } from "@/components/chat/msgNotif";
 import { FanOnlineDot, ONLINE_DOT_TOP_RIGHT } from "@/components/chat/OnlineDot";
 import ClockDialog from "@/components/shifts/ClockDialog";
 import { useOptionalChatter } from "@/contexts/ChatterContext";
@@ -36,9 +37,11 @@ function InboxRealtimeListener() {
 
 function ToastCard({ t }: { t: Toast }) {
   const avatar = proxyImage(t.user?.avatar ?? null, t.accountId);
-  const ring = t.bubble
-    ? "ring-1 ring-accent shadow-lg"
-    : "ring-1 ring-border";
+  const ring = t.msgNotif
+    ? "ring-2 ring-red-500 shadow-lg"
+    : t.bubble
+      ? "ring-1 ring-accent shadow-lg"
+      : "ring-1 ring-border";
   const sticker = t.bubble ? "text-base" : "text-xs";
   const body = (
     <div
@@ -46,6 +49,8 @@ function ToastCard({ t }: { t: Toast }) {
         "pointer-events-auto w-auto sm:w-[320px] bg-panel rounded-lg overflow-hidden flex items-start gap-2.5 p-2.5 " +
         ring
       }
+      data-testid={t.msgNotif ? "msg-notif-toast" : undefined}
+      title={t.msgNotif ? "Turn off with Msg notif (top right)" : undefined}
     >
       <div className="relative shrink-0">
         <div className="w-9 h-9 rounded-full bg-bg-elev-1 overflow-hidden grid place-items-center relative">
@@ -68,7 +73,7 @@ function ToastCard({ t }: { t: Toast }) {
           <span className="text-fg-dim">{t.text}</span>
         </div>
         <div className="text-[10px] text-fg-dim mt-0.5 flex items-center justify-between gap-2">
-          <span>{labelFor(t.typeKey, t.rawType)}</span>
+          <span>{t.msgNotif ? moreLabel(t.msgNotif.creator, t.msgNotif.more) : labelFor(t.typeKey, t.rawType)}</span>
           {t.href && (
             <span className="text-fg-dim/80 hover:text-fg underline underline-offset-2">
               Open chat ↗

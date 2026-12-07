@@ -49,6 +49,7 @@ export interface Toast {
   href: string | null;
   expiresAt: number;
   action?: { label: string; run: () => void };
+  msgNotif?: { creator: string; more: number };
 }
 
 export const TOAST_TTL_MS = 8_000;
@@ -81,6 +82,17 @@ export function patchToastHref(accountId: string, id: string, href: string): voi
   if (idx < 0) return;
   if (currentToasts[idx].href === href) return;
   currentToasts = currentToasts.map((t, i) => (i === idx ? { ...t, href } : t));
+  publish();
+}
+
+export function hasToast(accountId: string, id: string): boolean {
+  return currentToasts.some((x) => x.accountId === accountId && x.id === id);
+}
+
+export function patchToast(accountId: string, id: string, patch: Partial<Pick<Toast, "text" | "user" | "msgNotif">>): void {
+  const idx = currentToasts.findIndex((x) => x.accountId === accountId && x.id === id);
+  if (idx < 0) return;
+  currentToasts = currentToasts.map((t, i) => (i === idx ? { ...t, ...patch } : t));
   publish();
 }
 

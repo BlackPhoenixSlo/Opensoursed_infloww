@@ -5,6 +5,7 @@ import { compareFanIds } from "@/lib/fanId";
 export const CELL_PAINT_MS = 2_750;
 export const CELL_DEADLINE_MS = 2_250;
 export const ROSTER_WAIT_MS = 1_000;
+export const FOLLOW_UP_MS = [3_000, 7_000, 20_000] as const;
 
 export interface PlacedAccount { platform: string; account_id: string; cell: string }
 export interface CellMap {
@@ -35,20 +36,41 @@ export function groupByCell(accounts: readonly string[], m: CellMap): [string, s
 }
 
 export type Outcome = "none" | "ok" | "slow" | "down";
-export interface CellFetch { accounts: readonly string[]; asking: boolean; outcome: Outcome; partial: readonly string[] }
+export interface CellFetch {
+  accounts: readonly string[]; asking: boolean; outcome: Outcome; partial: readonly string[];
+  due: readonly string[]; tries: number;
+}
 export interface CellsState { scope: string; cells: Readonly<Record<string, CellFetch>> }
 export const INITIAL_CELLS: CellsState = { scope: "", cells: {} };
 
 export type Action =
   | { type: "ask"; scope: string; cell: string; accounts: readonly string[] }
-  | { type: "answered"; scope: string; cell: string; partial: readonly string[] }
+  | { type: "answered"; scope: string; cell: string; partial: readonly string[]; refreshing?: readonly string[] }
   | { type: "timedOut"; scope: string; cell: string }
-  | { type: "failed"; scope: string; cell: string };
+  | { type: "failed"; scope: string; cell: string }
+  | { type: "followedUp"; scope: string; cell: string; asked: readonly string[]; partial: readonly string[];
+    refreshing?: readonly string[] }
+  | { type: "followUpFailed"; scope: string; cell: string };
 
-function settle(s: CellsState, cell: string, outcome: Outcome, partial: readonly string[]): CellsState {
+const union = (...lists: (readonly string[])[]) => [...new Set(lists.flat())];
+
+function settle(s: CellsState, cell: string, patch: Partial<CellFetch>): CellsState {
   const was = s.cells[cell];
   if (!was) return s;
-  return { ...s, cells: { ...s.cells, [cell]: { ...was, asking: false, outcome, partial } } };
+  return { ...s, cells: { ...s.cells, [cell]: { ...was, asking: false, ...patch } } };
+}
+
+function followedUp(s: CellsState, a: Extract<Action, { type: "followedUp" }>): CellsState {
+  const was = s.cells[a.cell];
+  if (!was || was.outcome !== "ok") return s;
+  const mine = new Set(was.accounts);
+  const asked = new Set(a.asked.filter((id) => mine.has(id)));
+  const others = (list: readonly string[]) => list.filter((id) => !asked.has(id));
+  const now = (list: readonly string[] = []) => list.filter((id) => asked.has(id));
+  return { ...s, cells: { ...s.cells, [a.cell]: {
+    ...was, partial: union(others(was.partial), now(a.partial)),
+    due: union(others(was.due), now(a.partial), now(a.refreshing)), tries: was.tries + 1,
+  } } };
 }
 
 export function cellsReducer(s: CellsState, a: Action): CellsState {
@@ -57,11 +79,27 @@ export function cellsReducer(s: CellsState, a: Action): CellsState {
     const was = base[a.cell];
     return { scope: a.scope, cells: { ...base, [a.cell]: {
       accounts: a.accounts, asking: true, outcome: was?.outcome ?? "none", partial: was?.partial ?? [],
+      due: [], tries: 0,
     } } };
   }
   if (a.scope !== s.scope) return s;
-  if (a.type === "answered") return settle(s, a.cell, "ok", a.partial);
-  return settle(s, a.cell, a.type === "timedOut" ? "slow" : "down", s.cells[a.cell]?.partial ?? []);
+  if (a.type === "answered") {
+    return settle(s, a.cell, { outcome: "ok", partial: a.partial, due: union(a.partial, a.refreshing ?? []), tries: 0 });
+  }
+  if (a.type === "followedUp") return followedUp(s, a);
+  if (a.type === "followUpFailed") {
+    const was = s.cells[a.cell];
+    return was && was.outcome === "ok" ? { ...s, cells: { ...s.cells, [a.cell]: { ...was, tries: was.tries + 1 } } } : s;
+  }
+  return settle(s, a.cell, { outcome: a.type === "timedOut" ? "slow" : "down", due: [] });
+}
+
+export interface FollowUp { cell: string; accounts: readonly string[]; tries: number; delayMs: number }
+
+export function followUps(s: CellsState): FollowUp[] {
+  return Object.entries(s.cells).flatMap(([cell, c]) =>
+    c.outcome === "ok" && !c.asking && c.due.length && c.tries < FOLLOW_UP_MS.length
+      ? [{ cell, accounts: c.due, tries: c.tries, delayMs: FOLLOW_UP_MS[c.tries] }] : []);
 }
 
 export function greyAccounts(s: CellsState): ReadonlySet<string> {
@@ -99,21 +137,31 @@ export function mergeCellRows(lists: readonly (readonly OFChatItem[])[], sort = 
 
 export interface BundleChats { accountId: string; body: unknown }
 
-export function bundleChats(body: unknown): { chats: BundleChats[]; failed: string[]; partial: string[]; gone: string[]; unsupported: string[] } {
+export interface BundleRead {
+  chats: BundleChats[]; failed: string[]; partial: string[]; refreshing: string[]; gone: string[]; unsupported: string[];
+}
+
+export function bundleChats(body: unknown): BundleRead {
   const b = (body ?? {}) as { answers?: unknown; partial?: unknown };
   const chats: BundleChats[] = [];
   const failed: string[] = [];
+  const refreshing: string[] = [];
   const gone: string[] = [];
   const unsupported: string[] = [];
   for (const a of Array.isArray(b.answers) ? b.answers : []) {
-    const ans = a as { accountId?: unknown; read?: unknown; body?: unknown; status?: unknown; detail?: unknown };
+    const ans = a as { accountId?: unknown; read?: unknown; body?: unknown; status?: unknown; detail?: unknown; refreshing?: unknown };
     if (typeof ans.accountId !== "string" || (ans.read !== "chats" && ans.read !== "*")) continue;
     if (ans.status != null || ans.read === "*") failed.push(ans.accountId);
-    else chats.push({ accountId: ans.accountId, body: ans.body });
+    else {
+      chats.push({ accountId: ans.accountId, body: ans.body });
+      if (ans.refreshing === true) refreshing.push(ans.accountId);
+    }
     if (ans.status === 404 && isUnknownDetail(ans.detail)) gone.push(ans.accountId);
     else if (ans.status === 404 && ans.read === "*") unsupported.push(ans.accountId);
   }
-  return { chats, failed, partial: partialIds(b.partial), gone, unsupported };
+  // The Cell's `partial` names a Creator for any failed read; only a missing chats page leaves its rows out of date.
+  const loaded = new Set(chats.map((c) => c.accountId));
+  return { chats, failed, partial: partialIds(b.partial).filter((id) => !loaded.has(id)), refreshing, gone, unsupported };
 }
 
 export interface HeadPage {
