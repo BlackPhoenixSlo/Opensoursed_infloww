@@ -18,8 +18,9 @@ import { AllModelsTab } from "./MessagesProExtras";
 import { ModelGroupSelect } from "./ModelGroupSelect";
 
 const G = MP.windowHeader;
+const O = MP.ours.WindowHeader;
 
-export function RailSwitch() {
+export function RailSwitch({ inline = false }: { inline?: boolean }) {
   const surface = surfaceOf(usePathname());
   const { settings, commit } = useRailSettings();
   const railOn = settings === null || railVisibleOn(settings, surface);
@@ -37,7 +38,8 @@ export function RailSwitch() {
         : "Buys & tips notifications panel hidden: click to show it on this page"}
       className={cn(
         G.sfw,
-        "flex flex-col items-center text-fg-dim hover:text-fg disabled:opacity-50 disabled:cursor-not-allowed",
+        "flex items-center text-fg-dim hover:text-fg disabled:opacity-50 disabled:cursor-not-allowed",
+        inline ? cn(O.switchInline, "justify-between") : "flex-col",
       )}
     >
       <span className={G.sfwLabel}>Notif</span>
@@ -46,8 +48,7 @@ export function RailSwitch() {
   );
 }
 
-function RowsSwitch() {
-  const { twoRows, setTwoRows } = useTwoRows();
+function RowsSwitch({ twoRows, setTwoRows }: { twoRows: boolean; setTwoRows: (on: boolean) => void }) {
   return (
     <button
       type="button"
@@ -65,12 +66,62 @@ function RowsSwitch() {
   );
 }
 
+function SfwSwitch() {
+  const [sfw, toggleSfw] = useSfw();
+  return (
+    <button
+      type="button"
+      role="switch"
+      aria-checked={sfw}
+      data-testid="mp-sfw-switch"
+      onClick={toggleSfw}
+      className={cn(G.sfw, "flex flex-col items-center text-fg-dim hover:text-fg")}
+      title={sfw ? "SFW on: media blurred" : "SFW off"}
+    >
+      <span className={G.sfwLabel}>SFW</span>
+      <SwitchTrack on={sfw} />
+    </button>
+  );
+}
+
+function HeaderControls({ lead, rows }: { lead: ReactNode; rows: { twoRows: boolean; setTwoRows: (on: boolean) => void } | null }) {
+  const stacked = rows?.twoRows === true;
+  return (
+    <div data-testid="mp-header-controls" data-stacked={stacked}
+      className={cn(O.controls, "ml-auto self-center flex shrink-0", stacked ? cn(O.controlsStacked, "flex-col items-end") : cn(G.right, "items-center"))}>
+      <div className={cn(G.right, "flex items-center")}>{lead}</div>
+      <div className={cn(G.right, "flex items-center")}>
+        {rows && <RowsSwitch {...rows} />}
+        {stacked ? (
+          <>
+            <RailSwitch />
+            <SfwSwitch />
+            <MsgNotifSwitch />
+          </>
+        ) : (
+          <>
+            <SfwSwitch />
+            <div role="group" aria-label="Notifications switches" className="flex flex-col items-stretch gap-1">
+              <RailSwitch inline />
+              <MsgNotifSwitch inline />
+            </div>
+          </>
+        )}
+      </div>
+    </div>
+  );
+}
+
+function TabsHeaderControls({ lead }: { lead: ReactNode }) {
+  return <HeaderControls lead={lead} rows={useTwoRows()} />;
+}
+
 export function WindowHeader({ actions, tabs = true, accountId }: {
   actions?: ReactNode;
   tabs?: boolean;
   accountId: string | null;
 }) {
-  const [sfw, toggleSfw] = useSfw();
+  const lead = <>{actions}<HeaderTranslate accountId={accountId} /></>;
   return (
     <div role="region" aria-label="Window header" className={cn(G.bar, tabs && "h-auto", "flex items-end bg-[var(--inf-window,var(--color-bg))] border-[var(--inf-rule,var(--color-border))]")}>
       {tabs && (
@@ -80,25 +131,7 @@ export function WindowHeader({ actions, tabs = true, accountId }: {
         </div>
       )}
       {tabs && <CreatorTabs />}
-      <div className={cn(G.right, "ml-auto self-center flex items-center")}>
-        {actions}
-        <HeaderTranslate accountId={accountId} />
-        {tabs && <RowsSwitch />}
-        <RailSwitch />
-        <button
-          type="button"
-          role="switch"
-          aria-checked={sfw}
-          data-testid="mp-sfw-switch"
-          onClick={toggleSfw}
-          className={cn(G.sfw, "flex flex-col items-center text-fg-dim hover:text-fg")}
-          title={sfw ? "SFW on: media blurred" : "SFW off"}
-        >
-          <span className={G.sfwLabel}>SFW</span>
-          <SwitchTrack on={sfw} />
-        </button>
-        <MsgNotifSwitch />
-      </div>
+      {tabs ? <TabsHeaderControls lead={lead} /> : <HeaderControls lead={lead} rows={null} />}
     </div>
   );
 }

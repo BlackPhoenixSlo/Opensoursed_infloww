@@ -23,6 +23,11 @@ export const OURS = {
     rowTab: "h-8.5 rounded-[7px] border-b",
     twoRowStrip: "py-1 gap-y-0.5",
   },
+  WindowHeader: {
+    controls: "pl-2",
+    controlsStacked: "gap-1.5",
+    switchInline: "gap-1.5",
+  },
   FanTabs: {
     tabPick: "gap-2",
   },

@@ -998,6 +998,21 @@ describe("CreatorTabs: density and rows", () => {
     }
   });
 
+  it("two rows stack the header controls in two rows; one row folds Notif + Msg notif into one slot", async () => {
+    const rows = renderHeader();
+    const controls = screen.getByTestId("mp-header-controls");
+    expect(controls).toHaveAttribute("data-stacked", "true");
+    expect(screen.getByRole("switch", { name: "Message notifications" })).toHaveTextContent("Msg notif");
+    expect(screen.queryByRole("group", { name: "Notifications switches" })).toBeNull();
+
+    await userEvent.click(rows);
+    expect(screen.getByTestId("mp-header-controls")).toHaveAttribute("data-stacked", "false");
+    const pair = within(screen.getByRole("group", { name: "Notifications switches" }));
+    expect(pair.getAllByRole("switch").map((s) => s.textContent)).toEqual(["Notif", "Msg"]);
+    expect(pair.getByRole("switch", { name: "Buys & tips" })).toBeInTheDocument();
+    expect(pair.getByRole("switch", { name: "Message notifications" })).toBeInTheDocument();
+  });
+
   it("names fit in one row: full, one row", async () => {
     stripWidth(600);
     renderStrip();
