@@ -2,10 +2,8 @@ import "@testing-library/jest-dom/vitest";
 import { afterEach, beforeEach, vi } from "vitest";
 
 import { EXIT_GHOST } from "@/hooks/layerMarks";
-import { resetSendGapForTests } from "@/lib/sendGuards";
 
 beforeEach(() => {
-  resetSendGapForTests();
   if (typeof HTMLElement !== "undefined" && typeof ResizeObserver === "undefined") {
     vi.stubGlobal("ResizeObserver", class {
       observe() {}

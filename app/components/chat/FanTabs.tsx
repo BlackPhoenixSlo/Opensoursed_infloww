@@ -92,12 +92,13 @@ function useTabFacts(tabs: FanTab[]): Map<string, TabFacts> {
 
 const SIGNAL_TONE: Partial<Record<RowBadge, string>> = { New: "text-info", Off: "text-[var(--inf-accent-text,var(--color-accent))]" };
 
-export function FanTabs({ activeKey, onActivate, onClosed }: {
+export function FanTabs({ activeKey, creatorId = null, onActivate, onClosed }: {
   activeKey: string | null;
+  creatorId?: string | null;
   onActivate: (tab: FanTab) => void;
   onClosed: (next: FanTab | null) => void;
 }) {
-  const { tabs } = useFanTabs();
+  const { tabs } = useFanTabs(creatorId);
   const creators = usePlatformAccounts();
   const facts = useTabFacts(tabs);
   const creatorName = (accountId: string) =>
@@ -110,7 +111,7 @@ export function FanTabs({ activeKey, onActivate, onClosed }: {
     if (next) tabRefs.current.get(fanTabKey(next.accountId, next.fanId))?.focus();
     else stripRef.current?.focus();
   }, []);
-  const closeTab = useFanTabsCloseRule({ activeKey, onClosed, onClosedHere: focusAfterClose });
+  const closeTab = useFanTabsCloseRule({ activeKey, creatorId, onClosed, onClosedHere: focusAfterClose });
 
   return (
     <div ref={stripRef} role="tablist" aria-label="Fan tabs strip" tabIndex={-1} className={cn(G.strip, "flex flex-1 min-w-0 items-end overflow-x-auto")}>

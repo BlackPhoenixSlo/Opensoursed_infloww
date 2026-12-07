@@ -9,6 +9,7 @@ import { useScope } from "@/contexts/ScopeContext";
 import { useActiveAccounts } from "@/hooks/useAccounts";
 import { accountPlatform, isPlatform } from "@/lib/platform";
 import { useDeferredMount } from "@/hooks/useDeferredMount";
+import { useInboxPickGate } from "@/hooks/useInboxPickGate";
 import { useNotificationSettings } from "@/hooks/useNotificationSettings";
 import { eventBus, type EventEnvelope } from "@/lib/events";
 import { resolveChatTarget } from "@/hooks/useInboxRealtime";
@@ -82,6 +83,7 @@ export function useNotificationDelta(): void {
   const { settings } = useNotificationSettings();
   const ready = useDeferredMount(1_500);
   const qc = useQueryClient();
+  const picked = useInboxPickGate();
 
   const targetIds = useMemo<string[]>(
     () => (accountId ? [accountId] : active.map((a) => a.id)),
@@ -116,8 +118,9 @@ export function useNotificationDelta(): void {
 
         // No notif-list refetch: arrivals are mirrored locally; re-reading OF would cost 2 calls per model per event.
         mirrorNotification(arrival);
-        if (inScope && claimUnseen(aid, id)) pingNotification(settingsFor(aid), arrival);
-        if (inScope) playSaleSound(settingsFor(aid), arrival);
+        const ping = inScope && (user.id == null || picked(aid, user.id));
+        if (ping && claimUnseen(aid, id)) pingNotification(settingsFor(aid), arrival);
+        if (ping) playSaleSound(settingsFor(aid), arrival);
         seedMoneyList(qc, arrival);
 
         if (inScope && !user.id && user.username) {
@@ -132,7 +135,7 @@ export function useNotificationDelta(): void {
       }
     });
     return off;
-  }, [qc, settingsFor, ready, targetIds, activeIds]);
+  }, [qc, settingsFor, ready, targetIds, activeIds, picked]);
 
   useEffect(() => {
     if (!ready) return;
@@ -153,10 +156,10 @@ export function useNotificationDelta(): void {
       const s = settingsFor(aid);
       mirrorNotification(arrival);
       const muted = msgNotifOwnsScreen() ? { ...s, toast: { ...s.toast, message: false, tip: false } } : s;
-      if (claimUnseen(aid, id)) pingNotification(muted, arrival);
+      if (picked(aid, target.fanId) && claimUnseen(aid, id)) pingNotification(muted, arrival);
     });
     return off;
-  }, [qc, settingsFor, ready, targetIds]);
+  }, [qc, settingsFor, ready, targetIds, picked]);
 
   useEffect(() => eventBus.on("chat_responded", (env: EventEnvelope) => {
     const r = env.chat_responded as { fan_id?: FanId; by?: string; at?: number } | undefined;
@@ -180,12 +183,13 @@ export function useNotificationDelta(): void {
       const cached = qc.getQueryData<NotificationUser | null>(ofUserNameKey(aid, fanId));
       const arrival = purchaseArrival(aid, { ...p, notif_id: p.notif_id, fan_id: fanId }, cached);
       mirrorNotification(arrival);
-      if (inScope && claimUnseen(aid, arrival.id)) pingNotification(settingsFor(aid), arrival);
-      if (inScope) playSaleSound(settingsFor(aid), arrival);
+      const ping = inScope && picked(aid, fanId);
+      if (ping && claimUnseen(aid, arrival.id)) pingNotification(settingsFor(aid), arrival);
+      if (ping) playSaleSound(settingsFor(aid), arrival);
       seedMoneyList(qc, arrival);
     });
     return off;
-  }, [qc, settingsFor, ready, targetIds, activeIds]);
+  }, [qc, settingsFor, ready, targetIds, activeIds, picked]);
 
   useEffect(() => {
     if (!ready) return;

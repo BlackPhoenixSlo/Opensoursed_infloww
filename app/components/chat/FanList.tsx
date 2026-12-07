@@ -29,6 +29,7 @@ import CellDownNote from "@/components/cells/CellDownNote";
 import { perfPaintOnce } from "@/lib/perfLog";
 import { fromThisPage, useAccountLabel, useAccounts, usePlatformAccounts } from "@/hooks/useAccounts";
 import { useCreatorFreshnessState } from "@/hooks/useCreatorFreshness";
+import type { CreatorFreshnessState } from "@/lib/creatorFreshness";
 import { useUnreadBadgeAge } from "@/hooks/useDataAge";
 import { useDocumentTitle } from "@/hooks/useDocumentTitle";
 import { useFanSpend } from "@/hooks/useFanSpend";
@@ -76,6 +77,7 @@ import { BRAND_NAME } from "@/lib/brand";
 
 /** Owe reply auto-paginates until OWE_REPLY_TARGET rows are filled or
  *  OWE_REPLY_SCAN_CAP rows have been scanned (whichever comes first). */
+const NO_TOTALS: CreatorFreshnessState = {};
 const OWE_REPLY_TARGET = 8;       // stop early once we have this many on screen
 const OWE_REPLY_SCAN_CAP = 100;   // and never scan more than this many chats deep
 
@@ -351,8 +353,7 @@ export function FanList({
     if (!oweReplyActive) return allRows;
     return allRows.filter((c) => isUnresponded(c) && !excludedFromBadges(c));
   }, [allRows, oweReplyActive, isUnresponded]);
-  // The Split Inbox group ANDs with the chip or folder and the search; chip
-  // counts are not narrowed by it (spec, Split Inbox).
+  // The Split Inbox group ANDs with the chip or folder and the search.
   const rows = useMemo(
     () => (inbox.inGroup ? chipRows.filter(inbox.inGroup) : chipRows),
     [chipRows, inbox.inGroup],
@@ -421,8 +422,8 @@ export function FanList({
   }, [active, allRows, allCached]);
   // The active chip's count is All's rule over the chip's own rows.
   const activeCount = useMemo(
-    () => attentionCount(chipRows, isUnresponded),
-    [chipRows, isUnresponded],
+    () => attentionCount(rows, isUnresponded),
+    [rows, isUnresponded],
   );
   // The Unread chip's own list, once it is the whole truth (read from OF in
   // this page load, no page left, no Creator missing): a chat read elsewhere
@@ -452,9 +453,17 @@ export function FanList({
     const t = setTimeout(expireView, Math.max(0, unreadView.asOf + UNREAD_VIEW_MAX_AGE_MS - relayNow()));
     return () => clearTimeout(t);
   }, [unreadView, onUnreadChip]);
+  const groupChipBase = useMemo(
+    () => (inbox.inGroup ? allChipBase.filter(inbox.inGroup) : allChipBase),
+    [allChipBase, inbox.inGroup],
+  );
+  const groupUnreadView = useMemo(
+    () => (inbox.inGroup && unreadView ? { ...unreadView, rows: unreadView.rows.filter(inbox.inGroup) } : unreadView),
+    [unreadView, inbox.inGroup],
+  );
   const { allCount, oweReplyCount } = useMemo(
-    () => chipCountsWithUnreadView(allChipBase, unreadView, { isOwed: isUnresponded }),
-    [allChipBase, unreadView, isUnresponded],
+    () => chipCountsWithUnreadView(groupChipBase, groupUnreadView, { isOwed: isUnresponded }),
+    [groupChipBase, groupUnreadView, isUnresponded],
   );
   // The Unread badge (unreadBadge.ts): each shown Creator's held Unread total, today's rule for the rest; under a
   // search today's rule; no number until the network accounts answer when the accounts copy says totals are on or
@@ -473,9 +482,11 @@ export function FanList({
   const unreadBadge = useMemo(() => {
     const accountOf = (c: OFChatItem) => chatAccountOf(c, singleAcctId) ?? "";
     const fallback = (creators: ReadonlySet<string> | null) =>
-      todaysUnread(allChipBase, unreadView, { isOwed: isUnresponded }, creators, accountOf);
-    return badgeUnread(freshness, shownCreators, fallback, { ready: badgeIsReady, search: !!query });
-  }, [freshness, shownCreators, allChipBase, unreadView, isUnresponded, singleAcctId, badgeIsReady, query]);
+      todaysUnread(groupChipBase, groupUnreadView, { isOwed: isUnresponded }, creators, accountOf);
+    // A Creator's held unread_total counts the whole inbox, not the picked group.
+    const totals = inbox.inGroup ? NO_TOTALS : freshness;
+    return badgeUnread(totals, shownCreators, fallback, { ready: badgeIsReady, search: !!query });
+  }, [freshness, shownCreators, groupChipBase, groupUnreadView, isUnresponded, singleAcctId, badgeIsReady, query, inbox.inGroup]);
   const unreadCount = unreadBadge.n;
   // Its "as of" (dataAge `badgeAge`): only the Creators counted from a held total, none under a search or before a
   // number; a Dead-session Creator is left out.

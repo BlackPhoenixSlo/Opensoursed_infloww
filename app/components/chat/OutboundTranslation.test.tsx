@@ -11,7 +11,6 @@ import { QueryClient } from "@tanstack/react-query";
 import { translateForSend } from "./OutboundTranslation";
 import { SEND_TRANSLATE_TIMEOUT_MS } from "./outboundSend";
 import { fanLanguageKey } from "@/lib/fanLanguage";
-import { resetSendGapForTests } from "@/lib/sendGuards";
 import { relayPost, renderComposer, resetComposerHarness, translationReadyClient } from "./composerTestHarness";
 
 const FAN = 200000001;
@@ -213,7 +212,6 @@ describe("OutboundTranslation", () => {
     expect(textbox().value).toBe("");
 
     cleanup();
-    resetSendGapForTests();
     const again = await renderComposer({ fanId: FAN });
     await user.type(textbox(), "bye");
     await waitFor(() => expect(screen.getByText("[es] bye")).toBeInTheDocument(), SETTLE);

@@ -2038,21 +2038,22 @@ describe("FanList", () => {
     ]));
   });
 
-  it("the group ANDs with Unread, so only the group's unread rows show, and the Unread badge count does not change with the group", async () => {
+  it("the group ANDs with Unread, so only the group's unread rows show, and the Unread badge counts only the group", async () => {
     serveSplit(2, { [FANS[0].id]: 1, [FANS[1].id]: 2, [FANS[2].id]: 2 });
     routeRelay("filter=unread", () => ({ list: [CHATS[0], CHATS[1]], hasMore: false }));
     serveChats(CHATS);
     const user = userEvent.setup();
     renderWithProviders(<FanList selected={null} onSelect={vi.fn()} />, new QueryClient({ defaultOptions: { queries: { retry: false } } }));
     await rowOf("Fixture Fan Three");
+    expect(await screen.findByRole("button", { name: "Unread 2" })).toBeInTheDocument();
 
     await chooseInbox(user, "Inbox 2");
     await vi.waitFor(() => expect(rowOrder()).toEqual(["Fixture Fan Two", "Fixture Fan Three"]));
-    expect(screen.getByRole("button", { name: "Unread 2" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Unread 1" })).toBeInTheDocument();
 
-    await user.click(screen.getByRole("button", { name: "Unread 2" }));
+    await user.click(screen.getByRole("button", { name: "Unread 1" }));
     await vi.waitFor(() => expect(rowOrder()).toEqual(["Fixture Fan Two"]));
-    expect(screen.getByRole("button", { name: "Unread 2" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Unread 1" })).toBeInTheDocument();
   });
 
   it("in a chatter-only session the group entries are offered and filter the rows, with no \"Split Inbox settings\"; changing the Creator returns the selector to \"All inboxes\"", async () => {

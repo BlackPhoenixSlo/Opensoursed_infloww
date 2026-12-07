@@ -7,7 +7,6 @@ vi.mock("@/lib/relay", async (orig) =>
 vi.mock("./VaultPicker", async () =>
   (await import("./composerTestHarness")).vaultPickerStubModule);
 
-import { resetSendGapForTests } from "@/lib/sendGuards";
 
 import { pickSendAt, renderComposer, resetComposerHarness } from "./composerTestHarness";
 
@@ -42,7 +41,6 @@ describe("Composer: lock text", () => {
     await waitFor(() => expect(onSend).toHaveBeenCalledTimes(1));
     expect(onSend.mock.calls[0][0]).toEqual({ text: "one", price: 5, lockedText: true });
 
-    resetSendGapForTests();
     await user.click(ppvPill());
     expect(lock()).not.toBeChecked();
     await user.type(price(), "6");

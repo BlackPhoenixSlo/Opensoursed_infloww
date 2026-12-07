@@ -18,7 +18,6 @@ import { renderWithProviders } from "@/test-utils";
 import { useChatMessages } from "@/hooks/useChatMessages";
 import { useSendMessage } from "@/hooks/useSendMessage";
 import { clearSendStash } from "@/lib/sendStash";
-import { SEND_GAP_MS } from "@/lib/sendGuards";
 import { BubbleStatusRow } from "./BubbleMeta";
 import { Composer, type ComposerApi } from "./Composer";
 import type { PickedTemplate } from "./TemplatePicker";
@@ -77,10 +76,6 @@ const fileInput = () => screen.getByLabelText("Upload from computer") as HTMLInp
 const sendButton = () => screen.getByRole("button", { name: "Send" });
 const textbox = () => screen.getByPlaceholderText('Press "/" + keyword to quickly search scripts');
 const flush = () => new Promise((r) => setTimeout(r, 0));
-const pastSendGap = () => {
-  vi.useFakeTimers({ toFake: ["Date"], shouldAdvanceTime: true });
-  vi.setSystemTime(Date.now() + SEND_GAP_MS);
-};
 const texts = () => messages().map((m) => m.text);
 const cursor = () => JSON.parse(localStorage.getItem(`chatterly:scriptCursor:${ACCT}:${FAN}`) ?? "null");
 const script = (scriptId: string, scriptStep: number, text: string): PickedTemplate => ({
@@ -325,7 +320,6 @@ describe("Send while a file uploads", () => {
     await waitFor(() => expect(uploadFile).toHaveBeenCalledTimes(1));
     await user.click(sendButton());
     expect(textbox()).toHaveFocus();
-    pastSendGap();
     await user.keyboard("and this{Enter}");
 
     await waitFor(() => expect(sends()).toHaveLength(1));
@@ -355,7 +349,6 @@ describe("Send while a file uploads", () => {
     await flush();
     expect(cursor()).toEqual({ scriptId: "s1", step: 1 });
 
-    pastSendGap();
     await user.click(sendButton());
     await waitFor(() => expect(sends()).toHaveLength(2));
     expect(sends()[1][1]).toMatchObject({ text: "other step" });
@@ -376,7 +369,6 @@ describe("Send while a file uploads", () => {
     await flush();
     expect(cursor()).toEqual({ scriptId: "s1", step: 1 });
 
-    pastSendGap();
     await user.click(sendButton());
     await waitFor(() => expect(cursor()).toEqual({ scriptId: "s2", step: 4 }));
   });

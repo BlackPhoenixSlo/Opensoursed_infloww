@@ -7,7 +7,6 @@ import type { QueryClient } from "@tanstack/react-query";
 
 import type * as RelayModule from "@/lib/relay";
 import type { RelayContext, VaultMedia } from "@/lib/relay";
-import { resetSendGapForTests } from "@/lib/sendGuards";
 import { makeTestQueryClient, renderWithProviders } from "@/test-utils";
 import type { ComposerApi, ComposerProps, SendArgs } from "./Composer";
 import { clearRefusedOffers } from "./refusedOffers";
@@ -145,7 +144,6 @@ export function resetComposerHarness() {
   relayPost.mockClear();
   localStorage.clear();
   sessionStorage.clear();
-  resetSendGapForTests();
   clearRefusedOffers();
 }
 

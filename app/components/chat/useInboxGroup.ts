@@ -5,7 +5,7 @@ import { useEffect, useMemo, useState } from "react";
 import { useEmployeeKey } from "@/hooks/useEmployeeKey";
 import { useSplitInboxes } from "@/hooks/useSplitInbox";
 import { chatAccountOf } from "@/lib/chatsCache";
-import { inboxGroupStorageKey, parseInboxGroupPicks, pickScopeKeys, withInboxGroup, withInboxGroups, type InboxGroupPicks } from "@/lib/inboxGroupPicks";
+import { INBOX_GROUP_EVENT, inboxGroupStorageKey, parseInboxGroupPicks, pickScopeKeys, withInboxGroup, withInboxGroups, type InboxGroupPicks } from "@/lib/inboxGroupPicks";
 import type { OFChatItem } from "@/lib/relay";
 import { inboxScope } from "@/lib/splitInbox";
 import { readStorage } from "@/lib/storageSync";
@@ -22,6 +22,7 @@ function savePick(storageKey: string | null, update: (cur: InboxGroupPicks) => I
     if (next === cur) return;
     if (Object.keys(next).length === 0) window.localStorage.removeItem(storageKey);
     else window.localStorage.setItem(storageKey, JSON.stringify(next));
+    window.dispatchEvent(new Event(INBOX_GROUP_EVENT));
   } catch { }
 }
 

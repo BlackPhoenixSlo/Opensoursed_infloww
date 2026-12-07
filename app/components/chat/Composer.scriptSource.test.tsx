@@ -36,7 +36,6 @@ vi.mock("./VaultPicker", async () =>
 
 import { resetComposerHarness, routeRelay } from "./composerTestHarness";
 import type { SavedReply } from "@/lib/relay";
-import { resetSendGapForTests } from "@/lib/sendGuards";
 import { renderWithProviders } from "@/test-utils";
 
 const row = (id: number, text: string, script_id: string | null, script_step: number | null): SavedReply => ({
@@ -79,7 +78,6 @@ describe("the Composer's script source slot", () => {
     expect(source.dismiss).toHaveBeenCalledTimes(1);
     fireEvent.click(bubble()!);
     await waitFor(() => expect(ta().value).toBe("source line one"));
-    resetSendGapForTests();
     await act(async () => { fireEvent.keyDown(ta(), { key: "Enter" }); });
     await waitFor(() => expect(source.markSent).toHaveBeenCalledWith("SRC1", 1));
     expect(window.localStorage.getItem("chatterly:scriptCursor:acc:7")).toBeNull();
@@ -95,7 +93,6 @@ describe("the Composer's script source slot", () => {
     fireEvent.click(bubble()!);
     await waitFor(() => expect(ta().value).toBe("source line one"));
     expect((screen.getByTestId("script-skip") as HTMLButtonElement).disabled).toBe(true);
-    resetSendGapForTests();
     await act(async () => { fireEvent.keyDown(ta(), { key: "Enter" }); });
     await waitFor(() => expect(onSend).toHaveBeenCalled());
     expect(source.markSent).toHaveBeenCalledWith("SRC1", 1);

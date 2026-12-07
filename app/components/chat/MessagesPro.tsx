@@ -62,6 +62,7 @@ export function MessagesPro({ deepLink }: { deepLink?: MessagesProDeepLink } = {
   const { scope, setScope } = useScope();
   usePageCreator(scope.kind === "model" ? scope.accountId : null);
   useMsgNotif();
+  const scopeCreatorId = scope.kind === "model" ? scope.accountId : null;
   const focusAccountId = selected?.accountId ?? (scope.kind === "model" ? scope.accountId : null);
   useEffect(() => {
     setRelayFocus(focusAccountId);
@@ -149,6 +150,7 @@ export function MessagesPro({ deepLink }: { deepLink?: MessagesProDeepLink } = {
   const activeTabKey = selected ? fanTabKey(selected.accountId, selected.fanId) : null;
   useFanTabsCloseRule({
     activeKey: activeTabKey,
+    creatorId: scopeCreatorId,
     onClosed: handleClosedTab,
     enabled: !desktop,
   });
@@ -290,7 +292,7 @@ export function MessagesPro({ deepLink }: { deepLink?: MessagesProDeepLink } = {
   return (
     <InflowwPalette className={cn(MP.panes.root, "h-chat flex flex-col overflow-hidden")}>
       {desktop && <WindowHeader actions={headerActions} accountId={focusAccountId} />}
-      {desktop && <FanTabsRow openFan={selected} onActivate={handleActivateTab} onClosed={handleClosedTab} onHome={clearSelection} />}
+      {desktop && <FanTabsRow openFan={selected} creatorId={scopeCreatorId} onActivate={handleActivateTab} onClosed={handleClosedTab} onHome={clearSelection} />}
       {tabsFull && (
         <div role="status" className="shrink-0 px-3 py-1 border-b border-border text-xs text-warn">{FAN_TABS_FULL_LABEL}</div>
       )}

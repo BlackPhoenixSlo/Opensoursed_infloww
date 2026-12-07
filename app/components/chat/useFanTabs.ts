@@ -48,7 +48,11 @@ function parseTabs(raw: string | null): FanTab[] {
   return tabs;
 }
 
-export function useFanTabs(): {
+export function tabsForCreator(tabs: FanTab[], creatorId: string | null): FanTab[] {
+  return creatorId === null ? tabs : tabs.filter((t) => t.accountId === creatorId);
+}
+
+export function useFanTabs(creatorId: string | null = null): {
   tabs: FanTab[];
   stored: FanTab[];
   full: boolean;
@@ -66,10 +70,11 @@ export function useFanTabs(): {
   const creatorsLoaded = accounts.isSuccess || accounts.isRefetchError;
   const creators = usePlatformAccounts();
   const tabs = useMemo(() => {
-    if (!creatorsLoaded) return stored;
+    const mine = tabsForCreator(stored, creatorId);
+    if (!creatorsLoaded) return mine;
     const live = new Set(creators.map((a) => a.id));
-    return stored.filter((t) => live.has(t.accountId));
-  }, [creatorsLoaded, creators, stored]);
+    return mine.filter((t) => live.has(t.accountId));
+  }, [creatorsLoaded, creators, stored, creatorId]);
 
   const update = useCallback(<R extends string>(change: (prev: FanTab[]) => FanTab[] | R): R | null => {
     if (storageKey === null) throw new Error("useFanTabs: the Employee is unresolved; gate on employeeKey");
@@ -101,13 +106,14 @@ export function useFanTabs(): {
   return { tabs, stored, full: stored.length >= FAN_TABS_MAX, employeeKey, open, close };
 }
 
-export function useFanTabsCloseRule({ activeKey, onClosed, onClosedHere, enabled = true }: {
+export function useFanTabsCloseRule({ activeKey, creatorId = null, onClosed, onClosedHere, enabled = true }: {
   activeKey: string | null;
+  creatorId?: string | null;
   onClosed: (next: FanTab | null) => void;
   onClosedHere?: (next: FanTab | null) => void;
   enabled?: boolean;
 }): (key: string) => void {
-  const { tabs, stored, employeeKey, close } = useFanTabs();
+  const { tabs, stored, employeeKey, close } = useFanTabs(creatorId);
   const seen = useRef({ employeeKey, stored });
   const closedHere = useRef<string | null>(null);
   useLayoutEffect(() => {

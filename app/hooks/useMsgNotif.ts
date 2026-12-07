@@ -11,6 +11,7 @@ import {
   TOAST_TTL_MS, dmArrival, hasToast, patchToast, pushToast,
 } from "@/components/toastStore";
 import { useActiveAccounts } from "@/hooks/useAccounts";
+import { useInboxPickGate } from "@/hooks/useInboxPickGate";
 import { resolveChatTarget, findFanChatRow, type ChatMessageEvent } from "@/hooks/useInboxRealtime";
 import { ofUserNameKey } from "@/hooks/useOFUser";
 import { eventBus, type EventEnvelope } from "@/lib/events";
@@ -64,6 +65,7 @@ export function useMsgNotif(): void {
   const [on] = useMsgNotifOn();
   const qc = useQueryClient();
   const active = useActiveAccounts();
+  const picked = useInboxPickGate();
   const creatorOf = useMemo(
     () => new Map(active.map((a) => [a.id, a.nickname || a.name || a.id])),
     [active],
@@ -75,6 +77,7 @@ export function useMsgNotif(): void {
 
     const pop = (n: Arrived) => {
       const creator = creatorOf.get(n.aid);
+      if (!picked(n.aid, n.fanId)) return;
       if (!canPop({ on, visible: visible(), known: creator != null, chatOpen: chatOpen(qc, n.aid, n.fanId) })) return;
       const now = Date.now();
       const prev = state.live[n.aid];
@@ -137,5 +140,5 @@ export function useMsgNotif(): void {
       owners -= 1;
       offs.forEach((off) => off());
     };
-  }, [on, qc, creatorOf]);
+  }, [on, qc, creatorOf, picked]);
 }

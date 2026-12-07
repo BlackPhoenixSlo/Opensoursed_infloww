@@ -42,21 +42,15 @@ describe("Composer: send guards", () => {
     await waitFor(() => expect(onSend).toHaveBeenCalledWith({ text: "unlock me", price: 3, lockedText: true }));
   });
 
-  it("a send within 3 s of the last stays in the composer with OF's reason; after 3 s it goes", async () => {
-    vi.useFakeTimers({ shouldAdvanceTime: true });
-    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+  it("back-to-back sends both go at once, no wait between them", async () => {
+    const user = userEvent.setup();
     const { onSend } = await renderComposer({ fanId: 501 });
 
     await user.type(textbox(), "one{Enter}");
-    await waitFor(() => expect(onSend).toHaveBeenCalledTimes(1));
     await user.type(textbox(), "two{Enter}");
-    expect(await screen.findByText(/OnlyFans does not allow sending too many messages at once\. Wait 3 seconds/)).toBeInTheDocument();
-    expect(onSend).toHaveBeenCalledTimes(1);
-    expect(textbox().value).toBe("two");
-
-    vi.advanceTimersByTime(3000);
-    await user.type(textbox(), "{Enter}");
     await waitFor(() => expect(onSend).toHaveBeenCalledTimes(2));
     expect(onSend).toHaveBeenLastCalledWith({ text: "two" });
+    expect(textbox().value).toBe("");
+    expect(screen.queryByText(/Wait 3 seconds/)).toBeNull();
   });
 });

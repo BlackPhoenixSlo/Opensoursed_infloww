@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { inboxGroupStorageKey, parseInboxGroupPicks, pickScopeKeys, withInboxGroup, withInboxGroups } from "./inboxGroupPicks";
+import { accountPicks, inboxGroupStorageKey, parseInboxGroupPicks, pickScopeKeys, withInboxGroup, withInboxGroups } from "./inboxGroupPicks";
 
 describe("parseInboxGroupPicks", () => {
   it.each([
@@ -57,4 +57,10 @@ describe("withInboxGroups", () => {
 
 it("keys per employee", () => {
   expect(inboxGroupStorageKey("7")).toBe("chatterly:inboxGroup:7");
+});
+
+describe("accountPicks", () => {
+  it("keeps one-Creator keys only", () => {
+    expect(accountPicks({ a: 1, "a,b": 2, b: 2 })).toEqual({ a: 1, b: 2 });
+  });
 });

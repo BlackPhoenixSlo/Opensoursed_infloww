@@ -437,7 +437,7 @@ describe("the Messages Pro page", () => {
     });
   });
 
-  it("a Fan tab of one Creator clicked while another Creator is scoped switches the Fan List to the tab's Creator and opens its Thread", async () => {
+  it("a Fan tab shows only under its own Creator: another Creator's strip leaves it out, All Models and its own Creator show it", async () => {
     window.localStorage.setItem("chatterly:scope", `model:${ACCOUNT_ID}`);
     renderPage("/messages-pro");
     await userEvent.click(await screen.findByText("Fixture Fan One"));
@@ -447,16 +447,11 @@ describe("the Messages Pro page", () => {
     await userEvent.click(await creatorTab(/^Other Creator/));
     expect(await screen.findByText("Fixture Fan Four")).toBeInTheDocument();
     expect(threadText()).toBeNull();
-    const url = window.location.href;
+    expect(fanTabNames()).toEqual([]);
 
-    await userEvent.click(fanTabsStrip().getByRole("tab", { name: "Fixture Fan One" }));
-    expect(await screen.findByRole("heading", { level: 2, name: "Test Creator" })).toBeInTheDocument();
+    await userEvent.click(await creatorTab(/^Test Creator/));
     await vi.waitFor(() => expect(listedFans()).toEqual(["Fixture Fan One", "Fixture Fan Two", "Fixture Fan Three"]));
-    expect(threadText()).toBe(`Creator ${ACCOUNT_ID}, Fan 200000001`);
-    expect(row(FANS[0])).toHaveAttribute("aria-current", "true");
-    expect(fanTabsStrip().getByRole("tab", { name: "Fixture Fan One" })).toHaveAttribute("aria-selected", "true");
-    expect(window.localStorage.getItem("chatterly:scope")).toBe(`model:${ACCOUNT_ID}`);
-    expect(window.location.href).toBe(url);
+    expect(fanTabNames()).toEqual(["Fixture Fan One"]);
     expect(router.push).not.toHaveBeenCalled();
     expect(router.replace).not.toHaveBeenCalled();
   });
@@ -477,7 +472,7 @@ describe("the Messages Pro page", () => {
     expect(window.localStorage.getItem("chatterly:scope")).toBe("all");
   });
 
-  it("a Fan List row click selects the Fan without adding a Fan tab and marks its tab active; switching Creator tabs leaves the Fan tabs strip as it was", async () => {
+  it("a Fan List row click selects the Fan without adding a Fan tab and marks its tab active; switching Creator tabs hides it until its Creator is back", async () => {
     window.localStorage.setItem("chatterly:scope", `model:${ACCOUNT_ID}`);
     renderPage("/messages-pro");
     await userEvent.click(await screen.findByText("Fixture Fan One"));
@@ -501,7 +496,7 @@ describe("the Messages Pro page", () => {
 
     await userEvent.click(await creatorTab(/^Other Creator/));
     expect(await screen.findByText("Fixture Fan Four")).toBeInTheDocument();
-    expect(fanTabNames()).toEqual(["Fixture Fan One"]);
+    expect(fanTabNames()).toEqual([]);
     await userEvent.click(await creatorTab(/^Test Creator/));
     await vi.waitFor(() => expect(listedFans()).toEqual(["Fixture Fan One", "Fixture Fan Two", "Fixture Fan Three"]));
     expect(fanTabNames()).toEqual(["Fixture Fan One"]);

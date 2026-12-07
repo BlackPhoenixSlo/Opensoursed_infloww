@@ -433,6 +433,40 @@ describe("FanTabs with OpenInNewTabButton", () => {
     expect(stored(fanTabsKey(EMP_A.id))).toEqual([gone]);
   });
 
+  it("a picked Creator shows only its own Fan tabs; All creators shows every tab", async () => {
+    const one: StoredTab = { accountId: ZED, fanId: "501", name: "Fixture Fan One" };
+    const two: StoredTab = { accountId: AMY, fanId: SNOWFLAKE, name: "Fixture Fan Two" };
+    const three: StoredTab = { accountId: ZED, fanId: "503", name: "Fixture Fan Three" };
+    window.localStorage.setItem(fanTabsKey(EMP_A.id), JSON.stringify([one, two, three]));
+    const { rerender } = renderWithProviders(
+      <FanTabs activeKey={null} creatorId={ZED} onActivate={vi.fn()} onClosed={vi.fn()} />,
+    );
+    await vi.waitFor(() => expect(tabNames()).toEqual(["Fixture Fan One", "Fixture Fan Three"]));
+    rerender(<FanTabs activeKey={null} creatorId={AMY} onActivate={vi.fn()} onClosed={vi.fn()} />);
+    expect(tabNames()).toEqual(["Fixture Fan Two"]);
+    rerender(<FanTabs activeKey={null} creatorId={null} onActivate={vi.fn()} onClosed={vi.fn()} />);
+    expect(tabNames()).toEqual(["Fixture Fan One", "Fixture Fan Two", "Fixture Fan Three"]);
+    expect(stored(fanTabsKey(EMP_A.id))).toEqual([one, two, three]);
+  });
+
+  it("closing a picked Creator's last Fan tab calls onClosed(null), never jumping to another Creator's tab", async () => {
+    const user = userEvent.setup();
+    const onClosed = vi.fn();
+    const one: StoredTab = { accountId: ZED, fanId: "501", name: "Fixture Fan One" };
+    const two: StoredTab = { accountId: AMY, fanId: SNOWFLAKE, name: "Fixture Fan Two" };
+    window.localStorage.setItem(fanTabsKey(EMP_A.id), JSON.stringify([one, two]));
+    renderWithProviders(
+      <FanTabs activeKey={fanTabKey(ZED, 501)} creatorId={ZED} onActivate={vi.fn()} onClosed={onClosed} />,
+    );
+    await vi.waitFor(() => expect(tabNames()).toEqual(["Fixture Fan One"]));
+
+    await user.click(strip().getByRole("button", { name: "Close Fixture Fan One" }));
+    expect(tabNames()).toEqual([]);
+    expect(onClosed).toHaveBeenCalledTimes(1);
+    expect(onClosed).toHaveBeenLastCalledWith(null);
+    expect(stored(fanTabsKey(EMP_A.id))).toEqual([two]);
+  });
+
   it("with the Creator tabs rendered beside the Fan tabs, closing a Creator tab leaves its Fan tabs in the strip", async () => {
     const user = userEvent.setup();
     const onClosed = vi.fn();

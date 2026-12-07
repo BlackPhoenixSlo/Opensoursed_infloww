@@ -54,7 +54,6 @@ import { TimedMessagePopover, TimedReminderNotice } from "./TimedMessagePopover"
 import { ReplyStrip, type QuotedReply } from "./ReplyStrip";
 import { SensitiveWordWarning } from "./SensitiveWordWarning";
 import { compileWords, matchSensitiveWords, useSensitiveWords } from "@/lib/sensitiveWords";
-import { claimSendGap, SEND_GAP_NOTE } from "@/lib/sendGuards";
 import { ifConfirm } from "@/components/ui/ifConfirm";
 
 export type { SendArgs } from "./composerDraft";
@@ -266,11 +265,6 @@ export function Composer({
 
   async function deliver(args: SendArgs, opts?: SubmitOpts) {
     const { trailing: trailingGifs } = gifPlan(pickedGifs);
-    // Infloww's send-rate guard: a send at once within 3 s of the model's last one stays in the composer.
-    if (!args.scheduledAt && !claimSendGap(accountId)) {
-      showToast(`⚠ ${SEND_GAP_NOTE}`);
-      return;
-    }
     const refused: FullDraft = { text, draft };
     const epoch = readRefusedOffers().epoch;
     previews.markSent(draft.attached);

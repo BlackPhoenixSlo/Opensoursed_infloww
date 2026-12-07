@@ -122,3 +122,16 @@ export function inboxScope(splits: ReadonlyMap<string, SplitRead>, picked: numbe
     : (aid: string, fanId: FanId) => splits.has(aid) && gate.of(aid, fanId) === "in";
   return { groupCount, locked, of, allLoaded: loaded.length === splits.size, pending: gate.pending, failed: gate.failed };
 }
+
+export function pickedFans(
+  stored: Readonly<Record<string, number>>, splits: ReadonlyMap<string, SplitRead>,
+): (accountId: string, fanId: FanId) => boolean {
+  const picks: Record<string, number> = {};
+  for (const [aid, s] of splits) {
+    if (s.status !== "success") continue;
+    const g = lockedGroup(s.config, s.myGroup) ?? (Object.hasOwn(stored, aid) ? stored[aid] : null);
+    if (g != null && s.config.group_count > 1 && g <= s.config.group_count) picks[aid] = g;
+  }
+  const gate = inboxGate(picks, splits);
+  return (aid, fanId) => gate.of(aid, fanId) !== "out";
+}

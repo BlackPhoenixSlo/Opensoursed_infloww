@@ -3,6 +3,7 @@ import { keptPrincipalKey } from "./principalKey";
 export type InboxGroupPicks = Readonly<Record<string, number>>;
 
 const STORAGE_PREFIX = "chatterly:inboxGroup:";
+export const INBOX_GROUP_EVENT = "chatterly-inbox-group-change";
 
 export const inboxGroupStorageKey = (employeeKey: string) => STORAGE_PREFIX + employeeKey;
 
@@ -34,4 +35,8 @@ export function pickScopeKeys(scopeKey: string, accountIds: readonly string[]): 
 
 export function withInboxGroups(picks: InboxGroupPicks, scopeKeys: readonly string[], group: number | null): InboxGroupPicks {
   return scopeKeys.reduce((cur, key) => withInboxGroup(cur, key, group), picks);
+}
+
+export function accountPicks(picks: InboxGroupPicks): InboxGroupPicks {
+  return Object.fromEntries(Object.entries(picks).filter(([key]) => !key.includes(",")));
 }

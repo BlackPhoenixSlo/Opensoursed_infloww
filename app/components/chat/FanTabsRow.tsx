@@ -10,8 +10,9 @@ import { cn } from "@/lib/utils";
 import { FanTabs } from "./FanTabs";
 import { fanTabKey, type FanTab } from "./useFanTabs";
 
-export function FanTabsRow({ openFan, onActivate, onClosed, onHome }: {
+export function FanTabsRow({ openFan, creatorId, onActivate, onClosed, onHome }: {
   openFan: { accountId: string; fanId: FanId } | null;
+  creatorId: string | null;
   onHome: () => void;
   onActivate: (tab: FanTab) => void;
   onClosed: (next: FanTab | null) => void;
@@ -24,6 +25,7 @@ export function FanTabsRow({ openFan, onActivate, onClosed, onHome }: {
       </Link>
       <FanTabs
         activeKey={openFan ? fanTabKey(openFan.accountId, openFan.fanId) : null}
+        creatorId={creatorId}
         onActivate={onActivate}
         onClosed={onClosed}
       />

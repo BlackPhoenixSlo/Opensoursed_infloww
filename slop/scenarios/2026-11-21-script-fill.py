@@ -29,7 +29,6 @@ PLAN, APPLY, UNDO = f"{FILL}/plan", f"{FILL}/apply", f"{FILL}/undo"
 DESCRIBE = "/admin/vault-ai/describe-all"
 STATUS = f"{DESCRIBE}/status"
 DESCRIBE_TARGET = 1000
-SEND_GAP_S = 3.5
 SWEEP_TIMEOUT_S = 180
 # every describe call answers no sooner than this (concurrency 8 >= C's 6 photos), so C's sweep is still running at the reopen; under llm_client's 120 s timeout
 DESCRIBE_HOLD_S = 30.0
@@ -364,8 +363,6 @@ async def _flow_a(ctx, page, d: dict, creators: dict, out: dict) -> None:
         await chat.goto(f"{ctx.app}/messages-pro/{a}/{fan}", wait_until="domcontentloaded")
         by_step = {r["script_step"]: r for r in after}
         for k, step in enumerate(SENT_STEPS):
-            if k:
-                await asyncio.sleep(SEND_GAP_S)
             sends.append(await _send(ctx, chat, a, fan, by_step[step]))
             await chat.wait_for_timeout(500)
             name = "send-free" if step == 1 else f"send-paid-step{step}"

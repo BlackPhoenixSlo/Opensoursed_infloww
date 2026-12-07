@@ -18,6 +18,7 @@ let mockSession: { user: object | null; chatter: object | null };
 let mockRelayGet: ReturnType<typeof vi.fn>;
 let mockRelayPost: ReturnType<typeof vi.fn> = vi.fn();
 let mockPushLive = false;
+let mockPicked: (accountId: string, fanId: string | number) => boolean = () => true;
 let pushNotice: ((raw: unknown) => boolean) | null = null;
 const mockPlayAlertOnce = vi.fn();
 const mockOsNotify = vi.fn(async () => {});
@@ -53,6 +54,10 @@ async function loadComponent(
         return () => set!.delete(fn);
       },
     },
+  }));
+
+  vi.doMock("@/hooks/useInboxPickGate", () => ({
+    useInboxPickGate: () => (aid: string, fanId: string | number) => mockPicked(aid, fanId),
   }));
 
   vi.doMock("@/hooks/useDeferredMount", () => ({
@@ -228,6 +233,29 @@ describe("NotificationToaster — inbound api2_chat_message bubble", () => {
     expect(entry!.text).toContain("history case4");
     expect(entry!.typeKey).toBe("message");
     expect(window.localStorage.getItem("chatterly:notif-history:v1")).toContain("m1004");
+  });
+
+  it("a Fan outside the picked inbox group → NO toast, NO OS ping, history still mirrored", async () => {
+    mockAccountId = "104";
+    mockSettings = settingsWith({ toastMessage: true, bubbleMessage: false });
+    mockPicked = (_aid, fanId) => String(fanId) !== "781";
+    try {
+      const Comp = await loadComponent();
+      const { container } = renderToaster(Comp);
+      fire("api2_chat_message", {
+        __account_id: "104",
+        api2_chat_message: { id: 1005, text: "other inbox", fromUser: { id: 781, name: "Othy" } },
+      });
+      fire("api2_chat_message", {
+        __account_id: "104",
+        api2_chat_message: { id: 1006, text: "my inbox", fromUser: { id: 782, name: "Mine" } },
+      });
+      expect(findToastByText(container, "other inbox")).toBeNull();
+      expect(findToastByText(container, "my inbox")).not.toBeNull();
+      expect((readNotifHistory()["104"] ?? []).map((e) => e.id).sort()).toEqual(["m1005", "m1006"]);
+    } finally {
+      mockPicked = () => true;
+    }
   });
 
   it("chat_responded marks that fan's message history as answered, by whom", async () => {

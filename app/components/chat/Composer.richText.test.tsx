@@ -13,7 +13,6 @@ vi.mock("./VaultPicker", async () =>
 
 import { relayPost, resetComposerHarness, routeRelay } from "./composerTestHarness";
 import type { SavedReply } from "@/lib/relay";
-import { resetSendGapForTests } from "@/lib/sendGuards";
 import { renderWithProviders } from "@/test-utils";
 import { QueryClient } from "@tanstack/react-query";
 
@@ -51,7 +50,6 @@ async function pick(title = "Rich") {
   fireEvent.click(await screen.findByText(title));
 }
 async function enter() {
-  resetSendGapForTests();
   await act(async () => { fireEvent.keyDown(box(), { key: "Enter" }); });
   await waitFor(() => expect(onSend).toHaveBeenCalled());
 }

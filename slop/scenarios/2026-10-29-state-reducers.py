@@ -5059,7 +5059,6 @@ async def _rich_text_body(ctx, page, chk, aid, c, out) -> None:
             out["pick"]["browser_text"] = browser_sends[-1].get("text") if browser_sends else None
             await ta.wait_for(timeout=15_000)  # sent with "Aa" off: back to the plain textarea, empty
             out["pick"]["after_send_box"] = await ta.input_value()
-            await page.wait_for_timeout(3_500)  # Infloww's send-rate guard: 3 s between a model's sends (claimSendGap)
 
         async def aa_send():
             # 2. "Aa": type two lines (Shift+Enter), "Hey" Bold + Light blue, line 2 Large, Enter.
