@@ -20,18 +20,19 @@ FULL = "/full-ai-chatter"
 RULES = "/ai-rules"
 
 _AUTOMATIONS = (*navs.extras("MY_AUTOMATIONS"), "Auto Mass", "Auto Post", "Auto Story", "Auto Funnel", "Gen-Info",
-                "Full AI Chat")
+                "Welcome chat", "Full AI Chat")
 MY_AUTOMATIONS = "My Automations: " + " / ".join(_AUTOMATIONS)
-GONE = ("My AI Chatter", "Auto-reply", "Get to know fans", "AI rules")
+GONE = ("My AI Chatter", "Auto-reply", "AI rules")
+CHATTER_AUTOMATIONS = "My Automations: Welcome chat"
 SHADOW = "Live: replies to the fans on its Fans list on OnlyFans. Off: sends nothing."
 ENTRIES = ["Messages Pro", "Vault Pro", "Growth", "Share for Share", "My Automations"]
 
 C_ROLE = "PUT /admin/settings/roles (enforced, a role ticking Auto-reply of the opt-in pages) is stored and read back"
 C_APPLIED = ("chatter's GET /admin/settings/applied: opt_in is exactly Auto-reply; pages hold Auto-reply, "
-             "Get to know fans and Full AI Chatter")
+             "Welcome chat and Full AI Chatter")
 C_PHONE_DRAWER = ("phone (390x844): the nav drawer's entries run Messages Pro, Vault Pro, Growth, Share for "
-                  "Share, My Automations (no Focus, no top-level Full AI Chat, no My AI Chatter, Auto-reply, Get to "
-                  "know fans or AI rules); Vault Pro is not in Growth")
+                  "Share, My Automations (no Focus, no top-level Full AI Chat, no My AI Chatter, Auto-reply or AI "
+                  "rules); Vault Pro is not in Growth")
 C_ACCORDION = SIDEBAR_ACCORDION_CHECK
 C_PHONE_PAGE = "phone: tapping Full AI Chat in the drawer closes it on /full-ai-chatter showing its Off / Live settings"
 C_RULES_POPUP = ("phone: Full AI Chat's header AI rules opens the diagram in a popup on /full-ai-chatter; "
@@ -39,7 +40,7 @@ C_RULES_POPUP = ("phone: Full AI Chat's header AI rules opens the diagram in a p
 C_DESKTOP = ("desktop (1440px): Auto-reply opened by URL renders with no sidebar entry current and My Automations, "
              "the last entry, closed; opened, Full AI Chat is its last link; /ai-rules lights Full AI Chat")
 C_CHATTER = ("chatter (role ticks Auto-reply only): Auto-reply opens by URL; the sidebar shows no My AI Chatter, "
-             "Auto-reply, Get to know fans, My Automations, Full AI Chat or AI rules")
+             "Auto-reply, Full AI Chat or AI rules; My Automations holds only Welcome chat")
 C_5XX = "no 5xx from the relay in any browser session"
 CHECKS = (C_ROLE, C_APPLIED, C_PHONE_DRAWER, C_ACCORDION, C_PHONE_PAGE, C_RULES_POPUP, C_DESKTOP, C_CHATTER, C_5XX)
 
@@ -132,7 +133,7 @@ async def run(ctx) -> None:
             got = labels[labels.index("Messages Pro"):labels.index("—")] if {"Messages Pro", "—"} <= set(labels) else labels
             growth = await page.locator(f"{drawer} nav[aria-label='Main'] > div a[href='/growth/vault-pro']").count()
             hidden_links = await page.locator(
-                f"{drawer} a[href='{AUTO_REPLY}'], {drawer} a[href='{GTKF}'], {drawer} a[href='{RULES}']").count()
+                f"{drawer} a[href='{AUTO_REPLY}'], {drawer} a[href='{RULES}']").count()
             ctx.check(C_PHONE_DRAWER, got == ENTRIES and growth == 0 and not _gone(lines) and hidden_links == 0,
                       got=got, vault_pro_in_a_group=growth, gone=_gone(lines), hidden_links=hidden_links)
 
@@ -229,7 +230,8 @@ async def run(ctx) -> None:
             links = await page.locator(f"#app-sidebar a[href='{FULL}'], #app-sidebar a[href='{RULES}']").count()
             await ui.shot(ctx, page, "chatter-auto-reply")
             ctx.check(C_CHATTER, opened and drawn and links == 0 and not _gone(lines)
-                      and not any(l.startswith("My Automations") or "Full AI Chat" in l for l in lines),
+                      and [l for l in lines if l.startswith("My Automations")] == [CHATTER_AUTOMATIONS]
+                      and not any("Full AI Chat" in l for l in lines),
                       lines=lines, opened=opened, drawn=drawn, full_ai_links=links)
             statuses += page.slop["statuses"]
         bad = [u for s, u in statuses if s >= 500 and "/api/of/" not in u]

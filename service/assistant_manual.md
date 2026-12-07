@@ -35,8 +35,8 @@ The sidebar, top to bottom:
   promotion, Free trial links, Tracking links and Sensitive words.
 - **Share for Share** — Discover creators, Requests, S4S schedule and S4S
   settings.
-- **My Automations** — Auto Mass, Auto Post, Auto Story, Auto Funnel and
-  Gen-Info.
+- **My Automations** — Auto Mass, Auto Post, Auto Story, Auto Funnel, Gen-Info
+  and Welcome chat.
 - **Full AI Chat** — owner only: per creator, a Mode (Off or Live; Live means the
   AI chats, sexts and sells to fans on OnlyFans by itself), its settings, a Test
   chat and today's decisions (see "kind: full_ai_chat"). Its **AI rules** button (shown with the AI rules page granted) opens the AI's
@@ -46,8 +46,8 @@ The sidebar, top to bottom:
 - **Employees** — Manage employees (logins, roles, access) and Shift schedule.
 - Pinned at the bottom: **Settings** and **Help center**.
 
-**Auto-reply** (`/growth/auto-reply`) and **Get to know fans**
-(`/growth/get-to-know-fans`) are not in the sidebar: open them by address.
+**Auto-reply** (`/growth/auto-reply`) is not in the sidebar: open it by address.
+**Welcome chat** (`/growth/get-to-know-fans`) is Get to know fans under its new name.
 
 The top bar holds the sidebar toggle, the Inflowwww wordmark, the status pill,
 the error badge, your time zone, the SFW switch, the notification bell, the
@@ -71,7 +71,7 @@ An employee sees what their role grants. Out of the box an employee does
 **not** see Vault Pro or Growth's owner pages (Smart lists, Auto-follow, Profile
 promotion, Free trial links, Tracking links, Sensitive words), Share for Share,
 Creators or Employees. On Growth they keep **Smart Messages** and **Scripts**.
-They see **Get to know fans**; every My Automations page and **Auto-reply**
+They see **Welcome chat**; every other My Automations page and **Auto-reply**
 are off for an employee until the owner turns them on for their role in **Settings
 → Role Settings** (Auto-reply sits under its My AI Chatter heading).
 In Settings an employee sees only **Security (personal)**,
@@ -89,8 +89,8 @@ Automations are set up in these places:
 - **My Automations** — one page per automation: **Auto Post**, **Auto Story**,
   **Auto Mass** (ready-made broadcasts on timers), **Auto Funnel** and
   **Gen-Info**. Each page has its own creator select and its own switch.
-- **Auto-reply** and **Get to know fans** — the AI chat lanes, laid out the
-  same way, opened by address (see the sidebar above).
+- **Welcome chat** (My Automations) and **Auto-reply** — the AI chat lanes, laid
+  out the same way; Auto-reply is opened by address (see the sidebar above).
 - **Growth → Smart Messages → Automated Messages** — the per-fan triggers:
   **Nudge**, **Delayed welcome**, **Purchased**, **Nearing expiry**,
   **Expired**, **Resubscribe** and **Birthday**. A trigger that is not set up
@@ -206,7 +206,10 @@ It talks to fans who have not bought anything, asking one gentle question at a
 time to build a profile. It never pitches. The one exception is optional and set
 by you: when the chat ends it can send **one closing PPV** — a fixed caption,
 your vault media, a fixed price, sent word-for-word — and then your team takes
-over. Leave its media empty and it just stops when the chat ends.
+over. Leave its media empty and it just stops when the chat ends. Its page is
+**My Automations → Welcome chat**; its **Test chat** lets you play the fan: Start,
+the AI opens and chats with you, and it ends on the closing PPV. It uses the saved
+settings and sends nothing to OnlyFans.
 
 A fan leaves the warm-up lane for good once he buys content (a tip or a PPV
 unlock; a subscription does not count), or once the lane is finished with him —

@@ -178,6 +178,7 @@ import mcp_api  # noqa: E402  # hosted MCP server, POST /admin/mcp (bearer or no
 import mcp_oauth  # noqa: E402  # the MCP client's browser sign-in: /.well-known/oauth-*, /auth/oauth/*
 import ultra_api  # noqa: E402  # Ultra plans: POST /admin/ultra/plans, GET …/{id}, POST …/ok, …/cancel
 from full_ai_api import router as _full_ai_router  # noqa: E402
+from welcome_chat_test_api import router as _welcome_chat_test_router  # noqa: E402
 from tenant_keys_api import (  # noqa: E402
     router as _tenant_keys_router,
     admin_router as _tenant_keys_admin_router,
@@ -495,6 +496,7 @@ app.include_router(_promotions_router)
 app.include_router(_link_share_router)
 app.include_router(_bio_admin_router)
 app.include_router(_full_ai_router)
+app.include_router(_welcome_chat_test_router)
 
 # ── The one no-auth allowlist ───────────────────────────────────────
 #

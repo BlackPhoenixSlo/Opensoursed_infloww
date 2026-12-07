@@ -282,4 +282,12 @@ export const OURS = {
     ppvMedia: "text-[12px]",
     dots: "gap-1",
   },
+  WelcomeTestChatWindow: {
+    bubbleWidth: "max-w-[85%]",
+    meta: "text-[12px]",
+    window: "flex max-h-[60vh] min-h-64 flex-col gap-2 overflow-y-auto rounded-lg border p-3",
+    endLine: "py-1 text-center text-[12px]",
+    empty: "text-[13px]",
+    dots: "gap-1",
+  },
 } as const;

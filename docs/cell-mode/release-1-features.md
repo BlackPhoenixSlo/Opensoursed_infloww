@@ -110,7 +110,7 @@ Control finds the Clock event's time on each Creator; each Creator's Cell moves 
 
 Say "yes, Release 1 features signed" in the build chat.
 We record your name, the date and the table's fingerprint
-(short form: `cc4abf27030b9872`).
+(short form: `bc3fda5a65431b09`).
 Any change to the table needs a new yes.
 
 ## What is in each part
@@ -393,8 +393,9 @@ Generated from `service/cell_features.json` by
 
 </details>
 
-<details><summary>Welcome-for-info message (works; 1 job, 2 send kinds)</summary>
+<details><summary>Welcome-for-info message (works; 1 route, 1 job, 2 send kinds)</summary>
 
+- `POST /admin/welcome-chatter/test/turn`
 - `automation:welcome_chatter_for_info`
 - `welcome_chatter`
 - `welcome_closing_ppv`

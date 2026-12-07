@@ -13,6 +13,9 @@ import { HeaderSwitch } from "@/components/automations/HeaderSwitch";
 import { HumanStyleBlock, useHumanStyle, usePageSave } from "@/components/automations/HumanStyleBlock";
 import { FormSkeleton, ModelInfoBlock } from "@/components/automations/ModelInfoBlock";
 import { unsaved } from "@/components/automations/sentDraft";
+import { WelcomeTestChat } from "@/components/automations/WelcomeTestChatWindow";
+import { useOptionalChatter } from "@/contexts/ChatterContext";
+import { useOptionalUser } from "@/contexts/UserContext";
 import type { CreatorPick } from "@/components/shell/CreatorRail";
 import { PageFrame } from "@/components/shell/PageFrame";
 import { IfInput, IfLearn, IfTextArea, SaveRow } from "@/components/ui/infloww";
@@ -23,7 +26,7 @@ import { VAULT_PICK_MAX } from "@/lib/ofMirrorChatShared";
 
 import { gtkfReducer, initState, invalidReason, limitsOf, ruleSave } from "./getToKnowFansForm";
 
-const TITLE = "Get to know fans";
+const TITLE = "Welcome chat";
 const KIND = "welcome_chatter_for_info";
 const NUMBER = "w-20";
 const BLURB = "Chats with fans to learn about them and build their profile, then can send one closing PPV.";
@@ -97,6 +100,9 @@ function RuleSettings({ accountId, rule, meta }: {
   const style = useHumanStyle(KIND, accountId);
   const [state, dispatch] = useReducer(gtkfReducer, undefined, () => initState(rule?.payload, meta));
   const [picking, setPicking] = useState(false);
+  const user = useOptionalUser()?.user;
+  const chatter = useOptionalChatter()?.chatter;
+  const chatterOnly = !user && !!chatter;
   const { cutoff, media, caption, price } = state.draft;
   const lim = limitsOf(meta);
   const { cutMin, cutMax, priceMin, priceMax } = lim;
@@ -170,6 +176,12 @@ function RuleSettings({ accountId, rule, meta }: {
       <HumanStyleBlock style={style} />
 
       <SaveRow save={verdict} onSave={save} disabled={!!invalid} warn={invalid} />
+
+      {!chatterOnly && (
+        <FormBlock title="Test chat">
+          <WelcomeTestChat accountId={accountId} media={media} />
+        </FormBlock>
+      )}
     </>
   );
 }

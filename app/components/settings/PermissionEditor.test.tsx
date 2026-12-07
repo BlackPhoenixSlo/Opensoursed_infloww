@@ -45,11 +45,11 @@ describe("PermissionEditor", () => {
     renderEditor();
     const notes = screen.getAllByText(/^Off for chatters by default/);
     expect(notes.map((n) => [n.previousElementSibling?.textContent, n.textContent])).toEqual([
-      ["My Automations", optInNote([])],
-      ["My AI Chatter", optInNote(["Get to know fans"])],
+      ["My Automations", optInNote(["Welcome chat"])],
+      ["My AI Chatter", optInNote([])],
     ]);
-    expect(notes[0].textContent).toMatch(/^Off for chatters by default\. Tick/);
-    expect(notes[1].textContent).toMatch(/^Off for chatters by default, except Get to know fans\. Tick/);
+    expect(notes[0].textContent).toMatch(/^Off for chatters by default, except Welcome chat\. Tick/);
+    expect(notes[1].textContent).toMatch(/^Off for chatters by default\. Tick/);
     expect(notes[0].getAttribute("title")).toBe("Inflowwww extra");
   });
 

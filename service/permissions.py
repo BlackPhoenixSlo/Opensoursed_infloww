@@ -321,7 +321,7 @@ PAGE_MAP: dict[str, tuple[str, tuple[str, ...]]] = {
     "/growth/auto-funnel": ("Auto Funnel", (
         "/admin/funnels", "/admin/automation-rules", "/api/of/v2/lists",
         "/api/of/v2/messages/queue", "/admin/unconfirmed-sends", *_PICKER)),
-    "/growth/get-to-know-fans": ("Get to know fans", ("/admin/account-config",)),
+    "/growth/get-to-know-fans": ("Welcome chat", ("/admin/account-config", "/admin/welcome-chatter")),
     # The gen_info switch (its rule) and the one-shot old-fans enqueue (process_old_fans).
     "/growth/gen-info": ("Gen-Info", ("/admin/automation", "/admin/automation-rules")),
     # Today's Shadow Decision rows (full_ai_api) and the full_ai_chat switch on the shared rule routes.

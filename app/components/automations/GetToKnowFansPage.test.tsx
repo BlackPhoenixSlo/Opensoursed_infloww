@@ -54,11 +54,11 @@ beforeEach(() => {
 });
 afterEach(() => cleanup());
 
-describe("Get to know fans", () => {
+describe("Welcome chat", () => {
   it("shows the switch in the page header and prefills the template while there is no note", async () => {
     serve(null);
     renderWithProviders(<GetToKnowFansPage />, makeTestQueryClient());
-    const sw = await screen.findByRole("switch", { name: "Get to know fans" });
+    const sw = await screen.findByRole("switch", { name: "Welcome chat" });
     expect(sw.closest("header")).toBe(screen.getByRole("banner"));
     await waitFor(() => expect(within(screen.getByRole("banner")).getByText("Off")).toBeTruthy());
     const box = (await screen.findByRole("textbox", { name: "Model info" })) as HTMLTextAreaElement;
@@ -87,7 +87,7 @@ describe("Get to know fans", () => {
     serve("Name: Mia");
     renderWithProviders(<GetToKnowFansPage />, makeTestQueryClient());
     const cutoff = (await screen.findByRole("spinbutton", { name: "Message cutoff" })) as HTMLInputElement;
-    expect(screen.getByRole("switch", { name: "Get to know fans" })).not.toBeChecked();
+    expect(screen.getByRole("switch", { name: "Welcome chat" })).not.toBeChecked();
     expect(cutoff.value).toBe("10");
     expect(screen.queryByText(/Turn it on above/)).toBeNull();
 
@@ -170,5 +170,45 @@ describe("Get to know fans", () => {
     fireEvent.click(save);
     expect(await screen.findByText("Saved")).toBeInTheDocument();
     expect(relayPatch.mock.calls[1][1].payload.max_fan_messages).toBe(12);
+  });
+
+  it("Test chat: the AI opens, he answers with Enter, and the chat ends on the locked closing PPV", async () => {
+    serve("Name: Mia", true);
+    const TURN = "/admin/welcome-chatter/test/turn";
+    const answers = [
+      { done: false, parts: ["heyy u", "whats ur name?"], fan_state: { turn_counter: 1 }, facts: {}, fan_msg_n: 0, cutoff: 3 },
+      { done: true, reason: "gathered", closing_ppv: { text: "a lil gift", price_cents: 1500, media_ids: [11] },
+        fan_state: {}, facts: { real_name: "Mike" }, fan_msg_n: 1, cutoff: 3 },
+    ];
+    relayPost.mockImplementation(async (path: string) => (path === TURN ? answers.shift() : { ...RULE, is_enabled: false }));
+    renderWithProviders(<GetToKnowFansPage />, makeTestQueryClient());
+
+    fireEvent.click(await screen.findByRole("button", { name: "Start" }));
+    expect(await screen.findByText("whats ur name?")).toBeInTheDocument();
+    const [, first] = relayPost.mock.calls.find(([p]) => p === TURN)!;
+    expect(first).toMatchObject({ account_id: ACC, messages: [], fan_state: {} });
+
+    const box = screen.getByRole("textbox", { name: "Fan message" });
+    fireEvent.change(box, { target: { value: "im mike" } });
+    fireEvent.keyDown(box, { key: "Enter" });
+    expect(await screen.findByTestId("ppv")).toHaveTextContent("a lil gift");
+    expect(screen.getByText("Chat ended — your team takes over")).toBeInTheDocument();
+    expect(screen.queryByRole("textbox", { name: "Fan message" })).toBeNull();
+    const second = relayPost.mock.calls.filter(([p]) => p === TURN)[1][1];
+    expect(second.messages).toEqual([
+      { dir: "out", text: "heyy u" }, { dir: "out", text: "whats ur name?" }, { dir: "in", text: "im mike" }]);
+    expect(second.fan_state).toEqual({ turn_counter: 1 });
+    expect(screen.getByTestId("facts")).toHaveTextContent("Learned: name: Mike");
+  });
+
+  it("Test chat: a failed turn shows the error and Retry", async () => {
+    serve("Name: Mia", true);
+    relayPost.mockRejectedValueOnce(new Error("Today's AI limit for this creator is reached."));
+    renderWithProviders(<GetToKnowFansPage />, makeTestQueryClient());
+    fireEvent.click(await screen.findByRole("button", { name: "Start" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("AI limit");
+    relayPost.mockResolvedValueOnce({ done: false, parts: ["hii"], fan_state: {}, facts: {}, fan_msg_n: 0, cutoff: 10 });
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+    expect(await screen.findByText("hii")).toBeInTheDocument();
   });
 });

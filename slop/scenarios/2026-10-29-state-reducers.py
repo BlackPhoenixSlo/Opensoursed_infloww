@@ -4007,7 +4007,7 @@ async def _dark_shot(ctx, page, name: str) -> None:
 async def _gtkf_off(ctx, page, chk, aid: str) -> None:
     """GTKF_OFF on a 390x844 phone: no rule, switch off -> settings shown; Save parks a new rule; on, off keeps it."""
     await page.goto(f"{ctx.app}/growth/get-to-know-fans?creator={aid}", wait_until="domcontentloaded")
-    sw = page.get_by_role("switch", name="Get to know fans", exact=True)
+    sw = page.get_by_role("switch", name="Welcome chat", exact=True)
     await sw.wait_for(timeout=WAIT_MS)
     await page.wait_for_function("(b) => b && !b.disabled", arg=await sw.element_handle(), timeout=WAIT_MS)
     start = await sw.get_attribute("aria-checked")
@@ -4083,7 +4083,7 @@ async def _gtkf(ctx, page, chk) -> None:
         await page.set_viewport_size({"width": VIEWPORT[0], "height": VIEWPORT[1]})
     # GTKF_INFLIGHT: the rule GTKF_OFF parked (or none, if it failed) is off; the switch wakes or creates it.
     await page.goto(f"{ctx.app}/growth/get-to-know-fans?creator={aid}", wait_until="domcontentloaded")
-    header = page.get_by_role("switch", name="Get to know fans", exact=True)
+    header = page.get_by_role("switch", name="Welcome chat", exact=True)
     await header.wait_for(timeout=WAIT_MS)
     await page.wait_for_function("(b) => b && !b.disabled", arg=await header.element_handle(), timeout=WAIT_MS)
     cutoff = page.get_by_role("spinbutton", name="Message cutoff")

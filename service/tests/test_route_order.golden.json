@@ -1,4 +1,4 @@
-{"openapi_sha1": "d55544cd5b2ba38adc3fbd2ba06b3954f667e0e0",
+{"openapi_sha1": "20d58e52884df9c381b25c4dba593760c3682a4f",
  "routes": [
   ["GET,HEAD", "/openapi.json", "openapi"],
   ["GET,HEAD", "/docs", "swagger_ui_html"],
@@ -441,6 +441,7 @@
   ["POST", "/admin/full-ai/config/save", "full_ai_config_save"],
   ["PUT", "/admin/full-ai/config/audience", "full_ai_config_put_audience"],
   ["POST", "/admin/full-ai/config/rollback", "full_ai_config_rollback"],
+  ["POST", "/admin/welcome-chatter/test/turn", "welcome_chatter_test_turn"],
   ["GET", "/admin/secrets", "admin_secrets_status"],
   ["PUT", "/admin/secrets", "admin_secrets_set"],
   ["GET", "/livez", "livez"],

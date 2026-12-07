@@ -874,10 +874,13 @@ async def _maybe_push_nickname(client, account_id: str, fan_id: int, f: Fan) -> 
         f.custom_nickname = nick
 
 
+def _asked_after(key: str, asked: set[str]) -> list[str]:
+    return sorted(asked | {key if key not in asked else f"{key}:2"})
+
+
 async def _mark_question_asked(account_id: str, fan_id: int, key: str,
                                asked: set[str]) -> None:
-    mark = key if key not in asked else f"{key}:2"
-    new_set = sorted(asked | {mark})
+    new_set = _asked_after(key, asked)
     now = datetime.utcnow()
     async with get_session() as s:
         await s.execute(
@@ -1247,7 +1250,7 @@ def _turn_sticker_roll(t: _Turn) -> str:
 
 
 async def _turn_generate(t: _Turn, asked: set, opener, fan_lang: str,
-                         sticker_mode: str) -> tuple[str, list[str]] | None:
+                         sticker_mode: str, purpose: str = _PURPOSE) -> tuple[str, list[str]] | None:
     cfg, c = t.cfg, t.c
     msgs, presented = _build_messages(
         cfg.persona, t.f, c, asked, cfg.history_tail,
@@ -1263,7 +1266,7 @@ async def _turn_generate(t: _Turn, asked: set, opener, fan_lang: str,
             budget_s=INLINE_MAX_S,
             model=cfg.model,
             messages=msgs,
-            purpose=_PURPOSE,
+            purpose=purpose,
             account_id=cfg.account_id,
             fan_id=c.fan_id,
             temperature=_REPLY_TEMPERATURE,
@@ -1284,7 +1287,8 @@ async def _turn_generate(t: _Turn, asked: set, opener, fan_lang: str,
     return (res.content or "").strip(), presented
 
 
-async def _turn_tag_and_finalize(t: _Turn, raw: str, sticker_mode: str, fan_lang: str = "en"):
+async def _turn_tag_and_finalize(t: _Turn, raw: str, sticker_mode: str, fan_lang: str = "en",
+                                 purpose: str = _PURPOSE):
     cfg, account_id, fan_id = t.cfg, t.cfg.account_id, t.c.fan_id
     raw, sticker_tag = cat_stickers.parse_marker(raw)
     if sticker_mode == "skip":
@@ -1297,7 +1301,7 @@ async def _turn_tag_and_finalize(t: _Turn, raw: str, sticker_mode: str, fan_lang
                      "fan=%s", account_id, fan_id)
     strip_emoji_on = cfg.strip_emoji_on
     raw, _leak = await finalize_draft(
-        raw, account_id=account_id, fan_id=fan_id, purpose=_PURPOSE,
+        raw, account_id=account_id, fan_id=fan_id, purpose=purpose,
         consistency=ConsistencyCtx(
             fan=t.f, persona=cfg.persona, model=cfg.model,
             last_inbound=t.c.last_body or "") if cfg.consistency_on else None,
@@ -1305,7 +1309,8 @@ async def _turn_tag_and_finalize(t: _Turn, raw: str, sticker_mode: str, fan_lang
     return raw, sticker_tag
 
 
-async def _turn_shape(t: _Turn, raw: str, fan_lang: str, sticker_tag) -> list[str] | None:
+async def _turn_shape(t: _Turn, raw: str, fan_lang: str, sticker_tag,
+                      typo_state: dict | None = None) -> list[str] | None:
     cfg, c, f = t.cfg, t.c, t.f
     account_id, fan_id = cfg.account_id, c.fan_id
     name_protect = [n for n in (f.real_name, f.generated_nickname,
@@ -1337,7 +1342,7 @@ async def _turn_shape(t: _Turn, raw: str, fan_lang: str, sticker_tag) -> list[st
         protect = name_protect + (list(NONNATIVE_OUTPUTS) if cfg.nonnative_on else [])
         parts = await apply_typo_throttle(
             account_id, fan_id, parts, random.Random(f"{fan_id}:{raw}"),
-            protect=protect, max_bubbles=cfg.max_bubbles, lang=fan_lang)
+            protect=protect, max_bubbles=cfg.max_bubbles, lang=fan_lang, state=typo_state)
     return parts
 
 

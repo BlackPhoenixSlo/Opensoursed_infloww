@@ -900,7 +900,7 @@ FAULTS: dict[str, Fault] = {
     # Full AI Chat link without `chatterHidden`, so a chatter's sidebar draws the owner-only page.
     "full-ai-chatter-shown-to-chatter": Fault(None, (
         "chatter (role ticks Auto-reply only): Auto-reply opens by URL; the sidebar shows no My AI Chatter, "
-        "Auto-reply, Get to know fans, My Automations, Full AI Chat or AI rules",
+        "Auto-reply, Full AI Chat or AI rules; My Automations holds only Welcome chat",
     ), browser=((r'(href:\s*\\?"/full-ai-chatter\\?",[^}]*?chatterHidden:\s*)(?:true|!0)', r"\g<1>false"),),
         # next dev's eval strings escape the quotes; nav.ts sits in each chunk the run loads.
         browser_files=5),

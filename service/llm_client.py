@@ -146,7 +146,8 @@ _FEATURE_LABELS = {
     "help_assistant_do": "The help assistant",
     "autoreply": "Auto-reply", "reply_mass_funnel": "Auto Funnel",
     # Named as the sidebar names their pages (app/lib/nav.ts).
-    "welcome_chatter_for_info": "Get to know fans", "followup": "Follow-ups",
+    "welcome_chatter_for_info": "Welcome chat", "welcome_chatter_test": "Welcome chat test",
+    "followup": "Follow-ups",
     "gen_info": "Gen-Info",
     "full_ai_persona": "Full AI persona draft",
     "ultra_plan": "Ultra planning", "ultra_judge": "Ultra AI pick",

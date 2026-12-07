@@ -5,9 +5,9 @@
  * Labels are VERBATIM from docs/infloww-screens.md §1.1 (sidebar) and §3.10
  * (settings tabs); routes follow §2. The one deliberate deviation from Infloww
  * are ours (VISION.md): the "My Automations" group (Auto Mass, Auto Post,
- * Auto Story, Auto Funnel, Gen-Info, Full AI Chat), the "My AI
- * Chatter" group (Auto-reply, Get to know fans: `hidden`, so a Permission group
- * the sidebar never draws). A plugin may add links to a group (lib/chatSlots.ts
+ * Auto Story, Auto Funnel, Gen-Info, Welcome chat, Full AI Chat), the "My AI
+ * Chatter" group (Auto-reply: `hidden`, so a Permission group the sidebar
+ * never draws). A plugin may add links to a group (lib/chatSlots.ts
  * `navLinks`).
  *
  *   chatterHidden — hidden from a chatter-only session (the relay still 403s
@@ -19,7 +19,7 @@
  *                   relay refuses their routes and rule kinds likewise
  *                   (service/permissions.py OPT_IN_PAGES, OPT_IN_KINDS).
  *   notOptIn      — a link of a `chatterOptIn` group its role grants like any
- *                   other page (My AI Chatter › Get to know fans).
+ *                   other page (My Automations › Welcome chat).
  *   popout        — a window of its own, never a page in the app: the sidebar
  *                   opens it with `openPopout` (Messages Pro, ADR-0002).
  *   masterOnly    — shown only to the deployment master (users.is_admin); the
@@ -45,7 +45,7 @@
  *   hidden        — never drawn in the sidebar (`drawnSidebar`), but every
  *                   derived list still counts it: a Permission page with its
  *                   route, gate, denied panel and opt-in as before (owner 11-15:
- *                   Auto-reply, Get to know fans; their pages open by URL).
+ *                   Auto-reply; its page opens by URL).
  */
 
 import type { MouseEvent } from "react";
@@ -207,18 +207,18 @@ export const ONLYFANS_NAV: NavNode[] = withSlotLinks([
       { label: "Auto Story", href: "/growth/auto-story" },
       { label: "Auto Funnel", href: "/growth/auto-funnel" },
       { label: "Gen-Info", href: "/growth/gen-info" },
+      { label: "Welcome chat", href: "/growth/get-to-know-fans", notOptIn: true },
       ...FULL_AI_LINKS,
     ],
   },
-  // Ours: the AI chat lanes, opt-in for a chatter like My Automations. Out of the sidebar (owner 11-15),
-  // still Permission pages with their routes and gates.
+  // Ours: Auto-reply, opt-in for a chatter like My Automations. Out of the sidebar (owner 11-15),
+  // still a Permission page with its route and gate.
   {
     label: "My AI Chatter",
     icon: Bot,
     chatterOptIn: true,
     children: [
       { label: "Auto-reply", href: "/growth/auto-reply", hidden: true },
-      { label: "Get to know fans", href: "/growth/get-to-know-fans", notOptIn: true, hidden: true },
     ],
   },
 ]);

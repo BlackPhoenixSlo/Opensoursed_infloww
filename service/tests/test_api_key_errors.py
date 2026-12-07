@@ -386,7 +386,7 @@ def case_the_notice_reports_a_missing_key_per_feature():
     assert len(body["notices"]) == 1, "one provider, one problem → one grouped notice"
     n = body["notices"][0]
     assert n["error"] == "api_key_missing" and n["provider"] == "deepseek", n
-    assert n["message"] == ("Auto-reply, Get to know fans and Follow-ups can't run: "
+    assert n["message"] == ("Auto-reply, Welcome chat and Follow-ups can't run: "
                             "no DeepSeek API key is set."), n
     for other in ("keyerr_agency_bravo", "keyerr_bravo_acct", "keyerr_alpha_keyed"):
         assert other not in r.text, f"the notice named {other}"

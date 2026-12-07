@@ -55,7 +55,7 @@ describe("sidebar (docs/infloww-screens.md §1.1)", () => {
       "Vault Pro",
       "Growth: Smart Messages / Smart lists / Auto-follow / Scripts / Profile promotion / Free trial links / Tracking links / Redirect links / Bio pages / Sensitive words",
       "Share for Share: Discover creators / Requests / S4S schedule / S4S settings",
-      "My Automations: Auto Mass / Auto Post / Auto Story / Auto Funnel / Gen-Info / Full AI Chat",
+      "My Automations: Auto Mass / Auto Post / Auto Story / Auto Funnel / Gen-Info / Welcome chat / Full AI Chat",
       "—",
       "Creators: Manage creators / Custom proxy",
       "Employees: Manage employees / Shift schedule",
@@ -63,12 +63,13 @@ describe("sidebar (docs/infloww-screens.md §1.1)", () => {
     expect(visibleLinks(SIDEBAR_FOOTER, OWNER).map((l) => l.label)).toEqual(["Settings", "Help center"]);
   });
 
-  it("draws neither the My AI Chatter group nor Auto-reply, Get to know fans or AI rules, yet keeps their gates (owner 11-15)", () => {
+  it("draws neither the My AI Chatter group nor Auto-reply or AI rules, yet keeps their gates (owner 11-15)", () => {
     const labels = (f: Parameters<typeof drawnSidebar>[1]) =>
       drawnSidebar(SIDEBAR, f).flatMap((n) => (isDivider(n) ? [] : isGroup(n) ? [n.label, ...n.children.map((c) => c.label)] : [n.label]));
     const everything = { chatterOnly: true, grantedPages: new Set(PERMISSION_PAGES) };
     for (const f of [OWNER, everything]) {
-      for (const gone of ["My AI Chatter", "Auto-reply", "Get to know fans", "AI rules"]) expect(labels(f)).not.toContain(gone);
+      for (const gone of ["My AI Chatter", "Auto-reply", "AI rules"]) expect(labels(f)).not.toContain(gone);
+      expect(labels(f)).toContain("Welcome chat");
     }
     for (const href of ["/growth/auto-reply", "/growth/get-to-know-fans", "/full-ai-chatter", "/ai-rules"]) {
       expect(PERMISSION_PAGES.has(href)).toBe(true);
@@ -82,7 +83,7 @@ describe("sidebar (docs/infloww-screens.md §1.1)", () => {
     expect(outline(drawnSidebar(SIDEBAR, { chatterOnly: false, grantedPages: new Set(["/ai-rules"]) }))).toEqual(["My Automations: AI rules", "—"]);
   });
 
-  it("My Automations has the automation pages in the requested order; the hidden My AI Chatter group the AI chat lanes", () => {
+  it("My Automations has the automation pages in the requested order; the hidden My AI Chatter group Auto-reply", () => {
     const group = (label: string) => {
       const g = visibleSidebar(SIDEBAR, OWNER).find((n) => isGroup(n) && n.label === label);
       return g && isGroup(g) && { optIn: g.chatterOptIn, children: g.children.map((c) => [c.label, c.href]) };
@@ -93,11 +94,11 @@ describe("sidebar (docs/infloww-screens.md §1.1)", () => {
       ["Auto Story", "/growth/auto-story"],
       ["Auto Funnel", "/growth/auto-funnel"],
       ["Gen-Info", "/growth/gen-info"],
+      ["Welcome chat", "/growth/get-to-know-fans"],
       ["Full AI Chat", "/full-ai-chatter"],
     ] });
     expect(group("My AI Chatter")).toEqual({ optIn: true, children: [
       ["Auto-reply", "/growth/auto-reply"],
-      ["Get to know fans", "/growth/get-to-know-fans"],
     ] });
   });
 
@@ -121,8 +122,7 @@ describe("sidebar (docs/infloww-screens.md §1.1)", () => {
   it("hides owner-only sections from a chatter-only session", () => {
     const labels = outline(visibleSidebar(SIDEBAR, { chatterOnly: true, grantedPages: null }));
     expect(labels).not.toContain("Creators: Manage creators / Custom proxy");
-    expect(labels).toContain("My AI Chatter: Get to know fans");
-    expect(labels.some((l) => l.startsWith("My Automations"))).toBe(false);
+    expect(labels).toContain("My Automations: Welcome chat");
     expect(labels).toContain("Growth: Smart Messages / Scripts");
   });
 
@@ -137,7 +137,7 @@ describe("sidebar (docs/infloww-screens.md §1.1)", () => {
       }));
       return ["My Automations", "My AI Chatter"].map((g) => lines.find((l) => l.startsWith(`${g}:`)) ?? "");
     };
-    const onlyGtkf = ["", "My AI Chatter: Get to know fans"];
+    const onlyGtkf = ["My Automations: Welcome chat", ""];
     expect(automations(true, { pages: null, opt_in: [] })).toEqual(onlyGtkf);
     expect(automations(true, undefined)).toEqual(onlyGtkf);
     expect(automations(true, { pages: ["/growth/get-to-know-fans"], opt_in: [] })).toEqual(onlyGtkf);
@@ -149,8 +149,8 @@ describe("sidebar (docs/infloww-screens.md §1.1)", () => {
     expect(automations(true, { pages: ["/messages-pro"], opt_in: ["/growth/auto-mass"] }))
       .toEqual(["My Automations: Auto Mass", ""]);
     expect(automations(false, { pages: null })).toEqual([
-      "My Automations: Auto Mass / Auto Post / Auto Story / Auto Funnel / Gen-Info / Full AI Chat",
-      "My AI Chatter: Auto-reply / Get to know fans",
+      "My Automations: Auto Mass / Auto Post / Auto Story / Auto Funnel / Gen-Info / Welcome chat / Full AI Chat",
+      "My AI Chatter: Auto-reply",
     ]);
     const off = sessionGrantedPages(true, { pages: null, opt_in: [] });
     expect(deniedPage("/growth/auto-mass", off)).toBe("/growth/auto-mass");
@@ -279,6 +279,7 @@ describe("session sidebars (Owner, Team Leader, Chatter)", () => {
       "Analytics: Creator reports / Employee reports / Message dashboard",
       "Messages Pro",
       "Growth: Smart Messages / Scripts",
+      "My Automations: Welcome chat",
       "—",
     ]);
     expect(drawn("fansly", employee(TEAM_LEADER))).toEqual(["Scripts", "Message pro", "—"]);
@@ -290,6 +291,7 @@ describe("session sidebars (Owner, Team Leader, Chatter)", () => {
       "OF Manager: Notifications / Messages Basic",
       "Messages Pro",
       "Growth: Scripts",
+      "My Automations: Welcome chat",
       "—",
     ]);
     expect(drawn("fansly", employee(["/", ...CHATTING]))).toEqual(["Scripts", "Message pro", "—"]);

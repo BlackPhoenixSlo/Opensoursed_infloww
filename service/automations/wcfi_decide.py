@@ -91,6 +91,10 @@ class Ask:
 Verdict = Skip | ClosePpv | Ask
 
 
+def past_cutoff(gather_done: bool, fan_msg_n: int, max_fan_messages: int) -> bool:
+    return not gather_done and fan_msg_n >= max_fan_messages
+
+
 def decide(snap: FanSnapshot) -> Verdict:
     if snap.listed:
         return Skip("listed")
@@ -108,7 +112,7 @@ def decide(snap: FanSnapshot) -> Verdict:
             return Skip("spam", h)
         if snap.content_payer:
             return Skip("spent", h)
-        if not snap.gather_done and snap.fan_msg_n >= snap.max_fan_messages:
+        if past_cutoff(snap.gather_done, snap.fan_msg_n, snap.max_fan_messages):
             if snap.closing_due:
                 return ClosePpv(h)
             return Skip("too_long", h)

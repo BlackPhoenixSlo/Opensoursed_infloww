@@ -530,7 +530,7 @@ def case_the_opt_in_pages_are_the_navs_opt_in_groups():
     opt_in = {href for g in groups for href, rest in re.findall(r'href: "([^"]+)"([^}]*)\}', g)
               if "notOptIn: true" not in rest}
     assert opt_in == permissions.OPT_IN_PAGES
-    assert "/growth/get-to-know-fans" in groups[1] and "/growth/get-to-know-fans" not in permissions.OPT_IN_PAGES
+    assert "/growth/get-to-know-fans" in groups[0] and "/growth/get-to-know-fans" not in permissions.OPT_IN_PAGES
 
 
 def case_a_creator_reports_only_chatter_reads_revenue_and_a_role_granting_neither_page_does_not():
@@ -724,7 +724,6 @@ SHARED_ONLY = {
     "/growth/auto-story": "automation rules and the vault picker are other pages' too",
     "/growth/auto-mass": "its rules, run log, OF lists and vault picker are Auto Post's too",
     "/growth/auto-reply": "its autoreply config and OF lists are Auto Post's and Messages Pro's too",
-    "/growth/get-to-know-fans": "its account config (Model info) is Messages Pro's and Auto Post's too",
     "/growth/gen-info": "its automation rules and enqueue routes are Auto Post's too",
     "/employees": "its writes are owner-only; it reads vault lists for folder access",
     "/share-for-share/settings": "its S4S profiles and the rail's requests are the other S4S pages' too",
