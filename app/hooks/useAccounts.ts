@@ -9,6 +9,7 @@ import { useUser } from "@/contexts/UserContext";
 import { useChatter } from "@/contexts/ChatterContext";
 import { chatterAccountsQuery, chatterSeedRows } from "@/lib/chatterAccounts";
 import { ownerAccountsQuery, type AccountsResp } from "@/lib/ownerAccounts";
+import { inModelGroup, ModelGroupIdsContext } from "@/lib/modelGroups";
 import { accountPlatform, AllPlatformsContext, platformRow, usePlatform, type Platform } from "@/lib/platform";
 import type { SeedRow } from "@/lib/creatorFreshness";
 import { dispatchCreatorFreshness } from "@/hooks/useCreatorFreshness";
@@ -140,6 +141,17 @@ export function useReportAccounts(): AccountMeta[] {
 
 // Platform-selector surfaces only: global listeners (toaster, bell, money rail, inbox realtime) read useActiveAccounts so a Fansly shell still hears OnlyFans.
 export function usePlatformAccounts(on?: Platform, includePending = false): AccountMeta[] {
+  const shown = useShownPlatformAccounts(on, includePending);
+  const groupIds = useContext(ModelGroupIdsContext);
+  const inGroup = on === undefined ? groupIds : null;
+  return useMemo(() => inModelGroup(shown, inGroup), [shown, inGroup]);
+}
+
+export function useUngroupedPlatformAccounts(): AccountMeta[] {
+  return useShownPlatformAccounts(undefined, false);
+}
+
+function useShownPlatformAccounts(on: Platform | undefined, includePending: boolean): AccountMeta[] {
   const accounts = useActiveAccounts(includePending);
   const platform = usePlatform();
   const all = useContext(AllPlatformsContext) && on === undefined && platformRow(platform).combined;

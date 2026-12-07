@@ -218,6 +218,18 @@ export const OURS = {
     select: "px-2 py-1 rounded-md border",
     hint: "text-[11px]",
   },
+  ModelGroupSelect: {
+    root: "w-0 min-w-full ml-0.5",
+    trigger: "max-w-full h-5 gap-1 px-1.5 rounded-md text-[11px] font-semibold",
+    triggerIcon: "size-3",
+    place: "left-0 mt-1 z-30",
+    edit: "size-6 rounded-md",
+    editIcon: "size-3.5",
+    form: "w-72 gap-1.5",
+    name: "mx-1 h-8 px-2 rounded-md border text-[13px]",
+    actions: "gap-2 mx-1 pt-2 border-t",
+    action: "h-7 px-3 rounded-md text-[12px] font-semibold",
+  },
   TimedMessagePopover: {
     tabs: "gap-3",
     label: "gap-[5px]",

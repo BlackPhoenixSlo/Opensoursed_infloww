@@ -17,8 +17,10 @@ vi.mock("@/contexts/ChatterContext", () => ({
 }));
 
 import {
-  useAccounts, useActiveAccounts, useOfManagerAccounts, usePlatformAccounts, useReportAccounts, useWatcherAccounts,
+  useAccounts, useActiveAccounts, useOfManagerAccounts, usePlatformAccounts, useReportAccounts, useUngroupedPlatformAccounts,
+  useWatcherAccounts,
 } from "@/hooks/useAccounts";
+import { ModelGroupIdsContext } from "@/lib/modelGroups";
 import { useCreatorFreshness } from "@/hooks/useCreatorFreshness";
 import { relay } from "@/lib/relay";
 import { useAccountPlatform, useCan } from "@/hooks/useCan";
@@ -328,6 +330,32 @@ describe("usePlatformAccounts (the Platform switch's Creators; every Platform's 
     } finally {
       vi.unstubAllGlobals();
     }
+  });
+
+  it.each<[string, string[] | null, string[]]>([
+    ["no provider: every Creator", null, ["of1", "of2", "of3"]],
+    ["the active group's Creators only", ["of1", "of3"], ["of1", "of3"]],
+    ["a group member off the list is skipped", ["of2", "gone"], ["of2"]],
+    ["a group none of whose Creators is listed filters nothing", ["gone", "fy1"], ["of1", "of2", "of3"]],
+  ])("model group filter: %s", async (_name, group, want) => {
+    relayGet.mockResolvedValue({
+      accounts: [
+        { id: "of1", has_session: true, platform: "onlyfans" },
+        { id: "of2", has_session: true, platform: "onlyfans" },
+        { id: "fy1", has_session: true, platform: "fansly" },
+        { id: "of3", has_session: true, platform: "onlyfans" },
+      ],
+      active_account_id: "of1",
+    });
+    mockUser = { user_id: "owner-A", username: "owner-a" };
+    const grouped = ({ children }: { children: ReactNode }) =>
+      wrapper({ children: <ModelGroupIdsContext value={group && new Set(group)}>{children}</ModelGroupIdsContext> });
+    const { result } = renderHook(() => ({
+      shown: usePlatformAccounts(), named: usePlatformAccounts("onlyfans"), editor: useUngroupedPlatformAccounts(),
+    }), { wrapper: grouped });
+    await waitFor(() => expect(ids(result.current.shown)).toEqual(want));
+    expect(ids(result.current.named)).toEqual(["of1", "of2", "of3"]);
+    expect(ids(result.current.editor)).toEqual(["of1", "of2", "of3"]);
   });
 
   it("useOfManagerAccounts under the OnlyFans switch has no Fansly Creator; its watchers stay", async () => {

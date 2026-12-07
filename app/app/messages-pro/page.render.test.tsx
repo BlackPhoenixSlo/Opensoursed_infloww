@@ -67,6 +67,7 @@ import { eventBus } from "@/lib/events";
 import { resetReadGate } from "@/lib/ofReadGate";
 import { getPlatform, setPlatform } from "@/lib/platform";
 import { holdLease } from "@/lib/viewLease";
+import { modelGroupStorageKey, parseModelGroups } from "@/lib/modelGroups";
 import { openNotification } from "@/lib/notificationLink";
 import { RelayError, type OFMessage } from "@/lib/relay";
 import MessagesProPage from "./page";
@@ -391,7 +392,7 @@ describe("the Messages Pro page", () => {
     expect(screen.queryByRole("region", { name: "Fan tabs" })).toBeNull();
   });
 
-  it("the Window header has no Extras overflow, All Models comes first in the Window header, and neither Group chat nor the scope switcher sits in the two top rows (TODO.md B2)", async () => {
+  it("the Window header has no Extras overflow and no logo, the Model group select sits right above All Models, which comes first, and neither Group chat nor the scope switcher sits in the two top rows (TODO.md B2)", async () => {
     window.localStorage.setItem("chatterly:scope", `model:${ACCOUNT_ID}`);
     renderPage("/messages-pro");
     expect(await screen.findByText("Fixture Fan Three")).toBeInTheDocument();
@@ -401,10 +402,12 @@ describe("the Messages Pro page", () => {
 
     expect(header.queryByRole("button", { name: "Inflowwww extras" })).toBeNull();
     const allModels = header.getByRole("button", { name: "All Models" });
-    const home = header.getByRole("link", { name: "Dashboard" });
-    expect(headerEl.firstElementChild).toBe(home);
-    expect(home).toHaveAttribute("href", "/");
-    expect(home.nextElementSibling).toBe(allModels);
+    expect(header.queryByRole("link")).toBeNull();
+    expect(headerEl.querySelector("svg:not(button svg)")).toBeNull();
+    const group = header.getByRole("button", { name: "Model group" });
+    expect(headerEl.firstElementChild).toBe(allModels.parentElement);
+    expect(allModels.parentElement!.firstElementChild).toContainElement(group);
+    expect(allModels.previousElementSibling).toContainElement(group);
     expect(tooltipOf(allModels)).toBe("Inflowwww extra — All Models\nAll models");
     const test = await header.findByRole("tab", { name: "Test Creator 2 unread" });
     expectDomOrder([allModels, test]);
@@ -1219,6 +1222,76 @@ describe("the Messages Pro page", () => {
   });
 });
 
+
+describe("Messages Pro model groups", () => {
+  const GROUP_KEY = modelGroupStorageKey("300000001");
+  const saveGroup = (accountIds: string[]) => window.localStorage.setItem(GROUP_KEY, JSON.stringify({
+    groups: [{ id: "g1", name: "Night", accountIds }], active: "g1",
+  }));
+  const stored = () => parseModelGroups(window.localStorage.getItem(GROUP_KEY));
+  const header = () => within(screen.getByRole("region", { name: "Window header" }));
+
+  it("the active group narrows the Creator tabs and the All Models inbox; All creators lifts it", async () => {
+    window.localStorage.setItem("chatterly:scope", "all");
+    saveGroup([OTHER_ACCOUNT_ID]);
+    renderPage("/messages-pro");
+    await creatorTab(/^Other Creator/);
+    await vi.waitFor(() => expect(listedFans()).toContain("Fixture Fan Four"));
+    expect(header().queryByRole("tab", { name: /^Test Creator/ })).toBeNull();
+    expect(rowsOf(FANS[0])).toEqual([]);
+
+    await userEvent.click(header().getByRole("button", { name: "Model group Night" }));
+    await userEvent.click(screen.getByRole("button", { name: "All creators" }));
+    expect(await creatorTab(/^Test Creator/)).toBeInTheDocument();
+    await vi.waitFor(() => expect(listedFans()).toContain("Fixture Fan One"));
+    expect(stored()).toEqual({ groups: [{ id: "g1", name: "Night", accountIds: [OTHER_ACCOUNT_ID] }], active: null });
+  });
+
+  it("a group none of whose Creators is listed filters nothing", async () => {
+    saveGroup(["100000999"]);
+    renderPage("/messages-pro");
+    expect(await creatorTab(/^Test Creator/)).toBeInTheDocument();
+    expect(await creatorTab(/^Other Creator/)).toBeInTheDocument();
+  });
+
+  it("New group saves the name and the ticked Creators, and picks the group", async () => {
+    window.localStorage.setItem("chatterly:scope", "all");
+    renderPage("/messages-pro");
+    await creatorTab(/^Other Creator/);
+    await userEvent.click(header().getByRole("button", { name: "Model group" }));
+    await userEvent.click(screen.getByRole("button", { name: "New group…" }));
+    const save = screen.getByRole("button", { name: "Save" });
+    expect(save).toBeDisabled();
+    await userEvent.type(screen.getByRole("textbox", { name: "Group name" }), "Day");
+    expect(save).toBeDisabled();
+    await userEvent.click(within(screen.getByRole("group", { name: "Creators in this group" })).getByRole("checkbox", { name: "Test Creator" }));
+    await userEvent.click(save);
+
+    const { groups, active } = stored();
+    expect(groups).toEqual([{ id: expect.any(String), name: "Day", accountIds: [ACCOUNT_ID] }]);
+    expect(active).toBe(groups[0].id);
+    await vi.waitFor(() => expect(header().queryByRole("tab", { name: /^Other Creator/ })).toBeNull());
+    expect(header().getByRole("button", { name: "Model group Day" })).toBeInTheDocument();
+  });
+
+  it("a Deep link to a Creator outside the group clears the group and keeps the Creator's scope", async () => {
+    saveGroup([ACCOUNT_ID]);
+    renderPage(`/messages-pro/${OTHER_ACCOUNT_ID}/200000004`);
+    await vi.waitFor(() => expect(stored().active).toBeNull());
+    expect(stored().groups).toHaveLength(1);
+    expect(threadText()).toBe(`Creator ${OTHER_ACCOUNT_ID}, Fan 200000004`);
+    expect(await creatorTab(/^Test Creator/)).toBeInTheDocument();
+    expect(await creatorTab(/^Other Creator/)).toHaveAttribute("aria-selected", "true");
+  });
+
+  it("a Creator inside the group keeps the group", async () => {
+    saveGroup([ACCOUNT_ID]);
+    renderPage(`/messages-pro/${ACCOUNT_ID}/200000002`);
+    expect(await creatorTab(/^Test Creator/)).toBeInTheDocument();
+    expect(stored().active).toBe("g1");
+    expect(header().queryByRole("tab", { name: /^Other Creator/ })).toBeNull();
+  });
+});
 
 describe("the Messages Pro page through the app shell", () => {
   function renderInShell(url: string) {

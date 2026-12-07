@@ -1,9 +1,11 @@
 import { renderHook } from "@testing-library/react";
+import type { ReactNode } from "react";
 import { expect, it, vi } from "vitest";
 
 import { useInboxGroup } from "@/components/chat/useInboxGroup";
 import { inboxGroupStorageKey } from "@/lib/inboxGroupPicks";
-import { allowsDisplayedInbox } from "./useInboxPickGate";
+import { ModelGroupIdsContext } from "@/lib/modelGroups";
+import { allowsDisplayedInbox, useInboxNotificationPick } from "./useInboxPickGate";
 
 vi.mock("@/contexts/ScopeContext", () => ({ useScope: () => ({ scope: { kind: "all" } }) }));
 vi.mock("@/hooks/useAccounts", () => ({ usePlatformAccounts: () => [{ id: "10" }] }));
@@ -30,4 +32,16 @@ it("uses the displayed combined inbox instead of the toaster's platform-only sco
     inbox.unmount();
     localStorage.removeItem(storageKey);
   }
+});
+
+it.each<[string, string[] | null, boolean]>([
+  ["no model group: every Creator pings", null, true],
+  ["a model group: a Creator outside it is quiet", ["10"], false],
+  ["a group none of whose Creators is listed filters nothing", ["99"], true],
+])("message pings follow the model group: %s", (_name, group, outsiderPings) => {
+  const wrapper = ({ children }: { children: ReactNode }) =>
+    <ModelGroupIdsContext value={group && new Set(group)}>{children}</ModelGroupIdsContext>;
+  const { result } = renderHook(() => useInboxNotificationPick(), { wrapper });
+  expect(result.current.allows("10", "3")).toBe(true);
+  expect(result.current.allows("20", "3")).toBe(outsiderPings);
 });

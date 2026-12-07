@@ -4,6 +4,7 @@
 import { use, useMemo } from "react";
 
 import { MessagesPro } from "@/components/chat/MessagesPro";
+import { ModelGroupProvider } from "@/contexts/ModelGroupContext";
 import { fanIdFromParam } from "@/lib/fanId";
 
 export default function DeepLinkPage({
@@ -26,5 +27,9 @@ export default function DeepLinkPage({
     );
   }
 
-  return <MessagesPro key={`${accountId}:${fanIdStr}`} deepLink={deepLink} />;
+  return (
+    <ModelGroupProvider>
+      <MessagesPro key={`${accountId}:${fanIdStr}`} deepLink={deepLink} />
+    </ModelGroupProvider>
+  );
 }

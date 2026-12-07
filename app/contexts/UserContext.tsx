@@ -22,6 +22,7 @@ import { forgetCreatorColsQueue } from "@/lib/creatorColsQueue";
 import { forgetAll as forgetStatsLastGood } from "@/lib/ofMirrorStatsLastGood";
 import { forgetShiftCellSales } from "@/lib/shiftCellSales";
 import { isResolvedInboxGroupKey } from "@/lib/inboxGroupPicks";
+import { isResolvedModelGroupKey } from "@/lib/modelGroups";
 import { keptStorage } from "@/lib/chatSlots";
 import { forgetScope } from "@/lib/screenEntry";
 import { clearPersistedCache } from "@/lib/rqPersister";
@@ -101,7 +102,7 @@ export function wipeIdentityStorage(): Promise<void> {
         const k = storage.key(i);
         if (!k) continue;
         if (!k.startsWith("chatterly:") && !k.startsWith("chatterly-")) continue;
-        if (IDENTITY_PRESERVE_KEYS.has(k) || isResolvedInboxGroupKey(k) || keptStorage(k)) continue;
+        if (IDENTITY_PRESERVE_KEYS.has(k) || isResolvedInboxGroupKey(k) || isResolvedModelGroupKey(k) || keptStorage(k)) continue;
         victims.push(k);
       }
       for (const k of victims) storage.removeItem(k);

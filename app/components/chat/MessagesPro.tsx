@@ -28,6 +28,7 @@ import { useSfw } from "@/hooks/useBlurMode";
 import { useHotkeys } from "@/hooks/useHotkeys";
 import { keepChatEntry, useChatBackEntry } from "@/hooks/useChatBackEntry";
 import { useIsDesktop } from "@/hooks/useIsDesktop";
+import { useModelGroups } from "@/contexts/ModelGroupContext";
 import { usePageCreator } from "@/contexts/PageCreatorContext";
 import { useScope } from "@/contexts/ScopeContext";
 import { WINDOW_HEADER_ACTIONS } from "@/lib/chatUiSlots";
@@ -101,11 +102,13 @@ export function MessagesPro({ deepLink }: { deepLink?: MessagesProDeepLink } = {
   }, [selected, scope, setScope, handleSelect, qc]);
 
   const { open: openFanTab, close: closeFanTab, employeeKey: fanTabsEmployeeKey } = useFanTabs();
+  const revealCreator = useModelGroups()?.reveal;
   const handleOpenNotificationFan = useCallback((tab: FanTab) => {
+    revealCreator?.(tab.accountId);
     const result = fanTabsEmployeeKey === null ? null : openFanTab(tab);
     handleActivateTab(tab);
     return result;
-  }, [fanTabsEmployeeKey, openFanTab, handleActivateTab]);
+  }, [revealCreator, fanTabsEmployeeKey, openFanTab, handleActivateTab]);
   const refreshMoney = useCallback(({ accountId, fanId }: { accountId: string; fanId: FanId }) => {
     void qc.invalidateQueries({ queryKey: ["messages", accountId, fanId] });
     void qc.invalidateQueries({ queryKey: ["fan-chat-media", accountId, fanId], exact: false });

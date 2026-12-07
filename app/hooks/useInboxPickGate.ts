@@ -1,11 +1,12 @@
 "use client";
 
-import { useMemo, useSyncExternalStore } from "react";
+import { useContext, useMemo, useSyncExternalStore } from "react";
 
 import { useScope } from "@/contexts/ScopeContext";
 import { usePlatformAccounts } from "@/hooks/useAccounts";
 import { useEmployeeKey } from "@/hooks/useEmployeeKey";
 import { useSplitInboxes } from "@/hooks/useSplitInbox";
+import { effectiveModelGroup, ModelGroupIdsContext } from "@/lib/modelGroups";
 import { INBOX_GROUP_EVENT, inboxGroupStorageKey, parseInboxGroupPicks, type InboxGroupPicks } from "@/lib/inboxGroupPicks";
 import { effectiveInboxScope } from "@/lib/splitInbox";
 import { readStored, subscribeToStorage } from "@/lib/storageSync";
@@ -54,6 +55,12 @@ export function useEffectiveInbox(accountIds: readonly string[], transient?: Inb
 export function useInboxNotificationPick() {
   const ids = useInboxCreators();
   const { scopeKey, scope: { of, group } } = useEffectiveInbox(ids);
-  const allows = useMemo(() => scopedGate(ids, of), [ids, of]);
+  const shown = usePlatformAccounts();
+  const groupIds = useContext(ModelGroupIdsContext);
+  const members = useMemo(() => effectiveModelGroup(shown, groupIds), [shown, groupIds]);
+  const allows = useMemo<PickGate>(() => {
+    const gate = scopedGate(ids, of);
+    return members === null ? gate : (aid, fanId) => members.has(aid) && gate(aid, fanId);
+  }, [ids, of, members]);
   return { allows, scopeKey, group };
 }
