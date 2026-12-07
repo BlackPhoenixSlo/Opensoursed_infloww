@@ -99,9 +99,9 @@ async def case_start_passes_now_then_sleeps():
     passes: list[int] = []
     real_pass, real_sleep = cu.run_pass, cu._sleep
 
-    async def counting(a, given=None):
+    async def counting(a):
         passes.append(len(sleeps.calls))
-        return await real_pass(a, given)
+        return await real_pass(a)
     sleeps = Sleeps(4)
     cu.run_pass, cu._sleep = counting, sleeps
     try:
@@ -178,7 +178,7 @@ async def case_unsaved_dm_saved_one_turn():
     (job,) = await _jobs(aid)
     assert json.loads(job.payload_json) == {"only_fan_ids": [fan], "anchor": mid, "_rule_id": rid, "tries": 0}
     assert job.run_at >= t0 + timedelta(seconds=cu.SCRAPE_GRACE_S), job.run_at   # the scrape first
-    assert await _payloads(aid, "scrape_fan") == [{"fan_ids": [fan], "source": cu.SOURCE}]
+    assert await _payloads(aid, "scrape_fan") == [{"fan_ids": [fan], "source": cu.SOURCE, "peek_only": True}]
     assert fake.sent == [] and fake.read == []
     await _scrape_status(aid, "done")
     async with get_session() as s:
@@ -360,11 +360,9 @@ async def case_off_stops():
 
 
 async def case_socket_reconnect_restarts():
-    import open_catchup
     aid = "fa_cu_recon"
     await seed_live(aid)
-    real_sleep, real_on = cu._sleep, open_catchup.ENABLED
-    open_catchup.ENABLED = False
+    real_sleep = cu._sleep
     try:
         cu.reconnected(aid)
         assert aid not in cu._tasks
@@ -385,41 +383,6 @@ async def case_socket_reconnect_restarts():
         assert cu._sleep.calls == [cu.RECONNECT_DELAY_S, 300], cu._sleep.calls
         assert fake.pages == [0, 0], fake.pages
     finally:
-        cu._sleep, open_catchup.ENABLED = real_sleep, real_on
-
-
-async def case_open_catchup_page_replaces_the_reconnect_read():
-    import full_ai_catchup_wiring  # noqa: F401 — registers the hook
-    import open_catchup
-    import relay_hooks
-    aid, fan, mid = "fa_cu_open", 1801, 71801
-    await seed_live(aid)
-    await _msg(aid, fan, mid, "in", "back?", _ago(20))
-    real_sleep = cu._sleep
-    try:
-        cu.consume(aid, open_catchup.Page([], frozenset()))
-        assert aid not in cu._tasks, "no Full AI loop, nothing to hand to"
-        cu._sleep = Sleeps(1)
-        fake = ChatsOF([])
-        with world(fake=fake):
-            first = cu.start(aid)
-            await asyncio.wait_for(cu._sleep.hit.wait(), 30)
-            relay_hooks.fire_socket_reconnected(aid)
-            assert cu._tasks[aid] is first, "the open catch-up owns the reconnect"
-            cu._sleep = Sleeps(1)
-            cu.consume(aid, open_catchup.Page([_chat(fan, mid, _ago(20))], frozenset({fan})))
-            task = cu._tasks[aid]
-            await asyncio.wait_for(cu._sleep.hit.wait(), 30)
-            cu.stop(aid)
-            await asyncio.gather(first, task, return_exceptions=True)
-        assert first.cancelled() and task is not first
-        assert fake.pages == [0], "one read for the start pass, none for the handed page"
-        assert cu._sleep.calls == [300], cu._sleep.calls
-        (p,) = await _payloads(aid)
-        assert p["anchor"] == mid, p
-        (job,) = await _jobs(aid)
-        assert job.run_at > datetime.utcnow() + timedelta(seconds=cu.SCRAPE_GRACE_S - 5), "late: waits for the scrape"
-    finally:
         cu._sleep = real_sleep
 
 
@@ -437,9 +400,9 @@ async def case_boot_starts_live_only():
         if secs != cu.BOOT_DELAY_S:
             await asyncio.Event().wait()
 
-    async def counting(a, given=None):
+    async def counting(a):
         log.append(("pass", a, None))
-        return await real_pass(a, given)
+        return await real_pass(a)
     cu._sleep, cu.run_pass = sleep, counting
     fake = ChatsOF([_chat(1501, 71501, _ago(30))])
     try:

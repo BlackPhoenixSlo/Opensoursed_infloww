@@ -306,6 +306,7 @@ export interface FanRecord {
   persona_job_claimed?: string | null;
   persona_claims?: PersonaClaim[];
   persona_claims_resolved?: ResolvedClaim[];
+  pic_rating?: { bucket: string; desc: string } | null;
   communication_style?: Record<string, unknown>;
   recent_events_timeline?: { date?: string; event?: string }[];
   profile?: FanProfileBlock;

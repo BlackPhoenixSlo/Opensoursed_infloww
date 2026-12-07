@@ -4,8 +4,10 @@ import asyncio
 import logging
 from datetime import datetime, timedelta
 
+import open_catchup
 from automations import full_ai_config
 from isotime import parse_iso
+from open_catchup_decide import from_fan
 
 log = logging.getLogger("of-relay.automation.full_ai_catchup")
 
@@ -54,16 +56,16 @@ async def _schedule(account_id: str) -> Schedule:
         return DEFAULT_SCHEDULE
 
 
-def waiting(rows: list[dict], account_id: str, now: datetime) -> list[dict]:
+def waiting(rows: list[dict], now: datetime) -> list[dict]:
     out, seen = [], set()
     for ch in rows[:CHATS]:
         fan = (ch.get("withUser") or {}).get("id")
         lm = ch.get("lastMessage") or {}
         sender = (lm.get("fromUser") or {}).get("id")
         at = parse_iso(lm.get("createdAt"))
-        if fan is None or lm.get("id") is None or sender is None or at is None:
+        if lm.get("id") is None or at is None:
             continue
-        if str(sender) != str(fan) or str(sender) == str(account_id) or int(fan) in seen:
+        if not from_fan(sender, fan) or int(fan) in seen:
             continue
         if now - at > timedelta(seconds=MAX_AGE_S):
             continue
@@ -72,11 +74,10 @@ def waiting(rows: list[dict], account_id: str, now: datetime) -> list[dict]:
     return out
 
 
-async def run_pass(account_id: str, given=None) -> dict | None:
+async def run_pass(account_id: str) -> dict | None:
     import account_health
     import chats_page
     import of_pacing
-    import open_catchup
     import runtime_switches
 
     from automations import full_ai_live, full_ai_owner_io
@@ -91,50 +92,43 @@ async def run_pass(account_id: str, given=None) -> dict | None:
     if await account_health.is_session_dead(aid):
         return {"skipped": "session_dead"}
     client = await full_ai_live.catchup_client(aid)
-    if given is None:
-        rows = (await of_pacing.walk(aid, SOURCE, lambda: asyncio.to_thread(
-            chats_page.assemble_chats_page, client, limit=CHATS, offset=0, order="recent"))).rows
-    else:
-        rows = given.rows
-    picks = waiting(rows, aid, now)
+    page = await of_pacing.walk(aid, SOURCE, lambda: asyncio.to_thread(
+        chats_page.assemble_chats_page, client, limit=CHATS, offset=0, order="recent"))
+    picks = waiting(page.rows, now)
     claimed = await full_ai_owner_io.claimed_ids(aid, [c["withUser"]["id"] for c in picks], client=client)
     picks = [c for c in picks if int(c["withUser"]["id"]) in claimed]
-    missing: set[int] = set()
-    if picks and given is None:
-        missing = await open_catchup.sync(aid, picks, SOURCE)
-    elif picks:
-        missing = {int(c["withUser"]["id"]) for c in picks} & given.missing
+    picks.sort(key=lambda c: int(c["withUser"]["id"]))
+    _, missing, _ = await open_catchup.sync(aid, picks, SOURCE)
     res = await full_ai_live.catchup_queue(
-        aid, sorted(int(c["withUser"]["id"]) for c in picks), max_age_s=MAX_AGE_S, cap=CHATS,
-        late=missing, not_before=datetime.utcnow() + timedelta(seconds=SCRAPE_GRACE_S))
-    out = {"chats": len(rows), "waiting": len(picks), "claimed": len(claimed), "saved": len(missing), **res}
+        aid, [int(c["withUser"]["id"]) for c in picks], max_age_s=MAX_AGE_S, cap=CHATS,
+        late=set(missing), not_before=datetime.utcnow() + timedelta(seconds=SCRAPE_GRACE_S))
+    out = {"chats": len(page.rows), "waiting": len(picks), "claimed": len(claimed), "saved": len(missing), **res}
     log.info("full_ai_catchup account=%s %s", aid, " ".join(f"{k}={v}" for k, v in out.items()))
     return out
 
 
-async def _loop(account_id: str, delay_s: float = 0, given=None) -> None:
+async def _loop(account_id: str, delay_s: float = 0) -> None:
     if delay_s:
         await _sleep(delay_s)
-    if given is None and (first := offset_s(0, await _schedule(account_id))):
+    if first := offset_s(0, await _schedule(account_id)):
         await _sleep(first)
     step = 0
     while True:
         try:
-            if await run_pass(account_id, given) is None:
+            if await run_pass(account_id) is None:
                 return
         except asyncio.CancelledError:
             raise
         except Exception:  # noqa: BLE001 — a failed pass never ends the schedule
             log.warning("full_ai_catchup_failed account=%s step=%d", account_id, step, exc_info=True)
-        given = None
         await _sleep(gap_s(step, await _schedule(account_id)))
         step += 1
 
 
-def start(account_id: str, delay_s: float = 0, given=None) -> asyncio.Task:
+def start(account_id: str, delay_s: float = 0) -> asyncio.Task:
     aid = str(account_id)
     stop(aid)
-    task = asyncio.get_running_loop().create_task(_loop(aid, delay_s, given), name=f"full-ai-catchup:{aid}")
+    task = asyncio.get_running_loop().create_task(_loop(aid, delay_s), name=f"full-ai-catchup:{aid}")
     _tasks[aid] = task
     task.add_done_callback(lambda t: _tasks.pop(aid, None) if _tasks.get(aid) is t else None)
     return task
@@ -144,15 +138,6 @@ def start(account_id: str, delay_s: float = 0, given=None) -> asyncio.Task:
 def reconnected(account_id: str) -> None:
     if str(account_id) in _tasks:
         start(account_id, RECONNECT_DELAY_S)
-
-
-def consume(account_id: str, page) -> None:
-    if str(account_id) not in _tasks:
-        return
-    if page is None:
-        start(account_id, RECONNECT_DELAY_S)
-    else:
-        start(account_id, given=page)
 
 
 def stop(account_id: str) -> None:

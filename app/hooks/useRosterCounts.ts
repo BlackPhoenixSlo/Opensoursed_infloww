@@ -23,9 +23,16 @@ export interface RosterCount {
   owe_reply: number;
 }
 
+export interface CreatorWatch {
+  state: "open" | "badges" | "none";
+  waiting_since?: number;
+  no_chatter?: boolean;
+}
+
 export interface RosterCountsResp {
   counts: Record<string, RosterCount>;
   now?: number;
+  watch?: Record<string, CreatorWatch>;
 }
 
 // sinceOf: when the read behind each answered count started; a +1 received before it is already in that count.
@@ -35,6 +42,7 @@ const startedAt = (counts: Record<string, RosterCount> | undefined, since: numbe
   Object.fromEntries(Object.keys(counts ?? {}).map((id) => [id, since]));
 
 const EMPTY: Record<string, RosterCount> = {};
+const NO_WATCH: Record<string, CreatorWatch> = {};
 
 export function rosterCountsKey(principalId: string): readonly [string, string] {
   return ["roster-counts", principalId] as const;
@@ -94,6 +102,8 @@ export function useRosterCountsRead() {
 
   const missing = q.data?.missing ?? [];
   const counts = q.data?.value.counts ?? EMPTY;
+  const watch = q.data?.value.watch ?? NO_WATCH;
+  const now = q.data?.value.now;
   const sinceOf = q.data?.sinceOf;
   const bumpSince = useCallback((id: string) => sinceOf?.[id] ?? -Infinity, [sinceOf]);
   useEffect(() => {
@@ -105,7 +115,7 @@ export function useRosterCountsRead() {
     : !q.isPending || q.fetchStatus === "idle";
   const known = useCallback((id: string) => settled || (cells && !q.isError && counts[id] != null),
     [settled, cells, q.isError, counts]);
-  return { counts, settled, missing, known, bumpSince };
+  return { counts, watch, now, settled, missing, known, bumpSince };
 }
 
 const inFlightRefresh = new Map<string, Promise<void>>();

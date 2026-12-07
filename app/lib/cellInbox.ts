@@ -2,7 +2,7 @@ import { isUnknownDetail } from "@/lib/relay";
 import type { OFChatItem } from "@/lib/relayTypes";
 import { compareFanIds } from "@/lib/fanId";
 
-export const CELL_PAINT_MS = 2_750;
+export const CELL_PAINT_MS = 3_500;
 export const CELL_DEADLINE_MS = 2_250;
 export const ROSTER_WAIT_MS = 1_000;
 export const FOLLOW_UP_MS = [3_000, 7_000, 20_000] as const;
@@ -38,26 +38,30 @@ export function groupByCell(accounts: readonly string[], m: CellMap): [string, s
 export type Outcome = "none" | "ok" | "slow" | "down";
 export interface CellFetch {
   accounts: readonly string[]; asking: boolean; outcome: Outcome; partial: readonly string[];
-  due: readonly string[]; tries: number;
+  misses: Readonly<Record<string, number>>; late: boolean; failed: readonly string[];
 }
 export interface CellsState { scope: string; cells: Readonly<Record<string, CellFetch>> }
 export const INITIAL_CELLS: CellsState = { scope: "", cells: {} };
 
 export type Action =
-  | { type: "ask"; scope: string; cell: string; accounts: readonly string[] }
-  | { type: "answered"; scope: string; cell: string; partial: readonly string[]; refreshing?: readonly string[] }
+  | { type: "ask"; scope: string; cell: string; accounts: readonly string[]; retry?: boolean }
+  | { type: "answered"; scope: string; cell: string; partial: readonly string[]; refreshing?: readonly string[];
+    failed?: readonly string[] }
+  | { type: "late"; scope: string; cell: string }
   | { type: "timedOut"; scope: string; cell: string }
   | { type: "failed"; scope: string; cell: string }
   | { type: "followedUp"; scope: string; cell: string; asked: readonly string[]; partial: readonly string[];
-    refreshing?: readonly string[] }
+    refreshing?: readonly string[]; failed?: readonly string[] }
   | { type: "followUpFailed"; scope: string; cell: string };
 
 const union = (...lists: (readonly string[])[]) => [...new Set(lists.flat())];
+const spent = (c: CellFetch, id: string) => (c.misses[id] ?? 0) > FOLLOW_UP_MS.length;
+const missedAgain = (was: CellFetch, ids: readonly string[]) => Object.fromEntries(ids.map((id) => [id, (was.misses[id] ?? 0) + 1]));
 
-function settle(s: CellsState, cell: string, patch: Partial<CellFetch>): CellsState {
+function patch(s: CellsState, cell: string, p: Partial<CellFetch>): CellsState {
   const was = s.cells[cell];
   if (!was) return s;
-  return { ...s, cells: { ...s.cells, [cell]: { ...was, asking: false, ...patch } } };
+  return { ...s, cells: { ...s.cells, [cell]: { ...was, ...p } } };
 }
 
 function followedUp(s: CellsState, a: Extract<Action, { type: "followedUp" }>): CellsState {
@@ -67,10 +71,12 @@ function followedUp(s: CellsState, a: Extract<Action, { type: "followedUp" }>): 
   const asked = new Set(a.asked.filter((id) => mine.has(id)));
   const others = (list: readonly string[]) => list.filter((id) => !asked.has(id));
   const now = (list: readonly string[] = []) => list.filter((id) => asked.has(id));
-  return { ...s, cells: { ...s.cells, [a.cell]: {
-    ...was, partial: union(others(was.partial), now(a.partial)),
-    due: union(others(was.due), now(a.partial), now(a.refreshing)), tries: was.tries + 1,
-  } } };
+  return patch(s, a.cell, {
+    partial: union(others(was.partial), now(a.partial)),
+    misses: { ...Object.fromEntries(Object.entries(was.misses).filter(([id]) => !asked.has(id))),
+      ...missedAgain(was, union(now(a.partial), now(a.refreshing))) },
+    failed: union(others(was.failed), now(a.failed)),
+  });
 }
 
 export function cellsReducer(s: CellsState, a: Action): CellsState {
@@ -79,33 +85,57 @@ export function cellsReducer(s: CellsState, a: Action): CellsState {
     const was = base[a.cell];
     return { scope: a.scope, cells: { ...base, [a.cell]: {
       accounts: a.accounts, asking: true, outcome: was?.outcome ?? "none", partial: was?.partial ?? [],
-      due: [], tries: 0,
+      misses: a.retry ? {} : was?.misses ?? {}, late: false, failed: a.retry ? [] : was?.failed ?? [],
     } } };
   }
   if (a.scope !== s.scope) return s;
+  const was = s.cells[a.cell];
   if (a.type === "answered") {
-    return settle(s, a.cell, { outcome: "ok", partial: a.partial, due: union(a.partial, a.refreshing ?? []), tries: 0 });
+    return was ? patch(s, a.cell, {
+      asking: false, late: false, outcome: "ok", partial: a.partial,
+      misses: missedAgain(was, union(a.partial, a.refreshing ?? [])), failed: a.failed ?? [],
+    }) : s;
   }
+  if (a.type === "late") return was?.asking && !was.late ? patch(s, a.cell, { late: true }) : s;
   if (a.type === "followedUp") return followedUp(s, a);
   if (a.type === "followUpFailed") {
-    const was = s.cells[a.cell];
-    return was && was.outcome === "ok" ? { ...s, cells: { ...s.cells, [a.cell]: { ...was, tries: was.tries + 1 } } } : s;
+    return was?.outcome === "ok"
+      ? patch(s, a.cell, { misses: { ...was.misses, ...missedAgain(was, Object.keys(was.misses).filter((id) => !spent(was, id))) } })
+      : s;
   }
-  return settle(s, a.cell, { outcome: a.type === "timedOut" ? "slow" : "down", due: [] });
+  return patch(s, a.cell, { asking: false, late: false, outcome: a.type === "timedOut" ? "slow" : "down" });
 }
 
 export interface FollowUp { cell: string; accounts: readonly string[]; tries: number; delayMs: number }
 
 export function followUps(s: CellsState): FollowUp[] {
-  return Object.entries(s.cells).flatMap(([cell, c]) =>
-    c.outcome === "ok" && !c.asking && c.due.length && c.tries < FOLLOW_UP_MS.length
-      ? [{ cell, accounts: c.due, tries: c.tries, delayMs: FOLLOW_UP_MS[c.tries] }] : []);
+  return Object.entries(s.cells).flatMap(([cell, c]) => {
+    const live = c.outcome === "ok" && !c.asking ? Object.keys(c.misses).filter((id) => !spent(c, id)) : [];
+    if (!live.length) return [];
+    const tries = Math.min(...live.map((id) => c.misses[id])) - 1;
+    return [{ cell, accounts: live, tries, delayMs: FOLLOW_UP_MS[tries] }];
+  });
+}
+
+function loadingIn(c: CellFetch): readonly string[] {
+  if (c.outcome === "slow" || c.outcome === "down") return [];
+  const pending = Object.keys(c.misses);
+  const ids = c.late ? c.accounts : c.outcome !== "ok" ? [] : c.asking ? union(c.partial, pending) : pending;
+  const failed = new Set(c.failed);
+  return ids.filter((id) => !failed.has(id) && !spent(c, id));
+}
+
+export function loadingAccounts(s: CellsState): ReadonlySet<string> {
+  return new Set(Object.values(s.cells).flatMap(loadingIn));
 }
 
 export function greyAccounts(s: CellsState): ReadonlySet<string> {
   const out = new Set<string>();
   for (const c of Object.values(s.cells)) {
-    for (const id of c.outcome === "slow" || c.outcome === "down" ? c.accounts : c.partial) out.add(id);
+    const loading = new Set(loadingIn(c));
+    const ids = c.outcome === "slow" || c.outcome === "down" ? c.accounts
+      : union(c.failed, Object.keys(c.misses).filter((id) => spent(c, id)));
+    for (const id of ids) if (!loading.has(id)) out.add(id);
   }
   return out;
 }
@@ -138,21 +168,27 @@ export function mergeCellRows(lists: readonly (readonly OFChatItem[])[], sort = 
 export interface BundleChats { accountId: string; body: unknown }
 
 export interface BundleRead {
-  chats: BundleChats[]; failed: string[]; partial: string[]; refreshing: string[]; gone: string[]; unsupported: string[];
+  chats: BundleChats[]; failed: string[]; late: string[]; partial: string[]; refreshing: string[]; gone: string[];
+  unsupported: string[];
 }
 
 export function bundleChats(body: unknown): BundleRead {
   const b = (body ?? {}) as { answers?: unknown; partial?: unknown };
   const chats: BundleChats[] = [];
   const failed: string[] = [];
+  const late: string[] = [];
   const refreshing: string[] = [];
   const gone: string[] = [];
   const unsupported: string[] = [];
   for (const a of Array.isArray(b.answers) ? b.answers : []) {
     const ans = a as { accountId?: unknown; read?: unknown; body?: unknown; status?: unknown; detail?: unknown; refreshing?: unknown };
     if (typeof ans.accountId !== "string" || (ans.read !== "chats" && ans.read !== "*")) continue;
-    if (ans.status != null || ans.read === "*") failed.push(ans.accountId);
-    else {
+    if (ans.status != null || ans.read === "*") {
+      failed.push(ans.accountId);
+      if (ans.status === 504 && (ans.detail as { upstream_status?: unknown } | null)?.upstream_status === "bundle_deadline") {
+        late.push(ans.accountId);
+      }
+    } else {
       chats.push({ accountId: ans.accountId, body: ans.body });
       if (ans.refreshing === true) refreshing.push(ans.accountId);
     }
@@ -161,7 +197,7 @@ export function bundleChats(body: unknown): BundleRead {
   }
   // The Cell's `partial` names a Creator for any failed read; only a missing chats page leaves its rows out of date.
   const loaded = new Set(chats.map((c) => c.accountId));
-  return { chats, failed, partial: partialIds(b.partial).filter((id) => !loaded.has(id)), refreshing, gone, unsupported };
+  return { chats, failed, late, partial: partialIds(b.partial).filter((id) => !loaded.has(id)), refreshing, gone, unsupported };
 }
 
 export interface HeadPage {

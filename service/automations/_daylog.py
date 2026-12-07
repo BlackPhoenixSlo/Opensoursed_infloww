@@ -395,7 +395,7 @@ def enabled_for(cfg_row) -> bool:
 
 
 async def ensure_day_log(account_id: str, cfg_row, model: str, purpose: str,
-                         now: datetime | None = None) -> dict:
+                         now: datetime | None = None, *, generate: bool = True) -> dict:
     if cfg_row is None:
         return {}
     from . import rhythm
@@ -406,6 +406,8 @@ async def ensure_day_log(account_id: str, cfg_row, model: str, purpose: str,
     stored = parse_day_log(getattr(cfg_row, "day_log_json", None))
     if is_fresh(stored, tz_off, now):
         return stored
+    if not generate:
+        return {}
 
     async with _lock_for(account_id):
         fresh = await _load_day_log_row(account_id)
@@ -475,11 +477,11 @@ NO_DAY = Day()
 
 
 async def load_day(account_id: str, cfg_row=_UNSET, *, model: str, purpose: str,
-                   clock_tz: int | None, now: datetime | None = None) -> Day:
+                   clock_tz: int | None, now: datetime | None = None, generate: bool = True) -> Day:
     row = await _load_cfg_row(account_id) if cfg_row is _UNSET else cfg_row
     if not enabled_for(row):
         return NO_DAY
-    log = await ensure_day_log(account_id, row, model=model, purpose=purpose, now=now)
+    log = await ensure_day_log(account_id, row, model=model, purpose=purpose, now=now, generate=generate)
     if not log or clock_tz is None:
         return NO_DAY
     return Day(log, local_now(clock_tz, now).hour)

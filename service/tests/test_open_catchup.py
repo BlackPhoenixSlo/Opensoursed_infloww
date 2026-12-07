@@ -7,6 +7,7 @@ _harness.bootstrap()
 
 import asyncio  # noqa: E402
 import json  # noqa: E402
+import threading  # noqa: E402
 from contextlib import contextmanager  # noqa: E402
 from datetime import datetime, timedelta  # noqa: E402
 
@@ -94,6 +95,7 @@ async def _scrapes(aid: str) -> list[int]:
     async with get_session() as s:
         jobs = (await s.execute(select(ScheduledJob.payload_json).where(
             ScheduledJob.account_id == aid, ScheduledJob.kind == "scrape_fan"))).scalars().all()
+    assert all(json.loads(p).get("peek_only") is True for p in jobs)
     return sorted(json.loads(p)["fan_ids"][0] for p in jobs)
 
 
@@ -127,7 +129,7 @@ def case_bumps_table():
         ("mixed", [chat(1, 11, new), chat(2, 21, old), chat(3, 31, new)], {(3, 31)}, ANCHOR, False, [11]),
     ]
     for name, page, have, anchor, watcher, want in rows:
-        got = [lm["id"] for lm in d.bumps(aid, page, have, anchor, watcher=watcher)]
+        got = [lm["id"] for lm in d.bumps(page, have, anchor, watcher=watcher)]
         assert got == want, (name, got, want)
 
 
@@ -154,7 +156,7 @@ async def case_gap_dm_saved_and_bumped_once_then_late_ws_frame_silent():
         assert of.calls == [(d.ROWS, 0, "recent")], of.calls
         assert {k: res[k] for k in ("rows", "saved", "bumped")} == {"rows": 4, "saved": 3, "bumped": 1}, res
         assert _ids(frames) == [("2", "200")], frames
-        events._bump(aid, ws_dm(aid, 2, 200), None)
+        events.bump_inbound(aid, ws_dm(aid, 2, 200), None)
         assert _ids(frames) == [("2", "200")], "catch-up first, late WS frame: still one bump"
     assert {100, 200, 50, 60} <= await _saved(aid)
     assert await _scrapes(aid) == [2, 3, 4]
@@ -168,7 +170,7 @@ async def case_ws_first_then_catch_up_one_bump():
     await _store_in(aid, 1, 100, _ago(120))
     opened = datetime.utcnow()
     with caught() as frames:
-        events._bump(aid, ws_dm(aid, 5, 500), None)
+        events.bump_inbound(aid, ws_dm(aid, 5, 500), None)
         res = await oc.run(aid, ListOF([chat(5, 500, _ago(1))]), opened)
         assert res["bumped"] == 1 and _ids(frames) == [("5", "500")], (res, frames)
         await _store_in(aid, 6, 600, _ago(0.5))
@@ -218,28 +220,72 @@ async def case_reconcile_keeps_unread_a_newer_dm_already_counted():
         assert (await s.get(Chat, (aid, 1))).unread_count == 1, "plain list reconcile stays OF truth"
 
 
-async def case_hook_starts_one_task_per_account_and_hands_off():
-    from automations import full_ai_catchup as cu
-    aid = "oc_hook"
-    handed: list = []
-    real_consume, real_run = cu.consume, oc.run
-    gate = asyncio.Event()
+async def case_reconcile_replaces_an_older_synthetic_head():
+    aid = "oc_synthetic"
+    await _account(aid)
+    synthetic = 5_000_000_000_000_001
+    async with get_session() as s:
+        for fan, minutes in [(1, 10), (2, 1)]:
+            s.add(Chat(account_id=aid, fan_id=fan, last_message_id=synthetic,
+                       last_message_at=_ago(minutes), unread_count=2))
+    await messages.reconcile_chats_from_of(aid, [chat(1, 101, _ago(5)), chat(2, 201, _ago(5))],
+                                           keep_newer_unread=True)
+    async with get_session() as s:
+        older = await s.get(Chat, (aid, 1))
+        newer = await s.get(Chat, (aid, 2))
+    assert (older.last_message_id, older.unread_count) == (101, 1)
+    assert (newer.last_message_id, newer.unread_count) == (synthetic, 2)
 
-    async def fake_run(a, client, opened_at):
-        await gate.wait()
-        return {"page": oc.Page([], frozenset({a}))}
-    cu.consume, oc.run = (lambda a, page: handed.append((a, page))), fake_run
-    try:
-        loop = asyncio.get_running_loop()
-        oc.socket_opened(loop, aid, object())
-        oc.socket_opened(loop, aid, object())
-        await asyncio.sleep(0.01)
-        assert list(oc._tasks) == [aid]
-        gate.set()
-        await asyncio.wait_for(oc._tasks[aid], 5)
-    finally:
-        cu.consume, oc.run = real_consume, real_run
-    assert handed == [(aid, oc.Page([], frozenset({aid})))], "a newer open replaces the older catch-up"
+
+async def case_already_queued_scrape_is_not_counted_as_saved():
+    import webhook_dispatch
+
+    aid, fan = "oc_already_queued", 10
+    await _account(aid)
+    assert await webhook_dispatch.enqueue_fan_scrape(aid, fan, oc.SOURCE, peek_only=True)
+    with caught():
+        result = await oc.run(aid, ListOF([chat(fan, 1001, _ago(1))]), datetime.utcnow())
+    assert result["saved"] == 0, result
+    assert 1001 in await _saved(aid)
+    assert await _scrapes(aid) == [fan]
+
+
+async def case_open_storm_coalesces_while_the_first_read_is_blocked():
+    aid = "oc_storm"
+    await _account(aid)
+    started, release = threading.Event(), threading.Event()
+
+    class BlockedListOF(ListOF):
+        def list_chats(self, **kw):
+            page = super().list_chats(**kw)
+            started.set()
+            assert release.wait(5)
+            return page
+
+    await _store_in(aid, 1, 100, _ago(120))
+    of = BlockedListOF([])
+    pending = ListOF([])
+    latest = ListOF([chat(2, 200, _ago(10))])
+    loop = asyncio.get_running_loop()
+    with caught() as frames:
+        oc.socket_opened(loop, aid, of)
+        await asyncio.sleep(0)
+        worker = oc._tasks[aid]
+        try:
+            assert await asyncio.to_thread(started.wait, 5)
+            oc.socket_opened(loop, aid, pending)
+            await asyncio.sleep(0)
+            await _store_in(aid, 3, 300, _ago(5))
+            oc.socket_opened(loop, aid, latest)
+            await asyncio.sleep(0)
+            assert oc._tasks[aid] is worker
+            assert len(of.calls) == 1
+        finally:
+            release.set()
+            await worker
+    assert len(latest.calls) == 1 and not pending.calls
+    assert _ids(frames) == [("2", "200")]
+    assert await _scrapes(aid) == [2]
 
 
 _harness.run()

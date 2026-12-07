@@ -1,6 +1,8 @@
 import { revokePreviews } from "@/lib/blobPreviews";
 import type { OFMessage, VaultMedia } from "@/lib/relay";
 
+export type ScriptSendStep = { scriptId: string; scriptStep: number };
+
 export interface SendInput {
   text: string;
   price?: number;
@@ -13,6 +15,7 @@ export interface SendInput {
   taggedUsers?: number[];
   giphyId?: string;
   savedReplyId?: number;
+  script?: ScriptSendStep;
 }
 
 export type RetryOpts = { acceptConsent?: boolean };

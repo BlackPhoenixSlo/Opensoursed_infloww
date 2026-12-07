@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import math
+import random
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -40,18 +41,25 @@ MAX_TURNS = 30
 REPLY_TEMPERATURE = 0.85
 REPLY_MAX_CHARS = 600
 HISTORY_TAIL = 20
+RATE_ASK_LINE = "send me a pic of ur dick and ill rate it 😏"
+RATE_DISCOUNT_CAPTION = "ok u get {pct}% off cause i like ur dick 😈"
 
 LIMITS: dict[str, tuple[float, float]] = {
     "max_turns": (1, 60), "reply_temperature": (0.0, 1.5), "reply_max_chars": (100, 1000),
     "history_tail": (1, 40), "read_wpm": (60, 1000),
+    "rate_after_exchanges": (1, 10), "rate_discount_pct": (10, 90),
 }
 VARIANTS_MAX = 8
 TEXT_MAX = 300
 THINK_MAX_S = 60.0
-_INTS = ("max_turns", "reply_max_chars", "history_tail", "read_wpm")
+_INTS = ("max_turns", "reply_max_chars", "history_tail", "read_wpm", "rate_after_exchanges",
+         "rate_discount_pct")
 _LISTS = ("style_variants", "breather_variants")
+_LINES = ("rate_ask_line", "rate_discount_caption")
+_SWITCHES = ("pace_on", "gifs_on", "emojis_on", "rate_pic")
+_PCTS = ("gif_pct", "emoji_pct")
 KEYS = ("max_turns", "questions", *_LISTS, "reply_temperature", "reply_max_chars", "history_tail",
-        "pace_on", "read_wpm", "think_s")
+        "read_wpm", "think_s", *_SWITCHES, *_PCTS, "rate_after_exchanges", "rate_discount_pct", *_LINES)
 DEFAULT_THINK = tuple(wp.THINK_S[k] for k in wp.KINDS)
 
 
@@ -77,6 +85,15 @@ class Settings:
     pace_on: bool = True
     read_wpm: int = wp.READ_WPM
     think_s: tuple[tuple[float, float], ...] = DEFAULT_THINK
+    gifs_on: bool = True
+    gif_pct: int | None = None
+    emojis_on: bool = True
+    emoji_pct: int | None = None
+    rate_pic: bool = True
+    rate_after_exchanges: int = 2
+    rate_discount_pct: int = 60
+    rate_ask_line: str = RATE_ASK_LINE
+    rate_discount_caption: str = RATE_DISCOUNT_CAPTION
     ask_order: tuple[str, ...] = field(init=False, repr=False, compare=False)
     _lines: dict[str, str] = field(init=False, repr=False, compare=False)
 
@@ -120,8 +137,15 @@ class Settings:
         qs = _questions(raw.get("questions"))
         if qs is not None and any(q.on for q in qs):
             kw["questions"] = qs
-        if isinstance(raw.get("pace_on"), bool):
-            kw["pace_on"] = raw["pace_on"]
+        for k in _SWITCHES:
+            if isinstance(raw.get(k), bool):
+                kw[k] = raw[k]
+        for k in _PCTS:
+            if _pct_ok(raw.get(k)):
+                kw[k] = int(raw[k])
+        for k in _LINES:
+            if _text_ok(raw.get(k)):
+                kw[k] = raw[k].strip()
         think = raw.get("think_s")
         if isinstance(think, dict):
             kw["think_s"] = tuple(_think_pair(think.get(k), d) for k, d in zip(wp.KINDS, DEFAULT_THINK))
@@ -133,16 +157,37 @@ class Settings:
                 "style_variants": list(self.style_variants), "breather_variants": list(self.breather_variants),
                 "reply_temperature": self.reply_temperature, "reply_max_chars": self.reply_max_chars,
                 "history_tail": self.history_tail, "pace_on": self.pace_on, "read_wpm": self.read_wpm,
-                "think_s": {k: list(v) for k, v in self.think.items()}}
+                "think_s": {k: list(v) for k, v in self.think.items()},
+                "gifs_on": self.gifs_on, "gif_pct": self.gif_pct,
+                "emojis_on": self.emojis_on, "emoji_pct": self.emoji_pct, "rate_pic": self.rate_pic,
+                "rate_after_exchanges": self.rate_after_exchanges, "rate_discount_pct": self.rate_discount_pct,
+                "rate_ask_line": self.rate_ask_line, "rate_discount_caption": self.rate_discount_caption}
+
+
+def canonical_steps(steps: dict) -> dict:
+    if "history_tail" not in steps:
+        return steps
+    tuning = steps.get("tuning")
+    tuning = tuning if isinstance(tuning, dict) else {}
+    return {**{k: v for k, v in steps.items() if k != "history_tail"},
+            "tuning": {**tuning, "history_tail": Settings.from_steps(steps).history_tail}}
 
 
 DEFAULTS = Settings()
 
 
 def _number(v: Any, *, integer: bool) -> bool:
-    if isinstance(v, bool) or not isinstance(v, (int, float)) or not math.isfinite(v):
-        return False
-    return not integer or float(v).is_integer()
+    if isinstance(v, int):
+        return not isinstance(v, bool)
+    return isinstance(v, float) and math.isfinite(v) and (not integer or v.is_integer())
+
+
+def _pct_ok(v: Any) -> bool:
+    return v is not None and _number(v, integer=True) and 0 <= v <= 100
+
+
+def pct_hit(pct: int | None, seed: str) -> bool:
+    return pct is None or random.Random(seed).random() * 100 < pct
 
 
 def _pair_ok(v: Any) -> bool:
@@ -153,7 +198,7 @@ def _pair_ok(v: Any) -> bool:
 def _think_pair(v: Any, default: tuple[float, float]) -> tuple[float, float]:
     if not isinstance(v, list) or len(v) != 2 or not all(_number(x, integer=False) for x in v):
         return default
-    lo, hi = (min(max(float(x), 0.0), THINK_MAX_S) for x in v)
+    lo, hi = (float(min(max(x, 0.0), THINK_MAX_S)) for x in v)
     return (lo, hi) if lo <= hi else (hi, lo)
 
 
@@ -170,9 +215,9 @@ def _questions(v: Any) -> tuple[Question, ...] | None:
         return None
     seen: dict[str, Question] = {}
     for item in v:
-        if not isinstance(item, dict) or item.get("key") not in QUESTION_WORDING or item["key"] in seen:
+        key = item.get("key") if isinstance(item, dict) else None
+        if not isinstance(key, str) or key not in QUESTION_WORDING or key in seen:
             continue
-        key = item["key"]
         default = QUESTION_WORDING[key]
         wording = item.get("wording")
         ok = isinstance(wording, list) and len(wording) == len(default) and all(_text_ok(w) for w in wording)
@@ -210,8 +255,15 @@ def validate(tuning: Any) -> dict[str, str]:
                 errors[f"{k}.{i}"] = f"1 to {TEXT_MAX} characters"
     if "questions" in tuning:
         errors.update(_question_errors(tuning["questions"]))
-    if "pace_on" in tuning and not isinstance(tuning["pace_on"], bool):
-        errors["pace_on"] = "must be true or false"
+    for k in _SWITCHES:
+        if k in tuning and not isinstance(tuning[k], bool):
+            errors[k] = "must be true or false"
+    for k in _PCTS:
+        if tuning.get(k) is not None and not _pct_ok(tuning[k]):
+            errors[k] = "must be a whole percent from 0 to 100, or empty"
+    for k in _LINES:
+        if k in tuning and not _text_ok(tuning[k]):
+            errors[k] = f"1 to {TEXT_MAX} characters"
     if "think_s" in tuning:
         errors.update(_think_errors(tuning["think_s"]))
     return errors
@@ -236,7 +288,7 @@ def _question_errors(v: Any) -> dict[str, str]:
     seen: set[str] = set()
     for i, q in enumerate(v):
         key = q.get("key") if isinstance(q, dict) else None
-        if key not in QUESTION_WORDING:
+        if not isinstance(key, str) or key not in QUESTION_WORDING:
             errors[f"questions.{i}"] = "unknown question"
             continue
         if key in seen:

@@ -103,6 +103,13 @@ describe("mergeRosterCounts", () => {
     ["counts union, now is the newest", [{ counts: { "10": { unread: 1, owe_reply: 0 } }, now: 5 },
       { counts: { "20": { unread: 0, owe_reply: 2 } }, now: 9 }],
     { counts: { "10": { unread: 1, owe_reply: 0 }, "20": { unread: 0, owe_reply: 2 } }, now: 9 }],
+    ["watch union; a Cell without it adds nothing", [{ counts: {}, watch: { "10": { state: "none", waiting_since: 3 } } },
+      { counts: {} }, { counts: {}, watch: { "20": { state: "open", no_chatter: true } } }],
+    { counts: {}, watch: { "10": { state: "none", waiting_since: 3 }, "20": { state: "open", no_chatter: true } } }],
+    ["the Cell that counted a Creator owns its watch; a later bare answer never wipes it",
+      [{ counts: { "10": { unread: 1, owe_reply: 0 } }, watch: { "10": { state: "none", waiting_since: 3, no_chatter: true } } },
+        { counts: {}, watch: { "10": { state: "none" } } }],
+      { counts: { "10": { unread: 1, owe_reply: 0 } }, watch: { "10": { state: "none", waiting_since: 3, no_chatter: true } } }],
   ])("%s", (_n, parts, want) => expect(mergeRosterCounts(parts)).toEqual(want));
 });
 

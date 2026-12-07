@@ -14,6 +14,7 @@ import type { AccountMeta } from "@/lib/relay";
 import { readStored, subscribeToStorage, writeStored } from "@/lib/storageSync";
 import { amberCircle, type AmberCircle } from "./amberCircle";
 import { redCircle, shownUnread, withBumps, type RedCircle } from "./redCircle";
+import { watchMark, type WatchMark } from "./watchMark";
 
 export type CreatorTabsStore = {
   open: AccountMeta[];
@@ -56,9 +57,10 @@ function useRelayReachable(): boolean {
 }
 
 export function useShownCreatorTabs(store: CreatorTabsStore): {
-  open: AccountMeta[]; circles: Record<string, RedCircle>; ambers: Record<string, AmberCircle>; known: boolean; missing: string[];
+  open: AccountMeta[]; circles: Record<string, RedCircle>; ambers: Record<string, AmberCircle>;
+  marks: Record<string, WatchMark>; known: boolean; missing: string[];
 } {
-  const { counts, settled, missing, known, bumpSince } = useRosterCountsRead();
+  const { counts, watch, now, settled, missing, known, bumpSince } = useRosterCountsRead();
   const freshness = useCreatorFreshnessState();
   const bumps = useRosterBumps();
   const reachable = useRelayReachable();
@@ -70,8 +72,9 @@ export function useShownCreatorTabs(store: CreatorTabsStore): {
   const ambers = useMemo(() => Object.fromEntries(open.map((a) => [
     a.id, amberCircle(freshness[a.id]?.values.unread_total, circles[a.id].kind, counts[a.id]?.owe_reply),
   ])), [open, freshness, circles, counts]);
+  const marks = useMemo(() => Object.fromEntries(open.map((a) => [a.id, watchMark(watch[a.id], now)])), [open, watch, now]);
   const shown = useMemo(() => sortTabs(open, sort, (id) => shownUnread(circles[id])), [open, sort, circles]);
-  return { open: shown, circles, ambers, missing, known: ready && (sort !== "unread" || settled) };
+  return { open: shown, circles, ambers, marks, missing, known: ready && (sort !== "unread" || settled) };
 }
 
 type SavedTabs = { order: string[]; closed: string[]; sort?: CreatorSort; oneRow?: true };

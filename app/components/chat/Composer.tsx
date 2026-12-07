@@ -15,7 +15,8 @@ import { scriptPickWarning } from "@/lib/messageScripts";
 import { isUploadable, useComposerUploads } from "@/hooks/useComposerUploads";
 import { useReorder } from "@/hooks/useReorder";
 import { SCRIPT_SOURCE } from "@/lib/chatSlots";
-import { EXECUTOR_MAX_MINUTES, type SendOutcome } from "@/hooks/useSendMessage";
+import type { ScriptSendStep } from "@/lib/sendStash";
+import { EXECUTOR_MAX_MINUTES, scriptSendBlock, type SendOutcome } from "@/hooks/useSendMessage";
 import { useQueueKeys } from "@/hooks/useQueueKeys";
 
 import dynamic from "next/dynamic";
@@ -74,7 +75,7 @@ export interface ComposerProps {
   fanId: FanId;
   fanSpokeLastAt?: string | null;
   fanName?: string | null;
-  onSend: (args: SendArgs) => void | Promise<SendOutcome | undefined | void>;
+  onSend: (args: SendArgs & { script?: ScriptSendStep }) => void | Promise<SendOutcome | undefined | void>;
   disabled?: boolean;
   inflight?: number;
   placeholder?: string;
@@ -264,6 +265,12 @@ export function Composer({
   }
 
   async function deliver(args: SendArgs, opts?: SubmitOpts) {
+    const script = draft.script ?? undefined;
+    const block = scriptSendBlock(accountId, fanId, script);
+    if (block?.reason) {
+      showToast(block.reason);
+      return;
+    }
     const { trailing: trailingGifs } = gifPlan(pickedGifs);
     const refused: FullDraft = { text, draft };
     const epoch = readRefusedOffers().epoch;
@@ -274,11 +281,14 @@ export function Composer({
       if (pending.length > 0) args.uploads = pending;
     }
     focusInput();
-    const advanceScript = scripts.afterSend(refused.draft.script);
+    const sending = (async () => {
+      const result = onSend(script ? { ...args, script } : args);
+      if (opts?.advance) queue.advanceAfter(result, !!args.scheduledAt);
+      return result;
+    })();
+    void scripts.afterSend(refused.draft.script, sending);
     let sent: SendOutcome | undefined | void;
     try {
-      const sending = onSend(args);
-      if (opts?.advance) queue.advanceAfter(sending, !!args.scheduledAt);
       sent = await sending;
     } catch (err) {
       // An immediate send carries its failure on the red bubble (with retry); only scheduled paths reject here.
@@ -294,11 +304,10 @@ export function Composer({
       return;
     }
     if (args.scheduledAt) showToast(scheduledToast(args.scheduledAt, Date.now(), EXECUTOR_MAX_MINUTES));
-    advanceScript?.(!!sent?.failure);
+    if (!trailingGifs.length) return;
     const sendGifs = async () => {
       for (const g of trailingGifs) await onSend({ text: "", giphyId: g.id });
     };
-    // Extra GIFs go only after the send landed, in pick order, so the Fan gets them after it.
     if (args.uploads && sent) {
       void sent.settled.then((ended) => (ended.sent ? sendGifs() : undefined));
     } else {

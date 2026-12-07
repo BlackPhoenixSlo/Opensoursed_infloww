@@ -12,9 +12,12 @@ Precedence (first match wins) — the order the loop has always checked:
 
   1. listed       blacklist / skip_list                               (even forced)
   2. mid_funnel   reply_mass_funnel owns him                          (not forced)
-  3. not_turn     we spoke last and no welcome handoff admits him     (even forced)
+     RateStep     in the rate step and he bought / it expired → graduate, any turn
+  3. not_turn     we spoke last and no welcome handoff admits him     (even forced;
+                  a rated fan's discount still goes out)
   4. paused       automation_paused_until in the future               (even forced)
   5. muted        a muted creator we follow — HARD                    (even forced)
+     RateStep     in the rate step (after the closing PPV): `rate_action`
   -- below: not forced and a Fan row exists --
   6. spam         promo-spam; REVERSIBLE, no skip_list write
   7. spent        bought content                                      → durable
@@ -31,6 +34,7 @@ import json
 from dataclasses import dataclass
 from typing import Literal
 
+RateAction = Literal["graduate", "finish", "rate", "ask", "chat"]
 Reason = Literal["listed", "mid_funnel", "not_turn", "paused", "muted", "spam", "spent",
                  "too_long"]
 DURABLE: frozenset[Reason] = frozenset({"spent", "too_long"})  # run() writes skip_list
@@ -43,6 +47,17 @@ STAT: dict[Reason, str] = {
 # every counter run() reports (stats_json order), all present at 0
 COUNTERS = ("skipped_listed", "skipped_not_turn", "turn_handoffs", "skipped_spam",
             "skipped_muted_creator", "newly_skiplisted")
+
+
+@dataclass(frozen=True)
+class RateSnap:
+    bought: bool
+    expired: bool
+    rated: bool
+    asked: bool
+    pic: bool
+    turns: int
+    after: int
 
 
 @dataclass(frozen=True)
@@ -61,6 +76,7 @@ class FanSnapshot:
     fan_msg_n: int              # his substantive inbound count
     max_fan_messages: int       # the runaway cutoff
     closing_due: bool           # a closing PPV is set AND he has not had it (gather_close_at)
+    rate: RateSnap | None = None
 
 
 # Every verdict carries `handoff_admitted`: True iff he passed listed / mid_funnel with
@@ -88,11 +104,36 @@ class Ask:
     handoff_admitted: bool = False
 
 
-Verdict = Skip | ClosePpv | Ask
+@dataclass(frozen=True)
+class RateStep:
+    action: RateAction
+    handoff_admitted: bool = False
+
+
+Verdict = Skip | ClosePpv | RateStep | Ask
 
 
 def past_cutoff(gather_done: bool, fan_msg_n: int, max_fan_messages: int) -> bool:
     return not gather_done and fan_msg_n >= max_fan_messages
+
+
+def rate_action(r: RateSnap) -> RateAction:
+    if r.rated:
+        return "finish"
+    if r.pic:
+        return "rate"
+    if r.turns >= r.after:
+        return "graduate" if r.asked else "ask"
+    return "chat"
+
+
+def fan_turns(dirs) -> int:
+    n, prev = 0, ""
+    for d in dirs:
+        if d == "in" and prev != "in":
+            n += 1
+        prev = d
+    return n
 
 
 def decide(snap: FanSnapshot) -> Verdict:
@@ -100,13 +141,18 @@ def decide(snap: FanSnapshot) -> Verdict:
         return Skip("listed")
     if snap.mid_funnel and not snap.forced:
         return Skip("mid_funnel")
+    r = snap.rate
+    if r is not None and (r.bought or r.expired):
+        return RateStep("graduate")
     h = snap.handoff
-    if not h and not snap.his_turn:
+    if not h and not snap.his_turn and not (r is not None and r.rated):
         return Skip("not_turn")
     if snap.paused:
         return Skip("paused", h)
     if snap.muted_creator:
         return Skip("muted", h)
+    if r is not None:
+        return RateStep(rate_action(r), h)
     if not snap.forced and snap.has_fan_row:
         if snap.promo_spam:
             return Skip("spam", h)

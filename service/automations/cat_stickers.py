@@ -154,6 +154,15 @@ def mark_sent(account_id: str, fan_id: int,
         _last_pick[(str(account_id), int(fan_id))] = (tag or "", gif_id or "")
 
 
+def restore(account_id: str, fan_id: int, at: datetime | None,
+            tag: str | None = None, gif_id: str | None = None) -> None:
+    key = (str(account_id), int(fan_id))
+    _last_sent.pop(key, None)
+    _last_pick.pop(key, None)
+    if at is not None:
+        mark_sent(account_id, fan_id, now=at, tag=tag, gif_id=gif_id)
+
+
 def keep_tag(account_id: str, fan_id: int, tag: str | None,
              *, has_text: bool) -> str | None:
     if tag is None or not has_text:

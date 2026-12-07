@@ -23,6 +23,7 @@ export function canSkip(state: ScriptProgress, now: number): boolean {
 export function scriptProgress(state: ScriptProgress, action: ScriptProgressAction): ScriptProgress {
   if (action.type === "skip" && !canSkip(state, action.now)) return state;
   return {
+    ...state,
     epochs: new Map(state.epochs).set(action.scriptId, epochOf(state, action.scriptId) + 1),
     skippedAt: action.type === "skip" ? action.now : state.skippedAt,
   };

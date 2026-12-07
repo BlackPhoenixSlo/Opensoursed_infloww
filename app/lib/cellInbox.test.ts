@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import type { OFChatItem } from "@/lib/relayTypes";
 import {
   bundleChats, cellsReducer, cellToken, compareCellChats, FOLLOW_UP_MS, followUps, greyAccounts, groupByCell, INITIAL_CELLS,
-  mergeCellRows, spliceHead, tokenOf, type Action, type CellMap, type CellsState,
+  loadingAccounts, mergeCellRows, spliceHead, tokenOf, type Action, type CellMap, type CellsState,
 } from "./cellInbox";
 
 const row = (account: string, fan: string, at?: string): OFChatItem =>
@@ -50,17 +50,29 @@ describe("mergeCellRows", () => {
 });
 
 describe("cellsReducer", () => {
-  it.each<[string, Action[], string[]]>([
+  const late = (cell: string): Action => ({ type: "late", scope: "@u:1:1", cell });
+  it.each<[string, Action[], string[], string[]?]>([
     ["asking greys nothing", [ask("s02", ["10", "11"]), ask("s03", ["20"])], []],
     ["answered ok greys nothing", [ask("s02", ["10"]), { type: "answered", scope: "@u:1:1", cell: "s02", partial: [] }], []],
     ["timed out greys only that Cell", [ask("s02", ["10", "11"]), ask("s03", ["20"]),
       { type: "timedOut", scope: "@u:1:1", cell: "s02" }, { type: "answered", scope: "@u:1:1", cell: "s03", partial: [] }],
       ["10", "11"]],
     ["failed greys that Cell", [ask("s03", ["20"]), { type: "failed", scope: "@u:1:1", cell: "s03" }], ["20"]],
-    ["partial greys only named accounts", [ask("s02", ["10", "11"]),
-      { type: "answered", scope: "@u:1:1", cell: "s02", partial: ["11"] }], ["11"]],
+    ["partial is loading, not grey, while its follow-up is due", [ask("s02", ["10", "11"]),
+      { type: "answered", scope: "@u:1:1", cell: "s02", partial: ["11"] }], [], ["11"]],
+    ["a failed read greys at once; a late one is loading", [ask("s02", ["10", "11", "12"]),
+      { type: "answered", scope: "@u:1:1", cell: "s02", partial: ["11", "12"], failed: ["12"] }], ["12"], ["11"]],
+    ["past the wait while still asking is loading, not grey", [ask("s02", ["10", "11"]), late("s02")], [], ["10", "11"]],
+    ["late then answered clears loading", [ask("s02", ["10"]), late("s02"),
+      { type: "answered", scope: "@u:1:1", cell: "s02", partial: [] }], []],
+    ["late then timed out greys", [ask("s02", ["10"]), late("s02"), { type: "timedOut", scope: "@u:1:1", cell: "s02" }],
+      ["10"]],
+    ["late after the answer is ignored", [ask("s02", ["10"]),
+      { type: "answered", scope: "@u:1:1", cell: "s02", partial: [] }, late("s02")], []],
     ["re-ask keeps grey until it answers", [ask("s02", ["10"]), { type: "timedOut", scope: "@u:1:1", cell: "s02" },
       ask("s02", ["10"])], ["10"]],
+    ["re-ask past the wait of a down Cell stays grey", [ask("s02", ["10"]), { type: "failed", scope: "@u:1:1", cell: "s02" },
+      ask("s02", ["10"]), late("s02")], ["10"]],
     ["recovery clears grey", [ask("s02", ["10"]), { type: "failed", scope: "@u:1:1", cell: "s02" }, ask("s02", ["10"]),
       { type: "answered", scope: "@u:1:1", cell: "s02", partial: [] }], []],
     ["a new scope drops old Cells", [ask("s02", ["10"]), { type: "failed", scope: "@u:1:1", cell: "s02" },
@@ -68,49 +80,98 @@ describe("cellsReducer", () => {
     ["a stale scope's answer is ignored", [ask("s02", ["10"], "@u:2:1"),
       { type: "failed", scope: "@u:1:1", cell: "s02" }], []],
     ["an answer for a Cell never asked is ignored", [{ type: "failed", scope: "", cell: "s09" }], []],
-  ])("%s", (_n, actions, want) => {
-    expect([...greyAccounts(run(actions))].sort()).toEqual(want);
+  ])("%s", (_n, actions, want, loading = []) => {
+    const s = run(actions);
+    expect([[...greyAccounts(s)].sort(), [...loadingAccounts(s)].sort()]).toEqual([want, loading]);
   });
 
   const S = "@u:1:1";
-  const answered = (partial: string[], refreshing: string[] = []): Action =>
-    ({ type: "answered", scope: S, cell: "s02", partial, refreshing });
-  const followed = (asked: string[], partial: string[], refreshing: string[] = []): Action =>
-    ({ type: "followedUp", scope: S, cell: "s02", asked, partial, refreshing });
+  const answered = (partial: string[], refreshing: string[] = [], failed: string[] = []): Action =>
+    ({ type: "answered", scope: S, cell: "s02", partial, refreshing, failed });
+  const followed = (asked: string[], partial: string[], refreshing: string[] = [], failed: string[] = []): Action =>
+    ({ type: "followedUp", scope: S, cell: "s02", asked, partial, refreshing, failed });
   const failed: Action = { type: "followUpFailed", scope: S, cell: "s02" };
   const view = (s: CellsState) => ({
-    grey: [...greyAccounts(s)].sort(), accounts: s.cells.s02?.accounts,
+    grey: [...greyAccounts(s)].sort(), loading: [...loadingAccounts(s)].sort(), accounts: s.cells.s02?.accounts,
     due: followUps(s).map((f) => `${f.cell}:${[...f.accounts].sort()}@${f.delayMs}`),
   });
   it.each<[string, Action[], ReturnType<typeof view>]>([
-    ["a partial answer is due at the first follow-up", [ask("s02", ["10", "11", "12"]), answered(["11"])],
-      { grey: ["11"], accounts: ["10", "11", "12"], due: [`s02:11@${FOLLOW_UP_MS[0]}`] }],
-    ["a held (refreshing) answer is due but never grey", [ask("s02", ["10", "11"]), answered([], ["10"])],
-      { grey: [], accounts: ["10", "11"], due: [`s02:10@${FOLLOW_UP_MS[0]}`] }],
-    ["a follow-up that loads clears grey and keeps the Cell's accounts",
+    ["a partial answer is loading and due at the first follow-up", [ask("s02", ["10", "11", "12"]), answered(["11"])],
+      { grey: [], loading: ["11"], accounts: ["10", "11", "12"], due: [`s02:11@${FOLLOW_UP_MS[0]}`] }],
+    ["a failed read is grey at once and still followed up", [ask("s02", ["10", "11"]), answered(["11"], [], ["11"])],
+      { grey: ["11"], loading: [], accounts: ["10", "11"], due: [`s02:11@${FOLLOW_UP_MS[0]}`] }],
+    ["a held (refreshing) answer is loading until its follow-up, never grey", [ask("s02", ["10", "11"]), answered([], ["10"])],
+      { grey: [], loading: ["10"], accounts: ["10", "11"], due: [`s02:10@${FOLLOW_UP_MS[0]}`] }],
+    ["a held answer whose follow-ups all fail → grey once spent",
+      [ask("s02", ["10", "11"]), answered([], ["10"]), failed, failed, failed],
+      { grey: ["10"], loading: [], accounts: ["10", "11"], due: [] }],
+    ["a follow-up that loads clears it and keeps the Cell's accounts",
       [ask("s02", ["10", "11", "12"]), answered(["11", "12"]), followed(["11", "12"], [])],
-      { grey: [], accounts: ["10", "11", "12"], due: [] }],
-    ["a follow-up answering one of two keeps the other grey and due next",
+      { grey: [], loading: [], accounts: ["10", "11", "12"], due: [] }],
+    ["a follow-up answering one of two keeps the other loading and due next",
       [ask("s02", ["10", "11", "12"]), answered(["11", "12"]), followed(["11", "12"], ["12"])],
-      { grey: ["12"], accounts: ["10", "11", "12"], due: [`s02:12@${FOLLOW_UP_MS[1]}`] }],
-    ["a follow-up never greys an account it did not ask",
+      { grey: [], loading: ["12"], accounts: ["10", "11", "12"], due: [`s02:12@${FOLLOW_UP_MS[1]}`] }],
+    ["a follow-up whose read fails greys only that account",
+      [ask("s02", ["10", "11", "12"]), answered(["11", "12"]), followed(["11", "12"], ["11", "12"], [], ["12"])],
+      { grey: ["12"], loading: ["11"], accounts: ["10", "11", "12"], due: [`s02:11,12@${FOLLOW_UP_MS[1]}`] }],
+    ["a follow-up that loads a failed read clears its grey",
+      [ask("s02", ["10", "11"]), answered(["11"], [], ["11"]), followed(["11"], [])],
+      { grey: [], loading: [], accounts: ["10", "11"], due: [] }],
+    ["a follow-up never touches an account it did not ask",
       [ask("s02", ["10", "11"]), answered(["11"]), followed(["11"], ["10", "11"])],
-      { grey: ["11"], accounts: ["10", "11"], due: [`s02:11@${FOLLOW_UP_MS[1]}`] }],
-    ["a failed follow-up keeps grey and backs off", [ask("s02", ["10", "11"]), answered(["11"]), failed],
-      { grey: ["11"], accounts: ["10", "11"], due: [`s02:11@${FOLLOW_UP_MS[1]}`] }],
-    ["a truly down Creator stays grey after the last follow-up",
+      { grey: [], loading: ["11"], accounts: ["10", "11"], due: [`s02:11@${FOLLOW_UP_MS[1]}`] }],
+    ["a failed follow-up keeps loading and backs off", [ask("s02", ["10", "11"]), answered(["11"]), failed],
+      { grey: [], loading: ["11"], accounts: ["10", "11"], due: [`s02:11@${FOLLOW_UP_MS[1]}`] }],
+    ["follow-ups run out → grey",
       [ask("s02", ["10", "11"]), answered(["11"]), followed(["11"], ["11"]), failed, followed(["11"], ["11"])],
-      { grey: ["11"], accounts: ["10", "11"], due: [] }],
-    ["a full ask resets the follow-ups", [ask("s02", ["10", "11"]), answered(["11"]), failed, failed, failed,
+      { grey: ["11"], loading: [], accounts: ["10", "11"], due: [] }],
+    ["follow-ups run out, then a full ask still late → still grey, no more follow-ups",
+      [ask("s02", ["10", "11"]), answered(["11"]), followed(["11"], ["11"]), followed(["11"], ["11"]), followed(["11"], ["11"]),
+        ask("s02", ["10", "11"]), answered(["11"])],
+      { grey: ["11"], loading: [], accounts: ["10", "11"], due: [] }],
+    ["follow-ups run out, then it loads → cleared", [ask("s02", ["10", "11"]), answered(["11"]), failed, failed, failed,
+      ask("s02", ["10", "11"]), answered([])],
+      { grey: [], loading: [], accounts: ["10", "11"], due: [] }],
+    ["follow-ups run out, then a follow-up loads it → cleared", [ask("s02", ["10", "11"]), answered(["11"]), failed, failed,
+      failed, ask("s02", ["10", "11"]), answered(["11"]), followed(["11"], [])],
+      { grey: [], loading: [], accounts: ["10", "11"], due: [] }],
+    ["follow-ups run out, then an explicit Retry → loading again", [ask("s02", ["10", "11"]), answered(["11"]), failed, failed,
+      failed, { type: "ask", scope: S, cell: "s02", accounts: ["10", "11"], retry: true }],
+      { grey: [], loading: ["11"], accounts: ["10", "11"], due: [] }],
+    ["a re-ask still late spends a follow-up", [ask("s02", ["10", "11"]), answered(["11"]), ask("s02", ["10", "11"]),
+      answered(["11"])],
+      { grey: [], loading: ["11"], accounts: ["10", "11"], due: [`s02:11@${FOLLOW_UP_MS[1]}`] }],
+    ["re-asks alone run the budget out → grey", [ask("s02", ["10", "11"]), answered(["11"]),
+      ask("s02", ["10", "11"]), answered(["11"]), ask("s02", ["10", "11"]), answered(["11"]),
       ask("s02", ["10", "11"]), answered(["11"])],
-      { grey: ["11"], accounts: ["10", "11"], due: [`s02:11@${FOLLOW_UP_MS[0]}`] }],
-    ["nothing is due while a full ask is in flight", [ask("s02", ["10", "11"]), answered(["11"]), ask("s02", ["10", "11"])],
-      { grey: ["11"], accounts: ["10", "11"], due: [] }],
+      { grey: ["11"], loading: [], accounts: ["10", "11"], due: [] }],
+    ["a failed read stays grey past the wait of a re-ask", [ask("s02", ["10", "11"]), answered(["11"], [], ["11"]),
+      ask("s02", ["10", "11"]), { type: "late", scope: S, cell: "s02" }],
+      { grey: ["11"], loading: ["10"], accounts: ["10", "11"], due: [] }],
+    ["a failed read then a late answer with tries left → loading", [ask("s02", ["10", "11"]), answered(["11"], [], ["11"]),
+      ask("s02", ["10", "11"]), answered(["11"])],
+      { grey: [], loading: ["11"], accounts: ["10", "11"], due: [`s02:11@${FOLLOW_UP_MS[1]}`] }],
+    ["a failed read then a late follow-up with tries left → loading", [ask("s02", ["10", "11"]), answered(["11"], [], ["11"]),
+      followed(["11"], ["11"])],
+      { grey: [], loading: ["11"], accounts: ["10", "11"], due: [`s02:11@${FOLLOW_UP_MS[1]}`] }],
+    ["each Creator gets its own follow-ups: a head poll missing both greys only the spent one",
+      [ask("s02", ["10", "11", "12"]), answered(["11"]), followed(["11"], ["11"]), followed(["11"], ["11"]),
+        ask("s02", ["10", "11", "12"]), answered(["11", "12"])],
+      { grey: ["11"], loading: ["12"], accounts: ["10", "11", "12"], due: [`s02:12@${FOLLOW_UP_MS[0]}`] }],
+    ["held rows on every follow-up → grey once spent", [ask("s02", ["10", "11"]), answered([], ["10"]),
+      followed(["10"], [], ["10"]), followed(["10"], [], ["10"]), followed(["10"], [], ["10"])],
+      { grey: ["10"], loading: [], accounts: ["10", "11"], due: [] }],
+    ["nothing is due while a full ask is in flight; partial stays loading",
+      [ask("s02", ["10", "11"]), answered(["11"]), ask("s02", ["10", "11"])],
+      { grey: [], loading: ["11"], accounts: ["10", "11"], due: [] }],
+    ["a failed read stays grey while a full ask is in flight",
+      [ask("s02", ["10", "11"]), answered(["11"], [], ["11"]), ask("s02", ["10", "11"])],
+      { grey: ["11"], loading: [], accounts: ["10", "11"], due: [] }],
     ["a timed-out Cell has no follow-up (the probe owns it)", [ask("s02", ["10", "11"]), answered(["11"]),
-      { type: "timedOut", scope: S, cell: "s02" }], { grey: ["10", "11"], accounts: ["10", "11"], due: [] }],
+      { type: "timedOut", scope: S, cell: "s02" }], { grey: ["10", "11"], loading: [], accounts: ["10", "11"], due: [] }],
     ["a follow-up after the Cell timed out is ignored", [ask("s02", ["10", "11"]),
       { type: "timedOut", scope: S, cell: "s02" }, followed(["10", "11"], [])],
-      { grey: ["10", "11"], accounts: ["10", "11"], due: [] }],
+      { grey: ["10", "11"], loading: [], accounts: ["10", "11"], due: [] }],
   ])("follow-up: %s", (_n, actions, want) => {
     expect(view(run(actions))).toEqual(want);
   });
@@ -156,7 +217,7 @@ describe("bundleChats", () => {
       partial: ["onlyfans:11", "onlyfans:12"],
     });
     expect(got).toEqual({ chats: [{ accountId: "10", body: { list: [], hasMore: false } }], failed: ["11", "12", "13", "14"],
-      partial: ["11", "12"], refreshing: [], gone: ["13"], unsupported: ["12"] });
+      late: ["11"], partial: ["11", "12"], refreshing: [], gone: ["13"], unsupported: ["12"] });
   });
 
   it.each<[string, unknown[], string[], string[], string[]]>([
@@ -175,7 +236,7 @@ describe("bundleChats", () => {
   });
 
   it("a junk body is no rows, nothing failed", () => {
-    expect(bundleChats(null)).toEqual({ chats: [], failed: [], partial: [], refreshing: [], gone: [], unsupported: [] });
+    expect(bundleChats(null)).toEqual({ chats: [], failed: [], late: [], partial: [], refreshing: [], gone: [], unsupported: [] });
   });
 });
 

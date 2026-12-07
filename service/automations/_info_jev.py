@@ -11,6 +11,7 @@ from automations import _jev
 from automations._welcome_pace import KINDS
 from automations._markers import strip_asked
 from automations._router_jev import GateError, line_text
+from automations._router_jev import QUESTIONS as ROUTER_QUESTIONS, THRESHOLDS as ROUTER_THRESHOLDS
 from automations._textutil import nonempty
 from automations.welcome_chatter_for_info import (
     _EXTRACT_FIELDS, _extract_messages, _load_persona, _questions_still_needed, _recent_ask_pattern,
@@ -136,6 +137,18 @@ HOBBIES_EXTRACT = (
     "YOU: lines.")
 
 
+GIF_FITS = ROUTER_QUESTIONS["gif_fits"]
+GIF_ALONE = _q(
+    "Could her whole reply to `fan_new_messages` be just a cute reaction GIF, with no words?",
+    "He sent only a bare reaction that needs no words back: an emoji, lol or haha, goodnight, or a "
+    "one-word ok or thanks",
+    "He asks her something, tells her something she should answer in words, or writes more than a quick "
+    "reaction")
+GIF_FITS_MIN = ROUTER_THRESHOLDS["gif_fits"]
+GIF_ALONE_MIN = 0.7
+GIF_QS = {"gif_fits": GIF_FITS, "gif_alone": GIF_ALONE}
+
+
 OFFER_PICK: dict[str, Any] = {
     "instructions": (
         "She is ending the chat with one paid set. Read `thread` and `fan_facts`: which ONE of these "
@@ -168,6 +181,22 @@ class Info(NamedTuple):
     pick: str | None
     fired: list[str]
     kind: str | None = None
+    gif_fits: float | None = None
+    gif_alone: float | None = None
+
+
+def gif_verdict(info: Info | None) -> str:
+    if info is None or info.gif_fits is None or info.gif_fits < GIF_FITS_MIN:
+        return "skip"
+    return "solo" if (info.gif_alone or 0.0) >= GIF_ALONE_MIN else "allow"
+
+
+def _gif_probs(res: Any) -> tuple[float | None, float | None]:
+    try:
+        p = tuple(float(res.nouls[q].noul) for q in GIF_QS)
+    except Exception:
+        return None, None
+    return p if all(math.isfinite(x) and 0.0 <= x <= 1.0 for x in p) else (None, None)
 
 
 def missing(config: dict, fan_info: dict) -> list[str]:
@@ -192,7 +221,7 @@ def _client(key: str) -> Any:
 
 
 def _questions(offered: list[str], lead: bool = False, wide: bool = False,
-               kind: bool = False, recent: bool = False) -> dict[str, Any]:
+               kind: bool = False, recent: bool = False, gif: bool = False) -> dict[str, Any]:
     from typesafe_sdk import Choice, Noul
     stated = {**STATED, **STATED_WIDE} if wide else STATED
     q: dict[str, Any] = {qid: Noul(instructions=v["instructions"], criteria=v["criteria"])
@@ -207,13 +236,16 @@ def _questions(offered: list[str], lead: bool = False, wide: bool = False,
     if recent:
         q["stated_recent_events"] = Noul(instructions=STATED_RECENT["instructions"],
                                          criteria=STATED_RECENT["criteria"])
+    if gif:
+        q.update({qid: Noul(instructions=v["instructions"], criteria=v["criteria"]) for qid, v in GIF_QS.items()})
     return q
 
 
 async def ask(st: dict[str, Any], account_id: str, offered: list[str], *, timeout_s: float,
-              lead: bool = False, wide: bool = False, kind: bool = False, recent: bool = False) -> Info:
+              lead: bool = False, wide: bool = False, kind: bool = False, recent: bool = False,
+              gif: bool = False) -> Info:
     try:
-        res, _ = await _jev.ask_one(_client, account_id, st, _questions(offered, lead, wide, kind, recent),
+        res, _ = await _jev.ask_one(_client, account_id, st, _questions(offered, lead, wide, kind, recent, gif),
                                     MODEL, min(TIMEOUT_S, timeout_s), GateError)
         stated = {qid.removeprefix("stated_"): float(res.nouls[qid].noul)
                   for qid in (*STATED, *(("stated_recent_events",) if recent else ()))}
@@ -231,7 +263,8 @@ async def ask(st: dict[str, Any], account_id: str, offered: list[str], *, timeou
     except Exception as e:
         raise GateError(f"{type(e).__name__}: {e}"[:300]) from e
     return Info(stated, None if choice == "none" else choice,
-                [f for f in _EXTRACT_FIELDS if stated[f] >= THRESHOLD], reply_kind)
+                [f for f in _EXTRACT_FIELDS if stated[f] >= THRESHOLD], reply_kind,
+                *(_gif_probs(res) if gif else (None, None)))
 
 
 def offer_keys(labels: list[str]) -> list[str]:

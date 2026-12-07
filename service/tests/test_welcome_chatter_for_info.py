@@ -1531,6 +1531,17 @@ async def case_extract_skips_saturated_profile():
 
 # ── Cat stickers (this is Auto Convo's wiring) ──
 
+
+def _gif_jev(fits: float, alone: float):
+    from automations import _info_jev as ij
+    info = ij.Info({f: 0.0 for f in a05._EXTRACT_FIELDS}, None, [], "simple", fits, alone)
+
+    async def ask(*_a, **_k):
+        return info
+    real = ij.ask
+    ij.ask = ask
+    return lambda: setattr(ij, "ask", real)
+
 class _FakeOFKw(FakeOF):
     """FakeOF that also records send kwargs — the sticker send's giphy_id."""
 
@@ -1552,8 +1563,7 @@ def _use_fake_kw() -> _FakeOFKw:
 async def case_sticker_rides_after_reply():
     from automations import cat_stickers as cs
     cs._last_sent.clear()
-    real_roll = cs.roll_mode
-    cs.roll_mode = lambda *a, **k: "allow"
+    undo = _gif_jev(0.9, 0.1)
     try:
         aid = "acc_st1"
         await _seed_account(aid)
@@ -1571,15 +1581,14 @@ async def case_sticker_rides_after_reply():
         assert texts and all("STICKER" not in t for t in texts), ("marker never reaches the fan", texts)
         assert cs.cooldown_active(aid, 7001, gap_min=30), "delivery must record the send"
     finally:
-        cs.roll_mode = real_roll
+        undo()
         cs._last_sent.clear()
 
 
 async def case_sticker_only_reply_welcome_chatter_for_info():
     from automations import cat_stickers as cs
     cs._last_sent.clear()
-    real_roll = cs.roll_mode
-    cs.roll_mode = lambda *a, **k: "solo"
+    undo = _gif_jev(0.9, 0.95)
     try:
         aid = "acc_st2"
         await _seed_account(aid)
@@ -1598,15 +1607,14 @@ async def case_sticker_only_reply_welcome_chatter_for_info():
             fan = await s.get(Fan, (aid, 7002))
             assert not json.loads(fan.questions_asked or "[]"), fan.questions_asked
     finally:
-        cs.roll_mode = real_roll
+        undo()
         cs._last_sent.clear()
 
 
 async def case_skip_roll_strips_stray_marker_welcome_chatter_for_info():
     from automations import cat_stickers as cs
     cs._last_sent.clear()
-    real_roll = cs.roll_mode
-    cs.roll_mode = lambda *a, **k: "skip"
+    undo = _gif_jev(0.1, 0.1)
     try:
         aid = "acc_st3"
         await _seed_account(aid)
@@ -1620,7 +1628,7 @@ async def case_skip_roll_strips_stray_marker_welcome_chatter_for_info():
         assert fake.sent_kw and all(not k.get("giphy_id") and "STICKER" not in t
                                     for _c, t, k in fake.sent_kw), fake.sent_kw
     finally:
-        cs.roll_mode = real_roll
+        undo()
         cs._last_sent.clear()
 
 

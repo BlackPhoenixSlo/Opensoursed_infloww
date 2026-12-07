@@ -9,6 +9,7 @@ if _SERVICE not in sys.path:
     sys.path.append(_SERVICE)
 
 import unread_total_decide as decide  # noqa: E402
+import watch_decide  # noqa: E402
 
 
 def roster_count(rows: list[dict[str, Any]], me: str) -> dict[str, int]:
@@ -18,3 +19,7 @@ def roster_count(rows: list[dict[str, Any]], me: str) -> dict[str, int]:
         if not decide.excluded_from_badges(fan, r, frozenset()) and decide.of_counts(r):
             unread += 1
     return {"unread": unread, "owe_reply": decide.amber_count(rows, me, frozenset(), None)}
+
+
+def waiting_since(rows: list[dict[str, Any]]) -> int | None:
+    return watch_decide.waiting_since(rows, None, None, frozenset())

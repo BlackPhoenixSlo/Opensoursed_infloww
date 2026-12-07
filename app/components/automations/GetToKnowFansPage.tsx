@@ -18,7 +18,7 @@ import { unsaved } from "@/components/automations/sentDraft";
 import { ClosingResults, OfferRows } from "@/components/automations/WelcomeOffers";
 import { WelcomeTestChat } from "@/components/automations/WelcomeTestChatWindow";
 import {
-  FlowLimitFields, focusKnob, PaceBlock, QuestionsBlock, ReplyBlock, StyleBlocks,
+  FlowLimitFields, focusKnob, GifEmojiBlock, PaceBlock, QuestionsBlock, RatePicBlock, ReplyBlock, StyleBlocks,
 } from "@/components/automations/WelcomeTuningForm";
 import { useOptionalChatter } from "@/contexts/ChatterContext";
 import { useOptionalUser } from "@/contexts/UserContext";
@@ -113,7 +113,7 @@ function RuleSettings({ accountId, rule, meta }: {
   const user = useOptionalUser()?.user;
   const chatter = useOptionalChatter()?.chatter;
   const chatterOnly = !user && !!chatter;
-  const { cutoff, media, caption, price, offers, prices } = state.draft;
+  const { cutoff, media, caption, price, offers, prices, photos, videos } = state.draft;
   const lim = limitsOf(meta);
   const { cutMin, cutMax, priceMin, priceMax } = lim;
   const tuningMeta = useMemo(() => limitsOf(meta).tuning, [meta]);
@@ -196,7 +196,7 @@ function RuleSettings({ accountId, rule, meta }: {
             <span className="text-[12px] text-muted">${priceMin} to ${priceMax}</span>
           </label>
         </div>
-        <OfferRows accountId={accountId} offers={offers} prices={prices} priceMin={priceMin} priceMax={priceMax}
+        <OfferRows accountId={accountId} offers={offers} prices={prices} photos={photos} videos={videos} limits={lim}
           edit={verdict.edit} />
       </FormBlock>
 
@@ -205,7 +205,9 @@ function RuleSettings({ accountId, rule, meta }: {
           <QuestionsBlock {...tuningProps} />
           <StyleBlocks {...tuningProps} />
           <ReplyBlock {...tuningProps} />
+          <GifEmojiBlock {...tuningProps} />
           <PaceBlock {...tuningProps} />
+          <RatePicBlock {...tuningProps} />
         </>
       )}
 

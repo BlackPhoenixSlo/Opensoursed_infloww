@@ -70,7 +70,7 @@ import { ScopeProvider, useScope } from "@/contexts/ScopeContext";
 import { resetRosterCountsModuleState, type RosterCount } from "@/hooks/useRosterCounts";
 import { AllPlatformsContext } from "@/lib/platform";
 import { renderWithProviders } from "@/test-utils";
-import { expectDomOrder, relayGet, resetComposerHarness, routeRelay } from "./composerTestHarness";
+import { expectDomOrder, relayGet, resetComposerHarness, routeRelay, routeRelayExact } from "./composerTestHarness";
 import { CreatorTabs } from "./CreatorTabs";
 import { WindowHeader } from "./WindowHeader";
 import { STREAM_REOPEN_GRACE_MS, useCreatorTabs, useShownCreatorTabs } from "./useCreatorTabs";
@@ -193,6 +193,26 @@ describe("CreatorTabs", () => {
     } finally {
       COUNTS[AMY] = amyCount;
     }
+  });
+
+  it("marks a Creator nobody has open with fans waiting 5+ min, and a Creator no chatter can open", async () => {
+    const now = Date.now();
+    routeRelayExact("/admin/accounts/roster-counts", () => ({
+      counts: COUNTS, now,
+      watch: {
+        [ZED]: { state: "none", waiting_since: now - 6 * 60_000 },
+        [AMY]: { state: "badges", waiting_since: now - 60 * 60_000, no_chatter: true },
+        [MAX]: { state: "none", waiting_since: now - 4 * 60_000 },
+      },
+    }));
+    renderStrip();
+    const zed = await screen.findByRole("tab", { name: /^Zed Creator 3 unread No inbox connected/ });
+    expect(zed.querySelector("[data-watch=nobody]")).not.toBeNull();
+    const amy = strip().getByRole("tab", { name: /^Amy Creator 9\+ unread No chatter has access/ });
+    expect(amy.querySelector("[data-watch=nobody]")).toBeNull();
+    expect(amy.querySelector("[data-watch=no-chatter]")).not.toBeNull();
+    const max = strip().getByRole("tab", { name: "Max Creator" });
+    expect(max.querySelector("[data-watch]")).toBeNull();
   });
 
   it("clicking a tab sets the active Creator and marks it selected; Enter and Space do too", async () => {

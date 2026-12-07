@@ -55,6 +55,5 @@ def plan(fan_text: str, kind: str | None, typing_s: list[float], spent_s: float,
     read = read_seconds(fan_text, wpm)
     th = think_seconds(k, think, rng)
     spent = max(0.0, float(spent_s or 0.0))
-    first = typing_s[0] if typing_s else 0.0
-    hold = min(max(0.0, read + th - spent), max(0.0, ceil_s - first))
+    hold = min(max(0.0, read + th - spent), max(0.0, ceil_s - sum(typing_s)))
     return Plan(k, read, th, spent, hold, tuple(float(v) for v in typing_s))

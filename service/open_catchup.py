@@ -4,7 +4,6 @@ import asyncio
 import logging
 import random
 import time
-from dataclasses import dataclass
 from datetime import datetime
 from typing import Any
 
@@ -22,12 +21,7 @@ SOURCE = "open_catchup"
 
 _sleep = asyncio.sleep
 _tasks: dict[str, asyncio.Task] = {}
-
-
-@dataclass(frozen=True)
-class Page:
-    rows: list[dict]
-    missing: frozenset[int]
+_pending: dict[str, tuple[Any, datetime]] = {}
 
 
 async def stored(account_id: str, rows: list[dict]) -> set[tuple[int, int]]:
@@ -43,20 +37,6 @@ async def stored(account_id: str, rows: list[dict]) -> set[tuple[int, int]]:
             Message.account_id == str(account_id), Message.message_id.in_(list(mids))))).all()}
 
 
-async def sync(account_id: str, rows: list[dict], source: str,
-               have: set[tuple[int, int]] | None = None) -> set[int]:
-    import messages
-    import webhook_dispatch
-    aid = str(account_id)
-    if have is None:
-        have = await stored(aid, rows)
-    fans = decide.missing(rows, have)
-    await messages.reconcile_chats_from_of(aid, rows, keep_newer_unread=True)
-    for fan in fans:
-        await webhook_dispatch.enqueue_fan_scrape(aid, fan, source)
-    return set(fans)
-
-
 async def _anchor(account_id: str, opened_at: datetime) -> datetime | None:
     from sqlalchemy import select
 
@@ -69,22 +49,35 @@ async def _anchor(account_id: str, opened_at: datetime) -> datetime | None:
 
 
 def _read(account_id: str, client: Any) -> list[dict]:
+    from chats_page import assemble_chats_page
+
     with of_pacing.read_budget(READ_BUDGET_S), of_call_counter.caller(f"loop:{SOURCE}"):
-        r = of_pacing.absorb_429(account_id, lambda: client.list_chats(limit=decide.ROWS, offset=0, order="recent"),
-                                 prio=of_pacing.BACKGROUND)
-    return list((r or {}).get("list") or (r or {}).get("chats") or [])
+        page = of_pacing.absorb_429(
+            account_id, lambda: assemble_chats_page(client, limit=decide.ROWS, offset=0, order="recent"),
+            prio=of_pacing.BACKGROUND)
+    return page.rows
 
 
-def _bump(account_id: str, lm: dict) -> None:
-    import event_transcoder
-    import events
-    event = {"api2_chat_message": lm, "__account_id": account_id}
-    events._bump(account_id, event, event_transcoder.patch_inbox_at_receipt(account_id, event))
+async def sync(
+    aid: str, rows: list[dict], source: str, *, keep_newer_unread: bool = False,
+) -> tuple[set[tuple[int, int]], list[int], int]:
+    import messages
+    import webhook_dispatch
+
+    have = await stored(aid, rows)
+    missing = decide.missing(rows, have)
+    if rows:
+        await messages.reconcile_chats_from_of(aid, rows, keep_newer_unread=keep_newer_unread)
+    saved = 0
+    for fan in missing:
+        saved += await webhook_dispatch.enqueue_fan_scrape(aid, fan, source, peek_only=True)
+    return have, missing, saved
 
 
 async def run(account_id: str, client: Any, opened_at: datetime) -> dict:
     import account_health
     import accounts
+    import events
     import relay_cache
     aid, t0 = str(account_id), time.monotonic()
     why = decide.skip(enabled=ENABLED, deactivated=await account_health.is_deactivated(aid),
@@ -95,40 +88,43 @@ async def run(account_id: str, client: Any, opened_at: datetime) -> dict:
     await _sleep(random.uniform(0, JITTER_S))
     rows = await asyncio.to_thread(_read, aid, client)
     anchor = await _anchor(aid, opened_at)
-    have = await stored(aid, rows)
-    news = decide.bumps(aid, rows, have, anchor, watcher=accounts.is_watcher(aid))
-    missing = await sync(aid, rows, SOURCE, have)
+    have, missing, saved = await sync(aid, rows, SOURCE, keep_newer_unread=True)
+    news = decide.bumps(rows, have, anchor, watcher=accounts.is_watcher(aid))
     for lm in news:
-        _bump(aid, lm)
+        events.bump_head(aid, lm)
     if missing:
         relay_cache.invalidate("roster_count", aid)
-    out = {"rows": len(rows), "saved": len(missing), "bumped": len(news),
-           "ms": int((time.monotonic() - t0) * 1000), "page": Page(rows, frozenset(missing))}
+    out = {"rows": len(rows), "saved": saved, "bumped": len(news),
+           "ms": int((time.monotonic() - t0) * 1000)}
     log.info("open_catchup account=%s rows=%d saved=%d bumped=%d ms=%d",
              aid, out["rows"], out["saved"], out["bumped"], out["ms"])
     return out
 
 
-async def _run_and_hand_off(account_id: str, client: Any, opened_at: datetime) -> None:
-    from automations import full_ai_catchup
-    page = None
+async def _run(account_id: str, client: Any, opened_at: datetime) -> None:
     try:
-        page = (await run(account_id, client, opened_at)).get("page")
-    except asyncio.CancelledError:
-        raise
-    except Exception:  # noqa: BLE001 — the next open or a chat-list read recovers
-        log.warning("open_catchup_failed account=%s", account_id, exc_info=True)
-    full_ai_catchup.consume(account_id, page)
+        while True:
+            try:
+                await run(account_id, client, opened_at)
+            except Exception:  # noqa: BLE001 — the next open or a chat-list read recovers
+                log.warning("open_catchup_failed account=%s", account_id, exc_info=True)
+            pending = _pending.pop(account_id, None)
+            if pending is None:
+                return
+            client, opened_at = pending
+    finally:
+        _tasks.pop(account_id, None)
+        _pending.pop(account_id, None)
 
 
 def _start(account_id: str, client: Any, opened_at: datetime) -> None:
-    old = _tasks.pop(account_id, None)
-    if old is not None:
-        old.cancel()
+    if account_id in _tasks:
+        _, pending_opened_at = _pending.get(account_id, (None, opened_at))
+        _pending[account_id] = (client, min(opened_at, pending_opened_at))
+        return
     task = asyncio.get_running_loop().create_task(
-        _run_and_hand_off(account_id, client, opened_at), name=f"open-catchup:{account_id}")
+        _run(account_id, client, opened_at), name=f"open-catchup:{account_id}")
     _tasks[account_id] = task
-    task.add_done_callback(lambda t: _tasks.pop(account_id, None) if _tasks.get(account_id) is t else None)
 
 
 def socket_opened(loop: asyncio.AbstractEventLoop, account_id: str, client: Any) -> None:

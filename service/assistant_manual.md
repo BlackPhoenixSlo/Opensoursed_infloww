@@ -209,7 +209,8 @@ your vault media, a fixed price, sent word-for-word — and then your team takes
 over. Leave its media empty and it just stops when the chat ends. Its page is
 **My Automations → Welcome chat**; its **Test chat** lets you play the fan: Start,
 the AI opens and chats with you, and it ends on the closing PPV. It uses the saved
-settings and sends nothing to OnlyFans.
+settings, writes no fan or chat state, and sends nothing to OnlyFans. AI spend
+is billed to the creator's budget.
 
 A fan leaves the warm-up lane for good once he buys content (a tip or a PPV
 unlock; a subscription does not count), or once the lane is finished with him —
@@ -832,16 +833,26 @@ and never to a fan who already owns any of the picked media. If the send fails
 he still leaves the lane. Leave the media empty to just stop when the chat ends.
 
 **Offers by what he wants (`closing_offers`, up to 6):** each row is a label
-(what he wants, e.g. "feet"), a vault folder or OF list, and an optional caption.
-At the close Jev reads the chat and his facts and picks the offer he is most
-into; the PPV is then up to 3 photos or videos from that folder he does not
-own and was never sent (they need no price or description: the PPV price is the
-closing price). No clear pick, Jev down, or nothing left in the folder: the
-standard closing PPV above; with no standard media, the first offer whose folder
-still has items. **Price arms (`closing_prices`):** whole
-dollars, e.g. 95, 145; each fan gets one at random (same fan, same price), empty
-= the single price. The "Closing PPV results" card shows fans sent, bought, buy
-rate and $ per fan per price and per offer.
+(what he wants, e.g. "feet"), up to 6 vault folders or OF lists, and an optional
+caption. At the close Jev reads the chat and his facts and picks the offer he is
+most into; the PPV is then a big tease bundle: `bundle_photos` (default 25) and
+`bundle_videos` (default 7) sfw or suggestive solo items from that offer's
+folders, topped up from the other offers' folders, never owned, seen or sent to
+him, one per duplicate group. The caption is the offer's (the standard one when
+the bundle was topped up from other offers' folders) plus a "25 pics + 7 vids
+inside" line and 2-3 teaser lines the AI writes from the items; a line that names a
+count, pics/vids or nudity, or a failed writer, gives fixed fallback lines. Bundle
+media are never sent to him for free later (welcome, lifecycle and purchase
+thank-you messages drop them for him). Fewer than 10 photos or 2 videos found: the
+standard closing PPV at the standard price, else no PPV. No clear pick or Jev down:
+the standard closing PPV; with no standard media, the bundle led by the first
+offer. Bundle 0 + 0 = up to 3 items from the offer's folders at the standard price.
+A close that OF refuses for good, or that fails 3 times, ends; a held close is sent
+as held even if the settings changed. **Bundle price arms
+(`closing_prices`, default 95, 145):** whole dollars; each fan gets one at random
+(same fan, same price); they apply only to bundles. The "Closing PPV results" card
+shows fans sent, bought, buy rate and $ per fan per arm (bundle / offer pick /
+standard), per bundle price (bundles only), per offer and per bundle.
 
 **Key knobs (rule payload):** run every 60s · `limit` 200 chats scanned per run ·
 `max_replies` 25 per run · `history_tail` how many recent messages the AI reads

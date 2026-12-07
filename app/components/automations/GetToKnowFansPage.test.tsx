@@ -33,9 +33,11 @@ const TUNING_KNOB = { key: "tuning", type: "json", hint: "",
   default: { max_turns: 30, reply_temperature: 0.85, reply_max_chars: 600, history_tail: 20,
     questions: [{ key: "name", on: true, wording: ["ask name"] }, { key: "job", on: true, wording: ["ask job"] }],
     style_variants: ["s1"], breather_variants: ["b1"], pace_on: true, read_wpm: 200,
-    think_s: { simple: [0.2, 1], standard: [1, 3], complex: [3, 10], sensitive: [10, 30] } },
+    think_s: { simple: [0.2, 1], standard: [1, 3], complex: [3, 10], sensitive: [10, 30] },
+    rate_pic: true, rate_after_exchanges: 2, rate_discount_pct: 60, rate_ask_line: "send a pic",
+    rate_discount_caption: "{pct}% off" },
   limits: { max_turns: [1, 60], reply_temperature: [0, 1.5], reply_max_chars: [100, 1000], history_tail: [1, 40],
-    read_wpm: [60, 1000], variants_max: 8, text_max: 300, think_max: 60, kinds: ["simple", "standard", "complex", "sensitive"] } };
+    read_wpm: [60, 1000], rate_after_exchanges: [1, 10], rate_discount_pct: [10, 90], variants_max: 8, text_max: 300, think_max: 60, kinds: ["simple", "standard", "complex", "sensitive"] } };
 const RULES_GRAPH = { mode: "welcome", versions: {}, edges: [],
   nodes: [{ id: "goal", title: "Pick the goal", group: "reply", summary: "", blocks: [],
     flags: [{ key: "questions", label: "Questions", default: null }] }] };
@@ -250,7 +252,18 @@ describe("Welcome chat", () => {
       think_s: { simple: [0.2, 1], standard: [1, 3], complex: [3, 20], sensitive: [10, 30] } });
   });
 
-  it("offers: a row with a folder + price arms save on the rule; the results card shows per arm and offer", async () => {
+  it("settings: GIFs off + an emoji % save as tuning; the GIF % box greys out", async () => {
+    serve("Name: Mia", true, true);
+    renderWithProviders(<GetToKnowFansPage />, makeTestQueryClient());
+    fireEvent.click(await screen.findByRole("checkbox", { name: "GIFs" }));
+    expect(screen.getByRole("spinbutton", { name: "GIF %" })).toBeDisabled();
+    fireEvent.change(screen.getByRole("spinbutton", { name: "Emoji %" }), { target: { value: "40" } });
+    fireEvent.click(screen.getAllByRole("button", { name: "Save" })[0]);
+    await waitFor(() => expect(relayPatch).toHaveBeenCalledTimes(1));
+    expect(relayPatch.mock.calls[0][1].payload.tuning).toEqual({ gifs_on: false, emoji_pct: 40 });
+  });
+
+  it("offers: a row with two folders, bundle counts + price arms save on the rule; the results card shows per arm, offer and bundle", async () => {
     serve("Name: Mia", true);
     const base = relayGet.getMockImplementation()!;
     relayGet.mockImplementation(async (path: string) => {
@@ -259,7 +272,11 @@ describe("Welcome chat", () => {
       if (path.startsWith("/admin/welcome-chatter/results")) {
         return { sent: 3, bought: 1, offers: [{ key: "feet", sent: 2, bought: 1, buy_rate: 0.5, usd_per_fan: 47.5 },
           { key: null, sent: 1, bought: 0, buy_rate: 0, usd_per_fan: 0 }],
-        price_arms: [{ key: 9500, sent: 3, bought: 1, buy_rate: 0.3333, usd_per_fan: 31.67 }] };
+        arms: [{ key: "bundle", sent: 2, bought: 1, buy_rate: 0.5, usd_per_fan: 47.5 },
+          { key: "standard", sent: 1, bought: 0, buy_rate: 0, usd_per_fan: 0 }],
+        price_arms: [{ key: 9500, sent: 2, bought: 1, buy_rate: 0.5, usd_per_fan: 47.5 }],
+        bundles: [{ key: "25+7", sent: 2, bought: 1, buy_rate: 0.5, usd_per_fan: 47.5 },
+          { key: null, sent: 1, bought: 0, buy_rate: 0, usd_per_fan: 0 }] };
       }
       return base(path);
     });
@@ -270,17 +287,29 @@ describe("Welcome chat", () => {
     await within(folder).findByRole("option", { name: "Feet (12)" });
     expect(within(folder).getByRole("option", { name: "Ass (4)" })).toBeTruthy();
     fireEvent.change(folder, { target: { value: "vf:7" } });
-    fireEvent.change(screen.getByRole("textbox", { name: "Closing PPV price arms" }), { target: { value: "95, 145" } });
+    fireEvent.change(folder, { target: { value: "of:88" } });
+    const chips = screen.getByRole("list", { name: "Offer 1 folders" });
+    expect(within(chips).getAllByRole("listitem").map((li) => li.textContent)).toEqual(["Feet (12)×", "Ass (4)×"]);
+    expect(within(folder).queryByRole("option", { name: "Feet (12)" })).toBeNull();
+    expect(screen.getByRole("textbox", { name: "Closing PPV price arms" })).toHaveValue("95, 145");
+    expect(screen.getByRole("spinbutton", { name: "Bundle photos" })).toHaveValue(25);
+    fireEvent.change(screen.getByRole("spinbutton", { name: "Bundle videos" }), { target: { value: "5" } });
+    fireEvent.change(screen.getByRole("textbox", { name: "Closing PPV price arms" }), { target: { value: "95, 150" } });
     fireEvent.click(screen.getAllByRole("button", { name: "Save" })[0]);
     await waitFor(() => expect(relayPatch).toHaveBeenCalledTimes(1));
     expect(relayPatch.mock.calls[0][1].payload).toMatchObject({
-      closing_offers: [{ label: "feet", ref: "vf:7", caption: "" }], closing_prices: [95, 145] });
+      closing_offers: [{ label: "feet", refs: ["vf:7", "of:88"], caption: "" }], closing_prices: [95, 150],
+      bundle_photos: 25, bundle_videos: 5 });
 
     const byOffer = await screen.findByRole("table", { name: "Results by offer" });
     expect(within(byOffer).getAllByRole("row").map((r) => r.textContent)).toEqual([
       "OfferFans sent (n)BoughtBuy rate$ per fan", "feet2150%$47.50", "Standard100%$0.00"]);
-    expect(within(screen.getByRole("table", { name: "Results by price" })).getAllByRole("row")[1].textContent)
-      .toBe("$953133.3%$31.67");
+    expect(within(screen.getByRole("table", { name: "Results by arm" })).getAllByRole("row").map((r) => r.textContent))
+      .toEqual(["ArmFans sent (n)BoughtBuy rate$ per fan", "Tease bundle2150%$47.50", "Standard closing PPV100%$0.00"]);
+    expect(within(screen.getByRole("table", { name: "Results by bundle price" })).getAllByRole("row")[1].textContent)
+      .toBe("$952150%$47.50");
+    expect(within(screen.getByRole("table", { name: "Results by bundle" })).getAllByRole("row").map((r) => r.textContent))
+      .toEqual(["BundleFans sent (n)BoughtBuy rate$ per fan", "25 pics + 7 vids2150%$47.50", "No bundle100%$0.00"]);
   });
 
   it("offers: a row without a folder blocks Save with the reason", async () => {

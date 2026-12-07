@@ -6,7 +6,7 @@ import {
   buildTuning, draftOf, firstTuningError, tuningMetaOf, tuningReducer, type TuningAction, type TuningDraft, type TuningMeta,
 } from "./welcomeTuning";
 
-export interface OfferDraft { label: string; ref: string; caption: string }
+export interface OfferDraft { label: string; refs: string[]; caption: string }
 
 export interface GtkfDraft {
   cutoff: string;
@@ -15,12 +15,15 @@ export interface GtkfDraft {
   price: string;
   offers: OfferDraft[];
   prices: string;
+  photos: string;
+  videos: string;
   tuning: TuningDraft | null;
 }
 
 type FieldKey = Exclude<keyof GtkfDraft, "tuning" | "offers">;
 
 export const OFFERS_MAX = 6;
+export const FOLDERS_MAX = 6;
 export const PRICES_MAX = 4;
 export const LABEL_MAX = 40;
 export const OFFER_CAPTION_MAX = 500;
@@ -33,11 +36,16 @@ export type GtkfEdit =
   | { type: "tuning"; a: TuningAction }
   | { type: "offer_add" }
   | { type: "offer_del"; i: number }
-  | { type: "offer_set"; i: number; k: keyof OfferDraft; v: string };
+  | { type: "offer_set"; i: number; k: "label" | "caption"; v: string }
+  | { type: "offer_ref_add"; i: number; ref: string }
+  | { type: "offer_ref_del"; i: number; ref: string };
 
 export type GtkfAction = GtkfEdit | Saved;
 
-export interface RuleLimits { cutMin: number; cutMax: number; priceMin: number; priceMax: number; tuning: TuningMeta | null }
+export interface RuleLimits {
+  cutMin: number; cutMax: number; priceMin: number; priceMax: number;
+  photosMax: number; videosMax: number; bundleMax: number; tuning: TuningMeta | null;
+}
 
 const toCents = (dollars: number) => Math.round(dollars * 100);
 const toDollars = (cents: number) => Math.round(cents) / 100;
@@ -50,17 +58,31 @@ export function limitsOf(meta: AutomationKind): RuleLimits {
   return {
     cutMin: cut?.min ?? 3, cutMax: cut?.max ?? 100,
     priceMin: toDollars(price?.min ?? 300), priceMax: toDollars(price?.max ?? 20_000),
+    photosMax: knobOf(meta, "bundle_photos")?.max ?? 40, videosMax: knobOf(meta, "bundle_videos")?.max ?? 10,
+    bundleMax: BUNDLE_MAX,
     tuning: tuningMetaOf(knobOf(meta, "tuning")),
   };
 }
 
+export const BUNDLE_MAX = 40;
+const PHOTOS_DEFAULT = 25;
+const VIDEOS_DEFAULT = 7;
+const PRICES_DEFAULT = [95, 145];
+
 const str = (v: unknown) => (typeof v === "string" ? v : "");
+
+function refsOf(r: Record<string, unknown>): string[] {
+  if (Array.isArray(r.refs)) return r.refs.filter((x): x is string => typeof x === "string");
+  return str(r.ref) ? [str(r.ref)] : [];
+}
 
 function offersOf(raw: unknown): OfferDraft[] {
   if (!Array.isArray(raw)) return [];
   return raw.filter((r): r is Record<string, unknown> => !!r && typeof r === "object")
-    .map((r) => ({ label: str(r.label), ref: str(r.ref), caption: str(r.caption) }));
+    .map((r) => ({ label: str(r.label), refs: refsOf(r), caption: str(r.caption) }));
 }
+
+const countOf = (v: unknown, dflt: unknown) => String(typeof v === "number" ? v : typeof dflt === "number" ? dflt : "");
 
 export function parsePrices(text: string, l: Pick<RuleLimits, "priceMin" | "priceMax">): number[] | null {
   const parts = text.split(/[\s,]+/).filter(Boolean);
@@ -79,8 +101,11 @@ export function initState(stored: Record<string, unknown> | undefined, meta: Aut
     caption: String(p.closing_ppv_text ?? knobOf(meta, "closing_ppv_text")?.default ?? ""),
     price: String(toDollars(Number(p.closing_ppv_price_cents ?? knobOf(meta, "closing_ppv_price_cents")?.default ?? 1000))),
     offers: offersOf(p.closing_offers),
-    prices: Array.isArray(p.closing_prices) ? p.closing_prices.join(", ") : "",
-    tuning: tuning && draftOf(p.tuning, p.history_tail, tuning),
+    prices: (Array.isArray(p.closing_prices) ? p.closing_prices
+      : (knobOf(meta, "closing_prices")?.default as number[] | undefined) ?? PRICES_DEFAULT).join(", "),
+    photos: countOf(p.bundle_photos, knobOf(meta, "bundle_photos")?.default ?? PHOTOS_DEFAULT),
+    videos: countOf(p.bundle_videos, knobOf(meta, "bundle_videos")?.default ?? VIDEOS_DEFAULT),
+    tuning: tuning && draftOf(p.tuning, tuning, p.history_tail),
   });
 }
 
@@ -94,11 +119,21 @@ export function invalidReason(d: GtkfDraft, l: RuleLimits): string | null {
   if (parsePrices(d.prices, l) === null) {
     return `Price arms: up to ${PRICES_MAX} different whole-dollar prices, $${l.priceMin} to $${l.priceMax}.`;
   }
+  const photosN = Number(d.photos);
+  const videosN = Number(d.videos);
+  if (d.photos.trim() === "" || !Number.isInteger(photosN) || photosN < 0 || photosN > l.photosMax) {
+    return `Bundle photos: 0 to ${l.photosMax}.`;
+  }
+  if (d.videos.trim() === "" || !Number.isInteger(videosN) || videosN < 0 || videosN > l.videosMax) {
+    return `Bundle videos: 0 to ${l.videosMax}.`;
+  }
+  if (photosN + videosN > l.bundleMax) return `Bundle: photos + videos at most ${l.bundleMax}.`;
   if (d.offers.length > OFFERS_MAX) return `Offers: at most ${OFFERS_MAX}.`;
   const labels = d.offers.map((o) => o.label.trim().toLowerCase());
   for (const [i, o] of d.offers.entries()) {
     if (!labels[i] || labels[i].length > LABEL_MAX) return `Offer ${i + 1}: a label, 1 to ${LABEL_MAX} characters.`;
-    if (!REF.test(o.ref)) return `Offer ${i + 1}: pick a folder.`;
+    if (o.refs.length === 0 || !o.refs.every((r) => REF.test(r))) return `Offer ${i + 1}: pick a folder.`;
+    if (o.refs.length > FOLDERS_MAX) return `Offer ${i + 1}: at most ${FOLDERS_MAX} folders.`;
     if (o.caption.length > OFFER_CAPTION_MAX) return `Offer ${i + 1}: caption at most ${OFFER_CAPTION_MAX} characters.`;
   }
   if (new Set(labels).size !== labels.length) return "Offers: labels must be different.";
@@ -108,7 +143,7 @@ export function invalidReason(d: GtkfDraft, l: RuleLimits): string | null {
 // The PATCH replaces the payload, so send the stored one back with only this page's fields changed.
 export function buildPayload(d: GtkfDraft, payload: Record<string, unknown>, tuning: TuningMeta | null): Record<string, unknown> {
   const t = d.tuning && tuning ? buildTuning(d.tuning, tuning) : null;
-  const drop = new Set(["closing_offers", "closing_prices", ...(t ? ["tuning", "history_tail"] : [])]);
+  const drop = new Set(["closing_offers", ...(t ? ["tuning", "history_tail"] : [])]);
   const kept = Object.fromEntries(Object.entries(payload).filter(([k]) => !drop.has(k)));
   const prices = d.prices.split(/[\s,]+/).filter(Boolean).map(Number);
   return {
@@ -117,8 +152,10 @@ export function buildPayload(d: GtkfDraft, payload: Record<string, unknown>, tun
     closing_ppv_media_ids: d.media.map((m) => m.id),
     closing_ppv_text: d.caption,
     closing_ppv_price_cents: toCents(Number(d.price)),
-    ...(d.offers.length ? { closing_offers: d.offers.map((o) => ({ label: o.label.trim(), ref: o.ref, caption: o.caption.trim() })) } : {}),
-    ...(prices.length ? { closing_prices: prices } : {}),
+    ...(d.offers.length ? { closing_offers: d.offers.map((o) => ({ label: o.label.trim(), refs: o.refs, caption: o.caption.trim() })) } : {}),
+    closing_prices: prices,
+    bundle_photos: Number(d.photos),
+    bundle_videos: Number(d.videos),
     ...(t && Object.keys(t).length ? { tuning: t } : {}),
   };
 }
@@ -139,9 +176,14 @@ export const gtkfReducer = withSent((d: GtkfDraft, a: GtkfEdit): GtkfDraft => {
   switch (a.type) {
     case "tuning": return d.tuning ? { ...d, tuning: tuningReducer(d.tuning, a.a) } : d;
     case "offer_add":
-      return d.offers.length >= OFFERS_MAX ? d : { ...d, offers: [...d.offers, { label: "", ref: "", caption: "" }] };
+      return d.offers.length >= OFFERS_MAX ? d : { ...d, offers: [...d.offers, { label: "", refs: [], caption: "" }] };
     case "offer_del": return { ...d, offers: d.offers.filter((_, i) => i !== a.i) };
     case "offer_set": return { ...d, offers: d.offers.map((o, i) => (i === a.i ? { ...o, [a.k]: a.v } : o)) };
+    case "offer_ref_add":
+      return { ...d, offers: d.offers.map((o, i) => (i !== a.i || o.refs.includes(a.ref) || o.refs.length >= FOLDERS_MAX
+        ? o : { ...o, refs: [...o.refs, a.ref] })) };
+    case "offer_ref_del":
+      return { ...d, offers: d.offers.map((o, i) => (i === a.i ? { ...o, refs: o.refs.filter((r) => r !== a.ref) } : o)) };
     case "field": return { ...d, [a.k]: a.v };
   }
 });

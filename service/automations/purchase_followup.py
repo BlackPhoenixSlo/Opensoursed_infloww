@@ -286,6 +286,7 @@ async def run(account_id: str, payload: dict, *, run_id: int) -> dict:
                 "capped": max(0, len(plans) - _LIMIT), "sent": 0, **audience_stats}
 
     owned = await extras.owners(account_id, media, price_cents, [f for f, _ in plans])
+    held = await extras.withheld(account_id, media, price_cents, [f for f, _ in plans])
     folded = owners_sent = 0
     for fid, pending in folds:
         if await _claim(account_id, fid, pending, silent=True):
@@ -313,7 +314,7 @@ async def run(account_id: str, payload: dict, *, run_id: int) -> dict:
                 substitute_placeholders(template, fans[fid], name=resolve_fan_name(fans[fid]),
                                         fallback=address))
             # A fan who already owns the media gets the text alone, free (no re-selling).
-            fan_media, fan_price = ([], 0) if fid in owned else (media, price_cents)
+            fan_media, fan_price = ([], 0) if fid in owned else (extras.free_media(media, held, fid), price_cents)
             try:
                 outcome = await ax.of_write_paced(
                     account_id,

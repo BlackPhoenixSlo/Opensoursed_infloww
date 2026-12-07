@@ -24,7 +24,7 @@ import { prefetchChatMessages } from "@/hooks/useChatMessages";
 import { fetchAllVaultLists } from "@/hooks/useVaultMedia";
 import { ofUserNameKey, useOFUserNameMap, type OFUserName } from "@/hooks/useOFUser";
 import { useRecentChatsLocal } from "@/hooks/useRecentChatsLocal";
-import { downKey, useDownAccounts, useGreyAccounts } from "@/lib/cellMap";
+import { downKey, useDownAccounts, useGreyAccounts, useLoadingAccounts } from "@/lib/cellMap";
 import CellDownNote from "@/components/cells/CellDownNote";
 import { perfPaintOnce } from "@/lib/perfLog";
 import { fromThisPage, useAccountLabel, useAccounts, usePlatformAccounts } from "@/hooks/useAccounts";
@@ -721,10 +721,11 @@ export function FanList({
     return m;
   }, [accountById]);
   const grey = useGreyAccounts();
+  const loadingIds = useLoadingAccounts();
   const down = useDownAccounts();
-  const greyCreators = useMemo(() => [...grey]
+  const [greyCreators, loadingCreators] = useMemo(() => [grey, loadingIds].map((ids) => [...ids]
     .filter((id) => !down.has(downKey(accountById.get(id)?.platform, id)) && !accountById.get(id)?.session_dead_at)
-    .map((id) => accountChips.get(id)?.name ?? id).sort(), [grey, down, accountById, accountChips]);
+    .map((id) => accountChips.get(id)?.name ?? id).sort()), [grey, loadingIds, down, accountById, accountChips]);
   const togglePick = useCallback((c: OFChatItem) => setPicks((prev) => {
     const next = new Set(prev);
     if (!next.delete(chatRowKey(c))) next.add(chatRowKey(c));
@@ -828,6 +829,11 @@ export function FanList({
         {greyCreators.length > 0 && (
           <p role="status" data-cells-partial className="px-4 py-2 text-xs text-warn">
             Not loaded right now: {greyCreators.join(", ")}. Their chats may be out of date.
+          </p>
+        )}
+        {loadingCreators.length > 0 && (
+          <p role="status" data-cells-loading className="px-4 py-2 text-xs text-fg-dim">
+            Still loading: {loadingCreators.join(", ")}…
           </p>
         )}
         {inbox.pending.size > 0 && (

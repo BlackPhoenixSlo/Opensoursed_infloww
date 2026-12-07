@@ -1,7 +1,7 @@
 "use client";
 
 
-import { useCallback, useRef, useState } from "react";
+import { useCallback, useRef, useState, useSyncExternalStore } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 
 import { isGatewayDown, relay, RelayError, sendTransportOutcome, type OFMedia, type OFMessage, type SendMessageBody, type VaultMedia } from "@/lib/relay";
@@ -11,7 +11,7 @@ import { bumpAfterSend, patchChatCaches, type SentMessage } from "@/lib/chatsCac
 import { parseSendFailure, UNCERTAIN, type SendFailure } from "@/lib/sendFailure";
 import { useEmployee } from "@/contexts/EmployeeContext";
 import { uploadErrorText, uploadToVault, type PendingUpload } from "@/hooks/useComposerUploads";
-import { sendStash, type RetryOpts, type SendInput, type StashEntry } from "@/lib/sendStash";
+import { sendStash, type RetryOpts, type ScriptSendStep, type SendInput, type StashEntry } from "@/lib/sendStash";
 import { newOpId, sendKey, withRetainedOp, type RetainedOps } from "@/lib/opId";
 import {
   classifySendError, markSendPosting, sendPerfDelivered, sendPerfFailed, startSendPerf, type SendPerf,
@@ -38,6 +38,55 @@ export interface SendOutcome {
 let nextTempId = -1;
 
 let nextPlaceholderId = -1_000_000_000;
+const pendingPosts = new Map<string, Promise<void>>();
+const POST_QUEUE_WAIT_MS = 65_000;
+
+const STEP_SENDING: SendFailure = { reason: "This script step is still sending" };
+const STEP_UNCERTAIN: SendFailure = { uncertain: true, reason: "This script step may have sent. Check the chat." };
+const scriptSends = new Map<string, SendFailure>();
+const scriptSendListeners = new Set<() => void>();
+let scriptSendVersion = 0;
+
+function scriptSendKey(accountId: string, fanId: FanId, step: ScriptSendStep): string {
+  return JSON.stringify([accountId, String(fanId), step.scriptId, step.scriptStep]);
+}
+
+export function scriptSendBlock(
+  accountId: string | null, fanId: FanId | null, step: ScriptSendStep | null | undefined,
+): SendFailure | undefined {
+  if (accountId && fanId != null && step) return scriptSends.get(scriptSendKey(accountId, fanId, step));
+}
+
+function subscribeScriptSends(listener: () => void): () => void {
+  scriptSendListeners.add(listener);
+  return () => { scriptSendListeners.delete(listener); };
+}
+
+export function useScriptSendBlocks(): void {
+  useSyncExternalStore(subscribeScriptSends, () => scriptSendVersion, () => 0);
+}
+
+function informScriptSendListeners() {
+  scriptSendVersion++;
+  scriptSendListeners.forEach((listener) => listener());
+}
+
+async function trackScriptSend<T extends SendSettled>(
+  accountId: string, fanId: FanId, step: ScriptSendStep | undefined, send: () => Promise<T>,
+): Promise<T> {
+  if (!step) return send();
+  const key = scriptSendKey(accountId, fanId, step);
+  scriptSends.set(key, STEP_SENDING);
+  informScriptSendListeners();
+  try {
+    const outcome = await send();
+    if (!outcome.sent && outcome.failure?.uncertain) scriptSends.set(key, STEP_UNCERTAIN);
+    return outcome;
+  } finally {
+    if (scriptSends.get(key) === STEP_SENDING) scriptSends.delete(key);
+    informScriptSendListeners();
+  }
+}
 
 
 function placeholderMedia(file: File, previewUrl: string | null): VaultMedia {
@@ -124,17 +173,30 @@ export function useSendMessage(opts: UseSendMessageOpts) {
 
   const doSend = useCallback(
     async (
-      tempId: number, body: SendMessageBody, opId: string, capturedAccountId: string, capturedFanId: FanId,
+      tempId: number, body: SendMessageBody, entry: StashEntry, capturedAccountId: string, capturedFanId: FanId,
       perf: SendPerf,
     ): Promise<SendFailure | null> => {
       setInflight((n) => n + 1);
-      markSendPosting(perf);
+      const key = JSON.stringify([capturedAccountId, String(capturedFanId)]);
+      const previous = pendingPosts.get(key) ?? Promise.resolve();
+      let release!: () => void;
+      const tail = new Promise<void>((resolve) => { release = resolve; });
+      pendingPosts.set(key, tail);
+      let queueTimer: ReturnType<typeof setTimeout> | undefined;
       try {
+        await previous;
+        if (sendStash.get(tempId) !== entry) {
+          sendPerfFailed(perf, "cancelled");
+          return { reason: "Send cancelled" };
+        }
+        markSendPosting(perf);
+        queueTimer = setTimeout(release, POST_QUEUE_WAIT_MS);
         const server = await relay.post<OFMessage | { status: "reconciled" }>(
           `/api/of/v2/chats/${capturedFanId}/messages`,
           body,
-          { accountId: capturedAccountId, employeeId, opId },
+          { accountId: capturedAccountId, employeeId, opId: entry.opId },
         );
+        if (!server) throw new Error("Message send returned no receipt");
         if (!("id" in server)) {
           if (server.status !== "reconciled") throw new Error("Message send returned no receipt");
           dropLocal(tempId);
@@ -170,6 +232,9 @@ export function useSendMessage(opts: UseSendMessageOpts) {
         failLocal(tempId, failure);
         return failure;
       } finally {
+        clearTimeout(queueTimer);
+        release();
+        if (pendingPosts.get(key) === tail) pendingPosts.delete(key);
         setInflight((n) => n - 1);
       }
     },
@@ -225,7 +290,7 @@ export function useSendMessage(opts: UseSendMessageOpts) {
         dropLocal(tempId);
         appendLocal(optimisticMessage(tempId, input, attached.map(vaultToOFMedia), false));
       }
-      const failure = await doSend(tempId, buildBody(input, attached, acceptConsent), entry.opId, capturedAccountId, capturedFanId, perf);
+      const failure = await doSend(tempId, buildBody(input, attached, acceptConsent), entry, capturedAccountId, capturedFanId, perf);
       if (failure?.uncertain) entry.uncertain = true;
       return failure ? { sent: false, failure } : { sent: true };
     },
@@ -257,7 +322,8 @@ export function useSendMessage(opts: UseSendMessageOpts) {
         mediaCount: optimisticMedia.length,
         price: input.price ?? 0,
       });
-      const sending = sendAfterUploads(tempId, entry, uploads.map((u) => u.done), capturedAccountId, capturedFanId, perf);
+      const sending = trackScriptSend(capturedAccountId, capturedFanId, rest.script, () =>
+        sendAfterUploads(tempId, entry, uploads.map((u) => u.done), capturedAccountId, capturedFanId, perf));
       if (uploads.length > 0) return { tempId, failure: null, settled: sending };
       const ended = await sending;
       return { tempId, failure: ended.sent ? null : ended.failure ?? null, settled: sending };
@@ -293,12 +359,17 @@ export function useSendMessage(opts: UseSendMessageOpts) {
           ...(taggedUsers.length ? { tagged_users: taggedUsers } : {}),
           ...(input.giphyId ? { giphy_id: input.giphyId } : {}),
         };
-        try {
-          await relay.post(retainedPath, scheduledBody, { accountId, employeeId, opId });
-        } catch (err) {
-          console.warn(local ? "[schedule] near-term enqueue failed" : "[schedule] failed", err);
-          throw err;
-        }
+        const outcome = await trackScriptSend(accountId, fanId, input.script, async () => {
+          try {
+            await relay.post(retainedPath, scheduledBody, { accountId, employeeId, opId });
+            return { sent: true } as const;
+          } catch (err) {
+            console.warn(local ? "[schedule] near-term enqueue failed" : "[schedule] failed", err);
+            const failure = err instanceof RelayError ? parseSendFailure(err.body) : UNCERTAIN;
+            return { sent: false, error: err, failure: sendTransportOutcome(err) ? UNCERTAIN : failure } as const;
+          }
+        });
+        if (!outcome.sent) throw outcome.error;
         if (local) qc.invalidateQueries({ queryKey: scheduledSendsKey(accountId, fanId) });
       }, path);
     },
@@ -343,6 +414,12 @@ export function useSendMessage(opts: UseSendMessageOpts) {
         return { sent: false, failure: UNCERTAIN };
       }
       const { input } = entry;
+      const failure = scriptSendBlock(accountId, fanId, input.script);
+      if (failure) {
+        if (failure.uncertain) failLocal(tempId, failure);
+        onSettled?.("failed");
+        return { sent: false, failure };
+      }
       const perf = startSendPerf(accountId, hasMedia(entry), true);
       const done = entry.files.map((f) => {
         if (f.media) return Promise.resolve(f.media);
@@ -356,11 +433,12 @@ export function useSendMessage(opts: UseSendMessageOpts) {
       ].map(vaultToOFMedia);
       dropLocal(tempId);
       appendLocal(optimisticMessage(tempId, input, media, entry.files.some((f) => !f.media)));
-      const sending = sendAfterUploads(tempId, entry, done, accountId, fanId, perf, opts?.acceptConsent);
+      const sending = trackScriptSend(accountId, fanId, input.script, () =>
+        sendAfterUploads(tempId, entry, done, accountId, fanId, perf, opts?.acceptConsent));
       report(sending);
       return await sending;
     },
-    [accountId, fanId, appendLocal, dropLocal, optimisticMessage, sendAfterUploads, onStart, onSettled, report],
+    [accountId, fanId, appendLocal, dropLocal, failLocal, optimisticMessage, sendAfterUploads, onStart, onSettled, report],
   );
 
   const cancelOptimistic = useCallback(

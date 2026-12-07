@@ -25,6 +25,7 @@ import side_effect_gate
 import sign_rules
 import split_inbox
 import unread_total_decide
+import watch_decide
 from audit_log import credential_write
 from auth import assert_account_owned, require_actor_account_ids
 from chat_window import held_window as held_window, patch_window as patch_window
@@ -472,10 +473,72 @@ def _principal() -> tuple[str, Any, list[str]] | None:
     return None
 
 
-def _roster_answer(counts: dict[str, Any], grouped: dict[str, dict[str, Any]] | None = None) -> dict[str, Any]:
+def _roster_answer(counts: dict[str, Any], grouped: dict[str, dict[str, Any]] | None = None,
+                   watch: dict[str, dict[str, Any]] | None = None) -> dict[str, Any]:
     grouped = grouped or {}
-    return {"counts": {aid: grouped[aid] if aid in grouped else _red(aid, c) for aid, c in counts.items()},
-            "now": int(_time_mod.time() * 1000)}
+    out = {"counts": {aid: grouped[aid] if aid in grouped else _red(aid, c) for aid, c in counts.items()},
+           "now": int(_time_mod.time() * 1000)}
+    if watch is not None:
+        out["watch"] = watch
+    return out
+
+
+async def _watch(ids: list[str], principal: tuple[str, Any, list[str]] | None,
+                 dead: set[str]) -> dict[str, dict[str, Any]] | None:
+    import badge_reads
+    import events
+    owned = cell_mode.owned_ids() if _CELLS else None
+    ids = [a for a in ids if a not in dead and (owned is None or a in owned)]
+    try:
+        chatter_id = split_inbox.acting_chatter_id()
+        kind, who = (principal[0], getattr(principal[1], "id", None)) if principal is not None else (None, None)
+        tabs = events.tab_scopes(who if kind == "user" else None, who if kind == "chatter" else None)
+        out: dict[str, dict[str, Any]] = {}
+        for aid, state in watch_decide.states(tabs, ids).items():
+            out[aid] = {"state": state}
+            resp = held_window(aid)
+            if resp is None:
+                continue
+            rows = unread_total_decide.window_rows(resp)
+            keep = await split_inbox.filter_for(chatter_id, aid)
+            if keep is not None:
+                rows = [r for r in rows if keep((r.get("withUser") or {}).get("id"))]
+            ctx = _amber_ctx.get(aid)
+            since = watch_decide.waiting_since(rows, badge_reads.arrivals(aid), resp.get("asked_at"),
+                                               ctx[1] if ctx is not None else frozenset())
+            if since is not None:
+                out[aid]["waiting_since"] = since
+        if kind == "user":
+            for aid in await _no_chatter(ids):
+                out[aid]["no_chatter"] = True
+        return out
+    except Exception:  # noqa: BLE001 — the marks are extra; the counts must still answer
+        log.warning("roster-counts: watch marks failed", exc_info=True)
+        return None
+
+
+async def _no_chatter(ids: list[str]) -> list[str]:
+    from datetime import datetime, timedelta
+    from sqlalchemy import select
+    from db.engine import get_session
+    from db.models import Chatter, ChatterAccountAccess as Grant, ChatterUser, Message, UserAccount
+    async with get_session() as s:
+        owners = (await s.execute(select(UserAccount.user_id, UserAccount.account_id)
+                                  .where(UserAccount.account_id.in_(ids)))).all()
+        links = (await s.execute(select(ChatterUser.chatter_id, ChatterUser.user_id)
+                                 .join(Chatter, Chatter.id == ChatterUser.chatter_id)
+                                 .where(ChatterUser.user_id.in_({u for u, _ in owners}),
+                                        Chatter.is_active.is_(True)))).all()
+        grants = (await s.execute(select(Grant.chatter_id, Grant.user_id, Grant.account_id)
+                                  .where(Grant.chatter_id.in_({c for c, _ in links})))).all()
+        since = datetime.utcnow() - timedelta(hours=24)
+        out = []
+        for aid in sorted(watch_decide.unreached(owners, links, grants)):
+            hit = (await s.execute(select(Message.message_id).where(
+                Message.account_id == aid, Message.direction == "in", Message.created_at >= since).limit(1))).first()
+            if hit is not None:
+                out.append(aid)
+    return out
 
 
 async def _group_counts(counts: dict[str, Any]) -> dict[str, dict[str, Any]]:
@@ -590,7 +653,8 @@ async def admin_accounts_roster_counts(
 
     pairs = await asyncio.gather(*[_served(a) for a in ids])
     counts = {aid: c for aid, c in pairs if c is not None}
-    return _roster_answer(counts, await _group_counts(counts))
+    return _roster_answer(counts, await _group_counts(counts),
+                          await _watch(ids, principal, dead))
 
 
 async def rewarm_roster_count(account_id: str) -> dict[str, int]:

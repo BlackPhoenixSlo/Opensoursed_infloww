@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import hashlib
+import os
 import sys
 import json
 import sqlite3
@@ -224,10 +225,13 @@ def _bulk(con, d: Dataset, emp: dict[int, int], user_id: str) -> None:
                         [(cur.lastrowid, emp[e], a) for a in aids])
         con.executemany("INSERT OR IGNORE INTO employee_account_access(employee_id, account_id) VALUES (?,?)",
                         [(emp[e], a) for a in aids])
+    bare = next((c["id"] for c in d.creators if c["name"].split()[0] == os.environ.get("DEMO_UNGRANTED")), None)
     for e in d.employees[1:]:
         cid = _uid("chatter", e["username"])
         aids = sorted({a for (a, s), x in d.coverage.items() if x == e["index"]})
-        if e["role"] == "manager":
+        if bare is not None:
+            aids = [a for a in (aids if e["role"] != "manager" and aids else [c["id"] for c in d.creators]) if a != bare]
+        elif e["role"] == "manager":
             continue
         write_chatter_grants(con, [(cid, user_id, a, ts(now - timedelta(days=120))) for a in aids])
     con.executemany(

@@ -45,7 +45,17 @@ const chat = (accountId: string, fan: number, name: string) => ({
 let s03Down = true;
 let downFails = false;
 let downDeadAt: string | null = null;
+let s03DelayMs = 0;
+let downLate = false;
 let meta: HTMLMetaElement;
+
+function everShown(re: RegExp) {
+  let hit = false;
+  const check = () => { hit ||= re.test(document.body.textContent ?? ""); };
+  const mo = new MutationObserver(check);
+  mo.observe(document.body, { subtree: true, childList: true, characterData: true });
+  return () => { check(); mo.disconnect(); return hit; };
+}
 
 beforeEach(() => {
   resetComposerHarness();
@@ -58,18 +68,23 @@ beforeEach(() => {
   s03Down = true;
   downFails = false;
   downDeadAt = null;
+  s03DelayMs = 0;
+  downLate = false;
+  const late = <T,>(ctx: { cellId?: string | null } | undefined, reply: () => T) => ctx?.cellId === "s03" && s03DelayMs
+    ? new Promise<T>((resolve) => setTimeout(() => resolve(reply()), s03DelayMs)) : reply();
   const down = (ctx?: { cellId?: string | null }) => ctx?.cellId === "s03" && s03Down;
   routeRelay("/auth/cells", () => MAP);
   routeRelay("/admin/accounts", (_p, ctx) => down(ctx) ? Promise.reject(new RelayError(502, null, "HTTP 502"))
-    : { accounts: [ctx?.cellId === "s03" ? { ...DOWN, session_dead_at: downDeadAt } : UP], active_account_id: null });
+    : late(ctx, () => ({ accounts: [ctx?.cellId === "s03" ? { ...DOWN, session_dead_at: downDeadAt } : UP], active_account_id: null })));
   routeRelay("/admin/screens/inbox", (path, ctx) => {
     if (down(ctx)) return Promise.reject(new RelayError(502, null, "HTTP 502"));
     const ids = new URLSearchParams(path.split("?")[1]).get("accounts")!.split(",");
-    return { answers: ids.map((id) => downFails && id === DOWN.id ? { accountId: id, read: "chats", status: 502, detail: "Wrong user." }
+    return late(ctx, () => ({ answers: ids.map((id) => downFails && id === DOWN.id ? { accountId: id, read: "chats", status: 502, detail: "Wrong user." }
+      : downLate && id === DOWN.id ? { accountId: id, read: "chats", status: 504, detail: { upstream_status: "bundle_deadline" } }
       : { accountId: id, read: "chats",
-          body: { list: [id === UP.id ? chat(id, 200000001, "Fan On Up") : chat(id, 200000002, "Fan On Down")], hasMore: false } }) };
+          body: { list: [id === UP.id ? chat(id, 200000001, "Fan On Up") : chat(id, 200000002, "Fan On Down")], hasMore: false } }) }));
   });
-  routeRelay("/admin/chats/recent", (_p, ctx) => down(ctx) ? Promise.reject(new RelayError(502, null, "HTTP 502")) : { list: [] });
+  routeRelay("/admin/chats/recent", (_p, ctx) => down(ctx) ? Promise.reject(new RelayError(502, null, "HTTP 502")) : late(ctx, () => ({ list: [] })));
 });
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); forgetCellMap(); meta.remove(); resetCellFlagForTests(); });
 
@@ -102,5 +117,33 @@ it.each([
     const grey = renderHook(useGreyAccounts);
     await waitFor(() => expect(grey.result.current.has(DOWN.id)).toBe(true));
     expect(screen.queryByText(/Not loaded right now/)).toBeNull();
+  }
+}, 15_000);
+
+it("All inbox: a Cell slower than the 1 s roster wait is 'Still loading', never 'Not loaded', then its chats paint", async () => {
+  s03Down = false;
+  s03DelayMs = 2_000;
+  const orange = everShown(/Not loaded right now/);
+  renderWithProviders(<FanList selected={null} onSelect={vi.fn()} />, new QueryClient({ defaultOptions: { queries: { retry: false } } }));
+  expect(await screen.findByText(`Still loading: ${DOWN.id}…`, undefined, { timeout: 1_900 })).toBeInTheDocument();
+  await screen.findByText("Fan On Down", undefined, { timeout: 6_000 });
+  await waitFor(() => expect(screen.queryByText(/Still loading/)).toBeNull());
+  expect(orange()).toBe(false);
+}, 15_000);
+
+it("All inbox: chats past the bundle deadline are 'Still loading' while follow-ups are due, 'Not loaded' once they run out", async () => {
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  try {
+    s03Down = false;
+    downLate = true;
+    renderWithProviders(<FanList selected={null} onSelect={vi.fn()} />, new QueryClient({ defaultOptions: { queries: { retry: false } } }));
+    await screen.findByText("Fan On Up", undefined, { timeout: 4_000 });
+    expect(await screen.findByText(/Still loading: Nova Down/)).toBeInTheDocument();
+    expect(screen.queryByText(/Not loaded right now/)).toBeNull();
+    await act(async () => { await vi.advanceTimersByTimeAsync(31_000); });
+    expect(await screen.findByText(/Not loaded right now: Nova Down\./)).toBeInTheDocument();
+    expect(screen.queryByText(/Still loading/)).toBeNull();
+  } finally {
+    vi.useRealTimers();
   }
 }, 15_000);

@@ -592,6 +592,26 @@ def case_a_fan_who_owns_the_media_gets_the_text_alone_free():
     _sandboxed(go)
 
 
+def case_a_free_message_never_gives_away_media_he_was_sold_paid():
+    from db.models import VaultSend
+
+    async def go():
+        fake = _use_fake()
+        aid = "lm_bundle_held"
+        await _seed_account(aid)
+        await _seed_fan(aid, 65, birthday=_today_mmdd())
+        await _seed_fan(aid, 66, birthday=_today_mmdd())
+        async with get_session() as s:
+            s.add(VaultSend(account_id=aid, fan_id=65, media_id=805, price_cents=9500))
+            s.add(VaultSend(account_id=aid, fan_id=66, media_id=804, price_cents=0))
+        await _enable(aid, lm.BIRTHDAY, media_ids=[804, 805])
+        res = await _run(lm.BIRTHDAY, aid)
+        assert res.get("sent") == 2, res
+        by_fan = dict(zip([f for f, _ in fake.sent], fake.kw))
+        assert by_fan == {65: {"media_files": [804]}, 66: {"media_files": [804, 805]}}, by_fan
+    _sandboxed(go)
+
+
 def case_dry_run_sends_and_claims_nothing():
     async def go():
         fake = _use_fake()
@@ -1291,6 +1311,7 @@ _harness.run(
     case_refused_media_is_rechecked_once_and_a_deleted_one_leaves_the_vault,
     case_under_once_a_forced_test_is_never_held_back_and_never_counts,
     case_a_fan_who_owns_the_media_gets_the_text_alone_free,
+    case_a_free_message_never_gives_away_media_he_was_sold_paid,
     case_dry_run_sends_and_claims_nothing,
     case_no_id_send_is_claimed_probed_and_not_retried,
     case_cap_limits_each_sweep_and_the_rest_wait,

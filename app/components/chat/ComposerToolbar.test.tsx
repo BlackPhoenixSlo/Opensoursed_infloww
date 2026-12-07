@@ -395,6 +395,7 @@ describe('Composer toolbar: "Scripts"', () => {
     expect(onSend).toHaveBeenCalledWith({
       text: "Synthetic opener", price: 15, lockedText: false,
       attached: [{ id: 9201, type: "photo", files: null }], savedReplyId: 8801,
+      script: { scriptId: "synthetic-script", scriptStep: 1 },
     });
     expect(await screen.findByText(/Next in “synthetic-script” · step 2/)).toBeInTheDocument();
   });
@@ -417,6 +418,7 @@ describe('Composer toolbar: "Scripts"', () => {
     expect(onSend).toHaveBeenCalledWith({
       text: "Synthetic opener", price: 15, lockedText: false,
       attached: [{ id: 9201, type: "photo", files: null }], savedReplyId: 8801,
+      script: { scriptId: "synthetic-script", scriptStep: 1 },
     });
     expect(screen.queryByRole("button", { name: /Synthetic opener/ })).not.toBeInTheDocument();
     await new Promise((r) => setTimeout(r, 300));
@@ -555,6 +557,7 @@ describe('Composer toolbar: "/" + keyword searches Scripts', () => {
   const STEP_1_SEND = {
     text: "Synthetic opener", price: 15, lockedText: false,
     attached: [{ id: 9201, type: "photo", files: null }], savedReplyId: 8801,
+    script: { scriptId: "synthetic-script", scriptStep: 1 },
   };
 
   it('"/opener" lists only the matching Script with focus kept in the textbox; Enter loads its text, price and media without a send, and Send then carries what a "Scripts" pick and Send carry', async () => {

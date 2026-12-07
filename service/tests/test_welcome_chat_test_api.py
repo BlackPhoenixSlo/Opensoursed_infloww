@@ -6,22 +6,30 @@ import _harness
 _harness.bootstrap()
 
 import asyncio  # noqa: E402
+import base64  # noqa: E402
+import io  # noqa: E402
 import json  # noqa: E402
 import time  # noqa: E402
+from datetime import datetime, timedelta
+from random import Random  # noqa: E402
 from types import SimpleNamespace  # noqa: E402
+from unittest.mock import patch
 
 from sqlalchemy import delete, func, select, text  # noqa: E402
 
 import _agency_fixtures as fx  # noqa: E402
 import automation_executor as ax  # noqa: E402
+import inbound_describe  # noqa: E402
 import llm_client  # noqa: E402
+import llm_providers  # noqa: E402
 import permissions  # noqa: E402
 import welcome_chat_test_api as api  # noqa: E402
 from automations import _info_jev as ij  # noqa: E402
 from automations import cat_stickers  # noqa: E402
+from automations import wcfi_rate  # noqa: E402
 from automations import welcome_chatter_for_info as wc  # noqa: E402
 from db.engine import get_session  # noqa: E402
-from db.models import AutomationRule, AutomationRun  # noqa: E402
+from db.models import AccountAiConfig, AutomationRule, AutomationRun  # noqa: E402
 from llm_client import LLMCapExceeded  # noqa: E402
 
 IDS = fx.seed_two_agencies()
@@ -29,7 +37,7 @@ A, B = IDS["creator_a"], IDS["creator_b"]
 OWNER_A = fx.login_owner("agency_a_owner")
 TURN = "/admin/welcome-chatter/test/turn"
 REPLY = "omg hiii how old are u btw?"
-_SNAPSHOT = ("fans", "skip_list", "messages", "fan_lease", "scheduled_jobs", "vault_sends")
+_SNAPSHOT = ("fans", "skip_list", "messages", "fan_lease", "scheduled_jobs", "vault_sends", "account_ai_config")
 
 
 def _db(fn):
@@ -47,7 +55,11 @@ class FakeLLM:
             raise LLMCapExceeded(kw.get("account_id"), 100, 200)
         if kw.get("response_format"):
             return SimpleNamespace(content=json.dumps(self.extract), parsed=self.extract, call_id=1)
-        return SimpleNamespace(content=self.reply, call_id=1)
+        reply = self.reply.pop(0) if isinstance(self.reply, list) else self.reply
+        return SimpleNamespace(content=reply, call_id=1)
+
+    def writer_systems(self) -> list[str]:
+        return [c["messages"][0]["content"] for c in self.calls if not c.get("response_format")]
 
 
 async def _snapshot() -> dict:
@@ -127,7 +139,8 @@ def case_turn_extracts_facts_and_records_the_ask():
 
 
 def _jev(info):
-    async def ask(st, account_id, offered, *, timeout_s, lead=False, wide=False, kind=False, recent=False):
+    async def ask(st, account_id, offered, *, timeout_s, lead=False, wide=False, kind=False, recent=False,
+                  gif=False):
         if info is None:
             raise ij.GateError("no TypeSafe key")
         return info
@@ -149,12 +162,16 @@ def case_turn_returns_the_timing_split():
     assert r.status_code == 200, r.text
     turn = r.json()["turn"]
     pace = turn["pace"]
-    assert pace["on"] is True and pace["kind"] == "sensitive" and 10 <= pace["think_s"] <= 30, pace
+    anchor = f"pace:{api.test_fan_id('welcome:c1')}:test{len(msgs) - 1}"
+    assert pace["on"] is True and pace["kind"] == "sensitive", pace
+    assert pace["think_s"] == round(Random(anchor).uniform(10, 30), 2), pace
     assert pace["read_s"] == round(22 / 200 * 60, 2) and pace["target_s"] >= 16, pace
     assert abs(pace["hold_s"] - max(0.0, pace["target_s"] - pace["spent_s"])) <= 0.02, pace
     assert len(pace["typing_s"]) == len(r.json()["parts"]), pace
     assert took < 10, f"the test route slept the hold ({took:.1f} s)"
-    assert turn["jev"] == {"kind": "sensitive", "pick": "occupation", "fired": ["his_age"]}, turn
+    assert turn["jev"] == {"kind": "sensitive", "pick": "occupation", "fired": ["his_age"],
+                           "gif_fits": None, "gif_alone": None}, turn
+    assert turn["gif"] == {"mode": "skip", "why": "no Jev", "tag": None, "delay_s": None}, turn
     assert turn["extract_ran"] is True and r.json()["facts"]["his_age"] == "31", turn
     assert turn["asked"] in (None, "job"), turn
 
@@ -194,7 +211,7 @@ def case_cutoff_closes_with_the_ppv():
     got = r.json()
     assert got["done"] is True and got["reason"] == "cutoff", got
     assert got["closing_ppv"] == {"text": "a lil gift 😘", "price_cents": 1500, "media_ids": [11, 12],
-                                  "offer": None, "why": ""}, got
+                                  "offer": None, "why": "", "bundle": None}, got
     assert llm.calls == [], llm.calls
 
 
@@ -202,7 +219,7 @@ def case_cutoff_shows_the_offer_and_price_the_close_would_pick():
     from unittest.mock import patch
     from automations import wcfi_offers as wo
     _rule({**PPV, "closing_offers": [{"label": "feet", "ref": "vf:7", "caption": "feet for u"}],
-           "closing_prices": [95, 145]})
+           "closing_prices": [95, 145], "bundle_photos": 0, "bundle_videos": 0})
 
     async def folder(_aid, ref):
         return [31, 32] if ref == "vf:7" else []
@@ -222,12 +239,47 @@ def case_cutoff_shows_the_offer_and_price_the_close_would_pick():
     ppv = r.json()["closing_ppv"]
     fan_id = api.test_fan_id("welcome:c1")
     assert ppv == {"text": "feet for u", "media_ids": [31, 32], "offer": "feet", "why": "Jev feet (0.80)",
-                   "price_cents": wo.price_arm([9500, 14500], fan_id)}, ppv
+                   "price_cents": 1500, "bundle": None}, ppv
+
+
+def case_cutoff_shows_the_bundle_counts_and_caption():
+    from unittest.mock import patch
+    from automations import wcfi_bundle as wb
+    from automations import wcfi_offers as wo
+    _rule({**PPV, "closing_offers": [{"label": "feet", "refs": ["vf:7", "of:8"], "caption": "feet for u"}],
+           "bundle_photos": 12, "bundle_videos": 2})
+    folders = {"vf:7": list(range(100, 110)), "of:8": [*range(200, 205), 300, 301]}
+
+    async def folder(_aid, ref):
+        return folders.get(ref, [])
+
+    async def no_dupes(_aid):
+        return []
+
+    async def items(_aid, ids):
+        return {m: wb.Tease("video" if m >= 300 else "photo", f"look {m}") for m in ids}
+
+    async def pick(thread, facts, labels, aid, *, timeout_s):
+        return 0, "offer_1", 0.9
+    msgs = [("in", "hey there"), ("out", "hii"), ("in", "how are you doing"), ("out", "good u?"),
+            ("in", "pretty good thanks")]
+    with patch.object(wo, "folder_media", folder), patch.object(wo, "_dupe_groups", no_dupes), \
+            patch.object(wb, "tease_items", items), patch.object(ij, "pick_offer", pick):
+        r, llm = _post(_body(msgs))
+    assert r.status_code == 200, r.text
+    ppv = r.json()["closing_ppv"]
+    fan_id = api.test_fan_id("welcome:c1")
+    assert ppv["bundle"] == {"photos": 12, "videos": 2} and len(ppv["media_ids"]) == 14, ppv
+    assert set(range(100, 110)) <= set(ppv["media_ids"]) and {300, 301} <= set(ppv["media_ids"]), ppv
+    assert ppv["price_cents"] == wo.price_arm([9500, 14500], fan_id), ppv
+    assert ppv["text"] == wb.render("feet for u", 12, 2, list(wb.FALLBACK_LINES)), ppv
+    assert ppv["why"].startswith("Jev feet (0.90), bundle 12 pics + 2 vids, caption template"), ppv
+    assert [c["purpose"] for c in llm.calls] == [wb.PURPOSE], llm.calls
 
 
 def case_results_route_is_owner_scoped():
     r = OWNER_A.get(f"/admin/welcome-chatter/results?account_id={A}")
-    assert r.status_code == 200 and r.json() == {"sent": 0, "bought": 0, "price_arms": [], "offers": []}, r.text
+    assert r.status_code == 200 and r.json() == {"sent": 0, "bought": 0, "arms": [], "price_arms": [], "offers": [], "bundles": []}, r.text
     assert OWNER_A.get(f"/admin/welcome-chatter/results?account_id={B}").status_code == 403
 
 
@@ -261,17 +313,195 @@ def case_no_rule_uses_defaults():
     assert r.status_code == 200 and got["done"] is False and got["cutoff"] == 10, got
 
 
-def case_stickers_stay_off():
+def case_no_jev_no_gif():
     _rule(PPV)
-    seen = []
-    real = cat_stickers.roll_mode
-    cat_stickers.roll_mode = lambda *a, **k: seen.append(1) or "solo"
-    try:
-        r, llm = _post(_body([("in", "hello there you")]))
-    finally:
-        cat_stickers.roll_mode = real
-    assert r.status_code == 200 and seen == [], (r.text, seen)
+    r, llm = _post(_body([("in", "hello there you")]), FakeLLM(reply="hii\nSTICKER: laugh"))
+    assert r.status_code == 200, r.text
     assert "CAT STICKER" not in llm.calls[-1]["messages"][0]["content"]
+    assert r.json()["parts"] == ["hii"] and r.json()["turn"]["gif"]["why"] == "no Jev", r.json()
+
+
+class FakeInfoJev:
+    def __init__(self, fits, alone, kind="simple"):
+        self.fits, self.alone, self.kind = fits, alone, kind
+        self.calls: list[dict] = []
+
+    async def system_one(self, state, questions, model=None):
+        self.calls.append(questions)
+        nouls = {q: SimpleNamespace(noul=0.05) for q in questions if q.startswith("stated_")}
+        if "gif_fits" in questions:
+            nouls.update(gif_fits=SimpleNamespace(noul=self.fits), gif_alone=SimpleNamespace(noul=self.alone))
+        choices = {"reply_kind": SimpleNamespace(choice=self.kind, probabilities={self.kind: 0.9})}
+        if "next_question" in questions:
+            choices["next_question"] = SimpleNamespace(choice="none", probabilities={"none": 0.9})
+        return SimpleNamespace(model=ij.MODEL, nouls=nouls, choices=choices)
+
+
+def _jev_post(jev, reply, tuning=None, msgs=(("out", "heyy"), ("in", "lol ur funny")), fan_state=None):
+    real_client, real_key = ij._client, llm_providers.typesafe_key
+    ij._client, llm_providers.typesafe_key = (lambda key: jev), (lambda: "test-key-not-real")
+    cat_stickers._last_pick.clear()
+    try:
+        return _post({**_body(list(msgs), fan_state=fan_state), **({"tuning": tuning} if tuning is not None else {})},
+                     FakeLLM(reply=reply))
+    finally:
+        ij._client, llm_providers.typesafe_key = real_client, real_key
+
+
+def case_jev_gif_add_rides_after_text():
+    _rule(PPV)
+    jev = FakeInfoJev(0.9, 0.1)
+    r, llm = _jev_post(jev, "omg ur funny\nSTICKER: laugh")
+    assert r.status_code == 200, r.text
+    got = r.json()
+    assert {"gif_fits", "gif_alone", "reply_kind"} <= set(jev.calls[0]), list(jev.calls[0])
+    assert jev.calls[0]["gif_fits"].instructions == ij.GIF_FITS["instructions"]
+    assert got["parts"][0] == "omg ur funny" and got["parts"][1]["tag"] == "laugh", got["parts"]
+    assert got["parts"][1]["gif"] in cat_stickers._CATALOG["laugh"][1], got["parts"]
+    gif = got["turn"]["gif"]
+    assert {k: gif[k] for k in ("mode", "why", "tag")} == {"mode": "allow", "why": "Jev fits 0.90, alone 0.10",
+                                                           "tag": "laugh"}, gif
+    assert gif["delay_s"] == round(wc.gif_delay_s(api.test_fan_id("welcome:c1"),
+                                                  got["parts"][1]["gif"]), 2) and 2 <= gif["delay_s"] <= 6, gif
+    assert got["turn"]["pace"]["typing_s"] == [0.0], "the GIF after text does not move the first-bubble wait"
+    assert got["turn"]["jev"]["gif_fits"] == 0.9, got["turn"]
+    sys = llm.calls[-1]["messages"][0]["content"]
+    assert "CAT STICKER" in sys and "reply with ONLY the STICKER line" not in sys, sys[-600:]
+
+
+def case_jev_gif_alone_is_solo():
+    _rule(PPV)
+    r, llm = _jev_post(FakeInfoJev(0.9, 0.7), "STICKER: laugh", msgs=(("out", "heyy"), ("in", "lol whats up?")))
+    got = r.json()
+    assert r.status_code == 200 and got["turn"]["gif"]["mode"] == "solo", r.text
+    assert len(got["parts"]) == 1 and got["parts"][0]["tag"] == "laugh", got["parts"]
+    assert got["turn"]["asked"] is None and "reply with ONLY the STICKER line" in llm.writer_systems()[-1]
+    delay = got["turn"]["gif"]["delay_s"]
+    assert 2 <= delay <= 6 and got["turn"]["pace"]["typing_s"] == [delay], got["turn"]
+
+
+def case_jev_gif_alone_on_ask_turn_keeps_the_question():
+    _rule(PPV)
+    llm_replies = ["STICKER: laugh", "haha whats ur name tho?"]
+    r, llm = _jev_post(FakeInfoJev(0.9, 0.95), llm_replies)
+    got = r.json()
+    assert r.status_code == 200, r.text
+    assert got["turn"]["gif"]["mode"] == "allow", got["turn"]
+    assert got["turn"]["gif"]["why"] == "Jev fits 0.90, alone 0.95, asks a question", got["turn"]
+    first, retry = llm.writer_systems()
+    assert "CAT STICKER" in first and "reply with ONLY the STICKER line" not in first
+    assert "THIS message: if ANY sticker fits" not in first
+    assert "CAT STICKER" not in retry, "retry is text-only"
+    assert first.split("STYLE FOR")[0] == retry.split("STYLE FOR")[0], "the retry keeps the same ask"
+    assert got["parts"][0] == "haha whats ur name tho?" and got["parts"][1]["tag"] == "laugh", got["parts"]
+    assert got["turn"]["asked"] == "name", got["turn"]
+
+
+def case_marker_only_retry_that_fails_keeps_the_gif():
+    _rule(PPV)
+    r, llm = _jev_post(FakeInfoJev(0.9, 0.1), ["STICKER: laugh", "STICKER: laugh"])
+    got = r.json()
+    assert r.status_code == 200 and len(llm.writer_systems()) == 2, r.text
+    assert [p["tag"] for p in got["parts"]] == ["laugh"] and got["turn"]["asked"] is None, got
+
+
+def case_gif_state_carries_between_turns():
+    _rule(PPV)
+    r, _ = _jev_post(FakeInfoJev(0.9, 0.1), "omg ur funny\nSTICKER: laugh")
+    st = r.json()["fan_state"]
+    first = r.json()["parts"][1]
+    assert st["gif"]["tag"] == "laugh" and st["gif"]["id"] == first["gif"] and st["gif"]["at"], st
+    assert (A, api.test_fan_id("welcome:c1")) not in cat_stickers._last_sent, "test chat leaves no process state"
+    msgs = (("out", "heyy"), ("in", "lol ur funny"), ("out", "omg ur funny"), ("in", "haha"))
+    r, _ = _jev_post(FakeInfoJev(0.9, 0.1), "lol stop\nSTICKER: laugh", msgs=msgs, fan_state=st)
+    got = r.json()
+    assert got["parts"] == ["lol stop"] and got["fan_state"]["gif"] == st["gif"], "same tag after text is dropped"
+    r, _ = _jev_post(FakeInfoJev(0.9, 0.1), "STICKER: laugh", msgs=(("out", "heyy"), ("in", "lol whats up?")),
+                     fan_state=st)
+    again = r.json()["parts"]
+    assert len(again) == 1 and again[0]["gif"] != first["gif"], "a repeat tag gets a fresh clip"
+
+    async def gap(v):
+        async with get_session() as s:
+            await s.execute(delete(AccountAiConfig).where(AccountAiConfig.account_id == A))
+            if v is not None:
+                s.add(AccountAiConfig(account_id=A, style_config_json=json.dumps(v)))
+    _db(lambda: gap({"cat_sticker_gap_min": 30}))
+    try:
+        r, _ = _jev_post(FakeInfoJev(0.9, 0.1), "omg\nSTICKER: shocked", msgs=msgs, fan_state=st)
+        old = {**st, "gif": {**st["gif"], "at": "2026-01-01T00:00:00"}}
+        r_old, _ = _jev_post(FakeInfoJev(0.9, 0.1), "omg\nSTICKER: shocked", msgs=msgs, fan_state=old)
+    finally:
+        _db(lambda: gap(None))
+    assert r.json()["turn"]["gif"]["why"].endswith(", gap") and r.json()["parts"] == ["omg"], r.json()["turn"]
+    assert r_old.json()["parts"][1]["tag"] == "shocked", r_old.json()
+
+
+def case_test_turns_get_their_own_inbound_id():
+    ids = [api._candidate(1, [api.Msg(dir=d, text=t) for d, t in m]).last_in_id
+           for m in ([("in", "lol")], [("in", "lol"), ("out", "x"), ("in", "lol")], [("in", "lol")])]
+    assert ids[0] == ids[2] != ids[1], ids
+    _rule({**PPV, "max_fan_messages": 20})
+    kept = []
+    for n in range(1, 9):
+        msgs = [("out", "hey"), ("in", "lol ur funny")] * n
+        r, _ = _post({**_body(msgs), "tuning": {"emoji_pct": 50}}, FakeLLM(reply="omg ur funny 😂"))
+        kept.append("😂" in r.json()["parts"][0])
+    assert any(kept) and not all(kept), ("same text, new turn: the emoji roll rerolls", kept)
+
+
+def case_jev_gif_force_skips():
+    _rule(PPV)
+    for jev, tuning, why in ((FakeInfoJev(0.5, 0.9), None, "Jev fits 0.50, alone 0.90"),
+                             (FakeInfoJev(0.9, 0.1, kind="sensitive"), None, "sensitive"),
+                             (FakeInfoJev(0.9, 0.1), {"gifs_on": False}, "GIFs off"),
+                             (FakeInfoJev(0.9, 0.1), {"gif_pct": 0}, "Jev fits 0.90, alone 0.10, 0% roll lost")):
+        r, llm = _jev_post(jev, "omg ur funny\nSTICKER: laugh", tuning)
+        got = r.json()
+        assert r.status_code == 200 and got["parts"] == ["omg ur funny"], (why, r.text)
+        assert got["turn"]["gif"] == {"mode": "skip", "why": why, "tag": None, "delay_s": None}, (why, got["turn"])
+        assert "CAT STICKER" not in llm.calls[-1]["messages"][0]["content"], why
+        if tuning == {"gifs_on": False}:
+            assert "gif_fits" not in jev.calls[0], "GIFs off: Jev is not asked"
+
+
+def case_jev_bad_gif_answer_is_no_gif():
+    _rule(PPV)
+    r, _ = _jev_post(FakeInfoJev(1.7, 0.1), "omg ur funny\nSTICKER: laugh")
+    got = r.json()
+    assert r.status_code == 200 and got["parts"] == ["omg ur funny"], r.text
+    assert got["turn"]["jev"]["kind"] == "simple" and got["turn"]["gif"]["why"] == "no Jev", got["turn"]
+
+
+def case_account_switches_win():
+    _rule(PPV)
+
+    async def style(v):
+        async with get_session() as s:
+            await s.execute(delete(AccountAiConfig).where(AccountAiConfig.account_id == A))
+            if v is not None:
+                s.add(AccountAiConfig(account_id=A, style_config_json=json.dumps(v)))
+    _db(lambda: style({"cat_stickers": False, "strip_emojis": True}))
+    try:
+        jev = FakeInfoJev(0.9, 0.95)
+        r, llm = _jev_post(jev, "omg ur funny 😂\nSTICKER: laugh",
+                           {"gifs_on": True, "emojis_on": True, "emoji_pct": 100})
+    finally:
+        _db(lambda: style(None))
+    got = r.json()
+    assert r.status_code == 200 and got["parts"] == ["omg ur funny"], r.text
+    assert got["turn"]["gif"] == {"mode": "skip", "why": "account GIFs off", "tag": None, "delay_s": None}, got["turn"]
+    assert "gif_fits" not in jev.calls[0] and "CAT STICKER" not in llm.calls[-1]["messages"][0]["content"]
+
+
+def case_emojis_off_and_pct():
+    _rule(PPV)
+    for tuning, kept in (({"emojis_on": False}, False), ({"emoji_pct": 0}, False), ({"emoji_pct": 100}, True),
+                         ({}, True)):
+        r, _ = _post({**_body([("out", "heyy"), ("in", "lol ur funny")]), "tuning": tuning},
+                     FakeLLM(reply="omg ur funny 😂"))
+        assert r.status_code == 200, r.text
+        assert r.json()["parts"] == (["omg ur funny 😂"] if kept else ["omg ur funny"]), (tuning, r.json()["parts"])
 
 
 def case_cap_is_429():
@@ -286,6 +516,56 @@ def case_bad_bodies_422():
                  _body([("in", "hi")] * (api.MAX_MESSAGES + 1))):
         r, llm = _post(body)
         assert r.status_code == 422 and llm.calls == [], r.text
+
+
+def case_blank_creator_is_422():
+    for value in ("", " "):
+        r, llm = _post(_body(aid=value))
+        assert r.status_code == 422 and not llm.calls, r.text
+        r = OWNER_A.get("/admin/welcome-chatter/rules", params={"account_id": value})
+        assert r.status_code == 422, r.text
+
+
+def case_test_day_log_uses_stored_timezone_without_generating():
+    async def seed():
+        async with get_session() as s:
+            row = await s.get(AccountAiConfig, A)
+            if row is None:
+                row = AccountAiConfig(account_id=A)
+                s.add(row)
+            old = row.persona, row.timezone, row.style_config_json, row.day_log_json
+            row.persona = "I bake bread every morning."
+            row.timezone = "UTC"
+            row.style_config_json = json.dumps({wc._daylog.DAY_LOG_ENABLED_KEY: True})
+            row.day_log_json = None
+        return old
+
+    async def restore(old):
+        async with get_session() as s:
+            row = await s.get(AccountAiConfig, A)
+            row.persona, row.timezone, row.style_config_json, row.day_log_json = old
+
+    old = _db(seed)
+    try:
+        day = {"beats": [{"id": "b1", "slot": wc._daylog.SLOT_KEYS[0], "text": "Baked rye bread"}]}
+        r, llm = _post(_body(), FakeLLM(extract=day))
+        assert r.status_code == 200 and [c["purpose"] for c in llm.calls] == [api.PURPOSE], r.text
+
+        async def cache(now):
+            day["date"] = wc._daylog.local_date_str(0, now)
+            async with get_session() as s:
+                row = await s.get(AccountAiConfig, A)
+                row.day_log_json = json.dumps(day)
+
+        now = datetime.utcnow()
+        for cached_at, expected in ((now, True), (now - timedelta(days=1), False)):
+            _db(lambda: cache(cached_at))
+            with patch.object(wc, "load_clock_tz", return_value=-1440):
+                r, llm = _post(_body())
+            assert r.status_code == 200 and [c["purpose"] for c in llm.calls] == [api.PURPOSE], r.text
+            assert ("Baked rye bread" in llm.calls[0]["messages"][0]["content"]) == expected
+    finally:
+        _db(lambda: restore(old))
 
 
 def case_unknown_state_keys_are_dropped():
@@ -305,12 +585,12 @@ def case_route_is_gated_by_the_welcome_chat_page():
     assert permissions.PAGE_MAP["/growth/get-to-know-fans"][0] == "Welcome chat"
 
 
-def case_one_turn_per_chat_at_a_time():
-    api._running.add((A, "busy"))
+def case_one_turn_per_account_at_a_time():
+    api._running.add(A)
     try:
-        r, llm = _post(_body(chat_id="busy"))
+        r, llm = _post(_body(chat_id="different-window"))
     finally:
-        api._running.discard((A, "busy"))
+        api._running.discard(A)
     assert r.status_code == 409 and llm.calls == [], r.text
 
 
@@ -358,6 +638,17 @@ def case_draft_tuning_overrides_saved():
     assert asked in ([], ["job"]), asked
 
 
+def case_draft_default_history_replaces_legacy_history():
+    _rule({"history_tail": 40})
+    msgs = [("out", f"History message {i:02d}") for i in range(21)]
+    with patch.object(ij, "ask", _jev(None)):
+        r, llm = _post({**_body([*msgs, ("in", "hello there you")]), "tuning": {}})
+    assert r.status_code == 200, r.text
+    prompt = _reply_call(llm)["messages"][-1]["content"]
+    assert "YOU: History message 01" not in prompt
+    assert "YOU: History message 02" in prompt
+
+
 def case_bad_draft_tuning_422():
     _rule(PPV)
     r, llm = _post({**_body(), "tuning": {"max_turns": 99, "questions": [{"key": k, "on": False} for k in
@@ -388,6 +679,25 @@ def case_rule_save_validates_tuning():
         "account_id": A, "kind": "welcome_chatter_for_info", "name": "x", "every_seconds": 60,
         "payload": {"tuning": {"style_variants": []}}})
     assert r.status_code == 422 and "style_variants" in r.json()["detail"]["fields"], r.text
+    huge = {"gif_pct": 10**400, "emoji_pct": -10**400, "max_turns": 10**400}
+    r = OWNER_A.patch(f"/admin/automation-rules/{rid}", json={"payload": {**PPV, "tuning": huge}})
+    assert r.status_code == 422 and set(r.json()["detail"]["fields"]) == set(huge), r.text
+    r, llm = _post({**_body(), "tuning": huge})
+    assert r.status_code == 422 and set(r.json()["detail"]["fields"]) == set(huge) and llm.calls == [], r.text
+
+
+def case_legacy_history_reads_raw_and_canonicalizes_on_save():
+    _rule({"history_tail": 33})
+    listed = OWNER_A.get("/admin/automation-rules", params={"account_id": A})
+    assert listed.status_code == 200, listed.text
+    (rule,) = [row for row in listed.json()["rules"] if row["kind"] == wc._PURPOSE]
+    assert rule["payload"] == {"history_tail": 33}, rule
+    effective = OWNER_A.get("/admin/welcome-chatter/rules", params={"account_id": A})
+    assert effective.status_code == 200 and effective.json()["settings"]["history_tail"] == 33, effective.text
+    r = OWNER_A.patch(f"/admin/automation-rules/{rule['id']}", json={"payload": rule["payload"]})
+    assert r.status_code == 200 and r.json()["payload"] == {"tuning": {"history_tail": 33}}, r.text
+    r = OWNER_A.patch(f"/admin/automation-rules/{rule['id']}", json={"payload": {}})
+    assert r.status_code == 200 and r.json()["payload"] == {}, r.text
 
 
 def case_rules_route_renders_effective_settings():
@@ -404,7 +714,8 @@ def case_rules_route_renders_effective_settings():
     assert llm.calls == [], llm.calls
     got = r.json()
     nodes = {n["id"]: n for n in got["nodes"]}
-    assert list(nodes) == ["fan_msg", "jev", "extract", "needed", "done", "offer_pick", "closing", "goal", "reply",
+    assert list(nodes) == ["fan_msg", "jev", "extract", "needed", "done", "offer_pick", "closing", "rate", "goal",
+                           "reply",
                            "chain", "pace", "send"]
     edges = {(e["from"], e["to"]) for e in got["edges"]}
     assert {("done", "goal"), ("goal", "reply"), ("done", "offer_pick"), ("offer_pick", "closing"),
@@ -422,8 +733,157 @@ def case_rules_route_renders_effective_settings():
     assert "ZZBREATHE" in str(nodes["goal"]["blocks"]), nodes["goal"]
     assert any(f["key"] == "reply_temperature" and "0.5" in f["label"] for f in nodes["reply"]["flags"])
     assert {f["key"] for f in nodes["done"]["flags"]} == {"max_fan_messages", "max_turns"}
+    assert {f["key"] for f in nodes["rate"]["flags"]} == {"rate_pic", "rate_after_exchanges", "rate_discount_pct"}
+    assert wcfi_rate.RATE_PIC["criteria"]["minor_or_unclear"] in str(nodes["rate"]["blocks"])
+    assert ("closing", "rate") in edges
     assert got["settings"]["reply_temperature"] == 0.5, got["settings"]
     assert OWNER_A.get(f"/admin/welcome-chatter/rules?account_id={B}").status_code == 403
+
+
+RATING = "omg ok wow 😳\nthat's honestly so nice\nlove how thick it looks\n9/10 easy"
+MSGS5 = [("in", "hey there"), ("out", "hii"), ("in", "how are you doing"), ("out", "good u?"),
+         ("in", "pretty good thanks")]
+STEP = {"close_n": 5, "price_cents": 1500, "media_ids": [11, 12]}
+
+
+def _jpeg() -> str:
+    from PIL import Image
+    buf = io.BytesIO()
+    Image.new("RGB", (64, 64), (200, 150, 120)).save(buf, "JPEG")
+    return "data:image/jpeg;base64," + base64.b64encode(buf.getvalue()).decode()
+
+
+class _Rate:
+    def __init__(self, bucket: str | None = "big", keys: bool = True):
+        self.bucket, self.keys = bucket, keys
+        self.judged: list[tuple[str, str]] = []
+        self.described: list[str] = []
+
+    def __enter__(self):
+        self.real = (wcfi_rate.keys_ready, wcfi_rate.classify, inbound_describe.describe_images)
+
+        async def keys(_aid):
+            return self.keys
+
+        async def classify(_aid, image, desc, words):
+            assert isinstance(image, bytes) and image, image
+            self.judged.append((desc, words))
+            if self.bucket is None:
+                from automations._router_jev import GateError
+                raise GateError("down")
+            return self.bucket
+
+        async def describe(_aid, images, *, fan_id, his_words, purpose):
+            self.described.append(purpose)
+            return "a close-up of an erect penis", "qwen"
+        wcfi_rate.keys_ready, wcfi_rate.classify, inbound_describe.describe_images = keys, classify, describe
+        return self
+
+    def __exit__(self, *_):
+        wcfi_rate.keys_ready, wcfi_rate.classify, inbound_describe.describe_images = self.real
+
+
+def _step(msgs, rate, **extra) -> dict:
+    return {**_body(msgs, fan_state={"rate": rate}), **extra}
+
+
+def case_rate_close_keeps_the_chat_going():
+    _rule(PPV)
+    with _Rate():
+        r, llm = _post(_body(MSGS5))
+    got = r.json()
+    assert r.status_code == 200 and got["done"] is False and got["parts"] == [], got
+    assert got["closing_ppv"]["price_cents"] == 1500 and llm.calls == [], got
+    assert got["fan_state"]["rate"] == {**STEP, "asked_n": None}, got["fan_state"]
+    assert got["rate"]["step"] == "chat" and got["rate"]["after"] == 2, got["rate"]
+
+
+def case_rate_off_without_keys_or_toggle():
+    _rule(PPV)
+    with _Rate(keys=False):
+        assert _post(_body(MSGS5))[0].json()["done"] is True
+    _rule({**PPV, "tuning": {"rate_pic": False}})
+    with _Rate():
+        assert _post(_body(MSGS5))[0].json()["done"] is True
+
+
+def case_rate_chat_then_ask_then_no_pic():
+    _rule(PPV)
+    msgs = [*MSGS5, ("out", "a lil gift 😘"), ("in", "nice")]
+    with _Rate():
+        r, llm = _post(_step(msgs, STEP))
+    got = r.json()
+    assert got["done"] is False and got["parts"] and got["rate"]["step"] == "chat", got
+    assert got["rate"]["turns"] == 1 and got["fan_state"]["rate"]["asked_n"] is None, got
+    msgs += [("out", "hehe"), ("in", "so what else")]
+    with _Rate():
+        r, llm = _post(_step(msgs, STEP))
+    got = r.json()
+    assert got["parts"] == ["send me a pic of ur dick and ill rate it 😏"], got
+    assert llm.calls == [] and got["fan_state"]["rate"] == {**STEP, "asked_n": 9}, got
+    assert got["rate"]["asked"] is True and got["rate"]["turns"] == 0, got["rate"]
+    msgs += [("out", got["parts"][0]), ("in", "haha no"), ("out", "aw"), ("in", "nah")]
+    with _Rate():
+        r, _ = _post(_step(msgs, {**STEP, "asked_n": 9}))
+    got = r.json()
+    assert got["done"] is True and got["reason"] == "no_pic" and got["closing_ppv"] is None, got
+
+
+def case_rate_pic_before_ask_rates_and_discounts():
+    _rule(PPV)
+    msgs = [*MSGS5, ("out", "a lil gift 😘"), ("in", "here u go")]
+    with _Rate("big") as fake:
+        r, llm = _post(_step(msgs, STEP, photo=_jpeg()), FakeLLM(reply=RATING))
+    got = r.json()
+    assert r.status_code == 200, r.text
+    assert got["done"] is True and got["reason"] == "rated", got
+    assert len(got["parts"]) == 1 and got["parts"][0].count("\n") >= 2, got["parts"]
+    assert got["rate"]["bucket"] == "big" and "penis" in got["rate"]["desc"], got["rate"]
+    assert got["rate"]["discount_ppv"] == {"text": "ok u get 60% off cause i like ur dick 😈", "price_cents": 600,
+                                           "media_ids": [11, 12], "pct": 60}, got["rate"]
+    assert fake.described == [inbound_describe.PURPOSE_TEST] and fake.judged[0][1] == "here u go", fake.judged
+    assert [c["purpose"] for c in llm.calls] == [api.PURPOSE], llm.calls
+
+
+def case_rate_minor_flags_without_a_reply():
+    _rule(PPV)
+    with _Rate("minor_or_unclear"):
+        r, llm = _post(_step([*MSGS5, ("out", "gift"), ("in", "pic")], STEP, photo=_jpeg()))
+    got = r.json()
+    assert got["done"] is True and got["reason"] == "flagged" and got["parts"] == [], got
+    assert got["rate"]["desc"] is None and llm.calls == [], got
+
+
+def case_rate_jev_down_flags_without_a_reply():
+    _rule(PPV)
+    with _Rate(None) as fake:
+        r, llm = _post(_step([*MSGS5, ("out", "gift"), ("in", "pic")], STEP, photo=_jpeg()))
+    got = r.json()
+    assert got["done"] is True and got["reason"] == "flagged" and got["parts"] == [], got
+    assert got["rate"]["desc"] is None and llm.calls == [] and len(fake.judged) == 1, got
+
+
+def case_rate_not_a_dick_pic_chats_on():
+    _rule(PPV)
+    with _Rate("not_dick_pic"):
+        r, llm = _post(_step([*MSGS5, ("out", "gift"), ("in", "my dog lol")], STEP, photo=_jpeg()))
+    got = r.json()
+    assert got["done"] is False and got["parts"] == [REPLY], got
+    assert got["rate"]["bucket"] == "not_dick_pic" and "discount_ppv" not in got["rate"], got
+
+
+def case_rate_bought_graduates():
+    _rule(PPV)
+    with _Rate():
+        r, llm = _post(_step([*MSGS5, ("out", "gift")], STEP, bought=True))
+    got = r.json()
+    assert got["done"] is True and got["reason"] == "bought" and llm.calls == [], got
+
+
+def case_rate_photo_needs_the_step():
+    _rule(PPV)
+    r, _ = _post({**_body([("in", "hi")]), "photo": _jpeg()})
+    assert r.status_code == 422, r.text
 
 
 if __name__ == "__main__":

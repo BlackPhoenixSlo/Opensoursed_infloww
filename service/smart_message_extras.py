@@ -141,6 +141,28 @@ async def owners(account_id: str, media: list[int], price_cents: int,
     return set(await ownership.owners_of_media(str(account_id), list(media))) & fans
 
 
+async def withheld(account_id: str, media: list[int], price_cents: int, fan_ids) -> dict[int, frozenset[int]]:
+    fans = {int(f) for f in fan_ids}
+    if price_cents or not media or not fans:
+        return {}
+    from sqlalchemy import select
+
+    from db.engine import get_session
+    from db.models import VaultSend
+    out: dict[int, set[int]] = {}
+    async with get_session() as s:
+        for fid, mid in (await s.execute(select(VaultSend.fan_id, VaultSend.media_id).where(
+                VaultSend.account_id == str(account_id), VaultSend.price_cents > 0,
+                VaultSend.media_id.in_([int(m) for m in media]), VaultSend.fan_id.in_(fans)))).all():
+            out.setdefault(int(fid), set()).add(int(mid))
+    return {f: frozenset(ids) for f, ids in out.items()}
+
+
+def free_media(media, withheld_ids: dict[int, frozenset[int]], fan_id: int) -> list[int]:
+    gone = withheld_ids.get(int(fan_id), frozenset())
+    return [m for m in media if int(m) not in gone]
+
+
 def frequency(steps: dict, default: str = "every") -> str:
     f = steps.get("frequency")
     return f if f in FREQUENCIES else default

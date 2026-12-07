@@ -8,15 +8,18 @@ from db.models import Fan
 from . import _daylog, _language
 from . import welcome_chatter_for_info as wc
 from . import _info_jev as ij
-from . import wcfi_offers
+from . import wcfi_bundle, wcfi_offers
 from . import _welcome_pace as wp
+from . import wcfi_rate as wr
 from ._clock import clock_line
 from .wcfi_settings import DEFAULTS
 
 _WC = "service/automations/welcome_chatter_for_info.py"
 _WS = "service/automations/wcfi_settings.py"
 _IJ = "service/automations/_info_jev.py"
+_WB = "service/automations/wcfi_bundle.py"
 _WP = "service/automations/_welcome_pace.py"
+_WR = "service/automations/wcfi_rate.py"
 SAMPLE_CHAT = (("out", "heyy thanks for subbing 🙈"), ("in", "hey gorgeous, just got off work, long day"))
 SAMPLE_NOTE = ("Sample: a new fan with nothing on file, this two-line chat, no profile, no day log, "
                "no stickers. A real turn fills in his facts and the real chat.")
@@ -24,9 +27,13 @@ ORDER_NOTE = ("Jev picks the one question that flows from what he just said; on 
               "model gets only that line and it is the one marked as asked. With no pick (Jev said none "
               "or failed) the model gets every still-needed line and the first one in this order is "
               "marked. Asked twice and dodged, a question is dropped.")
-OFFER_NOTE = ("No offers: the standard media. Jev fails, says none_clear or is under the bar, or the picked "
-              "folder has no photo or video he does not own and was not sent: the standard media; no standard "
-              "media: the first offer whose folder has items, else no PPV.")
+OFFER_NOTE = ("No offers: the standard media at the standard price. Jev picks an offer: a tease bundle from its "
+              "folders, topped up from the other offers' folders, at his price arm. Jev fails, says none_clear or "
+              "is under the bar: the standard media (no standard media: the bundle led by the first offer). Too "
+              "few tease items (under 10 photos or 2 videos, or under the set counts if lower): the standard media "
+              "at the standard price, else no PPV. Bundle 0 + 0: up to 3 items from the picked offer's folders at "
+              "the standard price. A held close is sent as held even if the settings changed; a send OF refuses "
+              "for good, or that fails 3 times, ends the close.")
 JEV_NOTE = ("One Jev call per fan turn. No Jev key or a Jev error: the fact extract runs every turn on the "
             "last 8 messages, no question is picked and the think time uses the standard bucket.")
 
@@ -77,12 +84,29 @@ def _flags(cfg) -> dict[str, dict[str, Any]]:
         "closing_offers": {"key": "closing_offers", "label": f"Offers {len(cfg.offers)}", "default": "none"},
         "closing_prices": {"key": "closing_prices", "label": "Prices " + (
             " / ".join(f"${c / 100:g}" for c in cfg.closing_prices) if cfg.closing_prices else "single"),
-            "default": "single"},
+            "default": " / ".join(f"${p}" for p in wcfi_offers.DEFAULT_PRICES)},
+        "bundle_photos": {"key": "bundle_photos", "label": "Bundle " + (
+            wcfi_bundle.counts_line(*cfg.bundle_counts).removesuffix(" inside 👀") if sum(cfg.bundle_counts)
+            else "off"), "default": wcfi_bundle.counts_line(
+                wcfi_bundle.PHOTOS_DEFAULT, wcfi_bundle.VIDEOS_DEFAULT).removesuffix(" inside 👀")},
         "pace_on": {"key": "pace_on", "label": f"Reply timing {'on' if s.pace_on else 'off'}", "default": "on"},
         "read_wpm": {"key": "read_wpm", "label": f"Reads {s.read_wpm} wpm", "default": d.read_wpm},
         "think_s": {"key": "think_s", "label": "Think " + " / ".join(f"{lo:g}-{hi:g}" for lo, hi in s.think_s) + " s",
                     "default": " / ".join(f"{lo:g}-{hi:g}" for lo, hi in d.think_s) + " s"},
+        "gifs_on": {"key": "gifs_on", "label": "GIFs " + _pct_label(s.gifs_on, s.gif_pct), "default": "on"},
+        "emojis_on": {"key": "emojis_on", "label": "Emojis " + _pct_label(s.emojis_on, s.emoji_pct), "default": "on"},
+        "rate_pic": {"key": "rate_pic", "label": "Rate his pic " + (
+            "on" if cfg.rate_on else "off" if not s.rate_pic else "off (no closing PPV or no Qwen/Jev key)"),
+            "default": "on"},
+        "rate_after_exchanges": {"key": "rate_after_exchanges", "label": f"Ask after {s.rate_after_exchanges} turns",
+                                 "default": d.rate_after_exchanges},
+        "rate_discount_pct": {"key": "rate_discount_pct", "label": f"Discount {s.rate_discount_pct}%",
+                              "default": f"{d.rate_discount_pct}%"},
     }
+
+
+def _pct_label(on: bool, pct: int | None) -> str:
+    return "off" if not on else "on" if pct is None else f"on, {pct}%"
 
 
 def _sample(cfg) -> tuple[Fan, Any]:
@@ -101,7 +125,7 @@ def _reply_prompt(cfg, f: Fan, c) -> tuple[list[dict], list[str]]:
     out = None
     for seed in range(64):
         out = wc._build_messages(
-            cfg.persona, f, c, set(), cfg.history_tail, style_on=cfg.style_on, nonnative_on=cfg.nonnative_on,
+            cfg.persona, f, c, set(), cfg.settings.history_tail, style_on=cfg.style_on, nonnative_on=cfg.nonnative_on,
             painful_on=cfg.painful_on, lang=lang, clock=clock_line(cfg.clock_tz), sticker_mode="skip",
             day=_daylog.NO_DAY, v=cfg.voice_blocks, guardrail=cfg.guardrail, address=cfg.fan_address,
             settings=cfg.settings, rng=random.Random(seed))
@@ -142,14 +166,17 @@ def nodes(cfg) -> list[dict[str, Any]]:
                _list("Recent event (yes/no)",
                      [ij.STATED_RECENT["instructions"], *(f"{k}: {v}" for k, v in ij.STATED_RECENT["criteria"].items())],
                      f"{_IJ}:STATED_RECENT", doc="NEW-177"),
+               _list("GIF (yes/no each, with GIFs on)", [ij.GIF_FITS["instructions"], ij.GIF_ALONE["instructions"]],
+                     f"{_IJ}:GIF_QS", doc="NEW-179"),
                _table("Call", [["setting", "value"], ["model", ij.MODEL], ["timeout", f"{ij.TIMEOUT_S:g} s"],
                                ["extract gate", f"a stated score of {wc._GATE_MIN:g}+ on a fact we don't have"],
                                ["reads", "his new messages, her line before them, the 12 lines before"],
-                               ["reply kind", "asked only with reply timing on"],
+                               ["reply kind", "asked with reply timing or GIFs on"],
+                               ["GIF", "asked only with GIFs on"],
                                ["recent event", "asked only while that question is on and nothing is known yet"]],
                       f"{_WC}:_ask_jev"),
                _text("Fallback", JEV_NOTE, f"{_WC}:_ask_jev", kind="note")],
-              [fl["pace_on"]]),
+              [fl["pace_on"], fl["gifs_on"]]),
         _node("extract", "Fact extract (LLM)", "llm",
               "Runs only when Jev says he stated a fact we don't have yet, on his new messages and her line before.",
               [_text("System", ext_sys["content"], f"{_WC}:_EXTRACT_SYSTEM", doc="OLD-CORE-44 · NEW-45"),
@@ -178,22 +205,32 @@ def nodes(cfg) -> list[dict[str, Any]]:
                                  ["max replies", f"we replied {s.max_turns}+ times", "closing PPV, then graduate"]],
                       f"{_WC}:_gather_done")],
               [fl["max_fan_messages"], fl["max_turns"]]),
-        _node("offer_pick", "Jev: which offer", "decide",
-              "At the close, one Jev call picks the offer he is most into; up to 3 items from its folder.",
+        _node("offer_pick", "Jev: which offer + tease bundle", "decide",
+              "At the close, one Jev call picks the offer he is most into; a tease bundle from its folders.",
               [_list("Offer (pick one or none_clear)",
-                     [ij.OFFER_PICK["instructions"], *(f"{k}: {o.label} ({o.ref})" for k, o in
+                     [ij.OFFER_PICK["instructions"], *(f"{k}: {o.label} ({', '.join(o.refs)})" for k, o in
                                                        zip(ij.offer_keys([o.label for o in cfg.offers]), cfg.offers)),
                       f"none_clear: {ij.OFFER_PICK['none_clear']}"],
                      f"{_IJ}:OFFER_PICK", doc="NEW-178"),
                _table("Call", [["setting", "value"], ["model", ij.MODEL], ["timeout", f"{ij.TIMEOUT_S:g} s"],
                                ["bar", f"picked choice probability {ij.OFFER_MIN:g}+"],
                                ["reads", f"last {wc._OFFER_THREAD} chat lines, his fetishes, boobs / ass"],
-                               ["items", f"up to {wcfi_offers.PICK_MAX}: photos / videos in the folder, not owned, "
-                                         "never sent to him (no price or description needed)"],
-                               ["price", "one of the price arms per fan (seeded by fan id), else the single price"]],
+                               ["bundle", f"{cfg.bundle_counts[0]} photos + {cfg.bundle_counts[1]} videos, "
+                                          f"{' / '.join(wcfi_bundle.TEASE_TIERS)} only, solo, not owned, never "
+                                          "sent to him, one per duplicate group"],
+                               ["price", "bundle: one of the price arms per fan (seeded by fan id), else the single "
+                                         "price; any other close: the single price"]],
                       f"{_WC}:_closing_for"),
+               _text("Bundle caption writer", wcfi_bundle.system(), f"{_WB}:RULES", doc="NEW-181"),
+               _list("Bundle caption layout", ["the offer's caption (else the standard one; topped up from "
+                                               "other offers' folders: the standard one)",
+                                               "counts line, e.g. " + wcfi_bundle.counts_line(25, 7),
+                                               "2-3 writer lines as bullets; writer fails, a number, a count, "
+                                               "pics / vids, nudity or a banned word: "
+                                               + " / ".join(wcfi_bundle.FALLBACK_LINES)],
+                     f"{_WB}:render"),
                _text("Fallback", OFFER_NOTE, f"{_WC}:_closing_for", kind="note")],
-              [fl["closing_offers"], fl["closing_prices"]]),
+              [fl["closing_offers"], fl["closing_prices"], fl["bundle_photos"]]),
         _node("closing", "Closing PPV + graduate", "send",
               "One closing PPV, sent once, then your team takes over.",
               [_table("Closing PPV", [["setting", "value"],
@@ -205,6 +242,40 @@ def nodes(cfg) -> list[dict[str, Any]]:
                                   "nickname + notes pushed to OnlyFans", "Gen-Info profile queued"],
                      f"{_WC}:_graduate")],
               [fl["closing_ppv"]]),
+        _node("rate", "Rate his pic", "decide",
+              "After a sent closing PPV he stays: no buy → ask for a pic, rate it, resend the closing media "
+              "at a discount, then graduate.",
+              [_table("Step", [["when", "then"],
+                               ["he bought the closing PPV, or no move for "
+                                f"{int(wr.TTL.total_seconds() // 3600)} h", "graduate"],
+                               [f"{s.rate_after_exchanges} of his turns after the PPV, no buy", "ask line, once"],
+                               ["a photo from him (asked or not)", "Qwen reads it, then one Jev call buckets it"],
+                               ["huge / big / nice / cute", "written rating, then the discount PPV, then graduate"],
+                               ["not a dick pic / someone else", "normal reply, no rating"],
+                               ["maybe a minor / unclear, no safety score, or Qwen/Jev fails", "no reply about it, paused "
+                                f"{wr.FLAG_PAUSE.days} d, tagged '{wr.FLAG_TAG}', nothing stored"],
+                               [f"{s.rate_after_exchanges} more turns after the ask, no photo", "graduate"]],
+                      f"{_WR}:step"),
+               _text("Ask line", s.rate_ask_line, f"{_WS}:RATE_ASK_LINE"),
+               _list("Jev: rate the pic (pick one)",
+                     [wr.RATE_PIC["instructions"], *(f"{k}: {v}" for k, v in wr.RATE_PIC["criteria"].items())],
+                     f"{_WR}:RATE_PIC", doc="NEW-182"),
+               _table("Jev call", [["setting", "value"], ["model", wr.JEV_MODEL],
+                                   ["timeout", f"{wr.JEV_TIMEOUT_S:g} s"],
+                                   ["reads", "the photo, Qwen's description, his words with it"],
+                                   ["minor gate", f"minor_or_unclear wins at {wr.MINOR_MIN:g}+ probability or a missing score"]],
+                      f"{_WR}:classify"),
+               _text("Rating writer (system)", wr.RATE_SYSTEM, f"{_WR}:RATE_SYSTEM", doc="NEW-183"),
+               _text("Rating writer (user)", wr.RATE_USER, f"{_WR}:RATE_USER"),
+               _table("Discount PPV", [["setting", "value"],
+                                       ["media", "the sent closing PPV (offer or tease bundle) as recorded"],
+                                       ["price", f"its price {s.rate_discount_pct}% off, never under "
+                                                 f"${wr.PRICE_FLOOR_CENTS / 100:g}"],
+                                       ["caption", s.rate_discount_caption]],
+                      f"{_WR}:discount_offer"),
+               _list("Saved", ["rating bucket + a short description in our fan facts (never OnlyFans notes)"],
+                     f"{_WR}:_rate")],
+              [fl["rate_pic"], fl["rate_after_exchanges"], fl["rate_discount_pct"]]),
         _node("goal", "Goal slot", "decide",
               "Picks this message's goal: ask one question, take a breather, answer him, or just chat.",
               [_table("Pick", [["when", "goal"],
@@ -243,7 +314,7 @@ def nodes(cfg) -> list[dict[str, Any]]:
                   "hold_with_typing: typing hold before each bubble"], f"{_WC}:_turn_shape"),
                _text("Docs", "Stages, order and gaps: docs/prompts/post-processing.md.", f"{_WC}:_turn_shape",
                      kind="note")],
-              [fl["reply_max_chars"]]),
+              [fl["reply_max_chars"], fl["emojis_on"]]),
         _node("pace", "Reply timing", "send",
               "Seen at once, then a quiet read + think wait before the first bubble, then typing per bubble.",
               [_table("Before the first bubble", [["step", "time"],
@@ -276,6 +347,7 @@ def edges() -> list[dict[str, str]]:
          ("extract", "needed", "facts"), ("needed", "done", "still needed"),
          ("done", "offer_pick", "gathered · max replies"), ("offer_pick", "closing", "offer or standard"),
          ("done", "goal", "keep chatting"),
+         ("closing", "rate", "PPV sent, rate on"), ("rate", "chain", "rating"), ("rate", "goal", "normal reply"),
          ("goal", "reply", "goal line"), ("reply", "chain", "text"), ("chain", "pace", "bubbles"),
          ("pace", "send", "after the wait"), ("send", "fan_msg", "his next message")]
     return [{"from": a, "to": b, "label": lbl} for a, b, lbl in e]

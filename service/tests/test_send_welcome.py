@@ -907,6 +907,20 @@ async def case_a_paid_welcome_never_re_sells_media_the_fan_owns():
     assert {r.fan_id: r.price_cents for r in rows} == {45601: 0, 45602: 800}, rows
 
 
+async def case_a_free_welcome_never_gives_away_media_he_was_sold_paid():
+    from db.models import VaultSend
+    aid = "acc_w_bundle_held"
+    await _seed_account(aid)
+    await _seed_brain(aid)
+    async with get_session() as s:
+        s.add(VaultSend(account_id=aid, fan_id=45611, media_id=702, price_cents=9500))
+    fake = _use_fake([_sub(45611, name="Held"), _sub(45612, name="New")])
+    res = await run_once(aid, "send_welcome", payload={"message": "Hey {name}!", "media_ids": [701, 702]})
+    assert res["welcomes_sent"] == 2, res
+    by_fan = {f: m for (f, _, m) in fake.sent}
+    assert by_fan == {45611: [701], 45612: [701, 702]}, by_fan
+
+
 async def case_a_failed_auto_unsend_queue_never_costs_the_welcome_claim():
     real = ax.enqueue_followup
 
@@ -2917,6 +2931,7 @@ _harness.run(
     case_the_random_delay_counts_from_the_subscribe,
     case_with_a_delay_the_feed_is_read_back_past_the_longest_delay,
     case_a_paid_welcome_never_re_sells_media_the_fan_owns,
+    case_a_free_welcome_never_gives_away_media_he_was_sold_paid,
     case_a_failed_auto_unsend_queue_never_costs_the_welcome_claim,
     case_the_rule_routes_hold_the_delayed_welcome_settings_to_the_contract,
     case_gif_ships_as_fourth_bubble,

@@ -24,10 +24,10 @@ export const PHONE_QUERY = "(max-width: 639px)";
 // service/full_ai_api.py test-turn text cap: a longer line is a 422 Retry cannot fix.
 const FAN_TEXT_MAX = 2000;
 // service/automations/full_ai_photo.py photo route limits.
-const PHOTO_TYPES = "image/jpeg,image/png,image/gif,image/webp";
+export const PHOTO_TYPES = "image/jpeg,image/png,image/gif,image/webp";
 const PHOTO_MAX = 20 * 1024 * 1024;
 
-function readPhoto(file: File): Promise<string> {
+export function readPhoto(file: File): Promise<string> {
   if (!PHOTO_TYPES.split(",").includes(file.type)) return Promise.reject(new Error("Pick a JPG, PNG, GIF or WebP image."));
   if (file.size > PHOTO_MAX) return Promise.reject(new Error("The image is larger than 20 MB."));
   return new Promise((resolve, reject) => {

@@ -767,7 +767,129 @@ async def case_invalidated_window_does_not_cache_roster_count():
         server._load_client = original
         server.relay_cache.invalidate("roster_count", aid)
 
+async def case_roster_counts_carry_watch_marks():
+    import time
+    import events
+    from db.models import Chatter, ChatterAccountAccess, ChatterUser, User, UserAccount
+
+    W, B, N = "acct-w-open", "acct-w-badge", "acct-w-none"
+    OWNER, CH = "owner-watch", "chatter-watch"
+    now = datetime.utcnow()
+    waited = int(time.time() * 1000) - 10 * 60_000
+    iso = datetime.utcfromtimestamp(waited / 1000).isoformat() + "Z"
+
+    class _User:
+        id = OWNER
+        account_ids = [W, B, N]
+
+    async with get_session() as s:
+        s.add(User(id=OWNER, username="owner_watch", password="x"))
+        s.add(Chatter(id=CH, username="chatter_watch", password="x", display_name="c", color="#bbbbbb",
+                      created_at=now, last_seen_at=now))
+        for a in (W, B, N):
+            s.add(Account(id=a, nickname=a))
+    async with get_session() as s:
+        for a in (W, B, N):
+            s.add(UserAccount(user_id=OWNER, account_id=a))
+        s.add(ChatterUser(chatter_id=CH, user_id=OWNER))
+        s.add(ChatterAccountAccess(chatter_id=CH, user_id=OWNER, account_id=W))
+        s.add(Message(account_id=N, fan_id=77, message_id=7701, direction="in", body="hi", created_at=now))
+        s.add(Message(account_id=B, fan_id=78, message_id=7801, direction="out", body="yo", created_at=now))
+        await s.commit()
+
+    unread = {"withUser": {"id": 77}, "unreadMessagesCount": 1, "isMutedNotifications": False,
+              "lastMessage": {"fromUser": {"id": 77}, "createdAt": iso}}
+    clients = {a: _CountingClient(9, [unread]) for a in (W, B, N)}
+    orig_user, orig_load = server._get_request_user, server._load_client
+    server._get_request_user = lambda: _User()
+    server._load_client = lambda aid: clients[aid]
+    subs = [events._register("model:" + W, frozenset({W, B}), frozenset({"owner-other"}), tab=True),
+            events._register("all", frozenset({N}), frozenset(), tab=False),
+            events._register("badges", frozenset({N}), frozenset({OWNER}), tab=True)]
+    try:
+        for a in (W, B, N):
+            await accounts_admin_api._compute_roster_count_of(a, bypass=True)
+        before = {a: c.calls for a, c in clients.items()}
+        r = await accounts_admin_api.admin_accounts_roster_counts(_Resp())
+        assert {a: c.calls for a, c in clients.items()} == before, "watch marks make no OF call"
+        w = r["watch"]
+        assert {a: w[a]["state"] for a in w} == {W: "open", B: "badges", N: "none"}, w
+        assert all(w[a]["waiting_since"] == waited for a in (W, B, N)), w
+        assert w[N].get("no_chatter") is True and "no_chatter" not in w[B] and "no_chatter" not in w[W], \
+            ("N: no grant + inbound in 24 h; B: no grant but only outbound; W: granted", w)
+
+        class _Chatter:
+            id = CH
+            account_ids = [W, B, N]
+        server._get_request_user = lambda: None
+        orig_chatter = accounts_admin_api._get_request_chatter
+        accounts_admin_api._get_request_chatter = lambda: _Chatter()
+        try:
+            rc = await accounts_admin_api.admin_accounts_roster_counts(_Resp())
+        finally:
+            accounts_admin_api._get_request_chatter = orig_chatter
+        assert rc["watch"][N] == {"state": "badges", "waiting_since": waited}, \
+            ("the owner's own badges tab counts for the chatter; chatters get no grants warning", rc)
+    finally:
+        for sub in subs:
+            await events.unsubscribe(sub.scope, sub.q)
+        server._get_request_user, server._load_client = orig_user, orig_load
+        for a in (W, B, N):
+            server.relay_cache.invalidate("list_chats", a)
+            server.relay_cache.invalidate("roster_count", a)
+            accounts_admin_api._roster_last.pop(a, None)
+
+
+async def case_watch_skips_dead_and_other_cells_creators():
+    import os
+    import time
+    import events
+
+    D, O, X = "acct-wd-dead", "acct-wd-own", "acct-wd-other-cell"
+    waited = int(time.time() * 1000) - 10 * 60_000
+    iso = datetime.utcfromtimestamp(waited / 1000).isoformat() + "Z"
+
+    class _User:
+        id = "owner-wd"
+        account_ids = [D, O, X]
+
+    unread = {"withUser": {"id": 91}, "unreadMessagesCount": 1, "isMutedNotifications": False,
+              "lastMessage": {"fromUser": {"id": 91}, "createdAt": iso}}
+    clients = {a: _CountingClient(9, [unread]) for a in (D, O, X)}
+
+    async def _dead():
+        return {D: object()}
+    orig = (server._get_request_user, server._load_client, accounts_admin_api.account_health.dead_session_map,
+            accounts_admin_api._CELLS, os.environ.get("OI_ACCOUNTS"))
+    server._get_request_user = lambda: _User()
+    server._load_client = lambda aid: clients[aid]
+    accounts_admin_api.account_health.dead_session_map = _dead
+    try:
+        for a in (D, O, X):
+            await accounts_admin_api._compute_roster_count_of(a, bypass=True)
+        w = (await accounts_admin_api.admin_accounts_roster_counts(_Resp()))["watch"]
+        assert D not in w and O in w and X in w, ("a 401/expired Creator never gets a mark", w)
+
+        accounts_admin_api._CELLS = True
+        os.environ["OI_ACCOUNTS"] = f"onlyfans:{D},onlyfans:{O}"
+        w = (await accounts_admin_api.admin_accounts_roster_counts(_Resp()))["watch"]
+        assert set(w) == {O}, ("a Cell answers watch only for Creators it owns", w)
+    finally:
+        (server._get_request_user, server._load_client, accounts_admin_api.account_health.dead_session_map,
+         accounts_admin_api._CELLS) = orig[:4]
+        if orig[4] is None:
+            os.environ.pop("OI_ACCOUNTS", None)
+        else:
+            os.environ["OI_ACCOUNTS"] = orig[4]
+        for a in (D, O, X):
+            server.relay_cache.invalidate("list_chats", a)
+            server.relay_cache.invalidate("roster_count", a)
+            accounts_admin_api._roster_last.pop(a, None)
+
+
 _harness.run(
+    case_watch_skips_dead_and_other_cells_creators,
+    case_roster_counts_carry_watch_marks,
     case_invalidated_window_does_not_cache_roster_count,
     case_fold_reports_restricted_unread,
     case_owe_reply_uses_amber_guards,

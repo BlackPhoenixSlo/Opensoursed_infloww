@@ -1,16 +1,19 @@
 "use client";
 
-import { useEffect, useReducer, useRef, type KeyboardEvent } from "react";
+import { Paperclip, X } from "lucide-react";
+import { useEffect, useReducer, useRef, useState, type ChangeEvent, type KeyboardEvent } from "react";
 
+import { PHOTO_TYPES, readPhoto } from "@/components/automations/FullAiTestChatWindows";
 import {
-  buildTurnPayload, canSend, endLine, factsLine, FAN_TEXT_MAX, initWelcomeTest, paceLine, pickLine, progressLine, settingsLine,
-  welcomeTestReducer,
+  buildTurnPayload, canAttach, canSend, endLine, factsLine, FAN_TEXT_MAX, gifLine, initWelcomeTest, paceLine, pickLine,
+  progressLine, rateLine, settingsLine, welcomeTestReducer,
   type Bubble, type ClosingPpv, type TurnResponse,
 } from "@/components/automations/welcomeTestChat";
 import { PPV_BORDER, PPV_FILL, ppvPriceLabel } from "@/components/chat/PpvStatus";
 import { MediaStrip } from "@/components/settings/MediaStrip";
 import { IfButton, IfTextArea } from "@/components/ui/infloww";
 import { MP } from "@/lib/messagesPro";
+import { giphyUrl } from "@/lib/ofMedia";
 import { relay } from "@/lib/relay";
 import type { VaultMedia } from "@/lib/relay";
 import { cn } from "@/lib/utils";
@@ -50,9 +53,20 @@ export function WelcomeTestChat({ accountId, media, tuning = null, unsaved = fal
       dispatch({ type: "send" });
     }
   };
+  const fileRef = useRef<HTMLInputElement>(null);
+  const [pickError, setPickError] = useState<string | null>(null);
+  const onPick = (e: ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = "";
+    if (!file) return;
+    readPhoto(file).then((photo) => { setPickError(null); dispatch({ type: "attach", photo }); },
+      (err: Error) => setPickError(err.message));
+  };
   const started = state.chatId !== null;
   const progress = progressLine(state);
   const end = endLine(state);
+  const rate = rateLine(state);
+  const attachable = canAttach(state);
 
   return (
     <section aria-label="Test chat" className="space-y-3">
@@ -68,15 +82,22 @@ export function WelcomeTestChat({ accountId, media, tuning = null, unsaved = fal
         <div className={cn(G.meta, "text-fg-dim")}>
           <span data-testid="facts">{factsLine(state.facts)}</span>
           {progress && <span className="text-muted"> · {progress}</span>}
+          {rate && <p data-testid="rate-step" className="text-muted">{rate}</p>}
         </div>
       )}
       <div className={cn(G.window, "border-border")}>
         {!started && <p className={cn(G.empty, "m-auto text-muted")}>Press Start: the AI opens the chat.</p>}
         {state.messages.map((b, i) => (
           <div key={i}>
-            <ChatBubble bubble={b} />
+            {b.ppv ? <ClosingBubble ppv={b.ppv} accountId={accountId} media={media} /> : <ChatBubble bubble={b} />}
+            {b.ppv && !("pct" in b.ppv) && (
+              <p data-testid="close-pick" className={cn(G.meta, "text-right text-muted")}>{pickLine(b.ppv)}</p>
+            )}
             {state.turns[i] && (
               <p data-testid="pace" className={cn(G.meta, "text-right text-muted")}>{paceLine(state.turns[i])}</p>
+            )}
+            {state.turns[i] && gifLine(state.turns[i]) && (
+              <p data-testid="gif-verdict" className={cn(G.meta, "text-right text-muted")}>{gifLine(state.turns[i])}</p>
             )}
           </div>
         ))}
@@ -94,8 +115,31 @@ export function WelcomeTestChat({ accountId, media, tuning = null, unsaved = fal
         )}
         <div ref={endRef} />
       </div>
+      {started && !state.ended && (state.rate || state.photo || pickError) && (
+        <div className="flex flex-wrap items-center gap-2">
+          {state.photo && (
+            <>
+              {/* eslint-disable-next-line @next/next/no-img-element */}
+              <img src={state.photo} alt="Attached photo" className="h-14 w-14 rounded-md object-cover" />
+              <IfButton icon={X} aria-label="Remove photo" onClick={() => dispatch({ type: "detach" })}>Remove</IfButton>
+            </>
+          )}
+          {state.rate && (
+            <IfButton disabled={!attachable} onClick={() => dispatch({ type: "bought" })}>He bought the PPV</IfButton>
+          )}
+          {pickError && <span role="alert" className="text-xs text-err">{pickError}</span>}
+        </div>
+      )}
       {started && !state.ended && (
         <div className="flex items-end gap-2">
+          {state.rate && (
+            <>
+              <input ref={fileRef} type="file" accept={PHOTO_TYPES} className="hidden" onChange={onPick}
+                data-testid="photo-input" />
+              <IfButton size="lg" icon={Paperclip} aria-label="Attach photo" title="Attach photo" disabled={!attachable}
+                onClick={() => fileRef.current?.click()} />
+            </>
+          )}
           <IfTextArea aria-label="Fan message" rows={2} placeholder="Type as the fan…" value={state.text}
             onChange={(e) => dispatch({ type: "edit", text: e.target.value })} onKeyDown={onKey} className="min-h-10"
             maxLength={FAN_TEXT_MAX} />
@@ -108,11 +152,23 @@ export function WelcomeTestChat({ accountId, media, tuning = null, unsaved = fal
 
 function ChatBubble({ bubble }: { bubble: Bubble }) {
   const fan = bubble.dir === "in";
+  if (bubble.gif) {
+    return (
+      <div className="flex justify-end">
+        <div data-testid="ai-gif" className={cn("block overflow-hidden", MP.ours.MessageList.gif, MP.ours.MessageList.gifWidthCompact)}>
+          {/* eslint-disable-next-line @next/next/no-img-element */}
+          <img src={giphyUrl(bubble.gif)} alt={`GIF ${bubble.tag}`} loading="lazy" className="h-auto w-full object-cover" />
+        </div>
+      </div>
+    );
+  }
   return (
     <div className={cn("flex", fan ? "justify-start" : "justify-end")}>
       <div data-testid={fan ? "fan-bubble" : "ai-bubble"} className={cn(G.bubbleWidth, "whitespace-pre-wrap break-words",
         MP.messageList.bubble, fan ? MP.messageList.bubbleTailIn : MP.messageList.bubbleTailOut,
         fan ? "bg-[var(--inf-bubble-in,var(--color-bg-elev-1))] text-fg" : "bg-accent text-white")}>
+        {/* eslint-disable-next-line @next/next/no-img-element */}
+        {bubble.photo && <img src={bubble.photo} alt="His photo" className="mb-1 max-h-48 w-auto max-w-full rounded-md object-contain" />}
         {bubble.text}
       </div>
     </div>

@@ -605,6 +605,7 @@ export function ChatSurface({
             giphyId: args.giphyId,
             uploads: args.uploads,
             savedReplyId: args.savedReplyId,
+            script: args.script,
           });
         }}
         inflight={sender.inflight}

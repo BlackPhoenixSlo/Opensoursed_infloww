@@ -5,21 +5,24 @@ import _harness
 
 _harness.bootstrap()
 
+import asyncio
 import contextlib  # noqa: E402
 import json  # noqa: E402
 from datetime import datetime, timedelta  # noqa: E402
 from random import Random  # noqa: E402
 from types import SimpleNamespace  # noqa: E402
+from unittest.mock import patch
 
 from sqlalchemy import select  # noqa: E402
 
+import job_queue
 import llm_client  # noqa: E402
 import automations.welcome_chatter_for_info as wc  # noqa: E402
 from automations import _info_jev as ij, wcfi_settings  # noqa: E402
 from automations import _welcome_pace as wp  # noqa: E402
 from automations._router_jev import GateError  # noqa: E402
 from db.engine import get_session  # noqa: E402
-from db.models import Account, Fan, Message, ScheduledJob  # noqa: E402
+from db.models import Account, AutomationRule, Fan, FanLease, Message, ScheduledJob  # noqa: E402
 
 _T0 = datetime(2026, 6, 4, 12, 0, 0)
 THINK = dict(wp.THINK_S)
@@ -34,6 +37,7 @@ def case_plan_table():
         (" ".join(["w"] * 20), "sensitive", [3.0], 100.0, 105.0, (6.0, (10.0, 30.0), (0.0, 0.0))),
         (" ".join(["w"] * 20), "sensitive", [100.0], 0.0, 105.0, (6.0, (10.0, 30.0), (5.0, 5.0))),
         (" ".join(["w"] * 20), "sensitive", [200.0], 0.0, 105.0, (6.0, (10.0, 30.0), (0.0, 0.0))),
+        ("w " * 20, "sensitive", [50.0, 50.0], 0.0, 105.0, (6.0, (10.0, 30.0), (5.0, 5.0))),
         ("hey there", None, [], 0.0, 105.0, (0.6, (1.0, 3.0), (1.6, 3.6))),
         ("hey there", "bogus", [1.0], 0.0, 105.0, (0.6, (1.0, 3.0), (1.6, 3.6))),
     ]
@@ -44,7 +48,7 @@ def case_plan_table():
             assert abs(p.read_s - read) < 1e-9, (row, p)
             assert tlo <= p.think_s <= thi, (row, p)
             assert hlo - 1e-9 <= p.hold_s <= hhi + 1e-9, (row, p)
-            assert p.hold_s + (typing[0] if typing else 0) <= max(ceil, typing[0] if typing else 0), (row, p)
+            assert p.hold_s + sum(typing) <= max(ceil, sum(typing)), (row, p)
             assert p.kind == (kind if kind in wp.KINDS else wp.FALLBACK_KIND), (row, p)
 
 
@@ -170,7 +174,7 @@ def _seams(reply: str, info=None, *, extract: dict | None = None, holds: list | 
             return SimpleNamespace(content=json.dumps(data), parsed=data, call_id=1)
         return SimpleNamespace(content=reply, call_id=2)
 
-    async def ask(st, account_id, offered, *, timeout_s, lead=False, wide=False, kind=False, recent=False):
+    async def ask(st, account_id, offered, *, timeout_s, lead=False, wide=False, kind=False, recent=False, gif=False):
         calls.append({"jev": st, "offered": offered, "kind": kind, "recent": recent})
         if info is None:
             raise GateError("no TypeSafe key")
@@ -306,10 +310,177 @@ async def case_double_text_mid_reply_keeps_landed_bubble():
     assert out.kind == "double_text" and of.sent == ["heyy"], (out, of.sent)
     f = await _fan_row(aid, fid)
     assert f.turn_counter == 1 and f.last_message_sent_at is not None, "the landed bubble was not recorded"
+    assert not json.loads(f.questions_asked or "[]"), f.questions_asked
     async with get_session() as s:
-        jobs = (await s.execute(select(ScheduledJob.payload_json).where(
-            ScheduledJob.account_id == aid, ScheduledJob.kind == wc._PURPOSE))).scalars().all()
-    assert [json.loads(j)["only_fan_ids"] for j in jobs] == [[fid]], jobs
+        job = (await s.execute(select(ScheduledJob).where(
+            ScheduledJob.account_id == aid, ScheduledJob.kind == wc._PURPOSE))).scalar_one()
+    assert json.loads(job.payload_json)["only_fan_ids"] == [fid], job.payload_json
+    assert job.run_at >= f.automation_paused_until
+
+
+async def case_unattributed_own_bubble_does_not_stop_turn():
+    aid, fid = "pace_echo", 8126
+    await _seed(aid, fid, [("out", "hey u"), ("in", "hi")])
+    of = FakeOF()
+
+    async def on_hold(n):
+        if n == 2:
+            async with get_session() as s:
+                row = (await s.execute(select(Message).where(
+                    Message.account_id == aid, Message.message_id == of._id))).scalar_one()
+                row.automation_kind = None
+
+    with _seams("heyy\nwhat u up to", _info(), holds=[], on_hold=on_hold):
+        out = await _turn(aid, fid, of)
+    assert out.kind == "sent" and of.sent == ["heyy", "what u up to"], (out, of.sent)
+
+
+async def case_hold_limits_ownership_polling():
+    clock = SimpleNamespace(monotonic=lambda: 0.0)
+    checks = []
+
+    async def loss_turn(_):
+        checks.append(clock.monotonic())
+
+    async def hold(*args, cut, **kwargs):
+        for tick in range(8):
+            clock.monotonic = lambda: tick / 2
+            assert not cut()
+            await asyncio.sleep(0)
+
+    t = SimpleNamespace(cfg=SimpleNamespace(account_id="polling", typing_indicator=False),
+                        c=SimpleNamespace(fan_id=8127))
+    with patch.object(wc, "time", clock), patch.object(wc, "_turn_loss", loss_turn), \
+            patch.object(wc, "hold_with_typing", hold):
+        await wc._hold_turn(t, 4.0, 0.0)
+    assert checks == [0.0, 2.0], checks
+
+
+async def case_real_hold_cuts_on_operator_or_fan_reply():
+    from automations._typing_hold import hold_with_typing
+
+    for direction, expected, fid in [("out", "operator_replied", 8120), ("in", "double_text", 8121)]:
+        aid = "pace_hold_cut"
+        await _seed(aid, fid, [("in", "hi " * 80)])
+
+        async def hold(*args, **kwargs):
+            assert args[2] >= 10, args
+            async def add_message():
+                await asyncio.sleep(0.1)
+                async with get_session() as session:
+                    session.add(Message(account_id=aid, fan_id=fid, message_id=fid * 1000 + 1,
+                                        direction=direction, body="hey again", created_at=_T0 + timedelta(seconds=1)))
+            async with asyncio.TaskGroup() as group:
+                group.create_task(add_message())
+                await asyncio.wait_for(hold_with_typing(*args, **kwargs), 4)
+
+        real = wc.test_mode
+        wc.test_mode = lambda: False
+        of = FakeOF()
+        try:
+            with _seams("hey there", _info(kind="sensitive")):
+                wc.hold_with_typing = hold
+                out = await _turn(aid, fid, of)
+        finally:
+            wc.test_mode = real
+        assert out.kind == expected and not of.sent, (out, of.sent)
+        async with get_session() as s:
+            jobs = (await s.execute(select(ScheduledJob.payload_json).where(
+                ScheduledJob.account_id == aid))).scalars().all()
+        assert [json.loads(j)["only_fan_ids"] for j in jobs] == ([] if direction == "out" else [[fid]])
+
+
+async def case_closing_ppv_stops_if_operator_replied_during_eligibility_check():
+    from unittest.mock import patch
+
+    aid, fid = "pace_ppv_operator", 8125
+    await _seed(aid, fid, [("in", "hey")])
+    model = await wc.resolve_model(aid, wc._PURPOSE, None)
+    payload = {"closing_ppv_media_ids": [11], "closing_ppv_text": "here you go",
+               "closing_ppv_price_cents": 1500}
+    cfg = await wc._load_run_config(aid, payload, wc._PayloadKnobs.of(payload), model=model, llm_capped=True)
+    c = (await wc._gather(aid, {fid}))[fid]
+    c.closing_cut = True
+
+    async def owners(*_args):
+        async with get_session() as s:
+            s.add(Message(account_id=aid, fan_id=fid, message_id=fid * 1000 + 1,
+                          direction="out", body="I'll handle it", created_at=_T0 + timedelta(seconds=1)))
+        return []
+
+    of = FakeOF()
+    with patch.object(wc.extras, "owners", owners):
+        out = await wc._turn(cfg, c, await _fan_row(aid, fid), None, of, datetime.utcnow(), set())
+    assert out.kind == "operator_replied" and not of.sent, (out, of.sent)
+    f = await _fan_row(aid, fid)
+    assert f.gather_close_sending_at is None and f.gather_close_at is None
+
+
+async def case_requeue_uses_original_rule_and_drops_when_switched_off():
+    aid, fid = "pace_rule_off", 8122
+    await _seed(aid, fid, [("in", "hey")])
+    async with get_session() as s:
+        first = AutomationRule(account_id=aid, name="A", kind=wc._PURPOSE, trigger_json="{}",
+                               steps_json='{"tuning":{"history_tail":6}}', is_enabled=True)
+        second = AutomationRule(account_id=aid, name="B", kind=wc._PURPOSE, trigger_json="{}",
+                                steps_json="{}", is_enabled=True)
+        s.add_all([first, second])
+        await s.flush()
+        first_id, second_id = first.id, second.id
+    settings, rid = await wc._load_rule_settings(aid, {})
+    assert (wcfi_settings.Settings.from_steps(settings).history_tail, rid) == (6, first_id)
+
+    async def on_hold(_):
+        async with get_session() as s:
+            (await s.get(AutomationRule, second_id)).is_enabled = False
+        await _inbound(aid, fid, "another thought")
+
+    with patch.object(job_queue, "current_rule_id", return_value=second_id):
+        settings, rid = await wc._load_rule_settings(aid, {})
+        assert settings == {} and rid == second_id
+        with _seams("hey there", _info(), holds=[], on_hold=on_hold):
+            of = FakeOF()
+            out = await _turn(aid, fid, of)
+    assert out.kind == "rule_disabled" and not of.sent, (out, of.sent)
+    async with get_session() as s:
+        assert await s.get(FanLease, (aid, fid)) is None
+    with patch.object(job_queue, "current_rule_id", return_value=first_id):
+        await wc._requeue(aid, fid, None, second_id)
+    async with get_session() as s:
+        jobs = (await s.execute(select(ScheduledJob).where(ScheduledJob.account_id == aid))).scalars().all()
+    assert jobs == []
+
+
+async def case_jev_and_extract_inputs_are_bounded():
+    aid, fid = "pace_input_clip", 8123
+    await _seed(aid, fid, [("out", "old"), *(("in", f"{i} " + "x" * 1000) for i in range(12))])
+    with _seams("hey there", _info(["his_age"])) as calls:
+        await _turn(aid, fid, FakeOF())
+    (state,) = [c["jev"] for c in calls if "jev" in c]
+    assert len(state["fan_new_messages"]) == 8
+    assert not state["thread"] and all(len(m) == wc.MSG_CLIP for m in state["fan_new_messages"])
+    (ex,) = _extracts(calls)
+    chat = ex["messages"][1]["content"].split("Chat (oldest→newest):\n")[1].split("\n\n")[0]
+    assert len(chat.splitlines()) == 8 and all(len(line) <= 5 + wc.MSG_CLIP for line in chat.splitlines())
+
+
+async def case_unresolvable_sticker_counts_one_attempt():
+    from unittest.mock import patch
+
+    aid, fid = "pace_unresolved_sticker", 8124
+    await _seed(aid, fid, [("in", "good night babe")])
+    of = FakeOF()
+    with _seams("STICKER: sleepy", _info()), patch.object(wc, "_turn_gif_mode", return_value=("solo", "test")), \
+            patch.object(wc.cat_stickers, "pick_gif", return_value=None):
+        out = await _turn(aid, fid, of)
+    assert out.kind == "sticker_failed" and not of.sent
+    assert (await _fan_row(aid, fid)).turn_counter == 1
+
+
+def case_handoff_fan_run_uses_the_admitted_anchor():
+    c = _cand([("out", "question"), ("in", "answer"), ("out", "welcome!")])
+    c.handoff_index = 1
+    assert wc._fan_turn(c) == (1, "question", ["answer"])
 
 
 async def case_live_pace_holds_quiet_before_first_bubble():
@@ -334,7 +505,7 @@ async def case_pace_off_holds_nothing_extra():
     await _seed(aid, fid, [("out", "hey u"), ("in", " ".join(["word"] * 40))])
     async with get_session() as s:
         s.add(wc.AutomationRule(account_id=aid, name="w", kind=wc._PURPOSE, trigger_json="{}",
-                                steps_json=json.dumps({"tuning": {"pace_on": False}}), is_enabled=True))
+                                steps_json=json.dumps({"tuning": {"pace_on": False, "gifs_on": False}}), is_enabled=True))
     holds: list = []
     real = wc.test_mode
     wc.test_mode = lambda: False
@@ -345,6 +516,203 @@ async def case_pace_off_holds_nothing_extra():
         wc.test_mode = real
     assert holds == [(0.0, 0.0)], holds
     assert [c["kind"] for c in calls if "jev" in c] == [False], "reply kind asked with timing off"
+
+
+async def _message(aid, fid, offset, minutes, direction, kind=None):
+    async with get_session() as s:
+        s.add(Message(account_id=aid, fan_id=fid, message_id=fid * 1000 + offset,
+                      direction=direction, body="another thought", automation_kind=kind,
+                      created_at=_T0 + timedelta(minutes=minutes)))
+
+
+async def case_partial_reply_does_not_count_unsent_job_ask():
+    aid, fid = "pace_partial_job", 8104
+    await _seed(aid, fid, [("out", "heyy thanks for subbing"), ("in", "hey gorgeous just got off work")])
+
+    async def on_hold(n):
+        if n == 2:
+            await _inbound(aid, fid, "wait")
+
+    of = FakeOF()
+    with _seams("oh really?\nwhat do u do for work", _info(pick="occupation"),
+                holds=[], on_hold=on_hold) as calls:
+        out = await _turn(aid, fid, of)
+    (gen,) = [c for c in calls if "messages" in c and not c.get("response_format")]
+    assert "what he does for work" in gen["messages"][0]["content"], gen
+    assert out.kind == "double_text" and of.sent == ["oh really?"], (out, of.sent)
+    assert not json.loads((await _fan_row(aid, fid)).questions_asked or "[]")
+
+
+async def case_operator_takeover_preserves_pause():
+    aid, fid = "pace_operator_pause", 8131
+    await _seed(aid, fid, [("in", "hey")])
+    expiries = []
+
+    async def on_hold(n):
+        if n == 2:
+            await _message(aid, fid, 1, 60, "out")
+            expiries.append(await wc.ax.start_fan_cooldown(aid, fid, cooldown_s=600))
+
+    of = FakeOF()
+    with _seams("heyy\nwhat u up to", _info(), holds=[], on_hold=on_hold):
+        out = await _turn(aid, fid, of)
+    assert out.kind == "operator_replied" and of.sent == ["heyy"], (out, of.sent)
+    assert (await _fan_row(aid, fid)).automation_paused_until == expiries[0]
+
+
+async def case_operator_during_attempt_write_stops_dispatch():
+    aid, fid = "pace_operator_bump", 8132
+    await _seed(aid, fid, [("in", "hey")])
+    bump = wc._bump_attempt
+
+    async def bump_then_reply(*args):
+        await bump(*args)
+        await _message(aid, fid, 1, 60, "out")
+
+    of = FakeOF()
+    with _seams("hey there", _info()), patch.object(wc, "_bump_attempt", bump_then_reply):
+        out = await _turn(aid, fid, of)
+    assert out.kind == "operator_replied" and not of.sent, (out, of.sent)
+
+
+async def case_backfilled_operator_message_does_not_take_over():
+    aid, fid = "pace_operator_backfill", 8133
+    await _seed(aid, fid, [("in", "hey")])
+
+    async def on_hold(_):
+        await _message(aid, fid, 1, -1, "out")
+
+    of = FakeOF()
+    with _seams("hey there", _info(), holds=[], on_hold=on_hold):
+        out = await _turn(aid, fid, of)
+    assert out.kind == "sent" and of.sent == ["hey there"], (out, of.sent)
+
+
+async def _closing_turn(aid, fid, of):
+    await _seed(aid, fid, [("in", "hey")])
+    model = await wc.resolve_model(aid, wc._PURPOSE, None)
+    payload = {"closing_ppv_media_ids": [11]}
+    cfg = await wc._load_run_config(aid, payload, wc._PayloadKnobs.of(payload), model=model, llm_capped=True)
+    c = (await wc._gather(aid, {fid}))[fid]
+    c.closing_cut = True
+    with patch.object(wc.extras, "owners", return_value=[]):
+        return await wc._turn(cfg, c, await _fan_row(aid, fid), None, of, datetime.utcnow(), set())
+
+
+async def case_operator_during_ppv_anchor_write_clears_anchor():
+    aid, fid = "pace_operator_anchor", 8134
+    write = wc._set_close_anchor
+
+    async def write_then_reply(aid, fid, anchor, *args, **kwargs):
+        await write(aid, fid, anchor, *args, **kwargs)
+        if anchor is not None:
+            await _message(aid, fid, 1, 60, "out")
+
+    of = FakeOF()
+    with patch.object(wc, "_set_close_anchor", write_then_reply):
+        out = await _closing_turn(aid, fid, of)
+    assert out.kind == "operator_replied" and not of.sent, (out, of.sent)
+    assert (await _fan_row(aid, fid)).gather_close_sending_at is None
+
+
+async def case_ppv_ownership_read_failure_stays_retryable():
+    aid, fid = "pace_ppv_read_failure", 8135
+    of = FakeOF()
+    with patch.object(wc, "_turn_loss", side_effect=RuntimeError("DB unavailable")):
+        out = await _closing_turn(aid, fid, of)
+    assert (out.kind, out.errors, out.newly_skiplisted) == ("send_failed", 1, 0), out
+    row = await _fan_row(aid, fid)
+    assert not of.sent and row.gather_close_sending_at is None
+    assert row.automation_paused_until > datetime.utcnow() + timedelta(minutes=30), row.automation_paused_until
+
+
+async def case_bound_followup_uses_dry_run_force_ids_and_fan_scope():
+    aid, fid = "pace_followup_dry_run", 8136
+    await _seed(aid, fid, [("in", "hey")])
+    await _seed(aid, fid + 1, [("in", "another fan")])
+    async with get_session() as s:
+        rule = AutomationRule(account_id=aid, name="dry", kind=wc._PURPOSE, trigger_json="{}",
+                              steps_json=json.dumps({"dry_run": True, "force_ids": [fid],
+                                                     "only_fan_ids": [fid + 1]}), is_enabled=True)
+        s.add(rule)
+        await s.flush()
+        rid = rule.id
+    assert await job_queue.enqueue_followup(aid, wc._PURPOSE, payload={"only_fan_ids": [fid]}, rule_id=rid)
+    of = FakeOF()
+    force = []
+
+    async def filter_candidates(_, candidates, *, extra_allowed_ids, **kwargs):
+        force.append(extra_allowed_ids)
+        assert candidates == [fid], candidates
+        return candidates
+
+    with _seams("hey there", _info()), patch.object(wc.ax, "_make_client", return_value=of), \
+            patch("audience_include.filter_candidates", filter_candidates):
+        stats = await wc.ax.run_once(aid, wc._PURPOSE)
+    assert stats["dry_run"] and stats["candidates"] == 1 and not of.sent, (stats, of.sent)
+    assert force == [{fid}], force
+
+
+async def _run_followup(aid, fid, of, reply, calls=None):
+    async with get_session() as s:
+        for job in (await s.execute(select(ScheduledJob).where(ScheduledJob.account_id == aid))).scalars():
+            job.run_at = _T0
+        (await s.get(Fan, (aid, fid))).automation_paused_until = _T0
+    with _seams(reply, _info()) as seen, patch.object(wc.ax, "_make_client", return_value=of):
+        stats = await wc.ax.run_once(aid, wc._PURPOSE)
+    if calls is not None:
+        calls.extend(seen)
+    return stats
+
+
+async def case_interrupted_inbound_before_own_bubble_is_resumed_unless_operator_replies():
+    for fid, late in [(8138, None), (8139, None), (8141, "image_reply")]:
+        operator = fid == 8139
+        aid = f"pace_resume_{fid}"
+        await _seed(aid, fid, [("in", "hey")])
+
+        async def on_hold(n):
+            if n == 2:
+                await _message(aid, fid, 1, 15, "in")
+
+        of = FakeOF()
+        with _seams("heyy\nwhat u up to", _info(), holds=[], on_hold=on_hold):
+            out = await _turn(aid, fid, of)
+        assert out.kind == "double_text" and of.sent == ["heyy"], (out, of.sent)
+        if operator or late:
+            await _message(aid, fid, 2, 20, "out", kind=late)
+        async with get_session() as s:
+            payload = json.loads((await s.execute(
+                select(ScheduledJob.payload_json).where(ScheduledJob.account_id == aid))).scalar_one())
+        stats = await _run_followup(aid, fid, of, "oh hi again")
+        assert stats["candidates"] == (0 if operator else 1), (fid, stats)
+        assert of.sent == (["heyy"] if operator else ["heyy", "oh hi again"]), (fid, of.sent)
+        await job_queue.enqueue_followup(aid, wc._PURPOSE, payload=payload)
+        stats = await _run_followup(aid, fid, of, "duplicate")
+        assert stats["candidates"] == 0 and "duplicate" not in of.sent, (fid, stats, of.sent)
+
+
+async def case_wordless_interrupt_is_answered_not_the_stale_line():
+    for fid, minutes in [(8142, 31), (8143, 15)]:
+        aid = f"pace_wordless_{fid}"
+        await _seed(aid, fid, [("in", "hey")])
+
+        async def on_hold(n):
+            if n == 2:
+                async with get_session() as s:
+                    s.add(Message(account_id=aid, fan_id=fid, message_id=fid * 1000 + 1, direction="in",
+                                  body="", image_desc="a selfie", created_at=_T0 + timedelta(minutes=minutes)))
+
+        of = FakeOF()
+        with _seams("heyy\nwhat u up to", _info(), holds=[], on_hold=on_hold):
+            out = await _turn(aid, fid, of)
+        assert out.kind == "double_text" and of.sent == ["heyy"], (out, of.sent)
+        calls: list[dict] = []
+        stats = await _run_followup(aid, fid, of, "cute pic", calls)
+        assert stats["candidates"] == 1 and of.sent == ["heyy", "cute pic"], (fid, stats, of.sent)
+        (jev,) = [c["jev"] for c in calls if "jev" in c]
+        run = jev["fan_new_messages"]
+        assert run[-1] == "[he sent: a selfie]" and (minutes < 30 or run == run[-1:]), (fid, run)
 
 
 _harness.run()

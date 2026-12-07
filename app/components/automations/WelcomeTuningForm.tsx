@@ -7,7 +7,8 @@ import { IfButton, IfInput, IfTextArea } from "@/components/ui/infloww";
 
 import {
   isDefault, knobFieldId, wordingEdited, KIND_LABELS, LOCATION_LINES, QUESTION_LABELS,
-  type ListKey, type NumKey, type TuningAction, type TuningDraft, type TuningField, type TuningMeta,
+  type ListKey, type NumKey, type PctKey, type SwitchKey, type TextKey, type TuningAction, type TuningDraft,
+  type TuningField, type TuningMeta,
 } from "./welcomeTuning";
 
 const NUMBER = "w-24";
@@ -194,6 +195,81 @@ export function PaceBlock(p: Props) {
         })}
         <Reset {...p} field="think_s" label="think time" />
       </div>
+    </FormBlock>
+  );
+}
+
+function SwitchPct({ k, pk, label, pctLabel, hint, ...p }: Props & {
+  k: SwitchKey; pk: PctKey; label: string; pctLabel: string; hint: string;
+}) {
+  const { d, edit } = p;
+  return (
+    <div className="space-y-1">
+      <label className="flex items-center gap-2 text-[14px] text-fg">
+        <input id={knobFieldId(k)} type="checkbox" checked={d[k]} aria-label={label}
+          onChange={(e) => edit({ type: "switch", k, on: e.target.checked })} />
+        <span>{label}</span>
+        <Reset {...p} field={k} label={label} />
+      </label>
+      <label className="flex flex-wrap items-center gap-2 text-[14px] text-fg">
+        <span className={d[k] ? undefined : "text-muted"}>{pctLabel}</span>
+        <IfInput id={knobFieldId(pk)} type="number" aria-label={pctLabel} className={NUMBER} min={0} max={100} step={1}
+          placeholder="all" disabled={!d[k]} value={d[pk]} onChange={(e) => edit({ type: "pct", k: pk, v: e.target.value })} />
+        <span className={HINT}>{hint}</span>
+        <Reset {...p} field={pk} label={pctLabel} />
+      </label>
+    </div>
+  );
+}
+
+function TextField({ k, label, hint, ...p }: Props & { k: TextKey; label: string; hint: string }) {
+  return (
+    <div className="space-y-1">
+      <div className="flex flex-wrap items-center gap-2 text-[14px] text-fg">
+        <span>{label}</span>
+        <span className={HINT}>{hint}</span>
+        <Reset {...p} field={k} label={label} />
+      </div>
+      <IfTextArea id={knobFieldId(k)} rows={2} aria-label={label} value={p.d[k]} maxLength={p.meta.limits.text_max}
+        onChange={(e) => p.edit({ type: "text", k, v: e.target.value })} />
+    </div>
+  );
+}
+
+export function GifEmojiBlock(p: Props) {
+  return (
+    <FormBlock title="GIFs and emojis">
+      <SwitchPct {...p} k="gifs_on" pk="gif_pct" label="GIFs" pctLabel="GIF %"
+        hint="Jev checks each reply: a reaction GIF fits (the writer may add one after the text), or a bare lol or goodnight (the GIF can be the whole reply). GIF % = share of those replies that get the GIF. Empty = all." />
+      <SwitchPct {...p} k="emojis_on" pk="emoji_pct" label="Emojis" pctLabel="Emoji %"
+        hint="Share of replies that keep their emojis; the rest have them removed. Empty = all." />
+      <p className={HINT}>The creator&apos;s account-wide sticker and strip-emoji settings still win: off there is off here.</p>
+    </FormBlock>
+  );
+}
+
+export function RatePicBlock(p: Props) {
+  const { d, edit } = p;
+  return (
+    <FormBlock title="Rate his pic">
+      <label className="flex items-center gap-2 text-[14px] text-fg">
+        <input id={knobFieldId("rate_pic")} type="checkbox" checked={d.rate_pic} aria-label="Rate his pic"
+          onChange={(e) => edit({ type: "rate_pic", on: e.target.checked })} />
+        <span>Offer to rate his dick pic after the closing PPV</span>
+        <Reset {...p} field="rate_pic" label="rate his pic" />
+      </label>
+      <p className={HINT}>
+        After the closing PPV he stays in this chat. If he buys, it ends. If he doesn&apos;t, it asks for a pic once.
+        A pic is read by Qwen and checked by Jev: a dick pic gets a flattering rating, then the closing media again at
+        a discount. Anything that could be a minor or is unclear gets no reply, the fan is paused and tagged
+        &quot;check pic&quot; for a human. Needs the creator&apos;s Qwen (DeepInfra) and Jev keys and a closing PPV;
+        without them it stays off.
+      </p>
+      <NumField {...p} k="rate_after_exchanges" label="Ask after"
+        hint="his messages after the PPV without a buy; as many again after the ask with no pic ends it" />
+      <NumField {...p} k="rate_discount_pct" label="Discount %" hint="off the closing PPV price, never under $3" />
+      <TextField {...p} k="rate_ask_line" label="Ask line" hint="sent as written" />
+      <TextField {...p} k="rate_discount_caption" label="Discount caption" hint="{pct} becomes the real % off" />
     </FormBlock>
   );
 }

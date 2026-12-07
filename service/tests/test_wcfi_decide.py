@@ -9,7 +9,7 @@ from pathlib import Path  # noqa: E402
 from typing import get_args  # noqa: E402
 
 from automations import wcfi_decide as d  # noqa: E402
-from automations.wcfi_decide import Ask, ClosePpv, FanSnapshot, Skip, decide  # noqa: E402
+from automations.wcfi_decide import Ask, ClosePpv, FanSnapshot, RateSnap, RateStep, Skip, decide  # noqa: E402
 
 OK = FanSnapshot(listed=False, mid_funnel=False, forced=False, his_turn=True,
                  handoff=False, has_fan_row=True, paused=False, muted_creator=False,
@@ -125,6 +125,47 @@ def case_msg_id_of() -> None:
     ]
     for result, want in rows:
         assert d.msg_id_of(result) == want, (result, d.msg_id_of(result))
+
+
+R = RateSnap(bought=False, expired=False, rated=False, asked=False, pic=False, turns=0, after=2)
+
+
+def case_rate_step_rows() -> None:
+    rows = [
+        ("silent, just closed", {}, {}, RateStep("chat")),
+        ("bought, not his turn", {"bought": True}, {"his_turn": False}, RateStep("graduate")),
+        ("bought while paused", {"bought": True}, {"paused": True}, RateStep("graduate")),
+        ("silent past the TTL", {"expired": True}, {"his_turn": False}, RateStep("graduate")),
+        ("step switched off", {"expired": True, "pic": True}, {}, RateStep("graduate")),
+        ("one turn after close", {"turns": 1}, {}, RateStep("chat")),
+        ("two turns, no buy", {"turns": 2}, {}, RateStep("ask")),
+        ("asked, one turn no pic", {"asked": True, "turns": 1}, {}, RateStep("chat")),
+        ("asked, two turns no pic", {"asked": True, "turns": 2}, {}, RateStep("graduate")),
+        ("pic before the ask", {"pic": True}, {}, RateStep("rate")),
+        ("pic after the ask", {"asked": True, "pic": True, "turns": 3}, {}, RateStep("rate")),
+        ("rated, discount pending (restart)", {"rated": True}, {"his_turn": False}, RateStep("finish")),
+        ("rated but paused", {"rated": True}, {"paused": True}, Skip("paused")),
+        ("discount failed last tick: retried", {"rated": True, "turns": 4}, {"his_turn": False}, RateStep("finish")),
+        ("discount retry past the TTL", {"rated": True, "expired": True}, {"his_turn": False}, RateStep("graduate")),
+        ("rated, bought before the discount", {"rated": True, "bought": True}, {}, RateStep("graduate")),
+        ("pic while forced (outside the audience)", {"pic": True}, {"forced": True}, RateStep("rate")),
+        ("we spoke last, no pic", {"turns": 1}, {"his_turn": False}, Skip("not_turn")),
+        ("cutoff-closed fan keeps the step", {"turns": 1}, {"fan_msg_n": 40}, RateStep("chat")),
+        ("payer gate is folded into bought by snap_of", {}, {"content_payer": True}, RateStep("chat")),
+        ("listed still wins", {"bought": True}, {"listed": True}, Skip("listed")),
+        ("muted creator", {"pic": True}, {"muted_creator": True}, Skip("muted")),
+    ]
+    for name, rk, sk, want in rows:
+        got = decide(replace(OK, rate=replace(R, **rk), **sk))
+        assert got == want, (name, got, want)
+    assert decide(replace(OK, his_turn=False, handoff=True, rate=replace(R, pic=True))) == RateStep("rate", True)
+
+
+def case_fan_turns() -> None:
+    rows = [([], 0), (["out"], 0), (["in"], 1), (["in", "in", "in"], 1), (["in", "out", "in"], 2),
+            (["out", "in", "in", "out", "in", "out"], 2)]
+    for dirs, want in rows:
+        assert d.fan_turns(dirs) == want, (dirs, d.fan_turns(dirs))
 
 
 def case_module_is_pure() -> None:

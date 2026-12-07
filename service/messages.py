@@ -674,11 +674,16 @@ async def _reconcile_chats(conn, items: list) -> list:
         if last:
             ins = sqlite_insert(Chat)
             ex = ins.excluded
+            newer = Chat.last_message_id < ex.last_message_id
+            if keep_newer:
+                synthetic = synthetic_msg_id_clause(Chat.last_message_id)
+                newer = or_(~synthetic & newer,
+                            synthetic & or_(Chat.last_message_at.is_(None), Chat.last_message_at < ex.last_message_at))
             await conn.execute(ins.on_conflict_do_update(
                 index_elements=["account_id", "fan_id"],
                 set_={"last_message_id": ex.last_message_id, "last_message_at": ex.last_message_at,
                       "last_message_preview": ex.last_message_preview},
-                where=(Chat.last_message_id.is_(None)) | (Chat.last_message_id < ex.last_message_id)), last)
+                where=or_(Chat.last_message_id.is_(None), newer)), last)
         out.append(len(unread) + len(guarded))
     return out
 

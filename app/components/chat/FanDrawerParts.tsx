@@ -412,6 +412,7 @@ export function ProfileCard({ fan }: { fan: FanRecord }) {
     ["Kids", fan.has_kids == null ? null : fan.has_kids ? "yes" : "no"],
     ["Pets", Array.isArray(fan.pets) && fan.pets.length ? fan.pets.map(petLabel).join(", ") : null],
     ["Style", fmtCommStyle(fan.communication_style) || null],
+    ["Pic rating", fan.pic_rating ? [fan.pic_rating.bucket, fan.pic_rating.desc].filter(Boolean).join(": ") : null],
   ];
   const shown = facts.filter(([, v]) => v);
   const timeline = (fan.recent_events_timeline ?? []).filter((t) => t?.event);

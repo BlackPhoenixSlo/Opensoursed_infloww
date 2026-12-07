@@ -252,8 +252,9 @@ async def enqueue_followup(
     run_at: datetime | None = None,
     created_by_employee_id: int | None = None,
     op_anchor: str | None = None,
+    rule_id: int | None = None,
 ) -> int | None:
-    rid = current_rule_id()
+    rid = current_rule_id() if rule_id is None else rule_id
     if rid is None:
         return await enqueue_job(account_id, kind, payload=payload, run_at=run_at,
                                  created_by_employee_id=created_by_employee_id, op_anchor=op_anchor)

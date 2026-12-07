@@ -9,6 +9,7 @@ import { relay, RelayError, STALE_CELL_GEN_EVENT } from "@/lib/relay";
 import { relaysOf, type RelayPart } from "@/lib/relayParts";
 import {
   CELL_DEADLINE_MS, CELL_PAINT_MS, cellsReducer, cellToken, followUps, greyAccounts, groupByCell, INITIAL_CELLS,
+  loadingAccounts,
   type Action, type CellMap, type CellsState, type PlacedAccount,
 } from "@/lib/cellInbox";
 
@@ -28,6 +29,7 @@ function refreshOnStale(event: Event) {
   if (reason) void refreshCellMap(reason === "stale").catch(() => {});
 }
 let grey: ReadonlySet<string> = new Set();
+let loading: ReadonlySet<string> = new Set();
 let lastDown = new Map<string, boolean>();
 let downCells: readonly DownCell[] = [];
 let mapGrey: readonly string[] = [];
@@ -101,6 +103,7 @@ export function forgetCellMap(): void {
   probes.clear();
   downCells = [];
   grey = new Set();
+  loading = new Set();
   streamGrey = new Set();
   mapGrey = [];
   bundleFlights.clear();
@@ -122,17 +125,23 @@ export function cellScopeToken(): string | null {
 
 export interface DownCell { cell: string; accounts: readonly PlacedAccount[] }
 
+const sameSet = (a: ReadonlySet<string>, b: ReadonlySet<string>) => a.size === b.size && [...a].every((id) => b.has(id));
+
 function regrey(): boolean {
   const answered = new Set(Object.values(sources.inbox.cells).flatMap((cell) => cell.outcome === "ok" ? cell.accounts : []));
-  const fallbackGrey = [...greyAccounts(sources.roster), ...greyAccounts(sources.seed)].filter((id) => !answered.has(id));
+  const fallback = (of: (s: CellsState) => ReadonlySet<string>) =>
+    [...of(sources.roster), ...of(sources.seed)].filter((id) => !answered.has(id));
   const down = [...lastDown].filter(([, d]) => d).map(([cell]) => cell).sort((a, b) => a.localeCompare(b))
     .map((cell) => ({ cell, accounts: (map?.accounts ?? []).filter((a) => a.cell === cell) }));
-  const g = new Set([...greyAccounts(sources.inbox), ...fallbackGrey, ...streamGrey, ...mapGrey]);
+  const g = new Set([...greyAccounts(sources.inbox), ...fallback(greyAccounts), ...streamGrey, ...mapGrey]);
+  const l = new Set([...loadingAccounts(sources.inbox), ...fallback(loadingAccounts)].filter((id) => !g.has(id)));
   const downSame = down.length === downCells.length && down.every((d, i) => d.cell === downCells[i].cell);
   if (!downSame) downCells = down;
-  if (g.size === grey.size && [...g].every((id) => grey.has(id))) return !downSame;
-  grey = g;
-  return true;
+  const greySame = sameSet(g, grey);
+  const loadingSame = sameSet(l, loading);
+  if (!greySame) grey = g;
+  if (!loadingSame) loading = l;
+  return !(downSame && greySame && loadingSame);
 }
 
 const upListeners = new Set<() => void>();
@@ -232,6 +241,10 @@ export function useGreyAccounts(): ReadonlySet<string> {
   return useSyncExternalStore(subscribe, () => grey, () => grey);
 }
 
+export function useLoadingAccounts(): ReadonlySet<string> {
+  return useSyncExternalStore(subscribe, () => loading, () => loading);
+}
+
 export function useDownCells(): readonly DownCell[] {
   return useSyncExternalStore(subscribe, () => downCells, () => downCells);
 }
@@ -268,23 +281,23 @@ export type CellResult<T> =
 
 export async function askCells<T>(
   m: CellMap, accounts: readonly string[], outer: AbortSignal | undefined,
-  run: (job: CellJob) => Promise<{ value: T; partial: string[]; refreshing?: string[] }>,
-  { source = "inbox", greyAfterMs, onLate, followUp = false }: {
-    source?: Source; greyAfterMs?: number; onLate?: (results: CellResult<T>[]) => void; followUp?: boolean;
+  run: (job: CellJob) => Promise<{ value: T; partial: string[]; refreshing?: string[]; failed?: string[] }>,
+  { source = "inbox", greyAfterMs, onLate, followUp = false, retry = false }: {
+    source?: Source; greyAfterMs?: number; onLate?: (results: CellResult<T>[]) => void; followUp?: boolean; retry?: boolean;
   } = {},
 ): Promise<CellResult<T>[]> {
   const scope = cellToken(m);
   const groups = groupByCell(accounts, m);
   const settled = new Map<string, CellResult<T>>();
   const all = Promise.all(groups.map(async ([cell, ids]) => {
-    if (!followUp) dispatch({ type: "ask", scope, cell, accounts: ids }, source);
+    if (!followUp) dispatch({ type: "ask", scope, cell, accounts: ids, retry }, source);
     const timer = AbortSignal.timeout(CELL_PAINT_MS);
     const signal = outer ? AbortSignal.any([outer, timer]) : timer;
     let result: CellResult<T>;
     try {
-      const { value, partial, refreshing } = await run({ cell, accounts: ids, signal });
-      dispatch(followUp ? { type: "followedUp", scope, cell, asked: ids, partial, refreshing }
-        : { type: "answered", scope, cell, partial, refreshing }, source);
+      const { value, partial, refreshing, failed } = await run({ cell, accounts: ids, signal });
+      dispatch(followUp ? { type: "followedUp", scope, cell, asked: ids, partial, refreshing, failed }
+        : { type: "answered", scope, cell, partial, refreshing, failed }, source);
       noteOutcome(cell, false, scope);
       result = { cell, accounts: ids, ok: true, value, partial };
     } catch (e) {
@@ -304,7 +317,7 @@ export async function askCells<T>(
       timer = setTimeout(() => {
         for (const [cell] of groups) {
           if (settled.has(cell)) continue;
-          dispatch({ type: "timedOut", scope, cell }, source);
+          dispatch({ type: "late", scope, cell }, source);
         }
         void all.then(onLate, () => {});
         resolve(groups.flatMap(([cell]) => settled.get(cell) ?? []));

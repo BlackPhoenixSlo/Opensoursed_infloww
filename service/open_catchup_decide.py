@@ -41,7 +41,11 @@ def missing(rows: list, have: AbstractSet[tuple[int, int]]) -> list[int]:
     return out
 
 
-def bumps(account_id: Any, rows: list, have: AbstractSet[tuple[int, int]], anchor: datetime | None,
+def from_fan(sender: Any, fan: Any) -> bool:
+    return sender is not None and fan is not None and str(sender) == str(fan)
+
+
+def bumps(rows: list, have: AbstractSet[tuple[int, int]], anchor: datetime | None,
           *, watcher: bool) -> list[dict]:
     if watcher or anchor is None:
         return []
@@ -53,8 +57,8 @@ def bumps(account_id: Any, rows: list, have: AbstractSet[tuple[int, int]], ancho
         fan, mid, lm = got
         sender = (lm.get("fromUser") or {}).get("id")
         at = parse_iso(lm.get("createdAt"))
-        if (fan, mid) in have or fan in seen or sender is None or str(sender) != str(fan) \
-                or str(sender) == str(account_id) or at is None or at <= anchor \
+        if (fan, mid) in have or fan in seen or not from_fan(sender, fan) \
+                or at is None or at <= anchor \
                 or int(ch.get("unreadMessagesCount") or 0) <= 0:
             continue
         seen.add(fan)

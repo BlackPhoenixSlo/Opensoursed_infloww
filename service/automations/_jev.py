@@ -42,7 +42,8 @@ def client(key: str, model: str, timeout_s: float, max_retries: int) -> Any:
 
 
 async def ask_one(client_of: Any, account_id: str | None, st: dict[str, Any], questions: dict[str, Any],
-                  model: str, timeout_s: float | None, error: type[Exception]) -> tuple[Any, int]:
+                  model: str, timeout_s: float | None, error: type[Exception],
+                  headers: dict[str, str] | None = None) -> tuple[Any, int]:
     from tenant_keys import typesafe_key_for
     if timeout_s is not None and timeout_s <= 0:
         raise error("deadline")
@@ -51,7 +52,8 @@ async def ask_one(client_of: Any, account_id: str | None, st: dict[str, Any], qu
         if not key:
             raise error("no TypeSafe key (agency or TYPESAFE_API_KEY)")
         t0 = time.perf_counter()
-        res = await asyncio.wait_for(client_of(key).system_one(st, questions, model=model), timeout_s)
+        extra = {"extra_headers": headers} if headers else {}
+        res = await asyncio.wait_for(client_of(key).system_one(st, questions, model=model, **extra), timeout_s)
         return res, int((time.perf_counter() - t0) * 1000)
     except error:
         raise

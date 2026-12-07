@@ -431,6 +431,7 @@ async function fetchCellsPage(
     const parts: CellPart[] = [];
     let partial: string[] = [];
     let refreshing: string[] = [];
+    const failed: string[] = [];
     const direct = new Map<string, Promise<void>>();
     const settled = new Map<string, PromiseSettledResult<ScannedChatsResponse>>();
     const readDirect = (id: string) => {
@@ -456,6 +457,7 @@ async function fetchCellsPage(
       }
       for (const c of b.chats) parts.push({ accountId: c.accountId, ...readChatPage(c.body as ScannedChatsResponse, c.accountId, qc, roster) });
       partial = [...new Set([...b.partial, ...b.failed])].filter((id) => !direct.has(id));
+      failed.push(...b.failed.filter((id) => !direct.has(id) && !b.late.includes(id)));
       refreshing = b.refreshing;
     }
     if (direct.size && !s.aborted) {
@@ -478,12 +480,13 @@ async function fetchCellsPage(
       }
       partial.push(id);
       if (r?.status === "rejected") {
+        failed.push(id);
         markIfUnknown(id, r.reason, seen);
         if (isDeepRefused(r.reason) || (cursorOf(id) > 0 && isRateLimited(r.reason))) refused ??= r.reason;
       }
     }
-    return { value: parts, partial, refreshing };
-  }, { followUp });
+    return { value: parts, partial, refreshing, failed };
+  }, { followUp, retry: refresh });
   signal?.throwIfAborted();
   if (refused) throw refused;
   const parts = results.flatMap((r) => r.ok ? r.value : []);

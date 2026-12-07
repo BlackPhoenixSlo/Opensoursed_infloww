@@ -72,6 +72,17 @@ async def _seed(aid: str, fan_id: int, msgs: list[tuple[str, str]]) -> None:
                           direction=d, body=body, created_at=_T0 + timedelta(minutes=i)))
 
 
+
+def _gif_jev(fits: float, alone: float):
+    from automations import _info_jev as ij
+    info = ij.Info({f: 0.0 for f in a05._EXTRACT_FIELDS}, None, [], "simple", fits, alone)
+
+    async def ask(*_a, **_k):
+        return info
+    real = ij.ask
+    ij.ask = ask
+    return lambda: setattr(ij, "ask", real)
+
 async def _turn(aid: str, fan_id: int, client) -> a05.TurnOutcome:
     model = await a05.resolve_model(aid, a05._PURPOSE, None)
     cfg = await a05._load_run_config(aid, {}, a05._PayloadKnobs.of({}), model=model,
@@ -172,9 +183,9 @@ async def case_lost_slot_at_sticker():
         def mark_chat_read(self, chat_id) -> dict:
             self.read += 1
             return super().mark_chat_read(chat_id)
-    of, real_roll = _OF(), cs.roll_mode
+    of = _OF()
     cs._last_sent.clear()
-    cs.roll_mode = lambda *a, **k: "allow"
+    undo = _gif_jev(0.9, 0.1)
     try:
         with _patched_llm("omg ur funny\nSTICKER: laugh"), \
                 _harness.slot_lost_at_hold(a05, 2) as calls:
@@ -184,7 +195,7 @@ async def case_lost_slot_at_sticker():
             except run_slot.SlotLost:
                 pass
     finally:
-        cs.roll_mode = real_roll
+        undo()
         cs._last_sent.clear()
     assert calls[0] == 2 and of.sent == [(fid, "omg ur funny")], (calls, of.sent)
     f = await _fan(aid, fid)

@@ -5,7 +5,7 @@ import { act, cleanup, renderHook } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 
-import { useSendMessage } from "@/hooks/useSendMessage";
+import { scriptSendBlock, useSendMessage } from "@/hooks/useSendMessage";
 import { rosterCountsKey, resetRosterCountsModuleState } from "@/hooks/useRosterCounts";
 import { relay, RelayError, sendTransportOutcome, type OFChatItem, type VaultMedia } from "@/lib/relay";
 import { sendStash } from "@/lib/sendStash";
@@ -119,6 +119,116 @@ beforeEach(() => {
   client = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: Infinity } } });
 });
 afterEach(() => { cleanup(); vi.clearAllMocks(); perf.events.length = 0; perf.throwOn = null; });
+
+it.each([false, true])("serializes same-fan POSTs when the first rejects: %s", async (rejects) => {
+  let finish!: () => void;
+  vi.mocked(relay.post).mockImplementationOnce(() => new Promise((resolve, reject) => {
+    finish = () => rejects ? reject(new TypeError("Failed to fetch")) : resolve({ id: 998, media: [] });
+  }));
+  const hookHandle = stubHandle();
+  const { result } = renderHook(() => ({
+    first: useSendMessage({ accountId: ACCT, fanId: FAN, hookHandle }),
+    second: useSendMessage({ accountId: ACCT, fanId: String(FAN), hookHandle }),
+  }), { wrapper });
+  await act(async () => {
+    void result.current.first.send({ text: "first" });
+    void result.current.second.send({ text: "second" });
+  });
+  const queued = vi.mocked(relay.post).mock.calls.map(([, body]) => body);
+  expect(hookHandle.appendLocal).toHaveBeenCalledTimes(2);
+  await act(async () => finish());
+
+  expect(queued).toEqual([expect.objectContaining({ text: "first" })]);
+  expect(relay.post).toHaveBeenCalledTimes(2);
+  expect(relay.post).toHaveBeenLastCalledWith(
+    expect.any(String), expect.objectContaining({ text: "second" }), expect.anything(),
+  );
+});
+
+it("blocks the same script step across remount, while allowing another step or fan", async () => {
+  let finish!: (receipt: unknown) => void;
+  vi.mocked(relay.post).mockImplementationOnce(() => new Promise((resolve) => { finish = resolve; }));
+  const hookHandle = stubHandle();
+  const render = (fanId: number | string) =>
+    renderHook(() => useSendMessage({ accountId: ACCT, fanId, hookHandle }), { wrapper });
+  const first = render(FAN);
+  const step = { text: "first", script: { scriptId: "promo", scriptStep: 1 }, savedReplyId: 1 };
+  let sending!: ReturnType<typeof first.result.current.send>;
+  await act(async () => { sending = first.result.current.send(step); });
+  first.unmount();
+  const remounted = render(String(FAN));
+  const otherFan = render(OTHER);
+  try {
+    await act(async () => {
+      expect(scriptSendBlock(ACCT, String(FAN), step.script)).toBeDefined();
+      expect(scriptSendBlock(ACCT, OTHER, step.script)).toBeUndefined();
+      void remounted.result.current.send({ ...step, script: { ...step.script, scriptStep: 2 } });
+      await otherFan.result.current.send(step);
+    });
+  } finally {
+    await act(async () => { finish({ id: 998, media: [] }); await sending; });
+  }
+  expect(vi.mocked(relay.post).mock.calls.filter(([path]) => path.endsWith("/messages")).map(([path, body]) =>
+    [path, (body as { text: string }).text])).toEqual([
+    [`/api/of/v2/chats/${FAN}/messages`, "first"],
+    [`/api/of/v2/chats/${OTHER}/messages`, "first"],
+    [`/api/of/v2/chats/${FAN}/messages`, "first"],
+  ]);
+});
+
+it.each([false, true])("only releases a failed script step for resubmission when certain: %s", async (uncertain) => {
+  const { result } = renderHook(() => useSendMessage({ accountId: ACCT, fanId: FAN, hookHandle: stubHandle() }), { wrapper });
+  const step = { text: "promo", script: { scriptId: "failed promo", scriptStep: uncertain ? 2 : 1 } };
+  vi.mocked(relay.post).mockRejectedValueOnce(uncertain ? new TypeError("Failed to fetch") : new RelayError(400, {}));
+  await act(async () => {
+    const outcome = await result.current.send(step);
+    expect(scriptSendBlock(ACCT, FAN, step.script)?.uncertain).toBe(uncertain ? true : undefined);
+    await result.current.retry(outcome!.tempId);
+  });
+  expect(relay.post).toHaveBeenCalledTimes(uncertain ? 1 : 2);
+});
+
+it.each([false, true])("holds a scheduled step through its enqueue (uncertain: %s)", async (uncertain) => {
+  const { result } = renderHook(() => useSendMessage({ accountId: ACCT, fanId: FAN, hookHandle: stubHandle() }), { wrapper });
+  const script = { scriptId: "scheduled promo", scriptStep: uncertain ? 2 : 1 };
+  let fail!: (error: unknown) => void;
+  vi.mocked(relay.post).mockImplementationOnce(() => new Promise((_resolve, reject) => { fail = reject; }));
+  const error = uncertain ? new TypeError("Failed to fetch") : new RelayError(400, {});
+  await act(async () => {
+    const sending = result.current.send({ text: "later", scheduledAt: new Date(Date.now() + 60_000).toISOString(), script });
+    expect(scriptSendBlock(ACCT, FAN, script)).toEqual({ reason: "This script step is still sending" });
+    fail(error);
+    await expect(sending).rejects.toBe(error);
+  });
+  const block = scriptSendBlock(ACCT, FAN, script);
+  if (uncertain) expect(block?.uncertain).toBe(true);
+  else expect(block).toBeUndefined();
+  expect(relay.post).toHaveBeenCalledTimes(1);
+});
+
+it("lets the next same-fan POST through after a stalled POST", async () => {
+  vi.useFakeTimers();
+  let finish!: (receipt: unknown) => void;
+  vi.mocked(relay.post).mockImplementationOnce(() => new Promise((resolve) => { finish = resolve; }));
+  const hookHandle = stubHandle();
+  const { result } = renderHook(() => useSendMessage({ accountId: ACCT, fanId: FAN, hookHandle }), { wrapper });
+  try {
+    await act(async () => {
+      void result.current.send({ text: "first" });
+      void result.current.send({ text: "second" });
+      await vi.advanceTimersByTimeAsync(64_999);
+    });
+    expect(relay.post).toHaveBeenCalledTimes(1);
+    await act(async () => { await vi.advanceTimersByTimeAsync(1); });
+    expect(vi.mocked(relay.post).mock.calls.map(([, body]) => body)).toEqual([
+      expect.objectContaining({ text: "first" }), expect.objectContaining({ text: "second" }),
+    ]);
+    expect(hookHandle.reconcileLocal).toHaveBeenCalledTimes(1);
+  } finally {
+    await act(async () => { finish({ id: 998, media: [] }); });
+    vi.useRealTimers();
+  }
+});
 
 describe("useSendMessage chat-list cache scoping", () => {
   it("lifts the row to the top of the UNFILTERED cache but patches filtered caches in place", async () => {
@@ -612,18 +722,22 @@ describe("useSendMessage chat.send timing", () => {
     expect(sendEvents()[1].meta).toMatchObject({ outcome: "upload_failed", postMs: null });
   });
 
-  it("a send cancelled during upload logs cancelled", async () => {
+  it("a script send cancelled during upload releases its step and logs cancelled", async () => {
     let land!: (m: VaultMedia[]) => void;
     const done = new Promise<VaultMedia[]>((r) => { land = r; });
     const file = new File(["x"], "a.jpg", { type: "image/jpeg" });
     const result = render();
+    const script = { scriptId: "cancelled promo", scriptStep: 1 };
     let tempId = 0;
     await act(async () => {
-      tempId = (await result.current.send({ text: "pic", uploads: [{ file, previewUrl: null, done, cancel: () => {} }] }))!.tempId;
+      tempId = (await result.current.send({ text: "pic", script, uploads: [{ file, previewUrl: null, done, cancel: () => {} }] }))!.tempId;
     });
+    expect(scriptSendBlock(ACCT, FAN, script)).toBeDefined();
     act(() => { result.current.cancelOptimistic(tempId); });
     await act(async () => { land([{ id: 5, type: "photo", files: null }]); await done; });
     await act(async () => { await Promise.resolve(); });
+    expect(scriptSendBlock(ACCT, FAN, script)).toBeUndefined();
+    expect(relay.post).not.toHaveBeenCalled();
     expect(sendEvents()[1]).toMatchObject({ phase: "error", meta: { outcome: "cancelled" } });
   });
 

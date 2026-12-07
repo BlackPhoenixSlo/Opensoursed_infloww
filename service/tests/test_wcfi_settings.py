@@ -148,6 +148,18 @@ def case_validate_on_save():
 
 
 
+def case_unhashable_question_keys_and_huge_integers():
+    for key in ([], {}):
+        tuning = {"questions": [{"key": key}], "max_turns": 10**400,
+                  "reply_temperature": 10**400, "think_s": {"simple": [0, 10**400]}}
+        errors = ws.validate(tuning)
+        assert set(errors) == {"questions.0", "max_turns", "reply_temperature", "think_s.simple"}, errors
+        settings = ws.Settings.from_steps({"tuning": tuning})
+        assert settings.questions == ws.DEFAULTS.questions
+        assert settings.max_turns == 60 and settings.reply_temperature == 1.5
+        assert settings.think["simple"] == (0.0, ws.THINK_MAX_S)
+
+
 def case_pace_knobs():
     assert (DEFAULTS.pace_on, DEFAULTS.read_wpm) == (True, 200)
     assert DEFAULTS.think == {"simple": (0.2, 1.0), "standard": (1.0, 3.0), "complex": (3.0, 10.0),
@@ -169,6 +181,62 @@ def case_pace_knobs():
     assert ws.validate({"pace_on": False, "read_wpm": 250, "think_s": {"sensitive": [5, 12.5]}}) == {}
     lim = ws.limits_json()
     assert lim["read_wpm"] == [60, 1000] and lim["think_max"] == 60 and lim["kinds"] == list(wp.KINDS), lim
+
+
+def case_gif_and_emoji_knobs():
+    assert (DEFAULTS.gifs_on, DEFAULTS.gif_pct, DEFAULTS.emojis_on, DEFAULTS.emoji_pct) == (True, None, True, None)
+    s = Settings.from_steps({"tuning": {"gifs_on": False, "gif_pct": 30, "emojis_on": False, "emoji_pct": 70.0}})
+    assert (s.gifs_on, s.gif_pct, s.emojis_on, s.emoji_pct) == (False, 30, False, 70), s
+    assert type(s.emoji_pct) is int
+    bad = Settings.from_steps({"tuning": {"gifs_on": "no", "gif_pct": 101, "emoji_pct": 2.5}})
+    assert (bad.gifs_on, bad.gif_pct, bad.emoji_pct) == (True, None, None), bad
+    assert Settings.from_steps({"tuning": s.to_json()}) == s
+    assert ws.validate({"gifs_on": 1, "gif_pct": -1, "emojis_on": True, "emoji_pct": None}) == {
+        "gifs_on": "must be true or false", "gif_pct": "must be a whole percent from 0 to 100, or empty"}
+    assert ws.validate({"gif_pct": 0, "emoji_pct": 100}) == {}
+    huge = 10**400
+    assert set(ws.validate({"gif_pct": huge, "emoji_pct": -huge, "max_turns": huge, "reply_temperature": huge,
+                            "think_s": {"simple": [0, huge]}})) == {
+        "gif_pct", "emoji_pct", "max_turns", "reply_temperature", "think_s.simple"}
+    big = Settings.from_steps({"tuning": {"gif_pct": huge, "max_turns": huge, "think_s": {"simple": [huge, huge]}}})
+    assert big.gif_pct is None and big.max_turns == ws.LIMITS["max_turns"][1], big
+
+
+def case_pct_hit_is_seeded():
+    assert all(ws.pct_hit(None, str(i)) for i in range(50))
+    assert not any(ws.pct_hit(0, str(i)) for i in range(50))
+    assert all(ws.pct_hit(100, str(i)) for i in range(50))
+    hits = [ws.pct_hit(30, f"s{i}") for i in range(2000)]
+    assert hits == [ws.pct_hit(30, f"s{i}") for i in range(2000)], "same seed, same roll"
+    assert 0.25 < sum(hits) / len(hits) < 0.35, sum(hits)
+
+
+def case_gif_verdict_table():
+    from automations import _info_jev as ij
+    info = lambda fits, alone: ij.Info({}, None, [], "simple", fits, alone)  # noqa: E731
+    assert (ij.GIF_FITS_MIN, ij.GIF_ALONE_MIN) == (0.6, 0.7)
+    for got, want in ((None, "skip"), (info(None, None), "skip"), (info(0.59, 0.99), "skip"),
+                      (info(0.6, 0.69), "allow"), (info(0.9, None), "allow"), (info(0.6, 0.7), "solo")):
+        assert ij.gif_verdict(got) == want, (got, want)
+    def mode(info, opener=None, on=True, tuning=None, fan=1):
+        cfg = SimpleNamespace(account_id="gifmode", sticker_cfg=SimpleNamespace(enabled=on, gap_min=0.0),
+                              settings=Settings.from_steps({"tuning": tuning or {}}))
+        t = SimpleNamespace(cfg=cfg, info=info, c=SimpleNamespace(fan_id=fan, last_in_id="9", last_body="lol"))
+        return wc._turn_gif_mode(t, opener)[0]
+    yes = info(0.9, 0.1)
+    assert mode(yes) == "allow" and mode(info(0.9, 0.9)) == "solo"
+    assert mode(yes, opener=object()) == mode(yes, on=False) == mode(None) == "skip"
+    assert mode(yes, tuning={"gifs_on": False}) == mode(yes, tuning={"gif_pct": 0}) == "skip"
+    assert mode(ij.Info({}, None, [], "sensitive", 0.9, 0.9)) == "skip"
+    kept = sum(mode(yes, tuning={"gif_pct": 40}, fan=i) == "allow" for i in range(1000))
+    assert 330 < kept < 470, kept
+    res = SimpleNamespace(nouls={"gif_fits": SimpleNamespace(noul=0.7), "gif_alone": SimpleNamespace(noul=0.2)})
+    assert ij._gif_probs(res) == (0.7, 0.2)
+    for bad in ({}, {"gif_fits": SimpleNamespace(noul=0.7)},
+                {"gif_fits": SimpleNamespace(noul="x"), "gif_alone": SimpleNamespace(noul=0.2)},
+                {"gif_fits": SimpleNamespace(noul=float("nan")), "gif_alone": SimpleNamespace(noul=0.2)}):
+        assert ij._gif_probs(SimpleNamespace(nouls=bad)) == (None, None), bad
+
 
 if __name__ == "__main__":
     _harness.run()

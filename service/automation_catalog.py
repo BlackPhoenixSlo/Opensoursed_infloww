@@ -16,12 +16,10 @@ _CATALOG: dict[str, dict[str, Any]] = {
                    "whichever comes first — it can send ONE closing PPV (the "
                    "caption and price below, the media you pick), then your team "
                    "takes over. Leave media empty to just stop when the chat ends.",
-        "example": "every 60s · limit 200 · max_replies 25 · history_tail 40",
+        "example": "every 60s · limit 200 · max_replies 25",
         "knobs": [
             {"key": "limit", "type": "int", "min": 1, "hint": "Chats scanned per tick"},
             {"key": "max_replies", "type": "int", "min": 1, "hint": "Max replies sent per tick"},
-            {"key": "history_tail", "type": "int", "min": 1, "max": 40, "default": 20,
-             "hint": "Recent messages the AI reads"},
             {"key": "model", "type": "str", "hint": "LLM override (else account default)"},
             {"key": "dry_run", "type": "bool", "hint": "generate but don't send"},
             {"key": "force_ids", "type": "ids", "hint": "[fan_id,…] target specific fans (bypasses gates)"},
@@ -37,11 +35,16 @@ _CATALOG: dict[str, dict[str, Any]] = {
              "default": 1000, "prefill": True,
              "hint": "Closing PPV price in cents, $3-$200 (1000 = $10)"},
             {"key": "closing_offers", "type": "json",
-             "hint": "Up to 6 closing offers [{label, ref: vf:<id>|of:<id>, caption}]: at the close Jev picks the one "
-                     "he is most into and sends up to 3 unsent items from its folder; else the media above"},
-            {"key": "closing_prices", "type": "json",
-             "hint": "Closing PPV price arms in whole dollars, e.g. [95, 145]: each fan gets one at random "
-                     "(empty = the price above)"},
+             "hint": "Up to 6 closing offers [{label, refs: [vf:<id>|of:<id>, ...], caption}]: at the close Jev picks "
+                     "the one he is most into and sends a tease bundle from its folders (topped up from the other "
+                     "offers'); too few tease items: the media above"},
+            {"key": "closing_prices", "type": "json", "default": [95, 145],
+             "hint": "Bundle price arms in whole dollars, default [95, 145]: each fan gets one at random "
+                     "([] = the price above)"},
+            {"key": "bundle_photos", "type": "int", "min": 0, "max": 40, "default": 25,
+             "hint": "Photos in the closing tease bundle (sfw / suggestive only)"},
+            {"key": "bundle_videos", "type": "int", "min": 0, "max": 10, "default": 7,
+             "hint": "Videos in the closing tease bundle; photos + videos at most 40, both 0 = no bundle"},
             {"key": "tuning", "type": "json", "default": wcfi_settings.DEFAULTS.to_json(),
              "limits": wcfi_settings.limits_json(),
              "hint": "Welcome chat settings: questions, style and breather lines, reply limits"},

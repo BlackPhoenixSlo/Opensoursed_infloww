@@ -2,7 +2,7 @@
 
 
 import { useLayoutEffect, useRef, type HTMLAttributes, type RefObject } from "react";
-import { ArrowUpDown, Plus } from "lucide-react";
+import { ArrowUpDown, EyeOff, Plus, UserX } from "lucide-react";
 
 import { CreatorPlatformBadge } from "@/components/shell/PlatformSwitcher";
 import { MissingCells } from "@/components/ui/MissingCells";
@@ -24,6 +24,7 @@ import { circleTitle, type RedCircle } from "./redCircle";
 import { OweMiniBadge, UnreadMiniBadge } from "./UnreadMiniBadge";
 import { useCreatorTabs, useShownCreatorTabs, useTwoRows, type CreatorSort, type CreatorTabsStore } from "./useCreatorTabs";
 import { useFanListMenu } from "./useFanListMenu";
+import { NO_CHATTER_TITLE, NO_MARK, NOBODY_TITLE, type WatchMark } from "./watchMark";
 import { stripLayout, TAB_MAX_PX, useStripWidth, type Density } from "./stripLayout";
 
 const G = MP.creatorTabs;
@@ -53,7 +54,7 @@ export function CreatorTabs() {
   const store = useCreatorTabs();
   const { ready, close, reopen, reorder, sort, setSort } = store;
   const { twoRows } = useTwoRows();
-  const { open, circles, ambers, missing } = useShownCreatorTabs(store);
+  const { open, circles, ambers, marks, missing } = useShownCreatorTabs(store);
   const track = useOnScreenLease("strip");
   const { scope, setScope } = useScope();
   const { warm, hoverThen, clearHover } = useCreatorWarmUp();
@@ -119,6 +120,7 @@ export function CreatorTabs() {
               account={a}
               circle={circles[a.id]}
               amber={ambers[a.id]}
+              marks={marks[a.id] ?? NO_MARK}
               active={a.id === activeId}
               density={density}
               twoRows={rows === 2}
@@ -159,11 +161,12 @@ export function CreatorTabs() {
 }
 
 function CreatorTab({
-  account, circle, amber, active, density, twoRows, dragging, dropMark, dragProps, onMove, tabRef, leaseRef, onPick, onClose, onHover, onHoverEnd,
+  account, circle, amber, marks, active, density, twoRows, dragging, dropMark, dragProps, onMove, tabRef, leaseRef, onPick, onClose, onHover, onHoverEnd,
 }: {
   account: AccountMeta;
   circle: RedCircle;
   amber: AmberCircle;
+  marks: WatchMark;
   active: boolean;
   density: Density;
   twoRows: boolean;
@@ -181,7 +184,8 @@ function CreatorTab({
 }) {
   const name = account.nickname || account.id;
   const mark = useLiveMark(account);
-  const title = [name, circleTitle(circle), amberTitle(amber), mark?.title].filter(Boolean).join(" — ");
+  const watched = [marks.nobody && NOBODY_TITLE, marks.noChatter && NO_CHATTER_TITLE].filter(Boolean);
+  const title = [name, circleTitle(circle), amberTitle(amber), ...watched, mark?.title].filter(Boolean).join(" — ");
   const layout = CREATOR_TAB_DENSITY[density];
   const unknown = [
     circle.kind === "grey" && circleTitle(circle),
@@ -234,12 +238,15 @@ function CreatorTab({
               <span className={cn(G.name, "min-w-0 truncate", layout.name)}>{name}</span>
               <span className={layout.platform}><CreatorPlatformBadge account={account} always /></span>
             </span>
-            {(circle.kind === "count" || amber.kind === "count") && (
+            {(circle.kind === "count" || amber.kind === "count" || watched.length > 0) && (
               <>{" "}<span className={cn("flex flex-none items-center gap-0.5", layout.label)}>
                 {circle.kind === "count" && <UnreadMiniBadge count={circle.text} className={layout.unread} />}
                 {amber.kind === "count" && <OweMiniBadge count={amber.text} className={layout.owe} />}
+                {marks.nobody && <EyeOff data-watch="nobody" aria-hidden className="size-3 flex-none text-warn" />}
+                {marks.noChatter && <UserX data-watch="no-chatter" aria-hidden className="size-3 flex-none text-err" />}
               </span></>
             )}
+            {watched.length > 0 && <>{" "}<span className="sr-only">{watched.join(". ")}</span></>}
             {unknown && <>{" "}<span className="sr-only">{unknown}</span></>}
           </span>
           <MarkWords mark={mark} />

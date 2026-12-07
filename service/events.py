@@ -169,6 +169,12 @@ def badge_tab_accounts() -> frozenset[str]:
     return frozenset(a for a in _tab_clamps() - _tab_clamps(badges=False) if not accounts.is_watcher(a))
 
 
+def tab_scopes(user_id: str | None, chatter_id: str | None) -> list[tuple[str, frozenset[str] | None, bool]]:
+    def own(s: _Sub) -> bool:
+        return s.chatter == chatter_id if chatter_id is not None else s.chatter is None and user_id in s.agencies
+    return [(s.scope, s.accounts, own(s)) for s in list(_subs.values()) if s.tab and not s.ended]
+
+
 def _tab_clamps(badges: bool = True) -> set[str]:
     return {a for s in list(_subs.values()) if s.tab and s.accounts is not None and (badges or s.scope != "badges")
             for a in s.accounts}
@@ -238,7 +244,7 @@ async def handle_event(event: dict) -> None:
     relay_hooks.fire_inbound_message(account_id, event_type, event)
     prior = event_transcoder.patch_inbox_at_receipt(account_id, event)
     event_transcoder.drop_unsent_thread_pages(account_id, event)
-    _bump(account_id, event, prior)
+    bump_inbound(account_id, event, prior)
 
     events_persist.enqueue(account_id, event_type, persistable, event, prior)
 
@@ -261,7 +267,7 @@ def _first_bump(account_id: Any, frame: dict) -> bool:
     return True
 
 
-def _bump(account_id: Any, event: dict, prior: Any) -> None:
+def bump_inbound(account_id: Any, event: dict, prior: Any) -> None:
     try:
         import accounts
         if account_id is None or accounts.is_watcher(str(account_id)):
@@ -273,6 +279,11 @@ def _bump(account_id: Any, event: dict, prior: Any) -> None:
             log.info("chat_bumped account=%s subs=%d", account_id, _fanout(frame))
     except Exception:  # noqa: BLE001 — the +1 is a hint; the roster poll catches up
         log.warning("chat_bumped failed account=%s", account_id, exc_info=True)
+
+
+def bump_head(account_id: str, lm: dict) -> None:
+    event = {"api2_chat_message": lm, "__account_id": account_id}
+    bump_inbound(account_id, event, event_transcoder.patch_inbox_at_receipt(account_id, event))
 
 
 async def broadcast(event: dict) -> int:

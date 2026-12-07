@@ -150,9 +150,11 @@ def _validate_payload_for_kind(kind: str, payload: Any) -> dict:
         from automations import wcfi_settings
         if "tuning" in out and (errors := wcfi_settings.validate(out["tuning"])):
             raise HTTPException(422, wcfi_settings.error_detail(errors))
-        from automations import wcfi_offers
+        out = wcfi_settings.canonical_steps(out)
+        from automations import wcfi_bundle, wcfi_offers
         errors = {**(wcfi_offers.validate_offers(out["closing_offers"]) if "closing_offers" in out else {}),
-                  **(wcfi_offers.validate_prices(out["closing_prices"]) if "closing_prices" in out else {})}
+                  **(wcfi_offers.validate_prices(out["closing_prices"]) if "closing_prices" in out else {}),
+                  **wcfi_bundle.validate_counts(out)}
         if errors:
             raise HTTPException(422, "; ".join(f"{k}: {v}" for k, v in list(errors.items())[:3]))
     if kind == "send_welcome":

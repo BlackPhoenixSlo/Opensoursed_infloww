@@ -6,7 +6,7 @@ import re
 from datetime import timedelta
 from typing import Any
 
-from circles import roster_count
+from circles import roster_count, waiting_since
 from dataset import MANAGER, SLOTS, Dataset, asset, iso
 
 PURCHASE_KINDS = {"ppv_message": "message", "custom": "message", "ppv_post": "post", "ppv_stream": "stream"}
@@ -131,6 +131,15 @@ class Fixtures:
                 "hasUnread": unread > 0, "unreadMessagesCount": unread, "isOnline": online,
                 "canSendMessage": True, "canNotSendReason": None, "isMutedNotifications": False,
                 "canGoToProfile": True, "hasUnreadTips": False, "countPinnedMessages": 0}
+
+    def with_watch(self, counts: dict[str, Any], real: dict[str, Any]) -> dict[str, Any]:
+        if not isinstance(real.get("watch"), dict):
+            return counts
+        watch = {}
+        for aid, w in real["watch"].items():
+            since = waiting_since(self.chats(aid)) if aid in self.by_id else None
+            watch[aid] = {**w, **({"waiting_since": since} if since is not None else {})}
+        return {**counts, "now": real.get("now"), "watch": watch}
 
     def answer(self, method: str, path: str, q: dict[str, list[str]], account: str | None) -> Any:
         one = lambda k: (q.get(k) or [None])[0]  # noqa: E731

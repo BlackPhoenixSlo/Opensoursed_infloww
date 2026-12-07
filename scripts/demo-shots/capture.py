@@ -137,6 +137,9 @@ class Router:
             real = (res.json() or {}).get("rules", []) if res.ok else []
             kinds = {r.get("kind") for r in real}
             body = {"rules": real + [r for r in body["rules"] if r["kind"] not in kinds]}
+        if p == "/admin/accounts/roster-counts" and request.method == "GET" and isinstance(body, dict):
+            res = route.fetch()
+            body = self.fx.with_watch(body, res.json() if res.ok else {})
         if body is not None:
             return route.fulfill(status=200, content_type="application/json", body=json.dumps(body))
         if p.startswith("/api/"):

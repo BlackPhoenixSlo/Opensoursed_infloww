@@ -111,7 +111,7 @@ async def case_owner_gets_one_bump_on_every_stream_kind_and_no_ring_entry():
         other = events._register("badges", frozenset({B}), frozenset({OWNER}))
         seq = events._ring.seq
         with _logged() as lines:
-            events._bump(A, dm(A, 6), None)
+            events.bump_inbound(A, dm(A, 6), None)
         assert lines == [f"chat_bumped account={A} subs=3"], lines
         assert events._ring.seq == seq, "a bump is no ring entry: no replay, no seq a chatter could count"
         for sub in (badges, model, everything):
@@ -122,9 +122,9 @@ async def case_owner_gets_one_bump_on_every_stream_kind_and_no_ring_entry():
 async def case_watcher_and_restricted_fan_send_nothing():
     with _clean(watchers=frozenset({A}), restricted={B: {7}}):
         sub = events._register("badges", frozenset({A, B}), frozenset({OWNER}))
-        events._bump(A, dm(A, 6), None)
-        events._bump(B, dm(B, 7), None)
-        events._bump(B, dm(B, 8), None)
+        events.bump_inbound(A, dm(A, 6), None)
+        events.bump_inbound(B, dm(B, 7), None)
+        events.bump_inbound(B, dm(B, 8), None)
         assert _bumps(sub) == [bumped(8, aid=B)]
 
 
@@ -136,8 +136,8 @@ async def case_bound_chatter_gets_own_group_bump_only_and_owner_gets_both():
         owner = events._register("badges", frozenset({A}), frozenset({OWNER}))
         free = events._register("badges", frozenset({A}), frozenset({OWNER}), chatter="ch-free")
         seq = events._ring.seq
-        events._bump(A, dm(A, 5), None)
-        events._bump(A, dm(A, 6, mid=2), None)
+        events.bump_inbound(A, dm(A, 5), None)
+        events.bump_inbound(A, dm(A, 6, mid=2), None)
         for scope, sub in subs.items():
             assert _bumps(sub) == [bumped(5)], (scope, "odd fan = group 2 only")
         assert _bumps(owner) == [bumped(5), bumped(6, mid=2)]
@@ -150,7 +150,7 @@ async def case_chatter_without_a_cached_split_config_gets_no_bump():
         split_inbox._configs.pop(A, None)
         chatter = events._register("badges", frozenset({A}), frozenset({OWNER}), chatter=BOUND)
         owner = events._register("badges", frozenset({A}), frozenset({OWNER}))
-        events._bump(A, dm(A, 5), None)
+        events.bump_inbound(A, dm(A, 5), None)
         assert _bumps(chatter) == [], "a miss could hide a binding: deny"
         assert _bumps(owner) == [bumped(5)]
 

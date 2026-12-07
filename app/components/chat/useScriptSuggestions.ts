@@ -5,12 +5,13 @@ import { useMemo, useRef } from "react";
 
 import type { FanId } from "@/lib/fanId";
 import { SCRIPT_SOURCE, type ScriptSourceSlot, type SourceStep } from "@/lib/chatSlots";
+import { scriptSendBlock, useScriptSendBlocks, type SendOutcome } from "@/hooks/useSendMessage";
 import { useSavedReplies } from "@/hooks/useSavedReplies";
 import { useScriptCursor } from "@/hooks/useScriptCursor";
 import { sequenceSteps } from "@/components/growth/scriptsPageState";
 
 import type { ComposerDraft } from "./composerDraft";
-import { EMPTY_SCRIPT_PROGRESS, canSkip, epochOf, scriptProgress } from "./scriptProgress";
+import { EMPTY_SCRIPT_PROGRESS, canSkip, epochOf, scriptProgress, type ScriptProgressAction } from "./scriptProgress";
 import { fromLocal as savedReplyToPicked, type PickedTemplate } from "./TemplatePicker";
 
 const NO_SOURCE: ReturnType<ScriptSourceSlot["useSource"]> = {
@@ -44,24 +45,32 @@ export function useScriptSuggestions(accountId: string | null, fanId: FanId | nu
     }] : [];
   }, [scriptCursor, replyQ.data, source.next]);
 
+  useScriptSendBlocks();
   const progress = useRef(EMPTY_SCRIPT_PROGRESS);
+  function dispatch(action: ScriptProgressAction) {
+    progress.current = scriptProgress(progress.current, action);
+  }
 
-  function afterSend(picked: ComposerDraft["script"]) {
+  async function afterSend(picked: ComposerDraft["script"], sending: Promise<SendOutcome | void>) {
     if (!picked) return;
     const { scriptId, scriptStep } = picked;
     const token = epochOf(progress.current, scriptId);
-    return (failed: boolean) => {
+    try {
+      const result = await sending;
+      if (result && !(await result.settled).sent) return;
       if (epochOf(progress.current, scriptId) !== token) return;
       if (SCRIPT_SOURCE?.owns(scriptId)) {
-        if (!failed) source.markSent(scriptId, scriptStep);
+        source.markSent(scriptId, scriptStep);
       } else {
         setScriptCursor({ scriptId, step: scriptStep });
       }
-    };
+    } catch {
+      return;
+    }
   }
 
   function dismiss(scriptId: string) {
-    progress.current = scriptProgress(progress.current, { type: "end", scriptId });
+    dispatch({ type: "end", scriptId });
     if (SCRIPT_SOURCE?.owns(scriptId)) source.dismiss();
     else setScriptCursor(null);
   }
@@ -69,11 +78,14 @@ export function useScriptSuggestions(accountId: string | null, fanId: FanId | nu
   function skip(scriptId: string, step: number) {
     const now = Date.now();
     if (!canSkip(progress.current, now)) return;
-    progress.current = scriptProgress(progress.current, { type: "skip", scriptId, now });
+    dispatch({ type: "skip", scriptId, now });
     if (SCRIPT_SOURCE?.owns(scriptId)) source.skip(scriptId, step);
     else setScriptCursor({ scriptId, step });
   }
-  return { activeScriptId: scriptCursor?.scriptId ?? null, pinnedScriptId: source.scriptId, nextSteps, afterSend, dismiss, skip };
+  return { activeScriptId: scriptCursor?.scriptId ?? null, pinnedScriptId: source.scriptId,
+    nextSteps: nextSteps.filter(({ scriptId, step }) =>
+      !scriptSendBlock(accountId, fanId, { scriptId, scriptStep: step })),
+    afterSend, dismiss, skip };
 }
 
 function sourceStepPicked(n: SourceStep): PickedTemplate {

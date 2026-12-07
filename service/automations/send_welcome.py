@@ -243,6 +243,7 @@ class _RunCtx:
     media_ids: tuple[int, ...]
     price_cents: int
     owners: frozenset[int]
+    withheld: Mapping[int, frozenset[int]]
     unsend_minutes: int
     follow_back: bool
     follow_back_gate: bool
@@ -321,7 +322,7 @@ def _burst_media(ctx: _RunCtx, fan_id: int) -> tuple[list[int], int]:
     # a paid message never re-sells media he already owns: text alone, free
     if fan_id in ctx.owners:
         return [], 0
-    return media_ids, ctx.price_cents
+    return extras.free_media(media_ids, dict(ctx.withheld), fan_id), ctx.price_cents
 
 
 async def _hold_bubble(ctx: _RunCtx, fan_id: int, idx: int, part: str,
@@ -857,6 +858,8 @@ async def run(account_id: str, payload: dict, *, run_id: int) -> dict:
         skip_time_bubble=skip_time_bubble, question=question, gif_id=gif_id,
         message=message, media_ids=tuple(media_ids), price_cents=price_cents,
         owners=frozenset(await extras.owners(
+            account_id, media_ids, price_cents, [w.sub["id"] for w in admitted])),
+        withheld=MappingProxyType(await extras.withheld(
             account_id, media_ids, price_cents, [w.sub["id"] for w in admitted])),
         unsend_minutes=unsend_minutes,
         follow_back=follow_back, follow_back_gate=follow_back_gate,

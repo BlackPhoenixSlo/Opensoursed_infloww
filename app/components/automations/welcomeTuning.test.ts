@@ -15,39 +15,53 @@ const DEFAULTS: TuningJson = {
   style_variants: ["s1", "s2"], breather_variants: ["b1"],
   pace_on: true, read_wpm: 200,
   think_s: { simple: [0.2, 1], standard: [1, 3], complex: [3, 10], sensitive: [10, 30] },
+  gifs_on: true, gif_pct: null, emojis_on: true, emoji_pct: null,
+  rate_pic: true, rate_after_exchanges: 2, rate_discount_pct: 60, rate_ask_line: "send a pic",
+  rate_discount_caption: "{pct}% off",
 };
 const META = tuningMetaOf({ default: DEFAULTS, limits: {
   max_turns: [1, 60], reply_temperature: [0, 1.5], reply_max_chars: [100, 1000], history_tail: [1, 40],
-  read_wpm: [60, 1000], variants_max: 3, text_max: 20, think_max: 60,
+  read_wpm: [60, 1000], rate_after_exchanges: [1, 10], rate_discount_pct: [10, 90], variants_max: 3, text_max: 20,
+  think_max: 60,
   kinds: ["simple", "standard", "complex", "sensitive"] } })!;
 const D0 = defaultDraft(META);
 const run = (...as: TuningAction[]) => as.reduce(tuningReducer, D0);
 const keys = (d: TuningDraft) => d.questions.map((q) => `${q.key}${q.on ? "" : "-"}`).join(",");
 
 describe("draftOf: stored tuning → form, anything off → default", () => {
-  it.each<[string, unknown, unknown, Partial<TuningDraft> & { order?: string }]>([
-    ["nothing stored", undefined, undefined, { max_turns: "30", history_tail: "20", order: "name,location,job" }],
-    ["stored numbers", { max_turns: 9, reply_temperature: 0.4 }, undefined, { max_turns: "9", reply_temperature: "0.4" }],
-    ["bad number → default", { reply_max_chars: "big" }, undefined, { reply_max_chars: "600" }],
-    ["legacy history_tail", {}, 33, { history_tail: "33" }],
-    ["tuning history_tail wins", { history_tail: 7 }, 33, { history_tail: "7" }],
+  it.each<[string, unknown, Partial<TuningDraft> & { order?: string }]>([
+    ["nothing stored", undefined, { max_turns: "30", history_tail: "20", order: "name,location,job" }],
+    ["stored numbers", { max_turns: 9, reply_temperature: 0.4 }, { max_turns: "9", reply_temperature: "0.4" }],
+    ["bad number → default", { reply_max_chars: "big" }, { reply_max_chars: "600" }],
+    ["stored history_tail", { history_tail: 7 }, { history_tail: "7" }],
     ["order kept, unknown + dupes dropped, missing appended on",
-      { questions: [{ key: "job", on: false }, { key: "zzz" }, { key: "job" }] }, undefined, { order: "job-,name,location" }],
-    ["empty variant list → default", { style_variants: [] }, undefined, { style_variants: ["s1", "s2"] }],
-    ["pace defaults", undefined, undefined,
+      { questions: [{ key: "job", on: false }, { key: "zzz" }, { key: "job" }] }, { order: "job-,name,location" }],
+    ["empty variant list → default", { style_variants: [] }, { style_variants: ["s1", "s2"] }],
+    ["pace defaults", undefined,
       { pace_on: true, read_wpm: "200", think_s: { simple: ["0.2", "1"], standard: ["1", "3"], complex: ["3", "10"], sensitive: ["10", "30"] } }],
-    ["pace stored", { pace_on: false, read_wpm: 150, think_s: { simple: [0, 0.5] } }, undefined,
+    ["pace stored", { pace_on: false, read_wpm: 150, think_s: { simple: [0, 0.5] } },
       { pace_on: false, read_wpm: "150", think_s: { simple: ["0", "0.5"], standard: ["1", "3"], complex: ["3", "10"], sensitive: ["10", "30"] } }],
-    ["bad pace → default", { pace_on: "no", think_s: { simple: [1], zzz: [1, 2] } }, undefined,
+    ["gif/emoji defaults", undefined, { gifs_on: true, gif_pct: "", emojis_on: true, emoji_pct: "" }],
+    ["gif/emoji stored", { gifs_on: false, gif_pct: 30, emoji_pct: 0 },
+      { gifs_on: false, gif_pct: "30", emojis_on: true, emoji_pct: "0" }],
+    ["bad gif/emoji → default", { gifs_on: "no", gif_pct: 101, emoji_pct: 2.5 },
+      { gifs_on: true, gif_pct: "", emoji_pct: "" }],
+    ["rate defaults", undefined,
+      { rate_pic: true, rate_after_exchanges: "2", rate_discount_pct: "60", rate_ask_line: "send a pic" }],
+    ["rate stored", { rate_pic: false, rate_discount_pct: 40, rate_ask_line: "pic?" },
+      { rate_pic: false, rate_discount_pct: "40", rate_ask_line: "pic?", rate_discount_caption: "{pct}% off" }],
+    ["blank rate line → default", { rate_ask_line: "  ", rate_pic: "yes" },
+      { rate_ask_line: "send a pic", rate_pic: true }],
+    ["bad pace → default", { pace_on: "no", think_s: { simple: [1], zzz: [1, 2] } },
       { pace_on: true, think_s: { simple: ["0.2", "1"], standard: ["1", "3"], complex: ["3", "10"], sensitive: ["10", "30"] } }],
-  ])("%s", (_n, stored, legacy, want) => {
-    const d = draftOf(stored, legacy, META);
+  ])("%s", (_n, stored, want) => {
+    const d = draftOf(stored, META);
     const { order, ...rest } = want;
     expect(d).toMatchObject(rest);
     if (order) expect(keys(d)).toBe(order);
   });
   it("wording with the wrong line count falls back to the default", () => {
-    const d = draftOf({ questions: [{ key: "location", wording: ["one"] }] }, undefined, META);
+    const d = draftOf({ questions: [{ key: "location", wording: ["one"] }] }, META);
     expect(d.questions[0].wording).toEqual(DEFAULTS.questions[1].wording);
   });
 });
@@ -69,6 +83,14 @@ describe("tuningReducer", () => {
     ["reset questions", [{ type: "q_move", key: "job", dir: -1 }, { type: "q_on", key: "name", on: false },
       { type: "reset", field: "questions", defaults: D0 }], keys, "name,location,job"],
     ["pace off", [{ type: "pace_on", on: false }], (d) => d.pace_on, false],
+    ["gifs off", [{ type: "switch", k: "gifs_on", on: false }], (d) => d.gifs_on, false],
+    ["emoji pct", [{ type: "pct", k: "emoji_pct", v: "40" }], (d) => d.emoji_pct, "40"],
+    ["reset gif pct", [{ type: "pct", k: "gif_pct", v: "9" }, { type: "reset", field: "gif_pct", defaults: D0 }],
+      (d) => d.gif_pct, ""],
+    ["rate off", [{ type: "rate_pic", on: false }], (d) => d.rate_pic, false],
+    ["ask line edit", [{ type: "text", k: "rate_ask_line", v: "show me" }], (d) => d.rate_ask_line, "show me"],
+    ["reset ask line", [{ type: "text", k: "rate_ask_line", v: "x" }, { type: "reset", field: "rate_ask_line", defaults: D0 }],
+      (d) => d.rate_ask_line, "send a pic"],
     ["think low", [{ type: "think", kind: "complex", i: 0, v: "4" }], (d) => d.think_s.complex, ["4", "10"]],
     ["think high", [{ type: "think", kind: "complex", i: 1, v: "12" }], (d) => d.think_s.complex, ["3", "12"]],
     ["think unknown kind: no-op", [{ type: "think", kind: "zzz", i: 0, v: "4" }], (d) => Object.keys(d.think_s).length, 4],
@@ -108,6 +130,14 @@ describe("tuningErrors", () => {
     ["think blank", [{ type: "think", kind: "standard", i: 0, v: "" }], "Think time: 0 to 60 seconds, low first."],
     ["think equal ok", [{ type: "think", kind: "standard", i: 0, v: "3" }], null],
     ["blank wording", [{ type: "q_wording", key: "job", i: 0, v: " " }], "Questions: each line 1 to 20 characters."],
+    ["gif pct empty ok", [{ type: "pct", k: "gif_pct", v: " " }], null],
+    ["gif pct 0 and 100 ok", [{ type: "pct", k: "gif_pct", v: "0" }, { type: "pct", k: "emoji_pct", v: "100" }], null],
+    ["gif pct over", [{ type: "pct", k: "gif_pct", v: "101" }], "GIF %: empty or a whole number 0 to 100."],
+    ["emoji pct not whole", [{ type: "pct", k: "emoji_pct", v: "2.5" }], "Emoji %: empty or a whole number 0 to 100."],
+    ["ask after 0", [{ type: "num", k: "rate_after_exchanges", v: "0" }], "Ask after: 1 to 10."],
+    ["discount 95", [{ type: "num", k: "rate_discount_pct", v: "95" }], "Discount: 10 to 90."],
+    ["blank ask line", [{ type: "text", k: "rate_ask_line", v: " " }], "Ask line: 1 to 20 characters."],
+    ["long caption", [{ type: "text", k: "rate_discount_caption", v: "x".repeat(21) }], "Discount caption: 1 to 20 characters."],
   ])("%s", (_n, actions, want) => {
     expect(firstTuningError(run(...actions), META)).toBe(want);
   });
@@ -127,17 +157,26 @@ describe("buildTuning: only the changes", () => {
       { questions: [{ key: "name", on: true, wording: ["who?"] }, { key: "job", on: true }, { key: "location", on: true }] }],
     ["a list", [{ type: "line_remove", list: "style_variants", i: 1 }], { style_variants: ["s1"] }],
     ["pace off", [{ type: "pace_on", on: false }], { pace_on: false }],
+    ["rate off", [{ type: "rate_pic", on: false }], { rate_pic: false }],
+    ["rate numbers", [{ type: "num", k: "rate_discount_pct", v: "50" }, { type: "num", k: "rate_after_exchanges", v: "3" }],
+      { rate_discount_pct: 50, rate_after_exchanges: 3 }],
+    ["ask line trimmed", [{ type: "text", k: "rate_ask_line", v: " pic pls " }], { rate_ask_line: "pic pls" }],
+    ["ask line same as default → nothing", [{ type: "text", k: "rate_ask_line", v: "send a pic " }], {}],
     ["read speed", [{ type: "num", k: "read_wpm", v: "250" }], { read_wpm: 250 }],
     ["think: every kind, as numbers", [{ type: "think", kind: "simple", i: 1, v: "2" }],
       { think_s: { simple: [0.2, 2], standard: [1, 3], complex: [3, 10], sensitive: [10, 30] } }],
     ["think typed differently → nothing", [{ type: "think", kind: "simple", i: 1, v: "1.0" }], {}],
+    ["gifs off, emojis 30%", [{ type: "switch", k: "gifs_on", on: false }, { type: "pct", k: "emoji_pct", v: "30" }],
+      { gifs_on: false, emoji_pct: 30 }],
+    ["pct cleared back to empty → nothing", [{ type: "pct", k: "gif_pct", v: "5" }, { type: "pct", k: "gif_pct", v: "" }], {}],
   ])("%s", (_n, actions, want) => {
     expect(buildTuning(run(...actions), META)).toEqual(want);
   });
   it("round trips through draftOf", () => {
     const d = run({ type: "q_on", key: "location", on: false }, { type: "num", k: "history_tail", v: "8" },
-      { type: "pace_on", on: false }, { type: "think", kind: "complex", i: 1, v: "20" });
-    const back = draftOf(buildTuning(d, META), undefined, META);
+      { type: "pace_on", on: false }, { type: "think", kind: "complex", i: 1, v: "20" },
+      { type: "switch", k: "emojis_on", on: false }, { type: "pct", k: "gif_pct", v: "25" });
+    const back = draftOf(buildTuning(d, META), META);
     expect(sameTuning(back, d, META)).toBe(true);
     expect(isDefault(back, D0, "questions")).toBe(false);
   });

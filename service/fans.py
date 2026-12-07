@@ -111,6 +111,7 @@ def _row_to_dict(f: Fan) -> dict[str, Any]:
         "persona_age_claimed": f.persona_age_claimed,
         "persona_location_claimed": f.persona_location_claimed,
         "persona_job_claimed": f.persona_job_claimed,
+        "pic_rating": _pic_rating(f.custom_fields),
         "profile_last_synced_at": (
             f.profile_last_synced_at.isoformat() if f.profile_last_synced_at else None
         ),
@@ -123,6 +124,16 @@ def _row_to_dict(f: Fan) -> dict[str, Any]:
     for extra in relay_hooks.fan_row_fields:
         d.update(extra(f))
     return d
+
+
+def _pic_rating(raw: str | None) -> dict[str, str] | None:
+    if not raw or '"_welcome_rate"' not in raw:
+        return None
+    st = _safe_load_obj(raw).get("_welcome_rate")
+    r = st.get("rating") if isinstance(st, dict) else None
+    if not isinstance(r, dict) or not r.get("bucket"):
+        return None
+    return {"bucket": str(r["bucket"]), "desc": str(r.get("desc") or "")[:200]}
 
 
 def _safe_load_obj(raw: str | None) -> dict[str, Any]:

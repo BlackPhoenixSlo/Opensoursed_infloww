@@ -645,6 +645,7 @@ async def sweep(kind: str, account_id: str, payload: dict) -> dict:
 
     # A paid message never re-sells media the fan already owns: an owner gets the text alone, free.
     owned = await extras.owners(account_id, media, price_cents, [p[0] for p in plans])
+    held = await extras.withheld(account_id, media, price_cents, [p[0] for p in plans])
     sent = no_id = errors = busy = unreachable = capped = attempted = owners_sent = 0
     refused = discounted = follow_errors = 0
     follows: Counter = Counter()
@@ -693,7 +694,7 @@ async def sweep(kind: str, account_id: str, payload: dict) -> dict:
             text = apply_word_restriction(
                 substitute_placeholders(template, fans[fid], name=resolve_fan_name(fans[fid]),
                                         fallback=address))
-            fan_media, fan_price = ([], 0) if fid in owned else (media, price_cents)
+            fan_media, fan_price = ([], 0) if fid in owned else (extras.free_media(media, held, fid), price_cents)
             try:
                 outcome = await ax.of_write_paced(
                     account_id,

@@ -25,6 +25,7 @@ Environment:
   period comparisons are not dragged down by a day that has just begun. The
   dataset, the seed and the browser clock (`ctx.clock.install`) all use it.
   Same seed and anchor give the same figures.
+- `DEMO_UNGRANTED=Hazel` seeds that Creator (first name) with no chatter grant (every chatter restricted away from her).
 - `DEMO_SHOTS_PROBE='<js expression>'` prints its value per shot (debugging).
 
 Outputs per screen in `web/public/img/`: `<slug>.webp` 1280x800, `-640`

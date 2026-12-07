@@ -13,7 +13,7 @@ vi.mock("@/lib/events", () => ({
 }));
 
 import { observerStub, relayPost, resetComposerHarness, routeRelay } from "./composerTestHarness";
-import { relay, type OFMessage, type VaultUploadResp } from "@/lib/relay";
+import { relay, RelayError, type OFMessage, type VaultUploadResp } from "@/lib/relay";
 import { renderWithProviders } from "@/test-utils";
 import { useChatMessages } from "@/hooks/useChatMessages";
 import { useSendMessage } from "@/hooks/useSendMessage";
@@ -341,13 +341,13 @@ describe("Send while a file uploads", () => {
     await waitFor(() => expect(uploadFile).toHaveBeenCalledTimes(1));
     act(() => api.current!.applyTemplate(script("s1", 1, "step one")));
     await user.click(sendButton());
-    expect(cursor()).toEqual({ scriptId: "s1", step: 1 });
+    expect(cursor()).toBeNull();
 
     act(() => api.current!.applyTemplate(script("s2", 4, "other step")));
     pending[0].resolve(ok(7));
     await waitFor(() => expect(sends()).toHaveLength(1));
     await flush();
-    expect(cursor()).toEqual({ scriptId: "s1", step: 1 });
+    await waitFor(() => expect(cursor()).toEqual({ scriptId: "s1", step: 1 }));
 
     await user.click(sendButton());
     await waitFor(() => expect(sends()).toHaveLength(2));
@@ -373,6 +373,47 @@ describe("Send while a file uploads", () => {
     await waitFor(() => expect(cursor()).toEqual({ scriptId: "s2", step: 4 }));
   });
 
+  it.each([false, true])("restores the script chip only after definite failure (uncertain: %s)", async (uncertain) => {
+    const user = userEvent.setup();
+    const scriptId = uncertain ? "uncertain promo" : "refused promo";
+    const step = script(scriptId, 2, "step two");
+    localStorage.setItem(`chatterly:scriptCursor:${ACCT}:${FAN}`, JSON.stringify({ scriptId, step: 1 }));
+    routeRelay("/admin/saved-replies", () => ({ list: [{
+      id: 31, account_id: ACCT, script_id: scriptId, script_step: 2,
+      title: null, text: "step two", media: [], price: 0, locked_text: false,
+    }] }));
+    const chip = "Tap to load this step into the composer";
+    const post = deferred<unknown>();
+    relayPost.mockImplementationOnce(() => post.promise);
+    const first = renderChat();
+    await user.click(await screen.findByTitle(chip));
+    await user.click(sendButton());
+    await waitFor(() => expect(sends()).toHaveLength(1));
+    expect(screen.queryByTitle(chip)).toBeNull();
+
+    first.unmount();
+    renderChat();
+    act(() => api.current!.applyTemplate(step));
+    await user.click(sendButton());
+    expect(await screen.findByText("This script step is still sending")).toBeVisible();
+    expect(screen.queryByTitle(chip)).toBeNull();
+    expect(sends()).toHaveLength(1);
+
+    await act(async () => post.reject(uncertain ? new TypeError("Failed to fetch") : new RelayError(400, {})));
+    expect(cursor()).toEqual({ scriptId, step: 1 });
+    if (uncertain) {
+      await screen.findByText("not confirmed");
+      expect(screen.queryByTitle(chip)).toBeNull();
+      await user.click(sendButton());
+      expect(await screen.findByText("This script step may have sent. Check the chat.")).toBeVisible();
+      expect(messages().filter((message) => message._failedUncertain)).toHaveLength(1);
+    } else {
+      expect(await screen.findByTitle(chip)).toBeVisible();
+      await screen.findByRole("button", { name: "failed — retry" });
+    }
+    expect(sends()).toHaveLength(1);
+  });
+
   it("a Script send waiting on its files carries its saved_reply_id on the POST after the upload, and Retry resubmits it", async () => {
     const user = userEvent.setup();
     const pending = queueUploads();
@@ -393,7 +434,7 @@ describe("Send while a file uploads", () => {
     expect(sends()[0][1]).toMatchObject({ text: "step one", media_files: [8], saved_reply_id: 31 });
   });
 
-  async function sendFileWithTwoGifs(replyId?: number) {
+  async function sendWithTwoGifs(replyId?: number, attachFile = true) {
     routeRelay("/giphy/proxy/gifs/trending", () => ({
       data: [1, 2].map((n) => ({
         type: "gif", id: `gif-synthetic-${n}`, title: `Synthetic ${n}`,
@@ -405,8 +446,10 @@ describe("Send while a file uploads", () => {
     const pending = queueUploads();
     renderChat();
 
-    await user.upload(fileInput(), png("a.png"));
-    await waitFor(() => expect(uploadFile).toHaveBeenCalledTimes(1));
+    if (attachFile) {
+      await user.upload(fileInput(), png("a.png"));
+      await waitFor(() => expect(uploadFile).toHaveBeenCalledTimes(1));
+    }
     if (replyId) act(() => api.current!.applyTemplate({ ...script("s1", 1, "step one"), replyId }));
     await user.click(screen.getByRole("button", { name: "GIF" }));
     await user.click(await screen.findByRole("button", { name: "Synthetic 1" }));
@@ -416,8 +459,17 @@ describe("Send while a file uploads", () => {
     return { user, pending };
   }
 
+  it("sends the trailing GIF after a definite refusal of the immediate send", async () => {
+    relayPost.mockRejectedValueOnce(new RelayError(400, {}));
+    await sendWithTwoGifs(undefined, false);
+    await waitFor(() => expect(sends()).toHaveLength(2));
+    expect(sends()[0][1]).toMatchObject({ giphy_id: "gif-synthetic-1" });
+    expect(sends()[1][1]).toMatchObject({ giphy_id: "gif-synthetic-2" });
+    await screen.findByRole("button", { name: "failed — retry" });
+  });
+
   it("discarding a multi-GIF send still uploading drops its extra GIFs too", async () => {
-    const { user } = await sendFileWithTwoGifs();
+    const { user } = await sendWithTwoGifs();
     await user.click(screen.getByRole("button", { name: "Discard message" }));
     await flush();
     await flush();
@@ -425,7 +477,7 @@ describe("Send while a file uploads", () => {
   });
 
   it("a multi-GIF send whose upload fails sends no extra GIFs (the chatter resends)", async () => {
-    const { pending } = await sendFileWithTwoGifs();
+    const { pending } = await sendWithTwoGifs();
     pending[0].reject(new Error("upstream 500: boom"));
     await waitFor(() => expect(messages()[0]).toMatchObject({ _failed: true }));
     await flush();
@@ -434,7 +486,7 @@ describe("Send while a file uploads", () => {
   });
 
   it("the extra GIFs of a send waiting on its files follow it, in pick order", async () => {
-    const { pending } = await sendFileWithTwoGifs();
+    const { pending } = await sendWithTwoGifs();
 
     expect(textbox()).toHaveValue("");
     await flush();
@@ -446,7 +498,7 @@ describe("Send while a file uploads", () => {
   });
 
   it("a multi-GIF Script send links only its first POST; the trailing GIF carries no saved_reply_id", async () => {
-    const { pending } = await sendFileWithTwoGifs(32);
+    const { pending } = await sendWithTwoGifs(32);
     pending[0].resolve(ok(3));
     await waitFor(() => expect(sends()).toHaveLength(2));
     expect(sends()[0][1]).toMatchObject({ text: "step one", giphy_id: "gif-synthetic-1", saved_reply_id: 32 });

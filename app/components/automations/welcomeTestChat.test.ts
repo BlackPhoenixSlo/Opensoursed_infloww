@@ -1,15 +1,15 @@
 import { describe, expect, it } from "vitest";
 
 import {
-  buildTurnPayload, canSend, endLine, factsLine, FAN_TEXT_MAX, initWelcomeTest, paceLine, pickLine, progressLine,
-  settingsLine,
-  welcomeTestReducer, type TurnMeta, type TurnResponse, type WelcomeTestAction, type WelcomeTestState,
+  buildTurnPayload, canAttach, canSend, endLine, factsLine, FAN_TEXT_MAX, gifLine, initWelcomeTest, paceLine, pickLine,
+  progressLine, rateLine, settingsLine, welcomeTestReducer,
+  type Part, type RateView, type TurnMeta, type TurnResponse, type WelcomeTestAction, type WelcomeTestState,
 } from "./welcomeTestChat";
 
 const run = (s: WelcomeTestState, ...actions: WelcomeTestAction[]) => actions.reduce(welcomeTestReducer, s);
 const start: WelcomeTestAction = { type: "start", chatId: "c1" };
 const typed = (text: string): WelcomeTestAction => ({ type: "edit", text });
-const reply = (parts: string[], over: Partial<TurnResponse> = {}): TurnResponse =>
+const reply = (parts: Part[], over: Partial<TurnResponse> = {}): TurnResponse =>
   ({ done: false, parts, fan_state: { turn_counter: 1 }, facts: {}, fan_msg_n: 0, cutoff: 10, ...over } as TurnResponse);
 const PPV = { text: "a lil gift", price_cents: 1500, media_ids: [11] };
 const closed = (ppv: typeof PPV | null): TurnResponse =>
@@ -155,6 +155,31 @@ describe("turn timing", () => {
   });
 });
 
+describe("GIF parts", () => {
+  it("a GIF part becomes a GIF bubble; the payload sends it back as an empty out line", () => {
+    const s0 = run(initWelcomeTest(), start);
+    const s1 = run(s0, result(s0, reply(["haha", { gif: "g1", tag: "laugh" }])));
+    expect(s1.messages).toEqual([{ dir: "out", text: "haha" }, { dir: "out", text: "", gif: "g1", tag: "laugh" }]);
+    const s2 = run(s1, typed("lol"), { type: "send" });
+    expect(buildTurnPayload(s2, "acc")?.messages).toEqual([
+      { dir: "out", text: "haha" }, { dir: "out", text: "" }, { dir: "in", text: "lol" }]);
+  });
+  it.each<[string, TurnMeta["gif"], string | null]>([
+    ["old backend", undefined, null],
+    ["offered, sent", { mode: "allow", why: "Jev fits 0.90, alone 0.10", tag: "laugh" }, "GIF offered (Jev fits 0.90, alone 0.10) · sent laugh"],
+    ["alone", { mode: "solo", why: "Jev fits 0.90, alone 0.95", tag: "sleepy" }, "GIF alone (Jev fits 0.90, alone 0.95) · sent sleepy"],
+    ["with delay", { mode: "solo", why: "Jev fits 0.90, alone 0.95", tag: "sleepy", delay_s: 3.48 },
+      "GIF alone (Jev fits 0.90, alone 0.95) · sent sleepy after 3.5s"],
+    ["solo on an ask turn", { mode: "allow", why: "Jev fits 0.90, alone 0.95, asks a question", tag: "laugh", delay_s: null },
+      "GIF offered (Jev fits 0.90, alone 0.95, asks a question) · sent laugh"],
+    ["writer added none", { mode: "allow", why: "Jev fits 0.70, alone 0.10", tag: null },
+      "GIF offered (Jev fits 0.70, alone 0.10) · writer added none"],
+    ["skipped", { mode: "skip", why: "GIFs off", tag: null }, "no GIF (GIFs off)"],
+  ])("gifLine: %s", (_n, gif, want) => {
+    expect(gifLine({ ...META, gif })).toBe(want);
+  });
+});
+
 describe("pickLine: which offer and price the close would send", () => {
   it.each<[string, Parameters<typeof pickLine>[0], string]>([
     ["older backend: standard, no why", { text: "t", price_cents: 1500, media_ids: [1, 2] }, "Standard · $15 · 2 media"],
@@ -162,7 +187,90 @@ describe("pickLine: which offer and price the close would send", () => {
       "Offer: feet · $95 · 3 media · Jev feet (0.80)"],
     ["fell back", { text: "t", price_cents: 14500, media_ids: [1], offer: null, why: "Jev failed: standard" },
       "Standard · $145 · 1 media · Jev failed: standard"],
+    ["a tease bundle", { text: "t", price_cents: 9500, media_ids: [1, 2, 3], offer: "feet", why: "Jev feet (0.80)",
+      bundle: { photos: 2, videos: 1 } }, "Offer: feet · $95 · bundle 2 pics + 1 vid · Jev feet (0.80)"],
   ])("%s", (_name, ppv, want) => {
     expect(pickLine(ppv)).toBe(want);
+  });
+});
+
+const PIC = "data:image/jpeg;base64,AAAA";
+const RATE: RateView = { step: "chat", turns: 0, after: 2, asked: false, bucket: null, desc: null };
+const inStep = () => {
+  const s0 = run(opened(), typed("hey"), { type: "send" });
+  return run(s0, result(s0, reply([], { closing_ppv: PPV, rate: RATE, fan_state: { rate: { close_n: 3, asked_n: null } } })));
+};
+const sent = (s: WelcomeTestState, ...a: WelcomeTestAction[]) => run(s, ...a);
+
+describe("rate step", () => {
+  it("a close with the step on keeps the chat going: the PPV lands inline and the step shows", () => {
+    const s = inStep();
+    expect(s.ended).toBeNull();
+    expect(s.messages.at(-1)).toEqual({ dir: "out", text: PPV.text, ppv: PPV });
+    expect(rateLine(s)).toBe("Rate step: chatting · his turns 0/2 since the PPV, no buy");
+    expect(canAttach(s)).toBe(true);
+  });
+
+  it.each<[string, () => WelcomeTestState, boolean]>([
+    ["before the close", opened, false],
+    ["in the step", inStep, true],
+    ["in flight", () => run(inStep(), typed("x"), { type: "send" }), false],
+  ])("canAttach %s → %s", (_n, mk, want) => {
+    expect(canAttach(mk())).toBe(want);
+    const s = run(mk(), { type: "attach", photo: PIC });
+    expect(s.photo).toBe(want ? PIC : null);
+  });
+
+  it("a photo-only turn sends the photo once; the transcript never carries it", () => {
+    const s1 = sent(inStep(), { type: "attach", photo: PIC }, { type: "send" });
+    expect(s1.messages.at(-1)).toEqual({ dir: "in", text: "", photo: PIC });
+    const body = buildTurnPayload(s1, "acc");
+    expect(body?.photo).toBe(PIC);
+    expect(body?.messages.at(-1)).toEqual({ dir: "in", text: "" });
+    const s2 = run(s1, result(s1, reply(["lol cute dog"], { rate: { ...RATE, step: "rate", bucket: "not_dick_pic" } })));
+    expect(buildTurnPayload(run(s2, typed("ok"), { type: "send" }), "acc")).not.toHaveProperty("photo");
+    expect(rateLine(s2)).toBe("Rate step: rating his pic · his turns 0/2 since the PPV, no buy · Jev: not_dick_pic");
+  });
+
+  it("detach drops the attached photo", () => {
+    const s = run(inStep(), { type: "attach", photo: PIC }, { type: "detach" });
+    expect(s.photo).toBeNull();
+    expect(canSend(s)).toBe(false);
+  });
+
+  it("he bought: the turn carries bought and ends the chat", () => {
+    const s1 = run(inStep(), { type: "bought" });
+    expect(s1.inFlight).toBe(true);
+    expect(buildTurnPayload(s1, "acc")?.bought).toBe(true);
+    const s2 = run(s1, result(s1, { ...closed(null), reason: "bought" } as TurnResponse));
+    expect(endLine(s2)).toBe("He bought the PPV — graduated, your team takes over");
+    expect(buildTurnPayload(s2, "acc")).not.toHaveProperty("bought");
+  });
+
+  it("a rating ends with the rating bubble then the discount PPV", () => {
+    const disc = { text: "ok u get 60% off", price_cents: 600, media_ids: [11], pct: 60 };
+    const s1 = sent(inStep(), { type: "attach", photo: PIC }, typed("here"), { type: "send" });
+    const r = { ...closed(null), reason: "rated", parts: ["wow\n9/10"],
+      rate: { ...RATE, step: "rate", bucket: "big", desc: "a penis", discount_ppv: disc } } as TurnResponse;
+    const s2 = run(s1, result(s1, r));
+    expect(s2.messages.slice(-2)).toEqual([{ dir: "out", text: "wow\n9/10" }, { dir: "out", text: disc.text, ppv: disc }]);
+    expect(endLine(s2)).toBe("Rated + discount PPV sent — graduated, your team takes over");
+    expect(rateLine(s2)).toContain("Jev: big · saw: a penis");
+  });
+
+  it.each<[string, string]>([
+    ["flagged", "Pic flagged for a human — no reply, fan paused, nothing stored"],
+    ["no_pic", "No pic after the ask — graduated, your team takes over"],
+  ])("endLine %s", (reason, want) => {
+    const s1 = run(inStep(), typed("x"), { type: "send" });
+    expect(endLine(run(s1, result(s1, { ...closed(null), reason } as TurnResponse)))).toBe(want);
+  });
+
+  it("after the ask the step line counts from the ask", () => {
+    const s1 = run(inStep(), typed("x"), { type: "send" });
+    const s2 = run(s1, result(s1, reply(["send me a pic"], { rate: { ...RATE, step: "ask", asked: true, turns: 2 } })));
+    const s3 = run(s2, typed("y"), { type: "send" });
+    const s4 = run(s3, result(s3, reply(["hehe"], { rate: { ...RATE, asked: true, turns: 1 } })));
+    expect(rateLine(s4)).toBe("Rate step: asked, waiting for a pic · his turns 1/2 since the ask");
   });
 });
