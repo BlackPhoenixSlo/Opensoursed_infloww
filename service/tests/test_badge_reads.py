@@ -128,7 +128,7 @@ def _world(wire: _Wire, tabs=frozenset({A}), knob: str | None = None, unread: bo
            seeded: bool = True):
     saved_env = {k: os.environ.get(k) for k in ("SHARED_REFRESHER", "UNREAD_TOTAL", "BADGE_READS")}
     os.environ["SHARED_REFRESHER"] = "1"
-    for k, v in (("UNREAD_TOTAL", "1" if unread else None), ("BADGE_READS", knob)):
+    for k, v in (("UNREAD_TOTAL", "1" if unread else "0"), ("BADGE_READS", knob)):
         if v is None:
             os.environ.pop(k, None)
         else:

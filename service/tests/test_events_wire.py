@@ -63,10 +63,13 @@ def test_single_frame_is_sse_frame():
     assert ew.sse_out([f]) == ew.sse_frame(f)
 
 
-def test_batch_without_a_last_id_has_no_id_line():
-    a, b = frame({"toasts": {}}, "e1.1"), frame({"toasts": {}})
+def test_batch_ending_in_an_unringed_frame_keeps_the_last_ring_id():
+    a, b = frame({"toasts": {}}, "e1.1"), frame({"chat_bumped": {}})
     b.eid = None
-    assert ew.sse_out([a, b]).startswith(b"event: batch\ndata: [")
+    assert ew.sse_out([a, b]).startswith(b"id: e1.1\nevent: batch\ndata: [")
+    c = frame({"chat_bumped": {}})
+    c.eid = None
+    assert ew.sse_out([b, c]).startswith(b"event: batch\ndata: [")
 
 
 class _Unserializable:

@@ -122,8 +122,8 @@ def _knobs(shared: bool, unread: bool, r_known: bool = True):
             os.environ.pop(k, None)
         else:
             os.environ[k] = v
-    _set("SHARED_REFRESHER", "1" if shared else None)
-    _set("UNREAD_TOTAL", "1" if unread else None)
+    _set("SHARED_REFRESHER", "1" if shared else "0")
+    _set("UNREAD_TOTAL", "1" if unread else "0")
     importlib.reload(shared_refresher)
     importlib.reload(unread_total)
     if r_known:
@@ -1298,7 +1298,8 @@ async def case_cold_route_calls():
             try:
                 unread_total.set_restricted_unread(A, Restricted(0, False, 0), 0)
                 await _feed(4)
-                got = (await counts())[A]
+                assert A not in await counts() and wire.calls == [], ("the poll reads no OF", wire.calls)
+                got = (await counts(bust=A))[A]
                 await _feed(3)
                 assert wire.calls == [("GET", CHATS)], wire.calls
                 assert got["unread"] == 4 and _slot()["n"] == 3, (got, _slot())

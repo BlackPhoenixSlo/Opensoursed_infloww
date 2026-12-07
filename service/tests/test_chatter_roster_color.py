@@ -146,14 +146,14 @@ async def _setup() -> None:
 
 
 def case_chatter_sees_badges() -> None:
-    import view_lease
-    holder = ("user", "lease-test", "tab")
-    view_lease.renew(holder, ["accAva", "accCelest", "accForeign"], None)
+    held = ("accAva", "accCelest", "accForeign")
+    accounts_admin_api._roster_last.update({a: {"unread": 1, "owe_reply": 2, "as_of": 1} for a in held})
     chatter = _login_chatter("sensui")
     try:
         r = chatter.get("/admin/accounts/roster-counts")
     finally:
-        view_lease.renew(holder, [], None)
+        for a in held:
+            accounts_admin_api._roster_last.pop(a, None)
     _expect("chatter GET roster-counts → 200", r.status_code == 200,
             detail=f"got {r.status_code} {r.text[:120]}")
     counts = (r.json() or {}).get("counts", {}) if r.status_code == 200 else {}

@@ -31,7 +31,8 @@ RELAY_ENV = {"OF_CALL_STATS_FLUSH_S": "1", "INGEST_FAST_BOOT_GRACE_S": "0",
              "UNREAD_TOTAL": "1"}
 KNOBS_OFF = os.environ.get("SLOP_AM_KNOBS") == "off"
 if KNOBS_OFF:
-    RELAY_ENV = {k: v for k, v in RELAY_ENV.items() if not k.startswith(("SHARED_REFRESHER", "UNREAD_TOTAL"))}
+    RELAY_ENV = {**{k: v for k, v in RELAY_ENV.items() if not k.startswith(("SHARED_REFRESHER", "UNREAD_TOTAL"))},
+                 "SHARED_REFRESHER": "0", "UNREAD_TOTAL": "0"}
 KNOB_CHECKS = (REFRESHER_FLAT_IN_N, REFRESH_WITHIN_CYCLE, OPEN_AFTER_CYCLE_REUSED, READ_ON_OF_CLEARS,
                FRESH_BADGE_TRUE, QUIET_NOT_STALE)
 

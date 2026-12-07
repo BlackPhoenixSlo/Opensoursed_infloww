@@ -1,4 +1,4 @@
-export type Scope = "all" | `model:${string}`;
+export type Scope = "all" | "badges" | `model:${string}`;
 
 export interface EventEnvelope {
   __account_id?: string;

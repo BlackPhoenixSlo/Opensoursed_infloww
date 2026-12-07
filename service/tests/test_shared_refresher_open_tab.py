@@ -36,4 +36,54 @@ async def case_union_of_tab_clamps_minus_watchers():
             await events.unsubscribe("all", q)
 
 
+async def case_badges_tab_publishes_but_schedules_no_read():
+    import app_open_warm
+    import shared_refresher
+    import shared_refresher_decide
+    import transaction_ingest
+
+    import account_health
+
+    async def _live():
+        return [A, B]
+
+    async def _no_dead():
+        return {}
+
+    reads, published = [], []
+    saved = (app_open_warm.refresh, transaction_ingest.live_account_ids, events.publish, shared_refresher._state,
+             accounts.is_watcher, account_health.dead_session_map)
+    account_health.dead_session_map = _no_dead
+    clock = [1000.0]
+    saved_clock = shared_refresher._clock
+    shared_refresher._clock = lambda: clock[0]
+    app_open_warm.refresh = lambda aid, *_a, **_k: reads.append(aid)
+    transaction_ingest.live_account_ids = _live
+    events.publish = published.append
+    shared_refresher._state = shared_refresher_decide.State()
+    accounts.is_watcher = lambda aid: False
+    qs = []
+    try:
+        qs.append(await events.subscribe("badges", accounts=frozenset({A}), tab=True))
+        assert events.open_tab_accounts() == frozenset() and events.badge_tab_accounts() == frozenset({A})
+        for _ in range(3):
+            await shared_refresher.tick()
+            clock[0] += 3600.0
+        assert reads == [], "a badges-only Creator is never read"
+        assert A in shared_refresher._state.shown, "but its snapshot is tracked, so socket-moved values publish"
+        assert [e["__account_id"] for e in published if "creator_refreshed" in e] == [A], published
+        qs.append(await events.subscribe(f"model:{B}", accounts=frozenset({A, B}), tab=True))
+        assert events.badge_tab_accounts() == frozenset() and events.open_tab_accounts() == frozenset({A, B})
+        await shared_refresher.tick()
+        clock[0] += 3600.0
+        await shared_refresher.tick()
+        assert set(reads) == {A, B}, "a streamed tab on the same Creators schedules reads as before"
+    finally:
+        for q in qs:
+            await events.unsubscribe("badges", q)
+        (app_open_warm.refresh, transaction_ingest.live_account_ids, events.publish, shared_refresher._state,
+         accounts.is_watcher, account_health.dead_session_map) = saved
+        shared_refresher._clock = saved_clock
+
+
 _harness.run()

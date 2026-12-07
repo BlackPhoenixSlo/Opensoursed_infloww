@@ -51,10 +51,7 @@ def _refresher(on: bool):
              (app_open_warm, "GAP_S", 0.0)]
     old = [(m, k, getattr(m, k)) for m, k, _ in saved]
     env = os.environ.get("SHARED_REFRESHER")
-    if on:
-        os.environ["SHARED_REFRESHER"] = "1"
-    else:
-        os.environ.pop("SHARED_REFRESHER", None)
+    os.environ["SHARED_REFRESHER"] = "1" if on else "0"
     mod = importlib.reload(shared_refresher)
     mod.TICK_S, mod._clock = TICK, lambda: clock[0]
     real_tick, TICKS[0] = mod.tick, 0

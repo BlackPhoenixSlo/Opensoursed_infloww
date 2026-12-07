@@ -7,9 +7,11 @@ type Handler = (e: Record<string, unknown>, type: string) => void;
 const handlers = new Map<string, Set<Handler>>();
 const stateListeners = new Set<(c: boolean) => void>();
 let paused = false;
+const badgesCells = new Set<string>();
 vi.mock("@/lib/events", () => ({
   eventBus: {
     isPaused: () => paused,
+    badgesOnly: (cell: string) => badgesCells.has(cell),
     on(type: string, fn: Handler) {
       if (!handlers.has(type)) handlers.set(type, new Set());
       handlers.get(type)!.add(fn);
@@ -56,6 +58,8 @@ import { useAccounts } from "@/hooks/useAccounts";
 import { relay } from "@/lib/relay";
 import { isArmed, resetReadGate } from "@/lib/ofReadGate";
 import { resetRosterCountsModuleState } from "./useRosterCounts";
+import { ROSTER_BUMPS_KEY } from "./useRosterBumps";
+import { pendingCount, type RosterBumps } from "./rosterBumps";
 import {
   COALESCE_MS, RESYNC_MIN_MS, SALES_MIN_MS, flipCachedReadState, useAccountStateEvents, warmMark,
 } from "./useAccountStateEvents";
@@ -559,5 +563,58 @@ describe("useAccountStateEvents", () => {
     expect(unread()).toBe(true);
     emit("chat_read_changed", { __account_id: "a1", chat_read_changed: { fan_id: 7, unread: 0, at: 400 } });
     expect(unread()).toBe(false);
+  });
+});
+
+describe("chat_bumped: the tab's +1 the moment a fan writes", () => {
+  beforeEach(() => {
+    vi.useFakeTimers(); handlers.clear(); stateListeners.clear(); streamListeners.clear(); paused = false; cells = false;
+  });
+  afterEach(() => { vi.useRealTimers(); });
+  const bumped = (fan: string, mid: string, was_unread: boolean | null = null) =>
+    emit("chat_bumped", { chat_bumped: { fan_id: fan, message_id: mid, was_unread }, __account_id: "10" });
+  const held = (qc: QueryClient) => pendingCount(qc.getQueryData<RosterBumps>(ROSTER_BUMPS_KEY), "10");
+
+  it("adds one per fan, ignores an already-unread chat, and clears on read, reply, a newer count or a drop", () => {
+    const qc = makeTestQueryClient();
+    mount(qc);
+    bumped("1", "m1");
+    bumped("1", "m2");
+    bumped("2", "m3", true);
+    expect(held(qc)).toBe(1);
+    emit("chat_read_changed", { chat_read_changed: { fan_id: 1, unread: 0, at: 5 }, __account_id: "10" });
+    expect(held(qc)).toBe(0);
+    bumped("3", "m4");
+    emit("chat_responded", { chat_responded: { fan_id: 3, by: "", at: 6 }, __account_id: "10" });
+    expect(held(qc)).toBe(0);
+    const refreshed = (seq: number, unread_total?: object) => emit("creator_refreshed", {
+      creator_refreshed: { account_id: "10", boot: 1, seq, now: seq, values: { notif_count: 1, unread_total } },
+    });
+    refreshed(1, { n: 2, at: 1, amber: 0 });
+    bumped("4", "m5");
+    refreshed(3, { n: 2, at: 2, amber: 1 });
+    expect(held(qc), "an amber-only refresh sent before the DM's adjust keeps the +1").toBe(1);
+    refreshed(4, { n: 3, at: 3, amber: 1 });
+    expect(held(qc)).toBe(0);
+    bumped("5", "m6");
+    act(() => { for (const fn of streamListeners) fn({ connected: false, accounts: ["10"] }); });
+    expect(held(qc)).toBe(0);
+  });
+
+  it("a badges stream's resync resets that Cell's +1s and refetches only roster-counts", () => {
+    cells = true;
+    badgesCells.add("s03");
+    refresh.mockClear();
+    const qc = makeTestQueryClient();
+    const { keys } = mount(qc);
+    emit("chat_bumped", { chat_bumped: { fan_id: "1", message_id: "a1" }, __account_id: "10" });
+    emit("chat_bumped", { chat_bumped: { fan_id: "2", message_id: "b1" }, __account_id: "20" });
+    emit("resync", { accounts: ["20"], cell: "s03", data_gen: 2 });
+    act(() => { vi.advanceTimersByTime(2 * RESYNC_MIN_MS); });
+    const bumps = qc.getQueryData<RosterBumps>(ROSTER_BUMPS_KEY);
+    expect([pendingCount(bumps, "10"), pendingCount(bumps, "20")]).toEqual([1, 0]);
+    expect(keys()).toEqual([["roster-counts"]]);
+    expect(refresh).not.toHaveBeenCalled();
+    badgesCells.clear();
   });
 });

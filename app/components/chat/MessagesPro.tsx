@@ -201,16 +201,12 @@ export function MessagesPro({ deepLink }: { deepLink?: MessagesProDeepLink } = {
     }
   }, [scope, selected, deepLink]);
 
+  const warmId = scope.kind === "model" && accounts.some((a) => a.id === scope.accountId) ? scope.accountId : null;
   useEffect(() => {
-    if (accounts.length === 0) return;
+    if (warmId === null) return;
     let cancelled = false;
     const BG = { priority: "background" as const };
-
-    const warmTargets =
-      scope.kind === "model"
-        ? accounts.filter((a) => a.id === scope.accountId)
-        : [];
-    if (warmTargets.length === 0) return;
+    const warmTargets = [{ id: warmId }];
 
     type IdleHandle = number;
     type IdleWin = Window & {
@@ -286,7 +282,7 @@ export function MessagesPro({ deepLink }: { deepLink?: MessagesProDeepLink } = {
       if (r1 != null) cic(r1);
       if (r2 != null) cic(r2);
     };
-  }, [accounts, qc, scope]);
+  }, [warmId, qc]);
 
   return (
     <InflowwPalette className={cn(MP.panes.root, "h-chat flex flex-col overflow-hidden")}>

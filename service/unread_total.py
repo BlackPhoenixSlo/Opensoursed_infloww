@@ -23,7 +23,7 @@ from of_client import OFAPIError
 
 log = logging.getLogger("of-relay.unread_total")
 
-ENABLED = shared_refresher.ENABLED and env_float("UNREAD_TOTAL", 0.0, 0.0) == 1.0
+ENABLED = shared_refresher.ENABLED and env_float("UNREAD_TOTAL", 1.0, 0.0) != 0.0
 
 _ME = re.compile(r"/api2/v2/users/me/?")
 _lock = threading.Lock()

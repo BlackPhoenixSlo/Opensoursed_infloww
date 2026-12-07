@@ -21,7 +21,7 @@ from env_knob import env_float
 
 log = logging.getLogger("of-relay.shared_refresher")
 
-ENABLED = env_float("SHARED_REFRESHER", 0.0, 0.0) == 1.0
+ENABLED = env_float("SHARED_REFRESHER", 1.0, 0.0) != 0.0
 KNOBS = decide.Knobs(lease_cycle_s=env_float("SHARED_REFRESHER_LEASE_CYCLE_S", 120.0, 0.0),
                      tab_cycle_s=env_float("SHARED_REFRESHER_TAB_CYCLE_S", 600.0, 0.0))
 TICK_S = 5.0
@@ -198,9 +198,10 @@ async def _job(account_id: str) -> bool:
 async def tick() -> None:
     """One pass: who is Open-tab and readable, then the decision's effects."""
     global _state
-    tracked = events.open_tab_accounts()
+    readers = events.open_tab_accounts()
+    tracked = readers | events.badge_tab_accounts()
     live = set(await transaction_ingest.live_account_ids()) if tracked else set()
-    readable = frozenset(a for a in tracked
+    readable = frozenset(a for a in readers
                          if a in live and platforms.Lack.SHARED_REFRESH not in platforms.for_account(a).lacks)
     leased = frozenset(tracked & view_lease.leased_ids()) if tracked else frozenset()
     dead = frozenset(tracked & (await account_health.dead_session_map()).keys()) if tracked else frozenset()

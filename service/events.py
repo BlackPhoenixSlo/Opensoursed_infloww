@@ -5,6 +5,7 @@ import contextlib
 import json
 import logging
 import os
+import sys
 import time
 from datetime import datetime, timedelta
 from typing import Any, AsyncIterator, Awaitable, Callable
@@ -159,18 +160,28 @@ def is_app_tab(lease: str | None, referer: str | None) -> bool:
 
 def open_tab_accounts() -> frozenset[str]:
     import accounts
-    return frozenset(a for a in _tab_clamps() if not accounts.is_watcher(a))
+    return frozenset(a for a in _tab_clamps(badges=False) if not accounts.is_watcher(a))
 
 
-def _tab_clamps() -> set[str]:
-    return {a for s in list(_subs.values()) if s.tab and s.accounts is not None for a in s.accounts}
+# Badge-only tabs get the refresher's published snapshot but never schedule an OF read (owner 2026-12-06).
+def badge_tab_accounts() -> frozenset[str]:
+    import accounts
+    return frozenset(a for a in _tab_clamps() - _tab_clamps(badges=False) if not accounts.is_watcher(a))
+
+
+def _tab_clamps(badges: bool = True) -> set[str]:
+    return {a for s in list(_subs.values()) if s.tab and s.accounts is not None and (badges or s.scope != "badges")
+            for a in s.accounts}
 
 
 def _ping(sub: _Sub, shared_refresher) -> bytes:
     import unread_total  # noqa: PLC0415 — lazy: unread_total → shared_refresher → events
     ids = _tab_clamps()
     ids = frozenset(ids if sub.accounts is None else ids & sub.accounts)
-    return ew.ping(time.time(), shared_refresher.fresh_at(ids), unread_total.badge_versions(ids) or None)
+    badge = unread_total.badge_versions(ids)
+    if sub.chatter is not None:
+        badge = {a: v for a, v in badge.items() if not split_inbox.bound_cached(sub.chatter, a)}
+    return ew.ping(time.time(), shared_refresher.fresh_at(ids), badge or None)
 
 
 async def unsubscribe(scope: str, q: asyncio.Queue) -> None:
@@ -227,10 +238,25 @@ async def handle_event(event: dict) -> None:
     relay_hooks.fire_inbound_message(account_id, event_type, event)
     prior = event_transcoder.patch_inbox_at_receipt(account_id, event)
     event_transcoder.drop_unsent_thread_pages(account_id, event)
+    _bump(account_id, event, prior)
 
     events_persist.enqueue(account_id, event_type, persistable, event, prior)
 
     await broadcast(event)
+
+
+def _bump(account_id: Any, event: dict, prior: Any) -> None:
+    try:
+        import accounts
+        if account_id is None or accounts.is_watcher(str(account_id)):
+            return
+        # Not imported here: accounts_admin_api must be loaded by server.py first.
+        ctx = getattr(sys.modules.get("accounts_admin_api"), "_amber_ctx", {}).get(str(account_id))
+        frame = ed.bump_frame(account_id, event, prior, ctx[1] if ctx is not None else frozenset())
+        if frame is not None:
+            log.info("chat_bumped account=%s subs=%d", account_id, _fanout(frame))
+    except Exception:  # noqa: BLE001 — the +1 is a hint; the roster poll catches up
+        log.warning("chat_bumped failed account=%s", account_id, exc_info=True)
 
 
 async def broadcast(event: dict) -> int:
@@ -297,9 +323,12 @@ def _fanout(event: dict) -> int:
         for sub in subs:
             _put(sub, frame)
         return len(subs)
-    _ring = ed.decide_ring(_ring, ed.Published(frame))
-    frame.eid = ed.head_id(_ring)
-    push_send.offer(frame)
+    if kind in ed.UNRINGED_TYPES:
+        frame.eid = None
+    else:
+        _ring = ed.decide_ring(_ring, ed.Published(frame))
+        frame.eid = ed.head_id(_ring)
+        push_send.offer(frame)
 
     knobs = _knobs()
     ends = ed.first_key(frame) in ed.ENDS_STREAM

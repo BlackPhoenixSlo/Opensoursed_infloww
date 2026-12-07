@@ -66,10 +66,7 @@ def _login(path: str, username: str) -> TestClient:
 @contextlib.contextmanager
 def _knob(on: bool):
     env = os.environ.get("SHARED_REFRESHER")
-    if on:
-        os.environ["SHARED_REFRESHER"] = "1"
-    else:
-        os.environ.pop("SHARED_REFRESHER", None)
+    os.environ["SHARED_REFRESHER"] = "1" if on else "0"
     mod = importlib.reload(shared_refresher)
     try:
         yield mod

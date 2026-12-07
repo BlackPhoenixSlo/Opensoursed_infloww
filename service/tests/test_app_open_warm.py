@@ -1,6 +1,9 @@
 #!/usr/bin/env python3
 import _harness  # noqa: F401 — MUST be first (binds temp DB before engine import)
 
+import os  # noqa: E402
+
+os.environ["SHARED_REFRESHER"] = "0"
 _harness.bootstrap()
 
 from unread_total_decide import WINDOW_KEY  # noqa: E402

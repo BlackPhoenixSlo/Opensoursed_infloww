@@ -2,6 +2,9 @@
 import sys, pathlib; sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))  # noqa: E401,E702
 import _harness  # noqa: E402  (first: temp DB)
 
+import os  # noqa: E402
+
+os.environ["SHARED_REFRESHER"] = "0"
 _harness.bootstrap()
 
 import asyncio  # noqa: E402

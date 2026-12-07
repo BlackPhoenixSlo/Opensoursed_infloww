@@ -75,4 +75,24 @@ async def case_cell_mode_resync_names_only_owned_creators_of_the_stream():
         assert one["accounts"] == ["12"], one
 
 
+async def case_badges_stream_gets_badge_frames_of_its_creators_only():
+    frames = [DM, {"creator_refreshed": {"account_id": "11", "seq": 1}, "__account_id": "11"},
+              {"chat_read_changed": {"fan_id": 7, "unread": 0}, "__account_id": "11"},
+              {"creator_refreshed": {"account_id": "12", "seq": 1}, "__account_id": "12"},
+              {"chat_typing": {"fan_id": 7}, "__account_id": "11"}]
+    with _cell(CELL):
+        sub = events._register("badges", frozenset({"11", "13"}), frozenset())
+        try:
+            assert [events._fanout(dict(f)) for f in frames] == [0, 1, 1, 0, 0]
+            got = []
+            while not sub.q.empty():
+                item = sub.q.get_nowait()
+                got.extend(item if isinstance(item, events._Batch) else [item])
+            assert [next(iter(f)) for f in got] == ["creator_refreshed", "chat_read_changed"], got
+            wire = events._resync(sub).decode()
+            assert json.loads(wire.split("data: ", 1)[1])["accounts"] == ["11"], wire
+        finally:
+            await events.unsubscribe("badges", sub.q)
+
+
 _harness.run()

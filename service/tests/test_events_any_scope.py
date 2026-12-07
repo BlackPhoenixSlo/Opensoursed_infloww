@@ -49,6 +49,10 @@ def refreshed(aid) -> dict:
     return {"creator_refreshed": {"account_id": str(aid), "seq": 1}, "__account_id": aid}
 
 
+def read(aid) -> dict:
+    return {"chat_read_changed": {"fan_id": 7, "read": True}, "__account_id": aid}
+
+
 def dm(aid) -> dict:
     return {"api2_chat_message": {"id": 1, "fromUser": {"id": 7}}, "__account_id": aid}
 
@@ -88,6 +92,24 @@ def dm(aid) -> dict:
     ("all", MINE, warmed(C), False),
     ("all", None, warmed(C), True),
     ("bogus", MINE, warmed(B), False),
+    ("badges", MINE, refreshed(A), True),
+    ("badges", MINE, refreshed(B), True),
+    ("badges", MINE, read(B), True),
+    ("badges", MINE, replied(B), True),
+    ("badges", MINE, toast(B, "tip"), True),
+    ("badges", MINE, refreshed(C), False),
+    ("badges", MINE, read(C), False),
+    ("badges", None, refreshed(C), True),
+    ("badges", frozenset(), refreshed(B), False),
+    ("badges", MINE, dm(A), False),
+    ("badges", MINE, dm(B), False),
+    ("badges", None, dm(C), False),
+    ("badges", MINE, toast(B, "favorited"), False),
+    ("badges", MINE, {"chat_typing": {"fan_id": 7}, "__account_id": A}, False),
+    ("badges", MINE, {"session_dead": {"dead": True}, "__account_id": A}, False),
+    ("badges", None, {"deploy_notice": {"at": 1}}, False),
+    ("badges", MINE, {"creator_warmed": {"account_id": B}, "__agency": OWNER}, True),
+    ("badges", MINE, {"creator_warmed": {"account_id": B}, "__agency": "owner-2"}, False),
     (f"model:{A}", MINE, {"creator_warmed": {"account_id": B}, "__agency": "owner-2"}, False),
 ])
 def test_any_scope(scope, accounts, event, wanted):
@@ -97,7 +119,8 @@ def test_any_scope(scope, accounts, event, wanted):
 def test_types():
     assert "creator_warmed" in ed.SSE_TYPES and "creator_refreshed" in ed.SSE_TYPES
     assert ed.ANY_SCOPE_TYPES == frozenset({"creator_warmed", "creator_refreshed", "chat_read_changed", "chat_restrict_changed",
-                                         "chat_responded", "transaction_recorded", "purchase_notified", "toasts"})
+                                         "chat_responded", "transaction_recorded", "purchase_notified", "toasts",
+                                         "chat_bumped"})
     assert ed.ANY_SCOPE_TYPES <= ed.SSE_TYPES
     assert not (ed.ANY_SCOPE_TYPES & ed.STATE_TYPES)
 

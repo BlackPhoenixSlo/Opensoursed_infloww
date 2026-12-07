@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import type { FreshnessValues } from "@/lib/creatorFreshness";
-import { circleTitle, redCircle, shownUnread, type RedCircle } from "./redCircle";
+import { circleTitle, redCircle, shownUnread, withBumps, type RedCircle } from "./redCircle";
 
 const NONE: RedCircle = { kind: "none" };
 const count = (text: string, n: number): RedCircle => ({ kind: "count", text, n });
@@ -38,5 +38,19 @@ describe("redCircle", () => {
     expect([NONE, count("3", 3), count("9+", 35), grey("unseeded")].map(circleTitle))
       .toEqual(["0 unread", "3 unread", "9+ unread", "unread count unknown"]);
     expect([NONE, count("3", 3), count("9+", 35), grey("unseeded")].map(shownUnread)).toEqual([0, 3, 35, 0]);
+  });
+});
+
+describe("withBumps", () => {
+  it.each<[string, RedCircle, number, RedCircle]>([
+    ["no bump: as is", count("2", 2), 0, count("2", 2)],
+    ["none + 1", NONE, 1, count("1", 1)],
+    ["2 + 1", count("2", 2), 1, count("3", 3)],
+    ["8 + 1: 9+", count("8", 8), 1, count("9+", 9)],
+    ["grey, no bump: stays grey", grey("r_unknown"), 0, grey("r_unknown")],
+    ["grey + 2: the bumps win", grey("socket_down"), 2, count("2", 2)],
+    ["grey + 9: 9+", grey("r_unknown"), 9, count("9+", 9)],
+  ])("%s", (_why, c, n, want) => {
+    expect(withBumps(c, n)).toEqual(want);
   });
 });

@@ -112,6 +112,21 @@ def frame_fan_id(event: Mapping) -> Any:
     return body.get("fan_id")
 
 
+def bump_frame(account_id: Any, event: Any, prior: Any, restricted: frozenset = frozenset()) -> Optional[dict]:
+    from event_transcode_decide import is_inbound_dm, route
+    from unread_total_decide import excluded_from_badges
+    if account_id is None or not is_inbound_dm(event):
+        return None
+    m = route(event)[2]
+    fan = m["fromUser"]["id"]
+    row = prior if isinstance(prior, dict) else None
+    if excluded_from_badges(fan, row, restricted):
+        return None
+    was = None if row is None else int(row.get("unreadMessagesCount") or 0) > 0
+    return {"chat_bumped": {"fan_id": str(fan), "message_id": str(m.get("id")), "was_unread": was},
+            "__account_id": str(account_id)}
+
+
 def toast_fan_id(toast: Any) -> Any:
     if not isinstance(toast, Mapping):
         return None
@@ -207,10 +222,13 @@ SSE_TYPES = frozenset({
     "chat_read_changed",
     "chat_restrict_changed",
     "chat_message_deleted",
+    "chat_bumped",
 }) | STATE_TYPES | BROADCAST_TYPES
 
 ANY_SCOPE_TYPES = frozenset({"creator_warmed", "creator_refreshed", "chat_read_changed", "chat_restrict_changed",
-                             "chat_responded", "transaction_recorded", "purchase_notified", "toasts"})
+                             "chat_responded", "transaction_recorded", "purchase_notified", "toasts", "chat_bumped"})
+# The app resets its +1 overlay on reconnect and refetches the roster, so a replayed bump would count twice.
+UNRINGED_TYPES = frozenset({"chat_bumped"})
 MONEY_TOAST_TYPES = frozenset({"tip", "tips", "purchase", "purchases", "paided_message"})
 
 # Another creator's home-feed frames were ~82% of WS traffic (measured, 8,451 of 10,308 rows) and nothing reads them; the account's OWN post_published is kept.
@@ -251,7 +269,7 @@ def typing_due(last_at: Optional[float], now: float, throttle: float) -> bool:
 def sees(scope: str, accounts: Optional[frozenset], account_id: Any, any_scope: bool = False) -> bool:
     aid = str(account_id)
     if scope != "all" and scope != f"model:{aid}":
-        if not (any_scope and scope.startswith("model:") and accounts is not None):
+        if not (any_scope and (scope == "badges" or (scope.startswith("model:") and accounts is not None))):
             return False
     return accounts is None or aid in accounts
 

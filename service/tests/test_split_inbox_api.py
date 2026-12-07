@@ -318,6 +318,9 @@ def case_sse_frames_are_gated_by_the_bound_group():
     frame = events.ew.Frame({"creator_refreshed": {"account_id": ACCOUNT, "values": {"unread_total": {"n": 9}, "x": 1}},
                              "__account_id": ACCOUNT})
     assert events._for(sub, frame)["creator_refreshed"]["values"] == {"x": 1}, "whole-inbox count stripped"
+    badges = events._Sub("badges", frozenset({ACCOUNT}), frozenset(), chatter=CHATTER_ID)
+    assert events._wants(badges, frame) and not events._wants(badges, msg(5))
+    assert events._for(badges, frame)["creator_refreshed"]["values"] == {"x": 1}, "stripped on a badges stream too"
     assert events._for(owner_sub, frame) is frame
     warmed = events.ew.Frame({"creator_warmed": {"account_id": ACCOUNT, "roster": {"unread": 9}, "now": 1},
                               "__account_id": ACCOUNT})

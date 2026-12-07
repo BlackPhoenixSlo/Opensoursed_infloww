@@ -7,11 +7,13 @@ import { useAccounts, usePlatformAccounts } from "@/hooks/useAccounts";
 import { useCreatorFreshnessState } from "@/hooks/useCreatorFreshness";
 import { useEmployeeKey } from "@/hooks/useEmployeeKey";
 import { useRosterCountsRead } from "@/hooks/useRosterCounts";
+import { useRosterBumps } from "@/hooks/useRosterBumps";
+import { pendingCount } from "@/hooks/rosterBumps";
 import { eventBus } from "@/lib/events";
 import type { AccountMeta } from "@/lib/relay";
 import { readStored, subscribeToStorage, writeStored } from "@/lib/storageSync";
 import { amberCircle, type AmberCircle } from "./amberCircle";
-import { redCircle, shownUnread, type RedCircle } from "./redCircle";
+import { redCircle, shownUnread, withBumps, type RedCircle } from "./redCircle";
 
 export type CreatorTabsStore = {
   open: AccountMeta[];
@@ -56,13 +58,15 @@ function useRelayReachable(): boolean {
 export function useShownCreatorTabs(store: CreatorTabsStore): {
   open: AccountMeta[]; circles: Record<string, RedCircle>; ambers: Record<string, AmberCircle>; known: boolean; missing: string[];
 } {
-  const { counts, settled, missing, known } = useRosterCountsRead();
+  const { counts, settled, missing, known, bumpSince } = useRosterCountsRead();
   const freshness = useCreatorFreshnessState();
+  const bumps = useRosterBumps();
   const reachable = useRelayReachable();
   const { open, sort, ready } = store;
   const circles = useMemo(() => Object.fromEntries(open.map((a) => [
-    a.id, redCircle(freshness[a.id]?.values.unread_total, reachable, counts[a.id]?.unread, known(a.id)),
-  ])), [open, freshness, reachable, counts, known]);
+    a.id, withBumps(redCircle(freshness[a.id]?.values.unread_total, reachable, counts[a.id]?.unread, known(a.id)),
+      pendingCount(bumps, a.id, bumpSince(a.id))),
+  ])), [open, freshness, reachable, counts, known, bumps, bumpSince]);
   const ambers = useMemo(() => Object.fromEntries(open.map((a) => [
     a.id, amberCircle(freshness[a.id]?.values.unread_total, circles[a.id].kind, counts[a.id]?.owe_reply),
   ])), [open, freshness, circles, counts]);

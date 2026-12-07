@@ -163,7 +163,7 @@ def _world(wire: _Wire, badge_reads_mode: str | None = None, *, unread_total_ena
     saved_env = {k: os.environ.get(k) for k in ("SHARED_REFRESHER", "UNREAD_TOTAL", "BADGE_READS")}
     os.environ.update(SHARED_REFRESHER="1", UNREAD_TOTAL="1")
     if not unread_total_enabled:
-        os.environ.pop("UNREAD_TOTAL", None)
+        os.environ["UNREAD_TOTAL"] = "0"
     os.environ.pop("BADGE_READS", None)
     if badge_reads_mode is not None:
         os.environ["BADGE_READS"] = badge_reads_mode

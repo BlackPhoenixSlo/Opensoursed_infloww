@@ -530,11 +530,10 @@ async def admin_accounts_roster_counts(
     Scoped to the signed-in principal's accounts (never the full registry, same as
     /admin/accounts). The principal may be a User (owner) OR a Chatter — a
     chatter sees the badges for the SET UNION of every linked owner's accounts,
-    exactly the set its roster strip already renders. Each model's count is
-    cached 5 min in relay_cache and the models are scanned concurrently, so a 60s
-    frontend poll almost always serves from cache and a cold miss costs one
-    bounded burst of OF reads, not one per poll. A model that fails to read (no
-    session / OF hiccup) yields zero counts rather than failing the whole strip.
+    exactly the set its roster strip already renders. Without `bust` every count
+    is folded from the Relay's held chat window (kept current by the OF socket),
+    so the app's 30 s poll makes no OF call; a model with no held window yet is
+    left out until a read (inbox open, App-open warm, refresher, bust) holds one.
 
     `?bust=<account_id>` force-recomputes ONE model (the just-swapped-to / just-read
     one) so its badge is authoritative the instant the user touches it, instead of
@@ -569,15 +568,9 @@ async def admin_accounts_roster_counts(
             await _flag_dead_session(aid, e, "roster-counts", client)
             return aid, {"unread": 0, "owe_reply": 0, "as_of": 0}
 
-    # Comment, not docstring: the docstring is the OpenAPI description, pinned by test_route_order.
-    # OF read only for leased/bust/App-open-warm Creators; others and Dead-session ones are served from the held window (_held_roster_count).
-    import view_lease
-    leased = view_lease.leased_ids()
     dead = set(await account_health.dead_session_map())
 
     async def _served(aid: str) -> tuple[str, dict[str, int] | None]:
-        if aid in leased and aid not in dead:
-            return await _one(aid)
         return aid, await _held_roster_count(aid)
 
     # Ownership-gated: a crafted bust can't evict another tenant's entry; bypass=True forces a live read and rewarms list_chats page 0.

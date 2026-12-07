@@ -165,7 +165,7 @@ def case_onlyfans_message_unchanged_and_keeps_history_cache():
     (got,) = asyncio.run(_through_relay(OF_AID, {"api2_chat_message": {
         "id": 10001090338391, "text": "hi", "fromUser": {"id": int(OF_FAN)},
         "createdAt": "2026-06-13T03:30:28+00:00"}}, (None,)))
-    assert [ed.first_key(f) for f in got] == ["api2_chat_message"], got
+    assert [ed.first_key(f) for f in got] == ["chat_bumped", "api2_chat_message"], got
     _get(fake, OF_AID, OF_FAN, 50)
     assert fake.calls == [(OF_FAN, 50)], ("OnlyFans history page still cached", fake.calls)
 

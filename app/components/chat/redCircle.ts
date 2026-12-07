@@ -31,6 +31,12 @@ export function redCircle(slot: Slot, relayReachable: boolean, routeCount: numbe
   return typeof slot.n === "number" && Number.isFinite(slot.n) ? draw(slot.n) : { kind: "grey", reason: "unknown" };
 }
 
+// Owner: an arriving DM must show at once, so pending bumps win over a grey (unknown) base.
+export function withBumps(c: RedCircle, bumps: number): RedCircle {
+  if (bumps <= 0) return c;
+  return draw((c.kind === "count" ? c.n : 0) + bumps);
+}
+
 /** The number "Most unread first" sorts by: the circle's, grey as 0. */
 export const shownUnread = (c: RedCircle): number => (c.kind === "count" ? c.n : 0);
 

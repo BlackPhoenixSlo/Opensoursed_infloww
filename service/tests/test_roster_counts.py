@@ -215,20 +215,15 @@ async def case_roster_bust_recomputes_only_target():
     server.relay_cache.invalidate("roster_count", "acct-x")
     server.relay_cache.invalidate("roster_count", "acct-y")
     try:
-        r_cold = await accounts_admin_api.admin_accounts_roster_counts(_Resp())
-        assert sorted(calls) == ["acct-x", "acct-y"], calls
-        assert set(r_cold["counts"]) == {"acct-x", "acct-y"}, r_cold
-
         await accounts_admin_api.admin_accounts_roster_counts(_Resp())
-        assert len(calls) == 2, f"warm read recomputed: {calls}"
+        assert calls == [], f"the poll read OF: {calls}"
 
         r_bust = await accounts_admin_api.admin_accounts_roster_counts(_Resp(), bust="acct-x")
-        assert calls[2:] == ["acct-x"], f"bust rescanned more than target: {calls[2:]}"
+        assert calls == ["acct-x"], f"bust rescanned more than target: {calls}"
         assert set(r_bust["counts"]) == {"acct-x"}, r_bust
 
-        r_foreign = await accounts_admin_api.admin_accounts_roster_counts(_Resp(), bust="acct-z")
-        assert calls[3:] == [], f"foreign bust evicted/recomputed: {calls[3:]}"
-        assert set(r_foreign["counts"]) == {"acct-x", "acct-y"}, r_foreign
+        await accounts_admin_api.admin_accounts_roster_counts(_Resp(), bust="acct-z")
+        assert calls[1:] == [], f"foreign bust evicted/recomputed: {calls[1:]}"
     finally:
         _lease()
         server._get_request_user = orig_user
@@ -262,9 +257,9 @@ async def case_roster_counts_skip_a_watcher():
     for aid in ("acct-x", "acct-w"):
         server.relay_cache.invalidate("roster_count", aid)
     try:
+        accounts_admin_api._roster_last.update({a: {"unread": 1, "owe_reply": 0, "as_of": 1} for a in ("acct-x", "acct-w")})
         r = await accounts_admin_api.admin_accounts_roster_counts(_Resp())
-        assert calls == ["acct-x"], calls
-        assert set(r["counts"]) == {"acct-x"}, r
+        assert calls == [] and set(r["counts"]) == {"acct-x"}, (calls, r)
         r_bust = await accounts_admin_api.admin_accounts_roster_counts(_Resp(), bust="acct-w")
         assert "acct-w" not in calls and "acct-w" not in r_bust["counts"], (calls, r_bust)
     finally:
@@ -274,6 +269,7 @@ async def case_roster_counts_skip_a_watcher():
         _lease()
         for aid in ("acct-x", "acct-w"):
             server.relay_cache.invalidate("roster_count", aid)
+            accounts_admin_api._roster_last.pop(aid, None)
 
 
 async def case_assemble_tops_up_past_of_page_cap():
@@ -442,7 +438,7 @@ class _CountingClient(_FakeClient):
         return super().list_chats(**kw)
 
 
-async def case_roster_counts_read_of_only_for_leased_creators():
+async def case_roster_counts_poll_makes_no_of_call():
     import time
 
     me = 9
@@ -466,21 +462,23 @@ async def case_roster_counts_read_of_only_for_leased_creators():
     clean()
     try:
         t0 = time.time() * 1000
-        warm = await accounts_admin_api._compute_roster_count_of(U, bypass=True)
-        assert clients[U].calls == 1
-        server._chats_window_fetched_at[U] = server._time_mod.monotonic() - 3600
-        server.relay_cache.patch("list_chats", U, lambda _key, window: {
-            **window, "fetched_at": warm["as_of"] - 3600_000,
-        })
+        for a in (L, U):
+            warm = await accounts_admin_api._compute_roster_count_of(a, bypass=True)
+            server._chats_window_fetched_at[a] = server._time_mod.monotonic() - 3600
+            server.relay_cache.patch("list_chats", a, lambda _key, window, w=warm: {
+                **window, "fetched_at": w["as_of"] - 3600_000,
+            })
+            server.relay_cache.invalidate("roster_count", a)
         _lease(L)
+        before = {a: c.calls for a, c in clients.items()}
+        assert before == {L: 1, U: 1, N: 0}, before
 
-        r = (await accounts_admin_api.admin_accounts_roster_counts(_Resp()))["counts"]
-        assert set(r) == {L, U}, r
-        assert clients[L].calls == 1, clients[L].calls
-        assert clients[U].calls == 1 and clients[N].calls == 0, (clients[U].calls, clients[N].calls)
-        assert _bare(r[U]) == {"unread": 2, "owe_reply": 3}, r[U]
-        assert r[U]["as_of"] == warm["as_of"] - 3600_000, r[U]
-        assert r[L]["as_of"] >= t0, r[L]
+        polls = [(await accounts_admin_api.admin_accounts_roster_counts(_Resp()))["counts"] for _ in range(20)]
+        assert {a: c.calls for a, c in clients.items()} == before, "20 polls, leased + aged + no socket: 0 OF calls"
+        r = polls[-1]
+        assert set(r) == {L, U} and all(p == r for p in polls), r
+        assert _bare(r[U]) == {"unread": 2, "owe_reply": 3} and _bare(r[L]) == _bare(r[U]), r
+        assert r[U]["as_of"] < t0, "the held window's age, not a fresh read"
 
         server.relay_cache.invalidate("list_chats", U)
         r2 = (await accounts_admin_api.admin_accounts_roster_counts(_Resp()))["counts"]
@@ -787,7 +785,7 @@ _harness.run(
     case_assemble_empty_page_ends_pagination,
     case_assemble_dup_only_page_breaks,
     case_bust_rewarms_shared_list_window,
-    case_roster_counts_read_of_only_for_leased_creators,
+    case_roster_counts_poll_makes_no_of_call,
     case_roster_counts_never_read_a_dead_creator,
     case_roster_counts_dead_session_flags_only_the_client_the_read_started_on,
     case_every_answer_carries_server_now,

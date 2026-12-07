@@ -5,7 +5,7 @@ import {
   decide, eventsUrl, follow, initialBusState, isConnected,
 } from "./eventBusReducer";
 import {
-  accountLive, allLive, blocked, cellBusReducer, downAccounts, INITIAL_CELL_BUS, liveChanges, protoOf, streamDiff,
+  accountLive, allLive, blocked, cellBusReducer, downAccounts, INITIAL_CELL_BUS, liveChanges, protoOf, streamDiff, streamedPlan,
   INITIAL_MAP_LOAD, mapLoadReducer, type CellBusState, type Proto,
 } from "./cellBusReducer";
 import { cellMode } from "./cellFlag";
@@ -199,7 +199,7 @@ class EventBus implements Host {
     const legacy = this.streams.get("");
     if (legacy) return legacy.connected();
     if (accountId !== undefined) return accountLive(this.cells, accountId) && this.streamOf(accountId)!.connected();
-    return allLive(this.cells) && [...this.streams.values()].every((s) => s.connected());
+    return allLive(this.cells) && this.cells.planned.every((p) => p.scope === "badges" || !!this.streams.get(p.cell)?.connected());
   }
 
   onStateChange(fn: StateFn, accountId?: string): () => void {
@@ -243,6 +243,10 @@ class EventBus implements Host {
   resume() {
     this.paused = false;
     for (const s of this.streams.values()) s.send({ type: "Resume" });
+  }
+
+  badgesOnly(cell: string): boolean {
+    return this.cells.planned.some((p) => p.cell === cell && p.scope === "badges");
   }
 
   isPaused(): boolean {
@@ -289,7 +293,7 @@ class EventBus implements Host {
   }
 
   private streamOf(accountId: string): Stream | undefined {
-    const p = this.cells.planned.find((x) => x.accounts.includes(accountId));
+    const p = streamedPlan(this.cells, accountId);
     return p && this.streams.get(p.cell);
   }
 

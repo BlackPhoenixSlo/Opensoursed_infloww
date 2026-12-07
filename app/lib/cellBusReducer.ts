@@ -21,6 +21,7 @@ export function planStreams(m: CellMap, scope: Scope): Planned[] {
     const accounts = m.accounts.filter((a) => a.cell === cell).map((a) => a.account_id);
     if (one === null) out.push({ cell, scope: "all", accounts });
     else if (accounts.includes(one)) out.push({ cell, scope, accounts: [one] });
+    else if (accounts.length) out.push({ cell, scope: "badges", accounts });
   }
   return out;
 }
@@ -60,17 +61,26 @@ export function blocked(s: CellBusState): boolean {
 }
 
 export function allLive(s: CellBusState): boolean {
-  return s.planned.length > 0 && s.planned.every((p) => s.live[p.cell] === true);
+  const streamedCells = s.planned.filter((p) => p.scope !== "badges");
+  return streamedCells.length > 0 && streamedCells.every((p) => s.live[p.cell] === true);
+}
+
+function streamed(p: Planned | undefined): readonly string[] {
+  return !p || p.scope === "badges" ? [] : p.accounts;
+}
+
+export function streamedPlan(s: CellBusState, accountId: string): Planned | undefined {
+  return s.planned.find((x) => streamed(x).includes(accountId));
 }
 
 export function accountLive(s: CellBusState, accountId: string): boolean {
-  const p = s.planned.find((x) => x.accounts.includes(accountId));
+  const p = streamedPlan(s, accountId);
   return !!p && s.live[p.cell] === true;
 }
 
 export function downAccounts(s: CellBusState): ReadonlySet<string> {
   const out = new Set<string>();
-  for (const p of s.planned) if (s.live[p.cell] === false) for (const id of p.accounts) out.add(id);
+  for (const p of s.planned) if (s.live[p.cell] === false) for (const id of streamed(p)) out.add(id);
   return out;
 }
 
@@ -80,16 +90,17 @@ export function liveChanges(prev: CellBusState, next: CellBusState): LiveChange[
   const out: LiveChange[] = [];
   for (const p of prev.planned) {
     const kept = next.planned.find((n) => n.cell === p.cell);
-    const removed = p.accounts.filter((id) => !kept?.accounts.includes(id));
-    if (prev.live[p.cell] && (removed.length || !kept)) out.push({ cell: p.cell, live: false, accounts: removed });
+    const removed = streamed(p).filter((id) => !streamed(kept).includes(id));
+    const gone = !kept && p.scope !== "badges";
+    if (prev.live[p.cell] && (removed.length || gone)) out.push({ cell: p.cell, live: false, accounts: removed });
   }
   for (const p of next.planned) {
     const now = next.live[p.cell];
-    if (now === undefined) continue;
+    if (now === undefined || p.scope === "badges") continue;
     const prior = prev.planned.find((x) => x.cell === p.cell);
     if (now !== prev.live[p.cell]) out.push({ cell: p.cell, live: now, accounts: p.accounts });
     else if (now) {
-      const added = p.accounts.filter((id) => !prior?.accounts.includes(id));
+      const added = p.accounts.filter((id) => !streamed(prior).includes(id));
       if (added.length) out.push({ cell: p.cell, live: true, accounts: added });
     }
   }

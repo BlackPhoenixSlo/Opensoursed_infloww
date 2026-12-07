@@ -20,12 +20,15 @@ import { eventBus } from "@/lib/events";
 import { relay } from "@/lib/relay";
 import { ownerAccountsQuery } from "@/lib/ownerAccounts";
 import { dispatchCreatorFreshness } from "@/hooks/useCreatorFreshness";
+import { dispatchRosterBumps, ROSTER_BUMPS_KEY } from "@/hooks/useRosterBumps";
+import { parseBump, pendingCount } from "@/hooks/rosterBumps";
 import { chatterAccountsQuery } from "@/lib/chatterAccounts";
 import {
   useRosterCountActions,
   useRosterCountsRead,
   useRosterCounts,
   resetRosterCountsModuleState,
+  ROSTER_POLL_MS,
   type RosterCountsResp,
 } from "./useRosterCounts";
 
@@ -116,6 +119,68 @@ describe("the roster-counts cache holds the Relay's answer, nothing of the tab's
     expect(read.result.current.a).toEqual({ unread: 4, owe_reply: 3 });
   });
 
+  it("a bound chatter's badge: its group count plus a live +1, settled by the next read started after the bump", async () => {
+    principal.chatter = true;
+    const qc = qcOf();
+    vi.spyOn(eventBus, "isConnected").mockReturnValue(true);
+    const shown: (number | undefined)[] = [];
+    const read = renderHook(() => {
+      const r = useRosterCounts();
+      shown.push(r.a?.unread);
+      return r;
+    }, { wrapper: wrap(qc) });
+    await answer(FULL, { counts: { a: { unread: 2, owe_reply: 0 } } });
+    await waitFor(() => expect(read.result.current.a?.unread).toBe(2));
+    await new Promise((r) => setTimeout(r, 2));
+    act(() => dispatchRosterBumps(qc, parseBump({ fan_id: "7", message_id: "1" }, "a", Date.now())!));
+    expect(read.result.current.a.unread).toBe(3);
+    act(() => dispatchRosterBumps(qc, parseBump({ fan_id: "7", message_id: "2" }, "a", Date.now())!));
+    expect(read.result.current.a.unread).toBe(3);
+    await new Promise((r) => setTimeout(r, 2));
+    const from = shown.length;
+    await act(async () => { void qc.invalidateQueries({ queryKey: ["roster-counts"] }); });
+    await answer(FULL, { counts: { a: { unread: 3, owe_reply: 0 } } });
+    await waitFor(() => expect(pendingCount(qc.getQueryData(ROSTER_BUMPS_KEY), "a")).toBe(0));
+    expect(read.result.current.a.unread).toBe(3);
+    expect(new Set(shown.slice(from)), "no 3 → 2 → 3 dip while the new count lands").toEqual(new Set([3]));
+  });
+
+  it("a read that has no count for a Creator (no held window, Cell missing) keeps its +1", async () => {
+    const qc = qcOf();
+    vi.spyOn(eventBus, "isConnected").mockReturnValue(true);
+    const read = renderHook(() => useRosterCounts(), { wrapper: wrap(qc) });
+    await answer(FULL, { counts: { a: { unread: 1, owe_reply: 0 } } });
+    await waitFor(() => expect(read.result.current.a?.unread).toBe(1));
+    act(() => dispatchRosterBumps(qc, parseBump({ fan_id: "7", message_id: "1" }, "b", Date.now())!));
+    expect(read.result.current.b?.unread).toBe(1);
+    await new Promise((r) => setTimeout(r, 2));
+    await act(async () => { void qc.invalidateQueries({ queryKey: ["roster-counts"] }); });
+    await answer(FULL, { counts: { a: { unread: 1, owe_reply: 0 } } });
+    await waitFor(() => expect(qc.getQueryState(KEY)?.fetchStatus).toBe("idle"));
+    await act(async () => {});
+    expect(read.result.current.b?.unread).toBe(1);
+    expect(pendingCount(qc.getQueryData(ROSTER_BUMPS_KEY), "b")).toBe(1);
+  });
+
+  it("a bust's count covers the +1s received before it started, in the same paint", async () => {
+    const qc = qcOf();
+    vi.spyOn(eventBus, "isConnected").mockReturnValue(true);
+    const shown: (number | undefined)[] = [];
+    renderHook(() => { shown.push(useRosterCounts().a?.unread); }, { wrapper: wrap(qc) });
+    await answer(FULL, { counts: { a: { unread: 1, owe_reply: 0 } } });
+    await waitFor(() => expect(shown.at(-1)).toBe(1));
+    await new Promise((r) => setTimeout(r, 2));
+    act(() => dispatchRosterBumps(qc, parseBump({ fan_id: "7", message_id: "1" }, "a", Date.now())!));
+    expect(shown.at(-1)).toBe(2);
+    await new Promise((r) => setTimeout(r, 2));
+    const from = shown.length;
+    const done = actions(qc).current.refreshOne("a");
+    await answer(BUST("a"), { counts: { a: { unread: 2, owe_reply: 0 } } });
+    await act(async () => { await done; });
+    await waitFor(() => expect(pendingCount(qc.getQueryData(ROSTER_BUMPS_KEY), "a")).toBe(0));
+    expect(new Set(shown.slice(from))).toEqual(new Set([2]));
+  });
+
   it("a full answer replaces the cached one as is: no merge with a prior entry", async () => {
     const qc = qcOf();
     qc.setQueryData(KEY, { value: { counts: { a: { unread: 4, owe_reply: 1 }, b: { unread: 2, owe_reply: 0 } } }, missing: [] });
@@ -124,7 +189,7 @@ describe("the roster-counts cache holds the Relay's answer, nothing of the tab's
     const server = { counts: { a: { unread: 0, owe_reply: 0 } } };
     await answer(FULL, server);
     await waitFor(() => expect(read.result.current.counts).toEqual(server.counts));
-    expect(qc.getQueryData(KEY)).toEqual({ value: server, missing: [] });
+    expect(qc.getQueryData(KEY)).toEqual({ value: server, missing: [], sinceOf: { a: expect.any(Number) } });
   });
 
   it("two concurrent refreshOne for one Creator: one ?bust=, only that Creator written as answered", async () => {
@@ -219,7 +284,7 @@ describe("the roster-counts cache holds the Relay's answer, nothing of the tab's
   });
 });
 
-describe("useRosterCountsRead polls only while some Creator's accounts row has no unread_total slot", () => {
+describe("useRosterCountsRead polls every 30 s whatever the stream or the accounts rows say", () => {
   const on = { n: 2, at: 1, v: 3, grey: null };
   const slot = (unread_total: unknown) => ({ freshness: { values: { unread_total } } });
   function mount(answer?: { readonly owner: readonly object[] } | { readonly chatter: readonly object[] }) {
@@ -238,38 +303,16 @@ describe("useRosterCountsRead polls only while some Creator's accounts row has n
   afterEach(() => { vi.useRealTimers(); vi.restoreAllMocks(); });
 
   it.each([
-    ["stream up", true],
-    ["stream down", false],
-  ])("every row has a live slot: the mount read only over 10 min, %s", async (_n, up) => {
-    vi.spyOn(eventBus, "isConnected").mockReturnValue(up);
-    const reads = mount({ owner: [{ id: "a1", ...slot(on) }, { id: "a2", ...slot(on) }] });
-    await vi.advanceTimersByTimeAsync(10 * 60_000);
-    expect(reads()).toBe(1);
-  });
-
-  it.each([
-    ["owner: null slot", { owner: [{ id: "a1", ...slot(on) }, { id: "a2", ...slot(null) }] }, true, 3],
-    ["owner: Shared refresher on, Unread total off", { owner: [{ id: "a1", ...slot(on) }, { id: "a2", freshness: { values: {} } }] }, true, 3],
-    ["owner: Shared refresher off (no freshness)", { owner: [{ id: "a1", ...slot(on) }, { id: "a2" }] }, true, 3],
-    ["owner: Shared refresher off, stream down", { owner: [{ id: "a1", ...slot(on) }, { id: "a2" }] }, false, 11],
-    ["chatter: a Creator row without the slot", { chatter: [{ account_id: "a1", ...slot(on) }, { account_id: "a2" }] }, true, 3],
-    ["no accounts answer cached yet", undefined, true, 3],
-  ] as const)("%s: today's 5-min poll, 60 s while the stream is down", async (_n, answer, up, want) => {
+    ["owner: every row has a live slot, stream up", { owner: [{ id: "a1", ...slot(on) }, { id: "a2", ...slot(on) }] }, true],
+    ["owner: every row has a live slot, stream down", { owner: [{ id: "a1", ...slot(on) }, { id: "a2", ...slot(on) }] }, false],
+    ["owner: a row without the slot", { owner: [{ id: "a1", ...slot(on) }, { id: "a2" }] }, true],
+    ["chatter: a split-inbox bound row", { chatter: [{ account_id: "a1", ...slot(on) }] }, true],
+    ["no accounts answer cached yet", undefined, true],
+  ] as const)("%s: the mount read plus one per 30 s", async (_n, answer, up) => {
     vi.spyOn(eventBus, "isConnected").mockReturnValue(up);
     const reads = mount(answer);
     await vi.advanceTimersByTimeAsync(10 * 60_000);
-    expect(reads()).toBe(want);
-  });
-
-  it.each([
-    ["owner: dead-session and deactivated Creators carry the slot too",
-      { owner: [{ id: "a1", ...slot(on) }, { id: "a2", session_dead_at: 1, is_active: false, ...slot(on) }] }],
-    ["chatter: a watcher row (no freshness) is not a Creator",
-      { chatter: [{ account_id: "a1", ...slot(on) }, { account_id: "w1", role: "watcher" }] }],
-  ] as const)("%s: no poll", async (_n, answer) => {
-    vi.spyOn(eventBus, "isConnected").mockReturnValue(true);
-    const reads = mount(answer);
-    await vi.advanceTimersByTimeAsync(10 * 60_000);
-    expect(reads()).toBe(1);
+    expect(ROSTER_POLL_MS).toBe(30_000);
+    expect(reads()).toBe(21);
   });
 });

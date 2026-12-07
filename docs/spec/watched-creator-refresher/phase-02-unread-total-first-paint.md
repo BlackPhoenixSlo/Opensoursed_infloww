@@ -137,7 +137,7 @@ A tab gets every Creator's total inside Phase 1's snapshot: on the accounts rows
   - Same rules in single-Creator scope. ASSUMPTION: rung 5, one selector, no scope branch; D6 names only All Models. Overturned if the owner wants single-Creator scope left as today.
   - ASSUMPTION: the badge may read more than the rows painted beside it, and may differ from the Creator tab's Roster count, until rows reload (ADR-0043's stated cost; rung 2).
 - **Flag / rollback.**
-  - Knob `UNREAD_TOTAL` (Relay env, default off; read in `unread_total` only; honoured only with `SHARED_REFRESHER=1`, P1 C11).
+  - Knob `UNREAD_TOTAL` (Relay env, default on since 2026-12-06, `0` = off; read in `unread_total` only; honoured only with `SHARED_REFRESHER=1`, P1 C11).
   - Off: the observer returns at once, no slot key, no reader registered (Phase 1 reads windows with `rewarm_roster_count`), `read_flip` unchanged. The client keeps today's rule (one accounts round trip of no number in a fresh session, rule 3).
   - Rollback = Knob off + Relay restart; nothing persisted, nothing to migrate.
 - **Parked checks** (owner, read-only, zero OF calls by the Relay).

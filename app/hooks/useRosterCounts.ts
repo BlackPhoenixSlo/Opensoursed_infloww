@@ -4,7 +4,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 
-import { eventBus, ssePoll } from "@/lib/events";
+import { eventBus } from "@/lib/events";
 import { relay } from "@/lib/relay";
 import { mergeRosterCounts } from "@/lib/cellMerges";
 import { cellMode } from "@/lib/cellFlag";
@@ -13,11 +13,10 @@ import { missingCells, type Merged } from "@/lib/relayParts";
 import { useOptionalUser } from "@/contexts/UserContext";
 import { useOptionalChatter } from "@/contexts/ChatterContext";
 import { usePrincipalId } from "@/hooks/useEmployeeKey";
-import { ownerAccountsQuery } from "@/lib/ownerAccounts";
-import { chatterAccountsQuery, chatterSeedRows } from "@/lib/chatterAccounts";
 import { useCreatorFreshnessState } from "@/hooks/useCreatorFreshness";
 import { redCircle, shownUnread } from "@/components/chat/redCircle";
-import type { SeedRow } from "@/lib/creatorFreshness";
+import { dispatchRosterBumps, useRosterBumps } from "@/hooks/useRosterBumps";
+import { pendingCount } from "@/hooks/rosterBumps";
 
 export interface RosterCount {
   unread: number;
@@ -29,7 +28,11 @@ export interface RosterCountsResp {
   now?: number;
 }
 
-type RosterCountsCache = Merged<RosterCountsResp>;
+// sinceOf: when the read behind each answered count started; a +1 received before it is already in that count.
+type RosterCountsCache = Merged<RosterCountsResp> & { sinceOf?: Record<string, number> };
+
+const startedAt = (counts: Record<string, RosterCount> | undefined, since: number) =>
+  Object.fromEntries(Object.keys(counts ?? {}).map((id) => [id, since]));
 
 const EMPTY: Record<string, RosterCount> = {};
 
@@ -37,20 +40,12 @@ export function rosterCountsKey(principalId: string): readonly [string, string] 
   return ["roster-counts", principalId] as const;
 }
 
-const rosterPollNeeded = (rows: readonly SeedRow[]) =>
-  rows.some((r) => r.freshness?.values.unread_total == null);
-
-function useRosterPollNeeded(chatterOnly: boolean, userId: string | undefined): boolean {
-  const owner = useQuery({ ...ownerAccountsQuery(userId), enabled: false, select: (d) => rosterPollNeeded(d.accounts) });
-  const chatter = useQuery({
-    ...chatterAccountsQuery, enabled: false, select: (d) => rosterPollNeeded(chatterSeedRows(d)),
-  });
-  return (chatterOnly ? chatter.data : owner.data) ?? true;
-}
+export const ROSTER_POLL_MS = 30_000;
 
 export function useRosterCounts(): Record<string, RosterCount> {
-  const { counts } = useRosterCountsRead();
+  const { counts, bumpSince } = useRosterCountsRead();
   const freshness = useCreatorFreshnessState();
+  const bumps = useRosterBumps();
   const [reachable, setReachable] = useState(() => eventBus.isConnected());
   useEffect(() => eventBus.onStateChange(setReachable), []);
   return useMemo(() => {
@@ -63,42 +58,54 @@ export function useRosterCounts(): Record<string, RosterCount> {
       const unread = shownUnread(redCircle(slot, true, fallback?.unread, true));
       display[id] = { unread, owe_reply: slot.amber ?? fallback?.owe_reply ?? 0 };
     }
+    for (const id of Object.keys(bumps.pending)) {
+      const n = pendingCount(bumps, id, bumpSince(id));
+      if (n) display[id] = { unread: (display[id]?.unread ?? 0) + n, owe_reply: display[id]?.owe_reply ?? 0 };
+    }
     return display;
-  }, [counts, freshness, reachable]);
+  }, [counts, freshness, bumps, bumpSince, reachable]);
 }
 
 export function useRosterCountsRead() {
   const user = useOptionalUser()?.user;
   const chatter = useOptionalChatter()?.chatter;
   const principalId = usePrincipalId();
-  const poll = useRosterPollNeeded(!user && !!chatter, user?.user_id);
+  const qc = useQueryClient();
 
   const q = useQuery<RosterCountsCache>({
     queryKey: rosterCountsKey(principalId),
     queryFn: async () => {
       const path = "/admin/accounts/roster-counts";
-      if (!cellMode()) return { value: await relay.get<RosterCountsResp>(path), missing: [] };
+      const since = Date.now();
+      if (!cellMode()) {
+        const value = await relay.get<RosterCountsResp>(path);
+        return { value, missing: [], sinceOf: startedAt(value?.counts, since) };
+      }
       const parts = await perCreatorCell((cellId) => relay.get<RosterCountsResp>(path, { cellId }));
-      return {
-        value: mergeRosterCounts(parts.flatMap((part) => part.ok ? [part.value] : [])),
-        missing: missingCells(parts),
-      };
+      const value = mergeRosterCounts(parts.flatMap((part) => part.ok ? [part.value] : []));
+      return { value, missing: missingCells(parts), sinceOf: startedAt(value.counts, since) };
     },
     enabled: !!user || !!chatter,
-    refetchInterval: poll ? ssePoll(5 * 60_000, 60_000) : false,
+    // eslint-disable-next-line local/no-fixed-polling -- owner 2026-12-06: fixed 30 s baseline; the Relay serves it from held data, no OF call
+    refetchInterval: ROSTER_POLL_MS,
     staleTime: 30_000,
     refetchOnWindowFocus: false,
   });
 
   const missing = q.data?.missing ?? [];
   const counts = q.data?.value.counts ?? EMPTY;
+  const sinceOf = q.data?.sinceOf;
+  const bumpSince = useCallback((id: string) => sinceOf?.[id] ?? -Infinity, [sinceOf]);
+  useEffect(() => {
+    for (const [id, at] of Object.entries(sinceOf ?? {})) dispatchRosterBumps(qc, { type: "settled", accountIds: [id], since: at });
+  }, [qc, sinceOf]);
   const cells = cellMode();
   const settled = cells
     ? !!q.data && !q.isError && missing.length === 0
     : !q.isPending || q.fetchStatus === "idle";
   const known = useCallback((id: string) => settled || (cells && !q.isError && counts[id] != null),
     [settled, cells, q.isError, counts]);
-  return { counts, settled, missing, known };
+  return { counts, settled, missing, known, bumpSince };
 }
 
 const inFlightRefresh = new Map<string, Promise<void>>();
@@ -126,6 +133,7 @@ export function useRosterCountActions(): RosterCountActions {
         const queryKey = rosterCountsKey(principalId);
         await qc.cancelQueries({ queryKey });
         try {
+          const since = Date.now();
           const resp = await relay.get<RosterCountsResp>(
             `/admin/accounts/roster-counts?bust=${encodeURIComponent(accountId)}`, { cellAccountId: accountId },
           );
@@ -134,8 +142,10 @@ export function useRosterCountActions(): RosterCountActions {
             qc.setQueryData<RosterCountsCache>(queryKey, (old) => {
               if (!old && cellMode()) return undefined;
               return {
+                ...old,
                 value: { ...old?.value, counts: { ...old?.value.counts, [accountId]: fresh } },
                 missing: old?.missing ?? [],
+                sinceOf: { ...old?.sinceOf, [accountId]: since },
               };
             });
           }

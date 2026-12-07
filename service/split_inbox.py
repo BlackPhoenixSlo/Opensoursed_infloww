@@ -363,4 +363,6 @@ def narrow(chatter_id: str | None, frame: dict) -> dict | None:
             return frame
         return {**frame, kind: kept} if kept else None
     fan = ed.frame_fan_id(frame)
+    if kind == "chat_bumped" and str(aid) not in _configs:
+        return None
     return frame if fan is None or allows_cached(chatter_id, aid, fan) else None

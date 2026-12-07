@@ -196,4 +196,39 @@ def case_wire_ping():
     assert ew.ping(1.0, {}) == b': ping\n\nevent: ping\ndata: {"ts": 1.0, "fresh": {}}\n\n'
 
 
+async def _first_ping(scope: str, *, chatter: str | None = None) -> dict:
+    gen = events.sse_stream(_Req(), scope, accounts=frozenset({A, B}), agencies=frozenset({OWNER}), tab=True,
+                            chatter=chatter)
+    try:
+        assert await gen.__anext__() == ew.CONNECTED
+        ping = _pings([await gen.__anext__()])
+        assert ping, "a ping right after connect"
+        return ping[0]
+    finally:
+        await gen.aclose()
+
+
+async def case_bound_chatter_ping_carries_no_badge_version_of_a_bound_creator():
+    import split_inbox
+    import unread_total
+    old = (unread_total.ENABLED, dict(unread_total._v), dict(unread_total._shown), split_inbox.bound_cached)
+    unread_total.ENABLED = True
+    unread_total._v.update({A: 3, B: 5})
+    unread_total._shown.update({A: {}, B: {}})
+    split_inbox.bound_cached = lambda chatter, aid: chatter == "ch-bound" and aid == A
+    try:
+        with _setup(True, {A: 111, B: 222}):
+            for scope in ("badges", f"model:{A}", "all"):
+                assert (await _first_ping(scope, chatter="ch-bound"))["badge"] == {B: 5}, scope
+                assert (await _first_ping(scope, chatter="ch-free"))["badge"] == {A: 3, B: 5}, scope
+                assert (await _first_ping(scope))["badge"] == {A: 3, B: 5}, scope
+    finally:
+        unread_total.ENABLED = old[0]
+        unread_total._v.clear()
+        unread_total._v.update(old[1])
+        unread_total._shown.clear()
+        unread_total._shown.update(old[2])
+        split_inbox.bound_cached = old[3]
+
+
 _harness.run()

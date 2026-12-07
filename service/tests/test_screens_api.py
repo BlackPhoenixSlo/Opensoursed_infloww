@@ -1,6 +1,9 @@
 #!/usr/bin/env python3
 import _harness  # MUST be first: binds temp DB
 
+import os  # noqa: E402
+
+os.environ["SHARED_REFRESHER"] = "0"
 _harness.bootstrap()
 
 import asyncio  # noqa: E402

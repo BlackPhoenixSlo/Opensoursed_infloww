@@ -23,6 +23,8 @@ import { badgeBehind, type CreatorFreshnessState } from "@/lib/creatorFreshness"
 import { isUnreadChat } from "@/lib/chatUnread";
 import { usePrincipalId } from "@/hooks/useEmployeeKey";
 import { useRosterRef } from "@/hooks/useAccountRow";
+import { dispatchRosterBumps } from "@/hooks/useRosterBumps";
+import { parseBump } from "@/hooks/rosterBumps";
 
 type Body = Record<string, unknown>;
 
@@ -134,6 +136,7 @@ export function optimisticRead(
 ): { wasUnread: boolean; current(): boolean } {
   const source = cachedFanRow(qc, accountId, fanId);
   const record = flipCachedReadState(qc, accountId, { fanId, unread: false, at: relayNow() }, { own: true });
+  dispatchRosterBumps(qc, { type: "fanCleared", accountId, fanId: String(fanId) });
   const generation = record?.generation;
   return {
     wasUnread: source ? isUnreadChat(source) : false,
@@ -165,9 +168,22 @@ export function useAccountStateEvents(): void {
   const principalId = usePrincipalId();
   const roster = useRosterRef();
   useEffect(() => {
+    dispatchRosterBumps(qc, { type: "reset" });
     const offs = [
       eventBus.on("creator_refreshed", (e: EventEnvelope) => {
-        dispatchCreatorFreshness(qc, principalId, { type: "refreshed", body: e.creator_refreshed, receivedAt: Date.now() });
+        const now = Date.now();
+        const b = e.creator_refreshed as { account_id?: unknown; values?: { unread_total?: { n?: unknown } | null } } | undefined;
+        const aid = typeof b?.account_id === "string" ? b.account_id : e.__account_id;
+        const held = aid ? qc.getQueryData<CreatorFreshnessState>(creatorFreshnessKey(principalId))?.[aid] : undefined;
+        const was = held?.values.unread_total?.n;
+        dispatchCreatorFreshness(qc, principalId, { type: "refreshed", body: e.creator_refreshed, receivedAt: now });
+        // Only a moved count can hold the bumped DM: an amber-only refresh sent before the DM's adjust must not clear the +1.
+        const slot = aid ? qc.getQueryData<CreatorFreshnessState>(creatorFreshnessKey(principalId))?.[aid]?.values.unread_total : undefined;
+        if (aid && slot && slot.n !== was) dispatchRosterBumps(qc, { type: "settled", accountIds: [aid], since: now });
+      }),
+      eventBus.on("chat_bumped", (e: EventEnvelope) => {
+        const bump = parseBump(e.chat_bumped, e.__account_id, Date.now());
+        if (bump) dispatchRosterBumps(qc, bump);
       }),
       eventBus.on("ping", (e: EventEnvelope) => {
         const fresh = e.fresh as Record<string, number>;
@@ -262,6 +278,18 @@ export function useAccountStateEvents(): void {
     offs.push(eventBus.on("chat_read_changed", (e: EventEnvelope) => {
       const flip = parseReadFlip(e.chat_read_changed);
       if (e.__account_id && flip) flipCachedReadState(qc, e.__account_id, flip);
+      if (e.__account_id && flip && !flip.unread) {
+        dispatchRosterBumps(qc, {
+          type: "fanCleared", accountId: e.__account_id, fanId: flip.fanId === null ? null : String(flip.fanId),
+        });
+      }
+    }));
+
+    offs.push(eventBus.on("chat_responded", (e: EventEnvelope) => {
+      const fan = (e.chat_responded as { fan_id?: unknown } | undefined)?.fan_id;
+      if (e.__account_id && (typeof fan === "number" || typeof fan === "string")) {
+        dispatchRosterBumps(qc, { type: "fanCleared", accountId: e.__account_id, fanId: String(fan) });
+      }
     }));
 
     offs.push(eventBus.on("chat_restrict_changed", (e: EventEnvelope) => {
@@ -285,6 +313,13 @@ export function useAccountStateEvents(): void {
       if (accounts.size) void spliceCellHeads(qc, roster, accounts, placed);
     }, RESYNC_MIN_MS);
     offs.push(eventBus.on("resync", (e: EventEnvelope) => {
+      const named = Array.isArray(e.accounts) ? e.accounts.map(String) : null;
+      dispatchRosterBumps(qc, { type: "reset", accountIds: named?.length ? named : null });
+      // A badges stream carries no chat frames: its gap can only have missed badge moves, never a chat's rows.
+      if (typeof e.cell === "string" && eventBus.badgesOnly(e.cell)) {
+        void qc.invalidateQueries({ queryKey: ["roster-counts"] });
+        return;
+      }
       if (!Array.isArray(e.accounts)) return resync.call();
       if (cellMode() && e.accounts.some((id) => !placedAccounts().has(String(id)))) {
         void refreshCellMap().then(() => invalidate([["accounts"]]), () => {});
@@ -300,6 +335,7 @@ export function useAccountStateEvents(): void {
 
     const was = new Map<string, boolean>();
     offs.push(eventBus.onStreamState(({ connected, accounts }) => {
+      if (!connected) dispatchRosterBumps(qc, { type: "reset" });
       if (accounts === null) return;
       const id = accounts.join(",");
       const placed = placedAccounts();

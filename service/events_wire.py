@@ -42,9 +42,9 @@ def sse_out(frames: list) -> bytes:
     for f in frames:
         # Type is on the SSE_TYPES allow-list and id is `<hex epoch>.<seq>`: plain tokens, no JSON escaping needed.
         event_type = ed.first_key(f) or "event"
-        members.append(f'{{"id":"{f.eid}","type":"{event_type}",'
+        members.append(f'{{"id":"{getattr(f, "eid", None) or ""}","type":"{event_type}",'
                        f'"data":{frame_json(f, event_type)}}}')
-    last = getattr(frames[-1], "eid", None)
+    last = next((f.eid for f in reversed(frames) if getattr(f, "eid", None)), None)
     return f"{_id_line(last)}event: batch\ndata: [{','.join(members)}]\n\n".encode("utf-8")
 
 

@@ -755,7 +755,7 @@ def _wire(app) -> None:
 
     async def start_shared_refresher() -> None:
         # The product starts it in `_start_event_pumps`, which CHATTERLY_TEST_MODE=1 skips here; `start()` is a
-        # no-op unless the scenario's RELAY_ENV sets SHARED_REFRESHER=1.
+        # no-op when the scenario's RELAY_ENV sets SHARED_REFRESHER=0.
         import shared_refresher
         shared_refresher.start()
 

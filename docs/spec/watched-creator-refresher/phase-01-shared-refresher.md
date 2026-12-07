@@ -356,7 +356,7 @@ Phases 2 and 3 build only on `### Contract (frozen for Phases 2 and 3)`.
   - No component gains state; the bell UI is unchanged.
 
 - **Knobs** (read once in `shared_refresher`, `env_knob.env_float` like every other): Contract 11. `SHARED_REFRESHER`
-  0 = off (default; rung 4): no loop, no field, no event, no ping field, the warm on the sibling's rule, the client
+  on by default (env unset; ship-ON rule 2026-12-06), 0 = off (rung 4): no loop, no field, no event, no ping field, the warm on the sibling's rule, the client
   unchanged (nothing `covers`).
 
 - **Caller kind and Cost group.** Caller kind `walk:shared_refresher` (precedent: `walk:app_open_warm`,
@@ -596,7 +596,8 @@ grep -n '"creator_refreshed"' service/events_decide.py
 grep -n '"shared_refresher": \["walk:shared_refresher"\]' scripts/proxy-health/of_calls.py
 grep -n '"shared_refresher_budget"' scripts/proxy-health/watch.py
 grep -n 'shared_refresher.start' service/server.py
-(cd service && env -u SHARED_REFRESHER ../venv/bin/python -c "import shared_refresher as s; assert not s.ENABLED")
+(cd service && env -u SHARED_REFRESHER ../venv/bin/python -c "import shared_refresher as s; assert s.ENABLED")
+(cd service && SHARED_REFRESHER=0 ../venv/bin/python -c "import shared_refresher as s; assert not s.ENABLED")
 scripts/run-tests.sh
 # manual: owner opt-in (slop, needs fix/bg-lane-money-deadlock merged), per slice 1 green + 1 --break, each < 15 min:
 # manual:   nice -n 10 slop/run 2026-11-20-all-models-shared-inbox --scale=small

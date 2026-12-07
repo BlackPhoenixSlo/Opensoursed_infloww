@@ -6003,6 +6003,7 @@ async def sse_events(
     proxies). Scope grammar:
       ?scope=all                    — every event of the session's Creators
       ?scope=model:<account_id>     — only that Creator (403 if not the session's)
+      ?scope=badges                 — only any-scope (badge) frames of the session's Creators
 
     Only the session's Creators' events reach it (owner: its accounts;
     chatter: the union its Agencies grant), plus its Agencies' own events.
@@ -6039,7 +6040,7 @@ async def sse_events(
                       expires_at=claims.exp if claims is not None else None)
     import view_lease
     legacy = view_lease.legacy_stream_ids(lease, request.headers.get("referer"), accounts,
-                                          account_registry.is_watcher)
+                                          account_registry.is_watcher) if scope != "badges" else frozenset()
     if legacy:
         log.info("view_lease_legacy_stream creators=%d", len(legacy))
     return StreamingResponse(

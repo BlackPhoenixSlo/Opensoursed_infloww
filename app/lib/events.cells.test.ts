@@ -106,22 +106,60 @@ describe("one stream per Cell", () => {
     expect(of("s02").url).toBe("/events?scope=all&lease=1&last_event_id=e9.3&cell=s02");
   });
 
-  it("model scope keeps only that Creator's Cell plus control", async () => {
+  it("model scope streams that Creator's Cell, the other data Cells' badges, and control", async () => {
     const bus = await started();
     bus.setScope("model:20");
     vi.advanceTimersByTime(50);
     expect(open().map((e) => e.url)).toEqual([
       "/events?scope=all&lease=1&cell=c0",
+      "/events?scope=badges&lease=1&cell=s01",
       "/events?scope=model%3A20&lease=1&cell=s02",
     ]);
+    expect(bus.isConnected("10")).toBe(false);
   });
 
-  it("resumes a Cell cursor after leaving and returning to All", async () => {
+  it("a stalled badges stream leaves global connected and the grey set alone", async () => {
     const bus = await started();
-    of("s01").emit("toasts", "e1.7");
     bus.setScope("model:20");
     vi.advanceTimersByTime(50);
+    for (const c of ["c0", "s01", "s02"]) of(c).emit("ping", "", '{"ts":1}');
+    expect(bus.isConnected()).toBe(true);
+    const global = vi.fn();
+    bus.onStateChange(global);
+    global.mockClear();
+    for (let t = 0; t < 50_000; t += 5_000) {
+      of("c0").emit("ping", "", '{"ts":1}');
+      of("s02").emit("ping", "", '{"ts":1}');
+      vi.advanceTimersByTime(5_000);
+    }
+    expect(bus.isConnected()).toBe(true);
+    expect(global).not.toHaveBeenCalled();
+    expect(grey).toHaveBeenLastCalledWith([]);
+    expect(["c0", "s01", "s02"].map((c) => bus.badgesOnly(c))).toEqual([false, true, false]);
+  });
+
+  it("switching Creators across Cells reopens only those two Cells' streams", async () => {
+    const bus = await started();
+    bus.setScope("model:20");
+    vi.advanceTimersByTime(50);
+    const before = open();
+    bus.setScope("model:10");
+    vi.advanceTimersByTime(50);
+    expect(open().map((e) => e.url)).toEqual([
+      "/events?scope=all&lease=1&cell=c0",
+      "/events?scope=model%3A10&lease=1&cell=s01",
+      "/events?scope=badges&lease=1&cell=s02",
+    ]);
+    expect(open()[0]).toBe(before[0]);
+  });
+
+  it("resumes a Cell cursor after the Cell leaves the plan and returns", async () => {
+    const bus = await started();
+    of("s01").emit("toasts", "e1.7");
+    map = { ...MAP, cells: ["s02"] };
+    bus.setScope("all");
     expect(of("s01")).toBeUndefined();
+    map = MAP;
     bus.setScope("all");
     vi.advanceTimersByTime(50);
     expect(of("s01").url).toBe("/events?scope=all&lease=1&last_event_id=e1.7&cell=s01");
