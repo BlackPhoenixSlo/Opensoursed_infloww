@@ -20,6 +20,7 @@ vi.mock("./VaultPicker", async () =>
 import { HARNESS_FAN, relayGet, relayPost, renderComposer, resetComposerHarness, routeRelay } from "./composerTestHarness";
 import { TemplatePicker } from "./TemplatePicker";
 import { relay, RelayError, type SavedReply, type SavedReplySequenceMeta } from "@/lib/relay";
+import { mirrorThumbSrc } from "@/lib/mediaUrl";
 import { renderWithProviders } from "@/test-utils";
 import { chatDraftKey } from "@/lib/chatDrafts";
 import { IfModal } from "@/components/ui/ifModal";
@@ -313,7 +314,9 @@ describe("Scripts popover: Expanded view", () => {
     const gallery = () => within(card("Synthetic gallery"));
     const tiles = gallery().getAllByRole("presentation");
     expect(tiles).toHaveLength(6);
-    expect(tiles.every((t) => t.getAttribute("src")?.startsWith("/admin/vault-ai/thumb?"))).toBe(true);
+    expect(tiles.map((t) => t.getAttribute("src"))).toEqual(
+      [900, 901, 902, 903, 904, 905].map((id) => mirrorThumbSrc("acct-1", id, true)),
+    );
     expect(gallery().getByText("+2")).toBeInTheDocument();
     expect(gallery().getByLabelText("Price")).toHaveTextContent("$15");
     expect(within(panel()).getByText("5 scripts")).toBeInTheDocument();

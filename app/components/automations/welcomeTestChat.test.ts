@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import {
-  buildTurnPayload, canSend, endLine, factsLine, FAN_TEXT_MAX, initWelcomeTest, progressLine, welcomeTestReducer,
+  buildTurnPayload, canSend, endLine, factsLine, FAN_TEXT_MAX, initWelcomeTest, progressLine, settingsLine, welcomeTestReducer,
   type TurnResponse, type WelcomeTestAction, type WelcomeTestState,
 } from "./welcomeTestChat";
 
@@ -106,5 +106,20 @@ describe("lines", () => {
   it("progress shows his count against the cutoff once known", () => {
     expect(progressLine(initWelcomeTest())).toBeNull();
     expect(progressLine(opened())).toBe("Fan messages 0/10");
+  });
+});
+
+describe("draft settings", () => {
+  const s = welcomeTestReducer(initWelcomeTest(), { type: "start", chatId: "c1" });
+  it("sends the form's tuning only when given", () => {
+    expect(buildTurnPayload(s, "acc", { max_turns: 9 })?.tuning).toEqual({ max_turns: 9 });
+    expect(buildTurnPayload(s, "acc", null)).not.toHaveProperty("tuning");
+  });
+  it.each<[unknown, boolean, string]>([
+    [{}, false, "Uses the saved settings"],
+    [{ max_turns: 9 }, true, "Uses your unsaved changes"],
+    [null, true, "Uses the saved settings (fix the errors above to test your changes)"],
+  ])("label %#", (tuning, unsaved, want) => {
+    expect(settingsLine(tuning, unsaved)).toBe(want);
   });
 });

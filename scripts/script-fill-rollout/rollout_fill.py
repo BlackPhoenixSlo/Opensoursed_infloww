@@ -403,25 +403,18 @@ def mode_apply(ctx: Ctx) -> int:
     return EXIT_DONE
 
 
-def _undoable(ctx: Ctx, f: Fill) -> tuple[list[dict], dict[str, set[int]]]:
-    lines = ctx.journal.read()
-    st = rd.resume(lines, now=core.now())
+def mode_undo(ctx: Ctx) -> int:
+    f = Fill(ctx)
+    st = rd.resume(ctx.journal.read(), now=core.now())
     want_c = set(ctx.args.creator or [])
     ops = [op for op in reversed(st["applies"]) if rd.filled(op) and op["undo"] is None
            and (not want_c or op["creator"] in want_c) and f.wanted(op["sequence"])]
-    return ops, rd.stripped(lines)
-
-
-def mode_undo(ctx: Ctx) -> int:
-    f = Fill(ctx)
-    ops, stripped = _undoable(ctx, f)
     if not ops:
         say("undo: nothing to undo")
         return EXIT_DONE
     last, unsettled = None, 0
     for op in ops:
-        cid, seq = op["creator"], op["sequence"]
-        entries = rd.after_strip(op["apply"]["undo"], stripped.get(op["op"], set()))
+        cid, seq, entries = op["creator"], op["sequence"], op["apply"]["undo"]
         if not ctx.live:
             say(f"undo {cid} {seq}: would undo {len(entries)} Option(s) [dry run]")
             continue
@@ -457,77 +450,6 @@ def mode_undo(ctx: Ctx) -> int:
         return f.paused("undo_unsettled", count=unsettled)
     return EXIT_DONE
 
-
-
-def _strip_tally(kept: list[dict]) -> str:
-    by: dict[str, int] = {}
-    for k in kept:
-        by[str(k.get("reason"))] = by.get(str(k.get("reason")), 0) + 1
-    return ", ".join(f"{v} left ({k})" for k, v in sorted(by.items())) or "0 left"
-
-
-def mode_strip_teasers(ctx: Ctx) -> int:
-    f = Fill(ctx)
-    ops, stripped = _undoable(ctx, f)
-    rows_by: dict[str, list[dict] | None] = {}
-    last, unsettled, any_work = None, 0, False
-    for op in ops:
-        cid, seq = op["creator"], op["sequence"]
-        done = stripped.get(op["op"], set())
-        entries = [e for e in op["apply"]["undo"] if e.get("previews") and int(e["id"]) not in done]
-        if not entries:
-            continue
-        any_work = True
-        if not ctx.live:
-            if cid not in rows_by:
-                rows_by[cid] = scripts_rows(ctx, cid)
-            rows = rows_by[cid]
-            if rows is None:
-                say(f"strip-teasers {cid} {seq}: would strip up to {len(entries)} row(s); Scripts list unreadable "
-                    "[dry run]")
-                continue
-            by = {int(r["id"]): r for r in rows}
-            verdicts = [(e, rd.undo_check(by.get(int(e["id"])), e, seq)) for e in entries]
-            n = sum(1 for _, v in verdicts if v == "ok")
-            kept = [{"id": e["id"], "reason": v} for e, v in verdicts if v != "ok"]
-            say(f"strip-teasers {cid} {seq}: would strip {n} row(s), {_strip_tally(kept)} [dry run]")
-            continue
-        why = f.halt(new_creator=cid != last)
-        if why:
-            return f.paused(why)
-        last = cid
-        r = ctx.relay.call("POST", f"{FILL}/undo", {"account_id": cid},
-                           {"sequence": seq, "undo": entries, "teasers_only": True})
-        if r.ok:
-            got, kept = list(r.json.get("undone") or []), list(r.json.get("kept") or [])
-            ctx.journal.write("strip", cid, sequence=seq, op=op["op"], stripped=got, kept=kept)
-            say(f"strip-teasers {cid} {seq}: {len(got)} stripped, {_strip_tally(kept)}")
-            for k in kept:
-                say(f"  left {cid} {seq} row {k.get('id')}: {k.get('reason')}")
-        elif r.status == 404 and r.error() == "sequence_not_found":
-            ctx.journal.write("strip", cid, sequence=seq, op=op["op"], stripped=[], kept=[], status="http_404",
-                              error=r.error() or None)
-            say(f"strip-teasers {cid} {seq}: Sequence not found, nothing stripped")
-        elif rd.retry_class(r.status) == "retry":
-            rows = scripts_rows(ctx, cid)
-            by = {int(x["id"]): x for x in rows or []}
-            landed = [int(e["id"]) for e in rd.after_strip(entries, {int(e["id"]) for e in entries})
-                      if rd.undo_check(by.get(int(e["id"])), e, seq) == "ok"]
-            if landed:
-                ctx.journal.write("strip", cid, sequence=seq, op=op["op"], stripped=landed, kept=[], reconciled=True)
-                say(f"strip-teasers {cid} {seq}: HTTP {r.status}, read back: {len(landed)} stripped")
-            else:
-                unsettled += 1
-                say(f"strip-teasers {cid} {seq}: HTTP {r.status}; the next strip-teasers run sends it again")
-        else:
-            unsettled += 1
-            say(f"strip-teasers {cid} {seq}: refused HTTP {r.status} {r.error()}; the next strip-teasers run sends "
-                "it again")
-    if not any_work:
-        say("strip-teasers: nothing to strip")
-    if unsettled:
-        return f.paused("strip_unsettled", count=unsettled)
-    return EXIT_DONE
 
 
 def write_sample(ctx: Ctx, entries: list[dict], n: int, seed: int) -> Path:

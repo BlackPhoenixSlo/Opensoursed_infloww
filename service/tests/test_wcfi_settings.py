@@ -1,0 +1,150 @@
+#!/usr/bin/env python3
+from __future__ import annotations
+
+import _harness
+
+_harness.bootstrap()
+
+import random  # noqa: E402
+from types import SimpleNamespace  # noqa: E402
+
+from automations import full_ai_writers, wcfi_settings as ws  # noqa: E402
+from automations import welcome_chatter_for_info as wc  # noqa: E402
+from automations.wcfi_settings import DEFAULTS, Settings  # noqa: E402
+
+
+def _fan(**set_) -> SimpleNamespace:
+    base = dict.fromkeys(("real_name", "custom_nickname", "his_age", "home_country", "home_city",
+                          "occupation", "hobbies", "fetishes", "recent_events"), "")
+    rest = dict(likes_boobs=False, likes_ass=False, turn_counter=0, persona_claims_json=None,
+                generated_nickname=None, of_display_name=None, of_username=None, language=None)
+    return SimpleNamespace(**{**base, **rest, **set_})
+
+
+def _q(*keys_on, wording=None) -> list[dict]:
+    on = set(keys_on)
+    return [{"key": k, "on": k in on, **({"wording": wording[k]} if wording and k in wording else {})}
+            for k in ws.QUESTION_KEYS]
+
+
+def case_defaults_are_the_old_constants():
+    assert Settings.from_steps({}) == DEFAULTS == Settings.from_steps({"tuning": "junk"})
+    assert wc._ASK_PRIORITY == ("name", "age", "location", "country_from_city", "city",
+                                "job", "hobbies", "recent_events", "boobs_ass")
+    assert (wc._MAX_TURNS, wc._REPLY_TEMPERATURE, wc._REPLY_MAX_CHARS, wc._HISTORY_TAIL) == (30, 0.85, 600, 20)
+    assert len(wc._STYLE_VARIANTS) == 6 and len(wc._BREATHER_VARIANTS) == 3
+    assert full_ai_writers.NEXT_QUESTION_STYLE in wc._STYLE_VARIANTS
+
+
+def case_clamps_and_invalid_fall_back():
+    s = Settings.from_steps({"tuning": {"max_turns": 500, "reply_temperature": -1, "reply_max_chars": 5,
+                                        "history_tail": 99}})
+    assert (s.max_turns, s.reply_temperature, s.reply_max_chars, s.history_tail) == (60, 0.0, 100, 40)
+    s = Settings.from_steps({"tuning": {"max_turns": "12", "reply_temperature": True, "reply_max_chars": 2.5,
+                                        "history_tail": float("nan")}})
+    assert (s.max_turns, s.reply_temperature, s.reply_max_chars, s.history_tail) == (30, 0.85, 600, 20)
+    s = Settings.from_steps({"tuning": {"style_variants": [], "breather_variants": ["", "x" * 301, "ok"]}})
+    assert s.style_variants == DEFAULTS.style_variants and s.breather_variants == ("ok",)
+    s = Settings.from_steps({"tuning": {"style_variants": [f"s{i}" for i in range(12)]}})
+    assert len(s.style_variants) == ws.VARIANTS_MAX
+
+
+def case_legacy_top_level_history_tail():
+    assert Settings.from_steps({"history_tail": 12}).history_tail == 12
+    assert Settings.from_steps({"history_tail": 80}).history_tail == 40
+    assert Settings.from_steps({"history_tail": 12, "tuning": {"history_tail": 7}}).history_tail == 7
+
+
+def case_questions_all_off_falls_back_and_unknown_dropped():
+    assert Settings.from_steps({"tuning": {"questions": _q()}}).questions == DEFAULTS.questions
+    s = Settings.from_steps({"tuning": {"questions": [{"key": "nope"}, {"key": "job", "on": True},
+                                                      {"key": "job", "on": False}]}})
+    assert [q.key for q in s.questions] == ["job", "name", "age", "location", "hobbies", "recent_events",
+                                            "boobs_ass"]
+    assert all(q.on for q in s.questions)
+
+
+def case_location_group_toggles_three_lines():
+    s = Settings.from_steps({"tuning": {"questions": _q("name", "job")}})
+    assert s.ask_order == ("name", "job")
+    for f in (_fan(), _fan(home_city="Austin"), _fan(home_country="USA")):
+        assert [k for k, _ in wc._questions_still_needed(f, set(), s)] == ["name", "job"]
+    s = Settings.from_steps({"tuning": {"questions": _q("location")}})
+    assert s.ask_order == ("location", "country_from_city", "city")
+    assert wc._questions_still_needed(_fan(home_city="Austin"), set(), s) == [
+        ("country_from_city", "- He mentioned Austin but you don't know which country. Confirm or guess the country.")]
+
+
+def case_order_drives_prompt_and_primary_target():
+    order = ["job", "hobbies", "name", "age", "location", "recent_events", "boobs_ass"]
+    s = Settings.from_steps({"tuning": {"questions": [{"key": k} for k in order]}})
+    got = [k for k, _ in wc._questions_still_needed(_fan(), set(), s)]
+    assert got == order, got
+    assert wc._primary_ask_target(["name", "hobbies", "job"], s) == "job"
+    assert wc._primary_ask_target(["name", "hobbies", "job"]) == "name"
+    c = wc._Candidate(1)
+    c.messages = [("out", "hey"), ("in", "hey there cutie, long day at work today")]
+    c.last_dir, c.last_body = "in", c.messages[-1][1]
+    for seed in range(64):
+        (sys_msg, _), presented = wc._build_messages("persona", _fan(), c, set(), settings=s, rng=random.Random(seed))
+        if presented:
+            break
+    body = sys_msg["content"]
+    assert body.index("what he does for work") < body.index("his hobbies") < body.index("his real name"), body
+
+
+def case_wording_edits_reach_the_prompt():
+    s = Settings.from_steps({"tuning": {"questions": _q("location", wording={
+        "location": ["Where is he?", "In {city}, which country?", "{country}, which city?"]})}})
+    assert wc._questions_still_needed(_fan(home_country="Spain"), set(), s) == [("city", "- Spain, which city?")]
+    bad = Settings.from_steps({"tuning": {"questions": _q("location", wording={"location": ["one line"]})}})
+    assert bad.questions[2].wording == ws.QUESTION_WORDING["location"]
+
+
+def case_variants_reach_the_prompt():
+    s = Settings.from_steps({"tuning": {"style_variants": ["ZZSTYLE"], "breather_variants": ["ZZBREATHE"]}})
+    c = wc._Candidate(1)
+    c.messages = [("out", "hey"), ("in", "hey there cutie, long day at work today")]
+    c.last_dir, c.last_body = "in", c.messages[-1][1]
+    seen = set()
+    for seed in range(64):
+        (sys_msg, _), presented = wc._build_messages("persona", _fan(), c, set(), settings=s, rng=random.Random(seed))
+        assert "STYLE FOR THIS MESSAGE — ZZSTYLE" in sys_msg["content"]
+        seen.add(bool(presented) or "ZZBREATHE" in sys_msg["content"])
+    assert seen == {True}
+
+
+def case_max_turns_ends_gather():
+    s = Settings.from_steps({"tuning": {"max_turns": 2}})
+    f = _fan(turn_counter=2)
+    assert wc._gather_done(f, set(), s) and not wc._gather_done(f, set())
+
+
+def case_external_callers_unchanged():
+    f = _fan(home_city="Austin")
+    assert wc._questions_still_needed(f, {"name:2"}) == wc._questions_still_needed(f, {"name:2"}, DEFAULTS)
+    assert wc._good_examples(f, set(), False) == wc._good_examples(f, set(), False, DEFAULTS)
+
+
+def case_validate_on_save():
+    assert ws.validate({}) == {} and ws.validate(DEFAULTS.to_json()) == {}
+    assert ws.validate([]) == {"tuning": "must be an object"}
+    got = ws.validate({"bogus": 1, "max_turns": 61, "reply_temperature": "hot", "reply_max_chars": 99.5,
+                       "style_variants": [], "breather_variants": ["ok", " "],
+                       "questions": _q()})
+    assert got == {"bogus": "unknown setting", "max_turns": "must be 1 to 60",
+                   "reply_temperature": "must be a number", "reply_max_chars": "must be a whole number",
+                   "style_variants": "needs 1 to 8 lines", "breather_variants.1": "1 to 300 characters",
+                   "questions": "turn at least one question on"}, got
+    got = ws.validate({"questions": [{"key": "location", "wording": ["a"]}, {"key": "location"},
+                                     {"key": "zzz"}, {"key": "age", "on": "yes", "wording": ["x" * 301]}]})
+    assert got == {"questions.0.wording": "needs 3 lines", "questions.1": "listed twice",
+                   "questions.2": "unknown question", "questions.3.on": "must be true or false",
+                   "questions.3.wording.0": "1 to 300 characters"}, got
+    assert ws.validate({"questions": [{"key": "age", "on": False}]}) == {}
+    detail = ws.error_detail({"max_turns": "must be 1 to 60"})
+    assert detail["error"] == "invalid_tuning" and "max_turns" in detail["message"], detail
+
+
+if __name__ == "__main__":
+    _harness.run()

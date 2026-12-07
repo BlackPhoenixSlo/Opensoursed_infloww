@@ -7,7 +7,7 @@ import { createPortal } from "react-dom";
 import { cn } from "@/lib/utils";
 import { MP } from "@/lib/messagesPro";
 import { type VaultMedia } from "@/lib/relay";
-import { proxyImage } from "@/lib/mediaUrl";
+import { proxyImage, proxyMediaThumb } from "@/lib/mediaUrl";
 import { blurGroupClass, useBlurMode } from "@/hooks/useBlurMode";
 import { uploadErrorText, type useComposerUploads } from "@/hooks/useComposerUploads";
 import type { FanVaultEntry } from "@/hooks/useFanVaultHistory";
@@ -41,13 +41,8 @@ export function PpvTiles({
   return (
     <>
       {attached.map((m, idx) => {
-        const rawThumb =
-          m.files?.thumb?.url ||
-          m.files?.squarePreview?.url ||
-          m.files?.preview?.url ||
-          null;
         // A just-uploaded file has no CDN thumb yet: show its blob preview.
-        const thumb = m._localPreview || proxyImage(rawThumb, accountId, m.id > 0 ? m.id : null);
+        const thumb = m._localPreview || proxyMediaThumb(m, accountId, m.id);
         // A still-uploading `_claim` can't be named in `previews`, so OF locks it: render PPV, not FREE.
         const isFreeTile = idx < previews && canBeFreePreview(m);
         const isDragging = reorder.draggingIndex === idx;

@@ -1,9 +1,11 @@
 "use client";
 
 
-import { useReducer, useState } from "react";
+import { useMemo, useReducer, useState } from "react";
 
 import { AiKeyNotice } from "@/components/AiKeyNotice";
+import { AiRulesDiagram } from "@/components/automations/AiRulesPage";
+import type { Rules } from "@/components/automations/aiRulesView";
 import { VaultPicker } from "@/components/chat/VaultPicker";
 import { MediaTray } from "@/components/compose/MediaTray";
 import {
@@ -14,6 +16,9 @@ import { HumanStyleBlock, useHumanStyle, usePageSave } from "@/components/automa
 import { FormSkeleton, ModelInfoBlock } from "@/components/automations/ModelInfoBlock";
 import { unsaved } from "@/components/automations/sentDraft";
 import { WelcomeTestChat } from "@/components/automations/WelcomeTestChatWindow";
+import {
+  FlowLimitFields, focusKnob, QuestionsBlock, ReplyBlock, StyleBlocks,
+} from "@/components/automations/WelcomeTuningForm";
 import { useOptionalChatter } from "@/contexts/ChatterContext";
 import { useOptionalUser } from "@/contexts/UserContext";
 import type { CreatorPick } from "@/components/shell/CreatorRail";
@@ -23,8 +28,10 @@ import {
   useAutomationKinds, useAutomationRules, useSaveRule, useSwitchKind, type AutomationKind, type AutomationRule,
 } from "@/hooks/useAutomations";
 import { VAULT_PICK_MAX } from "@/lib/ofMirrorChatShared";
+import { relay } from "@/lib/relay";
 
 import { gtkfReducer, initState, invalidReason, limitsOf, ruleSave } from "./getToKnowFansForm";
+import { buildTuning, defaultDraft, firstTuningError, knobFieldId, sameTuning, type TuningAction } from "./welcomeTuning";
 
 const TITLE = "Welcome chat";
 const KIND = "welcome_chatter_for_info";
@@ -98,20 +105,35 @@ function RuleSettings({ accountId, rule, meta }: {
 }) {
   const saveM = useSaveRule(accountId);
   const style = useHumanStyle(KIND, accountId);
-  const [state, dispatch] = useReducer(gtkfReducer, undefined, () => initState(rule?.payload, meta));
+  const [initial] = useState(() => initState(rule?.payload, meta));
+  const [state, dispatch] = useReducer(gtkfReducer, initial);
   const [picking, setPicking] = useState(false);
+  const [saves, setSaves] = useState(0);
   const user = useOptionalUser()?.user;
   const chatter = useOptionalChatter()?.chatter;
   const chatterOnly = !user && !!chatter;
   const { cutoff, media, caption, price } = state.draft;
   const lim = limitsOf(meta);
   const { cutMin, cutMax, priceMin, priceMax } = lim;
+  const tuningMeta = useMemo(() => limitsOf(meta).tuning, [meta]);
+  const defaults = useMemo(() => tuningMeta && defaultDraft(tuningMeta), [tuningMeta]);
 
   const verdict = usePageSave(saveM, style, unsaved(state), dispatch);
   const invalid = invalidReason(state.draft, lim);
+  const draftTuning = state.draft.tuning;
+  const baseTuning = (state.sent ?? initial.draft).tuning;
+  const tuningProps = draftTuning && defaults && tuningMeta
+    ? { d: draftTuning, defaults, meta: tuningMeta, edit: (a: TuningAction) => verdict.edit({ type: "tuning", a }) }
+    : null;
+  const testTuning = tuningProps && firstTuningError(tuningProps.d, tuningProps.meta) === null
+    ? buildTuning(tuningProps.d, tuningProps.meta) : null;
+  const tuningUnsaved = !!tuningProps && !!baseTuning && !sameTuning(tuningProps.d, baseTuning, tuningProps.meta);
+  const loadRules = () => relay.get<Rules>(`/admin/welcome-chatter/rules?account_id=${encodeURIComponent(accountId)}`,
+    { accountId, priority: "background" });
 
   const save = () =>
-    verdict.save(() => saveM.mutate(ruleSave(state.draft, rule ?? saveM.data ?? null, meta, accountId)));
+    verdict.save(() => saveM.mutate(ruleSave(state.draft, rule ?? saveM.data ?? null, meta, accountId),
+      { onSuccess: () => setSaves((n) => n + 1) }));
 
   return (
     <>
@@ -119,6 +141,7 @@ function RuleSettings({ accountId, rule, meta }: {
         <label className="flex flex-wrap items-center gap-2 text-[14px] text-fg">
           <span>Stop after</span>
           <IfInput
+            id={knobFieldId("max_fan_messages")}
             type="number"
             aria-label="Message cutoff"
             className={NUMBER}
@@ -129,8 +152,9 @@ function RuleSettings({ accountId, rule, meta }: {
           />
           <span className="text-[12px] text-muted">fan messages if his info is still not gathered</span>
         </label>
+        {tuningProps && <FlowLimitFields {...tuningProps} />}
 
-        <div className="space-y-2">
+        <div id={knobFieldId("closing_ppv")} className="space-y-2">
           <div className="text-[14px] text-fg">Closing PPV</div>
           <p className="text-[12px] text-muted">
             Sent once, as his last message from this chat. No media = no PPV, it just stops.
@@ -173,13 +197,30 @@ function RuleSettings({ accountId, rule, meta }: {
         </div>
       </FormBlock>
 
+      {tuningProps && (
+        <>
+          <QuestionsBlock {...tuningProps} />
+          <StyleBlocks {...tuningProps} />
+          <ReplyBlock {...tuningProps} />
+        </>
+      )}
+
       <HumanStyleBlock style={style} />
 
       <SaveRow save={verdict} onSave={save} disabled={!!invalid} warn={invalid} />
 
+      <FormBlock title="AI graph">
+        <p className="text-[12px] text-muted">
+          How one turn runs, with the saved settings. Click a card for its prompts; an edit chip jumps to its setting.
+        </p>
+        <AiRulesDiagram load={loadRules} loadKey={`${accountId}:${saves}`} onFlag={focusKnob}
+          boxClassName="h-[70dvh] min-h-[360px]" />
+      </FormBlock>
+
       {!chatterOnly && (
         <FormBlock title="Test chat">
-          <WelcomeTestChat accountId={accountId} media={media} />
+          <WelcomeTestChat accountId={accountId} media={media}
+            tuning={testTuning} unsaved={tuningUnsaved} />
         </FormBlock>
       )}
     </>

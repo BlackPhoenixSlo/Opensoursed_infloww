@@ -3,7 +3,7 @@ from __future__ import annotations
 from typing import Any
 
 from automation_registry import load_automation_plugins, registered_kinds
-from automations import _customs
+from automations import _customs, wcfi_settings
 
 _CATALOG: dict[str, dict[str, Any]] = {
     "welcome_chatter_for_info": {
@@ -20,7 +20,8 @@ _CATALOG: dict[str, dict[str, Any]] = {
         "knobs": [
             {"key": "limit", "type": "int", "min": 1, "hint": "Chats scanned per tick"},
             {"key": "max_replies", "type": "int", "min": 1, "hint": "Max replies sent per tick"},
-            {"key": "history_tail", "type": "int", "min": 1, "default": 40, "hint": "Recent messages the AI reads"},
+            {"key": "history_tail", "type": "int", "min": 1, "max": 40, "default": 20,
+             "hint": "Recent messages the AI reads"},
             {"key": "model", "type": "str", "hint": "LLM override (else account default)"},
             {"key": "dry_run", "type": "bool", "hint": "generate but don't send"},
             {"key": "force_ids", "type": "ids", "hint": "[fan_id,…] target specific fans (bypasses gates)"},
@@ -35,6 +36,9 @@ _CATALOG: dict[str, dict[str, Any]] = {
             {"key": "closing_ppv_price_cents", "type": "int", "min": 300, "max": 20_000,
              "default": 1000, "prefill": True,
              "hint": "Closing PPV price in cents, $3-$200 (1000 = $10)"},
+            {"key": "tuning", "type": "json", "default": wcfi_settings.DEFAULTS.to_json(),
+             "limits": wcfi_settings.limits_json(),
+             "hint": "Welcome chat settings: questions, style and breather lines, reply limits"},
         ],
     },
     "autoreply": {

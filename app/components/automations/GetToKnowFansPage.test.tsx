@@ -29,7 +29,17 @@ const RULE = { id: 7, account_id: ACC, name: "Get to know fans", kind: KIND, is_
   has_pending_job: false };
 const STYLE_ON = { [KIND]: true, [`typos_${KIND}`]: true, [`nonnative_${KIND}`]: true, [`nonnative_spacing_${KIND}`]: true };
 
-const serve = (modelNotes: string | null, withRule = false) =>
+const TUNING_KNOB = { key: "tuning", type: "json", hint: "",
+  default: { max_turns: 30, reply_temperature: 0.85, reply_max_chars: 600, history_tail: 20,
+    questions: [{ key: "name", on: true, wording: ["ask name"] }, { key: "job", on: true, wording: ["ask job"] }],
+    style_variants: ["s1"], breather_variants: ["b1"] },
+  limits: { max_turns: [1, 60], reply_temperature: [0, 1.5], reply_max_chars: [100, 1000], history_tail: [1, 40],
+    variants_max: 8, text_max: 300 } };
+const RULES_GRAPH = { mode: "welcome", versions: {}, edges: [],
+  nodes: [{ id: "goal", title: "Pick the goal", group: "reply", summary: "", blocks: [],
+    flags: [{ key: "questions", label: "Questions", default: null }] }] };
+
+const serve = (modelNotes: string | null, withRule = false, tuning = false) =>
   relayGet.mockImplementation(async (path: string) => {
     if (path.startsWith("/admin/account-config")) {
       return { account_id: ACC, config: { persona: "Ella.", model_notes: modelNotes }, model_notes_template: TEMPLATE };
@@ -37,8 +47,9 @@ const serve = (modelNotes: string | null, withRule = false) =>
     if (path.startsWith("/admin/automation-rules")) return { rules: withRule ? [RULE] : [] };
     if (path.startsWith("/admin/automation-kinds")) {
       return { kinds: [{ kind: KIND, label: "Get to know fans", recurring: true, summary: "", cadence_default_s: 60,
-        knobs: [{ key: "max_fan_messages", type: "int", min: 3, max: 100, default: 10 }] }] };
+        knobs: [{ key: "max_fan_messages", type: "int", min: 3, max: 100, default: 10 }, ...(tuning ? [TUNING_KNOB] : [])] }] };
     }
+    if (path.startsWith("/admin/welcome-chatter/rules")) return RULES_GRAPH;
     if (path.startsWith("/admin/style-config")) return { account_id: ACC, config: STYLE_ON, defaults: STYLE_ON };
     return {};
   });
@@ -210,5 +221,40 @@ describe("Welcome chat", () => {
     relayPost.mockResolvedValueOnce({ done: false, parts: ["hii"], fan_state: {}, facts: {}, fan_msg_n: 0, cutoff: 10 });
     fireEvent.click(screen.getByRole("button", { name: "Retry" }));
     expect(await screen.findByText("hii")).toBeInTheDocument();
+  });
+
+  it("settings: a question moved + turned off saves as tuning, and the graph loads from the account's Cell", async () => {
+    serve("Name: Mia", true, true);
+    renderWithProviders(<GetToKnowFansPage />, makeTestQueryClient());
+    fireEvent.click(await screen.findByRole("button", { name: "Move Job up" }));
+    fireEvent.click(screen.getByRole("checkbox", { name: "Ask Name" }));
+    fireEvent.change(screen.getByRole("spinbutton", { name: "Temperature" }), { target: { value: "0.5" } });
+    fireEvent.click(screen.getAllByRole("button", { name: "Save" })[0]);
+    await waitFor(() => expect(relayPatch).toHaveBeenCalledTimes(1));
+    expect(relayPatch.mock.calls[0][1].payload.tuning).toEqual({
+      reply_temperature: 0.5, questions: [{ key: "job", on: true }, { key: "name", on: false }] });
+    expect(relayGet).toHaveBeenCalledWith(`/admin/welcome-chatter/rules?account_id=${ACC}`,
+      expect.objectContaining({ accountId: ACC }));
+  });
+
+  it("settings: an out-of-range value blocks Save with the reason", async () => {
+    serve("Name: Mia", true, true);
+    renderWithProviders(<GetToKnowFansPage />, makeTestQueryClient());
+    fireEvent.change(await screen.findByRole("spinbutton", { name: "Max replies" }), { target: { value: "99" } });
+    expect(await screen.findByText(/Max replies: 1 to 60/)).toBeInTheDocument();
+    expect(screen.getAllByRole("button", { name: "Save" })[0]).toBeDisabled();
+  });
+
+  it("Test chat sends the unsaved settings and says so", async () => {
+    serve("Name: Mia", true, true);
+    const TURN = "/admin/welcome-chatter/test/turn";
+    relayPost.mockResolvedValue({ done: false, parts: ["hii"], fan_state: {}, facts: {}, fan_msg_n: 0, cutoff: 10 });
+    renderWithProviders(<GetToKnowFansPage />, makeTestQueryClient());
+    expect(await screen.findByText(/Uses the saved settings;/)).toBeInTheDocument();
+    fireEvent.change(screen.getByRole("spinbutton", { name: "Max replies" }), { target: { value: "5" } });
+    expect(await screen.findByText(/Uses your unsaved changes/)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Start" }));
+    await waitFor(() => expect(relayPost.mock.calls.some(([p]) => p === TURN)).toBe(true));
+    expect(relayPost.mock.calls.find(([p]) => p === TURN)![1].tuning).toEqual({ max_turns: 5 });
   });
 });

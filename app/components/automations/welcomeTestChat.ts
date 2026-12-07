@@ -15,6 +15,7 @@ export interface TurnPayload {
   chat_id: string;
   messages: Bubble[];
   fan_state: FanState;
+  tuning?: Record<string, unknown>;
 }
 
 export interface WelcomeTestState {
@@ -77,8 +78,16 @@ export function welcomeTestReducer(s: WelcomeTestState, a: WelcomeTestAction): W
   }
 }
 
-export const buildTurnPayload = (s: WelcomeTestState, accountId: string): TurnPayload | null =>
-  s.chatId === null ? null : { account_id: accountId, chat_id: s.chatId, messages: s.messages, fan_state: s.fanState };
+export const buildTurnPayload = (
+  s: WelcomeTestState, accountId: string, tuning: Record<string, unknown> | null = null,
+): TurnPayload | null =>
+  s.chatId === null ? null : {
+    account_id: accountId, chat_id: s.chatId, messages: s.messages, fan_state: s.fanState, ...(tuning ? { tuning } : {}),
+  };
+
+export const settingsLine = (tuning: unknown, unsaved: boolean): string =>
+  tuning && unsaved ? "Uses your unsaved changes" : unsaved ? "Uses the saved settings (fix the errors above to test your changes)"
+    : "Uses the saved settings";
 
 export function endLine(s: WelcomeTestState): string | null {
   if (!s.ended) return null;

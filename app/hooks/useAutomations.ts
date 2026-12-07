@@ -23,7 +23,8 @@ interface KnobHint {
   widget?: "number" | "switch" | "text" | "ids" | "json" | "select" | "vault_media";
   min?: number;
   max?: number;
-  default?: number | string | boolean;
+  default?: number | string | boolean | Record<string, unknown>;
+  limits?: Record<string, unknown>;
   prefill?: boolean;
   enum?: (string | number)[];
 }

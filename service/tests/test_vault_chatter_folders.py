@@ -11,6 +11,7 @@ import time  # noqa: E402
 import uuid  # noqa: E402
 from datetime import datetime  # noqa: E402
 from pathlib import Path  # noqa: E402
+from unittest.mock import patch  # noqa: E402
 
 import accounts as account_registry  # noqa: E402
 import vault_ai_api  # noqa: E402
@@ -309,6 +310,23 @@ def case_stills_404_outside_folders():
     for route in ("image", "poster"):
         r = chatter.get(f"/admin/vault-ai/{route}?account_id={AID}&media_id=102")
         assert r.status_code == 404, (route, r.status_code)
+
+
+def case_stored_thumb_only_reads_disk_and_checks_folders():
+    owner, chatter = _login("/auth/login", "ownerv"), _login("/chatter/login", "cf")
+    route = "/admin/vault-ai/thumb"
+    params = {"account_id": AID, "media_id": 102, "stored": 1}
+    with tempfile.TemporaryDirectory() as tmp:
+        path = Path(tmp) / "102.jpg"
+        with patch.object(vault_stills, "thumb_path", return_value=path), patch.object(
+            vault_stills.ax, "_make_client", side_effect=AssertionError("stored lookup attempted an OF call")
+        ) as client:
+            response = owner.get(route, params=params)
+            assert response.status_code == 404, response.text
+            path.write_bytes(_JPEG)
+            assert owner.get(route, params=params).content == _JPEG
+            assert chatter.get(route, params=params).status_code == 404
+            client.assert_not_called()
 
 
 def case_search_of_filtered_for_chatter():

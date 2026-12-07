@@ -238,9 +238,11 @@ async def bytes_for(account_id: str, media_id: int, path: Path, pick: Pick) -> S
         return Still(data, "ok")
 
 
-async def serve(account_id: str, media_id: int, path: Path, pick: Pick) -> Response:
+async def serve(account_id: str, media_id: int, path: Path, pick: Pick, *, stored: bool = False) -> Response:
     if path.is_file():
         return FileResponse(path, media_type="image/jpeg", headers=_HEADERS)
+    if stored:
+        raise HTTPException(status_code=404, detail="not_stored")
     still = await bytes_for(account_id, media_id, path, pick)
     if still.data is None:
         raise HTTPException(

@@ -6,7 +6,7 @@ vi.mock("@/lib/relay", async (importOriginal) => {
   return { ...mod, relay: { ...mod.relay, get: vi.fn(), put: vi.fn(), post: vi.fn(), patch: vi.fn(), delete: vi.fn() } };
 });
 
-import AiRulesPage from "@/components/automations/AiRulesPage";
+import AiRulesPage, { AiRulesDiagram } from "@/components/automations/AiRulesPage";
 import { relay } from "@/lib/relay";
 import type { Rules } from "./aiRulesView";
 
@@ -56,5 +56,18 @@ describe("AiRulesPage", () => {
     relayGet.mockRejectedValue(new Error("401 sign in"));
     render(<AiRulesPage />);
     expect(await screen.findByText("401 sign in")).toBeTruthy();
+  });
+
+  it("reads from a given source and turns flag chips into jumps to the setting", async () => {
+    const load = vi.fn().mockResolvedValue(rules("test"));
+    const onFlag = vi.fn();
+    render(<AiRulesDiagram load={load} loadKey="a" onFlag={onFlag} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Router Jev" }));
+    expect(load).toHaveBeenCalledTimes(1);
+    expect(relayGet).not.toHaveBeenCalled();
+    const drawer = await screen.findByRole("dialog", { name: "Router Jev" });
+    fireEvent.click(within(drawer).getByRole("button", { name: /Sext scene · default true · edit/ }));
+    expect(onFlag).toHaveBeenCalledWith("sext_scene");
+    expect(screen.queryByRole("dialog")).toBeNull();
   });
 });

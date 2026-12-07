@@ -4,7 +4,7 @@ eligible Sequence, unattended and resumably, through the product routes over loo
 
     nice -n 10 python3 -I scripts/script-fill-rollout/rollout.py <mode> --relay http://127.0.0.1:<port> [...]
 
-Modes: measure | collect | describe | report (3a) and plan | apply | undo | strip-teasers (3b). Every mode is a dry run (no
+Modes: measure | collect | describe | report (3a) and plan | apply | undo (3b). Every mode is a dry run (no
 product-state write: vault, Collect runs, Scripts rows, spend ledger) unless --live. Sign-in: SFR_SESSION holds a
 `chatterly_session` cookie value; absent and on a TTY, a hidden prompt signs in (POST /auth/login, then
 /auth/2fa/login on a challenge). The session lives in memory only: never in a file, the journal or argv. The
@@ -21,11 +21,7 @@ sent) it journals `apply_intent`, POSTs `fill/apply` with the reviewed fingerpri
 list back; any read-back mismatch pauses the run (exit 3). A re-run reconciles an intent whose response was lost
 by read-back (never landed -> re-plan; landed -> rebuilt Undo list; differs -> `uncertain`, never undone).
 `undo` replays journaled Undo lists through `fill/undo`, newest first, and lists rows left because someone
-edited them. `strip-teasers` replays the same Undo lists through `fill/undo` with `teasers_only`: each row that
-still holds exactly what the Fill wrote keeps its media, the preview photo first and now locked (price kept); dry run it reads the Scripts list
-and lists per Sequence how many rows it would strip and how many are left (edited). A later `undo` takes the
-stripped rows as they are now. Without --live, apply, undo and strip-teasers POST nothing: they list what they
-would do. Reserved sequences
+edited them. Without --live, apply and undo POST nothing: they list what they would do. Reserved sequences
 (`FM` + digits) are never sent to apply. `report --sample N --seed N` writes a host-only contact sheet.
 
 Exit codes: 0 done, 2 refused (usage, non-loopback relay, not Master, relay without Phase 1a, backup missing or
@@ -57,7 +53,7 @@ import rollout_fill  # noqa: E402
 from rollout_core import (EXIT_DEFERRED, EXIT_DONE, EXIT_PAUSED, EXIT_REFUSED, VAULT, Ctx, Journal,  # noqa: E402
                           Refused, Relay, check_relay, iso, now, say, sign_in, utc_day)
 
-MODES = ("measure", "collect", "describe", "report", "plan", "apply", "undo", "strip-teasers")
+MODES = ("measure", "collect", "describe", "report", "plan", "apply", "undo")
 REPO = Path(__file__).resolve().parents[2]
 DEFAULT_JOURNAL = Path.home() / "script-fill-rollout" / "journal.jsonl"
 DEFAULT_OUT = REPO / ".scratch" / "script-fill-content" / "rollout-report.md"
@@ -650,8 +646,8 @@ def parse_args(argv: list[str] | None) -> argparse.Namespace:
         prog="rollout.py", description=__doc__.split("\n\n")[0],
         formatter_class=argparse.RawDescriptionHelpFormatter,
         epilog="Dry run (no --live): no product-state write. `plan` calls the read-only fill/plan route (a POST that "
-               "writes nothing server-side) in every run; `apply`, `undo` and `strip-teasers` POST fill/apply and "
-               "fill/undo only with --live.\nExit: 0 done, 2 refused, 3 paused, 4 deferred (re-run after 00:00 UTC).")
+               "writes nothing server-side) in every run; `apply` and `undo` POST fill/apply and fill/undo only "
+               "with --live.\nExit: 0 done, 2 refused, 3 paused, 4 deferred (re-run after 00:00 UTC).")
     ap.add_argument("mode", choices=MODES)
     ap.add_argument("--relay", required=True, help="loopback relay URL, e.g. http://127.0.0.1:8000")
     ap.add_argument("--live", action="store_true", help="write product state (default: dry run)")
@@ -660,8 +656,7 @@ def parse_args(argv: list[str] | None) -> argparse.Namespace:
     ap.add_argument("--journal", default=str(DEFAULT_JOURNAL), help=f"default {DEFAULT_JOURNAL}")
     ap.add_argument("--creator", action="append", help="Creator id (repeatable)")
     ap.add_argument("--sequence", action="append",
-                    help="Sequence name (repeatable; plan / apply / undo / strip-teasers / report; describe-side "
-                         "modes ignore it)")
+                    help="Sequence name (repeatable; plan / apply / undo / report; describe-side modes ignore it)")
     ap.add_argument("--backup", default=None,
                     help="DB backup a live apply verifies first (under 6 h old, integrity ok); a Sequence whose rows "
                          "it does not hold is skipped")
@@ -680,7 +675,7 @@ def main(argv: list[str] | None = None) -> int:
     try:
         relay = Relay(check_relay(args.relay))
         if args.sequence and args.mode in ("measure", "collect", "describe"):
-            say("note: --sequence applies to plan / apply / undo / strip-teasers / report; ignored here")
+            say("note: --sequence applies to plan / apply / undo / report; ignored here")
         sign_in(relay, owner_ok=args.owner_session)
         ctx = Ctx(args, relay, Journal(Path(args.journal).expanduser(), args.mode))
         eligible_n = read_roster(ctx)
@@ -690,9 +685,9 @@ def main(argv: list[str] | None = None) -> int:
             return mode_collect(ctx)
         if args.mode == "describe":
             return mode_describe(ctx, eligible_n)
-        if args.mode in ("plan", "apply", "undo", "strip-teasers"):
+        if args.mode in ("plan", "apply", "undo"):
             return {"plan": rollout_fill.mode_plan, "apply": rollout_fill.mode_apply,
-                    "undo": rollout_fill.mode_undo, "strip-teasers": rollout_fill.mode_strip_teasers}[args.mode](ctx)
+                    "undo": rollout_fill.mode_undo}[args.mode](ctx)
         return mode_report(ctx, eligible_n)
     except Refused as e:
         print(f"refused: {e}", file=sys.stderr, flush=True)

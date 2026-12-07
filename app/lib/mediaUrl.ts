@@ -44,23 +44,23 @@ export function proxyScrubFrame(
 }
 
 
-// _thumb presence = media has a still; chain stops at preview, never files.full (it is the audio file for audio items).
-export function vaultTileThumb(
-  m: VaultMedia,
+export function proxyMediaThumb(
+  media: Pick<VaultMedia, "files">,
   accountId: string | null | undefined,
+  mediaId?: number,
 ): string {
-  return (
-    m._thumb ||
-    // No media id on purpose: with one, a re-sign could fall back to one OF read per tile.
-    proxyImage(
-      m.files?.thumb?.url || m.files?.squarePreview?.url || m.files?.preview?.url,
-      accountId,
-    )
-  );
+  const files = media.files;
+  return proxyImage(files?.thumb?.url || files?.squarePreview?.url || files?.preview?.url,
+    accountId, mediaId != null && mediaId > 0 ? mediaId : null);
 }
 
-export function mirrorThumbSrc(accountId: string, mediaId: number | string): string {
-  return `/admin/vault-ai/thumb?account_id=${encodeURIComponent(accountId)}&media_id=${encodeURIComponent(String(mediaId))}`;
+export function vaultTileThumb(m: VaultMedia, accountId: string | null | undefined): string {
+  // Avoid a fresh OF lookup per vault grid tile.
+  return m._thumb || proxyMediaThumb(m, accountId);
+}
+
+export function mirrorThumbSrc(accountId: string, mediaId: number | string, stored = false): string {
+  return `/admin/vault-ai/thumb?account_id=${encodeURIComponent(accountId)}&media_id=${encodeURIComponent(String(mediaId))}${stored ? "&stored=1" : ""}`;
 }
 
 export function mirrorFullSrc(accountId: string, mediaId: number | string): string {

@@ -5,7 +5,7 @@ import logging
 from datetime import datetime
 from typing import Annotated, Any, Literal
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, HTTPException, Query
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 from sqlalchemy import select
 
@@ -13,6 +13,7 @@ import llm_client
 from auth import assert_account_owned
 from automation_registry import kind_family
 from automations import _language, wcfi_decide
+from automations import wcfi_rules, wcfi_settings
 from automations import welcome_chatter_for_info as wc
 from automations._model_pick import resolve_model
 from automations._textutil import is_substantive_msg, nonempty
@@ -72,6 +73,7 @@ class TestTurn(BaseModel):
     chat_id: str = Field(min_length=1, max_length=64, pattern=r"^[A-Za-z0-9_-]+$")
     messages: list[Msg] = Field(default_factory=list, max_length=MAX_MESSAGES)
     fan_state: FanState = Field(default_factory=FanState)
+    tuning: dict[str, Any] | None = None
 
     @model_validator(mode="after")
     def _his_turn(self):
@@ -142,16 +144,26 @@ def _closing_view(cfg) -> dict[str, Any] | None:
     return {"text": ppv.text, "price_cents": ppv.price_cents, "media_ids": list(ppv.media_ids)}
 
 
+async def _model_of(aid: str, steps: dict[str, Any]) -> str:
+    override = steps.get("model")
+    return await resolve_model(aid, wc._PURPOSE, override if isinstance(override, str) else None)
+
+
+async def _config(aid: str, steps: dict[str, Any], model: str, *, llm_capped: bool):
+    payload = {**{k: steps[k] for k in wc._RULE_SETTING_KEYS if k in steps}, "dry_run": True}
+    return await wc._load_run_config(aid, payload, wc._PayloadKnobs.of(payload), model=model, llm_capped=llm_capped)
+
+
 async def _run(body: TestTurn) -> dict[str, Any]:
     aid = body.account_id
     steps = await _rule_steps(aid)
-    override = steps.get("model")
-    model = await resolve_model(aid, wc._PURPOSE, override if isinstance(override, str) else None)
+    if body.tuning is not None:
+        steps = {**{k: v for k, v in steps.items() if k != "history_tail"}, "tuning": body.tuning}
+    model = await _model_of(aid, steps)
     provider = llm_client.MODELS[model].provider
     if (await llm_client.cap_state(aid, provider, model))["capped"]:
         raise HTTPException(status_code=429, detail=_CAP_DETAIL)
-    payload = {**{k: steps[k] for k in wc._RULE_SETTING_KEYS if k in steps}, "dry_run": True}
-    cfg = await wc._load_run_config(aid, payload, wc._PayloadKnobs.of(payload), model=model, llm_capped=False)
+    cfg = await _config(aid, steps, model, llm_capped=False)
     fan_id = test_fan_id(f"welcome:{body.chat_id}")
     f = _fan_of(aid, fan_id, body.fan_state)
     typo = dict(body.fan_state.typo)
@@ -163,7 +175,8 @@ async def _run(body: TestTurn) -> dict[str, Any]:
         return {"done": True, "reason": reason, "closing_ppv": _closing_view(cfg),
                 "fan_state": _state_of(f, typo), "facts": _facts_of(f), **common}
 
-    if wcfi_decide.past_cutoff(wc._gather_done(f, wcfi_decide.asked_topics(f)), c.fan_msg_n, cfg.max_fan_messages):
+    if wcfi_decide.past_cutoff(wc._gather_done(f, wcfi_decide.asked_topics(f), cfg.settings), c.fan_msg_n,
+                               cfg.max_fan_messages):
         return done("cutoff")
     if any(d == "in" for d, _ in c.messages):
         try:
@@ -190,7 +203,7 @@ async def _run(body: TestTurn) -> dict[str, Any]:
     parts = await wc._turn_shape(t, raw, lang, None, typo_state=typo)
     if not parts:
         raise HTTPException(status_code=502, detail=f"The reply was dropped ({t.out.kind}). Retry.")
-    if target := wc._primary_ask_target(presented):
+    if target := wc._primary_ask_target(presented, cfg.settings):
         f.questions_asked = json.dumps(wc._asked_after(target, asked))
     return {"done": False, "parts": parts, "fan_state": _state_of(f, typo), "facts": _facts_of(f), **common}
 
@@ -204,6 +217,8 @@ async def welcome_chatter_test_turn(body: TestTurn) -> dict[str, Any]:
     # Owner decision: every test turn bills the creator's LLM budget, so chatter sessions get no test chat.
     if agency_chatter() is not None:
         raise HTTPException(status_code=403, detail="Test chat is for the owner only.")
+    if body.tuning is not None and (errors := wcfi_settings.validate(body.tuning)):
+        raise HTTPException(status_code=422, detail=wcfi_settings.error_detail(errors))
     claim = (body.account_id, body.chat_id)
     if claim in _running:
         raise HTTPException(status_code=409, detail="This test chat is still replying.")
@@ -214,3 +229,11 @@ async def welcome_chatter_test_turn(body: TestTurn) -> dict[str, Any]:
         raise HTTPException(status_code=429, detail=_CAP_DETAIL) from e
     finally:
         _running.discard(claim)
+
+
+@router.get("/admin/welcome-chatter/rules")
+async def welcome_chatter_rules(account_id: str = Query(...)) -> dict[str, Any]:
+    assert_account_owned(account_id)
+    steps = await _rule_steps(account_id)
+    cfg = await _config(account_id, steps, await _model_of(account_id, steps), llm_capped=True)
+    return wcfi_rules.rules(cfg)

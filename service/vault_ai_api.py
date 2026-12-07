@@ -93,6 +93,17 @@ async def visible_ids(account_id: str, media_ids) -> set[int]:
         )).all()}
 
 
+async def is_hidden_vault_media(account_id: str, media_id: int) -> bool:
+    allowed = await allowed_folder_ids_for_chatter(account_id)
+    if allowed is None:
+        return False
+    async with get_session() as s:
+        return (await s.scalar(select(VaultItem.media_id).where(
+            VaultItem.account_id == account_id, VaultItem.media_id == media_id,
+            ~vault_mirror.visible_to(allowed),
+        ))) is not None
+
+
 async def assert_media_visible(account_id: str, *media_ids: int) -> None:
     ids = {int(m) for m in media_ids}
     if ids - await visible_ids(account_id, ids):
@@ -505,13 +516,13 @@ async def sync_from_of(account_id: str = Query(...), of_folder_id: int | None = 
 
 
 @router.get("/admin/vault-ai/thumb")
-async def vault_thumb(account_id: str = Query(...), media_id: int = Query(...)):
+async def vault_thumb(account_id: str = Query(...), media_id: int = Query(...), stored: bool = Query(False)):
     """The 300px square — the grid + picker tile."""
     assert_account_owned(account_id)
     await assert_media_visible(account_id, media_id)
     return await vault_stills.serve(
         account_id, media_id, vault_stills.thumb_path(account_id, media_id),
-        vault_frames.pick_thumb)
+        vault_frames.pick_thumb, stored=stored)
 
 
 @router.get("/admin/vault-ai/image")

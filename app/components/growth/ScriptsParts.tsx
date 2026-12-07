@@ -21,7 +21,6 @@ import {
 import { fmtConv, fmtRevenue, showsSales, type ScriptStat } from "@/components/growth/scriptStats";
 import { useRenderCap } from "@/hooks/useRenderCap";
 import { fmtPrice } from "@/lib/format";
-import { mirrorThumbSrc } from "@/lib/mediaUrl";
 import { EXTRA_LABEL } from "@/lib/openinflowwwwExtras";
 import type { AccountMeta, SavedReply } from "@/lib/relay";
 import { cn } from "@/lib/utils";
@@ -609,8 +608,7 @@ export function ScriptRow({
           }
           raw={r.text}
           media={media.length > 0 && (
-            <MediaStrip media={media} accountId={accountId}
-                        thumbSrc={accountId ? (m) => mirrorThumbSrc(accountId, m.id) : undefined} />
+            <MediaStrip media={media} accountId={accountId} mirror="stored" />
           )}
           price={r.price}
           notes={r.notes}

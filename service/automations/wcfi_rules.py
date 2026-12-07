@@ -1,0 +1,208 @@
+from __future__ import annotations
+
+import random
+from typing import Any
+
+from db.models import Fan
+
+from . import _daylog, _language
+from . import welcome_chatter_for_info as wc
+from ._clock import clock_line
+from .wcfi_settings import DEFAULTS
+
+_WC = "service/automations/welcome_chatter_for_info.py"
+_WS = "service/automations/wcfi_settings.py"
+SAMPLE_CHAT = (("out", "heyy thanks for subbing 🙈"), ("in", "hey gorgeous, just got off work, long day"))
+SAMPLE_NOTE = ("Sample: a new fan with nothing on file, this two-line chat, no profile, no day log, "
+               "no stickers. A real turn fills in his facts and the real chat.")
+ORDER_NOTE = ("Order is a priority hint, not a script: the reply model gets every still-needed line "
+              "and picks the one that flows naturally from what he just said. The first offered "
+              "question in this order is the one marked as asked; asked twice and dodged, it is dropped.")
+
+
+def _b(label: str, kind: str, source: str, doc: str | None = None, **body: Any) -> dict[str, Any]:
+    return {"label": label, "kind": kind, "source": source, **({"doc": doc} if doc else {}), **body}
+
+
+def _text(label: str, text: str, source: str, kind: str = "prompt", doc: str | None = None) -> dict[str, Any]:
+    return _b(label, kind, source, doc, text=text)
+
+
+def _list(label: str, items, source: str, doc: str | None = None) -> dict[str, Any]:
+    return _b(label, "list", source, doc, items=[str(i) for i in items])
+
+
+def _table(label: str, rows: list[list[Any]], source: str, doc: str | None = None) -> dict[str, Any]:
+    return _b(label, "table", source, doc, rows=[[str(c) for c in r] for r in rows])
+
+
+def _node(nid: str, title: str, group: str, summary: str, blocks: list[dict],
+          flags: list[dict] | None = None) -> dict[str, Any]:
+    return {"id": nid, "title": title, "group": group, "summary": summary, "flags": flags or [], "blocks": blocks}
+
+
+def _flags(cfg) -> dict[str, dict[str, Any]]:
+    s, d = cfg.settings, DEFAULTS
+    on = [q.key for q in s.questions if q.on]
+    closing = cfg.closing
+    return {
+        "max_fan_messages": {"key": "max_fan_messages", "label": f"Fan message cutoff {cfg.max_fan_messages}",
+                             "default": wc._MAX_FAN_MESSAGES},
+        "max_turns": {"key": "max_turns", "label": f"Max replies {s.max_turns}", "default": d.max_turns},
+        "questions": {"key": "questions", "label": f"Questions {len(on)} on", "default": f"{len(d.questions)} on"},
+        "style_variants": {"key": "style_variants", "label": f"Style variants {len(s.style_variants)}",
+                           "default": f"{len(d.style_variants)} lines"},
+        "breather_variants": {"key": "breather_variants", "label": f"Breathers {len(s.breather_variants)}",
+                              "default": f"{len(d.breather_variants)} lines"},
+        "reply_temperature": {"key": "reply_temperature", "label": f"Temperature {s.reply_temperature:g}",
+                              "default": d.reply_temperature},
+        "reply_max_chars": {"key": "reply_max_chars", "label": f"Max characters {s.reply_max_chars}",
+                            "default": d.reply_max_chars},
+        "history_tail": {"key": "history_tail", "label": f"History {s.history_tail} messages",
+                         "default": d.history_tail},
+        "closing_ppv": {"key": "closing_ppv", "label": "Closing PPV " + (
+            f"${closing.price_cents / 100:g}, {len(closing.media_ids)} media" if closing else "off (no media)"),
+            "default": "off"},
+    }
+
+
+def _sample(cfg) -> tuple[Fan, Any]:
+    f = Fan(account_id=cfg.account_id, fan_id=0)
+    f.likes_boobs = f.likes_ass = False
+    f.turn_counter = 0
+    c = wc._Candidate(0)
+    for d, body in SAMPLE_CHAT:
+        c.messages.append((d, body))
+        c.last_dir, c.last_body = d, body
+    return f, c
+
+
+def _reply_prompt(cfg, f: Fan, c) -> tuple[list[dict], list[str]]:
+    lang = _language.resolve_language(cfg.account_lang, None)
+    out = None
+    for seed in range(64):
+        out = wc._build_messages(
+            cfg.persona, f, c, set(), cfg.history_tail, style_on=cfg.style_on, nonnative_on=cfg.nonnative_on,
+            painful_on=cfg.painful_on, lang=lang, clock=clock_line(cfg.clock_tz), sticker_mode="skip",
+            day=_daylog.NO_DAY, v=cfg.voice_blocks, guardrail=cfg.guardrail, address=cfg.fan_address,
+            settings=cfg.settings, rng=random.Random(seed))
+        if out[1]:
+            break
+    return out
+
+
+def nodes(cfg) -> list[dict[str, Any]]:
+    s, fl = cfg.settings, _flags(cfg)
+    f, c = _sample(cfg)
+    (sys_msg, user_msg), _ = _reply_prompt(cfg, f, c)
+    ext_sys, ext_user = wc._extract_messages(f, c, wc._EXTRACT_HISTORY_TAIL, cfg.persona)
+    off = [q.key for q in s.questions if not q.on]
+    lines = [s.line(k, city="<his city>", country="<his country>") for k in s.ask_order]
+    ask_lines = [f"{k}: {line[2:]}" for k, line in zip(s.ask_order, lines)]
+    closing = cfg.closing
+    return [
+        _node("fan_msg", "Fan message", "input",
+              "Every tick the lane picks fans who spoke last and are still in it.",
+              [_list("Skipped (first match wins)", [
+                  "blacklist or skip list", "an Auto Funnel run owns him", "we spoke last",
+                  "paused or a muted creator", "promo spam", "he bought content (graduates)"],
+                  "service/automations/wcfi_decide.py:decide"),
+               _list("Sample chat used for the prompts below",
+                     [f"{'FAN' if d == 'in' else 'YOU'}: {b}" for d, b in SAMPLE_CHAT], "wcfi_rules.SAMPLE_CHAT"),
+               _text("Sample", SAMPLE_NOTE, "wcfi_rules.SAMPLE_NOTE", kind="note")]),
+        _node("extract", "Fact extract (LLM)", "llm",
+              "Reads the last few messages and pulls out what he actually said about himself.",
+              [_text("System", ext_sys["content"], f"{_WC}:_EXTRACT_SYSTEM", doc="OLD-CORE-44 · NEW-45"),
+               _text("User (sample fan)", ext_user["content"], f"{_WC}:_extract_messages",
+                     doc="OLD-CORE-45 · NEW-46"),
+               _table("Call", [["setting", "value"], ["model", cfg.model], ["temperature", 0.2],
+                               ["output", "JSON object"], ["reads", f"last {wc._EXTRACT_HISTORY_TAIL} messages"],
+                               ["skipped", "every fact known and she claimed nothing new about herself"]],
+                      f"{_WC}:_extract_facts")]),
+        _node("needed", "Questions still needed", "decide",
+              "The questions that are on and not answered yet, in your order.",
+              [_list("Ask lines, in order (priority hint)", ask_lines, f"{_WS}:QUESTION_WORDING",
+                     doc="OLD-CORE-42"),
+               _list("Off", off or ["(none)"], f"{_WS}:Settings.questions"),
+               _text("Order", ORDER_NOTE, f"{_WC}:_primary_ask_target", kind="note")],
+              [fl["questions"]]),
+        _node("done", "Done?", "decide",
+              "Before any reply: has the chat hit its cutoff, or is his info gathered?",
+              [_table("Checks", [["check", "when", "then"],
+                                 ["cutoff", f"he sent {cfg.max_fan_messages}+ messages and info is not gathered "
+                                            "(checked before the extract)", "closing PPV, else stop"],
+                                 ["gathered", "no question line left after the extract", "closing PPV, then graduate"],
+                                 ["max replies", f"we replied {s.max_turns}+ times", "closing PPV, then graduate"]],
+                      f"{_WC}:_gather_done")],
+              [fl["max_fan_messages"], fl["max_turns"]]),
+        _node("closing", "Closing PPV + graduate", "send",
+              "One closing PPV, sent once, then your team takes over.",
+              [_table("Closing PPV", [["setting", "value"],
+                                      ["caption", closing.text if closing else "(no media: no PPV)"],
+                                      ["price", f"${closing.price_cents / 100:g}" if closing else "-"],
+                                      ["media", len(closing.media_ids) if closing else 0]],
+                      f"{_WC}:_closing_ppv_of", doc="NEW-47"),
+               _list("Graduate", ["skip list (reason info, or too_long at the cutoff with no PPV)",
+                                  "nickname + notes pushed to OnlyFans", "Gen-Info profile queued"],
+                     f"{_WC}:_graduate")],
+              [fl["closing_ppv"]]),
+        _node("goal", "Goal slot", "decide",
+              "Picks this message's goal: ask one question, take a breather, answer him, or just chat.",
+              [_table("Pick", [["when", "goal"],
+                               ["no question line left", "just chat"],
+                               ["asked 3 turns in a row", "breather"],
+                               ["he just asked something", "answer him"],
+                               ["last turn was a breather", "ask"],
+                               ["his message is 3 words or less", "ask 40%, else breather"],
+                               ["else", "breather 55% with 2 or fewer questions left, else 33%"]],
+                      f"{_WC}:_build_messages", doc="OLD-CORE-39"),
+               _text("Ask (every line shown; a turn gets only the still-needed ones)",
+                     wc.ASK_HEAD + "\n".join(lines), f"{_WC}:ASK_HEAD", doc="OLD-CORE-42"),
+               _list("Breathers (one picked at random)", s.breather_variants, f"{_WS}:BREATHER_VARIANTS",
+                     doc="OLD-CORE-39 · NEW-41"),
+               _text("Answer him", wc.ANSWER_HIM, f"{_WC}:ANSWER_HIM"),
+               _text("Just chat", wc.KNOW_ENOUGH, f"{_WC}:KNOW_ENOUGH")],
+              [fl["questions"], fl["breather_variants"]]),
+        _node("reply", "Reply (LLM)", "llm",
+              "Writes her next message from the persona, the goal, one style line and the chat.",
+              [_text("System (sample fan, ask turn)", sys_msg["content"], f"{_WC}:_build_messages",
+                     doc="OLD-CORE-36 · NEW-44"),
+               _text("User (sample fan)", user_msg["content"], f"{_WC}:_build_messages", doc="OLD-CORE-37"),
+               _list("Style variants (one picked at random)", s.style_variants, f"{_WS}:STYLE_VARIANTS",
+                     doc="OLD-CORE-38 · NEW-40"),
+               _table("Call", [["setting", "value"], ["model", cfg.model], ["temperature", f"{s.reply_temperature:g}"],
+                               ["history", f"last {s.history_tail} messages"]],
+                      f"{_WC}:_turn_generate", doc="OLD-CORE-46")],
+              [fl["style_variants"], fl["reply_temperature"], fl["history_tail"]]),
+        _node("chain", "Reply chain", "write",
+              "Every model reply goes through the one shared chain before he sees it.",
+              [_list("Shared chain, in order", [
+                  "finalize_draft: leak guard, consistency check, emoji strip",
+                  f"_reply_shape.shape_parts: bubbles (max {s.reply_max_chars} characters), banned words, "
+                  "echo drop, spacing, name protect",
+                  "apply_typo_throttle: thumb typos + *fix",
+                  "hold_with_typing: typing hold before each bubble"], f"{_WC}:_turn_shape"),
+               _text("Docs", "Stages, order and gaps: docs/prompts/post-processing.md.", f"{_WC}:_turn_shape",
+                     kind="note")],
+              [fl["reply_max_chars"]]),
+        _node("send", "Send + bookkeeping", "send",
+              "Sends the bubbles and records what was asked.",
+              [_list("After the send", ["the first offered question (your order) is marked asked",
+                                        "reply count +1 (max replies)", "profile refresh queued when stale",
+                                        "chat marked read"], f"{_WC}:_turn_bookkeep")],
+              [fl["max_turns"]]),
+    ]
+
+
+def edges() -> list[dict[str, str]]:
+    e = [("fan_msg", "extract", "his turn"), ("fan_msg", "closing", "cutoff"),
+         ("extract", "needed", "facts"), ("needed", "done", "still needed"),
+         ("done", "closing", "gathered · max replies"), ("done", "goal", "keep chatting"),
+         ("goal", "reply", "goal line"), ("reply", "chain", "text"), ("chain", "send", "bubbles"),
+         ("send", "fan_msg", "his next message")]
+    return [{"from": a, "to": b, "label": lbl} for a, b, lbl in e]
+
+
+def rules(cfg) -> dict[str, Any]:
+    return {"mode": "welcome", "versions": {"model": cfg.model, "settings": "saved"},
+            "nodes": nodes(cfg), "edges": edges(), "settings": cfg.settings.to_json()}

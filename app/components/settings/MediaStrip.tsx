@@ -1,42 +1,62 @@
 "use client";
 
+import { useState } from "react";
+import { blurImageClass, useBlurMode } from "@/hooks/useBlurMode";
 import type { SavedReply } from "@/lib/relay";
-import { proxyImage } from "@/lib/mediaUrl";
+import { mirrorThumbSrc, proxyMediaThumb } from "@/lib/mediaUrl";
 
-type StripMedia = { id: number; type?: string; files?: SavedReply["media"][number]["files"] };
+type StripMedia = SavedReply["media"][number];
+
+function MediaTile({
+  media, primary, fallback, blurClass,
+}: {
+  media: StripMedia;
+  primary: string;
+  fallback: string;
+  blurClass: string;
+}) {
+  const [stage, setStage] = useState<"primary" | "fallback" | "failed">("primary");
+  const src = stage === "primary" ? primary : stage === "fallback" ? fallback : "";
+  return (
+    <div data-media-id={media.id} data-media-type={media.type}
+         className="relative w-10 h-10 rounded border border-border overflow-hidden bg-bg-elev-1">
+      {src ? (
+        <img key={src} src={src} alt="" loading="lazy" decoding="async"
+             className={`w-full h-full object-cover ${blurClass}`}
+             onError={() => setStage(stage === "primary" && fallback && fallback !== primary ? "fallback" : "failed")} />
+      ) : (
+        <div className="w-full h-full grid place-items-center text-[9px] text-fg-dim">
+          {media.type ?? "?"}
+        </div>
+      )}
+      {src && media.type === "video" && (
+        <span aria-label="Video" title="Video"
+              className="pointer-events-none absolute inset-0 grid place-items-center bg-black/30 text-white text-[13px] leading-none">▶</span>
+      )}
+    </div>
+  );
+}
 
 export function MediaStrip({
-  media, accountId, thumbSrc,
+  media, accountId, mirror,
 }: {
   media: StripMedia[];
   accountId: string | null;
-  thumbSrc?: (m: StripMedia) => string | null;
+  mirror?: "stored" | "live";
 }) {
+  const [blur] = useBlurMode();
+  const blurClass = blurImageClass(blur);
   return (
     <div className="flex items-center gap-1.5 mt-2 flex-wrap">
       {media.slice(0, 6).map((m) => {
-        const signed = proxyImage(
-          m.files?.thumb?.url || m.files?.squarePreview?.url || m.files?.preview?.url || null, accountId, m.id);
-        const thumb = thumbSrc ? thumbSrc(m) : signed;
+        if (m.type === "audio") {
+          return <MediaTile key={m.id} media={m} primary="" fallback="" blurClass={blurClass} />;
+        }
+        const fallback = proxyMediaThumb(m, accountId, m.id);
+        const primary = mirror && accountId ? mirrorThumbSrc(accountId, m.id, mirror === "stored") : fallback;
         return (
-          <div key={m.id} data-media-id={m.id} data-media-type={m.type ?? undefined}
-               className="relative w-10 h-10 rounded border border-border overflow-hidden bg-bg-elev-1">
-            {thumb ? (
-              <img src={thumb} alt="" loading="lazy" decoding="async" className="w-full h-full object-cover"
-                 onError={(e) => {
-                   const img = e.currentTarget;
-                   if (signed && !img.dataset.fallback) { img.dataset.fallback = "1"; img.src = signed; }
-                 }} />
-            ) : (
-              <div className="w-full h-full grid place-items-center text-[9px] text-fg-dim">
-                {m.type ?? "?"}
-              </div>
-            )}
-            {thumb && m.type === "video" && (
-              <span aria-label="Video" title="Video"
-                    className="absolute inset-0 grid place-items-center bg-black/30 text-white text-[13px] leading-none">▶</span>
-            )}
-          </div>
+          <MediaTile key={JSON.stringify([m.id, primary, fallback])} media={m}
+                     primary={primary} fallback={fallback} blurClass={blurClass} />
         );
       })}
       {media.length > 6 && (

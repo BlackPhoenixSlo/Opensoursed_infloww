@@ -147,12 +147,6 @@ class Fake:
                 kept.append({"id": e["id"], "reason": "missing"})
             elif (r["media"], r["previews"], r["price"]) != (e["media_ids"], e["previews"], e["price_cents"]):
                 kept.append({"id": e["id"], "reason": "edited"})
-            elif body.get("teasers_only"):
-                if not e["previews"]:
-                    kept.append({"id": e["id"], "reason": "no_teaser"})
-                    continue
-                r["previews"] = []
-                undone.append(e["id"])
             else:
                 r["media"], r["previews"] = [], []
                 if e["price_set"]:

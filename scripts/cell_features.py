@@ -69,7 +69,7 @@ RULES: list[tuple[str, str | None, str, list[str], list[str], list[str]]] = [
      ["/admin/autoreply-config"], ["automation:autoreply"], ["autoreply"]),
     ("Welcome-for-info message", None,
      "Works as today. Each bubble keys its send on the fan's message it answers, so a crash never sends it twice.",
-     ["POST /admin/welcome-chatter/test/turn"], ["automation:welcome_chatter_for_info"],
+     ["GET /admin/welcome-chatter/rules", "POST /admin/welcome-chatter/test/turn"], ["automation:welcome_chatter_for_info"],
      ["welcome_chatter", "welcome_closing_ppv"]),
     ("Follow-ups", None,
      "Works as today. Each follow-up keys its send on the fan, cycle and step, so a crash never sends it twice.",

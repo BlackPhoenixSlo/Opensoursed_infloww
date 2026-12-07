@@ -1,0 +1,158 @@
+"use client";
+
+import type { ReactNode } from "react";
+
+import { FormBlock } from "@/components/automations/automationPage";
+import { IfButton, IfInput, IfTextArea } from "@/components/ui/infloww";
+
+import {
+  isDefault, knobFieldId, wordingEdited, LOCATION_LINES, QUESTION_LABELS,
+  type ListKey, type NumKey, type TuningAction, type TuningDraft, type TuningField, type TuningMeta,
+} from "./welcomeTuning";
+
+const NUMBER = "w-24";
+const HINT = "text-[12px] text-muted";
+
+export function focusKnob(key: string) {
+  const el = document.getElementById(knobFieldId(key));
+  if (!el) return;
+  el.scrollIntoView?.({ behavior: "smooth", block: "center" });
+  const target = el.matches("input, textarea, button") ? el : el.querySelector<HTMLElement>("input, textarea, button");
+  target?.focus({ preventScroll: true });
+}
+
+interface Props {
+  d: TuningDraft;
+  defaults: TuningDraft;
+  meta: TuningMeta;
+  edit: (a: TuningAction) => void;
+}
+
+function Reset({ field, label, ...p }: Props & { field: TuningField; label: string }) {
+  if (isDefault(p.d, p.defaults, field)) return null;
+  return (
+    <IfButton variant="link" aria-label={`Reset ${label} to default`}
+      onClick={() => p.edit({ type: "reset", field, defaults: p.defaults })}>
+      Reset
+    </IfButton>
+  );
+}
+
+function NumField({ k, label, hint, step, ...p }: Props & { k: NumKey; label: string; hint: ReactNode; step?: number }) {
+  const [lo, hi] = p.meta.limits[k];
+  return (
+    <label className="flex flex-wrap items-center gap-2 text-[14px] text-fg">
+      <span>{label}</span>
+      <IfInput id={knobFieldId(k)} type="number" aria-label={label} className={NUMBER} min={lo} max={hi} step={step ?? 1}
+        value={p.d[k]} onChange={(e) => p.edit({ type: "num", k, v: e.target.value })} />
+      <span className={HINT}>{hint} ({lo} to {hi}, default {p.defaults[k]})</span>
+      <Reset {...p} field={k} label={label} />
+    </label>
+  );
+}
+
+export function FlowLimitFields(p: Props) {
+  return <NumField {...p} k="max_turns" label="Max replies" hint="our replies before it ends even if info is missing" />;
+}
+
+export function QuestionsBlock(p: Props) {
+  const { d, edit } = p;
+  const n = d.questions.length;
+  return (
+    <FormBlock title="Questions">
+      <div id={knobFieldId("questions")} className="space-y-3">
+        <p className={HINT}>
+          The order is a priority hint, not a script: the AI gets every question that is on and still open, and picks
+          the one that flows naturally from what he just said. Higher ones win ties and are the ones marked as asked.
+        </p>
+        <ol className="space-y-2">
+          {d.questions.map((q, i) => {
+            const label = QUESTION_LABELS[q.key] ?? q.key;
+            const custom = wordingEdited(q, p.defaults);
+            return (
+              <li key={q.key} className="rounded-md border border-border p-2">
+                <div className="flex flex-wrap items-center gap-2">
+                  <label className="flex min-w-0 flex-1 items-center gap-2 text-[14px] text-fg">
+                    <input type="checkbox" checked={q.on} aria-label={`Ask ${label}`}
+                      onChange={(e) => edit({ type: "q_on", key: q.key, on: e.target.checked })} />
+                    <span className={q.on ? undefined : "text-muted line-through"}>{i + 1}. {label}</span>
+                  </label>
+                  <IfButton aria-label={`Move ${label} up`} disabled={i === 0}
+                    onClick={() => edit({ type: "q_move", key: q.key, dir: -1 })}>↑</IfButton>
+                  <IfButton aria-label={`Move ${label} down`} disabled={i === n - 1}
+                    onClick={() => edit({ type: "q_move", key: q.key, dir: 1 })}>↓</IfButton>
+                </div>
+                <details className="mt-1">
+                  <summary className="cursor-pointer text-[12px] text-fg-dim">Wording{custom ? " (edited)" : ""}</summary>
+                  <div className="mt-2 space-y-2">
+                    {q.wording.map((w, j) => (
+                      <div key={j}>
+                        {q.key === "location" && <div className={HINT}>{LOCATION_LINES[j]}</div>}
+                        <IfTextArea rows={2} aria-label={`${label} wording${q.wording.length > 1 ? ` ${j + 1}` : ""}`}
+                          value={w} maxLength={p.meta.limits.text_max}
+                          onChange={(e) => edit({ type: "q_wording", key: q.key, i: j, v: e.target.value })} />
+                      </div>
+                    ))}
+                    {custom && (
+                      <IfButton variant="link" aria-label={`Reset ${label} wording to default`}
+                        onClick={() => edit({ type: "q_reset_wording", key: q.key, defaults: p.defaults })}>
+                        Reset wording
+                      </IfButton>
+                    )}
+                  </div>
+                </details>
+              </li>
+            );
+          })}
+        </ol>
+        <Reset {...p} field="questions" label="questions" />
+      </div>
+    </FormBlock>
+  );
+}
+
+function LinesBlock({ list, title, hint, ...p }: Props & { list: ListKey; title: string; hint: string }) {
+  const xs = p.d[list];
+  const { variants_max: max, text_max: textMax } = p.meta.limits;
+  return (
+    <FormBlock title={title}>
+      <div id={knobFieldId(list)} className="space-y-2">
+        <p className={HINT}>{hint}</p>
+        {xs.map((s, i) => (
+          <div key={i} className="flex items-start gap-2">
+            <IfTextArea rows={2} aria-label={`${title} ${i + 1}`} value={s} maxLength={textMax}
+              onChange={(e) => p.edit({ type: "line", list, i, v: e.target.value })} />
+            <IfButton aria-label={`Remove ${title} ${i + 1}`} disabled={xs.length <= 1}
+              onClick={() => p.edit({ type: "line_remove", list, i })}>✕</IfButton>
+          </div>
+        ))}
+        <div className="flex flex-wrap items-center gap-3">
+          <IfButton disabled={xs.length >= max} onClick={() => p.edit({ type: "line_add", list })}>Add line</IfButton>
+          <span className={HINT}>{xs.length}/{max}</span>
+          <Reset {...p} field={list} label={title} />
+        </div>
+      </div>
+    </FormBlock>
+  );
+}
+
+export function StyleBlocks(p: Props) {
+  return (
+    <>
+      <LinesBlock {...p} list="style_variants" title="Style lines"
+        hint="One is picked at random for each reply, as the STYLE FOR THIS MESSAGE line." />
+      <LinesBlock {...p} list="breather_variants" title="Breather lines"
+        hint="Used on turns where the AI asks nothing and just reacts, so it doesn't feel like an interview." />
+    </>
+  );
+}
+
+export function ReplyBlock(p: Props) {
+  return (
+    <FormBlock title="Reply">
+      <NumField {...p} k="reply_temperature" label="Temperature" step={0.05} hint="higher = more varied" />
+      <NumField {...p} k="reply_max_chars" label="Max characters" hint="longest reply before it is cut" />
+      <NumField {...p} k="history_tail" label="History" hint="recent messages the AI reads; more costs more" />
+    </FormBlock>
+  );
+}

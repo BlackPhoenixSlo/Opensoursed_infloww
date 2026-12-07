@@ -15,7 +15,6 @@ import { MediaStrip } from "@/components/settings/MediaStrip";
 import { IfButton, IfSwitch, IfTabs, IfTextArea } from "@/components/ui/infloww";
 import type { FullAiTestChatApi } from "@/hooks/useFullAiTestChat";
 import { useMediaQuery } from "@/hooks/useMediaQuery";
-import { mirrorThumbSrc } from "@/lib/mediaUrl";
 import { MP } from "@/lib/messagesPro";
 import { giphyUrl } from "@/lib/ofMedia";
 import { cn } from "@/lib/utils";
@@ -234,7 +233,7 @@ function PpvBubble({ text, offer, turn, rowId, accountId, onSettle }: {
       <div data-testid="ppv" className={cn("flex flex-col whitespace-pre-wrap break-words text-white", MP.messageList.ppv,
         PPV_BORDER, PPV_FILL)}>
         <span className={MP.messageList.ppvTitle}>{text}</span>
-        <MediaStrip media={media} accountId={accountId} thumbSrc={(m) => mirrorThumbSrc(accountId, m.id)} />
+        <MediaStrip media={media} accountId={accountId} mirror="live" />
         {kinds && <span data-testid="ppv-media" className={cn(MP.ours.FullAiTestChatWindows.ppvMedia, "text-white/80")}>{kinds}</span>}
         {line?.kind === "settled" && <PpvStatusLine price={line.dollars} paid={line.paid} />}
         {line?.kind === "price" && <div className={MP.messageList.paidTag}>{ppvPriceLabel(line.dollars)}</div>}

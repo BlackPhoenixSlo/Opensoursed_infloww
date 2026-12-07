@@ -361,7 +361,7 @@ async def case_kinds_catalog():
     ai = by_kind["welcome_chatter_for_info"]
     assert ai.get("cadence_default_s") == 60, ai
     ht = next((kn for kn in ai["knobs"] if kn["key"] == "history_tail"), None)
-    assert ht is not None and ht["type"] == "int" and ht.get("default") == 40, ai["knobs"]
+    assert ht is not None and ht["type"] == "int" and (ht.get("default"), ht.get("max")) == (20, 40), ai["knobs"]
     for kind_, want in (("send_followup", 3600),
                         ("gen_info", 86400), ("scrape_chats", 86400),
                         ("apply_profiles", 3600),

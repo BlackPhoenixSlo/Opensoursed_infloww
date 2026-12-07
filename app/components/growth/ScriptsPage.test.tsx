@@ -41,6 +41,7 @@ import { FILL_LOCKED } from "@/components/growth/scriptFillState";
 import { EXTRA_LABEL } from "@/lib/openinflowwwwExtras";
 import { relay, RelayError } from "@/lib/relay";
 import { QueryClient } from "@tanstack/react-query";
+import { mirrorThumbSrc } from "@/lib/mediaUrl";
 import { renderWithProviders } from "@/test-utils";
 import {
   LIST_A, LIST_B, OVERVIEW, RELABEL, REPLIES, ROSTER, SETTINGS, TAGGED, TEMPLATES, box, del, expectInOrder, get, mount,
@@ -254,7 +255,7 @@ describe("the saved replies are the scripts", () => {
     const [first, second] = rows();
     expect(within(first).getByText("Greeting")).toBeInTheDocument();
     expect(within(first).getByText("Hey there")).toBeInTheDocument();
-    expect(within(first).getByRole("presentation").getAttribute("src")).toContain("/admin/vault-ai/thumb?");
+    expect(within(first).getByRole("presentation")).toHaveAttribute("src", mirrorThumbSrc("acc-a", 501, true));
     expect(within(first).getByLabelText("Tagged Creators: 2")).toBeInTheDocument();
     expect(within(first).queryByText(/^\$\d/)).toBeNull();
     expect(within(second).getByText("Unlock this one")).toBeInTheDocument();

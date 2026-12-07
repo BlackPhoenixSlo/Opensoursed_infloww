@@ -9,7 +9,7 @@ import re
 import threading
 import time as _time_mod
 from pathlib import Path
-from typing import Any, Callable
+from typing import Annotated, Any, Callable
 
 from curl_cffi import requests as curl_requests
 from fastapi import APIRouter, HTTPException, Query, Request
@@ -377,7 +377,12 @@ def admin_streams() -> dict:
 async def proxy_image(
     request: Request,
     u: str = Query(..., description="Absolute OF CDN URL"),
-    media_id: int | None = Query(None, description="The vault media `u` belongs to. When set, an upstream 403 (url signed for the account's old proxy IP, or expired) re-reads that media from OF and retries once with its fresh url for the same file."),
+    media_id: Annotated[
+        int | None,
+        Query(description="The vault media `u` belongs to. When set, an upstream 403 (url signed for the account's "
+                          "old proxy IP, or expired) re-reads that media from OF and retries once with its fresh url "
+                          "for the same file."),
+    ] = None,
 ):
     """Fetch `u` via the requesting account's OF client (so the source IP
     matches the URL's signed Policy) and stream the bytes back. The unsigned
@@ -422,6 +427,11 @@ async def proxy_image(
             http, timeout_s = client.http, client.timeout_s
         fetch_sync = functools.partial(http.get, timeout=timeout_s, stream=True)
     resign_aid = str(getattr(client, "account_id", "") or "")
+    if resign_aid and media_id is not None and not privacy:
+        from vault_ai_api import is_hidden_vault_media
+
+        if await is_hidden_vault_media(resign_aid, media_id):
+            media_id = None
 
     # Forward the browser's Range so <video> can seek; without it upstream returns the whole file as 200.
     upstream_headers: dict[str, str] = {}

@@ -61,6 +61,8 @@ from ._model_pick import resolve_model
 from ._skiplist import load_promo_spam_ids, should_skip_muted_creator
 from ._bubbles import _TRAIL_EMOJI_RE, _history_text, _strip_html
 from . import wcfi_decide
+from .wcfi_settings import DEFAULTS, Settings
+from . import wcfi_settings
 from . import _reply_shape
 from ._wordfilter import (
     banned_hit_summary, load_banned_words,
@@ -85,34 +87,21 @@ log = logging.getLogger("of-relay.automation.welcome_chatter_for_info")
 _PURPOSE = "welcome_chatter_for_info"
 _MAX_FAN_MESSAGES = 10
 # Counts OUR confirmed replies (turn_counter), so a fan who chats forever without revealing bio facts still graduates.
-_MAX_TURNS = 30
+_MAX_TURNS = wcfi_settings.MAX_TURNS
 _INFO_COMPLETE_RATIO = 0.75
 _DEFAULT_LIMIT = 200
 _DEFAULT_MAX_REPLIES = 25
 _FAN_SELECT_CHUNK = 500
-_REPLY_TEMPERATURE = 0.85
+_REPLY_TEMPERATURE = wcfi_settings.REPLY_TEMPERATURE
 # Durable info rides in the facts block, so ~20 turns is enough and halves the uncached input vs 40.
-_HISTORY_TAIL = 20
+_HISTORY_TAIL = wcfi_settings.HISTORY_TAIL
 _EXTRACT_HISTORY_TAIL = 8
-_REPLY_MAX_CHARS = 600
+_REPLY_MAX_CHARS = wcfi_settings.REPLY_MAX_CHARS
 # Live chat: a short rest, just long enough to stop a double-fire; this lane also releases its lease on success, so this is the sole gate.
 _REPLY_COOLDOWN_S = 10
 
-_STYLE_VARIANTS = (
-    "one short line, one emoji that fits.",
-    "one short line, NO emoji this time.",
-    ("TWO tiny texts on separate lines — a 2-4 word reaction, then your "
-     "line/question. 0-1 emoji."),
-    "one lazy lowercase line, no ending punctuation.",
-    "one short line, emoji NOT 😏 (😈 🙈 😅 🥵) or none.",
-    "dont gush over his answer — a 1-2 word ack, then straight to your next question.",
-)
-
-_BREATHER_VARIANTS = (
-    "THIS MESSAGE: don't ask anything — just react, let it breathe.",
-    "THIS MESSAGE: don't ask anything — tease him a lil, playful not mean.",
-    "THIS MESSAGE: don't ask anything — react + a small thought of your own.",
-)
+_STYLE_VARIANTS = wcfi_settings.STYLE_VARIANTS
+_BREATHER_VARIANTS = wcfi_settings.BREATHER_VARIANTS
 
 
 def _is_info_complete(f: Fan) -> bool:
@@ -225,42 +214,27 @@ async def _gather(account_id: str,
     return out
 
 
-def _questions_still_needed(f: Fan, asked: set[str]) -> list[tuple[str, str]]:
+def _questions_still_needed(f: Fan, asked: set[str],
+                            settings: Settings = DEFAULTS) -> list[tuple[str, str]]:
     name = nonempty(f.real_name) or nonempty(f.custom_nickname)
     age = nonempty(f.his_age)
     country = nonempty(f.home_country)
     city = nonempty(f.home_city)
-    occupation = nonempty(f.occupation)
-    hobbies = nonempty(f.hobbies)
-    fetishes = nonempty(f.fetishes)
-    boobs = bool(f.likes_boobs)
-    ass = bool(f.likes_ass)
-    events = nonempty(f.recent_events)
-
-    q: list[tuple[str, str]] = []
-    if not name and "name:2" not in asked:
-        q.append(("name", "- You DON'T know his real name yet. Ask what his name is "
-                  "/ what you should call him."))
-    if not age and "age:2" not in asked:
-        q.append(("age", "- You DON'T know his age yet. Find out how old he is."))
-    if not country and not city and "location:2" not in asked:
-        q.append(("location", "- You DON'T know where he lives. Ask where he's from."))
-    if not country and city and "country_from_city" not in asked:
-        q.append(("country_from_city",
-                  f"- He mentioned {str(f.home_city).strip()} but you don't know "
-                  "which country. Confirm or guess the country."))
-    if country and not city and "city" not in asked:
-        q.append(("city",
-                  f"- You know he's from {str(f.home_country).strip()} but not which "
-                  "city/area. Ask what part."))
-    if not occupation and "job:2" not in asked:
-        q.append(("job", "- You DON'T know what he does for work. Ask what he does for a living."))
-    if not hobbies and "hobbies" not in asked:
-        q.append(("hobbies", "- You DON'T know his hobbies yet. Ask what he likes to do."))
-    if not events and "recent_events" not in asked:
-        q.append(("recent_events", "- Ask what's new in his life lately."))
-    if not boobs and not ass and not fetishes and "boobs_ass" not in asked:
-        q.append(("boobs_ass", "- You DON'T know what he's into (boobs/ass). Ask playfully."))
+    gaps = {
+        "name": not name and "name:2" not in asked,
+        "age": not age and "age:2" not in asked,
+        "location": not country and not city and "location:2" not in asked,
+        "country_from_city": not country and city and "country_from_city" not in asked,
+        "city": country and not city and "city" not in asked,
+        "job": not nonempty(f.occupation) and "job:2" not in asked,
+        "hobbies": not nonempty(f.hobbies) and "hobbies" not in asked,
+        "recent_events": not nonempty(f.recent_events) and "recent_events" not in asked,
+        "boobs_ass": (not bool(f.likes_boobs) and not bool(f.likes_ass) and not nonempty(f.fetishes)
+                      and "boobs_ass" not in asked),
+    }
+    fill = {"city": str(f.home_city).strip() if city else "",
+            "country": str(f.home_country).strip() if country else ""}
+    q = [(k, settings.line(k, **fill)) for k in settings.ask_order if gaps[k]]
     q.sort(key=lambda kv: kv[0] in asked)
     return q
 
@@ -286,8 +260,9 @@ _JOB_RIFFS = {
 }
 
 
-def _good_examples(f: Fan, asked: set[str], have_durable_name: bool) -> str:
-    needed = {k for k, _ in _questions_still_needed(f, asked)}
+def _good_examples(f: Fan, asked: set[str], have_durable_name: bool,
+                   settings: Settings = DEFAULTS) -> str:
+    needed = {k for k, _ in _questions_still_needed(f, asked, settings)}
 
     ask_ex: list[str] = []
     if not have_durable_name and "name" in needed:
@@ -329,22 +304,21 @@ def _good_examples(f: Fan, asked: set[str], have_durable_name: bool) -> str:
     return "- GOOD: " + " / ".join(ex[:4]) + "\n"
 
 
-_ASK_PRIORITY = ("name", "age", "location", "country_from_city", "city",
-                 "job", "hobbies", "recent_events", "boobs_ass")
+_ASK_PRIORITY = DEFAULTS.ask_order
 
 
-def _primary_ask_target(presented: list[str]) -> str | None:
+def _primary_ask_target(presented: list[str], settings: Settings = DEFAULTS) -> str | None:
     s = set(presented)
-    for k in _ASK_PRIORITY:
+    for k in settings.ask_order:
         if k in s:
             return k
     return presented[0] if presented else None
 
 
-def _gather_done(f: Fan, asked: set[str]) -> bool:
-    if not _questions_still_needed(f, asked):
+def _gather_done(f: Fan, asked: set[str], settings: Settings = DEFAULTS) -> bool:
+    if not _questions_still_needed(f, asked, settings):
         return True
-    return int(getattr(f, "turn_counter", 0) or 0) >= _MAX_TURNS
+    return int(getattr(f, "turn_counter", 0) or 0) >= settings.max_turns
 
 
 def _turn_asked(bubbles: list[str]) -> bool:
@@ -375,6 +349,14 @@ def _recent_ask_pattern(history: list[tuple[str, str]]) -> tuple[int, bool]:
     return streak, (not turns[-1])
 
 
+KNOW_ENOUGH = "You know enough — just chat and flirt naturally."
+ASK_HEAD = ("YOUR GOAL THIS MESSAGE: find out ONE of these about him — whichever "
+            "flows naturally from what he just said. DON'T re-ask a dodge "
+            "back-to-back; poke it again later:\n")
+ANSWER_HIM = ("THIS MESSAGE: he just asked you something — answer it warmly in your "
+              "own words, DON'T fire a question back this time.")
+
+
 def _build_messages(persona: str, f: Fan, c: _Candidate,
                     asked: set[str],
                     history_tail: int = _HISTORY_TAIL,
@@ -390,8 +372,11 @@ def _build_messages(persona: str, f: Fan, c: _Candidate,
                     day: "_daylog.Day" = _daylog.NO_DAY,
                     guardrail: str = ONPLATFORM_GUARDRAIL,
                     address: str | None = None,
+                    settings: Settings = DEFAULTS,
+                    rng: Any = None,
                     ) -> tuple[list[dict], list[str]]:
-    questions = _questions_still_needed(f, asked)
+    rng = rng or random
+    questions = _questions_still_needed(f, asked, settings)
     question_lines = "\n".join(line for _, line in questions)
     presented = [k for k, _ in questions]
 
@@ -449,29 +434,22 @@ def _build_messages(persona: str, f: Fan, c: _Candidate,
         elif last_breather:
             ask = True
         elif fan_low_effort:
-            ask = random.random() >= 0.6
+            ask = rng.random() >= 0.6
         else:
-            ask = random.random() >= breather_p
+            ask = rng.random() >= breather_p
     if not ask:
         presented = []
 
     if opener is not None:
         need_block = _openers.need_block(opener)
     elif not question_lines:
-        need_block = "You know enough — just chat and flirt naturally."
+        need_block = KNOW_ENOUGH
     elif ask:
-        need_block = (
-            "YOUR GOAL THIS MESSAGE: find out ONE of these about him — whichever "
-            "flows naturally from what he just said. DON'T re-ask a dodge "
-            "back-to-back; poke it again later:\n" + question_lines
-        )
+        need_block = ASK_HEAD + question_lines
     elif fan_just_asked:
-        need_block = (
-            "THIS MESSAGE: he just asked you something — answer it warmly in your "
-            "own words, DON'T fire a question back this time."
-        )
+        need_block = ANSWER_HIM
     else:
-        need_block = random.choice(_BREATHER_VARIANTS)
+        need_block = rng.choice(settings.breather_variants)
 
     name_dodged = (not nonempty(f.real_name) and "name:2" in asked)
     dodge_note = (
@@ -480,7 +458,7 @@ def _build_messages(persona: str, f: Fan, c: _Candidate,
         if name_dodged else "")
 
     style_extra = ((STYLE_3LINE,) * 2 + (STYLE_BRIEF,) * 2) if style_on else ()
-    style = random.choice(_STYLE_VARIANTS + style_extra)
+    style = rng.choice(settings.style_variants + style_extra)
     if sticker_mode == "solo":
         style = ("if a CAT STICKER below fits his last message, reply with ONLY "
                  "the STICKER line, no text. text only if truly none fits. "
@@ -518,7 +496,7 @@ def _build_messages(persona: str, f: Fan, c: _Candidate,
         "quick follow-up). no paragraphs.\n"
         f"{NO_NARRATION_RULE}"
         f"{nudes_rule}"
-        f"{_good_examples(f, asked, have_durable_name)}\n"
+        f"{_good_examples(f, asked, have_durable_name, settings)}\n"
         f"{guardrail}\n\n"
         f"{v.live_proof}\n\n"
         f"{BIO_CONSISTENCY_GUARDRAIL}"
@@ -709,7 +687,7 @@ _CLOSING_PPV_DEFAULT_PRICE_CENTS = 1000
 _CLOSING_KIND = "welcome_closing_ppv"
 _FAN_MESSAGES_MIN, _FAN_MESSAGES_MAX = 3, 100
 _RULE_SETTING_KEYS = ("max_fan_messages", "closing_ppv_text",
-                      "closing_ppv_media_ids", "closing_ppv_price_cents")
+                      "closing_ppv_media_ids", "closing_ppv_price_cents", "tuning", "history_tail")
 
 
 class _ClosingPPV:
@@ -982,13 +960,13 @@ async def _pause_fan(account_id: str, fan_id: int, until: datetime) -> None:
 def _snapshot_of(c: _Candidate, f: Fan | None, *, now: datetime, handoff: bool,
                  listed: bool, mid_funnel: bool, forced: bool, promo_spam: bool,
                  content_payer: bool, max_fan_messages: int,
-                 closing_set: bool) -> wcfi_decide.FanSnapshot:
+                 closing_set: bool, settings: Settings = DEFAULTS) -> wcfi_decide.FanSnapshot:
     paused = muted = gather_done = closing_due = False
     if f is not None:
         asked = wcfi_decide.asked_topics(f)
         paused = bool(f.automation_paused_until and f.automation_paused_until > now)
         muted = should_skip_muted_creator(f)
-        gather_done = _gather_done(f, asked)
+        gather_done = _gather_done(f, asked, settings)
         closing_due = closing_set and f.gather_close_at is None
     return wcfi_decide.FanSnapshot(
         listed=listed, mid_funnel=mid_funnel, forced=forced, his_turn=c.last_dir == "in",
@@ -1055,6 +1033,7 @@ class _RunConfig(_PayloadKnobs):
     promo_spam: set[int]
     guardrail: str
     of_word_list: bool
+    settings: Settings
 
 
 async def _load_run_config(account_id: str, payload: dict, knobs: _PayloadKnobs, *,
@@ -1082,10 +1061,11 @@ async def _load_run_config(account_id: str, payload: dict, knobs: _PayloadKnobs,
     rule_settings = await _load_rule_settings(account_id, payload)
     max_fan_messages = _cutoff_of(rule_settings)
     closing = _closing_ppv_of(rule_settings)
+    settings = Settings.from_steps(rule_settings)
     mid_funnel_fans = await _load_mid_funnel_fans(account_id)
     promo_spam = await load_promo_spam_ids(account_id)
     return _RunConfig(
-        **vars(knobs), account_id=account_id, model=model, llm_capped=llm_capped,
+        **{**vars(knobs), "history_tail": settings.history_tail}, account_id=account_id, model=model, llm_capped=llm_capped,
         typing_wpm=typing_wpm, typing_indicator=typing_indicator, style_on=style_on,
         consistency_on=consistency_on, typo_on=typo_on, nonnative_on=nonnative_on,
         spacing_on=spacing_on, factground_on=factground_on, painful_on=painful_on,
@@ -1095,7 +1075,8 @@ async def _load_run_config(account_id: str, payload: dict, knobs: _PayloadKnobs,
         clock_tz=clock_tz, day=day, banned_words=banned_words, banned_mode=banned_mode,
         blacklist=blacklist, skip_list=skip_list, max_fan_messages=max_fan_messages,
         closing=closing, mid_funnel_fans=mid_funnel_fans, promo_spam=promo_spam,
-        guardrail=account_guardrail(account_id), of_word_list=platforms.of_word_list(account_id))
+        guardrail=account_guardrail(account_id), of_word_list=platforms.of_word_list(account_id),
+        settings=settings)
 
 
 TurnKind = Literal["sent", "dry_run", "cooldown", "locked", "closing_cut", "closing_preview",
@@ -1156,7 +1137,7 @@ class _Turn:
 
 
 def _gather_lane(t: _Turn, asked: set[str]) -> tuple[bool, _openers.Opener | None]:
-    if t.c.fan_id in t.cfg.force_ids or not _gather_done(t.f, asked):
+    if t.c.fan_id in t.cfg.force_ids or not _gather_done(t.f, asked, t.cfg.settings):
         return False, None
     opener = _openers.next_for(t.f, t.profile)
     return opener is None, opener
@@ -1260,7 +1241,8 @@ async def _turn_generate(t: _Turn, asked: set, opener, fan_lang: str,
         clock=clock_line(cfg.clock_tz),
         sticker_mode=sticker_mode,
         day=cfg.day,
-        opener=opener, v=cfg.voice_blocks, guardrail=cfg.guardrail, address=cfg.fan_address)
+        opener=opener, v=cfg.voice_blocks, guardrail=cfg.guardrail, address=cfg.fan_address,
+        settings=cfg.settings)
     try:
         res = await freed_chat(
             budget_s=INLINE_MAX_S,
@@ -1269,7 +1251,7 @@ async def _turn_generate(t: _Turn, asked: set, opener, fan_lang: str,
             purpose=purpose,
             account_id=cfg.account_id,
             fan_id=c.fan_id,
-            temperature=_REPLY_TEMPERATURE,
+            temperature=cfg.settings.reply_temperature,
         )
     except run_slot.SlotLost:
         raise
@@ -1316,7 +1298,7 @@ async def _turn_shape(t: _Turn, raw: str, fan_lang: str, sticker_tag,
     name_protect = [n for n in (f.real_name, f.generated_nickname,
                                 f.of_display_name) if n]
     shaped = _reply_shape.shape_parts(raw, _reply_shape.ShapeCtx(
-        seed_id=fan_id, max_bubbles=cfg.max_bubbles, max_chars=_REPLY_MAX_CHARS,
+        seed_id=fan_id, max_bubbles=cfg.max_bubbles, max_chars=cfg.settings.reply_max_chars,
         lang=fan_lang, restrict_lang=fan_lang if cfg.of_word_list else None,
         echo_of=c.last_body, style_on=cfg.style_on,
         recent_out=[b for d, b in c.messages if d == "out"],
@@ -1439,7 +1421,7 @@ async def _turn_bookkeep(t: _Turn, parts: list[str], presented, asked: set,
                          opener) -> None:
     account_id, fan_id = t.cfg.account_id, t.c.fan_id
     await _mark_reply_sent(account_id, fan_id, t.now)
-    target = _primary_ask_target(presented) if parts else None
+    target = _primary_ask_target(presented, t.cfg.settings) if parts else None
     if target:
         await _mark_question_asked(account_id, fan_id, target, asked)
     if opener is not None and parts:
@@ -1616,7 +1598,8 @@ async def run(account_id: str, payload: dict, *, run_id: int) -> dict:
             listed=fan_id in cfg.blacklist or fan_id in cfg.skip_list,
             mid_funnel=fan_id in cfg.mid_funnel_fans, forced=fan_id in cfg.force_ids,
             promo_spam=fan_id in cfg.promo_spam, content_payer=fan_id in content_payers,
-            max_fan_messages=cfg.max_fan_messages, closing_set=cfg.closing is not None))
+            max_fan_messages=cfg.max_fan_messages, closing_set=cfg.closing is not None,
+            settings=cfg.settings))
         if v.handoff_admitted:
             c.last_dir, c.last_body = "in", his_words
             skips["turn_handoffs"] += 1

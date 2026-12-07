@@ -11,6 +11,7 @@ import sqlite3  # noqa: E402
 import threading  # noqa: E402
 import uuid  # noqa: E402
 from datetime import datetime, timedelta  # noqa: E402
+from unittest.mock import patch  # noqa: E402
 
 import _agency_fixtures as fx  # noqa: E402
 import _script_fill_fixtures as sf  # noqa: E402
@@ -117,8 +118,8 @@ def _apply(c=OWNER_A, script: str = SEQ, account: str = A, fingerprint: str | No
     return c.post(_url("apply", account), json=body)
 
 
-def _undo(entries: list[dict], c=OWNER_A, script: str = SEQ, account: str = A, **extra):
-    return c.post(_url("undo", account), json={"sequence": script, "undo": entries, **extra})
+def _undo(entries: list[dict], c=OWNER_A, script: str = SEQ, account: str = A):
+    return c.post(_url("undo", account), json={"sequence": script, "undo": entries})
 
 
 def _ok(r) -> dict:
@@ -222,38 +223,13 @@ def case_apply_writes_and_reads_back():
     assert all(o["media"] for o in r["applied"])
 
 
-def case_free_previews_opt_in():
+def case_fill_ignores_legacy_preview_flag():
     _new_seq(SEQ, S_FIXED)
-    off, on = _ok(_plan()), _ok(_plan(free_previews=True))
-    assert off["fingerprint"] != on["fingerprint"]
-    r = _apply(fingerprint=off["fingerprint"], free_previews=True)
-    assert r.status_code == 409 and r.json()["detail"]["error"] == "stale", "apply re-derives with the flag"
-    r = _ok(_apply(fingerprint=on["fingerprint"], free_previews=True))
-    after = _rows()
-    assert (_ids(after[3]["media"]), after[3]["previews"]) == ([102, 104, 108], [102]), after[3]
-    assert (_ids(after[5]["media"]), after[5]["previews"]) == ([131, 141, 142, 138], [131]), after[5]
-    assert {u["id"]: u["previews"] for u in r["undo"]}[after[3]["id"]] == [102]
-    _new_seq(SEQ, S_FIXED)
-    _ok(_apply())
-    assert all(s["previews"] == [] for s in _rows().values()), "default writes no previews"
-
-
-def case_undo_teasers_only():
-    _new_seq(SEQ, S_FIXED)
-    r = _ok(_apply(free_previews=True))
-    e = {x["id"]: x for x in r["undo"]}
-    rows = _rows()
-    s1, s3, s5 = (rows[s]["id"] for s in (1, 3, 5))
-    _sql("UPDATE saved_replies SET price_cents = 6000 WHERE id = ?", s5)
-    got = _ok(_undo([e[s1], e[s3], e[s5]], teasers_only=True))
-    assert got == {"undone": [s3], "kept": [{"id": s1, "reason": "no_teaser"}, {"id": s5, "reason": "edited"}]}, got
-    after = _rows()
-    assert after[3]["media"] == rows[3]["media"] and rows[3]["previews"] == [m["id"] for m in rows[3]["media"][:1]] \
-        and after[3]["previews"] == [], after[3]
-    assert after[3]["price"] == 5000 and after[3]["updated_at"] != rows[3]["updated_at"], "price untouched"
-    assert after[1] == rows[1] and (after[5]["previews"], after[5]["price"]) == ([131], 6000)
-    _undo([e[s3]], teasers_only=True)
-    assert _rows()[3] == after[3], "a stripped row no longer matches its entry"
+    plan = _ok(_plan())
+    assert _ok(_plan(free_previews=True)) == plan
+    result = _ok(_apply(fingerprint=plan["fingerprint"], free_previews=True))
+    assert all(not e["previews"] for e in result["undo"])
+    assert (_ids(_rows()[3]["media"]), _rows()[3]["previews"]) == ([104, 108], [])
 
 
 def case_reapply_already_filled():
@@ -516,6 +492,21 @@ def case_undo_refuses_reserved():
                                           {"id": rows[3]["id"], "reason": "reserved"}]}, got
     assert _snapshot() == before, "undo wrote to a reserved FM Sequence"
     _sql("DELETE FROM saved_replies WHERE account_id = ? AND script_id = 'FM12'", A)
+
+def case_undo_rejects_retired_teasers_only():
+    _new_seq(SEQ, S_FIXED)
+    entries = _ok(_apply())["undo"]
+    paid = next(entry for entry in entries if entry["price_set"])
+    paid["previews"] = paid["media_ids"][:1]
+    _sql("UPDATE saved_replies SET previews_json = ? WHERE id = ?", json.dumps(paid["previews"]), paid["id"])
+    before = _snapshot()
+
+    r = OWNER_A.post(_url("undo"), json={"sequence": SEQ, "undo": [paid], "teasers_only": True})
+
+    assert _snapshot() == before, (r.status_code, r.text)
+    assert r.status_code == 400, r.text
+    assert r.json()["detail"] == {"error": "teasers_only_retired"}
+
 
 def case_undo():
     _new_seq(SEQ, S_FIXED)

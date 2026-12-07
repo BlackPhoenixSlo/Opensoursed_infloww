@@ -3,16 +3,23 @@ from __future__ import annotations
 
 import _harness  # MUST be first: binds temp DB
 
+import asyncio
 import os
 import tempfile
 import uuid
+from datetime import datetime
 from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import Mock, patch
 
 _CACHE_DIR = Path(tempfile.gettempdir()) / f"img_cache_test_{uuid.uuid4().hex}"
 os.environ["IMG_CACHE_DIR"] = str(_CACHE_DIR)
 
 import server  # noqa: E402 — after _harness (DB) + IMG_CACHE_DIR are bound
 import img_api  # noqa: E402
+import _agency_fixtures as fx  # noqa: E402
+from db.engine import get_session  # noqa: E402
+from db.models import ChatterFolderAccess, VaultItem  # noqa: E402
 
 _HOST_PATH = "https://cdn2.onlyfans.com/files/a/ab/abc123deadbeef/source.jpg"
 _URL_SIG_A = _HOST_PATH + "?Policy=AAA&Signature=sig-one&Key-Pair-Id=K1"
@@ -118,7 +125,54 @@ def case_a_served_image_is_private_so_no_cdn_keeps_it():
     assert "public" not in cc, cc
 
 
+def case_resign_preserves_chat_media_and_skips_hidden_vault_media():
+    _harness.bootstrap()
+    ids = fx.seed_two_agencies()
+    account_id = ids["creator_a"]
+    now = datetime.utcnow()
+    hidden, non_vault = 104, 105
+
+    async def seed():
+        async with get_session() as s:
+            s.add(ChatterFolderAccess(chatter_id=ids["chatter_a"], account_id=account_id,
+                                     folder_id=12, folder_name="f12", created_at=now))
+            s.add(VaultItem(account_id=account_id, media_id=hidden, kind="photo", created_at=now,
+                            of_folder_ids="[123]", raw_json="{}", search_text="photo"))
+
+    asyncio.run(seed())
+    fx.store_blob(ids["agency_a_owner"], "roles", {"enforce": False})
+    owner, chatter = fx.login_owner("agency_a_owner"), fx.login_chatter("chatter_a")
+    client = SimpleNamespace(account_id=account_id, http=Mock(), timeout_s=1)
+    cdn = "https://cdn3.onlyfans.com/img-test"
+    for actor, mid, path, status, refresh in (
+        (chatter, non_vault, "chat", 200, True),
+        (chatter, hidden, "hidden-expired", 403, False),
+        (chatter, hidden, "hidden-valid", 200, False),
+        (owner, hidden, "owner", 200, True),
+    ):
+        url = f"{cdn}/{path}.jpg?Signature=old"
+        fresh = url.replace("=old", "=fresh")
+        client.http.get.side_effect = lambda fetched, **_: SimpleNamespace(
+            status_code=200 if fetched == fresh or path == "hidden-valid" else 403,
+            headers={"Content-Type": "image/jpeg"},
+            iter_content=lambda **_: iter([b"cdn bytes"]),
+            close=lambda: None,
+        )
+        with patch.object(img_api, "_get_client", return_value=client), patch.object(
+            img_api.cdn_resign, "resign", return_value=fresh
+        ) as resign:
+            r = actor.get("/img", params={"account_id": account_id, "media_id": mid, "u": url})
+            assert r.status_code == status, (path, r.status_code, r.text)
+            if refresh:
+                resign.assert_awaited_once_with(account_id, mid, url, client, img_api.IMG_RESIGN)
+            else:
+                resign.assert_not_awaited()
+            if status == 200:
+                assert r.content == b"cdn bytes"
+
+
 _harness.run(
+    case_resign_preserves_chat_media_and_skips_hidden_vault_media,
     case_a_served_image_is_private_so_no_cdn_keeps_it,
     case_resigned_url_shares_entry,
     case_key_is_account_agnostic,

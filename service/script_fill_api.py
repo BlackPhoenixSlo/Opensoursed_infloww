@@ -7,7 +7,7 @@ from datetime import datetime
 from typing import Any, NamedTuple
 
 from fastapi import APIRouter, Body, HTTPException, Query
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 from sqlalchemy import select
 
 import permissions
@@ -33,7 +33,6 @@ _DESCRIBE_ALL = "/admin/vault-ai/describe-all"
 
 class _PlanBody(BaseModel):
     sequence: str
-    free_previews: bool = False
 
 
 class _ApplyBody(_PlanBody):
@@ -50,7 +49,13 @@ class _UndoEntry(BaseModel):
 
 class _UndoBody(_PlanBody):
     undo: list[_UndoEntry] = Field(..., max_length=IDS_MAX)
-    teasers_only: bool = False
+
+    @model_validator(mode="before")
+    @classmethod
+    def reject_retired_teasers_only(cls, data: Any) -> Any:
+        if isinstance(data, dict) and "teasers_only" in data:
+            raise HTTPException(status_code=400, detail={"error": "teasers_only_retired"})
+        return data
 
 
 
@@ -214,13 +219,12 @@ async def _plan_inputs(s: Any, account_id: str, sequence: str, agency: str | Non
 
 
 async def _plan(inputs: _PlanInputs, vault: _Vault, cov: dict[str, Any], blocked: str | None,
-                account_id: str, teasers: bool) -> dict[str, Any]:
+                account_id: str) -> dict[str, Any]:
     # Only the pure plan moves to the thread: aiosqlite sessions are loop-bound, so it touches no session.
     return await asyncio.to_thread(
         decide.plan_over_vault, [_row_dict(r) for r in inputs.recs], vault.items, inputs.used, vault.groups,
         vault.prints, cov, blocked, account_id=account_id, standard_folders=vault.standard_folders,
-        solo_sequences=vault.solo_sequences, live_ids=set(vault.live), template_prices=inputs.template,
-        teasers=teasers)
+        solo_sequences=vault.solo_sequences, live_ids=set(vault.live), template_prices=inputs.template)
 
 
 
@@ -234,7 +238,7 @@ async def fill_plan(body: _PlanBody = Body(...), account_id: str = Query("")) ->
         async with get_session() as s:
             inputs = await _plan_inputs(s, account_id, body.sequence, agency)
         vault = await _load_vault(account_id)
-        return await _plan(inputs, vault, cov, blocked, account_id, body.free_previews)
+        return await _plan(inputs, vault, cov, blocked, account_id)
 
 
 @router.post("/fill/apply")
@@ -249,7 +253,7 @@ async def fill_apply(body: _ApplyBody = Body(...), account_id: str = Query("")) 
         inputs = await _plan_inputs(s, account_id, body.sequence, agency)
         recs = inputs.recs
         vault = await _load_vault(account_id, s)
-        plan = await _plan(inputs, vault, cov, blocked, account_id, body.free_previews)
+        plan = await _plan(inputs, vault, cov, blocked, account_id)
         if body.fingerprint and body.fingerprint != plan["fingerprint"]:
             raise HTTPException(status_code=409, detail={"error": "stale", "plan": plan})
         if plan["status"] != "ok":
@@ -276,8 +280,7 @@ async def fill_apply(body: _ApplyBody = Body(...), account_id: str = Query("")) 
 @router.post("/fill/undo")
 async def fill_undo(body: _UndoBody = Body(...), account_id: str = Query("")) -> dict[str, Any]:
     """Empty each row that still holds exactly its Undo entry's media, previews and price in this Sequence;
-    report the rest per row (`edited`, `moved`, `missing`). `teasers_only` instead only clears such rows'
-    previews: the teaser stays first in media as a locked item, price kept (owner decision); entries without previews are kept as `no_teaser`."""
+    report the rest per row (`edited`, `moved`, `missing`)."""
     account_id = await _gate(account_id)
     undone: list[int] = []
     kept: list[dict[str, Any]] = []
@@ -295,16 +298,13 @@ async def fill_undo(body: _UndoBody = Body(...), account_id: str = Query("")) ->
             rec = rows.get(e.id)
             verdict = decide.undo_check(_row_dict(rec) if rec is not None else None, e.model_dump(),
                                         body.sequence)
-            if verdict == "ok" and body.teasers_only and not e.previews:
-                verdict = "no_teaser"
             if verdict != "ok":
                 kept.append({"id": e.id, "reason": verdict})
                 continue
-            if not body.teasers_only:
-                rec.media_json = "[]"
-                if e.price_set:
-                    rec.price_cents = 0
+            rec.media_json = "[]"
             rec.previews_json = "[]"
+            if e.price_set:
+                rec.price_cents = 0
             rec.updated_at = now
             undone.append(e.id)
         if undone:

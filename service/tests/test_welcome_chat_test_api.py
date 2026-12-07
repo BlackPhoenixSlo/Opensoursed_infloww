@@ -236,6 +236,95 @@ def case_chatter_session_403():
     assert r.status_code == 403 and llm.calls == [], r.text
 
 
+def _reply_call(llm: FakeLLM) -> dict:
+    return next(c for c in llm.calls if not c.get("response_format"))
+
+
+def case_saved_tuning_drives_the_turn():
+    _rule({**PPV, "tuning": {"reply_temperature": 0.4, "style_variants": ["ZZSAVED"]}})
+    r, llm = _post(_body([("in", "hello there you")]))
+    assert r.status_code == 200, r.text
+    call = _reply_call(llm)
+    assert call["temperature"] == 0.4 and "ZZSAVED" in call["messages"][0]["content"], call
+
+
+def case_draft_tuning_overrides_saved():
+    _rule({**PPV, "tuning": {"reply_temperature": 0.4}})
+    body = {**_body([("in", "hello there you")]),
+            "tuning": {"reply_temperature": 1.2, "style_variants": ["ZZDRAFT"],
+                       "questions": [{"key": "job"}, {"key": "name", "on": False}]}}
+    r, llm = _post(body)
+    assert r.status_code == 200, r.text
+    call = _reply_call(llm)
+    sys_prompt = call["messages"][0]["content"]
+    assert call["temperature"] == 1.2 and "ZZDRAFT" in sys_prompt, call
+    assert "his real name" not in sys_prompt, sys_prompt
+    asked = r.json()["fan_state"]["questions_asked"]
+    assert asked in ([], ["job"]), asked
+
+
+def case_bad_draft_tuning_422():
+    _rule(PPV)
+    r, llm = _post({**_body(), "tuning": {"max_turns": 99, "questions": [{"key": k, "on": False} for k in
+                                                                          ("name", "age", "location", "job",
+                                                                           "hobbies", "recent_events", "boobs_ass")]}})
+    assert r.status_code == 422 and llm.calls == [], r.text
+    d = r.json()["detail"]
+    assert d["error"] == "invalid_tuning" and set(d["fields"]) == {"max_turns", "questions"}, d
+
+
+def _rule_id() -> int:
+    async def go():
+        async with get_session() as s:
+            return (await s.execute(select(AutomationRule.id).where(AutomationRule.account_id == A))).scalar_one()
+    return _db(go)
+
+
+def case_rule_save_validates_tuning():
+    _rule(PPV)
+    rid = _rule_id()
+    r = OWNER_A.patch(f"/admin/automation-rules/{rid}", json={"payload": {**PPV, "tuning": {"history_tail": 41}}})
+    assert r.status_code == 422 and r.json()["detail"]["fields"] == {"history_tail": "must be 1 to 40"}, r.text
+    good = {"max_turns": 12, "questions": [{"key": "age", "on": True, "wording": ["how old?"]}]}
+    r = OWNER_A.patch(f"/admin/automation-rules/{rid}", json={"payload": {**PPV, "tuning": good}})
+    assert r.status_code == 200, r.text
+    assert r.json()["payload"]["tuning"] == good, r.json()
+    r = OWNER_A.post("/admin/automation-rules", json={
+        "account_id": A, "kind": "welcome_chatter_for_info", "name": "x", "every_seconds": 60,
+        "payload": {"tuning": {"style_variants": []}}})
+    assert r.status_code == 422 and "style_variants" in r.json()["detail"]["fields"], r.text
+
+
+def case_rules_route_renders_effective_settings():
+    _rule({**PPV, "tuning": {"questions": [{"key": "hobbies"}, {"key": "name"}, {"key": "boobs_ass", "on": False}],
+                             "reply_temperature": 0.5, "breather_variants": ["ZZBREATHE"]}})
+    llm = FakeLLM()
+    real = llm_client.chat
+    llm_client.chat = llm
+    try:
+        r = OWNER_A.get(f"/admin/welcome-chatter/rules?account_id={A}")
+    finally:
+        llm_client.chat = real
+    assert r.status_code == 200, r.text
+    assert llm.calls == [], llm.calls
+    got = r.json()
+    nodes = {n["id"]: n for n in got["nodes"]}
+    assert list(nodes) == ["fan_msg", "extract", "needed", "done", "closing", "goal", "reply", "chain", "send"]
+    edges = {(e["from"], e["to"]) for e in got["edges"]}
+    assert {("done", "goal"), ("goal", "reply"), ("done", "closing"), ("reply", "chain")} <= edges, edges
+    assert not any(e["from"] == "reply" and e["to"] == "done" for e in got["edges"])
+    ask = nodes["needed"]["blocks"][0]["items"]
+    assert [i.split(":")[0] for i in ask][:2] == ["hobbies", "name"], ask
+    assert nodes["needed"]["blocks"][1]["items"] == ["boobs_ass"], nodes["needed"]["blocks"][1]
+    reply_sys = nodes["reply"]["blocks"][0]["text"]
+    assert reply_sys.index("his hobbies") < reply_sys.index("his real name"), reply_sys
+    assert "ZZBREATHE" in str(nodes["goal"]["blocks"]), nodes["goal"]
+    assert any(f["key"] == "reply_temperature" and "0.5" in f["label"] for f in nodes["reply"]["flags"])
+    assert {f["key"] for f in nodes["done"]["flags"]} == {"max_fan_messages", "max_turns"}
+    assert got["settings"]["reply_temperature"] == 0.5, got["settings"]
+    assert OWNER_A.get(f"/admin/welcome-chatter/rules?account_id={B}").status_code == 403
+
+
 if __name__ == "__main__":
     _harness.run()
 

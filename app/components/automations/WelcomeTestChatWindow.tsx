@@ -3,7 +3,7 @@
 import { useEffect, useReducer, useRef, type KeyboardEvent } from "react";
 
 import {
-  buildTurnPayload, canSend, endLine, factsLine, FAN_TEXT_MAX, initWelcomeTest, progressLine, welcomeTestReducer,
+  buildTurnPayload, canSend, endLine, factsLine, FAN_TEXT_MAX, initWelcomeTest, progressLine, settingsLine, welcomeTestReducer,
   type Bubble, type ClosingPpv, type TurnResponse,
 } from "@/components/automations/welcomeTestChat";
 import { PPV_BORDER, PPV_FILL, ppvPriceLabel } from "@/components/chat/PpvStatus";
@@ -18,15 +18,19 @@ const newChatId = () => `${Date.now().toString(36)}${Math.random().toString(36).
 const message = (e: unknown) => (e instanceof Error && e.message) || "Request failed";
 const G = MP.ours.WelcomeTestChatWindow;
 
-export function WelcomeTestChat({ accountId, media }: { accountId: string; media: VaultMedia[] }) {
+export function WelcomeTestChat({ accountId, media, tuning = null, unsaved = false }: {
+  accountId: string; media: VaultMedia[]; tuning?: Record<string, unknown> | null; unsaved?: boolean;
+}) {
   const [state, dispatch] = useReducer(welcomeTestReducer, undefined, initWelcomeTest);
   const fired = useRef(0);
   const endRef = useRef<HTMLDivElement>(null);
+  const tuningRef = useRef(tuning);
+  useEffect(() => { tuningRef.current = tuning; }, [tuning]);
 
   useEffect(() => {
     if (!state.inFlight || fired.current === state.seq) return;
     fired.current = state.seq;
-    const body = buildTurnPayload(state, accountId);
+    const body = buildTurnPayload(state, accountId, tuningRef.current);
     if (!body) return;
     const { chat_id: chatId } = body;
     const seq = state.seq;
@@ -52,7 +56,9 @@ export function WelcomeTestChat({ accountId, media }: { accountId: string; media
   return (
     <section aria-label="Test chat" className="space-y-3">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <p className={cn(G.meta, "text-muted")}>You are the fan. Uses the saved settings; nothing is sent to OnlyFans.</p>
+        <p className={cn(G.meta, unsaved && tuning ? "text-warn" : "text-muted")}>
+          You are the fan. {settingsLine(tuning, unsaved)}; nothing is sent to OnlyFans.
+        </p>
         <IfButton variant={started ? undefined : "primary"} onClick={() => dispatch({ type: "start", chatId: newChatId() })}>
           {started ? "New chat" : "Start"}
         </IfButton>

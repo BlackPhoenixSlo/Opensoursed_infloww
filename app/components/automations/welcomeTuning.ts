@@ -1,0 +1,189 @@
+export type NumKey = "max_turns" | "reply_temperature" | "reply_max_chars" | "history_tail";
+export type ListKey = "style_variants" | "breather_variants";
+export type TuningField = NumKey | ListKey | "questions";
+
+export interface QuestionJson { key: string; on?: boolean; wording?: string[] }
+export interface TuningJson {
+  max_turns: number;
+  questions: QuestionJson[];
+  style_variants: string[];
+  breather_variants: string[];
+  reply_temperature: number;
+  reply_max_chars: number;
+  history_tail: number;
+}
+export interface TuningMeta {
+  defaults: TuningJson;
+  limits: Record<NumKey, [number, number]> & { variants_max: number; text_max: number };
+}
+
+export interface QuestionDraft { key: string; on: boolean; wording: string[] }
+export interface TuningDraft {
+  max_turns: string;
+  reply_temperature: string;
+  reply_max_chars: string;
+  history_tail: string;
+  questions: QuestionDraft[];
+  style_variants: string[];
+  breather_variants: string[];
+}
+
+export type TuningAction =
+  | { type: "num"; k: NumKey; v: string }
+  | { type: "q_on"; key: string; on: boolean }
+  | { type: "q_move"; key: string; dir: -1 | 1 }
+  | { type: "q_wording"; key: string; i: number; v: string }
+  | { type: "line"; list: ListKey; i: number; v: string }
+  | { type: "line_add"; list: ListKey }
+  | { type: "line_remove"; list: ListKey; i: number }
+  | { type: "reset"; field: TuningField; defaults: TuningDraft }
+  | { type: "q_reset_wording"; key: string; defaults: TuningDraft };
+
+export const NUM_KEYS: NumKey[] = ["max_turns", "reply_temperature", "reply_max_chars", "history_tail"];
+export const LIST_KEYS: ListKey[] = ["style_variants", "breather_variants"];
+
+export const QUESTION_LABELS: Record<string, string> = {
+  name: "Name", age: "Age", location: "Where he lives", job: "Job", hobbies: "Hobbies",
+  recent_events: "What's new in his life", boobs_ass: "Boobs or ass",
+};
+export const LOCATION_LINES = ["Nothing known yet", "Only his city known ({city})", "Only his country known ({country})"];
+
+export const knobFieldId = (key: string) => `wc-knob-${key}`;
+
+export function tuningMetaOf(knob: { default?: unknown; limits?: unknown } | undefined): TuningMeta | null {
+  const d = knob?.default as TuningJson | undefined;
+  const l = knob?.limits as TuningMeta["limits"] | undefined;
+  return d && typeof d === "object" && Array.isArray(d.questions) && l ? { defaults: d, limits: l } : null;
+}
+
+const strings = (v: unknown): string[] | null =>
+  Array.isArray(v) && v.length > 0 && v.every((s) => typeof s === "string") ? (v as string[]) : null;
+const num = (v: unknown, fallback: number) => (typeof v === "number" && Number.isFinite(v) ? v : fallback);
+
+export function draftOf(stored: unknown, legacyHistoryTail: unknown, meta: TuningMeta): TuningDraft {
+  const t = (stored && typeof stored === "object" ? stored : {}) as Partial<Record<keyof TuningJson, unknown>>;
+  const d = meta.defaults;
+  const byKey = new Map(d.questions.map((q) => [q.key, q]));
+  const picked: QuestionDraft[] = [];
+  for (const q of Array.isArray(t.questions) ? (t.questions as QuestionJson[]) : []) {
+    const def = q && byKey.get(q.key);
+    if (!def || picked.some((p) => p.key === q.key)) continue;
+    const w = strings(q.wording);
+    picked.push({ key: q.key, on: q.on !== false, wording: w && w.length === def.wording!.length ? [...w] : [...def.wording!] });
+  }
+  for (const q of d.questions) {
+    if (!picked.some((p) => p.key === q.key)) picked.push({ key: q.key, on: true, wording: [...q.wording!] });
+  }
+  return {
+    max_turns: String(num(t.max_turns, d.max_turns)),
+    reply_temperature: String(num(t.reply_temperature, d.reply_temperature)),
+    reply_max_chars: String(num(t.reply_max_chars, d.reply_max_chars)),
+    history_tail: String(num(t.history_tail, num(legacyHistoryTail, d.history_tail))),
+    questions: picked,
+    style_variants: [...(strings(t.style_variants) ?? d.style_variants)],
+    breather_variants: [...(strings(t.breather_variants) ?? d.breather_variants)],
+  };
+}
+
+const swap = <T>(xs: T[], i: number, j: number): T[] => {
+  if (i < 0 || j < 0 || i >= xs.length || j >= xs.length) return xs;
+  const out = [...xs];
+  [out[i], out[j]] = [out[j], out[i]];
+  return out;
+};
+
+const setQ = (d: TuningDraft, key: string, f: (q: QuestionDraft) => QuestionDraft): TuningDraft =>
+  ({ ...d, questions: d.questions.map((q) => (q.key === key ? f(q) : q)) });
+
+export function tuningReducer(d: TuningDraft, a: TuningAction): TuningDraft {
+  switch (a.type) {
+    case "num":
+      return { ...d, [a.k]: a.v };
+    case "q_on":
+      return setQ(d, a.key, (q) => ({ ...q, on: a.on }));
+    case "q_move": {
+      const i = d.questions.findIndex((q) => q.key === a.key);
+      const next = swap(d.questions, i, i + a.dir);
+      return next === d.questions ? d : { ...d, questions: next };
+    }
+    case "q_wording":
+      return setQ(d, a.key, (q) => ({ ...q, wording: q.wording.map((w, i) => (i === a.i ? a.v : w)) }));
+    case "q_reset_wording": {
+      const def = a.defaults.questions.find((q) => q.key === a.key);
+      return def ? setQ(d, a.key, (q) => ({ ...q, wording: [...def.wording] })) : d;
+    }
+    case "line":
+      return { ...d, [a.list]: d[a.list].map((s, i) => (i === a.i ? a.v : s)) };
+    case "line_add":
+      return { ...d, [a.list]: [...d[a.list], ""] };
+    case "line_remove":
+      return d[a.list].length <= 1 ? d : { ...d, [a.list]: d[a.list].filter((_, i) => i !== a.i) };
+    case "reset": {
+      const v = a.defaults[a.field];
+      return { ...d, [a.field]: JSON.parse(JSON.stringify(v)) as typeof v };
+    }
+  }
+}
+
+const sameJson = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
+
+export function isDefault(d: TuningDraft, defaults: TuningDraft, field: TuningField): boolean {
+  if (NUM_KEYS.includes(field as NumKey)) return Number(d[field as NumKey]) === Number(defaults[field as NumKey]);
+  return sameJson(d[field], defaults[field]);
+}
+
+export const wordingEdited = (q: QuestionDraft, defaults: TuningDraft): boolean =>
+  !sameJson(q.wording, defaults.questions.find((x) => x.key === q.key)?.wording);
+
+const ranged = (v: string, [lo, hi]: [number, number], whole: boolean): boolean => {
+  const n = Number(v);
+  return v.trim() !== "" && Number.isFinite(n) && (!whole || Number.isInteger(n)) && n >= lo && n <= hi;
+};
+
+const LABELS: Record<TuningField, string> = {
+  max_turns: "Max replies", reply_temperature: "Temperature", reply_max_chars: "Max characters",
+  history_tail: "History", style_variants: "Style lines", breather_variants: "Breather lines", questions: "Questions",
+};
+
+export function tuningErrors(d: TuningDraft, meta: TuningMeta): Partial<Record<TuningField, string>> {
+  const out: Partial<Record<TuningField, string>> = {};
+  const { limits } = meta;
+  for (const k of NUM_KEYS) {
+    const [lo, hi] = limits[k];
+    if (!ranged(d[k], limits[k], k !== "reply_temperature")) out[k] = `${LABELS[k]}: ${lo} to ${hi}.`;
+  }
+  const lineOk = (s: string) => s.trim() !== "" && s.length <= limits.text_max;
+  for (const k of LIST_KEYS) {
+    const xs = d[k];
+    if (xs.length < 1 || xs.length > limits.variants_max || !xs.every(lineOk)) {
+      out[k] = `${LABELS[k]}: 1 to ${limits.variants_max} lines, each 1 to ${limits.text_max} characters.`;
+    }
+  }
+  if (!d.questions.some((q) => q.on)) out.questions = "Questions: turn at least one on.";
+  else if (!d.questions.every((q) => q.wording.every(lineOk))) {
+    out.questions = `Questions: each line 1 to ${limits.text_max} characters.`;
+  }
+  return out;
+}
+
+export const firstTuningError = (d: TuningDraft, meta: TuningMeta): string | null =>
+  Object.values(tuningErrors(d, meta))[0] ?? null;
+
+export function buildTuning(d: TuningDraft, meta: TuningMeta): Partial<TuningJson> {
+  const def = draftOf(meta.defaults, undefined, meta);
+  const out: Partial<TuningJson> = {};
+  for (const k of NUM_KEYS) if (!isDefault(d, def, k)) out[k] = Number(d[k]);
+  for (const k of LIST_KEYS) if (!isDefault(d, def, k)) out[k] = [...d[k]];
+  if (!isDefault(d, def, "questions")) {
+    out.questions = d.questions.map((q) => {
+      const dq = def.questions.find((x) => x.key === q.key);
+      return sameJson(q.wording, dq?.wording) ? { key: q.key, on: q.on } : { key: q.key, on: q.on, wording: [...q.wording] };
+    });
+  }
+  return out;
+}
+
+export const defaultDraft = (meta: TuningMeta): TuningDraft => draftOf(meta.defaults, undefined, meta);
+
+export const sameTuning = (a: TuningDraft, b: TuningDraft, meta: TuningMeta): boolean =>
+  sameJson(buildTuning(a, meta), buildTuning(b, meta));

@@ -18,19 +18,30 @@ export default function AiRulesPage() {
   return <PageFrame title="AI rules"><AiRulesDiagram /></PageFrame>;
 }
 
-export function AiRulesDiagram({ fill = false }: { fill?: boolean }) {
+const fullAiRules = () =>
+  controlCell().then((cellId) => relay.get<Rules>("/admin/full-ai/rules?mode=test", { priority: "background", cellId }));
+
+export function AiRulesDiagram({ fill = false, load = fullAiRules, loadKey = "full-ai", onFlag, boxClassName }: {
+  fill?: boolean;
+  load?: () => Promise<Rules>;
+  loadKey?: string;
+  onFlag?: (key: string) => void;
+  boxClassName?: string;
+}) {
   const [s, dispatch] = useReducer(aiRulesReducer, INITIAL);
   const box = useRef<HTMLDivElement>(null);
+  const loadRef = useRef(load);
+  useEffect(() => { loadRef.current = load; });
   const orientation = orientationFor(s.viewport.w);
   const lay = useMemo(() => (s.data ? layout(s.data.nodes, s.data.edges, orientation) : null), [s.data, orientation]);
 
   useEffect(() => {
     let live = true;
-    controlCell().then((cellId) => relay.get<Rules>("/admin/full-ai/rules?mode=test", { priority: "background", cellId }))
+    loadRef.current()
       .then((data) => live && dispatch({ type: "loaded", data }))
       .catch((e: unknown) => live && dispatch({ type: "failed", error: e instanceof Error ? e.message : String(e) }));
     return () => { live = false; };
-  }, []);
+  }, [loadKey]);
 
   useEffect(() => {
     const el = box.current;
@@ -77,7 +88,7 @@ export function AiRulesDiagram({ fill = false }: { fill?: boolean }) {
       <div ref={box} tabIndex={0} onKeyDown={onKey} {...handlers}
         aria-label="AI rules diagram"
         className={cn("relative touch-none select-none overflow-hidden rounded-lg border border-border bg-hb-bg outline-none focus-visible:border-accent",
-          fill ? "min-h-[300px] flex-1" : "h-[calc(100dvh-150px)] min-h-[420px]")}>
+          fill ? "min-h-[300px] flex-1" : boxClassName ?? "h-[calc(100dvh-150px)] min-h-[420px]")}>
         {lay && s.data && (
           <div className="absolute left-0 top-0 origin-top-left"
             style={{ width: lay.width, height: lay.height, transform: `translate(${s.view.x}px, ${s.view.y}px) scale(${s.view.k})` }}>
@@ -109,7 +120,7 @@ export function AiRulesDiagram({ fill = false }: { fill?: boolean }) {
         </p>
       )}
 
-      {selected && <Drawer node={selected} onClose={() => dispatch({ type: "close" })} />}
+      {selected && <Drawer node={selected} onClose={() => dispatch({ type: "close" })} onFlag={onFlag} />}
     </div>
   );
 }
@@ -221,7 +232,7 @@ function preview(b: RuleBlock): string {
   return "";
 }
 
-function Drawer({ node, onClose }: { node: RuleNode; onClose: () => void }) {
+function Drawer({ node, onClose, onFlag }: { node: RuleNode; onClose: () => void; onFlag?: (key: string) => void }) {
   const ref = useRef<HTMLDivElement>(null);
   useEffect(() => { ref.current?.focus(); }, [node.id]);
   return (
@@ -234,7 +245,12 @@ function Drawer({ node, onClose }: { node: RuleNode; onClose: () => void }) {
           <p className="mt-1 text-[13px] text-fg-dim">{node.summary}</p>
           {node.flags.length > 0 && (
             <div className="mt-2 flex flex-wrap gap-1">
-              {node.flags.map((f) => <Chip key={f.key}>{f.label} · {f.key} · default {formatDefault(f.default)}</Chip>)}
+              {node.flags.map((f) => onFlag ? (
+                <button key={f.key} type="button" onClick={() => { onClose(); onFlag(f.key); }}
+                  className="rounded bg-bg-elev-2 px-1.5 py-0.5 text-[11px] text-accent hover:underline">
+                  {f.label} · default {formatDefault(f.default)} · edit
+                </button>
+              ) : <Chip key={f.key}>{f.label} · {f.key} · default {formatDefault(f.default)}</Chip>)}
             </div>
           )}
         </div>

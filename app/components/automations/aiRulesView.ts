@@ -1,5 +1,3 @@
-export type Mode = "test" | "shadow";
-
 export interface RuleBlock {
   label: string;
   kind: "prompt" | "note" | "list" | "table";
@@ -22,7 +20,7 @@ export interface RuleNode {
 }
 export interface RuleEdge { from: string; to: string; label: string }
 export interface Rules {
-  mode: Mode;
+  mode: string;
   versions: Record<string, string>;
   nodes: RuleNode[];
   edges: RuleEdge[];

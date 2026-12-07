@@ -405,8 +405,8 @@ def _track(cands: list[int], slices: list[dict[str, Any]], ks: list[int], taken:
 
 def _assign(pool: list[dict[str, Any]], paid_slices: list[dict[str, Any]], free_slices: list[dict[str, Any]],
             reserved: set[int], elsewhere: set[int], dx: _Dupes, cents: Callable[[int], int | None],
-            shoot_of: Mapping[int, int], answers: Callable[[int], frozenset], need_free: bool,
-            teasers: bool = False) -> dict[int, dict[str, Any]] | None:
+            shoot_of: Mapping[int, int], answers: Callable[[int], frozenset], need_free: bool
+            ) -> dict[int, dict[str, Any]] | None:
     taken = set(reserved)
 
     def take(ids: Iterable[int]) -> None:
@@ -445,7 +445,7 @@ def _assign(pool: list[dict[str, Any]], paid_slices: list[dict[str, Any]], free_
     for ids in vid.values():
         take(ids)
     out: dict[int, dict[str, Any]] = {
-        i: {"media": [*pic.get(i, []), *vid.get(i, [])], "previews": [],
+        i: {"media": [*pic.get(i, []), *vid.get(i, [])],
             "no_video": i not in vid} for i in range(len(paid_slices))}
     pos = {r["media_id"]: i for i, r in enumerate(pool)}
     free = sorted((r["media_id"] for r in pool if _free_safe(r, cents(r["media_id"]))),
@@ -457,15 +457,7 @@ def _assign(pool: list[dict[str, Any]], paid_slices: list[dict[str, Any]], free_
                 return None
             continue
         take([m])
-        out[len(paid_slices) + k] = {"media": [m], "previews": [], "no_video": False}
-    for i, ids in sorted(pic.items()) if teasers else ():
-        own = shoot(ids[0])
-        m = min((m for m in free if m not in taken), key=lambda m: (m in elsewhere, shoot(m) != own, pos[m]),
-                default=None)
-        if m is None:
-            break
-        take([m])
-        out[i] = {**out[i], "media": [m, *out[i]["media"]], "previews": [m]}
+        out[len(paid_slices) + k] = {"media": [m], "no_video": False}
     return out
 
 
@@ -568,7 +560,7 @@ def plan(rows: Iterable[Mapping[str, Any]], shoots: Iterable[Mapping[str, Any]],
          dupe_groups: Iterable[Iterable[int]] = (), coverage: Mapping[str, Any] | None = None,
          blocked_reason: str | None = None, *, account_id: str, standard_folders: bool = True,
          solo_sequences: bool = True, live_ids: Iterable[int] | None = None,
-         template_prices: Mapping[int, int] | None = None, teasers: bool = False) -> dict[str, Any]:
+         template_prices: Mapping[int, int] | None = None) -> dict[str, Any]:
     rows = list(rows)
     groups = [[int(m) for m in g] for g in dupe_groups]
     items = list(items)
@@ -627,7 +619,7 @@ def plan(rows: Iterable[Mapping[str, Any]], shoots: Iterable[Mapping[str, Any]],
     got = None
     for need_free in (True, False):
         got = _assign(ordered, paid_slices, free_slices, reserved, elsewhere, dx, cents, shoot_of, reads,
-                      need_free, teasers)
+                      need_free)
         if got is not None:
             break
     if got is None:
@@ -646,7 +638,7 @@ def plan(rows: Iterable[Mapping[str, Any]], shoots: Iterable[Mapping[str, Any]],
                 continue
             picks[oid] = picked
             if s["role"] == PAID:
-                locked = [m for m in picked["media"] if m not in picked["previews"]]
+                locked = picked["media"]
                 slice_cents[oid] = min(MAX_PRICE_CENTS, max(cents(m) or 0 for m in locked))
                 if picked["no_video"]:
                     by_opt[oid]["flags"].append("no_video")
@@ -657,7 +649,7 @@ def plan(rows: Iterable[Mapping[str, Any]], shoots: Iterable[Mapping[str, Any]],
         return done("price_conflict", conflict)
     for oid, picked in picks.items():
         o = by_opt[oid]
-        o["media"], o["previews"] = list(picked["media"]), list(picked["previews"])
+        o["media"], o["previews"] = list(picked["media"]), []
         o["price_cents"] = prices.get(oid, o["price_cents"])
     wrote = writes(opts)
     if not wrote:
@@ -676,7 +668,7 @@ def plan_over_vault(rows: Iterable[Mapping[str, Any]], items: Iterable[Mapping[s
                     prints: Mapping[int, Any] | None = None, coverage: Mapping[str, Any] | None = None,
                     blocked_reason: str | None = None, *, account_id: str, standard_folders: bool = True,
                     solo_sequences: bool = True, live_ids: Iterable[int] | None = None,
-                    template_prices: Mapping[int, int] | None = None, teasers: bool = False) -> dict[str, Any]:
+                    template_prices: Mapping[int, int] | None = None) -> dict[str, Any]:
     rows = list(rows)
     items = list(items)
     groups = [[int(m) for m in g] for g in dupe_groups]
@@ -688,7 +680,7 @@ def plan_over_vault(rows: Iterable[Mapping[str, Any]], items: Iterable[Mapping[s
         shoots = build_shoots(fill, groups, kept, prints or {})
         return plan(rows, shoots, fill, used_ids, groups, coverage, blocked_reason, account_id=account_id,
                     standard_folders=standard_folders, solo_sequences=solo_sequences, live_ids=live,
-                    template_prices=template_prices, teasers=teasers)
+                    template_prices=template_prices)
 
 
 def sequence_media_ids(rows: Iterable[Mapping[str, Any]]) -> set[int]:
@@ -713,7 +705,7 @@ def plan_from_vault(sequence_rows: Iterable[Mapping[str, Any]], vault_rows: Iter
                     dupe_groups: Iterable[Iterable[int]] = (), prints: Mapping[int, Any] | None = None,
                     standard_folders: bool = True, solo_sequences: bool = True,
                     blocked_reason: str | None = None, target: int = DESCRIBE_TARGET,
-                    template_prices: Mapping[int, int] | None = None, teasers: bool = False) -> dict[str, Any]:
+                    template_prices: Mapping[int, int] | None = None) -> dict[str, Any]:
     rows = list(sequence_rows)
     live = [_vault_row(r, folder_prices) for r in vault_rows if r.get("removed_at") is None]
     items = [effective(r) for r in live]
@@ -721,4 +713,4 @@ def plan_from_vault(sequence_rows: Iterable[Mapping[str, Any]], vault_rows: Iter
                     target)
     return plan_over_vault(rows, items, used_ids, dupe_groups, prints, cov, blocked_reason,
                            account_id=account_id, standard_folders=standard_folders,
-                           solo_sequences=solo_sequences, template_prices=template_prices, teasers=teasers)
+                           solo_sequences=solo_sequences, template_prices=template_prices)

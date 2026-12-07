@@ -147,6 +147,9 @@ def _validate_payload_for_kind(kind: str, payload: Any) -> dict:
         media = out.get("closing_ppv_media_ids") or []
         if len(media) > extras.MEDIA_MAX:
             raise HTTPException(422, f"closing_ppv_media_ids: at most {extras.MEDIA_MAX} media")
+        from automations import wcfi_settings
+        if "tuning" in out and (errors := wcfi_settings.validate(out["tuning"])):
+            raise HTTPException(422, wcfi_settings.error_detail(errors))
     if kind == "send_welcome":
         import smart_message_extras as extras
         out.update(extras.validate(payload, delay=True))
