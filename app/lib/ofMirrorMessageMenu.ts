@@ -432,7 +432,7 @@ export function useOfMessageMenu(frameRef: RefObject<HTMLIFrameElement | null>, 
         writes,
         storage: window.sessionStorage,
         accountId,
-        copy: (text) => copyTextOrThrow(text, frame.contentDocument),
+        copy: (text) => copyTextOrThrow(text, doc),
         newWrites,
       });
     };

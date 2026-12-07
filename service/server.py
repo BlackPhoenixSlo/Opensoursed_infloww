@@ -2766,6 +2766,10 @@ _LIST_CHATS_SWR = 600.0
 _HELD_WINDOW_MAX_AGE_S = 6 * 3600.0
 relay_cache.hold_for("list_chats", WINDOW_KEY, _HELD_WINDOW_MAX_AGE_S - _LIST_CHATS_TTL)
 
+
+def chats_window_fresh(account_id: str) -> bool:
+    return relay_cache.peek_fresh("list_chats", account_id, WINDOW_KEY) is not None
+
 # Stamped by both fetch sites; past _ROSTER_WINDOW_MAX_AGE_S the badge fold re-reads live, else counts from a near-expiry window could serve ~900s-old state on a WS-dead account.
 _ROSTER_WINDOW_MAX_AGE_S = 300.0
 _chats_window_fetched_at: dict[str, float] = {}

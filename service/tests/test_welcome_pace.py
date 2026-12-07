@@ -626,18 +626,18 @@ async def case_ppv_ownership_read_failure_stays_retryable():
     assert row.automation_paused_until > datetime.utcnow() + timedelta(minutes=30), row.automation_paused_until
 
 
-async def case_bound_followup_uses_dry_run_force_ids_and_fan_scope():
-    aid, fid = "pace_followup_dry_run", 8136
+async def _bound_followup_preview(payload_dry_run: bool):
+    aid, fid = f"pace_followup_dry_run_{payload_dry_run}", 8136
     await _seed(aid, fid, [("in", "hey")])
     await _seed(aid, fid + 1, [("in", "another fan")])
     async with get_session() as s:
         rule = AutomationRule(account_id=aid, name="dry", kind=wc._PURPOSE, trigger_json="{}",
-                              steps_json=json.dumps({"dry_run": True, "force_ids": [fid],
+                              steps_json=json.dumps({"dry_run": not payload_dry_run, "force_ids": [fid],
                                                      "only_fan_ids": [fid + 1]}), is_enabled=True)
         s.add(rule)
         await s.flush()
         rid = rule.id
-    assert await job_queue.enqueue_followup(aid, wc._PURPOSE, payload={"only_fan_ids": [fid]}, rule_id=rid)
+    assert await job_queue.enqueue_followup(aid, wc._PURPOSE, payload={"only_fan_ids": [fid], "dry_run": payload_dry_run}, rule_id=rid)
     of = FakeOF()
     force = []
 
@@ -651,6 +651,14 @@ async def case_bound_followup_uses_dry_run_force_ids_and_fan_scope():
         stats = await wc.ax.run_once(aid, wc._PURPOSE)
     assert stats["dry_run"] and stats["candidates"] == 1 and not of.sent, (stats, of.sent)
     assert force == [{fid}], force
+
+
+async def case_bound_followup_uses_dry_run_force_ids_and_fan_scope():
+    await _bound_followup_preview(False)
+
+
+async def case_bound_followup_keeps_the_job_dry_run():
+    await _bound_followup_preview(True)
 
 
 async def _run_followup(aid, fid, of, reply, calls=None):

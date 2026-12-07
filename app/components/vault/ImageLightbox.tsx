@@ -40,7 +40,7 @@ export default function ImageLightbox({
           src={still.src}
           alt=""
           onError={still.onError}
-          className="max-w-full max-h-full object-contain rounded shadow-2xl"
+          className="max-w-[80vw] max-h-[80dvh] object-contain rounded shadow-2xl"
           onClick={(e) => e.stopPropagation()}
         />
       ) : (

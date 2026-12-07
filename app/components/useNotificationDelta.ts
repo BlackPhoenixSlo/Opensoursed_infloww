@@ -19,7 +19,6 @@ import { listenPushNotices, primePush, pushSupported, syncPush } from "@/lib/web
 import { playAlertOnce } from "@/lib/alertSounds";
 import { arbitrateMsgNotif } from "@/components/chat/msgNotif";
 import type { NotificationItem, NotificationUser } from "@/lib/moneyRailStorage";
-import { ofUserNameKey } from "@/hooks/useOFUser";
 import { MONEY_ROWS_CAP, isMoney, moneyListKey } from "@/lib/notifText";
 import {
   markNotifHistoryResponded,
@@ -189,8 +188,7 @@ export function useNotificationDelta(): void {
       if (!p?.notif_id || !isValidFanId(fanId)) return;
 
       // notif_id is OF's real id: the rail and bell dedupe on it, so this ping and the feed row collapse into one.
-      const cached = qc.getQueryData<NotificationUser | null>(ofUserNameKey(aid, fanId));
-      const arrival = namedArrival(qc, purchaseArrival(aid, { ...p, notif_id: p.notif_id, fan_id: fanId }, cached));
+      const arrival = namedArrival(qc, purchaseArrival(aid, { ...p, notif_id: p.notif_id, fan_id: fanId }));
       mirrorNotification(arrival);
       const ping = inScope && allowsDisplayedInbox(aid, fanId);
       if (ping && claimUnseen(aid, arrival.id)) pingNotification(settingsFor(aid), arrival);

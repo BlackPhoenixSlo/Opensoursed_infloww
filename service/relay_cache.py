@@ -88,8 +88,18 @@ def _dead(key: tuple[str, str, tuple], expires_at: float, now: float) -> bool:
     return expires_at + _ns_grace.get(key[0], 0.0) <= now
 
 
+def _cells_hold() -> bool:
+    return cell_mode.cells_on() or bool(os.environ.get("OI_LEGACY_CELL"))
+
+
+def _holds(key: tuple[str, str, tuple]) -> bool:
+    return (key[0], key[2]) in _held_for and _cells_hold()
+
+
 def _held_dead(key: tuple[str, str, tuple], expires_at: float, now: float) -> bool:
-    return _dead(key, expires_at, now) and expires_at + _held_for.get((key[0], key[2]), 0.0) <= now
+    return _dead(key, expires_at, now) and (
+        expires_at + _held_for.get((key[0], key[2]), 0.0) <= now or not _cells_hold()
+    )
 
 
 def _idle_lock(key: _LockKey) -> bool:
@@ -107,9 +117,9 @@ def _maintain(keep: tuple[str, str, tuple]) -> None:
     _sweeps += 1
     for k, entry in list(_cache.items()):
         if k != keep and _dead(k, entry[1], now):
-            _cache.pop(k, None)
-            if not _held_dead(k, entry[1], now):
-                _held[k] = entry
+            removed = _cache.pop(k, None)
+            if removed is not None and not _held_dead(k, removed[1], now):
+                _held[k] = removed
     for k, entry in list(_held.items()):
         if k in _cache or _held_dead(k, entry[1], now):
             _held.pop(k, None)
@@ -123,29 +133,50 @@ def _maintain(keep: tuple[str, str, tuple]) -> None:
         if k not in _cache:
             _written.pop(k, None)
     low_water = int(_MAX_ENTRIES * _LOW_WATER_RATIO)
-    excess = len(_cache) + len(_held) - low_water
-    if not over_cap or excess <= 0:
+    held_budget = _MAX_ENTRIES - low_water
+    if over_cap:
+        evicted = _evict_to(low_water, keep)
+        if evicted:
+            log.info("relay_cache.evicted count=%d cap=%d low_water=%d", evicted, _MAX_ENTRIES, low_water)
+    else:
+        _cap_protected(held_budget)
+
+
+def _cap_protected(budget: int) -> None:
+    protected = [entry for entry in _held.items() if _holds(entry[0])]
+    excess = len(protected) - budget
+    if excess <= 0:
         return
-    held_victims = heapq.nsmallest(excess, (e for e in _held.items() if (e[0][0], e[0][2]) not in _held_for),
-                                   key=lambda e: e[1][1])
-    for key, _entry in held_victims:
+    for key, _entry in heapq.nsmallest(excess, protected, key=lambda e: e[1][1]):
         _held.pop(key, None)
-    victims = heapq.nsmallest(excess - len(held_victims),
-                              (e for e in _cache.items() if e[0] != keep),
-                              key=lambda e: e[1][1])
-    for k, entry in victims:
-        _cache.pop(k, None)
-        if (k[0], k[2]) in _held_for:
-            _held[k] = entry
+
+
+def _evict_to(low_water: int, keep: tuple[str, str, tuple]) -> int:
+    before = len(_cache) + len(_held)
+    held_budget = _MAX_ENTRIES - low_water
+    excess = before - low_water
+    ordinary = [entry for entry in _held.items() if not _holds(entry[0])]
+    dropped = heapq.nsmallest(excess, ordinary, key=lambda e: e[1][1])
+    for key, _entry in dropped:
+        _held.pop(key, None)
+
+    ordinary_count = len(ordinary) - len(dropped)
+    protected_count = len(_held) - ordinary_count
+    candidates = sorted((e for e in _cache.items() if e[0] != keep), key=lambda e: e[1][1])
+    for key, _entry in candidates:
+        if len(_cache) + ordinary_count + min(protected_count, held_budget) <= low_water:
+            break
+        entry = _cache.pop(key, None)
+        if entry is not None and _holds(key):
+            _held[key] = entry
+            protected_count += 1
         for priority in ("user", "background"):
-            lock_key = _LockKey(k, priority)
+            lock_key = _LockKey(key, priority)
             if _idle_lock(lock_key):
                 _locks.pop(lock_key, None)
-    if len(_held) > _MAX_ENTRIES:
-        for k, _entry in heapq.nsmallest(len(_held) - _MAX_ENTRIES, list(_held.items()), key=lambda e: e[1][1]):
-            _held.pop(k, None)
-    log.info("relay_cache.evicted count=%d cap=%d low_water=%d",
-             len(victims) + len(held_victims), _MAX_ENTRIES, low_water)
+
+    _cap_protected(held_budget)
+    return before - len(_cache) - len(_held)
 
 
 async def _get_or_make_lock(key: _LockKey) -> asyncio.Lock:
@@ -326,7 +357,7 @@ def invalidate(
     keep_held: bool = False,
 ) -> int:
     # Keep the locks so invalidating during a fetch preserves single-flight.
-    keep_held = keep_held and (cell_mode.cells_on() or bool(os.environ.get("OI_LEGACY_CELL")))
+    keep_held = keep_held and _cells_hold()
     _fence_fetches(namespace, account_id, match)
     removed = 0
     hit = lambda key: key[0] == namespace and key[1] == account_id and (match is None or match(key[2]))  # noqa: E731

@@ -10,10 +10,10 @@ const run = (s: WelcomeTestState, ...actions: WelcomeTestAction[]) => actions.re
 const start: WelcomeTestAction = { type: "start", chatId: "c1" };
 const typed = (text: string): WelcomeTestAction => ({ type: "edit", text });
 const reply = (parts: Part[], over: Partial<TurnResponse> = {}): TurnResponse =>
-  ({ done: false, parts, fan_state: { turn_counter: 1 }, facts: {}, fan_msg_n: 0, cutoff: 10, ...over } as TurnResponse);
+  ({ done: false, parts, fan_state: { turn_counter: 1 }, facts: {}, fan_msg_n: 0, cutoff: 10, typing_s: [], ...over } as TurnResponse);
 const PPV = { text: "a lil gift", price_cents: 1500, media_ids: [11] };
 const closed = (ppv: typeof PPV | null): TurnResponse =>
-  ({ done: true, reason: "cutoff", closing_ppv: ppv, fan_state: {}, facts: { real_name: "Mike" }, fan_msg_n: 10, cutoff: 10 });
+  ({ done: true, reason: "cutoff", closing_ppv: ppv, fan_state: {}, facts: { real_name: "Mike" }, fan_msg_n: 10, cutoff: 10, typing_s: [] });
 const result = (s: WelcomeTestState, r: TurnResponse, chatId = "c1"): WelcomeTestAction =>
   ({ type: "result", chatId, seq: s.seq, result: r });
 const opened = () => {

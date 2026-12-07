@@ -181,7 +181,7 @@ def case_reply_splits_at_every_comma_and_sentence_end():
     r, _ = _post(_body([("out", "heyy"), ("in", "hey")]), FakeLLM(reply="omg hiii, im mia. it costs $9.99, how old are u?"))
     got = r.json()
     assert r.status_code == 200 and got["parts"] == ["omg hiii", "im mia", "it costs $9.99", "how old are u?"], got
-    assert len(got["turn"]["pace"]["typing_s"]) == 4 and "typing_s" not in got, got
+    assert len(got["typing_s"]) == 4 and got["typing_s"] == got["turn"]["pace"]["typing_s"], got
 
 
 def case_turn_without_jev_extracts_every_turn():
@@ -240,7 +240,7 @@ def case_cutoff_shows_the_offer_and_price_the_close_would_pick():
         return 0, "offer_1", 0.8
     msgs = [("in", "hey there"), ("out", "hii"), ("in", "how are you doing"), ("out", "good u?"),
             ("in", "pretty good thanks")]
-    with patch.object(wo, "folder_media", folder), patch.object(wo, "_dupe_groups", no_dupes), \
+    with patch.object(wo, "folder_media", folder), patch.object(wo, "dupe_groups", no_dupes), \
             patch.object(ij, "pick_offer", pick):
         r, _ = _post(_body(msgs))
     assert r.status_code == 200, r.text
@@ -271,7 +271,7 @@ def case_cutoff_shows_the_bundle_counts_and_caption():
         return 0, "offer_1", 0.9
     msgs = [("in", "hey there"), ("out", "hii"), ("in", "how are you doing"), ("out", "good u?"),
             ("in", "pretty good thanks")]
-    with patch.object(wo, "folder_media", folder), patch.object(wo, "_dupe_groups", no_dupes), \
+    with patch.object(wo, "folder_media", folder), patch.object(wo, "dupe_groups", no_dupes), \
             patch.object(wb, "tease_items", items), patch.object(ij, "pick_offer", pick):
         r, llm = _post(_body(msgs))
     assert r.status_code == 200, r.text
@@ -373,6 +373,7 @@ def case_jev_gif_add_rides_after_text():
     assert gif["delay_s"] == round(wc.gif_delay_s(api.test_fan_id("welcome:c1"),
                                                   got["parts"][1]["gif"]), 2) and 2 <= gif["delay_s"] <= 6, gif
     assert got["turn"]["pace"]["typing_s"] == [0.0], "the GIF after text does not move the first-bubble wait"
+    assert got["typing_s"] == [0.0, gif["delay_s"]]
     assert got["turn"]["jev"]["gif_fits"] == 0.9, got["turn"]
     sys = llm.calls[-1]["messages"][0]["content"]
     assert "CAT STICKER" in sys and "reply with ONLY the STICKER line" not in sys, sys[-600:]
@@ -387,6 +388,7 @@ def case_jev_gif_alone_is_solo():
     assert got["turn"]["asked"] is None and "reply with ONLY the STICKER line" in llm.writer_systems()[-1]
     delay = got["turn"]["gif"]["delay_s"]
     assert 2 <= delay <= 6 and got["turn"]["pace"]["typing_s"] == [delay], got["turn"]
+    assert got["typing_s"] == [delay]
 
 
 def case_jev_gif_alone_on_ask_turn_keeps_the_question():
@@ -913,6 +915,14 @@ def case_bot_opener_forced_sends_the_lines_verbatim():
     with _Rate():
         r, llm = _post(_body(OPENED))
     assert r.json()["parts"] == [REPLY] and r.json()["bot"] is None, r.json()
+
+
+def case_forced_bot_opener_still_requires_first_reply():
+    body = {**_body(OPENED), "bot_opener": True, "fan_state": {"turn_counter": 1}}
+    _rule({**PPV, "max_fan_messages": 10})
+    with _Rate():
+        got = _post(body)[0].json()
+    assert got["parts"] == [REPLY] and got["bot"] is None, got
 
 
 def case_bot_opener_lines_are_never_split_and_play_one_by_one():

@@ -569,7 +569,8 @@ export function FanList({
   // order once both have landed, not each step on the way (a refetch does not
   // hold it again; new Fans' spend does).
   const sortLoaded = sortMode === "recent" || (spendLoaded && activityLoaded);
-  useUnreadMessagesPrefetch(sortedDisplayRows, q.fetchedLive && sortLoaded);
+  const prefetchRows = sortedDisplayRows.filter((row) => q.settled(chatAccountOf(row, singleAcctId)));
+  useUnreadMessagesPrefetch(prefetchRows, q.fetchedLive && sortLoaded);
   // The rows drawn: the first `renderCap` (ROW_RENDER_STEP).
   const renderedRows = sortedDisplayRows.length > paging.renderCap ? sortedDisplayRows.slice(0, paging.renderCap) : sortedDisplayRows;
   const hiddenRows = sortedDisplayRows.length - renderedRows.length;

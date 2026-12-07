@@ -1,9 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from "vitest";
-import { act, cleanup, renderHook } from "@testing-library/react";
+import { act, cleanup, render, renderHook } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { QueryClient, QueryClientProvider, focusManager, useQuery } from "@tanstack/react-query";
 
-vi.mock("@/lib/relay", async (orig) => ({ ...(await orig<typeof import("@/lib/relay")>()), relay: { get: vi.fn() }, relayFocus: () => null }));
+vi.mock("@/lib/relay", async (orig) => ({ ...(await orig<typeof import("@/lib/relay")>()), relay: { get: vi.fn(), post: vi.fn() }, relayFocus: () => null }));
 vi.mock("@/lib/perfLog", () => ({
   perfOpId: () => "op-test",
   perfLog: vi.fn(),
@@ -46,6 +46,7 @@ vi.mock("@/lib/events", () => ({
       set.add(fn);
       return () => set.delete(fn);
     },
+    onStateChange: (fn: (connected: boolean) => void) => { fn(true); return () => {}; },
     isConnected: () => false,
     isPaused: () => ssePaused,
   },
@@ -58,6 +59,7 @@ import {
   IDLE_POLL_MS, chatsQueryKey, headPollDelay, prefetchModelChatList, refreshChatHead, shareChatPages, useCachedChatPages,
   useChatList, type ChatListFilter,
 } from "@/hooks/useChatList";
+import { ViewLeaseHeartbeat } from "@/components/ViewLeaseHeartbeat";
 import { useInboxRealtime } from "@/hooks/useInboxRealtime";
 import { flipCachedReadState } from "@/hooks/useAccountStateEvents";
 import { applyCachedReply } from "@/hooks/useInboxRealtime";
@@ -70,6 +72,7 @@ import type { RosterSource } from "@/hooks/useAccountRow";
 
 const CHATTER: RosterSource = { kind: "chatter" };
 const relayGet = relay.get as unknown as Mock;
+const relayPost = relay.post as unknown as Mock;
 
 const POLL_MS = 90_000;
 
@@ -275,6 +278,72 @@ describe("useChatList periodic refresh", () => {
     });
     await settle();
     expect(chatCalls().map((c) => c.offset)).toEqual([0]);
+  });
+
+  it.each([
+    [false, false, "started", false, false],
+    [true, true, "reused", false, false],
+    [false, false, "started", false, true],
+    [true, true, "reused", false, true],
+    [false, false, "none", true, false],
+    [false, false, "error", true, false],
+    [false, true, "timeout", true, false],
+  ] as const)("resume head read (Cell %s, bfcache %s, warm %s, immediate %s, lease mounted first %s)", async (cells, persisted, warm, immediate, leaseFirst) => {
+    const { resetCellFlagForTests } = await import("@/lib/cellFlag");
+    const { forgetCellMap } = await import("@/lib/cellMap");
+    const meta = document.createElement("meta");
+    meta.name = "oi-cells";
+    if (cells) document.head.append(meta);
+    resetCellFlagForTests();
+    const get = relayGet.getMockImplementation()!;
+    relayGet.mockImplementation((path: string, ...args: unknown[]) => path === "/auth/cells"
+      ? Promise.resolve({ actor: "owner", grant_gen: 1, placement_gen: 1, cells: ["a"],
+        accounts: [{ account_id: "acct-a", platform: "onlyfans", cell: "a" }] })
+      : get(path, ...args));
+    const visible = vi.spyOn(document, "visibilityState", "get").mockReturnValue("visible");
+    try {
+      relayPost.mockReset().mockResolvedValueOnce({ leased: [], ttl_s: 60, warm: "none" });
+      let answer!: (warm: string) => void;
+      let fail!: (error: Error) => void;
+      relayPost.mockImplementation(() => new Promise((resolve, reject) => {
+        answer = (value) => resolve({ leased: [], ttl_s: 60, warm: value });
+        fail = reject;
+      }));
+      if (leaseFirst) render(<ViewLeaseHeartbeat />);
+      await renderThreePages();
+      if (!leaseFirst) render(<ViewLeaseHeartbeat />);
+      await settle();
+      visible.mockReturnValue("hidden");
+      act(() => {
+        document.dispatchEvent(new Event("visibilitychange"));
+        if (persisted) window.dispatchEvent(new PageTransitionEvent("pagehide", { persisted: true }));
+      });
+      vi.setSystemTime(Date.now() + (persisted ? 10_000 : 6 * 60_000));
+      visible.mockReturnValue("visible");
+      act(() => {
+        document.dispatchEvent(new Event("visibilitychange"));
+        window.dispatchEvent(new Event("focus"));
+        if (persisted) window.dispatchEvent(new PageTransitionEvent("pageshow", { persisted: true }));
+      });
+      await settle();
+      expect(chatCalls()).toEqual([]);
+      expect(relayPost.mock.calls.filter(([, body]) => body.opened)).toHaveLength(2);
+      if (warm === "error") fail(new Error("offline"));
+      else if (warm === "timeout") await settle(5_000);
+      else answer(warm);
+      await settle();
+      expect(chatCalls().map((c) => c.offset)).toEqual(immediate ? [0] : []);
+      if (immediate) return;
+      await settle(5_000);
+      act(() => { window.dispatchEvent(new Event("focus")); });
+      await settle();
+      expect(chatCalls().map((c) => c.offset)).toEqual([0]);
+    } finally {
+      visible.mockRestore();
+      meta.remove();
+      forgetCellMap();
+      resetCellFlagForTests();
+    }
   });
 
   it("does not leave a poll interval that also walks the deep pages", async () => {
@@ -577,7 +646,36 @@ describe("useChatList Unread chip x useInboxRealtime", () => {
 });
 
 describe("useInboxRealtime: a new fan's DM names his inserted row", () => {
-  it("an id-only fromUser (OF's plain DM frame) still gets a name, not `fan <id>`", async () => {
+  it("batches accepted unknown fans and skips replay, misses in cooldown, and unmounted inboxes", async () => {
+    serve = () => ({ list: [row(10, "2026-08-25T10:00:00Z")], hasMore: false });
+    const h = renderHook(() => useChatList({}), { wrapper });
+    await until("page 0", () => h.result.current.data.length === 1);
+    renderHook(() => useInboxRealtime(), { wrapper });
+    relayGet.mockClear();
+    relayGet.mockResolvedValue({});
+    const emit = (fan: number, id: number, createdAt = "2026-08-25T11:00:00Z") => act(() => {
+      sseHandlers.get("api2_chat_message")?.forEach((fn) => fn({
+        __account_id: "acct-a", api2_chat_message: { id, fromUser: { id: fan }, createdAt },
+      }));
+    });
+    emit(10, 999, "2026-08-25T09:00:00Z");
+    emit(8, 8000);
+    emit(9, 9000);
+    await settle(100);
+    emit(8, 8001);
+    await settle(100);
+    h.unmount();
+    emit(7, 7000);
+    await settle(100);
+    const paths = relayGet.mock.calls.map(([path]) => String(path));
+    expect(paths.filter((p) => p.includes("/by-ids"))).toEqual(["/admin/fans/acct-a/by-ids?ids=8%2C9"]);
+    expect(paths.filter((p) => p.includes("/users/list"))).toHaveLength(1);
+  });
+
+  it.each([
+    [{ id: 8 }, "fan-8", 1],
+    [{ id: 8, displayName: "Live label" }, "Live label", 0],
+  ] as const)("names an incoming DM row with sender %s", async (fromUser, name, lookups) => {
     const { fanNameOf } = await import("@/components/chat/FanRow");
     const { ofUserNameKey } = await import("@/hooks/useOFUser");
     serve = () => ({ list: [{ ...row(10, "2026-08-25T10:00:00Z"), hasUnread: true, unreadMessagesCount: 1 }], hasMore: false });
@@ -588,15 +686,15 @@ describe("useInboxRealtime: a new fan's DM names his inserted row", () => {
     act(() => {
       sseHandlers.get("api2_chat_message")?.forEach((fn) => fn({
         __account_id: "acct-a",
-        api2_chat_message: { id: 8000, text: "hi", fromUser: { id: 8 }, createdAt: "2026-08-25T11:00:00Z" },
+        api2_chat_message: { id: 8000, text: "hi", fromUser, createdAt: "2026-08-25T11:00:00Z" },
       }));
     });
     await until("sse add", () => h.result.current.data.length === 2);
-    await until("named", () => client.getQueryData(ofUserNameKey("acct-a", 8)) !== undefined);
+    await settle(30);
     const inserted = h.result.current.data[0];
     expect(inserted.withUser.id).toBe(8);
-    expect(fanNameOf(inserted, client.getQueryData(ofUserNameKey("acct-a", 8)))).toBe("fan-8");
-    expect(relayGet.mock.calls.filter((c) => String(c[0]).startsWith("/admin/fans/acct-a/by-ids?ids=8")).length).toBe(1);
+    expect(fanNameOf(inserted, client.getQueryData(ofUserNameKey("acct-a", 8)))).toBe(name);
+    expect(relayGet.mock.calls.filter((c) => String(c[0]).startsWith("/admin/fans/acct-a/by-ids?ids=8")).length).toBe(lookups);
   });
 });
 
@@ -933,7 +1031,7 @@ describe("shareChatPages: rows shared by (account, fan), not by index", () => {
 
 describe("unenriched", () => {
   it("skips a fan the enrichment named in the last ENRICH_TTL_MS, per Creator", async () => {
-    const { unenriched, ENRICH_TTL_MS } = await import("./useChatList");
+    const { unenriched, ENRICH_TTL_MS } = await import("./fanNames");
     const qc = new QueryClient();
     const now = Date.parse("2026-08-25T10:00:00Z");
     qc.setQueryData(["of-user", "A", 1], { id: 1, enrichedAt: now - 1 });
@@ -943,7 +1041,7 @@ describe("unenriched", () => {
   });
 
   it("a name a notification seeded is still enriched; an enriched one isn't re-asked within the TTL", async () => {
-    const { enrichWithUsers } = await import("./useChatList");
+    const { enrichWithUsers } = await import("./fanNames");
     const { seedName } = await import("@/components/toastStore");
     const qc = new QueryClient();
     const chats = [{ ...row(1, "2026-08-25T10:00:00Z"), __accountId: "seed-acct" }];
@@ -957,7 +1055,7 @@ describe("unenriched", () => {
   });
 
   it("an identity switch (the cache cleared) names every fan again", async () => {
-    const { enrichWithUsers } = await import("./useChatList");
+    const { enrichWithUsers } = await import("./fanNames");
     const qc = new QueryClient();
     const chats = [{ ...row(1, "2026-08-25T10:00:00Z"), __accountId: "switch-acct" }];
     const byIds = () => relayGet.mock.calls.filter((c) => String(c[0]).startsWith("/admin/fans/switch-acct/by-ids")).length;
@@ -971,6 +1069,41 @@ describe("unenriched", () => {
   });
 });
 
+it("uses the cleared display name from the profile in the inbox row", async () => {
+  const { fanNameOf } = await import("@/components/chat/FanRow");
+  const chat = { ...row(5, "2026-08-25T10:00:00Z"), withUser: { id: 5, displayName: "Stale", name: "Fan" } };
+  expect(fanNameOf(chat, { id: 5, displayName: null, customNickname: "CRM" })).toBe("CRM");
+});
+
+it("batches nameless DMs by account and cools misses for both arrival and list enrichment", async () => {
+  const { ENRICH_TTL_MS, enrichFanIds, fanNameBatcher } = await import("./fanNames");
+  relayGet.mockResolvedValue({ fans: {} });
+  client.removeQueries({ queryKey: ["chatter", "self", "accounts"] });
+  client.setQueryDefaults(["chatter", "self", "accounts"], { gcTime: Infinity });
+  client.setQueryData(["chatter", "self", "accounts"], [
+    { account_id: "acct-a", platform: "privacy" },
+    { account_id: "acct-b", platform: "privacy" },
+  ]);
+  const names = fanNameBatcher(client, CHATTER, () => true);
+  names.add("acct-a", 1, []);
+  names.add("acct-a", 1, []);
+  names.add("acct-a", 2, []);
+  names.add("acct-b", 1, []);
+  await settle(19);
+  expect(relayGet).not.toHaveBeenCalled();
+  await settle(1);
+  const paths = () => relayGet.mock.calls.map(([path]) => path);
+  expect(paths()).toEqual(["/admin/fans/acct-a/by-ids?ids=1%2C2", "/admin/fans/acct-b/by-ids?ids=1"]);
+  names.add("acct-a", 1, []);
+  await settle(20);
+  await enrichFanIds([2], "acct-a", client, CHATTER);
+  expect(paths()).toHaveLength(2);
+  await settle(ENRICH_TTL_MS);
+  await enrichFanIds([2], "acct-a", client, CHATTER);
+  expect(paths().at(-1)).toBe("/admin/fans/acct-a/by-ids?ids=2");
+  expect(paths()).toHaveLength(3);
+});
+
 describe("enrichWithUsers: the OF users/list fallback is fan_profile-gated", () => {
   const unknownLocally = () => relayGet.mockImplementation(async (path: string) => {
     if (path.startsWith("/admin/fans/")) return { fans: {} };
@@ -981,7 +1114,7 @@ describe("enrichWithUsers: the OF users/list fallback is fan_profile-gated", () 
   const roster = (platform: string) => [{ account_id: "gate-acct", platform }];
 
   it.each([["onlyfans", 1], ["privacy", 0]])("a %s Creator's fans unknown locally: users/list asked %s times", async (platform, asks) => {
-    const { enrichWithUsers } = await import("./useChatList");
+    const { enrichWithUsers } = await import("./fanNames");
     unknownLocally();
     const qc = new QueryClient();
     qc.setQueryData(["chatter", "self", "accounts"], roster(platform));
@@ -990,7 +1123,7 @@ describe("enrichWithUsers: the OF users/list fallback is fan_profile-gated", () 
   });
 
   it.each([["onlyfans", 1], ["privacy", 0]])("the page lands before the roster, then a %s row: users/list asked %s times", async (platform, asks) => {
-    const { enrichWithUsers } = await import("./useChatList");
+    const { enrichWithUsers } = await import("./fanNames");
     unknownLocally();
     const qc = new QueryClient();
     const done = enrichWithUsers([{ ...row(1, "2026-08-25T10:00:00Z"), __accountId: "gate-acct" }], "gate-acct", qc, CHATTER);
@@ -1007,7 +1140,7 @@ describe("enrichWithUsers: the OF users/list fallback is fan_profile-gated", () 
     ["a chatter reads the chatter roster, not an owner one", { kind: "chatter" }, 0],
     ["owner u2 sees only the anon/u1 rosters: waits, asks nothing", { kind: "owner", userId: "u2" }, 0],
   ])("session-keyed roster: %s", async (_name, src, asks) => {
-    const { enrichWithUsers, NAMES_ROSTER_WAIT_MS } = await import("./useChatList");
+    const { enrichWithUsers, NAMES_ROSTER_WAIT_MS } = await import("./fanNames");
     unknownLocally();
     const qc = new QueryClient();
     const ofRow = { id: "gate-acct", platform: "onlyfans" };
@@ -1021,7 +1154,7 @@ describe("enrichWithUsers: the OF users/list fallback is fan_profile-gated", () 
   });
 
   it("a fetch during owner boot probing: the live source flips to owner u1 and its roster lands: users/list asked once", async () => {
-    const { enrichWithUsers } = await import("./useChatList");
+    const { enrichWithUsers } = await import("./fanNames");
     unknownLocally();
     const qc = new QueryClient();
     qc.setQueryData(["chatter", "self", "accounts"], roster("privacy"));
@@ -1035,8 +1168,27 @@ describe("enrichWithUsers: the OF users/list fallback is fan_profile-gated", () 
     expect(lists()).toBe(1);
   });
 
+  it.each<[string, string, string | null, string[]]>([
+    ["by-ids fails on a Creator without fan_profile", "privacy", "/admin/fans/", ["/admin/fans/"]],
+    ["the users/list chunk fails", "onlyfans", "/api/of/v2/users/list", ["/admin/fans/", "/api/of/v2/users/list"]],
+    ["both answer without the fan", "onlyfans", null, []],
+  ])("a miss is cooled only when its last lookup answered: %s", async (_name, platform, failing, again) => {
+    const { enrichWithUsers } = await import("./fanNames");
+    relayGet.mockImplementation(async (path: string) => {
+      if (failing && path.startsWith(failing)) throw new Error("429");
+      return path.startsWith("/admin/fans/") ? { fans: {} } : {};
+    });
+    const qc = new QueryClient();
+    qc.setQueryData(["chatter", "self", "accounts"], roster(platform));
+    const chats = [{ ...row(1, "2026-08-25T10:00:00Z"), __accountId: "gate-acct" }];
+    await enrichWithUsers(chats, "gate-acct", qc, CHATTER);
+    relayGet.mockClear();
+    await enrichWithUsers(chats, "gate-acct", qc, CHATTER);
+    expect(relayGet.mock.calls.map(([p]) => String(p).replace(/\?.*/, "").replace(/gate-acct\/by-ids$/, ""))).toEqual(again);
+  });
+
   it("a chatter row without a platform key reads as OnlyFans: users/list asked", async () => {
-    const { enrichWithUsers } = await import("./useChatList");
+    const { enrichWithUsers } = await import("./fanNames");
     unknownLocally();
     const qc = new QueryClient();
     qc.setQueryData(["chatter", "self", "accounts"], [{ account_id: "gate-acct" }]);
@@ -1045,7 +1197,7 @@ describe("enrichWithUsers: the OF users/list fallback is fan_profile-gated", () 
   });
 
   it("the roster read fails and never lands: names skipped after the wait, asked on the next poll once it lands", async () => {
-    const { enrichWithUsers, NAMES_ROSTER_WAIT_MS } = await import("./useChatList");
+    const { enrichWithUsers, NAMES_ROSTER_WAIT_MS } = await import("./fanNames");
     unknownLocally();
     const qc = new QueryClient();
     await qc.fetchQuery({ queryKey: ["chatter", "self", "accounts"], queryFn: () => Promise.reject(new Error("503")), retry: false })

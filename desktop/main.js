@@ -9,7 +9,7 @@ const { pathToFileURL } = require("url");
 const { Store } = require("./lib/store");
 const { parseUnread, applyBadge } = require("./lib/badge");
 const { describeSigning, summarize } = require("./lib/signing");
-const { originOf, isAppOrigin, serverOrigin } = require("./lib/origin");
+const { originOf, isAppOrigin, permissionAllowed, serverOrigin } = require("./lib/origin");
 const { registerNotifyIpc } = require("./lib/notify");
 const { MESSAGES_PRO_WINDOW, openInMessagesProWindow, sameOriginOpen } = require("./lib/window-open");
 const { safeStorageCodec, getSecret, setSecret, deleteSecret } = require("./lib/secret");
@@ -320,16 +320,12 @@ function hardenContents(contents) {
 
 function lockDownSession() {
   const ses = session.fromPartition(PARTITION);
-  const allow = new Set(["notifications", "clipboard-sanitized-write"]);
-
-  ses.setPermissionRequestHandler((wc, permission, cb) => {
-    if (!allow.has(permission)) return cb(false);
-    cb(isAppOrigin(wc.getURL(), originOf(currentConfig().base)));
+  ses.setPermissionRequestHandler((_wc, permission, cb, details) => {
+    cb(permissionAllowed(permission, details?.requestingUrl, currentConfig().base));
   });
-  ses.setPermissionCheckHandler((wc, permission, requestingOrigin) => {
-    if (!allow.has(permission)) return false;
-    return isAppOrigin(requestingOrigin || (wc ? wc.getURL() : ""), originOf(currentConfig().base));
-  });
+  ses.setPermissionCheckHandler((wc, permission, requestingOrigin) =>
+    permissionAllowed(permission, requestingOrigin || wc?.getURL(), currentConfig().base)
+  );
 }
 
 

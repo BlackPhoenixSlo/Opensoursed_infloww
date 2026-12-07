@@ -13,13 +13,11 @@ import of_pacing
 import proxies
 import purchase_poll
 import purchase_poll_decide as poll_decide
-import relay_cache
 import relay_host
 import transaction_ingest
 import view_lease
 from env_knob import env_float
 from fastapi import HTTPException
-from unread_total_decide import WINDOW_KEY
 
 log = logging.getLogger("of-relay.app_open_warm")
 
@@ -123,9 +121,8 @@ def _decide(account_id: str, now: float) -> str:
     if shared_refresher.ENABLED:
         last = shared_refresher.last_refresh(account_id)
         # A Cycle skips the window read while WS is up; the inbox only hits cache on a live window.
-        if relay_cache.peek_fresh("list_chats", account_id, WINDOW_KEY) is None:
-            last = None
-        return reuse_decision(pending=account_id in _pending, warmed_age=None if last is None else now - last,
+        warmed_age = now - last if last is not None and _server().chats_window_fresh(account_id) else None
+        return reuse_decision(pending=account_id in _pending, warmed_age=warmed_age,
                               failed_age=failed_age, ws_kept=True, fresh_s=shared_refresher.cycle_for(account_id))
     since = _ws_since(account_id) if at is not None else None
     return reuse_decision(pending=account_id in _pending,

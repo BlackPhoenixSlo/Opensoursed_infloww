@@ -7,7 +7,7 @@ import automation_executor as ax
 import llm_client
 from db.engine import get_session
 from db.models import (
-    Account, Fan, Message, Transaction, VaultItem,
+    Account, AutomationRule, Fan, Message, Transaction, VaultItem,
 )
 
 
@@ -68,6 +68,13 @@ async def _seed_account(aid: str) -> None:
     async with get_session() as s:
         if await s.get(Account, aid) is None:
             s.add(Account(id=aid))
+
+
+async def _enable_welcome(aid: str) -> None:
+    async with get_session() as s:
+        if not await ax.enabled_rule_id(aid, "welcome_chatter_for_info"):
+            s.add(AutomationRule(account_id=aid, name="Welcome", kind="welcome_chatter_for_info",
+                                 trigger_json="{}", steps_json="{}"))
 
 
 async def _seed_fan(aid: str, fan_id: int) -> None:

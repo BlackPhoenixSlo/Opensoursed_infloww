@@ -844,9 +844,9 @@ inside" line and 2-3 teaser lines the AI writes from the items; a line that name
 count, pics/vids or nudity, or a failed writer, gives fixed fallback lines. Bundle
 media are never sent to him for free later (welcome, lifecycle and purchase
 thank-you messages drop them for him). Fewer than 10 photos or 2 videos found: the
-standard closing PPV at the standard price, else no PPV. No clear pick or Jev down:
-the standard closing PPV; with no standard media, the bundle led by the first
-offer. Bundle 0 + 0 = up to 3 items from the offer's folders at the standard price.
+standard closing PPV at the standard price, else no PPV. No clear pick uses
+the standard closing PPV or, without standard media, the bundle led by the first
+offer. A Jev error defers the close for a retry. Bundle 0 + 0 = up to 3 items from the offer's folders at the standard price.
 A close that OF refuses for good, or that fails 3 times, ends; a held close is sent
 as held even if the settings changed. **Bundle price arms
 (`closing_prices`, default 95, 145):** whole dollars; each fan gets one at random

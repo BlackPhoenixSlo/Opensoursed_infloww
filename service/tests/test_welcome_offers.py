@@ -18,13 +18,13 @@ import automation_rules_api as rules_api  # noqa: E402
 import llm_client  # noqa: E402
 import tenant_keys  # noqa: E402
 from automation_executor import run_once  # noqa: E402
-from automations import _info_jev as ij  # noqa: E402
+from automations import _info_jev as ij, _voice  # noqa: E402
 from automations import wcfi_bundle as wb  # noqa: E402
 from automations import wcfi_offers as wo  # noqa: E402
 from automations.fan_state import fan_state  # noqa: E402
 from db.engine import get_session  # noqa: E402
 from db.models import Fan, Message, SkipList, VaultSend  # noqa: E402
-from _gc_fixtures import _add_msgs, _patch_llm, _seed_account, _seed_fan, _use_fake  # noqa: E402
+from _gc_fixtures import _add_msgs, _enable_welcome, _patch_llm, _seed_account, _seed_fan, _use_fake  # noqa: E402
 
 OFFERS = [{"label": "feet", "ref": "vf:7", "caption": "my feet just for u 🙈"},
           {"label": "ass", "ref": "of:88", "caption": ""}]
@@ -52,7 +52,7 @@ async def _seed_tease(aid: str, items: dict | None = None, *, people: int | None
 
 
 class FakeOfferJev:
-    def __init__(self, choice: str | Exception, p: float = 0.9):
+    def __init__(self, choice: str | Exception, p: float | None = 0.9):
         self.choice, self.p = choice, p
         self.calls: list[dict] = []
 
@@ -63,7 +63,7 @@ class FakeOfferJev:
         if isinstance(self.choice, Exception):
             raise self.choice
         return SimpleNamespace(choices={"offer": SimpleNamespace(
-            choice=self.choice, probabilities={self.choice: self.p})})
+            choice=self.choice, probabilities={} if self.p is None else {self.choice: self.p})})
 
 
 def _jev(fake: FakeOfferJev):
@@ -78,7 +78,7 @@ def _folders(folders=FOLDERS, groups=()):
 
     async def dupes(_aid):
         return [list(g) for g in groups]
-    return patch.object(wo, "folder_media", media), patch.object(wo, "_dupe_groups", dupes)
+    return patch.object(wo, "folder_media", media), patch.object(wo, "dupe_groups", dupes)
 
 
 def case_validate_offers():
@@ -219,6 +219,7 @@ async def case_jev_pick_offer():
 
 async def _seed_done(aid: str, fan_id: int, steps: dict, *, n: int = 1) -> None:
     await _seed_account(aid)
+    await _enable_welcome(aid)
     await _seed_fan(aid, fan_id)
     await _add_msgs(aid, fan_id, [("in", "i really love feet") for _ in range(n)])
     async with get_session() as s:
@@ -284,8 +285,25 @@ async def case_offer_caption_falls_back_to_standard_text():
     assert (await _state(aid, fan))["offer"] == "ass"
 
 
-async def case_jev_down_or_unsure_sends_standard():
-    for i, jev in enumerate((FakeOfferJev(TimeoutError("slow")), FakeOfferJev("none_clear"),
+async def case_jev_down_retries_without_sending_or_graduating():
+    aid, fan = "acc_wo_jev_down", 8392
+    await _seed_done(aid, fan, {})
+    payload = {**STANDARD, "closing_offers": OFFERS}
+    res, fake = await _close(aid, fan, payload, FakeOfferJev(TimeoutError("slow")))
+    assert not fake.sent and not res["newly_skiplisted"], (fake.sent, res)
+    res, fake = await _close(aid, fan, payload, FakeOfferJev("none_clear"))
+    assert res["closing_ppvs_sent"] == 1 and fake.sent[0][1] == "standard gift", (fake.sent, res)
+
+
+async def case_jev_missing_offer_score_holds_the_close():
+    aid, fan = "acc_wo_missing_score", 8393
+    await _seed_done(aid, fan, {})
+    res, fake = await _close(aid, fan, {**STANDARD, "closing_offers": OFFERS}, FakeOfferJev("offer_1", None))
+    assert not fake.sent and not res["newly_skiplisted"], (fake.sent, res)
+
+
+async def case_jev_unsure_sends_standard():
+    for i, jev in enumerate((FakeOfferJev("none_clear"),
                              FakeOfferJev("offer_1", 0.3))):
         aid, fan = f"acc_wo3_{i}", 8103
         await _seed_done(aid, fan, {})
@@ -321,9 +339,9 @@ async def case_folder_skips_owned_media():
 async def case_offers_without_standard_media_close_or_stop():
     aid, fan = "acc_wo6", 8106
     await _seed_done(aid, fan, {})
-    res, fake = await _close(aid, fan, {**NOBUNDLE, "closing_offers": OFFERS}, FakeOfferJev("offer_2"))
+    res, fake = await _close(aid, fan, {**NOBUNDLE, "closing_offers": OFFERS, "closing_ppv_price_cents": 4000}, FakeOfferJev("offer_2"))
     assert res["closing_ppvs_sent"] == 1 and sorted(fake.sent[0][2]["media_files"]) == [610, 611], fake.sent
-    assert fake.sent[0][2]["price"] == 10.0, fake.sent
+    assert fake.sent[0][2]["price"] == 40.0, fake.sent
 
 
 async def case_no_standard_and_no_clear_pick_sends_the_first_offer_with_items():
@@ -418,11 +436,11 @@ def case_non_finite_prices_never_raise():
     for raw in ([json.loads("1e400")], [float("nan")], [float("inf"), 95], [10 ** 400]):
         assert wo.validate_prices(raw), raw
     assert wo.prices_of([json.loads("1e400"), float("nan"), 95]) == [9500]
-    assert wo._record(1, {"offer": "feet", "price_cents": json.loads("1e400"), "msg_id": 5}) is None
-    assert wo._record(1, {"offer": None, "price_cents": 900, "msg_id": None})["msg_id"] is None
+    assert wo.record(1, {"offer": "feet", "price_cents": json.loads("1e400"), "msg_id": 5}) is None
+    assert wo.record(1, {"offer": None, "price_cents": 900, "msg_id": None})["msg_id"] is None
 
 
-async def case_jev_setup_errors_and_nan_fall_back():
+async def case_jev_setup_errors_and_nan_fail_closed():
     import typesafe_sdk
     thread = [{"from": "fan", "text": "feet"}]
 
@@ -453,11 +471,11 @@ async def case_jev_setup_errors_and_nan_fall_back():
     m, d = _folders()
     with patch.object(tenant_keys, "typesafe_key_for", no_key), m, d:
         res = await run_once(aid, "welcome_chatter_for_info", payload={**STANDARD, "closing_offers": OFFERS})
-    assert res["closing_ppvs_sent"] == 1 and fake.sent[0][2]["media_files"] == [501, 502], fake.sent
+    assert res["closing_ppvs_sent"] == 0 and not fake.sent, (res, fake.sent)
     aid, fan = "acc_wo12", 8112
     await _seed_done(aid, fan, {})
     res, fake = await _close(aid, fan, {**STANDARD, "closing_offers": OFFERS}, FakeOfferJev("offer_1", float("nan")))
-    assert fake.sent[0][2]["media_files"] == [501, 502], fake.sent
+    assert res["closing_ppvs_sent"] == 0 and not fake.sent, (res, fake.sent)
 
 
 async def case_any_send_to_him_counts_as_sent():
@@ -500,7 +518,7 @@ async def case_reconciled_send_is_counted_and_recovered():
         def send_message(self, *_a, **_kw):
             return send_ops.RECONCILED
     ppv = wc._ClosingPPV("t", [601], 9500, "feet", "")
-    assert await wc._send_closing_ppv(Reconciling(), aid, fan, ppv, dry_run=False) == "already"
+    assert await wc._send_closing_ppv(Reconciling(), aid, fan, ppv, dry_run=False, stamps=wc._CloseStamps(aid, fan)) == "already"
     async with get_session() as s:
         f = await s.get(Fan, (aid, fan))
         assert f.gather_close_at is not None
@@ -522,7 +540,25 @@ async def case_reconciled_send_is_counted_and_recovered():
     got = await wo.results(aid)
     assert (got["sent"], got["bought"]) == (1, 0), got
     legacy = {k: v for k, v in rec.items() if k != "media_ids"}
-    assert wo._record(fan, legacy)["media_ids"] is None
+    assert wo.record(fan, legacy)["media_ids"] is None
+
+
+async def case_legacy_close_recovers_only_a_unique_price_and_time_match():
+    aid, fan = "acc_wo_legacy", 8393
+    await _seed_done(aid, fan, {})
+    at = datetime.utcnow()
+    async with get_session() as s:
+        f = await s.get(Fan, (aid, fan))
+        f.custom_fields = json.dumps({wo.STATE_KEY: {"price_cents": 9500, "sent_at": at.isoformat()}})
+        s.add(Message(account_id=aid, fan_id=fan, message_id=4271, direction="out", body="gift",
+                      price_cents=9500, is_paid=True, created_at=at))
+    got = await wo.results(aid)
+    assert got["bought"] == 1, got
+    async with get_session() as s:
+        s.add(Message(account_id=aid, fan_id=fan, message_id=4272, direction="out", body="different gift",
+                      price_cents=9500, is_paid=False, created_at=at))
+    got = await wo.results(aid)
+    assert got["bought"] == 0, got
 
 
 async def case_retry_reuses_the_payload_held_with_the_anchor():
@@ -544,7 +580,7 @@ async def case_retry_reuses_the_payload_held_with_the_anchor():
         return await asyncio.to_thread(send)
     fake = _use_fake()
     with patch.object(wc.send_ops, "cells", lambda: ["c1"]), patch.object(wc, "_dispatch_closing_ppv", dispatch):
-        assert await wc._send_closing_ppv(fake, aid, fan, held, dry_run=False) == "sent"
+        assert await wc._send_closing_ppv(fake, aid, fan, held, dry_run=False, stamps=wc._CloseStamps(aid, fan)) == "sent"
     assert bodies == [({"text": "held caption", "media_ids": [603, 604], "price_cents": 14500}, at.isoformat())], bodies
     st = await _state(aid, fan)
     assert (st["offer"], st["price_cents"]) == ("feet", 14500), st
@@ -752,28 +788,35 @@ async def case_teaser_lines_guards_and_fallbacks():
     writer = FakeWriter(["my fav lil dress 🙈", "u wanted a peek"])
     with patch.object(llm_client, "chat", writer):
         got = await wb.teaser_lines("a", 1, "deepseek-v4-flash", ["red dress"], ["into: feet"], banned_words=[],
-                                    restrict_lang=None)
+                                    restrict_lang=None, v=_voice.HER)
         assert got == (["my fav lil dress 🙈", "u wanted a peek"], "writer"), got
         assert writer.calls[0]["purpose"] == wb.PURPOSE and "red dress" in writer.calls[0]["messages"][1]["content"]
         assert "into: feet" in writer.calls[0]["messages"][1]["content"], writer.calls
         assert "GROUND TRUTH" in writer.calls[0]["messages"][0]["content"], writer.calls
         got = await wb.teaser_lines("a", 1, "deepseek-v4-flash", ["red dress"], [], banned_words=["peek"],
-                                    restrict_lang=None)
+                                    restrict_lang=None, v=_voice.HER)
         assert got == (list(wb.FALLBACK_LINES), "template: banned word"), got
         n = len(writer.calls)
-        got = await wb.teaser_lines("a", 1, "deepseek-v4-flash", [], [], banned_words=[], restrict_lang=None)
+        got = await wb.teaser_lines("a", 1, "deepseek-v4-flash", [], [], banned_words=[], restrict_lang=None, v=_voice.HER)
         assert got[1] == "template: no item notes" and len(writer.calls) == n, got
     with patch.object(llm_client, "chat", FakeWriter(fail=True)):
-        got = await wb.teaser_lines("a", 1, "deepseek-v4-flash", ["x"], [], banned_words=[], restrict_lang=None)
+        got = await wb.teaser_lines("a", 1, "deepseek-v4-flash", ["x"], [], banned_words=[], restrict_lang=None, v=_voice.HER)
         assert got == (list(wb.FALLBACK_LINES), "template: writer failed"), got
     for lines in (["25 pics for u", "b"], ["all nude", "b"], ["ten videos", "b"], ["a", "my naked set"]):
         with patch.object(llm_client, "chat", FakeWriter(lines)):
-            got = await wb.teaser_lines("a", 1, "deepseek-v4-flash", ["x"], [], banned_words=[], restrict_lang=None)
+            got = await wb.teaser_lines("a", 1, "deepseek-v4-flash", ["x"], [], banned_words=[], restrict_lang=None, v=_voice.HER)
             assert got == (list(wb.FALLBACK_LINES), "template: content claim"), (lines, got)
     with patch.object(llm_client, "chat", FakeWriter(["ok", "x" * 80])):
-        got = await wb.teaser_lines("a", 1, "deepseek-v4-flash", ["x"], [], banned_words=[], restrict_lang=None)
+        got = await wb.teaser_lines("a", 1, "deepseek-v4-flash", ["x"], [], banned_words=[], restrict_lang=None, v=_voice.HER)
         assert got[1] == "template: bad writer reply", got
     assert "never say pics, vids, photos or videos" in wb.system(), wb.system()
+
+
+async def case_teaser_lines_guard_off_platform_output():
+    with patch.object(llm_client, "chat", FakeWriter(["add me on snapchat", "u wanted a peek"])):
+        lines, _ = await wb.teaser_lines("a", 1, "deepseek-v4-flash", ["red dress"], [], banned_words=[],
+                                         restrict_lang=None, v=_voice.HER)
+    assert lines == list(wb.FALLBACK_LINES), lines
 
 
 async def case_bundle_close_sends_the_tease_bundle_at_the_fans_arm():
@@ -981,11 +1024,25 @@ async def case_permanent_rejection_ends_the_close():
     assert not wc._rejected_for_good(_Gone("x")) and not wc._rejected_for_good(TimeoutError("x"))
 
 
+async def case_stale_held_bundle_falls_back_to_standard():
+    from automations import welcome_chatter_for_info as wc
+    aid, fan = "acc_wc_stale", 8391
+    await _seed_done(aid, fan, {})
+    await _seed_tease(aid, {1001: ("photo", "explicit"), 1002: ("photo", "sfw")})
+    held = wc._ClosingPPV("held bundle", [1001, 1002], 9500, "feet", "w", (2, 0))
+    await wc._set_close_anchor(aid, fan, None, held, tries=1)
+    res, fake = await _close(aid, fan, STANDARD, FakeOfferJev("offer_1"))
+    assert res["closing_ppvs_sent"] == 1, res
+    assert [(text, kw["media_files"], kw["price"]) for _, text, kw in fake.sent] == [
+        ("standard gift", [501, 502], 15.0)]
+
+
 async def case_pending_close_resolves_after_the_settings_are_cleared():
     from automations import welcome_chatter_for_info as wc
     aid, fan = "acc_wc6", 8306
     await _seed_done(aid, fan, {})
     held = wc._ClosingPPV("held bundle", [1001, 1002], 9500, "feet", "w", (1, 1))
+    await _seed_tease(aid)
     await wc._set_close_anchor(aid, fan, None, held, tries=1)
     res, fake = await _close(aid, fan, {"closing_offers": []}, FakeOfferJev("offer_1"))
     assert res["closing_ppvs_sent"] == 1, res
@@ -997,6 +1054,7 @@ async def case_pending_close_resolves_after_the_settings_are_cleared():
     await _seed_account(aid)
     await _seed_fan(aid, fan)
     await _add_msgs(aid, fan, [("in", f"feet pics? {i}") for i in range(10)])
+    await _seed_tease(aid)
     await wc._set_close_anchor(aid, fan, None, held)
     res, fake = await _close(aid, fan, {}, FakeOfferJev("offer_1"))
     assert res["closing_ppvs_sent"] == 1 and fake.sent[0][1] == "held bundle", (res, fake.sent)

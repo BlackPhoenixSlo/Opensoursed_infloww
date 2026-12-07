@@ -2,8 +2,9 @@ from __future__ import annotations
 
 import math
 import re
-from dataclasses import dataclass
-from typing import Any, Mapping
+from dataclasses import dataclass, replace
+from html import unescape
+from typing import Any, Mapping, Protocol
 
 from brand import BRAND_ICON as ICON, BRAND_NAME
 
@@ -24,6 +25,7 @@ class Notice:
     href: str | None
     raw_type: str = ""
     fan_id: Any = None
+    sender: Mapping[str, Any] | None = None
 
     @property
     def tag(self) -> str:
@@ -173,13 +175,28 @@ def _notice(aid: str, nid: str, type_key: str | None, raw_type: str, user: Mappi
 
 
 
-def fan_label(fan: Any) -> str | None:
-    if fan is None:
-        return None
-    return getattr(fan, "custom_nickname", None) or getattr(fan, "of_display_name", None) or None
+class FanNames(Protocol):
+    custom_nickname: str | None
+    of_display_name: str | None
+    of_username: str | None
 
 
-def _dm(aid: str, frame: Mapping[str, Any], names: Mapping[str, str]) -> list[Notice]:
+def _named_user(sender: Mapping[str, Any], fan: FanNames | None = None) -> dict[str, Any]:
+    name = _first(sender.get("displayName"), fan.custom_nickname if fan else None,
+                  sender.get("name"), fan.of_display_name if fan else None,
+                  sender.get("username"), fan.of_username if fan else None)
+    return {"id": sender["id"], "name": unescape(_js_str(name)) if name else None}
+
+
+def resolve_sender(notice: Notice, fan: FanNames | None) -> Notice:
+    if notice.sender is None:
+        return notice
+    user = _named_user(notice.sender, fan)
+    return replace(notice, sender=None, title=user["name"] or BRAND_NAME,
+                   href=notification_href(notice.account_id, user, refresh=notice.type_key in MONEY))
+
+
+def _dm(aid: str, frame: Mapping[str, Any]) -> list[Notice]:
     msg = frame.get("api2_chat_message")
     if not isinstance(msg, Mapping) or msg.get("id") is None:
         return []
@@ -189,8 +206,7 @@ def _dm(aid: str, frame: Mapping[str, Any], names: Mapping[str, str]) -> list[No
     from_id = fu.get("id")
     if _js_str(from_id) == aid:
         return []
-    user = {"id": from_id, "name": names.get(_js_str(from_id)) or _first(fu.get("name"), fu.get("username")),
-            "username": fu.get("username")}
+    user = _named_user(fu)
     if msg.get("isTip"):
         amt = next((n for n in (_js_number(msg.get("tipAmount")), _js_number(msg.get("price")))
                     if n is not None and n > 0), None)
@@ -203,18 +219,19 @@ def _dm(aid: str, frame: Mapping[str, Any], names: Mapping[str, str]) -> list[No
             text = "Sent you media" if media is not None and media > 0 else "Sent you a message"
         type_key = "message"
     href = notification_href(aid, user, refresh=type_key in MONEY)
-    return [_notice(aid, "m" + _js_str(msg.get("id")), type_key, type_key, user, text, href)]
+    return [replace(_notice(aid, "m" + _js_str(msg.get("id")), type_key, type_key, user, text, href), sender=fu)]
 
 
-def _purchase(aid: str, frame: Mapping[str, Any], names: Mapping[str, str]) -> list[Notice]:
+def _purchase(aid: str, frame: Mapping[str, Any]) -> list[Notice]:
     p = frame.get("purchase_notified")
     if not isinstance(p, Mapping) or not p.get("notif_id") or not is_fan_id(p.get("fan_id")):
         return []
-    user = {"id": p.get("fan_id"), "name": names.get(_js_str(p.get("fan_id"))) or p.get("name") or None, "username": None}
+    sender = {**p, "id": p["fan_id"]}
+    user = _named_user(sender)
     cents = _js_number(p.get("amount_cents"))
     text = f"Unlocked your PPV — {fmt_price(cents)}" if cents is not None and cents > 0 else "Unlocked your PPV"
     href = notification_href(aid, user, refresh=True)
-    return [_notice(aid, _js_str(p.get("notif_id")), "purchases", "purchases", user, text, href)]
+    return [replace(_notice(aid, _js_str(p.get("notif_id")), "purchases", "purchases", user, text, href), sender=sender)]
 
 
 _HTML_AVATAR_USER = re.compile(r"""href=["']https?://(?:www\.)?onlyfans\.com/([A-Za-z0-9._-]+)["']""", re.I)
@@ -255,18 +272,17 @@ def _toast(aid: str, t: Any) -> Notice | None:
     return _notice(aid, _js_str(t.get("id")), type_key, raw_type, user, text, href)
 
 
-def notices_for(frame: Mapping[str, Any], names: Mapping[str, str] | None = None) -> list[Notice]:
+def notices_for(frame: Mapping[str, Any]) -> list[Notice]:
     if not isinstance(frame, Mapping) or frame.get("__agency") is not None:
         return []
     aid = frame.get("__account_id")
     if not aid:
         return []
     aid = str(aid)
-    names = names or {}
     if "api2_chat_message" in frame:
-        return _dm(aid, frame, names)
+        return _dm(aid, frame)
     if "purchase_notified" in frame:
-        return _purchase(aid, frame, names)
+        return _purchase(aid, frame)
     toasts = frame.get("toasts")
     if isinstance(toasts, list):
         return [n for n in (_toast(aid, t) for t in toasts) if n is not None]

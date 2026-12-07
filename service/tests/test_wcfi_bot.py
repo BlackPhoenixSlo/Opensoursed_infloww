@@ -15,8 +15,9 @@ from automations.fan_state import fan_state  # noqa: E402
 from db.engine import get_session  # noqa: E402
 from db.models import AccountAiConfig, Fan, Message, SkipList, WelcomeSent  # noqa: E402
 import send_ops  # noqa: E402
+from of_pacing import SendDispatchExpired  # noqa: E402
 from fans import _pic_rating  # noqa: E402
-from _gc_fixtures import _add_msgs, _seed_account, _seed_fan  # noqa: E402
+from _gc_fixtures import _add_msgs, _enable_welcome, _seed_account, _seed_fan  # noqa: E402
 from test_wcfi_rate import CHAT, RATING, Fakes, _say, _tick, _use_fake  # noqa: E402
 
 LINES = list(wcfi_settings.BOT_OPENER_LINES)
@@ -30,8 +31,11 @@ def _normal_fan(start: int) -> int:
     return next(f for f in range(start, start + 500) if wcfi_bot.arm_for(f, 50) == wcfi_bot.NORMAL)
 
 
-async def _new_fan(aid: str, fid: int, persona: str | None = None, *, welcomed: bool = True) -> None:
+async def _new_fan(aid: str, fid: int, persona: str | None = None, *, welcomed: bool = True, rule: bool = True) -> None:
+    send_ops.install(f"sqlite:///{_harness.DB_PATH}")
     await _seed_account(aid)
+    if rule:
+        await _enable_welcome(aid)
     await _seed_fan(aid, fid)
     await _add_msgs(aid, fid, [("out", "heyy thanks for subbing 🙈"), ("in", "hey gorgeous")])
     async with get_session() as s:
@@ -62,6 +66,7 @@ def case_arm_split_is_seeded_and_near_the_pct():
 def case_forbids_ai_rows():
     rows = [
         ("Never admit you are an AI.", True),
+        ("Never say you are A.I.", True),
         ("don't ever say you're a bot, you're a real girl", True),
         ("You are not a chatbot or an assistant.", True),
         ("Being an AI is never something you admit", True),
@@ -97,15 +102,15 @@ def case_rated_in_the_opener_means_the_close_never_asks():
     f.custom_fields = json.dumps({wcfi_rate.STATE_KEY: {"close_at": close_at},
                                   wcfi_bot.STATE_KEY: {"arm": "bot_rate", "rated_at": close_at}})
     read = wcfi_rate.Read(turns=2)
-    snap = wcfi_rate.snap_of(f, read, now=datetime.utcnow(), content_payer=False, on=True, after=2)
+    snap = wcfi_rate.snap_for_fan(f, read, now=datetime.utcnow(), content_payer=False, on=True, after=2)
     assert snap.asked and wcfi_decide.rate_action(snap) == "graduate", snap
-    snap = wcfi_rate.snap_of(f, wcfi_rate.Read(turns=0, pic_id=7), now=datetime.utcnow(), content_payer=False,
+    snap = wcfi_rate.snap_for_fan(f, wcfi_rate.Read(turns=0, pic_id=7), now=datetime.utcnow(), content_payer=False,
                              on=True, after=2)
     assert not snap.pic and not snap.rated and wcfi_decide.rate_action(snap) == "chat", snap
     f.custom_fields = json.dumps({wcfi_rate.STATE_KEY: {"close_at": close_at}, wcfi_bot.STATE_KEY: {"arm": "bot_rate"}})
-    snap = wcfi_rate.snap_of(f, read, now=datetime.utcnow(), content_payer=False, on=True, after=2)
+    snap = wcfi_rate.snap_for_fan(f, read, now=datetime.utcnow(), content_payer=False, on=True, after=2)
     assert not snap.asked and wcfi_decide.rate_action(snap) == "ask", snap
-    snap = wcfi_rate.snap_of(f, wcfi_rate.Read(pic_id=7), now=datetime.utcnow(), content_payer=False, on=True, after=2)
+    snap = wcfi_rate.snap_for_fan(f, wcfi_rate.Read(pic_id=7), now=datetime.utcnow(), content_payer=False, on=True, after=2)
     assert wcfi_decide.rate_action(snap) == "rate", snap
 
 
@@ -127,6 +132,15 @@ async def case_bot_arm_sends_the_lines_verbatim():
     n = len(fake.sent)
     await _tick(aid)
     assert len(fake.sent) == n, fake.sent
+
+
+async def case_ruleless_run_does_not_assign_a_bot_opener():
+    aid, fid = "acc_bot_no_rule", _bot_fan(11_500)
+    await _new_fan(aid, fid, rule=False)
+    fake = _use_fake()
+    Fakes().install()
+    await _tick(aid)
+    assert _texts(fake) == [CHAT] and await _op(aid, fid) == {}
 
 
 async def case_normal_arm_is_recorded_and_writes_a_reply():
@@ -234,7 +248,7 @@ class _FailFirst:
         def send(chat_id, text, **kw):
             self.n += 1
             if self.n == at:
-                raise RuntimeError("OF 502")
+                raise SendDispatchExpired("before POST")
             return real(chat_id, text, **kw)
         fake.send_message = send
 
@@ -261,11 +275,26 @@ async def case_failed_opener_resumes_with_the_same_op_keys():
             if at > 1:
                 await _say(aid, fid, "??")
             await _tick(aid)
-            assert _texts(fake)[-3:] == LINES, fake.sent
+            assert _texts(fake) == LINES, fake.sent
             assert {a for a, _ in keys} == {op["anchor"]} and [p for _, p in keys][-3:] == [0, 1, 2], keys
             assert (await _op(aid, fid))["sent_at"]
     finally:
         send_ops.automated_sync = real
+
+
+async def case_preledger_single_box_opener_does_not_repeat_a_landed_part():
+    aid, fid = "acc_bot_legacy_partial", _bot_fan(11_600)
+    await _new_fan(aid, fid)
+    fake, fakes = _use_fake(), Fakes().install()
+    first = datetime.utcnow()
+    async with get_session() as s:
+        fan = await s.get(Fan, (aid, fid))
+        fan.custom_fields = json.dumps({wcfi_bot.STATE_KEY: {
+            "arm": wcfi_bot.BOT, "anchor": f"wcfi_bot:{fid}:legacy", "at": first.isoformat()}})
+    await _add_msgs(aid, fid, [("out", LINES[0]), ("in", "??")], base=30, at=first)
+    await _tick(aid)
+    assert _texts(fake) == [CHAT] and not (await _op(aid, fid)).get("sent_at"), fake.sent
+    assert not fakes.jev
 
 
 async def case_a_pic_sent_before_the_lines_landed_is_not_rated():
@@ -289,6 +318,64 @@ async def _opened(aid: str, fid: int, bucket: str | None = "big"):
     await _tick(aid)
     assert _texts(fake) == LINES, fake.sent
     return fake, fakes
+
+
+async def case_cutoff_screens_the_opener_photo_before_closing():
+    aid, fid = "acc_bot_cutoff", _bot_fan(11_000)
+    fake, fakes = await _opened(aid, fid, "minor_or_unclear")
+    for i in range(10):
+        await _say(aid, fid, f"msg {i}")
+    await _say(aid, fid, "pic", pic=True)
+    await _tick(aid)
+    assert _texts(fake) == LINES, fake.sent
+    assert fakes.jev and (await _op(aid, fid))["done_reason"] == "flagged"
+
+
+async def case_cutoff_screens_older_photo_before_closing():
+    aid, fid = "acc_bot_cutoff_pending", _bot_fan(11_030)
+    fake, fakes = await _opened(aid, fid)
+    for i in range(10):
+        await _say(aid, fid, f"msg {i}")
+    await _say(aid, fid, "older", pic=True)
+    await _say(aid, fid, "newest", pic=True)
+    classify = wcfi_rate.classify
+
+    async def older_is_flagged(aid, image, desc, words):
+        fakes.bucket = "minor_or_unclear" if words == "older" else "not_dick_pic"
+        return await classify(aid, image, desc, words)
+
+    wcfi_rate.classify = older_is_flagged
+    await _tick(aid)
+    assert _texts(fake) == LINES, fake.sent
+    assert len(fakes.jev) == 2 and (await _op(aid, fid))["done_reason"] == "flagged"
+
+
+async def case_opener_photo_flags_only_after_spaced_image_failures():
+    aid, fid = "acc_bot_missing_image", _bot_fan(11_100)
+    fake, fakes = await _opened(aid, fid)
+    pic = await _say(aid, fid, "pic", pic=True)
+
+    async def unusable(*_args):
+        return ["data:image/jpeg;base64,YnJva2Vu"]
+
+    wcfi_rate.download_frames = unusable
+    await _tick(aid)
+    await _tick(aid)
+    state = await _op(aid, fid)
+    attachment = f"{pic}:0:"
+    assert state["photo_verdicts"][attachment]["tries"] == 1
+    assert str(pic) not in state.get("seen", [])
+
+    for _ in range(2):
+        async with get_session() as s:
+            fan = await s.get(Fan, (aid, fid))
+            fields = json.loads(fan.custom_fields)
+            pending = fields[wcfi_bot.STATE_KEY]["photo_verdicts"][attachment]
+            pending["screened_at"] = (datetime.utcnow() - timedelta(minutes=11)).isoformat()
+            fan.custom_fields = json.dumps(fields)
+        await _tick(aid)
+    assert _texts(fake) == LINES and not fakes.jev
+    assert (await _op(aid, fid))["done_reason"] == "flagged"
 
 
 async def case_his_pic_is_rated_then_normal_chat_with_the_joke_line():
@@ -372,9 +459,9 @@ def case_results_tally_rows():
     rows = [{"arm": "bot_rate", "pic": True, "close": 1, "discount": 2},
             {"arm": "bot_rate", "pic": False, "close": 3, "discount": None},
             {"arm": "normal", "pic": False, "close": None, "discount": None}]
-    got = wcfi_bot.tally(rows, {1: 9500, 2: 3800})
+    got = wcfi_bot.tally(rows, {2: 3800})
     assert got == [
-        {"key": "bot_rate", "fans": 2, "pics": 1, "bought": 1, "cents": 13300, "buy_rate": 0.5, "usd_per_fan": 66.5},
+        {"key": "bot_rate", "fans": 2, "pics": 1, "bought": 1, "cents": 3800, "buy_rate": 0.5, "usd_per_fan": 19.0},
         {"key": "normal", "fans": 1, "pics": 0, "bought": 0, "cents": 0, "buy_rate": 0.0, "usd_per_fan": 0.0},
     ], got
 
@@ -399,6 +486,31 @@ async def case_results_read_paid_close_and_discount():
     got = await wcfi_bot.results(aid)
     assert [(g["key"], g["fans"], g["pics"], g["bought"], g["cents"]) for g in got] == [
         ("bot_rate", 1, 1, 1, 9500), ("normal", 1, 0, 0, 0)], got
+
+
+async def case_missing_photo_keys_never_quarantine_opener_fans():
+    aid, fid = "acc_bot_no_photo_keys", _bot_fan(8810)
+    await _new_fan(aid, fid)
+    fake, fakes = _use_fake(), Fakes().install()
+    await _tick(aid)
+    assert _texts(fake) == LINES
+    before = await _op(aid, fid)
+    await _say(aid, fid, "here", pic=True)
+
+    async def no_keys(_aid):
+        return False
+
+    original = wcfi_rate.keys_ready
+    wcfi_rate.keys_ready = no_keys
+    try:
+        for _ in range(4):
+            await _tick(aid)
+    finally:
+        wcfi_rate.keys_ready = original
+
+    state = await _op(aid, fid)
+    assert state == before, state
+    assert _texts(fake) == LINES and not fakes.downloads
 
 
 if __name__ == "__main__":

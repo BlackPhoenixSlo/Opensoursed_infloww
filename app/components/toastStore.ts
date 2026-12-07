@@ -6,7 +6,7 @@ import { isValidFanId, type FanId } from "@/lib/fanId";
 import type { NotificationUser } from "@/lib/moneyRailStorage";
 import { mergeOFUserName, ofUserNameKey, type OFUserName } from "@/hooks/useOFUser";
 import { findFanChatRow, toUtcIso, type ChatTarget } from "@/hooks/useInboxRealtime";
-import { pickFanName } from "@/lib/fanName";
+import { fanSources, pickFanName } from "@/lib/fanName";
 import { FAN_TAB_PARAM, fanTabOf, notificationHref } from "@/lib/notificationLink";
 import { osNotify, type OsNotifyPayload } from "@/lib/osNotify";
 import { isPushLive, type PushPayload } from "@/lib/webPush";
@@ -119,12 +119,14 @@ export function seedName(
   }));
 }
 
-export function knownFanUser(qc: QueryClient, accountId: string, fanId: FanId, user: NotificationUser): NotificationUser {
+export function knownFanUser(
+  qc: QueryClient, accountId: string, fanId: FanId, user: NotificationUser,
+): NotificationUser {
   const cached = qc.getQueryData<OFUserName | null>(ofUserNameKey(accountId, fanId));
   const row = findFanChatRow(qc, accountId, fanId)?.withUser;
   return {
     ...user,
-    name: pickFanName([cached, row, user]),
+    name: pickFanName([user, ...fanSources(row, cached ?? undefined)]),
     username: user.username || cached?.username || row?.username,
     avatar: user.avatar || cached?.avatar || row?.avatar || undefined,
   };
@@ -350,12 +352,13 @@ export function toastArrival(aid: string, raw: unknown, now = Date.now()): Arriv
 
 export function dmArrival(target: ChatTarget, now = Date.now()): Arrival {
   const { accountId: aid, fanId, msg, fromId } = target;
-  const fromUser = (msg.fromUser ?? {}) as NotificationUser;
-  const user: NotificationUser = {
+  const fromUser = msg.fromUser;
+  const user = {
     id: fromId,
-    name: fromUser.name || fromUser.username,
-    username: fromUser.username,
-    avatar: fromUser.avatar,
+    name: fromUser?.name,
+    username: fromUser?.username,
+    displayName: fromUser?.displayName,
+    avatar: fromUser?.avatar,
   };
   const rawText = (typeof msg.text === "string" ? msg.text : "").trim();
   const tip = !!msg.isTip;
@@ -382,18 +385,14 @@ export interface PurchaseNotified {
   amount_cents?: number;
   created_at?: string | null;
   name?: string | null;
+  displayName?: string | null;
 }
 
 // The id is OF's own, unprefixed: it MUST equal the feed's id for this purchase or rail/bell dedupe fails.
 export function purchaseArrival(
-  aid: string, p: PurchaseNotified, cached: NotificationUser | null | undefined, now = Date.now(),
+  aid: string, p: PurchaseNotified, now = Date.now(),
 ): Arrival {
-  const user: NotificationUser = {
-    id: p.fan_id,
-    name: p.name || cached?.name,
-    username: cached?.username,
-    avatar: cached?.avatar,
-  };
+  const user = { id: p.fan_id, name: p.name || undefined, displayName: p.displayName };
   const cents = Number(p.amount_cents);
   return {
     id: String(p.notif_id),

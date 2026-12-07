@@ -11,7 +11,7 @@ import json  # noqa: E402
 from datetime import datetime, timedelta  # noqa: E402
 from types import SimpleNamespace  # noqa: E402
 
-from sqlalchemy import update  # noqa: E402
+from sqlalchemy import select, update  # noqa: E402
 
 import inbound_describe  # noqa: E402
 import llm_client  # noqa: E402
@@ -21,9 +21,9 @@ from automations._router_jev import GateError  # noqa: E402
 from automations import welcome_chatter_for_info as wc  # noqa: E402
 from automations.fan_state import fan_state  # noqa: E402
 from db.engine import get_session  # noqa: E402
-from db.models import Fan, Message, SkipList  # noqa: E402
+from db.models import AutomationRule, Fan, Message, SkipList, VaultItem, VaultSend  # noqa: E402
 import automation_executor as ax  # noqa: E402
-from _gc_fixtures import FakeOF, _add_msgs, _seed_account, _seed_fan  # noqa: E402
+from _gc_fixtures import FakeOF, _add_msgs, _enable_welcome, _seed_account, _seed_fan  # noqa: E402
 from fans import _pic_rating  # noqa: E402
 
 KIND = "welcome_chatter_for_info"
@@ -91,6 +91,7 @@ def _use_fake() -> NowOF:
 
 async def _graduate_fan(aid: str, fid: int) -> None:
     await _seed_account(aid)
+    await _enable_welcome(aid)
     await _seed_fan(aid, fid)
     await _add_msgs(aid, fid, [("in", "hey")])
     async with get_session() as s:
@@ -164,6 +165,7 @@ async def case_close_enters_the_step_and_defers_the_skiplist():
 async def case_cutoff_close_enters_with_too_long():
     aid, fid = "acc_rate2", 8102
     await _seed_account(aid)
+    await _enable_welcome(aid)
     await _seed_fan(aid, fid)
     await _add_msgs(aid, fid, [("in", f"msg {i}") for i in range(10)])
     _use_fake()
@@ -340,6 +342,63 @@ async def case_not_a_dick_pic_gets_a_normal_reply_once():
     assert len(fakes.jev) == 1, fakes.jev
 
 
+async def case_discount_screens_every_pending_attachment():
+    aid, fid = "acc_rate_discount_screen", 8210
+    fake, fakes = await _rated(aid, fid)
+    mid = await _say(aid, fid, "two photos", pic=True)
+    async with get_session() as s:
+        row = await s.get(Message, (aid, fid, mid))
+        raw = json.loads(row.raw_json)
+        raw["media"] *= 2
+        row.raw_json, row.media_count = json.dumps(raw), 2
+    classify = wcfi_rate.classify
+
+    async def second_is_flagged(*args):
+        fakes.bucket = "minor_or_unclear" if fakes.jev else "big"
+        return await classify(*args)
+
+    wcfi_rate.classify = second_is_flagged
+    await _tick(aid)
+    assert len(fake.sent) == 1 and len(fakes.jev) == 2, fake.sent
+    assert (await _st(aid, fid))["done_reason"] == "flagged"
+
+
+async def case_photo_screening_resumes_after_the_per_pass_limit():
+    aid, fid = "acc_rate_photo_batch", 8213
+    fake, fakes = await _entered(aid, fid)
+    for i in range(wcfi_rate._PICS_PER_PASS + 1):
+        await _say(aid, fid, f"photo {i}", pic=True)
+    await _tick(aid)
+    assert len(fake.sent) == 1 and len(fakes.jev) == wcfi_rate._PICS_PER_PASS
+    assert len((await _st(aid, fid))["photo_verdicts"]) == wcfi_rate._PICS_PER_PASS
+    fakes.bucket = "minor_or_unclear"
+    await _tick(aid)
+    assert len(fake.sent) == 1 and len(fakes.jev) == wcfi_rate._PICS_PER_PASS + 1
+    assert fakes.jev[-1][1] == "photo 0"
+    assert (await _st(aid, fid))["done_reason"] == "flagged"
+
+
+async def case_bundle_discount_rechecks_media_and_allows_its_original_send():
+    for fid, tier in [(8211, "explicit"), (8212, "suggestive")]:
+        aid = f"acc_rate_bundle_{fid}"
+        fake, _ = await _rated(aid, fid)
+        async with get_session() as s:
+            fan = await s.get(Fan, (aid, fid))
+            fields = json.loads(fan.custom_fields)
+            close = fields[wcfi_offers.STATE_KEY]
+            close.update(arm="bundle", bundle={"photos": 2, "videos": 0})
+            fan.custom_fields = json.dumps(fields)
+            for mid in close["media_ids"]:
+                s.add(VaultItem(account_id=aid, media_id=mid, kind="photo", created_at=datetime.utcnow(),
+                                explicitness_tier=tier, ai_fields_json='{"people_count": 1}'))
+            assert close["msg_id"] is not None
+            assert (await s.execute(select(VaultSend).where(
+                VaultSend.account_id == aid, VaultSend.message_id == close["msg_id"]))).scalars().all()
+        await _tick(aid)
+        assert len(fake.sent) == (1 if tier == "explicit" else 2), fake.sent
+        assert (await _st(aid, fid))["done_reason"] == "rated"
+
+
 async def case_restart_after_rating_sends_the_discount_once():
     aid, fid = "acc_rate10", 8110
     fake, _ = await _entered(aid, fid)
@@ -376,10 +435,15 @@ def case_discount_offer_rows():
 def case_bucket_of_fails_closed():
     assert wcfi_rate.bucket_of("big", {"big": 0.8, "minor_or_unclear": 0.05}) == "big"
     assert wcfi_rate.bucket_of("big", {"big": 0.6, "minor_or_unclear": 0.2}) == "minor_or_unclear"
-    assert wcfi_rate.bucket_of("minor_or_unclear", {}) == "minor_or_unclear"
-    for probs in ({"big": 0.9}, {"minor_or_unclear": float("nan")}, {"minor_or_unclear": None},
-                  {"minor_or_unclear": "x"}, {"minor_or_unclear": 0.15}):
-        assert wcfi_rate.bucket_of("big", probs) == "minor_or_unclear", probs
+    assert wcfi_rate.bucket_of("minor_or_unclear", {"minor_or_unclear": 0.01}) == "minor_or_unclear"
+    assert wcfi_rate.bucket_of("big", {"minor_or_unclear": 0.15}) == "minor_or_unclear"
+    for probs in ({}, {"minor_or_unclear": float("nan")}, {"minor_or_unclear": None},
+                  {"minor_or_unclear": "x"}, {"minor_or_unclear": -0.01}, {"minor_or_unclear": 1.01}):
+        try:
+            wcfi_rate.bucket_of("big", probs)
+        except GateError:
+            continue
+        raise AssertionError(f"invalid age probability accepted: {probs}")
     try:
         wcfi_rate.bucket_of("tiny", {})
     except GateError:
@@ -405,7 +469,8 @@ def case_flags_and_discount_outcome_rows():
     for bucket, want in [(None, True), ("minor_or_unclear", True), ("big", False), ("not_dick_pic", False)]:
         assert wcfi_rate.flags(bucket) is want, bucket
     for outcome, want in [("sent", True), ("already", True), ("owned", True), ("ineligible", True),
-                          ("uncertain", True), ("failed", True), ("dry_run", False), ("unsent", False)]:
+                          ("uncertain", True), ("failed", True), ("stale_payload", True),
+                          ("dry_run", False), ("unsent", False)]:
         assert wcfi_rate.discount_settled(outcome) is want, outcome
 
 
@@ -417,6 +482,35 @@ async def _rated(aid: str, fid: int):
         cf[wcfi_rate.STATE_KEY]["rated_at"] = datetime.utcnow().isoformat()
         f.custom_fields = json.dumps(cf)
     return fake, fakes
+
+
+async def case_operator_already_replied_before_discount_retry():
+    aid, fid = "acc_rate_operator_snapshot", 8191
+    fake, _ = await _rated(aid, fid)
+    async with get_session() as s:
+        s.add(Message(account_id=aid, fan_id=fid, message_id=fid * 10_000 + 9999,
+                      direction="out", body="I'll take it from here", created_at=datetime.utcnow()))
+    await _tick(aid)
+    assert len(fake.sent) == 1, fake.sent
+    assert (await _st(aid, fid))["done_at"]
+
+
+async def case_sweep_skips_preview_and_respects_fan_scope():
+    aid, first, second = "acc_rate_sweep_scope", 8192, 8193
+    await _entered(aid, first)
+    await _entered(aid, second)
+    await _tick(aid, dry_run=True, only_fan_ids=[first], tuning={"rate_pic": False})
+    assert not (await _st(aid, first)).get("done_at")
+    async with get_session() as s:
+        for fid in (first, second):
+            f = await s.get(Fan, (aid, fid))
+            cf = json.loads(f.custom_fields)
+            cf[wcfi_rate.STATE_KEY]["close_at"] = "2020-01-01T00:00:00"
+            f.custom_fields = json.dumps(cf)
+    await _tick(aid, dry_run=True, only_fan_ids=[first])
+    assert await _listed(aid, first) is None and await _listed(aid, second) is None
+    await _tick(aid, only_fan_ids=[first])
+    assert await _listed(aid, first) is not None and await _listed(aid, second) is None
 
 
 async def case_operator_reply_during_the_wait_holds_the_discount():
@@ -479,17 +573,21 @@ async def case_owned_during_the_pacing_wait_skips_the_discount():
 async def case_close_stamp_and_rate_state_land_together():
     aid, fid = "acc_rate15", 8115
     await _seed_account(aid)
+    await _enable_welcome(aid)
     await _seed_fan(aid, fid)
     now = datetime.utcnow()
     async with get_session() as s:
         s.add(Message(account_id=aid, fan_id=fid, message_id=77015, direction="out", body="gift",
-                      price_cents=1500, created_at=now))
+                      price_cents=1500, media_ids="[501]", created_at=now - timedelta(minutes=2)))
+        s.add(Message(account_id=aid, fan_id=fid, message_id=77016, direction="out", body="other gift",
+                      price_cents=1500, media_ids="[777]", created_at=now - timedelta(minutes=1)))
     rate = {"close_reason": "info"}
     await wc._CloseStamps(aid, fid, rate).done(now, None, wc._ClosingPPV("gift", [501], 1500))
     async with get_session() as s:
         f = await s.get(Fan, (aid, fid))
     st = fan_state(f, wcfi_rate.STATE_KEY)
     assert f.gather_close_at is not None and st["close_msg_id"] == "77015" and wcfi_rate.active(st), st
+    assert st["close_at"] == (now - timedelta(minutes=2)).isoformat()
     t = SimpleNamespace(cfg=SimpleNamespace(rate_on=True, account_id=aid), c=SimpleNamespace(fan_id=fid),
                         f=Fan(account_id=aid, fan_id=fid), close_outcome="already",
                         out=SimpleNamespace(kind=None))
@@ -551,9 +649,57 @@ async def case_failed_discount_retries_next_tick():
     await _tick(aid)
     st = await _st(aid, fid)
     assert len(fake.sent) == 1 and not st.get("done_at"), (fake.sent, st)
-    await _tick(aid)
+    await _tick(aid, tuning={"rate_discount_pct": 20, "rate_discount_caption": "new caption"})
     assert len(fake.sent) == 2 and fake.sent[-1][2].get("price") == 6.0, fake.sent
     assert (await _st(aid, fid))["done_reason"] == "rated"
+
+
+async def case_rating_retry_reuses_the_photo_verdict():
+    aid, fid = "acc_rate_reuse_verdict", 8194
+    fake, fakes = await _entered(aid, fid)
+    real = fake.send_message
+
+    def flaky(chat_id, text, **kw):
+        if text == RATING:
+            fake.send_message = real
+            raise _Refused("slow down")
+        return real(chat_id, text, **kw)
+
+    fake.send_message = flaky
+    pic = await _say(aid, fid, "here u go", pic=True)
+    await _tick(aid)
+    assert (await _st(aid, fid))["pending_rating"]["pic_id"] == str(pic)
+    await _tick(aid)
+    assert _texts(fake).count(RATING) == 1 and len(fakes.downloads) == len(fakes.jev) == 1, fake.sent
+    assert (await _st(aid, fid))["pending_rating"] is None
+
+
+async def case_unreadable_photo_keeps_the_earlier_rating_retry():
+    aid, fid = "acc_rate_independent_retries", 8195
+    fake, _ = await _entered(aid, fid)
+    real_send = fake.send_message
+
+    def refuse_rating(chat_id, text, **kw):
+        if text == RATING:
+            raise _Refused("slow down")
+        return real_send(chat_id, text, **kw)
+
+    fake.send_message = refuse_rating
+    first = await _say(aid, fid, "first", pic=True)
+    await _tick(aid)
+    pending = (await _st(aid, fid))["pending_rating"]
+    assert pending["pic_id"] == str(first) and pending["tries"] == 1
+
+    async def unavailable(*_args):
+        return []
+
+    wcfi_rate.download_frames = unavailable
+    second = await _say(aid, fid, "second", pic=True)
+    await _tick(aid)
+    st = await _st(aid, fid)
+    assert st["pending_rating"] == pending, st
+    assert st["photo_verdicts"][f"{second}:0:"]["tries"] == 1, st
+    assert _texts(fake).count(RATING) == 0
 
 
 async def case_sweep_runs_before_the_llm_key_gate():
@@ -603,6 +749,7 @@ async def case_full_ai_release_reaches_fans_outside_the_audience():
 async def case_cutoff_close_pushes_nick_and_notes():
     aid, fid = "acc_rate21", 8121
     await _seed_account(aid)
+    await _enable_welcome(aid)
     await _seed_fan(aid, fid)
     async with get_session() as s:
         f = await s.get(Fan, (aid, fid))
@@ -616,6 +763,59 @@ async def case_cutoff_close_pushes_nick_and_notes():
     await _tick(aid)
     assert (await _st(aid, fid))["close_reason"] == "too_long"
     assert [k for k, _ in pushed] == ["nick", "note"] and "hiking" in pushed[1][1], pushed
+
+
+async def case_ruleless_run_preserves_active_rate_funnel():
+    aid, fid = "acc_rate_ruleless", 8210
+    fake, _ = await _entered(aid, fid)
+    before = await _st(aid, fid)
+    await _say(aid, fid, "hey again")
+    async with get_session() as s:
+        await s.execute(update(AutomationRule).where(AutomationRule.account_id == aid).values(is_enabled=False))
+    await _tick(aid)
+    assert await _st(aid, fid) == before
+    assert await _listed(aid, fid) is None and len(fake.sent) == 1
+
+
+async def case_missing_photo_keys_park_pending_photo_sends():
+    aid, fid = "acc_rate_nokeys", 8211
+    fake, fakes = await _entered(aid, fid)
+
+    async def no_keys(_aid):
+        return False
+
+    wcfi_rate.keys_ready = no_keys
+    await _say(aid, fid, "thanks babe")
+    await _tick(aid)
+    await _say(aid, fid, "what are u doing")
+    await _tick(aid)
+    assert _texts(fake)[1:] == [CHAT, ASK], fake.sent
+    await _say(aid, fid, "here", pic=True)
+    for _ in range(3):
+        res = await _tick(aid)
+        assert res["newly_skiplisted"] == 0, res
+    st = await _st(aid, fid)
+    assert len(fake.sent) == 3 and not fakes.downloads and not fakes.jev, fake.sent
+    assert not st.get("done_at") and not st.get("pending_rating") and not st.get("seen"), st
+    assert await _listed(aid, fid) is None
+    async with get_session() as s:
+        f = await s.get(Fan, (aid, fid))
+        assert wcfi_rate.FLAG_TAG not in json.loads(f.tags or "[]") and f.automation_paused_until is None
+        cf = json.loads(f.custom_fields)
+        cf[wcfi_rate.STATE_KEY]["rated_at"] = datetime.utcnow().isoformat(timespec="seconds")
+        f.custom_fields = json.dumps(cf)
+    await _tick(aid)
+    assert len(fake.sent) == 3 and not fakes.jev, fake.sent
+    assert not (await _st(aid, fid)).get("done_at")
+    fakes.install()
+    await _tick(aid)
+    assert len(fake.sent) == 4 and fake.sent[-1][2].get("price") == 6.0, fake.sent
+    assert (await _st(aid, fid))["done_reason"] == "rated"
+
+
+def case_subminimum_standard_closing_price_uses_legacy_default():
+    ppv = wc._closing_ppv_of({**CLOSING, "closing_ppv_price_cents": 100})
+    assert ppv.price_cents == 1000
 
 
 if __name__ == "__main__":

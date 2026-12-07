@@ -7,6 +7,19 @@ export interface FanNameSource {
   username?: string | null;
 }
 
+type Profile = FanNameSource & { notice?: string | null };
+type CrmName = { custom_nickname?: string | null; of_display_name?: string | null };
+
+export function fanSources(row: Profile | undefined, profile: Profile | null | undefined, crm?: CrmName | null) {
+  const snapshot = profile === null ? { displayName: null, notice: null } : profile;
+  const fallback = {
+    ...row,
+    displayName: snapshot && "displayName" in snapshot ? null : row?.displayName,
+    notice: snapshot && "notice" in snapshot ? null : row?.notice,
+  };
+  return [snapshot, { customNickname: crm?.custom_nickname }, fallback, { name: crm?.of_display_name }] as const;
+}
+
 type Source = FanNameSource | null | undefined;
 
 // The Creator's own label for a fan (OF displayName, our nickname) beats the fan's OF name: chatters know him by it.

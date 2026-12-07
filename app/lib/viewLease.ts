@@ -9,6 +9,7 @@ export const OPENED_WAIT_MS = 5_000;
 export const APP_OPEN_WARM_FALLBACK_MS = 90_000;
 
 let memoTab: string | null = null;
+let openGen = 0;
 
 function randomId(): string {
   try {
@@ -24,34 +25,69 @@ export function tabId(): string {
   return memoTab;
 }
 
-export interface LeaseAnswer {
+export function nextOpen(): number {
+  return ++openGen;
+}
+
+interface LeaseAnswer {
   leased: string[];
   ttl_s: number;
   warm: "started" | "reused" | "none";
 }
 
+const warmed = (warm: unknown) => warm === "started" || warm === "reused";
+
+export interface LeasePosted {
+  leased: string[];
+  ttl_s: number;
+  covered: boolean;
+}
+
+const LEASE_ACK_MS = 5_000;
+const resumeListeners = new Set<(covered: Promise<boolean>) => void>();
+
+export function onResumeWarm(fn: (covered: Promise<boolean>) => void): () => void {
+  resumeListeners.add(fn);
+  return () => { resumeListeners.delete(fn); };
+}
+
+export function postResumeLease(body: LeaseBody, open: number): Promise<LeasePosted> {
+  const post = postLease(body, open);
+  const covered = new Promise<boolean>((resolve) => {
+    const timer = setTimeout(() => resolve(false), LEASE_ACK_MS);
+    void post.then((ack) => resolve(ack.covered), () => resolve(false)).finally(() => clearTimeout(timer));
+  });
+  for (const fn of resumeListeners) fn(covered);
+  return post;
+}
+
 interface CellLeaseState {
   opening: boolean;
+  open: number;
   opened: Set<string>;
   held: Set<string>;
-  flight?: Promise<LeaseAnswer>;
+  flight?: Promise<LeasePosted>;
 }
 
 const cellLeases = new Map<string, CellLeaseState>();
 
-export async function postLease(body: LeaseBody): Promise<LeaseAnswer> {
-  if (!cellMode()) return relay.post<LeaseAnswer>("/admin/view-lease", body);
+export async function postLease(body: LeaseBody, open: number): Promise<LeasePosted> {
+  openGen = Math.max(openGen, open);
+  if (!cellMode()) {
+    const { leased, ttl_s, warm } = await relay.post<LeaseAnswer>("/admin/view-lease", body);
+    return { leased, ttl_s, covered: body.opened && warmed(warm) };
+  }
   const map = await loadCellMap();
   const key = JSON.stringify([map.actor, body.tab]);
   let state = cellLeases.get(key);
   if (!state) {
-    state = { opening: false, opened: new Set(), held: new Set() };
+    state = { opening: false, open: 0, opened: new Set(), held: new Set() };
     cellLeases.set(key, state);
   }
   const previous = state.flight;
   const pending = previous
-    ? previous.catch(() => {}).then(() => postCellLease(body, state, map))
-    : postCellLease(body, state, map);
+    ? previous.catch(() => {}).then(() => postCellLease(body, open, state, map))
+    : postCellLease(body, open, state, map);
   state.flight = pending;
   try {
     return await pending;
@@ -60,7 +96,11 @@ export async function postLease(body: LeaseBody): Promise<LeaseAnswer> {
   }
 }
 
-async function postCellLease(body: LeaseBody, state: CellLeaseState, map: CellMap): Promise<LeaseAnswer> {
+async function postCellLease(body: LeaseBody, open: number, state: CellLeaseState, map: CellMap): Promise<LeasePosted> {
+  if (body.opened && open > state.open) {
+    state.open = open;
+    state.opened.clear();
+  }
   state.opening ||= body.opened;
   const held = new Set(body.account_ids);
   const ids = [...held, ...(body.selected && !held.has(body.selected) ? [body.selected] : [])];
@@ -77,7 +117,7 @@ async function postCellLease(body: LeaseBody, state: CellLeaseState, map: CellMa
     const answer = await relay.post<LeaseAnswer>("/admin/view-lease", {
       ...body, opened, account_ids: accounts.filter((id) => held.has(id)),
       selected: body.selected && accounts.includes(body.selected) ? body.selected : null,
-    }, { cellId }, AbortSignal.timeout(5_000));
+    }, { cellId }, AbortSignal.timeout(LEASE_ACK_MS));
     if (opened) state.opened.add(cellId);
     if (!accounts.length) state.held.delete(cellId);
     return answer;
@@ -85,11 +125,10 @@ async function postCellLease(body: LeaseBody, state: CellLeaseState, map: CellMa
   const answers = settled.flatMap((r) => r.status === "fulfilled" ? [r.value] : []);
   const failure = settled.find((r) => r.status === "rejected");
   if (!answers.length && failure) throw failure.reason;
-  const warms = answers.map((a) => a.warm);
   return {
     leased: [...new Set(answers.flatMap((a) => a.leased))],
     ttl_s: answers[0]?.ttl_s ?? 0,
-    warm: warms.includes("started") ? "started" : warms.includes("reused") ? "reused" : "none",
+    covered: body.opened && !failure && answers.length > 0 && answers.every((a) => warmed(a.warm)),
   };
 }
 

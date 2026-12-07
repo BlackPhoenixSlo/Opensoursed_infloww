@@ -129,7 +129,7 @@ def case_agency_block_precedes_learned_and_static_rewrites():
         seed_id=1, max_bubbles=3, max_chars=500, lang="en", restrict_lang="en",
         echo_of=None, style_on=False, recent_out=(), allow_empty=False,
         banned_words=["geheimnis", "meet"], banned_mode="block", nonnative_on=False,
-        spacing_on=False, name_protect=(), every_clause=False,
+        spacing_on=False, name_protect=(),
     )
     for word in ctx.banned_words:
         shaped = _reply_shape.shape_parts(f"About {word}", ctx)

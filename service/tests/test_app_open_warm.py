@@ -13,6 +13,7 @@ import contextlib  # noqa: E402
 import logging  # noqa: E402
 import time  # noqa: E402
 import types  # noqa: E402
+from unittest.mock import patch  # noqa: E402
 
 import account_health  # noqa: E402
 import accounts  # noqa: E402
@@ -213,17 +214,17 @@ def case_reuse_decision_table():
 
 async def case_shared_refresher_reuses_only_a_fresh_chats_window():
     import relay_cache
+    import server
     import shared_refresher as sr
     saved = (sr.ENABLED, sr.last_refresh, sr.cycle_for)
     sr.ENABLED, sr.cycle_for = True, (lambda _a: 600.0)
     sr.last_refresh = lambda _a: CLOCK[0] - 10.0
     try:
-        with _patched():
+        with _patched(), patch.object(SERVER, "chats_window_fresh", server.chats_window_fresh, create=True):
             relay_cache.invalidate("list_chats", P1A)
             relay_cache.put("list_chats", P1A, WINDOW_KEY, {"list": []}, 600.0)
             relay_cache.invalidate("list_chats", P1B)
-            relay_cache.put("list_chats", P1B, WINDOW_KEY, {"list": []}, 600.0)
-            relay_cache._cache[("list_chats", P1B, WINDOW_KEY)] = ({"list": []}, time.monotonic() - 1.0)
+            relay_cache.put("list_chats", P1B, WINDOW_KEY, {"list": []}, -1.0)
             relay_cache.invalidate("list_chats", P2A)
             got = await aow.start(("user", "u1"), [P1A, P1B, P2A], leased_first=())
             assert got == {P1A: "reused", P1B: "started", P2A: "started"}, \

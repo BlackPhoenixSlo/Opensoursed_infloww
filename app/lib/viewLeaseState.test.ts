@@ -1,18 +1,18 @@
 import { describe, expect, it } from "vitest";
 
 import {
-  canPost, INITIAL_LEASE, leaseBody, SELECTED_SOURCE, shouldPostNow, sortedIds, union, viewLeaseReducer, type Action,
-  type ViewLeaseState,
+  canPost, INITIAL_LEASE, leaseBody, nextSend, RESUME_WARM_MS, SELECTED_SOURCE, shouldPostNow, sortedIds, startLease,
+  union, viewLeaseReducer, type Action, type Send, type ViewLeaseState,
 } from "./viewLeaseState";
 
 const run = (actions: Action[], from: ViewLeaseState = INITIAL_LEASE) => actions.reduce(viewLeaseReducer, from);
 const select = (id: string): Action => ({ type: "Hold", source: SELECTED_SOURCE, accountIds: [id] });
 const unselect: Action = { type: "Release", source: SELECTED_SOURCE };
 const opened: Action = { type: "Opened" };
-const posted = (o: boolean): Action => ({ type: "Posted", opened: o });
+const posted = (o: boolean, opens = 0): Action => ({ type: "Posted", opened: o, opens });
 const hold = (source: string, ...ids: string[]): Action => ({ type: "Hold", source, accountIds: ids });
 const release = (source: string): Action => ({ type: "Release", source });
-const hidden = (h: boolean): Action => ({ type: "Visibility", hidden: h });
+const hidden = (h: boolean, at = 0): Action => ({ type: h ? "Hidden" : "Shown", at });
 const idle = (i: boolean): Action => ({ type: "Idle", idle: i });
 
 describe("viewLeaseReducer: Opened and Posted", () => {
@@ -158,6 +158,102 @@ describe("Visibility and Idle: a hidden or idle tab renews nothing", () => {
     expect(canPost(s)).toBe(true);
     expect(leaseBody(s, "t").account_ids).toEqual([]);
     expect(shouldPostNow(s, viewLeaseReducer(s, hold("strip", "A", "B")))).toBe(false);
+  });
+});
+
+describe("Resume: shown after RESUME_WARM_MS hidden, or a bfcache restore, re-sends opened", () => {
+  const MIN = 60_000;
+  const sent = run([opened, posted(true), hold("strip", "A")]);
+  const gone = run([hidden(true, 1_000)], sent);
+  const away = (ms: number, a: Action[] = []) => run([...a, hidden(false, 1_000 + ms)], gone);
+  const resumed: Action = { type: "Resumed" };
+  it.each<[string, ViewLeaseState, ViewLeaseState, boolean, string[]]>([
+    ["hidden 6 min, shown: opened posted at once", gone, away(6 * MIN), true, ["A"]],
+    ["hidden exactly RESUME_WARM_MS: opened", gone, away(RESUME_WARM_MS), true, ["A"]],
+    ["hidden 1 min, shown: a plain renewal", gone, away(MIN), false, ["A"]],
+    ["hidden just under RESUME_WARM_MS: a plain renewal", gone, away(RESUME_WARM_MS - 1), false, ["A"]],
+    ["hidden 6 min, shown in Idle mode: opened, leasing nothing", run([idle(true)], gone),
+      away(6 * MIN, [idle(true)]), true, []],
+    ["pageshow persisted (bfcache restore): opened", sent, run([resumed], sent), true, ["A"]],
+    ["pageshow persisted while hidden: opened, leasing nothing", gone, run([resumed], gone), true, []],
+  ])("%s", (_name, prev, next, open, leased) => {
+    expect(shouldPostNow(prev, next)).toBe(true);
+    const b = leaseBody(next, "t");
+    expect({ opened: b.opened, account_ids: b.account_ids }).toEqual({ opened: open, account_ids: leased });
+  });
+
+  it("each resume is one new open; its answer ends it", () => {
+    const once = away(6 * MIN, [{ type: "Cached", at: 1_000 }]);
+    expect(once.opens).toBe(1);
+    expect(viewLeaseReducer(once, resumed).opens).toBe(1);
+    const done = run([resumed, posted(true, 1)], once);
+    expect(leaseBody(done, "t").opened).toBe(false);
+    expect(run([resumed], done).opens).toBe(2);
+  });
+
+  it("an older open's late answer does not end a newer resume's open", () => {
+    const back = run([resumed], sent);
+    const late = viewLeaseReducer(back, posted(true, 0));
+    expect(late).toBe(back);
+    expect(leaseBody(late, "t").opened).toBe(true);
+  });
+
+  it("a load not yet answered advances on a qualifying return", () => {
+    const loading = run([opened, hidden(true, 0), hidden(false, 10 * MIN), posted(true, 0)]);
+    expect(loading.opens).toBe(1);
+    expect(leaseBody(loading, "t").opened).toBe(true);
+  });
+
+  it("a visible tab's bfcache restore posts even with no lease change", () => {
+    expect(shouldPostNow(sent, run([resumed], sent))).toBe(true);
+    expect(shouldPostNow(sent, run([posted(false)], sent))).toBe(false);
+  });
+});
+
+describe("nextSend: the reducer owns the in-flight open and its generation", () => {
+  const G = 7;
+  const at = (actions: Action[]) => run(actions, startLease(G));
+  const posting = (opens: number): Action => ({ type: "Posting", opens });
+  const failed = (opens: number): Action => ({ type: "Failed", opened: true, opens });
+  const back = [hidden(true, 0), hidden(false, 10 * 60_000)];
+  it.each<[string, Action[], Send | null, boolean]>([
+    ["not ready: nothing", [], null, true],
+    ["the load's open is plain, on the mount's generation", [opened], "plain", true],
+    ["while it is out a visible tab still renews, without opened", [opened, posting(G)], "plain", false],
+    ["while it is out a hidden tab sends nothing", [opened, posting(G), hidden(true)], null, false],
+    ["a failed open is sent again", [opened, posting(G), failed(G)], "plain", true],
+    ["an answered open renews plain", [opened, posting(G), posted(true, G)], "plain", false],
+    ["a qualifying return is a resume", [opened, posting(G), posted(true, G), ...back], "resume", true],
+    ["a return while the load's open is out is a resume", [opened, posting(G), ...back], "resume", true],
+    ["the load's late answer leaves the resume pending", [opened, posting(G), ...back, posted(true, G)], "resume", true],
+    ["the resume out: plain renewals", [opened, posting(G), ...back, posting(G + 1)], "plain", false],
+    ["the resume failed: resumed again", [opened, ...back, posting(G + 1), failed(G + 1)], "resume", true],
+    ["a plain post's failure does not release the open", [opened, posting(G),
+      { type: "Failed", opened: false, opens: G }], "plain", false],
+  ])("%s", (_name, actions, send, open) => {
+    const s = at(actions);
+    expect(nextSend(s)).toBe(send);
+    expect(leaseBody(s, "t").opened).toBe(open);
+  });
+
+  it("the generation is the mount's, plus one per reopen", () => {
+    expect(at([opened, ...back, ...back]).opens).toBe(G + 2);
+  });
+
+  it.each<[string, Action[], Action]>([
+    ["Posting", [opened], posting(G)],
+    ["a Failed open while hidden (the tick retries it)", [opened, posting(G), hidden(true)], failed(G)],
+    ["a Posted open", [opened, posting(G)], posted(true, G)],
+  ])("%s posts nothing by itself", (_name, actions, action) => {
+    const prev = at(actions);
+    expect(shouldPostNow(prev, viewLeaseReducer(prev, action))).toBe(false);
+  });
+
+  it("a union gain while the open is out posts a renewal at once", () => {
+    const prev = at([opened, posting(G)]);
+    const next = viewLeaseReducer(prev, hold("strip", "A"));
+    expect(shouldPostNow(prev, next)).toBe(true);
+    expect(leaseBody(next, "t")).toEqual({ tab: "t", account_ids: ["A"], selected: null, opened: false });
   });
 });
 

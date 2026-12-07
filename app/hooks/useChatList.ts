@@ -18,12 +18,12 @@ import {
 import { useScope, type Scope } from "@/contexts/ScopeContext";
 import { eventBus } from "@/lib/events";
 import { cellMode } from "@/lib/cellFlag";
-import { isDeepRefused, isExpiredSession, isRateLimited, isUnknownAccount, relay, relayFocus, RelayError, type OFChatItem, type OFChatsResp, type OFUserMini, type AccountMeta } from "@/lib/relay";
+import { onResumeWarm } from "@/lib/viewLease";
+import { isDeepRefused, isExpiredSession, isRateLimited, isUnknownAccount, relay, relayFocus, RelayError, type OFChatItem, type OFChatsResp, type AccountMeta } from "@/lib/relay";
 import { askCells, cellBundle, cellScopeToken, currentCellMap, forgetCellInbox, useCellMap, useInboxCellStatus } from "@/lib/cellMap";
 import { bundleChats, cellSort, loadingAccounts, mergeCellRows, nextCellCursors, spliceHead, tokenOf, type CellMap } from "@/lib/cellInbox";
 import { resyncAction } from "@/lib/cellBusReducer";
 import { invalidateVaultQueries } from "@/lib/vaultInvalidation";
-import { fanIdFromParam, type FanId } from "@/lib/fanId";
 import { CHATS_PAGE } from "@/lib/screenBundle";
 import {
   chatRowKey, commitChatPages, compareChats, completeUnreadView, decodeChatsKey, isLiveView, localSeq, replayCachedPage,
@@ -36,8 +36,8 @@ import { perfDelivered, perfError, perfLog, perfOpId, perfPaintPending } from "@
 import { directIds, markDirect, markUnknown, seenNow, unknownIds, useUnknownAccounts, type Seen } from "@/lib/unknownAccounts";
 import { useAccounts, usePlatformAccounts } from "./useAccounts";
 import { useAccountPlatform } from "./useCan";
-import { rosterSettled, rowCan, useRosterRef, waitAccountRow, type RosterSourceLike } from "./useAccountRow";
-import { avatarThumb, mergeOFUserName, ofUserNameKey, type OFUserName } from "./useOFUser";
+import { useRosterRef, type RosterSourceLike } from "./useAccountRow";
+import { enrichWithUsers } from "./fanNames";
 import {
   initialLoadMore, listCaller, loadMoreReducer, mayAutoPage, pendingFor, startedBy, type Busy, type ListCaller, type LoadMoreAction, type Pending,
 } from "./chatListLoadMore";
@@ -98,12 +98,6 @@ interface ChatListParams {
   enabled?: boolean;
 }
 
-interface UserListResp { [id: string]: OFUserMini & {
-  avatarThumbs?: { c50?: string; c144?: string };
-  isActive?: boolean;
-  lastSeen?: string | null;
-} }
-
 export function normalizeChats(resp: OFChatsResp, accountId: string): OFChatItem[] {
   const list = resp.list || resp.chats || [];
   return list.map((c) => {
@@ -118,138 +112,6 @@ export function normalizeChats(resp: OFChatsResp, accountId: string): OFChatItem
     };
   });
 }
-
-// Measured: each 90 s poll re-sent by-ids for every row (13 of an idle open chat's 27 calls/min).
-export const ENRICH_TTL_MS = 10 * 60_000;
-
-export function unenriched(ids: FanId[], accountId: string, now: number, qc: QueryClient): FanId[] {
-  return ids.filter((id) => now - (qc.getQueryData<OFUserName>(ofUserNameKey(accountId, id))?.enrichedAt ?? 0) >= ENRICH_TTL_MS);
-}
-
-export const NAMES_ROSTER_WAIT_MS = 30_000;
-
-export async function enrichWithUsers(
-  chats: OFChatItem[],
-  accountId: string,
-  qc: QueryClient,
-  roster: RosterSourceLike,
-): Promise<OFChatItem[]> {
-  if (chats.length === 0) return chats;
-  const now = Date.now();
-  const ids = unenriched(Array.from(new Set(chats.map((c) => c.withUser.id))).filter(Boolean), accountId, now, qc);
-  if (ids.length === 0) return chats;
-
-  const byId = new Map<FanId, {
-    id: FanId;
-    name?: string;
-    username?: string;
-    avatar?: string | null;
-    isActive?: boolean;
-    lastSeen?: string | null;
-    customNickname?: string | null;
-    displayName?: string | null;
-    notice?: string | null;
-  }>();
-
-  try {
-    const qs = new URLSearchParams();
-    qs.set("ids", ids.join(","));
-    const local = await relay.get<{
-      fans: Record<string, {
-        id: number;
-        name: string | null;
-        username: string | null;
-        avatar: string | null;
-        customNickname: string | null;
-      }>;
-    }>(`/admin/fans/${accountId}/by-ids?${qs.toString()}`);
-    for (const [k, f] of Object.entries(local.fans || {})) {
-      const nid = fanIdFromParam(k);
-      if (nid == null) continue;
-      if (!f.name && !f.username) continue;
-      const profile = {
-        id: nid,
-        name: f.name ?? undefined,
-        username: f.username ?? undefined,
-        avatar: f.avatar ?? null,
-        customNickname: f.customNickname ?? null,
-      };
-      byId.set(nid, profile);
-      mergeOFUserName(qc, accountId, nid, (prev) => ({
-        id: nid,
-        name: profile.name,
-        username: profile.username,
-        avatar: profile.avatar,
-        customNickname: profile.customNickname ?? prev?.customNickname ?? null,
-        enrichedAt: now,
-      }));
-    }
-  } catch (err) {
-    console.warn("[chats] local fans/by-ids failed", err);
-  }
-
-  const missing = ids.filter((id) => !byId.has(id));
-  if (missing.length > 0 && rowCan(await waitAccountRow(qc, roster, accountId, rosterSettled, NAMES_ROSTER_WAIT_MS), "fan_profile")) {
-    const chunks: FanId[][] = [];
-    // /users/list takes at most ~50 ids per call (OF's batch cap).
-    for (let i = 0; i < missing.length; i += 50) chunks.push(missing.slice(i, i + 50));
-
-    const fetchChunk = async (chunk: FanId[]) => {
-      const qs = new URLSearchParams();
-      for (const id of chunk) qs.append("ids", String(id));
-      qs.set("view", "m");
-      try {
-        const resp = await relay.get<UserListResp>(
-          `/api/of/v2/users/list?${qs.toString()}`,
-          { accountId, priority: "background" },
-        );
-        for (const [k, u] of Object.entries(resp || {})) {
-          const nid = fanIdFromParam(k);
-          if (nid == null) continue;
-          const profile = {
-            id: nid,
-            name: u.name,
-            username: u.username,
-            avatar: avatarThumb(u),
-            // `isActive` on /users/list is exists/not banned, not live presence; OF exposes none here.
-            isActive: u.isActive,
-            lastSeen: u.lastSeen ?? null,
-            customNickname: u.customNickname ?? null,
-            displayName: u.displayName ?? null,
-            notice: u.notice ?? null,
-          };
-          byId.set(nid, profile);
-          mergeOFUserName(qc, accountId, nid, (prev) => ({
-            id: nid,
-            name: u.name,
-            username: u.username,
-            avatar: profile.avatar,
-            customNickname: profile.customNickname ?? prev?.customNickname ?? null,
-            displayName: profile.displayName,
-            notice: profile.notice,
-            enrichedAt: now,
-          }));
-        }
-      } catch (err) {
-        console.warn("[chats] enrich users/list failed", err);
-      }
-    };
-
-    // Serialize enrichment batches to reduce contention with the vault picker.
-    await fetchChunk(chunks[0]);
-    for (let i = 1; i < chunks.length; i++) {
-      // eslint-disable-next-line no-await-in-loop
-      await fetchChunk(chunks[i]);
-    }
-  }
-
-  return chats.map((c) => {
-    const u = byId.get(c.withUser.id);
-    if (!u) return c;
-    return { ...c, withUser: { ...c.withUser, ...u } };
-  });
-}
-
 
 const SESSION = Math.random().toString(36).slice(2);
 
@@ -468,10 +330,39 @@ async function fetchCellsPage(
         markDirect(id, seen);
         if (bundled.includes(id)) readDirect(id);
       }
-      for (const c of b.chats) parts.push({ accountId: c.accountId, ...readChatPage(c.body as ScannedChatsResponse, c.accountId, qc, roster) });
+      refreshing = b.refreshing;
+      const cached = refreshing.length
+        ? cellQuery?.state.data as InfiniteData<StampedPage, CellPageParam> | undefined
+        : undefined;
+      for (const c of b.chats) {
+        const id = c.accountId;
+        const cachedFans = new Map<string, OFChatItem>();
+        let cachedRows: OFChatItem[] | undefined;
+        if (cached && refreshing.includes(id)) {
+          for (const [i, page] of cached.pages.entries()) {
+            const param = cached.pageParams[i];
+            const cursor = typeof param === "object" ? param.cellCursors[id] ?? param.offset : param;
+            const rows = page.rows.filter((row) => row.__accountId === id);
+            if (cursor === cursorOf(id) && rows.length) {
+              cachedRows = rows;
+              break;
+            }
+            for (const row of rows) {
+              const key = chatRowKey(row);
+              if (!cachedFans.has(key)) cachedFans.set(key, row);
+            }
+          }
+        }
+        if (cachedRows) {
+          parts.push({ accountId: id, rows: cachedRows, hasMore: false, scanned: 0 });
+          continue;
+        }
+        const page = readChatPage(c.body as ScannedChatsResponse, id, qc, roster);
+        const rows = cachedFans.size ? page.rows.map((row) => cachedFans.get(chatRowKey(row)) ?? row) : page.rows;
+        parts.push({ ...page, accountId: id, rows });
+      }
       const loaded = new Set(b.chats.map((c) => c.accountId));
       partial = bundled.filter((id) => !loaded.has(id) && !direct.has(id));
-      refreshing = b.refreshing;
       retryable = b.retryable.filter((id) => !direct.has(id));
       for (const id of b.expired) expired.add(id);
     }
@@ -718,7 +609,11 @@ function useHeadPagePoll(args: {
       }
     };
 
-    const idlePoll = isLiveView(decodeChatsKey(queryKey));
+    const view = decodeChatsKey(queryKey);
+    const idlePoll = isLiveView(view);
+    const warmOnReturn = view.unfiltered && view.order === "recent" && view.limit === PAGE_SIZE;
+    let returnTimer: ReturnType<typeof setTimeout> | undefined;
+    let returning = false;
     const delay = () => headPollDelay({
       paused: eventBus.isPaused(),
       hidden: typeof document !== "undefined" && document.hidden,
@@ -726,7 +621,7 @@ function useHeadPagePoll(args: {
       idlePoll,
     });
     const schedule = (immediate = false) => {
-      if (cancelled || inFlight) return;
+      if (cancelled || inFlight || returning) return;
       const ms = delay();
       if (ms === null) {
         if (timer) clearTimeout(timer);
@@ -747,6 +642,7 @@ function useHeadPagePoll(args: {
       if (inFlight) return;
       if (timer) clearTimeout(timer);
       timer = undefined;
+      if (returning) return;
       inFlight = true;
       lastRun = Date.now();
       void tick().catch(() => {}).then(() => {
@@ -755,19 +651,38 @@ function useHeadPagePoll(args: {
       });
     };
     const onReturn = () => {
-      if (document.visibilityState === "visible") schedule(Date.now() - lastRun >= RETURN_GAP_MS);
+      if (returning || document.visibilityState !== "visible") return;
+      clearTimeout(returnTimer);
+      returnTimer = setTimeout(() => schedule(Date.now() - lastRun >= RETURN_GAP_MS), 0);
     };
+    const onPageShow = (event: PageTransitionEvent) => { if (event.persisted) onReturn(); };
+    const offResume = warmOnReturn ? onResumeWarm((warm) => {
+      clearTimeout(returnTimer);
+      clearTimeout(timer);
+      timer = undefined;
+      returning = true;
+      void warm.then((covered) => {
+        returning = false;
+        if (cancelled) return;
+        if (covered) lastRun = Date.now();
+        schedule(!covered && document.visibilityState === "visible" && Date.now() - lastRun >= RETURN_GAP_MS);
+      });
+    }) : () => {};
 
     schedule();
     const offFocus = focusManager.subscribe(() => queueMicrotask(() => schedule()));
     document.addEventListener("visibilitychange", onReturn);
     window.addEventListener("focus", onReturn);
+    window.addEventListener("pageshow", onPageShow);
     return () => {
       cancelled = true;
       if (timer) clearTimeout(timer);
+      clearTimeout(returnTimer);
+      offResume();
       offFocus();
       document.removeEventListener("visibilitychange", onReturn);
       window.removeEventListener("focus", onReturn);
+      window.removeEventListener("pageshow", onPageShow);
     };
   }, [enabled, keyHash, qc]);
 }
@@ -936,6 +851,7 @@ export function useChatList(params: ChatListParams = {}) {
     return { grey, loading: new Set([...cellStatus.loading].filter((id) => !grey.has(id))) };
   }, [cellQuery, cellStatus, limit, q.data, q.isPlaceholderData]);
   const fetchedLive = enabled && !q.isPlaceholderData && q.data?.pages[0]?.session === SESSION;
+  const unsettled = useMemo(() => new Set(q.data?.pages.flatMap((page) => page.missing ?? [])), [q.data]);
 
   const nextPage = (p: Pending) =>
     q.fetchNextPage({ cancelRefetch: false }).finally(() => step({ type: "taken", pending: p }));
@@ -972,6 +888,7 @@ export function useChatList(params: ChatListParams = {}) {
     data: rows,
     grey,
     loading,
+    settled: (accountId: string | null) => !unsettled.has(accountId ?? ""),
     pages: q.data?.pages.map((p) => p.rows),
     hasMore: !!q.hasNextPage,
     scanned: q.data?.pages.reduce((sum, p) => sum + (p.scanned ?? p.rows.length), 0) ?? 0,

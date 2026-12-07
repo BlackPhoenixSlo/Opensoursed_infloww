@@ -34,6 +34,8 @@ import json
 from dataclasses import dataclass
 from typing import Literal
 
+OPENER_KEY = "_welcome_opener"
+
 RateAction = Literal["graduate", "finish", "rate", "ask", "chat"]
 Reason = Literal["listed", "mid_funnel", "not_turn", "paused", "muted", "spam", "spent",
                  "too_long"]
@@ -118,6 +120,8 @@ def past_cutoff(gather_done: bool, fan_msg_n: int, max_fan_messages: int) -> boo
 
 
 def rate_action(r: RateSnap) -> RateAction:
+    if r.bought or r.expired:
+        return "graduate"
     if r.rated:
         return "finish"
     if r.pic:

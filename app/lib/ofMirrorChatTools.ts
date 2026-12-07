@@ -544,7 +544,7 @@ export function useOfChatTools(frameRef: RefObject<HTMLIFrameElement | null>, sr
         writes,
         back,
         navigate: frameNavigate(frameRef, (href) => router.push(href)),
-        copy: (text) => copyTextOrThrow(text, frame.contentDocument),
+        copy: (text) => copyTextOrThrow(text, doc),
         img: (u) => proxyImage(u, accountId),
       });
     };

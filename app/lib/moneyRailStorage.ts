@@ -144,6 +144,7 @@ export interface NotificationUser {
   name?: string;
   username?: string;
   avatar?: string;
+  displayName?: string | null;
 }
 export interface NotificationItem {
   id?: number | string;

@@ -84,12 +84,14 @@ export function ofUserQuery<T>(accountId: string, fanId: FanId, priority?: "back
       const u = await relay.get<T>(`/api/of/v2/users/${fanId}`, { accountId, priority });
       if (u && typeof u === "object") {
         const read = u as Partial<OFUserName> & Avatars;
-        const names: Partial<OFUserName> = {};
-        const take = <K extends keyof OFUserName>(k: K) => { if (k in read) names[k] = read[k]; };
+        const names: Partial<OFUserName> = { displayName: null, notice: null };
+        const take = <K extends keyof OFUserName>(k: K) => { if (read[k] !== undefined) names[k] = read[k]; };
         for (const k of NAME_FIELDS) take(k);
         if ("avatar" in read || "avatarThumbs" in read) names.avatar = avatarThumb(read);
         mergeOFUserName(client, accountId, fanId, names);
+        return { ...u, displayName: names.displayName, notice: names.notice };
       }
+      if (u === null) mergeOFUserName(client, accountId, fanId, { displayName: null, notice: null });
       return u;
     },
     staleTime: OF_USER_STALE_MS,

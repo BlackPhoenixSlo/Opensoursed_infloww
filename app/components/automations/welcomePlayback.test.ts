@@ -14,8 +14,8 @@ const meta = (p = pace(), gifDelay: number | null = null): TurnMeta => ({
   pace: p, jev: null, extract_ran: false, asked: null,
   ...(gifDelay === null ? {} : { gif: { mode: "allow", why: "", tag: "laugh", delay_s: gifDelay } }),
 });
-const reply = (parts: Part[], over: Partial<TurnResponse> & { typing_s?: number[] } = {}): TurnResponse =>
-  ({ done: false, parts, fan_state: {}, facts: {}, fan_msg_n: 0, cutoff: 10, ...over } as TurnResponse);
+const reply = (parts: Part[], over: Partial<Extract<TurnResponse, { done: false }>> = {}): TurnResponse =>
+  ({ done: false, parts, fan_state: {}, facts: {}, fan_msg_n: 0, cutoff: 10, typing_s: over.turn?.pace.typing_s ?? [], ...over } as TurnResponse);
 const result = (s: PlaybackState, r: TurnResponse): PlaybackAction => ({ type: "result", chatId: "c1", seq: s.seq, result: r });
 const started = () => run(initPlayback(), { type: "start", chatId: "c1" });
 const answered = (r: TurnResponse) => {
@@ -38,13 +38,13 @@ const view = (s: PlaybackState) => ({
 
 describe("beatsOf", () => {
   const out = (text: string, extra: Partial<Bubble> = {}): Bubble => ({ dir: "out", text, ...extra });
-  it.each<[string, Bubble[], TurnResponse & { typing_s?: number[] }, { seen_s: number; typing_s: number }[]]>([
+  it.each<[string, Bubble[], TurnResponse, { seen_s: number; typing_s: number }[]]>([
     ["hold before the first bubble only, typing per bubble", [out("a"), out("b")], reply(["a", "b"], { turn: meta() }),
       [{ seen_s: 2, typing_s: 1 }, { seen_s: 0, typing_s: 0.5 }]],
     ["timing off: no hold, typing stays", [out("a")], reply(["a"], { turn: meta(pace({ on: false, typing_s: [1] })) }),
       [{ seen_s: 0, typing_s: 1 }]],
     ["a GIF types for its delay", [out("a"), out("", { gif: "g", tag: "laugh" })],
-      reply(["a", { gif: "g", tag: "laugh" }], { turn: meta(pace({ typing_s: [1] }), 3) }),
+      reply(["a", { gif: "g", tag: "laugh" }], { turn: meta(pace({ typing_s: [1] }), 3), typing_s: [1, 3] }),
       [{ seen_s: 2, typing_s: 1 }, { seen_s: 0, typing_s: 3 }]],
     ["no turn meta: the route's typing_s, no hold", [out("ask")], reply(["ask"], { typing_s: [0.7] }),
       [{ seen_s: 0, typing_s: 0.7 }]],

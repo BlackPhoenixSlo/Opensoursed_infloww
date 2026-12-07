@@ -372,16 +372,21 @@ async def inbox_screen(
         return srv.list_chats(limit=CHATS_PAGE, offset=cursor, order="recent", filter=None,
                               list_id=None, query=None, search=None, refresh=False)
 
-    for aid in ids:
-        expired = (401, 401) if aid in dead else _expired_inbox(aid) if cells else None
-        if expired is not None:
-            refused.append(_error(aid, "chats", expired[0], {"upstream_status": expired[1]}))
-            continue
-        reads.append(Read("notificationCounts", aid, "/api/of/v2/users/notifications/count", {},
-                          lambda: srv.of_notifications_count(refresh=False)))
-        reads.append(Read("chats", aid, "/api/of/v2/chats", {"limit": CHATS_PAGE, "offset": cursor, "order": "recent"},
-                          (lambda aid=aid: _cell_inbox_chats(aid, chats)) if cells else chats,
-                          held=(lambda: srv.held_chats(CHATS_PAGE, cursor, "recent")) if cells else None))
+    path = "/api/of/v2/chats"
+    params = {"limit": CHATS_PAGE, "offset": cursor, "order": "recent"}
+    if cells:
+        for aid in ids:
+            expired = (401, 401) if aid in dead else _expired_inbox(aid)
+            if expired is not None:
+                refused.append(_error(aid, "chats", expired[0], {"upstream_status": expired[1]}))
+                continue
+            reads.append(Read("chats", aid, path, params, lambda aid=aid: _cell_inbox_chats(aid, chats),
+                              held=lambda: srv.held_chats(CHATS_PAGE, cursor, "recent")))
+    else:
+        for aid in ids:
+            reads.append(Read("notificationCounts", aid, "/api/of/v2/users/notifications/count", {},
+                              lambda: srv.of_notifications_count(refresh=False)))
+            reads.append(Read("chats", aid, path, params, chats))
     result = await run_screen(request, response, reads, until, focus, [*head, *refused])
     if cells:
         for i, answer in enumerate(result["answers"]):

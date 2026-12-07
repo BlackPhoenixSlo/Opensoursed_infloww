@@ -627,7 +627,8 @@ def case_a_late_chats_read_answers_an_hour_old_window_flagged_refreshing():
     _age_window(A1, 3600.0)
     screens_api._SHARED.clear()
     FAKES[A1].slow_s, FAKES[A1].slow_on = 1.0, {"chats"}
-    with patch.object(screens_api, "cell_mode", Mock(cells_on=lambda: True)):
+    cells = Mock(cells_on=lambda: True)
+    with patch.object(screens_api, "cell_mode", cells), patch.object(server.relay_cache, "cell_mode", cells):
         got = _inbox(OWNER_A, deadline_ms=600)
     assert not _late(got) and _ids(got["chats"][A1]) == _ids(warm["chats"][A1]), got
     assert {"accountId": A1, "read": "chats"} in got["refreshing"], got["refreshing"]
@@ -641,7 +642,8 @@ def case_a_late_chats_read_past_six_hours_stays_late():
     _age_window(A1, server._HELD_WINDOW_MAX_AGE_S + 60.0)
     screens_api._SHARED.clear()
     FAKES[A1].slow_s, FAKES[A1].slow_on = 1.0, {"chats"}
-    with patch.object(screens_api, "cell_mode", Mock(cells_on=lambda: True)):
+    cells = Mock(cells_on=lambda: True)
+    with patch.object(screens_api, "cell_mode", cells), patch.object(server.relay_cache, "cell_mode", cells):
         got = _inbox(OWNER_A, deadline_ms=600)
     assert _late(got) == {(A1, "chats")} and A1 not in got["chats"], got
     time.sleep(1.0)
@@ -662,11 +664,12 @@ def case_a_429_never_answers_the_long_held_window():
                                                    fetcher=_throttled, bypass=bypass,
                                                    stale_while_revalidate=server._LIST_CHATS_SWR)
 
-    relay_cache._held[k] = ({"list": [{"id": 1}]}, time.monotonic() - 3000.0)
-    with contextlib.suppress(HTTPException):
-        asyncio.run(_ask(False))
-        raise AssertionError("a 429 answered the 1 h-old held window")
-    assert relay_cache.peek_held(*k) == {"list": [{"id": 1}]}, "the held path still has it"
+    with patch.object(relay_cache, "cell_mode", Mock(cells_on=lambda: True)):
+        relay_cache._held[k] = ({"list": [{"id": 1}]}, time.monotonic() - 3000.0)
+        with contextlib.suppress(HTTPException):
+            asyncio.run(_ask(False))
+            raise AssertionError("a 429 answered the 1 h-old held window")
+        assert relay_cache.peek_held(*k) == {"list": [{"id": 1}]}, "the held path still has it"
     relay_cache._held.clear()
     relay_cache._cache[k] = ({"list": [{"id": 2}]}, time.monotonic() + 100.0)
     assert asyncio.run(_ask(True)) == ({"list": [{"id": 2}]}, True), "a 429 still answers the cached window"
@@ -679,6 +682,18 @@ def case_a_late_counts_read_leaves_the_chats_on_time():
     assert _late(got) == {(A1, "notificationCounts")} and got["chats"][A1]["list"], got
     assert got["refreshing"] == [], got["refreshing"]
     time.sleep(1.0)
+
+
+def case_a_cell_inbox_never_waits_on_a_slow_count():
+    import screens_api
+    _use(a1=FakeOF(A1, slow_s=1.0, slow_on={"notif"}), a2=FakeOF(A2))
+    t0 = time.monotonic()
+    with patch.object(screens_api, "cell_mode", Mock(cells_on=lambda: True)):
+        got = _inbox(OWNER_A, deadline_ms=2250)
+    took = time.monotonic() - t0
+    assert took < 0.6, f"cell inbox waited {took:.2f}s on the count"
+    assert got["errors"] == [] and got["chats"][A1]["list"] and "notificationCounts" not in got, got
+    assert not any(name == "notif" for _, name in CALLS), CALLS
 
 
 def _active(v: dict, aid: str) -> int:

@@ -2,6 +2,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, renderHook, screen, waitFor, within } from "@testing-library/react";
 import { QueryClient } from "@tanstack/react-query";
 
+import type { Scope } from "@/contexts/ScopeContext";
 import { RelayError, type AccountMeta, type OFChatItem } from "@/lib/relay";
 import { resetCellFlagForTests } from "@/lib/cellFlag";
 import { forgetCellMap, useGreyAccounts } from "@/lib/cellMap";
@@ -15,7 +16,7 @@ vi.mock("@/lib/perfLog");
 vi.mock("@/lib/events", async () => (await import("./composerTestHarness")).mockEventsModule());
 vi.mock("@/hooks/useDeferredMount", () => ({ useDeferredMount: () => true }));
 vi.mock("@/contexts/ScopeContext", () => ({
-  useScope: () => ({ scope: { kind: "all" }, setScope: vi.fn(), accountId: null, eventScope: "all" }),
+  useScope: () => ({ scope, setScope: vi.fn(), accountId: scope.kind === "model" ? scope.accountId : null, eventScope: "all" }),
 }));
 vi.mock("@/components/shell/useIsChatterOnly", () => ({ useIsChatterOnly: () => false }));
 vi.mock("@/contexts/UserContext", async (orig) => {
@@ -47,6 +48,8 @@ let downFails = false;
 let downDeadAt: string | null = null;
 let s03DelayMs = 0;
 let downLate = false;
+let heldUnread = false;
+let scope: Scope;
 let meta: HTMLMetaElement;
 
 function everShown(re: RegExp) {
@@ -70,6 +73,8 @@ beforeEach(() => {
   downDeadAt = null;
   s03DelayMs = 0;
   downLate = false;
+  heldUnread = false;
+  scope = { kind: "all" };
   const late = <T,>(ctx: { cellId?: string | null } | undefined, reply: () => T) => ctx?.cellId === "s03" && s03DelayMs
     ? new Promise<T>((resolve) => setTimeout(() => resolve(reply()), s03DelayMs)) : reply();
   const down = (ctx?: { cellId?: string | null }) => ctx?.cellId === "s03" && s03Down;
@@ -79,10 +84,14 @@ beforeEach(() => {
   routeRelay("/admin/screens/inbox", (path, ctx) => {
     if (down(ctx)) return Promise.reject(new RelayError(502, null, "HTTP 502"));
     const ids = new URLSearchParams(path.split("?")[1]).get("accounts")!.split(",");
-    return late(ctx, () => ({ answers: ids.map((id) => downFails && id === DOWN.id ? { accountId: id, read: "chats", status: 502, detail: "Wrong user." }
-      : downLate && id === DOWN.id ? { accountId: id, read: "chats", status: 504, detail: { upstream_status: "bundle_deadline" } }
-      : { accountId: id, read: "chats",
-          body: { list: [id === UP.id ? chat(id, 200000001, "Fan On Up") : chat(id, 200000002, "Fan On Down")], hasMore: false } }) }));
+    const answers = ids.map((id) => {
+      if (downFails && id === DOWN.id) return { accountId: id, read: "chats", status: 502, detail: "Wrong user." };
+      if (downLate && id === DOWN.id) return { accountId: id, read: "chats", status: 504, detail: { upstream_status: "bundle_deadline" } };
+      const row = id === UP.id ? chat(id, 200000001, "Fan On Up") : chat(id, 200000002, "Fan On Down");
+      return { accountId: id, read: "chats", refreshing: heldUnread && id === DOWN.id,
+        body: { list: [heldUnread ? { ...row, hasUnread: true, unreadMessagesCount: 1 } : row], hasMore: false } };
+    });
+    return late(ctx, () => ({ answers }));
   });
   routeRelay("/admin/chats/recent", (_p, ctx) => down(ctx) ? Promise.reject(new RelayError(502, null, "HTTP 502")) : late(ctx, () => ({ list: [] })));
 });
@@ -102,6 +111,27 @@ it("All inbox (GET /admin/screens/inbox, GET /admin/chats/recent) with Cell s03 
   await screen.findByText("Fan On Down", undefined, { timeout: 4_000 });
   expect(relayGet.mock.calls.some(([p, c]) => p === "/admin/automation-kinds" && c?.cellId === "s03")).toBe(true);
 }, 15_000);
+
+it("warms a fresh Creator thread after skipping its held All inbox row", async () => {
+  s03Down = false;
+  heldUnread = true;
+  const messages = (fan: number) => `/api/of/v2/chats/${fan}/messages?limit=30&order=desc&peek=1`;
+  routeRelay("/api/of/v2/chats/", () => ({ list: [] }));
+  routeRelay("/api/of/v2/chats?", () => ({
+    list: [{ ...chat(DOWN.id, 200000002, "Fresh Creator Fan"), hasUnread: true, unreadMessagesCount: 1 }],
+    hasMore: false,
+  }));
+  const view = <FanList selected={null} onSelect={vi.fn()} />;
+  const { rerender } = renderWithProviders(view, new QueryClient({ defaultOptions: { queries: { retry: false } } }));
+  await screen.findByText("Fan On Down");
+  await waitFor(() => expect(relayGet.mock.calls.some(([path]) => path === messages(200000001))).toBe(true));
+  await act(async () => { await Promise.resolve(); });
+  expect(relayGet.mock.calls.some(([path]) => path === messages(200000002))).toBe(false);
+  scope = { kind: "model", accountId: DOWN.id };
+  rerender(<FanList selected={null} onSelect={vi.fn()} />);
+  await screen.findByText("Fresh Creator Fan");
+  await waitFor(() => expect(relayGet.mock.calls.some(([path]) => path === messages(200000002))).toBe(true));
+});
 
 it.each([
   ["live", null, true],

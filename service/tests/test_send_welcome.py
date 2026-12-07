@@ -907,13 +907,17 @@ async def case_a_paid_welcome_never_re_sells_media_the_fan_owns():
     assert {r.fan_id: r.price_cents for r in rows} == {45601: 0, 45602: 800}, rows
 
 
-async def case_a_free_welcome_never_gives_away_media_he_was_sold_paid():
-    from db.models import VaultSend
+async def case_a_free_welcome_never_gives_away_bundle_media():
+    from automations.wcfi_offers import STATE_KEY, close_record
+    from db.models import Fan, VaultSend
     aid = "acc_w_bundle_held"
     await _seed_account(aid)
     await _seed_brain(aid)
     async with get_session() as s:
-        s.add(VaultSend(account_id=aid, fan_id=45611, media_id=702, price_cents=9500))
+        close = close_record(offer="tease", price_cents=9500, msg_id=91, at=datetime.utcnow(),
+                             bundle=(1, 0), arm="bundle", media_ids=[702])
+        s.add(Fan(account_id=aid, fan_id=45611, custom_fields=json.dumps({STATE_KEY: close})))
+        s.add(VaultSend(account_id=aid, fan_id=45612, media_id=702, price_cents=9500))
     fake = _use_fake([_sub(45611, name="Held"), _sub(45612, name="New")])
     res = await run_once(aid, "send_welcome", payload={"message": "Hey {name}!", "media_ids": [701, 702]})
     assert res["welcomes_sent"] == 2, res
@@ -2931,7 +2935,7 @@ _harness.run(
     case_the_random_delay_counts_from_the_subscribe,
     case_with_a_delay_the_feed_is_read_back_past_the_longest_delay,
     case_a_paid_welcome_never_re_sells_media_the_fan_owns,
-    case_a_free_welcome_never_gives_away_media_he_was_sold_paid,
+    case_a_free_welcome_never_gives_away_bundle_media,
     case_a_failed_auto_unsend_queue_never_costs_the_welcome_claim,
     case_the_rule_routes_hold_the_delayed_welcome_settings_to_the_contract,
     case_gif_ships_as_fourth_bubble,

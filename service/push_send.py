@@ -32,6 +32,8 @@ JWT_CACHE_S = 3600
 JWT_EXP_S = 12 * 3600
 PLATFORM_TTL_S = 60.0
 SENT_PRUNE_S = 3600
+FAN_NAME_TIMEOUT_S = 0.1
+FAN_NAME_WARN_S = 60
 RESCOPE = frozenset({"assignment_changed", "sessions_revoked"})
 _DEFAULT_KEY = Path(__file__).resolve().parent / "secrets" / "vapid_private.pem"
 
@@ -62,6 +64,7 @@ _tasks: set[asyncio.Task] = set()
 _retries: set[asyncio.Task] = set()
 _client: Any = None
 _db_warned = False
+_fan_name_warn_at = float("-inf")
 _disabled: str | None = None
 _platforms: dict[str, tuple[float, str]] = {}
 _lat_ms: collections.deque = collections.deque(maxlen=1000)
@@ -165,21 +168,20 @@ def _in_group(sub: Sub, n: pn.Notice) -> bool:
         sub.principal_id, n.account_id, n.fan_id)
 
 
-async def _fan_names(frame: dict) -> dict[str, str]:
-    if ed.first_key(frame) not in ("api2_chat_message", "purchase_notified"):
-        return {}
-    aid, fan = frame.get("__account_id"), ed.frame_fan_id(frame)
-    if not aid or not pn.is_fan_id(fan) or str(fan) == str(aid):
-        return {}
+async def _fan_names(notice: pn.Notice) -> pn.FanNames | None:
     from db.engine import get_session
     from db.models import Fan
+
+    global _fan_name_warn_at
     try:
-        async with get_session() as s:
-            label = pn.fan_label(await s.get(Fan, (str(aid), int(fan))))
+        async with asyncio.timeout(FAN_NAME_TIMEOUT_S), get_session() as s:
+            return await s.get(Fan, (notice.account_id, int(notice.fan_id)))
     except Exception:
-        log.debug("push fan name read failed", exc_info=True)
-        return {}
-    return {str(fan): label} if label else {}
+        now = time.monotonic()
+        if now - _fan_name_warn_at >= FAN_NAME_WARN_S:
+            _fan_name_warn_at = now
+            log.warning("push fan name read failed", exc_info=True)
+        return None
 
 
 async def _dispatch() -> None:
@@ -187,7 +189,7 @@ async def _dispatch() -> None:
     while True:
         t0, frame = await _inbox.get()
         try:
-            notices = pn.notices_for(frame, await _fan_names(frame))
+            notices = pn.notices_for(frame)
             if not notices:
                 continue
             durable = "purchase_notified" in frame
@@ -195,7 +197,8 @@ async def _dispatch() -> None:
             if any(n.fan_id is not None for n in notices):
                 await split_inbox.warm({n.account_id for n in notices})
             for sub in list(_subs.values()):
-                mine = [n for n in notices if pd.wanted(sub, n, plat[n.account_id]) and _in_group(sub, n)]
+                mine = [(i, n) for i, n in enumerate(notices)
+                        if pd.wanted(sub, n, plat[n.account_id]) and _in_group(sub, n)]
                 if not mine:
                     continue
                 bound = _binding(sub)
@@ -209,8 +212,15 @@ async def _dispatch() -> None:
                     await prune(sub.id, "dead session", bound)
                     continue
                 now = time.monotonic()
-                for n in mine:
+                for i, n in mine:
                     if pd.should_push(sub, n, accounts, plat[n.account_id], sub.seen, now):
+                        if n.sender is not None:
+                            fan = await _fan_names(n)
+                            n = pn.resolve_sender(n, fan)
+                            notices[i] = n
+                            if _current(sub.id, bound) is None:
+                                _n["skipped"] += 1
+                                continue
                         sub.seen.add(n.tag, now)
                         _to_worker(_Job(t0, sub.id, n, 0, durable, bound, sub.seen))
         except Exception:

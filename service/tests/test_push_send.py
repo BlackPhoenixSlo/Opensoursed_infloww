@@ -19,7 +19,8 @@ import http_ece  # noqa: E402
 import httpx  # noqa: E402
 from cryptography.hazmat.primitives import serialization  # noqa: E402
 from cryptography.hazmat.primitives.asymmetric import ec  # noqa: E402
-from sqlalchemy import delete, select, update  # noqa: E402
+from sqlalchemy import delete, event, inspect, select, update
+from sqlalchemy.orm import Session  # noqa: E402
 
 _harness.bootstrap()
 import _agency_fixtures as fx  # noqa: E402
@@ -171,13 +172,13 @@ def test_push_sent_survives_restart():
         svc = PushService([b])
         await _boot([b], svc)
         await events.broadcast(purchase(9100))
-        await _settle()
+        await _settle(lambda: len(b.got) == 1)
         await push_send.stop()
         await _start(svc)
         assert push_send._subs[b.id].seen.has(f"{A}:9100", time.monotonic())
         await events.broadcast(purchase(9100))
         await events.broadcast(purchase(9101))
-        await _settle()
+        await _settle(lambda: len(b.got) == 2)
         assert [p["tag"] for p in b.got] == [f"{A}:9100", f"{A}:9101"], b.got
         async with get_session() as s:
             await s.execute(update(PushSent).values(sent_at=datetime.utcnow() - timedelta(hours=25)))
@@ -257,7 +258,7 @@ def test_send_time_recheck():
         await events.broadcast(dm(1))
         await events.broadcast(dm(2))
         await events.broadcast(purchase(9500))
-        await _settle(lambda: svc.n == 1 and sum(q.qsize() for q in push_send._workers) == 2)
+        await _settle(lambda: svc.n == 1 and push_send.stats()["queued"] == 2)
         cur = push_send._subs[b.id]
         push_send.upsert(push_send.Sub(cur.id, cur.endpoint, cur.p256dh, cur.auth, cur.kind, cur.principal_id,
                                        cur.issued_ms, frozenset({"purchases"}), {}))
@@ -521,6 +522,31 @@ def test_vapid_raw_env_key_and_jwt_refresh():
         push_send._jwt.clear()
 
 
+def test_fan_lookup_requires_a_deliverable_notice_and_is_shared():
+    async def go():
+        a, b = Browser(OWNER_A), Browser(OWNER_A)
+        await _boot([a, b], PushService([a, b]))
+        reads = []
+
+        from db.models import Fan
+
+        def track(state):
+            if inspect(Fan) in state.all_mappers:
+                reads.append(state.parameters)
+
+        event.listen(Session, "do_orm_execute", track)
+        try:
+            await events.broadcast(dm(800, aid=B, fan=5151))
+            await events.broadcast(dm(801, fan=5151))
+            await _settle(lambda: bool(a.got and b.got))
+            assert [p["tag"] for p in a.got] == [f"{A}:m801"]
+            assert len(reads) == 1, reads
+        finally:
+            event.remove(Session, "do_orm_execute", track)
+            await push_send.stop()
+    asyncio.run(go())
+
+
 def test_title_is_the_chat_list_name():
     from db.models import Fan
 
@@ -537,12 +563,22 @@ def test_title_is_the_chat_list_name():
         bare["api2_chat_message"]["fromUser"] = {"id": 5252}
         await events.broadcast(bare)
         await events.broadcast(dm(803, fan=6363))
-        await _settle(lambda: len(b.got) >= 4)
+        preferred = dm(804, fan=5151)
+        preferred["api2_chat_message"]["fromUser"]["displayName"] = "Live label"
+        await events.broadcast(preferred)
+        await events.broadcast(dm(805, fan=5252))
+        labeled_purchase = purchase(9102, fan=5151)
+        labeled_purchase["purchase_notified"]["displayName"] = "Live &amp; local"
+        await events.broadcast(labeled_purchase)
+        await _settle(lambda: len(b.got) >= 7)
         got = {p["tag"]: p for p in b.got}
         assert got[f"{A}:m801"]["title"] == "Patrick" and "fanTab=Patrick" in got[f"{A}:m801"]["href"], got
         assert got[f"{A}:9101"]["title"] == "Patrick", got
         assert got[f"{A}:m802"]["title"] == "Danny", got
         assert got[f"{A}:m803"]["title"] == "Tom", got
+        assert got[f"{A}:m804"]["title"] == "Live label", got
+        assert got[f"{A}:m805"]["title"] == "Tom", got
+        assert got[f"{A}:9102"]["title"] == "Live & local" and "fanTab=Live+%26+local" in got[f"{A}:9102"]["href"], got
         await push_send.stop()
     asyncio.run(go())
 

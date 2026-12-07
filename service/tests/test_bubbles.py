@@ -14,7 +14,7 @@ def case_module_is_pure() -> None:
     tree = ast.parse(Path(b.__file__).read_text(encoding="utf-8"))
     mods = {a.name for n in ast.walk(tree) if isinstance(n, ast.Import) for a in n.names}
     mods |= {n.module for n in ast.walk(tree) if isinstance(n, ast.ImportFrom)}
-    assert mods <= {"__future__", "re", "random"}, mods
+    assert mods <= {"__future__", "re", "random", "typing"}, mods
     from automations import _reply_shape as rs
     from automations import autoreply as ar
     from automations import welcome_chatter_for_info as wc
@@ -41,7 +41,7 @@ def case_split_for_bubbles_table() -> None:
          ["oof, restaurant life is brutal, how old are ya"]),
     ]
     for text, cap, seed, single, want in rows:
-        got = b.split_for_bubbles(text, cap, rng=random.Random(seed), force_single=single)
+        got = b.split_for_bubbles(text, cap, rng=random.Random(seed), split="single" if single else "auto")
         assert got == want, (text, cap, seed, single, got)
         assert len(got) <= cap and not any("—" in p or "–" in p for p in got), got
     assert b._merge_orphans(["hey?", "😏"]) == ["hey? 😏"]
@@ -108,9 +108,9 @@ def case_every_clause_table() -> None:
     ]
     for text, cap, want in rows:
         for seed in range(3):
-            got = b.split_for_bubbles(text, cap, rng=random.Random(seed), every_clause=True)
+            got = b.split_for_bubbles(text, cap, rng=random.Random(seed), split="clause")
             assert got == want, (text, cap, seed, got)
-    assert b.split_for_bubbles("a, b. c", 6, force_single=True, every_clause=True) == ["a, b, c"]
+    assert b.split_for_bubbles("a, b. c", 6, split="single") == ["a, b, c"]
     assert b.split_for_bubbles("a, b", 2, rng=random.Random(1)) == ["a, b"]
 
 

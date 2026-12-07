@@ -8,10 +8,9 @@ import { vaultHistoryKey } from "@/hooks/useFanVaultHistory";
 import { refreshFanSent } from "@/hooks/useSavedReplies";
 import { eventBus, type EventEnvelope } from "@/lib/events";
 import { useActiveAccounts } from "@/hooks/useAccounts";
-import { ofUserFullKey, ofUserNameKey, type OFUserName } from "@/hooks/useOFUser";
-import { useRosterRef, type RosterSourceLike } from "@/hooks/useAccountRow";
-import { enrichWithUsers } from "@/hooks/useChatList";
-import { pickFanName, type FanNameSource } from "@/lib/fanName";
+import { ofUserFullKey } from "@/hooks/useOFUser";
+import { useRosterRef } from "@/hooks/useAccountRow";
+import { fanNameBatcher } from "@/hooks/fanNames";
 import { patchQueryData } from "@/lib/cacheWrite";
 import { scheduledSendsKey } from "@/hooks/useServerScheduledSends";
 import type { OFChatItem, OFMessage } from "@/lib/relay";
@@ -26,7 +25,7 @@ import { evictMessage, insertByCreatedAt, insertMsg, tombstoneMessage, toUtcIso 
 interface ChatMessagePayload {
   id: number;
   text?: string;
-  fromUser?: { id: number; name?: string; username?: string; avatar?: string };
+  fromUser?: { id: number; name?: string; username?: string; avatar?: string; displayName?: string | null };
   toUser?: { id: number };
   chatUserId?: number;
   isFromQueue?: boolean;
@@ -106,20 +105,6 @@ export function applyCachedReply(qc: QueryClient, accountId: string, reply: Repl
 
 export { insertByCreatedAt, toUtcIso };
 
-const naming = new Set<string>();
-
-// OF's plain DM frame carries only fromUser:{id} and /chats rows only withUser:{id}: a row the DM inserts has no name until asked.
-export function nameUnknownFan(
-  qc: QueryClient, roster: RosterSourceLike, accountId: string, fanId: FanId, seen: readonly (FanNameSource | null | undefined)[],
-): void {
-  const key = `${accountId}:${fanId}`;
-  if (naming.has(key) || pickFanName([qc.getQueryData<OFUserName | null>(ofUserNameKey(accountId, fanId)), ...seen])) return;
-  naming.add(key);
-  void enrichWithUsers([{ __accountId: accountId, withUser: { id: fanId } } as OFChatItem], accountId, qc, roster)
-    .catch(() => {})
-    .finally(() => naming.delete(key));
-}
-
 export function useInboxRealtime() {
   const qc = useQueryClient();
   const roster = useRosterRef();
@@ -133,6 +118,8 @@ export function useInboxRealtime() {
   allowedRef.current = allowedAccountIds;
 
   useEffect(() => {
+    const names = fanNameBatcher(qc, roster, (aid) => allowedRef.current.has(aid));
+
     const offMsg = eventBus.on("api2_chat_message", (env: EventEnvelope) => {
       const target = resolveChatTarget(env as unknown as ChatMessageEvent);
       if (!target) return;
@@ -145,7 +132,6 @@ export function useInboxRealtime() {
 
       const owned = allowedRef.current.has(accountId);
       const priorRow = owned ? findFanChatRow(qc, accountId, fanId) : null;
-      if (owned && !isOutbound) nameUnknownFan(qc, roster, accountId, fanId, [priorRow?.withUser, fromUser]);
       const eventAt = toUtcIso(msg.createdAt);
       const evtMs = Date.parse(eventAt);
       // An event older than the cached last message is a replay: it must not reorder, bump unread or become `prior`.
@@ -185,9 +171,8 @@ export function useInboxRealtime() {
         if (lastId != null && String(lastId) === String(candidate.id)) return null;
         const base: OFChatItem = existing ?? ({
           __accountId: accountId,
-          withUser: {
-            id: fanId,
-            name: isOutbound ? "" : (fromUser.name ?? fromUser.username ?? ""),
+          withUser: isOutbound ? { id: fanId, name: "" } : {
+            id: fanId, name: fromUser.name, username: fromUser.username, displayName: fromUser.displayName,
           },
         } as OFChatItem);
         const keepUnread = isOutbound || onScreen;
@@ -219,7 +204,8 @@ export function useInboxRealtime() {
         qc.setQueryData(q.queryKey, { ...data, list: [row, ...data.list.filter((c) => !isFanRow(c))] });
       });
 
-      patchChatCaches(qc, accountId, (data, { key, replay }) => {
+      let accepted = false;
+      patchChatCaches(qc, accountId, (data, { key, observed, replay }) => {
         const view = decodeChatsKey(key);
         const pages = bumpChatPages(data.pages, isFanRow, (existing) => {
           if (existing) return replay && rowNewerThan(existing, evtMs) ? null : bumpRow(existing);
@@ -227,8 +213,11 @@ export function useInboxRealtime() {
           const inserted = bumpRow(priorRow) ?? priorRow;
           return inserted && viewAdmits(view, inserted) ? inserted : null;
         });
+        if (observed && !replay && pages !== data.pages) accepted = true;
         return pages === data.pages ? data : { ...data, pages };
       });
+
+      if (owned && !isOutbound && accepted) names.add(accountId, fanId, [fromUser, priorRow?.withUser]);
     });
 
     const offReply = eventBus.on("chat_responded", (env: EventEnvelope) => {
@@ -285,6 +274,6 @@ export function useInboxRealtime() {
       }).forEach((q) => patchQueryData<OFMessage[]>(qc, q.queryKey, (prev) => prev && evictMessage(prev, id)));
     });
 
-    return () => { offMsg(); offReply(); offTx(); offVault(); offDeleted(); };
+    return () => { names.clear(); offMsg(); offReply(); offTx(); offVault(); offDeleted(); };
   }, [qc, roster]);
 }

@@ -6,7 +6,7 @@ import { BadgeCheck, Ban, BellOff, Check, Hand, X } from "lucide-react";
 import type { OFChatItem, OFUserMini } from "@/lib/relay";
 import type { FanSpend } from "@/hooks/useFanSpend";
 import { cn, fmtRelTime, interpretSubStatus } from "@/lib/utils";
-import { fanName } from "@/lib/fanName";
+import { fanName, fanSources } from "@/lib/fanName";
 import { clockTime, fmtSpend } from "@/lib/format";
 import { proxyImage } from "@/lib/mediaUrl";
 import type { FanId } from "@/lib/fanId";
@@ -28,7 +28,7 @@ const O = MP.ours.FanRow;
 
 // Profile cache first: a chats refetch can drop back to slim withUser and revert the name.
 export function fanNameOf(c: OFChatItem, profile: OFUserMini | undefined): string {
-  return fanName([profile, c.withUser], c.withUser.id);
+  return fanName(fanSources(c.withUser, profile), c.withUser.id);
 }
 
 export const FanRow = memo(function FanRow({

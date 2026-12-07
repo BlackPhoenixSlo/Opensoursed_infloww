@@ -284,7 +284,7 @@ async def pick_offer(thread: list[dict[str, str]], fan_facts: dict[str, str], la
         choice = got.choice
         if choice not in (*keys, "none_clear"):
             raise GateError(f"choice not offered: {choice!r}")
-        p = float({str(k): v for k, v in (got.probabilities or {}).items()}.get(choice, 0.0))
+        p = float({str(k): v for k, v in (got.probabilities or {}).items()}[choice])
         if not (math.isfinite(p) and 0.0 <= p <= 1.0):
             raise GateError(f"probability out of range: {p!r}")
     except GateError:

@@ -305,7 +305,7 @@ describe("dmArrival", () => {
     ["empty", {}, "Sent you a message", "Sent you a message"],
   ] as const)("%s", (_l, msg, text, historyText) => {
     const a = dmArrival(target(msg), 9_000);
-    const user = { id: 5, name: "jim", username: "jim", avatar: "a.jpg" };
+    const user = { id: 5, name: "", username: "jim", avatar: "a.jpg" };
     expect(a).toEqual({
       id: "m100", accountId: "acc", typeKey: "message", rawType: "message",
       user, text, historyText, createdMs: 9_000, href: notificationHref("acc", user),
@@ -348,6 +348,18 @@ describe("namedArrival: the name the chat list shows", () => {
     expect(a.href).toBe(notificationHref("acc", { id: 5, name: want }));
   });
 
+  it.each([
+    [{ name: "Old name" }, target.msg.fromUser, "Easton"],
+    [{ displayName: "Old label", customNickname: "CRM" }, { id: 5, displayName: "Live label" }, "Live label"],
+    [{ name: "Old name" }, { id: 5, username: "handle" }, "Old name"],
+  ] as const)("ranks DM frame and cached fields consistently with Web Push (%s, %s)", (cached, fromUser, want) => {
+    const qc = new QueryClient();
+    qc.setQueryData(ofUserNameKey("acc", 5), { id: 5, ...cached });
+    const arrival = namedArrival(qc, dmArrival({ ...target, msg: { ...target.msg, fromUser } }));
+    expect(arrival.user.name).toBe(want);
+    expect(arrival.href).toBe(notificationHref("acc", { id: 5, name: want }));
+  });
+
   it("a frame with only the fan's id never blanks the cached name", () => {
     const qc = new QueryClient();
     qc.setQueryData(ofUserNameKey("acc", 5), { id: 5, name: "Danny", username: "u5", avatar: "a.jpg" });
@@ -359,12 +371,25 @@ describe("namedArrival: the name the chat list shows", () => {
 });
 
 describe("purchaseArrival", () => {
+  it("uses the buyer's event name before cached OF names but after Creator labels", () => {
+    const qc = new QueryClient();
+    const a = purchaseArrival("acc", { notif_id: "777", fan_id: 9, name: "Fresh name" }, 1);
+    qc.setQueryData(ofUserNameKey("acc", 9), { id: 9, name: "Stale name" });
+    expect(namedArrival(qc, a).user.name).toBe("Fresh name");
+    qc.setQueryData(ofUserNameKey("acc", 9), { id: 9, name: "Stale name", customNickname: "CRM" });
+    const named = namedArrival(qc, a);
+    expect(named.user.name).toBe("CRM");
+    expect(named.href).toContain("fanTab=CRM");
+  });
+
   it.each([
     ["names the payer; cents formatted", { amount_cents: 2522, name: "Jim" }, { name: "Cached", username: "jc" }, "Jim", "Unlocked your PPV — $25.22"],
     ["no name: the cache's", { amount_cents: 0 }, { name: "Cached", username: "jc" }, "Cached", "Unlocked your PPV"],
     ["nothing cached", { amount_cents: Number.NaN }, null, undefined, "Unlocked your PPV"],
   ] as const)("%s", (_l, extra, cached, name, text) => {
-    const a = purchaseArrival("acc", { notif_id: "777", fan_id: 9, created_at: "2026-10-31T00:00:00+00:00", ...extra }, cached, 1);
+    const qc = new QueryClient();
+    if (cached) qc.setQueryData(ofUserNameKey("acc", 9), cached);
+    const a = namedArrival(qc, purchaseArrival("acc", { notif_id: "777", fan_id: 9, created_at: "2026-10-31T00:00:00+00:00", ...extra }, 1));
     expect(a).toMatchObject({
       id: "777", accountId: "acc", typeKey: "purchases", rawType: "purchases", text,
       user: { id: 9, name, username: cached?.username }, createdMs: Date.parse("2026-10-31T00:00:00Z"),

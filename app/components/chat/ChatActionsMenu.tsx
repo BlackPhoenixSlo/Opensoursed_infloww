@@ -139,12 +139,8 @@ export function ChatActionsMenu({
   });
 
   async function copy(text: string, what: string) {
-    try {
-      if (!(await copyText(text))) throw new Error("no clipboard");
-      flash(true, `${what[0].toUpperCase()}${what.slice(1)} copied`);
-    } catch {
-      flash(false, `Could not copy the ${what}`);
-    }
+    const ok = await copyText(text);
+    flash(ok, ok ? `${what[0].toUpperCase()}${what.slice(1)} copied` : `Could not copy the ${what}`);
   }
   const username = chat.withUser?.username || ofUser.data?.username || "";
 

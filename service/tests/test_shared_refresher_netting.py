@@ -160,7 +160,8 @@ def _start_world(aids, *, enabled: bool, last: dict, ws: dict):
 
     async def live():
         return list(aids)
-    srv = types.SimpleNamespace(app_open_warm_reads=reads, app_open_warm_values=lambda _a: {})
+    srv = types.SimpleNamespace(app_open_warm_reads=reads, app_open_warm_values=lambda _a: {},
+                                chats_window_fresh=server.chats_window_fresh)
     patches = [(transaction_ingest, "live_account_ids", live), (purchase_poll, "last_poll_age_s", lambda _a: 0.0),
                (events, "publish", lambda _e: None), (aow, "_server", lambda: srv), (aow, "_clock", lambda: NOW),
                (aow, "_ws_since", ws.get), (shared_refresher, "_clock", lambda: NOW),

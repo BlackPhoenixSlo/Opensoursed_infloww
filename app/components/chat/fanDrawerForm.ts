@@ -1,3 +1,5 @@
+import { fanSources } from "@/lib/fanName";
+
 export type FormField = "nick" | "notes" | "tags" | "bot";
 type Values = Record<FormField, string>;
 
@@ -51,18 +53,13 @@ export function fanDrawerFormReducer(state: FanDrawerForm, action: Action): FanD
 
 // Once the live OF query resolves it wins over the chat-list payload (can be hours stale), even if empty.
 export function effectiveFields(
-  ofUserQ: { isSuccess: boolean; data?: { displayName?: string | null; notice?: string | null } | null },
+  snapshot: Parameters<typeof fanSources>[1],
   withUser: { displayName?: string | null; notice?: string | null },
   fan: { custom_nickname?: string | null; notes?: string | null } | null | undefined,
 ): { effectiveNickname: string; effectiveNotes: string } {
-  const ofDisplayName = ofUserQ.isSuccess
-    ? (ofUserQ.data?.displayName ?? "")
-    : (withUser.displayName ?? "");
-  const ofNotice = ofUserQ.isSuccess
-    ? (ofUserQ.data?.notice ?? "")
-    : (withUser.notice ?? "");
-  const effectiveNickname = ofDisplayName || fan?.custom_nickname || "";
-  const effectiveNotes = ofNotice || fan?.notes || "";
+  const [profile, crm, row] = fanSources(withUser, snapshot, fan);
+  const effectiveNickname = profile?.displayName || row.displayName || crm.customNickname || "";
+  const effectiveNotes = profile?.notice || row.notice || fan?.notes || "";
   return { effectiveNickname, effectiveNotes };
 }
 

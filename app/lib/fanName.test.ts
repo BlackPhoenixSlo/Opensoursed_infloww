@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { fanName, pickFanName, type FanNameSource } from "./fanName";
+import { fanName, fanSources, pickFanName, type FanNameSource } from "./fanName";
 
 type S = FanNameSource | null | undefined;
 
@@ -22,4 +22,13 @@ describe("fanName", () => {
   it("pickFanName leaves an unknown name undefined", () => {
     expect(pickFanName([{}, null])).toBeUndefined();
   });
+});
+
+
+it("shares the cleared display name and CRM fallback across name consumers", () => {
+  const row = { displayName: "Stale label", name: "Fan name", notice: "Stale note" };
+  const crm = { custom_nickname: "CRM", of_display_name: "Mirror" };
+  expect(pickFanName(fanSources(row, {}, crm))).toBe("Stale label");
+  expect(pickFanName(fanSources(row, { displayName: null }, crm))).toBe("CRM");
+  expect(pickFanName(fanSources(row, { displayName: "" }))).toBe("Fan name");
 });

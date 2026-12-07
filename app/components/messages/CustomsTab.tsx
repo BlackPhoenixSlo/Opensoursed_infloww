@@ -137,13 +137,9 @@ function Section({
 
   const copyHandoff = useCallback(async (r: CustomRow, p: Pane) => {
     const n = ++copySeq.current;
-    try {
-      if (!(await copyText(handoffText(r, p)))) throw new Error("no clipboard");
-      dispatch({ type: "copyDone", seq: p.seq, n, ok: true });
-      setTimeout(() => dispatch({ type: "copyExpired", n }), 2000);
-    } catch {
-      dispatch({ type: "copyDone", seq: p.seq, n, ok: false });
-    }
+    const ok = await copyText(handoffText(r, p));
+    dispatch({ type: "copyDone", seq: p.seq, n, ok });
+    if (ok) setTimeout(() => dispatch({ type: "copyExpired", n }), 2000);
   }, []);
 
   const pull = useCallback(

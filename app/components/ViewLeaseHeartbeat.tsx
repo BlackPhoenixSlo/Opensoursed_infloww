@@ -1,62 +1,73 @@
 "use client";
 
-
-import { useCallback, useEffect, useReducer, useRef } from "react";
+import { useEffect } from "react";
 import { focusManager } from "@tanstack/react-query";
 
 import { useScope } from "@/contexts/ScopeContext";
 import { eventBus } from "@/lib/events";
-import { holdLease, onLeaseHolds, OPENED_WAIT_MS, postLease, tabId, VIEW_LEASE_RENEW_MS } from "@/lib/viewLease";
 import {
-  canPost, INITIAL_LEASE, leaseBody, SELECTED_SOURCE, shouldPostNow, viewLeaseReducer,
+  holdLease, nextOpen, onLeaseHolds, OPENED_WAIT_MS, postLease, postResumeLease, tabId, VIEW_LEASE_RENEW_MS,
+} from "@/lib/viewLease";
+import {
+  leaseBody, nextSend, SELECTED_SOURCE, shouldPostNow, startLease, viewLeaseReducer, type Action,
 } from "@/lib/viewLeaseState";
 
 export function ViewLeaseHeartbeat() {
   const { scope } = useScope();
-  const [state, dispatch] = useReducer(viewLeaseReducer, INITIAL_LEASE);
-  const stateRef = useRef(state);
-  const prevRef = useRef(INITIAL_LEASE);
-
   const selected = scope.kind === "model" ? scope.accountId : null;
   useEffect(() => (selected ? holdLease(SELECTED_SOURCE, [selected]) : undefined), [selected]);
 
-  useEffect(() => onLeaseHolds((source, accountIds) => dispatch(accountIds.length
-    ? { type: "Hold", source, accountIds } : { type: "Release", source })), []);
-
   useEffect(() => {
+    let state = startLease(nextOpen());
+    let closed = false;
+
+    const post = () => {
+      const send = nextSend(state);
+      if (!send) return;
+      const { opens } = state;
+      const body = leaseBody(state, tabId());
+      if (body.opened) dispatch({ type: "Posting", opens });
+      void (send === "resume" ? postResumeLease : postLease)(body, opens).then(
+        () => dispatch({ type: "Posted", opened: body.opened, opens }),
+        () => dispatch({ type: "Failed", opened: body.opened, opens }),
+      );
+    };
+    const dispatch = (action: Action) => {
+      if (closed) return;
+      const prev = state;
+      state = viewLeaseReducer(state, action);
+      if (shouldPostNow(prev, state)) post();
+    };
     const read = () => {
       const hidden = document.visibilityState === "hidden";
-      dispatch({ type: "Visibility", hidden });
       dispatch({ type: "Idle", idle: !hidden && !focusManager.isFocused() });
+      dispatch({ type: hidden ? "Hidden" : "Shown", at: Date.now() });
     };
+    const cache = (e: PageTransitionEvent) => { if (e.persisted) dispatch({ type: "Cached", at: Date.now() }); };
+    const restore = (e: PageTransitionEvent) => { if (e.persisted) dispatch({ type: "Resumed" }); };
+
+    const offHolds = onLeaseHolds((source, accountIds) => dispatch(accountIds.length
+      ? { type: "Hold", source, accountIds } : { type: "Release", source }));
     read();
-    return focusManager.subscribe(read);
+    const offFocus = focusManager.subscribe(read);
+    document.addEventListener("visibilitychange", read);
+    window.addEventListener("pagehide", cache);
+    window.addEventListener("pageshow", restore);
+    const ready = setTimeout(() => dispatch({ type: "Opened" }), OPENED_WAIT_MS);
+    const offBus = eventBus.onStateChange((connected) => { if (connected) dispatch({ type: "Opened" }); });
+    const renew = setInterval(post, VIEW_LEASE_RENEW_MS);
+    return () => {
+      closed = true;
+      offHolds();
+      offFocus();
+      offBus();
+      document.removeEventListener("visibilitychange", read);
+      window.removeEventListener("pagehide", cache);
+      window.removeEventListener("pageshow", restore);
+      clearTimeout(ready);
+      clearInterval(renew);
+    };
   }, []);
-
-  useEffect(() => {
-    const t = setTimeout(() => dispatch({ type: "Opened" }), OPENED_WAIT_MS);
-    const off = eventBus.onStateChange((connected) => { if (connected) dispatch({ type: "Opened" }); });
-    return () => { clearTimeout(t); off(); };
-  }, []);
-
-  const post = useCallback(() => {
-    const s = stateRef.current;
-    if (!canPost(s)) return;
-    const body = leaseBody(s, tabId());
-    postLease(body).then(() => dispatch({ type: "Posted", opened: body.opened }), () => { });
-  }, []);
-
-  useEffect(() => {
-    stateRef.current = state;
-    const prev = prevRef.current;
-    prevRef.current = state;
-    if (shouldPostNow(prev, state)) post();
-  }, [state, post]);
-
-  useEffect(() => {
-    const id = setInterval(post, VIEW_LEASE_RENEW_MS);
-    return () => clearInterval(id);
-  }, [post]);
 
   return null;
 }

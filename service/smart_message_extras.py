@@ -145,17 +145,9 @@ async def withheld(account_id: str, media: list[int], price_cents: int, fan_ids)
     fans = {int(f) for f in fan_ids}
     if price_cents or not media or not fans:
         return {}
-    from sqlalchemy import select
+    from automations.wcfi_offers import bundle_media_by_fan
 
-    from db.engine import get_session
-    from db.models import VaultSend
-    out: dict[int, set[int]] = {}
-    async with get_session() as s:
-        for fid, mid in (await s.execute(select(VaultSend.fan_id, VaultSend.media_id).where(
-                VaultSend.account_id == str(account_id), VaultSend.price_cents > 0,
-                VaultSend.media_id.in_([int(m) for m in media]), VaultSend.fan_id.in_(fans)))).all():
-            out.setdefault(int(fid), set()).add(int(mid))
-    return {f: frozenset(ids) for f, ids in out.items()}
+    return await bundle_media_by_fan(account_id, media, fans)
 
 
 def free_media(media, withheld_ids: dict[int, frozenset[int]], fan_id: int) -> list[int]:

@@ -1203,7 +1203,8 @@ def case_a_fan_who_owns_the_media_gets_the_text_alone_free():
     _sandboxed(go)
 
 
-def case_a_free_thank_you_never_gives_away_media_he_was_sold_paid():
+def case_a_free_thank_you_never_gives_away_bundle_media():
+    from automations.wcfi_offers import STATE_KEY, close_record
     from db.models import VaultSend
 
     async def go():
@@ -1214,7 +1215,10 @@ def case_a_free_thank_you_never_gives_away_media_he_was_sold_paid():
         await _seed_purchase(aid, 80, 8001)
         await _seed_purchase(aid, 81, 8101)
         async with get_session() as s:
-            s.add(VaultSend(account_id=aid, fan_id=80, media_id=506, price_cents=14500))
+            close = close_record(offer="tease", price_cents=14500, msg_id=8002, at=datetime.utcnow(),
+                                 bundle=(1, 0), arm="bundle", media_ids=[506])
+            (await s.get(Fan, (aid, 80))).custom_fields = json.dumps({STATE_KEY: close})
+            s.add(VaultSend(account_id=aid, fan_id=81, media_id=506, price_cents=14500))
         res = await _run(aid, 1)
         assert res.get("sent") == 2, res
         sent = {f: kw for f, _, kw in fake.sent}
@@ -1456,7 +1460,7 @@ _harness.run(
     case_frequency_once_thanks_a_fan_once_ever_every_time_keeps_the_2h_floor,
     case_a_rule_saved_before_frequency_keeps_its_24h_floor,
     case_a_fan_who_owns_the_media_gets_the_text_alone_free,
-    case_a_free_thank_you_never_gives_away_media_he_was_sold_paid,
+    case_a_free_thank_you_never_gives_away_bundle_media,
     case_the_price_ceiling_is_of_s_and_auto_unsend_stops_inside_of_s_window,
     case_its_own_paid_thank_you_bought_is_never_a_purchase_to_thank_for,
     case_a_failed_auto_unsend_queue_never_costs_the_claim_or_the_rest,

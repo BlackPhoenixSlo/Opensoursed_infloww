@@ -860,7 +860,8 @@ async def run(account_id: str, payload: dict, *, run_id: int) -> dict:
         owners=frozenset(await extras.owners(
             account_id, media_ids, price_cents, [w.sub["id"] for w in admitted])),
         withheld=MappingProxyType(await extras.withheld(
-            account_id, media_ids, price_cents, [w.sub["id"] for w in admitted])),
+            account_id, [bot_media_id] if bot_media_id is not None else media_ids,
+            price_cents, [w.sub["id"] for w in admitted])),
         unsend_minutes=unsend_minutes,
         follow_back=follow_back, follow_back_gate=follow_back_gate,
         paced=paced, stop_on_reply=stop_on_reply, early_mark=early_mark,

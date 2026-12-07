@@ -284,7 +284,7 @@ async def _chain(raw: str, facts: TurnFacts, reply: dict, *, single: bool = Fals
                  typos: bool = True) -> list[str]:
     """The shared reply chain over the Writer's text; [] when it drops the draft
     (`reply["dropped_reason"]` says why). `single`: the separate caption, one bubble, never split
-    (`force_single`). `typos` False: no typo pass (the disclosing fallback caption)."""
+    (`split="single"`). `typos` False: no typo pass (the disclosing fallback caption)."""
     aid, fid = facts.account_id, facts.fan_id
     strip_emoji_on = bool(facts.config.get("strip_emojis")) or await load_strip_emojis(aid)
     lang = facts.lang or "en"
@@ -307,7 +307,7 @@ async def _chain(raw: str, facts: TurnFacts, reply: dict, *, single: bool = Fals
         restrict_lang="en" if platforms.of_word_list(aid) else None, echo_of=None, style_on=flags["style_on"],
         recent_out=[router.line_text(m) for m in rows if m.direction == "out"], allow_empty=False,
         banned_words=words, banned_mode=mode, nonnative_on=flags["nonnative_on"],
-        spacing_on=flags["spacing_on"], name_protect=name_protect, every_clause=False, force_single=single))
+        spacing_on=flags["spacing_on"], name_protect=name_protect, split="single" if single else "auto"))
     if shaped.dropped_reason is not None:
         reply["dropped_reason"] = shaped.dropped_reason
         return []

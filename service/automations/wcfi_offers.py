@@ -166,20 +166,23 @@ async def folder_media(account_id: str, ref: str) -> list[int]:
     return out
 
 
-async def _dupe_groups(account_id: str) -> list[list[int]]:
+async def dupe_groups(account_id: str) -> list[list[int]]:
     import vault_dupes
     res = await vault_dupes.find_duplicates(account_id, rehash=False)
     return [[int(m["media_id"]) for m in (c["original"], *c["dupes"])] for c in res["clusters"]]
 
 
-async def sent_media(account_id: str, fan_id: int) -> set[int]:
+async def sent_media(account_id: str, fan_id: int, *, exclude_message_id: int | None = None) -> set[int]:
+    messages = select(Message.media_ids).where(
+        Message.account_id == str(account_id), Message.fan_id == int(fan_id),
+        Message.direction == "out", Message.media_ids != "[]")
+    sends = select(VaultSend.media_id).where(VaultSend.account_id == str(account_id), VaultSend.fan_id == int(fan_id))
+    if exclude_message_id is not None:
+        messages = messages.where(Message.message_id != exclude_message_id)
+        sends = sends.where(VaultSend.message_id.is_distinct_from(exclude_message_id))
     async with get_session() as s:
-        rows = (await s.execute(
-            select(Message.media_ids).where(
-                Message.account_id == str(account_id), Message.fan_id == int(fan_id),
-                Message.direction == "out", Message.media_ids != "[]"))).scalars().all()
-        out = {int(m) for m in (await s.execute(select(VaultSend.media_id).where(
-            VaultSend.account_id == str(account_id), VaultSend.fan_id == int(fan_id)))).scalars()}
+        rows = (await s.execute(messages)).scalars().all()
+        out = {int(m) for m in (await s.execute(sends)).scalars()}
     for raw in rows:
         try:
             out |= {int(x) for x in json.loads(raw or "[]")}
@@ -188,15 +191,16 @@ async def sent_media(account_id: str, fan_id: int) -> set[int]:
     return out
 
 
-async def gone_media(account_id: str, fan_id: int) -> set[int]:
+async def gone_media(account_id: str, fan_id: int, *, exclude_message_id: int | None = None) -> set[int]:
     import ownership
-    return await ownership.owned_or_seen_media(account_id, int(fan_id)) | await sent_media(account_id, fan_id)
+    owned = await ownership.owned_or_seen_media(account_id, int(fan_id))
+    return owned | await sent_media(account_id, fan_id, exclude_message_id=exclude_message_id)
 
 
 async def offer_media(account_id: str, fan_id: int, refs: tuple[str, ...]) -> list[int]:
     try:
         ids = [m for ref in refs for m in await folder_media(account_id, ref)]
-        groups = await _dupe_groups(account_id) if ids else []
+        groups = await dupe_groups(account_id) if ids else []
     except Exception:  # noqa: BLE001 — unreadable folder or dupes: standard media, never an unchecked pick
         log.exception("offer folder unreadable account=%s refs=%s", account_id, refs)
         return []
@@ -232,16 +236,29 @@ def _media_of(v: dict) -> list[int] | None:
     return sorted(int(m) for m in raw)
 
 
-def bundle_key(raw: Any) -> str | None:
+def _bundle_counts(raw: Any) -> tuple[int, int] | None:
     if not isinstance(raw, dict):
         return None
     try:
-        return f"{int(raw['photos'])}+{int(raw['videos'])}"
+        return int(raw["photos"]), int(raw["videos"])
     except (KeyError, TypeError, ValueError, OverflowError):
         return None
 
 
-def _record(fan_id: int, v: Any) -> dict[str, Any] | None:
+def bundle_key(raw: Any) -> str | None:
+    counts = _bundle_counts(raw)
+    return None if counts is None else f"{counts[0]}+{counts[1]}"
+
+
+def bundle_close(close: dict, recovered_message_id: str | None) -> tuple[tuple[int, int] | None, int | None]:
+    raw = close.get("bundle")
+    if close.get("arm") != "bundle" and not isinstance(raw, dict):
+        return None, None
+    mid = recovered_message_id or close.get("msg_id")
+    return _bundle_counts(raw) or (0, 0), int(mid) if str(mid or "").isdigit() else None
+
+
+def record(fan_id: int, v: Any) -> dict[str, Any] | None:
     if not isinstance(v, dict):
         return None
     try:
@@ -251,6 +268,20 @@ def _record(fan_id: int, v: Any) -> dict[str, Any] | None:
                 "bundle": bundle_key(v.get("bundle")), "arm": _arm_of(v), "media_ids": _media_of(v)}
     except (KeyError, TypeError, ValueError, OverflowError):
         return None
+
+
+async def bundle_media_by_fan(account_id: str, media: list[int], fans: set[int]) -> dict[int, frozenset[int]]:
+    media_set = frozenset(media)
+    out = {}
+    async with get_session() as s:
+        rows = (await s.execute(select(Fan.fan_id, Fan.custom_fields).where(
+            Fan.account_id == str(account_id), Fan.fan_id.in_(fans)))).all()
+        for fan_id, custom_fields in rows:
+            close = record(fan_id, load_dict(custom_fields).get(STATE_KEY))
+            if close and close["arm"] == "bundle" and close["price_cents"] > 0:
+                if held := media_set.intersection(close["media_ids"] or []):
+                    out[fan_id] = held
+    return out
 
 
 def _key(r: dict[str, Any]) -> tuple[int, int | None]:
@@ -289,20 +320,21 @@ def _ids(raw: str | None) -> list[int] | None:
         return None
 
 
-async def _recover_msg(s, account_id: str, r: dict[str, Any]) -> None:
-    if r["media_ids"] is None:
-        return
+async def recover_msg(s, account_id: str, r: dict[str, Any]) -> datetime | None:
     try:
         at = datetime.fromisoformat(str(r["sent_at"]))
     except (TypeError, ValueError):
-        return
-    rows = (await s.execute(select(Message.message_id, Message.media_ids).where(
+        return None
+    rows = (await s.execute(select(Message.message_id, Message.media_ids, Message.created_at).where(
         Message.account_id == str(account_id), Message.fan_id == r["fan_id"], Message.direction == "out",
-        Message.price_cents == r["price_cents"], Message.created_at >= at - _RECOVER_SLACK,
-        Message.created_at <= at + _RECOVER_SLACK))).all()
-    exact = [int(mid) for mid, raw in rows if _ids(raw) == r["media_ids"]]
-    if len(exact) == 1:
-        r["msg_id"] = exact[0]
+        Message.is_unsent.is_(False), Message.price_cents == r["price_cents"],
+        Message.created_at >= at - _RECOVER_SLACK, Message.created_at <= at + _RECOVER_SLACK))).all()
+    exact = [(int(mid), created) for mid, raw, created in rows
+             if r["media_ids"] is None or _ids(raw) == r["media_ids"]]
+    if len(exact) != 1:
+        return None
+    r["msg_id"], created = exact[0]
+    return created
 
 
 async def results(account_id: str) -> dict[str, Any]:
@@ -311,10 +343,10 @@ async def results(account_id: str) -> dict[str, Any]:
             select(Fan.fan_id, Fan.custom_fields).where(
                 Fan.account_id == str(account_id),
                 Fan.custom_fields.like(f'%"{STATE_KEY}"%')))).all()
-        recs = [r for fid, cf in raw if (r := _record(fid, load_dict(cf).get(STATE_KEY)))]
+        recs = [r for fid, cf in raw if (r := record(fid, load_dict(cf).get(STATE_KEY)))]
         for r in recs:
             if r["msg_id"] is None:
-                await _recover_msg(s, account_id, r)
+                await recover_msg(s, account_id, r)
         ids = sorted({r["msg_id"] for r in recs if r["msg_id"] is not None})
         paid: set[tuple[int, int]] = set()
         for i in range(0, len(ids), _CHUNK):

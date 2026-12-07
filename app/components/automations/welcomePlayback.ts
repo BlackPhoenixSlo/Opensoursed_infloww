@@ -14,16 +14,15 @@ export const playing = (s: PlaybackState): boolean => s.beats.length > 0;
 
 export const canSendNow = (s: PlaybackState): boolean => canSend(s) && !playing(s);
 
-export function beatsOf(added: Bubble[], r: TurnResponse & { typing_s?: number[] }): Beat[] {
-  const turn = r.done ? undefined : r.turn;
-  const pace = turn?.pace;
-  const typing = pace?.typing_s ?? r.typing_s ?? [];
+export function beatsOf(added: Bubble[], r: TurnResponse): Beat[] {
+  const pace = r.done ? undefined : r.turn?.pace;
+  const typing = r.typing_s ?? [];
   const hold = pace?.on ? pace.hold_s : 0;
   let k = 0;
   let held = false;
   return added.map((b) => {
     if (b.ppv) return { seen_s: 0, typing_s: 0 };
-    const typing_s = b.gif ? (turn?.gif?.delay_s ?? 0) : (typing[k++] ?? 0);
+    const typing_s = typing[k++] ?? 0;
     const seen_s = held ? 0 : hold;
     held = true;
     return { seen_s, typing_s };

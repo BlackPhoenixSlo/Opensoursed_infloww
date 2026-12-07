@@ -655,7 +655,7 @@ export function useOfOffers(frameRef: RefObject<HTMLIFrameElement | null>, src: 
   useEffect(() => {
     const frame = frameRef.current;
     if (!frame || !page) return;
-    const handlers: OfferHandlers | null = accountId
+    const handlers = (doc: Document): OfferHandlers | null => accountId
       ? {
           navigate: (href) => router.push(href),
           finish: (id) =>
@@ -665,7 +665,7 @@ export function useOfOffers(frameRef: RefObject<HTMLIFrameElement | null>, src: 
               qc.invalidateQueries({ queryKey: ["of-me", accountId] });
               return r;
             }),
-          copy: (t) => copyTextOrThrow(t, frame.contentDocument),
+          copy: (t) => copyTextOrThrow(t, doc),
           confirm: (t) => frame.contentWindow?.confirm(t) ?? false,
           searchPerformers: (q) =>
             relay.get<Performer[] | { list?: Performer[] }>(`/api/of/v2/users/performers-search?query=${encodeURIComponent(q)}&limit=10`, { accountId }).then((r) => (Array.isArray(r) ? r : (r?.list ?? []))),
@@ -679,7 +679,7 @@ export function useOfOffers(frameRef: RefObject<HTMLIFrameElement | null>, src: 
     const bind = () => {
       unbind?.();
       const doc = frame.contentDocument;
-      unbind = doc?.body ? bindOffers(doc, page, { me, settings, trialView: JSON.parse(viewKey) as TrialView, handlers }) : undefined;
+      unbind = doc?.body ? bindOffers(doc, page, { me, settings, trialView: JSON.parse(viewKey) as TrialView, handlers: handlers(doc) }) : undefined;
     };
     if (frame.contentDocument?.readyState === "complete") bind();
     frame.addEventListener("load", bind);

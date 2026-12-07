@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 import _harness
+from unittest.mock import patch
 
 import relay_cache as rc  # noqa: E402
 
@@ -64,6 +65,26 @@ async def case_an_entry_inside_its_stale_window_is_not_dead():
     assert k not in rc._cache
 
 
+async def case_held_window_uses_cell_mode_at_lookup_time():
+    _reset()
+    with patch.dict(rc.os.environ, {"OI_CELL_MAP": "", "OI_LEGACY_CELL": ""}):
+        rc.hold_for("list_chats", ("single",), 3600)
+        try:
+            rc.put("list_chats", "A", ("single",), {}, -10)
+            assert rc.peek_held("list_chats", "A", ("single",)) is None
+            for cell_flag in ("OI_CELL_MAP", "OI_LEGACY_CELL"):
+                with patch.dict(rc.os.environ, {cell_flag: "test"}):
+                    assert rc.peek_held("list_chats", "A", ("single",)) == {}
+            _sweep_due()
+            await _put("me_stats", "A", ("x",), 60)
+            assert rc.peek_held("list_chats", "A", ("single",)) is None
+            assert not rc._held
+        finally:
+            rc._held_for.pop(("list_chats", ("single",)), None)
+            rc._held.clear()
+
+
+@patch.dict(rc.os.environ, {"OI_CELL_MAP": "test"})
 async def case_a_held_for_key_outlives_its_stale_window_for_peek_held_only():
     _reset()
     rc._held.clear()
@@ -91,6 +112,7 @@ async def case_a_held_for_key_outlives_its_stale_window_for_peek_held_only():
         rc._held.clear()
 
 
+@patch.dict(rc.os.environ, {"OI_CELL_MAP": "test"})
 async def case_a_held_for_key_survives_cap_eviction_for_peek_held():
     _reset(cap=100)
     rc._held.clear()
@@ -110,6 +132,7 @@ async def case_a_held_for_key_survives_cap_eviction_for_peek_held():
         rc._held.clear()
 
 
+@patch.dict(rc.os.environ, {"OI_CELL_MAP": "test"})
 async def case_held_for_values_are_capped_and_outlast_other_held_values():
     _reset(cap=10)
     rc._held.clear()
@@ -121,7 +144,50 @@ async def case_held_for_values_are_capped_and_outlast_other_held_values():
         rc._held[("list_chats", "A", ("page2",))] = ({}, now + 100)
         await _put("me_stats", "A", ("x",), 60)
         assert ("list_chats", "A", ("page2",)) not in rc._held, "other held values go first"
-        assert sorted(int(k[1][1:]) for k in rc._held) == list(range(15, 25)), "held_for values capped, oldest first"
+        assert sorted(int(k[1][1:]) for k in rc._held) == list(range(23, 25)), "held_for values capped, oldest first"
+    finally:
+        rc._held_for.pop(("list_chats", ("win",)), None)
+        rc._held.clear()
+
+
+@patch.dict(rc.os.environ, {"OI_CELL_MAP": "test"})
+async def case_held_windows_leave_room_for_live_entries_at_low_water():
+    _reset(cap=100)
+    rc._held.clear()
+    rc.hold_for("list_chats", ("win",), 3600)
+    try:
+        for i in range(10):
+            rc.put("list_chats", f"held{i}", ("win",), {}, 60)
+        _sweep_due()
+        for i in range(91):
+            await _put("me_stats", f"live{i}", ("x",), 6000 + i)
+        assert len(rc._cache) + len(rc._held) == 80
+        assert len(rc._cache) == 70
+        assert len(rc._held) == 10
+    finally:
+        rc._held_for.pop(("list_chats", ("win",)), None)
+        rc._held.clear()
+
+
+@patch.dict(rc.os.environ, {"OI_CELL_MAP": "test"})
+async def case_over_cap_keeps_newest_protected_windows_and_stops_at_low_water():
+    _reset(cap=10)
+    rc.hold_for("list_chats", ("win",), 3600)
+    try:
+        for i in range(3):
+            rc.put("list_chats", f"held{i}", ("win",), i, 30 + i)
+            rc.invalidate("list_chats", f"held{i}", keep_held=True)
+        rc.put("list_chats", "held3", ("win",), 3, 60)
+        for i in range(7):
+            rc.put("me_stats", f"live{i}", ("x",), i, 100 + i)
+
+        assert len(rc._cache) + len(rc._held) == 8
+        assert rc.peek_held("list_chats", "held0", ("win",)) is None
+        assert rc.peek_held("list_chats", "held1", ("win",)) is None
+        assert rc.peek_held("list_chats", "held2", ("win",)) == 2
+        assert rc.peek_held("list_chats", "held3", ("win",)) == 3
+        assert rc.peek("me_stats", "live0", ("x",)) is None
+        assert rc.peek("me_stats", "live1", ("x",)) == 1
     finally:
         rc._held_for.pop(("list_chats", ("win",)), None)
         rc._held.clear()
@@ -159,6 +225,29 @@ async def case_a_held_lock_is_never_dropped():
             _sweep_due()
             await _put("payouts", "A", (f"n{i}",), 60)
         assert rc._locks.get(key) is held, "a held lock was dropped"
+
+
+async def case_cap_eviction_tolerates_invalidation_after_candidate_selection():
+    for cell_map in ("", "test"):
+        _reset(cap=2)
+        rc.hold_for("list_chats", ("win",), 3600)
+
+        def select_then_invalidate(*args, **kwargs):
+            candidates = sorted(*args, **kwargs)
+            rc.invalidate("list_chats", "A")
+            return candidates
+
+        try:
+            with patch.dict(rc.os.environ, {"OI_CELL_MAP": cell_map, "OI_LEGACY_CELL": ""}):
+                await _put("list_chats", "A", ("win",), 60)
+                await _put("me_stats", "A", ("x",), 120)
+                with patch.object(rc, "sorted", select_then_invalidate, create=True):
+                    await _put("me_stats", "B", ("y",), 180)
+                assert rc.peek("me_stats", "B", ("y",)) == {"k": ("y",)}
+                assert rc.peek_held("list_chats", "A", ("win",)) is None
+        finally:
+            rc._held_for.pop(("list_chats", ("win",)), None)
+            rc._held.clear()
 
 
 async def case_a_failed_fetch_is_swept_with_its_lock():

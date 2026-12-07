@@ -4,21 +4,24 @@ import logging
 import random
 import re
 from datetime import datetime
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from sqlalchemy import func, select
 
+import send_ops
 from db.engine import get_session
 from db.models import Fan, Message, WelcomeSent
 from jsonsafe import load_dict
 
 from . import wcfi_decide, wcfi_offers, wcfi_rate
-from . import welcome_chatter_for_info as wc
 from .fan_state import fan_state
+
+if TYPE_CHECKING:
+    from .welcome_chatter_for_info import _Turn
 
 log = logging.getLogger("of-relay.automation.welcome_chatter_for_info.bot")
 
-STATE_KEY = "_welcome_opener"
+STATE_KEY = wcfi_decide.OPENER_KEY
 BOT, NORMAL = "bot_rate", "normal"
 ARMS = (BOT, NORMAL)
 JOKE_LINE = (
@@ -40,7 +43,8 @@ _DENY = re.compile(rf"\bdeny\w*\b.{{0,60}}{_SELF.pattern}|\b(?:you are|you'?re) 
 
 def forbids_ai(*texts: str | None) -> bool:
     for text in texts:
-        for m in _SENTENCE.finditer(text or ""):
+        normalized = re.sub(r"\ba\.i\b", "AI", text or "", flags=re.I)
+        for m in _SENTENCE.finditer(normalized):
             line = m.group(0)
             if _DENY.search(line) or (_NO.search(line) and (
                     _BREAK.search(line) or (_TELL.search(line) and _SELF.search(line)))):
@@ -66,9 +70,12 @@ def pending(f) -> bool:
     return st.get("arm") in ARMS and not st.get("sent_at") and not st.get("done_at")
 
 
-def first_reply(f, messages) -> bool:
-    return (not state_of(f).get("arm") and not int(getattr(f, "turn_counter", 0) or 0)
-            and wcfi_decide.fan_turns(d for d, _ in messages) == 1)
+async def eligible(f, messages, now: datetime, *, welcome_recorded: bool | None = None) -> bool:
+    if state_of(f).get("arm") or int(getattr(f, "turn_counter", 0) or 0):
+        return False
+    if wcfi_decide.fan_turns(d for d, _ in messages) != 1:
+        return False
+    return (await welcomed(str(f.account_id), f, now)) if welcome_recorded is None else welcome_recorded
 
 
 async def welcomed(account_id: str, f, now: datetime) -> bool:
@@ -80,14 +87,17 @@ async def welcomed(account_id: str, f, now: datetime) -> bool:
     return sub is None or ws.sent_at >= sub
 
 
-async def arm_of(t) -> str | None:
+async def arm_of(t: _Turn) -> str | None:
     cfg = t.cfg
     if not cfg.bot_on or t.c.rate is not None or t.f.gather_close_at is not None:
         return None
     st = state_of(t.f)
     if st.get("arm") == BOT and pending(t.f):
-        return None if cfg.bot_blocked else BOT
-    if not first_reply(t.f, t.c.messages) or not await welcomed(cfg.account_id, t.f, t.now):
+        legacy_without_ledger = not st.get("lines") and not send_ops.cells()
+        if cfg.bot_blocked or legacy_without_ledger:
+            return None
+        return BOT
+    if not await eligible(t.f, t.c.messages, t.now):
         return None
     arm = arm_for(t.c.fan_id, cfg.settings.bot_opener_pct)
     if arm == BOT and cfg.bot_blocked:
@@ -97,23 +107,26 @@ async def arm_of(t) -> str | None:
     return arm
 
 
-async def assign(t, anchor: str) -> str:
+async def assign(t: _Turn, anchor: str) -> str:
     if state_of(t.f).get("arm") == t.arm:
         return state_of(t.f).get("anchor") or anchor
     if not t.cfg.dry_run:
-        await wcfi_rate.save(t, {"arm": t.arm, "at": t.now.isoformat(), "anchor": anchor}, STATE_KEY)
+        patch = {"arm": t.arm, "at": t.now.isoformat(), "anchor": anchor}
+        if t.arm == BOT:
+            patch["lines"] = list(t.cfg.settings.bot_opener_lines)
+        await wcfi_rate.save(t, patch, STATE_KEY)
     return anchor
 
 
-async def delivered(t) -> None:
-    await wcfi_rate.save(t, {"sent_at": wcfi_rate._now_iso(), "msg_ids": sorted(str(m) for m in t.sent_ids)},
+async def delivered(t: _Turn) -> None:
+    await wcfi_rate.save(t, {"sent_at": wcfi_rate.now_iso(), "msg_ids": sorted(str(m) for m in t.sent_ids), "lines": None},
                          STATE_KEY)
 
 
-def _waiting(t) -> bool:
-    st = state_of(t.f)
-    return (st.get("arm") == BOT and st.get("sent_at") and not st.get("rated_at") and not st.get("done_at")
-            and t.cfg.rate_keys and t.c.rate is None and t.f.gather_close_at is None)
+def waiting_for_rating(f: Fan | None) -> bool:
+    st = state_of(f)
+    return bool(f is not None and f.gather_close_at is None and st.get("arm") == BOT
+                and st.get("sent_at") and not st.get("rated_at") and not st.get("done_at"))
 
 
 async def _anchor(s, account_id: str, st: dict) -> datetime | None:
@@ -123,36 +136,24 @@ async def _anchor(s, account_id: str, st: dict) -> datetime | None:
             Message.account_id == str(account_id), Message.message_id.in_(ids)))).scalar()
         if at is not None:
             return at
-    return wcfi_rate._iso(st.get("sent_at"))
+    return wcfi_rate.parse_iso(st.get("sent_at"))
 
 
-async def _pending_pic(account_id: str, fan_id: int, st: dict) -> tuple[int, str] | None:
-    seen = {str(x) for x in st.get("seen") or []}
-    async with get_session() as s:
-        at = await _anchor(s, account_id, st)
-        if at is None:
-            return None
-        rows = (await s.execute(
-            select(Message.message_id, Message.body, Message.raw_json).where(
-                Message.account_id == str(account_id), Message.fan_id == int(fan_id), Message.direction == "in",
-                Message.is_unsent.is_(False), Message.media_count > 0, Message.created_at > at)
-            .order_by(Message.created_at.desc(), Message.message_id.desc()))).all()
-    for mid, body, raw in rows:
-        if str(mid) not in seen and wcfi_rate.photo_url(raw):
-            return int(mid), wc._strip_html(body).strip()
-    return None
-
-
-async def rate_step(t) -> bool:
-    if not _waiting(t):
+async def rate_step(t: _Turn) -> bool:
+    if t.c.rate is not None or not waiting_for_rating(t.f):
         return False
-    pic = await _pending_pic(t.cfg.account_id, t.c.fan_id, state_of(t.f))
+    async with get_session() as s:
+        anchor = await _anchor(s, t.cfg.account_id, state_of(t.f))
+    ready, pic = await wcfi_rate.screen_pending(t, anchor, STATE_KEY)
+    if not ready:
+        return True
     if pic is None:
         return False
-    if not t.cfg.dry_run:
-        await wcfi_rate.save(t, {"pic_at": wcfi_rate._now_iso()}, STATE_KEY)
-    done = await wcfi_rate.rate_pic(t, *pic, STATE_KEY)
+    if not t.cfg.dry_run and not state_of(t.f).get("pic_at"):
+        await wcfi_rate.save(t, {"pic_at": wcfi_rate.now_iso()}, STATE_KEY)
+    done = await wcfi_rate.rate_pic(t, *pic, key=STATE_KEY)
     if done == "rated":
+        await wcfi_rate.save(t, {"photo_verdicts": None}, STATE_KEY)
         t.out.kind = "rated"
     return done != "skipped"
 
@@ -167,7 +168,7 @@ def tally(rows: list[dict[str, Any]], paid: dict[int, int]) -> list[dict[str, An
         g = out.setdefault(r["arm"], {"key": r["arm"], "fans": 0, "pics": 0, "bought": 0, "cents": 0})
         g["fans"] += 1
         g["pics"] += r["pic"]
-        g["bought"] += r["close"] in paid
+        g["bought"] += r["close"] in paid or r["discount"] in paid
         g["cents"] += sum(paid.get(m, 0) for m in (r["close"], r["discount"]) if m is not None)
     for g in out.values():
         g["buy_rate"] = round(g["bought"] / g["fans"], 4)
@@ -201,9 +202,9 @@ async def results(account_id: str) -> list[dict[str, Any]]:
             op = d.get(STATE_KEY)
             if not isinstance(op, dict) or op.get("arm") not in ARMS or not op.get("sent_at"):
                 continue
-            close = wcfi_offers._record(fid, d.get(wcfi_offers.STATE_KEY))
+            close = wcfi_offers.record(fid, d.get(wcfi_offers.STATE_KEY))
             if close is not None and close["msg_id"] is None:
-                await wcfi_offers._recover_msg(s, account_id, close)
+                await wcfi_offers.recover_msg(s, account_id, close)
             rate = d.get(wcfi_rate.STATE_KEY)
             rate = rate if isinstance(rate, dict) else {}
             rows.append({"fan": int(fid), "arm": op["arm"], "at": await _anchor(s, account_id, op),

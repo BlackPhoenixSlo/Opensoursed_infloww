@@ -10,9 +10,9 @@ from sqlalchemy import select
 
 import run_slot
 import vault_ai_brief
-from automations import _language
+from automations import _reply_shape, _voice
 from automations._model_wait import freed_chat
-from automations._wordfilter import filter_banned
+from automations._outbound import finalize_draft
 from automations.rhythm import INLINE_MAX_S
 from db.engine import get_session
 from db.models import VaultItem
@@ -94,7 +94,8 @@ def counts_of(steps: dict[str, Any], *, strict: bool = False) -> tuple[int, int]
 def tease_of(row: Any) -> Tease | None:
     if row.kind not in ("photo", "video") or effective_value(row, "explicitness_tier") not in TEASE_TIERS:
         return None
-    if vault_ai_brief.sellability(vault_ai_brief.load_fields(row.ai_fields_json))["solo"] is not True:
+    sellability = vault_ai_brief.sellability(vault_ai_brief.load_fields(row.ai_fields_json))
+    if sellability["solo"] is not True or sellability["sellable_flag"] is False:
         return None
     note = effective_value(row, "description")
     return Tease(row.kind, note.strip()[:NOTE_CHARS] if isinstance(note, str) else "")
@@ -138,6 +139,20 @@ def pick(pools: list[list[int]], items: dict[int, Tease], groups: list[list[int]
     return Bundle(sorted(got["photo"]), sorted(got["video"]), notes)
 
 
+async def still_eligible(account_id: str, fan_id: int, ids: list[int], *,
+                         exclude_message_id: int | None = None) -> bool:
+    from .full_ai_sell import expand_owned
+    try:
+        if set(await tease_items(account_id, ids)) != set(ids):
+            return False
+        groups = await wcfi_offers.dupe_groups(account_id)
+        gone = await wcfi_offers.gone_media(account_id, fan_id, exclude_message_id=exclude_message_id)
+    except Exception:
+        log.exception("bundle recheck failed account=%s fan=%s", account_id, fan_id)
+        return False
+    return set(ids).isdisjoint(expand_owned(gone, groups))
+
+
 async def assemble(account_id: str, fan_id: int, offers: list[wcfi_offers.Offer], lead: int,
                    photos: int, videos: int) -> Bundle | None:
     if photos + videos == 0 or not offers:
@@ -146,7 +161,7 @@ async def assemble(account_id: str, fan_id: int, offers: list[wcfi_offers.Offer]
     try:
         pools = [await wcfi_offers.folder_media(account_id, ref) for o in order for ref in o.refs]
         items = await tease_items(account_id, [m for p in pools for m in p])
-        groups = await wcfi_offers._dupe_groups(account_id) if items else []
+        groups = await wcfi_offers.dupe_groups(account_id) if items else []
     except Exception:  # noqa: BLE001 — unreadable folder or dupes: the standard close, never an unchecked bundle
         log.exception("bundle folders unreadable account=%s fan=%s", account_id, fan_id)
         return None
@@ -208,7 +223,8 @@ def parse_lines(text: str) -> list[str] | None:
 
 
 async def teaser_lines(account_id: str, fan_id: int, model: str, notes: list[str], him: list[str], *,
-                       banned_words: list[str], restrict_lang: str | None) -> tuple[list[str], str]:
+                       banned_words: list[str], restrict_lang: str | None,
+                       v: _voice.VoiceBlocks) -> tuple[list[str], str]:
     if not notes:
         return list(FALLBACK_LINES), "template: no item notes"
     try:
@@ -224,9 +240,18 @@ async def teaser_lines(account_id: str, fan_id: int, model: str, notes: list[str
         return list(FALLBACK_LINES), "template: bad writer reply"
     if any(claims(ln) for ln in lines):
         return list(FALLBACK_LINES), "template: content claim"
-    lines, _ = filter_banned(lines, banned_words, "block")
-    if lines is None:
-        return list(FALLBACK_LINES), "template: banned word"
-    if restrict_lang is not None:
-        lines = [_language.apply_word_restriction(ln, restrict_lang) for ln in lines]
-    return lines, "writer"
+    ctx = _reply_shape.ShapeCtx(
+        seed_id=fan_id, max_bubbles=1, max_chars=LINE_CHARS, lang=restrict_lang or "en",
+        restrict_lang=restrict_lang, echo_of=None, style_on=False, recent_out=(), allow_empty=False,
+        banned_words=banned_words, banned_mode="block", nonnative_on=False, spacing_on=False,
+        name_protect=(), split="single")
+    drafts = []
+    for line in lines:
+        draft, leak = await finalize_draft(line, account_id=account_id, fan_id=fan_id, purpose=PURPOSE, v=v)
+        if leak:
+            return list(FALLBACK_LINES), "template: outbound guard"
+        drafts.append(draft)
+    shaped = _reply_shape.shape_lines(drafts, ctx, require_all=True)
+    if shaped.dropped_reason:
+        return list(FALLBACK_LINES), f"template: {'banned word' if shaped.banned_hits else 'empty line'}"
+    return shaped.parts, "writer"

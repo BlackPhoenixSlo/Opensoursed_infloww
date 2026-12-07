@@ -23,7 +23,7 @@ def _ctx(*, lang, echo_of, allow_empty, style_on=False, banned_words=(),
                        recent_out=[b for d, b in HIST if d == "out"], allow_empty=allow_empty,
                        banned_words=banned_words, banned_mode=banned_mode,
                        nonnative_on=nonnative_on, spacing_on=spacing_on, name_protect=["Jack"],
-                       every_clause=every_clause)
+                       split="clause" if every_clause else "auto")
 
 
 def _wcfi_ctx(lang="en", sticker=False, **k) -> rs.ShapeCtx:
@@ -128,7 +128,7 @@ def case_privacy_no_of_list_pt_openers() -> None:
                            restrict_lang=restrict_lang, echo_of=None, style_on=True,
                            recent_out=list(recent), allow_empty=False, banned_words=(),
                            banned_mode="block", nonnative_on=False, spacing_on=False,
-                           name_protect=[], every_clause=False)
+                           name_protect=[])
     raw = "¿me coma, animal? meet me"
     assert _got(rs.shape_parts(raw, ctx(None))) == (["me coma", "animal? meet me"], None, [])
     assert _got(rs.shape_parts(raw, ctx("en"))) == (["me cooma", "aanimal? meeet me"], None, [])

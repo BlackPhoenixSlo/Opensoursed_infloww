@@ -44,8 +44,8 @@ describe("fanDrawerFormReducer", () => {
 
 describe("effectiveFields", () => {
   type Of = Parameters<typeof effectiveFields>[0];
-  const resolved = (displayName: string | null, notice: string | null): Of => ({ isSuccess: true, data: { displayName, notice } });
-  const pending: Of = { isSuccess: false, data: undefined };
+  const resolved = (displayName: string | null, notice: string | null): Of => ({ displayName, notice });
+  const pending: Of = undefined;
   const chatUser = { displayName: "ChatName", notice: "chat note" };
   const mirror = { custom_nickname: "Mirror", notes: "mirror note" };
 

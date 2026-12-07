@@ -70,6 +70,15 @@ describe("useOFUser", () => {
     expect(client.getQueryData(NAME(1))).not.toHaveProperty("subscribedOnData");
   });
 
+  it("clears omitted nickname and note fields on both cache keys after a full read", async () => {
+    client.setQueryData(NAME(1), { id: 1, displayName: "Stale", notice: "Stale note" });
+    relayGet.mockResolvedValue({ id: 1, name: "Fan name" });
+    const { result } = renderHook(() => useOFUser("a", 1), { wrapper });
+    await waitFor(() => expect(result.current.isSuccess).toBe(true));
+    expect(result.current.data).toMatchObject({ displayName: null, notice: null });
+    expect(client.getQueryData(NAME(1))).toMatchObject({ displayName: null, notice: null });
+  });
+
   it("a full read leaves the avatar thumbnail on the name key, as the name lookup does", async () => {
     relayGet.mockResolvedValue({ id: 1, avatar: "https://cdn/full.jpg", avatarThumbs: { c50: "https://cdn/50.jpg", c144: "https://cdn/144.jpg" } });
     const { result } = renderHook(() => useOFUser("a", 1), { wrapper });

@@ -190,7 +190,7 @@ describe("Welcome chat", () => {
     serve("Name: Mia", true);
     const TURN = "/admin/welcome-chatter/test/turn";
     const answers = [
-      { done: false, parts: ["heyy u", "whats ur name?"], fan_state: { turn_counter: 1 }, facts: {}, fan_msg_n: 0, cutoff: 3 },
+      { done: false, parts: ["heyy u", "whats ur name?"], typing_s: [0, 0], fan_state: { turn_counter: 1 }, facts: {}, fan_msg_n: 0, cutoff: 3 },
       { done: true, reason: "gathered", closing_ppv: { text: "a lil gift", price_cents: 1500, media_ids: [11] },
         fan_state: {}, facts: { real_name: "Mike" }, fan_msg_n: 1, cutoff: 3 },
     ];
@@ -221,7 +221,7 @@ describe("Welcome chat", () => {
     renderWithProviders(<GetToKnowFansPage />, makeTestQueryClient());
     fireEvent.click(await screen.findByRole("button", { name: "Start" }));
     expect(await screen.findByRole("alert")).toHaveTextContent("AI limit");
-    relayPost.mockResolvedValueOnce({ done: false, parts: ["hii"], fan_state: {}, facts: {}, fan_msg_n: 0, cutoff: 10 });
+    relayPost.mockResolvedValueOnce({ done: false, parts: ["hii"], typing_s: [0], fan_state: {}, facts: {}, fan_msg_n: 0, cutoff: 10 });
     fireEvent.click(screen.getByRole("button", { name: "Retry" }));
     expect(await screen.findByText("hii")).toBeInTheDocument();
   });
@@ -346,7 +346,7 @@ describe("Welcome chat", () => {
   it("Test chat shows each reply's timing split under it", async () => {
     serve("Name: Mia", true);
     relayPost.mockResolvedValue({ done: false, parts: ["hey", "whats ur name?"], fan_state: {}, facts: {}, fan_msg_n: 0,
-      cutoff: 10, turn: { pace: { on: true, kind: "simple", read_s: 0.3, think_s: 0.5, target_s: 0.8, spent_s: 2.1,
+      cutoff: 10, typing_s: [1.2, 2.4], turn: { pace: { on: true, kind: "simple", read_s: 0.3, think_s: 0.5, target_s: 0.8, spent_s: 2.1,
         hold_s: 0, typing_s: [1.2, 2.4] }, jev: { kind: "simple", pick: "name", fired: [] }, extract_ran: false,
         asked: "name" } });
     renderWithProviders(<GetToKnowFansPage />, makeTestQueryClient());
@@ -365,7 +365,7 @@ describe("Welcome chat", () => {
   it("Test chat plays each bubble after its typing time", async () => {
     serve("Name: Mia", true);
     relayPost.mockResolvedValue({ done: false, parts: ["hey", "whats ur name?"], fan_state: {}, facts: {}, fan_msg_n: 0,
-      cutoff: 10, turn: { pace: { on: true, kind: "simple", read_s: 0, think_s: 0, target_s: 0, spent_s: 0,
+      cutoff: 10, typing_s: [0.05, 0.3], turn: { pace: { on: true, kind: "simple", read_s: 0, think_s: 0, target_s: 0, spent_s: 0,
         hold_s: 0, typing_s: [0.05, 0.3] }, jev: null, extract_ran: false, asked: null } });
     renderWithProviders(<GetToKnowFansPage />, makeTestQueryClient());
     fireEvent.click(await screen.findByRole("button", { name: "Start" }));
@@ -387,7 +387,7 @@ describe("Welcome chat", () => {
   it("Test chat sends the unsaved settings and says so", async () => {
     serve("Name: Mia", true, true);
     const TURN = "/admin/welcome-chatter/test/turn";
-    relayPost.mockResolvedValue({ done: false, parts: ["hii"], fan_state: {}, facts: {}, fan_msg_n: 0, cutoff: 10 });
+    relayPost.mockResolvedValue({ done: false, parts: ["hii"], typing_s: [0], fan_state: {}, facts: {}, fan_msg_n: 0, cutoff: 10 });
     renderWithProviders(<GetToKnowFansPage />, makeTestQueryClient());
     expect(await screen.findByText(/Uses the saved settings;/)).toBeInTheDocument();
     fireEvent.change(screen.getByRole("spinbutton", { name: "Max replies" }), { target: { value: "5" } });

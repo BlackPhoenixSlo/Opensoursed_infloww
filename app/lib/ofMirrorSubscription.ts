@@ -729,15 +729,15 @@ export function useOfSubscription(frameRef: RefObject<HTMLIFrameElement | null>,
   useEffect(() => {
     const frame = frameRef.current;
     if (!frame || !subscriptionParts(page).length) return;
-    const handlers: SubHandlers = {
+    const handlers = (doc: Document): SubHandlers => ({
       remove: (path) =>
         relay.delete(path, { accountId }).then(() =>
           Promise.all([qc.invalidateQueries({ queryKey: ["of-settings", "subscription"] }), qc.invalidateQueries({ queryKey: ["of-me", accountId] })]),
         ),
-      copy: (t) => copyTextOrThrow(t, frame.contentDocument),
-      confirm: (ask) => (frame.contentDocument ? ofConfirm(frame.contentDocument, ask) : Promise.resolve(false)),
+      copy: (t) => copyTextOrThrow(t, doc),
+      confirm: (ask) => ofConfirm(doc, ask),
       retry: () => void qc.invalidateQueries({ queryKey: ["of-settings", "subscription"] }),
-    };
+    });
     const share: TrackingShareHandlers | null = accountId
       ? {
           searchPerformers: (q) =>
@@ -754,7 +754,7 @@ export function useOfSubscription(frameRef: RefObject<HTMLIFrameElement | null>,
       const doc = frame.contentDocument;
       if (!doc?.body) return;
       applySubscription(doc, page, data, me, newWrites, (u) => proxyImage(u, accountId), trialView.tab === "shared", settings.data, trackingShared);
-      const unbindRows = bindSubscription(doc, handlers);
+      const unbindRows = bindSubscription(doc, handlers(doc));
       const unbindSort = bindTrackingSort(doc, page, JSON.parse(trackingKey) as TrackingView, accountId ? (href) => router.push(href) : null, share);
       unbind = () => {
         unbindRows();

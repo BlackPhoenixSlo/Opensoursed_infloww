@@ -31,7 +31,7 @@ export interface TurnMeta {
 
 export interface BotView { step: "opener" | "rate" | "rated" | "blocked" | "no_keys"; bucket: string | null; desc: string | null }
 interface TurnCommon {
-  fan_state: FanState; facts: Facts; fan_msg_n: number; cutoff: number; rate?: RateView | null; bot?: BotView | null;
+  typing_s: number[]; fan_state: FanState; facts: Facts; fan_msg_n: number; cutoff: number; rate?: RateView | null; bot?: BotView | null;
 }
 export type TurnResponse =
   | (TurnCommon & { done: false; parts: Part[]; turn?: TurnMeta; closing_ppv?: ClosingPpv | null })

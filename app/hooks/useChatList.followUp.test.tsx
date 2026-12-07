@@ -47,7 +47,7 @@ afterEach(() => {
   get.mockReset();
 });
 
-it.each(["fresh", "omitted", "realtime"] as const)("repairs a held tail (%s)", async (scenario) => {
+it.each(["fresh", "omitted", "realtime", "duplicate"] as const)("repairs a held tail (%s)", async (scenario) => {
   const omit = scenario === "omitted";
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   const cursors: string[] = [];
@@ -68,9 +68,16 @@ it.each(["fresh", "omitted", "realtime"] as const)("repairs a held tail (%s)", a
       }));
     }
     if (!head && omitted) return { answers: [] } as never;
+    const row = {
+      withUser: { id: head ? 101 : fresh ? 103 : 102 },
+      lastMessage: { createdAt: head ? "2026-11-26T11:00:00Z" : "2026-11-26T09:00:00Z" },
+    };
+    const list = !head && !fresh && scenario === "duplicate"
+      ? [row, { ...row, withUser: { id: 101 } }]
+      : [row];
     return { answers: [{
       accountId: "10", read: "chats", refreshing: !head && !fresh,
-      body: { list: [{ withUser: { id: head ? 101 : fresh ? 103 : 102 } }], hasMore: head },
+      body: { list, hasMore: head },
     }] } as never;
   });
   const { result } = renderHook(() => useChatList(), {
@@ -79,6 +86,10 @@ it.each(["fresh", "omitted", "realtime"] as const)("repairs a held tail (%s)", a
   await waitFor(() => expect(result.current.hasMore).toBe(true));
   await act(async () => { await result.current.loadMore("auto"); });
   await waitFor(() => expect(result.current.pages).toHaveLength(2));
+  expect(result.current.data.map((row) => row.withUser.id)).toEqual([101, 102]);
+  expect(result.current.data[0].lastMessage?.createdAt).toBe("2026-11-26T11:00:00Z");
+  expect(result.current.pages![1].find((row) => row.withUser.id === 101)?.lastMessage?.createdAt)
+    .toBe(scenario === "duplicate" ? "2026-11-26T11:00:00Z" : undefined);
   expect(result.current.hasMore).toBe(true);
   expect(warnings(result.current)).toEqual([[], ["10"]]);
 
@@ -146,7 +157,7 @@ it("resumes the follow-up budget after an ask is aborted while late", async () =
   }
 });
 
-it("repairs a held head at the cursor requested by a reconnect", async () => {
+it.each([false, true])("repairs a held head without replacing cached rows (same fan: %s)", async (sameFan) => {
   accounts.push({ id: "20", platform: "onlyfans" });
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   const cursors: string[] = [];
@@ -161,7 +172,10 @@ it("repairs a held head at the cursor requested by a reconnect", async () => {
     cursors.push(cursor);
     return { answers: qs.get("accounts")!.split(",").map((id) => ({
       accountId: id, read: "chats", refreshing: !fresh,
-      body: { list: [{ withUser: { id: Number(id) + Number(cursor) } }], hasMore: true },
+      body: { list: [{
+        withUser: { id: Number(id) + Number(cursor) + (!fresh && !sameFan ? 100 : 0) },
+        lastMessage: { createdAt: fresh ? "2026-11-26T11:00:00Z" : "2026-11-26T09:00:00Z" },
+      }], hasMore: true },
     })) } as never;
   });
   const { result } = renderHook(() => useChatList(), {
@@ -172,6 +186,10 @@ it("repairs a held head at the cursor requested by a reconnect", async () => {
   fresh = false;
   await act(async () => { await spliceCellHeads(client, { kind: "chatter" }, ids, new Set(["10", "20"])); });
   expect(warnings(result.current)).toEqual([[], ["10"]]);
+  const cached = client.getQueryCache().findAll({ queryKey: ["chats", "all"] })
+    .find((q) => q.state.data)?.state.data as InfiniteData<StampedPage>;
+  expect(cached.pages[0].rows.map((row) => row.withUser.id)).toEqual([10, 20]);
+  expect(cached.pages[0].rows[0].lastMessage?.createdAt).toBe("2026-11-26T11:00:00Z");
   fresh = true;
   await act(async () => { await followUpCellPage(client, { kind: "chatter" }, ids, 0); });
   expect(cursors).toEqual(["0", "0", "0"]);

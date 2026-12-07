@@ -8,7 +8,7 @@ import { useFan } from "@/hooks/useFan";
 import { useExitGhost } from "@/hooks/useExitGhost";
 import { useSwipe } from "@/hooks/useSwipe";
 import { useAccountLabel } from "@/hooks/useAccounts";
-import { OF_USER_STALE_MS, ofUserNameKey, useOFUser } from "@/hooks/useOFUser";
+import { OF_USER_STALE_MS, ofUserNameKey, useCachedOFUser, useOFUser } from "@/hooks/useOFUser";
 import { useFanActivity } from "@/hooks/useLastPurchases";
 import { useFanPpvHistory } from "@/hooks/useFanPpvHistory";
 import { useFanChatMedia } from "@/hooks/useFanChatMedia";
@@ -23,7 +23,7 @@ import { extraTitle } from "@/lib/openinflowwwwExtras";
 import { useReorder } from "@/hooks/useReorder";
 import { useOutsideClose } from "@/components/ui/Menu";
 import { cn, fmtRelTime, interpretSubStatus } from "@/lib/utils";
-import { fanName } from "@/lib/fanName";
+import { fanName, fanSources } from "@/lib/fanName";
 import { FanOnlineDot } from "./OnlineDot";
 import { PersonaClaims } from "./PersonaClaims";
 import { storedSpendCents } from "./totalSpend";
@@ -65,6 +65,8 @@ export function FanDrawer({
   const { data: fan, isLoading, update } = useFan(accountId, fanId);
   const accountLabel = useAccountLabel(accountId);
   const ofUserQ = useOFUser(accountId, fanId);
+  const cachedProfile = useCachedOFUser(accountId, fanId);
+  const profile = ofUserQ.isSuccess ? ofUserQ.data ?? null : cachedProfile ?? undefined;
   const lastPurchaseAccountIds = useMemo(() => [accountId], [accountId]);
   const activity = useFanActivity(lastPurchaseAccountIds);
   const recentSpend = activity.recentSpend.get(`${accountId}:${fanId}`) ?? 0;
@@ -122,7 +124,7 @@ export function FanDrawer({
     void qc.invalidateQueries({ queryKey: ["fan", accountId, fanId] });
   };
 
-  const { effectiveNickname, effectiveNotes } = effectiveFields(ofUserQ, chat.withUser, fan);
+  const { effectiveNickname, effectiveNotes } = effectiveFields(profile, chat.withUser, fan);
 
   const [form, dispatch] = useReducer(fanDrawerFormReducer, INITIAL_FORM);
   const [lightbox, setLightbox] = useState<LightboxMedia | null>(null);
@@ -183,7 +185,7 @@ export function FanDrawer({
 
   if (!open) return null;
 
-  const displayName = fanName([{ displayName: effectiveNickname }, chat.withUser, { name: fan?.of_display_name }], fanId);
+  const displayName = fanName(fanSources(chat.withUser, profile, fan), fanId);
 
   // OF signs CDN URLs for the account's egress IP: go through the relay's /img
   const avatar = proxyImage(chat.withUser.avatar || fan?.avatar_url, accountId) || null;

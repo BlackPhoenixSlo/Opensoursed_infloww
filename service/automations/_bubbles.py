@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import random
 import re
+from typing import Literal
 
 # equals _inbound.MSG_CLIP, literal so this module stays DB-free; test_bubbles pins them equal
 _MSG_CLIP = 400
@@ -179,8 +180,11 @@ def _dedupe_lead_reaction(parts: list[str], recent_out: list[str], lang: str = "
     return [rest] if rest else parts
 
 
+SplitMode = Literal["auto", "single", "clause"]
+
+
 def split_for_bubbles(text: str, max_bubbles: int = 2, rng=None,
-                      force_single: bool = False, every_clause: bool = False) -> list[str]:
+                      split: SplitMode = "auto") -> list[str]:
     """Make one generated reply read like real texting, and NO em-dash ever survives
     (every return path runs _strip_dash). Non-style mode caps the number of lines:
 
@@ -199,10 +203,10 @@ def split_for_bubbles(text: str, max_bubbles: int = 2, rng=None,
     _rng = rng if rng is not None else random
     text = text.strip()
     # Not max_bubbles=1 (non-style path truncates, drops content); merge instead. Humans return single-bubble ~64% at every gap length.
-    if force_single and text:
+    if split == "single" and text:
         units = _break_units(text)
         return [_strip_dash(_casual_join(units) if units else text)]
-    if every_clause:
+    if split == "clause":
         return _split_clauses(text, max_bubbles)
     if max_bubbles >= 3:                         # STYLE MODE
         parts = _break_units(text)

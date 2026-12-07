@@ -24,7 +24,7 @@ function arrivals(frame: Record<string, unknown>): Arrival[] {
   if ("purchase_notified" in frame) {
     const p = frame.purchase_notified as { notif_id?: string; fan_id?: unknown };
     return aid && p?.notif_id && isValidFanId(p.fan_id)
-      ? [purchaseArrival(aid, { ...p, notif_id: p.notif_id, fan_id: p.fan_id }, null)]
+      ? [purchaseArrival(aid, { ...p, notif_id: p.notif_id, fan_id: p.fan_id })]
       : [];
   }
   if (aid && Array.isArray(frame.toasts)) {
