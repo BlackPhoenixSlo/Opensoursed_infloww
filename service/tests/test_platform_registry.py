@@ -119,6 +119,7 @@ ALLOWED = {
     "privacy_backend.py", "privacy_revenue.py", "remote_login_privacy.py",
     "accounts_admin_api.py",
     "automations/_outbound_guard.py",
+    "of_restricted_words.py",
 }
 
 

@@ -22,7 +22,9 @@ STALL_BURST_WINDOW_S = 1800.0  # AE 2026-12 (measured): a bad proxy stalled once
 MOVE_COOLDOWN_S = 1200.0
 MOVES_PER_HOUR = 2
 MOVES_PER_DAY = 6
-DAY_S = 86400.0
+HOUR_S = 3600.0
+DAY_S = 24 * HOUR_S
+AVOID_RECENT_BAD_S = 6 * HOUR_S
 
 State = Optional[dict[str, Any]]
 
@@ -30,17 +32,17 @@ State = Optional[dict[str, Any]]
 def move_held(times: Sequence[float], now: float, *, cooldown: float, per_hour: int, per_day: int,
               dead: bool, refusing: bool = False) -> bool:
     recent = [t for t in times if now - t < DAY_S]
-    hour = sum(now - t < 3600.0 for t in recent)
-    # The caps never pin a Creator on a refusing source: one move past them per rolling hour, up to twice the daily cap.
+    hour = sum(now - t < HOUR_S for t in recent)
     if refusing:
-        return bool(per_day and (len(recent) >= 2 * per_day or (len(recent) >= per_day and hour >= 1))
-                    or per_hour and hour > per_hour)
+        per_hour = per_hour + 1 if per_hour else 0
+        if not hour:
+            per_day *= 2
     if per_day and len(recent) >= per_day:
         return True
     if per_hour and hour >= per_hour:
         return True
     # A confirmed-dead proxy serves nothing, so only the caps hold its Creators there.
-    return not dead and cooldown > 0 and bool(recent) and now - max(recent) < cooldown
+    return not (dead or refusing) and cooldown > 0 and bool(recent) and now - max(recent) < cooldown
 
 
 @dataclass(frozen=True)
@@ -153,6 +155,7 @@ class RecheckDue:
 
 @dataclass(frozen=True)
 class RecheckResult:
+    now: float
     ok: bool
     flapping: bool
     herd: int = 0
@@ -258,7 +261,7 @@ def decide(st: State, ev: Event) -> tuple[State, list[Effect], Next]:
         if cur["bad_reason"] == "flapping" and ev.flapping:
             return {**cur, "errors": 0, "first_error_at": None}, [], None
         if cur["down"]:
-            return {**cur, **_UP}, [Log(logging.WARNING, "proxy %s is back up"), Announce(False)], None
+            return {**cur, **_UP, "recovered_at": ev.now}, [Log(logging.WARNING, "proxy %s is back up"), Announce(False)], None
         return {**cur, **_UP}, [], None
 
     if isinstance(ev, FlapBad):
@@ -333,6 +336,8 @@ def decide(st: State, ev: Event) -> tuple[State, list[Effect], Next]:
         cur = {**(st or blank()), "rechecking": False}
         if ev.ok and not (cur["bad_reason"] == "flapping" and ev.flapping):
             nxt: State = {**cur, **_UP} if st is not None else None
+            if nxt is not None and cur["down"]:
+                nxt["recovered_at"] = ev.now
             effects, then = _resume(nxt)
             return nxt, [Log(logging.WARNING, "proxy %s is back up (recheck)"), Announce(False), *effects], then
         if st is not None and cur.get("stall_trip") and ev.herd >= STALL_HERD:

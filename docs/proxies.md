@@ -341,9 +341,10 @@ still flaps; not a stall trip) the cooldown is waived and the caps give one extr
 up to twice the daily cap, so a bad pick is corrected instead of pinned until a restart.
 
 Recently bad avoid, ON by default (`PROXY_AVOID_RECENT_BAD_S`, default 21600, `0` off): a proxy that is
-up again but went bad within that window is tried last by failover and attach picks (only when no other
-answers) and never targeted by the rebalance. It never freezes the rebalance and never blocks a move. Measured on AE 2026-11-12..12-02 (hourly assignment snapshots + `session_dead`
-notifications): 18 moves over 15 Creators, at most 1 per hour and 2 in 14 h for one Creator, and no
+back up within that window is tried last within its tier by failover and attach picks and skipped by the
+rebalance. Failover and attach can still select it, and rebalance can still move to other eligible
+proxies. Recovery timestamps are in memory and reset on restart. Measured on AE 2026-11-12..12-02
+(hourly assignment snapshots + `session_dead` notifications): 18 moves over 15 Creators, at most 1 per hour and 2 in 14 h for one Creator, and no
 logout within 72 h of any move; the caps sit just past that envelope, so the line where swaps start
 costing sessions is not measured (guess: OnlyFans does not tie a session to its IP within that rate).
 

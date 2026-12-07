@@ -50,13 +50,15 @@ def normalise_of_promo(item: dict) -> dict:
     raw_claims = of_field(item, "claimsCount", "countSubscribers", "subscribersCount")
     claims = safe_int(raw_claims, default=0)
     # OF's subscribeCounts is claims LEFT, not the cap (claimsCount + subscribeCounts = created cap); a full promo reads 0 left, canClaim false, not finished.
-    cap = claims + left if left > 0 else (claims if can_claim is False and not finished else 0)
+    cap = 0
+    if left > 0:
+        cap = claims + left
+    elif can_claim is False and not finished:
+        cap = claims
     # A missing or junk count reads as 0 but is never trusted.
     claims_present = raw_claims is not None and safe_int(raw_claims, default=-1) >= 0
-    capped = cap > 0 and claims >= cap
     # Absent canClaim: don't infer death; only an explicit False counts.
-    flags_live = (not finished) and (can_claim is not False)
-    is_live = flags_live and not capped
+    is_live = not finished and can_claim is not False
     return {
         "of_promo_id": coerce_of_id(of_field(item, "id", "promoId")),
         "price_cents": to_cents(of_field(item, "price", default=0)),
@@ -70,8 +72,6 @@ def normalise_of_promo(item: dict) -> dict:
         "claims_present": claims_present,
         "can_claim": can_claim,
         "is_finished": not is_live,
-        # Ended only by our claims >= cap reading while OF's flags still say live: re-create needs a trusted claim history.
-        "cap_inferred": flags_live and capped,
         "status": "active" if is_live else "finished",
     }
 

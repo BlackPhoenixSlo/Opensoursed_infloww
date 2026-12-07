@@ -16,11 +16,16 @@ for _p in (_REPO_ROOT, _SERVICE):
     if str(_p) not in sys.path:
         sys.path.insert(0, str(_p))
 
+def cleanup_db(path: Path) -> None:
+    for suffix in ("", "-wal", "-shm", "-journal"):
+        Path(f"{path}{suffix}").unlink(missing_ok=True)
+
+
 # Bind a temp DB before any engine import: engine/alembic fall back to the prod DB if the env is unset.
 DB_PATH = Path(tempfile.gettempdir()) / f"chatterly_test_{uuid.uuid4().hex}.db"
 os.environ["DATABASE_URL"] = f"sqlite+aiosqlite:///{DB_PATH}"
 os.environ["CHATTERLY_DB_URL"] = f"sqlite:///{DB_PATH}"
-atexit.register(lambda: [Path(f"{DB_PATH}{x}").unlink(missing_ok=True) for x in ("", "-wal", "-shm", "-journal")])
+atexit.register(cleanup_db, DB_PATH)
 os.environ["SHARE_TOKEN"] = ""
 # Server startup early-returns in test mode instead of spawning WS pump / ingest supervisors.
 os.environ["CHATTERLY_TEST_MODE"] = "1"

@@ -597,14 +597,6 @@ async def recent_creates(account_id: str) -> list[PromoCreateReservation]:
             .order_by(R.settled_at.desc()).limit(BREAKER_N * 3))).scalars())
 
 
-async def replaced_ids(account_id: str, campaign_ids: set[int]) -> set[int]:
-    R = PromoCreateReservation
-    async with get_session() as s:
-        rows = (await s.execute(select(R.replaced_of_promo_id, R.of_promo_id).where(
-            R.account_id == str(account_id), R.campaign_id.in_(campaign_ids)))).all()
-    return {int(i) for row in rows for i in row if i is not None}
-
-
 async def open_row(account_id: str) -> PromoCreateReservation | None:
     R = PromoCreateReservation
     async with get_session() as s:

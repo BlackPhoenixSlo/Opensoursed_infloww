@@ -16,7 +16,7 @@ from sqlalchemy import delete, select  # noqa: E402
 
 import accounts as account_registry  # noqa: E402
 import of_learned_words as lw  # noqa: E402
-from automations import _language  # noqa: E402
+from automations import _language, _reply_shape  # noqa: E402
 from automations import _outbound_guard as og  # noqa: E402
 from db.engine import get_session  # noqa: E402
 from db.models import OFLearnedWord  # noqa: E402
@@ -83,7 +83,7 @@ def case_only_the_restricted_words_400_of_a_message_counts():
     assert lw.note_refusal(AID, CHAT, {"price": 5}, 400, hl) is None
     assert lw.note_refusal(AID, CHAT, {"text": SENT}, 400, _body(_hl(), "Cannot send message to this user")) is None
     assert lw.note_refusal(AID, CHAT, {"text": SENT}, 400, "not json") is None
-    assert lw.snapshot()[1] == {"geheimnis"}
+    assert lw.snapshot() == {"geheimnis"}
 
 
 def case_no_marker_logs_the_full_highlight_once():
@@ -100,7 +100,7 @@ def case_no_marker_logs_the_full_highlight_once():
         lw.log.removeHandler(handler)
     unparsed = [m for m in seen if m.startswith("of_restricted_unparsed")]
     assert len(unparsed) == 2 and SENT in unparsed[0] and AID in unparsed[0], seen
-    assert lw.snapshot()[1] == frozenset()
+    assert lw.snapshot() == frozenset()
 
 
 def case_learned_word_is_rewritten_like_the_static_list():
@@ -114,14 +114,37 @@ def case_learned_word_is_rewritten_like_the_static_list():
     assert og.apply_word_restriction("Geheimnisse") == "Geheimnisse", "whole word only"
 
 
+def case_a_learned_sharp_s_keeps_its_spelling():
+    _clear()
+    sent = "<p>Meine Straße</p>"
+    hl = _body("<p>Meine <mark>Straße</mark></p>")
+    assert lw.note_refusal(AID, CHAT, {"text": sent}, 400, hl) == ["straße"]
+    assert og.apply_word_restriction("Meine Straße") == "Meine Straaße"
+
+
+def case_agency_block_precedes_learned_and_static_rewrites():
+    _clear()
+    lw.note_refusal(AID, CHAT, {"text": SENT}, 400, _body(_hl()))
+    ctx = _reply_shape.ShapeCtx(
+        seed_id=1, max_bubbles=3, max_chars=500, lang="en", restrict_lang="en",
+        echo_of=None, style_on=False, recent_out=(), allow_empty=False,
+        banned_words=["geheimnis", "meet"], banned_mode="block", nonnative_on=False,
+        spacing_on=False, name_protect=(),
+    )
+    for word in ctx.banned_words:
+        shaped = _reply_shape.shape_parts(f"About {word}", ctx)
+        assert shaped.parts == [] and shaped.dropped_reason == "banned", shaped
+        assert shaped.banned_hits == [word], shaped
+
+
 def case_our_own_rewrite_is_never_learned():
     _clear()
     lw.note_refusal(AID, CHAT, {"text": SENT}, 400, _body(_hl()))
-    sent = "<p>mein Geeheimnis und meeet</p>"
-    for w in ("Geeheimnis", "meeet"):
+    sent = "<p>mein Geeheimnis und meeet y saangre</p>"
+    for w in ("Geeheimnis", "meeet", "saangre"):
         hl = sent.replace(w, f"<mark>{w}</mark>")
         assert _learn_refusal(AID, CHAT, {"text": sent}, _Resp(_body(hl))) == [w.lower()]
-    assert lw.snapshot()[1] == {"geheimnis"}
+    assert lw.snapshot() == {"geheimnis"}
 
 
 def case_kill_switch_stops_learning_and_rewriting():
@@ -151,11 +174,11 @@ async def case_learned_words_persist_and_reload():
     assert [tuple(r) for r in rows] == [("geheimnis", AID)], rows
     lw._replace(())
     await lw.load()
-    assert lw.snapshot()[1] == {"geheimnis"}
+    assert lw.snapshot() == {"geheimnis"}
     async with get_session() as s:
         await s.execute(delete(OFLearnedWord))
     await lw.load()
-    assert lw.snapshot()[1] == frozenset(), "a deleted row is unlearned on the next reload"
+    assert lw.snapshot() == frozenset(), "a deleted row is unlearned on the next reload"
 
 
 def _proxy(call):

@@ -82,7 +82,7 @@ def test_streak_of_calls_starts_exactly_one_watcher():
     (ConfirmDue(now=104.0, gap=30.0), _st(errors=0, streak=1)),
     (ConfirmResult(now=134.0, ok=True, streak=1),
      _st(errors=DOWN_AFTER, first_error_at=100.0, streak=1)),
-    (RecheckResult(ok=True, flapping=False), {**DOWN, "rechecking": True}),
+    (RecheckResult(now=140.0, ok=True, flapping=False), {**DOWN, "rechecking": True}),
 ])
 def test_an_error_right_after_the_watchers_last_step_starts_a_new_one(last_step, at_last):
     st, effects, nxt = decide(at_last, last_step)
@@ -174,7 +174,7 @@ def _drive(outcomes: list, base: float = 2.0, max_steps: int = 50):
             break
         assert st["rechecking"] and st["next_recheck_at"] is None
         n += 1
-        st, effects, then = decide(st, RecheckResult(ok=nxt, flapping=False))
+        st, effects, then = decide(st, RecheckResult(now=140.0, ok=nxt, flapping=False))
         log += _announced(effects)
         if Failover() in effects:
             failover_at.append(n)
@@ -229,7 +229,7 @@ def test_answer_during_the_sleep_ends_the_loop():
 
 def test_failing_recheck_after_a_call_brought_it_back():
     up = {**_st(), "rechecks_failed": 1, "rechecking": True}
-    st, effects, nxt = decide(up, RecheckResult(ok=False, flapping=False))
+    st, effects, nxt = decide(up, RecheckResult(now=140.0, ok=False, flapping=False))
     assert effects == [Unwatch()] and nxt is None, (effects, nxt)
     assert st["down"] is False and st["rechecks_failed"] == 2 and st["rechecking"] is False
 
@@ -245,7 +245,7 @@ def _back_at_the_bar(st):
 @table("before, step", [
     ({**DOWN, "next_recheck_at": 210.0}, RecheckDue()),
     (DOWN, RecheckWait(now=205.0, base=2.0)),
-    ({**DOWN, "rechecking": True}, RecheckResult(ok=False, flapping=False)),
+    ({**DOWN, "rechecking": True}, RecheckResult(now=140.0, ok=False, flapping=False)),
 ])
 def test_back_at_the_bar_mid_recheck_keeps_the_watcher(before, step):
     st, effects, nxt = decide(_back_at_the_bar(before), step)
@@ -269,11 +269,11 @@ _FLAP_DOWN = {**_st(), "down": True, "bad_reason": "flapping", "bad_since": 1.0,
 
 @table("before, ev, kinds, then, down, failed", [
     (_FLAP_DOWN, CallOk(now=1.0, flapping=True), [], None, True, FAILOVER_AFTER_RECHECKS - 1),
-    (_FLAP_DOWN, RecheckResult(ok=True, flapping=True), ["Failover"], ArmRecheck(), True, FAILOVER_AFTER_RECHECKS),
+    (_FLAP_DOWN, RecheckResult(now=140.0, ok=True, flapping=True), ["Failover"], ArmRecheck(), True, FAILOVER_AFTER_RECHECKS),
     (_FLAP_DOWN, CallOk(now=1.0, flapping=False), ["Announce(False)"], None, False, 0),
-    (_FLAP_DOWN, RecheckResult(ok=True, flapping=False), ["Announce(False)", "Unwatch"], None, False, 0),
+    (_FLAP_DOWN, RecheckResult(now=140.0, ok=True, flapping=False), ["Announce(False)", "Unwatch"], None, False, 0),
     ({**_FLAP_DOWN, "bad_reason": "down"}, CallOk(now=1.0, flapping=True), ["Announce(False)"], None, False, 0),
-    ({**_FLAP_DOWN, "bad_reason": "down"}, RecheckResult(ok=True, flapping=True), ["Announce(False)", "Unwatch"], None,
+    ({**_FLAP_DOWN, "bad_reason": "down"}, RecheckResult(now=140.0, ok=True, flapping=True), ["Announce(False)", "Unwatch"], None,
      False, 0),
 ])
 def test_flap_bad_clears_only_when_the_rate_drops(before, ev, kinds, then, down, failed):
@@ -323,7 +323,7 @@ def test_flap_hysteresis_does_not_oscillate():
         holds = ph.flap_holds(w, 20.0)
         st, effects, _ = decide(st, CallOk(now=1.0, flapping=holds))
         flips += "Announce(False)" in _kinds(effects)
-        st, effects, _ = decide({**st, "rechecking": True}, RecheckResult(ok=True, flapping=holds))
+        st, effects, _ = decide({**st, "rechecking": True}, RecheckResult(now=140.0, ok=True, flapping=holds))
         flips += "Announce(False)" in _kinds(effects)
         failovers += "Failover" in _kinds(effects)
         assert st["down"], w
@@ -423,11 +423,11 @@ def test_stall_hysteresis_holds_for_the_hour():
     st, _, _ = decide(_st(), _stall(0.0, watching=True))
     for now in (20.0, 60.0):
         st, effects, _ = decide({**st, "rechecking": True},
-                                RecheckResult(ok=True, flapping=ph.stall_holds(st, now, 1), herd=1))
+                                RecheckResult(now=140.0, ok=True, flapping=ph.stall_holds(st, now, 1), herd=1))
         assert st["down"], now
     assert "Failover" in _kinds(effects), "a failed recheck past the due count moves the Creators"
     st, effects, _ = decide({**st, "rechecking": True},
-                            RecheckResult(ok=True, flapping=ph.stall_holds(st, ph.STALL_MOVE_GAP_S, 1), herd=1))
+                            RecheckResult(now=140.0, ok=True, flapping=ph.stall_holds(st, ph.STALL_MOVE_GAP_S, 1), herd=1))
     assert not st["down"] and "Announce(False)" in _kinds(effects)
 
 
@@ -435,7 +435,7 @@ def test_stall_hysteresis_holds_for_the_hour():
 def test_stall_trip_never_moves_while_a_herd_stalls(herd, moves):
     st, _, _ = decide(_st(), _stall(0.0, watching=True))
     for _ in range(FAILOVER_AFTER_RECHECKS):
-        st, effects, nxt = decide({**st, "rechecking": True}, RecheckResult(ok=False, flapping=False, herd=herd))
+        st, effects, nxt = decide({**st, "rechecking": True}, RecheckResult(now=140.0, ok=False, flapping=False, herd=herd))
         assert st["down"] and nxt == ArmRecheck()
     assert ("Failover" in _kinds(effects)) is moves and ph.failover_due(st) is moves
     if not moves:
@@ -444,17 +444,17 @@ def test_stall_trip_never_moves_while_a_herd_stalls(herd, moves):
 
 def test_back_up_clears_the_stall_trip_so_a_later_dead_proxy_moves_in_a_herd():
     st, _, _ = decide(_st(), _stall(0.0, watching=True))
-    st, _, _ = decide({**st, "rechecking": True}, RecheckResult(ok=True, flapping=False))
+    st, _, _ = decide({**st, "rechecking": True}, RecheckResult(now=140.0, ok=True, flapping=False))
     assert not st["down"] and not st["stall_trip"] and st["stall_at"] == 0.0
     st = {**st, "down": True, "bad_reason": "down", "rechecks_failed": FAILOVER_AFTER_RECHECKS - 1, "rechecking": True}
-    st, effects, _ = decide(st, RecheckResult(ok=False, flapping=False, herd=ph.STALL_HERD))
+    st, effects, _ = decide(st, RecheckResult(now=140.0, ok=False, flapping=False, herd=ph.STALL_HERD))
     assert "Failover" in _kinds(effects)
 
 
 def test_refusal_trip_moves_whatever_the_stall_herd():
     st, _, _ = decide(_st(), FlapBad(now=0.0, watching=True, pct=40.0, calls=30))
     for _ in range(FAILOVER_AFTER_RECHECKS):
-        st, effects, _ = decide({**st, "rechecking": True}, RecheckResult(ok=False, flapping=True, herd=ph.STALL_HERD))
+        st, effects, _ = decide({**st, "rechecking": True}, RecheckResult(now=140.0, ok=False, flapping=True, herd=ph.STALL_HERD))
     assert "Failover" in _kinds(effects)
 
 
@@ -534,6 +534,12 @@ def test_move_held_off_a_refusing_source_gets_one_move_past_the_caps_per_hour(ti
     assert ph.move_held(times, NOW, cooldown=C, per_hour=H, per_day=D, dead=False, refusing=refusing) is held
 
 
+def test_recheck_records_only_the_first_recovery():
+    up, _, _ = decide(DOWN, RecheckResult(now=25000.0, ok=True, flapping=False))
+    again, _, _ = decide(up, RecheckResult(now=25001.0, ok=True, flapping=False))
+    assert again["recovered_at"] == up["recovered_at"] == 25000.0
+
+
 _D = {**AT_100, "down": True, "bad_reason": "down", "bad_since": 105.0, "rechecks_failed": 0,
       "rechecking": False, "next_recheck_at": 130.0}
 _R = {**_D, "rechecking": True, "next_recheck_at": None, "rechecks_failed": FAILOVER_AFTER_RECHECKS - 1}
@@ -555,7 +561,8 @@ EVENTS = {
     "confirm_ok": ConfirmResult(now=110.0, ok=True, streak=1),
     "confirm_bad": ConfirmResult(now=110.0, ok=False, streak=1),
     "recheck_wait": RecheckWait(now=110.0, base=10.0), "recheck_due": RecheckDue(),
-    "recheck_ok": RecheckResult(ok=True, flapping=False), "recheck_bad": RecheckResult(ok=False, flapping=False),
+    "recheck_ok": RecheckResult(now=110.0, ok=True, flapping=False),
+    "recheck_bad": RecheckResult(now=110.0, ok=False, flapping=False),
     "gone": Gone(), "failed_over": FailedOver(now=110.0, moved=("a",)),
     "flap_bad": FlapBad(now=110.0, watching=False, pct=40.0, calls=30),
     "flap_bad_watching": FlapBad(now=110.0, watching=True, pct=40.0, calls=30),
@@ -587,6 +594,7 @@ _FLAP_ROWS = [(s, "flap_bad", ["Log", "Announce(True)", "Watch"], None, FLAPPED)
               for e in ("flap_bad", "flap_bad_watching")]
 _FLAP_ROWS = [r for r in _FLAP_ROWS if r[0] != "threshold"] + [
     ("threshold", "flap_bad", [], None, {}), ("threshold", "flap_bad_watching", [], None, {})]
+RECOVERED = {**ph._UP, "recovered_at": 110.0}
 MATRIX = [
     ("none", "call_ok", [], None, ph._UP),
     ("none", "call_err", [], None, FIRST_ERR),
@@ -636,7 +644,7 @@ MATRIX = [
     ("threshold", "recheck_bad", [], Wait(0.0, ConfirmDue), RECHECK_FAILED_1),
     ("threshold", "gone", ["Log", "Unwatch"], None, None),
     ("threshold", "failed_over", ["Log"], None, FAILED_OVER_ONE),
-    ("down", "call_ok", ["Log", "Announce(False)"], None, ph._UP),
+    ("down", "call_ok", ["Log", "Announce(False)"], None, RECOVERED),
     ("down", "call_err", [], None, MORE_ERR),
     ("down", "call_err_watching", [], None, MORE_ERR),
     ("down", "confirm_due", [], ArmRecheck(), {}),
@@ -644,11 +652,11 @@ MATRIX = [
     ("down", "confirm_bad", [], ArmRecheck(), {}),
     ("down", "recheck_wait", [], Wait(10.0, RecheckDue), {"next_recheck_at": 120.0}),
     ("down", "recheck_due", [], Recheck(), RECHECK_IN_FLIGHT),
-    ("down", "recheck_ok", ["Log", "Announce(False)", "Unwatch"], None, ph._UP),
+    ("down", "recheck_ok", ["Log", "Announce(False)", "Unwatch"], None, RECOVERED),
     ("down", "recheck_bad", ["Failover"], ArmRecheck(), RECHECK_FAILED_1),
     ("down", "gone", ["Log", "Unwatch"], None, None),
     ("down", "failed_over", ["Log"], None, FAILED_OVER_ONE),
-    ("rechecking", "call_ok", ["Log", "Announce(False)"], None, ph._UP),
+    ("rechecking", "call_ok", ["Log", "Announce(False)"], None, RECOVERED),
     ("rechecking", "call_err", [], None, MORE_ERR),
     ("rechecking", "call_err_watching", [], None, MORE_ERR),
     ("rechecking", "confirm_due", [], ArmRecheck(), {}),
@@ -656,12 +664,12 @@ MATRIX = [
     ("rechecking", "confirm_bad", [], ArmRecheck(), {}),
     ("rechecking", "recheck_wait", [], Wait(10.0, RecheckDue), {"next_recheck_at": 120.0}),
     ("rechecking", "recheck_due", [], Recheck(), RECHECK_IN_FLIGHT),
-    ("rechecking", "recheck_ok", ["Log", "Announce(False)", "Unwatch"], None, ph._UP),
+    ("rechecking", "recheck_ok", ["Log", "Announce(False)", "Unwatch"], None, RECOVERED),
     ("rechecking", "recheck_bad", ["Failover"], ArmRecheck(),
      {"rechecking": False, "rechecks_failed": FAILOVER_AFTER_RECHECKS}),
     ("rechecking", "gone", ["Log", "Unwatch"], None, None),
     ("rechecking", "failed_over", ["Log"], None, FAILED_OVER_ONE),
-    ("due", "call_ok", ["Log", "Announce(False)"], None, ph._UP),
+    ("due", "call_ok", ["Log", "Announce(False)"], None, RECOVERED),
     ("due", "call_err", [], None, MORE_ERR),
     ("due", "call_err_watching", [], None, MORE_ERR),
     ("due", "confirm_due", [], ArmRecheck(), {}),
@@ -669,11 +677,11 @@ MATRIX = [
     ("due", "confirm_bad", [], ArmRecheck(), {}),
     ("due", "recheck_wait", [], Wait(20.0, RecheckDue), {"next_recheck_at": 130.0}),
     ("due", "recheck_due", [], Recheck(), RECHECK_IN_FLIGHT),
-    ("due", "recheck_ok", ["Log", "Announce(False)", "Unwatch"], None, ph._UP),
+    ("due", "recheck_ok", ["Log", "Announce(False)", "Unwatch"], None, RECOVERED),
     ("due", "recheck_bad", ["Failover"], ArmRecheck(), RECHECK_FAILED_PAST_DUE),
     ("due", "gone", ["Log", "Unwatch"], None, None),
     ("due", "failed_over", ["Log"], None, FAILED_OVER_ONE),
-    ("failed_over", "call_ok", ["Log", "Announce(False)"], None, ph._UP),
+    ("failed_over", "call_ok", ["Log", "Announce(False)"], None, RECOVERED),
     ("failed_over", "call_err", [], None, MORE_ERR),
     ("failed_over", "call_err_watching", [], None, MORE_ERR),
     ("failed_over", "confirm_due", [], ArmRecheck(), {}),
@@ -681,7 +689,7 @@ MATRIX = [
     ("failed_over", "confirm_bad", [], ArmRecheck(), {}),
     ("failed_over", "recheck_wait", [], Wait(20.0, RecheckDue), {"next_recheck_at": 130.0}),
     ("failed_over", "recheck_due", [], Recheck(), RECHECK_IN_FLIGHT),
-    ("failed_over", "recheck_ok", ["Log", "Announce(False)", "Unwatch"], None, ph._UP),
+    ("failed_over", "recheck_ok", ["Log", "Announce(False)", "Unwatch"], None, RECOVERED),
     ("failed_over", "recheck_bad", ["Failover"], ArmRecheck(), RECHECK_FAILED_PAST_DUE),
     ("failed_over", "gone", ["Log", "Unwatch"], None, None),
     ("failed_over", "failed_over", ["Log"], None, {"failed_over_at": 110.0, "failed_over": 3}),

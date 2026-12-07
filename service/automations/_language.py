@@ -80,15 +80,6 @@ _ES_BOT = re.compile(
     r"esto es (un[ao]? )?(bot|ia|autom[aá]tico)"
     r")(?!\w)", re.IGNORECASE)
 
-_ES_RESTRICTED = (
-    "menor", "menores", "violaci[oó]n", "violar", "sangre", "orina", "esclav[ao]",
-    "secuestr[oa]", "incesto", "embarazada", "borracha", "dormida", "inconsciente",
-    "prostitut[ao]", "drogad[ao]", "menor de edad",
-)
-_ES_RESTRICTED_RE = re.compile(
-    r"(?<!\w)(" + "|".join(_ES_RESTRICTED) + r")(?!\w)", re.IGNORECASE)
-
-
 _SL_CONTENT_ASK = re.compile(
     r"(?<!\w)("
     r"pošlji|pokaži|send( me)?|show me|"
@@ -154,12 +145,7 @@ def detect_bot_accusation(text, lang="en") -> bool:
 
 
 def apply_word_restriction(text, lang="en") -> str:
-    if not text:
-        return text
-    text = _common.strip_inverted_punct(text)
-    if _es(lang):
-        return _outbound_guard.apply_learned_restriction(_ES_RESTRICTED_RE.sub(lambda m: _common._double_first_vowel(m), text))
-    return _common.apply_word_restriction(text)
+    return _outbound_guard.apply_word_restriction(text, spanish=_es(lang))
 
 
 _WORD = re.compile(r"[^\W\d_]+")

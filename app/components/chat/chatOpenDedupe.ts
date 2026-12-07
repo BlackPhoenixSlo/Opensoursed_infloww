@@ -1,32 +1,27 @@
-export const FAN_SYNC_TTL_MS = 10 * 60_000;
-export const CHAT_MEMO_CAP = 200;
+import type { QueryClient } from "@tanstack/react-query";
 
-export const chatKey = (accountId: string, fanId: number | string) => `${accountId}:${fanId}`;
+const CHAT_MEMO_CAP = 200;
+const MESSAGE_MEMO_CAP = 1_000;
+const memos = new WeakMap<QueryClient, Map<string, BackfillMemo>>();
 
-function touch<V>(map: Map<string, V>, key: string, value: V, cap: number): V {
-  map.delete(key);
-  map.set(key, value);
-  while (map.size > cap) map.delete(map.keys().next().value as string);
-  return value;
+export const chatKey = (accountId: string, fanId: number | string) => JSON.stringify([accountId, fanId]);
+
+type BackfillMemo = { seen: Set<string>; pending?: Promise<void> };
+
+export function backfillMemo(qc: QueryClient, key: string, cap = CHAT_MEMO_CAP): BackfillMemo {
+  let store = memos.get(qc);
+  if (!store) {
+    store = new Map();
+    memos.set(qc, store);
+  }
+  const memo = store.get(key) ?? { seen: new Set<string>() };
+  store.delete(key);
+  store.set(key, memo);
+  while (store.size > cap) store.delete(store.keys().next().value!);
+  return memo;
 }
 
-export function shouldSync(syncedAt: ReadonlyMap<string, number>, key: string, now: number): boolean {
-  const at = syncedAt.get(key);
-  return at === undefined || now - at >= FAN_SYNC_TTL_MS;
-}
-
-export function recordSync(syncedAt: Map<string, number>, key: string, now: number, cap = CHAT_MEMO_CAP): void {
-  touch(syncedAt, key, now, cap);
-}
-
-export function backfillSeen(store: Map<string, Set<string>>, key: string, cap = CHAT_MEMO_CAP): Set<string> {
-  return touch(store, key, store.get(key) ?? new Set<string>(), cap);
-}
-
-export const fanSyncAt = new Map<string, number>();
-export const backfilledByChat = new Map<string, Set<string>>();
-
-export function resetChatOpenDedupe(): void {
-  fanSyncAt.clear();
-  backfilledByChat.clear();
+export function recordBackfilled(seen: Set<string>, keys: readonly string[], cap = MESSAGE_MEMO_CAP): void {
+  for (const key of keys) seen.add(key);
+  while (seen.size > cap) seen.delete(seen.values().next().value!);
 }

@@ -126,24 +126,24 @@ def test_promo_defaults():
         "of_promo_id": None, "price_cents": 0, "subscribe_counts": 0, "subscribe_days": 0,
         "message": "", "promo_type": "all", "created_at": None, "finished_at": None,
         "subscriber_count": 0, "claims_present": False,
-        "can_claim": None, "is_finished": False, "cap_inferred": False, "status": "active"}
+        "can_claim": None, "is_finished": False, "status": "active"}
 
 
 @table("item,want", [
-    ({"claimsCount": 0}, (True, False)),
-    ({"claimsCount": None}, (False, False)),
-    ({"claimsCount": "x"}, (False, False)),
-    ({"countSubscribers": "4"}, (True, False)),
-    ({"subscribeCounts": 5, "claimsCount": 5, "canClaim": True}, (True, False)),
-    ({"subscribeCounts": 0, "claimsCount": 10, "canClaim": True}, (True, False)),
-    ({"subscribeCounts": 0, "claimsCount": 10, "canClaim": False}, (True, False)),
-    ({"subscribeCounts": 0, "claimsCount": 10, "canClaim": False, "isFinished": True}, (True, False)),
-    ({"subscribeCounts": 1, "claimsCount": 9}, (True, False)),
-    ({"subscribeCounts": 0, "claimsCount": 99}, (True, False)),
+    ({"claimsCount": 0}, True),
+    ({"claimsCount": None}, False),
+    ({"claimsCount": "x"}, False),
+    ({"countSubscribers": "4"}, True),
+    ({"subscribeCounts": 5, "claimsCount": 5, "canClaim": True}, True),
+    ({"subscribeCounts": 0, "claimsCount": 10, "canClaim": True}, True),
+    ({"subscribeCounts": 0, "claimsCount": 10, "canClaim": False}, True),
+    ({"subscribeCounts": 0, "claimsCount": 10, "canClaim": False, "isFinished": True}, True),
+    ({"subscribeCounts": 1, "claimsCount": 9}, True),
+    ({"subscribeCounts": 0, "claimsCount": 99}, True),
 ])
 def test_promo_claims_trust(item, want):
     p = normalise_of_promo(item)
-    assert (p["claims_present"], p["cap_inferred"]) == want, p
+    assert p["claims_present"] == want, p
 
 
 @table("item,key,want", [

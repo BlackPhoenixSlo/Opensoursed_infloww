@@ -51,7 +51,7 @@ import { quoteFromMessage, type QuotedReply } from "./ReplyStrip";
 import { useUnsendChoice } from "./UnsendChoice";
 import { chatDrawerReducer, initialChatDrawer } from "./chatDrawer";
 import { newBackfillKeys } from "./jumpAnchor";
-import { backfillSeen, backfilledByChat, chatKey, fanSyncAt, recordSync, shouldSync } from "./chatOpenDedupe";
+import { backfillMemo, chatKey, recordBackfilled } from "./chatOpenDedupe";
 import { attributionAsks, noteAsks, type Asked } from "./attributionRefresh";
 import { useJumpToMessage } from "./useJumpToMessage";
 import { useMarkChatRead } from "./useMarkChatRead";
@@ -271,20 +271,22 @@ export function ChatSurface({
   useEffect(() => {
     if (!accountId || fanId == null) return;
     const t = setTimeout(() => {
-      const key = chatKey(accountId, fanId);
-      const now = Date.now();
-      if (!shouldSync(fanSyncAt, key, now)) return;
-      recordSync(fanSyncAt, key, now);
-      relay
-        .post<{ history?: Partial<FanVaultHistoryResp> | null } | undefined>(
-          "/admin/vault/fan-history/sync",
-          { account_id: accountId, fan_id: fanId },
-          { accountId, priority: "background" },
-        )
-        .then((resp) => setVaultHistory(qc, accountId, fanId, resp?.history))
-        .catch(() => {
-          if (fanSyncAt.get(key) === now) fanSyncAt.delete(key);
-        });
+      void qc.fetchQuery({
+        queryKey: ["fan-history-sync", accountId, fanId],
+        staleTime: 10 * 60_000,
+        gcTime: 10 * 60_000,
+        retry: false,
+        queryFn: async ({ signal }) => {
+          const resp = await relay.post<{ history?: Partial<FanVaultHistoryResp> | null } | undefined>(
+            "/admin/vault/fan-history/sync",
+            { account_id: accountId, fan_id: fanId },
+            { accountId, priority: "background" },
+            signal,
+          );
+          if (!signal.aborted) await setVaultHistory(qc, accountId, fanId, resp?.history);
+          return true;
+        },
+      }).catch(() => {});
     }, 500);
     return () => clearTimeout(t);
   }, [accountId, fanId, qc]);
@@ -324,29 +326,30 @@ export function ChatSurface({
     const keyOf = (c: (typeof candidates)[number]) => `${c.message_id}:${c.was_purchased ? 1 : 0}`;
     const firstByKey = new Map<string, (typeof candidates)[number]>();
     for (const c of candidates) if (!firstByKey.has(keyOf(c))) firstByKey.set(keyOf(c), c);
-    const seen = backfillSeen(backfilledByChat, chatKey(accountId, fanId));
-    const keys = newBackfillKeys(seen, candidates.map(keyOf));
-    const items = keys.map((k) => firstByKey.get(k)!);
-    if (items.length === 0) return;
-    for (const k of keys) seen.add(k);
-
-    relay
-      .post<{ inserted?: number; updated?: number; history?: Partial<FanVaultHistoryResp> | null } | undefined>(
-        "/admin/vault/sends/backfill", {
-          account_id: accountId,
-          fan_id: fanId,
-          items,
-        }, { cellAccountId: accountId })
-      .then(async (resp) => {
-        if ((resp?.inserted ?? 0) === 0 && (resp?.updated ?? 0) === 0) return;
-        if (!(await setVaultHistory(qc, accountId, fanId, resp?.history))) {
-          qc.invalidateQueries({ queryKey: vaultHistoryKey(accountId, fanId) });
-        }
-      })
-      .catch((err) => {
-        for (const k of keys) seen.delete(k);
-        console.warn("[vault backfill] failed", err);
-      });
+    if (!firstByKey.size) return;
+    const memo = backfillMemo(qc, chatKey(accountId, fanId));
+    const backfill = async () => {
+      while (memo.pending) await memo.pending;
+      const keys = newBackfillKeys(memo.seen, [...firstByKey.keys()]);
+      if (keys.length === 0) return;
+      const items = keys.map((k) => firstByKey.get(k)!);
+      memo.pending = relay
+        .post<{ inserted?: number; updated?: number; history?: Partial<FanVaultHistoryResp> | null } | undefined>(
+          "/admin/vault/sends/backfill",
+          { account_id: accountId, fan_id: fanId, items },
+          { cellAccountId: accountId },
+        )
+        .then(async (resp) => {
+          recordBackfilled(memo.seen, keys);
+          if ((resp?.inserted ?? 0) === 0 && (resp?.updated ?? 0) === 0) return;
+          if (!(await setVaultHistory(qc, accountId, fanId, resp?.history))) {
+            await qc.invalidateQueries({ queryKey: vaultHistoryKey(accountId, fanId) });
+          }
+        })
+        .catch((err) => console.warn("[vault backfill] failed", err))
+        .finally(() => { memo.pending = undefined; });
+    };
+    void backfill();
   }, [accountId, fanId, handle.data, meQ.data?.id, qc]);
 
   const [chatsCacheTick, setChatsCacheTick] = useState(0);

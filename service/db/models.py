@@ -2244,7 +2244,17 @@ class OFLearnedWord(Base):
     __tablename__ = "of_learned_words"
 
     word: Mapped[str] = mapped_column(String(32), primary_key=True)
-    account_id: Mapped[str] = mapped_column(String, nullable=False, default="")
+    account_id: Mapped[str] = mapped_column(String, nullable=False, default="", server_default="")
+    created_at: Mapped[datetime] = _ts_now()
+
+
+class OFLearnedWordAgency(Base):
+    __tablename__ = "of_learned_word_agencies"
+
+    word: Mapped[str] = mapped_column(
+        String(32), ForeignKey("of_learned_words.word", ondelete="CASCADE"), primary_key=True
+    )
+    agency_user_id: Mapped[str] = mapped_column(String, primary_key=True)
     created_at: Mapped[datetime] = _ts_now()
 
 

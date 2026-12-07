@@ -44,7 +44,6 @@ class Inputs:
     max_reactivations: int = 0
     cooldown_min: int = 2
     memo: Memo = field(default_factory=Memo)
-    owned_ids: frozenset[int] = frozenset()
     creates: Sequence[Created] = ()
     auto_times: Sequence[datetime] = ()
     not_before: datetime | None = None
@@ -62,8 +61,7 @@ class Tally:
     skipped_unverifiable: int = 0
 
 
-WaitReason = Literal["of_unreachable", "promo_already_live", "inferred_cap_untrusted",
-                     "breaker_hold", "backoff", "budget", "nothing_due"]
+WaitReason = Literal["of_unreachable", "promo_already_live", "breaker_hold", "backoff", "budget", "nothing_due"]
 HOLD_REASONS: frozenset[str] = frozenset({"breaker_hold", "backoff", "budget"})
 HoldReason = Literal["backoff", "budget"]
 PreemptWait = Literal["second_live", "end_unconfirmed", "clock", "count_untrusted", "cooldown",
@@ -153,10 +151,6 @@ def threshold(cap: int) -> int | None:
     return (9 * cap + 9) // 10 if cap >= PREEMPT_MIN_CAP else None
 
 
-def _flags_live(p: dict) -> bool:
-    return not p.get("is_finished") or bool(p.get("cap_inferred"))
-
-
 def observe(memo: Memo, promos: Sequence[dict] | None, kept_ids: set[int], now: datetime) -> Memo:
     # A lower count for the memo's promo untrusts it for good: the history is no longer monotonic.
     for q in promos or ():
@@ -164,7 +158,7 @@ def observe(memo: Memo, promos: Sequence[dict] | None, kept_ids: set[int], now: 
                 and memo.last_claims is not None and int(q.get("subscriber_count") or 0) < memo.last_claims):
             return Memo(memo.kept_of_promo_id, None, int(q.get("subscriber_count") or 0), now,
                         q.get("finished_at"))
-    p = next((p for p in promos or () if p.get("of_promo_id") in kept_ids and _flags_live(p)), None)
+    p = next((p for p in promos or () if p.get("of_promo_id") in kept_ids and not p.get("is_finished")), None)
     if p is None:
         return memo
     claims = int(p.get("subscriber_count") or 0) if p.get("claims_present") else None
@@ -194,14 +188,6 @@ def decide(i: Inputs) -> Verdict:
                 return v
             why = v
         return Wait("promo_already_live", live=shown, kept=kept, wait_reason=why)
-    m = i.memo
-    # An inferred cap is trusted only when we watched this Kept promo fill from 0: a create would otherwise end a promo OF still offers.
-    for p in i.promos:
-        pid = p.get("of_promo_id")
-        trusted = pid in by_of and pid == m.kept_of_promo_id and m.first_claims == 0
-        earlier = pid in i.owned_ids and pid not in by_of
-        if p.get("cap_inferred") and not trusted and not earlier:
-            return Wait("inferred_cap_untrusted", live=p, kept=by_of.get(pid))
     v = _after_end(i)
     if isinstance(v, AfterEnd):
         v = _breaker(i, v.campaign_id, v.tally) or v

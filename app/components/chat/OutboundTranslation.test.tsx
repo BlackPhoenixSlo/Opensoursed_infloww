@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { act, cleanup, fireEvent, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 
 vi.mock("@/lib/relay", async (orig) =>
@@ -53,6 +53,27 @@ describe("OutboundTranslation", () => {
     }
   });
 
+  it("Retry sends after a timeout with the preview closed", async () => {
+    localStorage.setItem(fanLanguageKey("acct-1", FAN), "es");
+    const client = translationReadyClient();
+    vi.useFakeTimers();
+    try {
+      const { onSend } = await renderComposer({ fanId: FAN }, client);
+      fireEvent.click(screen.getByRole("button", { name: "Close translation" }));
+      fireEvent.change(textbox(), { target: { value: "hello" } });
+      await act(async () => vi.advanceTimersByTimeAsync(1_200));
+      relayPost.mockImplementationOnce(() => new Promise(() => {}));
+      fireEvent.keyDown(textbox(), { key: "Enter" });
+      await act(async () => vi.advanceTimersByTimeAsync(SEND_TRANSLATE_TIMEOUT_MS));
+      fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+      await act(async () => vi.advanceTimersByTimeAsync(0));
+      expect(translateCalls()).toHaveLength(2);
+      expect(onSend).toHaveBeenCalledWith(expect.objectContaining({ text: "[es] hello" }));
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("a send joins the in-flight preview request instead of asking again", async () => {
     localStorage.setItem(fanLanguageKey("acct-1", FAN), "es");
     const client = translationReadyClient();
@@ -90,31 +111,26 @@ describe("OutboundTranslation", () => {
     }
   });
 
-  it("a send timeout leaves the visible preview request running", async () => {
+  it("a stalled preview shared by a send times out and Retry starts a fresh request", async () => {
     localStorage.setItem(fanLanguageKey("acct-1", FAN), "es");
     const client = translationReadyClient();
-    const user = userEvent.setup();
-    let finishPreview!: (value: { results: { text: string; lang: string }[] }) => void;
-    relayPost.mockImplementation(() => new Promise(() => {}));
-    relayPost.mockImplementationOnce(() => new Promise((resolve) => { finishPreview = resolve; }));
-    await renderComposer({ fanId: FAN }, client);
-    await user.type(textbox(), "hello");
-    await waitFor(() => expect(translateCalls()).toHaveLength(1), SETTLE);
-
     vi.useFakeTimers();
     try {
+      await renderComposer({ fanId: FAN }, client);
+      relayPost.mockImplementationOnce(() => new Promise(() => {}));
+      fireEvent.change(textbox(), { target: { value: "hello" } });
+      await act(async () => vi.advanceTimersByTimeAsync(1_200));
       const send = translateForSend(client, "acct-1", "es", ["hello"]);
       const failed = expect(send).rejects.toThrow("translation timed out");
-      await vi.advanceTimersByTimeAsync(SEND_TRANSLATE_TIMEOUT_MS);
+      await act(async () => vi.advanceTimersByTimeAsync(SEND_TRANSLATE_TIMEOUT_MS + 1));
       await failed;
-      const [previewCall] = translateCalls();
+
       expect(translateCalls()).toHaveLength(1);
-      expect((previewCall[3] as AbortSignal).aborted).toBe(false);
-      await act(async () => { finishPreview({ results: [{ text: "hola", lang: "en" }] }); });
-      await act(async () => { await vi.advanceTimersByTimeAsync(0); });
-      expect(strip()).toHaveTextContent("hola");
-      await expect(translateForSend(client, "acct-1", "es", ["hello"])).resolves.toEqual(["hola"]);
-      expect(translateCalls()).toHaveLength(1);
+      expect((translateCalls()[0][3] as AbortSignal).aborted).toBe(true);
+      fireEvent.click(within(strip()!).getByRole("button", { name: "Retry" }));
+      await act(async () => vi.advanceTimersByTimeAsync(1));
+      expect(strip()).toHaveTextContent("[es] hello");
+      expect(translateCalls()).toHaveLength(2);
     } finally {
       vi.useRealTimers();
     }

@@ -64,7 +64,7 @@ from ._inbound import (  # noqa: F401
     worded_inbound_where,
 )
 from ._outbound_guard import (  # noqa: F401
-    _OFF_DEFLECTIONS, _RESTRICTED_RE, _double_first_vowel, apply_word_restriction,
+    _OFF_DEFLECTIONS, apply_word_restriction,
     guard_offplatform, scan_offplatform,
 )
 from ._intent import (  # noqa: F401
@@ -192,8 +192,6 @@ __all__ = [
     "inbound_is_words",
     "worded_inbound_where",
     "_OFF_DEFLECTIONS",
-    "_RESTRICTED_RE",
-    "_double_first_vowel",
     "apply_word_restriction",
     "guard_offplatform",
     "scan_offplatform",

@@ -1,29 +1,12 @@
 #!/usr/bin/env python3
 from __future__ import annotations
 
+import _harness
+
 import asyncio
-import atexit
 import os
-import sys
-import tempfile
 import uuid
 from datetime import datetime
-from pathlib import Path
-
-
-# Bind a throwaway DB before importing service modules: engine code can fall back to service/chatterly.db (PROD).
-_TMP_DB = Path(tempfile.gettempdir()) / f"chatterly_test_{uuid.uuid4().hex}.db"
-os.environ["DATABASE_URL"] = f"sqlite+aiosqlite:///{_TMP_DB}"
-os.environ["CHATTERLY_DB_URL"] = f"sqlite:///{_TMP_DB}"
-atexit.register(lambda: [Path(f"{_TMP_DB}{x}").unlink(missing_ok=True) for x in ("", "-wal", "-shm", "-journal")])
-os.environ["SHARE_TOKEN"] = ""
-os.environ.setdefault("SESSION_SECRET", "test-session-secret-do-not-use-in-prod")
-os.environ.setdefault("CHATTER_SESSION_SECRET", "test-chatter-secret-do-not-use-in-prod")
-os.environ.setdefault("ADMIN_PASSWORD", "test-admin-password")
-
-HERE = Path(__file__).resolve().parent
-SERVICE_ROOT = HERE.parent
-sys.path.insert(0, str(SERVICE_ROOT))
 
 
 from db.engine import init_db  # noqa: E402
@@ -471,7 +454,7 @@ def case_me_exposes_registration_time(_ids: dict[str, str]) -> None:
 
 
 async def _main() -> int:
-    print(f"Using DB: {_TMP_DB}")
+    print(f"Using DB: {_harness.DB_PATH}")
     ids = await _setup()
 
     print()
@@ -540,13 +523,4 @@ async def _main() -> int:
 
 
 if __name__ == "__main__":
-    try:
-        rc = asyncio.run(_main())
-    finally:
-        for ext in ("", "-wal", "-shm"):
-            p = Path(str(_TMP_DB) + ext)
-            try:
-                p.unlink(missing_ok=True)
-            except OSError:
-                pass
-    raise SystemExit(rc)
+    raise SystemExit(asyncio.run(_main()))

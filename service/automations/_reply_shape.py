@@ -2,15 +2,13 @@
 welcome_chatter_for_info (wcfi) and autoreply: one generated reply (already through
 `finalize_draft`) -> the bubbles to send, or why the turn is dropped.
 
-Stages, in the order both engines ran them inline:
-  1. split (`split_for_bubbles`, seeded `split:{seed_id}:{raw}`) + OF word restriction
-     + per-bubble char cap, at most `max_bubbles` (`force_single`: every unit casually joined
-     into one bubble, nothing dropped — Full AI's separate PPV caption)
-  2. echo drop: a bubble that parrots his last line (`_looks_like_echo`) — wcfi only
-  3. lead-reaction dedupe vs our recent outbound (`_dedupe_lead_reaction`) — style on
-  4. empty -> drop ("empty" or "echo"), unless `allow_empty` (wcfi: a sticker rides alone)
-  5. compliance word filter (`filter_banned`): block -> drop ("banned"); mask -> hits kept
-  6. non-native misspellings, then the '?' spacing (one rng `{seed_id}:{raw}:q`)
+Stages:
+  1. Split and strip inverted punctuation from at most `max_bubbles` (force_single joins every unit into one bubble).
+  2. Drop echoed bubbles (wcfi only).
+  3. Cap the surviving bubbles and apply the Agency word filter.
+  4. Apply OF word restriction.
+  5. Dedupe the lead reaction (style on) and drop empty turns unless `allow_empty`.
+  6. Apply non-native misspellings and '?' spacing.
 
 What stays in each caller, in its own order, because it is not pure: the sticker marker
 (`cat_stickers.parse_marker` / `keep_tag`), `await finalize_draft`, wcfi's
@@ -33,7 +31,7 @@ from typing import Literal
 from . import _language
 from ._bubbles import _dedupe_lead_reaction, _looks_like_echo, split_for_bubbles
 from ._nonnative import apply_nonnative_spacing, apply_nonnative_style
-from ._outbound_guard import apply_word_restriction
+from ._textutil import strip_inverted_punct
 from ._wordfilter import filter_banned
 
 
@@ -64,30 +62,25 @@ class Shaped:
 
 
 def shape_parts(raw: str, ctx: ShapeCtx) -> Shaped:
-    if ctx.restrict_lang is None:
-        def restrict(p: str) -> str:
-            return apply_word_restriction(p, restrict=False)
-    else:
-        def restrict(p: str) -> str:
-            return _language.apply_word_restriction(p, ctx.restrict_lang)
-    parts = [restrict(p)[:ctx.max_chars]
-             for p in split_for_bubbles(raw, ctx.max_bubbles,
-                                        rng=random.Random(f"split:{ctx.seed_id}:{raw}"),
-                                        force_single=ctx.force_single)
-             if p.strip()][:ctx.max_bubbles]
+    bubbles = split_for_bubbles(raw, ctx.max_bubbles,
+                                rng=random.Random(f"split:{ctx.seed_id}:{raw}"),
+                                force_single=ctx.force_single)
+    parts = [clean for p in bubbles if (clean := strip_inverted_punct(p)).strip()][:ctx.max_bubbles]
     reason: Literal["empty", "echo"] = "empty"
     if ctx.echo_of is not None:
         kept = [p for p in parts if not _looks_like_echo(p, ctx.echo_of)]
         if parts and not kept:
             reason = "echo"
         parts = kept
+    parts, hits = filter_banned([p[:ctx.max_chars] for p in parts], ctx.banned_words, ctx.banned_mode)
+    if parts is None:
+        return Shaped(parts=[], dropped_reason="banned", banned_hits=hits)
+    if ctx.restrict_lang is not None:
+        parts = [_language.apply_word_restriction(p, ctx.restrict_lang) for p in parts]
     if ctx.style_on and parts:
         parts = _dedupe_lead_reaction(parts, ctx.recent_out, ctx.lang)
     if not parts and not ctx.allow_empty:
         return Shaped(parts=[], dropped_reason=reason, banned_hits=[])
-    parts, hits = filter_banned(parts, ctx.banned_words, ctx.banned_mode)
-    if parts is None:
-        return Shaped(parts=[], dropped_reason="banned", banned_hits=hits)
     if ctx.nonnative_on:
         q_rng = random.Random(f"{ctx.seed_id}:{raw}:q")
         parts = [apply_nonnative_style(p, protect=ctx.name_protect) for p in parts]

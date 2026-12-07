@@ -85,7 +85,6 @@ MOVE_COOLDOWN_ENV = "PROXY_MOVE_COOLDOWN_S"
 MOVES_PER_HOUR_ENV = "PROXY_MOVES_PER_HOUR"
 MOVES_PER_DAY_ENV = "PROXY_MOVES_PER_DAY"
 AVOID_RECENT_BAD_ENV = "PROXY_AVOID_RECENT_BAD_S"
-AVOID_RECENT_BAD_S = 21600.0
 _moves_lock = threading.Lock()
 _moves: dict[str, list[float]] = {}
 
@@ -125,12 +124,12 @@ def _refusing(label: str | None) -> bool:
 
 
 def recently_bad_labels() -> frozenset[str]:
-    q, now = _env_num(AVOID_RECENT_BAD_ENV, AVOID_RECENT_BAD_S), _now()
+    q, now = _env_num(AVOID_RECENT_BAD_ENV, ph.AVOID_RECENT_BAD_S), _now()
     if not q:
         return frozenset()
     with _lock:
         return frozenset(label for label, st in _state.items()
-                         if not st["down"] and st.get("bad_since") is not None and now - st["bad_since"] < q)
+                         if not st["down"] and st.get("recovered_at") is not None and now - st["recovered_at"] < q)
 
 
 def stall_on() -> bool:
@@ -485,7 +484,7 @@ def _watch_inner(label: str) -> None:
             nxt = None if ok is None else _step(label, lambda: ph.ConfirmResult(_now(), ok, streak))
         elif isinstance(nxt, ph.Recheck):
             ok = _probe(label)
-            nxt = None if ok is None else _step(label, lambda: ph.RecheckResult(ok, *_held(label)))
+            nxt = None if ok is None else _step(label, lambda: ph.RecheckResult(_now(), ok, *_held(label)))
         elif isinstance(nxt, ph.ArmRecheck):
             nxt = _arm_recheck(label)
         else:

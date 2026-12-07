@@ -33,7 +33,7 @@ class SendsMixin:
             return self.post_json(path, json_body=body)
         except OFAPIError as exc:
             status = getattr(getattr(exc, "response", None), "status_code", None)
-            if retry_plan is None or status not in (400, 422):
+            if retry_plan is None or status not in (400, 422) or exc.blocked_words is not None:
                 raise
             log_of.error(
                 "OF rejected %s with auto co-tag userTags=%r rfTag=%r (%s) — "

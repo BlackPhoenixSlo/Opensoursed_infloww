@@ -509,7 +509,7 @@ def _replay_turns(window: float = 1800.0, hours: float = 6.0, tick: float = 20.0
 
 
 def _recently_bad(label: str, ago: float = 60.0) -> None:
-    proxy_health._state[label] = {**proxy_health_decide.blank(), "bad_since": proxy_health._now() - ago}
+    proxy_health._state[label] = {**proxy_health_decide.blank(), "recovered_at": proxy_health._now() - ago}
 
 
 def _refusing_due(label: str) -> None:
@@ -534,6 +534,26 @@ def case_failover_skips_a_sibling_that_recovered_from_its_own_refusals():
     assert _on(c) == ["1", "2"] and _on(a) == [], "B refuses: onto C, not back onto the idle but recently bad A"
 
 
+def case_attach_reserves_a_probe_for_an_avoided_sibling():
+    a, b, c, d = _pool(4)
+    _bad(a, due=True)
+    _recently_bad(d)
+    with _Watch(dead={b, c}) as w:
+        p, kept = proxy_health.assign_pool("1", random.Random(0))
+    assert p["label"] == d and not kept
+    assert len(w.probed) == 2 and w.probed[-1] == d
+
+
+def case_failover_prefers_avoided_same_tier_over_fresh_other_tier():
+    a, b, c = _pool(tier_break=2)
+    _bad(a, due=True)
+    _recently_bad(b)
+    with _Watch() as w:
+        moved = proxy_health._failover(a)
+    assert moved and all(proxies.get_for_account(aid)["label"] == b for aid in moved)
+    assert w.probed == [b]
+
+
 def case_failover_with_every_sibling_recently_bad_still_moves():
     a, b, c = _pool()
     _recently_bad(b)
@@ -543,11 +563,23 @@ def case_failover_with_every_sibling_recently_bad_still_moves():
         assert sorted(proxy_health._failover(a)) == ["1", "4"] and _on(a) == []
 
 
+def case_attach_avoids_a_proxy_after_a_long_outage():
+    a, _, _ = _pool()
+    with _Watch():
+        _bad(a)
+        proxy_health._state[a]["bad_since"] = proxy_health._now()
+        _advance(proxy_health_decide.AVOID_RECENT_BAD_S + 1)
+        proxy_health.record(a, ok=True)
+        assert proxy_health.recently_bad_labels() == {a}
+        _advance(proxy_health_decide.AVOID_RECENT_BAD_S)
+        assert proxy_health.recently_bad_labels() == frozenset()
+
+
 def case_recently_bad_window_expires_and_turns_off():
     a, b, c = _pool()
     with _Watch():
-        _recently_bad(b, proxy_health.AVOID_RECENT_BAD_S - 1)
-        _recently_bad(c, proxy_health.AVOID_RECENT_BAD_S)
+        _recently_bad(b, proxy_health_decide.AVOID_RECENT_BAD_S - 1)
+        _recently_bad(c, proxy_health_decide.AVOID_RECENT_BAD_S)
         _bad(a)
         assert proxy_health.recently_bad_labels() == {b}, "a still-down label is bad, not avoided; c aged out"
         os.environ[proxy_health.AVOID_RECENT_BAD_ENV] = "0"

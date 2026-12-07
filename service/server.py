@@ -1447,7 +1447,8 @@ async def _start_event_pumps() -> None:
     asyncio.create_task(_perflog_evictor_loop(), name="perflog-evictor")
 
     import of_learned_words
-    asyncio.create_task(of_learned_words.reload_loop(), name="of-learned-words")
+    if of_learned_words.enabled():
+        asyncio.create_task(of_learned_words.reload_loop(), name="of-learned-words")
 
     asyncio.create_task(db_retention._payload_size_cap_loop(), name="payload-size-cap")
     asyncio.create_task(db_retention._audit_retention_evictor_loop(), name="audit-retention-evictor")
@@ -2280,7 +2281,7 @@ def _proxy(call, *, client: OFClient | None = None, send: bool = False, started:
             # Only the client that met it: a concurrent read already replaced it, so keep the fresh one.
             if _invalidate_client(aid, only=issued):
                 _kick_mark_session_dead(aid, dead_reason, via="proxy")
-        if (blocked := getattr(e, "blocked_words", None)) is not None:
+        if (blocked := e.blocked_words) is not None:
             raise HTTPException(status_code=422, detail={
                 "upstream_status": status, "upstream_body": body, "of_blocked_words": blocked,
                 "message": f"OF blocked a word: {', '.join(blocked)}" if blocked

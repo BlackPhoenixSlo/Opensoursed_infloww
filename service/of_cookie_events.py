@@ -98,23 +98,26 @@ def response_cookie_events(url, headers, *, now=None):
 
 
 # OF stamps sess with a 10-day browser expiry yet accepts it after; dropping it = "Wrong user" on day 10 (measured).
-OF_AUTH_COOKIES = frozenset({'sess', 'auth_id', 'auth_hash', 'st'})
+OF_AUTH_COOKIES = frozenset({'sess', 'auth_id'})
 
 
 def cookie_from_row(row, *, now=None):
     now = time.time() if now is None else now
     expires = row.get('expires')
     expires = int(expires) if isinstance(expires, (int, float)) and expires >= 0 else None
-    if row['name'] in OF_AUTH_COOKIES:
-        expires = None
-    if expires is not None and expires <= now:
+    auth = row['name'] in OF_AUTH_COOKIES
+    if not auth and expires is not None and expires <= now:
         return None
     domain = row.get('domain') or ''
     host_only = row.get('hostOnly', not domain.startswith('.'))
+    rest = {'HttpOnly': None} if row.get('httpOnly') else {}
+    if auth and expires is not None:
+        rest['BrowserExpires'] = expires
+        expires = None
     return Cookie(0, row['name'], row['value'], None, False, domain,
                   not host_only, domain.startswith('.'), row.get('path') or '/', True,
                   bool(row.get('secure', False)), expires, expires is None,
-                  None, None, {'HttpOnly': None} if row.get('httpOnly') else {}, False)
+                  None, None, rest, False)
 
 
 def apply_cookie_events(rows, events):

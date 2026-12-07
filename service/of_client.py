@@ -177,9 +177,8 @@ def _guard_outbound(text, *, chat=False):
 def _learn_refusal(account_id, path_or_url: str, json_body, r) -> list[str] | None:
     try:
         import of_learned_words
-        from automations._outbound_guard import is_restriction_rewrite
         return of_learned_words.note_refusal(account_id, _short_path(path_or_url), json_body, r.status_code,
-                                             r.text, rewrites_known=is_restriction_rewrite)
+                                             r.text)
     except Exception:
         log_of.warning("learned-words hook failed", exc_info=True)
         return None
@@ -266,11 +265,11 @@ _SIGNED_RETIRED = "signed session retired; retry with current account session"
 
 
 class OFAPIError(Exception):
+    blocked_words: list[str] | None = None
     def __init__(self, message: str, response=None):
         super().__init__(message)
         self.response = response
         self.of_client = None
-        self.blocked_words: list[str] | None = None
 
 
 # Every later file would be refused the same way (creator and fan account not subscribed), so a vault import stops on the first.

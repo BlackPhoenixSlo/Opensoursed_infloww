@@ -616,7 +616,7 @@ async def case_rvb_c6_racing_observe_keeps_drop():
                              read_at=datetime.utcnow()))
 
     def read(n):
-        return [{"of_promo_id": 1701, "is_finished": False, "cap_inferred": False,
+        return [{"of_promo_id": 1701, "is_finished": False,
                  "claims_present": True, "subscriber_count": n, "subscribe_counts": 50,
                  "finished_at": None}]
     now = datetime.utcnow()

@@ -675,43 +675,35 @@ def _pick_pool(candidates: list[dict[str, Any]], data: dict[str, Any], aid: str,
 def _pick_answering(candidates: list[dict[str, Any]], data: dict[str, Any], aid: str,
                     rng: random.Random, *, like: dict[str, Any] | None, geo: Geo,
                     verify: Verify, checked: dict[str, bool], deactivated: frozenset[str],
-                    probes: int | None = None, first_tier: int | None = None) -> dict[str, Any] | None:
+                    probes: int | None = None, first_tier: int | None = None,
+                    avoid: AbstractSet[str] = frozenset()) -> dict[str, Any] | None:
     want_geo = _country(like, geo)
 
     for tier in _tiers(candidates, first_tier):
-        left = list(tier)
-        spare = None
-        while left:
-            if spare and not any(_near(p, want_geo, geo) for p in left):
+        fresh = [p for p in tier if (p.get("label") or "") not in avoid]
+        avoided = [p for p in tier if (p.get("label") or "") in avoid]
+        reserve = int(any((p.get("label") or "") not in checked for p in avoided))
+        for left, reserved in ((fresh, reserve), (avoided, 0)):
+            spare = None
+            while left:
+                if probes is not None and probes <= reserved:
+                    left = [p for p in left if checked.get(p.get("label") or "")]
+                if not left or (spare and not any(_near(p, want_geo, geo) for p in left)):
+                    break
+                pick = _pick_pool(left, data, aid, rng, like=like, geo=geo, deactivated=deactivated)
+                label = pick.get("label") or ""
+                if label not in checked:
+                    checked[label] = bool(verify(pick))
+                    if probes is not None:
+                        probes -= 1
+                if checked[label]:
+                    if _near(pick, want_geo, geo):
+                        return pick
+                    spare = spare or pick
+                left = [p for p in left if (p.get("label") or "") != label]
+            if spare:
                 return spare
-            pick = _pick_pool(left, data, aid, rng, like=like, geo=geo, deactivated=deactivated)
-            label = pick.get("label") or ""
-            if label not in checked:
-                if probes is not None and probes <= 0:
-                    return None
-                checked[label] = bool(verify(pick))
-                probes = None if probes is None else probes - 1
-            if checked[label]:
-                if _near(pick, want_geo, geo):
-                    return pick
-                spare = spare or pick
-            left = [p for p in left if p.get("label") != label]
-        if spare:
-            return spare
     return None
-
-
-def _pick_avoiding(candidates: list[dict[str, Any]], avoid: AbstractSet[str], data: dict[str, Any], aid: str,
-                   rng: random.Random, *, checked: dict[str, bool], probes: int | None = None,
-                   **kw: Any) -> dict[str, Any] | None:
-    fresh = [p for p in candidates if (p.get("label") or "") not in avoid]
-    if fresh and len(fresh) < len(candidates):
-        before = len(checked)
-        pick = _pick_answering(fresh, data, aid, rng, checked=checked, probes=probes, **kw)
-        if pick is not None:
-            return pick
-        probes = None if probes is None else probes - (len(checked) - before)
-    return _pick_answering(candidates, data, aid, rng, checked=checked, probes=probes, **kw)
 
 
 ATTACH_PROBES = 2
@@ -747,7 +739,7 @@ def assign_pool(account_id: str, *, bad: set[str], dead: set[str], due: set[str]
         raise LookupError(f"no {BRAND_NAME} proxies are set up on this relay")
     candidates = [p for p in pool if p.get("label") not in bad and p.get("label") != cur]
     checked: dict[str, bool] = {}
-    pick = _pick_avoiding(candidates, avoid, data, aid, rng, like=current, geo=geo, verify=verify, checked=checked,
+    pick = _pick_answering(candidates, data, aid, rng, avoid=avoid, like=current, geo=geo, verify=verify, checked=checked,
                           deactivated=deactivated,
                           probes=ATTACH_PROBES, first_tier=_tier(current) if current else None)
     if pick is None:
@@ -783,7 +775,7 @@ def failover_pool(label: str, *, bad: set[str], geo: Geo, verify: Verify,
     checked: dict[str, bool] = {}
     plan: dict[str, str] = {}
     for aid in movers:
-        target = _pick_avoiding(healthy, avoid, data, aid, rng, like=source, geo=geo, verify=verify, checked=checked,
+        target = _pick_answering(healthy, data, aid, rng, avoid=avoid, like=source, geo=geo, verify=verify, checked=checked,
                                 deactivated=deactivated, first_tier=_tier(source))
         if target is None:
             break

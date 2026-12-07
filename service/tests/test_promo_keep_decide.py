@@ -13,10 +13,10 @@ from promo_keep_decide import (AfterEnd, Created, Fill, Inputs, Kept, Memo, Tall
 NOW = datetime(2026, 11, 19, 12, 0, 0)
 
 
-def _promo(pid, *, live=True, cap=10, claims=0, cap_inferred=False, present=True, finished_at=None):
-    return {"of_promo_id": pid, "is_finished": not live or cap_inferred, "subscribe_counts": cap,
+def _promo(pid, *, live=True, cap=10, claims=0, present=True, finished_at=None):
+    return {"of_promo_id": pid, "is_finished": not live, "subscribe_counts": cap,
             "subscriber_count": claims if present else 0, "claims_present": present,
-            "cap_inferred": cap_inferred, "finished_at": finished_at}
+            "finished_at": finished_at}
 
 
 def _kept(cid, of_id, *, disc=50, count=0, last=None, ticked=None, preempt=False):
@@ -75,41 +75,6 @@ def case_cooldown_names_its_end():
                        cooldown_ends=last - timedelta(seconds=30) + timedelta(minutes=2)), got
 
 
-def case_mn01_inferred_cap_without_history_waits():
-    full = _promo(11, claims=10, cap_inferred=True)
-    trusted = Memo(kept_of_promo_id=11, first_claims=0, last_claims=10, read_at=NOW)
-    rows = [
-        ([full], trusted, AfterEnd(1, (1,), Tally(due=1))),
-        ([full], Memo(), Wait("inferred_cap_untrusted", live=full, kept=1)),
-        ([full], Memo(kept_of_promo_id=11, first_claims=3, last_claims=10),
-         Wait("inferred_cap_untrusted", live=full, kept=1)),
-        ([full], Memo(kept_of_promo_id=11, first_claims=None, last_claims=10),
-         Wait("inferred_cap_untrusted", live=full, kept=1)),
-        ([full], Memo(kept_of_promo_id=12, first_claims=0, last_claims=10),
-         Wait("inferred_cap_untrusted", live=full, kept=1)),
-        ([_promo(99, claims=10, cap_inferred=True), _promo(11, live=False)], trusted,
-         Wait("inferred_cap_untrusted", live=_promo(99, claims=10, cap_inferred=True), kept=None)),
-        ([_promo(11, live=False, claims=10)], Memo(), AfterEnd(1, (1,), Tally(due=1))),
-    ]
-    for promos, memo, want in rows:
-        got = decide(_in([_kept(1, 11)], promos, memo=memo))
-        assert got == want, (promos, memo, got)
-
-
-def case_owned_earlier_promo_never_blocks():
-    full_a = _promo(11, claims=10, cap_inferred=True)
-    b_ended = _promo(12, live=False)
-    rows = [
-        (frozenset({11}), AfterEnd(1, (1,), Tally(due=1))),
-        (frozenset(), Wait("inferred_cap_untrusted", live=full_a, kept=None)),
-    ]
-    for owned, want in rows:
-        got = decide(_in([_kept(1, 12)], [full_a, b_ended], owned_ids=owned))
-        assert got == want, (owned, got)
-    got = decide(_in([_kept(1, 11)], [full_a], owned_ids=frozenset({11})))
-    assert got == Wait("inferred_cap_untrusted", live=full_a, kept=1), got
-
-
 def _made(ago_s, *, listed=True, seen=5, first=0, cid=1):
     at = NOW - timedelta(seconds=ago_s)
     return Created(campaign_id=cid, settled_at=at, listed_at=at + timedelta(seconds=30) if listed else None,
@@ -160,7 +125,6 @@ def case_observe_table():
         (Memo(), [_promo(11, claims=3)], Memo(11, 3, 3, NOW)),
         (Memo(), [_promo(11, present=False)], Memo(11, None, None, NOW)),
         (m0, [_promo(11, claims=6)], Memo(11, 0, 6, NOW)),
-        (m0, [_promo(11, claims=10, cap_inferred=True)], Memo(11, 0, 10, NOW)),
         (m0, [_promo(11, claims=3)], Memo(11, None, 3, NOW)),
         (m0, [_promo(11, present=False)], m0),
         (m0, [_promo(12, claims=0)], m0),
@@ -179,11 +143,9 @@ def case_observe_table():
 def case_rv_c10_lower_count_with_dead_flags_untrusts():
     m = Memo()
     for p in ([_promo(11, claims=0)], [_promo(11, claims=8)], [_promo(11, live=False, claims=2)],
-              [_promo(11, claims=10, cap_inferred=True)]):
+              [_promo(11, live=False, claims=10)]):
         m = observe(m, p, {11}, NOW)
     assert m.first_claims is None, m
-    v = decide(_in([_kept(1, 11)], [_promo(11, claims=10, cap_inferred=True)], memo=m))
-    assert v == Wait("inferred_cap_untrusted", live=_promo(11, claims=10, cap_inferred=True), kept=1), v
 
 
 def case_budget_automatic_only():
@@ -317,13 +279,12 @@ def case_rvb_r1_replaced_still_live_is_second_live():
     got = decide(_fill_in([p, other], memo))
     assert got == Wait("promo_already_live", live=p, kept=1, wait_reason="second_live"), got
     old = _promo(10, cap=50, claims=47)
-    got = decide(_fill_in([p, old], memo, owned_ids=frozenset({10})))
+    got = decide(_fill_in([p, old], memo))
     assert got == Wait("promo_already_live", live=p, kept=1, wait_reason="second_live"), got
-    got = decide(_fill_in([p, old], memo, owned_ids=frozenset({10}), preempt_enabled=False))
+    got = decide(_fill_in([p, old], memo, preempt_enabled=False))
     assert got == Wait("promo_already_live", live=p, kept=1), got
-    for owned in (frozenset({10}), frozenset()):
-        got = decide(_in([_kept(1, 11)], [_promo(11, live=False), old], owned_ids=owned))
-        assert got == Wait("promo_already_live", live=old, kept=None), (owned, got)
+    got = decide(_in([_kept(1, 11)], [_promo(11, live=False), old]))
+    assert got == Wait("promo_already_live", live=old, kept=None), got
 
 
 def case_rvb_c3_preempt_respects_cap_and_cooldown():

@@ -17,7 +17,6 @@ from ._common import bool_knob
 from db.engine import get_session
 from db.models import AutomationRule, PromoCampaign, PromoKeepState, ScheduledJob
 import job_queue
-import link_metrics
 import of_pacing
 import platforms
 import promo_create_guard
@@ -230,16 +229,6 @@ async def _limit_needed(account_id: str, managed: list[PromoCampaign]) -> list[i
     return bad
 
 
-async def _owned_ids(account_id: str, managed: list[PromoCampaign], live: list[dict] | None) -> frozenset[int]:
-    if not live or not any(p.get("cap_inferred") for p in live):
-        return frozenset()
-    mine = {r.id for r in managed}
-    past = await link_metrics.past_promo_ids(account_id)
-    ids = {o for cid in mine for o in past.get(cid, ())}
-    ids |= await promo_create_guard.replaced_ids(account_id, mine)
-    return frozenset(ids)
-
-
 async def _interval_s() -> float:
     rid = job_queue.current_rule_id()
     if rid is None:
@@ -368,7 +357,6 @@ async def run(account_id: str, payload: dict, *, run_id: int) -> dict:
     now = datetime.utcnow()
     prior, memo, skew = await _observe(account_id, live, managed_ids, now, persist=not dry_run)
     budget = await promo_create_guard.budget_state(account_id, now)
-    owned = await _owned_ids(account_id, managed, live)
     creates = await promo_create_guard.recent_creates(account_id)
     verdict = decide(Inputs(
         campaigns=tuple(Kept(r.id, r.of_promo_id, int(r.discount_percent or 0),
@@ -376,7 +364,7 @@ async def run(account_id: str, payload: dict, *, run_id: int) -> dict:
                              bool(r.preempt))
                         for r in managed),
         promos=live, now=now, max_reactivations=max_reactivations, cooldown_min=cooldown_min,
-        memo=memo, owned_ids=owned,
+        memo=memo,
         creates=tuple(Created(c.campaign_id, c.settled_at, c.listed_at, c.claims_seen, c.first_claims)
                       for c in creates),
         auto_times=budget.auto_times, not_before=budget.not_before,
@@ -409,12 +397,6 @@ async def run(account_id: str, payload: dict, *, run_id: int) -> dict:
             if recheck:
                 out["recheck"] = recheck
         return out
-    if isinstance(verdict, Wait) and verdict.reason == "inferred_cap_untrusted":
-        log.info("promo_reactivate: account=%s promo=%s full by count only, no trusted "
-                 "claim history — waiting", account_id, verdict.live.get("of_promo_id"))
-        return {"managed": len(managed), "reactivated": 0, "skipped": "inferred_cap_untrusted",
-                "live_of_promo_id": verdict.live.get("of_promo_id"), "dry_run": dry_run}
-
     if isinstance(verdict, TurnOff):
         out = {"managed": len(managed), "reactivated": 0, "skipped": verdict.reason, "dry_run": dry_run}
         if not dry_run:

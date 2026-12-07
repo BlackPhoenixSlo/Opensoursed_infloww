@@ -12,6 +12,7 @@ DM = "slop wcfi round 1 1/1"
 HIST = [("in", "hey gorgeous"), ("out", "oof long day, better now"), ("in", DM)]
 FAN = 4242
 LONG = "so " + "really " * 120 + "long"
+CAP_PREFIX = "a" * 593 + " "
 
 
 def _ctx(*, lang, echo_of, allow_empty, style_on=False, banned_words=(),
@@ -46,8 +47,8 @@ def case_module_is_pure() -> None:
         elif isinstance(n, ast.Import):
             mods |= {a.name for a in n.names}
     assert mods == {"__future__", "random", "collections.abc", "dataclasses", "typing",
-                    "_language", "_bubbles", "_nonnative", "_outbound_guard",
-                    "_wordfilter"}, mods
+                    "_language", "_bubbles", "_nonnative",
+                    "_textutil", "_wordfilter"}, mods
     from automations import _bubbles
     assert rs._looks_like_echo is _bubbles._looks_like_echo
 
@@ -74,6 +75,20 @@ GOLDEN = [
     ("echo_only", DM, {}, ([], "echo", []), ([DM], None, [])),
     ("lead_reaction_dupe", "oof\nwhat are you up to tonight", {"style_on": True},
      (["what are you up to tonight"], None, []), (["what are you up to tonight"], None, [])),
+    ("banned_overflow", "line one here\nline two here\nmeet", {"banned_words": ["meet"]},
+     (["line one here", "line two here"], None, []),
+     (["line one here", "line two here"], None, [])),
+    ("banned_echo", DM, {"banned_words": ["slop"]}, ([], "echo", []), ([], "banned", ["slop"])),
+    ("banned_created_by_cap", f"safe first bubble\n{CAP_PREFIX}orchidaceous", {"banned_words": ["orchid"]},
+     ([], "banned", ["orchid"]), ([], "banned", ["orchid"])),
+    ("banned_beyond_char_cap", f"{LONG} orchid", {"banned_words": ["orchid"]},
+     ([LONG[:600]], None, []), ([LONG[:600]], None, [])),
+    ("restriction_preserves_word_at_cap", f"meet {'a' * 587} orchids", {"banned_words": ["orchid"]},
+     ([f"meeet {'a' * 587} orchids"], None, []), ([f"meeet {'a' * 587} orchids"], None, [])),
+    ("restriction_puts_bubble_over_cap", f"{CAP_PREFIX}meet!!", {},
+     ([f"{CAP_PREFIX}meeet!!"], None, []), ([f"{CAP_PREFIX}meeet!!"], None, [])),
+    ("banned_after_punctuation_strip", "let's m¿eet later", {"banned_words": ["meet"]},
+     ([], "banned", ["meet"]), ([], "banned", ["meet"])),
     ("banned_block", "you can find me on skype babe",
      {"banned_words": ["skype"], "banned_mode": "block"},
      ([], "banned", ["skype"]), ([], "banned", ["skype"])),

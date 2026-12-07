@@ -10,7 +10,7 @@ from sqlalchemy import delete, func, select
 import of_learned_words
 import platforms
 from db.engine import get_session
-from db.models import SensitiveWord
+from db.models import OFLearnedWordAgency, SensitiveWord
 from employees import agency_contexts, json_object, owner_context
 from xlsx_io import read_xlsx, write_xlsx
 
@@ -73,9 +73,12 @@ async def list_words(account_id: str | None = Query(None)) -> dict[str, Any]:
         words = (await s.execute(
             select(SensitiveWord.word).where(SensitiveWord.agency_user_id.in_(agencies))
         )).scalars().all()
-    unique = {w.lower(): w for w in words}
-    if account_id and platforms.of_word_list(account_id):
-        unique.update({w: w for w in of_learned_words.snapshot()[1] if w not in unique})
+        learned = []
+        if account_id and agencies and of_learned_words.enabled() and platforms.of_word_list(account_id):
+            learned = (await s.scalars(select(OFLearnedWordAgency.word).where(
+                OFLearnedWordAgency.agency_user_id.in_(agencies)
+            ))).all()
+    unique = {w.lower(): w for w in [*learned, *words]}
     return {"words": sorted(unique.values(), key=str.lower)}
 
 

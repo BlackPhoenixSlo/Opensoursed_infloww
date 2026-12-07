@@ -45,6 +45,7 @@ def session_cookies(jar, *, now: float | None = None) -> list[dict]:
             continue
         if c.expires is not None and c.expires <= now:
             continue
+        browser_expiry = c.get_nonstandard_attr("BrowserExpires")
         bare = c.domain.lstrip(".")
         out.append({
             "name": c.name,
@@ -53,7 +54,7 @@ def session_cookies(jar, *, now: float | None = None) -> list[dict]:
             "path": c.path or "/",
             "secure": bool(c.secure),
             "httpOnly": c.has_nonstandard_attr("HttpOnly"),
-            "expires": c.expires,
+            "expires": browser_expiry if browser_expiry is not None and browser_expiry > now else c.expires,
         })
     return out
 
