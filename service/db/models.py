@@ -135,6 +135,7 @@ class Employee(Base):
     user_id: Mapped[str | None] = mapped_column(String, index=True)
     chatter_id: Mapped[str | None] = mapped_column(String, index=True)
     group_id: Mapped[int | None] = mapped_column(Integer)
+    deleted_at: Mapped[datetime | None] = mapped_column(DateTime)
 
     __table_args__ = (
         Index(

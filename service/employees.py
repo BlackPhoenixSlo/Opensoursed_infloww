@@ -79,7 +79,7 @@ _DEFAULT_COLORS = [
 
 async def _load_owned_employee(s, employee_id: int) -> Employee:
     e = await s.get(Employee, employee_id)
-    if e is None:
+    if e is None or e.deleted_at is not None:
         raise HTTPException(status_code=404, detail=f"no employee with id {employee_id}")
     user = get_request_user()
     if user is not None and e.user_id != user.id:
@@ -146,7 +146,7 @@ async def list_employees(include_disabled: bool = Query(True)) -> dict[str, Any]
         from settings_api import ensure_role_presets
         await ensure_role_presets(user.id)
     async with get_session() as s:
-        stmt = select(Employee).order_by(Employee.created_at)
+        stmt = select(Employee).where(Employee.deleted_at.is_(None)).order_by(Employee.created_at)
         if not include_disabled:
             stmt = stmt.where(Employee.is_active == True)  # noqa: E712
         if user is not None and not user.is_admin:
@@ -444,16 +444,17 @@ async def set_employee_access(
 
 
 @router.delete("/admin/employees/{employee_id}")
-async def delete_employee(employee_id: int) -> dict[str, Any]:
-    """SOFT delete — sets `is_active=false`. We never hard-delete because
-    `actions.employee_id` keeps pointing at this row and we want the audit
-    history readable. To truly remove, edit the SQL by hand."""
+async def delete_employee(employee_id: int, remove: bool = Query(False)) -> dict[str, Any]:
+    """Deactivates; `remove=true` also drops the row from every roster. The row
+    is never hard-deleted: messages, sales and actions keep pointing at it."""
     async with get_session() as s:
         e = await _load_owned_employee(s, employee_id)
         _refuse_owner_row(e, "deleted")
         e.is_active = False
+        if remove:
+            e.deleted_at = datetime.utcnow()
         await _unlink_login(s, e)
-        return {"ok": True, "id": employee_id, "is_active": False}
+        return {"ok": True, "id": employee_id, "is_active": False, "deleted": remove}
 
 
 async def _unlink_login(s, e: Employee) -> None:
@@ -589,6 +590,11 @@ async def setup_login_employee(owner_id: str, chatter_id: str, setup: dict[str, 
         chatter_id, owner_id, display_name=setup.get("display_name") or c.display_name or c.username,
         color=c.color,
     )
+    if emp_id is not None:
+        async with get_session() as s:
+            e = await s.get(Employee, emp_id)
+            if e is not None and e.deleted_at is not None:
+                e.deleted_at, e.is_active = None, True
     if emp_id is not None and setup:
         await apply_employee_setup(owner_id, emp_id, setup)
     if emp_id is not None:

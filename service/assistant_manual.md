@@ -399,14 +399,17 @@ you tick), then pick how they sign in:
   username and they are linked to you.
 
 **Each row** has **Edit** and **More**. More holds **Reset password** (you set
-the new one), **Access limits** and **Deactivate** / **Activate**.
+the new one), **Access limits**, **Deactivate** / **Activate** and **Delete**.
 - **Access limits** — **Limit which models this employee sees**: off (the
   default) means all of your models; tick it and pick the accounts. Under each
   model you can also limit folders; only **custom** vault folders are listable.
   Press **Save access**. A limit switched on with nothing picked will not save
   — to take someone off completely, **Deactivate** them instead.
-- **Deactivate** removes their link to you and keeps their history; an employee
-  is never deleted, so the audit history stays joined up.
+- **Deactivate** removes their link to you; they stay in the list, greyed out,
+  and can be activated again.
+- **Delete** (asks first) also removes them from every employee list and
+  picker. Their past sales and messages stay in statistics under their name.
+  Adding the same login again brings them back.
 
 **Roles.** "Manage roles & permissions →" opens **Settings → Role Settings**,
 where the Admin / Manager / Chatter / VA presets and the pages each role may

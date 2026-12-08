@@ -509,6 +509,25 @@ def case_a_deactivated_login_is_told_why_only_after_the_right_password():
 
 
 
+def case_delete_removes_the_login_from_every_list_and_relinking_brings_the_same_row_back():
+    login_throttle.reset()
+    name = _seed_chatter(("agency_a_owner",))
+    session = fx.login_chatter(name)
+    eid = _employee_row(OWNER_A, name)["id"]
+    r = OWNER_A.delete(f"/admin/employees/{eid}?remove=true")
+    assert r.status_code == 200 and r.json()["deleted"] is True, r.text
+    assert session.get("/chatter/me").json() is None
+    for q in ("", "?include_disabled=false"):
+        assert all(e["id"] != eid for e in OWNER_A.get(f"/admin/employees{q}").json()["employees"])
+    assert OWNER_A.patch(f"/admin/employees/{eid}", json={"is_active": True}).status_code == 404
+    assert OWNER_A.delete(f"/admin/employees/{eid}?remove=true").status_code == 404
+    r = OWNER_A.post("/admin/chatters/link", json={"username": name})
+    assert r.status_code == 200 and r.json()["employee_id"] == eid, r.text
+    row = _employee_row(OWNER_A, name)
+    assert row["id"] == eid and row["is_active"] is True, row
+    login_throttle.reset()
+
+
 def case_the_employee_limit_is_a_typed_refusal():
     real = os.environ.get("MAX_EMPLOYEES_PER_USER")
     os.environ["MAX_EMPLOYEES_PER_USER"] = "1"

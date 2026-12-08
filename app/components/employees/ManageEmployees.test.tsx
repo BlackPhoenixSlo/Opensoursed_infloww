@@ -167,6 +167,11 @@ beforeEach(() => {
     if (password && method === "POST") {
       return passwordRefusal ? jsonRes({ detail: passwordRefusal }, 409) : jsonRes({ ok: true });
     }
+    const gone = /^\/admin\/employees\/(\d+)\?remove=true$/.exec(url);
+    if (gone && method === "DELETE") {
+      roster = roster.filter((r) => r.id !== Number(gone[1]));
+      return jsonRes({ ok: true, id: Number(gone[1]), is_active: false, deleted: true });
+    }
     const m = /^\/admin\/employees\/(\d+)$/.exec(url);
     if (m && method === "DELETE") {
       roster = roster.map((r) => (r.id === Number(m[1]) ? { ...r, is_active: false } : r));
@@ -391,13 +396,18 @@ describe("ManageEmployees", () => {
     ]);
   });
 
-  it("shows Delete off, saying an Employee is deactivated instead, and it sends nothing", async () => {
+  it("Delete asks first; Cancel sends nothing, Confirm removes the row from the list", async () => {
+    const confirm = vi.spyOn(window, "confirm").mockReturnValueOnce(false).mockReturnValueOnce(true);
     await loaded();
-    const del = openMore("Beta Two").getByRole("menuitem", { name: "Delete" });
-    expect(del).toBeDisabled();
-    expect(del.getAttribute("title")).toMatch(/deactivated, never deleted/);
-    fireEvent.click(del);
+    fireEvent.click(openMore("Beta Two").getByRole("menuitem", { name: "Delete" }));
+    await waitFor(() => expect(confirm).toHaveBeenCalledTimes(1));
+    expect(confirm.mock.calls[0][0]).toMatch(/Delete Beta Two\?.*past sales stay/);
     expect(writes()).toEqual([]);
+
+    fireEvent.click(openMore("Beta Two").getByRole("menuitem", { name: "Delete" }));
+    await waitFor(() => expect(screen.queryByText("Beta Two")).toBeNull());
+    expect(writes()).toEqual([{ method: "DELETE", url: "/admin/employees/2?remove=true", body: undefined }]);
+    confirm.mockRestore();
   });
 
   const select = (name: string) => fireEvent.click(screen.getByRole("checkbox", { name: `Select ${name}` }));

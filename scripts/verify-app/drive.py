@@ -493,7 +493,7 @@ def daemon(rid: str):
         c = browser.new_context(viewport=PHONE if phone else DESKTOP, device_scale_factor=2 if phone else 1,
                                     is_mobile=phone, has_touch=phone, service_workers="block",
                                     storage_state=storage_state, timezone_id="UTC", locale="en-US")
-        c.add_init_script("try{localStorage.setItem('chatterly:theme','light')}catch(e){}")
+        c.add_init_script("try{if(window.top===window)localStorage.setItem('chatterly:theme','light')}catch(e){}")
         if os.environ.get("VERIFY_APP_INIT_JS"):
             c.add_init_script(os.environ["VERIFY_APP_INIT_JS"])
         c.route("**/*", handle_route)

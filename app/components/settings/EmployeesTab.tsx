@@ -2,6 +2,7 @@
 
 
 import { PartialCells } from "@/components/ui/PartialCells";
+import { ifConfirm } from "@/components/ui/ifConfirm";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { CircleAlert, Plus } from "lucide-react";
 import { useEffect, useReducer, useState, type ReactNode } from "react";
@@ -246,8 +247,19 @@ export default function EmployeesTab() {
     mutationFn: (id: number) => relay.delete<unknown>(`/admin/employees/${id}`),
     onSettled: () => invalidate(),
   });
+  const removeM = useMutation({
+    mutationFn: (id: number) => relay.delete<unknown>(`/admin/employees/${id}?remove=true`),
+    onSettled: () => invalidate(),
+  });
+  const remove = async (e: Employee) => {
+    const ok = await ifConfirm(
+      `Delete ${e.display_name}? They lose access and leave every employee list. Their past sales stay in statistics.`,
+      { confirmLabel: "Delete", danger: true },
+    );
+    if (ok) removeM.mutate(e.id);
+  };
   const activateError = isEmployeeLimit(activateM.error) ? null : activateM.error;
-  const saveError = (activateError || disableM.error || resendM.error || revokeM.error) as Error | null;
+  const saveError = (activateError || disableM.error || removeM.error || resendM.error || revokeM.error) as Error | null;
 
   const shownLogins = shown.filter((e) => !isOwner(e));
   const active = shownLogins.filter((e) => e.is_active).length;
@@ -339,10 +351,7 @@ export default function EmployeesTab() {
                 e.is_active
                   ? { label: "Deactivate", onClick: () => disableM.mutate(e.id) }
                   : { label: "Activate", onClick: () => activateM.mutate(e.id) },
-                {
-                  label: "Delete", disabled: true,
-                  title: "Employees are deactivated, never deleted, so their history is kept",
-                },
+                { label: "Delete", onClick: () => void remove(e) },
               ]} />
             </span>
           )}

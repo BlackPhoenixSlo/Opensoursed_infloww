@@ -156,7 +156,7 @@ TABLES = {
         "",
         "cell epoch max_emp reported_at"),
     "employees": ("",
-        "id display_name color is_active created_at user_id chatter_id group_id",
+        "id display_name color is_active created_at user_id chatter_id group_id deleted_at",
         ""),
     "event_inbox": ("",
         "",
