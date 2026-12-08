@@ -83,13 +83,21 @@ function SfwSwitch() {
   );
 }
 
-function HeaderControls({ lead, rows }: { lead: ReactNode; rows: { twoRows: boolean; setTwoRows: (on: boolean) => void } | null }) {
+function HeaderControls({ actions, translate, rows }: {
+  actions: ReactNode;
+  translate: ReactNode;
+  rows: { twoRows: boolean; setTwoRows: (on: boolean) => void } | null;
+}) {
   const stacked = rows?.twoRows === true;
   return (
     <div data-testid="mp-header-controls" data-stacked={stacked}
-      className={cn(O.controls, "ml-auto self-center flex shrink-0", stacked ? cn(O.controlsStacked, "flex-col items-end") : cn(G.right, "items-center"))}>
-      <div className={cn(G.right, "flex items-center")}>{lead}</div>
-      <div className={cn(G.right, "flex items-center")}>
+      className={cn(O.controls, G.right, "ml-auto self-center flex shrink-0 items-center")}>
+      <div data-testid="mp-header-actions" className={cn("flex items-center", stacked ? cn(O.controlsStacked, "flex-col") : G.right)}>
+        {actions}
+      </div>
+      {translate}
+      <div data-testid="mp-header-toggles"
+        className={stacked ? cn(O.toggleGrid, "grid grid-cols-2 justify-items-center") : cn(G.right, "flex items-center")}>
         {rows && <RowsSwitch {...rows} />}
         {stacked ? (
           <>
@@ -111,8 +119,8 @@ function HeaderControls({ lead, rows }: { lead: ReactNode; rows: { twoRows: bool
   );
 }
 
-function TabsHeaderControls({ lead }: { lead: ReactNode }) {
-  return <HeaderControls lead={lead} rows={useTwoRows()} />;
+function TabsHeaderControls(props: { actions: ReactNode; translate: ReactNode }) {
+  return <HeaderControls {...props} rows={useTwoRows()} />;
 }
 
 export function WindowHeader({ actions, tabs = true, accountId }: {
@@ -120,12 +128,14 @@ export function WindowHeader({ actions, tabs = true, accountId }: {
   tabs?: boolean;
   accountId: string | null;
 }) {
-  const lead = <>{actions}<HeaderTranslate accountId={accountId} /></>;
+  const translate = <HeaderTranslate accountId={accountId} />;
   return (
     <div role="region" aria-label="Window header" className={cn(G.bar, tabs && "h-auto", "group/hdr flex items-end bg-[var(--inf-window,var(--color-bg))] border-[var(--inf-rule,var(--color-border))]")}>
       {tabs && <AllModelsTab />}
       {tabs && <CreatorTabs />}
-      {tabs ? <TabsHeaderControls lead={lead} /> : <HeaderControls lead={lead} rows={null} />}
+      {tabs
+        ? <TabsHeaderControls actions={actions} translate={translate} />
+        : <HeaderControls actions={actions} translate={translate} rows={null} />}
     </div>
   );
 }

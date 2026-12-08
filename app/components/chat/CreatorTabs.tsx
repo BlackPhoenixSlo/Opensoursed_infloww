@@ -154,8 +154,10 @@ export function CreatorTabs() {
             : "No creators on this relay"}
         </span>
       )}
-      <AddCreator open={open} closed={store.closed} addRef={addRef} onPick={reopenTab} />
-      <SortTabs sort={sort} onSort={setSort} />
+      <div data-testid="mp-tab-tools" className={cn("self-center flex items-center", twoRows && O.tabToolsStacked)}>
+        <AddCreator open={open} closed={store.closed} addRef={addRef} onPick={reopenTab} />
+        <SortTabs sort={sort} onSort={setSort} />
+      </div>
     </>
   );
 }

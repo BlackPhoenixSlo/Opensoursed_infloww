@@ -19,6 +19,7 @@ export const OURS = {
     dropMarkBefore: "inset-shadow-[2px_0_0]",
     dropMarkAfter: "inset-shadow-[-2px_0_0]",
     pickerPlace: "right-0 mt-1 z-30",
+    tabToolsStacked: "flex-col gap-1",
     liveMark: "absolute -bottom-px -right-px size-1.5 rounded-full ring-1",
     rowTab: "h-8.5 rounded-[7px] border-b",
     twoRowStrip: "py-1 gap-y-0.5",
@@ -26,6 +27,7 @@ export const OURS = {
   WindowHeader: {
     controls: "pl-2",
     controlsStacked: "gap-1.5",
+    toggleGrid: "gap-x-3.5 gap-y-1.5",
     switchInline: "gap-1.5",
   },
   FanTabs: {
