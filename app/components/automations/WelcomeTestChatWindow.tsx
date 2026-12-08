@@ -5,13 +5,14 @@ import { useEffect, useReducer, useRef, useState, type ChangeEvent, type Keyboar
 
 import { PHOTO_TYPES, readPhoto } from "@/components/automations/FullAiTestChatWindows";
 import {
-  botLine, botWaiting, buildTurnPayload, canAttach, canBuy, endLine, factsLine, FAN_TEXT_MAX, gifLine, paceLine, pickLine,
-  progressLine, rateLine, settingsLine,
+  botLine, buildTurnPayload, canAttach, canBuy, endLine, factsLine, FAN_TEXT_MAX, gifLine, paceLine, photoStep as isPhotoStep,
+  pickLine, progressLine, rateLine, settingsLine,
   type Bubble, type ClosingPpv, type TurnResponse,
 } from "@/components/automations/welcomeTestChat";
 import {
   canSendNow, initPlayback, playbackReducer, playing, seenShown, typingShown, waitMs,
 } from "@/components/automations/welcomePlayback";
+import { PicRatingGrid } from "@/components/chat/PicRatingGrid";
 import { PPV_BORDER, PPV_FILL, ppvPriceLabel } from "@/components/chat/PpvStatus";
 import { MediaStrip } from "@/components/settings/MediaStrip";
 import { IfButton, IfTextArea } from "@/components/ui/infloww";
@@ -80,7 +81,7 @@ export function WelcomeTestChat({ accountId, media, tuning = null, unsaved = fal
   const busy = playing(state);
   const ended = busy ? null : state.ended;
   const bot = botLine(state);
-  const photoStep = !!state.rate || botWaiting(state);
+  const photoStep = isPhotoStep(state);
 
   return (
     <section aria-label="Test chat" className="space-y-3">
@@ -104,7 +105,9 @@ export function WelcomeTestChat({ accountId, media, tuning = null, unsaved = fal
           <span data-testid="facts">{factsLine(state.facts)}</span>
           {progress && <span className="text-muted"> · {progress}</span>}
           {rate && <p data-testid="rate-step" className="text-muted">{rate}</p>}
+          {state.rate?.fields && <PicRatingGrid rating={{ ...state.rate, desc: null }} testId="rate-grid" />}
           {bot && <p data-testid="bot-step" className="text-muted">{bot}</p>}
+          {state.bot?.fields && <PicRatingGrid rating={{ ...state.bot, desc: null }} testId="bot-grid" />}
         </div>
       )}
       <div className={cn(G.window, "border-border")}>

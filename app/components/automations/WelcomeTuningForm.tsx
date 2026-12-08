@@ -273,6 +273,7 @@ export function RatePicBlock(p: Props) {
       <NumField {...p} k="rate_discount_pct" label="Discount %" hint="off the closing PPV price, never under $3" />
       <TextField {...p} k="rate_ask_line" label="Ask line" hint="sent as written" />
       <TextField {...p} k="rate_discount_caption" label="Discount caption" hint="{pct} becomes the real % off" />
+      <TextField {...p} k="rate_unclear_line" label="Clearer-pic line" hint="sent once when the pic is too dark or blurry to rate" />
     </FormBlock>
   );
 }

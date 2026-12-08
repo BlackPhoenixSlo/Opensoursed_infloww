@@ -43,6 +43,7 @@ REPLY_MAX_CHARS = 600
 HISTORY_TAIL = 20
 RATE_ASK_LINE = "send me a pic of ur dick and ill rate it 😏"
 RATE_DISCOUNT_CAPTION = "ok u get {pct}% off cause i like ur dick 😈"
+RATE_UNCLEAR_LINE = "mm its kinda hard to see babe 🙈 send me a clearer one and ill rate it properly"
 BOT_OPENER_LINES = ("hahahah im a bot", "send me a dic pic and im gonna rate it", "bet bots cant do that lololo")
 BOT_OPENER_PCT = 50
 
@@ -57,7 +58,7 @@ THINK_MAX_S = 60.0
 _INTS = ("max_turns", "reply_max_chars", "history_tail", "read_wpm", "rate_after_exchanges",
          "rate_discount_pct", "bot_opener_pct")
 _LISTS = ("style_variants", "breather_variants", "bot_opener_lines")
-_LINES = ("rate_ask_line", "rate_discount_caption")
+_LINES = ("rate_ask_line", "rate_discount_caption", "rate_unclear_line")
 _SWITCHES = ("pace_on", "gifs_on", "emojis_on", "rate_pic")
 _PCTS = ("gif_pct", "emoji_pct")
 KEYS = ("max_turns", "questions", *_LISTS, "reply_temperature", "reply_max_chars", "history_tail",
@@ -97,6 +98,7 @@ class Settings:
     rate_discount_pct: int = 60
     rate_ask_line: str = RATE_ASK_LINE
     rate_discount_caption: str = RATE_DISCOUNT_CAPTION
+    rate_unclear_line: str = RATE_UNCLEAR_LINE
     bot_opener_pct: int = BOT_OPENER_PCT
     bot_opener_lines: tuple[str, ...] = BOT_OPENER_LINES
     ask_order: tuple[str, ...] = field(init=False, repr=False, compare=False)
@@ -167,6 +169,7 @@ class Settings:
                 "emojis_on": self.emojis_on, "emoji_pct": self.emoji_pct, "rate_pic": self.rate_pic,
                 "rate_after_exchanges": self.rate_after_exchanges, "rate_discount_pct": self.rate_discount_pct,
                 "rate_ask_line": self.rate_ask_line, "rate_discount_caption": self.rate_discount_caption,
+                "rate_unclear_line": self.rate_unclear_line,
                 "bot_opener_pct": self.bot_opener_pct, "bot_opener_lines": list(self.bot_opener_lines)}
 
 

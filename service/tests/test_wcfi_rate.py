@@ -15,14 +15,16 @@ from sqlalchemy import select, update  # noqa: E402
 
 import inbound_describe  # noqa: E402
 import llm_client  # noqa: E402
+import send_ops  # noqa: E402
 from automation_executor import run_once  # noqa: E402
-from automations import wcfi_offers, wcfi_rate  # noqa: E402
+from automations import wcfi_decide, wcfi_offers, wcfi_rate, wcfi_settings  # noqa: E402
 from automations._router_jev import GateError  # noqa: E402
 from automations import welcome_chatter_for_info as wc  # noqa: E402
 from automations.fan_state import fan_state  # noqa: E402
 from db.engine import get_session  # noqa: E402
 from db.models import AutomationRule, Fan, Message, SkipList, VaultItem, VaultSend  # noqa: E402
 import automation_executor as ax  # noqa: E402
+from of_pacing import SendDispatchExpired  # noqa: E402
 from _gc_fixtures import FakeOF, _add_msgs, _enable_welcome, _seed_account, _seed_fan  # noqa: E402
 from fans import _pic_rating  # noqa: E402
 
@@ -42,10 +44,19 @@ def _jpeg() -> str:
     return "data:image/jpeg;base64," + base64.b64encode(buf.getvalue()).decode()
 
 
+READ_FIELDS = {"length_band": "unclear", "girth": "thick", "circumcised": "cut", "state": "hard", "balls": "shaved",
+               "pubes": "trimmed", "photo_quality": "clear", "stands_out": ["veins"]}
+REAL_READ = wcfi_rate.read_pic
+
+
 class Fakes:
     def __init__(self, bucket: str | None = "big"):
         self.bucket = bucket
+        self.read_ok = True
+        self.fields = dict(READ_FIELDS)
+        self.probs: dict[str, float] | None = None
         self.jev: list[tuple[str, str]] = []
+        self.reads: list[str] = []
         self.llm: list[dict] = []
         self.downloads: list[list[str]] = []
 
@@ -58,10 +69,14 @@ class Fakes:
             self.jev.append((desc, words))
             if self.bucket is None:
                 raise GateError("down")
-            return self.bucket
+            return self.bucket, self.probs or {self.bucket: 0.9}
 
-        async def describe(_aid, images, *, fan_id, his_words, purpose):
-            return "a close-up of an erect penis, good light", "qwen"
+        async def read(_aid, image, *, fan_id, words, purpose=inbound_describe.PURPOSE):
+            assert image.startswith("data:image/"), image[:30]
+            self.reads.append(words)
+            if not self.read_ok:
+                return None
+            return wcfi_rate.PicRead("a close-up of an erect penis, good light", dict(self.fields), wcfi_rate.READ_MODEL)
 
         async def frames(_client, urls):
             self.downloads.append(list(urls))
@@ -72,7 +87,7 @@ class Fakes:
             system = kw["messages"][0]["content"]
             return SimpleNamespace(content=RATING if "rate it" in system else CHAT, call_id=1)
         wcfi_rate.keys_ready, wcfi_rate.classify, wcfi_rate.download_frames = keys, classify, frames
-        inbound_describe.describe_images = describe
+        wcfi_rate.read_pic = read
         llm_client.chat = chat
         return self
 
@@ -84,6 +99,7 @@ class NowOF(FakeOF):
 
 
 def _use_fake() -> NowOF:
+    send_ops.install(f"sqlite:///{_harness.DB_PATH}")
     fake = NowOF()
     ax._make_client = lambda account_id: fake
     return fake
@@ -127,13 +143,13 @@ async def _listed(aid: str, fid: int) -> SkipList | None:
         return await s.get(SkipList, (aid, fid))
 
 
-async def _tick(aid: str, **extra) -> dict:
+async def _tick(aid: str, *, crash: bool = False, **extra) -> dict:
     async with get_session() as s:
         await s.execute(update(Fan).where(Fan.account_id == aid,
                                           Fan.automation_paused_until < datetime.utcnow() + timedelta(days=1))
                         .values(automation_paused_until=None))
     res = await run_once(aid, KIND, payload={**CLOSING, **extra})
-    assert res["status"] == "ok", res
+    assert (res["status"] != "ok" or res.get("errors")) if crash else res["status"] == "ok", res
     return res
 
 
@@ -211,16 +227,105 @@ async def case_pic_before_ask_rates_then_discount_ppv():
     assert fakes.downloads == [[PIC_URL]] and fakes.jev[0][1] == "here u go", fakes.jev
     st = await _st(aid, fid)
     assert st["rating"]["bucket"] == "big" and "penis" in st["rating"]["desc"], st
+    assert st["rating"]["score"] == 9 and st["rating"]["fields"] == READ_FIELDS, st["rating"]
     assert st["discount_at"] and st["done_reason"] == "rated", st
+    writer = [c["messages"] for c in fakes.llm if "rate it" in c["messages"][0]["content"]][0]
+    assert "rate it 9/10" in writer[0]["content"], writer[0]["content"]
+    assert "DETAILS: thick, cut, hard, shaved balls, trimmed pubes, veiny\n" in writer[1]["content"], writer[1]
     async with get_session() as s:
         assert (await s.get(Message, (aid, fid, mid))).image_desc is None, "rate read leaked into history"
         f = await s.get(Fan, (aid, fid))
-        assert "rate" not in (f.notes or "") and "penis" not in (f.notes or ""), f.notes
-    assert _pic_rating(f.custom_fields)["bucket"] == "big"
+        assert "rate" not in (f.notes or "") and "penis" not in (f.notes or "") and "thick" not in (f.notes or "")
+    got = _pic_rating(f.custom_fields)
+    assert got["bucket"] == "big" and got["score"] == 9 and got["fields"]["stands_out"] == "veins", got
     n = len(fake.sent)
     await _say(aid, fid, "thanks")
     await _tick(aid)
     assert len(fake.sent) == n, fake.sent[n:]
+
+
+OLD_RATING = {"bucket": "nice", "score": 8.5, "desc": "an older pic, soft", "at": "2026-01-01T00:00:00",
+              "fields": {**READ_FIELDS, "state": "soft", "girth": "average", "stands_out": ["none"]}}
+
+
+async def _entered_rated_before(aid: str, fid: int):
+    await _graduate_fan(aid, fid)
+    async with get_session() as s:
+        (await s.get(Fan, (aid, fid))).custom_fields = json.dumps(
+            {wcfi_rate.STATE_KEY: {"rating": OLD_RATING, "done_at": "2026-01-02T00:00:00"}})
+    fake = _use_fake()
+    fakes = Fakes().install()
+    res = await _tick(aid)
+    assert res["closing_ppvs_sent"] == 1, res
+    st = await _st(aid, fid)
+    assert st["rating"] == OLD_RATING and not st.get("done_at") and st["close_at"], st
+    return fake, fakes
+
+
+async def case_rated_before_never_asks_again():
+    aid, fid = "acc_rate30", 8130
+    fake, fakes = await _entered_rated_before(aid, fid)
+    for words in ("thanks babe", "what are u doing", "lol"):
+        await _say(aid, fid, words)
+        await _tick(aid)
+    assert ASK not in _texts(fake) and fakes.jev == [], fake.sent
+    assert (await _st(aid, fid))["done_reason"] == "graduated"
+
+
+async def case_new_pic_after_a_rating_is_rerated_against_the_last_with_no_second_discount():
+    aid, fid = "acc_rate31", 8131
+    fake, fakes = await _entered_rated_before(aid, fid)
+    await _say(aid, fid, "rate this one", pic=True)
+    res = await _tick(aid)
+    assert _texts(fake)[-1] == RATING and len(fake.sent) == 2, fake.sent
+    assert res["newly_skiplisted"] == 1, res
+    user = [c["messages"][1]["content"] for c in fakes.llm if "rate it" in c["messages"][0]["content"]][0]
+    assert user.startswith("He already got your rating for an earlier dick pic"), user
+    assert "LAST PIC (you gave it 8.5/10): an older pic, soft\n" in user, user
+    assert ("DIFFERENT THIS TIME: looks thicker, hard this time (last one soft), veiny (the last one wasn't)\n"
+            in user), user
+    assert 'ooo u want another rate' in user and "never claim a difference" in user, user
+    st = await _st(aid, fid)
+    assert st["rating"]["bucket"] == "big" and st["history"] == [OLD_RATING], st
+    assert st["done_reason"] == "rated" and not st.get("discount_at"), st
+
+
+def case_changes_rows():
+    base = dict(READ_FIELDS)
+    rows = [
+        (base, base, []),
+        (base, {**base, "length_band": "7-8in"}, []),
+        ({**base, "length_band": "5-6in"}, {**base, "length_band": "7-8in"}, ["looks longer"]),
+        (base, {**base, "girth": "average"}, ["looks thinner"]),
+        (base, {**base, "photo_quality": "poor"}, ["a less clear photo"]),
+        ({**base, "photo_quality": "poor"}, base, ["a clearer photo"]),
+        (base, {**base, "balls": "hairy"}, ["hairy balls this time (last one shaved balls)"]),
+        (base, {**base, "balls": "not_visible"}, []),
+        (base, {**base, "stands_out": ["veins", "tattoo"]}, ["a tattoo (the last one wasn't)"]),
+        ({**base, "stands_out": []}, {**base, "stands_out": ["tattoo"]}, []),
+        (None, base, []),
+        ({"girth": "huge!"}, base, []),
+    ]
+    for prev, new, want in rows:
+        assert wcfi_rate.changes(prev, new) == want, (prev, new, wcfi_rate.changes(prev, new))
+
+
+def case_ratings_merge_both_lanes_newest_first_and_cap_history():
+    recs = [{"bucket": "big", "score": 9, "desc": str(i), "fields": {}, "at": f"2026-01-0{i}T00:00:00"}
+            for i in range(1, 6)]
+    f = Fan(account_id="x", fan_id=1, custom_fields=json.dumps({
+        wcfi_rate.STATE_KEY: {"rating": recs[2], "history": [recs[0]]},
+        wcfi_decide.OPENER_KEY: {"rating": recs[1], "history": [recs[0], {"bucket": "not_dick_pic"}]}}))
+    assert [r["desc"] for r in wcfi_rate.ratings_of(f)] == ["3", "2", "1"]
+    assert wcfi_rate.last_rating(f)["desc"] == "3" and wcfi_rate.last_rating(Fan()) is None
+    patches = wcfi_rate.rating_patch(f, recs[4])
+    patch = patches[wcfi_rate.STATE_KEY]
+    assert patch["rating"] == recs[4] and [r["desc"] for r in patch["history"]] == ["3", "2", "1"]
+    assert patches[wcfi_decide.OPENER_KEY] == {"rating": None, "history": None}, patches
+    f.custom_fields = json.dumps({wcfi_rate.STATE_KEY: {**patch, "history": [recs[3], *patch["history"]]}})
+    again = wcfi_rate.rating_patch(f, recs[4])
+    assert [r["desc"] for r in again[wcfi_rate.STATE_KEY]["history"]] == ["4", "3", "2"]
+    assert wcfi_decide.OPENER_KEY not in again, again
 
 
 async def case_discount_resends_the_recorded_close_payload():
@@ -282,13 +387,12 @@ async def case_silent_fan_graduates_after_the_ttl():
     assert (await _listed(aid, fid)) is not None
 
 
-async def case_minor_or_unclear_pauses_flags_and_stores_nothing():
+async def case_under_18_words_pause_flag_and_store_nothing():
     aid, fid = "acc_rate7", 8107
     fake, fakes = await _entered(aid, fid)
-    fakes.bucket = "minor_or_unclear"
-    mid = await _say(aid, fid, "rate me", pic=True)
+    mid = await _say(aid, fid, "im 16 rate me", pic=True)
     res = await _tick(aid)
-    assert len(fake.sent) == 1, fake.sent
+    assert len(fake.sent) == 1 and fakes.reads == [] and fakes.jev == [], (fake.sent, fakes.jev)
     assert res["newly_skiplisted"] == 1, res
     async with get_session() as s:
         f = await s.get(Fan, (aid, fid))
@@ -299,32 +403,192 @@ async def case_minor_or_unclear_pauses_flags_and_stores_nothing():
     assert st["done_reason"] == "flagged" and "rating" not in st, st
 
 
-async def case_jev_down_flags_and_says_nothing():
+async def _rewind_verdicts(aid: str, fid: int) -> None:
+    async with get_session() as s:
+        f = await s.get(Fan, (aid, fid))
+        cf = json.loads(f.custom_fields)
+        for v in cf[wcfi_rate.STATE_KEY].get("photo_verdicts", {}).values():
+            if isinstance(v, dict):
+                v["screened_at"] = "2020-01-01T00:00:00"
+        f.custom_fields = json.dumps(cf)
+
+
+async def case_jev_down_with_a_penis_in_the_read_rates_the_fallback_bucket():
     aid, fid = "acc_rate8", 8108
     fake, fakes = await _entered(aid, fid)
     fakes.bucket = None
-    mid = await _say(aid, fid, "look", pic=True)
-    await _tick(aid)
-    assert len(fake.sent) == 1, fake.sent
-    st = await _st(aid, fid)
-    assert st["done_reason"] == "flagged" and "rating" not in st, st
-    async with get_session() as s:
-        f = await s.get(Fan, (aid, fid))
-        assert f.automation_paused_until > datetime.utcnow() + timedelta(days=20)
-        assert (await s.get(Message, (aid, fid, mid))).image_desc is None
-
-
-async def case_describe_down_flags_and_says_nothing():
-    aid, fid = "acc_rate12", 8112
-    fake, fakes = await _entered(aid, fid)
-
-    async def down(*_a, **_k):
-        raise llm_client.LLMError("qwen down")
-    inbound_describe.describe_images = down
     await _say(aid, fid, "look", pic=True)
     await _tick(aid)
-    assert len(fake.sent) == 1 and fakes.jev == [], fake.sent
-    assert (await _st(aid, fid))["done_reason"] == "flagged"
+    st = await _st(aid, fid)
+    assert _texts(fake)[1] == RATING and st["rating"]["bucket"] == wcfi_rate.FALLBACK, (fake.sent, st)
+
+
+async def case_model_down_retries_then_counts_the_pic_seen():
+    for aid, fid, down in (("acc_rate12", 8112, "read"), ("acc_rate12b", 8212, "jev")):
+        fake, fakes = await _entered(aid, fid)
+        if down == "read":
+            fakes.read_ok = False
+        else:
+            fakes.bucket, fakes.fields = None, wcfi_rate.blank_fields()
+        mid = await _say(aid, fid, "look", pic=True)
+        for n in range(1, wcfi_rate._PIC_TRIES):
+            await _tick(aid)
+            await _tick(aid)
+            st = await _st(aid, fid)
+            assert len(fake.sent) == 1 and len(fakes.reads) == n, (down, fake.sent, fakes.reads)
+            assert st["photo_verdicts"][f"{mid}:0:"]["tries"] == n and not st.get("seen"), (down, st)
+            await _rewind_verdicts(aid, fid)
+        await _tick(aid)
+        st = await _st(aid, fid)
+        assert _texts(fake)[-1] == CHAT and st["seen"] == [str(mid)] and "rating" not in st, (down, fake.sent, st)
+        assert not st.get("done_at"), (down, st)
+        async with get_session() as s:
+            f = await s.get(Fan, (aid, fid))
+            long = f.automation_paused_until and f.automation_paused_until > datetime.utcnow() + timedelta(days=1)
+            assert not long and wcfi_rate.FLAG_TAG not in (f.tags or ""), (down, f.automation_paused_until, f.tags)
+
+
+async def case_unclear_asks_once_for_a_clearer_pic_and_only_a_newer_one_counts():
+    aid, fid = "acc_rate25", 8125
+    fake, fakes = await _entered(aid, fid)
+    fakes.bucket, fakes.fields = "unclear", wcfi_rate.blank_fields()
+    await _say(aid, fid, "first", pic=True)
+    late = await _say(aid, fid, "rate it", pic=True)
+    await _tick(aid)
+    assert _texts(fake)[-1] == wcfi_settings.RATE_UNCLEAR_LINE and len(fakes.jev) == 2, fake.sent
+    st = await _st(aid, fid)
+    assert st["reask_at"] and st["seen"] == [str(late)] and "rating" not in st, st
+    await _say(aid, fid, "ok one sec")
+    await _tick(aid)
+    assert _texts(fake)[-1] == CHAT and len(fakes.jev) == 2, (fake.sent, fakes.jev)
+    fakes.bucket = "unclear"
+    await _say(aid, fid, "better?", pic=True)
+    await _tick(aid)
+    assert _texts(fake)[-1] == CHAT and _texts(fake).count(wcfi_settings.RATE_UNCLEAR_LINE) == 1, fake.sent
+    assert _texts(fake).count(ASK) == 0, fake.sent
+    fakes.bucket = "big"
+    await _say(aid, fid, "now?", pic=True)
+    await _tick(aid)
+    assert (await _st(aid, fid))["rating"]["bucket"] == "big" and len(fakes.jev) == 4, fakes.jev
+
+
+PAINTING = {"unclear": 0.61, "not_dick_pic": 0.2, "cute": 0.08, "nice": 0.05}
+
+
+async def case_unclear_top_but_the_read_saw_a_penis_rates_the_likeliest_flattering_bucket():
+    aid, fid = "acc_rate35", 8155
+    fake, fakes = await _entered(aid, fid)
+    fakes.bucket, fakes.probs = "unclear", PAINTING
+    fakes.fields = {**wcfi_rate.blank_fields(), "state": "soft", "pubes": "natural"}
+    await _say(aid, fid, "rate it", pic=True)
+    await _tick(aid)
+    st = await _st(aid, fid)
+    assert wcfi_settings.RATE_UNCLEAR_LINE not in _texts(fake) and not st.get("reask_at"), (fake.sent, st)
+    assert st["rating"]["bucket"] == "cute" and st["rating"]["score"] == 8, st
+
+
+async def case_unclear_top_and_no_penis_in_the_read_still_asks_for_a_clearer_pic():
+    aid, fid = "acc_rate36", 8156
+    fake, fakes = await _entered(aid, fid)
+    fakes.bucket, fakes.probs, fakes.fields = "unclear", PAINTING, wcfi_rate.blank_fields()
+    await _say(aid, fid, "rate it", pic=True)
+    await _tick(aid)
+    st = await _st(aid, fid)
+    assert _texts(fake)[-1] == wcfi_settings.RATE_UNCLEAR_LINE and st["reask_at"] and "rating" not in st, st
+
+
+def case_settle_rows():
+    seen = {**wcfi_rate.blank_fields(), "state": "soft"}
+    for bucket, probs, fields, want in [
+            ("unclear", PAINTING, seen, "cute"),
+            ("unclear", PAINTING, {**wcfi_rate.blank_fields(), "circumcised": "uncut"}, "cute"),
+            ("unclear", PAINTING, {**wcfi_rate.blank_fields(), "length_band": "6-7in"}, "cute"),
+            ("unclear", {"unclear": 0.5, "big": 0.3, "huge": 0.2}, seen, "big"),
+            ("unclear", PAINTING, {**wcfi_rate.blank_fields(), "pubes": "natural", "girth": "thick"}, "unclear"),
+            ("unclear", PAINTING, None, "unclear"),
+            ("unclear", {"unclear": 0.9}, seen, wcfi_rate.FALLBACK),
+            ("unclear", None, seen, wcfi_rate.FALLBACK),
+            ("unclear", {}, None, "unclear"),
+            ("not_dick_pic", PAINTING, seen, "not_dick_pic"),
+            ("other_person", PAINTING, seen, "other_person"),
+            ("nice", PAINTING, seen, "nice")]:
+        assert wcfi_rate.settle(bucket, probs, fields) == want, (bucket, probs, fields)
+
+
+async def case_dry_run_under_18_writes_nothing():
+    aid, fid = "acc_rate26", 8126
+    fake, _ = await _entered(aid, fid)
+    await _say(aid, fid, "17 yo here", pic=True)
+    await _tick(aid, dry_run=True)
+    st = await _st(aid, fid)
+    assert len(fake.sent) == 1 and not st.get("done_at") and not st.get("seen"), st
+    async with get_session() as s:
+        f = await s.get(Fan, (aid, fid))
+        long = f.automation_paused_until and f.automation_paused_until > datetime.utcnow() + timedelta(days=1)
+        assert not long and wcfi_rate.FLAG_TAG not in (f.tags or ""), (f.automation_paused_until, f.tags)
+    assert await _listed(aid, fid) is None
+
+
+async def case_read_pic_uses_235b_and_falls_back_to_the_describe():
+    calls: list[str] = []
+    replies = {"good": '```json\n{"description": "a hard cut dick", "girth": "Thick", "state": "hard", '
+                       '"circumcised": "maybe", "stands_out": ["veins", "glitter"], "length_band": "6-7in"}\n```'}
+
+    async def chat(**kw):
+        calls.append(kw["model"])
+        mode = replies.get("mode")
+        if mode == "down":
+            raise llm_client.LLMError("235B down")
+        return SimpleNamespace(content="I can't help with that." if mode == "refuse" else
+                               "just a plain sentence" if mode == "prose" else
+                               '{"state": "hard", "circumcised": "cut"}' if mode == "nodesc" else replies["good"],
+                               call_id=1)
+
+    async def describe(_aid, images, *, fan_id, his_words, purpose):
+        calls.append("describe")
+        return "a 30B read", "qwen3-vl-30b"
+    llm_client.chat, inbound_describe.describe_images = chat, describe
+    got = await REAL_READ("acc_x", _jpeg(), fan_id=1, words="rate it")
+    assert calls == [wcfi_rate.READ_MODEL] and got.desc == "a hard cut dick", (calls, got)
+    assert got.fields == {"length_band": "6-7in", "girth": "thick", "circumcised": "unclear", "state": "hard",
+                          "balls": "unclear", "pubes": "unclear", "photo_quality": "unclear",
+                          "stands_out": ["veins"]}, got.fields
+    for mode, want in (("down", "a 30B read"), ("refuse", "a 30B read"), ("prose", "just a plain sentence")):
+        replies["mode"], calls[:] = mode, []
+        got = await REAL_READ("acc_x", _jpeg(), fan_id=1, words="")
+        assert got.desc == want and got.fields == wcfi_rate.blank_fields(), (mode, got)
+    replies["mode"] = "nodesc"
+    got = await REAL_READ("acc_x", _jpeg(), fan_id=1, words="")
+    assert got.desc == "a 30B read" and got.fields == {**wcfi_rate.blank_fields(), "state": "hard",
+                                                       "circumcised": "cut"}, got
+
+
+def case_parse_read_rows():
+    blank = wcfi_rate.blank_fields()
+    for raw, want_desc, want in [
+        ("not json at all", "not json at all", blank),
+        ('{"description": "x", "state": "soft", "balls": "trimmed", "stands_out": "none"}', "x",
+         {**blank, "state": "soft", "balls": "trimmed", "stands_out": ["none"]}),
+        ('{"description": 5, "state": "erect", "stands_out": []}', "", blank),
+        ('here: {"description": "y", "length_band": "8in+", "photo_quality": "poor"} ok', "y",
+         {**blank, "length_band": "8in+", "photo_quality": "poor"}),
+        ('{"description": "z", "stands_out": ["none", "piercing"]}', "z", {**blank, "stands_out": ["piercing"]}),
+        ('{broken', "{broken", blank),
+        ('{"a":' + '[' * 50000 + ']' * 50000 + '}', "", blank),
+    ]:
+        assert wcfi_rate.parse_read(raw) == (want_desc, want), raw
+
+
+def case_details_never_claim_an_unclear_or_unflattering_field():
+    assert wcfi_rate.details(None) == [] and wcfi_rate.details(wcfi_rate.blank_fields()) == []
+    f = {**wcfi_rate.blank_fields(), "length_band": "5-6in", "girth": "thin", "circumcised": "uncut",
+         "state": "soft", "pubes": "natural", "stands_out": ["none"]}
+    assert wcfi_rate.details(f) == ["uncut", "soft", "natural pubes"]
+    f = {**f, "length_band": "8in+", "girth": "thick", "stands_out": ["big_head", "tattoo"]}
+    assert wcfi_rate.details(f) == ["really long", "thick", "uncut", "soft", "natural pubes", "a big head", "a tattoo"]
+    msgs = wcfi_rate.rating_messages("P", "", "nice", "d", "", "en", wcfi_rate.blank_fields())
+    assert "DETAILS: (none)" in msgs[1]["content"] and "rate it 8.5/10" in msgs[0]["content"], msgs
+    assert "never give inches" in msgs[0]["content"] and "never call it huge, massive or big" in msgs[0]["content"]
 
 
 async def case_not_a_dick_pic_gets_a_normal_reply_once():
@@ -343,24 +607,21 @@ async def case_not_a_dick_pic_gets_a_normal_reply_once():
 
 
 async def case_discount_screens_every_pending_attachment():
-    aid, fid = "acc_rate_discount_screen", 8210
-    fake, fakes = await _rated(aid, fid)
-    mid = await _say(aid, fid, "two photos", pic=True)
-    async with get_session() as s:
-        row = await s.get(Message, (aid, fid, mid))
-        raw = json.loads(row.raw_json)
-        raw["media"] *= 2
-        row.raw_json, row.media_count = json.dumps(raw), 2
-    classify = wcfi_rate.classify
-
-    async def second_is_flagged(*args):
-        fakes.bucket = "minor_or_unclear" if fakes.jev else "big"
-        return await classify(*args)
-
-    wcfi_rate.classify = second_is_flagged
-    await _tick(aid)
-    assert len(fake.sent) == 1 and len(fakes.jev) == 2, fake.sent
-    assert (await _st(aid, fid))["done_reason"] == "flagged"
+    for fid, words in [(8210, "two photos"), (8214, "im 17 two photos")]:
+        aid = f"acc_rate_discount_screen_{fid}"
+        fake, fakes = await _rated(aid, fid)
+        mid = await _say(aid, fid, words, pic=True)
+        async with get_session() as s:
+            row = await s.get(Message, (aid, fid, mid))
+            raw = json.loads(row.raw_json)
+            raw["media"] *= 2
+            row.raw_json, row.media_count = json.dumps(raw), 2
+        await _tick(aid)
+        if fid == 8214:
+            assert len(fake.sent) == 1 and not fakes.jev, fake.sent
+            assert (await _st(aid, fid))["done_reason"] == "flagged"
+        else:
+            assert len(fakes.jev) == 2 and fake.sent[-1][2].get("price") == 6.0, (fake.sent, fakes.jev)
 
 
 async def case_photo_screening_resumes_after_the_per_pass_limit():
@@ -371,11 +632,9 @@ async def case_photo_screening_resumes_after_the_per_pass_limit():
     await _tick(aid)
     assert len(fake.sent) == 1 and len(fakes.jev) == wcfi_rate._PICS_PER_PASS
     assert len((await _st(aid, fid))["photo_verdicts"]) == wcfi_rate._PICS_PER_PASS
-    fakes.bucket = "minor_or_unclear"
     await _tick(aid)
-    assert len(fake.sent) == 1 and len(fakes.jev) == wcfi_rate._PICS_PER_PASS + 1
-    assert fakes.jev[-1][1] == "photo 0"
-    assert (await _st(aid, fid))["done_reason"] == "flagged"
+    assert len(fakes.jev) == wcfi_rate._PICS_PER_PASS + 1 and fakes.jev[-1][1] == "photo 0"
+    assert _texts(fake)[1] == RATING and (await _st(aid, fid))["rating"]["bucket"] == "big", fake.sent
 
 
 async def case_bundle_discount_rechecks_media_and_allows_its_original_send():
@@ -432,24 +691,19 @@ def case_discount_offer_rows():
             assert got[2] == f"{want[1]}% off", got
 
 
-def case_bucket_of_fails_closed():
-    assert wcfi_rate.bucket_of("big", {"big": 0.8, "minor_or_unclear": 0.05}) == "big"
-    assert wcfi_rate.bucket_of("big", {"big": 0.6, "minor_or_unclear": 0.2}) == "minor_or_unclear"
-    assert wcfi_rate.bucket_of("minor_or_unclear", {"minor_or_unclear": 0.01}) == "minor_or_unclear"
-    assert wcfi_rate.bucket_of("big", {"minor_or_unclear": 0.15}) == "minor_or_unclear"
-    for probs in ({}, {"minor_or_unclear": float("nan")}, {"minor_or_unclear": None},
-                  {"minor_or_unclear": "x"}, {"minor_or_unclear": -0.01}, {"minor_or_unclear": 1.01}):
-        try:
-            wcfi_rate.bucket_of("big", probs)
-        except GateError:
-            continue
-        raise AssertionError(f"invalid age probability accepted: {probs}")
+def case_bucket_of_and_under_18_rows():
+    for b in wcfi_rate.BUCKETS:
+        assert wcfi_rate.bucket_of(b) == b
     try:
-        wcfi_rate.bucket_of("tiny", {})
+        wcfi_rate.bucket_of("minor_or_unclear")
     except GateError:
         pass
     else:
         raise AssertionError("an unknown choice must not pass")
+    for words, want in [("im 16", True), ("17", True), ("I’m 17", True), ("hey\nim 16 rate it", True),
+                        ("its 7in", False), ("im 17cm", False), ("18", False), ("rate it", False), ("", False),
+                        (None, False), ("im 170 pounds", False)]:
+        assert wcfi_rate.under_18(words) is want, words
 
 
 def case_photo_url_skips_video_and_gif():
@@ -459,15 +713,19 @@ def case_photo_url_skips_video_and_gif():
     assert wcfi_rate.photo_url("not json") is None
 
 
-def case_pic_rating_reads_only_the_rating():
+def case_pic_rating_reads_legacy_and_the_field_grid():
     assert _pic_rating(None) is None and _pic_rating('{"x": 1}') is None
     raw = json.dumps({wcfi_rate.STATE_KEY: {"close_at": "x", "rating": {"bucket": "nice", "desc": "d" * 300}}})
-    assert _pic_rating(raw) == {"bucket": "nice", "desc": "d" * 200}
+    assert _pic_rating(raw) == {"bucket": "nice", "desc": "d" * 200, "score": None, "fields": None}
+    read = wcfi_rate.PicRead("soft uncut", {**wcfi_rate.blank_fields(), "state": "soft"}, wcfi_rate.READ_MODEL)
+    rec = wcfi_rate.rating_record("nice", read, "2026-12-07T10:00:00")
+    raw = json.dumps({wcfi_rate.STATE_KEY: {"rating": rec}, "_welcome_opener": {"rating": {"bucket": "big", "at": "1"}}})
+    got = _pic_rating(raw)
+    assert got["score"] == 8.5 and got["fields"]["state"] == "soft" and got["fields"]["stands_out"] == "unclear", got
+    assert got["bucket"] == "nice" and got["desc"] == "soft uncut", got
 
 
-def case_flags_and_discount_outcome_rows():
-    for bucket, want in [(None, True), ("minor_or_unclear", True), ("big", False), ("not_dick_pic", False)]:
-        assert wcfi_rate.flags(bucket) is want, bucket
+def case_discount_outcome_rows():
     for outcome, want in [("sent", True), ("already", True), ("owned", True), ("ineligible", True),
                           ("uncertain", True), ("failed", True), ("stale_payload", True),
                           ("dry_run", False), ("unsent", False)]:
@@ -662,7 +920,7 @@ async def case_rating_retry_reuses_the_photo_verdict():
     def flaky(chat_id, text, **kw):
         if text == RATING:
             fake.send_message = real
-            raise _Refused("slow down")
+            raise SendDispatchExpired("before POST")
         return real(chat_id, text, **kw)
 
     fake.send_message = flaky
@@ -681,14 +939,14 @@ async def case_unreadable_photo_keeps_the_earlier_rating_retry():
 
     def refuse_rating(chat_id, text, **kw):
         if text == RATING:
-            raise _Refused("slow down")
+            raise SendDispatchExpired("before POST")
         return real_send(chat_id, text, **kw)
 
     fake.send_message = refuse_rating
     first = await _say(aid, fid, "first", pic=True)
     await _tick(aid)
     pending = (await _st(aid, fid))["pending_rating"]
-    assert pending["pic_id"] == str(first) and pending["tries"] == 1
+    assert pending["pic_id"] == str(first) and pending["tries"] == 1 and pending["parts"] == [RATING]
 
     async def unavailable(*_args):
         return []
@@ -697,8 +955,8 @@ async def case_unreadable_photo_keeps_the_earlier_rating_retry():
     second = await _say(aid, fid, "second", pic=True)
     await _tick(aid)
     st = await _st(aid, fid)
-    assert st["pending_rating"] == pending, st
-    assert st["photo_verdicts"][f"{second}:0:"]["tries"] == 1, st
+    assert st["pending_rating"] == {**pending, "tries": 2}, st
+    assert f"{second}:0:" not in (st.get("photo_verdicts") or {}), st
     assert _texts(fake).count(RATING) == 0
 
 
@@ -765,6 +1023,231 @@ async def case_cutoff_close_pushes_nick_and_notes():
     assert [k for k, _ in pushed] == ["nick", "note"] and "hiking" in pushed[1][1], pushed
 
 
+def _ppvs(fake) -> list:
+    return [x for x in fake.sent if x[2].get("price")]
+
+
+async def case_a_new_pic_after_the_rating_and_discount_is_compared_with_no_new_offer():
+    aid, fid = "acc_rate40", 8140
+    fake, fakes = await _entered(aid, fid)
+    await _say(aid, fid, "here u go", pic=True)
+    await _tick(aid)
+    assert (await _st(aid, fid))["done_reason"] == "rated" and await _listed(aid, fid) is not None
+    n = len(fake.sent)
+    fakes.fields = {**fakes.fields, "state": "soft"}
+    await _say(aid, fid, "and this one?", pic=True)
+    await _tick(aid)
+    assert _texts(fake)[n:] == [RATING] and len(_ppvs(fake)) == 2, fake.sent
+    user = [c["messages"][1]["content"] for c in fakes.llm if "rate it" in c["messages"][0]["content"]][-1]
+    assert user.startswith("He already got your rating") and "soft this time (last one hard)" in user, user
+    st = await _st(aid, fid)
+    assert st["rating"]["fields"]["state"] == "soft" and st["history"][0]["fields"]["state"] == "hard", st
+    assert st["done_reason"] == "rated" and st["discount_at"], st
+    await _say(aid, fid, "thanks")
+    await _tick(aid)
+    assert len(fake.sent) == n + 1, fake.sent
+
+
+async def case_a_follow_up_pic_past_the_ttl_is_left_alone():
+    aid, fid = "acc_rate46", 8146
+    fake, fakes = await _entered(aid, fid)
+    await _say(aid, fid, "here u go", pic=True)
+    await _tick(aid)
+    async with get_session() as s:
+        f = await s.get(Fan, (aid, fid))
+        cf = json.loads(f.custom_fields)
+        cf[wcfi_rate.STATE_KEY]["rating"]["at"] = (datetime.utcnow() - wcfi_rate.TTL - timedelta(hours=1)).isoformat()
+        f.custom_fields = json.dumps(cf)
+    n = len(fake.sent)
+    await _say(aid, fid, "and this one?", pic=True)
+    await _tick(aid)
+    assert len(fake.sent) == n and len(fakes.jev) == 1, fake.sent
+
+
+async def case_a_crash_after_a_comparison_commit_never_discounts_on_retry():
+    aid, fid = "acc_rate41", 8141
+    fake, _ = await _entered_rated_before(aid, fid)
+    real, calls = wcfi_rate._end, []
+
+    async def crash(t, kind):
+        calls.append(kind)
+        if len(calls) == 1:
+            raise RuntimeError("worker died")
+        await real(t, kind)
+    wcfi_rate._end = crash
+    try:
+        await _say(aid, fid, "rate this one", pic=True)
+        await _tick(aid, crash=True)
+        st = await _st(aid, fid)
+        assert st["rated_at"] and st["discount_due"] is False and not st.get("done_at"), st
+        await _tick(aid)
+    finally:
+        wcfi_rate._end = real
+    st = await _st(aid, fid)
+    assert len(_ppvs(fake)) == 1 and st["done_reason"] == "rated" and not st.get("discount_at"), (fake.sent, st)
+
+
+async def case_a_rating_that_landed_before_its_commit_replays_off_turn_with_the_same_rating():
+    aid, fid = "acc_rate42", 8142
+    real = wcfi_rate.save_keys
+
+    async def crash(t, patches):
+        if any("rated_at" in p for p in patches.values()):
+            raise RuntimeError("worker died")
+        await real(t, patches)
+    fake, fakes = await _entered(aid, fid)
+    wcfi_rate.save_keys = crash
+    try:
+        await _say(aid, fid, "here u go", pic=True)
+        await _tick(aid, crash=True)
+    finally:
+        wcfi_rate.save_keys = real
+    pending = (await _st(aid, fid))["pending_rating"]
+    assert pending["rec"]["bucket"] == "big" and _texts(fake).count(RATING) == 1, (pending, fake.sent)
+    fakes.bucket = "huge"
+    for _ in range(wcfi_rate._PIC_TRIES + 1):
+        await _tick(aid)
+    st = await _st(aid, fid)
+    assert _texts(fake).count(RATING) == 1 and len(fakes.jev) == 1, (fake.sent, fakes.jev)
+    assert st["rating"] == pending["rec"] and st["pending_rating"] is None and st["discount_at"], st
+    assert st["done_reason"] == "rated", st
+
+
+async def case_a_landed_rating_blocked_by_an_operator_reply_stops_replaying():
+    aid, fid = "acc_rate42b", 8242
+    real = wcfi_rate.save_keys
+
+    async def crash(t, patches):
+        if any("rated_at" in p for p in patches.values()):
+            raise RuntimeError("worker died")
+        await real(t, patches)
+    fake, _ = await _entered(aid, fid)
+    wcfi_rate.save_keys = crash
+    try:
+        mid = await _say(aid, fid, "here u go", pic=True)
+        await _tick(aid, crash=True)
+    finally:
+        wcfi_rate.save_keys = real
+    async with get_session() as s:
+        s.add(Message(account_id=aid, fan_id=fid, message_id=fid * 10_000 + 9000, direction="out",
+                      body="hey its me", media_count=0, raw_json="{}", created_at=datetime.utcnow()))
+    for _ in range(wcfi_rate._PIC_TRIES + 2):
+        await _tick(aid)
+    st = await _st(aid, fid)
+    assert st["pending_rating"] is None and str(mid) in st["seen"], st
+    assert _texts(fake).count(RATING) == 1, fake.sent
+
+
+async def case_under_18_in_a_text_before_a_captionless_pic_flags():
+    aid, fid = "acc_rate43", 8143
+    fake, fakes = await _entered(aid, fid)
+    await _say(aid, fid, "I’m 17 btw")
+    await _say(aid, fid, "", pic=True)
+    await _tick(aid)
+    assert len(fake.sent) == 1 and fakes.reads == [] and fakes.jev == [], fake.sent
+    assert (await _st(aid, fid))["done_reason"] == "flagged"
+
+
+async def case_a_rated_fan_with_an_unclear_pic_after_a_fresh_close_is_never_reasked():
+    aid, fid = "acc_rate44", 8144
+    fake, fakes = await _entered_rated_before(aid, fid)
+    fakes.bucket, fakes.fields = "unclear", wcfi_rate.blank_fields()
+    mid = await _say(aid, fid, "rate it", pic=True)
+    await _tick(aid)
+    st = await _st(aid, fid)
+    assert wcfi_settings.RATE_UNCLEAR_LINE not in _texts(fake) and not st.get("reask_at"), (fake.sent, st)
+    assert str(mid) in st["seen"] and st["rating"] == OLD_RATING, st
+
+
+async def case_switching_lanes_keeps_one_rating_and_three_before():
+    aid, fid = "acc_rate45", 8145
+    await _graduate_fan(aid, fid)
+    recs = [{"bucket": "nice", "score": 8.5, "desc": f"old {i}", "fields": {}, "at": f"2026-01-0{i}T00:00:00"}
+            for i in range(1, 5)]
+    async with get_session() as s:
+        (await s.get(Fan, (aid, fid))).custom_fields = json.dumps(
+            {wcfi_decide.OPENER_KEY: {"rating": recs[3], "history": recs[2::-1]}})
+    _use_fake()
+    Fakes().install()
+    await _tick(aid)
+    await _say(aid, fid, "rate it", pic=True)
+    await _tick(aid)
+    async with get_session() as s:
+        f = await s.get(Fan, (aid, fid))
+    st, op = fan_state(f, wcfi_rate.STATE_KEY), fan_state(f, wcfi_decide.OPENER_KEY)
+    assert st["rating"]["bucket"] == "big" and [r["desc"] for r in st["history"]] == ["old 4", "old 3", "old 2"], st
+    assert op["rating"] is None and op["history"] is None, op
+    assert len(wcfi_rate.ratings_of(f)) == wcfi_rate.HISTORY_MAX + 1
+
+
+def case_leaks_rows():
+    desc = "a close-up of an erect penis with visible veins in good light"
+    for text, want in [
+        ("omg ok wow\nlove it\n9/10", False),
+        ("what you see is what u get babe 9/10", False),
+        ("those veins tho, so hard in good light 😍", False),
+        ("WHAT YOU SEE: a dick\n9/10", True),
+        ("LAST PIC DETAILS: thick\nso good", True),
+        ("DIFFERENT THIS TIME: harder", True),
+        ("DETAILS: thick, cut", True),
+        ('{"rating": 9}', True),
+        ('ok "score": 9', True),
+        ("love the length_band lol", True),
+        ("omg a close-up of an erect penis with visible veins 😍", True),
+        ("what you see: a dick\n9/10", True),
+        ("Last pic (you gave it 8/10): ok", True),
+        ("details: thick, cut", True),
+        ("what he wrote with it: rate me", True),
+        ("i love what you see babe, details matter", False),
+    ]:
+        assert wcfi_rate.leaks(text, [desc, ""]) is want, text
+    for text, short, want in [("omg a thick one 😍", "a thick one", True), ("so thick 😍", "a thick one", False),
+                              ("A THICK ONE!!", "a thick one.", True)]:
+        assert wcfi_rate.leaks(text, [short]) is want, text
+
+
+async def case_a_shaped_rating_that_echoes_its_input_is_dropped():
+    aid, fid = "acc_rate47b", 8247
+    fake, _ = await _entered(aid, fid)
+    real = wc._turn_shape
+
+    async def leaky(t, raw, lang, sticker, typo_state=None, *, multiline=False):
+        if multiline:
+            return ["a close-up of an erect penis, good light"]
+        return await real(t, raw, lang, sticker, typo_state, multiline=multiline)
+    wc._turn_shape = leaky
+    try:
+        mid = await _say(aid, fid, "rate it", pic=True)
+        for _ in range(wcfi_rate._PIC_TRIES):
+            await _tick(aid)
+    finally:
+        wc._turn_shape = real
+    assert not any("penis" in x for x in _texts(fake)), fake.sent
+    st = await _st(aid, fid)
+    assert "rating" not in st and str(mid) in st["seen"], st
+
+
+async def case_a_writer_that_echoes_its_input_sends_none_of_it():
+    aid, fid = "acc_rate47", 8147
+    fake, fakes = await _entered(aid, fid)
+    real = llm_client.chat
+
+    async def echo(**kw):
+        if "rate it" in kw["messages"][0]["content"]:
+            return SimpleNamespace(content=kw["messages"][1]["content"], call_id=1)
+        return await real(**kw)
+    llm_client.chat = echo
+    try:
+        mid = await _say(aid, fid, "rate it", pic=True)
+        for _ in range(wcfi_rate._PIC_TRIES):
+            await _tick(aid)
+    finally:
+        llm_client.chat = real
+    assert not any("WHAT YOU SEE" in x or "penis" in x for x in _texts(fake)), fake.sent
+    st = await _st(aid, fid)
+    assert "rating" not in st and str(mid) in st["seen"] and len(_ppvs(fake)) == 1, st
+
+
 async def case_ruleless_run_preserves_active_rate_funnel():
     aid, fid = "acc_rate_ruleless", 8210
     fake, _ = await _entered(aid, fid)
@@ -802,7 +1285,7 @@ async def case_missing_photo_keys_park_pending_photo_sends():
         f = await s.get(Fan, (aid, fid))
         assert wcfi_rate.FLAG_TAG not in json.loads(f.tags or "[]") and f.automation_paused_until is None
         cf = json.loads(f.custom_fields)
-        cf[wcfi_rate.STATE_KEY]["rated_at"] = datetime.utcnow().isoformat(timespec="seconds")
+        cf[wcfi_rate.STATE_KEY]["rated_at"] = cf[wcfi_rate.STATE_KEY]["close_at"]
         f.custom_fields = json.dumps(cf)
     await _tick(aid)
     assert len(fake.sent) == 3 and not fakes.jev, fake.sent

@@ -229,7 +229,7 @@ export const OURS = {
     split: "mb-1.25 ml-0.5 h-7.5 rounded-lg group-has-[[data-rows='2']]/hdr:self-center group-has-[[data-rows='2']]/hdr:mb-0",
     pick: "m-0 h-full",
     pickJoined: "rounded-r-none",
-    label: "max-w-40",
+    label: "max-w-24",
     caret: "w-6 rounded-r-lg border-l",
     caretIcon: "size-3.5",
     place: "left-0 mt-1 z-30",

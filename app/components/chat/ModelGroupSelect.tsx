@@ -138,6 +138,7 @@ function GroupForm({ form, creators, dispatch, onSave, onDelete }: {
       <input
         autoFocus
         aria-label="Group name"
+        maxLength={20}
         placeholder="Group name"
         value={form.name}
         onChange={(e) => dispatch({ type: "rename", name: e.target.value })}

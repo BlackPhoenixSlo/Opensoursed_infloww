@@ -232,6 +232,14 @@ describe("rate step", () => {
     expect(rateLine(s2)).toBe("Rate step: rating his pic · his turns 0/2 since the PPV, no buy · Jev: not_dick_pic");
   });
 
+  it("an unclear pic shows the clearer-pic ask and Jev's odds", () => {
+    const s1 = sent(inStep(), { type: "attach", photo: PIC }, { type: "send" });
+    const rate = { ...RATE, step: "reask" as const, bucket: "unclear", probs: { unclear: 0.6, nice: 0.3 } };
+    const s2 = run(s1, result(s1, reply(["send a clearer one"], { rate })));
+    expect(rateLine(s2)).toBe(
+      "Rate step: asked for a clearer pic · his turns 0/2 since the PPV, no buy · Jev: unclear · odds: unclear 0.60, nice 0.30");
+  });
+
   it("detach drops the attached photo", () => {
     const s = run(inStep(), { type: "attach", photo: PIC }, { type: "detach" });
     expect(s.photo).toBeNull();
@@ -261,6 +269,7 @@ describe("rate step", () => {
   it.each<[string, string]>([
     ["flagged", "Pic flagged for a human — no reply, fan paused, nothing stored"],
     ["no_pic", "No pic after the ask — graduated, your team takes over"],
+    ["rerated", "Re-rated against his last pic, no second discount — graduated, your team takes over"],
   ])("endLine %s", (reason, want) => {
     const s1 = run(inStep(), typed("x"), { type: "send" });
     expect(endLine(run(s1, result(s1, { ...closed(null), reason } as TurnResponse)))).toBe(want);
@@ -303,14 +312,21 @@ describe("bot opener", () => {
     expect(canBuy(s)).toBe(false);
   });
 
-  it("once rated the photo button closes and the line shows the Jev bucket", () => {
+  it("once rated the line shows the Jev bucket and the photo button stays for a re-rate", () => {
     const s1 = run(botSent(), { type: "attach", photo: PIC }, { type: "send" });
     const s2 = run(s1, result(s1, reply(["wow\n9/10"], {
       fan_state: { turn_counter: 3, bot: { asked_n: 3, rated: true } },
       bot: { step: "rated", bucket: "big", desc: "a penis" },
     })));
     expect(botLine(s2)).toBe("Bot opener: rated his pic · Jev: big · saw: a penis");
-    expect(canAttach(s2)).toBe(false);
+    expect(canAttach(s2)).toBe(true);
+    const s3 = run(s2, { type: "attach", photo: PIC }, { type: "send" });
+    expect(buildTurnPayload(s3, "acc")?.photo).toBe(PIC);
+    const s4 = run(s3, result(s3, reply(["ooo u want another rate 😏\n9/10"], {
+      fan_state: { turn_counter: 4, bot: { asked_n: 3, rated: true } },
+      bot: { step: "rerated", bucket: "big", desc: "another" },
+    })));
+    expect(botLine(s4)).toBe("Bot opener: re-rated his new pic against the last · Jev: big · saw: another");
   });
 
   it.each<["blocked" | "no_keys", string]>([

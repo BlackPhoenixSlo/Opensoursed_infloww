@@ -36,7 +36,7 @@ from typing import Literal
 
 OPENER_KEY = "_welcome_opener"
 
-RateAction = Literal["graduate", "finish", "rate", "ask", "chat"]
+RateAction = Literal["graduate", "finish", "rate", "rerate", "ask", "chat"]
 Reason = Literal["listed", "mid_funnel", "not_turn", "paused", "muted", "spam", "spent",
                  "too_long"]
 DURABLE: frozenset[Reason] = frozenset({"spent", "too_long"})  # run() writes skip_list
@@ -60,6 +60,8 @@ class RateSnap:
     pic: bool
     turns: int
     after: int
+    follow: bool = False
+    pending: bool = False
 
 
 @dataclass(frozen=True)
@@ -79,6 +81,8 @@ class FanSnapshot:
     max_fan_messages: int       # the runaway cutoff
     closing_due: bool           # a closing PPV is set AND he has not had it (gather_close_at)
     rate: RateSnap | None = None
+    blacklisted: bool = False
+    opener_pending: bool = False
 
 
 # Every verdict carries `handoff_admitted`: True iff he passed listed / mid_funnel with
@@ -120,11 +124,13 @@ def past_cutoff(gather_done: bool, fan_msg_n: int, max_fan_messages: int) -> boo
 
 
 def rate_action(r: RateSnap) -> RateAction:
+    if r.follow:
+        return "rerate"
     if r.bought or r.expired:
         return "graduate"
     if r.rated:
         return "finish"
-    if r.pic:
+    if r.pic or r.pending:
         return "rate"
     if r.turns >= r.after:
         return "graduate" if r.asked else "ask"
@@ -141,15 +147,16 @@ def fan_turns(dirs) -> int:
 
 
 def decide(snap: FanSnapshot) -> Verdict:
-    if snap.listed:
+    r = snap.rate
+    if snap.blacklisted or snap.listed and not (r is not None and r.follow):
         return Skip("listed")
     if snap.mid_funnel and not snap.forced:
         return Skip("mid_funnel")
-    r = snap.rate
     if r is not None and (r.bought or r.expired):
         return RateStep("graduate")
     h = snap.handoff
-    if not h and not snap.his_turn and not (r is not None and r.rated):
+    replay = snap.opener_pending or r is not None and r.pending
+    if not h and not snap.his_turn and not replay and not (r is not None and r.rated):
         return Skip("not_turn")
     if snap.paused:
         return Skip("paused", h)

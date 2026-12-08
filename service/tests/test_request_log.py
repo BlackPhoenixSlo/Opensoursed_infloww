@@ -75,7 +75,15 @@ def case_one_line_with_id_template_status_ms_and_state():
     level, line = lines[0]
     assert level == logging.INFO, lines
     assert re.fullmatch(rf"req id={rid} method=GET path=/__reqlog/{{account_id}}/echo "
-                        r"status=200 ms=\d+\.\d acct=12345678", line), line
+                        r"status=200 ms=\d+\.\d acct=12345678 q=-", line), line
+
+
+def case_query_key_names_only_sorted_and_cleaned():
+    r, lines = _logged(CLIENT, "/__reqlog/1/echo?zeta=secret%40mail.com&bust=987654&bust=1&fl%3Bag&a+b=x")
+    assert r.status_code == 200, r.text
+    line = lines[0][1]
+    assert line.endswith(" acct=1 q=ab,bust,flag,zeta"), line
+    assert "secret" not in line and "987654" not in line, line
 
 
 def case_incoming_id_honoured_and_cleaned():
@@ -107,7 +115,7 @@ def case_slow_threshold_flips_to_warning():
     finally:
         os.environ.pop("CHATTERLY_SLOW_REQ_MS")
     assert lines[0][0] == logging.WARNING, lines
-    assert sse[0][0] == logging.INFO and sse[0][1].endswith(" stream=1"), sse
+    assert sse[0][0] == logging.INFO and sse[0][1].endswith(" stream=1 q=-"), sse
     _r, lines = _logged(CLIENT, "/__reqlog_slow")
     assert lines[0][0] == logging.INFO, lines
 

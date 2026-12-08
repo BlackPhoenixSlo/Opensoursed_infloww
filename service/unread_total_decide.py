@@ -170,7 +170,7 @@ Via = Literal["me", "ws", "poll"]
 
 def reconcile(state: State, observed: int, asked_at: int, now: int,
               via: Via = "me") -> tuple[State, tuple[str, ...]]:
-    if _stale(state, asked_at):
+    if is_stale(state, asked_at):
         return state, ()
     done = [a for a in state.adj if a.stamp <= asked_at]
     keep = tuple(a for a in state.adj if a.stamp > asked_at)
@@ -186,12 +186,12 @@ def reconcile(state: State, observed: int, asked_at: int, now: int,
     return nxt, ((LOG_DRIFT,) if drift else ()) + ((WINDOW_READ,) if ask else ())
 
 
-def _stale(state: State, asked_at: int) -> bool:
+def is_stale(state: State, asked_at: int) -> bool:
     return state.seen is not None and asked_at < state.seen
 
 
 def unconfirmed(state: State, asked_at: int) -> State:
-    if _stale(state, asked_at):
+    if is_stale(state, asked_at):
         return state
     return replace(state, n=None, at=None, base=None, seen=asked_at)
 

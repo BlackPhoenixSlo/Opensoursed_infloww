@@ -154,11 +154,23 @@ def case_rate_step_rows() -> None:
         ("payer gate is folded into bought by snap_of", {}, {"content_payer": True}, RateStep("chat")),
         ("listed still wins", {"bought": True}, {"listed": True}, Skip("listed")),
         ("muted creator", {"pic": True}, {"muted_creator": True}, Skip("muted")),
+        ("rated + skip-listed, new pic", {"follow": True, "pic": True}, {"listed": True}, RateStep("rerate")),
+        ("follow-up waits for his turn", {"follow": True, "pic": True}, {"listed": True, "his_turn": False},
+         Skip("not_turn")),
+        ("follow-up never passes the blacklist", {"follow": True, "pic": True},
+         {"listed": True, "blacklisted": True}, Skip("listed")),
+        ("follow-up while paused", {"follow": True, "pic": True}, {"listed": True, "paused": True}, Skip("paused")),
+        ("landed rating, commit lost: replays off-turn", {"pending": True}, {"his_turn": False}, RateStep("rate")),
+        ("landed re-rating, commit lost", {"follow": True, "pending": True}, {"listed": True, "his_turn": False},
+         RateStep("rerate")),
+        ("replay still waits out a pause", {"pending": True}, {"his_turn": False, "paused": True}, Skip("paused")),
     ]
     for name, rk, sk, want in rows:
         got = decide(replace(OK, rate=replace(R, **rk), **sk))
         assert got == want, (name, got, want)
     assert decide(replace(OK, his_turn=False, handoff=True, rate=replace(R, pic=True))) == RateStep("rate", True)
+    assert decide(replace(OK, his_turn=False, opener_pending=True)) == Ask()
+    assert decide(replace(OK, his_turn=False)) == Skip("not_turn")
 
 
 def case_fan_turns() -> None:

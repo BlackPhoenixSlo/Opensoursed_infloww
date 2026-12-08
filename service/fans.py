@@ -126,7 +126,7 @@ def _row_to_dict(f: Fan) -> dict[str, Any]:
     return d
 
 
-def _pic_rating(raw: str | None) -> dict[str, str] | None:
+def _pic_rating(raw: str | None) -> dict[str, Any] | None:
     if not raw or ('"_welcome_rate"' not in raw and '"_welcome_opener"' not in raw):
         return None
     cf = _safe_load_obj(raw)
@@ -139,7 +139,14 @@ def _pic_rating(raw: str | None) -> dict[str, str] | None:
     if not found:
         return None
     r = max(found, key=lambda x: str(x.get("at") or ""))
-    return {"bucket": str(r["bucket"]), "desc": str(r.get("desc") or "")[:200]}
+    score = r.get("score")
+    raw_fields = r.get("fields") if isinstance(r.get("fields"), dict) else {}
+    fields = {str(k)[:20]: str(v)[:20] for k, v in raw_fields.items() if isinstance(v, str)}
+    if isinstance(raw_fields.get("stands_out"), list):
+        fields["stands_out"] = ", ".join(str(x)[:20] for x in raw_fields["stands_out"][:4]) or "unclear"
+    return {"bucket": str(r["bucket"]), "desc": str(r.get("desc") or "")[:200],
+            "score": score if isinstance(score, (int, float)) and not isinstance(score, bool) else None,
+            "fields": fields or None}
 
 
 def _safe_load_obj(raw: str | None) -> dict[str, Any]:

@@ -5,6 +5,7 @@ import os
 import re
 import secrets
 import time
+from urllib.parse import parse_qsl
 
 import cell_stats
 from auth import get_request_user
@@ -17,6 +18,12 @@ _UNSAFE = re.compile(r"[^A-Za-z0-9._-]")
 
 def _clean(raw: bytes | None, cap: int = 64) -> str:
     return _UNSAFE.sub("", (raw or b"").decode("latin-1"))[:cap]
+
+
+def _query_keys(raw: bytes | None) -> str:
+    pairs = parse_qsl((raw or b"").decode("latin-1"), keep_blank_values=True)
+    keys = sorted({c for k, _ in pairs if (c := _clean(k.encode("latin-1"), 32))})
+    return ",".join(keys)[:128] or "-"
 
 
 def _slow_ms() -> float:
@@ -66,5 +73,5 @@ class RequestLog:
                      "stream": stream and "1"}
             tail = "".join(f" {k}={v}" for k, v in extra.items() if v)
             level = logging.WARNING if not stream and ms > _slow_ms() else logging.INFO
-            log.log(level, "req id=%s method=%s path=%s status=%s ms=%.1f%s",
-                    rid, scope["method"], path, status, ms, tail)
+            log.log(level, "req id=%s method=%s path=%s status=%s ms=%.1f%s q=%s",
+                    rid, scope["method"], path, status, ms, tail, _query_keys(scope.get("query_string")))

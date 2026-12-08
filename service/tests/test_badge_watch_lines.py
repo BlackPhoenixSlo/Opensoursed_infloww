@@ -80,7 +80,7 @@ def _world():
     class _Cap(logging.Handler):
         def emit(self, rec):
             msg = rec.getMessage()
-            if msg.startswith(("badge_unpeeked_drop ", "badge_grey ")):
+            if msg.startswith(("badge_unpeeked_drop ", "badge_grey ", "unread_total_seen ")):
                 lines.append(msg)
     cap = _Cap()
     loggers = [logging.getLogger(n) for n in ("of-relay.badge_watch", "of-relay.unread_total")]
@@ -190,6 +190,28 @@ async def case_grey_on_off():
         unread_total.snapshot(A)
         assert lines == [f"badge_grey account={A} state=on reason=dead",
                          f"badge_grey account={A} state=off reason=dead"], lines
+
+async def case_users_me_read_logs_of_total_and_served():
+    with _world() as (_client, _t, lines):
+        now = int(time.time() * 1000)
+        unread_total.observe(A, {"chatMessagesCount": 4}, now)
+        unread_total.set_restricted_unread(A, Restricted(1, False, 0), now)
+        with of_call_counter.caller("walk:shared_refresher"):
+            unread_total.observe(A, {"chatMessagesCount": 5}, now + 2)
+        unread_total.observe(A, {"chatMessagesCount": 7}, now + 1)
+        unread_total.set_restricted_unread(A, Restricted(12, True, 10), now + 3)
+        unread_total.observe(A, {"chatMessagesCount": 11}, now + 4)
+        unread_total.observe(A, {"name": "no counter"}, now + 5)
+        seen = [x.rsplit(" src=", 1)[0] if " src=task:" in x else x
+                for x in lines if x.startswith("unread_total_seen ")]
+        head = f"unread_total_seen account={A}"
+        assert seen == [
+            f"{head} of=4 asked_at={now} r=- served=- grey=r_unknown ru=0 r_at=- stale=0",
+            f"{head} of=5 asked_at={now + 2} r=1 served=4 grey=- ru=0 r_at={now} stale=0 src=walk:shared_refresher",
+            f"{head} of=7 asked_at={now + 1} r=1 served=4 grey=- ru=0 r_at={now} stale=1",
+            f"{head} of=11 asked_at={now + 4} r=12 served=10 grey=- ru=1 r_at={now + 3} stale=0",
+        ], lines
+
 
 async def case_no_unread_total_platform_never_greys():
     with _world() as (_client, _t, lines), contextlib.ExitStack() as stack:

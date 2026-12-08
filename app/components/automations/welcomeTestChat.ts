@@ -1,3 +1,5 @@
+import { type PicFields, probsLine } from "@/lib/picRating";
+
 export type Dir = "in" | "out";
 export interface Bubble { dir: Dir; text: string; gif?: string; tag?: string; photo?: string; ppv?: ClosingPpv }
 export type Part = string | { gif: string; tag: string };
@@ -8,10 +10,14 @@ export interface ClosingPpv {
 }
 export type FanState = Record<string, unknown>;
 export type Facts = Record<string, string | boolean>;
-export type EndReason = "gathered" | "cutoff" | "bought" | "rated" | "no_pic" | "flagged" | "graduated";
-export type RateStep = "chat" | "ask" | "rate" | "graduate" | "finish";
-export interface RateView {
-  step: RateStep; turns: number; after: number; asked: boolean; bucket: string | null; desc: string | null;
+export type EndReason = "gathered" | "cutoff" | "bought" | "rated" | "rerated" | "no_pic" | "flagged" | "graduated";
+export type RateStep = "chat" | "ask" | "rate" | "reask" | "graduate" | "finish";
+interface PicSeen {
+  bucket: string | null; desc: string | null; score?: number | null; fields?: PicFields | null;
+  probs?: Record<string, number> | null;
+}
+export interface RateView extends PicSeen {
+  step: RateStep; turns: number; after: number; asked: boolean;
   discount_ppv?: (ClosingPpv & { pct: number }) | null;
 }
 
@@ -29,7 +35,9 @@ export interface TurnMeta {
   asked: string | null;
 }
 
-export interface BotView { step: "opener" | "rate" | "rated" | "blocked" | "no_keys"; bucket: string | null; desc: string | null }
+export interface BotView extends PicSeen {
+  step: "opener" | "rate" | "rated" | "rerated" | "reask" | "blocked" | "no_keys";
+}
 interface TurnCommon {
   typing_s: number[]; fan_state: FanState; facts: Facts; fan_msg_n: number; cutoff: number; rate?: RateView | null; bot?: BotView | null;
 }
@@ -96,12 +104,14 @@ export const botWaiting = (s: WelcomeTestState): boolean => {
   return !!b && !b.rated && !inRateStep(s);
 };
 
+export const photoStep = (s: WelcomeTestState): boolean => inRateStep(s) || s.fanState.bot != null;
+
 const idle = (s: WelcomeTestState) => s.chatId !== null && !s.inFlight && !s.error && !s.ended;
 
 export const canSend = (s: WelcomeTestState): boolean =>
   idle(s) && (s.text.trim() !== "" || s.photo !== null) && s.text.length <= FAN_TEXT_MAX;
 
-export const canAttach = (s: WelcomeTestState): boolean => idle(s) && (inRateStep(s) || botWaiting(s));
+export const canAttach = (s: WelcomeTestState): boolean => idle(s) && photoStep(s);
 
 export const canBuy = (s: WelcomeTestState): boolean => idle(s) && inRateStep(s);
 
@@ -173,6 +183,7 @@ export const settingsLine = (tuning: unknown, unsaved: boolean): string =>
 const RATE_ENDS: Partial<Record<EndReason, string>> = {
   bought: "He bought the PPV — graduated, your team takes over",
   rated: "Rated + discount PPV sent — graduated, your team takes over",
+  rerated: "Re-rated against his last pic, no second discount — graduated, your team takes over",
   no_pic: "No pic after the ask — graduated, your team takes over",
   flagged: "Pic flagged for a human — no reply, fan paused, nothing stored",
   graduated: "Rate his pic is off — graduated, your team takes over",
@@ -185,21 +196,29 @@ export function endLine(s: WelcomeTestState): string | null {
 
 const BOT_STEP: Record<BotView["step"], string> = {
   opener: "sent the bot lines, waiting for a pic", rate: "his pic, not rated", rated: "rated his pic",
+  rerated: "re-rated his new pic against the last",
+  reask: "asked for a clearer pic",
   blocked: "skipped: the persona forbids admitting AI", no_keys: "skipped: no Qwen/Jev key",
+};
+
+const odds = (v: PicSeen): string[] => {
+  const line = probsLine(v.probs);
+  return line ? [`odds: ${line}`] : [];
 };
 
 export function botLine(s: WelcomeTestState): string | null {
   const b = s.bot;
   if (!b) return botWaiting(s) ? "Bot opener: waiting for a pic" : null;
   const parts = [`Bot opener: ${BOT_STEP[b.step]}`];
-  if (b.bucket) parts.push(`Jev: ${b.bucket}`);
+  if (b.bucket) parts.push(`Jev: ${b.bucket}`, ...odds(b));
   else if (b.step === "rate") parts.push("Jev: no answer");
   if (b.desc) parts.push(`saw: ${b.desc}`);
   return parts.join(" · ");
 }
 
 const STEP_LABEL: Record<RateStep, string> = {
-  chat: "chatting", ask: "asked for a pic", rate: "rating his pic", graduate: "graduating", finish: "finishing",
+  chat: "chatting", ask: "asked for a pic", rate: "rating his pic", reask: "asked for a clearer pic",
+  graduate: "graduating", finish: "finishing",
 };
 
 export function rateLine(s: WelcomeTestState): string | null {
@@ -207,7 +226,7 @@ export function rateLine(s: WelcomeTestState): string | null {
   if (!r) return null;
   const parts = [`Rate step: ${r.asked && r.step === "chat" ? "asked, waiting for a pic" : STEP_LABEL[r.step]}`,
     `his turns ${r.turns}/${r.after} ${r.asked ? "since the ask" : "since the PPV, no buy"}`];
-  if (r.bucket) parts.push(`Jev: ${r.bucket}`);
+  if (r.bucket) parts.push(`Jev: ${r.bucket}`, ...odds(r));
   else if (r.step === "rate") parts.push("Jev: no answer (not rated)");
   if (r.desc) parts.push(`saw: ${r.desc}`);
   return parts.join(" · ");

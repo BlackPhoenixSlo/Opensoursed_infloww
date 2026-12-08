@@ -1198,7 +1198,7 @@ def _snapshot_of(c: _Candidate, f: Fan | None, *, now: datetime, handoff: bool,
                  listed: bool, mid_funnel: bool, forced: bool, promo_spam: bool,
                  content_payer: bool, max_fan_messages: int,
                  closing_set: bool, settings: Settings = DEFAULTS,
-                 rate: wcfi_decide.RateSnap | None = None) -> wcfi_decide.FanSnapshot:
+                 rate: wcfi_decide.RateSnap | None = None, blacklisted: bool = False) -> wcfi_decide.FanSnapshot:
     paused = muted = gather_done = closing_due = False
     if f is not None:
         asked = wcfi_decide.asked_topics(f)
@@ -1210,7 +1210,8 @@ def _snapshot_of(c: _Candidate, f: Fan | None, *, now: datetime, handoff: bool,
         listed=listed, mid_funnel=mid_funnel, forced=forced, his_turn=c.last_dir == "in",
         handoff=handoff, has_fan_row=f is not None, paused=paused, muted_creator=muted,
         promo_spam=promo_spam, content_payer=content_payer, gather_done=gather_done,
-        fan_msg_n=c.fan_msg_n, max_fan_messages=max_fan_messages, closing_due=closing_due, rate=rate)
+        fan_msg_n=c.fan_msg_n, max_fan_messages=max_fan_messages, closing_due=closing_due, rate=rate,
+        blacklisted=blacklisted, opener_pending=wcfi_bot.replay_due(f))
 
 
 
@@ -1346,7 +1347,7 @@ _TurnLoss = Literal["double_text", "operator_replied", "rule_disabled"]
 TurnKind = Literal["sent", "dry_run", "cooldown", "locked", "closing_cut", "closing_preview",
                    "graduated", "generate_failed", "empty", "echo", "banned", "send_failed",
                    "no_id", "sticker_failed", "no_anchor", "refused", "rate_wait", "rate_asked", "rated",
-                   "rate_flagged", "bot_opener", _TurnLoss]
+                   "rate_flagged", "rate_reasked", "rerated", "bot_opener", _TurnLoss]
 
 
 @dataclass
@@ -2307,7 +2308,7 @@ async def run(account_id: str, payload: dict, *, run_id: int) -> dict:
     candidates: list[_Candidate] = []
     skips: Counter[str] = Counter(dict.fromkeys(wcfi_decide.COUNTERS, 0))
     skips["newly_skiplisted"] += swept
-    rate_reads = await wcfi_rate.reads(account_id, fans) if cfg.rule_id is not None else {}
+    rate_reads = await wcfi_rate.reads(account_id, fans, now) if cfg.rule_id is not None else {}
     rate_set = cfg.rule_id is not None and cfg.settings.rate_pic and _closing_set(cfg)
 
     for fan_id, c in by_fan.items():
@@ -2317,7 +2318,7 @@ async def run(account_id: str, payload: dict, *, run_id: int) -> dict:
         his_words = c.turn.admit(fan_id, cfg.turn_handoff_ids)
         v = wcfi_decide.decide(_snapshot_of(
             c, fans.get(fan_id), now=now, handoff=his_words is not None,
-            listed=fan_id in cfg.blacklist or fan_id in cfg.skip_list,
+            listed=fan_id in cfg.blacklist or fan_id in cfg.skip_list, blacklisted=fan_id in cfg.blacklist,
             mid_funnel=fan_id in cfg.mid_funnel_fans, forced=fan_id in cfg.force_ids,
             promo_spam=fan_id in cfg.promo_spam, content_payer=fan_id in content_payers,
             max_fan_messages=cfg.max_fan_messages, closing_set=_closing_set(cfg),

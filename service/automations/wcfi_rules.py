@@ -256,32 +256,59 @@ def nodes(cfg) -> list[dict[str, Any]]:
                                ["he bought the closing PPV, or no move for "
                                 f"{int(wr.TTL.total_seconds() // 3600)} h", "graduate"],
                                [f"{s.rate_after_exchanges} of his turns after the PPV, no buy", "ask line, once"],
-                               ["a photo from him (asked or not)", "Qwen reads it, then one Jev call buckets it"],
-                               ["huge / big / nice / cute", "written rating, then the discount PPV, then graduate"],
-                               ["not a dick pic / someone else", "normal reply, no rating"],
-                               ["maybe a minor / unclear, no safety score, or Qwen/Jev fails", "no reply about it, paused "
-                                f"{wr.FLAG_PAUSE.days} d, tagged '{wr.FLAG_TAG}', nothing stored"],
+                               ["he has a rating already (bot opener or an earlier welcome)",
+                                "never the ask line; a new photo is re-rated against the last one, no discount PPV, "
+                                "then graduate"],
+                               [f"rated and graduated, a new photo on his turn within "
+                                f"{int(wr.TTL.total_seconds() // 3600)} h of the last rating",
+                                "re-rated against the last one, no discount PPV, no ask (never past the blacklist)"],
+                               ["his texts this turn hold a standalone 16 or 17 (\"im 16\", \"17\"; not \"17cm\")",
+                                f"no reply about it, paused {wr.FLAG_PAUSE.days} d, tagged '{wr.FLAG_TAG}', "
+                                "nothing stored"],
+                               ["a photo from him (asked or not)", "Qwen 235B reads it (description + fields), then "
+                                "one Jev call buckets it"],
+                               ["huge / big / nice / cute",
+                                "written rating, then the discount PPV (first rating only), then graduate"],
+                               ["unclear (Jev's top pick) but the read saw a penis (hard/soft, cut/uncut or length)",
+                                "rated with the likeliest of huge / big / nice / cute "
+                                f"({wr.FALLBACK} if Jev ranked none)"],
+                               ["unclear (Jev's top pick), no penis in the read, first time, never rated",
+                                "the clearer-pic line; only a newer photo counts"],
+                               ["not a dick pic / someone else / unclear again or after a rating, or Qwen/Jev fails",
+                                "normal reply, no rating"],
+                               ["the rating repeats a prompt label, JSON or 8+ words of the description",
+                                "dropped, no rating"],
+                               ["it sent but the save failed", "the next tick resends nothing (send ledger) and saves "
+                                "the same rating"],
                                [f"{s.rate_after_exchanges} more turns after the ask, no photo", "graduate"]],
                       f"{_WR}:step"),
                _text("Ask line", s.rate_ask_line, f"{_WS}:RATE_ASK_LINE"),
+               _text("Clearer-pic line", s.rate_unclear_line, f"{_WS}:RATE_UNCLEAR_LINE"),
+               _text("Qwen 235B read", wr.READ_PROMPT, f"{_WR}:READ_PROMPT", doc="NEW-185"),
                _list("Jev: rate the pic (pick one)",
                      [wr.RATE_PIC["instructions"], *(f"{k}: {v}" for k, v in wr.RATE_PIC["criteria"].items())],
                      f"{_WR}:RATE_PIC", doc="NEW-182"),
                _table("Jev call", [["setting", "value"], ["model", wr.JEV_MODEL],
                                    ["timeout", f"{wr.JEV_TIMEOUT_S:g} s"],
-                                   ["reads", "the photo, Qwen's description, his words with it"],
-                                   ["minor gate", f"minor_or_unclear wins at {wr.MINOR_MIN:g}+ probability or a missing score"]],
+                                   ["reads", "the photo, Qwen's description, his words with it"]],
                       f"{_WR}:classify"),
+               _table("Score", [["bucket", "score"], *([k, f"{v:g}/10"] for k, v in wr.SCORES.items())],
+                      f"{_WR}:SCORES"),
                _text("Rating writer (system)", wr.RATE_SYSTEM, f"{_WR}:RATE_SYSTEM", doc="NEW-183"),
                _text("Rating writer (user)", wr.RATE_USER, f"{_WR}:RATE_USER"),
+               _text("Re-rate writer (user, a pic after a rating)", wr.RERATE_USER, f"{_WR}:RERATE_USER",
+                     doc="NEW-183"),
                _table("Discount PPV", [["setting", "value"],
                                        ["media", "the sent closing PPV (offer or tease bundle) as recorded"],
                                        ["price", f"its price {s.rate_discount_pct}% off, never under "
                                                  f"${wr.PRICE_FLOOR_CENTS / 100:g}"],
                                        ["caption", s.rate_discount_caption]],
                       f"{_WR}:discount_offer"),
-               _list("Saved", ["rating bucket + a short description in our fan facts (never OnlyFans notes)"],
-                     f"{_WR}:_rate")],
+               _list("Saved", ["bucket, score, a short description and the read fields (est. length, girth, cut, "
+                               "hard/soft, balls, pubes, stands out, photo quality) in our fan facts, fan drawer "
+                               "\"Pic rating\" (never OnlyFans notes)",
+                               f"one latest rating plus the last {wr.HISTORY_MAX} earlier ones, shared by both lanes"],
+                     f"{_WR}:rating_patch")],
               [fl["rate_pic"], fl["rate_after_exchanges"], fl["rate_discount_pct"]]),
         _node("bot_opener", "Bot opener (\"im a bot\" + rate)", "send",
               "His first message gets either these lines as written, or the normal reply; split per fan to see which "
@@ -292,12 +319,15 @@ def nodes(cfg) -> list[dict[str, Any]]:
                                "(seeded by fan id): the lines below; the rest: the normal reply"],
                               ["the persona or guardrail says never reveal being AI / automated, or no Qwen/Jev key",
                                "normal reply for all (blocked fans logged)"],
+                              ["he has a rating already", "normal reply (the lines ask for a pic)"],
                               ["the lines did not all land", "next turn sends them again under the same send-op keys"],
                               ["a photo from him after the last line landed", "the Rate his pic read + Jev call, then the "
-                               "rating; not a dick pic: normal reply; maybe a minor: paused + flagged"],
-                              ["no photo, or after the rating", "normal welcome chat, then the closing PPV"],
-                              ["rated here", "the rate step after the closing PPV never asks or rates again, "
-                               "no discount PPV"]],
+                               "rating; not a dick pic: normal reply; unclear with no penis in the read: the "
+                               "clearer-pic line once (never once rated); a 16 or 17 in his texts: paused + flagged"],
+                              ["another photo after the rating", "re-rated against the last one, no ask, no PPV"],
+                              ["no photo", "normal welcome chat, then the closing PPV"],
+                              ["rated here", "the rate step after the closing PPV never asks; a new photo there is "
+                               "re-rated, no discount PPV"]],
                       f"{_WT}:arm_of"),
                _list("Lines (one bubble each, sent as written: no rewrite, typos or emoji strip)",
                      s.bot_opener_lines, f"{_WS}:BOT_OPENER_LINES", doc="NEW-184"),

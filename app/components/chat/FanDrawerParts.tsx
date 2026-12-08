@@ -10,6 +10,7 @@ import { extraTitle } from "@/lib/openinflowwwwExtras";
 import { type FanRecord } from "@/lib/relay";
 import { cn, fmtRelTime, type SubStatusDisplay } from "@/lib/utils";
 import { MENU, MENU_ITEM, MENU_ROW } from "./MenuParts";
+import { PicRatingGrid } from "./PicRatingGrid";
 import { type InsightsBlockId } from "./useInsightsBlocks";
 import { InfoTip } from "@/components/ui/InfoTip";
 import { IfDateInput } from "@/components/ui/ifDateInput";
@@ -412,14 +413,13 @@ export function ProfileCard({ fan }: { fan: FanRecord }) {
     ["Kids", fan.has_kids == null ? null : fan.has_kids ? "yes" : "no"],
     ["Pets", Array.isArray(fan.pets) && fan.pets.length ? fan.pets.map(petLabel).join(", ") : null],
     ["Style", fmtCommStyle(fan.communication_style) || null],
-    ["Pic rating", fan.pic_rating ? [fan.pic_rating.bucket, fan.pic_rating.desc].filter(Boolean).join(": ") : null],
   ];
   const shown = facts.filter(([, v]) => v);
   const timeline = (fan.recent_events_timeline ?? []).filter((t) => t?.event);
   const richNote = p?.rich_note?.trim();
   const langCode = fan.language ?? "";
   const nothing = !richNote && shown.length === 0 && timeline.length === 0 &&
-    !(p?.q?.length) && !(p?.tease?.length);
+    !(p?.q?.length) && !(p?.tease?.length) && !fan.pic_rating?.bucket;
 
   return (
     <div title={extraTitle("Generated profile note")} className="rounded-lg border border-[var(--inf-card-border,var(--color-border))] bg-[var(--inf-card,var(--color-bg-elev-1))]/40 p-3">
@@ -454,6 +454,13 @@ export function ProfileCard({ fan }: { fan: FanRecord }) {
                   <span className="text-fg-dim">{k}: </span><span className="text-fg">{v}</span>
                 </div>
               ))}
+            </div>
+          ) : null}
+
+          {fan.pic_rating?.bucket ? (
+            <div>
+              <div className={cn(MP.ours.FanDrawer.timelineLabel, "text-fg-dim uppercase")}>Pic rating</div>
+              <PicRatingGrid rating={fan.pic_rating} cellClass={MP.ours.FanDrawer.profileText} />
             </div>
           ) : null}
 

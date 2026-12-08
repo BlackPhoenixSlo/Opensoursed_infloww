@@ -1,7 +1,7 @@
 export type NumKey = "max_turns" | "reply_temperature" | "reply_max_chars" | "history_tail" | "read_wpm"
   | "rate_after_exchanges" | "rate_discount_pct" | "bot_opener_pct";
 export type ListKey = "style_variants" | "breather_variants" | "bot_opener_lines";
-export type TextKey = "rate_ask_line" | "rate_discount_caption";
+export type TextKey = "rate_ask_line" | "rate_discount_caption" | "rate_unclear_line";
 export type SwitchKey = "gifs_on" | "emojis_on";
 export type PctKey = "gif_pct" | "emoji_pct";
 export type TuningField =
@@ -28,6 +28,7 @@ export interface TuningJson {
   rate_discount_pct: number;
   rate_ask_line: string;
   rate_discount_caption: string;
+  rate_unclear_line: string;
   bot_opener_pct: number;
   bot_opener_lines: string[];
 }
@@ -57,6 +58,7 @@ export interface TuningDraft {
   rate_discount_pct: string;
   rate_ask_line: string;
   rate_discount_caption: string;
+  rate_unclear_line: string;
   bot_opener_pct: string;
   bot_opener_lines: string[];
 }
@@ -83,7 +85,7 @@ export const NUM_KEYS: NumKey[] = ["max_turns", "reply_temperature", "reply_max_
 export const LIST_KEYS: ListKey[] = ["style_variants", "breather_variants", "bot_opener_lines"];
 export const SWITCH_KEYS: SwitchKey[] = ["gifs_on", "emojis_on"];
 export const PCT_KEYS: PctKey[] = ["gif_pct", "emoji_pct"];
-export const TEXT_KEYS: TextKey[] = ["rate_ask_line", "rate_discount_caption"];
+export const TEXT_KEYS: TextKey[] = ["rate_ask_line", "rate_discount_caption", "rate_unclear_line"];
 
 export const QUESTION_LABELS: Record<string, string> = {
   name: "Name", age: "Age", location: "Where he lives", job: "Job", hobbies: "Hobbies",
@@ -163,6 +165,7 @@ export function draftOf(stored: unknown, meta: TuningMeta, legacyHistoryTail?: u
     rate_discount_pct: String(num(t.rate_discount_pct, d.rate_discount_pct)),
     rate_ask_line: text(t.rate_ask_line, d.rate_ask_line),
     rate_discount_caption: text(t.rate_discount_caption, d.rate_discount_caption),
+    rate_unclear_line: text(t.rate_unclear_line, d.rate_unclear_line),
     bot_opener_pct: String(num(t.bot_opener_pct, d.bot_opener_pct)),
     bot_opener_lines: [...(strings(t.bot_opener_lines) ?? d.bot_opener_lines)],
   };
@@ -251,7 +254,7 @@ const LABELS: Record<TuningField, string> = {
   style_variants: "Style lines", breather_variants: "Breather lines", questions: "Questions",
   gifs_on: "GIFs", gif_pct: "GIF %", emojis_on: "Emojis", emoji_pct: "Emoji %",
   rate_pic: "Rate his pic", rate_after_exchanges: "Ask after", rate_discount_pct: "Discount",
-  rate_ask_line: "Ask line", rate_discount_caption: "Discount caption",
+  rate_ask_line: "Ask line", rate_discount_caption: "Discount caption", rate_unclear_line: "Clearer-pic line",
   bot_opener_pct: "Bot opener %", bot_opener_lines: "Bot opener lines",
 };
 

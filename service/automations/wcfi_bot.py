@@ -97,7 +97,7 @@ async def arm_of(t: _Turn) -> str | None:
         if cfg.bot_blocked or legacy_without_ledger:
             return None
         return BOT
-    if not await eligible(t.f, t.c.messages, t.now):
+    if wcfi_rate.last_rating(t.f) is not None or not await eligible(t.f, t.c.messages, t.now):
         return None
     arm = arm_for(t.c.fan_id, cfg.settings.bot_opener_pct)
     if arm == BOT and cfg.bot_blocked:
@@ -123,10 +123,18 @@ async def delivered(t: _Turn) -> None:
                          STATE_KEY)
 
 
-def waiting_for_rating(f: Fan | None) -> bool:
+def _lane_open(f: Fan | None) -> bool:
     st = state_of(f)
     return bool(f is not None and f.gather_close_at is None and st.get("arm") == BOT
-                and st.get("sent_at") and not st.get("rated_at") and not st.get("done_at"))
+                and st.get("sent_at") and not st.get("done_at"))
+
+
+def replay_due(f: Fan | None) -> bool:
+    return _lane_open(f) and wcfi_rate.replay_of(state_of(f)) is not None
+
+
+def waiting_for_rating(f: Fan | None) -> bool:
+    return _lane_open(f) and not state_of(f).get("rated_at")
 
 
 async def _anchor(s, account_id: str, st: dict) -> datetime | None:
@@ -140,7 +148,7 @@ async def _anchor(s, account_id: str, st: dict) -> datetime | None:
 
 
 async def rate_step(t: _Turn) -> bool:
-    if t.c.rate is not None or not waiting_for_rating(t.f):
+    if t.c.rate is not None or not _lane_open(t.f):
         return False
     async with get_session() as s:
         anchor = await _anchor(s, t.cfg.account_id, state_of(t.f))
@@ -152,9 +160,9 @@ async def rate_step(t: _Turn) -> bool:
     if not t.cfg.dry_run and not state_of(t.f).get("pic_at"):
         await wcfi_rate.save(t, {"pic_at": wcfi_rate.now_iso()}, STATE_KEY)
     done = await wcfi_rate.rate_pic(t, *pic, key=STATE_KEY)
-    if done == "rated":
+    if done in ("rated", "rerated"):
         await wcfi_rate.save(t, {"photo_verdicts": None}, STATE_KEY)
-        t.out.kind = "rated"
+        t.out.kind = done
     return done != "skipped"
 
 

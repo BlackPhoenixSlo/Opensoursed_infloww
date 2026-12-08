@@ -11,6 +11,7 @@ from typing import Any
 from urllib.parse import urlsplit
 
 import chat_window
+import of_call_counter
 import of_pacing
 import of_ws
 import platforms
@@ -74,6 +75,10 @@ def _moved(aid: str) -> bool:
     return True
 
 
+def _dash(v: Any) -> Any:
+    return "-" if v is None else v
+
+
 def observe_response(account_id: str, method: str, url: str, r: Any, asked_at: int) -> None:
     if not ENABLED or method != "GET" or not 200 <= int(getattr(r, "status_code", 0) or 0) < 300:
         return
@@ -102,9 +107,15 @@ def observe(account_id: str, me_body: Any, asked_at: int) -> None:
     with _lock:
         held = _held.get(account_id, decide.State())
         want = decide.expected(held, asked_at)
+        stale = decide.is_stale(held, asked_at)
         st, actions = decide.reconcile(held, n, asked_at, int(time.time() * 1000))
         _held[account_id] = st
         moved = _moved(account_id)
+        restricted, shown = _r.get(account_id), _shown.get(account_id) or {}
+    log.info("unread_total_seen account=%s of=%d asked_at=%d r=%s served=%s grey=%s ru=%d r_at=%s stale=%d src=%s",
+             account_id, n, asked_at, "-" if restricted is None else restricted[0].n, _dash(shown.get("n")),
+             _dash(shown.get("grey")), int(restricted is not None and restricted[0].uncertain),
+             "-" if restricted is None else restricted[1], int(stale), of_call_counter.caller_kind().replace(" ", "_"))
     if decide.LOG_DRIFT in actions:
         log.info("unread_total_drift account=%s dir=%s expected=%s observed=%s",
                  account_id, "down" if n < (want or 0) else "up", want, n)

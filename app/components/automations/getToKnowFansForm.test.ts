@@ -14,7 +14,7 @@ const TUNING_DEFAULTS: TuningJson = {
   style_variants: ["short"], breather_variants: ["breathe"],
   pace_on: true, read_wpm: 200, think_s: { simple: [0.2, 1], standard: [1, 3], complex: [3, 10], sensitive: [10, 30] },
   gifs_on: true, gif_pct: null, emojis_on: true, emoji_pct: null,
-  rate_pic: true, rate_after_exchanges: 2, rate_discount_pct: 60, rate_ask_line: "send a pic", rate_discount_caption: "{pct}% off", bot_opener_pct: 50, bot_opener_lines: ["im a bot", "rate it"],
+  rate_pic: true, rate_after_exchanges: 2, rate_discount_pct: 60, rate_ask_line: "send a pic", rate_discount_caption: "{pct}% off", rate_unclear_line: "clearer pls", bot_opener_pct: 50, bot_opener_lines: ["im a bot", "rate it"],
 };
 const LIMITS = { max_turns: [1, 60], reply_temperature: [0, 1.5], reply_max_chars: [100, 1000], history_tail: [1, 40],
   read_wpm: [60, 1000], rate_after_exchanges: [1, 10], rate_discount_pct: [10, 90], bot_opener_pct: [0, 100], variants_max: 8, text_max: 300, think_max: 60, kinds: ["simple", "standard", "complex", "sensitive"] };
