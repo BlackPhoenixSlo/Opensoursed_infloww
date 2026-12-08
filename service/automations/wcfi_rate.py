@@ -711,19 +711,23 @@ async def _seen(t, pic_id: int, why: str, key: str) -> None:
              t.c.fan_id, pic_id)
 
 
-async def _flag(t, key: str, why: str) -> None:
-    t.out.kind = "rate_flagged"
-    if t.cfg.dry_run:
-        return
-    aid, fid = t.cfg.account_id, t.c.fan_id
-    await wc._pause_fan(aid, fid, t.now + FLAG_PAUSE)
+async def flag_fan(account_id: str, fan_id: int, now: datetime) -> None:
+    await wc._pause_fan(account_id, fan_id, now + FLAG_PAUSE)
     async with get_session() as s:
-        fan = await s.get(Fan, (str(aid), int(fid)))
+        fan = await s.get(Fan, (str(account_id), int(fan_id)))
         if fan is not None:
             tags = json_list(fan.tags, coerce=str)
             if FLAG_TAG not in tags:
                 fan.tags = json.dumps([*tags, FLAG_TAG])
             await s.commit()
+
+
+async def _flag(t, key: str, why: str) -> None:
+    t.out.kind = "rate_flagged"
+    if t.cfg.dry_run:
+        return
+    aid, fid = t.cfg.account_id, t.c.fan_id
+    await flag_fan(aid, fid, t.now)
     await wc._add_to_skip_list(aid, fid, fan_state(t.f, key).get("close_reason") or "info")
     await save(t, {"done_at": now_iso(), "done_reason": "flagged", "pending_rating": None,
                    "photo_verdicts": None}, key)
@@ -813,6 +817,12 @@ def replay_of(st: dict) -> dict | None:
     return p if p.get("parts") and p.get("rec") else None
 
 
+async def fetch_image(client: Any, url: str | None) -> str | None:
+    frames = await download_frames(client, [url]) if url and client is not None else []
+    image = shrink_data_url(frames[0], inbound_describe._IMG_MAX_EDGE) if frames else None
+    return None if image is None or image is frames[0] else image
+
+
 def _verdict(v: list) -> tuple[str | None, str, dict[str, Any] | None]:
     bucket, desc, fields = [*v, "", None][:3]
     return bucket, desc or "", fields if isinstance(fields, dict) else None
@@ -856,10 +866,8 @@ async def screen_pending(t: _Turn, anchor: datetime | None, key: str) -> tuple[b
                 if not t.cfg.rate_keys or checked >= _PICS_PER_PASS or _resting(verdict, t.now):
                     return False, None
                 checked += 1
-                url = still_url(photo)
-                frames = await download_frames(t.client, [url]) if url and t.client is not None else []
-                image = shrink_data_url(frames[0], inbound_describe._IMG_MAX_EDGE) if frames else None
-                if image is None or image is frames[0]:
+                image = await fetch_image(t.client, still_url(photo))
+                if image is None:
                     await _unavailable(t, verdicts, attachment, key)
                     return False, None
                 j = await judge(aid, image, fan_id=fid, words=words)

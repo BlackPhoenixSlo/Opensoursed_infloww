@@ -62,7 +62,7 @@ from side_effect_gate import burst_refusal
 from attribution import write_outbound_attribution
 from automations import (
     _info_jev, cat_stickers, full_ai_chat, full_ai_look, full_ai_owned, full_ai_owner_io, full_ai_photo,
-    full_ai_ppv, full_ai_settle, full_ai_test, full_ai_turn,
+    full_ai_ppv, full_ai_rerate, full_ai_settle, full_ai_test, full_ai_turn,
 )
 from automations import _router_jev as router
 from automations import full_ai_offer_details
@@ -581,6 +581,8 @@ def _io(account_id: str, fan_id: int, anchor: Message, client, state: _Run,
         if (missed and not unknown and "offer_dropped" not in reply
                 and any(row.get(c) is not None for c in full_ai_ppv.OFFER_COLS)):
             await _drop_offer(row, "send" if stop is None else stop[1] if stop[0] == "offer_valid" else "stood_down")
+        if "rerate" in reply and not unknown:
+            reply["rerate"]["whole"] = landed == len(reply["parts"])
         row["status"] = ("sent" if landed else "unconfirmed" if unknown
                          else "no_send" if stop is not None else "failed")
         if landed or (stop is not None and stop[0] == "overtaken"):
@@ -604,6 +606,8 @@ def _io(account_id: str, fan_id: int, anchor: Message, client, state: _Run,
                     return await _row_id(row)
             if state.refused is None:
                 await _write_facts(s, aid, fan, fan_updates(loaded or {}, row["reply_json"].get("fan_info") or {}))
+            if (row["reply_json"].get("rerate") or {}).get("whole"):
+                await full_ai_rerate.land(s, aid, fan, row["reply_json"]["rerate"])
         return int(rid)
 
     return full_ai_turn.TurnIO(TRIGGER_KIND, full_ai_test.hold, send, record)
@@ -791,6 +795,7 @@ async def run(account_id: str, payload: dict, *, run_id: int) -> dict:
 async def _run(account_id: str, payload: dict) -> dict:
     aid, fan = str(account_id), int(payload["only_fan_ids"][0])
     await reap(aid, fan)
+    await full_ai_rerate.reconcile(aid, fan)
     if (off := await full_ai_owner_io.off_reason(aid)) is not None:
         log.info("full_ai_live_stood_down account=%s fan=%s check=off_switch reason=%s", aid, fan, off)
         return {"skipped": f"off_switch:{off}"}
@@ -823,6 +828,9 @@ async def _run(account_id: str, payload: dict) -> dict:
         if why is not None:
             log.info("full_ai_live_stood_down account=%s fan=%s check=%s reason=%s", aid, fan, *why)
             return {"skipped": "%s:%s" % why}   # the pre-look: no Router / Writer call, no row
+        facts.rerate = await full_ai_rerate.screen(aid, fan, facts.cut_rows, client)
+        if facts.rerate == full_ai_rerate.FLAGGED:
+            return {"skipped": "rerate_flagged"}
         res = await full_ai_turn.run_turn(facts, _io(aid, fan, anchor, client, state,
                                                      dict(facts.fan_info), facts.config, facts.typo_state))
         if state.refused:

@@ -64,7 +64,7 @@ import run_slot
 import tx_rollup
 from automations import _heat_jev, _info_jev, _language, _price_jev, _reply_shape, _voice, cat_stickers
 from automations import _router_jev as router
-from automations import full_ai_caption, full_ai_sell, full_ai_test
+from automations import full_ai_caption, full_ai_rerate, full_ai_sell, full_ai_test
 from automations._nonnative import NONNATIVE_OUTPUTS
 from automations.full_ai_mode import full
 from automations._outbound import finalize_draft
@@ -132,6 +132,7 @@ class TurnFacts:
     lang: str | None = None
     platform_label: str = "OnlyFans"
     fan_address: str = ""
+    rerate: Any = None
 
 
 @dataclass
@@ -773,13 +774,50 @@ def _gif_part(raw: str, facts: TurnFacts, offered: bool = True) -> tuple[str, di
     return text, ({"gif": gid, "tag": tag} if gid else None)
 
 
+def _row(facts: TurnFacts, io: TurnIO, d: Decision, jev_json: dict, model: str | None, ms: int | None,
+         error: str | None, reply: dict) -> dict[str, Any]:
+    return {
+        "account_id": facts.account_id, "fan_id": facts.fan_id, "mode": facts.mode,
+        "trigger_kind": io.trigger_kind, "trigger_key": facts.anchor_key,
+        "arm": arm_of(facts.account_id, facts.fan_id), "salt_ver": SALT_VER,
+        "route": d.route, "heat": d.heat, "route_row": d.row,
+        "question_version": router.question_version(facts.mode), "router_model": model, "writer_model": None,
+        "jev_json": jev_json, "jev_ms": ms, "jev_error": error, "status": "failed",
+        "reply_json": reply}
+
+
+async def _rerate(facts: TurnFacts, io: TurnIO, reply: dict, t0: float, deadline: float,
+                  routed: tuple) -> TurnResult | None:
+    d, jev_json, model, ms, error = routed
+    rr = facts.rerate
+    mine = {**reply, "typo_state": dict(reply["typo_state"]), "leak": [], "rerate": rr.json()}
+    if scene_flag(facts):
+        mine["scene"] = facts.scene
+    res = await _capped(full_ai_rerate.write(facts, deadline), deadline)
+    mine["attempts"], mine["floor_reason"] = res.attempts, res.floor_reason
+    parts = await _chain(res.text, facts, mine) if res.text else []
+    if not parts or rr.leaks(parts):
+        reply["rerate_dropped"] = {"pic_id": str(rr.pic_id), "bucket": rr.bucket,
+                                   "reason": mine["dropped_reason"] or res.floor_reason or "leak"}
+        return None
+    d = Decision("chat", d.heat, full_ai_rerate.ROW, d.fired)
+    row = _row(facts, io, d, jev_json, model, ms, error, mine)
+    row["writer_model"] = res.writer
+    mine["wait_s"] = io.hold(facts.config, facts.anchor_key)
+    if io.send is not None:
+        await io.send(row, parts, None)
+    mine["turn_ms"] = int((time.perf_counter() - t0) * 1000)
+    row_id = await io.record(row)
+    return TurnResult(row_id, d, mine["parts"], res.writer, mine["attempts"], mine["wait_s"], row["status"],
+                      scene=mine.get("scene"))
+
+
 async def run_turn(facts: TurnFacts, io: TurnIO | None = None) -> TurnResult:
     io = io or full_ai_test.IO
     t0 = time.perf_counter()
     facts.lang = await _language.load_account_language(facts.account_id)
     facts.platform_label = platforms.prompt_label(facts.account_id)
     deadline = time.monotonic() + turn_bound_s(facts.config)
-    d, jev_json, model, ms, error = await _route(facts, deadline)
     reply: dict[str, Any] = {
         "parts": [], "attempts": [], "floor_reason": None, "dropped_reason": None, "leak": [],
         "side": facts.side, "config_rev": facts.config_rev, "wait_s": None, "turn_ms": None,
@@ -789,6 +827,11 @@ async def run_turn(facts: TurnFacts, io: TurnIO | None = None) -> TurnResult:
         reply["fan_photo"] = facts.photo
     if facts.offer_ask.reply_to_n is not None:
         reply["reply_to_n"] = facts.offer_ask.reply_to_n     # the Test chat's Quote-reply mark
+    routed = await _route(facts, deadline)
+    d, jev_json, model, ms, error = routed
+    if (facts.rerate is not None and full_ai_rerate.overrides(d)
+            and (done := await _rerate(facts, io, reply, t0, deadline, routed)) is not None):
+        return done
     details = d.row == "offer_details"      # an answer only: tease, scene, Offer and Asked held
     if details and facts.tease is not None:
         reply["held_tease"] = facts.tease.row_id   # live `_folds` keeps the tease past its bubbles
@@ -800,14 +843,7 @@ async def run_turn(facts: TurnFacts, io: TurnIO | None = None) -> TurnResult:
         facts.scene_now = facts.scene if details else scene_next(
             facts.scene, on, router.choice_or_none(jev_json["choices"], "scene_stage"), d.heat)
         reply["scene"] = facts.scene_now
-    row: dict[str, Any] = {
-        "account_id": facts.account_id, "fan_id": facts.fan_id, "mode": facts.mode,
-        "trigger_kind": io.trigger_kind, "trigger_key": facts.anchor_key,
-        "arm": arm_of(facts.account_id, facts.fan_id), "salt_ver": SALT_VER,
-        "route": d.route, "heat": d.heat, "route_row": d.row,
-        "question_version": router.question_version(facts.mode), "router_model": model, "writer_model": None,
-        "jev_json": jev_json, "jev_ms": ms, "jev_error": error, "status": "failed",
-        "reply_json": reply}
+    row = _row(facts, io, d, jev_json, model, ms, error, reply)
     writer, parts = None, []
     if d.route == "no_send":
         row["status"] = "no_send"
