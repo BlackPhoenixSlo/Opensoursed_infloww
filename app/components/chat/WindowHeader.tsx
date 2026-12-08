@@ -15,7 +15,6 @@ import { useTwoRows } from "./useCreatorTabs";
 import { HeaderTranslate } from "./HeaderTranslate";
 import { MsgNotifSwitch } from "./MsgNotifSwitch";
 import { AllModelsTab } from "./MessagesProExtras";
-import { ModelGroupSelect } from "./ModelGroupSelect";
 
 const G = MP.windowHeader;
 const O = MP.ours.WindowHeader;
@@ -123,13 +122,8 @@ export function WindowHeader({ actions, tabs = true, accountId }: {
 }) {
   const lead = <>{actions}<HeaderTranslate accountId={accountId} /></>;
   return (
-    <div role="region" aria-label="Window header" className={cn(G.bar, tabs && "h-auto", "flex items-end bg-[var(--inf-window,var(--color-bg))] border-[var(--inf-rule,var(--color-border))]")}>
-      {tabs && (
-        <div className="self-end flex flex-col items-start">
-          <ModelGroupSelect />
-          <AllModelsTab />
-        </div>
-      )}
+    <div role="region" aria-label="Window header" className={cn(G.bar, tabs && "h-auto", "group/hdr flex items-end bg-[var(--inf-window,var(--color-bg))] border-[var(--inf-rule,var(--color-border))]")}>
+      {tabs && <AllModelsTab />}
       {tabs && <CreatorTabs />}
       {tabs ? <TabsHeaderControls lead={lead} /> : <HeaderControls lead={lead} rows={null} />}
     </div>

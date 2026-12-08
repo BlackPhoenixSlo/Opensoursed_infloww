@@ -7,6 +7,8 @@ export type Action =
   | { type: "edit"; group: ModelGroup }
   | { type: "rename"; name: string }
   | { type: "toggle"; accountId: string }
+  | { type: "selectAll"; accountIds: string[] }
+  | { type: "deselectAll" }
   | { type: "close" };
 
 export function modelGroupFormReducer(state: ModelGroupForm, action: Action): ModelGroupForm {
@@ -25,6 +27,13 @@ export function modelGroupFormReducer(state: ModelGroupForm, action: Action): Mo
         accountIds: on ? state.accountIds.filter((id) => id !== action.accountId) : [...state.accountIds, action.accountId],
       };
     }
+    case "selectAll":
+      return state && {
+        ...state,
+        accountIds: [...state.accountIds, ...action.accountIds.filter((id) => !state.accountIds.includes(id))],
+      };
+    case "deselectAll":
+      return state && { ...state, accountIds: [] };
     case "close":
       return null;
   }

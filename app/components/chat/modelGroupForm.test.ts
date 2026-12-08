@@ -15,15 +15,22 @@ describe("modelGroupFormReducer", () => {
       { type: "toggle", accountId: "a" }], { id: null, name: "", accountIds: ["c"] }],
     ["toggle on a saved group", [{ type: "edit", group: saved }, { type: "toggle", accountId: "a" }],
       { id: "g1", name: "Night shift", accountIds: ["b"] }],
-    ["rename and toggle do nothing while closed", [{ type: "rename", name: "x" }, { type: "toggle", accountId: "a" }], null],
+    ["select all adds every listed creator, keeps ticked ones once", [{ type: "edit", group: saved },
+      { type: "selectAll", accountIds: ["b", "c"] }], { id: "g1", name: "Night shift", accountIds: ["a", "b", "c"] }],
+    ["deselect all clears every creator", [{ type: "edit", group: saved }, { type: "deselectAll" }],
+      { id: "g1", name: "Night shift", accountIds: [] }],
+    ["select all after deselect all", [{ type: "new" }, { type: "toggle", accountId: "a" }, { type: "deselectAll" },
+      { type: "selectAll", accountIds: ["b", "c"] }], { id: null, name: "", accountIds: ["b", "c"] }],
+    ["rename, toggle, select and deselect all do nothing while closed", [{ type: "rename", name: "x" },
+      { type: "toggle", accountId: "a" }, { type: "selectAll", accountIds: ["a"] }, { type: "deselectAll" }], null],
     ["close drops the form", [{ type: "edit", group: saved }, { type: "close" }], null],
     ["new after edit starts clean", [{ type: "edit", group: saved }, { type: "new" }], { id: null, name: "", accountIds: [] }],
   ])("%s", (_name, actions, want) => {
     expect(run(actions)).toEqual(want);
   });
 
-  it("edit copies the ids: toggling never touches the saved group", () => {
-    run([{ type: "edit", group: saved }, { type: "toggle", accountId: "c" }]);
+  it("edit copies the ids: toggling or select all never touches the saved group", () => {
+    run([{ type: "edit", group: saved }, { type: "toggle", accountId: "c" }, { type: "selectAll", accountIds: ["d"] }]);
     expect(saved.accountIds).toEqual(["a", "b"]);
   });
 });

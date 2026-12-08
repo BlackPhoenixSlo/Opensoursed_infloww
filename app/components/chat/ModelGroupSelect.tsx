@@ -16,7 +16,7 @@ import { useFanListMenu } from "./useFanListMenu";
 
 const O = MP.ours.ModelGroupSelect;
 
-export function ModelGroupSelect() {
+export function ModelGroupSelect({ className }: { className: string }) {
   const handle = useModelGroups();
   const creators = useUngroupedPlatformAccounts();
   const live = useMemo(() => new Set(creators.map((a) => a.id)), [creators]);
@@ -42,7 +42,7 @@ export function ModelGroupSelect() {
   };
 
   return (
-    <div ref={ref} className={cn(O.root, "relative")}>
+    <div ref={ref} className="flex">
       <button
         type="button"
         {...triggerProps}
@@ -51,16 +51,12 @@ export function ModelGroupSelect() {
           triggerProps.onClick();
         }}
         disabled={!ready}
-        aria-label={active ? `Model group ${active.name}` : "Model group"}
-        title={active ? `Model group: ${active.name}` : "Pick a model group"}
-        className={cn(
-          O.trigger,
-          "flex items-center whitespace-nowrap hover:bg-bg-elev-1 disabled:opacity-50",
-          active ? "text-[var(--inf-accent-text,var(--color-accent-hover))]" : "text-fg-dim hover:text-fg",
-        )}
+        aria-label="Model groups"
+        aria-haspopup="true"
+        title="Model groups"
+        className={cn(O.caret, "grid place-items-center transition-colors disabled:opacity-50", className)}
       >
-        <span className="min-w-0 truncate">{active?.name ?? "Group"}</span>
-        <ChevronDown aria-hidden className={cn(O.triggerIcon, "flex-none")} />
+        <ChevronDown aria-hidden className={O.caretIcon} />
       </button>
       {open && (
         <section {...menuProps} aria-label={form ? "Edit model group" : "Model groups"} className={cn(MENU, O.place)}>
@@ -79,7 +75,7 @@ export function ModelGroupSelect() {
             <>
               <button type="button" aria-pressed={active === null} onClick={() => choose(null)} className={MENU_ITEM}>
                 <Tick on={active === null} />
-                <span>All creators</span>
+                <span>All Models</span>
               </button>
               {groups.map((g) => (
                 <div key={g.id} className="flex items-center">
@@ -147,6 +143,19 @@ function GroupForm({ form, creators, dispatch, onSave, onDelete }: {
         onChange={(e) => dispatch({ type: "rename", name: e.target.value })}
         className={cn(O.name, "bg-bg text-fg border-border")}
       />
+      <div className={cn(O.listHead, "flex items-center text-fg-dim")}>
+        <span className="mr-auto uppercase">Creators</span>
+        <button
+          type="button"
+          onClick={() => dispatch({ type: "selectAll", accountIds: creators.map((a) => a.id) })}
+          className="hover:text-fg"
+        >
+          Select all
+        </button>
+        <button type="button" onClick={() => dispatch({ type: "deselectAll" })} className="hover:text-fg">
+          Deselect all
+        </button>
+      </div>
       <div role="group" aria-label="Creators in this group">
         {creators.map((a) => (
           <label key={a.id} className={cn(MENU_ITEM, "cursor-pointer")}>

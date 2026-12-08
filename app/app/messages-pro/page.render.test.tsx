@@ -392,7 +392,7 @@ describe("the Messages Pro page", () => {
     expect(screen.queryByRole("region", { name: "Fan tabs" })).toBeNull();
   });
 
-  it("the Window header has no Extras overflow and no logo, the Model group select sits right above All Models, which comes first, and neither Group chat nor the scope switcher sits in the two top rows (TODO.md B2)", async () => {
+  it("the Window header has no Extras overflow and no logo, All Models comes first as one split button with the Model groups caret, and neither Group chat nor the scope switcher sits in the two top rows (TODO.md B2)", async () => {
     window.localStorage.setItem("chatterly:scope", `model:${ACCOUNT_ID}`);
     renderPage("/messages-pro");
     expect(await screen.findByText("Fixture Fan Three")).toBeInTheDocument();
@@ -404,10 +404,12 @@ describe("the Messages Pro page", () => {
     const allModels = header.getByRole("button", { name: "All Models" });
     expect(header.queryByRole("link")).toBeNull();
     expect(headerEl.querySelector("svg:not(button svg)")).toBeNull();
-    const group = header.getByRole("button", { name: "Model group" });
+    const caret = header.getByRole("button", { name: "Model groups" });
     expect(headerEl.firstElementChild).toBe(allModels.parentElement);
-    expect(allModels.parentElement!.firstElementChild).toContainElement(group);
-    expect(allModels.previousElementSibling).toContainElement(group);
+    expect(allModels.parentElement).toBe(header.getByTestId("mp-all-models"));
+    expect(allModels.nextElementSibling).toContainElement(caret);
+    expect([caret.getAttribute("aria-haspopup"), caret.getAttribute("aria-expanded")]).toEqual(["true", "false"]);
+    expect(header.queryByRole("button", { name: "Model group" })).toBeNull();
     expect(tooltipOf(allModels)).toBe("Inflowwww extra — All Models\nAll models");
     const test = await header.findByRole("tab", { name: "Test Creator 2 unread" });
     expectDomOrder([allModels, test]);
@@ -1231,7 +1233,7 @@ describe("Messages Pro model groups", () => {
   const stored = () => parseModelGroups(window.localStorage.getItem(GROUP_KEY));
   const header = () => within(screen.getByRole("region", { name: "Window header" }));
 
-  it("the active group narrows the Creator tabs and the All Models inbox; All creators lifts it", async () => {
+  it("the active group names the split button and narrows the Creator tabs and the All Models inbox; All Models in the menu lifts it", async () => {
     window.localStorage.setItem("chatterly:scope", "all");
     saveGroup([OTHER_ACCOUNT_ID]);
     renderPage("/messages-pro");
@@ -1239,9 +1241,18 @@ describe("Messages Pro model groups", () => {
     await vi.waitFor(() => expect(listedFans()).toContain("Fixture Fan Four"));
     expect(header().queryByRole("tab", { name: /^Test Creator/ })).toBeNull();
     expect(rowsOf(FANS[0])).toEqual([]);
+    const pick = header().getByRole("button", { name: "Night" });
+    expect(pick).toHaveAttribute("aria-pressed", "true");
+    expect(pick).toHaveAttribute("title", "Inflowwww extra — All Models\nGroup: Night");
+    expect(header().queryByRole("button", { name: "All Models" })).toBeNull();
 
-    await userEvent.click(header().getByRole("button", { name: "Model group Night" }));
-    await userEvent.click(screen.getByRole("button", { name: "All creators" }));
+    await userEvent.click(header().getByRole("button", { name: "Model groups" }));
+    expect(header().getByRole("button", { name: "Model groups" })).toHaveAttribute("aria-expanded", "true");
+    const menu = within(screen.getByRole("region", { name: "Model groups" }));
+    expect(menu.getByRole("button", { name: /^Night/ })).toHaveAttribute("aria-pressed", "true");
+    await userEvent.click(menu.getByRole("button", { name: "All Models" }));
+    expect(screen.queryByRole("region", { name: "Model groups" })).toBeNull();
+    expect(header().getByRole("button", { name: "All Models" })).toHaveAttribute("aria-pressed", "true");
     expect(await creatorTab(/^Test Creator/)).toBeInTheDocument();
     await vi.waitFor(() => expect(listedFans()).toContain("Fixture Fan One"));
     expect(stored()).toEqual({ groups: [{ id: "g1", name: "Night", accountIds: [OTHER_ACCOUNT_ID] }], active: null });
@@ -1258,7 +1269,7 @@ describe("Messages Pro model groups", () => {
     window.localStorage.setItem("chatterly:scope", "all");
     renderPage("/messages-pro");
     await creatorTab(/^Other Creator/);
-    await userEvent.click(header().getByRole("button", { name: "Model group" }));
+    await userEvent.click(header().getByRole("button", { name: "Model groups" }));
     await userEvent.click(screen.getByRole("button", { name: "New group…" }));
     const save = screen.getByRole("button", { name: "Save" });
     expect(save).toBeDisabled();
@@ -1271,7 +1282,28 @@ describe("Messages Pro model groups", () => {
     expect(groups).toEqual([{ id: expect.any(String), name: "Day", accountIds: [ACCOUNT_ID] }]);
     expect(active).toBe(groups[0].id);
     await vi.waitFor(() => expect(header().queryByRole("tab", { name: /^Other Creator/ })).toBeNull());
-    expect(header().getByRole("button", { name: "Model group Day" })).toBeInTheDocument();
+    expect(header().getByRole("button", { name: "Day" })).toHaveAttribute("aria-pressed", "true");
+  });
+
+  it("Select all ticks every listed Creator and Deselect all clears them, Save following", async () => {
+    window.localStorage.setItem("chatterly:scope", "all");
+    renderPage("/messages-pro");
+    await creatorTab(/^Other Creator/);
+    await userEvent.click(header().getByRole("button", { name: "Model groups" }));
+    await userEvent.click(screen.getByRole("button", { name: "New group…" }));
+    await userEvent.type(screen.getByRole("textbox", { name: "Group name" }), "Everyone");
+    const boxes = () => within(screen.getByRole("group", { name: "Creators in this group" })).getAllByRole("checkbox");
+    const save = screen.getByRole("button", { name: "Save" });
+
+    await userEvent.click(screen.getByRole("button", { name: "Select all" }));
+    expect(boxes().map((b) => (b as HTMLInputElement).checked)).toEqual([true, true]);
+    expect(save).toBeEnabled();
+    await userEvent.click(screen.getByRole("button", { name: "Deselect all" }));
+    expect(boxes().map((b) => (b as HTMLInputElement).checked)).toEqual([false, false]);
+    expect(save).toBeDisabled();
+    await userEvent.click(screen.getByRole("button", { name: "Select all" }));
+    await userEvent.click(save);
+    expect([...stored().groups[0].accountIds].sort()).toEqual([ACCOUNT_ID, OTHER_ACCOUNT_ID]);
   });
 
   it("a Deep link to a Creator outside the group clears the group and keeps the Creator's scope", async () => {
