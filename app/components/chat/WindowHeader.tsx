@@ -119,23 +119,18 @@ function HeaderControls({ actions, translate, rows }: {
   );
 }
 
-function TabsHeaderControls(props: { actions: ReactNode; translate: ReactNode }) {
-  return <HeaderControls {...props} rows={useTwoRows()} />;
-}
-
 export function WindowHeader({ actions, tabs = true, accountId }: {
   actions?: ReactNode;
   tabs?: boolean;
   accountId: string | null;
 }) {
+  const rows = useTwoRows();
   const translate = <HeaderTranslate accountId={accountId} />;
   return (
     <div role="region" aria-label="Window header" className={cn(G.bar, tabs && "h-auto", "group/hdr flex items-end bg-[var(--inf-window,var(--color-bg))] border-[var(--inf-rule,var(--color-border))]")}>
       {tabs && <AllModelsTab />}
-      {tabs && <CreatorTabs />}
-      {tabs
-        ? <TabsHeaderControls actions={actions} translate={translate} />
-        : <HeaderControls actions={actions} translate={translate} rows={null} />}
+      {tabs && <CreatorTabs twoRows={rows.twoRows} />}
+      <HeaderControls actions={actions} translate={translate} rows={tabs ? rows : null} />
     </div>
   );
 }

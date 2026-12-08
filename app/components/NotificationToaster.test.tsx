@@ -19,7 +19,7 @@ let mockRelayGet: ReturnType<typeof vi.fn>;
 let mockRelayPost: ReturnType<typeof vi.fn> = vi.fn();
 let mockPushLive = false;
 let mockGroup: number | null = null;
-let mockPicked: (accountId: string, fanId: string | number) => boolean = () => true;
+let mockPicked: (accountId: string, fanId?: string | number | null) => boolean = () => true;
 let pushNotice: ((raw: unknown) => boolean) | null = null;
 const mockPlayAlertOnce = vi.fn();
 const mockOsNotify = vi.fn(async () => {});
@@ -58,7 +58,7 @@ async function loadComponent(
   }));
 
   vi.doMock("@/hooks/useInboxPickGate", () => ({
-    allowsDisplayedInbox: (aid: string, fanId: string | number) => mockPicked(aid, fanId),
+    allowsDisplayedInbox: (aid: string, fanId?: string | number | null) => mockPicked(aid, fanId),
     useInboxNotificationPick: () => ({
       allows: (aid: string, fanId: string | number) => mockPicked(aid, fanId),
       scopeKey: "100", group: mockGroup,
@@ -274,6 +274,30 @@ describe("NotificationToaster — inbound api2_chat_message bubble", () => {
     await waitFor(() => expect(readNotifHistory()["104"]?.find((row) => row.id === "1007")?.user.id).toBe(781));
     expect(findToastByText(container, "off-group tip")).toBeNull();
     mockPicked = () => true;
+  });
+
+  it("mirrors username-only tips after failed lookups, but pings only Creators in the displayed group", async () => {
+    mockAccountId = null;
+    mockActive = [{ id: "104", has_session: true }, { id: "105", has_session: true }];
+    mockSettings = {
+      ...DEFAULT_NOTIF_SETTINGS, enabled: true, toast: { ...DEFAULT_NOTIF_SETTINGS.toast, tip: true },
+      sounds: { ...DEFAULT_NOTIF_SETTINGS.sounds, sale: { ...DEFAULT_NOTIF_SETTINGS.sounds.sale, on: true } },
+    };
+    mockPicked = (aid) => aid === "104";
+    const { container } = renderToaster(await loadComponent());
+    await act(async () => {
+      fire("toasts", { __account_id: "104", toasts: [{ id: 1008, type: "tip", text: "member tip", user: { username: "missing-member" } }] });
+      fire("toasts", { __account_id: "105", toasts: [{ id: 1009, type: "tip", text: "outsider tip", user: { username: "missing-outsider" } }] });
+    });
+
+    expect(mockRelayGet.mock.calls.map(([path]) => path)).toEqual([
+      "/api/of/v2/users/missing-member", "/api/of/v2/users/missing-outsider",
+    ]);
+    expect(readNotifHistory()["104"]?.[0]?.id).toBe("1008");
+    expect(readNotifHistory()["105"]?.[0]?.id).toBe("1009");
+    expect(findToastByText(container, "member tip")).not.toBeNull();
+    expect(findToastByText(container, "outsider tip")).toBeNull();
+    expect(mockPlayAlertOnce.mock.calls.map(([key]) => key)).toEqual(["104:1008"]);
   });
 
   it("chat_responded marks that fan's message history as answered, by whom", async () => {

@@ -3,7 +3,7 @@
 
 import { useEffect, useId, useMemo } from "react";
 
-import { usePlatformAccounts } from "@/hooks/useAccounts";
+import { useUngroupedPlatformAccounts } from "@/hooks/useAccounts";
 import { useAllModelsInclude } from "@/hooks/useAllModelsInclude";
 import { useScope } from "@/contexts/ScopeContext";
 import { IfLabel, IfNativeSelect } from "@/components/ui/infloww";
@@ -17,7 +17,7 @@ export function AccountPicker({
   onChange: (id: string) => void;
   accounts?: readonly AccountMeta[];
 }) {
-  const platformAccounts = usePlatformAccounts();
+  const platformAccounts = useUngroupedPlatformAccounts();
   const accounts = senders ?? platformAccounts;
   const { isIncluded } = useAllModelsInclude();
   const { scope } = useScope();

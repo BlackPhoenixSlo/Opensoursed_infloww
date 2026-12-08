@@ -138,4 +138,37 @@ def case_unhandled_error_logs_500_and_reraises():
     assert mine and mine[0]["context"] == {"request_id": rid}, (rid, mine)
 
 
+def case_non_ascii_query_keys_keep_response_and_log():
+    r, lines = _logged(CLIENT, "/__reqlog/1/echo?%FF=1&%E2%82%AC=2&caf%C3%A9=3&bust=4")
+    assert r.status_code == 200 and lines[0][1].endswith(" acct=1 q=bust,caf"), lines
+
+
+def case_large_query_preserves_safety_keys():
+    query = "&".join(f"a{i:04d}=" + "x" * 80 for i in range(120)) + "&%62ust=1&refresh"
+    r, lines = _logged(CLIENT, "/__reqlog/1/echo?" + query)
+    keys = lines[0][1].rsplit(" q=", 1)[1]
+    assert r.status_code == 200 and len(keys) <= 128
+    assert {"bust", "refresh", "!"} <= set(keys.split(",")), keys
+
+
+def case_throwing_request_logger_preserves_response_and_app_exception():
+    class BrokenLog(logging.Handler):
+        def emit(self, record):
+            if record.getMessage().startswith("req id="):
+                raise ValueError("logger broke")
+
+    logger, sink = logging.getLogger("of-relay"), BrokenLog()
+    logger.addHandler(sink)
+    try:
+        assert CLIENT.get("/__reqlog/1/echo").status_code == 200
+        try:
+            CLIENT.get("/__reqlog_boom")
+        except RuntimeError as err:
+            assert str(err) == "reqlog-boom"
+        else:
+            raise AssertionError("expected original application exception")
+    finally:
+        logger.removeHandler(sink)
+
+
 _harness.run()

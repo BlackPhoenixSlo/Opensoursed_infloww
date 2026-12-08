@@ -17,12 +17,12 @@ describe("modelGroupFormReducer", () => {
       { id: "g1", name: "Night shift", accountIds: ["b"] }],
     ["select all adds every listed creator, keeps ticked ones once", [{ type: "edit", group: saved },
       { type: "selectAll", accountIds: ["b", "c"] }], { id: "g1", name: "Night shift", accountIds: ["a", "b", "c"] }],
-    ["deselect all clears every creator", [{ type: "edit", group: saved }, { type: "deselectAll" }],
-      { id: "g1", name: "Night shift", accountIds: [] }],
-    ["select all after deselect all", [{ type: "new" }, { type: "toggle", accountId: "a" }, { type: "deselectAll" },
+    ["deselect all clears only listed creators", [{ type: "edit", group: saved }, { type: "deselectAll", accountIds: ["a"] }],
+      { id: "g1", name: "Night shift", accountIds: ["b"] }],
+    ["select all after deselect all", [{ type: "new" }, { type: "toggle", accountId: "a" }, { type: "deselectAll", accountIds: ["a"] },
       { type: "selectAll", accountIds: ["b", "c"] }], { id: null, name: "", accountIds: ["b", "c"] }],
     ["rename, toggle, select and deselect all do nothing while closed", [{ type: "rename", name: "x" },
-      { type: "toggle", accountId: "a" }, { type: "selectAll", accountIds: ["a"] }, { type: "deselectAll" }], null],
+      { type: "toggle", accountId: "a" }, { type: "selectAll", accountIds: ["a"] }, { type: "deselectAll", accountIds: ["a"] }], null],
     ["close drops the form", [{ type: "edit", group: saved }, { type: "close" }], null],
     ["new after edit starts clean", [{ type: "edit", group: saved }, { type: "new" }], { id: null, name: "", accountIds: [] }],
   ])("%s", (_name, actions, want) => {
@@ -37,15 +37,20 @@ describe("modelGroupFormReducer", () => {
 
 describe("canSubmit / buildPayload", () => {
   const newId = () => "fresh";
+  const visible = new Set(["a"]);
+  const known = new Set(["a", "b"]);
   it.each<[string, ModelGroupForm, boolean, ReturnType<typeof buildPayload>]>([
     ["closed", null, false, null],
     ["no name", { id: null, name: "  ", accountIds: ["a"] }, false, null],
     ["no creator", { id: null, name: "Day", accountIds: [] }, false, null],
+    ["hidden and deleted members do not enable Save", { id: "g1", name: "Day", accountIds: ["b", "gone"] }, false, null],
+    ["save keeps hidden known members and drops deleted ones", { id: "g1", name: "Day", accountIds: ["b", "a", "gone"] }, true,
+      { id: "g1", name: "Day", accountIds: ["b", "a"] }],
     ["new group gets a fresh id and a trimmed name", { id: null, name: " Day ", accountIds: ["a"] }, true,
       { id: "fresh", name: "Day", accountIds: ["a"] }],
     ["edit keeps its id", { id: "g1", name: "Night", accountIds: ["b", "a"] }, true, { id: "g1", name: "Night", accountIds: ["b", "a"] }],
   ])("%s", (_name, form, ok, payload) => {
-    expect(canSubmit(form)).toBe(ok);
-    expect(buildPayload(form, newId)).toEqual(payload);
+    expect(canSubmit(form, visible)).toBe(ok);
+    expect(buildPayload(form, newId, visible, known)).toEqual(payload);
   });
 });

@@ -5,7 +5,7 @@ import type { Scope } from "@/contexts/ScopeContext";
 import { useId, useMemo, useReducer, useState } from "react";
 import * as Dialog from "@radix-ui/react-dialog";
 import { IfButton } from "@/components/ui/infloww";
-import { usePlatformAccounts } from "@/hooks/useAccounts";
+import { useUngroupedPlatformAccounts } from "@/hooks/useAccounts";
 import { useRoster } from "@/hooks/useRoster";
 import { isSplitInboxStaleGroup, SplitInboxWriteError, useSplitInboxes } from "@/hooks/useSplitInbox";
 import type { FanId } from "@/lib/fanId";
@@ -58,7 +58,7 @@ export function SplitInbox({
 function SplitInboxBody({
   accountIds, scope, onClose, fans,
 }: { accountIds: readonly string[]; scope: Scope["kind"]; onClose: () => void; fans: SplitInboxFan[] }) {
-  const accounts = usePlatformAccounts();
+  const accounts = useUngroupedPlatformAccounts();
   const [{ targets, targetScope }] = useState(() => ({ targets: accountIds, targetScope: scope }));
   const { splits, save } = useSplitInboxes(targets, { refetchOnMount: "always" });
   const [{ stored, round }, dispatchSnapshot] = useReducer(splitInboxSnapshotReducer, initialSnapshot);
@@ -93,7 +93,7 @@ function SplitInboxForm({
   fans: SplitInboxFan[];
 }) {
   const [form, dispatch] = useReducer(splitInboxFormReducer, initialForm);
-  const accounts = usePlatformAccounts();
+  const accounts = useUngroupedPlatformAccounts();
   const nameOf = (id: string) => accounts.find((a) => a.id === id)?.nickname || undefined;
   const { rows: roster } = useRoster({ includeDisabled: false });
   const accountIds = useMemo(() => [...stored.keys()], [stored]);

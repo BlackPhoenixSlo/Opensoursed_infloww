@@ -17,7 +17,7 @@ describe("picRatingRows", () => {
       ["Hard / soft", "soft"], ["Balls", "not visible"], ["Pubes", "natural"], ["Stands out", "veins, big head"],
       ["Photo", "ok"], ["Description", "d"],
     ]],
-    ["drawer string stands_out, missing keys", { bucket: "big", desc: null, score: 9, fields: { stands_out: "none", length_band: "unclear" } }, [
+    ["stands_out with missing keys", { bucket: "big", desc: null, score: 9, fields: { stands_out: ["none"], length_band: "unclear" } }, [
       ["Score", "9/10 · big"], ["Est. length", "unclear"], ["Girth", "unclear"], ["Cut / uncut", "unclear"],
       ["Hard / soft", "unclear"], ["Balls", "unclear"], ["Pubes", "unclear"], ["Stands out", "none"], ["Photo", "unclear"],
     ]],

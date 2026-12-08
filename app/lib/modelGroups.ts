@@ -1,5 +1,6 @@
-import { createContext } from "react";
+import { createContext, useContext } from "react";
 
+import type { AccountMeta } from "./relay";
 import { keptPrincipalKey } from "./principalKey";
 
 export type ModelGroup = { id: string; name: string; accountIds: string[] };
@@ -13,7 +14,30 @@ export const modelGroupStorageKey = (employeeKey: string) => STORAGE_PREFIX + em
 
 export const isResolvedModelGroupKey = keptPrincipalKey(STORAGE_PREFIX);
 
-export const ModelGroupIdsContext = createContext<ReadonlySet<string> | null>(null);
+export interface ModelGroupsHandle {
+  groups: ModelGroup[];
+  active: ModelGroup | null;
+  roster: AccountMeta[];
+  rosterPending: boolean;
+  empty: boolean;
+  includes: (accountId: string) => boolean;
+  ready: boolean;
+  pick: (id: string | null) => void;
+  save: (group: ModelGroup, options: { activate: boolean }) => void;
+  remove: (id: string) => void;
+  reveal: (accountId: string) => void;
+}
+
+export const ModelGroupsContext = createContext<ModelGroupsHandle | null>(null);
+export const everyCreator = () => true;
+
+export function useModelGroups(): ModelGroupsHandle | null {
+  return useContext(ModelGroupsContext);
+}
+
+export function useModelGroupMember(): (accountId: string) => boolean {
+  return useModelGroups()?.includes ?? everyCreator;
+}
 
 function isGroup(v: unknown): v is ModelGroup {
   if (typeof v !== "object" || v === null) return false;
@@ -51,11 +75,6 @@ export function activeModelGroup(store: ModelGroups): ModelGroup | null {
   return store.groups.find((g) => g.id === store.active) ?? null;
 }
 
-export function effectiveModelGroup(accounts: readonly { id: string }[], ids: ReadonlySet<string> | null): ReadonlySet<string> | null {
-  return ids !== null && accounts.some((a) => ids.has(a.id)) ? ids : null;
-}
-
 export function inModelGroup<T extends { id: string }>(accounts: T[], ids: ReadonlySet<string> | null): T[] {
-  const group = effectiveModelGroup(accounts, ids);
-  return group === null ? accounts : accounts.filter((a) => group.has(a.id));
+  return ids === null ? accounts : accounts.filter((a) => ids.has(a.id));
 }

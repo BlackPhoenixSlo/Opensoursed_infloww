@@ -5,7 +5,8 @@ import os
 import re
 import secrets
 import time
-from urllib.parse import parse_qsl
+from contextlib import suppress
+from urllib.parse import unquote_plus
 
 import cell_stats
 from auth import get_request_user
@@ -15,15 +16,45 @@ log = logging.getLogger("of-relay")
 _SKIP = frozenset({"/livez", "/health"})
 _UNSAFE = re.compile(r"[^A-Za-z0-9._-]")
 
+_QUERY_BYTES = 8192
+_QUERY_FIELDS = 64
+_QUERY_LOG_CHARS = 128
+_SAFETY_KEYS = {
+    key: re.compile(rb"(?:^|&)" + b"".join(f"(?:{c}|%{ord(c):02x})".encode() for c in key) + rb"(?==|&|$)")
+    for key in ("bust", "refresh")
+}
+
 
 def _clean(raw: bytes | None, cap: int = 64) -> str:
     return _UNSAFE.sub("", (raw or b"").decode("latin-1"))[:cap]
 
 
 def _query_keys(raw: bytes | None) -> str:
-    pairs = parse_qsl((raw or b"").decode("latin-1"), keep_blank_values=True)
-    keys = sorted({c for k, _ in pairs if (c := _clean(k.encode("latin-1"), 32))})
-    return ",".join(keys)[:128] or "-"
+    if not raw:
+        return "-"
+    prefix = raw[:_QUERY_BYTES]
+    truncated = len(raw) > len(prefix)
+    if truncated:
+        prefix = prefix.rpartition(b"&")[0]
+    fields = prefix.split(b"&", _QUERY_FIELDS)
+    truncated |= len(fields) > _QUERY_FIELDS
+    keys = set()
+    for field in fields[:_QUERY_FIELDS]:
+        key = unquote_plus(field.partition(b"=")[0].decode("latin-1"))
+        clean = _UNSAFE.sub("", key)[:32]
+        if clean:
+            keys.add(clean)
+    if truncated:
+        keys.update(key for key, pattern in _SAFETY_KEYS.items() if pattern.search(raw))
+    ordered = sorted(keys & _SAFETY_KEYS.keys())
+    size = sum(len(key) + 1 for key in ordered)
+    for key in sorted(keys - _SAFETY_KEYS.keys()):
+        if size + len(key) + 2 > _QUERY_LOG_CHARS:
+            truncated = True
+            break
+        ordered.append(key)
+        size += len(key) + 1
+    return ",".join(sorted(ordered) + (["!"] if truncated else [])) or "-"
 
 
 def _slow_ms() -> float:
@@ -61,17 +92,19 @@ class RequestLog:
         finally:
             ms = ((done or time.perf_counter()) - t0) * 1000
             route = scope.get("route")
-            path = getattr(route, "path_format", None) or getattr(route, "path", None) \
-                or self.redact(scope["path"])
+            path = getattr(route, "path_format", None) or getattr(route, "path", None)
             if cell_stats.ENABLED and route is not None and not stream:
+                path = path or self.redact(scope["path"])
                 cell_stats.route(f"{scope['method']} {path}", ms)
-            params = scope.get("path_params") or {}
             user, chatter = get_request_user(), get_request_chatter()
-            extra = {"user": user and user.id, "chatter": chatter and chatter.id,
-                     "acct": _clean(str(params.get("account_id") or params.get("aid") or "").encode())
-                     or _clean(hdrs.get(b"x-account-id")),
-                     "stream": stream and "1"}
-            tail = "".join(f" {k}={v}" for k, v in extra.items() if v)
-            level = logging.WARNING if not stream and ms > _slow_ms() else logging.INFO
-            log.log(level, "req id=%s method=%s path=%s status=%s ms=%.1f%s q=%s",
-                    rid, scope["method"], path, status, ms, tail, _query_keys(scope.get("query_string")))
+            with suppress(Exception):
+                path = path or self.redact(scope["path"])
+                params = scope.get("path_params") or {}
+                extra = {"user": user and user.id, "chatter": chatter and chatter.id,
+                         "acct": _clean(str(params.get("account_id") or params.get("aid") or "").encode())
+                         or _clean(hdrs.get(b"x-account-id")),
+                         "stream": stream and "1"}
+                tail = "".join(f" {k}={v}" for k, v in extra.items() if v)
+                level = logging.WARNING if not stream and ms > _slow_ms() else logging.INFO
+                log.log(level, "req id=%s method=%s path=%s status=%s ms=%.1f%s q=%s",
+                        rid, scope["method"], path, status, ms, tail, _query_keys(scope.get("query_string")))

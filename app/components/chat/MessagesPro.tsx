@@ -50,21 +50,25 @@ export interface MessagesProDeepLink {
 }
 
 export function MessagesPro({ deepLink }: { deepLink?: MessagesProDeepLink } = {}) {
-  const [{ selected, fromLink }, dispatchSelection] = useReducer(
+  const [{ selected: selection, linkState }, dispatchSelection] = useReducer(
     messagesProSelectionReducer,
     deepLink,
     (link) => initialMessagesProSelection(link ? { ...link, chat: deepLinkChat(link, undefined) } : null),
   );
-  const arrival = fromLink ? deepLink : undefined;
+  const arrival = linkState ? deepLink : undefined;
   const desktop = useIsDesktop();
   const qc = useQueryClient();
   const accounts = usePlatformAccounts();
   const accountRows = useAccountRows();
   const { pickAll } = usePickAllModels();
   const { scope, setScope } = useScope();
+  const scopeCreatorId = scope.kind === "model" ? scope.accountId : null;
+  const { includes: isMember, reveal: revealCreator, roster, rosterPending } = useModelGroups()!;
+  const selected = selection && (linkState === "settling" ||
+    (isMember(selection.accountId) && (scopeCreatorId === null || scopeCreatorId === selection.accountId)))
+    ? selection : null;
   usePageCreator(scope.kind === "model" ? scope.accountId : null);
   useMsgNotif(useInboxNotificationPick());
-  const scopeCreatorId = scope.kind === "model" ? scope.accountId : null;
   const focusAccountId = selected?.accountId ?? (scope.kind === "model" ? scope.accountId : null);
   useEffect(() => {
     setRelayFocus(focusAccountId);
@@ -102,9 +106,8 @@ export function MessagesPro({ deepLink }: { deepLink?: MessagesProDeepLink } = {
   }, [selected, scope, setScope, handleSelect, qc]);
 
   const { open: openFanTab, close: closeFanTab, employeeKey: fanTabsEmployeeKey } = useFanTabs();
-  const revealCreator = useModelGroups()?.reveal;
   const handleOpenNotificationFan = useCallback((tab: FanTab) => {
-    revealCreator?.(tab.accountId);
+    revealCreator(tab.accountId);
     const result = fanTabsEmployeeKey === null ? null : openFanTab(tab);
     handleActivateTab(tab);
     return result;
@@ -188,27 +191,21 @@ export function MessagesPro({ deepLink }: { deepLink?: MessagesProDeepLink } = {
   const creatorTabs = useCreatorTabs();
   const accountParamReadRef = useRef(false);
   useEffect(() => {
-    if (accountParamReadRef.current || !creatorTabs.ready) return;
+    if (accountParamReadRef.current || !creatorTabs.ready || rosterPending) return;
     accountParamReadRef.current = true;
     const id = new URL(window.location.href).searchParams.get("account");
     if (id === null || (deepLink && id !== deepLink.accountId)) return;
-    const wasClosed = creatorTabs.closed.some((a) => a.id === id);
-    if (!wasClosed && !creatorTabs.open.some((a) => a.id === id)) return;
-    if (wasClosed) creatorTabs.reopen(id);
+    if (!roster.some((a) => a.id === id)) return;
+    creatorTabs.reopen(id);
     setScope({ kind: "model", accountId: id }, { persist: false });
-  }, [creatorTabs, deepLink, setScope]);
-  const scopeSettlingRef = useRef(!!deepLink);
+  }, [creatorTabs, deepLink, setScope, roster, rosterPending]);
 
   useEffect(() => {
-    if (scopeSettlingRef.current) {
-      if (!(scope.kind === "model" && scope.accountId === deepLink?.accountId)) return;
-      scopeSettlingRef.current = false;
+    if (linkState === "settling" && scopeCreatorId === deepLink?.accountId) {
+      dispatchSelection({ type: "scopeSettled" });
     }
-    if (!selected) return;
-    if (scope.kind === "model" && selected.accountId !== scope.accountId) {
-      dispatchSelection({ type: "clear" });
-    }
-  }, [scope, selected, deepLink]);
+    if (selection && !selected) clearSelection();
+  }, [clearSelection, deepLink, linkState, scopeCreatorId, selected, selection]);
 
   const warmId = scope.kind === "model" && accounts.some((a) => a.id === scope.accountId) ? scope.accountId : null;
   useEffect(() => {

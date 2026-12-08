@@ -26,7 +26,7 @@ import permissions  # noqa: E402
 import welcome_chat_test_api as api  # noqa: E402
 from automations import _info_jev as ij  # noqa: E402
 from automations import cat_stickers  # noqa: E402
-from automations import wcfi_bot, wcfi_rate, wcfi_settings  # noqa: E402
+from automations import pic_rating, wcfi_bot, wcfi_settings  # noqa: E402
 from automations import welcome_chatter_for_info as wc  # noqa: E402
 from db.engine import get_session  # noqa: E402
 from db.models import AccountAiConfig, AutomationRule, AutomationRun  # noqa: E402
@@ -744,7 +744,7 @@ def case_rules_route_renders_effective_settings():
     assert any(f["key"] == "reply_temperature" and "0.5" in f["label"] for f in nodes["reply"]["flags"])
     assert {f["key"] for f in nodes["done"]["flags"]} == {"max_fan_messages", "max_turns"}
     assert {f["key"] for f in nodes["rate"]["flags"]} == {"rate_pic", "rate_after_exchanges", "rate_discount_pct"}
-    assert wcfi_rate.RATE_PIC["criteria"]["unclear"] in str(nodes["rate"]["blocks"])
+    assert pic_rating.RATE_PIC["criteria"]["unclear"] in str(nodes["rate"]["blocks"])
     assert ("closing", "rate") in edges
     assert {("done", "bot_opener"), ("bot_opener", "rate")} <= edges, edges
     assert {f["key"] for f in nodes["bot_opener"]["flags"]} == {"bot_opener_pct", "bot_opener_lines"}
@@ -772,12 +772,12 @@ class _Rate:
     def __init__(self, bucket: str | None = "big", keys: bool = True, probs: dict[str, float] | None = None,
                  fields: dict | None = None):
         self.bucket, self.keys, self.probs = bucket, keys, probs
-        self.fields = fields or (wcfi_rate.blank_fields() if bucket == "unclear" else FIELDS)
+        self.fields = fields or (pic_rating.blank_fields() if bucket == "unclear" else FIELDS)
         self.judged: list[tuple[str, str]] = []
         self.described: list[str] = []
 
     def __enter__(self):
-        self.real = (wcfi_rate.keys_ready, wcfi_rate.classify, wcfi_rate.read_pic)
+        self.real = (pic_rating.keys_ready, pic_rating.classify, pic_rating.read_pic)
 
         async def keys(_aid):
             return self.keys
@@ -792,12 +792,12 @@ class _Rate:
 
         async def read(_aid, image, *, fan_id, words, purpose):
             self.described.append(purpose)
-            return wcfi_rate.PicRead("a close-up of an erect penis", dict(self.fields), wcfi_rate.READ_MODEL)
-        wcfi_rate.keys_ready, wcfi_rate.classify, wcfi_rate.read_pic = keys, classify, read
+            return pic_rating.PicRead("a close-up of an erect penis", dict(self.fields), pic_rating.READ_MODEL)
+        pic_rating.keys_ready, pic_rating.classify, pic_rating.read_pic = keys, classify, read
         return self
 
     def __exit__(self, *_):
-        wcfi_rate.keys_ready, wcfi_rate.classify, wcfi_rate.read_pic = self.real
+        pic_rating.keys_ready, pic_rating.classify, pic_rating.read_pic = self.real
 
 
 def _step(msgs, rate, **extra) -> dict:
@@ -863,6 +863,21 @@ def case_rate_pic_before_ask_rates_and_discounts():
     assert [c["purpose"] for c in llm.calls] == [api.PURPOSE], llm.calls
 
 
+def case_rate_photo_reader_gets_all_words_in_the_fan_turn():
+    _rule(PPV)
+    messages = [*MSGS5, ("out", "gift"), ("in", "first words"), ("in", "photo caption")]
+    with _Rate("big") as fake:
+        r, _ = _post(_step(messages, STEP, photo=_jpeg()), FakeLLM(reply=RATING))
+    assert r.json()["reason"] == "rated", r.text
+    assert fake.judged[0][1] == "first words\nphoto caption", fake.judged
+
+
+def case_text_only_time_keeps_the_normal_test_chat_reply():
+    _rule(PPV)
+    r, _ = _post(_body([("out", "hey"), ("in", "see u at 16:00")]))
+    assert r.json()["parts"] == [REPLY], r.text
+
+
 def case_rate_under_18_words_flag_without_a_reply():
     _rule(PPV)
     with _Rate("big") as fake:
@@ -874,7 +889,7 @@ def case_rate_under_18_words_flag_without_a_reply():
 
 def case_rate_jev_down_chats_on_without_a_rating():
     _rule(PPV)
-    with _Rate(None, fields=wcfi_rate.blank_fields()) as fake:
+    with _Rate(None, fields=pic_rating.blank_fields()) as fake:
         r, llm = _post(_step([*MSGS5, ("out", "gift"), ("in", "pic")], STEP, photo=_jpeg()))
     got = r.json()
     assert got["done"] is False and got["parts"] == [REPLY] and len(fake.judged) == 1, got
@@ -886,7 +901,7 @@ def case_rate_jev_down_after_a_read_that_saw_a_penis_rates_the_fallback():
     with _Rate(None):
         r, _ = _post(_step([*MSGS5, ("out", "gift"), ("in", "pic")], STEP, photo=_jpeg()), FakeLLM(reply=RATING))
     got = r.json()["rate"]
-    assert got["bucket"] == wcfi_rate.FALLBACK and got["score"] == wcfi_rate.SCORES[wcfi_rate.FALLBACK], got
+    assert got["bucket"] == pic_rating.FALLBACK and got["score"] == pic_rating.SCORES[pic_rating.FALLBACK], got
 
 
 def case_rate_shows_the_field_grid_score_and_probs():
@@ -915,13 +930,13 @@ def case_rate_unclear_asks_once_then_chats_on():
 def case_rate_unclear_top_with_a_penis_in_the_read_is_rated():
     _rule(PPV)
     probs = {"unclear": 0.61, "not_dick_pic": 0.2, "cute": 0.08, "nice": 0.05}
-    soft = {**wcfi_rate.blank_fields(), "state": "soft", "pubes": "natural"}
+    soft = {**pic_rating.blank_fields(), "state": "soft", "pubes": "natural"}
     with _Rate("unclear", probs=probs, fields=soft):
         r, _ = _post(_step([*MSGS5, ("out", "gift"), ("in", "rate it")], STEP, photo=_jpeg()), FakeLLM(reply=RATING))
     got = r.json()
     assert got["reason"] == "rated" and wcfi_settings.RATE_UNCLEAR_LINE not in got["parts"], got
     assert got["rate"]["bucket"] == "cute" and got["rate"]["score"] == 8 and got["rate"]["probs"] == probs, got
-    with _Rate("unclear", probs=probs, fields=wcfi_rate.blank_fields()):
+    with _Rate("unclear", probs=probs, fields=pic_rating.blank_fields()):
         got = _post(_step([*MSGS5, ("out", "gift"), ("in", "rate it")], STEP, photo=_jpeg()))[0].json()
     assert got["parts"] == [wcfi_settings.RATE_UNCLEAR_LINE] and got["rate"]["step"] == "reask", got
 
@@ -1054,7 +1069,7 @@ def case_bot_pic_rates_then_chat_keeps_the_joke():
             assert "LAST PIC (you gave it 9/10): a close-up of an erect penis\n" in user, user
             assert "DIFFERENT THIS TIME: (nothing)\n" in user and "ooo u want another rate" in user, user
     ratings = state["ratings"]
-    assert len(ratings) == wcfi_rate.HISTORY_MAX + 1 and ratings[0]["bucket"] == "nice", ratings
+    assert len(ratings) == pic_rating.HISTORY_MAX + 1 and ratings[0]["bucket"] == "nice", ratings
     assert "big" not in [x["bucket"] for x in ratings], ratings
 
 
@@ -1118,6 +1133,22 @@ def case_forced_bot_opener_checks_keys_even_with_the_live_feature_off():
     with _Rate(keys=False):
         got = _post({**_body(OPENED), "bot_opener": True})[0].json()
     assert got["parts"] == [REPLY] and got["bot"]["step"] == "no_keys", got
+
+
+def case_first_turn_age_disclosure_blocks_test_bot_lines_and_models():
+    _rule({**PPV, "max_fan_messages": 10})
+    with _Rate("big") as fake:
+        r, llm = _post({**_body([("out", "hey"), ("in", "I'm 17")]), "bot_opener": True})
+    got = r.json()
+    assert got["done"] is True and got["reason"] == "flagged" and got["parts"] == [], got
+    assert not llm.calls and not fake.judged
+
+
+def case_photo_without_a_fan_turn_cannot_call_a_model():
+    _rule(PPV)
+    with _Rate("big") as fake:
+        r, llm = _post(_step([], STEP, photo=_jpeg()))
+    assert r.status_code == 422 and not llm.calls and not fake.judged, r.text
 
 
 if __name__ == "__main__":

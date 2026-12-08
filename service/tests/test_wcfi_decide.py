@@ -11,7 +11,7 @@ from typing import get_args  # noqa: E402
 from automations import wcfi_decide as d  # noqa: E402
 from automations.wcfi_decide import Ask, ClosePpv, FanSnapshot, RateSnap, RateStep, Skip, decide  # noqa: E402
 
-OK = FanSnapshot(listed=False, mid_funnel=False, forced=False, his_turn=True,
+OK = FanSnapshot(listed=False, graduation_listed=False, mid_funnel=False, forced=False, his_turn=True,
                  handoff=False, has_fan_row=True, paused=False, muted_creator=False,
                  promo_spam=False, content_payer=False, gather_done=False,
                  fan_msg_n=3, max_fan_messages=10, closing_due=False)
@@ -127,7 +127,7 @@ def case_msg_id_of() -> None:
         assert d.msg_id_of(result) == want, (result, d.msg_id_of(result))
 
 
-R = RateSnap(bought=False, expired=False, rated=False, asked=False, pic=False, turns=0, after=2)
+R = RateSnap(bought=False, expired=False, discount_pending=False, ask_satisfied=False, pic=False, turns=0, after=2)
 
 
 def case_rate_step_rows() -> None:
@@ -139,29 +139,29 @@ def case_rate_step_rows() -> None:
         ("step switched off", {"expired": True, "pic": True}, {}, RateStep("graduate")),
         ("one turn after close", {"turns": 1}, {}, RateStep("chat")),
         ("two turns, no buy", {"turns": 2}, {}, RateStep("ask")),
-        ("asked, one turn no pic", {"asked": True, "turns": 1}, {}, RateStep("chat")),
-        ("asked, two turns no pic", {"asked": True, "turns": 2}, {}, RateStep("graduate")),
+        ("asked, one turn no pic", {"ask_satisfied": True, "turns": 1}, {}, RateStep("chat")),
+        ("asked, two turns no pic", {"ask_satisfied": True, "turns": 2}, {}, RateStep("graduate")),
         ("pic before the ask", {"pic": True}, {}, RateStep("rate")),
-        ("pic after the ask", {"asked": True, "pic": True, "turns": 3}, {}, RateStep("rate")),
-        ("rated, discount pending (restart)", {"rated": True}, {"his_turn": False}, RateStep("finish")),
-        ("rated but paused", {"rated": True}, {"paused": True}, Skip("paused")),
-        ("discount failed last tick: retried", {"rated": True, "turns": 4}, {"his_turn": False}, RateStep("finish")),
-        ("discount retry past the TTL", {"rated": True, "expired": True}, {"his_turn": False}, RateStep("graduate")),
-        ("rated, bought before the discount", {"rated": True, "bought": True}, {}, RateStep("graduate")),
+        ("pic after the ask", {"ask_satisfied": True, "pic": True, "turns": 3}, {}, RateStep("rate")),
+        ("rated, discount pending (restart)", {"discount_pending": True}, {"his_turn": False}, RateStep("finish")),
+        ("rated but paused", {"discount_pending": True}, {"paused": True}, Skip("paused")),
+        ("discount failed last tick: retried", {"discount_pending": True, "turns": 4}, {"his_turn": False}, RateStep("finish")),
+        ("discount retry past the TTL", {"discount_pending": True, "expired": True}, {"his_turn": False}, RateStep("graduate")),
+        ("rated, bought before the discount", {"discount_pending": True, "bought": True}, {}, RateStep("graduate")),
         ("pic while forced (outside the audience)", {"pic": True}, {"forced": True}, RateStep("rate")),
         ("we spoke last, no pic", {"turns": 1}, {"his_turn": False}, Skip("not_turn")),
         ("cutoff-closed fan keeps the step", {"turns": 1}, {"fan_msg_n": 40}, RateStep("chat")),
         ("payer gate is folded into bought by snap_of", {}, {"content_payer": True}, RateStep("chat")),
         ("listed still wins", {"bought": True}, {"listed": True}, Skip("listed")),
         ("muted creator", {"pic": True}, {"muted_creator": True}, Skip("muted")),
-        ("rated + skip-listed, new pic", {"follow": True, "pic": True}, {"listed": True}, RateStep("rerate")),
-        ("follow-up waits for his turn", {"follow": True, "pic": True}, {"listed": True, "his_turn": False},
+        ("rated + skip-listed, new pic", {"follow": True, "pic": True}, {"listed": True, "graduation_listed": True}, RateStep("rerate")),
+        ("follow-up waits for his turn", {"follow": True, "pic": True}, {"listed": True, "graduation_listed": True, "his_turn": False},
          Skip("not_turn")),
         ("follow-up never passes the blacklist", {"follow": True, "pic": True},
-         {"listed": True, "blacklisted": True}, Skip("listed")),
-        ("follow-up while paused", {"follow": True, "pic": True}, {"listed": True, "paused": True}, Skip("paused")),
+         {"listed": True, "graduation_listed": False}, Skip("listed")),
+        ("follow-up while paused", {"follow": True, "pic": True}, {"listed": True, "graduation_listed": True, "paused": True}, Skip("paused")),
         ("landed rating, commit lost: replays off-turn", {"pending": True}, {"his_turn": False}, RateStep("rate")),
-        ("landed re-rating, commit lost", {"follow": True, "pending": True}, {"listed": True, "his_turn": False},
+        ("landed re-rating, commit lost", {"follow": True, "pending": True}, {"listed": True, "graduation_listed": True, "his_turn": False},
          RateStep("rerate")),
         ("replay still waits out a pause", {"pending": True}, {"his_turn": False, "paused": True}, Skip("paused")),
     ]

@@ -8,7 +8,7 @@ export type Action =
   | { type: "rename"; name: string }
   | { type: "toggle"; accountId: string }
   | { type: "selectAll"; accountIds: string[] }
-  | { type: "deselectAll" }
+  | { type: "deselectAll"; accountIds: string[] }
   | { type: "close" };
 
 export function modelGroupFormReducer(state: ModelGroupForm, action: Action): ModelGroupForm {
@@ -33,17 +33,19 @@ export function modelGroupFormReducer(state: ModelGroupForm, action: Action): Mo
         accountIds: [...state.accountIds, ...action.accountIds.filter((id) => !state.accountIds.includes(id))],
       };
     case "deselectAll":
-      return state && { ...state, accountIds: [] };
+      return state && { ...state, accountIds: state.accountIds.filter((id) => !action.accountIds.includes(id)) };
     case "close":
       return null;
   }
 }
 
-export function canSubmit(form: ModelGroupForm): boolean {
-  return !!form && form.name.trim() !== "" && form.accountIds.length > 0;
+export function canSubmit(form: ModelGroupForm, visible: ReadonlySet<string>): boolean {
+  return !!form && form.name.trim() !== "" && form.accountIds.some((id) => visible.has(id));
 }
 
-export function buildPayload(form: ModelGroupForm, newId: () => string): ModelGroup | null {
-  if (!form || !canSubmit(form)) return null;
-  return { id: form.id ?? newId(), name: form.name.trim(), accountIds: form.accountIds };
+export function buildPayload(
+  form: ModelGroupForm, newId: () => string, visible: ReadonlySet<string>, known: ReadonlySet<string>,
+): ModelGroup | null {
+  if (!form || !canSubmit(form, visible)) return null;
+  return { id: form.id ?? newId(), name: form.name.trim(), accountIds: form.accountIds.filter((id) => known.has(id)) };
 }

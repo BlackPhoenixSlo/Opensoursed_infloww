@@ -4,7 +4,7 @@
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useReducer, useRef, useState } from "react";
 import { Lock, X } from "lucide-react";
 
-import { usePlatformAccounts } from "@/hooks/useAccounts";
+import { useUngroupedPlatformAccounts } from "@/hooks/useAccounts";
 import { useAccountRow } from "@/hooks/useAccountRow";
 import { useAccountPlatform, useCanOrFallback } from "@/hooks/useCan";
 import {
@@ -65,7 +65,7 @@ export function MassMessageComposer({
   labelExtras = false,
 }: MassMessageComposerProps) {
   const online = mode === "online";
-  const platformAccounts = usePlatformAccounts();
+  const platformAccounts = useUngroupedPlatformAccounts();
   const fallbackPlatform = useFallbackPlatform();
   const launchPlatform = useAccountPlatform(forcedAccountId);
   const launchRow = useAccountRow(forcedAccountId);

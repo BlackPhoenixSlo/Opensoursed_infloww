@@ -55,8 +55,8 @@ COUNTERS = ("skipped_listed", "skipped_not_turn", "turn_handoffs", "skipped_spam
 class RateSnap:
     bought: bool
     expired: bool
-    rated: bool
-    asked: bool
+    discount_pending: bool
+    ask_satisfied: bool
     pic: bool
     turns: int
     after: int
@@ -80,8 +80,8 @@ class FanSnapshot:
     fan_msg_n: int              # his substantive inbound count
     max_fan_messages: int       # the runaway cutoff
     closing_due: bool           # a closing PPV is set AND he has not had it (gather_close_at)
+    graduation_listed: bool
     rate: RateSnap | None = None
-    blacklisted: bool = False
     opener_pending: bool = False
 
 
@@ -128,12 +128,12 @@ def rate_action(r: RateSnap) -> RateAction:
         return "rerate"
     if r.bought or r.expired:
         return "graduate"
-    if r.rated:
+    if r.discount_pending:
         return "finish"
     if r.pic or r.pending:
         return "rate"
     if r.turns >= r.after:
-        return "graduate" if r.asked else "ask"
+        return "graduate" if r.ask_satisfied else "ask"
     return "chat"
 
 
@@ -148,7 +148,7 @@ def fan_turns(dirs) -> int:
 
 def decide(snap: FanSnapshot) -> Verdict:
     r = snap.rate
-    if snap.blacklisted or snap.listed and not (r is not None and r.follow):
+    if snap.listed and not (snap.graduation_listed and r is not None and r.follow):
         return Skip("listed")
     if snap.mid_funnel and not snap.forced:
         return Skip("mid_funnel")
@@ -156,7 +156,7 @@ def decide(snap: FanSnapshot) -> Verdict:
         return RateStep("graduate")
     h = snap.handoff
     replay = snap.opener_pending or r is not None and r.pending
-    if not h and not snap.his_turn and not replay and not (r is not None and r.rated):
+    if not h and not snap.his_turn and not replay and not (r is not None and r.discount_pending):
         return Skip("not_turn")
     if snap.paused:
         return Skip("paused", h)

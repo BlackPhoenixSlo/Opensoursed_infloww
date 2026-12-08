@@ -1,5 +1,5 @@
 import "@testing-library/jest-dom/vitest";
-import { afterEach, beforeEach, vi } from "vitest";
+import { afterAll, afterEach, beforeEach, vi } from "vitest";
 
 import { EXIT_GHOST } from "@/hooks/layerMarks";
 
@@ -40,4 +40,6 @@ if (typeof HTMLElement !== "undefined") { // not in `@vitest-environment node` f
   });
   Object.defineProperty(HTMLElement.prototype, "getAnimations", { configurable: true, writable: true, value: () => [] });
   afterEach(() => { for (const g of document.querySelectorAll(`.${EXIT_GHOST}`)) g.remove(); });
+  // TanStack batches notifies on setTimeout(0); one still queued at teardown renders into a torn-down jsdom ("window is not defined").
+  afterAll(() => vi.isFakeTimers() ? undefined : new Promise<void>((r) => setTimeout(r, 0)));
 }

@@ -108,11 +108,17 @@ export function useFullAiTestChat(accountId: string) {
   }, [accountId, state, qc]);
 
   useEffect(() => {
-    const timers = UI_SIDES.flatMap((ui) => {
+    const timers: ReturnType<typeof setTimeout>[] = [];
+    // A timer can fire a few ms early by Date.now(), which the reducer ignores: arm again until the wait is over.
+    const arm = (ui: UiSide, at: number) => timers.push(setTimeout(() => {
+      const now = Date.now();
+      if (now < at) arm(ui, at);
+      else dispatch({ type: "reveal", side: ui, now });
+    }, Math.max(0, at - Date.now())));
+    for (const ui of UI_SIDES) {
       const at = ui === "L" ? L.revealAt : R.revealAt;
-      if (at === null) return [];
-      return [setTimeout(() => dispatch({ type: "reveal", side: ui, now: Date.now() }), Math.max(0, at - Date.now()))];
-    });
+      if (at !== null) arm(ui, at);
+    }
     return () => timers.forEach(clearTimeout);
   }, [L.revealAt, R.revealAt]);
 

@@ -122,7 +122,7 @@ export function useNotificationDelta(): void {
         seedMoneyList(qc, arrival);
 
         const ping = (resolvedId: FanId | null | undefined) => {
-          if (!currentTargets.current.includes(aid) || (resolvedId != null && !allowsDisplayedInbox(aid, resolvedId))) return;
+          if (!currentTargets.current.includes(aid) || !allowsDisplayedInbox(aid, resolvedId)) return;
           const resolved = resolvedId == null ? arrival : { ...arrival, user: { ...user, id: resolvedId },
             href: notificationHref(aid, { ...user, id: resolvedId }, { refresh: isMoney(typeKey) }) };
           if (claimUnseen(aid, id)) pingNotification(settingsFor(aid), resolved);

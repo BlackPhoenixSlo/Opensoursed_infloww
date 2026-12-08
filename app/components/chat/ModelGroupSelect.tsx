@@ -1,11 +1,11 @@
 "use client";
 
-import { useMemo, useReducer, type Dispatch } from "react";
+import { useCallback, useMemo, useReducer, useRef, type Dispatch } from "react";
 import { ChevronDown, Pencil, Plus } from "lucide-react";
 
 import { AccountAvatarPicture } from "@/components/ui/AccountAvatarPicture";
-import { useModelGroups } from "@/contexts/ModelGroupContext";
-import { useUngroupedPlatformAccounts } from "@/hooks/useAccounts";
+import { useModelGroups, type ModelGroupsHandle } from "@/contexts/ModelGroupContext";
+import { useAccounts } from "@/hooks/useAccounts";
 import { MP } from "@/lib/messagesPro";
 import { newOpId } from "@/lib/opId";
 import type { AccountMeta } from "@/lib/relay";
@@ -18,100 +18,103 @@ const O = MP.ours.ModelGroupSelect;
 
 export function ModelGroupSelect({ className }: { className: string }) {
   const handle = useModelGroups();
-  const creators = useUngroupedPlatformAccounts();
-  const live = useMemo(() => new Set(creators.map((a) => a.id)), [creators]);
-  const { open, setOpen, ref, triggerProps, menuProps } = useFanListMenu<HTMLDivElement>();
-  const [form, dispatch] = useReducer(modelGroupFormReducer, null);
+  const trigger = useRef<HTMLButtonElement>(null);
+  const restoreFocus = useCallback(() => trigger.current?.focus(), []);
+  const { open, setOpen, ref, triggerProps, menuProps } = useFanListMenu<HTMLDivElement>(restoreFocus);
   if (!handle) return null;
-  const { groups, active, ready, pick, save, remove } = handle;
-
-  const done = () => {
-    setOpen(false);
-    dispatch({ type: "close" });
-  };
-  const choose = (id: string | null) => {
-    done();
-    pick(id);
-  };
-  const submit = () => {
-    const group = buildPayload(form, newOpId);
-    if (!group) return;
-    save(group);
-    if (!form?.id || active?.id === group.id) pick(group.id);
-    done();
-  };
 
   return (
     <div ref={ref} className="flex">
       <button
         type="button"
         {...triggerProps}
-        onClick={() => {
-          dispatch({ type: "close" });
-          triggerProps.onClick();
-        }}
-        disabled={!ready}
+        ref={trigger}
+        disabled={!handle.ready}
         aria-label="Model groups"
-        aria-haspopup="true"
         title="Model groups"
         className={cn(O.caret, "grid place-items-center transition-colors disabled:opacity-50", className)}
       >
         <ChevronDown aria-hidden className={O.caretIcon} />
       </button>
-      {open && (
-        <section {...menuProps} aria-label={form ? "Edit model group" : "Model groups"} className={cn(MENU, O.place)}>
-          {form ? (
-            <GroupForm
-              form={form}
-              creators={creators}
-              dispatch={dispatch}
-              onSave={submit}
-              onDelete={() => {
-                if (form.id) remove(form.id);
-                dispatch({ type: "close" });
-              }}
-            />
-          ) : (
-            <>
-              <button type="button" aria-pressed={active === null} onClick={() => choose(null)} className={MENU_ITEM}>
-                <Tick on={active === null} />
-                <span>All Models</span>
-              </button>
-              {groups.map((g) => (
-                <div key={g.id} className="flex items-center">
-                  <button
-                    type="button"
-                    aria-pressed={active?.id === g.id}
-                    onClick={() => choose(g.id)}
-                    className={cn(MENU_ITEM, "min-w-0 flex-1")}
-                  >
-                    <Tick on={active?.id === g.id} />
-                    <span className="min-w-0 truncate">{g.name}</span>
-                    <span className={cn(MP.menu.meta, "ml-auto flex-none text-fg-dim")}>
-                      {g.accountIds.filter((id) => live.has(id)).length}
-                    </span>
-                  </button>
-                  <button
-                    type="button"
-                    aria-label={`Edit group ${g.name}`}
-                    title="Edit group"
-                    onClick={() => dispatch({ type: "edit", group: g })}
-                    className={cn(O.edit, "grid flex-none place-items-center text-fg-dim hover:text-fg hover:bg-bg-elev-1")}
-                  >
-                    <Pencil aria-hidden className={O.editIcon} />
-                  </button>
-                </div>
-              ))}
-              <div role="separator" className={cn(MP.menu.divider, "bg-border")} />
-              <button type="button" onClick={() => dispatch({ type: "new" })} className={MENU_ITEM}>
-                <Plus aria-hidden className={O.editIcon} />
-                <span>New group…</span>
-              </button>
-            </>
-          )}
-        </section>
-      )}
+      {open && <GroupMenu handle={handle} id={menuProps.id} close={() => {
+        setOpen(false);
+        restoreFocus();
+      }} />}
     </div>
+  );
+}
+
+function GroupMenu({ handle, id, close }: { handle: ModelGroupsHandle; id: string; close: () => void }) {
+  const { groups, active, roster: creators, pick, save, remove } = handle;
+  const accounts = useAccounts().data?.accounts;
+  const known = useMemo(() => new Set(accounts?.map((a) => a.id)), [accounts]);
+  const live = useMemo(() => new Set(creators.map((a) => a.id)), [creators]);
+  const [form, dispatch] = useReducer(modelGroupFormReducer, null);
+
+  const choose = (groupId: string | null) => {
+    pick(groupId);
+    close();
+  };
+  const submit = () => {
+    const group = buildPayload(form, newOpId, live, known);
+    if (!group) return;
+    save(group, { activate: !form?.id || active?.id === group.id });
+    close();
+  };
+
+  return (
+    <section id={id} aria-label={form ? "Edit model group" : "Model groups"} className={cn(MENU, O.place)}>
+      {form ? (
+        <GroupForm
+          form={form}
+          creators={creators}
+          visible={live}
+          dispatch={dispatch}
+          onSave={submit}
+          onDelete={() => {
+            if (form.id) remove(form.id);
+            dispatch({ type: "close" });
+          }}
+        />
+      ) : (
+        <>
+          <button type="button" aria-pressed={active === null} onClick={() => choose(null)} className={MENU_ITEM}>
+            <Tick on={active === null} />
+            <span>All Models</span>
+          </button>
+          {groups.map((g) => (
+            <div key={g.id} className="flex items-center">
+              <button
+                type="button"
+                aria-pressed={active?.id === g.id}
+                onClick={() => choose(g.id)}
+                className={cn(MENU_ITEM, "min-w-0 flex-1")}
+              >
+                <Tick on={active?.id === g.id} />
+                <span className="min-w-0 truncate">{g.name}</span>
+                <span className={cn(MP.menu.meta, "ml-auto flex-none text-fg-dim")}>
+                  {g.accountIds.filter((id) => live.has(id)).length}
+                </span>
+              </button>
+              <button
+                type="button"
+                aria-label={`Edit group ${g.name}`}
+                title="Edit group"
+                onClick={() => dispatch({ type: "edit", group: g })}
+                className={cn(O.edit, "grid flex-none place-items-center text-fg-dim hover:text-fg hover:bg-bg-elev-1")}
+              >
+                <Pencil aria-hidden className={O.editIcon} />
+              </button>
+            </div>
+          ))}
+          <div role="separator" className={cn(MP.menu.divider, "bg-border")} />
+          <button type="button" onClick={() => dispatch({ type: "new" })} className={MENU_ITEM}>
+            <Plus aria-hidden className={O.editIcon} />
+            <span>New group…</span>
+          </button>
+        </>
+      )}
+    </section>
   );
 }
 
@@ -119,9 +122,10 @@ function Tick({ on }: { on: boolean }) {
   return <span aria-hidden className="w-4 text-center">{on ? "✓" : ""}</span>;
 }
 
-function GroupForm({ form, creators, dispatch, onSave, onDelete }: {
+function GroupForm({ form, creators, visible, dispatch, onSave, onDelete }: {
   form: NonNullable<ModelGroupForm>;
   creators: AccountMeta[];
+  visible: ReadonlySet<string>;
   dispatch: Dispatch<Action>;
   onSave: () => void;
   onDelete: () => void;
@@ -148,12 +152,12 @@ function GroupForm({ form, creators, dispatch, onSave, onDelete }: {
         <span className="mr-auto uppercase">Creators</span>
         <button
           type="button"
-          onClick={() => dispatch({ type: "selectAll", accountIds: creators.map((a) => a.id) })}
+          onClick={() => dispatch({ type: "selectAll", accountIds: [...visible] })}
           className="hover:text-fg"
         >
           Select all
         </button>
-        <button type="button" onClick={() => dispatch({ type: "deselectAll" })} className="hover:text-fg">
+        <button type="button" onClick={() => dispatch({ type: "deselectAll", accountIds: [...visible] })} className="hover:text-fg">
           Deselect all
         </button>
       </div>
@@ -185,7 +189,7 @@ function GroupForm({ form, creators, dispatch, onSave, onDelete }: {
         </button>
         <button
           type="submit"
-          disabled={!canSubmit(form)}
+          disabled={!canSubmit(form, visible)}
           className={cn(O.action, "bg-accent text-white disabled:opacity-50 disabled:cursor-not-allowed")}
         >
           Save

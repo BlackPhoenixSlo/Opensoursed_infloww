@@ -7,7 +7,7 @@ const h = vi.hoisted(() => ({
   platformAccounts: [] as AccountMeta[],
   scope: { kind: "all" } as { kind: "all" } | { kind: "model"; accountId: string },
 }));
-vi.mock("@/hooks/useAccounts", () => ({ usePlatformAccounts: () => h.platformAccounts }));
+vi.mock("@/hooks/useAccounts", () => ({ useUngroupedPlatformAccounts: () => h.platformAccounts }));
 vi.mock("@/contexts/ScopeContext", () => ({ useScope: () => ({ scope: h.scope }) }));
 vi.mock("@/hooks/useAllModelsInclude", () => ({ useAllModelsInclude: () => ({ isIncluded: () => true, toggle: vi.fn() }) }));
 

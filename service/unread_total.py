@@ -7,6 +7,7 @@ import re
 import sys
 import threading
 import time
+from contextlib import suppress
 from typing import Any
 from urllib.parse import urlsplit
 
@@ -64,8 +65,9 @@ def _moved(aid: str) -> bool:
     nxt = _slot(aid)
     was = _shown[aid]["grey"] if aid in _shown else None
     if nxt["grey"] != was:
-        log.info("badge_grey account=%s state=%s reason=%s", aid, "off" if nxt["grey"] is None else "on",
-                 nxt["grey"] or was)
+        with suppress(Exception):
+            log.info("badge_grey account=%s state=%s reason=%s", aid, "off" if nxt["grey"] is None else "on",
+                     nxt["grey"] or was)
     v = _v.get(aid, 0)
     w = decide.badge_version(_shown.get(aid, _UNSEEDED), nxt, v)
     _shown[aid] = nxt
@@ -99,10 +101,12 @@ def observe(account_id: str, me_body: Any, asked_at: int) -> None:
             dropped = held.n is not None and st.n is None
             _held[account_id] = st
             moved = _moved(account_id)
-        if dropped:
-            log.warning("unread_total_unconfirmed account=%s: a /users/me answer without chatMessagesCount", account_id)
         if moved:
             shared_refresher.note_values(account_id)
+        if dropped:
+            with suppress(Exception):
+                log.warning("unread_total_unconfirmed account=%s: a /users/me answer without chatMessagesCount",
+                            account_id)
         return
     with _lock:
         held = _held.get(account_id, decide.State())
@@ -112,15 +116,16 @@ def observe(account_id: str, me_body: Any, asked_at: int) -> None:
         _held[account_id] = st
         moved = _moved(account_id)
         restricted, shown = _r.get(account_id), _shown.get(account_id) or {}
-    log.info("unread_total_seen account=%s of=%d asked_at=%d r=%s served=%s grey=%s ru=%d r_at=%s stale=%d src=%s",
-             account_id, n, asked_at, "-" if restricted is None else restricted[0].n, _dash(shown.get("n")),
-             _dash(shown.get("grey")), int(restricted is not None and restricted[0].uncertain),
-             "-" if restricted is None else restricted[1], int(stale), of_call_counter.caller_kind().replace(" ", "_"))
-    if decide.LOG_DRIFT in actions:
-        log.info("unread_total_drift account=%s dir=%s expected=%s observed=%s",
-                 account_id, "down" if n < (want or 0) else "up", want, n)
     if moved:
         shared_refresher.note_values(account_id)
+    with suppress(Exception):
+        log.info("unread_total_seen account=%s of=%d asked_at=%d r=%s served=%s grey=%s ru=%d r_at=%s stale=%d src=%s",
+                 account_id, n, asked_at, "-" if restricted is None else restricted[0].n, _dash(shown.get("n")),
+                 _dash(shown.get("grey")), int(restricted is not None and restricted[0].uncertain),
+                 "-" if restricted is None else restricted[1], int(stale), of_call_counter.caller_kind().replace(" ", "_"))
+        if decide.LOG_DRIFT in actions:
+            log.info("unread_total_drift account=%s dir=%s expected=%s observed=%s",
+                     account_id, "down" if n < (want or 0) else "up", want, n)
 
 
 def socket_opened(client: Any) -> None:

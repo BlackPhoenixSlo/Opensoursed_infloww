@@ -4,6 +4,7 @@ import _harness  # noqa: E402  (first: temp DB)
 
 _harness.bootstrap()
 
+import asyncio  # noqa: E402
 import contextlib  # noqa: E402
 import importlib  # noqa: E402
 import json  # noqa: E402
@@ -227,6 +228,35 @@ async def case_no_unread_total_platform_never_greys():
         assert lines == [] and unread_total.snapshot(A) is None, lines
         assert unread_total.badge_versions(frozenset({A})) == {}, "no badge state moved"
         assert not unread_total.restricted_unknown(A), "no seed read for a platform without the total"
+
+
+async def case_throwing_logger_still_publishes_of_badges():
+    class BrokenLog(logging.Handler):
+        def emit(self, record):
+            if record.getMessage().startswith(prefix):
+                raise ValueError("logger broke")
+
+    for prefix in ("unread_total_seen ", "badge_grey ", "unread_total_unconfirmed "):
+        with _world():
+            now = int(time.time() * 1000)
+            unread_total.set_restricted_unread(A, Restricted(0, False, 0), now)
+            if prefix.startswith("unread_total_unconfirmed"):
+                unread_total.observe(A, {"chatMessagesCount": 2}, now + 1)
+            shared_refresher._relay_loop = asyncio.get_running_loop()
+            shared_refresher._state = shared_refresher.decide.State(
+                shown={A: {"cycle_s": 600, "live": "up", "values": shared_refresher._values_of(A)}})
+            sink = BrokenLog()
+            unread_total.log.addHandler(sink)
+            try:
+                me = "/api2/v2/users/me"
+                body = {} if prefix.startswith("unread_total_unconfirmed") else {"chatMessagesCount": 5}
+                unread_total.observe_response(A, "GET", me, _Resp(me, body), now + 2)
+                await asyncio.sleep(0)
+            finally:
+                unread_total.log.removeHandler(sink)
+            snap = shared_refresher.snapshot(A)
+            assert snap["seq"] == 1, (prefix, snap)
+            assert snap["values"]["unread_total"]["n"] == body.get("chatMessagesCount"), snap
 
 
 _harness.run()

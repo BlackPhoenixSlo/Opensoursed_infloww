@@ -1,8 +1,8 @@
 "use client";
 
-import { useCallback, useEffect, useLayoutEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 
-import { readInboxPicks, registerInboxPickGate, useEffectiveInbox } from "@/hooks/useInboxPickGate";
+import { readInboxPicks, useDisplayedInboxPickGate, useEffectiveInbox } from "@/hooks/useInboxPickGate";
 import { chatAccountOf } from "@/lib/chatsCache";
 import { INBOX_GROUP_EVENT, pickScopeKeys, withInboxGroup, withInboxGroups, type InboxGroupPicks } from "@/lib/inboxGroupPicks";
 import { writeStored } from "@/lib/storageSync";
@@ -19,7 +19,7 @@ export function useInboxGroup(accountIds: readonly string[]) {
   const key = accountIds.join(",");
   const [selection, setSelection] = useState<{ key: string; picks: InboxGroupPicks }>({ key, picks: {} });
   const { scope, scopeKey, storageKey } = useEffectiveInbox(accountIds, selection.key === key ? selection.picks : undefined);
-  useLayoutEffect(() => registerInboxPickGate(accountIds, scope.of), [accountIds, scope.of]);
+  useDisplayedInboxPickGate(accountIds, scope.of);
   if (selection.key !== key) setSelection({ key, picks: {} });
   const writePick = useCallback((update: (cur: InboxGroupPicks) => InboxGroupPicks) => {
     if (storageKey === null) setSelection((prev) => ({ ...prev, picks: update(prev.picks) }));

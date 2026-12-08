@@ -47,7 +47,7 @@ describe("inModelGroup", () => {
   it.each<[string, string[] | null, string[]]>([
     ["no group", null, ["a", "b", "c"]],
     ["group", ["c", "a"], ["a", "c"]],
-    ["empty intersection = no group", ["x"], ["a", "b", "c"]],
+    ["no available members", ["x"], []],
   ])("%s", (_name, ids, want) => {
     expect(inModelGroup(rows, ids && new Set(ids)).map((r) => r.id)).toEqual(want);
   });

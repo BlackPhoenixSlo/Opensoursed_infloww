@@ -62,10 +62,12 @@ from side_effect_gate import burst_refusal
 from attribution import write_outbound_attribution
 from automations import (
     _info_jev, cat_stickers, full_ai_chat, full_ai_look, full_ai_owned, full_ai_owner_io, full_ai_photo,
-    full_ai_ppv, full_ai_rerate, full_ai_settle, full_ai_test, full_ai_turn,
+    full_ai_ppv, full_ai_rerate, full_ai_settle, full_ai_test, full_ai_turn, pic_rating,
 )
 from automations import _router_jev as router
 from automations import full_ai_offer_details
+from automations._inbound import TURN_NEUTRAL_KINDS
+from automations.full_ai_decide import SALT_VER, arm_of
 from automations.full_ai_look import Look
 from automations.full_ai_scene import saved_scene, scene_words
 from automations._send_failure import quarantine_if_undeliverable, skip_unreachable_fan
@@ -197,19 +199,25 @@ async def _busy(account_id: str, payload: dict) -> dict:
     return {"skipped": "busy", "tries": tries}
 
 
-def _not_welcome():
-    return or_(Message.automation_kind.is_(None), Message.automation_kind != WELCOME)
+@dataclass(frozen=True)
+class _Flagged:
+    anchor: Message
 
 
-async def load(account_id: str, fan_id: int, client) -> full_ai_turn.TurnFacts | None:
+def _substantive_out():
+    return or_(Message.automation_kind.is_(None),
+               Message.automation_kind.not_in(TURN_NEUTRAL_KINDS | {WELCOME}))
+
+
+async def load(account_id: str, fan_id: int, client) -> full_ai_turn.TurnFacts | _Flagged | None:
     aid, fan = str(account_id), int(fan_id)
     cfg = await full_ai_turn.stored_config(aid)
     side = cfg["checkpoint"]
-    chat = (Message.account_id == aid, Message.fan_id == fan)
+    chat = (Message.account_id == aid, Message.fan_id == fan, Message.is_unsent.is_(False))
     async with get_session() as s:
-        cut = (await s.execute(full_ai_chat._newest_out((*chat, _not_welcome()), true()))).first()
+        cut = (await s.execute(full_ai_chat._newest_out((*chat, _substantive_out()), true()))).first()
         q = select(Message).where(*chat, Message.direction.in_(("in", "out")),
-                                  or_(Message.direction == "in", _not_welcome()))
+                                  or_(Message.direction == "in", _substantive_out()))
         if cut is not None:
             q = q.where(full_ai_chat._after(*cut))
         runs = full_ai_chat.cut_runs((await s.execute(q.order_by(Message.created_at, Message.message_id))).scalars(),
@@ -230,13 +238,17 @@ async def load(account_id: str, fan_id: int, client) -> full_ai_turn.TurnFacts |
         rows = list((await s.execute(select(AiDecision).where(
             AiDecision.account_id == aid, AiDecision.fan_id == fan, AiDecision.mode == MODE)
             .order_by(AiDecision.id))).scalars())
+        f = await s.get(Fan, (aid, fan))
+    if pic_rating.flagged(f):
+        return None
+    if pic_rating.minor_before_rating(turn):
+        return _Flagged(anchor)
     dared, due = full_ai_test.dared_of(rows), full_ai_test.dare_due_of(rows, anchor.created_at)
     photos = bool(side[full_ai_photo.KEY]) or dared or due
     photo = await full_ai_photo.describe_turn(aid, turn, client) if photos else None
     async with get_session() as s:
         thread_rows, _other_lane, _tx = await full_ai_chat._reads(s, aid, fan, run_cut, turn)
         thread_rows = [*thread_rows, *tail]     # a mid-burst Turn: her bubbles already out after his DM
-        f = await s.get(Fan, (aid, fan))
         info = {k: v for k in FAN_INFO_FIELDS
                 if f is not None and isinstance(v := getattr(f, k), str) and v.strip()}
     sold = await full_ai_owned.load_sold(aid, fan)
@@ -264,7 +276,7 @@ async def _mid_burst_runs(s, aid: str, fan: int, chat) -> tuple[list[tuple[tuple
     if a is None:
         return [], []
     later = list((await s.execute(select(Message).where(
-        *chat, Message.direction.in_(("in", "out")), or_(Message.direction == "in", _not_welcome()),
+        *chat, Message.direction.in_(("in", "out")), or_(Message.direction == "in", _substantive_out()),
         full_ai_chat._after(a.created_at, a.message_id)).order_by(Message.created_at, Message.message_id))).scalars())
     if any(m.direction == "out" and m.automation_kind != KIND for m in later):
         return [], []
@@ -385,13 +397,14 @@ async def _attribute(account_id: str, fan_id: int, mid: int, body: str, created_
     return True
 
 
-async def _dm(client, look: Look, text: str, **kw) -> dict | send_ops.Reconciled:
+async def _dm(client, look: Look, text: str, *, ledger_anchor: str | None = None, **kw) -> dict | send_ops.Reconciled:
     """One DM on OF; writes its own `messages` row with OF's text and time (attributed)."""
-    turn = f"{MODE}:{look.row['trigger_key']}"
+    anchor = ledger_anchor or f"{MODE}:{look.row['trigger_key']}"
     res = await ax.of_write_paced(
         look.account_id,
-        lambda: send_ops.automated_sync(look.account_id, "full_ai_live", look.fan_id, turn,
-                                        lambda: client.send_message(look.fan_id, text, **kw), part=look.index),
+        lambda: send_ops.automated_sync(look.account_id, full_ai_rerate.SEND_KIND, look.fan_id, anchor,
+                                        lambda: client.send_message(look.fan_id, text, **kw), part=look.index,
+                                        ledger=ledger_anchor is not None, body={"text": text} if ledger_anchor else None),
         send_purpose=SEND_PURPOSE, tries=1, dm=True,
         min_gap_s=WRITE_GAP_S, before_write=look.before_write)
     if send_ops.is_reconciled(res):
@@ -468,6 +481,8 @@ def _io(account_id: str, fan_id: int, anchor: Message, client, state: _Run,
         if gif:
             row["reply_json"]["parts"].append(gif)
         reply, landed, unknown, stop = row["reply_json"], 0, False, None
+        rating = reply.get("rerate")
+        ledger_anchor = full_ai_rerate.send_anchor(int(rating["pic_id"])) if rating else None
         ppv = next((part for part in reply["parts"] if "ppv" in part), None)
         if ppv is not None and (refused := burst_refusal(aid, fan, [full_ai_ppv.paid_kwargs(ppv["ppv"])])):
             log.info("full_ai_live_stood_down account=%s fan=%s anchor=%s check=platform reason=%s index=%d",
@@ -525,7 +540,10 @@ def _io(account_id: str, fan_id: int, anchor: Message, client, state: _Run,
                 return
             look = replace(look, before_write=lambda look=look: full_ai_look.gate(look))
             try:
-                res = await sender(client, look)
+                if ledger_anchor is not None:
+                    res = await _dm(client, look, part["text"], ledger_anchor=ledger_anchor)
+                else:
+                    res = await sender(client, look)
             except full_ai_look.Stand as e:
                 dm_rate.release(aid)
                 await full_ai_look.after_look(e.look, e.why)
@@ -581,8 +599,6 @@ def _io(account_id: str, fan_id: int, anchor: Message, client, state: _Run,
         if (missed and not unknown and "offer_dropped" not in reply
                 and any(row.get(c) is not None for c in full_ai_ppv.OFFER_COLS)):
             await _drop_offer(row, "send" if stop is None else stop[1] if stop[0] == "offer_valid" else "stood_down")
-        if "rerate" in reply and not unknown:
-            reply["rerate"]["whole"] = landed == len(reply["parts"])
         row["status"] = ("sent" if landed else "unconfirmed" if unknown
                          else "no_send" if stop is not None else "failed")
         if landed or (stop is not None and stop[0] == "overtaken"):
@@ -606,8 +622,8 @@ def _io(account_id: str, fan_id: int, anchor: Message, client, state: _Run,
                     return await _row_id(row)
             if state.refused is None:
                 await _write_facts(s, aid, fan, fan_updates(loaded or {}, row["reply_json"].get("fan_info") or {}))
-            if (row["reply_json"].get("rerate") or {}).get("whole"):
-                await full_ai_rerate.land(s, aid, fan, row["reply_json"]["rerate"])
+            if (rating := row["reply_json"].get("rerate")) and full_ai_turn.burst_landed(row):
+                await full_ai_rerate.land(s, aid, fan, int(rating["pic_id"]), rating["record"])
         return int(rid)
 
     return full_ai_turn.TurnIO(TRIGGER_KIND, full_ai_test.hold, send, record)
@@ -727,7 +743,7 @@ async def _queue_ends(aid: str, rule_id: int, now: datetime, fans, since: dateti
         log.warning("full_ai_live_sweep_config_failed account=%s: no Turn queued", aid, exc_info=True)
         return 0, 0, None
     chat = (Message.account_id == aid, Message.direction.in_(("in", "out")),
-            or_(Message.direction == "in", _not_welcome()))
+            or_(Message.direction == "in", _substantive_out()))
     rn = func.row_number().over(partition_by=Message.fan_id,
                                 order_by=(Message.created_at.desc(), Message.message_id.desc())).label("rn")
     ends = select(Message.fan_id, Message.message_id, Message.created_at, Message.direction, rn).where(
@@ -792,10 +808,23 @@ async def run(account_id: str, payload: dict, *, run_id: int) -> dict:
         _running.discard(key)
 
 
+async def _record_flag(account_id: str, fan_id: int, anchor: Message) -> None:
+    row = {
+        "account_id": account_id, "fan_id": fan_id, "mode": MODE, "trigger_kind": TRIGGER_KIND,
+        "trigger_key": str(anchor.message_id), "arm": arm_of(account_id, fan_id), "salt_ver": SALT_VER,
+        "route": "no_send", "heat": 0, "route_row": "rerate_flagged", "jev_json": {},
+        "question_version": router.question_version(MODE),
+        "reply_json": {"parts": [], "reason": "rerate_flagged"},
+    }
+    async with get_session() as s:
+        await pic_rating.flag_fan(s, account_id, fan_id, datetime.utcnow(), reason=pic_rating.FLAGGED_MINOR)
+        await s.execute(sqlite_insert(AiDecision).values(**_values(row, anchor, "no_send"))
+                        .on_conflict_do_nothing(index_elements=_TURN_KEY))
+
+
 async def _run(account_id: str, payload: dict) -> dict:
     aid, fan = str(account_id), int(payload["only_fan_ids"][0])
     await reap(aid, fan)
-    await full_ai_rerate.reconcile(aid, fan)
     if (off := await full_ai_owner_io.off_reason(aid)) is not None:
         log.info("full_ai_live_stood_down account=%s fan=%s check=off_switch reason=%s", aid, fan, off)
         return {"skipped": f"off_switch:{off}"}
@@ -819,6 +848,10 @@ async def _run(account_id: str, payload: dict) -> dict:
         client = await asyncio.to_thread(ax._make_client, aid)
         await full_ai_settle.settle_pull(aid, fan)      # 05: purchases settle before the folds read
         facts = await load(aid, fan, client)
+        if isinstance(facts, _Flagged):
+            await _record_flag(aid, fan, facts.anchor)
+            return {"skipped": "rerate_flagged"}
+        await full_ai_rerate.reconcile(aid, fan)
         if facts is None:
             return {"skipped": "no_turn"}
         anchor = facts.cut_rows[-1]
@@ -829,8 +862,6 @@ async def _run(account_id: str, payload: dict) -> dict:
             log.info("full_ai_live_stood_down account=%s fan=%s check=%s reason=%s", aid, fan, *why)
             return {"skipped": "%s:%s" % why}   # the pre-look: no Router / Writer call, no row
         facts.rerate = await full_ai_rerate.screen(aid, fan, facts.cut_rows, client)
-        if facts.rerate == full_ai_rerate.FLAGGED:
-            return {"skipped": "rerate_flagged"}
         res = await full_ai_turn.run_turn(facts, _io(aid, fan, anchor, client, state,
                                                      dict(facts.fan_info), facts.config, facts.typo_state))
         if state.refused:

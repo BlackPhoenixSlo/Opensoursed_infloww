@@ -26,9 +26,10 @@ import { resyncAction } from "@/lib/cellBusReducer";
 import { invalidateVaultQueries } from "@/lib/vaultInvalidation";
 import { CHATS_PAGE } from "@/lib/screenBundle";
 import {
-  chatRowKey, commitChatPages, compareChats, completeUnreadView, decodeChatsKey, isLiveView, localSeq, replayCachedPage,
+  chatAccountOf, chatRowKey, commitChatPages, compareChats, completeUnreadView, decodeChatsKey, isLiveView, localSeq, replayCachedPage,
   type StampedPage, type UnreadView,
 } from "@/lib/chatsCache";
+import { useModelGroupMember, useModelGroups } from "@/contexts/ModelGroupContext";
 import { relayNow, relayOffsetKnown } from "@/lib/ageClock";
 import { platformHonours, type ChatListFilter } from "@/lib/chatFilters";
 import { accountPlatform, type AccountPlatform } from "@/lib/platform";
@@ -706,7 +707,8 @@ export function useChatList(params: ChatListParams = {}) {
   const { scope } = useScope();
   const accounts = usePlatformAccounts(undefined, cellMode());
   const scopedId = scope.kind === "model" ? scope.accountId : null;
-  const knownAccounts = useAccounts().data?.accounts;
+  const accountsQuery = useAccounts();
+  const knownAccounts = accountsQuery.data?.accounts;
   const scopedAccount = scopedId ? knownAccounts?.find((a) => a.id === scopedId) : undefined;
   const scopedPlatform = useAccountPlatform(scopedId) ?? (scopedAccount ? accountPlatform(scopedAccount) : null);
   const qc = useQueryClient();
@@ -723,13 +725,17 @@ export function useChatList(params: ChatListParams = {}) {
   const unknown = useUnknownAccounts();
   const readFrom = readFromIds(scope, accounts.map((a) => a.id), platformOf, filter, listId, unknown)
     .filter((id) => !placed || placed.has(id));
-  const gated = scope.kind === "model" && readFrom.length === 0;
+  const modelGroups = useModelGroups();
+  const gated = readFrom.length === 0 && (scope.kind === "model" || modelGroups?.empty === true);
   const unknownAccount = scopedId !== null && unknown.has(scopedId);
 
+  const isMember = useModelGroupMember();
+  const includesChat = useCallback((row: OFChatItem) =>
+    isMember(chatAccountOf(row, scopedId) ?? ""), [isMember, scopedId]);
   const eligibleFallbackRows = useCallback((rows: OFChatItem[]) => {
-    const kept = rows.filter((row) => honours(row.__accountId));
+    const kept = rows.filter((row) => includesChat(row) && honours(row.__accountId));
     return kept.length === rows.length ? rows : kept;
-  }, [honours]);
+  }, [honours, includesChat]);
 
   const accountKey = chatListAccountKey(scope, accounts);
 
@@ -825,7 +831,7 @@ export function useChatList(params: ChatListParams = {}) {
     const seen = new Set<string>();
     for (const p of q.data?.pages ?? []) {
       for (const c of p.rows) {
-        if (placed && !placed.has(c.__accountId ?? "")) continue;
+        if (!includesChat(c) || (placed && !placed.has(c.__accountId ?? ""))) continue;
         const key = chatRowKey(c);
         if (seen.has(key)) continue;
         seen.add(key);
@@ -833,7 +839,7 @@ export function useChatList(params: ChatListParams = {}) {
       }
     }
     return out;
-  }, [q.data, placed]);
+  }, [q.data, placed, includesChat]);
 
   const cellQuery = cellMap && scope.kind === "all" ? qc.getQueryCache().get(keyHash) : undefined;
   const cellStatus = useInboxCellStatus(cellQuery);
@@ -889,7 +895,7 @@ export function useChatList(params: ChatListParams = {}) {
     grey,
     loading,
     settled: (accountId: string | null) => !unsettled.has(accountId ?? ""),
-    pages: q.data?.pages.map((p) => p.rows),
+    pages: q.data?.pages.map((p) => p.rows.filter(includesChat)),
     hasMore: !!q.hasNextPage,
     scanned: q.data?.pages.reduce((sum, p) => sum + (p.scanned ?? p.rows.length), 0) ?? 0,
     loadMore,
@@ -897,6 +903,8 @@ export function useChatList(params: ChatListParams = {}) {
     refresh,
     fetchedLive,
     eligibleFallbackRows,
+    includesChat,
+    gated,
     canUseSeed: q.isPending && !gated,
     unknownAccount,
   };

@@ -24,10 +24,11 @@ import { prefetchChatMessages } from "@/hooks/useChatMessages";
 import { fetchAllVaultLists } from "@/hooks/useVaultMedia";
 import { ofUserNameKey, useOFUserNameMap, type OFUserName } from "@/hooks/useOFUser";
 import { useRecentChatsLocal } from "@/hooks/useRecentChatsLocal";
+import { cellMode } from "@/lib/cellFlag";
 import { downKey, useDownAccounts } from "@/lib/cellMap";
 import CellDownNote from "@/components/cells/CellDownNote";
 import { perfPaintOnce } from "@/lib/perfLog";
-import { fromThisPage, useAccountLabel, useAccounts, usePlatformAccounts } from "@/hooks/useAccounts";
+import { fromThisPage, useAccountLabel, useAccounts, usePlatformAccounts, useUngroupedPlatformAccounts } from "@/hooks/useAccounts";
 import { useCreatorFreshnessState } from "@/hooks/useCreatorFreshness";
 import type { CreatorFreshnessState } from "@/lib/creatorFreshness";
 import { useUnreadBadgeAge } from "@/hooks/useDataAge";
@@ -119,7 +120,8 @@ export function FanList({
   warmWindowMs?: number;
 }) {
   const { scope } = useScope();
-  const accounts = usePlatformAccounts();
+  const accounts = usePlatformAccounts(undefined, cellMode());
+  const agencyAccounts = useUngroupedPlatformAccounts();
   const creatorName = useAccountLabel(scope.kind === "model" ? scope.accountId : null);
   const qc = useQueryClient();
   const [picked, setPicked] = useState<ActiveChip>({ kind: "builtin", key: "all" });
@@ -148,6 +150,8 @@ export function FanList({
   const singleAcctId = scope.kind === "model" ? scope.accountId : null;
   const shownCreators = useInboxCreators();
   const inbox = useInboxGroup(shownCreators);
+  const splitTargets = useMemo(() => singleAcctId === null ? agencyAccounts.map((a) => a.id) : [singleAcctId],
+    [agencyAccounts, singleAcctId]);
   const scopeRows = useCallback((rows: OFChatItem[]) =>
     inbox.inGroup ? rows.filter(inbox.inGroup) : rows, [inbox.inGroup]);
   const pinnedFolders = useChatFolders(foldersReady ? singleAcctId : null).data ?? [];
@@ -413,13 +417,14 @@ export function FanList({
     const out: OFChatItem[] = [];
     const seen = new Set<string>();
     for (const p of allCached.pages) for (const c of p.rows) {
+      if (!q.includesChat(c)) continue;
       const k = chatRowKey(c);
       if (seen.has(k)) continue;
       seen.add(k);
       out.push(c);
     }
     return out;
-  }, [active, allRows, allCached]);
+  }, [active, allRows, allCached, q.includesChat]);
   // The active chip's count is All's rule over the chip's own rows.
   const activeCount = useMemo(
     () => attentionCount(rows, isUnresponded),
@@ -458,8 +463,8 @@ export function FanList({
     [allChipBase, scopeRows],
   );
   const groupUnreadView = useMemo(
-    () => (inbox.inGroup && unreadView ? { ...unreadView, rows: scopeRows(unreadView.rows) } : unreadView),
-    [unreadView, inbox.inGroup, scopeRows],
+    () => unreadView && { ...unreadView, rows: scopeRows(unreadView.rows.filter(q.includesChat)) },
+    [unreadView, q.includesChat, scopeRows],
   );
   const { allCount, oweReplyCount } = useMemo(
     () => chipCountsWithUnreadView(groupChipBase, groupUnreadView, { isOwed: isUnresponded }),
@@ -756,7 +761,7 @@ export function FanList({
         />
         {actions?.(rowAccountIds)}
         <FanListFilters
-          showInboxSelector={shownCreators.length > 0}
+          showInboxSelector={shownCreators.length > 0 || (!chatterOnly && splitTargets.length > 0)}
           groupCount={inbox.groupCount}
           group={inbox.group}
           groupLocked={inbox.locked}
@@ -799,9 +804,9 @@ export function FanList({
           />
         )}
       </div>
-      {shownCreators.length > 0 && (
+      {splitTargets.length > 0 && (
         <SplitInbox
-          accountIds={shownCreators} scope={scope.kind} open={splitInboxOpen} onClose={() => setSplitInboxOpen(false)} fans={splitFans}
+          accountIds={splitTargets} scope={scope.kind} open={splitInboxOpen} onClose={() => setSplitInboxOpen(false)} fans={splitFans}
         />
       )}
       {pickerOpen && singleAcctId && (
@@ -840,13 +845,13 @@ export function FanList({
           <p role="status" className="p-4 text-xs text-fg-dim">Loading inbox groups…</p>
         )}
         {q.unknownAccount && <FanListEmpty text={CREATOR_UNKNOWN_LINE} />}
-        {!q.isError && !q.unknownAccount && rows.length === 0 && q.isFetched && !groupFilling &&
+        {!q.isError && !q.unknownAccount && rows.length === 0 && (q.isFetched || q.gated) && !groupFilling &&
           inbox.failed.size === 0 && inbox.pending.size === 0 && <FanListEmpty />}
         {/* Skeleton rows during the cold first fetch — only when we have
          *  NO seed rows to render in their place. With the local-DB seed
          *  populated, `displayRows` already paints clickable placeholders
          *  and skeletons would just flash in front of them. */}
-        {!q.isError && rows.length === 0 && !q.isFetched && !isFromSeed && <FanListSkeleton />}
+        {!q.isError && rows.length === 0 && !q.isFetched && !q.gated && !isFromSeed && <FanListSkeleton />}
         {renderedRows.map((c) => {
           const accountId = chatAccountOf(c, singleAcctId) ?? "";
           const key = `${accountId}:${c.withUser.id}`;

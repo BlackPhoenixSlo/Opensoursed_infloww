@@ -12,6 +12,9 @@ import { ownerAccountsQuery } from "@/lib/ownerAccounts";
 import { IfConfirmHost } from "@/components/ui/ifConfirm";
 import { PRICE_NOTE } from "@/lib/sendGuards";
 import { AllPlatformsContext, resetPlatformForTests, setPlatform } from "@/lib/platform";
+import { ModelGroupProvider } from "@/contexts/ModelGroupContext";
+import { MODEL_GROUP_EVENT, modelGroupStorageKey } from "@/lib/modelGroups";
+import { writeStored } from "@/lib/storageSync";
 
 type Fixture = {
   id: string; nickname: string; color: string; platform?: string; live_check?: LiveCheckMethod[]; has_session?: boolean;
@@ -52,6 +55,8 @@ vi.mock("@/lib/relay", async (importOriginal) => {
   return { ...mod, relay: { ...mod.relay, post: (...a: unknown[]) => postSpy(...a), get: vi.fn(async () => []) } };
 });
 vi.mock("@/contexts/EmployeeContext", () => ({ useEmployee: () => ({ current: { id: 1 } }) }));
+vi.mock("@/hooks/useEmployeeKey", () => ({ useEmployeeKey: () => "1" }));
+vi.mock("@/hooks/useIsDesktop", () => ({ useIsDesktop: () => true }));
 vi.mock("@/contexts/ScopeContext", () => ({ useScope: () => fixtures.scope }));
 vi.mock("@/hooks/useAllModelsInclude", () => ({
   useAllModelsInclude: () => ({ isIncluded: () => true, toggle: vi.fn() }),
@@ -279,6 +284,26 @@ describe("MassMessageComposer — only massSenders send", () => {
 
   const inWindow = (ui: ReactElement) => renderWithRoster(<AllPlatformsContext value>{ui}</AllPlatformsContext>);
   const posted = () => postSpy.mock.calls.map((c) => (c[2] as { accountId: string }).accountId);
+
+  it("keeps the selected sender visible after another window changes the inbox group", async () => {
+    const groups = BASE.map(({ id, nickname }) => ({ id, name: nickname, accountIds: [id] }));
+    const selectGroup = (active: string) =>
+      writeStored(modelGroupStorageKey("1"), JSON.stringify({ groups, active }), MODEL_GROUP_EVENT);
+    selectGroup("acct1");
+    const onClose = vi.fn();
+    vi.spyOn(window, "confirm").mockReturnValue(true);
+    inWindow(<ModelGroupProvider><MassMessageComposer onClose={onClose} /></ModelGroupProvider>);
+    typeText("hello");
+    const picker = screen.getByLabelText("Post as");
+    expect(picker).toHaveValue("acct1");
+
+    act(() => selectGroup("acct2"));
+    const selected = (picker as HTMLSelectElement).value;
+    fireEvent.click(broadcast());
+    await waitFor(() => expect(onClose).toHaveBeenCalledTimes(1));
+    expect(posted()).toEqual([selected]);
+    expect(selected).toBe("acct1");
+  });
 
   it("in the window an All-models send on a mixed list confirms and POSTs only the OnlyFans Creators", async () => {
     const confirmSpy = vi.spyOn(window, "confirm").mockReturnValue(true);

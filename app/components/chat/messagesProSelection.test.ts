@@ -7,13 +7,14 @@ import {
 import type { OFChatItem } from "@/lib/relay";
 
 const sel = (fanId: number): FanListSelection => ({ accountId: "1000001", fanId, chat: { withUser: { id: fanId } } as OFChatItem });
-const arrived: MessagesProSelection = { selected: sel(42), fromLink: true };
-const inApp: MessagesProSelection = { selected: sel(7), fromLink: false };
-const empty: MessagesProSelection = { selected: null, fromLink: false };
+const settling: MessagesProSelection = { selected: sel(42), linkState: "settling" };
+const arrived: MessagesProSelection = { ...settling, linkState: "arrived" };
+const inApp: MessagesProSelection = { selected: sel(7), linkState: null };
+const empty: MessagesProSelection = { selected: null, linkState: null };
 
 describe("initialMessagesProSelection", () => {
   it.each<[string, FanListSelection | null, MessagesProSelection]>([
-    ["a Deep link arrives with its Fan selected", sel(42), arrived],
+    ["a Deep link arrives with its Fan selected", sel(42), settling],
     ["no Deep link: nothing open", null, empty],
   ])("%s", (_, linked, want) => {
     expect(initialMessagesProSelection(linked)).toEqual(want);
@@ -22,9 +23,13 @@ describe("initialMessagesProSelection", () => {
 
 describe("messagesProSelectionReducer", () => {
   it.each<[string, MessagesProSelection, MessagesProSelectionAction, MessagesProSelection]>([
-    ["a pick after a Deep link ends the arrival", arrived, { type: "select", sel: sel(7) }, { selected: sel(7), fromLink: false }],
-    ["re-picking the linked Fan by hand ends it too", arrived, { type: "select", sel: sel(42) }, { selected: sel(42), fromLink: false }],
-    ["a pick in the app", inApp, { type: "select", sel: sel(8) }, { selected: sel(8), fromLink: false }],
+    ["a pick after a Deep link ends the arrival", arrived, { type: "select", sel: sel(7) }, { selected: sel(7), linkState: null }],
+    ["re-picking the linked Fan by hand ends it too", arrived, { type: "select", sel: sel(42) }, { selected: sel(42), linkState: null }],
+    ["a pick in the app", inApp, { type: "select", sel: sel(8) }, { selected: sel(8), linkState: null }],
+    ["scope settles and keeps the linked Fan", settling, { type: "scopeSettled" }, arrived],
+    ["settling twice keeps the arrival", arrived, { type: "scopeSettled" }, arrived],
+    ["settling has no effect after a manual selection", inApp, { type: "scopeSettled" }, inApp],
+    ["clear during scope settling", settling, { type: "clear" }, empty],
     ["clear on a Deep link drops both", arrived, { type: "clear" }, empty],
     ["clear in the app", inApp, { type: "clear" }, empty],
   ])("%s", (_, state, action, want) => {

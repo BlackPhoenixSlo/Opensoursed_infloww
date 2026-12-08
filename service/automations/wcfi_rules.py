@@ -10,7 +10,7 @@ from . import welcome_chatter_for_info as wc
 from . import _info_jev as ij
 from . import wcfi_bot, wcfi_bundle, wcfi_offers
 from . import _welcome_pace as wp
-from . import wcfi_rate as wr
+from . import pic_rating as pr, wcfi_rate as wr
 from ._clock import clock_line
 from .wcfi_settings import DEFAULTS
 
@@ -19,6 +19,7 @@ _WS = "service/automations/wcfi_settings.py"
 _IJ = "service/automations/_info_jev.py"
 _WB = "service/automations/wcfi_bundle.py"
 _WP = "service/automations/_welcome_pace.py"
+_PR = "service/automations/pic_rating.py"
 _WR = "service/automations/wcfi_rate.py"
 _WT = "service/automations/wcfi_bot.py"
 SAMPLE_CHAT = (("out", "heyy thanks for subbing 🙈"), ("in", "hey gorgeous, just got off work, long day"))
@@ -263,7 +264,7 @@ def nodes(cfg) -> list[dict[str, Any]]:
                                 f"{int(wr.TTL.total_seconds() // 3600)} h of the last rating",
                                 "re-rated against the last one, no discount PPV, no ask (never past the blacklist)"],
                                ["his texts this turn hold a standalone 16 or 17 (\"im 16\", \"17\"; not \"17cm\")",
-                                f"no reply about it, paused {wr.FLAG_PAUSE.days} d, tagged '{wr.FLAG_TAG}', "
+                                f"no reply about it, paused {pr.FLAG_PAUSE.days} d, tagged '{pr.FLAG_TAG}', "
                                 "nothing stored"],
                                ["a photo from him (asked or not)", "Qwen 235B reads it (description + fields), then "
                                 "one Jev call buckets it"],
@@ -271,7 +272,7 @@ def nodes(cfg) -> list[dict[str, Any]]:
                                 "written rating, then the discount PPV (first rating only), then graduate"],
                                ["unclear (Jev's top pick) but the read saw a penis (hard/soft, cut/uncut or length)",
                                 "rated with the likeliest of huge / big / nice / cute "
-                                f"({wr.FALLBACK} if Jev ranked none)"],
+                                f"({pr.FALLBACK} if Jev ranked none)"],
                                ["unclear (Jev's top pick), no penis in the read, first time, never rated",
                                 "the clearer-pic line; only a newer photo counts"],
                                ["not a dick pic / someone else / unclear again or after a rating, or Qwen/Jev fails",
@@ -284,19 +285,19 @@ def nodes(cfg) -> list[dict[str, Any]]:
                       f"{_WR}:step"),
                _text("Ask line", s.rate_ask_line, f"{_WS}:RATE_ASK_LINE"),
                _text("Clearer-pic line", s.rate_unclear_line, f"{_WS}:RATE_UNCLEAR_LINE"),
-               _text("Qwen 235B read", wr.READ_PROMPT, f"{_WR}:READ_PROMPT", doc="NEW-185"),
+               _text("Qwen 235B read", pr.READ_PROMPT, f"{_PR}:READ_PROMPT", doc="NEW-185"),
                _list("Jev: rate the pic (pick one)",
-                     [wr.RATE_PIC["instructions"], *(f"{k}: {v}" for k, v in wr.RATE_PIC["criteria"].items())],
-                     f"{_WR}:RATE_PIC", doc="NEW-182"),
-               _table("Jev call", [["setting", "value"], ["model", wr.JEV_MODEL],
-                                   ["timeout", f"{wr.JEV_TIMEOUT_S:g} s"],
+                     [pr.RATE_PIC["instructions"], *(f"{k}: {v}" for k, v in pr.RATE_PIC["criteria"].items())],
+                     f"{_PR}:RATE_PIC", doc="NEW-182"),
+               _table("Jev call", [["setting", "value"], ["model", pr.JEV_MODEL],
+                                   ["timeout", f"{pr.JEV_TIMEOUT_S:g} s"],
                                    ["reads", "the photo, Qwen's description, his words with it"]],
-                      f"{_WR}:classify"),
-               _table("Score", [["bucket", "score"], *([k, f"{v:g}/10"] for k, v in wr.SCORES.items())],
-                      f"{_WR}:SCORES"),
-               _text("Rating writer (system)", wr.RATE_SYSTEM, f"{_WR}:RATE_SYSTEM", doc="NEW-183"),
-               _text("Rating writer (user)", wr.RATE_USER, f"{_WR}:RATE_USER"),
-               _text("Re-rate writer (user, a pic after a rating)", wr.RERATE_USER, f"{_WR}:RERATE_USER",
+                      f"{_PR}:classify"),
+               _table("Score", [["bucket", "score"], *([k, f"{v:g}/10"] for k, v in pr.SCORES.items())],
+                      f"{_PR}:SCORES"),
+               _text("Rating writer (system)", pr.RATE_SYSTEM, f"{_PR}:RATE_SYSTEM", doc="NEW-183"),
+               _text("Rating writer (user)", pr.RATE_USER, f"{_PR}:RATE_USER"),
+               _text("Re-rate writer (user, a pic after a rating)", pr.RERATE_USER, f"{_PR}:RERATE_USER",
                      doc="NEW-183"),
                _table("Discount PPV", [["setting", "value"],
                                        ["media", "the sent closing PPV (offer or tease bundle) as recorded"],
@@ -307,8 +308,8 @@ def nodes(cfg) -> list[dict[str, Any]]:
                _list("Saved", ["bucket, score, a short description and the read fields (est. length, girth, cut, "
                                "hard/soft, balls, pubes, stands out, photo quality) in our fan facts, fan drawer "
                                "\"Pic rating\" (never OnlyFans notes)",
-                               f"one latest rating plus the last {wr.HISTORY_MAX} earlier ones, shared by both lanes"],
-                     f"{_WR}:rating_patch")],
+                               f"one latest rating plus the last {pr.HISTORY_MAX} earlier ones, shared by both lanes"],
+                     f"{_PR}:rating_patch")],
               [fl["rate_pic"], fl["rate_after_exchanges"], fl["rate_discount_pct"]]),
         _node("bot_opener", "Bot opener (\"im a bot\" + rate)", "send",
               "His first message gets either these lines as written, or the normal reply; split per fan to see which "

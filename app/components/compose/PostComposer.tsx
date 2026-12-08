@@ -5,7 +5,7 @@ import { useCallback, useId, useReducer, useRef, useState } from "react";
 import { Lock } from "lucide-react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 
-import { usePlatformAccounts } from "@/hooks/useAccounts";
+import { useUngroupedPlatformAccounts } from "@/hooks/useAccounts";
 import { useAllModelsInclude } from "@/hooks/useAllModelsInclude";
 import { usePaidPage, PAID_PAGE_NOTE } from "@/hooks/usePaidPage";
 import { relay } from "@/lib/relay";
@@ -48,7 +48,7 @@ export function PostComposer({
   onSuccess?: () => void;
 }) {
   const qc = useQueryClient();
-  const activeAccounts = usePlatformAccounts();
+  const activeAccounts = useUngroupedPlatformAccounts();
   const { isIncluded } = useAllModelsInclude();
   const [form, rawDispatch] = useReducer(postComposerReducer, null, initPostForm);
   const { touched, dispatch } = useTouched(form, rawDispatch, isAudienceSeed);

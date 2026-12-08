@@ -24,7 +24,7 @@
  */
 
 import { useQuery } from "@tanstack/react-query";
-import { useCallback, useEffect, useRef, type Dispatch } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, type Dispatch } from "react";
 
 import type { ConfigBody, FullAiConfig } from "@/components/automations/fullAiConfig";
 import {
@@ -38,7 +38,7 @@ export const fullAiConfigKey = (accountId: string) => ["full-ai-config", account
 
 export function useFullAiConfig(accountId: string, state: TestChatState, dispatch: Dispatch<TestChatAction>) {
   const ref = useRef(state);
-  useEffect(() => { ref.current = state; }, [state]);
+  useLayoutEffect(() => { ref.current = state; }, [state]);
 
   const q = useQuery({
     queryKey: fullAiConfigKey(accountId),

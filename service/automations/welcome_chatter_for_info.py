@@ -8,7 +8,7 @@ import random
 import time
 from collections import Counter
 from collections.abc import Awaitable, Callable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta
 from typing import TYPE_CHECKING, Any, Literal, Protocol
 
@@ -72,7 +72,7 @@ from . import wcfi_offers
 from .fan_state import fan_state, put_fan_state
 from .wcfi_settings import DEFAULTS, Settings
 from . import wcfi_settings
-from . import wcfi_rate
+from . import pic_rating, wcfi_rate
 from . import wcfi_bot
 from . import _reply_shape
 from . import _welcome_pace
@@ -138,13 +138,13 @@ async def _load_persona(account_id: str) -> str:
 
 
 
-async def _load_stop_lists(account_id: str) -> tuple[set[int], set[int]]:
+async def _load_stop_lists(account_id: str) -> tuple[set[int], dict[int, tuple[str | None, datetime]]]:
     async with get_session() as s:
         bl = (await s.execute(select(Blacklist.fan_id))).all()
         sk = (await s.execute(
-            select(SkipList.fan_id).where(SkipList.account_id == str(account_id))
+            select(SkipList.fan_id, SkipList.reason, SkipList.added_at).where(SkipList.account_id == str(account_id))
         )).all()
-    return {int(r[0]) for r in bl}, {int(r[0]) for r in sk}
+    return {int(r[0]) for r in bl}, {int(fid): (reason, at) for fid, reason, at in sk}
 
 
 async def _load_mid_funnel_fans(account_id: str) -> set[int]:
@@ -560,20 +560,22 @@ def _build_messages(persona: str, f: Fan, c: _Candidate,
 
 
 
-async def _add_to_skip_list(account_id: str, fan_id: int, reason: str) -> None:
+async def _add_to_skip_list(account_id: str, fan_id: int, reason: str, *, at: datetime | None = None) -> bool:
     async with get_session() as s:
-        await s.execute(
+        inserted = await s.scalar(
             sqlite_insert(SkipList)
-            .values(account_id=str(account_id), fan_id=int(fan_id),
-                    reason=reason, added_at=datetime.utcnow())
+            .values(account_id=str(account_id), fan_id=int(fan_id), reason=reason, added_at=at or datetime.utcnow())
             .on_conflict_do_nothing(index_elements=["account_id", "fan_id"])
+            .returning(SkipList.fan_id)
         )
+        return inserted is not None
 
 
-async def _skip_and_collect(account_id: str, fan_id: int, reason: str) -> None:
-    await _add_to_skip_list(account_id, fan_id, reason)
+async def _skip_and_collect(account_id: str, fan_id: int, reason: str, *, at: datetime | None = None) -> bool:
+    inserted = await _add_to_skip_list(account_id, fan_id, reason, at=at)
     await ax.enqueue_job(account_id, "gen_info",
                          payload={"force_ids": [int(fan_id)], "lazy_gates_force": True})
+    return inserted
 
 
 _EXTRACT_FIELDS = ("real_name", "his_age", "home_country", "home_city",
@@ -1198,7 +1200,7 @@ def _snapshot_of(c: _Candidate, f: Fan | None, *, now: datetime, handoff: bool,
                  listed: bool, mid_funnel: bool, forced: bool, promo_spam: bool,
                  content_payer: bool, max_fan_messages: int,
                  closing_set: bool, settings: Settings = DEFAULTS,
-                 rate: wcfi_decide.RateSnap | None = None, blacklisted: bool = False) -> wcfi_decide.FanSnapshot:
+                 rate: wcfi_decide.RateSnap | None = None, graduation_listed: bool = False) -> wcfi_decide.FanSnapshot:
     paused = muted = gather_done = closing_due = False
     if f is not None:
         asked = wcfi_decide.asked_topics(f)
@@ -1211,7 +1213,7 @@ def _snapshot_of(c: _Candidate, f: Fan | None, *, now: datetime, handoff: bool,
         handoff=handoff, has_fan_row=f is not None, paused=paused, muted_creator=muted,
         promo_spam=promo_spam, content_payer=content_payer, gather_done=gather_done,
         fan_msg_n=c.fan_msg_n, max_fan_messages=max_fan_messages, closing_due=closing_due, rate=rate,
-        blacklisted=blacklisted, opener_pending=wcfi_bot.replay_due(f))
+        graduation_listed=graduation_listed, opener_pending=wcfi_bot.replay_due(f))
 
 
 
@@ -1263,7 +1265,7 @@ class _RunConfig(_PayloadKnobs):
     banned_words: list[str]
     banned_mode: str
     blacklist: set[int]
-    skip_list: set[int]
+    skip_list: dict[int, tuple[str | None, datetime]]
     max_fan_messages: int
     closing: _ClosingPPV | None
     offers: list[wcfi_offers.Offer]
@@ -1318,7 +1320,7 @@ async def _load_run_config(account_id: str, payload: dict, knobs: _PayloadKnobs,
     closing_on = closing is not None or bool(wcfi_offers.offers_of(rule_settings.get("closing_offers")))
     allow_arms = rule_id is not None or not inherit_rule_settings
     want_keys = allow_arms and ((settings.rate_pic and closing_on) or settings.bot_opener_pct > 0)
-    rate_keys = want_keys and await wcfi_rate.keys_ready(account_id)
+    rate_keys = want_keys and await pic_rating.keys_ready(account_id)
     guardrail = account_guardrail(account_id)
     return _RunConfig(
         **vars(knobs), account_id=account_id, model=model, llm_capped=llm_capped,
@@ -2144,6 +2146,20 @@ async def _turn(cfg: _RunConfig, c: _Candidate, fan_row: Fan | None,
         if str(fan_id) in held:
             raise send_ops.SendRefused(409, "fan_held", target=str(fan_id))
         t.t0 = time.monotonic()
+        if pic_rating.flagged(t.f):
+            t.out.kind = "no_anchor"
+            return t.out
+        if not c.closing_cut:
+            t.arm = await wcfi_bot.arm_of(t)
+        bot_rate = c.rate is None and wcfi_bot.lane_open(t.f)
+        if c.rate is not None or bot_rate or t.arm == wcfi_bot.BOT:
+            key = wcfi_bot.STATE_KEY if bot_rate else pic_rating.STATE_KEY
+            anchor = (await wcfi_bot.lane_anchor(t) if bot_rate else None if c.rate is None
+                      else pic_rating.parse_iso(wcfi_rate.state_of(t.f).get("close_at")))
+            due = t.arm == wcfi_bot.BOT or c.rate in ("ask", "finish")
+            if await wcfi_rate.minor_before_rating(t, key, anchor, due=due):
+                await wcfi_rate.flag(t, key, pic_rating.FLAGGED_MINOR)
+                return t.out
         if c.rate is not None and await wcfi_rate.step(t, c.rate):
             return t.out
         if await wcfi_bot.rate_step(t):
@@ -2179,7 +2195,6 @@ async def _turn(cfg: _RunConfig, c: _Candidate, fan_row: Fan | None,
         if not cfg.dry_run:
             await _turn_mark_read(t)
         await _turn_push_nickname(t)
-        t.arm = await wcfi_bot.arm_of(t)
         if t.arm is not None:
             bot_anchor = await wcfi_bot.assign(t, f"wcfi_bot:{fan_id}:{c.last_in_id}")
         if t.arm == wcfi_bot.BOT:
@@ -2188,6 +2203,9 @@ async def _turn(cfg: _RunConfig, c: _Candidate, fan_row: Fan | None,
             return await _turn_bot_opener(t, parts, landed, asked, bot_anchor)
         fan_lang = _language.resolve_language(cfg.account_lang, getattr(t.f, "language", None))
         sticker_mode, _ = _turn_gif_mode(t, opener)
+        if not cfg.llm_capped and not cfg.day:
+            day = await _daylog.load_day(account_id, model=cfg.model, purpose=_PURPOSE, clock_tz=cfg.clock_tz)
+            t.cfg = replace(cfg, day=day)
         gen = await _turn_generate(t, asked, opener, fan_lang, sticker_mode)
         if gen is None:
             return t.out
@@ -2274,7 +2292,7 @@ async def run(account_id: str, payload: dict, *, run_id: int) -> dict:
                  "— skipping the sweep", account_id, provider)
         return {"llm_capped": provider, "candidates": 0, "replies_sent": 0, "newly_skiplisted": swept}
     cfg = await _load_run_config(account_id, payload, knobs, model=model,
-                                 llm_capped=llm_capped, resolved_rule=resolved_rule)
+                                 llm_capped=llm_capped, resolved_rule=resolved_rule, generate_day_log=False)
     by_fan = await _gather(account_id, cfg.only_fan_ids or None,
                            landed_ids=coerce_ids(payload.get("landed_message_ids")))
 
@@ -2318,7 +2336,9 @@ async def run(account_id: str, payload: dict, *, run_id: int) -> dict:
         his_words = c.turn.admit(fan_id, cfg.turn_handoff_ids)
         v = wcfi_decide.decide(_snapshot_of(
             c, fans.get(fan_id), now=now, handoff=his_words is not None,
-            listed=fan_id in cfg.blacklist or fan_id in cfg.skip_list, blacklisted=fan_id in cfg.blacklist,
+            listed=fan_id in cfg.blacklist or fan_id in cfg.skip_list,
+            graduation_listed=fan_id not in cfg.blacklist and fan_id in cfg.skip_list
+            and wcfi_rate.graduation_listed(fan, cfg.skip_list[fan_id]),
             mid_funnel=fan_id in cfg.mid_funnel_fans, forced=fan_id in cfg.force_ids,
             promo_spam=fan_id in cfg.promo_spam, content_payer=fan_id in content_payers,
             max_fan_messages=cfg.max_fan_messages, closing_set=_closing_set(cfg),

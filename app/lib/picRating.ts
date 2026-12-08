@@ -1,4 +1,13 @@
-export type PicFields = Record<string, string | string[]>;
+export interface PicFields {
+  length_band?: string;
+  girth?: string;
+  circumcised?: string;
+  state?: string;
+  balls?: string;
+  pubes?: string;
+  stands_out?: string[];
+  photo_quality?: string;
+}
 export interface PicRatingView {
   bucket: string | null;
   desc: string | null;
@@ -6,7 +15,7 @@ export interface PicRatingView {
   fields?: PicFields | null;
 }
 
-const GRID: [string, string][] = [
+const GRID: [keyof PicFields, string][] = [
   ["length_band", "Est. length"], ["girth", "Girth"], ["circumcised", "Cut / uncut"], ["state", "Hard / soft"],
   ["balls", "Balls"], ["pubes", "Pubes"], ["stands_out", "Stands out"], ["photo_quality", "Photo"],
 ];
@@ -15,7 +24,7 @@ const LENGTH: Record<string, string> = {
   "<5in": "under 5 in", "5-6in": "5-6 in", "6-7in": "6-7 in", "7-8in": "7-8 in", "8in+": "8+ in",
 };
 
-function fieldText(key: string, v: string | string[] | undefined): string {
+function fieldText(key: keyof PicFields, v: string | string[] | undefined): string {
   const raw = Array.isArray(v) ? v.join(", ") : (v ?? "");
   if (!raw) return "unclear";
   if (key === "length_band") return LENGTH[raw] ? `${LENGTH[raw]} (est.)` : raw;

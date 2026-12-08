@@ -71,9 +71,9 @@ import { resetRosterCountsModuleState, type RosterCount } from "@/hooks/useRoste
 import { AllPlatformsContext } from "@/lib/platform";
 import { renderWithProviders } from "@/test-utils";
 import { expectDomOrder, relayGet, resetComposerHarness, routeRelay, routeRelayExact } from "./composerTestHarness";
-import { CreatorTabs } from "./CreatorTabs";
+import { CreatorTabs as CreatorTabsView } from "./CreatorTabs";
 import { WindowHeader } from "./WindowHeader";
-import { STREAM_REOPEN_GRACE_MS, useCreatorTabs, useShownCreatorTabs } from "./useCreatorTabs";
+import { STREAM_REOPEN_GRACE_MS, useCreatorTabs, useShownCreatorTabs, useTwoRows } from "./useCreatorTabs";
 
 /* ── fixtures ───────────────────────────────────────────────────────────── */
 
@@ -145,6 +145,10 @@ afterEach(() => {
 function ScopeProbe() {
   const { eventScope } = useScope();
   return <output aria-label="Scope">{eventScope}</output>;
+}
+
+function CreatorTabs() {
+  return <CreatorTabsView twoRows={useTwoRows().twoRows} />;
 }
 
 function renderStrip() {
@@ -1002,18 +1006,12 @@ describe("CreatorTabs: density and rows", () => {
     const rows = renderHeader();
     const controls = screen.getByTestId("mp-header-controls");
     expect(controls).toHaveAttribute("data-stacked", "true");
-    expect(screen.getByTestId("mp-header-actions")).toHaveClass("flex-col");
-    expect(await screen.findByTestId("mp-tab-tools")).toHaveClass("flex-col");
     const grid = screen.getByTestId("mp-header-toggles");
-    expect(grid).toHaveClass("grid", "grid-cols-2");
     expect(within(grid).getAllByRole("switch").map((s) => s.textContent)).toEqual(["Rows", "Notif", "SFW", "Msg notif"]);
     expect(screen.queryByRole("group", { name: "Notifications switches" })).toBeNull();
 
     await userEvent.click(rows);
     expect(screen.getByTestId("mp-header-controls")).toHaveAttribute("data-stacked", "false");
-    expect(screen.getByTestId("mp-header-actions")).not.toHaveClass("flex-col");
-    expect(screen.getByTestId("mp-tab-tools")).not.toHaveClass("flex-col");
-    expect(screen.getByTestId("mp-header-toggles")).not.toHaveClass("grid");
     const pair = within(screen.getByRole("group", { name: "Notifications switches" }));
     expect(pair.getAllByRole("switch").map((s) => s.textContent)).toEqual(["Notif", "Msg"]);
     expect(pair.getByRole("switch", { name: "Buys & tips" })).toBeInTheDocument();

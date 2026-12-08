@@ -95,6 +95,13 @@ async def _db(stmt):
         return r.scalars().all() if hasattr(stmt, "column_descriptions") and stmt.is_select else None
 
 
+async def _rows(stmt, n: int, t: float = 3.0) -> list:
+    end = time.monotonic() + t
+    while len(rows := await _db(stmt)) < n and time.monotonic() < end:
+        await asyncio.sleep(0.01)
+    return rows
+
+
 async def _start(svc) -> None:
     real = httpx.AsyncClient
     with mock.patch.object(httpx, "AsyncClient", lambda **kw: real(transport=httpx.MockTransport(svc), **kw)):
@@ -158,7 +165,7 @@ def test_one_push_per_notice_headers_and_payload():
         h = svc.reqs[0].headers
         assert h["ttl"] == "14400" and h["urgency"] == "high" and h["content-encoding"] == "aes128gcm"
         assert h["authorization"].startswith("vapid t=") and f"k={push_send.public_key()}" in h["authorization"]
-        sent = await _db(select(PushSent.tag).where(PushSent.sub_id == b.id))
+        sent = await _rows(select(PushSent.tag).where(PushSent.sub_id == b.id), 1)
         assert sent == [f"{A}:9001"], "only the purchase lane (re-walked on restart) persists"
         st = push_send.stats()
         assert st["sent"] == 2 and st["p95_ms"] is not None and events.sse_stats()["push"]["sent"] == 2
@@ -173,6 +180,7 @@ def test_push_sent_survives_restart():
         await _boot([b], svc)
         await events.broadcast(purchase(9100))
         await _settle(lambda: len(b.got) == 1)
+        assert await _rows(select(PushSent.tag), 1) == [f"{A}:9100"]
         await push_send.stop()
         await _start(svc)
         assert push_send._subs[b.id].seen.has(f"{A}:9100", time.monotonic())
@@ -180,6 +188,7 @@ def test_push_sent_survives_restart():
         await events.broadcast(purchase(9101))
         await _settle(lambda: len(b.got) == 2)
         assert [p["tag"] for p in b.got] == [f"{A}:9100", f"{A}:9101"], b.got
+        assert len(await _rows(select(PushSent), 2)) == 2
         async with get_session() as s:
             await s.execute(update(PushSent).values(sent_at=datetime.utcnow() - timedelta(hours=25)))
         await push_send.stop()

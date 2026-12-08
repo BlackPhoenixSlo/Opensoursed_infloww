@@ -9,6 +9,7 @@ import { useEmployeeKey } from "@/hooks/useEmployeeKey";
 import { useRosterCountsRead } from "@/hooks/useRosterCounts";
 import { useRosterBumps } from "@/hooks/useRosterBumps";
 import { pendingCount } from "@/hooks/rosterBumps";
+import { cellMode } from "@/lib/cellFlag";
 import { eventBus } from "@/lib/events";
 import type { AccountMeta } from "@/lib/relay";
 import { readStored, subscribeToStorage, writeStored } from "@/lib/storageSync";
@@ -129,8 +130,9 @@ function useSavedTabs() {
 
   const update = useCallback((change: (prev: SavedTabs) => SavedTabs) => {
     if (storageKey === null) return;
-    const next = JSON.stringify(change(parseSavedTabs(readStored(storageKey))));
-    writeStored(storageKey, next, EVENT);
+    const prev = parseSavedTabs(readStored(storageKey));
+    const next = change(prev);
+    if (next !== prev) writeStored(storageKey, JSON.stringify(next), EVENT);
   }, [storageKey]);
 
   return { saved, update, storageKey };
@@ -146,7 +148,7 @@ export function useTwoRows() {
 
 export function useCreatorTabs(): CreatorTabsStore {
   const accountsSettled = !useAccounts().isPending;
-  const creators = usePlatformAccounts();
+  const creators = usePlatformAccounts(undefined, cellMode());
   const { saved, update, storageKey } = useSavedTabs();
 
   // Read from query status, not data: a chatter session has data while still pending.
@@ -156,7 +158,7 @@ export function useCreatorTabs(): CreatorTabsStore {
     update((prev) => ({ ...prev, closed: [...prev.closed.filter((c) => c !== id), id] }));
   }, [update]);
   const reopen = useCallback((id: string) => {
-    update((prev) => ({ ...prev, closed: prev.closed.filter((c) => c !== id) }));
+    update((prev) => prev.closed.includes(id) ? { ...prev, closed: prev.closed.filter((c) => c !== id) } : prev);
   }, [update]);
 
   const reorder = useCallback((ids: string[]) => {

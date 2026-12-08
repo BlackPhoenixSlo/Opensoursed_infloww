@@ -1,33 +1,37 @@
 from __future__ import annotations
 
-import html
+import asyncio
 import logging
 import os
-from dataclasses import dataclass, field
-from datetime import datetime
+from dataclasses import asdict, dataclass, field
+from datetime import datetime, timedelta
 from typing import Any
 
 import llm_client
-from sqlalchemy import select
+import send_ops
+from sqlalchemy import case, func, select
 
-from automations import wcfi_rate
-from automations._bubbles import _strip_html
+from automations import pic_rating
 from automations._prompt_rules import onplatform_guardrail
-from automations.fan_state import fan_state, put_fan_state
+from automations.fan_state import fan_state
 from automations.full_ai_writers import (
-    _REPLY_TEMPERATURE, PURPOSE, WriteResult, _load_persona, strip_labels, strip_quotes, walk,
+    PURPOSE, WriteResult, strip_labels, strip_quotes, walk,
 )
+from automations.wcfi_settings import REPLY_TEMPERATURE
+from automations.welcome_chatter_for_info import _load_persona
 from db.engine import get_session
-from db.models import AiDecision, Fan, Message
+from db.models import AiDecision, Fan
 from jsonsafe import load_dict
 
 log = logging.getLogger(__name__)
 
 ROW = "rerate"
-FLAGGED = "flagged"
 OVERRIDES = frozenset({"chat", "sext", "sell_now", "tease"})
 KEEPS = frozenset({"stop", "offer_details"})
 _RECONCILE_ROWS = 5
+_RETRY_GAP = timedelta(minutes=10)
+_MAX_TRIES = 3
+SEND_KIND = "full_ai_live"
 
 
 def on() -> bool:
@@ -38,20 +42,23 @@ def on() -> bool:
 class Rerate:
     pic_id: int
     bucket: str
-    read: wcfi_rate.PicRead
+    read: pic_rating.PicRead
     words: str
     prev: dict[str, Any]
-    at: str = field(default_factory=wcfi_rate.now_iso)
+    at: str = field(default_factory=pic_rating.now_iso)
 
     def descs(self) -> list[str]:
         return [self.read.desc, str(self.prev.get("desc") or "")]
 
     def leaks(self, parts: list[str]) -> bool:
-        return wcfi_rate.leaks("\n".join(parts), self.descs())
+        return pic_rating.leaks("\n".join(parts), self.descs())
+
+    def record(self) -> dict:
+        return pic_rating.rating_record(self.bucket, self.read.desc, self.read.fields, self.at)
 
     def json(self) -> dict[str, Any]:
-        return {"pic_id": str(self.pic_id), "bucket": self.bucket, "score": wcfi_rate.SCORES[self.bucket],
-                "record": wcfi_rate.rating_record(self.bucket, self.read, self.at)}
+        return {"pic_id": str(self.pic_id), "bucket": self.bucket, "score": pic_rating.SCORES[self.bucket],
+                "record": self.record()}
 
 
 def overrides(d) -> bool:
@@ -59,21 +66,26 @@ def overrides(d) -> bool:
 
 
 def _pic(rows: list, seen: set[str]) -> int | None:
-    for i in range(len(rows) - 1, -1, -1):
-        m = rows[i]
-        if m.direction != "in":
-            return None
-        if m.media_count and str(m.message_id) not in seen and wcfi_rate.has_photo(m.raw_json):
-            return i
-    return None
+    first = len(rows) - len(pic_rating.current_turn(rows))
+    return next((i for i in range(len(rows) - 1, first - 1, -1) if rows[i].direction == "in"
+                 and rows[i].media_count and str(rows[i].message_id) not in seen
+                 and pic_rating.has_photo(rows[i].raw_json)), None)
 
 
-async def _mark_seen(account_id: str, fan_id: int, f: Fan | None, pic_id: int,
-                     patches: dict[str, dict] | None = None) -> None:
-    patches = patches or {}
-    seen = [*(wcfi_rate.state_of(f).get("seen") or []), str(pic_id)]
-    patches[wcfi_rate.STATE_KEY] = {**patches.get(wcfi_rate.STATE_KEY, {}), "seen": seen}
-    await wcfi_rate._merge_keys(account_id, fan_id, patches)
+def send_anchor(pic_id: int) -> str:
+    return f"rerate:{pic_id}"
+
+
+async def _claimed(account_id: str, fan_id: int, pic_id: int) -> bool:
+    reply = case((func.json_valid(AiDecision.reply_json), AiDecision.reply_json), else_="{}")
+    async with get_session() as s:
+        prior = await s.scalar(select(AiDecision.id).where(
+            AiDecision.account_id == str(account_id), AiDecision.fan_id == int(fan_id),
+            AiDecision.mode == "live", AiDecision.route_row == ROW,
+            AiDecision.status.in_(("sending", "sent", "unconfirmed")),
+            func.json_extract(reply, "$.rerate.pic_id") == str(pic_id)).limit(1))
+    return prior is not None or await asyncio.to_thread(
+        send_ops.started_automated, account_id, SEND_KIND, str(fan_id), send_anchor(pic_id))
 
 
 async def _fan(account_id: str, fan_id: int) -> Fan | None:
@@ -81,76 +93,77 @@ async def _fan(account_id: str, fan_id: int) -> Fan | None:
         return await s.get(Fan, (str(account_id), int(fan_id)))
 
 
-async def screen(account_id: str, fan_id: int, rows: list, client: Any) -> Rerate | str | None:
+async def _screen_photo(account_id: str, fan_id: int, f: Fan, prev: dict, m, words: str,
+                        client, cache: dict) -> Rerate | None:
+    pic_id = int(m.message_id)
+    if cached := cache.get("read"):
+        return Rerate(pic_id, cache["bucket"], pic_rating.PicRead(**cached), words, prev)
+    now = datetime.utcnow()
+    last = pic_rating.parse_iso(cache.get("at"))
+    if last is not None and now - last < _RETRY_GAP:
+        return None
+    if not await pic_rating.keys_ready(account_id):
+        return None
+    image = await pic_rating.fetch_image(client, pic_rating.photo_url(m.raw_json))
+    j = await pic_rating.judge(account_id, image, fan_id=fan_id, words=words) if image else pic_rating.Judged()
+    tries = cache.get("tries", 0) + 1
+    verdict = pic_rating.pic_verdict(f, j.bucket if j.read else None)
+    if not isinstance(verdict, pic_rating.Rate) and (j.bucket is not None or tries >= _MAX_TRIES):
+        await pic_rating.update_state(account_id, fan_id, lambda f: {
+            pic_rating.STATE_KEY: pic_rating.seen_patch(f, pic_id, pic_rating.STATE_KEY)})
+    else:
+        def patch(f: Fan) -> dict:
+            entries = fan_state(f, pic_rating.STATE_KEY).get("rerate_verdicts") or {}
+            entry = {"at": now.isoformat(), "tries": tries}
+            if isinstance(verdict, pic_rating.Rate) and j.read is not None:
+                entry.update(read=asdict(j.read), bucket=verdict.bucket)
+            return {pic_rating.STATE_KEY: {"rerate_verdicts": {**entries, str(pic_id): entry}}}
+        await pic_rating.update_state(account_id, fan_id, patch)
+    if isinstance(verdict, pic_rating.Rate) and j.read is not None:
+        return Rerate(pic_id, verdict.bucket, j.read, words, prev)
+    return None
+
+
+async def screen(account_id: str, fan_id: int, rows: list, client: Any) -> Rerate | None:
     if not on() or client is None:
         return None
     f = await _fan(account_id, fan_id)
-    prev = wcfi_rate.last_rating(f)
-    if prev is None:
+    if f is None or (prev := pic_rating.last_rating(f)) is None:
         return None
-    i = _pic(rows, {str(x) for x in wcfi_rate.state_of(f).get("seen") or []})
+    i = _pic(rows, pic_rating.seen_ids(f))
     if i is None:
         return None
-    m, words = rows[i], wcfi_rate.his_turn(rows, i)
-    if wcfi_rate.under_18(words):
-        await wcfi_rate.flag_fan(account_id, fan_id, datetime.utcnow())
-        await _mark_seen(account_id, fan_id, f, m.message_id)
-        log.warning("full_ai rerate flagged for a human (says he is under 18; paused) account=%s fan=%s",
-                    account_id, fan_id)
-        return FLAGGED
-    if not await wcfi_rate.keys_ready(account_id):
+    m, words = rows[i], pic_rating.his_turn(rows, i)
+    pid = int(m.message_id)
+    if await _claimed(account_id, fan_id, pid):
         return None
-    image = await wcfi_rate.fetch_image(client, wcfi_rate.photo_url(m.raw_json))
-    if image is None:
-        return None
-    j = await wcfi_rate.judge(account_id, image, fan_id=fan_id, words=words)
-    if j.read is None or j.bucket not in wcfi_rate.FLATTERING:
-        return None
-    return Rerate(int(m.message_id), j.bucket, j.read, words, prev)
+    cache = fan_state(f, pic_rating.STATE_KEY).get("rerate_verdicts") or {}
+    return await _screen_photo(account_id, fan_id, f, prev, m, words, client, cache.get(str(pid)) or {})
 
 
-async def write(facts, deadline: float) -> WriteResult:
-    rr: Rerate = facts.rerate
-    msgs = wcfi_rate.rating_messages(
+async def write(facts, rr: Rerate, deadline: float) -> WriteResult:
+    msgs = pic_rating.rating_messages(
         await _load_persona(facts.account_id), onplatform_guardrail(facts.platform_label.upper()), rr.bucket,
         rr.read.desc, rr.words, facts.lang or "en", rr.read.fields, rr.prev)
 
     async def try_once(writer: str, timeout: float) -> tuple[str, str | None]:
         r = await llm_client.chat(model=writer, messages=msgs, purpose=PURPOSE, account_id=facts.account_id,
-                                  fan_id=facts.fan_id, temperature=_REPLY_TEMPERATURE, timeout_s=timeout,
+                                  fan_id=facts.fan_id, temperature=REPLY_TEMPERATURE, timeout_s=timeout,
                                   max_attempts=1)
         text = strip_quotes(strip_labels((r.content or "").strip()))
-        return text, ("leak" if text and wcfi_rate.leaks(text, rr.descs()) else None)
+        return text, ("leak" if text and pic_rating.leaks(text, rr.descs()) else None)
 
     return await walk(facts.config, facts.config["writers"], deadline, try_once)
 
 
-async def land(s, account_id: str, fan_id: int, pending: dict) -> bool:
-    f = (await s.execute(select(Fan).where(
-        Fan.account_id == str(account_id), Fan.fan_id == int(fan_id)))).scalar_one_or_none()
-    pic = str(pending.get("pic_id") or "")
-    seen = [str(x) for x in wcfi_rate.state_of(f).get("seen") or []]
-    if f is None or not pic or pic in seen or not isinstance(pending.get("record"), dict):
+async def land(s, account_id: str, fan_id: int, pic_id: int, record: dict) -> bool:
+    f = await pic_rating.locked_fan(s, account_id, fan_id)
+    if f is None or pic_rating.flagged(f) or str(pic_id) in pic_rating.seen_ids(f):
         return False
-    patches = wcfi_rate.rating_patch(f, pending["record"])
-    patches[wcfi_rate.STATE_KEY]["seen"] = [*seen, pic]
-    for key, patch in patches.items():
-        put_fan_state(f, key, {**fan_state(f, key), **patch})
+    patches = pic_rating.rating_patch(f, record)
+    patches[pic_rating.STATE_KEY].update(pic_rating.seen_patch(f, pic_id, pic_rating.STATE_KEY))
+    pic_rating.apply_patches(f, patches)
     return True
-
-
-def _norm(text: str | None) -> str:
-    return " ".join(html.unescape(_strip_html(text)).split()).lower()
-
-
-async def _burst_landed(s, account_id: str, fan_id: int, row: AiDecision, parts: list) -> bool:
-    texts = {_norm(p.get("text")) for p in parts if isinstance(p, dict)} - {""}
-    if not texts or row.anchor_created_at is None:
-        return False
-    bodies = (await s.execute(select(Message.body).where(
-        Message.account_id == str(account_id), Message.fan_id == int(fan_id), Message.direction == "out",
-        Message.is_unsent.is_(False), Message.created_at >= row.anchor_created_at))).scalars()
-    return texts <= {_norm(b) for b in bodies}
 
 
 async def reconcile(account_id: str, fan_id: int) -> int:
@@ -163,9 +176,17 @@ async def reconcile(account_id: str, fan_id: int) -> int:
         for r in rows:
             reply = load_dict(r.reply_json)
             pending = reply.get("rerate")
-            if (isinstance(pending, dict) and "whole" not in pending
-                    and await _burst_landed(s, account_id, fan_id, r, reply.get("parts") or [])
-                    and await land(s, account_id, fan_id, pending)):
+            if not isinstance(pending, dict):
+                continue
+            pic, record = str(pending.get("pic_id") or ""), pending.get("record")
+            parts = reply.get("parts") or []
+            if not isinstance(parts, list) or not all(isinstance(p, dict) and isinstance(p.get("text"), str)
+                                                       and p["text"] for p in parts):
+                continue
+            if (pic.isdecimal() and isinstance(record, dict)
+                    and await asyncio.to_thread(pic_rating.landed_parts, account_id, SEND_KIND, fan_id,
+                                                send_anchor(int(pic)), [p["text"] for p in parts], match_text=True)
+                    and await land(s, account_id, fan_id, int(pic), record)):
                 n += 1
     if n:
         log.info("full_ai rerate reconciled account=%s fan=%s n=%d", account_id, fan_id, n)

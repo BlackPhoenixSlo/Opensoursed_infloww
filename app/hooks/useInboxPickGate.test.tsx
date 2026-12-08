@@ -1,20 +1,81 @@
-import { renderHook } from "@testing-library/react";
+import { QueryClientProvider } from "@tanstack/react-query";
+import { act, cleanup, renderHook, waitFor } from "@testing-library/react";
 import type { ReactNode } from "react";
-import { expect, it, vi } from "vitest";
+import { afterEach, expect, it, onTestFinished, vi } from "vitest";
 
+import { ModelGroupProvider, useModelGroups } from "@/contexts/ModelGroupContext";
 import { useInboxGroup } from "@/components/chat/useInboxGroup";
+import { resetCellFlagForTests } from "@/lib/cellFlag";
 import { inboxGroupStorageKey } from "@/lib/inboxGroupPicks";
-import { ModelGroupIdsContext } from "@/lib/modelGroups";
-import { allowsDisplayedInbox, useInboxNotificationPick } from "./useInboxPickGate";
+import { modelGroupStorageKey } from "@/lib/modelGroups";
+import { ownerAccountsQuery } from "@/lib/ownerAccounts";
+import { makeTestQueryClient } from "@/test-utils";
+import { allowsDisplayedInbox, useInboxCreators, useInboxNotificationPick } from "./useInboxPickGate";
 
 vi.mock("@/contexts/ScopeContext", () => ({ useScope: () => ({ scope: { kind: "all" } }) }));
-vi.mock("@/hooks/useAccounts", () => ({ usePlatformAccounts: () => [{ id: "10" }] }));
+vi.mock("@/contexts/UserContext", () => ({ useUser: () => ({ user: { user_id: "owner" } }) }));
+vi.mock("@/contexts/ChatterContext", () => ({ useChatter: () => ({ chatter: null }) }));
+const settled = [{ id: "10", is_active: true, has_session: true }];
+const pending = { id: "20", is_active: true, has_session: false, rosterPending: true };
+const rosterKey = ownerAccountsQuery("owner").queryKey;
+vi.mock("@/hooks/useIsDesktop", () => ({ useIsDesktop: () => true }));
 vi.mock("@/hooks/useEmployeeKey", () => ({ useEmployeeKey: () => "employee" }));
 vi.mock("@/hooks/useSplitInbox", () => ({
   useSplitInboxes: (ids: string[]) => ({
     splits: new Map(ids.map((id) => [id, { status: "success", config: { group_count: 2, enabled: true, assignments: { "2": 2 } } }])),
   }),
 }));
+
+afterEach(() => {
+  cleanup();
+  localStorage.removeItem(modelGroupStorageKey("employee"));
+});
+
+function saveGroup(accountIds: string[]) {
+  localStorage.setItem(modelGroupStorageKey("employee"), JSON.stringify({
+    groups: [{ id: "night", name: "Night", accountIds }], active: "night",
+  }));
+}
+
+function inboxFixture(accounts = settled) {
+  const client = makeTestQueryClient();
+  const updateRoster = (rows: typeof settled) => client.setQueryData(rosterKey, { accounts: rows, active_account_id: null });
+  updateRoster(accounts);
+  const wrapper = ({ children }: { children: ReactNode }) => (
+    <QueryClientProvider client={client}><ModelGroupProvider>{children}</ModelGroupProvider></QueryClientProvider>
+  );
+  return { wrapper, updateRoster };
+}
+
+it("a pending group member supplies the split roster and both ping gates", async () => {
+  const meta = document.createElement("meta");
+  meta.name = "oi-cells";
+  document.head.append(meta);
+  resetCellFlagForTests();
+  onTestFinished(() => {
+    meta.remove();
+    resetCellFlagForTests();
+  });
+  saveGroup(["20"]);
+  const { wrapper, updateRoster } = inboxFixture([...settled, pending]);
+  const { result } = renderHook(() => {
+    const ids = useInboxCreators();
+    useInboxGroup(ids);
+    return { ids, active: useModelGroups()?.active?.name, popup: useInboxNotificationPick().allows };
+  }, { wrapper });
+  expect(result.current.active).toBe("Night");
+  expect(result.current.ids).toEqual(["20"]);
+  for (const allows of [result.current.popup, allowsDisplayedInbox]) {
+    expect(allows("20", "3")).toBe(true);
+    expect(allows("10", "3")).toBe(false);
+  }
+
+  await act(async () => { updateRoster(settled); });
+  expect(result.current.active).toBe("Night");
+  await waitFor(() => expect(result.current.ids).toEqual([]));
+  expect(result.current.popup("10", "3")).toBe(false);
+  expect(allowsDisplayedInbox("10", "3")).toBe(false);
+});
 
 it("uses the displayed combined inbox instead of the toaster's platform-only scope", () => {
   const storageKey = inboxGroupStorageKey("employee");
@@ -26,6 +87,7 @@ it("uses the displayed combined inbox instead of the toaster's platform-only sco
     inbox.unmount();
     const picked = renderHook(() => useInboxGroup(["10"]));
     expect(allowsDisplayedInbox("10", "2")).toBe(false);
+    expect(allowsDisplayedInbox("10", null)).toBe(true);
     picked.unmount();
     expect(allowsDisplayedInbox("10", "2")).toBe(true);
   } finally {
@@ -34,14 +96,21 @@ it("uses the displayed combined inbox instead of the toaster's platform-only sco
   }
 });
 
-it.each<[string, string[] | null, boolean]>([
-  ["no model group: every Creator pings", null, true],
-  ["a model group: a Creator outside it is quiet", ["10"], false],
-  ["a group none of whose Creators is listed filters nothing", ["99"], true],
-])("message pings follow the model group: %s", (_name, group, outsiderPings) => {
-  const wrapper = ({ children }: { children: ReactNode }) =>
-    <ModelGroupIdsContext value={group && new Set(group)}>{children}</ModelGroupIdsContext>;
-  const { result } = renderHook(() => useInboxNotificationPick(), { wrapper });
-  expect(result.current.allows("10", "3")).toBe(true);
-  expect(result.current.allows("20", "3")).toBe(outsiderPings);
+it.each<[string, string[] | null, boolean, boolean]>([
+  ["no model group: every Creator pings", null, true, true],
+  ["a model group: a Creator outside it is quiet", ["10"], true, false],
+  ["an empty model group admits nobody", [], false, false],
+])("both notification paths follow the model group: %s", (_name, group, memberPings, outsiderPings) => {
+  if (group) saveGroup(group);
+  const { wrapper } = inboxFixture();
+  const { result } = renderHook(() => {
+    useInboxGroup(["10"]);
+    return useInboxNotificationPick();
+  }, { wrapper });
+  for (const allows of [result.current.allows, allowsDisplayedInbox]) {
+    expect(allows("10", "3")).toBe(memberPings);
+    expect(allows("20", "3")).toBe(outsiderPings);
+    expect(allows("10", null)).toBe(memberPings);
+    expect(allows("20", null)).toBe(outsiderPings);
+  }
 });

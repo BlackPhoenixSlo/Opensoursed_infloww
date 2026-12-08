@@ -15,7 +15,7 @@ vi.mock("@/contexts/ScopeContext", () => {
 });
 vi.mock("@/hooks/useAccounts", () => {
   const accounts = ["acct1", "acct2", "acct3"].map((id) => ({ id, nickname: id.toUpperCase(), color: "#fff" }));
-  return { useActiveAccounts: () => accounts, usePlatformAccounts: () => accounts, ownerAccountsQuery: (u?: string) => ({ queryKey: ["accounts", u ?? "anon"], queryFn: async () => ({ accounts }) }) };
+  return { useActiveAccounts: () => accounts, useUngroupedPlatformAccounts: () => accounts, ownerAccountsQuery: (u?: string) => ({ queryKey: ["accounts", u ?? "anon"], queryFn: async () => ({ accounts }) }) };
 });
 vi.mock("@/hooks/useAllModelsInclude", () => {
   const include = { isIncluded: (id: string) => id !== "acct3", toggle: () => {} };

@@ -24,7 +24,7 @@ const rosterMock = vi.hoisted(() => ({ rows: [] as unknown[] }));
 vi.mock("@/hooks/useRoster", () => ({ useRoster: () => ({ rows: rosterMock.rows }) }));
 vi.mock("@/hooks/useAccounts", async (orig) => ({
   ...(await orig<typeof import("@/hooks/useAccounts")>()),
-  usePlatformAccounts: () => [
+  useUngroupedPlatformAccounts: () => [
     { id: "100000001", nickname: "Fixture Creator One" },
     { id: "100000009", nickname: "Fixture Creator Nine" },
   ],

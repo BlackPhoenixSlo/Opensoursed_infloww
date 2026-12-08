@@ -491,7 +491,7 @@ describe("FanTabs with OpenInNewTabButton", () => {
     window.localStorage.setItem(fanTabsKey(EMP_A.id), JSON.stringify([one, two, three]));
     renderWithProviders(
       <ScopeProvider>
-        <CreatorTabs />
+        <CreatorTabs twoRows />
         <FanTabs activeKey={fanTabKey(ZED, 501)} onActivate={vi.fn()} onClosed={onClosed} />
       </ScopeProvider>,
     );

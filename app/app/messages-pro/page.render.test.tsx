@@ -54,22 +54,26 @@ vi.mock("@/components/chat/ChatSurface", async () => {
 
 import AppShell from "@/components/shell/AppShell";
 import { MoneyRail } from "@/components/MoneyRail";
+import { ModelGroupProvider, useModelGroups } from "@/contexts/ModelGroupContext";
 import { ScopeProvider, useScope } from "@/contexts/ScopeContext";
 import { renderWithProviders } from "@/test-utils";
+import { useInboxNotificationPick } from "@/hooks/useInboxPickGate";
 import { readBlurMode } from "@/hooks/useBlurMode";
 import { UNREAD_WARM_REUSE_MS } from "@/hooks/useUnreadMessagesPrefetch";
 import { resetRosterCountsModuleState } from "@/hooks/useRosterCounts";
 import {
-  expectDomOrder, observerStub, relayGet, relayPost, resetComposerHarness, routeRelay, streamUp, tooltipOf,
+  expectDomOrder, observerStub, relayGet, relayPost, resetComposerHarness, routeRelay, routeRelayExact, streamUp, tooltipOf,
 } from "@/components/chat/composerTestHarness";
 import { SETTINGS_KEY as RAIL_SETTINGS_KEY } from "@/lib/moneyRailStorage";
+import { resetCellFlagForTests } from "@/lib/cellFlag";
+import { forgetCellMap } from "@/lib/cellMap";
 import { eventBus } from "@/lib/events";
 import { resetReadGate } from "@/lib/ofReadGate";
 import { getPlatform, setPlatform } from "@/lib/platform";
 import { holdLease } from "@/lib/viewLease";
 import { modelGroupStorageKey, parseModelGroups } from "@/lib/modelGroups";
 import { openNotification } from "@/lib/notificationLink";
-import { RelayError, type OFMessage } from "@/lib/relay";
+import { relay, RelayError, type OFMessage } from "@/lib/relay";
 import MessagesProPage from "./page";
 import DeepLinkPage from "./[accountId]/[fanId]/page";
 
@@ -106,10 +110,13 @@ const CHATS = FANS.map(chatOf);
 const OTHER_CHATS = [FANS[2], FAN_FOUR].map(chatOf);
 const PRESENCE = { online: new Set<number>(), lastSeen: new Map<number, string>() };
 
+let holdCreatorChats = false;
+
 function serveFixture(accounts = ACCOUNTS) {
   routeRelay("/admin/accounts/roster-counts", () => ({ counts: COUNTS }));
   routeRelay("/admin/accounts", () => ({ accounts, active_account_id: ACCOUNT_ID }));
   routeRelay("/api/of/v2/chats?", (path, ctx) => {
+    if (holdCreatorChats && ctx?.accountId === ACCOUNT_ID) return new Promise(() => {});
     const offset = new URLSearchParams(path.split("?")[1]).get("offset") ?? "0";
     const list = (ctx?.accountId === OTHER_ACCOUNT_ID ? OTHER_CHATS : CHATS)
       .map((c) => ({
@@ -162,6 +169,7 @@ beforeEach(() => {
   PRESENCE.lastSeen.clear();
   for (const spy of Object.values(router)) spy.mockClear();
   nav.pathname = "/";
+  holdCreatorChats = false;
   serveFixture();
   window.history.replaceState(null, "", "/");
   stubViewport(1440);
@@ -405,14 +413,11 @@ describe("the Messages Pro page", () => {
     expect(header.queryByRole("link")).toBeNull();
     expect(headerEl.querySelector("svg:not(button svg)")).toBeNull();
     const caret = header.getByRole("button", { name: "Model groups" });
-    expect(headerEl.firstElementChild).toBe(allModels.parentElement);
-    expect(allModels.parentElement).toBe(header.getByTestId("mp-all-models"));
-    expect(allModels.nextElementSibling).toContainElement(caret);
-    expect([caret.getAttribute("aria-haspopup"), caret.getAttribute("aria-expanded")]).toEqual(["true", "false"]);
+    expect(caret).toHaveAttribute("aria-expanded", "false");
     expect(header.queryByRole("button", { name: "Model group" })).toBeNull();
     expect(tooltipOf(allModels)).toBe("Inflowwww extra — All Models\nAll models");
     const test = await header.findByRole("tab", { name: "Test Creator 2 unread" });
-    expectDomOrder([allModels, test]);
+    expectDomOrder([allModels, caret, test]);
     for (const name of ["Group chat", "Scope switcher"]) {
       expect(headerEl).not.toHaveTextContent(name);
       expect(fanTabs).not.toHaveTextContent(name);
@@ -1186,7 +1191,8 @@ describe("the Messages Pro page", () => {
     window.localStorage.setItem(FAN_TABS_KEY, JSON.stringify(fans.map(storedTab)));
     stubViewport(width);
     renderPage("/messages-pro");
-    await userEvent.click(await screen.findByText("Fixture Fan One"));
+    await vi.waitFor(() => expect(rowsOf(FANS[0])).toHaveLength(1));
+    await userEvent.click(row(FANS[0]));
     expect(threadText()).toBe(`Creator ${ACCOUNT_ID}, Fan 200000001`);
   }
 
@@ -1258,11 +1264,131 @@ describe("Messages Pro model groups", () => {
     expect(stored()).toEqual({ groups: [{ id: "g1", name: "Night", accountIds: [OTHER_ACCOUNT_ID] }], active: null });
   });
 
-  it("a group none of whose Creators is listed filters nothing", async () => {
+  it("a group with no available members stays selected and has no Creator tabs", async () => {
+    window.localStorage.setItem("chatterly:scope", "all");
     saveGroup(["100000999"]);
     renderPage("/messages-pro");
-    expect(await creatorTab(/^Test Creator/)).toBeInTheDocument();
-    expect(await creatorTab(/^Other Creator/)).toBeInTheDocument();
+    expect(await header().findByRole("button", { name: "Night" })).toHaveAttribute("aria-pressed", "true");
+    expect(await screen.findByText("No conversations found")).toBeInTheDocument();
+    expect(header().queryAllByRole("tab")).toEqual([]);
+    expect(listedFans()).toEqual([]);
+  });
+
+  async function pickNight() {
+    await userEvent.click(header().getByRole("button", { name: "Model groups" }));
+    await userEvent.click(within(screen.getByRole("region", { name: "Model groups" })).getByRole("button", { name: /^Night/ }));
+  }
+
+  it("drops out-of-group placeholder rows while the narrower inbox is still loading", async () => {
+    window.localStorage.setItem("chatterly:scope", "all");
+    saveGroup([ACCOUNT_ID]);
+    window.localStorage.setItem(GROUP_KEY, JSON.stringify({ ...stored(), active: null }));
+    renderPage("/messages-pro");
+    await vi.waitFor(() => expect(listedFans()).toContain("Fixture Fan Four"));
+    holdCreatorChats = true;
+    await pickNight();
+    expect(listedFans()).toContain("Fixture Fan One");
+    expect(listedFans()).not.toContain("Fixture Fan Four");
+  });
+
+  it("filters another Creator out of the cold inbox seed", async () => {
+    window.localStorage.setItem("chatterly:scope", "all");
+    saveGroup([ACCOUNT_ID]);
+    holdCreatorChats = true;
+    routeRelay("/admin/chats/recent?", () => ({
+      list: [
+        { ...CHATS[0], __accountId: ACCOUNT_ID },
+        { ...OTHER_CHATS[1], __accountId: OTHER_ACCOUNT_ID },
+      ],
+      source: "local-db",
+    }));
+    renderPage("/messages-pro");
+    expect(await screen.findByText("Fixture Fan One")).toBeInTheDocument();
+    expect(rowsOf(FAN_FOUR)).toEqual([]);
+  });
+
+  it("paints only the saved group's seed rows before the Creator roster loads", async () => {
+    window.localStorage.setItem("chatterly:scope", "all");
+    saveGroup([ACCOUNT_ID]);
+    routeRelayExact("/admin/accounts", () => new Promise(() => {}));
+    routeRelay("/admin/chats/recent?", () => ({
+      list: [
+        { ...CHATS[0], __accountId: ACCOUNT_ID },
+        { ...OTHER_CHATS[1], __accountId: OTHER_ACCOUNT_ID },
+      ],
+      source: "local-db",
+    }));
+    renderPage("/messages-pro");
+    expect(await screen.findByText("Fixture Fan One")).toBeInTheDocument();
+    expect(rowsOf(FAN_FOUR)).toEqual([]);
+    expect(header().queryAllByRole("tab")).toEqual([]);
+  });
+
+  it("clears the open thread when selecting a group that excludes its Creator", async () => {
+    window.localStorage.setItem("chatterly:scope", "all");
+    saveGroup([ACCOUNT_ID]);
+    window.localStorage.setItem(GROUP_KEY, JSON.stringify({ ...stored(), active: null }));
+    renderPage("/messages-pro");
+    await userEvent.click(await screen.findByText("Fixture Fan Four"));
+    expect(threadText()).toBe(`Creator ${OTHER_ACCOUNT_ID}, Fan 200000004`);
+    await pickNight();
+    expect(threadText()).toBeNull();
+  });
+
+  it("Split Inbox saves the agency default for every Creator while a group is active", async () => {
+    window.localStorage.setItem("chatterly:scope", "all");
+    saveGroup([ACCOUNT_ID]);
+    routeRelay("/admin/split-inbox?", () => ({ config: { group_count: 1, assignments: {} } }));
+    const patch = vi.mocked(relay.patch).mockResolvedValueOnce({});
+    patch.mockClear();
+    renderPage("/messages-pro");
+    await userEvent.click(await screen.findByRole("button", { name: "All inboxes" }));
+    await userEvent.click(screen.getByRole("button", { name: "Split Inbox settings" }));
+    const dialog = within(await screen.findByRole("dialog", { name: "Split Inbox settings" }));
+    await userEvent.selectOptions(await dialog.findByRole("combobox", { name: "Choose the number of groups" }), "2");
+    await userEvent.click(dialog.getByRole("button", { name: "Save" }));
+    expect(patch).toHaveBeenCalledWith("/admin/split-inbox", {
+      account_ids: [ACCOUNT_ID, OTHER_ACCOUNT_ID], group_count: 2, as_default: true,
+    });
+  });
+
+  it("?account outside the group reopens the Creator and preserves the saved group", async () => {
+    window.localStorage.setItem("chatterly:scope", "all");
+    window.localStorage.setItem("chatterly:creator-tabs:v1:300000001", JSON.stringify({ order: [], closed: [OTHER_ACCOUNT_ID] }));
+    saveGroup([ACCOUNT_ID]);
+    renderPage(`/messages-pro?account=${OTHER_ACCOUNT_ID}`);
+    expect(await creatorTab(/^Other Creator/)).toHaveAttribute("aria-selected", "true");
+    expect(header().getByRole("button", { name: "All Models" })).toHaveAttribute("aria-pressed", "false");
+    expect(stored().active).toBe("g1");
+  });
+
+  it("?account opens a Cell-pending Creator and returning to All Models restores the saved group", async () => {
+    const meta = document.createElement("meta");
+    meta.name = "oi-cells";
+    document.head.append(meta);
+    resetCellFlagForTests();
+    onTestFinished(() => {
+      meta.remove();
+      resetCellFlagForTests();
+      forgetCellMap();
+    });
+    window.localStorage.setItem("chatterly:scope", "all");
+    saveGroup([ACCOUNT_ID]);
+    routeRelayExact("/auth/cells", () => ({
+      actor: "user:owner", grant_gen: 1, placement_gen: 1, cells: ["s02", "s03"], control: "s01",
+      accounts: [
+        { account_id: ACCOUNT_ID, platform: "onlyfans", cell: "s02" },
+        { account_id: OTHER_ACCOUNT_ID, platform: "onlyfans", cell: "s03" },
+      ],
+    }));
+    routeRelayExact("/admin/accounts", (_path, ctx) => ctx?.cellId === "s03"
+      ? Promise.reject(new RelayError(502, null, "HTTP 502"))
+      : { accounts: [ACCOUNTS[0]], active_account_id: ACCOUNT_ID });
+    renderPage(`/messages-pro?account=${OTHER_ACCOUNT_ID}`);
+    expect(await creatorTab(new RegExp(`^${OTHER_ACCOUNT_ID}`))).toHaveAttribute("aria-selected", "true");
+    expect(stored().active).toBe("g1");
+    await userEvent.click(header().getByRole("button", { name: "All Models" }));
+    expect(header().getByRole("button", { name: "Night" })).toHaveAttribute("aria-pressed", "true");
   });
 
   it("New group saves the name and the ticked Creators, and picks the group", async () => {
@@ -1283,6 +1409,62 @@ describe("Messages Pro model groups", () => {
     expect(active).toBe(groups[0].id);
     await vi.waitFor(() => expect(header().queryByRole("tab", { name: /^Other Creator/ })).toBeNull());
     expect(header().getByRole("button", { name: "Day" })).toHaveAttribute("aria-pressed", "true");
+  });
+
+  it("Escape discards the group draft and returns focus to the caret", async () => {
+    renderPage("/messages-pro");
+    await creatorTab(/^Other Creator/);
+    const caret = header().getByRole("button", { name: "Model groups" });
+    await userEvent.click(caret);
+    await userEvent.click(screen.getByRole("button", { name: "New group…" }));
+    await userEvent.type(screen.getByRole("textbox", { name: "Group name" }), "Draft");
+    await userEvent.keyboard("{Escape}");
+    expect(caret).toHaveFocus();
+    expect(caret).toHaveAttribute("aria-expanded", "false");
+    await userEvent.click(caret);
+    expect(screen.queryByRole("textbox", { name: "Group name" })).toBeNull();
+    await userEvent.click(screen.getByRole("button", { name: "New group…" }));
+    expect(screen.getByRole("textbox", { name: "Group name" })).toHaveValue("");
+  });
+
+  it("windows share the group pick while a scoped window keeps its Creator and pings", async () => {
+    window.localStorage.setItem("chatterly:scope", "all");
+    saveGroup([ACCOUNT_ID]);
+    function WindowProbe() {
+      const { scope, setScope } = useScope();
+      const modelGroups = useModelGroups();
+      const { allows } = useInboxNotificationPick();
+      return (
+        <>
+          <button onClick={() => setScope({ kind: "model", accountId: OTHER_ACCOUNT_ID }, { persist: false })}>
+            Scope to Other Creator
+          </button>
+          <output aria-label="Active group">{modelGroups?.active?.name ?? "All Models"}</output>
+          <output aria-label="Scope">{scope.kind === "model" ? scope.accountId : "all"}</output>
+          <output aria-label="Other Creator ping">{String(allows(OTHER_ACCOUNT_ID, FAN_FOUR.id))}</output>
+        </>
+      );
+    }
+    const renderWindow = () => within(renderWithProviders(
+      <ScopeProvider><ModelGroupProvider><WindowProbe /></ModelGroupProvider></ScopeProvider>,
+    ).container);
+    const allWindow = renderWindow();
+    const scopedWindow = renderWindow();
+    await userEvent.click(scopedWindow.getByRole("button", { name: "Scope to Other Creator" }));
+    expect(allWindow.getByLabelText("Active group")).toHaveTextContent("Night");
+    expect(scopedWindow.getByLabelText("Active group")).toHaveTextContent("All Models");
+    expect(stored().active).toBe("g1");
+
+    await act(async () => {
+      const next = JSON.stringify({ groups: [{ id: "g2", name: "Day", accountIds: [ACCOUNT_ID] }], active: "g2" });
+      window.localStorage.setItem(GROUP_KEY, next);
+      window.dispatchEvent(new StorageEvent("storage", { key: GROUP_KEY, newValue: next }));
+    });
+    expect(allWindow.getByLabelText("Active group")).toHaveTextContent("Day");
+    expect(scopedWindow.getByLabelText("Active group")).toHaveTextContent("All Models");
+    expect(scopedWindow.getByLabelText("Scope")).toHaveTextContent(OTHER_ACCOUNT_ID);
+    expect(scopedWindow.getByLabelText("Other Creator ping")).toHaveTextContent("true");
+    expect(stored().active).toBe("g2");
   });
 
   it("Select all ticks every listed Creator and Deselect all clears them, Save following", async () => {
@@ -1309,7 +1491,8 @@ describe("Messages Pro model groups", () => {
   it("a Deep link to a Creator outside the group clears the group and keeps the Creator's scope", async () => {
     saveGroup([ACCOUNT_ID]);
     renderPage(`/messages-pro/${OTHER_ACCOUNT_ID}/200000004`);
-    await vi.waitFor(() => expect(stored().active).toBeNull());
+    expect(await creatorTab(/^Other Creator/)).toHaveAttribute("aria-selected", "true");
+    expect(stored().active).toBe("g1");
     expect(stored().groups).toHaveLength(1);
     expect(threadText()).toBe(`Creator ${OTHER_ACCOUNT_ID}, Fan 200000004`);
     expect(await creatorTab(/^Test Creator/)).toBeInTheDocument();

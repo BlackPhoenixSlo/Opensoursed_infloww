@@ -10,6 +10,7 @@ import { lazyModule, useLazyModule } from "@/lib/lazyModule";
 import { firstPage, isPlatformPage, platformOfPath } from "@/lib/nav";
 import {
   accountPlatform, foreignCreator, getPlatform, hasSession, onPlatformChange, platformRow, setPlatform, usePlatform,
+  type Platform,
 } from "@/lib/platform";
 
 const loadAddCreatorModal = () => import("@/components/setup/AddCreatorModal").then((m) => m.default);
@@ -26,7 +27,8 @@ export function PlatformSync() {
   const accounts = data?.accounts;
   const { scope, setScope } = useScope();
   const hydrated = useScopeHydrated();
-  const [owed, setOwed] = useState(true);
+  const platform = usePlatform();
+  const [checked, setChecked] = useState<Platform | null>(null);
   const pathRef = useRef(pathname);
   useEffect(() => {
     pathRef.current = pathname;
@@ -35,7 +37,6 @@ export function PlatformSync() {
   useEffect(
     () =>
       onPlatformChange((p) => {
-        setOwed(true);
         const owner = platformOfPath(pathRef.current);
         if (owner && owner !== p) router.push(firstPage(p));
       }),
@@ -48,11 +49,12 @@ export function PlatformSync() {
   }, [pathname]);
 
   useEffect(() => {
-    if (!owed || !isSuccess || isPlaceholderData || !accounts || !hydrated) return;
-    setOwed(false);
+    const now = getPlatform();
+    if (checked === now || !isSuccess || isPlaceholderData || !accounts || !hydrated) return;
+    setChecked(now);
     if (scope.kind !== "model") return;
-    if (foreignCreator(accounts, scope.accountId, getPlatform())) setScope({ kind: "all" }, { persist: false });
-  }, [owed, isSuccess, isPlaceholderData, accounts, hydrated, scope, setScope]);
+    if (foreignCreator(accounts, scope.accountId, now)) setScope({ kind: "all" }, { persist: false });
+  }, [checked, platform, isSuccess, isPlaceholderData, accounts, hydrated, scope, setScope]);
 
   return null;
 }

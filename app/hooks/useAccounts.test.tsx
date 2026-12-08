@@ -4,6 +4,11 @@ import type { ReactNode } from "react";
 import { hydrate, QueryClient, QueryClientProvider } from "@tanstack/react-query";
 
 vi.mock("@/lib/relay", () => ({ relay: { get: vi.fn() } }));
+vi.mock("@/hooks/useEmployeeKey", async (orig) => ({
+  ...await orig<typeof import("@/hooks/useEmployeeKey")>(), useEmployeeKey: () => "employee",
+}));
+vi.mock("@/hooks/useIsDesktop", () => ({ useIsDesktop: () => true }));
+vi.mock("@/contexts/ScopeContext", () => ({ useScope: () => ({ scope: { kind: "all" } }) }));
 
 let mockUser: { user_id: string; username: string } | null = null;
 let mockChatter: unknown = null;
@@ -20,7 +25,8 @@ import {
   useAccounts, useActiveAccounts, useOfManagerAccounts, usePlatformAccounts, useReportAccounts, useUngroupedPlatformAccounts,
   useWatcherAccounts,
 } from "@/hooks/useAccounts";
-import { ModelGroupIdsContext } from "@/lib/modelGroups";
+import { ModelGroupProvider } from "@/contexts/ModelGroupContext";
+import { modelGroupStorageKey } from "@/lib/modelGroups";
 import { useCreatorFreshness } from "@/hooks/useCreatorFreshness";
 import { relay } from "@/lib/relay";
 import { useAccountPlatform, useCan } from "@/hooks/useCan";
@@ -39,7 +45,10 @@ beforeEach(() => {
   mockUser = null;
   mockChatter = null;
 });
-afterEach(() => { cleanup(); });
+afterEach(() => {
+  cleanup();
+  localStorage.removeItem(modelGroupStorageKey("employee"));
+});
 
 describe("useAccounts principal isolation", () => {
   it("does NOT fetch /admin/accounts before a principal is known", async () => {
@@ -336,7 +345,7 @@ describe("usePlatformAccounts (the Platform switch's Creators; every Platform's 
     ["no provider: every Creator", null, ["of1", "of2", "of3"]],
     ["the active group's Creators only", ["of1", "of3"], ["of1", "of3"]],
     ["a group member off the list is skipped", ["of2", "gone"], ["of2"]],
-    ["a group none of whose Creators is listed filters nothing", ["gone", "fy1"], ["of1", "of2", "of3"]],
+    ["a group with no listed Creators stays empty", ["gone", "fy1"], []],
   ])("model group filter: %s", async (_name, group, want) => {
     relayGet.mockResolvedValue({
       accounts: [
@@ -348,14 +357,41 @@ describe("usePlatformAccounts (the Platform switch's Creators; every Platform's 
       active_account_id: "of1",
     });
     mockUser = { user_id: "owner-A", username: "owner-a" };
-    const grouped = ({ children }: { children: ReactNode }) =>
-      wrapper({ children: <ModelGroupIdsContext value={group && new Set(group)}>{children}</ModelGroupIdsContext> });
+    if (group) localStorage.setItem(modelGroupStorageKey("employee"), JSON.stringify({
+      groups: [{ id: "group", name: "Group", accountIds: group }], active: "group",
+    }));
+    const grouped = ({ children }: { children: ReactNode }) => wrapper({
+      children: group ? <ModelGroupProvider>{children}</ModelGroupProvider> : children,
+    });
     const { result } = renderHook(() => ({
       shown: usePlatformAccounts(), named: usePlatformAccounts("onlyfans"), editor: useUngroupedPlatformAccounts(),
     }), { wrapper: grouped });
-    await waitFor(() => expect(ids(result.current.shown)).toEqual(want));
-    expect(ids(result.current.named)).toEqual(["of1", "of2", "of3"]);
+    await waitFor(() => expect(ids(result.current.named)).toEqual(["of1", "of2", "of3"]));
+    expect(ids(result.current.shown)).toEqual(want);
     expect(ids(result.current.editor)).toEqual(["of1", "of2", "of3"]);
+  });
+
+  it.each([
+    ["no active group", null, ["live", "outside"], ["live", "pending", "outside"]],
+    ["active group", "group", ["live"], ["live", "pending"]],
+  ])("honours includePending for a Cell roster with %s", (_label, active, sessions, all) => {
+    mockUser = { user_id: "owner-A", username: "owner-a" };
+    localStorage.setItem(modelGroupStorageKey("employee"), JSON.stringify({
+      groups: [{ id: "group", name: "Group", accountIds: ["live", "pending"] }], active,
+    }));
+    client.setQueryData(["accounts", "owner-A"], { accounts: [
+      { id: "live", platform: "onlyfans", is_active: true, has_session: true },
+      { id: "pending", platform: "onlyfans", is_active: true, rosterPending: true },
+      { id: "outside", platform: "onlyfans", is_active: true, has_session: true },
+    ] });
+    const grouped = ({ children }: { children: ReactNode }) => wrapper({
+      children: <ModelGroupProvider>{children}</ModelGroupProvider>,
+    });
+    const { result } = renderHook(() => ({
+      sessions: usePlatformAccounts(), all: usePlatformAccounts(undefined, true),
+    }), { wrapper: grouped });
+    expect(ids(result.current.all)).toEqual(all);
+    expect(ids(result.current.sessions)).toEqual(sessions);
   });
 
   it("useOfManagerAccounts under the OnlyFans switch has no Fansly Creator; its watchers stay", async () => {

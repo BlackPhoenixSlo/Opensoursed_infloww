@@ -9,7 +9,7 @@ import { useUser } from "@/contexts/UserContext";
 import { useChatter } from "@/contexts/ChatterContext";
 import { chatterAccountsQuery, chatterSeedRows } from "@/lib/chatterAccounts";
 import { ownerAccountsQuery, type AccountsResp } from "@/lib/ownerAccounts";
-import { inModelGroup, ModelGroupIdsContext } from "@/lib/modelGroups";
+import { everyCreator, useModelGroupMember } from "@/lib/modelGroups";
 import { accountPlatform, AllPlatformsContext, platformRow, usePlatform, type Platform } from "@/lib/platform";
 import type { SeedRow } from "@/lib/creatorFreshness";
 import { dispatchCreatorFreshness } from "@/hooks/useCreatorFreshness";
@@ -126,8 +126,7 @@ export function useOfManagerAccounts(): AccountMeta[] {
 }
 
 export function useActiveAccounts(includePending = false): AccountMeta[] {
-  const q = useAccounts();
-  const all = q.data?.accounts;
+  const all = useAccounts().data?.accounts;
   return useMemo(
     () => (all ?? []).filter((a) => a.is_active && (a.has_session || (includePending && a.rosterPending))),
     [all, includePending],
@@ -141,18 +140,18 @@ export function useReportAccounts(): AccountMeta[] {
 
 // Platform-selector surfaces only: global listeners (toaster, bell, money rail, inbox realtime) read useActiveAccounts so a Fansly shell still hears OnlyFans.
 export function usePlatformAccounts(on?: Platform, includePending = false): AccountMeta[] {
-  const shown = useShownPlatformAccounts(on, includePending);
-  const groupIds = useContext(ModelGroupIdsContext);
-  const inGroup = on === undefined ? groupIds : null;
-  return useMemo(() => inModelGroup(shown, inGroup), [shown, inGroup]);
+  const accounts = useShownPlatformRows(useActiveAccounts(includePending), on);
+  const isMember = useModelGroupMember();
+  return useMemo(() => on === undefined && isMember !== everyCreator
+    ? accounts.filter((account) => isMember(account.id))
+    : accounts, [accounts, isMember, on]);
 }
 
-export function useUngroupedPlatformAccounts(): AccountMeta[] {
-  return useShownPlatformAccounts(undefined, false);
+export function useUngroupedPlatformAccounts(includePending = false): AccountMeta[] {
+  return useShownPlatformRows(useActiveAccounts(includePending));
 }
 
-function useShownPlatformAccounts(on: Platform | undefined, includePending: boolean): AccountMeta[] {
-  const accounts = useActiveAccounts(includePending);
+function useShownPlatformRows(accounts: AccountMeta[], on?: Platform) {
   const platform = usePlatform();
   const all = useContext(AllPlatformsContext) && on === undefined && platformRow(platform).combined;
   const selected = on ?? platform;

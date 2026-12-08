@@ -9,15 +9,17 @@ import asyncio  # noqa: E402
 import contextlib  # noqa: E402
 import json  # noqa: E402
 import os  # noqa: E402
+
+import send_ops  # noqa: E402
 from datetime import datetime, timedelta  # noqa: E402
 
 from _full_ai_fixtures import QUIET, _msg  # noqa: E402
 from _full_ai_live_fixtures import LiveOF, live_rows, payload, seed_live, world  # noqa: E402
 from _full_ai_live_helpers import clear_pause, fan_row, get_fan  # noqa: E402
-from automations import full_ai_live, full_ai_rerate, wcfi_rate  # noqa: E402
-from automations.full_ai_decide import Decision  # noqa: E402
-from automations._router_jev import GateError  # noqa: E402
+from automations import full_ai_live, full_ai_photo, full_ai_rerate, pic_rating, wcfi_decide, wcfi_rate  # noqa: E402
 from automations.fan_state import fan_state  # noqa: E402
+from db.engine import get_session  # noqa: E402
+from db.models import Fan, SkipList  # noqa: E402
 
 PIC_RAW = json.dumps({"media": [{"type": "photo", "files": {"full": {"url": "https://cdn.example/d.jpg"}}}]})
 RATING = "ooo u want another rate 😏\nthis one looks even thicker babe\n9/10 easy"
@@ -28,7 +30,7 @@ _RID: dict[str, int] = {}
 
 
 def _rec(at: str, desc: str = "an older pic, average and soft", bucket: str = "nice") -> dict:
-    return {"bucket": bucket, "score": wcfi_rate.SCORES[bucket], "desc": desc,
+    return {"bucket": bucket, "score": pic_rating.SCORES[bucket], "desc": desc,
             "fields": {**FIELDS, "girth": "average", "state": "soft", "stands_out": []}, "at": at}
 
 
@@ -40,42 +42,35 @@ class Fakes:
 
     @contextlib.contextmanager
     def on(self):
-        real = (wcfi_rate.keys_ready, wcfi_rate.read_pic, wcfi_rate.classify, wcfi_rate.download_frames)
+        real = (pic_rating.keys_ready, pic_rating.fetch_image, pic_rating.judge)
 
         async def keys(_aid):
             return True
 
-        async def read(_aid, image, *, fan_id, words, purpose=None):
+        async def fetch(_client, _url):
+            return "data:image/jpeg;base64,AAAA"
+
+        async def judge(_aid, _image, *, fan_id, words):
             self.reads.append(words)
-            return wcfi_rate.PicRead(NEW_DESC, dict(FIELDS), wcfi_rate.READ_MODEL)
+            self.jev.append(NEW_DESC)
+            return pic_rating.Judged(pic_rating.PicRead(NEW_DESC, dict(FIELDS), pic_rating.READ_MODEL),
+                                    self.bucket, {self.bucket: 0.9} if self.bucket else None)
 
-        async def classify(_aid, image, desc, words):
-            self.jev.append(desc)
-            if self.bucket is None:
-                raise GateError("down")
-            return self.bucket, {self.bucket: 0.9}
-
-        async def frames(_client, urls):
-            return ["data:image/jpeg;base64,AAAA"]
-
-        def shrink(url, edge):
-            return "data:image/jpeg;base64,BBBB"
-        real_shrink = wcfi_rate.shrink_data_url
-        (wcfi_rate.keys_ready, wcfi_rate.read_pic, wcfi_rate.classify, wcfi_rate.download_frames,
-         wcfi_rate.shrink_data_url) = keys, read, classify, frames, shrink
+        pic_rating.keys_ready, pic_rating.fetch_image, pic_rating.judge = keys, fetch, judge
         try:
             yield self
         finally:
-            (wcfi_rate.keys_ready, wcfi_rate.read_pic, wcfi_rate.classify,
-             wcfi_rate.download_frames) = real
-            wcfi_rate.shrink_data_url = real_shrink
+            pic_rating.keys_ready, pic_rating.fetch_image, pic_rating.judge = real
+
+
+send_ops.install(f"sqlite:///{_harness.DB_PATH}")
 
 
 async def _fan(aid: str, fan: int, ratings: list[dict] | None) -> None:
     _RID[aid] = await seed_live(aid, {})
     cf = {}
     if ratings:
-        cf = {wcfi_rate.STATE_KEY: {"rating": ratings[0], "history": ratings[1:], "done_at": "x",
+        cf = {pic_rating.STATE_KEY: {"rating": ratings[0], "history": ratings[1:], "done_at": "x",
                                     "done_reason": "full_ai"}}
     await fan_row(aid, fan, custom_fields=json.dumps(cf))
 
@@ -98,7 +93,7 @@ async def _turn(aid, fan, mid, *, body="rate this one", fakes: Fakes | None = No
 
 
 def _st(f) -> dict:
-    return fan_state(f, wcfi_rate.STATE_KEY)
+    return fan_state(f, pic_rating.STATE_KEY)
 
 
 def _writer_prompts(w) -> list[str]:
@@ -121,12 +116,13 @@ async def case_rerate_fires_with_the_comparison_and_saves_the_rating():
     assert sent and all("price" not in s for s in w.of.sent), w.of.sent
     reply = json.loads(row.reply_json)
     rr = reply["rerate"]
-    assert {k: rr[k] for k in ("pic_id", "bucket", "score", "whole")} == {
-        "pic_id": str(mid), "bucket": "big", "score": 9, "whole": True}, rr
-    assert rr["record"]["bucket"] == "big" and rr["record"]["desc"] == NEW_DESC[:wcfi_rate.DESC_KEEP], rr
+    assert {k: rr[k] for k in ("pic_id", "bucket", "score")} == {
+        "pic_id": str(mid), "bucket": "big", "score": 9}, rr
+    assert "whole" not in rr
+    assert rr["record"]["bucket"] == "big" and rr["record"]["desc"] == NEW_DESC[:pic_rating.DESC_KEEP], rr
     assert not any("ppv" in p for p in reply["parts"]), reply["parts"]
     st = _st(await get_fan(aid, fan))
-    assert st["rating"]["bucket"] == "big" and st["rating"]["desc"] == NEW_DESC[:wcfi_rate.DESC_KEEP], st
+    assert st["rating"]["bucket"] == "big" and st["rating"]["desc"] == NEW_DESC[:pic_rating.DESC_KEEP], st
     assert st["history"] == [old] and st["seen"] == [str(mid)], st
     assert "discount_at" not in st and "discount_due" not in st, st
 
@@ -150,7 +146,7 @@ async def case_not_a_dick_pic_gets_the_normal_reply():
     assert row.route_row != "rerate" and row.status == "sent" and w.jev.calls, row.route_row
     assert fakes.jev == [NEW_DESC]
     st = _st(await get_fan(aid, fan))
-    assert st["rating"] == old and not st.get("seen"), st
+    assert st["rating"] == old and st["seen"] == [str(mid)], st
 
 
 async def case_history_keeps_the_latest_and_three_before():
@@ -160,7 +156,7 @@ async def case_history_keeps_the_latest_and_three_before():
     _res, _w, row, _ = await _turn(aid, fan, mid)
     assert row.route_row == "rerate", row.route_row
     st = _st(await get_fan(aid, fan))
-    assert st["rating"]["desc"] == NEW_DESC and st["history"] == olds[:wcfi_rate.HISTORY_MAX], st["history"]
+    assert st["rating"]["desc"] == NEW_DESC and st["history"] == olds[:pic_rating.HISTORY_MAX], st["history"]
 
 
 async def case_replay_and_a_seen_pic_never_rerate_twice():
@@ -184,19 +180,66 @@ async def case_under_18_words_pause_tag_and_send_nothing():
     aid, fan, mid = "fa_rr_minor", 9106, 91061
     old = _rec("2026-12-01T10:00:00")
     await _fan(aid, fan, [old])
-    fakes = Fakes()
     rid = _RID[aid]
-    await _msg(aid, fan, mid, "in", "im 17 btw", datetime.utcnow() - timedelta(seconds=30), media_count=1,
-               raw_json=PIC_RAW)
-    with fakes.on(), world(line="ok:" + RATING) as w:
-        res = await full_ai_live.run(aid, payload(fan, mid, rid), run_id=0)
-    assert res == {"skipped": "rerate_flagged"} and w.of.sent == [] and fakes.reads == [], res
+    at = datetime.utcnow() - timedelta(seconds=30)
+    await _msg(aid, fan, mid, "in", "im 17 btw", at)
+    await _msg(aid, fan, mid + 1, "out", "", at + timedelta(seconds=1), automation_kind="image_reply")
+    await _msg(aid, fan, mid + 2, "out", "welcome", at + timedelta(seconds=2), automation_kind=full_ai_live.WELCOME)
+    await _msg(aid, fan, mid + 3, "in", "here", at + timedelta(seconds=3), media_count=1, raw_json=PIC_RAW)
+    fakes = Fakes()
+    vision = []
+    real = full_ai_photo.describe_turn
+
+    async def describe(*args):
+        vision.append(args)
+
+    full_ai_photo.describe_turn = describe
+    try:
+        with fakes.on(), world(line="ok:" + RATING) as w:
+            res = await full_ai_live.run(aid, payload(fan, mid + 3, rid), run_id=0)
+    finally:
+        full_ai_photo.describe_turn = real
+    assert res == {"skipped": "rerate_flagged"} and not w.of.sent and not fakes.reads, res
+    assert not vision and not w.jev.calls and not w.writer.requests
     f = await get_fan(aid, fan)
-    assert f.automation_paused_until > datetime.utcnow() + timedelta(days=29)
-    assert wcfi_rate.FLAG_TAG in json.loads(f.tags or "[]")
+    assert f.automation_paused_until is not None and f.automation_paused_until > datetime.utcnow() + timedelta(days=29)
+    assert pic_rating.FLAG_TAG in json.loads(f.tags or "[]")
     st = _st(f)
-    assert st["rating"] == old and st["seen"] == [str(mid)], st
-    assert await live_rows(aid, fan) == []
+    assert st["rating"] == old and st["done_reason"] == pic_rating.FLAGGED_MINOR, st
+    async with get_session() as s:
+        assert await s.get(SkipList, (aid, fan)) is not None
+    [row] = await live_rows(aid, fan)
+    assert (row.route, row.route_row, row.status) == ("no_send", "rerate_flagged", "no_send")
+    await clear_pause(aid, fan)
+    at = datetime.utcnow() - timedelta(seconds=10)
+    await _msg(aid, fan, mid + 4, "out", "bye", at)
+    await _msg(aid, fan, mid + 5, "in", "hi again", at + timedelta(seconds=1))
+    res, w2, _, _ = await _turn(aid, fan, mid + 5, fakes=fakes, new_dm=False)
+    assert res == {"skipped": "no_turn"} and not w2.of.sent and not w2.jev.calls, res
+    async with get_session() as s:
+        stored = await s.get(Fan, (aid, fan))
+        stored.tags = "[]"
+    res, w3, row, _ = await _turn(aid, fan, mid + 5, fakes=fakes, new_dm=False)
+    assert row.status == "sent" and w3.of.sent, res
+
+
+async def case_text_only_time_keeps_the_normal_reply():
+    aid, fan, mid = "fa_rr_text_time", 9120, 91201
+    await _fan(aid, fan, [_rec("2026-12-01T10:00:00")])
+    await _msg(aid, fan, mid, "in", "see u at 16:00", datetime.utcnow() - timedelta(seconds=30))
+    res, w, row, _ = await _turn(aid, fan, mid, new_dm=False)
+    assert row is not None and row.status == "sent" and w.of.sent, res
+    assert _st(await get_fan(aid, fan))["done_reason"] == "full_ai"
+
+
+async def case_photo_unavailable_does_not_mute_full_ai_after_pause():
+    aid, fan, mid = "fa_rr_unavailable", 9121, 91211
+    await _fan(aid, fan, None)
+    async with get_session() as s:
+        await pic_rating.flag_fan(s, aid, fan, datetime.utcnow() - timedelta(days=31))
+    await _msg(aid, fan, mid, "in", "hey again", datetime.utcnow() - timedelta(seconds=30))
+    res, w, row, _ = await _turn(aid, fan, mid, new_dm=False)
+    assert row is not None and row.status == "sent" and w.of.sent, res
 
 
 async def case_flag_off_is_the_normal_reply():
@@ -249,7 +292,7 @@ async def case_cut_burst_saves_nothing_and_leaves_the_pic_unseen():
     _res, w, row, _ = await _turn(aid, fan, mid, of=LiveOF(before=boom))
     reply = json.loads(row.reply_json)
     assert row.route_row == "rerate" and row.status == "sent" and len(w.of.sent) == 1, (row.status, w.of.sent)
-    assert len(reply["parts"]) >= 2 and reply["cut"]["index"] == 1 and reply["rerate"]["whole"] is False, reply
+    assert len(reply["parts"]) >= 2 and reply["cut"]["index"] == 1 and "whole" not in reply["rerate"], reply
     st = _st(await get_fan(aid, fan))
     assert st["rating"] == old and not st.get("seen"), st
 
@@ -295,14 +338,88 @@ async def case_crash_after_the_burst_saves_on_retry_without_a_resend():
     assert await full_ai_rerate.reconcile(aid, fan) == 0, "pic id already seen: reconciled once"
 
 
-def case_rerate_overrides_only_ordinary_routes():
-    def d(route, row):
-        return Decision(route, 1, row, frozenset())
-    yes = [d("chat", "otherwise"), d("chat", "jev_failed"), d("sext", "sexual_now"), d("sell_now", "sell"),
-           d("tease", "tease_price")]
-    no = [d("no_send", "promo"), d("no_send", "says_under_18"), d("make_right", "complains_now"),
-          d("ai_dare", "asks_if_ai"), d("chat", "stop"), d("chat", "offer_details")]
-    assert all(full_ai_rerate.overrides(x) for x in yes) and not any(full_ai_rerate.overrides(x) for x in no)
+async def case_nonsending_turns_reuse_the_same_photo_verdict():
+    for fan, bucket in ((9113, "big"), (9114, "not_dick_pic"), (9115, None)):
+        aid, mid = f"fa_rr_cache_{fan}", fan * 10
+        await _fan(aid, fan, [_rec("2026-12-01T10:00:00")])
+        fakes = Fakes(bucket)
+        promo = ({**QUIET, "promo": 0.95}, 1.0)
+        _, _, first, rid = await _turn(aid, fan, mid, fakes=fakes, jev=promo)
+        await _msg(aid, fan, mid + 1, "in", "hello again", datetime.utcnow() - timedelta(seconds=10))
+        _, _, second, _ = await _turn(aid, fan, mid + 1, fakes=fakes, jev=promo, rid=rid, new_dm=False)
+        assert first.status == second.status == "no_send", (first.status, second.status)
+        assert len(fakes.reads) == 1, (bucket, fakes.reads)
+
+
+async def case_seen_in_the_opener_lane_is_also_seen_by_full_ai():
+    aid, fan, mid = "fa_rr_opener_seen", 9116, 91161
+    await _fan(aid, fan, [_rec("2026-12-01T10:00:00")])
+    await pic_rating.update_state(aid, fan, lambda f: {
+        wcfi_decide.OPENER_KEY: pic_rating.seen_patch(f, mid, wcfi_decide.OPENER_KEY)})
+    fakes = Fakes()
+    _, _, row, _ = await _turn(aid, fan, mid, fakes=fakes)
+    assert row.route_row != "rerate" and not fakes.reads, row.route_row
+
+
+async def case_claimed_photo_is_never_rerated_on_a_new_anchor():
+    aid, fan, mid = "fa_rr_new_anchor", 9117, 91171
+    old = _rec("2026-12-01T10:00:00")
+    await _fan(aid, fan, [old])
+    fakes = Fakes()
+
+    def die(call, _text):
+        if call == 1:
+            raise asyncio.CancelledError()
+
+    res, _, row, rid = await _turn(aid, fan, mid, fakes=fakes, of=LiveOF(after=die))
+    assert isinstance(res, asyncio.CancelledError) and row.status == "sending", (res, row.status)
+    at = datetime.utcnow() - timedelta(seconds=10)
+    for i, part in enumerate(json.loads(row.reply_json)["parts"]):
+        await _msg(aid, fan, mid + 100 + i, "out", part["text"], at, automation_kind="image_reply")
+    await _msg(aid, fan, mid + 1, "in", "anyway", datetime.utcnow() - timedelta(seconds=5))
+    _, _, row2, _ = await _turn(aid, fan, mid + 1, fakes=fakes, rid=rid, new_dm=False)
+    assert row2.route_row != "rerate" and len(fakes.reads) == 1, (row2.route_row, fakes.reads)
+    assert _st(await get_fan(aid, fan))["rating"] == old
+
+
+async def case_legacy_unconfirmed_rerate_reservation_also_blocks_a_retry():
+    aid, fan, mid = "fa_rr_old_ledger", 9118, 91181
+    old = _rec("2026-12-01T10:00:00")
+    await _fan(aid, fan, [old])
+    real = full_ai_live._dm
+
+    async def prior_sender(client, look, text, *, ledger_anchor=None, **kw):
+        return await real(client, look, text, **kw)
+
+    def die(call, _text):
+        if call == 1:
+            raise asyncio.CancelledError()
+
+    full_ai_live._dm = prior_sender
+    try:
+        res, _, row, rid = await _turn(aid, fan, mid, of=LiveOF(after=die))
+    finally:
+        full_ai_live._dm = real
+    assert isinstance(res, asyncio.CancelledError) and row.status == "sending", (res, row.status)
+    await _msg(aid, fan, mid + 1, "in", "anyway", datetime.utcnow() - timedelta(seconds=5))
+    _, _, row2, _ = await _turn(aid, fan, mid + 1, rid=rid, new_dm=False)
+    assert row2.route_row != "rerate" and _st(await get_fan(aid, fan))["rating"] == old
+
+
+async def case_an_older_turn_pic_then_a_text_only_age_turn_never_reads_or_rerates():
+    aid, fan, mid = "fa_rr_old_pic_age", 9122, 91221
+    await _fan(aid, fan, [_rec("2026-12-01T10:00:00")])
+    at = datetime.utcnow() - timedelta(seconds=60)
+    await _msg(aid, fan, mid, "in", "rate this", at, media_count=1, raw_json=PIC_RAW)
+    await _msg(aid, fan, mid + 1, "out", "hmm later babe", at + timedelta(seconds=1),
+               automation_kind=full_ai_live.KIND)
+    await _msg(aid, fan, mid + 2, "in", "im 17 btw", at + timedelta(seconds=2))
+    fakes = Fakes()
+    res, w, row, _ = await _turn(aid, fan, mid + 2, fakes=fakes, new_dm=False,
+                                 jev=({**QUIET, "says_under_18": 0.99}, 1.0))
+    assert not fakes.reads and not w.of.sent and not w.writer.requests, res
+    assert (row.status, row.route_row) == ("no_send", "says_under_18"), (row.status, row.route_row)
+    assert "rerate" not in json.loads(row.reply_json)
 
 
 def case_screen_picks_the_newest_unseen_pic_in_his_run():

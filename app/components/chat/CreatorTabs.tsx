@@ -22,7 +22,7 @@ import { OpenInNewWindowMenu } from "./OpenInNewWindowMenu";
 import { amberTitle, type AmberCircle } from "./amberCircle";
 import { circleTitle, type RedCircle } from "./redCircle";
 import { OweMiniBadge, UnreadMiniBadge } from "./UnreadMiniBadge";
-import { useCreatorTabs, useShownCreatorTabs, useTwoRows, type CreatorSort, type CreatorTabsStore } from "./useCreatorTabs";
+import { useCreatorTabs, useShownCreatorTabs, type CreatorSort, type CreatorTabsStore } from "./useCreatorTabs";
 import { useFanListMenu } from "./useFanListMenu";
 import { NO_CHATTER_TITLE, NO_MARK, NOBODY_TITLE, type WatchMark } from "./watchMark";
 import { stripLayout, TAB_MAX_PX, useStripWidth, type Density } from "./stripLayout";
@@ -50,10 +50,9 @@ function MarkWords({ mark }: { mark: LiveMark | null }) {
 
 type FocusTarget = { tab: string } | "add" | null;
 
-export function CreatorTabs() {
+export function CreatorTabs({ twoRows }: { twoRows: boolean }) {
   const store = useCreatorTabs();
   const { ready, close, reopen, reorder, sort, setSort } = store;
-  const { twoRows } = useTwoRows();
   const { open, circles, ambers, marks, missing } = useShownCreatorTabs(store);
   const track = useOnScreenLease("strip");
   const { scope, setScope } = useScope();

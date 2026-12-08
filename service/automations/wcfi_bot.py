@@ -13,7 +13,7 @@ from db.engine import get_session
 from db.models import Fan, Message, WelcomeSent
 from jsonsafe import load_dict
 
-from . import wcfi_decide, wcfi_offers, wcfi_rate
+from . import pic_rating, wcfi_decide, wcfi_offers, wcfi_rate
 from .fan_state import fan_state
 
 if TYPE_CHECKING:
@@ -97,7 +97,7 @@ async def arm_of(t: _Turn) -> str | None:
         if cfg.bot_blocked or legacy_without_ledger:
             return None
         return BOT
-    if wcfi_rate.last_rating(t.f) is not None or not await eligible(t.f, t.c.messages, t.now):
+    if pic_rating.is_rated(t.f) or not await eligible(t.f, t.c.messages, t.now):
         return None
     arm = arm_for(t.c.fan_id, cfg.settings.bot_opener_pct)
     if arm == BOT and cfg.bot_blocked:
@@ -119,22 +119,22 @@ async def assign(t: _Turn, anchor: str) -> str:
 
 
 async def delivered(t: _Turn) -> None:
-    await wcfi_rate.save(t, {"sent_at": wcfi_rate.now_iso(), "msg_ids": sorted(str(m) for m in t.sent_ids), "lines": None},
+    await wcfi_rate.save(t, {"sent_at": pic_rating.now_iso(), "msg_ids": sorted(str(m) for m in t.sent_ids), "lines": None},
                          STATE_KEY)
 
 
-def _lane_open(f: Fan | None) -> bool:
+def lane_open(f: Fan | None) -> bool:
     st = state_of(f)
     return bool(f is not None and f.gather_close_at is None and st.get("arm") == BOT
                 and st.get("sent_at") and not st.get("done_at"))
 
 
 def replay_due(f: Fan | None) -> bool:
-    return _lane_open(f) and wcfi_rate.replay_of(state_of(f)) is not None
+    return lane_open(f) and wcfi_rate.replay_of(state_of(f)) is not None
 
 
 def waiting_for_rating(f: Fan | None) -> bool:
-    return _lane_open(f) and not state_of(f).get("rated_at")
+    return lane_open(f) and not state_of(f).get("rated_at")
 
 
 async def _anchor(s, account_id: str, st: dict) -> datetime | None:
@@ -144,21 +144,24 @@ async def _anchor(s, account_id: str, st: dict) -> datetime | None:
             Message.account_id == str(account_id), Message.message_id.in_(ids)))).scalar()
         if at is not None:
             return at
-    return wcfi_rate.parse_iso(st.get("sent_at"))
+    return pic_rating.parse_iso(st.get("sent_at"))
+
+
+async def lane_anchor(t: _Turn) -> datetime | None:
+    async with get_session() as s:
+        return await _anchor(s, t.cfg.account_id, state_of(t.f))
 
 
 async def rate_step(t: _Turn) -> bool:
-    if t.c.rate is not None or not _lane_open(t.f):
+    if t.c.rate is not None or not lane_open(t.f):
         return False
-    async with get_session() as s:
-        anchor = await _anchor(s, t.cfg.account_id, state_of(t.f))
-    ready, pic = await wcfi_rate.screen_pending(t, anchor, STATE_KEY)
+    ready, pic = await wcfi_rate.screen_pending(t, await lane_anchor(t), STATE_KEY)
     if not ready:
         return True
     if pic is None:
         return False
     if not t.cfg.dry_run and not state_of(t.f).get("pic_at"):
-        await wcfi_rate.save(t, {"pic_at": wcfi_rate.now_iso()}, STATE_KEY)
+        await wcfi_rate.save(t, {"pic_at": pic_rating.now_iso()}, STATE_KEY)
     done = await wcfi_rate.rate_pic(t, *pic, key=STATE_KEY)
     if done in ("rated", "rerated"):
         await wcfi_rate.save(t, {"photo_verdicts": None}, STATE_KEY)
@@ -195,7 +198,7 @@ async def _pic_fans(s, account_id: str, rows: list[dict[str, Any]]) -> set[int]:
                     Message.account_id == str(account_id), Message.fan_id.in_(chunk), Message.direction == "in",
                     Message.is_unsent.is_(False), Message.media_count > 0,
                     Message.created_at > min(at[f] for f in chunk)))).all():
-            if int(fid) not in out and created > at[int(fid)] and wcfi_rate.photo_url(raw):
+            if int(fid) not in out and created > at[int(fid)] and pic_rating.photo_url(raw):
                 out.add(int(fid))
     return out
 
@@ -213,7 +216,7 @@ async def results(account_id: str) -> list[dict[str, Any]]:
             close = wcfi_offers.record(fid, d.get(wcfi_offers.STATE_KEY))
             if close is not None and close["msg_id"] is None:
                 await wcfi_offers.recover_msg(s, account_id, close)
-            rate = d.get(wcfi_rate.STATE_KEY)
+            rate = d.get(pic_rating.STATE_KEY)
             rate = rate if isinstance(rate, dict) else {}
             rows.append({"fan": int(fid), "arm": op["arm"], "at": await _anchor(s, account_id, op),
                          "close": None if close is None else close["msg_id"],
