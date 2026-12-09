@@ -90,6 +90,10 @@ async def _claimed(account_id: str, fan_id: int, pic_id: int) -> bool:
         send_ops.started_automated, account_id, SEND_KIND, str(fan_id), send_anchor(pic_id))
 
 
+class MinorPic(Exception):
+    pass
+
+
 async def _fan(account_id: str, fan_id: int) -> Fan | None:
     async with get_session() as s:
         return await s.get(Fan, (str(account_id), int(fan_id)))
@@ -98,16 +102,19 @@ async def _fan(account_id: str, fan_id: int) -> Fan | None:
 async def _screen_photo(account_id: str, fan_id: int, f: Fan, prev: dict, m, words: str,
                         client, cache: dict) -> Rerate | None:
     pic_id = int(m.message_id)
-    if cached := cache.get("read"):
+    cached = cache.get("read")
+    if cached and cache.get("gate") == pic_rating.GATE:
         return Rerate(pic_id, cache["bucket"], pic_rating.PicRead(**cached), words, prev, cache.get("probs"))
     now = datetime.utcnow()
     last = pic_rating.parse_iso(cache.get("at"))
-    if last is not None and now - last < _RETRY_GAP:
+    if not cached and last is not None and now - last < _RETRY_GAP:
         return None
     if not await pic_rating.keys_ready(account_id):
         return None
     image = await pic_rating.fetch_image(client, pic_rating.photo_url(m.raw_json))
     j = await pic_rating.judge(account_id, image, fan_id=fan_id, words=words) if image else pic_rating.Judged()
+    if pic_rating.age_gate(j.read, account_id, fan_id):
+        raise MinorPic
     tries = cache.get("tries", 0) + 1
     verdict = pic_rating.pic_verdict(f, j.bucket if j.read else None)
     if not isinstance(verdict, pic_rating.Rate) and (j.bucket is not None or tries >= _MAX_TRIES):
@@ -118,8 +125,8 @@ async def _screen_photo(account_id: str, fan_id: int, f: Fan, prev: dict, m, wor
             entries = fan_state(f, pic_rating.STATE_KEY).get("rerate_verdicts") or {}
             entry = {"at": now.isoformat(), "tries": tries}
             if isinstance(verdict, pic_rating.Rate) and j.read is not None:
-                entry.update(read={k: v for k, v in asdict(j.read).items() if k != "image"}, bucket=verdict.bucket,
-                             probs=j.probs)
+                entry.update(read={k: v for k, v in asdict(j.read).items() if k not in ("image", "face")}, bucket=verdict.bucket,
+                             probs=j.probs, gate=pic_rating.GATE)
             return {pic_rating.STATE_KEY: {"rerate_verdicts": {**entries, str(pic_id): entry}}}
         await pic_rating.update_state(account_id, fan_id, patch)
     if isinstance(verdict, pic_rating.Rate) and j.read is not None:

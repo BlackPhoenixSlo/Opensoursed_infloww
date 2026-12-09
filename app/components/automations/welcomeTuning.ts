@@ -1,6 +1,6 @@
 export type NumKey = "max_turns" | "reply_temperature" | "reply_max_chars" | "history_tail" | "read_wpm"
   | "rate_after_exchanges" | "rate_discount_pct" | "bot_opener_pct" | "gif_first_by" | "gif_only_pct";
-export type ListKey = "style_variants" | "breather_variants" | "bot_opener_lines";
+export type ListKey = "style_variants" | "breather_variants" | "bot_opener_lines" | "bot_rated_lines";
 export type TextKey = "rate_ask_line" | "rate_discount_caption" | "rate_unclear_line" | "welcome_line";
 export type SwitchKey = "gifs_on" | "emojis_on";
 export type PctKey = "gif_pct" | "emoji_pct";
@@ -33,6 +33,7 @@ export interface TuningJson {
   rate_unclear_line: string;
   bot_opener_pct: number;
   bot_opener_lines: string[];
+  bot_rated_lines: string[];
   welcome_line: string;
 }
 export interface TuningMeta {
@@ -66,6 +67,7 @@ export interface TuningDraft {
   rate_unclear_line: string;
   bot_opener_pct: string;
   bot_opener_lines: string[];
+  bot_rated_lines: string[];
   welcome_line: string;
 }
 
@@ -88,7 +90,9 @@ export type TuningAction =
 
 export const NUM_KEYS: NumKey[] = ["max_turns", "reply_temperature", "reply_max_chars", "history_tail", "read_wpm",
   "rate_after_exchanges", "rate_discount_pct", "bot_opener_pct", "gif_first_by", "gif_only_pct"];
-export const LIST_KEYS: ListKey[] = ["style_variants", "breather_variants", "bot_opener_lines"];
+export const LIST_KEYS: ListKey[] = ["style_variants", "breather_variants", "bot_opener_lines", "bot_rated_lines"];
+export const EMPTY_OK_LISTS: ListKey[] = ["bot_rated_lines"];
+const minLines = (k: ListKey) => (EMPTY_OK_LISTS.includes(k) ? 0 : 1);
 export const SWITCH_KEYS: SwitchKey[] = ["gifs_on", "emojis_on"];
 export const PCT_KEYS: PctKey[] = ["gif_pct", "emoji_pct"];
 export const TEXT_KEYS: TextKey[] = ["rate_ask_line", "rate_discount_caption", "rate_unclear_line", "welcome_line"];
@@ -114,6 +118,8 @@ export function tuningMetaOf(knob: { default?: unknown; limits?: unknown } | und
 const text = (v: unknown, fallback: string) => (typeof v === "string" && v.trim() ? v : fallback);
 const strings = (v: unknown): string[] | null =>
   Array.isArray(v) && v.length > 0 && v.every((s) => typeof s === "string") ? (v as string[]) : null;
+const stringsOrEmpty = (v: unknown): string[] | null =>
+  Array.isArray(v) && v.every((s) => typeof s === "string") ? (v as string[]) : null;
 const num = (v: unknown, fallback: number) => (typeof v === "number" && Number.isFinite(v) ? v : fallback);
 const pair = (v: unknown): [number, number] | null =>
   Array.isArray(v) && v.length === 2 && v.every((x) => typeof x === "number" && Number.isFinite(x))
@@ -176,6 +182,7 @@ export function draftOf(stored: unknown, meta: TuningMeta, legacyHistoryTail?: u
     rate_unclear_line: text(t.rate_unclear_line, d.rate_unclear_line),
     bot_opener_pct: String(num(t.bot_opener_pct, d.bot_opener_pct)),
     bot_opener_lines: [...(strings(t.bot_opener_lines) ?? d.bot_opener_lines)],
+    bot_rated_lines: [...(stringsOrEmpty(t.bot_rated_lines) ?? d.bot_rated_lines)],
     welcome_line: text(t.welcome_line, d.welcome_line),
   };
 }
@@ -228,7 +235,7 @@ export function tuningReducer(d: TuningDraft, a: TuningAction): TuningDraft {
     case "line_add":
       return { ...d, [a.list]: [...d[a.list], ""] };
     case "line_remove":
-      return d[a.list].length <= 1 ? d : { ...d, [a.list]: d[a.list].filter((_, i) => i !== a.i) };
+      return d[a.list].length <= minLines(a.list) ? d : { ...d, [a.list]: d[a.list].filter((_, i) => i !== a.i) };
     case "reset": {
       const v = a.defaults[a.field];
       return { ...d, [a.field]: JSON.parse(JSON.stringify(v)) as typeof v };
@@ -264,7 +271,8 @@ const LABELS: Record<TuningField, string> = {
   gifs_on: "GIFs", gif_pct: "GIF %", gif_first_by: "First GIF by reply", gif_only_pct: "GIF-only %", emojis_on: "Emojis", emoji_pct: "Emoji %",
   rate_pic: "Rate his pic", rate_after_exchanges: "Ask after", rate_discount_pct: "Discount",
   rate_ask_line: "Ask line", rate_discount_caption: "Discount caption", rate_unclear_line: "Clearer-pic line",
-  bot_opener_pct: "Bot opener %", bot_opener_lines: "Bot opener lines", welcome_line: "Welcome message",
+  bot_opener_pct: "Bot opener %", bot_opener_lines: "Bot opener lines",
+  bot_rated_lines: "Rated-fan bot lines", welcome_line: "Welcome message",
 };
 
 export function tuningErrors(d: TuningDraft, meta: TuningMeta): Partial<Record<TuningField, string>> {
@@ -278,8 +286,8 @@ export function tuningErrors(d: TuningDraft, meta: TuningMeta): Partial<Record<T
   for (const k of TEXT_KEYS) if (!lineOk(d[k])) out[k] = `${LABELS[k]}: 1 to ${limits.text_max} characters.`;
   for (const k of LIST_KEYS) {
     const xs = d[k];
-    if (xs.length < 1 || xs.length > limits.variants_max || !xs.every(lineOk)) {
-      out[k] = `${LABELS[k]}: 1 to ${limits.variants_max} lines, each 1 to ${limits.text_max} characters.`;
+    if (xs.length < minLines(k) || xs.length > limits.variants_max || !xs.every(lineOk)) {
+      out[k] = `${LABELS[k]}: ${minLines(k)} to ${limits.variants_max} lines, each 1 to ${limits.text_max} characters.`;
     }
   }
   const thinkMax: [number, number] = [0, limits.think_max];

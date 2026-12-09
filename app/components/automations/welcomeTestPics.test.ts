@@ -14,12 +14,16 @@ describe("TEST_PICS", () => {
       expect(p.thumb).toMatch(/^https:\/\/upload\.wikimedia\.org\/wikipedia\/commons\/thumb\/.+\/250px-/);
       expect(p.page).toMatch(/^https:\/\/commons\.wikimedia\.org\/wiki\/File:/);
       expect(p.src.match(/\/(\d+)px-/)?.[1] ?? "960").toMatch(/^(500|960)$/);
-      expect(p.credit).toMatch(/, (CC|GFDL)/);
+      expect(p.credit).toMatch(/, (CC|GFDL|public domain)/);
     }
   });
 
   it("carries exactly one non-penis pic for the not_dick_pic path", () => {
     expect(TEST_PICS.filter((p) => /not a dick pic/.test(p.label))).toEqual([CAT]);
+  });
+
+  it("carries a face-only bust and a face + dick statue for the rated-fan bot ask", () => {
+    expect(TEST_PICS.filter((p) => /statue/.test(p.label)).map((p) => p.id)).toEqual(["face_bust", "package_statue"]);
   });
 
   it("titles show label and credit", () => {

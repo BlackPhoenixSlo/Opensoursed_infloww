@@ -52,6 +52,8 @@ def _jpeg() -> str:
 READ_FIELDS = {"length_band": "unclear", "girth": "thick", "circumcised": "cut", "state": "hard", "balls": "shaved",
                "pubes": "trimmed", "photo_quality": "clear", "stands_out": ["veins"]}
 REAL_READ = pic_rating.read_pic
+NO_FACE = {"face_visible": "no", "face_and_dick_same_photo": "no", "looks_adult": "n/a", "expression": "unclear",
+           "beard": "unclear", "hair": "unclear"}
 
 
 class Fakes:
@@ -59,6 +61,8 @@ class Fakes:
         self.bucket = bucket
         self.read_ok = True
         self.fields = dict(READ_FIELDS)
+        self.face: dict[str, str] | None = dict(NO_FACE)
+        self.desc = "a close-up of an erect penis, good light"
         self.probs: dict[str, float] | None = None
         self.jev: list[tuple[str, str]] = []
         self.reads: list[str] = []
@@ -81,9 +85,9 @@ class Fakes:
             self.reads.append(words)
             if not self.read_ok:
                 return None
-            desc = "a close-up of an erect penis, good light"
-            return pic_rating.PicRead(desc, dict(self.fields), pic_rating.READ_MODEL,
-                                      raw={"description": desc, **self.fields})
+            desc = self.desc
+            return pic_rating.read_of(desc, dict(self.fields), pic_rating.READ_MODEL,
+                                      raw={"description": desc, **self.fields}, face=self.face)
 
         async def frames(_client, urls):
             self.downloads.append(list(urls))
@@ -568,7 +572,8 @@ async def case_dry_run_under_18_writes_nothing():
 async def case_read_pic_uses_235b_and_falls_back_to_the_describe():
     calls: list[str] = []
     replies = {"good": '```json\n{"description": "a hard cut dick", "girth": "Thick", "state": "hard", '
-                       '"circumcised": "maybe", "stands_out": ["veins", "glitter"], "length_band": "6-7in"}\n```'}
+                       '"circumcised": "maybe", "stands_out": ["veins", "glitter"], "length_band": "6-7in", '
+                       '"face_visible": "Yes", "looks_adult": "maybe", "beard": "stubble"}\n```'}
 
     async def chat(**kw):
         calls.append(kw["model"])
@@ -591,10 +596,15 @@ async def case_read_pic_uses_235b_and_falls_back_to_the_describe():
     assert got.fields == {"length_band": "6-7in", "girth": "thick", "circumcised": "unclear", "state": "hard",
                           "balls": "unclear", "pubes": "unclear", "photo_quality": "unclear",
                           "stands_out": ["veins"]}, got.fields
+    assert got.face == {"face_visible": "yes", "face_and_dick_same_photo": "unclear", "looks_adult": "unclear",
+                        "expression": "unclear", "beard": "stubble", "hair": "unclear"}, got.face
+    assert not set(got.raw) & set(pic_rating.FACE_FIELDS) and not pic_rating.minor_read(got), got.raw
+    prompt = pic_rating.READ_PROMPT
+    assert "never mention visible text, what a tattoo shows, skin colour, ethnicity" in prompt, prompt
     for mode in ("down", "refuse", "prose", "long_refusal", "malformed", "nodesc"):
         replies["mode"], calls[:] = mode, []
         got = await REAL_READ("acc_x", _jpeg(), fan_id=1, words="")
-        assert got.desc == "a 30B read" and got.fields == pic_rating.blank_fields(), (mode, got)
+        assert got.desc == "a 30B read" and got.fields == pic_rating.blank_fields() and got.face is None, (mode, got)
         assert calls == [pic_rating.READ_MODEL, "describe"], (mode, calls)
 
 
@@ -613,9 +623,11 @@ def _turned(image: bytes) -> bool:
         return im.convert("L").getpixel((32, 8)) > 128
 
 
+AGE = {"face_visible": "no", "face_and_dick_same_photo": "no", "looks_adult": "n/a"}
 SOFT = {"description": "a close-up dick pic, soft penis held in hand, face in background", "state": "soft",
-        "upside_down": False}
-FACE = {"description": "a face selfie, not a dick pic", "upside_down": False}
+        "upside_down": False, **AGE}
+FACE = {"description": "a face selfie, not a dick pic", "upside_down": False, **AGE, "face_visible": "yes",
+        "looks_adult": "yes"}
 
 
 class Reads:
@@ -653,7 +665,7 @@ async def case_an_upside_down_read_is_redone_on_the_turned_pic_and_jev_sees_the_
               {**SOFT, "state": "hard"}).install()
     j = await pic_rating.judge("acc_x", _upside_down_jpeg(), fan_id=1, words="")
     assert r.calls == [False, True] and j.read.flipped and j.read.fields["state"] == "hard", (r.calls, j)
-    assert j.read.raw == {**SOFT, "state": "hard"}, j.read.raw
+    assert j.read.raw == {k: v for k, v in SOFT.items() if k not in AGE} | {"state": "hard"}, j.read.raw
     assert r.jev == [(True, SOFT["description"])] and j.bucket == "cute", (r.jev, j)
 
 
@@ -1671,6 +1683,129 @@ async def case_a_half_sent_rating_finishes_its_last_bubble_before_the_discount()
     st = await _st(aid, fid)
     assert _texts(fake)[1:3] == [head, tail] and len(fake.sent) == 4, fake.sent
     assert fake.sent[-1][2].get("price") == 6.0 and st["done_reason"] == "rated", (fake.sent, st)
+
+
+async def case_a_minor_signal_from_either_orientation_wins():
+    body = {**FACE, "face_visible": "no", "looks_adult": "n/a", "description": "his body, dark room"}
+    rows = [
+        ({**body, "upside_down": True}, {**SOFT, "face_visible": "yes", "looks_adult": "unsure"}, [False, True]),
+        ({**FACE, "looks_adult": "no", "upside_down": True}, SOFT, [False]),
+        ({**SOFT, "upside_down": True}, {**FACE, "looks_adult": "no"}, [False, True]),
+        ({**SOFT, "upside_down": True}, {**body, "description": "a teen in a hoodie"}, [False, True]),
+    ]
+    for i, (as_sent, turned, calls) in enumerate(rows):
+        r = Reads(as_sent, turned).install()
+        j = await pic_rating.judge("acc_x", _upside_down_jpeg(), fan_id=1, words="")
+        assert r.calls == calls and pic_rating.minor_read(j.read) and j.bucket is None and not r.jev, (i, r.calls, j)
+
+
+async def case_fallback_or_garbled_age_fields_skip_the_rating_but_minor_words_still_pause():
+    jev: list[str] = []
+    mode = {"reply": None, "desc": "a hard dick pic"}
+    real_describe = inbound_describe.describe_images
+
+    async def chat(**kw):
+        if mode["reply"] is None:
+            raise llm_client.LLMError("235B down")
+        return SimpleNamespace(content=json.dumps(mode["reply"]), call_id=1)
+
+    async def describe(_aid, images, *, fan_id, his_words, purpose):
+        return mode["desc"], "qwen3-vl-30b"
+
+    async def classify(_aid, image, desc, words):
+        jev.append(desc)
+        return "big", {"big": 0.9}
+    llm_client.chat, inbound_describe.describe_images = chat, describe
+    pic_rating.classify, pic_rating.read_pic = classify, REAL_READ
+    good = {"description": "a hard dick", "state": "hard", **AGE}
+    rows = [(None, "a hard dick pic", pic_rating.AGE_UNREAD, False),
+            (None, "a selfie of a teenage boy", None, True),
+            ({"description": "a hard dick", "state": "hard"}, "", pic_rating.AGE_UNREAD, False),
+            ({**good, "looks_adult": "maybe"}, "", pic_rating.AGE_UNREAD, False),
+            ({**good, "face_visible": 1}, "", pic_rating.AGE_UNREAD, False),
+            ({**good, "description": "a hard dick, the kid's toys behind"}, "", None, True),
+            (good, "", "big", False)]
+    try:
+        for i, (reply, desc, bucket, minor) in enumerate(rows):
+            mode.update(reply=reply, desc=desc)
+            jev.clear()
+            j = await pic_rating.judge("acc_x", _jpeg(), fan_id=1, words="")
+            assert j.bucket == bucket and pic_rating.minor_read(j.read) is minor, (i, j)
+            assert bool(jev) is (bucket == "big"), (i, jev)
+            assert pic_rating.pic_verdict(Fan(custom_fields="{}"), j.bucket) is not pic_rating.PicAction.REASK or minor
+    finally:
+        inbound_describe.describe_images = real_describe
+
+
+async def case_a_pic_with_no_age_read_gets_no_rating_no_reask_and_no_pause():
+    aid, fid = "acc_rate_no_age", 8190
+    fake, fakes = await _entered(aid, fid)
+    fakes.face = None
+    await _say(aid, fid, "here u go", pic=True)
+    await _tick(aid)
+    texts = _texts(fake)
+    assert RATING not in texts and wcfi_settings.DEFAULTS.rate_unclear_line not in texts, texts
+    assert not fakes.jev, fakes.jev
+    st = await _st(aid, fid)
+    assert not st.get("rating") and not st.get("reask_at") and st.get("done_reason") != pic_rating.FLAGGED_MINOR, st
+    async with get_session() as s:
+        assert pic_rating.FLAG_TAG not in ((await s.get(Fan, (aid, fid))).tags or "")
+
+
+async def case_a_cached_verdict_from_before_the_age_gate_is_read_again():
+    for i, (face, want) in enumerate(((dict(NO_FACE), "rated"), ({**NO_FACE, "face_visible": "yes",
+                                                                    "looks_adult": "unsure"}, "flagged"))):
+        aid, fid = f"acc_rate_old_cache{i}", 8191 + i
+        fake, fakes = await _entered(aid, fid)
+        mid = await _say(aid, fid, "here u go", pic=True)
+        async with get_session() as s:
+            f = await s.get(Fan, (aid, fid))
+            cf = json.loads(f.custom_fields)
+            cf[pic_rating.STATE_KEY]["photo_verdicts"] = {f"{mid}:0:": ["big", "old read", READ_FIELDS, {}]}
+            f.custom_fields = json.dumps(cf)
+        fakes.face = face
+        await _tick(aid)
+        st = await _st(aid, fid)
+        assert fakes.reads == ["here u go"], (i, fakes.reads)
+        if want == "rated":
+            assert _texts(fake)[-2] == RATING and st["rating"]["desc"] == fakes.desc, (fake.sent, st)
+        else:
+            assert RATING not in _texts(fake) and st["done_reason"] == pic_rating.FLAGGED_MINOR, (fake.sent, st)
+
+
+def case_description_loses_skin_ethnicity_and_age_but_keeps_the_rest():
+    rows = [
+        ("a 25 year old Latino man with dark skin, hard veiny penis", "a man with, hard veiny penis", False),
+        ("an Asian guy aged 30, cut and hard", "a guy, cut and hard", False),
+        ("a black man's penis, white sheets, black underwear", "a man's penis, white sheets, black underwear", False),
+        ("a pale-skinned guy in his early 20s holding it", "a guy holding it", False),
+        ("selfie, looks 17 years old", "selfie, looks", True),
+        ("a young-looking guy, hard", "a young-looking guy, hard", True),
+        ("a schoolboy uniform in frame", "a schoolboy uniform in frame", True),
+        ("big boy energy, hard dick", "big boy energy, hard dick", True),
+        ("hard dick, minor blur at the edge", "hard dick, minor blur at the edge", False),
+        ("a minor blur, hard dick", "a minor blur, hard dick", False),
+        ("a minor in a bedroom", "a minor in a bedroom", True),
+        ("he could be a minor, face selfie", "he could be a minor, face selfie", True),
+    ]
+    for desc, clean, young in rows:
+        r = pic_rating.read_of(desc, {}, pic_rating.READ_MODEL, raw={"description": desc})
+        assert r.desc == clean and r.raw["description"] == clean, (desc, r.desc)
+        assert pic_rating.minor_read(r) is young, (desc, young)
+
+
+async def case_forbidden_details_in_the_description_never_reach_the_writer_or_the_record():
+    aid, fid = "acc_rate_scrub", 8195
+    fake, fakes = await _entered(aid, fid)
+    fakes.desc = "a 31 year old Hispanic man with olive skin, hard veiny penis, aged 31"
+    await _say(aid, fid, "here u go", pic=True)
+    await _tick(aid)
+    assert RATING in _texts(fake), fake.sent
+    writer = [c["messages"][1]["content"] for c in fakes.llm if "rate it" in c["messages"][0]["content"]][0]
+    st = await _st(aid, fid)
+    for word in ("Hispanic", "olive skin", "31", "year old", "aged"):
+        assert word not in writer and word not in st["rating"]["desc"] and word not in fakes.jev[0][0], word
+    assert "hard veiny penis" in writer and "hard veiny penis" in st["rating"]["desc"], (writer, st["rating"])
 
 
 if __name__ == "__main__":

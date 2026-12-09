@@ -115,6 +115,9 @@ def _flags(cfg) -> dict[str, dict[str, Any]]:
             else "off (no Qwen/Jev key)"), "default": f"{d.bot_opener_pct}%"},
         "bot_opener_lines": {"key": "bot_opener_lines", "label": f"Bot lines {len(s.bot_opener_lines)}",
                              "default": f"{len(d.bot_opener_lines)} lines"},
+        "bot_rated_lines": {"key": "bot_rated_lines", "label": f"Rated-fan bot lines {len(s.bot_rated_lines)}"
+                            if s.bot_rated_lines else "Rated-fan bot lines off",
+                            "default": f"{len(d.bot_rated_lines)} lines"},
     }
 
 
@@ -313,7 +316,9 @@ def nodes(cfg) -> list[dict[str, Any]]:
                _list("Saved", ["bucket, score, a short description and the read fields (est. length, girth, cut, "
                                "hard/soft, balls, pubes, stands out, photo quality) in our fan facts, fan drawer "
                                "\"Pic rating\" (never OnlyFans notes)",
-                               f"one latest rating plus the last {pr.HISTORY_MAX} earlier ones, shared by both lanes"],
+                               f"one latest rating plus the last {pr.HISTORY_MAX} earlier ones, shared by both lanes",
+                               "after the rated-fan bot lines: kind (package / dick) and the face read (visible, same "
+                               "photo, expression, beard, hair); the age read is never saved"],
                      f"{_PR}:rating_patch")],
               [fl["rate_pic"], fl["rate_after_exchanges"], fl["rate_discount_pct"]]),
         _node("bot_opener", "Bot opener (\"im a bot\" + rate)", "send",
@@ -330,7 +335,15 @@ def nodes(cfg) -> list[dict[str, Any]]:
                                "the lines below, whatever the %; saved with trigger \"asked\""],
                               ["the persona or guardrail says never reveal being AI / automated, or no Qwen/Jev key",
                                "normal reply for all (blocked fans logged)"],
-                              ["he has a rating already", "normal reply (the lines ask for a pic)"],
+                              ["he has a rating already and asks if he's talking to a bot", "the rated-fan lines "
+                               "below once (none set: normal reply); saved with trigger \"asked_rated\", lane open "
+                               f"{int(wr.TTL.total_seconds() // 3600)} h from his ask"],
+                              ["a photo after the rated-fan lines", "face + dick in one photo, clearly adult: re-rated "
+                               "against the last rating plus one line about his face (expression, beard, hair only), "
+                               "no discount; dick only: re-rated; face only: one face line then the last rated-fan "
+                               "line as written, once (a second face-only closes the lane)"],
+                              ["any photo read as maybe under 18 (looks_adult no; unsure with a face; \"a child\" "
+                               "in the read), any lane", "paused + flagged before anything is saved"],
                               ["the lines did not all land", "next turn sends them again under the same send-op keys"],
                               ["a photo from him after the last line landed", "the Rate his pic read + Jev call, then the "
                                "rating; not a dick pic: normal reply; unclear with no penis in the read: the "
@@ -342,12 +355,19 @@ def nodes(cfg) -> list[dict[str, Any]]:
                       f"{_WT}:arm_of"),
                _list("Lines (one bubble each, sent as written: no rewrite, typos or emoji strip)",
                      s.bot_opener_lines, f"{_WS}:BOT_OPENER_LINES", doc="NEW-184"),
+               _list("Rated-fan lines (a rated fan who asks if he's talking to a bot; empty = off)",
+                     s.bot_rated_lines or ["(off)"], f"{_WS}:BOT_RATED_LINES", doc="NEW-184"),
+               _text("Face line writer (system, face-only photo)", pr.FACE_SYSTEM, f"{_PR}:FACE_SYSTEM",
+                     doc="NEW-183"),
+               _text("Face line writer (user)", pr.FACE_USER, f"{_PR}:FACE_USER", doc="NEW-183"),
+               _text("Package re-rate (added to the re-rate user prompt)", pr.PACKAGE_USER, f"{_PR}:PACKAGE_USER",
+                     doc="NEW-183"),
                _text("Reply writer line on later turns (bot arm)", wcfi_bot.JOKE_LINE, f"{_WT}:JOKE_LINE",
                      doc="NEW-184"),
                _list("Saved", ["arm + time in fan_state `_welcome_opener` before the send, delivery time + message "
                                "ids once it lands (both arms), the rating there too; results card compares delivered "
                                "arms (fans who asked counted apart), pics = a photo from him after the opener landed"], f"{_WT}:assign")],
-              [fl["bot_opener_pct"], fl["bot_opener_lines"]]),
+              [fl["bot_opener_pct"], fl["bot_opener_lines"], fl["bot_rated_lines"]]),
         _node("goal", "Goal slot", "decide",
               "Picks this message's goal: ask one question, take a breather, answer him, or just chat.",
               [_table("Pick", [["when", "goal"],

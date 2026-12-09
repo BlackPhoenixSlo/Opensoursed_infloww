@@ -6,7 +6,7 @@ import { FormBlock } from "@/components/automations/automationPage";
 import { IfButton, IfInput, IfTextArea } from "@/components/ui/infloww";
 
 import {
-  isDefault, knobFieldId, wordingEdited, KIND_LABELS, LOCATION_LINES, QUESTION_LABELS,
+  EMPTY_OK_LISTS, isDefault, knobFieldId, wordingEdited, KIND_LABELS, LOCATION_LINES, QUESTION_LABELS,
   type ListKey, type NumKey, type PctKey, type SwitchKey, type TextKey, type TuningAction, type TuningDraft,
   type TuningField, type TuningMeta,
 } from "./welcomeTuning";
@@ -127,7 +127,7 @@ function LinesBlock({ list, title, hint, item = title, children, ...p }: Props &
           <div key={i} className="flex items-start gap-2">
             <IfTextArea rows={2} aria-label={`${item} ${i + 1}`} value={s} maxLength={textMax}
               onChange={(e) => p.edit({ type: "line", list, i, v: e.target.value })} />
-            <IfButton aria-label={`Remove ${item} ${i + 1}`} disabled={xs.length <= 1}
+            <IfButton aria-label={`Remove ${item} ${i + 1}`} disabled={xs.length <= (EMPTY_OK_LISTS.includes(list) ? 0 : 1)}
               onClick={() => p.edit({ type: "line_remove", list, i })}>✕</IfButton>
           </div>
         ))}
@@ -310,5 +310,12 @@ export function BotOpenerBlock(p: Props) {
         compares the two openers and counts the fans who asked on their own.
       </p>
     </LinesBlock>
+  );
+}
+
+export function RatedBotLinesBlock(p: Props) {
+  return (
+    <LinesBlock {...p} list="bot_rated_lines" title="Rated-fan bot lines" item="Rated-fan bot line"
+      hint="Sent as written, once, when a fan who already got a rating asks if he's talking to a bot. The last line asks for one photo with his face and dick together: that photo is re-rated with a line about his face (no second discount). A face-only photo gets one line about his face, then the last line again, once. Anything that might show someone under 18 pauses the fan for a human. Remove every line to turn it off." />
   );
 }

@@ -19,8 +19,8 @@ import { ClosingResults, OfferRows } from "@/components/automations/WelcomeOffer
 import { automationWelcome } from "@/components/automations/welcomeTestChat";
 import { WelcomeTestChat } from "@/components/automations/WelcomeTestChatWindow";
 import {
-  BotOpenerBlock, FlowLimitFields, focusKnob, GifEmojiBlock, PaceBlock, QuestionsBlock, RatePicBlock, ReplyBlock,
-  StyleBlocks, WelcomeLineBlock,
+  BotOpenerBlock, FlowLimitFields, focusKnob, GifEmojiBlock, PaceBlock, QuestionsBlock, RatePicBlock,
+  RatedBotLinesBlock, ReplyBlock, StyleBlocks, WelcomeLineBlock,
 } from "@/components/automations/WelcomeTuningForm";
 import { useOptionalChatter } from "@/contexts/ChatterContext";
 import { useOptionalUser } from "@/contexts/UserContext";
@@ -215,6 +215,7 @@ function RuleSettings({ accountId, rule, meta, welcomeFrom }: {
           <PaceBlock {...tuningProps} />
           <RatePicBlock {...tuningProps} />
           <BotOpenerBlock {...tuningProps} />
+          <RatedBotLinesBlock {...tuningProps} />
         </>
       )}
 

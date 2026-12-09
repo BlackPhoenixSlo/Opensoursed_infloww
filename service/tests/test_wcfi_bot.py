@@ -18,9 +18,14 @@ import send_ops  # noqa: E402
 from of_pacing import SendDispatchExpired  # noqa: E402
 from fans import _pic_rating  # noqa: E402
 from _gc_fixtures import _add_msgs, _enable_welcome, _seed_account, _seed_fan  # noqa: E402
-from test_wcfi_rate import CHAT, RATING, Fakes, _say, _tick, _use_fake  # noqa: E402
+import llm_client  # noqa: E402
+from test_wcfi_rate import CHAT, RATING, Fakes, _entered, _say, _tick, _use_fake  # noqa: E402
 
 LINES = list(wcfi_settings.BOT_OPENER_LINES)
+RATED_LINES = list(wcfi_settings.BOT_RATED_LINES)
+REC = {"bucket": "big", "score": 9, "desc": "d", "fields": {}, "at": "2026-12-01T00:00:00"}
+FACE = {"face_visible": "yes", "face_and_dick_same_photo": "yes", "looks_adult": "yes", "expression": "smile",
+        "beard": "beard", "hair": "short"}
 
 
 def _bot_fan(start: int) -> int:
@@ -116,12 +121,41 @@ def _ask_turn(f, messages, handoff_index=None):
                     client=None, profile=None, now=datetime.utcnow(), out=wc.TurnOutcome(), f=f)
 
 
-async def case_rated_fan_asking_if_bot_gets_no_lines():
-    f = Fan(account_id="x", fan_id=1)
-    f.custom_fields = json.dumps({pic_rating.STATE_KEY: {"rating": {"bucket": "big", "score": 9, "desc": "d",
-                                                                    "fields": {}, "at": "2026-12-01T00:00:00"}}})
-    assert pic_rating.is_rated(f)
-    assert await wcfi_bot.pick(_ask_turn(f, [("in", "are you a bot")])) == (None, None)
+def _rated_turn(f, text="are you a bot", *, lines=None, bot_on=True, blocked=False, keys=True):
+    settings = wcfi_settings.DEFAULTS if lines is None else wcfi_settings.Settings.from_steps(
+        {"tuning": {"bot_rated_lines": lines}})
+    cfg = type("C", (), {"rate_keys": keys, "bot_on": bot_on, "bot_blocked": blocked, "settings": settings,
+                         "account_id": "x"})()
+    cand = type("Cand", (), {"rate": None, "messages": [("in", text)], "fan_id": 1, "handoff_index": None})()
+    return wc._Turn(cfg=cfg, c=cand, client=None, profile=None, now=datetime.utcnow(), out=wc.TurnOutcome(), f=f)
+
+
+def _fan(op=None, *, rated=True, tags=None, rate=None):
+    f = Fan(account_id="x", fan_id=1, tags=json.dumps(tags or []))
+    f.custom_fields = json.dumps({pic_rating.STATE_KEY: {**({"rating": REC} if rated else {}), **(rate or {})},
+                                  wcfi_bot.STATE_KEY: op or {}})
+    return f
+
+
+async def case_rated_fan_asking_if_bot_pick_table():
+    bot, asked = wcfi_bot.BOT, wcfi_bot.ASKED_RATED
+    resume = {"arm": bot, "trigger": asked, "lines": RATED_LINES, "asked_rated_at": datetime.utcnow().isoformat()}
+    flagged = _fan(tags=[pic_rating.FLAG_TAG], rate={"done_reason": pic_rating.FLAGGED_MINOR})
+    rows = [
+        (_rated_turn(_fan()), (bot, asked)),
+        (_rated_turn(_fan(), bot_on=False), (bot, asked)),
+        (_rated_turn(_fan(), lines=[]), (None, None)),
+        (_rated_turn(_fan(), "hey gorgeous"), (None, None)),
+        (_rated_turn(_fan({"asked_rated_at": "2026-12-01T00:00:00"})), (None, None)),
+        (_rated_turn(_fan(), blocked=True), (None, "blocked")),
+        (_rated_turn(_fan(), keys=False), (None, "no_keys")),
+        (_rated_turn(flagged), (None, None)),
+        (_rated_turn(_fan(rated=False)), (bot, None)),
+        (_rated_turn(_fan(resume), "hey", bot_on=False), (bot, asked)),
+        (_rated_turn(_fan(resume), "hey", blocked=True), (None, None)),
+    ]
+    for i, (t, want) in enumerate(rows):
+        assert await wcfi_bot.pick(t) == want, (i, want)
 
 
 async def case_handoff_ask_is_read_from_the_admitted_turn():
@@ -140,6 +174,11 @@ def case_settings_defaults_and_validation():
     assert s.bot_opener_pct == 20 and s.bot_opener_lines == ("a", "b")
     assert wcfi_settings.validate({"bot_opener_pct": 101}) == {"bot_opener_pct": "must be 0 to 100"}
     assert "bot_opener_lines" in wcfi_settings.validate({"bot_opener_lines": []})
+    assert list(d.bot_rated_lines) == RATED_LINES and d.to_json()["bot_rated_lines"] == RATED_LINES
+    assert wcfi_settings.Settings.from_steps({"tuning": {"bot_rated_lines": []}}).bot_rated_lines == ()
+    assert wcfi_settings.Settings.from_steps({"tuning": {}}).bot_rated_lines == tuple(RATED_LINES)
+    assert wcfi_settings.validate({"bot_rated_lines": []}) == {}
+    assert "bot_rated_lines" in wcfi_settings.validate({"bot_rated_lines": ["x"] * 9})
 
 
 def case_rated_in_the_opener_means_the_close_never_asks_but_a_new_pic_is_rerated():
@@ -718,6 +757,281 @@ async def case_bot_opener_ignores_a_pic_already_seen_by_full_ai():
         pic_rating.STATE_KEY: pic_rating.seen_patch(fan, mid, pic_rating.STATE_KEY)})
     await _tick(aid)
     assert RATING not in _texts(fake) and not fakes.jev, fake.sent
+
+
+def case_face_parse_and_minor_read_table():
+    garbled = pic_rating.face_of({"face_visible": "YES!!", "looks_adult": 17, "expression": "x" * 500,
+                                  "beard": ["beard"], "hair": None, "name": "Bob"})
+    assert garbled == {k: "unclear" for k in pic_rating.FACE_FIELDS}, garbled
+    assert pic_rating.face_of("nope") is None and pic_rating.face_of(FACE) == FACE
+    raw = pic_rating.raw_view({"description": "d", "girth": "thick", **FACE})
+    assert not set(raw or {}) & set(pic_rating.FACE_FIELDS), raw
+
+    def read(desc="a close-up of an erect penis", **face):
+        return pic_rating.PicRead(desc, {}, pic_rating.READ_MODEL, face={**FACE, **face} if face else None)
+    rows = [
+        (read(looks_adult="unsure"), True),
+        (read(looks_adult="no", face_visible="no"), True),
+        (read(looks_adult="unsure", face_visible="no"), False),
+        (read(looks_adult="n/a", face_visible="no"), False),
+        (read(looks_adult="yes"), False),
+        (read("a photo of a child on a beach"), True),
+        (read("a man holding his childhood teddy"), False),
+        (read(looks_adult="unclear", face_visible="unclear"), False),
+        (pic_rating.PicRead("d", {}, pic_rating.READ_MODEL), False),
+        (None, False),
+    ]
+    for i, (r, want) in enumerate(rows):
+        assert pic_rating.minor_read(r) is want, (i, want)
+    assert pic_rating.face_view(read(looks_adult="unsure")) is None
+    assert pic_rating.face_view(read(looks_adult="yes")) == {"visible": "yes", "same_photo": "yes", "expression": "smile",
+                                            "beard": "beard", "hair": "short"}
+    rows = [("big", FACE, "package"), ("big", {"visible": "yes", "same_photo": "no"}, "dick"), ("big", None, "dick"),
+            ("not_dick_pic", {"visible": "yes"}, "face"), ("not_dick_pic", None, None), ("unclear", None, None)]
+    for bucket, face, want in rows:
+        face = {"visible": face["face_visible"], "same_photo": face["face_and_dick_same_photo"]} \
+            if face is FACE else face
+        assert wcfi_bot.photo_kind(bucket, face) == want, (bucket, face, want)
+
+
+async def _rated_fan(aid: str, fid: int, *, text="haha wait are you a bot?"):
+    await _new_fan(aid, fid)
+    async with get_session() as s:
+        (await s.get(Fan, (aid, fid))).custom_fields = json.dumps({pic_rating.STATE_KEY: {"rating": REC}})
+    await _say(aid, fid, text)
+    fake, fakes = _use_fake(), Fakes().install()
+    await _tick(aid)
+    assert _texts(fake) == RATED_LINES, fake.sent
+    return fake, fakes
+
+
+def _custom(f) -> str:
+    return f.custom_fields or ""
+
+
+async def case_rated_ask_then_package_pic_is_rerated_with_a_face_line_and_no_discount():
+    aid, fid = "acc_bot_rated1", _normal_fan(14_000)
+    fake, fakes = await _rated_fan(aid, fid)
+    op = await _op(aid, fid)
+    assert op["trigger"] == wcfi_bot.ASKED_RATED and op["asked_rated_at"] and op["sent_at"], op
+    assert op["lines"] is None and op["opener_prev"] is None and op["face_reask_line"] == RATED_LINES[-1], op
+    await _say(aid, fid, "you a bot fr?")
+    await _tick(aid)
+    assert _texts(fake) == [*RATED_LINES, CHAT], fake.sent
+    fakes.face = dict(FACE)
+    await _say(aid, fid, "whole package", pic=True)
+    await _tick(aid)
+    assert _texts(fake)[-1] == RATING, fake.sent
+    user = [c["messages"][1]["content"] for c in fakes.llm if "rate it" in c["messages"][0]["content"]]
+    assert "HIS FACE IS IN THIS ONE TOO: smiling, a beard, short hair\n" in user[-1], user[-1]
+    rs, op = await _rated(aid, fid), await _op(aid, fid)
+    assert rs["rating"]["kind"] == "package" and rs["rating"]["face"] == {
+        "visible": "yes", "same_photo": "yes", "expression": "smile", "beard": "beard", "hair": "short"}, rs
+    assert rs["history"] == [REC] and rs.get("discount_at") is None and not op.get("discount_due"), (rs, op)
+    async with get_session() as s:
+        assert "looks_adult" not in _custom(await s.get(Fan, (aid, fid)))
+    assert not any("looks_adult" in json.dumps(c["messages"]) for c in fakes.llm)
+    got = await wcfi_bot.results(aid)
+    assert got == [], got
+
+
+async def case_rated_ask_keeps_the_old_opener_for_results():
+    aid, fid = "acc_bot_rated_prev", _normal_fan(14_050)
+    await _new_fan(aid, fid)
+    sent = (datetime.utcnow() - timedelta(hours=2)).isoformat()
+    async with get_session() as s:
+        (await s.get(Fan, (aid, fid))).custom_fields = json.dumps({
+            pic_rating.STATE_KEY: {"rating": REC},
+            wcfi_bot.STATE_KEY: {"arm": wcfi_bot.BOT, "trigger": "arm", "sent_at": sent, "msg_ids": [1, 2, 3],
+                                 "rated_at": sent, "pic_at": sent, "done_at": sent, "done_reason": "closed",
+                                 "discount_due": True}})
+    await _say(aid, fid, "are u real")
+    fake, _ = _use_fake(), Fakes().install()
+    await _tick(aid)
+    assert _texts(fake) == RATED_LINES, fake.sent
+    op = await _op(aid, fid)
+    assert op["opener_prev"]["sent_at"] == sent and op["opener_prev"]["done_reason"] == "closed", op
+    assert op["discount_due"] is None and op["done_at"] is None and op["rated_at"] is None, op
+    got = await wcfi_bot.results(aid)
+    assert [(g["key"], g["fans"]) for g in got] == [(wcfi_bot.BOT, 1)], got
+
+
+async def case_rated_ask_face_only_gets_a_face_line_then_the_reask_once():
+    aid, fid = "acc_bot_rated_face", _normal_fan(14_100)
+    fake, fakes = await _rated_fan(aid, fid)
+    fakes.bucket, fakes.fields = "not_dick_pic", pic_rating.blank_fields()
+    fakes.face = {**FACE, "face_and_dick_same_photo": "no"}
+    await _say(aid, fid, "my face", pic=True)
+    await _tick(aid)
+    assert _texts(fake) == [*RATED_LINES, CHAT, RATED_LINES[-1]], fake.sent
+    face = [c["messages"][1]["content"] for c in fakes.llm if "He sent his face only" in c["messages"][0]["content"]]
+    assert face and face[-1].startswith("HIS FACE: smiling, a beard, short hair\n"), face
+    op = await _op(aid, fid)
+    assert op["face_reask_at"] and not op.get("done_at"), op
+    await _say(aid, fid, "face again", pic=True)
+    await _tick(aid)
+    assert _texts(fake) == [*RATED_LINES, CHAT, RATED_LINES[-1], CHAT], fake.sent
+    op = await _op(aid, fid)
+    assert op["done_reason"] == "face_only" and op["done_at"], op
+    assert (await _rated(aid, fid))["rating"] == REC
+
+
+async def case_rated_ask_face_writer_failure_sends_the_reask_alone():
+    aid, fid = "acc_bot_rated_face_fail", _normal_fan(14_150)
+    fake, fakes = await _rated_fan(aid, fid)
+    fakes.bucket, fakes.fields = "not_dick_pic", pic_rating.blank_fields()
+    fakes.face = {**FACE, "face_and_dick_same_photo": "no"}
+    chat = llm_client.chat
+
+    async def failing(**kw):
+        if "He sent his face only" in kw["messages"][0]["content"]:
+            raise RuntimeError("writer down")
+        return await chat(**kw)
+    llm_client.chat = failing
+    try:
+        await _say(aid, fid, "my face", pic=True)
+        await _tick(aid)
+    finally:
+        llm_client.chat = chat
+    assert _texts(fake) == [*RATED_LINES, RATED_LINES[-1]], fake.sent
+
+
+async def case_rated_ask_dick_only_is_rerated_without_a_face_line():
+    aid, fid = "acc_bot_rated_dick", _normal_fan(14_200)
+    fake, fakes = await _rated_fan(aid, fid)
+    fakes.face = {**FACE, "face_visible": "no", "face_and_dick_same_photo": "no", "looks_adult": "n/a",
+                  "expression": "unclear", "beard": "unclear", "hair": "unclear"}
+    await _say(aid, fid, "just this", pic=True)
+    await _tick(aid)
+    assert _texts(fake)[-1] == RATING, fake.sent
+    user = [c["messages"][1]["content"] for c in fakes.llm if "rate it" in c["messages"][0]["content"]]
+    assert "HIS FACE" not in user[-1], user[-1]
+    rs = await _rated(aid, fid)
+    assert rs["rating"]["kind"] == "dick" and "face" not in rs["rating"] and rs.get("discount_at") is None, rs
+
+
+async def case_age_gate_pauses_in_every_lane_and_caches_nothing():
+    aid, fid = "acc_bot_age_face", _bot_fan(14_300)
+    fake, fakes = await _opened(aid, fid)
+    fakes.face = {**FACE, "looks_adult": "unsure"}
+    await _say(aid, fid, "here", pic=True)
+    await _tick(aid)
+    assert _texts(fake) == LINES, fake.sent
+    op = await _op(aid, fid)
+    assert op["done_reason"] == pic_rating.FLAGGED_MINOR and not op.get("photo_verdicts"), op
+    async with get_session() as s:
+        f = await s.get(Fan, (aid, fid))
+        assert pic_rating.FLAG_TAG in json.loads(f.tags) and await s.get(SkipList, (aid, fid)) is not None
+    aid, fid = "acc_bot_age_child", _bot_fan(14_400)
+    fake, fakes = await _opened(aid, fid)
+    fakes.desc = "a selfie of a child in a bedroom"
+    await _say(aid, fid, "pic", pic=True)
+    await _tick(aid)
+    assert _texts(fake) == LINES and (await _op(aid, fid))["done_reason"] == pic_rating.FLAGGED_MINOR
+    aid, fid = "acc_bot_age_noface", _bot_fan(14_500)
+    fake, fakes = await _opened(aid, fid)
+    fakes.face = {**FACE, "face_visible": "no", "looks_adult": "no"}
+    await _say(aid, fid, "pic", pic=True)
+    await _tick(aid)
+    assert _texts(fake) == LINES and (await _op(aid, fid))["done_reason"] == pic_rating.FLAGGED_MINOR
+    aid, fid = "acc_bot_age_garbled", _bot_fan(14_600)
+    fake, fakes = await _opened(aid, fid)
+    fakes.face = {k: "unclear" for k in pic_rating.FACE_FIELDS}
+    await _say(aid, fid, "pic", pic=True)
+    await _tick(aid)
+    assert _texts(fake) == [*LINES, CHAT] and not fakes.jev, fake.sent
+    op = await _op(aid, fid)
+    assert op.get("done_reason") is None and not op.get("rated_at") and not op.get("reask_at"), op
+
+
+async def case_rated_ask_lane_pauses_on_age_words_and_never_reopens_flagged():
+    for i, text in enumerate(("im 16 lol", "17 btw")):
+        aid, fid = f"acc_bot_rated_age{i}", _normal_fan(14_700 + 100 * i)
+        fake, fakes = await _rated_fan(aid, fid)
+        await _say(aid, fid, text, pic=True)
+        await _tick(aid)
+        assert _texts(fake) == RATED_LINES and not fakes.jev, fake.sent
+        assert (await _op(aid, fid))["done_reason"] == pic_rating.FLAGGED_MINOR
+    aid, fid = "acc_bot_rated_age_face", _normal_fan(15_000)
+    fake, fakes = await _rated_fan(aid, fid)
+    fakes.face = {**FACE, "looks_adult": "unsure"}
+    await _say(aid, fid, "both", pic=True)
+    await _tick(aid)
+    assert _texts(fake) == RATED_LINES and (await _op(aid, fid))["done_reason"] == pic_rating.FLAGGED_MINOR
+    await _say(aid, fid, "are you a bot")
+    n = len(fake.sent)
+    await _tick(aid)
+    assert RATED_LINES[0] not in _texts(fake)[n:], fake.sent
+
+
+async def case_rated_ask_lane_closes_after_48h():
+    f = _fan({"arm": wcfi_bot.BOT, "trigger": wcfi_bot.ASKED_RATED, "sent_at": "x",
+              "asked_rated_at": (datetime.utcnow() - timedelta(hours=47)).isoformat()})
+    assert wcfi_bot.lane_open(f)
+    f = _fan({"arm": wcfi_bot.BOT, "trigger": wcfi_bot.ASKED_RATED, "sent_at": "x",
+              "asked_rated_at": (datetime.utcnow() - timedelta(hours=49)).isoformat()})
+    assert not wcfi_bot.lane_open(f)
+
+
+def case_face_line_with_a_label_leak_is_dropped():
+    assert pic_rating.leaks("HIS FACE: smiling", [])
+    assert pic_rating.leaks("ok HIS FACE IS IN THIS ONE TOO lol", [])
+    assert not pic_rating.leaks("ok that smile tho", [])
+
+
+async def case_rated_through_the_close_then_asks_if_bot_and_sends_the_package():
+    aid, fid = "acc_bot_rated_closed", 15_200
+    fake, fakes = await _entered(aid, fid)
+    await _say(aid, fid, "here u go", pic=True)
+    await _tick(aid)
+    rs = await _rated(aid, fid)
+    assert rs["done_reason"] == "rated" and rs["discount_at"] and rs["rating"]["bucket"] == "big", rs
+    async with get_session() as s:
+        assert (await s.get(Fan, (aid, fid))).gather_close_at is not None and await s.get(SkipList, (aid, fid))
+    n, ppvs = len(fake.sent), sum(1 for x in fake.sent if x[2].get("price"))
+    await _say(aid, fid, "wait are you a bot?")
+    await _tick(aid)
+    assert _texts(fake)[n:] == RATED_LINES, fake.sent
+    fakes.face = dict(FACE)
+    await _say(aid, fid, "whole package", pic=True)
+    await _tick(aid)
+    assert _texts(fake)[-1] == RATING and sum(1 for x in fake.sent if x[2].get("price")) == ppvs, fake.sent
+    rs = await _rated(aid, fid)
+    assert rs["rating"]["kind"] == "package" and rs["history"][0]["bucket"] == "big", rs
+    held = _fan(rate={"done_at": "x", "discount_sending_at": "y"})
+    held.gather_close_at = datetime.utcnow()
+    assert await wcfi_bot.pick(_rated_turn(held)) == (None, None)
+    open_rate = _fan(rate={"close_at": "x"})
+    open_rate.gather_close_at = datetime.utcnow()
+    assert await wcfi_bot.pick(_rated_turn(open_rate)) == (None, None)
+
+
+async def case_face_reask_retry_replays_the_planned_bubbles():
+    aid, fid = "acc_bot_rated_face_retry", _normal_fan(15_300)
+    fake, fakes = await _rated_fan(aid, fid)
+    fakes.bucket, fakes.fields = "not_dick_pic", pic_rating.blank_fields()
+    fakes.face = {**FACE, "face_and_dick_same_photo": "no"}
+    _FailFirst(fake, 2)
+    await _say(aid, fid, "my face", pic=True)
+    await _tick(aid)
+    assert _texts(fake) == [*RATED_LINES, CHAT], fake.sent
+    op = await _op(aid, fid)
+    assert op["face_plan"]["parts"] == [CHAT, RATED_LINES[-1]] and not op.get("face_reask_at"), op
+    chat = llm_client.chat
+
+    async def failing(**kw):
+        if "He sent his face only" in kw["messages"][0]["content"]:
+            raise RuntimeError("writer down")
+        return await chat(**kw)
+    llm_client.chat = failing
+    try:
+        await _say(aid, fid, "??")
+        await _tick(aid)
+    finally:
+        llm_client.chat = chat
+    assert _texts(fake) == [*RATED_LINES, CHAT, RATED_LINES[-1]], fake.sent
+    op = await _op(aid, fid)
+    assert op["face_reask_at"] and op.get("face_plan") is None, op
 
 
 if __name__ == "__main__":

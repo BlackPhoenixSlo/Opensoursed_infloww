@@ -17,5 +17,5 @@ def upgrade() -> None:
 def downgrade() -> None:
     cols = {c["name"] for c in sa.inspect(op.get_bind()).get_columns("employees")}
     if "deleted_at" in cols:
-        with op.batch_alter_table("employees") as b:
-            b.drop_column("deleted_at")
+        # Native DROP COLUMN: a batch recreate's rename-back fails on init_db's triggers that read employees.
+        op.execute("ALTER TABLE employees DROP COLUMN deleted_at")

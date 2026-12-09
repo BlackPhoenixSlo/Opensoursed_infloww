@@ -25,6 +25,10 @@ STATE_KEY = wcfi_decide.OPENER_KEY
 BOT, NORMAL = "bot_rate", "normal"
 ARMS = (BOT, NORMAL)
 ASKED = "asked"
+ASKED_RATED = "asked_rated"
+_REOPEN_CLEARS = ("sent_at", "msg_ids", "done_at", "done_reason", "rated_at", "pic_at", "reask_at",
+                  "pending_rating", "photo_verdicts", "discount_due", "face_reask_at", "face_plan")
+_PREV_KEYS = ("arm", "at", "anchor", "trigger", "sent_at", "msg_ids", "done_at", "done_reason", "rated_at", "pic_at")
 JOKE_LINE = (
     "- your first reply to him joked \"im a bot\" and dared him to send a pic for you to rate. if bots come "
     "up, keep it a playful tease (\"a bot couldnt flirt this good\"); never seriously say you are AI, never "
@@ -117,22 +121,55 @@ async def welcomed(account_id: str, f, now: datetime) -> bool:
     return sub is None or ws.sent_at >= sub
 
 
+def close_settled(f) -> bool:
+    if f.gather_close_at is None:
+        return True
+    rate = wcfi_rate.state_of(f)
+    return (bool(rate.get("done_at")) and not rate.get("discount_sending_at") and not pic_rating.flagged(f)
+            and getattr(f, "gather_close_sending_at", None) is None
+            and not fan_state(f, wcfi_offers.PENDING_KEY).get("ppv"))
+
+
+def rated_ask_due(f, c, lines) -> bool:
+    return bool(lines and f is not None and getattr(c, "rate", None) is None
+                and not state_of(f).get("asked_rated_at") and pic_rating.last_rating(f) is not None
+                and not pic_rating.flagged(f) and close_settled(f) and asks_if_bot(his_turn(c)))
+
+
+def rated_ask(t: _Turn) -> bool:
+    return rated_ask_due(t.f, t.c, getattr(getattr(t.cfg, "settings", None), "bot_rated_lines", ()))
+
+
+def asked_rated(f) -> bool:
+    return state_of(f).get("trigger") == ASKED_RATED
+
+
+def rated_lane(f: Fan | None, c, lines) -> bool:
+    return f is not None and (rated_ask_due(f, c, lines) or asked_rated(f) and (lane_open(f) or pending(f)))
+
+
 async def arm_of(t: _Turn, *, welcome_recorded: bool | None = None) -> str | None:
     return (await pick(t, welcome_recorded=welcome_recorded))[0]
 
 
 async def pick(t: _Turn, *, welcome_recorded: bool | None = None) -> tuple[str | None, str | None]:
     cfg = t.cfg
-    if t.c.rate is not None or t.f.gather_close_at is not None:
+    if t.c.rate is not None:
         return None, None
     st = state_of(t.f)
+    if t.f.gather_close_at is not None and not (
+            rated_ask(t) or asked_rated(t.f) and pending(t.f) and close_settled(t.f)):
+        return None, None
     if st.get("arm") == BOT and pending(t.f):
         legacy_without_ledger = not st.get("lines") and not send_ops.cells()
-        if not (cfg.bot_on or cfg.rate_keys and st.get("trigger") == ASKED) or cfg.bot_blocked or legacy_without_ledger:
+        if not (cfg.bot_on or cfg.rate_keys and st.get("trigger") in (ASKED, ASKED_RATED)) or cfg.bot_blocked \
+                or legacy_without_ledger:
             return None, None
-        return BOT, None
-    rated = pic_rating.is_rated(t.f)
-    if not joked(t.f) and not rated and asks_if_bot(his_turn(t.c)):
+        return BOT, ASKED_RATED if st.get("trigger") == ASKED_RATED else None
+    rated, signal = pic_rating.is_rated(t.f), None
+    if rated_ask(t):
+        arm, signal = BOT, ASKED_RATED
+    elif not joked(t.f) and not rated and asks_if_bot(his_turn(t.c)):
         arm = BOT
     elif not cfg.bot_on or rated or not await eligible(
             t.f, t.c.messages, t.now, welcome_recorded=welcome_recorded):
@@ -145,10 +182,20 @@ async def pick(t: _Turn, *, welcome_recorded: bool | None = None) -> tuple[str |
         return None, "blocked"
     if arm == BOT and not cfg.rate_keys:
         return None, "no_keys"
-    return arm, None
+    return arm, signal
 
 
 async def assign(t: _Turn, anchor: str) -> str:
+    if t.arm == BOT and rated_ask(t):
+        if not t.cfg.dry_run:
+            st, lines = state_of(t.f), list(t.cfg.settings.bot_rated_lines)
+            await wcfi_rate.save(t, {
+                **dict.fromkeys(_REOPEN_CLEARS), "arm": BOT, "at": t.now.isoformat(), "anchor": anchor,
+                "lines": lines, "face_reask_line": lines[-1], "trigger": ASKED_RATED,
+                "asked_rated_at": t.now.isoformat(),
+                "opener_prev": {k: st.get(k) for k in _PREV_KEYS if k in st} or None,
+            }, STATE_KEY)
+        return anchor
     if state_of(t.f).get("arm") == t.arm:
         return state_of(t.f).get("anchor") or anchor
     if not t.cfg.dry_run:
@@ -168,8 +215,12 @@ async def delivered(t: _Turn) -> None:
 
 def lane_open(f: Fan | None) -> bool:
     st = state_of(f)
-    return bool(f is not None and f.gather_close_at is None and st.get("arm") == BOT
-                and st.get("sent_at") and not st.get("done_at"))
+    if st.get("trigger") == ASKED_RATED:
+        at = pic_rating.parse_iso(st.get("asked_rated_at"))
+        if at is None or datetime.utcnow() - at > wcfi_rate.TTL:
+            return False
+    return bool(f is not None and (f.gather_close_at is None or st.get("trigger") == ASKED_RATED and close_settled(f))
+                and st.get("arm") == BOT and st.get("sent_at") and not st.get("done_at"))
 
 
 def replay_due(f: Fan | None) -> bool:
@@ -195,17 +246,62 @@ async def lane_anchor(t: _Turn) -> datetime | None:
         return await _anchor(s, t.cfg.account_id, state_of(t.f))
 
 
+def photo_kind(bucket: str | None, face: dict[str, Any] | None) -> str | None:
+    face = face or {}
+    if bucket in pic_rating.FLATTERING:
+        return "package" if face.get("visible") == "yes" and face.get("same_photo") == "yes" else "dick"
+    return "face" if face.get("visible") == "yes" else None
+
+
+async def _face_only(t: _Turn, pic_id: int, words: str, face: dict[str, Any]) -> bool:
+    if state_of(t.f).get("face_reask_at"):
+        if not t.cfg.dry_run:
+            await wcfi_rate.save_keys(t, lambda fan: {STATE_KEY: {
+                **pic_rating.seen_patch(fan, pic_id, STATE_KEY), "done_at": pic_rating.now_iso(),
+                "done_reason": "face_only"}})
+        t.out.kind = "face_only"
+        return False
+    if t.cfg.dry_run:
+        t.out.kind, t.out.replies_sent = "dry_run", 1
+        return True
+    plan = state_of(t.f).get("face_plan") or {}
+    if plan.get("pic_id") == str(pic_id) and plan.get("parts"):
+        parts = list(plan["parts"])
+    else:
+        reask = state_of(t.f).get("face_reask_line") or next(reversed(t.cfg.settings.bot_rated_lines), None)
+        parts = [*await wcfi_rate.write_face(t, face, words), *([reask] if reask else [])]
+        if not parts:
+            return False
+        await wcfi_rate.save(t, {"face_plan": {"pic_id": str(pic_id), "parts": parts}}, STATE_KEY)
+    await wcfi_rate._send_and_stamp(
+        t, parts, f"wcfi_bot_face:{t.c.fan_id}:{pic_id}",
+        lambda fan, now: {STATE_KEY: {**pic_rating.seen_patch(fan, pic_id, STATE_KEY), "face_reask_at": now,
+                                      "reask_at": now, "face_plan": None}}, ledger=True)
+    if t.sent_ok:
+        t.out.kind = "face_reask"
+    return True
+
+
 async def rate_step(t: _Turn) -> bool:
     if t.c.rate is not None or not lane_open(t.f):
         return False
-    ready, pic = await wcfi_rate.screen_pending(t, await lane_anchor(t), STATE_KEY)
+    package = asked_rated(t.f)
+    ready, pic = await wcfi_rate.screen_pending(t, await lane_anchor(t), STATE_KEY, face=package)
     if not ready:
         return True
     if pic is None:
         return False
+    if package and wcfi_rate.replay_of(state_of(t.f)) is None:
+        pid, words, bucket, _desc, _fields, extra = pic
+        face = (extra or {}).get("face")
+        kind = photo_kind(bucket, face)
+        if kind == "face":
+            return await _face_only(t, pid, words, face)
+        if kind is not None:
+            pic = (*pic[:5], {**(extra or {}), "kind": kind})
     if not t.cfg.dry_run and not state_of(t.f).get("pic_at"):
         await wcfi_rate.save(t, {"pic_at": pic_rating.now_iso()}, STATE_KEY)
-    done = await wcfi_rate.rate_pic(t, *pic, key=STATE_KEY)
+    done = await wcfi_rate.rate_pic(t, *pic, key=STATE_KEY, rerate=package)
     if done in ("rated", "rerated"):
         await wcfi_rate.save(t, {"photo_verdicts": None}, STATE_KEY)
         t.out.kind = done
@@ -255,6 +351,8 @@ async def results(account_id: str) -> list[dict[str, Any]]:
         for fid, cf in raw:
             d = load_dict(cf)
             op = d.get(STATE_KEY)
+            if isinstance(op, dict) and op.get("trigger") == ASKED_RATED:
+                op = op.get("opener_prev")
             if not isinstance(op, dict) or op.get("arm") not in ARMS or not op.get("sent_at"):
                 continue
             close = wcfi_offers.record(fid, d.get(wcfi_offers.STATE_KEY))

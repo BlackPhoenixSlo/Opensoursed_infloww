@@ -31,6 +31,14 @@ export const TEST_PICS: readonly TestPic[] = [
     src: `${C}/thumb/3/3a/Cat03.jpg/960px-Cat03.jpg`,
     thumb: `${C}/thumb/3/3a/Cat03.jpg/250px-Cat03.jpg`,
     page: `${P}Cat03.jpg`, credit: "Fir0002, GFDL 1.2" },
+  { id: "face_bust", label: "Bearded face only (statue)",
+    src: `${C}/thumb/2/24/Bust_Homer_BM_1825.jpg/960px-Bust_Homer_BM_1825.jpg`,
+    thumb: `${C}/thumb/2/24/Bust_Homer_BM_1825.jpg/250px-Bust_Homer_BM_1825.jpg`,
+    page: `${P}Bust_Homer_BM_1825.jpg`, credit: "Marie-Lan Nguyen, public domain" },
+  { id: "package_statue", label: "Face + dick (statue)",
+    src: `${C}/thumb/9/9c/Bronze_Zeus_or_Poseidon_NAMA_X_15161_Athens_Greece.jpg/960px-Bronze_Zeus_or_Poseidon_NAMA_X_15161_Athens_Greece.jpg`,
+    thumb: `${C}/thumb/9/9c/Bronze_Zeus_or_Poseidon_NAMA_X_15161_Athens_Greece.jpg/250px-Bronze_Zeus_or_Poseidon_NAMA_X_15161_Athens_Greece.jpg`,
+    page: `${P}Bronze_Zeus_or_Poseidon_NAMA_X_15161_Athens_Greece.jpg`, credit: "Jebulon, CC0" },
 ];
 
 export const picTitle = (p: TestPic): string => `${p.label}: ${p.credit}, Wikimedia Commons`;

@@ -45,6 +45,8 @@ RATE_ASK_LINE = "send me a pic of ur dick and ill rate it 😏"
 RATE_DISCOUNT_CAPTION = "ok u get {pct}% off cause i like ur dick 😈"
 RATE_UNCLEAR_LINE = "mm its kinda hard to see babe 🙈 send me a clearer one and ill rate it properly"
 BOT_OPENER_LINES = ("hahahah im a bot", "send me a dic pic and im gonna rate it", "bet bots cant do that lololo")
+BOT_RATED_LINES = ("hahah ok im a bot 🤖", "u already got rated tho",
+                   "send me one with ur face AND ur dick in it and ill rate the whole package 😏")
 BOT_OPENER_PCT = 50
 WELCOME_LINE = "Hey bb thanks for the sub, what brought you here?? 😄"
 GIF_FIRST_BY = 7
@@ -61,7 +63,8 @@ TEXT_MAX = 300
 THINK_MAX_S = 60.0
 _INTS = ("max_turns", "reply_max_chars", "history_tail", "read_wpm", "rate_after_exchanges",
          "rate_discount_pct", "bot_opener_pct", "gif_first_by", "gif_only_pct")
-_LISTS = ("style_variants", "breather_variants", "bot_opener_lines")
+_LISTS = ("style_variants", "breather_variants", "bot_opener_lines", "bot_rated_lines")
+_EMPTY_OK = ("bot_rated_lines",)
 _LINES = ("rate_ask_line", "rate_discount_caption", "rate_unclear_line", "welcome_line")
 _SWITCHES = ("pace_on", "gifs_on", "emojis_on", "rate_pic")
 _PCTS = ("gif_pct", "emoji_pct")
@@ -107,6 +110,7 @@ class Settings:
     rate_unclear_line: str = RATE_UNCLEAR_LINE
     bot_opener_pct: int = BOT_OPENER_PCT
     bot_opener_lines: tuple[str, ...] = BOT_OPENER_LINES
+    bot_rated_lines: tuple[str, ...] = BOT_RATED_LINES
     welcome_line: str = WELCOME_LINE
     ask_order: tuple[str, ...] = field(init=False, repr=False, compare=False)
     _lines: dict[str, str] = field(init=False, repr=False, compare=False)
@@ -146,7 +150,7 @@ class Settings:
                 kw[k] = int(c) if k in _INTS else float(c)
         for k in _LISTS:
             items = _texts(raw.get(k))[:VARIANTS_MAX]
-            if items:
+            if items or k in _EMPTY_OK and isinstance(raw.get(k), list):
                 kw[k] = tuple(items)
         qs = _questions(raw.get("questions"))
         if qs is not None and any(q.on for q in qs):
@@ -179,7 +183,7 @@ class Settings:
                 "rate_ask_line": self.rate_ask_line, "rate_discount_caption": self.rate_discount_caption,
                 "rate_unclear_line": self.rate_unclear_line,
                 "bot_opener_pct": self.bot_opener_pct, "bot_opener_lines": list(self.bot_opener_lines),
-                "welcome_line": self.welcome_line}
+                "bot_rated_lines": list(self.bot_rated_lines), "welcome_line": self.welcome_line}
 
 
 def canonical_steps(steps: dict) -> dict:
@@ -265,8 +269,9 @@ def validate(tuning: Any) -> dict[str, str]:
         if k not in tuning:
             continue
         v = tuning[k]
-        if not isinstance(v, list) or not 1 <= len(v) <= VARIANTS_MAX:
-            errors[k] = f"needs 1 to {VARIANTS_MAX} lines"
+        lo = 0 if k in _EMPTY_OK else 1
+        if not isinstance(v, list) or not lo <= len(v) <= VARIANTS_MAX:
+            errors[k] = f"needs {lo} to {VARIANTS_MAX} lines"
             continue
         for i, s in enumerate(v):
             if not _text_ok(s):

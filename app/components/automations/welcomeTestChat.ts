@@ -37,7 +37,9 @@ export interface TurnMeta {
 }
 
 export interface BotView extends PicSeen {
-  step: "opener" | "rate" | "rated" | "rerated" | "reask" | "blocked" | "no_keys";
+  step: "opener" | "rate" | "rated" | "rerated" | "reask" | "blocked" | "no_keys" | "rated_ask" | "face_reask"
+    | "face_only" | "flagged";
+  kind?: "package" | "dick" | "face" | null;
 }
 interface TurnCommon {
   typing_s: number[]; fan_state: FanState; facts: Facts; nickname?: string; fan_msg_n: number; cutoff: number; rate?: RateView | null; bot?: BotView | null;
@@ -229,6 +231,9 @@ const BOT_STEP: Record<BotView["step"], string> = {
   rerated: "re-rated his new pic against the last",
   reask: "asked for a clearer pic",
   blocked: "skipped: the persona forbids admitting AI", no_keys: "skipped: no Qwen/Jev key",
+  rated_ask: "already rated, sent the rated-fan lines, waiting for a face + dick pic",
+  face_reask: "face only: a line about his face, then asked again", face_only: "face only again, chat goes on",
+  flagged: "paused: the pic might show someone under 18",
 };
 
 const odds = (v: PicSeen): string[] => {
@@ -242,6 +247,7 @@ export function botLine(s: WelcomeTestState): string | null {
   const parts = [`Bot opener: ${BOT_STEP[b.step]}`];
   if (b.bucket) parts.push(`Jev: ${b.bucket}`, ...odds(b));
   else if (b.step === "rate") parts.push("Jev: no answer");
+  if (b.kind) parts.push(`photo: ${b.kind}`);
   if (b.desc) parts.push(`saw: ${b.desc}`);
   return parts.join(" · ");
 }

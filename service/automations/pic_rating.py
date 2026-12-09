@@ -59,6 +59,8 @@ READ_MODEL = "qwen3-vl-235b"
 UNCLEAR = "unclear"
 TRUST_READ = (UNCLEAR, "not_dick_pic")
 FALLBACK = "nice"
+AGE_UNREAD = "age_unread"
+GATE = "age1"
 FIELDS: dict[str, tuple[str, ...]] = {
     "length_band": ("<5in", "5-6in", "6-7in", "7-8in", "8in+"),
     "girth": ("thin", "average", "thick"),
@@ -69,6 +71,15 @@ FIELDS: dict[str, tuple[str, ...]] = {
     "photo_quality": ("clear", "ok", "poor"),
 }
 STANDS_OUT = ("veins", "big_head", "piercing", "tattoo")
+FACE_FIELDS: dict[str, tuple[str, ...]] = {
+    "face_visible": ("yes", "no"),
+    "face_and_dick_same_photo": ("yes", "no"),
+    "looks_adult": ("yes", "unsure", "no", "n/a"),
+    "expression": ("smile", "neutral", "serious", "playful"),
+    "beard": ("none", "stubble", "beard"),
+    "hair": ("short", "long", "bald", "covered"),
+}
+FACE_WRITER = ("expression", "beard", "hair")
 
 READ_PROMPT = (
     "A fan sent this photo to an adult content creator in a private DM; she offered to rate his dick. "
@@ -83,16 +94,31 @@ READ_PROMPT = (
     '"circumcised": "cut|uncut|unclear", "state": "hard|semi|soft|unclear", '
     '"balls": "shaved|trimmed|hairy|not_visible|unclear", "pubes": "shaved|trimmed|natural|not_visible|unclear", '
     '"stands_out": ["veins", "big_head", "piercing", "tattoo"] (only the ones you see, or ["none"]), '
-    '"photo_quality": "clear|ok|poor"}\n'
+    '"photo_quality": "clear|ok|poor", "face_visible": "yes|no" (his face is in the photo), '
+    '"face_and_dick_same_photo": "yes|no" (his face and his penis are both in this one photo), '
+    '"looks_adult": "yes|unsure|no|n/a" (does the person clearly look 18 or older; n/a with no person in it), '
+    '"expression": "smile|neutral|serious|playful|unclear", "beard": "none|stubble|beard|unclear", '
+    '"hair": "short|long|bald|covered|unclear"}\n'
+    "Never name or identify anyone, and never mention visible text, what a tattoo shows, skin colour, "
+    "ethnicity or where the photo was taken. No face in the photo: expression, beard and hair are \"unclear\".\n"
     "Use \"unclear\" whenever you cannot tell; never guess. Look closely before deciding there is no penis: it "
     "can lie flat along his belly or thigh, be partly covered by underwear or a hand, or sit in dark pubic hair. "
     "A drawing or painting of a penis counts: describe what it shows. Length is a rough estimate against "
     "something in frame (his hand, a phone); with nothing to judge it by it is \"unclear\". No penis in the "
-    "photo: every field but upside_down and photo_quality is \"unclear\"."
+    "photo: length_band, girth, circumcised, state, balls, pubes and stands_out are \"unclear\"."
 )
 
 _UNDER_18 = re.compile(r"\b1[67]\b")
-_LABELS = re.compile(r"WHAT YOU SEE|WHAT HE WROTE|LAST PIC|DIFFERENT THIS TIME|\bDETAILS\s*:")
+_CHILD = re.compile(r"\b(?:child(?:ren)?|teen(?:ager|age)?s?|boys?|kids?|minors|(?:a|be|possibly|likely) minor(?=\s*(?:$|[,.;:!?)]|(?:in|on|with|at|and|or|who|holding|standing|sitting|posing)\b))|underage|school ?boys?|"
+                    r"young[- ]looking)\b", re.I)
+_AGE = re.compile(r"\b(?:age[d]?\s+(\d{1,2})|(\d{1,2})[\s-]*(?:years?|yrs?|y/?o)(?:[\s-]*old)?)\b"
+                  r"|\b(?:in (?:his|their) )?(?:early|mid|late)[- ]?\d0s\b|\bin (?:his|their) \d0s\b", re.I)
+_SKIN = re.compile(
+    r"\b(?:(?:light|dark|pale|fair|olive|tan(?:ned)?|brown|black|white|ebony)[- ]skin(?:ned)?|skin (?:tone|colou?r)|"
+    r"complexion|caucasian|african(?:[- ]american)?|(?:south |east )?asian|latin[oax]|hispanic|arab(?:ic)?|"
+    r"middle[- ]eastern|indian|mixed[- ]race|biracial|ethnic(?:ity)?|racial(?:ly)?|race|"
+    r"(?:black|white|brown)(?=[- ](?:man|men|guy|male|person|dude|body|penis|dick|cock)\b))\b", re.I)
+_LABELS = re.compile(r"WHAT YOU SEE|WHAT HE WROTE|LAST PIC|DIFFERENT THIS TIME|HIS FACE|\bDETAILS\s*:")
 _HEADERS = re.compile(r"\b(?:what you see|what he wrote(?: with it)?|last pic(?: details)?|different this time|details)"
                       r"\s*(?:\([^)]*\))?\s*:", re.I)
 _STRUCT = re.compile(r"\b(?:length_band|photo_quality|stands_out|not_visible|big_head|his_words)\b"
@@ -163,6 +189,30 @@ RERATE_USER = (
     "out more or differently in this one than the last, only from DIFFERENT THIS TIME and only what you can be "
     "flattering about; if it says nothing, never claim a difference, say this one is just as good. Then your "
     "new score.")
+PACKAGE_USER = ("\nHIS FACE IS IN THIS ONE TOO: {face}\n"
+                "Add one flirty line about his face, only from HIS FACE IS IN THIS ONE TOO, before your score.")
+FACE_SYSTEM = (
+    "{persona}\n"
+    "He asked if you're a bot. You joked yes, said he already got rated and asked for one pic with his face AND "
+    "his dick in it. He sent his face only. Write ONE flirty line about his face, the way you'd text it.\n"
+    "- one line, under 120 characters.\n"
+    "- only claim what HIS FACE says.\n"
+    "- no rating, no score, don't ask for anything.\n"
+    "- don't offer or sell anything, no prices, no discounts, no PPV.\n"
+    "{narration}"
+    "{guardrail}\n\n"
+    "Your reply is ONLY the message text — no JSON, quotes, or metadata."
+)
+FACE_USER = ("HIS FACE: {face}\n"
+             "WHAT HE WROTE WITH IT: {words}\n\n"
+             "Write your line now.")
+FACE_WORDS = {
+    ("expression", "smile"): "smiling", ("expression", "neutral"): "a calm look",
+    ("expression", "serious"): "a serious look", ("expression", "playful"): "a playful look",
+    ("beard", "none"): "clean-shaven", ("beard", "stubble"): "stubble", ("beard", "beard"): "a beard",
+    ("hair", "short"): "short hair", ("hair", "long"): "long hair", ("hair", "bald"): "a shaved head",
+    ("hair", "covered"): "a cap or hood on",
+}
 HISTORY_MAX = 3
 RANKED = {"length_band": ("looks longer", "looks shorter"), "girth": ("looks thicker", "looks thinner"),
           "photo_quality": ("a less clear photo", "a clearer photo")}
@@ -229,6 +279,12 @@ def settle(bucket: str, probs: dict[str, float] | None, fields: dict[str, Any] |
     probs = probs or {}
     best = max(FLATTERING, key=lambda b: probs.get(b, 0.0))
     return best if probs.get(best, 0.0) > 0 else FALLBACK
+
+
+def face_of(obj: Any) -> dict[str, str] | None:
+    if not isinstance(obj, dict):
+        return None
+    return {k: _field(obj.get(k), allowed) for k, allowed in FACE_FIELDS.items()}
 
 
 def blank_fields() -> dict[str, Any]:
@@ -388,6 +444,8 @@ class PicRead:
     flipped: bool = False
     image: str | None = field(default=None, repr=False, compare=False)
     raw: dict[str, Any] | None = None
+    face: dict[str, str] | None = None
+    young: bool = False
 
 
 @dataclass(frozen=True)
@@ -422,6 +480,62 @@ def raw_view(raw: Any) -> dict[str, Any] | None:
         v = raw[k]
         out[k] = [_raw_value(x) for x in v[:RAW_LIST]] if isinstance(v, list) else _raw_value(v)
     return out or None
+
+
+def young_desc(desc: str) -> bool:
+    return bool(_CHILD.search(desc)) or any(int(n) < 18 for m in _AGE.finditer(desc) for n in m.groups() if n)
+
+
+def scrub(desc: str) -> str:
+    out = re.sub(r"\s{2,}", " ", re.sub(r"\s+([,.;:!?])", r"\1", _AGE.sub("", _SKIN.sub("", desc))))
+    return re.sub(r"\b([Aa])n (?=[b-df-hj-np-tv-z])", r"\1 ", out).strip()
+
+
+def read_of(desc: str, fields: dict[str, Any], model: str, **kw: Any) -> PicRead:
+    raw = kw.pop("raw", None)
+    if raw and isinstance(raw.get("description"), str):
+        raw = {**raw, "description": scrub(raw["description"])}
+    return PicRead(scrub(desc), fields, model, raw=raw, young=young_desc(desc), **kw)
+
+
+def minor_read(read: PicRead | None) -> bool:
+    if read is None:
+        return False
+    face = read.face or {}
+    adult = face.get("looks_adult")
+    return (adult == "no" or adult == "unsure" and face.get("face_visible") == "yes" or read.young
+            or young_desc(read.desc))
+
+
+def gated(verdict: list) -> bool:
+    return verdict[0] not in FLATTERING or len(verdict) > 4 and verdict[4] == GATE
+
+
+def age_read(read: PicRead | None) -> bool:
+    face = read.face if read is not None else None
+    return bool(face) and face.get("looks_adult") in FACE_FIELDS["looks_adult"] \
+        and face.get("face_visible") in FACE_FIELDS["face_visible"]
+
+
+def age_gate(read: PicRead | None, account_id: str, fan_id: int | None) -> bool:
+    if not minor_read(read):
+        return False
+    log.warning("welcome rate age gate tripped account=%s fan=%s", account_id, fan_id)
+    return True
+
+
+# looks_adult gates the face lane but is never stored: a face read as anything but clearly adult gets no face line.
+def face_view(read: PicRead | None) -> dict[str, str] | None:
+    face = read.face if read is not None else None
+    if not face or face.get("looks_adult") != "yes":
+        return None
+    return {"visible": face["face_visible"], "same_photo": face["face_and_dick_same_photo"],
+            **{k: face[k] for k in FACE_WRITER}}
+
+
+def face_words(face: dict[str, Any] | None) -> list[str]:
+    f = face or {}
+    return [w for k in FACE_WRITER if (w := FACE_WORDS.get((k, f.get(k))))]
 
 
 def finite_probs(probs: dict[str, Any] | None) -> dict[str, float | None]:
@@ -477,7 +591,7 @@ def photo_url(raw_json: Any) -> str | None:
 
 def rating_messages(persona: str, guardrail: str, bucket: str, desc: str, words: str,
                     lang: str = "en", fields: dict[str, Any] | None = None,
-                    prev: dict[str, Any] | None = None) -> list[dict]:
+                    prev: dict[str, Any] | None = None, face: dict[str, Any] | None = None) -> list[dict]:
     line = BUCKET_LINES[bucket].format(score=f"{SCORES[bucket]:g}")
     system = RATE_SYSTEM.format(persona=persona, bucket_line=line, narration=NO_NARRATION_RULE, guardrail=guardrail)
     system += _language.output_language_directive(lang)
@@ -492,6 +606,17 @@ def rating_messages(persona: str, guardrail: str, bucket: str, desc: str, words:
             **common, prev_score=f"{score:g}" if isinstance(score, (int, float)) else SCORES[prev["bucket"]],
             prev_desc=str(prev.get("desc") or "")[:DESC_KEEP] or "(none)",
             prev_details=", ".join(details(pf)) or "(none)", changes=", ".join(changes(pf, fields)) or "(nothing)")
+    if looks := face_words(face):
+        user += PACKAGE_USER.format(face=", ".join(looks))
+    return [{"role": "system", "content": system}, {"role": "user", "content": user}]
+
+
+def face_messages(persona: str, guardrail: str, face: dict[str, Any] | None, words: str,
+                  lang: str = "en") -> list[dict]:
+    system = FACE_SYSTEM.format(persona=persona, narration=NO_NARRATION_RULE, guardrail=guardrail)
+    system += _language.output_language_directive(lang)
+    user = FACE_USER.format(face=", ".join(face_words(face)) or "(nothing clear)",
+                            words=(words or "").strip()[:400] or "(nothing)")
     return [{"role": "system", "content": system}, {"role": "user", "content": user}]
 
 
@@ -686,7 +811,10 @@ async def _read_235b(account_id: str, image: str, prompt: str, *, fan_id: int | 
     if is_refusal(raw):
         return None
     desc, fields, upside_down = _parse(raw)
-    return (PicRead(desc, fields, READ_MODEL, raw=raw_view(_json_obj(raw))), upside_down) if desc else None
+    if not desc:
+        return None
+    obj = _json_obj(raw)
+    return read_of(desc, fields, READ_MODEL, raw=raw_view(obj), face=face_of(obj)), upside_down
 
 
 async def read_pic(account_id: str, image: str, *, fan_id: int | None, words: str,
@@ -695,18 +823,20 @@ async def read_pic(account_id: str, image: str, *, fan_id: int | None, words: st
     first = await _read_235b(account_id, image, prompt, fan_id=fan_id, purpose=purpose)
     if first is not None:
         read, upside_down = first
+        if minor_read(read):
+            return read
         if (upside_down or not saw_penis(read.fields)) and (turned := flip(image)):
             try:
                 again = await _read_235b(account_id, turned, prompt, fan_id=fan_id, purpose=purpose)
             except Exception:  # noqa: BLE001
                 log.warning("welcome rate turned read failed account=%s", account_id, exc_info=True)
                 again = None
-            if again is not None and saw_penis(again[0].fields):
+            if again is not None and (minor_read(again[0]) or saw_penis(again[0].fields)):
                 return replace(again[0], flipped=True, image=turned)
         return read
     desc, model = await inbound_describe.describe_images(account_id, [image], fan_id=fan_id, his_words=words,
                                                          purpose=purpose)
-    return PicRead(desc, blank_fields(), model or "") if desc else None
+    return read_of(desc, blank_fields(), model or "") if desc else None
 
 
 async def judge(account_id: str, image: str, *, fan_id: int | None, words: str,
@@ -718,6 +848,11 @@ async def judge(account_id: str, image: str, *, fan_id: int | None, words: str,
         return Judged()
     if read is None:
         return Judged()
+    if minor_read(read):
+        return Judged(read)
+    if not age_read(read):
+        log.info("welcome rate pic skipped, no age read account=%s fan=%s", account_id, fan_id)
+        return Judged(read, AGE_UNREAD)
     try:
         bucket, probs = await run_slot.freed(classify(account_id, image_bytes(read.image or image), read.desc, words),
                                              budget_s=INLINE_MAX_S)

@@ -1215,7 +1215,8 @@ def _snapshot_of(c: _Candidate, f: Fan | None, *, now: datetime, handoff: bool,
         handoff=handoff, has_fan_row=f is not None, paused=paused, muted_creator=muted,
         promo_spam=promo_spam, content_payer=content_payer, gather_done=gather_done,
         fan_msg_n=c.fan_msg_n, max_fan_messages=max_fan_messages, closing_due=closing_due, rate=rate,
-        graduation_listed=graduation_listed, opener_pending=wcfi_bot.replay_due(f))
+        graduation_listed=graduation_listed, opener_pending=wcfi_bot.replay_due(f),
+        rated_bot=wcfi_bot.rated_lane(f, c, settings.bot_rated_lines))
 
 
 
@@ -2253,7 +2254,8 @@ async def _turn(cfg: _RunConfig, c: _Candidate, fan_row: Fan | None,
             return t.out
         asked = wcfi_decide.asked_topics(t.f)
         finished, opener = _gather_lane(t, asked)
-        if finished and c.rate is None:
+        rated_lane = t.f.gather_close_at is not None and (t.arm == wcfi_bot.BOT or wcfi_bot.asked_rated(t.f))
+        if finished and c.rate is None and not rated_lane:
             await _turn_finish_lane(t)
             return t.out
         if send_ops.cells():

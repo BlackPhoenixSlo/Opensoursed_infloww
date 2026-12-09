@@ -171,6 +171,19 @@ def case_rate_step_rows() -> None:
     assert decide(replace(OK, his_turn=False, handoff=True, rate=replace(R, pic=True))) == RateStep("rate", True)
     assert decide(replace(OK, his_turn=False, opener_pending=True)) == Ask()
     assert decide(replace(OK, his_turn=False)) == Skip("not_turn")
+    grad = {"listed": True, "graduation_listed": True, "rated_bot": True}
+    bot_rows = [
+        ({**grad}, None, Ask()),
+        ({**grad, "fan_msg_n": 40}, None, Ask()),
+        ({**grad}, replace(R, follow=True, pic=True), Ask()),
+        ({**grad, "graduation_listed": False}, None, Skip("listed")),
+        ({**grad, "his_turn": False}, None, Skip("not_turn")),
+        ({**grad, "paused": True}, None, Skip("paused")),
+        ({**grad, "content_payer": True}, None, Skip("spent")),
+        ({"rated_bot": False, "fan_msg_n": 40}, None, Skip("too_long")),
+    ]
+    for sk, rate, want in bot_rows:
+        assert decide(replace(OK, rate=rate, **sk)) == want, (sk, rate, want)
 
 
 def case_fan_turns() -> None:

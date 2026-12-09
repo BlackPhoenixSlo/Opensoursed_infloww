@@ -329,14 +329,14 @@ async def _seen(t, pic_id: int, why: str, key: str) -> None:
              t.c.fan_id, pic_id)
 
 
-async def flag(t, key: str, reason: str = pic_rating.FLAGGED) -> None:
+async def flag(t, key: str, reason: str = pic_rating.FLAGGED, *, why: str | None = None) -> None:
     t.out.kind = "rate_flagged"
     if t.cfg.dry_run:
         return
     aid, fid = t.cfg.account_id, t.c.fan_id
     async with get_session() as s:
         await pic_rating.flag_fan(s, aid, fid, t.now, key=key, reason=reason)
-    why = "says he is under 18" if reason == pic_rating.FLAGGED_MINOR else "photo unavailable"
+    why = why or ("says he is under 18" if reason == pic_rating.FLAGGED_MINOR else "photo unavailable")
     log.warning("welcome rate flagged for a human (%s; paused, nothing stored) account=%s fan=%s", why, aid, fid)
     t.out.newly_skiplisted += 1
 
@@ -397,7 +397,8 @@ async def _rows_after(account_id: str, fan_id: int, anchor: datetime) -> list:
             .order_by(Message.created_at, Message.message_id))).all())
 
 
-async def screen_pending(t: _Turn, anchor: datetime | None, key: str) -> tuple[bool, Pic | None]:
+async def screen_pending(t: _Turn, anchor: datetime | None, key: str, *,
+                         face: bool = False) -> tuple[bool, Pic | None]:
     if anchor is None:
         return True, None
     aid, fid = t.cfg.account_id, t.c.fan_id
@@ -433,6 +434,8 @@ async def screen_pending(t: _Turn, anchor: datetime | None, key: str) -> tuple[b
         for i, photo in enumerate(photos):
             attachment = f"{r.message_id}:{i}:{photo.get('id', '')}"
             verdict = verdicts.get(attachment)
+            if isinstance(verdict, list) and not pic_rating.gated(verdict):
+                verdict = None
             if verdict is None or isinstance(verdict, dict):
                 if not t.cfg.rate_keys or checked >= _PICS_PER_PASS or _resting(verdict, t.now):
                     return False, None
@@ -442,6 +445,9 @@ async def screen_pending(t: _Turn, anchor: datetime | None, key: str) -> tuple[b
                     await _unavailable(t, verdicts, attachment, key)
                     return False, None
                 j = await pic_rating.judge(aid, image, fan_id=fid, words=words)
+                if pic_rating.age_gate(j.read, aid, fid):
+                    await flag(t, key, pic_rating.FLAGGED_MINOR, why="photo may show someone under 18")
+                    return False, None
                 tries = (verdict or {}).get("tries", 0) + 1
                 if j.bucket is None and tries < _PIC_TRIES:
                     if not t.cfg.dry_run:
@@ -449,9 +455,11 @@ async def screen_pending(t: _Turn, anchor: datetime | None, key: str) -> tuple[b
                         await save(t, {"photo_verdicts": verdicts}, key)
                     return False, None
                 keep = j.read is not None and j.bucket in pic_rating.FLATTERING
+                extra = pic_rating.record_extra(j.probs, j.read.raw if keep else None)
+                if face and (seen_face := pic_rating.face_view(j.read)):
+                    extra["face"] = seen_face
                 verdict = verdicts[attachment] = [j.bucket, j.read.desc[:600] if keep else "",
-                                                  dict(j.read.fields) if keep else None,
-                                                  pic_rating.record_extra(j.probs, j.read.raw if keep else None)]
+                                                  dict(j.read.fields) if keep else None, extra, pic_rating.GATE]
                 if not t.cfg.dry_run:
                     await save(t, {"photo_verdicts": verdicts}, key)
             if pic is None:
@@ -465,7 +473,7 @@ def _rating_anchor(fan_id: int, pic_id: int) -> str:
 
 async def rate_pic(t: _Turn, pic_id: int, words: str, bucket: str | None, desc: str,
                    fields: dict[str, Any] | None = None, extra: dict[str, Any] | None = None,
-                   key: str = pic_rating.STATE_KEY) -> str:
+                   key: str = pic_rating.STATE_KEY, *, rerate: bool = False) -> str:
     fid = t.c.fan_id
     pending = replay_of(fan_state(t.f, key))
     if pending is not None and pending["pic_id"] == str(pic_id):
@@ -476,7 +484,7 @@ async def rate_pic(t: _Turn, pic_id: int, words: str, bucket: str | None, desc: 
                    "first": pending["first"] and not pic_rating.is_rated(t.f)}
         await save(t, {"pending_rating": pending}, key)
     else:
-        prepared = await _prepare(t, pic_id, words, bucket, desc, fields, extra, key)
+        prepared = await _prepare(t, pic_id, words, bucket, desc, fields, extra, key, rerate)
         if isinstance(prepared, str):
             return prepared
         pending = prepared
@@ -495,7 +503,8 @@ async def rate_pic(t: _Turn, pic_id: int, words: str, bucket: str | None, desc: 
 
 
 async def _prepare(t: _Turn, pic_id: int, words: str, bucket: str | None, desc: str,
-                   fields: dict[str, Any] | None, extra: dict[str, Any] | None, key: str) -> dict | str:
+                   fields: dict[str, Any] | None, extra: dict[str, Any] | None, key: str,
+                   rerate: bool = False) -> dict | str:
     verdict = pic_rating.pic_verdict(t.f, bucket, reasked=bool(fan_state(t.f, key).get("reask_at")))
     if verdict is pic_rating.PicAction.REASK:
         return await _reask(t, pic_id, key)
@@ -511,7 +520,9 @@ async def _prepare(t: _Turn, pic_id: int, words: str, bucket: str | None, desc: 
     if not t.cfg.dry_run:
         pending["tries"] += 1
         await save(t, {"pending_rating": pending}, key)
-    parts = await write_rating(t, verdict.bucket, desc, words, fields=fields, prev=verdict.prev)
+    package = (extra or {}).get("kind") == "package"
+    parts = await write_rating(t, verdict.bucket, desc, words, fields=fields, prev=verdict.prev,
+                               face=(extra or {}).get("face") if package else None)
     if not parts:
         if pending["tries"] < _PIC_TRIES and not t.cfg.dry_run:
             return "blocked"
@@ -520,7 +531,7 @@ async def _prepare(t: _Turn, pic_id: int, words: str, bucket: str | None, desc: 
     if t.cfg.dry_run:
         t.out.kind, t.out.replies_sent = "dry_run", 1
         return "dry_run"
-    pending = {**pending, "parts": parts, "first": verdict.first,
+    pending = {**pending, "parts": parts, "first": verdict.first and not rerate,
                "rec": pic_rating.rating_record(verdict.bucket, desc, fields or pic_rating.blank_fields(),
                                                pic_rating.now_iso(), extra)}
     await save(t, {"pending_rating": pending}, key)
@@ -541,14 +552,15 @@ async def _reask(t: _Turn, pic_id: int, key: str) -> str:
 
 async def write_rating(t: _Turn, bucket: str, desc: str, words: str, *, fields: dict[str, Any] | None = None,
                        purpose: str | None = None, lang: str | None = None,
-                       prev: dict[str, Any] | None = None) -> list[str] | None:
+                       prev: dict[str, Any] | None = None, face: dict[str, Any] | None = None) -> list[str] | None:
     cfg = t.cfg
     purpose = purpose or wc._PURPOSE
     lang = lang or _language.resolve_language(cfg.account_lang, getattr(t.f, "language", None))
     try:
         res = await freed_chat(
             budget_s=INLINE_MAX_S, model=cfg.model,
-            messages=pic_rating.rating_messages(cfg.persona, cfg.guardrail, bucket, desc, words, lang, fields, prev),
+            messages=pic_rating.rating_messages(cfg.persona, cfg.guardrail, bucket, desc, words, lang, fields, prev,
+                                                face),
             purpose=purpose, account_id=cfg.account_id, fan_id=t.c.fan_id,
             temperature=cfg.settings.reply_temperature)
     except (run_slot.SlotLost, LLMCapExceeded, LLMKeyError):
@@ -565,6 +577,29 @@ async def write_rating(t: _Turn, bucket: str, desc: str, words: str, *, fields: 
     t.out.kind = "rate_leak"
     log.warning("welcome rate writer echoed its input, dropped account=%s fan=%s", cfg.account_id, t.c.fan_id)
     return None
+
+
+async def write_face(t: _Turn, face: dict[str, Any] | None, words: str, *, purpose: str | None = None,
+                     lang: str | None = None) -> list[str]:
+    cfg = t.cfg
+    purpose = purpose or wc._PURPOSE
+    lang = lang or _language.resolve_language(cfg.account_lang, getattr(t.f, "language", None))
+    try:
+        res = await freed_chat(
+            budget_s=INLINE_MAX_S, model=cfg.model,
+            messages=pic_rating.face_messages(cfg.persona, cfg.guardrail, face, words, lang),
+            purpose=purpose, account_id=cfg.account_id, fan_id=t.c.fan_id,
+            temperature=cfg.settings.reply_temperature)
+    except (run_slot.SlotLost, LLMCapExceeded, LLMKeyError):
+        raise
+    except Exception:
+        log.warning("welcome face line writer failed account=%s fan=%s", cfg.account_id, t.c.fan_id, exc_info=True)
+        return []
+    raw, _ = await wc._turn_tag_and_finalize(t, (res.content or "").strip(), "skip", lang, purpose=purpose)
+    if pic_rating.leaks(raw, []):
+        return []
+    parts = await wc._turn_shape(t, raw, lang, None) or []
+    return [] if pic_rating.leaks("\n".join(parts), []) else parts
 
 
 async def _paid(account_id: str, st: dict) -> bool:

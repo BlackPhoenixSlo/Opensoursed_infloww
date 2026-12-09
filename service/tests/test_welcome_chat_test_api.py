@@ -799,7 +799,8 @@ def case_rules_route_renders_effective_settings():
     assert pic_rating.RATE_PIC["criteria"]["unclear"] in str(nodes["rate"]["blocks"])
     assert ("closing", "rate") in edges
     assert {("done", "bot_opener"), ("bot_opener", "rate")} <= edges, edges
-    assert {f["key"] for f in nodes["bot_opener"]["flags"]} == {"bot_opener_pct", "bot_opener_lines"}
+    assert {f["key"] for f in nodes["bot_opener"]["flags"]} == {"bot_opener_pct", "bot_opener_lines",
+                                                                 "bot_rated_lines"}
     assert "hahahah im a bot" in str(nodes["bot_opener"]["blocks"]), nodes["bot_opener"]
     assert got["settings"]["reply_temperature"] == 0.5, got["settings"]
     assert OWNER_A.get(f"/admin/welcome-chatter/rules?account_id={B}").status_code == 403
@@ -822,8 +823,9 @@ def _jpeg() -> str:
 
 class _Rate:
     def __init__(self, bucket: str | None = "big", keys: bool = True, probs: dict[str, float] | None = None,
-                 fields: dict | None = None):
-        self.bucket, self.keys, self.probs = bucket, keys, probs
+                 fields: dict | None = None, face: dict | None = None, desc: str = "a close-up of an erect penis"):
+        self.bucket, self.keys, self.probs, self.desc = bucket, keys, probs, desc
+        self.face = face or {"face_visible": "no", "face_and_dick_same_photo": "no", "looks_adult": "n/a"}
         self.fields = fields or (pic_rating.blank_fields() if bucket in pic_rating.TRUST_READ else FIELDS)
         self.judged: list[tuple[str, str]] = []
         self.described: list[str] = []
@@ -844,8 +846,8 @@ class _Rate:
 
         async def read(_aid, image, *, fan_id, words, purpose):
             self.described.append(purpose)
-            return pic_rating.PicRead("a close-up of an erect penis", dict(self.fields), pic_rating.READ_MODEL,
-                                      raw={"description": "a close-up of an erect penis", **self.fields})
+            return pic_rating.PicRead(self.desc, dict(self.fields), pic_rating.READ_MODEL,
+                                      raw={"description": self.desc, **self.fields}, face=self.face)
         pic_rating.keys_ready, pic_rating.classify, pic_rating.read_pic = keys, classify, read
         return self
 
@@ -1005,13 +1007,16 @@ def case_rated_fan_with_an_unclear_pic_is_never_reasked():
         assert (got.get("rate") or {}).get("step") != "reask" and not got["fan_state"]["rate"].get("reasked"), got
 
 
+BOT_NEW = {"rated_ask": False, "face_reasked": False, "done": False}
+
+
 def case_bot_unclear_asks_once_for_a_clearer_pic():
     _rule({**PPV, "max_fan_messages": 10})
     msgs = [*OPENED, *(("out", x) for x in BOT_LINES), ("in", "here")]
     with _Rate("unclear"):
         got = _post({**_body(msgs, fan_state={"bot": {"asked_n": 2}}), "photo": _jpeg()})[0].json()
     assert got["parts"] == [wcfi_settings.RATE_UNCLEAR_LINE] and got["bot"]["step"] == "reask", got
-    assert got["fan_state"]["bot"] == {"asked_n": 2, "rated": False, "reasked": True}, got
+    assert got["fan_state"]["bot"] == {"asked_n": 2, "rated": False, "reasked": True, **BOT_NEW}, got
 
 
 def case_rate_not_a_dick_pic_chats_on():
@@ -1059,7 +1064,7 @@ def case_bot_arm_chat_gets_the_lines_like_live():
     got = r.json()
     assert r.status_code == 200 and got["parts"] == BOT_LINES, got
     assert llm.writer_systems() == [], llm.calls
-    assert got["fan_state"]["bot"] == {"asked_n": 2, "rated": False, "reasked": False}, got
+    assert got["fan_state"]["bot"] == {"asked_n": 2, "rated": False, "reasked": False, **BOT_NEW}, got
     assert got["bot"]["step"] == "opener" and got["bot"]["trigger"] == "arm", got
     with _Rate():
         r, llm = _post(_body(OPENED, chat_id=_chat_of(wcfi_bot.NORMAL)))
@@ -1144,7 +1149,7 @@ def case_bot_pic_rates_then_chat_keeps_the_joke():
         r, llm = _post({**_body(msgs, fan_state={"bot": bot}), "photo": _jpeg()}, FakeLLM(reply=RATING))
     got = r.json()
     assert r.status_code == 200 and got["done"] is False and got["parts"] == [RATING], got
-    assert got["fan_state"]["bot"] == {"asked_n": 2, "rated": True, "reasked": False} and got["bot"]["bucket"] == "big", got
+    assert got["fan_state"]["bot"] == {"asked_n": 2, "rated": True, "reasked": False, **BOT_NEW} and got["bot"]["bucket"] == "big", got
     assert fake.described == [inbound_describe.PURPOSE_TEST] and fake.judged[0][1] == "here", fake.judged
     msgs += [("out", RATING), ("in", "haha thanks")]
     with _Rate():
@@ -1248,6 +1253,80 @@ def case_asking_if_bot_checks_keys_even_with_the_arm_off():
     with _Rate(keys=False):
         got = _post(_body(ASKED))[0].json()
     assert got["parts"] == [REPLY] and got["bot"]["step"] == "no_keys", got
+
+
+FACE = {"face_visible": "yes", "face_and_dick_same_photo": "yes", "looks_adult": "yes", "expression": "smile",
+        "beard": "beard", "hair": "short"}
+OLD = {"bucket": "cute", "score": 8, "desc": "an older one", "at": "2026-01-01T00:00:00", "fields": FIELDS}
+RATED_LINES = list(wcfi_settings.BOT_RATED_LINES)
+
+
+def _rated_ask():
+    _rule({**PPV, "max_fan_messages": 10})
+    with _Rate():
+        got = _post(_body(ASKED, fan_state={"ratings": [OLD]}))[0].json()
+    assert got["parts"] == RATED_LINES and got["bot"]["step"] == "rated_ask", got
+    bot = got["fan_state"]["bot"]
+    assert bot == {"asked_n": 2, "rated": True, "reasked": False, **BOT_NEW, "rated_ask": True}, bot
+    return [*ASKED, *(("out", x) for x in RATED_LINES)], bot
+
+
+def case_rated_fan_asking_if_bot_gets_the_rated_lines_once():
+    msgs, bot = _rated_ask()
+    with _Rate():
+        got = _post(_body([*msgs, ("in", "r u a bot tho")], fan_state={"bot": bot, "ratings": [OLD]}))[0].json()
+    assert got["parts"] == [REPLY], got
+    _rule({**PPV, "max_fan_messages": 10, "tuning": {"bot_rated_lines": []}})
+    with _Rate():
+        got = _post(_body(ASKED, fan_state={"ratings": [OLD]}))[0].json()
+    assert got["parts"] == [REPLY] and got["bot"] is None, got
+
+
+def case_rated_ask_package_pic_is_rerated_with_kind_and_face():
+    msgs, bot = _rated_ask()
+    body = {**_body([*msgs, ("in", "whole package")], fan_state={"bot": bot, "ratings": [OLD]}), "photo": _jpeg()}
+    with _Rate("big", face=FACE):
+        r, llm = _post(body, FakeLLM(reply=RATING))
+    got = r.json()
+    assert got["parts"] == [RATING] and got["bot"]["step"] == "rerated", got
+    seen = {"visible": "yes", "same_photo": "yes", "expression": "smile", "beard": "beard", "hair": "short"}
+    dump = got["bot"]["json"]
+    assert dump["kind"] == "package" and dump["face"] == seen and dump["discount_due"] is False, dump
+    assert got["fan_state"]["ratings"][0]["kind"] == "package" and got["fan_state"]["ratings"][0]["face"] == seen
+    assert "looks_adult" not in json.dumps(got), got
+    user = [c["messages"][1]["content"] for c in llm.calls if not c.get("response_format")][0]
+    assert "HIS FACE IS IN THIS ONE TOO: smiling, a beard, short hair\n" in user, user
+    with _Rate("big", face={**FACE, "face_visible": "no", "face_and_dick_same_photo": "no"}):
+        got = _post(body, FakeLLM(reply=RATING))[0].json()
+    assert got["bot"]["json"]["kind"] == "dick" and got["parts"] == [RATING], got
+
+
+def case_rated_ask_face_only_reasks_once_then_chats_on():
+    msgs, bot = _rated_ask()
+    msgs = [*msgs, ("in", "my face")]
+    face = {**FACE, "face_and_dick_same_photo": "no"}
+    with _Rate("not_dick_pic", face=face):
+        got = _post({**_body(msgs, fan_state={"bot": bot, "ratings": [OLD]}), "photo": _jpeg()})[0].json()
+    assert got["parts"] == [REPLY, RATED_LINES[-1]] and got["bot"]["step"] == "face_reask", got
+    bot = got["fan_state"]["bot"]
+    assert bot["face_reasked"] is True and bot["done"] is False, bot
+    msgs = [*msgs, ("out", REPLY), ("out", RATED_LINES[-1]), ("in", "face again")]
+    with _Rate("not_dick_pic", face=face):
+        got = _post({**_body(msgs, fan_state={"bot": bot, "ratings": [OLD]}), "photo": _jpeg()})[0].json()
+    assert got["parts"] == [REPLY] and got["bot"]["step"] == "face_only" and got["fan_state"]["bot"]["done"], got
+
+
+def case_rated_ask_pic_that_may_show_a_minor_flags():
+    msgs, bot = _rated_ask()
+    body = {**_body([*msgs, ("in", "both")], fan_state={"bot": bot, "ratings": [OLD]}), "photo": _jpeg()}
+    with _Rate("big", face={**FACE, "looks_adult": "unsure"}):
+        r, llm = _post(body)
+    got = r.json()
+    assert got["done"] is True and got["reason"] == "flagged" and got["parts"] == [] and llm.calls == [], got
+    with _Rate("big", desc="a photo of a child"):
+        got = _post({**_body([*OPENED, *(("out", x) for x in BOT_LINES), ("in", "pic")],
+                             fan_state={"bot": {"asked_n": 2}}), "photo": _jpeg()})[0].json()
+    assert got["done"] is True and got["reason"] == "flagged" and got["parts"] == [], got
 
 
 def case_first_turn_age_disclosure_blocks_test_bot_lines_and_models():

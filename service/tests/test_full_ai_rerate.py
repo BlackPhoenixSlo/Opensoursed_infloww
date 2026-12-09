@@ -37,6 +37,7 @@ def _rec(at: str, desc: str = "an older pic, average and soft", bucket: str = "n
 class Fakes:
     def __init__(self, bucket: str | None = "big"):
         self.bucket = bucket
+        self.face: dict[str, str] | None = None
         self.reads: list[str] = []
         self.jev: list[str] = []
 
@@ -55,7 +56,7 @@ class Fakes:
             self.jev.append(NEW_DESC)
             return pic_rating.Judged(pic_rating.PicRead(NEW_DESC, dict(FIELDS), pic_rating.READ_MODEL,
                                                         image="data:image/jpeg;base64,TURNED",
-                                                        raw={"description": NEW_DESC, **FIELDS}),
+                                                        raw={"description": NEW_DESC, **FIELDS}, face=self.face),
                                     self.bucket, {self.bucket: 0.91234} if self.bucket else None)
 
         pic_rating.keys_ready, pic_rating.fetch_image, pic_rating.judge = keys, fetch, judge
@@ -226,6 +227,21 @@ async def case_under_18_words_pause_tag_and_send_nothing():
     assert row.status == "sent" and w3.of.sent, res
 
 
+async def case_photo_that_may_show_a_minor_pauses_and_sends_nothing():
+    aid, fan, mid = "fa_rr_minor_face", 9108, 91081
+    old = _rec("2026-12-01T10:00:00")
+    await _fan(aid, fan, [old])
+    fakes = Fakes()
+    fakes.face = {"face_visible": "yes", "face_and_dick_same_photo": "yes", "looks_adult": "unsure",
+                  "expression": "smile", "beard": "none", "hair": "short"}
+    res, w, row, _ = await _turn(aid, fan, mid, fakes=fakes)
+    assert res == {"skipped": "rerate_flagged"} and not w.of.sent and not w.writer.requests, res
+    f = await get_fan(aid, fan)
+    st = _st(f)
+    assert pic_rating.FLAG_TAG in json.loads(f.tags or "[]") and st["done_reason"] == pic_rating.FLAGGED_MINOR, st
+    assert st["rating"] == old and "looks_adult" not in (f.custom_fields or ""), st
+
+
 async def case_text_only_time_keeps_the_normal_reply():
     aid, fan, mid = "fa_rr_text_time", 9120, 91201
     await _fan(aid, fan, [_rec("2026-12-01T10:00:00")])
@@ -355,6 +371,26 @@ async def case_nonsending_turns_reuse_the_same_photo_verdict():
         if bucket == "big":
             cached = _st(await get_fan(aid, fan))["rerate_verdicts"][str(mid)]["read"]
             assert "image" not in cached and cached["desc"] == NEW_DESC, cached
+
+
+async def case_a_cached_read_from_before_the_age_gate_is_read_again():
+    for fan, face, route in ((9118, None, "rerate"),
+                             (9119, {"face_visible": "yes", "face_and_dick_same_photo": "yes",
+                                     "looks_adult": "no"}, None)):
+        aid, mid = f"fa_rr_oldcache_{fan}", fan * 10
+        await _fan(aid, fan, [_rec("2026-12-01T10:00:00")])
+        old = {"at": datetime.utcnow().isoformat(), "tries": 1, "bucket": "big",
+               "read": {"desc": "an old read", "fields": dict(FIELDS), "model": pic_rating.READ_MODEL}}
+        await pic_rating.update_state(aid, fan, lambda f, old=old, mid=mid: {
+            pic_rating.STATE_KEY: {"rerate_verdicts": {str(mid): old}}})
+        fakes = Fakes()
+        fakes.face = face
+        res, w, row, _ = await _turn(aid, fan, mid, fakes=fakes)
+        assert fakes.reads == ["rate this one"], (fan, fakes.reads)
+        if route:
+            assert row.route_row == route and row.status == "sent", (res, row.route_row)
+        else:
+            assert res == {"skipped": "rerate_flagged"} and not w.of.sent, res
 
 
 async def case_seen_in_the_opener_lane_is_also_seen_by_full_ai():

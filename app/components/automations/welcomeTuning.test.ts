@@ -17,7 +17,7 @@ const DEFAULTS: TuningJson = {
   think_s: { simple: [0.2, 1], standard: [1, 3], complex: [3, 10], sensitive: [10, 30] },
   gifs_on: true, gif_pct: null, emojis_on: true, emoji_pct: null,
   rate_pic: true, rate_after_exchanges: 2, rate_discount_pct: 60, rate_ask_line: "send a pic",
-  rate_discount_caption: "{pct}% off", rate_unclear_line: "clearer pls", bot_opener_pct: 50, gif_first_by: 7, gif_only_pct: 5, bot_opener_lines: ["im a bot", "rate it"], welcome_line: "hey bb",
+  rate_discount_caption: "{pct}% off", rate_unclear_line: "clearer pls", bot_opener_pct: 50, gif_first_by: 7, gif_only_pct: 5, bot_opener_lines: ["im a bot", "rate it"], bot_rated_lines: ["rated already", "face too"], welcome_line: "hey bb",
 };
 const META = tuningMetaOf({ default: DEFAULTS, limits: {
   max_turns: [1, 60], reply_temperature: [0, 1.5], reply_max_chars: [100, 1000], history_tail: [1, 40],
@@ -59,6 +59,9 @@ describe("draftOf: stored tuning → form, anything off → default", () => {
     ["gif cadence stored", { gif_first_by: 4, gif_only_pct: 0 }, { gif_first_by: "4", gif_only_pct: "0" }],
     ["bot opener defaults", undefined, { bot_opener_pct: "50", bot_opener_lines: ["im a bot", "rate it"] }],
     ["bot opener stored", { bot_opener_pct: 0, bot_opener_lines: ["yo"] }, { bot_opener_pct: "0", bot_opener_lines: ["yo"] }],
+    ["rated-fan lines default", undefined, { bot_rated_lines: ["rated already", "face too"] }],
+    ["rated-fan lines empty = off, kept", { bot_rated_lines: [] }, { bot_rated_lines: [] }],
+    ["rated-fan lines bad → default", { bot_rated_lines: [1] }, { bot_rated_lines: ["rated already", "face too"] }],
     ["blank rate line → default", { rate_ask_line: "  ", rate_pic: "yes" },
       { rate_ask_line: "send a pic", rate_pic: true }],
     ["bad pace → default", { pace_on: "no", think_s: { simple: [1], zzz: [1, 2] } },
@@ -89,6 +92,9 @@ describe("tuningReducer", () => {
     ["edit line", [{ type: "line", list: "style_variants", i: 1, v: "z" }], (d) => d.style_variants, ["s1", "z"]],
     ["remove line", [{ type: "line_remove", list: "style_variants", i: 0 }], (d) => d.style_variants, ["s2"]],
     ["never removes the last line", [{ type: "line_remove", list: "breather_variants", i: 0 }], (d) => d.breather_variants, ["b1"]],
+    ["rated-fan lines can all go", [{ type: "line_remove", list: "bot_rated_lines", i: 0 },
+      { type: "line_remove", list: "bot_rated_lines", i: 0 }, { type: "line_remove", list: "bot_rated_lines", i: 0 }],
+    (d) => d.bot_rated_lines, []],
     ["reset questions", [{ type: "q_move", key: "job", dir: -1 }, { type: "q_on", key: "name", on: false },
       { type: "reset", field: "questions", defaults: D0 }], keys, "name,location,job"],
     ["pace off", [{ type: "pace_on", on: false }], (d) => d.pace_on, false],
@@ -149,6 +155,10 @@ describe("tuningErrors", () => {
     ["discount 95", [{ type: "num", k: "rate_discount_pct", v: "95" }], "Discount: 10 to 90."],
     ["blank ask line", [{ type: "text", k: "rate_ask_line", v: " " }], "Ask line: 1 to 20 characters."],
     ["long caption", [{ type: "text", k: "rate_discount_caption", v: "x".repeat(21) }], "Discount caption: 1 to 20 characters."],
+    ["no rated-fan lines ok", [{ type: "line_remove", list: "bot_rated_lines", i: 0 },
+      { type: "line_remove", list: "bot_rated_lines", i: 0 }], null],
+    ["blank rated-fan line", [{ type: "line_add", list: "bot_rated_lines" }],
+      "Rated-fan bot lines: 0 to 3 lines, each 1 to 20 characters."],
   ])("%s", (_n, actions, want) => {
     expect(firstTuningError(run(...actions), META)).toBe(want);
   });
@@ -167,6 +177,8 @@ describe("buildTuning: only the changes", () => {
       [{ type: "q_move", key: "job", dir: -1 }, { type: "q_wording", key: "name", i: 0, v: "who?" }],
       { questions: [{ key: "name", on: true, wording: ["who?"] }, { key: "job", on: true }, { key: "location", on: true }] }],
     ["a list", [{ type: "line_remove", list: "style_variants", i: 1 }], { style_variants: ["s1"] }],
+    ["rated-fan lines off", [{ type: "line_remove", list: "bot_rated_lines", i: 0 },
+      { type: "line_remove", list: "bot_rated_lines", i: 0 }], { bot_rated_lines: [] }],
     ["pace off", [{ type: "pace_on", on: false }], { pace_on: false }],
     ["rate off", [{ type: "rate_pic", on: false }], { rate_pic: false }],
     ["rate numbers", [{ type: "num", k: "rate_discount_pct", v: "50" }, { type: "num", k: "rate_after_exchanges", v: "3" }],

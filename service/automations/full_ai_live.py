@@ -919,7 +919,11 @@ async def _run(account_id: str, payload: dict) -> dict:
         if why is not None:
             log.info("full_ai_live_stood_down account=%s fan=%s check=%s reason=%s", aid, fan, *why)
             return {"skipped": "%s:%s" % why}   # the pre-look: no Router / Writer call, no row
-        facts.rerate = await full_ai_rerate.screen(aid, fan, facts.cut_rows, client)
+        try:
+            facts.rerate = await full_ai_rerate.screen(aid, fan, facts.cut_rows, client)
+        except full_ai_rerate.MinorPic:
+            await _record_flag(aid, fan, anchor)
+            return {"skipped": "rerate_flagged"}
         res = await full_ai_turn.run_turn(facts, _io(aid, fan, anchor, client, state,
                                                      dict(facts.fan_info), facts.config, facts.typo_state))
         if state.refused:

@@ -378,6 +378,23 @@ describe("bot opener", () => {
     expect(botLine(s4)).toBe("Bot opener: re-rated his new pic against the last · Jev: big · saw: another");
   });
 
+  it("a rated fan's bot ask, then his package pic, reads in the bot line with the photo kind", () => {
+    const rated = { asked_n: 3, rated: true, rated_ask: true };
+    const s0 = run(initWelcomeTest(), start);
+    const sent = run(s0, result(s0, reply(["heyy"])), typed("r u a bot"), { type: "send" });
+    const s1 = run(sent, result(sent, reply(["ok im a bot"], {
+      fan_state: { turn_counter: 2, bot: rated }, bot: { step: "rated_ask", bucket: null, desc: null },
+    })));
+    expect(botLine(s1)).toBe("Bot opener: already rated, sent the rated-fan lines, waiting for a face + dick pic");
+    expect(canAttach(s1)).toBe(true);
+    const s2 = run(s1, { type: "attach", photo: PIC }, { type: "send" });
+    const s3 = run(s2, result(s2, reply(["wow\n9/10"], {
+      fan_state: { turn_counter: 3, bot: rated },
+      bot: { step: "rerated", bucket: "big", desc: "a statue", kind: "package" },
+    })));
+    expect(botLine(s3)).toBe("Bot opener: re-rated his new pic against the last · Jev: big · photo: package · saw: a statue");
+  });
+
   it("the rating JSON stays after the bot view clears and a re-rate replaces it; New chat drops it", () => {
     const s1 = run(botSent(), { type: "attach", photo: PIC }, { type: "send" });
     const first = { verdict: "rated", jev: { probs: { big: 0.8 } } };

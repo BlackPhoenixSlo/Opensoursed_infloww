@@ -83,6 +83,7 @@ class FanSnapshot:
     graduation_listed: bool
     rate: RateSnap | None = None
     opener_pending: bool = False
+    rated_bot: bool = False
 
 
 # Every verdict carries `handoff_admitted`: True iff he passed listed / mid_funnel with
@@ -148,7 +149,8 @@ def fan_turns(dirs) -> int:
 
 def decide(snap: FanSnapshot) -> Verdict:
     r = snap.rate
-    if snap.listed and not (snap.graduation_listed and r is not None and r.follow):
+    bot = snap.rated_bot and (snap.graduation_listed or not snap.listed)
+    if snap.listed and not bot and not (snap.graduation_listed and r is not None and r.follow):
         return Skip("listed")
     if snap.mid_funnel and not snap.forced:
         return Skip("mid_funnel")
@@ -162,13 +164,15 @@ def decide(snap: FanSnapshot) -> Verdict:
         return Skip("paused", h)
     if snap.muted_creator:
         return Skip("muted", h)
-    if r is not None:
+    if r is not None and not bot:
         return RateStep(rate_action(r), h)
     if not snap.forced and snap.has_fan_row:
         if snap.promo_spam:
             return Skip("spam", h)
         if snap.content_payer:
             return Skip("spent", h)
+        if bot:
+            return Ask(h)
         if past_cutoff(snap.gather_done, snap.fan_msg_n, snap.max_fan_messages):
             if snap.closing_due:
                 return ClosePpv(h)
