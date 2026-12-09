@@ -40,6 +40,7 @@ import secrets_store  # noqa: E402
 import unread_total  # noqa: E402
 import webhook_dispatch  # noqa: E402
 from _fanvue_test_clock import SkippedSleep  # noqa: E402
+from db import of_writer  # noqa: E402
 from db.engine import get_session  # noqa: E402
 from db.models import Account, Chat, Message  # noqa: E402
 
@@ -174,7 +175,7 @@ _IDLE = {"Event.wait", "_Ticker.sleep", "_ws_pump_for_account"}
 
 async def _drain() -> None:
     for _ in range(20):
-        busy = [t for t in asyncio.all_tasks() if t is not asyncio.current_task()
+        busy = [t for t in asyncio.all_tasks() if t is not asyncio.current_task() and t.get_name() != "of-writer"
                 and getattr(t.get_coro(), "__qualname__", "") not in _IDLE]
         if not busy:
             return
@@ -192,6 +193,7 @@ async def _pumping():
     fanvue_backend.poll_sleep = ticker.sleep
     _frames.clear()
     _hooked.clear()
+    of_writer.start()
     task = asyncio.create_task(server._ws_pump_for_account(A))
     try:
         await ticker.parked()
@@ -200,6 +202,7 @@ async def _pumping():
     finally:
         task.cancel()
         await asyncio.gather(task, return_exceptions=True)
+        await of_writer.stop()
 
 
 def _poller():

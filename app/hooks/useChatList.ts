@@ -20,8 +20,8 @@ import { eventBus } from "@/lib/events";
 import { cellMode } from "@/lib/cellFlag";
 import { onResumeWarm } from "@/lib/viewLease";
 import { isDeepRefused, isExpiredSession, isRateLimited, isUnknownAccount, relay, relayFocus, RelayError, type OFChatItem, type OFChatsResp, type AccountMeta } from "@/lib/relay";
-import { askCells, cellBundle, cellScopeToken, currentCellMap, forgetCellInbox, useCellMap, useInboxCellStatus } from "@/lib/cellMap";
-import { bundleChats, cellSort, loadingAccounts, mergeCellRows, nextCellCursors, spliceHead, tokenOf, type CellMap } from "@/lib/cellInbox";
+import { askCells, cellBundle, cellIsDown, cellScopeToken, currentCellMap, forgetCellInbox, useCellMap, useInboxCellStatus } from "@/lib/cellMap";
+import { answeredAccounts, bundleChats, cellSort, loadingAccounts, mergeCellRows, nextCellCursors, spliceHead, tokenOf, type CellMap } from "@/lib/cellInbox";
 import { resyncAction } from "@/lib/cellBusReducer";
 import { invalidateVaultQueries } from "@/lib/vaultInvalidation";
 import { CHATS_PAGE } from "@/lib/screenBundle";
@@ -279,6 +279,8 @@ function markIfUnknown(accountId: string, err: unknown, seen: Seen): void {
   if (isUnknownAccount(err)) markUnknown(accountId, seen);
 }
 
+const cellUnreachable = (e: unknown) => cellIsDown(e) && !(e instanceof RelayError && typeof e.body === "object" && e.body !== null);
+
 const trackedCellCaches = new WeakSet<ReturnType<QueryClient["getQueryCache"]>>();
 
 async function fetchCellsPage(
@@ -379,6 +381,8 @@ async function fetchCellsPage(
     }
     signal?.throwIfAborted();
     if (!canBundle) s.throwIfAborted();
+    const unreachable = accounts.map((id) => settled.get(id)).filter((r) => r?.status === "rejected" && cellUnreachable(r.reason));
+    if (!canBundle && unreachable.length === accounts.length) throw (unreachable[0] as PromiseRejectedResult).reason;
     for (const id of direct.keys()) {
       const r = settled.get(id);
       if (r?.status === "fulfilled") {
@@ -845,13 +849,14 @@ export function useChatList(params: ChatListParams = {}) {
   const cellStatus = useInboxCellStatus(cellQuery);
   const { grey, loading } = useMemo(() => {
     const grey = new Set(cellStatus.grey);
-    if (cellQuery && q.data) {
+    if (cellQuery && q.data && !q.isPlaceholderData) {
       q.data.pages.forEach((page, index) => {
         if (!page.missing?.length) return;
         const param = q.data!.pageParams[index] as CellPageParam | undefined;
         const offset = typeof param === "object" ? param.offset : param ?? index * limit;
-        const pending = !q.isPlaceholderData && cellStatus.inbox ? loadingAccounts(cellStatus.inbox, offset) : undefined;
-        for (const id of page.missing) if (!pending?.has(id)) grey.add(id);
+        const pending = cellStatus.inbox ? loadingAccounts(cellStatus.inbox, offset) : undefined;
+        const clean = cellStatus.inbox ? answeredAccounts(cellStatus.inbox, offset) : undefined;
+        for (const id of page.missing) if (!pending?.has(id) && !clean?.has(id)) grey.add(id);
       });
     }
     return { grey, loading: new Set([...cellStatus.loading].filter((id) => !grey.has(id))) };

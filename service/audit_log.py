@@ -5,8 +5,10 @@ import logging
 from datetime import datetime
 
 from fastapi import Request
+from sqlalchemy.exc import OperationalError
 
 import notifications_api
+import request_failures
 from auth import get_request_user, request_via
 from db.engine import get_session
 from db.models import Action, Employee
@@ -105,52 +107,8 @@ async def audit_middleware(request: Request, call_next):
     action = audit_decision(method, path, response.status_code, should_audit=should_audit)
     if action is not None:
         try:
-            emp_id_raw = request.headers.get("x-employee-id")
-            emp_id: int | None = None
-            if emp_id_raw and emp_id_raw.isdigit():
-                emp_id = int(emp_id_raw)
-            if hasattr(request.state, AUDIT_ACCOUNT):
-                account_id = getattr(request.state, AUDIT_ACCOUNT)
-            else:
-                account_id = (
-                    request.headers.get("x-account-id")
-                    or request.query_params.get("account_id")
-                )
-            user = get_request_user()
-            if user is None:
-                from chatters import get_request_chatter as _grc
-                chatter = _grc()
-                if chatter is not None:
-                    if emp_id is not None:
-                        employees._warn_chatter_header_ignored_once()
-                        emp_id = None
-                    emp_id = employees.remembered_chatter_employee(request, chatter, account_id)
-                    if emp_id is None:
-                        emp_id = await employees.resolve_chatter_employee_id(
-                            chatter_id=chatter.id,
-                            owner_user_ids=chatter.owner_user_ids,
-                            account_id=account_id,
-                            display_name=chatter.display_name or chatter.username,
-                            color=chatter.color,
-                        )
-            # Spoof guard: a signed-in friend's X-Employee-Id must be their own Employee (admins: any).
-            if emp_id is not None and user is not None:
-                async with get_session() as _vs:
-                    owned = await _vs.get(Employee, emp_id)
-                if owned is None or (owned.user_id != user.id and not user.is_admin):
-                    log.warning(
-                        "x-employee-id=%s rejected: not owned by user=%s (path=%s)",
-                        emp_id, user.id, path,
-                    )
-                    emp_id = None
-            if emp_id is None and user is not None:
-                emp_id = await employees.get_owner_employee_id(user)
-            # Header-less OF proxy writes (mass, scheduled) go to Automation; /admin/* stays NULL to surface a misconfigured client.
-            if emp_id is None and path.startswith("/api/of/"):
-                try:
-                    emp_id = await employees.get_automation_employee_id()
-                except LookupError:
-                    employees._warn_automation_missing_once()
+            account_id = _request_account(request)
+            emp_id = await _actor_employee_id(request, path, account_id)
             await _write_action(
                 employee_id=emp_id,
                 account_id=account_id,
@@ -166,6 +124,170 @@ async def audit_middleware(request: Request, call_next):
             log.exception("audit write failed (path=%s)", path)
 
     return response
+
+
+def _request_account(request: Request) -> str | None:
+    if hasattr(request.state, AUDIT_ACCOUNT):
+        return getattr(request.state, AUDIT_ACCOUNT)
+    return request.headers.get("x-account-id") or request.query_params.get("account_id")
+
+
+async def _actor_employee_id(request: Request, path: str, account_id: str | None) -> int | None:
+    import employees
+    emp_id_raw = request.headers.get("x-employee-id")
+    emp_id: int | None = None
+    if emp_id_raw and emp_id_raw.isdigit():
+        emp_id = int(emp_id_raw)
+    user = get_request_user()
+    if user is None:
+        from chatters import get_request_chatter as _grc
+        chatter = _grc()
+        if chatter is not None:
+            if emp_id is not None:
+                employees._warn_chatter_header_ignored_once()
+                emp_id = None
+            emp_id = employees.remembered_chatter_employee(request, chatter, account_id)
+            if emp_id is None:
+                emp_id = await employees.resolve_chatter_employee_id(
+                    chatter_id=chatter.id,
+                    owner_user_ids=chatter.owner_user_ids,
+                    account_id=account_id,
+                    display_name=chatter.display_name or chatter.username,
+                    color=chatter.color,
+                )
+    # Spoof guard: a signed-in friend's X-Employee-Id must be their own Employee (admins: any).
+    if emp_id is not None and user is not None:
+        async with get_session() as _vs:
+            owned = await _vs.get(Employee, emp_id)
+        if owned is None or (owned.user_id != user.id and not user.is_admin):
+            log.warning(
+                "x-employee-id=%s rejected: not owned by user=%s (path=%s)",
+                emp_id, user.id, path,
+            )
+            emp_id = None
+    if emp_id is None and user is not None:
+        emp_id = await employees.get_owner_employee_id(user)
+    # Header-less OF proxy writes (mass, scheduled) go to Automation; /admin/* stays NULL to surface a misconfigured client.
+    if emp_id is None and path.startswith("/api/of/"):
+        try:
+            emp_id = await employees.get_automation_employee_id()
+        except LookupError:
+            employees._warn_automation_missing_once()
+    return emp_id
+
+
+_FAILURE_BODY_MAX = 16384
+
+
+async def failure_middleware(request: Request, call_next):
+    try:
+        response = await call_next(request)
+    except Exception as exc:
+        await _note_failure(request, None, 500, type(exc).__name__)
+        raise
+    if response.status_code >= 400:
+        await _note_failure(request, response, response.status_code, None)
+    try:
+        request_failures.maybe_flush()
+    except Exception:
+        log.exception("request_failures flush scheduling failed")
+    return response
+
+
+# 422 bodies echo the request input (passwords): only a str detail, or each item's loc+type, is kept.
+def _failure_detail(body: bytes) -> str | None:
+    try:
+        data = json.loads(body)
+    except ValueError:
+        return None
+    detail = data.get("detail") if isinstance(data, dict) else None
+    if isinstance(detail, str):
+        return detail
+    if isinstance(detail, list):
+        parts = [".".join(str(x) for x in d.get("loc") or ()) + ":" + str(d.get("type"))
+                 for d in detail if isinstance(d, dict)]
+        return "; ".join(parts) or None
+    return None
+
+
+def _json_body_small(response) -> bool:
+    size = response.headers.get("content-length") or ""
+    return (response.headers.get("content-type", "").startswith("application/json")
+            and size.isdigit() and int(size) <= _FAILURE_BODY_MAX)
+
+
+# call_next hands back a stream (no .body): the error body is teed as it goes out, never held back or altered.
+def _tee_detail(response, done) -> None:
+    src = response.body_iterator
+
+    async def tee():
+        buf = bytearray()
+        over = False
+        detail = None
+        try:
+            async for chunk in src:
+                if not over:
+                    buf += chunk if isinstance(chunk, (bytes, bytearray, memoryview)) else chunk.encode()
+                    over = len(buf) > _FAILURE_BODY_MAX
+                yield chunk
+            if not over:
+                detail = _failure_detail(bytes(buf))
+        finally:
+            done(detail)
+    response.body_iterator = tee()
+
+
+async def _note_failure(request: Request, response, status: int, detail: str | None) -> None:
+    import employees
+    from chatters import current_actor
+    try:
+        method, path = request.method, request.url.path
+        if (path in _AUDIT_SKIP_PATHS or path.startswith(employees._AUDIT_SKIP_PREFIXES)
+                or any(method == m and path.startswith(p) for m, p in BACKGROUND_WRITES)):
+            return
+        if not request_failures.wanted(method, status, has_actor=current_actor() is not None):
+            return
+        account_id = _request_account(request)
+        emp_id = await _existing_employee_id(request, account_id)
+
+        def done(d: str | None) -> None:
+            try:
+                request_failures.record(emp_id, account_id, method, path, status, d)
+            except Exception:
+                log.exception("request failure record failed (path=%s)", path)
+        if response is None or not _json_body_small(response):
+            done(detail)
+        elif getattr(response, "body", None) is not None:
+            done(_failure_detail(bytes(response.body)))
+        elif hasattr(response, "body_iterator"):
+            _tee_detail(response, done)
+        else:
+            done(None)
+    except OperationalError as exc:
+        if "no such table" not in str(exc):
+            log.exception("request failure record failed (path=%s)", request.url.path)
+    except Exception:
+        log.exception("request failure record failed (path=%s)", request.url.path)
+
+
+async def _existing_employee_id(request: Request, account_id: str | None) -> int | None:
+    import employees
+    from chatters import get_request_chatter
+    user = get_request_user()
+    chatter = get_request_chatter() if user is None else None
+    if user is None and chatter is None:
+        return None
+    if chatter is not None:
+        noted = employees.remembered_chatter_employee(request, chatter, account_id)
+        if noted is not None:
+            return noted
+    async with get_session() as s:
+        if user is not None:
+            return await employees.mirror_id(s, f"{employees.OWNER_KEY_PREFIX}{user.id}", user.id)
+        owners = sorted(chatter.owner_user_ids)
+        if account_id and len(owners) > 1:
+            owners = await employees._sorted_holder_owner_ids(s, account_id, owners) or owners
+        return await employees.mirror_id(s, chatter.id, owners[0]) if owners else None
 
 
 async def _write_action(

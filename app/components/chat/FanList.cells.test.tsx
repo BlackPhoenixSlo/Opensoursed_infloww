@@ -161,6 +161,88 @@ it("All inbox: a Cell slower than the 1 s roster wait is 'Still loading', never 
   expect(orange()).toBe(false);
 }, 15_000);
 
+it.each([
+  ["502 without upstream", () => Promise.reject(new RelayError(502, null, "HTTP 502"))],
+  ["network error", () => Promise.reject(new TypeError("Failed to fetch"))],
+  ["read timeout", () => Promise.reject(new DOMException("signal timed out", "TimeoutError"))],
+  ["hang past the Cell paint deadline", () => new Promise(() => {})],
+] as const)("All inbox Unread (GET /api/of/v2/chats?filter=unread): every Cell's read fails (%s), then answers 200 with 0 rows: 'Not loaded' clears with no user action", async (_n, fail) => {
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  const timeout = vi.spyOn(AbortSignal, "timeout").mockImplementation((ms) => {
+    const c = new AbortController();
+    setTimeout(() => c.abort(new DOMException("signal timed out", "TimeoutError")), ms);
+    return c.signal;
+  });
+  try {
+    s03Down = false;
+    let failing = false;
+    routeRelay("/admin/automation-kinds", () => failing ? Promise.reject(new RelayError(502, null, "HTTP 502")) : {});
+    routeRelay("/api/of/v2/chats?", () => failing ? fail() : { list: [], hasMore: false });
+    renderWithProviders(<FanList selected={null} onSelect={vi.fn()} />, new QueryClient({ defaultOptions: { queries: { retry: false } } }));
+    await screen.findByText("Fan On Up", undefined, { timeout: 4_000 });
+    failing = true;
+    await act(async () => { fireEvent.click(screen.getByRole("button", { name: /^Unread/ })); });
+    await act(async () => { await vi.advanceTimersByTimeAsync(4_000); });
+    expect(screen.queryAllByText(/Not loaded right now|Cell down/).length).toBeGreaterThan(0);
+    failing = false;
+    const orange = everShown(/Not loaded right now/);
+    await act(async () => { await vi.advanceTimersByTimeAsync(11_000); });
+    await waitFor(() => expect(screen.queryAllByText(/Not loaded right now|Cell down/)).toEqual([]));
+    expect(orange()).toBe(false);
+    expect(screen.getByText(/No conversations found/)).toBeInTheDocument();
+  } finally {
+    timeout.mockRestore();
+    vi.useRealTimers();
+  }
+}, 20_000);
+
+it("All inbox Unread: a Cell that stays down is probed with backoff, its chats not re-read", async () => {
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  try {
+    s03Down = false;
+    routeRelay("/admin/automation-kinds", () => Promise.reject(new RelayError(502, null, "HTTP 502")));
+    routeRelay("/api/of/v2/chats?", () => Promise.reject(new RelayError(502, null, "HTTP 502")));
+    renderWithProviders(<FanList selected={null} onSelect={vi.fn()} />, new QueryClient({ defaultOptions: { queries: { retry: false } } }));
+    await screen.findByText("Fan On Up", undefined, { timeout: 4_000 });
+    await act(async () => { fireEvent.click(screen.getByRole("button", { name: /^Unread/ })); });
+    await act(async () => { await vi.advanceTimersByTimeAsync(60_000); });
+    const calls = (part: string) => relayGet.mock.calls.filter(([p]) => p.includes(part)).length;
+    expect([calls("filter=unread"), calls("/admin/automation-kinds")]).toEqual([2, 4]);
+    expect(screen.getByText("Cell s02, Cell s03: Cell down")).toBeInTheDocument();
+  } finally {
+    vi.useRealTimers();
+  }
+}, 20_000);
+
+it("All inbox Unread: every Creator's read answered by its Cell with a 502 (proxy unreachable) stays 'Not loaded', never 'Cell down'", async () => {
+  s03Down = false;
+  routeRelay("/api/of/v2/chats?", () => Promise.reject(new RelayError(502, { detail: { upstream_status: "proxy_unreachable" } }, "HTTP 502")));
+  renderWithProviders(<FanList selected={null} onSelect={vi.fn()} />, new QueryClient({ defaultOptions: { queries: { retry: false } } }));
+  await screen.findByText("Fan On Up", undefined, { timeout: 4_000 });
+  await act(async () => { fireEvent.click(screen.getByRole("button", { name: /^Unread/ })); });
+  expect(await screen.findByText(/Not loaded right now: Nova Down, Nova Up\./)).toBeInTheDocument();
+  expect(screen.queryByText(/Cell down/)).toBeNull();
+});
+
+it("All inbox: switching to Unread while a Creator is 'Still loading' on All never flashes 'Not loaded'", async () => {
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  try {
+    s03Down = false;
+    downLate = true;
+    routeRelay("/api/of/v2/chats?", () => new Promise((resolve) => setTimeout(() => resolve({ list: [], hasMore: false }), 1_000)));
+    renderWithProviders(<FanList selected={null} onSelect={vi.fn()} />, new QueryClient({ defaultOptions: { queries: { retry: false } } }));
+    await screen.findByText("Fan On Up", undefined, { timeout: 4_000 });
+    expect(await screen.findByText(/Still loading: Nova Down/)).toBeInTheDocument();
+    const orange = everShown(/Not loaded right now/);
+    await act(async () => { fireEvent.click(screen.getByRole("button", { name: /^Unread/ })); });
+    await act(async () => { await vi.advanceTimersByTimeAsync(1_500); });
+    expect(await screen.findByText(/No conversations found/)).toBeInTheDocument();
+    expect(orange()).toBe(false);
+  } finally {
+    vi.useRealTimers();
+  }
+}, 15_000);
+
 it("All inbox: chats past the bundle deadline are 'Still loading' while follow-ups are due, 'Not loaded' once they run out", async () => {
   vi.useFakeTimers({ shouldAdvanceTime: true });
   try {

@@ -295,8 +295,6 @@ export const OURS = {
     ppvChartPill: "px-1 rounded-sm text-[10px] leading-4 font-semibold",
     ppvChartXAxis: "h-7 pt-1 text-[10px] leading-tight",
     ppvChartXLabel: "top-0 -translate-x-1/2 px-0.5",
-    ppvChartLegend: "gap-3 mt-1.5 text-[11px]",
-    ppvChartSwatch: "size-2 rounded-full",
   },
   FullAiTestChatWindows: {
     bubbleWidth: "max-w-[85%]",

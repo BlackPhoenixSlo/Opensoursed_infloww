@@ -5,7 +5,7 @@ import { type PpvHistoryItem } from "@/hooks/useFanPpvHistory";
 import {
   buildSaleRows, chartGeometry, chartStatus, fmtChartDate, fmtSummDollars, formatAccounting, ppvStats,
   ppvTimeline, priceMatchScore, salesSummary, shouldPageUnsold, smoothPath, spendDetail, spendKindLabel, timelineWindow, tipAvgCents, totalSpendText,
-  unsoldOf, yTicks, type PpvPoint,
+  boughtChart, unsoldOf, yTicks, type PpvPoint,
 } from "./fanDrawerSales";
 
 const tx = (id: number, cents: number, at: string, extra: Partial<PpvHistoryItem> = {}): PpvHistoryItem => ({
@@ -322,5 +322,17 @@ describe("tipAvgCents", () => {
     ["no summary", undefined, null],
   ])("%s", (_name, s, want) => {
     expect(tipAvgCents(s)).toBe(want);
+  });
+});
+
+describe("boughtChart", () => {
+  it.each<[string, PpvPoint[], string[], object | null]>([
+    ["drops locked PPVs and ranges only the bought", [pt("a", 2088, "2026-11-12", false), pt("b", 999, "2026-11-19"), pt("c", 3000, "2026-11-20")], ["b", "c"], { max: 3000, min: 999 }],
+    ["nothing bought", [pt("a", 6999, "2026-11-25", false)], [], null],
+    ["empty", [], [], null],
+  ])("%s", (_name, pts, keys, range) => {
+    const out = boughtChart(pts);
+    expect(out.points.map((p) => p.key)).toEqual(keys);
+    expect(out.range).toEqual(range);
   });
 });

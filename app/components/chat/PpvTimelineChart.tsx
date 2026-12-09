@@ -17,8 +17,8 @@ const LABEL_ROOM = { full: 32, compact: 22 };
 const STATUS_TEXT = {
   failed: "Couldn't load PPVs.",
   loading: "Loading PPVs…",
-  olderOnly: "No PPVs loaded yet.",
-  none: "No PPVs sent yet.",
+  olderOnly: "No bought PPVs loaded yet.",
+  none: "No PPVs bought yet.",
 };
 const OLDEST_EDGE_PX = 24;
 const MIN_SLOT_PX = 60;
@@ -30,11 +30,10 @@ function countsText(c: MediaCounts): string {
 }
 
 export function PpvTimelineChart({
-  points, priceRange, currency, priceRangeCurrency = currency, accountId, compact = false, loading, failed, onRetry, hasOlder, fetching, onOlder, onOpenMedia,
+  points, priceRange, currency, accountId, compact = false, loading, failed, onRetry, hasOlder, fetching, onOlder, onOpenMedia,
 }: {
   points: PpvPoint[];
   priceRange: PriceRange | null;
-  priceRangeCurrency?: string | null;
   currency: string | null;
   accountId: string;
   compact?: boolean;
@@ -84,8 +83,8 @@ export function PpvTimelineChart({
       {(showRange || hasOlder) && (
         <figcaption className={cn(MP.ours.FanDrawer.ppvChartHead, "flex flex-wrap justify-end text-fg-dim")}>
           {showRange && <>
-            <span>Max: <b className="text-fg">{money(priceRange?.max, priceRangeCurrency)}</b></span>
-            <span>Min: <b className="text-fg">{money(priceRange?.min, priceRangeCurrency)}</b></span>
+            <span>Max: <b className="text-fg">{money(priceRange?.max, currency)}</b></span>
+            <span>Min: <b className="text-fg">{money(priceRange?.min, currency)}</b></span>
           </>}
           {hasOlder && (
             <button type="button" onClick={onOlder} disabled={fetching} className="underline disabled:opacity-50">Older</button>
@@ -198,14 +197,6 @@ export function PpvTimelineChart({
             </div>
           </div>
         </div>
-      </div>
-      <div className={cn(MP.ours.FanDrawer.ppvChartLegend, "flex justify-center text-fg-dim")}>
-        <span className="inline-flex items-center gap-1">
-          <span className={cn(MP.ours.FanDrawer.ppvChartSwatch, "inline-block bg-[var(--inf-ppv-bought,var(--color-ok))]")} />Bought
-        </span>
-        <span className="inline-flex items-center gap-1">
-          <span className={cn(MP.ours.FanDrawer.ppvChartSwatch, "inline-block bg-[var(--inf-ppv-locked,var(--color-err))]")} />Locked
-        </span>
       </div>
       </>}
     </figure>

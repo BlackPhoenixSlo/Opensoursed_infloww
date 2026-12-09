@@ -1702,6 +1702,26 @@ class PerfEventRow(Base):
     )
 
 
+class RequestFailure(Base):
+    __tablename__ = "request_failures"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    first_at: Mapped[datetime] = mapped_column(DateTime, nullable=False)
+    last_at: Mapped[datetime] = mapped_column(DateTime, nullable=False)
+    employee_id: Mapped[int | None] = mapped_column(Integer)
+    account_id: Mapped[str | None] = mapped_column(String(64))
+    method: Mapped[str] = mapped_column(String(8), nullable=False)
+    path: Mapped[str] = mapped_column(String(200), nullable=False)
+    status: Mapped[int] = mapped_column(Integer, nullable=False)
+    count: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
+    detail: Mapped[str | None] = mapped_column(String(300))
+
+    __table_args__ = (
+        Index("ix_request_failures_last_at", "last_at"),
+        Index("ix_request_failures_account_last", "account_id", "last_at"),
+    )
+
+
 class WallScanState(Base):
     __tablename__ = "wall_scan_state"
 

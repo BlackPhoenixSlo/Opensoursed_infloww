@@ -177,6 +177,10 @@ function noteOutcome(cell: string, down: boolean, scope = cellScopeToken()): voi
   const was = lastDown.get(cell);
   if (was === down) return;
   lastDown.set(cell, down);
+  if (was && !down) {
+    for (const source of Object.keys(sources) as Source[]) dispatch({ type: "up", scope: cellToken(map), cell }, source);
+    for (const query of [...inboxQueries.keys()]) dispatch({ type: "up", scope: cellToken(map), cell }, "inbox", query);
+  }
   if (down) probeLater(cell, PROBE_FIRST_MS);
   else {
     clearTimeout(probes.get(cell));

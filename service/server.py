@@ -96,6 +96,7 @@ from events import (  # noqa: E402
 )
 from events_persist import stop_persist_worker as _stop_persist_worker  # noqa: E402
 from employees import router as _employees_router, audit_middleware as _audit_middleware  # noqa: E402
+import audit_log as _audit_log  # noqa: E402
 from audit_log import AUDIT_KEYS_ONLY as _AUDIT_KEYS_ONLY  # noqa: E402
 from audit_log import credential_write as _credential_write  # noqa: E402
 from permissions import role_enforcement_middleware  # noqa: E402
@@ -679,6 +680,9 @@ _http_hooks.add(_bg_admission_route)
 
 # LOAD-BEARING slot: registered BEFORE both session middlewares so it RUNS AFTER them and sees the principal; registered below them it sees none and silently does nothing. Do not move.
 _http_hooks.add(_account_isolation_middleware)
+
+# Runs right after the session middlewares (sees the principal) and outside every guard (sees their refusals).
+_http_hooks.add(_audit_log.failure_middleware)
 
 # Registered BEFORE the User session middleware so it runs AFTER it: the admin-gate reads get_request_user() and fires only with no User cookie.
 _http_hooks.add(_chatter_session_middleware)
@@ -1614,6 +1618,13 @@ async def _stop_push() -> None:
     import push_send
     with contextlib.suppress(Exception):
         await push_send.stop()
+
+
+@app.on_event("shutdown")
+async def _drain_request_failures() -> None:
+    import request_failures
+    with contextlib.suppress(Exception):
+        await asyncio.wait_for(request_failures.drain(), 5)
 
 
 _REGISTRY_DRAIN_S = 15.0

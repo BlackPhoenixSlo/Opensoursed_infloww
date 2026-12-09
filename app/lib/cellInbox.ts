@@ -42,6 +42,7 @@ interface CellFetch {
   asking: readonly string[];
   outcome: Outcome;
   late: boolean;
+  recovering: boolean;
   failed: readonly string[];
   misses: Readonly<Record<string, { count: number; retryable: boolean }>>;
 }
@@ -56,12 +57,13 @@ type CellAnswer = {
   retryable: readonly string[];
 };
 
-export type Action = CellPage & (
+export type Action = (CellPage & (
   | { type: "ask"; accounts: readonly string[]; retry?: boolean }
   | ({ type: "answered" } & CellAnswer)
   | ({ type: "followedUp" } & CellAnswer)
   | { type: "late" | "timedOut" | "failed" }
-  | { type: "followUpFailed"; asked: readonly string[] });
+  | { type: "followUpFailed"; asked: readonly string[] }))
+  | { type: "up"; scope: string; cell: string };
 
 const union = (...lists: (readonly string[])[]) => [...new Set(lists.flat())];
 const spent = (misses: number) => misses > FOLLOW_UP_MS.length;
@@ -76,14 +78,19 @@ export function cellsReducer(s: CellsState, a: Action): CellsState {
     const base = a.scope === s.scope ? s : { scope: a.scope, cells: {} };
     const was = base.cells[a.cell]?.[a.offset];
     const retry = new Set(a.retry ? a.accounts : []);
+    const recovering = was?.recovering === true;
     return withPage(base, a.cell, {
       offset: a.offset, accounts: union(was?.accounts ?? [], a.accounts), asking: a.accounts,
-      outcome: was?.outcome ?? "none", late: false,
+      outcome: recovering ? "none" : was?.outcome ?? "none", late: recovering || (!!was?.late && was.asking.length > 0), recovering: false,
       failed: (was?.failed ?? []).filter((id) => !retry.has(id)),
       misses: Object.fromEntries(Object.entries(was?.misses ?? {}).map(([id, miss]) => [id, retry.has(id) ? { ...miss, count: 0 } : miss])),
     });
   }
   if (a.scope !== s.scope) return s;
+  if (a.type === "up") {
+    const down = Object.values(s.cells[a.cell] ?? {}).filter((page) => unavailable(page) && !page.recovering);
+    return down.reduce((n, page) => withPage(n, a.cell, { ...page, recovering: true }), s);
+  }
   const was = s.cells[a.cell]?.[a.offset];
   if (!was) return s;
   if (a.type === "late") return was.asking.length && !was.late ? withPage(s, a.cell, { ...was, late: true }) : s;
@@ -143,6 +150,16 @@ export function loadingAccounts(s: CellsState, offset?: number): ReadonlySet<str
         if (!page.failed.includes(id) && !spent(page.misses[id]?.count ?? 0)) out.add(id);
       }
     }
+  }
+  return out;
+}
+
+export function answeredAccounts(s: CellsState, offset: number): ReadonlySet<string> {
+  const out = new Set<string>();
+  for (const pages of Object.values(s.cells)) {
+    const page = pages[offset];
+    if (page?.outcome !== "ok") continue;
+    for (const id of page.accounts) if (!page.failed.includes(id) && !page.misses[id]) out.add(id);
   }
   return out;
 }

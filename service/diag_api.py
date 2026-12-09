@@ -248,9 +248,9 @@ async def admin_perflog_ingest(request: Request, body: _PerfLogIngestBody = Body
     error. Sent via `navigator.sendBeacon` on page unload, plain
     `fetch(..., keepalive: true)` otherwise.
 
-    Soft-tags rows with the requesting employee + account from headers
-    when the body didn't carry them, so analytics queries can filter on
-    "who's been seeing slow loads"."""
+    Rows carry the session's own employee (`owned_attribution`) and, per
+    event, `meta.accountId` when the actor may see that Creator."""
+    from chatters import current_actor
     from db.engine import get_session
     from db.models import PerfEventRow
 
@@ -258,19 +258,17 @@ async def admin_perflog_ingest(request: Request, body: _PerfLogIngestBody = Body
         return {"ok": True, "inserted": 0}
     events = body.events[:_PERFLOG_BATCH_MAX]
 
-    hdr_employee_raw = request.headers.get("x-employee-id")
     try:
-        hdr_employee_id: int | None = int(hdr_employee_raw) if hdr_employee_raw else None
-    except ValueError:
-        hdr_employee_id = None
-    hdr_account_id = request.headers.get("x-account-id") or None
-
-    employee_id = body.employeeId if body.employeeId is not None else hdr_employee_id
-    account_id = body.accountId if body.accountId else hdr_account_id
-
-    try:
+        h_account, h_employee = header_attribution(request)
+        account_id, employee_id = await owned_attribution(
+            body.accountId or h_account, body.employeeId if body.employeeId is not None else h_employee)
+        actor = current_actor()
+        visible = actor.account_ids if actor is not None else ()
         async with get_session() as s:
             for e in events:
+                event_account = e.meta.get("accountId") if isinstance(e.meta, dict) else None
+                if not (isinstance(event_account, str) and event_account in visible):
+                    event_account = account_id
                 meta_str: str | None = None
                 if e.meta is not None:
                     try:
@@ -286,7 +284,7 @@ async def admin_perflog_ingest(request: Request, body: _PerfLogIngestBody = Body
                     phase=(e.phase or "")[:32],
                     client_ts_ms=int(e.ts),
                     employee_id=employee_id,
-                    account_id=account_id[:64] if account_id else None,
+                    account_id=event_account[:64] if event_account else None,
                     meta_json=meta_str,
                 ))
             await s.commit()

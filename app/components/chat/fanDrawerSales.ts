@@ -298,6 +298,12 @@ export function timelineWindow(points: PpvPoint[], allMedia: FanChatMediaItem[],
 
 export interface PriceRange { max: number; min: number }
 
+export function boughtChart(points: PpvPoint[]): { points: PpvPoint[]; range: PriceRange | null } {
+  const bought = points.filter((p) => p.bought);
+  const prices = bought.map((p) => p.priceCents);
+  return { points: bought, range: prices.length ? { max: Math.max(...prices), min: Math.min(...prices) } : null };
+}
+
 export function salesSummary({ canMedia, mediaFailed, settled, stats, recent }: {
   canMedia: boolean;
   mediaFailed: boolean;

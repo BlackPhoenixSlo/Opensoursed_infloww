@@ -745,7 +745,7 @@ function purchase(id: number, cents: number, at: string | null) {
 }
 
 function pillsOf(chart: HTMLElement): string[] {
-  return within(chart).getAllByTitle(/^(Bought|Locked) /).map((p) => p.getAttribute("title")!.split("\n")[0]);
+  return within(chart).queryAllByTitle(/^(Bought|Locked) /).map((p) => p.getAttribute("title")!.split("\n")[0]);
 }
 
 describe("Fan drawer media paging", () => {
@@ -766,7 +766,7 @@ describe("Fan drawer media paging", () => {
   ] as const)("opening with %s fetches only the first page", async (_name, list, hasMore, expectOlder) => {
     const fetches = mockGallery([...list], hasMore);
     renderInsights();
-    await screen.findByText("Max:");
+    await screen.findByText(expectOlder ? "No bought PPVs loaded yet." : "No PPVs bought yet.");
     expect(fetches).toHaveBeenCalledTimes(1);
     expect(screen.queryAllByRole("button", { name: "Older" })).toHaveLength(Number(expectOlder));
   });
@@ -774,8 +774,7 @@ describe("Fan drawer media paging", () => {
   it("fetches the next cursor when Older is clicked", async () => {
     const fetches = mockGallery([UNSOLD_MEDIA, { ...UNSOLD_MEDIA, id: 602 }], true);
     renderInsights();
-    await screen.findByText("Max:");
-    await userEvent.click(screen.getByRole("button", { name: "Older" }));
+    await userEvent.click(await screen.findByRole("button", { name: "Older" }));
     expect(fetches).toHaveBeenCalledTimes(2);
     expect(fetches.mock.calls[1][0]).toContain("last_id=older");
   });
@@ -789,8 +788,8 @@ describe("Fan drawer media paging", () => {
     expect(fetches).toHaveBeenCalledTimes(2);
     await userEvent.click(screen.getByRole("tab", { name: "Sales" }));
     const chart = screen.getByRole("group", { name: "PPV timeline" });
-    expect(within(chart).getByText("Max:").textContent).toBe("Max: CLP\u00a030");
-    expect(pillsOf(chart)).toEqual(["Locked —"]);
+    expect(within(chart).queryByText("Max:")).toBeNull();
+    expect(pillsOf(chart)).toEqual([]);
     expect(rowsOf(screen.getByRole("region", { name: "Sales" }))).toEqual([
       ["Buy rate", "1/4 (25%)"], ["Highest price", "CLP\u00a030"], ["Lowest price", "CLP\u00a05"],
     ]);
@@ -815,46 +814,40 @@ describe("Fan drawer media paging", () => {
 });
 
 describe("Fan insights PPV timeline", () => {
-  it.each([
-    { historyLoaded: true, recentCurrency: null, pill: "Locked —", max: "Max: —" },
-    { historyLoaded: true, recentCurrency: "USD", pill: "Locked —", max: "Max: —" },
-    { historyLoaded: false, recentCurrency: "CLP", pill: "Locked CLP\u00a015", max: "Max: CLP\u00a015" },
-  ])("formats the chart with history loaded=$historyLoaded and insights currency=$recentCurrency", ({ historyLoaded, recentCurrency, pill, max }) => {
+  it.each([true, false])("charts no locked PPV and no sent-price range (history loaded=%s)", (historyLoaded) => {
     sales.unsold = true;
     sales.historyLoaded = historyLoaded;
     sales.currency = null;
-    insights.current = { ppv_recent: { count: 1, bought: 0, buy_rate_pct: 0, highest_cents: 15, lowest_cents: 15, currency: recentCurrency } };
+    insights.current = { ppv_recent: { count: 1, bought: 0, buy_rate_pct: 0, highest_cents: 15, lowest_cents: 15, currency: "CLP" } };
     renderInsights();
     const chart = screen.getByRole("group", { name: "PPV timeline" });
-    expect(pillsOf(chart)).toEqual([pill]);
-    expect(within(chart).getByText("Max:").textContent).toBe(max);
+    expect(pillsOf(chart)).toEqual([]);
+    expect(within(chart).queryByText("Max:")).toBeNull();
   });
 
-  it("the Spending card charts every priced PPV sent, bought and locked, under its Max and Min; with nothing sent the empty text shows", () => {
+  it("the Spending card charts only bought PPVs under their Max and Min; with nothing bought the empty text shows", () => {
     sales.seeded = true;
     sales.unsold = true;
     renderInsights();
     const block = screen.getByRole("region", { name: "Spending behavior" });
     const chart = within(block).getByRole("group", { name: "PPV timeline" });
 
-    expect(pillsOf(chart)).toEqual(["Bought $10.00", "Locked $15.00"]);
-    expect(within(chart).getByText("Max:").textContent).toBe("Max: $15");
+    expect(pillsOf(chart)).toEqual(["Bought $10.00"]);
+    expect(within(chart).getByText("Max:").textContent).toBe("Max: $10");
     expect(within(chart).getByText("Min:").textContent).toBe("Min: $10");
     expect(within(chart).getByText("Jan 2, 2026")).toBeTruthy();
-    expect(within(chart).getByText("Jan 5, 2026")).toBeTruthy();
-    expect(within(chart).getByText("Bought")).toBeTruthy();
-    expect(within(chart).getByText("Locked")).toBeTruthy();
+    expect(within(chart).queryByText("Jan 5, 2026")).toBeNull();
     expect(within(chart).queryByRole("button", { name: /^Preview/ })).toBeNull();
     cleanup();
     qc.clear();
 
     sales.historyLoaded = true;
-  sales.seeded = false;
+    sales.seeded = false;
     sales.unsold = false;
     renderInsights();
     const empty = screen.getByRole("region", { name: "Spending behavior" });
     const emptyChart = within(empty).getByRole("group", { name: "PPV timeline" });
-    expect(within(emptyChart).getByText("No PPVs sent yet.")).toBeTruthy();
+    expect(within(emptyChart).getByText("No PPVs bought yet.")).toBeTruthy();
     expect(within(emptyChart).queryByTestId("ppv-chart-scroll")).toBeNull();
   });
 

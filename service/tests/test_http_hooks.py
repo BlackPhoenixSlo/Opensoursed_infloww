@@ -217,6 +217,7 @@ def case_the_relay_registers_every_hook_in_one_layer_in_the_documented_order():
         "_account_context",
         "session_middleware",
         "chatter_session_middleware",
+        "failure_middleware",
         "_account_isolation_middleware",
         "_bg_admission_route",
         "role_enforcement_middleware",

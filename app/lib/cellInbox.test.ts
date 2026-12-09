@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import type { OFChatItem } from "@/lib/relayTypes";
 import {
-  bundleChats, cellsReducer, cellToken, compareCellChats, FOLLOW_UP_MS, followUps, greyAccounts, groupByCell, INITIAL_CELLS, loadingAccounts,
+  answeredAccounts, bundleChats, cellsReducer, cellToken, compareCellChats, FOLLOW_UP_MS, followUps, greyAccounts, groupByCell, INITIAL_CELLS, loadingAccounts,
   mergeCellRows, spliceHead, tokenOf, type Action, type CellMap, type CellsState,
 } from "./cellInbox";
 
@@ -51,6 +51,7 @@ describe("mergeCellRows", () => {
 
 describe("cellsReducer", () => {
   const late = (cell: string): Action => ({ type: "late", offset: 0, scope: "@u:1:1", cell });
+  const up = (cell: string): Extract<Action, { type: "up" }> => ({ type: "up", scope: "@u:1:1", cell });
   it.each<[string, Action[], string[], string[]?]>([
     ["asking greys nothing", [ask("s02", ["10", "11"]), ask("s03", ["20"])], []],
     ["answered ok greys nothing", [ask("s02", ["10"]), { type: "answered", offset: 0, scope: "@u:1:1", cell: "s02", asked: ["10", "11", "12", "20"], failed: [], retryable: [] }], []],
@@ -77,6 +78,18 @@ describe("cellsReducer", () => {
       ask("s02", ["10"]), late("s02")], ["10"]],
     ["recovery clears grey", [ask("s02", ["10"]), { type: "failed", offset: 0, scope: "@u:1:1", cell: "s02" }, ask("s02", ["10"]),
       { type: "answered", offset: 0, scope: "@u:1:1", cell: "s02", asked: ["10", "11", "12", "20"], failed: [], retryable: [] }], []],
+    ["Cell back up alone keeps grey until it is asked again", [ask("s02", ["10"]), { type: "failed", offset: 0, scope: "@u:1:1", cell: "s02" },
+      up("s02")], ["10"]],
+    ["re-ask after the Cell is back up is loading, not grey", [ask("s02", ["10"]), { type: "timedOut", offset: 0, scope: "@u:1:1", cell: "s02" },
+      up("s02"), ask("s02", ["10"])], [], ["10"]],
+    ["a second re-ask while the first is in flight stays loading", [ask("s02", ["10"]), { type: "failed", offset: 0, scope: "@u:1:1", cell: "s02" },
+      up("s02"), ask("s02", ["10"]), ask("s02", ["10"])], [], ["10"]],
+    ["re-ask after up that fails again greys", [ask("s02", ["10"]), { type: "failed", offset: 0, scope: "@u:1:1", cell: "s02" },
+      up("s02"), ask("s02", ["10"]), { type: "failed", offset: 0, scope: "@u:1:1", cell: "s02" }], ["10"]],
+    ["up for another Cell or scope changes nothing", [ask("s02", ["10"]), { type: "failed", offset: 0, scope: "@u:1:1", cell: "s02" },
+      up("s03"), { ...up("s02"), scope: "@u:2:1" }, ask("s02", ["10"])], ["10"]],
+    ["up for an answered Cell changes nothing", [ask("s02", ["10"]), { type: "answered", offset: 0, scope: "@u:1:1", cell: "s02", asked: ["10"], failed: ["10"], retryable: [] },
+      up("s02"), ask("s02", ["10"])], ["10"]],
     ["a new scope drops old Cells", [ask("s02", ["10"]), { type: "failed", offset: 0, scope: "@u:1:1", cell: "s02" },
       ask("s03", ["20"], "@u:2:1")], []],
     ["a stale scope's answer is ignored", [ask("s02", ["10"], "@u:2:1"),
@@ -186,6 +199,18 @@ describe("cellsReducer", () => {
       { grey: ["10", "11"], loading: [], accounts: ["10", "11"], due: [] }],
   ])("follow-up: %s", (_n, actions, want) => {
     expect(view(run(actions))).toEqual(want);
+  });
+
+  it.each<[string, Action[], string[]]>([
+    ["asking only → none", [ask("s02", ["10", "11"])], []],
+    ["clean answer → its accounts", [ask("s02", ["10", "11"]), answered([])], ["10", "11"]],
+    ["failed and late accounts are not clean", [ask("s02", ["10", "11", "12"]), answered(["11"], [], ["12"])], ["10"]],
+    ["a held answer is not clean", [ask("s02", ["10", "11"]), answered([], ["10"])], ["11"]],
+    ["a down Cell is not clean", [ask("s02", ["10"]), { type: "failed", offset: 0, scope: S, cell: "s02" }], []],
+    ["a re-ask keeps the last clean answer", [ask("s02", ["10", "11"]), answered([]), ask("s02", ["10", "11"])], ["10", "11"]],
+    ["another page's answer does not count", [{ ...ask("s02", ["10"]), offset: 25 }, { ...answered([]), offset: 25 }], []],
+  ])("answeredAccounts: %s", (_n, actions, want) => {
+    expect([...answeredAccounts(run(actions), 0)].sort()).toEqual(want);
   });
 
   it("keeps each page's warning and retry budget separate", () => {
