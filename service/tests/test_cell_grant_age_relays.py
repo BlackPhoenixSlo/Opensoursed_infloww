@@ -88,7 +88,7 @@ class _Relay:
     def start(self) -> None:
         self.log = open(self.work / "relay.log", "ab")
         self.proc = subprocess.Popen(["nice", "-n", "10", sys.executable, "-m", "uvicorn", "server:app", "--host",
-                                      "127.0.0.1", "--port", str(self.port)], cwd=SERVICE, env=self.env,
+                                      "127.0.0.1", "--port", str(self.port), "--timeout-graceful-shutdown", "1"], cwd=SERVICE, env=self.env,
                                      stdout=self.log, stderr=subprocess.STDOUT)
         deadline = time.monotonic() + 240
         while True:
@@ -97,7 +97,7 @@ class _Relay:
                 if _ask(self.port, "GET", "/livez")[0] == 200:
                     return
             assert time.monotonic() < deadline, f"{self.work.name} never answered /livez"
-            time.sleep(0.3)
+            time.sleep(0.1)
 
     def stop(self) -> None:
         if self.proc is None:

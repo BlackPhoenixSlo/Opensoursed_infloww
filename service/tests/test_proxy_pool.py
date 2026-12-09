@@ -818,6 +818,7 @@ def _rebalance_registry(*entries):
     proxy_registry.REGISTRY_PATH.write_text(json.dumps({"proxies": [
         {**_e(label, f"{label}.invalid", ids=ids, geo=geo), "pool": True, "tier": tier}
         for label, tier, ids, geo in entries]}))
+    proxy_registry.seed_external()
 
 
 def _step(bad=(), due=(), answers=None, deactivated=(), tiers=(0,), geo=None, seen=None):

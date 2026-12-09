@@ -32,35 +32,53 @@ echo "──────── Cell scope ────────"
 echo "──────── Scripts (scripts/tests) ────────"
 "$CPY" -m pytest -q "$ROOT/scripts/tests/test_alerting.py" "$ROOT/scripts/tests/test_dm_peak_rates.py" "$ROOT/scripts/tests/test_laptop_guards.py" "$ROOT/scripts/verify-app/test_verify_app_fanvue.py" || fail=1
 
-echo "──────── Backend (service/tests/*.py) ────────"
-if [ ! -x "$PY" ]; then
-  echo "✗ venv python not found at $PY"; fail=1
-else
-  "$PY" "$ROOT/scripts/run_tests_parallel.py" "$ROOT/service/tests" ${PATTERN:+"$PATTERN"} \
-    -j "$JOBS" --timeout "${RUN_TESTS_TIMEOUT:-600}" || fail=1
-fi
-
-if [ -z "$PATTERN" ]; then
-  if [ -x "$PY" ]; then
-    echo "──────── Fansly (fansly/test_*.py) ────────"
-    "$PY" "$ROOT/scripts/run_tests_parallel.py" "$ROOT/fansly" \
-      -j "$JOBS" --timeout "${RUN_TESTS_TIMEOUT:-600}" || fail=1
-    echo "──────── Privacy (privacy/test_*.py) ────────"
-    "$PY" "$ROOT/scripts/run_tests_parallel.py" "$ROOT/privacy" \
-      -j "$JOBS" --timeout "${RUN_TESTS_TIMEOUT:-600}" || fail=1
-  else
-    echo "✗ venv python not found at $PY"; fail=1
+backend() {
+  echo "──────── Backend (service/tests/*.py) ────────"
+  if [ ! -x "$PY" ]; then
+    echo "✗ venv python not found at $PY"; return 1
   fi
+  local rc=0
+  "$PY" "$ROOT/scripts/run_tests_parallel.py" "$ROOT/service/tests" ${PATTERN:+"$PATTERN"} \
+    -j "$JOBS" --timeout "${RUN_TESTS_TIMEOUT:-600}" || rc=1
+  [ -n "$PATTERN" ] && return "$rc"
+  echo "──────── Fansly (fansly/test_*.py) ────────"
+  "$PY" "$ROOT/scripts/run_tests_parallel.py" "$ROOT/fansly" \
+    -j "$JOBS" --timeout "${RUN_TESTS_TIMEOUT:-600}" || rc=1
+  echo "──────── Privacy (privacy/test_*.py) ────────"
+  "$PY" "$ROOT/scripts/run_tests_parallel.py" "$ROOT/privacy" \
+    -j "$JOBS" --timeout "${RUN_TESTS_TIMEOUT:-600}" || rc=1
+  return "$rc"
+}
 
+frontend() {
+  local rc=0
   echo "──────── Privacy mirror leak guard ────────"
-  node "$ROOT/scripts/privacy-mirror.mjs" --check || fail=1
-
+  node "$ROOT/scripts/privacy-mirror.mjs" --check || rc=1
   echo "──────── Frontend (vitest, app/) ────────"
   if [ -f "$ROOT/app/vitest.config.ts" ] && [ -d "$ROOT/app/node_modules/vitest" ]; then
-    ( cd "$ROOT/app" && pnpm test:run ) || fail=1
+    ( cd "$ROOT/app" && pnpm test:run ${RUN_TESTS_VITEST_WORKERS:+--maxWorkers="$RUN_TESTS_VITEST_WORKERS"} ) || rc=1
   else
     echo "… vitest not installed yet (run T-TESTKIT); skipping frontend"
   fi
+  return "$rc"
+}
+
+if [ -n "$PATTERN" ]; then
+  backend || fail=1
+else
+  LOGS="$(mktemp -d "${TMPDIR:-/tmp}/run-tests.XXXXXX")"
+  trap 'kill $(jobs -p) 2>/dev/null; rm -rf "$LOGS"' EXIT
+  t0=$SECONDS
+  echo "──────── Backend + frontend in parallel (output printed when each group ends) ────────"
+  for g in backend frontend; do
+    ( "$g" >"$LOGS/$g.log" 2>&1; rc=$?; echo "$rc" >"$LOGS/$g.rc"
+      echo "… $g done in $((SECONDS - t0)) s (exit $rc)" ) &
+  done
+  wait
+  for g in backend frontend; do
+    cat "$LOGS/$g.log"
+    [ "$(cat "$LOGS/$g.rc" 2>/dev/null)" = 0 ] || { echo "✗ $g group failed"; fail=1; }
+  done
 fi
 
 echo "─────────────────────────────────────────────"

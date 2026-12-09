@@ -11,6 +11,8 @@ from datetime import datetime, timedelta  # noqa: E402
 from pathlib import Path  # noqa: E402
 
 from s4s_cells import IDLE_TICK_S, TICK_S, next_sleep  # noqa: E402
+
+DRILL_TICK_S = 0.5
 from test_cell_notices_relays import KEYS, NOVA_A, NOVA_B, Fleet, _ask, _cookie, _log, _q, _save, _wait  # noqa: E402
 
 NOVA_C = "900539700124344322"
@@ -31,7 +33,7 @@ class S4SFleet(Fleet):
 
     def _env(self, sid: str) -> dict:
         return {**super()._env(sid), "DRILL_POSTS": str(self.root / sid / "posts.jsonl"),
-                "DRILL_CUT": self.cut.get(sid, "")}
+                "DRILL_CUT": self.cut.get(sid, ""), "DRILL_S4S_TICK_S": str(DRILL_TICK_S)}
 
     def posts(self, sid: str) -> list[dict]:
         p = self.root / sid / "posts.jsonl"
@@ -80,8 +82,12 @@ def _opt_in(f: S4SFleet, who: dict, *aids: str) -> dict[str, int]:
         _call(port, "POST", f"/admin/s4s/profiles/{aid}/posts", who, {"caption": f"Go follow {aid[-4:]}"})
     _wait(lambda: _q(f.db["s01"], f"SELECT COUNT(*) FROM s4s_profiles WHERE opted_in = 1 AND account_id IN"
                                   f" ({','.join('?' * len(aids))})", aids) == [(len(aids),)], 20)
-    found = _call(f.port["s01"], "GET", "/admin/s4s/discover", who)
-    by_user = {p["username"]: p["profile_id"] for p in found}
+    by_user: dict = {}
+
+    def listed() -> bool:
+        by_user.update({p["username"]: p["profile_id"] for p in _call(f.port["s01"], "GET", "/admin/s4s/discover", who)})
+        return all(f"c{aid[-4:]}" in by_user for aid in aids)
+    _wait(listed, 20)
     return {aid: by_user[f"c{aid[-4:]}"] for aid in aids}
 
 
@@ -234,7 +240,7 @@ def case_cancel_before_slot_and_control_down() -> None:
         mine = next(s for s in raced if _poster(f, s) == NOVA_A)
         hold = f.root / "s02" / "sync.hold"
         hold.write_text("1")
-        time.sleep(TICK_S + 1)
+        time.sleep(DRILL_TICK_S + 1)
         _call(f.port["s01"], "POST", f"/admin/s4s/slots/{mine}/cancel", who)
         _due(f, "s02", mine)
         assert _local(f, "s02", mine) == ("scheduled", None)

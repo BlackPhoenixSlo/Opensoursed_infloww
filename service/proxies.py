@@ -142,11 +142,12 @@ def require_proxy(account_id: str, where: str, session_filename: str | None = No
 
 def save(data: dict[str, Any]) -> None:
     # Write in place (same inode): proxies.json is bind-mounted as a single file, where a temp-file rename fails (EXDEV/EBUSY).
-    global _last_good_text, _gen
-    try:
-        before = _egress_by_account(load())
-    except Exception:
-        before = None
+    global _last_good_text, _gen, _last_egress
+    if _last_egress is None:
+        try:
+            _last_egress = _egress_by_account(load())
+        except Exception:
+            pass
     text = json.dumps(data, indent=2, sort_keys=False)
     with open(REGISTRY_PATH, "w", encoding="utf-8") as f:
         f.write(text)
@@ -156,19 +157,64 @@ def save(data: dict[str, Any]) -> None:
         _last_good_text = text
         _gen += 1
     _pool_tokens_cache.clear()
-    if before is None:
+    if _last_egress is None:
         return
     try:
-        after = _egress_by_account(data)
-        switched = sorted(a for a in before.keys() | after.keys() if before.get(a) != after.get(a))
-        if switched:
-            import events
-            for aid in switched:
-                events.publish_state("proxy_switched", account_id=aid, proxied=aid in after)
-            for fn in _switch_listeners:
-                fn(switched)
+        _announce(_egress_by_account(data))
     except Exception:
         log.warning("proxy_switched_announce_failed", exc_info=True)
+
+
+# What this process last announced; diffing against it (not the file before a save) keeps an un-polled external write from being swallowed.
+_last_egress: dict[str, tuple] | None = None
+_external_sig: tuple | None = None
+
+
+def _announce(after: dict[str, tuple]) -> None:
+    global _last_egress
+    before = _last_egress or {}
+    _last_egress = after
+    switched = sorted(a for a in before.keys() | after.keys() if before.get(a) != after.get(a))
+    if not switched:
+        return
+    import events
+    for aid in switched:
+        events.publish_state("proxy_switched", account_id=aid, proxied=aid in after)
+    for fn in _switch_listeners:
+        fn(switched)
+
+
+def _registry_sig() -> tuple | None:
+    try:
+        st = REGISTRY_PATH.stat()
+    except OSError:
+        return None
+    return (st.st_mtime_ns, st.st_size, st.st_ino)
+
+
+def seed_external() -> None:
+    global _external_sig, _last_egress
+    with _lock:
+        _external_sig = _registry_sig()
+        _last_egress = _egress_by_account(load())
+
+
+def poll_external() -> None:
+    global _external_sig, _last_egress
+    sig = _registry_sig()
+    if sig is None or sig == _external_sig:
+        return
+    with _lock:
+        reg = registry()
+        if not isinstance(reg, Ok):
+            return
+        _external_sig = sig
+        _pool_tokens_cache.clear()
+        after = _egress_by_account(reg.data)
+        if _last_egress is None:
+            _last_egress = after
+            return
+        _announce(after)
 
 
 # Runs under `_lock`: a listener must not call back into this module's writers.

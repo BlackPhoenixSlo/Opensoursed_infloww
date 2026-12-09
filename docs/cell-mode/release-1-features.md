@@ -115,7 +115,7 @@ Control finds the Clock event's time on each Creator; each Creator's Cell moves 
 
 Say "yes, Release 1 features signed" in the build chat.
 We record your name, the date and the table's fingerprint
-(short form: `16df3ee607bdff0a`).
+(short form: `11f11f28764ff14f`).
 Any change to the table needs a new yes.
 
 ## What is in each part
@@ -323,7 +323,7 @@ Generated from `service/cell_features.json` by
 
 </details>
 
-<details><summary>Proxies (partial; 8 routes, 2 jobs)</summary>
+<details><summary>Proxies (partial; 8 routes, 3 jobs)</summary>
 
 - `DELETE /admin/proxies/{label}`
 - `POST /admin/proxies`
@@ -333,6 +333,7 @@ Generated from `service/cell_features.json` by
 - `POST /admin/proxies/{label}/unbind`
 - `POST /admin/proxy-pool/assign`
 - `POST /admin/proxy-pool/unbind`
+- `proxy-external-poll`
 - `proxy-health-probe`
 - `proxy-rebalance`
 

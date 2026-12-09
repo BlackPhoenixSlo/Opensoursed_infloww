@@ -359,5 +359,10 @@ def case_redraft_is_stable_drops_gone_members_and_never_keeps_a_stale_signature(
     assert feat.draft(shrunk, kinds, signed)[0]["signed"] is None
 
 
+def case_chatter_reads_are_agency_because_the_front_door_sends_chatter_paths_to_control():
+    rows = {k: v["scope"] for k, v in _DOC["routes"].items() if k.split(" ", 1)[1].startswith("/chatter/")}
+    assert rows and all(v != "model" for v in rows.values()), rows
+
+
 if __name__ == "__main__":
     _harness.run()

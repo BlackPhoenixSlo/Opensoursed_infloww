@@ -68,7 +68,7 @@ def _boot(root: Path, sid: str, role: str, placement: Path, extra: dict, port: i
     (work / "home").mkdir(parents=True, exist_ok=True)
     log = open(work / "relay.log", "ab")
     return subprocess.Popen(["nice", "-n", "10", sys.executable, "-m", "uvicorn", "server:app", "--host", "127.0.0.1",
-                             "--port", str(port)], cwd=SERVICE, env=_env(work, sid, role, placement, extra),
+                             "--port", str(port), "--timeout-graceful-shutdown", "1"], cwd=SERVICE, env=_env(work, sid, role, placement, extra),
                             stdout=log, stderr=subprocess.STDOUT), log
 
 
@@ -99,7 +99,7 @@ def _cells():
                     if _ask_h(ports[sid], "GET", "/livez")[0] == 200:
                         return
                 assert time.monotonic() < deadline, "relay never answered /livez"
-                time.sleep(0.5)
+                time.sleep(0.1)
 
         def stop(sid: str) -> None:
             p, log = procs.pop(sid)
@@ -125,8 +125,10 @@ def _cells():
                 live(sid)
             yield ports, {sid: str(root / sid / "relay.db") for sid in ports}, root, placement, restart
         finally:
-            for sid in list(procs):
-                stop(sid)
+            for p, log in procs.values():
+                p.kill()
+                p.wait()
+                log.close()
 
 
 def _cookies(headers_list) -> dict[str, str]:

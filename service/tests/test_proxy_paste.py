@@ -24,6 +24,7 @@ PW = "s3cretPW"
 
 def _reset() -> None:
     proxy_registry.REGISTRY_PATH.write_text(json.dumps({"proxies": []}))
+    proxy_registry.seed_external()
 
 
 class _U:

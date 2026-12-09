@@ -139,7 +139,7 @@ RULES: list[tuple[str, str | None, str, list[str], list[str], list[str]]] = [
      ["push-send", "bell-notices-to-control"], []),
     ("Proxies", "partial", "The list reads every Cell; a down Cell's Creators show as \"Cell down\". "
      "Add proxies through a Creator to choose its Cell. Existing proxy rows test and delete on the Cell where they are stored.",
-     ["/admin/proxies", "/admin/proxy-pool"], ["proxy-health-probe", "proxy-rebalance"], []),
+     ["/admin/proxies", "/admin/proxy-pool"], ["proxy-external-poll", "proxy-health-probe", "proxy-rebalance"], []),
     ("Connect a Creator (sessions)", None,
      "Re-linking a Creator already in the roster works. A new Creator (ticket 141) and Fansly session import "
      "(platform not admitted) are refused in Cell mode.",

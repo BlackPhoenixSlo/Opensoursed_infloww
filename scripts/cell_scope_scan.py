@@ -120,6 +120,7 @@ JOBS = {
     "link-figures-prewarm": ("model", "registry", "per-Creator link figures"),
     "proxy-health-probe": ("cell_local", "none", "probes this Relay's proxies"),
     "proxy-rebalance": ("cell_local", "none", "moves this Relay's Creators between its proxies"),
+    "proxy-external-poll": ("cell_local", "none", "swaps this Relay's routes live when another process edits its proxies.json"),
     "clock-in-missed": ("agency", "db", "agency shifts and clock events; control Cell only"),
     "leak-watch-sync": ("agency", "db", "pushes each Agency's Leak watches to the removal service; runs on the "
                                         "Control cell only (leak_tracker.jobs_on)"),

@@ -1218,6 +1218,7 @@ def _do_reroute_account_pump(account_id: str) -> None:
 
 
 def _on_proxy_switched(account_ids: list[str]) -> None:
+    log.info("proxy_switched accounts=%s", ",".join(account_ids))
     for aid in account_ids:
         _invalidate_client(aid)
         _reroute_account_pump(aid)
@@ -1233,6 +1234,15 @@ async def _vault_after_proxy_switch(account_id: str) -> None:
 
 
 proxy_registry.on_switch(_on_proxy_switched)
+
+
+async def _proxy_external_loop() -> None:
+    while True:
+        await asyncio.sleep(3)
+        try:
+            await asyncio.to_thread(proxy_registry.poll_external)
+        except Exception:
+            log.exception("proxy registry poll failed")
 
 
 async def _pump_supervisor() -> None:
@@ -1331,6 +1341,10 @@ async def _start_event_pumps() -> None:
         _sync_proxy_pool()
     except Exception:
         log.exception("Inflowwww proxy pool sync failed — pool unchanged")
+    try:
+        proxy_registry.seed_external()
+    except Exception:
+        log.exception("proxy registry seed failed")
 
     # Boot alone is not a schedule (carriers are 30 days out, the container runs for weeks): also hourly. Best-effort: a sweep failure must never stop boot.
     async def _vault_sweep_once() -> None:
@@ -1530,6 +1544,7 @@ async def _start_event_pumps() -> None:
 
     asyncio.create_task(proxy_health.probe_loop(), name="proxy-health-probe")
     asyncio.create_task(proxy_health.rebalance_loop(), name="proxy-rebalance")
+    asyncio.create_task(_proxy_external_loop(), name="proxy-external-poll")
 
     sign_rules.enable_background()
 

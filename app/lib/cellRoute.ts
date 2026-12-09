@@ -191,6 +191,7 @@ export const CONTROL_READS = [
   "GET /chatter/invite/{token}",
   "GET /chatter/me",
   "GET /chatter/me/accounts",
+  "GET /chatter/me/folder-access",
   "GET /docs",
   "GET /docs/oauth2-redirect",
   "GET /fleet/agency-copy",

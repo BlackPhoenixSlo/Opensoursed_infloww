@@ -115,7 +115,7 @@ class Fleet:
                     if _ask(self.port[sid], "GET", "/livez")[0] == 200:
                         break
                 assert time.monotonic() < deadline, f"{sid} never answered /livez"
-                time.sleep(0.5)
+                time.sleep(0.1)
 
     def stop(self, *sids: str) -> None:
         for sid in sids:
@@ -129,7 +129,11 @@ class Fleet:
             log.close()
 
     def stop_all(self) -> None:
-        self.stop(*list(self.procs))
+        for p, log in self.procs.values():
+            p.kill()
+            p.wait()
+            log.close()
+        self.procs.clear()
 
 
 @contextlib.contextmanager
