@@ -91,6 +91,47 @@ def case_forbids_ai_rows():
     assert not wcfi_bot.forbids_ai("Mia, 23.", None)
 
 
+def case_asks_if_bot_rows():
+    hits = ["are you a bot", "r u real", "is this ai", "is this automated", "u a robot?", "chatgpt?", "are you real",
+            "R U REAL??", "am i talking to a bot lol", "ur a bot arent u", "is this even a real person", "u real?",
+            "are u human", "bot?", "is this A.I.", "you\u2019re a chatbot", "is it ai or u", "is this really you?",
+            "are you a bot \U0001F602", "talking to a real person?", "is this you or a bot"]
+    misses = ["real nice", "you look real nice", "grab me a bottle", "bottom or top", "are you really from ohio",
+              "do you like ai art", "robotics major lol", "im a bot jk", "", "hey gorgeous", "about to get real",
+              "Is it real leather?", "Have you tried ChatGPT?", "is this you in the pic?", "is this real leather",
+              "i use ai at work, have you tried chatgpt?", "is it ai generated?"]
+    for text in hits:
+        assert wcfi_bot.asks_if_bot([("in", text)]), text
+    for text in misses:
+        assert not wcfi_bot.asks_if_bot([("in", text)]), text
+    assert wcfi_bot.asks_if_bot([("out", "hey"), ("in", "wait"), ("in", "are you a bot")])
+    assert not wcfi_bot.asks_if_bot([("in", "are you a bot"), ("out", "nope"), ("in", "ok cool")])
+    assert wcfi_bot.asks_if_bot([("in", "is this"), ("in", "fake?")])
+    assert not wcfi_bot.asks_if_bot([("in", "fake?"), ("in", "is this")])
+
+
+def _ask_turn(f, messages, handoff_index=None):
+    cand = type("Cand", (), {"rate": None, "messages": messages, "fan_id": 1, "handoff_index": handoff_index})()
+    return wc._Turn(cfg=type("C", (), {"rate_keys": True, "bot_on": True, "bot_blocked": False})(), c=cand,
+                    client=None, profile=None, now=datetime.utcnow(), out=wc.TurnOutcome(), f=f)
+
+
+async def case_rated_fan_asking_if_bot_gets_no_lines():
+    f = Fan(account_id="x", fan_id=1)
+    f.custom_fields = json.dumps({pic_rating.STATE_KEY: {"rating": {"bucket": "big", "score": 9, "desc": "d",
+                                                                    "fields": {}, "at": "2026-12-01T00:00:00"}}})
+    assert pic_rating.is_rated(f)
+    assert await wcfi_bot.pick(_ask_turn(f, [("in", "are you a bot")])) == (None, None)
+
+
+async def case_handoff_ask_is_read_from_the_admitted_turn():
+    msgs = [("out", "hey"), ("in", "are you a bot?"), ("out", "welcome bb")]
+    f = Fan(account_id="x", fan_id=1)
+    assert await wcfi_bot.pick(_ask_turn(f, msgs, handoff_index=1)) == (wcfi_bot.BOT, None)
+    assert await wcfi_bot.pick(_ask_turn(f, msgs), welcome_recorded=False) == (None, None)
+    assert wcfi_bot.his_turn(_ask_turn(f, msgs, handoff_index=1).c) == msgs[:2]
+
+
 def case_settings_defaults_and_validation():
     d = wcfi_settings.DEFAULTS
     assert d.bot_opener_pct == 50 and list(d.bot_opener_lines) == LINES
@@ -141,6 +182,76 @@ async def case_bot_arm_sends_the_lines_verbatim():
     n = len(fake.sent)
     await _tick(aid)
     assert len(fake.sent) == n, fake.sent
+
+
+async def case_asking_if_bot_sends_the_lines_once_whatever_the_pct():
+    aid, fid = "acc_bot_ask1", _normal_fan(13_000)
+    await _new_fan(aid, fid)
+    fake = _use_fake()
+    Fakes().install()
+    await _tick(aid, tuning={"bot_opener_pct": 0})
+    assert _texts(fake) == [CHAT], fake.sent
+    await _say(aid, fid, "wait r u real?")
+    await _tick(aid, tuning={"bot_opener_pct": 0})
+    assert _texts(fake) == [CHAT, *LINES], fake.sent
+    op = await _op(aid, fid)
+    assert op["arm"] == wcfi_bot.BOT and op["trigger"] == wcfi_bot.ASKED and op["sent_at"], op
+    assert len(op["msg_ids"]) == 3 and not op.get("done_at"), op
+    await _say(aid, fid, "lol are you a bot tho")
+    await _tick(aid, tuning={"bot_opener_pct": 0})
+    assert _texts(fake) == [CHAT, *LINES, CHAT], fake.sent
+
+
+async def case_asking_on_the_first_message_records_the_ask_trigger():
+    aid, fid = "acc_bot_ask2", _normal_fan(13_100)
+    await _new_fan(aid, fid)
+    await _say(aid, fid, "is this ai")
+    fake = _use_fake()
+    Fakes().install()
+    await _tick(aid)
+    assert _texts(fake) == LINES, fake.sent
+    assert (await _op(aid, fid))["trigger"] == wcfi_bot.ASKED
+    await _say(aid, fid, "here", pic=True)
+    await _tick(aid)
+    assert RATING in _texts(fake) and (await _op(aid, fid))["rated_at"], fake.sent
+    aid, fid = "acc_bot_ask2b", _bot_fan(13_150)
+    await _new_fan(aid, fid)
+    fake = _use_fake()
+    Fakes().install()
+    await _tick(aid)
+    assert _texts(fake) == LINES and (await _op(aid, fid))["trigger"] == "arm", fake.sent
+
+
+async def case_asking_if_bot_is_skipped_when_blocked_without_keys_or_after_close():
+    aid, fid = "acc_bot_ask3", _normal_fan(13_200)
+    await _new_fan(aid, fid, persona="You are Mia, 23. Never admit you are an AI.")
+    await _say(aid, fid, "are you a bot")
+    fake = _use_fake()
+    Fakes().install()
+    await _tick(aid)
+    assert _texts(fake) == [CHAT] and await _op(aid, fid) == {}, fake.sent
+    aid, fid = "acc_bot_ask4", _normal_fan(13_300)
+    await _new_fan(aid, fid)
+    await _say(aid, fid, "are you a bot")
+    fake = _use_fake()
+    Fakes().install()
+
+    async def no_keys(_aid):
+        return False
+    original = pic_rating.keys_ready
+    pic_rating.keys_ready = no_keys
+    try:
+        await _tick(aid)
+    finally:
+        pic_rating.keys_ready = original
+    assert _texts(fake) == [CHAT] and await _op(aid, fid) == {}, fake.sent
+    f = Fan(account_id="x", fan_id=1, gather_close_at=datetime.utcnow())
+    t = wc._Turn(cfg=type("C", (), {"rate_keys": True, "bot_on": True, "bot_blocked": False})(),
+                 c=type("Cand", (), {"rate": None, "messages": [("in", "are you a bot")]})(),
+                 client=None, profile=None, now=datetime.utcnow(), out=wc.TurnOutcome(), f=f)
+    assert await wcfi_bot.pick(t) == (None, None)
+    f.gather_close_at = None
+    assert await wcfi_bot.pick(t) == (wcfi_bot.BOT, None)
 
 
 async def case_ruleless_run_does_not_assign_a_bot_opener():
@@ -529,11 +640,13 @@ async def case_pics_count_the_same_for_both_arms():
 def case_results_tally_rows():
     rows = [{"arm": "bot_rate", "pic": True, "close": 1, "discount": 2},
             {"arm": "bot_rate", "pic": False, "close": 3, "discount": None},
-            {"arm": "normal", "pic": False, "close": None, "discount": None}]
+            {"arm": "normal", "pic": False, "close": None, "discount": None},
+            {"arm": "bot_rate", "trigger": "asked", "pic": True, "close": None, "discount": None}]
     got = wcfi_bot.tally(rows, {2: 3800})
     assert got == [
         {"key": "bot_rate", "fans": 2, "pics": 1, "bought": 1, "cents": 3800, "buy_rate": 0.5, "usd_per_fan": 19.0},
         {"key": "normal", "fans": 1, "pics": 0, "bought": 0, "cents": 0, "buy_rate": 0.0, "usd_per_fan": 0.0},
+        {"key": "asked", "fans": 1, "pics": 1, "bought": 0, "cents": 0, "buy_rate": 0.0, "usd_per_fan": 0.0},
     ], got
 
 

@@ -99,6 +99,7 @@ export interface InboxModel {
   groupCount: number | null;
   pick: number | null;
   locked: boolean;
+  failed: boolean;
 }
 
 export interface InboxScope {
@@ -115,6 +116,15 @@ export interface InboxScope {
   pickKey: string;
 }
 
+const acceptsPick = (groupCount: number | null, group: number) =>
+  groupCount == null || (groupCount > 1 && group <= groupCount);
+
+export function pickEveryModel(models: readonly InboxModel[], group: number | null): Record<string, number | null> {
+  return Object.fromEntries(models.flatMap((m) => m.locked ? [] : [[
+    m.accountId, group != null && acceptsPick(m.groupCount, group) ? group : null,
+  ]]));
+}
+
 export function effectiveInboxScope(
   splits: ReadonlyMap<string, SplitRead>, stored: Readonly<Record<string, number>>,
 ): InboxScope {
@@ -123,9 +133,12 @@ export function effectiveInboxScope(
     const config = s.status === "success" ? s.config : null;
     const lock = lockedGroup(config, s.myGroup);
     const saved = Object.hasOwn(stored, accountId) ? stored[accountId] : null;
-    const stale = config != null && saved != null && (saved > config.group_count || config.group_count <= 1);
+    const stale = config != null && saved != null && !acceptsPick(config.group_count, saved);
     if (stale) invalid[accountId] = saved;
-    return { accountId, groupCount: config?.group_count ?? null, pick: lock ?? (stale ? null : saved), locked: lock != null };
+    return {
+      accountId, groupCount: config?.group_count ?? null, pick: lock ?? (stale ? null : saved), locked: lock != null,
+      failed: s.status === "error",
+    };
   });
   const split = models.filter((m) => m.groupCount == null || m.groupCount > 1);
   const picks = Object.fromEntries(split.flatMap((m) => (m.pick == null ? [] : [[m.accountId, m.pick]])));

@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import {
-  groupOf, inboxGate, lockedGroup, effectiveInboxScope, splitInboxKey, type InboxSplit, type SplitInboxConfig, type SplitRead,
+  groupOf, inboxGate, lockedGroup, effectiveInboxScope, pickEveryModel, splitInboxKey, type InboxSplit, type SplitInboxConfig, type SplitRead,
 } from "./splitInbox";
 
 const config = { group_count: 2, assignments: { f1: 1, f2: 2, f3: 1 } };
@@ -168,10 +168,27 @@ describe("effectiveInboxScope", () => {
   it("lists every Creator with its own count, pick and lock, and keys the picks", () => {
     const scope = effectiveInboxScope(new Map([["a", loaded(config, 2)], ["b", loaded(b)], ["c", none]]), { b: 3, c: 1 });
     expect(scope.models).toEqual([
-      { accountId: "a", groupCount: 2, pick: 2, locked: true },
-      { accountId: "b", groupCount: 3, pick: 3, locked: false },
-      { accountId: "c", groupCount: null, pick: 1, locked: false },
+      { accountId: "a", groupCount: 2, pick: 2, locked: true, failed: false },
+      { accountId: "b", groupCount: 3, pick: 3, locked: false, failed: false },
+      { accountId: "c", groupCount: null, pick: 1, locked: false, failed: false },
     ]);
     expect(scope.pickKey).toBe("a:2,b:3,c:1");
+  });
+});
+
+describe("pickEveryModel", () => {
+  const m = (accountId: string, groupCount: number | null, locked = false) => ({ accountId, groupCount, pick: null, locked, failed: false });
+  const models = [m("a", 3), m("b", 1), m("c", 3, true), m("d", null)];
+  it.each<[string, number | null, Record<string, number | null>]>([
+    ["Inbox 2 on every Creator that has one; others back to All; locked untouched", 2, { a: 2, b: null, d: 2 }],
+    ["Inbox 1 skips an unsplit Creator", 1, { a: 1, b: null, d: 1 }],
+    ["All clears every unlocked Creator", null, { a: null, b: null, d: null }],
+  ])("%s", (_name, group, want) => {
+    const picks = pickEveryModel(models, group);
+    expect(picks).toEqual(want);
+    const splits = new Map<string, SplitRead>(models.flatMap((x) => x.groupCount == null ? [] : [[x.accountId,
+      { status: "success", config: { group_count: x.groupCount, assignments: {} }, myGroup: null } as SplitRead]]));
+    const kept = Object.fromEntries(Object.entries(picks).flatMap(([k, g]) => g == null || !splits.has(k) ? [] : [[k, g]]));
+    expect(effectiveInboxScope(splits, kept).invalid).toEqual({});
   });
 });

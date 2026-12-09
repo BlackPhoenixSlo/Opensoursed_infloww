@@ -46,24 +46,28 @@ RATE_DISCOUNT_CAPTION = "ok u get {pct}% off cause i like ur dick 😈"
 RATE_UNCLEAR_LINE = "mm its kinda hard to see babe 🙈 send me a clearer one and ill rate it properly"
 BOT_OPENER_LINES = ("hahahah im a bot", "send me a dic pic and im gonna rate it", "bet bots cant do that lololo")
 BOT_OPENER_PCT = 50
+WELCOME_LINE = "Hey bb thanks for the sub, what brought you here?? 😄"
+GIF_FIRST_BY = 7
+GIF_ONLY_PCT = 5
 
 LIMITS: dict[str, tuple[float, float]] = {
     "max_turns": (1, 60), "reply_temperature": (0.0, 1.5), "reply_max_chars": (100, 1000),
     "history_tail": (1, 40), "read_wpm": (60, 1000),
     "rate_after_exchanges": (1, 10), "rate_discount_pct": (10, 90), "bot_opener_pct": (0, 100),
+    "gif_first_by": (2, 30), "gif_only_pct": (0, 100),
 }
 VARIANTS_MAX = 8
 TEXT_MAX = 300
 THINK_MAX_S = 60.0
 _INTS = ("max_turns", "reply_max_chars", "history_tail", "read_wpm", "rate_after_exchanges",
-         "rate_discount_pct", "bot_opener_pct")
+         "rate_discount_pct", "bot_opener_pct", "gif_first_by", "gif_only_pct")
 _LISTS = ("style_variants", "breather_variants", "bot_opener_lines")
-_LINES = ("rate_ask_line", "rate_discount_caption", "rate_unclear_line")
+_LINES = ("rate_ask_line", "rate_discount_caption", "rate_unclear_line", "welcome_line")
 _SWITCHES = ("pace_on", "gifs_on", "emojis_on", "rate_pic")
 _PCTS = ("gif_pct", "emoji_pct")
 KEYS = ("max_turns", "questions", *_LISTS, "reply_temperature", "reply_max_chars", "history_tail",
         "read_wpm", "think_s", *_SWITCHES, *_PCTS, "rate_after_exchanges", "rate_discount_pct", *_LINES,
-        "bot_opener_pct")
+        "bot_opener_pct", "gif_first_by", "gif_only_pct")
 DEFAULT_THINK = tuple(wp.THINK_S[k] for k in wp.KINDS)
 
 
@@ -91,6 +95,8 @@ class Settings:
     think_s: tuple[tuple[float, float], ...] = DEFAULT_THINK
     gifs_on: bool = True
     gif_pct: int | None = None
+    gif_first_by: int = GIF_FIRST_BY
+    gif_only_pct: int = GIF_ONLY_PCT
     emojis_on: bool = True
     emoji_pct: int | None = None
     rate_pic: bool = True
@@ -101,6 +107,7 @@ class Settings:
     rate_unclear_line: str = RATE_UNCLEAR_LINE
     bot_opener_pct: int = BOT_OPENER_PCT
     bot_opener_lines: tuple[str, ...] = BOT_OPENER_LINES
+    welcome_line: str = WELCOME_LINE
     ask_order: tuple[str, ...] = field(init=False, repr=False, compare=False)
     _lines: dict[str, str] = field(init=False, repr=False, compare=False)
 
@@ -166,11 +173,13 @@ class Settings:
                 "history_tail": self.history_tail, "pace_on": self.pace_on, "read_wpm": self.read_wpm,
                 "think_s": {k: list(v) for k, v in self.think.items()},
                 "gifs_on": self.gifs_on, "gif_pct": self.gif_pct,
+                "gif_first_by": self.gif_first_by, "gif_only_pct": self.gif_only_pct,
                 "emojis_on": self.emojis_on, "emoji_pct": self.emoji_pct, "rate_pic": self.rate_pic,
                 "rate_after_exchanges": self.rate_after_exchanges, "rate_discount_pct": self.rate_discount_pct,
                 "rate_ask_line": self.rate_ask_line, "rate_discount_caption": self.rate_discount_caption,
                 "rate_unclear_line": self.rate_unclear_line,
-                "bot_opener_pct": self.bot_opener_pct, "bot_opener_lines": list(self.bot_opener_lines)}
+                "bot_opener_pct": self.bot_opener_pct, "bot_opener_lines": list(self.bot_opener_lines),
+                "welcome_line": self.welcome_line}
 
 
 def canonical_steps(steps: dict) -> dict:

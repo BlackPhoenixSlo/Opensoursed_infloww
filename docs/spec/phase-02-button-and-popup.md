@@ -48,7 +48,7 @@ the Sequence cannot be filled and what to fix. Nothing fills itself after a desc
 23. As an owner, I want "Ready to fill." [Fill with content] once the sweep settles and a fresh plan is `ok`, and never an automatic Fill, so that I decide when media is written.
 24. As an owner, I want `no_fit` to say "This Creator's described content cannot fill every paid step of this sequence.", with no describe offer, so that I do not describe in vain.
 25. As an owner, I want `no_paid_steps` to say "No step in this sequence sells anything yet. Put a price on the steps that sell, then fill again.", so that I know the fix.
-26. As an owner, I want `price_conflict` and `price_out_of_range` to name each step and rule ("Step 3 is priced below step 2", "Step 4: $2 is under OnlyFans' $3 minimum") and end "fix the price, then fill again", so that I can fix it in the editor.
+26. (Dropped 2026-12-09: prices never refuse a Fill, so there are no price lines.)
 27. As an owner, I want `already_filled` to say "Every step already has its content." (or, when a free Option is `free_unfilled`, "Every paid step already has its content. No photo left is safe to send free, so the free steps stay empty.", W30 F46), so that a re-press is explained, not silent.
 28. As an owner, I want a `reserved` answer to get its own line, so that a server-side refusal is never a blank dialog.
 29. As an owner, I want no dollar estimate or total in the dialog (a price-rule line may quote that step's own saved price, story 26), so that it never shows an estimate the plan does not return.
@@ -77,8 +77,7 @@ the Sequence cannot be filled and what to fix. Nothing fills itself after a desc
     open dialog's Sequence and last apply status or refusal, and `notices`, a map from Sequence name to
     `{undo, n, m}`. Pure helpers: `dialogFor({status, plan, sweep, refusal})` → the dialog's copy and
     buttons; `canDescribe(plan)`; `noticeCounts(applied)` → `{n, m}` (distinct media ids written, previews
-    included, so Options of one Step sharing a Slice count once; distinct Steps); `conflictLines(options)` → one sentence per flagged
-    Option; `undoPayload(notice)` → `{sequence, undo}` with apply's `undo` list passed verbatim (Phase 1
+    included, so Options of one Step sharing a Slice count once; distinct Steps); `undoPayload(notice)` → `{sequence, undo}` with apply's `undo` list passed verbatim (Phase 1
     `UndoEntry {id, media_ids, previews, price_cents, price_set}`: `price_cents` is the row's price after apply,
     always compared; `price_set: false` on a saved price the Fill did not set, so it survives Undo); `leftNote(result)` → counts of
     `kept` by reason (`edited` → "changed since the Fill", `moved` / `missing` → "moved or deleted");
@@ -132,11 +131,6 @@ the Sequence cannot be filled and what to fix. Nothing fills itself after a desc
   reopening read a fresh plan (`staleTime` 0). The settle edge fires only on an observed running → idle change
   (`useVaultSweep.ts:185-198`), so after `start` resolves `null` the dialog also invalidates the fill-plan key: a
   zero-work answer, or a sweep that ended between polls, still reaches readiness.
-- **Price lines.** `conflictLines` reads prices from the plan's Options (Fixed and planned). A flagged Option with a
-  Fixed price → "Step {j} is priced below step {i}" (i = nearest earlier Step whose price is higher) or, for
-  `price_out_of_range`, "Step {j}: ${amount} is under OnlyFans' $3 minimum" / "is over the $200 cap"; a flagged unpriced
-  Option (its earlier floor above a later Fixed ceiling) → "Step {i} is priced above step {k}" (i = the earlier
-  Step setting the floor, k = the later Fixed Step). Each line ends "fix the price, then fill again".
 - **Access.** Disabled state reuses Vault's reading: `dlAccess(useChatterFolderAccess(accountId))`; `"folders"` or
   `"unknown"` disables the button with the "Ask the owner" title (house: the vault download gate waits on unknown).
   A role without the Vault Pro grant is not detected client-side: Fill works, Describe shows the middleware's
@@ -157,7 +151,6 @@ the Sequence cannot be filled and what to fix. Nothing fills itself after a desc
   status × describe block × sweep state (running, settled with each `sweepAbortedNote` kind, none) × refusal;
   late `answered` / `failed` / `describeRefused` / `undone` for another Creator, Sequence or request id dropped;
   `applied` for a non-open Sequence dropped; second `press` while one is in flight ignored; `reset` clears notices;
-  `conflictLines` per flag shape (Fixed descend, floor over a later Fixed ceiling, under $3, over $200);
   `noticeCounts` with two Options sharing a Slice; `leftNote` per reason; `undoPayload` passes each entry's
   `price_cents` and `price_set` verbatim; `refusalText` table (424 key payload, 429 with `blocked_reason`, 403 `folder_not_allowed`, 403
   role string, 500 string, network error).
@@ -243,8 +236,6 @@ late `ok` for a Sequence not in view is dropped with its Undo list; only the cac
 ASSUMPTION: the dialog reads describe counts and readiness from the fill-plan query, seeded from apply's non-`ok`
 `plan` and refetched on open, reopen, `start` and the settle edge (rung 5: one cache entry, no second read on
 open). Overturned if Phase 1 drops `plan` from the non-`ok` apply answer; then the dialog reads `fill/plan`.
-ASSUMPTION: `conflictLines` reads Fixed and planned prices from the plan's Options and names Steps by the rule in
-Price lines (rung 5). Overturned if the Phase 1 build puts the Step pair and rule in the flag itself.
 ASSUMPTION: the undo reply is Phase 1's `{undone, kept:[{id, reason}]}`; the app shows counts by reason only.
 ASSUMPTION: `reserved` copy reads "This sequence is generated by a script source and is not filled." (rung 5).
 ASSUMPTION: access `"unknown"` disables the button like the vault download gate (rung 3). Overturned if owners see a

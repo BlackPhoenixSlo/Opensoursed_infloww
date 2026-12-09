@@ -14,7 +14,7 @@ function renderFilters(props: Partial<Parameters<typeof FanListFilters>[0]> = {}
   const callbacks = {
     onActiveChange: vi.fn(), onOpenFolderPicker: vi.fn(), onRefresh: vi.fn(), onMarkAllRead: vi.fn(),
     onKeepDrawerOpenChange: vi.fn(), onBlurModeChange: vi.fn(), onCompactMediaChange: vi.fn(), onSortModeChange: vi.fn(),
-    onOpenSplitInbox: vi.fn(), onGroupChange: vi.fn(), onSelectChats: vi.fn(),
+    onOpenSplitInbox: vi.fn(), onGroupChange: vi.fn(), onModelGroupChange: vi.fn(), onSelectChats: vi.fn(),
   };
   renderWithProviders(
     <FanListFilters
@@ -27,6 +27,7 @@ function renderFilters(props: Partial<Parameters<typeof FanListFilters>[0]> = {}
       showInboxSelector
       groupCount={1}
       group={null}
+      inboxModels={null}
       fetching={false}
       markingAll={false}
       hasUnread
@@ -135,9 +136,10 @@ describe("FanListFilters", () => {
     const { onGroupChange } = renderFilters({
       groupCount: 2, groupCustom: true, onModelGroupChange,
       inboxModels: [
-        { accountId: "a", name: "Ann", groupCount: 2, pick: 1, locked: false },
-        { accountId: "b", name: "Bea", groupCount: 3, pick: 2, locked: true },
-        { accountId: "c", name: "Cat", groupCount: 1, pick: null, locked: false },
+        { accountId: "a", name: "Ann", groupCount: 2, pick: 1, locked: false, failed: false },
+        { accountId: "b", name: "Bea", groupCount: 3, pick: 2, locked: true, failed: false },
+        { accountId: "c", name: "Cat", groupCount: 1, pick: null, locked: false, failed: false },
+        { accountId: "d", name: "Dee", groupCount: null, pick: 2, locked: false, failed: true },
       ],
     });
     await user.click(within(filterRow()).getByRole("button", { name: "Custom" }));
@@ -159,22 +161,20 @@ describe("FanListFilters", () => {
     expect(within(bea).getAllByRole("button").every((b) => (b as HTMLButtonElement).disabled)).toBe(true);
     expect(within(perModel).getByLabelText("Set by the owner")).toBeInTheDocument();
     expect(within(perModel).getByText("Not split")).toBeInTheDocument();
+
+    expect(within(perModel).getByText("Couldn't load")).toBeInTheDocument();
+    const dee = within(perModel).getByRole("group", { name: "Dee" });
+    expect(within(dee).getAllByRole("button").map((b) => b.textContent)).toEqual(["All"]);
+    await user.click(within(dee).getByRole("button", { name: "All" }));
+    expect(onModelGroupChange).toHaveBeenLastCalledWith("d", null);
     expect(onGroupChange).not.toHaveBeenCalled();
 
     await user.click(custom);
     expect(within(menu).queryByRole("list", { name: "Inbox per model" })).not.toBeInTheDocument();
   });
 
-  it("offers no \"Custom\" with one model or without a per-model list", async () => {
+  it("offers no \"Custom\" without a per-model list", async () => {
     const user = userEvent.setup();
-    renderFilters({
-      groupCount: 2, onModelGroupChange: vi.fn(),
-      inboxModels: [{ accountId: "a", name: "Ann", groupCount: 2, pick: null, locked: false }],
-    });
-    await user.click(within(filterRow()).getByRole("button", { name: "All inboxes" }));
-    expect(within(screen.getByRole("region", { name: "Inboxes" })).queryByRole("button", { name: "Custom" })).not.toBeInTheDocument();
-    cleanup();
-
     renderFilters({ groupCount: 2, inboxModels: null });
     await user.click(within(filterRow()).getByRole("button", { name: "All inboxes" }));
     expect(within(screen.getByRole("region", { name: "Inboxes" })).queryByRole("button", { name: "Custom" })).not.toBeInTheDocument();

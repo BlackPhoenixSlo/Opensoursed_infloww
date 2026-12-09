@@ -115,8 +115,8 @@
   "after_update": {"mark": "reached", "accepts": 2, "by": {"first": 1, "tick": 0, "retry": 0, "resend": 1}, "restart": {}, "tick": {}, "retry_refused": []}
  },
  "welcome_chatter": {
-  "pre_write": {"mark": "reached", "accepts": 1, "by": {"first": 0, "tick": 1, "retry": 0, "resend": 0}, "restart": {"automation_runs": ["error"]}, "tick": {"automation_runs": ["error", "ok"]}, "retry_refused": []},
-  "accepted": {"mark": "reached", "accepts": 2, "by": {"first": 1, "tick": 1, "retry": 0, "resend": 0}, "restart": {"automation_runs": ["error"]}, "tick": {"automation_runs": ["error", "ok"]}, "retry_refused": []},
+  "pre_write": {"mark": "reached", "accepts": 2, "by": {"first": 0, "tick": 2, "retry": 0, "resend": 0}, "restart": {"automation_runs": ["error"]}, "tick": {"automation_runs": ["error", "ok"]}, "retry_refused": []},
+  "accepted": {"mark": "reached", "accepts": 3, "by": {"first": 1, "tick": 2, "retry": 0, "resend": 0}, "restart": {"automation_runs": ["error"]}, "tick": {"automation_runs": ["error", "ok"]}, "retry_refused": []},
   "after_update": {"mark": "reached", "accepts": 1, "by": {"first": 1, "tick": 0, "retry": 0, "resend": 0}, "restart": {"automation_runs": ["error"]}, "tick": {"automation_runs": ["error", "ok"]}, "retry_refused": []}
  },
  "welcome_closing_ppv": {

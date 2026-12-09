@@ -10,7 +10,7 @@ vi.mock("@/lib/relay", async (orig) => ({
 }));
 
 import { useFan } from "@/hooks/useFan";
-import { OF_USER_STALE_MS, ofUserNameQuery, useOFUser } from "@/hooks/useOFUser";
+import { OF_USER_STALE_MS, ofUserNameKey, ofUserNameQuery, parseOfUserNameKey, useOFUser } from "@/hooks/useOFUser";
 import { makeTestQueryClient } from "@/test-utils";
 
 const NAME = (f: number) => ["of-user", "a", f];
@@ -163,5 +163,18 @@ describe("useOFUser", () => {
     await act(async () => { await result.current.update.mutateAsync({ custom_nickname: "New" }); });
     expect(client.getQueryData(FULL(1))).toMatchObject({ displayName: "New" });
     expect(client.getQueryState(FULL(1))?.isInvalidated).toBe(true);
+  });
+});
+
+describe("parseOfUserNameKey", () => {
+  it.each<[string, readonly unknown[], { aid: string; fanId: string | number } | null]>([
+    ["name key", ofUserNameKey("100", "10000001"), { aid: "100", fanId: 10000001 }],
+    ["snowflake fan stays a string", ofUserNameKey("100", "700045678901234567"), { aid: "100", fanId: "700045678901234567" }],
+    ["full key", ["of-user", "100", 7, "full"], null],
+    ["other head", ["messages", "100", 7], null],
+    ["numeric account", ["of-user", 100, 7], null],
+    ["object fan", ["of-user", "100", {}], null],
+  ])("%s", (_n, key, want) => {
+    expect(parseOfUserNameKey(key)).toEqual(want);
   });
 });

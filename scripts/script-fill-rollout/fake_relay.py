@@ -100,7 +100,7 @@ class Fake:
                          "price_fixed": r["price"] > 0, "flags": flags})
         snap = [[r["id"], r["step"], r["media"], r["previews"], r["price"]] for r in rows]
         fp = hashlib.sha256(json.dumps([snap, writes, c.version.get(name, 0)]).encode()).hexdigest()
-        return {"status": status, "options": opts, "flags": [], "conflict": None, "describe": {},
+        return {"status": status, "options": opts, "flags": [], "describe": {},
                 **({"fingerprint": fp} if self.fingerprint else {})}
 
     def fill_apply(self, c, body):

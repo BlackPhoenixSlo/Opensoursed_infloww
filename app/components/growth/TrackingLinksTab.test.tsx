@@ -83,7 +83,7 @@ const LINKS = [
 ];
 
 let ofResult: { links: unknown[]; username: string | null; url_verified: boolean; of_available: boolean };
-let earnings: { available: boolean; links: unknown[] };
+let earnings: { available: boolean; links: unknown[]; pending?: number };
 let fansResult: unknown;
 let reportTz: string | null;
 let fanLists: unknown[];
@@ -822,6 +822,26 @@ describe("the Dashboard tab", () => {
     for (const t of ["Total clicks", "Total subs", "Subscription CVR"]) expect(value(panel, t), t).toBe("—");
   });
 
+  it("says Counting on Total earnings and Avg ROI while the relay still counts links, never a partial sum", async () => {
+    ofResult.links = [
+      LINK({ id: 1, name: "Link one", clicks: 100, subscribers: 10, promo_cost_cents: 1000 }),
+      LINK({ id: 2, name: "Link two", clicks: 100, subscribers: 10, promo_cost_cents: 1000 }),
+    ];
+    earnings = {
+      available: true,
+      pending: 1,
+      links: [
+        { id: 1, earnings_cents: 5000, earnings_net_cents: 4000, fans_who_spent: 1, fans_counted: 3, net_missing_count: 0 },
+        { id: 2, earnings_cents: null, earnings_net_cents: null, fans_who_spent: null, fans_counted: null, net_missing_count: 0 },
+      ],
+    };
+    const panel = await dashboard();
+    await waitFor(() => expect(value(panel, "Total earnings")).toBe("Counting… 1 link"));
+    expect(value(panel, "Avg ROI")).toBe("Counting… 1 link");
+    expect(card(panel, "Total earnings").getAttribute("title")).toBeNull();
+    expect(value(panel, "Total clicks")).toBe("200");
+  });
+
   it("shows — on Avg CPC, Avg CPS and Avg ROI while no link has a Promo cost, and titles no tile not wired", async () => {
     const panel = await dashboard();
     await waitFor(() => expect(value(panel, "Total clicks")).toBe("200"));
@@ -1230,7 +1250,7 @@ describe("earnings: claimers x the ledger", () => {
   });
 
   it("Details says it is still counting while the relay walks links' fans", async () => {
-    fansResult = { fans: [], counted_from: null, pending: 3 };
+    fansResult = { fans: [], counted_from: null, pending: 3, counting: true };
     await mountWithEarnings();
     fireEvent.click(within(actions("Link one")).getByRole("button", { name: "Details" }));
     const details = await screen.findByRole("region", { name: "Details" });
@@ -1238,10 +1258,41 @@ describe("earnings: claimers x the ledger", () => {
     expect(within(details).queryByText("No data")).toBeNull();
   });
 
+  it("Details says No data for a link already counted while other links still count", async () => {
+    fansResult = { fans: [], counted_from: null, pending: 3, counting: false };
+    await mountWithEarnings();
+    fireEvent.click(within(actions("Link one")).getByRole("button", { name: "Details" }));
+    const details = await screen.findByRole("region", { name: "Details" });
+    expect(await within(details).findByText("No data")).toBeTruthy();
+    expect(within(details).queryByText(/Counting fans from OnlyFans/)).toBeNull();
+  });
+
+  it("Details stops polling once the fans read fails", async () => {
+    fansResult = { fans: [], counted_from: null, pending: 2, counting: true };
+    await mountWithEarnings();
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      fireEvent.click(within(actions("Link one")).getByRole("button", { name: "Details" }));
+      const details = await screen.findByRole("region", { name: "Details" });
+      await within(details).findByText("Counting fans from OnlyFans… 2 links left");
+      const fansReads = () => relayGet.mock.calls.filter(([p]) => /\/fans\?/.test(String(p))).length;
+      const real = relayGet.getMockImplementation()!;
+      relayGet.mockImplementation((path: string) =>
+        /\/fans\?/.test(String(path)) ? Promise.reject(new Error("502")) : real(path));
+      await act(async () => { await vi.advanceTimersByTimeAsync(10_000); });
+      await waitFor(() => expect(within(details).getByText("Unable to load page. Try again later")).toBeTruthy());
+      const failed = fansReads();
+      await act(async () => { await vi.advanceTimersByTimeAsync(60_000); });
+      expect(fansReads()).toBe(failed);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("Details polls while counting and swaps the Counting row for the fans once they land", async () => {
     const row: Record<string, unknown> = { fan_id: 11, name: "Alice", username: "u11", net_missing_count: 0, also_claimed_by: [] };
     for (const k of ["total", "subs", "posts", "messages", "streams", "tips", "other"]) { row[`${k}_cents`] = 0; row[`${k}_net_cents`] = 0; }
-    fansResult = { fans: [], counted_from: null, pending: 2 };
+    fansResult = { fans: [], counted_from: null, pending: 2, counting: true };
     await mountWithEarnings();
     vi.useFakeTimers({ shouldAdvanceTime: true });
     try {
@@ -1250,7 +1301,7 @@ describe("earnings: claimers x the ledger", () => {
       await within(details).findByText("Counting fans from OnlyFans… 2 links left");
       const fansReads = () => relayGet.mock.calls.filter(([p]) => /\/fans\?/.test(String(p))).length;
       const before = fansReads();
-      fansResult = { fans: [row], counted_from: null, pending: 0 };
+      fansResult = { fans: [row], counted_from: null, pending: 0, counting: false };
       await act(async () => { await vi.advanceTimersByTimeAsync(10_000); });
       await waitFor(() => expect(within(details).getByText("Alice")).toBeTruthy());
       expect(fansReads()).toBe(before + 1);

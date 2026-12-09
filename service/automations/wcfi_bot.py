@@ -24,6 +24,7 @@ log = logging.getLogger("of-relay.automation.welcome_chatter_for_info.bot")
 STATE_KEY = wcfi_decide.OPENER_KEY
 BOT, NORMAL = "bot_rate", "normal"
 ARMS = (BOT, NORMAL)
+ASKED = "asked"
 JOKE_LINE = (
     "- your first reply to him joked \"im a bot\" and dared him to send a pic for you to rate. if bots come "
     "up, keep it a playful tease (\"a bot couldnt flirt this good\"); never seriously say you are AI, never "
@@ -39,6 +40,35 @@ _SELF = re.compile(r"\b(?:ai|a\.i|bots?|robots?|chat ?bots?|automat\w*|artificia
 _DENY = re.compile(rf"\bdeny\w*\b.{{0,60}}{_SELF.pattern}|\b(?:you are|you'?re) (?:not|never) (?:an? )?"
                    r"(?:ai|bot|chat ?bot|robot|assistant)\b|\b(?:always|must|insist)\b.{0,40}\b(?:say|claim|insist|"
                    r"act|pretend)\w*\b.{0,30}\b(?:human|real (?:person|girl|woman))\b", re.I)
+
+
+_ENT = (r"(?:(?:ro|chat ?)?bots?|ai|a\.i\.?|chat ?gpt|gpt|automated|automation|artificial|machine|fake|human|"
+        r"real(?: (?:person|girl|woman|human))?|(?:an? )?actual (?:person|girl|human))")
+_FILL = r"(?:\s+(?:a|an|the|just|even|really|actually|some|some kind of|fucking|fkn))*"
+_END = (r"(?=\s*(?:$|[?!.,;:)]|[\U0001F300-\U0001FAFF\u2600-\u27BF]"
+        r"|(?:or|lol|lmao|haha\w*|right|tho|though|huh|fr|rn|arent|aren'?t)\b))")
+_ASK_BOT = re.compile(
+    rf"\b(?:are|r)\s+(?:you|u|ya){_FILL}\s+{_ENT}{_END}"
+    rf"|\b(?:you|u|ya|ur|youre|you'?re){_FILL}\s+{_ENT}{_END}"
+    rf"|\b(?:is\s+)?this{_FILL}\s+{_ENT}{_END}"
+    rf"|\b(?:am i|r i|are we)?\s*(?:talking|chatting|texting|speaking)\s+(?:to|with){_FILL}\s+{_ENT}{_END}"
+    r"|\bis\s+this\s+(?:really\s+|actually\s+|even\s+)?(?:you|u)\s*(?:$|\?|or\b)"
+    rf"|\bis\s+it\s+(?:an?\s+)?{_ENT}\s+or\s+(?:you|u)\b"
+    r"|^\s*(?:an?\s+)?(?:(?:ro|chat ?)?bots?|ai|a\.i\.?|chat ?gpt|automated)\s*\?+\s*$", re.I | re.M)
+
+
+def his_turn(c) -> list[tuple[str, str]]:
+    end = getattr(c, "handoff_index", None)
+    return list(c.messages) if end is None else list(c.messages[:end + 1])
+
+
+def asks_if_bot(messages) -> bool:
+    turn: list[str] = []
+    for d, text in reversed(list(messages)):
+        if d != "in":
+            break
+        turn.append(text or "")
+    return bool(_ASK_BOT.search("\n".join(reversed(turn)).replace("\u2019", "'")))
 
 
 def forbids_ai(*texts: str | None) -> bool:
@@ -87,24 +117,35 @@ async def welcomed(account_id: str, f, now: datetime) -> bool:
     return sub is None or ws.sent_at >= sub
 
 
-async def arm_of(t: _Turn) -> str | None:
+async def arm_of(t: _Turn, *, welcome_recorded: bool | None = None) -> str | None:
+    return (await pick(t, welcome_recorded=welcome_recorded))[0]
+
+
+async def pick(t: _Turn, *, welcome_recorded: bool | None = None) -> tuple[str | None, str | None]:
     cfg = t.cfg
-    if not cfg.bot_on or t.c.rate is not None or t.f.gather_close_at is not None:
-        return None
+    if t.c.rate is not None or t.f.gather_close_at is not None:
+        return None, None
     st = state_of(t.f)
     if st.get("arm") == BOT and pending(t.f):
         legacy_without_ledger = not st.get("lines") and not send_ops.cells()
-        if cfg.bot_blocked or legacy_without_ledger:
-            return None
-        return BOT
-    if pic_rating.is_rated(t.f) or not await eligible(t.f, t.c.messages, t.now):
-        return None
-    arm = arm_for(t.c.fan_id, cfg.settings.bot_opener_pct)
+        if not (cfg.bot_on or cfg.rate_keys and st.get("trigger") == ASKED) or cfg.bot_blocked or legacy_without_ledger:
+            return None, None
+        return BOT, None
+    rated = pic_rating.is_rated(t.f)
+    if not joked(t.f) and not rated and asks_if_bot(his_turn(t.c)):
+        arm = BOT
+    elif not cfg.bot_on or rated or not await eligible(
+            t.f, t.c.messages, t.now, welcome_recorded=welcome_recorded):
+        return None, None
+    else:
+        arm = arm_for(t.c.fan_id, cfg.settings.bot_opener_pct)
     if arm == BOT and cfg.bot_blocked:
         log.info("welcome bot opener blocked, the persona or guardrail forbids admitting AI account=%s fan=%s",
                  cfg.account_id, t.c.fan_id)
-        return None
-    return arm
+        return None, "blocked"
+    if arm == BOT and not cfg.rate_keys:
+        return None, "no_keys"
+    return arm, None
 
 
 async def assign(t: _Turn, anchor: str) -> str:
@@ -114,6 +155,8 @@ async def assign(t: _Turn, anchor: str) -> str:
         patch = {"arm": t.arm, "at": t.now.isoformat(), "anchor": anchor}
         if t.arm == BOT:
             patch["lines"] = list(t.cfg.settings.bot_opener_lines)
+            patch["trigger"] = ASKED if asks_if_bot(his_turn(t.c)) else "arm"
+            patch |= {"sent_at": None, "msg_ids": None, "done_at": None}
         await wcfi_rate.save(t, patch, STATE_KEY)
     return anchor
 
@@ -176,7 +219,8 @@ def _msg_id(v: Any) -> int | None:
 def tally(rows: list[dict[str, Any]], paid: dict[int, int]) -> list[dict[str, Any]]:
     out: dict[str, dict[str, Any]] = {}
     for r in rows:
-        g = out.setdefault(r["arm"], {"key": r["arm"], "fans": 0, "pics": 0, "bought": 0, "cents": 0})
+        key = ASKED if r.get("trigger") == ASKED else r["arm"]
+        g = out.setdefault(key, {"key": key, "fans": 0, "pics": 0, "bought": 0, "cents": 0})
         g["fans"] += 1
         g["pics"] += r["pic"]
         g["bought"] += r["close"] in paid or r["discount"] in paid
@@ -184,7 +228,7 @@ def tally(rows: list[dict[str, Any]], paid: dict[int, int]) -> list[dict[str, An
     for g in out.values():
         g["buy_rate"] = round(g["bought"] / g["fans"], 4)
         g["usd_per_fan"] = round(g["cents"] / 100 / g["fans"], 2)
-    return [out[a] for a in ARMS if a in out]
+    return [out[a] for a in (*ARMS, ASKED) if a in out]
 
 
 async def _pic_fans(s, account_id: str, rows: list[dict[str, Any]]) -> set[int]:
@@ -218,7 +262,7 @@ async def results(account_id: str) -> list[dict[str, Any]]:
                 await wcfi_offers.recover_msg(s, account_id, close)
             rate = d.get(pic_rating.STATE_KEY)
             rate = rate if isinstance(rate, dict) else {}
-            rows.append({"fan": int(fid), "arm": op["arm"], "at": await _anchor(s, account_id, op),
+            rows.append({"fan": int(fid), "arm": op["arm"], "trigger": op.get("trigger"), "at": await _anchor(s, account_id, op),
                          "close": None if close is None else close["msg_id"],
                          "discount": _msg_id(rate.get("discount_msg_id"))})
         pics = await _pic_fans(s, account_id, rows)

@@ -54,7 +54,8 @@ export function dropSeedMessage(
   );
 }
 
-export function seedQueryOptions(accountId: string | null, fanId: FanId | null, limit = SEED_PAGE) {
+// fresh: the chat has a message newer than any seed cached so far.
+export function seedQueryOptions(accountId: string | null, fanId: FanId | null, limit = SEED_PAGE, fresh = false) {
   return {
     queryKey: [...seedKey(accountId, fanId), limit] as const,
     queryFn: () => {
@@ -63,7 +64,8 @@ export function seedQueryOptions(accountId: string | null, fanId: FanId | null, 
         `/admin/messages/${encodeURIComponent(accountId as string)}/${fanId}?${qs.toString()}`,
       );
     },
-    staleTime: 5 * 60 * 1000,
+    staleTime: fresh ? 0 : 5 * 60 * 1000,
+    gcTime: 30 * 60 * 1000,
   };
 }
 
@@ -77,7 +79,6 @@ export function useChatMessagesLocal(opts: {
   const q = useQuery<LocalMessagesResp>({
     ...seedQueryOptions(accountId, fanId, limit),
     enabled: enabled && !!accountId && fanId != null,
-    gcTime: 30 * 60 * 1000,
     refetchOnWindowFocus: false,
     refetchOnMount: false,
   });

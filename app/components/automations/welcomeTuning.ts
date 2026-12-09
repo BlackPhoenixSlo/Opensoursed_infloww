@@ -1,7 +1,7 @@
 export type NumKey = "max_turns" | "reply_temperature" | "reply_max_chars" | "history_tail" | "read_wpm"
-  | "rate_after_exchanges" | "rate_discount_pct" | "bot_opener_pct";
+  | "rate_after_exchanges" | "rate_discount_pct" | "bot_opener_pct" | "gif_first_by" | "gif_only_pct";
 export type ListKey = "style_variants" | "breather_variants" | "bot_opener_lines";
-export type TextKey = "rate_ask_line" | "rate_discount_caption" | "rate_unclear_line";
+export type TextKey = "rate_ask_line" | "rate_discount_caption" | "rate_unclear_line" | "welcome_line";
 export type SwitchKey = "gifs_on" | "emojis_on";
 export type PctKey = "gif_pct" | "emoji_pct";
 export type TuningField =
@@ -21,6 +21,8 @@ export interface TuningJson {
   think_s: Record<string, [number, number]>;
   gifs_on: boolean;
   gif_pct: number | null;
+  gif_first_by: number;
+  gif_only_pct: number;
   emojis_on: boolean;
   emoji_pct: number | null;
   rate_pic: boolean;
@@ -31,6 +33,7 @@ export interface TuningJson {
   rate_unclear_line: string;
   bot_opener_pct: number;
   bot_opener_lines: string[];
+  welcome_line: string;
 }
 export interface TuningMeta {
   defaults: TuningJson;
@@ -51,6 +54,8 @@ export interface TuningDraft {
   breather_variants: string[];
   gifs_on: boolean;
   gif_pct: string;
+  gif_first_by: string;
+  gif_only_pct: string;
   emojis_on: boolean;
   emoji_pct: string;
   rate_pic: boolean;
@@ -61,6 +66,7 @@ export interface TuningDraft {
   rate_unclear_line: string;
   bot_opener_pct: string;
   bot_opener_lines: string[];
+  welcome_line: string;
 }
 
 export type TuningAction =
@@ -81,11 +87,11 @@ export type TuningAction =
   | { type: "q_reset_wording"; key: string; defaults: TuningDraft };
 
 export const NUM_KEYS: NumKey[] = ["max_turns", "reply_temperature", "reply_max_chars", "history_tail", "read_wpm",
-  "rate_after_exchanges", "rate_discount_pct", "bot_opener_pct"];
+  "rate_after_exchanges", "rate_discount_pct", "bot_opener_pct", "gif_first_by", "gif_only_pct"];
 export const LIST_KEYS: ListKey[] = ["style_variants", "breather_variants", "bot_opener_lines"];
 export const SWITCH_KEYS: SwitchKey[] = ["gifs_on", "emojis_on"];
 export const PCT_KEYS: PctKey[] = ["gif_pct", "emoji_pct"];
-export const TEXT_KEYS: TextKey[] = ["rate_ask_line", "rate_discount_caption", "rate_unclear_line"];
+export const TEXT_KEYS: TextKey[] = ["rate_ask_line", "rate_discount_caption", "rate_unclear_line", "welcome_line"];
 
 export const QUESTION_LABELS: Record<string, string> = {
   name: "Name", age: "Age", location: "Where he lives", job: "Job", hobbies: "Hobbies",
@@ -158,6 +164,8 @@ export function draftOf(stored: unknown, meta: TuningMeta, legacyHistoryTail?: u
     breather_variants: [...(strings(t.breather_variants) ?? d.breather_variants)],
     gifs_on: bool(t.gifs_on, d.gifs_on),
     gif_pct: pctDraft(t.gif_pct, d.gif_pct),
+    gif_first_by: String(num(t.gif_first_by, d.gif_first_by)),
+    gif_only_pct: String(num(t.gif_only_pct, d.gif_only_pct)),
     emojis_on: bool(t.emojis_on, d.emojis_on),
     emoji_pct: pctDraft(t.emoji_pct, d.emoji_pct),
     rate_pic: typeof t.rate_pic === "boolean" ? t.rate_pic : d.rate_pic,
@@ -168,6 +176,7 @@ export function draftOf(stored: unknown, meta: TuningMeta, legacyHistoryTail?: u
     rate_unclear_line: text(t.rate_unclear_line, d.rate_unclear_line),
     bot_opener_pct: String(num(t.bot_opener_pct, d.bot_opener_pct)),
     bot_opener_lines: [...(strings(t.bot_opener_lines) ?? d.bot_opener_lines)],
+    welcome_line: text(t.welcome_line, d.welcome_line),
   };
 }
 
@@ -252,10 +261,10 @@ const LABELS: Record<TuningField, string> = {
   max_turns: "Max replies", reply_temperature: "Temperature", reply_max_chars: "Max characters",
   history_tail: "History", read_wpm: "Read speed", pace_on: "Human timing", think_s: "Think time",
   style_variants: "Style lines", breather_variants: "Breather lines", questions: "Questions",
-  gifs_on: "GIFs", gif_pct: "GIF %", emojis_on: "Emojis", emoji_pct: "Emoji %",
+  gifs_on: "GIFs", gif_pct: "GIF %", gif_first_by: "First GIF by reply", gif_only_pct: "GIF-only %", emojis_on: "Emojis", emoji_pct: "Emoji %",
   rate_pic: "Rate his pic", rate_after_exchanges: "Ask after", rate_discount_pct: "Discount",
   rate_ask_line: "Ask line", rate_discount_caption: "Discount caption", rate_unclear_line: "Clearer-pic line",
-  bot_opener_pct: "Bot opener %", bot_opener_lines: "Bot opener lines",
+  bot_opener_pct: "Bot opener %", bot_opener_lines: "Bot opener lines", welcome_line: "Welcome message",
 };
 
 export function tuningErrors(d: TuningDraft, meta: TuningMeta): Partial<Record<TuningField, string>> {

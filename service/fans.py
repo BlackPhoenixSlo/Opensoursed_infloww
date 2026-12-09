@@ -116,6 +116,7 @@ def _row_to_dict(f: Fan) -> dict[str, Any]:
         "persona_location_claimed": f.persona_location_claimed,
         "persona_job_claimed": f.persona_job_claimed,
         "pic_rating": _pic_rating(f.custom_fields),
+        "pic_rating_json": _pic_rating_json(f.custom_fields),
         "profile_last_synced_at": (
             f.profile_last_synced_at.isoformat() if f.profile_last_synced_at else None
         ),
@@ -137,6 +138,24 @@ def _pic_rating(raw: str | None) -> dict[str, Any] | None:
 
     record = pic_rating.last_rating(_safe_load_obj(raw))
     return pic_rating.rating_view(record) if record is not None else None
+
+
+_RATE_STATE_KEYS = ("close_reason", "close_at", "rate_asked_at", "reask_at", "rated_at", "discount_due",
+                    "discount_at", "done_at", "done_reason")
+
+
+def _pic_rating_json(raw: str | None) -> dict[str, Any] | None:
+    if not raw or ('"_welcome_rate"' not in raw and '"_welcome_opener"' not in raw):
+        return None
+    from automations import pic_rating, wcfi_decide
+
+    custom = _safe_load_obj(raw)
+    ratings = pic_rating.ratings_of(custom)
+    if not ratings:
+        return None
+    state = {key: {k: st[k] for k in _RATE_STATE_KEYS if k in st}
+             for key in (pic_rating.STATE_KEY, wcfi_decide.OPENER_KEY) if isinstance(st := custom.get(key), dict)}
+    return {"rating": ratings[0], "history": ratings[1:], "state": state}
 
 
 def _safe_load_obj(raw: str | None) -> dict[str, Any]:

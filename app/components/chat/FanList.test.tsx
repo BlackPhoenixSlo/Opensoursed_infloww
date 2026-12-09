@@ -1685,6 +1685,24 @@ describe("FanList", () => {
     expect(requested()).toContain(`/admin/messages/${ACCOUNT_ID}/${fanIds[2]}?limit=30`);
   });
 
+  it("reuses the local seed a hover cached: a second hover and a press do not re-read it", async () => {
+    serveChats(CHATS);
+    renderFanList();
+    const row = await rowOf("Fixture Fan Three");
+    const seedPath = `/admin/messages/${ACCOUNT_ID}/${FANS[2].id}?limit=30`;
+    const seedReads = () => relayGet.mock.calls.filter(([path]) => path === seedPath).length;
+    const before = seedReads();
+    fireEvent.mouseEnter(row);
+    await vi.waitFor(() => expect(seedReads()).toBe(before + 1));
+    fireEvent.mouseLeave(row);
+    fireEvent.mouseEnter(row);
+    await act(() => new Promise((resolve) => setTimeout(resolve, 200)));
+    expect(seedReads()).toBe(before + 1);
+    fireEvent.pointerDown(row);
+    await act(() => new Promise((resolve) => setTimeout(resolve, 200)));
+    expect(seedReads()).toBe(before + 1);
+  });
+
   function serveUnreadFans(name: string, firstId: number, n: number, { restrictFirst = false } = {}) {
     const fans = Array.from({ length: n }, (_, i) => ({
       id: firstId + i, name: `${name} ${i + 1}`, username: `${name.replace(/ /g, "").toLowerCase()}${i + 1}`,
@@ -1937,7 +1955,10 @@ describe("FanList", () => {
       const user = userEvent.setup();
       const { rerender } = renderFanList();
       await rowOf("Fixture Fan Three");
-      await chooseInbox(user, "Inbox 2");
+      await user.click(within(filterRow()).getByRole("button", { name: "All inboxes" }));
+      const menu = within(screen.getByRole("region", { name: "Inboxes" }));
+      expect(menu.queryByRole("button", { name: "Custom" })).toBeNull();
+      await user.click(await menu.findByRole("button", { name: "Inbox 2" }));
       await vi.waitFor(() => expect(rowOrder()).toEqual(["Fixture Fan Two", "Fixture Fan Three"]));
 
       scopeCreator = OTHER_ACCOUNT.id;
@@ -2035,6 +2056,33 @@ describe("FanList", () => {
       await chooseInbox(user, "Inbox 1");
       expect(await screen.findByRole("alert")).toHaveTextContent("Could not load inbox groups for 1 model");
       expect(screen.queryByRole("button", { name: /Fixture Fan Four/ })).not.toBeInTheDocument();
+    });
+
+    it("a pick on a Creator whose split read failed can be cleared when every other Creator is unsplit", async () => {
+      scopeKind = "all";
+      employeeHydrated = true;
+      ACCOUNTS = [CREATOR_ACCOUNT, OTHER_ACCOUNT];
+      const key = "chatterly:inboxGroup:anon";
+      localStorage.setItem(key, JSON.stringify({ [OTHER_ACCOUNT.id]: 2 }));
+      routeRelay("/admin/split-inbox?", (path) => {
+        const aid = new URLSearchParams(path.split("?")[1]).get("account_id");
+        if (aid === OTHER_ACCOUNT.id) throw new Error("split unavailable");
+        return { account_id: aid, config: { group_count: 1, assignments: {} } };
+      });
+      serveChats(CHATS);
+      const user = userEvent.setup();
+      renderFanList();
+
+      const trigger = await screen.findByTitle("Choose which inbox to show (Split Inbox)");
+      await vi.waitFor(() => expect(trigger).toHaveTextContent("Inbox 2"));
+      await user.click(trigger);
+      const menu = screen.getByRole("region", { name: "Inboxes" });
+      await user.click(within(menu).getByRole("button", { name: "Custom" }));
+      const perModel = within(menu).getByRole("list", { name: "Inbox per model" });
+      expect(await within(perModel).findByText("Couldn't load")).toBeInTheDocument();
+      await user.click(within(within(perModel).getByRole("group", { name: "Other Creator" }))
+        .getByRole("button", { name: "All" }));
+      await vi.waitFor(() => expect(localStorage.getItem(key)).toBeNull());
     });
 
     it("with no match on the first page, the list keeps asking the relay for pages until the group's Fan beyond page one shows", async () => {

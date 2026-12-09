@@ -1359,7 +1359,7 @@ describe("Messages Pro model groups", () => {
     saveGroup([ACCOUNT_ID]);
     renderPage(`/messages-pro?account=${OTHER_ACCOUNT_ID}`);
     expect(await creatorTab(/^Other Creator/)).toHaveAttribute("aria-selected", "true");
-    expect(header().getByRole("button", { name: "All Models" })).toHaveAttribute("aria-pressed", "false");
+    expect(header().getByRole("button", { name: "Night" })).toHaveAttribute("aria-pressed", "false");
     expect(stored().active).toBe("g1");
   });
 
@@ -1388,7 +1388,7 @@ describe("Messages Pro model groups", () => {
     renderPage(`/messages-pro?account=${OTHER_ACCOUNT_ID}`);
     expect(await creatorTab(new RegExp(`^${OTHER_ACCOUNT_ID}`))).toHaveAttribute("aria-selected", "true");
     expect(stored().active).toBe("g1");
-    await userEvent.click(header().getByRole("button", { name: "All Models" }));
+    await userEvent.click(header().getByRole("button", { name: "Night" }));
     expect(header().getByRole("button", { name: "Night" })).toHaveAttribute("aria-pressed", "true");
   });
 
@@ -1401,7 +1401,7 @@ describe("Messages Pro model groups", () => {
     act(() => openNotification(`/messages-pro/${OTHER_ACCOUNT_ID}/200000004?fanTab=Fixture+Fan+Four`));
     await vi.waitFor(() => expect(threadText()).toBe(`Creator ${OTHER_ACCOUNT_ID}, Fan 200000004`));
     expect(await creatorTab(/^Other Creator/)).toHaveAttribute("aria-selected", "true");
-    await userEvent.click(header().getByRole("button", { name: "All Models" }));
+    await userEvent.click(header().getByRole("button", { name: "Night" }));
     expect(header().getByRole("button", { name: "Night" })).toHaveAttribute("aria-pressed", "true");
     await vi.waitFor(() => expect(listedFans()).not.toContain("Fixture Fan Four"));
     expect(await creatorTab(/^Other Creator/)).toBeInTheDocument();
@@ -1444,7 +1444,7 @@ describe("Messages Pro model groups", () => {
     expect(screen.getByRole("textbox", { name: "Group name" })).toHaveValue("");
   });
 
-  it("windows share the group pick while a scoped window keeps its Creator and pings", async () => {
+  it("windows share the group pick; a scoped window keeps its Creator and pings, the group gates the rest", async () => {
     window.localStorage.setItem("chatterly:scope", "all");
     saveGroup([ACCOUNT_ID]);
     function WindowProbe() {
@@ -1459,6 +1459,7 @@ describe("Messages Pro model groups", () => {
           <output aria-label="Active group">{modelGroups?.active?.name ?? "All Models"}</output>
           <output aria-label="Scope">{scope.kind === "model" ? scope.accountId : "all"}</output>
           <output aria-label="Other Creator ping">{String(allows(OTHER_ACCOUNT_ID, FAN_FOUR.id))}</output>
+          <output aria-label="Outside Creator ping">{String(allows("300000099", null))}</output>
         </>
       );
     }
@@ -1469,7 +1470,9 @@ describe("Messages Pro model groups", () => {
     const scopedWindow = renderWindow();
     await userEvent.click(scopedWindow.getByRole("button", { name: "Scope to Other Creator" }));
     expect(allWindow.getByLabelText("Active group")).toHaveTextContent("Night");
-    expect(scopedWindow.getByLabelText("Active group")).toHaveTextContent("All Models");
+    expect(scopedWindow.getByLabelText("Active group")).toHaveTextContent("Night");
+    expect(scopedWindow.getByLabelText("Other Creator ping")).toHaveTextContent("true");
+    expect(scopedWindow.getByLabelText("Outside Creator ping")).toHaveTextContent("false");
     expect(stored().active).toBe("g1");
 
     await act(async () => {
@@ -1478,7 +1481,7 @@ describe("Messages Pro model groups", () => {
       window.dispatchEvent(new StorageEvent("storage", { key: GROUP_KEY, newValue: next }));
     });
     expect(allWindow.getByLabelText("Active group")).toHaveTextContent("Day");
-    expect(scopedWindow.getByLabelText("Active group")).toHaveTextContent("All Models");
+    expect(scopedWindow.getByLabelText("Active group")).toHaveTextContent("Day");
     expect(scopedWindow.getByLabelText("Scope")).toHaveTextContent(OTHER_ACCOUNT_ID);
     expect(scopedWindow.getByLabelText("Other Creator ping")).toHaveTextContent("true");
     expect(stored().active).toBe("g2");

@@ -15,7 +15,7 @@ import { cn } from "@/lib/utils";
 import { useInflowwPalette } from "./InflowwPalette";
 import { InboxSegments } from "./InboxSegments";
 import {
-  buildEdits, fanGroupOf, GROUP_COUNTS, homeGroupOf, initialForm, lockedChatters, pinnedFans, shownGroupCount,
+  buildEdits, fanGroupOf, GROUP_COUNTS, initialForm, isMoved, lockedChatters, movedFans, shownGroupCount,
   splitInboxFormReducer, widestGroupCount, type Stored,
 } from "./splitInboxForm";
 
@@ -104,10 +104,10 @@ function SplitInboxForm({
   const model = scope === "model" ? stored.get(accountIds[0]) : undefined;
   const groupCount = shownGroupCount(form, stored);
   const widest = widestGroupCount(form, stored);
-  const pinned = model ? pinnedFans(form, model) : [];
+  const moved = model ? movedFans(form, model) : [];
   const needle = search.trim().toLowerCase();
   const shownFans = fans.filter((f) => f.accountId === accountIds[0] && (!needle || f.name.toLowerCase().includes(needle)));
-  const locks = lockedChatters(form, stored);
+  const { locks, dropped } = lockedChatters(form, stored);
   const chatterName = (id: string) => roster.find((e) => String(e.chatter_id) === id)?.display_name || id;
   const submit = () => {
     const edits = buildEdits(form, accountIds, scope, model);
@@ -142,13 +142,13 @@ function SplitInboxForm({
         <section aria-labelledby={reassignId} className="mt-4 flex flex-col gap-2">
           <div className="flex items-center justify-between gap-3">
             <h3 id={reassignId} className="text-sm font-medium">Reassign fans to different groups</h3>
-            {pinned.length > 0 && (
+            {moved.length > 0 && (
               <IfButton
                 variant="link"
                 onClick={() => dispatch({ type: "resetFans", stored: Object.keys(model.assignments) })}
                 disabled={save.isPending}
               >
-                Reset {pinned.length} moved {pinned.length === 1 ? "fan" : "fans"}
+                Reset {moved.length} moved {moved.length === 1 ? "fan" : "fans"}
               </IfButton>
             )}
           </div>
@@ -164,10 +164,10 @@ function SplitInboxForm({
             {shownFans.map((f) => {
               const current = fanGroupOf(form, model, f.id);
               return (
-                <li key={String(f.id)} className="flex items-center justify-between gap-3">
+                <li key={String(f.id)} className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
                   <span className="flex min-w-0 items-center gap-1.5 text-sm">
                     <span className="truncate">{f.name}</span>
-                    {current !== homeGroupOf(form, model, f.id) && (
+                    {isMoved(form, model, f.id) && (
                       <span role="img" aria-label="moved" title="Moved from its default inbox" className="size-1.5 shrink-0 rounded-full bg-accent" />
                     )}
                   </span>
@@ -187,6 +187,11 @@ function SplitInboxForm({
           disabled={save.isPending}
           onRemove={(chatterId) => dispatch({ type: "unbindChatter", chatterId })}
         />
+      )}
+      {dropped.length > 0 && (
+        <p className="mt-3 text-sm text-fg-dim">
+          Removed on save (their inbox is above the new group count): {dropped.map(chatterName).join(", ")}
+        </p>
       )}
       {save.error instanceof SplitInboxWriteError ? (
         <div role="alert" className="mt-3 space-y-1 text-sm text-err">

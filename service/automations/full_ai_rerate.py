@@ -45,6 +45,7 @@ class Rerate:
     read: pic_rating.PicRead
     words: str
     prev: dict[str, Any]
+    probs: dict[str, float] | None = None
     at: str = field(default_factory=pic_rating.now_iso)
 
     def descs(self) -> list[str]:
@@ -54,7 +55,8 @@ class Rerate:
         return pic_rating.leaks("\n".join(parts), self.descs())
 
     def record(self) -> dict:
-        return pic_rating.rating_record(self.bucket, self.read.desc, self.read.fields, self.at)
+        return pic_rating.rating_record(self.bucket, self.read.desc, self.read.fields, self.at,
+                                        pic_rating.record_extra(self.probs, self.read.raw))
 
     def json(self) -> dict[str, Any]:
         return {"pic_id": str(self.pic_id), "bucket": self.bucket, "score": pic_rating.SCORES[self.bucket],
@@ -97,7 +99,7 @@ async def _screen_photo(account_id: str, fan_id: int, f: Fan, prev: dict, m, wor
                         client, cache: dict) -> Rerate | None:
     pic_id = int(m.message_id)
     if cached := cache.get("read"):
-        return Rerate(pic_id, cache["bucket"], pic_rating.PicRead(**cached), words, prev)
+        return Rerate(pic_id, cache["bucket"], pic_rating.PicRead(**cached), words, prev, cache.get("probs"))
     now = datetime.utcnow()
     last = pic_rating.parse_iso(cache.get("at"))
     if last is not None and now - last < _RETRY_GAP:
@@ -116,11 +118,12 @@ async def _screen_photo(account_id: str, fan_id: int, f: Fan, prev: dict, m, wor
             entries = fan_state(f, pic_rating.STATE_KEY).get("rerate_verdicts") or {}
             entry = {"at": now.isoformat(), "tries": tries}
             if isinstance(verdict, pic_rating.Rate) and j.read is not None:
-                entry.update(read={k: v for k, v in asdict(j.read).items() if k != "image"}, bucket=verdict.bucket)
+                entry.update(read={k: v for k, v in asdict(j.read).items() if k != "image"}, bucket=verdict.bucket,
+                             probs=j.probs)
             return {pic_rating.STATE_KEY: {"rerate_verdicts": {**entries, str(pic_id): entry}}}
         await pic_rating.update_state(account_id, fan_id, patch)
     if isinstance(verdict, pic_rating.Rate) and j.read is not None:
-        return Rerate(pic_id, verdict.bucket, j.read, words, prev)
+        return Rerate(pic_id, verdict.bucket, j.read, words, prev, j.probs)
     return None
 
 

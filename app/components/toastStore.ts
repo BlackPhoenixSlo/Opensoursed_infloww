@@ -4,7 +4,7 @@ import type { QueryClient } from "@tanstack/react-query";
 import { relay } from "@/lib/relay";
 import { isValidFanId, sameUserId, type FanId } from "@/lib/fanId";
 import type { NotificationUser } from "@/lib/moneyRailStorage";
-import { mergeOFUserName, ofUserNameKey, type OFUserName } from "@/hooks/useOFUser";
+import { mergeOFUserName, ofUserNameKey, parseOfUserNameKey, type OFUserName } from "@/hooks/useOFUser";
 import { findFanChatRow, toUtcIso, type ChatTarget } from "@/hooks/useInboxRealtime";
 import { fanSources, pickFanName } from "@/lib/fanName";
 import { FAN_TAB_PARAM, fanTabOf, notificationHref } from "@/lib/notificationLink";
@@ -148,15 +148,16 @@ export function namedArrival(qc: QueryClient, a: Arrival): Arrival {
 
 export function nameLateToasts(qc: QueryClient): () => void {
   return qc.getQueryCache().subscribe((e) => {
-    const [head, aid, fanId] = e.query.queryKey;
-    if (e.type !== "updated" || head !== "of-user" || e.query.queryKey.length !== 3 || typeof aid !== "string") return;
-    const nameless = currentToasts.filter((t) =>
-      !t.user?.name && t.user?.id != null && t.accountId === aid && sameUserId(t.user.id, fanId as FanId));
+    const key = e.type === "updated" ? parseOfUserNameKey(e.query.queryKey) : null;
+    if (!key) return;
+    const nameless = currentToasts.flatMap((t) =>
+      !t.user?.name && t.user?.id != null && t.accountId === key.aid && sameUserId(t.user.id, key.fanId)
+        ? [{ t, prior: t.user, id: t.user.id }] : []);
     if (!nameless.length) return;
     queueMicrotask(() => {
-      for (const t of nameless) {
-        const user = knownFanUser(qc, aid, t.user!.id!, t.user!);
-        if (user.name) patchToast(aid, t.id, { user, href: withFanTab(t.href, user.name) });
+      for (const { t, prior, id } of nameless) {
+        const user = knownFanUser(qc, key.aid, id, prior);
+        if (user.name) patchToast(key.aid, t.id, { user, href: withFanTab(t.href, user.name) });
       }
     });
   });

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import ipaddress
+import math
 import time
 import zlib
 from collections import OrderedDict
@@ -43,16 +44,15 @@ def should_push(sub: Any, notice: Any, accounts: Optional[frozenset], platform: 
 
 def dm_at(frame: Mapping) -> float | None:
     msg = frame.get("api2_chat_message")
-    at = parse_iso(msg.get("createdAt")) if isinstance(msg, Mapping) else None
+    raw = msg.get("createdAt") if isinstance(msg, Mapping) else None
+    if isinstance(raw, (int, float)) and not isinstance(raw, bool):
+        return raw / 1000 if math.isfinite(raw) else None
+    at = parse_iso(raw)
     return None if at is None else at.replace(tzinfo=timezone.utc).timestamp()
 
 
 def fresh_at(at: float | None, now: float) -> bool:
     return at is not None and abs(now - at) <= DM_FRESH_S
-
-
-def dm_fresh(frame: Mapping, now: float) -> bool:
-    return "api2_chat_message" not in frame or fresh_at(dm_at(frame), now)
 
 
 def wanted(sub: Any, notice: Any, platform: str) -> bool:

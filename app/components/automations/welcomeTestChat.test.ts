@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import {
-  botLine, buildTurnPayload, canAttach, canBuy, canSend, endLine, factsLine, FAN_TEXT_MAX, gifLine, initWelcomeTest, paceLine, pickLine,
+  automationWelcome, botLine, buildTurnPayload, canAttach, canBuy, canSend, endLine, fanCardRows, FAN_NAME_MAX, FAN_TEXT_MAX, gifLine, initWelcomeTest, latestRating, paceLine, pickLine,
   progressLine, rateLine, settingsLine, welcomeTestReducer,
   type Part, type RateView, type TurnMeta, type TurnResponse, type WelcomeTestAction, type WelcomeTestState,
 } from "./welcomeTestChat";
@@ -25,7 +25,24 @@ describe("welcomeTestReducer", () => {
   it("start opens a fresh chat in flight with no messages (the AI speaks first)", () => {
     const s = run(initWelcomeTest(), typed("x"), start);
     expect(s).toMatchObject({ chatId: "c1", messages: [], inFlight: true, text: "", seq: 1, ended: null });
-    expect(buildTurnPayload(s, "acc")).toEqual({ account_id: "acc", chat_id: "c1", messages: [], fan_state: {} });
+    expect(buildTurnPayload(s, "acc")).toEqual({ account_id: "acc", chat_id: "c1", messages: [], fan_state: {}, fan_name: "Mike" });
+  });
+
+  it("start with a welcome asks the service to render it, the rendered line is our first bubble; his reply sends both", () => {
+    const s0 = run(initWelcomeTest(), typed("x"), { type: "start", chatId: "c1", welcome: "  hey {name} " });
+    expect(s0).toMatchObject({ chatId: "c1", messages: [], inFlight: true, text: "", seq: 1 });
+    expect(buildTurnPayload(s0, "acc")).toMatchObject({ messages: [], welcome: "hey {name}", fan_name: "Mike" });
+    const s = run(s0, result(s0, reply(["hey Mike"], { fan_state: {} })));
+    expect(s).toMatchObject({ messages: [{ dir: "out", text: "hey Mike" }], inFlight: false });
+    expect(canSend(run(s, typed("hi")))).toBe(true);
+    const sent = run(s, typed("hi"), { type: "send" });
+    expect(sent.inFlight).toBe(true);
+    expect(buildTurnPayload(sent, "acc")?.messages).toEqual([{ dir: "out", text: "hey Mike" }, { dir: "in", text: "hi" }]);
+    expect(buildTurnPayload(sent, "acc")).not.toHaveProperty("welcome");
+  });
+
+  it("a blank welcome falls back to the AI opening the chat", () => {
+    expect(run(initWelcomeTest(), { type: "start", chatId: "c1", welcome: "  " })).toMatchObject({ messages: [], inFlight: true });
   });
 
   it("the opener's parts become AI bubbles and its fan_state is kept", () => {
@@ -97,16 +114,33 @@ describe("canSend", () => {
 });
 
 describe("lines", () => {
-  it.each<[Record<string, string | boolean>, string]>([
-    [{}, "Learned: nothing yet"],
-    [{ real_name: "Mike", his_age: "31" }, "Learned: name: Mike · age: 31"],
-    [{ home_city: "Austin", likes_ass: true, likes_boobs: true }, "Learned: city: Austin · likes: boobs, ass"],
-  ])("factsLine(%j)", (facts, want) => {
-    expect(factsLine(facts)).toBe(want);
+  it.each<[Record<string, string | boolean>, Record<string, string>]>([
+    [{}, { Name: "—", Age: "—", City: "—", Country: "—", Job: "—", Hobbies: "—", Lately: "—", Into: "—", Likes: "—" }],
+    [{ real_name: "Mike", his_age: "31" }, { Name: "Mike", Age: "31", City: "—" }],
+    [{ home_city: "Austin", likes_ass: true, likes_boobs: true }, { City: "Austin", Likes: "boobs, ass" }],
+    [{ occupation: "", home_country: "USA" }, { Job: "—", Country: "USA" }],
+  ])("fanCardRows(%j)", (facts, want) => {
+    const rows = fanCardRows(facts);
+    expect(rows.map(([k]) => k)).toEqual(["Name", "Age", "City", "Country", "Job", "Hobbies", "Lately", "Into", "Likes"]);
+    expect(Object.fromEntries(rows)).toMatchObject(want);
   });
   it("progress shows his count against the cutoff once known", () => {
     expect(progressLine(initWelcomeTest())).toBeNull();
     expect(progressLine(opened())).toBe("Fan messages 0/10");
+  });
+});
+
+describe("automationWelcome", () => {
+  const rule = (over: object) => ({ kind: "send_welcome", is_enabled: true, payload: {}, ...over });
+  it.each<[string, object[], string | null]>([
+    ["no rules", [], null],
+    ["no message", [rule({})], null],
+    ["string message", [rule({ payload: { message: " hi bb " } })], "hi bb"],
+    ["first non-blank variant", [rule({ payload: { message: ["", "one", "two"] } })], "one"],
+    ["disabled rule", [rule({ is_enabled: false, payload: { message: "hi" } })], null],
+    ["other kind", [rule({ kind: "welcome_chatter_for_info", payload: { message: "hi" } })], null],
+  ])("%s", (_, rules, want) => {
+    expect(automationWelcome(rules as Parameters<typeof automationWelcome>[0])).toBe(want);
   });
 });
 
@@ -175,6 +209,9 @@ describe("GIF parts", () => {
     ["writer added none", { mode: "allow", why: "Jev fits 0.70, alone 0.10", tag: null },
       "GIF offered (Jev fits 0.70, alone 0.10) · writer added none"],
     ["skipped", { mode: "skip", why: "GIFs off", tag: null }, "no GIF (GIFs off)"],
+    ["forced first GIF", { mode: "force", why: "first 7", tag: "flirty", delay_s: 2.04 },
+      "GIF forced (first 7) · sent flirty after 2s"],
+    ["GIF replaces text", { mode: "force_solo", why: "5%", tag: "laugh" }, "GIF replaces text (5%) · sent laugh"],
   ])("gifLine: %s", (_n, gif, want) => {
     expect(gifLine({ ...META, gif })).toBe(want);
   });
@@ -212,8 +249,11 @@ describe("rate step", () => {
   });
 
   it.each<[string, () => WelcomeTestState, boolean]>([
-    ["before the close", opened, false],
+    ["not started", initWelcomeTest, false],
+    ["opening in flight", () => run(initWelcomeTest(), start), false],
+    ["his turn before the close", opened, true],
     ["in the step", inStep, true],
+    ["ended", () => { const s = run(opened(), typed("x"), { type: "send" }); return run(s, result(s, closed(null))); }, false],
     ["in flight", () => run(inStep(), typed("x"), { type: "send" }), false],
   ])("canAttach %s → %s", (_n, mk, want) => {
     expect(canAttach(mk())).toBe(want);
@@ -238,6 +278,20 @@ describe("rate step", () => {
     const s2 = run(s1, result(s1, reply(["send a clearer one"], { rate })));
     expect(rateLine(s2)).toBe(
       "Rate step: asked for a clearer pic · his turns 0/2 since the PPV, no buy · Jev: unclear · odds: unclear 0.60, nice 0.30");
+  });
+
+  it("a preset pick attaches only if it is still the latest pick in the same chat", () => {
+    const tok = (s: WelcomeTestState) => s.picking + 1;
+    const s0 = inStep();
+    const p1 = tok(s0);
+    const s1 = run(s0, { type: "picking" });
+    expect(run(s1, { type: "attach", photo: PIC, chatId: "c1", pick: p1 }).photo).toBe(PIC);
+    const s2 = run(s1, { type: "picking" });
+    expect(run(s2, { type: "attach", photo: PIC, chatId: "c1", pick: p1 }).photo).toBeNull();
+    expect(run(s1, { type: "attach", photo: "data:image/jpeg;base64,BB" }, { type: "attach", photo: PIC, chatId: "c1", pick: p1 }).photo)
+      .toBe("data:image/jpeg;base64,BB");
+    const other = run(s1, { type: "start", chatId: "c2" });
+    expect(run(other, { type: "attach", photo: PIC, chatId: "c1", pick: other.picking }).photo).toBeNull();
   });
 
   it("detach drops the attached photo", () => {
@@ -286,9 +340,8 @@ describe("rate step", () => {
 
 describe("bot opener", () => {
   const LINES = ["hahahah im a bot", "send me a dic pic and im gonna rate it", "bet bots cant do that lololo"];
-  const forced = () => run(initWelcomeTest(), { type: "bot_opener", on: true }, start);
   const botSent = () => {
-    const s0 = forced();
+    const s0 = run(initWelcomeTest(), start);
     const s1 = run(s0, result(s0, reply(["heyy"])), typed("hi"), { type: "send" });
     return run(s1, result(s1, reply(LINES, {
       fan_state: { turn_counter: 2, bot: { asked_n: 3, rated: false } },
@@ -296,11 +349,7 @@ describe("bot opener", () => {
     })));
   };
 
-  it("the toggle survives New chat and rides every turn payload", () => {
-    const s = forced();
-    expect(s.botOpener).toBe(true);
-    expect(buildTurnPayload(s, "acc")?.bot_opener).toBe(true);
-    expect(run(s, start).botOpener).toBe(true);
+  it("the payload never carries a bot opener switch", () => {
     expect(buildTurnPayload(run(initWelcomeTest(), start), "acc")).not.toHaveProperty("bot_opener");
   });
 
@@ -329,14 +378,61 @@ describe("bot opener", () => {
     expect(botLine(s4)).toBe("Bot opener: re-rated his new pic against the last · Jev: big · saw: another");
   });
 
+  it("the rating JSON stays after the bot view clears and a re-rate replaces it; New chat drops it", () => {
+    const s1 = run(botSent(), { type: "attach", photo: PIC }, { type: "send" });
+    const first = { verdict: "rated", jev: { probs: { big: 0.8 } } };
+    const fan_state = { turn_counter: 3, bot: { asked_n: 3, rated: true } };
+    const s2 = run(s1, result(s1, reply(["wow"], { fan_state, bot: { step: "rated", bucket: "big", desc: "a", json: first } })));
+    expect(s2.ratingJson).toEqual(first);
+    const s3 = run(s2, typed("thx"), { type: "send" });
+    const s4 = run(s3, result(s3, reply(["hehe"], { fan_state })));
+    expect(s4.bot).toBeNull();
+    expect(s4.ratingJson).toEqual(first);
+    const s5 = run(s4, { type: "attach", photo: PIC }, { type: "send" });
+    const again = { verdict: "rerated", changes: ["looks thicker"] };
+    const s6 = run(s5, result(s5, reply(["again"], { fan_state, bot: { step: "rerated", bucket: "big", desc: "b", json: again } })));
+    expect(s6.ratingJson).toEqual(again);
+    expect(run(s6, start).ratingJson).toBeNull();
+  });
+
   it.each<["blocked" | "no_keys", string]>([
     ["blocked", "Bot opener: skipped: the persona forbids admitting AI"],
     ["no_keys", "Bot opener: skipped: no Qwen/Jev key"],
   ])("skip %s", (step, want) => {
-    const s0 = forced();
+    const s0 = run(initWelcomeTest(), start);
     const s1 = run(s0, result(s0, reply(["heyy"])), typed("hi"), { type: "send" });
     const s2 = run(s1, result(s1, reply(["hey u"], { bot: { step, bucket: null, desc: null } })));
     expect(botLine(s2)).toBe(want);
-    expect(canAttach(s2)).toBe(false);
+    expect(canAttach(s2)).toBe(true);
+  });
+});
+
+describe("fan card", () => {
+  const named = (name: string): WelcomeTestAction => ({ type: "fan_name", name });
+  it.each<[string, WelcomeTestAction[], string]>([
+    ["default", [], "Mike"],
+    ["edited before Start", [named("Dave")], "Dave"],
+    ["capped", [named("x".repeat(99))], "x".repeat(FAN_NAME_MAX)],
+    ["locked once started", [start, named("Dave")], "Mike"],
+    ["kept on New chat", [named("Dave"), start, { type: "start", chatId: "c2" }], "Dave"],
+  ])("fan name: %s", (_, actions, want) => {
+    expect(run(initWelcomeTest(), ...actions).fanName).toBe(want);
+  });
+  it("editable again after the chat ended; blank name is not sent", () => {
+    const s = run(initWelcomeTest(), start);
+    const ended = run(s, result(s, closed(null)), named("  "));
+    expect(ended.fanName).toBe("  ");
+    expect(buildTurnPayload(run(ended, { type: "start", chatId: "c2" }), "acc")).not.toHaveProperty("fan_name");
+  });
+  it("facts, nickname and the stored rating fill from each turn; New chat clears them", () => {
+    const s = run(initWelcomeTest(), start);
+    const rating = { bucket: "big", score: 8, desc: "veiny", fields: null, at: "t" };
+    const s1 = run(s, result(s, reply(["hey"], {
+      facts: { home_city: "Berlin" }, nickname: "Mike/Berlin", fan_state: { ratings: [rating] } })));
+    expect(Object.fromEntries(fanCardRows(s1.facts)).City).toBe("Berlin");
+    expect(s1.nickname).toBe("Mike/Berlin");
+    expect(latestRating(s1)).toEqual(rating);
+    const s2 = run(s1, { type: "start", chatId: "c2" });
+    expect([s2.nickname, s2.facts, latestRating(s2)]).toEqual(["", {}, null]);
   });
 });

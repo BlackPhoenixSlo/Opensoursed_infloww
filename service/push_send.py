@@ -111,6 +111,7 @@ class _Job(NamedTuple):
     durable: bool
     bound: Binding
     seen: pd.Seen
+    platform: str
     src_s: float | None = None
 
 
@@ -150,8 +151,7 @@ async def _platform(aid: str) -> str | None:
     if hit is None or now - hit[0] > PLATFORM_TTL_S:
         import accounts
         try:
-            meta = await asyncio.to_thread(accounts.load_meta, aid, strict=True)
-            hit = (now, (meta or {}).get("platform") or "onlyfans")
+            hit = (now, await asyncio.to_thread(accounts.get_platform, aid, strict=True))
         except Exception:
             log.warning("push platform read failed account=%s", aid, exc_info=True)
             return None
@@ -216,14 +216,16 @@ async def _dispatch() -> None:
             notices = pn.notices_for(frame)
             if not notices:
                 continue
-            if not pd.dm_fresh(frame, time.time()):
+            is_dm = "api2_chat_message" in frame
+            src_s = pd.dm_at(frame) if is_dm else None
+            if is_dm and not pd.fresh_at(src_s, time.time()):
                 _n["stale"] += 1
                 continue
             marks = await _creator_marks()
             notices = [replace(n, creator=marks.get(n.account_id)) for n in notices]
             durable = "purchase_notified" in frame
-            src_s = pd.dm_at(frame) if "api2_chat_message" in frame else None
             plat = {n.account_id: await _platform(n.account_id) for n in notices}
+            _n["no_platform"] += sum(plat[n.account_id] is None for n in notices)
             notices = [n for n in notices if plat[n.account_id] is not None]
             if any(n.fan_id is not None for n in notices):
                 await split_inbox.warm({n.account_id for n in notices})
@@ -253,7 +255,7 @@ async def _dispatch() -> None:
                                 _n["skipped"] += 1
                                 continue
                         sub.seen.add(n.tag, now)
-                        _to_worker(_Job(t0, sub.id, n, 0, durable, bound, sub.seen, src_s))
+                        _to_worker(_Job(t0, sub.id, n, 0, durable, bound, sub.seen, plat[n.account_id], src_s))
         except Exception:
             log.exception("push dispatch failed")
 
@@ -275,7 +277,6 @@ async def _work(q: asyncio.Queue) -> None:
 async def _deliver(sub: Sub, job: _Job) -> None:
     n = job.notice
     accounts = await _scope(sub)
-    plat = await _platform(n.account_id)
     if n.fan_id is not None and sub.kind == "chatter":
         await split_inbox.warm({n.account_id})
     if (sub := _current(sub.id, job.bound)) is None:
@@ -283,7 +284,7 @@ async def _deliver(sub: Sub, job: _Job) -> None:
     if accounts is None:
         await prune(sub.id, "dead session", job.bound)
         return
-    if accounts is False or plat is None or not _in_group(sub, n) or not pd.should_push(sub, n, accounts, plat, None):
+    if accounts is False or not _in_group(sub, n) or not pd.should_push(sub, n, accounts, job.platform, None):
         return _skip(job)
     if _off(sub):
         return _skip(job, "off_native")
@@ -685,7 +686,7 @@ def stats() -> dict:
     lat = sorted(_lat_ms)
     return {"disabled": _disabled, "subs": len(_subs),
             **{k: _n[k] for k in ("sent", "pruned", "dropped", "failed", "forbidden", "retries", "skipped",
-                                  "off_hosts", "off_native", "stale")},
+                                  "off_hosts", "off_native", "stale", "no_platform")},
             "native": {p: {k: _n[f"{p}:{k}"] for k in ("sent", "failed", "pruned")} for p in push_native.PROVIDERS},
             "inbox": _inbox.qsize() if _inbox is not None else 0,
             "queued": sum(q.qsize() for q in _workers), "retry_pending": len(_retries),

@@ -1,10 +1,10 @@
 import { QueryClientProvider } from "@tanstack/react-query";
 import { act, cleanup, renderHook, waitFor } from "@testing-library/react";
 import type { ReactNode } from "react";
-import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest";
+import { afterEach, expect, it, onTestFinished, vi } from "vitest";
 
 import { ModelGroupProvider, useModelGroups } from "@/contexts/ModelGroupContext";
-import { pickEveryModel, useInboxGroup } from "@/components/chat/useInboxGroup";
+import { useInboxGroup } from "@/components/chat/useInboxGroup";
 import { resetCellFlagForTests } from "@/lib/cellFlag";
 import { inboxGroupStorageKey } from "@/lib/inboxGroupPicks";
 import { modelGroupStorageKey } from "@/lib/modelGroups";
@@ -99,9 +99,9 @@ it("moves a legacy all-key onto its Creators, then writes per Creator", async ()
   localStorage.setItem(storageKey, JSON.stringify({ "10,20": 2 }));
   const { result } = renderHook(() => useInboxGroup(["10", "20"]));
   try {
-    await waitFor(() => expect(JSON.parse(localStorage.getItem(storageKey)!)).toEqual({ "10": 2, "20": 2 }));
-    expect(result.current.group).toBe(2);
+    await waitFor(() => expect(result.current.group).toBe(2));
     act(() => result.current.setModelGroup("10", 1));
+    expect(JSON.parse(localStorage.getItem(storageKey)!)).toEqual({ "10": 1, "20": 2 });
     expect(result.current.custom).toBe(true);
     act(() => result.current.setGroup(2));
     expect(JSON.parse(localStorage.getItem(storageKey)!)).toEqual({ "10": 2, "20": 2 });
@@ -124,16 +124,6 @@ it("clears a stale pick for that Creator only", async () => {
   } finally {
     localStorage.removeItem(storageKey);
   }
-});
-
-describe("pickEveryModel", () => {
-  const m = (accountId: string, groupCount: number | null, locked = false) => ({ accountId, groupCount, pick: null, locked });
-  it.each<[string, number | null, Record<string, number | null>]>([
-    ["Inbox 2 on every Creator that has one; others back to All; locked untouched", 2, { a: 2, b: null, d: 2 }],
-    ["All clears every unlocked Creator", null, { a: null, b: null, d: null }],
-  ])("%s", (_name, group, want) => {
-    expect(pickEveryModel([m("a", 3), m("b", 1), m("c", 3, true), m("d", null)], group)).toEqual(want);
-  });
 });
 
 it.each<[string, string[] | null, boolean, boolean]>([

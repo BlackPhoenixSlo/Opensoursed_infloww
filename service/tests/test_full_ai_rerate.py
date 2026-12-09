@@ -54,8 +54,9 @@ class Fakes:
             self.reads.append(words)
             self.jev.append(NEW_DESC)
             return pic_rating.Judged(pic_rating.PicRead(NEW_DESC, dict(FIELDS), pic_rating.READ_MODEL,
-                                                        image="data:image/jpeg;base64,TURNED"),
-                                    self.bucket, {self.bucket: 0.9} if self.bucket else None)
+                                                        image="data:image/jpeg;base64,TURNED",
+                                                        raw={"description": NEW_DESC, **FIELDS}),
+                                    self.bucket, {self.bucket: 0.91234} if self.bucket else None)
 
         pic_rating.keys_ready, pic_rating.fetch_image, pic_rating.judge = keys, fetch, judge
         try:
@@ -124,6 +125,7 @@ async def case_rerate_fires_with_the_comparison_and_saves_the_rating():
     assert not any("ppv" in p for p in reply["parts"]), reply["parts"]
     st = _st(await get_fan(aid, fan))
     assert st["rating"]["bucket"] == "big" and st["rating"]["desc"] == NEW_DESC[:pic_rating.DESC_KEEP], st
+    assert st["rating"]["probs"]["big"] == 0.912 and st["rating"]["read"] == FIELDS, st["rating"]
     assert st["history"] == [old] and st["seen"] == [str(mid)], st
     assert "discount_at" not in st and "discount_due" not in st, st
 

@@ -36,6 +36,15 @@ const view = (s: PlaybackState) => ({
   shown: s.messages.slice(0, s.shown).map((b) => b.text || b.tag), seen: seenShown(s), typing: typingShown(s),
 });
 
+describe("start with a welcome", () => {
+  it("shows the rendered welcome bubble at once, nothing plays, and he can send", () => {
+    const s0 = run(initPlayback(), { type: "start", chatId: "c1", welcome: "hey {name}" });
+    const s = run(s0, result(s0, reply(["hey bb"])), { type: "edit", text: "hi" });
+    expect(view(s)).toEqual({ shown: ["hey bb"], seen: false, typing: false });
+    expect(canSendNow(s)).toBe(true);
+  });
+});
+
 describe("beatsOf", () => {
   const out = (text: string, extra: Partial<Bubble> = {}): Bubble => ({ dir: "out", text, ...extra });
   it.each<[string, Bubble[], TurnResponse, { seen_s: number; typing_s: number }[]]>([

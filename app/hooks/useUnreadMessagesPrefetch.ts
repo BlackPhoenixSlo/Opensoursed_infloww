@@ -92,8 +92,7 @@ export function useUnreadMessagesPrefetch(
     if (!ready) return;
     for (const w of latest.current.firstTier) {
       if (!claim(qc, tried.current, w)) continue;
-      // staleTime 0: a seed cached before this message arrived lacks it
-      void qc.prefetchQuery({ ...seedQueryOptions(w.aid, w.fid), staleTime: 0 });
+      void qc.prefetchQuery(seedQueryOptions(w.aid, w.fid, undefined, true));
       chain.current = chain.current.then(() => prefetchChatMessages(qc, w.aid, w.fid));
     }
   }, [ready, signature, qc]);

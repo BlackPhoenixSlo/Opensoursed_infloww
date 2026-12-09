@@ -218,7 +218,7 @@ def case_ae_sequence_worked():
     assert (o[7]["media"], o[7]["previews"]) == ([13], [])
     assert [o[s]["price_cents"] for s in (3, 5, 7)] == [1000, 5000, 7500]
     assert all(o[s]["role"] == "chat" and o[s]["media"] == [] for s in (2, 4, 6, 8, 13))
-    assert p["conflict"] is None and p["flags"] == []
+    assert p["flags"] == []
 
 
 def _send_pos(items):
@@ -600,7 +600,7 @@ def case_free_leniency():
 
 def _priced(steps, items=WHITE, **kw):
     p = _plan(_seq(steps), items, **kw)
-    return p["status"], p["conflict"], {s: o["price_cents"] for s, o in _opts(p).items()
+    return p["status"], None, {s: o["price_cents"] for s, o in _opts(p).items()
                                         if not isinstance(s, tuple) and o["role"] == "paid_media"}
 
 
@@ -615,26 +615,23 @@ def case_pricing_table():
     rows = [
         ({3: ("1/2, ppv", "only $15 babe", 0, ()), 7: ("2/2, ppv", "", 0, ())}, "ok", None, {3: 1500, 7: 5000},
          "quote kept unclamped"),
-        ({3: ("1/1, ppv", "just $2", 0, ())}, "price_out_of_range",
-         {"step": 3, "rule": "under_min", "price_cents": 200}, None, "$2 quote"),
-        ({3: ("1/2, ppv", "", 5000, ()), 7: ("2/2, ppv", "for $20", 0, ())}, "price_conflict",
-         {"step": 7, "rule": "quote_unholdable", "price_cents": 2000}, None, "quote under an earlier price"),
-        ({3: ("1/2, ppv", "$80", 0, ()), 7: ("2/2, ppv", "", 5000, ())}, "price_conflict",
-         {"step": 3, "rule": "quote_unholdable", "price_cents": 8000}, None, "quote over a later Fixed"),
+        ({3: ("1/1, ppv", "just $2", 0, ())}, "ok", None, {3: 5000}, "$2 quote: ignored, List price"),
+        ({3: ("1/2, ppv", "", 5000, ()), 7: ("2/2, ppv", "for $20", 0, ())}, "ok", None, {3: 5000, 7: 2000},
+         "quote under an earlier price: the text wins, still filled"),
+        ({3: ("1/2, ppv", "$80", 0, ()), 7: ("2/2, ppv", "", 5000, ())}, "ok", None, {3: 8000, 7: 5000},
+         "quote over a later Fixed: the text wins, still filled"),
         ({3: ("1/2, ppv", "", 3967, ()), 7: ("2/2, ppv", "pic", 0, ())}, "ok", None, {3: 3967, 7: 5000},
          "list above the earlier Fixed stays"),
         ({3: ("1/2, ppv", "", 1933, ()), 5: ("2/3", "a pic", 0, ()), 7: ("3/3, ppv", "", 3967, ())}, "ok", None,
          {3: 1933, 5: 3967, 7: 3967}, "clamped down to the next Fixed (list $50 > $39.67)"),
         ({3: ("1/2, ppv", "", 5000, ()), 5: ("2/2", "a pic", 0, ())}, "ok", None, {3: 5000, 5: 7500},
          "clamp up: $10 list after a $50 Fixed climbs the ladder to $75"),
-        ({3: ("1/2, ppv", "", 5000, ()), 7: ("2/2, ppv", "", 3000, ())}, "price_conflict",
-         {"step": 7, "rule": "below_earlier", "price_cents": 3000}, None, "descending Fixed"),
-        ({3: ("1/1, ppv", "", 250, ())}, "price_out_of_range", {"step": 3, "rule": "under_min", "price_cents": 250},
-         None, "Fixed in (0, $3)"),
-        ({3: ("1/1, ppv", "", 25000, ())}, "price_out_of_range", {"step": 3, "rule": "over_max", "price_cents": 25000},
-         None, "Fixed over $200"),
-        ({3: ("1/2, ppv", "", 5000, ()), 12: ("2/2, ppv", "", 3000, ())}, "price_conflict",
-         {"step": 12, "rule": "below_earlier", "price_cents": 3000}, None, "chat Steps between do not break it"),
+        ({3: ("1/2, ppv", "", 5000, ()), 7: ("2/2, ppv", "", 3000, ())}, "ok", None, {3: 5000, 7: 3000},
+         "descending Fixed: kept as written, still filled"),
+        ({3: ("1/2, ppv", "", 5000, ()), 5: ("2/2", "a pic", 0, ()), 7: ("2/2, ppv", "", 3000, ())}, "ok", None,
+         {3: 5000, 5: 5000, 7: 3000}, "new price between descending Fixed: held at the earlier one"),
+        ({3: ("1/1, ppv", "", 250, ())}, "ok", None, {3: 5000}, "Fixed in (0, $3) on an empty Step: repriced"),
+        ({3: ("1/1, ppv", "", 25000, ())}, "ok", None, {3: 5000}, "Fixed over $200 on an empty Step: repriced"),
     ]
     for steps, want_status, want_conflict, want_prices, why in rows:
         status, conflict, prices = _priced(steps)
@@ -643,12 +640,10 @@ def case_pricing_table():
             assert {s: prices[s] for s in want_prices} == want_prices, (why, prices)
     rows = _seq({7: ("2/2, ppv", "", 4000, ())}) + [_row(301, 3, "1/2, ppv", "", 3000),
                                                    _row(302, 3, "1/2, ppv", "", 6000)]
-    p = _plan(rows, WHITE)
-    assert (p["status"], p["conflict"]) == ("price_conflict", {"step": 7, "rule": "below_earlier", "price_cents": 4000})
+    assert _plan(rows, WHITE)["status"] == "ok", "two Options' Fixed prices around a later one"
     gap = [_row(401, 1, "1/2, ppv", "", 5000), _row(402, 2, "bridge", "hey"), _row(405, 5, "2/2, ppv", "", 3000)]
     p = _plan(gap, WHITE)
-    assert (p["status"], p["flags"]) == ("price_conflict", ["gap"]), p
-    assert all(o["media"] == [] for o in p["options"])
+    assert (p["status"], p["flags"]) == ("ok", ["gap"]), p
 
 
 FLAT = ([_item(m, "sfw", lane="free", colour="black") for m in (701, 702, 703)]
@@ -686,10 +681,12 @@ def case_template_prices():
         (S1, {3: 2500}, "ok", None, {3: 2500, 5: 5000, 7: 7500}, "template unclamped; List after it as before"),
         ({**S1, 3: ("1/3, ppv", "", 3000, ())}, {7: 4000}, "ok", None, {3: 3000, 5: 4000, 7: 4000},
          "Fixed then template: List clamped down to the template bound"),
-        ({**S1, 3: ("1/3, ppv", "", 5000, ())}, {7: 3000}, "price_conflict",
-         {"step": 7, "rule": "quote_unholdable", "price_cents": 3000}, None, "template under an earlier Fixed"),
-        ({**S1, 7: ("3/3, ppv", "", 2000, ())}, {3: 2500}, "price_conflict",
-         {"step": 3, "rule": "quote_unholdable", "price_cents": 2500}, None, "template over a later Fixed"),
+        ({**S1, 3: ("1/3, ppv", "", 5000, ())}, {7: 3000}, "ok", None, {3: 5000, 5: 5000, 7: 7500},
+         "template under an earlier Fixed: ignored, laddered"),
+        ({**S1, 7: ("3/3, ppv", "", 2000, ())}, {3: 2500}, "ok", None, {3: 1000, 7: 2000},
+         "template over a later Fixed: ignored, List price"),
+        ({**S1, 3: ("1/3, ppv", "", 1200, ())}, {5: 1000, 7: 3000}, "ok", None, {3: 1200, 5: 3000, 7: 3000},
+         "only the clashing template is ignored; the fitting one still caps"),
         ({**S1, 3: ("1/3, ppv", "only $15 babe", 0, ())}, {3: 2500}, "ok", None, {3: 1500}, "a quote beats it"),
         ({**S1, 3: ("1/3, ppv", "", 3000, ())}, {3: 9000}, "ok", None, {3: 3000}, "a Fixed price beats it"),
     ]
@@ -713,8 +710,6 @@ def case_status_order():
     assert _plan(_seq({}, script="FM12x"), WHITE)["status"] == "no_paid_steps", "FM12x is not reserved"
     filled_bad = _seq({3: ("1/1, ppv", "", 200, (4,))})
     assert _plan(filled_bad, WHITE)["status"] == "already_filled", "already_filled beats a bad Fixed price"
-    both = _seq({3: ("1/2, ppv", "", 5000, ()), 5: ("2/2, ppv", "", 250, ())})
-    assert _plan(both, WHITE)["status"] == "price_out_of_range", "out of range beats a conflict"
     assert _plan(_seq({3: ("1/1, ppv", "", 5000, ())}), [])["status"] == "no_fit", "assignment after prices"
 
 

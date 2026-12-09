@@ -5,6 +5,7 @@ import contextlib
 import json
 import logging
 import random
+import re
 import time
 from collections import Counter
 from collections.abc import Awaitable, Callable
@@ -69,7 +70,7 @@ from ._bubbles import _TRAIL_EMOJI_RE, _history_text, _strip_html
 from . import wcfi_decide
 from . import wcfi_bundle
 from . import wcfi_offers
-from .fan_state import fan_state, put_fan_state
+from .fan_state import fan_state, put_fan_state, set_fan_state
 from .wcfi_settings import DEFAULTS, Settings
 from . import wcfi_settings
 from . import pic_rating, wcfi_rate
@@ -496,7 +497,7 @@ def _build_messages(persona: str, f: Fan, c: _Candidate,
 
     style_extra = ((STYLE_3LINE,) * 2 + (STYLE_BRIEF,) * 2) if style_on else ()
     style = rng.choice(settings.style_variants + style_extra)
-    if sticker_mode == "solo":
+    if sticker_mode in ("solo", "force_solo"):
         style = ("if a CAT STICKER below fits his last message, reply with ONLY "
                  "the STICKER line, no text. text only if truly none fits. "
                  "Never write this instruction out as the message.")
@@ -1320,8 +1321,7 @@ async def _load_run_config(account_id: str, payload: dict, knobs: _PayloadKnobs,
     promo_spam = await load_promo_spam_ids(account_id)
     closing_on = closing is not None or bool(wcfi_offers.offers_of(rule_settings.get("closing_offers")))
     allow_arms = rule_id is not None or not inherit_rule_settings
-    want_keys = allow_arms and ((settings.rate_pic and closing_on) or settings.bot_opener_pct > 0)
-    rate_keys = want_keys and await pic_rating.keys_ready(account_id)
+    rate_keys = allow_arms and await pic_rating.keys_ready(account_id)
     guardrail = account_guardrail(account_id)
     return _RunConfig(
         **vars(knobs), account_id=account_id, model=model, llm_capped=llm_capped,
@@ -1703,13 +1703,74 @@ def _turn_seed(t: _Turn) -> str:
     return f"{t.cfg.account_id}:{t.c.fan_id}:{t.c.last_in_id}:{t.c.last_body}"
 
 
-def _turn_gif_mode(t: _Turn, opener) -> tuple[str, str]:
+GIF_KEY = "wcfi_gif"
+_UPSET_RE = re.compile(
+    r"\b(scam\w*|refund\w*|rip ?off|ripped off|waste of|fake|liar|unsub\w*|wtf|annoy\w*|angry|pissed|"
+    r"disappoint\w*|not happy|ignor\w* me|chargeback)\b", re.IGNORECASE)
+_SEXT_RE = re.compile(
+    r"\b(cocks?|dicks?|pussy|cum\w*|horny|stroking|jerk\w* off|jerking|wank\w*|naked|nudes?|suck (my|it|me|u|you)|"
+    r"fuck (me|you|u)|fucking (you|u)|so hard|so wet|wet for|hard for|orgasm\w*|moan\w*)\b", re.IGNORECASE)
+
+
+def first_gif_turn(fan_id: int, first_by: int) -> int:
+    return random.Random(f"giffirst:{fan_id}").randint(2, max(2, first_by))
+
+
+def gif_sent(f: Fan | None) -> bool:
+    return bool(fan_state(f, GIF_KEY).get("sent_at"))
+
+
+def _fan_turn_text(c: _Candidate) -> str:
+    words: list[str] = []
+    for d, body in reversed(c.messages):
+        if d != "in":
+            break
+        words.append(body or "")
+    return " ".join(reversed(words))
+
+
+def gif_blocked(t: _Turn, opener, rating: bool) -> str | None:
+    if opener is not None:
+        return "opener"
+    if rating:
+        return "rating"
+    if t.info is not None and t.info.kind == "sensitive":
+        return "sensitive"
+    words = _fan_turn_text(t.c)
+    if _UPSET_RE.search(words):
+        return "upset"
+    if _SEXT_RE.search(words):
+        return "sext"
+    return None
+
+
+def forced_gif(*, reply_n: int, fan_id: int, first_by: int, only_pct: int, sent: bool) -> tuple[str, str] | None:
+    if not sent:
+        if reply_n >= first_gif_turn(fan_id, first_by):
+            return "force", f"first {first_by}"
+        return None
+    if wcfi_settings.pct_hit(only_pct, f"gifonly:{fan_id}:{reply_n}"):
+        return "force_solo", f"{only_pct}%"
+    return None
+
+
+def _turn_gif_mode(t: _Turn, opener, *, rating: bool | None = None) -> tuple[str, str]:
     from . import _info_jev as ij
     cfg, info = t.cfg, t.info
     if not cfg.sticker_cfg.enabled:
         return "skip", "account GIFs off"
     if not cfg.settings.gifs_on:
         return "skip", "GIFs off"
+    if rating is None:
+        rating = t.c.rate is not None or wcfi_bot.lane_open(t.f)
+    if gif_blocked(t, opener, rating) is None:
+        s = cfg.settings
+        forced = forced_gif(reply_n=int(t.f.turn_counter or 0) + 1, fan_id=t.c.fan_id,
+                            first_by=s.gif_first_by, only_pct=s.gif_only_pct, sent=gif_sent(t.f))
+        if forced is not None and not (forced[0] == "force_solo" and (
+                "?" in _fan_turn_text(t.c)
+                or cat_stickers.cooldown_active(cfg.account_id, t.c.fan_id, gap_min=cfg.sticker_cfg.gap_min))):
+            return forced
     if opener is not None:
         return "skip", "opener"
     if info is None or info.gif_fits is None:
@@ -1728,7 +1789,7 @@ def _turn_gif_mode(t: _Turn, opener) -> tuple[str, str]:
 
 
 def gif_mode_when_asking(mode: str, presented) -> str:
-    return "allow" if mode == "solo" and presented else mode
+    return "allow" if mode in ("solo", "force_solo") and presented else mode
 
 
 def _marker_only(raw: str) -> str | None:
@@ -1769,7 +1830,7 @@ async def _turn_generate(t: _Turn, asked: set, opener, fan_lang: str,
     msgs, presented = build(sticker_mode)
     try:
         raw = await write(msgs)
-        if presented and (tag := _marker_only(raw)) is not None:
+        if (presented or sticker_mode == "force") and (tag := _marker_only(raw)) is not None:
             log.info("welcome_chatter_for_info marker-only reply on an ask turn, retrying text-only "
                      "account=%s fan=%s", cfg.account_id, c.fan_id)
             text, _ = cat_stickers.parse_marker(await write(build("skip")[0]))
@@ -1797,7 +1858,14 @@ async def _turn_tag_and_finalize(t: _Turn, raw: str, sticker_mode: str, fan_lang
     raw, sticker_tag = cat_stickers.parse_marker(raw)
     if sticker_mode == "skip":
         sticker_tag = None
-    if sticker_tag is not None:
+    if sticker_mode in cat_stickers.FORCED:
+        if not cat_stickers.has_gifs(sticker_tag, cfg.voice_blocks.voice):
+            log.info("welcome_chatter_for_info forced gif without a usable tag, using %s account=%s fan=%s",
+                     cat_stickers.FALLBACK_TAG, account_id, fan_id)
+            sticker_tag = cat_stickers.FALLBACK_TAG
+        if sticker_mode == "force_solo":
+            raw = ""
+    elif sticker_tag is not None:
         sticker_tag = cat_stickers.keep_tag(
             account_id, fan_id, sticker_tag, has_text=bool(raw))
         if sticker_tag is None:
@@ -2049,6 +2117,10 @@ async def _turn_send_sticker(t: _Turn, sticker_tag, parts: list[str]) -> bool:
         await _record_send(account_id, fan_id, s_msg_id, result, "")
     cat_stickers.mark_sent(account_id, fan_id,
                            tag=sticker_tag, gif_id=gid)
+    if not gif_sent(t.f):
+        mark = {"sent_at": t.now.isoformat()}
+        put_fan_state(t.f, GIF_KEY, mark)
+        await set_fan_state(account_id, fan_id, GIF_KEY, mark)
     t.sent_ok = True
     t.out.stickers_sent += 1
     log.info("welcome_chatter_for_info sticker sent account=%s fan=%s "
@@ -2211,6 +2283,7 @@ async def _turn(cfg: _RunConfig, c: _Candidate, fan_row: Fan | None,
         if gen is None:
             return t.out
         raw, presented = gen
+        sticker_mode = gif_mode_when_asking(sticker_mode, presented)
         raw, sticker_tag = await _turn_tag_and_finalize(t, raw, sticker_mode, fan_lang)
         parts = await _turn_shape(t, raw, fan_lang, sticker_tag)
         if parts is None:

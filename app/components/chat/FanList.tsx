@@ -771,6 +771,7 @@ export function FanList({
           groupLocked={inbox.locked}
           onGroupChange={inbox.setGroup}
           inboxModels={shownCreators.length > 1
+            && (inbox.groupCount > 1 || inbox.models.some((m) => m.failed && m.pick != null))
             ? inbox.models.map((m) => ({ ...m, name: accountById.get(m.accountId)?.nickname || m.accountId }))
             : null}
           onModelGroupChange={inbox.setModelGroup}

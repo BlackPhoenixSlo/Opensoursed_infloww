@@ -59,7 +59,7 @@ export function playbackReducer(s: PlaybackState, a: PlaybackAction): PlaybackSt
   if (playing(s) && BLOCKED_WHILE_PLAYING.has(a.type)) return s;
   const n = welcomeTestReducer(s, a);
   if (n === s) return s;
-  if (a.type === "start") return { ...n, shown: 0, beats: [], phase: "idle" };
+  if (a.type === "start") return { ...n, shown: n.messages.length, beats: [], phase: "idle" };
   if (a.type === "result") {
     const from = s.messages.length;
     return settle({ ...n, shown: from, beats: beatsOf(n.messages.slice(from), a.result), phase: "idle" });

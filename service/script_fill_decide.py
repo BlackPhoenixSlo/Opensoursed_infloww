@@ -462,62 +462,36 @@ def _assign(pool: list[dict[str, Any]], paid_slices: list[dict[str, Any]], free_
 
 
 
-def _range_rule(cents: int) -> str | None:
-    if 0 < cents < MIN_PRICE_CENTS:
-        return "under_min"
-    if cents > MAX_PRICE_CENTS:
-        return "over_max"
-    return None
-
-
-def _bounds(opts: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    return [o for o in opts if o["role"] == PAID and o["bound"] is not None]
-
-
-def _price_precheck(opts: list[dict[str, Any]]) -> tuple[str, dict[str, Any]] | None:
-    bounds = _bounds(opts)
-    for o in bounds:
-        if (rule := _range_rule(o["bound"])) is not None:
-            return "price_out_of_range", {"step": o["step"], "rule": rule, "price_cents": o["bound"]}
-    for b in bounds:
-        for a in bounds:
-            if a["step"] < b["step"] and a["bound"] > b["bound"]:
-                if b["quoted"]:
-                    return "price_conflict", {"step": b["step"], "rule": "quote_unholdable", "price_cents": b["bound"]}
-                if a["quoted"]:
-                    return "price_conflict", {"step": a["step"], "rule": "quote_unholdable", "price_cents": a["bound"]}
-                return "price_conflict", {"step": b["step"], "rule": "below_earlier", "price_cents": b["bound"]}
-    return None
+def _in_range(cents: int) -> bool:
+    return MIN_PRICE_CENTS <= cents <= MAX_PRICE_CENTS
 
 
 def _ladder(lo: int) -> int:
     return min(MAX_PRICE_CENTS, -(-lo * 3 // 200) * 100)
 
 
-def _set_prices(opts: list[dict[str, Any]], slice_cents: Mapping[int, int]
-                ) -> tuple[dict[int, int], dict[str, Any] | None]:
+def _set_prices(opts: list[dict[str, Any]], slice_cents: Mapping[int, int]) -> dict[int, int]:
     paid = [o for o in opts if o["role"] == PAID]
     price = {o["id"]: o["price_cents"] for o in paid}
     out: dict[int, int] = {}
     for step in sorted({o["step"] for o in paid}):
         lo = max((price[o["id"]] for o in paid if o["step"] < step and price[o["id"]] > 0), default=0)
-        hi = min((o["bound"] for o in paid if o["step"] > step and o["bound"] is not None),
-                 default=MAX_PRICE_CENTS)
+        caps = (o["bound"] if o["bound"] is not None else o["hint"] for o in paid if o["step"] > step)
+        hi = max(lo, min((c for c in caps if c is not None), default=MAX_PRICE_CENTS))
         for o in paid:
             if o["step"] != step or o["id"] not in slice_cents:
                 continue
             if o["bound"] is not None:
                 cents = o["bound"]
-            elif lo > hi:
-                return {}, {"step": step, "rule": "below_earlier", "price_cents": slice_cents[o["id"]]}
+            elif o["hint"] is not None and lo <= o["hint"] <= hi:
+                cents = o["hint"]
             else:
                 cents = slice_cents[o["id"]]
                 if lo and cents <= lo:
                     cents = _ladder(lo)
                 cents = min(max(cents, lo), hi)
             price[o["id"]] = out[o["id"]] = cents
-    return out, None
-
+    return out
 
 
 def _option_list(run: list[Mapping[str, Any]], rl: Mapping[int, dict[str, Any]],
@@ -531,6 +505,8 @@ def _option_list(run: list[Mapping[str, Any]], rl: Mapping[int, dict[str, Any]],
         media, previews = _media(r), _previews(r)
         price = int(r.get("price_cents") or 0)
         keep = bool(media)
+        if not keep and price and not _in_range(price):
+            price = 0
         flags = list(role["flags"])
         if keep:
             flags.append("kept_existing")
@@ -539,15 +515,18 @@ def _option_list(run: list[Mapping[str, Any]], rl: Mapping[int, dict[str, Any]],
             if any(m not in live for m in media):
                 flags.append("removed_media")
         new_unpriced = role["role"] == PAID and price == 0 and not keep
-        bound = quote_cents(str(r.get("text") or "")) if new_unpriced else None
-        if new_unpriced and bound is None and MIN_PRICE_CENTS <= template.get(step, 0) <= MAX_PRICE_CENTS:
-            bound = template[step]
+        quote = quote_cents(str(r.get("text") or "")) if new_unpriced else None
+        if quote is not None and not _in_range(quote):
+            quote = None
+        hint = None
+        if new_unpriced and quote is None and _in_range(template.get(step, 0)):
+            hint = template[step]
             flags.append("template_price")
         out.append({"id": rid, "step": step, "option": seen[step], "role": role["role"], "wants": role["wants"],
                     "text": str(r.get("text") or ""),
                     "count": role["count"], "keep": keep, "media": media, "previews": previews,
                     "price_cents": price, "price_fixed": price > 0, "flags": flags,
-                    "bound": price if price > 0 else bound, "quoted": price == 0 and bound is not None})
+                    "bound": price if price > 0 else quote, "hint": hint})
     return out
 
 
@@ -575,11 +554,10 @@ def plan(rows: Iterable[Mapping[str, Any]], shoots: Iterable[Mapping[str, Any]],
                 "blocked_reason": blocked_reason}
     flags = ["gap"] if _gap(run) else []
 
-    def done(status: str, conflict: dict[str, Any] | None = None,
-             writes: list[dict[str, Any]] | None = None) -> dict[str, Any]:
+    def done(status: str, writes: list[dict[str, Any]] | None = None) -> dict[str, Any]:
         writes = writes or []
         return {"status": status, "options": [{k: o[k] for k in _PUBLIC} for o in opts], "flags": flags,
-                "conflict": conflict, "describe": describe, "fingerprint": fingerprint(rows, writes)}
+                "describe": describe, "fingerprint": fingerprint(rows, writes)}
 
     script_id = next((r.get("script_id") for r in run if r.get("script_id")), None)
     if script_id and is_reserved_name(str(script_id)):
@@ -588,8 +566,6 @@ def plan(rows: Iterable[Mapping[str, Any]], shoots: Iterable[Mapping[str, Any]],
         return done("no_paid_steps")
     if all(o["keep"] for o in opts if o["role"] in (FREE, PAID)):
         return done("already_filled")
-    if (pre := _price_precheck(opts)) is not None:
-        return done(*pre)
 
     pool = {int(r["media_id"]): r for r in fillable_rows(items, account_id=account_id,
                                                           standard_folders=standard_folders,
@@ -644,9 +620,7 @@ def plan(rows: Iterable[Mapping[str, Any]], shoots: Iterable[Mapping[str, Any]],
                     by_opt[oid]["flags"].append("no_video")
                 if s["asks"] and not s["asks"] & set().union(*(reads(m) for m in locked)):
                     by_opt[oid]["flags"].append("ask_unmet")
-    prices, conflict = _set_prices(opts, slice_cents)
-    if conflict is not None:
-        return done("price_conflict", conflict)
+    prices = _set_prices(opts, slice_cents)
     for oid, picked in picks.items():
         o = by_opt[oid]
         o["media"], o["previews"] = list(picked["media"]), []

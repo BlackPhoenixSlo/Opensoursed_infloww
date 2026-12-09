@@ -1,6 +1,7 @@
 {
   "GET /admin/of-tracking-links/{link_id}/fans?account_id={creator}": {
     "counted_from": "2026-10-26T12:00:00Z",
+    "counting": false,
     "currency": "USD",
     "fans": [
       {

@@ -127,6 +127,14 @@ def case_external_callers_unchanged():
     assert wc._good_examples(f, set(), False) == wc._good_examples(f, set(), False, DEFAULTS)
 
 
+def case_welcome_line_default_and_override():
+    assert DEFAULTS.welcome_line == "Hey bb thanks for the sub, what brought you here?? 😄"
+    assert DEFAULTS.to_json()["welcome_line"] == DEFAULTS.welcome_line
+    assert Settings.from_steps({"tuning": {"welcome_line": " yo "}}).welcome_line == "yo"
+    assert Settings.from_steps({"tuning": {"welcome_line": " "}}).welcome_line == DEFAULTS.welcome_line
+    assert ws.validate({"welcome_line": "x" * 301}) == {"welcome_line": "1 to 300 characters"}
+
+
 def case_validate_on_save():
     assert ws.validate({}) == {} and ws.validate(DEFAULTS.to_json()) == {}
     assert ws.validate([]) == {"tuning": "must be an object"}
@@ -221,7 +229,9 @@ def case_gif_verdict_table():
     def mode(info, opener=None, on=True, tuning=None, fan=1):
         cfg = SimpleNamespace(account_id="gifmode", sticker_cfg=SimpleNamespace(enabled=on, gap_min=0.0),
                               settings=Settings.from_steps({"tuning": tuning or {}}))
-        t = SimpleNamespace(cfg=cfg, info=info, c=SimpleNamespace(fan_id=fan, last_in_id="9", last_body="lol"))
+        t = SimpleNamespace(cfg=cfg, info=info, f=_fan(custom_fields=None, gather_close_at=None),
+                            c=SimpleNamespace(fan_id=fan, last_in_id="9", last_body="lol", rate=None,
+                                              messages=[("in", "lol")]))
         return wc._turn_gif_mode(t, opener)[0]
     yes = info(0.9, 0.1)
     assert mode(yes) == "allow" and mode(info(0.9, 0.9)) == "solo"
@@ -236,6 +246,136 @@ def case_gif_verdict_table():
                 {"gif_fits": SimpleNamespace(noul="x"), "gif_alone": SimpleNamespace(noul=0.2)},
                 {"gif_fits": SimpleNamespace(noul=float("nan")), "gif_alone": SimpleNamespace(noul=0.2)}):
         assert ij._gif_probs(SimpleNamespace(nouls=bad)) == (None, None), bad
+
+
+def case_gif_cadence_settings():
+    assert (DEFAULTS.gif_first_by, DEFAULTS.gif_only_pct) == (7, 5)
+    s = Settings.from_steps({"tuning": {"gif_first_by": 4, "gif_only_pct": 0}})
+    assert (s.gif_first_by, s.gif_only_pct) == (4, 0)
+    assert Settings.from_steps({"tuning": s.to_json()}) == s
+    clamped = Settings.from_steps({"tuning": {"gif_first_by": 1, "gif_only_pct": 300}})
+    assert (clamped.gif_first_by, clamped.gif_only_pct) == (2, 100), clamped
+    assert ws.validate({"gif_first_by": 1, "gif_only_pct": 2.5}) == {
+        "gif_first_by": "must be 2 to 30", "gif_only_pct": "must be a whole number"}
+    assert ws.limits_json()["gif_first_by"] == [2, 30]
+
+
+def case_first_gif_turn_seeding():
+    picks = [wc.first_gif_turn(i, 7) for i in range(2000)]
+    assert picks == [wc.first_gif_turn(i, 7) for i in range(2000)], "seeded by fan id"
+    assert set(picks) == set(range(2, 8)), sorted(set(picks))
+    assert {wc.first_gif_turn(i, 2) for i in range(50)} == {2}
+
+
+def case_forced_gif_table():
+    fid = next(i for i in range(1000) if wc.first_gif_turn(i, 7) == 4)
+    f = lambda n, sent=False, by=7, pct=5: wc.forced_gif(  # noqa: E731
+        reply_n=n, fan_id=fid, first_by=by, only_pct=pct, sent=sent)
+    assert [f(n) for n in (1, 2, 3)] == [None, None, None]
+    assert [f(n) for n in (4, 5, 6, 7)] == [("force", "first 7")] * 4, "target and every later turn until sent"
+    assert f(5, sent=True) in (None, ("force_solo", "5%"))
+    assert f(5, sent=True, pct=0) is None and f(5, sent=True, pct=100) == ("force_solo", "100%")
+    assert f(8, pct=100) == ("force", "first 7") == f(30, pct=100), "first GIF stays due until one went out"
+    assert f(8, pct=0, sent=True) is None
+    assert wc.gif_mode_when_asking("force_solo", ["name"]) == "allow"
+    assert wc.gif_mode_when_asking("force_solo", []) == "force_solo"
+    hits = sum(wc.forced_gif(reply_n=n, fan_id=fid, first_by=7, only_pct=5, sent=True) is not None
+               for n in range(8, 4008))
+    assert 120 < hits < 290, hits
+    assert all(wc.forced_gif(reply_n=n, fan_id=fid, first_by=7, only_pct=5, sent=True)
+               == wc.forced_gif(reply_n=n, fan_id=fid, first_by=7, only_pct=5, sent=True) for n in range(8, 200))
+
+
+def _gif_turn(*, fan_in="haha ok", kind="standard", rate=None, turns=3, sent=False, fid=1, tuning=None,
+              enabled=True, fits=None):
+    from automations import _info_jev as ij
+    from automations.fan_state import put_fan_state
+    f = _fan(custom_fields=None, gather_close_at=None, turn_counter=turns)
+    if sent:
+        put_fan_state(f, wc.GIF_KEY, {"sent_at": "2026-12-09T00:00:00"})
+    cfg = SimpleNamespace(account_id="gifcad", sticker_cfg=SimpleNamespace(enabled=enabled, gap_min=0.0),
+                          settings=Settings.from_steps({"tuning": tuning or {}}))
+    return SimpleNamespace(cfg=cfg, info=ij.Info({}, None, [], kind, fits, None), f=f,
+                           c=SimpleNamespace(fan_id=fid, last_in_id="9", last_body=fan_in, rate=rate,
+                                             messages=[("out", "hey"), ("in", "so"), ("in", fan_in)]))
+
+
+def case_gif_eligibility_table():
+    fid = next(i for i in range(1000) if wc.first_gif_turn(i, 7) == 3)
+    rows = [
+        ({}, None, "force"),
+        ({"turns": 1}, None, "skip"),
+        ({"fan_in": "this is a scam, i want a refund"}, None, "skip"),
+        ({"fan_in": "ur making me so horny rn"}, None, "skip"),
+        ({"kind": "sensitive"}, None, "skip"),
+        ({"rate": "chat"}, None, "skip"),
+        ({}, object(), "skip"),
+        ({"tuning": {"gifs_on": False}}, None, "skip"),
+        ({"enabled": False}, None, "skip"),
+        ({"sent": True, "tuning": {"gif_only_pct": 0}}, None, "skip"),
+        ({"sent": True, "tuning": {"gif_only_pct": 100}}, None, "force_solo"),
+        ({"sent": True, "tuning": {"gif_only_pct": 100}, "fan_in": "wtf"}, None, "skip"),
+        ({"turns": 8, "tuning": {"gif_first_by": 9}}, None, "force"),
+        ({"turns": 7}, None, "force"),
+        ({"sent": True, "tuning": {"gif_only_pct": 100}, "fan_in": "what do u do for fun?"}, None, "skip"),
+        ({"fits": 0.9, "kind": "sensitive"}, None, "skip"),
+        ({"fits": 0.9, "rate": "chat"}, None, "allow"),
+    ]
+    for kw, opener, want in rows:
+        got = wc._turn_gif_mode(_gif_turn(fid=fid, **kw), opener)
+        assert got[0] == want, (kw, got)
+    assert wc._turn_gif_mode(_gif_turn(fid=fid), None) == ("force", "first 7")
+    assert wc._turn_gif_mode(_gif_turn(fid=fid), None, rating=True)[0] == "skip"
+    for words, why in (("ok fine", None), ("work sucks today", None), ("ignore the noise lol", None),
+                       ("u ignored me all day", "upset"), ("send nudes", "sext"), ("fuck me", "sext")):
+        t = _gif_turn(fan_in=words)
+        assert wc.gif_blocked(t, None, False) == why, (words, wc.gif_blocked(t, None, False))
+
+
+async def case_forced_tag_fallback_and_replace():
+    from unittest.mock import patch
+
+    async def fin(raw, **_kw):
+        return raw, None
+
+    def turn(voice="her"):
+        t = _gif_turn()
+        t.cfg = SimpleNamespace(**vars(t.cfg), voice_blocks=SimpleNamespace(voice=voice), strip_emoji_on=False,
+                                consistency_on=False, model="m", persona="")
+        return t
+    rows = [
+        ("haha same", "force", "her", ("haha same", "flirty")),
+        ("haha same\nSTICKER: laugh", "force", "her", ("haha same", "laugh")),
+        ("haha same\nSTICKER: love", "force", "him", ("haha same", "flirty")),
+        ("haha same\nSTICKER: nonsense", "force", "her", ("haha same", "flirty")),
+        ("haha same", "force_solo", "her", ("", "flirty")),
+        ("haha same\nSTICKER: laugh", "force_solo", "her", ("", "laugh")),
+        ("haha same", "allow", "her", ("haha same", None)),
+        ("haha same\nSTICKER: laugh", "skip", "her", ("haha same", None)),
+    ]
+    with patch.object(wc, "finalize_draft", fin):
+        for raw, mode, voice, want in rows:
+            wc.cat_stickers.restore("gifcad", 1, None)
+            got = await wc._turn_tag_and_finalize(turn(voice), raw, mode)
+            assert got == want, (raw, mode, voice, got)
+        wc.cat_stickers.mark_sent("gifcad", 1, tag="laugh", gif_id="x")
+        assert await wc._turn_tag_and_finalize(turn(), "ok\nSTICKER: laugh", "force") == ("ok", "laugh"), \
+            "a forced GIF keeps a repeat tag"
+        assert await wc._turn_tag_and_finalize(turn(), "ok\nSTICKER: laugh", "allow") == ("ok", None)
+        wc.cat_stickers.restore("gifcad", 1, None)
+
+
+def case_forced_prompt_wording():
+    cs = wc.cat_stickers
+    assert "MOST replies need NO sticker" in cs.prompt_block("allow")
+    for mode in cs.FORCED:
+        block = cs.prompt_block(mode)
+        assert "MOST replies need NO sticker" not in block and "STICKER: <tag>" in block, mode
+    assert "MUST end with a STICKER line" in cs.prompt_block("force")
+    assert "it can BE the whole reply" not in cs.prompt_block("force")
+    assert "ONLY the STICKER line, no text" in cs.prompt_block("force_solo")
+    assert cs.has_gifs("love") and not cs.has_gifs("love", "him") and cs.has_gifs(cs.FALLBACK_TAG, "him")
+    assert not cs.has_gifs(None) and not cs.has_gifs("nonsense")
 
 
 if __name__ == "__main__":

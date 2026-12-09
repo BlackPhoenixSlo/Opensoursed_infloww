@@ -249,6 +249,19 @@ def case_delete_removes_an_empty_group_and_is_409_for_sub_groups_or_employees():
     _delete(OWNER_A, parent["id"], status=404)
 
 
+def case_a_removed_employee_leaves_their_group_so_it_can_be_deleted():
+    team = _create(OWNER_A, "Fixture Removed Team")
+    gone = _new_employee(OWNER_A, "Fixture Removed Worker")
+    _members(OWNER_A, team["id"], [gone])
+    assert OWNER_A.delete(f"/admin/employees/{gone}?remove=true").status_code == 200
+
+    assert _groups(OWNER_A)[team["id"]]["employee_count"] == 0
+    assert _patch(OWNER_A, team["id"], {"name": "Fixture Removed Team 2"})["employee_count"] == 0
+    _members(OWNER_A, team["id"], [gone], status=400)
+    assert _delete(OWNER_A, team["id"]) == {"deleted": team["id"]}
+    assert _group_of()[gone] is None
+
+
 
 def _members(client, group_id, employee_ids, status: int = 200):
     r = client.put(f"{ROUTE}/members", json={"group_id": group_id, "employee_ids": employee_ids})

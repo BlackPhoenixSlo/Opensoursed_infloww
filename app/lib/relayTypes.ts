@@ -310,6 +310,7 @@ export interface FanRecord {
   persona_claims?: PersonaClaim[];
   persona_claims_resolved?: ResolvedClaim[];
   pic_rating?: PicRatingView | null;
+  pic_rating_json?: Record<string, unknown> | null;
   communication_style?: Record<string, unknown>;
   recent_events_timeline?: { date?: string; event?: string }[];
   profile?: FanProfileBlock;
@@ -518,8 +519,7 @@ export interface FanSentScript {
 }
 
 export type FillStatus =
-  | "ok" | "already_filled" | "no_paid_steps" | "not_enough_content" | "no_fit" | "price_conflict"
-  | "price_out_of_range" | "reserved";
+  | "ok" | "already_filled" | "no_paid_steps" | "not_enough_content" | "no_fit" | "reserved";
 
 export interface FillOption {
   id: number;
@@ -535,15 +535,12 @@ export interface FillOption {
   flags: string[];
 }
 
-export type FillConflictRule = "under_min" | "over_max" | "below_earlier" | "quote_unholdable";
-
 export type FillKeptReason = "edited" | "moved" | "missing" | "reserved";
 
 export interface FillPlan {
   status: FillStatus;
   options: FillOption[];
   flags: string[];
-  conflict: { step: number; rule: FillConflictRule; price_cents: number } | null;
   describe: {
     described: number;
     target: number;

@@ -42,7 +42,7 @@ export function useInboxCreators(): readonly string[] {
 }
 
 export function readInboxPicks(storageKey: string | null, raw = readStored(storageKey)): InboxGroupPicks {
-  return parseInboxGroupPicks(raw);
+  return migrateLegacyPicks(parseInboxGroupPicks(raw));
 }
 
 export function useEffectiveInbox(accountIds: readonly string[], transient?: InboxGroupPicks) {
@@ -50,7 +50,7 @@ export function useEffectiveInbox(accountIds: readonly string[], transient?: Inb
   const storageKey = employeeKey === null ? null : inboxGroupStorageKey(employeeKey);
   const raw = useSyncExternalStore(subscribe, () => readStored(storageKey), () => null);
   const picks = useMemo(
-    () => storageKey === null && transient ? transient : migrateLegacyPicks(readInboxPicks(storageKey, raw)),
+    () => storageKey === null && transient ? transient : readInboxPicks(storageKey, raw),
     [storageKey, transient, raw],
   );
   const { splits } = useSplitInboxes(accountIds);

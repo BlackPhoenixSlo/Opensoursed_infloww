@@ -5,6 +5,8 @@ import { isAlertSoundId, type AlertSoundId } from "./alertSounds";
 import { persistJSON, readJSON } from "./persist";
 import type { FanId } from "@/lib/fanId";
 import type { Platform } from "@/lib/platform";
+import { accountPlatform, isPlatform } from "@/lib/platformTable";
+import type { AccountMeta } from "@/lib/relay";
 
 export type NotifTypeKey =
   | "message"
@@ -80,6 +82,11 @@ function readSoundPref(raw: unknown, def: SoundPref): SoundPref {
     on: typeof p.on === "boolean" ? p.on : def.on,
     sound: isAlertSoundId(p.sound) ? p.sound : def.sound,
   };
+}
+
+export function platformOn(s: Pick<NotifSettings, "platforms">, account: Pick<AccountMeta, "platform"> | undefined): boolean {
+  const p = accountPlatform(account ?? {});
+  return isPlatform(p) && s.platforms[p];
 }
 
 const STORAGE_KEY = "chatterly:notif-settings:v1";

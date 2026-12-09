@@ -35,9 +35,9 @@ const TUNING_KNOB = { key: "tuning", type: "json", hint: "",
     style_variants: ["s1"], breather_variants: ["b1"], pace_on: true, read_wpm: 200,
     think_s: { simple: [0.2, 1], standard: [1, 3], complex: [3, 10], sensitive: [10, 30] },
     rate_pic: true, rate_after_exchanges: 2, rate_discount_pct: 60, rate_ask_line: "send a pic",
-    rate_discount_caption: "{pct}% off", rate_unclear_line: "clearer pls", bot_opener_pct: 50, bot_opener_lines: ["im a bot", "rate it"] },
+    rate_discount_caption: "{pct}% off", rate_unclear_line: "clearer pls", bot_opener_pct: 50, gif_first_by: 7, gif_only_pct: 5, bot_opener_lines: ["im a bot", "rate it"], welcome_line: "hey bb" },
   limits: { max_turns: [1, 60], reply_temperature: [0, 1.5], reply_max_chars: [100, 1000], history_tail: [1, 40],
-    read_wpm: [60, 1000], rate_after_exchanges: [1, 10], rate_discount_pct: [10, 90], bot_opener_pct: [0, 100], variants_max: 8, text_max: 300, think_max: 60, kinds: ["simple", "standard", "complex", "sensitive"] } };
+    read_wpm: [60, 1000], rate_after_exchanges: [1, 10], rate_discount_pct: [10, 90], bot_opener_pct: [0, 100], gif_first_by: [2, 30], gif_only_pct: [0, 100], variants_max: 8, text_max: 300, think_max: 60, kinds: ["simple", "standard", "complex", "sensitive"] } };
 const RULES_GRAPH = { mode: "welcome", versions: {}, edges: [],
   nodes: [{ id: "goal", title: "Pick the goal", group: "reply", summary: "", blocks: [],
     flags: [{ key: "questions", label: "Questions", default: null }] }] };
@@ -197,8 +197,10 @@ describe("Welcome chat", () => {
     relayPost.mockImplementation(async (path: string) => (path === TURN ? answers.shift() : { ...RULE, is_enabled: false }));
     renderWithProviders(<GetToKnowFansPage />, makeTestQueryClient());
 
+    fireEvent.change(await screen.findByRole("textbox", { name: "OF name" }), { target: { value: "Dave" } });
     fireEvent.click(await screen.findByRole("button", { name: "Start" }));
     expect(await screen.findByText("whats ur name?")).toBeInTheDocument();
+    expect(screen.getByRole("textbox", { name: "OF name" })).toBeDisabled();
     const [, first] = relayPost.mock.calls.find(([p]) => p === TURN)!;
     expect(first).toMatchObject({ account_id: ACC, messages: [], fan_state: {} });
 
@@ -212,7 +214,10 @@ describe("Welcome chat", () => {
     expect(second.messages).toEqual([
       { dir: "out", text: "heyy u" }, { dir: "out", text: "whats ur name?" }, { dir: "in", text: "im mike" }]);
     expect(second.fan_state).toEqual({ turn_counter: 1 });
-    expect(screen.getByTestId("facts")).toHaveTextContent("Learned: name: Mike");
+    expect(screen.getByTestId("card-name")).toHaveTextContent("Mike");
+    expect(screen.getByTestId("card-city")).toHaveTextContent("—");
+    expect(first.fan_name).toBe("Dave");
+    expect(screen.getByRole("textbox", { name: "OF name" })).not.toBeDisabled();
   });
 
   it("Test chat: a failed turn shows the error and Retry", async () => {
@@ -393,7 +398,44 @@ describe("Welcome chat", () => {
     fireEvent.change(screen.getByRole("spinbutton", { name: "Max replies" }), { target: { value: "5" } });
     expect(await screen.findByText(/Uses your unsaved changes/)).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Start" }));
+    const box = screen.getByRole("textbox", { name: "Fan message" });
+    fireEvent.change(box, { target: { value: "hi" } });
+    fireEvent.keyDown(box, { key: "Enter" });
     await waitFor(() => expect(relayPost.mock.calls.some(([p]) => p === TURN)).toBe(true));
     expect(relayPost.mock.calls.find(([p]) => p === TURN)![1].tuning).toEqual({ max_turns: 5 });
+  });
+
+  it("Test chat opens with the Welcome message setting as our bubble; his reply sends it as history", async () => {
+    serve("Name: Mia", true, true);
+    const TURN = "/admin/welcome-chatter/test/turn";
+    const turn = (parts: string[]) => ({ done: false, parts, typing_s: [0], fan_state: {}, facts: {}, fan_msg_n: 1, cutoff: 10 });
+    relayPost.mockResolvedValueOnce(turn(["hey bb rendered"])).mockResolvedValue(turn(["hii"]));
+    renderWithProviders(<GetToKnowFansPage />, makeTestQueryClient());
+    expect(await screen.findByRole("textbox", { name: "Welcome message" })).toHaveValue("hey bb");
+    expect(screen.queryByTestId("welcome-source")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Start" }));
+    await waitFor(() => expect(screen.getByTestId("ai-bubble")).toHaveTextContent("hey bb rendered"));
+    const turns = () => relayPost.mock.calls.filter(([p]) => p === TURN);
+    expect(turns()[0][1]).toMatchObject({ messages: [], welcome: "hey bb" });
+    const box = screen.getByRole("textbox", { name: "Fan message" });
+    fireEvent.change(box, { target: { value: "hi" } });
+    fireEvent.keyDown(box, { key: "Enter" });
+    await waitFor(() => expect(turns()).toHaveLength(2));
+    expect(turns()[1][1].messages).toEqual([{ dir: "out", text: "hey bb rendered" }, { dir: "in", text: "hi" }]);
+  });
+
+  it("Test chat uses the Welcome message automation's first message when it has one", async () => {
+    serve("Name: Mia", true, true);
+    const welcome = { ...RULE, id: 8, kind: "send_welcome", payload: { message: ["hi from the automation", "two"] } };
+    const base = relayGet.getMockImplementation()!;
+    relayGet.mockImplementation(async (path: string) =>
+      path.startsWith("/admin/automation-rules") ? { rules: [RULE, welcome] } : base(path));
+    relayPost.mockResolvedValue({ done: false, parts: ["hi from the automation"], typing_s: [0], fan_state: {}, facts: {}, fan_msg_n: 0, cutoff: 10 });
+    renderWithProviders(<GetToKnowFansPage />, makeTestQueryClient());
+    expect(await screen.findByTestId("welcome-source")).toHaveTextContent("hi from the automation");
+    fireEvent.click(screen.getByRole("button", { name: "Start" }));
+    await waitFor(() => expect(relayPost.mock.calls.find(([p]) => p === "/admin/welcome-chatter/test/turn")?.[1].welcome)
+      .toBe("hi from the automation"));
+    expect(await screen.findByTestId("ai-bubble")).toHaveTextContent("hi from the automation");
   });
 });

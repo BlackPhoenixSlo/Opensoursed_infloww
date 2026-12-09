@@ -185,8 +185,8 @@ def case_plan_writes_nothing():
     before = _snapshot()
     for script in (SEQ, "Price trouble"):
         p = _ok(_plan(script=script))
-        assert p["status"] in ("ok", "price_conflict"), p["status"]
-        assert set(p) == {"status", "options", "flags", "conflict", "describe", "fingerprint"}, sorted(p)
+        assert p["status"] == "ok", p["status"]
+        assert set(p) == {"status", "options", "flags", "describe", "fingerprint"}, sorted(p)
     assert _snapshot() == before, "fill/plan wrote"
 
 
@@ -290,23 +290,18 @@ def case_concurrent_applies():
 
 def case_non_ok_statuses_write_nothing():
     cases = [
-        ("Big ask", {s: ("ppv", "the full video", 0) for s in (1, 2, 3, 4, 5)}, "not_enough_content", None),
-        ("Price trouble", {**sf.S1, 3: ("1/3, ppv", "", 5000), 5: ("2/3", "", 2000)}, "price_conflict",
-         {"step": 5, "rule": "below_earlier", "price_cents": 2000}),
-        ("Two dollars", {**sf.S1, 3: ("1/3, ppv", "", 200)}, "price_out_of_range",
-         {"step": 3, "rule": "under_min", "price_cents": 200}),
-        ("FM12", sf.S1, "reserved", None),
-        ("Just chat", {1: ("1/2, bridge", "hi", 0)}, "no_paid_steps", None),
+        ("Big ask", {s: ("ppv", "the full video", 0) for s in (1, 2, 3, 4, 5)}, "not_enough_content"),
+        ("FM12", sf.S1, "reserved"),
+        ("Just chat", {1: ("1/2, bridge", "hi", 0)}, "no_paid_steps"),
     ]
-    for script, steps, _s, _c in cases:
+    for script, steps, _s in cases:
         _new_seq(script, steps)
     before = _snapshot()
-    for script, _steps, status, conflict in cases:
+    for script, _steps, status in cases:
         for call in (_plan, _apply):
             body = _ok(call(script=script))
             plan = body if call is _plan else body["plan"]
-            assert plan["status"] == status and plan["conflict"] == conflict, (script, call.__name__, plan["status"],
-                                                                               plan["conflict"])
+            assert plan["status"] == status, (script, call.__name__, plan["status"])
             if call is _apply:
                 assert body["status"] == status and body["applied"] == [] and body["undo"] == [], body
     assert _snapshot() == before, "a non-ok status wrote"

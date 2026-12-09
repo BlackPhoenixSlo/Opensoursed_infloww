@@ -105,7 +105,7 @@ export function LinkDetails({ accountId, link, net, onBack }: {
           <tbody>
             {q.isLoading ? (
               <SkeletonRows cols={span} rows={5} cellClassName={TD} />
-            ) : pending > 0 && fans.length === 0 ? (
+            ) : q.data?.counting && fans.length === 0 ? (
               <tr><td colSpan={span} className={cn(TD, "text-center text-fg-dim")}>
                 Counting fans from OnlyFans… {pending} {pending === 1 ? "link" : "links"} left
               </td></tr>

@@ -7,7 +7,7 @@ import logging
 import math
 import re
 from collections.abc import Callable, Iterator
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta
 from enum import Enum
 from typing import Any
@@ -387,6 +387,7 @@ class PicRead:
     model: str
     flipped: bool = False
     image: str | None = field(default=None, repr=False, compare=False)
+    raw: dict[str, Any] | None = None
 
 
 @dataclass(frozen=True)
@@ -394,11 +395,54 @@ class Judged:
     read: PicRead | None = None
     bucket: str | None = None
     probs: dict[str, float] | None = None
+    choice: str | None = None
 
 
-def rating_record(bucket: str, desc: str, fields: dict[str, Any], at: str) -> dict[str, Any]:
+RAW_KEYS = ("description", *FIELDS, "stands_out", "upside_down")
+RAW_STR, RAW_LIST = 300, 12
+
+
+def _raw_value(v: Any) -> Any:
+    if isinstance(v, str):
+        return v[:RAW_STR]
+    if v is None or isinstance(v, bool):
+        return v
+    if isinstance(v, (int, float)):
+        return v if math.isfinite(v) else None
+    return None
+
+
+def raw_view(raw: Any) -> dict[str, Any] | None:
+    if not isinstance(raw, dict):
+        return None
+    out: dict[str, Any] = {}
+    for k in RAW_KEYS:
+        if k not in raw:
+            continue
+        v = raw[k]
+        out[k] = [_raw_value(x) for x in v[:RAW_LIST]] if isinstance(v, list) else _raw_value(v)
+    return out or None
+
+
+def finite_probs(probs: dict[str, Any] | None) -> dict[str, float | None]:
+    p = probs or {}
+    return {b: round(float(v), 3) if isinstance(v, (int, float)) and math.isfinite(v) else None
+            for b in BUCKETS for v in (p.get(b),)}
+
+
+def record_extra(probs: dict[str, float] | None, raw: dict[str, Any] | None) -> dict[str, Any]:
+    out: dict[str, Any] = {}
+    if probs:
+        out["probs"] = finite_probs(probs)
+    if raw := raw_view(raw):
+        out["read"] = {k: v for k, v in raw.items() if k != "description"}
+    return out
+
+
+def rating_record(bucket: str, desc: str, fields: dict[str, Any], at: str,
+                  extra: dict[str, Any] | None = None) -> dict[str, Any]:
     return {"bucket": bucket, "score": SCORES[bucket], "desc": desc[:DESC_KEEP], "fields": dict(fields),
-            "at": at}
+            "at": at, **(extra or {})}
 
 
 def rating_view(record: dict) -> dict:
@@ -642,7 +686,7 @@ async def _read_235b(account_id: str, image: str, prompt: str, *, fan_id: int | 
     if is_refusal(raw):
         return None
     desc, fields, upside_down = _parse(raw)
-    return (PicRead(desc, fields, READ_MODEL), upside_down) if desc else None
+    return (PicRead(desc, fields, READ_MODEL, raw=raw_view(_json_obj(raw))), upside_down) if desc else None
 
 
 async def read_pic(account_id: str, image: str, *, fan_id: int | None, words: str,
@@ -658,7 +702,7 @@ async def read_pic(account_id: str, image: str, *, fan_id: int | None, words: st
                 log.warning("welcome rate turned read failed account=%s", account_id, exc_info=True)
                 again = None
             if again is not None and saw_penis(again[0].fields):
-                return PicRead(again[0].desc, again[0].fields, READ_MODEL, flipped=True, image=turned)
+                return replace(again[0], flipped=True, image=turned)
         return read
     desc, model = await inbound_describe.describe_images(account_id, [image], fan_id=fan_id, his_words=words,
                                                          purpose=purpose)
@@ -680,7 +724,7 @@ async def judge(account_id: str, image: str, *, fan_id: int | None, words: str,
     except GateError as e:
         log.info("welcome rate jev skipped account=%s: %s", account_id, e)
         return Judged(read, FALLBACK) if saw_penis(read.fields) else Judged(read)
-    return Judged(read, settle(bucket, probs, read.fields), probs)
+    return Judged(read, settle(bucket, probs, read.fields), probs, bucket)
 
 
 async def fetch_image(client: Any, url: str | None) -> str | None:

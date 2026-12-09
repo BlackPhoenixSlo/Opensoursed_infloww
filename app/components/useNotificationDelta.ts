@@ -7,7 +7,6 @@ import type { QueryClient } from "@tanstack/react-query";
 
 import { useScope } from "@/contexts/ScopeContext";
 import { useActiveAccounts } from "@/hooks/useAccounts";
-import { accountPlatform, isPlatform } from "@/lib/platform";
 import { alertFresh } from "@/lib/alertFresh";
 import { useDeferredMount } from "@/hooks/useDeferredMount";
 import { allowsDisplayedInbox } from "@/hooks/useInboxPickGate";
@@ -24,6 +23,7 @@ import { MONEY_ROWS_CAP, isMoney, moneyListKey } from "@/lib/notifText";
 import {
   markNotifHistoryResponded,
   patchNotifHistoryUser,
+  platformOn,
   type NotifSettings,
   type NotifTypeKey,
 } from "@/lib/notifSettings";
@@ -92,12 +92,9 @@ export function useNotificationDelta(): void {
   useEffect(() => { currentTargets.current = targetIds; }, [targetIds]);
   const activeIds = useMemo(() => new Set(active.map((a) => a.id)), [active]);
   const settingsFor = useMemo(() => {
-    const platformOf = new Map(active.map((a) => [a.id, accountPlatform(a)]));
+    const accountOf = new Map(active.map((a) => [a.id, a]));
     const off = { ...settings, enabled: false };
-    return (aid: string) => {
-      const p = platformOf.get(aid) ?? "onlyfans";
-      return isPlatform(p) && settings.platforms[p] ? settings : off;
-    };
+    return (aid: string) => (platformOn(settings, accountOf.get(aid)) ? settings : off);
   }, [active, settings]);
 
   useEffect(() => {

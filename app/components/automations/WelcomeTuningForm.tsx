@@ -239,11 +239,31 @@ function TextField({ k, label, hint, ...p }: Props & { k: TextKey; label: string
   );
 }
 
+export function WelcomeLineBlock({ fromAutomation, ...p }: Props & { fromAutomation: string | null }) {
+  return (
+    <FormBlock title="Welcome message">
+      <TextField {...p} k="welcome_line" label="Welcome message"
+        hint="the first bubble of the Test chat, like the welcome he replies to live" />
+      {fromAutomation && (
+        <p data-testid="welcome-source" className={HINT}>
+          The Welcome message automation is on with its own message, so the Test chat starts with its first one:
+          &quot;{fromAutomation}&quot;
+        </p>
+      )}
+    </FormBlock>
+  );
+}
+
 export function GifEmojiBlock(p: Props) {
   return (
     <FormBlock title="GIFs and emojis">
       <SwitchPct {...p} k="gifs_on" pk="gif_pct" label="GIFs" pctLabel="GIF %"
         hint="Jev checks each reply: a reaction GIF fits (the writer may add one after the text), or a bare lol or goodnight (the GIF can be the whole reply). GIF % = share of those replies that get the GIF. Empty = all." />
+      <NumField {...p} k="gif_first_by" label="First GIF by reply"
+        hint="one reply from 2 up to this, picked per fan, gets a GIF after the text (or the next fitting one)" />
+      <NumField {...p} k="gif_only_pct" label="GIF-only %"
+        hint="after the first GIF, share of replies that are a GIF instead of text; 0 = off" />
+      <p className={HINT}>Never on the first reply, a rating step, the closing PPV, or when he is upset, sad or mid-sext.</p>
       <SwitchPct {...p} k="emojis_on" pk="emoji_pct" label="Emojis" pctLabel="Emoji %"
         hint="Share of replies that keep their emojis; the rest have them removed. Empty = all." />
       <p className={HINT}>The creator&apos;s account-wide sticker and strip-emoji settings still win: off there is off here.</p>
@@ -285,8 +305,9 @@ export function BotOpenerBlock(p: Props) {
       <NumField {...p} k="bot_opener_pct" label="Bot opener %"
         hint="share of new fans whose first reply is these lines; the rest get the normal reply; 0 = off" />
       <p className={HINT}>
-        Off for everyone when the persona says never to admit being AI, or without the creator&apos;s Qwen and Jev
-        keys. The results card compares the two openers.
+        Also sent, once, to any fan who asks if he's talking to a bot, AI or a real person, whatever the %. Off for everyone when the
+        persona says never to admit being AI, or without the creator&apos;s Qwen and Jev keys. The results card
+        compares the two openers and counts the fans who asked on their own.
       </p>
     </LinesBlock>
   );

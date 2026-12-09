@@ -12,7 +12,7 @@ export function InboxSegments({ label, value, groups, withAll = false, disabled 
 }) {
   const options = [...(withAll ? [null] : []), ...Array.from({ length: groups }, (_, i) => i + 1)];
   return (
-    <div role="group" aria-label={label} className="inline-flex shrink-0 overflow-hidden rounded-md border border-border">
+    <div role="group" aria-label={label} className="inline-flex max-w-full shrink-0 flex-wrap overflow-hidden rounded-md border border-border">
       {options.map((g) => (
         <button
           key={g ?? "all"}

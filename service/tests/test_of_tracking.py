@@ -9,10 +9,14 @@ import os  # noqa: E402
 os.environ["ALLOW_ANONYMOUS_ADMIN"] = "1"
 
 import asyncio  # noqa: E402
+import contextlib  # noqa: E402
+import threading  # noqa: E402
+import time  # noqa: E402
 from datetime import datetime  # noqa: E402
 
 import automation_executor as ax  # noqa: E402
 import link_share_api  # noqa: E402
+import of_pacing  # noqa: E402
 import of_tracking_api  # noqa: E402
 from db.engine import get_session  # noqa: E402
 from db.models import Account, Transaction  # noqa: E402
@@ -104,7 +108,17 @@ def _fresh():
 
 of_tracking_api._CLAIMERS_PAGE_SLEEP_S = 0
 _spawned: list = []
+_real_walk_spawn = of_tracking_api._spawn
 of_tracking_api._spawn = _spawned.append
+
+
+@contextlib.contextmanager
+def _live_walks():
+    of_tracking_api._spawn = _real_walk_spawn
+    try:
+        yield
+    finally:
+        of_tracking_api._spawn = _spawned.append
 
 
 def _run_spawned():
@@ -376,7 +390,7 @@ def case_earnings_of_down_is_unavailable_not_500():
         def tracking_links(self, **_kw): raise RuntimeError("no session")
     ax._make_client = lambda account_id: Boom()  # type: ignore[attr-defined]
     d, _by = _earnings(_acct())
-    assert d == {"available": False, "links": []}, d
+    assert d == {"available": False, "links": [], "pending": 0}, d
 
 
 def case_fans_endpoint_details_rows():
@@ -387,10 +401,11 @@ def case_fans_endpoint_details_rows():
     _tx(aid, 3, "ppv_message", 400, "2026-09-02T00:00:00")
     d = _fans(aid, a)
     assert d["fans"] == [] and d["pending"] == 1 and d["counted_from"] == "2026-09-02T00:00:00Z", d
+    assert d["counting"] is True, d
     assert not f.claimer_calls and len(_spawned) == 1, "never walked in the request"
     _run_spawned()
     r = _client.get(f"/admin/of-tracking-links/{a}/fans?account_id={aid}")
-    assert r.status_code == 200 and r.json()["pending"] == 0, r.text
+    assert r.status_code == 200 and r.json()["pending"] == 0 and r.json()["counting"] is False, r.text
     rows = r.json()["fans"]
     assert [x["fan_id"] for x in rows] == [2, 3, 1], rows
     assert rows[0]["name"] == "Fan 2" and rows[0]["username"] == "u2", rows[0]
@@ -477,11 +492,20 @@ def case_link_ended_before_the_ledger_is_never_walked():
     d, by = _earnings(aid)
     assert d["pending"] == 0, d
     assert by[early] == {"id": early, "earnings_cents": 0, "earnings_net_cents": 0, "fans_who_spent": 0,
-                         "fans_counted": 3, "net_missing_count": 0}, by[early]
+                         "fans_counted": None, "net_missing_count": 0}, "fans never counted: no count, not OF's subs"
     assert by[open_gone]["earnings_cents"] == 500, "deleted without endDate is still walked"
     assert early not in {c[0] for c in f.claimer_calls}, f.claimer_calls
     got = _fans(aid, early)
-    assert got["fans"] == [] and got["pending"] == 0, got
+    assert got["fans"] == [] and got["pending"] == 0 and got["counting"] is False, got
+    of_tracking_api._CLAIMERS_CACHE[(aid, early)] = (3, time.monotonic(), [
+        {"fan_id": i, "name": f"Fan {i}", "username": f"u{i}"} for i in (1, 2, 3)])
+    of_tracking_api._COMPUTED.clear()
+    _d, by = _earnings(aid)
+    got = _fans(aid, early)
+    assert by[early]["fans_counted"] == 3 == len(got["fans"]), (by[early], got)
+    assert sum(r["total_cents"] for r in got["fans"]) == 0 == by[early]["earnings_cents"], got
+    assert by[open_gone]["earnings_cents"] == 500, "an ended link's claimers take no spend"
+    assert _fans(aid, open_gone)["fans"][0]["also_claimed_by"] == [], "an ended link shares no spend"
 
 
 def case_walk_lock_is_free_between_links():
@@ -589,15 +613,24 @@ class _Resp429:
     def __init__(self, text): self.text = text
 
 
+def _of429(text):
+    from of_client import OFAPIError
+    return OFAPIError("429", response=_Resp429(text))
+
+
 def _throttle_page2(f, text):
     real, hit = f.tracking_links, []
     def flaky(**kw):
+        f.calls.append(dict(kw, flaky=True))
         if kw["offset"] and not hit:
             hit.append(1)
-            from of_client import OFAPIError
-            raise OFAPIError("429", response=_Resp429(text))
+            raise _of429(text)
         return real(**kw)
     f.tracking_links = flaky
+
+
+def _page2_calls(f):
+    return [c for c in f.calls if c.get("flaky") and c["offset"]]
 
 
 def case_list_retries_once_when_of_asks_to_wait_a_second():
@@ -605,14 +638,13 @@ def case_list_retries_once_when_of_asks_to_wait_a_second():
     for i in range(13):
         f.seed(name=f"L{i}")
     _throttle_page2(f, '{"error":{"message":"Too many requests. Please allow 1 seconds."}}')
-    slept, real_sleep = [], of_tracking_api.time.sleep
-    of_tracking_api.time.sleep = slept.append
     try:
         d = _list()
+        assert d["of_available"] is True and len(d["links"]) == 13, d
+        assert len(_page2_calls(f)) == 2, f.calls
+        assert of_pacing.cooling(_AID), "the 429 went through the Creator's gate"
     finally:
-        of_tracking_api.time.sleep = real_sleep
-    assert d["of_available"] is True and len(d["links"]) == 13, d
-    assert slept == [1.0], slept
+        of_pacing._gates.pop(_AID, None)
 
 
 def case_list_long_of_wait_still_fails_fast():
@@ -620,13 +652,242 @@ def case_list_long_of_wait_still_fails_fast():
     for i in range(13):
         f.seed(name=f"L{i}")
     _throttle_page2(f, '{"error":{"message":"Too many requests. Please allow 30 seconds."}}')
-    slept, real_sleep = [], of_tracking_api.time.sleep
-    of_tracking_api.time.sleep = slept.append
+    t0 = time.monotonic()
     try:
         d = _list()
     finally:
-        of_tracking_api.time.sleep = real_sleep
-    assert d["of_available"] is False and slept == [], (d, slept)
+        of_pacing._gates.pop(_AID, None)
+    assert d["of_available"] is False and len(_page2_calls(f)) == 1, (d, f.calls)
+    assert time.monotonic() - t0 < 2, "a wait past the budget fails at once"
+
+
+class _Clock:
+    time = staticmethod(time.time)
+
+    def __init__(self):
+        self.t = 10_000.0
+
+    def monotonic(self):
+        return self.t
+
+    def sleep(self, s):
+        self.t += max(s, 0.0)
+
+
+def case_walk_list_read_retries_only_through_paced():
+    aid = _acct()
+    sent = []
+
+    class Paced(FakeOF):
+        def tracking_links(self, **kw):
+            def call():
+                sent.append(kw["offset"])
+                raise _of429('{"error":{"message":"Too many requests. Please allow 1 seconds."}}')
+            return of_pacing.paced(aid, call)
+    f = Paced()
+    real_time = of_pacing.time
+    of_pacing.time = _Clock()
+    try:
+        async def go():
+            return await of_pacing.walk(aid, "tracking_claimers", lambda: asyncio.to_thread(of_tracking_api._read_all, f, aid))
+        try:
+            asyncio.run(go())
+            raise AssertionError("a second 429 must fail the page")
+        except Exception as e:
+            assert of_pacing.retry_after(e) is not None, e
+    finally:
+        of_pacing.time = real_time
+        of_pacing._gates.pop(aid, None)
+    assert sent == [0, 0], f"one retry, paced's: {sent}"
+
+
+def case_concurrent_reads_share_one_campaign_list_read():
+    aid = _acct()
+    f = _use(FakeOF())
+    f.seed(name="A", created_at="2026-09-01T00:00:00+00:00", fans=[1])
+    real = f.tracking_links
+
+    def slow(**kw):
+        time.sleep(0.05)
+        return real(**kw)
+    f.tracking_links = slow
+
+    async def go():
+        return await asyncio.gather(of_tracking_api._compute(aid), of_tracking_api._compute(aid))
+    a, b = asyncio.run(go())
+    assert a is not None and b is not None and len(f.calls) == 1, f.calls
+
+
+def case_walk_progress_rederives_from_the_list_already_read():
+    aid = _acct()
+    f = _use(FakeOF())
+    for i in range(6):
+        f.seed(name=f"L{i}", created_at=f"2026-09-0{i + 1}T00:00:00+00:00", fans=[i + 1])
+    d, _by = _earnings(aid, settle=False)
+    assert d["pending"] == 6 and len(f.calls) == 1, (d, f.calls)
+    _run_spawned()
+    d, _by = _earnings(aid, settle=False)
+    assert d["pending"] == 0 and len(f.calls) == 1, ("progress and the walk's end re-read OF", f.calls)
+
+
+def case_walk_that_cannot_build_a_client_marks_its_links_failed():
+    aid = _acct()
+    f = _use(FakeOF())
+    a = f.seed(name="A", created_at="2026-09-01T00:00:00+00:00", fans=[1])
+    f.seed(name="B", created_at="2026-09-02T00:00:00+00:00", fans=[2])
+    _earnings(aid, settle=False)
+
+    def no_session(_aid):
+        raise RuntimeError("no session")
+    ax._make_client = no_session
+    try:
+        _run_spawned()
+    finally:
+        ax._make_client = lambda _aid: f
+    of_tracking_api._COMPUTED.clear()
+    d, by = _earnings(aid, settle=False)
+    assert d["pending"] == 0 and by[a]["earnings_cents"] is None, (d, by[a])
+    assert not _spawned, "failed links back off; no walk respawned on every poll"
+
+
+def case_link_queued_during_the_final_list_sync_is_walked():
+    aid = _acct()
+    f = _use(FakeOF())
+    a = f.seed(name="A", created_at="2026-09-01T00:00:00+00:00", fans=[1])
+    _earnings(aid, settle=False)
+    late = f.seed(name="late", created_at="2026-09-02T00:00:00+00:00", fans=[2])
+    real = of_tracking_api._sync_lists
+
+    async def sync(account_id, client, campaigns):
+        if late not in {c[0] for c in f.claimer_calls}:
+            of_tracking_api._schedule(account_id, [f.store[late]], campaigns, None)
+        await real(account_id, client, campaigns)
+    of_tracking_api._sync_lists = sync
+    try:
+        asyncio.run(_spawned.pop(0))
+    finally:
+        of_tracking_api._sync_lists = real
+    assert [c[0] for c in f.claimer_calls] == [a, late] and aid not in of_tracking_api._WALKS, f.claimer_calls
+    assert not _spawned, "walked in the same walk, not left for the next poll"
+
+
+def case_prewarm_frees_the_walk_lock_between_moved_links():
+    aid = _acct()
+    f = _use(FakeOF())
+    ids = [f.seed(name=f"L{i}", created_at=f"2026-09-0{i + 1}T00:00:00+00:00", fans=[i + 1]) for i in range(2)]
+    for cid in ids:
+        of_tracking_api._CLAIMERS_CACHE[(aid, cid)] = (0, time.monotonic(), [])
+
+    settled = []
+
+    async def settle(account_id):
+        settled.append(account_id)
+
+    async def go():
+        lock = of_tracking_api.walk_lock(aid)
+        task = asyncio.create_task(of_tracking_api.prewarm(aid, None))
+        while not f.claimer_calls:
+            await asyncio.sleep(0)
+        async with lock:
+            seen = len(f.claimer_calls)
+        assert await task is True
+        return seen
+    real_settle, of_tracking_api._settle_shares = of_tracking_api._settle_shares, settle
+    try:
+        with _live_walks():
+            seen = asyncio.run(go())
+    finally:
+        of_tracking_api._WALK_LOCKS.pop(aid, None)
+        of_tracking_api._settle_shares = real_settle
+    assert seen == 1 and sorted(c[0] for c in f.claimer_calls) == ids, (seen, f.claimer_calls)
+    assert all(of_tracking_api._CLAIMERS_CACHE[(aid, cid)][0] == 1 for cid in ids)
+    assert aid not in of_tracking_api._WALKS and not _spawned
+    assert settled == [], "prewarm's own walk leaves the shares to the next page read"
+
+
+def case_prewarm_waits_for_its_links_not_the_routes_walk():
+    aid = _acct()
+    f = _use(FakeOF())
+    route = [f.seed(name=f"R{i}", created_at=f"2026-09-0{i + 1}T00:00:00+00:00", fans=[i + 1]) for i in range(4)]
+    moved = f.seed(name="M", created_at="2026-08-01T00:00:00+00:00", fans=[9])
+    of_tracking_api._CLAIMERS_CACHE[(aid, moved)] = (0, time.monotonic(), [])
+    _earnings(aid, settle=False)
+    walk = _spawned.pop()
+    real = f.campaign_claimers
+
+    def slow(campaign_id, **kw):
+        if campaign_id != moved:
+            time.sleep(0.2)
+        return real(campaign_id, **kw)
+    f.campaign_claimers = slow
+
+    async def go():
+        with _live_walks():
+            pre = asyncio.create_task(of_tracking_api.prewarm(aid, None))
+            await asyncio.sleep(0)
+            task = asyncio.create_task(walk)
+            assert await pre is True
+            at_return = [c[0] for c in f.claimer_calls]
+            await task
+        return at_return
+    try:
+        at_return = asyncio.run(go())
+    finally:
+        of_tracking_api._WALK_LOCKS.pop(aid, None)
+    assert moved in at_return and len([c for c in at_return if c in route]) <= 2, at_return
+    assert sorted(c[0] for c in f.claimer_calls) == sorted(route + [moved]), f.claimer_calls
+    assert of_tracking_api._CLAIMERS_CACHE[(aid, moved)][0] == 1 and aid not in of_tracking_api._WALKS
+
+
+def _blocking_reads(f, walking: bool):
+    gate, real = threading.Event(), f.tracking_links
+
+    def read(**kw):
+        out = real(**kw)
+        if of_pacing.in_walk() == walking:
+            gate.wait(5)
+        return out
+    f.tracking_links = read
+    return gate
+
+
+def case_route_read_never_joins_a_walks_list_read():
+    aid = _acct()
+    f = _use(FakeOF())
+    f.seed(name="A", created_at="2026-09-01T00:00:00+00:00", fans=[1])
+    gate = _blocking_reads(f, walking=True)
+
+    async def go():
+        walk = asyncio.create_task(of_pacing.walk(aid, "link_prewarm", lambda: of_tracking_api._campaigns(aid)))
+        while not f.calls:
+            await asyncio.sleep(0.01)
+        try:
+            return await asyncio.wait_for(of_tracking_api._campaigns(aid), 2)
+        finally:
+            gate.set()
+            await walk
+    rows = asyncio.run(go())
+    assert rows and len(f.calls) == 2, ("the route read its own list, inside its budget", f.calls)
+
+
+def case_create_or_delete_drops_the_list_read_in_flight():
+    aid = _acct()
+    f = _use(FakeOF())
+    f.seed(name="A", created_at="2026-09-01T00:00:00+00:00", fans=[1])
+    gate = _blocking_reads(f, walking=False)
+
+    async def go():
+        before = asyncio.create_task(of_tracking_api._compute(aid))
+        while not f.calls:
+            await asyncio.sleep(0.01)
+        made = f.seed(name="B", created_at="2026-09-02T00:00:00+00:00", fans=[2])
+        of_tracking_api._invalidate(aid)
+        gate.set()
+        after = await of_tracking_api._compute(aid)
+        await before
+        return made, after
+    made, after = asyncio.run(go())
+    assert made in {c["id"] for c in after.campaigns}, ("the read after a create sees it", f.calls)
 
 
 _harness.run()

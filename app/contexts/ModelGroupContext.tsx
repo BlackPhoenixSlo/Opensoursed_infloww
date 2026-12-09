@@ -2,7 +2,7 @@
 
 import { useCallback, useMemo, useSyncExternalStore, type ReactNode } from "react";
 
-import { useScope, type Scope } from "@/contexts/ScopeContext";
+import { useScope } from "@/contexts/ScopeContext";
 import { useAccounts, useUngroupedPlatformAccounts } from "@/hooks/useAccounts";
 import { useEmployeeKey } from "@/hooks/useEmployeeKey";
 import { useIsDesktop } from "@/hooks/useIsDesktop";
@@ -16,10 +16,6 @@ export { useModelGroups, useModelGroupMember, type ModelGroupsHandle } from "@/l
 
 const subscribe = subscribeToStorage(MODEL_GROUP_EVENT);
 
-function fits(group: ModelGroup | null, scope: Scope) {
-  return group === null || scope.kind === "all" || group.accountIds.includes(scope.accountId);
-}
-
 export function ModelGroupProvider({ children }: { children: ReactNode }) {
   const desktop = useIsDesktop();
   const employeeKey = useEmployeeKey();
@@ -29,7 +25,7 @@ export function ModelGroupProvider({ children }: { children: ReactNode }) {
   const saved = activeModelGroup(store);
   const roster = useUngroupedPlatformAccounts(true);
   const rosterPending = useAccounts().isPending;
-  const { scope, setScope } = useScope();
+  const { scope } = useScope();
 
   const update = useCallback((change: (prev: ModelGroups) => ModelGroups) => {
     if (storageKey === null) return;
@@ -38,26 +34,17 @@ export function ModelGroupProvider({ children }: { children: ReactNode }) {
     if (next !== prev) writeStored(storageKey, JSON.stringify(next), MODEL_GROUP_EVENT);
   }, [storageKey]);
 
-  const activate = useCallback((group: ModelGroup | null) => {
-    if (!fits(group, scope)) setScope({ kind: "all" });
-  }, [scope, setScope]);
+  const pick = useCallback((id: string | null) => update((s) => withActiveModelGroup(s, id)), [update]);
 
-  const pick = useCallback((id: string | null) => {
-    const group = parseModelGroups(readStored(storageKey)).groups.find((g) => g.id === id) ?? null;
-    activate(group);
-    update((s) => withActiveModelGroup(s, id));
-  }, [activate, storageKey, update]);
-
-  const save = useCallback((group: ModelGroup, { activate: shouldActivate }: { activate: boolean }) => {
-    if (shouldActivate) activate(group);
+  const save = useCallback((group: ModelGroup, { activate }: { activate: boolean }) => {
     update((s) => {
       const next = withModelGroup(s, group);
-      return shouldActivate ? withActiveModelGroup(next, group.id) : next;
+      return activate ? withActiveModelGroup(next, group.id) : next;
     });
-  }, [activate, update]);
+  }, [update]);
   const remove = useCallback((id: string) => update((s) => withoutModelGroup(s, id)), [update]);
 
-  const active = desktop && saved && fits(saved, scope) ? saved : null;
+  const active = desktop ? saved : null;
   const savedIds = useMemo(() => active ? new Set(active.accountIds) : null, [active]);
   const ids = useMemo(() => savedIds === null || rosterPending
     ? savedIds

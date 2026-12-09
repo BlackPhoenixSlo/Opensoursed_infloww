@@ -45,19 +45,8 @@ export function widestGroupCount(state: SplitInboxForm, stored: Stored): number 
   return state.groupCount ?? Math.max(1, ...[...stored.values()].map((c) => c.group_count));
 }
 
-export function homeGroupOf(state: SplitInboxForm, cfg: SplitInboxConfig, fanId: FanId): number {
+function homeGroupOf(state: SplitInboxForm, cfg: SplitInboxConfig, fanId: FanId): number {
   return groupOf(fanId, { group_count: countOf(state, cfg), assignments: {} });
-}
-
-export function fanGroupOf(state: SplitInboxForm, cfg: SplitInboxConfig, fanId: FanId): number {
-  const id = String(fanId);
-  const n = countOf(state, cfg);
-  if (Object.hasOwn(state.fanMoves, id)) {
-    const moved = state.fanMoves[id];
-    if (moved == null) return homeGroupOf(state, cfg, fanId);
-    if (moved <= n) return moved;
-  }
-  return groupOf(fanId, { group_count: n, assignments: cfg.assignments });
 }
 
 function finalPin(state: SplitInboxForm, cfg: SplitInboxConfig, id: string): number | null {
@@ -69,20 +58,36 @@ function finalPin(state: SplitInboxForm, cfg: SplitInboxConfig, id: string): num
   return g == null || g === homeGroupOf(state, cfg, id) ? null : g;
 }
 
-export function pinnedFans(state: SplitInboxForm, cfg: SplitInboxConfig): string[] {
-  const ids = new Set([...Object.keys(cfg.assignments), ...Object.keys(state.fanMoves)]);
-  return [...ids].filter((id) => finalPin(state, cfg, id) != null);
+export function fanGroupOf(state: SplitInboxForm, cfg: SplitInboxConfig, fanId: FanId): number {
+  return finalPin(state, cfg, String(fanId)) ?? homeGroupOf(state, cfg, fanId);
 }
 
-export function lockedChatters(state: SplitInboxForm, stored: Stored): { id: string; group: number | "mixed" }[] {
+export function isMoved(state: SplitInboxForm, cfg: SplitInboxConfig, fanId: FanId): boolean {
+  return fanGroupOf(state, cfg, fanId) !== homeGroupOf(state, cfg, fanId);
+}
+
+export function movedFans(state: SplitInboxForm, cfg: SplitInboxConfig): string[] {
+  const ids = new Set([...Object.keys(cfg.assignments), ...Object.keys(state.fanMoves)]);
+  return [...ids].filter((id) => isMoved(state, cfg, id));
+}
+
+export function lockedChatters(
+  state: SplitInboxForm, stored: Stored,
+): { locks: { id: string; group: number | "mixed" }[]; dropped: string[] } {
   const groups = new Map<string, Set<number>>();
+  const dropped = new Set<string>();
   for (const cfg of stored.values()) {
-    if (cfg.group_count <= 1) continue;
+    const n = countOf(state, cfg);
     for (const [id, g] of Object.entries(cfg.chatter_groups ?? {})) {
-      if (g >= 1 && g <= cfg.group_count && !state.unbound.includes(id)) groups.set(id, (groups.get(id) ?? new Set()).add(g));
+      if (state.unbound.includes(id) || g < 1 || g > cfg.group_count) continue;
+      if (g > n) dropped.add(id);
+      else if (n > 1) groups.set(id, (groups.get(id) ?? new Set()).add(g));
     }
   }
-  return [...groups].map(([id, gs]) => ({ id, group: gs.size === 1 ? [...gs][0] : "mixed" }));
+  return {
+    locks: [...groups].map(([id, gs]) => ({ id, group: gs.size === 1 ? [...gs][0] : "mixed" })),
+    dropped: [...dropped],
+  };
 }
 
 export function buildEdits(

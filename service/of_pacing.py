@@ -249,6 +249,10 @@ def exit_label(exit_: str | None) -> str:
     return "p-" + hashlib.sha1(exit_.encode()).hexdigest()[:8]
 
 
+def in_walk() -> bool:
+    return _WALK.get() is not None
+
+
 def paced(account_id: Any, call: Callable[[], Any], proxy_key: Callable[[], str] | None = None) -> Any:
     w = _WALK.get()
     if w is None:

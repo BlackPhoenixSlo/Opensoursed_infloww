@@ -40,7 +40,8 @@ async def list_groups() -> dict[str, Any]:
         )).scalars().all()
         counts = dict((await s.execute(
             select(Employee.group_id, func.count())
-            .where(Employee.user_id == ctx.agency_user_id, Employee.group_id.isnot(None))
+            .where(Employee.user_id == ctx.agency_user_id, Employee.group_id.isnot(None),
+                   Employee.deleted_at.is_(None))
             .group_by(Employee.group_id)
         )).all())
         return {"groups": [_out(g, counts.get(g.id, 0)) for g in groups]}
@@ -120,7 +121,8 @@ async def update_group(group_id: int, request: Request) -> dict[str, Any]:
         g.name, g.parent_id = new_name, new_parent
         await s.flush()
         count = (await s.execute(
-            select(func.count()).select_from(Employee).where(Employee.group_id == group_id)
+            select(func.count()).select_from(Employee)
+            .where(Employee.group_id == group_id, Employee.deleted_at.is_(None))
         )).scalar_one()
         return _out(g, count)
 
@@ -136,10 +138,11 @@ async def delete_group(group_id: int) -> dict[str, Any]:
         if child is not None:
             raise HTTPException(status_code=409, detail="the group has sub-groups")
         member = (await s.execute(
-            select(Employee.id).where(Employee.group_id == group_id).limit(1)
+            select(Employee.id).where(Employee.group_id == group_id, Employee.deleted_at.is_(None)).limit(1)
         )).first()
         if member is not None:
             raise HTTPException(status_code=409, detail="the group has Employees")
+        await s.execute(update(Employee).where(Employee.group_id == group_id).values(group_id=None))
         await s.delete(g)
         return {"deleted": group_id}
 
@@ -167,7 +170,8 @@ async def set_members(request: Request) -> dict[str, Any]:
         if group_id is not None:
             await _own_group(s, ctx.agency_user_id, group_id)
         own = set((await s.execute(
-            select(Employee.id).where(Employee.id.in_(employee_ids), Employee.user_id == ctx.agency_user_id)
+            select(Employee.id).where(Employee.id.in_(employee_ids), Employee.user_id == ctx.agency_user_id,
+                                      Employee.deleted_at.is_(None))
         )).scalars().all())
         if len(own) != len(employee_ids):
             raise HTTPException(status_code=400, detail="every employee must belong to this agency")

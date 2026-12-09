@@ -32,7 +32,7 @@ def test_should_push_matrix():
     assert pd.should_push(_sub(), N, acc, "onlyfans", seen, pd.DEDUPE_TTL_S + 1), "TTL lapsed"
 
 
-def test_dm_fresh_table():
+def test_dm_at_fresh_table():
     now = 1_765_281_600.0
     dm = lambda **m: {"api2_chat_message": {"id": 1, **m}, "__account_id": "1"}
     rows = [
@@ -47,11 +47,13 @@ def test_dm_fresh_table():
         (dm(createdAt=""), False),
         (dm(createdAt="yesterday"), False),
         (dm(createdAt=now), False),
+        (dm(createdAt=now * 1000 - 60_000), True),
+        (dm(createdAt=now * 1000 - 360_000), False),
+        (dm(createdAt=float("nan")), False),
+        (dm(createdAt=True), False),
         ({"api2_chat_message": None, "__account_id": "1"}, False),
-        ({"purchase_notified": {"notif_id": "9"}, "__account_id": "1"}, True),
-        ({"toasts": [], "__account_id": "1"}, True),
     ]
-    got = [pd.dm_fresh(f, now) for f, _ in rows]
+    got = [pd.fresh_at(pd.dm_at(f), now) for f, _ in rows]
     assert got == [w for _, w in rows], list(zip(got, rows))
 
 

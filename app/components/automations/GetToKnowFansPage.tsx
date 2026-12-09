@@ -16,10 +16,11 @@ import { HumanStyleBlock, useHumanStyle, usePageSave } from "@/components/automa
 import { FormSkeleton, ModelInfoBlock } from "@/components/automations/ModelInfoBlock";
 import { unsaved } from "@/components/automations/sentDraft";
 import { ClosingResults, OfferRows } from "@/components/automations/WelcomeOffers";
+import { automationWelcome } from "@/components/automations/welcomeTestChat";
 import { WelcomeTestChat } from "@/components/automations/WelcomeTestChatWindow";
 import {
   BotOpenerBlock, FlowLimitFields, focusKnob, GifEmojiBlock, PaceBlock, QuestionsBlock, RatePicBlock, ReplyBlock,
-  StyleBlocks,
+  StyleBlocks, WelcomeLineBlock,
 } from "@/components/automations/WelcomeTuningForm";
 import { useOptionalChatter } from "@/contexts/ChatterContext";
 import { useOptionalUser } from "@/contexts/UserContext";
@@ -94,7 +95,9 @@ function GetToKnowFans({ accountId, creators }: { accountId: string; creators: C
         ) : null}
 
         {/* Not keyed by rule: the switch creating or parking the rule must never re-seed typed settings. */}
-        {rulesQ.data !== undefined && meta && <RuleSettings accountId={accountId} rule={rule} meta={meta} />}
+        {rulesQ.data !== undefined && meta && (
+          <RuleSettings accountId={accountId} rule={rule} meta={meta} welcomeFrom={automationWelcome(rulesQ.data)} />
+        )}
 
         <ModelInfoBlock accountId={accountId} />
       </div>
@@ -102,8 +105,8 @@ function GetToKnowFans({ accountId, creators }: { accountId: string; creators: C
   );
 }
 
-function RuleSettings({ accountId, rule, meta }: {
-  accountId: string; rule: AutomationRule | null; meta: AutomationKind;
+function RuleSettings({ accountId, rule, meta, welcomeFrom }: {
+  accountId: string; rule: AutomationRule | null; meta: AutomationKind; welcomeFrom: string | null;
 }) {
   const saveM = useSaveRule(accountId);
   const style = useHumanStyle(KIND, accountId);
@@ -130,6 +133,7 @@ function RuleSettings({ accountId, rule, meta }: {
   const testTuning = tuningProps && firstTuningError(tuningProps.d, tuningProps.meta) === null
     ? buildTuning(tuningProps.d, tuningProps.meta) : null;
   const tuningUnsaved = !!tuningProps && !!baseTuning && !sameTuning(tuningProps.d, baseTuning, tuningProps.meta);
+  const welcome = welcomeFrom ?? (tuningProps?.d.welcome_line.trim() || defaults?.welcome_line || "");
   const loadRules = () => relay.get<Rules>(`/admin/welcome-chatter/rules?account_id=${encodeURIComponent(accountId)}`,
     { accountId, priority: "background" });
 
@@ -203,6 +207,7 @@ function RuleSettings({ accountId, rule, meta }: {
 
       {tuningProps && (
         <>
+          <WelcomeLineBlock {...tuningProps} fromAutomation={welcomeFrom} />
           <QuestionsBlock {...tuningProps} />
           <StyleBlocks {...tuningProps} />
           <ReplyBlock {...tuningProps} />
@@ -230,7 +235,7 @@ function RuleSettings({ accountId, rule, meta }: {
       {!chatterOnly && (
         <FormBlock title="Test chat">
           <WelcomeTestChat accountId={accountId} media={media}
-            tuning={testTuning} unsaved={tuningUnsaved} />
+            tuning={testTuning} unsaved={tuningUnsaved} welcome={welcome} />
         </FormBlock>
       )}
     </>

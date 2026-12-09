@@ -9,6 +9,7 @@ import os  # noqa: E402
 os.environ["ALLOW_ANONYMOUS_ADMIN"] = "1"
 
 import asyncio  # noqa: E402
+import contextlib  # noqa: E402
 from datetime import datetime, timedelta  # noqa: E402
 
 from sqlalchemy import select, update  # noqa: E402
@@ -98,7 +99,17 @@ class FakeOF:
 
 _spawned: list = []
 lm._spawn = _spawned.append
+_real_walk_spawn = of_tracking_api._spawn
 of_tracking_api._spawn = _spawned.append
+
+
+@contextlib.contextmanager
+def _live_walks():
+    of_tracking_api._spawn = _real_walk_spawn
+    try:
+        yield
+    finally:
+        of_tracking_api._spawn = _spawned.append
 
 
 def _use(fake=None):
@@ -1243,7 +1254,8 @@ def case_prewarm_reads_every_kind_and_the_page_opens_from_cache():
             await s.flush()
             return c.id
     cid = asyncio.run(seed())
-    asyncio.run(lp.prewarm(aid))
+    with _live_walks():
+        asyncio.run(lp.prewarm(aid))
     assert f.campaign_calls == [], f.campaign_calls
     assert {c[:2] for c in f.claim_calls} == {("trial", 121), ("promo", 122)}, f.claim_calls
     assert _meta(aid, "promo", 122).campaign_id == cid, "a promotion walk keeps its campaign"
@@ -1261,15 +1273,18 @@ def case_prewarm_reads_every_kind_and_the_page_opens_from_cache():
     of_tracking_api._CLAIMERS_CACHE[key] = (n, time.monotonic() - 3 * of_tracking_api._CLAIMERS_TTL, fans)
     f.claim_calls.clear()
     f.campaign_calls.clear()
-    asyncio.run(lp.prewarm(aid))
+    with _live_walks():
+        asyncio.run(lp.prewarm(aid))
     assert f.claim_calls == [] and f.campaign_calls == [], (f.claim_calls, f.campaign_calls)
     assert time.monotonic() - of_tracking_api._CLAIMERS_CACHE[key][1] < 60, "a held count renews the cache"
     f.subs = 2
-    asyncio.run(lp.prewarm(aid))
+    with _live_walks():
+        asyncio.run(lp.prewarm(aid))
     assert f.campaign_calls == [4545], f.campaign_calls
     f.count("trial", 121, 2)
     lm._FAILED_AT[(aid, "trial")] = time.monotonic()
-    asyncio.run(lp.prewarm(aid))
+    with _live_walks():
+        asyncio.run(lp.prewarm(aid))
     assert not [c for c in f.claim_calls if c[0] == "trial"], f.claim_calls
     of_tracking_api._COMPUTED.clear()
     of_tracking_api._CLAIMERS_CACHE.clear()
@@ -1300,7 +1315,7 @@ def case_walks_never_hold_the_growth_lock_across_an_of_call():
             self._note("claimers")
             c = {"id": 4646, "createdAt": _of_time(_T0), "countSubscribers": self.subs}
             if self.probe:
-                self.during.append(ota._gather(self.aid, [c], None)[0][4646])
+                self.during.append(ota._gather(self.aid, [c], None, None)[0].fans_by[4646])
             return {"list": [{"id": 960_000 + self.subs}][offset:], "hasMore": False}
 
         def offer_claims(self, offer_id, kind, *, limit=20, offset=0):
@@ -1322,7 +1337,8 @@ def case_walks_never_hold_the_growth_lock_across_an_of_call():
     f.subs = 2
     _scope("all")
     try:
-        asyncio.run(lp.prewarm(aid))
+        with _live_walks():
+            asyncio.run(lp.prewarm(aid))
     finally:
         _scope(None)
     assert {w for w, _l, _wl in held} == {"campaigns", "claimers", "trial", "promo"}, held
@@ -1330,12 +1346,14 @@ def case_walks_never_hold_the_growth_lock_across_an_of_call():
     assert all(wl for _w, _l, wl in held if _w in ("campaigns", "claimers", "trial")), held
     assert [x[0]["fan_id"] for x in f.during] == [960_001], ("mid-walk, the cached fans", f.during)
     assert ota._CLAIMERS_CACHE[(aid, 4646)][2][0]["fan_id"] == 960_002, "merged after the walk"
-    assert aid not in ota._COMPUTED and not ota._CLAIMERS_WALKING, "memo dropped, nothing left walking"
+    assert aid not in ota._WALKS, "nothing left walking"
 
     async def earnings_while_walking():
         async with ota.walk_lock(aid):
             return await asyncio.wait_for(ota._compute(aid), 2)
-    assert asyncio.run(earnings_while_walking()) is not None, "the earnings read never waits on a walk"
+    got = asyncio.run(earnings_while_walking())
+    assert got is not None, "the earnings read never waits on a walk"
+    assert got.fans_by[4646][0]["fan_id"] == 960_002, "re-derived with the merged fans"
     ota._COMPUTED.clear()
     ota._CLAIMERS_CACHE.clear()
     ota._WALK_LOCKS.pop(aid, None)
@@ -1380,7 +1398,8 @@ def _prewarm_all(aids):
     lp.account_registry.list_accounts = lambda: [{"id": a, "has_session": True, "platform": "onlyfans"} for a in aids]
     lp._PREWARM_SPREAD_S, ax._make_client = 0, counting
     try:
-        asyncio.run(lp.prewarm_all())
+        with _live_walks():
+            asyncio.run(lp.prewarm_all())
     finally:
         lp.account_registry.list_accounts, lp._PREWARM_SPREAD_S, ax._make_client = real
     return made

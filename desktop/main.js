@@ -17,7 +17,7 @@ const { readAdvanced, advancedPatch, applyBeforeReady, applyAfterReady } = requi
 const { createLogFile, mirrorConsole } = require("./lib/logfile");
 const { createToasts } = require("./lib/toast-window");
 const { SseClient } = require("./lib/sse");
-const { DEFAULT_SETTINGS, SETTINGS_KEY, parseSettings, shouldPing, noticesFor, freshDm, SeenKeys } = require("./lib/relay-notices");
+const { DEFAULT_SETTINGS, SETTINGS_KEY, parseSettings, shouldPing, noticesFor, freshDm, relayClock, SeenKeys } = require("./lib/relay-notices");
 const { ClockPause } = require("./lib/clock-pause");
 const { registerCaptureIpc, openOfCaptureFlow } = require("./capture/of-capture");
 const { createGoLive, goLiveRefusal } = require("./lib/of-live-window");
@@ -803,8 +803,11 @@ async function readNotifSettings() {
   }
 }
 
+const relayTime = relayClock();
+
 async function onRelayEvent(type, payload) {
-  if (!freshDm(type, payload)) return;
+  relayTime.see(type, payload);
+  if (!freshDm(type, payload, relayTime.now())) return;
   const notices = noticesFor(type, payload, notifBrand).filter((n) => seenNotices.claim(n.id));
   if (!notices.length) return;
   if (pageIsLive()) return readNotifSettings();

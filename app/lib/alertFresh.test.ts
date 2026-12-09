@@ -1,5 +1,6 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
+import { setRelayOffset } from "./ageClock";
 import { ALERT_FRESH_MS, alertFresh } from "./alertFresh";
 
 const NOW = Date.parse("2026-12-09T12:00:00.000Z");
@@ -23,5 +24,24 @@ describe("alertFresh", () => {
     ["stale ms", NOW - ALERT_FRESH_MS - 1, false],
   ])("%s", (_n, at, want) => {
     expect(alertFresh(at, NOW)).toBe(want);
+  });
+});
+
+describe("alertFresh on a skewed local clock", () => {
+  const SKEW = 3 * 60 * 60_000;
+  afterEach(() => {
+    setRelayOffset(0);
+    vi.useRealTimers();
+  });
+
+  it.each([
+    ["PC clock 3 h ahead", SKEW],
+    ["PC clock 3 h behind", -SKEW],
+  ])("%s: a fresh DM still counts by the Relay clock", (_n, skew) => {
+    vi.useFakeTimers();
+    vi.setSystemTime(NOW + skew);
+    setRelayOffset(skew);
+    expect(alertFresh("2026-12-09T11:59:00.000Z")).toBe(true);
+    expect(alertFresh("2026-12-09T11:50:00.000Z")).toBe(false);
   });
 });

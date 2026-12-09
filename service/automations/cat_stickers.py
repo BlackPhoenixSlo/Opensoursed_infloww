@@ -213,8 +213,16 @@ def _is_him(voice: str) -> bool:
     return str(voice or "").strip().lower() == "him"
 
 
+FORCED = ("force", "force_solo")
+FALLBACK_TAG = "flirty"
+
+
+def has_gifs(tag: str | None, voice: str = "her") -> bool:
+    return bool(tag) and bool(_CATALOG_HIM.get(tag) if _is_him(voice) else _CATALOG.get(tag, ("", ()))[1])
+
+
 def prompt_block(mode: str, voice: str = "her") -> str:
-    if mode not in ("allow", "solo"):
+    if mode not in ("allow", "solo", *FORCED):
         return ""
     male = _is_him(voice)
     items = [(t, w) for t, (w, _) in _CATALOG.items()
@@ -226,13 +234,23 @@ def prompt_block(mode: str, voice: str = "her") -> str:
     block = (
         f"{noun.upper()} STICKERS — {noun} reaction gifs, "
         f"{frame}. Tags:\n" + tag_lines + "\n"
-        "Rules: MOST replies need NO sticker, max ONE. to attach, end your "
+        + ("Rules: max ONE. " if mode in FORCED else "Rules: MOST replies need NO sticker, max ONE. ")
+        + "to attach, end your "
         "reply with a line that is exactly: STICKER: <tag> — it's stripped, "
-        "the fan only sees the gif. it can BE the whole reply (ONLY the "
-        "STICKER line, no text). "
-        "NEVER mention the sticker in your text."
+        "the fan only sees the gif. "
+        + ("" if mode == "force" else
+           "it can BE the whole reply (ONLY the STICKER line, no text). ")
+        + "NEVER mention the sticker in your text."
     )
-    if mode == "solo":
+    if mode == "force":
+        block += (
+            "\n- THIS message MUST end with a STICKER line: write your text, "
+            "then the STICKER line last. pick the tag that fits best.")
+    elif mode == "force_solo":
+        block += (
+            "\n- THIS message: reply with ONLY the STICKER line, no text. "
+            "pick the tag that fits best.")
+    elif mode == "solo":
         block += (
             "\n- THIS message: if ANY sticker fits, reply with ONLY the "
             "STICKER line, no text.")

@@ -22,19 +22,24 @@ type Totals = { clicks: number; subscribers: number; earnings: number | null; pa
 type Averages = ReturnType<typeof linkAverages>;
 const orNull = (v: string): string | null => (v === DASH ? null : v);
 
-type Kpi = { title: string; tip?: string; value: (t: NonNullable<Totals>, a: Averages, cost: number) => string | null };
+type Kpi = {
+  title: string;
+  tip?: string;
+  value: (t: NonNullable<Totals>, a: Averages, cost: number) => string | null;
+  partial?: (t: NonNullable<Totals>, a: Averages) => boolean;
+};
 
 const PERFORMANCE: Kpi[] = [
   { title: "Total clicks", value: (t) => count(t.clicks) },
   { title: "Total subs", value: (t) => count(t.subscribers) },
   { title: "Subscription CVR", tip: TIPS.cvr, value: cvr },
-  { title: "Total earnings", value: (t) => (t.earnings == null ? null : money(t.earnings) + (t.partial ? PARTIAL : "")) },
+  { title: "Total earnings", value: (t) => (t.earnings == null ? null : money(t.earnings) + (t.partial ? PARTIAL : "")), partial: (t) => t.partial },
 ];
 const COST: Kpi[] = [
   { title: "Total promo cost", tip: `${EXTRA_LABEL}: the Promo cost set on the links, added up`, value: (_t, _a, c) => (c ? money(c) : null) },
   { title: "Avg CPC", tip: TIPS.cpc, value: (_t, a) => orNull(a.cpc) },
   { title: "Avg CPS", tip: TIPS.cps, value: (_t, a) => orNull(a.cps) },
-  { title: "Avg ROI", tip: TIPS.roi, value: (_t, a) => (a.roi === DASH ? null : a.roi + (a.roiPartial ? PARTIAL : "")) },
+  { title: "Avg ROI", tip: TIPS.roi, value: (_t, a) => (a.roi === DASH ? null : a.roi + (a.roiPartial ? PARTIAL : "")), partial: (_t, a) => a.roiPartial },
 ];
 
 export const partialTitle = (platform: string): Record<string, string> => ({
@@ -43,7 +48,7 @@ export const partialTitle = (platform: string): Record<string, string> => ({
 });
 
 export function Dashboard({ accountId, onAccountChange, net, onNet }: TabProps) {
-  const { q, links: all } = useLinks(accountId, net);
+  const { q, links: all, pending } = useLinks(accountId, net);
   const platform = copyPlatformName(useAccountPlatform(accountId));
   const mf = useMetaFilter();
   const links = all.filter(mf.keep);
@@ -68,11 +73,12 @@ export function Dashboard({ accountId, onAccountChange, net, onNet }: TabProps) 
   const cards = (kpis: Kpi[], label: string) => (
     <ul aria-label={label} className="flex flex-col md:flex-row gap-4 md:gap-0">
       {kpis.map((k) => {
-        const v = totals ? k.value(totals, averages, cost) : null;
-        const partial = k.title === "Total earnings" ? !!totals?.partial : k.title === "Avg ROI" && averages.roiPartial;
+        const counting = pending > 0 && !!k.partial;
+        const v = !totals ? null : counting ? `Counting… ${pending} ${pending === 1 ? "link" : "links"}` : k.value(totals, averages, cost);
+        const partial = !!totals && !!k.partial?.(totals, averages);
         return (
           <StatCard key={k.title} label={k.title} tip={k.tip} value={v ?? DASH}
-            valueTitle={v != null && partial ? partialTitle(platform)[k.title] : undefined} />
+            valueTitle={v != null && !counting && partial ? partialTitle(platform)[k.title] : undefined} />
         );
       })}
     </ul>

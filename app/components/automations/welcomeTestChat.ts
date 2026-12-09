@@ -1,4 +1,4 @@
-import { type PicFields, probsLine } from "@/lib/picRating";
+import { type PicFields, type PicRatingView, probsLine } from "@/lib/picRating";
 
 export type Dir = "in" | "out";
 export interface Bubble { dir: Dir; text: string; gif?: string; tag?: string; photo?: string; ppv?: ClosingPpv }
@@ -15,6 +15,7 @@ export type RateStep = "chat" | "ask" | "rate" | "reask" | "graduate" | "finish"
 interface PicSeen {
   bucket: string | null; desc: string | null; score?: number | null; fields?: PicFields | null;
   probs?: Record<string, number> | null;
+  json?: Record<string, unknown> | null;
 }
 export interface RateView extends PicSeen {
   step: RateStep; turns: number; after: number; asked: boolean;
@@ -39,7 +40,7 @@ export interface BotView extends PicSeen {
   step: "opener" | "rate" | "rated" | "rerated" | "reask" | "blocked" | "no_keys";
 }
 interface TurnCommon {
-  typing_s: number[]; fan_state: FanState; facts: Facts; fan_msg_n: number; cutoff: number; rate?: RateView | null; bot?: BotView | null;
+  typing_s: number[]; fan_state: FanState; facts: Facts; nickname?: string; fan_msg_n: number; cutoff: number; rate?: RateView | null; bot?: BotView | null;
 }
 export type TurnResponse =
   | (TurnCommon & { done: false; parts: Part[]; turn?: TurnMeta; closing_ppv?: ClosingPpv | null })
@@ -53,7 +54,8 @@ export interface TurnPayload {
   tuning?: Record<string, unknown>;
   photo?: string;
   bought?: true;
-  bot_opener?: true;
+  fan_name?: string;
+  welcome?: string;
 }
 
 export interface WelcomeTestState {
@@ -62,6 +64,8 @@ export interface WelcomeTestState {
   messages: Bubble[];
   fanState: FanState;
   facts: Facts;
+  fanName: string;
+  nickname: string;
   turns: Record<number, TurnMeta>;
   fanMsgN: number;
   cutoff: number | null;
@@ -73,28 +77,32 @@ export interface WelcomeTestState {
   photo: string | null;
   turnPhoto: string | null;
   buying: boolean;
-  botOpener: boolean;
   bot: BotView | null;
+  ratingJson: Record<string, unknown> | null;
+  welcome: string | null;
+  picking: number;
 }
 
 export type WelcomeTestAction =
-  | { type: "start"; chatId: string }
+  | { type: "start"; chatId: string; welcome?: string }
   | { type: "edit"; text: string }
   | { type: "send" }
-  | { type: "attach"; photo: string }
+  | { type: "picking" }
+  | { type: "attach"; photo: string; chatId?: string | null; pick?: number }
   | { type: "detach" }
   | { type: "bought" }
-  | { type: "bot_opener"; on: boolean }
+  | { type: "fan_name"; name: string }
   | { type: "retry" }
   | { type: "result"; chatId: string; seq: number; result: TurnResponse }
   | { type: "failed"; chatId: string; seq: number; error: string };
 
 export const FAN_TEXT_MAX = 2000;
+export const FAN_NAME_MAX = 60;
 
 export const initWelcomeTest = (): WelcomeTestState => ({
-  chatId: null, seq: 0, messages: [], fanState: {}, facts: {}, turns: {}, fanMsgN: 0, cutoff: null, text: "",
+  chatId: null, seq: 0, messages: [], fanState: {}, facts: {}, fanName: "Mike", nickname: "", turns: {}, fanMsgN: 0, cutoff: null, text: "",
   inFlight: false, error: null, ended: null, rate: null, photo: null, turnPhoto: null, buying: false,
-  botOpener: false, bot: null,
+  bot: null, ratingJson: null, welcome: null, picking: 0,
 });
 
 export const inRateStep = (s: WelcomeTestState): boolean => s.fanState.rate != null;
@@ -104,6 +112,8 @@ export const botWaiting = (s: WelcomeTestState): boolean => {
   return !!b && !b.rated && !inRateStep(s);
 };
 
+export const nameLocked = (s: WelcomeTestState): boolean => s.chatId !== null && !s.ended;
+
 export const photoStep = (s: WelcomeTestState): boolean => inRateStep(s) || s.fanState.bot != null;
 
 const idle = (s: WelcomeTestState) => s.chatId !== null && !s.inFlight && !s.error && !s.ended;
@@ -111,7 +121,7 @@ const idle = (s: WelcomeTestState) => s.chatId !== null && !s.inFlight && !s.err
 export const canSend = (s: WelcomeTestState): boolean =>
   idle(s) && (s.text.trim() !== "" || s.photo !== null) && s.text.length <= FAN_TEXT_MAX;
 
-export const canAttach = (s: WelcomeTestState): boolean => idle(s) && photoStep(s);
+export const canAttach = idle;
 
 export const canBuy = (s: WelcomeTestState): boolean => idle(s) && inRateStep(s);
 
@@ -123,10 +133,12 @@ const bubbleOf = (p: Part): Bubble =>
 
 export function welcomeTestReducer(s: WelcomeTestState, a: WelcomeTestAction): WelcomeTestState {
   switch (a.type) {
-    case "start":
-      return { ...initWelcomeTest(), botOpener: s.botOpener, chatId: a.chatId, seq: s.seq + 1, inFlight: true };
-    case "bot_opener":
-      return { ...s, botOpener: a.on };
+    case "start": {
+      const welcome = a.welcome?.trim() || null;
+      return { ...initWelcomeTest(), fanName: s.fanName, chatId: a.chatId, seq: s.seq + 1, picking: s.picking + 1, welcome, inFlight: true };
+    }
+    case "fan_name":
+      return nameLocked(s) ? s : { ...s, fanName: a.name.slice(0, FAN_NAME_MAX) };
     case "edit":
       return { ...s, text: a.text };
     case "send": {
@@ -134,8 +146,11 @@ export function welcomeTestReducer(s: WelcomeTestState, a: WelcomeTestAction): W
       const b: Bubble = s.photo ? { dir: "in", text: s.text.trim(), photo: s.photo } : { dir: "in", text: s.text.trim() };
       return { ...s, messages: [...s.messages, b], text: "", photo: null, turnPhoto: s.photo, seq: s.seq + 1, inFlight: true };
     }
+    case "picking":
+      return { ...s, picking: s.picking + 1 };
     case "attach":
-      return canAttach(s) ? { ...s, photo: a.photo } : s;
+      if (a.pick !== undefined && (a.pick !== s.picking || a.chatId !== s.chatId)) return s;
+      return canAttach(s) ? { ...s, photo: a.photo, picking: s.picking + 1 } : s;
     case "detach":
       return { ...s, photo: null };
     case "bought":
@@ -147,8 +162,9 @@ export function welcomeTestReducer(s: WelcomeTestState, a: WelcomeTestAction): W
       if (!isCurrent(s, a)) return s;
       const r = a.result;
       const base = {
-        ...s, inFlight: false, turnPhoto: null, buying: false, fanState: r.fan_state, facts: r.facts, fanMsgN: r.fan_msg_n,
+        ...s, inFlight: false, turnPhoto: null, buying: false, fanState: r.fan_state, facts: r.facts, nickname: r.nickname ?? s.nickname, fanMsgN: r.fan_msg_n,
         cutoff: r.cutoff, rate: r.rate ?? s.rate, bot: r.bot ?? null,
+        ratingJson: r.rate?.json ?? r.bot?.json ?? s.ratingJson,
       };
       const out = (r.parts ?? []).map(bubbleOf);
       if (r.done) {
@@ -167,13 +183,27 @@ export function welcomeTestReducer(s: WelcomeTestState, a: WelcomeTestAction): W
   }
 }
 
+interface WelcomeRule { kind: string; is_enabled: boolean; payload: Record<string, unknown> | null }
+
+export function automationWelcome(rules: WelcomeRule[]): string | null {
+  for (const r of rules) {
+    if (r.kind !== "send_welcome" || !r.is_enabled) continue;
+    const raw = r.payload?.message;
+    const first = (Array.isArray(raw) ? raw : [raw]).find((m): m is string => typeof m === "string" && m.trim() !== "");
+    if (first) return first.trim();
+  }
+  return null;
+}
+
 export const buildTurnPayload = (
   s: WelcomeTestState, accountId: string, tuning: Record<string, unknown> | null = null,
 ): TurnPayload | null =>
   s.chatId === null ? null : {
     account_id: accountId, chat_id: s.chatId, messages: s.messages.map(({ dir, text }) => ({ dir, text })),
     fan_state: s.fanState, ...(tuning ? { tuning } : {}), ...(s.turnPhoto ? { photo: s.turnPhoto } : {}),
-    ...(s.buying ? { bought: true as const } : {}), ...(s.botOpener ? { bot_opener: true as const } : {}),
+    ...(s.buying ? { bought: true as const } : {}),
+    ...(s.fanName.trim() ? { fan_name: s.fanName.trim() } : {}),
+    ...(s.welcome && s.messages.length === 0 ? { welcome: s.welcome } : {}),
   };
 
 export const settingsLine = (tuning: unknown, unsaved: boolean): string =>
@@ -240,16 +270,22 @@ export function pickLine(ppv: ClosingPpv): string {
 }
 
 const FACT_LABELS: [string, string][] = [
-  ["real_name", "name"], ["his_age", "age"], ["home_city", "city"], ["home_country", "country"],
-  ["occupation", "job"], ["hobbies", "hobbies"], ["recent_events", "lately"], ["fetishes", "into"],
+  ["real_name", "Name"], ["his_age", "Age"], ["home_city", "City"], ["home_country", "Country"],
+  ["occupation", "Job"], ["hobbies", "Hobbies"], ["recent_events", "Lately"], ["fetishes", "Into"],
 ];
 
-export function factsLine(facts: Facts): string {
-  const parts = FACT_LABELS.flatMap(([k, label]) => (typeof facts[k] === "string" && facts[k] ? [`${label}: ${facts[k]}`] : []));
+export function fanCardRows(facts: Facts): [string, string][] {
+  const rows = FACT_LABELS.map(([k, label]): [string, string] =>
+    [label, typeof facts[k] === "string" && facts[k] ? (facts[k] as string) : "—"]);
   const likes = [facts.likes_boobs && "boobs", facts.likes_ass && "ass"].filter(Boolean);
-  if (likes.length) parts.push(`likes: ${likes.join(", ")}`);
-  return parts.length ? `Learned: ${parts.join(" · ")}` : "Learned: nothing yet";
+  rows.push(["Likes", likes.length ? likes.join(", ") : "—"]);
+  return rows;
 }
+
+export const latestRating = (s: WelcomeTestState): PicRatingView | null => {
+  const r = s.fanState.ratings;
+  return Array.isArray(r) && r.length ? (r[0] as PicRatingView) : null;
+};
 
 export function progressLine(s: WelcomeTestState): string | null {
   return s.cutoff === null ? null : `Fan messages ${s.fanMsgN}/${s.cutoff}`;
@@ -276,7 +312,8 @@ export function paceLine(t: TurnMeta): string {
 export function gifLine(t: TurnMeta): string | null {
   if (!t.gif) return null;
   const { mode, why, tag, delay_s: delay } = t.gif;
-  const verdict = mode === "allow" ? "GIF offered" : mode === "solo" ? "GIF alone" : "no GIF";
+  const verdict = mode === "allow" ? "GIF offered" : mode === "solo" ? "GIF alone"
+    : mode === "force" ? "GIF forced" : mode === "force_solo" ? "GIF replaces text" : "no GIF";
   const after = delay == null ? "" : ` after ${sec(delay)}`;
   const sent = mode === "skip" ? "" : tag ? ` · sent ${tag}${after}` : " · writer added none";
   return `${verdict} (${why})${sent}`;

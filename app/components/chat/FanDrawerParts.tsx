@@ -13,6 +13,7 @@ import { MENU, MENU_ITEM, MENU_ROW } from "./MenuParts";
 import { PicRatingGrid } from "./PicRatingGrid";
 import { type InsightsBlockId } from "./useInsightsBlocks";
 import { InfoTip } from "@/components/ui/InfoTip";
+import { JsonBlock } from "@/components/ui/JsonBlock";
 import { IfDateInput } from "@/components/ui/ifDateInput";
 
 // Excluded fans still get welcomes / AI replies / manual 1:1s; only mass sends skip them.
@@ -463,6 +464,7 @@ export function ProfileCard({ fan }: { fan: FanRecord }) {
             <div>
               <div className={cn(MP.ours.FanDrawer.timelineLabel, "text-fg-dim uppercase")}>Pic rating</div>
               <PicRatingGrid rating={fan.pic_rating} cellClass={MP.ours.FanDrawer.profileText} />
+              <JsonBlock label="Rating JSON" value={fan.pic_rating_json} testId="pic-rating-json" className="mt-1" />
             </div>
           ) : null}
 

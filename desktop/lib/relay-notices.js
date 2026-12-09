@@ -161,11 +161,22 @@ const ALERT_FRESH_MS = 5 * 60_000;
 function freshDm(type, env, now = Date.now()) {
   if (type !== "api2_chat_message") return true;
   const raw = env && env.api2_chat_message && env.api2_chat_message.createdAt;
+  if (typeof raw === "number") return Number.isFinite(raw) && Math.abs(now - raw) <= ALERT_FRESH_MS;
   if (typeof raw !== "string" || !raw.trim()) return false;
   const s = raw.trim();
   const zoned = /[zZ]$/.test(s) || /[+-]\d{2}:?\d{2}$/.test(s);
   const ms = Date.parse(zoned ? s : `${s.replace(" ", "T").replace(/(\.\d{3})\d+$/, "$1")}Z`);
   return Number.isFinite(ms) && Math.abs(now - ms) <= ALERT_FRESH_MS;
+}
+
+function relayClock(localNow = Date.now) {
+  let offset = 0;
+  return {
+    see(type, env) {
+      if (type === "ping" && env && typeof env.ts === "number" && Number.isFinite(env.ts)) offset = localNow() - env.ts * 1000;
+    },
+    now: () => localNow() - offset,
+  };
 }
 
 class SeenKeys {
@@ -182,4 +193,4 @@ class SeenKeys {
   }
 }
 
-module.exports = { DEFAULT_BRAND, DEFAULT_SETTINGS, SETTINGS_KEY, parseSettings, shouldPing, noticesFor, freshDm, SeenKeys };
+module.exports = { DEFAULT_BRAND, DEFAULT_SETTINGS, SETTINGS_KEY, parseSettings, shouldPing, noticesFor, freshDm, relayClock, SeenKeys };

@@ -1268,7 +1268,7 @@ describe("Fill with content", () => {
     price_fixed: false, flags: [],
   });
   const plan = (status: string, describe = { described: 120, target: 1000, remaining: 880, can_describe: true, blocked_reason: null as string | null }) => ({
-    status, options: [], flags: ["gap"], conflict: null, describe, fingerprint: "fp",
+    status, options: [], flags: ["gap"], describe, fingerprint: "fp",
   });
   const UNDO = [
     { id: 22, media_ids: [701, 702], previews: [701], price_cents: 1500, price_set: true },

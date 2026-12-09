@@ -212,57 +212,6 @@ export function leftText(c: LeftCounts): string {
   return `Undo left ${plural(leftTotal(c), "step")}: ${parts.join(", ")}.`;
 }
 
-function usd(cents: number): string {
-  return cents % 100 ? `$${(cents / 100).toFixed(2)}` : `$${cents / 100}`;
-}
-
-const FIX = " — fix the price, then fill again.";
-
-export function conflictLines(
-  conflict: FillPlan["conflict"],
-  options: readonly FillOption[],
-): string[] {
-  if (!conflict) return [];
-  const { step: s, rule, price_cents: p } = conflict;
-  const fixed = options.filter((o) => o.role === "paid_media" && o.price_fixed && o.price_cents > 0);
-  const nearestEarlierAbove = (cents: number) =>
-    fixed.filter((o) => o.step < s && o.price_cents > cents).sort((a, b) => b.step - a.step)[0];
-  const nearestLaterBelow = (cents: number) =>
-    fixed.filter((o) => o.step > s && o.price_cents < cents).sort((a, b) => a.step - b.step)[0];
-  let line: string;
-  switch (rule) {
-  case "under_min": line = `Step ${s}: ${usd(p)} is under OnlyFans' $3 minimum`; break;
-  case "over_max": line = `Step ${s}: ${usd(p)} is over the $200 cap`; break;
-  case "below_earlier": {
-    const ownFixed = fixed.some((o) => o.step === s && o.price_cents === p);
-    const above = ownFixed ? nearestEarlierAbove(p) : undefined;
-    if (above) line = `Step ${s} is priced below step ${above.step}`;
-    else {
-      const floor = fixed.filter((o) => o.step < s).sort((a, b) => b.price_cents - a.price_cents || b.step - a.step)[0];
-      const ceiling = floor ? nearestLaterBelow(floor.price_cents) : undefined;
-      line = floor && ceiling
-        ? `Step ${floor.step} is priced above step ${ceiling.step}`
-        : `Step ${s} cannot be priced between the steps around it`;
-    }
-    break;
-  }
-  case "quote_unholdable": {
-    const above = nearestEarlierAbove(p);
-    const below = nearestLaterBelow(p);
-    line = above ? `Step ${s}: ${usd(p)} is priced below step ${above.step}`
-      : below ? `Step ${s}: ${usd(p)} is priced above step ${below.step}`
-        : `Step ${s}: ${usd(p)} is out of step order`;
-    break;
-  }
-  default: {
-    const unknown: never = rule;
-    void unknown;
-    line = `Step ${s}: ${usd(p)} breaks a price rule`;
-  }
-  }
-  return [line + FIX];
-}
-
 export function canDescribe(plan: FillPlan | null | undefined): boolean {
   return !!plan && plan.status === "not_enough_content" && plan.describe.remaining > 0 && plan.describe.can_describe;
 }
@@ -336,9 +285,6 @@ export function dialogFor(p: {
       note,
       button: null,
     };
-  }
-  if ((status === "price_conflict" || status === "price_out_of_range") && plan) {
-    return { title: TITLE, lines: conflictLines(plan.conflict, plan.options), note, button: null };
   }
   if (status === "already_filled" && plan?.options.some((o) => o.flags.includes("free_unfilled"))) {
     return { title: TITLE, lines: [FREE_UNFILLED_LINE], note, button: null };

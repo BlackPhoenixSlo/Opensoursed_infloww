@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 
 import type { SplitInboxConfig, SplitInboxEdits } from "@/lib/splitInbox";
 import {
-  buildEdits, fanGroupOf, initialForm, lockedChatters, pinnedFans, shownGroupCount,
+  buildEdits, fanGroupOf, initialForm, isMoved, lockedChatters, movedFans, shownGroupCount,
   splitInboxFormReducer, widestGroupCount, type Action,
 } from "./splitInboxForm";
 
@@ -94,34 +94,51 @@ describe("fanGroupOf", () => {
     ["a move above a lowered count falls back to the stored move", [
       { type: "moveFan", fanId: "13", group: 3 }, { type: "count", n: 2 },
     ], "13", 1],
+    ["a tap on the default at the saved count goes home", [
+      { type: "moveFan", fanId: "11", group: 2 }, { type: "count", n: 2 },
+    ], "11", 2],
   ])("%s", (_name, actions, fan, want) => {
     expect(fanGroupOf(run(actions), a, fan)).toBe(want);
   });
 });
 
-describe("pinnedFans", () => {
+describe("movedFans / isMoved: the Reset count equals the moved dots", () => {
   const cfg = { group_count: 3, assignments: { "11": 2, "12": 1, "13": 3 } };
+  const fans = ["10", "11", "12", "13", "14", "15"];
   it.each<[string, Action[], string[]]>([
-    ["every stored move counts, a pin on today's default too", [], ["11", "12", "13"]],
-    ["pending moves count too", [{ type: "moveFan", fanId: "14", group: 1 }], ["11", "12", "13", "14"]],
-    ["a pending tap on the default does not", [{ type: "moveFan", fanId: "14", group: 3 }], ["11", "12", "13"]],
-    ["a null move clears a stored move", [{ type: "moveFan", fanId: "11", group: null }], ["12", "13"]],
+    ["a stored pin on today's default is no move", [], ["11", "13"]],
+    ["pending moves count too", [{ type: "moveFan", fanId: "14", group: 1 }], ["11", "13", "14"]],
+    ["a pending tap on the default does not", [{ type: "moveFan", fanId: "14", group: 3 }], ["11", "13"]],
+    ["a null move clears a stored move", [{ type: "moveFan", fanId: "11", group: null }], ["13"]],
     ["reset clears all", [{ type: "moveFan", fanId: "14", group: 1 }, { type: "resetFans", stored: ["11", "12", "13"] }], []],
-    ["a lowered count drops stored moves above it", [{ type: "count", n: 2 }], ["11", "12"]],
+    ["a lowered count drops stored moves above it; pins on the new default are no moves", [{ type: "count", n: 2 }], []],
+    ["a raised count re-judges each pin against its new default", [{ type: "count", n: 5 }], ["12", "13"]],
   ])("%s", (_name, actions, want) => {
-    expect(pinnedFans(run(actions), cfg)).toEqual(want);
+    const s = run(actions);
+    expect(movedFans(s, cfg)).toEqual(want);
+    expect(fans.filter((f) => isMoved(s, cfg, f))).toEqual(want);
   });
 });
 
 describe("lockedChatters", () => {
-  it.each<[string, Map<string, SplitInboxConfig>, Action[], ReturnType<typeof lockedChatters>]>([
-    ["one Creator: each bind", ONE, [], [{ id: "c1", group: 1 }, { id: "c2", group: 3 }]],
-    ["a removed lock is gone", ONE, [{ type: "unbindChatter", chatterId: "c2" }], [{ id: "c1", group: 1 }]],
+  const UNSPLIT = new Map([["a", { group_count: 1, assignments: {}, chatter_groups: { c1: 1 } }]]);
+  type Want = ReturnType<typeof lockedChatters>["locks"];
+  it.each<[string, Map<string, SplitInboxConfig>, Action[], Want, string[]]>([
+    ["one Creator: each bind", ONE, [], [{ id: "c1", group: 1 }, { id: "c2", group: 3 }], []],
+    ["a removed lock is gone", ONE, [{ type: "unbindChatter", chatterId: "c2" }], [{ id: "c1", group: 1 }], []],
     ["same group everywhere, or mixed; out-of-range binds skipped", TWO, [],
-      [{ id: "c1", group: 1 }, { id: "c2", group: "mixed" }]],
-    ["an unsplit Creator locks nobody", new Map([["a", { group_count: 1, assignments: {}, chatter_groups: { c1: 1 } }]]), [], []],
-    ["no binds: empty", new Map([["a", { group_count: 2, assignments: {} }]]), [], []],
-  ])("%s", (_name, stored, actions, want) => {
-    expect(lockedChatters(run(actions), stored)).toEqual(want);
+      [{ id: "c1", group: 1 }, { id: "c2", group: "mixed" }], []],
+    ["an unsplit Creator locks nobody", UNSPLIT, [], [], []],
+    ["no binds: empty", new Map([["a", { group_count: 2, assignments: {} }]]), [], [], []],
+    ["a lowered count: a bind above it is removed on save, not shown as a lock", ONE, [{ type: "count", n: 2 }],
+      [{ id: "c1", group: 1 }], ["c2"]],
+    ["count lowered to 1: binds above go, inbox 1 binds lie dormant", ONE, [{ type: "count", n: 1 }], [], ["c2"]],
+    ["a removed lock is not listed again as removed on save", ONE,
+      [{ type: "unbindChatter", chatterId: "c2" }, { type: "count", n: 2 }], [{ id: "c1", group: 1 }], []],
+    ["an unsplit Creator split again shows its dormant bind", UNSPLIT, [{ type: "count", n: 3 }], [{ id: "c1", group: 1 }], []],
+    ["several Creators: the lowered count drops binds per Creator", TWO, [{ type: "count", n: 2 }],
+      [{ id: "c1", group: 1 }, { id: "c2", group: 2 }], ["c2"]],
+  ])("%s", (_name, stored, actions, locks, dropped) => {
+    expect(lockedChatters(run(actions), stored)).toEqual({ locks, dropped });
   });
 });

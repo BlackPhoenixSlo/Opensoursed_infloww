@@ -263,8 +263,9 @@ async def uncertain_bubble_holds() -> list[Check]:
     return [("welcome_chatter: uncertain bubble → same turn and the fan's next turn send 0 more",
              _states(held) == ["uncertain"] and while_held["accepts"] == 1
              and _states(while_held["ops"]) == ["uncertain"], while_held),
-            ("welcome_chatter: resolved → the fan's next turn sends once",
-             resolved and after["accepts"] == 2 and _states(after["ops"]) == ["resolved_not_sent", "sent"], after)]
+            ("welcome_chatter: resolved → the fan's next turn sends once (text + its due first GIF)",
+             resolved and after["accepts"] == 3
+             and _states(after["ops"]) == ["resolved_not_sent", "sent", "sent"], after)]
 
 
 async def no_regeneration(kind: str) -> Check:

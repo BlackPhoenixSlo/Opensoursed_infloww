@@ -2,7 +2,7 @@
 
 const test = require("node:test");
 const assert = require("node:assert/strict");
-const { DEFAULT_SETTINGS, parseSettings, shouldPing, noticesFor, freshDm, SeenKeys } = require("../lib/relay-notices");
+const { DEFAULT_SETTINGS, parseSettings, shouldPing, noticesFor, freshDm, relayClock, SeenKeys } = require("../lib/relay-notices");
 
 const path = require("node:path");
 const fs = require("node:fs");
@@ -76,10 +76,30 @@ test("freshDm: DM alerts and badge only within 5 min of the source time; missing
     ["missing", dm(undefined), false],
     ["blank", dm("  "), false],
     ["garbage", dm("not a date"), false],
-    ["number", dm(now), false],
+    ["epoch ms 1 min old", dm(now - 60_000), true],
+    ["epoch ms 6 min old", dm(now - 6 * 60_000), false],
+    ["epoch seconds", dm(now / 1000), false],
     ["no message", { __account_id: 1 }, false],
   ];
   for (const [name, env, want] of rows) assert.equal(freshDm("api2_chat_message", env, now), want, name);
   assert.equal(freshDm("purchase_notified", { purchase_notified: {} }, now), true, "purchases are never aged out");
   assert.equal(freshDm("toasts", { toasts: [] }, now), true);
+});
+
+test("relayClock: a skewed PC clock still alerts a fresh DM once a ping set the Relay offset", () => {
+  const relay = Date.parse("2026-12-09T12:00:00Z");
+  const dm = (createdAt) => ({ __account_id: 1, api2_chat_message: { id: 1, createdAt } });
+  for (const skew of [3 * 3600_000, -3 * 3600_000]) {
+    let local = relay + skew;
+    const clock = relayClock(() => local);
+    assert.equal(clock.now(), local, "no ping yet = local clock");
+    clock.see("ping", { ts: "x" });
+    clock.see("api2_chat_message", { ts: relay / 1000 });
+    assert.equal(clock.now(), local, "only a numeric ping ts sets the offset");
+    clock.see("ping", { ts: relay / 1000 });
+    assert.equal(freshDm("api2_chat_message", dm("2026-12-09T11:59:00Z"), clock.now()), true, `skew ${skew}`);
+    assert.equal(freshDm("api2_chat_message", dm("2026-12-09T11:50:00Z"), clock.now()), false, `skew ${skew}`);
+    local += 60_000;
+    assert.equal(clock.now(), relay + 60_000);
+  }
 });

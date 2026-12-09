@@ -477,6 +477,56 @@ async def case_unresolvable_sticker_counts_one_attempt():
     assert (await _fan_row(aid, fid)).turn_counter == 1
 
 
+class GifOF(FakeOF):
+    def __init__(self):
+        super().__init__()
+        self.gifs: list[tuple[int, str]] = []
+
+    def send_message(self, chat_id, text, **kw) -> dict:
+        if kw.get("giphy_id"):
+            self.gifs.append((len(self.sent), kw["giphy_id"]))
+        return super().send_message(chat_id, text, **kw)
+
+
+async def case_forced_first_gif_lands_after_the_text():
+    from automations.fan_state import fan_state
+
+    aid = "pace_forced_gif"
+    fid = next(i for i in range(8200, 9200) if wc.first_gif_turn(i, 7) == 3)
+    await _seed(aid, fid, [("out", "hey u"), ("in", "hi"), ("out", "whats ur name"), ("in", "im tom haha")],
+                turn_counter=2)
+    of = GifOF()
+    with _seams("cute name tom", _info()):
+        out = await _turn(aid, fid, of)
+    assert out.kind == "sent" and out.stickers_sent == 1, out
+    assert of.sent[-1] == "" and of.sent[0] and of.gifs == [(len(of.sent) - 1, of.gifs[0][1])], of.sent
+    row = await _fan_row(aid, fid)
+    assert fan_state(row, wc.GIF_KEY).get("sent_at"), row.custom_fields
+    wc.cat_stickers.restore(aid, fid, None)
+
+
+async def case_gif_only_turn_drops_the_text():
+    aid = "pace_gif_only"
+    fid = 8300
+    n = next(k for k in range(8, 400) if wc.forced_gif(reply_n=k + 1, fan_id=fid, first_by=7, only_pct=5, sent=True))
+    asked_3 = [("out", "whats ur name?"), ("in", "tom"), ("out", "where u from?"), ("in", "ohio"),
+               ("out", "what do u do?")]
+    gif_seen = json.dumps({wc.GIF_KEY: {"sent_at": "2026-12-01T00:00:00"}})
+    await _seed(aid, fid, [*asked_3, ("in", "haha ok")], turn_counter=n, custom_fields=gif_seen)
+    of = GifOF()
+    with _seams("lol same", _info()):
+        out = await _turn(aid, fid, of)
+    assert out.kind == "sent" and out.stickers_sent == 1 and of.sent == [""] and len(of.gifs) == 1, (out, of.sent)
+    wc.cat_stickers.restore(aid, fid, None)
+    for i, msgs in enumerate(([("out", "hey u"), ("in", "haha ok")], [*asked_3, ("in", "haha what about u?")])):
+        await _seed(f"{aid}_{i}", fid, msgs, turn_counter=n, custom_fields=gif_seen)
+        of = GifOF()
+        with _seams("lol same", _info()):
+            out = await _turn(f"{aid}_{i}", fid, of)
+        assert out.kind == "sent" and of.sent == ["lol same"] and not of.gifs, (i, out, of.sent)
+        wc.cat_stickers.restore(f"{aid}_{i}", fid, None)
+
+
 def case_handoff_fan_run_uses_the_admitted_anchor():
     c = _cand([("out", "question"), ("in", "answer"), ("out", "welcome!")])
     c.handoff_index = 1

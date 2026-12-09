@@ -51,7 +51,7 @@ export function useLinks(accountId: string | null, net: boolean) {
       }
       : l;
   });
-  return { q, links };
+  return { q, links, pending: e.data?.pending ?? 0 };
 }
 
 const METRIC_COLS: Col[] = [

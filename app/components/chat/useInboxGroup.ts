@@ -4,22 +4,16 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 
 import { readInboxPicks, useDisplayedInboxPickGate, useEffectiveInbox } from "@/hooks/useInboxPickGate";
 import { chatAccountOf } from "@/lib/chatsCache";
-import { INBOX_GROUP_EVENT, migrateLegacyPicks, withInboxGroups, type InboxGroupPicks } from "@/lib/inboxGroupPicks";
-import type { InboxModel } from "@/lib/splitInbox";
+import { INBOX_GROUP_EVENT, withInboxGroups, type InboxGroupPicks } from "@/lib/inboxGroupPicks";
+import { pickEveryModel } from "@/lib/splitInbox";
 import { writeStored } from "@/lib/storageSync";
 import type { OFChatItem } from "@/lib/relay";
 
 function savePick(storageKey: string, update: (cur: InboxGroupPicks) => InboxGroupPicks) {
   const cur = readInboxPicks(storageKey);
-  const next = update(migrateLegacyPicks(cur));
+  const next = update(cur);
   if (next === cur) return;
   writeStored(storageKey, Object.keys(next).length ? JSON.stringify(next) : null, INBOX_GROUP_EVENT);
-}
-
-export function pickEveryModel(models: readonly InboxModel[], group: number | null): Record<string, number | null> {
-  return Object.fromEntries(models.flatMap((m) => m.locked ? [] : [[
-    m.accountId, group != null && (m.groupCount == null || group <= m.groupCount) ? group : null,
-  ]]));
 }
 
 export function useInboxGroup(accountIds: readonly string[]) {
@@ -32,7 +26,6 @@ export function useInboxGroup(accountIds: readonly string[]) {
     if (storageKey === null) setSelection((prev) => ({ ...prev, picks: update(prev.picks) }));
     else savePick(storageKey, update);
   }, [storageKey]);
-  useEffect(() => { writePick((cur) => cur); }, [writePick]);
   const invalidKey = JSON.stringify(scope.invalid);
   useEffect(() => {
     const invalid: Record<string, number> = JSON.parse(invalidKey);

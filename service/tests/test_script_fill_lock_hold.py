@@ -28,6 +28,7 @@ ITEMS = 12_000
 SHOOTS = 857
 HOLD_MAX_MS = 2_000
 CALIB_REF_MS = 12.0
+CALIB_CAP = 3.0
 RUNS = 5
 
 
@@ -78,7 +79,7 @@ def _calib_ms() -> float:
 
 def _hold_max_ms() -> float:
     # The 2 s spec bar is for an idle full-clock core (CALIB_REF_MS, idle 9950X); a CPU cap or busy neighbours slow hold and calibration alike.
-    return HOLD_MAX_MS * max(1.0, statistics.median(_calibs) / CALIB_REF_MS)
+    return HOLD_MAX_MS * min(CALIB_CAP, max(1.0, statistics.median(_calibs) / CALIB_REF_MS))
 _real = script_fill_api.immediate_session
 _locked = threading.Event()
 

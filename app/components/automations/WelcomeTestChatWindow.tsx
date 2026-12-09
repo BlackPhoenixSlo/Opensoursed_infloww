@@ -1,21 +1,24 @@
 "use client";
 
-import { Paperclip, X } from "lucide-react";
+import { Images, Paperclip, X } from "lucide-react";
 import { useEffect, useReducer, useRef, useState, type ChangeEvent, type KeyboardEvent } from "react";
 
 import { PHOTO_TYPES, readPhoto } from "@/components/automations/FullAiTestChatWindows";
 import {
-  botLine, buildTurnPayload, canAttach, canBuy, endLine, factsLine, FAN_TEXT_MAX, gifLine, paceLine, photoStep as isPhotoStep,
+  botLine, buildTurnPayload, canAttach, canBuy, endLine, fanCardRows, FAN_NAME_MAX, FAN_TEXT_MAX, gifLine, latestRating, nameLocked, paceLine, photoStep as isPhotoStep,
   pickLine, progressLine, rateLine, settingsLine,
-  type Bubble, type ClosingPpv, type TurnResponse,
+  type Bubble, type ClosingPpv, type TurnResponse, type WelcomeTestState,
 } from "@/components/automations/welcomeTestChat";
+import { loadTestPic, picTitle, TEST_PICS, type TestPic } from "@/components/automations/welcomeTestPics";
 import {
   canSendNow, initPlayback, playbackReducer, playing, seenShown, typingShown, waitMs,
 } from "@/components/automations/welcomePlayback";
+import { INLINE_EDIT, InsightsBlock, InsightsRow, NickEdit } from "@/components/chat/FanDrawerParts";
 import { PicRatingGrid } from "@/components/chat/PicRatingGrid";
 import { PPV_BORDER, PPV_FILL, ppvPriceLabel } from "@/components/chat/PpvStatus";
 import { MediaStrip } from "@/components/settings/MediaStrip";
 import { IfButton, IfTextArea } from "@/components/ui/infloww";
+import { JsonBlock } from "@/components/ui/JsonBlock";
 import { MP } from "@/lib/messagesPro";
 import { giphyUrl } from "@/lib/ofMedia";
 import { relay } from "@/lib/relay";
@@ -26,8 +29,8 @@ const newChatId = () => `${Date.now().toString(36)}${Math.random().toString(36).
 const message = (e: unknown) => (e instanceof Error && e.message) || "Request failed";
 const G = MP.ours.WelcomeTestChatWindow;
 
-export function WelcomeTestChat({ accountId, media, tuning = null, unsaved = false }: {
-  accountId: string; media: VaultMedia[]; tuning?: Record<string, unknown> | null; unsaved?: boolean;
+export function WelcomeTestChat({ accountId, media, tuning = null, unsaved = false, welcome = "" }: {
+  accountId: string; media: VaultMedia[]; tuning?: Record<string, unknown> | null; unsaved?: boolean; welcome?: string;
 }) {
   const [state, dispatch] = useReducer(playbackReducer, undefined, initPlayback);
   const fired = useRef(0);
@@ -73,6 +76,14 @@ export function WelcomeTestChat({ accountId, media, tuning = null, unsaved = fal
     readPhoto(file).then((photo) => { setPickError(null); dispatch({ type: "attach", photo }); },
       (err: Error) => setPickError(err.message));
   };
+  const [picsOpen, setPicsOpen] = useState(false);
+  const onPreset = (p: TestPic) => {
+    setPicsOpen(false);
+    const pick = state.picking + 1, chatId = state.chatId;
+    dispatch({ type: "picking" });
+    loadTestPic(p).then((photo) => { setPickError(null); dispatch({ type: "attach", photo, chatId, pick }); },
+      (err: Error) => setPickError(err.message));
+  };
   const started = state.chatId !== null;
   const progress = progressLine(state);
   const end = endLine(state);
@@ -90,28 +101,28 @@ export function WelcomeTestChat({ accountId, media, tuning = null, unsaved = fal
           You are the fan. {settingsLine(tuning, unsaved)}; nothing is sent to OnlyFans.
         </p>
         <div className="flex items-center gap-3">
-          <label className="flex items-center gap-2 text-fg-dim">
-            <input type="checkbox" checked={state.botOpener}
-              onChange={(e) => dispatch({ type: "bot_opener", on: e.target.checked })} />
-            <span className={G.meta}>Force the bot opener</span>
-          </label>
-          <IfButton variant={started ? undefined : "primary"} onClick={() => dispatch({ type: "start", chatId: newChatId() })}>
+          <IfButton variant={started ? undefined : "primary"} onClick={() => dispatch({ type: "start", chatId: newChatId(), welcome })}>
             {started ? "New chat" : "Start"}
           </IfButton>
         </div>
       </div>
+      <FanCard state={state} onName={(name) => dispatch({ type: "fan_name", name })} />
       {started && (
         <div className={cn(G.meta, "text-fg-dim")}>
-          <span data-testid="facts">{factsLine(state.facts)}</span>
-          {progress && <span className="text-muted"> · {progress}</span>}
+          {progress && <span className="text-muted">{progress}</span>}
           {rate && <p data-testid="rate-step" className="text-muted">{rate}</p>}
           {state.rate?.fields && <PicRatingGrid rating={{ ...state.rate, desc: null }} testId="rate-grid" />}
           {bot && <p data-testid="bot-step" className="text-muted">{bot}</p>}
           {state.bot?.fields && <PicRatingGrid rating={{ ...state.bot, desc: null }} testId="bot-grid" />}
+          <JsonBlock label="Rating JSON" value={state.ratingJson} testId="rating-json" className="mt-1" />
         </div>
       )}
       <div className={cn(G.window, "border-border")}>
-        {!started && <p className={cn(G.empty, "m-auto text-muted")}>Press Start: the AI opens the chat.</p>}
+        {!started && (
+          <p className={cn(G.empty, "m-auto text-muted")}>
+            {welcome.trim() ? "Press Start: the chat opens with the welcome message, then it is your turn." : "Press Start: the AI opens the chat."}
+          </p>
+        )}
         {state.messages.slice(0, state.shown).map((b, i) => (
           <div key={i}>
             {b.ppv ? <ClosingBubble ppv={b.ppv} accountId={accountId} media={media} /> : <ChatBubble bubble={b} />}
@@ -161,16 +172,26 @@ export function WelcomeTestChat({ accountId, media, tuning = null, unsaved = fal
           {pickError && <span role="alert" className="text-xs text-err">{pickError}</span>}
         </div>
       )}
+      {started && !state.ended && picsOpen && (
+        <div role="group" aria-label="Test pics" className="flex flex-wrap gap-2">
+          {TEST_PICS.map((p) => (
+            <button key={p.id} type="button" title={picTitle(p)} disabled={!attachable} onClick={() => onPreset(p)}
+              className="flex w-16 shrink-0 flex-col items-center gap-1 disabled:opacity-50">
+              {/* eslint-disable-next-line @next/next/no-img-element */}
+              <img src={p.thumb} alt="" loading="lazy" className="h-16 w-16 rounded-md object-cover" />
+              <span className={cn(G.meta, "text-center text-fg-dim")}>{p.label}</span>
+            </button>
+          ))}
+        </div>
+      )}
       {started && !state.ended && (
         <div className="flex items-end gap-2">
-          {photoStep && (
-            <>
-              <input ref={fileRef} type="file" accept={PHOTO_TYPES} className="hidden" onChange={onPick}
-                data-testid="photo-input" />
-              <IfButton size="lg" icon={Paperclip} aria-label="Attach photo" title="Attach photo" disabled={!attachable}
-                onClick={() => fileRef.current?.click()} />
-            </>
-          )}
+          <input ref={fileRef} type="file" accept={PHOTO_TYPES} className="hidden" onChange={onPick}
+            data-testid="photo-input" />
+          <IfButton size="lg" icon={Paperclip} aria-label="Attach photo" title="Attach photo" disabled={!attachable}
+            onClick={() => fileRef.current?.click()} />
+          <IfButton size="lg" icon={Images} aria-label="Test pics" title="Test pics (Wikimedia Commons)"
+            aria-expanded={picsOpen} disabled={!attachable} onClick={() => setPicsOpen((o) => !o)} />
           <IfTextArea aria-label="Fan message" rows={2} placeholder="Type as the fan…" value={state.text}
             onChange={(e) => dispatch({ type: "edit", text: e.target.value })} onKeyDown={onKey} className="min-h-10"
             maxLength={FAN_TEXT_MAX} />
@@ -178,6 +199,36 @@ export function WelcomeTestChat({ accountId, media, tuning = null, unsaved = fal
         </div>
       )}
     </section>
+  );
+}
+
+function FanCard({ state, onName }: { state: WelcomeTestState; onName: (name: string) => void }) {
+  const rating = latestRating(state);
+  const locked = nameLocked(state);
+  return (
+    <div data-testid="fan-card">
+      <InsightsBlock title="Fan" trail={rating?.bucket ? (
+        <div className="px-3 pb-2">
+          <div className={cn(MP.ours.FanDrawer.timelineLabel, "text-fg-dim uppercase")}>Pic rating</div>
+          <PicRatingGrid rating={rating} cellClass={MP.ours.FanDrawer.profileText} testId="card-rating" />
+        </div>
+      ) : undefined}>
+        <InsightsRow
+          term={<label htmlFor="wtc-fan-name" title="His OnlyFans display name; the AI sees it like a live fan's">OF name</label>}
+          value={
+            <NickEdit>
+              <input id="wtc-fan-name" type="text" value={state.fanName} maxLength={FAN_NAME_MAX} disabled={locked}
+                title={locked ? "Locked while the chat runs; New chat or an ended chat unlocks it" : undefined}
+                onChange={(e) => onName(e.target.value)} className={cn(INLINE_EDIT, locked && "text-fg-dim")} />
+            </NickEdit>
+          }
+        />
+        <InsightsRow term="Nickname" value={<span data-testid="card-nickname" className="break-words">{state.nickname || "—"}</span>} />
+        {fanCardRows(state.facts).map(([k, v]) => (
+          <InsightsRow key={k} term={k} value={<span data-testid={`card-${k.toLowerCase()}`} className="break-words">{v}</span>} />
+        ))}
+      </InsightsBlock>
+    </div>
   );
 }
 

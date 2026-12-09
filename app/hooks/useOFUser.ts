@@ -107,6 +107,12 @@ export function ofUserNameKey(accountId: string, fanId: FanId) {
   return ["of-user", accountId, fanIdFromParam(String(fanId)) ?? fanId];
 }
 
+export function parseOfUserNameKey(key: readonly unknown[]): { aid: string; fanId: FanId } | null {
+  const [head, aid, fanId] = key;
+  if (key.length !== 3 || head !== "of-user" || typeof aid !== "string") return null;
+  return typeof fanId === "number" || typeof fanId === "string" ? { aid, fanId } : null;
+}
+
 export function mergeOFUserName(
   qc: QueryClient,
   accountId: string,

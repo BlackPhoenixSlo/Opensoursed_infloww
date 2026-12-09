@@ -305,8 +305,8 @@ def translate_on(account_id: str) -> bool:
     return (load_meta(account_id) or {}).get("translate") is True
 
 
-def get_platform(account_id: str) -> str:
-    meta = load_meta(account_id) or {}
+def get_platform(account_id: str, *, strict: bool = False) -> str:
+    meta = (load_meta(account_id, strict=True) if strict else load_meta(account_id)) or {}
     return meta.get("platform") or "onlyfans"
 
 

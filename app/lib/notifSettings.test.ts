@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import {
-  DEFAULT_NOTIF_SETTINGS, appendNotifHistory, markNotifHistoryResponded, readNotifHistory, readNotifResponded,
+  DEFAULT_NOTIF_SETTINGS, appendNotifHistory, markNotifHistoryResponded, platformOn, readNotifHistory, readNotifResponded,
   readNotifSettings, respondedAfter, writeNotifSettings,
 } from "./notifSettings";
 
@@ -104,5 +104,22 @@ describe("markNotifHistoryResponded", () => {
     expect(respondedAfter(map, "a1", 7, T + 1)).toBeUndefined();
     expect(respondedAfter(map, "a1", 8, T - 1)).toBeUndefined();
     expect(respondedAfter(map, "a1", undefined, T - 1)).toBeUndefined();
+  });
+});
+
+describe("platformOn", () => {
+  const fanslyOff = { platforms: { ...DEFAULT_NOTIF_SETTINGS.platforms, fansly: false } };
+  const ofOff = { platforms: { ...DEFAULT_NOTIF_SETTINGS.platforms, onlyfans: false } };
+  it.each<[string, { platforms: typeof DEFAULT_NOTIF_SETTINGS.platforms }, { platform?: string } | undefined, boolean]>([
+    ["no account = OnlyFans", DEFAULT_NOTIF_SETTINGS, undefined, true],
+    ["no account, OnlyFans off", ofOff, undefined, false],
+    ["no platform field = OnlyFans", DEFAULT_NOTIF_SETTINGS, {}, true],
+    ["no platform field, OnlyFans off", ofOff, {}, false],
+    ["Fansly on", DEFAULT_NOTIF_SETTINGS, { platform: "fansly" }, true],
+    ["Fansly off", fanslyOff, { platform: "fansly" }, false],
+    ["Fansly off leaves OnlyFans on", fanslyOff, { platform: "onlyfans" }, true],
+    ["unrecognised platform = off", DEFAULT_NOTIF_SETTINGS, { platform: "myspace" }, false],
+  ])("%s", (_n, s, account, want) => {
+    expect(platformOn(s, account as never)).toBe(want);
   });
 });

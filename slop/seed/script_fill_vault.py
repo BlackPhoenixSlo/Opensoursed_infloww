@@ -21,7 +21,7 @@ STEPS_A = {1: ("1/3, freebie", "hey babe here's a little something", 0),
            3: ("1/3, ppv", "wanna see more? 😈", 0),
            5: ("2/3", "sending you 2 pics 🙈", 2500),
            7: ("3/3, ppv", "the full video, all of me", 0)}
-STEPS_B = {1: STEPS_A[1], 3: ("1/3, ppv", STEPS_A[3][1], 1500), 5: ("2/3", STEPS_A[5][1], 3000), 7: STEPS_A[7]}
+STEPS_B = {1: STEPS_A[1], 3: ("1/3, ppv", STEPS_A[3][1], 2800), 5: ("2/3", STEPS_A[5][1], 3000), 7: STEPS_A[7]}
 SHORT_STEPS = {1: ("1/2, freebie", "a little gift for you", 0), 2: ("2/2, ppv", "unlock this one 😈", 0)}
 LAST_STEP = 13
 SHORT_FREE = 2

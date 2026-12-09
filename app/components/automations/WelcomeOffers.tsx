@@ -120,7 +120,9 @@ export interface WelcomeResults {
 const ARM_NAMES: Record<string, string> = {
   bundle: "Tease bundle", offer: "Offer folder pick", standard: "Standard closing PPV",
 };
-const OPENER_NAMES: Record<string, string> = { bot_rate: "\"im a bot\" + rate", normal: "Normal reply" };
+const OPENER_NAMES: Record<string, string> = {
+  bot_rate: "\"im a bot\" + rate", normal: "Normal reply", asked: "\"im a bot\" + rate (he asked)",
+};
 
 const pct = (r: number) => `${Math.round(r * 1000) / 10}%`;
 const usd = (n: number) => `$${n.toFixed(2)}`;

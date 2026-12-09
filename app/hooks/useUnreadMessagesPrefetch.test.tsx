@@ -119,6 +119,13 @@ describe("useUnreadMessagesPrefetch: the first tier", () => {
     expect(seedFans()).toEqual([1, 2, 3].map((f) => `/admin/messages/acct-a/${f}`));
   });
 
+  it("re-reads a seed cached before the new message, however fresh", async () => {
+    client.setQueryData(["messages-local-seed", "acct-a", 1, 30], { messages: [], limit: 30, next_before_id: null });
+    renderWarm(unreads(1));
+    await until("seed re-read", () => seedFans().length === 1);
+    expect(seedFans()).toEqual(["/admin/messages/acct-a/1"]);
+  });
+
   it("warms nothing until ready", async () => {
     const h = renderWarm(unreads(1, 2), false);
     await settle(10 * PREFETCH_QUIET_MS);
@@ -414,6 +421,8 @@ describe("useUnreadMessagesPrefetch: the idle tiers", () => {
     await settle(PREFETCH_QUIET_MS - 500);
     quiet.unmount();
     await settle();
+    expect(client.isFetching()).toBe(0);
+    client.clear();
     expect(vi.getTimerCount()).toBe(0);
 
     relayGet.mockClear();
@@ -422,6 +431,8 @@ describe("useUnreadMessagesPrefetch: the idle tiers", () => {
     warming.unmount();
     await settle();
     expect(warm.aborted).toBe(true);
+    expect(client.isFetching()).toBe(0);
+    client.clear();
     expect(vi.getTimerCount()).toBe(0);
 
     await settle(10 * PREFETCH_QUIET_MS);

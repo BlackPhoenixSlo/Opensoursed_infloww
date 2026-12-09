@@ -30,11 +30,12 @@ from db.models import AutomationRule, Fan, Message, SkipList, VaultItem, VaultSe
 import automation_executor as ax  # noqa: E402
 from of_pacing import SendDispatchExpired  # noqa: E402
 from _gc_fixtures import FakeOF, _add_msgs, _enable_welcome, _seed_account, _seed_fan  # noqa: E402
-from fans import _pic_rating  # noqa: E402
+from fans import _pic_rating, _pic_rating_json  # noqa: E402
 
 KIND = "welcome_chatter_for_info"
 CLOSING = {"closing_ppv_text": "a little goodbye gift 😘", "closing_ppv_media_ids": [501, 502],
            "closing_ppv_price_cents": 1500}
+READ_PIC = pic_rating.read_pic
 RATING = "omg ok wow 😳\nthat's honestly so nice\nlove how thick it looks\n9/10 easy"
 CHAT = "hehe what are you up to tonight"
 ASK = "send me a pic of ur dick and ill rate it 😏"
@@ -80,7 +81,9 @@ class Fakes:
             self.reads.append(words)
             if not self.read_ok:
                 return None
-            return pic_rating.PicRead("a close-up of an erect penis, good light", dict(self.fields), pic_rating.READ_MODEL)
+            desc = "a close-up of an erect penis, good light"
+            return pic_rating.PicRead(desc, dict(self.fields), pic_rating.READ_MODEL,
+                                      raw={"description": desc, **self.fields})
 
         async def frames(_client, urls):
             self.downloads.append(list(urls))
@@ -170,6 +173,19 @@ def _texts(fake) -> list[str]:
     return [t for _, t, _ in fake.sent]
 
 
+def case_raw_read_is_projected_bounded_and_finite():
+    blob = ('{"description": "%s", "girth": "thick", "stands_out": %s, "upside_down": NaN, "extra": "x", '
+            '"nested": {"a": 1}}') % ("d" * 5000, json.dumps(["veiny"] * 50))
+    raw = pic_rating.raw_view(pic_rating._json_obj(blob))
+    assert set(raw) == {"description", "girth", "stands_out", "upside_down"}, raw
+    assert len(raw["description"]) == pic_rating.RAW_STR and len(raw["stands_out"]) == pic_rating.RAW_LIST, raw
+    assert raw["upside_down"] is None
+    extra = pic_rating.record_extra({"big": float("nan"), "nice": 0.4}, {**raw, "junk": [1] * 999})
+    assert "junk" not in extra["read"] and extra["probs"]["big"] is None and extra["probs"]["nice"] == 0.4, extra
+    json.dumps(extra, allow_nan=False)
+    assert pic_rating.raw_view("nope") is None and pic_rating.raw_view({"junk": 1}) is None
+
+
 async def case_close_enters_the_step_and_defers_the_skiplist():
     aid, fid = "acc_rate1", 8101
     fake, _ = await _entered(aid, fid)
@@ -232,6 +248,8 @@ async def case_pic_before_ask_rates_then_discount_ppv():
     st = await _st(aid, fid)
     assert st["rating"]["bucket"] == "big" and "penis" in st["rating"]["desc"], st
     assert st["rating"]["score"] == 9 and st["rating"]["fields"] == READ_FIELDS, st["rating"]
+    assert st["rating"]["probs"] == {b: 0.9 if b == "big" else None for b in pic_rating.BUCKETS}, st["rating"]
+    assert st["rating"]["read"] == READ_FIELDS, st["rating"]
     assert st["discount_at"] and st["done_reason"] == "rated", st
     writer = [c["messages"] for c in fakes.llm if "rate it" in c["messages"][0]["content"]][0]
     assert "rate it 9/10" in writer[0]["content"], writer[0]["content"]
@@ -635,6 +653,7 @@ async def case_an_upside_down_read_is_redone_on_the_turned_pic_and_jev_sees_the_
               {**SOFT, "state": "hard"}).install()
     j = await pic_rating.judge("acc_x", _upside_down_jpeg(), fan_id=1, words="")
     assert r.calls == [False, True] and j.read.flipped and j.read.fields["state"] == "hard", (r.calls, j)
+    assert j.read.raw == {**SOFT, "state": "hard"}, j.read.raw
     assert r.jev == [(True, SOFT["description"])] and j.bucket == "cute", (r.jev, j)
 
 
@@ -865,6 +884,37 @@ def case_pic_rating_reads_legacy_and_the_field_grid():
     got = _pic_rating(raw)
     assert got["score"] == 8.5 and got["fields"]["state"] == "soft" and got["fields"]["stands_out"] == [], got
     assert got["bucket"] == "nice" and got["desc"] == "soft uncut", got
+
+
+def case_record_extra_rounds_every_bucket_and_drops_the_description():
+    got = pic_rating.record_extra({"big": 0.91234, "nice": 0.0004}, {"description": "x", "state": "hard"})
+    assert got["probs"] == {b: {"big": 0.912, "nice": 0.0}.get(b) for b in pic_rating.BUCKETS}, got
+    assert got["read"] == {"state": "hard"}, got
+    assert pic_rating.record_extra(None, None) == {} and "probs" not in OLD_RATING
+    assert pic_rating.rating_view(OLD_RATING)["bucket"] == "nice"
+
+
+def case_pic_rating_json_has_latest_history_and_state():
+    assert _pic_rating_json(None) is None and _pic_rating_json('{"x": 1}') is None
+    new = pic_rating.rating_record("big", "new", pic_rating.blank_fields(), "2026-12-08T10:00:00")
+    old = pic_rating.rating_record("cute", "old", pic_rating.blank_fields(), "2026-12-07T10:00:00")
+    raw = json.dumps({pic_rating.STATE_KEY: {"rating": new, "history": [old], "rated_at": "t", "discount_due": False,
+                                             "pending_rating": {"parts": ["x"]}, "photo_verdicts": {"1:0:a": []}}})
+    assert _pic_rating_json(raw) == {"rating": new, "history": [old],
+                                     "state": {pic_rating.STATE_KEY: {"rated_at": "t", "discount_due": False}}}
+
+
+async def case_read_pic_keeps_the_raw_235b_json():
+    real = llm_client.chat
+
+    async def chat(**_kw):
+        return SimpleNamespace(content='ok {"description": "a dick", "girth": "thick", "extra": 1}', call_id=1)
+    llm_client.chat = chat
+    try:
+        got = await READ_PIC("acc", "data:image/jpeg;base64,AA", fan_id=None, words="")
+    finally:
+        llm_client.chat = real
+    assert got.raw == {"description": "a dick", "girth": "thick"} and got.fields["girth"] == "thick", got
 
 
 def case_discount_outcome_rows():

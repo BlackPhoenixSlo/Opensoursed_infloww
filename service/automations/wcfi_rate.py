@@ -368,7 +368,7 @@ async def _unavailable(t: _Turn, verdicts: dict, attachment: str, key: str) -> N
     await save(t, {"photo_verdicts": verdicts}, key)
 
 
-Pic = tuple[int, str, str | None, str, dict[str, Any] | None]
+Pic = tuple[int, str, str | None, str, dict[str, Any] | None, dict[str, Any] | None]
 
 
 def _resting(verdict: dict | None, now: datetime) -> bool:
@@ -381,9 +381,10 @@ def replay_of(st: dict) -> dict | None:
     return p if p.get("parts") and p.get("rec") else None
 
 
-def _verdict(v: list) -> tuple[str | None, str, dict[str, Any] | None]:
-    bucket, desc, fields = [*v, "", None][:3]
-    return bucket, desc or "", fields if isinstance(fields, dict) else None
+def _verdict(v: list) -> tuple[str | None, str, dict[str, Any] | None, dict[str, Any] | None]:
+    bucket, desc, fields, extra = [*v, "", None, None][:4]
+    return (bucket, desc or "", fields if isinstance(fields, dict) else None,
+            extra if isinstance(extra, dict) else None)
 
 
 async def _rows_after(account_id: str, fan_id: int, anchor: datetime) -> list:
@@ -412,7 +413,7 @@ async def screen_pending(t: _Turn, anchor: datetime | None, key: str) -> tuple[b
         if str(pid) not in seen:
             if live_turn or await asyncio.to_thread(pic_rating.landed_parts, aid, wc._turn_keys(t)[0], fid,
                                                     _rating_anchor(fid, pid), p["parts"][:1]):
-                return True, (pid, "", p.get("bucket"), "", None)
+                return True, (pid, "", p.get("bucket"), "", None, None)
         await _seen(t, pid, "stale_turn", key)
         return False, None
     if follow(t.f, st, t.now):
@@ -449,7 +450,8 @@ async def screen_pending(t: _Turn, anchor: datetime | None, key: str) -> tuple[b
                     return False, None
                 keep = j.read is not None and j.bucket in pic_rating.FLATTERING
                 verdict = verdicts[attachment] = [j.bucket, j.read.desc[:600] if keep else "",
-                                                  dict(j.read.fields) if keep else None]
+                                                  dict(j.read.fields) if keep else None,
+                                                  pic_rating.record_extra(j.probs, j.read.raw if keep else None)]
                 if not t.cfg.dry_run:
                     await save(t, {"photo_verdicts": verdicts}, key)
             if pic is None:
@@ -462,7 +464,8 @@ def _rating_anchor(fan_id: int, pic_id: int) -> str:
 
 
 async def rate_pic(t: _Turn, pic_id: int, words: str, bucket: str | None, desc: str,
-                   fields: dict[str, Any] | None = None, key: str = pic_rating.STATE_KEY) -> str:
+                   fields: dict[str, Any] | None = None, extra: dict[str, Any] | None = None,
+                   key: str = pic_rating.STATE_KEY) -> str:
     fid = t.c.fan_id
     pending = replay_of(fan_state(t.f, key))
     if pending is not None and pending["pic_id"] == str(pic_id):
@@ -473,7 +476,7 @@ async def rate_pic(t: _Turn, pic_id: int, words: str, bucket: str | None, desc: 
                    "first": pending["first"] and not pic_rating.is_rated(t.f)}
         await save(t, {"pending_rating": pending}, key)
     else:
-        prepared = await _prepare(t, pic_id, words, bucket, desc, fields, key)
+        prepared = await _prepare(t, pic_id, words, bucket, desc, fields, extra, key)
         if isinstance(prepared, str):
             return prepared
         pending = prepared
@@ -492,7 +495,7 @@ async def rate_pic(t: _Turn, pic_id: int, words: str, bucket: str | None, desc: 
 
 
 async def _prepare(t: _Turn, pic_id: int, words: str, bucket: str | None, desc: str,
-                   fields: dict[str, Any] | None, key: str) -> dict | str:
+                   fields: dict[str, Any] | None, extra: dict[str, Any] | None, key: str) -> dict | str:
     verdict = pic_rating.pic_verdict(t.f, bucket, reasked=bool(fan_state(t.f, key).get("reask_at")))
     if verdict is pic_rating.PicAction.REASK:
         return await _reask(t, pic_id, key)
@@ -519,7 +522,7 @@ async def _prepare(t: _Turn, pic_id: int, words: str, bucket: str | None, desc: 
         return "dry_run"
     pending = {**pending, "parts": parts, "first": verdict.first,
                "rec": pic_rating.rating_record(verdict.bucket, desc, fields or pic_rating.blank_fields(),
-                                               pic_rating.now_iso())}
+                                               pic_rating.now_iso(), extra)}
     await save(t, {"pending_rating": pending}, key)
     return pending
 

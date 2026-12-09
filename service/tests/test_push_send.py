@@ -314,6 +314,7 @@ def test_platform_read_failure_is_not_onlyfans():
             finally:
                 meta.write_text(good)
             assert b.got == [] and A not in push_send._platforms, (bad, b.got, push_send._platforms)
+        assert push_send.stats()["no_platform"] == 2, push_send.stats()
         await events.broadcast(purchase(9161))
         await _settle(lambda: bool(b.got))
         assert [p["tag"] for p in b.got] == [f"{A}:9161"], b.got

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import math
 import random
 import time
 from datetime import datetime
@@ -22,6 +23,8 @@ from automations._model_pick import resolve_model
 from automations._textutil import is_substantive_msg, nonempty
 from automations._typing_hold import load_typing_wpm, typing_delay_seconds
 from automations.fan_state import put_fan_state
+from automations.names import build_structured_nickname, resolve_fan_name
+from automations.welcome_compose import _custom_message
 from automations.full_ai_test import test_fan_id
 from db.engine import get_session
 from db.models import AutomationRule, Fan
@@ -115,20 +118,20 @@ class TestTurn(BaseModel):
     tuning: dict[str, Any] | None = None
     photo: str | None = Field(None, max_length=full_ai_photo.MAX_UPLOAD * 4 // 3 + 64)
     bought: bool = False
-    bot_opener: bool = False
+    fan_name: str | None = Field(None, max_length=60)
+    welcome: str | None = Field(None, max_length=2000)
 
     @model_validator(mode="after")
     def _his_turn(self):
         if self.messages and self.messages[-1].dir != "in" and not self.bought:
             raise ValueError("the fan must have the last message")
-        bot = self.fan_state.bot
-        if self.fan_state.rate is None and (self.bought or (self.photo and bot is None)):
-            raise ValueError("a photo only counts after the bot opener or the closing PPV, a buy after the PPV")
+        if self.fan_state.rate is None and self.bought:
+            raise ValueError("a buy only counts after the closing PPV")
         return self
 
 
-def _fan_of(account_id: str, fan_id: int, st: FanState) -> Fan:
-    f = Fan(account_id=account_id, fan_id=fan_id)
+def _fan_of(account_id: str, fan_id: int, st: FanState, fan_name: str | None = None) -> Fan:
+    f = Fan(account_id=account_id, fan_id=fan_id, of_display_name=(fan_name or "").strip() or None)
     for k in _TEXT_FIELDS:
         setattr(f, k, getattr(st, k))
     f.likes_boobs, f.likes_ass = st.likes_boobs, st.likes_ass
@@ -218,7 +221,7 @@ def _discount_view(cfg, rs: RateState) -> dict[str, Any] | None:
     return {"text": text, "price_cents": cents, "media_ids": list(rs.media_ids), "pct": pct}
 
 
-_SEEN_NONE = {"bucket": None, "desc": None, "fields": None, "probs": None, "score": None}
+_SEEN_NONE = {"bucket": None, "desc": None, "fields": None, "probs": None, "score": None, "json": None}
 
 
 def _rate_view(cfg, rs: RateState, step: str, turns: int = 0, **extra: Any) -> dict[str, Any]:
@@ -232,23 +235,46 @@ async def _pic_turn(body: TestTurn, t, reasked: bool, words: str) -> tuple[str, 
         still, _ = full_ai_photo.upload_still(body.photo or "")
     except full_ai_photo.Refused as e:
         raise HTTPException(status_code=e.status, detail=e.msg) from e
+    t0 = time.monotonic()
     j = await pic_rating.judge(cfg.account_id, still, fan_id=None, words=words, purpose=inbound_describe.PURPOSE_TEST)
+    dump = _judged_json(j, words, time.monotonic() - t0)
     seen = {**pic_rating.rating_view({"bucket": j.bucket, "desc": j.read.desc if j.read else None,
                                      "fields": j.read.fields if j.read else None,
-                                     "score": pic_rating.SCORES.get(j.bucket or "")}), "probs": j.probs}
+                                     "score": pic_rating.SCORES.get(j.bucket or "")}),
+            "probs": None if j.probs is None else {k: v for k, v in j.probs.items() if math.isfinite(v)},
+            "json": dump}
     verdict = pic_rating.pic_verdict(t.f, j.bucket if j.read else None, reasked=reasked)
     if verdict is pic_rating.PicAction.REASK:
+        dump.update(verdict="reask", reply=[cfg.settings.rate_unclear_line])
         return "reask", [cfg.settings.rate_unclear_line], seen
     if verdict is pic_rating.PicAction.SKIP:
+        dump["verdict"] = "skip"
         return "skip", [], seen
     lang = _language.resolve_language(cfg.account_lang, None)
+    t1 = time.monotonic()
     parts = await wcfi_rate.write_rating(t, verdict.bucket, j.read.desc, words, fields=j.read.fields, purpose=PURPOSE,
                                          lang=lang, prev=verdict.prev)
+    dump["timings_s"]["write"] = round(time.monotonic() - t1, 2)
     if not parts:
         raise HTTPException(status_code=502, detail=f"The rating was dropped ({t.out.kind}). Retry.")
-    rec = pic_rating.rating_record(verdict.bucket, j.read.desc, j.read.fields, datetime.utcnow().isoformat())
+    rec = pic_rating.rating_record(verdict.bucket, j.read.desc, j.read.fields, datetime.utcnow().isoformat(),
+                                   pic_rating.record_extra(j.probs, j.read.raw))
     pic_rating.apply_patches(t.f, pic_rating.rating_patch(t.f, rec))
+    prev_fields = (verdict.prev or {}).get("fields")
+    dump.update(verdict="rated" if verdict.first else "rerated", reply=parts, record=rec, prev=verdict.prev,
+                changes=pic_rating.changes(prev_fields if isinstance(prev_fields, dict) else None, j.read.fields)
+                if verdict.prev else [],
+                history=pic_rating.ratings_of(t.f)[1:], discount_due=verdict.first)
     return ("rated" if verdict.first else "rerated"), parts, seen
+
+
+def _judged_json(j: pic_rating.Judged, words: str, judge_s: float) -> dict[str, Any]:
+    read = None if j.read is None else {"model": j.read.model, "desc": j.read.desc, "fields": j.read.fields,
+                                        "raw": pic_rating.raw_view(j.read.raw)}
+    return {"read": read, "his_words": words,
+            "jev": {"model": pic_rating.JEV_MODEL, "choice": j.choice, "bucket": j.bucket,
+                    "probs": pic_rating.finite_probs(j.probs)},
+            "score": pic_rating.SCORES.get(j.bucket or ""), "timings_s": {"judge": round(judge_s, 2)}}
 
 
 def _rate_snap(body: TestTurn, t, rs: RateState) -> wcfi_decide.RateSnap:
@@ -318,7 +344,7 @@ async def _turn_of(body: TestTurn, fan_id: int) -> dict[str, Any]:
     model = await _model_of(aid, steps)
     provider = llm_client.MODELS[model].provider
     cfg = await _config(aid, steps, model, llm_capped=False)
-    f = _fan_of(aid, fan_id, body.fan_state)
+    f = _fan_of(aid, fan_id, body.fan_state, body.fan_name)
     typo = dict(body.fan_state.typo)
     c = _candidate(fan_id, body.messages)
     t = wc._Turn(cfg, c, None, None, datetime.utcnow(), wc.TurnOutcome(), f)
@@ -332,6 +358,7 @@ async def _turn_of(body: TestTurn, fan_id: int) -> dict[str, Any]:
               bot_view: dict[str, Any] | None, parts=(), **override: Any) -> dict[str, Any]:
         return {"done": False, "parts": list(parts),
                 "fan_state": _state_of(f, typo, gif_state, rs, bot), "facts": _facts_of(f),
+                "nickname": build_structured_nickname(f),
                 "rate": rate, "bot": bot_view, "fan_msg_n": c.fan_msg_n,
                 "cutoff": cfg.max_fan_messages, **override}
 
@@ -347,15 +374,19 @@ async def _turn_of(body: TestTurn, fan_id: int) -> dict[str, Any]:
         rate = _rate_view(cfg, rs, "chat")
         return reply(rs, bot, rate, bot_view, closing_ppv=_closing_view(ppv))
 
+    if body.welcome and not body.messages:
+        text = _custom_message(body.welcome, resolve_fan_name(f), strip_emoji_on=cfg.strip_emoji_on,
+                               fallback=cfg.fan_address)
+        return reply(rs, bot, rate, bot_view, [text] if text else [])
+
     turn = pic_rating.current_turn([SimpleNamespace(direction=m.dir, body=m.text, automation_kind=None, media_count=0)
                                     for m in body.messages])
     words = pic_rating.turn_words(turn)
     snap = _rate_snap(body, t, rs) if rs is not None else None
     action = wcfi_decide.rate_action(snap) if snap is not None else None
-    bot_opener = (body.bot_opener and rs is None and bot is None and not pic_rating.is_rated(f)
-                  and await wcfi_bot.eligible(f, c.messages, t.now, welcome_recorded=True))
+    arm, bot_skip = (None, None) if rs is not None else await wcfi_bot.pick(t, welcome_recorded=True)
     if pic_rating.minor_before_rating(turn, due=action in ("ask", "rate") or (bot is not None and body.photo)
-                                      or (bot_opener and not cfg.bot_blocked)):
+                                      or arm == wcfi_bot.BOT):
         rate = _rate_view(cfg, rs, "rate", **_SEEN_NONE) if rs is not None else None
         bot_view = {"step": "rate", **_SEEN_NONE} if bot is not None else None
         return reply(rs, bot, rate, bot_view, done=True, reason="flagged", closing_ppv=None)
@@ -390,17 +421,18 @@ async def _turn_of(body: TestTurn, fan_id: int) -> dict[str, Any]:
     finished, opener = wc._gather_lane(t, asked)
     if finished and rs is None:
         return await close("gathered", rs, bot, rate, bot_view)
-    if bot_opener:
-        keys = cfg.rate_keys or await pic_rating.keys_ready(aid)
-        if cfg.bot_blocked or not keys:
-            bot_view = {"step": "blocked" if cfg.bot_blocked else "no_keys", "bucket": None, "desc": None}
-        else:
-            f.turn_counter = int(f.turn_counter or 0) + 1
-            bot = BotState(asked_n=len(body.messages))
-            bot_view = {"step": "opener", "bucket": None, "desc": None}
-            return reply(rs, bot, rate, bot_view, cfg.settings.bot_opener_lines)
+    if bot_skip:
+        bot_view = {"step": bot_skip, "bucket": None, "desc": None}
+    elif arm == wcfi_bot.BOT:
+        f.turn_counter = int(f.turn_counter or 0) + 1
+        bot = BotState(asked_n=len(body.messages))
+        bot_view = {"step": "opener", "bucket": None, "desc": None,
+                    "trigger": wcfi_bot.ASKED if wcfi_bot.asks_if_bot(c.messages) else "arm"}
+        return reply(rs, bot, rate, bot_view, cfg.settings.bot_opener_lines)
     lang = _language.resolve_language(cfg.account_lang, None)
-    gif_mode, gif_why = wc._turn_gif_mode(t, opener)
+    if gif_state is not None:
+        put_fan_state(f, wc.GIF_KEY, {"sent_at": gif_state.at.isoformat()})
+    gif_mode, gif_why = wc._turn_gif_mode(t, opener, rating=rs is not None or (bot is not None and not bot.rated))
     gen = await wc._turn_generate(t, asked, opener, lang, gif_mode, purpose=PURPOSE)
     if gen is None:
         raise HTTPException(status_code=502, detail="The AI reply failed. Retry.")

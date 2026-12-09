@@ -1166,7 +1166,7 @@ The read-only answer of `fill/plan` for one Sequence: a Fill status, each Option
 _Avoid_: preview, dry run (the Rollout driver's default mode), proposal (`plan_ai_folders`')
 
 **Fill status**:
-A Fill plan's one-word outcome: `ok`, `already_filled` (nothing to write), or a reason nothing is written: `no_paid_steps`, `not_enough_content`, `no_fit`, `price_conflict`, `price_out_of_range`, `reserved`. Only `not_enough_content` offers to describe.
+A Fill plan's one-word outcome: `ok`, `already_filled` (nothing to write), or a reason nothing is written: `no_paid_steps`, `not_enough_content`, `no_fit`, `reserved`. Prices never refuse a Fill. Only `not_enough_content` offers to describe.
 _Avoid_: error, partial
 
 **Slice**:

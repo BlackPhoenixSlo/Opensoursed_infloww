@@ -1,14 +1,14 @@
 import { describe, expect, it } from "vitest";
 
 import {
-  ASK_OWNER, INITIAL_FILL, canDescribe, conflictLines, dialogFor, fillKey, fillRefusalText, isLocked, leftNote,
+  ASK_OWNER, INITIAL_FILL, canDescribe, dialogFor, fillKey, fillRefusalText, isLocked, leftNote,
   leftText, noticeCounts, noticeText, scriptFillReducer, undoPayload, type Action, type ScriptFillState,
   type SweepView,
 } from "@/components/growth/scriptFillState";
 import { stalePlan } from "@/hooks/useSavedReplies";
 import { GENERIC_REFUSAL, WHOLE_VAULT, refusalText } from "@/lib/refusalText";
 import {
-  ApiKeyError, RelayError, type FillConflictRule, type FillKeptReason, type FillOption, type FillPlan, type FillStatus,
+  ApiKeyError, RelayError, type FillKeptReason, type FillOption, type FillPlan, type FillStatus,
 } from "@/lib/relay";
 
 const A = "acc-a";
@@ -23,7 +23,7 @@ const opt = (over: Partial<FillOption>): FillOption => ({
 });
 
 const plan = (status: FillStatus, over: Partial<FillPlan> = {}): FillPlan => ({
-  status, options: [], flags: [], conflict: null,
+  status, options: [], flags: [],
   describe: { described: 120, target: 1000, remaining: 880, can_describe: true, blocked_reason: null },
   fingerprint: "fp", ...over,
 });
@@ -317,34 +317,6 @@ describe("noticeCounts / noticeText / undoPayload / leftNote", () => {
   });
 });
 
-describe("conflictLines", () => {
-  const FIX = " — fix the price, then fill again.";
-  it.each<[string, FillPlan["conflict"], FillOption[], string]>([
-    ["Fixed descend names the nearest earlier Step priced higher", { step: 3, rule: "below_earlier", price_cents: 1000 }, [
-      opt({ id: 1, step: 1, price_cents: 1500, price_fixed: true }),
-      opt({ id: 2, step: 2, price_cents: 2000, price_fixed: true }),
-      opt({ id: 3, step: 3, price_cents: 1000, price_fixed: true }),
-    ], "Step 3 is priced below step 2"],
-    ["an unpriced Step under an earlier floor above a later Fixed ceiling", { step: 2, rule: "below_earlier", price_cents: 1200 }, [
-      opt({ id: 1, step: 1, price_cents: 3000, price_fixed: true }),
-      opt({ id: 2, step: 2 }),
-      opt({ id: 3, step: 3, price_cents: 2000, price_fixed: true }),
-    ], "Step 1 is priced above step 3"],
-    ["under $3", { step: 4, rule: "under_min", price_cents: 200 }, [], "Step 4: $2 is under OnlyFans' $3 minimum"],
-    ["over $200", { step: 2, rule: "over_max", price_cents: 25050 }, [], "Step 2: $250.50 is over the $200 cap"],
-    ["a quoted price below an earlier Fixed one", { step: 3, rule: "quote_unholdable", price_cents: 500 }, [
-      opt({ id: 1, step: 2, price_cents: 900, price_fixed: true }),
-    ], "Step 3: $5 is priced below step 2"],
-    ["a rule this build doesn't know", { step: 4, rule: "new_rule" as FillConflictRule, price_cents: 200 }, [
-      opt({ id: 1, step: 2, price_cents: 900, price_fixed: true }),
-    ], "Step 4: $2 breaks a price rule"],
-  ])("%s", (_n, conflict, options, line) => {
-    expect(conflictLines(conflict, options)).toEqual([line + FIX]);
-  });
-
-  it("no conflict, no lines", () => expect(conflictLines(null, [])).toEqual([]));
-});
-
 describe("refusalText / fillRefusalText / stalePlan", () => {
   const KEY = {
     error: "api_key_missing" as const, feature: "describe_media", provider: "typesafe", fix_url: "/settings",
@@ -420,11 +392,6 @@ describe("dialogFor", () => {
   const EMPTY = plan("not_enough_content", {
     describe: { described: 40, target: 40, remaining: 0, can_describe: false, blocked_reason: null },
   });
-  const CONFLICT = plan("price_conflict", {
-    conflict: { step: 3, rule: "below_earlier", price_cents: 1000 },
-    options: [opt({ id: 1, step: 2, price_cents: 2000, price_fixed: true }), opt({ id: 2, step: 3, price_cents: 1000, price_fixed: true })],
-  });
-  const RANGE = plan("price_out_of_range", { conflict: { step: 4, rule: "under_min", price_cents: 200 } });
 
   type Row = [string, FillPlan, { title: string; lines: string[]; button: "describe" | "fill" | null }];
   const byStatus: Row[] = [
@@ -443,10 +410,6 @@ describe("dialogFor", () => {
       lines: ["This Creator's described content cannot fill every paid step of this sequence."], button: null }],
     ["no_paid_steps", plan("no_paid_steps"), { title: "Fill with content",
       lines: ["No step in this sequence sells anything yet. Put a price on the steps that sell, then fill again."], button: null }],
-    ["price_conflict", CONFLICT, { title: "Fill with content",
-      lines: ["Step 3 is priced below step 2 — fix the price, then fill again."], button: null }],
-    ["price_out_of_range", RANGE, { title: "Fill with content",
-      lines: ["Step 4: $2 is under OnlyFans' $3 minimum — fix the price, then fill again."], button: null }],
     ["already_filled", plan("already_filled"), { title: "Fill with content",
       lines: ["Every step already has its content."], button: null }],
     ["already_filled with an empty free step (free_unfilled) → says the free step stays empty", plan("already_filled", {

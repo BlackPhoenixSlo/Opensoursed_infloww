@@ -8,7 +8,7 @@ from db.models import Fan
 from . import _daylog, _language
 from . import welcome_chatter_for_info as wc
 from . import _info_jev as ij
-from . import wcfi_bot, wcfi_bundle, wcfi_offers
+from . import cat_stickers, wcfi_bot, wcfi_bundle, wcfi_offers
 from . import _welcome_pace as wp
 from . import pic_rating as pr, wcfi_rate as wr
 from ._clock import clock_line
@@ -96,6 +96,10 @@ def _flags(cfg) -> dict[str, dict[str, Any]]:
         "think_s": {"key": "think_s", "label": "Think " + " / ".join(f"{lo:g}-{hi:g}" for lo, hi in s.think_s) + " s",
                     "default": " / ".join(f"{lo:g}-{hi:g}" for lo, hi in d.think_s) + " s"},
         "gifs_on": {"key": "gifs_on", "label": "GIFs " + _pct_label(s.gifs_on, s.gif_pct), "default": "on"},
+        "gif_first_by": {"key": "gif_first_by", "label": f"First GIF by reply {s.gif_first_by}" if s.gifs_on
+                         else "First GIF off", "default": d.gif_first_by},
+        "gif_only_pct": {"key": "gif_only_pct", "label": f"GIF-only {s.gif_only_pct}%" if s.gifs_on
+                         else "GIF-only off", "default": f"{d.gif_only_pct}%"},
         "emojis_on": {"key": "emojis_on", "label": "Emojis " + _pct_label(s.emojis_on, s.emoji_pct), "default": "on"},
         "rate_pic": {"key": "rate_pic", "label": "Rate his pic " + (
             "on" if cfg.rate_on else "off" if not s.rate_pic else "off (no closing PPV or no Qwen/Jev key)"),
@@ -105,8 +109,9 @@ def _flags(cfg) -> dict[str, dict[str, Any]]:
         "rate_discount_pct": {"key": "rate_discount_pct", "label": f"Discount {s.rate_discount_pct}%",
                               "default": f"{d.rate_discount_pct}%"},
         "bot_opener_pct": {"key": "bot_opener_pct", "label": "Bot opener " + (
-            f"{s.bot_opener_pct}% of new fans" if cfg.bot_on and not cfg.bot_blocked
-            else "off" if not s.bot_opener_pct else "off (persona or guardrail forbids admitting AI)" if cfg.bot_blocked
+            f"{s.bot_opener_pct}% of new fans + fans who ask if they're talking to a bot"
+            if cfg.rate_keys and not cfg.bot_blocked
+            else "off (persona or guardrail forbids admitting AI)" if cfg.bot_blocked
             else "off (no Qwen/Jev key)"), "default": f"{d.bot_opener_pct}%"},
         "bot_opener_lines": {"key": "bot_opener_lines", "label": f"Bot lines {len(s.bot_opener_lines)}",
                              "default": f"{len(d.bot_opener_lines)} lines"},
@@ -313,11 +318,16 @@ def nodes(cfg) -> list[dict[str, Any]]:
               [fl["rate_pic"], fl["rate_after_exchanges"], fl["rate_discount_pct"]]),
         _node("bot_opener", "Bot opener (\"im a bot\" + rate)", "send",
               "His first message gets either these lines as written, or the normal reply; split per fan to see which "
-              "sells better.",
+              "sells better. A fan who asks if he's talking to a bot / AI / real person gets them once, "
+              "whatever the split.",
               [_table("Arm", [["when", "then"],
                               ["the lane's first reply to him, his first message, after our recorded welcome for "
                                "this subscription", f"{s.bot_opener_pct}% of fans "
                                "(seeded by fan id): the lines below; the rest: the normal reply"],
+                              ["any turn where he asks if he's talking to a bot / AI / real person / automation "
+                               "(word match, no model "
+                               "call), the lines not sent to him yet, welcome lane still open",
+                               "the lines below, whatever the %; saved with trigger \"asked\""],
                               ["the persona or guardrail says never reveal being AI / automated, or no Qwen/Jev key",
                                "normal reply for all (blocked fans logged)"],
                               ["he has a rating already", "normal reply (the lines ask for a pic)"],
@@ -336,7 +346,7 @@ def nodes(cfg) -> list[dict[str, Any]]:
                      doc="NEW-184"),
                _list("Saved", ["arm + time in fan_state `_welcome_opener` before the send, delivery time + message "
                                "ids once it lands (both arms), the rating there too; results card compares delivered "
-                               "arms, pics = a photo from him after the opener landed"], f"{_WT}:assign")],
+                               "arms (fans who asked counted apart), pics = a photo from him after the opener landed"], f"{_WT}:assign")],
               [fl["bot_opener_pct"], fl["bot_opener_lines"]]),
         _node("goal", "Goal slot", "decide",
               "Picks this message's goal: ask one question, take a breather, answer him, or just chat.",
@@ -364,8 +374,17 @@ def nodes(cfg) -> list[dict[str, Any]]:
                      doc="OLD-CORE-38 · NEW-40"),
                _table("Call", [["setting", "value"], ["model", cfg.model], ["temperature", f"{s.reply_temperature:g}"],
                                ["history", f"last {s.history_tail} messages"]],
-                      f"{_WC}:_turn_generate", doc="OLD-CORE-46")],
-              [fl["style_variants"], fl["reply_temperature"], fl["history_tail"]]),
+                      f"{_WC}:_turn_generate", doc="OLD-CORE-46"),
+               _list("GIF cadence (with GIFs on)", [
+                   f"one reply from 2 to {s.gif_first_by}, picked per fan, MUST end with a STICKER line; "
+                   "if that reply can't take one, the next that can; no tag from the writer → "
+                   f"{cat_stickers.FALLBACK_TAG}",
+                   f"after the first GIF: {s.gif_only_pct}% of replies are the GIF alone, no text, only when "
+                   "neither of you asked a question this turn",
+                   "never on: the first reply, a rating step, the closing PPV, Jev sensitive, "
+                   "him upset or mid-sext"], f"{_WC}:_turn_gif_mode")],
+              [fl["style_variants"], fl["reply_temperature"], fl["history_tail"],
+               fl["gif_first_by"], fl["gif_only_pct"]]),
         _node("chain", "Reply chain", "write",
               "Every model reply goes through the one shared chain before he sees it.",
               [_list("Shared chain, in order", [

@@ -14,7 +14,7 @@ import { resolveChatTarget, type ChatMessageEvent } from "@/hooks/useInboxRealti
 import { alertFresh } from "@/lib/alertFresh";
 import { eventBus, type EventEnvelope } from "@/lib/events";
 import { fanIdFromParam, sameUserId, type FanId } from "@/lib/fanId";
-import { accountPlatform, isPlatform } from "@/lib/platform";
+import { platformOn } from "@/lib/notifSettings";
 import { createStoredValue } from "@/lib/storageSync";
 
 export const { read: readMsgNotifOn, use: useMsgNotifOn } = createStoredValue<boolean>(
@@ -39,13 +39,9 @@ export function useMsgNotif({
   const qc = useQueryClient();
   const active = useActiveAccounts();
   const { settings } = useNotificationSettings();
-  const creatorOf = useMemo(() => {
-    const labels = creatorLabels(active);
-    return new Map(active.flatMap((a) => {
-      const p = accountPlatform(a);
-      return isPlatform(p) && settings.platforms[p] ? [[a.id, labels.get(a.id) ?? a.id] as const] : [];
-    }));
-  }, [active, settings.platforms]);
+  const creatorOf = useMemo(() => creatorLabels(active), [active]);
+  const allowedKey = active.filter((a) => platformOn(settings, a)).map((a) => a.id).join("\n");
+  const platformAllowed = useMemo(() => new Set(allowedKey.split("\n")), [allowedKey]);
 
   useEffect(() => clearMsgNotif, [scopeKey, pickKey]);
 
@@ -55,7 +51,7 @@ export function useMsgNotif({
 
     const pop = (n: MsgNotifArrival) => {
       const creator = creatorOf.get(n.aid);
-      if (creator == null || !picked(n.aid, n.fanId)) return;
+      if (creator == null || !platformAllowed.has(n.aid) || !picked(n.aid, n.fanId)) return;
       if (!canPop({ visible: msgNotifVisible(), chatOpen: chatOpen(qc, n.aid, n.fanId) })) return;
       arbitrateMsgNotif({ kind: "red", arrival: n, creator });
     };
@@ -88,5 +84,5 @@ export function useMsgNotif({
       release();
       offs.forEach((off) => off());
     };
-  }, [on, qc, creatorOf, picked]);
+  }, [on, qc, creatorOf, platformAllowed, picked]);
 }
