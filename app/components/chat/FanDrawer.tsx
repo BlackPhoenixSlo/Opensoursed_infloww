@@ -211,14 +211,15 @@ export function FanDrawer({
     sub?.expiredAt ?? null,
   );
   const fanLists = (ofUserQ.data?.listsStates ?? []).filter((l) => l.hasUser && l.name);
-  // Largest wins: OF's totalSumm briefly reads 0; the recent and stored fallbacks keep known spend showing; insights carries Fanvue's banked total, fresher than the 24 h fan record.
-  const { cents: spendCents, last: ledgerLast } = drawerSpend(spendFromLedger, {
+  // Largest wins: OF's totalSumm briefly reads 0; the recent and stored fallbacks keep known spend showing; insights carries Fanvue's banked total, fresher than the 24 h fan record. With ledger net it is OF net vs ledger net only: stored and recent are gross.
+  const { cents: spendCents, last: ledgerLast, net: spendNet } = drawerSpend(spendFromLedger, {
     ofTotalDollars: sub?.totalSumm,
     recentCents: recentSpend,
     storedCents: storedSpendCents(fan),
     insightsCents: insights?.total_spend_cents,
     recentLast: null,
     ledgerLast: ledgerEntry?.last_purchase_at,
+    ledgerNetCents: fan?.lifetime_net_cents,
   });
   const handle = chat.withUser.username || listHandle || fan?.of_username;
   const summ = ppvHistoryQ.data?.summary;
@@ -303,7 +304,7 @@ export function FanDrawer({
           <>
             <dl className={cn(MP.insights.spendTop, "grid grid-cols-2")}>
               <div>
-                <dt className={cn(MP.insights.spendLabel, "text-fg-dim")}>Total spend</dt>
+                <dt className={cn(MP.insights.spendLabel, "text-fg-dim")}>Total spend{spendNet && " (net)"}</dt>
                 <dd className={MP.insights.spendBig}>{spendText}</dd>
               </div>
               <div className={cn(MP.insights.spendSplit, "border-border min-w-0")}>

@@ -25,10 +25,12 @@ export interface DrawerSpendInputs {
   insightsCents?: number | null;
   recentLast: string | null;
   ledgerLast?: string | null;
+  ledgerNetCents?: number | null;
 }
 
-export function drawerSpend(fromLedger: boolean, s: DrawerSpendInputs): { cents: number; last: string | null } {
-  if (fromLedger) return { cents: Math.max(s.storedCents, s.insightsCents ?? 0), last: s.ledgerLast ?? null };
+export function drawerSpend(fromLedger: boolean, s: DrawerSpendInputs): { cents: number; last: string | null; net: boolean } {
+  if (fromLedger) return { cents: Math.max(s.storedCents, s.insightsCents ?? 0), last: s.ledgerLast ?? null, net: false };
   const of = typeof s.ofTotalDollars === "number" ? Math.round(s.ofTotalDollars * 100) : 0;
-  return { cents: Math.max(of, s.recentCents, s.storedCents), last: s.recentLast };
+  if (s.ledgerNetCents != null) return { cents: Math.max(of, s.ledgerNetCents), last: s.recentLast, net: true };
+  return { cents: Math.max(of, s.recentCents, s.storedCents), last: s.recentLast, net: false };
 }

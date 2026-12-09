@@ -27,6 +27,20 @@ describe("drawerSpend", () => {
     ["ledger reads a banked sale and its date", true, { ...base, insightsCents: 300, ledgerLast: "2026-12-06T02:14:55" }, 300, "2026-12-06T02:14:55"],
     ["ledger keeps the stored total", true, { ...base, storedCents: 1500, insightsCents: null }, 1500, null],
   ] as const)("%s", (_l, ledger, s, cents, last) => {
-    expect(drawerSpend(ledger, s)).toEqual({ cents, last });
+    expect(drawerSpend(ledger, s)).toEqual({ cents, last, net: false });
+  });
+
+  it.each([
+    ["OF net beats a smaller ledger net, gross stored and recent ignored", { ...base, ofTotalDollars: 12, ledgerNetCents: 900, storedCents: 5000, recentCents: 4000 }, 1200, true],
+    ["ledger net covers OF totalSumm reading 0", { ...base, ofTotalDollars: 0, ledgerNetCents: 900, storedCents: 1125 }, 900, true],
+    ["ledger net alone while OF has not answered", { ...base, ledgerNetCents: 700 }, 700, true],
+    ["ledger net 0 is still net", { ...base, ofTotalDollars: 3, ledgerNetCents: 0, storedCents: 500 }, 300, true],
+    ["null ledger net keeps today's max", { ...base, ofTotalDollars: 3, ledgerNetCents: null, storedCents: 500 }, 500, false],
+  ] as const)("net vs net: %s", (_l, s, cents, net) => {
+    expect(drawerSpend(false, s)).toEqual({ cents, last: null, net });
+  });
+
+  it("a non-OF ledger platform ignores ledger net", () => {
+    expect(drawerSpend(true, { ...base, storedCents: 1500, ledgerNetCents: 100 })).toEqual({ cents: 1500, last: null, net: false });
   });
 });

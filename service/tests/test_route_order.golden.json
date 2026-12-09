@@ -1,4 +1,4 @@
-{"openapi_sha1": "50d54bd4669bfcfef2eae452ad06374584c2691b",
+{"openapi_sha1": "a290e60273f8497e0a3e8604ac98764f8ca4dcac",
  "routes": [
   ["GET,HEAD", "/openapi.json", "openapi"],
   ["GET,HEAD", "/docs", "swagger_ui_html"],
@@ -390,6 +390,7 @@
   ["GET", "/admin/of-tracking-links", "list_of_tracking_links"],
   ["GET", "/admin/of-tracking-links/earnings", "of_tracking_links_earnings"],
   ["GET", "/admin/of-tracking-links/{campaign_id}/fans", "of_tracking_link_fans"],
+  ["GET", "/admin/of-tracking-links/{campaign_id}/lifetime", "of_tracking_link_lifetime"],
   ["POST", "/admin/of-tracking-links", "create_of_tracking_link"],
   ["DELETE", "/admin/of-tracking-links/{campaign_id}", "delete_of_tracking_link"],
   ["GET", "/admin/link-metrics/fans", "link_fans"],

@@ -14,7 +14,9 @@ import { createdDay } from "@/components/growth/frameDates";
 import { PARTIAL, TIPS, costPer, count, cvr, money, per, profitCents, roi, share } from "@/components/growth/linkMetrics";
 import { CreateLinkModal } from "@/components/growth/CreateLinkModal";
 import { LinkDetails } from "@/components/growth/TrackingLinkDetails";
-import { useOfTrackingLinks, useOfTrackingEarnings, useDeleteOfTrackingLink, type OfTrackingLink } from "@/hooks/useGrowth";
+import {
+  useOfTrackingLinks, useOfTrackingEarnings, useDeleteOfTrackingLink, type EarningsCoverage, type OfTrackingLink,
+} from "@/hooks/useGrowth";
 import { EXTRA_LABEL } from "@/lib/openinflowwwwExtras";
 import { useAccountPlatform } from "@/hooks/useCan";
 import { copyPlatformName } from "@/lib/platform";
@@ -34,6 +36,13 @@ type Col = {
 export const partialHint = (platform: string) =>
   `Partial: some transactions have no net figure from ${platform} yet, so net is understated`;
 export const lastReadText = (platform: string, at: string) => `Last read from ${platform} at ${at}`;
+export const PRE_LEDGER_HINT = "Ended before our earnings history starts";
+
+export function coverageText(c: EarningsCoverage | undefined, tz: string | null): string | null {
+  if (!c || (!c.since && !c.incomplete)) return null;
+  const since = c.since ? `Earnings since ${dateOnly(c.since, tz)}` : "Earnings";
+  return c.incomplete ? `${since} (incomplete)` : since;
+}
 
 export function useLinks(accountId: string | null, net: boolean) {
   const q = useOfTrackingLinks(accountId);
@@ -48,10 +57,11 @@ export function useLinks(accountId: string | null, net: boolean) {
         fans_who_spent: x.fans_who_spent,
         fans_counted: x.fans_counted,
         earnings_partial: net && x.net_missing_count > 0,
+        pre_ledger: !!x.pre_ledger,
       }
       : l;
   });
-  return { q, links, pending: e.data?.pending ?? 0 };
+  return { q, links, coverage: e.data?.available ? e.data.coverage : undefined, pending: e.data?.pending ?? 0 };
 }
 
 const METRIC_COLS: Col[] = [
@@ -101,7 +111,9 @@ const METRIC_COLS: Col[] = [
 
 function visibleCols(links: OfTrackingLink[], tz: string | null, platform = copyPlatformName(null)): Col[] {
   return METRIC_COLS.filter((c) => c.cell && (c.core || links.some((l) => c.cell!(l, tz) !== null))).map((c) =>
-    c.title === "Earnings" ? { ...c, hint: (l: OfTrackingLink) => (l.earnings_partial ? partialHint(platform) : undefined) } : c);
+    c.title === "Earnings"
+      ? { ...c, hint: (l: OfTrackingLink) => (l.pre_ledger ? PRE_LEDGER_HINT : l.earnings_partial ? partialHint(platform) : undefined) }
+      : c);
 }
 
 export function hasNetCols(links: OfTrackingLink[], tz: string | null): boolean {
@@ -120,12 +132,22 @@ function exportCsv(rows: OfTrackingLink[], cols: Col[], tz: string | null) {
   ])], tz);
 }
 
-export type TabProps = { accountId: string | null; onAccountChange: (id: string) => void; net: boolean; onNet: (on: boolean) => void };
+export type TabProps = {
+  accountId: string | null; onAccountChange: (id: string) => void; net: boolean; onNet: (on: boolean) => void;
+  showDeactivated: boolean; onShowDeactivated: (on: boolean) => void;
+};
 
-export function LinksList({ accountId, onAccountChange, net, onNet, accountsLoading = false }: TabProps & { accountsLoading?: boolean }) {
-  const { q, links } = useLinks(accountId, net);
+export function CoverageNote({ coverage, tz }: { coverage: EarningsCoverage | undefined; tz: string | null }) {
+  const text = coverageText(coverage, tz);
+  return text ? <span className="text-sm text-fg-dim">{text}</span> : null;
+}
+
+export function LinksList({
+  accountId, onAccountChange, net, onNet, showDeactivated, onShowDeactivated, accountsLoading = false,
+}: TabProps & { accountsLoading?: boolean }) {
+  const { q, links, coverage } = useLinks(accountId, net);
   const deleteM = useDeleteOfTrackingLink(accountId);
-  const filters = useFrameFilters({ showDeactivated: false });
+  const filters = useFrameFilters({});
   const { reportTz } = filters;
 
   const [creating, setCreating] = useState(false);
@@ -137,7 +159,7 @@ export function LinksList({ accountId, onAccountChange, net, onNet, accountsLoad
   const platform = copyPlatformName(useAccountPlatform(accountId));
 
   const ofAvailable = q.data?.of_available ?? false;
-  const matched = links.filter((l) => (!l.is_deleted || filters.showDeactivated) && filters.keep(l));
+  const matched = links.filter((l) => (!l.is_deleted || showDeactivated) && filters.keep(l));
   const cols = visibleCols(links, reportTz, platform);
   const rowKey = (l: OfTrackingLink) => String(l.id ?? l.code);
   const pickedRows = matched.filter((l) => l.id != null && picked.includes(rowKey(l)));
@@ -159,8 +181,8 @@ export function LinksList({ accountId, onAccountChange, net, onNet, accountsLoad
           <>
             <Switch
               label="Show deactivated links"
-              on={filters.showDeactivated}
-              onChange={(showDeactivated) => filters.set({ showDeactivated })}
+              on={showDeactivated}
+              onChange={(on) => { onShowDeactivated(on); filters.setPage(1); }}
             />
             {hasNetCols(links, reportTz) && <Switch label="Show net earnings" on={net} onChange={onNet} />}
           </>
@@ -172,6 +194,7 @@ export function LinksList({ accountId, onAccountChange, net, onNet, accountsLoad
           <span className="flex items-center gap-2 text-sm text-fg-dim">
             <Info size={16} aria-hidden className="shrink-0" />
             <span>{lastReadText(platform, readTime(q.dataUpdatedAt, reportTz))}</span>
+            <CoverageNote coverage={coverage} tz={reportTz} />
             <ExtraTag />
           </span>
         ) : null}

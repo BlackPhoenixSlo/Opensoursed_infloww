@@ -6,11 +6,11 @@ import { ArrowLeft, Info, Search, Upload } from "lucide-react";
 import { ExtraTag } from "@/components/ui/primitives";
 import { HbButton, HbFilterLg } from "@/components/ui/infloww";
 import {
-  ACT, LEAD, Pager, TD, TH, dateOnly, downloadCsv, useReportTz, DEFAULT_PAGE_SIZE, type PageSize,
+  ACT, LEAD, Pager, TD, TH, TipHead, dateOnly, downloadCsv, useReportTz, DEFAULT_PAGE_SIZE, type PageSize,
 } from "@/components/growth/LinksListFrame";
 import { fmtCents, money } from "@/lib/format";
 import { usePagedFilters } from "@/hooks/pagedFilters";
-import { useOfTrackingFans, type OfTrackingFan, type OfTrackingLink } from "@/hooks/useGrowth";
+import { useOfTrackingFans, useOfTrackingLifetime, type OfTrackingFan, type OfTrackingLink } from "@/hooks/useGrowth";
 import { useActionAllowed } from "@/components/shell/useGrantedPages";
 import { EXTRA_LABEL } from "@/lib/openinflowwwwExtras";
 import { cn } from "@/lib/utils";
@@ -26,8 +26,12 @@ const FAN_COLS: Array<{ title: string; key: "total" | "subs" | "posts" | "messag
   { title: "Other", key: "other" },
 ];
 
-function fanCents(f: OfTrackingFan, key: (typeof FAN_COLS)[number]["key"], net: boolean): number {
-  return f[`${key}${net ? "_net" : ""}_cents` as keyof OfTrackingFan] as number;
+export const LIFETIME_TIP = "All-time spend on OnlyFans after OF's cut (net), all sources";
+const NAME_W = "w-[136px] sm:w-[240px]";
+const NUM_W = "w-[104px] sm:w-[120px]";
+
+function fanCents(f: OfTrackingFan, key: (typeof FAN_COLS)[number]["key"], net: boolean): number | null {
+  return f[`${key}${net ? "_net" : ""}_cents` as keyof OfTrackingFan] as number | null;
 }
 
 export function LinkDetails({ accountId, link, net, onBack }: {
@@ -43,14 +47,32 @@ export function LinkDetails({ accountId, link, net, onBack }: {
   const fans = q.data?.fans ?? [];
   const pending = q.data?.pending ?? 0;
   const cur = q.data?.currency === undefined ? "USD" : q.data.currency;
-  const cols = FAN_COLS.filter((c) => c.key !== "other" || fans.some((f) => f.other_cents !== 0));
+  const preLedger = !!q.data?.pre_ledger;
+  const cols = FAN_COLS.filter((c) => c.key !== "other" || fans.some((f) => (f.other_cents ?? 0) !== 0));
   const needle = search.trim().toLowerCase();
   const matched = fans.filter((f) => !needle
     || f.name.toLowerCase().includes(needle) || f.username.toLowerCase().includes(needle));
   const pages = Math.max(1, Math.ceil(matched.length / pageSize));
   const current = Math.min(page, pages);
   const shown = matched.slice((current - 1) * pageSize, current * pageSize);
-  const span = cols.length + 1;
+  const span = cols.length + 2;
+  const lq = useOfTrackingLifetime(accountId, link.id, shown.map((f) => f.fan_id));
+  const lifetime = (f: OfTrackingFan): number | null => {
+    const fresh = lq.data?.fans?.[String(f.fan_id)];
+    return fresh ? fresh.lifetime_net_cents : f.lifetime_net_cents ?? null;
+  };
+  const since = q.data?.coverage?.since ?? q.data?.counted_from;
+  const incomplete = q.data?.coverage?.incomplete ? " (incomplete)" : "";
+  const [first, ...rest] = cols;
+  const moneyOrDash = (c: number | null) => (c == null ? "—" : money(c, cur, fmtCents));
+  const fanCell = (f: OfTrackingFan, c: (typeof cols)[number]) => (
+    <td key={c.key} className={cn(TD, "tabular-nums")}>{moneyOrDash(fanCents(f, c.key, net))}</td>
+  );
+  const totalCell = (c: (typeof cols)[number]) => (
+    <td key={c.key} className={cn(TD, "tabular-nums")}>
+      {moneyOrDash(preLedger ? null : matched.reduce((t, f) => t + (fanCents(f, c.key, net) ?? 0), 0))}
+    </td>
+  );
 
   return (
     <section aria-label="Details" className="px-4 pt-4 mb-4 space-y-4">
@@ -76,16 +98,19 @@ export function LinkDetails({ accountId, link, net, onBack }: {
           <HbButton variant="secondary" icon={Upload} disabled={matched.length === 0} title={`${EXTRA_LABEL}: downloads a CSV`}
             onClick={() => downloadCsv(`tracking-link-fans-${link.id}`, [
               ["Fan", "Username", ...cols.map((c) => c.title), "Currency"],
-              ...matched.map((f) => [f.name, f.username, ...cols.map((c) => (fanCents(f, c.key, net) / 100).toFixed(2)), cur ?? ""]),
+              ...matched.map((f) => [f.name, f.username, ...cols.map((c) => {
+                const v = fanCents(f, c.key, net);
+                return v == null ? "" : (v / 100).toFixed(2);
+              }), cur ?? ""]),
             ], reportTz)}>
             Export fans
           </HbButton>
         )}
         <span className="flex items-center gap-2 text-sm text-fg-dim">
           <Info size={16} aria-hidden className="shrink-0" />
-          {q.data?.counted_from
-            ? <>Spend from our ledger since {dateOnly(q.data.counted_from, reportTz)}</>
-            : <>Spend from our ledger</>}
+          {since
+            ? <>Spend from our ledger since {dateOnly(since, reportTz)}{incomplete}</>
+            : <>Spend from our ledger{incomplete}</>}
           ; a fan who came through several links is split between them by time.
           <ExtraTag />
         </span>
@@ -98,8 +123,10 @@ export function LinkDetails({ accountId, link, net, onBack }: {
         <table aria-label="Link fans" className="w-full border-collapse table-fixed">
           <thead>
             <tr>
-              <th className={TH} style={{ width: 240 }}>Fan</th>
-              {cols.map((c) => <th key={c.key} className={TH} style={{ width: 120 }}>{c.title}</th>)}
+              <th className={cn(TH, NAME_W)}>Fan</th>
+              {first && <th className={cn(TH, NUM_W)}>{first.title}</th>}
+              <th className={cn(TH, NUM_W)}><TipHead title="Lifetime" tip={LIFETIME_TIP} /></th>
+              {rest.map((c) => <th key={c.key} className={cn(TH, NUM_W)}>{c.title}</th>)}
             </tr>
           </thead>
           <tbody>
@@ -124,18 +151,16 @@ export function LinkDetails({ accountId, link, net, onBack }: {
                         </span>
                       </div>
                     </td>
-                    {cols.map((c) => (
-                      <td key={c.key} className={cn(TD, "tabular-nums")}>{money(fanCents(f, c.key, net), cur, fmtCents)}</td>
-                    ))}
+                    {first && fanCell(f, first)}
+                    <td className={cn(TD, "tabular-nums")}>{moneyOrDash(lifetime(f))}</td>
+                    {rest.map((c) => fanCell(f, c))}
                   </tr>
                 ))}
                 <tr className="font-medium">
-                  <td className={TD}>Total:</td>
-                  {cols.map((c) => (
-                    <td key={c.key} className={cn(TD, "tabular-nums")}>
-                      {money(shown.reduce((t, f) => t + fanCents(f, c.key, net), 0), cur, fmtCents)}
-                    </td>
-                  ))}
+                  <td className={TD}>{needle ? "Total (filtered):" : "Total:"}</td>
+                  {first && totalCell(first)}
+                  <td className={TD} />
+                  {rest.map(totalCell)}
                 </tr>
               </>
             )}

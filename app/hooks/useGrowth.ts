@@ -225,6 +225,7 @@ export interface OfTrackingLink {
   fans_who_spent?: number | null;
   fans_counted?: number | null;
   earnings_partial?: boolean;
+  pre_ledger?: boolean;
   promo_cost_cents?: number | null;
   link_source?: string | null;
   tags?: string[];
@@ -240,27 +241,35 @@ export interface OfTrackingEarning {
   fans_who_spent: number | null;
   fans_counted: number | null;
   net_missing_count: number;
+  pre_ledger?: boolean;
+}
+
+export interface EarningsCoverage {
+  since: string | null;
+  incomplete: boolean;
 }
 
 export interface OfTrackingEarnings {
   available: boolean;
   links: OfTrackingEarning[];
   pending: number;
+  coverage?: EarningsCoverage;
 }
 
 export interface OfTrackingFan {
   fan_id: number;
   name: string;
   username: string;
-  total_cents: number; total_net_cents: number;
-  subs_cents: number; subs_net_cents: number;
-  posts_cents: number; posts_net_cents: number;
-  messages_cents: number; messages_net_cents: number;
-  streams_cents: number; streams_net_cents: number;
-  tips_cents: number; tips_net_cents: number;
-  other_cents: number; other_net_cents: number;
-  net_missing_count: number;
+  total_cents: number | null; total_net_cents: number | null;
+  subs_cents: number | null; subs_net_cents: number | null;
+  posts_cents: number | null; posts_net_cents: number | null;
+  messages_cents: number | null; messages_net_cents: number | null;
+  streams_cents: number | null; streams_net_cents: number | null;
+  tips_cents: number | null; tips_net_cents: number | null;
+  other_cents: number | null; other_net_cents: number | null;
+  net_missing_count: number | null;
   also_claimed_by: number[];
+  lifetime_net_cents?: number | null;
 }
 
 export interface OfTrackingFans {
@@ -269,6 +278,13 @@ export interface OfTrackingFans {
   currency?: string | null;
   pending: number;
   counting: boolean;
+  coverage?: EarningsCoverage;
+  pre_ledger?: boolean;
+}
+
+export interface OfTrackingLifetime {
+  fans: Record<string, { lifetime_net_cents: number | null }>;
+  as_of: string | null;
 }
 
 const whileCounting = (idle: number | false) => (q: { state: { status: string; data?: { pending: number } } }) =>
@@ -318,6 +334,18 @@ export function useOfTrackingFans(accountId: string | null, campaignId: number |
     retry: false,
     queryFn: () =>
       relay.get(`/admin/of-tracking-links/${campaignId}/fans?account_id=${encodeURIComponent(accountId!)}`),
+  });
+}
+
+export function useOfTrackingLifetime(accountId: string | null, campaignId: number | null, fanIds: number[]) {
+  const ids = fanIds.join(",");
+  return useQuery<OfTrackingLifetime>({
+    queryKey: [OF_TRACK_KEY, accountId, "lifetime", campaignId, ids],
+    enabled: !!accountId && campaignId != null && fanIds.length > 0,
+    staleTime: 60 * 60_000,
+    retry: false,
+    queryFn: () =>
+      relay.get(`/admin/of-tracking-links/${campaignId}/lifetime?account_id=${encodeURIComponent(accountId!)}&fan_ids=${ids}`),
   });
 }
 
@@ -474,14 +502,14 @@ export function useFinishPromotion(accountId: string | null) {
 
 
 export interface SpendBuckets {
-  total_cents: number; total_net_cents: number;
-  subs_cents: number; subs_net_cents: number;
-  posts_cents: number; posts_net_cents: number;
-  messages_cents: number; messages_net_cents: number;
-  streams_cents: number; streams_net_cents: number;
-  tips_cents: number; tips_net_cents: number;
-  other_cents: number; other_net_cents: number;
-  net_missing_count: number;
+  total_cents: number | null; total_net_cents: number | null;
+  subs_cents: number | null; subs_net_cents: number | null;
+  posts_cents: number | null; posts_net_cents: number | null;
+  messages_cents: number | null; messages_net_cents: number | null;
+  streams_cents: number | null; streams_net_cents: number | null;
+  tips_cents: number | null; tips_net_cents: number | null;
+  other_cents: number | null; other_net_cents: number | null;
+  net_missing_count: number | null;
 }
 
 export interface LifetimeSpend {

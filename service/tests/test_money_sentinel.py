@@ -16,7 +16,6 @@ import _clock_fixtures  # noqa: E402
 import accounts as account_registry  # noqa: E402
 import automation_executor as ax  # noqa: E402
 import link_metrics  # noqa: E402
-import of_tracking_api  # noqa: E402
 import tx_rollup  # noqa: E402
 from automations import full_ai_owned, gen_info, gen_info_plan  # noqa: E402
 from sqlalchemy import select  # noqa: E402
@@ -122,8 +121,15 @@ class _FakeOF:
 
 
 ax._make_client = lambda account_id: _FakeOF()  # type: ignore[attr-defined]
-of_tracking_api._CLAIMERS_CACHE.update({(a, CAMPAIGN): (1, float("inf"), [{"fan_id": FAN, "name": "Sentinel", "username": "s"}])
-                                        for a in CUR})
+
+
+async def _seed_campaign():
+    async with get_session() as s:
+        for a in CUR:
+            s.add(LinkMeta(account_id=a, kind="campaign", of_id=CAMPAIGN, claim_count=1, walked_at=datetime.utcnow()))
+            s.add(LinkClaimer(account_id=a, kind="campaign", of_id=CAMPAIGN, fan_id=FAN, name="Sentinel",
+                              username="s", first_seen_at=datetime.utcnow()))
+asyncio.run(_seed_campaign())
 _clock_fixtures.shift(AT - timedelta(hours=1), AT + timedelta(hours=1), [(EID, a) for a in CUR])
 _clock_fixtures.agency_wide_event(EID, AT - timedelta(hours=1), AT + timedelta(hours=1))
 CLIENT = fx.login_owner("agency_a_owner")
@@ -401,7 +407,7 @@ NOT_MONEY = {
 SUM_COUNTS = {
     "assistant_fan_pack.py": 1, "audiences.py": 1, "auto_follow_api.py": 2, "automations/gen_info.py": 3,
     "automations/nudge_online.py": 1, "bio_pages/admin.py": 3, "convo_check_fetch.py": 2,
-    "convo_review_fetch.py": 8, "db_overview.py": 16, "db_retention.py": 3, "fan_data.py": 1, "fan_insights_api.py": 4, "fans.py": 4,
+    "convo_review_fetch.py": 8, "db_overview.py": 16, "db_retention.py": 3, "fan_data.py": 1, "fan_insights_api.py": 4, "fans.py": 5,
     "msg_stats.py": 6, "of_stats_daily.py": 2, "of_top_up.py": 7, "report_recipe.py": 1, "smart_lists_api.py": 2,
     "stats_chat_export.py": 5, "stats_employees.py": 1, "stats_fans.py": 5, "stats_ops.py": 12, "stats_per_model.py": 1,
     "tracking_stats.py": 2, "transactions.py": 4, "tx_rollup.py": 21, "vault_internal_folders.py": 1,

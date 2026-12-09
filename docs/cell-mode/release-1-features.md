@@ -115,7 +115,7 @@ Control finds the Clock event's time on each Creator; each Creator's Cell moves 
 
 Say "yes, Release 1 features signed" in the build chat.
 We record your name, the date and the table's fingerprint
-(short form: `ffbb6f70875d8321`).
+(short form: `16df3ee607bdff0a`).
 Any change to the table needs a new yes.
 
 ## What is in each part
@@ -998,7 +998,7 @@ Generated from `service/cell_features.json` by
 
 </details>
 
-<details><summary>Tracking link stats (works; 25 routes, 1 job)</summary>
+<details><summary>Tracking link stats (works; 26 routes, 1 job)</summary>
 
 - `DELETE /admin/of-tracking-links/{campaign_id}`
 - `DELETE /admin/tracking-links/{link_id}`
@@ -1008,6 +1008,7 @@ Generated from `service/cell_features.json` by
 - `GET /admin/of-tracking-links`
 - `GET /admin/of-tracking-links/earnings`
 - `GET /admin/of-tracking-links/{campaign_id}/fans`
+- `GET /admin/of-tracking-links/{campaign_id}/lifetime`
 - `GET /admin/promo-list`
 - `GET /admin/tracking-links`
 - `GET /admin/tracking-links/summary`

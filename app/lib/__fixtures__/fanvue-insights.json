@@ -2,11 +2,16 @@
   "GET /admin/of-tracking-links/{link_id}/fans?account_id={creator}": {
     "counted_from": "2026-10-26T12:00:00Z",
     "counting": false,
+    "coverage": {
+      "incomplete": true,
+      "since": "2026-10-20T09:00:00Z"
+    },
     "currency": "USD",
     "fans": [
       {
         "also_claimed_by": [],
         "fan_id": 100000000000000,
+        "lifetime_net_cents": null,
         "messages_cents": 0,
         "messages_net_cents": 0,
         "name": "QP",
@@ -28,6 +33,7 @@
       {
         "also_claimed_by": [],
         "fan_id": 100000000000001,
+        "lifetime_net_cents": null,
         "messages_cents": 0,
         "messages_net_cents": 0,
         "name": "Orchid Wanderer",
@@ -47,7 +53,8 @@
         "username": "orchid_fan"
       }
     ],
-    "pending": 0
+    "pending": 0,
+    "pre_ledger": false
   },
   "GET /admin/of-tracking-links?account_id={creator}": {
     "links": [

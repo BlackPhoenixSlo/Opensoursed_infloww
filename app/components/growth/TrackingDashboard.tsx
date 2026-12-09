@@ -6,7 +6,7 @@ import { GitMerge, Tag } from "lucide-react";
 import { SectionTitle, StatCard } from "@/components/home/ReportsCharts";
 import { CreatorFilter, FilterSelect, Switch, Unreachable, unreachableText, useMetaFilter, useReportTz } from "@/components/growth/LinksListFrame";
 import { DASH, PARTIAL, TIPS, count, cvr, linkAverages, money } from "@/components/growth/linkMetrics";
-import { hasNetCols, useLinks, type TabProps } from "@/components/growth/TrackingLinksList";
+import { CoverageNote, hasNetCols, useLinks, type TabProps } from "@/components/growth/TrackingLinksList";
 import { EXTRA_LABEL } from "@/lib/openinflowwwwExtras";
 import { useAccountPlatform } from "@/hooks/useCan";
 import { copyPlatformName } from "@/lib/platform";
@@ -47,11 +47,11 @@ export const partialTitle = (platform: string): Record<string, string> => ({
   "Avg ROI": `Partial: some links with a Promo cost have no earnings figure, or net leaves out transactions ${platform} has no net for yet`,
 });
 
-export function Dashboard({ accountId, onAccountChange, net, onNet }: TabProps) {
-  const { q, links: all, pending } = useLinks(accountId, net);
+export function Dashboard({ accountId, onAccountChange, net, onNet, showDeactivated, onShowDeactivated }: TabProps) {
+  const { q, links: all, coverage, pending } = useLinks(accountId, net);
   const platform = copyPlatformName(useAccountPlatform(accountId));
   const mf = useMetaFilter();
-  const links = all.filter(mf.keep);
+  const links = all.filter((l) => (!l.is_deleted || showDeactivated) && mf.keep(l));
   const { reportTz } = useReportTz();
   const ids = { perf: useId(), cost: useId() };
   const ofAvailable = q.data?.of_available ?? false;
@@ -59,10 +59,10 @@ export function Dashboard({ accountId, onAccountChange, net, onNet }: TabProps) 
   const totals: Totals = q.data && ofAvailable
     ? links.reduce<NonNullable<Totals>>(
       (t, l) => ({
-        clicks: t.clicks + (l.is_deleted ? 0 : l.clicks),
-        subscribers: t.subscribers + (l.is_deleted ? 0 : l.subscribers),
+        clicks: t.clicks + l.clicks,
+        subscribers: t.subscribers + l.subscribers,
         earnings: l.earnings_cents == null ? t.earnings : (t.earnings ?? 0) + l.earnings_cents,
-        partial: t.partial || l.earnings_cents == null || !!l.earnings_partial,
+        partial: t.partial || l.earnings_cents == null || !!l.pre_ledger || !!l.earnings_partial,
       }),
       { clicks: 0, subscribers: 0, earnings: null, partial: false },
     )
@@ -90,13 +90,14 @@ export function Dashboard({ accountId, onAccountChange, net, onNet }: TabProps) 
         <CreatorFilter accountId={accountId} onAccountChange={onAccountChange} />
         <FilterSelect label="Source" icon={GitMerge} options={q.data?.sources ?? []} value={mf.source} onChange={mf.setSource} />
         <FilterSelect label="Tag" icon={Tag} options={q.data?.tags ?? []} value={mf.tag} onChange={mf.setTag} />
+        <Switch label="Show deactivated links" on={showDeactivated} onChange={onShowDeactivated} />
         {hasNetCols(all, reportTz) && <Switch label="Show net earnings" on={net} onChange={onNet} />}
       </div>
       {!q.isLoading && !ofAvailable && <Unreachable className="mb-4" text={unreachableText(platform)} />}
       <div className="flex flex-col gap-8">
         <section aria-labelledby={ids.perf}>
           <SectionTitle id={ids.perf} label="Performance"
-            tip="Clicks, subscribers and earnings of the Creator's tracking links, after the Source and Tag filters" />
+            tip="Clicks, subscribers and earnings of the same links: active ones, plus deactivated with Show deactivated links on, after the Source and Tag filters" />
           {cards(PERFORMANCE, "Performance cards")}
         </section>
         <section aria-labelledby={ids.cost}>
@@ -108,7 +109,8 @@ export function Dashboard({ accountId, onAccountChange, net, onNet }: TabProps) 
           )}
         </section>
       </div>
-      <p className="mt-4 text-right text-sm text-fg-dim">
+      <p className="mt-4 flex flex-wrap justify-end gap-x-4 text-sm text-fg-dim">
+        <CoverageNote coverage={coverage} tz={reportTz} />
         <span>Last updated: {q.dataUpdatedAt > 0 ? readStamp(q.dataUpdatedAt, reportTz) : "—"}</span>
       </p>
     </div>

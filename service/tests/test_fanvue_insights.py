@@ -40,7 +40,8 @@ import relay_cache  # noqa: E402
 from _fanvue_test_clock import SkippedSleep  # noqa: E402
 import of_tracking_api  # noqa: E402
 from db.engine import get_session  # noqa: E402
-from db.models import Account, Transaction, User, UserAccount  # noqa: E402
+from db.models import Account, LinkClaimer, LinkMeta, Transaction, User, UserAccount  # noqa: E402
+from sqlalchemy import delete  # noqa: E402
 
 _ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(_ROOT / "fanvue"))
@@ -343,6 +344,12 @@ def _fresh_tracking() -> None:
     of_tracking_api._CLAIMERS_CACHE.clear()
     of_tracking_api._CLAIMERS_FAILED.clear()
     of_tracking_api._WALKS.clear()
+
+    async def wipe():
+        async with get_session() as s:
+            await s.execute(delete(LinkClaimer).where(LinkClaimer.kind == "campaign"))
+            await s.execute(delete(LinkMeta).where(LinkMeta.kind == "campaign"))
+    asyncio.run(wipe())
     while _spawned:
         _spawned.pop().close()
 

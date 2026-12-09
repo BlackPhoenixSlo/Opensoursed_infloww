@@ -123,8 +123,8 @@ async def fan_report(
                 spender claimed (`link_claimers`; a fan under several counts
                 under his earliest claim: OF's subscribe_at, else when we first
                 saw it), the rest as kind null.
-                Tracking links' claimers are read live from OF and never
-                stored (of_tracking_api), so they are not a source here.
+                Tracking links' claimers (kind campaign, of_tracking_api)
+                are not a source here.
       growth    per day of the report zone: `new_fans`, the fans whose
                 subscription began (a subscription sale or the roster's
                 `subscribe_at`, each fan once, on his first day; per-model's
@@ -193,7 +193,8 @@ async def fan_report(
 
     LC = LinkClaimer
     first_claim_id = (
-        select(LC.id).where(LC.account_id == spend.c.account_id, LC.fan_id == spend.c.fan_id)
+        select(LC.id).where(LC.account_id == spend.c.account_id, LC.fan_id == spend.c.fan_id,
+                            LC.kind.in_(("trial", "promo")))
         .order_by(*first_claim_order()).limit(1)
         .correlate(spend).scalar_subquery()
     )

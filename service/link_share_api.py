@@ -59,6 +59,10 @@ def public_row(kind: str, r: dict, include_earnings: bool) -> dict[str, Any]:
         out.update(earnings_cents=_count(fig.get("earnings_net_cents")),
                    fans_who_spent=_count(fig.get("fans_who_spent")),
                    fans_counted=_count(fig.get("fans_counted")))
+        if kind == "campaign":
+            cov = r.get("coverage") if isinstance(r.get("coverage"), dict) else {}
+            out.update(pre_ledger=bool(r.get("pre_ledger")),
+                       coverage={"since": _text(cov.get("since")), "incomplete": bool(cov.get("incomplete"))})
     return out
 
 

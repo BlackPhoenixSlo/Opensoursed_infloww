@@ -1,4 +1,5 @@
-import { lastReadText, partialHint } from "@/components/growth/TrackingLinksList";
+import { PRE_LEDGER_HINT, lastReadText, partialHint } from "@/components/growth/TrackingLinksList";
+import { LIFETIME_TIP } from "@/components/growth/TrackingLinkDetails";
 import { partialTitle } from "@/components/growth/TrackingDashboard";
 import { listHelp, promoCostNote } from "@/components/growth/LinkMetaFields";
 import { shareFiguresNote } from "@/components/growth/ShareLinksPanel";
@@ -83,8 +84,9 @@ const LINKS = [
 ];
 
 let ofResult: { links: unknown[]; username: string | null; url_verified: boolean; of_available: boolean };
-let earnings: { available: boolean; links: unknown[]; pending?: number };
+let earnings: { available: boolean; links: unknown[]; pending?: number; coverage?: { since: string | null; incomplete: boolean } };
 let fansResult: unknown;
+let lifetimeResult: unknown;
 let reportTz: string | null;
 let fanLists: unknown[];
 let deniedActions: string[];
@@ -115,6 +117,7 @@ beforeEach(() => {
   ofResult = { links: LINKS, username: "creator_a", url_verified: false, of_available: true };
   earnings = { available: false, links: [] };
   fansResult = { fans: [] };
+  lifetimeResult = { fans: {}, as_of: null };
   reportTz = "Asia/Kolkata";
   fanLists = [
     { id: 900002, name: "Whales", type: "custom" },
@@ -135,6 +138,7 @@ beforeEach(() => {
     if (p.startsWith("/api/of/v2/lists")) return Promise.resolve({ list: fanLists });
     if (p.startsWith("/admin/of-tracking-links/earnings")) return Promise.resolve(earnings);
     if (/^\/admin\/of-tracking-links\/\d+\/fans/.test(p)) return Promise.resolve(fansResult);
+    if (/^\/admin\/of-tracking-links\/\d+\/lifetime/.test(p)) return Promise.resolve(lifetimeResult);
     if (p.startsWith("/admin/of-tracking-links")) return Promise.resolve(ofResult);
     if (p.startsWith("/admin/tracking-links/summary")) return Promise.resolve(redirectSummary);
     const an = /^\/admin\/tracking-links\/\d+\/analytics\?.*days=(\d+)/.exec(p);
@@ -162,6 +166,15 @@ async function mount() {
 
 function mountRedirects(): HTMLElement {
   return renderWithProviders(<RedirectLinksPage />).container;
+}
+
+function fanRow(id: number, name: string, c: Record<string, number>, over: Record<string, unknown> = {}) {
+  const keys = ["subs", "posts", "messages", "streams", "tips", "other"];
+  const row: Record<string, unknown> = { fan_id: id, name, username: `u${id}`, net_missing_count: 0, also_claimed_by: [] };
+  for (const k of keys) { row[`${k}_cents`] = c[k] ?? 0; row[`${k}_net_cents`] = Math.round((c[k] ?? 0) * 0.8); }
+  row.total_cents = keys.reduce((t, k) => t + (c[k] ?? 0), 0);
+  row.total_net_cents = keys.reduce((t, k) => t + Math.round((c[k] ?? 0) * 0.8), 0);
+  return { ...row, ...over };
 }
 
 function table(): HTMLTableElement {
@@ -1177,7 +1190,7 @@ describe("earnings: claimers x the ledger", () => {
     expect(cell("Link one", "AEPS").textContent).toBe("$61.73");
   });
 
-  it("sums Total earnings over every link, deactivated ones too, and marks it partial when a link has no figure", async () => {
+  it("sums clicks, subs and earnings over the same links, deactivated ones only with Show deactivated links on, partial when a link has no figure", async () => {
     ofResult.links = [
       ...LINKS,
       LINK({ id: 3, code: 13, name: "Link gone", clicks: 50, subscribers: 4, is_deleted: true }),
@@ -1192,20 +1205,20 @@ describe("earnings: claimers x the ledger", () => {
     fireEvent.click(await screen.findByRole("tab", { name: "Dashboard" }));
     const panel = screen.getByRole("tabpanel", { name: "Dashboard" });
     const value = () => (within(panel).getByText("Total earnings").closest('[role="group"]') as HTMLElement).lastElementChild as HTMLElement;
-    await waitFor(() => expect(value().textContent).toBe("$1,068 *"));
+    const clicks = () => (within(panel).getByText("Total clicks").closest('[role="group"]') as HTMLElement).lastElementChild?.textContent;
+    await waitFor(() => expect(value().textContent).toBe("$988 *"));
     expect(value().getAttribute("title")).toMatch(/^Partial/);
-    expect((within(panel).getByText("Total clicks").closest('[role="group"]') as HTMLElement).lastElementChild?.textContent).toBe("201");
+    expect(clicks()).toBe("201");
+    fireEvent.click(within(panel).getByRole("switch", { name: "Show deactivated links" }));
+    expect(value().textContent).toBe("$1,068 *");
+    expect(clicks()).toBe("251");
+    fireEvent.click(screen.getByRole("tab", { name: "Links list" }));
+    expect(screen.getByRole("switch", { name: "Show deactivated links" }).getAttribute("aria-checked")).toBe("true");
+    expect(within(table()).getByText("Link gone")).toBeTruthy();
   });
 
-  it("opens Details: the link's fans with Total, Subs, Posts, Messages, Streams, Tips, a Total: row and a fan search", async () => {
-    const fan = (id: number, name: string, c: Record<string, number>, over: Record<string, unknown> = {}) => {
-      const keys = ["subs", "posts", "messages", "streams", "tips", "other"];
-      const row: Record<string, unknown> = { fan_id: id, name, username: `u${id}`, net_missing_count: 0, also_claimed_by: [] };
-      for (const k of keys) { row[`${k}_cents`] = c[k] ?? 0; row[`${k}_net_cents`] = Math.round((c[k] ?? 0) * 0.8); }
-      row.total_cents = keys.reduce((t, k) => t + (c[k] ?? 0), 0);
-      row.total_net_cents = keys.reduce((t, k) => t + Math.round((c[k] ?? 0) * 0.8), 0);
-      return { ...row, ...over };
-    };
+  it("opens Details: the link's fans with Total, Lifetime, Subs, Posts, Messages, Streams, Tips, a Total: row and a fan search", async () => {
+    const fan = fanRow;
     fansResult = {
       fans: [
         fan(11, "Alice", { subs: 1000, messages: 2500, tips: 500 }),
@@ -1222,17 +1235,18 @@ describe("earnings: claimers x the ledger", () => {
     const t = within(details).getByRole("table", { name: "Link fans" });
     await waitFor(() => expect(within(t).getByText("Alice")).toBeTruthy());
     expect(within(t).getAllByRole("columnheader").map((th) => th.textContent)).toEqual([
-      "Fan", "Total", "Subs", "Posts", "Messages", "Streams", "Tips",
+      "Fan", "Total", "Lifetime", "Subs", "Posts", "Messages", "Streams", "Tips",
     ]);
     const row = (label: string) =>
       within(within(t).getByText(label).closest("tr") as HTMLElement).getAllByRole("cell").map((c) => c.textContent);
-    expect(row("Alice").slice(1)).toEqual(["$32", "$8", "$0", "$20", "$0", "$4"]);
-    expect(row("Total:").slice(1)).toEqual(["$36", "$8", "$2", "$20", "$2", "$4"]);
+    expect(row("Alice").slice(1)).toEqual(["$32", "—", "$8", "$0", "$20", "$0", "$4"]);
+    expect(row("Total:").slice(1)).toEqual(["$36", "", "$8", "$2", "$20", "$2", "$4"]);
     expect(within(t).getByText(/also came through another link/)).toBeTruthy();
     expect(within(details).getByText(/Spend from our ledger since .*2026/)).toBeTruthy();
     fireEvent.change(within(details).getByPlaceholderText("Search fan name"), { target: { value: "bob" } });
     expect(within(t).queryByText("Alice")).toBeNull();
-    expect(row("Total:")[1]).toBe("$4");
+    expect(within(t).queryByText("Total:")).toBeNull();
+    expect(row("Total (filtered):")[1]).toBe("$4");
     fireEvent.click(within(details).getByRole("button", { name: /Tracking links/ }));
     expect(screen.getByRole("table", { name: "Links list" })).toBeTruthy();
   });
@@ -1246,7 +1260,7 @@ describe("earnings: claimers x the ledger", () => {
     const t = within(await screen.findByRole("region", { name: "Details" })).getByRole("table", { name: "Link fans" });
     await waitFor(() => expect(within(t).getByText("Alice")).toBeTruthy());
     const cells = within(within(t).getByText("Alice").closest("tr") as HTMLElement).getAllByRole("cell").map((c) => c.textContent);
-    expect([cells[1], cells[6]]).toEqual(["€22.03", "€22.03"]);
+    expect([cells[1], cells[7]]).toEqual(["€22.03", "€22.03"]);
   });
 
   it("Details says it is still counting while the relay walks links' fans", async () => {
@@ -1322,6 +1336,92 @@ describe("earnings: claimers x the ledger", () => {
     const details = await screen.findByRole("region", { name: "Details" });
     expect(await within(details).findByText("Still counting 1 link; figures may shift.")).toBeTruthy();
     expect(within(details).getByText("Alice")).toBeTruthy();
+  });
+
+  it("Details Total: sums every fan of the link, not just the page shown", async () => {
+    fansResult = { fans: Array.from({ length: 55 }, (_, i) => fanRow(100 + i, `Fan ${i}`, { tips: 100 })), counted_from: null };
+    await mountWithEarnings();
+    fireEvent.click(within(actions("Link one")).getByRole("button", { name: "Details" }));
+    const t = within(await screen.findByRole("region", { name: "Details" })).getByRole("table", { name: "Link fans" });
+    await waitFor(() => expect(within(t).getByText("Fan 0")).toBeTruthy());
+    expect(within(t).queryByText("Fan 54")).toBeNull();
+    const total = within(within(t).getByText("Total:").closest("tr") as HTMLElement).getAllByRole("cell").map((c) => c.textContent);
+    expect(total[1]).toBe("$44");
+  });
+
+  it("Details Lifetime: reads the page's fans from the lifetime endpoint, falls back to the stored figure, — when none", async () => {
+    fansResult = {
+      fans: [
+        fanRow(11, "Alice", { tips: 500 }, { lifetime_net_cents: 1000 }),
+        fanRow(12, "Bob", {}, { lifetime_net_cents: 2000 }),
+        fanRow(13, "Cara", {}, { lifetime_net_cents: null }),
+      ],
+      counted_from: null,
+    };
+    let answer: (v: unknown) => void = () => {};
+    lifetimeResult = new Promise((res) => { answer = res; });
+    await mountWithEarnings();
+    fireEvent.click(within(actions("Link one")).getByRole("button", { name: "Details" }));
+    const details = await screen.findByRole("region", { name: "Details" });
+    const t = within(details).getByRole("table", { name: "Link fans" });
+    await waitFor(() => expect(within(t).getByText("Alice")).toBeTruthy());
+    const life = (name: string) => within(within(t).getByText(name).closest("tr") as HTMLElement).getAllByRole("cell")[2].textContent;
+    expect([life("Alice"), life("Bob"), life("Cara")]).toEqual(["$10", "$20", "—"]);
+    expect(relayGet).toHaveBeenCalledWith(`/admin/of-tracking-links/1/lifetime?account_id=${A.id}&fan_ids=11,12,13`);
+    await act(async () => { answer({ fans: { "11": { lifetime_net_cents: 12345 }, "12": { lifetime_net_cents: null } }, as_of: "2026-12-09T00:00:00Z" }); });
+    await waitFor(() => expect(life("Alice")).toBe("$123"));
+    expect([life("Bob"), life("Cara")]).toEqual(["—", "—"]);
+    expect(within(t).getByRole("columnheader", { name: /Lifetime/ }).querySelector("[aria-label], [title]")).toBeTruthy();
+    expect(LIFETIME_TIP).toMatch(/net/);
+  });
+
+  it("marks coverage: Earnings since on the list and Dashboard, (incomplete) on Details' ledger line", async () => {
+    earnings.coverage = { since: "2026-09-10T00:00:00Z", incomplete: true };
+    fansResult = { fans: [fanRow(11, "Alice", {})], counted_from: "2026-07-20T00:00:00Z", coverage: { since: "2026-09-10T00:00:00Z", incomplete: true } };
+    await mountWithEarnings();
+    expect(await screen.findByText(/^Earnings since .*2026 \(incomplete\)$/)).toBeTruthy();
+    fireEvent.click(screen.getByRole("tab", { name: "Dashboard" }));
+    const panel = screen.getByRole("tabpanel", { name: "Dashboard" });
+    expect(within(panel).getByText(/^Earnings since .*2026 \(incomplete\)$/)).toBeTruthy();
+    fireEvent.click(screen.getByRole("tab", { name: "Links list" }));
+    await waitFor(() => expect(headers()).toContain("Earnings"));
+    fireEvent.click(within(actions("Link one")).getByRole("button", { name: "Details" }));
+    const details = await screen.findByRole("region", { name: "Details" });
+    const line = await within(details).findByText(/Spend from our ledger since/);
+    expect(line.textContent).toMatch(/since \S*2026\S* \(incomplete\)/);
+    expect(line.textContent).not.toMatch(/7\/20|20\/7/);
+  });
+
+  it("shows — with a reason for a link that ended before the ledger starts, and the Dashboard total reads partial", async () => {
+    earnings.links = [
+      earnings.links[0],
+      { id: 2, earnings_cents: null, earnings_net_cents: null, fans_who_spent: null, fans_counted: null, net_missing_count: 0, pre_ledger: true },
+    ];
+    await mountWithEarnings();
+    const c = cell("Link two", "Earnings");
+    expect(c.textContent).toBe("—");
+    expect(c.getAttribute("title")).toBe(PRE_LEDGER_HINT);
+    fireEvent.click(screen.getByRole("tab", { name: "Dashboard" }));
+    const panel = screen.getByRole("tabpanel", { name: "Dashboard" });
+    expect((within(panel).getByText("Total earnings").closest('[role="group"]') as HTMLElement).lastElementChild?.textContent).toBe("$988 *");
+  });
+
+  it("Details of a pre-ledger link shows — per fan and in the Total: row, never $0", async () => {
+    const blank = Object.fromEntries(["total", "subs", "posts", "messages", "streams", "tips", "other"]
+      .flatMap((k) => [[`${k}_cents`, null], [`${k}_net_cents`, null]]));
+    fansResult = {
+      fans: [fanRow(11, "Alice", {}, { ...blank, net_missing_count: null }), fanRow(12, "Bob", {}, { ...blank, net_missing_count: null })],
+      counted_from: null, pre_ledger: true,
+    };
+    await mountWithEarnings();
+    fireEvent.click(within(actions("Link one")).getByRole("button", { name: "Details" }));
+    const t = within(await screen.findByRole("region", { name: "Details" })).getByRole("table", { name: "Link fans" });
+    await waitFor(() => expect(within(t).getByText("Alice")).toBeTruthy());
+    const cells = (label: string) => within(within(t).getByText(label).closest("tr") as HTMLElement).getAllByRole("cell")
+      .map((c) => c.textContent).filter((_, i) => i !== 0 && i !== 2);
+    for (const label of ["Alice", "Bob", "Total:"]) expect(cells(label).every((x) => x === "—"), label).toBe(true);
+    fireEvent.change(within(screen.getByRole("region", { name: "Details" })).getByRole("textbox", { name: "Search fan name" }), { target: { value: "ali" } });
+    expect(cells("Total (filtered):").every((x) => x === "—")).toBe(true);
   });
 
   it("says the bundle's \"Unable to load page\" when the Details read fails", async () => {

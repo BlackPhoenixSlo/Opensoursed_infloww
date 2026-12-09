@@ -477,9 +477,26 @@ async def _script_name(s: AsyncSession, f: Fan) -> str:
     return resolve_fan_name(f) or fan_address(await s.get(AccountAiConfig, f.account_id))
 
 
+async def ledger_net_cents(s: AsyncSession, account_id: str, fan_id: int) -> int | None:
+    return (await ledger_net_by_fan(s, account_id, [fan_id])).get(fan_id, 0)
+
+
+async def ledger_net_by_fan(s: AsyncSession, account_id: str, fan_ids: list[int]) -> dict[int, int | None]:
+    if not fan_ids:
+        return {}
+    rows = (await s.execute(
+        select(Transaction.fan_id, func.sum(Transaction.net_cents), func.count(), func.count(Transaction.net_cents))
+        .where(Transaction.account_id == account_id, Transaction.fan_id.in_(fan_ids),
+               Transaction.status.in_(TRACKED_STATUSES))
+        .group_by(Transaction.fan_id)
+    )).all()
+    return {int(fid): None if n != priced else int(total or 0) for fid, total, n, priced in rows}
+
+
 async def _fan_with_profile(s: AsyncSession, f: Fan) -> dict[str, Any]:
     row = _with_persona_claims(_row_to_dict(f), f)
     row["script_name"] = await _script_name(s, f)
+    row["lifetime_net_cents"] = await ledger_net_cents(s, f.account_id, f.fan_id)
     prof = await s.get(FanProfile, (f.account_id, f.fan_id))
     row["profile"] = _profile_block(prof, f.lifetime_spend_cents or 0)
     return row
@@ -701,4 +718,5 @@ async def _apply_fan_update(s: AsyncSession, f: Fan, payload: dict[str, Any]) ->
     await s.refresh(f)
     row = _with_persona_claims(_row_to_dict(f), f)
     row["script_name"] = await _script_name(s, f)
+    row["lifetime_net_cents"] = await ledger_net_cents(s, f.account_id, f.fan_id)
     return row

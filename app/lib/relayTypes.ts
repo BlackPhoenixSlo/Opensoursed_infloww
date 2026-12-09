@@ -285,6 +285,7 @@ export interface FanRecord {
   notes: string | null;
   tags: string[];
   lifetime_spend_cents: number;
+  lifetime_net_cents?: number | null;
   bought_amount: number;
   subscription_status: string | null;
   subscribed_at: string | null;

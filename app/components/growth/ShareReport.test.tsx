@@ -29,6 +29,25 @@ describe("ShareReport", () => {
       ["Reddit trial", "—", "2", "40", "$8", "1", "50.00%"]);
   });
 
+  it("tracking links: — for a pre-ledger link, and the ledger start under the table", async () => {
+    const coverage = { since: "2026-09-10T00:00:00Z", incomplete: true };
+    answer(200, {
+      name: "For Ann", kind: "campaign", include_earnings: true, updated_at: "2026-10-19T10:00:00Z",
+      expires_at: "2026-10-26T10:00:00Z", ready: true,
+      links: [
+        { name: "Old", created_at: null, clicks: 5, subscribers: 2, earnings_cents: null, fans_who_spent: null, fans_counted: 2, pre_ledger: true, coverage },
+        { name: "New", created_at: null, clicks: 9, subscribers: 3, earnings_cents: 700, fans_who_spent: 1, fans_counted: 3, pre_ledger: false, coverage },
+      ],
+    });
+    renderWithProviders(<ShareReport />);
+    expect(await screen.findByRole("heading", { name: "For Ann" })).toBeTruthy();
+    const cells = (name: string) => [...screen.getByText(name).closest("tr")!.querySelectorAll("td")];
+    expect(cells("Old")[4].textContent).toBe("—");
+    expect(cells("Old")[4].getAttribute("title")).toMatch(/before our earnings history/);
+    expect(cells("New")[4].textContent).toBe("$7");
+    expect(screen.getByText(/Earnings since \S*2026\S* \(incomplete\)\./)).toBeTruthy();
+  });
+
   it("says when the link expired, and when it is unknown", async () => {
     answer(410);
     renderWithProviders(<ShareReport />);

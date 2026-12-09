@@ -17,6 +17,8 @@ type Row = {
   earnings_cents?: number | null;
   fans_who_spent?: number | null;
   fans_counted?: number | null;
+  pre_ledger?: boolean;
+  coverage?: { since: string | null; incomplete: boolean };
 };
 
 type Report = {
@@ -43,6 +45,14 @@ const TH = "px-3 py-2 text-left font-medium text-fg-dim whitespace-nowrap";
 const TD = "px-3 py-2 border-t border-border whitespace-nowrap tabular-nums";
 const count = (n: number | null | undefined) => (n == null ? DASH : n.toLocaleString());
 const day = (iso: string | null) => (iso ? new Date(iso).toLocaleDateString() : DASH);
+const PRE_LEDGER = "Ended before our earnings history starts";
+
+function coverageNote(links: Row[]): string | null {
+  const c = links.find((l) => l.coverage)?.coverage;
+  if (!c || (!c.since && !c.incomplete)) return null;
+  const since = c.since ? `Earnings since ${day(c.since)}` : "Earnings";
+  return c.incomplete ? `${since} (incomplete)` : since;
+}
 
 export default function ShareReport() {
   const key = (usePathname() ?? "").split("/")[2] ?? "";
@@ -105,7 +115,9 @@ export default function ShareReport() {
                 <td className={TD}>{count(trial ? l.clicks : l.subscribers)}</td>
                 {d.include_earnings && (
                   <>
-                    <td className={TD}>{l.earnings_cents == null ? DASH : money(l.earnings_cents)}</td>
+                    <td className={TD} title={l.pre_ledger ? PRE_LEDGER : undefined}>
+                      {l.earnings_cents == null || l.pre_ledger ? DASH : money(l.earnings_cents)}
+                    </td>
                     <td className={TD}>{count(l.fans_who_spent)}</td>
                     <td className={TD}>{share(l.fans_who_spent, l.fans_counted)}</td>
                   </>
@@ -116,7 +128,10 @@ export default function ShareReport() {
         </table>
       </div>
       {d.include_earnings && (
-        <p className="mt-3 text-xs text-fg-dim">Earnings are net, from the fans who came through each link.</p>
+        <p className="mt-3 text-xs text-fg-dim">
+          Earnings are net, from the fans who came through each link.
+          {coverageNote(d.links) && <> {coverageNote(d.links)}.</>}
+        </p>
       )}
     </Shell>
   );

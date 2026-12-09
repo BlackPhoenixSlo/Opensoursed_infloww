@@ -37,9 +37,11 @@ export default function TrackingLinksTab({
   const selected = chosen?.searchKey === searchKey ? chosen.tab : requested && isTabKey(requested) ? requested : "list";
   const tab = tabs.some((t) => t.key === selected) ? selected : "list";
   const [net, setNet] = useState(true);
+  const [showDeactivated, setShowDeactivated] = useState(false);
+  const shared = { accountId, onAccountChange, net, onNet: setNet, showDeactivated, onShowDeactivated: setShowDeactivated };
   const panels: Record<TabKey, ReactNode> = {
-    list: <LinksList accountId={accountId} onAccountChange={onAccountChange} net={net} onNet={setNet} accountsLoading={accountsLoading} />,
-    dashboard: <Dashboard accountId={accountId} onAccountChange={onAccountChange} net={net} onNet={setNet} />,
+    list: <LinksList {...shared} accountsLoading={accountsLoading} />,
+    dashboard: <Dashboard {...shared} />,
     share: <TrackingShares accountId={accountId} onAccountChange={onAccountChange} />,
   };
   return (

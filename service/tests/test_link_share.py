@@ -180,8 +180,9 @@ def case_tracking_link_report():
     row = _report(r.json()).json()["links"][0]
     assert row["name"] == "IG bio" and row["clicks"] == 100 and row["subscribers"] == 1, row
     assert set(row) == {"name", "created_at", "clicks", "subscribers", "earnings_cents", "fans_who_spent",
-                        "fans_counted"}, row
-    assert row["fans_counted"] == 1, row
+                        "fans_counted", "pre_ledger", "coverage"}, row
+    assert row["fans_counted"] == 1 and row["pre_ledger"] is False, row
+    assert set(row["coverage"]) == {"since", "incomplete"}, row
 
 
 def case_wrong_secret_or_id_is_404():

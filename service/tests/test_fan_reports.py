@@ -143,6 +143,34 @@ def case_traffic_earliest_claim_ties_break_on_id():
     assert [(t["kind"], t["of_id"], t["fans"], t["total_cents"]) for t in traffic] == [("trial", 72, 1, 1000)], traffic
 
 
+def case_tracking_link_claims_never_move_a_fans_traffic_link():
+    C7 = _creator("5600027")
+    _add(LinkMeta(account_id=C7, kind="trial", of_id=74, source="X"),
+         LinkClaimer(account_id=C7, kind="trial", of_id=74, fan_id=30, first_seen_at=datetime(2026, 3, 5)),
+         LinkClaimer(account_id=C7, kind="campaign", of_id=75, fan_id=30, subscribe_at=datetime(2026, 1, 1),
+                     first_seen_at=datetime(2026, 1, 1)),
+         LinkClaimer(account_id=C7, kind="campaign", of_id=75, fan_id=31, first_seen_at=datetime(2026, 1, 1)))
+    _sale(C7, 30, "tip", 1000, datetime(2026, 3, 12, 9, 0))
+    _sale(C7, 31, "tip", 200, datetime(2026, 3, 12, 9, 0))
+
+    traffic = _get(f"/admin/stats/fan-report?account_id={C7}&{MARCH}").json()["traffic"]
+    assert [(t["kind"], t["of_id"], t["fans"], t["total_cents"]) for t in traffic] == [
+        ("trial", 74, 1, 1000), (None, None, 1, 200)], traffic
+
+
+def case_drawer_lifetime_net_sums_ledger_net_and_reads_null_if_any_row_lacks_it():
+    C8 = _creator("5600028")
+    _add(Fan(account_id=C8, fan_id=40), Fan(account_id=C8, fan_id=41), Fan(account_id=C8, fan_id=42))
+    at = datetime(2026, 3, 12, 9, 0)
+    _sale(C8, 40, "tip", 1000, at, net=800)
+    _sale(C8, 40, "ppv_message", 500, at, status="pending", net=400)
+    _sale(C8, 40, "tip", 900, at, status="refunded")
+    _sale(C8, 41, "tip", 1000, at, net=800)
+    _sale(C8, 41, "tip", 500, at)
+    got = {f: _get(f"/admin/fans/{C8}/{f}").json()["lifetime_net_cents"] for f in (40, 41, 42)}
+    assert got == {40: 1200, 41: None, 42: 0}, got
+
+
 def case_growth_counts_new_and_renewed_fans_per_report_zone_day():
     seen = datetime(2026, 3, 20)
     _sale(C4, 1, "subscription", 1000, datetime(2026, 3, 5, 10, 0))

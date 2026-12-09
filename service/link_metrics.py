@@ -97,7 +97,7 @@ def walk(client, kind: str, of_id: int, expected: int | None) -> list[dict]:
 
 
 async def _store_walk(account_id: str, kind: str, of_id: int, fans: list[dict],
-                      count: int | None, campaign_id: int | None) -> None:
+                      count: int | None, campaign_id: int | None, full: bool = True, record: bool = True) -> None:
     # subscribe_at is kept from first sight and never moved later (OF's current subscribeAt is its only date per fan).
     now = _now()
     async with get_session() as s:
@@ -118,9 +118,12 @@ async def _store_walk(account_id: str, kind: str, of_id: int, fans: list[dict],
             if f["lifetime"] is not None:
                 for k in _LIFETIME:
                     setattr(row, f"lifetime_{k}_cents", f["lifetime"][k])
+        if not record:
+            return
         meta = await meta_row(s, account_id, kind, of_id)
         meta.claim_count = count if count is not None else len(fans)
-        meta.walked_at = now
+        if full:
+            meta.walked_at = now
         meta.checked_at = now
         if campaign_id is not None:
             meta.campaign_id = campaign_id
@@ -522,14 +525,6 @@ async def sync_lists(account_id: str, kind: str, client, counts: dict[int, int])
     return added
 
 
-def _known_count(account_id: str, kind: str, m: LinkMeta) -> int:
-    if kind == "campaign":
-        from of_tracking_api import _CLAIMERS_CACHE
-        hit = _CLAIMERS_CACHE.get((account_id, m.of_id))
-        return hit[0] if hit else 0
-    return m.claim_count or 0
-
-
 async def _list_add_task(account_id: str, kind: str, of_id: int) -> None:
     released = False
     try:
@@ -543,7 +538,7 @@ async def _list_add_task(account_id: str, kind: str, of_id: int) -> None:
             if m is None or not m.list_id or m.list_added_count is not None or _list_backoff(account_id):
                 return
             client = await asyncio.to_thread(ax._make_client, account_id)
-            await _add_one(account_id, client, kind, of_id, m.list_id, _known_count(account_id, kind, m))
+            await _add_one(account_id, client, kind, of_id, m.list_id, m.claim_count or 0)
     except Exception:
         log.info("link list first add failed account=%s %s=%s", account_id, kind, of_id, exc_info=True)
     finally:

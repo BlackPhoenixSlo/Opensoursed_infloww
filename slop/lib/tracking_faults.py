@@ -74,7 +74,7 @@ def _classify_raises() -> None:
 def _claimers_no_memo() -> None:
     import of_tracking_api as ota
 
-    ota._walk_due = lambda _account_id, c, _now: ota.safe_int(c.get("countSubscribers")) > 0
+    ota._walk_mode = lambda _account_id, c, _now: "full" if ota.safe_int(c.get("countSubscribers")) > 0 else None
 
 
 def _spend_first_link() -> None:
