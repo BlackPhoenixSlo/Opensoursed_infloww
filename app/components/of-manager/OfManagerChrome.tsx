@@ -1,7 +1,7 @@
 "use client";
 
 
-import { usePathname, useSearchParams } from "next/navigation";
+import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { ExternalLink, Maximize, PanelRight, RotateCw } from "lucide-react";
@@ -26,7 +26,7 @@ import { fanIdFromParam, type FanId } from "@/lib/fanId";
 import { findNavLink, platformOfPath } from "@/lib/nav";
 import { DEFAULT_PLATFORM, foreignCreator, type Platform } from "@/lib/platform";
 import { applyScript, type PickedScript } from "@/lib/ofMirrorChat";
-import { OF_INSIGHTS_ATTR } from "@/lib/ofMirrorChrome";
+import { FAN_INFO_PARAM, OF_INSIGHTS_ATTR } from "@/lib/ofMirrorChrome";
 import { mirrorQuery } from "@/lib/ofMirrorData";
 import { chatPath } from "@/lib/ofMirrorDataQueries";
 import { type OFChatItem } from "@/lib/relay";
@@ -131,7 +131,10 @@ function Chrome({ children }: { children: React.ReactNode }) {
     setViewKey((k) => k + 1);
   }, []);
   const viewRef = useRef<HTMLDivElement>(null);
-  const fan = useSearchParams()?.get("chat") ?? null;
+  const params = useSearchParams();
+  const fan = params?.get("chat") ?? null;
+  const wantInfo = params?.get(FAN_INFO_PARAM) === "1";
+  const router = useRouter();
   const fanId = fanIdFromParam(fan);
   const onChat = pathname === "/of-manager/messages/chat" && viewTools && scoped.role !== "watcher";
   const chat = useChatItem(scoped?.id ?? null, onChat ? fanId : null, onChat ? fan : null);
@@ -141,6 +144,15 @@ function Chrome({ children }: { children: React.ReactNode }) {
   const [sheet, setSheet] = useState(false);
   const insightsOn = desktop ? pinnedOn : sheet;
   const pinned = !!insights && desktop && pinnedOn;
+  const canInfo = !!insights;
+  if (wantInfo && canInfo && !desktop && !sheet) setSheet(true);
+  useEffect(() => {
+    if (!wantInfo || !canInfo) return;
+    if (desktop) showInsights(true);
+    const url = new URL(window.location.href);
+    url.searchParams.delete(FAN_INFO_PARAM);
+    router.replace(`${url.pathname}${url.search}${url.hash}`, { scroll: false });
+  }, [wantInfo, canInfo, desktop, router]);
   useEffect(() => {
     const view = viewRef.current;
     if (!view || !pinned) return;

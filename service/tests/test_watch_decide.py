@@ -70,6 +70,8 @@ def case_waiting_since():
         got = d.waiting_since(window, events, asked, frozenset())
         assert got == want, (why, got)
     assert d.waiting_since([_row(1, True, T0 - 9_000)], {}, asked, frozenset({1})) is None, "restricted fan"
+    muted = _row(1, True, T0 - 9_000, isMutedNotifications=True)
+    assert d.waiting_since([muted], {1: {DM: T0 + 7}}, asked, frozenset()) is None, "muted chat: OF leaves it out of unread"
     assert d.waiting_since([_row(1, False, T0)], {1: {DM: T0 + 7}}, None, frozenset()) is None, "no asked_at: no overlay"
     deep = [_row(100 + i, False, T0) for i in range(WINDOW)] + [_row(1, True, T0 - 9_000)]
     assert d.waiting_since(deep, {}, asked, frozenset()) is None, "past the badge window"

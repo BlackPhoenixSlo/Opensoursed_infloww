@@ -4,8 +4,8 @@ import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-libra
 import userEvent from "@testing-library/user-event";
 
 vi.mock("@/lib/events", () => ({ eventBus: { setScope: vi.fn(), on: () => () => {}, onStateChange: () => () => {}, onStreamState: () => () => {} } }));
-const nav = vi.hoisted(() => ({ path: "/of-manager/home", search: "" }));
-vi.mock("next/navigation", () => ({ usePathname: () => nav.path, useSearchParams: () => new URLSearchParams(nav.search) }));
+const nav = vi.hoisted(() => ({ path: "/of-manager/home", search: "", replace: vi.fn() }));
+vi.mock("next/navigation", () => ({ usePathname: () => nav.path, useSearchParams: () => new URLSearchParams(nav.search), useRouter: () => ({ replace: nav.replace, push: vi.fn() }) }));
 vi.mock("@/components/chat/FanDrawer", () => ({
   FanDrawer: (p: { pinned?: boolean; accountId: string; fanId: number | string; chat: { withUser: { id: number | string; name?: string } }; onClose: () => void }) => (
     <aside aria-label="Fan insights" data-pinned={String(!!p.pinned)} data-account={p.accountId} data-fan={String(p.fanId)}>
@@ -59,7 +59,7 @@ import { OfManagerChrome } from "./OfManagerChrome";
 const ui = () => renderWithProviders(<ScopeProvider><OfManagerChrome><p>OF view</p></OfManagerChrome></ScopeProvider>);
 
 let release: () => void = () => {};
-beforeEach(() => { localStorage.clear(); resetPlatformForTests(); watchers = []; readFailed = false; granted = null; rosterCounts = {}; nav.path = "/of-manager/home"; nav.search = ""; media.desktop = true; resetReadGate(); release = holdLease("test", ["1", "2", "3"]); });
+beforeEach(() => { localStorage.clear(); resetPlatformForTests(); watchers = []; readFailed = false; granted = null; rosterCounts = {}; nav.path = "/of-manager/home"; nav.search = ""; nav.replace.mockClear(); media.desktop = true; resetReadGate(); release = holdLease("test", ["1", "2", "3"]); });
 afterEach(() => { cleanup(); get.mockClear(); release(); });
 
 describe("OfManagerChrome", () => {
@@ -515,6 +515,26 @@ describe("OfManagerChrome Fan insights", () => {
     nav.path = "/of-manager/messages"; nav.search = "?chat=42";
     ui();
     expect(screen.queryByLabelText("Fan insights")).toBeNull();
+  });
+
+  it("?fan_info=1 (the fan's @handle in the chat's ⋮ menu) re-pins a hidden column on desktop and drops the param", () => {
+    chatPage("?chat=42&fan_info=1");
+    localStorage.setItem("chatterly:scope", "model:1");
+    localStorage.setItem("oi:ofm:insights", "0");
+    window.history.replaceState({}, "", "/of-manager/messages/chat?chat=42&fan_info=1");
+    ui();
+    expect(screen.getByRole("complementary", { name: "Fan insights" })).toHaveAttribute("data-pinned", "true");
+    expect(nav.replace).toHaveBeenCalledWith("/of-manager/messages/chat?chat=42", { scroll: false });
+  });
+
+  it("?fan_info=1 on a phone opens the Fan insights sheet", () => {
+    media.desktop = false;
+    chatPage("?chat=42&fan_info=1");
+    localStorage.setItem("chatterly:scope", "model:1");
+    window.history.replaceState({}, "", "/of-manager/messages/chat?chat=42&fan_info=1");
+    ui();
+    expect(screen.getByRole("complementary", { name: "Fan insights" })).toHaveAttribute("data-pinned", "false");
+    expect(nav.replace).toHaveBeenCalledWith("/of-manager/messages/chat?chat=42", { scroll: false });
   });
 
   it("the header toggle hides and shows the column and keeps the choice", () => {

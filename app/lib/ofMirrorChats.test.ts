@@ -167,16 +167,15 @@ describe("the chat list's tabs (messages/index)", () => {
 });
 
 describe("the chat rows (applyChats)", () => {
-  it("link to the chat with the list's view, are stamped with the fan id, the avatar goes to OF's profile", () => {
+  it("link to the chat with the list's view, are stamped with the fan id, the avatar opens that fan's Fan insights", () => {
     const d = listWithRows("index", "tab=pinned");
     const rows = [...d.querySelectorAll<HTMLElement>("[data-oi-chat]")];
     expect(rows.length).toBe(20);
     expect(rows[0].dataset.oiChat).toBe("2001");
     expect(rows[0].querySelector(".b-chats__item__link")!.getAttribute("href")).toBe("/of-manager/messages/chat?chat=2001&tab=pinned");
     const a = rows[0].querySelector(".b-available-users__round-img a.g-avatar")!;
-    const u = fixture<Record<string, { username: string }>>("messages-users-list")["2001"];
-    expect(a.getAttribute("href")).toBe(`https://onlyfans.com/${u.username}`);
-    expect(a.getAttribute("target")).toBe("_blank");
+    expect(a.getAttribute("href")).toBe("/of-manager/messages/chat?chat=2001&tab=pinned&fan_info=1");
+    expect(a.getAttribute("target")).toBe("_top");
     expect(rows[0].querySelector(".b-chats__item__btn-clear")!.hasAttribute("data-oi-wired")).toBe(true);
   });
   it("no profile link where OF says canGoToProfile false", () => {

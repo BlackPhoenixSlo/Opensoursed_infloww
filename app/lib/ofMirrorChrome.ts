@@ -8,6 +8,10 @@ export const OF_CHROME_STYLE_ID = "oi-of-chrome";
 export const OF_INSIGHTS_ATTR = "data-oi-insights";
 export const OF_INSIGHTS_PX = 280;
 
+export const FAN_INFO_PARAM = "fan_info";
+export const fanInfoHref = (fanId: string | number, query = "") =>
+  `/of-manager/messages/chat?chat=${encodeURIComponent(String(fanId))}${query ? `&${query}` : ""}&${FAN_INFO_PARAM}=1`;
+
 export const OF_CHROME_CSS = `
 .l-header{position:absolute!important;pointer-events:none!important}
 .l-header>nav{opacity:0!important;visibility:hidden!important}

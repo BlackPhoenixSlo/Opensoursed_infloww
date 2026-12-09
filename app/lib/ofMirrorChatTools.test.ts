@@ -167,13 +167,14 @@ describe("the chat's ⋮ menu (messages/chat/state-header-menu): OF's items for 
     return { d, c, unbind };
   };
 
-  it("OF's order and labels; Restrict / Unrestrict @user and Block / Unblock by state; Purchases disabled, pointing at Messages Pro; the fan's own row", () => {
+  it("OF's order and labels; Restrict / Unrestrict @user and Block / Unblock by state; Purchases disabled, pointing at Messages Pro; the fan's own row opens our Fan insights, not onlyfans.com", () => {
     const { d } = menu({ fan: { ...FAN, isRestricted: true }, info: { isMutedNotifications: false, hasPurchasedFeed: true } });
     const shown = [...d.querySelectorAll<HTMLElement>(".of-state-menu [data-oi-menu]")].filter((e) => e.style.display !== "none").map((e) => text(e));
     expect(shown).toEqual(["Copy link to profile", "Rename user", "Add to / remove from lists", "Give user a discount", "View user's comments", "Purchases", "Hide chat", "Unmute notifications", `Unrestrict @${FAN.username}`, "Block", "Report"]);
     expect(item(d, "purchases").title).toBe(ELSEWHERE.fanPurchases);
     const own = d.querySelector<HTMLAnchorElement>(".of-state-menu a.m-user-data-item")!;
-    expect([text(own.querySelector(".g-user-username")), own.getAttribute("href")]).toEqual([`@${FAN.username}`, `https://onlyfans.com/${FAN.username}`]);
+    expect([text(own.querySelector(".g-user-username")), own.getAttribute("href")]).toEqual([`@${FAN.username}`, `/of-manager/messages/chat?chat=${FAN_ID}&fan_info=1`]);
+    expect(own.target).toBe("_top");
     const blocked = menu({ fan: { ...FAN, isBlocked: true } }).d;
     expect([text(item(blocked, "block")), item(blocked, "restrict").style.display, item(blocked, "discount").style.display]).toEqual(["Unblock", "none", "none"]);
   });

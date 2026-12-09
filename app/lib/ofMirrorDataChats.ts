@@ -3,6 +3,7 @@
 
 import type { OFChatItem, OFMedia, OFMessage } from "@/lib/relay";
 import { stillUrl } from "@/lib/ofMedia";
+import { fanInfoHref } from "@/lib/ofMirrorChrome";
 import { basePage, keepQuery } from "@/lib/ofMirrorRow";
 import { NOT_YET } from "@/lib/ofMirrorWrites";
 import { applyWith, attachmentIcons, chatHref, dollars, fillIcons, icon, setIconName, GALLERY_PAGE, PINNED_PAGE, type ThreadMessage } from "@/lib/ofMirrorThread";
@@ -65,12 +66,12 @@ export function applyChats(doc: Document, chats: OFChatItem[], open: string | nu
     const avatar = el.querySelector<HTMLAnchorElement>(".b-available-users__round-img .g-avatar");
     setAvatar(avatar, u, img);
     if (avatar) {
-      const profile = c.canGoToProfile === true && u.username ? `https://onlyfans.com/${encodeURIComponent(u.username)}` : null;
+      const profile = c.canGoToProfile === true ? fanInfoHref(u.id, listQuery) : null;
       avatar.classList.toggle("g-pointer-cursor", !!profile);
       if (profile) {
         avatar.setAttribute("href", profile);
-        avatar.setAttribute("target", "_blank");
-        avatar.setAttribute("rel", "noopener noreferrer");
+        avatar.setAttribute("target", "_top");
+        avatar.removeAttribute("rel");
       }
     }
     return el;

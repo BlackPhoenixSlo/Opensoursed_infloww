@@ -38,7 +38,7 @@ def waiting_since(rows: Any, events: Mapping[int, Mapping[str, int]] | None, ask
         if len(seen) >= utd.WINDOW:
             break
         seen.add(fan)
-        if utd.excluded_from_badges(fan, row, exclude):
+        if utd.excluded_from_badges(fan, row, exclude) or row.get("isMutedNotifications") is True:
             continue
         since = utd.created_ms(row) if utd._row_unread(row) else None
         late = sorted(((k, at) for k, at in ((events or {}).get(fan) or {}).items()

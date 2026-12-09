@@ -8,6 +8,7 @@ import { useScope } from "@/contexts/ScopeContext";
 import { relay, type OFChatItem, type OFUserMini } from "@/lib/relay";
 import { mirrorQuery } from "@/lib/ofMirrorData";
 import { chatPath, usersListPath } from "@/lib/ofMirrorDataQueries";
+import { fanInfoHref } from "@/lib/ofMirrorChrome";
 import { setAvatar } from "@/lib/ofMirrorDom";
 import { ofMeQuery } from "@/lib/ofMirrorIdentity";
 import { afterChatWrite } from "@/lib/ofMirrorKeys";
@@ -439,10 +440,10 @@ export function bindChatTools(doc: Document, page: string, ctx: ChatToolsContext
       const handle = own.querySelector(".g-user-username");
       if (handle) handle.textContent = ` @${fan.username ?? fan.id} `;
       setAvatar(own.querySelector(".g-avatar"), fan, ctx.img);
-      if (fan.username) {
-        own.href = `https://onlyfans.com/${encodeURIComponent(fan.username)}`;
-        own.target = "_blank";
-        own.rel = "noopener noreferrer";
+      if (ctx.chat) {
+        own.href = fanInfoHref(ctx.chat);
+        own.target = "_top";
+        own.removeAttribute("rel");
       }
     }
   }
