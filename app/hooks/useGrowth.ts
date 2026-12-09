@@ -245,6 +245,7 @@ export interface OfTrackingEarning {
 export interface OfTrackingEarnings {
   available: boolean;
   links: OfTrackingEarning[];
+  pending?: number;
 }
 
 export interface OfTrackingFan {
@@ -266,7 +267,11 @@ export interface OfTrackingFans {
   fans: OfTrackingFan[];
   counted_from: string | null;
   currency?: string | null;
+  pending?: number;
 }
+
+const whileCounting = (q: { state: { data?: { pending?: number } } }) =>
+  (q.state.data?.pending ?? 0) > 0 ? 10_000 : GROWTH_VIEWED_REFRESH_MS;
 
 export interface OfTrackingResult {
   links: OfTrackingLink[];
@@ -294,8 +299,8 @@ export function useOfTrackingEarnings(accountId: string | null) {
     queryKey: [OF_TRACK_KEY, accountId, "earnings"],
     enabled: !!accountId,
     staleTime: 5 * 60_000,
-    // eslint-disable-next-line local/no-fixed-polling -- hourly while Growth is viewed: the prewarm no longer reads it
-    refetchInterval: GROWTH_VIEWED_REFRESH_MS,
+    // eslint-disable-next-line local/no-fixed-polling -- 10 s while the relay counts links' fans, else hourly while viewed
+    refetchInterval: whileCounting,
     retry: false,
     queryFn: () =>
       relay.get(`/admin/of-tracking-links/earnings?account_id=${encodeURIComponent(accountId!)}`),
@@ -307,6 +312,8 @@ export function useOfTrackingFans(accountId: string | null, campaignId: number |
     queryKey: [OF_TRACK_KEY, accountId, "fans", campaignId],
     enabled: !!accountId && campaignId != null,
     staleTime: 5 * 60_000,
+    // eslint-disable-next-line local/no-fixed-polling -- stops once the relay has counted every link's fans
+    refetchInterval: (q) => ((q.state.data?.pending ?? 0) > 0 ? 10_000 : false),
     retry: false,
     queryFn: () =>
       relay.get(`/admin/of-tracking-links/${campaignId}/fans?account_id=${encodeURIComponent(accountId!)}`),

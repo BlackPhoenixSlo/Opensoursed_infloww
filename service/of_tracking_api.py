@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import contextvars
 import logging
 import time
 from datetime import datetime, timezone
@@ -12,6 +13,7 @@ from sqlalchemy import func, select
 
 import automation_executor as ax
 import link_share_api
+import of_pacing
 import tx_rollup
 from attribution_backfill import TRACKED_STATUSES
 from auth import assert_account_owned
@@ -130,15 +132,35 @@ _CLAIMERS_FAIL_TTL = 5 * 60.0
 _CLAIMERS_PAGE = 50
 _CLAIMERS_PAGE_SLEEP_S = 0.4
 _CLAIMERS_MAX_PAGES = 400
+_CLAIMERS_REWALK_MIN_S = 10 * 60.0
 _CLAIMERS_CACHE: dict[tuple[str, int], tuple[int, float, list[dict]]] = {}
 _CLAIMERS_FAILED: dict[tuple[str, int], float] = {}
+_POP_EVERY = 5
 
 _COMPUTED_TTL = 60.0
 _COMPUTED: dict[str, tuple[float, "_Computed"]] = {}
+_GEN: dict[str, int] = {}
 _LOCKS: dict[str, asyncio.Lock] = {}
 # One background OF walk per account at a time; Growth routes never take it (no paced page or sleep holds _LOCKS).
 _WALK_LOCKS: dict[str, asyncio.Lock] = {}
 _CLAIMERS_WALKING: set[tuple[str, int]] = set()
+_TASKS: set[asyncio.Task] = set()
+
+
+class _Walk:
+
+    def __init__(self) -> None:
+        self.queue: list[dict] = []
+        self.campaigns: list[dict] = []
+        self.urgent: int | None = None
+
+
+_WALKS: dict[str, _Walk] = {}
+
+
+def _invalidate(account_id: str) -> None:
+    _GEN[account_id] = _GEN.get(account_id, 0) + 1
+    _COMPUTED.pop(account_id, None)
 
 
 def walk_lock(account_id: str) -> asyncio.Lock:
@@ -195,32 +217,111 @@ def _claim_record(key: tuple[str, int], subs: int, fans: list[dict] | None, now:
         _CLAIMERS_CACHE[key] = (subs, now, fans)
 
 
-def _claimers_cached(client, account_id: str, c: dict) -> list[dict]:
-    cid = safe_int(c.get("id"))
-    subs = safe_int(c.get("countSubscribers"))
-    if subs <= 0:
-        return []
+def _walk_due(account_id: str, c: dict, now: float) -> bool:
+    cid, subs = safe_int(c.get("id")), safe_int(c.get("countSubscribers"))
     key = (account_id, cid)
+    if not cid or not _claim_due(key, subs) or key in _CLAIMERS_WALKING:
+        return False
     hit = _CLAIMERS_CACHE.get(key)
-    if hit and (key in _CLAIMERS_WALKING or (hit[0] == subs and time.monotonic() - hit[1] < _CLAIMERS_TTL)):
-        return hit[2]
-    if not _claim_due(key, subs):
-        raise RuntimeError(f"claimers {cid}: failed recently, not retried yet")
+    if hit is None:
+        return True
+    stale = hit[0] != subs or now - hit[1] >= _CLAIMERS_TTL
+    return stale and now - hit[1] >= _CLAIMERS_REWALK_MIN_S
+
+
+def _spawn(coro) -> None:
+    t = asyncio.get_running_loop().create_task(coro, context=contextvars.Context())
+    _TASKS.add(t)
+    t.add_done_callback(_TASKS.discard)
+
+
+def _schedule(account_id: str, due: list[dict], campaigns: list[dict], first: int | None) -> None:
+    w = _WALKS.get(account_id)
+    fresh = w is None
+    if fresh:
+        if not due:
+            return
+        w = _WALKS[account_id] = _Walk()
+    w.campaigns = campaigns
+    queued = {safe_int(c.get("id")) for c in w.queue}
+    w.queue += [c for c in due if safe_int(c.get("id")) not in queued]
+    at = next((i for i, c in enumerate(w.queue) if safe_int(c.get("id")) == first), None)
+    if at:
+        w.queue.insert(0, w.queue.pop(at))
+    if at is not None:
+        w.urgent = first
+    if fresh:
+        _spawn(_walk_task(account_id))
+
+
+async def _walk_task(account_id: str) -> None:
+    walked = 0
     try:
-        fans = _fetch_claimers(client, cid)
+        walked = await of_pacing.walk(account_id, "tracking_claimers", lambda: _walk_claimers(account_id))
     except Exception:
-        _claim_record(key, subs, None, time.monotonic())
-        raise
-    _claim_record(key, subs, fans, time.monotonic())
-    return fans
+        log.info("of-tracking claimers walk failed account=%s", account_id, exc_info=True)
+    finally:
+        _WALKS.pop(account_id, None)
+        _invalidate(account_id)
+    if walked:
+        await of_pacing.walk(account_id, "tracking_claimers", lambda: _settle_shares(account_id))
+
+
+def _next_due(account_id: str, w: _Walk) -> dict | None:
+    now = time.monotonic()
+    while w.queue:
+        c = w.queue.pop(0)
+        if _walk_due(account_id, c, now):
+            return c
+    return None
+
+
+async def _walk_claimers(account_id: str) -> int:
+    w = _WALKS[account_id]
+    client = None
+    walked = 0
+    while w.queue:
+        async with walk_lock(account_id):
+            c = _next_due(account_id, w)
+            if c is None:
+                break
+            cid, subs = safe_int(c.get("id")), safe_int(c.get("countSubscribers"))
+            if client is None:
+                client = await asyncio.to_thread(ax._make_client, account_id)
+            try:
+                fans = await asyncio.to_thread(_fetch_claimers, client, cid)
+            except Exception:
+                log.info("of-tracking claimers failed account=%s id=%s", account_id, cid, exc_info=True)
+                fans = None
+            _claim_record((account_id, cid), subs, fans, time.monotonic())
+        walked += 1
+        if w.urgent == cid or walked % _POP_EVERY == 0:
+            w.urgent = None
+            _invalidate(account_id)
+    if walked:
+        async with walk_lock(account_id):
+            await _sync_lists(account_id, client, w.campaigns)
+    return walked
+
+
+async def _settle_shares(account_id: str) -> None:
+    try:
+        got = await _compute(account_id)
+        if got is not None and not got.pending:
+            await _refresh_shares(account_id, got, link_figures(got))
+    except Exception:
+        log.info("of-tracking share refresh after walk failed account=%s", account_id, exc_info=True)
 
 
 class _Computed:
 
-    def __init__(self, campaigns, fans_by, unknown, spend, ledger_since, currency):
+    def __init__(self, campaigns, fans_by, unknown, spend, ledger_since, currency, pending=(), ended=(), due=()):
         self.campaigns: list[dict] = campaigns
         self.fans_by: dict[int, list[dict]] = fans_by
         self.unknown: set[int] = unknown
+        self.pending: set[int] = set(pending)
+        self.ended: set[int] = set(ended)
+        self.due: list[dict] = list(due)
         self.spend: dict[tuple[int, int], dict] = spend
         self.ledger_since: datetime | None = ledger_since
         self.currency: str | None = currency
@@ -235,9 +336,18 @@ def _blank() -> dict[str, Any]:
             "total_cents": 0, "total_net_cents": 0, "net_missing_count": 0}
 
 
-def _gather(client, account_id: str, campaigns: list[dict]) -> tuple[dict[int, list[dict]], set[int]]:
+def _ended_before_ledger(c: dict, ledger_since: datetime | None) -> bool:
+    end = _parse_of_time(c.get("endDate"))
+    return end is not None and ledger_since is not None and end < ledger_since
+
+
+def _gather(account_id: str, campaigns: list[dict], ledger_since: datetime | None):
     fans_by: dict[int, list[dict]] = {}
     unknown: set[int] = set()
+    pending: set[int] = set()
+    ended: set[int] = set()
+    due: list[dict] = []
+    now = time.monotonic()
     for c in campaigns:
         cid = safe_int(c.get("id"))
         if not cid:
@@ -245,12 +355,34 @@ def _gather(client, account_id: str, campaigns: list[dict]) -> tuple[dict[int, l
         if _parse_of_time(c.get("createdAt")) is None:
             unknown.add(cid)
             continue
-        try:
-            fans_by[cid] = _claimers_cached(client, account_id, c)
-        except Exception:
-            log.info("of-tracking claimers failed account=%s id=%s", account_id, cid, exc_info=True)
+        if _ended_before_ledger(c, ledger_since):
+            ended.add(cid)
+            continue
+        subs = safe_int(c.get("countSubscribers"))
+        if subs <= 0:
+            fans_by[cid] = []
+            continue
+        key = (account_id, cid)
+        hit = _CLAIMERS_CACHE.get(key)
+        if hit is not None:
+            fans_by[cid] = hit[2]
+        elif _claim_due(key, subs):
+            pending.add(cid)
+        else:
             unknown.add(cid)
-    return fans_by, unknown
+        if _walk_due(account_id, c, now):
+            due.append(c)
+    due.sort(key=lambda c: ((account_id, safe_int(c.get("id"))) in _CLAIMERS_CACHE, bool(c.get("isDeleted")),
+                            -_parse_of_time(c.get("createdAt")).timestamp()))
+    return fans_by, unknown, pending, ended, due
+
+
+async def _ledger_head(account_id: str) -> tuple[str | None, datetime | None]:
+    async with get_session() as s:
+        currency = (await tx_rollup.ledger(s, [account_id])).of(account_id)
+        since = (await s.execute(select(func.min(Transaction.occurred_at))
+                                 .where(Transaction.account_id == account_id))).scalar()
+    return currency, since
 
 
 async def _spend(account_id: str, campaigns: list[dict], fans_by: dict[int, list[dict]]):
@@ -265,12 +397,9 @@ async def _spend(account_id: str, campaigns: list[dict], fans_by: dict[int, list
         lst.sort(reverse=True)
 
     out: dict[tuple[int, int], dict] = {}
+    if not claims:
+        return out
     async with get_session() as s:
-        currency = (await tx_rollup.ledger(s, [account_id])).of(account_id)
-        since = (await s.execute(select(func.min(Transaction.occurred_at))
-                                 .where(Transaction.account_id == account_id))).scalar()
-        if not claims:
-            return out, since, currency
         floor = min(st for lst in claims.values() for st, _c, _e in lst)
         rows = (await s.execute(
             select(Transaction.fan_id, Transaction.kind, Transaction.occurred_at,
@@ -296,29 +425,32 @@ async def _spend(account_id: str, campaigns: list[dict], fans_by: dict[int, list
         else:
             row[f"{b}_net_cents"] += int(net)
             row["total_net_cents"] += int(net)
-    return out, since, currency
+    return out
 
 
 def _is_spender(row: dict | None) -> bool:
     return bool(row) and row["total_cents"] - row["subs_cents"] > 0
 
 
-async def _compute(account_id: str) -> _Computed | None:
-    lock = _LOCKS.setdefault(account_id, asyncio.Lock())
-    async with lock:
-        hit = _COMPUTED.get(account_id)
-        if hit and time.monotonic() - hit[0] < _COMPUTED_TTL:
-            return hit[1]
+async def _compute(account_id: str, first: int | None = None) -> _Computed | None:
+    hit = _COMPUTED.get(account_id)
+    if hit and time.monotonic() - hit[0] < _COMPUTED_TTL:
+        got = hit[1]
+    else:
+        gen = _GEN.get(account_id, 0)
         client = await asyncio.to_thread(ax._make_client, account_id)
         campaigns = await asyncio.to_thread(_read_all, client)
         if campaigns is None:
             return None
-        fans_by, unknown = await asyncio.to_thread(_gather, client, account_id, campaigns)
-        await _sync_lists(account_id, client, campaigns)
-        spend, since, currency = await _spend(account_id, campaigns, fans_by)
-        got = _Computed(campaigns, fans_by, unknown, spend, since, currency)
-        _COMPUTED[account_id] = (time.monotonic(), got)
-        return got
+        async with _LOCKS.setdefault(account_id, asyncio.Lock()):
+            currency, since = await _ledger_head(account_id)
+            fans_by, unknown, pending, ended, due = _gather(account_id, campaigns, since)
+            spend = await _spend(account_id, campaigns, fans_by)
+        got = _Computed(campaigns, fans_by, unknown, spend, since, currency, pending, ended, due)
+        if _GEN.get(account_id, 0) == gen:
+            _COMPUTED[account_id] = (time.monotonic(), got)
+    _schedule(account_id, got.due, got.campaigns, first)
+    return got
 
 
 async def _sync_lists(account_id: str, client, campaigns: list[dict]) -> None:
@@ -371,7 +503,7 @@ async def prewarm(account_id: str, lists: set[int] | None) -> bool:
                 for key, (subs, fans) in got.items():
                     _claim_record(key, subs, fans, now)
                 if got:
-                    _COMPUTED.pop(account_id, None)
+                    _invalidate(account_id)
         finally:
             _CLAIMERS_WALKING.difference_update(keys)
         await _sync_lists(account_id, client, campaigns)
@@ -381,9 +513,11 @@ async def prewarm(account_id: str, lists: set[int] | None) -> bool:
 @router.get("/admin/of-tracking-links/earnings")
 async def of_tracking_links_earnings(account_id: str = Query(...)) -> dict[str, Any]:
     """Per link: earnings (gross and net), fans who spent, fans counted (the
-    link's claimers). A link with no figure (OF failed on it, or no createdAt)
-    comes back with earnings null (the UI's "—"); OF down altogether is
-    available:false, never a 500."""
+    link's claimers). A link with no figure (OF failed on it, no createdAt, or
+    its claimers not counted yet: `pending` links, walked in the background)
+    comes back with earnings null (the UI's "—"). A link that ended before the
+    ledger's first row can own no sale (_spend: at < end): 0, its claimers
+    never walked. OF down altogether is available:false, never a 500."""
     assert_account_owned(account_id)
     try:
         got = await _compute(account_id)
@@ -393,9 +527,14 @@ async def of_tracking_links_earnings(account_id: str = Query(...)) -> dict[str, 
     if got is None:
         return {"available": False, "links": []}
     links = link_figures(got)
+    if not got.pending:
+        await _refresh_shares(account_id, got, links)
+    return {"available": True, "links": links, "currency": got.currency, "pending": len(got.pending)}
+
+
+async def _refresh_shares(account_id: str, got: _Computed, links: list[dict]) -> None:
     await link_share_api.refresh_shares(account_id, "campaign", {
         r["id"]: {**_serialize(c, None), **r} for c, r in zip(_dated(got), links)})
-    return {"available": True, "links": links, "currency": got.currency}
 
 
 def _dated(got: _Computed) -> list[dict]:
@@ -406,13 +545,18 @@ def link_figures(got: _Computed) -> list[dict[str, Any]]:
     links = []
     for c in _dated(got):
         cid = safe_int(c.get("id"))
-        if cid in got.unknown:
+        if cid in got.unknown or cid in got.pending:
             links.append({"id": cid, "earnings_cents": None, "earnings_net_cents": None,
                           "fans_who_spent": None, "fans_counted": None, "net_missing_count": 0})
             continue
+        priced = got.currency == tx_rollup.USD
+        if cid in got.ended:
+            links.append({"id": cid, "earnings_cents": 0 if priced else None,
+                          "earnings_net_cents": 0 if priced else None, "fans_who_spent": 0,
+                          "fans_counted": safe_int(c.get("countSubscribers")), "net_missing_count": 0})
+            continue
         fans = got.fans_by.get(cid, [])
         rows = [got.spend.get((cid, f["fan_id"])) for f in fans]
-        priced = got.currency == tx_rollup.USD
         links.append({
             "id": cid,
             "earnings_cents": sum(r["total_cents"] for r in rows if r) if priced else None,
@@ -431,11 +575,13 @@ async def of_tracking_link_fans(campaign_id: int, account_id: str = Query(...)) 
     sum to the link's Earnings. `also_claimed_by` names the fan's other links
     (their spend is split by time between them). `counted_from` is when the
     figures can start: the later of the link's creation and the account's
-    earliest ledger row (the ledger backfills about 90 days). Search and paging
-    are client-side."""
+    earliest ledger row (the ledger backfills about 90 days). `pending` links
+    are still being counted in the background (this one first): until this
+    link is, `fans` is empty; until all are, the split may still move. Search
+    and paging are client-side."""
     assert_account_owned(account_id)
     try:
-        got = await _compute(account_id)
+        got = await _compute(account_id, first=campaign_id)
     except Exception:
         log.info("of-tracking fans failed account=%s id=%s", account_id, campaign_id, exc_info=True)
         got = None
@@ -444,17 +590,25 @@ async def of_tracking_link_fans(campaign_id: int, account_id: str = Query(...)) 
     link = next((c for c in got.campaigns if safe_int(c.get("id")) == campaign_id), None)
     if link is None:
         raise HTTPException(404, "tracking link not found")
-    if campaign_id not in got.fans_by:
+    if campaign_id in got.ended:
+        hit = _CLAIMERS_CACHE.get((account_id, campaign_id))
+        claimers = hit[2] if hit else []
+    elif campaign_id in got.pending:
+        claimers = []
+    elif campaign_id in got.fans_by:
+        claimers = got.fans_by[campaign_id]
+    else:
         raise HTTPException(502, "Unable to load page. Try again later")
     fans = []
-    for f in got.fans_by[campaign_id]:
+    for f in claimers:
         row = got.spend.get((campaign_id, f["fan_id"])) or _blank()
         others = [c for c in got.claimed_by.get(f["fan_id"], []) if c != campaign_id]
         fans.append({**f, **row, "also_claimed_by": others})
     fans.sort(key=lambda r: (-r["total_cents"], r["fan_id"]))
     created = _parse_of_time(link.get("createdAt"))
     since = max(created, got.ledger_since) if created and got.ledger_since else created
-    return {"fans": fans, "counted_from": since.isoformat() + "Z" if since else None, "currency": got.currency}
+    return {"fans": fans, "counted_from": since.isoformat() + "Z" if since else None, "currency": got.currency,
+            "pending": len(got.pending)}
 
 
 class _MetaFields(BaseModel):
@@ -503,7 +657,7 @@ async def create_of_tracking_link(body: _CreateBody = Body(...)) -> dict[str, An
                             if c.get("campaignName") == name and not c.get("isDeleted")), {})
         except Exception:
             created = {}
-    _COMPUTED.pop(body.account_id, None)
+    _invalidate(body.account_id)
     out = _serialize(created, username)
     cid = safe_int(out["id"])
     wanted = meta["promo_cost_cents"] is not None or meta["source"] or meta["tags"] or meta["list_id"]
@@ -529,6 +683,6 @@ async def delete_of_tracking_link(campaign_id: int, account_id: str = Query(...)
     except Exception as e:
         log.warning("of-tracking delete failed account=%s id=%s", account_id, campaign_id, exc_info=True)
         raise HTTPException(502, f"OnlyFans tracking-link delete failed: {repr(e)[:200]}")
-    _COMPUTED.pop(account_id, None)
+    _invalidate(account_id)
     log.info("of_tracking_deleted account=%s id=%s", account_id, campaign_id)
     return {"deleted": campaign_id}

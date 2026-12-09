@@ -26,6 +26,8 @@ _T0 = datetime(2026, 9, 1, 12, 0, 0)
 
 _spawned: list = []
 lm._spawn = _spawned.append
+_ot_spawned: list = []
+ot._spawn = _ot_spawned.append
 
 
 class FakeOF:
@@ -66,6 +68,9 @@ def _use() -> FakeOF:
     ax._make_client = lambda account_id: f  # type: ignore[attr-defined]
     ot._COMPUTED.clear()
     ot._CLAIMERS_CACHE.clear()
+    ot._WALKS.clear()
+    while _ot_spawned:
+        _ot_spawned.pop().close()
     lm._REFRESHING.clear()
     lm._FAILED_AT.clear()
     while _spawned:
@@ -91,6 +96,10 @@ def _read(kind="trial"):
     ot._COMPUTED.clear()
     path = "/admin/trial-links" if kind == "trial" else "/admin/of-tracking-links/earnings"
     assert _owner.get(f"{path}?account_id={AID}").status_code == 200
+    if _ot_spawned:
+        while _ot_spawned:
+            asyncio.run(_ot_spawned.pop(0))
+        assert _owner.get(f"{path}?account_id={AID}").status_code == 200
 
 
 def _create(client=None, *, read=True, **body):
@@ -323,7 +332,8 @@ def case_tracking_earnings_read_refreshes_its_shares():
     share = _create(kind="campaign", of_ids=[7001]).json()
     f.campaigns[0]["countTransitions"] = 250
     ot._COMPUTED.clear()
-    assert _owner.get(f"/admin/of-tracking-links/earnings?account_id={AID}").json()["available"] is True
+    d = _owner.get(f"/admin/of-tracking-links/earnings?account_id={AID}").json()
+    assert d["available"] is True and d["pending"] == 0, d
     assert _report(share).json()["links"][0]["clicks"] == 250
 
 

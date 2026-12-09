@@ -12,6 +12,7 @@ import asyncio  # noqa: E402
 from datetime import datetime  # noqa: E402
 
 import automation_executor as ax  # noqa: E402
+import link_share_api  # noqa: E402
 import of_tracking_api  # noqa: E402
 from db.engine import get_session  # noqa: E402
 from db.models import Account, Transaction  # noqa: E402
@@ -96,9 +97,19 @@ def _fresh():
     of_tracking_api._CLAIMERS_CACHE.clear()
     of_tracking_api._CLAIMERS_FAILED.clear()
     of_tracking_api._COMPUTED.clear()
+    of_tracking_api._WALKS.clear()
+    while _spawned:
+        _spawned.pop().close()
 
 
 of_tracking_api._CLAIMERS_PAGE_SLEEP_S = 0
+_spawned: list = []
+of_tracking_api._spawn = _spawned.append
+
+
+def _run_spawned():
+    while _spawned:
+        asyncio.run(_spawned.pop(0))
 
 
 
@@ -127,11 +138,25 @@ def _tx(aid, fan, kind, cents, when, *, net=None, status="cleared"):
     asyncio.run(go())
 
 
-def _earnings(aid):
+def _earnings(aid, *, settle=True):
     r = _client.get(f"/admin/of-tracking-links/earnings?account_id={aid}")
     assert r.status_code == 200, r.text
+    if settle and _spawned:
+        _run_spawned()
+        r = _client.get(f"/admin/of-tracking-links/earnings?account_id={aid}")
     d = r.json()
     return d, {l["id"]: l for l in d["links"]}
+
+
+def _fans(aid, cid):
+    r = _client.get(f"/admin/of-tracking-links/{cid}/fans?account_id={aid}")
+    assert r.status_code == 200, r.text
+    return r.json()
+
+
+def _age(aid, cid, by_s):
+    subs, at, fans = of_tracking_api._CLAIMERS_CACHE[(aid, cid)]
+    of_tracking_api._CLAIMERS_CACHE[(aid, cid)] = (subs, at - by_s, fans)
 
 
 def _list():
@@ -315,6 +340,14 @@ def case_claimers_page_and_cache_until_subs_move():
     f.claimers[a].append(24)
     f.store[a]["countSubscribers"] = 24
     _tx(aid, 24, "tip", 100, "2026-09-02T00:00:00")
+    d, by = _earnings(aid, settle=False)
+    assert by[a]["fans_counted"] == 23 and d["pending"] == 0, "subs moved: the old claimers serve meanwhile"
+    assert not _spawned, "walked under the re-walk floor ago: not re-walked yet"
+    of_tracking_api._COMPUTED.clear()
+    _age(aid, a, of_tracking_api._CLAIMERS_REWALK_MIN_S)
+    d, by = _earnings(aid, settle=False)
+    assert by[a]["fans_counted"] == 23 and d["pending"] == 0 and len(_spawned) == 1, (by[a], d)
+    _run_spawned()
     _d, by = _earnings(aid)
     assert by[a]["fans_counted"] == 24 and len(f.claimer_calls) == 6, (by[a], f.claimer_calls)
 
@@ -352,8 +385,12 @@ def case_fans_endpoint_details_rows():
     a = f.seed(name="IG", created_at="2026-09-01T00:00:00+00:00", fans=[1, 2, 3])
     _tx(aid, 2, "tip", 900, "2026-09-02T00:00:00")
     _tx(aid, 3, "ppv_message", 400, "2026-09-02T00:00:00")
+    d = _fans(aid, a)
+    assert d["fans"] == [] and d["pending"] == 1 and d["counted_from"] == "2026-09-02T00:00:00Z", d
+    assert not f.claimer_calls and len(_spawned) == 1, "never walked in the request"
+    _run_spawned()
     r = _client.get(f"/admin/of-tracking-links/{a}/fans?account_id={aid}")
-    assert r.status_code == 200, r.text
+    assert r.status_code == 200 and r.json()["pending"] == 0, r.text
     rows = r.json()["fans"]
     assert [x["fan_id"] for x in rows] == [2, 3, 1], rows
     assert rows[0]["name"] == "Fan 2" and rows[0]["username"] == "u2", rows[0]
@@ -388,6 +425,151 @@ def case_net_missing_is_counted_not_imputed():
     assert by[a]["net_missing_count"] == 1, by[a]
 
 
+def case_cold_read_is_pending_and_one_walk_is_scheduled():
+    aid = _acct()
+    f = _use(FakeOF())
+    a = f.seed(name="A", created_at="2026-09-01T00:00:00+00:00", fans=[1])
+    b = f.seed(name="B", created_at="2026-09-02T00:00:00+00:00", fans=[2])
+    _tx(aid, 1, "tip", 100, "2026-09-03T00:00:00")
+    d, by = _earnings(aid, settle=False)
+    assert d["available"] is True and d["pending"] == 2, d
+    assert by[a]["earnings_cents"] is None and by[b]["fans_counted"] is None, by
+    assert not f.claimer_calls and len(_spawned) == 1, (f.claimer_calls, _spawned)
+    of_tracking_api._COMPUTED.clear()
+    _earnings(aid, settle=False)
+    _fans(aid, b)
+    assert len(_spawned) == 1, "one walk per account at a time"
+    _run_spawned()
+    assert aid not in of_tracking_api._WALKS
+    d, by = _earnings(aid)
+    assert d["pending"] == 0 and by[a]["earnings_cents"] == 100 and by[b]["fans_counted"] == 1, by
+
+
+def case_requested_link_is_walked_first():
+    aid = _acct()
+    f = _use(FakeOF())
+    old = f.seed(name="old", created_at="2026-08-01T00:00:00+00:00", fans=[1])
+    gone = f.seed(name="gone", created_at="2026-09-20T00:00:00+00:00", fans=[2])
+    f.store[gone]["isDeleted"] = True
+    mid = f.seed(name="mid", created_at="2026-09-01T00:00:00+00:00", fans=[3])
+    new = f.seed(name="new", created_at="2026-09-10T00:00:00+00:00", fans=[4])
+    _fans(aid, mid)
+    _run_spawned()
+    assert [c[0] for c in f.claimer_calls] == [mid, new, old, gone], f.claimer_calls
+    _fresh()
+    f.claimer_calls.clear()
+    _earnings(aid, settle=False)
+    of_tracking_api._COMPUTED.clear()
+    _fans(aid, old)
+    assert len(_spawned) == 1
+    _run_spawned()
+    assert [c[0] for c in f.claimer_calls] == [old, new, mid, gone], "a Details open jumps the running walk's queue"
+
+
+def case_link_ended_before_the_ledger_is_never_walked():
+    aid = _acct()
+    f = _use(FakeOF())
+    early = f.seed(name="early", created_at="2026-07-01T00:00:00+00:00", fans=[1, 2, 3])
+    f.store[early].update(isDeleted=True, endDate="2026-08-01 00:00:00")
+    open_gone = f.seed(name="open", created_at="2026-07-01T00:00:00+00:00", fans=[1])
+    f.store[open_gone]["isDeleted"] = True
+    _tx(aid, 1, "tip", 500, "2026-09-03T00:00:00")
+    d, by = _earnings(aid)
+    assert d["pending"] == 0, d
+    assert by[early] == {"id": early, "earnings_cents": 0, "earnings_net_cents": 0, "fans_who_spent": 0,
+                         "fans_counted": 3, "net_missing_count": 0}, by[early]
+    assert by[open_gone]["earnings_cents"] == 500, "deleted without endDate is still walked"
+    assert early not in {c[0] for c in f.claimer_calls}, f.claimer_calls
+    got = _fans(aid, early)
+    assert got["fans"] == [] and got["pending"] == 0, got
+
+
+def case_walk_lock_is_free_between_links():
+    aid = _acct()
+    f = _use(FakeOF())
+    for i in range(3):
+        f.seed(name=f"L{i}", created_at=f"2026-09-0{i + 1}T00:00:00+00:00", fans=[i + 1])
+    _earnings(aid, settle=False)
+    walk = _spawned.pop()
+
+    async def go():
+        lock = of_tracking_api.walk_lock(aid)
+        task = asyncio.create_task(walk)
+        while not lock.locked():
+            await asyncio.sleep(0)
+        async with lock:
+            seen = len(f.claimer_calls)
+        await task
+        return seen
+    seen = asyncio.run(go())
+    assert seen == 1 and len(f.claimer_calls) == 3, (seen, f.claimer_calls)
+    of_tracking_api._WALK_LOCKS.pop(aid, None)
+
+
+def case_shares_are_not_refreshed_while_pending():
+    aid = _acct()
+    f = _use(FakeOF())
+    f.seed(name="A", created_at="2026-09-01T00:00:00+00:00", fans=[1])
+    calls = []
+    real = link_share_api.refresh_shares
+
+    async def spy(*a, **k):
+        calls.append(a)
+    link_share_api.refresh_shares = spy
+    try:
+        _earnings(aid, settle=False)
+        assert calls == [], "pending figures never reach a public share"
+        _run_spawned()
+        assert len(calls) == 1 and calls[0][0] == aid, "the walk's end settles the shares, no read needed"
+    finally:
+        link_share_api.refresh_shares = real
+
+
+def case_details_bump_while_the_walk_waits_on_the_lock():
+    aid = _acct()
+    f = _use(FakeOF())
+    a = f.seed(name="A", created_at="2026-09-03T00:00:00+00:00", fans=[1])
+    b = f.seed(name="B", created_at="2026-09-02T00:00:00+00:00", fans=[2])
+    c = f.seed(name="C", created_at="2026-09-01T00:00:00+00:00", fans=[3])
+    _earnings(aid, settle=False)
+    walk = _spawned.pop()
+    campaigns = list(f.store.values())
+
+    async def go():
+        lock = of_tracking_api.walk_lock(aid)
+        await lock.acquire()
+        task = asyncio.create_task(walk)
+        for _ in range(5):
+            await asyncio.sleep(0)
+        of_tracking_api._schedule(aid, [], campaigns, c)
+        lock.release()
+        await task
+    asyncio.run(go())
+    assert [x[0] for x in f.claimer_calls] == [c, a, b], f.claimer_calls
+    of_tracking_api._WALK_LOCKS.pop(aid, None)
+
+
+def case_an_older_snapshot_is_not_republished_after_a_walk_drops_it():
+    aid = _acct()
+    f = _use(FakeOF())
+    a = f.seed(name="A", created_at="2026-09-01T00:00:00+00:00", fans=[1])
+    real = of_tracking_api._spend
+
+    async def racing(*args):
+        of_tracking_api._CLAIMERS_CACHE[(aid, a)] = (1, of_tracking_api.time.monotonic(), [{"fan_id": 1, "name": "",
+                                                                                          "username": ""}])
+        of_tracking_api._invalidate(aid)
+        return await real(*args)
+    of_tracking_api._spend = racing
+    try:
+        d, _by = _earnings(aid, settle=False)
+    finally:
+        of_tracking_api._spend = real
+    assert d["pending"] == 1 and aid not in of_tracking_api._COMPUTED, "the stale pending snapshot is not memoised"
+    d, by = _earnings(aid, settle=False)
+    assert d["pending"] == 0 and by[a]["fans_counted"] == 1, d
+
+
 def case_bad_later_campaigns_page_is_unavailable_not_partial():
     f = _use(FakeOF(page_cap=10))
     for i in range(15):
@@ -401,23 +583,4 @@ def case_bad_later_campaigns_page_is_unavailable_not_partial():
     assert d["of_available"] is False and d["links"] == [], d
 
 
-_harness.run(
-    case_url_is_built_from_username_and_code,
-    case_create_uses_name_field_not_campaignname,
-    case_create_list_delete_round_trip,
-    case_stats_map_clicks_and_subs,
-    case_of_unavailable_is_not_a_500,
-    case_list_pages_through_has_more,
-    case_deleted_rows_come_back_flagged_with_counts,
-    case_earnings_sum_claimers_spend_per_link,
-    case_earnings_exclude_refunds_and_pre_created_and_post_end,
-    case_earnings_net_vs_gross_and_kind_buckets,
-    case_fan_claimed_by_two_links_splits_spend_by_time,
-    case_claimers_page_and_cache_until_subs_move,
-    case_claimers_error_marks_only_that_link,
-    case_earnings_of_down_is_unavailable_not_500,
-    case_fans_endpoint_details_rows,
-    case_link_without_created_at_has_no_earnings,
-    case_net_missing_is_counted_not_imputed,
-    case_bad_later_campaigns_page_is_unavailable_not_partial,
-)
+_harness.run()

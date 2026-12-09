@@ -16,6 +16,7 @@ import _clock_fixtures  # noqa: E402
 import accounts as account_registry  # noqa: E402
 import automation_executor as ax  # noqa: E402
 import link_metrics  # noqa: E402
+import of_tracking_api  # noqa: E402
 import tx_rollup  # noqa: E402
 from automations import full_ai_owned, gen_info, gen_info_plan  # noqa: E402
 from sqlalchemy import select  # noqa: E402
@@ -121,6 +122,8 @@ class _FakeOF:
 
 
 ax._make_client = lambda account_id: _FakeOF()  # type: ignore[attr-defined]
+of_tracking_api._CLAIMERS_CACHE.update({(a, CAMPAIGN): (1, float("inf"), [{"fan_id": FAN, "name": "Sentinel", "username": "s"}])
+                                        for a in CUR})
 _clock_fixtures.shift(AT - timedelta(hours=1), AT + timedelta(hours=1), [(EID, a) for a in CUR])
 _clock_fixtures.agency_wide_event(EID, AT - timedelta(hours=1), AT + timedelta(hours=1))
 CLIENT = fx.login_owner("agency_a_owner")

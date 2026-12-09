@@ -495,7 +495,7 @@ async def _promo_list_is(account_id: str, list_id: str) -> bool:
         return st is not None and bool(st.enabled) and st.list_id == list_id
 
 
-# OF's add-to-list adds every current claimer and nobody twice, so two overlapping sync paths (walks here, of_tracking_api earnings read) are harmless.
+# OF's add-to-list adds every current claimer and nobody twice, so two overlapping sync paths (walks here, of_tracking_api claimers walk) are harmless.
 async def sync_lists(account_id: str, kind: str, client, counts: dict[int, int]) -> int:
     if _list_backoff(account_id):
         return 0

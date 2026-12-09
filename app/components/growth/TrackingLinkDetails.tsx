@@ -41,6 +41,7 @@ export function LinkDetails({ accountId, link, net, onBack }: {
   );
 
   const fans = q.data?.fans ?? [];
+  const pending = q.data?.pending ?? 0;
   const cur = q.data?.currency === undefined ? "USD" : q.data.currency;
   const cols = FAN_COLS.filter((c) => c.key !== "other" || fans.some((f) => f.other_cents !== 0));
   const needle = search.trim().toLowerCase();
@@ -90,6 +91,9 @@ export function LinkDetails({ accountId, link, net, onBack }: {
         </span>
       </div>
       {q.isError && <div className="text-sm text-err">Unable to load page. Try again later</div>}
+      {pending > 0 && fans.length > 0 && (
+        <div className="text-sm text-fg-dim">Still counting {pending} {pending === 1 ? "link" : "links"}; figures may shift.</div>
+      )}
       <div className="overflow-x-auto">
         <table aria-label="Link fans" className="w-full border-collapse table-fixed">
           <thead>
@@ -101,6 +105,10 @@ export function LinkDetails({ accountId, link, net, onBack }: {
           <tbody>
             {q.isLoading ? (
               <SkeletonRows cols={span} rows={5} cellClassName={TD} />
+            ) : pending > 0 && fans.length === 0 ? (
+              <tr><td colSpan={span} className={cn(TD, "text-center text-fg-dim")}>
+                Counting fans from OnlyFans… {pending} {pending === 1 ? "link" : "links"} left
+              </td></tr>
             ) : shown.length === 0 ? (
               <tr><td colSpan={span} className={cn(TD, "text-center text-fg-dim")}>No data</td></tr>
             ) : (

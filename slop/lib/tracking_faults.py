@@ -74,13 +74,7 @@ def _classify_raises() -> None:
 def _claimers_no_memo() -> None:
     import of_tracking_api as ota
 
-    real = ota._claimers_cached
-
-    def no_memo(client, account_id, c):
-        ota._CLAIMERS_CACHE.pop((account_id, ota.safe_int(c.get("id"))), None)
-        return real(client, account_id, c)
-
-    ota._claimers_cached = no_memo
+    ota._walk_due = lambda _account_id, c, _now: ota.safe_int(c.get("countSubscribers")) > 0
 
 
 def _spend_first_link() -> None:

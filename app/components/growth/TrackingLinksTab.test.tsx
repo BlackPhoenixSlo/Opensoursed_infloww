@@ -1229,6 +1229,50 @@ describe("earnings: claimers x the ledger", () => {
     expect([cells[1], cells[6]]).toEqual(["€22.03", "€22.03"]);
   });
 
+  it("Details says it is still counting while the relay walks links' fans", async () => {
+    fansResult = { fans: [], counted_from: null, pending: 3 };
+    await mountWithEarnings();
+    fireEvent.click(within(actions("Link one")).getByRole("button", { name: "Details" }));
+    const details = await screen.findByRole("region", { name: "Details" });
+    expect(await within(details).findByText("Counting fans from OnlyFans… 3 links left")).toBeTruthy();
+    expect(within(details).queryByText("No data")).toBeNull();
+  });
+
+  it("Details polls while counting and swaps the Counting row for the fans once they land", async () => {
+    const row: Record<string, unknown> = { fan_id: 11, name: "Alice", username: "u11", net_missing_count: 0, also_claimed_by: [] };
+    for (const k of ["total", "subs", "posts", "messages", "streams", "tips", "other"]) { row[`${k}_cents`] = 0; row[`${k}_net_cents`] = 0; }
+    fansResult = { fans: [], counted_from: null, pending: 2 };
+    await mountWithEarnings();
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      fireEvent.click(within(actions("Link one")).getByRole("button", { name: "Details" }));
+      const details = await screen.findByRole("region", { name: "Details" });
+      await within(details).findByText("Counting fans from OnlyFans… 2 links left");
+      const fansReads = () => relayGet.mock.calls.filter(([p]) => /\/fans\?/.test(String(p))).length;
+      const before = fansReads();
+      fansResult = { fans: [row], counted_from: null, pending: 0 };
+      await act(async () => { await vi.advanceTimersByTimeAsync(10_000); });
+      await waitFor(() => expect(within(details).getByText("Alice")).toBeTruthy());
+      expect(fansReads()).toBe(before + 1);
+      expect(within(details).queryByText(/Counting fans from OnlyFans/)).toBeNull();
+      await act(async () => { await vi.advanceTimersByTimeAsync(30_000); });
+      expect(fansReads()).toBe(before + 1);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("Details warns the split may shift while other links are still counted", async () => {
+    const row: Record<string, unknown> = { fan_id: 11, name: "Alice", username: "u11", net_missing_count: 0, also_claimed_by: [] };
+    for (const k of ["total", "subs", "posts", "messages", "streams", "tips", "other"]) { row[`${k}_cents`] = 0; row[`${k}_net_cents`] = 0; }
+    fansResult = { fans: [row], counted_from: null, pending: 1 };
+    await mountWithEarnings();
+    fireEvent.click(within(actions("Link one")).getByRole("button", { name: "Details" }));
+    const details = await screen.findByRole("region", { name: "Details" });
+    expect(await within(details).findByText("Still counting 1 link; figures may shift.")).toBeTruthy();
+    expect(within(details).getByText("Alice")).toBeTruthy();
+  });
+
   it("says the bundle's \"Unable to load page\" when the Details read fails", async () => {
     relayGet.mockImplementation((path: string) => {
       const p = String(path);

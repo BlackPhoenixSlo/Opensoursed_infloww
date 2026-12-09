@@ -626,7 +626,11 @@ async def run(ctx) -> None:
 
     wrong, fans_bad, ids_off, unavailable = {}, {}, {}, []
     for aid in aids:
-        body = (await reader.get(f"/admin/of-tracking-links/earnings?account_id={aid}", timeout=60)).json()
+        for _ in range(90):
+            body = (await reader.get(f"/admin/of-tracking-links/earnings?account_id={aid}", timeout=60)).json()
+            if not body.get("pending"):
+                break
+            await asyncio.sleep(2)
         if not body.get("available"):
             unavailable.append(aid)
             continue

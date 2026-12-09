@@ -98,6 +98,7 @@ class FakeOF:
 
 _spawned: list = []
 lm._spawn = _spawned.append
+of_tracking_api._spawn = _spawned.append
 
 
 def _use(fake=None):
@@ -109,6 +110,7 @@ def _use(fake=None):
     lm._REWALKING.clear()
     lm._LIST_QUEUED.clear()
     lm._LIST_FAILED_AT.clear()
+    of_tracking_api._WALKS.clear()
     _drop_spawned()
     return fake
 
@@ -786,8 +788,11 @@ def case_list_on_a_tracking_link_follows_its_subscribers():
             return {"username": "creator"}
 
         def tracking_links(self, *, limit=None, offset=0, with_deleted=False):
-            return {"list": [{"id": 4343, "campaignCode": 1, "campaignName": "IG",
+            return {"list": [{"id": 4343, "campaignCode": 1, "campaignName": "IG", "createdAt": _of_time(_T0),
                               "countTransitions": 10, "countSubscribers": self.subs}][offset:], "hasMore": False}
+
+        def campaign_claimers(self, campaign_id, *, limit=50, offset=0):
+            return {"list": [{"id": 980_000 + i} for i in range(self.subs)][offset:], "hasMore": False}
     aid = _acct()
     f = _use(Track())
     of_tracking_api._COMPUTED.clear()
@@ -799,13 +804,17 @@ def case_list_on_a_tracking_link_follows_its_subscribers():
     assert row["list_id"] == "900021" and row["list_name"] == "IG fans", row
     earnings = f"/admin/of-tracking-links/earnings?account_id={aid}"
     _client.get(earnings)
+    assert len(f.list_calls) == 1, "the read never adds; the claimers walk does, once it ends"
+    _run_spawned()
     assert len(f.list_calls) == 2 and _meta(aid, "campaign", 4343).list_added_count == 2, f.list_calls
-    of_tracking_api._COMPUTED.clear()
     _client.get(earnings)
-    assert len(f.list_calls) == 2, "same subscriber count: no add"
+    assert len(f.list_calls) == 2 and not _spawned, "same subscriber count: no walk, no add"
     f.subs = 3
     of_tracking_api._COMPUTED.clear()
+    subs, at, fans = of_tracking_api._CLAIMERS_CACHE[(aid, 4343)]
+    of_tracking_api._CLAIMERS_CACHE[(aid, 4343)] = (subs, at - of_tracking_api._CLAIMERS_REWALK_MIN_S, fans)
     _client.get(earnings)
+    _run_spawned()
     assert len(f.list_calls) == 3 and _meta(aid, "campaign", 4343).list_added_count == 3, f.list_calls
     of_tracking_api._COMPUTED.clear()
 
@@ -1244,6 +1253,8 @@ def case_prewarm_reads_every_kind_and_the_page_opens_from_cache():
     d, _ = _promos(aid)
     assert d["metrics_updated_at"] and not _spawned
     asyncio.run(of_tracking_api._compute(aid))
+    assert f.campaign_calls == [] and len(_spawned) == 1, "the read only schedules the claimers walk"
+    _run_spawned()
     assert f.campaign_calls == [4545], f.campaign_calls
     key = (aid, 4545)
     n, _at, fans = of_tracking_api._CLAIMERS_CACHE[key]
@@ -1289,7 +1300,7 @@ def case_walks_never_hold_the_growth_lock_across_an_of_call():
             self._note("claimers")
             c = {"id": 4646, "createdAt": _of_time(_T0), "countSubscribers": self.subs}
             if self.probe:
-                self.during.append(ota._claimers_cached(self, self.aid, c))
+                self.during.append(ota._gather(self.aid, [c], None)[0][4646])
             return {"list": [{"id": 960_000 + self.subs}][offset:], "hasMore": False}
 
         def offer_claims(self, offer_id, kind, *, limit=20, offset=0):
@@ -1303,7 +1314,9 @@ def case_walks_never_hold_the_growth_lock_across_an_of_call():
     ota._COMPUTED.clear()
     ota._CLAIMERS_CACHE.clear()
     asyncio.run(ota._compute(aid))
+    _run_spawned()
     assert ota._CLAIMERS_CACHE[(aid, 4646)][2][0]["fan_id"] == 960_001
+    assert [h[1:] for h in held if h[0] == "claimers"] == [(False, True)], f"Growth walk: {held}"
     held.clear()
     f.probe = True
     f.subs = 2
@@ -1423,6 +1436,7 @@ def case_prewarm_list_sync_walks_only_list_links_and_a_page_read_refreshes_the_r
     _put(account_id=aid, kind="campaign", of_id=6161, list_id="900092")
     _run_spawned()
     asyncio.run(ota._compute(aid))
+    _run_spawned()
     assert sorted(f.campaign_calls) == [6161, 6262], f.campaign_calls
     f.subs = {6161: 2, 6262: 2}
     f.claimers[("trial", 161)].append(_fan(961_004))
